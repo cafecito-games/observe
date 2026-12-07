@@ -125,9 +125,8 @@ Each project declared in `observe.yaml` configures:
 - `rate_limits`: optional per-category budgets (`metrics_per_sec`, `logs_per_sec`, `events_per_min`).
 
 ### 4.2 HTTP Endpoints & Authentication
-- `POST /api/{project_id}/envelope/` — Primary ingestion endpoint.
-- `POST /api/{project_id}/store/` — Legacy JSON single-event endpoint.
-- `OPTIONS /api/{project_id}/envelope/` & `/store/` — CORS preflight honoring `allowed_origins`.
+- `POST /api/{project_id}/envelope/` — Ingestion endpoint.
+- `OPTIONS /api/{project_id}/envelope/` — CORS preflight honoring `allowed_origins`.
 - **Auth extraction order:**
   1. `X-Sentry-Auth` header (`Sentry sentry_version=7, sentry_key=<key>, ...`).
   2. Query parameter `sentry_key=<key>` (used by browser transports to avoid CORS preflight).
