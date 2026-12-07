@@ -1,0 +1,403 @@
+// Copyright (c) 2026 Cafecito Games LLC
+// SPDX-License-Identifier: MIT
+
+package storage
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"os"
+	"slices"
+	"time"
+
+	"github.com/cafecito-games/observe/internal/archive"
+	"github.com/cafecito-games/observe/internal/sketch"
+)
+
+// RunMaintenance seals past UTC daily partitions (10s -> 1m metric rollup, WAL checkpoint, optimize),
+// uploads sealed partitions and attachments via archiver when provided, and prunes local partitions
+// and attachments older than RetentionDays.
+func (s *Store) RunMaintenance(ctx context.Context, now time.Time, archiver archive.Archiver) error {
+	if s.readOnly {
+		return ErrReadOnly
+	}
+	if now.IsZero() {
+		now = time.Now().UTC()
+	} else {
+		now = now.UTC()
+	}
+
+	if err := s.Flush(ctx); err != nil {
+		return fmt.Errorf("flush before maintenance: %w", err)
+	}
+
+	days, err := s.listPartitionDays()
+	if err != nil {
+		return err
+	}
+	// Process oldest days first.
+	slices.Reverse(days)
+
+	today := now.Format(dayLayout)
+	cutoff := now.Truncate(24*time.Hour).AddDate(0, 0, -s.cfg.RetentionDays)
+	manifest := s.loadArchiveManifest(ctx)
+
+	var errs []error
+	for _, day := range days {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if day >= today {
+			continue
+		}
+
+		status := manifest[day]
+		if !status.sealed {
+			if sealErr := s.sealPartition(ctx, day, now); sealErr != nil {
+				errs = append(errs, fmt.Errorf("seal partition %q: %w", day, sealErr))
+				continue
+			}
+			status.sealed = true
+		}
+
+		if archiver != nil {
+			if !status.partitionUploaded {
+				if upErr := archiver.UploadPartition(ctx, day, s.partitionPath(day)); upErr != nil {
+					errs = append(errs, fmt.Errorf("upload partition %q: %w", day, upErr))
+				} else {
+					if markErr := s.markArchiveUploaded(ctx, day, true, false, now); markErr != nil {
+						errs = append(errs, markErr)
+					} else {
+						status.partitionUploaded = true
+						status.archived = true
+					}
+				}
+			}
+			if !status.attachmentsUploaded {
+				if upErr := archiver.UploadAttachments(ctx, day, s.attachmentsDirForDay(day)); upErr != nil {
+					errs = append(errs, fmt.Errorf("upload attachments %q: %w", day, upErr))
+				} else {
+					if markErr := s.markArchiveUploaded(ctx, day, false, true, now); markErr != nil {
+						errs = append(errs, markErr)
+					} else {
+						status.attachmentsUploaded = true
+					}
+				}
+			}
+		}
+
+		dayTime, parseErr := time.Parse(dayLayout, day)
+		if parseErr != nil {
+			continue
+		}
+		if dayTime.Before(cutoff) {
+			if s.cfg.Archive.RequireBeforeDelete && !status.partitionUploaded {
+				continue
+			}
+			if pruneErr := s.pruneDay(day); pruneErr != nil {
+				errs = append(errs, fmt.Errorf("prune day %q: %w", day, pruneErr))
+			}
+		}
+	}
+
+	return errors.Join(errs...)
+}
+
+func (s *Store) sealPartition(ctx context.Context, day string, now time.Time) error {
+	// Close any cached read/write handles so WAL checkpoint and journal_mode switch succeed cleanly.
+	if err := s.closeReadPartition(day); err != nil {
+		return err
+	}
+	if err := s.closeWritePartition(day); err != nil {
+		return err
+	}
+
+	dbPath := s.partitionPath(day)
+	db, err := openWriterDB(dbPath)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = db.Close() }()
+
+	if err := rollup10sTo1m(ctx, db); err != nil {
+		return fmt.Errorf("rollup 10s->1m: %w", err)
+	}
+
+	if err := s.snapshotSeriesIntoPartition(ctx, db); err != nil {
+		return fmt.Errorf("snapshot metric_series: %w", err)
+	}
+
+	if _, err := db.ExecContext(ctx, `PRAGMA wal_checkpoint(TRUNCATE);`); err != nil {
+		return fmt.Errorf("wal_checkpoint: %w", err)
+	}
+	if _, err := db.ExecContext(ctx, `PRAGMA optimize;`); err != nil {
+		return fmt.Errorf("pragma optimize: %w", err)
+	}
+	if _, err := db.ExecContext(ctx, `PRAGMA journal_mode = DELETE;`); err != nil {
+		return fmt.Errorf("switch journal_mode to DELETE: %w", err)
+	}
+	if err := db.Close(); err != nil {
+		return err
+	}
+
+	_ = os.Remove(dbPath + "-wal")
+	_ = os.Remove(dbPath + "-shm")
+
+	s.metaWriteMu.Lock()
+	defer s.metaWriteMu.Unlock()
+	_, err = s.metaWriteDB.ExecContext(ctx, `
+		INSERT INTO archive_manifest (day, sealed_at)
+		VALUES (?, ?)
+		ON CONFLICT(day) DO UPDATE SET sealed_at = excluded.sealed_at
+	`, day, now.UTC().Unix())
+	return err
+}
+
+func rollup10sTo1m(ctx context.Context, db *sql.DB) error {
+	type rollupKey struct {
+		seriesID int64
+		bucket1m int64
+	}
+	type rollupAgg struct {
+		count      int64
+		sum        float64
+		min        float64
+		max        float64
+		last       float64
+		lastBucket int64
+		sketch     *sketch.DDSketch
+	}
+
+	rows, err := db.QueryContext(ctx, `
+		SELECT series_id, bucket_ts, count, sum, min, max, last, sketch
+		FROM metric_buckets_10s
+		ORDER BY bucket_ts ASC
+	`)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = rows.Close() }()
+
+	rolled := make(map[rollupKey]*rollupAgg)
+	for rows.Next() {
+		var (
+			seriesID   int64
+			bucketTS   int64
+			count      int64
+			sumVal     float64
+			minVal     float64
+			maxVal     float64
+			lastVal    float64
+			sketchBlob []byte
+		)
+		if scanErr := rows.Scan(&seriesID, &bucketTS, &count, &sumVal, &minVal, &maxVal, &lastVal, &sketchBlob); scanErr != nil {
+			return scanErr
+		}
+		var rowSketch *sketch.DDSketch
+		if len(sketchBlob) > 0 {
+			decoded := sketch.New()
+			if unmarshalErr := decoded.UnmarshalBinary(sketchBlob); unmarshalErr == nil {
+				rowSketch = decoded
+			}
+		}
+
+		key := rollupKey{seriesID: seriesID, bucket1m: (bucketTS / 60) * 60}
+		agg, exists := rolled[key]
+		if !exists {
+			agg = &rollupAgg{
+				count:      count,
+				sum:        sumVal,
+				min:        minVal,
+				max:        maxVal,
+				last:       lastVal,
+				lastBucket: bucketTS,
+				sketch:     rowSketch,
+			}
+			rolled[key] = agg
+			continue
+		}
+		agg.count += count
+		agg.sum += sumVal
+		if minVal < agg.min {
+			agg.min = minVal
+		}
+		if maxVal > agg.max {
+			agg.max = maxVal
+		}
+		if bucketTS >= agg.lastBucket {
+			agg.last = lastVal
+			agg.lastBucket = bucketTS
+		}
+		if rowSketch != nil {
+			if agg.sketch == nil {
+				agg.sketch = rowSketch
+			} else {
+				agg.sketch.Merge(rowSketch)
+			}
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	if len(rolled) == 0 {
+		return nil
+	}
+
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	stmt, err := tx.PrepareContext(ctx, `
+		INSERT OR REPLACE INTO metric_buckets_1m (series_id, bucket_ts, count, sum, min, max, last, sketch)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+	`)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = stmt.Close() }()
+
+	for key, agg := range rolled {
+		var blob any
+		if agg.sketch != nil && agg.sketch.Count() > 0 {
+			encoded, marshalErr := agg.sketch.MarshalBinary()
+			if marshalErr != nil {
+				return marshalErr
+			}
+			blob = encoded
+		}
+		if _, execErr := stmt.ExecContext(
+			ctx, key.seriesID, key.bucket1m,
+			agg.count, agg.sum, agg.min, agg.max, agg.last, blob,
+		); execErr != nil {
+			return execErr
+		}
+	}
+	return tx.Commit()
+}
+
+// snapshotSeriesIntoPartition copies metric_series referenced by this partition from meta.db
+// into the sealed partition so offline OpenArchive(.db.zst) supports metric queries without meta.db.
+func (s *Store) snapshotSeriesIntoPartition(ctx context.Context, partDB *sql.DB) error {
+	if s.metaReadDB == nil {
+		return nil
+	}
+	rows, err := partDB.QueryContext(ctx, `SELECT DISTINCT series_id FROM metric_buckets_10s UNION SELECT DISTINCT series_id FROM metric_buckets_1m`)
+	if err != nil {
+		return err
+	}
+	var seriesIDs []int64
+	for rows.Next() {
+		var id int64
+		if scanErr := rows.Scan(&id); scanErr != nil {
+			_ = rows.Close()
+			return scanErr
+		}
+		seriesIDs = append(seriesIDs, id)
+	}
+	if rowsErr := rows.Err(); rowsErr != nil {
+		_ = rows.Close()
+		return rowsErr
+	}
+	_ = rows.Close()
+
+	if len(seriesIDs) == 0 {
+		return nil
+	}
+
+	if _, err := partDB.ExecContext(ctx, partitionSeriesSnapshotSQL); err != nil {
+		return err
+	}
+
+	tx, err := partDB.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	insertStmt, err := tx.PrepareContext(ctx, `
+		INSERT OR REPLACE INTO metric_series (
+			series_id, project_id, name, metric_type, unit, service, server_id, environment, release,
+			attrs_canonical, attrs_hash, first_seen_ts, last_seen_ts
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	`)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = insertStmt.Close() }()
+
+	for _, id := range seriesIDs {
+		var (
+			projectID, name, metricType, unit, service, serverID, env, rel, attrsCanonical string
+			attrsHash                                                                      []byte
+			firstSeenTS, lastSeenTS                                                        int64
+		)
+		scanErr := s.metaReadDB.QueryRowContext(ctx, `
+			SELECT project_id, name, metric_type, unit, service, server_id, environment, release,
+			       attrs_canonical, attrs_hash, first_seen_ts, last_seen_ts
+			FROM metric_series WHERE series_id = ?
+		`, id).Scan(
+			&projectID, &name, &metricType, &unit, &service, &serverID, &env, &rel,
+			&attrsCanonical, &attrsHash, &firstSeenTS, &lastSeenTS,
+		)
+		if errors.Is(scanErr, sql.ErrNoRows) {
+			continue
+		}
+		if scanErr != nil {
+			return scanErr
+		}
+		if _, execErr := insertStmt.ExecContext(
+			ctx, id, projectID, name, metricType, unit, service, serverID, env, rel,
+			attrsCanonical, attrsHash, firstSeenTS, lastSeenTS,
+		); execErr != nil {
+			return execErr
+		}
+	}
+	return tx.Commit()
+}
+
+func (s *Store) markArchiveUploaded(ctx context.Context, day string, partDone, attachDone bool, now time.Time) error {
+	s.metaWriteMu.Lock()
+	defer s.metaWriteMu.Unlock()
+
+	if partDone {
+		_, err := s.metaWriteDB.ExecContext(ctx, `
+			INSERT INTO archive_manifest (day, partition_uploaded, uploaded_at)
+			VALUES (?, 1, ?)
+			ON CONFLICT(day) DO UPDATE SET partition_uploaded = 1, uploaded_at = excluded.uploaded_at
+		`, day, now.UTC().Unix())
+		return err
+	}
+	if attachDone {
+		_, err := s.metaWriteDB.ExecContext(ctx, `
+			INSERT INTO archive_manifest (day, attachments_uploaded)
+			VALUES (?, 1)
+			ON CONFLICT(day) DO UPDATE SET attachments_uploaded = 1
+		`, day)
+		return err
+	}
+	return nil
+}
+
+func (s *Store) pruneDay(day string) error {
+	if err := s.closeReadPartition(day); err != nil {
+		return err
+	}
+	if err := s.closeWritePartition(day); err != nil {
+		return err
+	}
+
+	dbPath := s.partitionPath(day)
+	for _, path := range []string{dbPath, dbPath + "-wal", dbPath + "-shm"} {
+		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+	}
+	if err := os.RemoveAll(s.attachmentsDirForDay(day)); err != nil {
+		return err
+	}
+	return nil
+}

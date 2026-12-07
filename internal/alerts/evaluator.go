@@ -1,0 +1,859 @@
+// Copyright (c) 2026 Cafecito Games LLC
+// SPDX-License-Identifier: MIT
+
+package alerts
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"maps"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/cafecito-games/observe/internal/config"
+	"github.com/cafecito-games/observe/internal/model"
+)
+
+const (
+	maxLogPaginationPages = 100
+	logPageLimit          = 1000
+	issueListLimit        = 200
+)
+
+// EvaluatorOption configures optional Evaluator dependencies.
+type EvaluatorOption func(*Evaluator)
+
+// WithClock overrides the time source used by the Evaluator.
+func WithClock(clock func() time.Time) EvaluatorOption {
+	return func(e *Evaluator) {
+		if clock != nil {
+			e.clock = clock
+		}
+	}
+}
+
+// WithLogger sets the structured logger used by the Evaluator.
+func WithLogger(logger *slog.Logger) EvaluatorOption {
+	return func(e *Evaluator) {
+		if logger != nil {
+			e.logger = logger
+		}
+	}
+}
+
+type stateKey struct {
+	ruleID   string
+	groupKey string
+}
+
+// Evaluator periodically evaluates configured alert rules and delivers notifications.
+type Evaluator struct {
+	cfg      config.AlertsConfig
+	backend  model.QueryBackend
+	store    model.AlertStore
+	notifier Notifier
+	clock    func() time.Time
+	logger   *slog.Logger
+
+	mu     sync.Mutex
+	loaded bool
+	states map[stateKey]model.AlertState
+}
+
+// NewEvaluator constructs an alert rule evaluator.
+func NewEvaluator(
+	cfg config.AlertsConfig,
+	backend model.QueryBackend,
+	store model.AlertStore,
+	notifier Notifier,
+	opts ...EvaluatorOption,
+) *Evaluator {
+	if notifier == nil {
+		notifier = NoopNotifier{}
+	}
+	eval := &Evaluator{
+		cfg:      cfg,
+		backend:  backend,
+		store:    store,
+		notifier: notifier,
+		clock:    func() time.Time { return time.Now().UTC() },
+		logger:   slog.Default(),
+		states:   make(map[stateKey]model.AlertState),
+	}
+	for _, opt := range opts {
+		if opt != nil {
+			opt(eval)
+		}
+	}
+	return eval
+}
+
+// Run evaluates all rules immediately and then on each eval_interval tick until ctx is cancelled.
+func (e *Evaluator) Run(ctx context.Context) {
+	interval := e.cfg.EvalInterval
+	if interval <= 0 {
+		interval = config.DefaultAlertEvalInterval
+	}
+
+	if ctx.Err() == nil {
+		if err := e.EvaluateOnce(ctx); err != nil && !errors.Is(err, context.Canceled) {
+			e.logger.Error("alert evaluation failed", "error", err)
+		}
+	}
+
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			if err := e.EvaluateOnce(ctx); err != nil && !errors.Is(err, context.Canceled) {
+				e.logger.Error("alert evaluation failed", "error", err)
+			}
+		}
+	}
+}
+
+// EvaluateOnce runs a single evaluation pass across all configured alert rules.
+func (e *Evaluator) EvaluateOnce(ctx context.Context) error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+
+	if err := e.ensureLoadedLocked(ctx); err != nil {
+		return err
+	}
+
+	now := e.clock().UTC()
+	var errs []error
+	for _, rule := range e.cfg.Rules {
+		if err := e.evaluateRuleLocked(ctx, rule, now); err != nil {
+			errs = append(errs, fmt.Errorf("rule %q: %w", rule.ID, err))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// TestRule sends a synthetic test notification for a configured alert rule.
+func (e *Evaluator) TestRule(ctx context.Context, ruleID string) error {
+	rule, ok := e.findRule(ruleID)
+	if !ok {
+		return fmt.Errorf("alert rule %q not found", ruleID)
+	}
+
+	var threshold *float64
+	if rule.Type == "metric_threshold" || rule.Type == "log_rate" {
+		val := rule.Threshold
+		threshold = &val
+	}
+
+	event := Notification{
+		RuleID:        rule.ID,
+		RuleType:      rule.Type,
+		Severity:      effectiveSeverity(rule.Severity),
+		Project:       rule.Project,
+		Transition:    TransitionTest,
+		Threshold:     threshold,
+		Operator:      rule.Op,
+		Summary:       fmt.Sprintf("Test notification for alert rule %q (%s)", rule.ID, rule.Type),
+		TriageCommand: buildTriageCommand(rule, ""),
+		MentionRoleID: rule.MentionRoleID,
+		Timestamp:     e.clock().UTC(),
+	}
+	return e.notifier.Notify(ctx, event)
+}
+
+func (e *Evaluator) findRule(ruleID string) (config.AlertRuleEntry, bool) {
+	for _, rule := range e.cfg.Rules {
+		if rule.ID == ruleID {
+			return rule, true
+		}
+	}
+	return config.AlertRuleEntry{}, false
+}
+
+func (e *Evaluator) ensureLoadedLocked(ctx context.Context) error {
+	if e.loaded {
+		return nil
+	}
+	if e.store != nil {
+		persisted, err := e.store.LoadAlertStates(ctx)
+		if err != nil {
+			return fmt.Errorf("load alert states: %w", err)
+		}
+		for _, state := range persisted {
+			key := stateKey{ruleID: state.RuleID, groupKey: state.GroupKey}
+			e.states[key] = state
+		}
+	}
+	e.loaded = true
+	return nil
+}
+
+func (e *Evaluator) evaluateRuleLocked(ctx context.Context, rule config.AlertRuleEntry, now time.Time) error {
+	switch rule.Type {
+	case "metric_threshold":
+		return e.evaluateMetricThresholdLocked(ctx, rule, now)
+	case "log_rate":
+		return e.evaluateLogRateLocked(ctx, rule, now)
+	case "new_issue":
+		return e.evaluateNewIssueLocked(ctx, rule, now)
+	case "absence":
+		return e.evaluateAbsenceLocked(ctx, rule, now)
+	default:
+		return fmt.Errorf("unsupported rule type %q", rule.Type)
+	}
+}
+
+func (e *Evaluator) evaluateMetricThresholdLocked(ctx context.Context, rule config.AlertRuleEntry, now time.Time) error {
+	window := rule.Window
+	if window <= 0 {
+		window = time.Minute
+	}
+
+	result, err := e.backend.QueryMetrics(ctx, model.MetricQuery{
+		Project:      rule.Project,
+		Name:         rule.Metric,
+		From:         now.Add(-window),
+		To:           now,
+		Step:         window,
+		Aggregations: []string{rule.Agg},
+		Where:        maps.Clone(rule.Where),
+		GroupBy:      slices.Clone(rule.GroupBy),
+	})
+	if err != nil {
+		return fmt.Errorf("query metrics: %w", err)
+	}
+
+	if len(rule.GroupBy) == 0 {
+		var observed *float64
+		var breaching bool
+		if result != nil && len(result.Series) > 0 {
+			for _, series := range result.Series {
+				val, ok := extractSeriesValue(series, rule.Agg)
+				if !ok {
+					continue
+				}
+				v := val
+				if observed == nil || isMoreSevere(v, *observed, rule.Op) {
+					observed = &v
+				}
+			}
+			if observed != nil {
+				breaching = compareOp(*observed, rule.Op, rule.Threshold)
+			}
+		}
+		summary := metricSummary(rule, "", observed, breaching)
+		return e.applyEvaluationLocked(ctx, evalOutcome{
+			rule:         rule,
+			groupKey:     "",
+			breaching:    breaching,
+			observed:     observed,
+			threshold:    new(rule.Threshold),
+			operator:     rule.Op,
+			summary:      summary,
+			effectiveFor: rule.For,
+			now:          now,
+		})
+	}
+
+	seenGroups := make(map[string]struct{})
+	var errs []error
+	if result != nil {
+		for _, series := range result.Series {
+			groupKey := formatGroupKey(rule.GroupBy, series.Labels)
+			seenGroups[groupKey] = struct{}{}
+
+			val, ok := extractSeriesValue(series, rule.Agg)
+			var observed *float64
+			var breaching bool
+			if ok {
+				v := val
+				observed = &v
+				breaching = compareOp(v, rule.Op, rule.Threshold)
+			}
+			summary := metricSummary(rule, groupKey, observed, breaching)
+			if err := e.applyEvaluationLocked(ctx, evalOutcome{
+				rule:         rule,
+				groupKey:     groupKey,
+				breaching:    breaching,
+				observed:     observed,
+				threshold:    new(rule.Threshold),
+				operator:     rule.Op,
+				summary:      summary,
+				effectiveFor: rule.For,
+				now:          now,
+			}); err != nil {
+				errs = append(errs, err)
+			}
+		}
+	}
+
+	for _, groupKey := range e.activeGroupsForRuleLocked(rule.ID) {
+		if _, seen := seenGroups[groupKey]; seen {
+			continue
+		}
+		summary := fmt.Sprintf("Metric %s (%s) has no active breach for %s", rule.Metric, rule.Agg, groupKey)
+		if err := e.applyEvaluationLocked(ctx, evalOutcome{
+			rule:         rule,
+			groupKey:     groupKey,
+			breaching:    false,
+			observed:     nil,
+			threshold:    new(rule.Threshold),
+			operator:     rule.Op,
+			summary:      summary,
+			effectiveFor: rule.For,
+			now:          now,
+		}); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
+}
+
+func (e *Evaluator) evaluateLogRateLocked(ctx context.Context, rule config.AlertRuleEntry, now time.Time) error {
+	window := rule.Window
+	if window <= 0 {
+		window = time.Minute
+	}
+
+	query := model.LogQuery{
+		Project:  rule.Project,
+		From:     now.Add(-window),
+		To:       now,
+		Search:   rule.Search,
+		Levels:   slices.Clone(rule.Levels),
+		Service:  rule.Service,
+		ServerID: rule.ServerID,
+		Limit:    logPageLimit,
+	}
+	if len(rule.Where) > 0 {
+		attrs := make(map[string]string)
+		for key, value := range rule.Where {
+			switch key {
+			case "service":
+				if query.Service == "" {
+					query.Service = value
+				}
+			case "server_id":
+				if query.ServerID == "" {
+					query.ServerID = value
+				}
+			case "environment":
+				query.Environment = value
+			case "release":
+				query.Release = value
+			default:
+				attrs[key] = value
+			}
+		}
+		if len(attrs) > 0 {
+			query.Attributes = attrs
+		}
+	}
+
+	var total int64
+	for range maxLogPaginationPages {
+		page, err := e.backend.QueryLogs(ctx, query)
+		if err != nil {
+			return fmt.Errorf("query logs: %w", err)
+		}
+		if page == nil {
+			break
+		}
+		total += int64(len(page.Logs))
+		if !page.HasMore || page.NextCursor == 0 || page.NextCursor == query.Cursor {
+			break
+		}
+		query.Cursor = page.NextCursor
+	}
+
+	observed := float64(total)
+	breaching := compareOp(observed, rule.Op, rule.Threshold)
+	summary := fmt.Sprintf("Matched %d logs in %s (threshold %s %s)", total, window, rule.Op, formatNumber(rule.Threshold))
+	return e.applyEvaluationLocked(ctx, evalOutcome{
+		rule:         rule,
+		groupKey:     "",
+		breaching:    breaching,
+		observed:     &observed,
+		threshold:    new(rule.Threshold),
+		operator:     rule.Op,
+		summary:      summary,
+		effectiveFor: rule.For,
+		now:          now,
+	})
+}
+
+func (e *Evaluator) evaluateNewIssueLocked(ctx context.Context, rule config.AlertRuleEntry, now time.Time) error {
+	query := model.IssueQuery{
+		Project: rule.Project,
+		Status:  model.IssueStatusUnresolved,
+		Service: rule.Service,
+		Search:  rule.Search,
+		Limit:   issueListLimit,
+	}
+	if len(rule.Levels) == 1 {
+		query.Level = rule.Levels[0]
+	}
+
+	issues, err := e.backend.ListIssues(ctx, query)
+	if err != nil {
+		return fmt.Errorf("list issues: %w", err)
+	}
+
+	seenGroups := make(map[string]struct{}, len(issues))
+	var errs []error
+	for _, issue := range issues {
+		if issue.Status != "" && issue.Status != model.IssueStatusUnresolved {
+			continue
+		}
+		if len(rule.Levels) > 0 && !slices.Contains(rule.Levels, issue.Level) {
+			continue
+		}
+		seenGroups[issue.GroupID] = struct{}{}
+
+		count := float64(issue.EventCount)
+		summary := fmt.Sprintf("Unresolved issue %s: %s (level=%s, events=%d)", issue.GroupID, issue.Title, issue.Level, issue.EventCount)
+		if err := e.applyEvaluationLocked(ctx, evalOutcome{
+			rule:         rule,
+			groupKey:     issue.GroupID,
+			breaching:    true,
+			observed:     &count,
+			summary:      summary,
+			effectiveFor: rule.For,
+			now:          now,
+		}); err != nil {
+			errs = append(errs, err)
+		}
+	}
+
+	for _, groupKey := range e.activeGroupsForRuleLocked(rule.ID) {
+		if _, stillOpen := seenGroups[groupKey]; stillOpen {
+			continue
+		}
+		summary := fmt.Sprintf("Issue %s is no longer unresolved", groupKey)
+		if err := e.applyEvaluationLocked(ctx, evalOutcome{
+			rule:         rule,
+			groupKey:     groupKey,
+			breaching:    false,
+			summary:      summary,
+			effectiveFor: rule.For,
+			now:          now,
+		}); err != nil {
+			errs = append(errs, err)
+		}
+	}
+
+	return errors.Join(errs...)
+}
+
+func (e *Evaluator) evaluateAbsenceLocked(ctx context.Context, rule config.AlertRuleEntry, now time.Time) error {
+	lookback := rule.Window
+	effectiveFor := rule.For
+	if lookback <= 0 {
+		if rule.For > 0 {
+			lookback = rule.For
+			// Querying the entire `for` window already proves sustained absence.
+			effectiveFor = 0
+		} else {
+			lookback = time.Minute
+		}
+	}
+
+	result, err := e.backend.QueryMetrics(ctx, model.MetricQuery{
+		Project:      rule.Project,
+		Name:         rule.Metric,
+		From:         now.Add(-lookback),
+		To:           now,
+		Step:         lookback,
+		Aggregations: []string{"count"},
+		Where:        maps.Clone(rule.Where),
+		GroupBy:      slices.Clone(rule.GroupBy),
+	})
+	if err != nil {
+		return fmt.Errorf("query metrics for absence: %w", err)
+	}
+
+	var totalSamples int64
+	if result != nil {
+		for _, series := range result.Series {
+			totalSamples += seriesSampleCount(series)
+		}
+	}
+
+	observed := float64(totalSamples)
+	breaching := totalSamples == 0
+	var summary string
+	if breaching {
+		summary = fmt.Sprintf("Metric %s produced zero samples in the last %s", rule.Metric, lookback)
+	} else {
+		summary = fmt.Sprintf("Metric %s reported %d samples in the last %s", rule.Metric, totalSamples, lookback)
+	}
+
+	return e.applyEvaluationLocked(ctx, evalOutcome{
+		rule:         rule,
+		groupKey:     "",
+		breaching:    breaching,
+		observed:     &observed,
+		threshold:    new(1.0),
+		operator:     "<",
+		summary:      summary,
+		effectiveFor: effectiveFor,
+		now:          now,
+	})
+}
+
+type evalOutcome struct {
+	rule         config.AlertRuleEntry
+	groupKey     string
+	breaching    bool
+	observed     *float64
+	threshold    *float64
+	operator     string
+	summary      string
+	effectiveFor time.Duration
+	now          time.Time
+}
+
+func (e *Evaluator) applyEvaluationLocked(ctx context.Context, out evalOutcome) error {
+	key := stateKey{ruleID: out.rule.ID, groupKey: out.groupKey}
+	prev, exists := e.states[key]
+	if !exists {
+		prev = model.AlertState{
+			RuleID:   out.rule.ID,
+			GroupKey: out.groupKey,
+			State:    model.AlertStatusOK,
+			Severity: effectiveSeverity(out.rule.Severity),
+			Since:    out.now,
+		}
+	}
+
+	next := prev
+	next.Severity = effectiveSeverity(out.rule.Severity)
+	next.LastEval = out.now
+	next.LastValue = cloneFloatPtr(out.observed)
+	next.LastMessage = out.summary
+
+	var (
+		recordTransition bool
+		fromState        = prev.State
+		toState          = prev.State
+		shouldNotify     bool
+		notifyTransition string
+	)
+
+	if out.breaching {
+		switch prev.State {
+		case model.AlertStatusOK:
+			if out.effectiveFor <= 0 {
+				next.State = model.AlertStatusFiring
+				next.Since = out.now
+				toState = model.AlertStatusFiring
+				recordTransition = true
+				shouldNotify = true
+				notifyTransition = TransitionFiring
+			} else {
+				next.State = model.AlertStatusPending
+				next.Since = out.now
+				toState = model.AlertStatusPending
+				recordTransition = true
+			}
+		case model.AlertStatusPending:
+			if out.now.Sub(prev.Since) >= out.effectiveFor {
+				next.State = model.AlertStatusFiring
+				next.Since = out.now
+				toState = model.AlertStatusFiring
+				recordTransition = true
+				shouldNotify = true
+				notifyTransition = TransitionFiring
+			}
+		case model.AlertStatusFiring:
+			repeat := out.rule.RepeatInterval
+			if repeat <= 0 {
+				repeat = config.DefaultRepeatInterval
+			}
+			if prev.LastNotified.IsZero() || out.now.Sub(prev.LastNotified) >= repeat {
+				toState = model.AlertStatusFiring
+				recordTransition = true
+				shouldNotify = true
+				notifyTransition = TransitionFiring
+			}
+		}
+	} else {
+		switch prev.State {
+		case model.AlertStatusPending:
+			next.State = model.AlertStatusOK
+			next.Since = out.now
+			toState = model.AlertStatusOK
+			recordTransition = true
+		case model.AlertStatusFiring:
+			next.State = model.AlertStatusOK
+			next.Since = out.now
+			toState = model.AlertStatusOK
+			recordTransition = true
+			if out.rule.NotifyResolved {
+				shouldNotify = true
+				notifyTransition = TransitionResolved
+			}
+		case model.AlertStatusOK:
+			if !exists {
+				next.Since = out.now
+			}
+		}
+	}
+
+	var (
+		notified    bool
+		notifyError string
+		notifyErr   error
+	)
+	if shouldNotify {
+		notif := Notification{
+			RuleID:        out.rule.ID,
+			RuleType:      out.rule.Type,
+			Severity:      effectiveSeverity(out.rule.Severity),
+			Project:       out.rule.Project,
+			GroupKey:      out.groupKey,
+			Transition:    notifyTransition,
+			ObservedValue: cloneFloatPtr(out.observed),
+			Threshold:     cloneFloatPtr(out.threshold),
+			Operator:      out.operator,
+			Summary:       out.summary,
+			TriageCommand: buildTriageCommand(out.rule, out.groupKey),
+			MentionRoleID: out.rule.MentionRoleID,
+			Timestamp:     out.now,
+		}
+		if err := e.notifier.Notify(ctx, notif); err != nil {
+			notifyErr = err
+			notifyError = err.Error()
+		} else {
+			notified = true
+			next.LastNotified = out.now
+		}
+	}
+
+	e.states[key] = next
+
+	var storeErrs []error
+	if e.store != nil {
+		if err := e.store.SaveAlertState(ctx, next); err != nil {
+			storeErrs = append(storeErrs, fmt.Errorf("save alert state: %w", err))
+		}
+		if recordTransition {
+			transition := model.AlertTransition{
+				RuleID:       out.rule.ID,
+				GroupKey:     out.groupKey,
+				TransitionAt: out.now,
+				FromState:    fromState,
+				ToState:      toState,
+				Value:        cloneFloatPtr(out.observed),
+				Summary:      out.summary,
+				Notified:     notified,
+				NotifyError:  notifyError,
+			}
+			if err := e.store.AppendAlertTransition(ctx, transition); err != nil {
+				storeErrs = append(storeErrs, fmt.Errorf("append alert transition: %w", err))
+			}
+		}
+	}
+
+	if notifyErr != nil {
+		storeErrs = append(storeErrs, fmt.Errorf("notify: %w", notifyErr))
+	}
+	return errors.Join(storeErrs...)
+}
+
+func (e *Evaluator) activeGroupsForRuleLocked(ruleID string) []string {
+	var groups []string
+	for key, state := range e.states {
+		if key.ruleID != ruleID || key.groupKey == "" {
+			continue
+		}
+		if state.State == model.AlertStatusPending || state.State == model.AlertStatusFiring {
+			groups = append(groups, key.groupKey)
+		}
+	}
+	slices.Sort(groups)
+	return groups
+}
+
+func extractSeriesValue(series model.MetricSeriesResult, agg string) (float64, bool) {
+	hasSamples := len(series.Points) == 0
+	for _, pt := range series.Points {
+		if pt.Count > 0 || len(pt.Values) > 0 {
+			hasSamples = true
+			break
+		}
+	}
+	if hasSamples && len(series.Summary) > 0 {
+		if val, ok := series.Summary[agg]; ok {
+			return val, true
+		}
+	}
+	for index := len(series.Points) - 1; index >= 0; index-- {
+		pt := series.Points[index]
+		if val, ok := pt.Values[agg]; ok {
+			return val, true
+		}
+	}
+	return 0, false
+}
+
+func seriesSampleCount(series model.MetricSeriesResult) int64 {
+	var total int64
+	for _, pt := range series.Points {
+		if pt.Count > 0 {
+			total += pt.Count
+			continue
+		}
+		if val, ok := pt.Values["count"]; ok && val > 0 {
+			total += int64(val)
+		}
+	}
+	if total == 0 && len(series.Points) == 0 && len(series.Summary) > 0 {
+		if val, ok := series.Summary["count"]; ok && val > 0 {
+			total = int64(val)
+		}
+	}
+	return total
+}
+
+func compareOp(value float64, op string, threshold float64) bool {
+	switch op {
+	case ">":
+		return value > threshold
+	case ">=":
+		return value >= threshold
+	case "<":
+		return value < threshold
+	case "<=":
+		return value <= threshold
+	case "==":
+		return value == threshold
+	default:
+		return false
+	}
+}
+
+func isMoreSevere(candidate, current float64, op string) bool {
+	switch op {
+	case "<", "<=":
+		return candidate < current
+	default:
+		return candidate > current
+	}
+}
+
+func formatGroupKey(groupBy []string, labels map[string]string) string {
+	keys := slices.Clone(groupBy)
+	slices.Sort(keys)
+	parts := make([]string, 0, len(keys))
+	for _, key := range keys {
+		parts = append(parts, fmt.Sprintf("%s=%s", key, labels[key]))
+	}
+	return strings.Join(parts, ",")
+}
+
+func metricSummary(rule config.AlertRuleEntry, groupKey string, observed *float64, breaching bool) string {
+	target := ""
+	if groupKey != "" {
+		target = " [" + groupKey + "]"
+	}
+	if observed == nil {
+		return fmt.Sprintf("Metric %s (%s)%s has no samples in %s", rule.Metric, rule.Agg, target, rule.Window)
+	}
+	stateWord := "within threshold"
+	if breaching {
+		stateWord = "breached threshold"
+	}
+	return fmt.Sprintf(
+		"Metric %s (%s)%s = %s %s (%s %s)",
+		rule.Metric,
+		rule.Agg,
+		target,
+		formatNumber(*observed),
+		stateWord,
+		rule.Op,
+		formatNumber(rule.Threshold),
+	)
+}
+
+func buildTriageCommand(rule config.AlertRuleEntry, groupKey string) string {
+	switch rule.Type {
+	case "metric_threshold", "absence":
+		parts := []string{"observe", "metrics", "query", rule.Metric}
+		if rule.Project != "" {
+			parts = append(parts, "--project", rule.Project)
+		}
+		where := make(map[string]string, len(rule.Where))
+		maps.Copy(where, rule.Where)
+		if groupKey != "" {
+			for pair := range strings.SplitSeq(groupKey, ",") {
+				if key, val, ok := strings.Cut(pair, "="); ok && key != "" && val != "" {
+					where[key] = val
+				}
+			}
+		}
+		for _, key := range slices.Sorted(maps.Keys(where)) {
+			parts = append(parts, "--where", fmt.Sprintf("%s=%s", key, where[key]))
+		}
+		if rule.Agg != "" {
+			parts = append(parts, "--agg", rule.Agg)
+		}
+		parts = append(parts, "--since", "1h")
+		return strings.Join(parts, " ")
+
+	case "log_rate":
+		parts := []string{"observe", "logs", "query"}
+		if rule.Project != "" {
+			parts = append(parts, "--project", rule.Project)
+		}
+		if rule.Service != "" {
+			parts = append(parts, "--service", rule.Service)
+		}
+		if rule.ServerID != "" {
+			parts = append(parts, "--server", rule.ServerID)
+		}
+		if len(rule.Levels) > 0 {
+			parts = append(parts, "--level", strings.Join(rule.Levels, ","))
+		}
+		if rule.Search != "" {
+			parts = append(parts, "--q", fmt.Sprintf("%q", rule.Search))
+		}
+		parts = append(parts, "--since", "1h")
+		return strings.Join(parts, " ")
+
+	case "new_issue":
+		parts := []string{"observe", "issues", "list"}
+		if rule.Project != "" {
+			parts = append(parts, "--project", rule.Project)
+		}
+		if rule.Service != "" {
+			parts = append(parts, "--service", rule.Service)
+		}
+		parts = append(parts, "--status", "unresolved")
+		return strings.Join(parts, " ")
+
+	default:
+		return "observe alerts list"
+	}
+}
+
+func effectiveSeverity(severity string) string {
+	if strings.TrimSpace(severity) == "" {
+		return "warning"
+	}
+	return strings.ToLower(strings.TrimSpace(severity))
+}
+
+func cloneFloatPtr(value *float64) *float64 {
+	if value == nil {
+		return nil
+	}
+	return new(*value)
+}

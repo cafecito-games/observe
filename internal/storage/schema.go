@@ -1,0 +1,295 @@
+// Copyright (c) 2026 Cafecito Games LLC
+// SPDX-License-Identifier: MIT
+
+package storage
+
+import (
+	"database/sql"
+	"fmt"
+	"path/filepath"
+	"strings"
+
+	_ "modernc.org/sqlite" // Pure-Go SQLite driver ("sqlite").
+)
+
+const metaSchemaSQL = `
+CREATE TABLE IF NOT EXISTS metric_series (
+    series_id       INTEGER PRIMARY KEY,
+    project_id      TEXT NOT NULL,
+    name            TEXT NOT NULL,
+    metric_type     TEXT NOT NULL,
+    unit            TEXT NOT NULL DEFAULT '',
+    service         TEXT NOT NULL DEFAULT '',
+    server_id       TEXT NOT NULL DEFAULT '',
+    environment     TEXT NOT NULL DEFAULT '',
+    release         TEXT NOT NULL DEFAULT '',
+    attrs_canonical TEXT NOT NULL,
+    attrs_hash      BLOB NOT NULL,
+    first_seen_ts   INTEGER NOT NULL,
+    last_seen_ts    INTEGER NOT NULL,
+    UNIQUE(project_id, name, metric_type, unit, attrs_hash)
+);
+CREATE INDEX IF NOT EXISTS idx_series_lookup ON metric_series(project_id, name, service, server_id, environment);
+
+CREATE TABLE IF NOT EXISTS issue_groups (
+    group_id        TEXT PRIMARY KEY,
+    project_id      TEXT NOT NULL,
+    status          TEXT NOT NULL DEFAULT 'unresolved',
+    level           TEXT NOT NULL,
+    title           TEXT NOT NULL,
+    culprit         TEXT NOT NULL DEFAULT '',
+    service         TEXT NOT NULL DEFAULT '',
+    first_seen_ns   INTEGER NOT NULL,
+    last_seen_ns    INTEGER NOT NULL,
+    event_count     INTEGER NOT NULL DEFAULT 1,
+    last_event_id   TEXT NOT NULL,
+    last_release    TEXT NOT NULL DEFAULT '',
+    last_env        TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_issues_list ON issue_groups(project_id, status, last_seen_ns DESC);
+
+CREATE TABLE IF NOT EXISTS alert_states (
+    rule_id          TEXT NOT NULL,
+    group_key        TEXT NOT NULL DEFAULT '',
+    state            TEXT NOT NULL,
+    severity         TEXT NOT NULL DEFAULT '',
+    since_ts         INTEGER NOT NULL,
+    last_eval_ts     INTEGER NOT NULL,
+    last_notified_ts INTEGER NOT NULL DEFAULT 0,
+    last_value       REAL,
+    last_message     TEXT NOT NULL DEFAULT '',
+    PRIMARY KEY (rule_id, group_key)
+);
+
+CREATE TABLE IF NOT EXISTS alert_history (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    rule_id         TEXT NOT NULL,
+    group_key       TEXT NOT NULL DEFAULT '',
+    transition_ts   INTEGER NOT NULL,
+    from_state      TEXT NOT NULL,
+    to_state        TEXT NOT NULL,
+    value           REAL,
+    summary         TEXT NOT NULL,
+    notified        INTEGER NOT NULL DEFAULT 0,
+    notify_error    TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_alert_history_ts ON alert_history(transition_ts DESC);
+
+CREATE TABLE IF NOT EXISTS archive_manifest (
+    day                  TEXT PRIMARY KEY,
+    sealed_at            INTEGER NOT NULL DEFAULT 0,
+    partition_uploaded   INTEGER NOT NULL DEFAULT 0,
+    attachments_uploaded INTEGER NOT NULL DEFAULT 0,
+    uploaded_at          INTEGER NOT NULL DEFAULT 0
+);
+`
+
+const partitionSchemaSQL = `
+CREATE TABLE IF NOT EXISTS metric_buckets_10s (
+    series_id   INTEGER NOT NULL,
+    bucket_ts   INTEGER NOT NULL,
+    count       INTEGER NOT NULL,
+    sum         REAL NOT NULL,
+    min         REAL NOT NULL,
+    max         REAL NOT NULL,
+    last        REAL NOT NULL,
+    sketch      BLOB,
+    PRIMARY KEY (series_id, bucket_ts)
+) WITHOUT ROWID;
+
+CREATE TABLE IF NOT EXISTS metric_buckets_1m (
+    series_id   INTEGER NOT NULL,
+    bucket_ts   INTEGER NOT NULL,
+    count       INTEGER NOT NULL,
+    sum         REAL NOT NULL,
+    min         REAL NOT NULL,
+    max         REAL NOT NULL,
+    last        REAL NOT NULL,
+    sketch      BLOB,
+    PRIMARY KEY (series_id, bucket_ts)
+) WITHOUT ROWID;
+
+CREATE TABLE IF NOT EXISTS logs (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts_ns       INTEGER NOT NULL,
+    project_id  TEXT NOT NULL,
+    level       TEXT NOT NULL,
+    severity    INTEGER NOT NULL,
+    service     TEXT NOT NULL DEFAULT '',
+    server_id   TEXT NOT NULL DEFAULT '',
+    environment TEXT NOT NULL DEFAULT '',
+    release     TEXT NOT NULL DEFAULT '',
+    trace_id    TEXT NOT NULL DEFAULT '',
+    span_id     TEXT NOT NULL DEFAULT '',
+    body        TEXT NOT NULL,
+    attrs_json  TEXT NOT NULL DEFAULT '{}'
+);
+CREATE INDEX IF NOT EXISTS idx_logs_ts ON logs(project_id, ts_ns DESC);
+CREATE INDEX IF NOT EXISTS idx_logs_filter ON logs(project_id, service, server_id, level, ts_ns DESC);
+CREATE INDEX IF NOT EXISTS idx_logs_trace ON logs(trace_id) WHERE trace_id != '';
+
+CREATE VIRTUAL TABLE IF NOT EXISTS logs_fts USING fts5(
+    body,
+    attrs_json,
+    content='logs',
+    content_rowid='id',
+    tokenize='unicode61'
+);
+
+CREATE TRIGGER IF NOT EXISTS logs_ai AFTER INSERT ON logs BEGIN
+    INSERT INTO logs_fts(rowid, body, attrs_json) VALUES (new.id, new.body, new.attrs_json);
+END;
+
+CREATE TABLE IF NOT EXISTS events (
+    event_id        TEXT PRIMARY KEY,
+    group_id        TEXT NOT NULL,
+    ts_ns           INTEGER NOT NULL,
+    project_id      TEXT NOT NULL,
+    level           TEXT NOT NULL,
+    service         TEXT NOT NULL DEFAULT '',
+    server_id       TEXT NOT NULL DEFAULT '',
+    environment     TEXT NOT NULL DEFAULT '',
+    release         TEXT NOT NULL DEFAULT '',
+    title           TEXT NOT NULL,
+    exception_type  TEXT NOT NULL DEFAULT '',
+    exception_value TEXT NOT NULL DEFAULT '',
+    trace_id        TEXT NOT NULL DEFAULT '',
+    tags_json       TEXT NOT NULL DEFAULT '{}',
+    payload_zstd    BLOB NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_events_group ON events(group_id, ts_ns DESC);
+CREATE INDEX IF NOT EXISTS idx_events_proj ON events(project_id, ts_ns DESC);
+
+CREATE TABLE IF NOT EXISTS attachments (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    event_id        TEXT NOT NULL,
+    project_id      TEXT NOT NULL,
+    ts_ns           INTEGER NOT NULL,
+    filename        TEXT NOT NULL,
+    content_type    TEXT NOT NULL DEFAULT '',
+    attachment_type TEXT NOT NULL DEFAULT 'event.attachment',
+    size_bytes      INTEGER NOT NULL,
+    sha256          TEXT NOT NULL,
+    rel_path        TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_attachments_event ON attachments(event_id);
+
+CREATE TABLE IF NOT EXISTS feedback (
+    id                  TEXT PRIMARY KEY,
+    associated_event_id TEXT NOT NULL DEFAULT '',
+    project_id          TEXT NOT NULL,
+    ts_ns               INTEGER NOT NULL,
+    name                TEXT NOT NULL DEFAULT '',
+    message             TEXT NOT NULL,
+    release             TEXT NOT NULL DEFAULT '',
+    environment         TEXT NOT NULL DEFAULT '',
+    payload_json        TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_feedback_ts ON feedback(project_id, ts_ns DESC);
+
+CREATE TABLE IF NOT EXISTS transactions (
+    event_id        TEXT PRIMARY KEY,
+    trace_id        TEXT NOT NULL,
+    span_id         TEXT NOT NULL,
+    ts_ns           INTEGER NOT NULL,
+    project_id      TEXT NOT NULL,
+    name            TEXT NOT NULL,
+    op              TEXT NOT NULL DEFAULT '',
+    status          TEXT NOT NULL DEFAULT '',
+    duration_ms     REAL NOT NULL,
+    service         TEXT NOT NULL DEFAULT '',
+    server_id       TEXT NOT NULL DEFAULT '',
+    environment     TEXT NOT NULL DEFAULT '',
+    release         TEXT NOT NULL DEFAULT '',
+    span_count      INTEGER NOT NULL DEFAULT 0,
+    tags_json       TEXT NOT NULL DEFAULT '{}',
+    payload_zstd    BLOB NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_tx_proj ON transactions(project_id, ts_ns DESC);
+CREATE INDEX IF NOT EXISTS idx_tx_trace ON transactions(trace_id);
+
+CREATE TABLE IF NOT EXISTS session_rollups (
+    project_id  TEXT NOT NULL,
+    bucket_hour INTEGER NOT NULL,
+    release     TEXT NOT NULL,
+    environment TEXT NOT NULL,
+    total       INTEGER NOT NULL DEFAULT 0,
+    ok          INTEGER NOT NULL DEFAULT 0,
+    errored     INTEGER NOT NULL DEFAULT 0,
+    crashed     INTEGER NOT NULL DEFAULT 0,
+    abnormal    INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (project_id, bucket_hour, release, environment)
+) WITHOUT ROWID;
+`
+
+const partitionSeriesSnapshotSQL = `
+CREATE TABLE IF NOT EXISTS metric_series (
+    series_id       INTEGER PRIMARY KEY,
+    project_id      TEXT NOT NULL,
+    name            TEXT NOT NULL,
+    metric_type     TEXT NOT NULL,
+    unit            TEXT NOT NULL DEFAULT '',
+    service         TEXT NOT NULL DEFAULT '',
+    server_id       TEXT NOT NULL DEFAULT '',
+    environment     TEXT NOT NULL DEFAULT '',
+    release         TEXT NOT NULL DEFAULT '',
+    attrs_canonical TEXT NOT NULL,
+    attrs_hash      BLOB NOT NULL,
+    first_seen_ts   INTEGER NOT NULL,
+    last_seen_ts    INTEGER NOT NULL
+);
+`
+
+func sqliteFileDSN(path string, queryParams []string) string {
+	slashPath := filepath.ToSlash(path)
+	escaped := strings.ReplaceAll(slashPath, "?", "%3F")
+	escaped = strings.ReplaceAll(escaped, "#", "%23")
+	return "file:" + escaped + "?" + strings.Join(queryParams, "&")
+}
+
+func openWriterDB(path string) (*sql.DB, error) {
+	params := []string{
+		"_pragma=journal_mode(WAL)",
+		"_pragma=synchronous(NORMAL)",
+		"_pragma=busy_timeout(5000)",
+		"_pragma=temp_store(MEMORY)",
+		"_pragma=cache_size(-16000)",
+		"_pragma=wal_autocheckpoint(2000)",
+		"_pragma=mmap_size(0)",
+	}
+	db, err := sql.Open("sqlite", sqliteFileDSN(path, params))
+	if err != nil {
+		return nil, fmt.Errorf("open writer sqlite %q: %w", path, err)
+	}
+	db.SetMaxOpenConns(1)
+	db.SetMaxIdleConns(1)
+	if err := db.Ping(); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("ping writer sqlite %q: %w", path, err)
+	}
+	return db, nil
+}
+
+func openReaderDB(path string, immutable bool) (*sql.DB, error) {
+	params := []string{
+		"mode=ro",
+		"_pragma=query_only(ON)",
+		"_pragma=busy_timeout(5000)",
+		"_pragma=cache_size(-8000)",
+		"_pragma=mmap_size(0)",
+	}
+	if immutable {
+		params = append(params, "immutable=1")
+	}
+	db, err := sql.Open("sqlite", sqliteFileDSN(path, params))
+	if err != nil {
+		return nil, fmt.Errorf("open reader sqlite %q: %w", path, err)
+	}
+	db.SetMaxOpenConns(4)
+	db.SetMaxIdleConns(4)
+	if err := db.Ping(); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("ping reader sqlite %q: %w", path, err)
+	}
+	return db, nil
+}

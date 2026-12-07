@@ -1,0 +1,33 @@
+# Binaries and build outputs
+/bin/
+/dist/
+/observe
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+*.test
+*.out
+
+# Runtime data
+*.db
+*.db-wal
+*.db-shm
+*.db.zst
+
+# Coverage and profiles
+coverage*.txt
+*.prof
+*.pprof
+cpu.out
+mem.out
+
+# Editor and OS files
+.DS_Store
+.idea/
+.vscode/
+*.swp
+*.swo
+
+.worktrees/

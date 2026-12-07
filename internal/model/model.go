@@ -1,0 +1,439 @@
+// Copyright (c) 2026 Cafecito Games LLC
+// SPDX-License-Identifier: MIT
+
+package model
+
+import (
+	"context"
+	"encoding/json"
+	"time"
+)
+
+// MetricType represents the Sentry trace metric kind.
+type MetricType string
+
+const (
+	MetricTypeCounter      MetricType = "counter"
+	MetricTypeGauge        MetricType = "gauge"
+	MetricTypeDistribution MetricType = "distribution"
+)
+
+// IssueStatus represents the lifecycle state of a grouped issue.
+type IssueStatus string
+
+const (
+	IssueStatusUnresolved IssueStatus = "unresolved"
+	IssueStatusResolved   IssueStatus = "resolved"
+	IssueStatusIgnored    IssueStatus = "ignored"
+)
+
+// AlertStatus represents the state machine status of an alert rule.
+type AlertStatus string
+
+const (
+	AlertStatusOK      AlertStatus = "ok"
+	AlertStatusPending AlertStatus = "pending"
+	AlertStatusFiring  AlertStatus = "firing"
+)
+
+// ProjectSummary describes a configured project and its observed activity.
+type ProjectSummary struct {
+	ID             string   `json:"id"`
+	Slug           string   `json:"slug"`
+	StripIP        bool     `json:"strip_ip"`
+	AllowedOrigins []string `json:"allowed_origins,omitempty"`
+}
+
+// MetricSample is a single decoded Sentry trace_metric data point.
+type MetricSample struct {
+	Timestamp   time.Time      `json:"timestamp"`
+	ProjectID   string         `json:"project_id"`
+	Name        string         `json:"name"`
+	Type        MetricType     `json:"type"`
+	Value       float64        `json:"value"`
+	Unit        string         `json:"unit,omitempty"`
+	Service     string         `json:"service,omitempty"`
+	ServerID    string         `json:"server_id,omitempty"`
+	Environment string         `json:"environment,omitempty"`
+	Release     string         `json:"release,omitempty"`
+	TraceID     string         `json:"trace_id,omitempty"`
+	SpanID      string         `json:"span_id,omitempty"`
+	Attributes  map[string]any `json:"attributes,omitempty"`
+}
+
+// MetricNameInfo describes an ingested metric and its known attribute values.
+type MetricNameInfo struct {
+	ProjectID  string              `json:"project_id"`
+	Name       string              `json:"name"`
+	Type       MetricType          `json:"type"`
+	Unit       string              `json:"unit,omitempty"`
+	Series     int                 `json:"series"`
+	Attributes map[string][]string `json:"attributes,omitempty"`
+}
+
+// MetricQuery specifies a time-series metric query.
+type MetricQuery struct {
+	Project      string            `json:"project,omitempty"`
+	Name         string            `json:"name"`
+	From         time.Time         `json:"from"`
+	To           time.Time         `json:"to"`
+	Step         time.Duration     `json:"step"`
+	Aggregations []string          `json:"aggregations"` // avg, sum, min, max, last, count, rate, p50, p90, p95, p99
+	Where        map[string]string `json:"where,omitempty"`
+	GroupBy      []string          `json:"group_by,omitempty"`
+	Top          int               `json:"top,omitempty"`
+}
+
+// MetricPoint is a single time bucket in a metric query response.
+type MetricPoint struct {
+	Timestamp time.Time          `json:"timestamp"`
+	Values    map[string]float64 `json:"values"`
+	Count     int64              `json:"count"`
+}
+
+// MetricSeriesResult is one grouped series returned by QueryMetrics.
+type MetricSeriesResult struct {
+	Name    string             `json:"name"`
+	Type    MetricType         `json:"type"`
+	Unit    string             `json:"unit,omitempty"`
+	Labels  map[string]string  `json:"labels,omitempty"`
+	Points  []MetricPoint      `json:"points"`
+	Summary map[string]float64 `json:"summary,omitempty"`
+}
+
+// MetricQueryResult is the response envelope for metric queries.
+type MetricQueryResult struct {
+	Name   string               `json:"name"`
+	From   time.Time            `json:"from"`
+	To     time.Time            `json:"to"`
+	Step   time.Duration        `json:"step"`
+	Series []MetricSeriesResult `json:"series"`
+}
+
+// LogRecord is a single decoded Sentry structured log record.
+type LogRecord struct {
+	ID          int64          `json:"id,omitempty"`
+	Timestamp   time.Time      `json:"timestamp"`
+	ProjectID   string         `json:"project_id"`
+	Level       string         `json:"level"`
+	Severity    int            `json:"severity"`
+	Service     string         `json:"service,omitempty"`
+	ServerID    string         `json:"server_id,omitempty"`
+	Environment string         `json:"environment,omitempty"`
+	Release     string         `json:"release,omitempty"`
+	TraceID     string         `json:"trace_id,omitempty"`
+	SpanID      string         `json:"span_id,omitempty"`
+	Body        string         `json:"body"`
+	Attributes  map[string]any `json:"attributes,omitempty"`
+}
+
+// LogQuery filters structured logs across partitions.
+type LogQuery struct {
+	Project     string            `json:"project,omitempty"`
+	From        time.Time         `json:"from"`
+	To          time.Time         `json:"to"`
+	Search      string            `json:"q,omitempty"`
+	Levels      []string          `json:"levels,omitempty"`
+	Service     string            `json:"service,omitempty"`
+	ServerID    string            `json:"server_id,omitempty"`
+	Environment string            `json:"environment,omitempty"`
+	Release     string            `json:"release,omitempty"`
+	TraceID     string            `json:"trace_id,omitempty"`
+	Attributes  map[string]string `json:"attributes,omitempty"`
+	Limit       int               `json:"limit,omitempty"`
+	Cursor      int64             `json:"cursor,omitempty"`
+}
+
+// LogPage is a paginated log query result.
+type LogPage struct {
+	Logs       []LogRecord `json:"logs"`
+	NextCursor int64       `json:"next_cursor,omitempty"`
+	HasMore    bool        `json:"has_more"`
+}
+
+// EventRecord is a decoded Sentry error/message event.
+type EventRecord struct {
+	EventID        string            `json:"event_id"`
+	GroupID        string            `json:"group_id"`
+	Timestamp      time.Time         `json:"timestamp"`
+	ProjectID      string            `json:"project_id"`
+	Level          string            `json:"level"`
+	Service        string            `json:"service,omitempty"`
+	ServerID       string            `json:"server_id,omitempty"`
+	Environment    string            `json:"environment,omitempty"`
+	Release        string            `json:"release,omitempty"`
+	Title          string            `json:"title"`
+	Culprit        string            `json:"culprit,omitempty"`
+	ExceptionType  string            `json:"exception_type,omitempty"`
+	ExceptionValue string            `json:"exception_value,omitempty"`
+	TraceID        string            `json:"trace_id,omitempty"`
+	Tags           map[string]string `json:"tags,omitempty"`
+	RawPayload     json.RawMessage   `json:"payload,omitempty"`
+	Attachments    []AttachmentMeta  `json:"attachments,omitempty"`
+}
+
+// IssueGroup represents a fingerprinted error issue in meta.db.
+type IssueGroup struct {
+	GroupID     string      `json:"group_id"`
+	ProjectID   string      `json:"project_id"`
+	Status      IssueStatus `json:"status"`
+	Level       string      `json:"level"`
+	Title       string      `json:"title"`
+	Culprit     string      `json:"culprit,omitempty"`
+	Service     string      `json:"service,omitempty"`
+	FirstSeen   time.Time   `json:"first_seen"`
+	LastSeen    time.Time   `json:"last_seen"`
+	EventCount  int64       `json:"event_count"`
+	LastEventID string      `json:"last_event_id"`
+	LastRelease string      `json:"last_release,omitempty"`
+	LastEnv     string      `json:"last_env,omitempty"`
+}
+
+// IssueQuery filters issue groups.
+type IssueQuery struct {
+	Project string      `json:"project,omitempty"`
+	Status  IssueStatus `json:"status,omitempty"`
+	Level   string      `json:"level,omitempty"`
+	Service string      `json:"service,omitempty"`
+	Search  string      `json:"q,omitempty"`
+	Limit   int         `json:"limit,omitempty"`
+}
+
+// IssueDetail pairs an IssueGroup with its recent events.
+type IssueDetail struct {
+	Issue  IssueGroup    `json:"issue"`
+	Events []EventRecord `json:"events"`
+}
+
+// AttachmentMeta is metadata for an event attachment stored on disk.
+type AttachmentMeta struct {
+	ID             int64     `json:"id,omitempty"`
+	EventID        string    `json:"event_id"`
+	ProjectID      string    `json:"project_id"`
+	Timestamp      time.Time `json:"timestamp"`
+	Filename       string    `json:"filename"`
+	ContentType    string    `json:"content_type,omitempty"`
+	AttachmentType string    `json:"attachment_type,omitempty"`
+	SizeBytes      int64     `json:"size_bytes"`
+	SHA256         string    `json:"sha256"`
+	RelPath        string    `json:"rel_path,omitempty"`
+}
+
+// AttachmentInput carries an incoming attachment payload before persistence.
+type AttachmentInput struct {
+	EventID        string
+	ProjectID      string
+	Timestamp      time.Time
+	Filename       string
+	ContentType    string
+	AttachmentType string
+	Data           []byte
+}
+
+// FeedbackRecord stores a Sentry v2 feedback or legacy user_report entry.
+type FeedbackRecord struct {
+	ID                string          `json:"id"`
+	AssociatedEventID string          `json:"associated_event_id,omitempty"`
+	ProjectID         string          `json:"project_id"`
+	Timestamp         time.Time       `json:"timestamp"`
+	Name              string          `json:"name,omitempty"`
+	Message           string          `json:"message"`
+	Release           string          `json:"release,omitempty"`
+	Environment       string          `json:"environment,omitempty"`
+	Payload           json.RawMessage `json:"payload,omitempty"`
+}
+
+// FeedbackQuery filters feedback records.
+type FeedbackQuery struct {
+	Project string    `json:"project,omitempty"`
+	From    time.Time `json:"from"`
+	To      time.Time `json:"to"`
+	Search  string    `json:"q,omitempty"`
+	Limit   int       `json:"limit,omitempty"`
+}
+
+// TransactionRecord stores a Sentry performance transaction and its spans.
+type TransactionRecord struct {
+	EventID     string            `json:"event_id"`
+	TraceID     string            `json:"trace_id"`
+	SpanID      string            `json:"span_id"`
+	Timestamp   time.Time         `json:"timestamp"`
+	ProjectID   string            `json:"project_id"`
+	Name        string            `json:"name"`
+	Op          string            `json:"op,omitempty"`
+	Status      string            `json:"status,omitempty"`
+	DurationMs  float64           `json:"duration_ms"`
+	Service     string            `json:"service,omitempty"`
+	ServerID    string            `json:"server_id,omitempty"`
+	Environment string            `json:"environment,omitempty"`
+	Release     string            `json:"release,omitempty"`
+	SpanCount   int               `json:"span_count"`
+	Tags        map[string]string `json:"tags,omitempty"`
+	RawPayload  json.RawMessage   `json:"payload,omitempty"`
+}
+
+// TransactionQuery filters performance transactions.
+type TransactionQuery struct {
+	Project       string    `json:"project,omitempty"`
+	From          time.Time `json:"from"`
+	To            time.Time `json:"to"`
+	Op            string    `json:"op,omitempty"`
+	Name          string    `json:"name,omitempty"`
+	Service       string    `json:"service,omitempty"`
+	ServerID      string    `json:"server_id,omitempty"`
+	MinDurationMs float64   `json:"min_ms,omitempty"`
+	Limit         int       `json:"limit,omitempty"`
+}
+
+// TraceBundle correlates transactions, logs, and events for a single trace_id.
+type TraceBundle struct {
+	TraceID      string              `json:"trace_id"`
+	Transactions []TransactionRecord `json:"transactions"`
+	Logs         []LogRecord         `json:"logs"`
+	Events       []EventRecord       `json:"events"`
+}
+
+// SessionUpdate represents one incoming release-health session event.
+type SessionUpdate struct {
+	ProjectID   string
+	Timestamp   time.Time
+	Release     string
+	Environment string
+	Status      string // ok, exited, errored, crashed, abnormal
+}
+
+// SessionRollup represents hourly aggregated release-health counts.
+type SessionRollup struct {
+	ProjectID     string    `json:"project_id"`
+	BucketHour    time.Time `json:"bucket_hour"`
+	Release       string    `json:"release"`
+	Environment   string    `json:"environment"`
+	Total         int64     `json:"total"`
+	OK            int64     `json:"ok"`
+	Errored       int64     `json:"errored"`
+	Crashed       int64     `json:"crashed"`
+	Abnormal      int64     `json:"abnormal"`
+	CrashFreeRate float64   `json:"crash_free_rate"`
+}
+
+// SessionQuery filters release-health session rollups.
+type SessionQuery struct {
+	Project     string    `json:"project,omitempty"`
+	From        time.Time `json:"from"`
+	To          time.Time `json:"to"`
+	Release     string    `json:"release,omitempty"`
+	Environment string    `json:"environment,omitempty"`
+}
+
+// ClientReportDiscard represents SDK-reported discarded telemetry items.
+type ClientReportDiscard struct {
+	ProjectID string `json:"project_id"`
+	Reason    string `json:"reason"`
+	Category  string `json:"category"`
+	Quantity  int64  `json:"quantity"`
+}
+
+// AlertState tracks the live evaluation state of a rule (or rule+group).
+type AlertState struct {
+	RuleID       string      `json:"rule_id"`
+	GroupKey     string      `json:"group_key,omitempty"`
+	State        AlertStatus `json:"state"`
+	Severity     string      `json:"severity,omitempty"`
+	Since        time.Time   `json:"since"`
+	LastEval     time.Time   `json:"last_eval"`
+	LastNotified time.Time   `json:"last_notified,omitzero"`
+	LastValue    *float64    `json:"last_value,omitempty"`
+	LastMessage  string      `json:"last_message,omitempty"`
+}
+
+// AlertTransition records a historical alert state transition.
+type AlertTransition struct {
+	ID           int64       `json:"id"`
+	RuleID       string      `json:"rule_id"`
+	GroupKey     string      `json:"group_key,omitempty"`
+	TransitionAt time.Time   `json:"transition_at"`
+	FromState    AlertStatus `json:"from_state"`
+	ToState      AlertStatus `json:"to_state"`
+	Value        *float64    `json:"value,omitempty"`
+	Summary      string      `json:"summary"`
+	Notified     bool        `json:"notified"`
+	NotifyError  string      `json:"notify_error,omitempty"`
+}
+
+// AlertsSnapshot bundles current rule states with recent history.
+type AlertsSnapshot struct {
+	States  []AlertState      `json:"states"`
+	History []AlertTransition `json:"history"`
+}
+
+// PartitionInfo describes a daily SQLite partition on disk.
+type PartitionInfo struct {
+	Day       string `json:"day"`
+	Path      string `json:"path"`
+	SizeBytes int64  `json:"size_bytes"`
+	Sealed    bool   `json:"sealed"`
+	Archived  bool   `json:"archived"`
+}
+
+// ServerStats exposes Observe self-observability telemetry.
+type ServerStats struct {
+	UptimeSeconds      int64           `json:"uptime_seconds"`
+	EnvelopesAccepted  int64           `json:"envelopes_accepted"`
+	EnvelopesRejected  int64           `json:"envelopes_rejected"`
+	MetricsIngested    int64           `json:"metrics_ingested"`
+	LogsIngested       int64           `json:"logs_ingested"`
+	EventsIngested     int64           `json:"events_ingested"`
+	AttachmentsStored  int64           `json:"attachments_stored"`
+	FeedbackIngested   int64           `json:"feedback_ingested"`
+	TransactionsStored int64           `json:"transactions_stored"`
+	SessionsIngested   int64           `json:"sessions_ingested"`
+	SDKDiscardedEvents int64           `json:"sdk_discarded_events"`
+	UnknownItems       int64           `json:"unknown_items"`
+	DroppedOnBackpress int64           `json:"dropped_on_backpressure"`
+	QueueDepth         int             `json:"queue_depth"`
+	SeriesCount        int             `json:"series_count"`
+	TotalDiskBytes     int64           `json:"total_disk_bytes"`
+	Partitions         []PartitionInfo `json:"partitions"`
+}
+
+// DecodedEnvelope holds all decoded telemetry items from one Sentry HTTP envelope.
+type DecodedEnvelope struct {
+	ProjectID     string
+	EventID       string
+	SentAt        time.Time
+	Metrics       []MetricSample
+	Logs          []LogRecord
+	Events        []EventRecord
+	Attachments   []AttachmentInput
+	Feedback      []FeedbackRecord
+	Transactions  []TransactionRecord
+	Sessions      []SessionUpdate
+	ClientReports []ClientReportDiscard
+	UnknownItems  int
+}
+
+// QueryBackend defines the read interface implemented by both storage.Store and pkg/client.Client.
+type QueryBackend interface {
+	Stats(ctx context.Context) (*ServerStats, error)
+	ListMetricNames(ctx context.Context, project string) ([]MetricNameInfo, error)
+	QueryMetrics(ctx context.Context, query MetricQuery) (*MetricQueryResult, error)
+	QueryLogs(ctx context.Context, query LogQuery) (*LogPage, error)
+	ListIssues(ctx context.Context, query IssueQuery) ([]IssueGroup, error)
+	GetIssue(ctx context.Context, groupID string, eventLimit int) (*IssueDetail, error)
+	UpdateIssueStatus(ctx context.Context, groupID string, status IssueStatus) (*IssueGroup, error)
+	GetEvent(ctx context.Context, eventID string) (*EventRecord, error)
+	GetAttachment(ctx context.Context, eventID, filename string) (*AttachmentMeta, []byte, error)
+	QueryFeedback(ctx context.Context, query FeedbackQuery) ([]FeedbackRecord, error)
+	QueryTransactions(ctx context.Context, query TransactionQuery) ([]TransactionRecord, error)
+	GetTrace(ctx context.Context, traceID string) (*TraceBundle, error)
+	QuerySessions(ctx context.Context, query SessionQuery) ([]SessionRollup, error)
+	GetAlerts(ctx context.Context, historyLimit int) (*AlertsSnapshot, error)
+}
+
+// AlertStore persists alert state transitions in meta.db.
+type AlertStore interface {
+	LoadAlertStates(ctx context.Context) ([]AlertState, error)
+	SaveAlertState(ctx context.Context, state AlertState) error
+	AppendAlertTransition(ctx context.Context, transition AlertTransition) error
+	ListAlertHistory(ctx context.Context, limit int) ([]AlertTransition, error)
+}

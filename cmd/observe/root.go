@@ -1,0 +1,261 @@
+// Copyright (c) 2026 Cafecito Games LLC
+// SPDX-License-Identifier: MIT
+
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"os"
+	"strings"
+
+	"github.com/spf13/cobra"
+)
+
+const (
+	defaultQueryURL = "http://127.0.0.1:8081"
+	envObserveURL   = "OBSERVE_URL"
+	envObserveToken = "OBSERVE_TOKEN"
+
+	exitCodeOK      = 0
+	exitCodeFailure = 1
+	exitCodeUsage   = 2
+)
+
+type cliError struct {
+	exitCode int
+	message  string
+	err      error
+}
+
+func (e *cliError) Error() string {
+	if e.message != "" {
+		return e.message
+	}
+	if e.err != nil {
+		return e.err.Error()
+	}
+	return "command failed"
+}
+
+func (e *cliError) Unwrap() error {
+	return e.err
+}
+
+func usageError(format string, args ...any) error {
+	return &cliError{
+		exitCode: exitCodeUsage,
+		message:  fmt.Sprintf(format, args...),
+	}
+}
+
+func runtimeError(err error) error {
+	if err == nil {
+		return nil
+	}
+	var coded *cliError
+	if errors.As(err, &coded) {
+		return err
+	}
+	return &cliError{
+		exitCode: exitCodeFailure,
+		message:  err.Error(),
+		err:      err,
+	}
+}
+
+type cliApp struct {
+	stdin  io.Reader
+	stdout io.Writer
+	stderr io.Writer
+
+	url        string
+	token      string
+	dbPath     string
+	jsonOutput bool
+	logLevel   string
+	logFormat  string
+
+	logger     *slog.Logger
+	httpClient *http.Client
+	root       *cobra.Command
+}
+
+func runCLI(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	app := newCLIApp(stdin, stdout, stderr)
+	return app.execute(ctx, args)
+}
+
+func newCLIApp(stdin io.Reader, stdout, stderr io.Writer) *cliApp {
+	return &cliApp{
+		stdin:     stdin,
+		stdout:    stdout,
+		stderr:    stderr,
+		url:       defaultQueryURL,
+		logLevel:  "warn",
+		logFormat: "text",
+	}
+}
+
+func (app *cliApp) execute(ctx context.Context, args []string) int {
+	root := app.newRootCommand()
+	app.root = root
+	root.SetArgs(args)
+	root.SetIn(app.stdin)
+	root.SetOut(app.stdout)
+	root.SetErr(app.stderr)
+
+	err := root.ExecuteContext(ctx)
+	if err == nil {
+		return exitCodeOK
+	}
+
+	var coded *cliError
+	if errors.As(err, &coded) {
+		_, _ = fmt.Fprintln(app.stderr, coded.Error())
+		return coded.exitCode
+	}
+
+	_, _ = fmt.Fprintln(app.stderr, err.Error())
+	return exitCodeUsage
+}
+
+func (app *cliApp) newRootCommand() *cobra.Command {
+	root := &cobra.Command{
+		Use:   "observe",
+		Short: "Single-binary Sentry-compatible observability server, CLI, and TUI",
+		Long: "observe — Minimal Sentry-compatible observability server, CLI, and interactive TUI.\n\n" +
+			"Query a running server via --url (OBSERVE_URL) and --token (OBSERVE_TOKEN),\n" +
+			"or inspect sealed daily SQLite partitions offline via --db <file.db|file.db.zst>.\n\n" +
+			"All command data is written strictly to stdout; structured logs and errors go to stderr.\n" +
+			"Run `observe describe --json` for a machine-readable command and query schema.",
+		SilenceUsage:  true,
+		SilenceErrors: true,
+		PersistentPreRunE: func(cmd *cobra.Command, _ []string) error {
+			if !cmd.Flags().Changed("url") {
+				if envURL := strings.TrimSpace(os.Getenv(envObserveURL)); envURL != "" {
+					app.url = envURL
+				}
+			}
+			if !cmd.Flags().Changed("token") {
+				if envToken := strings.TrimSpace(os.Getenv(envObserveToken)); envToken != "" {
+					app.token = envToken
+				}
+			}
+			return app.initLogger(cmd)
+		},
+	}
+
+	flags := root.PersistentFlags()
+	flags.StringVar(&app.url, "url", app.url, "Observe Query API base URL (env: OBSERVE_URL)")
+	flags.StringVar(&app.token, "token", app.token, "Observe Query API Bearer token (env: OBSERVE_TOKEN)")
+	flags.StringVar(&app.dbPath, "db", "", "Path to local or archived .db / .db.zst SQLite partition for offline queries")
+	flags.BoolVar(&app.jsonOutput, "json", false, "Emit deterministic machine-readable JSON output")
+	flags.StringVar(&app.logLevel, "log-level", app.logLevel, "Structured log level on stderr (debug, info, warn, error)")
+	flags.StringVar(&app.logFormat, "log-format", app.logFormat, "Structured log format on stderr (text, json)")
+
+	root.AddCommand(
+		app.newVersionCommand(),
+		app.newDescribeCommand(),
+		app.newServeCommand(),
+		app.newTUICommand(),
+		app.newTopCommand(),
+		app.newStatsCommand(),
+		app.newProjectsCommand(),
+		app.newMetricsCommand(),
+		app.newLogsCommand(),
+		app.newIssuesCommand(),
+		app.newEventsCommand(),
+		app.newFeedbackCommand(),
+		app.newTracesCommand(),
+		app.newSessionsCommand(),
+		app.newAlertsCommand(),
+		app.newArchiveCommand(),
+		app.newSendCommand(),
+	)
+
+	return root
+}
+
+func (app *cliApp) initLogger(cmd *cobra.Command) error {
+	level, err := parseLogLevel(app.logLevel)
+	if err != nil {
+		return err
+	}
+
+	format := strings.ToLower(strings.TrimSpace(app.logFormat))
+	opts := &slog.HandlerOptions{Level: level}
+	errOut := cmd.ErrOrStderr()
+
+	var handler slog.Handler
+	switch format {
+	case "", "text":
+		handler = slog.NewTextHandler(errOut, opts)
+	case "json":
+		handler = slog.NewJSONHandler(errOut, opts)
+	default:
+		return usageError("invalid --log-format %q: must be text or json", app.logFormat)
+	}
+
+	app.logger = slog.New(handler)
+	return nil
+}
+
+func parseLogLevel(raw string) (slog.Level, error) {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "debug":
+		return slog.LevelDebug, nil
+	case "info":
+		return slog.LevelInfo, nil
+	case "", "warn", "warning":
+		return slog.LevelWarn, nil
+	case "error":
+		return slog.LevelError, nil
+	default:
+		return slog.LevelWarn, usageError("invalid --log-level %q: must be debug, info, warn, or error", raw)
+	}
+}
+
+func (app *cliApp) writeJSON(cmd *cobra.Command, payload any) error {
+	encoder := json.NewEncoder(cmd.OutOrStdout())
+	encoder.SetIndent("", "  ")
+	encoder.SetEscapeHTML(false)
+	if err := encoder.Encode(payload); err != nil {
+		return runtimeError(fmt.Errorf("encode json output: %w", err))
+	}
+	return nil
+}
+
+func (app *cliApp) writeNDJSONLine(out io.Writer, payload any) error {
+	data, err := json.Marshal(payload)
+	if err != nil {
+		return fmt.Errorf("encode ndjson record: %w", err)
+	}
+	data = append(data, '\n')
+	_, err = out.Write(data)
+	return err
+}
+
+func (app *cliApp) withBackend(cmd *cobra.Command, fn func(backend cliBackend) error) (retErr error) {
+	backend, err := app.openBackend()
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if closeErr := backend.Close(); closeErr != nil {
+			if app.logger != nil {
+				app.logger.Error("close backend failed", "error", closeErr)
+			}
+			if retErr == nil {
+				retErr = runtimeError(closeErr)
+			}
+		}
+	}()
+
+	return fn(backend)
+}

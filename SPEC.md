@@ -1,0 +1,236 @@
+# Observe — Minimal Sentry-Compatible Observability Stack Specification
+
+**Status:** Implemented v1.0  
+**Runtime:** Go 1.26 (`CGO_ENABLED=0`), single static binary  
+**Module:** `github.com/cafecito-games/observe`
+
+---
+
+## 1. Purpose & Design Goals
+
+Observe is a minimal, cheap-to-run, single-binary observability server, CLI, and TUI that speaks the Sentry ingestion protocol natively. It replaces hosted Sentry fees and heavy self-hosted dependencies (Kafka, ClickHouse, Snuba, Relay, Redis, ZooKeeper) while preserving standard Sentry SDK instrumentation across Go backends, native/Godot clients, and browser frontends.
+
+### Goals
+- **Drop-in Sentry SDK compatibility** for modern Sentry SDKs (`sentry-go`, `sentry-go/zap`, `sentry-go/http`, `sentry-native` / `sentry-godot`, and `@sentry/react` / browser SDKs).
+- **Logs and metrics as first-class workloads**, optimized for real-time servers (e.g. 20 Hz game-server tick loops and 1 Hz samplers producing `p50`/`p95`/`p99` latency distributions, gauges, counters, and full-text searchable structured logs).
+- **Zero external runtime dependencies**: single `CGO_ENABLED=0` Go binary backed by daily-partitioned pure-Go SQLite (`modernc.org/sqlite`), with optional cold archival to S3-compatible object storage.
+- **Low infrastructure footprint**: runs comfortably on a single `$5/mo` 1 GB RAM VM (or `$12/mo` 2 GB RAM VM, or a local home server), strictly isolated from production application databases.
+- **CLI + TUI first (no custom Web UI):** Cobra CLI with universal `--json`, strict `stdout`/`stderr` separation, `observe send` for smoke testing and demos, and `observe describe --json` schema introspection, paired with a pure-Go interactive TUI (`observe tui` / `observe top`) featuring high-resolution Unicode Braille charts and live log tailing.
+- **Grafana-ready without building a frontend:** Built-in Prometheus (`/prom/api/v1/*`) and Loki (`/loki/api/v1/*`) compatible read endpoints let you point Grafana at Observe anytime over a private network without maintaining a custom web app.
+- **Discord alerting via `vox`**: declarative metric, log-rate, new-issue, and absence (dead-man) alert rules delivered through `github.com/cafecito-games/vox`.
+- **Privacy by default**: strip client IP addresses on ingest (`strip_ip: true`) before persistence.
+
+### Non-Goals (v1)
+- Web UI / browser frontend (replaced by CLI + interactive TUI + optional Grafana Prometheus/Loki adapters).
+- Multi-tenant SaaS, RBAC, or per-user OAuth/SSO.
+- Horizontal clustering or high availability (deliberate single-instance simplicity).
+- Server-side minidump symbolication or JavaScript source-map unminification (raw minidumps and stacktraces are stored intact and downloadable via CLI/TUI for offline symbolication).
+- Session Replay (`replay_event`) or continuous profiling (`profile`).
+- Prometheus remote-write or OpenTelemetry OTLP ingestion.
+
+---
+
+## 2. Supported SDK Producers & Workload Sizing
+
+### 2.1 Producer Compatibility Matrix
+
+| Producer | SDK | Sentry Item Types Emitted | Notes |
+|---|---|---|---|
+| Real-time / game servers | `sentry-go`, `sentry-go/zap` | `trace_metric`, `log`, `event`, `transaction`, `client_report` | Tags: `service`, `server_id`, `environment`, `release`. Primary high-frequency workload. |
+| HTTP / API backends | `sentry-go`, `sentry-go/zap`, `sentry-go/http` | `trace_metric`, `log`, `event`, `transaction`, `client_report` | Panic recovery, worker metrics, route tracing. |
+| Native / Godot clients | `sentry-native` / `sentry-godot` | `event`, `attachment`, `feedback` / `user_report`, `session`, `client_report` | Attaches JSON diagnostics and crashpad/breakpad `event.minidump`; user bug feedback; IP stripping enabled. |
+| Browser apps | `@sentry/react` / `@sentry/browser` | `event`, `client_report` | Browser CORS preflight + `?sentry_key=` query auth; IP stripping enabled. |
+
+> **Go SDK Logging Note:** In `sentry-go v0.46+`, `sentryzap.NewSentryCore` uses `sentry.NewLogger(ctx)`, which returns a no-op logger unless `EnableLogs: true` is set in `sentry.ClientOptions`.
+
+### 2.2 Estimated Ingestion Volume & Storage Budget
+
+For a 20 Hz real-time game server + 1 Hz metrics sampler:
+- **Raw metric samples:** ~150–250 raw samples/s (~100–130 distinct active series).
+- **After 10-second rollup aggregation (stored in SQLite):**
+  - ~120 series × 1 row / 10 s = **12 rows/s** (~1.04M rows/day per server).
+  - Row size (~90 bytes for counters/gauges, ~220 bytes for distributions with DDSketch) → **~140–220 MB/day** uncompressed in SQLite (~30–60 MB/day `zstd`-compressed for cold archive).
+  - With 1-minute rollups built on daily seal, multi-week queries scan **120 × 1,440 = 172k rows/day** (<15 ms).
+- **Logs:** Warn/error only: <1–5 logs/s (~1–10 MB/day); info-level: ~10–50 logs/s (~150–500 MB/day including FTS5 index).
+- **Error events, transactions, feedback, sessions, attachments:** Low steady-state volume (<5 MB/day), bounded by per-project rate limits and max attachment caps.
+
+**Capacity summary:**
+- 1–2 game servers + API/web/client, 14-day local hot retention: **~5–10 GB disk** → fits easily on a **1 GB RAM / 25 GB SSD VM** (`$5/mo`).
+- 5+ game servers or 30-day local hot retention + info logs: **~20–35 GB disk** → fits comfortably on a **2 GB RAM / 50 GB SSD VM** (`$12/mo`).
+
+---
+
+## 3. System Architecture
+
+```text
+  Go Backends        Native / Godot Clients        Browser Frontends
+       \                       |                          /
+        +----------------------+-------------------------+
+                               |
+               POST /api/{project}/envelope/
+                               v
++-----------------------------------------------------------------------------+
+|                         observe serve (single binary)                       |
+|                                                                             |
+|  [Ingest HTTP :8080]                    [Query HTTP :8081]                  |
+|   - DSN public_key auth                  - Bound to Tailscale / loopback    |
+|   - CORS + gzip/deflate                  - Bearer token auth                |
+|   - IP scrubber (default ON)             - Observe REST Query API (/v1/*)   |
+|   - Envelope decoder                     - SSE Live Log Tail                |
+|   - Rate limiter (429)                   - Prom/Loki API (Grafana)          |
+|          |                                          ^                       |
+|          v                                          |                       |
+|  [Bounded Ingest Queue]                             |                       |
+|    ├── Metric Aggregator (10s buckets + DDSketch)   |                       |
+|    └── Batch Writer Goroutine (flush 500ms / 2000)  |                       |
+|          |                                          |                       |
+|          v                                          |                       |
+|  +--------------------------------------------------+--------------------+  |
+|  | Storage Layer (pure-Go modernc.org/sqlite, WAL mode)                  |  |
+|  |  - meta.db (projects, series dictionary, issue groups, alert state)   |  |
+|  |  - partitions/YYYY-MM-DD.db (active day RW, past days RO + 1m rollup) |  |
+|  |  - attachments/YYYY-MM-DD/<event_id>/<file>                           |  |
+|  +--------------------------------------------------+--------------------+  |
+|          |                                          |                       |
+|          v                                          v                       |
+|  [Partition Lifecycle & Archiver]         [Alert Evaluator (every 15s)]     |
+|   - Seal past UTC days (checkpoint + 1m)   - Metric threshold / log rate /  |
+|   - Optional zstd upload to S3 storage       new issue / absence rules      |
+|   - O(1) retention prune (os.Remove)       - VoxNotifier -> `vox` CLI       |
++-----------------------------------------------------------------------------+
+                                                      |
+                                                      v
+                                                Discord Channel
+```
+
+### Deployment & Network Boundary
+- **Ingest Listener (`:8080`, configurable):** Accepts Sentry SDK envelopes over private mesh (Tailscale/VPC) or behind HTTPS reverse proxy / Cloudflare Tunnel. Protected by per-project DSN `public_key`, strict payload limits, per-project rate limiting, and CORS origin allowlists.
+- **Query Listener (`:8081`, configurable):** Serves the Query REST API (`/v1/*`), SSE live log tail, and Grafana-compatible Prometheus/Loki endpoints. Bound strictly to a private/Tailscale interface (or `127.0.0.1`) and authenticated with a static **Bearer token** (`Authorization: Bearer <token>`, constant-time comparison).
+
+---
+
+## 4. Sentry Protocol Compatibility
+
+### 4.1 DSN & Project Resolution
+Standard Sentry DSNs:
+```text
+https://<public_key>@<ingest_host>/<project_id>
+```
+Each project declared in `observe.yaml` configures:
+- `id`: project identifier matched in `/api/{project_id}/envelope/`.
+- `slug`: human-readable name for CLI/TUI filtering.
+- `public_keys` / `public_keys_env`: one or more public keys (zero-downtime key rotation).
+- `strip_ip`: boolean, **default `true`**.
+- `allowed_origins`: optional CORS origins for browser SDKs.
+- `rate_limits`: optional per-category budgets (`metrics_per_sec`, `logs_per_sec`, `events_per_min`).
+
+### 4.2 HTTP Endpoints & Authentication
+- `POST /api/{project_id}/envelope/` — Primary ingestion endpoint.
+- `POST /api/{project_id}/store/` — Legacy JSON single-event endpoint.
+- `OPTIONS /api/{project_id}/envelope/` & `/store/` — CORS preflight honoring `allowed_origins`.
+- **Auth extraction order:**
+  1. `X-Sentry-Auth` header (`Sentry sentry_version=7, sentry_key=<key>, ...`).
+  2. Query parameter `sentry_key=<key>` (used by browser transports to avoid CORS preflight).
+  3. Envelope header `dsn` field (self-authenticated envelopes).
+- **Compression:** Uncompressed, `Content-Encoding: gzip`, and `Content-Encoding: deflate` with bounded decompression capped at `max_envelope_bytes` (default `20 MiB`).
+- **Backpressure:** Returns `429 Too Many Requests` with `Retry-After` and `X-Sentry-Rate-Limits` headers per Sentry's rate-limit spec.
+
+### 4.3 Envelope Framing
+The decoder handles **both** framing modes:
+1. **Explicit length:** When `item_header.length` is present, reads exact byte count (supporting binary minidumps and payloads containing newlines), consuming optional trailing `\n`.
+2. **Implicit newline:** When `item_header.length` is omitted (used by `sentry-go` legacy batch encoders), reads up to `\n` or EOF.
+
+### 4.4 Supported Envelope Item Types
+- `trace_metric` (`application/vnd.sentry.items.trace-metric+json`)
+- `log` (`application/vnd.sentry.items.log+json`)
+- `event` (exceptions, stacktraces, breadcrumbs, tags, contexts, server-side fingerprinting)
+- `attachment` (sanitized filename, SHA-256, bounded by `max_attachment_bytes`)
+- `feedback` & legacy `user_report`
+- `transaction` (root span + child spans correlated by `trace_id`)
+- `session` (hourly release-health rollups: `ok`, `errored`, `crashed`, `abnormal`)
+- `client_report` (SDK discard self-metrics)
+- Unknown item types increment `unknown_items` without failing sibling items.
+
+### 4.5 Privacy Scrubbing (`strip_ip`)
+When `strip_ip: true` (default):
+- Observe never populates `user.ip_address` from `RemoteAddr`, `X-Forwarded-For`, or `CF-Connecting-IP`.
+- Any `user.ip_address` (including `"{{auto}}"`), `request.env.REMOTE_ADDR`, or IP-bearing request headers inside incoming payloads are recursively stripped before storage.
+- Ingest access logs omit client IP addresses.
+
+---
+
+## 5. Backend Storage Design
+
+### 5.1 Daily-Partitioned Pure-Go SQLite
+- Embedded `modernc.org/sqlite` compiles with `CGO_ENABLED=0` across `darwin`, `linux`, and `windows` (`amd64`/`arm64`).
+- Daily UTC partitions (`partitions/YYYY-MM-DD.db`) give O(1) retention pruning via `os.Remove` with zero `VACUUM` stalls.
+- Built-in SQLite FTS5 powers full-text log search.
+- A single dedicated writer goroutine batches commits in WAL mode (`synchronous=NORMAL`, `busy_timeout=5000`, bounded cache `-16000`, `mmap_size=0`).
+- Sealed daily `.db` files compress 4–6× with `zstd`, upload to S3-compatible object storage, and can be queried offline with `--db <file.db.zst>`.
+
+### 5.2 On-Disk Layout
+```text
+<data_dir>/
+├── meta.db                         # Series dictionary, issue groups, alerts, archive manifest
+├── partitions/
+│   ├── 2026-12-07.db               # Active UTC day (WAL RW + RO reader pool)
+│   └── 2026-12-06.db               # Sealed UTC day (RO, 1m rollups, checkpointed)
+└── attachments/
+    └── 2026-12-07/
+        └── <event_id>/
+            └── bug_report.json
+```
+
+### 5.3 Metric Aggregation & DDSketch Quantiles
+- Incoming `trace_metric` items fold in memory into `(series_id, bucket_ts_10s)` accumulators tracking `count`, `sum`, `min`, `max`, `last`, and—for distributions—a mergeable **DDSketch** (`relative_accuracy = 0.01`, sparse logarithmic bins, max 512 bins, varint binary codec).
+- Dirty buckets flush periodically and on `Flush`/`Close` into `metric_buckets_10s`.
+- Daily seal rolls `metric_buckets_10s` into `metric_buckets_1m` (merging sketches) for fast multi-day queries (`> 6h`).
+- Volatile SDK attributes (`sentry.sdk.name`, `sentry.sdk.version`, `trace_id`, `span_id`) are excluded from series identity and `max_series_per_project` guards against cardinality explosions.
+
+### 5.4 Issue Grouping & Regression Detection
+Events are fingerprinted deterministically (16-hex SHA-256 prefix) from explicit `fingerprint`, else `(project, exception.type, top in-app frame)`, else `(project, exception.type, normalized value)`, else `(project, logger, normalized message)` with UUID/ULID/hex/number normalization. Events for a `resolved` issue carrying a newer `release` automatically reopen the issue to `unresolved`.
+
+### 5.5 Retention & Cold Archival (S3-Compatible Object Storage)
+Hourly and daily maintenance seals past UTC days (`10s -> 1m` rollup, `metric_series` snapshot for standalone offline queries, `PRAGMA wal_checkpoint(TRUNCATE)`, `PRAGMA optimize`), optionally uploads `zstd`-compressed partitions and `.tar.zst` attachment bundles via AWS Signature V4, records idempotent completion in `archive_manifest`, and prunes local partitions older than `retention_days`.
+
+---
+
+## 6. Query API, CLI, Interactive TUI & Grafana Compatibility
+
+### 6.1 Query REST API (`/v1/*`)
+Authenticated with `Authorization: Bearer <token>` (exempting `/v1/healthz` and `/v1/readyz`):
+- `GET /v1/healthz`, `/v1/readyz`, `/v1/stats`, `/v1/projects`
+- `GET /v1/metrics/names`, `/v1/metrics/query`
+- `GET /v1/logs`, `/v1/logs/tail` (SSE)
+- `GET /v1/issues`, `GET/PATCH /v1/issues/{group_id}`
+- `GET /v1/events/{event_id}`, `/v1/events/{event_id}/attachments/{name}`
+- `GET /v1/feedback`, `/v1/transactions`, `/v1/traces/{trace_id}`, `/v1/sessions`
+- `GET /v1/alerts`, `POST /v1/alerts/{rule_id}/test`
+
+### 6.2 CLI (`cmd/observe`, Cobra)
+- Global flags: `--url` (`OBSERVE_URL`), `--token` (`OBSERVE_TOKEN`), `--db` (offline `.db`/`.db.zst`), `--json`, `--log-level`, `--log-format`.
+- Strict stdout/stderr separation and machine-readable `observe describe --json`.
+- Subcommands: `serve`, `tui`, `top`, `describe`, `version`, `stats`, `projects`, `metrics`, `logs`, `issues`, `events`, `feedback`, `traces`, `sessions`, `alerts`, `archive`, and `send` (`metric`, `log`, `event`, `feedback`, `demo`).
+
+### 6.3 Interactive TUI (`observe tui` / `observe top`)
+Pure-Go Bubble Tea + Lip Gloss TUI with Unicode Braille line charts (`2×4` sub-pixel per cell), sparklines, and horizontal bar charts across 6 keyboard-driven views: Overview (`top`), Metrics Explorer, Logs & Live Tail, Issues & Feedback (with inline JSON attachment preview), Traces & Releases, and Alerts & Health. Works against both live servers and offline `--db` archives.
+
+### 6.4 Grafana Compatibility
+Mounted on the Query listener under the same Bearer auth:
+- **Prometheus Data Source (`/prom/api/v1/*`):** `query_range`, `query`, `labels`, `label/{name}/values`, `series` with `_`↔`.` translation, matchers, aggregations (`sum`/`avg`/`min`/`max`/`count`/`topk` `by`), `rate`/`increase`, arithmetic, and DDSketch quantiles (`quantile_over_time` and `:p50`/`:p90`/`:p95`/`:p99`).
+- **Loki Data Source (`/loki/api/v1/*`):** `query_range`, `labels`, `label/{name}/values`, `series`, `index/volume_range`, and `tail` (WebSocket).
+
+---
+
+## 7. Alerting via `vox` (Discord)
+
+Declarative rules in `observe.yaml` evaluated on `alerts.eval_interval` (default `15s`):
+- Rule types: `metric_threshold` (with optional `group_by`), `log_rate`, `new_issue`, and `absence` (dead-man's switch).
+- State machine: `ok -> pending -> firing -> ok`, honoring `for`, `repeat_interval`, and `notify_resolved`, persisted in `meta.db`.
+- `VoxNotifier` invokes `vox webhook post --payload-file - --truncate --escape-fields --json` (or `vox message send` in bot mode) with color-coded Discord embeds, triage CLI command, and mention suppression by default.
+
+---
+
+## 8. Configuration & Deployment
+
+See [configs/example.yaml](configs/example.yaml) and [Dockerfile](Dockerfile). Secrets are referenced via `*_env` keys rather than hardcoded in YAML. Observe runs as a single static binary under `systemd` or Docker, with graceful `SIGINT`/`SIGTERM` shutdown draining the ingest queue and flushing all in-memory metric buckets before exit.

@@ -1,0 +1,108 @@
+server:
+  ingest_addr: ":8080"
+  query_addr: "127.0.0.1:8081"
+  query_token_env: OBSERVE_QUERY_TOKEN
+  max_envelope_bytes: 20971520
+  max_attachment_bytes: 10485760
+
+storage:
+  data_dir: /var/lib/observe
+  retention_days: 14
+  max_series_per_project: 50000
+  flush_interval: 500ms
+  archive:
+    enabled: false
+    endpoint: https://us-ord-1.linodeobjects.com
+    region: us-ord-1
+    bucket: observe-archive
+    prefix: prod
+    access_key_env: OBSERVE_ARCHIVE_ACCESS_KEY
+    secret_key_env: OBSERVE_ARCHIVE_SECRET_KEY
+    require_before_delete: false
+
+projects:
+  - id: "1"
+    slug: game-server
+    public_keys_env: [OBSERVE_KEY_GAME_SERVER]
+    strip_ip: true
+  - id: "2"
+    slug: game-client
+    public_keys_env: [OBSERVE_KEY_GAME_CLIENT]
+    strip_ip: true
+  - id: "3"
+    slug: web-app
+    public_keys_env: [OBSERVE_KEY_WEB_APP]
+    strip_ip: true
+    allowed_origins:
+      - "https://example.com"
+      - "https://www.example.com"
+  - id: "4"
+    slug: admin-api
+    public_keys_env: [OBSERVE_KEY_ADMIN_API]
+    strip_ip: true
+
+alerts:
+  eval_interval: 15s
+  notifier:
+    type: vox
+    mode: webhook
+    vox_bin: vox
+    webhook_url_env: DISCORD_WEBHOOK_URL
+  rules:
+    - id: gameserver-tick-overrun-p99
+      type: metric_threshold
+      severity: critical
+      project: game-server
+      metric: game.tick.duration_ms
+      agg: p99
+      window: 1m
+      where:
+        service: gameserver
+      group_by:
+        - server_id
+      op: ">"
+      threshold: 45
+      for: 2m
+      repeat_interval: 30m
+      notify_resolved: true
+
+    - id: gameserver-heartbeat-failures
+      type: metric_threshold
+      severity: critical
+      project: game-server
+      metric: game.session.heartbeat_consecutive_failures
+      agg: max
+      window: 1m
+      group_by:
+        - server_id
+      op: ">"
+      threshold: 0
+      for: 1m
+      repeat_interval: 30m
+      notify_resolved: true
+
+    - id: gameserver-outbox-refused
+      type: metric_threshold
+      severity: critical
+      project: game-server
+      metric: game.outbox.enqueue_refused
+      agg: sum
+      window: 5m
+      group_by:
+        - server_id
+      op: ">"
+      threshold: 0
+      for: 0s
+      repeat_interval: 15m
+      notify_resolved: true
+
+    - id: gameserver-silent-node-1
+      type: absence
+      severity: critical
+      project: game-server
+      metric: game.players
+      where:
+        server_id: node-1
+      for: 2m
+      repeat_interval: 30m
+      notify_resolved: true

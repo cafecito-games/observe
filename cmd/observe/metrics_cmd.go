@@ -1,0 +1,428 @@
+// Copyright (c) 2026 Cafecito Games LLC
+// SPDX-License-Identifier: MIT
+
+package main
+
+import (
+	"fmt"
+	"math"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/spf13/cobra"
+
+	"github.com/cafecito-games/observe/internal/charts"
+	"github.com/cafecito-games/observe/internal/model"
+)
+
+func (app *cliApp) newMetricsCommand() *cobra.Command {
+	cmd := &cobra.Command{
+		Use:   "metrics",
+		Short: "Inspect and query time-series metrics",
+	}
+	cmd.AddCommand(
+		app.newMetricsNamesCommand(),
+		app.newMetricsQueryCommand(),
+	)
+	return cmd
+}
+
+func (app *cliApp) newMetricsNamesCommand() *cobra.Command {
+	var project string
+
+	cmd := &cobra.Command{
+		Use:   "names",
+		Short: "List ingested metric names, types, units, and known attributes",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			return app.withBackend(cmd, func(backend cliBackend) error {
+				names, err := backend.ListMetricNames(cmd.Context(), project)
+				if err != nil {
+					return runtimeError(err)
+				}
+				if app.jsonOutput {
+					return app.writeJSON(cmd, names)
+				}
+
+				out := cmd.OutOrStdout()
+				if len(names) == 0 {
+					_, _ = fmt.Fprintln(out, "No metrics found.")
+					return nil
+				}
+
+				rows := make([][]string, 0, len(names))
+				for _, item := range names {
+					attrKeys := make([]string, 0, len(item.Attributes))
+					for key := range item.Attributes {
+						attrKeys = append(attrKeys, key)
+					}
+					slices.Sort(attrKeys)
+					attrsText := "-"
+					if len(attrKeys) > 0 {
+						attrsText = strings.Join(attrKeys, ",")
+					}
+					unit := item.Unit
+					if unit == "" {
+						unit = "-"
+					}
+					rows = append(rows, []string{
+						item.ProjectID,
+						item.Name,
+						string(item.Type),
+						unit,
+						strconv.Itoa(item.Series),
+						attrsText,
+					})
+				}
+				return runtimeError(writeTable(out, []string{"PROJECT", "NAME", "TYPE", "UNIT", "SERIES", "ATTRIBUTES"}, rows))
+			})
+		},
+	}
+
+	cmd.Flags().StringVar(&project, "project", "", "Filter by project ID or slug")
+	return cmd
+}
+
+func (app *cliApp) newMetricsQueryCommand() *cobra.Command {
+	var (
+		project    string
+		whereFlags []string
+		aggFlags   []string
+		sinceRaw   string
+		fromRaw    string
+		toRaw      string
+		stepRaw    string
+		groupFlags []string
+		topN       int
+		showChart  bool
+		threshold  float64
+		width      int
+		height     int
+	)
+
+	cmd := &cobra.Command{
+		Use:   "query <name>",
+		Short: "Query metric time series as JSON, aligned tables, or Unicode Braille charts",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			metricName := strings.TrimSpace(args[0])
+			if metricName == "" {
+				return usageError("metric name is required")
+			}
+
+			whereMap, err := parseKeyValueFlags(whereFlags, "--where")
+			if err != nil {
+				return err
+			}
+			aggs := parseCSVFlags(aggFlags)
+			if len(aggs) == 0 {
+				aggs = []string{"avg"}
+			}
+			groupBy := parseCSVFlags(groupFlags)
+
+			var stepDur time.Duration
+			if strings.TrimSpace(stepRaw) != "" {
+				parsedStep, stepErr := parseDuration(stepRaw)
+				if stepErr != nil {
+					return usageError("invalid --step %q: %v", stepRaw, stepErr)
+				}
+				stepDur = parsedStep
+			}
+
+			if topN < 0 {
+				return usageError("--top must be non-negative")
+			}
+			if width < 0 {
+				return usageError("--width must be non-negative")
+			}
+			if height < 0 {
+				return usageError("--height must be non-negative")
+			}
+
+			return app.withBackend(cmd, func(backend cliBackend) error {
+				from, to, rangeErr := resolveTimeRange(time.Now().UTC(), timeRangeOptions{
+					sinceRaw:      sinceRaw,
+					sinceChanged:  cmd.Flags().Changed("since"),
+					fromRaw:       fromRaw,
+					toRaw:         toRaw,
+					defaultSince:  time.Hour,
+					offline:       backend.Offline(),
+					archiveDay:    backend.ArchiveDay(),
+					requireBounds: true,
+				})
+				if rangeErr != nil {
+					return rangeErr
+				}
+
+				query := model.MetricQuery{
+					Project:      project,
+					Name:         metricName,
+					From:         from,
+					To:           to,
+					Step:         stepDur,
+					Aggregations: aggs,
+					Where:        whereMap,
+					GroupBy:      groupBy,
+					Top:          topN,
+				}
+				result, queryErr := backend.QueryMetrics(cmd.Context(), query)
+				if queryErr != nil {
+					return runtimeError(queryErr)
+				}
+				if app.jsonOutput {
+					return app.writeJSON(cmd, result)
+				}
+
+				out := cmd.OutOrStdout()
+				if showChart {
+					chartOpts := metricChartOptions{
+						aggs:         aggs,
+						groupBy:      groupBy,
+						topN:         topN,
+						hasThreshold: cmd.Flags().Changed("threshold"),
+						threshold:    threshold,
+						width:        width,
+						height:       height,
+					}
+					rendered := renderMetricChart(result, chartOpts)
+					_, writeErr := fmt.Fprintln(out, rendered)
+					return runtimeError(writeErr)
+				}
+
+				return runtimeError(renderMetricTable(out, result, aggs))
+			})
+		},
+	}
+
+	cmd.Flags().StringVar(&project, "project", "", "Filter by project ID or slug")
+	cmd.Flags().StringArrayVar(&whereFlags, "where", nil, "Attribute filter in key=value form (repeatable)")
+	cmd.Flags().StringSliceVar(&aggFlags, "agg", []string{"avg"}, "Aggregations (avg,sum,min,max,last,count,rate,p50,p90,p95,p99)")
+	cmd.Flags().StringVar(&sinceRaw, "since", "1h", "Relative lookback window (e.g. 15m, 1h, 7d, 2w)")
+	cmd.Flags().StringVar(&fromRaw, "from", "", "Window start timestamp (RFC3339 or YYYY-MM-DD)")
+	cmd.Flags().StringVar(&toRaw, "to", "", "Window end timestamp (RFC3339 or YYYY-MM-DD)")
+	cmd.Flags().StringVar(&stepRaw, "step", "", "Bucket resolution (e.g. 10s, 1m, 5m, 1h)")
+	cmd.Flags().StringArrayVar(&groupFlags, "group-by", nil, "Group series by attribute key (repeatable)")
+	cmd.Flags().IntVar(&topN, "top", 0, "Limit grouped results to top N series")
+	cmd.Flags().BoolVar(&showChart, "chart", false, "Render Unicode Braille line chart or horizontal bar chart")
+	cmd.Flags().Float64Var(&threshold, "threshold", 0, "Optional horizontal reference threshold line for --chart")
+	cmd.Flags().IntVar(&width, "width", 80, "Chart width in terminal columns")
+	cmd.Flags().IntVar(&height, "height", 14, "Chart height in terminal rows")
+	return cmd
+}
+
+type metricChartOptions struct {
+	aggs         []string
+	groupBy      []string
+	topN         int
+	hasThreshold bool
+	threshold    float64
+	width        int
+	height       int
+}
+
+func renderMetricChart(result *model.MetricQueryResult, opts metricChartOptions) string {
+	width := opts.width
+	if width <= 0 {
+		width = 80
+	}
+	height := opts.height
+	if height <= 0 {
+		height = 14
+	}
+
+	unit := ""
+	if result != nil && len(result.Series) > 0 {
+		unit = result.Series[0].Unit
+	}
+
+	// Horizontal bar ranking when --top + --group-by is requested.
+	if opts.topN > 0 && len(opts.groupBy) > 0 {
+		if result == nil || len(result.Series) == 0 {
+			return fmt.Sprintf("%s: no data", metricResultName(result))
+		}
+		primaryAgg := opts.aggs[0]
+		items := make([]charts.BarItem, 0, len(result.Series))
+		for _, series := range result.Series {
+			val, ok := seriesMetricSummaryValue(series, primaryAgg)
+			if !ok {
+				continue
+			}
+			label := formatLabels(series.Labels)
+			if label == "-" {
+				label = series.Name
+			}
+			items = append(items, charts.BarItem{
+				Label: label,
+				Value: val,
+				Unit:  series.Unit,
+			})
+		}
+		if len(items) == 0 {
+			return fmt.Sprintf("%s (%s): no data", result.Name, primaryAgg)
+		}
+		slices.SortFunc(items, func(a, b charts.BarItem) int {
+			switch {
+			case a.Value > b.Value:
+				return -1
+			case a.Value < b.Value:
+				return 1
+			default:
+				return strings.Compare(a.Label, b.Label)
+			}
+		})
+		if len(items) > opts.topN {
+			items = items[:opts.topN]
+		}
+
+		header := fmt.Sprintf("%s (%s, top %d by %s)", result.Name, primaryAgg, len(items), strings.Join(opts.groupBy, ","))
+		bars := charts.HorizontalBarsWithOptions(items, charts.BarChartOptions{
+			Width:       width,
+			DefaultUnit: unit,
+		})
+		return header + "\n" + bars
+	}
+
+	// Multi-series Braille line chart.
+	var chartSeries []charts.Series
+	if result != nil {
+		multiSeries := len(result.Series) > 1
+		for _, series := range result.Series {
+			labelPrefix := ""
+			if multiSeries {
+				labelPrefix = formatLabels(series.Labels)
+				if labelPrefix == "-" {
+					labelPrefix = series.Name
+				}
+			}
+			for _, agg := range opts.aggs {
+				points := make([]charts.Point, 0, len(series.Points))
+				for _, pt := range series.Points {
+					if val, ok := pt.Values[agg]; ok && !math.IsNaN(val) && !math.IsInf(val, 0) {
+						points = append(points, charts.Point{
+							Time:  pt.Timestamp,
+							Value: val,
+						})
+					}
+				}
+				if len(points) == 0 {
+					continue
+				}
+				name := agg
+				if labelPrefix != "" {
+					if len(opts.aggs) == 1 {
+						name = labelPrefix
+					} else {
+						name = labelPrefix + " " + agg
+					}
+				}
+				chartSeries = append(chartSeries, charts.Series{
+					Name:   name,
+					Points: points,
+				})
+			}
+		}
+	}
+
+	lineOpts := charts.LineChartOptions{
+		Title:      metricResultName(result),
+		Width:      width,
+		Height:     height,
+		Unit:       unit,
+		ShowLegend: true,
+	}
+	if opts.hasThreshold {
+		lineOpts.Threshold = &charts.Threshold{
+			Value: opts.threshold,
+			Label: "threshold " + charts.FormatValue(opts.threshold, unit),
+		}
+	}
+
+	return charts.LineChart(chartSeries, lineOpts)
+}
+
+func renderMetricTable(out interface{ Write([]byte) (int, error) }, result *model.MetricQueryResult, aggs []string) error {
+	if result == nil || len(result.Series) == 0 {
+		_, err := fmt.Fprintln(out, "No metric data found.")
+		return err
+	}
+
+	summaryHeaders := append([]string{"SERIES", "UNIT"}, upperStrings(aggs)...)
+	summaryRows := make([][]string, 0, len(result.Series))
+	for _, series := range result.Series {
+		label := formatLabels(series.Labels)
+		if label == "-" {
+			label = series.Name
+		}
+		unit := series.Unit
+		if unit == "" {
+			unit = "-"
+		}
+		row := make([]string, 0, 2+len(aggs))
+		row = append(row, label, unit)
+		for _, agg := range aggs {
+			if val, ok := seriesMetricSummaryValue(series, agg); ok {
+				row = append(row, charts.FormatValue(val, series.Unit))
+			} else {
+				row = append(row, "-")
+			}
+		}
+		summaryRows = append(summaryRows, row)
+	}
+	if err := writeTable(out, summaryHeaders, summaryRows); err != nil {
+		return err
+	}
+
+	// Also print per-bucket time-series rows when a single series has points.
+	if len(result.Series) == 1 && len(result.Series[0].Points) > 0 {
+		series := result.Series[0]
+		if _, err := fmt.Fprintln(out); err != nil {
+			return err
+		}
+		pointHeaders := append([]string{"TIMESTAMP", "COUNT"}, upperStrings(aggs)...)
+		pointRows := make([][]string, 0, len(series.Points))
+		for _, pt := range series.Points {
+			row := make([]string, 0, 2+len(aggs))
+			row = append(row, formatTimeShort(pt.Timestamp), strconv.FormatInt(pt.Count, 10))
+			for _, agg := range aggs {
+				if val, ok := pt.Values[agg]; ok {
+					row = append(row, charts.FormatValue(val, series.Unit))
+				} else {
+					row = append(row, "-")
+				}
+			}
+			pointRows = append(pointRows, row)
+		}
+		return writeTable(out, pointHeaders, pointRows)
+	}
+
+	return nil
+}
+
+func seriesMetricSummaryValue(series model.MetricSeriesResult, agg string) (float64, bool) {
+	if val, ok := series.Summary[agg]; ok && !math.IsNaN(val) && !math.IsInf(val, 0) {
+		return val, true
+	}
+	for i := len(series.Points) - 1; i >= 0; i-- {
+		if val, ok := series.Points[i].Values[agg]; ok && !math.IsNaN(val) && !math.IsInf(val, 0) {
+			return val, true
+		}
+	}
+	return 0, false
+}
+
+func metricResultName(result *model.MetricQueryResult) string {
+	if result == nil || result.Name == "" {
+		return "metrics"
+	}
+	return result.Name
+}
+
+func upperStrings(values []string) []string {
+	out := make([]string, len(values))
+	for i, val := range values {
+		out[i] = strings.ToUpper(val)
+	}
+	return out
+}

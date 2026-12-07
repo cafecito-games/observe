@@ -1,0 +1,689 @@
+// Copyright (c) 2026 Cafecito Games LLC
+// SPDX-License-Identifier: MIT
+
+package storage
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/cafecito-games/observe/internal/archive"
+	"github.com/cafecito-games/observe/internal/config"
+	"github.com/cafecito-games/observe/internal/model"
+)
+
+const (
+	dayLayout                = "2006-01-02"
+	defaultMaxOpenReadParts  = 16
+	defaultBatchFlushSize    = 2000
+	defaultMetricFlushPeriod = 2 * time.Second
+	defaultIngestQueueCap    = 4096
+	defaultLogSubBuffer      = 256
+)
+
+var (
+	// ErrNotFound is returned when a requested issue, event, or attachment does not exist.
+	ErrNotFound = errors.New("not found")
+
+	// ErrReadOnly is returned when attempting to mutate an archive or closed store.
+	ErrReadOnly = errors.New("storage is read-only")
+)
+
+var (
+	_ model.QueryBackend = (*Store)(nil)
+	_ model.AlertStore   = (*Store)(nil)
+)
+
+type readPartitionHandle struct {
+	mu       sync.RWMutex
+	day      string
+	path     string
+	db       *sql.DB
+	lastUsed int64
+	closed   bool
+}
+
+func (h *readPartitionHandle) close() error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.closed {
+		return nil
+	}
+	h.closed = true
+	if h.db != nil {
+		return h.db.Close()
+	}
+	return nil
+}
+
+type ingestRequest struct {
+	envelope *model.DecodedEnvelope
+}
+
+type flushRequest struct {
+	done chan error
+}
+
+type seriesKey struct {
+	projectID  string
+	name       string
+	metricType model.MetricType
+	unit       string
+	attrsHash  [16]byte
+}
+
+type seriesMeta struct {
+	id             int64
+	projectID      string
+	name           string
+	metricType     model.MetricType
+	unit           string
+	service        string
+	serverID       string
+	environment    string
+	release        string
+	attrsCanonical string
+	attrs          map[string]string
+}
+
+type metricBucketKey struct {
+	seriesID int64
+	bucketTS int64
+}
+
+type metricAccumulator struct {
+	day    string
+	count  int64
+	sum    float64
+	min    float64
+	max    float64
+	last   float64
+	lastTS time.Time
+	sketch *metricSketchState
+}
+
+// Store implements Observe's daily-partitioned pure-Go SQLite storage engine,
+// satisfying both model.QueryBackend and model.AlertStore.
+type Store struct {
+	cfg           config.StorageConfig
+	projects      []config.ProjectConfig
+	projectByID   map[string]config.ProjectConfig
+	projectBySlug map[string]config.ProjectConfig
+
+	startedAt   time.Time
+	readOnly    bool
+	archiveMode bool
+	archiveDay  string
+	archivePath string
+	tempCleanup string
+
+	metaWriteMu sync.Mutex
+	metaWriteDB *sql.DB
+	metaReadDB  *sql.DB
+
+	partWriteMu sync.Mutex
+	writeDBs    map[string]*sql.DB
+
+	partReadMu sync.Mutex
+	readDBs    map[string]*readPartitionHandle
+	lruCounter atomic.Int64
+
+	seriesMu       sync.RWMutex
+	seriesCache    map[seriesKey]int64
+	seriesPerProj  map[string]int
+	totalSeriesCnt int
+
+	ingestCh   chan ingestRequest
+	flushCh    chan flushRequest
+	stopCh     chan struct{}
+	writerDone chan struct{}
+
+	closeOnce sync.Once
+	closed    atomic.Bool
+
+	subMu       sync.RWMutex
+	nextSubID   int64
+	subscribers map[int64]chan model.LogRecord
+
+	envelopesAccepted  atomic.Int64
+	envelopesRejected  atomic.Int64
+	metricsIngested    atomic.Int64
+	logsIngested       atomic.Int64
+	eventsIngested     atomic.Int64
+	attachmentsStored  atomic.Int64
+	feedbackIngested   atomic.Int64
+	transactionsStored atomic.Int64
+	sessionsIngested   atomic.Int64
+	sdkDiscardedEvents atomic.Int64
+	unknownItems       atomic.Int64
+	droppedOnBackpress atomic.Int64
+}
+
+// Open initializes meta.db, daily partition directories, and the background batching writer goroutine.
+func Open(cfg config.StorageConfig, projects []config.ProjectConfig) (*Store, error) {
+	if strings.TrimSpace(cfg.DataDir) == "" {
+		cfg.DataDir = config.DefaultDataDir
+	}
+	if cfg.RetentionDays <= 0 {
+		cfg.RetentionDays = config.DefaultRetentionDays
+	}
+	if cfg.MaxSeriesPerProject <= 0 {
+		cfg.MaxSeriesPerProject = config.DefaultMaxSeriesPerProject
+	}
+	if cfg.FlushInterval <= 0 {
+		cfg.FlushInterval = config.DefaultFlushInterval
+	}
+
+	partitionsDir := filepath.Join(cfg.DataDir, "partitions")
+	attachmentsDir := filepath.Join(cfg.DataDir, "attachments")
+	if err := os.MkdirAll(partitionsDir, 0o755); err != nil {
+		return nil, fmt.Errorf("create partitions directory: %w", err)
+	}
+	if err := os.MkdirAll(attachmentsDir, 0o755); err != nil {
+		return nil, fmt.Errorf("create attachments directory: %w", err)
+	}
+
+	metaPath := filepath.Join(cfg.DataDir, "meta.db")
+	metaWriteDB, err := openWriterDB(metaPath)
+	if err != nil {
+		return nil, fmt.Errorf("open meta writer db: %w", err)
+	}
+	if _, err := metaWriteDB.Exec(metaSchemaSQL); err != nil {
+		_ = metaWriteDB.Close()
+		return nil, fmt.Errorf("initialize meta schema: %w", err)
+	}
+
+	metaReadDB, err := openReaderDB(metaPath, false)
+	if err != nil {
+		_ = metaWriteDB.Close()
+		return nil, fmt.Errorf("open meta reader db: %w", err)
+	}
+
+	store := &Store{
+		cfg:           cfg,
+		projects:      slices.Clone(projects),
+		projectByID:   make(map[string]config.ProjectConfig, len(projects)),
+		projectBySlug: make(map[string]config.ProjectConfig, len(projects)),
+		startedAt:     time.Now().UTC(),
+		metaWriteDB:   metaWriteDB,
+		metaReadDB:    metaReadDB,
+		writeDBs:      make(map[string]*sql.DB),
+		readDBs:       make(map[string]*readPartitionHandle),
+		seriesCache:   make(map[seriesKey]int64),
+		seriesPerProj: make(map[string]int),
+		ingestCh:      make(chan ingestRequest, defaultIngestQueueCap),
+		flushCh:       make(chan flushRequest, 32),
+		stopCh:        make(chan struct{}),
+		writerDone:    make(chan struct{}),
+		subscribers:   make(map[int64]chan model.LogRecord),
+	}
+	for _, project := range projects {
+		store.projectByID[project.ID] = project
+		if project.Slug != "" {
+			store.projectBySlug[project.Slug] = project
+		}
+	}
+
+	if err := store.preloadSeriesCache(); err != nil {
+		_ = metaReadDB.Close()
+		_ = metaWriteDB.Close()
+		return nil, fmt.Errorf("preload metric_series cache: %w", err)
+	}
+
+	go store.writerLoop()
+	return store, nil
+}
+
+// OpenArchive opens a standalone .db or .db.zst daily partition archive in read-only mode
+// for offline CLI and TUI queries. Any decompressed temporary file is removed on Close.
+func OpenArchive(path string) (*Store, error) {
+	if strings.TrimSpace(path) == "" {
+		return nil, errors.New("archive path is required")
+	}
+	if _, err := os.Stat(path); err != nil {
+		return nil, fmt.Errorf("stat archive %q: %w", path, err)
+	}
+
+	dbPath := path
+	var tempCleanup string
+	if strings.HasSuffix(strings.ToLower(path), ".zst") {
+		tmpFile, err := os.CreateTemp("", "observe-archive-*.db")
+		if err != nil {
+			return nil, fmt.Errorf("create temp archive file: %w", err)
+		}
+		tempCleanup = tmpFile.Name()
+		_ = tmpFile.Close()
+		if err := archive.DecompressFile(path, tempCleanup); err != nil {
+			_ = os.Remove(tempCleanup)
+			return nil, fmt.Errorf("decompress archive %q: %w", path, err)
+		}
+		dbPath = tempCleanup
+	}
+
+	readDB, err := openReaderDB(dbPath, true)
+	if err != nil {
+		if tempCleanup != "" {
+			_ = os.Remove(tempCleanup)
+		}
+		return nil, fmt.Errorf("open archive sqlite %q: %w", path, err)
+	}
+
+	day := inferArchiveDay(path)
+	handle := &readPartitionHandle{
+		day:      day,
+		path:     dbPath,
+		db:       readDB,
+		lastUsed: 1,
+	}
+
+	store := &Store{
+		startedAt:     time.Now().UTC(),
+		readOnly:      true,
+		archiveMode:   true,
+		archiveDay:    day,
+		archivePath:   dbPath,
+		tempCleanup:   tempCleanup,
+		projectByID:   make(map[string]config.ProjectConfig),
+		projectBySlug: make(map[string]config.ProjectConfig),
+		readDBs:       map[string]*readPartitionHandle{day: handle},
+		subscribers:   make(map[int64]chan model.LogRecord),
+	}
+	return store, nil
+}
+
+func inferArchiveDay(path string) string {
+	base := filepath.Base(path)
+	base = strings.TrimSuffix(base, ".zst")
+	base = strings.TrimSuffix(base, ".db")
+	if _, err := time.Parse(dayLayout, base); err == nil {
+		return base
+	}
+	return "archive"
+}
+
+// Close gracefully flushes pending batches and in-memory 10s metric accumulators,
+// closes all SQLite connections, and removes any temporary archive file.
+func (s *Store) Close() error {
+	var closeErr error
+	s.closeOnce.Do(func() {
+		s.closed.Store(true)
+
+		if !s.readOnly {
+			close(s.stopCh)
+			<-s.writerDone
+		}
+
+		// Close all subscriber channels.
+		s.subMu.Lock()
+		for id, ch := range s.subscribers {
+			close(ch)
+			delete(s.subscribers, id)
+		}
+		s.subMu.Unlock()
+
+		// Close writer partition DBs.
+		s.partWriteMu.Lock()
+		for day, db := range s.writeDBs {
+			if err := db.Close(); err != nil {
+				closeErr = errors.Join(closeErr, err)
+			}
+			delete(s.writeDBs, day)
+		}
+		s.partWriteMu.Unlock()
+
+		// Close reader partition DBs.
+		s.partReadMu.Lock()
+		for day, handle := range s.readDBs {
+			if err := handle.close(); err != nil {
+				closeErr = errors.Join(closeErr, err)
+			}
+			delete(s.readDBs, day)
+		}
+		s.partReadMu.Unlock()
+
+		if s.metaReadDB != nil {
+			if err := s.metaReadDB.Close(); err != nil {
+				closeErr = errors.Join(closeErr, err)
+			}
+		}
+		if s.metaWriteDB != nil {
+			s.metaWriteMu.Lock()
+			if err := s.metaWriteDB.Close(); err != nil {
+				closeErr = errors.Join(closeErr, err)
+			}
+			s.metaWriteMu.Unlock()
+		}
+
+		if s.tempCleanup != "" {
+			if err := os.Remove(s.tempCleanup); err != nil && !errors.Is(err, os.ErrNotExist) {
+				closeErr = errors.Join(closeErr, err)
+			}
+		}
+	})
+	return closeErr
+}
+
+// SubscribeLogs registers a non-blocking live log subscriber and returns a channel plus an unsubscribe func.
+func (s *Store) SubscribeLogs() (<-chan model.LogRecord, func()) {
+	ch := make(chan model.LogRecord, defaultLogSubBuffer)
+	if s.closed.Load() {
+		close(ch)
+		return ch, func() {}
+	}
+
+	s.subMu.Lock()
+	s.nextSubID++
+	id := s.nextSubID
+	s.subscribers[id] = ch
+	s.subMu.Unlock()
+
+	var once sync.Once
+	unsubscribe := func() {
+		once.Do(func() {
+			s.subMu.Lock()
+			if existing, ok := s.subscribers[id]; ok {
+				delete(s.subscribers, id)
+				close(existing)
+			}
+			s.subMu.Unlock()
+		})
+	}
+	return ch, unsubscribe
+}
+
+func (s *Store) publishLog(record model.LogRecord) {
+	s.subMu.RLock()
+	defer s.subMu.RUnlock()
+	for _, ch := range s.subscribers {
+		select {
+		case ch <- record:
+		default:
+			// Slow subscriber: drop rather than stall ingest.
+		}
+	}
+}
+
+// RecordRejectedEnvelope increments the rejected envelope self-metric counter.
+func (s *Store) RecordRejectedEnvelope() {
+	s.envelopesRejected.Add(1)
+}
+
+// ListProjects returns the configured projects known to this store.
+func (s *Store) ListProjects(_ context.Context) ([]model.ProjectSummary, error) {
+	result := make([]model.ProjectSummary, 0, len(s.projects))
+	for _, project := range s.projects {
+		result = append(result, model.ProjectSummary{
+			ID:             project.ID,
+			Slug:           project.Slug,
+			StripIP:        project.ShouldStripIP(),
+			AllowedOrigins: slices.Clone(project.AllowedOrigins),
+		})
+	}
+	return result, nil
+}
+
+func (s *Store) resolveProjectID(idOrSlug string) string {
+	trimmed := strings.TrimSpace(idOrSlug)
+	if trimmed == "" {
+		return ""
+	}
+	if project, ok := s.projectByID[trimmed]; ok {
+		return project.ID
+	}
+	if project, ok := s.projectBySlug[trimmed]; ok {
+		return project.ID
+	}
+	return trimmed
+}
+
+func (s *Store) partitionPath(day string) string {
+	return filepath.Join(s.cfg.DataDir, "partitions", day+".db")
+}
+
+func (s *Store) attachmentsDirForDay(day string) string {
+	return filepath.Join(s.cfg.DataDir, "attachments", day)
+}
+
+func (s *Store) getOrOpenWritePartition(day string) (*sql.DB, error) {
+	s.partWriteMu.Lock()
+	defer s.partWriteMu.Unlock()
+
+	if db, ok := s.writeDBs[day]; ok {
+		return db, nil
+	}
+
+	path := s.partitionPath(day)
+	db, err := openWriterDB(path)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := db.Exec(partitionSchemaSQL); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("initialize partition schema for %q: %w", day, err)
+	}
+	s.writeDBs[day] = db
+	return db, nil
+}
+
+func (s *Store) closeWritePartition(day string) error {
+	s.partWriteMu.Lock()
+	defer s.partWriteMu.Unlock()
+	db, ok := s.writeDBs[day]
+	if !ok {
+		return nil
+	}
+	delete(s.writeDBs, day)
+	return db.Close()
+}
+
+func (s *Store) closeReadPartition(day string) error {
+	s.partReadMu.Lock()
+	handle, ok := s.readDBs[day]
+	if ok {
+		delete(s.readDBs, day)
+	}
+	s.partReadMu.Unlock()
+	if handle != nil {
+		return handle.close()
+	}
+	return nil
+}
+
+// withReadPartition acquires an RLock on the day's read-only partition pool and runs fn.
+func (s *Store) withReadPartition(day string, fn func(db *sql.DB) error) error {
+	for range 2 {
+		handle, err := s.getOrOpenReadPartition(day)
+		if err != nil {
+			return err
+		}
+		handle.mu.RLock()
+		if handle.closed || handle.db == nil {
+			handle.mu.RUnlock()
+			continue
+		}
+		err = fn(handle.db)
+		handle.mu.RUnlock()
+		return err
+	}
+	return fmt.Errorf("partition %q closed during query", day)
+}
+
+func (s *Store) getOrOpenReadPartition(day string) (*readPartitionHandle, error) {
+	s.partReadMu.Lock()
+	if handle, ok := s.readDBs[day]; ok {
+		handle.lastUsed = s.lruCounter.Add(1)
+		s.partReadMu.Unlock()
+		return handle, nil
+	}
+	s.partReadMu.Unlock()
+
+	if s.archiveMode {
+		return nil, fmt.Errorf("archive partition %q not found", day)
+	}
+
+	path := s.partitionPath(day)
+	if _, err := os.Stat(path); err != nil {
+		return nil, err
+	}
+
+	db, err := openReaderDB(path, false)
+	if err != nil {
+		return nil, err
+	}
+
+	s.partReadMu.Lock()
+	if existing, ok := s.readDBs[day]; ok {
+		existing.lastUsed = s.lruCounter.Add(1)
+		s.partReadMu.Unlock()
+		_ = db.Close()
+		return existing, nil
+	}
+
+	handle := &readPartitionHandle{
+		day:      day,
+		path:     path,
+		db:       db,
+		lastUsed: s.lruCounter.Add(1),
+	}
+	s.readDBs[day] = handle
+
+	var evicted []*readPartitionHandle
+	for len(s.readDBs) > defaultMaxOpenReadParts {
+		var oldestDay string
+		var oldestHandle *readPartitionHandle
+		for candidateDay, candidate := range s.readDBs {
+			if candidateDay == day {
+				continue
+			}
+			if oldestHandle == nil || candidate.lastUsed < oldestHandle.lastUsed {
+				oldestDay = candidateDay
+				oldestHandle = candidate
+			}
+		}
+		if oldestHandle == nil {
+			break
+		}
+		delete(s.readDBs, oldestDay)
+		evicted = append(evicted, oldestHandle)
+	}
+	s.partReadMu.Unlock()
+
+	for _, old := range evicted {
+		_ = old.close()
+	}
+	return handle, nil
+}
+
+// listPartitionDays returns available partition days sorted newest-first (descending).
+func (s *Store) listPartitionDays() ([]string, error) {
+	if s.archiveMode {
+		return []string{s.archiveDay}, nil
+	}
+	entries, err := os.ReadDir(filepath.Join(s.cfg.DataDir, "partitions"))
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("read partitions directory: %w", err)
+	}
+	days := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		if entry.IsDir() {
+			continue
+		}
+		name := entry.Name()
+		if !strings.HasSuffix(name, ".db") {
+			continue
+		}
+		day := strings.TrimSuffix(name, ".db")
+		if _, parseErr := time.Parse(dayLayout, day); parseErr != nil {
+			continue
+		}
+		days = append(days, day)
+	}
+	slices.Sort(days)
+	slices.Reverse(days)
+	return days, nil
+}
+
+// partitionDaysInRange returns available partition days overlapping [from, to], sorted newest-first.
+// When both from and to are zero, all available partitions are returned.
+func (s *Store) partitionDaysInRange(from, to time.Time) ([]string, error) {
+	allDays, err := s.listPartitionDays()
+	if err != nil {
+		return nil, err
+	}
+	if s.archiveMode || (from.IsZero() && to.IsZero()) {
+		return allDays, nil
+	}
+
+	var fromDay, toDay string
+	if !from.IsZero() {
+		fromDay = from.UTC().Format(dayLayout)
+	}
+	if !to.IsZero() {
+		toDay = to.UTC().Format(dayLayout)
+	}
+
+	filtered := make([]string, 0, len(allDays))
+	for _, day := range allDays {
+		if fromDay != "" && day < fromDay {
+			continue
+		}
+		if toDay != "" && day > toDay {
+			continue
+		}
+		filtered = append(filtered, day)
+	}
+	return filtered, nil
+}
+
+func (s *Store) preloadSeriesCache() error {
+	rows, err := s.metaReadDB.Query(`SELECT series_id, project_id, name, metric_type, unit, attrs_hash FROM metric_series`)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = rows.Close() }()
+
+	s.seriesMu.Lock()
+	defer s.seriesMu.Unlock()
+
+	for rows.Next() {
+		var (
+			id         int64
+			projectID  string
+			name       string
+			metricType string
+			unit       string
+			hashBytes  []byte
+		)
+		if err := rows.Scan(&id, &projectID, &name, &metricType, &unit, &hashBytes); err != nil {
+			return err
+		}
+		if len(hashBytes) != 16 {
+			continue
+		}
+		var hash16 [16]byte
+		copy(hash16[:], hashBytes)
+		key := seriesKey{
+			projectID:  projectID,
+			name:       name,
+			metricType: model.MetricType(metricType),
+			unit:       unit,
+			attrsHash:  hash16,
+		}
+		s.seriesCache[key] = id
+		s.seriesPerProj[projectID]++
+		s.totalSeriesCnt++
+	}
+	return rows.Err()
+}

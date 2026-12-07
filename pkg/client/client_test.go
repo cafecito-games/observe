@@ -1,0 +1,607 @@
+// Copyright (c) 2026 Cafecito Games LLC
+// SPDX-License-Identifier: MIT
+
+package client_test
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/cafecito-games/observe/internal/model"
+	"github.com/cafecito-games/observe/pkg/client"
+)
+
+func TestClientBearerAuthAndCoreEndpoints(t *testing.T) {
+	t.Parallel()
+
+	const expectedToken = "secret-observe-token"
+	now := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
+
+	mux := http.NewServeMux()
+	requireAuth := func(next http.HandlerFunc) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			if r.Header.Get("Authorization") != "Bearer "+expectedToken {
+				w.WriteHeader(http.StatusUnauthorized)
+				_, _ = w.Write([]byte(`{"error":"unauthorized"}`))
+				return
+			}
+			next(w, r)
+		}
+	}
+
+	mux.HandleFunc("GET /v1/healthz", requireAuth(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"status":"ok"}`))
+	}))
+
+	mux.HandleFunc("GET /v1/readyz", requireAuth(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"status":"ready"}`))
+	}))
+
+	mux.HandleFunc("GET /v1/stats", requireAuth(func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(model.ServerStats{
+			UptimeSeconds:     3600,
+			EnvelopesAccepted: 1200,
+			MetricsIngested:   95000,
+			LogsIngested:      420,
+			QueueDepth:        7,
+			SeriesCount:       128,
+			TotalDiskBytes:    104857600,
+			Partitions: []model.PartitionInfo{
+				{Day: "2026-12-07", SizeBytes: 104857600, Sealed: false, Archived: false},
+			},
+		})
+	}))
+
+	mux.HandleFunc("GET /v1/projects", requireAuth(func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"projects": []model.ProjectSummary{
+				{ID: "1", Slug: "game-server", StripIP: true},
+				{ID: "2", Slug: "game-client", StripIP: true},
+			},
+		})
+	}))
+
+	mux.HandleFunc("GET /v1/metrics/names", requireAuth(func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, "game-server", r.URL.Query().Get("project"))
+		_ = json.NewEncoder(w).Encode([]model.MetricNameInfo{
+			{
+				ProjectID: "1",
+				Name:      "game.tick.duration_ms",
+				Type:      model.MetricTypeDistribution,
+				Unit:      "millisecond",
+				Series:    4,
+				Attributes: map[string][]string{
+					"server_id": {"node-1", "node-2"},
+				},
+			},
+		})
+	}))
+
+	mux.HandleFunc("GET /v1/metrics/query", requireAuth(func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		assert.Equal(t, "game-server", q.Get("project"))
+		assert.Equal(t, "game.tick.duration_ms", q.Get("name"))
+		assert.Equal(t, now.Add(-time.Hour).Format(time.RFC3339Nano), q.Get("from"))
+		assert.Equal(t, now.Format(time.RFC3339Nano), q.Get("to"))
+		assert.Equal(t, "1m0s", q.Get("step"))
+		assert.Equal(t, "p50,p95,p99", q.Get("agg"))
+		assert.Equal(t, []string{"server_id=node-1", "service=gameserver"}, q["where"])
+		assert.Equal(t, "system", q.Get("group_by"))
+		assert.Equal(t, "10", q.Get("top"))
+
+		_ = json.NewEncoder(w).Encode(model.MetricQueryResult{
+			Name: "game.tick.duration_ms",
+			From: now.Add(-time.Hour),
+			To:   now,
+			Step: time.Minute,
+			Series: []model.MetricSeriesResult{
+				{
+					Name:   "game.tick.duration_ms",
+					Type:   model.MetricTypeDistribution,
+					Unit:   "ms",
+					Labels: map[string]string{"system": "physics"},
+					Points: []model.MetricPoint{
+						{Timestamp: now, Values: map[string]float64{"p50": 12.5, "p95": 24.0, "p99": 38.2}, Count: 1200},
+					},
+					Summary: map[string]float64{"p99": 38.2},
+				},
+			},
+		})
+	}))
+
+	mux.HandleFunc("GET /v1/logs", requireAuth(func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		assert.Equal(t, "game-server", q.Get("project"))
+		assert.Equal(t, "slow tick", q.Get("q"))
+		assert.Equal(t, "warn,error", q.Get("level"))
+		assert.Equal(t, "gameserver", q.Get("service"))
+		assert.Equal(t, "node-1", q.Get("server_id"))
+		assert.Equal(t, "prod", q.Get("env"))
+		assert.Equal(t, "v1.4.2", q.Get("release"))
+		assert.Equal(t, "trace-123", q.Get("trace_id"))
+		assert.Equal(t, "combat", q.Get("attr.subsystem"))
+		assert.Equal(t, "50", q.Get("limit"))
+		assert.Equal(t, "99", q.Get("cursor"))
+
+		_ = json.NewEncoder(w).Encode(model.LogPage{
+			Logs: []model.LogRecord{
+				{
+					ID:        100,
+					Timestamp: now,
+					ProjectID: "1",
+					Level:     "warn",
+					Body:      "slow tick detected",
+					TraceID:   "trace-123",
+				},
+			},
+			NextCursor: 100,
+			HasMore:    true,
+		})
+	}))
+
+	mux.HandleFunc("GET /v1/issues", requireAuth(func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		assert.Equal(t, "game-server", q.Get("project"))
+		assert.Equal(t, "unresolved", q.Get("status"))
+		assert.Equal(t, "error", q.Get("level"))
+		assert.Equal(t, "gameserver", q.Get("service"))
+		assert.Equal(t, "panic", q.Get("q"))
+		assert.Equal(t, "25", q.Get("limit"))
+
+		_ = json.NewEncoder(w).Encode([]model.IssueGroup{
+			{
+				GroupID:    "grp-1",
+				ProjectID:  "1",
+				Status:     model.IssueStatusUnresolved,
+				Level:      "error",
+				Title:      "nil pointer dereference",
+				EventCount: 14,
+			},
+		})
+	}))
+
+	mux.HandleFunc("GET /v1/issues/{group_id}", requireAuth(func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, "grp-1", r.PathValue("group_id"))
+		assert.Equal(t, "5", r.URL.Query().Get("limit"))
+		_ = json.NewEncoder(w).Encode(model.IssueDetail{
+			Issue: model.IssueGroup{GroupID: "grp-1", Title: "nil pointer dereference"},
+			Events: []model.EventRecord{
+				{EventID: "evt-1", GroupID: "grp-1", Title: "nil pointer dereference"},
+			},
+		})
+	}))
+
+	mux.HandleFunc("PATCH /v1/issues/{group_id}", requireAuth(func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, "grp-1", r.PathValue("group_id"))
+		assert.Equal(t, "application/json", r.Header.Get("Content-Type"))
+		var body struct {
+			Status model.IssueStatus `json:"status"`
+		}
+		assert.NoError(t, json.NewDecoder(r.Body).Decode(&body))
+		assert.Equal(t, model.IssueStatusResolved, body.Status)
+
+		_ = json.NewEncoder(w).Encode(model.IssueGroup{
+			GroupID: "grp-1",
+			Status:  model.IssueStatusResolved,
+			Title:   "nil pointer dereference",
+		})
+	}))
+
+	mux.HandleFunc("GET /v1/events/{event_id}", requireAuth(func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, "evt-1", r.PathValue("event_id"))
+		_ = json.NewEncoder(w).Encode(model.EventRecord{
+			EventID:    "evt-1",
+			GroupID:    "grp-1",
+			Title:      "nil pointer dereference",
+			RawPayload: json.RawMessage(`{"message":"boom"}`),
+			Attachments: []model.AttachmentMeta{
+				{EventID: "evt-1", Filename: "bug_report.json", SizeBytes: 18},
+			},
+		})
+	}))
+
+	mux.HandleFunc("GET /v1/feedback", requireAuth(func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, "game-client", r.URL.Query().Get("project"))
+		assert.Equal(t, "stuck", r.URL.Query().Get("q"))
+		_ = json.NewEncoder(w).Encode([]model.FeedbackRecord{
+			{ID: "fb-1", Name: "Alden", Message: "stuck behind tree", AssociatedEventID: "evt-1"},
+		})
+	}))
+
+	mux.HandleFunc("GET /v1/transactions", requireAuth(func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		assert.Equal(t, "http.server", q.Get("op"))
+		assert.Equal(t, "25.5", q.Get("min_ms"))
+		_ = json.NewEncoder(w).Encode([]model.TransactionRecord{
+			{EventID: "tx-1", TraceID: "trace-123", Name: "GET /v1/characters", DurationMs: 42.1},
+		})
+	}))
+
+	mux.HandleFunc("GET /v1/traces/{trace_id}", requireAuth(func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, "trace-123", r.PathValue("trace_id"))
+		_ = json.NewEncoder(w).Encode(model.TraceBundle{
+			TraceID: "trace-123",
+			Transactions: []model.TransactionRecord{
+				{EventID: "tx-1", TraceID: "trace-123", Name: "GET /v1/characters", DurationMs: 42.1},
+			},
+			Logs: []model.LogRecord{
+				{ID: 1, Body: "db query finished", TraceID: "trace-123"},
+			},
+		})
+	}))
+
+	mux.HandleFunc("GET /v1/sessions", requireAuth(func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, "v1.4.2", r.URL.Query().Get("release"))
+		assert.Equal(t, "prod", r.URL.Query().Get("env"))
+		_ = json.NewEncoder(w).Encode([]model.SessionRollup{
+			{ProjectID: "2", Release: "v1.4.2", Environment: "prod", Total: 200, OK: 198, Crashed: 2, CrashFreeRate: 0.99},
+		})
+	}))
+
+	mux.HandleFunc("GET /v1/alerts", requireAuth(func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, "20", r.URL.Query().Get("limit"))
+		val := 52.3
+		_ = json.NewEncoder(w).Encode(model.AlertsSnapshot{
+			States: []model.AlertState{
+				{RuleID: "tick-overrun", State: model.AlertStatusFiring, Severity: "critical", LastValue: &val},
+			},
+			History: []model.AlertTransition{
+				{ID: 1, RuleID: "tick-overrun", FromState: model.AlertStatusPending, ToState: model.AlertStatusFiring, Summary: "p99 > 45ms", Notified: true},
+			},
+		})
+	}))
+
+	mux.HandleFunc("POST /v1/alerts/{rule_id}/test", requireAuth(func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, "tick-overrun", r.PathValue("rule_id"))
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"sent":true}`))
+	}))
+
+	server := httptest.NewServer(mux)
+	defer server.Close()
+
+	ctx := context.Background()
+	c := client.New(server.URL+"/", expectedToken, client.WithHTTPClient(server.Client()))
+
+	require.NoError(t, c.Health(ctx))
+	require.NoError(t, c.Ready(ctx))
+
+	stats, err := c.Stats(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, int64(3600), stats.UptimeSeconds)
+	assert.Len(t, stats.Partitions, 1)
+
+	projects, err := c.ListProjects(ctx)
+	require.NoError(t, err)
+	require.Len(t, projects, 2)
+	assert.Equal(t, "game-server", projects[0].Slug)
+
+	names, err := c.ListMetricNames(ctx, "game-server")
+	require.NoError(t, err)
+	require.Len(t, names, 1)
+	assert.Equal(t, "game.tick.duration_ms", names[0].Name)
+
+	metricRes, err := c.QueryMetrics(ctx, model.MetricQuery{
+		Project:      "game-server",
+		Name:         "game.tick.duration_ms",
+		From:         now.Add(-time.Hour),
+		To:           now,
+		Step:         time.Minute,
+		Aggregations: []string{"p50", "p95", "p99"},
+		Where:        map[string]string{"service": "gameserver", "server_id": "node-1"},
+		GroupBy:      []string{"system"},
+		Top:          10,
+	})
+	require.NoError(t, err)
+	require.Len(t, metricRes.Series, 1)
+	assert.InDelta(t, 38.2, metricRes.Series[0].Summary["p99"], 0.001)
+
+	logPage, err := c.QueryLogs(ctx, model.LogQuery{
+		Project:     "game-server",
+		From:        now.Add(-time.Hour),
+		To:          now,
+		Search:      "slow tick",
+		Levels:      []string{"warn", "error"},
+		Service:     "gameserver",
+		ServerID:    "node-1",
+		Environment: "prod",
+		Release:     "v1.4.2",
+		TraceID:     "trace-123",
+		Attributes:  map[string]string{"subsystem": "combat"},
+		Limit:       50,
+		Cursor:      99,
+	})
+	require.NoError(t, err)
+	assert.True(t, logPage.HasMore)
+	require.Len(t, logPage.Logs, 1)
+	assert.Equal(t, "slow tick detected", logPage.Logs[0].Body)
+
+	issues, err := c.ListIssues(ctx, model.IssueQuery{
+		Project: "game-server",
+		Status:  model.IssueStatusUnresolved,
+		Level:   "error",
+		Service: "gameserver",
+		Search:  "panic",
+		Limit:   25,
+	})
+	require.NoError(t, err)
+	require.Len(t, issues, 1)
+	assert.Equal(t, "grp-1", issues[0].GroupID)
+
+	detail, err := c.GetIssue(ctx, "grp-1", 5)
+	require.NoError(t, err)
+	assert.Equal(t, "grp-1", detail.Issue.GroupID)
+	assert.Len(t, detail.Events, 1)
+
+	updated, err := c.UpdateIssueStatus(ctx, "grp-1", model.IssueStatusResolved)
+	require.NoError(t, err)
+	assert.Equal(t, model.IssueStatusResolved, updated.Status)
+
+	evt, err := c.GetEvent(ctx, "evt-1")
+	require.NoError(t, err)
+	assert.Equal(t, "evt-1", evt.EventID)
+	assert.Len(t, evt.Attachments, 1)
+
+	feedback, err := c.QueryFeedback(ctx, model.FeedbackQuery{
+		Project: "game-client",
+		From:    now.Add(-24 * time.Hour),
+		To:      now,
+		Search:  "stuck",
+		Limit:   10,
+	})
+	require.NoError(t, err)
+	require.Len(t, feedback, 1)
+	assert.Equal(t, "Alden", feedback[0].Name)
+
+	txs, err := c.QueryTransactions(ctx, model.TransactionQuery{
+		Project:       "game-server",
+		Op:            "http.server",
+		MinDurationMs: 25.5,
+		Limit:         10,
+	})
+	require.NoError(t, err)
+	require.Len(t, txs, 1)
+
+	trace, err := c.GetTrace(ctx, "trace-123")
+	require.NoError(t, err)
+	assert.Equal(t, "trace-123", trace.TraceID)
+	assert.Len(t, trace.Logs, 1)
+
+	sessions, err := c.QuerySessions(ctx, model.SessionQuery{
+		Project:     "game-client",
+		Release:     "v1.4.2",
+		Environment: "prod",
+	})
+	require.NoError(t, err)
+	require.Len(t, sessions, 1)
+	assert.InDelta(t, 0.99, sessions[0].CrashFreeRate, 0.0001)
+
+	alerts, err := c.GetAlerts(ctx, 20)
+	require.NoError(t, err)
+	require.Len(t, alerts.States, 1)
+	assert.Equal(t, model.AlertStatusFiring, alerts.States[0].State)
+	assert.Len(t, alerts.History, 1)
+
+	require.NoError(t, c.TestAlert(ctx, "tick-overrun"))
+}
+
+func TestClientGetAttachment(t *testing.T) {
+	t.Parallel()
+
+	rawBinary := []byte{0x4d, 0x44, 0x4d, 0x50, 0x93, 0xa7, 0x00, 0x01, 0xff}
+	expectedSum := sha256.Sum256(rawBinary)
+	expectedHex := hex.EncodeToString(expectedSum[:])
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/events/evt-1/attachments/event.minidump":
+			w.Header().Set("Content-Type", "application/octet-stream")
+			w.Header().Set("X-Attachment-Type", "event.minidump")
+			_, _ = w.Write(rawBinary)
+		case "/v1/events/evt-1/attachments/bug_report.json":
+			w.Header().Set("Content-Type", "application/json")
+			w.Header().Set("X-Attachment-SHA256", "custom-header-hash")
+			_, _ = w.Write([]byte(`{"zone":"town_square"}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"error":"attachment not found"}`))
+		}
+	}))
+	defer server.Close()
+
+	c := client.New(server.URL, "tok", client.WithHTTPClient(server.Client()))
+
+	meta, data, err := c.GetAttachment(context.Background(), "evt-1", "event.minidump")
+	require.NoError(t, err)
+	assert.Equal(t, rawBinary, data)
+	assert.Equal(t, "application/octet-stream", meta.ContentType)
+	assert.Equal(t, "event.minidump", meta.AttachmentType)
+	assert.Equal(t, int64(len(rawBinary)), meta.SizeBytes)
+	assert.Equal(t, expectedHex, meta.SHA256)
+
+	meta2, data2, err := c.GetAttachment(context.Background(), "evt-1", "bug_report.json")
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"zone":"town_square"}`, string(data2))
+	assert.Equal(t, "custom-header-hash", meta2.SHA256)
+
+	_, _, err = c.GetAttachment(context.Background(), "evt-1", "missing.bin")
+	var apiErr *client.APIError
+	require.ErrorAs(t, err, &apiErr)
+	assert.Equal(t, http.StatusNotFound, apiErr.StatusCode)
+	assert.Equal(t, "attachment not found", apiErr.Message)
+}
+
+func TestClientTailLogsSSE(t *testing.T) {
+	t.Parallel()
+
+	now := time.Date(2026, 12, 7, 13, 0, 0, 0, time.UTC)
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, "/v1/logs/tail", r.URL.Path)
+		assert.Equal(t, "Bearer stream-token", r.Header.Get("Authorization"))
+		assert.Equal(t, "text/event-stream", r.Header.Get("Accept"))
+		assert.Equal(t, "node-1", r.URL.Query().Get("server_id"))
+		assert.Equal(t, "warn,error", r.URL.Query().Get("level"))
+
+		w.Header().Set("Content-Type", "text/event-stream")
+		flusher, ok := w.(http.Flusher)
+		if !assert.True(t, ok) {
+			return
+		}
+
+		// Comment / heartbeat line
+		_, _ = io.WriteString(w, ": heartbeat\n\n")
+		flusher.Flush()
+
+		// First event
+		rec1, _ := json.Marshal(model.LogRecord{
+			ID:        1,
+			Timestamp: now,
+			Level:     "warn",
+			Body:      "tick budget warning",
+			ServerID:  "node-1",
+		})
+		_, _ = fmt.Fprintf(w, "id: 1\nevent: log\ndata: %s\n\n", rec1)
+		flusher.Flush()
+
+		// Multi-line data event
+		_, _ = io.WriteString(w, "data: {\"id\":2,\"level\":\"error\",\n")
+		_, _ = io.WriteString(w, "data: \"body\":\"connection reset\"}\n\n")
+		flusher.Flush()
+	}))
+	defer server.Close()
+
+	c := client.New(server.URL, "stream-token", client.WithHTTPClient(server.Client()))
+	recordsCh, errCh := c.TailLogs(context.Background(), model.LogQuery{
+		ServerID: "node-1",
+		Levels:   []string{"warn", "error"},
+	})
+
+	var received []model.LogRecord
+	for rec := range recordsCh {
+		received = append(received, rec)
+	}
+	for err := range errCh {
+		require.NoError(t, err)
+	}
+
+	require.Len(t, received, 2)
+	assert.Equal(t, "tick budget warning", received[0].Body)
+	assert.Equal(t, "warn", received[0].Level)
+	assert.Equal(t, "connection reset", received[1].Body)
+	assert.Equal(t, "error", received[1].Level)
+}
+
+func TestClientTailLogsCancelAndHTTPError(t *testing.T) {
+	t.Parallel()
+
+	t.Run("context cancel closes stream cleanly", func(t *testing.T) {
+		t.Parallel()
+		started := make(chan struct{})
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "text/event-stream")
+			flusher, _ := w.(http.Flusher)
+			_, _ = io.WriteString(w, ": ready\n\n")
+			if flusher != nil {
+				flusher.Flush()
+			}
+			close(started)
+			<-r.Context().Done()
+		}))
+		defer server.Close()
+
+		ctx, cancel := context.WithCancel(context.Background())
+		c := client.New(server.URL, "tok", client.WithHTTPClient(server.Client()))
+		recordsCh, errCh := c.TailLogs(ctx, model.LogQuery{})
+
+		<-started
+		cancel()
+
+		for range recordsCh {
+		}
+		for err := range errCh {
+			require.NoError(t, err)
+		}
+	})
+
+	t.Run("http 401 returns APIError on errCh", func(t *testing.T) {
+		t.Parallel()
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusUnauthorized)
+			_, _ = w.Write([]byte(`{"error":"invalid bearer token"}`))
+		}))
+		defer server.Close()
+
+		c := client.New(server.URL, "bad-token", client.WithHTTPClient(server.Client()))
+		recordsCh, errCh := c.TailLogs(context.Background(), model.LogQuery{})
+
+		for range recordsCh {
+		}
+		err := <-errCh
+		var apiErr *client.APIError
+		require.ErrorAs(t, err, &apiErr)
+		assert.Equal(t, http.StatusUnauthorized, apiErr.StatusCode)
+		assert.Equal(t, "invalid bearer token", apiErr.Message)
+	})
+}
+
+func TestClientErrorHandling(t *testing.T) {
+	t.Parallel()
+
+	t.Run("empty base url", func(t *testing.T) {
+		t.Parallel()
+		c := client.New("", "tok")
+		_, err := c.Stats(context.Background())
+		require.Error(t, err)
+		assert.ErrorContains(t, err, "base URL is required")
+	})
+
+	t.Run("json message field and plain text fallback", func(t *testing.T) {
+		t.Parallel()
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/v1/stats":
+				w.WriteHeader(http.StatusInternalServerError)
+				_, _ = w.Write([]byte(`{"message":"sqlite unavailable"}`))
+			case "/v1/projects":
+				w.WriteHeader(http.StatusBadGateway)
+				_, _ = w.Write([]byte("upstream timeout"))
+			case "/v1/alerts":
+				w.WriteHeader(http.StatusOK)
+				_, _ = w.Write([]byte("{not-json"))
+			}
+		}))
+		defer server.Close()
+
+		c := client.New(server.URL, "tok", client.WithHTTPClient(server.Client()))
+
+		_, err := c.Stats(context.Background())
+		var apiErr *client.APIError
+		require.ErrorAs(t, err, &apiErr)
+		assert.Equal(t, http.StatusInternalServerError, apiErr.StatusCode)
+		assert.Equal(t, "sqlite unavailable", apiErr.Message)
+		assert.Contains(t, apiErr.Error(), "sqlite unavailable")
+
+		_, err = c.ListProjects(context.Background())
+		require.ErrorAs(t, err, &apiErr)
+		assert.Equal(t, http.StatusBadGateway, apiErr.StatusCode)
+		assert.Equal(t, "upstream timeout", apiErr.Message)
+
+		_, err = c.GetAlerts(context.Background(), 10)
+		require.Error(t, err)
+		assert.ErrorContains(t, err, "decode response")
+	})
+}
