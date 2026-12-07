@@ -139,6 +139,9 @@ func (c *Client) StartSpan(ctx context.Context, options SpanOptions) (context.Co
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	if c.isNoop() {
+		return ctx, nil, nil
+	}
 
 	name := strings.TrimSpace(options.Name)
 	if name == "" {
@@ -192,16 +195,30 @@ func (c *Client) StartSpan(ctx context.Context, options SpanOptions) (context.Co
 }
 
 // TraceID returns the 32-character lowercase hexadecimal trace identifier the
-// span belongs to.
-func (s *Span) TraceID() string { return s.traceID }
+// span belongs to, or an empty string for a nil span.
+func (s *Span) TraceID() string {
+	if s == nil {
+		return ""
+	}
+	return s.traceID
+}
 
-// SpanID returns the span's 16-character lowercase hexadecimal identifier.
-func (s *Span) SpanID() string { return s.spanID }
+// SpanID returns the span's 16-character lowercase hexadecimal identifier, or
+// an empty string for a nil span.
+func (s *Span) SpanID() string {
+	if s == nil {
+		return ""
+	}
+	return s.spanID
+}
 
 // SetAttribute validates and attaches one attribute to the span. It returns
 // an ErrInvalidTelemetry-wrapping error for an unsupported value and
-// ErrSpanEnded once the span has finished.
+// ErrSpanEnded once the span has finished. A nil span is a no-op.
 func (s *Span) SetAttribute(key string, value any) error {
+	if s == nil {
+		return nil
+	}
 	if strings.TrimSpace(key) == "" {
 		return invalidTelemetry("span %q: attribute key must not be empty or whitespace", s.name)
 	}
@@ -241,8 +258,11 @@ func (s *Span) addChild() error {
 // returns ErrOpenSpans and leaves the root open.
 //
 // End is idempotent for the same status; a second call with a different status
-// returns ErrSpanEnded. The end time is captured once.
+// returns ErrSpanEnded. The end time is captured once. A nil span is a no-op.
 func (s *Span) End(status SpanStatus) error {
+	if s == nil {
+		return nil
+	}
 	if !validSpanStatus(status) {
 		return invalidTelemetry("span %q: unknown status %q", s.name, string(status))
 	}

@@ -52,6 +52,9 @@ type Metric struct {
 // IDs. It returns an ErrInvalidTelemetry-wrapping error for invalid input,
 // ErrQueueFull when the queue is at capacity, and ErrClosed after Shutdown.
 func (c *Client) RecordMetric(ctx context.Context, metric Metric) error {
+	if c.isNoop() {
+		return nil
+	}
 	name := strings.TrimSpace(metric.Name)
 	if name == "" {
 		return invalidTelemetry("metric name must not be empty")

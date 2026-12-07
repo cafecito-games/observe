@@ -62,6 +62,7 @@ const retainedFailures = 256
 // Client is a producer connection to an Observe ingest server. A Client is
 // safe for concurrent use and must be shut down to release its worker.
 type Client struct {
+	noop      bool
 	config    resolvedConfig
 	transport *transport.Transport
 
@@ -140,6 +141,18 @@ func New(config Config) (*Client, error) {
 
 	go client.run()
 	return client, nil
+}
+
+// NewNoop returns a no-op Client that discards all telemetry without starting
+// a delivery worker or allocating a transport or queue. Every method on a
+// no-op or nil Client is safe for concurrent use and returns a nil error and
+// zero values.
+func NewNoop() *Client {
+	return &Client{noop: true}
+}
+
+func (c *Client) isNoop() bool {
+	return c == nil || c.noop
 }
 
 // now returns the SDK's clock reading in UTC.
@@ -315,6 +328,9 @@ func (c *Client) reportError(err error) {
 // A context timeout or cancellation returns the context's error and deletes no
 // pending work; a later Flush may continue waiting for the same records.
 func (c *Client) Flush(ctx context.Context) error {
+	if c.isNoop() {
+		return nil
+	}
 	c.mu.Lock()
 	watermark := c.nextSequence
 	c.flushPending = true
@@ -374,6 +390,9 @@ func (c *Client) failuresUpToLocked(sequence uint64) error {
 // queued or in-flight records and without reporting shutdown as complete.
 // Producer calls after Shutdown return ErrClosed.
 func (c *Client) Shutdown(ctx context.Context) error {
+	if c.isNoop() {
+		return nil
+	}
 	c.mu.Lock()
 	c.closing = true
 	c.flushPending = true

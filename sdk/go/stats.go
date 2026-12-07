@@ -21,6 +21,9 @@ type Stats struct {
 // Stats returns a race-free snapshot of the delivery counters. It never
 // contains the project key or any authentication material.
 func (c *Client) Stats() Stats {
+	if c.isNoop() {
+		return Stats{}
+	}
 	return Stats{
 		Enqueued:  c.counters.enqueued.Load(),
 		Sent:      c.counters.sent.Load(),
