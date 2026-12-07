@@ -212,6 +212,36 @@ func (s *Span) SpanID() string {
 	return s.spanID
 }
 
+// SetName updates the span's human-readable name while the span is open.
+//
+// It returns an ErrInvalidTelemetry-wrapping error when name is empty or
+// whitespace-only, and ErrSpanEnded once the span has finished. Calling
+// SetName on a nil Span is a no-op and returns nil.
+func (s *Span) SetName(name string) error {
+	if s == nil {
+		return nil
+	}
+	trimmed := strings.TrimSpace(name)
+	if trimmed == "" {
+		return invalidTelemetry("span name must not be empty")
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.ended {
+		return ErrSpanEnded
+	}
+	s.name = trimmed
+	return nil
+}
+
+// currentName returns the span's current name under its mutex.
+func (s *Span) currentName() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.name
+}
+
 // SetAttribute validates and attaches one attribute to the span. It returns
 // an ErrInvalidTelemetry-wrapping error for an unsupported value and
 // ErrSpanEnded once the span has finished. A nil span is a no-op.
@@ -220,11 +250,11 @@ func (s *Span) SetAttribute(key string, value any) error {
 		return nil
 	}
 	if strings.TrimSpace(key) == "" {
-		return invalidTelemetry("span %q: attribute key must not be empty or whitespace", s.name)
+		return invalidTelemetry("span %q: attribute key must not be empty or whitespace", s.currentName())
 	}
 	scalar, err := normalizeAttributeValue(value)
 	if err != nil {
-		return invalidTelemetry("span %q: attribute %q: %s", s.name, key, err.Error())
+		return invalidTelemetry("span %q: attribute %q: %s", s.currentName(), key, err.Error())
 	}
 
 	s.mu.Lock()
@@ -264,7 +294,7 @@ func (s *Span) End(status SpanStatus) error {
 		return nil
 	}
 	if !validSpanStatus(status) {
-		return invalidTelemetry("span %q: unknown status %q", s.name, string(status))
+		return invalidTelemetry("span %q: unknown status %q", s.currentName(), string(status))
 	}
 
 	s.mu.Lock()
@@ -278,8 +308,9 @@ func (s *Span) End(status SpanStatus) error {
 	}
 	if s.root == s && s.openChildren > 0 {
 		open := s.openChildren
+		name := s.name
 		s.mu.Unlock()
-		return invalidOpenSpans(s.name, open)
+		return invalidOpenSpans(name, open)
 	}
 
 	s.ended = true
@@ -324,6 +355,7 @@ func (s *Span) enqueueTransaction(status SpanStatus, endTime time.Time) error {
 	}
 
 	s.mu.Lock()
+	name := s.name
 	children := make([]wire.Span, len(s.children))
 	copy(children, s.children)
 	attributes := copyAnyMap(s.attributes)
@@ -333,7 +365,7 @@ func (s *Span) enqueueTransaction(status SpanStatus, endTime time.Time) error {
 		Kind: wire.KindTransaction,
 		Transaction: &wire.Transaction{
 			EventID:      eventID,
-			Name:         s.name,
+			Name:         name,
 			Operation:    s.operation,
 			Status:       string(status),
 			TraceID:      s.traceID,
