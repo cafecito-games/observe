@@ -243,17 +243,7 @@ func TestIngestAuthModesAndCORS(t *testing.T) {
 	assert.Equal(t, http.StatusOK, resp.StatusCode)
 	_ = resp.Body.Close()
 
-	// 6. Legacy /api/{project_id}/store/ endpoint
-	storePayload := []byte(`{"event_id":"ev-legacy-store","level":"error","message":"legacy store error","user":{"ip_address":"198.51.100.88"}}`)
-	req, err = http.NewRequest(http.MethodPost, ingestBase+"/api/1/store/?sentry_key=key-primary", bytes.NewReader(gzipBytes(t, storePayload)))
-	require.NoError(t, err)
-	req.Header.Set("Content-Encoding", "gzip")
-	resp, err = httpClient.Do(req)
-	require.NoError(t, err)
-	assert.Equal(t, http.StatusOK, resp.StatusCode)
-	_ = resp.Body.Close()
-
-	// 7. OPTIONS CORS preflight: allowed vs disallowed origin
+	// 6. OPTIONS CORS preflight: allowed vs disallowed origin
 	req, err = http.NewRequest(http.MethodOptions, ingestBase+"/api/1/envelope/", nil)
 	require.NoError(t, err)
 	req.Header.Set("Origin", "https://example.com")
@@ -266,7 +256,7 @@ func TestIngestAuthModesAndCORS(t *testing.T) {
 	assert.Equal(t, "86400", resp.Header.Get("Access-Control-Max-Age"))
 	_ = resp.Body.Close()
 
-	req, err = http.NewRequest(http.MethodOptions, ingestBase+"/api/1/store/", nil)
+	req, err = http.NewRequest(http.MethodOptions, ingestBase+"/api/1/envelope", nil)
 	require.NoError(t, err)
 	req.Header.Set("Origin", "https://evil.example")
 	resp, err = httpClient.Do(req)
@@ -275,7 +265,7 @@ func TestIngestAuthModesAndCORS(t *testing.T) {
 	assert.Empty(t, resp.Header.Get("Access-Control-Allow-Origin"))
 	_ = resp.Body.Close()
 
-	// 8. Malformed envelope triggers debug log without leaking client IP.
+	// 7. Malformed envelope triggers debug log without leaking client IP.
 	req, err = http.NewRequest(http.MethodPost, ingestBase+"/api/1/envelope/?sentry_key=key-primary", strings.NewReader("not-valid-json"))
 	require.NoError(t, err)
 	req.Header.Set("X-Forwarded-For", "203.0.113.55")
@@ -289,10 +279,10 @@ func TestIngestAuthModesAndCORS(t *testing.T) {
 	assert.NotContains(t, logBuf.String(), "198.51.100.99")
 	assert.NotContains(t, logBuf.String(), "127.0.0.1")
 
-	// Verify all four accepted events persisted and had IPs scrubbed.
+	// Verify all three accepted events persisted and had IPs scrubbed.
 	require.NoError(t, srv.Flush(context.Background()))
 	apiClient := client.New("http://"+srv.QueryAddr(), cfg.Server.QueryToken)
-	for _, eventID := range []string{"ev-auth-header", "ev-query-key", "ev-dsn-gzip", "ev-legacy-store"} {
+	for _, eventID := range []string{"ev-auth-header", "ev-query-key", "ev-dsn-gzip"} {
 		ev, getErr := apiClient.GetEvent(context.Background(), eventID)
 		require.NoError(t, getErr)
 		assert.Equal(t, eventID, ev.EventID)

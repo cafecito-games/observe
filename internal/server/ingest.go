@@ -24,10 +24,6 @@ func (s *Server) ingestHandler() http.Handler {
 	mux.HandleFunc("POST /api/{project_id}/envelope", s.handleIngestEnvelope)
 	mux.HandleFunc("OPTIONS /api/{project_id}/envelope/", s.handleIngestCORS)
 	mux.HandleFunc("OPTIONS /api/{project_id}/envelope", s.handleIngestCORS)
-	mux.HandleFunc("POST /api/{project_id}/store/", s.handleIngestStore)
-	mux.HandleFunc("POST /api/{project_id}/store", s.handleIngestStore)
-	mux.HandleFunc("OPTIONS /api/{project_id}/store/", s.handleIngestCORS)
-	mux.HandleFunc("OPTIONS /api/{project_id}/store", s.handleIngestCORS)
 	return mux
 }
 
@@ -109,49 +105,6 @@ func (s *Server) handleIngestEnvelope(w http.ResponseWriter, r *http.Request) {
 		encodingToPass,
 		maxEnvelopeBytes,
 		s.maxAttachmentBytes(),
-	)
-	if err != nil {
-		s.store.RecordRejectedEnvelope()
-		s.writeProtocolError(w, project.ID, r.URL.Path, err)
-		return
-	}
-
-	s.acceptDecodedEnvelope(w, project, decoded)
-}
-
-func (s *Server) handleIngestStore(w http.ResponseWriter, r *http.Request) {
-	project, ok := s.cfg.FindProject(r.PathValue("project_id"))
-	if !ok {
-		s.store.RecordRejectedEnvelope()
-		writeJSONError(w, http.StatusNotFound, "project not found")
-		return
-	}
-	applyCORSResponseHeaders(w, r, project.AllowedOrigins)
-
-	publicKey := protocol.ExtractPublicKey(r, "")
-	if !protocol.AuthenticateProject(project, publicKey) {
-		s.store.RecordRejectedEnvelope()
-		writeJSONError(w, http.StatusUnauthorized, "invalid sentry dsn key")
-		return
-	}
-
-	maxEnvelopeBytes := s.maxEnvelopeBytes()
-	rawBody, err := readBoundedBody(r.Body, maxEnvelopeBytes)
-	if err != nil {
-		s.store.RecordRejectedEnvelope()
-		if errors.Is(err, protocol.ErrEnvelopeTooLarge) {
-			writeJSONError(w, http.StatusRequestEntityTooLarge, "envelope exceeds maximum allowed size")
-			return
-		}
-		writeJSONError(w, http.StatusBadRequest, "failed to read request body")
-		return
-	}
-
-	decoded, err := protocol.DecodeStoreEvent(
-		project,
-		rawBody,
-		r.Header.Get("Content-Encoding"),
-		maxEnvelopeBytes,
 	)
 	if err != nil {
 		s.store.RecordRejectedEnvelope()

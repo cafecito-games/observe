@@ -13,7 +13,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -437,35 +436,6 @@ func TestReactBrowserGzipAndIPStripping(t *testing.T) {
 	decodedKeep, err := DecodeEnvelope(keepProject, gzipBytes(t, env.Bytes()), "gzip", config.DefaultMaxEnvelopeBytes, config.DefaultMaxAttachmentBytes)
 	require.NoError(t, err)
 	assert.Contains(t, string(decodedKeep.Events[0].RawPayload), "203.0.113.45")
-}
-
-func TestDecodeStoreEvent(t *testing.T) {
-	t.Parallel()
-
-	project := testProject(nil)
-	payload := []byte(`{
-		"event_id": "c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1",
-		"timestamp": "2026-12-07T15:10:00Z",
-		"level": "warning",
-		"logger": "example.com",
-		"message": "player 550e8400-e29b-41d4-a716-446655440000 disconnected after 120s",
-		"user": {"ip_address": "192.0.2.10"},
-		"tags": {"service": "gameserver", "server_id": "node-1"}
-	}`)
-
-	decoded, err := DecodeStoreEvent(project, gzipBytes(t, payload), "gzip", config.DefaultMaxEnvelopeBytes)
-	require.NoError(t, err)
-	assert.Equal(t, project.ID, decoded.ProjectID)
-	assert.Equal(t, "c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1", decoded.EventID)
-	require.Len(t, decoded.Events, 1)
-
-	evt := decoded.Events[0]
-	assert.Equal(t, "warning", evt.Level)
-	assert.Equal(t, "gameserver", evt.Service)
-	assert.Equal(t, "node-1", evt.ServerID)
-	assert.Equal(t, "example.com", evt.Culprit)
-	assert.NotContains(t, string(evt.RawPayload), "192.0.2.10")
-	assert.Equal(t, time.Date(2026, 12, 7, 15, 10, 0, 0, time.UTC), evt.Timestamp)
 }
 
 func TestFingerprintingStabilityAndPrecedence(t *testing.T) {

@@ -157,37 +157,6 @@ func DecodeEnvelope(
 	return decoded, nil
 }
 
-// DecodeStoreEvent decodes a legacy /api/{project_id}/store/ JSON event payload into a
-// model.DecodedEnvelope containing a single EventRecord.
-func DecodeStoreEvent(
-	project config.ProjectConfig,
-	rawBody []byte,
-	contentEncoding string,
-	maxEnvelopeBytes int64,
-) (*model.DecodedEnvelope, error) {
-	if maxEnvelopeBytes <= 0 {
-		maxEnvelopeBytes = config.DefaultMaxEnvelopeBytes
-	}
-
-	body, err := DecompressBody(rawBody, contentEncoding, maxEnvelopeBytes)
-	if err != nil {
-		return nil, err
-	}
-
-	now := time.Now().UTC()
-	event, err := decodeEvent(project.ID, body, "", now, "", project.ShouldStripIP())
-	if err != nil {
-		return nil, err
-	}
-
-	return &model.DecodedEnvelope{
-		ProjectID: project.ID,
-		EventID:   event.EventID,
-		SentAt:    now,
-		Events:    []model.EventRecord{event},
-	}, nil
-}
-
 // SanitizeFilename returns a safe single-component filename stripped of path separators,
 // traversal segments, and control characters.
 func SanitizeFilename(rawName string, attachmentType string) string {

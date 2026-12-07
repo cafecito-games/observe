@@ -139,8 +139,8 @@ observe send demo --dsn "$OBSERVE_DSN" --server node-1 --live
 
 ## Ingestion
 
-`POST /api/{project_id}/envelope/` and the legacy `/store/` endpoint accept standard Sentry
-envelopes. Supported item types:
+`POST /api/{project_id}/envelope/` accepts standard Sentry envelopes. Supported item
+types:
 
 | Item | What Observe does with it |
 | --- | --- |
