@@ -1,5 +1,8 @@
 server:
   ingest_addr: ":8080"
+  # Query listener. Keep bound to loopback or a private/Tailscale interface.
+  # Requires a non-empty bearer token via query_token_env (or literal query_token);
+  # set query_auth: none (and omit query_token_env) to explicitly disable auth.
   query_addr: "127.0.0.1:8081"
   query_token_env: OBSERVE_QUERY_TOKEN
   max_envelope_bytes: 20971520

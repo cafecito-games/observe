@@ -82,3 +82,114 @@ alerts:
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "invalid op")
 }
+
+func TestParse_QueryAuthValidation(t *testing.T) {
+	baseProjects := `
+projects:
+  - id: "1"
+    public_keys: ["k1"]
+`
+
+	t.Run("unset query_token_env fails naming variable", func(t *testing.T) {
+		yamlData := `
+server:
+  query_token_env: OBSERVE_QUERY_TOKEN
+` + baseProjects
+		_, err := Parse([]byte(yamlData), func(string) string { return "" })
+		require.Error(t, err)
+		assert.EqualError(t, err, "server.query_token_env names OBSERVE_QUERY_TOKEN, which is unset or empty")
+	})
+
+	t.Run("empty or whitespace query_token_env fails naming variable", func(t *testing.T) {
+		yamlData := `
+server:
+  query_token_env: OBSERVE_QUERY_TOKEN
+` + baseProjects
+		env := map[string]string{"OBSERVE_QUERY_TOKEN": "   "}
+		_, err := Parse([]byte(yamlData), func(key string) string { return env[key] })
+		require.Error(t, err)
+		assert.EqualError(t, err, "server.query_token_env names OBSERVE_QUERY_TOKEN, which is unset or empty")
+	})
+
+	t.Run("missing token and opt-out fails closed", func(t *testing.T) {
+		_, err := Parse([]byte(baseProjects), func(string) string { return "" })
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "server.query_token")
+		assert.Contains(t, err.Error(), "query_auth: none")
+	})
+
+	t.Run("explicit query_auth none succeeds with empty token", func(t *testing.T) {
+		yamlData := `
+server:
+  query_auth: none
+` + baseProjects
+		cfg, err := Parse([]byte(yamlData), func(string) string { return "" })
+		require.NoError(t, err)
+		assert.Equal(t, QueryAuthNone, cfg.Server.QueryAuth)
+		assert.Empty(t, cfg.Server.QueryToken)
+	})
+
+	t.Run("literal query_token succeeds", func(t *testing.T) {
+		yamlData := `
+server:
+  query_token: static-secret
+` + baseProjects
+		cfg, err := Parse([]byte(yamlData), func(string) string { return "" })
+		require.NoError(t, err)
+		assert.Equal(t, "static-secret", cfg.Server.QueryToken)
+		assert.Empty(t, cfg.Server.QueryAuth)
+	})
+
+	t.Run("query_auth none alongside literal query_token fails", func(t *testing.T) {
+		yamlData := `
+server:
+  query_auth: none
+  query_token: static-secret
+` + baseProjects
+		_, err := Parse([]byte(yamlData), func(string) string { return "" })
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "query_auth")
+	})
+
+	t.Run("query_auth none alongside query_token_env fails", func(t *testing.T) {
+		yamlData := `
+server:
+  query_auth: none
+  query_token_env: OBSERVE_QUERY_TOKEN
+` + baseProjects
+		env := map[string]string{"OBSERVE_QUERY_TOKEN": "resolved-secret"}
+		_, err := Parse([]byte(yamlData), func(key string) string { return env[key] })
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "query_auth")
+
+		_, err = Parse([]byte(yamlData), func(string) string { return "" })
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "query_auth")
+	})
+
+	t.Run("invalid query_auth value fails", func(t *testing.T) {
+		yamlData := `
+server:
+  query_auth: basic
+` + baseProjects
+		_, err := Parse([]byte(yamlData), func(string) string { return "" })
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "server.query_auth")
+	})
+}
+
+func TestParse_PublicKeysEnvErrorNamesVariables(t *testing.T) {
+	yamlData := `
+server:
+  query_token: static-secret
+projects:
+  - id: "1"
+    slug: game-server
+    public_keys_env: [OBSERVE_KEY_PRIMARY, OBSERVE_KEY_ROTATED]
+`
+	_, err := Parse([]byte(yamlData), func(string) string { return "" })
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "projects[0] (1): at least one public key is required")
+	assert.Contains(t, err.Error(), "OBSERVE_KEY_PRIMARY")
+	assert.Contains(t, err.Error(), "OBSERVE_KEY_ROTATED")
+}

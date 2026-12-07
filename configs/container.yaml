@@ -20,7 +20,9 @@ server:
   #   - do not publish it at all and reach it from a sibling container.
   #
   # It is guarded only by a static bearer token, and serves every read API,
-  # including the Grafana-compatible Prometheus and Loki endpoints.
+  # including the Grafana-compatible Prometheus and Loki endpoints. Startup
+  # fails closed if query_token_env is unset or empty; set query_auth: none
+  # (and remove query_token_env) only if you intentionally run without auth.
   query_addr: ":8081"
 
   query_token_env: OBSERVE_QUERY_TOKEN

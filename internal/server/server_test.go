@@ -575,3 +575,93 @@ func TestIngestLimitsEncodingAndAlert404(t *testing.T) {
 	assert.Equal(t, http.StatusNotFound, alertResp.StatusCode)
 	_ = alertResp.Body.Close()
 }
+
+func TestQueryAuthEnforcementAndOptOutWarning(t *testing.T) {
+	t.Run("configured token rejects unauthenticated requests and keeps probes exempt", func(t *testing.T) {
+		var logBuf bytes.Buffer
+		logger := slog.New(slog.NewTextHandler(&logBuf, &slog.HandlerOptions{Level: slog.LevelWarn}))
+
+		cfg := newTestConfig(t)
+		srv, _ := startTestServer(t, cfg, WithLogger(logger))
+		queryBase := "http://" + srv.QueryAddr()
+		httpClient := &http.Client{Timeout: 5 * time.Second}
+
+		assert.Empty(t, logBuf.String(), "authenticated server must not log auth-disabled warning")
+
+		for _, exemptPath := range []string{"/v1/healthz", "/v1/readyz"} {
+			resp, err := httpClient.Get(queryBase + exemptPath)
+			require.NoError(t, err)
+			assert.Equal(t, http.StatusOK, resp.StatusCode, "probe %s must remain auth-exempt", exemptPath)
+			_ = resp.Body.Close()
+		}
+
+		protectedPaths := []string{
+			"/v1/stats",
+			"/v1/projects",
+			"/v1/logs?project=game-server",
+			"/prom/api/v1/labels",
+			"/loki/api/v1/labels",
+		}
+		for _, protectedPath := range protectedPaths {
+			resp, err := httpClient.Get(queryBase + protectedPath)
+			require.NoError(t, err)
+			assert.Equal(t, http.StatusUnauthorized, resp.StatusCode, "unauthenticated %s must be rejected", protectedPath)
+			assert.Equal(t, "Bearer", resp.Header.Get("WWW-Authenticate"))
+			_ = resp.Body.Close()
+		}
+
+		req, err := http.NewRequest(http.MethodGet, queryBase+"/v1/stats", nil)
+		require.NoError(t, err)
+		req.Header.Set("Authorization", "Bearer "+cfg.Server.QueryToken)
+		resp, err := httpClient.Do(req)
+		require.NoError(t, err)
+		assert.Equal(t, http.StatusOK, resp.StatusCode)
+		_ = resp.Body.Close()
+	})
+
+	t.Run("empty token without query_auth none still fails closed", func(t *testing.T) {
+		cfg := newTestConfig(t)
+		cfg.Server.QueryToken = ""
+		cfg.Server.QueryAuth = ""
+		srv, _ := startTestServer(t, cfg)
+		queryBase := "http://" + srv.QueryAddr()
+		httpClient := &http.Client{Timeout: 5 * time.Second}
+
+		resp, err := httpClient.Get(queryBase + "/v1/stats")
+		require.NoError(t, err)
+		assert.Equal(t, http.StatusUnauthorized, resp.StatusCode)
+		_ = resp.Body.Close()
+
+		req, err := http.NewRequest(http.MethodGet, queryBase+"/v1/stats", nil)
+		require.NoError(t, err)
+		req.Header.Set("Authorization", "Bearer ")
+		resp, err = httpClient.Do(req)
+		require.NoError(t, err)
+		assert.Equal(t, http.StatusUnauthorized, resp.StatusCode)
+		_ = resp.Body.Close()
+	})
+
+	t.Run("query_auth none warns on startup and serves without auth", func(t *testing.T) {
+		var logBuf bytes.Buffer
+		logger := slog.New(slog.NewTextHandler(&logBuf, &slog.HandlerOptions{Level: slog.LevelWarn}))
+
+		cfg := newTestConfig(t)
+		cfg.Server.QueryToken = ""
+		cfg.Server.QueryAuth = config.QueryAuthNone
+		srv, _ := startTestServer(t, cfg, WithLogger(logger))
+		queryBase := "http://" + srv.QueryAddr()
+		httpClient := &http.Client{Timeout: 5 * time.Second}
+
+		logOutput := logBuf.String()
+		assert.Contains(t, logOutput, "level=WARN")
+		assert.Contains(t, logOutput, "/v1/*")
+		assert.Contains(t, logOutput, "/prom/api/v1/*")
+		assert.Contains(t, logOutput, "/loki/api/v1/*")
+		assert.Contains(t, logOutput, srv.QueryAddr())
+
+		resp, err := httpClient.Get(queryBase + "/v1/stats")
+		require.NoError(t, err)
+		assert.Equal(t, http.StatusOK, resp.StatusCode)
+		_ = resp.Body.Close()
+	})
+}

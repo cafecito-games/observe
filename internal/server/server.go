@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -199,6 +200,13 @@ func (s *Server) Start(ctx context.Context) error {
 	s.httpWG.Add(2)
 	go s.serveHTTP("ingest", s.ingestSrv, ingestListener)
 	go s.serveHTTP("query", s.querySrv, queryListener)
+
+	if strings.TrimSpace(s.cfg.Server.QueryToken) == "" && strings.TrimSpace(s.cfg.Server.QueryAuth) == config.QueryAuthNone {
+		s.logger.Warn("query API authentication is disabled; all query endpoints (/v1/*, /prom/api/v1/*, /loki/api/v1/*) are served without authentication",
+			"query_addr", s.queryAddr,
+			"query_auth", config.QueryAuthNone,
+		)
+	}
 
 	return nil
 }
