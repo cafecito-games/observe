@@ -1,0 +1,169 @@
+// Copyright (c) 2026 Cafecito Games LLC
+// SPDX-License-Identifier: MIT
+
+package observe
+
+import (
+	"context"
+	"fmt"
+	"runtime"
+	"strings"
+	"time"
+
+	"github.com/cafecito-games/observe/sdk/go/internal/wire"
+)
+
+// maxStackFrames bounds how deep a captured stack may be.
+const maxStackFrames = 64
+
+// sdkPackagePrefix is this module's package path. Frames inside it are not
+// application frames.
+const sdkPackagePrefix = "github.com/cafecito-games/observe/sdk/go"
+
+// EventID is the 32-character lowercase hexadecimal identifier of a captured
+// error, usable to look the event up through the Query API.
+type EventID string
+
+// EventOptions are the optional details attached to a captured error.
+type EventOptions struct {
+	// Timestamp is when the error occurred. The zero value means the SDK's
+	// UTC clock at the time of the call.
+	Timestamp time.Time
+	// Level is the event's severity. The zero value means LogError.
+	Level LogLevel
+	// Tags are the event's indexed string dimensions. They override the
+	// client's configured common values for the same semantic field.
+	Tags map[string]string
+	// UserID optionally associates the event with a user.
+	UserID string
+}
+
+// CaptureError validates and enqueues one error event, returning the event ID
+// the Query API will store it under.
+//
+// The call site's Go stack is captured and the error's concrete type and
+// message become the event's exception type and value. If ctx carries an
+// active SDK span, the event inherits its trace and span IDs.
+//
+// A nil error is rejected synchronously with an ErrInvalidTelemetry-wrapping
+// error and an empty EventID. A non-empty EventID is returned only once the
+// event has been accepted into the delivery queue.
+func (c *Client) CaptureError(ctx context.Context, cause error, options EventOptions) (EventID, error) {
+	if cause == nil {
+		return "", invalidTelemetry("CaptureError requires a non-nil error")
+	}
+
+	level := options.Level
+	if level == "" {
+		level = LogError
+	}
+	if !validLevel(level) {
+		return "", invalidTelemetry("event: unknown level %q", string(options.Level))
+	}
+
+	tags, err := copyStringMap(options.Tags, "event")
+	if err != nil {
+		return "", err
+	}
+
+	eventID, err := c.randomHex(16)
+	if err != nil {
+		return "", err
+	}
+
+	traceID, spanID := spanIDsFromContext(ctx)
+	record := wire.Record{
+		Kind: wire.KindEvent,
+		Event: &wire.Event{
+			EventID:        eventID,
+			Timestamp:      c.timestampOrNow(options.Timestamp),
+			Level:          string(level),
+			ExceptionType:  exceptionType(cause),
+			ExceptionValue: cause.Error(),
+			Frames:         captureStack(2),
+			Tags:           tags,
+			UserID:         options.UserID,
+			TraceID:        traceID,
+			SpanID:         spanID,
+		},
+	}
+
+	if err := c.enqueue(record); err != nil {
+		return "", err
+	}
+	return EventID(eventID), nil
+}
+
+// exceptionType renders an error's concrete Go type, matching the convention
+// Observe's issue grouping expects.
+func exceptionType(cause error) string {
+	return fmt.Sprintf("%T", cause)
+}
+
+// captureStack collects the caller's stack in the bottom-to-top frame order
+// the ingest server reads, skipping skip frames plus this function.
+func captureStack(skip int) []wire.Frame {
+	programCounters := make([]uintptr, maxStackFrames)
+	count := runtime.Callers(skip+1, programCounters)
+	if count == 0 {
+		return nil
+	}
+
+	collected := make([]wire.Frame, 0, count)
+	frames := runtime.CallersFrames(programCounters[:count])
+	for {
+		frame, more := frames.Next()
+		if frame.Function != "" || frame.File != "" {
+			module, function := splitFunction(frame.Function)
+			collected = append(collected, wire.Frame{
+				Module:   module,
+				Function: function,
+				File:     frame.File,
+				Line:     frame.Line,
+				InApp:    isApplicationFrame(module, function),
+			})
+		}
+		if !more {
+			break
+		}
+	}
+
+	// runtime reports the innermost frame first; the server reads stacks
+	// bottom-to-top, so the order is reversed before encoding.
+	for low, high := 0, len(collected)-1; low < high; low, high = low+1, high-1 {
+		collected[low], collected[high] = collected[high], collected[low]
+	}
+	return collected
+}
+
+// splitFunction separates a runtime function name into its package path and
+// the function or method name within it.
+func splitFunction(qualified string) (module, function string) {
+	if qualified == "" {
+		return "", ""
+	}
+	lastSlash := strings.LastIndex(qualified, "/")
+	dot := strings.Index(qualified[lastSlash+1:], ".")
+	if dot < 0 {
+		return "", qualified
+	}
+	split := lastSlash + 1 + dot
+	return qualified[:split], qualified[split+1:]
+}
+
+// isApplicationFrame reports whether a frame belongs to the instrumented
+// application rather than to the Go runtime, the testing package, or this SDK.
+func isApplicationFrame(module, function string) bool {
+	switch {
+	case module == "" && strings.HasPrefix(function, "runtime."):
+		return false
+	case module == "runtime" || strings.HasPrefix(module, "runtime/"):
+		return false
+	case module == "testing" || strings.HasPrefix(module, "testing/"):
+		return false
+	case module == sdkPackagePrefix || strings.HasPrefix(module, sdkPackagePrefix+"/"):
+		return false
+	default:
+		return true
+	}
+}
