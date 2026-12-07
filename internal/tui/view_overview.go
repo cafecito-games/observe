@@ -141,8 +141,10 @@ func (m Model) renderOverview(width, _ int) string {
 
 	// Main chart + slowest ECS systems side-by-side when wide enough, else stacked.
 	if width >= 96 {
+		// Each panel adds 2 columns of border, and the panels are joined with a
+		// single space, so the two content widths must sum to width-5.
 		leftW := (width * 58) / 100
-		rightW := width - leftW - 1
+		rightW := max(width-leftW-5, 20)
 		tickPanel := m.renderTickChartPanel(leftW)
 		sysPanel := m.renderSlowSystemsPanel(rightW)
 		parts = append(parts, lipgloss.JoinHorizontal(lipgloss.Top, tickPanel, " ", sysPanel))
@@ -160,7 +162,9 @@ func (m Model) renderOverview(width, _ int) string {
 }
 
 func (m Model) renderOverviewKPICards(width int) string {
-	cardWidth := max((width-4)/3, 18)
+	// Three cards, each adding 2 columns of border, joined by two single-space
+	// gaps: 3*(cardWidth+2) + 2 must not exceed width.
+	cardWidth := max((width-8)/3, 18)
 	sparkWidth := max(cardWidth-6, 8)
 
 	playersVals, playersLast := extractMetricSeriesValues(m.overview.players, "last")
