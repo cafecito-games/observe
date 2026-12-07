@@ -49,6 +49,9 @@ type EventOptions struct {
 // error and an empty EventID. A non-empty EventID is returned only once the
 // event has been accepted into the delivery queue.
 func (c *Client) CaptureError(ctx context.Context, cause error, options EventOptions) (EventID, error) {
+	if c.isNoop() {
+		return "", nil
+	}
 	if cause == nil {
 		return "", invalidTelemetry("CaptureError requires a non-nil error")
 	}

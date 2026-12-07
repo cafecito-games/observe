@@ -108,6 +108,15 @@ type Config struct {
 	random     func() float64
 }
 
+// Validate checks the configuration for errors without starting a delivery
+// worker or allocating a transport or queue. On any configuration error it
+// returns an ErrInvalidConfig-wrapping error, matching the validation
+// performed by New.
+func (c Config) Validate() error {
+	_, err := resolveConfig(c)
+	return err
+}
+
 // resolvedConfig is the validated, defaulted form of a Config.
 type resolvedConfig struct {
 	envelopeURL    string

@@ -55,6 +55,9 @@ type LogRecord struct {
 // IDs. It returns an ErrInvalidTelemetry-wrapping error for invalid input,
 // ErrQueueFull when the queue is at capacity, and ErrClosed after Shutdown.
 func (c *Client) Log(ctx context.Context, record LogRecord) error {
+	if c.isNoop() {
+		return nil
+	}
 	if strings.TrimSpace(record.Body) == "" {
 		return invalidTelemetry("log body must not be empty")
 	}
