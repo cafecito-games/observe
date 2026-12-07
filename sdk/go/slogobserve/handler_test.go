@@ -470,3 +470,133 @@ func TestNilClientProducesADisabledHandler(t *testing.T) {
 		handler.Handle(context.Background(), slog.NewRecord(time.Now(), slog.LevelError, "dropped", 0)),
 		"a handler without a client must drop records silently")
 }
+
+func TestReplaceAttrRewritesDropsAndTracksGroups(t *testing.T) {
+	t.Parallel()
+
+	fake := newIngest(t)
+	client := newClient(t, fake)
+
+	var mu sync.Mutex
+	seen := make(map[string][]string)
+
+	handler := slogobserve.NewHandler(client, &slogobserve.HandlerOptions{
+		Level:     slog.LevelDebug,
+		AddSource: true,
+		ReplaceAttr: func(groups []string, attr slog.Attr) slog.Attr {
+			mu.Lock()
+			copied := make([]string, len(groups))
+			copy(copied, groups)
+			seen[strings.Join(append(copied, attr.Key), ".")] = copied
+			mu.Unlock()
+
+			// Mutate the passed groups slice to verify isolation.
+			if len(groups) > 0 {
+				groups[0] = "corrupted"
+			}
+
+			switch attr.Key {
+			case "secret":
+				return slog.Attr{}
+			case "token":
+				return slog.String("token_redacted", "[REDACTED]")
+			case "code.function.name":
+				return slog.Attr{}
+			case "expanded":
+				return slog.Group("sub", slog.String("inner", attr.Value.String()))
+			}
+			return attr
+		},
+	})
+
+	base := slog.New(handler)
+	grouped := base.With("preset", "top", "secret", "preset-secret").
+		WithGroup("http").
+		With("method", "POST", "token", "abc").
+		WithGroup("request")
+
+	grouped.Info("handled",
+		"secret", "record-secret",
+		"id", 42,
+		"expanded", "val",
+		slog.Group("nested",
+			slog.String("keep", "yes"),
+			slog.String("secret", "nested-secret"),
+		),
+		slog.Group("", slog.String("inlined", "ok")),
+	)
+	flush(t, client)
+
+	entries := fake.logEntries()
+	require.Len(t, entries, 1)
+	entry := entries[0]
+
+	assert.Equal(t, "top", attributeValue(t, entry, "preset"))
+	assert.Nil(t, attributeValue(t, entry, "secret"), "preset secret must be omitted")
+	assert.Equal(t, "POST", attributeValue(t, entry, "http.method"))
+	assert.Equal(t, "[REDACTED]", attributeValue(t, entry, "http.token_redacted"))
+	assert.Nil(t, attributeValue(t, entry, "http.token"), "renamed key must not keep old name")
+	assert.Nil(t, attributeValue(t, entry, "http.request.secret"), "record secret must be omitted")
+	assert.EqualValues(t, 42, attributeValue(t, entry, "http.request.id"))
+	assert.Equal(t, "val", attributeValue(t, entry, "http.request.sub.inner"))
+	assert.Equal(t, "yes", attributeValue(t, entry, "http.request.nested.keep"))
+	assert.Nil(t, attributeValue(t, entry, "http.request.nested.secret"), "nested group secret must be omitted")
+	assert.Equal(t, "ok", attributeValue(t, entry, "http.request.inlined"))
+	assert.Nil(t, attributeValue(t, entry, "code.function.name"), "source attribute dropped by ReplaceAttr")
+	assert.NotNil(t, attributeValue(t, entry, "code.file.path"), "kept source attribute")
+
+	mu.Lock()
+	defer mu.Unlock()
+	assert.Empty(t, seen["preset"], "top-level WithAttrs has empty groups")
+	assert.Equal(t, []string{"http"}, seen["http.method"])
+	assert.Equal(t, []string{"http", "request"}, seen["http.request.id"])
+	assert.Equal(t, []string{"http", "request", "nested"}, seen["http.request.nested.keep"])
+	assert.Equal(t, []string{"http", "request"}, seen["http.request.inlined"])
+	_, sawGroupItself := seen["http.request.nested"]
+	assert.False(t, sawGroupItself, "ReplaceAttr must not be called on KindGroup itself")
+}
+
+func TestHandleOnErrorCapturesClientErrors(t *testing.T) {
+	t.Parallel()
+
+	fake := newIngest(t)
+	client, err := observe.New(observe.Config{
+		Endpoint:      fake.server.URL,
+		ProjectID:     "1",
+		ProjectKey:    "0123456789abcdef0123456789abcdef",
+		FlushInterval: time.Hour,
+	})
+	require.NoError(t, err, "observe.New")
+
+	var mu sync.Mutex
+	var captured []error
+	handler := slogobserve.NewHandler(client, &slogobserve.HandlerOptions{
+		Level: slog.LevelDebug,
+		OnError: func(err error) {
+			mu.Lock()
+			captured = append(captured, err)
+			mu.Unlock()
+		},
+	}).WithGroup("svc").WithAttrs([]slog.Attr{slog.String("k", "v")})
+
+	require.NoError(t, handler.Handle(context.Background(), slog.NewRecord(time.Now(), slog.LevelInfo, "ok", 0)))
+	mu.Lock()
+	assert.Empty(t, captured, "OnError must not be called on success")
+	mu.Unlock()
+
+	// Empty message fails validation; OnError receives it and Handle returns nil.
+	require.NoError(t, handler.Handle(context.Background(), slog.NewRecord(time.Now(), slog.LevelInfo, "", 0)))
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	require.NoError(t, client.Shutdown(ctx), "Shutdown")
+
+	// After Shutdown, ErrClosed is delivered to OnError and Handle returns nil.
+	require.NoError(t, handler.Handle(context.Background(), slog.NewRecord(time.Now(), slog.LevelInfo, "after close", 0)))
+
+	mu.Lock()
+	defer mu.Unlock()
+	require.Len(t, captured, 2)
+	assert.ErrorIs(t, captured[0], observe.ErrInvalidTelemetry)
+	assert.ErrorIs(t, captured[1], observe.ErrClosed)
+}

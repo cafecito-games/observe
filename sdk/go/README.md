@@ -177,14 +177,33 @@ logger.WarnContext(ctx, "slow tick detected",
   `error`.
 - Groups are flattened by joining components with `.`, so the group above arrives as `shard.id`.
 - Handler attributes apply before record attributes; record attributes win.
+- `ReplaceAttr` rewrites or omits (`slog.Attr{}`) non-group attributes following
+  `slog.HandlerOptions.ReplaceAttr` semantics, receiving the active group stack.
 - `slog.LogValuer` values are resolved. Unsupported kinds are stringified deterministically — never
   as a pointer address, and never by letting a panicking `String` method escape.
 - `AddSource` adds `code.file.path`, `code.function.name`, and `code.line.number`.
 - Pass a context (`InfoContext`, `WarnContext`, …) to correlate the record with the active span.
-- `Handle` returns the client's validation, queue-full, and closed-client errors.
+- `Handle` returns the client's validation, queue-full, and closed-client errors unless
+  `HandlerOptions.OnError` is set, in which case `OnError` receives the error and `Handle` returns
+  `nil`.
 
-To fan out to both stderr and Observe, compose the handler with `slog.New` over your own
-multi-handler, or keep two loggers.
+To fan out logs to both stderr and Observe, wrap both handlers with `slogobserve.NewTeeHandler`:
+
+```go
+logger := slog.New(slogobserve.NewTeeHandler(
+	slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelInfo}),
+	slogobserve.NewHandler(client, &slogobserve.HandlerOptions{
+		Level:   slog.LevelInfo,
+		OnError: func(err error) { localLogger.Error("observe log enqueue failed", "err", err) },
+	}),
+))
+```
+
+> **Avoid `OnError` feedback loops.** Never route `observe.Config.OnError` (or
+> `slogobserve.HandlerOptions.OnError`) into a `slogobserve`-backed logger. When Observe delivery
+> fails or the queue is full, logging that failure back into Observe can trigger an infinite loop of
+> errors. Use a local-only logger such as `slog.New(slog.NewTextHandler(os.Stderr, nil))` for
+> `OnError`.
 
 ## Errors
 

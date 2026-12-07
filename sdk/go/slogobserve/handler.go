@@ -27,6 +27,7 @@ import (
 	"maps"
 	"math"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -45,25 +46,42 @@ type HandlerOptions struct {
 	// Attributes are attached to every record the handler emits. Record and
 	// WithAttrs attributes with the same key win.
 	Attributes observe.Attributes
+	// ReplaceAttr is called to rewrite each non-group attribute before it is
+	// emitted, following the semantics of slog.HandlerOptions.ReplaceAttr.
+	// The first argument is a slice of currently open group names (nil when
+	// no groups are open). If ReplaceAttr returns an empty slog.Attr{}, the
+	// attribute is omitted. ReplaceAttr is not called on slog.KindGroup
+	// attributes themselves (it is called on their non-group members with the
+	// group name appended to groups), nor on the record's built-in timestamp,
+	// level, or message body, which map to top-level Observe log fields.
+	ReplaceAttr func(groups []string, attr slog.Attr) slog.Attr
+	// OnError, when non-nil, receives any error returned by the Observe client
+	// when enqueueing a record (such as ErrInvalidTelemetry, ErrQueueFull, or
+	// ErrClosed), and Handle returns nil so Observe backpressure does not
+	// disrupt sibling handlers. When nil, Handle returns the client error
+	// directly. Do not route OnError into a logger backed by this handler.
+	OnError func(error)
 }
 
 // Handler is a slog.Handler that delivers records through an Observe client.
 // A Handler is safe for concurrent use and never mutates a slice shared with
 // a handler it was derived from.
 type Handler struct {
-	client  *observe.Client
-	level   slog.Leveler
-	source  bool
-	base    map[string]any
-	groups  []string
-	preset  []groupedAttr
-	nothing bool
+	client      *observe.Client
+	level       slog.Leveler
+	source      bool
+	base        map[string]any
+	replaceAttr func([]string, slog.Attr) slog.Attr
+	onError     func(error)
+	groups      []string
+	preset      []groupedAttr
+	nothing     bool
 }
 
 // groupedAttr is one attribute captured by WithAttrs, together with the group
 // path in force when it was added.
 type groupedAttr struct {
-	prefix string
+	groups []string
 	attr   slog.Attr
 }
 
@@ -78,6 +96,8 @@ func NewHandler(client *observe.Client, options *HandlerOptions) slog.Handler {
 			handler.level = options.Level
 		}
 		handler.source = options.AddSource
+		handler.replaceAttr = options.ReplaceAttr
+		handler.onError = options.OnError
 		if len(options.Attributes) > 0 {
 			handler.base = make(map[string]any, len(options.Attributes))
 			maps.Copy(handler.base, options.Attributes)
@@ -101,9 +121,12 @@ func (h *Handler) WithAttrs(attrs []slog.Attr) slog.Handler {
 		return h
 	}
 	cloned := h.clone()
-	prefix := strings.Join(h.groups, ".")
+	var groups []string
+	if len(h.groups) > 0 {
+		groups = slices.Clone(h.groups)
+	}
 	for _, attr := range attrs {
-		cloned.preset = append(cloned.preset, groupedAttr{prefix: prefix, attr: attr})
+		cloned.preset = append(cloned.preset, groupedAttr{groups: groups, attr: attr})
 	}
 	return cloned
 }
@@ -128,10 +151,11 @@ func (h *Handler) clone() *Handler {
 	return &cloned
 }
 
-// Handle converts a record and enqueues it through the Observe client. It
-// returns the client's validation, queue-full, and closed-client errors
-// unchanged, and passes ctx through so an active span correlates the record
-// with its trace.
+// Handle converts a record and enqueues it through the Observe client. When
+// HandlerOptions.OnError is nil, it returns the client's validation,
+// queue-full, and closed-client errors unchanged; otherwise it passes the
+// error to OnError and returns nil. It passes ctx through so an active span
+// correlates the record with its trace.
 func (h *Handler) Handle(ctx context.Context, record slog.Record) error {
 	if h.nothing {
 		return nil
@@ -140,20 +164,19 @@ func (h *Handler) Handle(ctx context.Context, record slog.Record) error {
 	attributes := make(observe.Attributes, len(h.base)+len(h.preset)+record.NumAttrs()+3)
 	maps.Copy(attributes, h.base)
 	for _, preset := range h.preset {
-		appendAttr(attributes, preset.prefix, preset.attr)
+		appendAttr(attributes, preset.groups, preset.attr, h.replaceAttr)
 	}
 
-	recordPrefix := strings.Join(h.groups, ".")
 	record.Attrs(func(attr slog.Attr) bool {
-		appendAttr(attributes, recordPrefix, attr)
+		appendAttr(attributes, h.groups, attr, h.replaceAttr)
 		return true
 	})
 
 	if h.source {
 		if frame, ok := callerFrame(record.PC); ok {
-			attributes["code.file.path"] = frame.File
-			attributes["code.function.name"] = frame.Function
-			attributes["code.line.number"] = int64(frame.Line)
+			appendAttr(attributes, nil, slog.String("code.file.path", frame.File), h.replaceAttr)
+			appendAttr(attributes, nil, slog.String("code.function.name", frame.Function), h.replaceAttr)
+			appendAttr(attributes, nil, slog.Int64("code.line.number", int64(frame.Line)), h.replaceAttr)
 		}
 	}
 
@@ -162,12 +185,17 @@ func (h *Handler) Handle(ctx context.Context, record slog.Record) error {
 		timestamp = timestamp.UTC()
 	}
 
-	return h.client.Log(ctx, observe.LogRecord{
+	err := h.client.Log(ctx, observe.LogRecord{
 		Timestamp:  timestamp,
 		Level:      mapLevel(record.Level),
 		Body:       record.Message,
 		Attributes: attributes,
 	})
+	if err != nil && h.onError != nil {
+		h.onError(err)
+		return nil
+	}
+	return err
 }
 
 // mapLevel maps a slog level onto an Observe log level. Levels between two
@@ -188,21 +216,40 @@ func mapLevel(level slog.Level) observe.LogLevel {
 	}
 }
 
-// appendAttr resolves one attribute into attributes, flattening groups by
-// joining their components with ".".
-func appendAttr(attributes observe.Attributes, prefix string, attr slog.Attr) {
-	value := attr.Value.Resolve()
+// appendAttr resolves one attribute into attributes, applying replaceAttr to
+// non-group attributes and flattening groups by joining their components with
+// ".".
+func appendAttr(attributes observe.Attributes, groups []string, attr slog.Attr, replaceAttr func([]string, slog.Attr) slog.Attr) {
+	attr.Value = attr.Value.Resolve()
+	if attr.Equal(slog.Attr{}) {
+		return
+	}
 
-	if value.Kind() == slog.KindGroup {
-		group := value.Group()
-		if len(group) == 0 {
+	if attr.Value.Kind() != slog.KindGroup && replaceAttr != nil {
+		var groupCopy []string
+		if len(groups) > 0 {
+			groupCopy = slices.Clone(groups)
+		}
+		attr = replaceAttr(groupCopy, attr)
+		attr.Value = attr.Value.Resolve()
+		if attr.Equal(slog.Attr{}) {
+			return
+		}
+	}
+
+	if attr.Value.Kind() == slog.KindGroup {
+		members := attr.Value.Group()
+		if len(members) == 0 {
 			// slog.Handler contract: an empty group is elided, including its
 			// name.
 			return
 		}
-		groupPrefix := joinKey(prefix, attr.Key)
-		for _, member := range group {
-			appendAttr(attributes, groupPrefix, member)
+		nextGroups := groups
+		if attr.Key != "" {
+			nextGroups = append(slices.Clone(groups), attr.Key)
+		}
+		for _, member := range members {
+			appendAttr(attributes, nextGroups, member, replaceAttr)
 		}
 		return
 	}
@@ -211,7 +258,8 @@ func appendAttr(attributes observe.Attributes, prefix string, attr slog.Attr) {
 		// slog.Handler contract: an empty non-group attribute is elided.
 		return
 	}
-	attributes[joinKey(prefix, attr.Key)] = scalarValue(value)
+	prefix := strings.Join(groups, ".")
+	attributes[joinKey(prefix, attr.Key)] = scalarValue(attr.Value)
 }
 
 func joinKey(prefix, key string) string {
