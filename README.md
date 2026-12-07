@@ -26,11 +26,16 @@ external runtime dependencies** — no Kafka, no ClickHouse, no Redis, no ZooKee
 the protocol your existing Sentry SDKs already speak.
 
 ```
-   your game servers ─┐
-      native clients ─┼─► Sentry SDK ─► :8080 ingest ─► daily SQLite partitions ─► :8081 query
-           web apps ─┘                                            │                      │
-                                                                  ▼                      ▼
-                                                           zstd → S3 archive      CLI · TUI · Grafana · Discord
+    your Go services ─► Observe Go SDK ───┐
+                                          │
+   your game servers ─┐                   │
+      native clients ─┼─► Sentry SDK ─────┤
+           web apps ──┘                   │
+                                          ▼
+                                 :8080 ingest ─► daily SQLite partitions ─► :8081 query
+                                                          │                         │
+                                                          ▼                         ▼
+                                                  zstd → S3 archive      CLI · TUI · Grafana · Discord
 ```
 
 ## Demo
@@ -54,7 +59,8 @@ See [demo/README.md](demo/README.md) for the storyboard and recording options.
 
 | | |
 | --- | --- |
-| **Drop-in protocol** | Point any Sentry DSN at it: `sentry-go`, `sentry-go/zap`, `sentry-native` / `sentry-godot`, `@sentry/react` and other browser SDKs. |
+| **First-party Go SDK** | [`sdk/go`](sdk/go) is an independently versioned producer for metrics, logs, errors, traces, and `log/slog`, with no runtime dependencies. |
+| **Drop-in protocol** | Point any Sentry DSN at it too: `sentry-go`, `sentry-go/zap`, `sentry-native` / `sentry-godot`, `@sentry/react` and other browser SDKs. |
 | **One file, one process** | A static `CGO_ENABLED=0` binary. Copy it to a box, write a YAML file, start a `systemd` unit. That's the whole deployment. |
 | **Metrics, logs, errors, traces, sessions** | Not four products glued together — one ingest path, one storage engine, one query API. |
 | **Cheap by design** | Daily-partitioned SQLite, O(1) retention pruning, `zstd` cold archival to S3-compatible storage, and offline querying of archived partitions. |
@@ -69,6 +75,9 @@ brew install cafecito-games/tap/observe
 
 # Go
 go install github.com/cafecito-games/observe/cmd/observe@latest
+
+# Go SDK, for producing telemetry from your own service
+go get github.com/cafecito-games/observe/sdk/go@latest
 
 # Docker
 docker run -d --name observe \
@@ -117,7 +126,47 @@ projects:
 observe serve --config /etc/observe/observe.yaml
 ```
 
-**3. Point an SDK at it.** The DSN is the usual shape — `http://<public_key>@<host>:8080/<project_id>`:
+**3. Point a producer at it.**
+
+For a Go service, the recommended path is the first-party SDK — see
+[`sdk/go/README.md`](sdk/go/README.md) for the full API:
+
+```sh
+go get github.com/cafecito-games/observe/sdk/go@latest
+```
+
+```go
+client, err := observe.New(observe.Config{
+    Endpoint:    "http://127.0.0.1:8080",          // the ingest listener, not a DSN
+    ProjectID:   "1",
+    ProjectKey:  os.Getenv("OBSERVE_PROJECT_KEY"), // the project's public_keys value
+    Service:     "game-server",
+    ServerID:    "node-1",
+    Environment: "production",
+    Release:     "game-server@1.4.2",
+})
+if err != nil {
+    log.Fatal(err)
+}
+defer func() {
+    ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+    defer cancel()
+    _ = client.Shutdown(ctx)
+}()
+
+_ = client.RecordMetric(ctx, observe.Metric{
+    Name: "game.tick.duration_ms", Type: observe.MetricDistribution,
+    Value: 18.4, Unit: "millisecond",
+})
+
+// Route the service's existing log/slog output to Observe as well.
+logger := slog.New(slogobserve.NewHandler(client, &slogobserve.HandlerOptions{Level: slog.LevelInfo}))
+logger.WarnContext(ctx, "slow tick detected", slog.Int("tick", 918_244))
+```
+
+Sentry SDKs keep working unchanged and can run side by side, so an existing service can migrate one
+producer at a time. The DSN is the usual shape —
+`http://<public_key>@<host>:8080/<project_id>`:
 
 ```go
 sentry.Init(sentry.ClientOptions{
@@ -176,6 +225,10 @@ types:
 | `feedback` / `user_report` | User feedback, including the legacy item shape |
 | `transaction` | Spans correlated with logs and errors by `trace_id` |
 | `session` / `client_report` | Hourly release-health crash-free rates and SDK-side drop accounting |
+
+The first-party Go SDK produces the same item types over the same endpoint, which keeps the server
+protocol unchanged; its wire encoding is an internal implementation detail that a future native
+ingest endpoint can replace without touching the SDK's public API.
 
 Hardening comes standard: browser CORS preflight with per-project allowed origins, `?sentry_key=`
 auth, `gzip`/`deflate` with zip-bomb caps, per-project rate limits (`429` +
@@ -329,6 +382,28 @@ Global flags: `--url` (`OBSERVE_URL`), `--token` (`OBSERVE_TOKEN`), `--db`, `--j
 `--log-format`. Every command supports `--json`, and JSON always goes to stdout while logs always go
 to stderr.
 
+## Go SDK
+
+[`sdk/go`](sdk/go) is the first-party Go producer SDK, published as its own module so your service
+does not inherit the server's dependency graph.
+
+```sh
+go get github.com/cafecito-games/observe/sdk/go@latest
+```
+
+| | |
+| --- | --- |
+| **Module** | `github.com/cafecito-games/observe/sdk/go`, package `observe` |
+| **Dependencies** | None at runtime; `testify` is a test-only dependency |
+| **Produces** | Counters, gauges, distributions, structured logs, captured errors with stacks, and manual spans |
+| **Integrates** | `log/slog` through `sdk/go/slogobserve`, and W3C `traceparent` propagation |
+| **Delivery** | Asynchronous, bounded queue, batched envelopes, retry with jitter, explicit sentinel errors and counters |
+| **Guarantee** | At-least-once: a lost response can duplicate telemetry, which the SDK documents rather than hides |
+| **Releases** | Tagged `sdk/go/v0.1.0`, then `sdk/go/v0.x.y`, independently of the server |
+
+Full API, configuration, operational semantics, and key-handling guidance:
+[`sdk/go/README.md`](sdk/go/README.md).
+
 ## Agent skills
 
 Two skills ship in [`skills/`](skills). Install both, or pick one:
@@ -378,8 +453,17 @@ task test:race   # race detector
 task format      # gofmt + go mod tidy
 ```
 
+The repository holds two modules: the server/CLI at the root and the Go SDK at `sdk/go`. Every
+target above covers both, running the nested module with `GOWORK=off` so it resolves exactly as an
+external consumer would. SDK-only targets are also available:
+
+```sh
+task sdk:build task sdk:test:race task sdk:vet task sdk:lint task sdk:tidy:check
+task sdk:integration   # black-box round trip: live server, SDK producer process, Query API readback
+```
+
 Contributions follow [AGENTS.md](AGENTS.md): tabs, MixedCaps, no uncommon abbreviations, documented
-exported symbols in `pkg/`, an MIT header on every Go file, and pure Go at runtime.
+exported symbols in `pkg/` and `sdk/go`, an MIT header on every Go file, and pure Go at runtime.
 
 ## Documentation
 

@@ -15,17 +15,20 @@
 - `internal/charts/` renders pure-Go Unicode Braille line charts, sparklines, and horizontal bar charts.
 - `internal/tui/` implements the Bubble Tea interactive TUI (`observe tui` / `observe top`).
 - `internal/server/` wires the split Ingest (`:8080`) and Query (`:8081`) HTTP servers, rate limiting, CORS, and graceful shutdown.
+- `internal/sdkintegration/` holds the black-box round trip that runs the Go SDK as a separate process against a live server and reads every record back through the Query API (`task sdk:integration`).
+- `sdk/go/` is the first-party Go producer SDK: an independently versioned nested module (`github.com/cafecito-games/observe/sdk/go`, tagged `sdk/go/vX.Y.Z`) with no third-party runtime dependencies (`testify` is test-only), no Sentry-named public API, and the envelope wire format confined to its internal `wire` package.
 
 ## Build, Test, and Development Commands
 
 Use Go 1.26 or later, Task, and golangci-lint v2. Run these commands from the repository root.
 
-- `task ci` runs formatting checks, module tidiness, copyright header checks, vet, lint, race tests, and a `CGO_ENABLED=0` build.
+- `task ci` runs formatting checks, module tidiness, copyright header checks, vet, lint, race tests, and a `CGO_ENABLED=0` build, for both the root module and `sdk/go`.
 - `task build` compiles all packages with `CGO_ENABLED=0`.
 - `task test` runs the full test suite without caching; `task test:race` runs with `-race`.
 - `task format` formats Go files and tidies module dependencies.
 - `task header:fix` adds missing MIT copyright headers (`Copyright (c) 2026 Cafecito Games LLC` / `SPDX-License-Identifier: MIT`).
+- `task sdk:build`, `sdk:test`, `sdk:test:race`, `sdk:vet`, `sdk:lint`, `sdk:header:check`, and `sdk:tidy:check` operate on `sdk/go` alone, always with `GOWORK=off`. `task sdk:integration` runs the live round trip. Never commit a `go.work` or a parent-to-child `replace` directive.
 
 ## Coding Style and Naming
 
-Use tabs for Go indentation and standard Go naming. Use MixedCaps for identifiers, avoid uncommon abbreviations in variable names, and document exported symbols in `pkg/`. Every Go file must begin with the standard Cafecito Games LLC MIT license header. Keep all runtime code `CGO_ENABLED=0` pure Go.
+Use tabs for Go indentation and standard Go naming. Use MixedCaps for identifiers, avoid uncommon abbreviations in variable names, and document exported symbols in `pkg/` and `sdk/go`. Every Go file must begin with the standard Cafecito Games LLC MIT license header. Keep all runtime code `CGO_ENABLED=0` pure Go.
