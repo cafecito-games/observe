@@ -1,0 +1,64 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-label="Observe">
+  <title>Observe</title>
+  <defs>
+    <radialGradient id="body" cx="38%" cy="30%" r="78%">
+      <stop offset="0%" stop-color="#ffd977"/>
+      <stop offset="55%" stop-color="#fdbb4a"/>
+      <stop offset="100%" stop-color="#f0952b"/>
+    </radialGradient>
+    <radialGradient id="iris" cx="38%" cy="32%" r="72%">
+      <stop offset="0%" stop-color="#3fb7cf"/>
+      <stop offset="60%" stop-color="#1f8fa8"/>
+      <stop offset="100%" stop-color="#136176"/>
+    </radialGradient>
+  </defs>
+
+  <g stroke-linecap="round" stroke-linejoin="round">
+    <!-- limb outlines -->
+    <g fill="none" stroke="#3a2b46">
+      <path d="M128 44 C123 28 131 19 141 17" stroke-width="8"/>
+      <path d="M64 152 C50 160 44 168 42 174" stroke-width="22"/>
+      <path d="M192 152 C206 160 212 168 214 174" stroke-width="22"/>
+      <path d="M105 178 L103 212" stroke-width="24"/>
+      <path d="M151 178 L153 212" stroke-width="24"/>
+    </g>
+
+    <!-- limb fills -->
+    <g fill="none" stroke="#f7ab40">
+      <path d="M64 152 C50 160 44 168 42 174" stroke-width="12"/>
+      <path d="M192 152 C206 160 212 168 214 174" stroke-width="12"/>
+      <path d="M105 178 L103 212" stroke-width="14"/>
+      <path d="M151 178 L153 212" stroke-width="14"/>
+    </g>
+
+    <g stroke="#3a2b46" stroke-width="7">
+      <!-- antenna bulb -->
+      <circle cx="145" cy="14" r="9.5" fill="#ff8f5e"/>
+
+      <!-- hands -->
+      <circle cx="40" cy="180" r="14" fill="#f7ab40"/>
+      <circle cx="216" cy="180" r="14" fill="#f7ab40"/>
+
+      <!-- feet -->
+      <path d="M84 230 C84 218 91 212 103 212 C117 212 124 218 124 230 Z" fill="#f7ab40"/>
+      <path d="M132 230 C132 218 139 212 151 212 C165 212 172 218 172 230 Z" fill="#f7ab40"/>
+
+      <!-- body -->
+      <circle cx="128" cy="112" r="76" fill="url(#body)"/>
+
+      <!-- eye -->
+      <circle cx="128" cy="100" r="46" fill="#fffdf6"/>
+      <circle cx="133" cy="103" r="21" fill="url(#iris)" stroke-width="5"/>
+
+      <!-- smile -->
+      <path d="M110 160 C118 171 138 171 146 160" fill="none" stroke-width="6.5"/>
+    </g>
+
+    <circle cx="133" cy="103" r="9.5" fill="#15202c"/>
+  </g>
+
+  <circle cx="123" cy="94" r="7" fill="#ffffff" opacity=".95"/>
+  <circle cx="144" cy="114" r="3.6" fill="#ffffff" opacity=".8"/>
+  <ellipse cx="72" cy="150" rx="12" ry="8" fill="#ff8f6b" opacity=".45"/>
+  <ellipse cx="184" cy="150" rx="12" ry="8" fill="#ff8f6b" opacity=".45"/>
+</svg>

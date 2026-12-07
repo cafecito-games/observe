@@ -1,71 +1,268 @@
-# Observe
+<p align="center">
+  <img src="docs/assets/logo.svg" alt="Observe" width="180" height="180">
+</p>
 
-Minimal, single-binary, Sentry-compatible observability server, CLI, and interactive TUI built in pure Go 1.26 (`CGO_ENABLED=0`) by [Cafecito Games](https://github.com/cafecito-games).
+<h1 align="center">Observe</h1>
 
-Designed to run cheaply on a single small Linux VM (`$5–$12/mo`) or home server with zero external runtime dependencies (no Kafka, ClickHouse, Redis, or ZooKeeper), while supporting standard Sentry SDKs (`sentry-go`, `sentry-go/zap`, `sentry-native` / `sentry-godot`, and `@sentry/react` / browser SDKs).
+<p align="center">
+  <em>One eye on everything. One binary, one VM, no moving parts.</em>
+</p>
 
-## Features
+<p align="center">
+  <a href="https://github.com/cafecito-games/observe/actions/workflows/pr-checks.yml"><img src="https://github.com/cafecito-games/observe/actions/workflows/pr-checks.yml/badge.svg" alt="PR Checks"></a>
+  <a href="https://pkg.go.dev/github.com/cafecito-games/observe"><img src="https://pkg.go.dev/badge/github.com/cafecito-games/observe.svg" alt="Go Reference"></a>
+  <img src="https://img.shields.io/badge/go-1.26%2B-00ADD8?logo=go&logoColor=white" alt="Go 1.26+">
+  <img src="https://img.shields.io/badge/cgo-disabled-2ea44f" alt="CGO_ENABLED=0">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT License"></a>
+</p>
 
-- **Sentry Envelope Ingestion (`POST /api/{project_id}/envelope/` & `/store/`):**
-  - `trace_metric` (counters, gauges, distributions with 10s/1m rollups and mergeable DDSketch quantiles)
-  - `log` (structured logs indexed with SQLite FTS5 + SSE live tail)
-  - `event` (exceptions, stacktraces, breadcrumbs, deterministic issue grouping, regression reopen)
-  - `attachment` (`bug_report.json`, `telemetry.json`, binary `event.minidump`)
-  - `feedback` & legacy `user_report`
-  - `transaction` (spans & `trace_id` correlation across spans, logs, and errors)
-  - `session` (hourly release-health crash-free rates) & `client_report`
-  - Browser CORS preflight, `?sentry_key=` auth, `gzip`/`deflate` with zip-bomb caps, per-project rate limits (`429` + `X-Sentry-Rate-Limits`), and privacy-by-default IP scrubbing (`strip_ip: true`)
-- **Daily-Partitioned Pure-Go SQLite Storage (`modernc.org/sqlite`):**
-  - `meta.db` + daily `partitions/YYYY-MM-DD.db` + atomic SHA-256 attachment store
-  - O(1) retention pruning without `VACUUM`
-  - Optional `zstd` cold archival to S3-compatible object storage, queryable offline with `--db <file.db.zst>`
-- **CLI & Interactive TUI (`observe tui` / `observe top`):**
-  - Universal `--json` output, strict stdout/stderr separation, and `observe describe --json`
-  - High-resolution Unicode Braille line charts (`--chart`), sparklines, and horizontal bar charts
-  - 6-view Bubble Tea TUI: Overview, Metrics Explorer, Logs & Live Tail, Issues & Feedback, Traces & Releases, Alerts & Health
-- **Discord Alerting via `vox`:** Declarative `metric_threshold`, `log_rate`, `new_issue`, and `absence` rules delivered through [`vox`](https://github.com/cafecito-games/vox)
-- **Grafana-Ready:** Built-in Prometheus (`/prom/api/v1/*`) and Loki (`/loki/api/v1/*`) read APIs on the private Query listener
+---
+
+**Observe** is a minimal, single-binary, Sentry-compatible observability server, CLI, and interactive
+TUI written in pure Go by [Cafecito Games](https://github.com/cafecito-games).
+
+It is designed to run cheaply on one small Linux VM (**$5–$12/mo**) or a home server with **zero
+external runtime dependencies** — no Kafka, no ClickHouse, no Redis, no ZooKeeper — while speaking
+the protocol your existing Sentry SDKs already speak.
+
+```
+   your game servers ─┐
+      native clients ─┼─► Sentry SDK ─► :8080 ingest ─► daily SQLite partitions ─► :8081 query
+           web apps ─┘                                            │                      │
+                                                                  ▼                      ▼
+                                                           zstd → S3 archive      CLI · TUI · Grafana · Discord
+```
+
+## Why Observe
+
+| | |
+| --- | --- |
+| **Drop-in protocol** | Point any Sentry DSN at it: `sentry-go`, `sentry-go/zap`, `sentry-native` / `sentry-godot`, `@sentry/react` and other browser SDKs. |
+| **One file, one process** | A static `CGO_ENABLED=0` binary. Copy it to a box, write a YAML file, start a `systemd` unit. That's the whole deployment. |
+| **Metrics, logs, errors, traces, sessions** | Not four products glued together — one ingest path, one storage engine, one query API. |
+| **Cheap by design** | Daily-partitioned SQLite, O(1) retention pruning, `zstd` cold archival to S3-compatible storage, and offline querying of archived partitions. |
+| **Made for the terminal** | Universal `--json`, strict stdout/stderr separation, Braille line charts, and a six-view Bubble Tea TUI. |
+| **Agent-friendly** | Ships an agent skill so coding agents can investigate incidents with the same CLI you use. |
+
+## Install
+
+```sh
+# Homebrew
+brew install cafecito-games/tap/observe
+
+# Go
+go install github.com/cafecito-games/observe/cmd/observe@latest
+
+# Docker
+docker build -t observe .
+docker run -p 8080:8080 -p 8081:8081 \
+  -v observe-data:/var/lib/observe \
+  -v "$PWD/observe.yaml:/etc/observe/observe.yaml:ro" \
+  observe
+```
+
+Prebuilt macOS, Linux, and Windows binaries (`amd64` / `arm64`) are attached to every
+[release](https://github.com/cafecito-games/observe/releases).
 
 ## Quickstart
 
+**1. Write a config.** Start from [`configs/example.yaml`](configs/example.yaml). Secrets are never
+inlined — every key is read from the environment:
+
+```yaml
+server:
+  ingest_addr: ":8080"            # public: Sentry SDKs post envelopes here
+  query_addr: "127.0.0.1:8081"    # private: CLI, TUI, and Grafana read from here
+  query_token_env: OBSERVE_QUERY_TOKEN
+
+storage:
+  data_dir: /var/lib/observe
+  retention_days: 14
+
+projects:
+  - id: "1"
+    slug: game-server
+    public_keys_env: [OBSERVE_KEY_GAME_SERVER]
+    strip_ip: true                # privacy by default
+```
+
+**2. Serve.**
+
 ```sh
-# Build static CGO_ENABLED=0 binary
-task build
+observe serve --config /etc/observe/observe.yaml
+```
 
-# Run full CI checks (format, tidy, headers, vet, lint, race tests, build)
-task ci
+**3. Point an SDK at it.** The DSN is the usual shape — `http://<public_key>@<host>:8080/<project_id>`:
 
-# Start Observe with a config file
-observe serve --config configs/example.yaml
+```go
+sentry.Init(sentry.ClientOptions{
+    Dsn:         os.Getenv("OBSERVE_DSN"),
+    Release:     "game-server@1.4.2",
+    Environment: "production",
+})
+```
 
-# Launch the interactive TUI
+**4. Look at it.**
+
+```sh
+# Live dashboard
 observe top --url http://127.0.0.1:8081 --token "$OBSERVE_TOKEN" --server node-1
 
-# Query latency with a terminal Braille chart
+# p50/p95/p99 tick latency as a Braille chart in your terminal
 observe metrics query game.tick.duration_ms \
   --project game-server --where server_id=node-1 \
   --agg p50,p95,p99,max --since 1h --step 1m --chart --threshold 50
 
-# Search structured logs or tail live
-observe logs query --project game-server --service gameserver --server node-1 --q "slow tick" --since 2h
-observe logs tail --project game-server --service gameserver --server node-1
+# Full-text log search, then live tail
+observe logs query --project game-server --service gameserver --q "slow tick" --since 2h
+observe logs tail  --project game-server --service gameserver --server node-1
 
-# Send telemetry directly (smoke tests, scripts, or live demos)
-observe send metric game.tick.duration_ms 18.4 --dsn "$OBSERVE_DSN" --type distribution --unit millisecond --service gameserver --server node-1
-observe send log "slow tick detected" --dsn "$OBSERVE_DSN" --level warn --service gameserver --server node-1
-observe send event "flush timeout" --dsn "$OBSERVE_DSN" --exception-type "*store.TimeoutError" --attach ./bug_report.json
-observe send demo --dsn "$OBSERVE_DSN" --server node-1 --live
+# Issues, traces, release health
+observe issues list --project game-server --status unresolved --since 24h
+observe traces get 4f8c1d2e9a7b4c3d8e5f6a7b8c9d0e1f --json
+observe sessions list --project game-server --release game-server@1.4.2
 
-# Query a cold-archived SQLite partition offline
+# Query a cold-archived partition, offline, with no server running
 observe logs query --db ./2026-12-07.db.zst --q "slow tick" --json
 ```
 
-## Agent Skill (`npx skills`)
+**5. Smoke-test without an SDK.**
 
-Install the Observe agent skill so coding agents know how to query metrics, logs, issues, traces, archives, and alerts with `observe`:
+```sh
+observe send metric game.tick.duration_ms 18.4 --dsn "$OBSERVE_DSN" \
+  --type distribution --unit millisecond --service gameserver --server node-1
+observe send log "slow tick detected" --dsn "$OBSERVE_DSN" --level warn --service gameserver
+observe send event "flush timeout" --dsn "$OBSERVE_DSN" \
+  --exception-type "*store.TimeoutError" --attach ./bug_report.json
+observe send demo --dsn "$OBSERVE_DSN" --server node-1 --live
+```
+
+## Ingestion
+
+`POST /api/{project_id}/envelope/` and the legacy `/store/` endpoint accept standard Sentry
+envelopes. Supported item types:
+
+| Item | What Observe does with it |
+| --- | --- |
+| `trace_metric` | Counters, gauges, and distributions with 10s/1m rollups and mergeable DDSketch quantiles |
+| `log` | Structured logs indexed with SQLite FTS5, plus SSE live tail |
+| `event` | Exceptions, stacktraces, breadcrumbs, deterministic issue grouping, regression reopen |
+| `attachment` | `bug_report.json`, `telemetry.json`, binary `event.minidump`, content-addressed by SHA-256 |
+| `feedback` / `user_report` | User feedback, including the legacy item shape |
+| `transaction` | Spans correlated with logs and errors by `trace_id` |
+| `session` / `client_report` | Hourly release-health crash-free rates and SDK-side drop accounting |
+
+Hardening comes standard: browser CORS preflight with per-project allowed origins, `?sentry_key=`
+auth, `gzip`/`deflate` with zip-bomb caps, per-project rate limits (`429` +
+`X-Sentry-Rate-Limits`), and IP scrubbing with `strip_ip: true`.
+
+## Storage
+
+- `meta.db` plus one SQLite partition per day (`partitions/YYYY-MM-DD.db`) on
+  [`modernc.org/sqlite`](https://pkg.go.dev/modernc.org/sqlite) — pure Go, no CGO.
+- Retention is a file delete, not a `VACUUM`: dropping a day is O(1).
+- Sealed partitions and their attachments compress with `zstd` and sync to S3-compatible object
+  storage (Linode, Backblaze, MinIO, S3).
+- Archived partitions stay queryable: every read command accepts `--db <file.db.zst>`.
+
+## Interactive TUI
+
+```sh
+observe tui    # full interface
+observe top    # same binary, launches straight into the live overview
+```
+
+Six Bubble Tea views: **Overview**, **Metrics Explorer**, **Logs & Live Tail**, **Issues &
+Feedback**, **Traces & Releases**, and **Alerts & Health** — with Unicode Braille line charts,
+sparklines, and horizontal bar charts rendered in pure Go.
+
+## Alerting
+
+Declarative rules evaluated in-process and delivered to Discord through
+[`vox`](https://github.com/cafecito-games/vox):
+
+```yaml
+alerts:
+  eval_interval: 15s
+  notifier:
+    type: vox
+    mode: webhook
+    webhook_url_env: DISCORD_WEBHOOK_URL
+  rules:
+    - id: gameserver-tick-overrun-p99
+      type: metric_threshold
+      severity: critical
+      project: game-server
+      metric: game.tick.duration_ms
+      agg: p99
+      window: 1m
+      group_by: [server_id]
+      op: ">"
+      threshold: 45
+      for: 2m
+      repeat_interval: 30m
+      notify_resolved: true
+```
+
+Rule types: `metric_threshold`, `log_rate`, `new_issue`, and `absence`. Test one without waiting for
+it to fire with `observe alerts test <rule_id>`.
+
+## Grafana
+
+The private Query listener also speaks Prometheus (`/prom/api/v1/*`) and Loki (`/loki/api/v1/*`), so
+Grafana can point at Observe with its stock datasources — no plugin, no sidecar.
+
+## CLI reference
+
+| Command | Purpose |
+| --- | --- |
+| `serve` | Run the ingest (`:8080`) and query (`:8081`) servers |
+| `tui`, `top` | Interactive terminal interface |
+| `metrics` | List metric names, query series, render charts |
+| `logs` | Full-text search and SSE live tail |
+| `issues`, `events` | Grouped errors, single events, attachment download |
+| `feedback` | User feedback and legacy user reports |
+| `traces`, `sessions` | Span trees and release health |
+| `alerts` | Inspect and test alert rules |
+| `archive` | `run` cold archival to object storage, `download` an archived partition |
+| `send` | Send `metric`, `log`, `event`, `feedback`, or a `demo` stream to any DSN |
+| `stats`, `projects` | Server and project inventory |
+| `describe` | Machine-readable description of the whole CLI surface |
+| `version` | Build version, commit, and date |
+
+Global flags: `--url` (`OBSERVE_URL`), `--token` (`OBSERVE_TOKEN`), `--db`, `--json`, `--log-level`,
+`--log-format`. Every command supports `--json`, and JSON always goes to stdout while logs always go
+to stderr.
+
+## Agent skill
+
+Install the Observe agent skill so coding agents can query metrics, logs, issues, traces, archives,
+and alerts the same way you do:
 
 ```sh
 npx skills add cafecito-games/observe
 ```
 
-See [SPEC.md](SPEC.md) for the complete architecture, storage schema, and deployment guide.
+## Development
+
+Requires Go 1.26+, [Task](https://taskfile.dev), and golangci-lint v2.
+
+```sh
+task ci          # format check, tidy, license headers, vet, lint, race tests, CGO_ENABLED=0 build
+task build       # static build
+task test        # full suite, uncached
+task test:race   # race detector
+task format      # gofmt + go mod tidy
+```
+
+Contributions follow [AGENTS.md](AGENTS.md): tabs, MixedCaps, no uncommon abbreviations, documented
+exported symbols in `pkg/`, an MIT header on every Go file, and pure Go at runtime.
+
+## Documentation
+
+[SPEC.md](SPEC.md) is the full specification: architecture, protocol compatibility, storage schema,
+query API, alerting, and deployment.
+
+## License
+
+MIT © Cafecito Games LLC. See [LICENSE](LICENSE).
