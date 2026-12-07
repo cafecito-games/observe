@@ -1,0 +1,50 @@
+# Copy this next to an observe.yaml (start from configs/container.yaml) and a
+# .env holding the secrets, then `docker compose up -d`.
+
+services:
+  observe:
+    image: ghcr.io/cafecito-games/observe:latest
+    restart: unless-stopped
+
+    # The server's own graceful shutdown budget is 15s: on SIGTERM it stops the
+    # listeners, drains the ingest queue, and flushes in-memory metric buckets
+    # before exiting. Docker's default 10s grace period can cut that short and
+    # lose the newest metric buckets, so raise it.
+    stop_grace_period: 30s
+
+    ports:
+      # Ingest: Sentry SDKs post envelopes here. Published on all interfaces
+      # because it has to be reachable; put TLS in front of it in production.
+      - "8080:8080"
+      # Query: CLI, TUI, and Grafana read from here, authenticated only by the
+      # static bearer token. Published on loopback so it is never exposed to
+      # the network. Change 127.0.0.1 only to a private/Tailscale address, or
+      # drop this line entirely and reach the port from a sibling container.
+      - "127.0.0.1:8081:8081"
+
+    volumes:
+      # Required, not optional. meta.db, the daily SQLite partitions, and all
+      # attachments live here; without this volume every container replacement
+      # starts from an empty database.
+      #
+      # A named volume inherits the image's nonroot ownership and just works. A
+      # bind mount does not: the host directory must be chowned to uid 65532
+      # first (`sudo chown -R 65532:65532 ./data`) or the server cannot open
+      # the database.
+      - observe-data:/var/lib/observe
+      - ./observe.yaml:/etc/observe/observe.yaml:ro
+
+    # Secrets stay in the environment and never in an image layer or in YAML.
+    # Set them in a sibling .env file; compose substitutes them here.
+    environment:
+      OBSERVE_QUERY_TOKEN: ${OBSERVE_QUERY_TOKEN:?set OBSERVE_QUERY_TOKEN in .env}
+      OBSERVE_KEY_GAME_SERVER: ${OBSERVE_KEY_GAME_SERVER:?set OBSERVE_KEY_GAME_SERVER in .env}
+      OBSERVE_KEY_WEB_APP: ${OBSERVE_KEY_WEB_APP:?set OBSERVE_KEY_WEB_APP in .env}
+      TZ: UTC
+
+    # The image is distroless: it has no shell and no curl, so there is no
+    # in-container healthcheck to run. Probe the query listener's unauthenticated
+    # GET /v1/readyz from outside the container instead.
+
+volumes:
+  observe-data:

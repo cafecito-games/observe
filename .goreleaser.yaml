@@ -43,6 +43,36 @@ archives:
 checksum:
   name_template: checksums.txt
 
+dockers_v2:
+  - id: observe
+    ids:
+      - observe
+    dockerfile: Dockerfile.goreleaser
+    images:
+      - ghcr.io/cafecito-games/observe
+    platforms:
+      - linux/amd64
+      - linux/arm64
+    # Prereleases publish only their immutable version tags; the floating
+    # `X.Y` and `latest` tags stay on the newest stable release.
+    tags:
+      - "{{ .Tag }}"
+      - "{{ .Version }}"
+      - "{{ if not .Prerelease }}{{ .Major }}.{{ .Minor }}{{ end }}"
+      - "{{ if not .Prerelease }}latest{{ end }}"
+    labels:
+      org.opencontainers.image.title: "{{ .ProjectName }}"
+      org.opencontainers.image.description: "Minimal Sentry-compatible observability server, CLI, and TUI"
+      org.opencontainers.image.url: "https://github.com/cafecito-games/observe"
+      org.opencontainers.image.source: "https://github.com/cafecito-games/observe"
+      org.opencontainers.image.version: "{{ .Version }}"
+      org.opencontainers.image.revision: "{{ .FullCommit }}"
+      org.opencontainers.image.created: "{{ .Date }}"
+      org.opencontainers.image.licenses: MIT
+    # Snapshot builds load single-platform images into the local daemon, which
+    # cannot carry buildx attestations.
+    sbom: "{{ not .IsSnapshot }}"
+
 changelog:
   sort: asc
   filters:

@@ -1,0 +1,50 @@
+# Container-oriented starting point for the published image
+# (ghcr.io/cafecito-games/observe). Mount it read-only at
+# /etc/observe/observe.yaml, which is where the image's default command looks.
+#
+# It differs from example.yaml in exactly two places, both of which matter
+# inside a container: query_addr and data_dir. See example.yaml for the full
+# set of options (archival, per-project rate limits, alert rules).
+
+server:
+  # Ingest listener. Sentry SDKs post envelopes here. Publish it behind TLS
+  # (reverse proxy, Cloudflare Tunnel) or on a private mesh.
+  ingest_addr: ":8080"
+
+  # Query listener. 127.0.0.1 is correct for a host install but unreachable
+  # from outside the container, so bind all interfaces inside the container and
+  # keep the port private at the network layer instead:
+  #
+  #   - publish it on loopback only (-p 127.0.0.1:8081:8081),
+  #   - or publish it on a private/Tailscale address, or
+  #   - do not publish it at all and reach it from a sibling container.
+  #
+  # It is guarded only by a static bearer token, and serves every read API,
+  # including the Grafana-compatible Prometheus and Loki endpoints.
+  query_addr: ":8081"
+
+  query_token_env: OBSERVE_QUERY_TOKEN
+  max_envelope_bytes: 20971520
+  max_attachment_bytes: 10485760
+
+storage:
+  # Must be a mounted volume. This directory holds meta.db, every daily SQLite
+  # partition, and all attachments; without a volume every byte of it is
+  # discarded when the container is replaced. The directory must be writable by
+  # uid 65532 (the image runs as nonroot).
+  data_dir: /var/lib/observe
+  retention_days: 14
+  max_series_per_project: 50000
+  flush_interval: 500ms
+
+projects:
+  - id: "1"
+    slug: game-server
+    public_keys_env: [OBSERVE_KEY_GAME_SERVER]
+    strip_ip: true
+  - id: "2"
+    slug: web-app
+    public_keys_env: [OBSERVE_KEY_WEB_APP]
+    strip_ip: true
+    allowed_origins:
+      - "https://example.com"
