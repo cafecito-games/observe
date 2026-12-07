@@ -54,12 +54,16 @@ brew install cafecito-games/tap/observe
 go install github.com/cafecito-games/observe/cmd/observe@latest
 
 # Docker
-docker build -t observe .
-docker run -p 8080:8080 -p 8081:8081 \
+docker run -d --name observe \
+  -p 8080:8080 -p 127.0.0.1:8081:8081 \
   -v observe-data:/var/lib/observe \
   -v "$PWD/observe.yaml:/etc/observe/observe.yaml:ro" \
-  observe
+  -e OBSERVE_QUERY_TOKEN -e OBSERVE_KEY_GAME_SERVER \
+  --stop-timeout 30 \
+  ghcr.io/cafecito-games/observe:latest
 ```
+
+See [Docker](#docker) for the volume, port, and config details that matter.
 
 Prebuilt macOS, Linux, and Windows binaries (`amd64` / `arm64`) are attached to every
 [release](https://github.com/cafecito-games/observe/releases).
@@ -211,6 +215,76 @@ it to fire with `observe alerts test <rule_id>`.
 
 The private Query listener also speaks Prometheus (`/prom/api/v1/*`) and Loki (`/loki/api/v1/*`), so
 Grafana can point at Observe with its stock datasources — no plugin, no sidecar.
+
+## Docker
+
+Every release publishes a multi-architecture (`linux/amd64`, `linux/arm64`) image to GHCR:
+
+```sh
+docker pull ghcr.io/cafecito-games/observe:latest
+```
+
+Tags are `vX.Y.Z` and `X.Y.Z` (immutable), plus `X.Y` and `latest`, which only ever move to the
+newest stable release. The runtime stage is `gcr.io/distroless/static:nonroot` — no shell, no
+package manager, nothing but the static binary, CA certificates, and zoneinfo — and it runs as
+uid `65532`.
+
+The quickest correct deployment is [`docker-compose.yaml`](docker-compose.yaml) with
+[`configs/container.yaml`](configs/container.yaml) as `observe.yaml`:
+
+```sh
+curl -O https://raw.githubusercontent.com/cafecito-games/observe/main/docker-compose.yaml
+curl -o observe.yaml https://raw.githubusercontent.com/cafecito-games/observe/main/configs/container.yaml
+cat > .env <<'EOF'
+OBSERVE_QUERY_TOKEN=...
+OBSERVE_KEY_GAME_SERVER=...
+OBSERVE_KEY_WEB_APP=...
+EOF
+docker compose up -d
+```
+
+Four things are easy to get wrong, and all four are silent:
+
+**`query_addr` must not be `127.0.0.1`.** [`configs/example.yaml`](configs/example.yaml) binds the
+query listener to loopback, which is right for a host install and unreachable from outside a
+container. Use `query_addr: ":8081"` in a container and keep the port private at the *network*
+layer instead — publish it on loopback (`-p 127.0.0.1:8081:8081`) or on a private/Tailscale
+address, or don't publish it at all. It is guarded only by a static bearer token and serves every
+read API, so a container that binds `:8081` and publishes it on `0.0.0.0` has an open door.
+
+**The data volume is required.** `data_dir: /var/lib/observe` holds `meta.db`, every daily SQLite
+partition, and all attachments. The image declares `VOLUME`, but a `docker run` without `-v` puts
+that data in an anonymous volume that container replacement orphans — all of it, with no warning.
+
+**A bind-mounted data directory needs `chown`.** A named volume inherits the image's `65532`
+ownership and works as-is. A host directory bind-mounted over `/var/lib/observe` keeps its own
+ownership, and a root-owned one fails to open the database. Run
+`sudo chown -R 65532:65532 ./data` first.
+
+**Raise the stop timeout above 10 seconds.** On `SIGTERM` the server drains the ingest queue and
+flushes in-memory metric buckets, with a 15-second internal budget. Docker's default 10-second
+grace period can `SIGKILL` through that and drop the newest buckets. Pass `--stop-timeout 30`
+(compose: `stop_grace_period: 30s`).
+
+Secrets stay in the environment — `query_token_env`, `public_keys_env`, and the `*_env` archive
+and webhook keys — so no DSN public key or query token is ever baked into an image layer.
+
+`ENTRYPOINT` is the binary itself, so the same image runs any CLI command against a running server
+for one-off use:
+
+```sh
+docker run --rm --network container:observe ghcr.io/cafecito-games/observe:latest \
+  stats --url http://127.0.0.1:8081 --token "$OBSERVE_QUERY_TOKEN" --json
+```
+
+To build an image from a source checkout instead, [`Dockerfile`](Dockerfile) still works:
+
+```sh
+docker build -t observe .
+```
+
+([`Dockerfile.goreleaser`](Dockerfile.goreleaser) is the runtime-only variant GoReleaser uses for
+releases; it copies the already cross-compiled binaries and is not meant for `docker build`.)
 
 ## CLI reference
 
