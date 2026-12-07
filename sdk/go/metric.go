@@ -26,6 +26,18 @@ const (
 	MetricDistribution MetricType = "distribution"
 )
 
+// Standard metric unit labels accepted by Observe.
+const (
+	// UnitMillisecond is a duration measured in milliseconds.
+	UnitMillisecond = "millisecond"
+	// UnitSecond is a duration measured in seconds.
+	UnitSecond = "second"
+	// UnitByte is a size measured in bytes.
+	UnitByte = "byte"
+	// UnitPercent is a ratio expressed as a percentage.
+	UnitPercent = "percent"
+)
+
 // Metric is one metric sample.
 type Metric struct {
 	// Name identifies the series. It must be non-empty after trimming.
@@ -35,7 +47,7 @@ type Metric struct {
 	// Value is the sample. Counter values must be finite and integral; gauge
 	// and distribution values must be finite.
 	Value float64
-	// Unit is an optional unit label, such as "millisecond" or "byte".
+	// Unit is an optional unit label, such as UnitMillisecond or UnitByte.
 	Unit string
 	// Timestamp is when the sample was taken. The zero value means the SDK's
 	// UTC clock at the time of the call.
@@ -89,6 +101,54 @@ func (c *Client) RecordMetric(ctx context.Context, metric Metric) error {
 			SpanID:     spanID,
 			Attributes: attributes,
 		},
+	})
+}
+
+// RecordCounter validates and enqueues a MetricCounter sample with an integral
+// value. It delegates to RecordMetric.
+func (c *Client) RecordCounter(ctx context.Context, name string, value int64, attributes Attributes) error {
+	return c.RecordMetric(ctx, Metric{
+		Name:       name,
+		Type:       MetricCounter,
+		Value:      float64(value),
+		Attributes: attributes,
+	})
+}
+
+// RecordGauge validates and enqueues a MetricGauge sample with an optional
+// unit label. It delegates to RecordMetric.
+func (c *Client) RecordGauge(ctx context.Context, name string, value float64, unit string, attributes Attributes) error {
+	return c.RecordMetric(ctx, Metric{
+		Name:       name,
+		Type:       MetricGauge,
+		Value:      value,
+		Unit:       unit,
+		Attributes: attributes,
+	})
+}
+
+// RecordDistribution validates and enqueues a MetricDistribution sample with
+// an optional unit label. It delegates to RecordMetric.
+func (c *Client) RecordDistribution(ctx context.Context, name string, value float64, unit string, attributes Attributes) error {
+	return c.RecordMetric(ctx, Metric{
+		Name:       name,
+		Type:       MetricDistribution,
+		Value:      value,
+		Unit:       unit,
+		Attributes: attributes,
+	})
+}
+
+// RecordDuration validates and enqueues a MetricDistribution sample for
+// duration expressed in milliseconds with UnitMillisecond. It delegates to
+// RecordMetric.
+func (c *Client) RecordDuration(ctx context.Context, name string, duration time.Duration, attributes Attributes) error {
+	return c.RecordMetric(ctx, Metric{
+		Name:       name,
+		Type:       MetricDistribution,
+		Value:      float64(duration) / float64(time.Millisecond),
+		Unit:       UnitMillisecond,
+		Attributes: attributes,
 	})
 }
 
