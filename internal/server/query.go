@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/cafecito-games/observe/internal/config"
 	"github.com/cafecito-games/observe/internal/grafana"
 	"github.com/cafecito-games/observe/internal/model"
 	"github.com/cafecito-games/observe/internal/storage"
@@ -55,7 +56,7 @@ func (s *Server) queryHandler() http.Handler {
 
 func (s *Server) bearerAuthMiddleware(next http.Handler) http.Handler {
 	expectedToken := strings.TrimSpace(s.cfg.Server.QueryToken)
-	if expectedToken == "" {
+	if expectedToken == "" && strings.TrimSpace(s.cfg.Server.QueryAuth) == config.QueryAuthNone {
 		return next
 	}
 	expectedBytes := []byte(expectedToken)
@@ -63,6 +64,12 @@ func (s *Server) bearerAuthMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/v1/healthz" || r.URL.Path == "/v1/readyz" {
 			next.ServeHTTP(w, r)
+			return
+		}
+
+		if len(expectedBytes) == 0 {
+			w.Header().Set("WWW-Authenticate", "Bearer")
+			writeJSONError(w, http.StatusUnauthorized, "unauthorized")
 			return
 		}
 

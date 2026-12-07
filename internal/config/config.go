@@ -27,6 +27,7 @@ const (
 	DefaultRepeatInterval      = time.Hour
 	DefaultVoxBin              = "vox"
 	DefaultQueueSize           = 2048
+	QueryAuthNone              = "none"
 )
 
 // Config is the root configuration for Observe.
@@ -43,6 +44,7 @@ type ServerConfig struct {
 	QueryAddr          string `yaml:"query_addr"`
 	QueryToken         string `yaml:"query_token"`
 	QueryTokenEnv      string `yaml:"query_token_env"`
+	QueryAuth          string `yaml:"query_auth"`
 	MaxEnvelopeBytes   int64  `yaml:"max_envelope_bytes"`
 	MaxAttachmentBytes int64  `yaml:"max_attachment_bytes"`
 	QueueSize          int    `yaml:"queue_size"`
@@ -174,6 +176,9 @@ func (c *Config) applyDefaults(lookupEnv func(string) string) {
 	if c.Server.QueryAddr == "" {
 		c.Server.QueryAddr = DefaultQueryAddr
 	}
+	c.Server.QueryToken = strings.TrimSpace(c.Server.QueryToken)
+	c.Server.QueryTokenEnv = strings.TrimSpace(c.Server.QueryTokenEnv)
+	c.Server.QueryAuth = strings.TrimSpace(c.Server.QueryAuth)
 	if c.Server.QueryToken == "" && c.Server.QueryTokenEnv != "" {
 		c.Server.QueryToken = strings.TrimSpace(lookupEnv(c.Server.QueryTokenEnv))
 	}
@@ -263,6 +268,26 @@ func (c *Config) applyDefaults(lookupEnv func(string) string) {
 func (c *Config) Validate() error {
 	var errs []error
 
+	queryAuth := strings.TrimSpace(c.Server.QueryAuth)
+	queryToken := strings.TrimSpace(c.Server.QueryToken)
+	queryTokenEnv := strings.TrimSpace(c.Server.QueryTokenEnv)
+	switch queryAuth {
+	case "":
+		if queryToken == "" {
+			if queryTokenEnv != "" {
+				errs = append(errs, fmt.Errorf("server.query_token_env names %s, which is unset or empty", queryTokenEnv))
+			} else {
+				errs = append(errs, errors.New("server.query_token or server.query_token_env is required (or set server.query_auth: none to disable query authentication)"))
+			}
+		}
+	case QueryAuthNone:
+		if queryToken != "" || queryTokenEnv != "" {
+			errs = append(errs, errors.New(`server.query_auth cannot be "none" when server.query_token or server.query_token_env is set`))
+		}
+	default:
+		errs = append(errs, fmt.Errorf("server.query_auth %q must be empty or %q", queryAuth, QueryAuthNone))
+	}
+
 	if len(c.Projects) == 0 {
 		errs = append(errs, errors.New("at least one project must be configured"))
 	}
@@ -285,7 +310,17 @@ func (c *Config) Validate() error {
 		seenSlugs[project.Slug] = struct{}{}
 
 		if len(project.PublicKeys) == 0 {
-			errs = append(errs, fmt.Errorf("projects[%d] (%s): at least one public key is required", index, project.ID))
+			var envNames []string
+			for _, envName := range project.PublicKeysEnv {
+				if trimmed := strings.TrimSpace(envName); trimmed != "" {
+					envNames = append(envNames, trimmed)
+				}
+			}
+			if len(envNames) > 0 {
+				errs = append(errs, fmt.Errorf("projects[%d] (%s): at least one public key is required (public_keys_env %s unset or empty)", index, project.ID, strings.Join(envNames, ", ")))
+			} else {
+				errs = append(errs, fmt.Errorf("projects[%d] (%s): at least one public key is required", index, project.ID))
+			}
 		}
 	}
 

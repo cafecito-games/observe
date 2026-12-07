@@ -832,6 +832,8 @@ func TestOfflineArchiveDBQueriesAndMaintenanceCommands(t *testing.T) {
 
 	cfgPath := filepath.Join(t.TempDir(), "observe.yaml")
 	cfgYAML := fmt.Sprintf(`
+server:
+  query_token: test-query-token
 storage:
   data_dir: %q
   retention_days: 30
