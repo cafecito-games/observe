@@ -69,6 +69,7 @@ type Client struct {
 
 	mu           sync.Mutex
 	pending      []queuedRecord
+	inFlight     int
 	nextSequence uint64
 	completed    uint64
 	failures     []failureRange
@@ -154,7 +155,11 @@ func (c *Client) enqueue(record wire.Record) error {
 		c.mu.Unlock()
 		return ErrClosed
 	}
-	if len(c.pending) >= c.config.queueSize {
+	// QueueSize bounds every accepted record that is not yet terminal, so a
+	// batch the worker is still delivering continues to occupy its share. The
+	// alternative frees capacity the moment delivery starts, which lets the
+	// number of accepted, undelivered records exceed the configured bound.
+	if len(c.pending)+c.inFlight >= c.config.queueSize {
 		c.mu.Unlock()
 		c.counters.queueFull.Add(1)
 		return ErrQueueFull
@@ -228,6 +233,7 @@ func (c *Client) drain(drainAll bool) {
 		copy(batch, c.pending[:size])
 		remaining := copy(c.pending, c.pending[size:])
 		c.pending = c.pending[:remaining]
+		c.inFlight += size
 		c.mu.Unlock()
 
 		c.deliver(batch)
@@ -254,20 +260,21 @@ func (c *Client) deliver(batch []queuedRecord) {
 
 	if err == nil {
 		c.counters.sent.Add(uint64(len(batch)))
-		c.markTerminal(lowest, highest, nil)
+		c.markTerminal(len(batch), lowest, highest, nil)
 		return
 	}
 
 	c.counters.failed.Add(uint64(len(batch)))
 	failure := fmt.Errorf("observe: dropped %d record(s) after delivery failure: %w", len(batch), err)
-	c.markTerminal(lowest, highest, failure)
+	c.markTerminal(len(batch), lowest, highest, failure)
 	c.reportError(failure)
 }
 
-// markTerminal advances the completion watermark and records a failure for the
-// range the batch covered.
-func (c *Client) markTerminal(lowest, highest uint64, failure error) {
+// markTerminal releases the batch's queue capacity, advances the completion
+// watermark, and records a failure for the range the batch covered.
+func (c *Client) markTerminal(size int, lowest, highest uint64, failure error) {
 	c.mu.Lock()
+	c.inFlight -= size
 	if highest > c.completed {
 		c.completed = highest
 	}

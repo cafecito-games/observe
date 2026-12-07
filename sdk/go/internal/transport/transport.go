@@ -9,6 +9,8 @@ package transport
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"io"
@@ -26,7 +28,9 @@ import (
 // error message.
 const maxErrorBodyBytes = 64 << 10
 
-// maxBackoff caps the delay between delivery attempts.
+// maxBackoff caps the SDK's own calculated backoff. A delay the server
+// advertises is honored in full instead, so that a retry never lands back
+// inside the same rate-limit window.
 const maxBackoff = 30 * time.Second
 
 // baseBackoff is the first retry delay before jitter.
@@ -175,10 +179,17 @@ func (t *Transport) attempt(ctx context.Context, body []byte, categories []strin
 
 // backoff returns the delay before the next attempt: the server's advertised
 // delay when it supplied a usable one, otherwise exponential backoff with
-// jitter. Both are capped.
+// jitter.
+//
+// An advertised delay is honored exactly as given. Truncating it would retry
+// while the server's own rate-limit window is still open, spending the
+// remaining attempts on responses the server has already told us it will
+// reject. Only calculated backoff is capped. Every wait is context-aware, so a
+// long advertised delay still cannot outlast a caller's Flush or Shutdown
+// deadline.
 func (t *Transport) backoff(attempt int, advertised time.Duration) time.Duration {
 	if advertised > 0 {
-		return min(advertised, maxBackoff)
+		return advertised
 	}
 	exponential := float64(baseBackoff) * math.Pow(2, float64(attempt-1))
 	jittered := exponential * (0.5 + 0.5*t.config.Random())
@@ -215,6 +226,14 @@ func isRetryableStatus(status int) bool {
 	return status >= 500 && status <= 599
 }
 
+// isTemporaryNetworkError reports whether a transport-level failure is worth
+// another attempt.
+//
+// net/http wraps almost everything it returns in a *url.Error, which itself
+// satisfies net.Error, so the interface alone says nothing about whether a
+// failure is transient. Each case below is therefore classified explicitly,
+// most specific first, and anything unrecognized is treated as permanent so
+// that a misconfiguration fails fast instead of consuming the attempt budget.
 func isTemporaryNetworkError(err error) bool {
 	if err == nil {
 		return false
@@ -229,14 +248,35 @@ func isTemporaryNetworkError(err error) bool {
 		// handled by the caller before this point.
 		return true
 	}
-	var netErr net.Error
-	if errors.As(err, &netErr) {
-		return true
+	// A certificate the SDK cannot verify is a configuration fault that will
+	// not resolve itself, so it is never retried.
+	var certificateErr *tls.CertificateVerificationError
+	var unknownAuthority x509.UnknownAuthorityError
+	var hostnameErr x509.HostnameError
+	var invalidCertificate x509.CertificateInvalidError
+	if errors.As(err, &certificateErr) ||
+		errors.As(err, &unknownAuthority) ||
+		errors.As(err, &hostnameErr) ||
+		errors.As(err, &invalidCertificate) {
+		return false
 	}
+	// A dial failure wraps its DNS error, so resolution is classified before
+	// the surrounding operation: a name that does not exist will not begin to.
 	var dnsErr *net.DNSError
 	if errors.As(err, &dnsErr) {
-		return dnsErr.Temporary() || dnsErr.IsTimeout
+		return dnsErr.IsTimeout || dnsErr.IsTemporary
 	}
+	var netErr net.Error
+	if errors.As(err, &netErr) && netErr.Timeout() {
+		return true
+	}
+	// A refused, reset, or unreachable connection is the ordinary transient
+	// case while the ingest server restarts or a route flaps.
+	var opErr *net.OpError
+	if errors.As(err, &opErr) {
+		return true
+	}
+	// The server closed the connection mid-response.
 	return errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF)
 }
 

@@ -410,6 +410,61 @@ func TestQueueFullRejectsWithoutEvicting(t *testing.T) {
 	assert.Equal(t, uint64(accepted), stats.Enqueued, "Enqueued should equal the accepted records")
 }
 
+func TestInFlightRecordsStillOccupyTheQueueBound(t *testing.T) {
+	t.Parallel()
+
+	const queueSize = 3
+
+	arrived := make(chan struct{}, 1)
+	release := make(chan struct{})
+	rec := newRecorder(t)
+	rec.respond = func(w http.ResponseWriter, _ *http.Request, _ int) {
+		select {
+		case arrived <- struct{}{}:
+		default:
+		}
+		<-release
+		w.WriteHeader(http.StatusOK)
+	}
+
+	client := newTestClient(t, rec, func(config *Config) {
+		config.QueueSize = queueSize
+		config.BatchSize = 1
+		config.FlushInterval = time.Hour
+	})
+	defer close(release)
+
+	// Wait until the worker is blocked mid-delivery, so this record has left
+	// the pending queue but is not yet terminal.
+	require.NoError(t, client.Log(context.Background(), LogRecord{Level: LogInfo, Body: "in flight"}))
+	select {
+	case <-arrived:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the worker never started delivering the first record")
+	}
+
+	accepted := 0
+	var queueFullErr error
+	for index := range queueSize + 5 {
+		err := client.Log(context.Background(), LogRecord{
+			Level: LogInfo,
+			Body:  fmt.Sprintf("record-%d", index),
+		})
+		if err == nil {
+			accepted++
+			continue
+		}
+		queueFullErr = err
+		break
+	}
+
+	require.ErrorIs(t, queueFullErr, ErrQueueFull)
+	// Freeing the in-flight record's slot the moment delivery starts would let
+	// QueueSize+1 accepted records await delivery at once.
+	assert.Equal(t, queueSize-1, accepted,
+		"the record being delivered must keep occupying its slot until it is terminal")
+}
+
 func TestBatchingRespectsBatchSize(t *testing.T) {
 	t.Parallel()
 

@@ -109,7 +109,7 @@ token.
 | `ProjectKey` | *required* | The project's public ingestion key. |
 | `Service`, `ServerID`, `Environment`, `Release` | empty | Common values attached to every record, in the fields Observe promotes to queryable columns. |
 | `HTTPClient` | private client over `http.DefaultTransport` | Cloned before use, with redirects disabled on the clone. Your client and transport are never mutated or closed. |
-| `QueueSize` | 1024 | Maximum records awaiting delivery. |
+| `QueueSize` | 1024 | Maximum accepted records awaiting delivery, counting the batch in flight. |
 | `BatchSize` | 100 | Maximum records per envelope. |
 | `FlushInterval` | 1s | How long a partial batch waits. |
 | `RequestTimeout` | 10s | Bounds one HTTP attempt, not the whole retry sequence. |
@@ -302,11 +302,18 @@ Workers drain the queue first-in-first-out in envelopes of at most `BatchSize`, 
 size, the flush interval, `Flush`, or `Shutdown`. Each envelope's bytes, identifiers, and timestamps
 are serialized once and reused byte-for-byte across retries.
 
-- **Retried:** temporary network errors and HTTP 408, 425, 429, and 5xx.
-- **Permanent:** every other 3xx and 4xx, including redirects.
-- **Backoff:** exponential with jitter, capped at 30 seconds. A valid `Retry-After` is honored, and
-  on a 429 so is the longest applicable `X-Sentry-Rate-Limits` delay. Malformed delay headers fall
-  back to exponential backoff and are never treated as success.
+- **Retried:** HTTP 408, 425, 429, and 5xx, and transient network failures: a refused, reset, or
+  unreachable connection, a dial or read timeout, a DNS timeout or temporary resolver failure, and
+  a response the server cut short.
+- **Permanent:** every other 3xx and 4xx (including redirects), and network failures that will not
+  resolve themselves, such as an unresolvable host or a certificate the SDK cannot verify. These
+  fail on the first attempt rather than consuming the retry budget.
+- **Backoff:** exponential with jitter, capped at 30 seconds. A delay the server advertises is
+  honored **in full and uncapped** — a valid `Retry-After`, and on a 429 the longest applicable
+  `X-Sentry-Rate-Limits` delay — because retrying inside the window the server named would spend
+  every remaining attempt on certain rejections. Each wait is cancelled by the caller's `Flush` or
+  `Shutdown` context, so a long advertised delay cannot outlast a shutdown deadline. Malformed
+  delay headers fall back to exponential backoff and are never treated as success.
 - **Exhaustion:** the batch is marked failed, `OnError` is called, `Stats().Failed` rises, and the
   covering `Flush` reports it. Nothing is silently dropped.
 

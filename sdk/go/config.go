@@ -67,9 +67,11 @@ type Config struct {
 	// Defaults to a private client using http.DefaultTransport.
 	HTTPClient *http.Client
 
-	// QueueSize bounds how many accepted records may await delivery. A
-	// producer call that finds the queue full returns ErrQueueFull and
-	// evicts nothing. Defaults to DefaultQueueSize.
+	// QueueSize bounds how many accepted records may await delivery,
+	// counting both the records still queued and those in a batch the
+	// client is currently delivering. A producer call that finds the queue
+	// full returns ErrQueueFull and evicts nothing. Defaults to
+	// DefaultQueueSize.
 	QueueSize int
 
 	// BatchSize bounds how many records are delivered in one envelope.

@@ -6,12 +6,15 @@ package transport
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"sync"
 	"testing"
@@ -312,15 +315,127 @@ func TestSentryRateLimitsOnlyAppliesTo429(t *testing.T) {
 	}
 }
 
-func TestBackoffIsCappedAtThirtySeconds(t *testing.T) {
+func TestCalculatedBackoffIsCappedButAdvertisedDelayIsHonored(t *testing.T) {
 	t.Parallel()
 
 	sender, _, _ := newTransport(t, roundTripFunc(func(*http.Request) (*http.Response, error) {
 		return statusResponse(http.StatusOK, "{}", nil), nil
 	}), func(config *Config) { config.Random = func() float64 { return 1 } })
 
-	assert.Equal(t, maxBackoff, sender.backoff(1, 10*time.Minute), "an advertised delay must be capped")
-	assert.Equal(t, maxBackoff, sender.backoff(30, 0), "exponential backoff must be capped")
+	assert.Equal(t, maxBackoff, sender.backoff(30, 0), "calculated backoff must be capped")
+	// Capping the server's own delay would retry inside the rate-limit window
+	// it advertised, spending the whole attempt budget on certain rejections.
+	assert.Equal(t, 10*time.Minute, sender.backoff(1, 10*time.Minute),
+		"an advertised delay must be honored in full")
+}
+
+func TestLongAdvertisedDelayIsNotTruncated(t *testing.T) {
+	t.Parallel()
+
+	tripper := roundTripFunc(func(*http.Request) (*http.Response, error) {
+		return statusResponse(http.StatusTooManyRequests, "slow down", http.Header{
+			"Retry-After": []string{"120"},
+		}), nil
+	})
+
+	sender, sleeper, _ := newTransport(t, tripper, nil)
+	_ = sender.Send(context.Background(), []byte("x"), []string{"log_item"})
+
+	require.NotEmpty(t, sleeper.recorded(), "a 429 should have produced a backoff")
+	for _, delay := range sleeper.recorded() {
+		assert.Equal(t, 120*time.Second, delay,
+			"the advertised two-minute window must not be shortened to the backoff cap")
+	}
+}
+
+func TestNetworkErrorClassification(t *testing.T) {
+	t.Parallel()
+
+	cases := map[string]struct {
+		err  error
+		want bool
+	}{
+		"connection refused": {
+			err:  &url.Error{Op: "Post", Err: &net.OpError{Op: "dial", Err: errors.New("connection refused")}},
+			want: true,
+		},
+		"connection reset mid-read": {
+			err:  &url.Error{Op: "Post", Err: &net.OpError{Op: "read", Err: errors.New("connection reset by peer")}},
+			want: true,
+		},
+		"dial timeout": {
+			err:  &url.Error{Op: "Post", Err: &net.OpError{Op: "dial", Err: timeoutError{}}},
+			want: true,
+		},
+		"dns timeout": {
+			err:  &url.Error{Op: "Post", Err: &net.DNSError{Err: "timeout", IsTimeout: true}},
+			want: true,
+		},
+		"dns temporary failure": {
+			err:  &url.Error{Op: "Post", Err: &net.DNSError{Err: "server misbehaving", IsTemporary: true}},
+			want: true,
+		},
+		"unterminated response": {
+			err:  &url.Error{Op: "Post", Err: io.ErrUnexpectedEOF},
+			want: true,
+		},
+		// A host that does not resolve, a certificate the SDK cannot verify,
+		// and an unknown scheme are all configuration faults. net/http wraps
+		// each in a *url.Error, which satisfies net.Error, so classifying by
+		// that interface alone would retry every one of them.
+		"dns name not found": {
+			err:  &url.Error{Op: "Post", Err: &net.DNSError{Err: "no such host", IsNotFound: true}},
+			want: false,
+		},
+		"unknown certificate authority": {
+			err:  &url.Error{Op: "Post", Err: &tls.CertificateVerificationError{Err: x509.UnknownAuthorityError{}}},
+			want: false,
+		},
+		"certificate hostname mismatch": {
+			err:  &url.Error{Op: "Post", Err: x509.HostnameError{Host: "ingest.invalid"}},
+			want: false,
+		},
+		"expired certificate": {
+			err:  &url.Error{Op: "Post", Err: x509.CertificateInvalidError{Reason: x509.Expired}},
+			want: false,
+		},
+		"blocked redirect": {
+			err:  &url.Error{Op: "Post", Err: ErrRedirectBlocked},
+			want: false,
+		},
+		"unsupported protocol": {
+			err:  &url.Error{Op: "Post", Err: errors.New("unsupported protocol scheme")},
+			want: false,
+		},
+		"nil": {err: nil, want: false},
+	}
+
+	for name, testCase := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			assert.Equalf(t, testCase.want, isTemporaryNetworkError(testCase.err),
+				"isTemporaryNetworkError(%v)", testCase.err)
+		})
+	}
+}
+
+func TestPermanentNetworkErrorIsNotRetried(t *testing.T) {
+	t.Parallel()
+
+	attempts := 0
+	tripper := roundTripFunc(func(*http.Request) (*http.Response, error) {
+		attempts++
+		return nil, &url.Error{
+			Op:  "Post",
+			Err: &tls.CertificateVerificationError{Err: x509.UnknownAuthorityError{}},
+		}
+	})
+
+	sender, sleeper, retries := newTransport(t, tripper, nil)
+	require.Error(t, sender.Send(context.Background(), []byte("x"), nil))
+	assert.Equal(t, 1, attempts, "a certificate failure must not be retried")
+	assert.Zero(t, *retries, "retries")
+	assert.Empty(t, sleeper.recorded(), "a permanent failure must not sleep")
 }
 
 func TestErrorBodyIsBoundedAndKeyIsRedacted(t *testing.T) {
@@ -416,3 +531,10 @@ func TestParseRetryAfter(t *testing.T) {
 		assert.Equalf(t, testCase.want, parseRetryAfter(testCase.raw, now), "parseRetryAfter(%q)", testCase.raw)
 	}
 }
+
+// timeoutError is a net.Error whose failure is a timeout.
+type timeoutError struct{}
+
+func (timeoutError) Error() string   { return "i/o timeout" }
+func (timeoutError) Timeout() bool   { return true }
+func (timeoutError) Temporary() bool { return true }
