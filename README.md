@@ -33,6 +33,23 @@ the protocol your existing Sentry SDKs already speak.
                                                            zstd → S3 archive      CLI · TUI · Grafana · Discord
 ```
 
+## Demo
+
+<p align="center">
+  <img src="demo/observe-demo.gif" alt="Observe demo: envelope ingestion, CLI queries, and the interactive TUI" width="100%">
+</p>
+
+Ingest over the Sentry envelope protocol, query metrics as Braille charts, search logs with FTS5,
+and tour the six-view TUI. Nothing in the recording is staged — it is driven end to end against a
+real server by [`demo/record.sh`](demo/record.sh), and you can replay or re-record it yourself:
+
+```sh
+asciinema play demo/observe-demo.cast   # replay
+demo/record.sh                          # re-record the .cast and .gif
+```
+
+See [demo/README.md](demo/README.md) for the storyboard and recording options.
+
 ## Why Observe
 
 | | |

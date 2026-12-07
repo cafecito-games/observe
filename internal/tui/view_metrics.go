@@ -114,8 +114,9 @@ func (m Model) loadSelectedMetricCmd() tea.Cmd {
 
 func (m Model) renderMetrics(width, height int) string {
 	filtered := m.metrics.filteredNames()
+	// Both panels add 2 columns of border and are joined with a single space.
 	listWidth := min(max(width/3, 26), 40)
-	detailWidth := max(width-listWidth-1, 30)
+	detailWidth := max(width-listWidth-5, 30)
 
 	// Left: Metric picker list
 	listLines := []string{
