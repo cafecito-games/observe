@@ -56,8 +56,14 @@ jobs:
           version: 3.x
           repo-token: ${{ secrets.GITHUB_TOKEN }}
 
+      - name: Verify go.mod is tidy
+        run: task tidy:check
+
       - name: Check license headers
         run: task header:check
+
+      - name: Build
+        run: task build
 
       - name: Test (race)
         run: task test:race
@@ -73,6 +79,9 @@ jobs:
     concurrency:
       group: release
       cancel-in-progress: false
+    outputs:
+      tag: ${{ steps.release-meta.outputs.tag }}
+      commit: ${{ steps.release-meta.outputs.commit }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -85,6 +94,7 @@ jobs:
           cache: true
 
       - name: Compute version and create release tag
+        id: create-tag
         if: github.event_name == 'workflow_dispatch'
         env:
           GH_TOKEN: ${{ github.token }}
@@ -148,12 +158,45 @@ jobs:
             echo "Created ${tag} at ${head_sha}"
           fi
 
+          echo "tag=${tag}" >> "${GITHUB_OUTPUT}"
+
           {
             echo "### Releasing ${tag}"
             echo "Previous release: \`${latest_tag}\`"
             echo "Increment: \`${RELEASE_INCREMENT}\`"
             echo "Commit: \`${head_sha}\`"
           } >> "${GITHUB_STEP_SUMMARY}"
+
+      - name: Resolve release metadata
+        id: release-meta
+        env:
+          DISPATCH_TAG: ${{ steps.create-tag.outputs.tag }}
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          if [[ "${GITHUB_EVENT_NAME}" == "workflow_dispatch" ]]; then
+            tag="${DISPATCH_TAG}"
+          else
+            tag="${GITHUB_REF_NAME}"
+          fi
+
+          if [[ "${tag}" != v* ]]; then
+            echo "::error::Expected release tag starting with v, got '${tag}'"
+            exit 1
+          fi
+
+          head_sha="$(git rev-parse HEAD)"
+          tag_sha="$(git rev-list -n 1 "refs/tags/${tag}")"
+          if [[ "${tag_sha}" != "${head_sha}" ]]; then
+            echo "::error::Tag ${tag} points to ${tag_sha}, expected HEAD ${head_sha}"
+            exit 1
+          fi
+
+          {
+            echo "tag=${tag}"
+            echo "commit=${head_sha}"
+          } >> "${GITHUB_OUTPUT}"
 
       - uses: docker/setup-qemu-action@v4
 
@@ -174,3 +217,78 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+
+  publish-sdk:
+    name: Publish Go SDK
+    needs: goreleaser
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.goreleaser.outputs.commit }}
+          fetch-depth: 1
+
+      # Nested Go module sdk/go (github.com/cafecito-games/observe/sdk/go) must
+      # be tagged as sdk/go/vX.Y.Z so `go get .../sdk/go@vX.Y.Z` resolves it.
+      # Pushing sdk/go/v* does not re-trigger this workflow because on.push.tags
+      # only matches "v*".
+      - name: Tag and push sdk/go module release
+        env:
+          RELEASE_TAG: ${{ needs.goreleaser.outputs.tag }}
+          RELEASE_COMMIT: ${{ needs.goreleaser.outputs.commit }}
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          tag="${RELEASE_TAG}"
+          sdk_tag="sdk/go/${tag}"
+          target_sha="$(git rev-parse HEAD)"
+
+          if [[ "${target_sha}" != "${RELEASE_COMMIT}" ]]; then
+            echo "::error::Checked out ${target_sha}, expected ${RELEASE_COMMIT}"
+            exit 1
+          fi
+
+          if git ls-remote --exit-code --tags origin "refs/tags/${sdk_tag}" >/dev/null 2>&1; then
+            git fetch --force --depth=1 origin "refs/tags/${sdk_tag}:refs/tags/${sdk_tag}"
+            existing_sha="$(git rev-list -n 1 "${sdk_tag}")"
+            if [[ "${existing_sha}" != "${target_sha}" ]]; then
+              echo "::error::${sdk_tag} already points to ${existing_sha}, expected ${target_sha}"
+              exit 1
+            fi
+            echo "Reusing ${sdk_tag} at ${target_sha}"
+          else
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git tag --annotate "${sdk_tag}" --message "observe sdk/go ${tag}"
+            git push origin "refs/tags/${sdk_tag}"
+            echo "Created and pushed ${sdk_tag} at ${target_sha}"
+          fi
+
+          {
+            echo "### Go SDK published"
+            echo "- Tag: \`${sdk_tag}\`"
+            echo "- Commit: \`${target_sha}\`"
+            echo ""
+            echo '```sh'
+            echo "go get github.com/cafecito-games/observe/sdk/go@${tag}"
+            echo '```'
+          } >> "${GITHUB_STEP_SUMMARY}"
+
+      - name: Warm Go module proxy
+        continue-on-error: true
+        env:
+          RELEASE_TAG: ${{ needs.goreleaser.outputs.tag }}
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          url="https://proxy.golang.org/github.com/cafecito-games/observe/sdk/go/@v/${RELEASE_TAG}.info"
+          echo "Requesting ${url}"
+          curl --fail --silent --show-error --location --max-time 30 \
+            --retry 3 --retry-delay 5 \
+            "${url}"
+          echo ""

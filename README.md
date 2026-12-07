@@ -399,7 +399,7 @@ go get github.com/cafecito-games/observe/sdk/go@latest
 | **Integrates** | `log/slog` through `sdk/go/slogobserve`, and W3C `traceparent` propagation |
 | **Delivery** | Asynchronous, bounded queue, batched envelopes, retry with jitter, explicit sentinel errors and counters |
 | **Guarantee** | At-least-once: a lost response can duplicate telemetry, which the SDK documents rather than hides |
-| **Releases** | Tagged `sdk/go/v0.1.0`, then `sdk/go/v0.x.y`, independently of the server |
+| **Releases** | Tagged `sdk/go/vX.Y.Z` alongside each release (`go get github.com/cafecito-games/observe/sdk/go@vX.Y.Z`) |
 
 Full API, configuration, operational semantics, and key-handling guidance:
 [`sdk/go/README.md`](sdk/go/README.md).
