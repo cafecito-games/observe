@@ -10,6 +10,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestRecordMetricRejectsInvalidInput(t *testing.T) {
@@ -34,19 +37,12 @@ func TestRecordMetricRejectsInvalidInput(t *testing.T) {
 
 	for name, metric := range cases {
 		t.Run(name, func(t *testing.T) {
-			err := client.RecordMetric(context.Background(), metric)
-			if !errors.Is(err, ErrInvalidTelemetry) {
-				t.Fatalf("error = %v, want an ErrInvalidTelemetry wrapper", err)
-			}
+			require.ErrorIs(t, client.RecordMetric(context.Background(), metric), ErrInvalidTelemetry)
 		})
 	}
 
-	if got := client.Stats().Enqueued; got != 0 {
-		t.Errorf("Enqueued = %d, want 0: invalid telemetry must not change queue state", got)
-	}
-	if rec.count() != 0 {
-		t.Errorf("invalid telemetry produced %d HTTP requests", rec.count())
-	}
+	assert.Zero(t, client.Stats().Enqueued, "invalid telemetry must not change queue state")
+	assert.Zero(t, rec.count(), "invalid telemetry must emit no HTTP")
 }
 
 func TestRecordMetricEncodesEveryType(t *testing.T) {
@@ -63,19 +59,13 @@ func TestRecordMetricEncodesEveryType(t *testing.T) {
 			Attributes: Attributes{"shard": int32(4), "warm": true, "ratio": float32(0.5)}},
 	}
 	for _, metric := range metrics {
-		if err := client.RecordMetric(context.Background(), metric); err != nil {
-			t.Fatalf("RecordMetric(%s): %v", metric.Name, err)
-		}
+		require.NoErrorf(t, client.RecordMetric(context.Background(), metric), "RecordMetric(%s)", metric.Name)
 	}
-	if err := flush(t, client); err != nil {
-		t.Fatalf("Flush: %v", err)
-	}
+	require.NoError(t, flush(t, client), "Flush")
 
 	envelope := parseEnvelope(t, rec.envelopes()[0])
 	entries := envelope.itemsOfType(t, "trace_metric")
-	if len(entries) != 3 {
-		t.Fatalf("got %d metric entries, want 3", len(entries))
-	}
+	require.Len(t, entries, 3)
 
 	byName := make(map[string]map[string]any, len(entries))
 	for _, entry := range entries {
@@ -84,21 +74,14 @@ func TestRecordMetricEncodesEveryType(t *testing.T) {
 	}
 
 	counter := byName["orders.count"]
-	if counter["type"] != "counter" {
-		t.Errorf("counter type = %v", counter["type"])
-	}
+	assert.Equal(t, "counter", counter["type"], "counter type")
 	// A counter must serialize as a JSON integer, never as 3.0.
-	if raw := string(mustRemarshal(t, counter["value"])); raw != "3" {
-		t.Errorf("counter value encoded as %s, want 3", raw)
-	}
-	if counter["timestamp"] != "2026-03-04T05:06:07Z" {
-		t.Errorf("counter timestamp = %v", counter["timestamp"])
-	}
+	assert.Equal(t, "3", string(mustRemarshal(t, counter["value"])), "counter value encoding")
+	assert.Equal(t, "2026-03-04T05:06:07Z", counter["timestamp"], "counter timestamp")
 
 	gauge := byName["queue.depth"]
-	if gauge["unit"] != "item" || gauge["value"] != 12.5 {
-		t.Errorf("gauge = %v", gauge)
-	}
+	assert.Equal(t, "item", gauge["unit"], "gauge unit")
+	assert.InDelta(t, 12.5, gauge["value"], 0.0001, "gauge value")
 
 	distribution := byName["tick.duration"]
 	attributes, _ := distribution["attributes"].(map[string]any)
@@ -119,24 +102,19 @@ func TestPerRecordAttributeOverridesCommonValue(t *testing.T) {
 	rec := newRecorder(t)
 	client := newTestClient(t, rec, nil)
 
-	if err := client.Log(context.Background(), LogRecord{
+	require.NoError(t, client.Log(context.Background(), LogRecord{
 		Level:      LogWarn,
 		Body:       "slow",
 		Attributes: Attributes{"service": "override", "environment": "staging"},
-	}); err != nil {
-		t.Fatalf("Log: %v", err)
-	}
-	if err := flush(t, client); err != nil {
-		t.Fatalf("Flush: %v", err)
-	}
+	}), "Log")
+	require.NoError(t, flush(t, client), "Flush")
 
 	entries := parseEnvelope(t, rec.envelopes()[0]).itemsOfType(t, "log")
 	attributes, _ := entries[0]["attributes"].(map[string]any)
 	assertTypedAttribute(t, attributes, "service", "string", "override")
 	assertTypedAttribute(t, attributes, "environment", "string", "staging")
-	if _, present := attributes["sentry.environment"]; present {
-		t.Error("the configured environment was emitted alongside the record's own override")
-	}
+	assert.NotContains(t, attributes, "sentry.environment",
+		"the configured environment was emitted alongside the record's own override")
 }
 
 func TestLogRejectsInvalidInputAndEncodesSeverity(t *testing.T) {
@@ -145,34 +123,26 @@ func TestLogRejectsInvalidInputAndEncodesSeverity(t *testing.T) {
 	rec := newRecorder(t)
 	client := newTestClient(t, rec, nil)
 
-	if err := client.Log(context.Background(), LogRecord{Level: LogInfo, Body: "  "}); !errors.Is(err, ErrInvalidTelemetry) {
-		t.Fatalf("empty body error = %v", err)
-	}
-	if err := client.Log(context.Background(), LogRecord{Level: LogLevel("warning"), Body: "x"}); !errors.Is(err, ErrInvalidTelemetry) {
-		t.Fatalf("unknown level error = %v", err)
-	}
+	require.ErrorIs(t, client.Log(context.Background(), LogRecord{Level: LogInfo, Body: "  "}),
+		ErrInvalidTelemetry, "an empty body must be rejected")
+	require.ErrorIs(t, client.Log(context.Background(), LogRecord{Level: LogLevel("warning"), Body: "x"}),
+		ErrInvalidTelemetry, "an unknown level must be rejected")
 
 	wantSeverity := map[LogLevel]float64{
 		LogTrace: 1, LogDebug: 5, LogInfo: 9, LogWarn: 13, LogError: 17, LogFatal: 21,
 	}
 	for level := range wantSeverity {
-		if err := client.Log(context.Background(), LogRecord{Level: level, Body: string(level)}); err != nil {
-			t.Fatalf("Log(%s): %v", level, err)
-		}
+		require.NoErrorf(t, client.Log(context.Background(), LogRecord{Level: level, Body: string(level)}),
+			"Log(%s)", level)
 	}
-	if err := flush(t, client); err != nil {
-		t.Fatalf("Flush: %v", err)
-	}
+	require.NoError(t, flush(t, client), "Flush")
 
 	entries := parseEnvelope(t, rec.envelopes()[0]).itemsOfType(t, "log")
-	if len(entries) != len(wantSeverity) {
-		t.Fatalf("got %d log entries, want %d", len(entries), len(wantSeverity))
-	}
+	require.Len(t, entries, len(wantSeverity))
 	for _, entry := range entries {
 		level, _ := entry["level"].(string)
-		if got := entry["severity_number"]; got != wantSeverity[LogLevel(level)] {
-			t.Errorf("level %q severity_number = %v, want %v", level, got, wantSeverity[LogLevel(level)])
-		}
+		assert.Equalf(t, wantSeverity[LogLevel(level)], entry["severity_number"],
+			"level %q severity_number", level)
 	}
 }
 
@@ -188,67 +158,41 @@ func TestCaptureErrorEncodesExceptionAndStack(t *testing.T) {
 		Tags:   map[string]string{"shard": "4", "environment": "canary"},
 		UserID: "user-9",
 	})
-	if err != nil {
-		t.Fatalf("CaptureError: %v", err)
-	}
-	if len(eventID) != 32 {
-		t.Fatalf("event ID %q is not 32 hex characters", eventID)
-	}
-	if strings.ToLower(string(eventID)) != string(eventID) {
-		t.Errorf("event ID %q is not lowercase", eventID)
-	}
-	if err := flush(t, client); err != nil {
-		t.Fatalf("Flush: %v", err)
-	}
+	require.NoError(t, err, "CaptureError")
+	require.Lenf(t, eventID, 32, "event ID %q is not 32 hex characters", eventID)
+	assert.Equal(t, strings.ToLower(string(eventID)), string(eventID), "the event ID must be lowercase")
+	require.NoError(t, flush(t, client), "Flush")
 
 	payload := parseEnvelope(t, rec.envelopes()[0]).itemsOfType(t, "event")[0]
-	if payload["event_id"] != string(eventID) {
-		t.Errorf("event_id = %v, want %v", payload["event_id"], eventID)
-	}
-	if payload["level"] != "fatal" {
-		t.Errorf("level = %v, want fatal", payload["level"])
-	}
-	if payload["environment"] != "canary" {
-		t.Errorf("environment = %v, want the tag override canary", payload["environment"])
-	}
-	if payload["release"] != "v1.2.3" {
-		t.Errorf("release = %v, want the configured v1.2.3", payload["release"])
-	}
+	assert.Equal(t, string(eventID), payload["event_id"], "event_id")
+	assert.Equal(t, "fatal", payload["level"], "level")
+	assert.Equal(t, "canary", payload["environment"], "the environment tag should override the configured value")
+	assert.Equal(t, "v1.2.3", payload["release"], "the configured release should be used")
 
 	user, _ := payload["user"].(map[string]any)
-	if user["id"] != "user-9" {
-		t.Errorf("user.id = %v", user["id"])
-	}
+	assert.Equal(t, "user-9", user["id"], "user.id")
 
 	exception := firstException(t, payload)
-	if exception["type"] != "*observe.customError" {
-		t.Errorf("exception type = %v", exception["type"])
-	}
-	if exception["value"] != cause.message {
-		t.Errorf("exception value = %v", exception["value"])
-	}
+	assert.Equal(t, "*observe.customError", exception["type"], "exception type")
+	assert.Equal(t, cause.message, exception["value"], "exception value")
 
 	frames := exceptionFrames(t, exception)
-	if len(frames) == 0 {
-		t.Fatal("no stack frames were captured")
-	}
+	require.NotEmpty(t, frames, "no stack frames were captured")
 	// The server reads frames bottom-to-top, so the capturing test function is
-	// the last frame and the SDK's own frames are absent.
+	// the last frame.
 	topFrame, _ := frames[len(frames)-1].(map[string]any)
 	function, _ := topFrame["function"].(string)
-	if !strings.Contains(function, "TestCaptureErrorEncodesExceptionAndStack") {
-		t.Errorf("topmost frame function = %q, want the calling test", function)
-	}
+	assert.Contains(t, function, "TestCaptureErrorEncodesExceptionAndStack",
+		"the topmost frame should be the calling test")
 	// The SDK's own capture helpers never appear in the stack: the topmost
 	// frame is already the caller's.
 	for _, frame := range frames {
 		asMap, _ := frame.(map[string]any)
-		if function, _ := asMap["function"].(string); strings.Contains(function, "captureStack") {
-			t.Errorf("an SDK capture frame leaked into the stack: %v", asMap)
-		}
-		if asMap["filename"] == nil || asMap["abs_path"] == nil || asMap["lineno"] == nil {
-			t.Errorf("frame %v is missing source location fields", asMap)
-		}
+		function, _ := asMap["function"].(string)
+		assert.NotContainsf(t, function, "captureStack", "an SDK capture frame leaked into the stack: %v", asMap)
+		assert.NotNilf(t, asMap["filename"], "frame %v has no filename", asMap)
+		assert.NotNilf(t, asMap["abs_path"], "frame %v has no abs_path", asMap)
+		assert.NotNilf(t, asMap["lineno"], "frame %v has no lineno", asMap)
 	}
 }
 
@@ -271,10 +215,8 @@ func TestIsApplicationFrame(t *testing.T) {
 	}
 
 	for _, testCase := range cases {
-		if got := isApplicationFrame(testCase.module, testCase.function); got != testCase.want {
-			t.Errorf("isApplicationFrame(%q, %q) = %v, want %v",
-				testCase.module, testCase.function, got, testCase.want)
-		}
+		assert.Equalf(t, testCase.want, isApplicationFrame(testCase.module, testCase.function),
+			"isApplicationFrame(%q, %q)", testCase.module, testCase.function)
 	}
 }
 
@@ -296,10 +238,8 @@ func TestSplitFunction(t *testing.T) {
 
 	for _, testCase := range cases {
 		module, function := splitFunction(testCase.qualified)
-		if module != testCase.module || function != testCase.function {
-			t.Errorf("splitFunction(%q) = (%q, %q), want (%q, %q)",
-				testCase.qualified, module, function, testCase.module, testCase.function)
-		}
+		assert.Equalf(t, testCase.module, module, "splitFunction(%q) module", testCase.qualified)
+		assert.Equalf(t, testCase.function, function, "splitFunction(%q) function", testCase.qualified)
 	}
 }
 
@@ -310,23 +250,15 @@ func TestCaptureErrorRejectsNilAndRandomnessFailure(t *testing.T) {
 	client := newTestClient(t, rec, nil)
 
 	eventID, err := client.CaptureError(context.Background(), nil, EventOptions{})
-	if !errors.Is(err, ErrInvalidTelemetry) {
-		t.Fatalf("nil error = %v, want ErrInvalidTelemetry", err)
-	}
-	if eventID != "" {
-		t.Errorf("event ID = %q, want empty", eventID)
-	}
+	require.ErrorIs(t, err, ErrInvalidTelemetry, "a nil error must be rejected")
+	assert.Empty(t, eventID, "a rejected capture must return an empty event ID")
 
 	broken := newTestClient(t, rec, func(config *Config) { config.randReader = failingReader{} })
-	if _, err := broken.CaptureError(context.Background(), errors.New("boom"), EventOptions{}); err == nil {
-		t.Fatal("expected a randomness failure to be returned")
-	}
-	if _, _, err := broken.StartSpan(context.Background(), SpanOptions{Name: "x"}); err == nil {
-		t.Fatal("expected StartSpan to fail when the random source fails")
-	}
-	if got := broken.Stats().Enqueued; got != 0 {
-		t.Errorf("Enqueued = %d, want 0", got)
-	}
+	_, captureErr := broken.CaptureError(context.Background(), errors.New("boom"), EventOptions{})
+	require.Error(t, captureErr, "a randomness failure must be returned")
+	_, _, spanErr := broken.StartSpan(context.Background(), SpanOptions{Name: "x"})
+	require.Error(t, spanErr, "StartSpan must fail when the random source fails")
+	assert.Zero(t, broken.Stats().Enqueued, "Enqueued")
 }
 
 func TestCaptureErrorInheritsSpanCorrelation(t *testing.T) {
@@ -336,24 +268,13 @@ func TestCaptureErrorInheritsSpanCorrelation(t *testing.T) {
 	client := newTestClient(t, rec, nil)
 
 	ctx, span, err := client.StartSpan(context.Background(), SpanOptions{Name: "tick", Operation: "game.tick"})
-	if err != nil {
-		t.Fatalf("StartSpan: %v", err)
-	}
-	if err := client.Log(ctx, LogRecord{Level: LogError, Body: "inside"}); err != nil {
-		t.Fatalf("Log: %v", err)
-	}
-	if err := client.RecordMetric(ctx, Metric{Name: "inside", Type: MetricGauge, Value: 1}); err != nil {
-		t.Fatalf("RecordMetric: %v", err)
-	}
-	if _, err := client.CaptureError(ctx, errors.New("inside"), EventOptions{}); err != nil {
-		t.Fatalf("CaptureError: %v", err)
-	}
-	if err := span.End(SpanStatusOK); err != nil {
-		t.Fatalf("End: %v", err)
-	}
-	if err := flush(t, client); err != nil {
-		t.Fatalf("Flush: %v", err)
-	}
+	require.NoError(t, err, "StartSpan")
+	require.NoError(t, client.Log(ctx, LogRecord{Level: LogError, Body: "inside"}), "Log")
+	require.NoError(t, client.RecordMetric(ctx, Metric{Name: "inside", Type: MetricGauge, Value: 1}), "RecordMetric")
+	_, captureErr := client.CaptureError(ctx, errors.New("inside"), EventOptions{})
+	require.NoError(t, captureErr, "CaptureError")
+	require.NoError(t, span.End(SpanStatusOK), "End")
+	require.NoError(t, flush(t, client), "Flush")
 
 	var envelope decodedEnvelope
 	for _, body := range rec.envelopes() {
@@ -362,22 +283,14 @@ func TestCaptureErrorInheritsSpanCorrelation(t *testing.T) {
 	}
 
 	logEntry := envelope.itemsOfType(t, "log")[0]
-	if logEntry["trace_id"] != span.TraceID() || logEntry["span_id"] != span.SpanID() {
-		t.Errorf("log correlation = %v/%v, want %s/%s",
-			logEntry["trace_id"], logEntry["span_id"], span.TraceID(), span.SpanID())
-	}
+	assert.Equal(t, span.TraceID(), logEntry["trace_id"], "log trace_id")
+	assert.Equal(t, span.SpanID(), logEntry["span_id"], "log span_id")
 	metricEntry := envelope.itemsOfType(t, "trace_metric")[0]
-	if metricEntry["trace_id"] != span.TraceID() {
-		t.Errorf("metric trace_id = %v, want %s", metricEntry["trace_id"], span.TraceID())
-	}
+	assert.Equal(t, span.TraceID(), metricEntry["trace_id"], "metric trace_id")
 	eventPayload := envelope.itemsOfType(t, "event")[0]
-	if got := traceContext(t, eventPayload)["trace_id"]; got != span.TraceID() {
-		t.Errorf("event trace_id = %v, want %s", got, span.TraceID())
-	}
+	assert.Equal(t, span.TraceID(), traceContext(t, eventPayload)["trace_id"], "event trace_id")
 	transaction := envelope.itemsOfType(t, "transaction")[0]
-	if got := traceContext(t, transaction)["trace_id"]; got != span.TraceID() {
-		t.Errorf("transaction trace_id = %v, want %s", got, span.TraceID())
-	}
+	assert.Equal(t, span.TraceID(), traceContext(t, transaction)["trace_id"], "transaction trace_id")
 }
 
 type customError struct {

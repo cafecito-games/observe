@@ -16,7 +16,7 @@
 - `internal/tui/` implements the Bubble Tea interactive TUI (`observe tui` / `observe top`).
 - `internal/server/` wires the split Ingest (`:8080`) and Query (`:8081`) HTTP servers, rate limiting, CORS, and graceful shutdown.
 - `internal/sdkintegration/` holds the black-box round trip that runs the Go SDK as a separate process against a live server and reads every record back through the Query API (`task sdk:integration`).
-- `sdk/go/` is the first-party Go producer SDK: an independently versioned nested module (`github.com/cafecito-games/observe/sdk/go`, tagged `sdk/go/vX.Y.Z`) with no third-party dependencies, no Sentry-named public API, and the envelope wire format confined to its internal `wire` package.
+- `sdk/go/` is the first-party Go producer SDK: an independently versioned nested module (`github.com/cafecito-games/observe/sdk/go`, tagged `sdk/go/vX.Y.Z`) with no third-party runtime dependencies (`testify` is test-only), no Sentry-named public API, and the envelope wire format confined to its internal `wire` package.
 
 ## Build, Test, and Development Commands
 

@@ -5,10 +5,12 @@ package observe
 
 import (
 	"context"
-	"errors"
 	"net/http"
 	"testing"
 	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestRootSpanEmitsTransactionWithChildren(t *testing.T) {
@@ -24,86 +26,50 @@ func TestRootSpanEmitsTransactionWithChildren(t *testing.T) {
 		StartTime:  start,
 		Attributes: Attributes{"shard": 4},
 	})
-	if err != nil {
-		t.Fatalf("StartSpan: %v", err)
-	}
-	if len(root.TraceID()) != 32 || len(root.SpanID()) != 16 {
-		t.Fatalf("root IDs = %q/%q, want 32/16 hex characters", root.TraceID(), root.SpanID())
-	}
+	require.NoError(t, err, "StartSpan")
+	require.Lenf(t, root.TraceID(), 32, "root trace ID %q is not 32 hex characters", root.TraceID())
+	require.Lenf(t, root.SpanID(), 16, "root span ID %q is not 16 hex characters", root.SpanID())
 
 	childCtx, child, err := client.StartSpan(rootCtx, SpanOptions{Name: "scan mobs", Operation: "ecs.ai"})
-	if err != nil {
-		t.Fatalf("StartSpan(child): %v", err)
-	}
-	if child.TraceID() != root.TraceID() {
-		t.Errorf("child trace = %s, want the root's %s", child.TraceID(), root.TraceID())
-	}
+	require.NoError(t, err, "StartSpan(child)")
+	assert.Equal(t, root.TraceID(), child.TraceID(), "a child must join the root's trace")
 
 	_, grandchild, err := client.StartSpan(childCtx, SpanOptions{Name: "load chunk", Operation: "io.read"})
-	if err != nil {
-		t.Fatalf("StartSpan(grandchild): %v", err)
-	}
+	require.NoError(t, err, "StartSpan(grandchild)")
 
 	// Ending the root while a child is open must be refused.
-	if err := root.End(SpanStatusOK); !errors.Is(err, ErrOpenSpans) {
-		t.Fatalf("End(root) with open children = %v, want ErrOpenSpans", err)
-	}
+	require.ErrorIs(t, root.End(SpanStatusOK), ErrOpenSpans)
 
-	if err := grandchild.End(SpanStatusOK); err != nil {
-		t.Fatalf("End(grandchild): %v", err)
-	}
-	if err := child.End(SpanStatusOK); err != nil {
-		t.Fatalf("End(child): %v", err)
-	}
-	if err := root.End(SpanStatusDeadlineExceeded); err != nil {
-		t.Fatalf("End(root): %v", err)
-	}
-	if err := flush(t, client); err != nil {
-		t.Fatalf("Flush: %v", err)
-	}
+	require.NoError(t, grandchild.End(SpanStatusOK), "End(grandchild)")
+	require.NoError(t, child.End(SpanStatusOK), "End(child)")
+	require.NoError(t, root.End(SpanStatusDeadlineExceeded), "End(root)")
+	require.NoError(t, flush(t, client), "Flush")
 
 	payload := parseEnvelope(t, rec.envelopes()[0]).itemsOfType(t, "transaction")[0]
-	if payload["transaction"] != "world.tick.step" {
-		t.Errorf("transaction name = %v", payload["transaction"])
-	}
-	if payload["type"] != "transaction" {
-		t.Errorf("transaction type = %v", payload["type"])
-	}
+	assert.Equal(t, "world.tick.step", payload["transaction"], "transaction name")
+	assert.Equal(t, "transaction", payload["type"], "transaction type")
 	trace := traceContext(t, payload)
-	if trace["trace_id"] != root.TraceID() || trace["span_id"] != root.SpanID() {
-		t.Errorf("trace context = %v", trace)
-	}
-	if trace["op"] != "game.tick" || trace["status"] != "deadline_exceeded" {
-		t.Errorf("op/status = %v/%v", trace["op"], trace["status"])
-	}
-	if startTimestamp, _ := payload["start_timestamp"].(float64); startTimestamp != float64(start.UnixNano())/1e9 {
-		t.Errorf("start_timestamp = %v", payload["start_timestamp"])
-	}
-	if endTimestamp, _ := payload["timestamp"].(float64); endTimestamp <= 0 {
-		t.Errorf("timestamp = %v", payload["timestamp"])
-	}
+	assert.Equal(t, root.TraceID(), trace["trace_id"], "trace_id")
+	assert.Equal(t, root.SpanID(), trace["span_id"], "span_id")
+	assert.Equal(t, "game.tick", trace["op"], "op")
+	assert.Equal(t, "deadline_exceeded", trace["status"], "status")
+	assert.InDelta(t, float64(start.UnixNano())/1e9, payload["start_timestamp"], 0.0001, "start_timestamp")
+	endTimestamp, _ := payload["timestamp"].(float64)
+	assert.Positive(t, endTimestamp, "timestamp")
 
 	spans, _ := payload["spans"].([]any)
-	if len(spans) != 2 {
-		t.Fatalf("got %d child spans, want 2", len(spans))
-	}
+	require.Len(t, spans, 2)
 	byName := make(map[string]map[string]any, len(spans))
 	for _, entry := range spans {
 		asMap, _ := entry.(map[string]any)
 		name, _ := asMap["description"].(string)
 		byName[name] = asMap
 	}
-	if byName["scan mobs"]["parent_span_id"] != root.SpanID() {
-		t.Errorf("child parent = %v, want %s", byName["scan mobs"]["parent_span_id"], root.SpanID())
-	}
-	if byName["load chunk"]["parent_span_id"] != child.SpanID() {
-		t.Errorf("grandchild parent = %v, want %s", byName["load chunk"]["parent_span_id"], child.SpanID())
-	}
+	assert.Equal(t, root.SpanID(), byName["scan mobs"]["parent_span_id"], "child parent_span_id")
+	assert.Equal(t, child.SpanID(), byName["load chunk"]["parent_span_id"], "grandchild parent_span_id")
 
 	data, _ := trace["data"].(map[string]any)
-	if data["shard"] != float64(4) {
-		t.Errorf("root span data = %v", data)
-	}
+	assert.EqualValues(t, 4, data["shard"], "root span data")
 }
 
 func TestSpanEndIsIdempotentForTheSameStatus(t *testing.T) {
@@ -113,29 +79,15 @@ func TestSpanEndIsIdempotentForTheSameStatus(t *testing.T) {
 	client := newTestClient(t, rec, nil)
 
 	_, span, err := client.StartSpan(context.Background(), SpanOptions{Name: "once"})
-	if err != nil {
-		t.Fatalf("StartSpan: %v", err)
-	}
-	if err := span.End(SpanStatusOK); err != nil {
-		t.Fatalf("End: %v", err)
-	}
-	if err := span.End(SpanStatusOK); err != nil {
-		t.Fatalf("repeated End with the same status = %v, want nil", err)
-	}
-	if err := span.End(SpanStatusInternalError); !errors.Is(err, ErrSpanEnded) {
-		t.Fatalf("End with a different status = %v, want ErrSpanEnded", err)
-	}
-	if err := span.SetAttribute("late", "value"); !errors.Is(err, ErrSpanEnded) {
-		t.Fatalf("SetAttribute after End = %v, want ErrSpanEnded", err)
-	}
-	if err := flush(t, client); err != nil {
-		t.Fatalf("Flush: %v", err)
-	}
+	require.NoError(t, err, "StartSpan")
+	require.NoError(t, span.End(SpanStatusOK), "End")
+	require.NoError(t, span.End(SpanStatusOK), "a repeated End with the same status must be a no-op")
+	require.ErrorIs(t, span.End(SpanStatusInternalError), ErrSpanEnded)
+	require.ErrorIs(t, span.SetAttribute("late", "value"), ErrSpanEnded)
+	require.NoError(t, flush(t, client), "Flush")
 
-	transactions := parseEnvelope(t, rec.envelopes()[0]).itemsOfType(t, "transaction")
-	if len(transactions) != 1 {
-		t.Fatalf("got %d transactions, want exactly 1", len(transactions))
-	}
+	assert.Len(t, parseEnvelope(t, rec.envelopes()[0]).itemsOfType(t, "transaction"), 1,
+		"an idempotent End must enqueue exactly one transaction")
 }
 
 func TestSpanValidation(t *testing.T) {
@@ -144,32 +96,21 @@ func TestSpanValidation(t *testing.T) {
 	rec := newRecorder(t)
 	client := newTestClient(t, rec, nil)
 
-	if _, _, err := client.StartSpan(context.Background(), SpanOptions{Name: "  "}); !errors.Is(err, ErrInvalidTelemetry) {
-		t.Fatalf("empty name = %v, want ErrInvalidTelemetry", err)
-	}
-	if _, _, err := client.StartSpan(context.Background(), SpanOptions{
+	_, _, emptyNameErr := client.StartSpan(context.Background(), SpanOptions{Name: "  "})
+	require.ErrorIs(t, emptyNameErr, ErrInvalidTelemetry, "an empty span name must be rejected")
+
+	_, _, badAttributeErr := client.StartSpan(context.Background(), SpanOptions{
 		Name:       "bad",
 		Attributes: Attributes{"a": struct{}{}},
-	}); !errors.Is(err, ErrInvalidTelemetry) {
-		t.Fatalf("structured attribute = %v, want ErrInvalidTelemetry", err)
-	}
+	})
+	require.ErrorIs(t, badAttributeErr, ErrInvalidTelemetry, "a structured attribute must be rejected")
 
 	_, span, err := client.StartSpan(context.Background(), SpanOptions{Name: "span"})
-	if err != nil {
-		t.Fatalf("StartSpan: %v", err)
-	}
-	if err := span.SetAttribute(" ", "x"); !errors.Is(err, ErrInvalidTelemetry) {
-		t.Fatalf("blank attribute key = %v", err)
-	}
-	if err := span.SetAttribute("a", []int{1}); !errors.Is(err, ErrInvalidTelemetry) {
-		t.Fatalf("structured attribute = %v", err)
-	}
-	if err := span.End(SpanStatus("weird")); !errors.Is(err, ErrInvalidTelemetry) {
-		t.Fatalf("unknown status = %v, want ErrInvalidTelemetry", err)
-	}
-	if err := span.End(SpanStatusOK); err != nil {
-		t.Fatalf("End: %v", err)
-	}
+	require.NoError(t, err, "StartSpan")
+	require.ErrorIs(t, span.SetAttribute(" ", "x"), ErrInvalidTelemetry, "a blank attribute key must be rejected")
+	require.ErrorIs(t, span.SetAttribute("a", []int{1}), ErrInvalidTelemetry, "a structured attribute must be rejected")
+	require.ErrorIs(t, span.End(SpanStatus("weird")), ErrInvalidTelemetry, "an unknown status must be rejected")
+	require.NoError(t, span.End(SpanStatusOK), "End")
 }
 
 func TestInjectAndExtractRoundTrip(t *testing.T) {
@@ -179,49 +120,30 @@ func TestInjectAndExtractRoundTrip(t *testing.T) {
 	client := newTestClient(t, rec, nil)
 
 	ctx, span, err := client.StartSpan(context.Background(), SpanOptions{Name: "outbound"})
-	if err != nil {
-		t.Fatalf("StartSpan: %v", err)
-	}
+	require.NoError(t, err, "StartSpan")
 	defer func() { _ = span.End(SpanStatusOK) }()
 
 	header := http.Header{}
 	header.Set(traceparentHeader, "00-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-bbbbbbbbbbbbbbbb-01")
-	if err := InjectHTTP(ctx, header); err != nil {
-		t.Fatalf("InjectHTTP: %v", err)
-	}
-	want := "00-" + span.TraceID() + "-" + span.SpanID() + "-01"
-	if got := header.Get(traceparentHeader); got != want {
-		t.Fatalf("traceparent = %q, want %q (an existing value must be replaced)", got, want)
-	}
+	require.NoError(t, InjectHTTP(ctx, header), "InjectHTTP")
+	require.Equal(t, "00-"+span.TraceID()+"-"+span.SpanID()+"-01", header.Get(traceparentHeader),
+		"an existing traceparent must be replaced")
 
 	downstreamCtx, err := ExtractHTTP(context.Background(), header)
-	if err != nil {
-		t.Fatalf("ExtractHTTP: %v", err)
-	}
+	require.NoError(t, err, "ExtractHTTP")
 	traceID, spanID := spanIDsFromContext(downstreamCtx)
-	if traceID != span.TraceID() || spanID != span.SpanID() {
-		t.Fatalf("extracted %s/%s, want %s/%s", traceID, spanID, span.TraceID(), span.SpanID())
-	}
+	require.Equal(t, span.TraceID(), traceID, "extracted trace ID")
+	require.Equal(t, span.SpanID(), spanID, "extracted span ID")
 
 	_, remoteChild, err := client.StartSpan(downstreamCtx, SpanOptions{Name: "inbound"})
-	if err != nil {
-		t.Fatalf("StartSpan(remote): %v", err)
-	}
-	if remoteChild.TraceID() != span.TraceID() {
-		t.Errorf("remote child trace = %s, want %s", remoteChild.TraceID(), span.TraceID())
-	}
-	if err := remoteChild.End(SpanStatusOK); err != nil {
-		t.Fatalf("End(remote child): %v", err)
-	}
-	if err := flush(t, client); err != nil {
-		t.Fatalf("Flush: %v", err)
-	}
+	require.NoError(t, err, "StartSpan(remote)")
+	assert.Equal(t, span.TraceID(), remoteChild.TraceID(), "a remote child must join the extracted trace")
+	require.NoError(t, remoteChild.End(SpanStatusOK), "End(remote child)")
+	require.NoError(t, flush(t, client), "Flush")
 
 	payload := parseEnvelope(t, rec.envelopes()[0]).itemsOfType(t, "transaction")[0]
 	trace := traceContext(t, payload)
-	if trace["parent_span_id"] != span.SpanID() {
-		t.Errorf("remote root parent_span_id = %v, want %s", trace["parent_span_id"], span.SpanID())
-	}
+	assert.Equal(t, span.SpanID(), trace["parent_span_id"], "remote root parent_span_id")
 }
 
 func TestInjectHTTPWithoutSpan(t *testing.T) {
@@ -229,15 +151,9 @@ func TestInjectHTTPWithoutSpan(t *testing.T) {
 
 	header := http.Header{}
 	header.Set(traceparentHeader, "untouched")
-	if err := InjectHTTP(context.Background(), header); !errors.Is(err, ErrNoSpan) {
-		t.Fatalf("InjectHTTP = %v, want ErrNoSpan", err)
-	}
-	if got := header.Get(traceparentHeader); got != "untouched" {
-		t.Errorf("header was modified to %q", got)
-	}
-	if err := InjectHTTP(context.Background(), nil); !errors.Is(err, ErrInvalidTelemetry) {
-		t.Fatalf("InjectHTTP(nil header) = %v, want ErrInvalidTelemetry", err)
-	}
+	require.ErrorIs(t, InjectHTTP(context.Background(), header), ErrNoSpan)
+	assert.Equal(t, "untouched", header.Get(traceparentHeader), "the header must be left unchanged")
+	require.ErrorIs(t, InjectHTTP(context.Background(), nil), ErrInvalidTelemetry)
 }
 
 func TestExtractHTTPRejectsMalformedTraceparent(t *testing.T) {
@@ -270,14 +186,10 @@ func TestExtractHTTPRejectsMalformedTraceparent(t *testing.T) {
 			t.Parallel()
 			header := http.Header{}
 			header.Set(traceparentHeader, value)
-			base := context.Background()
-			ctx, err := ExtractHTTP(base, header)
-			if !errors.Is(err, ErrInvalidTraceparent) {
-				t.Fatalf("ExtractHTTP(%q) = %v, want ErrInvalidTraceparent", value, err)
-			}
-			if traceID, _ := spanIDsFromContext(ctx); traceID != "" {
-				t.Errorf("a rejected traceparent was attached to the context")
-			}
+			ctx, err := ExtractHTTP(context.Background(), header)
+			require.ErrorIsf(t, err, ErrInvalidTraceparent, "ExtractHTTP(%q)", value)
+			traceID, _ := spanIDsFromContext(ctx)
+			assert.Empty(t, traceID, "a rejected traceparent was attached to the context")
 		})
 	}
 }
@@ -289,19 +201,15 @@ func TestExtractHTTPRejectsRepeatedHeaders(t *testing.T) {
 	header.Add(traceparentHeader, "00-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-bbbbbbbbbbbbbbbb-01")
 	header.Add(traceparentHeader, "00-cccccccccccccccccccccccccccccccc-dddddddddddddddd-01")
 
-	if _, err := ExtractHTTP(context.Background(), header); !errors.Is(err, ErrInvalidTraceparent) {
-		t.Fatalf("ExtractHTTP with two values = %v, want ErrInvalidTraceparent", err)
-	}
+	_, err := ExtractHTTP(context.Background(), header)
+	require.ErrorIs(t, err, ErrInvalidTraceparent, "two traceparent values are ambiguous")
 }
 
 func TestExtractHTTPWithoutHeaderIsNotAnError(t *testing.T) {
 	t.Parallel()
 
 	ctx, err := ExtractHTTP(context.Background(), http.Header{})
-	if err != nil {
-		t.Fatalf("ExtractHTTP = %v, want nil", err)
-	}
-	if traceID, _ := spanIDsFromContext(ctx); traceID != "" {
-		t.Error("an absent header produced a trace context")
-	}
+	require.NoError(t, err, "an absent header is not an error")
+	traceID, _ := spanIDsFromContext(ctx)
+	assert.Empty(t, traceID, "an absent header produced a trace context")
 }

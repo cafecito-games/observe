@@ -126,7 +126,7 @@ tasks:
       - find . -name '*.go' -print0 | xargs -0 go run github.com/denis-tingaikin/go-header/cmd/go-header@{{.GOHEADER_VERSION}}
 
   sdk:tidy:check:
-    desc: Verify the Go SDK module declares no stray requirements
+    desc: Verify the Go SDK module's go.mod and go.sum are tidy, and print its module graph
     dir: '{{.SDK_DIR}}'
     cmds:
       - GOWORK=off go mod tidy -diff

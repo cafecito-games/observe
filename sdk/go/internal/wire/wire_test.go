@@ -8,6 +8,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 var testSentAt = time.Date(2026, 2, 3, 4, 5, 6, 0, time.UTC)
@@ -20,21 +23,13 @@ func TestEncodeEnvelopeFramesItemsWithExplicitLengths(t *testing.T) {
 		{Kind: KindMetric, Metric: &Metric{Timestamp: testSentAt, Name: "count", Type: "counter", Value: 2, Integral: true}},
 		{Kind: KindEvent, Event: &Event{EventID: "abc", Timestamp: testSentAt, Level: "error", ExceptionType: "T", ExceptionValue: "v"}},
 	})
-	if err != nil {
-		t.Fatalf("EncodeEnvelope: %v", err)
-	}
+	require.NoError(t, err, "EncodeEnvelope")
 
 	lines := strings.SplitN(string(body), "\n", 2)
 	var header map[string]any
-	if err := json.Unmarshal([]byte(lines[0]), &header); err != nil {
-		t.Fatalf("envelope header: %v", err)
-	}
-	if header["sent_at"] != "2026-02-03T04:05:06Z" {
-		t.Errorf("sent_at = %v", header["sent_at"])
-	}
-	if _, present := header["event_id"]; present {
-		t.Error("the envelope header must not pin an event_id")
-	}
+	require.NoError(t, json.Unmarshal([]byte(lines[0]), &header), "envelope header")
+	assert.Equal(t, "2026-02-03T04:05:06Z", header["sent_at"], "sent_at")
+	assert.NotContains(t, header, "event_id", "the envelope header must not pin an event_id")
 
 	// Every item header must carry an explicit length so a payload containing a
 	// newline frames correctly.
@@ -42,45 +37,30 @@ func TestEncodeEnvelopeFramesItemsWithExplicitLengths(t *testing.T) {
 	var types []string
 	for len(rest) > 0 {
 		cut := strings.IndexByte(string(rest), '\n')
-		if cut < 0 {
-			t.Fatalf("unterminated item header: %q", rest)
-		}
+		require.GreaterOrEqualf(t, cut, 0, "unterminated item header: %q", rest)
 		var itemHeader struct {
 			Type      string `json:"type"`
 			Length    *int   `json:"length"`
 			ItemCount *int   `json:"item_count"`
 		}
-		if err := json.Unmarshal(rest[:cut], &itemHeader); err != nil {
-			t.Fatalf("item header %q: %v", rest[:cut], err)
-		}
-		if itemHeader.Length == nil {
-			t.Fatalf("item %q has no explicit length", itemHeader.Type)
-		}
+		require.NoErrorf(t, json.Unmarshal(rest[:cut], &itemHeader), "item header %q", rest[:cut])
+		require.NotNilf(t, itemHeader.Length, "item %q has no explicit length", itemHeader.Type)
 		types = append(types, itemHeader.Type)
 
 		rest = rest[cut+1:]
-		if *itemHeader.Length > len(rest) {
-			t.Fatalf("item length %d exceeds the remaining %d bytes", *itemHeader.Length, len(rest))
-		}
+		require.LessOrEqualf(t, *itemHeader.Length, len(rest),
+			"item length %d exceeds the remaining %d bytes", *itemHeader.Length, len(rest))
 		var payload map[string]any
-		if err := json.Unmarshal(rest[:*itemHeader.Length], &payload); err != nil {
-			t.Fatalf("item %q payload: %v", itemHeader.Type, err)
-		}
+		require.NoErrorf(t, json.Unmarshal(rest[:*itemHeader.Length], &payload),
+			"item %q payload", itemHeader.Type)
 		rest = rest[*itemHeader.Length:]
 		if len(rest) > 0 && rest[0] == '\n' {
 			rest = rest[1:]
 		}
 	}
 
-	want := []string{"trace_metric", "log", "event"}
-	if len(types) != len(want) {
-		t.Fatalf("item types = %v, want %v", types, want)
-	}
-	for index := range want {
-		if types[index] != want[index] {
-			t.Errorf("item %d type = %q, want %q", index, types[index], want[index])
-		}
-	}
+	assert.Equal(t, []string{"trace_metric", "log", "event"}, types,
+		"batched items come first, then one item per event and transaction")
 }
 
 func TestEncodeEnvelopeCoalescesBatchedItems(t *testing.T) {
@@ -92,37 +72,27 @@ func TestEncodeEnvelopeCoalescesBatchedItems(t *testing.T) {
 		{Kind: KindMetric, Metric: &Metric{Timestamp: testSentAt, Name: "m", Type: "gauge", Value: 1}},
 	}
 	body, err := EncodeEnvelope(testSentAt, Common{}, records)
-	if err != nil {
-		t.Fatalf("EncodeEnvelope: %v", err)
-	}
+	require.NoError(t, err, "EncodeEnvelope")
 
 	text := string(body)
-	if count := strings.Count(text, `"type":"log"`); count != 1 {
-		t.Errorf("found %d log items, want the two records coalesced into 1", count)
-	}
-	if !strings.Contains(text, `"item_count":2`) {
-		t.Error("the coalesced log item does not declare item_count 2")
-	}
-	if !strings.Contains(text, "application/vnd.sentry.items.log+json") {
-		t.Error("the log item is missing its batched content type")
-	}
-	if !strings.Contains(text, "application/vnd.sentry.items.trace-metric+json") {
-		t.Error("the metric item is missing its batched content type")
-	}
+	assert.Equal(t, 1, strings.Count(text, `"type":"log"`),
+		"the two log records should be coalesced into one item")
+	assert.Contains(t, text, `"item_count":2`, "the coalesced log item must declare item_count 2")
+	assert.Contains(t, text, "application/vnd.sentry.items.log+json",
+		"the log item is missing its batched content type")
+	assert.Contains(t, text, "application/vnd.sentry.items.trace-metric+json",
+		"the metric item is missing its batched content type")
 }
 
 func TestEncodeEnvelopeRejectsEmptyAndMalformedRecords(t *testing.T) {
 	t.Parallel()
 
-	if _, err := EncodeEnvelope(testSentAt, Common{}, nil); err == nil {
-		t.Error("expected an error for an envelope with no items")
-	}
-	if _, err := EncodeEnvelope(testSentAt, Common{}, []Record{{Kind: KindLog}}); err == nil {
-		t.Error("expected an error for a log record without a payload")
-	}
-	if _, err := EncodeEnvelope(testSentAt, Common{}, []Record{{Kind: Kind(99)}}); err == nil {
-		t.Error("expected an error for an unknown record kind")
-	}
+	_, emptyErr := EncodeEnvelope(testSentAt, Common{}, nil)
+	assert.Error(t, emptyErr, "an envelope with no items must be rejected")
+	_, missingPayloadErr := EncodeEnvelope(testSentAt, Common{}, []Record{{Kind: KindLog}})
+	assert.Error(t, missingPayloadErr, "a log record without a payload must be rejected")
+	_, unknownKindErr := EncodeEnvelope(testSentAt, Common{}, []Record{{Kind: Kind(99)}})
+	assert.Error(t, unknownKindErr, "an unknown record kind must be rejected")
 }
 
 func TestCommonAttributesUseServerRecognizedKeys(t *testing.T) {
@@ -138,12 +108,9 @@ func TestCommonAttributesUseServerRecognizedKeys(t *testing.T) {
 		"sentry.release":     "v1",
 	} {
 		typed, ok := attributes[key].(map[string]any)
-		if !ok {
-			t.Fatalf("attribute %q is missing", key)
-		}
-		if typed["type"] != "string" || typed["value"] != want {
-			t.Errorf("attribute %q = %v, want string %q", key, typed, want)
-		}
+		require.Truef(t, ok, "attribute %q is missing", key)
+		assert.Equalf(t, "string", typed["type"], "attribute %q type", key)
+		assert.Equalf(t, want, typed["value"], "attribute %q value", key)
 	}
 }
 
@@ -159,13 +126,10 @@ func TestCommonAttributeAliasesAreNotDuplicated(t *testing.T) {
 	}, common)
 
 	for _, canonical := range []string{"service", "sentry.environment", "sentry.release", "server_id"} {
-		if _, present := attributes[canonical]; present {
-			t.Errorf("configured value was emitted as %q alongside the record's own alias", canonical)
-		}
+		assert.NotContainsf(t, attributes, canonical,
+			"configured value was emitted as %q alongside the record's own alias", canonical)
 	}
-	if len(attributes) != 4 {
-		t.Errorf("attribute count = %d, want 4", len(attributes))
-	}
+	assert.Len(t, attributes, 4, "only the record's own aliases should be emitted")
 }
 
 func TestCommonTagsAreOverriddenPerRecord(t *testing.T) {
@@ -174,18 +138,12 @@ func TestCommonTagsAreOverriddenPerRecord(t *testing.T) {
 	common := Common{Service: "configured", ServerID: "node", Environment: "prod", Release: "v1"}
 	tags := mergeCommonTags(map[string]string{"service": "override"}, common)
 
-	if tags["service"] != "override" {
-		t.Errorf("service tag = %q, want the record's override", tags["service"])
-	}
-	if tags["server_id"] != "node" {
-		t.Errorf("server_id tag = %q", tags["server_id"])
-	}
-	if got := commonOverride(map[string]string{"environment": "canary"}, "prod", "environment"); got != "canary" {
-		t.Errorf("commonOverride = %q, want canary", got)
-	}
-	if got := commonOverride(nil, "prod", "environment"); got != "prod" {
-		t.Errorf("commonOverride = %q, want prod", got)
-	}
+	assert.Equal(t, "override", tags["service"], "the record's own tag must win")
+	assert.Equal(t, "node", tags["server_id"], "server_id tag")
+	assert.Equal(t, "canary", commonOverride(map[string]string{"environment": "canary"}, "prod", "environment"),
+		"a record tag must override the common value")
+	assert.Equal(t, "prod", commonOverride(nil, "prod", "environment"),
+		"the common value is used when the record sets no tag")
 }
 
 func TestSeverityNumber(t *testing.T) {
@@ -196,9 +154,7 @@ func TestSeverityNumber(t *testing.T) {
 		"unknown": 9, "": 9, " ERROR ": 17,
 	}
 	for level, severity := range want {
-		if got := SeverityNumber(level); got != severity {
-			t.Errorf("SeverityNumber(%q) = %d, want %d", level, got, severity)
-		}
+		assert.Equalf(t, severity, SeverityNumber(level), "SeverityNumber(%q)", level)
 	}
 }
 
@@ -211,16 +167,8 @@ func TestCategories(t *testing.T) {
 		{Kind: KindLog, Log: &Log{}},
 		{Kind: KindTransaction, Transaction: &Transaction{}},
 	}
-	got := Categories(records)
-	want := []string{CategoryLog, CategoryEvent, CategoryTransaction}
-	if len(got) != len(want) {
-		t.Fatalf("Categories = %v, want %v", got, want)
-	}
-	for index := range want {
-		if got[index] != want[index] {
-			t.Errorf("Categories[%d] = %q, want %q", index, got[index], want[index])
-		}
-	}
+	assert.Equal(t, []string{CategoryLog, CategoryEvent, CategoryTransaction}, Categories(records),
+		"categories are reported once each, in a stable order")
 }
 
 func TestAuthHeaderAndEnvelopePath(t *testing.T) {
@@ -228,16 +176,10 @@ func TestAuthHeaderAndEnvelopePath(t *testing.T) {
 
 	header := AuthHeader("secret-key", "0.1.0")
 	for _, part := range []string{"sentry_version=7", "sentry_client=observe-go/0.1.0", "sentry_key=secret-key"} {
-		if !strings.Contains(header, part) {
-			t.Errorf("auth header %q is missing %q", header, part)
-		}
+		assert.Containsf(t, header, part, "auth header %q is missing %q", header, part)
 	}
-	if got := EnvelopePath("42"); got != "/api/42/envelope/" {
-		t.Errorf("EnvelopePath = %q", got)
-	}
-	if got := EnvelopePath("a b"); got != "/api/a%20b/envelope/" {
-		t.Errorf("EnvelopePath = %q, want the ID escaped", got)
-	}
+	assert.Equal(t, "/api/42/envelope/", EnvelopePath("42"))
+	assert.Equal(t, "/api/a%20b/envelope/", EnvelopePath("a b"), "the project ID must be escaped")
 }
 
 func TestEncodeTransactionTimestampsAreUnixSeconds(t *testing.T) {
@@ -251,14 +193,8 @@ func TestEncodeTransactionTimestampsAreUnixSeconds(t *testing.T) {
 		Spans: []Span{{SpanID: "c", ParentSpanID: "s", Start: start, End: end, Status: "ok"}},
 	}, Common{})
 
-	if got := payload["start_timestamp"]; got != float64(start.UnixNano())/1e9 {
-		t.Errorf("start_timestamp = %v", got)
-	}
-	if got := payload["timestamp"]; got != float64(end.UnixNano())/1e9 {
-		t.Errorf("timestamp = %v", got)
-	}
+	assert.InDelta(t, float64(start.UnixNano())/1e9, payload["start_timestamp"], 0.0001, "start_timestamp")
+	assert.InDelta(t, float64(end.UnixNano())/1e9, payload["timestamp"], 0.0001, "timestamp")
 	spans, _ := payload["spans"].([]any)
-	if len(spans) != 1 {
-		t.Fatalf("spans = %v", spans)
-	}
+	require.Len(t, spans, 1)
 }

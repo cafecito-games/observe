@@ -59,7 +59,7 @@ See [demo/README.md](demo/README.md) for the storyboard and recording options.
 
 | | |
 | --- | --- |
-| **First-party Go SDK** | [`sdk/go`](sdk/go) is an independently versioned, dependency-free producer for metrics, logs, errors, traces, and `log/slog`. |
+| **First-party Go SDK** | [`sdk/go`](sdk/go) is an independently versioned producer for metrics, logs, errors, traces, and `log/slog`, with no runtime dependencies. |
 | **Drop-in protocol** | Point any Sentry DSN at it too: `sentry-go`, `sentry-go/zap`, `sentry-native` / `sentry-godot`, `@sentry/react` and other browser SDKs. |
 | **One file, one process** | A static `CGO_ENABLED=0` binary. Copy it to a box, write a YAML file, start a `systemd` unit. That's the whole deployment. |
 | **Metrics, logs, errors, traces, sessions** | Not four products glued together — one ingest path, one storage engine, one query API. |
@@ -394,7 +394,7 @@ go get github.com/cafecito-games/observe/sdk/go@latest
 | | |
 | --- | --- |
 | **Module** | `github.com/cafecito-games/observe/sdk/go`, package `observe` |
-| **Dependencies** | None beyond the standard library |
+| **Dependencies** | None at runtime; `testify` is a test-only dependency |
 | **Produces** | Counters, gauges, distributions, structured logs, captured errors with stacks, and manual spans |
 | **Integrates** | `log/slog` through `sdk/go/slogobserve`, and W3C `traceparent` propagation |
 | **Delivery** | Asynchronous, bounded queue, batched envelopes, retry with jitter, explicit sentinel errors and counters |

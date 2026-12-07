@@ -16,6 +16,9 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 const testKey = "0123456789abcdef"
@@ -100,22 +103,13 @@ func TestSendSucceedsOnFirstAttempt(t *testing.T) {
 	})
 
 	sender, sleeper, retries := newTransport(t, tripper, nil)
-	if err := sender.Send(context.Background(), []byte("payload"), []string{"log_item"}); err != nil {
-		t.Fatalf("Send: %v", err)
-	}
+	require.NoError(t, sender.Send(context.Background(), []byte("payload"), []string{"log_item"}), "Send")
 
-	if string(body) != "payload" {
-		t.Errorf("body = %q", body)
-	}
-	if got := seen.Header.Get("Content-Type"); got != "application/x-sentry-envelope" {
-		t.Errorf("Content-Type = %q", got)
-	}
-	if got := seen.Header.Get("X-Sentry-Auth"); !strings.Contains(got, testKey) {
-		t.Errorf("auth header = %q", got)
-	}
-	if len(sleeper.recorded()) != 0 || *retries != 0 {
-		t.Errorf("a successful send slept or retried")
-	}
+	assert.Equal(t, "payload", string(body), "the request body")
+	assert.Equal(t, "application/x-sentry-envelope", seen.Header.Get("Content-Type"), "Content-Type")
+	assert.Contains(t, seen.Header.Get("X-Sentry-Auth"), testKey, "the auth header must carry the key")
+	assert.Empty(t, sleeper.recorded(), "a successful send must not sleep")
+	assert.Zero(t, *retries, "a successful send must not retry")
 }
 
 func TestRetryableStatusesAreRetriedAndPermanentOnesAreNot(t *testing.T) {
@@ -152,18 +146,10 @@ func TestRetryableStatusesAreRetriedAndPermanentOnesAreNot(t *testing.T) {
 			})
 			sender, _, retries := newTransport(t, tripper, nil)
 			err := sender.Send(context.Background(), []byte("x"), nil)
-			if err == nil {
-				t.Fatalf("expected exhaustion to fail")
-			}
-			if errors.Is(err, ErrPermanent) {
-				t.Errorf("status %d was classified as permanent", status)
-			}
-			if attempts != 3 {
-				t.Errorf("attempts = %d, want 3", attempts)
-			}
-			if *retries != 2 {
-				t.Errorf("retries = %d, want 2", *retries)
-			}
+			require.Error(t, err, "retry exhaustion must fail")
+			assert.NotErrorIsf(t, err, ErrPermanent, "status %d was classified as permanent", status)
+			assert.Equalf(t, 3, attempts, "status %d attempts", status)
+			assert.Equalf(t, 2, *retries, "status %d retries", status)
 		})
 	}
 
@@ -177,15 +163,9 @@ func TestRetryableStatusesAreRetriedAndPermanentOnesAreNot(t *testing.T) {
 			})
 			sender, _, retries := newTransport(t, tripper, nil)
 			err := sender.Send(context.Background(), []byte("x"), nil)
-			if !errors.Is(err, ErrPermanent) {
-				t.Errorf("status %d error = %v, want an ErrPermanent wrapper", status, err)
-			}
-			if attempts != 1 {
-				t.Errorf("status %d attempts = %d, want 1", status, attempts)
-			}
-			if *retries != 0 {
-				t.Errorf("status %d retries = %d, want 0", status, *retries)
-			}
+			assert.ErrorIsf(t, err, ErrPermanent, "status %d must be permanent", status)
+			assert.Equalf(t, 1, attempts, "status %d attempts", status)
+			assert.Zerof(t, *retries, "status %d retries", status)
 		})
 	}
 }
@@ -203,15 +183,10 @@ func TestTemporaryNetworkErrorIsRetried(t *testing.T) {
 	})
 
 	sender, sleeper, retries := newTransport(t, tripper, nil)
-	if err := sender.Send(context.Background(), []byte("x"), nil); err != nil {
-		t.Fatalf("Send: %v", err)
-	}
-	if attempts != 3 || *retries != 2 {
-		t.Errorf("attempts = %d, retries = %d, want 3 and 2", attempts, *retries)
-	}
-	if len(sleeper.recorded()) != 2 {
-		t.Errorf("slept %d times, want 2", len(sleeper.recorded()))
-	}
+	require.NoError(t, sender.Send(context.Background(), []byte("x"), nil), "Send")
+	assert.Equal(t, 3, attempts, "attempts")
+	assert.Equal(t, 2, *retries, "retries")
+	assert.Len(t, sleeper.recorded(), 2, "one backoff per retry")
 }
 
 func TestBlockedRedirectIsPermanent(t *testing.T) {
@@ -231,15 +206,9 @@ func TestBlockedRedirectIsPermanent(t *testing.T) {
 		config.URL = origin.URL
 	})
 	err := sender.Send(context.Background(), []byte("x"), nil)
-	if !errors.Is(err, ErrPermanent) {
-		t.Fatalf("error = %v, want an ErrPermanent wrapper", err)
-	}
-	if !errors.Is(err, ErrRedirectBlocked) {
-		t.Fatalf("error = %v, want it to wrap ErrRedirectBlocked", err)
-	}
-	if *retries != 0 {
-		t.Errorf("a blocked redirect was retried %d times", *retries)
-	}
+	require.ErrorIs(t, err, ErrPermanent, "a blocked redirect must be permanent")
+	require.ErrorIs(t, err, ErrRedirectBlocked)
+	assert.Zero(t, *retries, "a blocked redirect must not be retried")
 }
 
 func TestRetryAfterHeaderIsHonored(t *testing.T) {
@@ -254,10 +223,9 @@ func TestRetryAfterHeaderIsHonored(t *testing.T) {
 	sender, sleeper, _ := newTransport(t, tripper, nil)
 	_ = sender.Send(context.Background(), []byte("x"), nil)
 
+	require.NotEmpty(t, sleeper.recorded(), "the retryable status should have produced a backoff")
 	for _, delay := range sleeper.recorded() {
-		if delay != 2*time.Second {
-			t.Errorf("delay = %v, want the advertised 2s", delay)
-		}
+		assert.Equal(t, 2*time.Second, delay, "the advertised Retry-After must be used")
 	}
 }
 
@@ -273,10 +241,10 @@ func TestRetryAfterHTTPDateIsHonored(t *testing.T) {
 	sender, sleeper, _ := newTransport(t, tripper, nil)
 	_ = sender.Send(context.Background(), []byte("x"), nil)
 
+	require.NotEmpty(t, sleeper.recorded(), "the retryable status should have produced a backoff")
 	for _, delay := range sleeper.recorded() {
-		if delay <= 0 || delay > 4*time.Second {
-			t.Errorf("delay = %v, want roughly 3s", delay)
-		}
+		assert.Positive(t, delay, "the HTTP-date Retry-After must produce a positive delay")
+		assert.LessOrEqual(t, delay, 4*time.Second, "the delay should be close to the advertised 3s")
 	}
 }
 
@@ -292,21 +260,13 @@ func TestMalformedDelayHeadersFallBackToExponentialBackoff(t *testing.T) {
 
 	sender, sleeper, _ := newTransport(t, tripper, nil)
 	err := sender.Send(context.Background(), []byte("x"), []string{"log_item"})
-	if err == nil {
-		t.Fatal("malformed delay headers must not be treated as success")
-	}
+	require.Error(t, err, "malformed delay headers must not be treated as success")
 
 	delays := sleeper.recorded()
-	if len(delays) != 2 {
-		t.Fatalf("slept %d times, want 2", len(delays))
-	}
+	require.Len(t, delays, 2)
 	// Random is pinned to 0, so jitter halves the exponential schedule.
-	if delays[0] != baseBackoff/2 {
-		t.Errorf("first delay = %v, want %v", delays[0], baseBackoff/2)
-	}
-	if delays[1] != baseBackoff {
-		t.Errorf("second delay = %v, want %v", delays[1], baseBackoff)
-	}
+	assert.Equal(t, baseBackoff/2, delays[0], "first backoff")
+	assert.Equal(t, baseBackoff, delays[1], "second backoff")
 }
 
 func TestSentryRateLimitsPicksTheLongestApplicableDelay(t *testing.T) {
@@ -330,9 +290,8 @@ func TestSentryRateLimitsPicksTheLongestApplicableDelay(t *testing.T) {
 	for _, testCase := range cases {
 		t.Run(testCase.name, func(t *testing.T) {
 			t.Parallel()
-			if got := parseSentryRateLimits(testCase.header, testCase.categories); got != testCase.want {
-				t.Errorf("parseSentryRateLimits(%q) = %v, want %v", testCase.header, got, testCase.want)
-			}
+			assert.Equalf(t, testCase.want, parseSentryRateLimits(testCase.header, testCase.categories),
+				"parseSentryRateLimits(%q)", testCase.header)
 		})
 	}
 }
@@ -347,10 +306,9 @@ func TestSentryRateLimitsOnlyAppliesTo429(t *testing.T) {
 	})
 	sender, sleeper, _ := newTransport(t, tripper, nil)
 	_ = sender.Send(context.Background(), []byte("x"), []string{"log_item"})
+	require.NotEmpty(t, sleeper.recorded(), "a 429 should have produced a backoff")
 	for _, delay := range sleeper.recorded() {
-		if delay != 11*time.Second {
-			t.Errorf("delay = %v, want 11s", delay)
-		}
+		assert.Equal(t, 11*time.Second, delay, "the advertised per-category delay must be used")
 	}
 }
 
@@ -361,12 +319,8 @@ func TestBackoffIsCappedAtThirtySeconds(t *testing.T) {
 		return statusResponse(http.StatusOK, "{}", nil), nil
 	}), func(config *Config) { config.Random = func() float64 { return 1 } })
 
-	if got := sender.backoff(1, 10*time.Minute); got != maxBackoff {
-		t.Errorf("advertised delay was not capped: %v", got)
-	}
-	if got := sender.backoff(30, 0); got != maxBackoff {
-		t.Errorf("exponential backoff was not capped: %v", got)
-	}
+	assert.Equal(t, maxBackoff, sender.backoff(1, 10*time.Minute), "an advertised delay must be capped")
+	assert.Equal(t, maxBackoff, sender.backoff(30, 0), "exponential backoff must be capped")
 }
 
 func TestErrorBodyIsBoundedAndKeyIsRedacted(t *testing.T) {
@@ -379,22 +333,12 @@ func TestErrorBodyIsBoundedAndKeyIsRedacted(t *testing.T) {
 
 	sender, _, _ := newTransport(t, tripper, nil)
 	err := sender.Send(context.Background(), []byte("x"), nil)
-	if err == nil {
-		t.Fatal("expected an error")
-	}
+	require.Error(t, err)
 	message := err.Error()
-	if strings.Contains(message, testKey) {
-		t.Error("the project key was not redacted from the error")
-	}
-	if !strings.Contains(message, "[redacted]") {
-		t.Error("the redaction placeholder is missing")
-	}
-	if strings.Contains(message, "TAIL") {
-		t.Error("the response body was not bounded")
-	}
-	if len(message) > maxErrorBodyBytes+1024 {
-		t.Errorf("error message is %d bytes, want it bounded near %d", len(message), maxErrorBodyBytes)
-	}
+	assert.NotContains(t, message, testKey, "the project key was not redacted from the error")
+	assert.Contains(t, message, "[redacted]", "the redaction placeholder is missing")
+	assert.NotContains(t, message, "TAIL", "the response body was not bounded")
+	assert.LessOrEqual(t, len(message), maxErrorBodyBytes+1024, "the error message is not bounded")
 }
 
 func TestSendStopsWhenTheContextIsCancelled(t *testing.T) {
@@ -409,13 +353,8 @@ func TestSendStopsWhenTheContextIsCancelled(t *testing.T) {
 	})
 
 	sender, _, _ := newTransport(t, tripper, nil)
-	err := sender.Send(ctx, []byte("x"), nil)
-	if !errors.Is(err, context.Canceled) {
-		t.Fatalf("error = %v, want context.Canceled", err)
-	}
-	if attempts != 1 {
-		t.Errorf("attempts = %d, want 1", attempts)
-	}
+	require.ErrorIs(t, sender.Send(ctx, []byte("x"), nil), context.Canceled)
+	assert.Equal(t, 1, attempts, "a cancelled context must stop after the current attempt")
 }
 
 func TestSleepFailureStopsRetrying(t *testing.T) {
@@ -431,13 +370,8 @@ func TestSleepFailureStopsRetrying(t *testing.T) {
 	sleeper.failAt = 1
 	sleeper.failErr = context.DeadlineExceeded
 
-	err := sender.Send(context.Background(), []byte("x"), nil)
-	if !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("error = %v, want context.DeadlineExceeded", err)
-	}
-	if attempts != 1 {
-		t.Errorf("attempts = %d, want 1", attempts)
-	}
+	require.ErrorIs(t, sender.Send(context.Background(), []byte("x"), nil), context.DeadlineExceeded)
+	assert.Equal(t, 1, attempts, "a failing backoff must stop the retry sequence")
 }
 
 func TestEveryAttemptSendsIdenticalBytes(t *testing.T) {
@@ -453,13 +387,10 @@ func TestEveryAttemptSendsIdenticalBytes(t *testing.T) {
 	sender, _, _ := newTransport(t, tripper, nil)
 	_ = sender.Send(context.Background(), []byte("identical-envelope"), nil)
 
-	if len(seen) != 3 {
-		t.Fatalf("got %d attempts, want 3", len(seen))
-	}
+	require.Len(t, seen, 3)
 	for _, body := range seen {
-		if !bytes.Equal(body, []byte("identical-envelope")) {
-			t.Fatalf("attempt body = %q, want the original bytes", body)
-		}
+		assert.True(t, bytes.Equal(body, []byte("identical-envelope")),
+			"every attempt must send byte-identical content, got %q", body)
 	}
 }
 
@@ -482,8 +413,6 @@ func TestParseRetryAfter(t *testing.T) {
 	}
 
 	for _, testCase := range cases {
-		if got := parseRetryAfter(testCase.raw, now); got != testCase.want {
-			t.Errorf("parseRetryAfter(%q) = %v, want %v", testCase.raw, got, testCase.want)
-		}
+		assert.Equalf(t, testCase.want, parseRetryAfter(testCase.raw, now), "parseRetryAfter(%q)", testCase.raw)
 	}
 }

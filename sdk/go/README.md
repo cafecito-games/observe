@@ -8,7 +8,8 @@ through an Observe-native API.
 
 - **Independently versioned.** A nested module, tagged `sdk/go/vX.Y.Z`, so your service does not
   take on the server's dependency graph.
-- **No third-party dependencies.** Standard library only, at runtime and in tests.
+- **No third-party runtime dependencies.** Standard library only; nothing is added to your
+  service's build. Its own test suite uses `testify`, which never reaches a consumer's build.
 - **No Sentry in the public API.** v0.1 uses the server's existing envelope endpoint as a private
   compatibility transport; nothing about that wire format is exported, and a future native endpoint
   will not change your code.
@@ -359,7 +360,7 @@ From the repository root:
 task sdk:build          # CGO_ENABLED=0 build with GOWORK=off
 task sdk:test:race      # unit tests with the race detector
 task sdk:lint           # golangci-lint
-task sdk:tidy:check     # prove the module declares no third-party requirements
+task sdk:tidy:check     # verify go.mod/go.sum are tidy and list the module graph
 task sdk:integration    # black-box round trip against a live Observe server
 task ci                 # everything above for both modules
 ```

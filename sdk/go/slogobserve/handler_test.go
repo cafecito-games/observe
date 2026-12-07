@@ -18,6 +18,9 @@ import (
 	"testing/slogtest"
 	"time"
 
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
 	observe "github.com/cafecito-games/observe/sdk/go"
 	"github.com/cafecito-games/observe/sdk/go/slogobserve"
 )
@@ -77,13 +80,10 @@ func decodeLogEntries(t *testing.T, body []byte) []map[string]any {
 			Type   string `json:"type"`
 			Length int    `json:"length"`
 		}
-		if err := json.Unmarshal(rest[:headerEnd], &itemHeader); err != nil {
-			t.Fatalf("item header: %v", err)
-		}
+		require.NoError(t, json.Unmarshal(rest[:headerEnd], &itemHeader), "item header")
 		rest = rest[headerEnd+1:]
-		if itemHeader.Length > len(rest) {
-			t.Fatalf("item length %d exceeds the remaining %d bytes", itemHeader.Length, len(rest))
-		}
+		require.LessOrEqualf(t, itemHeader.Length, len(rest),
+			"item length %d exceeds the remaining %d bytes", itemHeader.Length, len(rest))
 		payload := rest[:itemHeader.Length]
 		rest = rest[itemHeader.Length:]
 		if len(rest) > 0 && rest[0] == '\n' {
@@ -96,9 +96,7 @@ func decodeLogEntries(t *testing.T, body []byte) []map[string]any {
 		var batch struct {
 			Items []map[string]any `json:"items"`
 		}
-		if err := json.Unmarshal(payload, &batch); err != nil {
-			t.Fatalf("log payload: %v", err)
-		}
+		require.NoError(t, json.Unmarshal(payload, &batch), "log payload")
 		entries = append(entries, batch.Items...)
 	}
 	return entries
@@ -113,9 +111,7 @@ func newClient(t *testing.T, fake *ingest) *observe.Client {
 		Service:       "svc",
 		FlushInterval: 5 * time.Millisecond,
 	})
-	if err != nil {
-		t.Fatalf("observe.New: %v", err)
-	}
+	require.NoError(t, err, "observe.New")
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
@@ -128,18 +124,14 @@ func flush(t *testing.T, client *observe.Client) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	if err := client.Flush(ctx); err != nil {
-		t.Fatalf("Flush: %v", err)
-	}
+	require.NoError(t, client.Flush(ctx), "Flush")
 }
 
 // attributeValue reads one typed attribute's value from a decoded log entry.
 func attributeValue(t *testing.T, entry map[string]any, key string) any {
 	t.Helper()
 	attributes, ok := entry["attributes"].(map[string]any)
-	if !ok {
-		t.Fatalf("entry has no attributes: %v", entry)
-	}
+	require.Truef(t, ok, "entry has no attributes: %v", entry)
 	typed, ok := attributes[key].(map[string]any)
 	if !ok {
 		return nil
@@ -162,9 +154,7 @@ func TestHandlerSatisfiesTheSlogContract(t *testing.T) {
 	result := func(t *testing.T) map[string]any {
 		flush(t, client)
 		entries := fake.logEntries()
-		if len(entries) != 1 {
-			t.Fatalf("got %d log entries, want 1", len(entries))
-		}
+		require.Len(t, entries, 1)
 		entry := entries[0]
 
 		flat := map[string]any{
@@ -228,19 +218,15 @@ func TestZeroRecordTimeIsStampedByTheSDK(t *testing.T) {
 	handler := slogobserve.NewHandler(client, &slogobserve.HandlerOptions{Level: slog.LevelDebug})
 
 	before := time.Now().UTC().Add(-time.Second)
-	if err := handler.Handle(context.Background(), slog.NewRecord(time.Time{}, slog.LevelInfo, "unstamped", 0)); err != nil {
-		t.Fatalf("Handle: %v", err)
-	}
+	require.NoError(t,
+		handler.Handle(context.Background(), slog.NewRecord(time.Time{}, slog.LevelInfo, "unstamped", 0)),
+		"Handle")
 	flush(t, client)
 
 	raw, _ := fake.logEntries()[0]["timestamp"].(string)
 	stamped, err := time.Parse(time.RFC3339Nano, raw)
-	if err != nil {
-		t.Fatalf("timestamp %q: %v", raw, err)
-	}
-	if stamped.Before(before) {
-		t.Errorf("timestamp %v predates the call", stamped)
-	}
+	require.NoErrorf(t, err, "timestamp %q", raw)
+	assert.False(t, stamped.Before(before), "the SDK clock stamp %v predates the call", stamped)
 }
 
 func TestLevelMapping(t *testing.T) {
@@ -271,9 +257,7 @@ func TestLevelMapping(t *testing.T) {
 	flush(t, client)
 
 	entries := fake.logEntries()
-	if len(entries) != len(cases) {
-		t.Fatalf("got %d entries, want %d", len(entries), len(cases))
-	}
+	require.Len(t, entries, len(cases))
 	byBody := make(map[string]string, len(entries))
 	for _, entry := range entries {
 		body, _ := entry["body"].(string)
@@ -281,10 +265,8 @@ func TestLevelMapping(t *testing.T) {
 		byBody[body] = level
 	}
 	for _, testCase := range cases {
-		body := fmt.Sprintf("level-%d", testCase.level)
-		if got := byBody[body]; got != testCase.want {
-			t.Errorf("slog level %v mapped to %q, want %q", testCase.level, got, testCase.want)
-		}
+		assert.Equalf(t, testCase.want, byBody[fmt.Sprintf("level-%d", testCase.level)],
+			"slog level %v mapping", testCase.level)
 	}
 }
 
@@ -295,20 +277,16 @@ func TestEnabledHonorsTheConfiguredLevel(t *testing.T) {
 	client := newClient(t, fake)
 	handler := slogobserve.NewHandler(client, &slogobserve.HandlerOptions{Level: slog.LevelWarn})
 
-	if handler.Enabled(context.Background(), slog.LevelInfo) {
-		t.Error("Info is enabled below the configured Warn level")
-	}
-	if !handler.Enabled(context.Background(), slog.LevelError) {
-		t.Error("Error is not enabled at the configured Warn level")
-	}
+	assert.False(t, handler.Enabled(context.Background(), slog.LevelInfo),
+		"Info must be disabled below the configured Warn level")
+	assert.True(t, handler.Enabled(context.Background(), slog.LevelError),
+		"Error must be enabled at the configured Warn level")
 
 	defaulted := slogobserve.NewHandler(client, nil)
-	if defaulted.Enabled(context.Background(), slog.LevelDebug) {
-		t.Error("Debug is enabled under the default Info level")
-	}
-	if !defaulted.Enabled(context.Background(), slog.LevelInfo) {
-		t.Error("Info is not enabled under the default Info level")
-	}
+	assert.False(t, defaulted.Enabled(context.Background(), slog.LevelDebug),
+		"Debug must be disabled under the default Info level")
+	assert.True(t, defaulted.Enabled(context.Background(), slog.LevelInfo),
+		"Info must be enabled under the default Info level")
 }
 
 func TestGroupsAndWithAttrsDoNotShareSlices(t *testing.T) {
@@ -338,21 +316,14 @@ func TestGroupsAndWithAttrsDoNotShareSlices(t *testing.T) {
 		byBody[body] = entry
 	}
 
-	if got := attributeValue(t, byBody["first"], "branch"); got != "one" {
-		t.Errorf("first branch = %v, want one", got)
-	}
-	if got := attributeValue(t, byBody["second"], "branch"); got != "two" {
-		t.Errorf("second branch = %v, want two: derived handlers share a slice", got)
-	}
-	if got := attributeValue(t, byBody["first"], "handler.wide"); got != "yes" {
-		t.Errorf("handler-wide attribute = %v", got)
-	}
-	if got := attributeValue(t, byBody["grouped"], "http.request.method"); got != "GET" {
-		t.Errorf("grouped key = %v, want the attribute under http.request.method", got)
-	}
-	if got := attributeValue(t, byBody["overridden"], "shared"); got != "record" {
-		t.Errorf("shared = %v, want the record attribute to win", got)
-	}
+	assert.Equal(t, "one", attributeValue(t, byBody["first"], "branch"), "first branch")
+	assert.Equal(t, "two", attributeValue(t, byBody["second"], "branch"),
+		"derived handlers must not share an attribute slice")
+	assert.Equal(t, "yes", attributeValue(t, byBody["first"], "handler.wide"), "handler-wide attribute")
+	assert.Equal(t, "GET", attributeValue(t, byBody["grouped"], "http.request.method"),
+		"groups must be joined with a dot")
+	assert.Equal(t, "record", attributeValue(t, byBody["overridden"], "shared"),
+		"a record attribute must win over a handler attribute")
 }
 
 // resolvedValue is a slog.LogValuer that must be resolved before encoding.
@@ -394,50 +365,31 @@ func TestValueKindsAreRenderedDeterministically(t *testing.T) {
 	flush(t, client)
 
 	entries := fake.logEntries()
-	if len(entries) != 1 {
-		t.Fatalf("got %d entries, want 1", len(entries))
-	}
+	require.Len(t, entries, 1)
 	entry := entries[0]
 
-	if got := attributeValue(t, entry, "text"); got != "plain" {
-		t.Errorf("text = %v", got)
-	}
-	if got := attributeValue(t, entry, "flag"); got != true {
-		t.Errorf("flag = %v", got)
-	}
-	if got := attributeValue(t, entry, "whole"); got != float64(12) {
-		t.Errorf("whole = %v", got)
-	}
-	if got := attributeValue(t, entry, "fraction"); got != 1.5 {
-		t.Errorf("fraction = %v", got)
-	}
-	if got := attributeValue(t, entry, "duration"); got != "1.5s" {
-		t.Errorf("duration = %v", got)
-	}
-	if got := attributeValue(t, entry, "moment"); got != "2026-01-02T03:04:05Z" {
-		t.Errorf("moment = %v", got)
-	}
-	if got := attributeValue(t, entry, "resolved"); got != "resolved" {
-		t.Errorf("resolved = %v, want the LogValuer to be resolved", got)
-	}
-	if got := attributeValue(t, entry, "pointer"); got != `{"name":"boxed","count":2}` {
-		t.Errorf("pointer = %v, want its JSON form and no address", got)
-	}
-	if got := attributeValue(t, entry, "failure"); got != "inner failure" {
-		t.Errorf("failure = %v", got)
-	}
-	if got, _ := attributeValue(t, entry, "panics").(string); !strings.Contains(got, "panic") {
-		t.Errorf("panics = %v, want a recovered placeholder", got)
-	}
-	if got, _ := attributeValue(t, entry, "unrenderable").(string); !strings.Contains(got, "unrenderable") {
-		t.Errorf("unrenderable = %v, want a type placeholder", got)
-	}
+	assert.Equal(t, "plain", attributeValue(t, entry, "text"), "text")
+	assert.Equal(t, true, attributeValue(t, entry, "flag"), "flag")
+	assert.EqualValues(t, 12, attributeValue(t, entry, "whole"), "whole")
+	assert.InDelta(t, 1.5, attributeValue(t, entry, "fraction"), 0.0001, "fraction")
+	assert.Equal(t, "1.5s", attributeValue(t, entry, "duration"), "duration")
+	assert.Equal(t, "2026-01-02T03:04:05Z", attributeValue(t, entry, "moment"), "moment")
+	assert.Equal(t, "resolved", attributeValue(t, entry, "resolved"), "a LogValuer must be resolved")
+	assert.Equal(t, `{"name":"boxed","count":2}`, attributeValue(t, entry, "pointer"),
+		"a pointer must render as JSON, not as an address")
+	assert.Equal(t, "inner failure", attributeValue(t, entry, "failure"), "failure")
+
+	panicked, _ := attributeValue(t, entry, "panics").(string)
+	assert.Contains(t, panicked, "panic", "a panicking String method must render as a placeholder")
+	unrenderable, _ := attributeValue(t, entry, "unrenderable").(string)
+	assert.Contains(t, unrenderable, "unrenderable", "an unmarshalable value must render as a placeholder")
+
 	for key, value := range map[string]any{
 		"pointer":      attributeValue(t, entry, "pointer"),
 		"unrenderable": attributeValue(t, entry, "unrenderable"),
 	} {
-		if text, ok := value.(string); ok && strings.Contains(text, "0x") {
-			t.Errorf("%s = %q leaks a pointer address", key, text)
+		if text, ok := value.(string); ok {
+			assert.NotContainsf(t, text, "0x", "%s leaks a pointer address", key)
 		}
 	}
 }
@@ -457,16 +409,11 @@ func TestAddSourceAddsCodeAttributes(t *testing.T) {
 
 	entry := fake.logEntries()[0]
 	path, _ := attributeValue(t, entry, "code.file.path").(string)
-	if !strings.HasSuffix(path, "handler_test.go") {
-		t.Errorf("code.file.path = %q", path)
-	}
+	assert.True(t, strings.HasSuffix(path, "handler_test.go"), "code.file.path = %q", path)
 	function, _ := attributeValue(t, entry, "code.function.name").(string)
-	if !strings.Contains(function, "TestAddSourceAddsCodeAttributes") {
-		t.Errorf("code.function.name = %q", function)
-	}
-	if line, _ := attributeValue(t, entry, "code.line.number").(float64); line <= 0 {
-		t.Errorf("code.line.number = %v", line)
-	}
+	assert.Contains(t, function, "TestAddSourceAddsCodeAttributes", "code.function.name")
+	line, _ := attributeValue(t, entry, "code.line.number").(float64)
+	assert.Positive(t, line, "code.line.number")
 }
 
 func TestTraceCorrelationFlowsThroughTheContext(t *testing.T) {
@@ -477,22 +424,14 @@ func TestTraceCorrelationFlowsThroughTheContext(t *testing.T) {
 	logger := slog.New(slogobserve.NewHandler(client, &slogobserve.HandlerOptions{Level: slog.LevelDebug}))
 
 	ctx, span, err := client.StartSpan(context.Background(), observe.SpanOptions{Name: "handler"})
-	if err != nil {
-		t.Fatalf("StartSpan: %v", err)
-	}
+	require.NoError(t, err, "StartSpan")
 	logger.InfoContext(ctx, "correlated")
-	if err := span.End(observe.SpanStatusOK); err != nil {
-		t.Fatalf("End: %v", err)
-	}
+	require.NoError(t, span.End(observe.SpanStatusOK), "End")
 	flush(t, client)
 
 	entry := fake.logEntries()[0]
-	if entry["trace_id"] != span.TraceID() {
-		t.Errorf("trace_id = %v, want %s", entry["trace_id"], span.TraceID())
-	}
-	if entry["span_id"] != span.SpanID() {
-		t.Errorf("span_id = %v, want %s", entry["span_id"], span.SpanID())
-	}
+	assert.Equal(t, span.TraceID(), entry["trace_id"], "trace_id")
+	assert.Equal(t, span.SpanID(), entry["span_id"], "span_id")
 }
 
 func TestHandleReturnsClientErrors(t *testing.T) {
@@ -507,36 +446,27 @@ func TestHandleReturnsClientErrors(t *testing.T) {
 		BatchSize:     1,
 		FlushInterval: time.Hour,
 	})
-	if err != nil {
-		t.Fatalf("observe.New: %v", err)
-	}
+	require.NoError(t, err, "observe.New")
 	handler := slogobserve.NewHandler(client, &slogobserve.HandlerOptions{Level: slog.LevelDebug})
 
 	// An empty message is rejected by the client's validation.
 	validationErr := handler.Handle(context.Background(), slog.NewRecord(time.Now(), slog.LevelInfo, "", 0))
-	if !errors.Is(validationErr, observe.ErrInvalidTelemetry) {
-		t.Errorf("empty body error = %v, want ErrInvalidTelemetry", validationErr)
-	}
+	assert.ErrorIs(t, validationErr, observe.ErrInvalidTelemetry, "an empty body must be rejected")
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	if err := client.Shutdown(ctx); err != nil {
-		t.Fatalf("Shutdown: %v", err)
-	}
+	require.NoError(t, client.Shutdown(ctx), "Shutdown")
 	closedErr := handler.Handle(context.Background(), slog.NewRecord(time.Now(), slog.LevelInfo, "after close", 0))
-	if !errors.Is(closedErr, observe.ErrClosed) {
-		t.Errorf("post-shutdown error = %v, want ErrClosed", closedErr)
-	}
+	assert.ErrorIs(t, closedErr, observe.ErrClosed, "a record after Shutdown must be refused")
 }
 
 func TestNilClientProducesADisabledHandler(t *testing.T) {
 	t.Parallel()
 
 	handler := slogobserve.NewHandler(nil, nil)
-	if handler.Enabled(context.Background(), slog.LevelError) {
-		t.Error("a handler without a client reports itself enabled")
-	}
-	if err := handler.Handle(context.Background(), slog.NewRecord(time.Now(), slog.LevelError, "dropped", 0)); err != nil {
-		t.Errorf("Handle = %v, want nil", err)
-	}
+	assert.False(t, handler.Enabled(context.Background(), slog.LevelError),
+		"a handler without a client must report itself disabled")
+	assert.NoError(t,
+		handler.Handle(context.Background(), slog.NewRecord(time.Now(), slog.LevelError, "dropped", 0)),
+		"a handler without a client must drop records silently")
 }

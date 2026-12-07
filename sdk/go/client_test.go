@@ -16,6 +16,9 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 const (
@@ -129,9 +132,7 @@ func newTestClient(t *testing.T, rec *recorder, mutate func(*Config)) *Client {
 	}
 
 	client, err := New(config)
-	if err != nil {
-		t.Fatalf("New: %v", err)
-	}
+	require.NoError(t, err, "New")
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
@@ -165,13 +166,9 @@ func parseEnvelope(t *testing.T, body []byte) decodedEnvelope {
 	t.Helper()
 
 	newline := strings.IndexByte(string(body), '\n')
-	if newline < 0 {
-		t.Fatalf("envelope has no header line: %q", body)
-	}
+	require.GreaterOrEqualf(t, newline, 0, "envelope has no header line: %q", body)
 	var header map[string]any
-	if err := json.Unmarshal(body[:newline], &header); err != nil {
-		t.Fatalf("envelope header: %v", err)
-	}
+	require.NoError(t, json.Unmarshal(body[:newline], &header), "envelope header")
 
 	parsed := decodedEnvelope{header: header}
 	rest := body[newline+1:]
@@ -181,22 +178,15 @@ func parseEnvelope(t *testing.T, body []byte) decodedEnvelope {
 			break
 		}
 		var itemHeader map[string]any
-		if err := json.Unmarshal(rest[:cut], &itemHeader); err != nil {
-			t.Fatalf("item header: %v", err)
-		}
+		require.NoError(t, json.Unmarshal(rest[:cut], &itemHeader), "item header")
 		rest = rest[cut+1:]
 
 		length, ok := itemHeader["length"].(float64)
-		if !ok {
-			t.Fatalf("item header %v has no length", itemHeader)
-		}
-		if int(length) > len(rest) {
-			t.Fatalf("item length %v exceeds remaining %d bytes", length, len(rest))
-		}
+		require.Truef(t, ok, "item header %v has no length", itemHeader)
+		require.LessOrEqualf(t, int(length), len(rest),
+			"item length %v exceeds the remaining %d bytes", length, len(rest))
 		var payload map[string]any
-		if err := json.Unmarshal(rest[:int(length)], &payload); err != nil {
-			t.Fatalf("item payload: %v", err)
-		}
+		require.NoError(t, json.Unmarshal(rest[:int(length)], &payload), "item payload")
 		parsed.items = append(parsed.items, decodedItem{header: itemHeader, payload: payload})
 
 		rest = rest[int(length):]
@@ -218,14 +208,10 @@ func (e decodedEnvelope) itemsOfType(t *testing.T, itemType string) []map[string
 		switch itemType {
 		case "trace_metric", "log":
 			entries, ok := item.payload["items"].([]any)
-			if !ok {
-				t.Fatalf("item %q has no items array", itemType)
-			}
+			require.Truef(t, ok, "item %q has no items array", itemType)
 			for _, entry := range entries {
 				asMap, isMap := entry.(map[string]any)
-				if !isMap {
-					t.Fatalf("item %q entry is not an object", itemType)
-				}
+				require.Truef(t, isMap, "item %q entry is not an object", itemType)
 				collected = append(collected, asMap)
 			}
 		default:
@@ -265,15 +251,9 @@ func TestNewStartsNoWorkerOnInvalidConfig(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			client, err := New(config)
-			if err == nil {
-				t.Fatalf("expected an error")
-			}
-			if !errors.Is(err, ErrInvalidConfig) {
-				t.Fatalf("error %v does not wrap ErrInvalidConfig", err)
-			}
-			if client != nil {
-				t.Fatalf("expected no client")
-			}
+			require.Error(t, err)
+			require.ErrorIsf(t, err, ErrInvalidConfig, "error %v does not wrap ErrInvalidConfig", err)
+			require.Nil(t, client, "New returned a client for an invalid config")
 		})
 	}
 }
@@ -286,28 +266,14 @@ func TestNewAppliesDefaults(t *testing.T) {
 		ProjectID:  "42",
 		ProjectKey: testProjectKey,
 	})
-	if err != nil {
-		t.Fatalf("resolveConfig: %v", err)
-	}
+	require.NoError(t, err, "resolveConfig")
 
-	if resolved.queueSize != DefaultQueueSize {
-		t.Errorf("queueSize = %d, want %d", resolved.queueSize, DefaultQueueSize)
-	}
-	if resolved.batchSize != DefaultBatchSize {
-		t.Errorf("batchSize = %d, want %d", resolved.batchSize, DefaultBatchSize)
-	}
-	if resolved.flushInterval != DefaultFlushInterval {
-		t.Errorf("flushInterval = %v, want %v", resolved.flushInterval, DefaultFlushInterval)
-	}
-	if resolved.requestTimeout != DefaultRequestTimeout {
-		t.Errorf("requestTimeout = %v, want %v", resolved.requestTimeout, DefaultRequestTimeout)
-	}
-	if resolved.maxAttempts != DefaultMaxAttempts {
-		t.Errorf("maxAttempts = %d, want %d", resolved.maxAttempts, DefaultMaxAttempts)
-	}
-	if want := "https://observe.example.com/api/42/envelope/"; resolved.envelopeURL != want {
-		t.Errorf("envelopeURL = %q, want %q", resolved.envelopeURL, want)
-	}
+	assert.Equal(t, DefaultQueueSize, resolved.queueSize, "queueSize")
+	assert.Equal(t, DefaultBatchSize, resolved.batchSize, "batchSize")
+	assert.Equal(t, DefaultFlushInterval, resolved.flushInterval, "flushInterval")
+	assert.Equal(t, DefaultRequestTimeout, resolved.requestTimeout, "requestTimeout")
+	assert.Equal(t, DefaultMaxAttempts, resolved.maxAttempts, "maxAttempts")
+	assert.Equal(t, "https://observe.example.com/api/42/envelope/", resolved.envelopeURL, "envelopeURL")
 }
 
 func TestEndpointKeepsProxyPrefixAndEscapesProjectID(t *testing.T) {
@@ -326,12 +292,8 @@ func TestEndpointKeepsProxyPrefixAndEscapesProjectID(t *testing.T) {
 
 	for _, testCase := range cases {
 		got, err := envelopeURL(testCase.endpoint, testCase.projectID)
-		if err != nil {
-			t.Fatalf("envelopeURL(%q, %q): %v", testCase.endpoint, testCase.projectID, err)
-		}
-		if got != testCase.want {
-			t.Errorf("envelopeURL(%q, %q) = %q, want %q", testCase.endpoint, testCase.projectID, got, testCase.want)
-		}
+		require.NoErrorf(t, err, "envelopeURL(%q, %q)", testCase.endpoint, testCase.projectID)
+		assert.Equalf(t, testCase.want, got, "envelopeURL(%q, %q)", testCase.endpoint, testCase.projectID)
 	}
 }
 
@@ -358,28 +320,18 @@ func TestClonedHTTPClientBlocksRedirectsAndLeavesCallerUntouched(t *testing.T) {
 		config.OnError = func(err error) { failures <- err }
 	})
 
-	if err := client.Log(context.Background(), LogRecord{Level: LogInfo, Body: "hello"}); err != nil {
-		t.Fatalf("Log: %v", err)
-	}
-	if err := flush(t, client); err == nil {
-		t.Fatalf("expected the redirect to fail the flush")
-	}
+	require.NoError(t, client.Log(context.Background(), LogRecord{Level: LogInfo, Body: "hello"}), "Log")
+	require.Error(t, flush(t, client), "the redirect should have failed the flush")
 
-	if callerClient.CheckRedirect != nil {
-		t.Error("the caller's http.Client was mutated")
-	}
+	assert.Nil(t, callerClient.CheckRedirect, "the caller's http.Client was mutated")
 	select {
 	case <-redirected:
-		t.Fatal("the redirect was followed and the project key may have leaked")
+		require.Fail(t, "the redirect was followed and the project key may have leaked")
 	default:
 	}
-	if rec.count() != 1 {
-		t.Errorf("a permanent 3xx was retried: %d requests", rec.count())
-	}
+	assert.Equal(t, 1, rec.count(), "a permanent 3xx was retried")
 	failure := awaitError(t, failures)
-	if strings.Contains(failure.Error(), testProjectKey) {
-		t.Error("the project key leaked into the reported error")
-	}
+	assert.NotContains(t, failure.Error(), testProjectKey, "the project key leaked into the reported error")
 }
 
 // awaitError waits for an OnError callback. The callback runs after the
@@ -389,12 +341,10 @@ func awaitError(t *testing.T, failures <-chan error) error {
 	t.Helper()
 	select {
 	case failure := <-failures:
-		if failure == nil {
-			t.Fatal("OnError received a nil error")
-		}
+		require.Error(t, failure, "OnError received a nil error")
 		return failure
 	case <-time.After(5 * time.Second):
-		t.Fatal("OnError was never invoked")
+		require.FailNow(t, "OnError was never invoked")
 		return nil
 	}
 }
@@ -405,28 +355,18 @@ func TestAuthHeadersAndContentTypeNeverExposeTheKey(t *testing.T) {
 	rec := newRecorder(t)
 	client := newTestClient(t, rec, nil)
 
-	if err := client.Log(context.Background(), LogRecord{Level: LogInfo, Body: "hello"}); err != nil {
-		t.Fatalf("Log: %v", err)
-	}
-	if err := flush(t, client); err != nil {
-		t.Fatalf("Flush: %v", err)
-	}
+	require.NoError(t, client.Log(context.Background(), LogRecord{Level: LogInfo, Body: "hello"}), "Log")
+	require.NoError(t, flush(t, client), "Flush")
 
 	header := rec.lastHeader()
-	if got := header.Get("Content-Type"); got != "application/x-sentry-envelope" {
-		t.Errorf("Content-Type = %q", got)
-	}
+	assert.Equal(t, "application/x-sentry-envelope", header.Get("Content-Type"), "Content-Type")
 	auth := header.Get("X-Sentry-Auth")
 	for _, part := range []string{"sentry_version=7", "observe-go", "sentry_key=" + testProjectKey} {
-		if !strings.Contains(auth, part) {
-			t.Errorf("auth header %q is missing %q", auth, part)
-		}
+		assert.Containsf(t, auth, part, "auth header %q is missing %q", auth, part)
 	}
 
-	stats := fmt.Sprintf("%+v", client.Stats())
-	if strings.Contains(stats, testProjectKey) {
-		t.Error("the project key appears in Stats")
-	}
+	assert.NotContains(t, fmt.Sprintf("%+v", client.Stats()), testProjectKey,
+		"the project key appears in Stats")
 }
 
 func TestQueueFullRejectsWithoutEvicting(t *testing.T) {
@@ -463,19 +403,11 @@ func TestQueueFullRejectsWithoutEvicting(t *testing.T) {
 		break
 	}
 
-	if queueFullErr == nil {
-		t.Fatal("expected ErrQueueFull once the queue filled")
-	}
-	if !errors.Is(queueFullErr, ErrQueueFull) {
-		t.Fatalf("error %v does not wrap ErrQueueFull", queueFullErr)
-	}
+	require.Error(t, queueFullErr, "expected ErrQueueFull once the queue filled")
+	require.ErrorIs(t, queueFullErr, ErrQueueFull)
 	stats := client.Stats()
-	if stats.QueueFull == 0 {
-		t.Error("QueueFull counter was not incremented")
-	}
-	if stats.Enqueued != uint64(accepted) {
-		t.Errorf("Enqueued = %d, want %d accepted records", stats.Enqueued, accepted)
-	}
+	assert.NotZero(t, stats.QueueFull, "the QueueFull counter was not incremented")
+	assert.Equal(t, uint64(accepted), stats.Enqueued, "Enqueued should equal the accepted records")
 }
 
 func TestBatchingRespectsBatchSize(t *testing.T) {
@@ -488,26 +420,18 @@ func TestBatchingRespectsBatchSize(t *testing.T) {
 	})
 
 	for index := range 9 {
-		if err := client.Log(context.Background(), LogRecord{
+		require.NoError(t, client.Log(context.Background(), LogRecord{
 			Level: LogInfo,
 			Body:  fmt.Sprintf("record-%d", index),
-		}); err != nil {
-			t.Fatalf("Log: %v", err)
-		}
+		}), "Log")
 	}
-	if err := flush(t, client); err != nil {
-		t.Fatalf("Flush: %v", err)
-	}
+	require.NoError(t, flush(t, client), "Flush")
 
 	envelopes := rec.envelopes()
-	if len(envelopes) != 3 {
-		t.Fatalf("got %d envelopes, want 3", len(envelopes))
-	}
+	require.Len(t, envelopes, 3)
 	for _, body := range envelopes {
-		entries := parseEnvelope(t, body).itemsOfType(t, "log")
-		if len(entries) != 3 {
-			t.Errorf("envelope carried %d log entries, want 3", len(entries))
-		}
+		assert.Len(t, parseEnvelope(t, body).itemsOfType(t, "log"), 3,
+			"each envelope should carry exactly BatchSize log entries")
 	}
 }
 
@@ -520,17 +444,10 @@ func TestIntervalFlushDeliversPartialBatch(t *testing.T) {
 		config.FlushInterval = 10 * time.Millisecond
 	})
 
-	if err := client.Log(context.Background(), LogRecord{Level: LogInfo, Body: "lonely"}); err != nil {
-		t.Fatalf("Log: %v", err)
-	}
+	require.NoError(t, client.Log(context.Background(), LogRecord{Level: LogInfo, Body: "lonely"}), "Log")
 
-	deadline := time.Now().Add(5 * time.Second)
-	for rec.count() == 0 && time.Now().Before(deadline) {
-		time.Sleep(time.Millisecond)
-	}
-	if rec.count() == 0 {
-		t.Fatal("the interval tick never delivered the partial batch")
-	}
+	require.Eventually(t, func() bool { return rec.count() > 0 }, 5*time.Second, time.Millisecond,
+		"the interval tick never delivered the partial batch")
 }
 
 func TestFlushReportsPermanentFailureAndInvokesCallback(t *testing.T) {
@@ -546,37 +463,21 @@ func TestFlushReportsPermanentFailureAndInvokesCallback(t *testing.T) {
 		config.OnError = func(err error) { failures <- err }
 	})
 
-	if err := client.Log(context.Background(), LogRecord{Level: LogError, Body: "boom"}); err != nil {
-		t.Fatalf("Log: %v", err)
-	}
+	require.NoError(t, client.Log(context.Background(), LogRecord{Level: LogError, Body: "boom"}), "Log")
 
 	flushErr := flush(t, client)
-	if flushErr == nil {
-		t.Fatal("expected Flush to report the permanent failure")
-	}
-	if strings.Contains(flushErr.Error(), testProjectKey) {
-		t.Error("the project key leaked into the flush error")
-	}
-	if rec.count() != 1 {
-		t.Errorf("a 400 response was retried: %d requests", rec.count())
-	}
-	if got := client.Stats().Failed; got != 1 {
-		t.Errorf("Failed = %d, want 1", got)
-	}
+	require.Error(t, flushErr, "Flush should report the permanent failure")
+	assert.NotContains(t, flushErr.Error(), testProjectKey, "the project key leaked into the flush error")
+	assert.Equal(t, 1, rec.count(), "a 400 response was retried")
+	assert.Equal(t, uint64(1), client.Stats().Failed, "Failed")
 
 	reported := awaitError(t, failures)
-	if strings.Contains(reported.Error(), testProjectKey) {
-		t.Error("the project key leaked into the callback error")
-	}
+	assert.NotContains(t, reported.Error(), testProjectKey, "the project key leaked into the callback error")
 
 	// A later Flush still reports the failure for its covered range and does
 	// not resend the record.
-	if err := flush(t, client); err == nil {
-		t.Error("a later Flush lost the permanent failure")
-	}
-	if rec.count() != 1 {
-		t.Errorf("a failed record was resent: %d requests", rec.count())
-	}
+	assert.Error(t, flush(t, client), "a later Flush lost the permanent failure")
+	assert.Equal(t, 1, rec.count(), "a failed record was resent")
 }
 
 func TestCallbackPanicDoesNotKillTheWorker(t *testing.T) {
@@ -595,27 +496,18 @@ func TestCallbackPanicDoesNotKillTheWorker(t *testing.T) {
 		config.OnError = func(error) { panic("callback exploded") }
 	})
 
-	if err := client.Log(context.Background(), LogRecord{Level: LogError, Body: "first"}); err != nil {
-		t.Fatalf("Log: %v", err)
-	}
-	if err := flush(t, client); err == nil {
-		t.Fatal("expected the first flush to fail")
-	}
+	require.NoError(t, client.Log(context.Background(), LogRecord{Level: LogError, Body: "first"}), "Log")
+	require.Error(t, flush(t, client), "the first flush should have failed")
 
-	if err := client.Log(context.Background(), LogRecord{Level: LogInfo, Body: "second"}); err != nil {
-		t.Fatalf("Log after callback panic: %v", err)
-	}
+	require.NoError(t, client.Log(context.Background(), LogRecord{Level: LogInfo, Body: "second"}),
+		"Log after a callback panic")
 	// The second flush must succeed, which proves the worker survived.
 	client.mu.Lock()
 	client.failures = nil
 	client.droppedFails = 0
 	client.mu.Unlock()
-	if err := flush(t, client); err != nil {
-		t.Fatalf("Flush after callback panic: %v", err)
-	}
-	if rec.count() != 2 {
-		t.Errorf("got %d requests, want 2", rec.count())
-	}
+	require.NoError(t, flush(t, client), "Flush after a callback panic")
+	assert.Equal(t, 2, rec.count())
 }
 
 func TestFlushTimeoutKeepsPendingWork(t *testing.T) {
@@ -632,23 +524,15 @@ func TestFlushTimeoutKeepsPendingWork(t *testing.T) {
 		config.FlushInterval = time.Hour
 	})
 
-	if err := client.Log(context.Background(), LogRecord{Level: LogInfo, Body: "slow"}); err != nil {
-		t.Fatalf("Log: %v", err)
-	}
+	require.NoError(t, client.Log(context.Background(), LogRecord{Level: LogInfo, Body: "slow"}), "Log")
 
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
 	defer cancel()
-	if err := client.Flush(ctx); !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("Flush error = %v, want context.DeadlineExceeded", err)
-	}
+	require.ErrorIs(t, client.Flush(ctx), context.DeadlineExceeded)
 
 	close(release)
-	if err := flush(t, client); err != nil {
-		t.Fatalf("the second Flush lost the pending record: %v", err)
-	}
-	if got := client.Stats().Sent; got != 1 {
-		t.Errorf("Sent = %d, want 1", got)
-	}
+	require.NoError(t, flush(t, client), "the second Flush lost the pending record")
+	assert.Equal(t, uint64(1), client.Stats().Sent, "Sent")
 }
 
 func TestShutdownIsIdempotentAndRejectsLaterProducers(t *testing.T) {
@@ -657,31 +541,20 @@ func TestShutdownIsIdempotentAndRejectsLaterProducers(t *testing.T) {
 	rec := newRecorder(t)
 	client := newTestClient(t, rec, nil)
 
-	if err := client.Log(context.Background(), LogRecord{Level: LogInfo, Body: "last"}); err != nil {
-		t.Fatalf("Log: %v", err)
-	}
+	require.NoError(t, client.Log(context.Background(), LogRecord{Level: LogInfo, Body: "last"}), "Log")
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	if err := client.Shutdown(ctx); err != nil {
-		t.Fatalf("Shutdown: %v", err)
-	}
-	if err := client.Shutdown(ctx); err != nil {
-		t.Fatalf("repeated Shutdown: %v", err)
-	}
+	require.NoError(t, client.Shutdown(ctx), "Shutdown")
+	require.NoError(t, client.Shutdown(ctx), "repeated Shutdown")
 
-	if err := client.Log(context.Background(), LogRecord{Level: LogInfo, Body: "too late"}); !errors.Is(err, ErrClosed) {
-		t.Fatalf("Log after Shutdown = %v, want ErrClosed", err)
-	}
-	if err := client.RecordMetric(context.Background(), Metric{Name: "x", Type: MetricGauge}); !errors.Is(err, ErrClosed) {
-		t.Fatalf("RecordMetric after Shutdown = %v, want ErrClosed", err)
-	}
-	if _, err := client.CaptureError(context.Background(), errors.New("x"), EventOptions{}); !errors.Is(err, ErrClosed) {
-		t.Fatalf("CaptureError after Shutdown = %v, want ErrClosed", err)
-	}
-	if got := client.Stats().Sent; got != 1 {
-		t.Errorf("Sent = %d, want 1", got)
-	}
+	assert.ErrorIs(t, client.Log(context.Background(), LogRecord{Level: LogInfo, Body: "too late"}), ErrClosed,
+		"Log after Shutdown")
+	assert.ErrorIs(t, client.RecordMetric(context.Background(), Metric{Name: "x", Type: MetricGauge}), ErrClosed,
+		"RecordMetric after Shutdown")
+	_, captureErr := client.CaptureError(context.Background(), errors.New("x"), EventOptions{})
+	assert.ErrorIs(t, captureErr, ErrClosed, "CaptureError after Shutdown")
+	assert.Equal(t, uint64(1), client.Stats().Sent, "Sent")
 }
 
 func TestShutdownTimeoutDoesNotReportCompletion(t *testing.T) {
@@ -697,25 +570,17 @@ func TestShutdownTimeoutDoesNotReportCompletion(t *testing.T) {
 	client := newTestClient(t, rec, func(config *Config) {
 		config.FlushInterval = time.Hour
 	})
-	if err := client.Log(context.Background(), LogRecord{Level: LogInfo, Body: "slow"}); err != nil {
-		t.Fatalf("Log: %v", err)
-	}
+	require.NoError(t, client.Log(context.Background(), LogRecord{Level: LogInfo, Body: "slow"}), "Log")
 
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
 	defer cancel()
-	if err := client.Shutdown(ctx); !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("Shutdown error = %v, want context.DeadlineExceeded", err)
-	}
+	require.ErrorIs(t, client.Shutdown(ctx), context.DeadlineExceeded)
 
 	close(release)
 	completeCtx, completeCancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer completeCancel()
-	if err := client.Shutdown(completeCtx); err != nil {
-		t.Fatalf("the completing Shutdown failed: %v", err)
-	}
-	if got := client.Stats().Sent; got != 1 {
-		t.Errorf("Sent = %d, want 1", got)
-	}
+	require.NoError(t, client.Shutdown(completeCtx), "the completing Shutdown failed")
+	assert.Equal(t, uint64(1), client.Stats().Sent, "Sent")
 }
 
 func TestConcurrentProducersFlushesAndShutdown(t *testing.T) {
@@ -743,7 +608,7 @@ func TestConcurrentProducersFlushesAndShutdown(t *testing.T) {
 					accepted.Add(1)
 				case errors.Is(err, ErrQueueFull), errors.Is(err, ErrClosed):
 				default:
-					t.Errorf("unexpected Log error: %v", err)
+					assert.NoError(t, err, "unexpected Log error")
 				}
 			}
 		}(worker)
@@ -752,26 +617,18 @@ func TestConcurrentProducersFlushesAndShutdown(t *testing.T) {
 		waiting.Go(func() {
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
-			if err := client.Flush(ctx); err != nil {
-				t.Errorf("concurrent Flush: %v", err)
-			}
+			assert.NoError(t, client.Flush(ctx), "concurrent Flush")
 		})
 	}
 	waiting.Wait()
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	if err := client.Shutdown(ctx); err != nil {
-		t.Fatalf("Shutdown: %v", err)
-	}
+	require.NoError(t, client.Shutdown(ctx), "Shutdown")
 
 	stats := client.Stats()
-	if stats.Sent != accepted.Load() {
-		t.Errorf("Sent = %d, want every accepted record (%d)", stats.Sent, accepted.Load())
-	}
-	if stats.Failed != 0 {
-		t.Errorf("Failed = %d, want 0", stats.Failed)
-	}
+	assert.Equal(t, accepted.Load(), stats.Sent, "every accepted record should have been sent")
+	assert.Zero(t, stats.Failed, "Failed")
 }
 
 func TestRecordsAreCopiedBeforeEnqueue(t *testing.T) {
@@ -781,34 +638,24 @@ func TestRecordsAreCopiedBeforeEnqueue(t *testing.T) {
 	client := newTestClient(t, rec, nil)
 
 	attributes := Attributes{"tenant": "acme"}
-	if err := client.RecordMetric(context.Background(), Metric{
+	require.NoError(t, client.RecordMetric(context.Background(), Metric{
 		Name:       "requests",
 		Type:       MetricCounter,
 		Value:      1,
 		Attributes: attributes,
-	}); err != nil {
-		t.Fatalf("RecordMetric: %v", err)
-	}
+	}), "RecordMetric")
 	// Mutating the caller's map after acceptance must not change what is sent.
 	attributes["tenant"] = "mutated"
 	attributes["added"] = "late"
 
-	if err := flush(t, client); err != nil {
-		t.Fatalf("Flush: %v", err)
-	}
+	require.NoError(t, flush(t, client), "Flush")
 
 	entries := parseEnvelope(t, rec.envelopes()[0]).itemsOfType(t, "trace_metric")
-	if len(entries) != 1 {
-		t.Fatalf("got %d metric entries, want 1", len(entries))
-	}
+	require.Len(t, entries, 1)
 	sent, _ := entries[0]["attributes"].(map[string]any)
 	tenant, _ := sent["tenant"].(map[string]any)
-	if tenant["value"] != "acme" {
-		t.Errorf("tenant attribute = %v, want acme", tenant["value"])
-	}
-	if _, added := sent["added"]; added {
-		t.Error("an attribute added after enqueue was serialized")
-	}
+	assert.Equal(t, "acme", tenant["value"], "tenant attribute")
+	assert.NotContains(t, sent, "added", "an attribute added after enqueue was serialized")
 }
 
 func TestFailuresCoveringAWatermarkAreReported(t *testing.T) {
@@ -830,16 +677,11 @@ func TestFailuresCoveringAWatermarkAreReported(t *testing.T) {
 	reported := client.failuresUpToLocked(3)
 	client.mu.Unlock()
 
-	if reported == nil {
-		t.Fatal("no failures were reported for the covered range")
-	}
+	require.Error(t, reported, "no failures were reported for the covered range")
 	message := reported.Error()
 	for _, want := range []string{"fully covered", "spans the watermark"} {
-		if !strings.Contains(message, want) {
-			t.Errorf("reported failures %q are missing %q", message, want)
-		}
+		assert.Containsf(t, message, want, "reported failures %q are missing %q", message, want)
 	}
-	if strings.Contains(message, "entirely after the watermark") {
-		t.Error("a failure outside the covered range was reported")
-	}
+	assert.NotContains(t, message, "entirely after the watermark",
+		"a failure outside the covered range was reported")
 }
