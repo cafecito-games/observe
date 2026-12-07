@@ -99,3 +99,5 @@ observe projects --json
   ```
 
 See [command reference](references/commands.md) for duration syntax, archive commands, Grafana Prometheus/Loki endpoints, and server configuration details.
+
+To install or stand up a server rather than query one, use the **`setup-observe`** skill instead.

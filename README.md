@@ -85,6 +85,10 @@ See [Docker](#docker) for the volume, port, and config details that matter.
 Prebuilt macOS, Linux, and Windows binaries (`amd64` / `arm64`) are attached to every
 [release](https://github.com/cafecito-games/observe/releases).
 
+Or hand the whole setup to a coding agent — there is a
+[copy-paste prompt](#let-an-agent-set-it-up-for-you) that walks it through installing, configuring,
+daemonizing, and verifying a server.
+
 ## Quickstart
 
 **1. Write a config.** Start from [`configs/example.yaml`](configs/example.yaml). Secrets are never
@@ -325,14 +329,42 @@ Global flags: `--url` (`OBSERVE_URL`), `--token` (`OBSERVE_TOKEN`), `--db`, `--j
 `--log-format`. Every command supports `--json`, and JSON always goes to stdout while logs always go
 to stderr.
 
-## Agent skill
+## Agent skills
 
-Install the Observe agent skill so coding agents can query metrics, logs, issues, traces, archives,
-and alerts the same way you do:
+Two skills ship in [`skills/`](skills). Install both, or pick one:
 
 ```sh
-npx skills add cafecito-games/observe
+npx skills add cafecito-games/observe                          # choose from the list
+npx skills add cafecito-games/observe --skill setup-observe     # just the installer
 ```
+
+| Skill | What it does |
+| --- | --- |
+| [`observe`](skills/observe) | Query metrics, search and tail logs, triage issues, events, attachments, feedback, traces, sessions, and alerts, and read offline `.db.zst` archives. |
+| [`setup-observe`](skills/setup-observe) | Install and stand up a server: pick an install route, generate secrets, write `observe.yaml`, run it under `systemd`/`launchd`/Docker, and verify ingest and query end to end. |
+
+### Let an agent set it up for you
+
+Paste this into Claude Code, Codex, Cursor, or any agent with shell access:
+
+```text
+Set up a self-hosted Observe server on this machine.
+
+First read the setup skill and the reference files it links to, all under the same directory:
+https://raw.githubusercontent.com/cafecito-games/observe/main/skills/setup-observe/SKILL.md
+
+Then follow it exactly. In particular:
+- Ask me what this server is for, which install route I want, and which projects to configure
+  before you install anything.
+- Generate the query token and the DSN public keys yourself. Put them in a 0600 environment file
+  and do not print them back to me.
+- Do not tell me it is working until every check in references/verify.md passes, including the
+  one where the query API must return 401 without a token.
+```
+
+The verification step is the point: it posts a real Sentry envelope, reads it back through the
+query API, replaces the process to prove the data is on a volume, and fails loudly if the query
+port turns out to be unauthenticated.
 
 ## Development
 
