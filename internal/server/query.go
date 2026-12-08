@@ -36,6 +36,12 @@ func (s *Server) queryHandler() http.Handler {
 	handleQueryFunc := func(pattern string, handler http.HandlerFunc) {
 		handleQuery(pattern, handler)
 	}
+	handleQueryOrAdminFunc := func(pattern string, handler http.HandlerFunc) {
+		mux.Handle(pattern, s.queryOrAdminAuthMiddleware(handler))
+	}
+	handleAdminFunc := func(pattern string, handler http.HandlerFunc) {
+		mux.Handle(pattern, s.adminAuthMiddleware(handler))
+	}
 
 	handleQueryFunc("GET /v1/stats", s.handleStats)
 	handleQueryFunc("GET /v1/projects", s.handleListProjects)
@@ -54,6 +60,11 @@ func (s *Server) queryHandler() http.Handler {
 	handleQueryFunc("GET /v1/sessions", s.handleQuerySessions)
 	handleQueryFunc("GET /v1/alerts", s.handleGetAlerts)
 	handleQueryFunc("POST /v1/alerts/{rule_id}/test", s.handleTestAlert)
+	handleQueryOrAdminFunc("GET /v1/alerts/rulesets", s.handleListAlertRuleSets)
+	handleQueryOrAdminFunc("GET /v1/alerts/rulesets/{name}", s.handleGetAlertRuleSet)
+	handleAdminFunc("PUT /v1/alerts/rulesets/{name}", s.handlePutAlertRuleSet)
+	handleAdminFunc("DELETE /v1/alerts/rulesets/{name}", s.handleDeleteAlertRuleSet)
+	handleQueryOrAdminFunc("GET /v1/alerts/notifiers", s.handleListAlertNotifiers)
 
 	grafanaHandler := grafana.NewHandler(s.store, s.store.SubscribeLogs)
 	handleQuery("/prom/api/v1/", grafanaHandler)
@@ -136,6 +147,40 @@ func (s *Server) adminAuthMiddleware(next http.Handler) http.Handler {
 			writeJSONError(w, http.StatusForbidden, "forbidden: admin token required")
 			return
 		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func (s *Server) queryOrAdminAuthMiddleware(next http.Handler) http.Handler {
+	queryToken := strings.TrimSpace(s.cfg.Server.QueryToken)
+	if queryToken == "" && strings.TrimSpace(s.cfg.Server.QueryAuth) == config.QueryAuthNone {
+		return next
+	}
+	queryBytes := []byte(queryToken)
+	adminBytes := []byte(strings.TrimSpace(s.cfg.Server.AdminToken))
+
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if len(queryBytes) == 0 && len(adminBytes) == 0 {
+			w.Header().Set("WWW-Authenticate", "Bearer")
+			writeJSONError(w, http.StatusUnauthorized, "unauthorized")
+			return
+		}
+
+		token, ok := extractBearerToken(r)
+		if !ok {
+			w.Header().Set("WWW-Authenticate", "Bearer")
+			writeJSONError(w, http.StatusUnauthorized, "unauthorized")
+			return
+		}
+
+		queryMatch := len(queryBytes) > 0 && constantTimeTokenMatch(token, queryBytes)
+		adminMatch := len(adminBytes) > 0 && constantTimeTokenMatch(token, adminBytes)
+		if !queryMatch && !adminMatch {
+			w.Header().Set("WWW-Authenticate", "Bearer")
+			writeJSONError(w, http.StatusUnauthorized, "unauthorized")
+			return
+		}
+
 		next.ServeHTTP(w, r)
 	})
 }
