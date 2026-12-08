@@ -28,6 +28,8 @@ the protocol your existing Sentry SDKs already speak.
 ```
     your Go services ─► Observe Go SDK ───┐
                                           │
+         Linux hosts ─► observe-scout ────┤
+                                          │
    your game servers ─┐                   │
       native clients ─┼─► Sentry SDK ─────┤
            web apps ──┘                   │
@@ -60,6 +62,7 @@ See [demo/README.md](demo/README.md) for the storyboard and recording options.
 | | |
 | --- | --- |
 | **First-party Go SDK** | [`sdk/go`](sdk/go) is an independently versioned producer for metrics, logs, errors, traces, and `log/slog`, with no runtime dependencies. |
+| **Linux host telemetry** | [`observe-scout`](docs/scout.md) is a static `CGO_ENABLED=0` Linux agent (`.deb`/`.rpm`/tarball) emitting ~30 host series, tailing log files, and bridging allowlisted Prometheus `/metrics` exporters. |
 | **Drop-in protocol** | Point any Sentry DSN at it too: `sentry-go`, `sentry-go/zap`, `sentry-native` / `sentry-godot`, `@sentry/react` and other browser SDKs. |
 | **One file, one process** | A static `CGO_ENABLED=0` binary. Copy it to a box, write a YAML file, start a `systemd` unit. That's the whole deployment. |
 | **Metrics, logs, errors, traces, sessions** | Not four products glued together — one ingest path, one storage engine, one query API. |
@@ -404,19 +407,123 @@ go get github.com/cafecito-games/observe/sdk/go@latest
 Full API, configuration, operational semantics, and key-handling guidance:
 [`sdk/go/README.md`](sdk/go/README.md).
 
-## Agent skills
+## Host telemetry (`observe-scout`)
 
-Two skills ship in [`skills/`](skills). Install both, or pick one:
+`observe-scout` is the resident Linux host telemetry agent ([`scout/`](scout), independently
+versioned as `github.com/cafecito-games/observe/scout`). It collects ~30 default host metric
+series (CPU including `steal`, memory/swap, load, disk, network, uptime/FDs/processes, plus
+always-on `host.scout.*` self-observability), tails log files across rotations, and optionally
+scrapes Prometheus `/metrics` endpoints through a mandatory allowlist — delivering everything to
+Observe over the Sentry envelope protocol via `sdk/go`.
+
+**1. Install.** Grab the `.deb`, `.rpm`, or `.tar.gz` for `linux/amd64` or `linux/arm64` from the
+latest [release](https://github.com/cafecito-games/observe/releases):
 
 ```sh
-npx skills add cafecito-games/observe                          # choose from the list
-npx skills add cafecito-games/observe --skill setup-observe     # just the installer
+VERSION=$(curl -fsSL https://api.github.com/repos/cafecito-games/observe/releases/latest \
+  | sed -n 's/.*"tag_name": *"v\([^"]*\)".*/\1/p')
+BASE="https://github.com/cafecito-games/observe/releases/download/v${VERSION}"
+
+# Debian / Ubuntu (.deb)
+ARCH=$(dpkg --print-architecture)
+curl -fsSLO "${BASE}/observe-scout_${VERSION}_linux_${ARCH}.deb"
+curl -fsSLO "${BASE}/checksums.txt"
+sha256sum --ignore-missing -c checksums.txt
+sudo apt-get install -y "./observe-scout_${VERSION}_linux_${ARCH}.deb"
+
+# RHEL / Fedora / Rocky / Alma (.rpm)
+# ARCH=$(uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/')
+# curl -fsSLO "${BASE}/observe-scout_${VERSION}_linux_${ARCH}.rpm"
+# curl -fsSLO "${BASE}/checksums.txt"
+# sha256sum --ignore-missing -c checksums.txt
+# sudo dnf install -y "./observe-scout_${VERSION}_linux_${ARCH}.rpm"
+
+# Or tarball (.tar.gz) for distros without dpkg/rpm:
+# curl -fsSLO "${BASE}/observe-scout_${VERSION}_linux_${ARCH}.tar.gz"
+# tar -xzf "observe-scout_${VERSION}_linux_${ARCH}.tar.gz" observe-scout
+# sudo install -m 0755 observe-scout /usr/bin/observe-scout
+```
+
+**2. Configure.** Ensure a project exists on your Observe server (e.g. `id: "2"`, `slug: host`),
+put its public ingestion key in `/etc/observe-scout/observe-scout.env` (mode `0600`, owned by
+`observe-scout:observe-scout`), and edit `/etc/observe-scout/observe-scout.yaml`:
+
+```yaml
+observe:
+  endpoint: https://observe.internal:8080
+  project_id: "2"
+  project_key_env: OBSERVE_SCOUT_PROJECT_KEY
+  environment: prod
+  service: host
+
+metrics:
+  interval: 10s
+  collectors: [cpu, memory, load, disk, network, host]
+  disk:
+    ignore_fs_types: [tmpfs, devtmpfs, overlay, squashfs]
+  network:
+    ignore_interfaces: [lo, "veth*", "docker*"]
+
+logs:
+  checkpoint_path: /var/lib/observe-scout/offsets.json
+  fingerprint_bytes: 1024
+  sources:
+    - name: nginx
+      paths: [/var/log/nginx/*.log]
+      service: nginx
+      format: plain
+      default_severity: info
+```
+
+**3. Validate and enable the `systemd` unit.**
+
+```sh
+sudo sh -c 'set -a; . /etc/observe-scout/observe-scout.env; set +a; observe-scout validate --config /etc/observe-scout/observe-scout.yaml'
+sudo systemctl enable --now observe-scout
+```
+
+**4. Verify in Observe.** Wait ~15–20 seconds for the first rollup bucket to flush, then read the
+data back through the Query API:
+
+```sh
+observe metrics query host.cpu.utilization --project host --agg avg --since 15m --step 1m
+observe metrics query host.scout.uptime_seconds --project host --agg max --since 15m --step 1m
+observe logs query --project host --service nginx --since 15m
+```
+
+Three contracts worth knowing up front (all documented in full in
+[`docs/scout.md`](docs/scout.md)):
+
+- **Mandatory scrape allowlist:** Every `metrics.scrape` entry requires an explicit, non-wildcard
+  `allow` list to stay inside Observe's ~120 series/server budget. Discover metric names first with
+  `observe-scout scrape --url <url> --dry-run`.
+- **At-least-once logs & asymmetric backpressure:** Log offsets checkpoint only after `sdk.Flush()`
+  succeeds (duplicates after a hard crash are expected; see
+  [At-least-once delivery](docs/scout.md#at-least-once-delivery-and-duplicate-window)). During an
+  outage, logs pause without advancing offsets while metrics drop and gap.
+- **Unprivileged log access:** Scout runs as `observe-scout` (added to `adm` on Debian/Ubuntu; use
+  a `SupplementaryGroups=` drop-in or ACLs on RHEL-family/custom groups). Unreadable files report
+  in `host.scout.unreadable_files` rather than failing startup. Scout reads files only — journald
+  is not supported (`sdjournal` requires CGO).
+
+Full configuration reference, `host.scout.*` series meanings, alert rules, and troubleshooting:
+[`docs/scout.md`](docs/scout.md).
+
+## Agent skills
+
+Three skills ship in [`skills/`](skills). Install all of them, or pick one:
+
+```sh
+npx skills add cafecito-games/observe                              # choose from the list
+npx skills add cafecito-games/observe --skill setup-observe        # server installer
+npx skills add cafecito-games/observe --skill setup-observe-host   # Linux host scout installer
 ```
 
 | Skill | What it does |
 | --- | --- |
 | [`observe`](skills/observe) | Query metrics, search and tail logs, triage issues, events, attachments, feedback, traces, sessions, and alerts, and read offline `.db.zst` archives. |
 | [`setup-observe`](skills/setup-observe) | Install and stand up a server: pick an install route, generate secrets, write `observe.yaml`, run it under `systemd`/`launchd`/Docker, and verify ingest and query end to end. |
+| [`setup-observe-host`](skills/setup-observe-host) | Install and configure `observe-scout` on a Linux host: choose `.deb`/`.rpm`/tarball, write config and `0600` env file, gate on `observe-scout validate`, enable `systemd`, and verify metrics/logs arrive via the Query API. |
 
 ### Let an agent set it up for you
 
@@ -441,6 +548,23 @@ The verification step is the point: it posts a real Sentry envelope, reads it ba
 query API, replaces the process to prove the data is on a volume, and fails loudly if the query
 port turns out to be unauthenticated.
 
+To set up `observe-scout` on a Linux host instead, paste this into your agent:
+
+```text
+Set up observe-scout on this Linux host to send metrics and logs to my Observe server.
+
+First read the host setup skill and the reference files it links to, all under the same directory:
+https://raw.githubusercontent.com/cafecito-games/observe/main/skills/setup-observe-host/SKILL.md
+
+Then follow it exactly. In particular:
+- Ask me for the Observe ingest endpoint, project ID/slug, Query API details for verification,
+  install route (.deb/.rpm/tarball), and any log paths or Prometheus exporters before installing.
+- Put the project key in /etc/observe-scout/observe-scout.env (mode 0600, observe-scout:observe-scout)
+  and never echo it back to me.
+- Gate on `observe-scout validate` before enabling systemd, and do not tell me it is working until
+  a real host metric is read back through the Observe Query API with zero unreadable files.
+```
+
 ## Development
 
 Requires Go 1.26+, [Task](https://taskfile.dev), and golangci-lint v2.
@@ -453,22 +577,29 @@ task test:race   # race detector
 task format      # gofmt + go mod tidy
 ```
 
-The repository holds two modules: the server/CLI at the root and the Go SDK at `sdk/go`. Every
-target above covers both, running the nested module with `GOWORK=off` so it resolves exactly as an
-external consumer would. SDK-only targets are also available:
+The repository holds three modules: the server/CLI at the root, the Go SDK at `sdk/go`, and the
+Linux host agent at `scout/`. Every target above covers all three, running each nested module with
+`GOWORK=off` so it resolves exactly as an external consumer would. Module-specific targets are also
+available:
 
 ```sh
 task sdk:build task sdk:test:race task sdk:vet task sdk:lint task sdk:tidy:check
-task sdk:integration   # black-box round trip: live server, SDK producer process, Query API readback
+task sdk:integration     # black-box round trip: live server, SDK producer process, Query API readback
+
+task scout:build task scout:test:race task scout:vet task scout:lint task scout:tidy:check
+task scout:integration   # black-box round trip: live server, observe-scout process, Query API readback
 ```
 
 Contributions follow [AGENTS.md](AGENTS.md): tabs, MixedCaps, no uncommon abbreviations, documented
-exported symbols in `pkg/` and `sdk/go`, an MIT header on every Go file, and pure Go at runtime.
+exported symbols in `pkg/`, `sdk/go`, and `scout/`, an MIT header on every Go file, and pure Go at
+runtime.
 
 ## Documentation
 
-[SPEC.md](SPEC.md) is the full specification: architecture, protocol compatibility, storage schema,
-query API, alerting, and deployment.
+- [SPEC.md](SPEC.md) — full architecture, protocol compatibility, storage schema, query API, alerting, and deployment specification.
+- [docs/scout.md](docs/scout.md) — `observe-scout` operator reference (installation, full config defaults, `host.scout.*` series, alerts, contracts, and troubleshooting).
+- [sdk/go/README.md](sdk/go/README.md) — first-party Go producer SDK documentation.
+- [scout/README.md](scout/README.md) — `observe-scout` Go module and package overview.
 
 ## License
 

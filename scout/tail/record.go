@@ -1,6 +1,8 @@
 // Copyright (c) 2026 Cafecito Games LLC
 // SPDX-License-Identifier: MIT
 
+// Package tail implements rotation-safe Linux log file tailing with content
+// fingerprinting, newline framing, multiline joining, and format parsing.
 package tail
 
 import (

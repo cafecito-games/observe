@@ -1,6 +1,9 @@
 // Copyright (c) 2026 Cafecito Games LLC
 // SPDX-License-Identifier: MIT
 
+// Package collect defines the Collector and Sink interfaces along with
+// pure-Go Linux host metric collectors (CPU, memory, load, disk, network,
+// host, and always-on scout self-observability) and a panic-isolated runner.
 package collect
 
 import (

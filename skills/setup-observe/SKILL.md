@@ -94,4 +94,6 @@ Hand back exactly this, and nothing secret:
   different names for the same secret, and a frequent cause of unexplained `401`s.
 
 For querying the server once it is up, use the separate **`observe`** skill, which covers
-`metrics`, `logs`, `issues`, `traces`, `alerts`, and offline archive queries.
+`metrics`, `logs`, `issues`, `traces`, `alerts`, and offline archive queries. To install
+`observe-scout` on Linux hosts to send host metrics and logs to this server, use the
+**`setup-observe-host`** skill.

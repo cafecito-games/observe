@@ -26,7 +26,7 @@ Observe is a minimal, cheap-to-run, single-binary observability server, CLI, and
 - Horizontal clustering or high availability (deliberate single-instance simplicity).
 - Server-side minidump symbolication or JavaScript source-map unminification (raw minidumps and stacktraces are stored intact and downloadable via CLI/TUI for offline symbolication).
 - Session Replay (`replay_event`) or continuous profiling (`profile`).
-- Prometheus remote-write or OpenTelemetry OTLP ingestion.
+- Server-side Prometheus remote-write or OpenTelemetry OTLP ingestion (the server ingest path speaks only the Sentry envelope protocol; optional edge-side Prometheus `/metrics` scraping and translation lives in `observe-scout` — see §2.3).
 
 ---
 
@@ -57,6 +57,13 @@ For a 20 Hz real-time game server + 1 Hz metrics sampler:
 **Capacity summary:**
 - 1–2 game servers + API/web/client, 14-day local hot retention: **~5–10 GB disk** → fits easily on a **1 GB RAM / 25 GB SSD VM** (`$5/mo`).
 - 5+ game servers or 30-day local hot retention + info logs: **~20–35 GB disk** → fits comfortably on a **2 GB RAM / 50 GB SSD VM** (`$12/mo`).
+
+### 2.3 Linux Host Telemetry (`observe-scout`)
+
+Observe ships an optional Linux host telemetry agent, `observe-scout`, as an independently versioned nested Go module (`github.com/cafecito-games/observe/scout`, `CGO_ENABLED=0`, tagged `scout/vX.Y.Z`). Keeping it in a separate module and static binary keeps the server, SQLite engine, TUI, and S3 archiver off edge hosts.
+
+- **Budget fit:** A default installation emits ~30 host series (CPU, memory/swap, load, disk, network, host uptime/FDs/processes, and always-on `host.scout.*` self-observability) plus rotation-safe file-based log tailing (journald is intentionally out of scope because `sdjournal` requires CGO). This fits well within the ~120 series/server sizing budget in §2.2.
+- **Why edge-side Prometheus scraping does not reopen the remote-write/OTLP non-goal:** `observe-scout` includes an optional Prometheus text exposition (`/metrics`) scrape input with a mandatory, non-wildcard `allow` list and `keep_labels` allowlist. Scout pulls and translates selected series at the edge and delivers them to Observe as standard `trace_metric` items inside Sentry envelopes via `sdk/go`. The Observe server's ingest path remains completely untouched and still speaks only the Sentry envelope protocol — no second server ingestion protocol, remote-write handler, or OTLP receiver is introduced.
 
 ---
 
