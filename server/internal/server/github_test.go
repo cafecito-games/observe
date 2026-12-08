@@ -950,4 +950,8 @@ func TestGitHub_DeviceScopingAndGrantEnforcement(t *testing.T) {
 	var status2 model.GitHubStatus
 	require.NoError(t, json.Unmarshal(body, &status2))
 	assert.False(t, status2.Connected, "device 2 must not inherit device 1 personal connection")
+
+	// Unconnected device 2 cannot inject an unverified installation_id via PUT /v1/projects/{project}/github.
+	resp, _ = doGitHubHTTP(t, httpClient, http.MethodPut, baseURL+"/v1/projects/1/github", dev2.Token, []byte(`{"repo":"victim/repo","installation_id":99999}`))
+	require.Equal(t, http.StatusConflict, resp.StatusCode)
 }

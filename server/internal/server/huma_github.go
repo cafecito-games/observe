@@ -221,6 +221,7 @@ func (s *Server) registerGitHubHumaOperations(api huma.API) {
 			http.StatusUnauthorized,
 			http.StatusForbidden,
 			http.StatusNotFound,
+			http.StatusConflict,
 			http.StatusRequestEntityTooLarge,
 			http.StatusUnsupportedMediaType,
 			http.StatusUnprocessableEntity,
@@ -552,8 +553,10 @@ func (s *Server) humaPutProjectGitHubLink(ctx context.Context, input *putProject
 
 	installationID := payload.InstallationID
 	actorKey := githubActorFromContext(ctx)
+	isDeviceCaller := deviceFromContext(ctx) != nil
 
-	// When a GitHub App OAuth connection is active, verify repository access and installation ownership.
+	// Verify repository access and installation ownership against active OAuth authority.
+	// Never persist an unverified installation_id or silently ignore expired/revoked OAuth tokens.
 	app, appErr := s.resolveGitHubApp(ctx)
 	if appErr != nil {
 		if s.logger != nil {
@@ -561,18 +564,29 @@ func (s *Server) humaPutProjectGitHubLink(ctx context.Context, input *putProject
 		}
 		return nil, huma.Error500InternalServerError("failed to load github app configuration")
 	}
+
+	var (
+		verifiedAppID int64
+		hasConn       bool
+	)
 	if app != nil {
 		candidateActors := []string{actorKey}
 		if actorKey != model.GitHubActorServer {
 			candidateActors = append(candidateActors, model.GitHubActorServer)
 		}
-		var (
-			activeConn model.GitHubConnection
-			hasConn    bool
-		)
+		var activeConn model.GitHubConnection
 		for _, candidate := range candidateActors {
 			conn, ok, connErr := s.ensureFreshGitHubConnection(ctx, candidate, app)
-			if connErr == nil && ok && conn.InstallationID > 0 {
+			if !ok {
+				if connErr != nil {
+					return nil, huma.Error500InternalServerError("failed to load github connection")
+				}
+				continue
+			}
+			if connErr != nil {
+				return nil, huma.Error409Conflict("github connection expired; reconnect your github account")
+			}
+			if conn.InstallationID > 0 {
 				activeConn = conn
 				hasConn = true
 				break
@@ -584,6 +598,10 @@ func (s *Server) humaPutProjectGitHubLink(ctx context.Context, input *putProject
 			if installationID > 0 && installationID != activeConn.InstallationID {
 				installations, instErr := s.activeGitHubClient().ListUserInstallations(ctx, activeConn.AccessToken)
 				if instErr != nil {
+					var apiErr *githubapp.APIError
+					if errors.As(instErr, &apiErr) && (apiErr.StatusCode == http.StatusUnauthorized || apiErr.StatusCode == http.StatusForbidden) {
+						return nil, huma.Error409Conflict("github connection expired; reconnect your github account")
+					}
 					if s.logger != nil {
 						s.logger.Error("verify user installations for project link failed", "error", instErr)
 					}
@@ -605,6 +623,10 @@ func (s *Server) humaPutProjectGitHubLink(ctx context.Context, input *putProject
 
 			repos, repoErr := s.activeGitHubClient().ListUserInstallationRepositories(ctx, activeConn.AccessToken, targetInstallationID)
 			if repoErr != nil {
+				var apiErr *githubapp.APIError
+				if errors.As(repoErr, &apiErr) && (apiErr.StatusCode == http.StatusUnauthorized || apiErr.StatusCode == http.StatusForbidden) {
+					return nil, huma.Error409Conflict("github connection expired; reconnect your github account")
+				}
 				if s.logger != nil {
 					s.logger.Error("verify repository access for project link failed", "error", repoErr)
 				}
@@ -615,6 +637,7 @@ func (s *Server) humaPutProjectGitHubLink(ctx context.Context, input *putProject
 				if strings.EqualFold(repo.FullName, canonicalRepo) {
 					canonicalRepo = repo.FullName
 					installationID = targetInstallationID
+					verifiedAppID = app.AppID
 					matched = true
 					break
 				}
@@ -622,18 +645,19 @@ func (s *Server) humaPutProjectGitHubLink(ctx context.Context, input *putProject
 			if !matched {
 				return nil, huma.Error422UnprocessableEntity(fmt.Sprintf("repository %q is not accessible to github installation %d", canonicalRepo, targetInstallationID))
 			}
+		} else if isDeviceCaller {
+			return nil, huma.Error409Conflict("connect a github account before linking a project repository")
 		}
 	}
 
-	var linkAppID int64
-	if app != nil && installationID > 0 {
-		linkAppID = app.AppID
+	if !hasConn && installationID > 0 {
+		return nil, huma.Error422UnprocessableEntity("installation_id cannot be set without an active verified github connection")
 	}
 
 	saved, err := s.store.PutProjectGitHubLink(ctx, model.ProjectGitHubLink{
 		ProjectID:        project.ID,
 		Repo:             canonicalRepo,
-		AppID:            linkAppID,
+		AppID:            verifiedAppID,
 		InstallationID:   installationID,
 		DefaultLabels:    labels,
 		DefaultAssignees: assignees,

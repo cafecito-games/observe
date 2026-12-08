@@ -274,7 +274,7 @@ func (c *Client) postOAuthTokenForm(ctx context.Context, form url.Values) (*OAut
 
 	response, err := c.httpClient.Do(request)
 	if err != nil {
-		return nil, fmt.Errorf("request github oauth token: %w", err)
+		return nil, fmt.Errorf("request github oauth token: %w", sanitizeTransportError(err))
 	}
 	defer func() { _ = response.Body.Close() }()
 
@@ -641,7 +641,7 @@ func (c *Client) doAPIRequestWithHeaders(
 
 	response, err := c.httpClient.Do(request)
 	if err != nil {
-		return nil, nil, fmt.Errorf("github api request failed: %w", err)
+		return nil, nil, fmt.Errorf("github api request failed: %w", sanitizeTransportError(err))
 	}
 	defer func() { _ = response.Body.Close() }()
 
@@ -687,6 +687,17 @@ func parseGitHubAPIError(statusCode int, rawBody []byte) *APIError {
 		apiErr.Message = http.StatusText(statusCode)
 	}
 	return apiErr
+}
+
+func sanitizeTransportError(err error) error {
+	var urlErr *url.Error
+	if errors.As(err, &urlErr) && urlErr.Err != nil {
+		if urlErr.Op != "" {
+			return fmt.Errorf("%s failed: %w", urlErr.Op, urlErr.Err)
+		}
+		return urlErr.Err
+	}
+	return err
 }
 
 // FormatInt64 formats an int64 in base 10.

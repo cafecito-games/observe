@@ -410,3 +410,15 @@ func TestClient_PaginatesBeyond1000Repositories(t *testing.T) {
 	require.Len(t, patRepos, totalRepos)
 	assert.Equal(t, "cafecito-games/repo-1150", patRepos[totalRepos-1].FullName)
 }
+
+func TestClient_TransportErrorRedactsManifestConversionCode(t *testing.T) {
+	closedSrv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	closedURL := closedSrv.URL
+	closedSrv.Close()
+
+	client := NewClient(WithAPIBaseURL(closedURL), WithWebBaseURL(closedURL))
+	secretCode := "secret-one-time-manifest-code-xyz"
+	_, err := client.ConvertManifest(context.Background(), secretCode)
+	require.Error(t, err)
+	assert.NotContains(t, err.Error(), secretCode, "transport error must not expose manifest conversion code")
+}
