@@ -52,12 +52,12 @@ type stateKey struct {
 
 // Evaluator periodically evaluates configured alert rules and delivers notifications.
 type Evaluator struct {
-	cfg      config.AlertsConfig
-	backend  model.QueryBackend
-	store    model.AlertStore
-	notifier Notifier
-	clock    func() time.Time
-	logger   *slog.Logger
+	cfg       config.AlertsConfig
+	backend   model.QueryBackend
+	store     model.AlertStore
+	notifiers *NotifierRegistry
+	clock     func() time.Time
+	logger    *slog.Logger
 
 	mu     sync.Mutex
 	loaded bool
@@ -69,20 +69,20 @@ func NewEvaluator(
 	cfg config.AlertsConfig,
 	backend model.QueryBackend,
 	store model.AlertStore,
-	notifier Notifier,
+	notifiers *NotifierRegistry,
 	opts ...EvaluatorOption,
 ) *Evaluator {
-	if notifier == nil {
-		notifier = NoopNotifier{}
+	if notifiers == nil {
+		notifiers = NewSingleNotifierRegistry(NoopNotifier{})
 	}
 	eval := &Evaluator{
-		cfg:      cfg,
-		backend:  backend,
-		store:    store,
-		notifier: notifier,
-		clock:    func() time.Time { return time.Now().UTC() },
-		logger:   slog.Default(),
-		states:   make(map[stateKey]model.AlertState),
+		cfg:       cfg,
+		backend:   backend,
+		store:     store,
+		notifiers: notifiers,
+		clock:     func() time.Time { return time.Now().UTC() },
+		logger:    slog.Default(),
+		states:    make(map[stateKey]model.AlertState),
 	}
 	for _, opt := range opts {
 		if opt != nil {
@@ -152,11 +152,21 @@ func (e *Evaluator) TestRule(ctx context.Context, ruleID string) error {
 		threshold = &val
 	}
 
+	notifier, destination, ok := e.notifiers.Resolve(rule.Notify)
+	if !ok {
+		e.logger.Error("alert notification destination not found",
+			"rule_id", rule.ID,
+			"destination", rule.Notify,
+		)
+		return fmt.Errorf("unknown notifier destination %q for rule %q", rule.Notify, rule.ID)
+	}
+
 	event := Notification{
 		RuleID:        rule.ID,
 		RuleType:      rule.Type,
 		Severity:      effectiveSeverity(rule.Severity),
 		Project:       rule.Project,
+		Destination:   destination,
 		Transition:    TransitionTest,
 		Threshold:     threshold,
 		Operator:      rule.Op,
@@ -165,7 +175,7 @@ func (e *Evaluator) TestRule(ctx context.Context, ruleID string) error {
 		MentionRoleID: rule.MentionRoleID,
 		Timestamp:     e.clock().UTC(),
 	}
-	return e.notifier.Notify(ctx, event)
+	return notifier.Notify(ctx, event)
 }
 
 func (e *Evaluator) findRule(ruleID string) (config.AlertRuleEntry, bool) {
@@ -613,27 +623,38 @@ func (e *Evaluator) applyEvaluationLocked(ctx context.Context, out evalOutcome) 
 		notifyErr   error
 	)
 	if shouldNotify {
-		notif := Notification{
-			RuleID:        out.rule.ID,
-			RuleType:      out.rule.Type,
-			Severity:      effectiveSeverity(out.rule.Severity),
-			Project:       out.rule.Project,
-			GroupKey:      out.groupKey,
-			Transition:    notifyTransition,
-			ObservedValue: cloneFloatPtr(out.observed),
-			Threshold:     cloneFloatPtr(out.threshold),
-			Operator:      out.operator,
-			Summary:       out.summary,
-			TriageCommand: buildTriageCommand(out.rule, out.groupKey),
-			MentionRoleID: out.rule.MentionRoleID,
-			Timestamp:     out.now,
-		}
-		if err := e.notifier.Notify(ctx, notif); err != nil {
-			notifyErr = err
-			notifyError = err.Error()
+		notifier, destination, ok := e.notifiers.Resolve(out.rule.Notify)
+		if !ok {
+			notifyErr = fmt.Errorf("unknown notifier destination %q for rule %q", out.rule.Notify, out.rule.ID)
+			notifyError = notifyErr.Error()
+			e.logger.Error("alert notification destination not found",
+				"rule_id", out.rule.ID,
+				"destination", out.rule.Notify,
+			)
 		} else {
-			notified = true
-			next.LastNotified = out.now
+			notif := Notification{
+				RuleID:        out.rule.ID,
+				RuleType:      out.rule.Type,
+				Severity:      effectiveSeverity(out.rule.Severity),
+				Project:       out.rule.Project,
+				GroupKey:      out.groupKey,
+				Destination:   destination,
+				Transition:    notifyTransition,
+				ObservedValue: cloneFloatPtr(out.observed),
+				Threshold:     cloneFloatPtr(out.threshold),
+				Operator:      out.operator,
+				Summary:       out.summary,
+				TriageCommand: buildTriageCommand(out.rule, out.groupKey),
+				MentionRoleID: out.rule.MentionRoleID,
+				Timestamp:     out.now,
+			}
+			if err := notifier.Notify(ctx, notif); err != nil {
+				notifyErr = err
+				notifyError = err.Error()
+			} else {
+				notified = true
+				next.LastNotified = out.now
+			}
 		}
 	}
 

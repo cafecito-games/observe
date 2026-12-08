@@ -57,12 +57,15 @@ func (app *cliApp) newServeCommand() *cobra.Command {
 				opts = append(opts, server.WithArchiver(archiver))
 			}
 
-			notifier := alerts.NewNotifier(cfg.Alerts.Notifier)
+			notifiers, err := alerts.NewNotifierRegistry(cfg.Alerts)
+			if err != nil {
+				return runtimeError(fmt.Errorf("initialize alert notifiers: %w", err))
+			}
 			evaluator := alerts.NewEvaluator(
 				cfg.Alerts,
 				store,
 				store,
-				notifier,
+				notifiers,
 				alerts.WithLogger(app.logger),
 			)
 			opts = append(opts, server.WithEvaluator(evaluator))

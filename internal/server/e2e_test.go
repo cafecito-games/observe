@@ -106,7 +106,7 @@ func TestEndToEndFullStack(t *testing.T) {
 	t.Cleanup(func() { _ = store.Close() })
 
 	notifier := &recordingNotifier{}
-	evaluator := alerts.NewEvaluator(cfg.Alerts, store, store, notifier)
+	evaluator := alerts.NewEvaluator(cfg.Alerts, store, store, alerts.NewSingleNotifierRegistry(notifier))
 
 	srv, err := New(cfg, store, WithEvaluator(evaluator))
 	require.NoError(t, err)
