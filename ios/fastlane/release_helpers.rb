@@ -17,7 +17,7 @@ module ObserveFastlane
 
   MARKETING_VERSION_PATTERN = /\A\d+(?:\.\d+){1,2}\z/.freeze
   BUILD_NUMBER_PATTERN = /\A[1-9]\d*\z/.freeze
-  PEM_HEADER = "-----BEGIN PRIVATE KEY-----"
+  PEM_HEADER_PATTERN = /-----BEGIN (?:[A-Z0-9 ]+ )?PRIVATE KEY-----/.freeze
 
   module_function
 
@@ -83,12 +83,11 @@ module ObserveFastlane
     if raw_path.empty? && !raw_content.empty?
       key_id = require_env(env, "APP_STORE_CONNECT_API_KEY_ID")
       issuer_id = require_env(env, "APP_STORE_CONNECT_API_KEY_ISSUER_ID")
-      is_base64 = !raw_content.include?(PEM_HEADER)
       return {
         key_id: key_id,
         issuer_id: issuer_id,
         key_content: raw_content,
-        is_key_content_base64: is_base64
+        is_key_content_base64: !pem_key_content?(raw_content)
       }
     end
 
@@ -132,7 +131,7 @@ module ObserveFastlane
       if payload.key?("is_key_content_base64") && !payload["is_key_content_base64"].nil?
         !!payload["is_key_content_base64"]
       else
-        !key_content.include?(PEM_HEADER)
+        !pem_key_content?(key_content)
       end
 
     params = {
@@ -178,6 +177,10 @@ module ObserveFastlane
       distribute_external: false,
       notify_external_testers: false
     }
+  end
+
+  def pem_key_content?(value)
+    PEM_HEADER_PATTERN.match?(value.to_s)
   end
 
   def require_env(env, key)

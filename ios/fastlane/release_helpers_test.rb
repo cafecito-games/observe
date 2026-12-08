@@ -129,7 +129,9 @@ class ObserveFastlaneReleaseHelpersTest < TEST_BASE_CLASS
   def test_resolve_api_key_params_supports_json_p8_and_content
     Dir.mktmpdir do |dir|
       pem = "-----BEGIN PRIVATE KEY-----\nraw\n-----END PRIVATE KEY-----"
+      ec_pem = "-----BEGIN EC PRIVATE KEY-----\necraw\n-----END EC PRIVATE KEY-----"
       json_pem_path = File.join(dir, "api_key.json")
+      json_ec_pem_path = File.join(dir, "api_key_ec.json")
       json_b64_path = File.join(dir, "api_key_b64.json")
       json_bad_path = File.join(dir, "bad.json")
       json_missing_path = File.join(dir, "missing.json")
@@ -144,6 +146,16 @@ class ObserveFastlaneReleaseHelpersTest < TEST_BASE_CLASS
             "key" => pem,
             "in_house" => false,
             "duration" => 1200
+          }
+        )
+      )
+      File.write(
+        json_ec_pem_path,
+        JSON.generate(
+          {
+            "key_id" => "JSONEC789",
+            "issuer_id" => "json-ec-issuer-uuid",
+            "key" => ec_pem
           }
         )
       )
@@ -172,6 +184,19 @@ class ObserveFastlaneReleaseHelpersTest < TEST_BASE_CLASS
         },
         ObserveFastlane.resolve_api_key_params(
           env: { "APP_STORE_CONNECT_API_KEY_PATH" => json_pem_path },
+          ios_dir: dir
+        )
+      )
+
+      assert_equal(
+        {
+          key_id: "JSONEC789",
+          issuer_id: "json-ec-issuer-uuid",
+          key_content: ec_pem,
+          is_key_content_base64: false
+        },
+        ObserveFastlane.resolve_api_key_params(
+          env: { "APP_STORE_CONNECT_API_KEY_PATH" => json_ec_pem_path },
           ios_dir: dir
         )
       )
@@ -250,6 +275,23 @@ class ObserveFastlaneReleaseHelpersTest < TEST_BASE_CLASS
             "APP_STORE_CONNECT_API_KEY_ID" => "TEST123456",
             "APP_STORE_CONNECT_API_KEY_ISSUER_ID" => "issuer-uuid",
             "APP_STORE_CONNECT_API_KEY_CONTENT" => pem
+          },
+          ios_dir: dir
+        )
+      )
+
+      assert_equal(
+        {
+          key_id: "TEST123456",
+          issuer_id: "issuer-uuid",
+          key_content: ec_pem,
+          is_key_content_base64: false
+        },
+        ObserveFastlane.resolve_api_key_params(
+          env: {
+            "APP_STORE_CONNECT_API_KEY_ID" => "TEST123456",
+            "APP_STORE_CONNECT_API_KEY_ISSUER_ID" => "issuer-uuid",
+            "APP_STORE_CONNECT_API_KEY_CONTENT" => ec_pem
           },
           ios_dir: dir
         )
