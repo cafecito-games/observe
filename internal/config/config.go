@@ -163,6 +163,129 @@ type AlertRuleEntry struct {
 	MentionRoleID  string            `yaml:"mention_role_id"`
 }
 
+// ApplyAlertRuleDefaults populates default severity, repeat_interval, and window
+// on a single alert rule when those fields are unset.
+func ApplyAlertRuleDefaults(rule *AlertRuleEntry) {
+	if rule == nil {
+		return
+	}
+	if rule.Severity == "" {
+		rule.Severity = "warning"
+	}
+	if rule.RepeatInterval == 0 {
+		rule.RepeatInterval = DefaultRepeatInterval
+	}
+	if rule.Window == 0 && (rule.Type == "metric_threshold" || rule.Type == "log_rate") {
+		rule.Window = time.Minute
+	}
+}
+
+// ValidateAlertRules validates a slice of alert rules. When destinations is
+// non-nil, every rule with a non-empty notify field must name one of the
+// provided destinations; when destinations is nil, destination existence checks
+// are skipped (used by offline CLI validation). qualify, when non-empty, is the
+// owning ruleset name included in error messages. When strictRuleIDs is true
+// (used for submitted alerts.yaml rule sets), rule IDs must not contain '/' and
+// must match the identifier pattern; when false (legacy observe.yaml rules),
+// only non-empty and unique IDs are required so existing deployments do not break.
+func ValidateAlertRules(rules []AlertRuleEntry, destinations []string, qualify string, strictRuleIDs bool) error {
+	var errs []error
+
+	var destSet map[string]struct{}
+	var sortedDestinations []string
+	if destinations != nil {
+		destSet = make(map[string]struct{}, len(destinations))
+		for _, dest := range destinations {
+			if _, exists := destSet[dest]; !exists {
+				destSet[dest] = struct{}{}
+				sortedDestinations = append(sortedDestinations, dest)
+			}
+		}
+		slices.Sort(sortedDestinations)
+	}
+
+	seenRules := make(map[string]struct{}, len(rules))
+	for index, rule := range rules {
+		indexLabel := alertRuleIndexLabel(qualify, index)
+		if strings.TrimSpace(rule.ID) == "" {
+			errs = append(errs, fmt.Errorf("%s: id is required", indexLabel))
+			continue
+		}
+		if strictRuleIDs {
+			if strings.Contains(rule.ID, "/") {
+				errs = append(errs, fmt.Errorf("%s: rule id %q must not contain '/'", indexLabel, rule.ID))
+			} else if !IsValidNotifierName(rule.ID) {
+				errs = append(errs, fmt.Errorf("%s: invalid rule id %q (must match %s)", indexLabel, rule.ID, notifierNamePattern.String()))
+			}
+		}
+		if _, exists := seenRules[rule.ID]; exists {
+			errs = append(errs, fmt.Errorf("%s: duplicate rule id %q", indexLabel, rule.ID))
+		}
+		seenRules[rule.ID] = struct{}{}
+
+		label := alertRuleLabel(qualify, rule.ID)
+		if destSet != nil && rule.Notify != "" {
+			if _, exists := destSet[rule.Notify]; !exists {
+				if len(sortedDestinations) > 0 {
+					errs = append(errs, fmt.Errorf("%s: notify %q is not a configured notifier (valid: %s)", label, rule.Notify, strings.Join(sortedDestinations, ", ")))
+				} else {
+					errs = append(errs, fmt.Errorf("%s: notify %q is not a configured notifier (none configured)", label, rule.Notify))
+				}
+			}
+		}
+
+		if rule.Window < 0 {
+			errs = append(errs, fmt.Errorf("%s: window must not be negative", label))
+		}
+		if rule.For < 0 {
+			errs = append(errs, fmt.Errorf("%s: for must not be negative", label))
+		}
+		if rule.RepeatInterval < 0 {
+			errs = append(errs, fmt.Errorf("%s: repeat_interval must not be negative", label))
+		}
+
+		switch rule.Type {
+		case "metric_threshold":
+			if rule.Metric == "" {
+				errs = append(errs, fmt.Errorf("%s: metric is required", label))
+			}
+			if rule.Agg == "" {
+				errs = append(errs, fmt.Errorf("%s: agg is required", label))
+			}
+			if !slices.Contains([]string{">", ">=", "<", "<=", "=="}, rule.Op) {
+				errs = append(errs, fmt.Errorf("%s: invalid op %q", label, rule.Op))
+			}
+		case "log_rate":
+			if !slices.Contains([]string{">", ">=", "<", "<=", "=="}, rule.Op) {
+				errs = append(errs, fmt.Errorf("%s: invalid op %q", label, rule.Op))
+			}
+		case "new_issue":
+		case "absence":
+			if rule.Metric == "" {
+				errs = append(errs, fmt.Errorf("%s: metric is required for absence rule", label))
+			}
+		default:
+			errs = append(errs, fmt.Errorf("%s: unknown rule type %q", label, rule.Type))
+		}
+	}
+
+	return errors.Join(errs...)
+}
+
+func alertRuleIndexLabel(qualify string, index int) string {
+	if qualify != "" {
+		return fmt.Sprintf("ruleset %q rules[%d]", qualify, index)
+	}
+	return fmt.Sprintf("alerts.rules[%d]", index)
+}
+
+func alertRuleLabel(qualify, ruleID string) string {
+	if qualify != "" {
+		return fmt.Sprintf("alerts.rules[%s/%s]", qualify, ruleID)
+	}
+	return fmt.Sprintf("alerts.rules[%s]", ruleID)
+}
+
 // Load reads and validates a YAML configuration file, resolving secret env vars.
 func Load(path string) (*Config, error) {
 	data, err := os.ReadFile(path)
@@ -288,16 +411,7 @@ func (c *Config) applyDefaults(lookupEnv func(string) string) {
 	}
 
 	for index := range c.Alerts.Rules {
-		rule := &c.Alerts.Rules[index]
-		if rule.Severity == "" {
-			rule.Severity = "warning"
-		}
-		if rule.RepeatInterval <= 0 {
-			rule.RepeatInterval = DefaultRepeatInterval
-		}
-		if rule.Window <= 0 && (rule.Type == "metric_threshold" || rule.Type == "log_rate") {
-			rule.Window = time.Minute
-		}
+		ApplyAlertRuleDefaults(&c.Alerts.Rules[index])
 	}
 }
 
@@ -427,50 +541,8 @@ func (c *Config) Validate() error {
 		}
 	}
 
-	seenRules := make(map[string]struct{}, len(c.Alerts.Rules))
-	for index, rule := range c.Alerts.Rules {
-		if rule.ID == "" {
-			errs = append(errs, fmt.Errorf("alerts.rules[%d]: id is required", index))
-			continue
-		}
-		if _, exists := seenRules[rule.ID]; exists {
-			errs = append(errs, fmt.Errorf("alerts.rules[%d]: duplicate rule id %q", index, rule.ID))
-		}
-		seenRules[rule.ID] = struct{}{}
-
-		if rule.Notify != "" {
-			if _, exists := notifiers[rule.Notify]; !exists {
-				if len(validNotifierNames) > 0 {
-					errs = append(errs, fmt.Errorf("alerts.rules[%s]: notify %q is not a configured notifier (valid: %s)", rule.ID, rule.Notify, strings.Join(validNotifierNames, ", ")))
-				} else {
-					errs = append(errs, fmt.Errorf("alerts.rules[%s]: notify %q is not a configured notifier (none configured)", rule.ID, rule.Notify))
-				}
-			}
-		}
-
-		switch rule.Type {
-		case "metric_threshold":
-			if rule.Metric == "" {
-				errs = append(errs, fmt.Errorf("alerts.rules[%s]: metric is required", rule.ID))
-			}
-			if rule.Agg == "" {
-				errs = append(errs, fmt.Errorf("alerts.rules[%s]: agg is required", rule.ID))
-			}
-			if !slices.Contains([]string{">", ">=", "<", "<=", "=="}, rule.Op) {
-				errs = append(errs, fmt.Errorf("alerts.rules[%s]: invalid op %q", rule.ID, rule.Op))
-			}
-		case "log_rate":
-			if !slices.Contains([]string{">", ">=", "<", "<=", "=="}, rule.Op) {
-				errs = append(errs, fmt.Errorf("alerts.rules[%s]: invalid op %q", rule.ID, rule.Op))
-			}
-		case "new_issue":
-		case "absence":
-			if rule.Metric == "" {
-				errs = append(errs, fmt.Errorf("alerts.rules[%s]: metric is required for absence rule", rule.ID))
-			}
-		default:
-			errs = append(errs, fmt.Errorf("alerts.rules[%s]: unknown rule type %q", rule.ID, rule.Type))
-		}
+	if err := ValidateAlertRules(c.Alerts.Rules, validNotifierNames, "", false); err != nil {
+		errs = append(errs, err)
 	}
 
 	return errors.Join(errs...)

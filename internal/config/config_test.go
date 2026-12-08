@@ -654,3 +654,49 @@ func TestAlertRuleEntry_NotifyRoundTrip(t *testing.T) {
 	assert.InDelta(t, original.Threshold, decoded.Threshold, 1e-9)
 	assert.Equal(t, original.Notify, decoded.Notify)
 }
+
+func TestParse_LegacyRuleIDsRemainValid(t *testing.T) {
+	baseHeader := `
+server:
+  query_token: static-secret
+projects:
+  - id: "1"
+    public_keys: ["k1"]
+`
+
+	t.Run("existing observe.yaml rule ids with uppercase, dots, or slashes remain accepted", func(t *testing.T) {
+		yamlData := baseHeader + `
+alerts:
+  notifier:
+    type: noop
+  rules:
+    - id: HighErrors
+      type: new_issue
+    - id: latency.p99
+      type: new_issue
+    - id: team/high-error-rate
+      type: new_issue
+`
+		cfg, err := Parse([]byte(yamlData), func(string) string { return "" })
+		require.NoError(t, err)
+		require.Len(t, cfg.Alerts.Rules, 3)
+	})
+
+	t.Run("missing and duplicate rule ids still fail", func(t *testing.T) {
+		yamlData := baseHeader + `
+alerts:
+  notifier:
+    type: noop
+  rules:
+    - type: new_issue
+    - id: dup-rule
+      type: new_issue
+    - id: dup-rule
+      type: new_issue
+`
+		_, err := Parse([]byte(yamlData), func(string) string { return "" })
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "id is required")
+		assert.Contains(t, err.Error(), "duplicate rule id")
+	})
+}
