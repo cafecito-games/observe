@@ -6,7 +6,9 @@ package config
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"os"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -26,9 +28,17 @@ const (
 	DefaultAlertEvalInterval   = 15 * time.Second
 	DefaultRepeatInterval      = time.Hour
 	DefaultVoxBin              = "vox"
+	DefaultNotifierName        = "default"
 	DefaultQueueSize           = 2048
 	QueryAuthNone              = "none"
 )
+
+var notifierNamePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
+
+// IsValidNotifierName reports whether name matches the allowed notifier destination pattern.
+func IsValidNotifierName(name string) bool {
+	return notifierNamePattern.MatchString(name)
+}
 
 // Config is the root configuration for Observe.
 type Config struct {
@@ -101,9 +111,13 @@ func (p ProjectConfig) ShouldStripIP() bool {
 
 // AlertsConfig configures rule evaluation and Discord notification via vox.
 type AlertsConfig struct {
-	EvalInterval time.Duration    `yaml:"eval_interval"`
-	Notifier     NotifierConfig   `yaml:"notifier"`
-	Rules        []AlertRuleEntry `yaml:"rules"`
+	EvalInterval time.Duration             `yaml:"eval_interval"`
+	Notifier     NotifierConfig            `yaml:"notifier"`
+	Notifiers    map[string]NotifierConfig `yaml:"notifiers"`
+	Rules        []AlertRuleEntry          `yaml:"rules"`
+
+	singularNotifierConflict bool
+	singularNotifierApplied  bool
 }
 
 // NotifierConfig configures how alert notifications are delivered.
@@ -116,6 +130,11 @@ type NotifierConfig struct {
 	BotToken      string `yaml:"bot_token"`       // direct override (tests)
 	BotTokenEnv   string `yaml:"bot_token_env"`   // env var carrying DISCORD_BOT_TOKEN
 	ChannelID     string `yaml:"channel_id"`      // required in bot mode
+	Default       bool   `yaml:"default"`         // marks this destination as the default
+}
+
+func (n NotifierConfig) isZero() bool {
+	return n == (NotifierConfig{})
 }
 
 // AlertRuleEntry defines a single declarative alert rule.
@@ -138,6 +157,7 @@ type AlertRuleEntry struct {
 	For            time.Duration     `yaml:"for"`
 	RepeatInterval time.Duration     `yaml:"repeat_interval"`
 	NotifyResolved bool              `yaml:"notify_resolved"`
+	Notify         string            `yaml:"notify"`
 	MentionRoleID  string            `yaml:"mention_role_id"`
 }
 
@@ -228,26 +248,36 @@ func (c *Config) applyDefaults(lookupEnv func(string) string) {
 	if c.Alerts.EvalInterval <= 0 {
 		c.Alerts.EvalInterval = DefaultAlertEvalInterval
 	}
-	if c.Alerts.Notifier.Type == "" {
+	hasSingularNotifier := !c.Alerts.Notifier.isZero()
+	_, hasDefaultKey := c.Alerts.Notifiers[DefaultNotifierName]
+
+	if hasSingularNotifier && hasDefaultKey {
+		c.Alerts.singularNotifierConflict = true
+		applyNotifierDefaults(&c.Alerts.Notifier, lookupEnv, "vox")
+	} else if hasSingularNotifier {
+		applyNotifierDefaults(&c.Alerts.Notifier, lookupEnv, "vox")
+		c.Alerts.Notifier.Default = true
+		if c.Alerts.Notifiers == nil {
+			c.Alerts.Notifiers = make(map[string]NotifierConfig, 1)
+		}
+		c.Alerts.Notifiers[DefaultNotifierName] = c.Alerts.Notifier
+		c.Alerts.singularNotifierApplied = true
+	} else if len(c.Alerts.Notifiers) == 0 {
+		defaultType := "noop"
 		if len(c.Alerts.Rules) > 0 {
-			c.Alerts.Notifier.Type = "vox"
-		} else {
-			c.Alerts.Notifier.Type = "noop"
+			defaultType = "vox"
 		}
+		applyNotifierDefaults(&c.Alerts.Notifier, lookupEnv, defaultType)
+		c.Alerts.Notifier.Default = true
+		c.Alerts.Notifiers = map[string]NotifierConfig{
+			DefaultNotifierName: c.Alerts.Notifier,
+		}
+		c.Alerts.singularNotifierApplied = true
 	}
-	if c.Alerts.Notifier.Type == "vox" {
-		if c.Alerts.Notifier.Mode == "" {
-			c.Alerts.Notifier.Mode = "webhook"
-		}
-		if c.Alerts.Notifier.VoxBin == "" {
-			c.Alerts.Notifier.VoxBin = DefaultVoxBin
-		}
-		if c.Alerts.Notifier.WebhookURL == "" && c.Alerts.Notifier.WebhookURLEnv != "" {
-			c.Alerts.Notifier.WebhookURL = strings.TrimSpace(lookupEnv(c.Alerts.Notifier.WebhookURLEnv))
-		}
-		if c.Alerts.Notifier.BotToken == "" && c.Alerts.Notifier.BotTokenEnv != "" {
-			c.Alerts.Notifier.BotToken = strings.TrimSpace(lookupEnv(c.Alerts.Notifier.BotTokenEnv))
-		}
+
+	for name, notifier := range c.Alerts.Notifiers {
+		applyNotifierDefaults(&notifier, lookupEnv, "vox")
+		c.Alerts.Notifiers[name] = notifier
 	}
 
 	for index := range c.Alerts.Rules {
@@ -336,20 +366,52 @@ func (c *Config) Validate() error {
 		}
 	}
 
-	switch c.Alerts.Notifier.Type {
-	case "noop":
-	case "vox":
-		switch c.Alerts.Notifier.Mode {
-		case "webhook":
-		case "bot":
-			if c.Alerts.Notifier.ChannelID == "" {
-				errs = append(errs, errors.New("alerts.notifier.channel_id is required in bot mode"))
-			}
-		default:
-			errs = append(errs, fmt.Errorf("alerts.notifier.mode %q must be webhook or bot", c.Alerts.Notifier.Mode))
+	notifiers := c.Alerts.Notifiers
+	if c.Alerts.singularNotifierConflict {
+		errs = append(errs, errors.New("alerts.notifier and alerts.notifiers.default cannot both be set"))
+	} else if !c.Alerts.singularNotifierApplied && !c.Alerts.Notifier.isZero() {
+		if _, hasDefault := notifiers[DefaultNotifierName]; hasDefault {
+			errs = append(errs, errors.New("alerts.notifier and alerts.notifiers.default cannot both be set"))
+		} else {
+			merged := make(map[string]NotifierConfig, len(notifiers)+1)
+			maps.Copy(merged, notifiers)
+			singular := c.Alerts.Notifier
+			singular.Default = true
+			merged[DefaultNotifierName] = singular
+			notifiers = merged
 		}
-	default:
-		errs = append(errs, fmt.Errorf("alerts.notifier.type %q must be vox or noop", c.Alerts.Notifier.Type))
+	}
+
+	validNotifierNames := make([]string, 0, len(notifiers))
+	if len(notifiers) == 0 {
+		errs = append(errs, validateNotifier("alerts.notifier", c.Alerts.Notifier)...)
+	} else {
+		names := make([]string, 0, len(notifiers))
+		for name := range notifiers {
+			names = append(names, name)
+		}
+		slices.Sort(names)
+
+		var defaultNames []string
+		for _, name := range names {
+			if !IsValidNotifierName(name) {
+				errs = append(errs, fmt.Errorf("alerts.notifiers[%q]: invalid notifier name (must match %s)", name, notifierNamePattern.String()))
+			} else {
+				validNotifierNames = append(validNotifierNames, name)
+			}
+			notifier := notifiers[name]
+			if notifier.Default {
+				defaultNames = append(defaultNames, name)
+			}
+			errs = append(errs, validateNotifier(fmt.Sprintf("alerts.notifiers[%s]", name), notifier)...)
+		}
+		switch len(defaultNames) {
+		case 0:
+			errs = append(errs, errors.New("alerts.notifiers: exactly one notifier must have default: true (none configured)"))
+		case 1:
+		default:
+			errs = append(errs, fmt.Errorf("alerts.notifiers: exactly one notifier must have default: true (multiple configured: %s)", strings.Join(defaultNames, ", ")))
+		}
 	}
 
 	seenRules := make(map[string]struct{}, len(c.Alerts.Rules))
@@ -362,6 +424,16 @@ func (c *Config) Validate() error {
 			errs = append(errs, fmt.Errorf("alerts.rules[%d]: duplicate rule id %q", index, rule.ID))
 		}
 		seenRules[rule.ID] = struct{}{}
+
+		if rule.Notify != "" {
+			if _, exists := notifiers[rule.Notify]; !exists {
+				if len(validNotifierNames) > 0 {
+					errs = append(errs, fmt.Errorf("alerts.rules[%s]: notify %q is not a configured notifier (valid: %s)", rule.ID, rule.Notify, strings.Join(validNotifierNames, ", ")))
+				} else {
+					errs = append(errs, fmt.Errorf("alerts.rules[%s]: notify %q is not a configured notifier (none configured)", rule.ID, rule.Notify))
+				}
+			}
+		}
 
 		switch rule.Type {
 		case "metric_threshold":
@@ -410,4 +482,59 @@ func (c *Config) ResolveProjectID(idOrSlug string) string {
 		return project.ID
 	}
 	return idOrSlug
+}
+
+func applyNotifierDefaults(notifier *NotifierConfig, lookupEnv func(string) string, defaultType string) {
+	notifier.Type = strings.TrimSpace(notifier.Type)
+	notifier.Mode = strings.TrimSpace(notifier.Mode)
+	notifier.VoxBin = strings.TrimSpace(notifier.VoxBin)
+	notifier.WebhookURL = strings.TrimSpace(notifier.WebhookURL)
+	notifier.WebhookURLEnv = strings.TrimSpace(notifier.WebhookURLEnv)
+	notifier.BotToken = strings.TrimSpace(notifier.BotToken)
+	notifier.BotTokenEnv = strings.TrimSpace(notifier.BotTokenEnv)
+	notifier.ChannelID = strings.TrimSpace(notifier.ChannelID)
+
+	if notifier.Type == "" {
+		notifier.Type = defaultType
+	}
+	if notifier.Type == "vox" {
+		if notifier.Mode == "" {
+			notifier.Mode = "webhook"
+		}
+		if notifier.VoxBin == "" {
+			notifier.VoxBin = DefaultVoxBin
+		}
+		if notifier.WebhookURL == "" && notifier.WebhookURLEnv != "" {
+			notifier.WebhookURL = strings.TrimSpace(lookupEnv(notifier.WebhookURLEnv))
+		}
+		if notifier.BotToken == "" && notifier.BotTokenEnv != "" {
+			notifier.BotToken = strings.TrimSpace(lookupEnv(notifier.BotTokenEnv))
+		}
+	}
+}
+
+func validateNotifier(prefix string, notifier NotifierConfig) []error {
+	var errs []error
+	switch notifier.Type {
+	case "noop":
+	case "vox":
+		switch notifier.Mode {
+		case "webhook":
+		case "bot":
+			if notifier.ChannelID == "" {
+				errs = append(errs, fmt.Errorf("%s.channel_id is required in bot mode", prefix))
+			}
+		default:
+			errs = append(errs, fmt.Errorf("%s.mode %q must be webhook or bot", prefix, notifier.Mode))
+		}
+		if notifier.WebhookURLEnv != "" && notifier.WebhookURL == "" {
+			errs = append(errs, fmt.Errorf("%s.webhook_url_env names %s, which is unset or empty", prefix, notifier.WebhookURLEnv))
+		}
+		if notifier.BotTokenEnv != "" && notifier.BotToken == "" {
+			errs = append(errs, fmt.Errorf("%s.bot_token_env names %s, which is unset or empty", prefix, notifier.BotTokenEnv))
+		}
+	default:
+		errs = append(errs, fmt.Errorf("%s.type %q must be vox or noop", prefix, notifier.Type))
+	}
+	return errs
 }

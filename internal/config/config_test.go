@@ -4,11 +4,13 @@
 package config
 
 import (
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gopkg.in/yaml.v3"
 )
 
 func TestParse_ValidWithEnvResolution(t *testing.T) {
@@ -57,6 +59,11 @@ alerts:
 	assert.Equal(t, time.Minute, cfg.Alerts.Rules[0].Window)
 	assert.Equal(t, DefaultRepeatInterval, cfg.Alerts.Rules[0].RepeatInterval)
 	assert.Equal(t, "https://discord.com/api/webhooks/1/2", cfg.Alerts.Notifier.WebhookURL)
+	require.Len(t, cfg.Alerts.Notifiers, 1)
+	defaultNotifier, ok := cfg.Alerts.Notifiers[DefaultNotifierName]
+	require.True(t, ok)
+	assert.True(t, defaultNotifier.Default)
+	assert.Equal(t, "https://discord.com/api/webhooks/1/2", defaultNotifier.WebhookURL)
 }
 
 func TestParse_FailsClosedOnInvalidConfig(t *testing.T) {
@@ -192,4 +199,367 @@ projects:
 	assert.Contains(t, err.Error(), "projects[0] (1): at least one public key is required")
 	assert.Contains(t, err.Error(), "OBSERVE_KEY_PRIMARY")
 	assert.Contains(t, err.Error(), "OBSERVE_KEY_ROTATED")
+}
+
+func TestParse_NamedNotifiersAndRuleNotify(t *testing.T) {
+	yamlData := `
+server:
+  query_token: static-secret
+projects:
+  - id: "1"
+    slug: game-server
+    public_keys: ["k1"]
+alerts:
+  eval_interval: 30s
+  notifiers:
+    game-alerts:
+      type: vox
+      webhook_url_env: DISCORD_GAME_ALERTS_WEBHOOK
+      default: true
+    infra-critical:
+      mode: bot
+      bot_token_env: DISCORD_BOT_TOKEN
+      channel_id: "1234567890"
+    silent:
+      type: noop
+  rules:
+    - id: high-error-rate
+      type: log_rate
+      op: ">"
+      threshold: 20
+      notify: infra-critical
+    - id: slow-tick
+      type: metric_threshold
+      metric: game.tick.duration_ms
+      agg: p99
+      op: ">"
+      threshold: 45
+`
+	env := map[string]string{
+		"DISCORD_GAME_ALERTS_WEBHOOK": "https://discord.com/api/webhooks/game/1",
+		"DISCORD_BOT_TOKEN":           "bot-secret-token",
+	}
+	cfg, err := Parse([]byte(yamlData), func(key string) string { return env[key] })
+	require.NoError(t, err)
+	require.NoError(t, cfg.Validate())
+
+	require.Len(t, cfg.Alerts.Notifiers, 3)
+
+	gameAlerts := cfg.Alerts.Notifiers["game-alerts"]
+	assert.Equal(t, "vox", gameAlerts.Type)
+	assert.Equal(t, "webhook", gameAlerts.Mode)
+	assert.Equal(t, DefaultVoxBin, gameAlerts.VoxBin)
+	assert.Equal(t, "https://discord.com/api/webhooks/game/1", gameAlerts.WebhookURL)
+	assert.True(t, gameAlerts.Default)
+
+	infraCritical := cfg.Alerts.Notifiers["infra-critical"]
+	assert.Equal(t, "vox", infraCritical.Type)
+	assert.Equal(t, "bot", infraCritical.Mode)
+	assert.Equal(t, DefaultVoxBin, infraCritical.VoxBin)
+	assert.Equal(t, "bot-secret-token", infraCritical.BotToken)
+	assert.Equal(t, "1234567890", infraCritical.ChannelID)
+	assert.False(t, infraCritical.Default)
+
+	silent := cfg.Alerts.Notifiers["silent"]
+	assert.Equal(t, "noop", silent.Type)
+	assert.False(t, silent.Default)
+
+	require.Len(t, cfg.Alerts.Rules, 2)
+	assert.Equal(t, "infra-critical", cfg.Alerts.Rules[0].Notify)
+	assert.Empty(t, cfg.Alerts.Rules[1].Notify)
+}
+
+func TestParse_SingularNotifierBackCompat(t *testing.T) {
+	yamlData := `
+server:
+  query_token: static-secret
+projects:
+  - id: "1"
+    public_keys: ["k1"]
+alerts:
+  notifier:
+    type: vox
+    mode: webhook
+    webhook_url_env: DISCORD_WEBHOOK_URL
+  rules:
+    - id: slow-tick
+      type: metric_threshold
+      metric: game.tick
+      agg: p99
+      op: ">"
+      threshold: 45
+      notify: default
+`
+	env := map[string]string{
+		"DISCORD_WEBHOOK_URL": "https://discord.com/api/webhooks/default/1",
+	}
+	cfg, err := Parse([]byte(yamlData), func(key string) string { return env[key] })
+	require.NoError(t, err)
+	require.NoError(t, cfg.Validate())
+
+	require.Len(t, cfg.Alerts.Notifiers, 1)
+	dest, ok := cfg.Alerts.Notifiers[DefaultNotifierName]
+	require.True(t, ok)
+	assert.True(t, dest.Default)
+	assert.Equal(t, "vox", dest.Type)
+	assert.Equal(t, "webhook", dest.Mode)
+	assert.Equal(t, DefaultVoxBin, dest.VoxBin)
+	assert.Equal(t, "https://discord.com/api/webhooks/default/1", dest.WebhookURL)
+	assert.Equal(t, dest, cfg.Alerts.Notifier)
+	assert.Equal(t, "default", cfg.Alerts.Rules[0].Notify)
+}
+
+func TestParse_SingularNotifierWithNonDefaultNamedNotifiers(t *testing.T) {
+	yamlData := `
+server:
+  query_token: static-secret
+projects:
+  - id: "1"
+    public_keys: ["k1"]
+alerts:
+  notifier:
+    type: noop
+  notifiers:
+    infra-critical:
+      type: noop
+`
+	cfg, err := Parse([]byte(yamlData), func(string) string { return "" })
+	require.NoError(t, err)
+	require.NoError(t, cfg.Validate())
+
+	require.Len(t, cfg.Alerts.Notifiers, 2)
+	assert.True(t, cfg.Alerts.Notifiers[DefaultNotifierName].Default)
+	assert.False(t, cfg.Alerts.Notifiers["infra-critical"].Default)
+}
+
+func TestParse_NamedNotifiersFailClosed(t *testing.T) {
+	baseHeader := `
+server:
+  query_token: static-secret
+projects:
+  - id: "1"
+    public_keys: ["k1"]
+`
+
+	t.Run("singular notifier and notifiers.default conflict", func(t *testing.T) {
+		yamlData := baseHeader + `
+alerts:
+  notifier:
+    type: noop
+  notifiers:
+    default:
+      type: noop
+      default: true
+`
+		_, err := Parse([]byte(yamlData), func(string) string { return "" })
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "alerts.notifier and alerts.notifiers.default cannot both be set")
+	})
+
+	t.Run("multiple defaults in notifiers map", func(t *testing.T) {
+		yamlData := baseHeader + `
+alerts:
+  notifiers:
+    alpha:
+      type: noop
+      default: true
+    beta:
+      type: noop
+      default: true
+`
+		_, err := Parse([]byte(yamlData), func(string) string { return "" })
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "exactly one notifier must have default: true")
+		assert.Contains(t, err.Error(), "alpha, beta")
+	})
+
+	t.Run("singular notifier plus another default in notifiers map", func(t *testing.T) {
+		yamlData := baseHeader + `
+alerts:
+  notifier:
+    type: noop
+  notifiers:
+    game-alerts:
+      type: noop
+      default: true
+`
+		_, err := Parse([]byte(yamlData), func(string) string { return "" })
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "exactly one notifier must have default: true")
+		assert.Contains(t, err.Error(), "default, game-alerts")
+	})
+
+	t.Run("non-empty notifiers map with no default", func(t *testing.T) {
+		yamlData := baseHeader + `
+alerts:
+  notifiers:
+    game-alerts:
+      type: noop
+    infra-critical:
+      type: noop
+`
+		_, err := Parse([]byte(yamlData), func(string) string { return "" })
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "exactly one notifier must have default: true (none configured)")
+	})
+
+	t.Run("invalid notifier destination names", func(t *testing.T) {
+		badNames := []string{
+			"Game-Alerts",
+			"-leading-hyphen",
+			"_leading_underscore",
+			"has/slash",
+			"has.dot",
+			"a" + strings.Repeat("b", 64),
+		}
+		for _, badName := range badNames {
+			t.Run(badName, func(t *testing.T) {
+				yamlData := baseHeader + `
+alerts:
+  notifiers:
+    "` + badName + `":
+      type: noop
+      default: true
+`
+				_, err := Parse([]byte(yamlData), func(string) string { return "" })
+				require.Error(t, err)
+				assert.Contains(t, err.Error(), "invalid notifier name")
+				assert.Contains(t, err.Error(), badName)
+			})
+		}
+	})
+
+	t.Run("valid boundary notifier name of length 64 succeeds", func(t *testing.T) {
+		validName := "a" + strings.Repeat("b", 63)
+		yamlData := baseHeader + `
+alerts:
+  notifiers:
+    ` + validName + `:
+      type: noop
+      default: true
+`
+		cfg, err := Parse([]byte(yamlData), func(string) string { return "" })
+		require.NoError(t, err)
+		assert.Contains(t, cfg.Alerts.Notifiers, validName)
+	})
+
+	t.Run("per-destination bot mode requires channel_id", func(t *testing.T) {
+		yamlData := baseHeader + `
+alerts:
+  notifiers:
+    infra-critical:
+      type: vox
+      mode: bot
+      bot_token: secret-bot-token
+      default: true
+`
+		_, err := Parse([]byte(yamlData), func(string) string { return "" })
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "alerts.notifiers[infra-critical].channel_id is required in bot mode")
+	})
+
+	t.Run("per-destination unset webhook_url_env fails", func(t *testing.T) {
+		yamlData := baseHeader + `
+alerts:
+  notifiers:
+    game-alerts:
+      type: vox
+      mode: webhook
+      webhook_url_env: DISCORD_GAME_WEBHOOK
+      default: true
+`
+		_, err := Parse([]byte(yamlData), func(string) string { return "" })
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "alerts.notifiers[game-alerts].webhook_url_env names DISCORD_GAME_WEBHOOK, which is unset or empty")
+	})
+
+	t.Run("per-destination whitespace-only bot_token_env fails", func(t *testing.T) {
+		yamlData := baseHeader + `
+alerts:
+  notifiers:
+    infra-critical:
+      type: vox
+      mode: bot
+      bot_token_env: DISCORD_BOT_TOKEN
+      channel_id: "12345"
+      default: true
+`
+		env := map[string]string{"DISCORD_BOT_TOKEN": "   "}
+		_, err := Parse([]byte(yamlData), func(key string) string { return env[key] })
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "alerts.notifiers[infra-critical].bot_token_env names DISCORD_BOT_TOKEN, which is unset or empty")
+	})
+
+	t.Run("rule referencing unknown notify destination lists valid names", func(t *testing.T) {
+		yamlData := baseHeader + `
+alerts:
+  notifiers:
+    infra-critical:
+      type: noop
+    game-alerts:
+      type: noop
+      default: true
+  rules:
+    - id: slow-tick
+      type: metric_threshold
+      metric: game.tick
+      agg: p99
+      op: ">"
+      threshold: 45
+      notify: missing-dest
+`
+		_, err := Parse([]byte(yamlData), func(string) string { return "" })
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), `alerts.rules[slow-tick]: notify "missing-dest" is not a configured notifier (valid: game-alerts, infra-critical)`)
+	})
+
+	t.Run("empty notifier destination name fails", func(t *testing.T) {
+		yamlData := baseHeader + `
+alerts:
+  notifiers:
+    "":
+      type: noop
+      default: true
+`
+		_, err := Parse([]byte(yamlData), func(string) string { return "" })
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "invalid notifier name")
+	})
+
+	t.Run("singular notifier unset webhook_url_env fails", func(t *testing.T) {
+		yamlData := baseHeader + `
+alerts:
+  notifier:
+    type: vox
+    mode: webhook
+    webhook_url_env: MISSING_WEBHOOK
+`
+		_, err := Parse([]byte(yamlData), func(string) string { return "" })
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "alerts.notifiers[default].webhook_url_env names MISSING_WEBHOOK, which is unset or empty")
+	})
+}
+
+func TestAlertRuleEntry_NotifyRoundTrip(t *testing.T) {
+	original := AlertRuleEntry{
+		ID:        "high-error-rate",
+		Type:      "log_rate",
+		Severity:  "critical",
+		Op:        ">",
+		Threshold: 20,
+		Notify:    "infra-critical",
+	}
+
+	raw, err := yaml.Marshal(original)
+	require.NoError(t, err)
+	assert.Contains(t, string(raw), "notify: infra-critical")
+
+	var decoded AlertRuleEntry
+	require.NoError(t, yaml.Unmarshal(raw, &decoded))
+	assert.Equal(t, original.ID, decoded.ID)
+	assert.Equal(t, original.Type, decoded.Type)
+	assert.Equal(t, original.Severity, decoded.Severity)
+	assert.Equal(t, original.Op, decoded.Op)
+	assert.InDelta(t, original.Threshold, decoded.Threshold, 1e-9)
+	assert.Equal(t, original.Notify, decoded.Notify)
 }
