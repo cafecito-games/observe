@@ -182,8 +182,11 @@ func ApplyAlertRuleDefaults(rule *AlertRuleEntry) {
 // non-nil, every rule with a non-empty notify field must name one of the
 // provided destinations; when destinations is nil, destination existence checks
 // are skipped (used by offline CLI validation). qualify, when non-empty, is the
-// owning ruleset name included in error messages.
-func ValidateAlertRules(rules []AlertRuleEntry, destinations []string, qualify string) error {
+// owning ruleset name included in error messages. When strictRuleIDs is true
+// (used for submitted alerts.yaml rule sets), rule IDs must not contain '/' and
+// must match the identifier pattern; when false (legacy observe.yaml rules),
+// only non-empty and unique IDs are required so existing deployments do not break.
+func ValidateAlertRules(rules []AlertRuleEntry, destinations []string, qualify string, strictRuleIDs bool) error {
 	var errs []error
 
 	var destSet map[string]struct{}
@@ -206,10 +209,12 @@ func ValidateAlertRules(rules []AlertRuleEntry, destinations []string, qualify s
 			errs = append(errs, fmt.Errorf("%s: id is required", indexLabel))
 			continue
 		}
-		if strings.Contains(rule.ID, "/") {
-			errs = append(errs, fmt.Errorf("%s: rule id %q must not contain '/'", indexLabel, rule.ID))
-		} else if !IsValidNotifierName(rule.ID) {
-			errs = append(errs, fmt.Errorf("%s: invalid rule id %q (must match %s)", indexLabel, rule.ID, notifierNamePattern.String()))
+		if strictRuleIDs {
+			if strings.Contains(rule.ID, "/") {
+				errs = append(errs, fmt.Errorf("%s: rule id %q must not contain '/'", indexLabel, rule.ID))
+			} else if !IsValidNotifierName(rule.ID) {
+				errs = append(errs, fmt.Errorf("%s: invalid rule id %q (must match %s)", indexLabel, rule.ID, notifierNamePattern.String()))
+			}
 		}
 		if _, exists := seenRules[rule.ID]; exists {
 			errs = append(errs, fmt.Errorf("%s: duplicate rule id %q", indexLabel, rule.ID))
@@ -523,7 +528,7 @@ func (c *Config) Validate() error {
 		}
 	}
 
-	if err := ValidateAlertRules(c.Alerts.Rules, validNotifierNames, ""); err != nil {
+	if err := ValidateAlertRules(c.Alerts.Rules, validNotifierNames, "", false); err != nil {
 		errs = append(errs, err)
 	}
 

@@ -87,7 +87,7 @@ func (f RuleSetFile) Validate(destinations []string) error {
 // destinations (an unknown destination is therefore a submit-time error, never
 // a local one). qualify is the ruleset name for error messages.
 func ValidateRules(rules []config.AlertRuleEntry, destinations []string, qualify string) error {
-	return config.ValidateAlertRules(rules, destinations, qualify)
+	return config.ValidateAlertRules(rules, destinations, qualify, true)
 }
 
 // QualifyRuleID returns the evaluator's effective ID for a submitted rule.

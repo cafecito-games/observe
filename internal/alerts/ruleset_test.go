@@ -424,3 +424,13 @@ func TestValidateRules_DestinationsHandling(t *testing.T) {
 func TestQualifyRuleID(t *testing.T) {
 	assert.Equal(t, "oakhaven-server/high-error-rate", QualifyRuleID("oakhaven-server", "high-error-rate"))
 }
+
+func TestValidateRules_StrictRuleIDsEvenWhenQualifyEmpty(t *testing.T) {
+	err := ValidateRules([]config.AlertRuleEntry{
+		{ID: "nested/rule", Type: "new_issue"},
+		{ID: "Bad-Rule", Type: "new_issue"},
+	}, nil, "")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "must not contain '/'")
+	assert.Contains(t, err.Error(), "invalid rule id")
+}

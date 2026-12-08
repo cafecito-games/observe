@@ -564,7 +564,7 @@ func TestAlertRuleEntry_NotifyRoundTrip(t *testing.T) {
 	assert.Equal(t, original.Notify, decoded.Notify)
 }
 
-func TestParse_RuleIDValidation(t *testing.T) {
+func TestParse_LegacyRuleIDsRemainValid(t *testing.T) {
 	baseHeader := `
 server:
   query_token: static-secret
@@ -573,31 +573,39 @@ projects:
     public_keys: ["k1"]
 `
 
-	t.Run("rule id containing slash is rejected", func(t *testing.T) {
+	t.Run("existing observe.yaml rule ids with uppercase, dots, or slashes remain accepted", func(t *testing.T) {
 		yamlData := baseHeader + `
 alerts:
   notifier:
     type: noop
   rules:
+    - id: HighErrors
+      type: new_issue
+    - id: latency.p99
+      type: new_issue
     - id: team/high-error-rate
       type: new_issue
 `
-		_, err := Parse([]byte(yamlData), func(string) string { return "" })
-		require.Error(t, err)
-		assert.Contains(t, err.Error(), "must not contain '/'")
+		cfg, err := Parse([]byte(yamlData), func(string) string { return "" })
+		require.NoError(t, err)
+		require.Len(t, cfg.Alerts.Rules, 3)
 	})
 
-	t.Run("invalid rule id pattern is rejected", func(t *testing.T) {
+	t.Run("missing and duplicate rule ids still fail", func(t *testing.T) {
 		yamlData := baseHeader + `
 alerts:
   notifier:
     type: noop
   rules:
-    - id: Bad_Rule
+    - type: new_issue
+    - id: dup-rule
+      type: new_issue
+    - id: dup-rule
       type: new_issue
 `
 		_, err := Parse([]byte(yamlData), func(string) string { return "" })
 		require.Error(t, err)
-		assert.Contains(t, err.Error(), "invalid rule id")
+		assert.Contains(t, err.Error(), "id is required")
+		assert.Contains(t, err.Error(), "duplicate rule id")
 	})
 }
