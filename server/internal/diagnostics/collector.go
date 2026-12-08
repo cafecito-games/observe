@@ -35,8 +35,8 @@ const (
 	MaxAttachmentExcerptBytes = 4096
 	// MaxInlineAttachmentFileSize caps attachment size eligible for reading into a text excerpt.
 	MaxInlineAttachmentFileSize = 64 << 10
-	// MaxQueryNoteBytes bounds the optional note query parameter on the GET preview endpoint.
-	MaxQueryNoteBytes = 8192
+	// MaxQueryNoteChars bounds the optional note query parameter on the GET preview endpoint in Unicode characters.
+	MaxQueryNoteChars = 8192
 
 	defaultRecentEventsLimit   = 10
 	defaultBreadcrumbLimit     = 25

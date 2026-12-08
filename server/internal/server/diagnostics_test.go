@@ -132,7 +132,11 @@ func TestGetIssueDiagnosticBundleEndpoint(t *testing.T) {
 		statusCode, _ = doGet(t, "/v1/issues/"+groupID+"/diagnostic-bundle?include_attachments=nope", cfg.Server.QueryToken)
 		assert.Equal(t, http.StatusBadRequest, statusCode)
 
-		oversizedNote := strings.Repeat("a", diagnostics.MaxQueryNoteBytes+1)
+		multiByteNote := strings.Repeat("🔥", 3000)
+		statusCode, _ = doGet(t, "/v1/issues/"+groupID+"/diagnostic-bundle?note="+url.QueryEscape(multiByteNote), cfg.Server.QueryToken)
+		assert.Equal(t, http.StatusOK, statusCode)
+
+		oversizedNote := strings.Repeat("a", diagnostics.MaxQueryNoteChars+1)
 		statusCode, _ = doGet(t, "/v1/issues/"+groupID+"/diagnostic-bundle?note="+oversizedNote, cfg.Server.QueryToken)
 		assert.Equal(t, http.StatusBadRequest, statusCode)
 	})

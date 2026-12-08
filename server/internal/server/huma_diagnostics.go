@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/danielgtaylor/huma/v2"
 
@@ -77,8 +78,8 @@ func (s *Server) humaGetIssueDiagnosticBundle(
 		return nil, huma.Error400BadRequest(err.Error())
 	}
 
-	if len(input.Note) > diagnostics.MaxQueryNoteBytes {
-		return nil, huma.Error400BadRequest(fmt.Sprintf("query parameter 'note' exceeds maximum length of %d bytes", diagnostics.MaxQueryNoteBytes))
+	if utf8.RuneCountInString(input.Note) > diagnostics.MaxQueryNoteChars {
+		return nil, huma.Error400BadRequest(fmt.Sprintf("query parameter 'note' exceeds maximum length of %d characters", diagnostics.MaxQueryNoteChars))
 	}
 
 	bundle, err := diagnostics.Build(ctx, s.store, groupID, diagnostics.Options{
