@@ -344,8 +344,8 @@ func TestIngestQueueFullReturns429(t *testing.T) {
 	require.NoError(t, err)
 
 	// Fill ingestQueue directly without starting workers to deterministically test backpressure.
-	srv.ingestQueue = make(chan *model.DecodedEnvelope, 1)
-	srv.ingestQueue <- &model.DecodedEnvelope{ProjectID: "1"}
+	srv.ingestQueue = make(chan queuedEnvelope, 1)
+	srv.ingestQueue <- queuedEnvelope{envelope: &model.DecodedEnvelope{ProjectID: "1"}}
 	srv.pendingIngest = 1
 
 	handler := srv.ingestHandler()
@@ -374,19 +374,77 @@ func TestRateLimiterRefillWithClock(t *testing.T) {
 		},
 	}, func() time.Time { return now })
 
+	// metrics_per_sec 4 gives a burst capacity of 4 * ingestBurstSeconds = 40.
 	metricEnv := &model.DecodedEnvelope{
-		Metrics: make([]model.MetricSample, 3),
+		Metrics: make([]model.MetricSample, 30),
 	}
-	assert.True(t, limiter.allow("1", metricEnv).allowed)
+	assert.True(t, limiter.allow("1", metricEnv, 1024).allowed)
 
-	// Second batch of 3 exceeds remaining 1 token.
-	decision := limiter.allow("1", metricEnv)
+	// Second batch of 30 exceeds the remaining 10 tokens.
+	decision := limiter.allow("1", metricEnv, 1024)
 	assert.False(t, decision.allowed)
-	assert.Equal(t, "1:metric_bucket:project", decision.sentryHeader())
+	assert.False(t, decision.batchOversize)
+	assert.Equal(t, "5:metric_bucket:project", decision.sentryHeader())
 
-	// Advance clock by 1 second -> tokens refilled to 4.
-	now = now.Add(time.Second)
-	assert.True(t, limiter.allow("1", metricEnv).allowed)
+	// Advance the clock far enough to refill the bucket to capacity.
+	now = now.Add(10 * time.Second)
+	assert.True(t, limiter.allow("1", metricEnv, 1024).allowed)
+}
+
+func TestRateLimiterRejectsBatchLargerThanBurstCapacity(t *testing.T) {
+	t.Parallel()
+
+	now := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
+	limiter := newRateLimiter([]config.ProjectConfig{
+		{ID: "1", RateLimits: config.RateLimitConfig{MetricsPerSec: 4}},
+	}, func() time.Time { return now })
+
+	// A batch costing more than the bucket could ever hold used to be admitted
+	// whenever the bucket happened to be full, letting one request bypass the
+	// configured budget entirely.
+	oversized := &model.DecodedEnvelope{Metrics: make([]model.MetricSample, 41)}
+	decision := limiter.allow("1", oversized, 1024)
+	assert.False(t, decision.allowed)
+	assert.True(t, decision.batchOversize)
+
+	// The oversized batch must not have drained the bucket on its way out.
+	assert.True(t, limiter.allow("1", &model.DecodedEnvelope{Metrics: make([]model.MetricSample, 40)}, 1024).allowed)
+}
+
+func TestRateLimiterMetersEnvelopeBytesAndAllItemCategories(t *testing.T) {
+	t.Parallel()
+
+	now := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
+	limiter := newRateLimiter([]config.ProjectConfig{
+		{ID: "1", RateLimits: config.RateLimitConfig{BytesPerSec: 1000, ItemsPerSec: 10}},
+	}, func() time.Time { return now })
+
+	// Attachments, sessions, and client reports have no per-category bucket, so
+	// the byte and item budgets are what bounds them. items_per_sec 10 gives a
+	// burst capacity of 100 records, bytes_per_sec 1000 one of 10000 bytes.
+	burstEnv := &model.DecodedEnvelope{
+		Attachments:   make([]model.AttachmentInput, 40),
+		Sessions:      make([]model.SessionUpdate, 40),
+		ClientReports: make([]model.ClientReportDiscard, 20),
+	}
+	assert.True(t, limiter.allow("1", burstEnv, 5000).allowed, "the first batch fits the burst capacity")
+
+	// The item bucket is now empty, so an identical batch is refused even
+	// though none of its records belong to a per-category bucket.
+	decision := limiter.allow("1", burstEnv, 5000)
+	assert.False(t, decision.allowed)
+	assert.False(t, decision.batchOversize)
+	assert.Contains(t, decision.categories, "transaction")
+
+	// Envelope wire bytes are metered on their own: an envelope carrying a
+	// single large attachment exhausts the byte budget without approaching the
+	// item budget.
+	byteLimiter := newRateLimiter([]config.ProjectConfig{
+		{ID: "1", RateLimits: config.RateLimitConfig{BytesPerSec: 1000}},
+	}, func() time.Time { return now })
+	oneAttachment := &model.DecodedEnvelope{Attachments: make([]model.AttachmentInput, 1)}
+	assert.True(t, byteLimiter.allow("1", oneAttachment, 9000).allowed)
+	assert.False(t, byteLimiter.allow("1", oneAttachment, 9000).allowed)
 }
 
 func TestQueryAuthErrorsAndSSEKeepalive(t *testing.T) {

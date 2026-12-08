@@ -2,6 +2,8 @@ module github.com/cafecito-games/observe/cli
 
 go 1.26.0
 
+toolchain go1.26.12
+
 require (
 	github.com/cafecito-games/observe/sdk/go v0.4.1-0.20261209011133-2dec0586e87b
 	github.com/charmbracelet/bubbletea v1.3.11

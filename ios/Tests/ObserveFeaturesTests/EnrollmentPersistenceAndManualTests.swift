@@ -23,7 +23,7 @@ struct EnrollmentPersistenceAndManualTests {
         )
         store.openManualEntry()
 
-        // Rejects insecure HTTP URL when pinning is required.
+        // Rejects an insecure HTTP URL: enrolment requires https.
         let secretManualToken = "obs_dev_manual_secret_token_9876543210"
         store.manualServerURL = "http://observe.lhr:8081"
         store.manualToken = secretManualToken

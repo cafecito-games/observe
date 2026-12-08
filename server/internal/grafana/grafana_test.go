@@ -4,6 +4,7 @@
 package grafana
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"net/http"
@@ -599,5 +600,78 @@ func TestLokiWebSocketTail(t *testing.T) {
 	case <-unsubscribed:
 	case <-time.After(2 * time.Second):
 		t.Fatal("tail handler did not unsubscribe after client close")
+	}
+}
+
+func TestLokiWebSocketTailBoundsInboundMessages(t *testing.T) {
+	backend, _ := newTestFixture()
+
+	logCh := make(chan model.LogRecord, 1)
+	unsubscribed := make(chan struct{})
+	var unsubOnce sync.Once
+	subscribe := func() (<-chan model.LogRecord, func()) {
+		return logCh, func() { unsubOnce.Do(func() { close(unsubscribed) }) }
+	}
+
+	srv := httptest.NewServer(NewHandler(backend, subscribe))
+	defer srv.Close()
+
+	wsURL := "ws" + strings.TrimPrefix(srv.URL, "http") + "/loki/api/v1/tail?query=" +
+		url.QueryEscape(`{service="gameserver"}`)
+	conn, _, err := websocket.DefaultDialer.Dial(wsURL, nil)
+	require.NoError(t, err)
+	defer func() { _ = conn.Close() }()
+
+	// A frame far above lokiTailReadLimit. ReadMessage buffers a whole message
+	// before returning it, so an unbounded reader would allocate all of this.
+	// The server may reset the connection before the whole frame is written, so
+	// the write itself is allowed to fail.
+	oversized := bytes.Repeat([]byte("x"), 8*lokiTailReadLimit)
+	_ = conn.WriteMessage(websocket.TextMessage, oversized)
+
+	// Either way the connection ends rather than buffering the frame.
+	require.NoError(t, conn.SetReadDeadline(time.Now().Add(2*time.Second)))
+	_, _, readErr := conn.ReadMessage()
+	require.Error(t, readErr, "an oversized inbound frame must close the tail connection")
+
+	select {
+	case <-unsubscribed:
+	case <-time.After(2 * time.Second):
+		t.Fatal("tail handler did not unsubscribe after the oversized frame closed the connection")
+	}
+}
+
+func TestLokiWebSocketTailRejectsClientApplicationData(t *testing.T) {
+	backend, _ := newTestFixture()
+
+	logCh := make(chan model.LogRecord, 1)
+	unsubscribed := make(chan struct{})
+	var unsubOnce sync.Once
+	subscribe := func() (<-chan model.LogRecord, func()) {
+		return logCh, func() { unsubOnce.Do(func() { close(unsubscribed) }) }
+	}
+
+	srv := httptest.NewServer(NewHandler(backend, subscribe))
+	defer srv.Close()
+
+	wsURL := "ws" + strings.TrimPrefix(srv.URL, "http") + "/loki/api/v1/tail?query=" +
+		url.QueryEscape(`{service="gameserver"}`)
+	conn, _, err := websocket.DefaultDialer.Dial(wsURL, nil)
+	require.NoError(t, err)
+	defer func() { _ = conn.Close() }()
+
+	// The tail protocol is server-to-client only, so even a small application
+	// data message ends the connection instead of being buffered.
+	require.NoError(t, conn.WriteMessage(websocket.TextMessage, []byte(`{"unexpected":true}`)))
+
+	require.NoError(t, conn.SetReadDeadline(time.Now().Add(2*time.Second)))
+	_, _, readErr := conn.ReadMessage()
+	require.Error(t, readErr)
+	assert.True(t, websocket.IsCloseError(readErr, websocket.ClosePolicyViolation), "got %v", readErr)
+
+	select {
+	case <-unsubscribed:
+	case <-time.After(2 * time.Second):
+		t.Fatal("tail handler did not unsubscribe")
 	}
 }

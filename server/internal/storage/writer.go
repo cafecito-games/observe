@@ -139,16 +139,29 @@ func (s *Store) Ingest(ctx context.Context, env *model.DecodedEnvelope) error {
 		}
 	}
 
+	// Acquire the envelope's share of the writer queue's byte budget before
+	// enqueueing it. The channel's item capacity alone does not bound how much
+	// payload the queue holds.
+	approxBytes := envelopeApproxBytes(normalized)
+	if err := s.ingestGate.acquire(ctx, s.stopCh, approxBytes); err != nil {
+		if !errors.Is(err, ErrReadOnly) {
+			s.droppedOnBackpress.Add(1)
+		}
+		return err
+	}
+
 	select {
-	case s.ingestCh <- ingestRequest{envelope: normalized}:
+	case s.ingestCh <- ingestRequest{envelope: normalized, approxBytes: approxBytes}:
 		s.envelopesAccepted.Add(1)
 		for _, logRecord := range normalized.Logs {
 			s.publishLog(logRecord)
 		}
 		return nil
 	case <-s.stopCh:
+		s.ingestGate.release(approxBytes)
 		return ErrReadOnly
 	case <-ctx.Done():
+		s.ingestGate.release(approxBytes)
 		s.droppedOnBackpress.Add(1)
 		return ctx.Err()
 	}
@@ -191,18 +204,21 @@ func (s *Store) writerLoop() {
 	metricTicker := time.NewTicker(defaultMetricFlushPeriod)
 	defer metricTicker.Stop()
 
-	consumeEnvelope := func(env *model.DecodedEnvelope) {
-		if env == nil {
+	consumeEnvelope := func(req ingestRequest) {
+		// The gate is released whether or not the envelope held anything, so a
+		// nil envelope cannot leak its reservation.
+		defer s.ingestGate.release(req.approxBytes)
+		if req.envelope == nil {
 			return
 		}
-		s.foldEnvelope(env, batch, accumulators)
+		s.foldEnvelope(req.envelope, batch, accumulators)
 	}
 
 	drainQueued := func() {
 		for {
 			select {
 			case req := <-s.ingestCh:
-				consumeEnvelope(req.envelope)
+				consumeEnvelope(req)
 			default:
 				return
 			}
@@ -212,7 +228,7 @@ func (s *Store) writerLoop() {
 	for {
 		select {
 		case req := <-s.ingestCh:
-			consumeEnvelope(req.envelope)
+			consumeEnvelope(req)
 			if batch.itemCount() >= defaultBatchFlushSize {
 				_ = s.flushWriteBatch(batch)
 			}
@@ -947,10 +963,11 @@ func (s *Store) writeAttachmentFile(day string, att model.AttachmentInput) (mode
 	relPath := filepath.ToSlash(filepath.Join("attachments", day, safeEventID, safeFilename))
 	fullPath := filepath.Join(s.cfg.DataDir, filepath.FromSlash(relPath))
 
-	if err := os.MkdirAll(filepath.Dir(fullPath), 0o755); err != nil {
+	if err := ensurePrivateDir(filepath.Dir(fullPath)); err != nil {
 		return model.AttachmentMeta{}, fmt.Errorf("create attachment directory: %w", err)
 	}
 
+	// os.CreateTemp creates the file 0600, and os.Rename preserves that mode.
 	tmpFile, err := os.CreateTemp(filepath.Dir(fullPath), ".observe-att-*")
 	if err != nil {
 		return model.AttachmentMeta{}, fmt.Errorf("create temp attachment file: %w", err)

@@ -3,10 +3,10 @@
 # (linux/amd64/observe-server, linux/arm64/observe-server) and no source tree, so
 # nothing is compiled here. For building from a source checkout, use ./Dockerfile instead.
 
-# Creates the data directory with nonroot ownership; pinned to the build platform
+# Creates the private (0700) data directory with nonroot ownership; pinned to the build platform
 # so no foreign-architecture emulation is needed.
 FROM --platform=$BUILDPLATFORM busybox:1.37-musl AS datadir
-RUN install -d -m 0755 -o 65532 -g 65532 /out/data
+RUN install -d -m 0700 -o 65532 -g 65532 /out/data
 
 FROM gcr.io/distroless/static:nonroot
 ARG TARGETPLATFORM

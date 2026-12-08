@@ -58,80 +58,159 @@ func (s *Server) handleIngestCORS(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleIngestEnvelope(w http.ResponseWriter, r *http.Request) {
 	project, ok := s.cfg.FindProject(r.PathValue("project_id"))
 	if !ok {
-		s.store.RecordRejectedEnvelope()
+		s.rejectEnvelope(rejectReasonUnknownProject)
 		writeJSONError(w, http.StatusNotFound, "project not found")
 		return
 	}
 	applyCORSResponseHeaders(w, r, project.AllowedOrigins)
 
 	maxEnvelopeBytes := s.maxEnvelopeBytes()
-	rawBody, err := readBoundedBody(r.Body, maxEnvelopeBytes)
-	if err != nil {
-		s.store.RecordRejectedEnvelope()
-		if errors.Is(err, protocol.ErrEnvelopeTooLarge) {
-			writeJSONError(w, http.StatusRequestEntityTooLarge, "envelope exceeds maximum allowed size")
-			return
-		}
-		writeJSONError(w, http.StatusBadRequest, "failed to read request body")
+
+	// A declared Content-Length over the limit is refused before the body is
+	// read at all, so an oversized upload costs neither bandwidth nor time.
+	// The streaming limit below still covers absent and dishonest lengths.
+	if r.ContentLength > maxEnvelopeBytes {
+		s.rejectEnvelope(rejectReasonContentLength)
+		writeJSONError(w, http.StatusRequestEntityTooLarge, "envelope exceeds maximum allowed size")
 		return
 	}
 
+	rawBody, err := readBoundedBody(r.Body, maxEnvelopeBytes)
+	if err != nil {
+		switch {
+		case errors.Is(err, protocol.ErrEnvelopeTooLarge):
+			s.rejectEnvelope(rejectReasonBodyTooLarge)
+			writeJSONError(w, http.StatusRequestEntityTooLarge, "envelope exceeds maximum allowed size")
+		case isReadDeadlineExceeded(err):
+			s.rejectEnvelope(rejectReasonBodyTimeout)
+			writeJSONError(w, http.StatusRequestTimeout, "timed out reading request body")
+		default:
+			s.rejectEnvelope(rejectReasonDecodeFailed)
+			writeJSONError(w, http.StatusBadRequest, "failed to read request body")
+		}
+		return
+	}
+
+	// Hold a byte reservation from here until storage has taken the envelope.
+	// Released on every rejection path below, and otherwise handed to the ingest
+	// worker alongside the decoded envelope.
+	reservation, reason := s.budget.reserve(project.ID, int64(len(rawBody)))
+	if reason != "" {
+		s.writeBudgetRejection(w)
+		return
+	}
+	releaseReservation := true
+	defer func() {
+		if releaseReservation {
+			reservation.release()
+		}
+	}()
+
 	contentEncoding := r.Header.Get("Content-Encoding")
-	bodyToDecode := rawBody
-	encodingToPass := contentEncoding
+	body := rawBody
+	decompressed := false
 
 	publicKey := protocol.ExtractPublicKey(r, "")
 	if publicKey == "" {
-		decompressed, decompErr := protocol.DecompressBody(rawBody, contentEncoding, maxEnvelopeBytes)
-		if decompErr != nil {
-			s.store.RecordRejectedEnvelope()
-			s.writeProtocolError(w, project.ID, r.URL.Path, decompErr)
+		// The DSN is only in the envelope header, so the payload must be
+		// decompressed before the request can be authenticated.
+		body, err = s.decompressForIngest(rawBody, contentEncoding, reservation, maxEnvelopeBytes)
+		if err != nil {
+			s.writeIngestDecodeError(w, project.ID, r.URL.Path, err)
 			return
 		}
-		bodyToDecode = decompressed
-		encodingToPass = ""
-		publicKey = protocol.ExtractPublicKey(r, protocol.PeekEnvelopeDSN(decompressed))
+		decompressed = true
+		publicKey = protocol.ExtractPublicKey(r, protocol.PeekEnvelopeDSN(body))
 	}
 
 	if !protocol.AuthenticateProject(project, publicKey) {
-		s.store.RecordRejectedEnvelope()
+		s.rejectEnvelope(rejectReasonUnauthorized)
 		writeJSONError(w, http.StatusUnauthorized, "invalid sentry dsn key")
 		return
 	}
 
+	// When the DSN came from the X-Sentry-Auth header the request is already
+	// authenticated, so decompression is deferred until after the check above
+	// and an unauthenticated peer never pays for it.
+	if !decompressed {
+		body, err = s.decompressForIngest(rawBody, contentEncoding, reservation, maxEnvelopeBytes)
+		if err != nil {
+			s.writeIngestDecodeError(w, project.ID, r.URL.Path, err)
+			return
+		}
+	}
+
 	decoded, err := protocol.DecodeEnvelope(
 		project,
-		bodyToDecode,
-		encodingToPass,
+		body,
+		"",
 		maxEnvelopeBytes,
 		s.maxAttachmentBytes(),
+		s.envelopeShapeLimits(),
 	)
 	if err != nil {
-		s.store.RecordRejectedEnvelope()
-		s.writeProtocolError(w, project.ID, r.URL.Path, err)
+		s.writeIngestDecodeError(w, project.ID, r.URL.Path, err)
 		return
 	}
 
-	s.acceptDecodedEnvelope(w, project, decoded)
+	if s.acceptDecodedEnvelope(w, project, decoded, int64(len(body)), reservation) {
+		releaseReservation = false
+	}
 }
 
-func (s *Server) acceptDecodedEnvelope(w http.ResponseWriter, project config.ProjectConfig, decoded *model.DecodedEnvelope) {
-	if decision := s.limiter.allow(project.ID, decoded); !decision.allowed {
+// decompressForIngest decompresses a request body and raises the caller's byte
+// reservation to the decompressed size, so a small compressed body cannot expand
+// into unbudgeted memory.
+func (s *Server) decompressForIngest(
+	rawBody []byte,
+	contentEncoding string,
+	reservation *budgetReservation,
+	maxEnvelopeBytes int64,
+) ([]byte, error) {
+	decompressed, err := protocol.DecompressBody(rawBody, contentEncoding, maxEnvelopeBytes)
+	if err != nil {
+		return nil, err
+	}
+	if reason := reservation.grow(int64(len(decompressed))); reason != "" {
+		return nil, &budgetExceededError{reason: reason}
+	}
+	return decompressed, nil
+}
+
+// acceptDecodedEnvelope rate-limits and enqueues a decoded envelope. It reports
+// whether ownership of reservation passed to the ingest pipeline; when it
+// returns false the caller releases the reservation.
+func (s *Server) acceptDecodedEnvelope(
+	w http.ResponseWriter,
+	project config.ProjectConfig,
+	decoded *model.DecodedEnvelope,
+	envelopeBytes int64,
+	reservation *budgetReservation,
+) bool {
+	if decision := s.limiter.allow(project.ID, decoded, envelopeBytes); !decision.allowed {
 		s.droppedOnBackpressure.Add(1)
-		s.store.RecordRejectedEnvelope()
+		reason := rejectReasonRateLimit
+		if decision.batchOversize {
+			reason = rejectReasonRateLimitOversize
+		}
+		s.rejectEnvelope(reason)
 		w.Header().Set("Retry-After", strconv.Itoa(decision.retryAfter))
 		w.Header().Set("X-Sentry-Rate-Limits", decision.sentryHeader())
+		if decision.batchOversize {
+			writeJSONError(w, http.StatusRequestEntityTooLarge, "batch exceeds the project's rate limit burst capacity")
+			return false
+		}
 		writeJSONError(w, http.StatusTooManyRequests, "rate limit exceeded")
-		return
+		return false
 	}
 
-	if !s.enqueueEnvelope(decoded) {
+	if !s.enqueueEnvelope(queuedEnvelope{envelope: decoded, reservation: reservation}) {
 		s.droppedOnBackpressure.Add(1)
-		s.store.RecordRejectedEnvelope()
+		s.rejectEnvelope(rejectReasonQueueFull)
 		w.Header().Set("Retry-After", strconv.Itoa(queueBackpressureRetrySeconds))
 		w.Header().Set("X-Sentry-Rate-Limits", strconv.Itoa(queueBackpressureRetrySeconds)+"::project")
 		writeJSONError(w, http.StatusTooManyRequests, "ingest queue full")
-		return
+		return false
 	}
 
 	if decoded.UnknownItems > 0 {
@@ -148,9 +227,49 @@ func (s *Server) acceptDecodedEnvelope(w http.ResponseWriter, project config.Pro
 		_ = json.NewEncoder(w).Encode(struct {
 			ID string `json:"id"`
 		}{ID: decoded.EventID})
-		return
+		return true
 	}
 	_, _ = w.Write([]byte("{}\n"))
+	return true
+}
+
+// budgetExceededError marks a failure caused by an exhausted ingest byte budget
+// rather than by a malformed payload, so the handler answers 429 instead of 400.
+type budgetExceededError struct {
+	reason string
+}
+
+func (e *budgetExceededError) Error() string {
+	return "ingest byte budget exhausted: " + e.reason
+}
+
+// writeIngestDecodeError answers a decompression or decoding failure, keeping
+// budget exhaustion distinguishable from a client payload error.
+func (s *Server) writeIngestDecodeError(w http.ResponseWriter, projectID, path string, err error) {
+	var budgetErr *budgetExceededError
+	if errors.As(err, &budgetErr) {
+		s.writeBudgetRejection(w)
+		return
+	}
+	s.rejectEnvelope(rejectReasonDecodeFailed)
+	s.writeProtocolError(w, projectID, path, err)
+}
+
+// writeBudgetRejection answers a request that could not be admitted because an
+// ingest byte budget was exhausted. The reason has already been counted by the
+// budget itself, so only the envelope counters are updated here.
+func (s *Server) writeBudgetRejection(w http.ResponseWriter) {
+	s.droppedOnBackpressure.Add(1)
+	s.store.RecordRejectedEnvelope()
+	w.Header().Set("Retry-After", strconv.Itoa(queueBackpressureRetrySeconds))
+	w.Header().Set("X-Sentry-Rate-Limits", strconv.Itoa(queueBackpressureRetrySeconds)+"::project")
+	writeJSONError(w, http.StatusTooManyRequests, "ingest capacity exhausted")
+}
+
+// rejectEnvelope records a rejected envelope and the reason it was rejected.
+func (s *Server) rejectEnvelope(reason string) {
+	s.store.RecordRejectedEnvelope()
+	s.budget.recordRejection(reason)
 }
 
 func (s *Server) writeProtocolError(w http.ResponseWriter, projectID, path string, err error) {
@@ -158,7 +277,11 @@ func (s *Server) writeProtocolError(w http.ResponseWriter, projectID, path strin
 	s.logger.Debug("rejected sentry ingest payload", "project_id", projectID, "path", path, "error", err)
 
 	switch {
-	case errors.Is(err, protocol.ErrEnvelopeTooLarge), errors.Is(err, protocol.ErrAttachmentTooLarge):
+	case errors.Is(err, protocol.ErrEnvelopeTooLarge),
+		errors.Is(err, protocol.ErrAttachmentTooLarge),
+		errors.Is(err, protocol.ErrAttachmentsTooLarge),
+		errors.Is(err, protocol.ErrTooManyItems),
+		errors.Is(err, protocol.ErrTooManyRecords):
 		writeJSONError(w, http.StatusRequestEntityTooLarge, err.Error())
 	case errors.Is(err, protocol.ErrUnsupportedEncoding):
 		writeJSONError(w, http.StatusUnsupportedMediaType, err.Error())

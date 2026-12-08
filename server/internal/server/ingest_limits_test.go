@@ -1,0 +1,350 @@
+// Copyright (c) 2026 Cafecito Games LLC
+// SPDX-License-Identifier: MIT
+
+package server
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/cafecito-games/observe/server/internal/config"
+	"github.com/cafecito-games/observe/server/internal/model"
+	"github.com/cafecito-games/observe/server/internal/storage"
+)
+
+// buildAttachmentEnvelope returns an envelope carrying attachmentCount
+// attachments of attachmentBytes each, which is the cheapest way for a client to
+// turn a small request into a large resident payload.
+func buildAttachmentEnvelope(eventID string, attachmentCount, attachmentBytes int) []byte {
+	var buf bytes.Buffer
+	headerJSON, _ := json.Marshal(map[string]any{"event_id": eventID})
+	buf.Write(headerJSON)
+	buf.WriteByte('\n')
+
+	payload := bytes.Repeat([]byte("A"), attachmentBytes)
+	for index := range attachmentCount {
+		itemHeaderJSON, _ := json.Marshal(map[string]any{
+			"type":     "attachment",
+			"length":   len(payload),
+			"filename": fmt.Sprintf("blob-%d.bin", index),
+		})
+		buf.Write(itemHeaderJSON)
+		buf.WriteByte('\n')
+		buf.Write(payload)
+		buf.WriteByte('\n')
+	}
+	return buf.Bytes()
+}
+
+func postEnvelope(t *testing.T, handler http.Handler, body []byte) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodPost, "/api/1/envelope/?sentry_key=key-primary", bytes.NewReader(body))
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	return rec
+}
+
+func TestIngestRejectsOversizedContentLengthWithoutReadingBody(t *testing.T) {
+	t.Parallel()
+
+	cfg := newTestConfig(t)
+	cfg.Server.MaxEnvelopeBytes = 4096
+	srv, _ := startTestServer(t, cfg)
+
+	// A body reader that records whether it was ever read. An oversized
+	// Content-Length must be refused before any of it is consumed.
+	tracking := &readTrackingReader{data: bytes.Repeat([]byte("x"), 8192)}
+	req := httptest.NewRequest(http.MethodPost, "/api/1/envelope/?sentry_key=key-primary", tracking)
+	req.ContentLength = 8192
+	rec := httptest.NewRecorder()
+	srv.ingestHandler().ServeHTTP(rec, req)
+
+	assert.Equal(t, http.StatusRequestEntityTooLarge, rec.Code)
+	assert.False(t, tracking.read, "request body must not be read when Content-Length exceeds the limit")
+	assert.Equal(t, int64(1), srv.budget.rejectionCounts()[rejectReasonContentLength])
+	assert.Zero(t, srv.budget.inflightBytes(), "a refused request must hold no reservation")
+}
+
+type readTrackingReader struct {
+	data []byte
+	read bool
+}
+
+func (r *readTrackingReader) Read(p []byte) (int, error) {
+	r.read = true
+	if len(r.data) == 0 {
+		return 0, io.EOF
+	}
+	n := copy(p, r.data)
+	r.data = r.data[n:]
+	return n, nil
+}
+
+func TestIngestByteBudgetRejectsBeyondInflightLimit(t *testing.T) {
+	t.Parallel()
+
+	cfg := newTestConfig(t)
+	cfg.Server.MaxInflightBytes = 1 << 20
+	cfg.Server.MaxProjectInflightBytes = 1 << 20
+	srv, _ := startTestServer(t, cfg)
+
+	// Reserve the whole global budget, then verify that a further envelope is
+	// refused rather than queued.
+	held, reason := srv.budget.reserve("1", maxInflightBytes(cfg))
+	require.Empty(t, reason)
+
+	rec := postEnvelope(t, srv.ingestHandler(), buildSimpleEventEnvelope("budget-1", "", "no room"))
+	assert.Equal(t, http.StatusTooManyRequests, rec.Code)
+	assert.Equal(t, "5", rec.Header().Get("Retry-After"))
+	assert.Equal(t, int64(1), srv.budget.rejectionCounts()[rejectReasonGlobalBytes])
+
+	held.release()
+	assert.Zero(t, srv.budget.inflightBytes())
+
+	// With the budget free again the same envelope is accepted.
+	rec = postEnvelope(t, srv.ingestHandler(), buildSimpleEventEnvelope("budget-2", "", "room now"))
+	assert.Equal(t, http.StatusOK, rec.Code)
+}
+
+func TestIngestByteBudgetIsolatesProjects(t *testing.T) {
+	t.Parallel()
+
+	cfg := newTestConfig(t, []config.ProjectConfig{
+		{ID: "1", Slug: "first", PublicKeys: []string{"key-primary"}},
+		{ID: "2", Slug: "second", PublicKeys: []string{"key-second"}},
+	}...)
+	cfg.Server.MaxProjectInflightBytes = 64 << 10
+	srv, _ := startTestServer(t, cfg)
+
+	held, reason := srv.budget.reserve("1", cfg.Server.MaxProjectInflightBytes)
+	require.Empty(t, reason)
+	t.Cleanup(held.release)
+
+	rec := postEnvelope(t, srv.ingestHandler(), buildSimpleEventEnvelope("iso-1", "", "project one is full"))
+	assert.Equal(t, http.StatusTooManyRequests, rec.Code)
+	assert.Equal(t, int64(1), srv.budget.rejectionCounts()[rejectReasonProjectBytes])
+
+	// Project 2 has its own budget and is unaffected.
+	req := httptest.NewRequest(http.MethodPost, "/api/2/envelope/?sentry_key=key-second", bytes.NewReader(buildSimpleEventEnvelope("iso-2", "", "project two is fine")))
+	rec = httptest.NewRecorder()
+	srv.ingestHandler().ServeHTTP(rec, req)
+	assert.Equal(t, http.StatusOK, rec.Code)
+}
+
+func TestIngestReleasesReservationOnEveryRejectionPath(t *testing.T) {
+	t.Parallel()
+
+	cfg := newTestConfig(t)
+	cfg.Server.MaxEnvelopeItems = 2
+	cfg.Server.MaxAttachmentsTotalBytes = 8 << 10
+	srv, _ := startTestServer(t, cfg)
+	handler := srv.ingestHandler()
+
+	cases := []struct {
+		name string
+		body []byte
+		code int
+	}{
+		{"malformed envelope", []byte("}not json\n"), http.StatusBadRequest},
+		{"too many items", buildAttachmentEnvelope("items", 8, 16), http.StatusRequestEntityTooLarge},
+		{"attachments exceed total", buildAttachmentEnvelope("total", 2, 6<<10), http.StatusRequestEntityTooLarge},
+	}
+	for _, testCase := range cases {
+		t.Run(testCase.name, func(t *testing.T) {
+			rec := postEnvelope(t, handler, testCase.body)
+			assert.Equal(t, testCase.code, rec.Code)
+			assert.Zero(t, srv.budget.inflightBytes(), "reservation must be released on the rejection path")
+		})
+	}
+
+	// An unauthenticated request must also release its reservation.
+	req := httptest.NewRequest(http.MethodPost, "/api/1/envelope/?sentry_key=wrong-key", bytes.NewReader(buildSimpleEventEnvelope("auth", "", "bad key")))
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	assert.Equal(t, http.StatusUnauthorized, rec.Code)
+	assert.Zero(t, srv.budget.inflightBytes())
+}
+
+func TestIngestReleasesReservationAfterPersistence(t *testing.T) {
+	t.Parallel()
+
+	cfg := newTestConfig(t)
+	srv, store := startTestServer(t, cfg)
+
+	for index := range 20 {
+		rec := postEnvelope(t, srv.ingestHandler(), buildAttachmentEnvelope(fmt.Sprintf("persist-%d", index), 2, 4<<10))
+		require.Equal(t, http.StatusOK, rec.Code)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	require.NoError(t, srv.Flush(ctx))
+	require.NoError(t, store.Flush(ctx))
+
+	assert.Eventually(t, func() bool {
+		return srv.budget.inflightBytes() == 0
+	}, 5*time.Second, 20*time.Millisecond, "every reservation must be released once storage has taken the envelope")
+}
+
+func TestIngestQueueBackpressureReleasesReservation(t *testing.T) {
+	t.Parallel()
+
+	cfg := newTestConfig(t)
+	cfg.Server.QueueSize = 1
+	store, err := storage.Open(cfg.Storage, cfg.Projects)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = store.Close() })
+
+	srv, err := New(cfg, store)
+	require.NoError(t, err)
+
+	// Fill the queue without starting workers so backpressure is deterministic.
+	srv.ingestQueue = make(chan queuedEnvelope, 1)
+	srv.ingestQueue <- queuedEnvelope{envelope: &model.DecodedEnvelope{ProjectID: "1"}}
+	srv.pendingIngest = 1
+
+	rec := postEnvelope(t, srv.ingestHandler(), buildSimpleEventEnvelope("qfull", "", "queue full"))
+	assert.Equal(t, http.StatusTooManyRequests, rec.Code)
+	assert.Equal(t, int64(1), srv.budget.rejectionCounts()[rejectReasonQueueFull])
+	assert.Zero(t, srv.budget.inflightBytes())
+}
+
+func TestIngestAccountsDecompressedSizeNotCompressedSize(t *testing.T) {
+	t.Parallel()
+
+	cfg := newTestConfig(t)
+	// A highly compressible 1 MiB envelope compresses to a few KiB. The budget
+	// must be charged the decompressed size, otherwise a compression bomb
+	// bypasses admission entirely.
+	cfg.Server.MaxInflightBytes = 512 << 10
+	cfg.Server.MaxProjectInflightBytes = 512 << 10
+	cfg.Server.MaxEnvelopeBytes = 4 << 20
+	cfg.Server.MaxAttachmentBytes = 4 << 20
+	cfg.Server.MaxAttachmentsTotalBytes = 4 << 20
+	srv, _ := startTestServer(t, cfg)
+
+	raw := buildAttachmentEnvelope("bomb", 1, 1<<20)
+	compressed := gzipBytes(t, raw)
+	require.Less(t, len(compressed), 512<<10, "the compressed body must fit the budget that its expansion does not")
+
+	req := httptest.NewRequest(http.MethodPost, "/api/1/envelope/?sentry_key=key-primary", bytes.NewReader(compressed))
+	req.Header.Set("Content-Encoding", "gzip")
+	rec := httptest.NewRecorder()
+	srv.ingestHandler().ServeHTTP(rec, req)
+
+	assert.Equal(t, http.StatusTooManyRequests, rec.Code)
+	assert.Equal(t, int64(1), srv.budget.rejectionCounts()[rejectReasonGlobalBytes])
+	assert.Zero(t, srv.budget.inflightBytes())
+}
+
+func TestIngestStalledRequestBodyIsDisconnected(t *testing.T) {
+	t.Parallel()
+
+	cfg := newTestConfig(t)
+	cfg.Server.MaxRequestBodyDuration = 150 * time.Millisecond
+	srv, _ := startTestServer(t, cfg)
+
+	conn, err := net.Dial("tcp", srv.IngestAddr())
+	require.NoError(t, err)
+	defer func() { _ = conn.Close() }()
+
+	// Announce a body and then never send it. Without a request-body read
+	// deadline the handler would hold this connection until the client gave up.
+	_, err = fmt.Fprintf(conn, "POST /api/1/envelope/?sentry_key=key-primary HTTP/1.1\r\nHost: observe.test\r\nContent-Length: 4096\r\n\r\n")
+	require.NoError(t, err)
+
+	require.NoError(t, conn.SetReadDeadline(time.Now().Add(5*time.Second)))
+	response, err := io.ReadAll(conn)
+	require.NoError(t, err)
+	assert.Contains(t, string(response), "408", "a stalled body must be answered with Request Timeout")
+	assert.Eventually(t, func() bool {
+		return srv.budget.inflightBytes() == 0
+	}, 2*time.Second, 20*time.Millisecond)
+}
+
+func TestIngestTrickledRequestBodyIsDisconnected(t *testing.T) {
+	t.Parallel()
+
+	cfg := newTestConfig(t)
+	cfg.Server.MaxRequestBodyDuration = 200 * time.Millisecond
+	srv, _ := startTestServer(t, cfg)
+
+	conn, err := net.Dial("tcp", srv.IngestAddr())
+	require.NoError(t, err)
+	defer func() { _ = conn.Close() }()
+
+	_, err = fmt.Fprintf(conn, "POST /api/1/envelope/?sentry_key=key-primary HTTP/1.1\r\nHost: observe.test\r\nContent-Length: 20480\r\n\r\n")
+	require.NoError(t, err)
+
+	// Drip-feed bytes that stay well inside the size limit. Delivering all of
+	// them would take 20 seconds, two orders of magnitude past the deadline.
+	go func() {
+		for range 20480 {
+			if _, writeErr := conn.Write([]byte("x")); writeErr != nil {
+				return
+			}
+			time.Sleep(time.Millisecond)
+		}
+	}()
+
+	// The server either answers 408 and closes, or resets the connection while
+	// the client is still writing; both end the request. What matters is that
+	// it happens near the deadline rather than after the full transmission.
+	start := time.Now()
+	require.NoError(t, conn.SetReadDeadline(time.Now().Add(10*time.Second)))
+	response, readErr := io.ReadAll(conn)
+	elapsed := time.Since(start)
+
+	assert.Less(t, elapsed, 5*time.Second, "the trickled request must be cut off, not carried to completion")
+	if readErr == nil {
+		assert.Contains(t, string(response), "408")
+	}
+}
+
+func TestQueryStreamingIsNotAffectedByBodyDeadline(t *testing.T) {
+	t.Parallel()
+
+	cfg := newTestConfig(t)
+	cfg.Server.MaxRequestBodyDuration = 100 * time.Millisecond
+	srv, _ := startTestServer(t, cfg)
+
+	// An SSE stream is a GET with no body, so the body deadline must not apply
+	// to it. Hold the stream open for several multiples of the deadline.
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+srv.QueryAddr()+"/v1/logs/tail", nil)
+	require.NoError(t, err)
+	req.Header.Set("Authorization", "Bearer secret-query-token")
+
+	resp, err := http.DefaultClient.Do(req)
+	require.NoError(t, err)
+	defer func() { _ = resp.Body.Close() }()
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+
+	// Read past the deadline: a keepalive must still arrive.
+	buf := make([]byte, 1)
+	deadlineMultiples := 5 * cfg.Server.MaxRequestBodyDuration
+	done := make(chan error, 1)
+	go func() {
+		time.Sleep(deadlineMultiples)
+		_, readErr := resp.Body.Read(buf)
+		done <- readErr
+	}()
+	select {
+	case readErr := <-done:
+		require.NoError(t, readErr, "the SSE stream must survive the request-body deadline")
+	case <-ctx.Done():
+		t.Fatal("timed out waiting for SSE data")
+	}
+}

@@ -2,6 +2,8 @@ module github.com/cafecito-games/observe/scout
 
 go 1.26.0
 
+toolchain go1.26.12
+
 require (
 	github.com/cafecito-games/observe/sdk/go v0.4.0
 	github.com/shirou/gopsutil/v4 v4.26.8

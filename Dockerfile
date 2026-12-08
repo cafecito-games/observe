@@ -2,15 +2,15 @@
 # keeps working. Released multi-architecture images are built by GoReleaser from
 # Dockerfile.goreleaser, which copies the already cross-compiled binaries instead.
 
-FROM golang:1.26-alpine AS builder
+FROM golang:1.26.12-alpine AS builder
 WORKDIR /src
 COPY server/go.mod server/go.sum ./server/
 RUN cd server && GOWORK=off go mod download
 COPY server ./server
 RUN cd server && GOWORK=off CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/observe-server ./cmd/observe-server
-# A data directory owned by the nonroot uid, so a fresh named volume mounted at
-# /var/lib/observe inherits writable ownership from the image.
-RUN install -d -m 0755 -o 65532 -g 65532 /out/data
+# A private (0700) data directory owned by the nonroot uid, so a fresh named volume
+# mounted at /var/lib/observe inherits writable ownership and restrictive permissions.
+RUN install -d -m 0700 -o 65532 -g 65532 /out/data
 
 FROM gcr.io/distroless/static:nonroot
 

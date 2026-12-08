@@ -26,6 +26,7 @@ func DecodeEnvelope(
 	contentEncoding string,
 	maxEnvelopeBytes int64,
 	maxAttachmentBytes int64,
+	limits EnvelopeLimits,
 ) (*model.DecodedEnvelope, error) {
 	if maxEnvelopeBytes <= 0 {
 		maxEnvelopeBytes = config.DefaultMaxEnvelopeBytes
@@ -33,6 +34,7 @@ func DecodeEnvelope(
 	if maxAttachmentBytes <= 0 {
 		maxAttachmentBytes = config.DefaultMaxAttachmentBytes
 	}
+	limits = limits.withDefaults()
 
 	body, err := DecompressBody(rawBody, contentEncoding, maxEnvelopeBytes)
 	if err != nil {
@@ -42,6 +44,9 @@ func DecodeEnvelope(
 	rawEnvelope, err := ParseEnvelope(body)
 	if err != nil {
 		return nil, err
+	}
+	if len(rawEnvelope.Items) > limits.MaxItems {
+		return nil, fmt.Errorf("%w: %d items exceeds the limit of %d", ErrTooManyItems, len(rawEnvelope.Items), limits.MaxItems)
 	}
 
 	now := time.Now().UTC()
@@ -58,8 +63,15 @@ func DecodeEnvelope(
 	}
 
 	stripIP := project.ShouldStripIP()
+	attachmentBytes := int64(0)
 
 	for _, item := range rawEnvelope.Items {
+		// Bounded after every item so a single envelope cannot expand into an
+		// unbounded number of decoded records before the limit is noticed.
+		if records := decodedRecordCount(decoded); records > limits.MaxRecords {
+			return nil, fmt.Errorf("%w: %d records exceeds the limit of %d", ErrTooManyRecords, records, limits.MaxRecords)
+		}
+
 		itemType := strings.ToLower(strings.TrimSpace(item.Header.Type))
 		switch itemType {
 		case "trace_metric":
@@ -98,6 +110,13 @@ func DecodeEnvelope(
 			attachment, err := decodeAttachment(project.ID, item, decoded.EventID, sentAt, maxAttachmentBytes)
 			if err != nil {
 				return nil, err
+			}
+			attachmentBytes += int64(len(attachment.Data))
+			if attachmentBytes > limits.MaxAttachmentsTotalBytes {
+				return nil, fmt.Errorf(
+					"%w: %d bytes exceeds the limit of %d",
+					ErrAttachmentsTooLarge, attachmentBytes, limits.MaxAttachmentsTotalBytes,
+				)
 			}
 			decoded.Attachments = append(decoded.Attachments, attachment)
 
@@ -144,6 +163,10 @@ func DecodeEnvelope(
 		}
 	}
 
+	if records := decodedRecordCount(decoded); records > limits.MaxRecords {
+		return nil, fmt.Errorf("%w: %d records exceeds the limit of %d", ErrTooManyRecords, records, limits.MaxRecords)
+	}
+
 	// Backfill attachment event IDs if an event item appeared after an attachment
 	// and the envelope header did not carry event_id.
 	if decoded.EventID != "" {
@@ -155,6 +178,18 @@ func DecodeEnvelope(
 	}
 
 	return decoded, nil
+}
+
+// decodedRecordCount totals the records decoded so far across every item category.
+func decodedRecordCount(decoded *model.DecodedEnvelope) int {
+	return len(decoded.Metrics) +
+		len(decoded.Logs) +
+		len(decoded.Events) +
+		len(decoded.Attachments) +
+		len(decoded.Feedback) +
+		len(decoded.Transactions) +
+		len(decoded.Sessions) +
+		len(decoded.ClientReports)
 }
 
 // SanitizeFilename returns a safe single-component filename stripped of path separators,

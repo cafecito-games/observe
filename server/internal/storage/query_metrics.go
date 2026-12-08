@@ -17,7 +17,18 @@ import (
 	"github.com/cafecito-games/observe/server/internal/sketch"
 )
 
-const sixHours = 6 * time.Hour
+const (
+	sixHours = 6 * time.Hour
+
+	// queryCancellationCheckRows is how often a partition scan checks whether
+	// its request context has been cancelled.
+	queryCancellationCheckRows = 512
+
+	// maxMetricQueryTop caps the requested series count. Ranking happens after
+	// all scanning and aggregation, so a huge Top buys nothing but response
+	// size.
+	maxMetricQueryTop = 1000
+)
 
 // ListMetricNames returns distinct metric names, types, units, series counts, and known attribute values.
 func (s *Store) ListMetricNames(ctx context.Context, project string) ([]model.MetricNameInfo, error) {
@@ -125,6 +136,15 @@ func (s *Store) QueryMetrics(ctx context.Context, query model.MetricQuery) (*mod
 		from, to = to, from
 	}
 
+	// The requested window is bounded before any series or partition work, so
+	// an arbitrarily wide range costs nothing to refuse.
+	if maxWindow := s.cfg.MaxQueryWindow; maxWindow > 0 && to.Sub(from) > maxWindow {
+		return nil, fmt.Errorf(
+			"%w: requested range %s exceeds the maximum query window of %s",
+			ErrQueryBudgetExceeded, to.Sub(from).Round(time.Second), maxWindow,
+		)
+	}
+
 	step := query.Step
 	if step <= 0 {
 		step = defaultStepForRange(to.Sub(from))
@@ -133,6 +153,16 @@ func (s *Store) QueryMetrics(ctx context.Context, query model.MetricQuery) (*mod
 		step = 10 * time.Second
 	}
 	stepSec := int64(step.Seconds())
+
+	// A single series cannot exceed the point budget on its own, so an absurd
+	// range-over-step combination is refused before any partition is opened.
+	bucketsInRange := int64(to.Sub(from)/step) + 1
+	if maxPoints := s.cfg.MaxQueryPoints; maxPoints > 0 && bucketsInRange > int64(maxPoints) {
+		return nil, fmt.Errorf(
+			"%w: %d time buckets exceeds the maximum of %d points; widen 'step' or narrow the range",
+			ErrQueryBudgetExceeded, bucketsInRange, maxPoints,
+		)
+	}
 
 	aggs := normalizeAggregations(query.Aggregations)
 	projectID := s.resolveProjectID(query.Project)
@@ -160,6 +190,12 @@ func (s *Store) QueryMetrics(ctx context.Context, query model.MetricQuery) (*mod
 	}
 	if len(matched) == 0 {
 		return result, nil
+	}
+	if maxSeries := s.cfg.MaxQueryMatchedSeries; maxSeries > 0 && len(matched) > maxSeries {
+		return nil, fmt.Errorf(
+			"%w: %d matched series exceeds the maximum of %d; add 'where' filters to narrow the query",
+			ErrQueryBudgetExceeded, len(matched), maxSeries,
+		)
 	}
 
 	days, err := s.partitionDaysInRange(from, to)
@@ -270,7 +306,18 @@ func (s *Store) QueryMetrics(ctx context.Context, query model.MetricQuery) (*mod
 			}
 			defer func() { _ = rows.Close() }()
 
+			scanned := 0
 			for rows.Next() {
+				// Cancellation is checked periodically so an abandoned request
+				// stops its partition work promptly instead of running to
+				// completion on the server.
+				scanned++
+				if scanned%queryCancellationCheckRows == 0 {
+					if ctxErr := ctx.Err(); ctxErr != nil {
+						return ctxErr
+					}
+				}
+
 				var (
 					seriesID   int64
 					bucketTS   int64
@@ -345,12 +392,24 @@ func (s *Store) QueryMetrics(ctx context.Context, query model.MetricQuery) (*mod
 	ranked := make([]rankedSeries, 0, len(groups))
 	primaryAgg := aggs[0]
 
+	// Bounds the points actually materialized, and so the response size, across
+	// every grouped series.
+	materializedPoints := 0
+
 	for _, group := range groups {
 		timestamps := make([]int64, 0, len(group.buckets))
 		for ts := range group.buckets {
 			timestamps = append(timestamps, ts)
 		}
 		slices.Sort(timestamps)
+
+		materializedPoints += len(timestamps)
+		if maxPoints := s.cfg.MaxQueryPoints; maxPoints > 0 && materializedPoints > maxPoints {
+			return nil, fmt.Errorf(
+				"%w: result exceeds the maximum of %d points; widen 'step', narrow the range, or set 'top'",
+				ErrQueryBudgetExceeded, maxPoints,
+			)
+		}
 
 		points := make([]model.MetricPoint, 0, len(timestamps))
 		for _, ts := range timestamps {
@@ -384,7 +443,8 @@ func (s *Store) QueryMetrics(ctx context.Context, query model.MetricQuery) (*mod
 		})
 	}
 
-	if query.Top > 0 {
+	topLimit := min(query.Top, maxMetricQueryTop)
+	if topLimit > 0 {
 		slices.SortFunc(ranked, func(left, right rankedSeries) int {
 			if left.score != right.score {
 				if left.score > right.score {
@@ -394,8 +454,8 @@ func (s *Store) QueryMetrics(ctx context.Context, query model.MetricQuery) (*mod
 			}
 			return strings.Compare(left.key, right.key)
 		})
-		if len(ranked) > query.Top {
-			ranked = ranked[:query.Top]
+		if len(ranked) > topLimit {
+			ranked = ranked[:topLimit]
 		}
 	} else {
 		slices.SortFunc(ranked, func(left, right rankedSeries) int {

@@ -280,7 +280,7 @@ func TestDecodeGodotStyleEnvelope(t *testing.T) {
 	writeLengthItem(&env, map[string]any{"type": "client_report", "length": len(clientReportPayload)}, clientReportPayload)
 	writeLengthItem(&env, map[string]any{"type": "replay_recording", "length": 2}, []byte("{}"))
 
-	decoded, err := DecodeEnvelope(project, env.Bytes(), "identity", config.DefaultMaxEnvelopeBytes, config.DefaultMaxAttachmentBytes)
+	decoded, err := DecodeEnvelope(project, env.Bytes(), "identity", config.DefaultMaxEnvelopeBytes, config.DefaultMaxAttachmentBytes, DefaultEnvelopeLimits())
 	require.NoError(t, err)
 
 	assert.Equal(t, project.ID, decoded.ProjectID)
@@ -354,7 +354,7 @@ func TestAttachmentSizeLimitAndFilenameSanitization(t *testing.T) {
 		"length":   len(bigPayload),
 	}, bigPayload)
 
-	_, err := DecodeEnvelope(project, env.Bytes(), "", config.DefaultMaxEnvelopeBytes, 1024)
+	_, err := DecodeEnvelope(project, env.Bytes(), "", config.DefaultMaxEnvelopeBytes, 1024, DefaultEnvelopeLimits())
 	require.ErrorIs(t, err, ErrAttachmentTooLarge)
 
 	assert.Equal(t, "passwd", SanitizeFilename("../../etc/passwd", "event.attachment"))
@@ -415,7 +415,7 @@ func TestReactBrowserGzipAndIPStripping(t *testing.T) {
 	env.WriteString(`{"event_id":"b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0"}` + "\n")
 	writeLengthItem(&env, map[string]any{"type": "event", "length": len(eventJSON)}, eventJSON)
 
-	decoded, err := DecodeEnvelope(websiteProject, gzipBytes(t, env.Bytes()), "gzip", config.DefaultMaxEnvelopeBytes, config.DefaultMaxAttachmentBytes)
+	decoded, err := DecodeEnvelope(websiteProject, gzipBytes(t, env.Bytes()), "gzip", config.DefaultMaxEnvelopeBytes, config.DefaultMaxAttachmentBytes, DefaultEnvelopeLimits())
 	require.NoError(t, err)
 	require.Len(t, decoded.Events, 1)
 
@@ -433,7 +433,7 @@ func TestReactBrowserGzipAndIPStripping(t *testing.T) {
 	stripFalse := false
 	keepProject := websiteProject
 	keepProject.StripIP = &stripFalse
-	decodedKeep, err := DecodeEnvelope(keepProject, gzipBytes(t, env.Bytes()), "gzip", config.DefaultMaxEnvelopeBytes, config.DefaultMaxAttachmentBytes)
+	decodedKeep, err := DecodeEnvelope(keepProject, gzipBytes(t, env.Bytes()), "gzip", config.DefaultMaxEnvelopeBytes, config.DefaultMaxAttachmentBytes, DefaultEnvelopeLimits())
 	require.NoError(t, err)
 	assert.Contains(t, string(decodedKeep.Events[0].RawPayload), "203.0.113.45")
 }

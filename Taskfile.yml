@@ -2,6 +2,7 @@ version: '3'
 
 vars:
   GOHEADER_VERSION: v0.5.0
+  GOVULNCHECK_VERSION: v1.10.0
   SDK_DIR: sdk/go
   SERVER_DIR: server
   CLI_DIR: cli
@@ -64,6 +65,14 @@ tasks:
       - task: server:vet
       - task: cli:vet
       - task: scout:vet
+
+  vulncheck:
+    desc: Run govulncheck across all Go modules and fail on reachable vulnerabilities
+    cmds:
+      - task: sdk:go:vulncheck
+      - task: server:vulncheck
+      - task: cli:vulncheck
+      - task: scout:vulncheck
 
   header:check:
     desc: Verify MIT copyright headers on all Go files using denis-tingaikin/go-header
@@ -143,6 +152,7 @@ tasks:
       - task: header:check
       - task: vet
       - task: lint
+      - task: vulncheck
       - task: test:race
       - task: build
       - task: check:release-order
@@ -184,6 +194,12 @@ tasks:
     dir: '{{.SDK_DIR}}'
     cmds:
       - GOWORK=off go vet ./...
+
+  sdk:go:vulncheck:
+    desc: Run govulncheck on sdk/go
+    dir: '{{.SDK_DIR}}'
+    cmds:
+      - GOWORK=off go run golang.org/x/vuln/cmd/govulncheck@{{.GOVULNCHECK_VERSION}} ./...
 
   sdk:go:header:fix:
     desc: Auto-fix MIT copyright headers in sdk/go
@@ -260,6 +276,12 @@ tasks:
     dir: '{{.SERVER_DIR}}'
     cmds:
       - go vet ./...
+
+  server:vulncheck:
+    desc: Run govulncheck on server
+    dir: '{{.SERVER_DIR}}'
+    cmds:
+      - GOWORK=off go run golang.org/x/vuln/cmd/govulncheck@{{.GOVULNCHECK_VERSION}} ./...
 
   server:header:fix:
     desc: Auto-fix MIT copyright headers in server
@@ -349,6 +371,12 @@ tasks:
     cmds:
       - go vet ./...
 
+  cli:vulncheck:
+    desc: Run govulncheck on cli
+    dir: '{{.CLI_DIR}}'
+    cmds:
+      - GOWORK=off go run golang.org/x/vuln/cmd/govulncheck@{{.GOVULNCHECK_VERSION}} ./...
+
   cli:header:fix:
     desc: Auto-fix MIT copyright headers in cli
     dir: '{{.CLI_DIR}}'
@@ -436,6 +464,12 @@ tasks:
     dir: '{{.SCOUT_DIR}}'
     cmds:
       - GOWORK=off go vet ./...
+
+  scout:vulncheck:
+    desc: Run govulncheck on scout
+    dir: '{{.SCOUT_DIR}}'
+    cmds:
+      - GOWORK=off go run golang.org/x/vuln/cmd/govulncheck@{{.GOVULNCHECK_VERSION}} ./...
 
   scout:header:fix:
     desc: Auto-fix MIT copyright headers in scout

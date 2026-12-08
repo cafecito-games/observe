@@ -23,7 +23,60 @@ var (
 	ErrAttachmentTooLarge  = errors.New("attachment exceeds maximum allowed size")
 	ErrUnsupportedEncoding = errors.New("unsupported content encoding")
 	ErrInvalidEnvelope     = errors.New("invalid sentry envelope")
+
+	// ErrTooManyItems is returned when an envelope declares more items than the
+	// configured limit. Framing is cheap per item but decoding is not, so the
+	// count is bounded before any item is decoded.
+	ErrTooManyItems = errors.New("envelope contains too many items")
+
+	// ErrTooManyRecords is returned when the records decoded from an envelope
+	// exceed the configured limit. One small compressed envelope can otherwise
+	// expand into millions of decoded Go structs.
+	ErrTooManyRecords = errors.New("envelope produced too many records")
+
+	// ErrAttachmentsTooLarge is returned when the combined size of an
+	// envelope's attachments exceeds the configured total, which the per
+	// attachment limit alone does not bound.
+	ErrAttachmentsTooLarge = errors.New("envelope attachments exceed maximum allowed total size")
 )
+
+// EnvelopeLimits bounds the shape of a decoded envelope. A zero field means the
+// corresponding limit is not enforced.
+type EnvelopeLimits struct {
+	// MaxItems bounds the number of items in one envelope.
+	MaxItems int
+
+	// MaxRecords bounds the total decoded records across every item category.
+	MaxRecords int
+
+	// MaxAttachmentsTotalBytes bounds the combined payload size of all
+	// attachments in one envelope.
+	MaxAttachmentsTotalBytes int64
+}
+
+// DefaultEnvelopeLimits returns the limits applied when a caller supplies none.
+func DefaultEnvelopeLimits() EnvelopeLimits {
+	return EnvelopeLimits{
+		MaxItems:                 config.DefaultMaxEnvelopeItems,
+		MaxRecords:               config.DefaultMaxEnvelopeRecords,
+		MaxAttachmentsTotalBytes: config.DefaultMaxAttachmentsTotalBytes,
+	}
+}
+
+// withDefaults fills unset fields from DefaultEnvelopeLimits.
+func (l EnvelopeLimits) withDefaults() EnvelopeLimits {
+	defaults := DefaultEnvelopeLimits()
+	if l.MaxItems <= 0 {
+		l.MaxItems = defaults.MaxItems
+	}
+	if l.MaxRecords <= 0 {
+		l.MaxRecords = defaults.MaxRecords
+	}
+	if l.MaxAttachmentsTotalBytes <= 0 {
+		l.MaxAttachmentsTotalBytes = defaults.MaxAttachmentsTotalBytes
+	}
+	return l
+}
 
 // EnvelopeHeader represents the JSON header on the first line of a Sentry envelope.
 type EnvelopeHeader struct {

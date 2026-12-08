@@ -8,11 +8,63 @@ server:
   max_envelope_bytes: 20971520
   max_attachment_bytes: 10485760
 
+  # Public URL a device uses to claim an enrollment code. HTTPS is required:
+  # the claim carries the one-time code and returns a long-lived device bearer
+  # token, so over http an on-path observer learns both. Leave unset to let
+  # `observe enroll --advertise-url` supply it.
+  # advertise_url: https://observe.example.com:8443
+  # Development only; permits an http:// advertise_url on a loopback host.
+  # LAN HTTP stays refused.
+  enrollment_allow_insecure_loopback: false
+
+  # Ingest admission is byte-based, not envelope-count based: a count-bounded
+  # queue of maximum-size envelopes would admit queue_size * max_envelope_bytes
+  # of resident payload. These bound the envelope bytes held between the request
+  # body read and the handoff to storage. Decoded Go records occupy a multiple
+  # of the wire bytes counted here, so leave headroom against available memory.
+  max_inflight_bytes: 134217728         # 128 MiB across all projects
+  max_project_inflight_bytes: 33554432  # 32 MiB per project
+
+  # How long a client may take to deliver a request body. IdleTimeout applies
+  # between requests and ReadHeaderTimeout only to headers, so without this an
+  # unauthenticated peer can hold connections open by trickling a body that
+  # never exceeds the size limit. Only body-carrying methods are affected, so
+  # SSE and the Loki tail WebSocket stream uninterrupted.
+  max_request_body_duration: 60s
+
+  # Simultaneously served ingest connections. Further connections stay in the
+  # kernel backlog instead of each holding a goroutine and read buffers.
+  max_ingest_connections: 512
+
+  # Envelope shape limits, applied during decoding. One small compressed
+  # envelope can otherwise expand into millions of decoded records, and
+  # max_attachment_bytes alone does not bound an envelope's attachments in
+  # aggregate.
+  max_envelope_items: 1024
+  max_envelope_records: 20000
+  max_attachments_total_bytes: 20971520
+
+  # When this server is exposed directly on :8080, also set these at the
+  # reverse proxy if you run one: a request-body read timeout at or below
+  # max_request_body_duration, a body size limit at or below
+  # max_envelope_bytes, and a per-connection limit.
+
 storage:
   data_dir: /var/lib/observe
   retention_days: 14
   max_series_per_project: 50000
   flush_interval: 500ms
+
+  # Bytes the storage writer queue may hold before Ingest applies backpressure.
+  # The queue's item capacity alone does not bound its memory.
+  max_queued_bytes: 134217728  # 128 MiB
+
+  # Query work budgets. Scanning, grouping, and aggregation all happen before a
+  # result limit could take effect, so a request above any of these is refused
+  # with a 400 naming the knob to change rather than served.
+  max_query_window: 2160h           # 90 days
+  max_query_matched_series: 10000
+  max_query_points: 1000000
   archive:
     enabled: false
     endpoint: https://us-ord-1.linodeobjects.com
@@ -43,6 +95,20 @@ projects:
     slug: admin-api
     public_keys_env: [OBSERVE_KEY_ADMIN_API]
     strip_ip: true
+    # Optional per-project ingestion budgets; every field defaults to
+    # unlimited. Per-second budgets carry a burst capacity of several seconds
+    # of sustained rate, and a batch costing more than that capacity is
+    # refused rather than admitted against a full bucket.
+    rate_limits:
+      metrics_per_sec: 2000
+      logs_per_sec: 1000
+      events_per_min: 600
+      # Envelope wire bytes, which is what bounds attachment, feedback,
+      # transaction, session, and client report volume: those item types have
+      # no dedicated per-category bucket.
+      bytes_per_sec: 2097152
+      # Total decoded records across every item category.
+      items_per_sec: 5000
 
 alerts:
   eval_interval: 15s

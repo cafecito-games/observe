@@ -368,6 +368,12 @@ func openWriterDB(path string) (*sql.DB, error) {
 		_ = db.Close()
 		return nil, fmt.Errorf("ping writer sqlite %q: %w", path, err)
 	}
+	// Ping creates the database and its WAL/SHM sidecars through the umask, so
+	// their final permissions are enforced once the files exist.
+	if err := enforcePrivateSQLiteFiles(path); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
 	return db, nil
 }
 

@@ -266,6 +266,15 @@ func (s *Server) humaCreateEnrollCode(ctx context.Context, input *createEnrollCo
 		return nil, huma.Error500InternalServerError("storage backend is unavailable")
 	}
 
+	// Refuse to mint an enrollment code that would be claimed over cleartext:
+	// the claim carries the one-time code and returns a device bearer token.
+	if s.enrollmentURLError != nil {
+		return nil, huma.Error400BadRequest(fmt.Sprintf(
+			"device enrollment is unavailable: %v; set server.advertise_url to an https:// URL "+
+				"(or, for local development only, set server.enrollment_allow_insecure_loopback)",
+			s.enrollmentURLError,
+		))
+	}
 	var label string
 	if input != nil && input.Body != nil {
 		label = input.Body.Label
@@ -292,7 +301,7 @@ func (s *Server) humaCreateEnrollCode(ctx context.Context, input *createEnrollCo
 			Grants:          grants,
 			CreatedAt:       created.CreatedAt,
 			ExpiresAt:       created.ExpiresAt,
-			ServerURL:       s.advertisedURL,
+			ServerURL:       s.enrollmentURL,
 			CertFingerprint: s.effectiveCertFingerprint(),
 		},
 	}, nil

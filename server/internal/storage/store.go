@@ -36,6 +36,12 @@ var (
 
 	// ErrReadOnly is returned when attempting to mutate an archive or closed store.
 	ErrReadOnly = errors.New("storage is read-only")
+
+	// ErrQueryBudgetExceeded is returned when a query would scan or materialize
+	// more than the configured budget allows. Scanning, grouping, and
+	// aggregation all happen before a result limit could take effect, so work
+	// that exceeds the budget is refused rather than truncated.
+	ErrQueryBudgetExceeded = errors.New("query exceeds the configured work budget")
 )
 
 var (
@@ -70,6 +76,11 @@ func (h *readPartitionHandle) close() error {
 
 type ingestRequest struct {
 	envelope *model.DecodedEnvelope
+
+	// approxBytes is the weight this envelope holds in the writer queue's byte
+	// gate; the writer releases exactly this many bytes once it has folded the
+	// envelope into a write batch.
+	approxBytes int64
 }
 
 type flushRequest struct {
@@ -150,6 +161,7 @@ type Store struct {
 	totalSeriesCnt int
 
 	ingestCh   chan ingestRequest
+	ingestGate *byteGate
 	flushCh    chan flushRequest
 	stopCh     chan struct{}
 	writerDone chan struct{}
@@ -189,14 +201,34 @@ func Open(cfg config.StorageConfig, projects []config.ProjectConfig) (*Store, er
 	if cfg.FlushInterval <= 0 {
 		cfg.FlushInterval = config.DefaultFlushInterval
 	}
+	if cfg.MaxQueuedBytes <= 0 {
+		cfg.MaxQueuedBytes = config.DefaultMaxQueuedBytes
+	}
+	if cfg.MaxQueryWindow <= 0 {
+		cfg.MaxQueryWindow = config.DefaultMaxQueryWindow
+	}
+	if cfg.MaxQueryMatchedSeries <= 0 {
+		cfg.MaxQueryMatchedSeries = config.DefaultMaxQueryMatchedSeries
+	}
+	if cfg.MaxQueryPoints <= 0 {
+		cfg.MaxQueryPoints = config.DefaultMaxQueryPoints
+	}
 
 	partitionsDir := filepath.Join(cfg.DataDir, "partitions")
 	attachmentsDir := filepath.Join(cfg.DataDir, "attachments")
-	if err := os.MkdirAll(partitionsDir, 0o755); err != nil {
+	if err := ensurePrivateDir(cfg.DataDir); err != nil {
+		return nil, fmt.Errorf("create data directory: %w", err)
+	}
+	if err := ensurePrivateDir(partitionsDir); err != nil {
 		return nil, fmt.Errorf("create partitions directory: %w", err)
 	}
-	if err := os.MkdirAll(attachmentsDir, 0o755); err != nil {
+	if err := ensurePrivateDir(attachmentsDir); err != nil {
 		return nil, fmt.Errorf("create attachments directory: %w", err)
+	}
+	// Repair a store left group- or world-readable by an older release or a
+	// permissive umask before any database handle is opened.
+	if err := tightenStorageTree(cfg.DataDir); err != nil {
+		return nil, fmt.Errorf("restrict data directory permissions: %w", err)
 	}
 
 	metaPath := filepath.Join(cfg.DataDir, "meta.db")
@@ -232,6 +264,7 @@ func Open(cfg config.StorageConfig, projects []config.ProjectConfig) (*Store, er
 		seriesCache:   make(map[seriesKey]int64),
 		seriesPerProj: make(map[string]int),
 		ingestCh:      make(chan ingestRequest, defaultIngestQueueCap),
+		ingestGate:    newByteGate(cfg.MaxQueuedBytes),
 		flushCh:       make(chan flushRequest, 32),
 		stopCh:        make(chan struct{}),
 		writerDone:    make(chan struct{}),

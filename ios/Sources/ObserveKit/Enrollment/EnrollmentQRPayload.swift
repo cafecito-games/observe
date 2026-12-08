@@ -9,6 +9,7 @@ public enum ObserveServerURLValidationError: Error, Sendable, Hashable, Localize
     case malformed
     case unsupportedScheme(String)
     case insecureSchemeForPinning
+    case insecureSchemeForEnrollment
     case missingHost
     case embeddedCredentialsNotAllowed
     case queryOrFragmentNotAllowed
@@ -23,6 +24,10 @@ public enum ObserveServerURLValidationError: Error, Sendable, Hashable, Localize
             return "Server URL scheme '\(scheme)' is not supported. Use https:// or http://."
         case .insecureSchemeForPinning:
             return "Certificate pinning requires an https:// server URL."
+        case .insecureSchemeForEnrollment:
+            return
+                "Enrolment requires an https:// server URL. Over http the single-use code "
+                + "and the device token it returns travel in cleartext."
         case .missingHost:
             return "Server URL must include a host name or IP address."
         case .embeddedCredentialsNotAllowed:
@@ -35,6 +40,25 @@ public enum ObserveServerURLValidationError: Error, Sendable, Hashable, Localize
 
 /// Strict validator and normalizer for Observe server URLs matching Go's `config.NormalizeAdvertiseURL`.
 public enum ObserveServerURLValidator: Sendable {
+    /// Why an `https://` URL is required, which decides the error reported for a
+    /// cleartext URL.
+    public enum HTTPSRequirement: Sendable, Hashable {
+        /// `http://` is accepted.
+        case notRequired
+        /// Required because the payload pins a certificate fingerprint.
+        case pinning
+        /// Required because the URL will carry a device enrolment claim.
+        case enrolment
+
+        fileprivate var validationError: ObserveServerURLValidationError? {
+            switch self {
+            case .notRequired: return nil
+            case .pinning: return .insecureSchemeForPinning
+            case .enrolment: return .insecureSchemeForEnrollment
+            }
+        }
+    }
+
     /// Validates and canonicalizes an Observe server URL.
     ///
     /// - Parameters:
@@ -42,6 +66,16 @@ public enum ObserveServerURLValidator: Sendable {
     ///   - requireHTTPS: When `true`, rejects cleartext `http://` URLs.
     /// - Returns: Canonical `URL` with lowercase scheme/host and trailing path slashes removed.
     public static func normalize(_ rawValue: String, requireHTTPS: Bool = false) throws -> URL {
+        try normalize(rawValue, httpsRequirement: requireHTTPS ? .pinning : .notRequired)
+    }
+
+    /// Validates and canonicalizes an Observe server URL.
+    ///
+    /// - Parameters:
+    ///   - rawValue: Candidate server URL string.
+    ///   - httpsRequirement: Whether and why `https://` is required.
+    /// - Returns: Canonical `URL` with lowercase scheme/host and trailing path slashes removed.
+    public static func normalize(_ rawValue: String, httpsRequirement: HTTPSRequirement) throws -> URL {
         let trimmed = rawValue.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
             throw ObserveServerURLValidationError.empty
@@ -53,7 +87,7 @@ public enum ObserveServerURLValidator: Sendable {
             throw ObserveServerURLValidationError.malformed
         }
 
-        let scheme = try validateScheme(components.scheme, requireHTTPS: requireHTTPS)
+        let scheme = try validateScheme(components.scheme, httpsRequirement: httpsRequirement)
         let host = try validateComponents(components)
         components.scheme = scheme
         components.host = host
@@ -65,7 +99,7 @@ public enum ObserveServerURLValidator: Sendable {
         return normalizedURL
     }
 
-    private static func validateScheme(_ rawScheme: String?, requireHTTPS: Bool) throws -> String {
+    private static func validateScheme(_ rawScheme: String?, httpsRequirement: HTTPSRequirement) throws -> String {
         guard let rawScheme, !rawScheme.isEmpty else {
             throw ObserveServerURLValidationError.malformed
         }
@@ -74,8 +108,8 @@ public enum ObserveServerURLValidator: Sendable {
         case "https":
             return scheme
         case "http":
-            if requireHTTPS {
-                throw ObserveServerURLValidationError.insecureSchemeForPinning
+            if let error = httpsRequirement.validationError {
+                throw error
             }
             return scheme
         default:
@@ -249,9 +283,13 @@ public struct EnrollmentQRPayload: Sendable, Hashable, CustomStringConvertible, 
         }
 
         let pinnedFingerprint = try parseOptionalFingerprint(queryValues["fp"])
+        // HTTPS is required for every enrolment payload, not only pinned ones:
+        // the claim carries the single-use code and returns a long-lived device
+        // bearer token, so an on-path observer of an http claim learns both and
+        // an active attacker can race the claim.
         let normalizedServerURL = try parseServerURL(
             rawServerURL,
-            requireHTTPS: pinnedFingerprint != nil
+            httpsRequirement: pinnedFingerprint != nil ? .pinning : .enrolment
         )
         let validatedCode = try validateClaimCode(rawCode)
         let validatedLabel = try parseOptionalLabel(
@@ -291,10 +329,10 @@ public struct EnrollmentQRPayload: Sendable, Hashable, CustomStringConvertible, 
 
     private static func parseServerURL(
         _ rawServerURL: String,
-        requireHTTPS: Bool
+        httpsRequirement: ObserveServerURLValidator.HTTPSRequirement
     ) throws -> URL {
         do {
-            return try ObserveServerURLValidator.normalize(rawServerURL, requireHTTPS: requireHTTPS)
+            return try ObserveServerURLValidator.normalize(rawServerURL, httpsRequirement: httpsRequirement)
         } catch let error as ObserveServerURLValidationError {
             if case .empty = error {
                 throw EnrollmentQRPayloadError.missingServerURL
