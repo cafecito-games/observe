@@ -22,18 +22,24 @@ import (
 	observe "github.com/cafecito-games/observe/sdk/go"
 
 	"github.com/cafecito-games/observe/scout/collect"
+	"github.com/cafecito-games/observe/scout/tail"
 )
 
 // Default configuration values. These are the single source of truth referenced
 // by the loader, CLI, tests, and documentation.
 const (
-	DefaultService          = "host"
-	DefaultMetricsInterval  = 10 * time.Second
-	DefaultCheckpointPath   = "/var/lib/observe-scout/offsets.json"
-	DefaultFingerprintBytes = 1024
-	DefaultLogFormat        = "plain"
-	DefaultLogSeverity      = "info"
-	DefaultShutdownTimeout  = 10 * time.Second
+	DefaultService               = "host"
+	DefaultMetricsInterval       = 10 * time.Second
+	DefaultCheckpointPath        = "/var/lib/observe-scout/offsets.json"
+	DefaultFingerprintBytes      = tail.DefaultFingerprintBytes
+	DefaultLogFormat             = "plain"
+	DefaultLogSeverity           = "info"
+	DefaultShutdownTimeout       = 10 * time.Second
+	DefaultMaxLineBytes          = tail.DefaultMaxLineBytes
+	DefaultRescanInterval        = tail.DefaultRescanInterval
+	DefaultPollInterval          = tail.DefaultPollInterval
+	DefaultMultilineFlushTimeout = tail.DefaultMultilineFlushTimeout
+	DefaultMultilineMaxBytes     = tail.DefaultMultilineMaxBytes
 )
 
 // ValidCollectors returns the canonical set of supported host metric collector
