@@ -138,12 +138,15 @@ func TestSuccessRoundTripAndIdempotentSave(t *testing.T) {
 
 func TestSamePrefixDifferentSizesProduceDifferentIdentities(t *testing.T) {
 	dir := t.TempDir()
+	checkpointPath := filepath.Join(dir, "offsets.json")
 	prefix := makeContent("shared-banner", testFingerprintBytes)
 
 	fileA := filepath.Join(dir, "a.log")
 	fileB := filepath.Join(dir, "b.log")
-	writeFile(t, fileA, append(bytes.Clone(prefix), []byte("short tail\n")...))
-	writeFile(t, fileB, append(bytes.Clone(prefix), []byte("a much longer tail with extra bytes\n")...))
+	fileC := filepath.Join(dir, "c.log")
+	writeFile(t, fileA, append(bytes.Clone(prefix), makeContent("tail-a", 5000-testFingerprintBytes)...))
+	writeFile(t, fileB, append(bytes.Clone(prefix), makeContent("tail-b", 4000-testFingerprintBytes)...))
+	writeFile(t, fileC, append(bytes.Clone(prefix), makeContent("tail-c", 6000-testFingerprintBytes)...))
 
 	idA, okA, err := Identify(fileA, testFingerprintBytes)
 	if err != nil || !okA {
@@ -152,6 +155,10 @@ func TestSamePrefixDifferentSizesProduceDifferentIdentities(t *testing.T) {
 	idB, okB, err := Identify(fileB, testFingerprintBytes)
 	if err != nil || !okB {
 		t.Fatalf("Identify fileB: ok=%v err=%v", okB, err)
+	}
+	idC, okC, err := Identify(fileC, testFingerprintBytes)
+	if err != nil || !okC {
+		t.Fatalf("Identify fileC: ok=%v err=%v", okC, err)
 	}
 
 	if idA.Fingerprint != idB.Fingerprint {
@@ -162,6 +169,48 @@ func TestSamePrefixDifferentSizesProduceDifferentIdentities(t *testing.T) {
 	}
 	if idA == idB {
 		t.Fatalf("expected distinct identities for different sizes, got %+v", idA)
+	}
+
+	// Recording both files must keep independent offsets across Save + reload.
+	store, err := Open(checkpointPath, testFingerprintBytes)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	store.Record(idA, 2000)
+	store.Record(idB, 3500)
+	if err := store.Save(); err != nil {
+		t.Fatalf("Save: %v", err)
+	}
+
+	reloaded, err := Open(checkpointPath, testFingerprintBytes, WithWarnFunc(func(msg string) {
+		t.Errorf("unexpected warning on reload: %s", msg)
+	}))
+	if err != nil {
+		t.Fatalf("Open reload: %v", err)
+	}
+
+	offA, okA := reloaded.Offset(idA)
+	if !okA || offA != 2000 {
+		t.Fatalf("expected fileA offset 2000, got %d (ok=%v)", offA, okA)
+	}
+	offB, okB := reloaded.Offset(idB)
+	if !okB || offB != 3500 {
+		t.Fatalf("expected fileB offset 3500, got %d (ok=%v)", offB, okB)
+	}
+
+	// A third same-prefix file with a different size must not inherit either
+	// offset while both A and B exist (ambiguous predecessor -> fail closed).
+	if offC, okC := reloaded.Offset(idC); okC {
+		t.Fatalf("expected ambiguous same-prefix lookup to return ok=false, got offset=%d", offC)
+	}
+
+	// Pruning with only fileA present removes fileB and retains fileA.
+	reloaded.Prune([]Identity{idA})
+	if offA, okA := reloaded.Offset(idA); !okA || offA != 2000 {
+		t.Fatalf("expected fileA offset 2000 after prune, got %d (ok=%v)", offA, okA)
+	}
+	if reloaded.Len() != 1 {
+		t.Fatalf("expected 1 entry after pruning fileB, got %d", reloaded.Len())
 	}
 }
 
@@ -650,7 +699,7 @@ func TestCorruptionAndMismatchRecovery(t *testing.T) {
 	}{
 		{
 			name:           "truncated_json",
-			content:        `{"version":1,"fingerprint_bytes":1024,"entries":{"abc":`,
+			content:        `{"version":1,"fingerprint_bytes":1024,"entries":[{"fingerprint":"abc"`,
 			wantWarnSubstr: "malformed JSON",
 		},
 		{
@@ -669,33 +718,38 @@ func TestCorruptionAndMismatchRecovery(t *testing.T) {
 			wantWarnSubstr: "malformed JSON",
 		},
 		{
-			name:           "missing_entries_object",
+			name:           "missing_entries_list",
 			content:        `{"version":1,"fingerprint_bytes":1024}`,
 			wantWarnSubstr: "missing entries",
 		},
 		{
 			name:           "unknown_version",
-			content:        `{"version":99,"fingerprint_bytes":1024,"entries":{}}`,
+			content:        `{"version":99,"fingerprint_bytes":1024,"entries":[]}`,
 			wantWarnSubstr: "unsupported schema version",
 		},
 		{
 			name:           "different_fingerprint_bytes",
-			content:        `{"version":1,"fingerprint_bytes":512,"entries":{}}`,
+			content:        `{"version":1,"fingerprint_bytes":512,"entries":[]}`,
 			wantWarnSubstr: "fingerprint_bytes mismatch",
 		},
 		{
 			name:           "negative_offset",
-			content:        `{"version":1,"fingerprint_bytes":1024,"entries":{"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa":{"offset":-5,"size":1024}}}`,
+			content:        `{"version":1,"fingerprint_bytes":1024,"entries":[{"fingerprint":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","size":1024,"offset":-5}]}`,
 			wantWarnSubstr: "negative offset",
 		},
 		{
 			name:           "invalid_fingerprint_hex",
-			content:        `{"version":1,"fingerprint_bytes":1024,"entries":{"not-hex":{"offset":10,"size":1024}}}`,
+			content:        `{"version":1,"fingerprint_bytes":1024,"entries":[{"fingerprint":"not-hex","size":1024,"offset":10}]}`,
 			wantWarnSubstr: "invalid fingerprint",
 		},
 		{
+			name:           "duplicate_entry",
+			content:        `{"version":1,"fingerprint_bytes":1024,"entries":[{"fingerprint":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","size":1024,"offset":10},{"fingerprint":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","size":1024,"offset":20}]}`,
+			wantWarnSubstr: "duplicate entry",
+		},
+		{
 			name:           "unreadable_file",
-			content:        `{"version":1,"fingerprint_bytes":1024,"entries":{}}`,
+			content:        `{"version":1,"fingerprint_bytes":1024,"entries":[]}`,
 			wantWarnSubstr: "failed to read",
 			makeUnreadable: true,
 		},
