@@ -113,6 +113,7 @@ func TestSystemdUnitHardeningAndPaths(t *testing.T) {
 		"User=" + expectedUser,
 		"Group=" + expectedUser,
 		"EnvironmentFile=" + expectedEnvPath,
+		"ExecStartPre=/usr/bin/observe-scout validate --config " + expectedConfigPath,
 		"ExecStart=/usr/bin/observe-scout run --config " + expectedConfigPath,
 		"Restart=always",
 		"RestartSec=5s",

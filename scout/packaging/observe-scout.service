@@ -13,6 +13,7 @@ Group=observe-scout
 # fail to start on distributions where the adm group is absent. To grant
 # additional log-read groups, add a systemd drop-in with SupplementaryGroups=...
 EnvironmentFile=/etc/observe-scout/observe-scout.env
+ExecStartPre=/usr/bin/observe-scout validate --config /etc/observe-scout/observe-scout.yaml
 ExecStart=/usr/bin/observe-scout run --config /etc/observe-scout/observe-scout.yaml
 Restart=always
 RestartSec=5s
