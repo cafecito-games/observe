@@ -4,6 +4,7 @@
 package alerts
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -45,6 +46,15 @@ func WithLogger(logger *slog.Logger) EvaluatorOption {
 	}
 }
 
+// WithRuleSetStore sets the store used to load submitted alert rule sets and prune deleted rule states.
+func WithRuleSetStore(store model.AlertRuleSetStore) EvaluatorOption {
+	return func(e *Evaluator) {
+		if store != nil {
+			e.ruleSets = store
+		}
+	}
+}
+
 type stateKey struct {
 	ruleID   string
 	groupKey string
@@ -55,13 +65,15 @@ type Evaluator struct {
 	cfg       config.AlertsConfig
 	backend   model.QueryBackend
 	store     model.AlertStore
+	ruleSets  model.AlertRuleSetStore
 	notifiers *NotifierRegistry
 	clock     func() time.Time
 	logger    *slog.Logger
 
-	mu     sync.Mutex
-	loaded bool
-	states map[stateKey]model.AlertState
+	mu        sync.Mutex
+	loaded    bool
+	states    map[stateKey]model.AlertState
+	lastRules map[string]config.AlertRuleEntry
 }
 
 // NewEvaluator constructs an alert rule evaluator.
@@ -75,14 +87,20 @@ func NewEvaluator(
 	if notifiers == nil {
 		notifiers = NewSingleNotifierRegistry(NoopNotifier{})
 	}
+	var ruleSets model.AlertRuleSetStore
+	if rs, ok := store.(model.AlertRuleSetStore); ok {
+		ruleSets = rs
+	}
 	eval := &Evaluator{
 		cfg:       cfg,
 		backend:   backend,
 		store:     store,
+		ruleSets:  ruleSets,
 		notifiers: notifiers,
 		clock:     func() time.Time { return time.Now().UTC() },
 		logger:    slog.Default(),
 		states:    make(map[stateKey]model.AlertState),
+		lastRules: make(map[string]config.AlertRuleEntry),
 	}
 	for _, opt := range opts {
 		if opt != nil {
@@ -90,6 +108,38 @@ func NewEvaluator(
 		}
 	}
 	return eval
+}
+
+// ValidateStoredRuleSets verifies that every persisted alert rule references a
+// notification destination present in the evaluator's NotifierRegistry.
+func (e *Evaluator) ValidateStoredRuleSets(ctx context.Context) error {
+	if e.ruleSets == nil {
+		return nil
+	}
+	sets, err := e.ruleSets.ListAlertRuleSets(ctx)
+	if err != nil {
+		return fmt.Errorf("load stored alert rule sets: %w", err)
+	}
+
+	var offending []string
+	for _, set := range sets {
+		for _, rule := range set.Rules {
+			if rule.Notify == "" {
+				continue
+			}
+			if _, _, ok := e.notifiers.Resolve(rule.Notify); !ok {
+				offending = append(offending, fmt.Sprintf("%s (destination %q)", QualifyRuleID(set.Name, rule.ID), rule.Notify))
+			}
+		}
+	}
+	if len(offending) > 0 {
+		return fmt.Errorf(
+			"stored alert rules reference unknown notifier destinations: %s (configured destinations: %s)",
+			strings.Join(offending, ", "),
+			strings.Join(e.notifiers.Names(), ", "),
+		)
+	}
+	return nil
 }
 
 // Run evaluates all rules immediately and then on each eval_interval tick until ctx is cancelled.
@@ -120,7 +170,7 @@ func (e *Evaluator) Run(ctx context.Context) {
 	}
 }
 
-// EvaluateOnce runs a single evaluation pass across all configured alert rules.
+// EvaluateOnce runs a single evaluation pass across all configured and submitted alert rules.
 func (e *Evaluator) EvaluateOnce(ctx context.Context) error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -131,7 +181,21 @@ func (e *Evaluator) EvaluateOnce(ctx context.Context) error {
 
 	now := e.clock().UTC()
 	var errs []error
-	for _, rule := range e.cfg.Rules {
+
+	rules, loadedRuleSets, err := e.loadRulesLocked(ctx)
+	if err != nil {
+		e.logger.Error("failed to load alert rule sets; evaluating config rules only", "error", err)
+		errs = append(errs, fmt.Errorf("list alert rule sets: %w", err))
+	}
+
+	if loadedRuleSets {
+		if err := e.pruneRemovedRulesLocked(ctx, rules, now); err != nil {
+			errs = append(errs, err)
+		}
+	}
+
+	for _, rule := range rules {
+		e.lastRules[rule.ID] = rule
 		if err := e.evaluateRuleLocked(ctx, rule, now); err != nil {
 			errs = append(errs, fmt.Errorf("rule %q: %w", rule.ID, err))
 		}
@@ -139,9 +203,12 @@ func (e *Evaluator) EvaluateOnce(ctx context.Context) error {
 	return errors.Join(errs...)
 }
 
-// TestRule sends a synthetic test notification for a configured alert rule.
+// TestRule sends a synthetic test notification for a configured or submitted alert rule.
 func (e *Evaluator) TestRule(ctx context.Context, ruleID string) error {
-	rule, ok := e.findRule(ruleID)
+	rule, ok, err := e.findRule(ctx, ruleID)
+	if err != nil {
+		return err
+	}
 	if !ok {
 		return fmt.Errorf("alert rule %q not found", ruleID)
 	}
@@ -178,13 +245,185 @@ func (e *Evaluator) TestRule(ctx context.Context, ruleID string) error {
 	return notifier.Notify(ctx, event)
 }
 
-func (e *Evaluator) findRule(ruleID string) (config.AlertRuleEntry, bool) {
+func (e *Evaluator) findRule(ctx context.Context, ruleID string) (config.AlertRuleEntry, bool, error) {
 	for _, rule := range e.cfg.Rules {
 		if rule.ID == ruleID {
-			return rule, true
+			return rule, true, nil
 		}
 	}
-	return config.AlertRuleEntry{}, false
+	if e.ruleSets == nil {
+		return config.AlertRuleEntry{}, false, nil
+	}
+	ruleSetName, localID, hasSlash := strings.Cut(ruleID, "/")
+	if !hasSlash || ruleSetName == "" || localID == "" || strings.Contains(localID, "/") {
+		return config.AlertRuleEntry{}, false, nil
+	}
+	set, found, err := e.ruleSets.GetAlertRuleSet(ctx, ruleSetName)
+	if err != nil {
+		return config.AlertRuleEntry{}, false, fmt.Errorf("load alert rule set %q: %w", ruleSetName, err)
+	}
+	if !found {
+		return config.AlertRuleEntry{}, false, nil
+	}
+	for _, rule := range set.Rules {
+		if rule.ID == localID {
+			rule.ID = QualifyRuleID(set.Name, rule.ID)
+			return rule, true, nil
+		}
+	}
+	return config.AlertRuleEntry{}, false, nil
+}
+
+func (e *Evaluator) loadRulesLocked(ctx context.Context) ([]config.AlertRuleEntry, bool, error) {
+	if e.ruleSets == nil {
+		return e.cfg.Rules, false, nil
+	}
+	sets, err := e.ruleSets.ListAlertRuleSets(ctx)
+	if err != nil {
+		return e.cfg.Rules, false, err
+	}
+
+	total := len(e.cfg.Rules)
+	for _, set := range sets {
+		total += len(set.Rules)
+	}
+	rules := make([]config.AlertRuleEntry, 0, total)
+	rules = append(rules, e.cfg.Rules...)
+	for _, set := range sets {
+		for _, rule := range set.Rules {
+			rule.ID = QualifyRuleID(set.Name, rule.ID)
+			rules = append(rules, rule)
+		}
+	}
+	return rules, true, nil
+}
+
+func (e *Evaluator) pruneRemovedRulesLocked(ctx context.Context, activeRules []config.AlertRuleEntry, now time.Time) error {
+	activeRuleIDs := make(map[string]struct{}, len(activeRules))
+	for _, rule := range activeRules {
+		activeRuleIDs[rule.ID] = struct{}{}
+	}
+
+	var prunedKeys []stateKey
+	for key := range e.states {
+		if _, active := activeRuleIDs[key.ruleID]; !active {
+			prunedKeys = append(prunedKeys, key)
+		}
+	}
+	slices.SortFunc(prunedKeys, func(a, b stateKey) int {
+		if c := cmp.Compare(a.ruleID, b.ruleID); c != 0 {
+			return c
+		}
+		return cmp.Compare(a.groupKey, b.groupKey)
+	})
+
+	var (
+		errs          []error
+		prunedRuleSet = make(map[string]struct{})
+		prunedRuleIDs []string
+	)
+
+	for _, key := range prunedKeys {
+		state := e.states[key]
+		if _, seen := prunedRuleSet[key.ruleID]; !seen {
+			prunedRuleSet[key.ruleID] = struct{}{}
+			prunedRuleIDs = append(prunedRuleIDs, key.ruleID)
+		}
+
+		if state.State == model.AlertStatusFiring {
+			if err := e.resolveRemovedRuleLocked(ctx, key, state, now); err != nil {
+				errs = append(errs, fmt.Errorf("rule %q: %w", key.ruleID, err))
+			}
+		}
+		delete(e.states, key)
+	}
+
+	for ruleID := range e.lastRules {
+		if _, active := activeRuleIDs[ruleID]; !active {
+			delete(e.lastRules, ruleID)
+		}
+	}
+
+	if len(prunedRuleIDs) > 0 && e.ruleSets != nil {
+		if err := e.ruleSets.DeleteAlertStates(ctx, prunedRuleIDs); err != nil {
+			errs = append(errs, fmt.Errorf("delete pruned alert states: %w", err))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+func (e *Evaluator) resolveRemovedRuleLocked(ctx context.Context, key stateKey, state model.AlertState, now time.Time) error {
+	summary := fmt.Sprintf("Alert rule %q was removed; resolving", key.ruleID)
+
+	notifyTarget := ""
+	severity := effectiveSeverity(state.Severity)
+	var ruleType, project, mentionRoleID, triageCmd string
+	if prevRule, ok := e.lastRules[key.ruleID]; ok {
+		notifyTarget = prevRule.Notify
+		ruleType = prevRule.Type
+		project = prevRule.Project
+		if prevRule.Severity != "" {
+			severity = effectiveSeverity(prevRule.Severity)
+		}
+		mentionRoleID = prevRule.MentionRoleID
+		triageCmd = buildTriageCommand(prevRule, key.groupKey)
+	}
+
+	var (
+		notified    bool
+		notifyError string
+		notifyErr   error
+	)
+	notifier, destination, ok := e.notifiers.Resolve(notifyTarget)
+	if !ok {
+		notifyErr = fmt.Errorf("unknown notifier destination %q for rule %q", notifyTarget, key.ruleID)
+		notifyError = notifyErr.Error()
+		e.logger.Error("alert notification destination not found",
+			"rule_id", key.ruleID,
+			"destination", notifyTarget,
+		)
+	} else {
+		notif := Notification{
+			RuleID:        key.ruleID,
+			RuleType:      ruleType,
+			Severity:      severity,
+			Project:       project,
+			GroupKey:      key.groupKey,
+			Destination:   destination,
+			Transition:    TransitionResolved,
+			Summary:       summary,
+			TriageCommand: triageCmd,
+			MentionRoleID: mentionRoleID,
+			Timestamp:     now,
+		}
+		if err := notifier.Notify(ctx, notif); err != nil {
+			notifyErr = err
+			notifyError = err.Error()
+		} else {
+			notified = true
+		}
+	}
+
+	var errs []error
+	if e.store != nil {
+		transition := model.AlertTransition{
+			RuleID:       key.ruleID,
+			GroupKey:     key.groupKey,
+			TransitionAt: now,
+			FromState:    model.AlertStatusFiring,
+			ToState:      model.AlertStatusOK,
+			Summary:      summary,
+			Notified:     notified,
+			NotifyError:  notifyError,
+		}
+		if err := e.store.AppendAlertTransition(ctx, transition); err != nil {
+			errs = append(errs, fmt.Errorf("append alert transition: %w", err))
+		}
+	}
+	if notifyErr != nil {
+		errs = append(errs, fmt.Errorf("notify: %w", notifyErr))
+	}
+	return errors.Join(errs...)
 }
 
 func (e *Evaluator) ensureLoadedLocked(ctx context.Context) error {
