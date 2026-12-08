@@ -498,6 +498,180 @@ func (s *Store) GetIssue(ctx context.Context, groupID string, eventLimit int) (*
 	}, nil
 }
 
+// QueryIssueHourlyCounts aggregates hourly event counts for groupID across partitions within [from, to].
+func (s *Store) QueryIssueHourlyCounts(ctx context.Context, groupID string, from, to time.Time) ([]model.DiagnosticHourlyBucket, error) {
+	trimmedGroupID := strings.TrimSpace(groupID)
+	if trimmedGroupID == "" {
+		return []model.DiagnosticHourlyBucket{}, nil
+	}
+
+	days, err := s.partitionDaysInRange(from, to)
+	if err != nil {
+		return nil, err
+	}
+
+	countsByHour := make(map[int64]int64)
+	const nanosPerHour int64 = int64(time.Hour)
+
+	for _, day := range days {
+		partErr := s.withReadPartition(day, func(db *sql.DB) error {
+			var (
+				conditions []string
+				args       []any
+			)
+			conditions = append(conditions, "group_id = ?")
+			args = append(args, trimmedGroupID)
+			if !from.IsZero() {
+				conditions = append(conditions, "ts_ns >= ?")
+				args = append(args, from.UTC().UnixNano())
+			}
+			if !to.IsZero() {
+				conditions = append(conditions, "ts_ns <= ?")
+				args = append(args, to.UTC().UnixNano())
+			}
+
+			querySQL := fmt.Sprintf(
+				`SELECT (ts_ns / %d) * 3600 AS bucket_sec, COUNT(*) FROM events WHERE %s GROUP BY bucket_sec`,
+				nanosPerHour,
+				strings.Join(conditions, " AND "),
+			)
+			rows, queryErr := db.QueryContext(ctx, querySQL, args...)
+			if queryErr != nil {
+				return queryErr
+			}
+			defer func() { _ = rows.Close() }()
+
+			for rows.Next() {
+				var (
+					bucketSec int64
+					count     int64
+				)
+				if scanErr := rows.Scan(&bucketSec, &count); scanErr != nil {
+					return scanErr
+				}
+				countsByHour[bucketSec] += count
+			}
+			return rows.Err()
+		})
+		if partErr != nil {
+			return nil, fmt.Errorf("query issue hourly counts in partition %q: %w", day, partErr)
+		}
+	}
+
+	buckets := make([]model.DiagnosticHourlyBucket, 0, len(countsByHour))
+	for bucketSec, count := range countsByHour {
+		buckets = append(buckets, model.DiagnosticHourlyBucket{
+			Hour:  time.Unix(bucketSec, 0).UTC(),
+			Count: count,
+		})
+	}
+	slices.SortFunc(buckets, func(left, right model.DiagnosticHourlyBucket) int {
+		return left.Hour.Compare(right.Hour)
+	})
+	return buckets, nil
+}
+
+// QueryFeedbackByEventIDs returns feedback records associated with any of the given eventIDs across partitions.
+func (s *Store) QueryFeedbackByEventIDs(ctx context.Context, projectID string, eventIDs []string, limit int) ([]model.FeedbackRecord, error) {
+	if limit <= 0 {
+		limit = defaultFeedbackLimit
+	}
+	uniqueEventIDs := make([]string, 0, len(eventIDs))
+	seen := make(map[string]struct{}, len(eventIDs))
+	for _, rawID := range eventIDs {
+		trimmed := strings.TrimSpace(rawID)
+		if trimmed == "" {
+			continue
+		}
+		if _, exists := seen[trimmed]; exists {
+			continue
+		}
+		seen[trimmed] = struct{}{}
+		uniqueEventIDs = append(uniqueEventIDs, trimmed)
+	}
+	if len(uniqueEventIDs) == 0 {
+		return []model.FeedbackRecord{}, nil
+	}
+
+	resolvedProjectID := s.resolveProjectID(projectID)
+	days, err := s.listPartitionDays()
+	if err != nil {
+		return nil, err
+	}
+
+	placeholders := make([]string, len(uniqueEventIDs))
+	for index := range uniqueEventIDs {
+		placeholders[index] = "?"
+	}
+	inClause := "associated_event_id IN (" + strings.Join(placeholders, ",") + ")"
+
+	results := make([]model.FeedbackRecord, 0, min(limit, len(uniqueEventIDs)))
+	for _, day := range days {
+		if len(results) >= limit {
+			break
+		}
+		remaining := limit - len(results)
+		partErr := s.withReadPartition(day, func(db *sql.DB) error {
+			var (
+				conditions []string
+				args       []any
+			)
+			if resolvedProjectID != "" {
+				conditions = append(conditions, "project_id = ?")
+				args = append(args, resolvedProjectID)
+			}
+			conditions = append(conditions, inClause)
+			for _, eventID := range uniqueEventIDs {
+				args = append(args, eventID)
+			}
+			args = append(args, remaining)
+
+			querySQL := `SELECT id, associated_event_id, project_id, ts_ns, name, message, release, environment, payload_json FROM feedback WHERE ` +
+				strings.Join(conditions, " AND ") +
+				` ORDER BY ts_ns DESC LIMIT ?`
+			rows, queryErr := db.QueryContext(ctx, querySQL, args...)
+			if queryErr != nil {
+				return queryErr
+			}
+			defer func() { _ = rows.Close() }()
+
+			for rows.Next() {
+				var (
+					record      model.FeedbackRecord
+					tsNS        int64
+					payloadJSON string
+				)
+				if scanErr := rows.Scan(
+					&record.ID, &record.AssociatedEventID, &record.ProjectID, &tsNS,
+					&record.Name, &record.Message, &record.Release, &record.Environment, &payloadJSON,
+				); scanErr != nil {
+					return scanErr
+				}
+				record.Timestamp = time.Unix(0, tsNS).UTC()
+				if payloadJSON != "" {
+					record.Payload = json.RawMessage(payloadJSON)
+				}
+				results = append(results, record)
+			}
+			return rows.Err()
+		})
+		if partErr != nil {
+			return nil, fmt.Errorf("query feedback by event ids in partition %q: %w", day, partErr)
+		}
+	}
+
+	slices.SortFunc(results, func(left, right model.FeedbackRecord) int {
+		if cmp := right.Timestamp.Compare(left.Timestamp); cmp != 0 {
+			return cmp
+		}
+		return strings.Compare(left.ID, right.ID)
+	})
+	if len(results) > limit {
+		results = results[:limit]
+	}
+	return results, nil
+}
+
 // UpdateIssueStatus transitions an issue group's status (unresolved, resolved, ignored).
 func (s *Store) UpdateIssueStatus(ctx context.Context, groupID string, status model.IssueStatus) (*model.IssueGroup, error) {
 	if s.readOnly || s.metaWriteDB == nil {
