@@ -162,40 +162,48 @@ func TestSamePrefixDifferentSizesProduceDifferentIdentities(t *testing.T) {
 	assert.Equal(t, 1, reloaded.Len())
 }
 
-func TestSamePrefixReplacementDoesNotSkipRecords(t *testing.T) {
+func TestGrowingFileResumesFromPriorCheckpointAcrossRestart(t *testing.T) {
 	dir := t.TempDir()
 	checkpointPath := filepath.Join(dir, "offsets.json")
-	prefix := makeContent("fixed-header", testFingerprintBytes)
+	prefix := makeContent("growing-header", testFingerprintBytes)
 
 	path := filepath.Join(dir, "app.log")
-	writeFile(t, path, append(bytes.Clone(prefix), makeContent("original-body", 4096-testFingerprintBytes)...))
+	writeFile(t, path, append(bytes.Clone(prefix), makeContent("initial-body", 4096-testFingerprintBytes)...))
 
-	idOld, ok, err := Identify(path, testFingerprintBytes)
+	idBefore, ok, err := Identify(path, testFingerprintBytes)
 	require.NoError(t, err)
 	require.True(t, ok)
 
 	store, err := Open(checkpointPath, testFingerprintBytes)
 	require.NoError(t, err)
-	store.Record(idOld, 3000)
+	store.Record(idBefore, 3000)
 	require.NoError(t, store.Save())
 
-	// Replace the file with a new file that has the same opening prefix but
-	// different remaining content and larger size (5000 >= 3000).
-	require.NoError(t, os.Remove(path))
-	writeFile(t, path, append(bytes.Clone(prefix), makeContent("replacement-body", 5000-testFingerprintBytes)...))
+	// Append more bytes while scout is stopped so the file grows from 4096 to 5000.
+	appendFile(t, path, makeContent("appended-while-stopped", 904))
 
-	idNew, ok, err := Identify(path, testFingerprintBytes)
+	idAfter, ok, err := Identify(path, testFingerprintBytes)
 	require.NoError(t, err)
 	require.True(t, ok)
-	assert.Equal(t, idOld.Fingerprint, idNew.Fingerprint)
-	assert.NotEqual(t, idOld, idNew)
+	assert.Equal(t, idBefore.Fingerprint, idAfter.Fingerprint)
+	assert.Greater(t, idAfter.Size, idBefore.Size)
 
 	reloaded, err := Open(checkpointPath, testFingerprintBytes)
 	require.NoError(t, err)
 
-	// Fail closed: replacement must NOT inherit the old file's offset 3000.
-	_, found := reloaded.Offset(idNew)
-	assert.False(t, found)
+	// Unambiguous single entry for the fingerprint with size <= idAfter.Size
+	// must resume from the persisted offset rather than replaying from 0.
+	offset, found := reloaded.Offset(idAfter)
+	require.True(t, found)
+	assert.Equal(t, int64(3000), offset)
+
+	// Recording a newer size for the same growing file replaces the prior size
+	// entry rather than accumulating unbounded stale entries.
+	reloaded.Record(idAfter, 5000)
+	assert.Equal(t, 1, reloaded.Len())
+	offsetAfter, foundAfter := reloaded.Offset(idAfter)
+	require.True(t, foundAfter)
+	assert.Equal(t, int64(5000), offsetAfter)
 }
 
 func TestAppendKeepsFingerprintWindowStable(t *testing.T) {

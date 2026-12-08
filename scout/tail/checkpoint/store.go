@@ -265,13 +265,14 @@ func (s *FileStore) renameAside() (string, error) {
 	return backupPath, nil
 }
 
-// Offset returns the stored byte offset for the exact (Fingerprint, Size)
-// identity, if present. Non-exact size matches fail closed and return (0, false)
-// so a replacement file sharing an opening prefix can never inherit another
-// file's offset and silently skip log records.
+// Offset returns the stored byte offset for id, if present.
 //
-// Callers should check id.Truncated(offset) (or offset > id.Size) to detect
-// file truncation and reset to 0 when appropriate.
+// An exact (Fingerprint, Size) match is always preferred. When a tracked file
+// grew while scout was stopped, Offset also resumes from an unambiguous single
+// stored entry for id.Fingerprint whose recorded size and offset are both <=
+// id.Size. If multiple entries share the fingerprint (ambiguous same-prefix
+// files) or the file shrank (truncated), Offset fails closed and returns
+// (0, false).
 func (s *FileStore) Offset(id Identity) (int64, bool) {
 	if id.Fingerprint == "" || id.Size < 0 {
 		return 0, false
@@ -280,12 +281,41 @@ func (s *FileStore) Offset(id Identity) (int64, bool) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 
-	offset, ok := s.entries[entryKey{fingerprint: id.Fingerprint, size: id.Size}]
-	return offset, ok
+	if offset, ok := s.entries[entryKey{fingerprint: id.Fingerprint, size: id.Size}]; ok {
+		return offset, true
+	}
+
+	var (
+		matchedOffset int64
+		matchCount    int
+	)
+	for key, offset := range s.entries {
+		if key.fingerprint != id.Fingerprint {
+			continue
+		}
+		matchCount++
+		if matchCount > 1 {
+			return 0, false
+		}
+		if key.size <= id.Size && offset <= id.Size {
+			matchedOffset = offset
+		} else {
+			return 0, false
+		}
+	}
+	if matchCount == 1 {
+		return matchedOffset, true
+	}
+	return 0, false
 }
 
 // Record stores offset for id in memory. Changes are persisted to disk when
 // Save is called. Empty identities and negative sizes or offsets are ignored.
+//
+// When recording an unambiguous growth update for a single tracked file
+// (same fingerprint, strictly larger size, and non-decreasing offset), the
+// prior size entry is replaced in place so growing log files do not accumulate
+// stale entries.
 func (s *FileStore) Record(id Identity, offset int64) {
 	if id.Fingerprint == "" || id.Size < 0 || offset < 0 {
 		return
@@ -293,6 +323,25 @@ func (s *FileStore) Record(id Identity, offset int64) {
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
+
+	var (
+		priorKey     entryKey
+		priorMatches int
+	)
+	for existingKey, existingOffset := range s.entries {
+		if existingKey.fingerprint == id.Fingerprint && existingKey.size != id.Size {
+			if existingKey.size < id.Size && existingOffset <= offset {
+				priorKey = existingKey
+				priorMatches++
+			} else {
+				priorMatches = -1
+				break
+			}
+		}
+	}
+	if priorMatches == 1 {
+		delete(s.entries, priorKey)
+	}
 
 	s.entries[entryKey{fingerprint: id.Fingerprint, size: id.Size}] = offset
 }
