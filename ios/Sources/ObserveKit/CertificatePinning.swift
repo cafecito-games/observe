@@ -19,6 +19,12 @@ public struct CertificateFingerprint: Sendable, Hashable, CustomStringConvertibl
         "sha256:" + digest.map { String(format: "%02x", $0) }.joined()
     }
 
+    /// Abbreviated non-secret display form suitable for confirmation cards (`sha256:<8-hex>…`).
+    public var shortDisplay: String {
+        let hexPrefix = digest.prefix(4).map { String(format: "%02x", $0) }.joined()
+        return "sha256:\(hexPrefix)…"
+    }
+
     public var description: String { canonicalString }
 
     /// Creates a fingerprint from a raw 32-byte SHA-256 digest.
