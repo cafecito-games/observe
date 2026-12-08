@@ -49,6 +49,10 @@ public struct ObserveRootView: View {
         serviceSessionFactory: any ObserveServiceSessionFactory = LiveObserveServiceSessionFactory(),
         enrollmentClientFactory: any EnrollmentClientFactory = LiveEnrollmentClientFactory(),
         cameraAuthorizationProvider: any CameraAuthorizationProviding = SystemCameraAuthorizationProvider(),
+        pushNotificationCenter: any PushNotificationCenterProviding = SystemPushNotificationCenterProvider(),
+        remoteNotificationRegistrar: any RemoteNotificationRegistering = SystemRemoteNotificationRegistrar(),
+        pushEnvironment: PushEnvironment = .currentBuildDefault,
+        pushBridge: ObservePushBridge = ObservePushBridge(),
         userDefaults: UserDefaults = .standard,
         screenRegistry: ObserveShellScreenRegistry = .default,
         persistentContainerProvider: () throws -> ModelContainer = {
@@ -82,6 +86,10 @@ public struct ObserveRootView: View {
                 serviceSessionFactory: serviceSessionFactory,
                 enrollmentClientFactory: enrollmentClientFactory,
                 cameraAuthorizationProvider: cameraAuthorizationProvider,
+                pushNotificationCenter: pushNotificationCenter,
+                remoteNotificationRegistrar: remoteNotificationRegistrar,
+                pushEnvironment: pushEnvironment,
+                pushBridge: pushBridge,
                 userDefaults: userDefaults
             )
             self._shellStore = State(wrappedValue: store)

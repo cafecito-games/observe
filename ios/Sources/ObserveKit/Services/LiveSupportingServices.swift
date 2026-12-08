@@ -210,3 +210,26 @@ public final class LiveEnrollmentService: EnrollmentService, Sendable {
         try await client.claimEnrollment(code: code, displayName: displayName)
     }
 }
+
+/// Live ``PushRegistrationService`` backed directly by ``ObserveClient``.
+///
+/// Push token registration and clearing are write operations (`POST`/`DELETE /v1/devices/push`)
+/// and are intentionally neither cached nor coalesced.
+public final class LivePushRegistrationService: PushRegistrationService, Sendable {
+    private let client: ObserveClient
+
+    public init(client: ObserveClient) {
+        self.client = client
+    }
+
+    public func registerPushToken(
+        _ token: String,
+        environment: PushEnvironment
+    ) async throws -> DevicePushRegistrationStatus {
+        try await client.registerDevicePushToken(token: token, environment: environment)
+    }
+
+    public func clearPushToken() async throws -> DevicePushRegistrationStatus {
+        try await client.clearDevicePushToken()
+    }
+}

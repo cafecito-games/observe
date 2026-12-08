@@ -10,9 +10,11 @@ import SwiftUI
 @MainActor
 public struct ObserveMainShellView: View {
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.scenePhase) private var scenePhase
 
     @Bindable private var shellStore: ObserveAppShellStore
     @Bindable private var router: AppRouter
+    @Bindable private var pushCoordinator: PushNotificationCoordinator
     private let screenRegistry: ObserveShellScreenRegistry
 
     public init(
@@ -21,6 +23,7 @@ public struct ObserveMainShellView: View {
     ) {
         self.shellStore = shellStore
         self.router = shellStore.router
+        self.pushCoordinator = shellStore.pushCoordinator
         self.screenRegistry = screenRegistry
     }
 
@@ -56,6 +59,43 @@ public struct ObserveMainShellView: View {
                 .id(shellStore.enrollmentPresentationID)
             }
         )
+        .background(
+            Color.clear
+                .sheet(
+                    isPresented: $pushCoordinator.isPresentingPermissionPrompt,
+                    onDismiss: {
+                        if pushCoordinator.canRequestPermission {
+                            pushCoordinator.dismissPermissionPrompt()
+                        }
+                    },
+                    content: {
+                        PushPermissionPromptView(coordinator: pushCoordinator)
+                    }
+                )
+        )
+        .background(
+            Color.clear
+                .sheet(
+                    isPresented: $pushCoordinator.isPresentingNotificationSettings,
+                    content: {
+                        PushNotificationSettingsView(
+                            coordinator: pushCoordinator,
+                            activeServerName: shellStore.activeServer?.displayName
+                        )
+                    }
+                )
+        )
+        .task {
+            await shellStore.handleSceneDidBecomeActive()
+        }
+        .onChange(of: scenePhase) { _, newPhase in
+            guard newPhase == .active else {
+                return
+            }
+            Task {
+                await shellStore.handleSceneDidBecomeActive()
+            }
+        }
     }
 
     @ViewBuilder

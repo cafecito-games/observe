@@ -13,6 +13,7 @@ extension ObserveAppShellStore {
         let wasActive = (activeServer?.id == serverID) || (activeServer == nil)
 
         try? profileStore.deleteProfile(id: serverID)
+        pushCoordinator.handleServerRemoved(serverID: serverID)
         let remainingProfiles = (try? profileStore.fetchSnapshots()) ?? []
         enrolledProfiles = remainingProfiles
         updateCanCancelRootEnrollment()
@@ -48,6 +49,7 @@ extension ObserveAppShellStore {
             let wasActive = (activeServer?.id == serverID) || (activeServer == nil)
 
             try? profileStore.deleteProfile(id: serverID)
+            pushCoordinator.handleServerRemoved(serverID: serverID)
             let remainingProfiles = (try? profileStore.fetchSnapshots()) ?? []
             enrolledProfiles = remainingProfiles
             updateCanCancelRootEnrollment()

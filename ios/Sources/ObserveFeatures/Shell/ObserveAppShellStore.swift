@@ -20,36 +20,61 @@ public final class ObserveAppShellStore {
     public private(set) var canCancelRootEnrollment: Bool
     public private(set) var selectedTimeRange: TimeRange
     public var isPresentingAddServerSheet: Bool = false
+    public internal(set) var pushAlertRefreshToken: UUID = UUID()
+    public internal(set) var pushAlertRefreshRuleID: String?
 
     public let router: AppRouter
+    public let pushCoordinator: PushNotificationCoordinator
 
     @ObservationIgnored
     internal let profileStore: ServerProfileStore
     @ObservationIgnored
-    private let serviceSessionFactory: any ObserveServiceSessionFactory
+    internal let serviceSessionFactory: any ObserveServiceSessionFactory
     @ObservationIgnored
     private let enrollmentClientFactory: any EnrollmentClientFactory
     @ObservationIgnored
     private let cameraAuthorizationProvider: any CameraAuthorizationProviding
     @ObservationIgnored
     private let preferencesStore: ObserveShellPreferencesStore
+    @ObservationIgnored
+    internal let pushBridge: ObservePushBridge
+    @ObservationIgnored
+    internal var pendingAlertForceRefreshRuleID: String?
+    @ObservationIgnored
+    internal var pendingEnrollmentNotification: AlertPushNotification?
+    @ObservationIgnored
+    internal var pendingColdLaunchDisambiguation: AlertPushNotification?
+    @ObservationIgnored
+    internal var notificationOpenGeneration: Int = 0
 
     public init(
         profileStore: ServerProfileStore,
         serviceSessionFactory: any ObserveServiceSessionFactory = LiveObserveServiceSessionFactory(),
         enrollmentClientFactory: any EnrollmentClientFactory = LiveEnrollmentClientFactory(),
         cameraAuthorizationProvider: any CameraAuthorizationProviding = SystemCameraAuthorizationProvider(),
+        pushNotificationCenter: any PushNotificationCenterProviding = SystemPushNotificationCenterProvider(),
+        remoteNotificationRegistrar: any RemoteNotificationRegistering = SystemRemoteNotificationRegistrar(),
+        pushEnvironment: PushEnvironment = .currentBuildDefault,
+        pushBridge: ObservePushBridge = ObservePushBridge(),
         userDefaults: UserDefaults = .standard
     ) {
         let preferences = ObserveShellPreferencesStore(userDefaults: userDefaults)
         let restoredTab = preferences.loadLastSelectedTab()
         let restoredTimeRange = preferences.loadLastTimeRange()
+        let coordinator = PushNotificationCoordinator(
+            notificationCenter: pushNotificationCenter,
+            remoteRegistrar: remoteNotificationRegistrar,
+            userDefaults: userDefaults,
+            environment: pushEnvironment
+        )
 
         self.profileStore = profileStore
         self.serviceSessionFactory = serviceSessionFactory
         self.enrollmentClientFactory = enrollmentClientFactory
         self.cameraAuthorizationProvider = cameraAuthorizationProvider
         self.preferencesStore = preferences
+        self.pushBridge = pushBridge
+        self.pushCoordinator = coordinator
         self.selectedTimeRange = restoredTimeRange
         self.router = AppRouter(selectedTab: restoredTab)
         self.enrolledProfiles = []
@@ -64,8 +89,11 @@ public final class ObserveAppShellStore {
             preferences?.saveLastSelectedTab(selectedTab)
         }
 
-        // Resolve the launch route synchronously so the very first render has zero screen flash.
-        resolveInitialLaunchState()
+        // Resolve the launch route and any buffered cold-launch push notification synchronously
+        // so the very first render lands directly on Alert Detail with zero flash of Now.
+        let launchNotification = pushBridge.consumeBufferedLaunchNotification()
+        resolveInitialLaunchState(launchNotification: launchNotification)
+        bindPushInfrastructure()
     }
 
     /// Service container bound to the currently active server profile, if enrolled and authenticated.
@@ -158,6 +186,12 @@ public final class ObserveAppShellStore {
             credentials: credentials,
             profiles: refreshedProfiles
         )
+        if let activeServices {
+            await pushCoordinator.handleActiveServerChanged(
+                profile: resolvedProfile,
+                services: activeServices
+            )
+        }
     }
 
     /// Completes initial enrolment or modal add-server enrolment, switching cleanly into the five-tab
@@ -190,6 +224,16 @@ public final class ObserveAppShellStore {
             credentials: credentials,
             profiles: syncedProfiles
         )
+        if let activeServices {
+            await pushCoordinator.handleEnrollmentCompleted(
+                profile: resolvedProfile,
+                services: activeServices
+            )
+        }
+        if let deferredNotification = pendingEnrollmentNotification {
+            pendingEnrollmentNotification = nil
+            await handleNotificationOpen(deferredNotification)
+        }
     }
 
     /// Reconciles shell state after an interactive dismissal of the modal add-server sheet in case
@@ -231,15 +275,19 @@ public final class ObserveAppShellStore {
             await previousSession.invalidate()
         }
     }
+}
 
-    private func resolveInitialLaunchState() {
+extension ObserveAppShellStore {
+    internal func resolveInitialLaunchState(launchNotification: AlertPushNotification?) {
         let snapshots = (try? profileStore.fetchSnapshots()) ?? []
         enrolledProfiles = snapshots
         updateCanCancelRootEnrollment()
 
-        guard let selected = snapshots.first(where: { $0.isActive }) ?? snapshots.last else {
+        let matchedProfile = launchNotification.flatMap { matchingProfile(for: $0, in: snapshots) }
+        guard let selected = matchedProfile ?? snapshots.first(where: { $0.isActive }) ?? snapshots.last else {
             activeServer = nil
             activeSession = nil
+            pendingEnrollmentNotification = launchNotification
             rootRoute = .enrollment(notice: nil)
             return
         }
@@ -247,6 +295,7 @@ public final class ObserveAppShellStore {
         guard let credentials = try? profileStore.loadCredentials(forProfileID: selected.id) else {
             activeServer = nil
             activeSession = nil
+            pendingEnrollmentNotification = launchNotification
             rootRoute = .enrollment(
                 notice: .credentialsMissing(
                     serverName: selected.displayName,
@@ -256,13 +305,35 @@ public final class ObserveAppShellStore {
             return
         }
 
-        let session = serviceSessionFactory.makeSession(for: selected, credentials: credentials)
-        activeServer = selected
+        var resolvedSelected = selected
+        if !selected.isActive {
+            try? profileStore.selectActiveProfile(id: selected.id)
+            if let refreshed = try? profileStore.fetchSnapshots() {
+                enrolledProfiles = refreshed
+                resolvedSelected = refreshed.first(where: { $0.id == selected.id }) ?? selected
+            }
+        }
+
+        let session = serviceSessionFactory.makeSession(for: resolvedSelected, credentials: credentials)
+        activeServer = resolvedSelected
         activeSession = session
-        rootRoute = .mainShell(activeServerID: selected.id)
+        rootRoute = .mainShell(activeServerID: resolvedSelected.id)
+
+        if let launchNotification {
+            pendingAlertForceRefreshRuleID = launchNotification.ruleID
+            pushAlertRefreshRuleID = launchNotification.ruleID
+            if enrolledProfiles.count > 1 && matchedProfile == nil {
+                pendingColdLaunchDisambiguation = launchNotification
+            }
+            router.openAlertDetail(
+                ruleID: launchNotification.ruleID,
+                timeRange: launchNotification.timeRange,
+                replacingStack: true
+            )
+        }
     }
 
-    private func activateServerSession(
+    internal func activateServerSession(
         for profile: ServerProfileSnapshot,
         credentials: ServerCredentials,
         profiles: [ServerProfileSnapshot]
@@ -283,14 +354,14 @@ public final class ObserveAppShellStore {
         }
     }
 
-    private func firstViableProfile(in profiles: [ServerProfileSnapshot]) -> ServerProfileSnapshot? {
+    internal func firstViableProfile(in profiles: [ServerProfileSnapshot]) -> ServerProfileSnapshot? {
         let viableProfiles = profiles.filter { profile in
             (try? profileStore.loadCredentials(forProfileID: profile.id)) != nil
         }
         return viableProfiles.first(where: { $0.isActive }) ?? viableProfiles.last
     }
 
-    private func syncProfilesAfterExternalChange() async {
+    internal func syncProfilesAfterExternalChange() async {
         let latestProfiles = (try? profileStore.fetchSnapshots()) ?? []
         enrolledProfiles = latestProfiles
 
@@ -308,7 +379,7 @@ public final class ObserveAppShellStore {
         await switchServer(to: desiredActive.id)
     }
 
-    private func isCurrentlyActiveMainShell(for serverID: String) -> Bool {
+    internal func isCurrentlyActiveMainShell(for serverID: String) -> Bool {
         guard activeServer?.id == serverID, activeSession != nil else {
             return false
         }
