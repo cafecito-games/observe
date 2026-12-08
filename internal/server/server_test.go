@@ -817,11 +817,31 @@ func TestAdminAuthMiddleware(t *testing.T) {
 		assert.Equal(t, http.StatusUnauthorized, rec.Code)
 		assert.Equal(t, "Bearer", rec.Header().Get("WWW-Authenticate"))
 
-		// Unknown path without auth still returns 401.
+		// Unknown path without auth still returns 401; with query token returns 404.
 		req = httptest.NewRequest(http.MethodGet, "/v1/does-not-exist", nil)
 		rec = httptest.NewRecorder()
 		handler.ServeHTTP(rec, req)
 		assert.Equal(t, http.StatusUnauthorized, rec.Code)
 		assert.Equal(t, "Bearer", rec.Header().Get("WWW-Authenticate"))
+
+		req = httptest.NewRequest(http.MethodGet, "/v1/does-not-exist", nil)
+		req.Header.Set("Authorization", "Bearer secret-query-token")
+		rec = httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		assert.Equal(t, http.StatusNotFound, rec.Code)
+
+		// Unsupported method on existing route returns 401 without auth and 405 with Allow when authenticated.
+		req = httptest.NewRequest(http.MethodPost, "/v1/stats", nil)
+		rec = httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		assert.Equal(t, http.StatusUnauthorized, rec.Code)
+		assert.Equal(t, "Bearer", rec.Header().Get("WWW-Authenticate"))
+
+		req = httptest.NewRequest(http.MethodPost, "/v1/stats", nil)
+		req.Header.Set("Authorization", "Bearer secret-query-token")
+		rec = httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		assert.Equal(t, http.StatusMethodNotAllowed, rec.Code)
+		assert.Contains(t, rec.Header().Get("Allow"), http.MethodGet)
 	})
 }

@@ -59,9 +59,14 @@ func (s *Server) queryHandler() http.Handler {
 	handleQuery("/prom/api/v1/", grafanaHandler)
 	handleQuery("/loki/api/v1/", grafanaHandler)
 
-	handleQuery("/", http.NotFoundHandler())
-
-	return mux
+	unmatchedHandler := s.bearerAuthMiddleware(mux)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if _, pattern := mux.Handler(r); pattern != "" {
+			mux.ServeHTTP(w, r)
+			return
+		}
+		unmatchedHandler.ServeHTTP(w, r)
+	})
 }
 
 func extractBearerToken(r *http.Request) (string, bool) {
