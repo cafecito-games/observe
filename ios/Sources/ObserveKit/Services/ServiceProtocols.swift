@@ -1,0 +1,113 @@
+// Copyright (c) 2026 Cafecito Games LLC
+// SPDX-License-Identifier: MIT
+
+import Foundation
+
+/// Cache invalidation contract shared by all cached Observe read services.
+public protocol CacheInvalidatingService: Sendable {
+    /// Discards all cached responses so subsequent reads fetch fresh data from the server.
+    func invalidateCache() async
+}
+
+/// Service interface for reading live alert states and state transition history (`GET /v1/alerts`).
+public protocol AlertService: CacheInvalidatingService {
+    func fetchAlerts(historyLimit: Int?) async throws -> AlertsSnapshot
+}
+
+extension AlertService {
+    public func fetchAlerts() async throws -> AlertsSnapshot {
+        try await fetchAlerts(historyLimit: nil)
+    }
+}
+
+/// Service interface for listing issues, inspecting issue/event details, downloading attachments,
+/// and updating issue triage status (`GET/PATCH /v1/issues*`, `GET /v1/events*`).
+public protocol IssueService: CacheInvalidatingService {
+    func fetchIssues(_ query: IssueQuery) async throws -> [IssueGroup]
+    func fetchIssueDetail(groupID: String, eventLimit: Int?) async throws -> IssueDetail
+    func updateIssueStatus(groupID: String, status: IssueStatus) async throws -> IssueGroup
+    func fetchEvent(eventID: String) async throws -> EventRecord
+    func downloadAttachment(eventID: String, name: String, maxBytes: Int) async throws -> AttachmentDownload
+}
+
+extension IssueService {
+    public func fetchIssues() async throws -> [IssueGroup] {
+        try await fetchIssues(IssueQuery())
+    }
+
+    public func fetchIssueDetail(groupID: String) async throws -> IssueDetail {
+        try await fetchIssueDetail(groupID: groupID, eventLimit: nil)
+    }
+
+    public func downloadAttachment(eventID: String, name: String) async throws -> AttachmentDownload {
+        try await downloadAttachment(eventID: eventID, name: name, maxBytes: 50 * 1024 * 1024)
+    }
+}
+
+/// Service interface for paginated structured log queries (`GET /v1/logs`).
+public protocol LogService: CacheInvalidatingService {
+    func fetchLogs(_ query: LogQuery) async throws -> LogPage
+}
+
+extension LogService {
+    public func fetchLogs() async throws -> LogPage {
+        try await fetchLogs(LogQuery())
+    }
+}
+
+/// Service interface for metric discovery and time-series queries (`GET /v1/metrics/*`).
+public protocol MetricService: CacheInvalidatingService {
+    func fetchMetricNames(project: String?) async throws -> [MetricNameInfo]
+    func fetchMetrics(_ query: MetricQuery) async throws -> MetricQueryResult
+}
+
+extension MetricService {
+    public func fetchMetricNames() async throws -> [MetricNameInfo] {
+        try await fetchMetricNames(project: nil)
+    }
+}
+
+/// Service interface for correlated trace bundles, performance transactions, and event lookups
+/// (`GET /v1/traces/{trace_id}`, `GET /v1/transactions`, `GET /v1/events/{event_id}`).
+public protocol TraceService: CacheInvalidatingService {
+    func fetchTrace(traceID: String) async throws -> TraceBundle
+    func fetchTransactions(_ query: TransactionQuery) async throws -> [TransactionRecord]
+    func fetchEvent(eventID: String) async throws -> EventRecord
+}
+
+extension TraceService {
+    public func fetchTransactions() async throws -> [TransactionRecord] {
+        try await fetchTransactions(TransactionQuery())
+    }
+}
+
+/// Service interface for release-health session rollups and player feedback
+/// (`GET /v1/sessions`, `GET /v1/feedback`).
+public protocol SessionService: CacheInvalidatingService {
+    func fetchSessions(_ query: SessionQuery) async throws -> [SessionRollup]
+    func fetchFeedback(_ query: FeedbackQuery) async throws -> [FeedbackRecord]
+}
+
+extension SessionService {
+    public func fetchSessions() async throws -> [SessionRollup] {
+        try await fetchSessions(SessionQuery())
+    }
+
+    public func fetchFeedback() async throws -> [FeedbackRecord] {
+        try await fetchFeedback(FeedbackQuery())
+    }
+}
+
+/// Service interface for server health, readiness, ingestion stats, and project metadata
+/// (`GET /v1/healthz`, `GET /v1/readyz`, `GET /v1/stats`, `GET /v1/projects`).
+public protocol SystemService: CacheInvalidatingService {
+    func fetchHealth() async throws -> HealthStatus
+    func fetchReadiness() async throws -> ReadinessStatus
+    func fetchServerStats() async throws -> ServerStats
+    func fetchProjects() async throws -> [ProjectSummary]
+}
+
+/// Service interface for redeeming single-use device enrollment codes (`POST /v1/enroll/claim`).
+public protocol EnrollmentService: Sendable {
+    func claimEnrollment(code: String, displayName: String) async throws -> EnrollmentClaim
+}

@@ -162,6 +162,7 @@ internal struct ObservePipelineTransport: ClientTransport, Sendable {
     private static let unauthenticatedOperations: Set<String> = [
         Operations.getHealthz.id,
         Operations.getReadyz.id,
+        Operations.claimEnrollCode.id,
         "claimEnrollment",
     ]
     private static let maxBufferedRequestBodyBytes = 1 << 20
@@ -308,7 +309,7 @@ internal struct ObservePipelineTransport: ClientTransport, Sendable {
         if (200..<300).contains(response.status.code) {
             return true
         }
-        // GET /v1/readyz documents 503 with a typed NotReadyResponse payload.
+        // GET /v1/readyz documents 503 with a typed ErrorModel payload.
         if operationID == Operations.getReadyz.id, response.status.code == 503 {
             return true
         }
@@ -358,9 +359,10 @@ internal struct ObservePipelineTransport: ClientTransport, Sendable {
 
     private static func decodeErrorMessage(from data: Data) -> String? {
         if let envelope = try? JSONDecoder().decode(ServerErrorEnvelope.self, from: data) {
-            let trimmed = envelope.error.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !trimmed.isEmpty {
-                return trimmed
+            for candidate in [envelope.error, envelope.detail, envelope.title] {
+                if let trimmed = candidate?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty {
+                    return trimmed
+                }
             }
         }
         if let text = String(data: data, encoding: .utf8) {
@@ -374,5 +376,7 @@ internal struct ObservePipelineTransport: ClientTransport, Sendable {
 }
 
 private struct ServerErrorEnvelope: Decodable {
-    let error: String
+    let error: String?
+    let detail: String?
+    let title: String?
 }

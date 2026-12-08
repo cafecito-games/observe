@@ -64,7 +64,7 @@ extension ObserveClient {
                 agg: aggregations,
                 _where: wherePairs,
                 group_by: groupBy,
-                top: query.top
+                top: query.top.map(Int64.init)
             )
         )
         return try performMapping { try DomainMapper.mapMetricQueryResult(dto) }
@@ -101,11 +101,11 @@ extension ObserveClient {
         let dto = try await listIssues(
             query: Operations.listIssues.Input.Query(
                 project: query.project,
-                status: query.status.map(DomainMapper.mapIssueStatusToWire),
+                status: query.status.map(DomainMapper.mapIssueListStatusToWire),
                 level: query.level?.rawValue,
                 service: query.service,
                 q: query.search,
-                limit: query.limit
+                limit: query.limit.map(Int64.init)
             )
         )
         return try performMapping { try DomainMapper.mapIssues(dto) }
@@ -127,7 +127,7 @@ extension ObserveClient {
     ) async throws -> IssueGroup {
         let dto = try await patchIssue(
             groupID: groupID,
-            status: DomainMapper.mapIssueStatusToWire(status)
+            status: DomainMapper.mapUpdateIssueStatusToWire(status)
         )
         return try performMapping { try DomainMapper.mapIssueGroup(dto) }
     }
@@ -167,7 +167,7 @@ extension ObserveClient {
         let (response, responseBody) = try await sendRaw(
             request: request,
             body: nil,
-            operationID: Operations.getAttachment.id
+            operationID: Operations.getEventAttachment.id
         )
         return try await perform {
             let data: Data
@@ -207,7 +207,7 @@ extension ObserveClient {
                 from: window?.from,
                 to: window?.to,
                 q: query.search,
-                limit: query.limit
+                limit: query.limit.map(Int64.init)
             )
         )
         return try performMapping { try DomainMapper.mapFeedback(dto) }
@@ -229,7 +229,7 @@ extension ObserveClient {
                 service: query.service,
                 server_id: query.serverID,
                 min_ms: query.minimumDurationMilliseconds,
-                limit: query.limit
+                limit: query.limit.map(Int64.init)
             )
         )
         return try performMapping { try DomainMapper.mapTransactions(dto) }
@@ -324,7 +324,7 @@ extension ObserveClient {
             release: query.release,
             trace_id: query.traceID,
             attr: encodeKeyValuePairs(query.attributes),
-            limit: query.limit,
+            limit: query.limit.map(Int64.init),
             cursor: query.cursor
         )
     }

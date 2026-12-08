@@ -254,6 +254,11 @@ tasks:
     cmds:
       - xcodegen generate
 
+  ios:fixtures:
+    desc: Capture real populated and empty JSON contract fixtures from a live observe serve
+    cmds:
+      - go run -trimpath ./internal/tools/captureiosfixtures --out ios/Sources/ObserveTestKit/Fixtures
+
   openapi:gen:
     desc: Regenerate docs/api/openapi.yaml from the Huma v2 Query API
     cmds:

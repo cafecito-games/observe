@@ -1,0 +1,103 @@
+// Copyright (c) 2026 Cafecito Games LLC
+// SPDX-License-Identifier: MIT
+
+import Foundation
+
+/// Aggregates every Observe service protocol behind a single `Sendable` container so stores and
+/// app shells can inject live or fake dependencies and wipe all service caches atomically
+/// (for example, when switching active server profiles).
+public struct ObserveServiceContainer: Sendable {
+    public let alerts: any AlertService
+    public let issues: any IssueService
+    public let logs: any LogService
+    public let metrics: any MetricService
+    public let traces: any TraceService
+    public let sessions: any SessionService
+    public let system: any SystemService
+    public let enrollment: any EnrollmentService
+
+    public init(
+        alerts: any AlertService,
+        issues: any IssueService,
+        logs: any LogService,
+        metrics: any MetricService,
+        traces: any TraceService,
+        sessions: any SessionService,
+        system: any SystemService,
+        enrollment: any EnrollmentService
+    ) {
+        self.alerts = alerts
+        self.issues = issues
+        self.logs = logs
+        self.metrics = metrics
+        self.traces = traces
+        self.sessions = sessions
+        self.system = system
+        self.enrollment = enrollment
+    }
+
+    /// Creates a container wired to live service implementations sharing one ``ObserveClient``.
+    public static func live(
+        client: ObserveClient,
+        cacheConfiguration: ObserveServiceCacheConfiguration = .default,
+        now: @escaping ObserveClock = { Date() }
+    ) -> ObserveServiceContainer {
+        ObserveServiceContainer(
+            alerts: LiveAlertService(
+                client: client,
+                alertsTTL: cacheConfiguration.alertsTTL,
+                now: now
+            ),
+            issues: LiveIssueService(
+                client: client,
+                issueListTTL: cacheConfiguration.issueListTTL,
+                issueDetailTTL: cacheConfiguration.issueDetailTTL,
+                eventTTL: cacheConfiguration.eventTTL,
+                now: now
+            ),
+            logs: LiveLogService(
+                client: client,
+                logsTTL: cacheConfiguration.logsTTL,
+                now: now
+            ),
+            metrics: LiveMetricService(
+                client: client,
+                metricNamesTTL: cacheConfiguration.metricNamesTTL,
+                metricQueryTTL: cacheConfiguration.metricQueryTTL,
+                now: now
+            ),
+            traces: LiveTraceService(
+                client: client,
+                traceTTL: cacheConfiguration.traceTTL,
+                transactionsTTL: cacheConfiguration.transactionsTTL,
+                eventTTL: cacheConfiguration.eventTTL,
+                now: now
+            ),
+            sessions: LiveSessionService(
+                client: client,
+                sessionsTTL: cacheConfiguration.sessionsTTL,
+                feedbackTTL: cacheConfiguration.feedbackTTL,
+                now: now
+            ),
+            system: LiveSystemService(
+                client: client,
+                projectsTTL: cacheConfiguration.projectsTTL,
+                statsTTL: cacheConfiguration.statsTTL,
+                healthTTL: cacheConfiguration.healthTTL,
+                now: now
+            ),
+            enrollment: LiveEnrollmentService(client: client)
+        )
+    }
+
+    /// Clears every cached read service in the container.
+    public func invalidateAllCaches() async {
+        await alerts.invalidateCache()
+        await issues.invalidateCache()
+        await logs.invalidateCache()
+        await metrics.invalidateCache()
+        await traces.invalidateCache()
+        await sessions.invalidateCache()
+        await system.invalidateCache()
+    }
+}

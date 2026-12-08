@@ -22,6 +22,7 @@ Run from the repository root on macOS (Xcode 16+ / Swift 6+, Task, SwiftLint, Xc
 - `task ios:format` — formats all Swift files in `ios/` using `swift format`.
 - `task ios:format:check` — verifies Swift formatting without modifying files.
 - `task ios:project` — regenerates `ios/App/ObserveApp.xcodeproj` from `ios/App/project.yml`.
+- `task ios:fixtures` — starts a live `observe serve`, seeds known telemetry, and captures populated and empty JSON contract fixtures into `ios/Sources/ObserveTestKit/Fixtures/`.
 
 All `xcodebuild` commands write build products and SwiftPM caches to `ios/.build/DerivedData` (gitignored) instead of `~/Library/Developer/Xcode/DerivedData`, keeping worktrees self-contained.
 

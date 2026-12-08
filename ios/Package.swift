@@ -49,7 +49,10 @@ let package = Package(
         ),
         .target(
             name: "ObserveTestKit",
-            dependencies: ["ObserveKit"]
+            dependencies: ["ObserveKit"],
+            resources: [
+                .copy("Fixtures")
+            ]
         ),
         .testTarget(
             name: "ObserveKitTests",

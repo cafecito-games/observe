@@ -70,6 +70,17 @@ struct ObserveKitPublicAPITests {
         Self.requireSendable(ObserveError.self)
         Self.requireSendable(ObserveLogPageSequence.self)
         Self.requireSendable(ObserveLogRecordSequence.self)
+        Self.requireSendable(CoalescingTTLCache<String, Int>.self)
+        Self.requireSendable(ObserveServiceCacheConfiguration.self)
+        Self.requireSendable(ObserveServiceContainer.self)
+        Self.requireSendable(LiveAlertService.self)
+        Self.requireSendable(LiveIssueService.self)
+        Self.requireSendable(LiveLogService.self)
+        Self.requireSendable(LiveMetricService.self)
+        Self.requireSendable(LiveTraceService.self)
+        Self.requireSendable(LiveSessionService.self)
+        Self.requireSendable(LiveSystemService.self)
+        Self.requireSendable(LiveEnrollmentService.self)
     }
 
     @Test("EnrollmentClaim redacts full bearer token in description and debugDescription")

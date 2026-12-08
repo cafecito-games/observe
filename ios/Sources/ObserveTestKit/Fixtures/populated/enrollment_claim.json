@@ -1,0 +1,12 @@
+{
+  "device_id": "dev_ce9ab8a143db673eb5b22480",
+  "display_name": "On-Call iPhone",
+  "token": "obs_dev_WVYhC_mQrPI_aM6450_iVSX1TRN0EyQ0663pENMGjpM",
+  "grants": [
+    "query",
+    "issue-status",
+    "alert-push"
+  ],
+  "created_at": "2026-12-08T15:25:16.202755Z"
+}
+

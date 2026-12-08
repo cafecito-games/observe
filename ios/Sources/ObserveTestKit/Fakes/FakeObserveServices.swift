@@ -1,0 +1,118 @@
+// Copyright (c) 2026 Cafecito Games LLC
+// SPDX-License-Identifier: MIT
+
+import Foundation
+import ObserveKit
+
+/// Convenience test harness holding all eight hand-written fake services alongside a typed
+/// ``ObserveServiceContainer`` view for injecting into stores and app shells.
+public struct FakeObserveServices: Sendable {
+    public let alerts: FakeAlertService
+    public let issues: FakeIssueService
+    public let logs: FakeLogService
+    public let metrics: FakeMetricService
+    public let traces: FakeTraceService
+    public let sessions: FakeSessionService
+    public let system: FakeSystemService
+    public let enrollment: FakeEnrollmentService
+
+    public init(
+        alerts: FakeAlertService = FakeAlertService(),
+        issues: FakeIssueService = FakeIssueService(),
+        logs: FakeLogService = FakeLogService(),
+        metrics: FakeMetricService = FakeMetricService(),
+        traces: FakeTraceService = FakeTraceService(),
+        sessions: FakeSessionService = FakeSessionService(),
+        system: FakeSystemService = FakeSystemService(),
+        enrollment: FakeEnrollmentService = FakeEnrollmentService()
+    ) {
+        self.alerts = alerts
+        self.issues = issues
+        self.logs = logs
+        self.metrics = metrics
+        self.traces = traces
+        self.sessions = sessions
+        self.system = system
+        self.enrollment = enrollment
+    }
+
+    /// Creates a full set of fakes preloaded with real server-captured populated contract fixtures.
+    public static func populated(delay: FakeDelay = .none) throws -> FakeObserveServices {
+        FakeObserveServices(
+            alerts: try .populated(delay: delay),
+            issues: try .populated(delay: delay),
+            logs: try .populated(delay: delay),
+            metrics: try .populated(delay: delay),
+            traces: try .populated(delay: delay),
+            sessions: try .populated(delay: delay),
+            system: try .populated(delay: delay),
+            enrollment: try .populated(delay: delay)
+        )
+    }
+
+    /// Creates a full set of fakes preloaded with real server-captured empty contract fixtures.
+    public static func empty(delay: FakeDelay = .none) throws -> FakeObserveServices {
+        FakeObserveServices(
+            alerts: try .empty(delay: delay),
+            issues: try .empty(delay: delay),
+            logs: try .empty(delay: delay),
+            metrics: try .empty(delay: delay),
+            traces: try .empty(delay: delay),
+            sessions: try .empty(delay: delay),
+            system: try .empty(delay: delay),
+            enrollment: .empty(delay: delay)
+        )
+    }
+
+    /// Creates a full set of fakes configured to fail with `error` on every endpoint.
+    public static func failing(with error: ObserveError, delay: FakeDelay = .none) -> FakeObserveServices {
+        FakeObserveServices(
+            alerts: .failing(with: error, delay: delay),
+            issues: .failing(with: error, delay: delay),
+            logs: .failing(with: error, delay: delay),
+            metrics: .failing(with: error, delay: delay),
+            traces: .failing(with: error, delay: delay),
+            sessions: .failing(with: error, delay: delay),
+            system: .failing(with: error, delay: delay),
+            enrollment: .failing(with: error, delay: delay)
+        )
+    }
+
+    /// Returns a protocol-typed ``ObserveServiceContainer`` backed by these fakes.
+    public var container: ObserveServiceContainer {
+        ObserveServiceContainer(
+            alerts: alerts,
+            issues: issues,
+            logs: logs,
+            metrics: metrics,
+            traces: traces,
+            sessions: sessions,
+            system: system,
+            enrollment: enrollment
+        )
+    }
+
+    /// Applies the same controllable delay strategy across all eight fakes.
+    public func setDelay(_ delay: FakeDelay) {
+        alerts.setDelay(delay)
+        issues.setDelay(delay)
+        logs.setDelay(delay)
+        metrics.setDelay(delay)
+        traces.setDelay(delay)
+        sessions.setDelay(delay)
+        system.setDelay(delay)
+        enrollment.setDelay(delay)
+    }
+
+    /// Clears recorded call histories on all eight fakes.
+    public func resetRecordedCalls() {
+        alerts.resetRecordedCalls()
+        issues.resetRecordedCalls()
+        logs.resetRecordedCalls()
+        metrics.resetRecordedCalls()
+        traces.resetRecordedCalls()
+        sessions.resetRecordedCalls()
+        system.resetRecordedCalls()
+        enrollment.resetRecordedCalls()
+    }
+}

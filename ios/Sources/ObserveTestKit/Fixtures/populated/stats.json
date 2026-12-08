@@ -1,0 +1,28 @@
+{
+  "uptime_seconds": 2,
+  "envelopes_accepted": 10,
+  "envelopes_rejected": 0,
+  "metrics_ingested": 105,
+  "logs_ingested": 2,
+  "events_ingested": 3,
+  "attachments_stored": 3,
+  "feedback_ingested": 1,
+  "transactions_stored": 1,
+  "sessions_ingested": 4,
+  "sdk_discarded_events": 0,
+  "unknown_items": 0,
+  "dropped_on_backpressure": 0,
+  "queue_depth": 0,
+  "series_count": 6,
+  "total_disk_bytes": 317314,
+  "partitions": [
+    {
+      "day": "2026-12-08",
+      "path": "populated-data/partitions/2026-12-08.db",
+      "size_bytes": 313128,
+      "sealed": false,
+      "archived": false
+    }
+  ]
+}
+

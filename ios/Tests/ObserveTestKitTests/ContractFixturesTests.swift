@@ -1,0 +1,168 @@
+// Copyright (c) 2026 Cafecito Games LLC
+// SPDX-License-Identifier: MIT
+
+import Foundation
+import ObserveKit
+import ObserveTestKit
+import Testing
+
+@Suite("Contract Fixtures Decoding")
+struct ContractFixturesTests {
+    @Test("All committed populated fixture files load and decode alerts, issues, events, and logs")
+    func decodePopulatedTriageAndLogFixtures() throws {
+        for name in ObserveContractFixtures.populatedFixtureNames {
+            let data = try ObserveContractFixtures.rawData(named: name, variant: .populated)
+            #expect(!data.isEmpty, "Populated fixture '\(name)' must be non-empty JSON")
+        }
+
+        let alerts = try ObserveContractFixtures.populatedAlerts()
+        #expect(alerts.states.count == 2)
+        #expect(alerts.firingCount == 1)
+        #expect(alerts.healthyCount == 1)
+        #expect(!alerts.history.isEmpty)
+        let firing = alerts.states.first(where: { $0.status == .firing })
+        #expect(firing?.ruleID == "slow-tick-p99")
+        #expect(firing?.severity == .critical)
+        #expect(firing?.groupKey == "server_id=node-1")
+
+        let issues = try ObserveContractFixtures.populatedIssues()
+        #expect(!issues.isEmpty)
+        #expect(issues[0].status == .unresolved)
+        #expect(issues[0].level == .error)
+
+        let issueDetail = try ObserveContractFixtures.populatedIssueDetail()
+        #expect(issueDetail.issue.status == .unresolved)
+        #expect(!issueDetail.events.isEmpty)
+        #expect(!issueDetail.events[0].exceptions.isEmpty)
+        #expect(!issueDetail.events[0].stackFrames.isEmpty)
+
+        let patchedIssue = try ObserveContractFixtures.populatedPatchedIssue()
+        #expect(patchedIssue.status == .resolved)
+        #expect(patchedIssue.groupID == issueDetail.issue.groupID)
+
+        let godotEvent = try ObserveContractFixtures.populatedEvent()
+        #expect(godotEvent.attachments.count == 2)
+        #expect(godotEvent.attachments.contains(where: { $0.filename == "event.minidump" }))
+
+        let simpleEvent = try ObserveContractFixtures.populatedSimpleEvent()
+        #expect(simpleEvent.attachments.isEmpty)
+
+        let logs = try ObserveContractFixtures.populatedLogs()
+        #expect(logs.logs.count == 2)
+        #expect(!logs.hasMore)
+        #expect(logs.logs.allSatisfy { $0.service == "gameserver" })
+
+        let pagedLogs = try ObserveContractFixtures.populatedPagedLogs()
+        #expect(pagedLogs.logs.count == 1)
+        #expect(pagedLogs.hasMore)
+        #expect(pagedLogs.nextCursor != nil)
+    }
+
+    @Test("Populated metrics, traces, sessions, feedback, system, and enrollment fixtures decode cleanly")
+    func decodePopulatedMetricsTracesSystemAndEnrollmentFixtures() throws {
+        let metricNames = try ObserveContractFixtures.populatedMetricNames()
+        let tickMetric = metricNames.first(where: { $0.name == "game.tick.duration_ms" })
+        #expect(tickMetric?.type == .distribution)
+        #expect(tickMetric?.unit == "millisecond")
+
+        let metricQuery = try ObserveContractFixtures.populatedMetricQueryResult()
+        #expect(metricQuery.name == "game.tick.duration_ms")
+        #expect(metricQuery.step == 60)
+        #expect(metricQuery.series.count == 1)
+        #expect(metricQuery.series[0].points[0].value(for: .p99) != nil)
+
+        let groupedMetricQuery = try ObserveContractFixtures.populatedGroupedMetricQueryResult()
+        #expect(groupedMetricQuery.series.count == 2)
+        #expect(groupedMetricQuery.series[0].labels["system"] == "physics")
+        #expect(groupedMetricQuery.series[1].labels["system"] == "ai")
+
+        let transactions = try ObserveContractFixtures.populatedTransactions()
+        #expect(transactions.count == 1)
+        #expect(transactions[0].name == "world.tick")
+        #expect(transactions[0].spanCount > 0)
+
+        let trace = try ObserveContractFixtures.populatedTrace()
+        #expect(!trace.transactions.isEmpty)
+        #expect(!trace.logs.isEmpty)
+        #expect(!trace.events.isEmpty)
+        #expect(trace.allSpans.count >= 2)
+        #expect(trace.services.contains("gameserver"))
+        #expect(trace.totalDuration != nil)
+
+        let sessions = try ObserveContractFixtures.populatedSessions()
+        #expect(sessions.count == 1)
+        #expect(sessions[0].total == 4)
+        #expect(sessions[0].crashed == 1)
+        #expect(sessions[0].crashFreeRate == 0.75)
+
+        let feedback = try ObserveContractFixtures.populatedFeedback()
+        #expect(feedback.count == 1)
+        #expect(feedback[0].message.contains("fountain"))
+
+        #expect(try ObserveContractFixtures.populatedHealth() == .ok)
+        #expect(try ObserveContractFixtures.populatedReadiness() == .ready)
+        let stats = try ObserveContractFixtures.populatedServerStats()
+        #expect(stats.metricsIngested >= 105)
+        #expect(!stats.partitions.isEmpty)
+
+        let projects = try ObserveContractFixtures.populatedProjects()
+        #expect(projects.count == 2)
+        #expect(projects[0].allowedOrigins == ["https://example.com"])
+        #expect(projects[1].allowedOrigins.isEmpty)
+
+        let claim = try ObserveContractFixtures.populatedEnrollmentClaim()
+        #expect(claim.token.hasPrefix("obs_dev_"))
+        #expect(claim.grants == DeviceGrant.knownGrants)
+
+        let devices = try ObserveContractFixtures.populatedEnrolledDevices()
+        #expect(devices.count == 1)
+        #expect(devices[0].id == claim.deviceID)
+    }
+
+    @Test("Every committed empty fixture loads from Bundle.module and decodes cleanly without optionality bugs")
+    func decodeAllEmptyFixtures() throws {
+        for name in ObserveContractFixtures.emptyFixtureNames {
+            let data = try ObserveContractFixtures.rawData(named: name, variant: .empty)
+            #expect(!data.isEmpty, "Empty fixture '\(name)' must be valid non-empty JSON")
+        }
+
+        #expect(try ObserveContractFixtures.emptyHealth() == .ok)
+        #expect(try ObserveContractFixtures.emptyReadiness() == .ready)
+
+        let stats = try ObserveContractFixtures.emptyServerStats()
+        #expect(stats.metricsIngested == 0)
+        #expect(stats.partitions.isEmpty)
+
+        #expect(try ObserveContractFixtures.emptyProjects().isEmpty)
+        #expect(try ObserveContractFixtures.emptyMetricNames().isEmpty)
+        #expect(try ObserveContractFixtures.emptyMetricQueryResult().series.isEmpty)
+
+        let emptyLogs = try ObserveContractFixtures.emptyLogs()
+        #expect(emptyLogs.logs.isEmpty)
+        #expect(!emptyLogs.hasMore)
+        #expect(emptyLogs.nextCursor == nil)
+
+        #expect(try ObserveContractFixtures.emptyIssues().isEmpty)
+        #expect(try ObserveContractFixtures.emptyFeedback().isEmpty)
+        #expect(try ObserveContractFixtures.emptyTransactions().isEmpty)
+
+        let emptyTrace = try ObserveContractFixtures.emptyTrace()
+        #expect(emptyTrace.allSpans.isEmpty)
+        #expect(emptyTrace.totalDuration == nil)
+
+        #expect(try ObserveContractFixtures.emptySessions().isEmpty)
+
+        let emptyAlerts = try ObserveContractFixtures.emptyAlerts()
+        #expect(emptyAlerts.states.isEmpty)
+        #expect(emptyAlerts.history.isEmpty)
+
+        #expect(try ObserveContractFixtures.emptyEnrolledDevices().isEmpty)
+    }
+
+    @Test("Loading a missing fixture throws ContractFixtureError.missingResource")
+    func missingFixtureThrowsTypedError() {
+        #expect(throws: ContractFixtureError.missingResource(name: "does_not_exist", variant: .populated)) {
+            _ = try ObserveContractFixtures.rawData(named: "does_not_exist", variant: .populated)
+        }
+    }
+}

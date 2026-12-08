@@ -1,0 +1,48 @@
+{
+  "event_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "group_id": "0c77862f149b661e",
+  "timestamp": "2026-12-08T15:25:14.204665Z",
+  "project_id": "2",
+  "level": "error",
+  "environment": "production",
+  "release": "game-client@0.9.0",
+  "title": "Godot renderer crash",
+  "payload": {
+    "environment": "production",
+    "event_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "level": "error",
+    "message": "Godot renderer crash",
+    "release": "game-client@0.9.0",
+    "timestamp": "2026-12-08T15:25:14.204665Z",
+    "user": {
+      "username": "Kael"
+    }
+  },
+  "attachments": [
+    {
+      "id": 2,
+      "event_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "project_id": "2",
+      "timestamp": "2026-12-08T15:25:14.204665Z",
+      "filename": "bug_report.json",
+      "content_type": "application/json",
+      "attachment_type": "event.attachment",
+      "size_bytes": 50,
+      "sha256": "ef6d56b90f494f19a7fa3d6444b79cc56b1dab48fdcb07d79c000db99ee40041",
+      "rel_path": "attachments/2026-12-08/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/bug_report.json"
+    },
+    {
+      "id": 3,
+      "event_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "project_id": "2",
+      "timestamp": "2026-12-08T15:25:14.204665Z",
+      "filename": "event.minidump",
+      "content_type": "application/octet-stream",
+      "attachment_type": "event.minidump",
+      "size_bytes": 13,
+      "sha256": "df9d01677a5b2606ce5ca7b35e9140155ee8159a93e392ca0eeeb6263480d96b",
+      "rel_path": "attachments/2026-12-08/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/event.minidump"
+    }
+  ]
+}
+

@@ -23,7 +23,11 @@ struct ObserveClientTests {
             case Operations.getHealthz.id:
                 return jsonResponse(status: 200, json: #"{"status":"ok"}"#)
             case Operations.getReadyz.id:
-                return jsonResponse(status: 503, json: #"{"status":"not ready"}"#)
+                var problemHeaders = HTTPFields()
+                problemHeaders[.contentType] = "application/problem+json"
+                let response = HTTPResponse(status: .serviceUnavailable, headerFields: problemHeaders)
+                let body = #"{"title":"Service Unavailable","status":503,"detail":"not ready"}"#
+                return (response, HTTPBody(Data(body.utf8)))
             case Operations.getAlerts.id:
                 return jsonResponse(status: 200, json: ObserveSamplePayloads.alertsJSON)
             default:
@@ -42,7 +46,11 @@ struct ObserveClientTests {
         #expect(await client.hasBearerToken)
         #expect(try await client.getHealthz().status == .ok)
         #expect(
-            try await client.getReadyz() == .notReady(Components.Schemas.NotReadyResponse(status: .not_space_ready)))
+            try await client.getReadyz()
+                == .notReady(
+                    Components.Schemas.ErrorModel(detail: "not ready", status: 503, title: "Service Unavailable")
+                )
+        )
 
         let alerts = try await client.getAlerts(limit: 10)
         #expect(alerts.states.count == 1)

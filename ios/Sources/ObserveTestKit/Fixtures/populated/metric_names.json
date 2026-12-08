@@ -1,0 +1,121 @@
+{
+  "metrics": [
+    {
+      "project_id": "1",
+      "name": "game.chat.messages",
+      "type": "counter",
+      "series": 1,
+      "attributes": {
+        "channel": [
+          "global"
+        ],
+        "environment": [
+          "production"
+        ],
+        "release": [
+          "game-server@1.4.2"
+        ],
+        "sentry.environment": [
+          "production"
+        ],
+        "sentry.release": [
+          "game-server@1.4.2"
+        ],
+        "server_id": [
+          "node-1"
+        ],
+        "service": [
+          "gameserver"
+        ]
+      }
+    },
+    {
+      "project_id": "1",
+      "name": "game.players",
+      "type": "gauge",
+      "series": 1,
+      "attributes": {
+        "environment": [
+          "production"
+        ],
+        "region": [
+          "us-ord"
+        ],
+        "release": [
+          "game-server@1.4.2"
+        ],
+        "sentry.environment": [
+          "production"
+        ],
+        "sentry.release": [
+          "game-server@1.4.2"
+        ],
+        "server_id": [
+          "node-1"
+        ],
+        "service": [
+          "gameserver"
+        ]
+      }
+    },
+    {
+      "project_id": "1",
+      "name": "game.tick.duration_ms",
+      "type": "distribution",
+      "unit": "millisecond",
+      "series": 1,
+      "attributes": {
+        "environment": [
+          "production"
+        ],
+        "release": [
+          "game-server@1.4.2"
+        ],
+        "sentry.environment": [
+          "production"
+        ],
+        "sentry.release": [
+          "game-server@1.4.2"
+        ],
+        "server_id": [
+          "node-1"
+        ],
+        "service": [
+          "gameserver"
+        ]
+      }
+    },
+    {
+      "project_id": "1",
+      "name": "game.tick.system_ms",
+      "type": "distribution",
+      "series": 3,
+      "attributes": {
+        "environment": [
+          "production"
+        ],
+        "release": [
+          "game-server@1.4.2"
+        ],
+        "sentry.environment": [
+          "production"
+        ],
+        "sentry.release": [
+          "game-server@1.4.2"
+        ],
+        "server_id": [
+          "node-1"
+        ],
+        "service": [
+          "gameserver"
+        ],
+        "system": [
+          "ai",
+          "physics",
+          "weather"
+        ]
+      }
+    }
+  ]
+}
+

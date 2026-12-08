@@ -1,0 +1,28 @@
+{
+  "feedback": [
+    {
+      "id": "cccccccccccccccccccccccccccccccc",
+      "associated_event_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "project_id": "2",
+      "timestamp": "2026-12-08T15:25:14.204665Z",
+      "name": "Kael",
+      "message": "My character got stuck behind the fountain in Town Square.",
+      "release": "game-client@0.9.0",
+      "environment": "production",
+      "payload": {
+        "contexts": {
+          "feedback": {
+            "associated_event_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "message": "My character got stuck behind the fountain in Town Square.",
+            "name": "Kael"
+          }
+        },
+        "environment": "production",
+        "event_id": "cccccccccccccccccccccccccccccccc",
+        "release": "game-client@0.9.0",
+        "timestamp": "2026-12-08T15:25:14.204665Z"
+      }
+    }
+  ]
+}
+

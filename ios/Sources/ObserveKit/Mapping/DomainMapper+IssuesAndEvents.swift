@@ -6,7 +6,7 @@ import Foundation
 extension DomainMapper {
     // MARK: - Issues & Events
 
-    internal static func mapIssueStatus(_ dto: Components.Schemas.IssueStatus) -> IssueStatus {
+    internal static func mapIssueStatus(_ dto: Components.Schemas.IssueGroup.statusPayload) -> IssueStatus {
         switch dto {
         case .unresolved:
             return .unresolved
@@ -17,7 +17,22 @@ extension DomainMapper {
         }
     }
 
-    internal static func mapIssueStatusToWire(_ status: IssueStatus) -> Components.Schemas.IssueStatus {
+    internal static func mapIssueListStatusToWire(
+        _ status: IssueStatus
+    ) -> Operations.listIssues.Input.Query.statusPayload {
+        switch status {
+        case .unresolved:
+            return .unresolved
+        case .resolved:
+            return .resolved
+        case .ignored:
+            return .ignored
+        }
+    }
+
+    internal static func mapUpdateIssueStatusToWire(
+        _ status: IssueStatus
+    ) -> Components.Schemas.UpdateIssueStatusRequest.statusPayload {
         switch status {
         case .unresolved:
             return .unresolved
@@ -88,8 +103,8 @@ extension DomainMapper {
         let projectID = try requireNonEmpty(dto.project_id, typeName: "EventRecord", field: "project_id")
         let level = try EventLevel.fromWire(dto.level, typeName: "EventRecord")
         let title = try requireNonEmpty(dto.title, typeName: "EventRecord", field: "title")
-        let payload = try JSONValue.mapOpenAPIObject(
-            dto.payload?.additionalProperties,
+        let payload = try JSONValue.mapOpenAPIValueObject(
+            dto.payload,
             typeName: "EventRecord",
             field: "payload"
         )
@@ -137,8 +152,8 @@ extension DomainMapper {
             message: dto.message,
             release: optionalNonEmpty(dto.release),
             environment: optionalNonEmpty(dto.environment),
-            payload: try JSONValue.mapOpenAPIObject(
-                dto.payload?.additionalProperties,
+            payload: try JSONValue.mapOpenAPIValueObject(
+                dto.payload,
                 typeName: "FeedbackRecord",
                 field: "payload"
             )

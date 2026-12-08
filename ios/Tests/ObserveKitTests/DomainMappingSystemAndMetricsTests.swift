@@ -48,7 +48,9 @@ struct DomainMappingSystemAndMetricsTests {
         #expect(ready == .ready)
 
         let notReady = try ObserveWireDecoder.decodeReadiness(
-            from: MappingTestAssertions.jsonData(#"{"status":"not ready"}"#),
+            from: MappingTestAssertions.jsonData(
+                #"{"title":"Service Unavailable","status":503,"detail":"not ready"}"#
+            ),
             statusCode: 503
         )
         #expect(notReady == .notReady)
