@@ -187,46 +187,6 @@ struct ObserveClientLogTailTests {
         }
     }
 
-    @Test("PinnedURLSessionTransport rejects insecure HTTP base URL when certificate fingerprint is pinned")
-    func rejectsNonHTTPSWhenPinned() async throws {
-        let pin = try #require(
-            CertificateFingerprint(
-                rawValue: "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
-            )
-        )
-        let insecureURL = try #require(URL(string: "http://observe.example.com:8081"))
-        let transport = PinnedURLSessionTransport(baseURL: insecureURL, pinnedFingerprint: pin)
-        defer { transport.invalidate() }
-
-        let request = HTTPRequest(method: .get, scheme: nil, authority: nil, path: "/v1/logs/tail")
-        do {
-            _ = try await transport.openStream(request, baseURL: insecureURL, operationID: "tailLogs")
-            Issue.record("Expected .fingerprintMismatch")
-        } catch let error as ObserveError {
-            #expect(error == .fingerprintMismatch(expected: pin.canonicalString, actual: nil))
-            #expect(!error.isRetryable)
-        }
-    }
-
-    @Test("PinnedURLSessionTransport resolves subpath base URLs and preserves percent-encoded tail query")
-    func resolvesSubpathBaseURLForStreamingRequest() throws {
-        let baseURL = try #require(URL(string: "https://observe.example.com/observe/"))
-        var request = HTTPRequest(
-            method: .get,
-            scheme: nil,
-            authority: nil,
-            path: "/v1/logs/tail?attr=url%3Dhttps%3A%2F%2Fx%3Fa%3Db%2B1"
-        )
-        request.headerFields[.accept] = "text/event-stream"
-
-        let urlRequest = try PinnedURLSessionTransport.makeURLRequest(from: request, baseURL: baseURL)
-        #expect(
-            urlRequest.url?.absoluteString
-                == "https://observe.example.com/observe/v1/logs/tail?attr=url%3Dhttps%3A%2F%2Fx%3Fa%3Db%2B1"
-        )
-        #expect(urlRequest.value(forHTTPHeaderField: "Accept") == "text/event-stream")
-    }
-
     private static func makeFullFilterQuery() -> LogQuery {
         LogQuery(
             project: "game-server",
@@ -275,5 +235,98 @@ struct ObserveClientLogTailTests {
     private func queryItems(from path: String) throws -> [URLQueryItem] {
         let components = try #require(URLComponents(string: "https://observe.example.com" + path))
         return components.queryItems ?? []
+    }
+}
+
+@Suite("ObserveClient Log Tail Transport and Buffering")
+struct ObserveClientLogTailTransportTests {
+    private static let fixedNow = Date(timeIntervalSince1970: 1_765_207_514)
+
+    @Test("PinnedURLSessionTransport rejects insecure HTTP base URL when certificate fingerprint is pinned")
+    func rejectsNonHTTPSWhenPinned() async throws {
+        let pin = try #require(
+            CertificateFingerprint(
+                rawValue: "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+            )
+        )
+        let insecureURL = try #require(URL(string: "http://observe.example.com:8081"))
+        let transport = PinnedURLSessionTransport(baseURL: insecureURL, pinnedFingerprint: pin)
+        defer { transport.invalidate() }
+
+        let request = HTTPRequest(method: .get, scheme: nil, authority: nil, path: "/v1/logs/tail")
+        do {
+            try await transport.withStream(
+                request,
+                baseURL: insecureURL,
+                operationID: "tailLogs",
+                onResponse: { _ in .continueReading },
+                onChunk: { _ in .continueReading }
+            )
+            Issue.record("Expected .fingerprintMismatch")
+        } catch let error as ObserveError {
+            #expect(error == .fingerprintMismatch(expected: pin.canonicalString, actual: nil))
+            #expect(!error.isRetryable)
+        }
+    }
+
+    @Test("Bounds unread SSE tail records with bufferingNewest so bursts evict oldest instead of growing unboundedly")
+    func boundsPendingRecordsWithBufferingNewest() async throws {
+        let burstPayload = (1...8).map { index in
+            #"data: {"id":\#(index),"timestamp":"2026-12-08T15:25:14Z","project_id":"1","#
+                + #""level":"error","severity":17,"body":"burst-\#(index)"}"#
+                + "\n\n"
+        }.joined()
+        let producedSignal = AsyncSignal()
+
+        let transport = StubClientTransport { _, _, _ in
+            var headers = HTTPFields()
+            headers[.contentType] = "text/event-stream"
+            let stream = AsyncStream<ArraySlice<UInt8>> { continuation in
+                continuation.yield(Array(burstPayload.utf8)[...])
+                continuation.finish()
+                Task {
+                    await producedSignal.signal()
+                }
+            }
+            return (HTTPResponse(status: .ok, headerFields: headers), HTTPBody(stream, length: .unknown))
+        }
+        let client = ObserveClient(
+            baseURL: ObserveTestFixtures.baseURL,
+            bearerToken: "obs_dev_secret",
+            retryPolicy: .disabled,
+            transport: transport
+        )
+
+        let tailStream = client.tailLogs(LogQuery(), now: Self.fixedNow, bufferLimit: 3)
+        await producedSignal.wait()
+        try await Task.sleep(for: .milliseconds(30))
+
+        var receivedIDs: [Int64] = []
+        for try await record in tailStream {
+            if let recordID = record.recordID {
+                receivedIDs.append(recordID)
+            }
+        }
+
+        #expect(receivedIDs == [6, 7, 8])
+    }
+
+    @Test("PinnedURLSessionTransport resolves subpath base URLs and preserves percent-encoded tail query")
+    func resolvesSubpathBaseURLForStreamingRequest() throws {
+        let baseURL = try #require(URL(string: "https://observe.example.com/observe/"))
+        var request = HTTPRequest(
+            method: .get,
+            scheme: nil,
+            authority: nil,
+            path: "/v1/logs/tail?attr=url%3Dhttps%3A%2F%2Fx%3Fa%3Db%2B1"
+        )
+        request.headerFields[.accept] = "text/event-stream"
+
+        let urlRequest = try PinnedURLSessionTransport.makeURLRequest(from: request, baseURL: baseURL)
+        #expect(
+            urlRequest.url?.absoluteString
+                == "https://observe.example.com/observe/v1/logs/tail?attr=url%3Dhttps%3A%2F%2Fx%3Fa%3Db%2B1"
+        )
+        #expect(urlRequest.value(forHTTPHeaderField: "Accept") == "text/event-stream")
     }
 }

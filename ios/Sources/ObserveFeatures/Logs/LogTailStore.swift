@@ -24,12 +24,12 @@ public final class LogTailStore {
     public let reconnectPolicy: LogTailReconnectPolicy
 
     public internal(set) var loadState: Loadable<[LogRecord]> = .idle
-    public internal(set) var records: [LogRecord] = []
+    public internal(set) var entries: [LogEntry] = []
     public internal(set) var streamState: LogTailStreamState = .idle
     public internal(set) var filter: LogFilterState
     public internal(set) var isPaused: Bool = false
     public internal(set) var isScrolledAwayFromLive: Bool = false
-    public internal(set) var pendingBufferedRecords: [LogRecord] = []
+    public internal(set) var pendingBufferedEntries: [LogEntry] = []
     public internal(set) var expandedRecordIDs: Set<String> = []
     public internal(set) var hasMoreHistory: Bool = false
     public internal(set) var isLoadingMoreHistory: Bool = false
@@ -49,6 +49,8 @@ public final class LogTailStore {
 
     @ObservationIgnored
     internal var nextCursor: Int64?
+    @ObservationIgnored
+    internal var nextArrivalSequence: UInt64 = 0
     @ObservationIgnored
     internal var sessionGeneration: UInt64 = 0
     @ObservationIgnored
@@ -119,6 +121,16 @@ public final class LogTailStore {
 
     // MARK: - Derived State
 
+    /// Visible buffered log records in newest-first display order.
+    public var records: [LogRecord] {
+        entries.map(\.record)
+    }
+
+    /// Incoming SSE log records buffered while paused and awaiting delivery on resume.
+    public var pendingBufferedRecords: [LogRecord] {
+        pendingBufferedEntries.map(\.record)
+    }
+
     /// Active query window carried forward when navigating to correlated traces or issues.
     public var activeTimeRange: TimeRange {
         filter.timeRange
@@ -126,7 +138,7 @@ public final class LogTailStore {
 
     /// Count of incoming SSE records buffered while paused and awaiting delivery on resume.
     public var pendingBufferedCount: Int {
-        pendingBufferedRecords.count
+        pendingBufferedEntries.count
     }
 
     /// `true` when the SSE tail is waiting to reconnect after a transient drop.
@@ -192,8 +204,8 @@ public final class LogTailStore {
         isLoadingMoreHistory = false
         nextCursor = nil
         hasMoreHistory = false
-        records.removeAll()
-        pendingBufferedRecords.removeAll()
+        entries.removeAll()
+        pendingBufferedEntries.removeAll()
         expandedRecordIDs.removeAll()
         loadState = .loading
 

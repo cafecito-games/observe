@@ -172,12 +172,12 @@ public struct LogsView: View {
                             .onAppear { store.setScrolledAwayFromLive(false) }
                             .onDisappear { store.setScrolledAwayFromLive(true) }
 
-                        ForEach(store.records) { record in
+                        ForEach(store.entries) { entry in
                             LogRowView(
-                                record: record,
-                                isExpanded: store.isExpanded(recordID: record.id),
+                                record: entry.record,
+                                isExpanded: store.isExpanded(recordID: entry.id),
                                 fallbackScopeIssueGroupID: store.filter.issueGroupID,
-                                onToggleExpanded: { store.toggleExpanded(recordID: record.id) },
+                                onToggleExpanded: { store.toggleExpanded(recordID: entry.id) },
                                 onTapAttribute: { key, value in store.toggleAttribute(key: key, value: value) },
                                 onOpenTrace: { traceID in
                                     context.router.openTrace(traceID: traceID, timeRange: store.activeTimeRange)

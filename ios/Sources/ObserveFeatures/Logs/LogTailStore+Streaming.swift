@@ -23,8 +23,9 @@ extension LogTailStore {
                 return
             }
 
-            let merged = Self.mergeAndBound(existing: [], incoming: page.logs, maxCount: maxBufferCount)
-            records = merged
+            let incomingEntries = makeEntries(from: page.logs)
+            let merged = Self.mergeAndBound(existing: [], incoming: incomingEntries, maxCount: maxBufferCount)
+            entries = merged
             nextCursor = page.nextCursor
             hasMoreHistory = page.hasMore && page.nextCursor != nil && merged.count < maxBufferCount
             lastUpdatedAt = now()
@@ -64,8 +65,9 @@ extension LogTailStore {
                 return
             }
 
-            let merged = Self.mergeAndBound(existing: records, incoming: page.logs, maxCount: maxBufferCount)
-            records = merged
+            let incomingEntries = makeEntries(from: page.logs)
+            let merged = Self.mergeAndBound(existing: entries, incoming: incomingEntries, maxCount: maxBufferCount)
+            entries = merged
             pruneExpandedIDs()
             nextCursor = page.nextCursor
             hasMoreHistory = page.hasMore && page.nextCursor != nil && merged.count < maxBufferCount
@@ -184,18 +186,19 @@ extension LogTailStore {
 
     private func ingestLiveRecord(_ record: LogRecord) {
         lastUpdatedAt = now()
+        let entry = makeEntry(from: record)
         if isPaused {
-            pendingBufferedRecords = Self.mergeAndBound(
-                existing: pendingBufferedRecords,
-                incoming: [record],
+            pendingBufferedEntries = Self.mergeAndBound(
+                existing: pendingBufferedEntries,
+                incoming: [entry],
                 maxCount: maxBufferCount
             )
             return
         }
 
-        records = Self.mergeAndBound(
-            existing: records,
-            incoming: [record],
+        entries = Self.mergeAndBound(
+            existing: entries,
+            incoming: [entry],
             maxCount: maxBufferCount
         )
         pruneExpandedIDs()
@@ -203,13 +206,13 @@ extension LogTailStore {
     }
 
     internal func flushPendingBufferedRecords() {
-        guard !pendingBufferedRecords.isEmpty else {
+        guard !pendingBufferedEntries.isEmpty else {
             return
         }
-        let pending = pendingBufferedRecords
-        pendingBufferedRecords.removeAll()
-        records = Self.mergeAndBound(
-            existing: records,
+        let pending = pendingBufferedEntries
+        pendingBufferedEntries.removeAll()
+        entries = Self.mergeAndBound(
+            existing: entries,
             incoming: pending,
             maxCount: maxBufferCount
         )
@@ -221,36 +224,62 @@ extension LogTailStore {
         guard !expandedRecordIDs.isEmpty else {
             return
         }
-        let activeIDs = Set(records.map(\.id))
+        let activeIDs = Set(entries.map(\.id))
         expandedRecordIDs.formIntersection(activeIDs)
     }
 
-    /// Merges incoming records with existing records, deduplicating by record identity,
-    /// preserving newest-first order, and evicting the oldest entries beyond `maxCount`.
+    private func makeEntry(from record: LogRecord) -> LogEntry {
+        nextArrivalSequence &+= 1
+        return LogEntry.make(record: record, arrivalSequence: nextArrivalSequence)
+    }
+
+    private func makeEntries(from records: [LogRecord]) -> [LogEntry] {
+        records.map { makeEntry(from: $0) }
+    }
+
+    /// Merges incoming entries with existing entries, deduplicating only records with a server-assigned
+    /// ``LogRecord/recordID`` while preserving all distinct ID-less live entries, maintaining newest-first
+    /// order, and evicting the oldest entries beyond `maxCount`.
     internal static func mergeAndBound(
-        existing: [LogRecord],
-        incoming: [LogRecord],
+        existing: [LogEntry],
+        incoming: [LogEntry],
         maxCount: Int
-    ) -> [LogRecord] {
-        var byID: [String: LogRecord] = [:]
-        byID.reserveCapacity(existing.count + incoming.count)
+    ) -> [LogEntry] {
+        var persistedByServerID: [Int64: LogEntry] = [:]
+        var idlessByEntryID: [String: LogEntry] = [:]
+        persistedByServerID.reserveCapacity(existing.count + incoming.count)
 
-        for record in existing {
-            byID[record.id] = record
-        }
-        for record in incoming {
-            byID[record.id] = record
-        }
-
-        var sorted = Array(byID.values)
-        sorted.sort { lhs, rhs in
-            if lhs.timestamp != rhs.timestamp {
-                return lhs.timestamp > rhs.timestamp
+        for entry in existing {
+            if let serverID = entry.record.recordID {
+                persistedByServerID[serverID] = entry
+            } else {
+                idlessByEntryID[entry.id] = entry
             }
-            switch (lhs.recordID, rhs.recordID) {
+        }
+        for entry in incoming {
+            if let serverID = entry.record.recordID {
+                persistedByServerID[serverID] = entry
+            } else {
+                idlessByEntryID[entry.id] = entry
+            }
+        }
+
+        var sorted: [LogEntry] = []
+        sorted.reserveCapacity(persistedByServerID.count + idlessByEntryID.count)
+        sorted.append(contentsOf: persistedByServerID.values)
+        sorted.append(contentsOf: idlessByEntryID.values)
+
+        sorted.sort { lhs, rhs in
+            if lhs.record.timestamp != rhs.record.timestamp {
+                return lhs.record.timestamp > rhs.record.timestamp
+            }
+            switch (lhs.record.recordID, rhs.record.recordID) {
             case (let leftID?, let rightID?) where leftID != rightID:
                 return leftID > rightID
             default:
+                if lhs.arrivalSequence != rhs.arrivalSequence {
+                    return lhs.arrivalSequence > rhs.arrivalSequence
+                }
                 return lhs.id > rhs.id
             }
         }

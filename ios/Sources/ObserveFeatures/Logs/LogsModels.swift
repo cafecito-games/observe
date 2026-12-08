@@ -4,6 +4,34 @@
 import Foundation
 import ObserveKit
 
+/// Buffered log row owned by ``LogTailStore`` with guaranteed-unique row identity.
+///
+/// Server-persisted records with a non-nil ``LogRecord/recordID`` share their numeric row ID for
+/// deduplication across paginated and streamed overlaps, whereas pre-persistence ID-less live SSE
+/// records receive a unique monotonic store-local identity so distinct rows sharing a timestamp
+/// and body are never collapsed.
+public struct LogEntry: Sendable, Hashable, Identifiable {
+    public let id: String
+    public let record: LogRecord
+    internal let arrivalSequence: UInt64
+
+    public init(id: String, record: LogRecord, arrivalSequence: UInt64 = 0) {
+        self.id = id
+        self.record = record
+        self.arrivalSequence = arrivalSequence
+    }
+
+    internal static func make(record: LogRecord, arrivalSequence: UInt64) -> LogEntry {
+        let entryID: String
+        if let recordID = record.recordID {
+            entryID = String(recordID)
+        } else {
+            entryID = "live:\(arrivalSequence)"
+        }
+        return LogEntry(id: entryID, record: record, arrivalSequence: arrivalSequence)
+    }
+}
+
 /// Mutable filter state applied identically to both paginated `GET /v1/logs` reads and live
 /// `GET /v1/logs/tail` SSE subscriptions.
 public struct LogFilterState: Sendable, Hashable {

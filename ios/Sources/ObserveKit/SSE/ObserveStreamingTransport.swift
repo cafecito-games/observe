@@ -5,17 +5,26 @@ import Foundation
 import HTTPTypes
 import OpenAPIRuntime
 
-/// Internal streaming HTTP transport contract supporting incremental chunked responses (such as SSE).
+/// Control flow signal returned by a pull-based streaming consumer after processing a byte chunk.
+internal enum ObserveStreamReadAction: Sendable {
+    case continueReading
+    case stop
+}
+
+/// Pull-based streaming HTTP transport contract supporting incremental chunked responses (such as
+/// SSE) with natural backpressure and no intermediate unbounded byte queue.
 internal protocol ObserveStreamingTransport: Sendable {
-    func openStream(
+    func withStream(
         _ request: HTTPRequest,
         baseURL: URL,
-        operationID: String
-    ) async throws -> (HTTPResponse, AsyncThrowingStream<Data, any Error>)
+        operationID: String,
+        onResponse: (HTTPResponse) async throws -> ObserveStreamReadAction,
+        onChunk: (Data) async throws -> ObserveStreamReadAction
+    ) async throws
 }
 
 /// Adapts a generic `ClientTransport` (such as test stubs) to ``ObserveStreamingTransport`` by
-/// reading `HTTPBody` byte chunks incrementally without buffering the full stream in memory.
+/// pulling `HTTPBody` chunks incrementally without spawning detached producer tasks or unbounded buffers.
 internal struct ClientTransportStreamAdapter: ObserveStreamingTransport, Sendable {
     private let underlying: any ClientTransport
 
@@ -23,43 +32,33 @@ internal struct ClientTransportStreamAdapter: ObserveStreamingTransport, Sendabl
         self.underlying = underlying
     }
 
-    internal func openStream(
+    internal func withStream(
         _ request: HTTPRequest,
         baseURL: URL,
-        operationID: String
-    ) async throws -> (HTTPResponse, AsyncThrowingStream<Data, any Error>) {
+        operationID: String,
+        onResponse: (HTTPResponse) async throws -> ObserveStreamReadAction,
+        onChunk: (Data) async throws -> ObserveStreamReadAction
+    ) async throws {
         let (response, responseBody) = try await underlying.send(
             request,
             body: nil,
             baseURL: baseURL,
             operationID: operationID
         )
-        let stream = AsyncThrowingStream<Data, any Error> { continuation in
-            let readerTask = Task {
-                guard let responseBody else {
-                    continuation.finish()
+        guard try await onResponse(response) == .continueReading, let responseBody else {
+            return
+        }
+        for try await chunk in responseBody {
+            if Task.isCancelled {
+                throw ObserveError.cancelled
+            }
+            if !chunk.isEmpty {
+                let action = try await onChunk(Data(chunk))
+                if action == .stop {
                     return
                 }
-                do {
-                    for try await chunk in responseBody {
-                        if Task.isCancelled {
-                            continuation.finish(throwing: ObserveError.cancelled)
-                            return
-                        }
-                        if !chunk.isEmpty {
-                            continuation.yield(Data(chunk))
-                        }
-                    }
-                    continuation.finish()
-                } catch {
-                    continuation.finish(throwing: ObserveError.classify(error))
-                }
-            }
-            continuation.onTermination = { _ in
-                readerTask.cancel()
             }
         }
-        return (response, stream)
     }
 }
 
@@ -80,11 +79,13 @@ extension PinnedURLSessionTransport: ObserveStreamingTransport {
         return streamingConfig
     }
 
-    internal func openStream(
+    internal func withStream(
         _ request: HTTPRequest,
         baseURL: URL,
-        operationID: String
-    ) async throws -> (HTTPResponse, AsyncThrowingStream<Data, any Error>) {
+        operationID: String,
+        onResponse: (HTTPResponse) async throws -> ObserveStreamReadAction,
+        onChunk: (Data) async throws -> ObserveStreamReadAction
+    ) async throws {
         if let pinnedFingerprint, baseURL.scheme?.lowercased() != "https" {
             throw ObserveError.fingerprintMismatch(
                 expected: pinnedFingerprint.canonicalString,
@@ -100,8 +101,15 @@ extension PinnedURLSessionTransport: ObserveStreamingTransport {
         )
 
         let httpResponse = Self.makeHTTPResponse(from: httpURLResponse)
-        let stream = makeChunkStream(from: asyncBytes, mismatchSnapshot: mismatchSnapshot)
-        return (httpResponse, stream)
+        guard try await onResponse(httpResponse) == .continueReading else {
+            return
+        }
+
+        try await readChunks(
+            from: asyncBytes,
+            mismatchSnapshot: mismatchSnapshot,
+            onChunk: onChunk
+        )
     }
 
     private func startByteStream(
@@ -128,62 +136,38 @@ extension PinnedURLSessionTransport: ObserveStreamingTransport {
         return (asyncBytes, httpURLResponse)
     }
 
-    private func makeChunkStream(
+    private func readChunks(
         from asyncBytes: URLSession.AsyncBytes,
-        mismatchSnapshot: UInt64
-    ) -> AsyncThrowingStream<Data, any Error> {
-        let delegateRef = self.delegate
-        return AsyncThrowingStream<Data, any Error> { continuation in
-            let readerTask = Task {
-                await Self.forwardBytes(
-                    asyncBytes,
-                    delegate: delegateRef,
-                    mismatchSnapshot: mismatchSnapshot,
-                    to: continuation
-                )
-            }
-            continuation.onTermination = { _ in
-                readerTask.cancel()
-            }
-        }
-    }
-
-    private static func forwardBytes(
-        _ asyncBytes: URLSession.AsyncBytes,
-        delegate: PinnedCertificateDelegate,
         mismatchSnapshot: UInt64,
-        to continuation: AsyncThrowingStream<Data, any Error>.Continuation
-    ) async {
+        onChunk: (Data) async throws -> ObserveStreamReadAction
+    ) async throws {
         var chunkBuffer: [UInt8] = []
-        chunkBuffer.reserveCapacity(streamingChunkFlushThreshold)
+        chunkBuffer.reserveCapacity(Self.streamingChunkFlushThreshold)
         do {
             for try await byte in asyncBytes {
                 if Task.isCancelled {
-                    continuation.finish(throwing: ObserveError.cancelled)
-                    return
+                    throw ObserveError.cancelled
                 }
                 chunkBuffer.append(byte)
-                if byte == 0x0A || chunkBuffer.count >= streamingChunkFlushThreshold {
-                    continuation.yield(Data(chunkBuffer))
+                if byte == 0x0A || chunkBuffer.count >= Self.streamingChunkFlushThreshold {
+                    let action = try await onChunk(Data(chunkBuffer))
                     chunkBuffer.removeAll(keepingCapacity: true)
+                    if action == .stop {
+                        return
+                    }
                 }
             }
             if !chunkBuffer.isEmpty {
-                continuation.yield(Data(chunkBuffer))
+                _ = try await onChunk(Data(chunkBuffer))
             }
-            continuation.finish()
         } catch {
-            let pinFailure = isPinningFailureCandidate(error) ? delegate.mismatch(since: mismatchSnapshot) : nil
-            if let mismatch = pinFailure {
-                continuation.finish(
-                    throwing: ObserveError.fingerprintMismatch(
-                        expected: mismatch.expected,
-                        actual: mismatch.actual
-                    )
+            if let mismatch = matchingPinFailure(for: error, since: mismatchSnapshot) {
+                throw ObserveError.fingerprintMismatch(
+                    expected: mismatch.expected,
+                    actual: mismatch.actual
                 )
-                return
             }
-            continuation.finish(throwing: ObserveError.classify(error))
+            throw ObserveError.classify(error)
         }
     }
 

@@ -5,6 +5,10 @@ import Foundation
 import HTTPTypes
 
 extension ObserveClient {
+    /// Default maximum number of decoded ``LogRecord`` items buffered in the SSE tail stream
+    /// before oldest unread records are evicted under backpressure.
+    public static let defaultTailBufferLimit = 1_000
+
     private static let tailLogsOperationID = "tailLogs"
     private static let maxTailErrorResponseBytes = 64 * 1024
 
@@ -19,14 +23,16 @@ extension ObserveClient {
     /// Opens a live Server-Sent Events stream from `GET /v1/logs/tail` using this client's
     /// bearer token and certificate-pinned `URLSession`.
     ///
-    /// Frames are decoded incrementally across arbitrary byte chunk boundaries via
-    /// ``SSEFrameDecoder`` and mapped into ``LogRecord`` domain values. Non-2xx responses,
-    /// certificate pinning failures, mid-stream `event: error` frames, malformed JSON payloads,
-    /// and transport disconnects terminate the stream with a classified ``ObserveError``.
-    /// A clean server EOF flushes any final buffered frame before finishing normally.
+    /// Frames are pulled incrementally across arbitrary byte chunk boundaries via
+    /// ``SSEFrameDecoder`` and mapped into ``LogRecord`` domain values inside a bounded
+    /// `.bufferingNewest(bufferLimit)` stream so bursts cannot grow memory unboundedly.
+    /// Non-2xx responses, certificate pinning failures, mid-stream `event: error` frames,
+    /// malformed JSON payloads, and transport disconnects terminate the stream with a classified
+    /// ``ObserveError``. A clean server EOF flushes any final buffered frame before finishing.
     public nonisolated func tailLogs(
         _ query: LogQuery = LogQuery(),
-        now: Date = Date()
+        now: Date = Date(),
+        bufferLimit: Int = ObserveClient.defaultTailBufferLimit
     ) -> AsyncThrowingStream<LogRecord, any Error> {
         let context = TailStreamRequestContext(
             pathAndQuery: LogTailQueryEncoder.pathAndQuery(for: query, now: now),
@@ -35,8 +41,9 @@ extension ObserveClient {
             streamingTransport: self.streamingTransport,
             nowProvider: self.nowProvider
         )
+        let resolvedBufferLimit = max(1, bufferLimit)
 
-        return AsyncThrowingStream { continuation in
+        return AsyncThrowingStream(bufferingPolicy: .bufferingNewest(resolvedBufferLimit)) { continuation in
             let streamTask = Task {
                 do {
                     try await Self.runLogTailStream(context: context, continuation: continuation)
@@ -58,6 +65,50 @@ extension ObserveClient {
             throw ObserveError.cancelled
         }
 
+        let request = makeTailRequest(context: context)
+        var httpResponse: HTTPResponse?
+        var errorBody = Data()
+        var decoder = SSEFrameDecoder()
+
+        try await context.streamingTransport.withStream(
+            request,
+            baseURL: context.baseURL,
+            operationID: tailLogsOperationID,
+            onResponse: { response in
+                httpResponse = response
+                return .continueReading
+            },
+            onChunk: { chunk in
+                if Task.isCancelled {
+                    throw ObserveError.cancelled
+                }
+                guard let statusCode = httpResponse?.status.code, (200..<300).contains(statusCode) else {
+                    return appendErrorChunk(chunk, to: &errorBody)
+                }
+                let events = try decoder.feed(chunk)
+                try emitDecodedRecords(from: events, into: continuation)
+                return .continueReading
+            }
+        )
+
+        if Task.isCancelled {
+            throw ObserveError.cancelled
+        }
+
+        if let response = httpResponse, !(200..<300).contains(response.status.code) {
+            throw makeHTTPFailureError(
+                response: response,
+                errorBody: errorBody,
+                now: context.nowProvider()
+            )
+        }
+
+        let trailingEvents = try decoder.finish()
+        try emitDecodedRecords(from: trailingEvents, into: continuation)
+        continuation.finish()
+    }
+
+    private static func makeTailRequest(context: TailStreamRequestContext) -> HTTPRequest {
         var request = HTTPRequest(
             method: .get,
             scheme: nil,
@@ -69,42 +120,33 @@ extension ObserveClient {
         if let token = context.tokenStore.currentToken {
             request.headerFields[.authorization] = "Bearer \(token)"
         }
+        return request
+    }
 
-        let (response, byteStream) = try await context.streamingTransport.openStream(
-            request,
-            baseURL: context.baseURL,
-            operationID: tailLogsOperationID
+    private static func appendErrorChunk(_ chunk: Data, to errorBody: inout Data) -> ObserveStreamReadAction {
+        let remaining = maxTailErrorResponseBytes - errorBody.count
+        guard remaining > 0 else {
+            return .stop
+        }
+        errorBody.append(chunk.prefix(remaining))
+        return errorBody.count >= maxTailErrorResponseBytes ? .stop : .continueReading
+    }
+
+    private static func makeHTTPFailureError(
+        response: HTTPResponse,
+        errorBody: Data,
+        now: Date
+    ) -> ObserveError {
+        let errorMessage = errorBody.isEmpty ? nil : ObservePipelineTransport.decodeErrorMessage(from: errorBody)
+        let retryAfter =
+            response.status.code == 429
+            ? RetryAfterParser.parse(response.headerFields[.retryAfter], now: now)
+            : nil
+        return ObserveError.fromHTTPStatus(
+            response.status.code,
+            retryAfter: retryAfter,
+            message: errorMessage
         )
-
-        guard (200..<300).contains(response.status.code) else {
-            let errorMessage = try await collectErrorMessage(from: byteStream)
-            let retryAfter =
-                response.status.code == 429
-                ? RetryAfterParser.parse(response.headerFields[.retryAfter], now: context.nowProvider())
-                : nil
-            throw ObserveError.fromHTTPStatus(
-                response.status.code,
-                retryAfter: retryAfter,
-                message: errorMessage
-            )
-        }
-
-        var decoder = SSEFrameDecoder()
-        for try await chunk in byteStream {
-            if Task.isCancelled {
-                throw ObserveError.cancelled
-            }
-            let events = try decoder.feed(chunk)
-            try emitDecodedRecords(from: events, into: continuation)
-        }
-
-        if Task.isCancelled {
-            throw ObserveError.cancelled
-        }
-
-        let trailingEvents = try decoder.finish()
-        try emitDecodedRecords(from: trailingEvents, into: continuation)
-        continuation.finish()
     }
 
     private static func emitDecodedRecords(
@@ -119,31 +161,5 @@ extension ObserveClient {
                 continue
             }
         }
-    }
-
-    private static func collectErrorMessage(
-        from byteStream: AsyncThrowingStream<Data, any Error>
-    ) async throws -> String? {
-        var collected = Data()
-        do {
-            for try await chunk in byteStream {
-                if Task.isCancelled {
-                    throw ObserveError.cancelled
-                }
-                let remaining = maxTailErrorResponseBytes - collected.count
-                if remaining <= 0 {
-                    break
-                }
-                collected.append(chunk.prefix(remaining))
-            }
-        } catch {
-            if ObserveError.classify(error) == .cancelled || Task.isCancelled {
-                throw ObserveError.cancelled
-            }
-        }
-        guard !collected.isEmpty else {
-            return nil
-        }
-        return ObservePipelineTransport.decodeErrorMessage(from: collected)
     }
 }

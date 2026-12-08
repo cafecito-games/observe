@@ -129,6 +129,61 @@ struct LogTailStoreTests {
         #expect(store.streamState == .connected)
     }
 
+    @Test("Preserves distinct ID-less live SSE records sharing timestamp and body without colliding")
+    func preservesDistinctIDLessLiveRecordsWithSameFallbackFields() async {
+        let fakeLogs = FakeLogService(
+            response: .success(LogPage(logs: [], nextCursor: nil, hasMore: false))
+        )
+        let tailChannel = fakeLogs.enqueueTailChannel()
+
+        let store = LogTailStore(
+            logService: fakeLogs,
+            maxBufferCount: 10,
+            now: { LogTailTestSupport.baseTimestamp.addingTimeInterval(100) }
+        )
+        defer { store.stop() }
+
+        store.start()
+        await tailChannel.waitUntilConnected()
+
+        let firstLive = LogRecord(
+            recordID: nil,
+            timestamp: LogTailTestSupport.baseTimestamp,
+            projectID: "1",
+            level: .error,
+            service: "checkout-api",
+            serverID: "lhr-api-1",
+            spanID: "span-same",
+            body: "checkout: submit failed",
+            attributes: ["order": .string("ord_1")]
+        )
+        let secondLive = LogRecord(
+            recordID: nil,
+            timestamp: LogTailTestSupport.baseTimestamp,
+            projectID: "1",
+            level: .error,
+            service: "checkout-api",
+            serverID: "lhr-api-2",
+            spanID: "span-same",
+            body: "checkout: submit failed",
+            attributes: ["order": .string("ord_2")]
+        )
+
+        #expect(firstLive.id == secondLive.id)
+        tailChannel.yield(firstLive)
+        tailChannel.yield(secondLive)
+
+        await LogTailTestSupport.waitUntil { store.entries.count == 2 }
+
+        #expect(store.entries.count == 2)
+        #expect(store.entries[0].id != store.entries[1].id)
+        #expect(store.entries.map { $0.record.attributes["order"]?.stringValue } == ["ord_2", "ord_1"])
+
+        store.toggleExpanded(recordID: store.entries[0].id)
+        #expect(store.isExpanded(recordID: store.entries[0].id))
+        #expect(!store.isExpanded(recordID: store.entries[1].id))
+    }
+
     @Test("Reconnects with exponential backoff after transient drop while retaining all existing rows")
     func reconnectsWithBackoffRetainingRows() async {
         let initial = [LogTailTestSupport.makeRecord(id: 1, offsetSeconds: 10, body: "initial-row")]
