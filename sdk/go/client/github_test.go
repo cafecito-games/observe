@@ -192,4 +192,41 @@ func TestClient_GitHubEndpoints(t *testing.T) {
 	_, err = disabledClient.StartGitHubManifest(ctx, GitHubManifestStartRequest{})
 	var disabledErr *WritePathDisabledError
 	require.True(t, errors.As(err, &disabledErr))
+
+	// Under query_auth:none (empty query token), WithAdminToken authenticates GitHub operations.
+	adminOnlySrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, "Bearer admin-only-tok", r.Header.Get("Authorization"))
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/v1/integrations/github/connect":
+			w.WriteHeader(http.StatusCreated)
+			_ = json.NewEncoder(w).Encode(GitHubConnectResponse{State: "st-admin", Mode: GitHubConnectModeInstall})
+		case r.Method == http.MethodDelete && r.URL.Path == "/v1/integrations/github/connection":
+			_ = json.NewEncoder(w).Encode(GitHubDisconnectResponse{Disconnected: true})
+		case r.Method == http.MethodPut && r.URL.Path == "/v1/projects/1/github":
+			_ = json.NewEncoder(w).Encode(ProjectGitHubLink{ProjectID: "1", Repo: "cafecito-games/observe"})
+		case r.Method == http.MethodDelete && r.URL.Path == "/v1/projects/1/github":
+			_ = json.NewEncoder(w).Encode(ProjectGitHubLinkDeleteResponse{ProjectID: "1", Unlinked: true})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer adminOnlySrv.Close()
+
+	adminOnlyClient := New(adminOnlySrv.URL, "", WithAdminToken("admin-only-tok"))
+	connResp, err := adminOnlyClient.ConnectGitHub(ctx, GitHubConnectRequest{})
+	require.NoError(t, err)
+	assert.Equal(t, "st-admin", connResp.State)
+
+	linkResp, err := adminOnlyClient.PutProjectGitHubLink(ctx, "1", ProjectGitHubLinkRequest{Repo: "cafecito-games/observe"})
+	require.NoError(t, err)
+	assert.Equal(t, "cafecito-games/observe", linkResp.Repo)
+
+	delLinkResp, err := adminOnlyClient.DeleteProjectGitHubLink(ctx, "1")
+	require.NoError(t, err)
+	assert.True(t, delLinkResp.Unlinked)
+
+	discResp, err := adminOnlyClient.DisconnectGitHub(ctx)
+	require.NoError(t, err)
+	assert.True(t, discResp.Disconnected)
 }

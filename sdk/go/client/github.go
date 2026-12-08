@@ -152,7 +152,7 @@ func (c *Client) ConnectGitHub(ctx context.Context, req GitHubConnectRequest) (G
 		bodyReader = bytes.NewReader(payload)
 	}
 
-	raw, err := c.doReadAll(ctx, http.MethodPost, "/v1/integrations/github/connect", nil, bodyReader)
+	raw, err := c.doGitHubReadAll(ctx, http.MethodPost, "/v1/integrations/github/connect", nil, bodyReader)
 	if err != nil {
 		return GitHubConnectResponse{}, err
 	}
@@ -166,16 +166,20 @@ func (c *Client) ConnectGitHub(ctx context.Context, req GitHubConnectRequest) (G
 
 // GetGitHubStatus retrieves the current GitHub integration status from GET /v1/integrations/github/status.
 func (c *Client) GetGitHubStatus(ctx context.Context) (GitHubStatus, error) {
-	var status GitHubStatus
-	if err := c.getJSON(ctx, "/v1/integrations/github/status", nil, &status); err != nil {
+	raw, err := c.doGitHubReadAll(ctx, http.MethodGet, "/v1/integrations/github/status", nil, nil)
+	if err != nil {
 		return GitHubStatus{}, err
+	}
+	var status GitHubStatus
+	if err := json.Unmarshal(raw, &status); err != nil {
+		return GitHubStatus{}, fmt.Errorf("decode response /v1/integrations/github/status: %w", err)
 	}
 	return status, nil
 }
 
 // DisconnectGitHub removes the stored GitHub connection via DELETE /v1/integrations/github/connection.
 func (c *Client) DisconnectGitHub(ctx context.Context) (GitHubDisconnectResponse, error) {
-	raw, err := c.doReadAll(ctx, http.MethodDelete, "/v1/integrations/github/connection", nil, nil)
+	raw, err := c.doGitHubReadAll(ctx, http.MethodDelete, "/v1/integrations/github/connection", nil, nil)
 	if err != nil {
 		return GitHubDisconnectResponse{}, err
 	}
@@ -190,7 +194,7 @@ func (c *Client) DisconnectGitHub(ctx context.Context) (GitHubDisconnectResponse
 // ListGitHubRepositories lists GitHub repositories accessible to the connected integration
 // via GET /v1/integrations/github/repositories.
 func (c *Client) ListGitHubRepositories(ctx context.Context) ([]GitHubRepository, error) {
-	raw, err := c.doReadAll(ctx, http.MethodGet, "/v1/integrations/github/repositories", nil, nil)
+	raw, err := c.doGitHubReadAll(ctx, http.MethodGet, "/v1/integrations/github/repositories", nil, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -205,9 +209,13 @@ func (c *Client) GetProjectGitHubLink(ctx context.Context, project string) (Proj
 		return ProjectGitHubLink{}, errors.New("observe client: project is required")
 	}
 	path := "/v1/projects/" + url.PathEscape(trimmedProject) + "/github"
-	var link ProjectGitHubLink
-	if err := c.getJSON(ctx, path, nil, &link); err != nil {
+	raw, err := c.doGitHubReadAll(ctx, http.MethodGet, path, nil, nil)
+	if err != nil {
 		return ProjectGitHubLink{}, err
+	}
+	var link ProjectGitHubLink
+	if err := json.Unmarshal(raw, &link); err != nil {
+		return ProjectGitHubLink{}, fmt.Errorf("decode response %s: %w", path, err)
 	}
 	return link, nil
 }
@@ -227,7 +235,7 @@ func (c *Client) PutProjectGitHubLink(ctx context.Context, project string, req P
 		return ProjectGitHubLink{}, fmt.Errorf("encode project github link request: %w", err)
 	}
 	path := "/v1/projects/" + url.PathEscape(trimmedProject) + "/github"
-	raw, err := c.doReadAll(ctx, http.MethodPut, path, nil, bytes.NewReader(payload))
+	raw, err := c.doGitHubReadAll(ctx, http.MethodPut, path, nil, bytes.NewReader(payload))
 	if err != nil {
 		return ProjectGitHubLink{}, err
 	}
@@ -246,7 +254,7 @@ func (c *Client) DeleteProjectGitHubLink(ctx context.Context, project string) (P
 		return ProjectGitHubLinkDeleteResponse{}, errors.New("observe client: project is required")
 	}
 	path := "/v1/projects/" + url.PathEscape(trimmedProject) + "/github"
-	raw, err := c.doReadAll(ctx, http.MethodDelete, path, nil, nil)
+	raw, err := c.doGitHubReadAll(ctx, http.MethodDelete, path, nil, nil)
 	if err != nil {
 		return ProjectGitHubLinkDeleteResponse{}, err
 	}
@@ -256,4 +264,12 @@ func (c *Client) DeleteProjectGitHubLink(ctx context.Context, project string) (P
 		return ProjectGitHubLinkDeleteResponse{}, fmt.Errorf("decode response %s: %w", path, err)
 	}
 	return response, nil
+}
+
+func (c *Client) doGitHubReadAll(ctx context.Context, method, path string, params url.Values, body io.Reader) ([]byte, error) {
+	token := c.token
+	if token == "" {
+		token = c.adminToken
+	}
+	return c.doReadAllWithToken(ctx, method, path, params, body, token)
 }
