@@ -37,6 +37,9 @@ func (s *Server) queryHandler() http.Handler {
 	handleQueryFunc := func(pattern string, handler http.HandlerFunc) {
 		handleQuery(pattern, handler)
 	}
+	handleQueryOrDeviceFunc := func(pattern, requiredGrant string, handler http.HandlerFunc) {
+		mux.Handle(pattern, s.queryOrDeviceAuthMiddleware(requiredGrant, handler))
+	}
 	handleQueryOrAdminFunc := func(pattern string, handler http.HandlerFunc) {
 		mux.Handle(pattern, s.queryOrAdminAuthMiddleware(handler))
 	}
@@ -44,22 +47,22 @@ func (s *Server) queryHandler() http.Handler {
 		mux.Handle(pattern, s.adminAuthMiddleware(handler))
 	}
 
-	handleQueryFunc("GET /v1/stats", s.handleStats)
-	handleQueryFunc("GET /v1/projects", s.handleListProjects)
-	handleQueryFunc("GET /v1/metrics/names", s.handleListMetricNames)
-	handleQueryFunc("GET /v1/metrics/query", s.handleQueryMetrics)
-	handleQueryFunc("GET /v1/logs", s.handleQueryLogs)
-	handleQueryFunc("GET /v1/logs/tail", s.handleTailLogs)
-	handleQueryFunc("GET /v1/issues", s.handleListIssues)
-	handleQueryFunc("GET /v1/issues/{group_id}", s.handleGetIssue)
-	handleQueryFunc("PATCH /v1/issues/{group_id}", s.handlePatchIssue)
-	handleQueryFunc("GET /v1/events/{event_id}", s.handleGetEvent)
-	handleQueryFunc("GET /v1/events/{event_id}/attachments/{name}", s.handleGetAttachment)
-	handleQueryFunc("GET /v1/feedback", s.handleQueryFeedback)
-	handleQueryFunc("GET /v1/transactions", s.handleQueryTransactions)
-	handleQueryFunc("GET /v1/traces/{trace_id}", s.handleGetTrace)
-	handleQueryFunc("GET /v1/sessions", s.handleQuerySessions)
-	handleQueryFunc("GET /v1/alerts", s.handleGetAlerts)
+	handleQueryOrDeviceFunc("GET /v1/stats", model.DeviceGrantQuery, s.handleStats)
+	handleQueryOrDeviceFunc("GET /v1/projects", model.DeviceGrantQuery, s.handleListProjects)
+	handleQueryOrDeviceFunc("GET /v1/metrics/names", model.DeviceGrantQuery, s.handleListMetricNames)
+	handleQueryOrDeviceFunc("GET /v1/metrics/query", model.DeviceGrantQuery, s.handleQueryMetrics)
+	handleQueryOrDeviceFunc("GET /v1/logs", model.DeviceGrantQuery, s.handleQueryLogs)
+	handleQueryOrDeviceFunc("GET /v1/logs/tail", model.DeviceGrantQuery, s.handleTailLogs)
+	handleQueryOrDeviceFunc("GET /v1/issues", model.DeviceGrantQuery, s.handleListIssues)
+	handleQueryOrDeviceFunc("GET /v1/issues/{group_id}", model.DeviceGrantQuery, s.handleGetIssue)
+	handleQueryOrDeviceFunc("PATCH /v1/issues/{group_id}", model.DeviceGrantIssueStatus, s.handlePatchIssue)
+	handleQueryOrDeviceFunc("GET /v1/events/{event_id}", model.DeviceGrantQuery, s.handleGetEvent)
+	handleQueryOrDeviceFunc("GET /v1/events/{event_id}/attachments/{name}", model.DeviceGrantQuery, s.handleGetAttachment)
+	handleQueryOrDeviceFunc("GET /v1/feedback", model.DeviceGrantQuery, s.handleQueryFeedback)
+	handleQueryOrDeviceFunc("GET /v1/transactions", model.DeviceGrantQuery, s.handleQueryTransactions)
+	handleQueryOrDeviceFunc("GET /v1/traces/{trace_id}", model.DeviceGrantQuery, s.handleGetTrace)
+	handleQueryOrDeviceFunc("GET /v1/sessions", model.DeviceGrantQuery, s.handleQuerySessions)
+	handleQueryOrDeviceFunc("GET /v1/alerts", model.DeviceGrantQuery, s.handleGetAlerts)
 	handleQueryFunc("POST /v1/alerts/{rule_id}/test", s.handleTestAlert)
 	handleQueryOrAdminFunc("GET /v1/alerts/rulesets", s.handleListAlertRuleSets)
 	handleQueryOrAdminFunc("GET /v1/alerts/rulesets/{name}", s.handleGetAlertRuleSet)
