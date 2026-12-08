@@ -189,6 +189,47 @@ struct MetricChartAndAlertDraftTests {
         #expect(multiPresentation.seriesSummaries[1].label == "service=api, status=500 (sum)")
     }
 
+    @Test("Count-only queries on unit-bearing metrics use dimensionless count units in chart, summary, and delta")
+    func usesCountUnitForCountAggregationOnUnitBearingMetric() {
+        let from = Self.referenceDate.addingTimeInterval(-3_600)
+        let to = Self.referenceDate
+        let latencyCountResult = MetricQueryResult(
+            name: "api.latency",
+            from: from,
+            to: to,
+            step: 60,
+            series: [
+                MetricSeries(
+                    name: "api.latency",
+                    type: .distribution,
+                    unit: "millisecond",
+                    labels: ["service": "checkout-api"],
+                    points: [
+                        MetricPoint(timestamp: from, values: ["count": 0], count: 0),
+                        MetricPoint(timestamp: to, values: ["count": 20], count: 20),
+                    ],
+                    summary: ["count": 20]
+                )
+            ]
+        )
+
+        let query = MetricExplorerQuery(
+            metricName: "api.latency",
+            aggregations: [.count],
+            groupBy: ["service"],
+            timeRange: .last1Hour
+        )
+        let presentation = MetricChartPresentationBuilder.build(
+            from: latencyCountResult,
+            query: query
+        )
+
+        #expect(presentation.unit == .count)
+        #expect(presentation.seriesSummaries.count == 1)
+        #expect(presentation.seriesSummaries[0].formattedSummaryValue == "20")
+        #expect(presentation.seriesSummaries[0].delta?.label == "+20")
+    }
+
     @Test(
         "Alert on this composes a complete alerts.yaml draft from the canonical query and performs zero network calls")
     @MainActor

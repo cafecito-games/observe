@@ -101,8 +101,8 @@ public enum MetricChartPresentationBuilder: Sendable {
         locale: Locale = Locale(identifier: "en_US_POSIX")
     ) -> MetricChartPresentation {
         let rawUnit = resolvedRawUnit(result: result, metricInfo: metricInfo)
-        let chartUnit = resolveChartUnit(rawUnit: rawUnit, aggregations: query.aggregations)
         let effectiveAggregations = resolveAggregationsToPlot(result: result, query: query)
+        let chartUnit = resolveChartUnit(rawUnit: rawUnit, aggregations: effectiveAggregations)
         let includeSuffix = effectiveAggregations.count > 1
 
         var builtLines: [BuiltLine] = []
@@ -154,6 +154,10 @@ public enum MetricChartPresentationBuilder: Sendable {
         rawUnit: String?,
         aggregations: [MetricAggregation]
     ) -> ObserveChartUnit {
+        if aggregations == [.count] {
+            return .count
+        }
+
         let trimmed = rawUnit?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let normalized = trimmed.lowercased()
         let isDimensionless =
@@ -337,8 +341,10 @@ extension MetricChartPresentationBuilder {
             return (ObserveChartDelta.percentage(0, severity: .neutral), 0)
         }
 
-        let isUnitless = rawUnit == nil || rawUnit?.isEmpty == true
-        let effectiveUnit = (aggregations == [.rate] && isUnitless) ? "per_second" : rawUnit
+        let effectiveUnit = resolvedFormatterUnit(
+            rawUnit: rawUnit,
+            aggregation: aggregations.first ?? .avg
+        )
         let formattedMagnitude = ObserveMetricValueFormatter.format(
             abs(difference),
             unit: effectiveUnit,
@@ -355,14 +361,21 @@ extension MetricChartPresentationBuilder {
         aggregation: MetricAggregation,
         locale: Locale
     ) -> String {
-        let effectiveUnit: String?
-        if aggregation == .rate && (rawUnit == nil || rawUnit?.isEmpty == true) {
-            effectiveUnit = "per_second"
-        } else if aggregation == .count {
-            effectiveUnit = nil
-        } else {
-            effectiveUnit = rawUnit
-        }
+        let effectiveUnit = resolvedFormatterUnit(rawUnit: rawUnit, aggregation: aggregation)
         return ObserveMetricValueFormatter.format(value, unit: effectiveUnit, locale: locale)
+    }
+
+    private static func resolvedFormatterUnit(
+        rawUnit: String?,
+        aggregation: MetricAggregation
+    ) -> String? {
+        if aggregation == .count {
+            return nil
+        }
+        let isUnitless = rawUnit == nil || rawUnit?.isEmpty == true
+        if aggregation == .rate && isUnitless {
+            return "per_second"
+        }
+        return rawUnit
     }
 }
