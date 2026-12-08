@@ -6,6 +6,8 @@ vars:
   # touches it runs with GOWORK=off so it is exercised exactly as an external
   # consumer would resolve it.
   SDK_DIR: sdk/go
+  # Scout is an independently versioned nested module mirroring sdk/go.
+  SCOUT_DIR: scout
 
 tasks:
   default:
@@ -18,12 +20,14 @@ tasks:
     cmds:
       - CGO_ENABLED=0 go build ./...
       - task: sdk:build
+      - task: scout:build
 
   test:
     desc: Run unit tests
     cmds:
       - go test -count=1 ./...
       - task: sdk:test
+      - task: scout:test
 
   test:verbose:
     desc: Run unit tests with verbose output
@@ -35,6 +39,7 @@ tasks:
     cmds:
       - go test -race -count=1 ./...
       - task: sdk:test:race
+      - task: scout:test:race
 
   bench:
     desc: Run benchmarks
@@ -46,12 +51,14 @@ tasks:
     cmds:
       - go vet ./...
       - task: sdk:vet
+      - task: scout:vet
 
   header:check:
     desc: Verify MIT copyright headers on all Go files using denis-tingaikin/go-header
     cmds:
       - find cmd internal pkg -name '*.go' -print0 | xargs -0 go run github.com/denis-tingaikin/go-header/cmd/go-header@{{.GOHEADER_VERSION}}
       - task: sdk:header:check
+      - task: scout:header:check
 
   header:fix:
     desc: Add or update MIT copyright headers on Go files via goheader auto-fix
@@ -59,12 +66,15 @@ tasks:
       - golangci-lint run --enable-only=goheader --fix ./...
       - dir: '{{.SDK_DIR}}'
         cmd: golangci-lint run --enable-only=goheader --fix ./...
+      - dir: '{{.SCOUT_DIR}}'
+        cmd: GOWORK=off golangci-lint run --enable-only=goheader --fix ./...
 
   lint:
     desc: Run golangci-lint
     cmds:
       - golangci-lint run
       - task: sdk:lint
+      - task: scout:lint
 
   format:
     desc: Format Go source files and tidy go.mod
@@ -75,6 +85,10 @@ tasks:
         cmd: golangci-lint fmt
       - dir: '{{.SDK_DIR}}'
         cmd: GOWORK=off go mod tidy
+      - dir: '{{.SCOUT_DIR}}'
+        cmd: golangci-lint fmt
+      - dir: '{{.SCOUT_DIR}}'
+        cmd: GOWORK=off go mod tidy
 
   format:check:
     desc: Verify all Go source files are formatted
@@ -82,12 +96,15 @@ tasks:
       - golangci-lint fmt --diff
       - dir: '{{.SDK_DIR}}'
         cmd: golangci-lint fmt --diff
+      - dir: '{{.SCOUT_DIR}}'
+        cmd: golangci-lint fmt --diff
 
   tidy:check:
     desc: Verify go.mod and go.sum are tidy
     cmds:
       - go mod tidy -diff
       - task: sdk:tidy:check
+      - task: scout:tidy:check
 
   sdk:build:
     desc: Build the Go SDK module (CGO disabled, workspace off)
@@ -136,6 +153,51 @@ tasks:
     desc: Verify the Go SDK end to end against a live Observe server
     cmds:
       - OBSERVE_SDK_INTEGRATION=1 go test -count=1 -timeout 600s ./internal/sdkintegration/...
+
+  scout:build:
+    desc: Build the scout module (CGO disabled, workspace off)
+    dir: '{{.SCOUT_DIR}}'
+    cmds:
+      - GOWORK=off CGO_ENABLED=0 go build ./...
+
+  scout:test:
+    desc: Run the scout module's tests
+    dir: '{{.SCOUT_DIR}}'
+    cmds:
+      - GOWORK=off go test -count=1 ./...
+
+  scout:test:race:
+    desc: Run the scout module's tests with the race detector
+    dir: '{{.SCOUT_DIR}}'
+    cmds:
+      - GOWORK=off go test -race -count=1 ./...
+
+  scout:vet:
+    desc: Run go vet on the scout module
+    dir: '{{.SCOUT_DIR}}'
+    cmds:
+      - GOWORK=off go vet ./...
+
+  scout:lint:
+    desc: Run golangci-lint on the scout module
+    dir: '{{.SCOUT_DIR}}'
+    cmds:
+      - GOWORK=off golangci-lint run
+
+  scout:header:check:
+    desc: Verify MIT copyright headers on the scout module's files
+    dir: '{{.SCOUT_DIR}}'
+    env:
+      GOWORK: 'off'
+    cmds:
+      - find . -name '*.go' -print0 | xargs -0 go run github.com/denis-tingaikin/go-header/cmd/go-header@{{.GOHEADER_VERSION}}
+
+  scout:tidy:check:
+    desc: Verify the scout module's go.mod and go.sum are tidy, and print its module graph
+    dir: '{{.SCOUT_DIR}}'
+    cmds:
+      - GOWORK=off go mod tidy -diff
+      - GOWORK=off go list -m all
 
   ci:
     desc: Run all CI checks locally

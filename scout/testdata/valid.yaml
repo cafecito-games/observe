@@ -1,0 +1,14 @@
+observe:
+  endpoint: https://observe.internal:8080
+  project_id: "2"
+  project_key_env: OBSERVE_SCOUT_PROJECT_KEY
+  environment: prod
+  service: host
+
+metrics:
+  interval: 10s
+  collectors: [cpu, memory, load, disk, network, host]
+  disk:
+    ignore_fs_types: [tmpfs, devtmpfs, overlay, squashfs]
+  network:
+    ignore_interfaces: [lo, "veth*", "docker*"]
