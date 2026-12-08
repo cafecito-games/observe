@@ -280,4 +280,22 @@ struct CoalescingTTLCacheTests {
         #expect(cachedAfterward == "version-2")
         #expect(fetchCount.value == 2)
     }
+
+    @Test("Expired entries for other keys are pruned on subsequent lookups instead of leaking")
+    func expiredEntriesForOtherKeysArePruned() async throws {
+        let clock = ManualClock()
+        let cache = CoalescingTTLCache<String, String>(ttl: 30, now: { clock.now })
+
+        _ = try await cache.value(for: "trace-1") { "payload-1" }
+        _ = try await cache.value(for: "trace-2") { "payload-2" }
+        #expect(cache.rawStoredEntryCount == 2)
+
+        // Advance past TTL and fetch a completely different key.
+        clock.advance(by: 31)
+        _ = try await cache.value(for: "trace-3") { "payload-3" }
+
+        // Prior expired keys must have been swept out of internal storage.
+        #expect(cache.rawStoredEntryCount == 1)
+        #expect(cache.cachedCount == 1)
+    }
 }

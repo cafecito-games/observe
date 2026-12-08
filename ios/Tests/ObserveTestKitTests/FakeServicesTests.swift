@@ -213,6 +213,23 @@ struct FakeServicesTests {
         }
     }
 
+    @Test("Rapid waitUntilArrivals followed immediately by releaseNext never loses a release")
+    func suspensionGateRapidReleaseDoesNotStrandWaiters() async throws {
+        let gate = FakeSuspensionGate()
+        let fake = try FakeAlertService.populated(delay: .gate(gate))
+
+        for iteration in 1...50 {
+            let task = Task { try await fake.fetchAlerts() }
+            await gate.waitUntilArrivals(atLeast: iteration)
+            #expect(gate.waitingCount == 1)
+            gate.releaseNext()
+            let snapshot = try await task.value
+            #expect(snapshot.firingCount == 1)
+        }
+        #expect(gate.waitingCount == 0)
+        #expect(gate.totalArrivals == 50)
+    }
+
     private func verifyCoreReadErrors(
         container: ObserveServiceContainer,
         expectedError: ObserveError

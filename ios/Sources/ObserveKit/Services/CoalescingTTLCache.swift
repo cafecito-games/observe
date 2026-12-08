@@ -64,8 +64,14 @@ public final class CoalescingTTLCache<Key: Hashable & Sendable, Value: Sendable>
     public var cachedCount: Int {
         let now = clock()
         return state.withLock { state in
-            state.entries.values.filter { now < $0.expiresAt }.count
+            pruneExpiredEntries(in: &state, now: now)
+            return state.entries.count
         }
+    }
+
+    /// Raw entry dictionary count exposed internally for verifying expired-entry eviction in tests.
+    internal var rawStoredEntryCount: Int {
+        state.withLock { $0.entries.count }
     }
 
     /// Creates a cache with a configurable TTL and injectable clock.
@@ -194,21 +200,24 @@ extension CoalescingTTLCache {
         }
     }
 
+    private func pruneExpiredEntries(in state: inout State, now: Date) {
+        for (entryKey, entry) in state.entries where now >= entry.expiresAt {
+            state.entries.removeValue(forKey: entryKey)
+        }
+    }
+
     private func fastCacheLookup(
         for key: Key,
         overrideTTL: TimeInterval?,
         now: Date
     ) -> Value? {
         state.withLock { state in
+            pruneExpiredEntries(in: &state, now: now)
             let effectiveTTL = Self.normalizeTTL(overrideTTL ?? state.ttl)
             guard effectiveTTL > 0, let cached = state.entries[key] else {
                 return nil
             }
-            if now < cached.expiresAt {
-                return cached.value
-            }
-            state.entries.removeValue(forKey: key)
-            return nil
+            return cached.value
         }
     }
 
@@ -220,6 +229,8 @@ extension CoalescingTTLCache {
     ) -> AttachAction {
         let now = clock()
         return state.withLock { state in
+            pruneExpiredEntries(in: &state, now: now)
+
             if case .earlyCancelled = state.waiters[waiterID] {
                 state.waiters.removeValue(forKey: waiterID)
                 return .resumeImmediate(.failure(ObserveError.cancelled))
@@ -227,11 +238,8 @@ extension CoalescingTTLCache {
 
             let effectiveTTL = Self.normalizeTTL(overrideTTL ?? state.ttl)
             if effectiveTTL > 0, let cached = state.entries[key] {
-                if now < cached.expiresAt {
-                    state.waiters.removeValue(forKey: waiterID)
-                    return .resumeImmediate(.success(cached.value))
-                }
-                state.entries.removeValue(forKey: key)
+                state.waiters.removeValue(forKey: waiterID)
+                return .resumeImmediate(.success(cached.value))
             }
 
             if let existingID = state.activeEntryIDByKey[key], var existing = state.inFlight[existingID] {
@@ -309,6 +317,7 @@ extension CoalescingTTLCache {
     ) {
         let now = clock()
         let continuations = state.withLock { state -> [CheckedContinuation<Value, any Error>] in
+            pruneExpiredEntries(in: &state, now: now)
             guard let entry = state.inFlight.removeValue(forKey: entryID) else {
                 return []
             }
