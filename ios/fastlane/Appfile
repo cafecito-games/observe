@@ -1,0 +1,4 @@
+# frozen_string_literal: true
+
+app_identifier("games.cafecito.platform.observe")
+# team_id is supplied at build time via APPLE_TEAM_ID or resolved from match.
