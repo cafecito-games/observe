@@ -5,25 +5,33 @@ import ObserveKit
 import ObserveUI
 import SwiftUI
 
-/// Placeholder root screen for the **Now** tab, replaced by the live triage feed in issue #97.
+/// Root screen entry point for the **Now** tab, hosting the live ``NowView`` backed by ``AlertsStore``.
 @MainActor
 public struct NowTabPlaceholderView: View {
     private let context: ObserveShellContext
+    @State private var store: AlertsStore
 
     public init(context: ObserveShellContext) {
         self.context = context
+        _store = State(
+            initialValue: AlertsStore(
+                alertService: context.services.alerts,
+                metricService: context.services.metrics,
+                onReenrollmentRequired: { error in
+                    context.handleReenrollmentRequired(for: error)
+                },
+                onSelectRule: { ruleID, timeRange in
+                    context.router.openAlertDetail(ruleID: ruleID, timeRange: timeRange)
+                }
+            )
+        )
     }
 
     public var body: some View {
-        ObserveEmptyStateView(
-            systemImage: ObserveTab.now.systemImage,
-            title: "Now",
-            subtitle:
-                "Connected to \(context.activeServer.displayName) (\(context.timeRange.shortLabel) window). "
-                + "Firing, pending, and healthy alert summaries will appear here."
+        NowView(
+            store: store,
+            serverURL: context.activeServer.baseURL
         )
-        .background(ObserveColors.backgroundPrimary.ignoresSafeArea())
-        .navigationTitle(ObserveTab.now.title)
     }
 }
 
