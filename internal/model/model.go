@@ -51,7 +51,7 @@ type MetricSample struct {
 	Timestamp   time.Time      `json:"timestamp"`
 	ProjectID   string         `json:"project_id"`
 	Name        string         `json:"name"`
-	Type        MetricType     `json:"type"`
+	Type        MetricType     `json:"type" enum:"counter,gauge,distribution"`
 	Value       float64        `json:"value"`
 	Unit        string         `json:"unit,omitempty"`
 	Service     string         `json:"service,omitempty"`
@@ -67,7 +67,7 @@ type MetricSample struct {
 type MetricNameInfo struct {
 	ProjectID  string              `json:"project_id"`
 	Name       string              `json:"name"`
-	Type       MetricType          `json:"type"`
+	Type       MetricType          `json:"type" enum:"counter,gauge,distribution"`
 	Unit       string              `json:"unit,omitempty"`
 	Series     int                 `json:"series"`
 	Attributes map[string][]string `json:"attributes,omitempty"`
@@ -96,7 +96,7 @@ type MetricPoint struct {
 // MetricSeriesResult is one grouped series returned by QueryMetrics.
 type MetricSeriesResult struct {
 	Name    string             `json:"name"`
-	Type    MetricType         `json:"type"`
+	Type    MetricType         `json:"type" enum:"counter,gauge,distribution"`
 	Unit    string             `json:"unit,omitempty"`
 	Labels  map[string]string  `json:"labels,omitempty"`
 	Points  []MetricPoint      `json:"points"`
@@ -178,7 +178,7 @@ type EventRecord struct {
 type IssueGroup struct {
 	GroupID     string      `json:"group_id"`
 	ProjectID   string      `json:"project_id"`
-	Status      IssueStatus `json:"status"`
+	Status      IssueStatus `json:"status" enum:"unresolved,resolved,ignored"`
 	Level       string      `json:"level"`
 	Title       string      `json:"title"`
 	Culprit     string      `json:"culprit,omitempty"`
@@ -194,7 +194,7 @@ type IssueGroup struct {
 // IssueQuery filters issue groups.
 type IssueQuery struct {
 	Project string      `json:"project,omitempty"`
-	Status  IssueStatus `json:"status,omitempty"`
+	Status  IssueStatus `json:"status,omitempty" enum:"unresolved,resolved,ignored"`
 	Level   string      `json:"level,omitempty"`
 	Service string      `json:"service,omitempty"`
 	Search  string      `json:"q,omitempty"`
@@ -339,7 +339,7 @@ type ClientReportDiscard struct {
 type AlertState struct {
 	RuleID       string      `json:"rule_id"`
 	GroupKey     string      `json:"group_key,omitempty"`
-	State        AlertStatus `json:"state"`
+	State        AlertStatus `json:"state" enum:"ok,pending,firing"`
 	Severity     string      `json:"severity,omitempty"`
 	Since        time.Time   `json:"since"`
 	LastEval     time.Time   `json:"last_eval"`
@@ -354,8 +354,8 @@ type AlertTransition struct {
 	RuleID       string      `json:"rule_id"`
 	GroupKey     string      `json:"group_key,omitempty"`
 	TransitionAt time.Time   `json:"transition_at"`
-	FromState    AlertStatus `json:"from_state"`
-	ToState      AlertStatus `json:"to_state"`
+	FromState    AlertStatus `json:"from_state" enum:"ok,pending,firing"`
+	ToState      AlertStatus `json:"to_state" enum:"ok,pending,firing"`
 	Value        *float64    `json:"value,omitempty"`
 	Summary      string      `json:"summary"`
 	Notified     bool        `json:"notified"`
@@ -585,14 +585,14 @@ func IsValidPushEnvironment(environment string) bool {
 // DevicePushRequest registers, updates, or clears an enrolled device's APNs push token.
 type DevicePushRequest struct {
 	PushToken   string `json:"push_token"`
-	Environment string `json:"environment,omitempty"`
+	Environment string `json:"environment,omitempty" enum:"sandbox,production"`
 }
 
 // DevicePushResponse confirms an enrolled device's updated APNs push registration state.
 type DevicePushResponse struct {
 	DeviceID    string `json:"device_id"`
 	Registered  bool   `json:"registered"`
-	Environment string `json:"environment,omitempty"`
+	Environment string `json:"environment,omitempty" enum:"sandbox,production"`
 }
 
 // PushTarget identifies an active enrolled device eligible to receive APNs push notifications.
