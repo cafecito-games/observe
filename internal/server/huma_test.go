@@ -26,6 +26,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"gopkg.in/yaml.v3"
 
+	"github.com/cafecito-games/observe/internal/alerts"
 	"github.com/cafecito-games/observe/internal/config"
 	"github.com/cafecito-games/observe/internal/model"
 	"github.com/cafecito-games/observe/internal/storage"
@@ -567,7 +568,7 @@ func TestHumaAuthMiddlewares(t *testing.T) {
 	})
 }
 
-func TestQueryOpenAPIMigratedReadOperations(t *testing.T) {
+func TestQueryOpenAPIMigratedOperations(t *testing.T) {
 	t.Parallel()
 
 	cfg := newTestConfig(t)
@@ -583,6 +584,7 @@ func TestQueryOpenAPIMigratedReadOperations(t *testing.T) {
 		path        string
 		operationID string
 		public      bool
+		tag         string
 	}
 
 	expectedOperations := []expectedOperation{
@@ -602,15 +604,27 @@ func TestQueryOpenAPIMigratedReadOperations(t *testing.T) {
 		{method: http.MethodGet, path: "/v1/transactions", operationID: "queryTransactions"},
 		{method: http.MethodGet, path: "/v1/traces/{trace_id}", operationID: "getTrace"},
 		{method: http.MethodGet, path: "/v1/sessions", operationID: "querySessions"},
-		{method: http.MethodGet, path: "/v1/alerts", operationID: "getAlerts"},
+		{method: http.MethodGet, path: "/v1/alerts", operationID: "getAlerts", tag: "Alerts"},
+		{method: http.MethodPost, path: "/v1/alerts/{rule_id}/test", operationID: "testAlert", tag: "Alerts"},
+		{method: http.MethodGet, path: "/v1/alerts/rulesets", operationID: "listAlertRuleSets", tag: "Alerts"},
+		{method: http.MethodGet, path: "/v1/alerts/rulesets/{name}", operationID: "getAlertRuleSet", tag: "Alerts"},
+		{method: http.MethodPut, path: "/v1/alerts/rulesets/{name}", operationID: "putAlertRuleSet", tag: "Alerts"},
+		{method: http.MethodDelete, path: "/v1/alerts/rulesets/{name}", operationID: "deleteAlertRuleSet", tag: "Alerts"},
+		{method: http.MethodGet, path: "/v1/alerts/notifiers", operationID: "listAlertNotifiers", tag: "Alerts"},
 	}
 
 	operationForMethod := func(pathItem *huma.PathItem, method string) *huma.Operation {
 		switch method {
 		case http.MethodGet:
 			return pathItem.Get
+		case http.MethodPost:
+			return pathItem.Post
+		case http.MethodPut:
+			return pathItem.Put
 		case http.MethodPatch:
 			return pathItem.Patch
+		case http.MethodDelete:
+			return pathItem.Delete
 		default:
 			return nil
 		}
@@ -647,10 +661,6 @@ func TestQueryOpenAPIMigratedReadOperations(t *testing.T) {
 
 		for _, excludedPath := range []string{
 			"/v1/logs/tail",
-			"/v1/alerts/rulesets",
-			"/v1/alerts/rulesets/{name}",
-			"/v1/alerts/notifiers",
-			"/v1/alerts/{rule_id}/test",
 			"/v1/enroll",
 			"/v1/enroll/claim",
 			"/v1/devices",
@@ -666,6 +676,9 @@ func TestQueryOpenAPIMigratedReadOperations(t *testing.T) {
 			operation := operationForMethod(pathItem, expected.method)
 			require.NotNil(t, operation, "missing operation %s %s", expected.method, expected.path)
 			assert.Equal(t, expected.operationID, operation.OperationID)
+			if expected.tag != "" {
+				assert.Contains(t, operation.Tags, expected.tag)
+			}
 			if expected.public {
 				assert.NotNil(t, operation.Security, "public operation %s must override security", expected.operationID)
 				assert.Empty(t, operation.Security, "public operation %s must have empty security", expected.operationID)
@@ -751,6 +764,75 @@ func TestQueryOpenAPIMigratedReadOperations(t *testing.T) {
 	assert.Contains(t, attachmentOK.Headers, "X-Observe-SHA256")
 	assert.Contains(t, attachmentOK.Headers, "X-Attachment-SHA256")
 	assert.Contains(t, attachmentOK.Headers, "X-Attachment-Type")
+
+	testAlertOperation := spec.Paths["/v1/alerts/{rule_id}/test"].Post
+	require.NotNil(t, testAlertOperation)
+	require.Len(t, testAlertOperation.Parameters, 1)
+	assert.Equal(t, "rule_id", testAlertOperation.Parameters[0].Name)
+	assert.Equal(t, "path", testAlertOperation.Parameters[0].In)
+	assert.True(t, testAlertOperation.Parameters[0].Required)
+	assert.Contains(t, testAlertOperation.Responses, "200")
+	assert.Contains(t, testAlertOperation.Responses, "400")
+	assert.Contains(t, testAlertOperation.Responses, "401")
+	assert.Contains(t, testAlertOperation.Responses, "404")
+	assert.Contains(t, testAlertOperation.Responses, "502")
+	assert.Contains(t, testAlertOperation.Responses, "503")
+
+	listRuleSetsOperation := spec.Paths["/v1/alerts/rulesets"].Get
+	require.NotNil(t, listRuleSetsOperation)
+	assert.Contains(t, listRuleSetsOperation.Responses, "200")
+	assert.Contains(t, listRuleSetsOperation.Responses, "401")
+
+	getRuleSetOperation := spec.Paths["/v1/alerts/rulesets/{name}"].Get
+	require.NotNil(t, getRuleSetOperation)
+	require.Len(t, getRuleSetOperation.Parameters, 1)
+	assert.Equal(t, "name", getRuleSetOperation.Parameters[0].Name)
+	assert.Equal(t, "path", getRuleSetOperation.Parameters[0].In)
+	assert.Contains(t, getRuleSetOperation.Responses, "200")
+	assert.Contains(t, getRuleSetOperation.Responses, "400")
+	assert.Contains(t, getRuleSetOperation.Responses, "401")
+	assert.Contains(t, getRuleSetOperation.Responses, "404")
+
+	putRuleSetOperation := spec.Paths["/v1/alerts/rulesets/{name}"].Put
+	require.NotNil(t, putRuleSetOperation)
+	putParameters := make(map[string]*huma.Param, len(putRuleSetOperation.Parameters))
+	for _, parameter := range putRuleSetOperation.Parameters {
+		putParameters[parameter.Name] = parameter
+	}
+	require.Contains(t, putParameters, "name")
+	assert.True(t, putParameters["name"].Required)
+	require.Contains(t, putParameters, "prune")
+	assert.Equal(t, "boolean", putParameters["prune"].Schema.Type)
+	require.Contains(t, putParameters, "dry_run")
+	assert.Equal(t, "boolean", putParameters["dry_run"].Schema.Type)
+	require.NotNil(t, putRuleSetOperation.RequestBody)
+	assert.True(t, putRuleSetOperation.RequestBody.Required)
+	assert.Contains(t, putRuleSetOperation.RequestBody.Content, "application/json")
+	assert.Contains(t, putRuleSetOperation.Responses, "200")
+	assert.Contains(t, putRuleSetOperation.Responses, "400")
+	assert.Contains(t, putRuleSetOperation.Responses, "401")
+	assert.Contains(t, putRuleSetOperation.Responses, "403")
+	assert.Contains(t, putRuleSetOperation.Responses, "409")
+	assert.Contains(t, putRuleSetOperation.Responses, "413")
+	assert.Contains(t, putRuleSetOperation.Responses, "415")
+	assert.Contains(t, putRuleSetOperation.Responses, "422")
+	assert.Contains(t, putRuleSetOperation.Responses, "501")
+
+	deleteRuleSetOperation := spec.Paths["/v1/alerts/rulesets/{name}"].Delete
+	require.NotNil(t, deleteRuleSetOperation)
+	require.Len(t, deleteRuleSetOperation.Parameters, 1)
+	assert.Equal(t, "name", deleteRuleSetOperation.Parameters[0].Name)
+	assert.Contains(t, deleteRuleSetOperation.Responses, "200")
+	assert.Contains(t, deleteRuleSetOperation.Responses, "400")
+	assert.Contains(t, deleteRuleSetOperation.Responses, "401")
+	assert.Contains(t, deleteRuleSetOperation.Responses, "403")
+	assert.Contains(t, deleteRuleSetOperation.Responses, "404")
+	assert.Contains(t, deleteRuleSetOperation.Responses, "501")
+
+	listNotifiersOperation := spec.Paths["/v1/alerts/notifiers"].Get
+	require.NotNil(t, listNotifiersOperation)
+	assert.Contains(t, listNotifiersOperation.Responses, "200")
+	assert.Contains(t, listNotifiersOperation.Responses, "401")
 }
 
 func TestHumaQueryReadOperationsEdgeCases(t *testing.T) {
@@ -1039,5 +1121,336 @@ func TestHumaQueryReadOperationsEdgeCases(t *testing.T) {
 
 		oversizedRecorder := doHandlerRequest(handler, http.MethodPatch, patchPath, token, bytes.Repeat([]byte("a"), maxQueryPatchBodyBytes+1))
 		assertProblemResponse(t, oversizedRecorder, http.StatusRequestEntityTooLarge, "")
+	})
+}
+
+type failingNotifier struct {
+	err error
+}
+
+func (n failingNotifier) Notify(_ context.Context, _ alerts.Notification) error {
+	return n.err
+}
+
+func TestHumaAlertOperationsEdgeCases(t *testing.T) {
+	t.Parallel()
+
+	assertProblemResponse := func(t *testing.T, recorder *httptest.ResponseRecorder, expectedStatus int, detailContains string) {
+		t.Helper()
+		assert.Equal(t, expectedStatus, recorder.Code, "body=%s", recorder.Body.String())
+		assert.Equal(t, "application/problem+json", recorder.Header().Get("Content-Type"))
+		var problem huma.ErrorModel
+		require.NoError(t, json.Unmarshal(recorder.Body.Bytes(), &problem))
+		assert.Equal(t, expectedStatus, problem.Status)
+		if detailContains != "" {
+			assert.Contains(t, problem.Detail, detailContains)
+		}
+	}
+
+	t.Run("testAlert enforces query auth, validates rule_id, and maps evaluator outcomes", func(t *testing.T) {
+		t.Parallel()
+
+		cfg := newTestConfig(t)
+		cfg.Server.AdminToken = "secret-admin-token"
+		cfg.Alerts = config.AlertsConfig{
+			EvalInterval: time.Hour,
+			Notifiers: map[string]config.NotifierConfig{
+				"game-alerts": {Type: "noop", Default: true},
+				"failing":     {Type: "noop"},
+			},
+			Rules: []config.AlertRuleEntry{
+				{
+					ID:       "bare-config-rule",
+					Type:     "new_issue",
+					Severity: "warning",
+					Notify:   "game-alerts",
+				},
+			},
+		}
+
+		store, err := storage.Open(cfg.Storage, cfg.Projects)
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = store.Close() })
+
+		require.NoError(t, store.PutAlertRuleSet(context.Background(), model.AlertRuleSet{
+			Name: "oakhaven-server",
+			Rules: []config.AlertRuleEntry{
+				{
+					ID:       "submitted-rule",
+					Type:     "new_issue",
+					Severity: "critical",
+					Notify:   "game-alerts",
+				},
+				{
+					ID:       "broken-rule",
+					Type:     "new_issue",
+					Severity: "critical",
+					Notify:   "failing",
+				},
+			},
+		}))
+
+		// No evaluator -> 503.
+		noEvaluatorServer, err := New(cfg, store)
+		require.NoError(t, err)
+		noEvaluatorHandler := noEvaluatorServer.queryHandler()
+
+		unavailableRequest := httptest.NewRequest(http.MethodPost, "/v1/alerts/bare-config-rule/test", nil)
+		unavailableRequest.Header.Set("Authorization", "Bearer "+cfg.Server.QueryToken)
+		unavailableRecorder := httptest.NewRecorder()
+		noEvaluatorHandler.ServeHTTP(unavailableRecorder, unavailableRequest)
+		assertProblemResponse(t, unavailableRecorder, http.StatusServiceUnavailable, "evaluator")
+
+		recorderNotifier := &recordingNotifier{}
+		registry, err := alerts.NewStaticNotifierRegistry("game-alerts", map[string]alerts.Notifier{
+			"game-alerts": recorderNotifier,
+			"failing":     failingNotifier{err: errors.New("webhook unreachable")},
+		})
+		require.NoError(t, err)
+		evaluator := alerts.NewEvaluator(cfg.Alerts, store, store, registry)
+
+		srv, err := New(cfg, store, WithEvaluator(evaluator))
+		require.NoError(t, err)
+		handler := srv.queryHandler()
+
+		// Missing token and admin token are rejected with 401 Bearer challenge.
+		for _, authHeader := range []string{"", "Bearer " + cfg.Server.AdminToken, "Bearer wrong"} {
+			request := httptest.NewRequest(http.MethodPost, "/v1/alerts/bare-config-rule/test", nil)
+			if authHeader != "" {
+				request.Header.Set("Authorization", authHeader)
+			}
+			recorder := httptest.NewRecorder()
+			handler.ServeHTTP(recorder, request)
+			assertProblemResponse(t, recorder, http.StatusUnauthorized, "unauthorized")
+			assert.Equal(t, "Bearer", recorder.Header().Get("WWW-Authenticate"))
+		}
+
+		// Whitespace rule_id -> 400.
+		blankIDRequest := httptest.NewRequest(http.MethodPost, "/v1/alerts/%20/test", nil)
+		blankIDRequest.Header.Set("Authorization", "Bearer "+cfg.Server.QueryToken)
+		blankIDRecorder := httptest.NewRecorder()
+		handler.ServeHTTP(blankIDRecorder, blankIDRequest)
+		assertProblemResponse(t, blankIDRecorder, http.StatusBadRequest, "rule_id")
+
+		// Unknown rule -> 404.
+		missingRequest := httptest.NewRequest(http.MethodPost, "/v1/alerts/does-not-exist/test", nil)
+		missingRequest.Header.Set("Authorization", "Bearer "+cfg.Server.QueryToken)
+		missingRecorder := httptest.NewRecorder()
+		handler.ServeHTTP(missingRecorder, missingRequest)
+		assertProblemResponse(t, missingRecorder, http.StatusNotFound, "not found")
+
+		// Notifier delivery failure -> 502.
+		failingRequest := httptest.NewRequest(http.MethodPost, "/v1/alerts/oakhaven-server%2Fbroken-rule/test", nil)
+		failingRequest.Header.Set("Authorization", "Bearer "+cfg.Server.QueryToken)
+		failingRecorder := httptest.NewRecorder()
+		handler.ServeHTTP(failingRecorder, failingRequest)
+		assertProblemResponse(t, failingRecorder, http.StatusBadGateway, "webhook unreachable")
+
+		// Bare config rule succeeds.
+		bareRequest := httptest.NewRequest(http.MethodPost, "/v1/alerts/bare-config-rule/test", nil)
+		bareRequest.Header.Set("Authorization", "Bearer "+cfg.Server.QueryToken)
+		bareRecorder := httptest.NewRecorder()
+		handler.ServeHTTP(bareRecorder, bareRequest)
+		require.Equal(t, http.StatusOK, bareRecorder.Code)
+		assert.JSONEq(t, `{"status":"ok","rule_id":"bare-config-rule"}`, bareRecorder.Body.String())
+
+		// Qualified submitted rule with escaped slash succeeds via pkg/client.
+		httpServer := httptest.NewServer(handler)
+		defer httpServer.Close()
+
+		apiClient := client.New(httpServer.URL, cfg.Server.QueryToken, client.WithHTTPClient(httpServer.Client()))
+		require.NoError(t, apiClient.TestAlert(context.Background(), "oakhaven-server/submitted-rule"))
+
+		missingErr := apiClient.TestAlert(context.Background(), "does-not-exist")
+		var apiErr *client.APIError
+		require.ErrorAs(t, missingErr, &apiErr)
+		assert.Equal(t, http.StatusNotFound, apiErr.StatusCode)
+
+		notifications := recorderNotifier.snapshot()
+		require.Len(t, notifications, 2)
+		assert.Equal(t, "bare-config-rule", notifications[0].RuleID)
+		assert.Equal(t, "oakhaven-server/submitted-rule", notifications[1].RuleID)
+	})
+
+	t.Run("ruleset and notifier endpoints preserve empty arrays, body limits, content types, and pkg/client error decoding", func(t *testing.T) {
+		t.Parallel()
+
+		cfg := newTestConfig(t)
+		cfg.Server.AdminToken = "secret-admin-token"
+		cfg.Alerts.Notifiers = map[string]config.NotifierConfig{
+			"game-alerts": {Type: "noop", Default: true},
+		}
+		cfg.Alerts.Rules = []config.AlertRuleEntry{
+			{ID: "oakhaven-server/collide", Type: "new_issue", Severity: "warning"},
+		}
+
+		store, err := storage.Open(cfg.Storage, cfg.Projects)
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = store.Close() })
+
+		srv, err := New(cfg, store)
+		require.NoError(t, err)
+		handler := srv.queryHandler()
+
+		// Empty lists serialize as [] rather than null.
+		for _, check := range []struct {
+			path string
+			key  string
+		}{
+			{path: "/v1/alerts/rulesets", key: "rulesets"},
+		} {
+			request := httptest.NewRequest(http.MethodGet, check.path, nil)
+			request.Header.Set("Authorization", "Bearer "+cfg.Server.QueryToken)
+			recorder := httptest.NewRecorder()
+			handler.ServeHTTP(recorder, request)
+			require.Equal(t, http.StatusOK, recorder.Code)
+			var decoded map[string]json.RawMessage
+			require.NoError(t, json.Unmarshal(recorder.Body.Bytes(), &decoded))
+			assert.Equal(t, "[]", strings.TrimSpace(string(decoded[check.key])))
+		}
+
+		// Empty notifiers config serializes as [] and disabled write path returns 501 WritePathDisabledError.
+		noNotifiersConfig := newTestConfig(t)
+		noNotifiersConfig.Server.AdminToken = ""
+		noNotifiersStore, err := storage.Open(noNotifiersConfig.Storage, noNotifiersConfig.Projects)
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = noNotifiersStore.Close() })
+		noNotifiersServer, err := New(noNotifiersConfig, noNotifiersStore)
+		require.NoError(t, err)
+		noNotifiersRequest := httptest.NewRequest(http.MethodGet, "/v1/alerts/notifiers", nil)
+		noNotifiersRequest.Header.Set("Authorization", "Bearer "+noNotifiersConfig.Server.QueryToken)
+		noNotifiersRecorder := httptest.NewRecorder()
+		noNotifiersServer.queryHandler().ServeHTTP(noNotifiersRecorder, noNotifiersRequest)
+		require.Equal(t, http.StatusOK, noNotifiersRecorder.Code)
+		assert.JSONEq(t, `{"notifiers":[]}`, noNotifiersRecorder.Body.String())
+
+		disabledWriteServer := httptest.NewServer(noNotifiersServer.queryHandler())
+		defer disabledWriteServer.Close()
+		disabledClient := client.New(
+			disabledWriteServer.URL,
+			noNotifiersConfig.Server.QueryToken,
+			client.WithAdminToken("any-token"),
+			client.WithHTTPClient(disabledWriteServer.Client()),
+		)
+		var writeDisabledErr *client.WritePathDisabledError
+		_, putDisabledErr := disabledClient.PutAlertRuleSet(context.Background(), "oakhaven-server", model.AlertRuleSetSubmission{})
+		require.ErrorAs(t, putDisabledErr, &writeDisabledErr)
+		assert.Contains(t, writeDisabledErr.Message, "server.admin_token")
+		deleteDisabledErr := disabledClient.DeleteAlertRuleSet(context.Background(), "oakhaven-server")
+		require.ErrorAs(t, deleteDisabledErr, &writeDisabledErr)
+		assert.Contains(t, writeDisabledErr.Message, "server.admin_token")
+
+		// Whitespace ruleset name returns 400 Problem Details on GET and DELETE.
+		for _, method := range []string{http.MethodGet, http.MethodDelete} {
+			token := cfg.Server.QueryToken
+			if method == http.MethodDelete {
+				token = cfg.Server.AdminToken
+			}
+			request := httptest.NewRequest(method, "/v1/alerts/rulesets/%20", nil)
+			request.Header.Set("Authorization", "Bearer "+token)
+			recorder := httptest.NewRecorder()
+			handler.ServeHTTP(recorder, request)
+			assertProblemResponse(t, recorder, http.StatusBadRequest, "ruleset")
+		}
+
+		// PUT bad body cases return 400 Problem Details.
+		for _, body := range [][]byte{
+			[]byte(""),
+			[]byte("   "),
+			[]byte("[]"),
+			[]byte(`{"rules": [`),
+			[]byte(`{"rules": "not-an-array"}`),
+			[]byte(`{"rules": []} {"trailing": true}`),
+			[]byte(`{"rules": [], "unknown_field": 1}`),
+		} {
+			request := httptest.NewRequest(http.MethodPut, "/v1/alerts/rulesets/oakhaven-server", bytes.NewReader(body))
+			request.Header.Set("Authorization", "Bearer "+cfg.Server.AdminToken)
+			request.Header.Set("Content-Type", "application/json")
+			recorder := httptest.NewRecorder()
+			handler.ServeHTTP(recorder, request)
+			assertProblemResponse(t, recorder, http.StatusBadRequest, "")
+		}
+
+		// Unsupported Content-Type returns 415 Problem Details.
+		unsupportedRequest := httptest.NewRequest(http.MethodPut, "/v1/alerts/rulesets/oakhaven-server", strings.NewReader(`{"rules":[]}`))
+		unsupportedRequest.Header.Set("Authorization", "Bearer "+cfg.Server.AdminToken)
+		unsupportedRequest.Header.Set("Content-Type", "text/plain")
+		unsupportedRecorder := httptest.NewRecorder()
+		handler.ServeHTTP(unsupportedRecorder, unsupportedRequest)
+		assertProblemResponse(t, unsupportedRecorder, http.StatusUnsupportedMediaType, "")
+		assert.Contains(t, unsupportedRecorder.Body.String(), "text/plain")
+
+		// Exact maxQueryPatchBodyBytes succeeds, +1 byte returns 413 Problem Details.
+		baseBody := `{"rules":[{"id":"r1","type":"new_issue"}]}`
+		exactBody := append([]byte(baseBody), bytes.Repeat([]byte(" "), maxQueryPatchBodyBytes-len(baseBody))...)
+		require.Len(t, exactBody, maxQueryPatchBodyBytes)
+		boundaryRequest := httptest.NewRequest(http.MethodPut, "/v1/alerts/rulesets/oakhaven-server", bytes.NewReader(exactBody))
+		boundaryRequest.Header.Set("Authorization", "Bearer "+cfg.Server.AdminToken)
+		boundaryRequest.Header.Set("Content-Type", "application/json; charset=utf-8")
+		boundaryRecorder := httptest.NewRecorder()
+		handler.ServeHTTP(boundaryRecorder, boundaryRequest)
+		require.Equal(t, http.StatusOK, boundaryRecorder.Code, boundaryRecorder.Body.String())
+
+		oversizedRequest := httptest.NewRequest(http.MethodPut, "/v1/alerts/rulesets/oakhaven-server", bytes.NewReader(bytes.Repeat([]byte(" "), maxQueryPatchBodyBytes+1)))
+		oversizedRequest.Header.Set("Authorization", "Bearer "+cfg.Server.AdminToken)
+		oversizedRequest.Header.Set("Content-Type", "application/json")
+		oversizedRecorder := httptest.NewRecorder()
+		handler.ServeHTTP(oversizedRecorder, oversizedRequest)
+		assertProblemResponse(t, oversizedRecorder, http.StatusRequestEntityTooLarge, "")
+
+		// Missing Content-Type header and partial AlertRuleEntry / empty object succeed.
+		for _, raw := range []string{`{}`, `{"rules":null}`, `{"rules":[{"id":"r2","type":"new_issue"}]}`} {
+			request := httptest.NewRequest(http.MethodPut, "/v1/alerts/rulesets/oakhaven-server", strings.NewReader(raw))
+			request.Header.Set("Authorization", "Bearer "+cfg.Server.AdminToken)
+			recorder := httptest.NewRecorder()
+			handler.ServeHTTP(recorder, request)
+			require.Equal(t, http.StatusOK, recorder.Code, "raw=%s body=%s", raw, recorder.Body.String())
+		}
+
+		// Live HTTP server round-trip with pkg/client verifies 422 UnknownNotifierError, 409 RuleCollisionError, and CRUD.
+		httpServer := httptest.NewServer(handler)
+		defer httpServer.Close()
+
+		apiClient := client.New(httpServer.URL, cfg.Server.QueryToken, client.WithAdminToken(cfg.Server.AdminToken), client.WithHTTPClient(httpServer.Client()))
+		ctx := context.Background()
+
+		_, unknownErr := apiClient.PutAlertRuleSet(ctx, "oakhaven-server", model.AlertRuleSetSubmission{
+			Rules: []config.AlertRuleEntry{
+				{ID: "r1", Type: "new_issue", Notify: "missing-dest"},
+			},
+		})
+		var typedUnknown *client.UnknownNotifierError
+		require.ErrorAs(t, unknownErr, &typedUnknown)
+		assert.Equal(t, []string{"game-alerts"}, typedUnknown.ValidNotifiers)
+		assert.Contains(t, typedUnknown.Message, "missing-dest")
+
+		_, collisionErr := apiClient.PutAlertRuleSet(ctx, "oakhaven-server", model.AlertRuleSetSubmission{
+			Rules: []config.AlertRuleEntry{
+				{ID: "collide", Type: "new_issue"},
+			},
+		})
+		var typedCollision *client.RuleCollisionError
+		require.ErrorAs(t, collisionErr, &typedCollision)
+		assert.Contains(t, typedCollision.Message, "oakhaven-server/collide")
+
+		listedSets, err := apiClient.ListAlertRuleSets(ctx)
+		require.NoError(t, err)
+		require.Len(t, listedSets, 1)
+		assert.Equal(t, "oakhaven-server", listedSets[0].Name)
+
+		fetchedSet, err := apiClient.GetAlertRuleSet(ctx, "oakhaven-server")
+		require.NoError(t, err)
+		assert.Equal(t, "oakhaven-server", fetchedSet.Name)
+
+		notifiers, err := apiClient.ListAlertNotifiers(ctx)
+		require.NoError(t, err)
+		require.Len(t, notifiers, 1)
+		assert.Equal(t, "game-alerts", notifiers[0].Name)
+
+		require.NoError(t, apiClient.DeleteAlertRuleSet(ctx, "oakhaven-server"))
+		_, missingSetErr := apiClient.GetAlertRuleSet(ctx, "oakhaven-server")
+		var missingAPIErr *client.APIError
+		require.ErrorAs(t, missingSetErr, &missingAPIErr)
+		assert.Equal(t, http.StatusNotFound, missingAPIErr.StatusCode)
 	})
 }

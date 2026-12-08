@@ -4,17 +4,9 @@
 package server
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
-	"errors"
-	"fmt"
-	"io"
 	"maps"
-	"net/http"
 	"slices"
-	"strconv"
-	"strings"
 	"time"
 
 	"github.com/cafecito-games/observe/internal/alerts"
@@ -23,24 +15,24 @@ import (
 )
 
 type alertRuleSetSummary struct {
-	Name      string    `json:"name"`
-	Revision  int64     `json:"revision"`
-	RuleCount int       `json:"rule_count"`
-	UpdatedAt time.Time `json:"updated_at"`
-	Source    string    `json:"source,omitempty"`
+	Name      string    `json:"name" doc:"Alert rule set name."`
+	Revision  int64     `json:"revision" doc:"Monotonic rule set revision number."`
+	RuleCount int       `json:"rule_count" doc:"Number of rules stored in the rule set."`
+	UpdatedAt time.Time `json:"updated_at" doc:"Timestamp when the rule set was last updated."`
+	Source    string    `json:"source,omitempty" doc:"Advisory provenance string submitted with the rule set."`
 }
 
 type alertNotifierSummary struct {
-	Name    string `json:"name"`
-	Type    string `json:"type"`
-	Mode    string `json:"mode,omitempty"`
-	Default bool   `json:"default"`
+	Name    string `json:"name" doc:"Configured notifier destination name."`
+	Type    string `json:"type" doc:"Notifier implementation type."`
+	Mode    string `json:"mode,omitempty" doc:"Notifier delivery mode (e.g. webhook or bot)."`
+	Default bool   `json:"default" doc:"Whether this destination is the server default."`
 }
 
 type putAlertRuleSetRequest struct {
-	RuleSet string                  `json:"ruleset,omitempty"`
-	Source  string                  `json:"source,omitempty"`
-	Rules   []config.AlertRuleEntry `json:"rules"`
+	RuleSet string                  `json:"ruleset,omitempty" doc:"Optional rule set name; when provided, must match the path parameter."`
+	Source  string                  `json:"source,omitempty" doc:"Advisory provenance string recorded with the rule set."`
+	Rules   []config.AlertRuleEntry `json:"rules" doc:"Declarative list of alert rules for the rule set."`
 }
 
 type alertRuleDiff struct {
@@ -51,297 +43,20 @@ type alertRuleDiff struct {
 }
 
 type alertRuleSetPutResponse struct {
-	RuleSet               string   `json:"ruleset"`
-	Revision              int64    `json:"revision"`
-	DryRun                bool     `json:"dry_run"`
-	Created               []string `json:"created"`
-	Updated               []string `json:"updated"`
-	Deleted               []string `json:"deleted"`
-	Unchanged             []string `json:"unchanged"`
-	ResolvedNotifications []string `json:"resolved_notifications"`
+	RuleSet               string   `json:"ruleset" doc:"Alert rule set name."`
+	Revision              int64    `json:"revision" doc:"Persisted (or projected on dry run) rule set revision."`
+	DryRun                bool     `json:"dry_run" doc:"Whether this request was evaluated without persisting changes."`
+	Created               []string `json:"created" doc:"Unqualified IDs of rules added by this submission."`
+	Updated               []string `json:"updated" doc:"Unqualified IDs of rules modified by this submission."`
+	Deleted               []string `json:"deleted" doc:"Unqualified IDs of rules pruned by this submission."`
+	Unchanged             []string `json:"unchanged" doc:"Unqualified IDs of rules left unchanged."`
+	ResolvedNotifications []string `json:"resolved_notifications" doc:"Unqualified IDs of currently firing rules pruned by this submission."`
 }
 
 type alertRuleSetDeleteResponse struct {
-	RuleSet               string   `json:"ruleset"`
-	Deleted               []string `json:"deleted"`
-	ResolvedNotifications []string `json:"resolved_notifications"`
-}
-
-func (s *Server) handleListAlertRuleSets(w http.ResponseWriter, r *http.Request) {
-	ruleSets, err := s.store.ListAlertRuleSets(r.Context())
-	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-
-	summaries := make([]alertRuleSetSummary, 0, len(ruleSets))
-	for _, set := range ruleSets {
-		summaries = append(summaries, alertRuleSetSummary{
-			Name:      set.Name,
-			Revision:  set.Revision,
-			RuleCount: len(set.Rules),
-			UpdatedAt: set.UpdatedAt,
-			Source:    set.Source,
-		})
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"rulesets": summaries})
-}
-
-func (s *Server) handleGetAlertRuleSet(w http.ResponseWriter, r *http.Request) {
-	name := r.PathValue("name")
-	if strings.TrimSpace(name) == "" {
-		writeJSONError(w, http.StatusBadRequest, "ruleset name is required")
-		return
-	}
-
-	ruleSet, found, err := s.store.GetAlertRuleSet(r.Context(), name)
-	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	if !found {
-		writeJSONError(w, http.StatusNotFound, "ruleset not found")
-		return
-	}
-	writeJSON(w, http.StatusOK, ruleSet)
-}
-
-func (s *Server) handleListAlertNotifiers(w http.ResponseWriter, _ *http.Request) {
-	notifiers := configuredNotifiers(s.cfg.Alerts)
-	names := make([]string, 0, len(notifiers))
-	for name := range notifiers {
-		names = append(names, name)
-	}
-	slices.Sort(names)
-
-	summaries := make([]alertNotifierSummary, 0, len(names))
-	for _, name := range names {
-		cfg := notifiers[name]
-		notifierType := strings.TrimSpace(cfg.Type)
-		mode := strings.TrimSpace(cfg.Mode)
-		if notifierType == "vox" && mode == "" {
-			mode = "webhook"
-		}
-		summaries = append(summaries, alertNotifierSummary{
-			Name:    name,
-			Type:    notifierType,
-			Mode:    mode,
-			Default: cfg.Default,
-		})
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"notifiers": summaries})
-}
-
-func (s *Server) handlePutAlertRuleSet(w http.ResponseWriter, r *http.Request) {
-	name := r.PathValue("name")
-	if !alerts.IsValidRuleSetName(name) {
-		writeJSONError(w, http.StatusBadRequest, fmt.Sprintf("invalid ruleset name %q (must match ^[a-z0-9][a-z0-9_-]{0,63}$)", name))
-		return
-	}
-
-	prune := true
-	if rawPrune := strings.TrimSpace(r.URL.Query().Get("prune")); rawPrune != "" {
-		parsed, err := strconv.ParseBool(rawPrune)
-		if err != nil {
-			writeJSONError(w, http.StatusBadRequest, fmt.Sprintf("invalid 'prune': %q", rawPrune))
-			return
-		}
-		prune = parsed
-	}
-
-	dryRun := false
-	if rawDryRun := strings.TrimSpace(r.URL.Query().Get("dry_run")); rawDryRun != "" {
-		parsed, err := strconv.ParseBool(rawDryRun)
-		if err != nil {
-			writeJSONError(w, http.StatusBadRequest, fmt.Sprintf("invalid 'dry_run': %q", rawDryRun))
-			return
-		}
-		dryRun = parsed
-	}
-
-	body, err := io.ReadAll(io.LimitReader(r.Body, maxQueryPatchBodyBytes+1))
-	if err != nil {
-		writeJSONError(w, http.StatusBadRequest, "failed to read request body")
-		return
-	}
-	if len(body) > maxQueryPatchBodyBytes {
-		writeJSONError(w, http.StatusRequestEntityTooLarge, "request body too large")
-		return
-	}
-
-	var payload putAlertRuleSetRequest
-	decoder := json.NewDecoder(bytes.NewReader(body))
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&payload); err != nil {
-		writeJSONError(w, http.StatusBadRequest, fmt.Sprintf("invalid json payload: %v", err))
-		return
-	}
-	var trailing any
-	if err := decoder.Decode(&trailing); !errors.Is(err, io.EOF) {
-		writeJSONError(w, http.StatusBadRequest, "invalid json payload: unexpected trailing data")
-		return
-	}
-
-	if payload.RuleSet != "" && payload.RuleSet != name {
-		writeJSONError(w, http.StatusBadRequest, fmt.Sprintf("body ruleset %q does not match path ruleset %q", payload.RuleSet, name))
-		return
-	}
-
-	submitted := payload.Rules
-	if submitted == nil {
-		submitted = []config.AlertRuleEntry{}
-	}
-	for index := range submitted {
-		config.ApplyAlertRuleDefaults(&submitted[index])
-	}
-
-	// Order of checks: shape and names (400) before destinations (422) before collisions (409).
-	if err := alerts.ValidateRules(submitted, nil, name); err != nil {
-		writeJSONError(w, http.StatusBadRequest, err.Error())
-		return
-	}
-
-	validDestinations := configuredNotifierNames(s.cfg.Alerts)
-	if err := alerts.ValidateRules(submitted, validDestinations, name); err != nil {
-		writeJSON(w, http.StatusUnprocessableEntity, map[string]any{
-			"error":           err.Error(),
-			"valid_notifiers": validDestinations,
-		})
-		return
-	}
-
-	s.ruleSetMu.Lock()
-	defer s.ruleSetMu.Unlock()
-
-	allSets, err := s.store.ListAlertRuleSets(r.Context())
-	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-
-	existingIDs := make(map[string]struct{}, len(s.cfg.Alerts.Rules))
-	for _, rule := range s.cfg.Alerts.Rules {
-		existingIDs[rule.ID] = struct{}{}
-	}
-
-	var storedSet model.AlertRuleSet
-	for _, set := range allSets {
-		if set.Name == name {
-			storedSet = set
-			continue
-		}
-		for _, rule := range set.Rules {
-			existingIDs[alerts.QualifyRuleID(set.Name, rule.ID)] = struct{}{}
-		}
-	}
-
-	for _, rule := range submitted {
-		qualifiedID := alerts.QualifyRuleID(name, rule.ID)
-		if _, collides := existingIDs[qualifiedID]; collides {
-			writeJSONError(w, http.StatusConflict, fmt.Sprintf("rule id %q collides with an existing rule", qualifiedID))
-			return
-		}
-	}
-
-	merged, diff := diffAlertRules(storedSet.Rules, submitted, prune)
-	resolvedNotifications, err := findFiringDeletedRules(r.Context(), s.store, name, diff.Deleted)
-	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-
-	revision := storedSet.Revision + 1
-	if !dryRun {
-		if err := s.store.PutAlertRuleSet(r.Context(), model.AlertRuleSet{
-			Name:   name,
-			Source: payload.Source,
-			Rules:  merged,
-		}); err != nil {
-			writeJSONError(w, http.StatusInternalServerError, err.Error())
-			return
-		}
-
-		if len(diff.Deleted) > 0 {
-			qualifiedDeleted := make([]string, 0, len(diff.Deleted))
-			for _, ruleID := range diff.Deleted {
-				qualifiedDeleted = append(qualifiedDeleted, alerts.QualifyRuleID(name, ruleID))
-			}
-			if err := s.store.DeleteAlertStates(r.Context(), qualifiedDeleted); err != nil {
-				writeJSONError(w, http.StatusInternalServerError, err.Error())
-				return
-			}
-		}
-
-		persisted, found, err := s.store.GetAlertRuleSet(r.Context(), name)
-		if err != nil {
-			writeJSONError(w, http.StatusInternalServerError, err.Error())
-			return
-		}
-		if found {
-			revision = persisted.Revision
-		}
-	}
-
-	writeJSON(w, http.StatusOK, alertRuleSetPutResponse{
-		RuleSet:               name,
-		Revision:              revision,
-		DryRun:                dryRun,
-		Created:               diff.Created,
-		Updated:               diff.Updated,
-		Deleted:               diff.Deleted,
-		Unchanged:             diff.Unchanged,
-		ResolvedNotifications: resolvedNotifications,
-	})
-}
-
-func (s *Server) handleDeleteAlertRuleSet(w http.ResponseWriter, r *http.Request) {
-	name := r.PathValue("name")
-	if !alerts.IsValidRuleSetName(name) {
-		writeJSONError(w, http.StatusBadRequest, fmt.Sprintf("invalid ruleset name %q (must match ^[a-z0-9][a-z0-9_-]{0,63}$)", name))
-		return
-	}
-
-	s.ruleSetMu.Lock()
-	defer s.ruleSetMu.Unlock()
-
-	existing, found, err := s.store.GetAlertRuleSet(r.Context(), name)
-	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	if !found {
-		writeJSONError(w, http.StatusNotFound, "ruleset not found")
-		return
-	}
-
-	deleted := make([]string, 0, len(existing.Rules))
-	qualified := make([]string, 0, len(existing.Rules))
-	for _, rule := range existing.Rules {
-		deleted = append(deleted, rule.ID)
-		qualified = append(qualified, alerts.QualifyRuleID(name, rule.ID))
-	}
-	slices.Sort(deleted)
-
-	resolvedNotifications, err := findFiringDeletedRules(r.Context(), s.store, name, deleted)
-	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-
-	if err := s.store.DeleteAlertRuleSet(r.Context(), name); err != nil {
-		writeJSONError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	if err := s.store.DeleteAlertStates(r.Context(), qualified); err != nil {
-		writeJSONError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-
-	writeJSON(w, http.StatusOK, alertRuleSetDeleteResponse{
-		RuleSet:               name,
-		Deleted:               deleted,
-		ResolvedNotifications: resolvedNotifications,
-	})
+	RuleSet               string   `json:"ruleset" doc:"Deleted alert rule set name."`
+	Deleted               []string `json:"deleted" doc:"Unqualified IDs of rules deleted with the rule set."`
+	ResolvedNotifications []string `json:"resolved_notifications" doc:"Unqualified IDs of firing rules pruned with the rule set."`
 }
 
 func diffAlertRules(stored, submitted []config.AlertRuleEntry, prune bool) ([]config.AlertRuleEntry, alertRuleDiff) {
