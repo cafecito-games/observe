@@ -595,6 +595,66 @@ func TestBudgetTruncationPriorityAndUTF8Safety(t *testing.T) {
 	assert.True(t, tightTruncated)
 	assert.LessOrEqual(t, len(tightMarkdown), 500)
 	assert.True(t, utf8.ValidString(tightMarkdown))
+
+	// Lower-priority sections without compact variants (json_summary, recent_events) must be omitted
+	// BEFORE the priority-2 exception stack trace is compacted.
+	largeFrames := make([]model.DiagnosticStackFrame, 0, 20)
+	for index := range 20 {
+		largeFrames = append(largeFrames, model.DiagnosticStackFrame{
+			Filename:    fmt.Sprintf("world/frame_%02d.go", index),
+			Function:    fmt.Sprintf("Step%02d", index),
+			LineNumber:  100 + index,
+			InApp:       index < 12,
+			PreContext:  []string{"// pre context " + strings.Repeat("p", 80)},
+			ContextLine: "panicLine() // " + strings.Repeat("c", 80),
+			PostContext: []string{"// post context " + strings.Repeat("q", 80)},
+		})
+	}
+	recentEvents := make([]model.DiagnosticEventBrief, 0, 10)
+	for index := range 10 {
+		recentEvents = append(recentEvents, model.DiagnosticEventBrief{
+			EventID:   fmt.Sprintf("evt-recent-%02d", index),
+			Timestamp: now.Add(-time.Duration(index) * time.Minute),
+			Level:     "error",
+			ServerID:  "srv-01",
+			Title:     "CriticalPanic",
+		})
+	}
+	prioritySummary := model.DiagnosticBundleSummary{
+		GeneratedAt:      now,
+		ProjectSlug:      "uzir",
+		EventSampleCount: 10,
+		Issue:            summary.Issue,
+		PrimaryEvent: &model.DiagnosticEventSummary{
+			EventID:   "evt-priority",
+			Timestamp: now,
+			Level:     "error",
+			Title:     "CriticalPanic",
+			Exceptions: []model.DiagnosticException{{
+				Type:   "CriticalPanic",
+				Value:  "stack overflow",
+				Frames: largeFrames,
+			}},
+		},
+		RecentEvents:     recentEvents,
+		FollowUpCommands: []string{"observe issues get grp-large"},
+	}
+	fullDoc, fullTrunc, _ := renderMarkdown(prioritySummary, 100000)
+	require.False(t, fullTrunc)
+
+	// Set budget tight enough to force omitting json_summary + recent_events, while still fitting the full exception.
+	budget := len(fullDoc) - 800
+	trimmedDoc, trimmed, trimmedSections := renderMarkdown(prioritySummary, budget)
+	assert.True(t, trimmed)
+	assert.LessOrEqual(t, len(trimmedDoc), budget)
+	trimmedByKey := make(map[string]model.DiagnosticBundleSection, len(trimmedSections))
+	for _, sec := range trimmedSections {
+		trimmedByKey[sec.Key] = sec
+	}
+	assert.False(t, trimmedByKey["json_summary"].Included, "priority-8 json_summary must be omitted before compacting priority-2 exception")
+	assert.True(t, trimmedByKey["exception"].Included)
+	assert.False(t, trimmedByKey["exception"].Truncated, "priority-2 exception must remain uncompacted when omitting lower-priority sections suffices")
+	assert.Contains(t, trimmedDoc, "Full stack trace (20 frames, innermost first)")
 }
 
 func TestSuggestedTitleFormatting(t *testing.T) {

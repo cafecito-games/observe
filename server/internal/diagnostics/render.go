@@ -52,36 +52,33 @@ func renderMarkdown(summary model.DiagnosticBundleSummary, maxBytes int) (string
 		return assembled, false, exportSectionStates(sections)
 	}
 
-	// Budget exceeded: trim/omit from lowest priority (8) down to highest (1).
+	// Budget exceeded: process sections strictly from lowest priority (8) down to highest (1).
+	// For each section, try its compact form first and—if still over budget and priority >= 3—
+	// omit it completely before touching any higher-priority section.
 	order := truncationOrder(sections)
 
-	// Pass 1: try compact variants of sections from lowest priority to priority 2.
 	for _, index := range order {
 		section := &sections[index]
-		if !section.included || section.compact == "" || len(section.compact) >= len(section.current) {
+		if !section.included {
 			continue
 		}
-		section.current = section.compact
-		section.truncated = true
-		if candidate := joinActiveSections(sections, true, maxBytes); len(candidate) <= maxBytes {
-			return candidate, true, exportSectionStates(sections)
+		if section.compact != "" && len(section.compact) < len(section.current) {
+			section.current = section.compact
+			section.truncated = true
+			if candidate := joinActiveSections(sections, true, maxBytes); len(candidate) <= maxBytes {
+				return candidate, true, exportSectionStates(sections)
+			}
+		}
+		if section.priority >= 3 {
+			section.included = false
+			section.truncated = true
+			if candidate := joinActiveSections(sections, true, maxBytes); len(candidate) <= maxBytes {
+				return candidate, true, exportSectionStates(sections)
+			}
 		}
 	}
 
-	// Pass 2: omit lower-priority sections (priority >= 3) completely before touching critical sections.
-	for _, index := range order {
-		section := &sections[index]
-		if !section.included || section.priority < 3 {
-			continue
-		}
-		section.included = false
-		section.truncated = true
-		if candidate := joinActiveSections(sections, true, maxBytes); len(candidate) <= maxBytes {
-			return candidate, true, exportSectionStates(sections)
-		}
-	}
-
-	// Pass 3: shrink remaining high-priority sections (follow_up, notes, exception, summary) if still over budget.
+	// Pass 2: shrink remaining high-priority sections (follow_up, notes, exception, summary) if still over budget.
 	for _, index := range order {
 		section := &sections[index]
 		if !section.included {
