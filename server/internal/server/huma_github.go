@@ -427,6 +427,8 @@ func (s *Server) humaGetGitHubStatus(ctx context.Context, _ *struct{}) (*githubS
 			status.AccountLogin = conn.AccountLogin
 			status.AccountType = conn.AccountType
 			status.UpdatedAt = &updatedAt
+		} else if s.trimmedGitHubPAT() != "" {
+			status.Connected = true
 		}
 	} else if s.trimmedGitHubPAT() != "" {
 		status.Mode = model.GitHubAuthModePAT

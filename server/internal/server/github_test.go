@@ -812,6 +812,14 @@ func TestGitHub_StaticYAMLAndHeadlessPATModes(t *testing.T) {
 		resp, _ = doGitHubHTTP(t, httpClient, http.MethodDelete, baseURL+"/v1/integrations/github/connection", cfg.Server.QueryToken, nil)
 		require.Equal(t, http.StatusOK, resp.StatusCode)
 
+		resp, statusBody := doGitHubHTTP(t, httpClient, http.MethodGet, baseURL+"/v1/integrations/github/status", cfg.Server.QueryToken, nil)
+		require.Equal(t, http.StatusOK, resp.StatusCode)
+		var hybridStatus model.GitHubStatus
+		require.NoError(t, json.Unmarshal(statusBody, &hybridStatus))
+		assert.Equal(t, model.GitHubAuthModeApp, hybridStatus.Mode)
+		assert.True(t, hybridStatus.AppConfigured)
+		assert.True(t, hybridStatus.Connected, "hybrid App+PAT with no OAuth connection must report connected via PAT fallback")
+
 		resp, body := doGitHubHTTP(t, httpClient, http.MethodGet, baseURL+"/v1/integrations/github/repositories", cfg.Server.QueryToken, nil)
 		require.Equal(t, http.StatusOK, resp.StatusCode)
 		var repoList githubRepositoryListResponse
