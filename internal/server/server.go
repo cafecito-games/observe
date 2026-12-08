@@ -127,6 +127,12 @@ func (s *Server) Start(ctx context.Context) error {
 		return errors.New("server already started")
 	}
 
+	if s.evaluator != nil {
+		if err := s.evaluator.ValidateStoredRuleSets(ctx); err != nil {
+			return fmt.Errorf("validate stored alert rule sets: %w", err)
+		}
+	}
+
 	ingestAddr := s.cfg.Server.IngestAddr
 	if ingestAddr == "" {
 		ingestAddr = config.DefaultIngestAddr
