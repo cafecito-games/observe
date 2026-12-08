@@ -1290,17 +1290,17 @@ func buildFollowUpCommands(
 	activeScrubber *scrubber,
 ) []string {
 	commands := []string{
-		fmt.Sprintf("observe issues get %s", shellQuote(scrubbedIssue.GroupID)),
+		formatPositionalCommand("observe issues get", scrubbedIssue.GroupID),
 	}
 
 	if primaryRawEvent != nil && primaryRawEvent.EventID != "" {
-		commands = append(commands, fmt.Sprintf("observe events get %s", shellQuote(primaryRawEvent.EventID)))
+		commands = append(commands, formatPositionalCommand("observe events get", primaryRawEvent.EventID))
 	}
 
 	if traceID != "" {
 		commands = append(commands,
-			fmt.Sprintf("observe traces get %s", shellQuote(traceID)),
-			fmt.Sprintf("observe logs query --trace %s", shellQuote(traceID)),
+			formatPositionalCommand("observe traces get", traceID),
+			"observe logs query "+formatFlagArg("--trace", traceID),
 		)
 	}
 
@@ -1311,7 +1311,7 @@ func buildFollowUpCommands(
 
 	logParts := []string{"observe logs query"}
 	if projectArg != "" && !strings.Contains(projectArg, redactedPlaceholder) {
-		logParts = append(logParts, "--project", shellQuote(projectArg))
+		logParts = append(logParts, formatFlagArg("--project", projectArg))
 	}
 
 	rawService := strings.TrimSpace(rawIssue.Service)
@@ -1330,10 +1330,10 @@ func buildFollowUpCommands(
 		}
 	}
 	if rawService != "" && scrubbedService == rawService {
-		logParts = append(logParts, "--service", shellQuote(scrubbedService))
+		logParts = append(logParts, formatFlagArg("--service", scrubbedService))
 	}
 	if rawServerID != "" && scrubbedServerID == rawServerID {
-		logParts = append(logParts, "--server", shellQuote(scrubbedServerID))
+		logParts = append(logParts, formatFlagArg("--server", scrubbedServerID))
 	}
 	logParts = append(
 		logParts,
@@ -1348,7 +1348,7 @@ func buildFollowUpCommands(
 			continue
 		}
 		commands = append(commands, fmt.Sprintf(
-			"observe events attachment %s %s",
+			"observe events attachment -- %s %s",
 			shellQuote(attachment.EventID),
 			shellQuote(attachment.Filename),
 		))
@@ -1360,13 +1360,27 @@ func buildFollowUpCommands(
 	if rawRelease != "" && scrubbedRelease == rawRelease {
 		sessionParts := []string{"observe sessions list"}
 		if projectArg != "" && !strings.Contains(projectArg, redactedPlaceholder) {
-			sessionParts = append(sessionParts, "--project", shellQuote(projectArg))
+			sessionParts = append(sessionParts, formatFlagArg("--project", projectArg))
 		}
-		sessionParts = append(sessionParts, "--release", shellQuote(scrubbedRelease))
+		sessionParts = append(sessionParts, formatFlagArg("--release", scrubbedRelease))
 		commands = append(commands, strings.Join(sessionParts, " "))
 	}
 
 	return commands
+}
+
+func formatPositionalCommand(prefix, arg string) string {
+	if strings.HasPrefix(arg, "-") {
+		return prefix + " -- " + shellQuote(arg)
+	}
+	return prefix + " " + shellQuote(arg)
+}
+
+func formatFlagArg(flagName, value string) string {
+	if strings.HasPrefix(value, "-") {
+		return flagName + "=" + shellQuote(value)
+	}
+	return flagName + " " + shellQuote(value)
 }
 
 func shellQuote(value string) string {

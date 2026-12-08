@@ -417,7 +417,7 @@ func TestBuildFullBundleFromStorage(t *testing.T) {
 	assert.Contains(t, bundle.Bundle.FollowUpCommands, "observe issues get grp-world-panic")
 	assert.Contains(t, bundle.Bundle.FollowUpCommands, "observe traces get "+traceID)
 	assert.Contains(t, bundle.Bundle.FollowUpCommands, "observe logs query --trace "+traceID)
-	assert.Contains(t, bundle.Bundle.FollowUpCommands, "observe events attachment evt-latest zone-state.log")
+	assert.Contains(t, bundle.Bundle.FollowUpCommands, "observe events attachment -- evt-latest zone-state.log")
 	assert.Contains(t, bundle.Bundle.FollowUpCommands, "observe sessions list --project uzir --release uzir@1.4.1")
 }
 
@@ -825,6 +825,37 @@ func TestAttachmentFilenameScrubbingAndFollowUpOmission(t *testing.T) {
 	assert.True(t, expandedBundle.Bundle.Attachments[0].ExcerptTruncated)
 	assert.True(t, utf8.ValidString(expandedBundle.Bundle.Attachments[0].TextExcerpt))
 	assert.NotContains(t, expandedBundle.Bundle.Attachments[0].TextExcerpt, "pwd=x")
+
+	// Leading-hyphen attachment filenames must be guarded with `--` so Cobra does not parse them as flags.
+	require.NoError(t, store.Ingest(ctx, &model.DecodedEnvelope{
+		ProjectID: "1",
+		SentAt:    now,
+		Events: []model.EventRecord{{
+			EventID:        "evt-att-dash",
+			GroupID:        "grp-att-dash",
+			Timestamp:      now,
+			ProjectID:      "1",
+			Level:          "error",
+			Service:        "api",
+			Title:          "DashAttachmentError",
+			ExceptionType:  "DashAttachmentError",
+			ExceptionValue: "leading hyphen filename",
+			RawPayload:     json.RawMessage(`{"event_id":"evt-att-dash"}`),
+		}},
+		Attachments: []model.AttachmentInput{{
+			EventID:     "evt-att-dash",
+			ProjectID:   "1",
+			Timestamp:   now,
+			Filename:    "--help",
+			ContentType: "text/plain",
+			Data:        []byte("not help"),
+		}},
+	}))
+	require.NoError(t, store.Flush(ctx))
+
+	dashBundle, err := Build(ctx, store, "grp-att-dash", Options{})
+	require.NoError(t, err)
+	assert.Contains(t, dashBundle.Bundle.FollowUpCommands, "observe events attachment -- evt-att-dash --help")
 }
 
 func TestMetadataFieldScrubbing(t *testing.T) {
