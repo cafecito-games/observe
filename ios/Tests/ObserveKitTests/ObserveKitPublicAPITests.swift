@@ -81,6 +81,14 @@ struct ObserveKitPublicAPITests {
         Self.requireSendable(LiveSessionService.self)
         Self.requireSendable(LiveSystemService.self)
         Self.requireSendable(LiveEnrollmentService.self)
+        Self.requireSendable(EnrollmentQRPayload.self)
+        Self.requireSendable(EnrollmentQRPayloadError.self)
+        Self.requireSendable(ObserveServerURLValidationError.self)
+        Self.requireSendable(ServerCredentials.self)
+        Self.requireSendable(CredentialStoreError.self)
+        Self.requireSendable(ObserveKeychainStore.self)
+        Self.requireSendable(ObserveErrorGuidance.self)
+        Self.requireSendable(LiveEnrollmentClientFactory.self)
     }
 
     @Test("EnrollmentClaim redacts full bearer token in description and debugDescription")
