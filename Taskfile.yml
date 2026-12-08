@@ -204,6 +204,11 @@ tasks:
     cmds:
       - OBSERVE_SCOUT_INTEGRATION=1 go test -race -count=1 -timeout 600s ./internal/scoutintegration/...
 
+  alerts:integration:
+    desc: Verify alert rule submission, evaluation, notification, and pruning end to end against a live Observe server
+    cmds:
+      - OBSERVE_ALERTS_INTEGRATION=1 go test -race -count=1 -timeout 600s ./internal/alertsintegration/...
+
   ci:
     desc: Run all CI checks locally
     cmds:
