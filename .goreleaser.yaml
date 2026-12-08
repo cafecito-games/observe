@@ -2,20 +2,44 @@
 version: 2
 
 # Nested, independently versioned modules in this repository carry path-prefixed
-# tags (sdk/go/vX.Y.Z today, scout/vX.Y.Z once it ships). Those are not versions
-# of the root module, but goreleaser resolves the newest reachable tag as the
-# current version, so whenever HEAD is past the latest root tag it picks one up
-# via `git describe` and fails: a "/" is rejected as an invalid version
-# character, and it would also produce an illegal OCI image tag. Root module
-# tags never contain a slash, so ignoring every slash-bearing tag is the rule.
+# tags (sdk/go/vX.Y.Z, scout/vX.Y.Z, cli/vX.Y.Z, server/vX.Y.Z). GoReleaser OSS
+# expects a plain SemVer tag in GORELEASER_CURRENT_TAG, so ignore non-root
+# module tags and iOS tags during git tag resolution.
 git:
   ignore_tags:
-    - "*/*"
+    - "sdk/*"
+    - "scout/*"
+    - "cli/*"
+    - "ios-*"
 
 project_name: observe
 
 builds:
+  - id: observe-server
+    dir: server
+    main: ./cmd/observe-server
+    binary: observe-server
+    env:
+      - CGO_ENABLED=0
+    goos:
+      - darwin
+      - linux
+      - windows
+    goarch:
+      - amd64
+      - arm64
+    flags:
+      - -trimpath
+    mod_timestamp: "{{ .CommitTimestamp }}"
+    ldflags:
+      - >-
+        -s -w
+        -X main.version={{ .Version }}
+        -X main.commit={{ .ShortCommit }}
+        -X main.date={{ .CommitDate }}
+
   - id: observe
+    dir: cli
     main: ./cmd/observe
     binary: observe
     env:
@@ -71,6 +95,21 @@ archives:
           - zip
     name_template: >-
       {{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}
+    files:
+      - README.md
+      - LICENSE
+
+  - id: server-binaries
+    ids:
+      - observe-server
+    formats:
+      - tar.gz
+    format_overrides:
+      - goos: windows
+        formats:
+          - zip
+    name_template: >-
+      observe-server_{{ .Version }}_{{ .Os }}_{{ .Arch }}
     files:
       - README.md
       - LICENSE
@@ -146,7 +185,7 @@ checksum:
 dockers_v2:
   - id: observe
     ids:
-      - observe
+      - observe-server
     dockerfile: Dockerfile.goreleaser
     images:
       - ghcr.io/cafecito-games/observe
@@ -156,13 +195,13 @@ dockers_v2:
     # Prereleases publish only their immutable version tags; the floating
     # `X.Y` and `latest` tags stay on the newest stable release.
     tags:
-      - "{{ .Tag }}"
+      - "v{{ .Version }}"
       - "{{ .Version }}"
       - "{{ if not .Prerelease }}{{ .Major }}.{{ .Minor }}{{ end }}"
       - "{{ if not .Prerelease }}latest{{ end }}"
     labels:
       org.opencontainers.image.title: "{{ .ProjectName }}"
-      org.opencontainers.image.description: "Minimal Sentry-compatible observability server, CLI, and TUI"
+      org.opencontainers.image.description: "Minimal Sentry-compatible observability server"
       org.opencontainers.image.url: "https://github.com/cafecito-games/observe"
       org.opencontainers.image.source: "https://github.com/cafecito-games/observe"
       org.opencontainers.image.version: "{{ .Version }}"
@@ -191,7 +230,7 @@ homebrew_casks:
       name: homebrew-tap
       token: "{{ .Env.HOMEBREW_TAP_TOKEN }}"
     homepage: "https://github.com/cafecito-games/observe"
-    description: "Minimal Sentry-compatible observability server, CLI, and TUI"
+    description: "CLI and interactive TUI for Observe"
     custom_block: |
       postflight_steps do
         on_macos do
@@ -205,8 +244,8 @@ release:
   draft: false
   prerelease: auto
   footer: |
-    ### Observe Scout Packages & Module
+    ### Observe Monorepo Artifacts
 
-    Linux packages (`observe-scout_*.deb`, `observe-scout_*.rpm`) and tarballs (`observe-scout_{{ .Version }}_linux_*.tar.gz`) in this release are versioned from the root release tag `{{ .Tag }}` (`{{ .Version }}`).
-
-    The nested `scout/` Go module (`github.com/cafecito-games/observe/scout`) is versioned independently via path-prefixed `scout/vX.Y.Z` tags, which are distinct from the root release tag and package version `{{ .Version }}`.
+    - **Server** (`observe-server_*` archives & `ghcr.io/cafecito-games/observe` image): `server/cmd/observe-server`
+    - **CLI & TUI** (`observe_*` archives & Homebrew cask): `cli/cmd/observe`
+    - **Scout** (`observe-scout_*.deb`, `observe-scout_*.rpm`, `observe-scout_*_linux_*.tar.gz`): `scout/cmd/observe-scout`

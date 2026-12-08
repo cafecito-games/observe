@@ -1,4 +1,4 @@
-# Copy this next to an observe.yaml (start from configs/container.yaml) and a
+# Copy this next to an observe.yaml (start from server/configs/container.yaml) and a
 # .env holding the secrets, then `docker compose up -d`.
 
 services:

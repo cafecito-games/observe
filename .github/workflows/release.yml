@@ -34,7 +34,7 @@ jobs:
 
       - uses: actions/setup-go@v7
         with:
-          go-version-file: go.mod
+          go-version-file: server/go.mod
           cache: false
 
       - uses: actions/cache/restore@v6
@@ -90,7 +90,7 @@ jobs:
 
       - uses: actions/setup-go@v7
         with:
-          go-version-file: go.mod
+          go-version-file: server/go.mod
           cache: true
 
       - name: Compute version and create release tag

@@ -1,7 +1,7 @@
 # Runtime-only Dockerfile used by GoReleaser's dockers_v2 build. Its build context
 # is a temporary directory holding one already cross-compiled binary per platform
-# (linux/amd64/observe, linux/arm64/observe) and no source tree, so nothing is
-# compiled here. For building from a source checkout, use ./Dockerfile instead.
+# (linux/amd64/observe-server, linux/arm64/observe-server) and no source tree, so
+# nothing is compiled here. For building from a source checkout, use ./Dockerfile instead.
 
 # Creates the data directory with nonroot ownership; pinned to the build platform
 # so no foreign-architecture emulation is needed.
@@ -11,7 +11,7 @@ RUN install -d -m 0755 -o 65532 -g 65532 /out/data
 FROM gcr.io/distroless/static:nonroot
 ARG TARGETPLATFORM
 
-COPY $TARGETPLATFORM/observe /usr/local/bin/observe
+COPY $TARGETPLATFORM/observe-server /usr/local/bin/observe-server
 COPY --from=datadir --chown=65532:65532 /out/data /var/lib/observe
 
 USER nonroot:nonroot
@@ -19,5 +19,5 @@ WORKDIR /var/lib/observe
 VOLUME ["/var/lib/observe"]
 EXPOSE 8080 8081
 
-ENTRYPOINT ["/usr/local/bin/observe"]
+ENTRYPOINT ["/usr/local/bin/observe-server"]
 CMD ["serve", "--config", "/etc/observe/observe.yaml"]
