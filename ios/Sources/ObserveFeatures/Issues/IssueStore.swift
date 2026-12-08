@@ -64,6 +64,7 @@ public final class IssueStore: IssueStatusMutator {
     internal var baselineGroupOrder: [String: Int] = [:]
 
     internal static let paginationPrefetchThreshold: Int = 3
+    internal static let maxEmptyPageSkipAheadSteps: Int = 20
 
     public init(
         issueService: any IssueService,
@@ -107,9 +108,15 @@ public final class IssueStore: IssueStatusMutator {
         router.openIssueDetail(groupID: issue.groupID, timeRange: query.timeRange)
     }
 
-    /// Performs the initial load when ``state`` is `.idle`.
+    /// Performs the initial load when ``state`` is `.idle`, or resumes work interrupted by tab
+    /// disappearance (an orphaned `.loading` state or uncommitted debounced `searchText`).
     public func loadIfNeeded() async {
-        guard state.isIdle else {
+        let normalizedPendingSearch = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let normalizedCommittedSearch = query.normalizedSearch ?? ""
+        let hasUncommittedSearch = normalizedPendingSearch != normalizedCommittedSearch && searchDebounceTask == nil
+        let hasOrphanedLoadingState = state.isLoading && activeListTask == nil
+
+        guard state.isIdle || hasOrphanedLoadingState || hasUncommittedSearch else {
             return
         }
         await loadIssues()
@@ -149,6 +156,7 @@ public final class IssueStore: IssueStatusMutator {
 
     /// Cancels pending debounced search, list fetches, pagination, and sparkline fetches.
     public func cancelPendingWork() {
+        listRequestGeneration &+= 1
         cancelSearchAndPaginationTasks()
         isRefreshing = false
         cancelAllSparklineTasks()
@@ -184,7 +192,11 @@ public final class IssueStore: IssueStatusMutator {
             guard let self else {
                 return
             }
-            await self.executeListFetch(snapshotQuery: snapshotQuery, generation: generation)
+            await self.fetchPagesAdvancingPastEmpty(
+                startingFrom: snapshotQuery,
+                generation: generation,
+                isPagination: false
+            )
         }
         activeListTask = task
         await task.value
@@ -196,6 +208,7 @@ public final class IssueStore: IssueStatusMutator {
     internal func applyFetchedPage(
         rawIssues: [IssueGroup],
         query fetchedQuery: IssueListQuery,
+        hasMoreOverride: Bool? = nil,
         advanceOffset: Bool
     ) {
         let page = EvaluatedIssuePage.evaluate(
@@ -211,7 +224,7 @@ public final class IssueStore: IssueStatusMutator {
         if advanceOffset {
             query.offset = fetchedQuery.offset
         }
-        query.hasMore = page.hasMore
+        query.hasMore = hasMoreOverride ?? page.hasMore
         state = .loaded(applyInFlightMutations(to: page.items))
     }
 
@@ -244,18 +257,6 @@ public final class IssueStore: IssueStatusMutator {
         }
         if changed {
             knownServices = combined.sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
-        }
-    }
-
-    private func executeListFetch(snapshotQuery: IssueListQuery, generation: UInt64) async {
-        do {
-            let rawIssues = try await issueService.fetchIssues(snapshotQuery.toIssueQuery())
-            guard !Task.isCancelled, generation == listRequestGeneration else {
-                return
-            }
-            applyFetchedPage(rawIssues: rawIssues, query: snapshotQuery, advanceOffset: false)
-        } catch {
-            handleListFetchError(error, generation: generation, isPagination: false)
         }
     }
 
@@ -296,8 +297,7 @@ internal struct EvaluatedIssuePage: Sendable {
             filteredCount: filtered.count,
             deduplicated: deduplicated,
             targetCount: targetCount,
-            timeRange: timeRange,
-            windowTo: window.to
+            windowFrom: window.from
         )
         return EvaluatedIssuePage(items: Array(filtered.prefix(targetCount)), hasMore: hasMore)
     }
@@ -306,21 +306,15 @@ internal struct EvaluatedIssuePage: Sendable {
         filteredCount: Int,
         deduplicated: [IssueGroup],
         targetCount: Int,
-        timeRange: TimeRange,
-        windowTo: Date
+        windowFrom: Date
     ) -> Bool {
         if filteredCount > targetCount {
             return true
         }
-        guard deduplicated.count > targetCount else {
+        guard deduplicated.count > targetCount, let oldestFetched = deduplicated.last else {
             return false
         }
-        switch timeRange {
-        case .relative:
-            return false
-        case .absolute:
-            return deduplicated.last.map { $0.lastSeen > windowTo } ?? false
-        }
+        return oldestFetched.lastSeen >= windowFrom
     }
 
     private static func deduplicatePreservingOrder(_ issues: [IssueGroup]) -> [IssueGroup] {

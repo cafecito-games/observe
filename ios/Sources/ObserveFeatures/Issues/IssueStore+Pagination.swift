@@ -149,13 +149,57 @@ extension IssueStore {
             guard let self else {
                 return
             }
-            await self.executePageFetch(nextQuery: nextQuery, generation: generation)
+            await self.fetchPagesAdvancingPastEmpty(
+                startingFrom: nextQuery,
+                generation: generation,
+                isPagination: true
+            )
         }
         activePaginationTask = task
         await task.value
         if generation == listRequestGeneration {
             activePaginationTask = nil
             isLoadingMore = false
+        }
+    }
+
+    internal func fetchPagesAdvancingPastEmpty(
+        startingFrom initialQuery: IssueListQuery,
+        generation: UInt64,
+        isPagination: Bool
+    ) async {
+        var currentQuery = initialQuery
+        var previousRawCount = -1
+
+        for step in 0...Self.maxEmptyPageSkipAheadSteps {
+            do {
+                let rawIssues = try await issueService.fetchIssues(currentQuery.toIssueQuery())
+                guard !Task.isCancelled, generation == listRequestGeneration else {
+                    return
+                }
+                let page = EvaluatedIssuePage.evaluate(
+                    rawIssues: rawIssues,
+                    targetCount: currentQuery.targetItemCount,
+                    timeRange: currentQuery.timeRange,
+                    referenceDate: now()
+                )
+                let madeProgress = rawIssues.count > previousRawCount
+                if page.items.isEmpty && page.hasMore && madeProgress && step < Self.maxEmptyPageSkipAheadSteps {
+                    previousRawCount = rawIssues.count
+                    currentQuery.offset += currentQuery.limit
+                    continue
+                }
+                applyFetchedPage(
+                    rawIssues: rawIssues,
+                    query: currentQuery,
+                    hasMoreOverride: page.hasMore && madeProgress,
+                    advanceOffset: isPagination || currentQuery.offset != initialQuery.offset
+                )
+                return
+            } catch {
+                handleListFetchError(error, generation: generation, isPagination: isPagination)
+                return
+            }
         }
     }
 
@@ -178,18 +222,6 @@ extension IssueStore {
             self.query.offset = 0
             self.query.hasMore = false
             await self.runListLoad(preserveLoadedState: false)
-        }
-    }
-
-    private func executePageFetch(nextQuery: IssueListQuery, generation: UInt64) async {
-        do {
-            let rawIssues = try await issueService.fetchIssues(nextQuery.toIssueQuery())
-            guard !Task.isCancelled, generation == listRequestGeneration else {
-                return
-            }
-            applyFetchedPage(rawIssues: rawIssues, query: nextQuery, advanceOffset: true)
-        } catch {
-            handleListFetchError(error, generation: generation, isPagination: true)
         }
     }
 }

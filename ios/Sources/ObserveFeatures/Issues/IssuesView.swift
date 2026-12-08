@@ -130,6 +130,16 @@ public struct IssuesView: View {
 
     private var emptyStateView: some View {
         let statusNoun = IssuePresentation.statusNoun(for: store.query.status)
+        if store.query.hasMore {
+            return ObserveEmptyStateView(
+                systemImage: ObserveTab.issues.systemImage,
+                title: "No \(statusNoun) issues in recent pages",
+                subtitle: "Older issues may still match the selected time window.",
+                actionTitle: store.isLoadingMore ? nil : "Load older issues",
+                onAction: store.isLoadingMore ? nil : { Task { await store.loadNextPage() } }
+            )
+        }
+
         let title = store.query.hasActiveFilters ? "No matching issues" : "No \(statusNoun) issues"
         let subtitle: String
         if store.query.hasActiveFilters {
