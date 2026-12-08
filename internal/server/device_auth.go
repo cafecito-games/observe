@@ -14,7 +14,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/cafecito-games/observe/internal/config"
 	"github.com/cafecito-games/observe/internal/model"
 	"github.com/cafecito-games/observe/internal/storage"
 )
@@ -245,78 +244,109 @@ func (s *Server) invalidateDeviceAuthCache(deviceID string) {
 }
 
 func (s *Server) queryOrDeviceAuthMiddleware(requiredGrant string, next http.Handler) http.Handler {
-	expectedToken := strings.TrimSpace(s.cfg.Server.QueryToken)
-	if expectedToken == "" && strings.TrimSpace(s.cfg.Server.QueryAuth) == config.QueryAuthNone {
+	if s.trimmedQueryToken() == "" && s.isQueryAuthNone() {
 		return next
 	}
-	expectedBytes := []byte(expectedToken)
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		token, ok := extractBearerToken(r)
-		if !ok {
-			w.Header().Set("WWW-Authenticate", "Bearer")
-			writeJSONError(w, http.StatusUnauthorized, "unauthorized")
-			return
-		}
-
-		if len(expectedBytes) > 0 && constantTimeTokenMatch(token, expectedBytes) {
-			next.ServeHTTP(w, r)
-			return
-		}
-
-		s.serveWithDeviceAuth(w, r, token, requiredGrant, next)
+		serveHTTPAuth(w, r, next, func(ctx context.Context, authHeader string) authOutcome {
+			return s.authorizeQueryOrDevice(ctx, authHeader, requiredGrant)
+		})
 	})
 }
 
 func (s *Server) deviceOnlyAuthMiddleware(requiredGrant string, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		token, ok := extractBearerToken(r)
-		if !ok {
-			w.Header().Set("WWW-Authenticate", "Bearer")
-			writeJSONError(w, http.StatusUnauthorized, "unauthorized")
-			return
-		}
-
-		s.serveWithDeviceAuth(w, r, token, requiredGrant, next)
+		serveHTTPAuth(w, r, next, func(ctx context.Context, authHeader string) authOutcome {
+			return s.authorizeDeviceOnly(ctx, authHeader, requiredGrant)
+		})
 	})
 }
 
-func (s *Server) serveWithDeviceAuth(w http.ResponseWriter, r *http.Request, token, requiredGrant string, next http.Handler) {
-	if s.deviceAuth == nil {
-		w.Header().Set("WWW-Authenticate", "Bearer")
-		writeJSONError(w, http.StatusUnauthorized, "unauthorized")
-		return
+func (s *Server) authorizeQueryOrDevice(ctx context.Context, authHeader, requiredGrant string) authOutcome {
+	expectedToken := s.trimmedQueryToken()
+	if expectedToken == "" && s.isQueryAuthNone() {
+		return authOutcome{}
 	}
 
-	device, err := s.deviceAuth.lookup(r.Context(), token)
+	token, ok := parseBearerToken(authHeader)
+	if !ok {
+		return authOutcome{
+			status:          http.StatusUnauthorized,
+			message:         "unauthorized",
+			bearerChallenge: true,
+		}
+	}
+
+	if expectedToken != "" && constantTimeTokenMatch(token, []byte(expectedToken)) {
+		return authOutcome{}
+	}
+
+	return s.authorizeDeviceToken(ctx, token, requiredGrant)
+}
+
+func (s *Server) authorizeDeviceOnly(ctx context.Context, authHeader, requiredGrant string) authOutcome {
+	token, ok := parseBearerToken(authHeader)
+	if !ok {
+		return authOutcome{
+			status:          http.StatusUnauthorized,
+			message:         "unauthorized",
+			bearerChallenge: true,
+		}
+	}
+
+	return s.authorizeDeviceToken(ctx, token, requiredGrant)
+}
+
+func (s *Server) authorizeDeviceToken(ctx context.Context, token, requiredGrant string) authOutcome {
+	if s == nil || s.deviceAuth == nil {
+		return authOutcome{
+			status:          http.StatusUnauthorized,
+			message:         "unauthorized",
+			bearerChallenge: true,
+		}
+	}
+
+	device, err := s.deviceAuth.lookup(ctx, token)
 	if err != nil {
 		if errors.Is(err, storage.ErrDeviceNotFound) {
-			w.Header().Set("WWW-Authenticate", "Bearer")
-			writeJSONError(w, http.StatusUnauthorized, "unauthorized")
-			return
+			return authOutcome{
+				status:          http.StatusUnauthorized,
+				message:         "unauthorized",
+				bearerChallenge: true,
+			}
 		}
-		s.logger.Error("device token lookup failed", "error", err)
-		writeJSONError(w, http.StatusInternalServerError, "failed to verify device credentials")
-		return
+		if s.logger != nil {
+			s.logger.Error("device token lookup failed", "error", err)
+		}
+		return authOutcome{
+			status:  http.StatusInternalServerError,
+			message: "failed to verify device credentials",
+		}
 	}
 
 	if !deviceHasGrant(device, requiredGrant) {
-		writeJSONError(w, http.StatusForbidden, "forbidden: missing required device grant")
-		return
+		return authOutcome{
+			status:  http.StatusForbidden,
+			message: "forbidden: missing required device grant",
+		}
 	}
 
-	if touchErr := s.deviceAuth.touchIfNeeded(r.Context(), device.ID); touchErr != nil {
+	if touchErr := s.deviceAuth.touchIfNeeded(ctx, device.ID); touchErr != nil {
 		if errors.Is(touchErr, storage.ErrDeviceNotFound) {
 			s.deviceAuth.invalidate(device.ID)
-			w.Header().Set("WWW-Authenticate", "Bearer")
-			writeJSONError(w, http.StatusUnauthorized, "unauthorized")
-			return
+			return authOutcome{
+				status:          http.StatusUnauthorized,
+				message:         "unauthorized",
+				bearerChallenge: true,
+			}
 		}
-		if !errors.Is(touchErr, context.Canceled) {
+		if !errors.Is(touchErr, context.Canceled) && s.logger != nil {
 			s.logger.Warn("failed to update device last_seen_at", "device_id", device.ID, "error", touchErr)
 		}
 	}
 
-	ctx := contextWithDevice(r.Context(), &device)
-	next.ServeHTTP(w, r.WithContext(ctx))
+	return authOutcome{
+		updatedContext: contextWithDevice(ctx, &device),
+	}
 }

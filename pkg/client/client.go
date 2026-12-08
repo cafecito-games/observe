@@ -808,30 +808,84 @@ func (c *Client) streamingHTTPClient() *http.Client {
 	}
 }
 
+type apiErrorDetail struct {
+	Location string `json:"location"`
+	Message  string `json:"message"`
+}
+
+type apiErrorEnvelope struct {
+	Error   string           `json:"error"`
+	Message string           `json:"message"`
+	Title   string           `json:"title"`
+	Detail  string           `json:"detail"`
+	Errors  []apiErrorDetail `json:"errors"`
+}
+
 func decodeAPIError(resp *http.Response) error {
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, maxErrorBodyBytes))
-	trimmed := strings.TrimSpace(string(raw))
+	return parseAPIError(resp.StatusCode, raw)
+}
 
+func parseAPIError(statusCode int, raw []byte) *APIError {
+	trimmed := strings.TrimSpace(string(raw))
 	apiErr := &APIError{
-		StatusCode: resp.StatusCode,
+		StatusCode: statusCode,
 		Body:       trimmed,
 	}
 
-	var envelope struct {
-		Error   string `json:"error"`
-		Message string `json:"message"`
-	}
+	var envelope apiErrorEnvelope
 	if err := json.Unmarshal(raw, &envelope); err == nil {
-		if envelope.Error != "" {
-			apiErr.Message = envelope.Error
-		} else if envelope.Message != "" {
-			apiErr.Message = envelope.Message
-		}
+		apiErr.Message = extractAPIErrorMessage(envelope)
 	}
 	if apiErr.Message == "" && trimmed != "" {
 		apiErr.Message = trimmed
 	}
 	return apiErr
+}
+
+func extractAPIErrorMessage(envelope apiErrorEnvelope) string {
+	if strings.TrimSpace(envelope.Error) != "" {
+		return envelope.Error
+	}
+
+	detail := strings.TrimSpace(envelope.Detail)
+	problemErrors := formatProblemErrors(envelope.Errors)
+	if detail != "" {
+		if len(problemErrors) == 0 || (len(problemErrors) == 1 && problemErrors[0] == detail) {
+			return detail
+		}
+		return detail + ": " + strings.Join(problemErrors, "; ")
+	}
+	if len(problemErrors) > 0 {
+		return strings.Join(problemErrors, "; ")
+	}
+	if strings.TrimSpace(envelope.Message) != "" {
+		return envelope.Message
+	}
+	if title := strings.TrimSpace(envelope.Title); title != "" {
+		return title
+	}
+	return ""
+}
+
+func formatProblemErrors(details []apiErrorDetail) []string {
+	if len(details) == 0 {
+		return nil
+	}
+	formatted := make([]string, 0, len(details))
+	for _, entry := range details {
+		location := strings.TrimSpace(entry.Location)
+		message := strings.TrimSpace(entry.Message)
+		switch {
+		case location != "" && message != "":
+			formatted = append(formatted, location+": "+message)
+		case message != "":
+			formatted = append(formatted, message)
+		case location != "":
+			formatted = append(formatted, location)
+		}
+	}
+	return formatted
 }
 
 func decodeSlice[T any](data []byte, wrapperKeys ...string) ([]T, error) {
