@@ -508,7 +508,7 @@ func TestIngestLimitsEncodingAndAlert404(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = store.Close() })
 
-	evaluator := alerts.NewEvaluator(cfg.Alerts, store, store, alerts.NoopNotifier{})
+	evaluator := alerts.NewEvaluator(cfg.Alerts, store, store, alerts.NewSingleNotifierRegistry(alerts.NoopNotifier{}))
 	srv, err := New(cfg, store, WithEvaluator(evaluator))
 	require.NoError(t, err)
 	require.NoError(t, srv.Start(context.Background()))

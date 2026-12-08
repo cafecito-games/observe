@@ -41,6 +41,7 @@ type Notification struct {
 	Severity      string
 	Project       string
 	GroupKey      string
+	Destination   string
 	Transition    string // firing | resolved | test
 	ObservedValue *float64
 	Threshold     *float64

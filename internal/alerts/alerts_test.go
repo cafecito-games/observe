@@ -456,7 +456,7 @@ func TestEvaluatorMetricThresholdStateMachineAndGrouping(t *testing.T) {
 		},
 	}
 
-	eval := NewEvaluator(cfg, backend, store, notifier, WithClock(clock))
+	eval := NewEvaluator(cfg, backend, store, NewSingleNotifierRegistry(notifier), WithClock(clock))
 
 	// T+0m: node-1 breaches -> ok -> pending; node-2 -> ok. No notification yet.
 	require.NoError(t, eval.EvaluateOnce(context.Background()))
@@ -616,7 +616,7 @@ func TestEvaluatorLogRateNewIssueAbsenceAndRestart(t *testing.T) {
 		},
 	}
 
-	eval := NewEvaluator(cfg, backend, store, notifier, WithClock(clock))
+	eval := NewEvaluator(cfg, backend, store, NewSingleNotifierRegistry(notifier), WithClock(clock))
 	require.NoError(t, eval.EvaluateOnce(context.Background()))
 
 	events := notifier.snapshot()
@@ -624,7 +624,7 @@ func TestEvaluatorLogRateNewIssueAbsenceAndRestart(t *testing.T) {
 
 	// Reload into a brand-new Evaluator sharing the same AlertStore: should NOT duplicate notifications!
 	now = now.Add(time.Minute)
-	evalReloaded := NewEvaluator(cfg, backend, store, notifier, WithClock(clock))
+	evalReloaded := NewEvaluator(cfg, backend, store, NewSingleNotifierRegistry(notifier), WithClock(clock))
 	require.NoError(t, evalReloaded.EvaluateOnce(context.Background()))
 	assert.Len(t, notifier.snapshot(), 3)
 
@@ -674,7 +674,7 @@ func TestEvaluatorTestRuleAndRunLoop(t *testing.T) {
 		},
 	}
 
-	eval := NewEvaluator(cfg, &fakeBackend{}, newMemAlertStore(), notifier)
+	eval := NewEvaluator(cfg, &fakeBackend{}, newMemAlertStore(), NewSingleNotifierRegistry(notifier))
 	require.NoError(t, eval.TestRule(context.Background(), "slow-tick"))
 	events := notifier.snapshot()
 	require.Len(t, events, 1)
@@ -714,7 +714,7 @@ func TestEvaluatorTestRuleAndRunLoop(t *testing.T) {
 				Threshold: 1,
 			},
 		},
-	}, &fakeBackend{}, errStore, errNotifier)
+	}, &fakeBackend{}, errStore, NewSingleNotifierRegistry(errNotifier))
 	err = errEval.EvaluateOnce(context.Background())
 	require.Error(t, err)
 	hist, histErr := errStore.ListAlertHistory(context.Background(), 10)
