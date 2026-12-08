@@ -248,14 +248,16 @@ public final class AlertsStore {
         }
     }
 
-    /// Opens Alert Detail for a firing or pending rule, carrying its rule ID and alert window.
+    /// Opens Alert Detail for a firing or pending rule, preserving grouped instance identity when present.
     public func selectRule(_ item: NowAlertRuleItem) {
-        onSelectRule?(item.ruleID, item.alertWindow)
+        onSelectRule?(item.id, item.alertWindow)
     }
 
-    /// Opens Alert Detail for a resolved-today rule, carrying its rule ID and alert window.
+    /// Opens Alert Detail for a resolved-today rule, preserving grouped instance identity when present.
     public func selectResolved(_ item: NowResolvedItem) {
-        onSelectRule?(item.ruleID, item.alertWindow)
+        let trimmedGroup = item.groupKey?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let targetID = trimmedGroup.isEmpty ? item.ruleID : "\(item.ruleID):\(trimmedGroup)"
+        onSelectRule?(targetID, item.alertWindow)
     }
 
     /// Explicitly requests re-enrolment for a terminal authentication or pinning error.
