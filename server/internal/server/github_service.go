@@ -443,10 +443,10 @@ func (s *Server) listAccessibleRepositoriesForActor(ctx context.Context, actorKe
 
 		if foundConn && selectedConn.InstallationID > 0 {
 			repos, listErr := client.ListUserInstallationRepositories(ctx, selectedConn.AccessToken, selectedConn.InstallationID)
-			if listErr != nil {
-				return nil, listErr
+			if listErr == nil {
+				return convertGitHubRepositories(repos), nil
 			}
-			return convertGitHubRepositories(repos), nil
+			appLastErr = listErr
 		}
 
 		if selectedConn.InstallationID > 0 {
@@ -528,7 +528,7 @@ func (s *Server) authorizeGitHubActor(ctx context.Context, authHeader, requiredG
 	queryToken := s.trimmedQueryToken()
 	adminToken := s.trimmedAdminToken()
 
-	if queryToken == "" && s.isQueryAuthNone() {
+	if queryToken == "" && s.isQueryAuthNone() && requiredGrant == model.DeviceGrantQuery {
 		if token, ok := parseBearerToken(authHeader); ok {
 			if adminToken != "" && constantTimeTokenMatch(token, []byte(adminToken)) {
 				return authOutcome{}

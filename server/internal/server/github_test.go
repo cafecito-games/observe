@@ -69,6 +69,7 @@ type fakeGitHubState struct {
 	refreshDelay           time.Duration
 	failRefresh            bool
 	failInstallationToken  bool
+	failUserRepos          bool
 	lastCodeVerifier       string
 	installationTokenCalls atomic.Int32
 }
@@ -152,6 +153,7 @@ func newFakeGitHubServer(t *testing.T) (*httptest.Server, *fakeGitHubState) {
 		refreshDelay := state.refreshDelay
 		failRefresh := state.failRefresh
 		failInstallationToken := state.failInstallationToken
+		failUserRepos := state.failUserRepos
 		state.mu.Unlock()
 
 		w.Header().Set("Content-Type", "application/json")
@@ -223,6 +225,11 @@ func newFakeGitHubServer(t *testing.T) (*httptest.Server, *fakeGitHubState) {
 				"installations": installations,
 			})
 		case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/user/installations/") && strings.HasSuffix(r.URL.Path, "/repositories"):
+			if failUserRepos {
+				w.WriteHeader(http.StatusUnauthorized)
+				_ = json.NewEncoder(w).Encode(map[string]string{"message": "Bad credentials"})
+				return
+			}
 			idStr := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/user/installations/"), "/repositories")
 			var instID int64
 			for _, inst := range installations {
@@ -847,6 +854,95 @@ func TestGitHub_StaticYAMLAndHeadlessPATModes(t *testing.T) {
 		require.NoError(t, json.Unmarshal(body, &linkB))
 		assert.Equal(t, "cafecito-games/observe", linkB.Repo)
 		assert.Zero(t, linkB.InstallationID, "stale App A installation_id must be cleared on project link")
+	})
+
+	t.Run("revoked nominally unexpired OAuth token falls back to installation token and PAT for repositories", func(t *testing.T) {
+		revokedGH, revokedState := newFakeGitHubServer(t)
+		revokedState.failUserRepos = true
+		now := time.Date(2026, 9, 1, 12, 0, 0, 0, time.UTC)
+
+		srv, store, baseURL, cfg := startGitHubTestServer(t, func(c *config.Config) {
+			c.GitHub = config.GitHubConfig{
+				Token:      "ghp_revoked_fallback",
+				APIBaseURL: revokedGH.URL,
+				WebBaseURL: revokedGH.URL,
+			}
+		})
+		srv.githubClock = func() time.Time { return now }
+
+		ctx := context.Background()
+		require.NoError(t, store.SaveGitHubAppConfig(ctx, model.GitHubAppConfig{
+			AppID:         revokedState.appID,
+			Slug:          revokedState.appSlug,
+			Name:          revokedState.appName,
+			ClientID:      revokedState.clientID,
+			ClientSecret:  revokedState.clientSecret,
+			PrivateKeyPEM: revokedState.privateKeyPEM,
+		}))
+		futureExp := now.Add(4 * time.Hour)
+		require.NoError(t, store.SaveGitHubConnection(ctx, model.GitHubConnection{
+			ActorKey:             model.GitHubActorServer,
+			AppID:                revokedState.appID,
+			ClientID:             revokedState.clientID,
+			UserID:               101,
+			UserLogin:            "octocat",
+			InstallationID:       888,
+			AccountLogin:         "cafecito-games",
+			AccessToken:          "ghu_revoked_before_expiry",
+			AccessTokenExpiresAt: &futureExp,
+		}))
+
+		httpClient := &http.Client{Timeout: 5 * time.Second}
+		// Falls back to installation token when user token is rejected by GitHub.
+		resp, body := doGitHubHTTP(t, httpClient, http.MethodGet, baseURL+"/v1/integrations/github/repositories", cfg.Server.QueryToken, nil)
+		require.Equal(t, http.StatusOK, resp.StatusCode)
+		var repoList githubRepositoryListResponse
+		require.NoError(t, json.Unmarshal(body, &repoList))
+		require.Len(t, repoList.Repositories, 2)
+		assert.Equal(t, int32(1), revokedState.installationTokenCalls.Load())
+
+		// When installation token also fails, falls back to PAT.
+		revokedState.mu.Lock()
+		revokedState.failInstallationToken = true
+		revokedState.mu.Unlock()
+		resp, body = doGitHubHTTP(t, httpClient, http.MethodGet, baseURL+"/v1/integrations/github/repositories", cfg.Server.QueryToken, nil)
+		require.Equal(t, http.StatusOK, resp.StatusCode)
+		require.NoError(t, json.Unmarshal(body, &repoList))
+		require.Len(t, repoList.Repositories, 1)
+		assert.Equal(t, "cafecito-games/pat-repo", repoList.Repositories[0].FullName)
+	})
+
+	t.Run("query_auth none keeps GitHub write endpoints authenticated", func(t *testing.T) {
+		noAuthGH, _ := newFakeGitHubServer(t)
+		_, _, baseURL, cfg := startGitHubTestServer(t, func(c *config.Config) {
+			c.Server.QueryToken = ""
+			c.Server.QueryAuth = config.QueryAuthNone
+			c.Server.AdminToken = "admin-only-token"
+			c.GitHub.APIBaseURL = noAuthGH.URL
+			c.GitHub.WebBaseURL = noAuthGH.URL
+		})
+		httpClient := &http.Client{Timeout: 5 * time.Second}
+
+		// Read endpoint works anonymously under query_auth: none.
+		resp, _ := doGitHubHTTP(t, httpClient, http.MethodGet, baseURL+"/v1/integrations/github/status", "", nil)
+		require.Equal(t, http.StatusOK, resp.StatusCode)
+
+		// Write endpoints still require authentication under query_auth: none.
+		resp, _ = doGitHubHTTP(t, httpClient, http.MethodPost, baseURL+"/v1/integrations/github/connect", "", nil)
+		require.Equal(t, http.StatusUnauthorized, resp.StatusCode)
+
+		resp, _ = doGitHubHTTP(t, httpClient, http.MethodDelete, baseURL+"/v1/integrations/github/connection", "", nil)
+		require.Equal(t, http.StatusUnauthorized, resp.StatusCode)
+
+		resp, _ = doGitHubHTTP(t, httpClient, http.MethodPut, baseURL+"/v1/projects/1/github", "", []byte(`{"repo":"cafecito-games/observe"}`))
+		require.Equal(t, http.StatusUnauthorized, resp.StatusCode)
+
+		resp, _ = doGitHubHTTP(t, httpClient, http.MethodDelete, baseURL+"/v1/projects/1/github", "", nil)
+		require.Equal(t, http.StatusUnauthorized, resp.StatusCode)
+
+		// Admin token is authorized for GitHub writes under query_auth: none.
+		resp, _ = doGitHubHTTP(t, httpClient, http.MethodPut, baseURL+"/v1/projects/1/github", cfg.Server.AdminToken, []byte(`{"repo":"cafecito-games/observe"}`))
+		require.Equal(t, http.StatusOK, resp.StatusCode)
 	})
 }
 
