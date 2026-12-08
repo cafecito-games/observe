@@ -13,6 +13,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/cafecito-games/observe/scout/collect"
+	"github.com/cafecito-games/observe/scout/collect/delta"
 	"github.com/cafecito-games/observe/scout/config"
 	"github.com/cafecito-games/observe/scout/publish"
 )
@@ -52,9 +53,14 @@ func (app *cliApp) newRunCommand() *cobra.Command {
 				_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "warning: %s\n", w)
 			}
 
+			var tracker *delta.Tracker
 			registry := app.registry
 			if registry == nil {
-				registry = collect.DefaultRegistry()
+				tracker = delta.New()
+				registry, err = buildCollectorRegistry(cfg, tracker)
+				if err != nil {
+					return runtimeError(err)
+				}
 			}
 			collectors, err := registry.Build(cfg.Metrics.Collectors)
 			if err != nil {
@@ -83,6 +89,13 @@ func (app *cliApp) newRunCommand() *cobra.Command {
 				return runtimeError(err)
 			}
 
+			var afterTick func()
+			if tracker != nil {
+				afterTick = func() {
+					tracker.Tick()
+				}
+			}
+
 			runner, err := collect.NewRunner(collect.RunnerConfig{
 				Interval:   cfg.Metrics.Interval,
 				Collectors: collectors,
@@ -90,6 +103,7 @@ func (app *cliApp) newRunCommand() *cobra.Command {
 				OnError: func(collectorName string, collectErr error) {
 					logErr("collector %s error: %v", collectorName, collectErr)
 				},
+				AfterTick: afterTick,
 			})
 			if err != nil {
 				shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
@@ -117,4 +131,32 @@ func (app *cliApp) newRunCommand() *cobra.Command {
 	cmd.Flags().StringVarP(&configPath, "config", "c", "", "Path to observe-scout YAML configuration file")
 	cmd.Flags().DurationVar(&shutdownTimeout, "shutdown-timeout", config.DefaultShutdownTimeout, "Maximum time to wait for graceful SDK shutdown")
 	return cmd
+}
+
+func buildCollectorRegistry(cfg *config.Config, tracker *delta.Tracker) (*collect.Registry, error) {
+	registry := collect.DefaultRegistry()
+
+	diskCollector, err := collect.NewDiskCollector(collect.DiskConfig{
+		Tracker:       tracker,
+		IgnoreFSTypes: cfg.Metrics.Disk.IgnoreFSTypes,
+	})
+	if err != nil {
+		return nil, err
+	}
+	if err := registry.Register(diskCollector); err != nil {
+		return nil, err
+	}
+
+	networkCollector, err := collect.NewNetworkCollector(collect.NetworkConfig{
+		Tracker:          tracker,
+		IgnoreInterfaces: cfg.Metrics.Network.IgnoreInterfaces,
+	})
+	if err != nil {
+		return nil, err
+	}
+	if err := registry.Register(networkCollector); err != nil {
+		return nil, err
+	}
+
+	return registry, nil
 }

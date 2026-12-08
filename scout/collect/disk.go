@@ -1,0 +1,275 @@
+// Copyright (c) 2026 Cafecito Games LLC
+// SPDX-License-Identifier: MIT
+
+package collect
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"maps"
+	"math"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/shirou/gopsutil/v4/disk"
+
+	"github.com/cafecito-games/observe/scout/collect/delta"
+)
+
+// Disk metric names published by DiskCollector.
+const (
+	MetricDiskUsedBytes    = "host.disk.used_bytes"
+	MetricDiskUtilization  = "host.disk.utilization"
+	MetricDiskIOReadBytes  = "host.disk.io.read_bytes"
+	MetricDiskIOWriteBytes = "host.disk.io.write_bytes"
+)
+
+// DefaultDiskMountTimeout is the default per-mountpoint timeout bounding each
+// disk.Usage call so an unreachable network mount cannot consume the
+// collector's entire budget.
+const DefaultDiskMountTimeout = 2 * time.Second
+
+// DiskReader reads mounted partitions, per-mountpoint filesystem usage, and
+// block device I/O counters. The default implementation delegates to
+// github.com/shirou/gopsutil/v4/disk.
+type DiskReader interface {
+	Partitions(ctx context.Context, all bool) ([]disk.PartitionStat, error)
+	Usage(ctx context.Context, path string) (*disk.UsageStat, error)
+	IOCounters(ctx context.Context) (map[string]disk.IOCountersStat, error)
+}
+
+type gopsutilDiskReader struct{}
+
+func (gopsutilDiskReader) Partitions(ctx context.Context, all bool) ([]disk.PartitionStat, error) {
+	return disk.PartitionsWithContext(ctx, all)
+}
+
+func (gopsutilDiskReader) Usage(ctx context.Context, path string) (*disk.UsageStat, error) {
+	return disk.UsageWithContext(ctx, path)
+}
+
+func (gopsutilDiskReader) IOCounters(ctx context.Context) (map[string]disk.IOCountersStat, error) {
+	return disk.IOCountersWithContext(ctx)
+}
+
+// DiskConfig configures a DiskCollector.
+type DiskConfig struct {
+	// Tracker converts monotonic block device byte totals into per-tick deltas.
+	// Must not be nil.
+	Tracker *delta.Tracker
+
+	// IgnoreFSTypes lists filesystem types (such as tmpfs, devtmpfs, overlay,
+	// squashfs) excluded from partition capacity reporting.
+	IgnoreFSTypes []string
+
+	// MountTimeout bounds each individual mountpoint's Usage call. If zero, it
+	// defaults to DefaultDiskMountTimeout. Must not be negative.
+	MountTimeout time.Duration
+
+	// Reader overrides the default gopsutil-backed DiskReader. Intended for
+	// testing hung or failing mountpoints and boundary conditions.
+	Reader DiskReader
+}
+
+// DiskCollector collects per-mountpoint disk capacity gauges and per-device
+// block I/O byte counter deltas. It holds no previous-sample state of its own;
+// all monotonic counter state belongs exclusively to its delta.Tracker.
+type DiskCollector struct {
+	tracker       *delta.Tracker
+	ignoreFSTypes map[string]struct{}
+	mountTimeout  time.Duration
+	reader        DiskReader
+
+	inFlightMu sync.Mutex
+	inFlight   map[string]struct{}
+}
+
+// NewDiskCollector validates cfg and constructs a DiskCollector.
+func NewDiskCollector(cfg DiskConfig) (*DiskCollector, error) {
+	if cfg.Tracker == nil {
+		return nil, errors.New("collect: disk collector tracker must not be nil")
+	}
+	if cfg.MountTimeout < 0 {
+		return nil, fmt.Errorf("collect: disk collector mount timeout must not be negative, got %s", cfg.MountTimeout)
+	}
+
+	mountTimeout := cfg.MountTimeout
+	if mountTimeout == 0 {
+		mountTimeout = DefaultDiskMountTimeout
+	}
+
+	ignoreFSTypes := make(map[string]struct{}, len(cfg.IgnoreFSTypes))
+	for _, fsType := range cfg.IgnoreFSTypes {
+		trimmed := strings.TrimSpace(fsType)
+		if trimmed != "" {
+			ignoreFSTypes[trimmed] = struct{}{}
+		}
+	}
+
+	reader := cfg.Reader
+	if reader == nil {
+		reader = gopsutilDiskReader{}
+	}
+
+	return &DiskCollector{
+		tracker:       cfg.Tracker,
+		ignoreFSTypes: ignoreFSTypes,
+		mountTimeout:  mountTimeout,
+		reader:        reader,
+		inFlight:      make(map[string]struct{}),
+	}, nil
+}
+
+// Name returns the canonical collector name "disk".
+func (c *DiskCollector) Name() string {
+	return "disk"
+}
+
+// Collect reads mounted filesystem usage and block device I/O counters and
+// publishes gauges and counter deltas to sink.
+func (c *DiskCollector) Collect(ctx context.Context, sink Sink) error {
+	var errs []error
+
+	if err := c.collectUsage(ctx, sink); err != nil {
+		errs = append(errs, err)
+	}
+	if err := c.collectIOCounters(ctx, sink); err != nil {
+		errs = append(errs, err)
+	}
+
+	return errors.Join(errs...)
+}
+
+func (c *DiskCollector) collectUsage(ctx context.Context, sink Sink) error {
+	partitions, err := c.reader.Partitions(ctx, false)
+	if err != nil {
+		return fmt.Errorf("disk: read mount partitions: %w", err)
+	}
+
+	var errs []error
+	seenMountpoints := make(map[string]struct{}, len(partitions))
+
+	for _, partition := range partitions {
+		if _, ignored := c.ignoreFSTypes[partition.Fstype]; ignored {
+			continue
+		}
+		mountpoint := partition.Mountpoint
+		if mountpoint == "" {
+			continue
+		}
+		if _, seen := seenMountpoints[mountpoint]; seen {
+			continue
+		}
+		seenMountpoints[mountpoint] = struct{}{}
+
+		usage, err := c.readUsageWithTimeout(ctx, mountpoint)
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		if usage == nil {
+			errs = append(errs, fmt.Errorf("disk: usage for %q returned nil", mountpoint))
+			continue
+		}
+
+		attrs := map[string]string{"mountpoint": mountpoint}
+		sink.Gauge(MetricDiskUsedBytes, float64(usage.Used), UnitByte, attrs)
+
+		if usage.Total > 0 {
+			utilization := usage.UsedPercent
+			if utilization == 0 && usage.Used > 0 {
+				utilization = (float64(usage.Used) / float64(usage.Total)) * 100.0
+			}
+			if !math.IsNaN(utilization) && !math.IsInf(utilization, 0) {
+				sink.Gauge(MetricDiskUtilization, utilization, UnitPercent, attrs)
+			}
+		}
+	}
+
+	return errors.Join(errs...)
+}
+
+func (c *DiskCollector) readUsageWithTimeout(ctx context.Context, mountpoint string) (*disk.UsageStat, error) {
+	c.inFlightMu.Lock()
+	if _, active := c.inFlight[mountpoint]; active {
+		c.inFlightMu.Unlock()
+		return nil, fmt.Errorf("disk: usage for %q: previous call still in flight", mountpoint)
+	}
+	if c.inFlight == nil {
+		c.inFlight = make(map[string]struct{})
+	}
+	c.inFlight[mountpoint] = struct{}{}
+	c.inFlightMu.Unlock()
+
+	mountCtx, cancel := context.WithTimeout(ctx, c.mountTimeout)
+	defer cancel()
+
+	type usageResult struct {
+		stat *disk.UsageStat
+		err  error
+	}
+
+	resultCh := make(chan usageResult, 1)
+	go func() {
+		defer func() {
+			c.inFlightMu.Lock()
+			delete(c.inFlight, mountpoint)
+			c.inFlightMu.Unlock()
+		}()
+		stat, err := c.reader.Usage(mountCtx, mountpoint)
+		resultCh <- usageResult{stat: stat, err: err}
+	}()
+
+	select {
+	case res := <-resultCh:
+		if res.err != nil {
+			return nil, fmt.Errorf("disk: usage for %q: %w", mountpoint, res.err)
+		}
+		return res.stat, nil
+	case <-mountCtx.Done():
+		return nil, fmt.Errorf("disk: usage for %q: %w", mountpoint, mountCtx.Err())
+	}
+}
+
+func (c *DiskCollector) collectIOCounters(ctx context.Context, sink Sink) error {
+	counters, err := c.reader.IOCounters(ctx)
+	if err != nil {
+		return fmt.Errorf("disk: read /proc/diskstats: %w", err)
+	}
+
+	var errs []error
+	for _, device := range slices.Sorted(maps.Keys(counters)) {
+		if device == "" {
+			continue
+		}
+		stat := counters[device]
+		attrs := map[string]string{"device": device}
+
+		if err := recordCounterDelta(
+			c.tracker,
+			sink,
+			MetricDiskIOReadBytes+"\x00"+device,
+			MetricDiskIOReadBytes,
+			float64(stat.ReadBytes),
+			attrs,
+		); err != nil {
+			errs = append(errs, fmt.Errorf("disk device %q: %w", device, err))
+		}
+
+		if err := recordCounterDelta(
+			c.tracker,
+			sink,
+			MetricDiskIOWriteBytes+"\x00"+device,
+			MetricDiskIOWriteBytes,
+			float64(stat.WriteBytes),
+			attrs,
+		); err != nil {
+			errs = append(errs, fmt.Errorf("disk device %q: %w", device, err))
+		}
+	}
+
+	return errors.Join(errs...)
+}

@@ -87,7 +87,8 @@ type cliApp struct {
 	// newClient is overridable in tests; defaults to observe.New.
 	newClient func(cfg observe.Config) (sdkClient, error)
 
-	// registry is overridable in tests; defaults to collect.DefaultRegistry().
+	// registry is overridable in tests; when nil, run builds a default registry
+	// configured from the loaded YAML file.
 	registry *collect.Registry
 }
 
@@ -104,7 +105,6 @@ func newCLIApp(stdin io.Reader, stdout, stderr io.Writer) *cliApp {
 		newClient: func(cfg observe.Config) (sdkClient, error) {
 			return observe.New(cfg)
 		},
-		registry: collect.DefaultRegistry(),
 	}
 }
 

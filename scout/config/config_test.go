@@ -495,3 +495,50 @@ observe:
 	require.NoError(t, err)
 	require.NotContains(t, string(yamlBytes), testProjectKey, "project key leaked into YAML serialization")
 }
+
+func TestValidateNetworkIgnoreInterfacesGlobs(t *testing.T) {
+	env := stubEnv(map[string]string{
+		"OBSERVE_SCOUT_PROJECT_KEY": testProjectKey,
+	})
+
+	cases := []struct {
+		name      string
+		yaml      string
+		wantError string
+	}{
+		{
+			name: "invalid glob syntax",
+			yaml: `
+observe:
+  endpoint: https://observe.internal:8080
+  project_id: "2"
+  project_key_env: OBSERVE_SCOUT_PROJECT_KEY
+metrics:
+  network:
+    ignore_interfaces: ["lo", "[unclosed"]
+`,
+			wantError: "metrics.network.ignore_interfaces[1]",
+		},
+		{
+			name: "empty pattern",
+			yaml: `
+observe:
+  endpoint: https://observe.internal:8080
+  project_id: "2"
+  project_key_env: OBSERVE_SCOUT_PROJECT_KEY
+metrics:
+  network:
+    ignore_interfaces: ["   "]
+`,
+			wantError: "metrics.network.ignore_interfaces[0]",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := Parse([]byte(tc.yaml), env, stubHostname("host-1"))
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), tc.wantError)
+		})
+	}
+}
