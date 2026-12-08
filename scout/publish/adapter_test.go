@@ -17,6 +17,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
 	observe "github.com/cafecito-games/observe/sdk/go"
 
 	"github.com/cafecito-games/observe/scout/collect"
@@ -59,24 +62,15 @@ func (s *stubRecorder) RecordCounter(_ context.Context, name string, value int64
 }
 
 func TestUnitConstantsMatchSDK(t *testing.T) {
-	if publish.UnitMillisecond != observe.UnitMillisecond {
-		t.Errorf("UnitMillisecond = %q, want %q", publish.UnitMillisecond, observe.UnitMillisecond)
-	}
-	if publish.UnitSecond != observe.UnitSecond {
-		t.Errorf("UnitSecond = %q, want %q", publish.UnitSecond, observe.UnitSecond)
-	}
-	if publish.UnitByte != observe.UnitByte {
-		t.Errorf("UnitByte = %q, want %q", publish.UnitByte, observe.UnitByte)
-	}
-	if publish.UnitPercent != observe.UnitPercent {
-		t.Errorf("UnitPercent = %q, want %q", publish.UnitPercent, observe.UnitPercent)
-	}
+	assert.Equal(t, observe.UnitMillisecond, publish.UnitMillisecond)
+	assert.Equal(t, observe.UnitSecond, publish.UnitSecond)
+	assert.Equal(t, observe.UnitByte, publish.UnitByte)
+	assert.Equal(t, observe.UnitPercent, publish.UnitPercent)
 }
 
 func TestNewAdapterNilClientFails(t *testing.T) {
-	if _, err := publish.NewAdapter(nil); err == nil {
-		t.Fatal("expected NewAdapter(nil) to return error")
-	}
+	_, err := publish.NewAdapter(nil)
+	require.Error(t, err)
 }
 
 func TestAdapterPublishesGaugesAndCountersOverRealSDKClient(t *testing.T) {
@@ -117,9 +111,7 @@ func TestAdapterPublishesGaugesAndCountersOverRealSDKClient(t *testing.T) {
 		Release:       "1.0.0",
 		FlushInterval: 50 * time.Millisecond,
 	})
-	if err != nil {
-		t.Fatalf("observe.New failed: %v", err)
-	}
+	require.NoError(t, err)
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
@@ -130,9 +122,7 @@ func TestAdapterPublishesGaugesAndCountersOverRealSDKClient(t *testing.T) {
 	adapter, err := publish.NewAdapter(client, publish.WithErrorHandler(func(err error) {
 		reportedErrors = append(reportedErrors, err)
 	}))
-	if err != nil {
-		t.Fatalf("NewAdapter failed: %v", err)
-	}
+	require.NoError(t, err)
 
 	adapter.Gauge("host.cpu.utilization", 61.5, publish.UnitPercent, map[string]string{"mode": "user"})
 	adapter.Gauge("host.memory.used_bytes", 4096, publish.UnitByte, nil)
@@ -141,51 +131,40 @@ func TestAdapterPublishesGaugesAndCountersOverRealSDKClient(t *testing.T) {
 
 	flushCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	if err := client.Flush(flushCtx); err != nil {
-		t.Fatalf("client.Flush failed: %v", err)
-	}
+	require.NoError(t, client.Flush(flushCtx))
 
-	if len(reportedErrors) != 0 {
-		t.Fatalf("unexpected adapter errors: %v", reportedErrors)
-	}
-	if stats := adapter.Stats(); stats != (publish.Stats{}) {
-		t.Fatalf("expected zero stats, got %+v", stats)
-	}
+	require.Empty(t, reportedErrors)
+	require.Equal(t, publish.Stats{}, adapter.Stats())
 
 	mu.Lock()
 	rawEnvelopes := append([][]byte(nil), envelopes...)
 	mu.Unlock()
 
 	metricsByName := parseTraceMetrics(t, rawEnvelopes)
-	if len(metricsByName) != 4 {
-		t.Fatalf("expected 4 trace_metric items on wire, got %d (%v)", len(metricsByName), metricsByName)
-	}
+	require.Len(t, metricsByName, 4)
 
 	cpu := metricsByName["host.cpu.utilization"]
-	if cpu["type"] != "gauge" || cpu["unit"] != observe.UnitPercent || cpu["value"] != 61.5 {
-		t.Errorf("unexpected cpu metric on wire: %+v", cpu)
-	}
-	if attrs, _ := cpu["attributes"].(map[string]any); attrs["mode"] == nil {
-		t.Errorf("expected mode attribute on cpu metric, got %+v", cpu["attributes"])
+	assert.Equal(t, "gauge", cpu["type"])
+	assert.Equal(t, observe.UnitPercent, cpu["unit"])
+	assert.Equal(t, 61.5, cpu["value"])
+	attrs, ok := cpu["attributes"].(map[string]any)
+	if assert.True(t, ok, "expected attributes map on cpu metric, got %+v", cpu["attributes"]) {
+		assert.NotNil(t, attrs["mode"])
 	}
 
 	mem := metricsByName["host.memory.used_bytes"]
-	if mem["type"] != "gauge" || mem["unit"] != observe.UnitByte || mem["value"] != 4096.0 {
-		t.Errorf("unexpected memory metric on wire: %+v", mem)
-	}
+	assert.Equal(t, "gauge", mem["type"])
+	assert.Equal(t, observe.UnitByte, mem["unit"])
+	assert.Equal(t, 4096.0, mem["value"])
 
 	uptime := metricsByName["host.uptime_seconds"]
-	if uptime["type"] != "gauge" || uptime["unit"] != observe.UnitSecond {
-		t.Errorf("unexpected uptime metric on wire: %+v", uptime)
-	}
+	assert.Equal(t, "gauge", uptime["type"])
+	assert.Equal(t, observe.UnitSecond, uptime["unit"])
 
 	rx := metricsByName["host.network.rx_bytes"]
-	if rx["type"] != "counter" || rx["value"] != 1500.0 {
-		t.Errorf("unexpected rx_bytes counter on wire: %+v", rx)
-	}
-	if _, hasUnit := rx["unit"]; hasUnit {
-		t.Errorf("counter must not include a unit field, got %+v", rx)
-	}
+	assert.Equal(t, "counter", rx["type"])
+	assert.Equal(t, 1500.0, rx["value"])
+	assert.NotContains(t, rx, "unit", "counter must not include a unit field")
 }
 
 func TestAdapterRejectsReservedSemanticAttributes(t *testing.T) {
@@ -196,24 +175,16 @@ func TestAdapterRejectsReservedSemanticAttributes(t *testing.T) {
 			adapter, err := publish.NewAdapter(stub, publish.WithErrorHandler(func(err error) {
 				gotErr = err
 			}))
-			if err != nil {
-				t.Fatalf("NewAdapter: %v", err)
-			}
+			require.NoError(t, err)
 
 			adapter.Gauge("host.cpu.utilization", 10, publish.UnitPercent, map[string]string{
 				"mode":      "user",
 				reservedKey: "override",
 			})
 
-			if len(stub.gaugeCalls) != 0 {
-				t.Fatalf("expected reserved attribute sample to be rejected, but RecordGauge was called")
-			}
-			if !errors.Is(gotErr, publish.ErrReservedAttribute) {
-				t.Fatalf("expected ErrReservedAttribute, got %v", gotErr)
-			}
-			if adapter.Stats().ReservedAttrDrops != 1 {
-				t.Errorf("ReservedAttrDrops = %d, want 1", adapter.Stats().ReservedAttrDrops)
-			}
+			require.Empty(t, stub.gaugeCalls, "expected reserved attribute sample to be rejected")
+			require.ErrorIs(t, gotErr, publish.ErrReservedAttribute)
+			assert.Equal(t, int64(1), adapter.Stats().ReservedAttrDrops)
 		})
 
 		t.Run("counter_"+reservedKey, func(t *testing.T) {
@@ -222,23 +193,15 @@ func TestAdapterRejectsReservedSemanticAttributes(t *testing.T) {
 			adapter, err := publish.NewAdapter(stub, publish.WithErrorHandler(func(err error) {
 				gotErr = err
 			}))
-			if err != nil {
-				t.Fatalf("NewAdapter: %v", err)
-			}
+			require.NoError(t, err)
 
 			adapter.Counter("host.network.rx_bytes", 100, map[string]string{
 				reservedKey: "override",
 			})
 
-			if len(stub.counterCalls) != 0 {
-				t.Fatalf("expected reserved attribute sample to be rejected, but RecordCounter was called")
-			}
-			if !errors.Is(gotErr, publish.ErrReservedAttribute) {
-				t.Fatalf("expected ErrReservedAttribute, got %v", gotErr)
-			}
-			if adapter.Stats().ReservedAttrDrops != 1 {
-				t.Errorf("ReservedAttrDrops = %d, want 1", adapter.Stats().ReservedAttrDrops)
-			}
+			require.Empty(t, stub.counterCalls, "expected reserved attribute sample to be rejected")
+			require.ErrorIs(t, gotErr, publish.ErrReservedAttribute)
+			assert.Equal(t, int64(1), adapter.Stats().ReservedAttrDrops)
 		})
 	}
 }
@@ -252,22 +215,14 @@ func TestAdapterCountsQueueFullOnGaugeAndCounter(t *testing.T) {
 	adapter, err := publish.NewAdapter(stub, publish.WithErrorHandler(func(error) {
 		errorCallbackCalled = true
 	}))
-	if err != nil {
-		t.Fatalf("NewAdapter: %v", err)
-	}
+	require.NoError(t, err)
 
 	adapter.Gauge("host.cpu.utilization", 50, publish.UnitPercent, nil)
 	adapter.Counter("host.network.rx_bytes", 42, nil)
 
-	if adapter.QueueFullDrops() != 2 {
-		t.Errorf("QueueFullDrops() = %d, want 2", adapter.QueueFullDrops())
-	}
-	if adapter.Stats().QueueFullDrops != 2 {
-		t.Errorf("Stats().QueueFullDrops = %d, want 2", adapter.Stats().QueueFullDrops)
-	}
-	if errorCallbackCalled {
-		t.Error("ErrQueueFull must not invoke onError callback")
-	}
+	assert.Equal(t, int64(2), adapter.QueueFullDrops())
+	assert.Equal(t, int64(2), adapter.Stats().QueueFullDrops)
+	assert.False(t, errorCallbackCalled, "ErrQueueFull must not invoke onError callback")
 }
 
 func TestAdapterCountsRealSDKQueueFull(t *testing.T) {
@@ -289,9 +244,7 @@ func TestAdapterCountsRealSDKQueueFull(t *testing.T) {
 		BatchSize:     1,
 		FlushInterval: time.Hour,
 	})
-	if err != nil {
-		t.Fatalf("observe.New: %v", err)
-	}
+	require.NoError(t, err)
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
@@ -299,9 +252,7 @@ func TestAdapterCountsRealSDKQueueFull(t *testing.T) {
 	})
 
 	adapter, err := publish.NewAdapter(client)
-	if err != nil {
-		t.Fatalf("NewAdapter: %v", err)
-	}
+	require.NoError(t, err)
 
 	// Enqueue enough samples to overflow QueueSize=1 while the worker is blocked on the HTTP handler.
 	for i := range 20 {
@@ -309,9 +260,7 @@ func TestAdapterCountsRealSDKQueueFull(t *testing.T) {
 		adapter.Counter("host.network.rx_bytes", int64(i), nil)
 	}
 
-	if adapter.QueueFullDrops() == 0 {
-		t.Fatal("expected QueueFullDrops > 0 when SDK queue is saturated")
-	}
+	require.Positive(t, adapter.QueueFullDrops(), "expected QueueFullDrops > 0 when SDK queue is saturated")
 }
 
 func TestAdapterErrorClassificationAndConcurrency(t *testing.T) {
@@ -319,17 +268,11 @@ func TestAdapterErrorClassificationAndConcurrency(t *testing.T) {
 		stub := &stubRecorder{gaugeErr: observe.ErrClosed, counterErr: observe.ErrClosed}
 		var callbackCount int
 		adapter, err := publish.NewAdapter(stub, publish.WithErrorHandler(func(error) { callbackCount++ }))
-		if err != nil {
-			t.Fatalf("NewAdapter: %v", err)
-		}
+		require.NoError(t, err)
 		adapter.Gauge("m", 1, "", nil)
 		adapter.Counter("c", 1, nil)
-		if adapter.Stats().ClosedDrops != 2 {
-			t.Errorf("ClosedDrops = %d, want 2", adapter.Stats().ClosedDrops)
-		}
-		if callbackCount != 0 {
-			t.Errorf("ErrClosed should not invoke onError, got %d calls", callbackCount)
-		}
+		assert.Equal(t, int64(2), adapter.Stats().ClosedDrops)
+		assert.Zero(t, callbackCount, "ErrClosed should not invoke onError")
 	})
 
 	t.Run("invalid telemetry and other errors", func(t *testing.T) {
@@ -344,27 +287,20 @@ func TestAdapterErrorClassificationAndConcurrency(t *testing.T) {
 			errs = append(errs, e)
 			mu.Unlock()
 		}))
-		if err != nil {
-			t.Fatalf("NewAdapter: %v", err)
-		}
+		require.NoError(t, err)
 		adapter.Gauge("m", 1, "", nil)
 		adapter.Counter("c", 1, nil)
 
 		stats := adapter.Stats()
-		if stats.InvalidDrops != 1 || stats.OtherErrors != 1 {
-			t.Errorf("unexpected stats: %+v", stats)
-		}
-		if len(errs) != 2 {
-			t.Errorf("expected 2 onError callbacks, got %d", len(errs))
-		}
+		assert.Equal(t, int64(1), stats.InvalidDrops)
+		assert.Equal(t, int64(1), stats.OtherErrors)
+		assert.Len(t, errs, 2)
 	})
 
 	t.Run("concurrent publishes under race", func(t *testing.T) {
 		stub := &stubRecorder{gaugeErr: observe.ErrQueueFull}
 		adapter, err := publish.NewAdapter(stub)
-		if err != nil {
-			t.Fatalf("NewAdapter: %v", err)
-		}
+		require.NoError(t, err)
 		var wg sync.WaitGroup
 		for range 8 {
 			wg.Go(func() {
@@ -376,9 +312,7 @@ func TestAdapterErrorClassificationAndConcurrency(t *testing.T) {
 		}
 		wg.Wait()
 
-		if adapter.QueueFullDrops() != 200 {
-			t.Errorf("QueueFullDrops = %d, want 200", adapter.QueueFullDrops())
-		}
+		assert.Equal(t, int64(200), adapter.QueueFullDrops())
 	})
 }
 
@@ -396,12 +330,8 @@ func parseTraceMetrics(t *testing.T, envelopes [][]byte) map[string]map[string]a
 			var itemHeader struct {
 				Type string `json:"type"`
 			}
-			if err := json.Unmarshal(headerLine, &itemHeader); err != nil {
-				t.Fatalf("unmarshal item header %q: %v", headerLine, err)
-			}
-			if !scanner.Scan() {
-				t.Fatalf("missing payload line for item %q", itemHeader.Type)
-			}
+			require.NoError(t, json.Unmarshal(headerLine, &itemHeader), "unmarshal item header %q", headerLine)
+			require.True(t, scanner.Scan(), "missing payload line for item %q", itemHeader.Type)
 			payloadLine := scanner.Bytes()
 			if itemHeader.Type != "trace_metric" {
 				continue
@@ -409,9 +339,7 @@ func parseTraceMetrics(t *testing.T, envelopes [][]byte) map[string]map[string]a
 			var container struct {
 				Items []map[string]any `json:"items"`
 			}
-			if err := json.Unmarshal(payloadLine, &container); err != nil {
-				t.Fatalf("unmarshal trace_metric payload: %v", err)
-			}
+			require.NoError(t, json.Unmarshal(payloadLine, &container), "unmarshal trace_metric payload")
 			for _, item := range container.Items {
 				name, _ := item["name"].(string)
 				byName[name] = item
