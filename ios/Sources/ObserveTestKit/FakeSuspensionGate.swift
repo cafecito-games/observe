@@ -177,7 +177,9 @@ public final class FakeSuspensionGate: Sendable {
             case .earlyCancelled:
                 state.waiters.removeValue(forKey: waiterID)
                 state.waiterOrder.removeAll { $0 == waiterID }
-                return AttachOutcome(result: .failure(.cancelled), readyObservers: [])
+                state.totalArrivals += 1
+                return AttachOutcome(
+                    result: .failure(.cancelled), readyObservers: drainReadyArrivalObservers(in: &state))
             case .earlyReleased:
                 state.waiters.removeValue(forKey: waiterID)
                 state.waiterOrder.removeAll { $0 == waiterID }
