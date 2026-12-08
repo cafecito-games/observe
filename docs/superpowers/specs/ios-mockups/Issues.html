@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Observe — Issues</title>
+<style>
+body{margin:0;background:#0A0B0D;font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text",system-ui,sans-serif;-webkit-font-smoothing:antialiased}
+a{color:#5B8CFF;text-decoration:none}
+a:hover{color:#8FB0FF}
+</style>
+<style>
+body{display:flex;align-items:flex-start;justify-content:center;padding:24px 12px}
+.board-nav{position:fixed;left:12px;top:12px;font:600 12px/1 -apple-system,system-ui,sans-serif;color:#7E8792}
+.board-nav a{color:#7E8792}
+</style>
+</head>
+<body>
+<div class="board-nav"><a href="index.html">&larr; all boards</a></div>
+<div style="width:390px;height:844px;box-sizing:border-box;background:#0A0B0D;color:#F2F4F7;display:flex;flex-direction:column;overflow:hidden">
+
+  <div style="padding:22px 20px 0 20px">
+    <div style="display:flex;align-items:flex-end;justify-content:space-between">
+      <h1 style="margin:0;font-size:34px;line-height:40px;font-weight:700;letter-spacing:-0.02em">Issues</h1>
+      <button type="button" style="background:#1B1E24;border:1px solid #262A31;border-radius:999px;padding:6px 11px;color:#DDE2E8;font:inherit;font-size:12px;cursor:pointer;margin-bottom:6px">prod</button>
+    </div>
+    <div style="font-size:13px;color:#A2AAB5;margin-top:2px">41 unresolved · 7 new in 24h</div>
+  </div>
+
+  <div style="margin:14px 20px 0 20px;display:flex;align-items:center;gap:8px;background:#14161A;border:1px solid #262A31;border-radius:10px;padding:9px 11px">
+    <svg width="15" height="15" viewBox="0 0 15 15" aria-hidden="true" style="fill:none;stroke:#7E8792;stroke-width:1.7;stroke-linecap:round"><circle cx="6.4" cy="6.4" r="4.6"/><path d="M9.9 9.9 13.4 13.4"/></svg>
+    <span style="font-size:14px;color:#6E7681">Search titles and culprits</span>
+  </div>
+
+  <div style="display:flex;gap:5px;margin:11px 20px 0 20px;background:#14161A;border:1px solid #262A31;border-radius:10px;padding:3px">
+    <div style="flex:1;text-align:center;font-size:12px;font-weight:650;color:#F2F4F7;background:#2A2F37;border-radius:7px;padding:6px 0">Unresolved</div>
+    <div style="flex:1;text-align:center;font-size:12px;font-weight:600;color:#7E8792;padding:6px 0">Resolved</div>
+    <div style="flex:1;text-align:center;font-size:12px;font-weight:600;color:#7E8792;padding:6px 0">Ignored</div>
+  </div>
+
+  <div style="display:flex;gap:7px;margin:11px 20px 0 20px">
+    <div style="background:#191D2C;border:1px solid #2B3450;border-radius:999px;padding:5px 10px;font-size:11px;color:#9FB7FF;font-weight:600">level: error</div>
+    <div style="background:#14161A;border:1px solid #262A31;border-radius:999px;padding:5px 10px;font-size:11px;color:#A2AAB5">service: any</div>
+    <div style="background:#14161A;border:1px solid #262A31;border-radius:999px;padding:5px 10px;font-size:11px;color:#A2AAB5">last 24h</div>
+  </div>
+
+  <div style="flex:1;min-height:0;margin-top:14px;overflow:hidden">
+
+    <a href="IssueDetail.html" style="display:flex;gap:11px;padding:13px 20px;border-top:1px solid #1A1D23;color:#F2F4F7;align-items:flex-start">
+      <span style="width:7px;height:7px;border-radius:999px;background:#F4705A;display:block;margin-top:5px;flex:none"></span>
+      <div style="flex:1;min-width:0">
+        <div style="font-size:14px;font-weight:600;letter-spacing:-0.01em">TimeoutError: query exceeded 5s</div>
+        <div style="font-size:11px;color:#7E8792;margin-top:2px;font-family:ui-monospace,SFMono-Regular,monospace">checkout-api · pg.query</div>
+        <div style="font-size:11px;color:#A2AAB5;margin-top:5px">412 events · first seen 11:33 · v2.18.0</div>
+      </div>
+      <svg width="58" height="26" viewBox="0 0 58 26" role="img" aria-label="TimeoutError event rate rising sharply over 24 hours" style="flex:none;margin-top:6px">
+        <path d="M0 23 L8 24 L16 22 L24 23 L32 19 L40 13 L48 6 L58 2" fill="none" stroke="#F4705A" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"/>
+      </svg>
+    </a>
+
+    <div style="position:relative;border-top:1px solid #1A1D23;overflow:hidden">
+      <div style="position:absolute;right:0;top:0;bottom:0;width:104px;background:#1E3A31;display:flex;align-items:center;justify-content:center;gap:5px">
+        <svg width="15" height="15" viewBox="0 0 15 15" aria-hidden="true" style="fill:none;stroke:#3FC18D;stroke-width:2;stroke-linecap:round;stroke-linejoin:round"><path d="M2.6 8 6 11.4 12.4 4"/></svg>
+        <span style="font-size:12px;font-weight:650;color:#3FC18D">Resolve</span>
+      </div>
+      <a href="IssueDetail.html" style="position:relative;display:flex;gap:11px;padding:13px 20px;background:#0A0B0D;margin-right:88px;color:#F2F4F7;align-items:flex-start;box-shadow:6px 0 14px rgba(0,0,0,0.5)">
+        <span style="width:7px;height:7px;border-radius:999px;background:#F4705A;display:block;margin-top:5px;flex:none"></span>
+        <div style="flex:1;min-width:0">
+          <div style="font-size:14px;font-weight:600;letter-spacing:-0.01em">NullPointer in cart reducer</div>
+          <div style="font-size:11px;color:#7E8792;margin-top:2px;font-family:ui-monospace,SFMono-Regular,monospace">web · cart/reduce.ts:84</div>
+          <div style="font-size:11px;color:#A2AAB5;margin-top:5px">96 events · 3h ago · v2.18.0</div>
+        </div>
+      </a>
+    </div>
+
+    <a href="IssueDetail.html" style="display:flex;gap:11px;padding:13px 20px;border-top:1px solid #1A1D23;color:#F2F4F7;align-items:flex-start">
+      <span style="width:7px;height:7px;border-radius:999px;background:#E9A845;display:block;margin-top:5px;flex:none"></span>
+      <div style="flex:1;min-width:0">
+        <div style="font-size:14px;font-weight:600;letter-spacing:-0.01em">Retrying webhook delivery</div>
+        <div style="font-size:11px;color:#7E8792;margin-top:2px;font-family:ui-monospace,SFMono-Regular,monospace">worker · webhook.deliver</div>
+        <div style="font-size:11px;color:#A2AAB5;margin-top:5px">1,204 events · 11m ago · v2.17.4</div>
+      </div>
+      <svg width="58" height="26" viewBox="0 0 58 26" role="img" aria-label="Webhook retry rate steady over 24 hours" style="flex:none;margin-top:6px">
+        <path d="M0 15 L8 13 L16 16 L24 12 L32 15 L40 13 L48 14 L58 12" fill="none" stroke="#E9A845" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"/>
+      </svg>
+    </a>
+
+    <a href="IssueDetail.html" style="display:flex;gap:11px;padding:13px 20px;border-top:1px solid #1A1D23;color:#F2F4F7;align-items:flex-start">
+      <span style="width:7px;height:7px;border-radius:999px;background:#F4705A;display:block;margin-top:5px;flex:none"></span>
+      <div style="flex:1;min-width:0">
+        <div style="font-size:14px;font-weight:600;letter-spacing:-0.01em">DecodingError: unexpected null in /me</div>
+        <div style="font-size:11px;color:#7E8792;margin-top:2px;font-family:ui-monospace,SFMono-Regular,monospace">ios-app · ProfileLoader.swift:41</div>
+        <div style="font-size:11px;color:#A2AAB5;margin-top:5px">58 events · 5h ago · 1.9.2 (812)</div>
+      </div>
+      <svg width="58" height="26" viewBox="0 0 58 26" role="img" aria-label="DecodingError event rate declining over 24 hours" style="flex:none;margin-top:6px">
+        <path d="M0 6 L8 8 L16 7 L24 11 L32 14 L40 18 L48 20 L58 22" fill="none" stroke="#F4705A" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"/>
+      </svg>
+    </a>
+
+    <a href="IssueDetail.html" style="display:flex;gap:11px;padding:13px 20px;border-top:1px solid #1A1D23;border-bottom:1px solid #1A1D23;color:#F2F4F7;align-items:flex-start">
+      <span style="width:7px;height:7px;border-radius:999px;background:#7E8792;display:block;margin-top:5px;flex:none"></span>
+      <div style="flex:1;min-width:0">
+        <div style="font-size:14px;font-weight:600;letter-spacing:-0.01em">Rate limited by upstream</div>
+        <div style="font-size:11px;color:#7E8792;margin-top:2px;font-family:ui-monospace,SFMono-Regular,monospace">worker · stripe.charge</div>
+        <div style="font-size:11px;color:#A2AAB5;margin-top:5px">14 events · 9h ago · v2.17.4</div>
+      </div>
+      <svg width="58" height="26" viewBox="0 0 58 26" role="img" aria-label="Rate limit event rate low and flat over 24 hours" style="flex:none;margin-top:6px">
+        <path d="M0 21 L8 22 L16 20 L24 22 L32 21 L40 22 L48 20 L58 21" fill="none" stroke="#7E8792" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"/>
+      </svg>
+    </a>
+
+    <div style="text-align:center;font-size:11px;color:#6E7681;padding:12px 0">swipe a row to resolve or ignore</div>
+  </div>
+
+  <nav style="border-top:1px solid #1E2127;background:#0D0F12;padding:9px 6px 16px 6px;display:flex">
+    <a href="Main.html" style="flex:1;display:flex;flex-direction:column;align-items:center;gap:3px;color:#7E8792">
+      <svg width="23" height="23" viewBox="0 0 22 22" aria-hidden="true" style="fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round"><path d="M11 3.5a5 5 0 0 1 5 5v3.2l1.8 2.8H4.2L6 11.7V8.5a5 5 0 0 1 5-5z"/><path d="M9 17.4a2 2 0 0 0 4 0"/></svg>
+      <span style="font-size:10px;font-weight:500">Now</span>
+    </a>
+    <div style="flex:1;display:flex;flex-direction:column;align-items:center;gap:3px;color:#5B8CFF">
+      <svg width="23" height="23" viewBox="0 0 22 22" aria-hidden="true" style="fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round"><path d="M11 3.6 19.2 17.8H2.8z"/><path d="M11 8.8v3.6"/><path d="M11 15.3h0.01"/></svg>
+      <span style="font-size:10px;font-weight:600">Issues</span>
+    </div>
+    <a href="Logs.html" style="flex:1;display:flex;flex-direction:column;align-items:center;gap:3px;color:#7E8792">
+      <svg width="23" height="23" viewBox="0 0 22 22" aria-hidden="true" style="fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round"><path d="M3.6 6h14.8"/><path d="M3.6 11h14.8"/><path d="M3.6 16h9.4"/></svg>
+      <span style="font-size:10px;font-weight:500">Logs</span>
+    </a>
+    <a href="Metrics.html" style="flex:1;display:flex;flex-direction:column;align-items:center;gap:3px;color:#7E8792">
+      <svg width="23" height="23" viewBox="0 0 22 22" aria-hidden="true" style="fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round"><path d="M3.6 3.6v14.8h14.8"/><path d="M6.4 14.6 10 9.4l3 2.6 4.2-6.4"/></svg>
+      <span style="font-size:10px;font-weight:500">Metrics</span>
+    </a>
+    <a href="Trace.html" style="flex:1;display:flex;flex-direction:column;align-items:center;gap:3px;color:#7E8792">
+      <svg width="23" height="23" viewBox="0 0 22 22" aria-hidden="true" style="fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round"><path d="M3.4 5.6h11.2"/><path d="M6.2 11h10.4"/><path d="M9 16.4h8.6"/></svg>
+      <span style="font-size:10px;font-weight:500">Traces</span>
+    </a>
+  </nav>
+
+</div>
+</body>
+</html>

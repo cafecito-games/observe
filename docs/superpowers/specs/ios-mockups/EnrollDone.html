@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Observe — Server connected</title>
+<style>
+body{margin:0;background:#0A0B0D;font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text",system-ui,sans-serif;-webkit-font-smoothing:antialiased}
+a{color:#5B8CFF;text-decoration:none}
+a:hover{color:#8FB0FF}
+.mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+</style>
+<style>
+body{display:flex;align-items:flex-start;justify-content:center;padding:24px 12px}
+.board-nav{position:fixed;left:12px;top:12px;font:600 12px/1 -apple-system,system-ui,sans-serif;color:#7E8792}
+.board-nav a{color:#7E8792}
+</style>
+</head>
+<body>
+<div class="board-nav"><a href="index.html">&larr; all boards</a></div>
+<div style="width:390px;height:844px;box-sizing:border-box;background:#0A0B0D;color:#F2F4F7;display:flex;flex-direction:column;overflow:hidden">
+
+  <div style="padding:46px 20px 0 20px">
+    <div style="width:64px;height:64px;border-radius:999px;background:#17302A;border:1px solid #2C5848;display:flex;align-items:center;justify-content:center">
+      <svg width="30" height="30" viewBox="0 0 30 30" aria-hidden="true" style="fill:none;stroke:#5FD3A5;stroke-width:2.6;stroke-linecap:round;stroke-linejoin:round"><path d="M7 15.4 12.4 21 23 9.6"/></svg>
+    </div>
+    <h1 style="margin:16px 0 0 0;font-size:28px;line-height:33px;font-weight:700;letter-spacing:-0.02em">Connected to prod</h1>
+    <div class="mono" style="font-size:12px;color:#7E8792;margin-top:5px">https://observe.lhr:8081</div>
+  </div>
+
+  <div style="margin:20px 20px 0 20px;background:#14161A;border:1px solid #262A31;border-radius:12px;overflow:hidden">
+    <div style="display:flex;align-items:center;justify-content:space-between;padding:11px 13px;border-bottom:1px solid #1E2127">
+      <span style="font-size:12px;color:#7E8792">Token</span>
+      <span class="mono" style="font-size:12px;color:#DDE2E8">obs_dev_8f3b… · read-only</span>
+    </div>
+    <div style="display:flex;align-items:center;justify-content:space-between;padding:11px 13px;border-bottom:1px solid #1E2127">
+      <span style="font-size:12px;color:#7E8792">Expires</span>
+      <span style="font-size:12px;color:#DDE2E8">in 90 days · renews on use</span>
+    </div>
+    <div style="display:flex;align-items:center;justify-content:space-between;padding:11px 13px;border-bottom:1px solid #1E2127">
+      <span style="font-size:12px;color:#7E8792">Certificate</span>
+      <span class="mono" style="font-size:12px;color:#5FD3A5">pinned · sha256:a1b2c3…</span>
+    </div>
+    <div style="display:flex;align-items:center;justify-content:space-between;padding:11px 13px">
+      <span style="font-size:12px;color:#7E8792">Stored in</span>
+      <span style="font-size:12px;color:#DDE2E8">Keychain · this device only</span>
+    </div>
+  </div>
+
+  <div style="padding:0 20px">
+    <div style="font-size:11px;letter-spacing:0.08em;color:#7E8792;font-weight:600;margin:20px 0 9px 0">THIS DEVICE MAY</div>
+
+    <div style="display:flex;align-items:center;gap:9px;padding:6px 0">
+      <svg width="15" height="15" viewBox="0 0 15 15" aria-hidden="true" style="fill:none;stroke:#5FD3A5;stroke-width:2.1;stroke-linecap:round;stroke-linejoin:round;flex:none"><path d="M3 7.8 6.2 11 12 4.2"/></svg>
+      <span style="font-size:13px;color:#DDE2E8">Query metrics, logs, traces and sessions</span>
+    </div>
+    <div style="display:flex;align-items:center;gap:9px;padding:6px 0">
+      <svg width="15" height="15" viewBox="0 0 15 15" aria-hidden="true" style="fill:none;stroke:#5FD3A5;stroke-width:2.1;stroke-linecap:round;stroke-linejoin:round;flex:none"><path d="M3 7.8 6.2 11 12 4.2"/></svg>
+      <span style="font-size:13px;color:#DDE2E8">Resolve and ignore issues</span>
+    </div>
+    <div style="display:flex;align-items:center;gap:9px;padding:6px 0">
+      <svg width="15" height="15" viewBox="0 0 15 15" aria-hidden="true" style="fill:none;stroke:#5FD3A5;stroke-width:2.1;stroke-linecap:round;stroke-linejoin:round;flex:none"><path d="M3 7.8 6.2 11 12 4.2"/></svg>
+      <span style="font-size:13px;color:#DDE2E8">Receive alert pushes for firing rules</span>
+    </div>
+    <div style="display:flex;align-items:center;gap:9px;padding:6px 0">
+      <svg width="15" height="15" viewBox="0 0 15 15" aria-hidden="true" style="fill:none;stroke:#6E7681;stroke-width:2.1;stroke-linecap:round;flex:none"><path d="M3.4 7.5h8.2"/></svg>
+      <span style="font-size:13px;color:#7E8792">Change alert rules or server config</span>
+    </div>
+
+    <div style="font-size:11px;letter-spacing:0.08em;color:#7E8792;font-weight:600;margin:18px 0 9px 0">PROJECTS · 4</div>
+    <div style="display:flex;flex-wrap:wrap;gap:6px">
+      <div class="mono" style="background:#14161A;border:1px solid #262A31;border-radius:7px;padding:5px 9px;font-size:11px;color:#C3CAD3">checkout-api</div>
+      <div class="mono" style="background:#14161A;border:1px solid #262A31;border-radius:7px;padding:5px 9px;font-size:11px;color:#C3CAD3">web</div>
+      <div class="mono" style="background:#14161A;border:1px solid #262A31;border-radius:7px;padding:5px 9px;font-size:11px;color:#C3CAD3">worker</div>
+      <div class="mono" style="background:#14161A;border:1px solid #262A31;border-radius:7px;padding:5px 9px;font-size:11px;color:#C3CAD3">ios-app</div>
+    </div>
+  </div>
+
+  <div style="flex:1"></div>
+
+  <div style="padding:0 20px 20px 20px">
+    <a href="Main.html" style="display:block;background:#5B8CFF;border-radius:13px;padding:15px 0;text-align:center;color:#0A0B0D;font-size:16px;font-weight:700">Start triaging</a>
+    <div style="text-align:center;margin-top:14px">
+      <a href="Enroll.html" style="font-size:14px;font-weight:600">Add another server</a>
+    </div>
+  </div>
+
+</div>
+</body>
+</html>

@@ -1,0 +1,169 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Observe — Trace waterfall</title>
+<style>
+body{margin:0;background:#0A0B0D;font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text",system-ui,sans-serif;-webkit-font-smoothing:antialiased}
+a{color:#5B8CFF;text-decoration:none}
+a:hover{color:#8FB0FF}
+.mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+</style>
+<style>
+body{display:flex;align-items:flex-start;justify-content:center;padding:24px 12px}
+.board-nav{position:fixed;left:12px;top:12px;font:600 12px/1 -apple-system,system-ui,sans-serif;color:#7E8792}
+.board-nav a{color:#7E8792}
+</style>
+</head>
+<body>
+<div class="board-nav"><a href="index.html">&larr; all boards</a></div>
+<div style="width:390px;height:844px;box-sizing:border-box;background:#0A0B0D;color:#F2F4F7;display:flex;flex-direction:column;overflow:hidden">
+
+  <div style="display:flex;align-items:center;justify-content:space-between;padding:16px 16px 8px 12px">
+    <a href="Logs.html" style="display:flex;align-items:center;gap:3px;font-size:16px;color:#5B8CFF">
+      <svg width="11" height="18" viewBox="0 0 11 18" aria-hidden="true" style="fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round"><path d="M8.5 2 2 9l6.5 7"/></svg>
+      Logs
+    </a>
+    <button type="button" aria-label="Copy trace id" style="background:none;border:0;padding:4px;cursor:pointer;color:#A2AAB5">
+      <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true" style="fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round"><rect x="6.4" y="6.4" width="9.2" height="9.2" rx="2"/><path d="M11.6 3.4H4.4a1 1 0 0 0-1 1v7.2"/></svg>
+    </button>
+  </div>
+
+  <div style="padding:0 20px">
+    <h1 style="margin:0;font-size:22px;line-height:27px;font-weight:700;letter-spacing:-0.02em">POST /checkout</h1>
+    <div style="display:flex;align-items:baseline;gap:8px;margin-top:4px">
+      <span style="font-size:19px;font-weight:650;color:#FF8E7C">1,284 ms</span>
+      <span class="mono" style="font-size:11px;color:#7E8792">4f2a91be…c81</span>
+    </div>
+  </div>
+
+  <div style="display:flex;gap:6px;margin:11px 20px 0 20px">
+    <div style="background:#14161A;border:1px solid #262A31;border-radius:999px;padding:4px 10px;font-size:11px;color:#A2AAB5">9 spans</div>
+    <div style="background:#14161A;border:1px solid #262A31;border-radius:999px;padding:4px 10px;font-size:11px;color:#A2AAB5">3 services</div>
+    <div style="background:#2A1A1C;border:1px solid #4A2B2E;border-radius:999px;padding:4px 10px;font-size:11px;color:#FF8E7C;font-weight:600">1 error</div>
+  </div>
+
+  <div style="display:flex;margin:14px 20px 0 20px;padding-bottom:5px;border-bottom:1px solid #1E2127">
+    <div style="width:130px;flex:none;font-size:9px;letter-spacing:0.07em;color:#7E8792;font-weight:600">SPAN</div>
+    <div style="width:158px;flex:none;position:relative;height:12px;margin-left:6px">
+      <span class="mono" style="position:absolute;left:0;top:0;font-size:9px;color:#7E8792">0</span>
+      <span class="mono" style="position:absolute;left:46px;top:0;font-size:9px;color:#7E8792">400</span>
+      <span class="mono" style="position:absolute;left:95px;top:0;font-size:9px;color:#7E8792">800</span>
+      <span class="mono" style="position:absolute;right:0;top:0;font-size:9px;color:#7E8792">1.2s</span>
+    </div>
+    <div style="flex:1;text-align:right;font-size:9px;letter-spacing:0.07em;color:#7E8792;font-weight:600">MS</div>
+  </div>
+
+  <div style="flex:1;min-height:0;padding:0 20px">
+
+    <div style="display:flex;align-items:center;padding:7px 0">
+      <div class="mono" style="width:130px;flex:none;font-size:11px;color:#F2F4F7;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">http.server</div>
+      <div style="width:158px;flex:none;margin-left:6px;height:9px;background:#15181D;border-radius:3px;position:relative"><div style="position:absolute;left:0;width:158px;height:9px;background:#5B8CFF;border-radius:3px"></div></div>
+      <div class="mono" style="flex:1;text-align:right;font-size:11px;color:#C3CAD3">1284</div>
+    </div>
+
+    <div style="display:flex;align-items:center;padding:7px 0">
+      <div class="mono" style="width:130px;flex:none;font-size:11px;color:#A2AAB5;padding-left:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">auth.verify</div>
+      <div style="width:158px;flex:none;margin-left:6px;height:9px;background:#15181D;border-radius:3px;position:relative"><div style="position:absolute;left:1px;width:4px;height:9px;background:#9FE8C8;border-radius:3px"></div></div>
+      <div class="mono" style="flex:1;text-align:right;font-size:11px;color:#8A929D">34</div>
+    </div>
+
+    <div style="display:flex;align-items:center;padding:7px 0">
+      <div class="mono" style="width:130px;flex:none;font-size:11px;color:#A2AAB5;padding-left:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">cart.load</div>
+      <div style="width:158px;flex:none;margin-left:6px;height:9px;background:#15181D;border-radius:3px;position:relative"><div style="position:absolute;left:5px;width:7px;height:9px;background:#9FE8C8;border-radius:3px"></div></div>
+      <div class="mono" style="flex:1;text-align:right;font-size:11px;color:#8A929D">52</div>
+    </div>
+
+    <div style="display:flex;align-items:center;padding:7px 0">
+      <div class="mono" style="width:130px;flex:none;font-size:11px;color:#A2AAB5;padding-left:22px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">pg.query</div>
+      <div style="width:158px;flex:none;margin-left:6px;height:9px;background:#15181D;border-radius:3px;position:relative"><div style="position:absolute;left:6px;width:5px;height:9px;background:#9FE8C8;border-radius:3px"></div></div>
+      <div class="mono" style="flex:1;text-align:right;font-size:11px;color:#8A929D">42</div>
+    </div>
+
+    <div style="display:flex;align-items:center;padding:7px 0">
+      <div class="mono" style="width:130px;flex:none;font-size:11px;color:#A2AAB5;padding-left:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">orders.fetch</div>
+      <div style="width:158px;flex:none;margin-left:6px;height:9px;background:#15181D;border-radius:3px;position:relative"><div style="position:absolute;left:12px;width:140px;height:9px;background:#5B8CFF;border-radius:3px"></div></div>
+      <div class="mono" style="flex:1;text-align:right;font-size:11px;color:#C3CAD3">1140</div>
+    </div>
+
+    <div style="display:flex;align-items:center;padding:7px 8px;margin:0 -8px;background:#141017;border-radius:8px;border-left:2px solid #F4705A">
+      <div class="mono" style="width:124px;flex:none;font-size:11px;color:#FF8E7C;font-weight:600;padding-left:20px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">pg.query</div>
+      <div style="width:158px;flex:none;margin-left:6px;height:9px;background:#15181D;border-radius:3px;position:relative"><div style="position:absolute;left:14px;width:138px;height:9px;background:#F4705A;border-radius:3px"></div></div>
+      <div class="mono" style="flex:1;text-align:right;font-size:11px;color:#FF8E7C;font-weight:600">1120</div>
+    </div>
+
+    <div style="display:flex;align-items:center;padding:7px 0">
+      <div class="mono" style="width:130px;flex:none;font-size:11px;color:#A2AAB5;padding-left:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">stripe.charge</div>
+      <div style="width:158px;flex:none;margin-left:6px;height:9px;background:#15181D;border-radius:3px;position:relative"><div style="position:absolute;left:152px;width:4px;height:9px;background:#E9A845;border-radius:3px"></div></div>
+      <div class="mono" style="flex:1;text-align:right;font-size:11px;color:#8A929D">28</div>
+    </div>
+
+    <div style="display:flex;align-items:center;padding:7px 0">
+      <div class="mono" style="width:130px;flex:none;font-size:11px;color:#A2AAB5;padding-left:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">render</div>
+      <div style="width:158px;flex:none;margin-left:6px;height:9px;background:#15181D;border-radius:3px;position:relative"><div style="position:absolute;left:155px;width:3px;height:9px;background:#9FE8C8;border-radius:3px"></div></div>
+      <div class="mono" style="flex:1;text-align:right;font-size:11px;color:#8A929D">8</div>
+    </div>
+
+    <div style="display:flex;align-items:center;padding:7px 0">
+      <div class="mono" style="width:130px;flex:none;font-size:11px;color:#A2AAB5;padding-left:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">cache.set</div>
+      <div style="width:158px;flex:none;margin-left:6px;height:9px;background:#15181D;border-radius:3px;position:relative"><div style="position:absolute;left:156px;width:2px;height:9px;background:#9FE8C8;border-radius:3px"></div></div>
+      <div class="mono" style="flex:1;text-align:right;font-size:11px;color:#8A929D">4</div>
+    </div>
+
+    <div style="display:flex;align-items:center;padding:7px 0">
+      <div class="mono" style="width:130px;flex:none;font-size:11px;color:#A2AAB5;padding-left:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">audit.emit</div>
+      <div style="width:158px;flex:none;margin-left:6px;height:9px;background:#15181D;border-radius:3px;position:relative"><div style="position:absolute;left:157px;width:2px;height:9px;background:#9FE8C8;border-radius:3px"></div></div>
+      <div class="mono" style="flex:1;text-align:right;font-size:11px;color:#8A929D">3</div>
+    </div>
+
+    <div style="display:flex;align-items:center;gap:14px;padding:11px 0 3px 0;border-top:1px solid #1A1D23;margin-top:7px">
+      <div style="display:flex;align-items:center;gap:6px"><span style="width:8px;height:8px;border-radius:2px;background:#5B8CFF;display:block"></span><span class="mono" style="font-size:10px;color:#8A929D">checkout-api</span></div>
+      <div style="display:flex;align-items:center;gap:6px"><span style="width:8px;height:8px;border-radius:2px;background:#9FE8C8;display:block"></span><span class="mono" style="font-size:10px;color:#8A929D">postgres</span></div>
+      <div style="display:flex;align-items:center;gap:6px"><span style="width:8px;height:8px;border-radius:2px;background:#E9A845;display:block"></span><span class="mono" style="font-size:10px;color:#8A929D">stripe</span></div>
+    </div>
+
+    <div style="background:#101216;border:1px solid #21252C;border-radius:11px;padding:11px 12px;margin-top:11px">
+      <div style="display:flex;align-items:center;justify-content:space-between">
+        <div class="mono" style="font-size:12px;font-weight:600;color:#F2F4F7">pg.query · 1120 ms</div>
+        <span style="font-size:9px;font-weight:700;letter-spacing:0.06em;color:#FF8E7C">ERROR</span>
+      </div>
+      <div style="display:flex;flex-wrap:wrap;gap:5px;margin-top:9px">
+        <div class="mono" style="background:#181B21;border:1px solid #262A31;border-radius:6px;padding:3px 7px;font-size:10px;color:#A2AAB5">db.system=postgres</div>
+        <div class="mono" style="background:#181B21;border:1px solid #262A31;border-radius:6px;padding:3px 7px;font-size:10px;color:#A2AAB5">db.pool.waiters=7</div>
+        <div class="mono" style="background:#181B21;border:1px solid #262A31;border-radius:6px;padding:3px 7px;font-size:10px;color:#A2AAB5">stmt=orders_fetch</div>
+      </div>
+      <div style="display:flex;gap:16px;margin-top:10px">
+        <a href="Logs.html" style="font-size:12px;font-weight:600">Logs in this span · 6</a>
+        <a href="IssueDetail.html" style="font-size:12px;font-weight:600">Issue</a>
+      </div>
+    </div>
+
+  </div>
+
+  <nav style="border-top:1px solid #1E2127;background:#0D0F12;padding:9px 6px 16px 6px;display:flex">
+    <a href="Main.html" style="flex:1;display:flex;flex-direction:column;align-items:center;gap:3px;color:#7E8792">
+      <svg width="23" height="23" viewBox="0 0 22 22" aria-hidden="true" style="fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round"><path d="M11 3.5a5 5 0 0 1 5 5v3.2l1.8 2.8H4.2L6 11.7V8.5a5 5 0 0 1 5-5z"/><path d="M9 17.4a2 2 0 0 0 4 0"/></svg>
+      <span style="font-size:10px;font-weight:500">Now</span>
+    </a>
+    <a href="Issues.html" style="flex:1;display:flex;flex-direction:column;align-items:center;gap:3px;color:#7E8792">
+      <svg width="23" height="23" viewBox="0 0 22 22" aria-hidden="true" style="fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round"><path d="M11 3.6 19.2 17.8H2.8z"/><path d="M11 8.8v3.6"/><path d="M11 15.3h0.01"/></svg>
+      <span style="font-size:10px;font-weight:500">Issues</span>
+    </a>
+    <a href="Logs.html" style="flex:1;display:flex;flex-direction:column;align-items:center;gap:3px;color:#7E8792">
+      <svg width="23" height="23" viewBox="0 0 22 22" aria-hidden="true" style="fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round"><path d="M3.6 6h14.8"/><path d="M3.6 11h14.8"/><path d="M3.6 16h9.4"/></svg>
+      <span style="font-size:10px;font-weight:500">Logs</span>
+    </a>
+    <a href="Metrics.html" style="flex:1;display:flex;flex-direction:column;align-items:center;gap:3px;color:#7E8792">
+      <svg width="23" height="23" viewBox="0 0 22 22" aria-hidden="true" style="fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round"><path d="M3.6 3.6v14.8h14.8"/><path d="M6.4 14.6 10 9.4l3 2.6 4.2-6.4"/></svg>
+      <span style="font-size:10px;font-weight:500">Metrics</span>
+    </a>
+    <div style="flex:1;display:flex;flex-direction:column;align-items:center;gap:3px;color:#5B8CFF">
+      <svg width="23" height="23" viewBox="0 0 22 22" aria-hidden="true" style="fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round"><path d="M3.4 5.6h11.2"/><path d="M6.2 11h10.4"/><path d="M9 16.4h8.6"/></svg>
+      <span style="font-size:10px;font-weight:600">Traces</span>
+    </div>
+  </nav>
+
+</div>
+</body>
+</html>

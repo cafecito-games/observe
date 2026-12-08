@@ -1,0 +1,158 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Observe — Logs</title>
+<style>
+body{margin:0;background:#0A0B0D;font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text",system-ui,sans-serif;-webkit-font-smoothing:antialiased}
+a{color:#5B8CFF;text-decoration:none}
+a:hover{color:#8FB0FF}
+.lg{font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+</style>
+<style>
+body{display:flex;align-items:flex-start;justify-content:center;padding:24px 12px}
+.board-nav{position:fixed;left:12px;top:12px;font:600 12px/1 -apple-system,system-ui,sans-serif;color:#7E8792}
+.board-nav a{color:#7E8792}
+</style>
+</head>
+<body>
+<div class="board-nav"><a href="index.html">&larr; all boards</a></div>
+<div style="width:390px;height:844px;box-sizing:border-box;background:#0A0B0D;color:#F2F4F7;display:flex;flex-direction:column;overflow:hidden">
+
+  <div style="padding:22px 20px 0 20px">
+    <div style="display:flex;align-items:flex-end;justify-content:space-between">
+      <h1 style="margin:0;font-size:34px;line-height:40px;font-weight:700;letter-spacing:-0.02em">Logs</h1>
+      <button type="button" style="display:flex;align-items:center;gap:6px;background:#2A1A1C;border:1px solid #4A2B2E;border-radius:999px;padding:6px 11px;color:#FF8E7C;font:inherit;font-size:12px;font-weight:650;cursor:pointer;margin-bottom:6px">
+        <span style="width:6px;height:6px;border-radius:999px;background:#F4705A;display:block"></span>
+        TAILING
+      </button>
+    </div>
+    <div style="font-size:13px;color:#A2AAB5;margin-top:2px">87 matches in the last 15m · 12/s</div>
+  </div>
+
+  <div style="margin:13px 20px 0 20px;display:flex;align-items:center;gap:8px;background:#14161A;border:1px solid #2B3450;border-radius:10px;padding:9px 11px">
+    <svg width="15" height="15" viewBox="0 0 15 15" aria-hidden="true" style="fill:none;stroke:#7E8792;stroke-width:1.7;stroke-linecap:round;flex:none"><circle cx="6.4" cy="6.4" r="4.6"/><path d="M9.9 9.9 13.4 13.4"/></svg>
+    <span class="lg" style="font-size:12px;color:#C3CAD3">service:checkout-api timeout</span>
+    <button type="button" aria-label="Clear search" style="margin-left:auto;background:none;border:0;padding:0;cursor:pointer;color:#6E7681;display:flex">
+      <svg width="13" height="13" viewBox="0 0 13 13" aria-hidden="true" style="fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round"><path d="M3 3l7 7M10 3l-7 7"/></svg>
+    </button>
+  </div>
+
+  <div style="display:flex;gap:6px;margin:10px 20px 0 20px">
+    <div style="background:#2A1A1C;border:1px solid #4A2B2E;border-radius:999px;padding:5px 10px;font-size:11px;color:#FF8E7C;font-weight:650">error</div>
+    <div style="background:#262016;border:1px solid #3F3420;border-radius:999px;padding:5px 10px;font-size:11px;color:#E9A845;font-weight:650">warn</div>
+    <div style="background:#14161A;border:1px solid #262A31;border-radius:999px;padding:5px 10px;font-size:11px;color:#6E7681">info</div>
+    <div style="background:#14161A;border:1px solid #262A31;border-radius:999px;padding:5px 10px;font-size:11px;color:#6E7681">debug</div>
+    <div style="background:#14161A;border:1px solid #262A31;border-radius:999px;padding:5px 10px;font-size:11px;color:#A2AAB5">prod</div>
+  </div>
+
+  <svg width="350" height="30" viewBox="0 0 350 30" role="img" aria-label="Matching log volume over the last 15 minutes, rising sharply at the end" style="display:block;margin:12px 20px 0 20px">
+    <rect x="0" y="22" width="9" height="8" rx="1.5" fill="#3C4450"/><rect x="11.7" y="24" width="9" height="6" rx="1.5" fill="#3C4450"/><rect x="23.4" y="21" width="9" height="9" rx="1.5" fill="#3C4450"/><rect x="35.1" y="23" width="9" height="7" rx="1.5" fill="#3C4450"/><rect x="46.8" y="20" width="9" height="10" rx="1.5" fill="#3C4450"/><rect x="58.5" y="22" width="9" height="8" rx="1.5" fill="#3C4450"/><rect x="70.2" y="19" width="9" height="11" rx="1.5" fill="#3C4450"/><rect x="81.9" y="21" width="9" height="9" rx="1.5" fill="#3C4450"/><rect x="93.6" y="22" width="9" height="8" rx="1.5" fill="#3C4450"/><rect x="105.3" y="18" width="9" height="12" rx="1.5" fill="#3C4450"/><rect x="117" y="20" width="9" height="10" rx="1.5" fill="#3C4450"/><rect x="128.7" y="21" width="9" height="9" rx="1.5" fill="#3C4450"/><rect x="140.4" y="17" width="9" height="13" rx="1.5" fill="#3C4450"/><rect x="152.1" y="19" width="9" height="11" rx="1.5" fill="#3C4450"/><rect x="163.8" y="20" width="9" height="10" rx="1.5" fill="#3C4450"/><rect x="175.5" y="16" width="9" height="14" rx="1.5" fill="#E9A845"/><rect x="187.2" y="18" width="9" height="12" rx="1.5" fill="#E9A845"/><rect x="198.9" y="14" width="9" height="16" rx="1.5" fill="#E9A845"/><rect x="210.6" y="11" width="9" height="19" rx="1.5" fill="#F4705A"/><rect x="222.3" y="9" width="9" height="21" rx="1.5" fill="#F4705A"/><rect x="234" y="6" width="9" height="24" rx="1.5" fill="#F4705A"/><rect x="245.7" y="4" width="9" height="26" rx="1.5" fill="#F4705A"/><rect x="257.4" y="3" width="9" height="27" rx="1.5" fill="#F4705A"/><rect x="269.1" y="5" width="9" height="25" rx="1.5" fill="#F4705A"/><rect x="280.8" y="2" width="9" height="28" rx="1.5" fill="#F4705A"/><rect x="292.5" y="4" width="9" height="26" rx="1.5" fill="#F4705A"/><rect x="304.2" y="1" width="9" height="29" rx="1.5" fill="#F4705A"/><rect x="315.9" y="3" width="9" height="27" rx="1.5" fill="#F4705A"/><rect x="327.6" y="0" width="9" height="30" rx="1.5" fill="#F4705A"/><rect x="339.3" y="2" width="9" height="28" rx="1.5" fill="#F4705A"/>
+  </svg>
+
+  <div style="flex:1;min-height:0;margin-top:12px;overflow:hidden">
+
+    <div style="padding:8px 20px;border-top:1px solid #1A1D23;display:flex;gap:9px">
+      <span class="lg" style="font-size:10px;color:#6E7681;flex:none;padding-top:2px">48:02.411</span>
+      <span style="font-size:9px;font-weight:700;letter-spacing:0.06em;color:#FF8E7C;flex:none;padding-top:3px">ERR</span>
+      <span class="lg" style="font-size:11.5px;line-height:17px;color:#DDE2E8">pg: query exceeded 5s <span style="color:#6E7681">pool=exhausted</span></span>
+    </div>
+
+    <div style="padding:8px 20px 11px 20px;border-top:1px solid #1A1D23;background:#111318;border-left:2px solid #5B8CFF">
+      <div style="display:flex;gap:9px">
+        <span class="lg" style="font-size:10px;color:#6E7681;flex:none;padding-top:2px">48:02.410</span>
+        <span style="font-size:9px;font-weight:700;letter-spacing:0.06em;color:#FF8E7C;flex:none;padding-top:3px">ERR</span>
+        <span class="lg" style="font-size:11.5px;line-height:17px;color:#F2F4F7">checkout: submit failed <span style="color:#6E7681">order=ord_8821</span></span>
+      </div>
+      <div style="display:flex;flex-wrap:wrap;gap:5px;margin:9px 0 0 44px">
+        <div class="lg" style="background:#181B21;border:1px solid #262A31;border-radius:6px;padding:3px 7px;font-size:10px;color:#A2AAB5">server=lhr-api-3</div>
+        <div class="lg" style="background:#181B21;border:1px solid #262A31;border-radius:6px;padding:3px 7px;font-size:10px;color:#A2AAB5">release=v2.18.0</div>
+        <div class="lg" style="background:#181B21;border:1px solid #262A31;border-radius:6px;padding:3px 7px;font-size:10px;color:#A2AAB5">db.pool=exhausted</div>
+      </div>
+      <div style="display:flex;gap:16px;margin:9px 0 0 44px">
+        <a href="Trace.html" style="font-size:12px;font-weight:600">Open trace 4f2a…c81</a>
+        <a href="IssueDetail.html" style="font-size:12px;font-weight:600">Open issue</a>
+      </div>
+    </div>
+
+    <div style="padding:8px 20px;border-top:1px solid #1A1D23;display:flex;gap:9px">
+      <span class="lg" style="font-size:10px;color:#6E7681;flex:none;padding-top:2px">48:01.998</span>
+      <span style="font-size:9px;font-weight:700;letter-spacing:0.06em;color:#E9A845;flex:none;padding-top:3px">WRN</span>
+      <span class="lg" style="font-size:11.5px;line-height:17px;color:#DDE2E8">pg: pool wait 1.2s <span style="color:#6E7681">acquired=false</span></span>
+    </div>
+
+    <div style="padding:8px 20px;border-top:1px solid #1A1D23;display:flex;gap:9px">
+      <span class="lg" style="font-size:10px;color:#6E7681;flex:none;padding-top:2px">48:01.774</span>
+      <span style="font-size:9px;font-weight:700;letter-spacing:0.06em;color:#FF8E7C;flex:none;padding-top:3px">ERR</span>
+      <span class="lg" style="font-size:11.5px;line-height:17px;color:#DDE2E8">pg: query exceeded 5s <span style="color:#6E7681">stmt=orders_fetch</span></span>
+    </div>
+
+    <div style="padding:8px 20px;border-top:1px solid #1A1D23;display:flex;gap:9px">
+      <span class="lg" style="font-size:10px;color:#6E7681;flex:none;padding-top:2px">48:01.520</span>
+      <span style="font-size:9px;font-weight:700;letter-spacing:0.06em;color:#E9A845;flex:none;padding-top:3px">WRN</span>
+      <span class="lg" style="font-size:11.5px;line-height:17px;color:#DDE2E8">checkout: retry 2 of 3 <span style="color:#6E7681">order=ord_8821</span></span>
+    </div>
+
+    <div style="padding:8px 20px;border-top:1px solid #1A1D23;display:flex;gap:9px">
+      <span class="lg" style="font-size:10px;color:#6E7681;flex:none;padding-top:2px">48:01.004</span>
+      <span style="font-size:9px;font-weight:700;letter-spacing:0.06em;color:#FF8E7C;flex:none;padding-top:3px">ERR</span>
+      <span class="lg" style="font-size:11.5px;line-height:17px;color:#DDE2E8">pg: query exceeded 5s <span style="color:#6E7681">pool=exhausted</span></span>
+    </div>
+
+    <div style="padding:8px 20px;border-top:1px solid #1A1D23;border-bottom:1px solid #1A1D23;display:flex;gap:9px">
+      <span class="lg" style="font-size:10px;color:#6E7681;flex:none;padding-top:2px">48:00.661</span>
+      <span style="font-size:9px;font-weight:700;letter-spacing:0.06em;color:#E9A845;flex:none;padding-top:3px">WRN</span>
+      <span class="lg" style="font-size:11.5px;line-height:17px;color:#DDE2E8">pg: pool wait 0.9s <span style="color:#6E7681">waiters=7</span></span>
+    </div>
+
+    <div style="padding:8px 20px;border-top:1px solid #1A1D23;display:flex;gap:9px">
+      <span class="lg" style="font-size:10px;color:#6E7681;flex:none;padding-top:2px">48:00.212</span>
+      <span style="font-size:9px;font-weight:700;letter-spacing:0.06em;color:#FF8E7C;flex:none;padding-top:3px">ERR</span>
+      <span class="lg" style="font-size:11.5px;line-height:17px;color:#DDE2E8">checkout: submit failed <span style="color:#6E7681">order=ord_8820</span></span>
+    </div>
+
+    <div style="padding:8px 20px;border-top:1px solid #1A1D23;display:flex;gap:9px">
+      <span class="lg" style="font-size:10px;color:#6E7681;flex:none;padding-top:2px">47:59.884</span>
+      <span style="font-size:9px;font-weight:700;letter-spacing:0.06em;color:#E9A845;flex:none;padding-top:3px">WRN</span>
+      <span class="lg" style="font-size:11.5px;line-height:17px;color:#DDE2E8">pg: pool wait 1.4s <span style="color:#6E7681">waiters=9</span></span>
+    </div>
+
+    <div style="padding:8px 20px;border-top:1px solid #1A1D23;border-bottom:1px solid #1A1D23;display:flex;gap:9px">
+      <span class="lg" style="font-size:10px;color:#6E7681;flex:none;padding-top:2px">47:59.401</span>
+      <span style="font-size:9px;font-weight:700;letter-spacing:0.06em;color:#FF8E7C;flex:none;padding-top:3px">ERR</span>
+      <span class="lg" style="font-size:11.5px;line-height:17px;color:#DDE2E8">pg: query exceeded 5s <span style="color:#6E7681">stmt=orders_fetch</span></span>
+    </div>
+
+    <div style="display:flex;align-items:center;gap:7px;padding:10px 20px">
+      <span class="lg" style="font-size:11px;color:#3FC18D">streaming</span>
+      <span style="width:7px;height:13px;background:#3FC18D;display:block"></span>
+    </div>
+  </div>
+
+  <nav style="border-top:1px solid #1E2127;background:#0D0F12;padding:9px 6px 16px 6px;display:flex">
+    <a href="Main.html" style="flex:1;display:flex;flex-direction:column;align-items:center;gap:3px;color:#7E8792">
+      <svg width="23" height="23" viewBox="0 0 22 22" aria-hidden="true" style="fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round"><path d="M11 3.5a5 5 0 0 1 5 5v3.2l1.8 2.8H4.2L6 11.7V8.5a5 5 0 0 1 5-5z"/><path d="M9 17.4a2 2 0 0 0 4 0"/></svg>
+      <span style="font-size:10px;font-weight:500">Now</span>
+    </a>
+    <a href="Issues.html" style="flex:1;display:flex;flex-direction:column;align-items:center;gap:3px;color:#7E8792">
+      <svg width="23" height="23" viewBox="0 0 22 22" aria-hidden="true" style="fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round"><path d="M11 3.6 19.2 17.8H2.8z"/><path d="M11 8.8v3.6"/><path d="M11 15.3h0.01"/></svg>
+      <span style="font-size:10px;font-weight:500">Issues</span>
+    </a>
+    <div style="flex:1;display:flex;flex-direction:column;align-items:center;gap:3px;color:#5B8CFF">
+      <svg width="23" height="23" viewBox="0 0 22 22" aria-hidden="true" style="fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round"><path d="M3.6 6h14.8"/><path d="M3.6 11h14.8"/><path d="M3.6 16h9.4"/></svg>
+      <span style="font-size:10px;font-weight:600">Logs</span>
+    </div>
+    <a href="Metrics.html" style="flex:1;display:flex;flex-direction:column;align-items:center;gap:3px;color:#7E8792">
+      <svg width="23" height="23" viewBox="0 0 22 22" aria-hidden="true" style="fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round"><path d="M3.6 3.6v14.8h14.8"/><path d="M6.4 14.6 10 9.4l3 2.6 4.2-6.4"/></svg>
+      <span style="font-size:10px;font-weight:500">Metrics</span>
+    </a>
+    <a href="Trace.html" style="flex:1;display:flex;flex-direction:column;align-items:center;gap:3px;color:#7E8792">
+      <svg width="23" height="23" viewBox="0 0 22 22" aria-hidden="true" style="fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round"><path d="M3.4 5.6h11.2"/><path d="M6.2 11h10.4"/><path d="M9 16.4h8.6"/></svg>
+      <span style="font-size:10px;font-weight:500">Traces</span>
+    </a>
+  </nav>
+
+</div>
+</body>
+</html>
