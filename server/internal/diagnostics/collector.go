@@ -621,8 +621,15 @@ func extractSafeContexts(contextsMap map[string]any, activeScrubber *scrubber) m
 	if len(contextsMap) == 0 {
 		return nil
 	}
+	names := make([]string, 0, len(contextsMap))
+	for contextName := range contextsMap {
+		names = append(names, contextName)
+	}
+	slices.Sort(names)
+
 	result := make(map[string]map[string]any)
-	for contextName, rawContext := range contextsMap {
+	for _, contextName := range names {
+		rawContext := contextsMap[contextName]
 		lowerName := strings.ToLower(strings.TrimSpace(contextName))
 		if lowerName == "" || lowerName == "trace" {
 			continue
@@ -631,9 +638,10 @@ func extractSafeContexts(contextsMap map[string]any, activeScrubber *scrubber) m
 		if !ok || len(nestedMap) == 0 {
 			continue
 		}
+		scrubbedName := activeScrubber.scrubString(contextName)
 		scrubbed := activeScrubber.scrubAnyMap(nestedMap, 0)
 		if len(scrubbed) > 0 {
-			result[contextName] = scrubbed
+			result[scrubbedName] = scrubbed
 		}
 	}
 	if len(result) == 0 {

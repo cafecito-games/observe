@@ -852,7 +852,18 @@ func TestMetadataFieldScrubbing(t *testing.T) {
 			ExceptionType:  "MetadataLeakError",
 			ExceptionValue: "boom",
 			TraceID:        traceID,
-			RawPayload:     json.RawMessage(`{"event_id":"evt-meta-secret"}`),
+			Tags: map[string]string{
+				"Authorization: Bearer ghp_TAGKEYSECRET1234567890123456": "present",
+			},
+			RawPayload: json.RawMessage(`{
+				"event_id": "evt-meta-secret",
+				"contexts": {
+					"Authorization: Bearer ctxkey-secret-4444": {"field": "ok"}
+				},
+				"extra": {
+					"token=extrakey-secret-5555": "val"
+				}
+			}`),
 		}},
 		Transactions: []model.TransactionRecord{{
 			EventID:    "tx-meta-1",
@@ -918,6 +929,9 @@ func TestMetadataFieldScrubbing(t *testing.T) {
 		"logsrv-secret-0000",
 		"fbrel-secret-1212",
 		"fbenv-secret-3434",
+		"ghp_TAGKEYSECRET1234567890123456",
+		"ctxkey-secret-4444",
+		"extrakey-secret-5555",
 	} {
 		assert.NotContains(t, combined, leaked, "metadata secret %q must be redacted everywhere", leaked)
 	}

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/cafecito-games/observe/server/internal/protocol"
@@ -365,15 +366,16 @@ func (s *scrubber) scrubQueryString(rawQuery string) string {
 		if err != nil {
 			decodedKey = key
 		}
+		scrubbedKey := s.scrubString(key)
 		if isSensitiveKey(decodedKey) {
 			if hasEquals && value != redactedPlaceholder && value != "" {
 				s.redactions++
 			}
-			parts[index] = key + "=" + redactedPlaceholder
+			parts[index] = scrubbedKey + "=" + redactedPlaceholder
 			continue
 		}
 		if hasEquals {
-			parts[index] = key + "=" + s.scrubString(value)
+			parts[index] = scrubbedKey + "=" + s.scrubString(value)
 		} else {
 			parts[index] = s.scrubString(part)
 		}
@@ -381,26 +383,34 @@ func (s *scrubber) scrubQueryString(rawQuery string) string {
 	return strings.Join(parts, "&")
 }
 
-// scrubStringMap returns a copy of values with sensitive keys and secret patterns redacted.
+// scrubStringMap returns a copy of values with sensitive keys, secret-bearing keys, and secret patterns redacted.
 func (s *scrubber) scrubStringMap(values map[string]string) map[string]string {
 	if len(values) == 0 {
 		return nil
 	}
+	keys := make([]string, 0, len(values))
+	for key := range values {
+		keys = append(keys, key)
+	}
+	slices.Sort(keys)
+
 	result := make(map[string]string, len(values))
-	for key, value := range values {
+	for _, key := range keys {
+		value := values[key]
+		scrubbedKey := s.scrubString(key)
 		if isSensitiveKey(key) {
 			if strings.TrimSpace(value) != "" && value != redactedPlaceholder {
 				s.redactions++
 			}
-			result[key] = redactedPlaceholder
+			result[scrubbedKey] = redactedPlaceholder
 			continue
 		}
-		result[key] = s.scrubString(value)
+		result[scrubbedKey] = s.scrubString(value)
 	}
 	return result
 }
 
-// scrubAnyMap recursively copies and scrubs an arbitrary JSON-decoded map.
+// scrubAnyMap recursively copies and scrubs an arbitrary JSON-decoded map, including map keys.
 func (s *scrubber) scrubAnyMap(values map[string]any, depth int) map[string]any {
 	if len(values) == 0 {
 		return nil
@@ -408,16 +418,24 @@ func (s *scrubber) scrubAnyMap(values map[string]any, depth int) map[string]any 
 	if depth > 6 {
 		return map[string]any{"_truncated": "max depth reached"}
 	}
+	keys := make([]string, 0, len(values))
+	for key := range values {
+		keys = append(keys, key)
+	}
+	slices.Sort(keys)
+
 	result := make(map[string]any, len(values))
-	for key, value := range values {
+	for _, key := range keys {
+		value := values[key]
+		scrubbedKey := s.scrubString(key)
 		if isSensitiveKey(key) {
 			if value != nil && fmt.Sprint(value) != redactedPlaceholder {
 				s.redactions++
 			}
-			result[key] = redactedPlaceholder
+			result[scrubbedKey] = redactedPlaceholder
 			continue
 		}
-		result[key] = s.scrubAny(value, depth+1)
+		result[scrubbedKey] = s.scrubAny(value, depth+1)
 	}
 	return result
 }
