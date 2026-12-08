@@ -378,12 +378,46 @@ releases; it copies the already cross-compiled binaries and is not meant for `do
 | `archive` | `run` cold archival to object storage, `download` an archived partition |
 | `send` | Send `metric`, `log`, `event`, `feedback`, or a `demo` stream to any DSN |
 | `stats`, `projects` | Server and project inventory |
+| `configure` | Create, select, and list CLI connection profiles |
 | `describe` | Machine-readable description of the whole CLI surface |
 | `version` | Build version, commit, and date |
 
-Global flags: `--url` (`OBSERVE_URL`), `--token` (`OBSERVE_TOKEN`), `--db`, `--json`, `--log-level`,
-`--log-format`. Every command supports `--json`, and JSON always goes to stdout while logs always go
-to stderr.
+Global flags: `--profile` (`OBSERVE_PROFILE`), `--url` (`OBSERVE_URL`), `--token`
+(`OBSERVE_TOKEN`), `--db`, `--json`, `--log-level`, `--log-format`. Every command supports `--json`,
+and JSON always goes to stdout while logs always go to stderr.
+
+### CLI connection profiles
+
+Connection profiles live in `~/.config/observe/config.yaml` (or the platform user config directory).
+The first configured profile becomes the default; pass `--default` later to change it:
+
+```sh
+observe configure --profile region-01 --default \
+  --url https://observe.example.com --token "$OBSERVE_QUERY_TOKEN"
+observe configure --profile region-02 \
+  --url https://region-02.observe.example.com --token "$REGION_02_TOKEN"
+
+observe top                         # region-01
+observe top --profile region-02     # region-02
+observe configure list             # tokens are never printed
+```
+
+The resulting file is written with user-only permissions:
+
+```yaml
+default_profile: region-01
+profiles:
+  region-01:
+    url: https://observe.example.com
+    token: query-token
+  region-02:
+    url: https://region-02.observe.example.com
+    token: another-query-token
+```
+
+For one-off overrides, explicit `--url`/`--token` flags take precedence, followed by
+`OBSERVE_URL`/`OBSERVE_TOKEN`, then the selected profile. `OBSERVE_PROFILE` selects a named profile
+without adding a flag.
 
 ## Go SDK
 
