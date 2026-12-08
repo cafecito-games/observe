@@ -612,6 +612,7 @@ type EnrollStore interface {
 	LookupDeviceByToken(ctx context.Context, token string) (Device, error)
 	SetDevicePushToken(ctx context.Context, deviceID, pushToken, environment string) error
 	ClearDevicePushToken(ctx context.Context, deviceID string) error
+	ClearDevicePushTokenIfMatch(ctx context.Context, deviceID, pushToken, environment string) error
 	ListActivePushTargets(ctx context.Context) ([]PushTarget, error)
 	PruneExpiredCodes(ctx context.Context) (int64, error)
 }

@@ -57,7 +57,7 @@ var (
 // PushTargetStore provides active enrolled iOS push targets and clears stale tokens.
 type PushTargetStore interface {
 	ListActivePushTargets(ctx context.Context) ([]model.PushTarget, error)
-	ClearDevicePushToken(ctx context.Context, deviceID string) error
+	ClearDevicePushTokenIfMatch(ctx context.Context, deviceID, pushToken, environment string) error
 }
 
 // APNsOption configures optional dependencies for an APNsNotifier.
@@ -447,7 +447,7 @@ func (n *APNsNotifier) deliverToTarget(
 			(reason == apnsReasonBadDeviceToken || reason == apnsReasonDeviceTokenNotForTopic))
 
 	if shouldClearToken {
-		if clearErr := store.ClearDevicePushToken(ctx, target.DeviceID); clearErr != nil {
+		if clearErr := store.ClearDevicePushTokenIfMatch(ctx, target.DeviceID, target.PushToken, target.PushEnvironment); clearErr != nil {
 			if !errors.Is(clearErr, context.Canceled) {
 				logger.Error("apns failed to clear stale device push token",
 					"device_id", target.DeviceID,
@@ -459,7 +459,7 @@ func (n *APNsNotifier) deliverToTarget(
 			}
 			return
 		}
-		logger.Info("apns cleared stale device push token",
+		logger.Info("apns handled stale device push token response",
 			"device_id", target.DeviceID,
 			"environment", target.PushEnvironment,
 			"status", response.StatusCode,

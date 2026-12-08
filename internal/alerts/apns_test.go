@@ -82,7 +82,7 @@ func (s *memPushTargetStore) ListActivePushTargets(ctx context.Context) ([]model
 	return slices.Clone(s.targets), nil
 }
 
-func (s *memPushTargetStore) ClearDevicePushToken(ctx context.Context, deviceID string) error {
+func (s *memPushTargetStore) ClearDevicePushTokenIfMatch(ctx context.Context, deviceID, pushToken, environment string) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -91,14 +91,19 @@ func (s *memPushTargetStore) ClearDevicePushToken(ctx context.Context, deviceID 
 	if err := s.clearErrBy[deviceID]; err != nil {
 		return err
 	}
-	s.cleared = append(s.cleared, deviceID)
 	filtered := s.targets[:0]
+	cleared := false
 	for _, target := range s.targets {
-		if target.DeviceID != deviceID {
-			filtered = append(filtered, target)
+		if target.DeviceID == deviceID && target.PushToken == pushToken && target.PushEnvironment == environment {
+			cleared = true
+			continue
 		}
+		filtered = append(filtered, target)
 	}
 	s.targets = filtered
+	if cleared {
+		s.cleared = append(s.cleared, deviceID)
+	}
 	return nil
 }
 
@@ -917,4 +922,100 @@ func TestAPNsNotifierErrorsWithoutStoreOrInvalidConfig(t *testing.T) {
 	require.NoError(t, notifierWithErrStore.Notify(context.Background(), Notification{RuleID: "store-err"}))
 	require.NoError(t, notifierWithErrStore.Close(context.Background()))
 	assert.Contains(t, errLog.String(), "sqlite busy")
+}
+
+func TestAPNsNotifierInFlightTokenRotationPreservesNewerToken(t *testing.T) {
+	t.Parallel()
+
+	_, pemText := generateTestAPNsKeyPair(t)
+	tokenAInFlight := make(chan struct{})
+	releaseTokenA := make(chan struct{})
+	var tokenBDelivered atomic.Int32
+
+	apnsServer, _, _ := newTestHTTP2APNsServer(t, model.PushEnvironmentProduction, func(w http.ResponseWriter, r *http.Request, _ []byte) {
+		switch r.URL.Path {
+		case "/3/device/token-A":
+			close(tokenAInFlight)
+			select {
+			case <-releaseTokenA:
+			case <-r.Context().Done():
+				return
+			}
+			w.WriteHeader(http.StatusGone)
+			_, _ = w.Write([]byte(`{"reason":"Unregistered"}`))
+		case "/3/device/token-B":
+			tokenBDelivered.Add(1)
+			w.WriteHeader(http.StatusOK)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	})
+
+	storeCfg := config.StorageConfig{
+		DataDir:             t.TempDir(),
+		RetentionDays:       14,
+		MaxSeriesPerProject: 100,
+		FlushInterval:       25 * time.Millisecond,
+	}
+	projects := []config.ProjectConfig{{ID: "1", Slug: "game-server", PublicKeys: []string{"pk1"}}}
+	store, err := storage.Open(storeCfg, projects)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = store.Close() })
+
+	ctx := context.Background()
+	code, err := store.CreateCode(ctx, "rotate", model.DefaultDeviceGrants(), 5*time.Minute)
+	require.NoError(t, err)
+	claimed, err := store.ClaimCode(ctx, code.Code, "Rotating iPhone")
+	require.NoError(t, err)
+	require.NoError(t, store.SetDevicePushToken(ctx, claimed.Device.ID, "token-A", model.PushEnvironmentProduction))
+
+	notifier, err := NewAPNsNotifier(config.NotifierConfig{
+		Type:               "apns",
+		KeyID:              "KEYID12345",
+		TeamID:             "TEAMID6789",
+		BundleID:           "com.cafecito.observe",
+		SigningKey:         pemText,
+		ProductionEndpoint: apnsServer.URL,
+	},
+		WithAPNsStore(store),
+		WithAPNsHTTPClient(apnsServer.Client()),
+	)
+	require.NoError(t, err)
+
+	// Start delivery targeting token-A and wait until the APNs HTTP/2 request is in flight.
+	require.NoError(t, notifier.Notify(ctx, Notification{
+		RuleID:     "rotate-race",
+		Severity:   "critical",
+		Transition: TransitionFiring,
+	}))
+
+	select {
+	case <-tokenAInFlight:
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for in-flight token-A APNs request")
+	}
+
+	// Simulate concurrent rotation to token-B before token-A receives 410 Gone.
+	require.NoError(t, store.SetDevicePushToken(ctx, claimed.Device.ID, "token-B", model.PushEnvironmentProduction))
+	close(releaseTokenA)
+
+	// Enqueue a second notification and drain; token-B must survive token-A's 410 cleanup and receive the second notification.
+	require.NoError(t, notifier.Notify(ctx, Notification{
+		RuleID:     "rotate-race-followup",
+		Severity:   "critical",
+		Transition: TransitionFiring,
+	}))
+
+	closeCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	require.NoError(t, notifier.Close(closeCtx))
+
+	targets, err := store.ListActivePushTargets(ctx)
+	require.NoError(t, err)
+	require.Equal(t, []model.PushTarget{{
+		DeviceID:        claimed.Device.ID,
+		PushToken:       "token-B",
+		PushEnvironment: model.PushEnvironmentProduction,
+	}}, targets)
+	assert.Equal(t, int32(1), tokenBDelivered.Load())
 }

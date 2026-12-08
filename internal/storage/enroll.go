@@ -443,6 +443,31 @@ func (s *Store) ClearDevicePushToken(ctx context.Context, deviceID string) error
 	return nil
 }
 
+// ClearDevicePushTokenIfMatch atomically clears a device's APNs push token and environment
+// in meta.db only when both match the currently stored values, preventing stale APNs
+// feedback responses from deleting a newer concurrently registered token.
+func (s *Store) ClearDevicePushTokenIfMatch(ctx context.Context, deviceID, pushToken, environment string) error {
+	if s.readOnly || s.metaWriteDB == nil {
+		return ErrReadOnly
+	}
+	trimmedID := strings.TrimSpace(deviceID)
+	if trimmedID == "" || pushToken == "" || !model.IsValidPushEnvironment(environment) {
+		return nil
+	}
+
+	s.metaWriteMu.Lock()
+	defer s.metaWriteMu.Unlock()
+
+	if _, err := s.metaWriteDB.ExecContext(ctx, `
+		UPDATE devices
+		SET push_token = NULL, push_environment = NULL
+		WHERE id = ? AND push_token = ? AND push_environment = ?
+	`, trimmedID, pushToken, environment); err != nil {
+		return fmt.Errorf("clear matching device %q push token: %w", trimmedID, err)
+	}
+	return nil
+}
+
 // ListActivePushTargets returns all active (non-revoked) devices with a registered APNs push
 // token and valid environment, ordered newest-first.
 func (s *Store) ListActivePushTargets(ctx context.Context) ([]model.PushTarget, error) {
