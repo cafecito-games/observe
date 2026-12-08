@@ -93,7 +93,7 @@ type deleteProjectGitHubLinkOutput struct {
 
 func (s *Server) registerGitHubHumaOperations(api huma.API) {
 	githubReadAuth := huma.Middlewares{s.humaGitHubAuth(api, model.DeviceGrantQuery)}
-	githubWriteAuth := huma.Middlewares{s.humaGitHubAuth(api, model.DeviceGrantIssueStatus)}
+	githubWriteAuth := huma.Middlewares{s.humaGitHubAuth(api, model.DeviceGrantGitHub)}
 
 	huma.Register(api, huma.Operation{
 		OperationID:      "startGitHubManifest",
@@ -131,7 +131,7 @@ func (s *Server) registerGitHubHumaOperations(api huma.API) {
 		MaxBodyBytes:     maxQueryPatchBodyBytes,
 		SkipValidateBody: true,
 		Middlewares: huma.Middlewares{
-			s.humaGitHubAuth(api, model.DeviceGrantIssueStatus),
+			s.humaGitHubAuth(api, model.DeviceGrantGitHub),
 			s.humaOptionalStrictJSONBody(api, func() any { return &model.GitHubConnectRequest{} }),
 		},
 		Errors: []int{
@@ -346,6 +346,8 @@ func (s *Server) humaConnectGitHub(ctx context.Context, input *connectGitHubInpu
 	issued, err := s.store.CreateGitHubOAuthState(ctx, model.GitHubOAuthStateCreate{
 		Kind:         model.GitHubStateKindOAuth,
 		ActorKey:     actorKey,
+		AppID:        app.AppID,
+		ClientID:     app.ClientID,
 		ReturnURI:    returnURI,
 		CodeVerifier: codeVerifier,
 		Mode:         mode,
@@ -395,7 +397,7 @@ func (s *Server) humaGetGitHubStatus(ctx context.Context, _ *struct{}) (*githubS
 	}
 
 	actorKey := githubActorFromContext(ctx)
-	conn, hasConn, err := s.lookupGitHubConnectionWithFallback(ctx, actorKey)
+	conn, hasConn, err := s.lookupGitHubConnectionWithFallback(ctx, actorKey, app)
 	if err != nil {
 		if s.logger != nil {
 			s.logger.Error("lookup github connection failed", "error", err)
@@ -623,9 +625,15 @@ func (s *Server) humaPutProjectGitHubLink(ctx context.Context, input *putProject
 		}
 	}
 
+	var linkAppID int64
+	if app != nil && installationID > 0 {
+		linkAppID = app.AppID
+	}
+
 	saved, err := s.store.PutProjectGitHubLink(ctx, model.ProjectGitHubLink{
 		ProjectID:        project.ID,
 		Repo:             canonicalRepo,
+		AppID:            linkAppID,
 		InstallationID:   installationID,
 		DefaultLabels:    labels,
 		DefaultAssignees: assignees,

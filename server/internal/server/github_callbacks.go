@@ -261,6 +261,10 @@ func (s *Server) handleGitHubOAuthCallback(w http.ResponseWriter, r *http.Reques
 		s.finishGitHubBrowserError(w, r, stateRecord.ReturnURI, http.StatusConflict, "app_not_configured", "GitHub Connection Failed", "GitHub App is not configured on this Observe server.")
 		return
 	}
+	if stateRecord.AppID != app.AppID || stateRecord.ClientID != app.ClientID {
+		s.finishGitHubBrowserError(w, r, stateRecord.ReturnURI, http.StatusConflict, "app_changed", "GitHub Connection Failed", "The configured GitHub App changed while authorization was in progress. Please start again.")
+		return
+	}
 
 	redirectURI := ""
 	if baseURL := s.resolveRequestBaseURL(r); baseURL != "" {
@@ -314,7 +318,7 @@ func (s *Server) handleGitHubOAuthCallback(w http.ResponseWriter, r *http.Reques
 			return
 		}
 	} else {
-		if existing, found, _ := s.store.GetGitHubConnection(r.Context(), stateRecord.ActorKey); found && existing.InstallationID > 0 {
+		if existing, found, _ := s.store.GetGitHubConnection(r.Context(), stateRecord.ActorKey); found && connectionMatchesApp(existing, app) && existing.InstallationID > 0 {
 			for index := range verifiedInstallations {
 				if verifiedInstallations[index].ID == existing.InstallationID {
 					selectedInstallation = &verifiedInstallations[index]
@@ -333,6 +337,8 @@ func (s *Server) handleGitHubOAuthCallback(w http.ResponseWriter, r *http.Reques
 
 	if err := s.store.SaveGitHubConnection(r.Context(), model.GitHubConnection{
 		ActorKey:              stateRecord.ActorKey,
+		AppID:                 app.AppID,
+		ClientID:              app.ClientID,
 		UserID:                user.ID,
 		UserLogin:             user.Login,
 		InstallationID:        selectedInstallation.ID,

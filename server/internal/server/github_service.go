@@ -76,6 +76,23 @@ func (s *Server) trimmedGitHubPAT() string {
 	return strings.TrimSpace(s.cfg.GitHub.Token)
 }
 
+func (s *Server) reconcileActiveGitHubApp(ctx context.Context, app *resolvedGitHubApp) error {
+	if s == nil || s.store == nil || app == nil {
+		return nil
+	}
+	s.githubReconcileMu.Lock()
+	defer s.githubReconcileMu.Unlock()
+	if s.reconciledGitHubAppID == app.AppID && s.reconciledGitHubClientID == app.ClientID {
+		return nil
+	}
+	if err := s.store.ReconcileGitHubAppIdentity(ctx, app.AppID, app.ClientID); err != nil {
+		return err
+	}
+	s.reconciledGitHubAppID = app.AppID
+	s.reconciledGitHubClientID = app.ClientID
+	return nil
+}
+
 func (s *Server) resolveGitHubApp(ctx context.Context) (*resolvedGitHubApp, error) {
 	if s == nil {
 		return nil, nil
@@ -86,7 +103,7 @@ func (s *Server) resolveGitHubApp(ctx context.Context) (*resolvedGitHubApp, erro
 			return nil, fmt.Errorf("resolve static github app config: %w", err)
 		}
 		if settings != nil {
-			return &resolvedGitHubApp{
+			resolved := &resolvedGitHubApp{
 				AppID:         settings.AppID,
 				Slug:          settings.Slug,
 				Name:          settings.Name,
@@ -96,7 +113,11 @@ func (s *Server) resolveGitHubApp(ctx context.Context) (*resolvedGitHubApp, erro
 				PrivateKey:    settings.PrivateKey,
 				HTMLURL:       settings.HTMLURL,
 				Static:        true,
-			}, nil
+			}
+			if reconcileErr := s.reconcileActiveGitHubApp(ctx, resolved); reconcileErr != nil {
+				return nil, fmt.Errorf("reconcile static github app state: %w", reconcileErr)
+			}
+			return resolved, nil
 		}
 	}
 	if s.store == nil {
@@ -118,7 +139,7 @@ func (s *Server) resolveGitHubApp(ctx context.Context) (*resolvedGitHubApp, erro
 	if htmlURL == "" {
 		htmlURL = s.activeGitHubClient().WebBaseURL() + "/apps/" + stored.Slug
 	}
-	return &resolvedGitHubApp{
+	resolved := &resolvedGitHubApp{
 		AppID:         stored.AppID,
 		Slug:          stored.Slug,
 		Name:          stored.Name,
@@ -128,7 +149,11 @@ func (s *Server) resolveGitHubApp(ctx context.Context) (*resolvedGitHubApp, erro
 		PrivateKey:    privateKey,
 		HTMLURL:       htmlURL,
 		Static:        false,
-	}, nil
+	}
+	if reconcileErr := s.reconcileActiveGitHubApp(ctx, resolved); reconcileErr != nil {
+		return nil, fmt.Errorf("reconcile stored github app state: %w", reconcileErr)
+	}
+	return resolved, nil
 }
 
 func (s *Server) actorRefreshMutex(actorKey string) *sync.Mutex {
@@ -145,8 +170,15 @@ func (s *Server) actorRefreshMutex(actorKey string) *sync.Mutex {
 	return lock
 }
 
-func (s *Server) lookupGitHubConnectionWithFallback(ctx context.Context, actorKey string) (model.GitHubConnection, bool, error) {
-	if s == nil || s.store == nil {
+func connectionMatchesApp(conn model.GitHubConnection, app *resolvedGitHubApp) bool {
+	if app == nil {
+		return false
+	}
+	return conn.AppID == app.AppID && conn.ClientID == app.ClientID
+}
+
+func (s *Server) lookupGitHubConnectionWithFallback(ctx context.Context, actorKey string, app *resolvedGitHubApp) (model.GitHubConnection, bool, error) {
+	if s == nil || s.store == nil || app == nil {
 		return model.GitHubConnection{}, false, nil
 	}
 	trimmedActor := strings.TrimSpace(actorKey)
@@ -154,11 +186,26 @@ func (s *Server) lookupGitHubConnectionWithFallback(ctx context.Context, actorKe
 		trimmedActor = model.GitHubActorServer
 	}
 	conn, found, err := s.store.GetGitHubConnection(ctx, trimmedActor)
-	if err != nil || found {
-		return conn, found, err
+	if err != nil {
+		return model.GitHubConnection{}, false, err
+	}
+	if found {
+		if connectionMatchesApp(conn, app) {
+			return conn, true, nil
+		}
+		_, _ = s.store.DeleteGitHubConnection(ctx, trimmedActor)
 	}
 	if trimmedActor != model.GitHubActorServer {
-		return s.store.GetGitHubConnection(ctx, model.GitHubActorServer)
+		serverConn, serverFound, serverErr := s.store.GetGitHubConnection(ctx, model.GitHubActorServer)
+		if serverErr != nil {
+			return model.GitHubConnection{}, false, serverErr
+		}
+		if serverFound {
+			if connectionMatchesApp(serverConn, app) {
+				return serverConn, true, nil
+			}
+			_, _ = s.store.DeleteGitHubConnection(ctx, model.GitHubActorServer)
+		}
 	}
 	return model.GitHubConnection{}, false, nil
 }
@@ -190,11 +237,12 @@ func (s *Server) ensureFreshGitHubConnection(
 	if err != nil || !found {
 		return conn, found, err
 	}
+	if !connectionMatchesApp(conn, app) {
+		_, _ = s.store.DeleteGitHubConnection(ctx, trimmedActor)
+		return model.GitHubConnection{}, false, nil
+	}
 	if s.isGitHubTokenFresh(conn, s.currentGitHubTime()) {
 		return conn, true, nil
-	}
-	if app == nil {
-		return conn, true, ErrGitHubTokenExpired
 	}
 
 	lock := s.actorRefreshMutex(trimmedActor)
@@ -205,6 +253,10 @@ func (s *Server) ensureFreshGitHubConnection(
 	conn, found, err = s.store.GetGitHubConnection(ctx, trimmedActor)
 	if err != nil || !found {
 		return conn, found, err
+	}
+	if !connectionMatchesApp(conn, app) {
+		_, _ = s.store.DeleteGitHubConnection(ctx, trimmedActor)
+		return model.GitHubConnection{}, false, nil
 	}
 	now := s.currentGitHubTime()
 	if s.isGitHubTokenFresh(conn, now) {
@@ -284,7 +336,7 @@ func (s *Server) ResolveGitHubFilingAuth(ctx context.Context, actorKey, projectI
 	var appFallbackErr error
 	if app != nil {
 		var fallbackInstallationID int64
-		if hasProjectLink && projectLink.InstallationID > 0 {
+		if hasProjectLink && projectLink.InstallationID > 0 && (projectLink.AppID == 0 || projectLink.AppID == app.AppID) {
 			fallbackInstallationID = projectLink.InstallationID
 		}
 

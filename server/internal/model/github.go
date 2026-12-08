@@ -57,6 +57,8 @@ type GitHubAppConfig struct {
 type GitHubOAuthStateCreate struct {
 	Kind         string
 	ActorKey     string
+	AppID        int64
+	ClientID     string
 	ReturnURI    string
 	CodeVerifier string
 	Mode         string
@@ -75,6 +77,8 @@ type GitHubOAuthStateIssued struct {
 type GitHubOAuthState struct {
 	Kind         string
 	ActorKey     string
+	AppID        int64
+	ClientID     string
 	ReturnURI    string
 	CodeVerifier string
 	Mode         string
@@ -88,6 +92,8 @@ type GitHubOAuthState struct {
 // Secret token fields are marked json:"-" so they are never serialized into API responses.
 type GitHubConnection struct {
 	ActorKey              string     `json:"actor_key"`
+	AppID                 int64      `json:"app_id,omitempty"`
+	ClientID              string     `json:"-"`
 	UserID                int64      `json:"user_id"`
 	UserLogin             string     `json:"user_login"`
 	InstallationID        int64      `json:"installation_id"`
@@ -164,6 +170,7 @@ type GitHubRepository struct {
 type ProjectGitHubLink struct {
 	ProjectID        string    `json:"project_id"`
 	Repo             string    `json:"repo"`
+	AppID            int64     `json:"-"`
 	InstallationID   int64     `json:"installation_id,omitempty"`
 	DefaultLabels    []string  `json:"default_labels"`
 	DefaultAssignees []string  `json:"default_assignees"`
@@ -198,6 +205,7 @@ type GitHubStore interface {
 	GetGitHubAppConfig(ctx context.Context) (GitHubAppConfig, bool, error)
 	SaveGitHubAppConfig(ctx context.Context, cfg GitHubAppConfig) error
 	DeleteGitHubAppConfig(ctx context.Context) error
+	ReconcileGitHubAppIdentity(ctx context.Context, appID int64, clientID string) error
 	CreateGitHubOAuthState(ctx context.Context, req GitHubOAuthStateCreate) (GitHubOAuthStateIssued, error)
 	LookupGitHubOAuthState(ctx context.Context, state, expectedKind string) (GitHubOAuthState, error)
 	ConsumeGitHubOAuthState(ctx context.Context, state, expectedKind string) (GitHubOAuthState, error)

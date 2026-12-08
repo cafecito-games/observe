@@ -544,6 +544,8 @@ func TestGitHub_ConcurrentTokenRefreshAndFilingAuthFallback(t *testing.T) {
 	refreshExp := now.Add(24 * time.Hour)
 	require.NoError(t, store.SaveGitHubConnection(ctx, model.GitHubConnection{
 		ActorKey:              model.GitHubActorServer,
+		AppID:                 fakeState.appID,
+		ClientID:              fakeState.clientID,
 		UserID:                101,
 		UserLogin:             "octocat",
 		InstallationID:        888,
@@ -582,6 +584,8 @@ func TestGitHub_ConcurrentTokenRefreshAndFilingAuthFallback(t *testing.T) {
 	fakeState.mu.Unlock()
 	require.NoError(t, store.SaveGitHubConnection(ctx, model.GitHubConnection{
 		ActorKey:              model.GitHubActorServer,
+		AppID:                 fakeState.appID,
+		ClientID:              fakeState.clientID,
 		UserID:                101,
 		UserLogin:             "octocat",
 		InstallationID:        888,
@@ -687,6 +691,8 @@ func TestGitHub_StaticYAMLAndHeadlessPATModes(t *testing.T) {
 		expiredAt := now.Add(-time.Hour)
 		require.NoError(t, store.SaveGitHubConnection(ctx, model.GitHubConnection{
 			ActorKey:              model.GitHubActorServer,
+			AppID:                 staleState.appID,
+			ClientID:              staleState.clientID,
 			UserID:                101,
 			UserLogin:             "octocat",
 			InstallationID:        888,
@@ -734,6 +740,8 @@ func TestGitHub_StaticYAMLAndHeadlessPATModes(t *testing.T) {
 		expiredAt := now.Add(-time.Hour)
 		require.NoError(t, store.SaveGitHubConnection(ctx, model.GitHubConnection{
 			ActorKey:              model.GitHubActorServer,
+			AppID:                 staleState.appID,
+			ClientID:              staleState.clientID,
 			UserID:                101,
 			UserLogin:             "octocat",
 			InstallationID:        888,
@@ -751,6 +759,94 @@ func TestGitHub_StaticYAMLAndHeadlessPATModes(t *testing.T) {
 		require.NoError(t, json.Unmarshal(body, &repoList))
 		require.Len(t, repoList.Repositories, 1)
 		assert.Equal(t, "cafecito-games/pat-repo", repoList.Repositories[0].FullName)
+	})
+
+	t.Run("replacing static YAML GitHub App invalidates cross-App connections and project installation IDs", func(t *testing.T) {
+		sharedDir := t.TempDir()
+		_, pemText := mustServerTestRSAKey(t)
+		ghA, _ := newFakeGitHubServer(t)
+
+		// Start server with static App A and connect + link a project.
+		cfgA := newTestConfig(t)
+		cfgA.Storage.DataDir = sharedDir
+		cfgA.Server.AdminToken = "admin-secret"
+		cfgA.GitHub = config.GitHubConfig{
+			AppID:        54321,
+			AppSlug:      "observe-test-app",
+			AppName:      "Observe App A",
+			ClientID:     "Iv1.testclient",
+			ClientSecret: "secret-a",
+			PrivateKey:   pemText,
+			APIBaseURL:   ghA.URL,
+			WebBaseURL:   ghA.URL,
+		}
+		storeA, err := storage.Open(cfgA.Storage, cfgA.Projects)
+		require.NoError(t, err)
+		srvA, err := New(cfgA, storeA)
+		require.NoError(t, err)
+		require.NoError(t, srvA.Start(context.Background()))
+		baseURLA := "http://" + srvA.QueryAddr()
+		httpClient := &http.Client{Timeout: 5 * time.Second}
+
+		resp, body := doGitHubHTTP(t, httpClient, http.MethodPost, baseURLA+"/v1/integrations/github/connect", cfgA.Server.QueryToken, nil)
+		require.Equal(t, http.StatusCreated, resp.StatusCode)
+		var connectResp model.GitHubConnectResponse
+		require.NoError(t, json.Unmarshal(body, &connectResp))
+
+		resp, _ = doGitHubHTTP(t, httpClient, http.MethodGet, baseURLA+"/v1/integrations/github/callback?code=ok&installation_id=888&state="+url.QueryEscape(connectResp.State), "", nil)
+		require.Equal(t, http.StatusOK, resp.StatusCode)
+
+		resp, _ = doGitHubHTTP(t, httpClient, http.MethodPut, baseURLA+"/v1/projects/1/github", cfgA.Server.QueryToken, []byte(`{"repo":"cafecito-games/observe"}`))
+		require.Equal(t, http.StatusOK, resp.StatusCode)
+
+		require.NoError(t, srvA.Shutdown(context.Background()))
+		require.NoError(t, storeA.Close())
+
+		// Restart server on the same data_dir with a DIFFERENT static App B.
+		cfgB := newTestConfig(t)
+		cfgB.Storage.DataDir = sharedDir
+		cfgB.Server.AdminToken = "admin-secret"
+		cfgB.GitHub = config.GitHubConfig{
+			AppID:        77777,
+			AppSlug:      "observe-app-b",
+			AppName:      "Observe App B",
+			ClientID:     "Iv1.client-b",
+			ClientSecret: "secret-b",
+			PrivateKey:   pemText,
+			APIBaseURL:   ghA.URL,
+			WebBaseURL:   ghA.URL,
+		}
+		storeB, err := storage.Open(cfgB.Storage, cfgB.Projects)
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = storeB.Close() })
+		srvB, err := New(cfgB, storeB)
+		require.NoError(t, err)
+		require.NoError(t, srvB.Start(context.Background()))
+		t.Cleanup(func() { _ = srvB.Shutdown(context.Background()) })
+		baseURLB := "http://" + srvB.QueryAddr()
+
+		resp, body = doGitHubHTTP(t, httpClient, http.MethodGet, baseURLB+"/v1/integrations/github/status", cfgB.Server.QueryToken, nil)
+		require.Equal(t, http.StatusOK, resp.StatusCode)
+		var statusB model.GitHubStatus
+		require.NoError(t, json.Unmarshal(body, &statusB))
+		assert.Equal(t, int64(77777), statusB.AppID)
+		assert.Equal(t, "observe-app-b", statusB.AppSlug)
+		assert.False(t, statusB.Connected, "App A connection must not remain active under static App B")
+		assert.Empty(t, statusB.UserLogin)
+		assert.Zero(t, statusB.InstallationID)
+
+		resp, _ = doGitHubHTTP(t, httpClient, http.MethodGet, baseURLB+"/v1/integrations/github/repositories", cfgB.Server.QueryToken, nil)
+		require.Equal(t, http.StatusConflict, resp.StatusCode)
+
+		_, err = srvB.ResolveGitHubFilingAuth(context.Background(), model.GitHubActorServer, "1")
+		require.ErrorIs(t, err, ErrGitHubNotConnected)
+
+		resp, body = doGitHubHTTP(t, httpClient, http.MethodGet, baseURLB+"/v1/projects/1/github", cfgB.Server.QueryToken, nil)
+		require.Equal(t, http.StatusOK, resp.StatusCode)
+		var linkB model.ProjectGitHubLink
+		require.NoError(t, json.Unmarshal(body, &linkB))
+		assert.Equal(t, "cafecito-games/observe", linkB.Repo)
+		assert.Zero(t, linkB.InstallationID, "stale App A installation_id must be cleared on project link")
 	})
 }
 
@@ -770,10 +866,15 @@ func TestGitHub_DeviceScopingAndGrantEnforcement(t *testing.T) {
 		PrivateKeyPEM: fakeState.privateKeyPEM,
 	}))
 
-	// Enroll a query-only device and a full-grant device.
+	// Enroll a query-only device, an issue-status-only device, and full-grant devices.
 	queryOnlyCode, err := store.CreateCode(ctx, "read-only", []string{model.DeviceGrantQuery}, 10*time.Minute)
 	require.NoError(t, err)
 	queryOnlyDevice, err := store.ClaimCode(ctx, queryOnlyCode.Code, "Reader iPhone")
+	require.NoError(t, err)
+
+	issueOnlyCode, err := store.CreateCode(ctx, "issue-only", []string{model.DeviceGrantIssueStatus}, 10*time.Minute)
+	require.NoError(t, err)
+	issueOnlyDevice, err := store.ClaimCode(ctx, issueOnlyCode.Code, "Triage iPhone")
 	require.NoError(t, err)
 
 	fullCode1, err := store.CreateCode(ctx, "dev-1", model.DefaultDeviceGrants(), 10*time.Minute)
@@ -792,14 +893,19 @@ func TestGitHub_DeviceScopingAndGrantEnforcement(t *testing.T) {
 	resp, _ := doGitHubHTTP(t, httpClient, http.MethodGet, baseURL+"/v1/integrations/github/status", queryOnlyDevice.Token, nil)
 	require.Equal(t, http.StatusOK, resp.StatusCode)
 
-	resp, _ = doGitHubHTTP(t, httpClient, http.MethodPost, baseURL+"/v1/integrations/github/connect", queryOnlyDevice.Token, nil)
-	require.Equal(t, http.StatusForbidden, resp.StatusCode)
+	for _, deniedToken := range []string{queryOnlyDevice.Token, issueOnlyDevice.Token} {
+		resp, _ = doGitHubHTTP(t, httpClient, http.MethodPost, baseURL+"/v1/integrations/github/connect", deniedToken, nil)
+		require.Equal(t, http.StatusForbidden, resp.StatusCode)
 
-	resp, _ = doGitHubHTTP(t, httpClient, http.MethodDelete, baseURL+"/v1/integrations/github/connection", queryOnlyDevice.Token, nil)
-	require.Equal(t, http.StatusForbidden, resp.StatusCode)
+		resp, _ = doGitHubHTTP(t, httpClient, http.MethodDelete, baseURL+"/v1/integrations/github/connection", deniedToken, nil)
+		require.Equal(t, http.StatusForbidden, resp.StatusCode)
 
-	resp, _ = doGitHubHTTP(t, httpClient, http.MethodPut, baseURL+"/v1/projects/1/github", queryOnlyDevice.Token, []byte(`{"repo":"cafecito-games/observe"}`))
-	require.Equal(t, http.StatusForbidden, resp.StatusCode)
+		resp, _ = doGitHubHTTP(t, httpClient, http.MethodPut, baseURL+"/v1/projects/1/github", deniedToken, []byte(`{"repo":"cafecito-games/observe"}`))
+		require.Equal(t, http.StatusForbidden, resp.StatusCode)
+
+		resp, _ = doGitHubHTTP(t, httpClient, http.MethodDelete, baseURL+"/v1/projects/1/github", deniedToken, nil)
+		require.Equal(t, http.StatusForbidden, resp.StatusCode)
+	}
 
 	// Device 1 connects its own GitHub account; Device 2 must NOT inherit Device 1's personal connection.
 	resp, body := doGitHubHTTP(t, httpClient, http.MethodPost, baseURL+"/v1/integrations/github/connect", dev1.Token, nil)

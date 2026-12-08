@@ -104,6 +104,8 @@ func TestStore_GitHubAppConfigEncryptedAtRest(t *testing.T) {
 	// pending OAuth states, and app-specific project installation IDs while keeping project repo links.
 	require.NoError(t, reopened.SaveGitHubConnection(ctx, model.GitHubConnection{
 		ActorKey:       model.GitHubActorServer,
+		AppID:          123456,
+		ClientID:       "Iv1.client",
 		UserID:         42,
 		UserLogin:      "octocat",
 		InstallationID: 888,
@@ -113,12 +115,15 @@ func TestStore_GitHubAppConfigEncryptedAtRest(t *testing.T) {
 	oauthState, err := reopened.CreateGitHubOAuthState(ctx, model.GitHubOAuthStateCreate{
 		Kind:     model.GitHubStateKindOAuth,
 		ActorKey: model.GitHubActorServer,
+		AppID:    123456,
+		ClientID: "Iv1.client",
 		TTL:      10 * time.Minute,
 	})
 	require.NoError(t, err)
 	_, err = reopened.PutProjectGitHubLink(ctx, model.ProjectGitHubLink{
 		ProjectID:      "1",
 		Repo:           "cafecito-games/observe",
+		AppID:          123456,
 		InstallationID: 888,
 		DefaultLabels:  []string{"bug"},
 	})

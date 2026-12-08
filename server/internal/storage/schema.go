@@ -131,6 +131,8 @@ CREATE TABLE IF NOT EXISTS github_oauth_states (
     state_hash    TEXT PRIMARY KEY,
     kind          TEXT NOT NULL,
     actor_key     TEXT NOT NULL,
+    app_id        INTEGER NOT NULL DEFAULT 0,
+    client_id     TEXT NOT NULL DEFAULT '',
     return_uri    TEXT NOT NULL DEFAULT '',
     code_verifier TEXT NOT NULL DEFAULT '',
     mode          TEXT NOT NULL DEFAULT '',
@@ -143,6 +145,8 @@ CREATE INDEX IF NOT EXISTS idx_github_oauth_states_expires ON github_oauth_state
 
 CREATE TABLE IF NOT EXISTS github_connections (
     actor_key                TEXT PRIMARY KEY,
+    app_id                   INTEGER NOT NULL DEFAULT 0,
+    client_id                TEXT NOT NULL DEFAULT '',
     user_id                  INTEGER NOT NULL DEFAULT 0,
     user_login               TEXT NOT NULL DEFAULT '',
     installation_id          INTEGER NOT NULL DEFAULT 0,
@@ -159,6 +163,7 @@ CREATE TABLE IF NOT EXISTS github_connections (
 CREATE TABLE IF NOT EXISTS project_github_links (
     project_id             TEXT PRIMARY KEY,
     repo_full_name         TEXT NOT NULL,
+    app_id                 INTEGER NOT NULL DEFAULT 0,
     installation_id        INTEGER NOT NULL DEFAULT 0,
     default_labels_json    TEXT NOT NULL DEFAULT '[]',
     default_assignees_json TEXT NOT NULL DEFAULT '[]',
