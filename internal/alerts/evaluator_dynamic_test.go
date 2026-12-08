@@ -129,6 +129,18 @@ func (s *memRuleSetStore) setGetErr(err error) {
 	s.getErr = err
 }
 
+func (s *memRuleSetStore) setDeleteErr(err error) {
+	s.rsMu.Lock()
+	defer s.rsMu.Unlock()
+	s.deleteErr = err
+}
+
+func (s *memRuleSetStore) deletedCalls() [][]string {
+	s.rsMu.Lock()
+	defer s.rsMu.Unlock()
+	return slices.Clone(s.deleted)
+}
+
 type failingOnRuleNotifier struct {
 	mu       sync.Mutex
 	failRule string
@@ -531,6 +543,69 @@ func TestEvaluatorPruneNotifyFailureDoesNotAbortPruning(t *testing.T) {
 	now = now.Add(time.Minute)
 	require.NoError(t, eval.EvaluateOnce(context.Background()))
 	assert.Len(t, notifier.snapshot(), 2)
+}
+
+func TestEvaluatorPruneRetriesDeleteAlertStatesWithoutDuplicateResolve(t *testing.T) {
+	t.Parallel()
+
+	now := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
+	clock := func() time.Time { return now }
+
+	notifier := &recordingNotifier{}
+	reg := NewSingleNotifierRegistry(notifier)
+	store := newMemRuleSetStore()
+
+	require.NoError(t, store.PutAlertRuleSet(context.Background(), model.AlertRuleSet{
+		Name: "oakhaven-server",
+		Rules: []config.AlertRuleEntry{
+			{
+				ID:             "firing-rule",
+				Type:           "absence",
+				Severity:       "critical",
+				Project:        "oakhaven",
+				Metric:         "game.players",
+				For:            time.Minute,
+				RepeatInterval: time.Hour,
+			},
+		},
+	}))
+
+	eval := NewEvaluator(config.AlertsConfig{}, &fakeBackend{}, store, reg, WithClock(clock))
+
+	// Pass 1: rule fires.
+	require.NoError(t, eval.EvaluateOnce(context.Background()))
+	require.Len(t, notifier.snapshot(), 1)
+	assert.Equal(t, TransitionFiring, notifier.snapshot()[0].Transition)
+
+	// Remove rule set and fail DeleteAlertStates transiently.
+	require.NoError(t, store.DeleteAlertRuleSet(context.Background(), "oakhaven-server"))
+	store.setDeleteErr(errors.New("sqlite locked"))
+
+	// Pass 2: resolved notification is emitted once, DeleteAlertStates fails, state row still exists.
+	now = now.Add(time.Minute)
+	err := eval.EvaluateOnce(context.Background())
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "sqlite locked")
+	require.Len(t, notifier.snapshot(), 2)
+	assert.Equal(t, TransitionResolved, notifier.snapshot()[1].Transition)
+
+	_, stillExists := store.state("oakhaven-server/firing-rule", "")
+	assert.True(t, stillExists)
+
+	// Pass 3: DeleteAlertStates recovers -> retries deletion without emitting a second resolve.
+	now = now.Add(time.Minute)
+	store.setDeleteErr(nil)
+	require.NoError(t, eval.EvaluateOnce(context.Background()))
+	assert.Len(t, notifier.snapshot(), 2)
+	_, stillExists = store.state("oakhaven-server/firing-rule", "")
+	assert.False(t, stillExists)
+	assert.Len(t, store.deletedCalls(), 1)
+
+	// Pass 4: nothing left to prune or notify.
+	now = now.Add(time.Minute)
+	require.NoError(t, eval.EvaluateOnce(context.Background()))
+	assert.Len(t, notifier.snapshot(), 2)
+	assert.Len(t, store.deletedCalls(), 1)
 }
 
 func TestEvaluatorListRuleSetsErrorLeavesConfigRulesEvaluating(t *testing.T) {

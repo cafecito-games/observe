@@ -334,19 +334,29 @@ func (e *Evaluator) pruneRemovedRulesLocked(ctx context.Context, activeRules []c
 			if err := e.resolveRemovedRuleLocked(ctx, key, state, now); err != nil {
 				errs = append(errs, fmt.Errorf("rule %q: %w", key.ruleID, err))
 			}
-		}
-		delete(e.states, key)
-	}
-
-	for ruleID := range e.lastRules {
-		if _, active := activeRuleIDs[ruleID]; !active {
-			delete(e.lastRules, ruleID)
+			// Mark as non-firing in memory so a DeleteAlertStates retry on a
+			// subsequent pass will not emit a duplicate resolved notification.
+			state.State = model.AlertStatusOK
+			e.states[key] = state
 		}
 	}
 
+	deleteSucceeded := true
 	if len(prunedRuleIDs) > 0 && e.ruleSets != nil {
 		if err := e.ruleSets.DeleteAlertStates(ctx, prunedRuleIDs); err != nil {
+			deleteSucceeded = false
 			errs = append(errs, fmt.Errorf("delete pruned alert states: %w", err))
+		}
+	}
+
+	if deleteSucceeded {
+		for _, key := range prunedKeys {
+			delete(e.states, key)
+		}
+		for ruleID := range e.lastRules {
+			if _, active := activeRuleIDs[ruleID]; !active {
+				delete(e.lastRules, ruleID)
+			}
 		}
 	}
 	return errors.Join(errs...)
