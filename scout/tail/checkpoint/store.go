@@ -307,11 +307,10 @@ func (s *FileStore) Offset(id Identity) (int64, bool) {
 //
 // An exact (Fingerprint, Size) match is always checked first. If the file grew
 // while scout was stopped (id.Size > stored size), OffsetForFile checks stored
-// entries with the same Fingerprint that carry a content anchor hash ending at
-// their recorded offset, verifying that path's bytes at [max(0, offset-window),
-// offset) match the stored anchor hash before resuming. A same-prefix
-// replacement file with different content fails the anchor check and returns
-// (0, false) so no records are silently skipped.
+// entries with the same Fingerprint that carry a full-prefix content anchor
+// hash covering [0, offset), verifying every byte that would be skipped before
+// resuming. Any replacement file that differs anywhere in [0, offset) fails
+// the anchor check and returns (0, false) so no records are silently skipped.
 func (s *FileStore) OffsetForFile(path string, id Identity) (int64, bool) {
 	if id.Fingerprint == "" || id.Size < 0 {
 		return 0, false
@@ -371,11 +370,11 @@ func (s *FileStore) Record(id Identity, offset int64) {
 	s.entries[key] = entryState{offset: offset}
 }
 
-// RecordForFile stores offset for id along with a content anchor hash computed
-// from path at [max(0, offset-fingerprintBytes), offset) after confirming path
-// still matches id.Fingerprint. This enables OffsetForFile to resume safely
-// across restarts when a file grows while still rejecting same-prefix
-// replacement files.
+// RecordForFile stores offset for id along with a full-prefix content anchor
+// hash computed from path over [0, offset) after confirming path still matches
+// id.Fingerprint. This enables OffsetForFile to resume safely across restarts
+// when a file grows while rejecting any replacement file that differs anywhere
+// in [0, offset).
 func (s *FileStore) RecordForFile(path string, id Identity, offset int64) {
 	if id.Fingerprint == "" || id.Size < 0 || offset < 0 {
 		return
@@ -397,9 +396,9 @@ func (s *FileStore) RecordForFile(path string, id Identity, offset int64) {
 	}
 }
 
-// computeAnchorHash verifies that path is a regular file whose opening
-// fingerprintBytes hash to expectedFingerprint, then returns the SHA-256 hex
-// digest of bytes [max(0, offset-fingerprintBytes), offset).
+// computeAnchorHash verifies in a single sequential pass that path is a regular
+// file whose opening fingerprintBytes hash to expectedFingerprint, and returns
+// the SHA-256 hex digest of every byte in [0, offset).
 func computeAnchorHash(path, expectedFingerprint string, offset int64, fingerprintBytes int) (string, bool) {
 	if offset <= 0 || fingerprintBytes <= 0 || expectedFingerprint == "" {
 		return "", false
@@ -417,26 +416,33 @@ func computeAnchorHash(path, expectedFingerprint string, offset int64, fingerpri
 	if err != nil || !info.Mode().IsRegular() {
 		return "", false
 	}
-	if info.Size() < int64(fingerprintBytes) || info.Size() < offset {
+	fpLen := int64(fingerprintBytes)
+	if info.Size() < fpLen || info.Size() < offset {
 		return "", false
 	}
 
 	prefixHasher := sha256.New()
-	if copied, err := io.CopyN(prefixHasher, file, int64(fingerprintBytes)); err != nil || copied != int64(fingerprintBytes) {
+	anchorHasher := sha256.New()
+	both := io.MultiWriter(prefixHasher, anchorHasher)
+
+	sharedLen := min(fpLen, offset)
+	if copied, err := io.CopyN(both, file, sharedLen); err != nil || copied != sharedLen {
 		return "", false
+	}
+	if fpLen > offset {
+		rem := fpLen - offset
+		if copied, err := io.CopyN(prefixHasher, file, rem); err != nil || copied != rem {
+			return "", false
+		}
 	}
 	if hex.EncodeToString(prefixHasher.Sum(nil)) != expectedFingerprint {
 		return "", false
 	}
-
-	start := max(offset-int64(fingerprintBytes), 0)
-	length := offset - start
-	if _, err := file.Seek(start, io.SeekStart); err != nil {
-		return "", false
-	}
-	anchorHasher := sha256.New()
-	if copied, err := io.CopyN(anchorHasher, file, length); err != nil || copied != length {
-		return "", false
+	if offset > fpLen {
+		rem := offset - fpLen
+		if copied, err := io.CopyN(anchorHasher, file, rem); err != nil || copied != rem {
+			return "", false
+		}
 	}
 	return hex.EncodeToString(anchorHasher.Sum(nil)), true
 }
