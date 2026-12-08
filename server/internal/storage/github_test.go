@@ -99,6 +99,53 @@ func TestStore_GitHubAppConfigEncryptedAtRest(t *testing.T) {
 	require.True(t, found)
 	assert.Equal(t, secret, reloaded.ClientSecret)
 	assert.Equal(t, pemBody, reloaded.PrivateKeyPEM)
+
+	// Replacing the GitHub App with a different app_id atomically invalidates old connections,
+	// pending OAuth states, and app-specific project installation IDs while keeping project repo links.
+	require.NoError(t, reopened.SaveGitHubConnection(ctx, model.GitHubConnection{
+		ActorKey:       model.GitHubActorServer,
+		UserID:         42,
+		UserLogin:      "octocat",
+		InstallationID: 888,
+		AccountLogin:   "cafecito-games",
+		AccessToken:    "ghu_old_app_token",
+	}))
+	oauthState, err := reopened.CreateGitHubOAuthState(ctx, model.GitHubOAuthStateCreate{
+		Kind:     model.GitHubStateKindOAuth,
+		ActorKey: model.GitHubActorServer,
+		TTL:      10 * time.Minute,
+	})
+	require.NoError(t, err)
+	_, err = reopened.PutProjectGitHubLink(ctx, model.ProjectGitHubLink{
+		ProjectID:      "1",
+		Repo:           "cafecito-games/observe",
+		InstallationID: 888,
+		DefaultLabels:  []string{"bug"},
+	})
+	require.NoError(t, err)
+
+	require.NoError(t, reopened.SaveGitHubAppConfig(ctx, model.GitHubAppConfig{
+		AppID:         999999,
+		Slug:          "observe-app-v2",
+		Name:          "Observe App v2",
+		ClientID:      "Iv1.client-v2",
+		ClientSecret:  "new-secret",
+		PrivateKeyPEM: pemBody,
+	}))
+
+	_, connStillPresent, err := reopened.GetGitHubConnection(ctx, model.GitHubActorServer)
+	require.NoError(t, err)
+	assert.False(t, connStillPresent, "stale connections from previous app must be invalidated")
+
+	_, err = reopened.LookupGitHubOAuthState(ctx, oauthState.State, model.GitHubStateKindOAuth)
+	require.ErrorIs(t, err, ErrGitHubStateNotFound, "pending oauth states from previous app must be invalidated")
+
+	linkAfterReplace, linked, err := reopened.GetProjectGitHubLink(ctx, "1")
+	require.NoError(t, err)
+	require.True(t, linked)
+	assert.Equal(t, "cafecito-games/observe", linkAfterReplace.Repo)
+	assert.Equal(t, int64(0), linkAfterReplace.InstallationID, "stale app-specific installation_id must be cleared")
+	assert.Equal(t, []string{"bug"}, linkAfterReplace.DefaultLabels)
 }
 
 func TestStore_GitHubOAuthStateAtomicSingleUseAndExpiry(t *testing.T) {

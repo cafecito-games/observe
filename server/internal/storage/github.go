@@ -112,15 +112,41 @@ func (s *Store) SaveGitHubAppConfig(ctx context.Context, cfg model.GitHubAppConf
 	}
 
 	nowNano := s.currentTime().UnixNano()
+	trimmedSlug := strings.TrimSpace(cfg.Slug)
+	trimmedClientID := strings.TrimSpace(cfg.ClientID)
 	name := strings.TrimSpace(cfg.Name)
 	if name == "" {
-		name = strings.TrimSpace(cfg.Slug)
+		name = trimmedSlug
 	}
 
 	s.metaWriteMu.Lock()
 	defer s.metaWriteMu.Unlock()
 
-	if _, err := s.metaWriteDB.ExecContext(ctx, `
+	tx, err := s.metaWriteDB.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin save github_app_config tx: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	var (
+		previousAppID    int64
+		previousClientID string
+		hadPreviousApp   bool
+	)
+	prevErr := tx.QueryRowContext(ctx, `
+		SELECT app_id, client_id
+		FROM github_app_config
+		WHERE singleton_id = 1
+	`).Scan(&previousAppID, &previousClientID)
+	switch {
+	case prevErr == nil:
+		hadPreviousApp = true
+	case errors.Is(prevErr, sql.ErrNoRows):
+	default:
+		return fmt.Errorf("inspect existing github_app_config: %w", prevErr)
+	}
+
+	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO github_app_config (
 			singleton_id, app_id, slug, name, client_id, client_secret, private_key_pem, html_url, created_at, updated_at
 		) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -135,9 +161,9 @@ func (s *Store) SaveGitHubAppConfig(ctx context.Context, cfg model.GitHubAppConf
 			updated_at = excluded.updated_at
 	`,
 		cfg.AppID,
-		strings.TrimSpace(cfg.Slug),
+		trimmedSlug,
 		name,
-		strings.TrimSpace(cfg.ClientID),
+		trimmedClientID,
 		encSecret,
 		encKey,
 		strings.TrimSpace(cfg.HTMLURL),
@@ -145,6 +171,22 @@ func (s *Store) SaveGitHubAppConfig(ctx context.Context, cfg model.GitHubAppConf
 		nowNano,
 	); err != nil {
 		return fmt.Errorf("save github_app_config: %w", err)
+	}
+
+	if hadPreviousApp && (previousAppID != cfg.AppID || previousClientID != trimmedClientID) {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM github_connections`); err != nil {
+			return fmt.Errorf("invalidate stale github_connections: %w", err)
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM github_oauth_states WHERE kind = ?`, model.GitHubStateKindOAuth); err != nil {
+			return fmt.Errorf("invalidate stale github_oauth_states: %w", err)
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE project_github_links SET installation_id = 0 WHERE installation_id != 0`); err != nil {
+			return fmt.Errorf("clear stale project_github_links installation_id: %w", err)
+		}
+	}
+
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit save github_app_config tx: %w", err)
 	}
 	return nil
 }

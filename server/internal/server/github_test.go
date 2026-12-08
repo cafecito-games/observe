@@ -68,6 +68,7 @@ type fakeGitHubState struct {
 	refreshCount           atomic.Int32
 	refreshDelay           time.Duration
 	failRefresh            bool
+	failInstallationToken  bool
 	lastCodeVerifier       string
 	installationTokenCalls atomic.Int32
 }
@@ -150,6 +151,7 @@ func newFakeGitHubServer(t *testing.T) (*httptest.Server, *fakeGitHubState) {
 		expiresIn := state.accessExpiresIn
 		refreshDelay := state.refreshDelay
 		failRefresh := state.failRefresh
+		failInstallationToken := state.failInstallationToken
 		state.mu.Unlock()
 
 		w.Header().Set("Content-Type", "application/json")
@@ -234,8 +236,19 @@ func newFakeGitHubServer(t *testing.T) (*httptest.Server, *fakeGitHubState) {
 				"total_count":  len(repos),
 				"repositories": repos,
 			})
+		case r.Method == http.MethodGet && r.URL.Path == "/installation/repositories":
+			repos := reposByInst[888]
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"total_count":  len(repos),
+				"repositories": repos,
+			})
 		case r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, "/app/installations/") && strings.HasSuffix(r.URL.Path, "/access_tokens"):
 			state.installationTokenCalls.Add(1)
+			if failInstallationToken {
+				w.WriteHeader(http.StatusUnauthorized)
+				_ = json.NewEncoder(w).Encode(map[string]string{"message": "installation suspended"})
+				return
+			}
 			w.WriteHeader(http.StatusCreated)
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"token":      "ghs_installation_token_888",
@@ -649,9 +662,55 @@ func TestGitHub_StaticYAMLAndHeadlessPATModes(t *testing.T) {
 		assert.Equal(t, "ghp_headless_ci_token", auth.Token)
 	})
 
-	t.Run("stale App OAuth connection falls back to configured PAT for repositories", func(t *testing.T) {
+	t.Run("stale App OAuth connection falls back to installation token for repositories when no PAT configured", func(t *testing.T) {
 		staleGH, staleState := newFakeGitHubServer(t)
 		staleState.failRefresh = true
+		now := time.Date(2026, 9, 1, 12, 0, 0, 0, time.UTC)
+
+		srv, store, baseURL, cfg := startGitHubTestServer(t, func(c *config.Config) {
+			c.GitHub = config.GitHubConfig{
+				APIBaseURL: staleGH.URL,
+				WebBaseURL: staleGH.URL,
+			}
+		})
+		srv.githubClock = func() time.Time { return now }
+
+		ctx := context.Background()
+		require.NoError(t, store.SaveGitHubAppConfig(ctx, model.GitHubAppConfig{
+			AppID:         staleState.appID,
+			Slug:          staleState.appSlug,
+			Name:          staleState.appName,
+			ClientID:      staleState.clientID,
+			ClientSecret:  staleState.clientSecret,
+			PrivateKeyPEM: staleState.privateKeyPEM,
+		}))
+		expiredAt := now.Add(-time.Hour)
+		require.NoError(t, store.SaveGitHubConnection(ctx, model.GitHubConnection{
+			ActorKey:              model.GitHubActorServer,
+			UserID:                101,
+			UserLogin:             "octocat",
+			InstallationID:        888,
+			AccountLogin:          "cafecito-games",
+			AccessToken:           "ghu_expired",
+			AccessTokenExpiresAt:  &expiredAt,
+			RefreshToken:          "ghr_revoked",
+			RefreshTokenExpiresAt: &expiredAt,
+		}))
+
+		httpClient := &http.Client{Timeout: 5 * time.Second}
+		resp, body := doGitHubHTTP(t, httpClient, http.MethodGet, baseURL+"/v1/integrations/github/repositories", cfg.Server.QueryToken, nil)
+		require.Equal(t, http.StatusOK, resp.StatusCode)
+		var repoList githubRepositoryListResponse
+		require.NoError(t, json.Unmarshal(body, &repoList))
+		require.Len(t, repoList.Repositories, 2)
+		assert.Equal(t, "cafecito-games/observe", repoList.Repositories[0].FullName)
+		assert.Equal(t, int32(1), staleState.installationTokenCalls.Load())
+	})
+
+	t.Run("stale App OAuth and installation failure falls back to configured PAT for repositories", func(t *testing.T) {
+		staleGH, staleState := newFakeGitHubServer(t)
+		staleState.failRefresh = true
+		staleState.failInstallationToken = true
 		now := time.Date(2026, 9, 1, 12, 0, 0, 0, time.UTC)
 
 		srv, store, baseURL, cfg := startGitHubTestServer(t, func(c *config.Config) {

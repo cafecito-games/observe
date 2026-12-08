@@ -396,6 +396,19 @@ func (s *Server) listAccessibleRepositoriesForActor(ctx context.Context, actorKe
 			}
 			return convertGitHubRepositories(repos), nil
 		}
+
+		if selectedConn.InstallationID > 0 {
+			instToken, instErr := client.CreateInstallationToken(ctx, app.AppID, app.PrivateKey, selectedConn.InstallationID)
+			if instErr == nil {
+				repos, listErr := client.ListInstallationRepositories(ctx, instToken.Token, selectedConn.InstallationID)
+				if listErr == nil {
+					return convertGitHubRepositories(repos), nil
+				}
+				appLastErr = listErr
+			} else {
+				appLastErr = instErr
+			}
+		}
 	}
 
 	if pat := s.trimmedGitHubPAT(); pat != "" {
