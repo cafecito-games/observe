@@ -222,13 +222,17 @@ public struct EnrollmentScannerView: View {
     }
 
     private func handleGuidanceAction(_ guidance: ObserveErrorGuidance) {
+        if store.hasPendingPersistence {
+            store.retryPendingPersistence()
+            return
+        }
         switch guidance.kind {
         case .invalidEnrollmentCode,
-            .reenrollmentRequired:
+            .reenrollmentRequired,
+            .validationFailure:
             store.resetScannedCode()
         case .unreachableServer,
-            .retryableFailure,
-            .validationFailure:
+            .retryableFailure:
             Task {
                 await store.claimScannedPayload()
             }

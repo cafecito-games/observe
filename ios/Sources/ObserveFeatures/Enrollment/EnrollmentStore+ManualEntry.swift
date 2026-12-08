@@ -7,6 +7,7 @@ import ObserveKit
 extension EnrollmentStore {
     /// Switches into the manual fallback entry flow.
     public func openManualEntry() {
+        clearPendingPersistence()
         isTorchEnabled = false
         manualValidationError = nil
         errorGuidance = nil

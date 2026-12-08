@@ -13,18 +13,20 @@ public protocol EnrollmentClientFactory: Sendable {
 }
 
 /// Production ``EnrollmentClientFactory`` that creates an ephemeral pinned ``ObserveClient`` per
-/// claim attempt and invalidates its underlying `URLSession` as soon as the claim finishes.
+/// claim attempt with automatic retries disabled (because `POST /v1/enroll/claim` consumes a
+/// single-use code and is non-idempotent) and invalidates its underlying `URLSession` as soon as
+/// the claim finishes.
 public struct LiveEnrollmentClientFactory: EnrollmentClientFactory, Sendable {
-    private let retryPolicy: ObserveRetryPolicy
+    /// Non-idempotent single-use enrolment claims must never be retried automatically.
+    public static let claimRetryPolicy: ObserveRetryPolicy = .disabled
+
     private let requestTimeout: TimeInterval
     private let resourceTimeout: TimeInterval
 
     public init(
-        retryPolicy: ObserveRetryPolicy = .default,
         requestTimeout: TimeInterval = 30,
         resourceTimeout: TimeInterval = 60
     ) {
-        self.retryPolicy = retryPolicy
         self.requestTimeout = requestTimeout
         self.resourceTimeout = resourceTimeout
     }
@@ -36,7 +38,20 @@ public struct LiveEnrollmentClientFactory: EnrollmentClientFactory, Sendable {
         EphemeralLiveEnrollmentService(
             serverURL: serverURL,
             pinnedFingerprint: pinnedFingerprint,
-            retryPolicy: retryPolicy,
+            requestTimeout: requestTimeout,
+            resourceTimeout: resourceTimeout
+        )
+    }
+
+    internal func makeClient(
+        serverURL: URL,
+        pinnedFingerprint: CertificateFingerprint?
+    ) -> ObserveClient {
+        ObserveClient(
+            baseURL: serverURL,
+            bearerToken: nil,
+            pinnedFingerprint: pinnedFingerprint,
+            retryPolicy: Self.claimRetryPolicy,
             requestTimeout: requestTimeout,
             resourceTimeout: resourceTimeout
         )
@@ -46,7 +61,6 @@ public struct LiveEnrollmentClientFactory: EnrollmentClientFactory, Sendable {
 private struct EphemeralLiveEnrollmentService: EnrollmentService, Sendable {
     let serverURL: URL
     let pinnedFingerprint: CertificateFingerprint?
-    let retryPolicy: ObserveRetryPolicy
     let requestTimeout: TimeInterval
     let resourceTimeout: TimeInterval
 
@@ -55,7 +69,7 @@ private struct EphemeralLiveEnrollmentService: EnrollmentService, Sendable {
             baseURL: serverURL,
             bearerToken: nil,
             pinnedFingerprint: pinnedFingerprint,
-            retryPolicy: retryPolicy,
+            retryPolicy: LiveEnrollmentClientFactory.claimRetryPolicy,
             requestTimeout: requestTimeout,
             resourceTimeout: resourceTimeout
         )

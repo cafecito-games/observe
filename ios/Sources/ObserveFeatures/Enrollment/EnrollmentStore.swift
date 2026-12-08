@@ -33,6 +33,7 @@ public final class EnrollmentStore {
     private let enrollmentClientFactory: any EnrollmentClientFactory
     private let profileStore: ServerProfileStore
     private let cameraAuthorizationProvider: any CameraAuthorizationProviding
+    private var pendingClaimPersistence: PendingClaimPersistence?
     internal let now: @Sendable () -> Date
 
     public init(
@@ -68,12 +69,19 @@ public final class EnrollmentStore {
         step == .scanner
             && cameraAuthorization == .authorized
             && scannedPayload == nil
+            && !hasPendingPersistence
             && !claimPhase.isLoading
     }
 
     /// `true` when a valid QR payload is staged and ready to be claimed.
     public var canClaimScannedPayload: Bool {
         scannedPayload != nil && !claimPhase.isLoading
+    }
+
+    /// `true` when a single-use code was already redeemed on the server and its issued credentials
+    /// are awaiting local Keychain/SwiftData persistence retry (without replaying the claim).
+    public var hasPendingPersistence: Bool {
+        pendingClaimPersistence != nil
     }
 
     /// Loads persisted server profiles and resolves camera permission state.
@@ -119,6 +127,7 @@ public final class EnrollmentStore {
         guard !claimPhase.isLoading else {
             return
         }
+        pendingClaimPersistence = nil
         do {
             scannedPayload = try EnrollmentQRPayload.parse(rawPayload)
             qrParseError = nil
@@ -137,8 +146,9 @@ public final class EnrollmentStore {
         }
     }
 
-    /// Clears a staged QR payload or parse error so the user can scan another code.
+    /// Clears any staged QR payload, pending unpersisted claim, or error so the user can scan again.
     public func resetScannedCode() {
+        pendingClaimPersistence = nil
         scannedPayload = nil
         qrParseError = nil
         errorGuidance = nil
@@ -165,6 +175,8 @@ public final class EnrollmentStore {
                 code: payload.code,
                 displayName: resolvedDeviceDisplayName
             )
+            // The single-use code is now consumed on the server; clear it so it can never be replayed.
+            scannedPayload = nil
             persistClaim(claim, for: payload)
         } catch {
             let observeError = Self.classifyObserveError(error)
@@ -176,9 +188,22 @@ public final class EnrollmentStore {
         }
     }
 
+    /// Retries local Keychain and SwiftData persistence for an already-redeemed claim without
+    /// re-submitting the consumed single-use code over the network.
+    public func retryPendingPersistence() {
+        guard let pending = pendingClaimPersistence, !claimPhase.isLoading else {
+            return
+        }
+        persistClaim(pending.claim, for: pending.payload)
+    }
+
     internal var resolvedDeviceDisplayName: String {
         let trimmed = deviceDisplayName.trimmingCharacters(in: .whitespacesAndNewlines)
         return trimmed.isEmpty ? "iPhone" : trimmed
+    }
+
+    internal func clearPendingPersistence() {
+        pendingClaimPersistence = nil
     }
 
     internal func saveRegistrationAndSummarize(
@@ -224,12 +249,16 @@ public final class EnrollmentStore {
                 grants: claim.grants,
                 isManualEntry: false
             )
+            pendingClaimPersistence = nil
             scannedPayload = nil
             isTorchEnabled = false
             errorGuidance = nil
             claimPhase = .loaded(summary)
             step = .confirmed(summary)
         } catch {
+            // Retain the already-claimed credential in memory for local retry only so we never
+            // replay the consumed single-use code over the network.
+            pendingClaimPersistence = PendingClaimPersistence(claim: claim, payload: payload)
             let scrubbedMessage = ObserveTokenRedactor.scrub(
                 claim.token,
                 from: "Could not save server credentials securely: \(error.localizedDescription)"
@@ -239,7 +268,7 @@ public final class EnrollmentStore {
                 title: "Could not save credentials",
                 message: scrubbedMessage,
                 detail: nil,
-                primaryActionTitle: "Try again",
+                primaryActionTitle: "Retry saving credentials",
                 requiresReenrollment: false,
                 isRetryable: false
             )
@@ -256,4 +285,9 @@ public final class EnrollmentStore {
         }
         return .transport(message: error.localizedDescription)
     }
+}
+
+private struct PendingClaimPersistence: Sendable {
+    let claim: EnrollmentClaim
+    let payload: EnrollmentQRPayload
 }

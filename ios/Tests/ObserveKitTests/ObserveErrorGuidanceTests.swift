@@ -2,12 +2,32 @@
 // SPDX-License-Identifier: MIT
 
 import Foundation
-import ObserveKit
 import Testing
+
+@testable import ObserveKit
 
 @Suite("ObserveErrorGuidance")
 struct ObserveErrorGuidanceTests {
     private static let sampleServerURL = URL(string: "https://observe.lhr:8081")!
+
+    @Test("LiveEnrollmentClientFactory disables automatic retries for single-use claim requests")
+    func liveEnrollmentClientFactoryDisablesRetries() async {
+        let factory = LiveEnrollmentClientFactory()
+        let fingerprint = CertificateFingerprint(
+            rawValue: "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+        )
+        let client = factory.makeClient(serverURL: Self.sampleServerURL, pinnedFingerprint: fingerprint)
+        defer {
+            Task {
+                await client.invalidate()
+            }
+        }
+        #expect(LiveEnrollmentClientFactory.claimRetryPolicy == .disabled)
+        #expect(client.retryPolicy == .disabled)
+        #expect(client.retryPolicy.maxRetries == 0)
+        #expect(client.baseURL == Self.sampleServerURL)
+        #expect(client.pinnedFingerprint == fingerprint)
+    }
 
     @Test("Fingerprint mismatch explicitly prompts re-enrolment on both claim and later requests")
     func fingerprintMismatchPromptsReenrollment() {

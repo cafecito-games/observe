@@ -123,9 +123,9 @@ struct EnrollmentPersistenceAndManualTests {
         #expect(reloadedActive.id == firstSummary.profileID)
     }
 
-    @Test("Keychain write failure does not leak full token or leave dangling SwiftData profile")
+    @Test("Keychain write failure redacts token and retries local persistence without replaying claim")
     @MainActor
-    func keychainFailureRollsBackAndRedactsToken() async throws {
+    func keychainFailureRollsBackAndRetriesLocalPersistenceOnly() async throws {
         let secretToken = "obs_dev_secret_that_must_never_leak_7777"
         let claim = EnrollmentClaim(
             deviceID: "dev_err",
@@ -134,11 +134,12 @@ struct EnrollmentPersistenceAndManualTests {
             grants: [.query],
             createdAt: Date(timeIntervalSince1970: 1_765_200_000)
         )
+        let fakeService = FakeEnrollmentService(response: .success(claim))
         let credentialStore = InMemoryCredentialStore()
         credentialStore.setSaveError(.keychainFailure(status: errSecInteractionNotAllowed))
 
         let store = try EnrollmentTestFixtures.makeStore(
-            service: FakeEnrollmentService(response: .success(claim)),
+            service: fakeService,
             credentialStore: credentialStore,
             cameraStatus: .authorized
         )
@@ -147,6 +148,10 @@ struct EnrollmentPersistenceAndManualTests {
 
         #expect(store.step == .scanner)
         #expect(store.enrolledProfiles.isEmpty)
+        #expect(store.scannedPayload == nil)
+        #expect(store.hasPendingPersistence)
+        #expect(fakeService.claimEnrollmentCallCount == 1)
+
         let guidanceMessage = try #require(store.errorGuidance?.message)
         #expect(!guidanceMessage.contains(secretToken))
         if case .failed(let observeError) = store.claimPhase {
@@ -155,6 +160,39 @@ struct EnrollmentPersistenceAndManualTests {
         } else {
             Issue.record("Expected claimPhase to be .failed")
         }
+
+        // Recover Keychain and retry local persistence only — the consumed code is NOT replayed.
+        credentialStore.setSaveError(nil)
+        store.retryPendingPersistence()
+
+        #expect(fakeService.claimEnrollmentCallCount == 1)
+        #expect(!store.hasPendingPersistence)
+        guard case .confirmed(let summary) = store.step else {
+            Issue.record("Expected confirmed step after local persistence retry")
+            return
+        }
+        let persisted = try #require(try credentialStore.loadCredentials(forProfileID: summary.profileID))
+        #expect(persisted.token == secretToken)
+    }
+
+    @Test("ObserveRootView surfaces persistent storage failure instead of falling back to in-memory")
+    @MainActor
+    func rootViewFailsClosedWhenPersistentStorageUnavailable() {
+        struct PersistentStoreOpenError: Error, LocalizedError {
+            var errorDescription: String? { "Disk full while opening SwiftData store." }
+        }
+
+        let rootView = ObserveRootView(
+            credentialStore: InMemoryCredentialStore(),
+            enrollmentClientFactory: FakeEnrollmentClientFactory(service: FakeEnrollmentService.empty()),
+            cameraAuthorizationProvider: EnrollmentStubCameraProvider(initialStatus: .denied),
+            persistentContainerProvider: {
+                throw PersistentStoreOpenError()
+            }
+        )
+
+        #expect(!rootView.isStorageAvailable)
+        #expect(rootView.storageErrorMessage == "Disk full while opening SwiftData store.")
     }
 
     @Test("Constructs enrolment SwiftUI views on MainActor")
