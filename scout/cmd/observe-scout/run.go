@@ -5,6 +5,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/cafecito-games/observe/scout/collect"
 	"github.com/cafecito-games/observe/scout/collect/delta"
+	"github.com/cafecito-games/observe/scout/collect/promscrape"
 	"github.com/cafecito-games/observe/scout/config"
 	"github.com/cafecito-games/observe/scout/publish"
 )
@@ -67,11 +69,6 @@ func (app *cliApp) newRunCommand() *cobra.Command {
 				return runtimeError(err)
 			}
 
-			client, err := app.newClient(cfg.SDKConfig())
-			if err != nil {
-				return runtimeError(err)
-			}
-
 			var stderrMu sync.Mutex
 			logErr := func(format string, args ...any) {
 				stderrMu.Lock()
@@ -79,13 +76,45 @@ func (app *cliApp) newRunCommand() *cobra.Command {
 				_, _ = fmt.Fprintf(cmd.ErrOrStderr(), format+"\n", args...)
 			}
 
-			adapter, err := publish.NewAdapter(client, publish.WithErrorHandler(func(publishErr error) {
-				logErr("publish error: %v", publishErr)
-			}))
-			if err != nil {
+			clients := make([]sdkClient, 0, 1+len(cfg.Metrics.Scrape))
+			serviceAdapters := make(map[string]*publish.Adapter, 1+len(cfg.Metrics.Scrape))
+
+			shutdownAll := func() error {
 				shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
-				_ = client.Shutdown(shutdownCtx)
-				cancel()
+				defer cancel()
+				var errs []error
+				for _, client := range clients {
+					if shutdownErr := client.Shutdown(shutdownCtx); shutdownErr != nil {
+						errs = append(errs, shutdownErr)
+					}
+				}
+				return errors.Join(errs...)
+			}
+
+			adapterForService := func(service string) (*publish.Adapter, error) {
+				if existing, ok := serviceAdapters[service]; ok {
+					return existing, nil
+				}
+				sdkCfg := cfg.SDKConfig()
+				sdkCfg.Service = service
+				client, clientErr := app.newClient(sdkCfg)
+				if clientErr != nil {
+					return nil, clientErr
+				}
+				clients = append(clients, client)
+				adapter, adapterErr := publish.NewAdapter(client, publish.WithErrorHandler(func(publishErr error) {
+					logErr("publish error: %v", publishErr)
+				}))
+				if adapterErr != nil {
+					return nil, adapterErr
+				}
+				serviceAdapters[service] = adapter
+				return adapter, nil
+			}
+
+			hostAdapter, err := adapterForService(cfg.Observe.Service)
+			if err != nil {
+				_ = shutdownAll()
 				return runtimeError(err)
 			}
 
@@ -96,28 +125,76 @@ func (app *cliApp) newRunCommand() *cobra.Command {
 				}
 			}
 
-			runner, err := collect.NewRunner(collect.RunnerConfig{
-				Interval:   cfg.Metrics.Interval,
-				Collectors: collectors,
-				Sink:       adapter,
-				OnError: func(collectorName string, collectErr error) {
-					logErr("collector %s error: %v", collectorName, collectErr)
-				},
-				AfterTick: afterTick,
-			})
-			if err != nil {
-				shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
-				_ = client.Shutdown(shutdownCtx)
-				cancel()
-				return runtimeError(err)
+			runners := make([]*collect.Runner, 0, 1+len(cfg.Metrics.Scrape))
+			if len(collectors) > 0 || len(cfg.Metrics.Scrape) == 0 {
+				hostRunner, runnerErr := collect.NewRunner(collect.RunnerConfig{
+					Interval:   cfg.Metrics.Interval,
+					Collectors: collectors,
+					Sink:       hostAdapter,
+					OnError: func(collectorName string, collectErr error) {
+						logErr("collector %s error: %v", collectorName, collectErr)
+					},
+					AfterTick: afterTick,
+				})
+				if runnerErr != nil {
+					_ = shutdownAll()
+					return runtimeError(runnerErr)
+				}
+				runners = append(runners, hostRunner)
 			}
 
-			runner.Run(cmd.Context())
+			scrapeTracker := delta.New()
+			for _, target := range cfg.Metrics.Scrape {
+				targetService := strings.TrimSpace(target.Service)
+				if targetService == "" {
+					targetService = cfg.Observe.Service
+				}
+				targetAdapter, adapterErr := adapterForService(targetService)
+				if adapterErr != nil {
+					_ = shutdownAll()
+					return runtimeError(adapterErr)
+				}
 
-			shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
-			defer cancel()
+				targetTimeout := min(target.Interval, promscrape.DefaultTimeout)
+				scrapeCollector, scrapeErr := promscrape.New(promscrape.Config{
+					Name:       target.Name,
+					URL:        target.URL,
+					Allow:      target.Allow,
+					KeepLabels: target.KeepLabels,
+					Timeout:    targetTimeout,
+					Tracker:    scrapeTracker,
+				})
+				if scrapeErr != nil {
+					_ = shutdownAll()
+					return runtimeError(scrapeErr)
+				}
 
-			if err := client.Shutdown(shutdownCtx); err != nil {
+				scrapeRunner, runnerErr := collect.NewRunner(collect.RunnerConfig{
+					Interval:         target.Interval,
+					CollectorTimeout: target.Interval,
+					Collectors:       []collect.Collector{scrapeCollector},
+					Sink:             targetAdapter,
+					OnError: func(collectorName string, collectErr error) {
+						logErr("collector %s error: %v", collectorName, collectErr)
+					},
+				})
+				if runnerErr != nil {
+					_ = shutdownAll()
+					return runtimeError(runnerErr)
+				}
+				runners = append(runners, scrapeRunner)
+			}
+
+			var wg sync.WaitGroup
+			for _, runner := range runners {
+				r := runner
+				wg.Go(func() {
+					r.Run(cmd.Context())
+				})
+			}
+			wg.Wait()
+
+			if err := shutdownAll(); err != nil {
 				return runtimeError(fmt.Errorf("shutdown sdk client: %w", err))
 			}
 
