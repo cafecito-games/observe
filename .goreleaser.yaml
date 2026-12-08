@@ -207,6 +207,6 @@ release:
   footer: |
     ### Observe Scout Packages & Module
 
-    Linux packages (`observe-scout_*.deb`, `observe-scout-*.rpm`) and tarballs (`observe-scout_{{ .Version }}_linux_*.tar.gz`) in this release are versioned from the root release tag `{{ .Tag }}` (`{{ .Version }}`).
+    Linux packages (`observe-scout_*.deb`, `observe-scout_*.rpm`) and tarballs (`observe-scout_{{ .Version }}_linux_*.tar.gz`) in this release are versioned from the root release tag `{{ .Tag }}` (`{{ .Version }}`).
 
     The nested `scout/` Go module (`github.com/cafecito-games/observe/scout`) is versioned independently via path-prefixed `scout/vX.Y.Z` tags, which are distinct from the root release tag and package version `{{ .Version }}`.
