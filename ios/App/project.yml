@@ -1,6 +1,6 @@
 name: ObserveApp
 options:
-  bundleIdPrefix: com.cafecitogames
+  bundleIdPrefix: games.cafecito.platform
   deploymentTarget:
     iOS: "18.0"
   xcodeVersion: "16.0"
@@ -29,7 +29,7 @@ targets:
         product: ObserveFeatures
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.cafecitogames.observe
+        PRODUCT_BUNDLE_IDENTIFIER: games.cafecito.platform.observe
         GENERATE_INFOPLIST_FILE: "YES"
         INFOPLIST_KEY_CFBundleDisplayName: Observe
         INFOPLIST_KEY_UIApplicationSceneManifest_Generation: "YES"
