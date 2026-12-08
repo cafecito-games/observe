@@ -14,6 +14,9 @@ import (
 	"github.com/spf13/cobra"
 
 	observe "github.com/cafecito-games/observe/sdk/go"
+
+	"github.com/cafecito-games/observe/scout/collect"
+	"github.com/cafecito-games/observe/scout/publish"
 )
 
 const (
@@ -70,6 +73,7 @@ type jsonErrorOutput struct {
 }
 
 type sdkClient interface {
+	publish.MetricRecorder
 	Shutdown(ctx context.Context) error
 }
 
@@ -82,6 +86,9 @@ type cliApp struct {
 
 	// newClient is overridable in tests; defaults to observe.New.
 	newClient func(cfg observe.Config) (sdkClient, error)
+
+	// registry is overridable in tests; defaults to collect.DefaultRegistry().
+	registry *collect.Registry
 }
 
 func runCLI(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
@@ -97,6 +104,7 @@ func newCLIApp(stdin io.Reader, stdout, stderr io.Writer) *cliApp {
 		newClient: func(cfg observe.Config) (sdkClient, error) {
 			return observe.New(cfg)
 		},
+		registry: collect.DefaultRegistry(),
 	}
 }
 

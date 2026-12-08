@@ -7,11 +7,14 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/spf13/cobra"
 
+	"github.com/cafecito-games/observe/scout/collect"
 	"github.com/cafecito-games/observe/scout/config"
+	"github.com/cafecito-games/observe/scout/publish"
 )
 
 type runResult struct {
@@ -49,12 +52,53 @@ func (app *cliApp) newRunCommand() *cobra.Command {
 				_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "warning: %s\n", w)
 			}
 
+			registry := app.registry
+			if registry == nil {
+				registry = collect.DefaultRegistry()
+			}
+			collectors, err := registry.Build(cfg.Metrics.Collectors)
+			if err != nil {
+				return runtimeError(err)
+			}
+
 			client, err := app.newClient(cfg.SDKConfig())
 			if err != nil {
 				return runtimeError(err)
 			}
 
-			<-cmd.Context().Done()
+			var stderrMu sync.Mutex
+			logErr := func(format string, args ...any) {
+				stderrMu.Lock()
+				defer stderrMu.Unlock()
+				_, _ = fmt.Fprintf(cmd.ErrOrStderr(), format+"\n", args...)
+			}
+
+			adapter, err := publish.NewAdapter(client, publish.WithErrorHandler(func(publishErr error) {
+				logErr("publish error: %v", publishErr)
+			}))
+			if err != nil {
+				shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
+				_ = client.Shutdown(shutdownCtx)
+				cancel()
+				return runtimeError(err)
+			}
+
+			runner, err := collect.NewRunner(collect.RunnerConfig{
+				Interval:   cfg.Metrics.Interval,
+				Collectors: collectors,
+				Sink:       adapter,
+				OnError: func(collectorName string, collectErr error) {
+					logErr("collector %s error: %v", collectorName, collectErr)
+				},
+			})
+			if err != nil {
+				shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
+				_ = client.Shutdown(shutdownCtx)
+				cancel()
+				return runtimeError(err)
+			}
+
+			runner.Run(cmd.Context())
 
 			shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
 			defer cancel()
