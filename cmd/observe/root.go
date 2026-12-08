@@ -18,9 +18,10 @@ import (
 )
 
 const (
-	defaultQueryURL = "http://127.0.0.1:8081"
-	envObserveURL   = "OBSERVE_URL"
-	envObserveToken = "OBSERVE_TOKEN"
+	defaultQueryURL   = "http://127.0.0.1:8081"
+	envObserveURL     = "OBSERVE_URL"
+	envObserveToken   = "OBSERVE_TOKEN"
+	envObserveProfile = "OBSERVE_PROFILE"
 
 	exitCodeOK      = 0
 	exitCodeFailure = 1
@@ -76,10 +77,15 @@ type cliApp struct {
 
 	url        string
 	token      string
+	profile    string
 	dbPath     string
 	jsonOutput bool
 	logLevel   string
 	logFormat  string
+
+	urlOverride   bool
+	tokenOverride bool
+	profileChosen bool
 
 	logger     *slog.Logger
 	httpClient *http.Client
@@ -130,21 +136,32 @@ func (app *cliApp) newRootCommand() *cobra.Command {
 		Use:   "observe",
 		Short: "Single-binary Sentry-compatible observability server, CLI, and TUI",
 		Long: "observe — Minimal Sentry-compatible observability server, CLI, and interactive TUI.\n\n" +
-			"Query a running server via --url (OBSERVE_URL) and --token (OBSERVE_TOKEN),\n" +
+			"Query a running server via a configured profile, --url/--token, or OBSERVE_URL/OBSERVE_TOKEN,\n" +
 			"or inspect sealed daily SQLite partitions offline via --db <file.db|file.db.zst>.\n\n" +
 			"All command data is written strictly to stdout; structured logs and errors go to stderr.\n" +
 			"Run `observe describe --json` for a machine-readable command and query schema.",
 		SilenceUsage:  true,
 		SilenceErrors: true,
 		PersistentPreRunE: func(cmd *cobra.Command, _ []string) error {
-			if !cmd.Flags().Changed("url") {
+			app.urlOverride = cmd.Flags().Changed("url")
+			if !app.urlOverride {
 				if envURL := strings.TrimSpace(os.Getenv(envObserveURL)); envURL != "" {
 					app.url = envURL
+					app.urlOverride = true
 				}
 			}
-			if !cmd.Flags().Changed("token") {
+			app.tokenOverride = cmd.Flags().Changed("token")
+			if !app.tokenOverride {
 				if envToken := strings.TrimSpace(os.Getenv(envObserveToken)); envToken != "" {
 					app.token = envToken
+					app.tokenOverride = true
+				}
+			}
+			app.profileChosen = cmd.Flags().Changed("profile")
+			if !app.profileChosen {
+				if envProfile := strings.TrimSpace(os.Getenv(envObserveProfile)); envProfile != "" {
+					app.profile = envProfile
+					app.profileChosen = true
 				}
 			}
 			return app.initLogger(cmd)
@@ -154,6 +171,7 @@ func (app *cliApp) newRootCommand() *cobra.Command {
 	flags := root.PersistentFlags()
 	flags.StringVar(&app.url, "url", app.url, "Observe Query API base URL (env: OBSERVE_URL)")
 	flags.StringVar(&app.token, "token", app.token, "Observe Query API Bearer token (env: OBSERVE_TOKEN)")
+	flags.StringVar(&app.profile, "profile", app.profile, "Connection profile (env: OBSERVE_PROFILE)")
 	flags.StringVar(&app.dbPath, "db", "", "Path to local or archived .db / .db.zst SQLite partition for offline queries")
 	flags.BoolVar(&app.jsonOutput, "json", false, "Emit deterministic machine-readable JSON output")
 	flags.StringVar(&app.logLevel, "log-level", app.logLevel, "Structured log level on stderr (debug, info, warn, error)")
@@ -161,6 +179,7 @@ func (app *cliApp) newRootCommand() *cobra.Command {
 
 	root.AddCommand(
 		app.newVersionCommand(),
+		app.newConfigureCommand(),
 		app.newDescribeCommand(),
 		app.newServeCommand(),
 		app.newTUICommand(),

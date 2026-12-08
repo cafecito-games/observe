@@ -63,6 +63,9 @@ func (app *cliApp) openBackend() (cliBackend, error) {
 			day:   inferArchiveDayFromPath(trimmedDB),
 		}, nil
 	}
+	if err := app.applyConnectionProfile(); err != nil {
+		return nil, err
+	}
 
 	targetURL := strings.TrimSpace(app.url)
 	if targetURL == "" {
