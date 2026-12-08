@@ -296,4 +296,56 @@ struct ObserveClientCancellationTests {
 
         #expect(transport.attemptCount == 1)
     }
+
+    @Test("Cancelling while streaming a 401 error body surfaces cancelled instead of unauthorized")
+    func cancellingDuringErrorBodyCollectionSurfacesCancelled() async {
+        let bodyReadStarted = AsyncSignal()
+        let transport = StubClientTransport { _, _, _ in
+            let stream = AsyncThrowingStream<ArraySlice<UInt8>, any Error> { continuation in
+                let producer = Task {
+                    await bodyReadStarted.signal()
+                    do {
+                        try await Task.sleep(for: .seconds(60))
+                        continuation.finish()
+                    } catch {
+                        continuation.finish(throwing: error)
+                    }
+                }
+                continuation.onTermination = { _ in
+                    producer.cancel()
+                }
+            }
+            let response = HTTPResponse(
+                status: .unauthorized,
+                headerFields: [.contentType: "application/json"]
+            )
+            return (response, HTTPBody(stream, length: .unknown))
+        }
+
+        let client = ObserveClient(
+            baseURL: ObserveTestFixtures.baseURL,
+            bearerToken: "obs_dev_token",
+            retryPolicy: ObserveRetryPolicy(maxRetries: 2, baseDelay: 0.1, maxDelay: 1.0, jitterFactor: 0),
+            transport: transport
+        )
+
+        let task = Task {
+            try await client.listProjects()
+        }
+
+        await bodyReadStarted.wait()
+        task.cancel()
+
+        do {
+            _ = try await task.value
+            Issue.record("Expected cancelled error while streaming error body")
+        } catch let error as ObserveError {
+            #expect(error == .cancelled)
+            #expect(!error.requiresReenrollment)
+        } catch {
+            Issue.record("Unexpected error: \(error)")
+        }
+
+        #expect(transport.attemptCount == 1)
+    }
 }

@@ -247,7 +247,7 @@ internal struct ObservePipelineTransport: ClientTransport, Sendable {
             if shouldPassThrough(response: response, operationID: operationID) {
                 return .success((response, responseBody))
             }
-            let errorMessage = await extractErrorMessage(from: responseBody)
+            let errorMessage = try await extractErrorMessage(from: responseBody)
             let retryAfter =
                 response.status.code == 429
                 ? RetryAfterParser.parse(response.headerFields[.retryAfter], now: now())
@@ -328,23 +328,41 @@ internal struct ObservePipelineTransport: ClientTransport, Sendable {
         }
     }
 
-    private func extractErrorMessage(from responseBody: HTTPBody?) async -> String? {
+    private func extractErrorMessage(from responseBody: HTTPBody?) async throws -> String? {
+        guard let data = try await collectErrorBodyData(from: responseBody), !data.isEmpty else {
+            return nil
+        }
+        return Self.decodeErrorMessage(from: data)
+    }
+
+    private func collectErrorBodyData(from responseBody: HTTPBody?) async throws -> Data? {
+        if Task.isCancelled {
+            throw ObserveError.cancelled
+        }
         guard let responseBody else {
             return nil
         }
-        guard let data = try? await Data(collecting: responseBody, upTo: Self.maxErrorResponseBodyBytes),
-            !data.isEmpty
-        else {
+        do {
+            let data = try await Data(collecting: responseBody, upTo: Self.maxErrorResponseBodyBytes)
+            if Task.isCancelled {
+                throw ObserveError.cancelled
+            }
+            return data
+        } catch {
+            if ObserveError.classify(error) == .cancelled || Task.isCancelled {
+                throw ObserveError.cancelled
+            }
             return nil
         }
+    }
 
+    private static func decodeErrorMessage(from data: Data) -> String? {
         if let envelope = try? JSONDecoder().decode(ServerErrorEnvelope.self, from: data) {
             let trimmed = envelope.error.trimmingCharacters(in: .whitespacesAndNewlines)
             if !trimmed.isEmpty {
                 return trimmed
             }
         }
-
         if let text = String(data: data, encoding: .utf8) {
             let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
             if !trimmed.isEmpty {
