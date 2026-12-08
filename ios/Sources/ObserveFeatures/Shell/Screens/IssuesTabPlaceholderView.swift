@@ -19,7 +19,7 @@ public struct IssuesTabPlaceholderView: View {
     }
 }
 
-/// Placeholder destination for ``IssuesRoute/issueDetail(groupID:timeRange:)``, replaced in issue #100.
+/// Route destination for ``IssuesRoute/issueDetail(groupID:timeRange:)`` wired into ``ObserveShellScreenRegistry``.
 @MainActor
 public struct IssueDetailPlaceholderView: View {
     public let groupID: String
@@ -37,14 +37,10 @@ public struct IssueDetailPlaceholderView: View {
     }
 
     public var body: some View {
-        ObserveEmptyStateView(
-            systemImage: "exclamationmark.triangle",
-            title: groupID,
-            subtitle:
-                "Issue detail for \(context.activeServer.displayName) over the \(timeRange.shortLabel) window."
+        IssueDetailView(
+            groupID: groupID,
+            timeRange: timeRange,
+            context: context
         )
-        .background(ObserveColors.backgroundPrimary.ignoresSafeArea())
-        .navigationTitle("Issue Detail")
-        .navigationBarTitleDisplayMode(.inline)
     }
 }
