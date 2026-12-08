@@ -74,7 +74,7 @@ struct ObserveAppShellStoreTests {
 
     @Test("Launches into enrolment with explanation when Keychain credentials are missing")
     @MainActor
-    func launchesToEnrollmentWhenCredentialsMissing() throws {
+    func launchesToEnrollmentWhenCredentialsMissing() async throws {
         let harness = try ShellTestHarness()
         defer { harness.cleanup() }
 
@@ -93,8 +93,48 @@ struct ObserveAppShellStoreTests {
         }
         #expect(notice == .credentialsMissing(serverName: "prod", serverURL: ShellTestHarness.prodURL))
         #expect(notice?.guidance.requiresReenrollment == true)
+        #expect(!store.canCancelRootEnrollment)
         #expect(store.activeServer == nil)
         #expect(store.activeServices == nil)
+
+        // Cancel is a no-op when no profile has loadable credentials.
+        await store.cancelRootEnrollmentIfPossible()
+        #expect(store.rootRoute == .enrollment(notice: notice))
+    }
+
+    @Test("Cancel from missing-credentials enrolment skips credential-less active profile and selects viable server")
+    @MainActor
+    func cancelFromMissingCredentialsSelectsViableFallbackServer() async throws {
+        let harness = try ShellTestHarness()
+        defer { harness.cleanup() }
+
+        let prodID = try harness.enrollServer(
+            displayName: "prod",
+            url: ShellTestHarness.prodURL,
+            token: "obs_dev_prod_token_1111111111",
+            fingerprintHex: EnrollmentTestFixtures.prodFingerprintHex,
+            activate: true
+        )
+        let stagingID = try harness.enrollServer(
+            displayName: "staging",
+            url: ShellTestHarness.stagingURL,
+            token: "obs_dev_stag_token_2222222222",
+            fingerprintHex: EnrollmentTestFixtures.stagingFingerprintHex,
+            activate: false
+        )
+        try harness.credentialStore.deleteCredentials(forProfileID: prodID)
+
+        let store = harness.makeShellStore()
+        #expect(
+            store.rootRoute
+                == .enrollment(notice: .credentialsMissing(serverName: "prod", serverURL: ShellTestHarness.prodURL))
+        )
+        #expect(store.canCancelRootEnrollment)
+
+        await store.cancelRootEnrollmentIfPossible()
+        #expect(store.rootRoute == .mainShell(activeServerID: stagingID))
+        #expect(store.activeServer?.id == stagingID)
+        #expect(try harness.profileStore.activeProfile()?.id == stagingID)
     }
 
     @Test("Switching servers updates active profile, resets all five stacks, and invalidates caches")

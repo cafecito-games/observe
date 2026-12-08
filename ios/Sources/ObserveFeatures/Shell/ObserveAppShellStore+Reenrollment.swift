@@ -15,6 +15,7 @@ extension ObserveAppShellStore {
         try? profileStore.deleteProfile(id: serverID)
         let remainingProfiles = (try? profileStore.fetchSnapshots()) ?? []
         enrolledProfiles = remainingProfiles
+        updateCanCancelRootEnrollment()
 
         guard wasActive || remainingProfiles.isEmpty else {
             return
@@ -49,6 +50,7 @@ extension ObserveAppShellStore {
             try? profileStore.deleteProfile(id: serverID)
             let remainingProfiles = (try? profileStore.fetchSnapshots()) ?? []
             enrolledProfiles = remainingProfiles
+            updateCanCancelRootEnrollment()
 
             guard wasActive || remainingProfiles.isEmpty else {
                 return

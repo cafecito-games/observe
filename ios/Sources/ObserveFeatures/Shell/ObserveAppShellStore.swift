@@ -17,6 +17,7 @@ public final class ObserveAppShellStore {
     public internal(set) var activeSession: ObserveServiceSession?
     public internal(set) var serverSessionToken: UUID
     public internal(set) var enrollmentPresentationID: UUID
+    public private(set) var canCancelRootEnrollment: Bool
     public private(set) var selectedTimeRange: TimeRange
     public var isPresentingAddServerSheet: Bool = false
 
@@ -56,6 +57,7 @@ public final class ObserveAppShellStore {
         self.activeSession = nil
         self.serverSessionToken = UUID()
         self.enrollmentPresentationID = UUID()
+        self.canCancelRootEnrollment = false
         self.rootRoute = .enrollment(notice: nil)
 
         self.router.setOnTabSelected { [weak preferences] selectedTab in
@@ -77,11 +79,6 @@ public final class ObserveAppShellStore {
             return notice
         }
         return nil
-    }
-
-    /// `true` when another enrolled server remains available if the user dismisses root enrolment.
-    public var canCancelRootEnrollment: Bool {
-        !enrolledProfiles.isEmpty
     }
 
     /// Updates the global query ``TimeRange`` and persists it in `UserDefaults`.
@@ -202,15 +199,20 @@ public final class ObserveAppShellStore {
         await syncProfilesAfterExternalChange()
     }
 
-    /// Cancels root enrolment when another enrolled server still exists (for example after one of
-    /// multiple enrolled servers was revoked).
+    /// Cancels root enrolment when another enrolled server with valid Keychain credentials still
+    /// exists (for example after one of multiple enrolled servers was revoked or lost credentials).
     public func cancelRootEnrollmentIfPossible() async {
         let latestProfiles = (try? profileStore.fetchSnapshots()) ?? []
         enrolledProfiles = latestProfiles
-        guard let fallback = latestProfiles.first(where: { $0.isActive }) ?? latestProfiles.last else {
+        updateCanCancelRootEnrollment()
+        guard let fallback = firstViableProfile(in: latestProfiles) else {
             return
         }
         await switchServer(to: fallback.id)
+    }
+
+    internal func updateCanCancelRootEnrollment() {
+        canCancelRootEnrollment = (firstViableProfile(in: enrolledProfiles) != nil)
     }
 
     internal func transitionToEnrollment(notice: ObserveEnrollmentNotice?) async {
@@ -222,6 +224,7 @@ public final class ObserveAppShellStore {
         router.resetAllStacks()
         serverSessionToken = UUID()
         enrollmentPresentationID = UUID()
+        updateCanCancelRootEnrollment()
         rootRoute = .enrollment(notice: notice)
 
         if let previousSession {
@@ -232,6 +235,7 @@ public final class ObserveAppShellStore {
     private func resolveInitialLaunchState() {
         let snapshots = (try? profileStore.fetchSnapshots()) ?? []
         enrolledProfiles = snapshots
+        updateCanCancelRootEnrollment()
 
         guard let selected = snapshots.first(where: { $0.isActive }) ?? snapshots.last else {
             activeServer = nil
@@ -271,11 +275,19 @@ public final class ObserveAppShellStore {
         activeSession = newSession
         router.resetAllStacks()
         serverSessionToken = UUID()
+        updateCanCancelRootEnrollment()
         rootRoute = .mainShell(activeServerID: profile.id)
 
         if let previousSession {
             await previousSession.invalidate()
         }
+    }
+
+    private func firstViableProfile(in profiles: [ServerProfileSnapshot]) -> ServerProfileSnapshot? {
+        let viableProfiles = profiles.filter { profile in
+            (try? profileStore.loadCredentials(forProfileID: profile.id)) != nil
+        }
+        return viableProfiles.first(where: { $0.isActive }) ?? viableProfiles.last
     }
 
     private func syncProfilesAfterExternalChange() async {
