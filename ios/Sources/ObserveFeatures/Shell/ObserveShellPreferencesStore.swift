@@ -1,0 +1,76 @@
+// Copyright (c) 2026 Cafecito Games LLC
+// SPDX-License-Identifier: MIT
+
+import Foundation
+import ObserveKit
+
+/// Namespaced `UserDefaults` keys used by the Observe iOS app shell.
+public enum ObserveShellPreferencesKeys: Sendable {
+    public static let lastSelectedTab = "games.cafecito.platform.observe.shell.lastSelectedTab"
+    public static let lastTimeRange = "games.cafecito.platform.observe.shell.lastTimeRange"
+}
+
+/// Persists non-secret shell preferences (last-used tab and global ``TimeRange``) in an injectable
+/// `UserDefaults` suite so state restores cleanly across launches and tests stay isolated.
+@MainActor
+public final class ObserveShellPreferencesStore {
+    public static let defaultTab: ObserveTab = .now
+    public static let defaultTimeRange: TimeRange = .last1Hour
+
+    private let userDefaults: UserDefaults
+    private let encoder: JSONEncoder
+    private let decoder: JSONDecoder
+
+    public init(userDefaults: UserDefaults = .standard) {
+        self.userDefaults = userDefaults
+        self.encoder = JSONEncoder()
+        self.decoder = JSONDecoder()
+    }
+
+    /// Loads the last-used tab from `UserDefaults`, falling back to ``defaultTab`` if unset or invalid.
+    public func loadLastSelectedTab() -> ObserveTab {
+        guard
+            let rawValue = userDefaults.string(forKey: ObserveShellPreferencesKeys.lastSelectedTab),
+            let tab = ObserveTab(rawValue: rawValue)
+        else {
+            return Self.defaultTab
+        }
+        return tab
+    }
+
+    /// Saves `tab` as the last-used tab in `UserDefaults`.
+    public func saveLastSelectedTab(_ tab: ObserveTab) {
+        userDefaults.set(tab.rawValue, forKey: ObserveShellPreferencesKeys.lastSelectedTab)
+    }
+
+    /// Loads the last-used ``TimeRange`` from `UserDefaults`, falling back to ``defaultTimeRange``
+    /// if unset, corrupted, or non-finite.
+    public func loadLastTimeRange() -> TimeRange {
+        guard
+            let data = userDefaults.data(forKey: ObserveShellPreferencesKeys.lastTimeRange),
+            let decoded = try? decoder.decode(TimeRange.self, from: data),
+            Self.isValid(decoded)
+        else {
+            return Self.defaultTimeRange
+        }
+        return decoded
+    }
+
+    /// Saves `timeRange` as the last-used query window in `UserDefaults`.
+    public func saveLastTimeRange(_ timeRange: TimeRange) {
+        guard Self.isValid(timeRange), let data = try? encoder.encode(timeRange) else {
+            return
+        }
+        userDefaults.set(data, forKey: ObserveShellPreferencesKeys.lastTimeRange)
+    }
+
+    private static func isValid(_ timeRange: TimeRange) -> Bool {
+        switch timeRange {
+        case .relative(let duration):
+            return duration.isFinite && duration > 0
+        case .absolute(let from, let to):
+            return from.timeIntervalSinceReferenceDate.isFinite
+                && to.timeIntervalSinceReferenceDate.isFinite
+        }
+    }
+}

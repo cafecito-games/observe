@@ -1,0 +1,155 @@
+// Copyright (c) 2026 Cafecito Games LLC
+// SPDX-License-Identifier: MIT
+
+import Foundation
+import ObserveFeatures
+import ObserveKit
+import Testing
+
+@Suite("AppRouter & Typed Navigation")
+struct AppRouterTests {
+    @Test("Five tabs match mockup order with distinct titles and SF Symbols")
+    func tabMetadataMatchesMockups() {
+        let tabs = ObserveTab.allCases
+        #expect(tabs == [.now, .issues, .logs, .metrics, .traces])
+        #expect(tabs.map(\.title) == ["Now", "Issues", "Logs", "Metrics", "Traces"])
+
+        let symbols = tabs.map(\.systemImage)
+        #expect(Set(symbols).count == tabs.count)
+        #expect(symbols.allSatisfy { !$0.isEmpty })
+        #expect(tabs.allSatisfy { !$0.subtitle.isEmpty })
+    }
+
+    @Test("Each tab preserves its own navigation stack independently across tab switches")
+    @MainActor
+    func perTabStacksArePreservedAcrossTabSwitches() {
+        let router = AppRouter()
+        let logScope = LogScope(
+            timeRange: .last1Hour,
+            query: "timeout",
+            levels: [.error, .fatal],
+            service: "checkout-api",
+            environment: "prod",
+            attributes: ["region": "lhr"],
+            traceID: "trace-abc",
+            issueGroupID: "grp-1"
+        )
+
+        router.openAlertDetail(ruleID: "api.latency.p99", timeRange: .last1Hour)
+        router.openIssueDetail(groupID: "grp-1", timeRange: .last6Hours)
+        router.openScopedLogs(logScope)
+        router.openMetricsQuery(metricName: "api.latency", timeRange: .last24Hours)
+        router.openTrace(traceID: "trace-abc", timeRange: .last15Minutes)
+
+        // Switch tabs repeatedly without altering pushed paths.
+        router.selectedTab = .now
+        router.selectedTab = .logs
+        router.selectedTab = .issues
+        router.selectedTab = .metrics
+        router.selectedTab = .traces
+        router.selectedTab = .now
+
+        #expect(router.selectedTab == .now)
+        #expect(router.nowPath == [.alertDetail(ruleID: "api.latency.p99", timeRange: .last1Hour)])
+        #expect(router.issuesPath == [.issueDetail(groupID: "grp-1", timeRange: .last6Hours)])
+        #expect(router.logsPath == [.scoped(logScope)])
+        #expect(router.metricsPath == [.query(metricName: "api.latency", timeRange: .last24Hours)])
+        #expect(router.tracesPath == [.traceDetail(traceID: "trace-abc", timeRange: .last15Minutes)])
+
+        for tab in ObserveTab.allCases {
+            #expect(router.stackDepth(for: tab) == 1)
+        }
+        #expect(router.hasAnyPushedRoutes)
+    }
+
+    @Test("Constructing route values reaches every destination without UI taps")
+    @MainActor
+    func routeValueNavigationReachesAllDestinations() {
+        let router = AppRouter()
+
+        router.openAlertDetail(ruleID: "rule-42", timeRange: .last15Minutes)
+        #expect(router.selectedTab == .now)
+        #expect(router.nowPath == [.alertDetail(ruleID: "rule-42", timeRange: .last15Minutes)])
+
+        router.openIssueDetail(groupID: "issue-99", timeRange: .last1Hour)
+        #expect(router.selectedTab == .issues)
+        #expect(router.issuesPath == [.issueDetail(groupID: "issue-99", timeRange: .last1Hour)])
+
+        let scope = LogScope(
+            timeRange: .last6Hours,
+            query: "connection refused",
+            levels: [.error],
+            service: "billing",
+            environment: "prod",
+            attributes: ["host": "web-1"],
+            traceID: "trace-77",
+            issueGroupID: "issue-99"
+        )
+        router.openScopedLogs(scope)
+        #expect(router.selectedTab == .logs)
+        #expect(router.logsPath == [.scoped(scope)])
+
+        let query = scope.toLogQuery(limit: 100)
+        #expect(query.timeRange == .last6Hours)
+        #expect(query.search == "connection refused")
+        #expect(query.levels == [.error])
+        #expect(query.service == "billing")
+        #expect(query.environment == "prod")
+        #expect(query.attributes == ["host": "web-1"])
+        #expect(query.traceID == "trace-77")
+        #expect(query.limit == 100)
+
+        router.openMetricsQuery(metricName: "http.requests", timeRange: .last24Hours)
+        #expect(router.selectedTab == .metrics)
+        #expect(router.metricsPath == [.query(metricName: "http.requests", timeRange: .last24Hours)])
+
+        router.openTrace(traceID: "trace-77", timeRange: .last1Hour)
+        #expect(router.selectedTab == .traces)
+        #expect(router.tracesPath == [.traceDetail(traceID: "trace-77", timeRange: .last1Hour)])
+    }
+
+    @Test("Replacing stack supports direct deep links and avoids duplicate top routes")
+    @MainActor
+    func replacingStackAndDeduplication() {
+        let router = AppRouter()
+
+        router.openAlertDetail(ruleID: "rule-1", timeRange: .last1Hour)
+        router.openAlertDetail(ruleID: "rule-1", timeRange: .last1Hour)
+        #expect(router.nowPath.count == 1)
+
+        router.openAlertDetail(ruleID: "rule-2", timeRange: .last1Hour)
+        #expect(router.nowPath.count == 2)
+
+        router.openAlertDetail(ruleID: "rule-deep-link", timeRange: .last15Minutes, replacingStack: true)
+        #expect(router.nowPath == [.alertDetail(ruleID: "rule-deep-link", timeRange: .last15Minutes)])
+
+        router.resetStack(for: .now)
+        #expect(router.nowPath.isEmpty)
+        #expect(!router.hasAnyPushedRoutes)
+    }
+
+    @Test("resetAllStacks clears all five stacks at once and notifies tab selection changes")
+    @MainActor
+    func resetAllStacksAndSelectionNotification() {
+        var observedTabs: [ObserveTab] = []
+        let router = AppRouter(selectedTab: .now) { tab in
+            observedTabs.append(tab)
+        }
+
+        router.openAlertDetail(ruleID: "r1", timeRange: .last1Hour)
+        router.openIssueDetail(groupID: "g1", timeRange: .last1Hour)
+        router.openScopedLogs(LogScope(timeRange: .last1Hour))
+        router.openMetricsQuery(metricName: nil, timeRange: .last1Hour)
+        router.openTrace(traceID: "t1", timeRange: .last1Hour)
+
+        // Setting the already-selected tab does not re-emit a change.
+        router.selectedTab = .traces
+        #expect(observedTabs == [.issues, .logs, .metrics, .traces])
+
+        router.resetAllStacks()
+        #expect(!router.hasAnyPushedRoutes)
+        for tab in ObserveTab.allCases {
+            #expect(router.stackDepth(for: tab) == 0)
+        }
+    }
+}
