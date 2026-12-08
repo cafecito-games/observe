@@ -1,6 +1,17 @@
 # yaml-language-server: $schema=https://goreleaser.com/static/schema.json
 version: 2
 
+# Nested, independently versioned modules in this repository carry path-prefixed
+# tags (sdk/go/vX.Y.Z today, scout/vX.Y.Z once it ships). Those are not versions
+# of the root module, but goreleaser resolves the newest reachable tag as the
+# current version, so whenever HEAD is past the latest root tag it picks one up
+# via `git describe` and fails: a "/" is rejected as an invalid version
+# character, and it would also produce an illegal OCI image tag. Root module
+# tags never contain a slash, so ignoring every slash-bearing tag is the rule.
+git:
+  ignore_tags:
+    - "*/*"
+
 project_name: observe
 
 builds:
