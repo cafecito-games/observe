@@ -169,10 +169,7 @@ func New(cfg Config) (*Collector, error) {
 		tracker = delta.New()
 	}
 
-	httpClient := cfg.HTTPClient
-	if httpClient == nil {
-		httpClient = &http.Client{}
-	}
+	httpClient := newNoRedirectClient(cfg.HTTPClient)
 
 	return &Collector{
 		name:         name,
@@ -375,10 +372,7 @@ func DryRun(ctx context.Context, opts DryRunOptions) (*DryRunResult, error) {
 		maxSamples = DefaultMaxSamples
 	}
 
-	httpClient := opts.HTTPClient
-	if httpClient == nil {
-		httpClient = &http.Client{}
-	}
+	httpClient := newNoRedirectClient(opts.HTTPClient)
 
 	parsed, err := fetchAndParse(ctx, httpClient, rawURL, timeout, maxBodyBytes)
 	if err != nil {
@@ -415,6 +409,21 @@ func DryRun(ctx context.Context, opts DryRunOptions) (*DryRunResult, error) {
 		InfSamples:     filtered.infSamples,
 		NaNSamples:     filtered.nanSamples,
 	}, nil
+}
+
+func newNoRedirectClient(base *http.Client) *http.Client {
+	if base == nil {
+		return &http.Client{
+			CheckRedirect: disableRedirects,
+		}
+	}
+	cloned := *base
+	cloned.CheckRedirect = disableRedirects
+	return &cloned
+}
+
+func disableRedirects(*http.Request, []*http.Request) error {
+	return http.ErrUseLastResponse
 }
 
 func fetchAndParse(ctx context.Context, client *http.Client, targetURL string, timeout time.Duration, maxBodyBytes int64) (ParseResult, error) {

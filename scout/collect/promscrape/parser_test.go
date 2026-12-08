@@ -108,6 +108,11 @@ func TestParseFailClosedErrors(t *testing.T) {
 			wantErr: ErrUnparseableBody,
 		},
 		{
+			name:    "truncated mid-number without trailing newline",
+			body:    "# TYPE req_total counter\nreq_total 1",
+			wantErr: ErrTruncatedBody,
+		},
+		{
 			name:    "truncated mid-line without trailing newline",
 			body:    "pg_up 1\npg_stat_database_numbackends",
 			wantErr: ErrTruncatedBody,

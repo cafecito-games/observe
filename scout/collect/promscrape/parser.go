@@ -69,27 +69,24 @@ type ParseResult struct {
 //
 // Individual malformed lines terminated by a newline are skipped and counted in
 // ParseResult.MalformedLines while valid lines in the same body are preserved.
-// An unterminated final line that fails to parse is rejected with
-// ErrTruncatedBody, an empty body returns ErrEmptyBody, and a body with zero
+// Prometheus exposition format 0.0.4 lines are newline-terminated, so a
+// non-empty body whose final byte is not '\n' is rejected fail-closed with
+// ErrTruncatedBody (preventing a mid-write numeric prefix from corrupting
+// counter state). An empty body returns ErrEmptyBody, and a body with zero
 // valid samples and at least one malformed line returns ErrUnparseableBody.
 func Parse(body []byte) (ParseResult, error) {
 	if len(bytes.TrimSpace(body)) == 0 {
 		return ParseResult{}, ErrEmptyBody
+	}
+	if body[len(body)-1] != '\n' {
+		return ParseResult{}, fmt.Errorf("%w: response body does not end with newline", ErrTruncatedBody)
 	}
 
 	result := ParseResult{
 		Types: make(map[string]MetricType),
 	}
 
-	hasTrailingNewline := body[len(body)-1] == '\n'
-	rawLines := bytes.Split(body, []byte{'\n'})
-	if hasTrailingNewline {
-		// Drop the trailing empty slice produced after the final '\n'.
-		rawLines = rawLines[:len(rawLines)-1]
-	}
-
-	lastIdx := len(rawLines) - 1
-	for i, rawLine := range rawLines {
+	for rawLine := range bytes.SplitSeq(body[:len(body)-1], []byte{'\n'}) {
 		line := string(rawLine)
 		line = strings.TrimSuffix(line, "\r")
 		trimmed := trimSpaceASCII(line)
@@ -97,13 +94,8 @@ func Parse(body []byte) (ParseResult, error) {
 			continue
 		}
 
-		isUnterminatedLast := i == lastIdx && !hasTrailingNewline
-
 		if trimmed[0] == '#' {
 			if err := parseCommentLine(trimmed, result.Types); err != nil {
-				if isUnterminatedLast {
-					return ParseResult{}, fmt.Errorf("%w: line %d: %v", ErrTruncatedBody, i+1, err)
-				}
 				result.MalformedLines++
 			}
 			continue
@@ -111,9 +103,6 @@ func Parse(body []byte) (ParseResult, error) {
 
 		sample, err := parseSampleLine(trimmed)
 		if err != nil {
-			if isUnterminatedLast {
-				return ParseResult{}, fmt.Errorf("%w: line %d: %v", ErrTruncatedBody, i+1, err)
-			}
 			result.MalformedLines++
 			continue
 		}

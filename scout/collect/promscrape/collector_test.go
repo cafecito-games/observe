@@ -422,6 +422,19 @@ func TestFailureModesPublishNothingAndLeaveTrackerUntouched(t *testing.T) {
 		},
 	}
 
+	var redirectTargetHits atomic.Int32
+	redirectTarget := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		redirectTargetHits.Add(1)
+		w.Header().Set("Content-Type", "text/plain; version=0.0.4")
+		_, _ = w.Write([]byte("# TYPE req_total counter\nreq_total 999\n"))
+	}))
+	defer redirectTarget.Close()
+
+	redirectingServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, redirectTarget.URL, http.StatusFound)
+	}))
+	defer redirectingServer.Close()
+
 	cases := []struct {
 		name         string
 		url          string
@@ -444,6 +457,11 @@ func TestFailureModesPublishNothingAndLeaveTrackerUntouched(t *testing.T) {
 			name:    "timeout",
 			url:     slowServer.URL,
 			timeout: 40 * time.Millisecond,
+		},
+		{
+			name:    "HTTP 302 redirect rejected fail-closed",
+			url:     redirectingServer.URL,
+			wantErr: ErrHTTPStatus,
 		},
 		{
 			name:    "HTTP 500",
@@ -532,6 +550,8 @@ func TestFailureModesPublishNothingAndLeaveTrackerUntouched(t *testing.T) {
 			assert.Equal(t, int64(1), collector.Stats().ScrapeErrors)
 		})
 	}
+
+	assert.Zero(t, redirectTargetHits.Load(), "collector must never follow HTTP redirects")
 }
 
 func TestOverlappingSlowFetchSkipsInsteadOfConcurrentlyScraping(t *testing.T) {

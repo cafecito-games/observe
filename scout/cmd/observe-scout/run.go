@@ -14,6 +14,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/cafecito-games/observe/scout/collect"
+	"github.com/cafecito-games/observe/scout/collect/delta"
 	"github.com/cafecito-games/observe/scout/collect/promscrape"
 	"github.com/cafecito-games/observe/scout/config"
 	"github.com/cafecito-games/observe/scout/publish"
