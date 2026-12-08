@@ -13,9 +13,11 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -349,4 +351,62 @@ func TestClient_ManifestOAuthAndRepositories(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, patRepos, 1)
 	assert.Equal(t, "cafecito-games/uzir", patRepos[0].FullName)
+}
+
+func TestClient_PaginatesBeyond1000Repositories(t *testing.T) {
+	const totalRepos = 1150
+
+	fakeGitHub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		page, _ := strconv.Atoi(r.URL.Query().Get("page"))
+		if page <= 0 {
+			page = 1
+		}
+		perPage, _ := strconv.Atoi(r.URL.Query().Get("per_page"))
+		if perPage <= 0 {
+			perPage = defaultPaginationSize
+		}
+		start := (page - 1) * perPage
+		end := min(start+perPage, totalRepos)
+
+		items := make([]map[string]any, 0, max(end-start, 0))
+		for index := start; index < end; index++ {
+			name := fmt.Sprintf("repo-%04d", index+1)
+			items = append(items, map[string]any{
+				"full_name": "cafecito-games/" + name,
+				"name":      name,
+				"owner":     map[string]any{"login": "cafecito-games"},
+			})
+		}
+
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/user/installations/777/repositories":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"total_count":  totalRepos,
+				"repositories": items,
+			})
+		case "/user/repos":
+			if end < totalRepos {
+				w.Header().Set("Link", fmt.Sprintf(`<http://%s/user/repos?per_page=%d&page=%d>; rel="next"`, r.Host, perPage, page+1))
+			}
+			_ = json.NewEncoder(w).Encode(items)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer fakeGitHub.Close()
+
+	client := NewClient(WithAPIBaseURL(fakeGitHub.URL), WithWebBaseURL(fakeGitHub.URL))
+	ctx := context.Background()
+
+	instRepos, err := client.ListUserInstallationRepositories(ctx, "ghu_token", 777)
+	require.NoError(t, err)
+	require.Len(t, instRepos, totalRepos)
+	assert.Equal(t, "cafecito-games/repo-0001", instRepos[0].FullName)
+	assert.Equal(t, "cafecito-games/repo-1150", instRepos[totalRepos-1].FullName)
+
+	patRepos, err := client.ListPATRepositories(ctx, "ghp_token")
+	require.NoError(t, err)
+	require.Len(t, patRepos, totalRepos)
+	assert.Equal(t, "cafecito-games/repo-1150", patRepos[totalRepos-1].FullName)
 }

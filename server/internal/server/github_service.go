@@ -281,6 +281,7 @@ func (s *Server) ResolveGitHubFilingAuth(ctx context.Context, actorKey, projectI
 		return model.GitHubFilingAuth{}, err
 	}
 
+	var appFallbackErr error
 	if app != nil {
 		var fallbackInstallationID int64
 		if hasProjectLink && projectLink.InstallationID > 0 {
@@ -318,22 +319,21 @@ func (s *Server) ResolveGitHubFilingAuth(ctx context.Context, actorKey, projectI
 
 		if fallbackInstallationID > 0 {
 			instToken, instErr := client.CreateInstallationToken(ctx, app.AppID, app.PrivateKey, fallbackInstallationID)
-			if instErr != nil {
-				if refreshErr != nil {
-					return model.GitHubFilingAuth{}, fmt.Errorf("github oauth refresh failed (%v) and installation token failed: %w", refreshErr, instErr)
-				}
-				return model.GitHubFilingAuth{}, fmt.Errorf("create github installation token: %w", instErr)
+			if instErr == nil {
+				return model.GitHubFilingAuth{
+					Token:          instToken.Token,
+					AuthKind:       model.GitHubFilingAuthInstallation,
+					InstallationID: fallbackInstallationID,
+					APIBaseURL:     apiBaseURL,
+				}, nil
 			}
-			return model.GitHubFilingAuth{
-				Token:          instToken.Token,
-				AuthKind:       model.GitHubFilingAuthInstallation,
-				InstallationID: fallbackInstallationID,
-				APIBaseURL:     apiBaseURL,
-			}, nil
-		}
-
-		if refreshErr != nil {
-			return model.GitHubFilingAuth{}, refreshErr
+			if refreshErr != nil {
+				appFallbackErr = fmt.Errorf("github oauth refresh failed (%v) and installation token failed: %w", refreshErr, instErr)
+			} else {
+				appFallbackErr = fmt.Errorf("create github installation token: %w", instErr)
+			}
+		} else if refreshErr != nil {
+			appFallbackErr = refreshErr
 		}
 	}
 
@@ -343,6 +343,10 @@ func (s *Server) ResolveGitHubFilingAuth(ctx context.Context, actorKey, projectI
 			AuthKind:   model.GitHubFilingAuthPAT,
 			APIBaseURL: apiBaseURL,
 		}, nil
+	}
+
+	if appFallbackErr != nil {
+		return model.GitHubFilingAuth{}, appFallbackErr
 	}
 
 	return model.GitHubFilingAuth{}, ErrGitHubNotConnected
@@ -355,6 +359,7 @@ func (s *Server) listAccessibleRepositoriesForActor(ctx context.Context, actorKe
 		return nil, err
 	}
 
+	var appLastErr error
 	if app != nil {
 		trimmedActor := strings.TrimSpace(actorKey)
 		if trimmedActor == "" {
@@ -368,7 +373,6 @@ func (s *Server) listAccessibleRepositoriesForActor(ctx context.Context, actorKe
 		var (
 			selectedConn model.GitHubConnection
 			foundConn    bool
-			lastErr      error
 		)
 		for _, candidate := range candidateActors {
 			conn, found, connErr := s.ensureFreshGitHubConnection(ctx, candidate, app)
@@ -378,7 +382,7 @@ func (s *Server) listAccessibleRepositoriesForActor(ctx context.Context, actorKe
 				break
 			}
 			if found && connErr != nil {
-				lastErr = connErr
+				appLastErr = connErr
 				if selectedConn.InstallationID == 0 && conn.InstallationID > 0 {
 					selectedConn = conn
 				}
@@ -392,9 +396,6 @@ func (s *Server) listAccessibleRepositoriesForActor(ctx context.Context, actorKe
 			}
 			return convertGitHubRepositories(repos), nil
 		}
-		if lastErr != nil {
-			return nil, lastErr
-		}
 	}
 
 	if pat := s.trimmedGitHubPAT(); pat != "" {
@@ -403,6 +404,10 @@ func (s *Server) listAccessibleRepositoriesForActor(ctx context.Context, actorKe
 			return nil, listErr
 		}
 		return convertGitHubRepositories(repos), nil
+	}
+
+	if appLastErr != nil {
+		return nil, appLastErr
 	}
 
 	return nil, ErrGitHubNotConnected

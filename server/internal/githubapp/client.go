@@ -25,7 +25,7 @@ const (
 	maxGitHubErrorBytes   = 16 << 10
 	githubAPIVersion      = "2022-11-28"
 	githubUserAgent       = "observe-server"
-	maxPaginationPages    = 10
+	maxPaginationPages    = 1000
 	defaultPaginationSize = 100
 )
 
@@ -397,9 +397,12 @@ func (c *Client) ListUserInstallations(ctx context.Context, accessToken string) 
 	}
 
 	installations := []Installation{}
-	for page := 1; page <= maxPaginationPages; page++ {
+	for page := 1; ; page++ {
+		if page > maxPaginationPages {
+			return nil, errors.New("github user installations pagination exceeded safety limit")
+		}
 		endpoint := fmt.Sprintf("%s/user/installations?per_page=%d&page=%d", c.apiBaseURL, defaultPaginationSize, page)
-		body, err := c.doAPIRequest(ctx, http.MethodGet, endpoint, accessToken, nil)
+		body, headers, err := c.doAPIRequestWithHeaders(ctx, http.MethodGet, endpoint, accessToken, nil)
 		if err != nil {
 			return nil, err
 		}
@@ -411,10 +414,7 @@ func (c *Client) ListUserInstallations(ctx context.Context, accessToken string) 
 			return nil, fmt.Errorf("decode github user installations: %w", err)
 		}
 		installations = append(installations, envelope.Installations...)
-		if len(envelope.Installations) < defaultPaginationSize {
-			break
-		}
-		if envelope.TotalCount > 0 && len(installations) >= envelope.TotalCount {
+		if !hasNextGitHubPage(headers.Get("Link"), len(envelope.Installations), len(installations), envelope.TotalCount) {
 			break
 		}
 	}
@@ -436,20 +436,20 @@ func (c *Client) ListUserInstallationRepositories(
 	}
 
 	repositories := []Repository{}
-	for page := 1; page <= maxPaginationPages; page++ {
+	for page := 1; ; page++ {
+		if page > maxPaginationPages {
+			return nil, errors.New("github installation repositories pagination exceeded safety limit")
+		}
 		endpoint := fmt.Sprintf(
 			"%s/user/installations/%d/repositories?per_page=%d&page=%d",
 			c.apiBaseURL, installationID, defaultPaginationSize, page,
 		)
-		pageRepos, totalCount, err := c.fetchWrappedRepositoriesPage(ctx, endpoint, accessToken, installationID)
+		pageRepos, totalCount, linkHeader, err := c.fetchWrappedRepositoriesPage(ctx, endpoint, accessToken, installationID)
 		if err != nil {
 			return nil, err
 		}
 		repositories = append(repositories, pageRepos...)
-		if len(pageRepos) < defaultPaginationSize {
-			break
-		}
-		if totalCount > 0 && len(repositories) >= totalCount {
+		if !hasNextGitHubPage(linkHeader, len(pageRepos), len(repositories), totalCount) {
 			break
 		}
 	}
@@ -467,20 +467,20 @@ func (c *Client) ListInstallationRepositories(
 	}
 
 	repositories := []Repository{}
-	for page := 1; page <= maxPaginationPages; page++ {
+	for page := 1; ; page++ {
+		if page > maxPaginationPages {
+			return nil, errors.New("github installation repositories pagination exceeded safety limit")
+		}
 		endpoint := fmt.Sprintf(
 			"%s/installation/repositories?per_page=%d&page=%d",
 			c.apiBaseURL, defaultPaginationSize, page,
 		)
-		pageRepos, totalCount, err := c.fetchWrappedRepositoriesPage(ctx, endpoint, installationToken, installationID)
+		pageRepos, totalCount, linkHeader, err := c.fetchWrappedRepositoriesPage(ctx, endpoint, installationToken, installationID)
 		if err != nil {
 			return nil, err
 		}
 		repositories = append(repositories, pageRepos...)
-		if len(pageRepos) < defaultPaginationSize {
-			break
-		}
-		if totalCount > 0 && len(repositories) >= totalCount {
+		if !hasNextGitHubPage(linkHeader, len(pageRepos), len(repositories), totalCount) {
 			break
 		}
 	}
@@ -494,12 +494,15 @@ func (c *Client) ListPATRepositories(ctx context.Context, personalAccessToken st
 	}
 
 	repositories := []Repository{}
-	for page := 1; page <= maxPaginationPages; page++ {
+	for page := 1; ; page++ {
+		if page > maxPaginationPages {
+			return nil, errors.New("github pat repositories pagination exceeded safety limit")
+		}
 		endpoint := fmt.Sprintf(
 			"%s/user/repos?per_page=%d&sort=updated&page=%d",
 			c.apiBaseURL, defaultPaginationSize, page,
 		)
-		body, err := c.doAPIRequest(ctx, http.MethodGet, endpoint, personalAccessToken, nil)
+		body, headers, err := c.doAPIRequestWithHeaders(ctx, http.MethodGet, endpoint, personalAccessToken, nil)
 		if err != nil {
 			return nil, err
 		}
@@ -510,7 +513,7 @@ func (c *Client) ListPATRepositories(ctx context.Context, personalAccessToken st
 		for _, item := range rawRepos {
 			repositories = append(repositories, item.toRepository(0))
 		}
-		if len(rawRepos) < defaultPaginationSize {
+		if !hasNextGitHubPage(headers.Get("Link"), len(rawRepos), len(repositories), 0) {
 			break
 		}
 	}
@@ -561,23 +564,47 @@ func (c *Client) fetchWrappedRepositoriesPage(
 	endpoint string,
 	bearerToken string,
 	installationID int64,
-) ([]Repository, int, error) {
-	body, err := c.doAPIRequest(ctx, http.MethodGet, endpoint, bearerToken, nil)
+) ([]Repository, int, string, error) {
+	body, headers, err := c.doAPIRequestWithHeaders(ctx, http.MethodGet, endpoint, bearerToken, nil)
 	if err != nil {
-		return nil, 0, err
+		return nil, 0, "", err
 	}
 	var envelope struct {
 		TotalCount   int                       `json:"total_count"`
 		Repositories []githubRepositoryPayload `json:"repositories"`
 	}
 	if err := json.Unmarshal(body, &envelope); err != nil {
-		return nil, 0, fmt.Errorf("decode github repositories: %w", err)
+		return nil, 0, "", fmt.Errorf("decode github repositories: %w", err)
 	}
 	result := make([]Repository, 0, len(envelope.Repositories))
 	for _, item := range envelope.Repositories {
 		result = append(result, item.toRepository(installationID))
 	}
-	return result, envelope.TotalCount, nil
+	return result, envelope.TotalCount, headers.Get("Link"), nil
+}
+
+func hasNextGitHubPage(linkHeader string, pageCount, totalLoaded, totalCount int) bool {
+	if pageCount <= 0 || pageCount < defaultPaginationSize {
+		return false
+	}
+	if totalCount > 0 && totalLoaded >= totalCount {
+		return false
+	}
+	if strings.TrimSpace(linkHeader) != "" {
+		return linkHeaderHasNext(linkHeader)
+	}
+	return true
+}
+
+func linkHeaderHasNext(linkHeader string) bool {
+	for part := range strings.SplitSeq(linkHeader, ",") {
+		for segment := range strings.SplitSeq(part, ";") {
+			if strings.EqualFold(strings.TrimSpace(segment), `rel="next"`) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func (c *Client) doAPIRequest(
@@ -587,9 +614,20 @@ func (c *Client) doAPIRequest(
 	bearerToken string,
 	body io.Reader,
 ) ([]byte, error) {
+	rawBody, _, err := c.doAPIRequestWithHeaders(ctx, method, endpoint, bearerToken, body)
+	return rawBody, err
+}
+
+func (c *Client) doAPIRequestWithHeaders(
+	ctx context.Context,
+	method string,
+	endpoint string,
+	bearerToken string,
+	body io.Reader,
+) ([]byte, http.Header, error) {
 	request, err := http.NewRequestWithContext(ctx, method, endpoint, body)
 	if err != nil {
-		return nil, fmt.Errorf("create github request %s: %w", method, err)
+		return nil, nil, fmt.Errorf("create github request %s: %w", method, err)
 	}
 	request.Header.Set("Accept", "application/vnd.github+json")
 	request.Header.Set("X-GitHub-Api-Version", githubAPIVersion)
@@ -603,21 +641,21 @@ func (c *Client) doAPIRequest(
 
 	response, err := c.httpClient.Do(request)
 	if err != nil {
-		return nil, fmt.Errorf("github api request failed: %w", err)
+		return nil, nil, fmt.Errorf("github api request failed: %w", err)
 	}
 	defer func() { _ = response.Body.Close() }()
 
 	rawBody, err := io.ReadAll(io.LimitReader(response.Body, maxGitHubBodyBytes+1))
 	if err != nil {
-		return nil, fmt.Errorf("read github api response: %w", err)
+		return nil, nil, fmt.Errorf("read github api response: %w", err)
 	}
 	if len(rawBody) > maxGitHubBodyBytes {
-		return nil, errors.New("github api response exceeded maximum size")
+		return nil, nil, errors.New("github api response exceeded maximum size")
 	}
 	if response.StatusCode >= http.StatusBadRequest {
-		return nil, parseGitHubAPIError(response.StatusCode, rawBody)
+		return nil, nil, parseGitHubAPIError(response.StatusCode, rawBody)
 	}
-	return rawBody, nil
+	return rawBody, response.Header.Clone(), nil
 }
 
 func (c *Client) currentTime() time.Time {
