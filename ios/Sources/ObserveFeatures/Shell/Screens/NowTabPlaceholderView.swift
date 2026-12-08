@@ -51,6 +51,7 @@ public struct AlertDetailPlaceholderView: View {
         self.ruleID = ruleID
         self.timeRange = timeRange
         self.context = context
+        let shouldForceRefresh = context.shellStore.consumePendingAlertForceRefresh(for: ruleID)
         _store = State(
             initialValue: AlertDetailStore(
                 ruleID: ruleID,
@@ -60,6 +61,7 @@ public struct AlertDetailPlaceholderView: View {
                 logService: context.services.logs,
                 issueService: context.services.issues,
                 traceService: context.services.traces,
+                invalidateCacheOnInitialLoad: shouldForceRefresh,
                 onReenrollmentRequired: { error in
                     context.handleReenrollmentRequired(for: error)
                 },
@@ -81,5 +83,13 @@ public struct AlertDetailPlaceholderView: View {
             store: store,
             serverURL: context.activeServer.baseURL
         )
+        .onChange(of: context.shellStore.pushAlertRefreshToken) { _, _ in
+            guard context.shellStore.pushAlertRefreshRuleID == ruleID else {
+                return
+            }
+            Task {
+                await store.pullToRefresh()
+            }
+        }
     }
 }

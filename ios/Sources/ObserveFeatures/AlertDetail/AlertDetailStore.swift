@@ -47,6 +47,7 @@ public final class AlertDetailStore {
     @ObservationIgnored internal let calendar: Calendar
     @ObservationIgnored internal let timeZone: TimeZone
     @ObservationIgnored internal let locale: Locale
+    @ObservationIgnored internal let invalidateCacheOnInitialLoad: Bool
     @ObservationIgnored internal let onReenrollmentRequired: (@MainActor (ObserveError) -> Void)?
     @ObservationIgnored internal let onOpenLogs: (@MainActor (LogScope) -> Void)?
     @ObservationIgnored internal let onOpenIssue: (@MainActor (String, TimeRange) -> Void)?
@@ -76,6 +77,7 @@ public final class AlertDetailStore {
         calendar: Calendar = .autoupdatingCurrent,
         timeZone: TimeZone = .autoupdatingCurrent,
         locale: Locale = Locale(identifier: "en_US_POSIX"),
+        invalidateCacheOnInitialLoad: Bool = false,
         onReenrollmentRequired: (@MainActor (ObserveError) -> Void)? = nil,
         onOpenLogs: (@MainActor (LogScope) -> Void)? = nil,
         onOpenIssue: (@MainActor (String, TimeRange) -> Void)? = nil,
@@ -94,6 +96,7 @@ public final class AlertDetailStore {
         self.calendar = calendar
         self.timeZone = timeZone
         self.locale = locale
+        self.invalidateCacheOnInitialLoad = invalidateCacheOnInitialLoad
         self.onReenrollmentRequired = onReenrollmentRequired
         self.onOpenLogs = onOpenLogs
         self.onOpenIssue = onOpenIssue
@@ -132,8 +135,9 @@ public final class AlertDetailStore {
         }
         if !hasStartedInitialLoad || ruleState.isIdle || ruleState.isLoading {
             hasStartedInitialLoad = true
+            let shouldInvalidateCache = invalidateCacheOnInitialLoad
             launchTrackedTask(forKey: "primary") { store in
-                await store.load()
+                await store.load(invalidateCache: shouldInvalidateCache)
             }
             return
         }

@@ -66,6 +66,8 @@ internal final class ShellTestHarness {
             serviceSessionFactory: sessionFactory,
             enrollmentClientFactory: FakeEnrollmentClientFactory(service: FakeEnrollmentService.empty()),
             cameraAuthorizationProvider: EnrollmentStubCameraProvider(initialStatus: .denied),
+            pushNotificationCenter: FakePushNotificationCenter(initialStatus: .notDetermined),
+            remoteNotificationRegistrar: FakeRemoteNotificationRegistrar(),
             userDefaults: userDefaults
         )
     }

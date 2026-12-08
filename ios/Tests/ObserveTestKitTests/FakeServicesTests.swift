@@ -104,6 +104,18 @@ struct FakeServicesTests {
             ]
         )
 
+        let pushRegistered = try await container.push.registerPushToken("aabbcc", environment: .sandbox)
+        #expect(pushRegistered.isRegistered)
+        #expect(pushRegistered.environment == .sandbox)
+        #expect(
+            fakes.push.recordedRegisterRequests == [
+                FakePushRegistrationService.RegisterRequest(token: "aabbcc", environment: .sandbox)
+            ]
+        )
+        let pushCleared = try await container.push.clearPushToken()
+        #expect(!pushCleared.isRegistered)
+        #expect(fakes.push.clearPushTokenCallCount == 1)
+
         await container.invalidateAllCaches()
         #expect(fakes.alerts.invalidateCacheCallCount == 1)
         #expect(fakes.system.invalidateCacheCallCount == 1)
@@ -111,6 +123,8 @@ struct FakeServicesTests {
         fakes.resetRecordedCalls()
         #expect(fakes.alerts.invalidateCacheCallCount == 0)
         #expect(fakes.enrollment.claimEnrollmentCallCount == 0)
+        #expect(fakes.push.registerPushTokenCallCount == 0)
+        #expect(fakes.push.clearPushTokenCallCount == 0)
     }
 
     @Test("All fakes support empty results")

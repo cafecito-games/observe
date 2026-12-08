@@ -117,3 +117,13 @@ public protocol SystemService: CacheInvalidatingService {
 public protocol EnrollmentService: Sendable {
     func claimEnrollment(code: String, displayName: String) async throws -> EnrollmentClaim
 }
+
+/// Service interface for registering and clearing APNs device push tokens
+/// (`POST /v1/devices/push`, `DELETE /v1/devices/push`).
+public protocol PushRegistrationService: Sendable {
+    func registerPushToken(
+        _ token: String,
+        environment: PushEnvironment
+    ) async throws -> DevicePushRegistrationStatus
+    func clearPushToken() async throws -> DevicePushRegistrationStatus
+}

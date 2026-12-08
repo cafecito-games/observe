@@ -38,6 +38,16 @@ public struct ObserveServerSwitcherView: View {
             Divider()
 
             Button {
+                shellStore.presentNotificationSettings()
+            } label: {
+                if shellStore.pushCoordinator.isPermissionDenied {
+                    Label("Notifications · Off", systemImage: "bell.slash")
+                } else {
+                    Label("Notifications…", systemImage: "bell")
+                }
+            }
+
+            Button {
                 shellStore.presentAddServerSheet()
             } label: {
                 Label("Add Server…", systemImage: "plus.circle")
@@ -55,6 +65,13 @@ public struct ObserveServerSwitcherView: View {
                     .lineLimit(1)
                     .truncationMode(.tail)
 
+                if shellStore.pushCoordinator.isPermissionDenied {
+                    Image(systemName: "bell.slash.fill")
+                        .font(ObserveTypography.microLabel)
+                        .foregroundStyle(ObserveColors.severityWarning)
+                        .accessibilityHidden(true)
+                }
+
                 Image(systemName: "chevron.down")
                     .font(ObserveTypography.microLabel)
                     .foregroundStyle(ObserveColors.textTertiary)
@@ -69,7 +86,14 @@ public struct ObserveServerSwitcherView: View {
             )
             .clipShape(Capsule())
         }
-        .accessibilityLabel("Switch server, currently \(activeServerLabel)")
+        .accessibilityLabel(switcherAccessibilityLabel)
+    }
+
+    private var switcherAccessibilityLabel: String {
+        if shellStore.pushCoordinator.isPermissionDenied {
+            return "Switch server, currently \(activeServerLabel), alert notifications off"
+        }
+        return "Switch server, currently \(activeServerLabel)"
     }
 
     private var activeServerLabel: String {
