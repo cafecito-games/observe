@@ -14,30 +14,7 @@ extension PushNotificationCoordinator {
         }
         latestDeviceTokenHex = hexToken
         lastErrorMessage = nil
-
-        let status = await notificationCenter.authorizationStatus()
-        authorizationStatus = status
-        hasCheckedAuthorization = true
-
-        guard let activeTarget = activeServerProvider?() else {
-            return
-        }
-        updateLocalState(for: activeTarget.profile)
-
-        if status == .denied {
-            await clearTokensForPermissionWithdrawal()
-            return
-        }
-
-        guard status.isAuthorizedForAlerts, Self.supportsAlertPush(activeTarget.profile) else {
-            return
-        }
-
-        await registerTokenIfNeeded(
-            hexToken,
-            on: activeTarget.profile,
-            pushService: activeTarget.services.push
-        )
+        await enqueueSerializedSync()
     }
 
     /// Synchronizes push token registration after switching the active enrolled server.
@@ -45,28 +22,83 @@ extension PushNotificationCoordinator {
         profile: ServerProfileSnapshot,
         services: ObserveServiceContainer
     ) async {
+        _ = services
         updateLocalState(for: profile)
+        if latestDeviceTokenHex == nil {
+            pendingRemoteRegistrationRequest = true
+        }
+        await enqueueSerializedSync()
+    }
+
+    internal func enqueueSerializedSync() async {
+        needsFollowUpSync = true
+        if let existingTask = activeSyncTask {
+            await existingTask.value
+            while let chainedTask = activeSyncTask {
+                await chainedTask.value
+            }
+            return
+        }
+
+        let task = Task { @MainActor [weak self] in
+            guard let self else {
+                return
+            }
+            while self.needsFollowUpSync {
+                self.needsFollowUpSync = false
+                await self.performSyncPass()
+            }
+            self.activeSyncTask = nil
+        }
+        activeSyncTask = task
+        await task.value
+    }
+
+    private func performSyncPass() async {
+        let shouldCheckEnrollmentPrompt = pendingPostEnrollmentPromptCheck
+        pendingPostEnrollmentPromptCheck = false
+        let shouldRequestRemoteRegistration = pendingRemoteRegistrationRequest
+        pendingRemoteRegistrationRequest = false
 
         let status = await notificationCenter.authorizationStatus()
         authorizationStatus = status
         hasCheckedAuthorization = true
 
+        guard let activeTarget = activeServerProvider?() else {
+            isRegisteredOnActiveServer = false
+            activeRegistrationEnvironment = nil
+            return
+        }
+
+        updateLocalState(for: activeTarget.profile)
+
         switch status {
+        case .notDetermined:
+            let canPrompt = Self.supportsAlertPush(activeTarget.profile) && !stateStore.hasCompletedPermissionPrompt
+            if shouldCheckEnrollmentPrompt && canPrompt {
+                isPresentingPermissionPrompt = true
+            } else {
+                refreshLocalRegistrationSnapshot()
+            }
         case .authorized,
             .provisional,
             .ephemeral:
-            guard Self.supportsAlertPush(profile) else {
+            lastClearedForWithdrawal = false
+            guard Self.supportsAlertPush(activeTarget.profile) else {
                 return
             }
-            if let tokenHex = latestDeviceTokenHex {
-                await registerTokenIfNeeded(tokenHex, on: profile, pushService: services.push)
-            } else {
+            if shouldRequestRemoteRegistration {
                 remoteRegistrar.registerForRemoteNotifications()
+            }
+            if let tokenHex = latestDeviceTokenHex {
+                await registerTokenIfNeeded(
+                    tokenHex,
+                    on: activeTarget.profile,
+                    pushService: activeTarget.services.push
+                )
             }
         case .denied:
             await clearTokensForPermissionWithdrawal()
-        case .notDetermined:
-            break
         }
     }
 
@@ -76,7 +108,7 @@ extension PushNotificationCoordinator {
         pushService: any PushRegistrationService
     ) async {
         let digest = PushTokenDigest.sha256Hex(of: hexToken)
-        if let existing = stateStore.record(for: profile.id) {
+        if !needsForcedReregistration, let existing = stateStore.record(for: profile.id) {
             if isMatchingRegistration(existing, digest: digest, deviceID: profile.deviceID) {
                 isRegisteredOnActiveServer = true
                 activeRegistrationEnvironment = existing.environment
@@ -102,6 +134,7 @@ extension PushNotificationCoordinator {
             return
         }
 
+        needsForcedReregistration = true
         isSyncingRegistration = true
         defer { isSyncingRegistration = false }
 
@@ -189,6 +222,7 @@ extension PushNotificationCoordinator {
                 registeredAt: clock()
             )
             stateStore.saveRecord(record, for: profile.id)
+            needsForcedReregistration = false
             lastErrorMessage = nil
             lastClearedForWithdrawal = false
             if activeServerProvider?()?.profile.id == profile.id {

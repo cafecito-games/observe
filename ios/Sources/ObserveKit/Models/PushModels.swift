@@ -197,7 +197,8 @@ public enum AlertPushPayloadParser: Sendable {
             firedAt: date(forKey: "fired_at", in: observe),
             windowFrom: date(forKey: "window_from", in: observe),
             windowTo: date(forKey: "window_to", in: observe),
-            serverID: nonEmptyString(forKey: "server_id", in: observe),
+            serverID: nonEmptyString(forKey: "server_id", in: observe)
+                ?? nonEmptyString(forKey: "device_id", in: observe),
             serverURL: serverURL,
             title: title,
             body: body

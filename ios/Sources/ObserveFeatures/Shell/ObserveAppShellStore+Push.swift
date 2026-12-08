@@ -16,10 +16,14 @@ extension ObserveAppShellStore {
         pushCoordinator.dismissNotificationSettings()
     }
 
-    /// Synchronizes notification authorization and push token registration/clearing whenever
-    /// Observe becomes active in the foreground.
+    /// Synchronizes notification authorization, push token registration/clearing, and any pending
+    /// multi-server cold-launch notification disambiguation whenever Observe becomes active.
     public func handleSceneDidBecomeActive() async {
         await pushCoordinator.refreshAuthorizationAndSync()
+        if let pendingNotification = pendingColdLaunchDisambiguation {
+            pendingColdLaunchDisambiguation = nil
+            await reconcileColdLaunchServerIfNeeded(for: pendingNotification)
+        }
     }
 
     /// Parses a raw APNs notification `userInfo` payload and navigates to Alert Detail if valid.
@@ -32,8 +36,9 @@ extension ObserveAppShellStore {
         return true
     }
 
-    /// Navigates directly to Alert Detail for `notification`, switching servers when the payload
-    /// identifies another enrolled server, invalidating cached alert state so Alert Detail always
+    /// Navigates directly to Alert Detail for `notification`, resolving the owning server across
+    /// all enrolled servers (by explicit payload identity or by live alert state disambiguation
+    /// when multiple servers are enrolled), invalidating cached alert state so Alert Detail always
     /// reads live status, and forcing a reload even if that rule is already on screen.
     public func handleNotificationOpen(_ notification: AlertPushNotification) async {
         guard case .mainShell = rootRoute else {
@@ -41,10 +46,21 @@ extension ObserveAppShellStore {
             return
         }
 
-        if let targetProfile = matchingProfile(for: notification, in: enrolledProfiles) {
-            if targetProfile.id != activeServer?.id {
-                await switchServer(to: targetProfile.id)
-            }
+        pendingColdLaunchDisambiguation = nil
+        notificationOpenGeneration += 1
+        let openGeneration = notificationOpenGeneration
+
+        let resolvedTarget = await resolveTargetProfile(for: notification)
+        guard openGeneration == notificationOpenGeneration else {
+            return
+        }
+
+        if let targetProfile = resolvedTarget, targetProfile.id != activeServer?.id {
+            await switchServer(to: targetProfile.id)
+        }
+
+        guard openGeneration == notificationOpenGeneration else {
+            return
         }
 
         guard let activeServices else {
@@ -78,6 +94,147 @@ extension ObserveAppShellStore {
     internal func bindPushInfrastructure() {
         bindPushCoordinator()
         attachPushBridge()
+    }
+
+    private func reconcileColdLaunchServerIfNeeded(for notification: AlertPushNotification) async {
+        guard case .mainShell = rootRoute, enrolledProfiles.count > 1 else {
+            return
+        }
+        let openGeneration = notificationOpenGeneration
+        guard let resolvedTarget = await resolveTargetProfile(for: notification) else {
+            return
+        }
+        guard openGeneration == notificationOpenGeneration, resolvedTarget.id != activeServer?.id else {
+            return
+        }
+        await switchServer(to: resolvedTarget.id)
+        guard openGeneration == notificationOpenGeneration, let activeServices else {
+            return
+        }
+        await activeServices.alerts.invalidateCache()
+        pendingAlertForceRefreshRuleID = notification.ruleID
+        pushAlertRefreshRuleID = notification.ruleID
+        pushAlertRefreshToken = UUID()
+        router.openAlertDetail(
+            ruleID: notification.ruleID,
+            timeRange: notification.timeRange,
+            replacingStack: true
+        )
+    }
+
+    private func resolveTargetProfile(
+        for notification: AlertPushNotification
+    ) async -> ServerProfileSnapshot? {
+        if let explicitMatch = matchingProfile(for: notification, in: enrolledProfiles) {
+            return explicitMatch
+        }
+        guard enrolledProfiles.count > 1 else {
+            return activeServer
+        }
+
+        var bestProfile: ServerProfileSnapshot?
+        var bestScore = 0
+        let currentActiveID = activeServer?.id
+
+        if let activeServer, let activeServices {
+            await activeServices.alerts.invalidateCache()
+            if let snapshot = try? await activeServices.alerts.fetchAlerts(
+                historyLimit: AlertDetailStore.defaultHistoryLimit
+            ) {
+                let score = Self.matchScore(for: notification, in: snapshot)
+                if score > bestScore {
+                    bestScore = score
+                    bestProfile = activeServer
+                }
+            }
+        }
+
+        if bestScore >= 3 {
+            return bestProfile
+        }
+
+        for profile in enrolledProfiles where profile.id != currentActiveID {
+            guard let credentials = try? profileStore.loadCredentials(forProfileID: profile.id) else {
+                continue
+            }
+            let probeSession = serviceSessionFactory.makeSession(for: profile, credentials: credentials)
+            let snapshot = try? await probeSession.container.alerts.fetchAlerts(
+                historyLimit: AlertDetailStore.defaultHistoryLimit
+            )
+            await probeSession.invalidate()
+
+            if let snapshot {
+                let score = Self.matchScore(for: notification, in: snapshot)
+                if score > bestScore {
+                    bestScore = score
+                    bestProfile = profile
+                }
+            }
+        }
+
+        return bestProfile ?? activeServer
+    }
+
+    private static func matchScore(
+        for notification: AlertPushNotification,
+        in snapshot: AlertsSnapshot
+    ) -> Int {
+        let matchingStates = snapshot.states.filter { $0.ruleID == notification.ruleID }
+        let matchingHistory = snapshot.history.filter { $0.ruleID == notification.ruleID }
+        guard !matchingStates.isEmpty || !matchingHistory.isEmpty else {
+            return 0
+        }
+
+        let targetGroup = notification.groupKey
+        let hasExactTimestampMatch = Self.hasTimestampMatch(
+            notification: notification,
+            states: matchingStates,
+            history: matchingHistory,
+            groupKey: targetGroup
+        )
+        if hasExactTimestampMatch {
+            return 3
+        }
+
+        if let targetGroup {
+            let groupMatches =
+                matchingStates.contains { $0.groupKey == targetGroup }
+                || matchingHistory.contains { $0.groupKey == targetGroup }
+            if groupMatches {
+                return 2
+            }
+        }
+        return 1
+    }
+
+    private static func hasTimestampMatch(
+        notification: AlertPushNotification,
+        states: [AlertState],
+        history: [AlertTransition],
+        groupKey: String?
+    ) -> Bool {
+        guard let anchor = notification.firedAt ?? notification.windowTo else {
+            return false
+        }
+        let tolerance: TimeInterval = 5
+        let stateMatch = states.contains { state in
+            if let groupKey, state.groupKey != groupKey {
+                return false
+            }
+            if let lastNotified = state.lastNotifiedAt, abs(lastNotified.timeIntervalSince(anchor)) <= tolerance {
+                return true
+            }
+            return abs(state.since.timeIntervalSince(anchor)) <= tolerance
+        }
+        if stateMatch {
+            return true
+        }
+        return history.contains { transition in
+            if let groupKey, transition.groupKey != groupKey {
+                return false
+            }
+            return abs(transition.transitionedAt.timeIntervalSince(anchor)) <= tolerance
+        }
     }
 
     private func bindPushCoordinator() {

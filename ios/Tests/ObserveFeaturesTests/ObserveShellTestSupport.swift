@@ -130,9 +130,18 @@ internal final class RecordedSession: @unchecked Sendable {
 internal final class RecordingServiceSessionFactory: ObserveServiceSessionFactory, @unchecked Sendable {
     private let lock = NSLock()
     private var sessions: [RecordedSession] = []
+    private var configureSession: (@Sendable (ServerProfileSnapshot, FakeObserveServices) -> Void)?
 
     var recordedSessions: [RecordedSession] {
         lock.withLock { sessions }
+    }
+
+    func setSessionConfigurator(
+        _ configurator: (@Sendable (ServerProfileSnapshot, FakeObserveServices) -> Void)?
+    ) {
+        lock.withLock {
+            configureSession = configurator
+        }
     }
 
     func makeSession(
@@ -140,6 +149,8 @@ internal final class RecordingServiceSessionFactory: ObserveServiceSessionFactor
         credentials: ServerCredentials
     ) -> ObserveServiceSession {
         let fakes = FakeObserveServices()
+        let configurator = lock.withLock { configureSession }
+        configurator?(profile, fakes)
         let record = RecordedSession(
             profileID: profile.id,
             baseURL: profile.baseURL,

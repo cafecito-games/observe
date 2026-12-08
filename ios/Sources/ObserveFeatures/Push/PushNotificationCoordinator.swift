@@ -76,6 +76,19 @@ public final class PushNotificationCoordinator {
     @ObservationIgnored
     internal var onReenrollmentRequired: (@MainActor (String, ObserveError) -> Void)?
 
+    // Serializes all push registration/clearing mutations so overlapping permission or token
+    // transitions cannot interleave across await points and leave server state out of sync.
+    @ObservationIgnored
+    internal var activeSyncTask: Task<Void, Never>?
+    @ObservationIgnored
+    internal var needsFollowUpSync: Bool = false
+    @ObservationIgnored
+    internal var pendingPostEnrollmentPromptCheck: Bool = false
+    @ObservationIgnored
+    internal var pendingRemoteRegistrationRequest: Bool = false
+    @ObservationIgnored
+    internal var needsForcedReregistration: Bool = false
+
     public init(
         notificationCenter: any PushNotificationCenterProviding = SystemPushNotificationCenterProvider(),
         remoteRegistrar: any RemoteNotificationRegistering = SystemRemoteNotificationRegistrar(),
@@ -138,71 +151,19 @@ public final class PushNotificationCoordinator {
         profile: ServerProfileSnapshot,
         services: ObserveServiceContainer
     ) async {
+        _ = services
         updateLocalState(for: profile)
-
-        let status = await notificationCenter.authorizationStatus()
-        authorizationStatus = status
-        hasCheckedAuthorization = true
-
-        guard Self.supportsAlertPush(profile) else {
-            return
-        }
-
-        switch status {
-        case .notDetermined:
-            if !stateStore.hasCompletedPermissionPrompt {
-                isPresentingPermissionPrompt = true
-            }
-        case .authorized,
-            .provisional,
-            .ephemeral:
-            lastClearedForWithdrawal = false
-            remoteRegistrar.registerForRemoteNotifications()
-            if let tokenHex = latestDeviceTokenHex {
-                await registerTokenIfNeeded(tokenHex, on: profile, pushService: services.push)
-            }
-        case .denied:
-            await clearTokensForPermissionWithdrawal()
-        }
+        pendingPostEnrollmentPromptCheck = true
+        pendingRemoteRegistrationRequest = true
+        await enqueueSerializedSync()
     }
 
     /// Re-checks `UNAuthorizationStatus` when the app launches or returns to the foreground,
     /// registering for remote notifications when authorized or clearing server-side push tokens
     /// if the user withdrew permission in iOS Settings.
     public func refreshAuthorizationAndSync() async {
-        let status = await notificationCenter.authorizationStatus()
-        authorizationStatus = status
-        hasCheckedAuthorization = true
-
-        guard let activeTarget = activeServerProvider?() else {
-            isRegisteredOnActiveServer = false
-            activeRegistrationEnvironment = nil
-            return
-        }
-
-        updateLocalState(for: activeTarget.profile)
-
-        switch status {
-        case .authorized,
-            .provisional,
-            .ephemeral:
-            lastClearedForWithdrawal = false
-            guard Self.supportsAlertPush(activeTarget.profile) else {
-                return
-            }
-            remoteRegistrar.registerForRemoteNotifications()
-            if let tokenHex = latestDeviceTokenHex {
-                await registerTokenIfNeeded(
-                    tokenHex,
-                    on: activeTarget.profile,
-                    pushService: activeTarget.services.push
-                )
-            }
-        case .denied:
-            await clearTokensForPermissionWithdrawal()
-        case .notDetermined:
-            refreshLocalRegistrationSnapshot()
-        }
+        pendingRemoteRegistrationRequest = true
+        await enqueueSerializedSync()
     }
 
     /// Requests system notification permission after the user accepts Observe's contextual prompt.
@@ -222,7 +183,8 @@ public final class PushNotificationCoordinator {
 
         stateStore.hasCompletedPermissionPrompt = true
         isPresentingPermissionPrompt = false
-        await refreshAuthorizationAndSync()
+        pendingRemoteRegistrationRequest = true
+        await enqueueSerializedSync()
     }
 
     /// Dismisses the post-enrolment permission prompt without requesting system authorization.
@@ -246,7 +208,8 @@ public final class PushNotificationCoordinator {
     /// Retries APNs registration manually from the Notifications settings sheet.
     public func retryRegistration() async {
         lastErrorMessage = nil
-        await refreshAuthorizationAndSync()
+        pendingRemoteRegistrationRequest = true
+        await enqueueSerializedSync()
     }
 
     /// Opens iOS Settings so the user can re-enable or adjust notifications for Observe.

@@ -42,6 +42,10 @@ public final class ObserveAppShellStore {
     internal var pendingAlertForceRefreshRuleID: String?
     @ObservationIgnored
     internal var pendingEnrollmentNotification: AlertPushNotification?
+    @ObservationIgnored
+    internal var pendingColdLaunchDisambiguation: AlertPushNotification?
+    @ObservationIgnored
+    internal var notificationOpenGeneration: Int = 0
 
     public init(
         profileStore: ServerProfileStore,
@@ -318,6 +322,9 @@ extension ObserveAppShellStore {
         if let launchNotification {
             pendingAlertForceRefreshRuleID = launchNotification.ruleID
             pushAlertRefreshRuleID = launchNotification.ruleID
+            if enrolledProfiles.count > 1 && matchedProfile == nil {
+                pendingColdLaunchDisambiguation = launchNotification
+            }
             router.openAlertDetail(
                 ruleID: launchNotification.ruleID,
                 timeRange: launchNotification.timeRange,
