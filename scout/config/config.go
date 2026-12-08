@@ -303,6 +303,15 @@ func (c *Config) ValidateWithEnv(lookupEnv func(string) string) error {
 	seenCollectors := make(map[string]struct{}, len(c.Metrics.Collectors))
 	for _, name := range c.Metrics.Collectors {
 		trimmed := strings.TrimSpace(name)
+		switch trimmed {
+		case "!" + collect.ScoutCollectorName,
+			"-" + collect.ScoutCollectorName,
+			"~" + collect.ScoutCollectorName,
+			"no-" + collect.ScoutCollectorName:
+			return fmt.Errorf("metrics.collectors: %q self-observability collector is always enabled and cannot be disabled", collect.ScoutCollectorName)
+		case collect.ScoutCollectorName:
+			return fmt.Errorf("metrics.collectors: %q self-observability collector is always enabled and cannot be disabled or configured", collect.ScoutCollectorName)
+		}
 		if !slices.Contains(validCollectors, trimmed) {
 			return fmt.Errorf("metrics.collectors: unknown collector %q (valid: %s)", name, strings.Join(validCollectors, ", "))
 		}

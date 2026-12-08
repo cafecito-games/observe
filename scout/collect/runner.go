@@ -23,8 +23,15 @@ type RunnerConfig struct {
 	// defaults to Interval. Must not be negative.
 	CollectorTimeout time.Duration
 
-	// Collectors is the set of collectors invoked on each tick. May be empty.
+	// Collectors is the set of collectors invoked concurrently on each tick.
+	// May be empty.
 	Collectors []Collector
+
+	// PostCollectors is an optional set of collectors invoked sequentially
+	// after all Collectors have finished on each tick (for example, the scout
+	// self-observability collector so self-metrics are enqueued after host
+	// telemetry and observe the tick's collector errors and counter resets).
+	PostCollectors []Collector
 
 	// Sink receives metric samples emitted by collectors. Must not be nil.
 	Sink Sink
@@ -47,6 +54,7 @@ type Runner struct {
 	interval         time.Duration
 	collectorTimeout time.Duration
 	collectors       []Collector
+	postCollectors   []Collector
 	sink             Sink
 	onError          func(collector string, err error)
 	afterTick        func()
@@ -82,10 +90,21 @@ func NewRunner(cfg RunnerConfig) (*Runner, error) {
 		}
 	}
 
+	postCollectors := slices.Clone(cfg.PostCollectors)
+	for i, collector := range postCollectors {
+		if collector == nil {
+			return nil, fmt.Errorf("collect: postCollector[%d] must not be nil", i)
+		}
+		if strings.TrimSpace(collector.Name()) == "" {
+			return nil, fmt.Errorf("collect: postCollector[%d] name must not be empty", i)
+		}
+	}
+
 	return &Runner{
 		interval:         cfg.Interval,
 		collectorTimeout: timeout,
 		collectors:       collectors,
+		postCollectors:   postCollectors,
 		sink:             cfg.Sink,
 		onError:          cfg.OnError,
 		afterTick:        cfg.AfterTick,
@@ -110,23 +129,30 @@ func (r *Runner) Run(ctx context.Context) {
 	}
 }
 
-// RunOnce executes all registered collectors concurrently for a single tick.
-// Each collector runs with its own panic recovery boundary and per-collector
-// timeout so a failing, panicking, or slow collector cannot prevent sibling
-// collectors from completing.
+// RunOnce executes all registered collectors concurrently for a single tick,
+// followed by any PostCollectors in order. Each collector runs with its own
+// panic recovery boundary and per-collector timeout so a failing, panicking, or
+// slow collector cannot prevent sibling collectors from completing.
 func (r *Runner) RunOnce(ctx context.Context) {
-	if len(r.collectors) == 0 {
+	if len(r.collectors) == 0 && len(r.postCollectors) == 0 {
 		return
 	}
 
-	var wg sync.WaitGroup
-	for _, collector := range r.collectors {
-		c := collector
-		wg.Go(func() {
-			r.runCollector(ctx, c)
-		})
+	if len(r.collectors) > 0 {
+		var wg sync.WaitGroup
+		for _, collector := range r.collectors {
+			c := collector
+			wg.Go(func() {
+				r.runCollector(ctx, c)
+			})
+		}
+		wg.Wait()
 	}
-	wg.Wait()
+
+	for _, postCollector := range r.postCollectors {
+		r.runCollector(ctx, postCollector)
+	}
+
 	if r.afterTick != nil {
 		r.afterTick()
 	}

@@ -111,6 +111,10 @@ type Stats struct {
 	// CurrentUnreadableFiles is the number of matched files that failed to open
 	// due to permissions on the most recent scan.
 	CurrentUnreadableFiles int
+	// UnreadableFilesBySource maps each configured source name to the number of
+	// matched files that failed to open due to permissions on the most recent
+	// scan.
+	UnreadableFilesBySource map[string]int
 	// ReadErrors is the cumulative number of non-permission file errors (such
 	// as directories, symlink loops, or I/O failures).
 	ReadErrors int64
