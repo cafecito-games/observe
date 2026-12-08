@@ -66,6 +66,25 @@ struct ObserveChartTests {
         #expect(ObserveChartValueFormatter.formatValue(4.2, unit: .custom("load"), locale: Self.posix) == "4.2 load")
     }
 
+    @Test("Value formatter carries rounding cleanly across unit boundaries")
+    func valueFormattingRoundingBoundaries() {
+        // Seconds crossing millisecond -> second and second -> minute boundaries.
+        #expect(ObserveChartValueFormatter.formatValue(0.9996, unit: .seconds, locale: Self.posix) == "1 s")
+        #expect(ObserveChartValueFormatter.formatValue(59.6, unit: .seconds, locale: Self.posix) == "1m")
+        #expect(ObserveChartValueFormatter.formatAxisTick(59.6, unit: .seconds, locale: Self.posix) == "1m")
+        #expect(ObserveChartValueFormatter.formatValue(119.6, unit: .seconds, locale: Self.posix) == "2m")
+        #expect(ObserveChartValueFormatter.formatAxisTick(119.6, unit: .seconds, locale: Self.posix) == "2m")
+        #expect(ObserveChartValueFormatter.formatValue(-119.6, unit: .seconds, locale: Self.posix) == "-2m")
+
+        // Compact magnitude carrying 999.6 -> 1k and 999_999.9 -> 1M.
+        #expect(ObserveChartValueFormatter.formatAxisTick(999.6, unit: .count, locale: Self.posix) == "1k")
+        #expect(ObserveChartValueFormatter.formatAxisTick(999_999.9, unit: .count, locale: Self.posix) == "1M")
+
+        // Bytes carrying 1023.8 B -> 1 KB and 1023.96 KB -> 1 MB.
+        #expect(ObserveChartValueFormatter.formatValue(1023.8, unit: .bytes, locale: Self.posix) == "1 KB")
+        #expect(ObserveChartValueFormatter.formatValue(1023.96 * 1024, unit: .bytes, locale: Self.posix) == "1 MB")
+    }
+
     @Test("Time axis chooses appropriate scale, tick density, and labels for each window duration")
     func timeAxisAcrossDurations() {
         let shortRange = Self.baseDate...Self.baseDate.addingTimeInterval(120)

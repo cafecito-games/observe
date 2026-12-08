@@ -106,61 +106,81 @@ public enum ObserveChartValueFormatter: Sendable {
 
     private static func formatCompactMagnitude(_ value: Double, locale: Locale) -> String {
         let sign = value < 0 ? "-" : ""
-        let magnitude = abs(value)
-        let suffix: String
-        let scaled: Double
+        let units = ["", "k", "M", "B", "T"]
+        var scaled = abs(value)
+        var unitIndex = 0
 
-        switch magnitude {
-        case 1_000_000_000...:
-            scaled = magnitude / 1_000_000_000
-            suffix = "B"
-        case 1_000_000...:
-            scaled = magnitude / 1_000_000
-            suffix = "M"
-        case 1_000...:
-            scaled = magnitude / 1_000
-            suffix = "k"
-        default:
-            let digits = magnitude >= 10 || abs(magnitude.rounded() - magnitude) < 0.005 ? 0 : 1
-            return "\(sign)\(formatDecimal(magnitude, maxFractionDigits: digits, locale: locale))"
+        while unitIndex < units.count - 1 {
+            let digits = compactFractionDigits(for: scaled, hasSuffix: unitIndex > 0)
+            let factor = pow(10.0, Double(digits))
+            let rounded = (scaled * factor).rounded() / factor
+            if rounded < 1_000 {
+                break
+            }
+            scaled /= 1_000
+            unitIndex += 1
         }
 
-        let digits = scaled >= 100 || abs(scaled.rounded() - scaled) < 0.05 ? 0 : 1
-        return "\(sign)\(formatDecimal(scaled, maxFractionDigits: digits, locale: locale))\(suffix)"
+        let digits = compactFractionDigits(for: scaled, hasSuffix: unitIndex > 0)
+        return "\(sign)\(formatDecimal(scaled, maxFractionDigits: digits, locale: locale))\(units[unitIndex])"
+    }
+
+    private static func compactFractionDigits(for scaled: Double, hasSuffix: Bool) -> Int {
+        if hasSuffix {
+            return scaled >= 100 || abs(scaled.rounded() - scaled) < 0.05 ? 0 : 1
+        }
+        return scaled >= 10 || abs(scaled.rounded() - scaled) < 0.005 ? 0 : 1
     }
 
     private static func formatSeconds(_ value: Double, compact: Bool, locale: Locale) -> String {
         let sign = value < 0 ? "-" : ""
         let magnitude = abs(value)
-        if magnitude >= 60 {
-            let minutes = Int(magnitude) / 60
-            let remainderSeconds = Int(magnitude.rounded()) % 60
+        let roundedWholeSeconds = magnitude.rounded()
+
+        if roundedWholeSeconds >= 60 {
+            let totalSeconds = Int(min(roundedWholeSeconds, Double(Int.max)))
+            let minutes = totalSeconds / 60
+            let remainderSeconds = totalSeconds % 60
             if remainderSeconds == 0 {
                 return "\(sign)\(minutes)m"
             }
             return compact ? "\(sign)\(minutes)m\(remainderSeconds)s" : "\(sign)\(minutes)m \(remainderSeconds)s"
         }
-        if magnitude < 1 && magnitude > 0 {
-            let milliseconds = magnitude * 1000
+        if magnitude > 0 && (magnitude * 1000).rounded() < 1000 {
+            let milliseconds = (magnitude * 1000).rounded()
             return "\(sign)\(formatDecimal(milliseconds, maxFractionDigits: 0, locale: locale))ms"
         }
-        let digits = magnitude >= 10 || abs(magnitude.rounded() - magnitude) < 0.05 ? 0 : 1
+        let digits = magnitude >= 10 || abs(roundedWholeSeconds - magnitude) < 0.05 ? 0 : 1
         let separator = compact ? "" : " "
         return "\(sign)\(formatDecimal(magnitude, maxFractionDigits: digits, locale: locale))\(separator)s"
     }
 
     private static func formatBytes(_ value: Double, locale: Locale) -> String {
         let sign = value < 0 ? "-" : ""
-        let magnitude = abs(value)
         let units = ["B", "KB", "MB", "GB", "TB"]
-        var scaled = magnitude
+        var scaled = abs(value)
         var unitIndex = 0
-        while scaled >= 1024 && unitIndex < units.count - 1 {
+
+        while unitIndex < units.count - 1 {
+            let digits = byteFractionDigits(for: scaled, unitIndex: unitIndex)
+            let factor = pow(10.0, Double(digits))
+            let rounded = (scaled * factor).rounded() / factor
+            if rounded < 1024 {
+                break
+            }
             scaled /= 1024
             unitIndex += 1
         }
-        let digits = unitIndex == 0 || scaled >= 100 || abs(scaled.rounded() - scaled) < 0.05 ? 0 : 1
+
+        let digits = byteFractionDigits(for: scaled, unitIndex: unitIndex)
         return "\(sign)\(formatDecimal(scaled, maxFractionDigits: digits, locale: locale)) \(units[unitIndex])"
+    }
+
+    private static func byteFractionDigits(for scaled: Double, unitIndex: Int) -> Int {
+        if unitIndex == 0 || scaled >= 100 || abs(scaled.rounded() - scaled) < 0.05 {
+            return 0
+        }
+        return 1
     }
 }
 
