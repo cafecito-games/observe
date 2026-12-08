@@ -1,0 +1,442 @@
+# Alert Rule Submission Guide
+
+Observe evaluates alert rules from two sources: operator-owned rules in `observe.yaml` and
+per-repository rule sets submitted from a service's own `alerts.yaml` via `observe alerts submit`.
+Notifications route to named Discord destinations that the operator controls, so a service
+repository chooses *where* its alerts go without ever holding a webhook URL, bot token, or channel
+ID.
+
+This guide has two halves:
+
+- **[For operators](#for-operators)** — declare notification destinations, enable the write path,
+  understand startup checks, and inspect stored rule sets.
+- **[For rule authors](#for-rule-authors)** — write `alerts.yaml`, discover destinations, check
+  changes before applying them, and wire CI.
+
+For architectural rationale and design alternatives, see the
+[Alert Rule Submission design document](superpowers/specs/2026-12-08-alert-rule-submission-design.md).
+
+---
+
+## For operators
+
+Nothing about an existing Observe deployment changes until you opt in. To accept submitted rule sets,
+declare named notification destinations and configure an admin token in `observe.yaml`.
+
+### 1. Declare notification destinations (`alerts.notifiers`)
+
+Define destinations under `alerts.notifiers` in `observe.yaml`. Each key is a destination name
+matching `^[a-z0-9][a-z0-9_-]{0,63}$`. Every secret stays in an environment variable
+(`webhook_url_env` for webhook mode, `bot_token_env` for bot mode) — never inline secrets in
+`observe.yaml`.
+
+Exactly **one** destination must carry `default: true`. Startup fails closed if zero or more than
+one destination is marked default, or if a referenced secret environment variable is unset or empty.
+
+<!-- example-operator-config:start -->
+```yaml
+server:
+  ingest_addr: ":8080"
+  query_addr: "127.0.0.1:8081"
+  query_token_env: OBSERVE_QUERY_TOKEN
+  admin_token_env: OBSERVE_ADMIN_TOKEN
+
+storage:
+  data_dir: /var/lib/observe
+
+projects:
+  - id: "1"
+    slug: game-server
+    public_keys_env: [OBSERVE_KEY_GAME_SERVER]
+
+alerts:
+  eval_interval: 15s
+  notifiers:
+    game-alerts:
+      type: vox
+      mode: webhook
+      webhook_url_env: DISCORD_GAME_ALERTS_WEBHOOK
+      default: true
+    infra-critical:
+      type: vox
+      mode: bot
+      bot_token_env: DISCORD_BOT_TOKEN
+      channel_id: "123456789012345678"
+  rules:
+    # Operator-owned infrastructure rules stay here and are never touched by submissions.
+    - id: host-disk-full
+      type: metric_threshold
+      severity: critical
+      project: game-server
+      metric: host.disk.utilization
+      agg: max
+      window: 5m
+      group_by: [server_id]
+      op: ">"
+      threshold: 90
+      for: 5m
+      repeat_interval: 1h
+      notify_resolved: true
+      notify: infra-critical
+```
+<!-- example-operator-config:end -->
+
+> **Back-compatibility with singular `alerts.notifier`:** Existing configs that use the singular
+> `alerts.notifier` block continue to work unchanged. Observe registers that notifier under the name
+> `default` with `default: true`. Defining both `alerts.notifier` and `alerts.notifiers.default` is
+> a fail-closed config error.
+
+### 2. Enable the write path (`server.admin_token_env`)
+
+Rule-set writes (`PUT /v1/alerts/rulesets/{name}` and `DELETE /v1/alerts/rulesets/{name}`) require a
+dedicated admin bearer token, separate from `server.query_token_env`. The query token is shared with
+Grafana, the TUI, and teammates; none of those should be able to install or delete paging rules.
+
+Configure it in `observe.yaml`:
+
+```yaml
+server:
+  query_token_env: OBSERVE_QUERY_TOKEN
+  admin_token_env: OBSERVE_ADMIN_TOKEN
+```
+
+(`server.admin_token` is also accepted for local development or tests, though `admin_token_env` is
+recommended in production.)
+
+- **Without an admin token configured**, every write endpoint returns **`501 Not Implemented`**
+  (`write path is disabled: configure server.admin_token or server.admin_token_env`). The write path
+  never falls open.
+- **With an admin token configured**, requests presenting a missing token return `401 Unauthorized`,
+  and requests presenting the query token or any wrong token return **`403 Forbidden`**.
+- **Read endpoints** (`GET /v1/alerts/rulesets`, `GET /v1/alerts/rulesets/{name}`, and
+  `GET /v1/alerts/notifiers`) accept either the query token or the admin token.
+
+### 3. Operator rules stay operator-owned
+
+Rules declared under `alerts.rules` in `observe.yaml` are never modified, overwritten, or pruned by
+`observe alerts submit` or `observe alerts rulesets delete`. At the top of each evaluation pass, the
+evaluator loads stored rule sets from `meta.db` and unions them with `alerts.rules`.
+
+Submitted rule IDs are qualified as `<ruleset>/<id>`, so they cannot collide with bare operator rule
+IDs (rule IDs in `alerts.yaml` forbid `/`). If a submitted rule's qualified ID collides with an
+existing rule in `observe.yaml` or another rule set, the server rejects the entire submission with
+`409 Conflict`.
+
+### 4. Removing a destination referenced by stored rules
+
+At startup, `observe serve` validates every stored rule in `meta.db` against `alerts.notifiers`. If
+any stored rule names a destination that was removed from `observe.yaml`, **the server refuses to
+start** and prints every offending rule and destination:
+
+```text
+validate stored alert rule sets: stored alert rules reference unknown notifier destinations: game-server/high-error-rate (destination "infra-critical") (configured destinations: game-alerts)
+```
+
+Observe fails closed here on purpose: silently falling back to the default destination could route a
+critical page to the wrong channel.
+
+**How to fix it:**
+
+1. Temporarily keep the old destination name in `observe.yaml` (it can point at the replacement
+   webhook/channel if needed) so the server can start.
+2. Update the offending rule set to point at a remaining destination and run `observe alerts submit`,
+   or remove the rule set altogether with `observe alerts rulesets delete <name>`.
+3. Remove the retired destination from `observe.yaml` and restart `observe serve`.
+
+### 5. Where rule sets live and how to inspect them
+
+Submitted rule sets are stored in the `alert_rulesets` table inside `meta.db` (under
+`storage.data_dir`). Each row holds:
+
+- **`name`** — the rule set name (`ruleset` from `alerts.yaml`), primary key.
+- **`revision`** — an integer starting at `1` that increments on every successful replace, giving a
+  quick signal of whether a rule set has changed.
+- **`updated_ts`** — timestamp of the last replace.
+- **`source`** — advisory provenance string recorded at submit time. By default the CLI sets this to
+  `<user>@<host>, git <short-sha>` inside a Git repository (or `<user>@<host>` outside Git); CI jobs
+  can override it with `--source`.
+- **`rules_json`** — canonical JSON array of the rule set's rules.
+
+Inspect or delete stored rule sets with the CLI:
+
+```sh
+observe alerts rulesets
+observe alerts rulesets show game-server
+observe alerts rulesets delete game-server --admin-token "$OBSERVE_ADMIN_TOKEN"
+```
+
+Example `observe alerts rulesets` output:
+
+```text
+NAME         REVISION  RULES  UPDATED               SOURCE
+game-server  1         4      2026-12-08T12:37:20Z  alice@workstation, git 7eeefd9
+```
+
+---
+
+## For rule authors
+
+Check an `alerts.yaml` into your service repository alongside the code it monitors, validate it in
+CI, and publish it with `observe alerts submit`.
+
+### Important: `submit` prunes rules removed from `alerts.yaml`
+
+> **Read this before running `observe alerts submit`.**
+>
+> `observe alerts submit` is a **declarative replace** of the named `ruleset`. Your `alerts.yaml` is
+> the source of truth for that rule set:
+>
+> - Any rule previously stored under that `ruleset` that you **remove from `alerts.yaml` is deleted
+>   from the server** on the next submit.
+> - Deleting a rule drops its rows from `alert_states`.
+> - If a deleted rule was currently **firing**, Observe emits a **resolved** notification to Discord
+>   naming the deletion as the cause (`alert_history` is kept as an audit trail).
+>
+> This is what makes `git revert` + resubmit restore the exact previous server state. If you need to
+> submit a subset of rules **without deleting** stored rules that are absent from the file, pass
+> **`--prune=false`**:
+>
+> ```sh
+> observe alerts submit --file alerts.yaml --prune=false
+> ```
+>
+> Always run `observe alerts submit --dry-run` first when removing or renaming rules so you can
+> review every deletion before it takes effect.
+
+### 1. Discover available notification destinations
+
+Ask the Observe server which destination names exist before writing `alerts.yaml`:
+
+```sh
+observe alerts notifiers
+```
+
+Real output from a server configured with the two destinations above:
+
+```text
+NAME            TYPE  MODE     DEFAULT
+game-alerts     vox   webhook  true
+infra-critical  vox   bot      false
+```
+
+`observe alerts notifiers` works with either your query token (`OBSERVE_TOKEN`) or admin token
+(`OBSERVE_ADMIN_TOKEN`) and never exposes webhook URLs, bot tokens, environment variable names, or
+channel IDs. Any rule that omits `notify` (and has no top-level `notify:` default) routes to the
+destination marked `DEFAULT = true`.
+
+### 2. Write `alerts.yaml`
+
+Start by copying [`configs/alerts.example.yaml`](../configs/alerts.example.yaml) into your
+repository as `alerts.yaml`. It includes one rule of each of Observe's four rule types
+(`metric_threshold`, `log_rate`, `new_issue`, and `absence`):
+
+<!-- example-alerts-yaml:start -->
+```yaml
+# Example repository alert rule set for Observe.
+# Copy this file to alerts.yaml in your service repository, edit the ruleset,
+# project, notify destinations, and rules, then check and submit it with:
+#
+#   observe alerts validate --file alerts.yaml
+#   observe alerts submit --file alerts.yaml --dry-run
+#   observe alerts submit --file alerts.yaml
+#
+# Full documentation: docs/alerts.md
+
+ruleset: game-server           # required; ^[a-z0-9][a-z0-9_-]{0,63}$
+project: game-server           # default project for rules that omit `project`
+notify: game-alerts            # default destination for rules that omit `notify`
+
+rules:
+  # 1. metric_threshold: alert when an aggregated metric crosses a threshold.
+  - id: tick-overrun-p99       # effective ID becomes game-server/tick-overrun-p99
+    type: metric_threshold
+    severity: critical
+    metric: game.tick.duration_ms
+    agg: p99                   # count | sum | avg | min | max | p50 | p95 | p99
+    window: 1m                 # lookback window (default: 1m)
+    where:
+      service: gameserver
+    group_by:
+      - server_id
+    op: ">"                    # > | >= | < | <= | ==
+    threshold: 45
+    for: 2m                    # condition must hold continuously before firing
+    repeat_interval: 30m       # re-notify cadence while firing (default: 1h)
+    notify_resolved: true
+
+  # 2. log_rate: alert when matching log lines exceed a count in the window.
+  - id: high-error-rate
+    type: log_rate
+    severity: critical
+    levels: [error, fatal]
+    service: gameserver
+    window: 5m
+    op: ">"
+    threshold: 20
+    for: 5m
+    repeat_interval: 30m
+    notify_resolved: true
+    notify: infra-critical     # per-rule destination override
+    mention_role_id: "123456789012345678"
+
+  # 3. new_issue: alert when a previously unseen error group appears.
+  - id: new-unhandled-exception
+    type: new_issue
+    severity: warning
+    service: gameserver
+    repeat_interval: 1h
+
+  # 4. absence: dead-man switch when a metric stops reporting samples.
+  - id: silent-node-1
+    type: absence
+    severity: critical
+    metric: game.players
+    where:
+      server_id: node-1
+    for: 2m
+    repeat_interval: 30m
+    notify_resolved: true
+```
+<!-- example-alerts-yaml:end -->
+
+#### Naming and effective rule IDs
+
+- **`ruleset`** must match `^[a-z0-9][a-z0-9_-]{0,63}$` (lowercase letters, digits, `-`, `_`; starts
+  with a letter or digit; max 64 characters).
+- Each rule **`id`** must match the same pattern, must be unique within the file, and **must not
+  contain `/`**.
+- On the server, every submitted rule's effective ID is **`<ruleset>/<id>`** (for example,
+  `game-server/tick-overrun-p99`). That qualified ID is what appears in `observe alerts list`,
+  `alert_states`, `alert_history`, and what you pass to `observe alerts test`:
+  ```sh
+  observe alerts test game-server/tick-overrun-p99
+  ```
+
+#### Rule defaults and required fields
+
+Top-level `project` and `notify` apply to any rule that omits them. Unknown YAML fields are rejected
+strictly. When omitted on a rule, Observe defaults `severity` to `warning`, `repeat_interval` to
+`1h`, and `window` to `1m` (for `metric_threshold` and `log_rate`).
+
+| Rule type | Required fields | Optional filters / knobs |
+| --- | --- | --- |
+| `metric_threshold` | `id`, `metric`, `agg`, `op` (`>`, `>=`, `<`, `<=`, `==`) | `project`, `window`, `where`, `group_by`, `threshold`, `for`, `repeat_interval`, `notify_resolved`, `notify`, `mention_role_id` |
+| `log_rate` | `id`, `op` (`>`, `>=`, `<`, `<=`, `==`) | `project`, `levels`, `service`, `server_id`, `q` (FTS5 query), `window`, `threshold`, `for`, `repeat_interval`, `notify_resolved`, `notify`, `mention_role_id` |
+| `new_issue` | `id` | `project`, `service`, `repeat_interval`, `notify`, `mention_role_id` |
+| `absence` | `id`, `metric` | `project`, `where`, `for`, `repeat_interval`, `notify_resolved`, `notify`, `mention_role_id` |
+
+### 3. `validate` vs. `submit --dry-run`
+
+Observe gives you two checks before mutating server state. Use both:
+
+| Check | Needs server & admin token? | What it catches |
+| --- | --- | --- |
+| `observe alerts validate` | **No** (100% offline) | YAML syntax errors, unknown fields, invalid `ruleset` or rule `id`, `/` in rule `id`, duplicate rule IDs, missing required fields per rule type, invalid operators, negative durations. |
+| `observe alerts submit --dry-run` | **Yes** (`OBSERVE_URL` + `OBSERVE_ADMIN_TOKEN`) | Everything `validate` catches, **plus** unknown `notify` destinations (`422` listing valid names), collisions with `observe.yaml` or other rule sets (`409`), and a full preview of `created` / `updated` / `deleted` / `unchanged` rules and any firing rules that would resolve — without writing anything. |
+
+Both commands default `--file` to `./alerts.yaml`, and every command supports `--json`.
+
+#### Example: local validation
+
+```sh
+observe alerts validate --file configs/alerts.example.yaml
+```
+
+```text
+Valid rule set "game-server" (4 rules) in configs/alerts.example.yaml
+```
+
+#### Example: initial `--dry-run`
+
+```sh
+export OBSERVE_URL="https://observe.internal:8081"
+export OBSERVE_ADMIN_TOKEN="..."
+
+observe alerts submit --file configs/alerts.example.yaml --dry-run
+```
+
+```text
+Ruleset "game-server" (revision 1, dry run — no changes applied)
+ACTION   RULE
+created  high-error-rate
+created  new-unhandled-exception
+created  silent-node-1
+created  tick-overrun-p99
+```
+
+#### Example: `--dry-run` after editing one rule and removing another
+
+```sh
+observe alerts submit --file alerts.yaml --dry-run
+```
+
+```text
+Ruleset "game-server" (revision 2, dry run — no changes applied)
+ACTION     RULE
+updated    tick-overrun-p99
+deleted    silent-node-1
+unchanged  high-error-rate
+unchanged  new-unhandled-exception
+
+Note: 1 rule would be pruned (pass --prune=false to keep absent rules).
+```
+
+When the diff looks right, drop `--dry-run` to apply it:
+
+```sh
+observe alerts submit --file alerts.yaml
+```
+
+Submissions are idempotent, and the evaluator picks up the new rule set on its next `eval_interval`
+tick.
+
+### 4. CI recipe
+
+Validate `alerts.yaml` on every pull request with **no credentials**, and submit on merge to `main`
+using `OBSERVE_URL` and `OBSERVE_ADMIN_TOKEN` repository secrets.
+
+Example GitHub Actions workflow (`.github/workflows/alerts.yaml`):
+
+```yaml
+name: Alerts
+
+on:
+  pull_request:
+    paths: ["alerts.yaml"]
+  push:
+    branches: ["main"]
+    paths: ["alerts.yaml"]
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.26"
+      - run: go install github.com/cafecito-games/observe/cmd/observe@latest
+      - run: observe alerts validate --file alerts.yaml
+
+  submit:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: validate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.26"
+      - run: go install github.com/cafecito-games/observe/cmd/observe@latest
+      - env:
+          OBSERVE_URL: ${{ secrets.OBSERVE_URL }}
+          OBSERVE_ADMIN_TOKEN: ${{ secrets.OBSERVE_ADMIN_TOKEN }}
+        run: |
+          observe alerts submit \
+            --file alerts.yaml \
+            --source "github-actions, git ${GITHUB_SHA::7}"
+```
+
+If your CI runners can reach the Observe Query listener on pull requests, you can also add a
+`observe alerts submit --file alerts.yaml --dry-run` step in the PR job to catch unknown destination
+names and preview rule deletions before merge.
