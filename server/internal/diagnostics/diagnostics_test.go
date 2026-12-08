@@ -790,6 +790,41 @@ func TestAttachmentFilenameScrubbingAndFollowUpOmission(t *testing.T) {
 		assert.NotContains(t, command, "observe events attachment")
 		assert.NotContains(t, command, "prod-live-123")
 	}
+
+	// Scrubbing that expands short secrets must still enforce the 4 KiB excerpt bound.
+	require.NoError(t, store.Ingest(ctx, &model.DecodedEnvelope{
+		ProjectID: "1",
+		SentAt:    now,
+		Events: []model.EventRecord{{
+			EventID:        "evt-att-expand",
+			GroupID:        "grp-att-expand",
+			Timestamp:      now,
+			ProjectID:      "1",
+			Level:          "error",
+			Service:        "api",
+			Title:          "ExpandError",
+			ExceptionType:  "ExpandError",
+			ExceptionValue: "expanded redactions",
+			RawPayload:     json.RawMessage(`{"event_id":"evt-att-expand"}`),
+		}},
+		Attachments: []model.AttachmentInput{{
+			EventID:     "evt-att-expand",
+			ProjectID:   "1",
+			Timestamp:   now,
+			Filename:    "secrets.log",
+			ContentType: "text/plain",
+			Data:        []byte(strings.Repeat("pwd=x ", 650)),
+		}},
+	}))
+	require.NoError(t, store.Flush(ctx))
+
+	expandedBundle, err := Build(ctx, store, "grp-att-expand", Options{})
+	require.NoError(t, err)
+	require.Len(t, expandedBundle.Bundle.Attachments, 1)
+	assert.LessOrEqual(t, len(expandedBundle.Bundle.Attachments[0].TextExcerpt), MaxAttachmentExcerptBytes)
+	assert.True(t, expandedBundle.Bundle.Attachments[0].ExcerptTruncated)
+	assert.True(t, utf8.ValidString(expandedBundle.Bundle.Attachments[0].TextExcerpt))
+	assert.NotContains(t, expandedBundle.Bundle.Attachments[0].TextExcerpt, "pwd=x")
 }
 
 func TestMetadataFieldScrubbing(t *testing.T) {

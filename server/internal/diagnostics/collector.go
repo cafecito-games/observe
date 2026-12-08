@@ -1148,8 +1148,9 @@ func collectAttachments(
 			if inlineExcerptsRead < defaultInlineExcerptLimit && isEligibleTextAttachment(attachment) {
 				if _, rawData, err := source.GetAttachment(ctx, attachment.EventID, attachment.Filename); err == nil && len(rawData) > 0 {
 					if isValidUTF8Text(rawData) {
-						excerpt, truncated := truncateUTF8Bytes(rawData, MaxAttachmentExcerptBytes)
-						entry.TextExcerpt = activeScrubber.scrubString(excerpt)
+						scrubbed := activeScrubber.scrubString(string(rawData))
+						excerpt, truncated := truncateUTF8Bytes([]byte(scrubbed), MaxAttachmentExcerptBytes)
+						entry.TextExcerpt = excerpt
 						entry.ExcerptTruncated = truncated
 						inlineExcerptsRead++
 					}
