@@ -628,6 +628,8 @@ func TestScrubberPatterns(t *testing.T) {
 		"Authorization: Bearer abcdef1234567890",
 		"Authorization: ApiKey opaqueCredential123456",
 		"Authorization: rawOpaqueSecret987654",
+		"Authorization: AWS4-HMAC-SHA256 Credential=AKIAIOSFODNN7EXAMPLE/20261208/us-east-1/s3/aws4_request, SignedHeaders=host;x-amz-date, Signature=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+		`Authorization: Digest username="Mufasa", realm="testrealm", nonce="dcd98b7102dd2f0e8b11d0f600bfb0c093", response="6629fae49393a05397450978507c4ef1"`,
 		"Basic dXNlcjpwYXNzMTIzNDU=",
 		"Cookie: session=xyz; csrf=123",
 		"X-Sentry-Auth: Sentry sentry_version=7, sentry_key=deadbeef1234",
@@ -646,6 +648,10 @@ func TestScrubberPatterns(t *testing.T) {
 		"abcdef1234567890",
 		"opaqueCredential123456",
 		"rawOpaqueSecret987654",
+		"AKIAIOSFODNN7EXAMPLE",
+		"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+		"dcd98b7102dd2f0e8b11d0f600bfb0c093",
+		"6629fae49393a05397450978507c4ef1",
 		"opaqueSecret789012",
 		"dXNlcjpwYXNzMTIzNDU=",
 		"session=xyz",
@@ -669,7 +675,7 @@ func TestScrubberPatterns(t *testing.T) {
 	} {
 		assert.NotContains(t, scrubbed, secret)
 	}
-	assert.Contains(t, scrubbed, "Authorization: ApiKey [REDACTED]")
+	assert.Contains(t, scrubbed, "Authorization: [REDACTED]")
 	assert.Contains(t, scrubbed, "token_count=42")
 	assert.Contains(t, scrubbed, "safe=1")
 	assert.Contains(t, scrubbed, `"safe":"ok"`)

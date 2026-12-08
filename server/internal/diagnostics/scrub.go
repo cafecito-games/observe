@@ -141,7 +141,7 @@ var (
 	escapedJSONSecretPattern  = regexp.MustCompile(`(?i)(\\"(?:authorization|proxy-authorization|cookie|set-cookie|x-api-key|x-auth-token|x-access-token|x-csrf-token|x-xsrf-token|x-sentry-auth|x-observe-token|access_token|refresh_token|id_token|auth_token|session_token|session_id|api_key|apikey|api-key|client_secret|password|passwd|pwd|passphrase|private_key|secret_key|sentry_dsn|observe_dsn|database_url|credential|credentials|jwt|token|secret)\\"\s*:\s*\\")([^"\\\r\n]*)(\\")`)
 	quotedSingleSecretPattern = regexp.MustCompile(`(?i)('(?:authorization|proxy-authorization|cookie|set-cookie|x-api-key|x-auth-token|x-access-token|x-csrf-token|x-xsrf-token|x-sentry-auth|x-observe-token|access_token|refresh_token|id_token|auth_token|session_token|session_id|api_key|apikey|api-key|client_secret|password|passwd|pwd|passphrase|private_key|secret_key|sentry_dsn|observe_dsn|database_url|credential|credentials|jwt|token|secret)'\s*:\s*')((?:\\.|[^'\\\r\n])*)(')`)
 	quotedJSONArrayHeaderPat  = regexp.MustCompile(`(?i)("(?:authorization|proxy-authorization|cookie|set-cookie|x-api-key|x-auth-token|x-access-token|x-csrf-token|x-xsrf-token|x-sentry-auth|x-observe-token)"\s*:\s*\[)([^\]\r\n]+)(\])`)
-	authHeaderPattern         = regexp.MustCompile(`(?i)\b(authorization|proxy-authorization)\s*([:=])\s*(?:([A-Za-z][A-Za-z0-9._-]{0,31})[ \t]+)?([^\s,;'"<>]+)`)
+	authHeaderPattern         = regexp.MustCompile(`(?i)\b(authorization|proxy-authorization)\s*([:=])\s*[^\r\n]+`)
 	bearerBasicPattern        = regexp.MustCompile(`(?i)\b(bearer|basic)\s+[A-Za-z0-9\-._~+/=]{8,}`)
 	cookieHeaderPattern       = regexp.MustCompile(`(?i)\b(cookie|set-cookie|x-api-key|x-auth-token|x-sentry-auth|x-observe-token)\s*:\s*[^\r\n]+`)
 	sentryKeyPattern          = regexp.MustCompile(`(?i)\b(sentry_key=)[^,\s&;'"]+`)
@@ -231,16 +231,15 @@ func (s *scrubber) scrubString(text string) string {
 	})
 	result = s.replaceAllStringFunc(result, authHeaderPattern, func(match string) string {
 		parts := authHeaderPattern.FindStringSubmatch(match)
-		if len(parts) < 5 {
+		if len(parts) < 3 {
 			return redactedPlaceholder
 		}
-		if parts[4] == redactedPlaceholder {
+		prefix := parts[1] + parts[2]
+		remainder := strings.TrimSpace(match[len(prefix):])
+		if remainder == redactedPlaceholder {
 			return match
 		}
-		if parts[3] != "" {
-			return parts[1] + parts[2] + " " + parts[3] + " " + redactedPlaceholder
-		}
-		return parts[1] + parts[2] + " " + redactedPlaceholder
+		return prefix + " " + redactedPlaceholder
 	})
 	result = s.replaceAllStringFunc(result, bearerBasicPattern, func(match string) string {
 		if strings.Contains(match, redactedPlaceholder) {
