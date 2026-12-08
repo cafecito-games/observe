@@ -136,17 +136,21 @@ var (
 		".x-sentry-auth",
 	}
 
-	pemPrivateKeyPattern = regexp.MustCompile(`-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----`)
-	authHeaderPattern    = regexp.MustCompile(`(?i)\b(authorization|proxy-authorization)\s*([:=])\s*(bearer|basic|token|digest)\s+[^\s,;'"<>]+`)
-	bearerBasicPattern   = regexp.MustCompile(`(?i)\b(bearer|basic)\s+[A-Za-z0-9\-._~+/=]{8,}`)
-	cookieHeaderPattern  = regexp.MustCompile(`(?i)\b(cookie|set-cookie|x-api-key|x-auth-token|x-sentry-auth|x-observe-token)\s*:\s*[^\r\n]+`)
-	sentryKeyPattern     = regexp.MustCompile(`(?i)\b(sentry_key=)[^,\s&;'"]+`)
-	githubTokenPattern   = regexp.MustCompile(`\b(?:gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]{20,})\b`)
-	jwtPattern           = regexp.MustCompile(`\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b`)
-	providerKeyPattern   = regexp.MustCompile(`\b(?:AKIA[0-9A-Z]{16}|sk-[A-Za-z0-9_-]{20,}|xox[baprs]-[A-Za-z0-9-]{10,})\b`)
-	urlCredsPattern      = regexp.MustCompile(`([a-zA-Z][a-zA-Z0-9+.-]*://)([^/\s@'"<>]+)@`)
-	querySecretPattern   = regexp.MustCompile(`(?i)([?&](?:access_token|refresh_token|id_token|api_key|apikey|token|secret|client_secret|password|passwd|pwd|auth|auth_token|sentry_key|signature|sig|jwt)=)([^&\s#'"<>]+)`)
-	kvSecretPattern      = regexp.MustCompile(`(?i)\b((?:access_token|refresh_token|id_token|api_key|apikey|auth_token|client_secret|password|passwd|private_key|secret_key|sentry_dsn|observe_dsn|database_url)\s*[:=]\s*)(?:"([^"\r\n]+)"|'([^'\r\n]+)'|([^\s,;&'"<>]+))`)
+	pemPrivateKeyPattern      = regexp.MustCompile(`-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----`)
+	quotedJSONSecretPattern   = regexp.MustCompile(`(?i)("(?:authorization|proxy-authorization|cookie|set-cookie|x-api-key|x-auth-token|x-access-token|x-csrf-token|x-xsrf-token|x-sentry-auth|x-observe-token|access_token|refresh_token|id_token|auth_token|api_key|apikey|api-key|client_secret|password|passwd|private_key|secret_key|sentry_dsn|observe_dsn|database_url|token|secret)"\s*:\s*")((?:\\.|[^"\\\r\n])*)(")`)
+	escapedJSONSecretPattern  = regexp.MustCompile(`(?i)(\\"(?:authorization|proxy-authorization|cookie|set-cookie|x-api-key|x-auth-token|x-access-token|x-csrf-token|x-xsrf-token|x-sentry-auth|x-observe-token|access_token|refresh_token|id_token|auth_token|api_key|apikey|api-key|client_secret|password|passwd|private_key|secret_key|sentry_dsn|observe_dsn|database_url|token|secret)\\"\s*:\s*\\")([^"\\\r\n]*)(\\")`)
+	quotedSingleSecretPattern = regexp.MustCompile(`(?i)('(?:authorization|proxy-authorization|cookie|set-cookie|x-api-key|x-auth-token|x-access-token|x-csrf-token|x-xsrf-token|x-sentry-auth|x-observe-token|access_token|refresh_token|id_token|auth_token|api_key|apikey|api-key|client_secret|password|passwd|private_key|secret_key|sentry_dsn|observe_dsn|database_url|token|secret)'\s*:\s*')((?:\\.|[^'\\\r\n])*)(')`)
+	quotedJSONArrayHeaderPat  = regexp.MustCompile(`(?i)("(?:authorization|proxy-authorization|cookie|set-cookie|x-api-key|x-auth-token|x-access-token|x-csrf-token|x-xsrf-token|x-sentry-auth|x-observe-token)"\s*:\s*\[)([^\]\r\n]+)(\])`)
+	authHeaderPattern         = regexp.MustCompile(`(?i)\b(authorization|proxy-authorization)\s*([:=])\s*(bearer|basic|token|digest)\s+[^\s,;'"<>]+`)
+	bearerBasicPattern        = regexp.MustCompile(`(?i)\b(bearer|basic)\s+[A-Za-z0-9\-._~+/=]{8,}`)
+	cookieHeaderPattern       = regexp.MustCompile(`(?i)\b(cookie|set-cookie|x-api-key|x-auth-token|x-sentry-auth|x-observe-token)\s*:\s*[^\r\n]+`)
+	sentryKeyPattern          = regexp.MustCompile(`(?i)\b(sentry_key=)[^,\s&;'"]+`)
+	githubTokenPattern        = regexp.MustCompile(`\b(?:gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]{20,})\b`)
+	jwtPattern                = regexp.MustCompile(`\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b`)
+	providerKeyPattern        = regexp.MustCompile(`\b(?:AKIA[0-9A-Z]{16}|sk-[A-Za-z0-9_-]{20,}|xox[baprs]-[A-Za-z0-9-]{10,})\b`)
+	urlCredsPattern           = regexp.MustCompile(`([a-zA-Z][a-zA-Z0-9+.-]*://)([^/\s@'"<>]+)@`)
+	querySecretPattern        = regexp.MustCompile(`(?i)([?&](?:access_token|refresh_token|id_token|api_key|apikey|token|secret|client_secret|password|passwd|pwd|auth|auth_token|sentry_key|signature|sig|jwt)=)([^&\s#'"<>]+)`)
+	kvSecretPattern           = regexp.MustCompile(`(?i)\b((?:access_token|refresh_token|id_token|api_key|apikey|auth_token|client_secret|password|passwd|private_key|secret_key|sentry_dsn|observe_dsn|database_url)\s*[:=]\s*)(?:"([^"\r\n]+)"|'([^'\r\n]+)'|([^\s,;&'"<>]+))`)
 )
 
 // scrubber redacts sensitive keys and secret patterns while counting applied redactions.
@@ -185,6 +189,46 @@ func (s *scrubber) scrubString(text string) string {
 
 	result := text
 	result = s.replaceAllString(result, pemPrivateKeyPattern, "[REDACTED PRIVATE KEY]")
+	result = s.replaceAllStringFunc(result, quotedJSONSecretPattern, func(match string) string {
+		parts := quotedJSONSecretPattern.FindStringSubmatch(match)
+		if len(parts) < 4 {
+			return redactedPlaceholder
+		}
+		if strings.TrimSpace(parts[2]) == "" || parts[2] == redactedPlaceholder {
+			return match
+		}
+		return parts[1] + redactedPlaceholder + parts[3]
+	})
+	result = s.replaceAllStringFunc(result, escapedJSONSecretPattern, func(match string) string {
+		parts := escapedJSONSecretPattern.FindStringSubmatch(match)
+		if len(parts) < 4 {
+			return redactedPlaceholder
+		}
+		if strings.TrimSpace(parts[2]) == "" || parts[2] == redactedPlaceholder {
+			return match
+		}
+		return parts[1] + redactedPlaceholder + parts[3]
+	})
+	result = s.replaceAllStringFunc(result, quotedSingleSecretPattern, func(match string) string {
+		parts := quotedSingleSecretPattern.FindStringSubmatch(match)
+		if len(parts) < 4 {
+			return redactedPlaceholder
+		}
+		if strings.TrimSpace(parts[2]) == "" || parts[2] == redactedPlaceholder {
+			return match
+		}
+		return parts[1] + redactedPlaceholder + parts[3]
+	})
+	result = s.replaceAllStringFunc(result, quotedJSONArrayHeaderPat, func(match string) string {
+		parts := quotedJSONArrayHeaderPat.FindStringSubmatch(match)
+		if len(parts) < 4 {
+			return redactedPlaceholder
+		}
+		if strings.TrimSpace(parts[2]) == `"`+redactedPlaceholder+`"` {
+			return match
+		}
+		return parts[1] + `"` + redactedPlaceholder + `"` + parts[3]
+	})
 	result = s.replaceAllStringFunc(result, authHeaderPattern, func(match string) string {
 		parts := authHeaderPattern.FindStringSubmatch(match)
 		if len(parts) < 4 {

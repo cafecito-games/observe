@@ -264,7 +264,7 @@ func TestBuildFullBundleFromStorage(t *testing.T) {
 				Release:     "uzir@1.4.1",
 				TraceID:     traceID,
 				SpanID:      "span-handoff-2",
-				Body:        "shard-east returned status 500 with token github_pat_11ABCDEFGH1234567890_secret",
+				Body:        `shard-east returned status 500 headers={"Cookie":"sid=json-log-cookie","X-API-Key":"json-log-apikey"} token github_pat_11ABCDEFGH1234567890_secret`,
 			},
 		},
 		Feedback: []model.FeedbackRecord{
@@ -288,7 +288,7 @@ func TestBuildFullBundleFromStorage(t *testing.T) {
 				Filename:       "zone-state.log",
 				ContentType:    "text/plain",
 				AttachmentType: "event.attachment",
-				Data:           []byte("tick=9941\nCookie: sid=secret-cookie-999\n```fence-test```\n"),
+				Data:           []byte("tick=9941\nCookie: sid=secret-cookie-999\n{\"X-API-Key\":\"json-att-apikey\"}\n```fence-test```\n"),
 			},
 			{
 				EventID:        "evt-latest",
@@ -396,6 +396,9 @@ func TestBuildFullBundleFromStorage(t *testing.T) {
 		"nested-span-secret",
 		"log-secret-value-1234",
 		"secret-attr-key",
+		"json-log-cookie",
+		"json-log-apikey",
+		"json-att-apikey",
 		"github_pat_11ABCDEFGH1234567890_secret",
 		"secret-cookie-999",
 		"ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ123456",
@@ -626,6 +629,9 @@ func TestScrubberPatterns(t *testing.T) {
 		"Basic dXNlcjpwYXNzMTIzNDU=",
 		"Cookie: session=xyz; csrf=123",
 		"X-Sentry-Auth: Sentry sentry_version=7, sentry_key=deadbeef1234",
+		`request headers={"Cookie":"sid=prod-secret-123","Set-Cookie":"s=cookie-val","X-API-Key":"api-secret-999","X-Auth-Token":"auth-tok-888","X-Observe-Token":"obs-tok-777","Authorization":"Token raw-tok-666","safe":"ok"}`,
+		`array headers={"Cookie":["sid=arr-secret-1","csrf=arr-secret-2"],"X-API-Key":["arr-key-3"]}`,
+		`dict headers={'Cookie': 'sid=py-secret-4', 'X-API-Key': 'py-key-5', 'safe': 'kept'}`,
 		"token=gho_1234567890abcdefghij1234567890abcd",
 		"jwt=eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U",
 		"dsn=https://secretkey@observe.example.com/1?password=mysecret&safe=1",
@@ -638,6 +644,17 @@ func TestScrubberPatterns(t *testing.T) {
 		"dXNlcjpwYXNzMTIzNDU=",
 		"session=xyz",
 		"deadbeef1234",
+		"sid=prod-secret-123",
+		"s=cookie-val",
+		"api-secret-999",
+		"auth-tok-888",
+		"obs-tok-777",
+		"raw-tok-666",
+		"sid=arr-secret-1",
+		"csrf=arr-secret-2",
+		"arr-key-3",
+		"sid=py-secret-4",
+		"py-key-5",
 		"gho_1234567890abcdefghij1234567890abcd",
 		"eyJhbGciOiJIUzI1NiJ9",
 		"secretkey@observe",
@@ -647,5 +664,7 @@ func TestScrubberPatterns(t *testing.T) {
 		assert.NotContains(t, scrubbed, secret)
 	}
 	assert.Contains(t, scrubbed, "safe=1")
-	assert.GreaterOrEqual(t, activeScrubber.redactions, 7)
+	assert.Contains(t, scrubbed, `"safe":"ok"`)
+	assert.Contains(t, scrubbed, `'safe': 'kept'`)
+	assert.GreaterOrEqual(t, activeScrubber.redactions, 15)
 }
