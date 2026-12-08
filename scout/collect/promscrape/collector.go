@@ -60,7 +60,9 @@ type Config struct {
 	MaxSamples int
 
 	// Tracker converts monotonic counters into deltas and detects resets.
-	// If nil, a dedicated delta.Tracker is created.
+	// Collector calls Tracker.Tick once per successful scrape (never on failed
+	// scrapes) to evict vanished series. If nil, a dedicated target-local
+	// delta.Tracker is created.
 	Tracker *delta.Tracker
 
 	// HTTPClient performs scrape requests. If nil, a default http.Client is
@@ -266,6 +268,11 @@ func (c *Collector) Collect(ctx context.Context, sink collect.Sink) error {
 			sink.Counter(sample.name, roundCounterDelta(deltaValue), sample.attributes)
 		}
 	}
+
+	// Advance the eviction clock once per successful scrape so vanished label
+	// values are evicted after the tracker's window while failed scrapes leave
+	// the clock and stored state untouched.
+	c.tracker.Tick()
 
 	return nil
 }

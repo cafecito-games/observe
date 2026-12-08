@@ -14,7 +14,6 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/cafecito-games/observe/scout/collect"
-	"github.com/cafecito-games/observe/scout/collect/delta"
 	"github.com/cafecito-games/observe/scout/collect/promscrape"
 	"github.com/cafecito-games/observe/scout/config"
 	"github.com/cafecito-games/observe/scout/publish"
@@ -143,7 +142,6 @@ func (app *cliApp) newRunCommand() *cobra.Command {
 				runners = append(runners, hostRunner)
 			}
 
-			scrapeTracker := delta.New()
 			for _, target := range cfg.Metrics.Scrape {
 				targetService := strings.TrimSpace(target.Service)
 				if targetService == "" {
@@ -162,7 +160,6 @@ func (app *cliApp) newRunCommand() *cobra.Command {
 					Allow:      target.Allow,
 					KeepLabels: target.KeepLabels,
 					Timeout:    targetTimeout,
-					Tracker:    scrapeTracker,
 				})
 				if scrapeErr != nil {
 					_ = shutdownAll()

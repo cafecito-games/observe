@@ -650,6 +650,61 @@ func TestTargetIsolationAndTrackerKeySeparation(t *testing.T) {
 	assert.Equal(t, int64(70), sampleB.Delta)
 }
 
+func TestStaleCounterSeriesEvictedAfterWindow(t *testing.T) {
+	var body atomic.Value
+	var fail atomic.Bool
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if fail.Load() {
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("Content-Type", "text/plain; version=0.0.4")
+		_, _ = w.Write([]byte(body.Load().(string)))
+	}))
+	defer srv.Close()
+
+	tracker := delta.New(delta.WithEvictAfterTicks(2))
+	collector, err := New(Config{
+		Name:       "jobs",
+		URL:        srv.URL,
+		Allow:      []string{"jobs_total"},
+		KeepLabels: []string{"worker"},
+		Tracker:    tracker,
+	})
+	require.NoError(t, err)
+
+	sink := collect.NewRecordingSink()
+
+	// Scrape 1: both active and ephemeral workers appear.
+	body.Store("# TYPE jobs_total counter\njobs_total{worker=\"active\"} 10\njobs_total{worker=\"ephemeral\"} 5\n")
+	require.NoError(t, collector.Collect(context.Background(), sink))
+	assert.Equal(t, 2, tracker.Len())
+
+	// Failed scrapes must NOT advance the eviction clock.
+	fail.Store(true)
+	for range 5 {
+		require.Error(t, collector.Collect(context.Background(), sink))
+	}
+	assert.Equal(t, 2, tracker.Len(), "failed scrapes must not evict tracked series")
+	fail.Store(false)
+
+	// Scrape 2 & 3: only active worker remains; ephemeral disappears and is evicted
+	// after 2 consecutive missed successful scrapes.
+	body.Store("# TYPE jobs_total counter\njobs_total{worker=\"active\"} 20\n")
+	require.NoError(t, collector.Collect(context.Background(), sink))
+	assert.Equal(t, 2, tracker.Len(), "ephemeral should still be retained within 2-tick window")
+
+	body.Store("# TYPE jobs_total counter\njobs_total{worker=\"active\"} 35\n")
+	require.NoError(t, collector.Collect(context.Background(), sink))
+	assert.Equal(t, 1, tracker.Len(), "ephemeral should be evicted after exceeding 2-tick window")
+
+	// Active worker continues producing exact deltas unaffected.
+	activeSample, ok := sink.Find("jobs_total", map[string]string{"worker": "active"})
+	require.True(t, ok)
+	assert.Equal(t, int64(15), activeSample.Delta)
+}
+
 func TestDryRunDiscoveryAndFiltering(t *testing.T) {
 	fixture, err := os.ReadFile(filepath.Join("testdata", "postgres_exporter.prom"))
 	require.NoError(t, err)
