@@ -168,7 +168,8 @@ func (s *Server) handleGitHubManifestCallback(w http.ResponseWriter, r *http.Req
 		return
 	}
 
-	if err := s.store.SaveGitHubAppConfig(r.Context(), model.GitHubAppConfig{
+	s.githubAppReplaceMu.Lock()
+	saveAppErr := s.store.SaveGitHubAppConfig(r.Context(), model.GitHubAppConfig{
 		AppID:         conversion.AppID,
 		Slug:          conversion.Slug,
 		Name:          conversion.Name,
@@ -176,9 +177,11 @@ func (s *Server) handleGitHubManifestCallback(w http.ResponseWriter, r *http.Req
 		ClientSecret:  conversion.ClientSecret,
 		PrivateKeyPEM: conversion.PrivateKeyPEM,
 		HTMLURL:       conversion.HTMLURL,
-	}); err != nil {
+	})
+	s.githubAppReplaceMu.Unlock()
+	if saveAppErr != nil {
 		if s.logger != nil {
-			s.logger.Error("save github app config failed", "error", err)
+			s.logger.Error("save github app config failed", "error", saveAppErr)
 		}
 		s.finishGitHubBrowserError(w, r, stateRecord.ReturnURI, http.StatusInternalServerError, "storage_error", "Manifest Setup Failed", "Failed to save GitHub App credentials.")
 		return
@@ -346,8 +349,10 @@ func (s *Server) handleGitHubOAuthCallback(w http.ResponseWriter, r *http.Reques
 		}
 	}
 
+	s.githubAppReplaceMu.Lock()
 	currentApp, currentAppErr := s.resolveGitHubApp(r.Context())
 	if currentAppErr != nil || currentApp == nil || currentApp.AppID != stateRecord.AppID || currentApp.ClientID != stateRecord.ClientID {
+		s.githubAppReplaceMu.Unlock()
 		s.finishGitHubBrowserError(w, r, stateRecord.ReturnURI, http.StatusConflict, "app_changed", "GitHub Connection Failed", "The configured GitHub App changed while authorization was in progress. Please start again.")
 		return
 	}
@@ -366,6 +371,7 @@ func (s *Server) handleGitHubOAuthCallback(w http.ResponseWriter, r *http.Reques
 		RefreshToken:          tokens.RefreshToken,
 		RefreshTokenExpiresAt: tokens.RefreshTokenExpiresAt,
 	})
+	s.githubAppReplaceMu.Unlock()
 	if saveErr != nil {
 		if s.logger != nil {
 			s.logger.Error("save github connection failed", "error", saveErr)

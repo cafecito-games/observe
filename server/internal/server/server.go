@@ -99,6 +99,7 @@ type Server struct {
 	githubClock               func() time.Time
 	githubRefreshMu           sync.Mutex
 	githubRefreshLocks        map[string]*sync.Mutex
+	githubAppReplaceMu        sync.Mutex
 	githubReconcileMu         sync.Mutex
 	reconciledGitHubAppID     int64
 	reconciledGitHubClientID  string
