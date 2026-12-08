@@ -66,6 +66,15 @@ func WithQueryTLSConfig(tlsConfig *tls.Config) Option {
 	}
 }
 
+// WithDeviceAuthCacheTTL sets the cache TTL for authenticated device token lookups.
+func WithDeviceAuthCacheTTL(ttl time.Duration) Option {
+	return func(s *Server) {
+		if ttl > 0 {
+			s.deviceAuthCacheTTL = ttl
+		}
+	}
+}
+
 // Server wires Observe's split Ingest and Query HTTP servers and background loops.
 type Server struct {
 	cfg                       *config.Config
@@ -82,6 +91,10 @@ type Server struct {
 
 	maintenanceInterval  time.Duration
 	sseKeepaliveInterval time.Duration
+	deviceAuthCacheTTL   time.Duration
+	deviceTouchInterval  time.Duration
+	deviceAuthClock      func() time.Time
+	deviceAuth           *deviceAuthCache
 	ingestWorkers        int
 
 	mu         sync.Mutex
@@ -141,6 +154,8 @@ func New(cfg *config.Config, store *storage.Store, opts ...Option) (*Server, err
 		configuredCertFingerprint: configuredFingerprint,
 		maintenanceInterval:       defaultMaintenanceInterval,
 		sseKeepaliveInterval:      defaultSSEKeepaliveInterval,
+		deviceAuthCacheTTL:        defaultDeviceAuthCacheTTL,
+		deviceTouchInterval:       defaultDeviceTouchInterval,
 		ingestWorkers:             defaultIngestWorkers,
 	}
 	srv.drainCond = sync.NewCond(&srv.drainMu)
@@ -150,6 +165,8 @@ func New(cfg *config.Config, store *storage.Store, opts ...Option) (*Server, err
 			opt(srv)
 		}
 	}
+
+	srv.deviceAuth = newDeviceAuthCache(store, srv.deviceAuthCacheTTL, srv.deviceTouchInterval, srv.deviceAuthClock)
 
 	if srv.queryTLSConfig == nil && certFile != "" && keyFile != "" {
 		certificate, loadErr := tls.LoadX509KeyPair(certFile, keyFile)
