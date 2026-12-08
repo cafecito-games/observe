@@ -37,8 +37,32 @@ builds:
         -X main.commit={{ .ShortCommit }}
         -X main.date={{ .CommitDate }}
 
+  - id: observe-scout
+    dir: scout
+    main: ./cmd/observe-scout
+    binary: observe-scout
+    env:
+      - CGO_ENABLED=0
+      - GOWORK=off
+    goos:
+      - linux
+    goarch:
+      - amd64
+      - arm64
+    flags:
+      - -trimpath
+    mod_timestamp: "{{ .CommitTimestamp }}"
+    ldflags:
+      - >-
+        -s -w
+        -X main.version={{ .Version }}
+        -X main.commit={{ .ShortCommit }}
+        -X main.date={{ .CommitDate }}
+
 archives:
   - id: binaries
+    ids:
+      - observe
     formats:
       - tar.gz
     format_overrides:
@@ -50,6 +74,71 @@ archives:
     files:
       - README.md
       - LICENSE
+
+  - id: observe-scout
+    ids:
+      - observe-scout
+    formats:
+      - tar.gz
+    name_template: >-
+      observe-scout_{{ .Version }}_{{ .Os }}_{{ .Arch }}
+    files:
+      - README.md
+      - LICENSE
+
+nfpms:
+  - id: observe-scout
+    package_name: observe-scout
+    ids:
+      - observe-scout
+    vendor: Cafecito Games LLC
+    homepage: https://github.com/cafecito-games/observe
+    maintainer: Cafecito Games LLC <support@cafecitogames.com>
+    description: Linux host telemetry agent for Observe
+    license: MIT
+    formats:
+      - deb
+      - rpm
+    bindir: /usr/bin
+    mtime: "{{ .CommitDate }}"
+    contents:
+      - dst: /etc/observe-scout
+        type: dir
+        file_info:
+          mode: 0755
+          owner: root
+          group: root
+      - src: scout/packaging/observe-scout.yaml
+        dst: /etc/observe-scout/observe-scout.yaml
+        type: config|noreplace
+        file_info:
+          mode: 0644
+          owner: root
+          group: root
+      - src: scout/packaging/observe-scout.env
+        dst: /etc/observe-scout/observe-scout.env
+        type: config|noreplace
+        file_info:
+          mode: 0600
+          owner: observe-scout
+          group: observe-scout
+      - src: scout/packaging/observe-scout.service
+        dst: /lib/systemd/system/observe-scout.service
+        file_info:
+          mode: 0644
+          owner: root
+          group: root
+      - dst: /var/lib/observe-scout
+        type: dir
+        file_info:
+          mode: 0750
+          owner: observe-scout
+          group: observe-scout
+    scripts:
+      preinstall: scout/packaging/scripts/preinstall.sh
+      postinstall: scout/packaging/scripts/postinstall.sh
+      preremove: scout/packaging/scripts/preremove.sh
+      postremove: scout/packaging/scripts/postremove.sh
 
 checksum:
   name_template: checksums.txt
@@ -95,6 +184,8 @@ changelog:
 
 homebrew_casks:
   - name: observe
+    ids:
+      - binaries
     repository:
       owner: cafecito-games
       name: homebrew-tap
@@ -113,3 +204,9 @@ homebrew_casks:
 release:
   draft: false
   prerelease: auto
+  footer: |
+    ### Observe Scout Packages & Module
+
+    Linux packages (`observe-scout_*.deb`, `observe-scout_*.rpm`) and tarballs (`observe-scout_{{ .Version }}_linux_*.tar.gz`) in this release are versioned from the root release tag `{{ .Tag }}` (`{{ .Version }}`).
+
+    The nested `scout/` Go module (`github.com/cafecito-games/observe/scout`) is versioned independently via path-prefixed `scout/vX.Y.Z` tags, which are distinct from the root release tag and package version `{{ .Version }}`.
