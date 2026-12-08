@@ -542,3 +542,104 @@ metrics:
 		})
 	}
 }
+
+func TestLogsDeliveryDefaultsAndValidation(t *testing.T) {
+	env := stubEnv(map[string]string{
+		"OBSERVE_SCOUT_PROJECT_KEY": testProjectKey,
+	})
+
+	minimal := []byte(`
+observe:
+  endpoint: https://observe.internal:8080
+  project_id: "2"
+  project_key_env: OBSERVE_SCOUT_PROJECT_KEY
+`)
+	cfg, err := Parse(minimal, env, stubHostname("host-1"))
+	require.NoError(t, err)
+	assert.Equal(t, DefaultLogBatchSize, cfg.Logs.BatchSize)
+	assert.Equal(t, DefaultLogFlushInterval, cfg.Logs.FlushInterval)
+	assert.Equal(t, DefaultLogBackoffInitial, cfg.Logs.BackoffInitial)
+	assert.Equal(t, DefaultLogBackoffMax, cfg.Logs.BackoffMax)
+
+	custom := []byte(`
+observe:
+  endpoint: https://observe.internal:8080
+  project_id: "2"
+  project_key_env: OBSERVE_SCOUT_PROJECT_KEY
+logs:
+  batch_size: 25
+  flush_interval: 2s
+  backoff_initial: 100ms
+  backoff_max: 10s
+`)
+	cfg, err = Parse(custom, env, stubHostname("host-1"))
+	require.NoError(t, err)
+	assert.Equal(t, 25, cfg.Logs.BatchSize)
+	assert.Equal(t, 2*time.Second, cfg.Logs.FlushInterval)
+	assert.Equal(t, 100*time.Millisecond, cfg.Logs.BackoffInitial)
+	assert.Equal(t, 10*time.Second, cfg.Logs.BackoffMax)
+
+	invalidCases := []struct {
+		name      string
+		yaml      string
+		wantError string
+	}{
+		{
+			name: "zero batch size",
+			yaml: `
+observe:
+  endpoint: https://observe.internal:8080
+  project_id: "2"
+  project_key_env: OBSERVE_SCOUT_PROJECT_KEY
+logs:
+  batch_size: 0
+`,
+			wantError: "logs.batch_size",
+		},
+		{
+			name: "zero flush interval",
+			yaml: `
+observe:
+  endpoint: https://observe.internal:8080
+  project_id: "2"
+  project_key_env: OBSERVE_SCOUT_PROJECT_KEY
+logs:
+  flush_interval: 0s
+`,
+			wantError: "logs.flush_interval",
+		},
+		{
+			name: "zero backoff initial",
+			yaml: `
+observe:
+  endpoint: https://observe.internal:8080
+  project_id: "2"
+  project_key_env: OBSERVE_SCOUT_PROJECT_KEY
+logs:
+  backoff_initial: 0s
+`,
+			wantError: "logs.backoff_initial",
+		},
+		{
+			name: "backoff max less than initial",
+			yaml: `
+observe:
+  endpoint: https://observe.internal:8080
+  project_id: "2"
+  project_key_env: OBSERVE_SCOUT_PROJECT_KEY
+logs:
+  backoff_initial: 5s
+  backoff_max: 1s
+`,
+			wantError: "logs.backoff_max",
+		},
+	}
+
+	for _, tc := range invalidCases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := Parse([]byte(tc.yaml), env, stubHostname("host-1"))
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), tc.wantError)
+		})
+	}
+}

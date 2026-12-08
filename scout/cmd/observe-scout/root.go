@@ -74,6 +74,7 @@ type jsonErrorOutput struct {
 
 type sdkClient interface {
 	publish.MetricRecorder
+	publish.LogClient
 	Shutdown(ctx context.Context) error
 }
 

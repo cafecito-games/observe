@@ -13,15 +13,116 @@ import (
 
 	"github.com/spf13/cobra"
 
+	observe "github.com/cafecito-games/observe/sdk/go"
+
 	"github.com/cafecito-games/observe/scout/collect"
 	"github.com/cafecito-games/observe/scout/collect/delta"
 	"github.com/cafecito-games/observe/scout/collect/promscrape"
 	"github.com/cafecito-games/observe/scout/config"
 	"github.com/cafecito-games/observe/scout/publish"
+	"github.com/cafecito-games/observe/scout/tail"
+	"github.com/cafecito-games/observe/scout/tail/checkpoint"
 )
 
 type runResult struct {
 	Status string `json:"status"`
+}
+
+// managedClient wraps a per-service sdkClient so metrics and logs can share
+// one SDK queue and LogPublisher can replace a client instance after a
+// permanent delivery failure without leaking worker goroutines.
+type managedClient struct {
+	mu      sync.RWMutex
+	client  sdkClient
+	retired []sdkClient
+	factory func() (sdkClient, error)
+}
+
+func newManagedClient(factory func() (sdkClient, error)) (*managedClient, error) {
+	client, err := factory()
+	if err != nil {
+		return nil, err
+	}
+	return &managedClient{
+		client:  client,
+		factory: factory,
+	}, nil
+}
+
+func (m *managedClient) current() sdkClient {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return m.client
+}
+
+func (m *managedClient) RecordGauge(ctx context.Context, name string, value float64, unit string, attributes observe.Attributes) error {
+	return m.current().RecordGauge(ctx, name, value, unit, attributes)
+}
+
+func (m *managedClient) RecordCounter(ctx context.Context, name string, value int64, attributes observe.Attributes) error {
+	return m.current().RecordCounter(ctx, name, value, attributes)
+}
+
+func (m *managedClient) Log(ctx context.Context, record observe.LogRecord) error {
+	return m.current().Log(ctx, record)
+}
+
+func (m *managedClient) Flush(ctx context.Context) error {
+	return m.current().Flush(ctx)
+}
+
+func (m *managedClient) Shutdown(ctx context.Context) error {
+	m.mu.Lock()
+	active := m.client
+	retired := append([]sdkClient(nil), m.retired...)
+	m.retired = nil
+	m.mu.Unlock()
+
+	var errs []error
+	if active != nil {
+		if err := active.Shutdown(ctx); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	var stillPending []sdkClient
+	for _, old := range retired {
+		if err := old.Shutdown(ctx); err != nil {
+			errs = append(errs, err)
+			if ctx.Err() != nil {
+				stillPending = append(stillPending, old)
+			}
+		}
+	}
+	if len(stillPending) > 0 {
+		m.mu.Lock()
+		m.retired = append(m.retired, stillPending...)
+		m.mu.Unlock()
+	}
+	return errors.Join(errs...)
+}
+
+func (m *managedClient) Reset(ctx context.Context) (publish.LogClient, error) {
+	replacement, err := m.factory()
+	if err != nil {
+		return nil, err
+	}
+
+	m.mu.Lock()
+	previous := m.client
+	m.client = replacement
+	m.mu.Unlock()
+
+	if previous != nil {
+		if err := previous.Shutdown(ctx); err != nil && ctx.Err() != nil {
+			// Shutdown was interrupted by ctx cancellation before the worker
+			// could stop; retain previous so managedClient.Shutdown retries it.
+			m.mu.Lock()
+			m.retired = append(m.retired, previous)
+			m.mu.Unlock()
+		}
+	}
+
+	return m, nil
 }
 
 func (app *cliApp) newRunCommand() *cobra.Command {
@@ -76,12 +177,12 @@ func (app *cliApp) newRunCommand() *cobra.Command {
 				_, _ = fmt.Fprintf(cmd.ErrOrStderr(), format+"\n", args...)
 			}
 
-			clients := make([]sdkClient, 0, 1+len(cfg.Metrics.Scrape))
+			clients := make([]*managedClient, 0, 1+len(cfg.Metrics.Scrape)+len(cfg.Logs.Sources))
+			serviceClients := make(map[string]*managedClient, 1+len(cfg.Metrics.Scrape)+len(cfg.Logs.Sources))
 			serviceAdapters := make(map[string]*publish.Adapter, 1+len(cfg.Metrics.Scrape))
+			logPublishers := make(map[string]*publish.LogPublisher, len(cfg.Logs.Sources))
 
-			shutdownAll := func() error {
-				shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
-				defer cancel()
+			shutdownClients := func(shutdownCtx context.Context) error {
 				var errs []error
 				for _, client := range clients {
 					if shutdownErr := client.Shutdown(shutdownCtx); shutdownErr != nil {
@@ -91,17 +192,37 @@ func (app *cliApp) newRunCommand() *cobra.Command {
 				return errors.Join(errs...)
 			}
 
-			adapterForService := func(service string) (*publish.Adapter, error) {
-				if existing, ok := serviceAdapters[service]; ok {
+			shutdownStartup := func() {
+				shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
+				defer cancel()
+				_ = shutdownClients(shutdownCtx)
+			}
+
+			clientForService := func(service string) (*managedClient, error) {
+				if existing, ok := serviceClients[service]; ok {
 					return existing, nil
 				}
 				sdkCfg := cfg.SDKConfig()
 				sdkCfg.Service = service
-				client, clientErr := app.newClient(sdkCfg)
+				client, clientErr := newManagedClient(func() (sdkClient, error) {
+					return app.newClient(sdkCfg)
+				})
 				if clientErr != nil {
 					return nil, clientErr
 				}
 				clients = append(clients, client)
+				serviceClients[service] = client
+				return client, nil
+			}
+
+			adapterForService := func(service string) (*publish.Adapter, error) {
+				if existing, ok := serviceAdapters[service]; ok {
+					return existing, nil
+				}
+				client, clientErr := clientForService(service)
+				if clientErr != nil {
+					return nil, clientErr
+				}
 				adapter, adapterErr := publish.NewAdapter(client, publish.WithErrorHandler(func(publishErr error) {
 					logErr("publish error: %v", publishErr)
 				}))
@@ -114,7 +235,7 @@ func (app *cliApp) newRunCommand() *cobra.Command {
 
 			hostAdapter, err := adapterForService(cfg.Observe.Service)
 			if err != nil {
-				_ = shutdownAll()
+				shutdownStartup()
 				return runtimeError(err)
 			}
 
@@ -126,7 +247,7 @@ func (app *cliApp) newRunCommand() *cobra.Command {
 			}
 
 			runners := make([]*collect.Runner, 0, 1+len(cfg.Metrics.Scrape))
-			if len(collectors) > 0 || len(cfg.Metrics.Scrape) == 0 {
+			if len(collectors) > 0 || (len(cfg.Metrics.Scrape) == 0 && len(cfg.Logs.Sources) == 0) {
 				hostRunner, runnerErr := collect.NewRunner(collect.RunnerConfig{
 					Interval:   cfg.Metrics.Interval,
 					Collectors: collectors,
@@ -137,7 +258,7 @@ func (app *cliApp) newRunCommand() *cobra.Command {
 					AfterTick: afterTick,
 				})
 				if runnerErr != nil {
-					_ = shutdownAll()
+					shutdownStartup()
 					return runtimeError(runnerErr)
 				}
 				runners = append(runners, hostRunner)
@@ -150,7 +271,7 @@ func (app *cliApp) newRunCommand() *cobra.Command {
 				}
 				targetAdapter, adapterErr := adapterForService(targetService)
 				if adapterErr != nil {
-					_ = shutdownAll()
+					shutdownStartup()
 					return runtimeError(adapterErr)
 				}
 
@@ -163,7 +284,7 @@ func (app *cliApp) newRunCommand() *cobra.Command {
 					Timeout:    targetTimeout,
 				})
 				if scrapeErr != nil {
-					_ = shutdownAll()
+					shutdownStartup()
 					return runtimeError(scrapeErr)
 				}
 
@@ -177,10 +298,93 @@ func (app *cliApp) newRunCommand() *cobra.Command {
 					},
 				})
 				if runnerErr != nil {
-					_ = shutdownAll()
+					shutdownStartup()
 					return runtimeError(runnerErr)
 				}
 				runners = append(runners, scrapeRunner)
+			}
+
+			var logWatcher *tail.Watcher
+			if len(cfg.Logs.Sources) > 0 {
+				checkpointStore, storeErr := checkpoint.Open(
+					cfg.Logs.CheckpointPath,
+					cfg.Logs.FingerprintBytes,
+					checkpoint.WithWarnFunc(func(message string) {
+						logErr("warning: checkpoint: %s", message)
+					}),
+				)
+				if storeErr != nil {
+					shutdownStartup()
+					return runtimeError(storeErr)
+				}
+
+				tailSources := make([]tail.SourceConfig, 0, len(cfg.Logs.Sources))
+				for _, src := range cfg.Logs.Sources {
+					sourceService := strings.TrimSpace(src.Service)
+					if sourceService == "" {
+						sourceService = cfg.Observe.Service
+					}
+					if _, exists := logPublishers[sourceService]; !exists {
+						client, clientErr := clientForService(sourceService)
+						if clientErr != nil {
+							shutdownStartup()
+							return runtimeError(clientErr)
+						}
+						publisher, pubErr := publish.NewLogPublisher(publish.LogPublisherConfig{
+							Client:           client,
+							Store:            checkpointStore,
+							BatchSize:        cfg.Logs.BatchSize,
+							FlushInterval:    cfg.Logs.FlushInterval,
+							BackoffInitial:   cfg.Logs.BackoffInitial,
+							BackoffMax:       cfg.Logs.BackoffMax,
+							FingerprintBytes: cfg.Logs.FingerprintBytes,
+							WarnFunc: func(message string) {
+								logErr("warning: log delivery: %s", message)
+							},
+							ResetClient: client.Reset,
+						})
+						if pubErr != nil {
+							shutdownStartup()
+							return runtimeError(pubErr)
+						}
+						logPublishers[sourceService] = publisher
+					}
+
+					tailSources = append(tailSources, tail.SourceConfig{
+						Name:                  src.Name,
+						Paths:                 src.Paths,
+						Service:               sourceService,
+						Format:                src.Format,
+						DefaultSeverity:       src.DefaultSeverity,
+						MultilineStartPattern: src.MultilineStartPattern,
+					})
+				}
+
+				logHandler := func(ctx context.Context, record tail.Record) error {
+					targetService := strings.TrimSpace(record.Service)
+					if targetService == "" {
+						targetService = cfg.Observe.Service
+					}
+					publisher, ok := logPublishers[targetService]
+					if !ok {
+						return fmt.Errorf("no log publisher configured for service %q", targetService)
+					}
+					return publisher.Handle(ctx, record)
+				}
+
+				var watcherErr error
+				logWatcher, watcherErr = tail.NewWatcher(tail.WatcherConfig{
+					Sources:          tailSources,
+					Store:            checkpointStore,
+					FingerprintBytes: cfg.Logs.FingerprintBytes,
+					WarnFunc: func(message string) {
+						logErr("warning: tail: %s", message)
+					},
+				}, logHandler)
+				if watcherErr != nil {
+					shutdownStartup()
+					return runtimeError(watcherErr)
+				}
 			}
 
 			var wg sync.WaitGroup
@@ -190,10 +394,35 @@ func (app *cliApp) newRunCommand() *cobra.Command {
 					r.Run(cmd.Context())
 				})
 			}
+			for _, publisher := range logPublishers {
+				p := publisher
+				wg.Go(func() {
+					p.Run(cmd.Context())
+				})
+			}
+			if logWatcher != nil {
+				wg.Go(func() {
+					if watchErr := logWatcher.Run(cmd.Context()); watchErr != nil {
+						logErr("warning: tail watcher stopped with error: %v", watchErr)
+					}
+				})
+			}
 			wg.Wait()
 
-			if err := shutdownAll(); err != nil {
-				return runtimeError(fmt.Errorf("shutdown sdk client: %w", err))
+			shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
+			defer cancel()
+
+			var pubWg sync.WaitGroup
+			for _, publisher := range logPublishers {
+				p := publisher
+				pubWg.Go(func() {
+					_ = p.Shutdown(shutdownCtx)
+				})
+			}
+			pubWg.Wait()
+
+			if err := shutdownClients(shutdownCtx); err != nil {
+				logErr("warning: shutdown sdk client: %v", err)
 			}
 
 			if app.jsonOutput {
