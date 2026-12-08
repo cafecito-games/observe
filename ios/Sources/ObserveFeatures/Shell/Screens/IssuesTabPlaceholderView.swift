@@ -5,7 +5,7 @@ import ObserveKit
 import ObserveUI
 import SwiftUI
 
-/// Placeholder root screen for the **Issues** tab, replaced by the issue list in issue #99.
+/// Root screen entry point for the **Issues** tab wired into ``ObserveShellScreenRegistry``.
 @MainActor
 public struct IssuesTabPlaceholderView: View {
     private let context: ObserveShellContext
@@ -15,15 +15,7 @@ public struct IssuesTabPlaceholderView: View {
     }
 
     public var body: some View {
-        ObserveEmptyStateView(
-            systemImage: ObserveTab.issues.systemImage,
-            title: "Issues",
-            subtitle:
-                "Connected to \(context.activeServer.displayName) (\(context.timeRange.shortLabel) window). "
-                + "Unresolved error groups and triage actions will appear here."
-        )
-        .background(ObserveColors.backgroundPrimary.ignoresSafeArea())
-        .navigationTitle(ObserveTab.issues.title)
+        IssuesView(context: context)
     }
 }
 
