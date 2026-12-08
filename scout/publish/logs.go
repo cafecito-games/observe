@@ -423,9 +423,7 @@ func (p *LogPublisher) enqueueWithBackoffLocked(
 	sdkRecord observe.LogRecord,
 ) (accepted bool, err error) {
 	backoff := p.backoffInitial
-	pausedOnce := false
-	existedBeforePause := false
-	rotationWarned := false
+	var monitor *pauseRotationMonitor
 
 	for {
 		if ctxErr := ctx.Err(); ctxErr != nil {
@@ -447,9 +445,8 @@ func (p *LogPublisher) enqueueWithBackoffLocked(
 			return false, observe.ErrClosed
 		}
 
-		if !pausedOnce {
-			pausedOnce = true
-			existedBeforePause = p.sourceMatchesOnDisk(record)
+		if monitor == nil {
+			monitor = p.newPauseRotationMonitor(&record)
 		}
 		p.pauseEvents.Add(1)
 		if !errors.Is(err, observe.ErrQueueFull) {
@@ -460,11 +457,7 @@ func (p *LogPublisher) enqueueWithBackoffLocked(
 			return false, sleepErr
 		}
 
-		if existedBeforePause && !rotationWarned && p.sourceRotatedAway(record) {
-			rotationWarned = true
-			p.rotatedWhilePaused.Add(1)
-			p.warn(fmt.Sprintf("source %q file %q rotated or truncated while delivery was paused; rotated-away remainder may be lost", record.Source, record.Path))
-		}
+		monitor.check(p)
 
 		backoff = nextBackoff(backoff, p.backoffMax)
 	}
@@ -496,10 +489,7 @@ func (p *LogPublisher) flushBatchWithRetryLocked(ctx context.Context) error {
 	}
 
 	backoff := p.backoffInitial
-	pausedOnce := false
-	existedBeforePause := false
-	rotationWarned := false
-	lastRecord := p.batch[len(p.batch)-1].tailRecord
+	var monitor *pauseRotationMonitor
 
 	for {
 		if ctxErr := ctx.Err(); ctxErr != nil {
@@ -548,20 +538,15 @@ func (p *LogPublisher) flushBatchWithRetryLocked(ctx context.Context) error {
 			}
 		}
 
-		if !pausedOnce {
-			pausedOnce = true
-			existedBeforePause = p.sourceMatchesOnDisk(lastRecord)
+		if monitor == nil {
+			monitor = p.newPauseRotationMonitor(nil)
 		}
 
 		if sleepErr := p.sleep(ctx, backoff); sleepErr != nil {
 			return sleepErr
 		}
 
-		if existedBeforePause && !rotationWarned && p.sourceRotatedAway(lastRecord) {
-			rotationWarned = true
-			p.rotatedWhilePaused.Add(1)
-			p.warn(fmt.Sprintf("source %q file %q rotated or truncated while delivery was paused; rotated-away remainder may be lost", lastRecord.Source, lastRecord.Path))
-		}
+		monitor.check(p)
 
 		backoff = nextBackoff(backoff, p.backoffMax)
 	}
@@ -597,6 +582,70 @@ func (p *LogPublisher) trySaveCheckpointsLocked() {
 		return
 	}
 	p.dirtySave = false
+}
+
+type pauseFileKey struct {
+	path        string
+	fingerprint string
+}
+
+type pauseCandidate struct {
+	record tail.Record
+	warned bool
+}
+
+// pauseRotationMonitor tracks every distinct file represented by the paused
+// batch (plus any record currently awaiting enqueue) so rotation or truncation
+// of any paused file sharing the publisher is counted and warned.
+type pauseRotationMonitor struct {
+	candidates []pauseCandidate
+}
+
+func (p *LogPublisher) newPauseRotationMonitor(extra *tail.Record) *pauseRotationMonitor {
+	byKey := make(map[pauseFileKey]int, len(p.batch)+1)
+	candidates := make([]pauseCandidate, 0, len(p.batch)+1)
+
+	addRecord := func(rec tail.Record) {
+		trimmedPath := strings.TrimSpace(rec.Path)
+		if trimmedPath == "" || rec.Identity.Fingerprint == "" {
+			return
+		}
+		key := pauseFileKey{path: trimmedPath, fingerprint: rec.Identity.Fingerprint}
+		if idx, exists := byKey[key]; exists {
+			if rec.Offset > candidates[idx].record.Offset {
+				candidates[idx].record = rec
+			}
+			return
+		}
+		if !p.sourceMatchesOnDisk(rec) {
+			return
+		}
+		byKey[key] = len(candidates)
+		candidates = append(candidates, pauseCandidate{record: rec})
+	}
+
+	for _, item := range p.batch {
+		addRecord(item.tailRecord)
+	}
+	if extra != nil {
+		addRecord(*extra)
+	}
+
+	return &pauseRotationMonitor{candidates: candidates}
+}
+
+func (m *pauseRotationMonitor) check(p *LogPublisher) {
+	for i := range m.candidates {
+		if m.candidates[i].warned {
+			continue
+		}
+		rec := m.candidates[i].record
+		if p.sourceRotatedAway(rec) {
+			m.candidates[i].warned = true
+			p.rotatedWhilePaused.Add(1)
+			p.warn(fmt.Sprintf("source %q file %q rotated or truncated while delivery was paused; rotated-away remainder may be lost", rec.Source, rec.Path))
+		}
+	}
 }
 
 func (p *LogPublisher) sourceMatchesOnDisk(record tail.Record) bool {

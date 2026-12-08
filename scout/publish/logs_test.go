@@ -1009,6 +1009,114 @@ func TestLogPublisherRotationWhilePausedCountsAndWarns(t *testing.T) {
 	assert.Contains(t, warnings[0], "rotated or truncated while delivery was paused")
 }
 
+func TestLogPublisherRotationWhilePausedTracksAllFilesInBatch(t *testing.T) {
+	dir := t.TempDir()
+	pathA := filepath.Join(dir, "a.log")
+	pathB := filepath.Join(dir, "b.log")
+	contentA := strings.Repeat("A", 40) + "\n"
+	contentB := strings.Repeat("B", 40) + "\n"
+	require.NoError(t, os.WriteFile(pathA, []byte(contentA), 0o600))
+	require.NoError(t, os.WriteFile(pathB, []byte(contentB), 0o600))
+
+	idA, ok, err := checkpoint.Identify(pathA, 32)
+	require.NoError(t, err)
+	require.True(t, ok)
+	idB, ok, err := checkpoint.Identify(pathB, 32)
+	require.NoError(t, err)
+	require.True(t, ok)
+
+	var (
+		mu       sync.Mutex
+		warnings []string
+		paused   = make(chan struct{}, 1)
+		resume   = make(chan struct{})
+		flushes  int
+	)
+
+	fake := &fakeLogClient{
+		flushFn: func(_ context.Context) error {
+			mu.Lock()
+			flushes++
+			attempt := flushes
+			mu.Unlock()
+			if attempt == 1 {
+				return errors.New("temporary outage")
+			}
+			return nil
+		},
+	}
+
+	pub, err := publish.NewLogPublisher(publish.LogPublisherConfig{
+		Client:           fake,
+		BatchSize:        2,
+		FingerprintBytes: 32,
+		WarnFunc: func(msg string) {
+			mu.Lock()
+			warnings = append(warnings, msg)
+			mu.Unlock()
+		},
+		Sleep: func(ctx context.Context, _ time.Duration) error {
+			select {
+			case paused <- struct{}{}:
+			default:
+			}
+			select {
+			case <-resume:
+				return nil
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		},
+	})
+	require.NoError(t, err)
+
+	recA := tail.Record{
+		Source:   "src-a",
+		Service:  "shared",
+		Path:     pathA,
+		Identity: idA,
+		Offset:   int64(len(contentA)),
+		Body:     strings.Repeat("A", 40),
+		Severity: "info",
+	}
+	recB := tail.Record{
+		Source:   "src-b",
+		Service:  "shared",
+		Path:     pathB,
+		Identity: idB,
+		Offset:   int64(len(contentB)),
+		Body:     strings.Repeat("B", 40),
+		Severity: "info",
+	}
+
+	// File A is first in batch; file B triggers the failing flush.
+	require.NoError(t, pub.Handle(context.Background(), recA))
+
+	done := make(chan error, 1)
+	go func() {
+		done <- pub.Handle(context.Background(), recB)
+	}()
+
+	<-paused
+
+	// Copy-truncate file A while file B stays untouched.
+	require.NoError(t, os.WriteFile(pathA, []byte("short\n"), 0o600))
+	close(resume)
+
+	require.NoError(t, <-done)
+
+	stats := pub.Stats()
+	assert.Equal(t, int64(1), stats.FlushFailures)
+	assert.Equal(t, int64(1), stats.RotatedWhilePaused)
+	assert.Equal(t, int64(2), stats.LogsShipped)
+
+	mu.Lock()
+	joinedWarnings := strings.Join(warnings, "\n")
+	mu.Unlock()
+	assert.Contains(t, joinedWarnings, pathA)
+	assert.Contains(t, joinedWarnings, "rotated or truncated while delivery was paused")
+}
+
 func TestLogPublisherSimulatedOutageRecoveryWithRealSDKAndWatcher(t *testing.T) {
 	dir := t.TempDir()
 	logPath := filepath.Join(dir, "service.log")
