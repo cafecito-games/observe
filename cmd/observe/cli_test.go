@@ -227,7 +227,9 @@ func TestLiveQueryAPICommands(t *testing.T) {
 
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/logs":
 			assert.Equal(t, "warn,error", r.URL.Query().Get("level"))
-			assert.Equal(t, "combat", r.URL.Query().Get("attr.system"))
+			assert.Equal(t, []string{"system=combat", "url=https://x?a=b"}, r.URL.Query()["attr"])
+			assert.False(t, r.URL.Query().Has("attr.system"))
+			assert.False(t, r.URL.Query().Has("attr.url"))
 			writeJSONResp(w, model.LogPage{
 				Logs: []model.LogRecord{
 					{
@@ -249,6 +251,9 @@ func TestLiveQueryAPICommands(t *testing.T) {
 			})
 
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/logs/tail":
+			assert.Equal(t, []string{"system=combat", "url=https://x?a=b"}, r.URL.Query()["attr"])
+			assert.False(t, r.URL.Query().Has("attr.system"))
+			assert.False(t, r.URL.Query().Has("attr.url"))
 			w.Header().Set("Content-Type", "text/event-stream")
 			flusher, _ := w.(http.Flusher)
 			rec1, _ := json.Marshal(model.LogRecord{
@@ -568,6 +573,7 @@ func TestLiveQueryAPICommands(t *testing.T) {
 			"--server", "node-1",
 			"--level", "warn,error",
 			"--attr", "system=combat",
+			"--attr", "url=https://x?a=b",
 			"--q", "slow tick",
 			"--since", "2h",
 			"--json",
@@ -580,7 +586,7 @@ func TestLiveQueryAPICommands(t *testing.T) {
 		assert.Equal(t, "slow tick detected", page.Logs[0].Body)
 
 		// SSE live tail in NDJSON mode
-		code, stdout, stderr = execCLI(t, append(baseArgs, "logs", "tail", "--project", "game-server", "--json")...)
+		code, stdout, stderr = execCLI(t, append(baseArgs, "logs", "tail", "--project", "game-server", "--attr", "system=combat", "--attr", "url=https://x?a=b", "--json")...)
 		require.Equal(t, exitCodeOK, code, "stderr=%s", stderr)
 		assert.Empty(t, stderr)
 		lines := strings.Split(strings.TrimSpace(stdout), "\n")
@@ -590,7 +596,7 @@ func TestLiveQueryAPICommands(t *testing.T) {
 		assert.Equal(t, "heartbeat timeout", rec.Body)
 
 		// SSE live tail in text mode
-		code, stdout, stderr = execCLI(t, append(baseArgs, "logs", "tail", "--project", "game-server")...)
+		code, stdout, stderr = execCLI(t, append(baseArgs, "logs", "tail", "--project", "game-server", "--attr", "system=combat", "--attr", "url=https://x?a=b")...)
 		require.Equal(t, exitCodeOK, code, "stderr=%s", stderr)
 		assert.Empty(t, stderr)
 		assert.Contains(t, stdout, "heartbeat timeout")

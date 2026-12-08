@@ -551,7 +551,7 @@ func encodeLogQuery(query model.LogQuery) url.Values {
 	}
 	if len(query.Attributes) > 0 {
 		for _, key := range sortedMapKeys(query.Attributes) {
-			params.Set("attr."+key, query.Attributes[key])
+			params.Add("attr", key+"="+query.Attributes[key])
 		}
 	}
 	if query.Limit > 0 {

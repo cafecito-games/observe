@@ -132,7 +132,9 @@ func TestClientBearerAuthAndCoreEndpoints(t *testing.T) {
 		assert.Equal(t, "prod", q.Get("env"))
 		assert.Equal(t, "v1.4.2", q.Get("release"))
 		assert.Equal(t, "trace-123", q.Get("trace_id"))
-		assert.Equal(t, "combat", q.Get("attr.subsystem"))
+		assert.Equal(t, []string{"subsystem=combat", "url=https://x?a=b"}, q["attr"])
+		assert.False(t, q.Has("attr.subsystem"))
+		assert.False(t, q.Has("attr.url"))
 		assert.Equal(t, "50", q.Get("limit"))
 		assert.Equal(t, "99", q.Get("cursor"))
 
@@ -320,7 +322,7 @@ func TestClientBearerAuthAndCoreEndpoints(t *testing.T) {
 		Environment: "prod",
 		Release:     "v1.4.2",
 		TraceID:     "trace-123",
-		Attributes:  map[string]string{"subsystem": "combat"},
+		Attributes:  map[string]string{"subsystem": "combat", "url": "https://x?a=b"},
 		Limit:       50,
 		Cursor:      99,
 	})
@@ -455,6 +457,8 @@ func TestClientTailLogsSSE(t *testing.T) {
 		assert.Equal(t, "text/event-stream", r.Header.Get("Accept"))
 		assert.Equal(t, "node-1", r.URL.Query().Get("server_id"))
 		assert.Equal(t, "warn,error", r.URL.Query().Get("level"))
+		assert.Equal(t, []string{"subsystem=combat", "url=https://x?a=b"}, r.URL.Query()["attr"])
+		assert.False(t, r.URL.Query().Has("attr.subsystem"))
 
 		w.Header().Set("Content-Type", "text/event-stream")
 		flusher, ok := w.(http.Flusher)
@@ -486,8 +490,9 @@ func TestClientTailLogsSSE(t *testing.T) {
 
 	c := client.New(server.URL, "stream-token", client.WithHTTPClient(server.Client()))
 	recordsCh, errCh := c.TailLogs(context.Background(), model.LogQuery{
-		ServerID: "node-1",
-		Levels:   []string{"warn", "error"},
+		ServerID:   "node-1",
+		Levels:     []string{"warn", "error"},
+		Attributes: map[string]string{"subsystem": "combat", "url": "https://x?a=b"},
 	})
 
 	var received []model.LogRecord

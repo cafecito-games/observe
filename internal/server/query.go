@@ -12,6 +12,7 @@ import (
 	"math"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -786,22 +787,41 @@ func parseLogQuery(values url.Values) (model.LogQuery, error) {
 		query.Cursor = cursor
 	}
 
-	var attrs map[string]string
-	for key, vals := range values {
-		if !strings.HasPrefix(key, "attr.") || len(vals) == 0 {
-			continue
-		}
-		attrKey := strings.TrimPrefix(key, "attr.")
-		if attrKey == "" {
-			continue
-		}
-		if attrs == nil {
-			attrs = make(map[string]string)
-		}
-		attrs[attrKey] = vals[0]
+	attributes, err := parseLogAttributes(values)
+	if err != nil {
+		return model.LogQuery{}, err
 	}
-	query.Attributes = attrs
+	query.Attributes = attributes
 	return query, nil
+}
+
+func parseLogAttributes(values url.Values) (map[string]string, error) {
+	var legacyKeys []string
+	for key := range values {
+		if strings.HasPrefix(key, "attr.") {
+			legacyKeys = append(legacyKeys, key)
+		}
+	}
+	if len(legacyKeys) > 0 {
+		slices.Sort(legacyKeys)
+		return nil, fmt.Errorf("unsupported legacy attribute parameter %q; use attr=key=value", legacyKeys[0])
+	}
+
+	rawAttributes := values["attr"]
+	if len(rawAttributes) == 0 {
+		return nil, nil
+	}
+
+	attributes := make(map[string]string, len(rawAttributes))
+	for _, raw := range rawAttributes {
+		attributeKey, attributeValue, found := strings.Cut(raw, "=")
+		attributeKey = strings.TrimSpace(attributeKey)
+		if !found || attributeKey == "" {
+			return nil, fmt.Errorf("invalid 'attr' filter %q; expected key=value", raw)
+		}
+		attributes[attributeKey] = attributeValue
+	}
+	return attributes, nil
 }
 
 func matchesLogQuery(record model.LogRecord, query model.LogQuery, resolvedProjectID string) bool {
