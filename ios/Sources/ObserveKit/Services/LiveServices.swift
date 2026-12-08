@@ -161,6 +161,10 @@ public final class LiveLogService: LogService, Sendable {
         }
     }
 
+    public func tailLogs(_ query: LogQuery) -> AsyncThrowingStream<LogRecord, any Error> {
+        client.tailLogs(query, now: clock())
+    }
+
     public func invalidateCache() async {
         logsCache.invalidateAll()
     }

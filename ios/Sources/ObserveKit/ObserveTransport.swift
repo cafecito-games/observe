@@ -38,13 +38,15 @@ internal final class BearerTokenStore: Sendable {
     }
 }
 
-/// `ClientTransport` owning a single ephemeral `URLSession` configured with leaf
-/// certificate SHA-256 pinning and TLS 1.2+ enforcement.
+/// `ClientTransport` owning an ephemeral `URLSession` pair configured with leaf
+/// certificate SHA-256 pinning and TLS 1.2+ enforcement (one for unary requests and one
+/// long-lived session for SSE streaming).
 internal final class PinnedURLSessionTransport: ClientTransport, Sendable {
     private let session: URLSession
-    private let delegate: PinnedCertificateDelegate
+    internal let streamingSession: URLSession
+    internal let delegate: PinnedCertificateDelegate
     private let underlying: URLSessionTransport
-    private let pinnedFingerprint: CertificateFingerprint?
+    internal let pinnedFingerprint: CertificateFingerprint?
     private let invalidated = LockedValue(false)
 
     internal init(
@@ -57,7 +59,14 @@ internal final class PinnedURLSessionTransport: ClientTransport, Sendable {
             expectedHost: baseURL.host
         )
         let session = URLSession(configuration: configuration, delegate: delegate, delegateQueue: nil)
+        let streamingConfiguration = Self.makeStreamingConfiguration(from: configuration)
+        let streamingSession = URLSession(
+            configuration: streamingConfiguration,
+            delegate: delegate,
+            delegateQueue: nil
+        )
         self.session = session
+        self.streamingSession = streamingSession
         self.delegate = delegate
         self.pinnedFingerprint = pinnedFingerprint
         self.underlying = URLSessionTransport(configuration: URLSessionTransport.Configuration(session: session))
@@ -92,6 +101,7 @@ internal final class PinnedURLSessionTransport: ClientTransport, Sendable {
         }
         if shouldInvalidate {
             session.invalidateAndCancel()
+            streamingSession.invalidateAndCancel()
         }
     }
 
@@ -127,7 +137,7 @@ internal final class PinnedURLSessionTransport: ClientTransport, Sendable {
         }
     }
 
-    private func matchingPinFailure(
+    internal func matchingPinFailure(
         for error: any Error,
         since snapshot: UInt64
     ) -> FingerprintMismatchRecord? {
@@ -137,7 +147,7 @@ internal final class PinnedURLSessionTransport: ClientTransport, Sendable {
         return delegate.mismatch(since: snapshot)
     }
 
-    private static func isPinningFailureCandidate(_ error: any Error) -> Bool {
+    internal static func isPinningFailureCandidate(_ error: any Error) -> Bool {
         guard let urlError = error as? URLError else {
             return false
         }
@@ -357,7 +367,7 @@ internal struct ObservePipelineTransport: ClientTransport, Sendable {
         }
     }
 
-    private static func decodeErrorMessage(from data: Data) -> String? {
+    internal static func decodeErrorMessage(from data: Data) -> String? {
         if let envelope = try? JSONDecoder().decode(ServerErrorEnvelope.self, from: data) {
             for candidate in [envelope.error, envelope.detail, envelope.title] {
                 if let trimmed = candidate?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty {

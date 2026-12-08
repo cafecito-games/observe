@@ -24,9 +24,11 @@ public actor ObserveClient {
     /// Retry and backoff policy applied to transient failures.
     public nonisolated let retryPolicy: ObserveRetryPolicy
 
-    private let tokenStore: BearerTokenStore
+    internal let tokenStore: BearerTokenStore
     private let ownedURLSessionTransport: PinnedURLSessionTransport?
+    internal let streamingTransport: any ObserveStreamingTransport
     private let pipelineTransport: ObservePipelineTransport
+    internal let nowProvider: NowFunction
     internal let generatedClient: Client
 
     /// Returns whether a non-empty bearer token is currently configured.
@@ -118,7 +120,9 @@ public actor ObserveClient {
         self.retryPolicy = retryPolicy
         self.tokenStore = tokenStore
         self.ownedURLSessionTransport = sessionTransport
+        self.streamingTransport = sessionTransport
         self.pipelineTransport = pipeline
+        self.nowProvider = now
         self.generatedClient = Client(
             serverURL: baseURL,
             configuration: Configuration(dateTranscoder: ObserveDateTranscoder()),
@@ -151,7 +155,9 @@ public actor ObserveClient {
         self.retryPolicy = retryPolicy
         self.tokenStore = tokenStore
         self.ownedURLSessionTransport = nil
+        self.streamingTransport = ClientTransportStreamAdapter(underlying: transport)
         self.pipelineTransport = pipeline
+        self.nowProvider = now
         self.generatedClient = Client(
             serverURL: baseURL,
             configuration: Configuration(dateTranscoder: ObserveDateTranscoder()),
