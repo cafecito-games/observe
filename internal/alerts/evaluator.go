@@ -107,7 +107,34 @@ func NewEvaluator(
 			opt(eval)
 		}
 	}
+	eval.BindNotifierDependencies(resolvePushTargetStore(store, backend), eval.logger)
 	return eval
+}
+
+// BindNotifierDependencies attaches a push target store and logger to registered notifiers.
+func (e *Evaluator) BindNotifierDependencies(store PushTargetStore, logger *slog.Logger) {
+	if e == nil || e.notifiers == nil {
+		return
+	}
+	e.notifiers.BindDependencies(store, logger)
+}
+
+// Close gracefully shuts down any stateful notifiers owned by the evaluator.
+func (e *Evaluator) Close(ctx context.Context) error {
+	if e == nil || e.notifiers == nil {
+		return nil
+	}
+	return e.notifiers.Close(ctx)
+}
+
+func resolvePushTargetStore(store model.AlertStore, backend model.QueryBackend) PushTargetStore {
+	if pushStore, ok := store.(PushTargetStore); ok {
+		return pushStore
+	}
+	if pushStore, ok := backend.(PushTargetStore); ok {
+		return pushStore
+	}
+	return nil
 }
 
 // ValidateStoredRuleSets verifies that every persisted alert rule references a
@@ -228,6 +255,12 @@ func (e *Evaluator) TestRule(ctx context.Context, ruleID string) error {
 		return fmt.Errorf("unknown notifier destination %q for rule %q", rule.Notify, rule.ID)
 	}
 
+	now := e.clock().UTC()
+	window := rule.Window
+	if window <= 0 {
+		window = time.Minute
+	}
+
 	event := Notification{
 		RuleID:        rule.ID,
 		RuleType:      rule.Type,
@@ -240,7 +273,10 @@ func (e *Evaluator) TestRule(ctx context.Context, ruleID string) error {
 		Summary:       fmt.Sprintf("Test notification for alert rule %q (%s)", rule.ID, rule.Type),
 		TriageCommand: buildTriageCommand(rule, ""),
 		MentionRoleID: rule.MentionRoleID,
-		Timestamp:     e.clock().UTC(),
+		Timestamp:     now,
+		FiredAt:       now,
+		WindowFrom:    now.Add(-window),
+		WindowTo:      now,
 	}
 	return notifier.Notify(ctx, event)
 }
@@ -367,6 +403,7 @@ func (e *Evaluator) resolveRemovedRuleLocked(ctx context.Context, key stateKey, 
 
 	notifyTarget := ""
 	severity := effectiveSeverity(state.Severity)
+	window := time.Minute
 	var ruleType, project, mentionRoleID, triageCmd string
 	if prevRule, ok := e.lastRules[key.ruleID]; ok {
 		notifyTarget = prevRule.Notify
@@ -374,6 +411,9 @@ func (e *Evaluator) resolveRemovedRuleLocked(ctx context.Context, key stateKey, 
 		project = prevRule.Project
 		if prevRule.Severity != "" {
 			severity = effectiveSeverity(prevRule.Severity)
+		}
+		if prevRule.Window > 0 {
+			window = prevRule.Window
 		}
 		mentionRoleID = prevRule.MentionRoleID
 		triageCmd = buildTriageCommand(prevRule, key.groupKey)
@@ -393,6 +433,10 @@ func (e *Evaluator) resolveRemovedRuleLocked(ctx context.Context, key stateKey, 
 			"destination", notifyTarget,
 		)
 	} else {
+		firedAt := state.Since
+		if firedAt.IsZero() {
+			firedAt = now
+		}
 		notif := Notification{
 			RuleID:        key.ruleID,
 			RuleType:      ruleType,
@@ -405,6 +449,9 @@ func (e *Evaluator) resolveRemovedRuleLocked(ctx context.Context, key stateKey, 
 			TriageCommand: triageCmd,
 			MentionRoleID: mentionRoleID,
 			Timestamp:     now,
+			FiredAt:       firedAt,
+			WindowFrom:    now.Add(-window),
+			WindowTo:      now,
 		}
 		if err := notifier.Notify(ctx, notif); err != nil {
 			notifyErr = err
@@ -517,6 +564,8 @@ func (e *Evaluator) evaluateMetricThresholdLocked(ctx context.Context, rule conf
 			operator:     rule.Op,
 			summary:      summary,
 			effectiveFor: rule.For,
+			windowFrom:   now.Add(-window),
+			windowTo:     now,
 			now:          now,
 		})
 	}
@@ -546,6 +595,8 @@ func (e *Evaluator) evaluateMetricThresholdLocked(ctx context.Context, rule conf
 				operator:     rule.Op,
 				summary:      summary,
 				effectiveFor: rule.For,
+				windowFrom:   now.Add(-window),
+				windowTo:     now,
 				now:          now,
 			}); err != nil {
 				errs = append(errs, err)
@@ -567,6 +618,8 @@ func (e *Evaluator) evaluateMetricThresholdLocked(ctx context.Context, rule conf
 			operator:     rule.Op,
 			summary:      summary,
 			effectiveFor: rule.For,
+			windowFrom:   now.Add(-window),
+			windowTo:     now,
 			now:          now,
 		}); err != nil {
 			errs = append(errs, err)
@@ -644,6 +697,8 @@ func (e *Evaluator) evaluateLogRateLocked(ctx context.Context, rule config.Alert
 		operator:     rule.Op,
 		summary:      summary,
 		effectiveFor: rule.For,
+		windowFrom:   now.Add(-window),
+		windowTo:     now,
 		now:          now,
 	})
 }
@@ -663,6 +718,11 @@ func (e *Evaluator) evaluateNewIssueLocked(ctx context.Context, rule config.Aler
 	issues, err := e.backend.ListIssues(ctx, query)
 	if err != nil {
 		return fmt.Errorf("list issues: %w", err)
+	}
+
+	issueWindow := rule.Window
+	if issueWindow <= 0 {
+		issueWindow = time.Hour
 	}
 
 	seenGroups := make(map[string]struct{}, len(issues))
@@ -685,6 +745,8 @@ func (e *Evaluator) evaluateNewIssueLocked(ctx context.Context, rule config.Aler
 			observed:     &count,
 			summary:      summary,
 			effectiveFor: rule.For,
+			windowFrom:   now.Add(-issueWindow),
+			windowTo:     now,
 			now:          now,
 		}); err != nil {
 			errs = append(errs, err)
@@ -702,6 +764,8 @@ func (e *Evaluator) evaluateNewIssueLocked(ctx context.Context, rule config.Aler
 			breaching:    false,
 			summary:      summary,
 			effectiveFor: rule.For,
+			windowFrom:   now.Add(-issueWindow),
+			windowTo:     now,
 			now:          now,
 		}); err != nil {
 			errs = append(errs, err)
@@ -763,6 +827,8 @@ func (e *Evaluator) evaluateAbsenceLocked(ctx context.Context, rule config.Alert
 		operator:     "<",
 		summary:      summary,
 		effectiveFor: effectiveFor,
+		windowFrom:   now.Add(-lookback),
+		windowTo:     now,
 		now:          now,
 	})
 }
@@ -776,6 +842,8 @@ type evalOutcome struct {
 	operator     string
 	summary      string
 	effectiveFor time.Duration
+	windowFrom   time.Time
+	windowTo     time.Time
 	now          time.Time
 }
 
@@ -881,6 +949,10 @@ func (e *Evaluator) applyEvaluationLocked(ctx context.Context, out evalOutcome) 
 				"destination", out.rule.Notify,
 			)
 		} else {
+			firedAt := out.now
+			if (notifyTransition == TransitionResolved || prev.State == model.AlertStatusFiring) && !prev.Since.IsZero() {
+				firedAt = prev.Since
+			}
 			notif := Notification{
 				RuleID:        out.rule.ID,
 				RuleType:      out.rule.Type,
@@ -896,6 +968,9 @@ func (e *Evaluator) applyEvaluationLocked(ctx context.Context, out evalOutcome) 
 				TriageCommand: buildTriageCommand(out.rule, out.groupKey),
 				MentionRoleID: out.rule.MentionRoleID,
 				Timestamp:     out.now,
+				FiredAt:       firedAt,
+				WindowFrom:    out.windowFrom,
+				WindowTo:      out.windowTo,
 			}
 			if err := notifier.Notify(ctx, notif); err != nil {
 				notifyErr = err

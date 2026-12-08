@@ -167,6 +167,9 @@ func New(cfg *config.Config, store *storage.Store, opts ...Option) (*Server, err
 	}
 
 	srv.deviceAuth = newDeviceAuthCache(store, srv.deviceAuthCacheTTL, srv.deviceTouchInterval, srv.deviceAuthClock)
+	if srv.evaluator != nil {
+		srv.evaluator.BindNotifierDependencies(srv.store, srv.logger)
+	}
 
 	if srv.queryTLSConfig == nil && certFile != "" && keyFile != "" {
 		certificate, loadErr := tls.LoadX509KeyPair(certFile, keyFile)
@@ -364,6 +367,12 @@ func (s *Server) Shutdown(ctx context.Context) error {
 
 	s.workerWG.Wait()
 	s.bgWG.Wait()
+
+	if s.evaluator != nil {
+		if err := s.evaluator.Close(ctx); err != nil {
+			errs = append(errs, fmt.Errorf("close alert notifiers: %w", err))
+		}
+	}
 
 	if err := s.store.Flush(ctx); err != nil {
 		errs = append(errs, fmt.Errorf("flush storage: %w", err))

@@ -668,6 +668,7 @@ func TestEnrollStoreDevicePushColumnsAndReadOnlyArchiveMode(t *testing.T) {
 	require.ErrorIs(t, archiveStore.TouchDevice(ctx, claimed.Device.ID), ErrReadOnly)
 	require.ErrorIs(t, archiveStore.SetDevicePushToken(ctx, claimed.Device.ID, "tok", model.PushEnvironmentProduction), ErrReadOnly)
 	require.ErrorIs(t, archiveStore.ClearDevicePushToken(ctx, claimed.Device.ID), ErrReadOnly)
+	require.ErrorIs(t, archiveStore.ClearDevicePushTokenIfMatch(ctx, claimed.Device.ID, "tok", model.PushEnvironmentProduction), ErrReadOnly)
 
 	archiveTargets, err := archiveStore.ListActivePushTargets(ctx)
 	require.NoError(t, err)
@@ -817,6 +818,69 @@ func TestEnrollStoreDevicePushLifecycleAndRevocation(t *testing.T) {
 		WHERE id = ?
 	`, thirdDevice.Device.ID)
 	require.NoError(t, err)
+
+	targets, err = enrollStore.ListActivePushTargets(ctx)
+	require.NoError(t, err)
+	assert.Empty(t, targets)
+}
+
+func TestEnrollStoreClearDevicePushTokenIfMatch(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	store := openTestStore(t, nil)
+	var enrollStore model.EnrollStore = store
+
+	code, err := enrollStore.CreateCode(ctx, "phone", model.DefaultDeviceGrants(), 5*time.Minute)
+	require.NoError(t, err)
+	claimed, err := enrollStore.ClaimCode(ctx, code.Code, "On-Call iPhone")
+	require.NoError(t, err)
+
+	require.NoError(t, enrollStore.SetDevicePushToken(ctx, claimed.Device.ID, "token-v1", model.PushEnvironmentProduction))
+
+	// Mismatched token leaves token-v1 intact and returns nil.
+	require.NoError(t, enrollStore.ClearDevicePushTokenIfMatch(ctx, claimed.Device.ID, "token-stale", model.PushEnvironmentProduction))
+	targets, err := enrollStore.ListActivePushTargets(ctx)
+	require.NoError(t, err)
+	require.Equal(t, []model.PushTarget{{
+		DeviceID:        claimed.Device.ID,
+		PushToken:       "token-v1",
+		PushEnvironment: model.PushEnvironmentProduction,
+	}}, targets)
+
+	// Mismatched environment leaves token-v1 intact and returns nil.
+	require.NoError(t, enrollStore.ClearDevicePushTokenIfMatch(ctx, claimed.Device.ID, "token-v1", model.PushEnvironmentSandbox))
+	targets, err = enrollStore.ListActivePushTargets(ctx)
+	require.NoError(t, err)
+	require.Equal(t, []model.PushTarget{{
+		DeviceID:        claimed.Device.ID,
+		PushToken:       "token-v1",
+		PushEnvironment: model.PushEnvironmentProduction,
+	}}, targets)
+
+	// Empty or unknown device ID / invalid inputs are harmless no-ops.
+	require.NoError(t, enrollStore.ClearDevicePushTokenIfMatch(ctx, "", "token-v1", model.PushEnvironmentProduction))
+	require.NoError(t, enrollStore.ClearDevicePushTokenIfMatch(ctx, "dev_missing", "token-v1", model.PushEnvironmentProduction))
+	require.NoError(t, enrollStore.ClearDevicePushTokenIfMatch(ctx, claimed.Device.ID, "", model.PushEnvironmentProduction))
+	require.NoError(t, enrollStore.ClearDevicePushTokenIfMatch(ctx, claimed.Device.ID, "token-v1", "invalid"))
+
+	// Rotate to token-v2, then attempt stale clear for token-v1: token-v2 must survive.
+	require.NoError(t, enrollStore.SetDevicePushToken(ctx, claimed.Device.ID, "token-v2", model.PushEnvironmentSandbox))
+	require.NoError(t, enrollStore.ClearDevicePushTokenIfMatch(ctx, claimed.Device.ID, "token-v1", model.PushEnvironmentProduction))
+
+	lookedUp, err := enrollStore.LookupDeviceByToken(ctx, claimed.Token)
+	require.NoError(t, err)
+	assert.Equal(t, "token-v2", lookedUp.PushToken)
+	assert.Equal(t, model.PushEnvironmentSandbox, lookedUp.PushEnvironment)
+
+	// Matching (deviceID, token-v2, sandbox) clears both columns atomically and is idempotent.
+	require.NoError(t, enrollStore.ClearDevicePushTokenIfMatch(ctx, claimed.Device.ID, "token-v2", model.PushEnvironmentSandbox))
+	require.NoError(t, enrollStore.ClearDevicePushTokenIfMatch(ctx, claimed.Device.ID, "token-v2", model.PushEnvironmentSandbox))
+
+	lookedUp, err = enrollStore.LookupDeviceByToken(ctx, claimed.Token)
+	require.NoError(t, err)
+	assert.Empty(t, lookedUp.PushToken)
+	assert.Empty(t, lookedUp.PushEnvironment)
 
 	targets, err = enrollStore.ListActivePushTargets(ctx)
 	require.NoError(t, err)

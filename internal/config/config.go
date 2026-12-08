@@ -4,9 +4,15 @@
 package config
 
 import (
+	"bytes"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/x509"
 	"encoding/hex"
+	"encoding/pem"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"net/url"
 	"os"
@@ -14,25 +20,31 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 
 	"gopkg.in/yaml.v3"
 )
 
 const (
-	DefaultIngestAddr          = ":8080"
-	DefaultQueryAddr           = "127.0.0.1:8081"
-	DefaultMaxEnvelopeBytes    = 20 << 20 // 20 MiB
-	DefaultMaxAttachmentBytes  = 10 << 20 // 10 MiB
-	DefaultDataDir             = "./data"
-	DefaultRetentionDays       = 14
-	DefaultMaxSeriesPerProject = 50000
-	DefaultFlushInterval       = 500 * time.Millisecond
-	DefaultAlertEvalInterval   = 15 * time.Second
-	DefaultRepeatInterval      = time.Hour
-	DefaultVoxBin              = "vox"
-	DefaultNotifierName        = "default"
-	DefaultQueueSize           = 2048
-	QueryAuthNone              = "none"
+	DefaultIngestAddr             = ":8080"
+	DefaultQueryAddr              = "127.0.0.1:8081"
+	DefaultMaxEnvelopeBytes       = 20 << 20 // 20 MiB
+	DefaultMaxAttachmentBytes     = 10 << 20 // 10 MiB
+	DefaultDataDir                = "./data"
+	DefaultRetentionDays          = 14
+	DefaultMaxSeriesPerProject    = 50000
+	DefaultFlushInterval          = 500 * time.Millisecond
+	DefaultAlertEvalInterval      = 15 * time.Second
+	DefaultRepeatInterval         = time.Hour
+	DefaultVoxBin                 = "vox"
+	DefaultNotifierName           = "default"
+	DefaultAPNsProductionEndpoint = "https://api.push.apple.com"
+	DefaultAPNsSandboxEndpoint    = "https://api.sandbox.push.apple.com"
+	DefaultQueueSize              = 2048
+	QueryAuthNone                 = "none"
+
+	apnsIdentifierLength       = 10
+	maxAPNsSigningKeyFileBytes = 64 << 10 // 64 KiB
 )
 
 var notifierNamePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
@@ -130,15 +142,83 @@ type AlertsConfig struct {
 
 // NotifierConfig configures how alert notifications are delivered.
 type NotifierConfig struct {
-	Type          string `yaml:"type"`            // vox | noop
-	Mode          string `yaml:"mode"`            // webhook | bot
-	VoxBin        string `yaml:"vox_bin"`         // binary name or path
-	WebhookURL    string `yaml:"webhook_url"`     // direct override (tests)
-	WebhookURLEnv string `yaml:"webhook_url_env"` // env var carrying DISCORD_WEBHOOK_URL
-	BotToken      string `yaml:"bot_token"`       // direct override (tests)
-	BotTokenEnv   string `yaml:"bot_token_env"`   // env var carrying DISCORD_BOT_TOKEN
-	ChannelID     string `yaml:"channel_id"`      // required in bot mode
-	Default       bool   `yaml:"default"`         // marks this destination as the default
+	Type               string `yaml:"type"`                // vox | apns | noop
+	Mode               string `yaml:"mode"`                // webhook | bot
+	VoxBin             string `yaml:"vox_bin"`             // binary name or path
+	WebhookURL         string `yaml:"webhook_url"`         // direct override (tests)
+	WebhookURLEnv      string `yaml:"webhook_url_env"`     // env var carrying DISCORD_WEBHOOK_URL
+	BotToken           string `yaml:"bot_token"`           // direct override (tests)
+	BotTokenEnv        string `yaml:"bot_token_env"`       // env var carrying DISCORD_BOT_TOKEN
+	ChannelID          string `yaml:"channel_id"`          // required in bot mode
+	KeyID              string `yaml:"key_id"`              // 10-character Apple APNs key ID
+	TeamID             string `yaml:"team_id"`             // 10-character Apple Developer Team ID
+	BundleID           string `yaml:"bundle_id"`           // iOS app bundle ID for apns-topic
+	Topic              string `yaml:"topic"`               // alias for bundle_id (apns-topic)
+	SigningKey         string `yaml:"signing_key"`         // inline or resolved ECDSA P-256 PKCS#8 PEM private key
+	SigningKeyFile     string `yaml:"signing_key_file"`    // path to ECDSA P-256 PKCS#8 .p8 PEM private key file
+	SigningKeyEnv      string `yaml:"signing_key_env"`     // env var carrying .p8 PEM private key
+	ProductionEndpoint string `yaml:"production_endpoint"` // optional APNs production base URL override
+	SandboxEndpoint    string `yaml:"sandbox_endpoint"`    // optional APNs sandbox base URL override
+	Default            bool   `yaml:"default"`             // marks this destination as the default
+}
+
+// APNsSettings holds validated, resolved configuration for an APNs alert notifier.
+type APNsSettings struct {
+	KeyID              string
+	TeamID             string
+	Topic              string
+	SigningKey         *ecdsa.PrivateKey
+	ProductionEndpoint string
+	SandboxEndpoint    string
+}
+
+// ResolveAPNsSettings validates and resolves APNs notifier configuration,
+// reading any referenced environment variable or signing key file and verifying
+// that the key is a valid unencrypted PKCS#8 ECDSA P-256 private key.
+func ResolveAPNsSettings(notifier NotifierConfig, lookupEnv func(string) string) (APNsSettings, error) {
+	settings, errs := validateAndResolveAPNs("", notifier, lookupEnv)
+	if len(errs) > 0 {
+		return APNsSettings{}, errors.Join(errs...)
+	}
+	return settings, nil
+}
+
+// ParseAPNsSigningKey parses an unencrypted PKCS#8 PEM-encoded ECDSA P-256 private key (.p8).
+func ParseAPNsSigningKey(raw string) (*ecdsa.PrivateKey, error) {
+	normalized := normalizePEMText(raw)
+	if normalized == "" {
+		return nil, errors.New("signing key is empty")
+	}
+
+	block, remainder := pem.Decode([]byte(normalized))
+	if block == nil {
+		return nil, errors.New("signing key is not valid PEM")
+	}
+	if len(bytes.TrimSpace(remainder)) > 0 {
+		return nil, errors.New("signing key PEM must contain a single block without trailing data")
+	}
+	if block.Type != "PRIVATE KEY" {
+		return nil, fmt.Errorf("signing key PEM block type %q must be PRIVATE KEY", block.Type)
+	}
+	if len(block.Headers) > 0 {
+		return nil, errors.New("encrypted or headered PEM private keys are not supported")
+	}
+
+	parsed, err := x509.ParsePKCS8PrivateKey(block.Bytes)
+	if err != nil {
+		return nil, errors.New("signing key is not a valid PKCS#8 private key")
+	}
+	ecKey, ok := parsed.(*ecdsa.PrivateKey)
+	if !ok {
+		return nil, fmt.Errorf("signing key must be an ECDSA private key, got %T", parsed)
+	}
+	if ecKey.Curve != elliptic.P256() {
+		return nil, fmt.Errorf("signing key must use ECDSA P-256 curve (got %s)", ecKey.Curve.Params().Name)
+	}
+	if _, err := ecKey.ECDH(); err != nil {
+		return nil, errors.New("signing key is not a valid ECDSA P-256 private key")
+	}
+	return ecKey, nil
 }
 
 func (n NotifierConfig) isZero() bool {
@@ -653,7 +733,7 @@ func NormalizeCertFingerprint(raw string) (string, error) {
 }
 
 func applyNotifierDefaults(notifier *NotifierConfig, lookupEnv func(string) string, defaultType string) {
-	notifier.Type = strings.TrimSpace(notifier.Type)
+	notifier.Type = strings.ToLower(strings.TrimSpace(notifier.Type))
 	notifier.Mode = strings.TrimSpace(notifier.Mode)
 	notifier.VoxBin = strings.TrimSpace(notifier.VoxBin)
 	notifier.WebhookURL = strings.TrimSpace(notifier.WebhookURL)
@@ -661,11 +741,21 @@ func applyNotifierDefaults(notifier *NotifierConfig, lookupEnv func(string) stri
 	notifier.BotToken = strings.TrimSpace(notifier.BotToken)
 	notifier.BotTokenEnv = strings.TrimSpace(notifier.BotTokenEnv)
 	notifier.ChannelID = strings.TrimSpace(notifier.ChannelID)
+	notifier.KeyID = strings.TrimSpace(notifier.KeyID)
+	notifier.TeamID = strings.TrimSpace(notifier.TeamID)
+	notifier.BundleID = strings.TrimSpace(notifier.BundleID)
+	notifier.Topic = strings.TrimSpace(notifier.Topic)
+	notifier.SigningKey = strings.TrimSpace(notifier.SigningKey)
+	notifier.SigningKeyFile = strings.TrimSpace(notifier.SigningKeyFile)
+	notifier.SigningKeyEnv = strings.TrimSpace(notifier.SigningKeyEnv)
+	notifier.ProductionEndpoint = strings.TrimSpace(notifier.ProductionEndpoint)
+	notifier.SandboxEndpoint = strings.TrimSpace(notifier.SandboxEndpoint)
 
 	if notifier.Type == "" {
 		notifier.Type = defaultType
 	}
-	if notifier.Type == "vox" {
+	switch notifier.Type {
+	case "vox":
 		if notifier.Mode == "" {
 			notifier.Mode = "webhook"
 		}
@@ -677,6 +767,20 @@ func applyNotifierDefaults(notifier *NotifierConfig, lookupEnv func(string) stri
 		}
 		if notifier.BotToken == "" && notifier.BotTokenEnv != "" {
 			notifier.BotToken = strings.TrimSpace(lookupEnv(notifier.BotTokenEnv))
+		}
+	case "apns":
+		if notifier.SigningKey == "" && notifier.SigningKeyEnv != "" {
+			notifier.SigningKey = strings.TrimSpace(lookupEnv(notifier.SigningKeyEnv))
+		}
+		if notifier.ProductionEndpoint == "" {
+			notifier.ProductionEndpoint = DefaultAPNsProductionEndpoint
+		} else if normalized, err := NormalizeAdvertiseURL(notifier.ProductionEndpoint); err == nil {
+			notifier.ProductionEndpoint = normalized
+		}
+		if notifier.SandboxEndpoint == "" {
+			notifier.SandboxEndpoint = DefaultAPNsSandboxEndpoint
+		} else if normalized, err := NormalizeAdvertiseURL(notifier.SandboxEndpoint); err == nil {
+			notifier.SandboxEndpoint = normalized
 		}
 	}
 }
@@ -701,8 +805,176 @@ func validateNotifier(prefix string, notifier NotifierConfig) []error {
 		if notifier.BotTokenEnv != "" && notifier.BotToken == "" {
 			errs = append(errs, fmt.Errorf("%s.bot_token_env names %s, which is unset or empty", prefix, notifier.BotTokenEnv))
 		}
+	case "apns":
+		_, apnsErrs := validateAndResolveAPNs(prefix, notifier, nil)
+		errs = append(errs, apnsErrs...)
 	default:
-		errs = append(errs, fmt.Errorf("%s.type %q must be vox or noop", prefix, notifier.Type))
+		errs = append(errs, fmt.Errorf("%s.type %q must be vox, apns, or noop", prefix, notifier.Type))
 	}
 	return errs
+}
+
+func validateAndResolveAPNs(prefix string, notifier NotifierConfig, lookupEnv func(string) string) (APNsSettings, []error) {
+	var errs []error
+	settings := APNsSettings{
+		KeyID:  strings.TrimSpace(notifier.KeyID),
+		TeamID: strings.TrimSpace(notifier.TeamID),
+	}
+
+	if settings.KeyID == "" {
+		errs = append(errs, apnsFieldError(prefix, "key_id", "is required"))
+	} else if !isAPNsIdentifier(settings.KeyID) {
+		errs = append(errs, apnsFieldError(prefix, "key_id", "must be a 10-character alphanumeric Apple key ID"))
+	}
+
+	if settings.TeamID == "" {
+		errs = append(errs, apnsFieldError(prefix, "team_id", "is required"))
+	} else if !isAPNsIdentifier(settings.TeamID) {
+		errs = append(errs, apnsFieldError(prefix, "team_id", "must be a 10-character alphanumeric Apple team ID"))
+	}
+
+	bundleID := strings.TrimSpace(notifier.BundleID)
+	topic := strings.TrimSpace(notifier.Topic)
+	if bundleID != "" && topic != "" && bundleID != topic {
+		errs = append(errs, apnsPrefixError(prefix, "bundle_id and topic cannot both be set to different values"))
+	}
+	effectiveTopic := bundleID
+	if effectiveTopic == "" {
+		effectiveTopic = topic
+	}
+	if effectiveTopic == "" {
+		errs = append(errs, apnsFieldError(prefix, "bundle_id", "or topic is required"))
+	} else if strings.ContainsFunc(effectiveTopic, func(r rune) bool {
+		return unicode.IsSpace(r) || unicode.IsControl(r)
+	}) {
+		errs = append(errs, apnsFieldError(prefix, "bundle_id", "must not contain whitespace or control characters"))
+	} else {
+		settings.Topic = effectiveTopic
+	}
+
+	signingKey := strings.TrimSpace(notifier.SigningKey)
+	signingKeyFile := strings.TrimSpace(notifier.SigningKeyFile)
+	signingKeyEnv := strings.TrimSpace(notifier.SigningKeyEnv)
+	if signingKey == "" && signingKeyEnv != "" && lookupEnv != nil {
+		signingKey = strings.TrimSpace(lookupEnv(signingKeyEnv))
+	}
+
+	switch {
+	case signingKeyFile != "" && signingKeyEnv != "":
+		errs = append(errs, apnsPrefixError(prefix, "signing_key_file and signing_key_env cannot both be set"))
+	case signingKeyFile != "" && signingKey != "":
+		errs = append(errs, apnsPrefixError(prefix, "signing_key and signing_key_file cannot both be set"))
+	case signingKeyEnv != "" && signingKey == "":
+		errs = append(errs, apnsFieldError(prefix, "signing_key_env", fmt.Sprintf("names %s, which is unset or empty", signingKeyEnv)))
+	case signingKey == "" && signingKeyFile == "":
+		errs = append(errs, apnsPrefixError(prefix, "one of signing_key, signing_key_file, or signing_key_env is required"))
+	case signingKeyFile != "":
+		rawPEM, readErr := readAPNsSigningKeyFile(signingKeyFile)
+		if readErr != nil {
+			errs = append(errs, apnsFieldError(prefix, "signing_key_file", readErr.Error()))
+		} else {
+			parsedKey, parseErr := ParseAPNsSigningKey(rawPEM)
+			if parseErr != nil {
+				errs = append(errs, apnsFieldError(prefix, "signing_key_file", parseErr.Error()))
+			} else {
+				settings.SigningKey = parsedKey
+			}
+		}
+	default:
+		parsedKey, parseErr := ParseAPNsSigningKey(signingKey)
+		if parseErr != nil {
+			errs = append(errs, apnsFieldError(prefix, "signing_key", parseErr.Error()))
+		} else {
+			settings.SigningKey = parsedKey
+		}
+	}
+
+	productionEndpoint := strings.TrimSpace(notifier.ProductionEndpoint)
+	if productionEndpoint == "" {
+		settings.ProductionEndpoint = DefaultAPNsProductionEndpoint
+	} else if normalized, err := NormalizeAdvertiseURL(productionEndpoint); err != nil {
+		errs = append(errs, apnsFieldError(prefix, "production_endpoint", err.Error()))
+	} else {
+		settings.ProductionEndpoint = normalized
+	}
+
+	sandboxEndpoint := strings.TrimSpace(notifier.SandboxEndpoint)
+	if sandboxEndpoint == "" {
+		settings.SandboxEndpoint = DefaultAPNsSandboxEndpoint
+	} else if normalized, err := NormalizeAdvertiseURL(sandboxEndpoint); err != nil {
+		errs = append(errs, apnsFieldError(prefix, "sandbox_endpoint", err.Error()))
+	} else {
+		settings.SandboxEndpoint = normalized
+	}
+
+	return settings, errs
+}
+
+func apnsFieldError(prefix, field, detail string) error {
+	if prefix == "" {
+		return fmt.Errorf("%s %s", field, detail)
+	}
+	return fmt.Errorf("%s.%s %s", prefix, field, detail)
+}
+
+func apnsPrefixError(prefix, detail string) error {
+	if prefix == "" {
+		return errors.New(detail)
+	}
+	return fmt.Errorf("%s: %s", prefix, detail)
+}
+
+func isAPNsIdentifier(value string) bool {
+	if len(value) != apnsIdentifierLength {
+		return false
+	}
+	for index := range len(value) {
+		character := value[index]
+		isDigit := character >= '0' && character <= '9'
+		isUpper := character >= 'A' && character <= 'Z'
+		isLower := character >= 'a' && character <= 'z'
+		if !isDigit && !isUpper && !isLower {
+			return false
+		}
+	}
+	return true
+}
+
+func normalizePEMText(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return ""
+	}
+	trimmed = strings.ReplaceAll(trimmed, "\r\n", "\n")
+	if !strings.Contains(trimmed, "\n") && strings.Contains(trimmed, `\n`) {
+		trimmed = strings.ReplaceAll(trimmed, `\n`, "\n")
+	}
+	return trimmed
+}
+
+func readAPNsSigningKeyFile(path string) (string, error) {
+	info, err := os.Stat(path)
+	if err != nil {
+		return "", fmt.Errorf("stat %q: %w", path, err)
+	}
+	if info.IsDir() {
+		return "", fmt.Errorf("%q is a directory", path)
+	}
+	if info.Size() > maxAPNsSigningKeyFileBytes {
+		return "", fmt.Errorf("%q exceeds %d bytes", path, maxAPNsSigningKeyFileBytes)
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		return "", fmt.Errorf("open %q: %w", path, err)
+	}
+	defer func() { _ = file.Close() }()
+
+	data, err := io.ReadAll(io.LimitReader(file, maxAPNsSigningKeyFileBytes+1))
+	if err != nil {
+		return "", fmt.Errorf("read %q: %w", path, err)
+	}
+	if len(data) > maxAPNsSigningKeyFileBytes {
+		return "", fmt.Errorf("%q exceeds %d bytes", path, maxAPNsSigningKeyFileBytes)
+	}
+	return string(data), nil
 }
