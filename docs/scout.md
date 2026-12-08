@@ -374,11 +374,12 @@ in Observe:
 ### Local inspection when Observe is unreachable
 
 When the host cannot reach Observe (or during initial setup), run `observe-scout health --json`
-locally. It evaluates the configured host collectors and log source globs without contacting the
-Observe server and prints the same `ScoutHealthSnapshot` fields:
+locally **as the `observe-scout` user** (running as `root` masks log file permission failures). It
+evaluates the configured host collectors and log source globs without contacting the Observe server
+and prints the same `ScoutHealthSnapshot` fields:
 
 ```sh
-sudo sh -c 'set -a; . /etc/observe-scout/observe-scout.env; set +a; observe-scout health --config /etc/observe-scout/observe-scout.yaml --json'
+sudo -u observe-scout sh -c 'set -a; . /etc/observe-scout/observe-scout.env; set +a; observe-scout health --config /etc/observe-scout/observe-scout.yaml --json'
 ```
 
 ---
@@ -397,13 +398,16 @@ alerts:
     mode: webhook
     webhook_url_env: DISCORD_WEBHOOK_URL
   rules:
-    # Dead-man switch: fires when a host stops reporting altogether.
-    - id: host-scout-absent
+    # Dead-man switch: add one absence rule per expected host (the absence
+    # evaluator checks total samples across all matching series, so filter by
+    # server_id to alert when an individual host stops reporting).
+    - id: host-scout-absent-node-1
       type: absence
       severity: critical
       project: host
       metric: host.scout.uptime_seconds
-      group_by: [server_id]
+      where:
+        server_id: node-1
       for: 2m
       repeat_interval: 30m
       notify_resolved: true
@@ -486,9 +490,10 @@ Work through this checklist in order:
      observe metrics query host.scout.sources_matched --project <slug> --agg min --since 15m --json
      ```
      A value of `0` means your `logs.sources[].paths` glob matches no files.
-   - If *nothing* arrives in Observe at all, run the local health check on the host:
+   - If *nothing* arrives in Observe at all, run the local health check on the host as
+     `observe-scout` (not `root`, so permission failures are not masked):
      ```sh
-     sudo sh -c 'set -a; . /etc/observe-scout/observe-scout.env; set +a; observe-scout health --config /etc/observe-scout/observe-scout.yaml --json'
+     sudo -u observe-scout sh -c 'set -a; . /etc/observe-scout/observe-scout.env; set +a; observe-scout health --config /etc/observe-scout/observe-scout.yaml --json'
      ```
 2. **Check `host.scout.unreadable_files`.**
    - In `observe-scout health --json` (or `observe metrics query host.scout.unreadable_files`), any

@@ -7,18 +7,9 @@ The package already installed `/lib/systemd/system/observe-scout.service`, creat
 
 ## Tarball installs (manual unit setup)
 
-If you installed from a `.tar.gz` tarball instead of `.deb`/`.rpm`, create the user, state
-directory, and unit:
-
-```sh
-sudo groupadd --system observe-scout
-sudo useradd --system --gid observe-scout --home-dir /var/lib/observe-scout \
-  --no-create-home --shell /usr/sbin/nologin --comment "Observe Scout telemetry agent" observe-scout
-if getent group adm >/dev/null 2>&1; then sudo usermod -aG adm observe-scout; fi
-sudo install -d -o observe-scout -g observe-scout -m 0750 /var/lib/observe-scout
-```
-
-Install `/etc/systemd/system/observe-scout.service` matching
+If you installed from a `.tar.gz` tarball instead of `.deb`/`.rpm` (after creating the
+`observe-scout` user and `/var/lib/observe-scout` in [install.md](install.md)), install
+`/etc/systemd/system/observe-scout.service` matching
 [`scout/packaging/observe-scout.service`](../../../scout/packaging/observe-scout.service):
 
 ```ini

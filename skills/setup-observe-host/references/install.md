@@ -73,8 +73,18 @@ tar -xzf "observe-scout_${VERSION}_linux_${ARCH}.tar.gz" observe-scout
 sudo install -m 0755 observe-scout /usr/bin/observe-scout
 ```
 
-When using the tarball route, create the user, directories, and `systemd` unit in
-[service.md](service.md).
+When using the tarball route, create the `observe-scout` system user, group, and state directory
+now so Step 2 (`configure.md`) can set `observe-scout:observe-scout` ownership on the env file:
+
+```sh
+sudo groupadd --system observe-scout
+sudo useradd --system --gid observe-scout --home-dir /var/lib/observe-scout \
+  --no-create-home --shell /usr/sbin/nologin --comment "Observe Scout telemetry agent" observe-scout
+if getent group adm >/dev/null 2>&1; then sudo usermod -aG adm observe-scout; fi
+sudo install -d -o observe-scout -g observe-scout -m 0750 /var/lib/observe-scout
+```
+
+You will install the `systemd` unit in [service.md](service.md).
 
 ## `go install` (development only)
 
