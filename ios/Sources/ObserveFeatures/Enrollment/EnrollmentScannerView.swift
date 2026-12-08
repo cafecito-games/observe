@@ -9,13 +9,16 @@ import SwiftUI
 @MainActor
 public struct EnrollmentScannerView: View {
     @Bindable private var store: EnrollmentStore
+    private let bannerGuidance: ObserveErrorGuidance?
     private let onCancel: (() -> Void)?
 
     public init(
         store: EnrollmentStore,
+        bannerGuidance: ObserveErrorGuidance? = nil,
         onCancel: (() -> Void)? = nil
     ) {
         self.store = store
+        self.bannerGuidance = bannerGuidance
         self.onCancel = onCancel
     }
 
@@ -25,6 +28,10 @@ public struct EnrollmentScannerView: View {
 
             ScrollView {
                 VStack(alignment: .leading, spacing: ObserveSpacing.lg) {
+                    if let bannerGuidance, store.errorGuidance == nil {
+                        ObserveReenrollmentBanner(guidance: bannerGuidance)
+                    }
+
                     EnrollmentViewfinderView(store: store)
 
                     statusSummarySection

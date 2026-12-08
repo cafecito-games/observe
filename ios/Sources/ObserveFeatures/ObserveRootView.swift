@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Cafecito Games LLC
 // SPDX-License-Identifier: MIT
 
+import Foundation
 import ObserveKit
 import ObserveUI
 import SwiftData
@@ -13,106 +14,127 @@ public enum ObserveFeaturesModule: Sendable {
     public static let uiModuleName = ObserveUIModule.name
 }
 
-/// Root app view hosting the enrolment flow on first launch and the enrolled server roster
-/// once one or more servers are connected.
+/// Root app view resolving initial routing synchronously with zero screen flash between the
+/// enrolment flow (when no server is enrolled or credentials were revoked) and the adaptive
+/// five-tab shell.
 ///
 /// Fails closed if durable SwiftData storage cannot be opened instead of silently falling back
 /// to an ephemeral in-memory store that would lose profiles across launches and orphan Keychain
 /// credentials.
 @MainActor
 public struct ObserveRootView: View {
-    private enum StorageState {
-        case ready(ServerProfileStore)
-        case unavailable(String)
-    }
-
-    private let storageState: StorageState
-    private let enrollmentClientFactory: any EnrollmentClientFactory
-    private let cameraAuthorizationProvider: any CameraAuthorizationProviding
-
-    @State private var enrolledProfiles: [ServerProfileSnapshot] = []
-    @State private var isPresentingEnrollment: Bool = false
+    @State private var shellStore: ObserveAppShellStore?
+    private let initialShellStore: ObserveAppShellStore?
+    private let storageError: String?
+    private let screenRegistry: ObserveShellScreenRegistry
 
     /// `true` when durable SwiftData profile storage opened cleanly.
     public var isStorageAvailable: Bool {
-        if case .ready = storageState {
-            return true
-        }
-        return false
+        initialShellStore != nil
     }
 
     /// Human-readable error surfaced when durable SwiftData storage could not be initialized.
     public var storageErrorMessage: String? {
-        if case .unavailable(let message) = storageState {
-            return message
-        }
-        return nil
+        storageError
+    }
+
+    /// Launch route resolved synchronously during initialization before the first render pass.
+    public var initialRootRoute: ObserveRootRoute? {
+        initialShellStore?.rootRoute
     }
 
     public init(
         modelContainer: ModelContainer? = nil,
         credentialStore: any CredentialStore = ObserveKeychainStore(),
+        serviceSessionFactory: any ObserveServiceSessionFactory = LiveObserveServiceSessionFactory(),
         enrollmentClientFactory: any EnrollmentClientFactory = LiveEnrollmentClientFactory(),
         cameraAuthorizationProvider: any CameraAuthorizationProviding = SystemCameraAuthorizationProvider(),
+        userDefaults: UserDefaults = .standard,
+        screenRegistry: ObserveShellScreenRegistry = .default,
         persistentContainerProvider: () throws -> ModelContainer = {
             try ObserveModelContainerFactory.makeContainer(inMemory: false)
         }
     ) {
+        self.screenRegistry = screenRegistry
+
+        let resolvedContainer: ModelContainer?
+        let openError: String?
         if let modelContainer {
-            self.storageState = .ready(
-                ServerProfileStore(
-                    modelContainer: modelContainer,
-                    credentialStore: credentialStore
-                )
-            )
+            resolvedContainer = modelContainer
+            openError = nil
         } else {
             do {
-                let persistentContainer = try persistentContainerProvider()
-                self.storageState = .ready(
-                    ServerProfileStore(
-                        modelContainer: persistentContainer,
-                        credentialStore: credentialStore
-                    )
-                )
+                resolvedContainer = try persistentContainerProvider()
+                openError = nil
             } catch {
-                self.storageState = .unavailable(error.localizedDescription)
+                resolvedContainer = nil
+                openError = error.localizedDescription
             }
         }
-        self.enrollmentClientFactory = enrollmentClientFactory
-        self.cameraAuthorizationProvider = cameraAuthorizationProvider
+
+        if let resolvedContainer {
+            let profileStore = ServerProfileStore(
+                modelContainer: resolvedContainer,
+                credentialStore: credentialStore
+            )
+            let store = ObserveAppShellStore(
+                profileStore: profileStore,
+                serviceSessionFactory: serviceSessionFactory,
+                enrollmentClientFactory: enrollmentClientFactory,
+                cameraAuthorizationProvider: cameraAuthorizationProvider,
+                userDefaults: userDefaults
+            )
+            self._shellStore = State(wrappedValue: store)
+            self.initialShellStore = store
+            self.storageError = nil
+        } else {
+            self._shellStore = State(wrappedValue: nil)
+            self.initialShellStore = nil
+            self.storageError = openError
+        }
+    }
+
+    /// Hosts an externally created ``ObserveAppShellStore`` (useful for previews and tests).
+    public init(
+        shellStore: ObserveAppShellStore,
+        screenRegistry: ObserveShellScreenRegistry = .default
+    ) {
+        self._shellStore = State(wrappedValue: shellStore)
+        self.initialShellStore = shellStore
+        self.storageError = nil
+        self.screenRegistry = screenRegistry
     }
 
     public var body: some View {
         Group {
-            switch storageState {
-            case .unavailable(let message):
-                storageUnavailableView(message: message)
-            case .ready(let profileStore):
-                if enrolledProfiles.isEmpty || isPresentingEnrollment {
+            if let shellStore {
+                switch shellStore.rootRoute {
+                case .enrollment(let notice):
                     EnrollmentFlowView(
-                        store: EnrollmentStore(
-                            enrollmentClientFactory: enrollmentClientFactory,
-                            profileStore: profileStore,
-                            cameraAuthorizationProvider: cameraAuthorizationProvider
-                        ),
-                        onCancel: enrolledProfiles.isEmpty
-                            ? nil
-                            : {
-                                isPresentingEnrollment = false
-                            },
-                        onComplete: { _ in
-                            reloadProfiles(from: profileStore)
-                            isPresentingEnrollment = false
+                        store: shellStore.makeEnrollmentStore(),
+                        bannerGuidance: notice?.guidance,
+                        onCancel: shellStore.canCancelRootEnrollment
+                            ? {
+                                Task {
+                                    await shellStore.cancelRootEnrollmentIfPossible()
+                                }
+                            }
+                            : nil,
+                        onComplete: { summary in
+                            Task {
+                                await shellStore.handleEnrollmentCompleted(summary)
+                            }
                         }
                     )
-                } else {
-                    enrolledServersShell(profileStore: profileStore)
+                    .id(shellStore.enrollmentPresentationID)
+                case .mainShell:
+                    ObserveMainShellView(
+                        shellStore: shellStore,
+                        screenRegistry: screenRegistry
+                    )
                 }
-            }
-        }
-        .onAppear {
-            if case .ready(let profileStore) = storageState {
-                reloadProfiles(from: profileStore)
+            } else {
+                storageUnavailableView(message: storageError ?? "Unknown storage error.")
             }
         }
     }
@@ -141,59 +163,5 @@ public struct ObserveRootView: View {
         .padding(.horizontal, ObserveSpacing.xl)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(ObserveColors.backgroundPrimary.ignoresSafeArea())
-    }
-
-    private func enrolledServersShell(profileStore: ServerProfileStore) -> some View {
-        NavigationStack {
-            List {
-                Section("Enrolled Servers") {
-                    ForEach(enrolledProfiles) { profile in
-                        Button {
-                            selectProfile(profile.id, in: profileStore)
-                        } label: {
-                            HStack(spacing: ObserveSpacing.md) {
-                                VStack(alignment: .leading, spacing: ObserveSpacing.xs) {
-                                    Text(profile.displayName)
-                                        .font(ObserveTypography.cardTitle)
-                                        .foregroundStyle(ObserveColors.textPrimary)
-
-                                    Text(profile.baseURL.absoluteString)
-                                        .font(ObserveTypography.codeCompact)
-                                        .foregroundStyle(ObserveColors.textTertiary)
-                                }
-
-                                Spacer()
-
-                                if profile.isActive {
-                                    Image(systemName: "checkmark.circle.fill")
-                                        .foregroundStyle(ObserveColors.severityHealthy)
-                                }
-                            }
-                        }
-                        .listRowBackground(ObserveColors.surfaceCard)
-                    }
-                }
-            }
-            .scrollContentBackground(.hidden)
-            .background(ObserveColors.backgroundPrimary)
-            .navigationTitle("Observe")
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("Add server") {
-                        isPresentingEnrollment = true
-                    }
-                    .foregroundStyle(ObserveColors.accentText)
-                }
-            }
-        }
-    }
-
-    private func reloadProfiles(from profileStore: ServerProfileStore) {
-        enrolledProfiles = (try? profileStore.fetchSnapshots()) ?? []
-    }
-
-    private func selectProfile(_ id: String, in profileStore: ServerProfileStore) {
-        try? profileStore.selectActiveProfile(id: id)
-        reloadProfiles(from: profileStore)
     }
 }
