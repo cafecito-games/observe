@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Observe — Now</title>
+<style>
+body{margin:0;background:#0A0B0D;font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text",system-ui,sans-serif;-webkit-font-smoothing:antialiased}
+a{color:#5B8CFF;text-decoration:none}
+a:hover{color:#8FB0FF}
+</style>
+<style>
+body{display:flex;align-items:flex-start;justify-content:center;padding:24px 12px}
+.board-nav{position:fixed;left:12px;top:12px;font:600 12px/1 -apple-system,system-ui,sans-serif;color:#7E8792}
+.board-nav a{color:#7E8792}
+</style>
+</head>
+<body>
+<div class="board-nav"><a href="index.html">&larr; all boards</a></div>
+<div style="width:390px;height:844px;box-sizing:border-box;background:#0A0B0D;color:#F2F4F7;display:flex;flex-direction:column;overflow:hidden">
+
+  <div style="padding:22px 20px 0 20px">
+    <div style="display:flex;align-items:center;justify-content:space-between">
+      <div style="font-size:11px;letter-spacing:0.09em;text-transform:uppercase;color:#7E8792;font-weight:600">Observe</div>
+      <button type="button" style="display:flex;align-items:center;gap:7px;background:#1B1E24;border:1px solid #262A31;border-radius:999px;padding:7px 11px;color:#DDE2E8;font:inherit;font-size:12px;cursor:pointer">
+        <span style="width:6px;height:6px;border-radius:999px;background:#3FC18D;display:block"></span>
+        prod · observe.lhr
+        <svg width="9" height="6" viewBox="0 0 9 6" aria-hidden="true" style="fill:none;stroke:#7E8792;stroke-width:1.5;stroke-linecap:round"><path d="M1 1.5 L4.5 4.5 L8 1.5"/></svg>
+      </button>
+    </div>
+    <div style="display:flex;align-items:flex-end;justify-content:space-between;margin-top:12px">
+      <h1 style="margin:0;font-size:34px;line-height:40px;font-weight:700;letter-spacing:-0.02em">Now</h1>
+      <div style="display:flex;align-items:center;gap:6px;padding-bottom:6px">
+        <span style="width:7px;height:7px;border-radius:999px;background:#F4705A;display:block"></span>
+        <span style="font-size:10px;letter-spacing:0.1em;color:#A2AAB5;font-weight:600">LIVE</span>
+      </div>
+    </div>
+    <div style="margin-top:3px;font-size:13px;color:#A2AAB5">17 rules evaluated · refreshed 3s ago</div>
+  </div>
+
+  <div style="display:flex;gap:8px;padding:16px 20px 0 20px">
+    <div style="flex:1;background:#14161A;border:1px solid #262A31;border-radius:12px;padding:10px 11px">
+      <div style="font-size:10px;letter-spacing:0.08em;color:#7E8792;font-weight:600">FIRING</div>
+      <div style="font-size:21px;font-weight:650;color:#F4705A;margin-top:2px;letter-spacing:-0.01em">2</div>
+    </div>
+    <div style="flex:1;background:#14161A;border:1px solid #262A31;border-radius:12px;padding:10px 11px">
+      <div style="font-size:10px;letter-spacing:0.08em;color:#7E8792;font-weight:600">PENDING</div>
+      <div style="font-size:21px;font-weight:650;color:#E9A845;margin-top:2px;letter-spacing:-0.01em">1</div>
+    </div>
+    <div style="flex:1;background:#14161A;border:1px solid #262A31;border-radius:12px;padding:10px 11px">
+      <div style="font-size:10px;letter-spacing:0.08em;color:#7E8792;font-weight:600">HEALTHY</div>
+      <div style="font-size:21px;font-weight:650;color:#3FC18D;margin-top:2px;letter-spacing:-0.01em">14</div>
+    </div>
+  </div>
+
+  <div style="flex:1;min-height:0;overflow:hidden;padding:0 20px">
+
+    <div style="display:flex;align-items:center;justify-content:space-between;margin:20px 0 9px 0">
+      <div style="font-size:11px;letter-spacing:0.08em;color:#7E8792;font-weight:600">FIRING</div>
+      <div style="font-size:11px;color:#7E8792">by severity</div>
+    </div>
+
+    <a href="AlertDetail.html" style="display:block;background:#14161A;border:1px solid #2E2024;border-left:3px solid #F4705A;border-radius:12px;padding:13px 14px 12px 13px;color:#F2F4F7">
+      <div style="display:flex;align-items:center;justify-content:space-between">
+        <div style="font-size:15px;font-weight:600;letter-spacing:-0.01em">api.latency.p99</div>
+        <div style="font-size:11px;color:#F4705A;font-weight:600">FIRING 6m</div>
+      </div>
+      <div style="font-size:12px;color:#7E8792;margin-top:2px">checkout-api · prod · above 800 ms for 5m</div>
+      <div style="display:flex;align-items:baseline;gap:7px;margin-top:9px">
+        <div style="font-size:24px;font-weight:650;letter-spacing:-0.02em">1,284</div>
+        <div style="font-size:12px;color:#A2AAB5">ms · 1.6× threshold</div>
+      </div>
+      <svg width="322" height="40" viewBox="0 0 322 40" role="img" aria-label="p99 latency over the last hour, rising past the 800 millisecond threshold" style="display:block;margin-top:8px">
+        <path d="M0 32 L26 30 L52 33 L78 27 L104 28 L130 23 L156 25 L182 18 L208 15 L234 11 L260 9 L286 6 L312 4 L322 3 L322 40 L0 40 Z" fill="#F4705A" fill-opacity="0.11"/>
+        <path d="M0 32 L26 30 L52 33 L78 27 L104 28 L130 23 L156 25 L182 18 L208 15 L234 11 L260 9 L286 6 L312 4 L322 3" fill="none" stroke="#F4705A" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"/>
+        <path d="M0 21 L322 21" fill="none" stroke="#7E8792" stroke-width="1" stroke-dasharray="4 4"/>
+      </svg>
+    </a>
+
+    <a href="AlertDetail.html" style="display:block;background:#14161A;border:1px solid #2E2024;border-left:3px solid #F4705A;border-radius:12px;padding:13px 14px 12px 13px;color:#F2F4F7;margin-top:11px">
+      <div style="display:flex;align-items:center;justify-content:space-between">
+        <div style="font-size:15px;font-weight:600;letter-spacing:-0.01em">log.rate · level=error</div>
+        <div style="font-size:11px;color:#F4705A;font-weight:600">FIRING 2m</div>
+      </div>
+      <div style="font-size:12px;color:#7E8792;margin-top:2px">checkout-api · prod · above 50 /min for 1m</div>
+      <div style="display:flex;align-items:baseline;gap:7px;margin-top:9px">
+        <div style="font-size:24px;font-weight:650;letter-spacing:-0.02em">87</div>
+        <div style="font-size:12px;color:#A2AAB5">per minute · 1.7× threshold</div>
+      </div>
+      <svg width="322" height="40" viewBox="0 0 322 40" role="img" aria-label="Error log rate over the last hour, spiking past 50 per minute" style="display:block;margin-top:8px">
+        <path d="M0 35 L26 36 L52 34 L78 35 L104 33 L130 34 L156 32 L182 33 L208 30 L234 24 L260 14 L286 7 L312 5 L322 4 L322 40 L0 40 Z" fill="#F4705A" fill-opacity="0.11"/>
+        <path d="M0 35 L26 36 L52 34 L78 35 L104 33 L130 34 L156 32 L182 33 L208 30 L234 24 L260 14 L286 7 L312 5 L322 4" fill="none" stroke="#F4705A" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"/>
+        <path d="M0 24 L322 24" fill="none" stroke="#7E8792" stroke-width="1" stroke-dasharray="4 4"/>
+      </svg>
+    </a>
+
+    <div style="font-size:11px;letter-spacing:0.08em;color:#7E8792;font-weight:600;margin:18px 0 9px 0">PENDING</div>
+
+    <a href="AlertDetail.html" style="display:flex;align-items:center;justify-content:space-between;background:#14161A;border:1px solid #262A31;border-left:3px solid #E9A845;border-radius:12px;padding:12px 14px 12px 13px;color:#F2F4F7">
+      <div>
+        <div style="font-size:14px;font-weight:600;letter-spacing:-0.01em">sessions.crash_free_rate</div>
+        <div style="font-size:12px;color:#7E8792;margin-top:2px">ios-app · below 99.5% · 1m of 5m</div>
+      </div>
+      <div style="text-align:right">
+        <div style="font-size:16px;font-weight:650">99.42%</div>
+        <div style="font-size:11px;color:#E9A845;font-weight:600;margin-top:1px">PENDING</div>
+      </div>
+    </a>
+
+    <div style="font-size:11px;letter-spacing:0.08em;color:#7E8792;font-weight:600;margin:18px 0 9px 0">RESOLVED TODAY</div>
+
+    <div style="display:flex;align-items:center;justify-content:space-between;padding:0 1px">
+      <div style="display:flex;align-items:center;gap:9px">
+        <span style="width:7px;height:7px;border-radius:999px;background:#3FC18D;display:block"></span>
+        <span style="font-size:13px;color:#DDE2E8">host.cpu.load above 4.0</span>
+      </div>
+      <span style="font-size:12px;color:#7E8792">14m ago</span>
+    </div>
+
+  </div>
+
+  <nav style="border-top:1px solid #1E2127;background:#0D0F12;padding:9px 6px 16px 6px;display:flex">
+    <div style="flex:1;display:flex;flex-direction:column;align-items:center;gap:3px;color:#5B8CFF">
+      <svg width="23" height="23" viewBox="0 0 22 22" aria-hidden="true" style="fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round"><path d="M11 3.5a5 5 0 0 1 5 5v3.2l1.8 2.8H4.2L6 11.7V8.5a5 5 0 0 1 5-5z"/><path d="M9 17.4a2 2 0 0 0 4 0"/></svg>
+      <span style="font-size:10px;font-weight:600">Now</span>
+    </div>
+    <a href="Issues.html" style="flex:1;display:flex;flex-direction:column;align-items:center;gap:3px;color:#7E8792">
+      <svg width="23" height="23" viewBox="0 0 22 22" aria-hidden="true" style="fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round"><path d="M11 3.6 19.2 17.8H2.8z"/><path d="M11 8.8v3.6"/><path d="M11 15.3h0.01"/></svg>
+      <span style="font-size:10px;font-weight:500">Issues</span>
+    </a>
+    <a href="Logs.html" style="flex:1;display:flex;flex-direction:column;align-items:center;gap:3px;color:#7E8792">
+      <svg width="23" height="23" viewBox="0 0 22 22" aria-hidden="true" style="fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round"><path d="M3.6 6h14.8"/><path d="M3.6 11h14.8"/><path d="M3.6 16h9.4"/></svg>
+      <span style="font-size:10px;font-weight:500">Logs</span>
+    </a>
+    <a href="Metrics.html" style="flex:1;display:flex;flex-direction:column;align-items:center;gap:3px;color:#7E8792">
+      <svg width="23" height="23" viewBox="0 0 22 22" aria-hidden="true" style="fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round"><path d="M3.6 3.6v14.8h14.8"/><path d="M6.4 14.6 10 9.4l3 2.6 4.2-6.4"/></svg>
+      <span style="font-size:10px;font-weight:500">Metrics</span>
+    </a>
+    <a href="Trace.html" style="flex:1;display:flex;flex-direction:column;align-items:center;gap:3px;color:#7E8792">
+      <svg width="23" height="23" viewBox="0 0 22 22" aria-hidden="true" style="fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round"><path d="M3.4 5.6h11.2"/><path d="M6.2 11h10.4"/><path d="M9 16.4h8.6"/></svg>
+      <span style="font-size:10px;font-weight:500">Traces</span>
+    </a>
+  </nav>
+
+</div>
+</body>
+</html>

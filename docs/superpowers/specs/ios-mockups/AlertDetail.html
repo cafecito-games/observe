@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Observe — Alert detail</title>
+<style>
+body{margin:0;background:#0A0B0D;font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text",system-ui,sans-serif;-webkit-font-smoothing:antialiased}
+a{color:#5B8CFF;text-decoration:none}
+a:hover{color:#8FB0FF}
+</style>
+<style>
+body{display:flex;align-items:flex-start;justify-content:center;padding:24px 12px}
+.board-nav{position:fixed;left:12px;top:12px;font:600 12px/1 -apple-system,system-ui,sans-serif;color:#7E8792}
+.board-nav a{color:#7E8792}
+</style>
+</head>
+<body>
+<div class="board-nav"><a href="index.html">&larr; all boards</a></div>
+<div style="width:390px;height:844px;box-sizing:border-box;background:#0A0B0D;color:#F2F4F7;display:flex;flex-direction:column;overflow:hidden">
+
+  <div style="display:flex;align-items:center;justify-content:space-between;padding:16px 16px 10px 12px">
+    <a href="Main.html" style="display:flex;align-items:center;gap:3px;font-size:16px;color:#5B8CFF">
+      <svg width="11" height="18" viewBox="0 0 11 18" aria-hidden="true" style="fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round"><path d="M8.5 2 2 9l6.5 7"/></svg>
+      Now
+    </a>
+    <button type="button" aria-label="Rule options" style="background:none;border:0;padding:4px;cursor:pointer;color:#A2AAB5">
+      <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true" style="fill:currentColor"><circle cx="4" cy="10" r="1.7"/><circle cx="10" cy="10" r="1.7"/><circle cx="16" cy="10" r="1.7"/></svg>
+    </button>
+  </div>
+
+  <div style="padding:0 20px">
+    <h1 style="margin:0;font-size:25px;line-height:30px;font-weight:700;letter-spacing:-0.02em">api.latency.p99</h1>
+    <div style="font-size:13px;color:#7E8792;margin-top:3px">checkout-api · prod · threshold alert</div>
+  </div>
+
+  <div style="margin:14px 20px 0 20px;display:flex;align-items:center;justify-content:space-between;background:#1A1316;border:1px solid #37242A;border-radius:12px;padding:11px 13px">
+    <div style="display:flex;align-items:center;gap:9px">
+      <span style="width:8px;height:8px;border-radius:999px;background:#F4705A;display:block"></span>
+      <span style="font-size:13px;font-weight:650;color:#FF8E7C;letter-spacing:0.02em">FIRING</span>
+      <span style="font-size:13px;color:#A2AAB5">for 6m</span>
+    </div>
+    <span style="font-size:12px;color:#7E8792">since 11:34</span>
+  </div>
+
+  <div style="margin:16px 20px 0 20px">
+    <svg width="350" height="182" viewBox="0 0 350 182" role="img" aria-label="p99 request latency over the last hour, climbing from about 420 milliseconds to 1,284 and crossing the 800 millisecond threshold around 11:48" style="display:block">
+      <path d="M38 10 H350 M38 70 H350 M38 150 H350" stroke="#1E2127" stroke-width="1" fill="none"/>
+      <path d="M38 70 H350" stroke="#7E8792" stroke-width="1" stroke-dasharray="4 4" fill="none"/>
+      <path d="M38 108 L62 105 L86 110 L110 102 L134 103 L158 98 L182 100 L206 89 L230 84 L254 72 L278 60 L302 45 L326 32 L350 22 L350 150 L38 150 Z" fill="#F4705A" fill-opacity="0.10"/>
+      <path d="M38 108 L62 105 L86 110 L110 102 L134 103 L158 98 L182 100 L206 89 L230 84 L254 72 L278 60 L302 45 L326 32 L350 22" fill="none" stroke="#F4705A" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+      <circle cx="350" cy="22" r="3.4" fill="#F4705A"/>
+      <text x="0" y="14" fill="#7E8792" font-size="10" font-family="ui-monospace, SFMono-Regular, monospace">1.4k</text>
+      <text x="4" y="74" fill="#7E8792" font-size="10" font-family="ui-monospace, SFMono-Regular, monospace">700</text>
+      <text x="22" y="154" fill="#7E8792" font-size="10" font-family="ui-monospace, SFMono-Regular, monospace">0</text>
+      <text x="252" y="66" fill="#9AA2AD" font-size="10" font-family="ui-monospace, SFMono-Regular, monospace">threshold 800</text>
+      <text x="38" y="174" fill="#7E8792" font-size="10" font-family="ui-monospace, SFMono-Regular, monospace">11:00</text>
+      <text x="140" y="174" fill="#7E8792" font-size="10" font-family="ui-monospace, SFMono-Regular, monospace">11:20</text>
+      <text x="242" y="174" fill="#7E8792" font-size="10" font-family="ui-monospace, SFMono-Regular, monospace">11:40</text>
+      <text x="330" y="174" fill="#7E8792" font-size="10" font-family="ui-monospace, SFMono-Regular, monospace">now</text>
+    </svg>
+  </div>
+
+  <div style="margin:4px 20px 0 20px">
+    <div style="display:flex;height:6px;border-radius:999px;overflow:hidden">
+      <div style="flex:46;background:#2E3238"></div>
+      <div style="flex:5;background:#E9A845"></div>
+      <div style="flex:9;background:#F4705A"></div>
+    </div>
+    <div style="font-size:10px;color:#7E8792;margin-top:5px">rule state · ok 46m · pending 5m · firing 6m</div>
+  </div>
+
+  <div style="display:flex;gap:6px;margin:14px 20px 0 20px;background:#14161A;border:1px solid #262A31;border-radius:10px;padding:3px">
+    <div style="flex:1;text-align:center;font-size:12px;font-weight:600;color:#7E8792;padding:6px 0">15m</div>
+    <div style="flex:1;text-align:center;font-size:12px;font-weight:600;color:#F2F4F7;background:#2A2F37;border-radius:7px;padding:6px 0">1h</div>
+    <div style="flex:1;text-align:center;font-size:12px;font-weight:600;color:#7E8792;padding:6px 0">6h</div>
+    <div style="flex:1;text-align:center;font-size:12px;font-weight:600;color:#7E8792;padding:6px 0">24h</div>
+    <div style="flex:1;text-align:center;font-size:12px;font-weight:600;color:#7E8792;padding:6px 0">7d</div>
+  </div>
+
+  <div style="display:flex;gap:8px;margin:14px 20px 0 20px">
+    <div style="flex:1;background:#14161A;border:1px solid #262A31;border-radius:11px;padding:9px 10px">
+      <div style="font-size:9px;letter-spacing:0.08em;color:#7E8792;font-weight:600">CURRENT</div>
+      <div style="font-size:16px;font-weight:650;margin-top:2px">1,284<span style="font-size:10px;color:#7E8792;font-weight:500"> ms</span></div>
+    </div>
+    <div style="flex:1;background:#14161A;border:1px solid #262A31;border-radius:11px;padding:9px 10px">
+      <div style="font-size:9px;letter-spacing:0.08em;color:#7E8792;font-weight:600">PEAK 1H</div>
+      <div style="font-size:16px;font-weight:650;margin-top:2px">1,284<span style="font-size:10px;color:#7E8792;font-weight:500"> ms</span></div>
+    </div>
+    <div style="flex:1;background:#14161A;border:1px solid #262A31;border-radius:11px;padding:9px 10px">
+      <div style="font-size:9px;letter-spacing:0.08em;color:#7E8792;font-weight:600">BASELINE</div>
+      <div style="font-size:16px;font-weight:650;margin-top:2px">441<span style="font-size:10px;color:#7E8792;font-weight:500"> ms</span></div>
+    </div>
+  </div>
+
+  <div style="flex:1;min-height:0;padding:0 20px">
+    <div style="font-size:11px;letter-spacing:0.08em;color:#7E8792;font-weight:600;margin:18px 0 8px 0">CORRELATED IN THIS WINDOW</div>
+
+    <a href="Logs.html" style="display:flex;align-items:center;justify-content:space-between;padding:10px 0;border-bottom:1px solid #1C1F25;color:#F2F4F7">
+      <div>
+        <div style="font-size:14px;font-weight:550">87 error logs</div>
+        <div style="font-size:11px;color:#7E8792;margin-top:1px">checkout-api · 11:34 to now</div>
+      </div>
+      <svg width="8" height="14" viewBox="0 0 8 14" aria-hidden="true" style="fill:none;stroke:#5A626D;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round"><path d="M1.4 1.4 6.4 7l-5 5.6"/></svg>
+    </a>
+
+    <a href="IssueDetail.html" style="display:flex;align-items:center;justify-content:space-between;padding:10px 0;border-bottom:1px solid #1C1F25;color:#F2F4F7">
+      <div>
+        <div style="font-size:14px;font-weight:550">New issue · TimeoutError</div>
+        <div style="font-size:11px;color:#7E8792;margin-top:1px">pg.query · first seen 11:33</div>
+      </div>
+      <svg width="8" height="14" viewBox="0 0 8 14" aria-hidden="true" style="fill:none;stroke:#5A626D;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round"><path d="M1.4 1.4 6.4 7l-5 5.6"/></svg>
+    </a>
+
+    <a href="Trace.html" style="display:flex;align-items:center;justify-content:space-between;padding:10px 0;color:#F2F4F7">
+      <div>
+        <div style="font-size:14px;font-weight:550">Slowest trace · 1,284 ms</div>
+        <div style="font-size:11px;color:#7E8792;margin-top:1px">POST /checkout · 9 spans</div>
+      </div>
+      <svg width="8" height="14" viewBox="0 0 8 14" aria-hidden="true" style="fill:none;stroke:#5A626D;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round"><path d="M1.4 1.4 6.4 7l-5 5.6"/></svg>
+    </a>
+  </div>
+
+  <div style="display:flex;gap:9px;padding:0 20px 18px 20px">
+    <button type="button" style="flex:1;background:#1B1E24;border:1px solid #2E333B;border-radius:11px;padding:13px 0;color:#DDE2E8;font:inherit;font-size:14px;font-weight:600;cursor:pointer">Silence 1h</button>
+    <button type="button" style="flex:1;background:#5B8CFF;border:0;border-radius:11px;padding:13px 0;color:#0A0B0D;font:inherit;font-size:14px;font-weight:650;cursor:pointer">Pin to Now</button>
+  </div>
+
+</div>
+</body>
+</html>

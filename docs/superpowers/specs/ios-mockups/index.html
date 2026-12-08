@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Observe for iOS — mockups</title>
+<style>
+body{margin:0;background:#0A0B0D;color:#F2F4F7;font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text",system-ui,sans-serif;-webkit-font-smoothing:antialiased;padding:48px 32px 64px 32px}
+main{max-width:1060px;margin:0 auto}
+h1{margin:0;font-size:32px;font-weight:700;letter-spacing:-0.02em}
+.lede{margin:10px 0 0 0;font-size:15px;line-height:23px;color:#A2AAB5;max-width:70ch}
+.lede a{color:#5B8CFF}
+h2{margin:44px 0 14px 0;font-size:11px;letter-spacing:0.09em;text-transform:uppercase;color:#7E8792;font-weight:600}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(248px,1fr));gap:12px}
+.card{display:block;background:#14161A;border:1px solid #262A31;border-radius:12px;padding:15px 16px;text-decoration:none;color:inherit}
+.card:hover{border-color:#39414C;background:#171A1F}
+.card-title{font-size:15px;font-weight:600;letter-spacing:-0.01em}
+.card-blurb{font-size:12.5px;line-height:18px;color:#A2AAB5;margin-top:5px}
+.card-file{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:10.5px;color:#6E7681;margin-top:9px}
+.note{margin-top:40px;border-left:2px solid #2E333B;padding:2px 0 2px 14px;font-size:13px;line-height:20px;color:#8A929D;max-width:76ch}
+</style>
+</head>
+<body>
+<main>
+  <h1>Observe for iOS &mdash; mockups</h1>
+  <p class="lede">A static snapshot of the design canvas, committed beside
+  <a href="../2026-12-08-ios-app-design.md">the design spec</a>. The screens link to each
+  other, so opening <a href="Main.html">Now</a> and tapping a firing alert walks the
+  triage path: alert &rarr; chart &rarr; correlated logs &rarr; issue &rarr; trace.</p>
+
+  <h2>Enrollment</h2>
+  <div class="grid">
+    <a class="card" href="Enroll.html">
+      <div class="card-title">Enrol — scan the QR</div>
+      <div class="card-blurb">Scanner with the code detected: server, profile and what the app will do with the one-time code.</div>
+      <div class="card-file">Enroll.html</div>
+    </a>
+    <a class="card" href="EnrollDone.html">
+      <div class="card-title">Enrol — connected</div>
+      <div class="card-blurb">What the device received: its own read-only token, the pinned fingerprint, and what it may and may not do.</div>
+      <div class="card-file">EnrollDone.html</div>
+    </a>
+    <a class="card" href="EnrollCLI.html">
+      <div class="card-title">observe enroll --qr</div>
+      <div class="card-blurb">The terminal side. Runs wherever the CLI is already signed in, and warns when the profile URL is one the phone cannot reach.</div>
+      <div class="card-file">EnrollCLI.html</div>
+    </a>
+  </div>
+
+  <h2>On-call triage</h2>
+  <div class="grid">
+    <a class="card" href="Main.html">
+      <div class="card-title">Now — firing alerts</div>
+      <div class="card-blurb">The front door: firing, pending and healthy counts, then each firing rule with its value against threshold.</div>
+      <div class="card-file">Main.html</div>
+    </a>
+    <a class="card" href="AlertDetail.html">
+      <div class="card-title">Alert detail</div>
+      <div class="card-blurb">The rule&#x27;s series with threshold and state timeline, and the logs, issue and trace correlated to that window.</div>
+      <div class="card-file">AlertDetail.html</div>
+    </a>
+    <a class="card" href="Issues.html">
+      <div class="card-title">Issues</div>
+      <div class="card-blurb">Status filter, search and filter chips, with a row mid-swipe to show the resolve gesture.</div>
+      <div class="card-file">Issues.html</div>
+    </a>
+    <a class="card" href="IssueDetail.html">
+      <div class="card-title">Issue detail</div>
+      <div class="card-blurb">Events per hour, the latest event&#x27;s tags and exception, and links out to the trace and its logs.</div>
+      <div class="card-file">IssueDetail.html</div>
+    </a>
+    <a class="card" href="Logs.html">
+      <div class="card-title">Logs — live tail</div>
+      <div class="card-blurb">SSE tail with level chips, a volume histogram, and one row expanded to its attributes.</div>
+      <div class="card-file">Logs.html</div>
+    </a>
+    <a class="card" href="Metrics.html">
+      <div class="card-title">Metric explorer</div>
+      <div class="card-blurb">The query builder: aggregation, group-by, where and top-k over a multi-series chart.</div>
+      <div class="card-file">Metrics.html</div>
+    </a>
+    <a class="card" href="Trace.html">
+      <div class="card-title">Trace waterfall</div>
+      <div class="card-blurb">Span waterfall with the error span marked and its attributes below.</div>
+      <div class="card-file">Trace.html</div>
+    </a>
+  </div>
+
+  <h2>Flow and architecture</h2>
+  <div class="grid">
+    <a class="card" href="Flow.html">
+      <div class="card-title">Navigation flow</div>
+      <div class="card-blurb">Enrolment, the five tab stacks, and every drill-down path including the push deep link.</div>
+      <div class="card-file">Flow.html</div>
+    </a>
+    <a class="card" href="Architecture.html">
+      <div class="card-title">Data architecture</div>
+      <div class="card-blurb">Six layers, what is generated from OpenAPI, what stays hand-written, and the server work required.</div>
+      <div class="card-file">Architecture.html</div>
+    </a>
+  </div>
+
+  <p class="note">Two notes on fidelity. The QR is a structurally correct stand-in, not a
+  scannable code &mdash; no QR encoder was available when these were drawn, so the real one
+  has to come from the CLI. And severity is separated by lightness as well as hue, with no
+  red/green pairing, so it survives being read in grayscale.</p>
+
+  <p class="note">These files are generated from the canvas sources: the editor runtime is
+  removed, styles are inlined, and cross-board links are rewritten to plain relative hrefs.
+  They need no network and no build step. The live, editable canvas is the source of truth
+  for further design changes.</p>
+</main>
+</body>
+</html>

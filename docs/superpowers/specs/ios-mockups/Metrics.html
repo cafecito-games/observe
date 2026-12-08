@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Observe — Metric explorer</title>
+<style>
+body{margin:0;background:#0A0B0D;font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text",system-ui,sans-serif;-webkit-font-smoothing:antialiased}
+a{color:#5B8CFF;text-decoration:none}
+a:hover{color:#8FB0FF}
+.mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+</style>
+<style>
+body{display:flex;align-items:flex-start;justify-content:center;padding:24px 12px}
+.board-nav{position:fixed;left:12px;top:12px;font:600 12px/1 -apple-system,system-ui,sans-serif;color:#7E8792}
+.board-nav a{color:#7E8792}
+</style>
+</head>
+<body>
+<div class="board-nav"><a href="index.html">&larr; all boards</a></div>
+<div style="width:390px;height:844px;box-sizing:border-box;background:#0A0B0D;color:#F2F4F7;display:flex;flex-direction:column;overflow:hidden">
+
+  <div style="padding:22px 20px 0 20px">
+    <div style="display:flex;align-items:flex-end;justify-content:space-between">
+      <h1 style="margin:0;font-size:34px;line-height:40px;font-weight:700;letter-spacing:-0.02em">Metrics</h1>
+      <button type="button" style="background:#1B1E24;border:1px solid #262A31;border-radius:999px;padding:6px 11px;color:#DDE2E8;font:inherit;font-size:12px;cursor:pointer;margin-bottom:6px">Saved · 6</button>
+    </div>
+    <div style="font-size:13px;color:#A2AAB5;margin-top:2px">214 series across 31 metric names</div>
+  </div>
+
+  <button type="button" style="display:flex;align-items:center;justify-content:space-between;margin:14px 20px 0 20px;background:#14161A;border:1px solid #262A31;border-radius:12px;padding:12px 13px;cursor:pointer;text-align:left;font:inherit;color:#F2F4F7">
+    <div>
+      <div class="mono" style="font-size:15px;font-weight:600">api.latency</div>
+      <div style="font-size:11px;color:#7E8792;margin-top:2px">distribution · milliseconds · 18 series</div>
+    </div>
+    <svg width="9" height="6" viewBox="0 0 9 6" aria-hidden="true" style="fill:none;stroke:#7E8792;stroke-width:1.6;stroke-linecap:round"><path d="M1 1.5 4.5 4.5 8 1.5"/></svg>
+  </button>
+
+  <div style="margin:11px 20px 0 20px;background:#14161A;border:1px solid #262A31;border-radius:12px;overflow:hidden">
+    <div style="display:flex;align-items:center;gap:10px;padding:10px 13px;border-bottom:1px solid #1E2127">
+      <span style="font-size:11px;color:#7E8792;width:62px;flex:none;font-weight:600">AGGREGATE</span>
+      <div style="display:flex;gap:5px;flex-wrap:wrap">
+        <span style="background:#5B8CFF;border-radius:6px;padding:3px 8px;font-size:11px;color:#0A0B0D;font-weight:700">p99</span>
+        <span style="background:#1F232A;border-radius:6px;padding:3px 8px;font-size:11px;color:#A2AAB5">p90</span>
+        <span style="background:#1F232A;border-radius:6px;padding:3px 8px;font-size:11px;color:#A2AAB5">p50</span>
+        <span style="background:#1F232A;border-radius:6px;padding:3px 8px;font-size:11px;color:#A2AAB5">avg</span>
+        <span style="background:#1F232A;border-radius:6px;padding:3px 8px;font-size:11px;color:#A2AAB5">rate</span>
+      </div>
+    </div>
+    <div style="display:flex;align-items:center;gap:10px;padding:10px 13px;border-bottom:1px solid #1E2127">
+      <span style="font-size:11px;color:#7E8792;width:62px;flex:none;font-weight:600">GROUP BY</span>
+      <span class="mono" style="background:#1F232A;border-radius:6px;padding:3px 8px;font-size:11px;color:#DDE2E8">service ×</span>
+      <span style="font-size:11px;color:#5B8CFF;font-weight:600">+ add</span>
+    </div>
+    <div style="display:flex;align-items:center;gap:10px;padding:10px 13px;border-bottom:1px solid #1E2127">
+      <span style="font-size:11px;color:#7E8792;width:62px;flex:none;font-weight:600">WHERE</span>
+      <span class="mono" style="background:#1F232A;border-radius:6px;padding:3px 8px;font-size:11px;color:#DDE2E8">env=prod ×</span>
+      <span style="font-size:11px;color:#5B8CFF;font-weight:600">+ add</span>
+    </div>
+    <div style="display:flex;align-items:center;gap:10px;padding:10px 13px">
+      <span style="font-size:11px;color:#7E8792;width:62px;flex:none;font-weight:600">TOP · STEP</span>
+      <span class="mono" style="background:#1F232A;border-radius:6px;padding:3px 8px;font-size:11px;color:#DDE2E8">3</span>
+      <span class="mono" style="background:#1F232A;border-radius:6px;padding:3px 8px;font-size:11px;color:#DDE2E8">1m</span>
+      <span style="font-size:11px;color:#7E8792;margin-left:auto">1h window</span>
+    </div>
+  </div>
+
+  <div style="margin:13px 20px 0 20px">
+    <svg width="350" height="168" viewBox="0 0 350 168" role="img" aria-label="p99 latency by service over the last hour: checkout-api climbs from 420 to 1,284 milliseconds while search-api holds near 520 and web-bff near 300" style="display:block">
+      <path d="M38 12 H350 M38 80 H350 M38 148 H350" stroke="#1E2127" stroke-width="1" fill="none"/>
+      <path d="M38 108 L62 105 L86 110 L110 102 L134 103 L158 98 L182 100 L206 89 L230 84 L254 72 L278 60 L302 45 L326 32 L350 22" fill="none" stroke="#5B8CFF" stroke-width="2.1" stroke-linejoin="round" stroke-linecap="round"/>
+      <path d="M38 99 L62 97 L86 100 L110 96 L134 99 L158 97 L182 100 L206 98 L230 96 L254 99 L278 97 L302 95 L326 98 L350 96" fill="none" stroke="#E9A845" stroke-width="2.1" stroke-dasharray="6 4" stroke-linejoin="round" stroke-linecap="round"/>
+      <path d="M38 121 L62 123 L86 120 L110 122 L134 119 L158 121 L182 123 L206 120 L230 122 L254 119 L278 121 L302 120 L326 122 L350 119" fill="none" stroke="#9FE8C8" stroke-width="2.1" stroke-dasharray="2 4" stroke-linejoin="round" stroke-linecap="round"/>
+      <circle cx="350" cy="22" r="3.2" fill="#5B8CFF"/>
+      <text x="0" y="16" fill="#7E8792" font-size="10" font-family="ui-monospace, SFMono-Regular, monospace">1.4k</text>
+      <text x="4" y="84" fill="#7E8792" font-size="10" font-family="ui-monospace, SFMono-Regular, monospace">700</text>
+      <text x="22" y="152" fill="#7E8792" font-size="10" font-family="ui-monospace, SFMono-Regular, monospace">0</text>
+      <text x="38" y="166" fill="#7E8792" font-size="10" font-family="ui-monospace, SFMono-Regular, monospace">11:00</text>
+      <text x="162" y="166" fill="#7E8792" font-size="10" font-family="ui-monospace, SFMono-Regular, monospace">11:30</text>
+      <text x="330" y="166" fill="#7E8792" font-size="10" font-family="ui-monospace, SFMono-Regular, monospace">now</text>
+    </svg>
+  </div>
+
+  <div style="flex:1;min-height:0;padding:0 20px;margin-top:6px">
+    <div style="display:flex;align-items:center;gap:10px;padding:8px 0;border-bottom:1px solid #1A1D23">
+      <svg width="20" height="8" viewBox="0 0 20 8" aria-hidden="true" style="flex:none"><path d="M0 4h20" stroke="#5B8CFF" stroke-width="2.4" fill="none"/></svg>
+      <span class="mono" style="font-size:12px;color:#F2F4F7;flex:1">checkout-api</span>
+      <span style="font-size:13px;font-weight:650">1,284</span>
+      <span style="font-size:11px;color:#FF8E7C;width:48px;text-align:right">+191%</span>
+    </div>
+    <div style="display:flex;align-items:center;gap:10px;padding:8px 0;border-bottom:1px solid #1A1D23">
+      <svg width="20" height="8" viewBox="0 0 20 8" aria-hidden="true" style="flex:none"><path d="M0 4h20" stroke="#E9A845" stroke-width="2.4" stroke-dasharray="6 4" fill="none"/></svg>
+      <span class="mono" style="font-size:12px;color:#F2F4F7;flex:1">search-api</span>
+      <span style="font-size:13px;font-weight:650">531</span>
+      <span style="font-size:11px;color:#7E8792;width:48px;text-align:right">+2%</span>
+    </div>
+    <div style="display:flex;align-items:center;gap:10px;padding:8px 0">
+      <svg width="20" height="8" viewBox="0 0 20 8" aria-hidden="true" style="flex:none"><path d="M0 4h20" stroke="#9FE8C8" stroke-width="2.4" stroke-dasharray="2 4" fill="none"/></svg>
+      <span class="mono" style="font-size:12px;color:#F2F4F7;flex:1">web-bff</span>
+      <span style="font-size:13px;font-weight:650">303</span>
+      <span style="font-size:11px;color:#7E8792;width:48px;text-align:right">−1%</span>
+    </div>
+  </div>
+
+  <div style="display:flex;gap:9px;padding:0 20px 18px 20px">
+    <button type="button" style="flex:1;background:#1B1E24;border:1px solid #2E333B;border-radius:11px;padding:13px 0;color:#DDE2E8;font:inherit;font-size:14px;font-weight:600;cursor:pointer">Save query</button>
+    <button type="button" style="flex:1;background:#5B8CFF;border:0;border-radius:11px;padding:13px 0;color:#0A0B0D;font:inherit;font-size:14px;font-weight:650;cursor:pointer">Alert on this</button>
+  </div>
+
+  <nav style="border-top:1px solid #1E2127;background:#0D0F12;padding:9px 6px 16px 6px;display:flex">
+    <a href="Main.html" style="flex:1;display:flex;flex-direction:column;align-items:center;gap:3px;color:#7E8792">
+      <svg width="23" height="23" viewBox="0 0 22 22" aria-hidden="true" style="fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round"><path d="M11 3.5a5 5 0 0 1 5 5v3.2l1.8 2.8H4.2L6 11.7V8.5a5 5 0 0 1 5-5z"/><path d="M9 17.4a2 2 0 0 0 4 0"/></svg>
+      <span style="font-size:10px;font-weight:500">Now</span>
+    </a>
+    <a href="Issues.html" style="flex:1;display:flex;flex-direction:column;align-items:center;gap:3px;color:#7E8792">
+      <svg width="23" height="23" viewBox="0 0 22 22" aria-hidden="true" style="fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round"><path d="M11 3.6 19.2 17.8H2.8z"/><path d="M11 8.8v3.6"/><path d="M11 15.3h0.01"/></svg>
+      <span style="font-size:10px;font-weight:500">Issues</span>
+    </a>
+    <a href="Logs.html" style="flex:1;display:flex;flex-direction:column;align-items:center;gap:3px;color:#7E8792">
+      <svg width="23" height="23" viewBox="0 0 22 22" aria-hidden="true" style="fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round"><path d="M3.6 6h14.8"/><path d="M3.6 11h14.8"/><path d="M3.6 16h9.4"/></svg>
+      <span style="font-size:10px;font-weight:500">Logs</span>
+    </a>
+    <div style="flex:1;display:flex;flex-direction:column;align-items:center;gap:3px;color:#5B8CFF">
+      <svg width="23" height="23" viewBox="0 0 22 22" aria-hidden="true" style="fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round"><path d="M3.6 3.6v14.8h14.8"/><path d="M6.4 14.6 10 9.4l3 2.6 4.2-6.4"/></svg>
+      <span style="font-size:10px;font-weight:600">Metrics</span>
+    </div>
+    <a href="Trace.html" style="flex:1;display:flex;flex-direction:column;align-items:center;gap:3px;color:#7E8792">
+      <svg width="23" height="23" viewBox="0 0 22 22" aria-hidden="true" style="fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round"><path d="M3.4 5.6h11.2"/><path d="M6.2 11h10.4"/><path d="M9 16.4h8.6"/></svg>
+      <span style="font-size:10px;font-weight:500">Traces</span>
+    </a>
+  </nav>
+
+</div>
+</body>
+</html>
