@@ -41,15 +41,15 @@ internal enum DomainMapper {
         return value
     }
 
-    internal static func requireNonNegative(
-        _ value: Int,
+    internal static func requireNonNegativeInt(
+        _ value: Int64,
         typeName: String,
         field: String
     ) throws -> Int {
-        guard value >= 0 else {
+        guard value >= 0, let converted = Int(exactly: value) else {
             throw MappingError(typeName: typeName, field: field, reason: "must be non-negative (got \(value))")
         }
-        return value
+        return converted
     }
 
     internal static func requirePositive(
@@ -180,8 +180,8 @@ internal enum DomainMapper {
         func count64(_ value: Int64, _ field: String) throws -> Int64 {
             try requireNonNegative(value, typeName: "ServerStats", field: field)
         }
-        func count(_ value: Int, _ field: String) throws -> Int {
-            try requireNonNegative(value, typeName: "ServerStats", field: field)
+        func count(_ value: Int64, _ field: String) throws -> Int {
+            try requireNonNegativeInt(value, typeName: "ServerStats", field: field)
         }
 
         return ServerStats(

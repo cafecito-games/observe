@@ -11,8 +11,9 @@ extension ObserveClient {
             switch output {
             case .ok(let response):
                 return try response.body.json
-            case .undocumented(let statusCode, _):
-                throw ObserveError.fromHTTPStatus(statusCode)
+            case .`default`(let statusCode, let response):
+                throw Self.problemError(
+                    statusCode: statusCode, problem: try? response.body.application_problem_plus_json)
             }
         }
     }
@@ -24,7 +25,9 @@ extension ObserveClient {
             case .ok(let response):
                 return .ready(try response.body.json)
             case .serviceUnavailable(let response):
-                return .notReady(try response.body.json)
+                return .notReady(try response.body.application_problem_plus_json)
+            case .internalServerError(let response):
+                throw Self.problemError(statusCode: 500, problem: try? response.body.application_problem_plus_json)
             case .undocumented(let statusCode, _):
                 throw ObserveError.fromHTTPStatus(statusCode)
             }
@@ -38,9 +41,11 @@ extension ObserveClient {
             case .ok(let response):
                 return try response.body.json
             case .unauthorized(let response):
-                throw ObserveError.unauthorized(statusCode: 401, message: try? response.body.json.error)
+                throw Self.problemError(statusCode: 401, problem: try? response.body.application_problem_plus_json)
+            case .forbidden(let response):
+                throw Self.problemError(statusCode: 403, problem: try? response.body.application_problem_plus_json)
             case .internalServerError(let response):
-                throw ObserveError.serverError(statusCode: 500, message: try? response.body.json.error)
+                throw Self.problemError(statusCode: 500, problem: try? response.body.application_problem_plus_json)
             case .undocumented(let statusCode, _):
                 throw ObserveError.fromHTTPStatus(statusCode)
             }
@@ -54,9 +59,11 @@ extension ObserveClient {
             case .ok(let response):
                 return try response.body.json
             case .unauthorized(let response):
-                throw ObserveError.unauthorized(statusCode: 401, message: try? response.body.json.error)
+                throw Self.problemError(statusCode: 401, problem: try? response.body.application_problem_plus_json)
+            case .forbidden(let response):
+                throw Self.problemError(statusCode: 403, problem: try? response.body.application_problem_plus_json)
             case .internalServerError(let response):
-                throw ObserveError.serverError(statusCode: 500, message: try? response.body.json.error)
+                throw Self.problemError(statusCode: 500, problem: try? response.body.application_problem_plus_json)
             case .undocumented(let statusCode, _):
                 throw ObserveError.fromHTTPStatus(statusCode)
             }
@@ -72,9 +79,13 @@ extension ObserveClient {
             case .ok(let response):
                 return try response.body.json
             case .unauthorized(let response):
-                throw ObserveError.unauthorized(statusCode: 401, message: try? response.body.json.error)
+                throw Self.problemError(statusCode: 401, problem: try? response.body.application_problem_plus_json)
+            case .forbidden(let response):
+                throw Self.problemError(statusCode: 403, problem: try? response.body.application_problem_plus_json)
+            case .unprocessableContent(let response):
+                throw Self.problemError(statusCode: 422, problem: try? response.body.application_problem_plus_json)
             case .internalServerError(let response):
-                throw ObserveError.serverError(statusCode: 500, message: try? response.body.json.error)
+                throw Self.problemError(statusCode: 500, problem: try? response.body.application_problem_plus_json)
             case .undocumented(let statusCode, _):
                 throw ObserveError.fromHTTPStatus(statusCode)
             }
@@ -90,11 +101,15 @@ extension ObserveClient {
             case .ok(let response):
                 return try response.body.json
             case .badRequest(let response):
-                throw ObserveError.badRequest(statusCode: 400, message: try? response.body.json.error)
+                throw Self.problemError(statusCode: 400, problem: try? response.body.application_problem_plus_json)
             case .unauthorized(let response):
-                throw ObserveError.unauthorized(statusCode: 401, message: try? response.body.json.error)
+                throw Self.problemError(statusCode: 401, problem: try? response.body.application_problem_plus_json)
+            case .forbidden(let response):
+                throw Self.problemError(statusCode: 403, problem: try? response.body.application_problem_plus_json)
+            case .unprocessableContent(let response):
+                throw Self.problemError(statusCode: 422, problem: try? response.body.application_problem_plus_json)
             case .internalServerError(let response):
-                throw ObserveError.serverError(statusCode: 500, message: try? response.body.json.error)
+                throw Self.problemError(statusCode: 500, problem: try? response.body.application_problem_plus_json)
             case .undocumented(let statusCode, _):
                 throw ObserveError.fromHTTPStatus(statusCode)
             }
@@ -110,11 +125,15 @@ extension ObserveClient {
             case .ok(let response):
                 return try response.body.json
             case .badRequest(let response):
-                throw ObserveError.badRequest(statusCode: 400, message: try? response.body.json.error)
+                throw Self.problemError(statusCode: 400, problem: try? response.body.application_problem_plus_json)
             case .unauthorized(let response):
-                throw ObserveError.unauthorized(statusCode: 401, message: try? response.body.json.error)
+                throw Self.problemError(statusCode: 401, problem: try? response.body.application_problem_plus_json)
+            case .forbidden(let response):
+                throw Self.problemError(statusCode: 403, problem: try? response.body.application_problem_plus_json)
+            case .unprocessableContent(let response):
+                throw Self.problemError(statusCode: 422, problem: try? response.body.application_problem_plus_json)
             case .internalServerError(let response):
-                throw ObserveError.serverError(statusCode: 500, message: try? response.body.json.error)
+                throw Self.problemError(statusCode: 500, problem: try? response.body.application_problem_plus_json)
             case .undocumented(let statusCode, _):
                 throw ObserveError.fromHTTPStatus(statusCode)
             }
@@ -142,11 +161,15 @@ extension ObserveClient {
             case .ok(let response):
                 return try response.body.json
             case .badRequest(let response):
-                throw ObserveError.badRequest(statusCode: 400, message: try? response.body.json.error)
+                throw Self.problemError(statusCode: 400, problem: try? response.body.application_problem_plus_json)
             case .unauthorized(let response):
-                throw ObserveError.unauthorized(statusCode: 401, message: try? response.body.json.error)
+                throw Self.problemError(statusCode: 401, problem: try? response.body.application_problem_plus_json)
+            case .forbidden(let response):
+                throw Self.problemError(statusCode: 403, problem: try? response.body.application_problem_plus_json)
+            case .unprocessableContent(let response):
+                throw Self.problemError(statusCode: 422, problem: try? response.body.application_problem_plus_json)
             case .internalServerError(let response):
-                throw ObserveError.serverError(statusCode: 500, message: try? response.body.json.error)
+                throw Self.problemError(statusCode: 500, problem: try? response.body.application_problem_plus_json)
             case .undocumented(let statusCode, _):
                 throw ObserveError.fromHTTPStatus(statusCode)
             }
@@ -160,19 +183,23 @@ extension ObserveClient {
         try await perform {
             let output = try await self.generatedClient.getIssue(
                 path: Operations.getIssue.Input.Path(group_id: groupID),
-                query: Operations.getIssue.Input.Query(limit: limit)
+                query: Operations.getIssue.Input.Query(limit: limit.map(Int64.init))
             )
             switch output {
             case .ok(let response):
                 return try response.body.json
             case .badRequest(let response):
-                throw ObserveError.badRequest(statusCode: 400, message: try? response.body.json.error)
+                throw Self.problemError(statusCode: 400, problem: try? response.body.application_problem_plus_json)
             case .unauthorized(let response):
-                throw ObserveError.unauthorized(statusCode: 401, message: try? response.body.json.error)
+                throw Self.problemError(statusCode: 401, problem: try? response.body.application_problem_plus_json)
+            case .forbidden(let response):
+                throw Self.problemError(statusCode: 403, problem: try? response.body.application_problem_plus_json)
             case .notFound(let response):
-                throw ObserveError.notFound(message: try? response.body.json.error)
+                throw Self.problemError(statusCode: 404, problem: try? response.body.application_problem_plus_json)
+            case .unprocessableContent(let response):
+                throw Self.problemError(statusCode: 422, problem: try? response.body.application_problem_plus_json)
             case .internalServerError(let response):
-                throw ObserveError.serverError(statusCode: 500, message: try? response.body.json.error)
+                throw Self.problemError(statusCode: 500, problem: try? response.body.application_problem_plus_json)
             case .undocumented(let statusCode, _):
                 throw ObserveError.fromHTTPStatus(statusCode)
             }
@@ -181,7 +208,7 @@ extension ObserveClient {
 
     internal func patchIssue(
         groupID: String,
-        status: Components.Schemas.IssueStatus
+        status: Components.Schemas.UpdateIssueStatusRequest.statusPayload
     ) async throws -> Components.Schemas.IssueGroup {
         try await perform {
             let output = try await self.generatedClient.patchIssue(
@@ -192,15 +219,19 @@ extension ObserveClient {
             case .ok(let response):
                 return try response.body.json
             case .badRequest(let response):
-                throw ObserveError.badRequest(statusCode: 400, message: try? response.body.json.error)
+                throw Self.problemError(statusCode: 400, problem: try? response.body.application_problem_plus_json)
             case .unauthorized(let response):
-                throw ObserveError.unauthorized(statusCode: 401, message: try? response.body.json.error)
+                throw Self.problemError(statusCode: 401, problem: try? response.body.application_problem_plus_json)
+            case .forbidden(let response):
+                throw Self.problemError(statusCode: 403, problem: try? response.body.application_problem_plus_json)
             case .notFound(let response):
-                throw ObserveError.notFound(message: try? response.body.json.error)
+                throw Self.problemError(statusCode: 404, problem: try? response.body.application_problem_plus_json)
             case .contentTooLarge(let response):
-                throw ObserveError.badRequest(statusCode: 413, message: try? response.body.json.error)
+                throw Self.problemError(statusCode: 413, problem: try? response.body.application_problem_plus_json)
+            case .unprocessableContent(let response):
+                throw Self.problemError(statusCode: 422, problem: try? response.body.application_problem_plus_json)
             case .internalServerError(let response):
-                throw ObserveError.serverError(statusCode: 500, message: try? response.body.json.error)
+                throw Self.problemError(statusCode: 500, problem: try? response.body.application_problem_plus_json)
             case .undocumented(let statusCode, _):
                 throw ObserveError.fromHTTPStatus(statusCode)
             }
@@ -216,13 +247,17 @@ extension ObserveClient {
             case .ok(let response):
                 return try response.body.json
             case .badRequest(let response):
-                throw ObserveError.badRequest(statusCode: 400, message: try? response.body.json.error)
+                throw Self.problemError(statusCode: 400, problem: try? response.body.application_problem_plus_json)
             case .unauthorized(let response):
-                throw ObserveError.unauthorized(statusCode: 401, message: try? response.body.json.error)
+                throw Self.problemError(statusCode: 401, problem: try? response.body.application_problem_plus_json)
+            case .forbidden(let response):
+                throw Self.problemError(statusCode: 403, problem: try? response.body.application_problem_plus_json)
             case .notFound(let response):
-                throw ObserveError.notFound(message: try? response.body.json.error)
+                throw Self.problemError(statusCode: 404, problem: try? response.body.application_problem_plus_json)
+            case .unprocessableContent(let response):
+                throw Self.problemError(statusCode: 422, problem: try? response.body.application_problem_plus_json)
             case .internalServerError(let response):
-                throw ObserveError.serverError(statusCode: 500, message: try? response.body.json.error)
+                throw Self.problemError(statusCode: 500, problem: try? response.body.application_problem_plus_json)
             case .undocumented(let statusCode, _):
                 throw ObserveError.fromHTTPStatus(statusCode)
             }
@@ -232,125 +267,36 @@ extension ObserveClient {
     internal func getAttachment(
         eventID: String,
         name: String
-    ) async throws -> Operations.getAttachment.Output.Ok {
+    ) async throws -> Operations.getEventAttachment.Output.Ok {
         try await perform {
-            let output = try await self.generatedClient.getAttachment(
-                path: Operations.getAttachment.Input.Path(event_id: eventID, name: name)
+            let output = try await self.generatedClient.getEventAttachment(
+                path: Operations.getEventAttachment.Input.Path(event_id: eventID, name: name)
             )
             switch output {
             case .ok(let response):
                 return response
             case .badRequest(let response):
-                throw ObserveError.badRequest(statusCode: 400, message: try? response.body.json.error)
+                throw Self.problemError(statusCode: 400, problem: try? response.body.application_problem_plus_json)
             case .unauthorized(let response):
-                throw ObserveError.unauthorized(statusCode: 401, message: try? response.body.json.error)
+                throw Self.problemError(statusCode: 401, problem: try? response.body.application_problem_plus_json)
+            case .forbidden(let response):
+                throw Self.problemError(statusCode: 403, problem: try? response.body.application_problem_plus_json)
             case .notFound(let response):
-                throw ObserveError.notFound(message: try? response.body.json.error)
+                throw Self.problemError(statusCode: 404, problem: try? response.body.application_problem_plus_json)
+            case .unprocessableContent(let response):
+                throw Self.problemError(statusCode: 422, problem: try? response.body.application_problem_plus_json)
             case .internalServerError(let response):
-                throw ObserveError.serverError(statusCode: 500, message: try? response.body.json.error)
+                throw Self.problemError(statusCode: 500, problem: try? response.body.application_problem_plus_json)
             case .undocumented(let statusCode, _):
                 throw ObserveError.fromHTTPStatus(statusCode)
             }
         }
     }
 
-    internal func queryFeedback(
-        query: Operations.queryFeedback.Input.Query = Operations.queryFeedback.Input.Query()
-    ) async throws -> Components.Schemas.FeedbackListResponse {
-        try await perform {
-            let output = try await self.generatedClient.queryFeedback(query: query)
-            switch output {
-            case .ok(let response):
-                return try response.body.json
-            case .badRequest(let response):
-                throw ObserveError.badRequest(statusCode: 400, message: try? response.body.json.error)
-            case .unauthorized(let response):
-                throw ObserveError.unauthorized(statusCode: 401, message: try? response.body.json.error)
-            case .internalServerError(let response):
-                throw ObserveError.serverError(statusCode: 500, message: try? response.body.json.error)
-            case .undocumented(let statusCode, _):
-                throw ObserveError.fromHTTPStatus(statusCode)
-            }
-        }
-    }
-
-    internal func queryTransactions(
-        query: Operations.queryTransactions.Input.Query = Operations.queryTransactions.Input.Query()
-    ) async throws -> Components.Schemas.TransactionListResponse {
-        try await perform {
-            let output = try await self.generatedClient.queryTransactions(query: query)
-            switch output {
-            case .ok(let response):
-                return try response.body.json
-            case .badRequest(let response):
-                throw ObserveError.badRequest(statusCode: 400, message: try? response.body.json.error)
-            case .unauthorized(let response):
-                throw ObserveError.unauthorized(statusCode: 401, message: try? response.body.json.error)
-            case .internalServerError(let response):
-                throw ObserveError.serverError(statusCode: 500, message: try? response.body.json.error)
-            case .undocumented(let statusCode, _):
-                throw ObserveError.fromHTTPStatus(statusCode)
-            }
-        }
-    }
-
-    internal func getTrace(traceID: String) async throws -> Components.Schemas.TraceBundle {
-        try await perform {
-            let output = try await self.generatedClient.getTrace(
-                path: Operations.getTrace.Input.Path(trace_id: traceID)
-            )
-            switch output {
-            case .ok(let response):
-                return try response.body.json
-            case .badRequest(let response):
-                throw ObserveError.badRequest(statusCode: 400, message: try? response.body.json.error)
-            case .unauthorized(let response):
-                throw ObserveError.unauthorized(statusCode: 401, message: try? response.body.json.error)
-            case .internalServerError(let response):
-                throw ObserveError.serverError(statusCode: 500, message: try? response.body.json.error)
-            case .undocumented(let statusCode, _):
-                throw ObserveError.fromHTTPStatus(statusCode)
-            }
-        }
-    }
-
-    internal func querySessions(
-        query: Operations.querySessions.Input.Query = Operations.querySessions.Input.Query()
-    ) async throws -> Components.Schemas.SessionListResponse {
-        try await perform {
-            let output = try await self.generatedClient.querySessions(query: query)
-            switch output {
-            case .ok(let response):
-                return try response.body.json
-            case .badRequest(let response):
-                throw ObserveError.badRequest(statusCode: 400, message: try? response.body.json.error)
-            case .unauthorized(let response):
-                throw ObserveError.unauthorized(statusCode: 401, message: try? response.body.json.error)
-            case .internalServerError(let response):
-                throw ObserveError.serverError(statusCode: 500, message: try? response.body.json.error)
-            case .undocumented(let statusCode, _):
-                throw ObserveError.fromHTTPStatus(statusCode)
-            }
-        }
-    }
-
-    internal func getAlerts(limit: Int? = nil) async throws -> Components.Schemas.AlertsSnapshot {
-        try await perform {
-            let output = try await self.generatedClient.getAlerts(
-                query: Operations.getAlerts.Input.Query(limit: limit)
-            )
-            switch output {
-            case .ok(let response):
-                return try response.body.json
-            case .badRequest(let response):
-                throw ObserveError.badRequest(statusCode: 400, message: try? response.body.json.error)
-            case .unauthorized(let response):
-                throw ObserveError.unauthorized(statusCode: 401, message: try? response.body.json.error)
-            case .internalServerError(let response):
-                throw ObserveError.serverError(statusCode: 500, message: try? response.body.json.error)
-            case .undocumented(let statusCode, _):
-                throw ObserveError.fromHTTPStatus(statusCode)
-            }
-        }
+    internal static func problemError(
+        statusCode: Int,
+        problem: Components.Schemas.ErrorModel?
+    ) -> ObserveError {
+        ObserveError.fromHTTPStatus(statusCode, message: problem?.detail ?? problem?.title)
     }
 }

@@ -17,7 +17,7 @@ public enum ObserveWireDecoder: Sendable {
 
     public static func decodeReadiness(from data: Data, statusCode: Int = 200) throws -> ReadinessStatus {
         if statusCode == 503 {
-            return try decodeAndMap(data, as: Components.Schemas.NotReadyResponse.self) { dto in
+            return try decodeAndMap(data, as: Components.Schemas.ErrorModel.self) { dto in
                 DomainMapper.mapReadiness(.notReady(dto))
             }
         }

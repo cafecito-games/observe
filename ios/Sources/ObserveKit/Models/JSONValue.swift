@@ -153,6 +153,40 @@ public enum JSONValue: Sendable, Hashable, Codable {
         return try mapDictionary(container.value, typeName: typeName, field: field)
     }
 
+    internal static func mapOpenAPIValueDictionary(
+        _ dictionary: [String: OpenAPIValueContainer]?,
+        typeName: String,
+        field: String
+    ) throws -> [String: JSONValue] {
+        guard let dictionary else {
+            return [:]
+        }
+        var mapped: [String: JSONValue] = [:]
+        mapped.reserveCapacity(dictionary.count)
+        for (key, container) in dictionary {
+            mapped[key] = try mapAnySendable(container.value, typeName: typeName, field: "\(field).\(key)")
+        }
+        return mapped
+    }
+
+    internal static func mapOpenAPIValueObject(
+        _ container: OpenAPIValueContainer?,
+        typeName: String,
+        field: String
+    ) throws -> [String: JSONValue] {
+        guard let rawValue = container?.value, !(rawValue is NSNull) else {
+            return [:]
+        }
+        guard let dictionary = rawValue as? [String: (any Sendable)?] else {
+            throw MappingError(
+                typeName: typeName,
+                field: field,
+                reason: "expected JSON object"
+            )
+        }
+        return try mapDictionary(dictionary, typeName: typeName, field: field)
+    }
+
     private static func mapDictionary(
         _ dictionary: [String: (any Sendable)?],
         typeName: String,

@@ -6,7 +6,20 @@ import Foundation
 extension DomainMapper {
     // MARK: - Metrics
 
-    internal static func mapMetricType(_ dto: Components.Schemas.MetricType) -> MetricType {
+    internal static func mapMetricType(_ dto: Components.Schemas.MetricNameInfo._typePayload) -> MetricType {
+        switch dto {
+        case .counter:
+            return .counter
+        case .gauge:
+            return .gauge
+        case .distribution:
+            return .distribution
+        }
+    }
+
+    internal static func mapMetricSeriesType(
+        _ dto: Components.Schemas.MetricSeriesResult._typePayload
+    ) -> MetricType {
         switch dto {
         case .counter:
             return .counter
@@ -19,8 +32,8 @@ extension DomainMapper {
 
     internal static func mapMetricAggregationToWire(
         _ aggregation: MetricAggregation
-    ) -> Components.Schemas.MetricAggregation {
-        Components.Schemas.MetricAggregation(rawValue: aggregation.rawValue) ?? .avg
+    ) -> Operations.queryMetrics.Input.Query.aggPayloadPayload {
+        Operations.queryMetrics.Input.Query.aggPayloadPayload(rawValue: aggregation.rawValue) ?? .avg
     }
 
     internal static func mapMetricNameInfo(_ dto: Components.Schemas.MetricNameInfo) throws -> MetricNameInfo {
@@ -29,7 +42,7 @@ extension DomainMapper {
             name: try requireNonEmpty(dto.name, typeName: "MetricNameInfo", field: "name"),
             type: mapMetricType(dto._type),
             unit: optionalNonEmpty(dto.unit),
-            seriesCount: try requireNonNegative(dto.series, typeName: "MetricNameInfo", field: "series"),
+            seriesCount: try requireNonNegativeInt(dto.series, typeName: "MetricNameInfo", field: "series"),
             attributes: dto.attributes?.additionalProperties ?? [:]
         )
     }
@@ -61,7 +74,7 @@ extension DomainMapper {
         }
         return MetricSeries(
             name: try requireNonEmpty(dto.name, typeName: "MetricSeries", field: "name"),
-            type: mapMetricType(dto._type),
+            type: mapMetricSeriesType(dto._type),
             unit: optionalNonEmpty(dto.unit),
             labels: dto.labels?.additionalProperties ?? [:],
             points: try dto.points.map(mapMetricPoint),
@@ -95,8 +108,9 @@ extension DomainMapper {
     internal static func mapLogRecord(_ dto: Components.Schemas.LogRecord) throws -> LogRecord {
         let recordID = try optionalPositiveID(dto.id, typeName: "LogRecord", field: "id")
         let projectID = try requireNonEmpty(dto.project_id, typeName: "LogRecord", field: "project_id")
-        let level = try LogLevel.fromWire(level: dto.level, severity: dto.severity, typeName: "LogRecord")
-        let attributes = try JSONValue.mapOpenAPIObject(
+        let severity = try requireNonNegativeInt(dto.severity, typeName: "LogRecord", field: "severity")
+        let level = try LogLevel.fromWire(level: dto.level, severity: severity, typeName: "LogRecord")
+        let attributes = try JSONValue.mapOpenAPIValueDictionary(
             dto.attributes?.additionalProperties,
             typeName: "LogRecord",
             field: "attributes"
@@ -106,7 +120,7 @@ extension DomainMapper {
             timestamp: dto.timestamp,
             projectID: projectID,
             level: level,
-            severity: dto.severity,
+            severity: severity,
             service: optionalNonEmpty(dto.service),
             serverID: optionalNonEmpty(dto.server_id),
             environment: optionalNonEmpty(dto.environment),

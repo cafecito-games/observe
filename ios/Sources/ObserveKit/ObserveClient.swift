@@ -8,7 +8,7 @@ import OpenAPIRuntime
 /// Readiness outcome returned by `GET /v1/readyz`.
 internal enum ReadyzStatus: Sendable, Equatable {
     case ready(Components.Schemas.ReadyResponse)
-    case notReady(Components.Schemas.NotReadyResponse)
+    case notReady(Components.Schemas.ErrorModel)
 }
 
 /// Actor wrapping the OpenAPI-generated Observe Query API client.

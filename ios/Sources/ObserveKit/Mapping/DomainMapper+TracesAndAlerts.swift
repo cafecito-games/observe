@@ -12,8 +12,8 @@ extension DomainMapper {
         let durationMilliseconds = try requireNonNegativeFiniteDuration(dto.duration_ms)
         let service = optionalNonEmpty(dto.service)
         let traceID = try requireNonEmpty(dto.trace_id, typeName: "TransactionRecord", field: "trace_id")
-        let payload = try JSONValue.mapOpenAPIObject(
-            dto.payload?.additionalProperties,
+        let payload = try JSONValue.mapOpenAPIValueObject(
+            dto.payload,
             typeName: "TransactionRecord",
             field: "payload"
         )
@@ -39,7 +39,7 @@ extension DomainMapper {
             serverID: optionalNonEmpty(dto.server_id),
             environment: optionalNonEmpty(dto.environment),
             release: optionalNonEmpty(dto.release),
-            spanCount: try requireNonNegative(dto.span_count, typeName: "TransactionRecord", field: "span_count"),
+            spanCount: try requireNonNegativeInt(dto.span_count, typeName: "TransactionRecord", field: "span_count"),
             spans: try extractSpans(from: payload, defaultTraceID: traceID, defaultService: service),
             tags: dto.tags?.additionalProperties ?? [:],
             payload: payload
@@ -97,7 +97,29 @@ extension DomainMapper {
 
     // MARK: - Alerts
 
-    internal static func mapAlertStatus(_ dto: Components.Schemas.AlertStatus) -> AlertStatus {
+    internal static func mapAlertStatus(_ dto: Components.Schemas.AlertState.statePayload) -> AlertStatus {
+        switch dto {
+        case .ok:
+            return .ok
+        case .pending:
+            return .pending
+        case .firing:
+            return .firing
+        }
+    }
+
+    internal static func mapAlertStatus(_ dto: Components.Schemas.AlertTransition.from_statePayload) -> AlertStatus {
+        switch dto {
+        case .ok:
+            return .ok
+        case .pending:
+            return .pending
+        case .firing:
+            return .firing
+        }
+    }
+
+    internal static func mapAlertStatus(_ dto: Components.Schemas.AlertTransition.to_statePayload) -> AlertStatus {
         switch dto {
         case .ok:
             return .ok
