@@ -108,6 +108,11 @@ profiles:
 	assert.Empty(t, stdout)
 	assert.Contains(t, stderr, `profile "missing" is not configured`)
 
+	code, stdout, stderr = execCLI(t, "stats", "--profile=", "--json")
+	assert.Equal(t, exitCodeUsage, code)
+	assert.Empty(t, stdout)
+	assert.Contains(t, stderr, "profile name must not be empty")
+
 	code, stdout, stderr = execCLI(t, "configure", "--profile", "bad name", "--url", srv.URL)
 	assert.Equal(t, exitCodeUsage, code)
 	assert.Empty(t, stdout)

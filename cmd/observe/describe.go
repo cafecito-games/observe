@@ -101,6 +101,8 @@ func buildDescribeSchema(root *cobra.Command) describeSchema {
 			"usage_error": exitCodeUsage,
 		},
 		EnvironmentVars: []string{
+			envObserveConfigFile,
+			envObserveProfile,
 			envObserveURL,
 			envObserveToken,
 			envObserveDSN,

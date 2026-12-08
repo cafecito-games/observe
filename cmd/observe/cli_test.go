@@ -93,6 +93,8 @@ func TestVersionAndDescribeJSON(t *testing.T) {
 	assert.Contains(t, schema.MetricAggregations, "rate")
 	assert.Contains(t, schema.TimeRangeFormats.DurationExamples, "7d")
 	assert.Contains(t, schema.TimeRangeFormats.DurationExamples, "2w")
+	assert.Contains(t, schema.EnvironmentVars, envObserveProfile)
+	assert.Contains(t, schema.EnvironmentVars, envObserveConfigFile)
 
 	cmdPaths := make([]string, 0, len(schema.Commands))
 	for _, entry := range schema.Commands {

@@ -182,6 +182,9 @@ func (app *cliApp) listConnectionProfiles(cmd *cobra.Command) error {
 }
 
 func (app *cliApp) applyConnectionProfile() error {
+	if app.profileChosen && strings.TrimSpace(app.profile) == "" {
+		return usageError("profile name must not be empty")
+	}
 	if app.urlOverride && app.tokenOverride && !app.profileChosen {
 		return nil
 	}

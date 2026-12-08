@@ -389,7 +389,8 @@ and JSON always goes to stdout while logs always go to stderr.
 ### CLI connection profiles
 
 Connection profiles live in `~/.config/observe/config.yaml` (or the platform user config directory).
-The first configured profile becomes the default; pass `--default` later to change it:
+Set `OBSERVE_CONFIG_FILE` to override that path. The first configured profile becomes the default;
+pass `--default` later to change it:
 
 ```sh
 observe configure --profile region-01 --default \
