@@ -299,6 +299,7 @@ func TestEnrollReachabilityChecksAndAdvertiseURLOverride(t *testing.T) {
 		"http://app.localhost:8081",
 		"http://[::1]:8081",
 		"http://0.0.0.0:8081",
+		"http://0.1.2.3:8081",
 		"http://[::]:8081",
 		"http://mybox.local:8081",
 		"http://mybox.local.:8081",
@@ -306,6 +307,23 @@ func TestEnrollReachabilityChecksAndAdvertiseURLOverride(t *testing.T) {
 		"http://169.254.169.254:8081",
 		"http://[fe80::1]:8081",
 		"http://[::ffff:127.0.0.1]:8081",
+		"http://192.0.0.1:8081",
+		"http://192.0.2.10:8081",
+		"http://192.88.99.1:8081",
+		"http://198.18.0.5:8081",
+		"http://198.19.255.1:8081",
+		"http://198.51.100.42:8081",
+		"http://203.0.113.9:8081",
+		"http://240.0.0.1:8081",
+		"http://255.255.255.255:8081",
+		"http://[::ffff:192.0.2.10]:8081",
+		"http://[::ffff:198.18.0.5]:8081",
+		"http://[::ffff:240.0.0.1]:8081",
+		"http://[100::1]:8081",
+		"http://[64:ff9b:1::1]:8081",
+		"http://[2001:2::1]:8081",
+		"http://[2001:db8::1]:8081",
+		"http://[2001:db8::1%25eth0]:8081",
 	}
 
 	for _, candidate := range unreachableCandidates {
@@ -349,8 +367,13 @@ func TestEnrollReachabilityChecksAndAdvertiseURLOverride(t *testing.T) {
 		"https://observe.example.com:8443",
 		"http://100.64.0.9:8081",
 		"http://192.168.1.50:8081",
+		"http://172.16.0.10:8081",
 		"http://10.0.0.5:8081",
+		"https://93.184.216.34:8443",
 		"http://[fd7a:115c:a1e0::1]:8081",
+		"http://[fc00::1]:8081",
+		"https://[2606:4700:4700::1111]:8443",
+		"http://[::ffff:192.168.1.50]:8081",
 	}
 
 	for _, candidate := range reachableCandidates {
@@ -387,16 +410,18 @@ func TestEnrollReachabilityChecksAndAdvertiseURLOverride(t *testing.T) {
 		require.NoError(t, json.Unmarshal([]byte(stdout), &out))
 		assert.Equal(t, "https://phone.example.com:8443", out.AdvertisedURL)
 
-		// Explicit --advertise-url also overrides loopback check if intentionally supplied.
-		code, stdout, stderr = execCLI(t,
-			"--url", srv.URL,
-			"--admin-token", adminToken,
-			"enroll", "--advertise-url", "http://127.0.0.1:8081", "--json",
-		)
-		require.Equal(t, exitCodeOK, code, "stderr=%s", stderr)
-		assert.Empty(t, stderr)
-		require.NoError(t, json.Unmarshal([]byte(stdout), &out))
-		assert.Equal(t, "http://127.0.0.1:8081", out.AdvertisedURL)
+		// Explicit --advertise-url also overrides loopback and reserved-range checks if intentionally supplied.
+		for _, forcedURL := range []string{"http://127.0.0.1:8081", "http://192.0.2.10:8081", "http://[2001:db8::1]:8081"} {
+			code, stdout, stderr = execCLI(t,
+				"--url", srv.URL,
+				"--admin-token", adminToken,
+				"enroll", "--advertise-url", forcedURL, "--json",
+			)
+			require.Equal(t, exitCodeOK, code, "stderr=%s", stderr)
+			assert.Empty(t, stderr)
+			require.NoError(t, json.Unmarshal([]byte(stdout), &out))
+			assert.Equal(t, forcedURL, out.AdvertisedURL)
+		}
 	})
 
 	t.Run("invalid advertise-url fails before any HTTP call", func(t *testing.T) {

@@ -34,9 +34,28 @@ const (
 	maxDevicesErrorBodyBytes  = 64 << 10
 )
 
+type reservedPrefixRule struct {
+	prefix netip.Prefix
+	label  string
+}
+
 var (
-	zeroNetworkPrefix    = netip.MustParsePrefix("0.0.0.0/8")
 	limitedBroadcastAddr = netip.AddrFrom4([4]byte{255, 255, 255, 255})
+
+	reservedNonRoutablePrefixes = []reservedPrefixRule{
+		{prefix: netip.MustParsePrefix("0.0.0.0/8"), label: "unspecified \"this network\" range 0.0.0.0/8"},
+		{prefix: netip.MustParsePrefix("192.0.0.0/24"), label: "IETF protocol assignment range 192.0.0.0/24"},
+		{prefix: netip.MustParsePrefix("192.0.2.0/24"), label: "RFC 5737 documentation range 192.0.2.0/24"},
+		{prefix: netip.MustParsePrefix("192.88.99.0/24"), label: "deprecated 6to4 relay anycast range 192.88.99.0/24"},
+		{prefix: netip.MustParsePrefix("198.18.0.0/15"), label: "RFC 2544 benchmarking range 198.18.0.0/15"},
+		{prefix: netip.MustParsePrefix("198.51.100.0/24"), label: "RFC 5737 documentation range 198.51.100.0/24"},
+		{prefix: netip.MustParsePrefix("203.0.113.0/24"), label: "RFC 5737 documentation range 203.0.113.0/24"},
+		{prefix: netip.MustParsePrefix("240.0.0.0/4"), label: "reserved Class E range 240.0.0.0/4"},
+		{prefix: netip.MustParsePrefix("100::/64"), label: "RFC 6666 discard-only range 100::/64"},
+		{prefix: netip.MustParsePrefix("64:ff9b:1::/48"), label: "RFC 8215 local-use translation range 64:ff9b:1::/48"},
+		{prefix: netip.MustParsePrefix("2001:2::/48"), label: "RFC 5180 benchmarking range 2001:2::/48"},
+		{prefix: netip.MustParsePrefix("2001:db8::/32"), label: "RFC 3849 documentation range 2001:db8::/32"},
+	}
 )
 
 type enrollJSONOutput struct {
@@ -290,12 +309,19 @@ func unreachableHostReason(host string) string {
 		switch {
 		case address.IsLoopback():
 			return fmt.Sprintf("loopback address %q refers to the phone itself, not your Observe server", address.String())
-		case address.IsUnspecified(), address.Is4() && zeroNetworkPrefix.Contains(address):
+		case address.IsUnspecified():
 			return fmt.Sprintf("unspecified address %q is not reachable from another device", address.String())
 		case address.IsLinkLocalUnicast(), address.IsLinkLocalMulticast():
 			return fmt.Sprintf("link-local IP %q is not routable from another device", address.String())
 		case address.IsMulticast(), address == limitedBroadcastAddr:
 			return fmt.Sprintf("non-unicast address %q is not reachable from another device", address.String())
+		case address.Zone() != "":
+			return fmt.Sprintf("zone-scoped address %q is local to this host and not reachable from another device", address.String())
+		}
+		for _, rule := range reservedNonRoutablePrefixes {
+			if rule.prefix.Contains(address) {
+				return fmt.Sprintf("reserved address %q (%s) is not reachable from another device", address.String(), rule.label)
+			}
 		}
 	}
 	return ""
