@@ -22,16 +22,21 @@ restarts. Scout fills exactly that gap and nothing more.
 - Cover a Linux box with ~25–35 well-chosen series, inside the ~100–130 series/server budget that
   `SPEC.md` sizes the $5/mo VM around.
 - Tail log files with correct rotation handling and at-least-once delivery.
+- Bridge the existing Prometheus exporter ecosystem into Observe by scraping `/metrics` endpoints
+  and translating them, so services like Postgres and Redis are reachable without per-service code.
 - Install and upgrade as a native package with a hardened `systemd` unit.
 - Stay pure Go, `CGO_ENABLED=0`, consistent with every other runtime component.
 
 ### Non-Goals
 
-- **A plugin system.** Scout must never grow toward Telegraf. If a deployment needs hundreds of
-  metrics or arbitrary inputs, the answer is `node_exporter` plus a future Prometheus scrape input,
-  not extensibility inside scout.
-- **Prometheus `/metrics` scraping.** Deliberately deferred; there is no concrete need today, and it
-  is cleanly additive later.
+- **A plugin system or an extension API.** Scout must never grow toward Telegraf. The line is not
+  "only the host" — first-party collectors behind the `Sink` seam are fine, and the Prometheus
+  scrape input is precisely how breadth arrives without an input catalog. What scout must not grow
+  is a third-party extension interface, or N collectors where one bounded translator suffices.
+- **Service-specific drivers.** No database, cache, or broker client libraries. Measured: `pgx/v5`
+  with `pgxpool` is 9.1 MB stripped and 6 modules on its own — larger than the whole scout binary —
+  so bundling it would roughly double what ships to every host to serve a capability one host needs.
+  Service metrics arrive through the scrape input instead.
 - **journald reading.** There is no pure-Go journald reader — `coreos/go-systemd`'s `sdjournal`
   wraps `libsystemd` and requires CGO, and the binary journal format is not worth parsing by hand.
   Services that need journald either log to files or use `slogobserve` directly.
@@ -60,7 +65,7 @@ host.
 | Telegraf | Go | metrics (~193) | push, many | n/a | per-output buffer |
 | Netdata | C | metrics (~1833) | own store + UI | n/a | own database |
 | OTel Collector (contrib) | Go | hostmetrics + filelog | push OTLP | fingerprint | queue + retry |
-| **scout** | Go | ~30 metrics + files | push → Sentry envelope | **fingerprint + size** | metrics drop, logs pause |
+| **scout** | Go | ~30 metrics + files + scraped exporters | push → Sentry envelope | **fingerprint + size** | metrics drop, logs pause |
 
 **Why build rather than reuse.** Every agent above is more capable than scout. None of them can
 speak to Observe without a translation layer, and a Sentry-envelope bridge would be more code than
@@ -70,6 +75,11 @@ several hundred to over a thousand series per host against a budget sized for ~1
 
 The payoff is protocol fit and fleet coherence — one version, one config idiom, one install story as
 the server — not feature parity.
+
+Crucially, reuse and build are not exclusive here. The scrape input (§4) makes scout a translator in
+front of the existing exporter ecosystem, so `node_exporter`, `postgres_exporter`, and the rest stay
+available to anyone who wants them. Scout owns the host and the log files; everything else is
+borrowed and filtered.
 
 **What the field validates.** Nobody spools log *content* for file sources; they all persist only
 offsets, because the file on disk is already the buffer. Vector exposes our exact metrics-vs-logs
@@ -88,6 +98,7 @@ scout/
   cmd/observe-scout/       thin main: flags, signals, exit codes
   config/                  YAML load + fail-closed validate, env-referenced secrets
   collect/                 Collector interface + cpu, memory, load, disk, network, host
+  collect/promscrape/      Prometheus text-format parser and scrape Collector
   collect/delta/           monotonic-counter delta and reset detection
   tail/                    file tailer: fingerprinting, rotation, multiline, severity parse
   tail/checkpoint/         offset persistence, atomic tmp+rename
@@ -191,6 +202,63 @@ repeats. Unbounded churn is the one way a 30-series agent becomes a 3,000-series
 The run loop calls each collector with its own recovered panic boundary, its own timeout, and its
 own error counter published as `host.scout.collector_errors{collector}`. A host with an unreadable
 NFS mount still reports CPU.
+
+### Prometheus scrape input
+
+A `Collector` that fetches Prometheus text-format `/metrics` endpoints and republishes them as
+Observe metrics. This is how service metrics — Postgres, Redis, nginx, or any first-party service
+already exposing `/metrics` — reach Observe, without scout holding a single service driver.
+
+```yaml
+metrics:
+  scrape:
+    - name: postgres
+      url: http://127.0.0.1:9187/metrics
+      service: postgres
+      interval: 30s
+      allow:                                  # REQUIRED; no implicit "scrape everything"
+        - pg_up
+        - pg_stat_database_numbackends
+        - pg_stat_database_xact_commit
+        - pg_stat_database_xact_rollback
+        - pg_stat_database_blks_hit
+        - pg_stat_database_blks_read
+        - pg_stat_database_deadlocks
+        - pg_database_size_bytes
+        - pg_stat_replication_lag_bytes
+      keep_labels: [datname, state]           # all other labels are dropped
+```
+
+**Design properties that make this a bounded feature rather than a plugin slope:**
+
+- **One translator, not N collectors.** Every current and future exporter is covered by the same
+  ~150 lines. Prometheus text format is parseable with stdlib alone — **zero new dependencies.**
+- **It reuses `collect/delta` unchanged.** Prometheus counters are monotonic and Observe counters
+  are deltas — the identical problem the network and disk collectors already solve. Reset detection
+  comes free from a package the design already has.
+- **`allow` is mandatory and has no wildcard default.** A config with a `scrape` entry and no
+  `allow` list fails validation. This is load-bearing, not hygiene: `postgres_exporter`'s own
+  tracker carries "pg_stat_statement metrics have unreasonable cardinality" (#549), and unfiltered
+  exporters emit several hundred to over a thousand series — the same budget violation that rules
+  out pointing `node_exporter` at Observe directly.
+- **`keep_labels` is an allowlist too.** Exporter labels are the other unbounded axis; dropping all
+  but the named ones prevents per-query or per-connection label churn.
+
+**Type mapping.** Gauge → gauge. Counter → delta via `collect/delta`. Untyped → gauge. Histogram
+and summary: publish `_sum` and `_count` as counters and **ignore buckets and quantiles** in v1 —
+Observe computes quantiles from DDSketch on its own ingest path, so pre-bucketed Prometheus
+histograms have no faithful target. This costs almost nothing for the exporters that matter, since
+`postgres_exporter` and friends emit nearly all gauges and counters.
+
+**Deployment shape.** Scrape targets are *not* per-host fan-out. Host metrics are inherently one
+instance per box; a service exporter needs exactly one scraper anywhere with network reach. Scrape
+config therefore belongs to a single designated scout instance (typically the one on the service's
+own host, scraping `127.0.0.1`), never to the default per-host config shipped by the package.
+
+**Relationship to `SPEC.md`.** This does not reopen the "no Prometheus remote-write, no OTLP"
+non-goal. Scout pulls and translates at the edge; the server's ingest path is untouched and still
+speaks only Sentry envelopes. The entire Prometheus exporter ecosystem becomes usable with Observe
+without the server learning a second protocol.
 
 ---
 
@@ -370,6 +438,7 @@ existing onboarding pattern.
 | `collect/delta` | Table-driven: first sample, normal, reset, wrap, missing key |
 | `tail` | Temp-dir scenarios: append, rotate+recreate, truncate, rename, partial line at EOF, unreadable file, fingerprint collision |
 | `tail/checkpoint` | Atomic replace, corrupt file recovery, unknown-key pruning |
+| `collect/promscrape` | Golden parse of captured `postgres_exporter` and `node_exporter` output; allowlist and label filtering; counter delta reuse; malformed input; histogram and summary skipping |
 | `publish` | Recording sink; assert exact names, units, attributes |
 | End to end | `task scout:integration`, mirroring `internal/sdkintegration`: real binary, live server, read back through the Query API |
 
@@ -393,6 +462,12 @@ existing `sdk:*` lanes, and wired into `task ci`.
 
 None blocking. Deferred by decision, not by uncertainty:
 
-- Prometheus `/metrics` scrape input (§1 non-goals) — additive when a concrete need appears.
 - journald support — blocked on a pure-Go reader existing; a supervised `journalctl -o json` child
   process is the fallback if demand justifies it.
+- A declarative SQL collector as a sibling module (`scoutsql/` → `observe-scout-sql`), importing
+  scout's `collect`, `publish`, and `config` as a library so `pgx` stays isolated from the per-host
+  binary. This would trade breadth for curation: ~20 hand-chosen Postgres series and no foreign
+  process, against owning the SQL and the metric mapping permanently. Build it only if filtering
+  `postgres_exporter` proves insufficient or the extra process proves unacceptable — not before.
+- Prometheus histogram and summary buckets, if a scraped exporter ever emits something whose
+  distribution matters and cannot be re-derived from Observe's own DDSketch path.
