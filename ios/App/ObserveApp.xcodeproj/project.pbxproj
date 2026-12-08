@@ -8,10 +8,12 @@
 
 /* Begin PBXBuildFile section */
 		5BD337FFD850D34B71D7671A /* ObserveApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = E56135A9BAA4DC4C030595D3 /* ObserveApp.swift */; };
+		87809EFB3F64C6FE483C9EE3 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 083C39EE376A1D7E313F0161 /* Assets.xcassets */; };
 		CC844F683DE5A3ED9098632D /* ObserveFeatures in Frameworks */ = {isa = PBXBuildFile; productRef = 05311F881A7248FAFFFCC40D /* ObserveFeatures */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
+		083C39EE376A1D7E313F0161 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		6F4B72B194B14287B8082E7E /* ios */ = {isa = PBXFileReference; lastKnownFileType = folder; name = ios; path = ..; sourceTree = SOURCE_ROOT; };
 		E3CBAB36C71A7E3AA75C97D1 /* ObserveApp.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = ObserveApp.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		E56135A9BAA4DC4C030595D3 /* ObserveApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ObserveApp.swift; sourceTree = "<group>"; };
@@ -33,9 +35,18 @@
 			isa = PBXGroup;
 			children = (
 				FAE6025B1BBF0590B733ED8C /* Packages */,
+				6D17E7054946C6A3087E8FFB /* Resources */,
 				6E0B441B8AB3422A1E12E7D1 /* Sources */,
 				FD1E78DF57E0223F89345AD1 /* Products */,
 			);
+			sourceTree = "<group>";
+		};
+		6D17E7054946C6A3087E8FFB /* Resources */ = {
+			isa = PBXGroup;
+			children = (
+				083C39EE376A1D7E313F0161 /* Assets.xcassets */,
+			);
+			path = Resources;
 			sourceTree = "<group>";
 		};
 		6E0B441B8AB3422A1E12E7D1 /* Sources */ = {
@@ -70,6 +81,7 @@
 			buildConfigurationList = 5D2AE7914DA96AB3BCA8C02B /* Build configuration list for PBXNativeTarget "ObserveApp" */;
 			buildPhases = (
 				F0002E348A2D4711576F44CC /* Sources */,
+				EDBF8BC994A4C0D58F04AF49 /* Resources */,
 				C794A8B1926AF9F5D7277D84 /* Frameworks */,
 			);
 			buildRules = (
@@ -121,6 +133,17 @@
 		};
 /* End PBXProject section */
 
+/* Begin PBXResourcesBuildPhase section */
+		EDBF8BC994A4C0D58F04AF49 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				87809EFB3F64C6FE483C9EE3 /* Assets.xcassets in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
 /* Begin PBXSourcesBuildPhase section */
 		F0002E348A2D4711576F44CC /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
@@ -140,6 +163,7 @@
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_CFBundleDisplayName = Observe;
+				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				INFOPLIST_KEY_NSCameraUsageDescription = "Observe uses the camera to scan the enrolment QR code from observe enroll --qr.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
@@ -192,6 +216,8 @@
 				CLANG_WARN_UNREACHABLE_CODE = YES;
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				CODE_SIGNING_ALLOWED = NO;
+				"CODE_SIGNING_ALLOWED[sdk=iphonesimulator*]" = NO;
+				CODE_SIGNING_REQUIRED = NO;
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
 				CURRENT_PROJECT_VERSION = 1;
@@ -232,9 +258,11 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_ENTITLEMENTS = ObserveApp.entitlements;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_CFBundleDisplayName = Observe;
+				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				INFOPLIST_KEY_NSCameraUsageDescription = "Observe uses the camera to scan the enrolment QR code from observe enroll --qr.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
@@ -286,7 +314,8 @@
 				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
 				CLANG_WARN_UNREACHABLE_CODE = YES;
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
-				CODE_SIGNING_ALLOWED = NO;
+				CODE_SIGNING_ALLOWED = YES;
+				"CODE_SIGNING_ALLOWED[sdk=iphonesimulator*]" = NO;
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
 				CURRENT_PROJECT_VERSION = 1;

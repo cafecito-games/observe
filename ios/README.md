@@ -22,9 +22,71 @@ Run from the repository root on macOS (Xcode 16+ / Swift 6+, Task, SwiftLint, Xc
 - `task ios:format` — formats all Swift files in `ios/` using `swift format`.
 - `task ios:format:check` — verifies Swift formatting without modifying files.
 - `task ios:project` — regenerates `ios/App/ObserveApp.xcodeproj` from `ios/App/project.yml`.
+- `task ios:fastlane:test` — syntax-checks Fastlane Ruby files and runs helper unit tests (no Apple credentials needed).
+- `task ios:fastlane:dry-run` — runs `fastlane ios dry_run` to validate the iOS SDK floor, AppIcon asset, Ruby syntax, and helper tests without Apple credentials.
+- `task ios:match:setup` — provisions or updates the App Store provisioning profile for `games.cafecito.platform.observe` in `cafecito-games/ios-certificates` (`readonly:false`) via Infisical.
+- `task ios:match:readonly` — syncs the App Store certificate and provisioning profile read-only via Infisical.
+- `task ios:match:refresh` — force-regenerates the App Store provisioning profile (`readonly:false force:true`) after an App ID capability change.
+- `task ios:testflight` — builds a signed Release `.ipa` and uploads **Observe GuardTower** (`games.cafecito.platform.observe`) to **internal TestFlight** via Infisical.
 - `task ios:fixtures` — starts a live `observe serve`, seeds known telemetry, and captures populated and empty JSON contract fixtures into `ios/Sources/ObserveTestKit/Fixtures/`.
 
-All `xcodebuild` commands write build products and SwiftPM caches to `ios/.build/DerivedData` (gitignored) instead of `~/Library/Developer/Xcode/DerivedData`, keeping worktrees self-contained.
+All `xcodebuild` commands and Fastlane archive/IPA outputs write to `ios/.build/` (`ios/.build/DerivedData` and `ios/.build/fastlane`, both gitignored) instead of `~/Library/Developer/Xcode/DerivedData`, keeping worktrees self-contained.
+
+## TestFlight Publishing (Internal Only)
+
+**Observe GuardTower** (`games.cafecito.platform.observe`) is distributed to **internal TestFlight testers only**. `ios/fastlane/Fastfile` sets `distribute_external: false`, `notify_external_testers: false`, and `skip_waiting_for_build_processing: true`, and never attaches external beta groups.
+
+### Prerequisites
+
+- Xcode 26+ (iPhoneOS SDK 26.0+, enforced by `ObserveFastlane::MIN_IOS_SDK_VERSION` in `ios/fastlane/release_helpers.rb`)
+- Fastlane (`ios/fastlane/.fastlane-version` pins the CI version), XcodeGen, and the Infisical CLI (`brew install infisical/get-cli/infisical`)
+- SSH access to `git@github.com:cafecito-games/ios-certificates.git` (or override via `MATCH_GIT_URL`)
+- Infisical credentials available via the Cafecito credential bridge (`~/.uzir/infisical-env.sh uzirctl`) or exported in the environment (`INFISICAL_PROJECT_ID` + `INFISICAL_CLIENT_ID`/`INFISICAL_CLIENT_SECRET` or `INFISICAL_TOKEN`)
+
+### Infisical Secret Layout
+
+`ios/scripts/with-ios-secrets.sh` loads secrets via `infisical run` from environment `prod`, path `/client/ios` (overridable via `OBSERVE_INFISICAL_PROJECT_ID`, `OBSERVE_INFISICAL_ENV`, and `OBSERVE_INFISICAL_PATH`):
+
+| Infisical key (`/client/ios`) | Fastlane / CI env var | Notes |
+| --- | --- | --- |
+| `appstore_connect_key_id` | `APP_STORE_CONNECT_API_KEY_ID` | App Store Connect Team API Key ID |
+| `appstore_connect_issuer_id` | `APP_STORE_CONNECT_API_KEY_ISSUER_ID` | App Store Connect Issuer UUID |
+| `appstore_connect_private_key_base64` | `APP_STORE_CONNECT_API_KEY_CONTENT` / `APP_STORE_CONNECT_API_KEY_P8` | Base64-encoded `.p8` key (kept in memory locally; mode-0600 temp file in CI) |
+| `match_password` | `MATCH_PASSWORD` | Passphrase decrypting `cafecito-games/ios-certificates` |
+| `match_ssh_private_key_base64` | `MATCH_SSH_PRIVATE_KEY` | Base64-encoded read-only deploy key for CI access to `ios-certificates` |
+
+`APPLE_TEAM_ID` is optional: when not explicitly set, Fastlane resolves it automatically from `match` (`sigh_games.cafecito.platform.observe_appstore_team-id`). Local Debug and iOS Simulator builds (`task ios:build`, `task ios:test`) remain completely unsigned and require zero Apple credentials.
+
+### Publishing from a Mac
+
+First-time provisioning of the App Store profile for `games.cafecito.platform.observe` (requires write access to `cafecito-games/ios-certificates`):
+
+```sh
+task ios:match:setup
+```
+
+Build and upload to internal TestFlight (auto-increments `CURRENT_PROJECT_VERSION` from `latest_testflight_build_number + 1`, falling back to `1` on the first upload):
+
+```sh
+task ios:testflight
+```
+
+Override marketing version or build number when needed:
+
+```sh
+VERSION=0.2.0 task ios:testflight
+VERSION=0.2.0 BUILD_NUMBER=42 task ios:testflight
+```
+
+### GitHub Actions Release Pipeline
+
+- `.github/workflows/ios-testflight.yml` runs on `macos-26` via `workflow_dispatch` or `workflow_call`, pins Fastlane from `ios/fastlane/.fastlane-version`, selects an Xcode satisfying `ObserveFastlane::MIN_IOS_SDK_VERSION`, builds/uploads to internal TestFlight, and retains `*.dSYM.zip` for 90 days.
+- Authentication supports Infisical OIDC (`vars.INFISICAL_PROJECT_ID`, `vars.INFISICAL_IDENTITY_ID`, optional `vars.INFISICAL_HOST`), Infisical Universal Auth (`secrets.INFISICAL_CLIENT_ID`, `secrets.INFISICAL_CLIENT_SECRET`), or direct GitHub Actions secrets (`APP_STORE_CONNECT_API_KEY_ID`, `APP_STORE_CONNECT_API_KEY_ISSUER_ID`, `APP_STORE_CONNECT_API_KEY_P8`, `MATCH_PASSWORD`, `MATCH_SSH_PRIVATE_KEY`, optional `APPLE_TEAM_ID` / `MATCH_KEYCHAIN_PASSWORD`).
+- `.github/workflows/release.yml` calls `ios-testflight.yml` after `goreleaser` only when repository variable `IOS_TESTFLIGHT_ENABLED` is set to `true`, so Linux Go and Docker releases remain unaffected if iOS signing secrets are not yet configured.
+
+### App Icon
+
+`ios/App/Resources/Assets.xcassets/AppIcon.appiconset/AppIcon.png` is a deterministic 1024×1024 opaque RGB PNG generated by `python3 ios/scripts/generate-app-icon.py`.
 
 ## Isolation from Go CI
 

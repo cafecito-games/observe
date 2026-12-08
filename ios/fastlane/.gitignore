@@ -1,0 +1,8 @@
+# Signing and store credentials that local runs or CI materialize transiently.
+# Never commit credentials or Fastlane report artifacts.
+AuthKey_*.p8
+api_key.json
+report.xml
+*.cer
+*.p12
+*.mobileprovision

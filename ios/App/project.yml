@@ -16,22 +16,31 @@ settings:
     CURRENT_PROJECT_VERSION: "1"
     DEVELOPMENT_TEAM: ""
     CODE_SIGN_STYLE: Automatic
-    CODE_SIGNING_ALLOWED: "NO"
+    "CODE_SIGNING_ALLOWED[sdk=iphonesimulator*]": "NO"
     TARGETED_DEVICE_FAMILY: "1,2"
+  configs:
+    Debug:
+      CODE_SIGNING_ALLOWED: "NO"
+      CODE_SIGNING_REQUIRED: "NO"
+    Release:
+      CODE_SIGNING_ALLOWED: "YES"
 targets:
   ObserveApp:
     type: application
     platform: iOS
     sources:
       - path: Sources
+      - path: Resources/Assets.xcassets
     dependencies:
       - package: Observe
         product: ObserveFeatures
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: games.cafecito.platform.observe
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         GENERATE_INFOPLIST_FILE: "YES"
         INFOPLIST_KEY_CFBundleDisplayName: Observe
+        INFOPLIST_KEY_ITSAppUsesNonExemptEncryption: "NO"
         INFOPLIST_KEY_NSCameraUsageDescription: "Observe uses the camera to scan the enrolment QR code from observe enroll --qr."
         INFOPLIST_KEY_UIApplicationSceneManifest_Generation: "YES"
         INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents: "YES"
@@ -40,6 +49,9 @@ targets:
         INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone: "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"
         SUPPORTS_MACCATALYST: "NO"
         SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD: "NO"
+      configs:
+        Release:
+          CODE_SIGN_ENTITLEMENTS: ObserveApp.entitlements
 schemes:
   ObserveApp:
     build:
