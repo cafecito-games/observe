@@ -1,0 +1,25 @@
+# Observe Scout configuration
+# Edit observe.endpoint and observe.project_id, then set OBSERVE_SCOUT_PROJECT_KEY
+# in /etc/observe-scout/observe-scout.env (mode 0600, owned by observe-scout).
+# Validate changes before restarting:
+#   observe-scout validate --config /etc/observe-scout/observe-scout.yaml
+
+observe:
+  endpoint: http://127.0.0.1:8080
+  project_id: "1"
+  project_key_env: OBSERVE_SCOUT_PROJECT_KEY
+  environment: prod
+  service: host
+
+metrics:
+  interval: 10s
+  collectors: [cpu, memory, load, disk, network, host]
+  disk:
+    ignore_fs_types: [tmpfs, devtmpfs, overlay, squashfs]
+  network:
+    ignore_interfaces: [lo, "veth*", "docker*"]
+
+logs:
+  checkpoint_path: /var/lib/observe-scout/offsets.json
+  fingerprint_bytes: 1024
+  sources: []

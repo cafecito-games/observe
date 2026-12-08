@@ -1,0 +1,29 @@
+[Unit]
+Description=Observe Scout Linux host telemetry agent
+Documentation=https://github.com/cafecito-games/observe
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=observe-scout
+Group=observe-scout
+# Supplementary group membership (such as adm for /var/log on Debian/Ubuntu)
+# is managed via /etc/group by package install scripts so the unit does not
+# fail to start on distributions where the adm group is absent. To grant
+# additional log-read groups, add a systemd drop-in with SupplementaryGroups=...
+EnvironmentFile=/etc/observe-scout/observe-scout.env
+ExecStart=/usr/bin/observe-scout run --config /etc/observe-scout/observe-scout.yaml
+Restart=always
+RestartSec=5s
+
+# Hardening
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ReadWritePaths=/var/lib/observe-scout
+RestrictAddressFamilies=AF_INET AF_INET6
+
+[Install]
+WantedBy=multi-user.target
