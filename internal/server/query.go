@@ -29,29 +29,61 @@ func (s *Server) queryHandler() http.Handler {
 
 	mux.HandleFunc("GET /v1/healthz", s.handleHealthz)
 	mux.HandleFunc("GET /v1/readyz", s.handleReadyz)
-	mux.HandleFunc("GET /v1/stats", s.handleStats)
-	mux.HandleFunc("GET /v1/projects", s.handleListProjects)
-	mux.HandleFunc("GET /v1/metrics/names", s.handleListMetricNames)
-	mux.HandleFunc("GET /v1/metrics/query", s.handleQueryMetrics)
-	mux.HandleFunc("GET /v1/logs", s.handleQueryLogs)
-	mux.HandleFunc("GET /v1/logs/tail", s.handleTailLogs)
-	mux.HandleFunc("GET /v1/issues", s.handleListIssues)
-	mux.HandleFunc("GET /v1/issues/{group_id}", s.handleGetIssue)
-	mux.HandleFunc("PATCH /v1/issues/{group_id}", s.handlePatchIssue)
-	mux.HandleFunc("GET /v1/events/{event_id}", s.handleGetEvent)
-	mux.HandleFunc("GET /v1/events/{event_id}/attachments/{name}", s.handleGetAttachment)
-	mux.HandleFunc("GET /v1/feedback", s.handleQueryFeedback)
-	mux.HandleFunc("GET /v1/transactions", s.handleQueryTransactions)
-	mux.HandleFunc("GET /v1/traces/{trace_id}", s.handleGetTrace)
-	mux.HandleFunc("GET /v1/sessions", s.handleQuerySessions)
-	mux.HandleFunc("GET /v1/alerts", s.handleGetAlerts)
-	mux.HandleFunc("POST /v1/alerts/{rule_id}/test", s.handleTestAlert)
+
+	handleQuery := func(pattern string, handler http.Handler) {
+		mux.Handle(pattern, s.bearerAuthMiddleware(handler))
+	}
+	handleQueryFunc := func(pattern string, handler http.HandlerFunc) {
+		handleQuery(pattern, handler)
+	}
+
+	handleQueryFunc("GET /v1/stats", s.handleStats)
+	handleQueryFunc("GET /v1/projects", s.handleListProjects)
+	handleQueryFunc("GET /v1/metrics/names", s.handleListMetricNames)
+	handleQueryFunc("GET /v1/metrics/query", s.handleQueryMetrics)
+	handleQueryFunc("GET /v1/logs", s.handleQueryLogs)
+	handleQueryFunc("GET /v1/logs/tail", s.handleTailLogs)
+	handleQueryFunc("GET /v1/issues", s.handleListIssues)
+	handleQueryFunc("GET /v1/issues/{group_id}", s.handleGetIssue)
+	handleQueryFunc("PATCH /v1/issues/{group_id}", s.handlePatchIssue)
+	handleQueryFunc("GET /v1/events/{event_id}", s.handleGetEvent)
+	handleQueryFunc("GET /v1/events/{event_id}/attachments/{name}", s.handleGetAttachment)
+	handleQueryFunc("GET /v1/feedback", s.handleQueryFeedback)
+	handleQueryFunc("GET /v1/transactions", s.handleQueryTransactions)
+	handleQueryFunc("GET /v1/traces/{trace_id}", s.handleGetTrace)
+	handleQueryFunc("GET /v1/sessions", s.handleQuerySessions)
+	handleQueryFunc("GET /v1/alerts", s.handleGetAlerts)
+	handleQueryFunc("POST /v1/alerts/{rule_id}/test", s.handleTestAlert)
 
 	grafanaHandler := grafana.NewHandler(s.store, s.store.SubscribeLogs)
-	mux.Handle("/prom/api/v1/", grafanaHandler)
-	mux.Handle("/loki/api/v1/", grafanaHandler)
+	handleQuery("/prom/api/v1/", grafanaHandler)
+	handleQuery("/loki/api/v1/", grafanaHandler)
 
-	return s.bearerAuthMiddleware(mux)
+	unmatchedHandler := s.bearerAuthMiddleware(mux)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if _, pattern := mux.Handler(r); pattern != "" {
+			mux.ServeHTTP(w, r)
+			return
+		}
+		unmatchedHandler.ServeHTTP(w, r)
+	})
+}
+
+func extractBearerToken(r *http.Request) (string, bool) {
+	scheme, candidate, found := strings.Cut(strings.TrimSpace(r.Header.Get("Authorization")), " ")
+	if !found || !strings.EqualFold(scheme, "Bearer") {
+		return "", false
+	}
+	token := strings.TrimSpace(candidate)
+	if token == "" {
+		return "", false
+	}
+	return token, true
+}
+
+func constantTimeTokenMatch(candidate string, expected []byte) bool {
+	tokenBytes := []byte(candidate)
+	return len(tokenBytes) == len(expected) && subtle.ConstantTimeCompare(tokenBytes, expected) == 1
 }
 
 func (s *Server) bearerAuthMiddleware(next http.Handler) http.Handler {
@@ -73,20 +105,37 @@ func (s *Server) bearerAuthMiddleware(next http.Handler) http.Handler {
 			return
 		}
 
-		scheme, candidate, found := strings.Cut(strings.TrimSpace(r.Header.Get("Authorization")), " ")
-		if !found || !strings.EqualFold(scheme, "Bearer") {
+		token, ok := extractBearerToken(r)
+		if !ok || !constantTimeTokenMatch(token, expectedBytes) {
 			w.Header().Set("WWW-Authenticate", "Bearer")
 			writeJSONError(w, http.StatusUnauthorized, "unauthorized")
 			return
 		}
 
-		tokenBytes := []byte(strings.TrimSpace(candidate))
-		if len(tokenBytes) != len(expectedBytes) || subtle.ConstantTimeCompare(tokenBytes, expectedBytes) != 1 {
+		next.ServeHTTP(w, r)
+	})
+}
+
+func (s *Server) adminAuthMiddleware(next http.Handler) http.Handler {
+	expectedToken := strings.TrimSpace(s.cfg.Server.AdminToken)
+	if expectedToken == "" {
+		return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			writeJSONError(w, http.StatusNotImplemented, "write path is disabled: configure server.admin_token or server.admin_token_env")
+		})
+	}
+	expectedBytes := []byte(expectedToken)
+
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		token, ok := extractBearerToken(r)
+		if !ok {
 			w.Header().Set("WWW-Authenticate", "Bearer")
 			writeJSONError(w, http.StatusUnauthorized, "unauthorized")
 			return
 		}
-
+		if !constantTimeTokenMatch(token, expectedBytes) {
+			writeJSONError(w, http.StatusForbidden, "forbidden: admin token required")
+			return
+		}
 		next.ServeHTTP(w, r)
 	})
 }

@@ -55,6 +55,8 @@ type ServerConfig struct {
 	QueryToken         string `yaml:"query_token"`
 	QueryTokenEnv      string `yaml:"query_token_env"`
 	QueryAuth          string `yaml:"query_auth"`
+	AdminToken         string `yaml:"admin_token"`
+	AdminTokenEnv      string `yaml:"admin_token_env"`
 	MaxEnvelopeBytes   int64  `yaml:"max_envelope_bytes"`
 	MaxAttachmentBytes int64  `yaml:"max_attachment_bytes"`
 	QueueSize          int    `yaml:"queue_size"`
@@ -202,6 +204,11 @@ func (c *Config) applyDefaults(lookupEnv func(string) string) {
 	if c.Server.QueryToken == "" && c.Server.QueryTokenEnv != "" {
 		c.Server.QueryToken = strings.TrimSpace(lookupEnv(c.Server.QueryTokenEnv))
 	}
+	c.Server.AdminToken = strings.TrimSpace(c.Server.AdminToken)
+	c.Server.AdminTokenEnv = strings.TrimSpace(c.Server.AdminTokenEnv)
+	if c.Server.AdminToken == "" && c.Server.AdminTokenEnv != "" {
+		c.Server.AdminToken = strings.TrimSpace(lookupEnv(c.Server.AdminTokenEnv))
+	}
 	if c.Server.MaxEnvelopeBytes <= 0 {
 		c.Server.MaxEnvelopeBytes = DefaultMaxEnvelopeBytes
 	}
@@ -316,6 +323,12 @@ func (c *Config) Validate() error {
 		}
 	default:
 		errs = append(errs, fmt.Errorf("server.query_auth %q must be empty or %q", queryAuth, QueryAuthNone))
+	}
+
+	adminToken := strings.TrimSpace(c.Server.AdminToken)
+	adminTokenEnv := strings.TrimSpace(c.Server.AdminTokenEnv)
+	if adminToken == "" && adminTokenEnv != "" {
+		errs = append(errs, fmt.Errorf("server.admin_token_env names %s, which is unset or empty", adminTokenEnv))
 	}
 
 	if len(c.Projects) == 0 {
