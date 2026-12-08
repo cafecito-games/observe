@@ -17,8 +17,9 @@ through an Observe-native API.
   errors, and counters. Telemetry is never silently discarded.
 - **`log/slog` native.** The `slogobserve` subpackage is a complete `slog.Handler`.
 
-> **Producer only.** For reading telemetry back, use the Observe CLI or the Query API client in the
-> server module (`github.com/cafecito-games/observe/pkg/client`).
+> **Query & Admin API client:** For reading telemetry back or managing alert rule sets and enrolled
+> devices from Go, import the self-sufficient `github.com/cafecito-games/observe/sdk/go/client`
+> subpackage in this same module (also standard library only at runtime).
 
 ## Install
 

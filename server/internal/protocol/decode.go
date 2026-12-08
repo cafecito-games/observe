@@ -1,0 +1,1298 @@
+// Copyright (c) 2026 Cafecito Games LLC
+// SPDX-License-Identifier: MIT
+
+package protocol
+
+import (
+	"bytes"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"math"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/cafecito-games/observe/server/internal/config"
+	"github.com/cafecito-games/observe/server/internal/model"
+)
+
+// DecodeEnvelope decompresses, frames, scrubs, fingerprints, and decodes a Sentry
+// HTTP envelope into a model.DecodedEnvelope.
+func DecodeEnvelope(
+	project config.ProjectConfig,
+	rawBody []byte,
+	contentEncoding string,
+	maxEnvelopeBytes int64,
+	maxAttachmentBytes int64,
+) (*model.DecodedEnvelope, error) {
+	if maxEnvelopeBytes <= 0 {
+		maxEnvelopeBytes = config.DefaultMaxEnvelopeBytes
+	}
+	if maxAttachmentBytes <= 0 {
+		maxAttachmentBytes = config.DefaultMaxAttachmentBytes
+	}
+
+	body, err := DecompressBody(rawBody, contentEncoding, maxEnvelopeBytes)
+	if err != nil {
+		return nil, err
+	}
+
+	rawEnvelope, err := ParseEnvelope(body)
+	if err != nil {
+		return nil, err
+	}
+
+	now := time.Now().UTC()
+	sentAt := now
+	if parsedSentAt, ok := rawEnvelope.Header.SentAtTime(); ok {
+		sentAt = parsedSentAt
+	}
+
+	envelopeTraceID := cleanHexID(rawEnvelope.Header.Trace["trace_id"])
+	decoded := &model.DecodedEnvelope{
+		ProjectID: project.ID,
+		EventID:   strings.TrimSpace(rawEnvelope.Header.EventID),
+		SentAt:    sentAt,
+	}
+
+	stripIP := project.ShouldStripIP()
+
+	for _, item := range rawEnvelope.Items {
+		itemType := strings.ToLower(strings.TrimSpace(item.Header.Type))
+		switch itemType {
+		case "trace_metric":
+			metrics, err := decodeTraceMetrics(project.ID, item.Payload, sentAt, envelopeTraceID, stripIP)
+			if err != nil {
+				return nil, err
+			}
+			decoded.Metrics = append(decoded.Metrics, metrics...)
+
+		case "log":
+			logs, err := decodeLogs(project.ID, item.Payload, sentAt, envelopeTraceID, stripIP)
+			if err != nil {
+				return nil, err
+			}
+			decoded.Logs = append(decoded.Logs, logs...)
+
+		case "event":
+			if isFeedbackEventPayload(item.Payload) {
+				feedback, err := decodeFeedback(project.ID, item.Payload, decoded.EventID, sentAt, stripIP)
+				if err != nil {
+					return nil, err
+				}
+				decoded.Feedback = append(decoded.Feedback, feedback)
+				continue
+			}
+			event, err := decodeEvent(project.ID, item.Payload, decoded.EventID, sentAt, envelopeTraceID, stripIP)
+			if err != nil {
+				return nil, err
+			}
+			if decoded.EventID == "" {
+				decoded.EventID = event.EventID
+			}
+			decoded.Events = append(decoded.Events, event)
+
+		case "attachment":
+			attachment, err := decodeAttachment(project.ID, item, decoded.EventID, sentAt, maxAttachmentBytes)
+			if err != nil {
+				return nil, err
+			}
+			decoded.Attachments = append(decoded.Attachments, attachment)
+
+		case "feedback":
+			feedback, err := decodeFeedback(project.ID, item.Payload, decoded.EventID, sentAt, stripIP)
+			if err != nil {
+				return nil, err
+			}
+			decoded.Feedback = append(decoded.Feedback, feedback)
+
+		case "user_report":
+			feedback, err := decodeUserReport(project.ID, item.Payload, decoded.EventID, sentAt, stripIP)
+			if err != nil {
+				return nil, err
+			}
+			decoded.Feedback = append(decoded.Feedback, feedback)
+
+		case "transaction":
+			transaction, err := decodeTransaction(project.ID, item.Payload, decoded.EventID, sentAt, envelopeTraceID, stripIP)
+			if err != nil {
+				return nil, err
+			}
+			if decoded.EventID == "" {
+				decoded.EventID = transaction.EventID
+			}
+			decoded.Transactions = append(decoded.Transactions, transaction)
+
+		case "session":
+			session, err := decodeSession(project.ID, item.Payload, sentAt)
+			if err != nil {
+				return nil, err
+			}
+			decoded.Sessions = append(decoded.Sessions, session)
+
+		case "client_report":
+			reports, err := decodeClientReport(project.ID, item.Payload)
+			if err != nil {
+				return nil, err
+			}
+			decoded.ClientReports = append(decoded.ClientReports, reports...)
+
+		default:
+			decoded.UnknownItems++
+		}
+	}
+
+	// Backfill attachment event IDs if an event item appeared after an attachment
+	// and the envelope header did not carry event_id.
+	if decoded.EventID != "" {
+		for index := range decoded.Attachments {
+			if decoded.Attachments[index].EventID == "" {
+				decoded.Attachments[index].EventID = decoded.EventID
+			}
+		}
+	}
+
+	return decoded, nil
+}
+
+// SanitizeFilename returns a safe single-component filename stripped of path separators,
+// traversal segments, and control characters.
+func SanitizeFilename(rawName string, attachmentType string) string {
+	replaced := strings.ReplaceAll(rawName, "\\", "/")
+	var lastSegment string
+	for segment := range strings.SplitSeq(replaced, "/") {
+		if segment != "" {
+			lastSegment = segment
+		}
+	}
+
+	var builder strings.Builder
+	for _, r := range lastSegment {
+		if r < 0x20 || r == 0x7f {
+			continue
+		}
+		builder.WriteRune(r)
+	}
+	cleaned := strings.TrimSpace(builder.String())
+	for strings.Contains(cleaned, "..") {
+		cleaned = strings.ReplaceAll(cleaned, "..", "")
+	}
+	cleaned = strings.TrimLeft(cleaned, ".")
+	cleaned = strings.TrimSpace(cleaned)
+
+	if cleaned == "" {
+		if strings.EqualFold(strings.TrimSpace(attachmentType), "event.minidump") {
+			return "event.minidump"
+		}
+		return "attachment.bin"
+	}
+
+	if len(cleaned) > 255 {
+		cleaned = cleaned[:255]
+	}
+	return cleaned
+}
+
+type rawMetricBatch struct {
+	Items []rawMetricItem `json:"items"`
+}
+
+type rawMetricItem struct {
+	Timestamp  json.RawMessage            `json:"timestamp"`
+	TraceID    string                     `json:"trace_id"`
+	SpanID     string                     `json:"span_id"`
+	Type       string                     `json:"type"`
+	Name       string                     `json:"name"`
+	Value      json.Number                `json:"value"`
+	Unit       string                     `json:"unit"`
+	Attributes map[string]json.RawMessage `json:"attributes"`
+}
+
+func decodeTraceMetrics(
+	projectID string,
+	payload []byte,
+	fallbackTime time.Time,
+	envelopeTraceID string,
+	stripIP bool,
+) ([]model.MetricSample, error) {
+	var batch rawMetricBatch
+	decoder := json.NewDecoder(bytes.NewReader(payload))
+	decoder.UseNumber()
+	if err := decoder.Decode(&batch); err != nil {
+		return nil, fmt.Errorf("%w: trace_metric payload: %v", ErrInvalidEnvelope, err)
+	}
+
+	samples := make([]model.MetricSample, 0, len(batch.Items))
+	for _, item := range batch.Items {
+		name := strings.TrimSpace(item.Name)
+		if name == "" {
+			continue
+		}
+		metricType, ok := normalizeMetricType(item.Type)
+		if !ok {
+			continue
+		}
+		value, err := item.Value.Float64()
+		if err != nil || math.IsNaN(value) || math.IsInf(value, 0) {
+			continue
+		}
+
+		ts := fallbackTime
+		if parsed, hasTS := parseRawTimestamp(item.Timestamp); hasTS {
+			ts = parsed
+		}
+
+		attrs := decodeTypedAttributes(item.Attributes)
+		if stripIP {
+			ScrubAttributes(attrs)
+		}
+
+		traceID := cleanHexID(item.TraceID)
+		if traceID == "" {
+			traceID = envelopeTraceID
+		}
+
+		samples = append(samples, model.MetricSample{
+			Timestamp:   ts,
+			ProjectID:   projectID,
+			Name:        name,
+			Type:        metricType,
+			Value:       value,
+			Unit:        strings.TrimSpace(item.Unit),
+			Service:     firstStringAttr(attrs, "service", "service.name", "sentry.service"),
+			ServerID:    firstStringAttr(attrs, "server_id", "server.id"),
+			Environment: firstStringAttr(attrs, "environment", "sentry.environment"),
+			Release:     firstStringAttr(attrs, "release", "sentry.release"),
+			TraceID:     traceID,
+			SpanID:      cleanHexID(item.SpanID),
+			Attributes:  attrs,
+		})
+	}
+	return samples, nil
+}
+
+type rawLogBatch struct {
+	Items []rawLogItem `json:"items"`
+}
+
+type rawLogItem struct {
+	Timestamp      json.RawMessage            `json:"timestamp"`
+	TraceID        string                     `json:"trace_id"`
+	SpanID         string                     `json:"span_id"`
+	Level          string                     `json:"level"`
+	SeverityNumber int                        `json:"severity_number"`
+	Body           json.RawMessage            `json:"body"`
+	Attributes     map[string]json.RawMessage `json:"attributes"`
+}
+
+func decodeLogs(
+	projectID string,
+	payload []byte,
+	fallbackTime time.Time,
+	envelopeTraceID string,
+	stripIP bool,
+) ([]model.LogRecord, error) {
+	var batch rawLogBatch
+	decoder := json.NewDecoder(bytes.NewReader(payload))
+	decoder.UseNumber()
+	if err := decoder.Decode(&batch); err != nil {
+		return nil, fmt.Errorf("%w: log payload: %v", ErrInvalidEnvelope, err)
+	}
+
+	records := make([]model.LogRecord, 0, len(batch.Items))
+	for _, item := range batch.Items {
+		ts := fallbackTime
+		if parsed, hasTS := parseRawTimestamp(item.Timestamp); hasTS {
+			ts = parsed
+		}
+
+		attrs := decodeTypedAttributes(item.Attributes)
+		if stripIP {
+			ScrubAttributes(attrs)
+		}
+
+		level, severity := normalizeLogLevel(item.Level, item.SeverityNumber)
+		body := decodeLogBody(item.Body)
+
+		traceID := cleanHexID(item.TraceID)
+		if traceID == "" {
+			traceID = envelopeTraceID
+		}
+
+		records = append(records, model.LogRecord{
+			Timestamp:   ts,
+			ProjectID:   projectID,
+			Level:       level,
+			Severity:    severity,
+			Service:     firstStringAttr(attrs, "service", "service.name", "sentry.service"),
+			ServerID:    firstStringAttr(attrs, "server_id", "server.id"),
+			Environment: firstStringAttr(attrs, "environment", "sentry.environment"),
+			Release:     firstStringAttr(attrs, "release", "sentry.release"),
+			TraceID:     traceID,
+			SpanID:      cleanHexID(item.SpanID),
+			Body:        body,
+			Attributes:  attrs,
+		})
+	}
+
+	return records, nil
+}
+
+func decodeEvent(
+	projectID string,
+	payload []byte,
+	envelopeEventID string,
+	fallbackTime time.Time,
+	envelopeTraceID string,
+	stripIP bool,
+) (model.EventRecord, error) {
+	rawMap, err := unmarshalObject(payload)
+	if err != nil {
+		return model.EventRecord{}, fmt.Errorf("%w: event payload: %v", ErrInvalidEnvelope, err)
+	}
+
+	if stripIP {
+		ScrubMap(rawMap)
+	}
+
+	scrubbedJSON, err := json.Marshal(rawMap)
+	if err != nil {
+		return model.EventRecord{}, fmt.Errorf("marshal scrubbed event: %w", err)
+	}
+
+	eventID := firstNonEmpty(stringField(rawMap, "event_id"), envelopeEventID)
+	if eventID == "" {
+		eventID = newEventID()
+	}
+
+	ts := fallbackTime
+	if parsed, ok := parseAnyTimestamp(rawMap["timestamp"]); ok {
+		ts = parsed
+	}
+
+	level := strings.ToLower(strings.TrimSpace(stringField(rawMap, "level")))
+	if level == "" {
+		level = "error"
+	}
+
+	tags := extractTags(rawMap["tags"])
+	if stripIP {
+		ScrubStringMap(tags)
+	}
+
+	service := tags["service"]
+	serverID := tags["server_id"]
+	environment := firstNonEmpty(stringField(rawMap, "environment"), tags["environment"])
+	release := firstNonEmpty(stringField(rawMap, "release"), tags["release"])
+
+	traceID := extractTraceContextField(rawMap, "trace_id")
+	if traceID == "" {
+		traceID = envelopeTraceID
+	}
+	if traceID == "" {
+		traceID = cleanHexID(tags["trace_id"])
+	}
+
+	exceptions := extractExceptions(rawMap["exception"])
+	message := extractEventMessage(rawMap)
+	logger := stringField(rawMap, "logger")
+	transactionName := stringField(rawMap, "transaction")
+	fingerprint := extractStringSlice(rawMap["fingerprint"])
+
+	var excType, excValue string
+	if primary, ok := primaryException(exceptions); ok {
+		excType = primary.Type
+		excValue = primary.Value
+	}
+
+	title := deriveEventTitle(excType, excValue, message, transactionName)
+	culprit := deriveEventCulprit(stringField(rawMap, "culprit"), transactionName, exceptions, logger)
+
+	groupID := ComputeFingerprint(FingerprintInput{
+		ProjectID:   projectID,
+		Fingerprint: fingerprint,
+		Exceptions:  exceptions,
+		Logger:      logger,
+		Message:     message,
+	})
+
+	return model.EventRecord{
+		EventID:        eventID,
+		GroupID:        groupID,
+		Timestamp:      ts,
+		ProjectID:      projectID,
+		Level:          level,
+		Service:        service,
+		ServerID:       serverID,
+		Environment:    environment,
+		Release:        release,
+		Title:          title,
+		Culprit:        culprit,
+		ExceptionType:  excType,
+		ExceptionValue: excValue,
+		TraceID:        traceID,
+		Tags:           tags,
+		RawPayload:     scrubbedJSON,
+	}, nil
+}
+
+func decodeAttachment(
+	projectID string,
+	item RawItem,
+	envelopeEventID string,
+	fallbackTime time.Time,
+	maxAttachmentBytes int64,
+) (model.AttachmentInput, error) {
+	if int64(len(item.Payload)) > maxAttachmentBytes {
+		return model.AttachmentInput{}, fmt.Errorf("%w: %d > %d", ErrAttachmentTooLarge, len(item.Payload), maxAttachmentBytes)
+	}
+
+	attachmentType := strings.TrimSpace(item.Header.AttachmentType)
+	if attachmentType == "" {
+		attachmentType = "event.attachment"
+	}
+
+	contentType := strings.TrimSpace(item.Header.ContentType)
+	if contentType == "" {
+		contentType = "application/octet-stream"
+	}
+
+	dataCopy := make([]byte, len(item.Payload))
+	copy(dataCopy, item.Payload)
+
+	return model.AttachmentInput{
+		EventID:        envelopeEventID,
+		ProjectID:      projectID,
+		Timestamp:      fallbackTime,
+		Filename:       SanitizeFilename(item.Header.Filename, attachmentType),
+		ContentType:    contentType,
+		AttachmentType: attachmentType,
+		Data:           dataCopy,
+	}, nil
+}
+
+func isFeedbackEventPayload(payload []byte) bool {
+	var probe struct {
+		Type string `json:"type"`
+	}
+	if err := json.Unmarshal(payload, &probe); err != nil {
+		return false
+	}
+	return strings.EqualFold(strings.TrimSpace(probe.Type), "feedback")
+}
+
+func decodeFeedback(
+	projectID string,
+	payload []byte,
+	envelopeEventID string,
+	fallbackTime time.Time,
+	stripIP bool,
+) (model.FeedbackRecord, error) {
+	rawMap, err := unmarshalObject(payload)
+	if err != nil {
+		return model.FeedbackRecord{}, fmt.Errorf("%w: feedback payload: %v", ErrInvalidEnvelope, err)
+	}
+
+	if stripIP {
+		ScrubMap(rawMap)
+	}
+
+	scrubbedJSON, err := json.Marshal(rawMap)
+	if err != nil {
+		return model.FeedbackRecord{}, fmt.Errorf("marshal scrubbed feedback: %w", err)
+	}
+
+	tags := extractTags(rawMap["tags"])
+	feedbackContext := nestedMap(rawMap, "contexts", "feedback")
+	userMap := mapField(rawMap, "user")
+
+	id := firstNonEmpty(stringField(rawMap, "event_id"), envelopeEventID)
+	if id == "" {
+		id = newEventID()
+	}
+
+	associatedEventID := firstNonEmpty(
+		stringField(feedbackContext, "associated_event_id"),
+		stringField(rawMap, "associated_event_id"),
+		tags["associated_event_id"],
+	)
+
+	name := firstNonEmpty(
+		stringField(feedbackContext, "name"),
+		stringField(rawMap, "name"),
+		stringField(userMap, "name"),
+		stringField(userMap, "username"),
+	)
+
+	message := firstNonEmpty(
+		stringField(feedbackContext, "message"),
+		extractEventMessage(rawMap),
+		stringField(rawMap, "comments"),
+	)
+
+	release := firstNonEmpty(stringField(rawMap, "release"), tags["release"])
+	environment := firstNonEmpty(stringField(rawMap, "environment"), tags["environment"])
+
+	ts := fallbackTime
+	if parsed, ok := parseAnyTimestamp(rawMap["timestamp"]); ok {
+		ts = parsed
+	}
+
+	return model.FeedbackRecord{
+		ID:                id,
+		AssociatedEventID: associatedEventID,
+		ProjectID:         projectID,
+		Timestamp:         ts,
+		Name:              name,
+		Message:           message,
+		Release:           release,
+		Environment:       environment,
+		Payload:           scrubbedJSON,
+	}, nil
+}
+
+func decodeUserReport(
+	projectID string,
+	payload []byte,
+	envelopeEventID string,
+	fallbackTime time.Time,
+	stripIP bool,
+) (model.FeedbackRecord, error) {
+	rawMap, err := unmarshalObject(payload)
+	if err != nil {
+		return model.FeedbackRecord{}, fmt.Errorf("%w: user_report payload: %v", ErrInvalidEnvelope, err)
+	}
+
+	if stripIP {
+		ScrubMap(rawMap)
+	}
+
+	scrubbedJSON, err := json.Marshal(rawMap)
+	if err != nil {
+		return model.FeedbackRecord{}, fmt.Errorf("marshal scrubbed user_report: %w", err)
+	}
+
+	associatedEventID := firstNonEmpty(stringField(rawMap, "event_id"), envelopeEventID)
+	name := stringField(rawMap, "name")
+	message := firstNonEmpty(stringField(rawMap, "comments"), stringField(rawMap, "message"))
+	release := stringField(rawMap, "release")
+	environment := stringField(rawMap, "environment")
+
+	ts := fallbackTime
+	if parsed, ok := parseAnyTimestamp(rawMap["timestamp"]); ok {
+		ts = parsed
+	}
+
+	return model.FeedbackRecord{
+		ID:                newEventID(),
+		AssociatedEventID: associatedEventID,
+		ProjectID:         projectID,
+		Timestamp:         ts,
+		Name:              name,
+		Message:           message,
+		Release:           release,
+		Environment:       environment,
+		Payload:           scrubbedJSON,
+	}, nil
+}
+
+func decodeTransaction(
+	projectID string,
+	payload []byte,
+	envelopeEventID string,
+	fallbackTime time.Time,
+	envelopeTraceID string,
+	stripIP bool,
+) (model.TransactionRecord, error) {
+	rawMap, err := unmarshalObject(payload)
+	if err != nil {
+		return model.TransactionRecord{}, fmt.Errorf("%w: transaction payload: %v", ErrInvalidEnvelope, err)
+	}
+
+	if stripIP {
+		ScrubMap(rawMap)
+	}
+
+	scrubbedJSON, err := json.Marshal(rawMap)
+	if err != nil {
+		return model.TransactionRecord{}, fmt.Errorf("marshal scrubbed transaction: %w", err)
+	}
+
+	eventID := firstNonEmpty(stringField(rawMap, "event_id"), envelopeEventID)
+	if eventID == "" {
+		eventID = newEventID()
+	}
+
+	traceID := firstNonEmpty(extractTraceContextField(rawMap, "trace_id"), envelopeTraceID)
+	spanID := extractTraceContextField(rawMap, "span_id")
+	op := extractTraceContextField(rawMap, "op")
+	status := extractTraceContextField(rawMap, "status")
+
+	name := firstNonEmpty(stringField(rawMap, "transaction"), stringField(rawMap, "name"))
+
+	endTime, hasEnd := parseAnyTimestamp(rawMap["timestamp"])
+	startTime, hasStart := parseAnyTimestamp(rawMap["start_timestamp"])
+
+	ts := fallbackTime
+	if hasEnd {
+		ts = endTime
+	} else if hasStart {
+		ts = startTime
+	}
+
+	var durationMs float64
+	if hasStart && hasEnd && !endTime.Before(startTime) {
+		durationMs = endTime.Sub(startTime).Seconds() * 1000
+	}
+
+	var spanCount int
+	if spans, ok := rawMap["spans"].([]any); ok {
+		spanCount = len(spans)
+	}
+
+	tags := extractTags(rawMap["tags"])
+	if stripIP {
+		ScrubStringMap(tags)
+	}
+
+	service := tags["service"]
+	serverID := tags["server_id"]
+	environment := firstNonEmpty(stringField(rawMap, "environment"), tags["environment"])
+	release := firstNonEmpty(stringField(rawMap, "release"), tags["release"])
+
+	return model.TransactionRecord{
+		EventID:     eventID,
+		TraceID:     traceID,
+		SpanID:      spanID,
+		Timestamp:   ts,
+		ProjectID:   projectID,
+		Name:        name,
+		Op:          op,
+		Status:      status,
+		DurationMs:  durationMs,
+		Service:     service,
+		ServerID:    serverID,
+		Environment: environment,
+		Release:     release,
+		SpanCount:   spanCount,
+		Tags:        tags,
+		RawPayload:  scrubbedJSON,
+	}, nil
+}
+
+type rawSession struct {
+	Timestamp   json.RawMessage `json:"timestamp"`
+	Started     json.RawMessage `json:"started"`
+	Status      string          `json:"status"`
+	Release     string          `json:"release"`
+	Environment string          `json:"environment"`
+	Attrs       struct {
+		Release     string `json:"release"`
+		Environment string `json:"environment"`
+	} `json:"attrs"`
+}
+
+func decodeSession(projectID string, payload []byte, fallbackTime time.Time) (model.SessionUpdate, error) {
+	var raw rawSession
+	if err := json.Unmarshal(payload, &raw); err != nil {
+		return model.SessionUpdate{}, fmt.Errorf("%w: session payload: %v", ErrInvalidEnvelope, err)
+	}
+
+	ts := fallbackTime
+	if parsed, ok := parseRawTimestamp(raw.Timestamp); ok {
+		ts = parsed
+	} else if parsed, ok := parseRawTimestamp(raw.Started); ok {
+		ts = parsed
+	}
+
+	status := strings.ToLower(strings.TrimSpace(raw.Status))
+	if status == "" {
+		status = "ok"
+	}
+
+	return model.SessionUpdate{
+		ProjectID:   projectID,
+		Timestamp:   ts,
+		Release:     firstNonEmpty(raw.Attrs.Release, raw.Release),
+		Environment: firstNonEmpty(raw.Attrs.Environment, raw.Environment),
+		Status:      status,
+	}, nil
+}
+
+type rawClientReport struct {
+	DiscardedEvents []struct {
+		Reason   string `json:"reason"`
+		Category string `json:"category"`
+		Quantity int64  `json:"quantity"`
+	} `json:"discarded_events"`
+}
+
+func decodeClientReport(projectID string, payload []byte) ([]model.ClientReportDiscard, error) {
+	var raw rawClientReport
+	if err := json.Unmarshal(payload, &raw); err != nil {
+		return nil, fmt.Errorf("%w: client_report payload: %v", ErrInvalidEnvelope, err)
+	}
+
+	discards := make([]model.ClientReportDiscard, 0, len(raw.DiscardedEvents))
+	for _, entry := range raw.DiscardedEvents {
+		if entry.Quantity <= 0 {
+			continue
+		}
+		discards = append(discards, model.ClientReportDiscard{
+			ProjectID: projectID,
+			Reason:    strings.TrimSpace(entry.Reason),
+			Category:  strings.TrimSpace(entry.Category),
+			Quantity:  entry.Quantity,
+		})
+	}
+	return discards, nil
+}
+
+func decodeTypedAttributes(rawAttrs map[string]json.RawMessage) map[string]any {
+	if len(rawAttrs) == 0 {
+		return nil
+	}
+	result := make(map[string]any, len(rawAttrs))
+	for key, rawVal := range rawAttrs {
+		result[key] = decodeTypedAttributeValue(rawVal)
+	}
+	return result
+}
+
+func decodeTypedAttributeValue(raw json.RawMessage) any {
+	var envelope struct {
+		Type  string          `json:"type"`
+		Value json.RawMessage `json:"value"`
+	}
+	if err := json.Unmarshal(raw, &envelope); err == nil && envelope.Type != "" && len(envelope.Value) > 0 {
+		return coerceTypedValue(envelope.Type, envelope.Value)
+	}
+
+	var plain any
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.UseNumber()
+	if err := decoder.Decode(&plain); err != nil {
+		return string(raw)
+	}
+	return normalizeJSONValue(plain)
+}
+
+func coerceTypedValue(attrType string, rawValue json.RawMessage) any {
+	switch strings.ToLower(strings.TrimSpace(attrType)) {
+	case "string":
+		var str string
+		if err := json.Unmarshal(rawValue, &str); err == nil {
+			return str
+		}
+	case "integer", "int":
+		var num json.Number
+		decoder := json.NewDecoder(bytes.NewReader(rawValue))
+		decoder.UseNumber()
+		if err := decoder.Decode(&num); err == nil {
+			if parsed, err := num.Int64(); err == nil {
+				return parsed
+			}
+			if parsed, err := num.Float64(); err == nil {
+				return int64(parsed)
+			}
+		}
+	case "double", "float":
+		var num json.Number
+		decoder := json.NewDecoder(bytes.NewReader(rawValue))
+		decoder.UseNumber()
+		if err := decoder.Decode(&num); err == nil {
+			if parsed, err := num.Float64(); err == nil {
+				return parsed
+			}
+		}
+	case "boolean", "bool":
+		var flag bool
+		if err := json.Unmarshal(rawValue, &flag); err == nil {
+			return flag
+		}
+	case "array":
+		var items []any
+		decoder := json.NewDecoder(bytes.NewReader(rawValue))
+		decoder.UseNumber()
+		if err := decoder.Decode(&items); err == nil {
+			for index, element := range items {
+				items[index] = normalizeJSONValue(element)
+			}
+			return items
+		}
+	}
+
+	var fallback any
+	decoder := json.NewDecoder(bytes.NewReader(rawValue))
+	decoder.UseNumber()
+	if err := decoder.Decode(&fallback); err != nil {
+		return string(rawValue)
+	}
+	return normalizeJSONValue(fallback)
+}
+
+func normalizeJSONValue(value any) any {
+	switch typed := value.(type) {
+	case json.Number:
+		if intVal, err := typed.Int64(); err == nil {
+			return intVal
+		}
+		if floatVal, err := typed.Float64(); err == nil {
+			return floatVal
+		}
+		return typed.String()
+	case []any:
+		for index, element := range typed {
+			typed[index] = normalizeJSONValue(element)
+		}
+		return typed
+	case map[string]any:
+		for key, element := range typed {
+			typed[key] = normalizeJSONValue(element)
+		}
+		return typed
+	default:
+		return value
+	}
+}
+
+func normalizeMetricType(rawType string) (model.MetricType, bool) {
+	switch strings.ToLower(strings.TrimSpace(rawType)) {
+	case "counter", "count":
+		return model.MetricTypeCounter, true
+	case "gauge":
+		return model.MetricTypeGauge, true
+	case "distribution":
+		return model.MetricTypeDistribution, true
+	default:
+		return "", false
+	}
+}
+
+func normalizeLogLevel(rawLevel string, severity int) (string, int) {
+	level := strings.ToLower(strings.TrimSpace(rawLevel))
+	if level == "warning" {
+		level = "warn"
+	}
+
+	if level == "" && severity > 0 {
+		switch {
+		case severity >= 21:
+			level = "fatal"
+		case severity >= 17:
+			level = "error"
+		case severity >= 13:
+			level = "warn"
+		case severity >= 9:
+			level = "info"
+		case severity >= 5:
+			level = "debug"
+		default:
+			level = "trace"
+		}
+	}
+
+	if level == "" {
+		level = "info"
+	}
+
+	if severity == 0 {
+		switch level {
+		case "trace":
+			severity = 1
+		case "debug":
+			severity = 5
+		case "info":
+			severity = 9
+		case "warn":
+			severity = 13
+		case "error":
+			severity = 17
+		case "fatal":
+			severity = 21
+		default:
+			severity = 9
+		}
+	}
+
+	return level, severity
+}
+
+func decodeLogBody(raw json.RawMessage) string {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		return ""
+	}
+	var str string
+	if err := json.Unmarshal(trimmed, &str); err == nil {
+		return str
+	}
+	return string(trimmed)
+}
+
+func firstStringAttr(attrs map[string]any, keys ...string) string {
+	for _, key := range keys {
+		if value, ok := attrs[key]; ok {
+			if str := stringifyValue(value); str != "" {
+				return str
+			}
+		}
+	}
+	return ""
+}
+
+func stringifyValue(value any) string {
+	switch typed := value.(type) {
+	case string:
+		return strings.TrimSpace(typed)
+	case json.Number:
+		return typed.String()
+	case int64:
+		return strconv.FormatInt(typed, 10)
+	case float64:
+		return strconv.FormatFloat(typed, 'f', -1, 64)
+	case bool:
+		return strconv.FormatBool(typed)
+	default:
+		return ""
+	}
+}
+
+func unmarshalObject(payload []byte) (map[string]any, error) {
+	var object map[string]any
+	decoder := json.NewDecoder(bytes.NewReader(payload))
+	decoder.UseNumber()
+	if err := decoder.Decode(&object); err != nil {
+		return nil, err
+	}
+	if object == nil {
+		return nil, fmt.Errorf("expected JSON object")
+	}
+	return object, nil
+}
+
+func extractTags(raw any) map[string]string {
+	if raw == nil {
+		return nil
+	}
+	switch typed := raw.(type) {
+	case map[string]any:
+		if len(typed) == 0 {
+			return nil
+		}
+		tags := make(map[string]string, len(typed))
+		for key, value := range typed {
+			if str := stringifyValue(value); str != "" {
+				tags[key] = str
+			}
+		}
+		if len(tags) == 0 {
+			return nil
+		}
+		return tags
+	case []any:
+		if len(typed) == 0 {
+			return nil
+		}
+		tags := make(map[string]string, len(typed))
+		for _, entry := range typed {
+			pair, ok := entry.([]any)
+			if !ok || len(pair) < 2 {
+				continue
+			}
+			key := stringifyValue(pair[0])
+			val := stringifyValue(pair[1])
+			if key != "" && val != "" {
+				tags[key] = val
+			}
+		}
+		if len(tags) == 0 {
+			return nil
+		}
+		return tags
+	default:
+		return nil
+	}
+}
+
+func extractExceptions(raw any) []ExceptionInfo {
+	if raw == nil {
+		return nil
+	}
+	var rawList []any
+	switch typed := raw.(type) {
+	case []any:
+		rawList = typed
+	case map[string]any:
+		if values, ok := typed["values"].([]any); ok {
+			rawList = values
+		}
+	default:
+		return nil
+	}
+
+	result := make([]ExceptionInfo, 0, len(rawList))
+	for _, entry := range rawList {
+		excMap, ok := entry.(map[string]any)
+		if !ok {
+			continue
+		}
+		info := ExceptionInfo{
+			Type:  stringField(excMap, "type"),
+			Value: stringField(excMap, "value"),
+		}
+		if stackMap := mapField(excMap, "stacktrace"); stackMap != nil {
+			info.Frames = extractFrames(stackMap["frames"])
+		}
+		result = append(result, info)
+	}
+	return result
+}
+
+func extractFrames(raw any) []StackFrame {
+	rawList, ok := raw.([]any)
+	if !ok || len(rawList) == 0 {
+		return nil
+	}
+	frames := make([]StackFrame, 0, len(rawList))
+	for _, entry := range rawList {
+		frameMap, ok := entry.(map[string]any)
+		if !ok {
+			continue
+		}
+		inApp, _ := frameMap["in_app"].(bool)
+		frames = append(frames, StackFrame{
+			Module:   stringField(frameMap, "module"),
+			Filename: stringField(frameMap, "filename"),
+			AbsPath:  stringField(frameMap, "abs_path"),
+			Function: stringField(frameMap, "function"),
+			InApp:    inApp,
+		})
+	}
+	return frames
+}
+
+func extractEventMessage(rawMap map[string]any) string {
+	if msg := extractMessageValue(rawMap["message"]); msg != "" {
+		return msg
+	}
+	return extractMessageValue(rawMap["logentry"])
+}
+
+func extractMessageValue(raw any) string {
+	switch typed := raw.(type) {
+	case string:
+		return strings.TrimSpace(typed)
+	case map[string]any:
+		return firstNonEmpty(stringField(typed, "formatted"), stringField(typed, "message"))
+	default:
+		return ""
+	}
+}
+
+func extractStringSlice(raw any) []string {
+	slice, ok := raw.([]any)
+	if !ok || len(slice) == 0 {
+		return nil
+	}
+	result := make([]string, 0, len(slice))
+	for _, entry := range slice {
+		if str := stringifyValue(entry); str != "" {
+			result = append(result, str)
+		}
+	}
+	return result
+}
+
+func extractTraceContextField(rawMap map[string]any, field string) string {
+	traceMap := nestedMap(rawMap, "contexts", "trace")
+	if traceMap == nil {
+		return ""
+	}
+	val := stringField(traceMap, field)
+	if field == "trace_id" || field == "span_id" {
+		return cleanHexID(val)
+	}
+	return val
+}
+
+func deriveEventTitle(excType, excValue, message, transactionName string) string {
+	switch {
+	case excType != "" && excValue != "":
+		return excType + ": " + firstLine(excValue)
+	case excType != "":
+		return excType
+	case excValue != "":
+		return firstLine(excValue)
+	case message != "":
+		return firstLine(message)
+	case transactionName != "":
+		return transactionName
+	default:
+		return "<unlabeled event>"
+	}
+}
+
+func deriveEventCulprit(explicitCulprit, transactionName string, exceptions []ExceptionInfo, logger string) string {
+	if explicitCulprit != "" {
+		return explicitCulprit
+	}
+	if transactionName != "" {
+		return transactionName
+	}
+	if exc, ok := primaryException(exceptions); ok {
+		if frame, hasFrame := topInAppFrame(exc.Frames); hasFrame {
+			location := firstNonEmpty(frame.Module, frame.Filename, frame.AbsPath)
+			switch {
+			case location != "" && frame.Function != "":
+				return location + "." + frame.Function
+			case frame.Function != "":
+				return frame.Function
+			case location != "":
+				return location
+			}
+		}
+	}
+	return logger
+}
+
+func firstLine(text string) string {
+	line, _, _ := strings.Cut(strings.TrimSpace(text), "\n")
+	return strings.TrimSpace(line)
+}
+
+func nestedMap(root map[string]any, keys ...string) map[string]any {
+	current := root
+	for _, key := range keys {
+		if current == nil {
+			return nil
+		}
+		next, ok := current[key].(map[string]any)
+		if !ok {
+			return nil
+		}
+		current = next
+	}
+	return current
+}
+
+func mapField(root map[string]any, key string) map[string]any {
+	if root == nil {
+		return nil
+	}
+	nested, _ := root[key].(map[string]any)
+	return nested
+}
+
+func stringField(root map[string]any, key string) string {
+	if root == nil {
+		return ""
+	}
+	return stringifyValue(root[key])
+}
+
+func firstNonEmpty(values ...string) string {
+	for _, value := range values {
+		if trimmed := strings.TrimSpace(value); trimmed != "" {
+			return trimmed
+		}
+	}
+	return ""
+}
+
+func cleanHexID(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return ""
+	}
+	for index := range len(trimmed) {
+		if trimmed[index] != '0' {
+			return trimmed
+		}
+	}
+	return ""
+}
+
+func newEventID() string {
+	var buf [16]byte
+	_, _ = rand.Read(buf[:])
+	// Set UUID v4 version and variant bits.
+	buf[6] = (buf[6] & 0x0f) | 0x40
+	buf[8] = (buf[8] & 0x3f) | 0x80
+	return hex.EncodeToString(buf[:])
+}
+
+func parseRawTimestamp(raw json.RawMessage) (time.Time, bool) {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		return time.Time{}, false
+	}
+
+	var value any
+	decoder := json.NewDecoder(bytes.NewReader(trimmed))
+	decoder.UseNumber()
+	if err := decoder.Decode(&value); err != nil {
+		return time.Time{}, false
+	}
+	return parseAnyTimestamp(value)
+}
+
+func parseAnyTimestamp(raw any) (time.Time, bool) {
+	switch typed := raw.(type) {
+	case string:
+		return parseTimeString(typed)
+	case json.Number:
+		floatVal, err := typed.Float64()
+		if err != nil {
+			return time.Time{}, false
+		}
+		return parseUnixFloat(floatVal)
+	case float64:
+		return parseUnixFloat(typed)
+	case int64:
+		return parseUnixFloat(float64(typed))
+	default:
+		return time.Time{}, false
+	}
+}
+
+func parseTimeString(raw string) (time.Time, bool) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return time.Time{}, false
+	}
+
+	layouts := []string{
+		time.RFC3339Nano,
+		time.RFC3339,
+		"2006-01-02T15:04:05.999999999",
+		"2006-01-02T15:04:05",
+	}
+	for _, layout := range layouts {
+		if parsed, err := time.Parse(layout, trimmed); err == nil {
+			if parsed.IsZero() {
+				return time.Time{}, false
+			}
+			return parsed.UTC(), true
+		}
+	}
+
+	if floatVal, err := strconv.ParseFloat(trimmed, 64); err == nil {
+		return parseUnixFloat(floatVal)
+	}
+	return time.Time{}, false
+}
+
+func parseUnixFloat(seconds float64) (time.Time, bool) {
+	if seconds <= 0 || math.IsNaN(seconds) || math.IsInf(seconds, 0) {
+		return time.Time{}, false
+	}
+	// Handle millisecond timestamps if an SDK ever transmits epoch ms.
+	if seconds > 1e12 {
+		seconds /= 1000
+	}
+	sec, frac := math.Modf(seconds)
+	return time.Unix(int64(sec), int64(math.Round(frac*1e9))).UTC(), true
+}

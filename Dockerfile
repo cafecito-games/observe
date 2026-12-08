@@ -4,10 +4,10 @@
 
 FROM golang:1.26-alpine AS builder
 WORKDIR /src
-COPY go.mod go.sum ./
-RUN go mod download
-COPY . .
-RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/observe ./cmd/observe
+COPY server/go.mod server/go.sum ./server/
+RUN cd server && GOWORK=off go mod download
+COPY server ./server
+RUN cd server && GOWORK=off CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/observe-server ./cmd/observe-server
 # A data directory owned by the nonroot uid, so a fresh named volume mounted at
 # /var/lib/observe inherits writable ownership from the image.
 RUN install -d -m 0755 -o 65532 -g 65532 /out/data
@@ -15,11 +15,11 @@ RUN install -d -m 0755 -o 65532 -g 65532 /out/data
 FROM gcr.io/distroless/static:nonroot
 
 LABEL org.opencontainers.image.title="observe" \
-      org.opencontainers.image.description="Minimal Sentry-compatible observability server, CLI, and TUI" \
+      org.opencontainers.image.description="Minimal Sentry-compatible observability server" \
       org.opencontainers.image.source="https://github.com/cafecito-games/observe" \
       org.opencontainers.image.licenses="MIT"
 
-COPY --from=builder /out/observe /usr/local/bin/observe
+COPY --from=builder /out/observe-server /usr/local/bin/observe-server
 COPY --from=builder --chown=65532:65532 /out/data /var/lib/observe
 
 USER nonroot:nonroot
@@ -27,5 +27,5 @@ WORKDIR /var/lib/observe
 VOLUME ["/var/lib/observe"]
 EXPOSE 8080 8081
 
-ENTRYPOINT ["/usr/local/bin/observe"]
+ENTRYPOINT ["/usr/local/bin/observe-server"]
 CMD ["serve", "--config", "/etc/observe/observe.yaml"]

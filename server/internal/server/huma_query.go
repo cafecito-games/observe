@@ -1,0 +1,1018 @@
+// Copyright (c) 2026 Cafecito Games LLC
+// SPDX-License-Identifier: MIT
+
+package server
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"math"
+	"net/http"
+	"net/url"
+	"reflect"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/danielgtaylor/huma/v2"
+
+	"github.com/cafecito-games/observe/server/internal/model"
+	"github.com/cafecito-games/observe/server/internal/storage"
+)
+
+type rawQueryParam[T any] struct {
+	Raw string
+}
+
+func (rawQueryParam[T]) Schema(registry huma.Registry) *huma.Schema {
+	return huma.SchemaFromType(registry, reflect.TypeFor[T]())
+}
+
+func (r *rawQueryParam[T]) Receiver() reflect.Value {
+	return reflect.ValueOf(r).Elem().Field(0)
+}
+
+type rawURLQuery struct {
+	values url.Values
+}
+
+func (q *rawURLQuery) Resolve(ctx huma.Context) []error {
+	requestURL := ctx.URL()
+	q.values = (&requestURL).Query()
+	return nil
+}
+
+type healthResponse struct {
+	Status string `json:"status" enum:"ok" doc:"Liveness probe status."`
+}
+
+type healthResponseOutput struct {
+	Body healthResponse
+}
+
+type readyResponse struct {
+	Status string `json:"status" enum:"ready" doc:"Readiness probe status."`
+}
+
+type readyResponseOutput struct {
+	Body readyResponse
+}
+
+type statsOutput struct {
+	Body *model.ServerStats
+}
+
+type projectListResponse struct {
+	Projects []model.ProjectSummary `json:"projects" doc:"Configured projects."`
+}
+
+type projectListOutput struct {
+	Body projectListResponse
+}
+
+type listMetricNamesInput struct {
+	Project string `query:"project" doc:"Project ID or slug to filter by."`
+}
+
+type metricNameListResponse struct {
+	Metrics []model.MetricNameInfo `json:"metrics" doc:"Ingested metric metadata."`
+}
+
+type metricNameListOutput struct {
+	Body metricNameListResponse
+}
+
+type queryMetricsInput struct {
+	rawURLQuery
+	Project string                   `query:"project" doc:"Project ID or slug to filter by."`
+	Name    string                   `query:"name" required:"true" minLength:"1" doc:"Exact metric name to query (required)."`
+	From    rawQueryParam[time.Time] `query:"from" format:"date-time" doc:"Inclusive start timestamp (RFC 3339 with optional nanoseconds, or Unix epoch seconds)."`
+	To      rawQueryParam[time.Time] `query:"to" format:"date-time" doc:"Inclusive end timestamp (RFC 3339 with optional nanoseconds, or Unix epoch seconds)."`
+	Step    string                   `query:"step" example:"1m0s" doc:"Bucket aggregation step as a positive Go duration string (e.g. 10s, 1m0s, 5m0s, 1h0m0s) or positive seconds. Minimum effective step is 10s."`
+	Agg     []string                 `query:"agg" enum:"avg,sum,min,max,last,count,rate,p50,p90,p95,p99" doc:"Comma-separated aggregation functions to compute (defaults to avg)."`
+	Where   []string                 `query:"where,explode" doc:"Repeated key=value series dimension filter."`
+	GroupBy []string                 `query:"group_by" doc:"Comma-separated dimension names to group series by."`
+	Top     rawQueryParam[int]       `query:"top" minimum:"0" doc:"Limit to the top N series ranked descending by the first requested aggregation. Zero or omitted returns all series."`
+}
+
+type queryMetricsOutput struct {
+	Body *model.MetricQueryResult
+}
+
+type queryLogsInput struct {
+	rawURLQuery
+	Project     string                   `query:"project" doc:"Project ID or slug to filter by."`
+	From        rawQueryParam[time.Time] `query:"from" format:"date-time" doc:"Inclusive start timestamp (RFC 3339 with optional nanoseconds, or Unix epoch seconds)."`
+	To          rawQueryParam[time.Time] `query:"to" format:"date-time" doc:"Inclusive end timestamp (RFC 3339 with optional nanoseconds, or Unix epoch seconds)."`
+	Q           string                   `query:"q" doc:"FTS5 full-text search query across log bodies and attributes."`
+	Level       []string                 `query:"level" doc:"Comma-separated log levels to match case-insensitively (e.g. warn,error)."`
+	Service     string                   `query:"service" doc:"Filter by service name."`
+	ServerID    string                   `query:"server_id" doc:"Filter by server identifier."`
+	Env         string                   `query:"env" doc:"Filter by environment name (takes precedence if environment is also supplied)."`
+	Environment string                   `query:"environment" doc:"Alias for env used when env is omitted."`
+	Release     string                   `query:"release" doc:"Filter by release version string."`
+	TraceID     string                   `query:"trace_id" doc:"Filter logs correlated with a specific trace ID."`
+	Attr        []string                 `query:"attr,explode" doc:"Repeated key=value structured attribute filter (splits on first =; legacy attr.* parameters return 400)."`
+	Limit       rawQueryParam[int]       `query:"limit" minimum:"0" doc:"Maximum log records per page (<= 0 defaults to 100, capped at 5000)."`
+	Cursor      rawQueryParam[int64]     `query:"cursor" minimum:"0" doc:"Pagination cursor (next_cursor Unix nanoseconds from a previous response); returns records strictly older than cursor."`
+}
+
+type queryLogsOutput struct {
+	Body *model.LogPage
+}
+
+type listIssuesInput struct {
+	Project string             `query:"project" doc:"Project ID or slug to filter by."`
+	Status  model.IssueStatus  `query:"status" enum:"unresolved,resolved,ignored" doc:"Filter by issue lifecycle status."`
+	Level   string             `query:"level" doc:"Filter by issue severity level (case-insensitive exact match)."`
+	Service string             `query:"service" doc:"Filter by service name."`
+	Q       string             `query:"q" doc:"Case-insensitive substring match against title or culprit, or exact group_id."`
+	Limit   rawQueryParam[int] `query:"limit" minimum:"0" doc:"Maximum issue groups to return (<= 0 defaults to 100)."`
+}
+
+type issueListResponse struct {
+	Issues []model.IssueGroup `json:"issues" doc:"Matching issue groups."`
+}
+
+type issueListOutput struct {
+	Body issueListResponse
+}
+
+type getIssueInput struct {
+	GroupID string             `path:"group_id" minLength:"1" doc:"Fingerprinted issue group identifier."`
+	Limit   rawQueryParam[int] `query:"limit" minimum:"0" doc:"Maximum recent events to include (<= 0 defaults to 20)."`
+}
+
+type getIssueOutput struct {
+	Body *model.IssueDetail
+}
+
+type updateIssueStatusRequest struct {
+	Status model.IssueStatus `json:"status" enum:"unresolved,resolved,ignored" doc:"Target issue lifecycle status."`
+}
+
+type patchIssueInput struct {
+	GroupID string `path:"group_id" minLength:"1" doc:"Fingerprinted issue group identifier."`
+	Body    updateIssueStatusRequest
+	RawBody []byte
+}
+
+func (i *patchIssueInput) Resolve(ctx huma.Context) []error {
+	contentType := strings.ToLower(strings.TrimSpace(ctx.Header("Content-Type")))
+	if contentType != "" && !strings.Contains(contentType, "json") {
+		return nil
+	}
+	if len(i.RawBody) == 0 || !json.Valid(i.RawBody) {
+		return nil
+	}
+	if !isValidIssueStatus(i.Body.Status) {
+		return []error{huma.Error400BadRequest(fmt.Sprintf("invalid issue status %q", i.Body.Status))}
+	}
+	return nil
+}
+
+type patchIssueOutput struct {
+	Body *model.IssueGroup
+}
+
+type getEventInput struct {
+	EventID string `path:"event_id" minLength:"1" doc:"Event identifier."`
+}
+
+type getEventOutput struct {
+	Body *model.EventRecord
+}
+
+type getEventAttachmentInput struct {
+	EventID string `path:"event_id" minLength:"1" doc:"Event identifier."`
+	Name    string `path:"name" minLength:"1" doc:"Attachment filename as stored on the event."`
+}
+
+type queryFeedbackInput struct {
+	Project string                   `query:"project" doc:"Project ID or slug to filter by."`
+	From    rawQueryParam[time.Time] `query:"from" format:"date-time" doc:"Inclusive start timestamp (RFC 3339 with optional nanoseconds, or Unix epoch seconds)."`
+	To      rawQueryParam[time.Time] `query:"to" format:"date-time" doc:"Inclusive end timestamp (RFC 3339 with optional nanoseconds, or Unix epoch seconds)."`
+	Q       string                   `query:"q" doc:"Case-insensitive substring search across message and name."`
+	Limit   rawQueryParam[int]       `query:"limit" minimum:"0" doc:"Maximum feedback records to return (<= 0 defaults to 100)."`
+}
+
+type feedbackListResponse struct {
+	Feedback []model.FeedbackRecord `json:"feedback" doc:"Matching feedback records."`
+}
+
+type feedbackListOutput struct {
+	Body feedbackListResponse
+}
+
+type queryTransactionsInput struct {
+	Project  string                   `query:"project" doc:"Project ID or slug to filter by."`
+	From     rawQueryParam[time.Time] `query:"from" format:"date-time" doc:"Inclusive start timestamp (RFC 3339 with optional nanoseconds, or Unix epoch seconds)."`
+	To       rawQueryParam[time.Time] `query:"to" format:"date-time" doc:"Inclusive end timestamp (RFC 3339 with optional nanoseconds, or Unix epoch seconds)."`
+	Op       string                   `query:"op" doc:"Exact match on transaction operation name."`
+	Name     string                   `query:"name" doc:"Case-insensitive substring match on transaction name."`
+	Service  string                   `query:"service" doc:"Filter by service name."`
+	ServerID string                   `query:"server_id" doc:"Filter by server identifier."`
+	MinMs    rawQueryParam[float64]   `query:"min_ms" minimum:"0" doc:"Minimum transaction duration in milliseconds (>= 0)."`
+	Limit    rawQueryParam[int]       `query:"limit" minimum:"0" doc:"Maximum transaction records to return (<= 0 defaults to 100)."`
+}
+
+type transactionListResponse struct {
+	Transactions []model.TransactionRecord `json:"transactions" doc:"Matching performance transactions."`
+}
+
+type transactionListOutput struct {
+	Body transactionListResponse
+}
+
+type getTraceInput struct {
+	TraceID string `path:"trace_id" minLength:"1" doc:"Hexadecimal trace identifier."`
+}
+
+type getTraceOutput struct {
+	Body *model.TraceBundle
+}
+
+type querySessionsInput struct {
+	Project     string                   `query:"project" doc:"Project ID or slug to filter by."`
+	From        rawQueryParam[time.Time] `query:"from" format:"date-time" doc:"Inclusive start timestamp (RFC 3339 with optional nanoseconds, or Unix epoch seconds)."`
+	To          rawQueryParam[time.Time] `query:"to" format:"date-time" doc:"Inclusive end timestamp (RFC 3339 with optional nanoseconds, or Unix epoch seconds)."`
+	Release     string                   `query:"release" doc:"Filter by release version string."`
+	Env         string                   `query:"env" doc:"Filter by environment name (takes precedence if environment is also supplied)."`
+	Environment string                   `query:"environment" doc:"Alias for env used when env is omitted."`
+}
+
+type sessionListResponse struct {
+	Sessions []model.SessionRollup `json:"sessions" doc:"Hourly release-health session rollups."`
+}
+
+type sessionListOutput struct {
+	Body sessionListResponse
+}
+
+type getAlertsInput struct {
+	Limit rawQueryParam[int] `query:"limit" minimum:"0" doc:"Maximum transition history entries to return (<= 0 defaults to 50)."`
+}
+
+type getAlertsOutput struct {
+	Body *model.AlertsSnapshot
+}
+
+func (s *Server) registerQueryHumaOperations(api huma.API) {
+	queryAuth := huma.Middlewares{s.humaQueryOrDeviceAuth(api, model.DeviceGrantQuery)}
+	issueStatusAuth := huma.Middlewares{s.humaQueryOrDeviceAuth(api, model.DeviceGrantIssueStatus)}
+
+	huma.Register(api, huma.Operation{
+		OperationID: "getHealthz",
+		Method:      http.MethodGet,
+		Path:        "/v1/healthz",
+		Summary:     "Liveness probe",
+		Description: "Returns `{\"status\":\"ok\"}` when the HTTP server is responding. Exempt from Bearer authentication.",
+		Tags:        []string{"Health"},
+		Security:    []map[string][]string{},
+	}, s.humaHealthz)
+
+	huma.Register(api, huma.Operation{
+		OperationID: "getReadyz",
+		Method:      http.MethodGet,
+		Path:        "/v1/readyz",
+		Summary:     "Readiness probe",
+		Description: "Verifies that the server is started, not shutting down, and able to query storage. Exempt from Bearer authentication.",
+		Tags:        []string{"Health"},
+		Security:    []map[string][]string{},
+		Errors:      []int{http.StatusServiceUnavailable},
+	}, s.humaReadyz)
+
+	huma.Register(api, huma.Operation{
+		OperationID: "getStats",
+		Method:      http.MethodGet,
+		Path:        "/v1/stats",
+		Summary:     "Get server statistics",
+		Description: "Returns Observe ingestion counters, queue depth, active series count, disk usage, and daily partition status.",
+		Tags:        []string{"System"},
+		Middlewares: queryAuth,
+		Errors:      []int{http.StatusUnauthorized, http.StatusForbidden},
+	}, s.humaStats)
+
+	huma.Register(api, huma.Operation{
+		OperationID: "listProjects",
+		Method:      http.MethodGet,
+		Path:        "/v1/projects",
+		Summary:     "List configured projects",
+		Description: "Returns all projects configured on this Observe server.",
+		Tags:        []string{"System"},
+		Middlewares: queryAuth,
+		Errors:      []int{http.StatusUnauthorized, http.StatusForbidden},
+	}, s.humaListProjects)
+
+	huma.Register(api, huma.Operation{
+		OperationID: "listMetricNames",
+		Method:      http.MethodGet,
+		Path:        "/v1/metrics/names",
+		Summary:     "List metric names",
+		Description: "Lists distinct ingested metric names, metric types, units, series counts, and known attribute values.",
+		Tags:        []string{"Metrics"},
+		Middlewares: queryAuth,
+		Errors:      []int{http.StatusUnauthorized, http.StatusForbidden},
+	}, s.humaListMetricNames)
+
+	huma.Register(api, huma.Operation{
+		OperationID:        "queryMetrics",
+		Method:             http.MethodGet,
+		Path:               "/v1/metrics/query",
+		Summary:            "Query metric time series",
+		Description:        "Executes a cross-partition time-series metric query, merging 10s/1m buckets and DDSketches across the requested step, agg functions, where filters, and group_by dimensions.",
+		Tags:               []string{"Metrics"},
+		SkipValidateParams: true,
+		Middlewares:        queryAuth,
+		Errors:             []int{http.StatusBadRequest, http.StatusUnauthorized, http.StatusForbidden},
+	}, s.humaQueryMetrics)
+
+	huma.Register(api, huma.Operation{
+		OperationID:        "queryLogs",
+		Method:             http.MethodGet,
+		Path:               "/v1/logs",
+		Summary:            "Search structured logs",
+		Description:        "Searches structured logs across daily SQLite partitions using FTS5 full-text search, level/dimension filters, repeated attr=key=value attribute filters, and keyset cursor pagination.",
+		Tags:               []string{"Logs"},
+		SkipValidateParams: true,
+		Middlewares:        queryAuth,
+		Errors:             []int{http.StatusBadRequest, http.StatusUnauthorized, http.StatusForbidden},
+	}, s.humaQueryLogs)
+
+	huma.Register(api, huma.Operation{
+		OperationID:        "listIssues",
+		Method:             http.MethodGet,
+		Path:               "/v1/issues",
+		Summary:            "List fingerprinted issues",
+		Description:        "Returns fingerprinted error issue groups ordered by last_seen descending.",
+		Tags:               []string{"Issues"},
+		SkipValidateParams: true,
+		Middlewares:        queryAuth,
+		Errors:             []int{http.StatusBadRequest, http.StatusUnauthorized, http.StatusForbidden},
+	}, s.humaListIssues)
+
+	huma.Register(api, huma.Operation{
+		OperationID:        "getIssue",
+		Method:             http.MethodGet,
+		Path:               "/v1/issues/{group_id}",
+		Summary:            "Get issue details",
+		Description:        "Returns an issue group and its most recent error events across partitions.",
+		Tags:               []string{"Issues"},
+		SkipValidateParams: true,
+		Middlewares:        queryAuth,
+		Errors:             []int{http.StatusBadRequest, http.StatusUnauthorized, http.StatusForbidden, http.StatusNotFound},
+	}, s.humaGetIssue)
+
+	huma.Register(api, huma.Operation{
+		OperationID:        "patchIssue",
+		Method:             http.MethodPatch,
+		Path:               "/v1/issues/{group_id}",
+		Summary:            "Update issue status",
+		Description:        "Transitions an issue group's status to unresolved, resolved, or ignored.",
+		Tags:               []string{"Issues"},
+		MaxBodyBytes:       maxQueryPatchBodyBytes,
+		SkipValidateParams: true,
+		Middlewares:        issueStatusAuth,
+		Errors: []int{
+			http.StatusBadRequest,
+			http.StatusUnauthorized,
+			http.StatusForbidden,
+			http.StatusNotFound,
+			http.StatusRequestEntityTooLarge,
+		},
+	}, s.humaPatchIssue)
+
+	huma.Register(api, huma.Operation{
+		OperationID:        "getEvent",
+		Method:             http.MethodGet,
+		Path:               "/v1/events/{event_id}",
+		Summary:            "Get event by ID",
+		Description:        "Retrieves a full decompressed error/message event record and its attachment metadata.",
+		Tags:               []string{"Events"},
+		SkipValidateParams: true,
+		Middlewares:        queryAuth,
+		Errors:             []int{http.StatusBadRequest, http.StatusUnauthorized, http.StatusForbidden, http.StatusNotFound},
+	}, s.humaGetEvent)
+
+	huma.Register(api, huma.Operation{
+		OperationID:        "getEventAttachment",
+		Method:             http.MethodGet,
+		Path:               "/v1/events/{event_id}/attachments/{name}",
+		Summary:            "Download event attachment",
+		Description:        "Streams the raw bytes of a stored event attachment with checksum and disposition metadata headers.",
+		Tags:               []string{"Events"},
+		SkipValidateParams: true,
+		Middlewares:        queryAuth,
+		Errors:             []int{http.StatusBadRequest, http.StatusUnauthorized, http.StatusForbidden, http.StatusNotFound},
+		Responses: map[string]*huma.Response{
+			"200": {
+				Description: "Raw attachment payload bytes with its stored Content-Type (defaults to application/octet-stream).",
+				Headers: map[string]*huma.Param{
+					"Content-Disposition": {
+						Description: "Attachment filename disposition (`attachment; filename=\"<filename>\"`).",
+						Schema:      &huma.Schema{Type: huma.TypeString},
+					},
+					"X-Observe-SHA256": {
+						Description: "Lowercase hex SHA-256 digest of the attachment payload.",
+						Schema:      &huma.Schema{Type: huma.TypeString},
+					},
+					"X-Attachment-SHA256": {
+						Description: "Lowercase hex SHA-256 digest of the attachment payload (legacy alias header).",
+						Schema:      &huma.Schema{Type: huma.TypeString},
+					},
+					"X-Attachment-Type": {
+						Description: "Sentry attachment type (e.g. event.attachment, event.minidump).",
+						Schema:      &huma.Schema{Type: huma.TypeString},
+					},
+				},
+				Content: map[string]*huma.MediaType{
+					"*/*": {
+						Schema: &huma.Schema{
+							Type:   huma.TypeString,
+							Format: "binary",
+						},
+					},
+				},
+			},
+		},
+	}, s.humaGetAttachment)
+
+	huma.Register(api, huma.Operation{
+		OperationID:        "queryFeedback",
+		Method:             http.MethodGet,
+		Path:               "/v1/feedback",
+		Summary:            "Query player feedback",
+		Description:        "Returns Sentry v2 feedback and legacy user_report records across partitions.",
+		Tags:               []string{"Feedback"},
+		SkipValidateParams: true,
+		Middlewares:        queryAuth,
+		Errors:             []int{http.StatusBadRequest, http.StatusUnauthorized, http.StatusForbidden},
+	}, s.humaQueryFeedback)
+
+	huma.Register(api, huma.Operation{
+		OperationID:        "queryTransactions",
+		Method:             http.MethodGet,
+		Path:               "/v1/transactions",
+		Summary:            "Query performance transactions",
+		Description:        "Searches performance transactions across partitions ordered by timestamp descending.",
+		Tags:               []string{"Traces"},
+		SkipValidateParams: true,
+		Middlewares:        queryAuth,
+		Errors:             []int{http.StatusBadRequest, http.StatusUnauthorized, http.StatusForbidden},
+	}, s.humaQueryTransactions)
+
+	huma.Register(api, huma.Operation{
+		OperationID:        "getTrace",
+		Method:             http.MethodGet,
+		Path:               "/v1/traces/{trace_id}",
+		Summary:            "Get correlated trace bundle",
+		Description:        "Correlates all transactions, structured logs, and error events sharing trace_id across partitions, ordered chronologically.",
+		Tags:               []string{"Traces"},
+		SkipValidateParams: true,
+		Middlewares:        queryAuth,
+		Errors:             []int{http.StatusBadRequest, http.StatusUnauthorized, http.StatusForbidden},
+	}, s.humaGetTrace)
+
+	huma.Register(api, huma.Operation{
+		OperationID:        "querySessions",
+		Method:             http.MethodGet,
+		Path:               "/v1/sessions",
+		Summary:            "Query release-health sessions",
+		Description:        "Returns hourly aggregated release-health session rollups and crash-free rates across partitions.",
+		Tags:               []string{"Sessions"},
+		SkipValidateParams: true,
+		Middlewares:        queryAuth,
+		Errors:             []int{http.StatusBadRequest, http.StatusUnauthorized, http.StatusForbidden},
+	}, s.humaQuerySessions)
+
+	huma.Register(api, huma.Operation{
+		OperationID:        "getAlerts",
+		Method:             http.MethodGet,
+		Path:               "/v1/alerts",
+		Summary:            "Get alert states and history",
+		Description:        "Returns live alert rule evaluation states and recent state transition history from meta.db.",
+		Tags:               []string{"Alerts"},
+		SkipValidateParams: true,
+		Middlewares:        queryAuth,
+		Errors:             []int{http.StatusBadRequest, http.StatusUnauthorized, http.StatusForbidden},
+	}, s.humaGetAlerts)
+
+	s.registerAlertHumaOperations(api)
+	s.registerDeviceHumaOperations(api)
+}
+
+func (s *Server) humaHealthz(_ context.Context, _ *struct{}) (*healthResponseOutput, error) {
+	return &healthResponseOutput{
+		Body: healthResponse{Status: "ok"},
+	}, nil
+}
+
+func (s *Server) humaReadyz(ctx context.Context, _ *struct{}) (*readyResponseOutput, error) {
+	if s == nil || s.store == nil {
+		return nil, huma.Error503ServiceUnavailable("not ready")
+	}
+	s.mu.Lock()
+	ready := s.started && !s.stopped
+	s.mu.Unlock()
+	if !ready {
+		return nil, huma.Error503ServiceUnavailable("not ready")
+	}
+	if _, err := s.store.Stats(ctx); err != nil {
+		return nil, huma.Error503ServiceUnavailable("not ready")
+	}
+	return &readyResponseOutput{
+		Body: readyResponse{Status: "ready"},
+	}, nil
+}
+
+func (s *Server) humaStats(ctx context.Context, _ *struct{}) (*statsOutput, error) {
+	if s == nil || s.store == nil {
+		return nil, huma.Error500InternalServerError("storage backend is unavailable")
+	}
+	stats, err := s.store.Stats(ctx)
+	if err != nil {
+		return nil, huma.Error500InternalServerError(err.Error())
+	}
+
+	s.mu.Lock()
+	startedAt := s.startedAt
+	s.mu.Unlock()
+	if !startedAt.IsZero() {
+		stats.UptimeSeconds = int64(time.Since(startedAt).Seconds())
+	}
+	stats.QueueDepth += s.queueDepth()
+	stats.DroppedOnBackpress += s.droppedOnBackpressure.Load()
+	if stats.Partitions == nil {
+		stats.Partitions = []model.PartitionInfo{}
+	}
+
+	return &statsOutput{Body: stats}, nil
+}
+
+func (s *Server) humaListProjects(ctx context.Context, _ *struct{}) (*projectListOutput, error) {
+	if s == nil || s.store == nil {
+		return nil, huma.Error500InternalServerError("storage backend is unavailable")
+	}
+	projects, err := s.store.ListProjects(ctx)
+	if err != nil {
+		return nil, huma.Error500InternalServerError(err.Error())
+	}
+	if projects == nil {
+		projects = []model.ProjectSummary{}
+	}
+	return &projectListOutput{
+		Body: projectListResponse{Projects: projects},
+	}, nil
+}
+
+func (s *Server) humaListMetricNames(ctx context.Context, input *listMetricNamesInput) (*metricNameListOutput, error) {
+	if s == nil || s.store == nil {
+		return nil, huma.Error500InternalServerError("storage backend is unavailable")
+	}
+	project := strings.TrimSpace(input.Project)
+	names, err := s.store.ListMetricNames(ctx, project)
+	if err != nil {
+		return nil, huma.Error500InternalServerError(err.Error())
+	}
+	if names == nil {
+		names = []model.MetricNameInfo{}
+	}
+	return &metricNameListOutput{
+		Body: metricNameListResponse{Metrics: names},
+	}, nil
+}
+
+func (s *Server) humaQueryMetrics(ctx context.Context, input *queryMetricsInput) (*queryMetricsOutput, error) {
+	if s == nil || s.store == nil {
+		return nil, huma.Error500InternalServerError("storage backend is unavailable")
+	}
+
+	rawAggregations := input.Agg
+	rawGroupBy := input.GroupBy
+	rawWhere := input.Where
+	if input.values != nil {
+		rawAggregations = input.values["agg"]
+		rawGroupBy = input.values["group_by"]
+		rawWhere = input.values["where"]
+	}
+
+	query := model.MetricQuery{
+		Project:      strings.TrimSpace(input.Project),
+		Name:         strings.TrimSpace(input.Name),
+		Aggregations: parseCSVParams(rawAggregations),
+		GroupBy:      parseCSVParams(rawGroupBy),
+	}
+	if query.Name == "" {
+		return nil, huma.Error400BadRequest("query parameter 'name' is required")
+	}
+
+	fromTime, toTime, err := parseQueryWindow(input.From.Raw, input.To.Raw)
+	if err != nil {
+		return nil, huma.Error400BadRequest(err.Error())
+	}
+	query.From = fromTime
+	query.To = toTime
+
+	if rawStep := strings.TrimSpace(input.Step); rawStep != "" {
+		step, stepErr := parseQueryDuration(rawStep)
+		if stepErr != nil {
+			return nil, huma.Error400BadRequest(fmt.Sprintf("invalid 'step': %v", stepErr))
+		}
+		query.Step = step
+	}
+
+	whereMap, whereErr := parseKeyValueFilters(rawWhere, "where")
+	if whereErr != nil {
+		return nil, huma.Error400BadRequest(whereErr.Error())
+	}
+	query.Where = whereMap
+
+	top, topErr := parseOptionalNonNegativeInt(input.Top.Raw, "top")
+	if topErr != nil {
+		return nil, huma.Error400BadRequest(topErr.Error())
+	}
+	query.Top = top
+
+	result, err := s.store.QueryMetrics(ctx, query)
+	if err != nil {
+		return nil, huma.Error500InternalServerError(err.Error())
+	}
+	if result.Series == nil {
+		result.Series = []model.MetricSeriesResult{}
+	}
+	return &queryMetricsOutput{Body: result}, nil
+}
+
+func (s *Server) humaQueryLogs(ctx context.Context, input *queryLogsInput) (*queryLogsOutput, error) {
+	if s == nil || s.store == nil {
+		return nil, huma.Error500InternalServerError("storage backend is unavailable")
+	}
+
+	query, err := parseLogQuery(input.values)
+	if err != nil {
+		return nil, huma.Error400BadRequest(err.Error())
+	}
+
+	page, err := s.store.QueryLogs(ctx, query)
+	if err != nil {
+		return nil, huma.Error500InternalServerError(err.Error())
+	}
+	if page.Logs == nil {
+		page.Logs = []model.LogRecord{}
+	}
+	return &queryLogsOutput{Body: page}, nil
+}
+
+func (s *Server) humaListIssues(ctx context.Context, input *listIssuesInput) (*issueListOutput, error) {
+	if s == nil || s.store == nil {
+		return nil, huma.Error500InternalServerError("storage backend is unavailable")
+	}
+
+	limit, err := parseOptionalNonNegativeInt(input.Limit.Raw, "limit")
+	if err != nil {
+		return nil, huma.Error400BadRequest(err.Error())
+	}
+
+	query := model.IssueQuery{
+		Project: strings.TrimSpace(input.Project),
+		Status:  model.IssueStatus(strings.TrimSpace(string(input.Status))),
+		Level:   strings.TrimSpace(input.Level),
+		Service: strings.TrimSpace(input.Service),
+		Search:  strings.TrimSpace(input.Q),
+		Limit:   limit,
+	}
+
+	issues, err := s.store.ListIssues(ctx, query)
+	if err != nil {
+		return nil, huma.Error500InternalServerError(err.Error())
+	}
+	if issues == nil {
+		issues = []model.IssueGroup{}
+	}
+	return &issueListOutput{
+		Body: issueListResponse{Issues: issues},
+	}, nil
+}
+
+func (s *Server) humaGetIssue(ctx context.Context, input *getIssueInput) (*getIssueOutput, error) {
+	if s == nil || s.store == nil {
+		return nil, huma.Error500InternalServerError("storage backend is unavailable")
+	}
+
+	groupID := strings.TrimSpace(input.GroupID)
+	if groupID == "" {
+		return nil, huma.Error400BadRequest("group_id is required")
+	}
+
+	eventLimit, err := parseOptionalNonNegativeInt(input.Limit.Raw, "limit")
+	if err != nil {
+		return nil, huma.Error400BadRequest(err.Error())
+	}
+
+	detail, err := s.store.GetIssue(ctx, groupID, eventLimit)
+	if err != nil {
+		if errors.Is(err, storage.ErrNotFound) {
+			return nil, huma.Error404NotFound("issue not found")
+		}
+		return nil, huma.Error500InternalServerError(err.Error())
+	}
+	if detail.Events == nil {
+		detail.Events = []model.EventRecord{}
+	}
+	return &getIssueOutput{Body: detail}, nil
+}
+
+func (s *Server) humaPatchIssue(ctx context.Context, input *patchIssueInput) (*patchIssueOutput, error) {
+	if s == nil || s.store == nil {
+		return nil, huma.Error500InternalServerError("storage backend is unavailable")
+	}
+
+	groupID := strings.TrimSpace(input.GroupID)
+	if groupID == "" {
+		return nil, huma.Error400BadRequest("group_id is required")
+	}
+	if !isValidIssueStatus(input.Body.Status) {
+		return nil, huma.Error400BadRequest(fmt.Sprintf("invalid issue status %q", input.Body.Status))
+	}
+
+	updatedIssue, err := s.store.UpdateIssueStatus(ctx, groupID, input.Body.Status)
+	if err != nil {
+		if errors.Is(err, storage.ErrNotFound) {
+			return nil, huma.Error404NotFound("issue not found")
+		}
+		return nil, huma.Error500InternalServerError(err.Error())
+	}
+	return &patchIssueOutput{Body: updatedIssue}, nil
+}
+
+func (s *Server) humaGetEvent(ctx context.Context, input *getEventInput) (*getEventOutput, error) {
+	if s == nil || s.store == nil {
+		return nil, huma.Error500InternalServerError("storage backend is unavailable")
+	}
+
+	eventID := strings.TrimSpace(input.EventID)
+	if eventID == "" {
+		return nil, huma.Error400BadRequest("event_id is required")
+	}
+
+	event, err := s.store.GetEvent(ctx, eventID)
+	if err != nil {
+		if errors.Is(err, storage.ErrNotFound) {
+			return nil, huma.Error404NotFound("event not found")
+		}
+		return nil, huma.Error500InternalServerError(err.Error())
+	}
+	return &getEventOutput{Body: event}, nil
+}
+
+func (s *Server) humaGetAttachment(ctx context.Context, input *getEventAttachmentInput) (*huma.StreamResponse, error) {
+	if s == nil || s.store == nil {
+		return nil, huma.Error500InternalServerError("storage backend is unavailable")
+	}
+
+	eventID := strings.TrimSpace(input.EventID)
+	attachmentName := strings.TrimSpace(input.Name)
+	if eventID == "" || attachmentName == "" {
+		return nil, huma.Error400BadRequest("event_id and attachment name are required")
+	}
+
+	attachmentMeta, attachmentData, err := s.store.GetAttachment(ctx, eventID, attachmentName)
+	if err != nil {
+		if errors.Is(err, storage.ErrNotFound) {
+			return nil, huma.Error404NotFound("attachment not found")
+		}
+		return nil, huma.Error500InternalServerError(err.Error())
+	}
+
+	contentType := strings.TrimSpace(attachmentMeta.ContentType)
+	if contentType == "" {
+		contentType = "application/octet-stream"
+	}
+
+	return &huma.StreamResponse{
+		Body: func(responseContext huma.Context) {
+			responseContext.SetHeader("Content-Type", contentType)
+			responseContext.SetHeader("Content-Length", strconv.Itoa(len(attachmentData)))
+			responseContext.SetHeader("Content-Disposition", fmt.Sprintf("attachment; filename=%q", attachmentMeta.Filename))
+			if attachmentMeta.SHA256 != "" {
+				responseContext.SetHeader("X-Observe-SHA256", attachmentMeta.SHA256)
+				responseContext.SetHeader("X-Attachment-SHA256", attachmentMeta.SHA256)
+			}
+			if attachmentMeta.AttachmentType != "" {
+				responseContext.SetHeader("X-Attachment-Type", attachmentMeta.AttachmentType)
+			}
+			responseContext.SetStatus(http.StatusOK)
+			_, _ = responseContext.BodyWriter().Write(attachmentData)
+		},
+	}, nil
+}
+
+func (s *Server) humaQueryFeedback(ctx context.Context, input *queryFeedbackInput) (*feedbackListOutput, error) {
+	if s == nil || s.store == nil {
+		return nil, huma.Error500InternalServerError("storage backend is unavailable")
+	}
+
+	fromTime, toTime, err := parseQueryWindow(input.From.Raw, input.To.Raw)
+	if err != nil {
+		return nil, huma.Error400BadRequest(err.Error())
+	}
+
+	limit, limitErr := parseOptionalNonNegativeInt(input.Limit.Raw, "limit")
+	if limitErr != nil {
+		return nil, huma.Error400BadRequest(limitErr.Error())
+	}
+
+	query := model.FeedbackQuery{
+		Project: strings.TrimSpace(input.Project),
+		From:    fromTime,
+		To:      toTime,
+		Search:  strings.TrimSpace(input.Q),
+		Limit:   limit,
+	}
+
+	records, err := s.store.QueryFeedback(ctx, query)
+	if err != nil {
+		return nil, huma.Error500InternalServerError(err.Error())
+	}
+	if records == nil {
+		records = []model.FeedbackRecord{}
+	}
+	return &feedbackListOutput{
+		Body: feedbackListResponse{Feedback: records},
+	}, nil
+}
+
+func (s *Server) humaQueryTransactions(ctx context.Context, input *queryTransactionsInput) (*transactionListOutput, error) {
+	if s == nil || s.store == nil {
+		return nil, huma.Error500InternalServerError("storage backend is unavailable")
+	}
+
+	fromTime, toTime, err := parseQueryWindow(input.From.Raw, input.To.Raw)
+	if err != nil {
+		return nil, huma.Error400BadRequest(err.Error())
+	}
+
+	minimumMilliseconds, minErr := parseOptionalNonNegativeFloat(input.MinMs.Raw, "min_ms")
+	if minErr != nil {
+		return nil, huma.Error400BadRequest(minErr.Error())
+	}
+
+	limit, limitErr := parseOptionalNonNegativeInt(input.Limit.Raw, "limit")
+	if limitErr != nil {
+		return nil, huma.Error400BadRequest(limitErr.Error())
+	}
+
+	query := model.TransactionQuery{
+		Project:       strings.TrimSpace(input.Project),
+		From:          fromTime,
+		To:            toTime,
+		Op:            strings.TrimSpace(input.Op),
+		Name:          strings.TrimSpace(input.Name),
+		Service:       strings.TrimSpace(input.Service),
+		ServerID:      strings.TrimSpace(input.ServerID),
+		MinDurationMs: minimumMilliseconds,
+		Limit:         limit,
+	}
+
+	records, err := s.store.QueryTransactions(ctx, query)
+	if err != nil {
+		return nil, huma.Error500InternalServerError(err.Error())
+	}
+	if records == nil {
+		records = []model.TransactionRecord{}
+	}
+	return &transactionListOutput{
+		Body: transactionListResponse{Transactions: records},
+	}, nil
+}
+
+func (s *Server) humaGetTrace(ctx context.Context, input *getTraceInput) (*getTraceOutput, error) {
+	if s == nil || s.store == nil {
+		return nil, huma.Error500InternalServerError("storage backend is unavailable")
+	}
+
+	traceID := strings.TrimSpace(input.TraceID)
+	if traceID == "" {
+		return nil, huma.Error400BadRequest("trace_id is required")
+	}
+
+	bundle, err := s.store.GetTrace(ctx, traceID)
+	if err != nil {
+		return nil, huma.Error500InternalServerError(err.Error())
+	}
+	if bundle.Transactions == nil {
+		bundle.Transactions = []model.TransactionRecord{}
+	}
+	if bundle.Logs == nil {
+		bundle.Logs = []model.LogRecord{}
+	}
+	if bundle.Events == nil {
+		bundle.Events = []model.EventRecord{}
+	}
+	return &getTraceOutput{Body: bundle}, nil
+}
+
+func (s *Server) humaQuerySessions(ctx context.Context, input *querySessionsInput) (*sessionListOutput, error) {
+	if s == nil || s.store == nil {
+		return nil, huma.Error500InternalServerError("storage backend is unavailable")
+	}
+
+	fromTime, toTime, err := parseQueryWindow(input.From.Raw, input.To.Raw)
+	if err != nil {
+		return nil, huma.Error400BadRequest(err.Error())
+	}
+
+	environment := strings.TrimSpace(input.Env)
+	if environment == "" {
+		environment = strings.TrimSpace(input.Environment)
+	}
+
+	query := model.SessionQuery{
+		Project:     strings.TrimSpace(input.Project),
+		From:        fromTime,
+		To:          toTime,
+		Release:     strings.TrimSpace(input.Release),
+		Environment: environment,
+	}
+
+	rollups, err := s.store.QuerySessions(ctx, query)
+	if err != nil {
+		return nil, huma.Error500InternalServerError(err.Error())
+	}
+	if rollups == nil {
+		rollups = []model.SessionRollup{}
+	}
+	return &sessionListOutput{
+		Body: sessionListResponse{Sessions: rollups},
+	}, nil
+}
+
+func (s *Server) humaGetAlerts(ctx context.Context, input *getAlertsInput) (*getAlertsOutput, error) {
+	if s == nil || s.store == nil {
+		return nil, huma.Error500InternalServerError("storage backend is unavailable")
+	}
+
+	historyLimit, err := parseOptionalNonNegativeInt(input.Limit.Raw, "limit")
+	if err != nil {
+		return nil, huma.Error400BadRequest(err.Error())
+	}
+
+	snapshot, err := s.store.GetAlerts(ctx, historyLimit)
+	if err != nil {
+		return nil, huma.Error500InternalServerError(err.Error())
+	}
+	if snapshot.States == nil {
+		snapshot.States = []model.AlertState{}
+	}
+	if snapshot.History == nil {
+		snapshot.History = []model.AlertTransition{}
+	}
+	return &getAlertsOutput{Body: snapshot}, nil
+}
+
+func isValidIssueStatus(status model.IssueStatus) bool {
+	switch status {
+	case model.IssueStatusUnresolved, model.IssueStatusResolved, model.IssueStatusIgnored:
+		return true
+	default:
+		return false
+	}
+}
+
+func parseQueryWindow(rawFrom, rawTo string) (time.Time, time.Time, error) {
+	fromTime, err := parseQueryTime(rawFrom)
+	if err != nil {
+		return time.Time{}, time.Time{}, fmt.Errorf("invalid 'from': %w", err)
+	}
+	toTime, err := parseQueryTime(rawTo)
+	if err != nil {
+		return time.Time{}, time.Time{}, fmt.Errorf("invalid 'to': %w", err)
+	}
+	return fromTime, toTime, nil
+}
+
+func parseOptionalNonNegativeInt(raw, paramName string) (int, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return 0, nil
+	}
+	value, err := strconv.Atoi(trimmed)
+	if err != nil || value < 0 {
+		return 0, fmt.Errorf("invalid '%s': %q", paramName, trimmed)
+	}
+	return value, nil
+}
+
+func parseOptionalNonNegativeFloat(raw, paramName string) (float64, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return 0, nil
+	}
+	value, err := strconv.ParseFloat(trimmed, 64)
+	if err != nil || math.IsNaN(value) || math.IsInf(value, 0) || value < 0 {
+		return 0, fmt.Errorf("invalid '%s': %q", paramName, trimmed)
+	}
+	return value, nil
+}
