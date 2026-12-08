@@ -444,9 +444,42 @@ type AlertStore interface {
 type AlertRuleSet struct {
 	Name      string                  `json:"name"`
 	Revision  int64                   `json:"revision"`
+	RuleCount int                     `json:"rule_count,omitempty"`
 	UpdatedAt time.Time               `json:"updated_at"`
 	Source    string                  `json:"source,omitempty"`
 	Rules     []config.AlertRuleEntry `json:"rules"`
+}
+
+// AlertRuleSetSubmission carries the payload and query options for PUT /v1/alerts/rulesets/{name}.
+type AlertRuleSetSubmission struct {
+	Rules  []config.AlertRuleEntry `json:"rules"`
+	Source string                  `json:"source,omitempty"`
+	// Prune controls whether stored rules absent from Rules are deleted.
+	// Nil and false both send prune=false so an incomplete struct literal is
+	// non-destructive; pass a pointer to true to enable pruning.
+	Prune *bool `json:"-"`
+	// DryRun previews the diff without persisting changes or pruning alert states.
+	DryRun bool `json:"-"`
+}
+
+// AlertRuleSetDiff describes the changes applied (or previewed under dry run) by submitting a rule set.
+type AlertRuleSetDiff struct {
+	RuleSet               string   `json:"ruleset"`
+	Revision              int64    `json:"revision"`
+	DryRun                bool     `json:"dry_run"`
+	Created               []string `json:"created"`
+	Updated               []string `json:"updated"`
+	Deleted               []string `json:"deleted"`
+	Unchanged             []string `json:"unchanged"`
+	ResolvedNotifications []string `json:"resolved_notifications"`
+}
+
+// AlertNotifierInfo describes a configured alert notification destination without exposing secrets.
+type AlertNotifierInfo struct {
+	Name    string `json:"name"`
+	Type    string `json:"type"`
+	Mode    string `json:"mode,omitempty"`
+	Default bool   `json:"default"`
 }
 
 // AlertRuleSetStore persists submitted alert rule sets in meta.db.
