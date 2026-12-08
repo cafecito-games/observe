@@ -30,7 +30,7 @@ extension IssueDetailStore {
     }
 
     /// Optimistically transitions the loaded issue to `newStatus` via ``IssueStatusMutator`` and
-    /// rolls back to its exact prior status with a rollback error message if the request fails.
+    /// rolls back to its exact server-confirmed status with a rollback error message if the request fails.
     @discardableResult
     public func updateStatus(to newStatus: IssueStatus) async -> Result<IssueGroup, ObserveError> {
         guard case .loaded(let currentDetail) = state else {
@@ -43,38 +43,38 @@ extension IssueDetailStore {
         }
 
         let token = UUID()
-        stageOptimisticMutation(
-            originalIssue: originalIssue,
-            targetStatus: newStatus,
-            token: token
-        )
+        invalidateInFlightLoadsForMutation()
+        stageOptimisticMutation(targetStatus: newStatus)
 
-        let result = await runSerializedStatusMutation(
-            issue: originalIssue,
+        let outcome = await runSerializedStatusMutation(
+            fallbackIssue: originalIssue,
             targetStatus: newStatus,
             token: token
         )
         guard latestMutationToken == token else {
-            return result
+            return outcome.result
         }
 
         clearInFlightMutationState(token: token)
         return finalizeStatusMutation(
-            result: result,
-            originalIssue: originalIssue,
+            result: outcome.result,
+            baselineIssue: outcome.baselineIssue,
             targetStatus: newStatus,
             token: token
         )
     }
 
-    /// Reverts the most recent optimistic status mutation back to its previous status.
+    /// Reverts the most recent server-confirmed status mutation back to its previous status.
+    ///
+    /// Returns `nil` when no confirmed undoable mutation exists or while another mutation is in flight.
     @discardableResult
     public func undoLastStatusChange() async -> Result<IssueGroup, ObserveError>? {
-        guard let record = activeUndoRecord else {
+        guard !isMutatingStatus, let record = activeUndoRecord else {
             return nil
         }
 
         let undoToken = UUID()
+        invalidateInFlightLoadsForMutation()
         undoBanner = nil
         activeUndoRecord = nil
         mutationErrorBanner = nil
@@ -82,22 +82,24 @@ extension IssueDetailStore {
         isMutatingStatus = true
         applyIssueStatusToLoadedState(record.previousStatus)
 
-        let result = await runSerializedStatusMutation(
-            issue: record.originalIssue,
+        let outcome = await runSerializedStatusMutation(
+            fallbackIssue: record.originalIssue,
             targetStatus: record.previousStatus,
             token: undoToken
         )
         guard latestMutationToken == undoToken else {
-            return result
+            return outcome.result
         }
 
         clearInFlightMutationState(token: undoToken)
-        switch result {
+        switch outcome.result {
         case .success(let restoredIssue):
             replaceLoadedIssue(restoredIssue)
             return .success(restoredIssue)
         case .failure(let observeError):
-            applyIssueStatusToLoadedState(record.appliedStatus)
+            let confirmedRollback =
+                lastConfirmedIssue ?? Self.issueWithStatus(record.originalIssue, status: record.appliedStatus)
+            replaceLoadedIssue(confirmedRollback)
             mutationErrorBanner = IssueMutationErrorBanner(
                 groupID: record.originalIssue.groupID,
                 issueTitle: record.originalIssue.title,
@@ -142,73 +144,74 @@ extension IssueDetailStore {
         )
     }
 
-    private func stageOptimisticMutation(
-        originalIssue: IssueGroup,
-        targetStatus: IssueStatus,
-        token: UUID
-    ) {
+    private func stageOptimisticMutation(targetStatus: IssueStatus) {
         pendingMutationTargetStatus = targetStatus
         isMutatingStatus = true
-        applyIssueStatusToLoadedState(targetStatus)
-
-        activeUndoRecord = DetailUndoRecord(
-            id: token,
-            originalIssue: originalIssue,
-            previousStatus: originalIssue.status,
-            appliedStatus: targetStatus
-        )
-        undoBanner = IssueUndoBanner(
-            id: token,
-            issue: originalIssue,
-            previousStatus: originalIssue.status,
-            appliedStatus: targetStatus
-        )
+        undoBanner = nil
+        activeUndoRecord = nil
         mutationErrorBanner = nil
+        applyIssueStatusToLoadedState(targetStatus)
     }
 
     private func runSerializedStatusMutation(
-        issue: IssueGroup,
+        fallbackIssue: IssueGroup,
         targetStatus: IssueStatus,
         token: UUID
-    ) async -> Result<IssueGroup, ObserveError> {
+    ) async -> SerializedMutationOutcome {
         let previousTask = activeMutationTask
         latestMutationToken = token
         let mutator = statusMutator
 
-        let task = Task<Result<IssueGroup, ObserveError>, Never> {
+        let task = Task<SerializedMutationOutcome, Never> { [weak self] in
             if let previousTask {
                 _ = await previousTask.value
             }
-            return await mutator.updateStatus(of: issue, to: targetStatus)
+            let baselineIssue = self?.lastConfirmedIssue ?? fallbackIssue
+            let result = await mutator.updateStatus(of: baselineIssue, to: targetStatus)
+            if case .success(let updatedIssue) = result {
+                self?.lastConfirmedIssue = updatedIssue
+                self?.invalidateInFlightLoadsForMutation()
+            }
+            return SerializedMutationOutcome(result: result, baselineIssue: baselineIssue)
         }
 
         activeMutationTask = task
-        let result = await task.value
+        let outcome = await task.value
         if latestMutationToken == token {
             activeMutationTask = nil
         }
-        return result
+        return outcome
     }
 
     private func finalizeStatusMutation(
         result: Result<IssueGroup, ObserveError>,
-        originalIssue: IssueGroup,
+        baselineIssue: IssueGroup,
         targetStatus: IssueStatus,
         token: UUID
     ) -> Result<IssueGroup, ObserveError> {
         switch result {
         case .success(let updatedIssue):
             replaceLoadedIssue(updatedIssue)
+            activeUndoRecord = DetailUndoRecord(
+                id: token,
+                originalIssue: baselineIssue,
+                previousStatus: baselineIssue.status,
+                appliedStatus: updatedIssue.status
+            )
+            undoBanner = IssueUndoBanner(
+                id: token,
+                issue: baselineIssue,
+                previousStatus: baselineIssue.status,
+                appliedStatus: updatedIssue.status
+            )
             return .success(updatedIssue)
         case .failure(let observeError):
-            if undoBanner?.id == token {
-                undoBanner = nil
-                activeUndoRecord = nil
-            }
-            replaceLoadedIssue(originalIssue)
+            undoBanner = nil
+            activeUndoRecord = nil
+            replaceLoadedIssue(lastConfirmedIssue ?? baselineIssue)
             mutationErrorBanner = IssueMutationErrorBanner(
-                groupID: originalIssue.groupID,
-                issueTitle: originalIssue.title,
+                groupID: baselineIssue.groupID,
+                issueTitle: baselineIssue.title,
                 action: IssueStatusAction.forTargetStatus(targetStatus),
                 error: observeError,
                 serverURL: serverURL

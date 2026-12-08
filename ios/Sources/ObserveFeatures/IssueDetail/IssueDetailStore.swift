@@ -48,13 +48,17 @@ public final class IssueDetailStore {
     @ObservationIgnored
     internal var loadGeneration: UInt64 = 0
     @ObservationIgnored
+    internal var mutationRevision: UInt64 = 0
+    @ObservationIgnored
     internal var activeLoadTask: Task<Void, Never>?
     @ObservationIgnored
-    internal var activeMutationTask: Task<Result<IssueGroup, ObserveError>, Never>?
+    internal var activeMutationTask: Task<SerializedMutationOutcome, Never>?
     @ObservationIgnored
     internal var latestMutationToken: UUID?
     @ObservationIgnored
     internal var pendingMutationTargetStatus: IssueStatus?
+    @ObservationIgnored
+    internal var lastConfirmedIssue: IssueGroup?
     @ObservationIgnored
     internal var activeUndoRecord: DetailUndoRecord?
 
@@ -192,12 +196,21 @@ public final class IssueDetailStore {
         router.openScopedLogs(destination.logScope)
     }
 
+    internal func invalidateInFlightLoadsForMutation() {
+        loadGeneration &+= 1
+        mutationRevision &+= 1
+        activeLoadTask?.cancel()
+        activeLoadTask = nil
+        isRefreshing = false
+    }
+
     private func runLoad(preserveLoadedState: Bool) async {
         activeLoadTask?.cancel()
         activeLoadTask = nil
 
         loadGeneration &+= 1
         let generation = loadGeneration
+        let startedMutationRevision = mutationRevision
 
         if !preserveLoadedState {
             state = .loading
@@ -213,9 +226,17 @@ public final class IssueDetailStore {
                 guard !Task.isCancelled else {
                     return
                 }
-                self?.applyLoadedDetail(fetched, generation: generation)
+                self?.applyLoadedDetail(
+                    fetched,
+                    generation: generation,
+                    startedMutationRevision: startedMutationRevision
+                )
             } catch {
-                self?.handleLoadFailure(error, generation: generation)
+                self?.handleLoadFailure(
+                    error,
+                    generation: generation,
+                    startedMutationRevision: startedMutationRevision
+                )
             }
         }
 
@@ -226,11 +247,16 @@ public final class IssueDetailStore {
         }
     }
 
-    private func applyLoadedDetail(_ fetched: IssueDetail, generation: UInt64) {
-        guard generation == loadGeneration else {
+    private func applyLoadedDetail(
+        _ fetched: IssueDetail,
+        generation: UInt64,
+        startedMutationRevision: UInt64
+    ) {
+        guard generation == loadGeneration, startedMutationRevision == mutationRevision else {
             return
         }
 
+        lastConfirmedIssue = fetched.issue
         let reconciledDetail: IssueDetail
         if let pendingStatus = pendingMutationTargetStatus {
             reconciledDetail = IssueDetail(
@@ -251,8 +277,12 @@ public final class IssueDetailStore {
         refreshBookmarkState()
     }
 
-    private func handleLoadFailure(_ error: any Error, generation: UInt64) {
-        guard !Task.isCancelled, generation == loadGeneration else {
+    private func handleLoadFailure(
+        _ error: any Error,
+        generation: UInt64,
+        startedMutationRevision: UInt64
+    ) {
+        guard !Task.isCancelled, generation == loadGeneration, startedMutationRevision == mutationRevision else {
             return
         }
         let observeError = ServiceIssueStatusMutator.classifyError(error)
@@ -271,4 +301,9 @@ internal struct DetailUndoRecord: Sendable {
     let originalIssue: IssueGroup
     let previousStatus: IssueStatus
     let appliedStatus: IssueStatus
+}
+
+internal struct SerializedMutationOutcome: Sendable {
+    let result: Result<IssueGroup, ObserveError>
+    let baselineIssue: IssueGroup
 }

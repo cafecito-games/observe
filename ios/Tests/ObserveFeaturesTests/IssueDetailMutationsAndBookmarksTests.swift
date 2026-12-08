@@ -41,14 +41,17 @@ struct IssueDetailMutationsAndBookmarksTests {
 
         #expect(store.issue?.status == .resolved)
         #expect(store.isMutatingStatus)
-        #expect(store.undoBanner?.appliedStatus == .resolved)
-        #expect(store.undoBanner?.previousStatus == .unresolved)
+        // Undo stays hidden and unavailable until the server confirms the mutation.
+        #expect(store.undoBanner == nil)
+        #expect(await store.undoLastStatusChange() == nil)
 
         gate.signal()
         let resolveResult = await resolveTask.value
         #expect((try? resolveResult.get().status) == .resolved)
         #expect(!store.isMutatingStatus)
         #expect(store.mutationErrorBanner == nil)
+        #expect(store.undoBanner?.appliedStatus == .resolved)
+        #expect(store.undoBanner?.previousStatus == .unresolved)
 
         let undoResult = await store.undoLastStatusChange()
         #expect((try? undoResult?.get().status) == .unresolved)
@@ -116,6 +119,79 @@ struct IssueDetailMutationsAndBookmarksTests {
         store.dismissMutationErrorBanner()
         #expect(store.mutationErrorBanner == nil)
         #expect(store.rollbackErrorMessage == nil)
+    }
+
+    @Test("Overlapping refresh started before a status mutation cannot overwrite the committed status")
+    @MainActor
+    func overlappingRefreshDoesNotOverwriteCommittedStatus() async throws {
+        let fixture = try ObserveContractFixtures.populatedIssueDetail()
+        let fakeService = try FakeIssueService.populated()
+        let refreshEntered = IssueTestSignal()
+        let releaseRefresh = IssueTestSignal()
+
+        let store = IssueDetailStore(
+            groupID: fixture.issue.groupID,
+            timeRange: .last24Hours,
+            serverID: "srv-prod",
+            issueService: fakeService,
+            serverURL: Self.serverURL
+        )
+
+        await store.load()
+        #expect(store.issue?.status == .unresolved)
+
+        fakeService.setDetailHandler { _ in
+            refreshEntered.signal()
+            await releaseRefresh.wait()
+            return fixture
+        }
+
+        let refreshTask = Task { await store.refresh() }
+        await refreshEntered.wait()
+
+        let resolveResult = await store.resolve()
+        #expect((try? resolveResult.get().status) == .resolved)
+        #expect(store.issue?.status == .resolved)
+
+        releaseRefresh.signal()
+        await refreshTask.value
+
+        #expect(store.issue?.status == .resolved)
+        #expect(!store.isRefreshing)
+    }
+
+    @Test("Undo failure after a confirmed mutation restores the server-confirmed status and surfaces error")
+    @MainActor
+    func undoFailureRestoresServerConfirmedStatus() async throws {
+        let fixture = try ObserveContractFixtures.populatedIssueDetail()
+        let fakeService = try FakeIssueService.populated()
+
+        let store = IssueDetailStore(
+            groupID: fixture.issue.groupID,
+            timeRange: .last24Hours,
+            serverID: "srv-prod",
+            issueService: fakeService,
+            serverURL: Self.serverURL
+        )
+
+        await store.load()
+        _ = await store.resolve()
+        #expect(store.issue?.status == .resolved)
+        #expect(store.undoBanner != nil)
+
+        fakeService.setUpdateStatusHandler { _ in
+            throw ObserveError.unreachable(message: "offline")
+        }
+
+        let undoResult = await store.undoLastStatusChange()
+        if case .failure(let error) = undoResult {
+            #expect(error == .unreachable(message: "offline"))
+        } else {
+            Issue.record("Expected undo to fail")
+        }
+
+        #expect(store.issue?.status == .resolved)
+        #expect(store.mutationErrorBanner?.title == "Could not undo status change")
     }
 
     @Test("SwiftData bookmark persists across store relaunch and stays isolated per server and group")
