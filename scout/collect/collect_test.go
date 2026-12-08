@@ -9,12 +9,14 @@ import (
 	"os"
 	"os/exec"
 	"runtime"
-	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"github.com/cafecito-games/observe/scout/collect"
 	"github.com/cafecito-games/observe/scout/config"
@@ -35,9 +37,7 @@ func TestCollectPackageImportGraphExcludesSDKAndHTTP(t *testing.T) {
 	cmd := exec.Command("go", "list", "-f", "{{join .Imports \"\\n\"}}\n---\n{{join .Deps \"\\n\"}}", ".")
 	cmd.Env = append(os.Environ(), "GOWORK=off")
 	output, err := cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("go list failed: %v\n%s", err, output)
-	}
+	require.NoError(t, err, "go list failed:\n%s", output)
 
 	forbiddenPrefixes := []string{
 		"github.com/cafecito-games/observe/sdk/go",
@@ -50,9 +50,8 @@ func TestCollectPackageImportGraphExcludesSDKAndHTTP(t *testing.T) {
 			continue
 		}
 		for _, forbidden := range forbiddenPrefixes {
-			if pkg == forbidden || strings.HasPrefix(pkg, forbidden+"/") {
-				t.Errorf("scout/collect must not import %q (found %q in import graph)", forbidden, pkg)
-			}
+			assert.False(t, pkg == forbidden || strings.HasPrefix(pkg, forbidden+"/"),
+				"scout/collect must not import %q (found %q in import graph)", forbidden, pkg)
 		}
 	}
 }
@@ -81,56 +80,54 @@ func TestRecordingSinkCapturesExactSeriesAndOrder(t *testing.T) {
 		},
 	}
 
-	if err := cpuCollector.Collect(context.Background(), sink); err != nil {
-		t.Fatalf("cpu Collect failed: %v", err)
-	}
-	if err := netCollector.Collect(context.Background(), sink); err != nil {
-		t.Fatalf("network Collect failed: %v", err)
-	}
-
-	if err := sink.ValidateNoReservedAttributes(); err != nil {
-		t.Fatalf("unexpected reserved attribute error: %v", err)
-	}
-
-	if sink.Len() != 4 {
-		t.Fatalf("sink.Len() = %d, want 4", sink.Len())
-	}
+	require.NoError(t, cpuCollector.Collect(context.Background(), sink))
+	require.NoError(t, netCollector.Collect(context.Background(), sink))
+	require.NoError(t, sink.ValidateNoReservedAttributes())
+	require.Equal(t, 4, sink.Len())
 
 	samples := sink.Samples()
-	if samples[0].Kind != collect.SampleKindGauge || samples[0].Name != "host.cpu.utilization" || samples[0].Value != 42.5 || samples[0].Unit != "percent" || samples[0].Attributes["mode"] != "user" {
-		t.Errorf("unexpected sample[0]: %+v", samples[0])
-	}
-	if samples[1].Kind != collect.SampleKindGauge || samples[1].Name != "host.cpu.utilization" || samples[1].Value != 3.25 || samples[1].Unit != "percent" || samples[1].Attributes["mode"] != "steal" {
-		t.Errorf("unexpected sample[1]: %+v", samples[1])
-	}
-	if samples[2].Kind != collect.SampleKindCounter || samples[2].Name != "host.network.rx_bytes" || samples[2].Delta != 1024 || samples[2].Attributes["interface"] != "eth0" {
-		t.Errorf("unexpected sample[2]: %+v", samples[2])
-	}
-	if samples[3].Kind != collect.SampleKindCounter || samples[3].Name != "host.network.tx_bytes" || samples[3].Delta != 2048 || samples[3].Attributes["interface"] != "eth0" {
-		t.Errorf("unexpected sample[3]: %+v", samples[3])
-	}
+	require.Len(t, samples, 4)
+
+	assert.Equal(t, collect.SampleKindGauge, samples[0].Kind)
+	assert.Equal(t, "host.cpu.utilization", samples[0].Name)
+	assert.Equal(t, 42.5, samples[0].Value)
+	assert.Equal(t, "percent", samples[0].Unit)
+	assert.Equal(t, "user", samples[0].Attributes["mode"])
+
+	assert.Equal(t, collect.SampleKindGauge, samples[1].Kind)
+	assert.Equal(t, "host.cpu.utilization", samples[1].Name)
+	assert.Equal(t, 3.25, samples[1].Value)
+	assert.Equal(t, "percent", samples[1].Unit)
+	assert.Equal(t, "steal", samples[1].Attributes["mode"])
+
+	assert.Equal(t, collect.SampleKindCounter, samples[2].Kind)
+	assert.Equal(t, "host.network.rx_bytes", samples[2].Name)
+	assert.Equal(t, int64(1024), samples[2].Delta)
+	assert.Equal(t, "eth0", samples[2].Attributes["interface"])
+
+	assert.Equal(t, collect.SampleKindCounter, samples[3].Kind)
+	assert.Equal(t, "host.network.tx_bytes", samples[3].Name)
+	assert.Equal(t, int64(2048), samples[3].Delta)
+	assert.Equal(t, "eth0", samples[3].Attributes["interface"])
 
 	// Mutating returned slice must not affect stored samples.
 	samples[0].Attributes["mode"] = "corrupted"
 	cpuSamples := sink.ByName("host.cpu.utilization")
-	if len(cpuSamples) != 2 || cpuSamples[0].Attributes["mode"] != "user" {
-		t.Errorf("ByName returned unexpected samples: %+v", cpuSamples)
+	if assert.Len(t, cpuSamples, 2) {
+		assert.Equal(t, "user", cpuSamples[0].Attributes["mode"])
 	}
 
 	found, ok := sink.Find("host.cpu.utilization", map[string]string{"mode": "steal"})
-	if !ok || found.Value != 3.25 {
-		t.Errorf("Find steal sample = (%+v, %v), want value 3.25", found, ok)
-	}
+	assert.True(t, ok)
+	assert.Equal(t, 3.25, found.Value)
 
 	filtered := sink.Filter("host.network.rx_bytes", map[string]string{"interface": "eth0"})
-	if len(filtered) != 1 || filtered[0].Delta != 1024 {
-		t.Errorf("Filter rx_bytes = %+v, want 1 sample with delta 1024", filtered)
+	if assert.Len(t, filtered, 1) {
+		assert.Equal(t, int64(1024), filtered[0].Delta)
 	}
 
 	sink.Reset()
-	if sink.Len() != 0 {
-		t.Errorf("after Reset, Len() = %d, want 0", sink.Len())
-	}
+	assert.Zero(t, sink.Len())
 }
 
 func TestRecordingSinkRejectsReservedSemanticAttributes(t *testing.T) {
@@ -142,12 +139,8 @@ func TestRecordingSinkRejectsReservedSemanticAttributes(t *testing.T) {
 				reservedKey: "override-attempt",
 			})
 			err := sink.ValidateNoReservedAttributes()
-			if !errors.Is(err, collect.ErrReservedAttribute) {
-				t.Fatalf("expected ErrReservedAttribute for gauge key %q, got %v", reservedKey, err)
-			}
-			if !strings.Contains(err.Error(), reservedKey) {
-				t.Errorf("error %q should name reserved key %q", err.Error(), reservedKey)
-			}
+			require.ErrorIs(t, err, collect.ErrReservedAttribute)
+			assert.ErrorContains(t, err, reservedKey)
 		})
 
 		t.Run("counter_"+reservedKey, func(t *testing.T) {
@@ -156,66 +149,44 @@ func TestRecordingSinkRejectsReservedSemanticAttributes(t *testing.T) {
 				reservedKey: "override-attempt",
 			})
 			err := sink.ValidateNoReservedAttributes()
-			if !errors.Is(err, collect.ErrReservedAttribute) {
-				t.Fatalf("expected ErrReservedAttribute for counter key %q, got %v", reservedKey, err)
-			}
+			require.ErrorIs(t, err, collect.ErrReservedAttribute)
 		})
 	}
 }
 
 func TestRegistrySingleDefinitionAndValidation(t *testing.T) {
-	if !slices.Equal(collect.ValidCollectorNames(), config.ValidCollectors()) {
-		t.Fatalf("config.ValidCollectors() = %v, want collect.ValidCollectorNames() = %v", config.ValidCollectors(), collect.ValidCollectorNames())
-	}
+	require.Equal(t, collect.ValidCollectorNames(), config.ValidCollectors())
 
 	registry := collect.NewRegistry()
 
 	// Valid canonical names without implementations yet build to an empty slice.
 	built, err := registry.Build(collect.ValidCollectorNames())
-	if err != nil {
-		t.Fatalf("Build with canonical names failed: %v", err)
-	}
-	if len(built) != 0 {
-		t.Errorf("expected empty collector slice when none registered, got %d", len(built))
-	}
+	require.NoError(t, err)
+	assert.Empty(t, built)
 
 	// Unknown name fails closed.
-	if _, err := registry.Build([]string{"cpu", "gpu"}); !errors.Is(err, collect.ErrUnknownCollector) {
-		t.Fatalf("expected ErrUnknownCollector for gpu, got %v", err)
-	}
+	_, err = registry.Build([]string{"cpu", "gpu"})
+	require.ErrorIs(t, err, collect.ErrUnknownCollector)
 
 	// Duplicate name fails closed.
-	if _, err := registry.Build([]string{"cpu", "cpu"}); !errors.Is(err, collect.ErrDuplicateCollector) {
-		t.Fatalf("expected ErrDuplicateCollector for duplicate cpu, got %v", err)
-	}
+	_, err = registry.Build([]string{"cpu", "cpu"})
+	require.ErrorIs(t, err, collect.ErrDuplicateCollector)
 
 	// Register validation.
-	if err := registry.Register(nil); err == nil {
-		t.Error("expected error registering nil collector")
-	}
-	if err := registry.Register(funcCollector{name: "   "}); err == nil {
-		t.Error("expected error registering blank collector name")
-	}
+	assert.Error(t, registry.Register(nil))
+	assert.Error(t, registry.Register(funcCollector{name: "   "}))
 
 	cpu := funcCollector{name: "cpu", fn: func(context.Context, collect.Sink) error { return nil }}
 	mem := funcCollector{name: "memory", fn: func(context.Context, collect.Sink) error { return nil }}
-	if err := registry.Register(cpu); err != nil {
-		t.Fatalf("register cpu: %v", err)
-	}
-	if err := registry.Register(mem); err != nil {
-		t.Fatalf("register memory: %v", err)
-	}
-	if err := registry.Register(cpu); !errors.Is(err, collect.ErrDuplicateCollector) {
-		t.Fatalf("expected ErrDuplicateCollector on duplicate Register, got %v", err)
-	}
+	require.NoError(t, registry.Register(cpu))
+	require.NoError(t, registry.Register(mem))
+	require.ErrorIs(t, registry.Register(cpu), collect.ErrDuplicateCollector)
 
 	built, err = registry.Build([]string{"memory", "cpu"})
-	if err != nil {
-		t.Fatalf("Build registered collectors failed: %v", err)
-	}
-	if len(built) != 2 || built[0].Name() != "memory" || built[1].Name() != "cpu" {
-		t.Fatalf("Build order mismatch: got %v", built)
-	}
+	require.NoError(t, err)
+	require.Len(t, built, 2)
+	assert.Equal(t, "memory", built[0].Name())
+	assert.Equal(t, "cpu", built[1].Name())
 }
 
 func TestRunnerErrorIsolation(t *testing.T) {
@@ -249,28 +220,16 @@ func TestRunnerErrorIsolation(t *testing.T) {
 			errMu.Unlock()
 		},
 	})
-	if err != nil {
-		t.Fatalf("NewRunner failed: %v", err)
-	}
+	require.NoError(t, err)
 
 	runner.RunOnce(context.Background())
 
-	if runner.CollectorErrors("disk") != 1 {
-		t.Errorf("CollectorErrors(disk) = %d, want 1", runner.CollectorErrors("disk"))
-	}
-	if runner.CollectorErrors("cpu") != 0 {
-		t.Errorf("CollectorErrors(cpu) = %d, want 0", runner.CollectorErrors("cpu"))
-	}
-	allErrors := runner.AllCollectorErrors()
-	if allErrors["disk"] != 1 || len(allErrors) != 1 {
-		t.Errorf("AllCollectorErrors() = %v, want map[disk:1]", allErrors)
-	}
-	if !slices.Equal(reportedBy, []string{"disk"}) {
-		t.Errorf("OnError reported %v, want [disk]", reportedBy)
-	}
-	if _, ok := sink.Find("host.cpu.utilization", map[string]string{"mode": "user"}); !ok {
-		t.Fatal("expected sibling cpu collector to emit sample despite disk error")
-	}
+	assert.Equal(t, int64(1), runner.CollectorErrors("disk"))
+	assert.Zero(t, runner.CollectorErrors("cpu"))
+	assert.Equal(t, map[string]int64{"disk": 1}, runner.AllCollectorErrors())
+	assert.Equal(t, []string{"disk"}, reportedBy)
+	_, ok := sink.Find("host.cpu.utilization", map[string]string{"mode": "user"})
+	require.True(t, ok, "expected sibling cpu collector to emit sample despite disk error")
 }
 
 func TestRunnerPanicRecovery(t *testing.T) {
@@ -294,23 +253,15 @@ func TestRunnerPanicRecovery(t *testing.T) {
 		Collectors: []collect.Collector{panicker, healthy},
 		Sink:       sink,
 	})
-	if err != nil {
-		t.Fatalf("NewRunner failed: %v", err)
-	}
+	require.NoError(t, err)
 
 	// Run two ticks to prove the loop survives panics repeatedly.
 	runner.RunOnce(context.Background())
 	runner.RunOnce(context.Background())
 
-	if runner.CollectorErrors("network") != 2 {
-		t.Errorf("CollectorErrors(network) = %d, want 2", runner.CollectorErrors("network"))
-	}
-	if runner.CollectorErrors("memory") != 0 {
-		t.Errorf("CollectorErrors(memory) = %d, want 0", runner.CollectorErrors("memory"))
-	}
-	if got := len(sink.ByName("host.memory.used_bytes")); got != 2 {
-		t.Errorf("expected 2 memory samples across 2 ticks, got %d", got)
-	}
+	assert.Equal(t, int64(2), runner.CollectorErrors("network"))
+	assert.Zero(t, runner.CollectorErrors("memory"))
+	assert.Len(t, sink.ByName("host.memory.used_bytes"), 2)
 }
 
 func TestRunnerPerCollectorTimeoutCancelsAndSurvives(t *testing.T) {
@@ -339,9 +290,7 @@ func TestRunnerPerCollectorTimeoutCancelsAndSurvives(t *testing.T) {
 		Collectors:       []collect.Collector{slow, fast},
 		Sink:             sink,
 	})
-	if err != nil {
-		t.Fatalf("NewRunner failed: %v", err)
-	}
+	require.NoError(t, err)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
@@ -359,18 +308,12 @@ func TestRunnerPerCollectorTimeoutCancelsAndSurvives(t *testing.T) {
 	select {
 	case <-done:
 	case <-time.After(2 * time.Second):
-		t.Fatal("Runner.Run did not stop promptly after cancellation")
+		require.Fail(t, "Runner.Run did not stop promptly after cancellation")
 	}
 
-	if fastRuns.Load() < 2 {
-		t.Fatalf("expected at least 2 ticks of fast collector, got %d", fastRuns.Load())
-	}
-	if runner.CollectorErrors("slow_disk") < 1 {
-		t.Errorf("expected slow_disk timeout errors >= 1, got %d", runner.CollectorErrors("slow_disk"))
-	}
-	if runner.CollectorErrors("cpu") != 0 {
-		t.Errorf("expected 0 cpu errors, got %d", runner.CollectorErrors("cpu"))
-	}
+	require.GreaterOrEqual(t, fastRuns.Load(), int32(2))
+	assert.GreaterOrEqual(t, runner.CollectorErrors("slow_disk"), int64(1))
+	assert.Zero(t, runner.CollectorErrors("cpu"))
 }
 
 func TestRunnerConcurrencyAndNoGoroutineLeak(t *testing.T) {
@@ -418,9 +361,7 @@ func TestRunnerConcurrencyAndNoGoroutineLeak(t *testing.T) {
 		Collectors:       collectors,
 		Sink:             sink,
 	})
-	if err != nil {
-		t.Fatalf("NewRunner failed: %v", err)
-	}
+	require.NoError(t, err)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
@@ -438,15 +379,11 @@ func TestRunnerConcurrencyAndNoGoroutineLeak(t *testing.T) {
 	select {
 	case <-done:
 	case <-time.After(2 * time.Second):
-		t.Fatal("Runner.Run did not exit after context cancellation")
+		require.Fail(t, "Runner.Run did not exit after context cancellation")
 	}
 
-	if ticks.Load() < 3 {
-		t.Fatalf("expected at least 3 ticks, got %d", ticks.Load())
-	}
-	if err := sink.ValidateNoReservedAttributes(); err != nil {
-		t.Errorf("unexpected reserved attribute error: %v", err)
-	}
+	require.GreaterOrEqual(t, ticks.Load(), int32(3))
+	assert.NoError(t, sink.ValidateNoReservedAttributes())
 
 	// Allow runtime scheduler to settle and verify no goroutines leaked.
 	settleDeadline := time.Now().Add(500 * time.Millisecond)
@@ -454,9 +391,7 @@ func TestRunnerConcurrencyAndNoGoroutineLeak(t *testing.T) {
 		runtime.GC()
 		time.Sleep(10 * time.Millisecond)
 	}
-	if after := runtime.NumGoroutine(); after > baseline {
-		t.Errorf("goroutine leak detected: baseline=%d, after=%d", baseline, after)
-	}
+	assert.LessOrEqual(t, runtime.NumGoroutine(), baseline, "goroutine leak detected")
 }
 
 func TestNewRunnerFailClosedValidation(t *testing.T) {
@@ -495,9 +430,8 @@ func TestNewRunnerFailClosedValidation(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if _, err := collect.NewRunner(tc.cfg); err == nil {
-				t.Fatalf("expected NewRunner to fail for %s", tc.name)
-			}
+			_, err := collect.NewRunner(tc.cfg)
+			require.Error(t, err)
 		})
 	}
 }

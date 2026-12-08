@@ -7,6 +7,9 @@ import (
 	"math"
 	"sync"
 	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestTrackerDeltaSequences(t *testing.T) {
@@ -114,21 +117,11 @@ func TestTrackerDeltaSequences(t *testing.T) {
 			tracker := New()
 			for i, step := range tc.steps {
 				gotDelta, gotOK := tracker.Delta("eth0", step.input)
-				if gotOK != step.wantOK {
-					t.Fatalf("step %d (input=%v): ok = %v, want %v", i, step.input, gotOK, step.wantOK)
-				}
-				if gotDelta != step.wantDelta {
-					t.Fatalf("step %d (input=%v): delta = %v, want %v", i, step.input, gotDelta, step.wantDelta)
-				}
-				if gotDelta < 0 {
-					t.Fatalf("step %d (input=%v): negative delta %v", i, step.input, gotDelta)
-				}
-				if gotResets := tracker.Resets(); gotResets != step.wantResets {
-					t.Fatalf("step %d (input=%v): resets = %d, want %d", i, step.input, gotResets, step.wantResets)
-				}
-				if gotErrors := tracker.Errors(); gotErrors != step.wantErrors {
-					t.Fatalf("step %d (input=%v): errors = %d, want %d", i, step.input, gotErrors, step.wantErrors)
-				}
+				require.Equal(t, step.wantOK, gotOK, "step %d (input=%v)", i, step.input)
+				require.Equal(t, step.wantDelta, gotDelta, "step %d (input=%v)", i, step.input)
+				require.GreaterOrEqual(t, gotDelta, 0.0, "step %d (input=%v)", i, step.input)
+				require.Equal(t, step.wantResets, tracker.Resets(), "step %d (input=%v)", i, step.input)
+				require.Equal(t, step.wantErrors, tracker.Errors(), "step %d (input=%v)", i, step.input)
 			}
 		})
 	}
@@ -138,71 +131,62 @@ func TestTrackerNegativeZeroNormalized(t *testing.T) {
 	tracker := New()
 	negZero := math.Copysign(0, -1)
 
-	if delta, ok := tracker.Delta("k", negZero); ok || delta != 0 || math.Signbit(delta) {
-		t.Fatalf("first sample (-0.0): got (%v, %v, signbit=%v), want (+0, false, false)", delta, ok, math.Signbit(delta))
-	}
-	if delta, ok := tracker.Delta("k", negZero); !ok || delta != 0 || math.Signbit(delta) {
-		t.Fatalf("second sample (-0.0): got (%v, %v, signbit=%v), want (+0, true, false)", delta, ok, math.Signbit(delta))
-	}
-	if tracker.Resets() != 0 || tracker.Errors() != 0 {
-		t.Fatalf("unexpected counters: resets=%d errors=%d", tracker.Resets(), tracker.Errors())
-	}
+	delta, ok := tracker.Delta("k", negZero)
+	require.False(t, ok)
+	require.Zero(t, delta)
+	require.False(t, math.Signbit(delta))
+
+	delta, ok = tracker.Delta("k", negZero)
+	require.True(t, ok)
+	require.Zero(t, delta)
+	require.False(t, math.Signbit(delta))
+
+	assert.Zero(t, tracker.Resets())
+	assert.Zero(t, tracker.Errors())
 }
 
 func TestTrackerInvalidFirstSampleDoesNotAllocateEntry(t *testing.T) {
 	tracker := New()
 	for _, bad := range []float64{math.NaN(), math.Inf(1), math.Inf(-1), -1} {
-		if _, ok := tracker.Delta("bad", bad); ok {
-			t.Fatalf("Delta(bad, %v) returned ok=true", bad)
-		}
+		_, ok := tracker.Delta("bad", bad)
+		require.False(t, ok, "Delta(bad, %v)", bad)
 	}
-	if tracker.Len() != 0 {
-		t.Fatalf("Len() = %d, want 0 after invalid-only samples", tracker.Len())
-	}
+	require.Zero(t, tracker.Len())
 }
 
 func TestTrackerKeyIndependence(t *testing.T) {
 	tracker := New()
 
 	// Prime three independent keys.
-	if _, ok := tracker.Delta("eth0", 100); ok {
-		t.Fatal("eth0 first sample should return ok=false")
-	}
-	if _, ok := tracker.Delta("eth1", 200); ok {
-		t.Fatal("eth1 first sample should return ok=false")
-	}
-	if _, ok := tracker.Delta("sda", 300); ok {
-		t.Fatal("sda first sample should return ok=false")
-	}
+	_, ok := tracker.Delta("eth0", 100)
+	require.False(t, ok)
+	_, ok = tracker.Delta("eth1", 200)
+	require.False(t, ok)
+	_, ok = tracker.Delta("sda", 300)
+	require.False(t, ok)
 
 	// eth0 resets, eth1 gets NaN, sda advances normally.
-	if _, ok := tracker.Delta("eth0", 10); ok {
-		t.Fatal("eth0 reset should return ok=false")
-	}
-	if _, ok := tracker.Delta("eth1", math.NaN()); ok {
-		t.Fatal("eth1 NaN should return ok=false")
-	}
-	if delta, ok := tracker.Delta("sda", 375); !ok || delta != 75 {
-		t.Fatalf("sda delta = (%v, %v), want (75, true)", delta, ok)
-	}
+	_, ok = tracker.Delta("eth0", 10)
+	require.False(t, ok)
+	_, ok = tracker.Delta("eth1", math.NaN())
+	require.False(t, ok)
+	delta, ok := tracker.Delta("sda", 375)
+	require.True(t, ok)
+	require.Equal(t, 75.0, delta)
 
 	// Next samples: eth0 recovers from 10, eth1 recovers from 200, sda advances from 375.
-	if delta, ok := tracker.Delta("eth0", 25); !ok || delta != 15 {
-		t.Fatalf("eth0 post-reset delta = (%v, %v), want (15, true)", delta, ok)
-	}
-	if delta, ok := tracker.Delta("eth1", 240); !ok || delta != 40 {
-		t.Fatalf("eth1 post-NaN delta = (%v, %v), want (40, true)", delta, ok)
-	}
-	if delta, ok := tracker.Delta("sda", 400); !ok || delta != 25 {
-		t.Fatalf("sda delta = (%v, %v), want (25, true)", delta, ok)
-	}
+	delta, ok = tracker.Delta("eth0", 25)
+	require.True(t, ok)
+	require.Equal(t, 15.0, delta)
+	delta, ok = tracker.Delta("eth1", 240)
+	require.True(t, ok)
+	require.Equal(t, 40.0, delta)
+	delta, ok = tracker.Delta("sda", 400)
+	require.True(t, ok)
+	require.Equal(t, 25.0, delta)
 
-	if tracker.Resets() != 1 {
-		t.Fatalf("Resets() = %d, want 1", tracker.Resets())
-	}
-	if tracker.Errors() != 1 {
-		t.Fatalf("Errors() = %d, want 1", tracker.Errors())
-	}
+	assert.Equal(t, uint64(1), tracker.Resets())
+	assert.Equal(t, uint64(1), tracker.Errors())
 }
 
 func TestTrackerEvictionTickAtEndOfCycle(t *testing.T) {
@@ -211,73 +195,56 @@ func TestTrackerEvictionTickAtEndOfCycle(t *testing.T) {
 	// Cycle 1: both keys seen.
 	tracker.Delta("active", 100)
 	tracker.Delta("ephemeral", 500)
-	if evicted := tracker.Tick(); evicted != 0 {
-		t.Fatalf("cycle 1 Tick() evicted %d, want 0", evicted)
-	}
+	require.Zero(t, tracker.Tick())
 
 	// Cycle 2: only active is seen (ephemeral absent for 1 cycle).
-	if delta, ok := tracker.Delta("active", 120); !ok || delta != 20 {
-		t.Fatalf("cycle 2 active = (%v, %v), want (20, true)", delta, ok)
-	}
-	if evicted := tracker.Tick(); evicted != 0 {
-		t.Fatalf("cycle 2 Tick() evicted %d, want 0", evicted)
-	}
+	delta, ok := tracker.Delta("active", 120)
+	require.True(t, ok)
+	require.Equal(t, 20.0, delta)
+	require.Zero(t, tracker.Tick())
 
 	// Cycle 3: only active is seen (ephemeral absent for 2 cycles -> evicted).
-	if delta, ok := tracker.Delta("active", 150); !ok || delta != 30 {
-		t.Fatalf("cycle 3 active = (%v, %v), want (30, true)", delta, ok)
-	}
-	if evicted := tracker.Tick(); evicted != 1 {
-		t.Fatalf("cycle 3 Tick() evicted %d, want 1", evicted)
-	}
-	if tracker.Len() != 1 {
-		t.Fatalf("Len() = %d, want 1", tracker.Len())
-	}
+	delta, ok = tracker.Delta("active", 150)
+	require.True(t, ok)
+	require.Equal(t, 30.0, delta)
+	require.Equal(t, 1, tracker.Tick())
+	require.Equal(t, 1, tracker.Len())
 
 	// Cycle 4: ephemeral reappears with a lower value; must behave as first sample, NOT a reset.
-	if delta, ok := tracker.Delta("ephemeral", 10); ok || delta != 0 {
-		t.Fatalf("ephemeral reappearance = (%v, %v), want (0, false)", delta, ok)
-	}
-	if tracker.Resets() != 0 {
-		t.Fatalf("Resets() = %d, want 0 (evicted key must not count as reset)", tracker.Resets())
-	}
-	if delta, ok := tracker.Delta("ephemeral", 25); !ok || delta != 15 {
-		t.Fatalf("ephemeral second sample after eviction = (%v, %v), want (15, true)", delta, ok)
-	}
-	if delta, ok := tracker.Delta("active", 200); !ok || delta != 50 {
-		t.Fatalf("active unaffected = (%v, %v), want (50, true)", delta, ok)
-	}
+	delta, ok = tracker.Delta("ephemeral", 10)
+	require.False(t, ok)
+	require.Zero(t, delta)
+	require.Zero(t, tracker.Resets(), "evicted key must not count as reset")
+
+	delta, ok = tracker.Delta("ephemeral", 25)
+	require.True(t, ok)
+	require.Equal(t, 15.0, delta)
+
+	delta, ok = tracker.Delta("active", 200)
+	require.True(t, ok)
+	require.Equal(t, 50.0, delta)
 }
 
 func TestTrackerEvictionTickAtStartOfCycle(t *testing.T) {
 	tracker := New(WithEvictAfterTicks(1))
 
 	// Cycle 1: Tick then sample.
-	if evicted := tracker.Tick(); evicted != 0 {
-		t.Fatalf("cycle 1 Tick() evicted %d, want 0", evicted)
-	}
+	require.Zero(t, tracker.Tick())
 	tracker.Delta("veth0", 100)
 
 	// Cycle 2: Tick then sample -> key must survive across adjacent cycles even with window=1.
-	if evicted := tracker.Tick(); evicted != 0 {
-		t.Fatalf("cycle 2 Tick() evicted %d, want 0", evicted)
-	}
-	if delta, ok := tracker.Delta("veth0", 140); !ok || delta != 40 {
-		t.Fatalf("cycle 2 veth0 = (%v, %v), want (40, true)", delta, ok)
-	}
+	require.Zero(t, tracker.Tick())
+	delta, ok := tracker.Delta("veth0", 140)
+	require.True(t, ok)
+	require.Equal(t, 40.0, delta)
 
 	// Cycle 3: Tick, veth0 is NOT sampled (missed 1 cycle).
-	if evicted := tracker.Tick(); evicted != 0 {
-		t.Fatalf("cycle 3 Tick() evicted %d, want 0", evicted)
-	}
+	require.Zero(t, tracker.Tick())
 
 	// Cycle 4: Tick evicts veth0 because it missed cycle 3.
-	if evicted := tracker.Tick(); evicted != 1 {
-		t.Fatalf("cycle 4 Tick() evicted %d, want 1", evicted)
-	}
-	if _, ok := tracker.Delta("veth0", 200); ok {
-		t.Fatal("veth0 after eviction should behave as first sample")
-	}
+	require.Equal(t, 1, tracker.Tick())
+	_, ok = tracker.Delta("veth0", 200)
+	require.False(t, ok, "veth0 after eviction should behave as first sample")
 }
 
 func TestTrackerInvalidSampleDoesNotRefreshEvictionClock(t *testing.T) {
@@ -290,42 +257,29 @@ func TestTrackerInvalidSampleDoesNotRefreshEvictionClock(t *testing.T) {
 	tracker.Delta("broken", math.NaN())
 	tracker.Delta("broken", -5)
 
-	if evicted := tracker.Tick(); evicted != 1 {
-		t.Fatalf("Tick() evicted %d, want 1 (invalid samples must not refresh liveness)", evicted)
-	}
-	if tracker.Len() != 0 {
-		t.Fatalf("Len() = %d, want 0", tracker.Len())
-	}
+	require.Equal(t, 1, tracker.Tick(), "invalid samples must not refresh liveness")
+	require.Zero(t, tracker.Len())
 }
 
 func TestTrackerZeroValueAndNonPositiveOption(t *testing.T) {
 	var zero Tracker
-	if _, ok := zero.Delta("k", 10); ok {
-		t.Fatal("zero-value Tracker first sample should return ok=false")
-	}
-	if delta, ok := zero.Delta("k", 25); !ok || delta != 15 {
-		t.Fatalf("zero-value Tracker second sample = (%v, %v), want (15, true)", delta, ok)
-	}
+	_, ok := zero.Delta("k", 10)
+	require.False(t, ok)
+	delta, ok := zero.Delta("k", 25)
+	require.True(t, ok)
+	require.Equal(t, 15.0, delta)
 	for range DefaultEvictAfterTicks {
-		if evicted := zero.Tick(); evicted != 0 {
-			t.Fatalf("unexpected early eviction: %d", evicted)
-		}
+		require.Zero(t, zero.Tick(), "unexpected early eviction")
 	}
-	if evicted := zero.Tick(); evicted != 1 {
-		t.Fatalf("expected eviction after DefaultEvictAfterTicks+1 ticks, got %d", evicted)
-	}
+	require.Equal(t, 1, zero.Tick(), "expected eviction after DefaultEvictAfterTicks+1 ticks")
 
 	for _, badWindow := range []int{0, -1, -100} {
 		tracker := New(WithEvictAfterTicks(badWindow), nil)
 		tracker.Delta("k", 1)
 		for range DefaultEvictAfterTicks {
-			if evicted := tracker.Tick(); evicted != 0 {
-				t.Fatalf("window=%d: unexpected early eviction", badWindow)
-			}
+			require.Zero(t, tracker.Tick(), "window=%d: unexpected early eviction", badWindow)
 		}
-		if evicted := tracker.Tick(); evicted != 1 {
-			t.Fatalf("window=%d: expected fallback to DefaultEvictAfterTicks", badWindow)
-		}
+		require.Equal(t, 1, tracker.Tick(), "window=%d: expected fallback to DefaultEvictAfterTicks", badWindow)
 	}
 }
 
@@ -340,11 +294,11 @@ func TestTrackerNoNegativeDeltaInvariant(t *testing.T) {
 	for round := range 5 {
 		for _, v := range inputs {
 			delta, ok := tracker.Delta("series", v)
-			if delta < 0 || math.IsNaN(delta) || math.IsInf(delta, 0) {
-				t.Fatalf("round %d input %v produced invalid delta=%v (ok=%v)", round, v, delta, ok)
-			}
-			if !ok && delta != 0 {
-				t.Fatalf("round %d input %v returned ok=false with non-zero delta=%v", round, v, delta)
+			require.GreaterOrEqual(t, delta, 0.0, "round %d input %v (ok=%v)", round, v, ok)
+			require.False(t, math.IsNaN(delta), "round %d input %v (ok=%v)", round, v, ok)
+			require.False(t, math.IsInf(delta, 0), "round %d input %v (ok=%v)", round, v, ok)
+			if !ok {
+				require.Zero(t, delta, "round %d input %v returned ok=false with non-zero delta", round, v)
 			}
 		}
 		tracker.Tick()
@@ -376,9 +330,9 @@ func TestTrackerConcurrentAccess(t *testing.T) {
 					val = -1 // trigger negative error
 				}
 				delta, ok := tracker.Delta(key, val)
-				if delta < 0 || math.IsNaN(delta) || math.IsInf(delta, 0) {
-					t.Errorf("invalid delta %v (ok=%v) for key=%s val=%v", delta, ok, key, val)
-				}
+				assert.GreaterOrEqual(t, delta, 0.0, "key=%s val=%v ok=%v", key, val, ok)
+				assert.False(t, math.IsNaN(delta), "key=%s val=%v ok=%v", key, val, ok)
+				assert.False(t, math.IsInf(delta, 0), "key=%s val=%v ok=%v", key, val, ok)
 				if i%40 == 0 {
 					tracker.Tick()
 				}

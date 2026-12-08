@@ -18,6 +18,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
 	observe "github.com/cafecito-games/observe/sdk/go"
 
 	"github.com/cafecito-games/observe/scout/collect"
@@ -29,9 +32,7 @@ const testSecretKey = "super-secret-scout-key-do-not-leak-98765"
 func writeTempConfig(t *testing.T, content string) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "observe-scout.yaml")
-	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
-		t.Fatalf("write temp config: %v", err)
-	}
+	require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
 	return path
 }
 
@@ -42,15 +43,9 @@ func TestValidateValidTestdataExitsZeroAndEmptyStderr(t *testing.T) {
 
 	var stdout, stderr bytes.Buffer
 	code := runCLI(context.Background(), []string{"validate", "--config", validPath}, strings.NewReader(""), &stdout, &stderr)
-	if code != exitCodeOK {
-		t.Fatalf("validate exit code = %d, want 0 (stderr=%q)", code, stderr.String())
-	}
-	if stderr.Len() != 0 {
-		t.Errorf("expected empty stderr for valid config, got %q", stderr.String())
-	}
-	if !strings.Contains(stdout.String(), "valid") {
-		t.Errorf("expected stdout confirmation, got %q", stdout.String())
-	}
+	require.Equal(t, exitCodeOK, code, "stderr=%q", stderr.String())
+	assert.Empty(t, stderr.String())
+	assert.Contains(t, stdout.String(), "valid")
 }
 
 func TestValidateJSONSuccessAndFailure(t *testing.T) {
@@ -59,19 +54,12 @@ func TestValidateJSONSuccessAndFailure(t *testing.T) {
 	validPath := filepath.Join("..", "..", "testdata", "valid.yaml")
 	var stdout, stderr bytes.Buffer
 	code := runCLI(context.Background(), []string{"validate", "--json", "--config", validPath}, strings.NewReader(""), &stdout, &stderr)
-	if code != exitCodeOK {
-		t.Fatalf("validate --json exit code = %d, want 0 (stderr=%q)", code, stderr.String())
-	}
-	if stderr.Len() != 0 {
-		t.Errorf("expected empty stderr on valid --json, got %q", stderr.String())
-	}
+	require.Equal(t, exitCodeOK, code, "stderr=%q", stderr.String())
+	assert.Empty(t, stderr.String())
+
 	var okPayload validateResult
-	if err := json.Unmarshal(stdout.Bytes(), &okPayload); err != nil {
-		t.Fatalf("stdout is not valid JSON: %v (raw=%q)", err, stdout.String())
-	}
-	if !okPayload.Valid {
-		t.Errorf("expected valid=true, got %+v", okPayload)
-	}
+	require.NoError(t, json.Unmarshal(stdout.Bytes(), &okPayload), "raw=%q", stdout.String())
+	assert.True(t, okPayload.Valid)
 
 	// Failure case: unknown YAML field.
 	badPath := writeTempConfig(t, `
@@ -84,19 +72,13 @@ observe:
 	stdout.Reset()
 	stderr.Reset()
 	code = runCLI(context.Background(), []string{"validate", "--json", "--config", badPath}, strings.NewReader(""), &stdout, &stderr)
-	if code == exitCodeOK {
-		t.Fatal("expected non-zero exit code for unknown YAML field")
-	}
+	require.NotEqual(t, exitCodeOK, code)
+
 	var errPayload validateResult
-	if err := json.Unmarshal(stdout.Bytes(), &errPayload); err != nil {
-		t.Fatalf("failure --json stdout is not valid JSON: %v (raw=%q)", err, stdout.String())
-	}
-	if errPayload.Valid || !strings.Contains(errPayload.Error, "unknown_extra_field") {
-		t.Errorf("unexpected error payload: %+v", errPayload)
-	}
-	if !strings.Contains(stderr.String(), "unknown_extra_field") {
-		t.Errorf("expected diagnostic on stderr naming unknown_extra_field, got %q", stderr.String())
-	}
+	require.NoError(t, json.Unmarshal(stdout.Bytes(), &errPayload), "raw=%q", stdout.String())
+	assert.False(t, errPayload.Valid)
+	assert.Contains(t, errPayload.Error, "unknown_extra_field")
+	assert.Contains(t, stderr.String(), "unknown_extra_field")
 }
 
 func TestCLIFailClosedCases(t *testing.T) {
@@ -253,15 +235,9 @@ logs:
 			for _, subcmd := range []string{"validate", "run"} {
 				var stdout, stderr bytes.Buffer
 				code := runCLI(context.Background(), []string{subcmd, "--config", cfgPath}, strings.NewReader(""), &stdout, &stderr)
-				if code == exitCodeOK {
-					t.Errorf("%s exited 0 for %q, want non-zero", subcmd, tc.name)
-				}
-				if !strings.Contains(stderr.String(), tc.wantField) {
-					t.Errorf("%s stderr %q missing %q", subcmd, stderr.String(), tc.wantField)
-				}
-				if stdout.Len() != 0 {
-					t.Errorf("%s wrote unexpected stdout on plain error: %q", subcmd, stdout.String())
-				}
+				assert.NotEqual(t, exitCodeOK, code, "%s exited 0 for %q", subcmd, tc.name)
+				assert.Contains(t, stderr.String(), tc.wantField, "%s stderr", subcmd)
+				assert.Empty(t, stdout.String(), "%s wrote unexpected stdout on plain error", subcmd)
 			}
 		})
 	}
@@ -280,12 +256,8 @@ observe:
 	for _, subcmd := range []string{"validate", "run"} {
 		var stdout, stderr bytes.Buffer
 		code := runCLI(context.Background(), []string{subcmd, "--config", cfgPath}, strings.NewReader(""), &stdout, &stderr)
-		if code == exitCodeOK {
-			t.Fatalf("%s exited 0 with unset project_key_env, want non-zero", subcmd)
-		}
-		if !strings.Contains(stderr.String(), "OBSERVE_SCOUT_UNSET_REGRESSION_8") {
-			t.Errorf("%s stderr %q should name unset env var", subcmd, stderr.String())
-		}
+		require.NotEqual(t, exitCodeOK, code, "%s exited 0 with unset project_key_env", subcmd)
+		assert.Contains(t, stderr.String(), "OBSERVE_SCOUT_UNSET_REGRESSION_8", "%s stderr", subcmd)
 	}
 }
 
@@ -295,9 +267,7 @@ func TestCheckpointDirNotWritableWarnOnValidateFailOnRun(t *testing.T) {
 	missingDir := filepath.Join(t.TempDir(), "does-not-exist")
 	logDir := t.TempDir()
 	logFile := filepath.Join(logDir, "app.log")
-	if err := os.WriteFile(logFile, []byte("hello\n"), 0o600); err != nil {
-		t.Fatalf("write log file: %v", err)
-	}
+	require.NoError(t, os.WriteFile(logFile, []byte("hello\n"), 0o600))
 
 	cfgPath := writeTempConfig(t, `
 observe:
@@ -314,26 +284,17 @@ logs:
 	// validate warns on stderr and exits 0 without creating missingDir.
 	var stdout, stderr bytes.Buffer
 	code := runCLI(context.Background(), []string{"validate", "--json", "--config", cfgPath}, strings.NewReader(""), &stdout, &stderr)
-	if code != exitCodeOK {
-		t.Fatalf("validate exit code = %d, want 0 (stderr=%q)", code, stderr.String())
-	}
-	if !strings.Contains(stderr.String(), "logs.checkpoint_path") {
-		t.Errorf("expected checkpoint warning on stderr, got %q", stderr.String())
-	}
-	if _, err := os.Stat(missingDir); !os.IsNotExist(err) {
-		t.Fatalf("validate must be read-only and not create %q", missingDir)
-	}
+	require.Equal(t, exitCodeOK, code, "stderr=%q", stderr.String())
+	assert.Contains(t, stderr.String(), "logs.checkpoint_path")
+	_, err := os.Stat(missingDir)
+	require.ErrorIs(t, err, os.ErrNotExist, "validate must be read-only and not create %q", missingDir)
 
 	// run fails closed (exits non-zero) and does not create missingDir.
 	stdout.Reset()
 	stderr.Reset()
 	code = runCLI(context.Background(), []string{"run", "--config", cfgPath}, strings.NewReader(""), &stdout, &stderr)
-	if code == exitCodeOK {
-		t.Fatal("run exited 0 with unwritable checkpoint_path directory, want non-zero")
-	}
-	if !strings.Contains(stderr.String(), "logs.checkpoint_path") {
-		t.Errorf("run stderr %q should name logs.checkpoint_path", stderr.String())
-	}
+	require.NotEqual(t, exitCodeOK, code)
+	assert.Contains(t, stderr.String(), "logs.checkpoint_path")
 }
 
 func TestZeroGlobMatchesWarnsNotError(t *testing.T) {
@@ -355,12 +316,8 @@ logs:
 
 	var stdout, stderr bytes.Buffer
 	code := runCLI(context.Background(), []string{"validate", "--config", cfgPath}, strings.NewReader(""), &stdout, &stderr)
-	if code != exitCodeOK {
-		t.Fatalf("validate exit code = %d, want 0 for zero glob matches (stderr=%q)", code, stderr.String())
-	}
-	if !strings.Contains(stderr.String(), "zero files") {
-		t.Errorf("expected zero-match warning on stderr, got %q", stderr.String())
-	}
+	require.Equal(t, exitCodeOK, code, "stderr=%q", stderr.String())
+	assert.Contains(t, stderr.String(), "zero files")
 }
 
 func TestSecretNeverAppearsInAnyCommandOutput(t *testing.T) {
@@ -396,41 +353,26 @@ observe:
 		_ = runCLI(ctx, args, strings.NewReader(""), &stdout, &stderr)
 		cancel()
 
-		if strings.Contains(stdout.String(), testSecretKey) {
-			t.Errorf("command %v leaked secret on stdout: %q", args, stdout.String())
-		}
-		if strings.Contains(stderr.String(), testSecretKey) {
-			t.Errorf("command %v leaked secret on stderr: %q", args, stderr.String())
-		}
+		assert.NotContains(t, stdout.String(), testSecretKey, "command %v leaked secret on stdout", args)
+		assert.NotContains(t, stderr.String(), testSecretKey, "command %v leaked secret on stderr", args)
 	}
 }
 
 func TestVersionCommand(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	code := runCLI(context.Background(), []string{"version"}, strings.NewReader(""), &stdout, &stderr)
-	if code != exitCodeOK {
-		t.Fatalf("version exit code = %d, want 0", code)
-	}
-	if stderr.Len() != 0 {
-		t.Errorf("expected empty stderr, got %q", stderr.String())
-	}
-	if !strings.Contains(stdout.String(), "observe-scout") {
-		t.Errorf("unexpected version output: %q", stdout.String())
-	}
+	require.Equal(t, exitCodeOK, code)
+	assert.Empty(t, stderr.String())
+	assert.Contains(t, stdout.String(), "observe-scout")
 
 	stdout.Reset()
 	stderr.Reset()
 	code = runCLI(context.Background(), []string{"version", "--json"}, strings.NewReader(""), &stdout, &stderr)
-	if code != exitCodeOK {
-		t.Fatalf("version --json exit code = %d, want 0", code)
-	}
+	require.Equal(t, exitCodeOK, code)
+
 	var info versionInfo
-	if err := json.Unmarshal(stdout.Bytes(), &info); err != nil {
-		t.Fatalf("version --json stdout invalid JSON: %v", err)
-	}
-	if info.GoVersion == "" {
-		t.Errorf("expected non-empty go_version in %+v", info)
-	}
+	require.NoError(t, json.Unmarshal(stdout.Bytes(), &info))
+	assert.NotEmpty(t, info.GoVersion)
 }
 
 func TestRunShutdownOnSIGTERMAndIdempotentSecondShutdown(t *testing.T) {
@@ -469,31 +411,22 @@ observe:
 
 	select {
 	case code := <-done:
-		if code != exitCodeOK {
-			t.Fatalf("run exit code = %d, want 0 (stderr=%q)", code, stderr.String())
-		}
+		require.Equal(t, exitCodeOK, code, "stderr=%q", stderr.String())
 	case <-time.After(3 * time.Second):
-		t.Fatal("run did not shut down within timeout")
+		require.Fail(t, "run did not shut down within timeout")
 	}
 
-	if shutdownCount.Load() != 1 {
-		t.Errorf("Shutdown called %d times, want 1", shutdownCount.Load())
-	}
-	if createdClient == nil {
-		t.Fatal("expected SDK client to be created")
-	}
+	assert.Equal(t, int32(1), shutdownCount.Load())
+	require.NotNil(t, createdClient)
 	// Second Shutdown directly on the SDK client must be a no-op returning nil.
-	if err := createdClient.Shutdown(context.Background()); err != nil {
-		t.Errorf("second Shutdown returned error: %v", err)
-	}
+	assert.NoError(t, createdClient.Shutdown(context.Background()))
 
 	// Part 2: build the real binary and send an actual SIGTERM to verify OS signal handling.
 	binPath := filepath.Join(t.TempDir(), "observe-scout")
 	buildCmd := exec.Command("go", "build", "-o", binPath, ".")
 	buildCmd.Env = append(os.Environ(), "GOWORK=off", "CGO_ENABLED=0")
-	if out, err := buildCmd.CombinedOutput(); err != nil {
-		t.Fatalf("build observe-scout binary: %v\n%s", err, out)
-	}
+	out, err := buildCmd.CombinedOutput()
+	require.NoError(t, err, "build observe-scout binary:\n%s", out)
 
 	proc := exec.Command(binPath, "run", "--config", cfgPath, "--shutdown-timeout", "2s")
 	proc.Env = append(os.Environ(), "OBSERVE_SCOUT_PROJECT_KEY="+testSecretKey)
@@ -501,27 +434,21 @@ observe:
 	proc.Stdout = &procOut
 	proc.Stderr = &procErr
 
-	if err := proc.Start(); err != nil {
-		t.Fatalf("start observe-scout: %v", err)
-	}
+	require.NoError(t, proc.Start())
 
 	// Give the process a moment to install its signal handler and start running.
 	time.Sleep(150 * time.Millisecond)
-	if err := proc.Process.Signal(syscall.SIGTERM); err != nil {
-		t.Fatalf("send SIGTERM: %v", err)
-	}
+	require.NoError(t, proc.Process.Signal(syscall.SIGTERM))
 
 	waitCh := make(chan error, 1)
 	go func() { waitCh <- proc.Wait() }()
 
 	select {
 	case err := <-waitCh:
-		if err != nil {
-			t.Fatalf("observe-scout did not exit 0 on SIGTERM: %v (stderr=%q)", err, procErr.String())
-		}
+		require.NoError(t, err, "observe-scout did not exit 0 on SIGTERM (stderr=%q)", procErr.String())
 	case <-time.After(5 * time.Second):
 		_ = proc.Process.Kill()
-		t.Fatal("observe-scout did not exit within timeout after SIGTERM")
+		require.Fail(t, "observe-scout did not exit within timeout after SIGTERM")
 	}
 }
 
@@ -587,9 +514,7 @@ metrics:
 	)
 
 	registry := collect.NewRegistry()
-	if err := registry.Register(testMetricCollector{name: "cpu", runs: &runs}); err != nil {
-		t.Fatalf("register test collector: %v", err)
-	}
+	require.NoError(t, registry.Register(testMetricCollector{name: "cpu", runs: &runs}))
 
 	app := newCLIApp(strings.NewReader(""), &stdout, &stderr)
 	app.registry = registry
@@ -620,25 +545,16 @@ metrics:
 
 	select {
 	case code := <-done:
-		if code != exitCodeOK {
-			t.Fatalf("run exit code = %d, want 0 (stderr=%q)", code, stderr.String())
-		}
+		require.Equal(t, exitCodeOK, code, "stderr=%q", stderr.String())
 	case <-time.After(3 * time.Second):
-		t.Fatal("run did not exit after cancellation")
+		require.Fail(t, "run did not exit after cancellation")
 	}
 
-	if runs.Load() < 2 {
-		t.Errorf("expected at least 2 collector ticks, got %d", runs.Load())
-	}
-	if gaugeCalls.Load() < 2 || counterCalls.Load() < 2 {
-		t.Errorf("expected >= 2 gauge and counter calls, got gauges=%d counters=%d", gaugeCalls.Load(), counterCalls.Load())
-	}
-	if shutdownCount.Load() != 1 {
-		t.Errorf("Shutdown called %d times, want 1", shutdownCount.Load())
-	}
-	if envelopesReceived.Load() < 1 {
-		t.Errorf("expected at least 1 envelope delivered to server on flush/shutdown, got %d", envelopesReceived.Load())
-	}
+	assert.GreaterOrEqual(t, runs.Load(), int32(2))
+	assert.GreaterOrEqual(t, gaugeCalls.Load(), int32(2))
+	assert.GreaterOrEqual(t, counterCalls.Load(), int32(2))
+	assert.Equal(t, int32(1), shutdownCount.Load())
+	assert.GreaterOrEqual(t, envelopesReceived.Load(), int32(1))
 }
 
 type recordingSDKClient struct {

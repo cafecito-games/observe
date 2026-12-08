@@ -7,11 +7,11 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
-	"slices"
-	"strings"
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"gopkg.in/yaml.v3"
 )
 
@@ -40,42 +40,23 @@ observe:
 	cfg, err := Parse(raw, stubEnv(map[string]string{
 		"OBSERVE_SCOUT_PROJECT_KEY": testProjectKey,
 	}), stubHostname("edge-box-01"))
-	if err != nil {
-		t.Fatalf("Parse minimal config failed: %v", err)
-	}
+	require.NoError(t, err)
 
-	if cfg.Observe.Service != DefaultService {
-		t.Errorf("Observe.Service = %q, want %q", cfg.Observe.Service, DefaultService)
-	}
-	if cfg.Observe.ServerID != "edge-box-01" {
-		t.Errorf("Observe.ServerID = %q, want %q", cfg.Observe.ServerID, "edge-box-01")
-	}
-	if cfg.Metrics.Interval != DefaultMetricsInterval {
-		t.Errorf("Metrics.Interval = %s, want %s", cfg.Metrics.Interval, DefaultMetricsInterval)
-	}
-	if !slices.Equal(cfg.Metrics.Collectors, ValidCollectors()) {
-		t.Errorf("Metrics.Collectors = %v, want %v", cfg.Metrics.Collectors, ValidCollectors())
-	}
-	if !slices.Equal(cfg.Metrics.Disk.IgnoreFSTypes, DefaultDiskIgnoreFSTypes()) {
-		t.Errorf("Metrics.Disk.IgnoreFSTypes = %v, want %v", cfg.Metrics.Disk.IgnoreFSTypes, DefaultDiskIgnoreFSTypes())
-	}
-	if !slices.Equal(cfg.Metrics.Network.IgnoreInterfaces, DefaultNetworkIgnoreInterfaces()) {
-		t.Errorf("Metrics.Network.IgnoreInterfaces = %v, want %v", cfg.Metrics.Network.IgnoreInterfaces, DefaultNetworkIgnoreInterfaces())
-	}
-	if cfg.Logs.CheckpointPath != DefaultCheckpointPath {
-		t.Errorf("Logs.CheckpointPath = %q, want %q", cfg.Logs.CheckpointPath, DefaultCheckpointPath)
-	}
-	if cfg.Logs.FingerprintBytes != DefaultFingerprintBytes {
-		t.Errorf("Logs.FingerprintBytes = %d, want %d", cfg.Logs.FingerprintBytes, DefaultFingerprintBytes)
-	}
+	assert.Equal(t, DefaultService, cfg.Observe.Service)
+	assert.Equal(t, "edge-box-01", cfg.Observe.ServerID)
+	assert.Equal(t, DefaultMetricsInterval, cfg.Metrics.Interval)
+	assert.Equal(t, ValidCollectors(), cfg.Metrics.Collectors)
+	assert.Equal(t, DefaultDiskIgnoreFSTypes(), cfg.Metrics.Disk.IgnoreFSTypes)
+	assert.Equal(t, DefaultNetworkIgnoreInterfaces(), cfg.Metrics.Network.IgnoreInterfaces)
+	assert.Equal(t, DefaultCheckpointPath, cfg.Logs.CheckpointPath)
+	assert.Equal(t, DefaultFingerprintBytes, cfg.Logs.FingerprintBytes)
 
 	sdkCfg := cfg.SDKConfig()
-	if sdkCfg.Endpoint != "https://observe.internal:8080" || sdkCfg.ProjectID != "2" || sdkCfg.ProjectKey != testProjectKey {
-		t.Errorf("SDKConfig() did not propagate observe fields: endpoint=%q project_id=%q", sdkCfg.Endpoint, sdkCfg.ProjectID)
-	}
-	if sdkCfg.Service != DefaultService || sdkCfg.ServerID != "edge-box-01" {
-		t.Errorf("SDKConfig() metadata mismatch: service=%q server_id=%q", sdkCfg.Service, sdkCfg.ServerID)
-	}
+	assert.Equal(t, "https://observe.internal:8080", sdkCfg.Endpoint)
+	assert.Equal(t, "2", sdkCfg.ProjectID)
+	assert.Equal(t, testProjectKey, sdkCfg.ProjectKey)
+	assert.Equal(t, DefaultService, sdkCfg.Service)
+	assert.Equal(t, "edge-box-01", sdkCfg.ServerID)
 }
 
 func TestParseFullyPopulatedConfig(t *testing.T) {
@@ -123,31 +104,18 @@ logs:
 	cfg, err := Parse(raw, stubEnv(map[string]string{
 		"CUSTOM_SCOUT_KEY": testProjectKey,
 	}), stubHostname("ignored-host"))
-	if err != nil {
-		t.Fatalf("Parse full config failed: %v", err)
-	}
+	require.NoError(t, err)
 
-	if cfg.Observe.Service != "custom-host" || cfg.Observe.ServerID != "web-01.internal" {
-		t.Errorf("unexpected observe identity: service=%q server_id=%q", cfg.Observe.Service, cfg.Observe.ServerID)
-	}
-	if cfg.Observe.Environment != "prod" || cfg.Observe.Release != "1.2.3" {
-		t.Errorf("unexpected observe metadata: env=%q release=%q", cfg.Observe.Environment, cfg.Observe.Release)
-	}
-	if cfg.Metrics.Interval != 30*time.Second {
-		t.Errorf("Metrics.Interval = %s, want 30s", cfg.Metrics.Interval)
-	}
-	if len(cfg.Metrics.Scrape) != 1 || cfg.Metrics.Scrape[0].Interval != 15*time.Second {
-		t.Errorf("unexpected scrape config: %+v", cfg.Metrics.Scrape)
-	}
-	if len(cfg.Logs.Sources) != 2 {
-		t.Fatalf("expected 2 log sources, got %d", len(cfg.Logs.Sources))
-	}
-	if cfg.Logs.Sources[1].Format != DefaultLogFormat {
-		t.Errorf("second log source default format = %q, want %q", cfg.Logs.Sources[1].Format, DefaultLogFormat)
-	}
-	if cfg.Logs.Sources[1].DefaultSeverity != DefaultLogSeverity {
-		t.Errorf("second log source default severity = %q, want %q", cfg.Logs.Sources[1].DefaultSeverity, DefaultLogSeverity)
-	}
+	assert.Equal(t, "custom-host", cfg.Observe.Service)
+	assert.Equal(t, "web-01.internal", cfg.Observe.ServerID)
+	assert.Equal(t, "prod", cfg.Observe.Environment)
+	assert.Equal(t, "1.2.3", cfg.Observe.Release)
+	assert.Equal(t, 30*time.Second, cfg.Metrics.Interval)
+	require.Len(t, cfg.Metrics.Scrape, 1)
+	assert.Equal(t, 15*time.Second, cfg.Metrics.Scrape[0].Interval)
+	require.Len(t, cfg.Logs.Sources, 2)
+	assert.Equal(t, DefaultLogFormat, cfg.Logs.Sources[1].Format)
+	assert.Equal(t, DefaultLogSeverity, cfg.Logs.Sources[1].DefaultSeverity)
 }
 
 func TestValidateStandaloneWithoutLoadingFile(t *testing.T) {
@@ -158,9 +126,7 @@ func TestValidateStandaloneWithoutLoadingFile(t *testing.T) {
 	cfg.Observe.ProjectID = "7"
 	cfg.Observe.ProjectKeyEnv = "OBSERVE_SCOUT_STANDALONE_KEY"
 
-	if err := cfg.Validate(); err != nil {
-		t.Fatalf("Validate() on valid in-memory Config failed: %v", err)
-	}
+	require.NoError(t, cfg.Validate())
 }
 
 // TestRegressionIssue8_UnsetProjectKeyEnvFailsClosed guards against the fail-open
@@ -181,13 +147,9 @@ observe:
 			_, err := Parse(raw, stubEnv(map[string]string{
 				"OBSERVE_SCOUT_MISSING_KEY": envVal,
 			}), stubHostname("host-1"))
-			if err == nil {
-				t.Fatal("expected error for unset/empty project_key_env, got nil")
-			}
-			msg := err.Error()
-			if !strings.Contains(msg, "observe.project_key_env") || !strings.Contains(msg, "OBSERVE_SCOUT_MISSING_KEY") {
-				t.Errorf("error %q should name observe.project_key_env and OBSERVE_SCOUT_MISSING_KEY", msg)
-			}
+			require.Error(t, err)
+			assert.ErrorContains(t, err, "observe.project_key_env")
+			assert.ErrorContains(t, err, "OBSERVE_SCOUT_MISSING_KEY")
 		})
 	}
 }
@@ -195,16 +157,12 @@ observe:
 func TestLoadMissingAndUnreadablePath(t *testing.T) {
 	missingPath := filepath.Join(t.TempDir(), "does-not-exist.yaml")
 	_, err := Load(missingPath)
-	if err == nil {
-		t.Fatal("expected error for missing config path")
-	}
-	if !strings.Contains(err.Error(), missingPath) {
-		t.Errorf("error %q should name missing path %q", err.Error(), missingPath)
-	}
+	require.Error(t, err)
+	assert.ErrorContains(t, err, missingPath)
 
-	if _, err := Load(""); err == nil || !strings.Contains(err.Error(), "--config") {
-		t.Errorf("expected error naming --config for empty path, got %v", err)
-	}
+	_, err = Load("")
+	require.Error(t, err)
+	assert.ErrorContains(t, err, "--config")
 }
 
 func TestFailClosedTable(t *testing.T) {
@@ -458,18 +416,11 @@ logs:
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			_, err := Parse([]byte(tc.yaml), env, stubHostname("host-1"))
-			if err == nil {
-				t.Fatalf("expected error for %q, got nil", tc.name)
-			}
-			msg := err.Error()
+			require.Error(t, err)
 			for _, want := range tc.wantText {
-				if !strings.Contains(msg, want) {
-					t.Errorf("error %q missing expected substring %q", msg, want)
-				}
+				assert.ErrorContains(t, err, want)
 			}
-			if strings.Contains(msg, testProjectKey) {
-				t.Errorf("error leaked project key: %q", msg)
-			}
+			assert.NotContains(t, err.Error(), testProjectKey, "error leaked project key")
 		})
 	}
 }
@@ -481,45 +432,30 @@ func TestCheckCheckpointDirReadOnly(t *testing.T) {
 	cfg.Logs.CheckpointPath = filepath.Join(missingDir, "offsets.json")
 	cfg.Logs.Sources = []LogSourceConfig{{Name: "app", Paths: []string{"/tmp/*.log"}, Format: "plain"}}
 
-	if err := cfg.CheckCheckpointDir(); err == nil {
-		t.Fatal("expected error for non-existent checkpoint directory")
-	} else if !strings.Contains(err.Error(), "logs.checkpoint_path") {
-		t.Errorf("error %q should name logs.checkpoint_path", err.Error())
-	}
+	err := cfg.CheckCheckpointDir()
+	require.Error(t, err)
+	assert.ErrorContains(t, err, "logs.checkpoint_path")
 
 	// Verify read-only: directory must not have been created.
-	if _, err := os.Stat(missingDir); !os.IsNotExist(err) {
-		t.Fatalf("CheckCheckpointDir must not create directories, stat err=%v", err)
-	}
+	_, err = os.Stat(missingDir)
+	require.ErrorIs(t, err, os.ErrNotExist, "CheckCheckpointDir must not create directories")
 
 	// Unwritable existing directory.
 	roDir := filepath.Join(base, "readonly")
-	if err := os.Mkdir(roDir, 0o555); err != nil {
-		t.Fatalf("mkdir readonly: %v", err)
-	}
+	require.NoError(t, os.Mkdir(roDir, 0o555))
 	t.Cleanup(func() { _ = os.Chmod(roDir, 0o755) })
 
 	cfg.Logs.CheckpointPath = filepath.Join(roDir, "offsets.json")
-	if err := cfg.CheckCheckpointDir(); err == nil {
-		t.Fatal("expected error for read-only checkpoint directory")
-	}
+	require.Error(t, cfg.CheckCheckpointDir())
 
 	// Writable directory succeeds without creating files.
 	rwDir := filepath.Join(base, "writable")
-	if err := os.Mkdir(rwDir, 0o755); err != nil {
-		t.Fatalf("mkdir writable: %v", err)
-	}
+	require.NoError(t, os.Mkdir(rwDir, 0o755))
 	cfg.Logs.CheckpointPath = filepath.Join(rwDir, "offsets.json")
-	if err := cfg.CheckCheckpointDir(); err != nil {
-		t.Fatalf("expected writable checkpoint directory to pass, got: %v", err)
-	}
+	require.NoError(t, cfg.CheckCheckpointDir())
 	entries, err := os.ReadDir(rwDir)
-	if err != nil {
-		t.Fatalf("readdir writable: %v", err)
-	}
-	if len(entries) != 0 {
-		t.Errorf("CheckCheckpointDir created unexpected files: %v", entries)
-	}
+	require.NoError(t, err)
+	assert.Empty(t, entries, "CheckCheckpointDir created unexpected files")
 }
 
 func TestCheckLogGlobsZeroMatchesWarns(t *testing.T) {
@@ -534,12 +470,9 @@ func TestCheckLogGlobsZeroMatchesWarns(t *testing.T) {
 	}
 
 	warnings := cfg.CheckLogGlobs()
-	if len(warnings) != 1 {
-		t.Fatalf("expected 1 warning for zero glob matches, got %v", warnings)
-	}
-	if !strings.Contains(warnings[0], "future-app") || !strings.Contains(warnings[0], "zero files") {
-		t.Errorf("unexpected warning: %q", warnings[0])
-	}
+	require.Len(t, warnings, 1)
+	assert.Contains(t, warnings[0], "future-app")
+	assert.Contains(t, warnings[0], "zero files")
 }
 
 func TestSecretNeverSerialized(t *testing.T) {
@@ -552,23 +485,13 @@ observe:
 	cfg, err := Parse(raw, stubEnv(map[string]string{
 		"OBSERVE_SCOUT_PROJECT_KEY": testProjectKey,
 	}), stubHostname("host-1"))
-	if err != nil {
-		t.Fatalf("Parse failed: %v", err)
-	}
+	require.NoError(t, err)
 
 	jsonBytes, err := json.Marshal(cfg)
-	if err != nil {
-		t.Fatalf("json.Marshal failed: %v", err)
-	}
-	if strings.Contains(string(jsonBytes), testProjectKey) {
-		t.Fatalf("project key leaked into JSON serialization")
-	}
+	require.NoError(t, err)
+	require.NotContains(t, string(jsonBytes), testProjectKey, "project key leaked into JSON serialization")
 
 	yamlBytes, err := yaml.Marshal(cfg)
-	if err != nil {
-		t.Fatalf("yaml.Marshal failed: %v", err)
-	}
-	if strings.Contains(string(yamlBytes), testProjectKey) {
-		t.Fatalf("project key leaked into YAML serialization")
-	}
+	require.NoError(t, err)
+	require.NotContains(t, string(yamlBytes), testProjectKey, "project key leaked into YAML serialization")
 }
