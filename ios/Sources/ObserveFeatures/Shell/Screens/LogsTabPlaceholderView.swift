@@ -2,32 +2,38 @@
 // SPDX-License-Identifier: MIT
 
 import ObserveKit
-import ObserveUI
 import SwiftUI
 
-/// Placeholder root screen for the **Logs** tab, replaced by the live log tail in issue #101.
+/// Root screen for the **Logs** tab wired into ``ObserveShellScreenRegistry``.
 @MainActor
 public struct LogsTabPlaceholderView: View {
     private let context: ObserveShellContext
+    @State private var store: LogTailStore
 
     public init(context: ObserveShellContext) {
         self.context = context
+        self._store = State(
+            initialValue: LogTailStore(
+                logService: context.services.logs,
+                initialFilter: LogFilterState(timeRange: context.timeRange),
+                isScoped: false,
+                onReenrollmentRequired: { error in
+                    context.handleReenrollmentRequired(for: error)
+                }
+            )
+        )
     }
 
     public var body: some View {
-        ObserveEmptyStateView(
-            systemImage: ObserveTab.logs.systemImage,
-            title: "Logs",
-            subtitle:
-                "Connected to \(context.activeServer.displayName) (\(context.timeRange.shortLabel) window). "
-                + "Live SSE log tailing and structured filters will appear here."
+        LogsView(
+            store: store,
+            context: context,
+            title: ObserveTab.logs.title
         )
-        .background(ObserveColors.backgroundPrimary.ignoresSafeArea())
-        .navigationTitle(ObserveTab.logs.title)
     }
 }
 
-/// Placeholder destination for ``LogsRoute/scoped(_:)``, replaced in issue #101.
+/// Destination for ``LogsRoute/scoped(_:)`` wired into ``ObserveShellScreenRegistry``.
 @MainActor
 public struct ScopedLogsPlaceholderView: View {
     public let scope: LogScope
@@ -42,39 +48,6 @@ public struct ScopedLogsPlaceholderView: View {
     }
 
     public var body: some View {
-        ObserveEmptyStateView(
-            systemImage: "line.3.horizontal.decrease.circle",
-            title: "Scoped Logs",
-            subtitle: scopeSummary
-        )
-        .background(ObserveColors.backgroundPrimary.ignoresSafeArea())
-        .navigationTitle("Scoped Logs")
-        .navigationBarTitleDisplayMode(.inline)
-    }
-
-    private var scopeSummary: String {
-        var parts = [
-            context.activeServer.displayName,
-            "\(scope.timeRange.shortLabel) window",
-        ]
-        if let service = scope.service, !service.isEmpty {
-            parts.append("service=\(service)")
-        }
-        if let environment = scope.environment, !environment.isEmpty {
-            parts.append("env=\(environment)")
-        }
-        if !scope.levels.isEmpty {
-            parts.append("levels=\(scope.levels.map(\.rawValue).joined(separator: ","))")
-        }
-        if let traceID = scope.traceID, !traceID.isEmpty {
-            parts.append("trace=\(traceID)")
-        }
-        if let issueGroupID = scope.issueGroupID, !issueGroupID.isEmpty {
-            parts.append("issue=\(issueGroupID)")
-        }
-        if let query = scope.query, !query.isEmpty {
-            parts.append("query=\"\(query)\"")
-        }
-        return parts.joined(separator: " · ")
+        ScopedLogsView(scope: scope, context: context)
     }
 }
