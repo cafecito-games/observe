@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: MIT
 
 import ObserveKit
-import ObserveUI
 import SwiftUI
 
 /// Root screen entry point for the **Now** tab, hosting the live ``NowView`` backed by ``AlertsStore``.
@@ -35,12 +34,14 @@ public struct NowTabPlaceholderView: View {
     }
 }
 
-/// Placeholder destination for ``NowRoute/alertDetail(ruleID:timeRange:)``, replaced in issue #98.
+/// Destination for ``NowRoute/alertDetail(ruleID:timeRange:)``, hosting the live ``AlertDetailView``
+/// backed by ``AlertDetailStore``.
 @MainActor
 public struct AlertDetailPlaceholderView: View {
     public let ruleID: String
     public let timeRange: TimeRange
     private let context: ObserveShellContext
+    @State private var store: AlertDetailStore
 
     public init(
         ruleID: String,
@@ -50,17 +51,35 @@ public struct AlertDetailPlaceholderView: View {
         self.ruleID = ruleID
         self.timeRange = timeRange
         self.context = context
+        _store = State(
+            initialValue: AlertDetailStore(
+                ruleID: ruleID,
+                initialTimeRange: timeRange,
+                alertService: context.services.alerts,
+                metricService: context.services.metrics,
+                logService: context.services.logs,
+                issueService: context.services.issues,
+                traceService: context.services.traces,
+                onReenrollmentRequired: { error in
+                    context.handleReenrollmentRequired(for: error)
+                },
+                onOpenLogs: { scope in
+                    context.router.openScopedLogs(scope)
+                },
+                onOpenIssue: { groupID, activeRange in
+                    context.router.openIssueDetail(groupID: groupID, timeRange: activeRange)
+                },
+                onOpenTrace: { traceID, activeRange in
+                    context.router.openTrace(traceID: traceID, timeRange: activeRange)
+                }
+            )
+        )
     }
 
     public var body: some View {
-        ObserveEmptyStateView(
-            systemImage: "bell.badge",
-            title: ruleID,
-            subtitle:
-                "Alert detail for \(context.activeServer.displayName) over the \(timeRange.shortLabel) window."
+        AlertDetailView(
+            store: store,
+            serverURL: context.activeServer.baseURL
         )
-        .background(ObserveColors.backgroundPrimary.ignoresSafeArea())
-        .navigationTitle("Alert Detail")
-        .navigationBarTitleDisplayMode(.inline)
     }
 }
