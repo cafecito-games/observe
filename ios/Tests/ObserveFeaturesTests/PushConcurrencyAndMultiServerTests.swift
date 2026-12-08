@@ -100,6 +100,49 @@ struct PushConcurrencyAndMultiServerTests {
         #expect(store.pushCoordinator.isPermissionDenied)
     }
 
+    @Test("Active server registration does not clear forced re-registration for another server after ambiguous DELETE")
+    @MainActor
+    func forcedReregistrationIsTrackedPerServerAfterAmbiguousDelete() async throws {
+        let harness = try PushShellHarness(
+            initialAuthorizationStatus: .authorized,
+            pushEnvironment: .production
+        )
+        defer { harness.cleanup() }
+
+        let (prodID, stagingID) = try Self.enrollProdAndStaging(in: harness)
+        let store = harness.makeShellStore()
+        let tokenData = Data([0xFA, 0xCE, 0x00, 0x01])
+
+        // Register token on prod, then switch to staging and register there too.
+        await store.pushCoordinator.handleDeviceToken(tokenData)
+        await store.switchServer(to: stagingID)
+        let stagingSession = try #require(harness.sessionFactory.recordedSessions.last)
+        #expect(stagingSession.fakes.push.registerPushTokenCallCount == 1)
+
+        // Make prod's transient DELETE fail ambiguously while staging's DELETE succeeds.
+        harness.sessionFactory.setSessionConfigurator { profile, fakes in
+            if profile.id == prodID {
+                fakes.push.enqueueClearResponse(.failure(.transport(message: "connection reset")))
+            }
+        }
+        harness.notificationCenter.setStatus(.denied)
+        await store.handleSceneDidBecomeActive()
+        #expect(stagingSession.fakes.push.clearPushTokenCallCount == 1)
+
+        // Restore permission: staging re-registers cleanly.
+        harness.sessionFactory.setSessionConfigurator(nil)
+        harness.notificationCenter.setStatus(.authorized)
+        await store.handleSceneDidBecomeActive()
+        #expect(stagingSession.fakes.push.registerPushTokenCallCount == 2)
+
+        // Switching back to prod must bypass its stale local record and POST to prod.
+        await store.switchServer(to: prodID)
+        let latestProdSession = try #require(harness.sessionFactory.recordedSessions.last)
+        #expect(latestProdSession.profileID == prodID)
+        #expect(latestProdSession.fakes.push.registerPushTokenCallCount == 1)
+        #expect(store.pushCoordinator.isRegisteredOnActiveServer)
+    }
+
     @Test("Real server push without server_id switches to inactive server owning the rule")
     @MainActor
     func realServerPayloadSwitchesToInactiveServerOwningRule() async throws {

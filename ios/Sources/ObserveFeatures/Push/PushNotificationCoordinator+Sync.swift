@@ -108,7 +108,8 @@ extension PushNotificationCoordinator {
         pushService: any PushRegistrationService
     ) async {
         let digest = PushTokenDigest.sha256Hex(of: hexToken)
-        if !needsForcedReregistration, let existing = stateStore.record(for: profile.id) {
+        let mustForceRegister = stateStore.needsForcedReregistration(for: profile.id)
+        if !mustForceRegister, let existing = stateStore.record(for: profile.id) {
             if isMatchingRegistration(existing, digest: digest, deviceID: profile.deviceID) {
                 isRegisteredOnActiveServer = true
                 activeRegistrationEnvironment = existing.environment
@@ -134,7 +135,6 @@ extension PushNotificationCoordinator {
             return
         }
 
-        needsForcedReregistration = true
         isSyncingRegistration = true
         defer { isSyncingRegistration = false }
 
@@ -222,7 +222,7 @@ extension PushNotificationCoordinator {
                 registeredAt: clock()
             )
             stateStore.saveRecord(record, for: profile.id)
-            needsForcedReregistration = false
+            stateStore.clearNeedsForcedReregistration(for: profile.id)
             lastErrorMessage = nil
             lastClearedForWithdrawal = false
             if activeServerProvider?()?.profile.id == profile.id {
@@ -242,14 +242,19 @@ extension PushNotificationCoordinator {
         forServerID serverID: String,
         pushService: any PushRegistrationService
     ) async -> (cleared: Bool, errorMessage: String?) {
+        // Mark before awaiting DELETE so an ambiguous transport error forces re-registration
+        // for this server specifically if permission is restored later.
+        stateStore.markNeedsForcedReregistration(for: serverID)
         do {
             _ = try await pushService.clearPushToken()
             stateStore.removeRecord(for: serverID)
+            stateStore.clearNeedsForcedReregistration(for: serverID)
             return (true, nil)
         } catch {
             let observeError = Self.normalizeError(error)
             if case .unauthorized = observeError {
                 stateStore.removeRecord(for: serverID)
+                stateStore.clearNeedsForcedReregistration(for: serverID)
             }
             handlePushServiceError(observeError, serverID: serverID)
             let message: String?

@@ -86,8 +86,6 @@ public final class PushNotificationCoordinator {
     internal var pendingPostEnrollmentPromptCheck: Bool = false
     @ObservationIgnored
     internal var pendingRemoteRegistrationRequest: Bool = false
-    @ObservationIgnored
-    internal var needsForcedReregistration: Bool = false
 
     public init(
         notificationCenter: any PushNotificationCenterProviding = SystemPushNotificationCenterProvider(),
@@ -202,6 +200,7 @@ public final class PushNotificationCoordinator {
     /// Cleans up stored registration metadata when a server profile is revoked or deleted.
     public func handleServerRemoved(serverID: String) {
         stateStore.removeRecord(for: serverID)
+        stateStore.clearNeedsForcedReregistration(for: serverID)
         refreshLocalRegistrationSnapshot()
     }
 

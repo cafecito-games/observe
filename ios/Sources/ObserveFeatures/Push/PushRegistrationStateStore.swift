@@ -11,6 +11,8 @@ public enum ObservePushPreferencesKeys: Sendable {
         "games.cafecito.platform.observe.push.hasCompletedPermissionPrompt"
     public static let registrationRecords =
         "games.cafecito.platform.observe.push.registrationRecords"
+    public static let forcedReregistrationServerIDs =
+        "games.cafecito.platform.observe.push.forcedReregistrationServerIDs"
 }
 
 /// Non-secret metadata recording the last confirmed APNs registration for a single server profile.
@@ -98,6 +100,29 @@ public final class PushRegistrationStateStore {
 
     public func removeAllRecords() {
         userDefaults.removeObject(forKey: ObservePushPreferencesKeys.registrationRecords)
+    }
+
+    public func needsForcedReregistration(for serverID: String) -> Bool {
+        forcedReregistrationServerIDs().contains(serverID)
+    }
+
+    public func markNeedsForcedReregistration(for serverID: String) {
+        var ids = forcedReregistrationServerIDs()
+        ids.insert(serverID)
+        userDefaults.set(Array(ids).sorted(), forKey: ObservePushPreferencesKeys.forcedReregistrationServerIDs)
+    }
+
+    public func clearNeedsForcedReregistration(for serverID: String) {
+        var ids = forcedReregistrationServerIDs()
+        guard ids.remove(serverID) != nil else {
+            return
+        }
+        userDefaults.set(Array(ids).sorted(), forKey: ObservePushPreferencesKeys.forcedReregistrationServerIDs)
+    }
+
+    private func forcedReregistrationServerIDs() -> Set<String> {
+        let stored = userDefaults.stringArray(forKey: ObservePushPreferencesKeys.forcedReregistrationServerIDs) ?? []
+        return Set(stored)
     }
 
     private func persist(_ records: [String: PushRegistrationRecord]) {
