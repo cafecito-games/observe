@@ -100,13 +100,12 @@ extension AlertDetailStore {
 
         let params = timeRange.queryParameters(now: anchorDate)
         let windowBounds = params.from...params.to
-        let query = IssueQuery(
-            service: detail.service,
-            limit: Self.defaultCorrelatedIssuesLimit
-        )
 
         do {
-            let issues = try await issueService.fetchIssues(query)
+            let issues = try await fetchIssuesCoveringWindow(
+                serviceName: detail.service,
+                windowStart: windowBounds.lowerBound
+            )
             guard !Task.isCancelled, generation == issueGeneration else {
                 return
             }
@@ -127,23 +126,82 @@ extension AlertDetailStore {
     ) async {
         slowestTrace = .loading
 
-        let query = TransactionQuery(
-            timeRange: timeRange,
-            service: detail.service,
-            serverID: detail.serverID,
-            limit: Self.defaultCorrelatedTransactionsLimit
-        )
-
         do {
-            let transactions = try await traceService.fetchTransactions(query)
+            let slowest = try await fetchSlowestTraceAcrossWindow(
+                detail: detail,
+                timeRange: timeRange
+            )
             guard !Task.isCancelled, generation == traceGeneration else {
                 return
             }
-            let slowest = AlertDetailCalculator.selectSlowestTrace(from: transactions)
             slowestTrace = .loaded(slowest)
         } catch {
             handleTraceFailure(error, generation: generation)
         }
+    }
+
+    private func fetchIssuesCoveringWindow(
+        serviceName: String?,
+        windowStart: Date
+    ) async throws -> [IssueGroup] {
+        var collected: [IssueGroup] = []
+        for limit in Self.correlatedIssuesLimitLadder {
+            try Task.checkCancellation()
+            let query = IssueQuery(service: serviceName, limit: limit)
+            collected = try await issueService.fetchIssues(query)
+            if collected.count < limit {
+                break
+            }
+            // Because `firstSeen <= lastSeen` and results are ordered by `last_seen DESC`,
+            // once the oldest fetched `lastSeen` falls before `windowStart`, no unread group
+            // can have `firstSeen >= windowStart`.
+            if let oldestLastSeen = collected.map(\.lastSeen).min(), oldestLastSeen < windowStart {
+                break
+            }
+        }
+        return collected
+    }
+
+    private func fetchSlowestTraceAcrossWindow(
+        detail: AlertRuleDetailSnapshot,
+        timeRange: TimeRange
+    ) async throws -> AlertCorrelatedTrace? {
+        let pageLimit = Self.defaultCorrelatedTransactionsLimit
+        var minimumDurationMilliseconds: Double?
+        var slowestOverall: AlertCorrelatedTrace?
+
+        for _ in 0..<Self.maxTraceEscalationRounds {
+            try Task.checkCancellation()
+            let query = TransactionQuery(
+                timeRange: timeRange,
+                service: detail.service,
+                serverID: detail.serverID,
+                minimumDurationMilliseconds: minimumDurationMilliseconds,
+                limit: pageLimit
+            )
+            let batch = try await traceService.fetchTransactions(query)
+            if let batchSlowest = AlertDetailCalculator.selectSlowestTrace(from: batch) {
+                let isSlower =
+                    slowestOverall.map {
+                        batchSlowest.durationMilliseconds > $0.durationMilliseconds
+                    } ?? true
+                if isSlower {
+                    slowestOverall = batchSlowest
+                }
+            }
+            guard batch.count >= pageLimit, let currentBest = slowestOverall else {
+                break
+            }
+            let nextThreshold = max(
+                currentBest.durationMilliseconds.nextUp,
+                currentBest.durationMilliseconds + 0.001
+            )
+            if let previousThreshold = minimumDurationMilliseconds, nextThreshold <= previousThreshold {
+                break
+            }
+            minimumDurationMilliseconds = nextThreshold
+        }
+        return slowestOverall
     }
 
     internal func makeLogScope(for detail: AlertRuleDetailSnapshot, timeRange: TimeRange) -> LogScope {

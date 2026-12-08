@@ -34,12 +34,17 @@ public enum AlertDetailCalculator: Sendable {
             return nil
         }
 
+        let targetGroup = normalizedGroupKey(latestTransition.groupKey)
+        let scopedTransitions = matchingTransitions.filter {
+            normalizedGroupKey($0.groupKey) == targetGroup
+        }
+
         let metadata = AlertRuleSummaryParser.parse(transition: latestTransition)
         return AlertRuleDetailSnapshot(
             ruleID: latestTransition.ruleID,
             state: nil,
             metadata: metadata,
-            transitions: matchingTransitions,
+            transitions: scopedTransitions,
             status: latestTransition.toStatus,
             severity: .warning,
             since: latestTransition.transitionedAt,

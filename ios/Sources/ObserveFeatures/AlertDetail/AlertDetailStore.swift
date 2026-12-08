@@ -5,66 +5,6 @@ import Foundation
 import Observation
 import ObserveKit
 
-/// Thread-safe task bag allowing ``AlertDetailStore/deinit`` to cancel active background tasks
-/// without touching `@MainActor`-isolated state under Swift 6 strict concurrency.
-internal final class AlertDetailTaskBag: @unchecked Sendable {
-    private struct Entry {
-        let id: UUID
-        let task: Task<Void, Never>
-    }
-
-    private let lock = NSLock()
-    private var entries: [String: Entry] = [:]
-
-    func hasActiveTask(forKey key: String) -> Bool {
-        lock.withLock { entries[key] != nil }
-    }
-
-    @discardableResult
-    func replaceTask(_ task: Task<Void, Never>?, forKey key: String, id: UUID = UUID()) -> UUID {
-        let previous: Task<Void, Never>? = lock.withLock {
-            let old = entries[key]?.task
-            if let task {
-                entries[key] = Entry(id: id, task: task)
-            } else {
-                entries.removeValue(forKey: key)
-            }
-            return old
-        }
-        previous?.cancel()
-        return id
-    }
-
-    func clearTask(forKey key: String, id: UUID) {
-        lock.withLock {
-            if entries[key]?.id == id {
-                entries.removeValue(forKey: key)
-            }
-        }
-    }
-
-    func cancelAll() {
-        let active: [Task<Void, Never>] = lock.withLock {
-            let all = entries.values.map(\.task)
-            entries.removeAll()
-            return all
-        }
-        for task in active {
-            task.cancel()
-        }
-    }
-
-    deinit {
-        cancelAll()
-    }
-}
-
-internal struct AlertBaselineCacheKey: Sendable, Hashable {
-    let metricName: String
-    let aggregation: MetricAggregation
-    let filters: [String: String]
-}
-
 /// `@MainActor @Observable` store owning the Alert Detail screen's rule metadata, time-series chart,
 /// rule state timeline, current/peak/baseline statistics, and independently ``Loadable`` correlations.
 ///
@@ -77,10 +17,15 @@ public final class AlertDetailStore {
     public static let defaultHistoryLimit: Int = 200
     /// Default limit for correlated error log fetches.
     public static let defaultCorrelatedLogsLimit: Int = 100
+    /// Progressive limits for correlated issue fetches when the server's `last_seen DESC` window
+    /// fills the initial page before reaching `windowStart`.
+    public static let correlatedIssuesLimitLadder: [Int] = [100, 500, 2_000]
     /// Default limit for correlated issue list fetches.
-    public static let defaultCorrelatedIssuesLimit: Int = 50
-    /// Default limit for correlated transaction fetches used to identify the slowest trace.
-    public static let defaultCorrelatedTransactionsLimit: Int = 50
+    public static let defaultCorrelatedIssuesLimit: Int = 100
+    /// Default page size for correlated transaction fetches used to identify the slowest trace.
+    public static let defaultCorrelatedTransactionsLimit: Int = 200
+    /// Maximum `min_ms` escalation rounds when a transaction window exceeds a single page.
+    public static let maxTraceEscalationRounds: Int = 6
 
     public let ruleID: String
     public internal(set) var activeTimeRange: TimeRange
