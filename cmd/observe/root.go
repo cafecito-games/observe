@@ -18,10 +18,11 @@ import (
 )
 
 const (
-	defaultQueryURL   = "http://127.0.0.1:8081"
-	envObserveURL     = "OBSERVE_URL"
-	envObserveToken   = "OBSERVE_TOKEN"
-	envObserveProfile = "OBSERVE_PROFILE"
+	defaultQueryURL      = "http://127.0.0.1:8081"
+	envObserveURL        = "OBSERVE_URL"
+	envObserveToken      = "OBSERVE_TOKEN"
+	envObserveAdminToken = "OBSERVE_ADMIN_TOKEN"
+	envObserveProfile    = "OBSERVE_PROFILE"
 
 	exitCodeOK      = 0
 	exitCodeFailure = 1
@@ -77,15 +78,17 @@ type cliApp struct {
 
 	url        string
 	token      string
+	adminToken string
 	profile    string
 	dbPath     string
 	jsonOutput bool
 	logLevel   string
 	logFormat  string
 
-	urlOverride   bool
-	tokenOverride bool
-	profileChosen bool
+	urlOverride        bool
+	tokenOverride      bool
+	adminTokenOverride bool
+	profileChosen      bool
 
 	logger     *slog.Logger
 	httpClient *http.Client
@@ -157,6 +160,13 @@ func (app *cliApp) newRootCommand() *cobra.Command {
 					app.tokenOverride = true
 				}
 			}
+			app.adminTokenOverride = cmd.Flags().Changed("admin-token")
+			if !app.adminTokenOverride {
+				if envAdminToken := strings.TrimSpace(os.Getenv(envObserveAdminToken)); envAdminToken != "" {
+					app.adminToken = envAdminToken
+					app.adminTokenOverride = true
+				}
+			}
 			app.profileChosen = cmd.Flags().Changed("profile")
 			if !app.profileChosen {
 				if envProfile := strings.TrimSpace(os.Getenv(envObserveProfile)); envProfile != "" {
@@ -171,6 +181,7 @@ func (app *cliApp) newRootCommand() *cobra.Command {
 	flags := root.PersistentFlags()
 	flags.StringVar(&app.url, "url", app.url, "Observe Query API base URL (env: OBSERVE_URL)")
 	flags.StringVar(&app.token, "token", app.token, "Observe Query API Bearer token (env: OBSERVE_TOKEN)")
+	flags.StringVar(&app.adminToken, "admin-token", app.adminToken, "Observe Query API admin Bearer token for write operations (env: OBSERVE_ADMIN_TOKEN)")
 	flags.StringVar(&app.profile, "profile", app.profile, "Connection profile (env: OBSERVE_PROFILE)")
 	flags.StringVar(&app.dbPath, "db", "", "Path to local or archived .db / .db.zst SQLite partition for offline queries")
 	flags.BoolVar(&app.jsonOutput, "json", false, "Emit deterministic machine-readable JSON output")
@@ -261,7 +272,15 @@ func (app *cliApp) writeNDJSONLine(out io.Writer, payload any) error {
 }
 
 func (app *cliApp) withBackend(cmd *cobra.Command, fn func(backend cliBackend) error) (retErr error) {
-	backend, err := app.openBackend()
+	return app.withBackendOptions(cmd, false, fn)
+}
+
+func (app *cliApp) withAlertReadBackend(cmd *cobra.Command, fn func(backend cliBackend) error) (retErr error) {
+	return app.withBackendOptions(cmd, true, fn)
+}
+
+func (app *cliApp) withBackendOptions(_ *cobra.Command, allowAdminTokenFallback bool, fn func(backend cliBackend) error) (retErr error) {
+	backend, err := app.openBackend(allowAdminTokenFallback)
 	if err != nil {
 		return err
 	}

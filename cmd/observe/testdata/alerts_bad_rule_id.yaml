@@ -1,0 +1,10 @@
+ruleset: oakhaven-server
+project: oakhaven
+
+rules:
+  - id: bad/slash-rule
+    type: log_rate
+    levels: [error]
+    window: 5m
+    op: ">"
+    threshold: 10

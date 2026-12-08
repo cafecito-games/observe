@@ -1,0 +1,11 @@
+ruleset: oakhaven-server
+project: oakhaven
+unknown_top_field: true
+
+rules:
+  - id: high-error-rate
+    type: log_rate
+    levels: [error]
+    window: 5m
+    op: ">"
+    threshold: 10
