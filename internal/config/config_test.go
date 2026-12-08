@@ -4,6 +4,14 @@
 package config
 
 import (
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/x509"
+	"encoding/pem"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -785,6 +793,350 @@ server:
 			_, err := Parse([]byte(yamlData), func(string) string { return "" })
 			require.Error(t, err, "candidate=%q", candidate)
 			assert.Contains(t, err.Error(), "server.tls_cert_fingerprint", "candidate=%q", candidate)
+		}
+	})
+}
+
+func generateTestP256PKCS8PEM(t *testing.T) string {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	require.NoError(t, err)
+	derBytes, err := x509.MarshalPKCS8PrivateKey(key)
+	require.NoError(t, err)
+	return string(pem.EncodeToMemory(&pem.Block{
+		Type:  "PRIVATE KEY",
+		Bytes: derBytes,
+	}))
+}
+
+func TestParse_APNsNotifierConfig(t *testing.T) {
+	validPEM := generateTestP256PKCS8PEM(t)
+	escapedPEM := strings.ReplaceAll(strings.TrimSpace(validPEM), "\n", `\n`)
+
+	baseHeader := `
+server:
+  query_token: static-secret
+projects:
+  - id: "1"
+    public_keys: ["k1"]
+`
+
+	t.Run("apns via signing_key_env alongside vox notifier", func(t *testing.T) {
+		yamlData := baseHeader + `
+alerts:
+  notifiers:
+    discord-alerts:
+      type: vox
+      mode: webhook
+      webhook_url: https://discord.com/api/webhooks/1/2
+      default: true
+    ios-oncall:
+      type: apns
+      key_id: ABC123DEF0
+      team_id: TEAM987654
+      bundle_id: com.cafecito.observe
+      signing_key_env: APNS_SIGNING_KEY
+      production_endpoint: https://apns.internal.example:8443/
+      sandbox_endpoint: https://sandbox.apns.internal.example:8443/
+  rules:
+    - id: high-latency
+      type: metric_threshold
+      metric: http.latency
+      agg: p99
+      op: ">"
+      threshold: 100
+      notify: ios-oncall
+`
+		env := map[string]string{
+			"APNS_SIGNING_KEY": escapedPEM,
+		}
+		cfg, err := Parse([]byte(yamlData), func(key string) string { return env[key] })
+		require.NoError(t, err)
+		require.NoError(t, cfg.Validate())
+
+		ios := cfg.Alerts.Notifiers["ios-oncall"]
+		assert.Equal(t, "apns", ios.Type)
+		assert.Equal(t, "ABC123DEF0", ios.KeyID)
+		assert.Equal(t, "TEAM987654", ios.TeamID)
+		assert.Equal(t, "com.cafecito.observe", ios.BundleID)
+		assert.Equal(t, "https://apns.internal.example:8443", ios.ProductionEndpoint)
+		assert.Equal(t, "https://sandbox.apns.internal.example:8443", ios.SandboxEndpoint)
+
+		settings, err := ResolveAPNsSettings(ios, nil)
+		require.NoError(t, err)
+		assert.Equal(t, "com.cafecito.observe", settings.Topic)
+		assert.NotNil(t, settings.SigningKey)
+	})
+
+	t.Run("apns via signing_key_file and topic alias with default endpoints", func(t *testing.T) {
+		keyPath := filepath.Join(t.TempDir(), "AuthKey.p8")
+		require.NoError(t, os.WriteFile(keyPath, []byte(validPEM), 0o600))
+
+		yamlData := baseHeader + `
+alerts:
+  notifier:
+    type: apns
+    key_id: KEY1234567
+    team_id: TEAM123456
+    topic: com.cafecito.observe.dev
+    signing_key_file: ` + keyPath + `
+`
+		cfg, err := Parse([]byte(yamlData), func(string) string { return "" })
+		require.NoError(t, err)
+		require.NoError(t, cfg.Validate())
+
+		def := cfg.Alerts.Notifiers[DefaultNotifierName]
+		assert.True(t, def.Default)
+		assert.Equal(t, "apns", def.Type)
+		assert.Equal(t, DefaultAPNsProductionEndpoint, def.ProductionEndpoint)
+		assert.Equal(t, DefaultAPNsSandboxEndpoint, def.SandboxEndpoint)
+
+		settings, err := ResolveAPNsSettings(def, nil)
+		require.NoError(t, err)
+		assert.Equal(t, "com.cafecito.observe.dev", settings.Topic)
+		assert.NotNil(t, settings.SigningKey)
+	})
+
+	t.Run("apns inline multiline signing_key", func(t *testing.T) {
+		indentedPEM := "        " + strings.ReplaceAll(strings.TrimSpace(validPEM), "\n", "\n        ")
+		yamlData := baseHeader + `
+alerts:
+  notifiers:
+    ios:
+      type: apns
+      key_id: ABCDEF1234
+      team_id: 1234567890
+      bundle_id: com.cafecito.observe
+      default: true
+      signing_key: |
+` + indentedPEM + "\n"
+
+		cfg, err := Parse([]byte(yamlData), func(string) string { return "" })
+		require.NoError(t, err)
+		settings, err := ResolveAPNsSettings(cfg.Alerts.Notifiers["ios"], nil)
+		require.NoError(t, err)
+		assert.NotNil(t, settings.SigningKey)
+	})
+
+	t.Run("apns fail-closed validation rejects invalid configurations without leaking key", func(t *testing.T) {
+		p384Key, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
+		require.NoError(t, err)
+		p384DER, err := x509.MarshalPKCS8PrivateKey(p384Key)
+		require.NoError(t, err)
+		p384PEM := string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: p384DER}))
+
+		rsaKey, err := rsa.GenerateKey(rand.Reader, 2048)
+		require.NoError(t, err)
+		rsaDER, err := x509.MarshalPKCS8PrivateKey(rsaKey)
+		require.NoError(t, err)
+		rsaPEM := string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: rsaDER}))
+
+		sec1Key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+		require.NoError(t, err)
+		sec1DER, err := x509.MarshalECPrivateKey(sec1Key)
+		require.NoError(t, err)
+		sec1PEM := string(pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: sec1DER}))
+
+		badKeyFile := filepath.Join(t.TempDir(), "bad.p8")
+		require.NoError(t, os.WriteFile(badKeyFile, []byte("not-a-valid-pem-secret-marker"), 0o600))
+
+		cases := []struct {
+			name          string
+			notifierBlock string
+			env           map[string]string
+			wantErr       string
+			forbidden     string
+		}{
+			{
+				name: "missing key_id",
+				notifierBlock: `
+      team_id: TEAM123456
+      bundle_id: com.cafecito.observe
+      signing_key_env: APNS_KEY`,
+				env:     map[string]string{"APNS_KEY": validPEM},
+				wantErr: "key_id is required",
+			},
+			{
+				name: "invalid key_id length",
+				notifierBlock: `
+      key_id: SHORT
+      team_id: TEAM123456
+      bundle_id: com.cafecito.observe
+      signing_key_env: APNS_KEY`,
+				env:     map[string]string{"APNS_KEY": validPEM},
+				wantErr: "10-character alphanumeric",
+			},
+			{
+				name: "invalid team_id characters",
+				notifierBlock: `
+      key_id: ABC123DEF0
+      team_id: TEAM-12345
+      bundle_id: com.cafecito.observe
+      signing_key_env: APNS_KEY`,
+				env:     map[string]string{"APNS_KEY": validPEM},
+				wantErr: "10-character alphanumeric",
+			},
+			{
+				name: "missing bundle_id and topic",
+				notifierBlock: `
+      key_id: ABC123DEF0
+      team_id: TEAM123456
+      signing_key_env: APNS_KEY`,
+				env:     map[string]string{"APNS_KEY": validPEM},
+				wantErr: "bundle_id or topic is required",
+			},
+			{
+				name: "conflicting bundle_id and topic",
+				notifierBlock: `
+      key_id: ABC123DEF0
+      team_id: TEAM123456
+      bundle_id: com.cafecito.one
+      topic: com.cafecito.two
+      signing_key_env: APNS_KEY`,
+				env:     map[string]string{"APNS_KEY": validPEM},
+				wantErr: "bundle_id and topic cannot both be set",
+			},
+			{
+				name: "whitespace in bundle_id",
+				notifierBlock: `
+      key_id: ABC123DEF0
+      team_id: TEAM123456
+      bundle_id: "com.cafecito bad"
+      signing_key_env: APNS_KEY`,
+				env:     map[string]string{"APNS_KEY": validPEM},
+				wantErr: "must not contain whitespace",
+			},
+			{
+				name: "missing signing key source",
+				notifierBlock: `
+      key_id: ABC123DEF0
+      team_id: TEAM123456
+      bundle_id: com.cafecito.observe`,
+				wantErr: "one of signing_key, signing_key_file, or signing_key_env is required",
+			},
+			{
+				name: "unset signing_key_env names variable",
+				notifierBlock: `
+      key_id: ABC123DEF0
+      team_id: TEAM123456
+      bundle_id: com.cafecito.observe
+      signing_key_env: MISSING_APNS_KEY`,
+				wantErr: "signing_key_env names MISSING_APNS_KEY, which is unset or empty",
+			},
+			{
+				name: "conflicting signing_key_file and signing_key_env",
+				notifierBlock: `
+      key_id: ABC123DEF0
+      team_id: TEAM123456
+      bundle_id: com.cafecito.observe
+      signing_key_file: ` + badKeyFile + `
+      signing_key_env: APNS_KEY`,
+				env:     map[string]string{"APNS_KEY": validPEM},
+				wantErr: "signing_key_file and signing_key_env cannot both be set",
+			},
+			{
+				name: "nonexistent signing_key_file",
+				notifierBlock: `
+      key_id: ABC123DEF0
+      team_id: TEAM123456
+      bundle_id: com.cafecito.observe
+      signing_key_file: /nonexistent/path/AuthKey.p8`,
+				wantErr: "signing_key_file",
+			},
+			{
+				name: "invalid PEM in signing_key_file never leaks contents",
+				notifierBlock: `
+      key_id: ABC123DEF0
+      team_id: TEAM123456
+      bundle_id: com.cafecito.observe
+      signing_key_file: ` + badKeyFile,
+				wantErr:   "not valid PEM",
+				forbidden: "not-a-valid-pem-secret-marker",
+			},
+			{
+				name: "invalid PEM in signing_key_env never leaks contents",
+				notifierBlock: `
+      key_id: ABC123DEF0
+      team_id: TEAM123456
+      bundle_id: com.cafecito.observe
+      signing_key_env: APNS_KEY`,
+				env:       map[string]string{"APNS_KEY": "super-secret-broken-key-material"},
+				wantErr:   "not valid PEM",
+				forbidden: "super-secret-broken-key-material",
+			},
+			{
+				name: "wrong EC curve P-384 rejected",
+				notifierBlock: `
+      key_id: ABC123DEF0
+      team_id: TEAM123456
+      bundle_id: com.cafecito.observe
+      signing_key_env: APNS_KEY`,
+				env:       map[string]string{"APNS_KEY": p384PEM},
+				wantErr:   "ECDSA P-256",
+				forbidden: "BEGIN PRIVATE KEY",
+			},
+			{
+				name: "RSA PKCS8 key rejected",
+				notifierBlock: `
+      key_id: ABC123DEF0
+      team_id: TEAM123456
+      bundle_id: com.cafecito.observe
+      signing_key_env: APNS_KEY`,
+				env:       map[string]string{"APNS_KEY": rsaPEM},
+				wantErr:   "ECDSA private key",
+				forbidden: "BEGIN PRIVATE KEY",
+			},
+			{
+				name: "SEC1 EC PRIVATE KEY rejected",
+				notifierBlock: `
+      key_id: ABC123DEF0
+      team_id: TEAM123456
+      bundle_id: com.cafecito.observe
+      signing_key_env: APNS_KEY`,
+				env:       map[string]string{"APNS_KEY": sec1PEM},
+				wantErr:   "must be PRIVATE KEY",
+				forbidden: "BEGIN EC PRIVATE KEY",
+			},
+			{
+				name: "invalid production_endpoint rejected",
+				notifierBlock: `
+      key_id: ABC123DEF0
+      team_id: TEAM123456
+      bundle_id: com.cafecito.observe
+      signing_key_env: APNS_KEY
+      production_endpoint: ftp://api.push.apple.com`,
+				env:     map[string]string{"APNS_KEY": validPEM},
+				wantErr: "production_endpoint",
+			},
+			{
+				name: "invalid sandbox_endpoint rejected",
+				notifierBlock: `
+      key_id: ABC123DEF0
+      team_id: TEAM123456
+      bundle_id: com.cafecito.observe
+      signing_key_env: APNS_KEY
+      sandbox_endpoint: https://api.sandbox.push.apple.com?token=secret`,
+				env:     map[string]string{"APNS_KEY": validPEM},
+				wantErr: "sandbox_endpoint",
+			},
+		}
+
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				yamlData := baseHeader + `
+alerts:
+  notifiers:
+    ios-oncall:
+      type: apns
+      default: true` + tc.notifierBlock + "\n"
+
+				_, parseErr := Parse([]byte(yamlData), func(key string) string { return tc.env[key] })
+				require.Error(t, parseErr)
+				assert.Contains(t, parseErr.Error(), tc.wantErr)
+				if tc.forbidden != "" {
+					assert.NotContains(t, parseErr.Error(), tc.forbidden)
+				}
+			})
 		}
 	})
 }

@@ -50,6 +50,9 @@ type Notification struct {
 	TriageCommand string
 	MentionRoleID string
 	Timestamp     time.Time
+	FiredAt       time.Time
+	WindowFrom    time.Time
+	WindowTo      time.Time
 }
 
 // Notifier delivers alert transition notifications.
@@ -85,11 +88,25 @@ func NewVoxNotifier(cfg config.NotifierConfig) *VoxNotifier {
 	}
 }
 
+type failingNotifier struct {
+	err error
+}
+
+func (f failingNotifier) Notify(context.Context, Notification) error {
+	return f.err
+}
+
 // NewNotifier creates the configured Notifier implementation.
 func NewNotifier(cfg config.NotifierConfig) Notifier {
 	switch strings.ToLower(strings.TrimSpace(cfg.Type)) {
 	case "vox":
 		return NewVoxNotifier(cfg)
+	case "apns":
+		notifier, err := NewAPNsNotifier(cfg)
+		if err != nil {
+			return failingNotifier{err: err}
+		}
+		return notifier
 	default:
 		return NoopNotifier{}
 	}

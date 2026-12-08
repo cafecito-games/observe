@@ -6,6 +6,11 @@ package alerts
 import (
 	"bytes"
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/x509"
+	"encoding/pem"
 	"log/slog"
 	"testing"
 	"time"
@@ -77,6 +82,41 @@ func TestNewNotifierRegistry(t *testing.T) {
 		assert.Equal(t, "audit-noop", resolved)
 		_, isNoop := n.(NoopNotifier)
 		assert.True(t, isNoop)
+
+		// APNs destination alongside vox and noop resolves cleanly.
+		apnsKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+		require.NoError(t, err)
+		apnsDER, err := x509.MarshalPKCS8PrivateKey(apnsKey)
+		require.NoError(t, err)
+		apnsPEM := string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: apnsDER}))
+
+		mixedCfg := config.AlertsConfig{
+			Notifiers: map[string]config.NotifierConfig{
+				"game-alerts": {
+					Type:       "vox",
+					Mode:       "webhook",
+					WebhookURL: "https://discord.example/game",
+					Default:    true,
+				},
+				"ios-oncall": {
+					Type:       "apns",
+					KeyID:      "ABC123DEF0",
+					TeamID:     "TEAM123456",
+					BundleID:   "com.cafecito.observe",
+					SigningKey: apnsPEM,
+				},
+			},
+		}
+		mixedReg, err := NewNotifierRegistry(mixedCfg)
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = mixedReg.Close(context.Background()) })
+		assert.Equal(t, []string{"game-alerts", "ios-oncall"}, mixedReg.Names())
+
+		resolvedAPNs, resolvedName, ok := mixedReg.Resolve("ios-oncall")
+		require.True(t, ok)
+		assert.Equal(t, "ios-oncall", resolvedName)
+		_, isAPNs := resolvedAPNs.(*APNsNotifier)
+		assert.True(t, isAPNs)
 
 		// Unknown non-empty destination returns ok=false.
 		n, resolved, ok = reg.Resolve("nonexistent")
@@ -221,6 +261,37 @@ alerts:
 					},
 				},
 				wantErr: "conflicts",
+			},
+			{
+				name: "apns missing key_id fails closed",
+				cfg: config.AlertsConfig{
+					Notifiers: map[string]config.NotifierConfig{
+						"ios-oncall": {
+							Type:       "apns",
+							TeamID:     "TEAM123456",
+							BundleID:   "com.cafecito.observe",
+							SigningKey: "invalid",
+							Default:    true,
+						},
+					},
+				},
+				wantErr: "key_id is required",
+			},
+			{
+				name: "apns invalid signing_key fails closed",
+				cfg: config.AlertsConfig{
+					Notifiers: map[string]config.NotifierConfig{
+						"ios-oncall": {
+							Type:       "apns",
+							KeyID:      "ABC123DEF0",
+							TeamID:     "TEAM123456",
+							BundleID:   "com.cafecito.observe",
+							SigningKey: "not-a-valid-pem",
+							Default:    true,
+						},
+					},
+				},
+				wantErr: "not valid PEM",
 			},
 		}
 

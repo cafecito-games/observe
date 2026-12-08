@@ -4,13 +4,52 @@
 package alerts
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"log/slog"
+	"net/http"
 	"slices"
 	"strings"
 
 	"github.com/cafecito-games/observe/internal/config"
 )
+
+// NotifierRegistryOption configures optional dependencies applied to built notifiers.
+type NotifierRegistryOption func(*registryOptions)
+
+type registryOptions struct {
+	store      PushTargetStore
+	logger     *slog.Logger
+	httpClient *http.Client
+}
+
+// WithRegistryStore attaches a PushTargetStore to APNs notifiers built by the registry.
+func WithRegistryStore(store PushTargetStore) NotifierRegistryOption {
+	return func(options *registryOptions) {
+		if store != nil {
+			options.store = store
+		}
+	}
+}
+
+// WithRegistryLogger attaches a structured logger to APNs notifiers built by the registry.
+func WithRegistryLogger(logger *slog.Logger) NotifierRegistryOption {
+	return func(options *registryOptions) {
+		if logger != nil {
+			options.logger = logger
+		}
+	}
+}
+
+// WithRegistryHTTPClient overrides the HTTP client used by APNs notifiers built by the registry.
+func WithRegistryHTTPClient(httpClient *http.Client) NotifierRegistryOption {
+	return func(options *registryOptions) {
+		if httpClient != nil {
+			options.httpClient = httpClient
+		}
+	}
+}
 
 // NotifierRegistry maps configured destination names to their Notifier implementations.
 type NotifierRegistry struct {
@@ -20,7 +59,13 @@ type NotifierRegistry struct {
 }
 
 // NewNotifierRegistry builds one Notifier per configured destination.
-func NewNotifierRegistry(cfg config.AlertsConfig) (*NotifierRegistry, error) {
+func NewNotifierRegistry(cfg config.AlertsConfig, opts ...NotifierRegistryOption) (*NotifierRegistry, error) {
+	var options registryOptions
+	for _, opt := range opts {
+		if opt != nil {
+			opt(&options)
+		}
+	}
 	source := cfg.Notifiers
 	if len(source) == 0 {
 		if cfg.Notifier == (config.NotifierConfig{}) {
@@ -60,7 +105,7 @@ func NewNotifierRegistry(cfg config.AlertsConfig) (*NotifierRegistry, error) {
 			defaultNames = append(defaultNames, name)
 		}
 
-		notifier, err := buildNotifier(name, notifierCfg)
+		notifier, err := buildNotifier(name, notifierCfg, options)
 		if err != nil {
 			errs = append(errs, err)
 			continue
@@ -170,7 +215,41 @@ func (r *NotifierRegistry) Default() string {
 	return r.defaultName
 }
 
-func buildNotifier(name string, cfg config.NotifierConfig) (Notifier, error) {
+// BindDependencies attaches a PushTargetStore and logger to registered notifiers that accept them.
+func (r *NotifierRegistry) BindDependencies(store PushTargetStore, logger *slog.Logger) {
+	if r == nil {
+		return
+	}
+	type dependencyBinder interface {
+		BindDependencies(store PushTargetStore, logger *slog.Logger)
+	}
+	for _, name := range r.names {
+		if binder, ok := r.notifiers[name].(dependencyBinder); ok {
+			binder.BindDependencies(store, logger)
+		}
+	}
+}
+
+// Close gracefully drains and shuts down any stateful notifiers in the registry.
+func (r *NotifierRegistry) Close(ctx context.Context) error {
+	if r == nil {
+		return nil
+	}
+	type notifierCloser interface {
+		Close(ctx context.Context) error
+	}
+	var errs []error
+	for _, name := range r.names {
+		if closer, ok := r.notifiers[name].(notifierCloser); ok {
+			if err := closer.Close(ctx); err != nil {
+				errs = append(errs, fmt.Errorf("notifier %q: %w", name, err))
+			}
+		}
+	}
+	return errors.Join(errs...)
+}
+
+func buildNotifier(name string, cfg config.NotifierConfig, options registryOptions) (Notifier, error) {
 	notifierType := strings.ToLower(strings.TrimSpace(cfg.Type))
 	switch notifierType {
 	case "noop":
@@ -187,6 +266,22 @@ func buildNotifier(name string, cfg config.NotifierConfig) (Notifier, error) {
 			return nil, fmt.Errorf("alerts: notifier %q: unsupported vox notifier mode %q", name, cfg.Mode)
 		}
 		return NewNotifier(cfg), nil
+	case "apns":
+		apnsOptions := make([]APNsOption, 0, 3)
+		if options.store != nil {
+			apnsOptions = append(apnsOptions, WithAPNsStore(options.store))
+		}
+		if options.logger != nil {
+			apnsOptions = append(apnsOptions, WithAPNsLogger(options.logger))
+		}
+		if options.httpClient != nil {
+			apnsOptions = append(apnsOptions, WithAPNsHTTPClient(options.httpClient))
+		}
+		notifier, err := NewAPNsNotifier(cfg, apnsOptions...)
+		if err != nil {
+			return nil, fmt.Errorf("alerts: notifier %q: %w", name, err)
+		}
+		return notifier, nil
 	default:
 		return nil, fmt.Errorf("alerts: notifier %q: unsupported notifier type %q", name, cfg.Type)
 	}
