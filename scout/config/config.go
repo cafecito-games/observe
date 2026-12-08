@@ -22,6 +22,7 @@ import (
 	observe "github.com/cafecito-games/observe/sdk/go"
 
 	"github.com/cafecito-games/observe/scout/collect"
+	"github.com/cafecito-games/observe/scout/publish"
 	"github.com/cafecito-games/observe/scout/tail"
 )
 
@@ -34,6 +35,10 @@ const (
 	DefaultFingerprintBytes      = tail.DefaultFingerprintBytes
 	DefaultLogFormat             = "plain"
 	DefaultLogSeverity           = "info"
+	DefaultLogBatchSize          = publish.DefaultLogBatchSize
+	DefaultLogFlushInterval      = publish.DefaultLogFlushInterval
+	DefaultLogBackoffInitial     = publish.DefaultLogBackoffInitial
+	DefaultLogBackoffMax         = publish.DefaultLogBackoffMax
 	DefaultShutdownTimeout       = 10 * time.Second
 	DefaultMaxLineBytes          = tail.DefaultMaxLineBytes
 	DefaultRescanInterval        = tail.DefaultRescanInterval
@@ -125,10 +130,14 @@ type ScrapeConfig struct {
 	KeepLabels []string      `yaml:"keep_labels"`
 }
 
-// LogsConfig configures log file tailing and checkpoint persistence.
+// LogsConfig configures log file tailing, delivery batching, and checkpoint persistence.
 type LogsConfig struct {
 	CheckpointPath   string            `yaml:"checkpoint_path"`
 	FingerprintBytes int               `yaml:"fingerprint_bytes"`
+	BatchSize        int               `yaml:"batch_size"`
+	FlushInterval    time.Duration     `yaml:"flush_interval"`
+	BackoffInitial   time.Duration     `yaml:"backoff_initial"`
+	BackoffMax       time.Duration     `yaml:"backoff_max"`
 	Sources          []LogSourceConfig `yaml:"sources"`
 }
 
@@ -161,6 +170,10 @@ func DefaultConfig() Config {
 		Logs: LogsConfig{
 			CheckpointPath:   DefaultCheckpointPath,
 			FingerprintBytes: DefaultFingerprintBytes,
+			BatchSize:        DefaultLogBatchSize,
+			FlushInterval:    DefaultLogFlushInterval,
+			BackoffInitial:   DefaultLogBackoffInitial,
+			BackoffMax:       DefaultLogBackoffMax,
 		},
 	}
 }
@@ -401,6 +414,18 @@ func validateScrapeTargets(targets []ScrapeConfig) error {
 func validateLogsConfig(logs LogsConfig) error {
 	if logs.FingerprintBytes <= 0 {
 		return fmt.Errorf("logs.fingerprint_bytes must be greater than 0, got %d", logs.FingerprintBytes)
+	}
+	if logs.BatchSize <= 0 {
+		return fmt.Errorf("logs.batch_size must be greater than 0, got %d", logs.BatchSize)
+	}
+	if logs.FlushInterval <= 0 {
+		return fmt.Errorf("logs.flush_interval must be greater than 0, got %s", logs.FlushInterval)
+	}
+	if logs.BackoffInitial <= 0 {
+		return fmt.Errorf("logs.backoff_initial must be greater than 0, got %s", logs.BackoffInitial)
+	}
+	if logs.BackoffMax < logs.BackoffInitial {
+		return fmt.Errorf("logs.backoff_max (%s) must be greater than or equal to logs.backoff_initial (%s)", logs.BackoffMax, logs.BackoffInitial)
 	}
 	if len(logs.Sources) > 0 && strings.TrimSpace(logs.CheckpointPath) == "" {
 		return errors.New("logs.checkpoint_path must not be empty when logs.sources is configured")

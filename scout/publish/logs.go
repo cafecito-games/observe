@@ -1,0 +1,688 @@
+// Copyright (c) 2026 Cafecito Games LLC
+// SPDX-License-Identifier: MIT
+
+package publish
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"strings"
+	"sync/atomic"
+	"time"
+
+	observe "github.com/cafecito-games/observe/sdk/go"
+
+	"github.com/cafecito-games/observe/scout/tail"
+	"github.com/cafecito-games/observe/scout/tail/checkpoint"
+)
+
+// Default log delivery batching, flush, and backoff bounds. These are
+// re-exported by scout/config as the single source of truth.
+const (
+	// DefaultLogBatchSize is the default maximum number of log records buffered
+	// in a batch before calling sdk.Flush and advancing the checkpoint.
+	// Smaller batches issue more HTTP requests with a narrower crash-replay
+	// duplicate window; larger batches reduce request overhead with a wider
+	// duplicate window.
+	DefaultLogBatchSize = 100
+
+	// DefaultLogFlushInterval is the default maximum time a partial log batch
+	// waits before calling sdk.Flush and advancing the checkpoint.
+	DefaultLogFlushInterval = 5 * time.Second
+
+	// DefaultLogFlushTimeout is the default per-attempt timeout for sdk.Flush.
+	DefaultLogFlushTimeout = 30 * time.Second
+
+	// DefaultLogBackoffInitial is the default initial retry delay when
+	// sdk.Client.Log returns ErrQueueFull or sdk.Client.Flush fails.
+	DefaultLogBackoffInitial = 250 * time.Millisecond
+
+	// DefaultLogBackoffMax is the default upper bound on exponential backoff
+	// during sustained queue saturation or server outages.
+	DefaultLogBackoffMax = 30 * time.Second
+)
+
+// LogClient is the subset of *observe.Client used by LogPublisher to enqueue
+// and durably flush log records. *observe.Client satisfies this interface
+// directly.
+type LogClient interface {
+	Log(ctx context.Context, record observe.LogRecord) error
+	Flush(ctx context.Context) error
+}
+
+// LogDeliveryStats is a point-in-time snapshot of LogPublisher delivery,
+// backpressure, and durability counters, exposed for self-observability
+// (host.scout.*) and tests.
+type LogDeliveryStats struct {
+	LogsShipped          int64
+	LinesDropped         int64
+	FlushFailures        int64
+	PauseEvents          int64
+	CheckpointSaveErrors int64
+	RotatedWhilePaused   int64
+	UnflushedOnShutdown  int64
+}
+
+// LogPublisherConfig configures a LogPublisher.
+type LogPublisherConfig struct {
+	// Client is the Observe SDK client used to enqueue and flush logs. Required.
+	Client LogClient
+
+	// Store persists file offsets after sdk.Flush succeeds. When nil, records
+	// are delivered without persisting checkpoints.
+	Store checkpoint.Store
+
+	// BatchSize is the maximum number of records per durability batch.
+	// Defaults to DefaultLogBatchSize when zero.
+	BatchSize int
+
+	// FlushInterval is the maximum age of a partial batch before Run triggers a
+	// flush. Defaults to DefaultLogFlushInterval when zero.
+	FlushInterval time.Duration
+
+	// FlushTimeout bounds a single sdk.Flush attempt during normal delivery so
+	// an ambiguous network hang triggers retry instead of blocking forever.
+	// Defaults to DefaultLogFlushTimeout when zero.
+	FlushTimeout time.Duration
+
+	// BackoffInitial is the initial pause duration on ErrQueueFull or flush
+	// failure. Defaults to DefaultLogBackoffInitial when zero.
+	BackoffInitial time.Duration
+
+	// BackoffMax caps exponential backoff growth. Defaults to
+	// DefaultLogBackoffMax when zero.
+	BackoffMax time.Duration
+
+	// FingerprintBytes is the prefix size used to detect source file rotation
+	// while delivery is paused. Defaults to tail.DefaultFingerprintBytes when
+	// zero.
+	FingerprintBytes int
+
+	// WarnFunc receives non-fatal operational warnings (dropped invalid records,
+	// flush failures, checkpoint save errors, rotation while paused, and
+	// unflushed records on shutdown). Defaults to writing to os.Stderr.
+	WarnFunc func(string)
+
+	// ResetClient is an optional callback invoked after a non-context Flush
+	// failure so callers backed by a real *observe.Client can replace a client
+	// instance whose retained failure list would otherwise cause all future
+	// Flush calls to return the historical error.
+	ResetClient func(ctx context.Context) (LogClient, error)
+
+	// Sleep is an optional backoff sleep hook for deterministic tests.
+	// Defaults to a context-aware timer sleep when nil.
+	Sleep func(ctx context.Context, d time.Duration) error
+}
+
+type pendingLogRecord struct {
+	tailRecord tail.Record
+	sdkRecord  observe.LogRecord
+}
+
+// LogPublisher delivers tailed log records through sdk/go with
+// checkpoint-after-flush durability and ErrQueueFull backpressure.
+//
+// An offset is recorded in checkpoint.Store and saved only after LogClient.Flush
+// returns nil. On ErrQueueFull, Handle pauses the producing file reader with
+// bounded exponential backoff without dropping the record or advancing its
+// offset.
+type LogPublisher struct {
+	client           LogClient
+	store            checkpoint.Store
+	batchSize        int
+	flushInterval    time.Duration
+	flushTimeout     time.Duration
+	backoffInitial   time.Duration
+	backoffMax       time.Duration
+	fingerprintBytes int
+	warn             func(string)
+	resetClient      func(ctx context.Context) (LogClient, error)
+	sleep            func(ctx context.Context, d time.Duration) error
+
+	// opSem is a 1-buffered semaphore serializing Handle, Flush, periodic
+	// flushes, and Shutdown while allowing waiters to unblock immediately on
+	// context cancellation.
+	opSem chan struct{}
+
+	batch               []pendingLogRecord
+	batchNeedsReenqueue bool
+	dirtySave           bool
+	closed              bool
+	shutdownDone        bool
+
+	logsShipped          atomic.Int64
+	linesDropped         atomic.Int64
+	flushFailures        atomic.Int64
+	pauseEvents          atomic.Int64
+	checkpointSaveErrors atomic.Int64
+	rotatedWhilePaused   atomic.Int64
+	unflushedOnShutdown  atomic.Int64
+}
+
+// NewLogPublisher validates cfg fail-closed and constructs a LogPublisher.
+func NewLogPublisher(cfg LogPublisherConfig) (*LogPublisher, error) {
+	if cfg.Client == nil {
+		return nil, errors.New("publish: log client must not be nil")
+	}
+	if cfg.BatchSize < 0 {
+		return nil, fmt.Errorf("publish: batch_size must not be negative, got %d", cfg.BatchSize)
+	}
+	if cfg.FlushInterval < 0 {
+		return nil, fmt.Errorf("publish: flush_interval must not be negative, got %s", cfg.FlushInterval)
+	}
+	if cfg.FlushTimeout < 0 {
+		return nil, fmt.Errorf("publish: flush_timeout must not be negative, got %s", cfg.FlushTimeout)
+	}
+	if cfg.BackoffInitial < 0 {
+		return nil, fmt.Errorf("publish: backoff_initial must not be negative, got %s", cfg.BackoffInitial)
+	}
+	if cfg.BackoffMax < 0 {
+		return nil, fmt.Errorf("publish: backoff_max must not be negative, got %s", cfg.BackoffMax)
+	}
+	if cfg.FingerprintBytes < 0 {
+		return nil, fmt.Errorf("publish: fingerprint_bytes must not be negative, got %d", cfg.FingerprintBytes)
+	}
+
+	batchSize := cfg.BatchSize
+	if batchSize == 0 {
+		batchSize = DefaultLogBatchSize
+	}
+	flushInterval := cfg.FlushInterval
+	if flushInterval == 0 {
+		flushInterval = DefaultLogFlushInterval
+	}
+	flushTimeout := cfg.FlushTimeout
+	if flushTimeout == 0 {
+		flushTimeout = DefaultLogFlushTimeout
+	}
+	backoffInitial := cfg.BackoffInitial
+	if backoffInitial == 0 {
+		backoffInitial = DefaultLogBackoffInitial
+	}
+	backoffMax := cfg.BackoffMax
+	if backoffMax == 0 {
+		backoffMax = DefaultLogBackoffMax
+	}
+	if backoffMax < backoffInitial {
+		return nil, fmt.Errorf("publish: backoff_max (%s) must be greater than or equal to backoff_initial (%s)", backoffMax, backoffInitial)
+	}
+	fingerprintBytes := cfg.FingerprintBytes
+	if fingerprintBytes == 0 {
+		fingerprintBytes = tail.DefaultFingerprintBytes
+	}
+
+	warnFn := cfg.WarnFunc
+	if warnFn == nil {
+		warnFn = func(message string) {
+			_, _ = fmt.Fprintf(os.Stderr, "warning: publish: %s\n", message)
+		}
+	}
+	sleepFn := cfg.Sleep
+	if sleepFn == nil {
+		sleepFn = sleepWithContext
+	}
+
+	return &LogPublisher{
+		client:           cfg.Client,
+		store:            cfg.Store,
+		batchSize:        batchSize,
+		flushInterval:    flushInterval,
+		flushTimeout:     flushTimeout,
+		backoffInitial:   backoffInitial,
+		backoffMax:       backoffMax,
+		fingerprintBytes: fingerprintBytes,
+		warn:             warnFn,
+		resetClient:      cfg.ResetClient,
+		sleep:            sleepFn,
+		opSem:            make(chan struct{}, 1),
+		batch:            make([]pendingLogRecord, 0, batchSize),
+	}, nil
+}
+
+// Handle implements tail.Handler. It enqueues record into the Observe SDK
+// client, pausing with bounded exponential backoff on ErrQueueFull, and flushes
+// and checkpoints once the configured BatchSize is reached.
+func (p *LogPublisher) Handle(ctx context.Context, record tail.Record) error {
+	if err := p.acquire(ctx); err != nil {
+		return err
+	}
+	defer p.release()
+
+	if p.closed {
+		return observe.ErrClosed
+	}
+
+	sdkRecord := toSDKLogRecord(record)
+	accepted, err := p.enqueueWithBackoffLocked(ctx, record, sdkRecord)
+	if err != nil {
+		return err
+	}
+	if !accepted {
+		// Record failed SDK validation and was dropped and counted.
+		return nil
+	}
+
+	p.batch = append(p.batch, pendingLogRecord{
+		tailRecord: record,
+		sdkRecord:  sdkRecord,
+	})
+
+	if len(p.batch) >= p.batchSize {
+		return p.flushBatchWithRetryLocked(ctx)
+	}
+	return nil
+}
+
+// Run periodically flushes partial batches every FlushInterval and retries any
+// pending checkpoint saves until ctx is canceled.
+func (p *LogPublisher) Run(ctx context.Context) {
+	ticker := time.NewTicker(p.flushInterval)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			p.flushPeriodic(ctx)
+		}
+	}
+}
+
+func (p *LogPublisher) flushPeriodic(ctx context.Context) {
+	if err := p.acquire(ctx); err != nil {
+		return
+	}
+	defer p.release()
+
+	if p.closed {
+		return
+	}
+	if len(p.batch) > 0 {
+		_ = p.flushBatchWithRetryLocked(ctx)
+		return
+	}
+	if p.dirtySave {
+		p.trySaveCheckpointsLocked()
+	}
+}
+
+// Flush performs a single flush attempt for any buffered records and
+// checkpoints them only if LogClient.Flush returns nil.
+func (p *LogPublisher) Flush(ctx context.Context) error {
+	if err := p.acquire(ctx); err != nil {
+		return err
+	}
+	defer p.release()
+
+	if len(p.batch) == 0 {
+		if p.dirtySave {
+			p.trySaveCheckpointsLocked()
+		}
+		return nil
+	}
+
+	if p.batchNeedsReenqueue {
+		if err := p.reenqueueBatchLocked(ctx); err != nil {
+			return err
+		}
+		p.batchNeedsReenqueue = false
+	}
+
+	if err := p.client.Flush(ctx); err != nil {
+		p.flushFailures.Add(1)
+		p.batchNeedsReenqueue = true
+		return err
+	}
+
+	p.commitFlushedBatchLocked()
+	return nil
+}
+
+// Shutdown stops accepting new records, flushes any buffered batch within ctx's
+// deadline, checkpoints only what flushed, and logs an explicit count of any
+// records left unflushed. Shutdown is idempotent and will not double-flush.
+func (p *LogPublisher) Shutdown(ctx context.Context) error {
+	if err := p.acquire(ctx); err != nil {
+		return err
+	}
+	defer p.release()
+
+	if p.shutdownDone {
+		return nil
+	}
+	p.closed = true
+	p.shutdownDone = true
+
+	if len(p.batch) == 0 {
+		if p.dirtySave {
+			p.trySaveCheckpointsLocked()
+		}
+		return nil
+	}
+
+	if p.batchNeedsReenqueue {
+		if err := p.reenqueueBatchLocked(ctx); err != nil {
+			unflushed := len(p.batch)
+			p.unflushedOnShutdown.Add(int64(unflushed))
+			p.warn(fmt.Sprintf("shutdown: %d log record(s) left unflushed and uncheckpointed (will replay on next start): %v", unflushed, err))
+			if p.dirtySave {
+				p.trySaveCheckpointsLocked()
+			}
+			return err
+		}
+		p.batchNeedsReenqueue = false
+	}
+
+	if err := p.client.Flush(ctx); err != nil {
+		p.flushFailures.Add(1)
+		unflushed := len(p.batch)
+		p.unflushedOnShutdown.Add(int64(unflushed))
+		p.warn(fmt.Sprintf("shutdown: %d log record(s) left unflushed and uncheckpointed (will replay on next start): %v", unflushed, err))
+		if p.dirtySave {
+			p.trySaveCheckpointsLocked()
+		}
+		return err
+	}
+
+	p.commitFlushedBatchLocked()
+	return nil
+}
+
+// Stats returns a point-in-time snapshot of all LogPublisher delivery counters.
+func (p *LogPublisher) Stats() LogDeliveryStats {
+	return LogDeliveryStats{
+		LogsShipped:          p.logsShipped.Load(),
+		LinesDropped:         p.linesDropped.Load(),
+		FlushFailures:        p.flushFailures.Load(),
+		PauseEvents:          p.pauseEvents.Load(),
+		CheckpointSaveErrors: p.checkpointSaveErrors.Load(),
+		RotatedWhilePaused:   p.rotatedWhilePaused.Load(),
+		UnflushedOnShutdown:  p.unflushedOnShutdown.Load(),
+	}
+}
+
+func (p *LogPublisher) acquire(ctx context.Context) error {
+	select {
+	case p.opSem <- struct{}{}:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func (p *LogPublisher) release() {
+	<-p.opSem
+}
+
+func (p *LogPublisher) enqueueWithBackoffLocked(
+	ctx context.Context,
+	record tail.Record,
+	sdkRecord observe.LogRecord,
+) (accepted bool, err error) {
+	backoff := p.backoffInitial
+	pausedOnce := false
+	existedBeforePause := false
+	rotationWarned := false
+
+	for {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return false, ctxErr
+		}
+
+		err := p.client.Log(ctx, sdkRecord)
+		if err == nil {
+			return true, nil
+		}
+
+		if errors.Is(err, observe.ErrInvalidTelemetry) {
+			p.linesDropped.Add(1)
+			p.warn(fmt.Sprintf("source %q dropped invalid log record at offset %d: %v", record.Source, record.Offset, err))
+			return false, nil
+		}
+
+		if errors.Is(err, observe.ErrClosed) {
+			return false, observe.ErrClosed
+		}
+
+		if !pausedOnce {
+			pausedOnce = true
+			existedBeforePause = p.sourceMatchesOnDisk(record)
+		}
+		p.pauseEvents.Add(1)
+		if !errors.Is(err, observe.ErrQueueFull) {
+			p.warn(fmt.Sprintf("source %q enqueue failed (retrying in %s): %v", record.Source, backoff, err))
+		}
+
+		if sleepErr := p.sleep(ctx, backoff); sleepErr != nil {
+			return false, sleepErr
+		}
+
+		if existedBeforePause && !rotationWarned && p.sourceRotatedAway(record) {
+			rotationWarned = true
+			p.rotatedWhilePaused.Add(1)
+			p.warn(fmt.Sprintf("source %q file %q rotated or truncated while delivery was paused; rotated-away remainder may be lost", record.Source, record.Path))
+		}
+
+		backoff = nextBackoff(backoff, p.backoffMax)
+	}
+}
+
+func (p *LogPublisher) reenqueueBatchLocked(ctx context.Context) error {
+	kept := make([]pendingLogRecord, 0, len(p.batch))
+	for _, item := range p.batch {
+		accepted, err := p.enqueueWithBackoffLocked(ctx, item.tailRecord, item.sdkRecord)
+		if err != nil {
+			// Preserve all items in p.batch so Shutdown or a later retry can
+			// account for every unflushed record without losing any.
+			return err
+		}
+		if accepted {
+			kept = append(kept, item)
+		}
+	}
+	p.batch = kept
+	return nil
+}
+
+func (p *LogPublisher) flushBatchWithRetryLocked(ctx context.Context) error {
+	if len(p.batch) == 0 {
+		if p.dirtySave {
+			p.trySaveCheckpointsLocked()
+		}
+		return nil
+	}
+
+	backoff := p.backoffInitial
+	pausedOnce := false
+	existedBeforePause := false
+	rotationWarned := false
+	lastRecord := p.batch[len(p.batch)-1].tailRecord
+
+	for {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return ctxErr
+		}
+
+		if p.batchNeedsReenqueue {
+			if err := p.reenqueueBatchLocked(ctx); err != nil {
+				return err
+			}
+			p.batchNeedsReenqueue = false
+			if len(p.batch) == 0 {
+				return nil
+			}
+		}
+
+		flushCtx, cancel := context.WithTimeout(ctx, p.flushTimeout)
+		err := p.client.Flush(flushCtx)
+		cancel()
+
+		if err == nil {
+			p.commitFlushedBatchLocked()
+			return nil
+		}
+
+		// If the caller's context was canceled (e.g. SIGTERM), exit immediately
+		// without advancing any checkpoint so Shutdown can handle the remaining
+		// batch within the shutdown budget.
+		if ctx.Err() != nil {
+			if !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
+				p.batchNeedsReenqueue = true
+			}
+			return ctx.Err()
+		}
+
+		p.flushFailures.Add(1)
+		p.batchNeedsReenqueue = true
+		p.warn(fmt.Sprintf("log flush failed for batch of %d record(s) (checkpoint not advanced; retrying in %s): %v", len(p.batch), backoff, err))
+
+		if p.resetClient != nil && !errors.Is(err, context.DeadlineExceeded) && !errors.Is(err, context.Canceled) {
+			newClient, resetErr := p.resetClient(ctx)
+			if resetErr != nil {
+				p.warn(fmt.Sprintf("failed to reset log client after flush failure: %v", resetErr))
+			} else if newClient != nil {
+				p.client = newClient
+			}
+		}
+
+		if !pausedOnce {
+			pausedOnce = true
+			existedBeforePause = p.sourceMatchesOnDisk(lastRecord)
+		}
+
+		if sleepErr := p.sleep(ctx, backoff); sleepErr != nil {
+			return sleepErr
+		}
+
+		if existedBeforePause && !rotationWarned && p.sourceRotatedAway(lastRecord) {
+			rotationWarned = true
+			p.rotatedWhilePaused.Add(1)
+			p.warn(fmt.Sprintf("source %q file %q rotated or truncated while delivery was paused; rotated-away remainder may be lost", lastRecord.Source, lastRecord.Path))
+		}
+
+		backoff = nextBackoff(backoff, p.backoffMax)
+	}
+}
+
+func (p *LogPublisher) commitFlushedBatchLocked() {
+	count := int64(len(p.batch))
+	p.logsShipped.Add(count)
+
+	if p.store != nil {
+		for _, item := range p.batch {
+			p.store.Record(item.tailRecord.Identity, item.tailRecord.Offset)
+		}
+	}
+
+	clear(p.batch)
+	p.batch = p.batch[:0]
+	p.batchNeedsReenqueue = false
+
+	if p.store != nil {
+		p.trySaveCheckpointsLocked()
+	}
+}
+
+func (p *LogPublisher) trySaveCheckpointsLocked() {
+	if p.store == nil {
+		return
+	}
+	if err := p.store.Save(); err != nil {
+		p.checkpointSaveErrors.Add(1)
+		p.dirtySave = true
+		p.warn(fmt.Sprintf("checkpoint save failed after successful flush (delivery continues; will retry): %v", err))
+		return
+	}
+	p.dirtySave = false
+}
+
+func (p *LogPublisher) sourceMatchesOnDisk(record tail.Record) bool {
+	if strings.TrimSpace(record.Path) == "" || record.Identity.Fingerprint == "" || p.fingerprintBytes <= 0 {
+		return false
+	}
+	id, ok, err := checkpoint.Identify(record.Path, p.fingerprintBytes)
+	return err == nil && ok && id.Fingerprint == record.Identity.Fingerprint
+}
+
+func (p *LogPublisher) sourceRotatedAway(record tail.Record) bool {
+	if strings.TrimSpace(record.Path) == "" || record.Identity.Fingerprint == "" || p.fingerprintBytes <= 0 {
+		return false
+	}
+	id, ok, err := checkpoint.Identify(record.Path, p.fingerprintBytes)
+	if err != nil {
+		return errors.Is(err, os.ErrNotExist)
+	}
+	if !ok {
+		return true
+	}
+	return id.Fingerprint != record.Identity.Fingerprint || id.Truncated(record.Offset)
+}
+
+func toSDKLogRecord(record tail.Record) observe.LogRecord {
+	var attrs observe.Attributes
+	source := strings.TrimSpace(record.Source)
+	service := strings.TrimSpace(record.Service)
+	if source != "" || service != "" {
+		attrs = make(observe.Attributes, 2)
+		if source != "" {
+			attrs["source"] = source
+		}
+		if service != "" {
+			attrs["service"] = service
+		}
+	}
+
+	return observe.LogRecord{
+		Timestamp:  record.Timestamp,
+		Level:      mapLogSeverity(record.Severity),
+		Body:       record.Body,
+		Attributes: attrs,
+	}
+}
+
+func mapLogSeverity(severity string) observe.LogLevel {
+	switch strings.ToLower(strings.TrimSpace(severity)) {
+	case "trace":
+		return observe.LogTrace
+	case "debug":
+		return observe.LogDebug
+	case "info":
+		return observe.LogInfo
+	case "warn":
+		return observe.LogWarn
+	case "error":
+		return observe.LogError
+	case "fatal":
+		return observe.LogFatal
+	default:
+		return observe.LogLevel(strings.TrimSpace(severity))
+	}
+}
+
+func nextBackoff(current, limit time.Duration) time.Duration {
+	if current >= limit {
+		return limit
+	}
+	doubled := current * 2
+	if doubled <= 0 || doubled > limit {
+		return limit
+	}
+	return doubled
+}
+
+func sleepWithContext(ctx context.Context, d time.Duration) error {
+	if d <= 0 {
+		return ctx.Err()
+	}
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
+	}
+}

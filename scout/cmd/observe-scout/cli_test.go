@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"testing"
@@ -27,6 +28,7 @@ import (
 	"github.com/cafecito-games/observe/scout/collect/delta"
 	"github.com/cafecito-games/observe/scout/config"
 	"github.com/cafecito-games/observe/scout/publish"
+	"github.com/cafecito-games/observe/scout/tail/checkpoint"
 )
 
 const testSecretKey = "super-secret-scout-key-do-not-leak-98765"
@@ -467,6 +469,14 @@ func (c *countingClient) RecordCounter(ctx context.Context, name string, value i
 	return c.inner.RecordCounter(ctx, name, value, attributes)
 }
 
+func (c *countingClient) Log(ctx context.Context, record observe.LogRecord) error {
+	return c.inner.Log(ctx, record)
+}
+
+func (c *countingClient) Flush(ctx context.Context) error {
+	return c.inner.Flush(ctx)
+}
+
 func (c *countingClient) Shutdown(ctx context.Context) error {
 	c.shutdownCount.Add(1)
 	return c.inner.Shutdown(ctx)
@@ -576,6 +586,14 @@ func (c *recordingSDKClient) RecordCounter(ctx context.Context, name string, val
 	return c.inner.RecordCounter(ctx, name, value, attributes)
 }
 
+func (c *recordingSDKClient) Log(ctx context.Context, record observe.LogRecord) error {
+	return c.inner.Log(ctx, record)
+}
+
+func (c *recordingSDKClient) Flush(ctx context.Context) error {
+	return c.inner.Flush(ctx)
+}
+
 func (c *recordingSDKClient) Shutdown(ctx context.Context) error {
 	c.shutdownCount.Add(1)
 	return c.inner.Shutdown(ctx)
@@ -593,4 +611,200 @@ func TestBuildCollectorRegistryRegistersDiskAndNetwork(t *testing.T) {
 	require.Len(t, built, 2)
 	assert.Equal(t, "disk", built[0].Name())
 	assert.Equal(t, "network", built[1].Name())
+}
+
+func TestRunWiresLogSourcesPerServiceAndCheckpointsAfterFlush(t *testing.T) {
+	t.Setenv("OBSERVE_SCOUT_PROJECT_KEY", testSecretKey)
+
+	var envelopesReceived atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		envelopesReceived.Add(1)
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer server.Close()
+
+	dir := t.TempDir()
+	logPath := filepath.Join(dir, "nginx.log")
+	cpPath := filepath.Join(dir, "offsets.json")
+	content := "nginx access log line 1 with padding to exceed fingerprint bytes\n" +
+		"nginx access log line 2 with padding to exceed fingerprint bytes\n"
+	require.NoError(t, os.WriteFile(logPath, []byte(content), 0o600))
+
+	cfgPath := writeTempConfig(t, `
+observe:
+  endpoint: `+server.URL+`
+  project_id: "2"
+  project_key_env: OBSERVE_SCOUT_PROJECT_KEY
+  service: host
+metrics:
+  interval: 10s
+  collectors: []
+logs:
+  checkpoint_path: `+cpPath+`
+  fingerprint_bytes: 32
+  batch_size: 2
+  flush_interval: 50ms
+  sources:
+    - name: nginx
+      paths: [`+logPath+`]
+      service: nginx
+      format: plain
+      default_severity: info
+`)
+
+	var (
+		mu             sync.Mutex
+		servicesSeen   []string
+		stdout, stderr bytes.Buffer
+	)
+
+	app := newCLIApp(strings.NewReader(""), &stdout, &stderr)
+	app.newClient = func(cfg observe.Config) (sdkClient, error) {
+		mu.Lock()
+		servicesSeen = append(servicesSeen, cfg.Service)
+		mu.Unlock()
+		return observe.New(cfg)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan int, 1)
+	go func() {
+		done <- app.execute(ctx, []string{"run", "--config", cfgPath, "--shutdown-timeout", "2s"})
+	}()
+
+	id, ok, err := checkpoint.Identify(logPath, 32)
+	require.NoError(t, err)
+	require.True(t, ok)
+
+	require.Eventually(t, func() bool {
+		store, openErr := checkpoint.Open(cpPath, 32)
+		if openErr != nil {
+			return false
+		}
+		offset, found := store.Offset(id)
+		return found && offset == int64(len(content))
+	}, 3*time.Second, 20*time.Millisecond)
+
+	cancel()
+	select {
+	case code := <-done:
+		require.Equal(t, exitCodeOK, code, "stderr=%q", stderr.String())
+	case <-time.After(3 * time.Second):
+		require.Fail(t, "run did not exit cleanly after cancel")
+	}
+
+	assert.Contains(t, servicesSeen, "host")
+	assert.Contains(t, servicesSeen, "nginx")
+	assert.GreaterOrEqual(t, envelopesReceived.Load(), int32(1))
+}
+
+func TestRunShutdownWithUnreachableServerExitsZeroWithinBudgetWithoutCheckpointing(t *testing.T) {
+	t.Setenv("OBSERVE_SCOUT_PROJECT_KEY", testSecretKey)
+
+	block := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-block:
+		case <-r.Context().Done():
+		}
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	defer func() {
+		close(block)
+		server.Close()
+	}()
+
+	dir := t.TempDir()
+	logPath := filepath.Join(dir, "app.log")
+	cpPath := filepath.Join(dir, "offsets.json")
+	content := "unflushed line 1 with padding to exceed fingerprint bytes\n"
+	require.NoError(t, os.WriteFile(logPath, []byte(content), 0o600))
+
+	cfgPath := writeTempConfig(t, `
+observe:
+  endpoint: `+server.URL+`
+  project_id: "2"
+  project_key_env: OBSERVE_SCOUT_PROJECT_KEY
+  service: host
+metrics:
+  interval: 10s
+  collectors: []
+logs:
+  checkpoint_path: `+cpPath+`
+  fingerprint_bytes: 32
+  batch_size: 10
+  flush_interval: 1h
+  sources:
+    - name: app
+      paths: [`+logPath+`]
+      service: app
+`)
+
+	var (
+		logEnqueued    atomic.Int32
+		stdout, stderr bytes.Buffer
+	)
+
+	app := newCLIApp(strings.NewReader(""), &stdout, &stderr)
+	app.newClient = func(cfg observe.Config) (sdkClient, error) {
+		c, err := observe.New(cfg)
+		if err != nil {
+			return nil, err
+		}
+		return &logCountingClient{inner: c, logCalls: &logEnqueued}, nil
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan int, 1)
+	go func() {
+		done <- app.execute(ctx, []string{"run", "--config", cfgPath, "--shutdown-timeout", "150ms"})
+	}()
+
+	require.Eventually(t, func() bool {
+		return logEnqueued.Load() >= 1
+	}, 2*time.Second, 10*time.Millisecond)
+
+	start := time.Now()
+	cancel()
+
+	select {
+	case code := <-done:
+		require.Equal(t, exitCodeOK, code, "stderr=%q", stderr.String())
+	case <-time.After(2 * time.Second):
+		require.Fail(t, "run did not exit within shutdown budget")
+	}
+	assert.Less(t, time.Since(start), time.Second)
+	assert.Contains(t, stderr.String(), "1 log record(s) left unflushed")
+
+	_, statErr := os.Stat(cpPath)
+	assert.ErrorIs(t, statErr, os.ErrNotExist, "checkpoint must not be written for unflushed records")
+}
+
+type logCountingClient struct {
+	inner    *observe.Client
+	logCalls *atomic.Int32
+}
+
+func (c *logCountingClient) RecordGauge(ctx context.Context, name string, value float64, unit string, attributes observe.Attributes) error {
+	return c.inner.RecordGauge(ctx, name, value, unit, attributes)
+}
+
+func (c *logCountingClient) RecordCounter(ctx context.Context, name string, value int64, attributes observe.Attributes) error {
+	return c.inner.RecordCounter(ctx, name, value, attributes)
+}
+
+func (c *logCountingClient) Log(ctx context.Context, record observe.LogRecord) error {
+	err := c.inner.Log(ctx, record)
+	if err == nil {
+		c.logCalls.Add(1)
+	}
+	return err
+}
+
+func (c *logCountingClient) Flush(ctx context.Context) error {
+	return c.inner.Flush(ctx)
+}
+
+func (c *logCountingClient) Shutdown(ctx context.Context) error {
+	return c.inner.Shutdown(ctx)
 }
