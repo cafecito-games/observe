@@ -128,18 +128,82 @@ class ObserveFastlaneReleaseHelpersTest < TEST_BASE_CLASS
 
   def test_resolve_api_key_params_supports_json_p8_and_content
     Dir.mktmpdir do |dir|
-      json_path = File.join(dir, "api_key.json")
+      pem = "-----BEGIN PRIVATE KEY-----\nraw\n-----END PRIVATE KEY-----"
+      json_pem_path = File.join(dir, "api_key.json")
+      json_b64_path = File.join(dir, "api_key_b64.json")
+      json_bad_path = File.join(dir, "bad.json")
+      json_missing_path = File.join(dir, "missing.json")
       p8_path = File.join(dir, "AuthKey_TEST123456.p8")
-      File.write(json_path, "{}")
-      File.write(p8_path, "-----BEGIN PRIVATE KEY-----\nabc\n-----END PRIVATE KEY-----\n")
+
+      File.write(
+        json_pem_path,
+        JSON.generate(
+          {
+            "key_id" => "JSONKEY123",
+            "issuer_id" => "json-issuer-uuid",
+            "key" => pem,
+            "in_house" => false,
+            "duration" => 1200
+          }
+        )
+      )
+      File.write(
+        json_b64_path,
+        JSON.generate(
+          {
+            "key_id" => "JSONKEY456",
+            "issuer_id" => "json-issuer-uuid-2",
+            "key" => "YmFzZTY0a2V5"
+          }
+        )
+      )
+      File.write(json_bad_path, "{not-json")
+      File.write(json_missing_path, JSON.generate({ "key_id" => "ONLYID" }))
+      File.write(p8_path, "#{pem}\n")
 
       assert_equal(
-        { key_filepath: json_path },
+        {
+          key_id: "JSONKEY123",
+          issuer_id: "json-issuer-uuid",
+          key_content: pem,
+          is_key_content_base64: false,
+          in_house: false,
+          duration: 1200
+        },
         ObserveFastlane.resolve_api_key_params(
-          env: { "APP_STORE_CONNECT_API_KEY_PATH" => json_path },
+          env: { "APP_STORE_CONNECT_API_KEY_PATH" => json_pem_path },
           ios_dir: dir
         )
       )
+
+      assert_equal(
+        {
+          key_id: "JSONKEY456",
+          issuer_id: "json-issuer-uuid-2",
+          key_content: "YmFzZTY0a2V5",
+          is_key_content_base64: true
+        },
+        ObserveFastlane.resolve_api_key_params(
+          env: { "APP_STORE_CONNECT_API_KEY_PATH" => json_b64_path },
+          ios_dir: dir
+        )
+      )
+
+      assert_raises(ObserveFastlane::ConfigurationError) do
+        ObserveFastlane.resolve_api_key_params(
+          env: { "APP_STORE_CONNECT_API_KEY_PATH" => json_bad_path },
+          ios_dir: dir
+        )
+      end
+
+      err = assert_raises(ObserveFastlane::ConfigurationError) do
+        ObserveFastlane.resolve_api_key_params(
+          env: { "APP_STORE_CONNECT_API_KEY_PATH" => json_missing_path },
+          ios_dir: dir
+        )
+      end
+      assert_includes err.message, "issuer_id"
+      assert_includes err.message, "key"
 
       assert_equal(
         {
@@ -174,7 +238,6 @@ class ObserveFastlaneReleaseHelpersTest < TEST_BASE_CLASS
         )
       )
 
-      pem = "-----BEGIN PRIVATE KEY-----\nraw\n-----END PRIVATE KEY-----"
       assert_equal(
         {
           key_id: "TEST123456",

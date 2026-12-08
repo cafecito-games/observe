@@ -3,6 +3,7 @@
 # Copyright (c) 2026 Cafecito Games LLC
 # SPDX-License-Identifier: MIT
 
+require "json"
 require "rubygems"
 require "yaml"
 
@@ -99,8 +100,8 @@ module ObserveFastlane
             "(set APP_STORE_CONNECT_API_KEY_PATH or APP_STORE_CONNECT_API_KEY_CONTENT)"
     end
 
-    if File.extname(key_path) == ".json"
-      return { key_filepath: key_path }
+    if File.extname(key_path).downcase == ".json"
+      return parse_api_key_json(key_path)
     end
 
     {
@@ -108,6 +109,43 @@ module ObserveFastlane
       issuer_id: require_env(env, "APP_STORE_CONNECT_API_KEY_ISSUER_ID"),
       key_filepath: key_path
     }
+  end
+
+  def parse_api_key_json(key_path)
+    payload = JSON.parse(File.read(key_path))
+    raise ConfigurationError, "API key JSON #{key_path} must contain a JSON object" unless payload.is_a?(Hash)
+
+    key_id = payload["key_id"].to_s.strip
+    issuer_id = payload["issuer_id"].to_s.strip
+    key_content = (payload["key"] || payload["key_content"]).to_s.strip
+
+    missing = []
+    missing << "key_id" if key_id.empty?
+    missing << "issuer_id" if issuer_id.empty?
+    missing << "key" if key_content.empty?
+    unless missing.empty?
+      raise ConfigurationError,
+            "API key JSON #{key_path} is missing required field(s): #{missing.join(', ')}"
+    end
+
+    is_base64 =
+      if payload.key?("is_key_content_base64") && !payload["is_key_content_base64"].nil?
+        !!payload["is_key_content_base64"]
+      else
+        !key_content.include?(PEM_HEADER)
+      end
+
+    params = {
+      key_id: key_id,
+      issuer_id: issuer_id,
+      key_content: key_content,
+      is_key_content_base64: is_base64
+    }
+    params[:in_house] = !!payload["in_house"] if payload.key?("in_house") && !payload["in_house"].nil?
+    params[:duration] = payload["duration"] if payload.key?("duration") && !payload["duration"].nil?
+    params
+  rescue JSON::ParserError => e
+    raise ConfigurationError, "invalid API key JSON #{key_path}: #{e.message}"
   end
 
   def resolve_team_id(bundle_id:, env: ENV)
