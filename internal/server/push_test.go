@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/danielgtaylor/huma/v2"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -57,6 +58,10 @@ func TestDevicePushAuthAndGrantEnforcement(t *testing.T) {
 			recorder := doJSONRequest(t, handler, method, "/v1/devices/push", tc.token, body)
 			assert.Equal(t, http.StatusUnauthorized, recorder.Code, "case=%s method=%s body=%s", tc.name, method, recorder.Body.String())
 			assert.Equal(t, "Bearer", recorder.Header().Get("WWW-Authenticate"), "case=%s method=%s", tc.name, method)
+			assert.Equal(t, "application/problem+json", recorder.Header().Get("Content-Type"), "case=%s method=%s", tc.name, method)
+			var problem huma.ErrorModel
+			require.NoError(t, json.Unmarshal(recorder.Body.Bytes(), &problem))
+			assert.Equal(t, http.StatusUnauthorized, problem.Status)
 		}
 	}
 
@@ -70,6 +75,10 @@ func TestDevicePushAuthAndGrantEnforcement(t *testing.T) {
 			recorder := doJSONRequest(t, handler, method, "/v1/devices/push", denied.Token, body)
 			assert.Equal(t, http.StatusForbidden, recorder.Code, "device=%s method=%s", denied.Device.DisplayName, method)
 			assert.Empty(t, recorder.Header().Get("WWW-Authenticate"))
+			assert.Equal(t, "application/problem+json", recorder.Header().Get("Content-Type"))
+			var problem huma.ErrorModel
+			require.NoError(t, json.Unmarshal(recorder.Body.Bytes(), &problem))
+			assert.Equal(t, http.StatusForbidden, problem.Status)
 		}
 	}
 
@@ -183,11 +192,16 @@ func TestDevicePushRegisterUpdateIdempotentClearAndValidation(t *testing.T) {
 	for _, payload := range invalidPayloads {
 		badRecorder := doJSONRequest(t, handler, http.MethodPost, "/v1/devices/push", firstDevice.Token, payload)
 		assert.Equal(t, http.StatusBadRequest, badRecorder.Code, "payload=%s body=%s", payload, badRecorder.Body.String())
+		assert.Equal(t, "application/problem+json", badRecorder.Header().Get("Content-Type"), "payload=%s", payload)
+		var problem huma.ErrorModel
+		require.NoError(t, json.Unmarshal(badRecorder.Body.Bytes(), &problem))
+		assert.Equal(t, http.StatusBadRequest, problem.Status)
 	}
 
 	oversizedBody := `{"push_token":"` + strings.Repeat("a", maxQueryPatchBodyBytes+32) + `","environment":"production"}`
 	oversizedRecorder := doJSONRequest(t, handler, http.MethodPost, "/v1/devices/push", firstDevice.Token, oversizedBody)
 	assert.Equal(t, http.StatusRequestEntityTooLarge, oversizedRecorder.Code)
+	assert.Equal(t, "application/problem+json", oversizedRecorder.Header().Get("Content-Type"))
 
 	// Confirm first device registration stayed intact after all invalid payloads.
 	lookedUpFirst, err := store.LookupDeviceByToken(ctx, firstDevice.Token)
@@ -271,17 +285,26 @@ func TestDevicePushRegisterUpdateIdempotentClearAndValidation(t *testing.T) {
 	doRegisterForTest(t, handler, freshDevice.Token, "apns-fresh-v2", model.PushEnvironmentProduction)
 
 	var contextSnapshot model.Device
-	inspectHandler := srv.deviceOnlyAuthMiddleware(model.DeviceGrantAlertPush, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		device := deviceFromContext(r.Context())
+	inspectMux := http.NewServeMux()
+	inspectAPI := newQueryHumaAPI(inspectMux)
+	huma.Register(inspectAPI, huma.Operation{
+		OperationID: "inspectDeviceContext",
+		Method:      http.MethodGet,
+		Path:        "/inspect",
+		Middlewares: huma.Middlewares{srv.humaDeviceOnlyAuth(inspectAPI, model.DeviceGrantAlertPush)},
+	}, func(ctx context.Context, _ *struct{}) (*testHumaResponse, error) {
+		device := deviceFromContext(ctx)
 		if device != nil {
 			contextSnapshot = *device
 		}
-		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
-	}))
+		resp := &testHumaResponse{}
+		resp.Body.Status = "ok"
+		return resp, nil
+	})
 	inspectRequest := httptest.NewRequest(http.MethodGet, "/inspect", nil)
 	inspectRequest.Header.Set("Authorization", "Bearer "+freshDevice.Token)
 	inspectRecorder := httptest.NewRecorder()
-	inspectHandler.ServeHTTP(inspectRecorder, inspectRequest)
+	inspectMux.ServeHTTP(inspectRecorder, inspectRequest)
 	require.Equal(t, http.StatusOK, inspectRecorder.Code)
 	assert.Equal(t, "apns-fresh-v2", contextSnapshot.PushToken)
 	assert.Equal(t, model.PushEnvironmentProduction, contextSnapshot.PushEnvironment)

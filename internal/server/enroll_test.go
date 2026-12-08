@@ -29,6 +29,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/danielgtaylor/huma/v2"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -106,10 +107,16 @@ func TestEnrollCreateAuthAndInputValidation(t *testing.T) {
 		rec := doJSONRequest(t, handler, http.MethodPost, "/v1/enroll", "", `{}`)
 		assert.Equal(t, http.StatusUnauthorized, rec.Code)
 		assert.Equal(t, "Bearer", rec.Header().Get("WWW-Authenticate"))
+		assert.Equal(t, "application/problem+json", rec.Header().Get("Content-Type"))
 
 		// Query token -> 403
 		rec = doJSONRequest(t, handler, http.MethodPost, "/v1/enroll", "secret-query-token", `{}`)
 		assert.Equal(t, http.StatusForbidden, rec.Code)
+		assert.Equal(t, "application/problem+json", rec.Header().Get("Content-Type"))
+		var forbiddenProblem huma.ErrorModel
+		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &forbiddenProblem))
+		assert.Equal(t, http.StatusForbidden, forbiddenProblem.Status)
+		assert.Contains(t, forbiddenProblem.Detail, "admin token required")
 	})
 
 	t.Run("disabled when admin token is unset", func(t *testing.T) {
@@ -120,6 +127,11 @@ func TestEnrollCreateAuthAndInputValidation(t *testing.T) {
 
 		rec := doJSONRequest(t, handler, http.MethodPost, "/v1/enroll", "secret-query-token", `{}`)
 		assert.Equal(t, http.StatusNotImplemented, rec.Code)
+		assert.Equal(t, "application/problem+json", rec.Header().Get("Content-Type"))
+		var problem huma.ErrorModel
+		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &problem))
+		assert.Equal(t, http.StatusNotImplemented, problem.Status)
+		assert.Contains(t, problem.Detail, "server.admin_token")
 	})
 
 	t.Run("accepts empty body, empty json object, and labeled payload", func(t *testing.T) {
@@ -169,11 +181,16 @@ func TestEnrollCreateAuthAndInputValidation(t *testing.T) {
 		for _, body := range badBodies {
 			rec := doJSONRequest(t, handler, http.MethodPost, "/v1/enroll", "secret-admin-token", body)
 			assert.Equal(t, http.StatusBadRequest, rec.Code, "body=%s", body)
+			assert.Equal(t, "application/problem+json", rec.Header().Get("Content-Type"), "body=%s", body)
+			var problem huma.ErrorModel
+			require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &problem))
+			assert.Equal(t, http.StatusBadRequest, problem.Status)
 		}
 
 		oversized := `{"label":"` + strings.Repeat("a", maxQueryPatchBodyBytes+32) + `"}`
 		rec := doJSONRequest(t, handler, http.MethodPost, "/v1/enroll", "secret-admin-token", oversized)
 		assert.Equal(t, http.StatusRequestEntityTooLarge, rec.Code)
+		assert.Equal(t, "application/problem+json", rec.Header().Get("Content-Type"))
 	})
 }
 
@@ -381,12 +398,17 @@ func TestEnrollClaimValidationNoOracleAndStoragePersistence(t *testing.T) {
 	for _, payload := range badClaimPayloads {
 		rec := doJSONRequest(t, handler, http.MethodPost, "/v1/enroll/claim", "", payload)
 		assert.Equal(t, http.StatusBadRequest, rec.Code, "payload=%s body=%s", payload, rec.Body.String())
+		assert.Equal(t, "application/problem+json", rec.Header().Get("Content-Type"), "payload=%s", payload)
+		var problem huma.ErrorModel
+		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &problem))
+		assert.Equal(t, http.StatusBadRequest, problem.Status)
 	}
 
 	// Oversized claim body -> 413.
 	oversized := `{"code":"abc","display_name":"` + strings.Repeat("x", maxQueryPatchBodyBytes+32) + `"}`
 	oversizedRec := doJSONRequest(t, handler, http.MethodPost, "/v1/enroll/claim", "", oversized)
 	assert.Equal(t, http.StatusRequestEntityTooLarge, oversizedRec.Code)
+	assert.Equal(t, "application/problem+json", oversizedRec.Header().Get("Content-Type"))
 
 	// Mint a short-lived code that expires immediately so we can test expired vs unknown vs claimed.
 	shortLived, err := store.CreateCode(ctx, "short", model.DefaultDeviceGrants(), 5*time.Millisecond)
@@ -414,6 +436,11 @@ func TestEnrollClaimValidationNoOracleAndStoragePersistence(t *testing.T) {
 	unknownRec := doClaimFromIP("198.51.100.1:1001", "totally-unknown-code-value", "Phone A")
 	assert.Equal(t, http.StatusUnauthorized, unknownRec.Code)
 	assert.Empty(t, unknownRec.Header().Get("WWW-Authenticate"))
+	assert.Equal(t, "application/problem+json", unknownRec.Header().Get("Content-Type"))
+	var unknownProblem huma.ErrorModel
+	require.NoError(t, json.Unmarshal(unknownRec.Body.Bytes(), &unknownProblem))
+	assert.Equal(t, http.StatusUnauthorized, unknownProblem.Status)
+	assert.Equal(t, "invalid or expired enrollment code", unknownProblem.Detail)
 
 	// 2. Expired code -> identical 401 and body
 	expiredRec := doClaimFromIP("198.51.100.2:1002", shortLived.Code, "Phone B")
@@ -573,6 +600,11 @@ func TestEnrollClaimRateLimiting(t *testing.T) {
 		blocked := sendClaim("198.51.100.50:9999", "10.0.0.200")
 		assert.Equal(t, http.StatusTooManyRequests, blocked.Code)
 		assert.Equal(t, "10", blocked.Header().Get("Retry-After"))
+		assert.Equal(t, "application/problem+json", blocked.Header().Get("Content-Type"))
+		var limitProblem huma.ErrorModel
+		require.NoError(t, json.Unmarshal(blocked.Body.Bytes(), &limitProblem))
+		assert.Equal(t, http.StatusTooManyRequests, limitProblem.Status)
+		assert.Equal(t, "rate limit exceeded", limitProblem.Detail)
 
 		// Different client IP still has its own independent bucket.
 		otherIP := sendClaim("198.51.100.51:5000", "")

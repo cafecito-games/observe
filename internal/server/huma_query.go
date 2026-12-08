@@ -500,6 +500,7 @@ func (s *Server) registerQueryHumaOperations(api huma.API) {
 	}, s.humaGetAlerts)
 
 	s.registerAlertHumaOperations(api)
+	s.registerDeviceHumaOperations(api)
 }
 
 func (s *Server) humaHealthz(_ context.Context, _ *struct{}) (*healthResponseOutput, error) {

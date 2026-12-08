@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"math"
 	"net"
-	"net/http"
 	"net/netip"
 	"strings"
 	"sync"
@@ -301,11 +300,8 @@ func (r *ipRateLimiter) evictLocked(now time.Time) {
 	}
 }
 
-func remoteIP(request *http.Request) string {
-	if request == nil {
-		return "unknown"
-	}
-	raw := strings.TrimSpace(request.RemoteAddr)
+func remoteIPFromAddr(remoteAddress string) string {
+	raw := strings.TrimSpace(remoteAddress)
 	if raw == "" {
 		return "unknown"
 	}

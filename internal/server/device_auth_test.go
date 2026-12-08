@@ -378,7 +378,9 @@ func TestDeviceAuthMiddlewareGrantAndRouteMatrix(t *testing.T) {
 			body   string
 			huma   bool
 		}{
-			{method: http.MethodPost, path: "/v1/enroll", body: `{}`},
+			{method: http.MethodPost, path: "/v1/enroll", body: `{}`, huma: true},
+			{method: http.MethodGet, path: "/v1/devices", huma: true},
+			{method: http.MethodDelete, path: "/v1/devices/demo", huma: true},
 			{method: http.MethodPut, path: "/v1/alerts/rulesets/demo", body: `{"rules":[]}`, huma: true},
 			{method: http.MethodDelete, path: "/v1/alerts/rulesets/demo", huma: true},
 		}
@@ -805,11 +807,17 @@ func TestDeviceOnlyAuthMiddlewareAndContext(t *testing.T) {
 	queryOnlyDevice := enrollDeviceWithGrants(t, store, "query-only-device", []string{model.DeviceGrantQuery})
 
 	var contextCallCount atomic.Int32
-	pushHandler := srv.deviceOnlyAuthMiddleware(model.DeviceGrantAlertPush, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		device := deviceFromContext(r.Context())
+	pushMux := http.NewServeMux()
+	pushAPI := newQueryHumaAPI(pushMux)
+	huma.Register(pushAPI, huma.Operation{
+		OperationID: "testDeviceOnlyPush",
+		Method:      http.MethodPost,
+		Path:        "/v1/devices/push",
+		Middlewares: huma.Middlewares{srv.humaDeviceOnlyAuth(pushAPI, model.DeviceGrantAlertPush)},
+	}, func(ctx context.Context, _ *struct{}) (*testHumaResponse, error) {
+		device := deviceFromContext(ctx)
 		if !assert.NotNil(t, device) {
-			http.Error(w, "missing device", http.StatusInternalServerError)
-			return
+			return nil, huma.Error500InternalServerError("missing device")
 		}
 		assert.Equal(t, pushDevice.Device.ID, device.ID)
 		assert.Equal(t, "push-device", device.DisplayName)
@@ -818,8 +826,11 @@ func TestDeviceOnlyAuthMiddlewareAndContext(t *testing.T) {
 		// Mutating the slice on the context device must not corrupt cached device state.
 		device.Grants[0] = "tampered-grant"
 		contextCallCount.Add(1)
-		writeJSON(w, http.StatusOK, map[string]string{"device_id": device.ID})
-	}))
+		resp := &testHumaResponse{}
+		resp.Body.DeviceID = device.ID
+		return resp, nil
+	})
+	pushHandler := pushMux
 
 	// Missing, query, and admin tokens are all rejected with 401.
 	for _, token := range []string{"", cfg.Server.QueryToken, cfg.Server.AdminToken, "unknown"} {
@@ -868,13 +879,22 @@ func TestDeviceOnlyAuthMiddlewareAndContext(t *testing.T) {
 	noQueryAuthCfg.Server.QueryAuth = config.QueryAuthNone
 	noQueryAuthSrv, err := New(noQueryAuthCfg, store)
 	require.NoError(t, err)
-	strictDeviceHandler := noQueryAuthSrv.deviceOnlyAuthMiddleware(model.DeviceGrantAlertPush, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !assert.NotNil(t, deviceFromContext(r.Context())) {
-			http.Error(w, "missing device", http.StatusInternalServerError)
-			return
+	strictDeviceMux := http.NewServeMux()
+	strictDeviceAPI := newQueryHumaAPI(strictDeviceMux)
+	huma.Register(strictDeviceAPI, huma.Operation{
+		OperationID: "testStrictDeviceOnlyPush",
+		Method:      http.MethodPost,
+		Path:        "/v1/devices/push",
+		Middlewares: huma.Middlewares{noQueryAuthSrv.humaDeviceOnlyAuth(strictDeviceAPI, model.DeviceGrantAlertPush)},
+	}, func(ctx context.Context, _ *struct{}) (*testHumaResponse, error) {
+		if !assert.NotNil(t, deviceFromContext(ctx)) {
+			return nil, huma.Error500InternalServerError("missing device")
 		}
-		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
-	}))
+		resp := &testHumaResponse{}
+		resp.Body.Status = "ok"
+		return resp, nil
+	})
+	strictDeviceHandler := strictDeviceMux
 
 	req = httptest.NewRequest(http.MethodPost, "/v1/devices/push", nil)
 	rec = httptest.NewRecorder()
