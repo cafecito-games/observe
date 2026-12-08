@@ -477,6 +477,10 @@ func (c *countingClient) Flush(ctx context.Context) error {
 	return c.inner.Flush(ctx)
 }
 
+func (c *countingClient) Stats() observe.Stats {
+	return c.inner.Stats()
+}
+
 func (c *countingClient) Shutdown(ctx context.Context) error {
 	c.shutdownCount.Add(1)
 	return c.inner.Shutdown(ctx)
@@ -592,6 +596,10 @@ func (c *recordingSDKClient) Log(ctx context.Context, record observe.LogRecord) 
 
 func (c *recordingSDKClient) Flush(ctx context.Context) error {
 	return c.inner.Flush(ctx)
+}
+
+func (c *recordingSDKClient) Stats() observe.Stats {
+	return c.inner.Stats()
 }
 
 func (c *recordingSDKClient) Shutdown(ctx context.Context) error {
@@ -805,6 +813,10 @@ func (c *logCountingClient) Flush(ctx context.Context) error {
 	return c.inner.Flush(ctx)
 }
 
+func (c *logCountingClient) Stats() observe.Stats {
+	return c.inner.Stats()
+}
+
 func (c *logCountingClient) Shutdown(ctx context.Context) error {
 	return c.inner.Shutdown(ctx)
 }
@@ -828,6 +840,10 @@ func (s *stubResetSDKClient) Log(context.Context, observe.LogRecord) error {
 
 func (s *stubResetSDKClient) Flush(context.Context) error {
 	return nil
+}
+
+func (s *stubResetSDKClient) Stats() observe.Stats {
+	return observe.Stats{}
 }
 
 func (s *stubResetSDKClient) Shutdown(ctx context.Context) error {

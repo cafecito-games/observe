@@ -75,6 +75,7 @@ type jsonErrorOutput struct {
 type sdkClient interface {
 	publish.MetricRecorder
 	publish.LogClient
+	Stats() observe.Stats
 	Shutdown(ctx context.Context) error
 }
 
@@ -157,6 +158,7 @@ func (app *cliApp) newRootCommand() *cobra.Command {
 
 	root.AddCommand(
 		app.newRunCommand(),
+		app.newHealthCommand(),
 		app.newScrapeCommand(),
 		app.newValidateCommand(),
 		app.newVersionCommand(),

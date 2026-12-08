@@ -25,7 +25,8 @@ import (
 )
 
 type runResult struct {
-	Status string `json:"status"`
+	Status string                       `json:"status"`
+	Health *collect.ScoutHealthSnapshot `json:"health,omitempty"`
 }
 
 // managedClient wraps a per-service sdkClient so metrics and logs can share
@@ -69,6 +70,21 @@ func (m *managedClient) Log(ctx context.Context, record observe.LogRecord) error
 
 func (m *managedClient) Flush(ctx context.Context) error {
 	return m.current().Flush(ctx)
+}
+
+func (m *managedClient) Stats() observe.Stats {
+	return m.current().Stats()
+}
+
+func sdkQueueDepth(stats observe.Stats) uint64 {
+	if stats.Enqueued <= stats.Sent {
+		return 0
+	}
+	remaining := stats.Enqueued - stats.Sent
+	if remaining <= stats.Failed {
+		return 0
+	}
+	return remaining - stats.Failed
 }
 
 func (m *managedClient) Shutdown(ctx context.Context) error {
@@ -233,6 +249,8 @@ func (app *cliApp) newRunCommand() *cobra.Command {
 				return adapter, nil
 			}
 
+			startTime := time.Now()
+
 			hostAdapter, err := adapterForService(cfg.Observe.Service)
 			if err != nil {
 				shutdownStartup()
@@ -240,29 +258,16 @@ func (app *cliApp) newRunCommand() *cobra.Command {
 			}
 
 			var afterTick func()
+			trackers := make([]*delta.Tracker, 0, 1+len(cfg.Metrics.Scrape))
 			if tracker != nil {
+				trackers = append(trackers, tracker)
 				afterTick = func() {
 					tracker.Tick()
 				}
 			}
 
 			runners := make([]*collect.Runner, 0, 1+len(cfg.Metrics.Scrape))
-			if len(collectors) > 0 || (len(cfg.Metrics.Scrape) == 0 && len(cfg.Logs.Sources) == 0) {
-				hostRunner, runnerErr := collect.NewRunner(collect.RunnerConfig{
-					Interval:   cfg.Metrics.Interval,
-					Collectors: collectors,
-					Sink:       hostAdapter,
-					OnError: func(collectorName string, collectErr error) {
-						logErr("collector %s error: %v", collectorName, collectErr)
-					},
-					AfterTick: afterTick,
-				})
-				if runnerErr != nil {
-					shutdownStartup()
-					return runtimeError(runnerErr)
-				}
-				runners = append(runners, hostRunner)
-			}
+			scrapeCollectors := make([]*promscrape.Collector, 0, len(cfg.Metrics.Scrape))
 
 			for _, target := range cfg.Metrics.Scrape {
 				targetService := strings.TrimSpace(target.Service)
@@ -287,6 +292,8 @@ func (app *cliApp) newRunCommand() *cobra.Command {
 					shutdownStartup()
 					return runtimeError(scrapeErr)
 				}
+				scrapeCollectors = append(scrapeCollectors, scrapeCollector)
+				trackers = append(trackers, scrapeCollector.Tracker())
 
 				scrapeRunner, runnerErr := collect.NewRunner(collect.RunnerConfig{
 					Interval:         target.Interval,
@@ -387,6 +394,101 @@ func (app *cliApp) newRunCommand() *cobra.Command {
 				}
 			}
 
+			var hostRunner *collect.Runner
+			selfCollector := collect.NewScoutCollector(collect.ScoutConfig{
+				StartTime: startTime,
+				SourcesMatched: func() map[string]int {
+					if logWatcher == nil {
+						return nil
+					}
+					return logWatcher.Stats().SourcesMatched
+				},
+				UnreadableFiles: func() map[string]int {
+					if logWatcher == nil {
+						return nil
+					}
+					return logWatcher.Stats().UnreadableFilesBySource
+				},
+				CollectorErrors: func() map[string]int64 {
+					if hostRunner == nil {
+						return nil
+					}
+					return hostRunner.AllCollectorErrors()
+				},
+				CounterResets: func() uint64 {
+					var total uint64
+					for _, t := range trackers {
+						total += t.Resets()
+					}
+					return total
+				},
+				LogsShipped: func() int64 {
+					var total int64
+					for _, publisher := range logPublishers {
+						total += publisher.Stats().LogsShipped
+					}
+					return total
+				},
+				LinesDropped: func() map[collect.DropReason]int64 {
+					var overLength int64
+					if logWatcher != nil {
+						overLength = logWatcher.Stats().LinesDropped
+					}
+					var validation, rotatedWhilePaused int64
+					for _, publisher := range logPublishers {
+						stats := publisher.Stats()
+						validation += stats.LinesDropped
+						rotatedWhilePaused += stats.RotatedWhilePaused
+					}
+					return map[collect.DropReason]int64{
+						collect.DropReasonOverLength:         overLength,
+						collect.DropReasonValidation:         validation,
+						collect.DropReasonRotatedWhilePaused: rotatedWhilePaused,
+					}
+				},
+				QueueDepth: func() uint64 {
+					var depth uint64
+					for _, client := range clients {
+						depth += sdkQueueDepth(client.Stats())
+					}
+					return depth
+				},
+				ScrapeErrors: func() map[string]int64 {
+					if len(scrapeCollectors) == 0 {
+						return nil
+					}
+					result := make(map[string]int64, len(scrapeCollectors))
+					for _, sc := range scrapeCollectors {
+						result[sc.TargetName()] = sc.Stats().ScrapeErrors
+					}
+					return result
+				},
+				FlushFailures: func() int64 {
+					var total int64
+					for _, publisher := range logPublishers {
+						total += publisher.Stats().FlushFailures
+					}
+					return total
+				},
+			})
+
+			var runnerErr error
+			hostRunner, runnerErr = collect.NewRunner(collect.RunnerConfig{
+				Interval:       cfg.Metrics.Interval,
+				Collectors:     collectors,
+				PostCollectors: []collect.Collector{selfCollector},
+				Sink:           hostAdapter,
+				OnError: func(collectorName string, collectErr error) {
+					logErr("collector %s error: %v", collectorName, collectErr)
+				},
+				AfterTick: afterTick,
+			})
+			if runnerErr != nil {
+				shutdownStartup()
+				return runtimeError(runnerErr)
+			}
+			runners = append(runners, hostRunner)
+
 			var wg sync.WaitGroup
 			for _, runner := range runners {
 				r := runner
@@ -426,7 +528,11 @@ func (app *cliApp) newRunCommand() *cobra.Command {
 			}
 
 			if app.jsonOutput {
-				return app.writeJSON(cmd, runResult{Status: "stopped"})
+				health := selfCollector.Snapshot()
+				return app.writeJSON(cmd, runResult{
+					Status: "stopped",
+					Health: &health,
+				})
 			}
 			return nil
 		},

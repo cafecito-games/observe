@@ -643,3 +643,24 @@ logs:
 		})
 	}
 }
+
+func TestScoutCollectorCannotBeDisabledInConfig(t *testing.T) {
+	env := stubEnv(map[string]string{"OBSERVE_SCOUT_PROJECT_KEY": testProjectKey})
+
+	for _, rawEntry := range []string{"!scout", "-scout", "~scout", "no-scout", "scout"} {
+		t.Run(rawEntry, func(t *testing.T) {
+			raw := []byte(`
+observe:
+  endpoint: https://observe.internal:8080
+  project_id: "2"
+  project_key_env: OBSERVE_SCOUT_PROJECT_KEY
+metrics:
+  collectors: [cpu, "` + rawEntry + `"]
+`)
+			_, err := Parse(raw, env, stubHostname("host-1"))
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), "scout")
+			assert.Contains(t, err.Error(), "cannot be disabled")
+		})
+	}
+}

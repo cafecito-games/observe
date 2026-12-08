@@ -44,10 +44,11 @@ type Watcher struct {
 	activeReaders map[readerKey]struct{}
 	wg            sync.WaitGroup
 
-	statsMu                sync.RWMutex
-	sourcesMatched         map[string]int
-	zeroMatchScans         map[string]int64
-	currentUnreadableFiles int
+	statsMu                 sync.RWMutex
+	sourcesMatched          map[string]int
+	zeroMatchScans          map[string]int64
+	currentUnreadableFiles  int
+	unreadableFilesBySource map[string]int
 
 	unreadableFiles atomic.Int64
 	readErrors      atomic.Int64
@@ -117,6 +118,7 @@ func NewWatcher(cfg WatcherConfig, handler Handler) (*Watcher, error) {
 	seenSources := make(map[string]struct{}, len(cfg.Sources))
 	sourcesMatched := make(map[string]int, len(cfg.Sources))
 	zeroMatchScans := make(map[string]int64, len(cfg.Sources))
+	unreadableFilesBySource := make(map[string]int, len(cfg.Sources))
 
 	for i, src := range cfg.Sources {
 		name := strings.TrimSpace(src.Name)
@@ -178,22 +180,24 @@ func NewWatcher(cfg WatcherConfig, handler Handler) (*Watcher, error) {
 		})
 		sourcesMatched[name] = 0
 		zeroMatchScans[name] = 0
+		unreadableFilesBySource[name] = 0
 	}
 
 	return &Watcher{
-		sources:               compiled,
-		store:                 cfg.Store,
-		fingerprintBytes:      fingerprintBytes,
-		maxLineBytes:          maxLineBytes,
-		rescanInterval:        rescanInterval,
-		pollInterval:          pollInterval,
-		multilineFlushTimeout: multilineFlushTimeout,
-		multilineMaxBytes:     multilineMaxBytes,
-		handler:               handler,
-		warn:                  warnFn,
-		activeReaders:         make(map[readerKey]struct{}),
-		sourcesMatched:        sourcesMatched,
-		zeroMatchScans:        zeroMatchScans,
+		sources:                 compiled,
+		store:                   cfg.Store,
+		fingerprintBytes:        fingerprintBytes,
+		maxLineBytes:            maxLineBytes,
+		rescanInterval:          rescanInterval,
+		pollInterval:            pollInterval,
+		multilineFlushTimeout:   multilineFlushTimeout,
+		multilineMaxBytes:       multilineMaxBytes,
+		handler:                 handler,
+		warn:                    warnFn,
+		activeReaders:           make(map[readerKey]struct{}),
+		sourcesMatched:          sourcesMatched,
+		zeroMatchScans:          zeroMatchScans,
+		unreadableFilesBySource: unreadableFilesBySource,
 	}, nil
 }
 
@@ -229,9 +233,11 @@ func (w *Watcher) scan(ctx context.Context) {
 
 	scanUnreadable := 0
 	matchedBySource := make(map[string]int, len(w.sources))
+	unreadableBySource := make(map[string]int, len(w.sources))
 	zeroSources := make([]string, 0)
 
 	for _, source := range w.sources {
+		unreadableBySource[source.name] = 0
 		matchedPaths := make(map[string]struct{})
 		for _, pattern := range source.paths {
 			matches, err := filepath.Glob(pattern)
@@ -274,6 +280,7 @@ func (w *Watcher) scan(ctx context.Context) {
 				}
 				if errors.Is(err, os.ErrPermission) {
 					scanUnreadable++
+					unreadableBySource[source.name]++
 					w.incUnreadableFiles()
 					w.warn(fmt.Sprintf("source %q unreadable file %q: %v", source.name, path, err))
 				} else {
@@ -287,12 +294,16 @@ func (w *Watcher) scan(ctx context.Context) {
 				continue
 			}
 
-			w.startReader(ctx, source, path, id)
+			if openErr := w.startReader(ctx, source, path, id); errors.Is(openErr, os.ErrPermission) {
+				scanUnreadable++
+				unreadableBySource[source.name]++
+			}
 		}
 	}
 
 	w.statsMu.Lock()
 	maps.Copy(w.sourcesMatched, matchedBySource)
+	maps.Copy(w.unreadableFilesBySource, unreadableBySource)
 	for _, name := range zeroSources {
 		w.zeroMatchScans[name]++
 	}
@@ -307,13 +318,13 @@ func (w *Watcher) hasActiveReader(key readerKey) bool {
 	return exists
 }
 
-func (w *Watcher) startReader(ctx context.Context, source compiledSource, path string, initialID checkpoint.Identity) {
+func (w *Watcher) startReader(ctx context.Context, source compiledSource, path string, initialID checkpoint.Identity) error {
 	key := readerKey{source: source.name, path: path}
 
 	w.mu.Lock()
 	if _, exists := w.activeReaders[key]; exists {
 		w.mu.Unlock()
-		return
+		return nil
 	}
 	reader, err := newFileReader(source, path, initialID, w)
 	if err != nil {
@@ -325,7 +336,7 @@ func (w *Watcher) startReader(ctx context.Context, source compiledSource, path s
 			w.incReadErrors()
 			w.warn(fmt.Sprintf("source %q failed to open %q: %v", source.name, path, err))
 		}
-		return
+		return err
 	}
 
 	w.activeReaders[key] = struct{}{}
@@ -341,6 +352,7 @@ func (w *Watcher) startReader(ctx context.Context, source compiledSource, path s
 		}()
 		reader.run(ctx)
 	}()
+	return nil
 }
 
 // Stats returns a point-in-time snapshot of Watcher observability counters.
@@ -349,17 +361,67 @@ func (w *Watcher) Stats() Stats {
 	matchedCopy := maps.Clone(w.sourcesMatched)
 	zeroCopy := maps.Clone(w.zeroMatchScans)
 	currentUnreadable := w.currentUnreadableFiles
+	unreadableBySourceCopy := maps.Clone(w.unreadableFilesBySource)
 	w.statsMu.RUnlock()
 
 	return Stats{
-		SourcesMatched:         matchedCopy,
-		ZeroMatchScans:         zeroCopy,
-		UnreadableFiles:        w.unreadableFiles.Load(),
-		CurrentUnreadableFiles: currentUnreadable,
-		ReadErrors:             w.readErrors.Load(),
-		LinesDropped:           w.linesDropped.Load(),
-		ParseFailures:          w.parseFailures.Load(),
-		RecordsEmitted:         w.recordsEmitted.Load(),
+		SourcesMatched:          matchedCopy,
+		ZeroMatchScans:          zeroCopy,
+		UnreadableFiles:         w.unreadableFiles.Load(),
+		CurrentUnreadableFiles:  currentUnreadable,
+		UnreadableFilesBySource: unreadableBySourceCopy,
+		ReadErrors:              w.readErrors.Load(),
+		LinesDropped:            w.linesDropped.Load(),
+		ParseFailures:           w.parseFailures.Load(),
+		RecordsEmitted:          w.recordsEmitted.Load(),
+	}
+}
+
+// SourceScanResult holds the result of a one-shot local scan of configured
+// log sources.
+type SourceScanResult struct {
+	SourcesMatched          map[string]int
+	UnreadableFilesBySource map[string]int
+}
+
+// InspectSources evaluates the glob patterns and file readability of sources
+// once without starting any background reader goroutines.
+func InspectSources(sources []SourceConfig, fingerprintBytes int) SourceScanResult {
+	if fingerprintBytes <= 0 {
+		fingerprintBytes = DefaultFingerprintBytes
+	}
+	matchedBySource := make(map[string]int, len(sources))
+	unreadableBySource := make(map[string]int, len(sources))
+
+	for _, source := range sources {
+		name := strings.TrimSpace(source.Name)
+		if name == "" {
+			continue
+		}
+		matchedPaths := make(map[string]struct{})
+		for _, pattern := range source.Paths {
+			matches, err := filepath.Glob(strings.TrimSpace(pattern))
+			if err != nil {
+				continue
+			}
+			for _, match := range matches {
+				matchedPaths[filepath.Clean(match)] = struct{}{}
+			}
+		}
+
+		matchedBySource[name] = len(matchedPaths)
+		unreadable := 0
+		for path := range matchedPaths {
+			if _, _, err := checkpoint.Identify(path, fingerprintBytes); errors.Is(err, os.ErrPermission) {
+				unreadable++
+			}
+		}
+		unreadableBySource[name] = unreadable
+	}
+
+	return SourceScanResult{
+		SourcesMatched:          matchedBySource,
+		UnreadableFilesBySource: unreadableBySource,
 	}
 }
 
