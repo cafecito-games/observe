@@ -5,21 +5,17 @@ package server
 
 import (
 	"context"
+	_ "embed"
 	"encoding/json"
 	"net/http"
+	"strings"
 
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/danielgtaylor/huma/v2/adapters/humago"
 )
 
-const queryAPIDescription = "HTTP/JSON read, triage, alerts management, device enrolment, and push registration contract for Observe's Query API (`/v1/*`).\n\n" +
-	"### Authentication\n" +
-	"Operations default to Bearer token authentication (`Authorization: Bearer <token>`), accepting the configured query token, admin token, or scoped enrolled device token depending on the endpoint. " +
-	"Unauthenticated operations (`/v1/healthz`, `/v1/readyz`, `POST /v1/enroll/claim`) override the default security requirement with an empty security array (`security: []`).\n\n" +
-	"### Deliberate Exclusions\n" +
-	"- Sentry ingest (`:8080`, binary/NDJSON Sentry envelope protocol) runs on a separate listener outside this specification.\n" +
-	"- Grafana compatibility routes (`/prom/api/v1/*` and `/loki/api/v1/*`) remain standard `http.Handler` routes outside Huma so Prometheus and Loki wire contracts are preserved verbatim.\n" +
-	"- `GET /v1/logs/tail` (`text/event-stream` Server-Sent Events) remains a standard `http.HandlerFunc` outside Huma."
+//go:embed query_api_description.md
+var queryAPIDescription string
 
 func newQueryHumaConfig() huma.Config {
 	humaConfig := huma.DefaultConfig("Observe Query API", "1.0.0")
@@ -31,7 +27,7 @@ func newQueryHumaConfig() huma.Config {
 	humaConfig.SchemasPath = ""
 	humaConfig.CreateHooks = nil
 
-	humaConfig.Info.Description = queryAPIDescription
+	humaConfig.Info.Description = strings.TrimSpace(queryAPIDescription)
 	humaConfig.Info.License = &huma.License{
 		Name:       "MIT",
 		Identifier: "MIT",
