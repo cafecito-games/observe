@@ -178,6 +178,97 @@ server:
 	})
 }
 
+func TestParse_AdminTokenValidation(t *testing.T) {
+	baseConfig := `
+server:
+  query_token: static-query-secret
+projects:
+  - id: "1"
+    public_keys: ["k1"]
+`
+
+	t.Run("omitted admin token leaves write path disabled", func(t *testing.T) {
+		cfg, err := Parse([]byte(baseConfig), func(string) string { return "" })
+		require.NoError(t, err)
+		assert.Empty(t, cfg.Server.AdminToken)
+		assert.Empty(t, cfg.Server.AdminTokenEnv)
+	})
+
+	t.Run("literal admin_token succeeds and trims whitespace", func(t *testing.T) {
+		yamlData := `
+server:
+  query_token: static-query-secret
+  admin_token: "  static-admin-secret  "
+projects:
+  - id: "1"
+    public_keys: ["k1"]
+`
+		cfg, err := Parse([]byte(yamlData), func(string) string { return "" })
+		require.NoError(t, err)
+		assert.Equal(t, "static-admin-secret", cfg.Server.AdminToken)
+	})
+
+	t.Run("admin_token_env resolves from environment", func(t *testing.T) {
+		yamlData := `
+server:
+  query_token: static-query-secret
+  admin_token_env: OBSERVE_ADMIN_TOKEN
+projects:
+  - id: "1"
+    public_keys: ["k1"]
+`
+		env := map[string]string{"OBSERVE_ADMIN_TOKEN": "  env-admin-secret  "}
+		cfg, err := Parse([]byte(yamlData), func(key string) string { return env[key] })
+		require.NoError(t, err)
+		assert.Equal(t, "env-admin-secret", cfg.Server.AdminToken)
+	})
+
+	t.Run("unset admin_token_env fails closed naming variable", func(t *testing.T) {
+		yamlData := `
+server:
+  query_token: static-query-secret
+  admin_token_env: OBSERVE_ADMIN_TOKEN
+projects:
+  - id: "1"
+    public_keys: ["k1"]
+`
+		_, err := Parse([]byte(yamlData), func(string) string { return "" })
+		require.Error(t, err)
+		assert.EqualError(t, err, "server.admin_token_env names OBSERVE_ADMIN_TOKEN, which is unset or empty")
+	})
+
+	t.Run("whitespace admin_token_env fails closed naming variable", func(t *testing.T) {
+		yamlData := `
+server:
+  query_token: static-query-secret
+  admin_token_env: OBSERVE_ADMIN_TOKEN
+projects:
+  - id: "1"
+    public_keys: ["k1"]
+`
+		env := map[string]string{"OBSERVE_ADMIN_TOKEN": "   \t  "}
+		_, err := Parse([]byte(yamlData), func(key string) string { return env[key] })
+		require.Error(t, err)
+		assert.EqualError(t, err, "server.admin_token_env names OBSERVE_ADMIN_TOKEN, which is unset or empty")
+	})
+
+	t.Run("query_auth none alongside admin_token succeeds", func(t *testing.T) {
+		yamlData := `
+server:
+  query_auth: none
+  admin_token: static-admin-secret
+projects:
+  - id: "1"
+    public_keys: ["k1"]
+`
+		cfg, err := Parse([]byte(yamlData), func(string) string { return "" })
+		require.NoError(t, err)
+		assert.Equal(t, QueryAuthNone, cfg.Server.QueryAuth)
+		assert.Empty(t, cfg.Server.QueryToken)
+		assert.Equal(t, "static-admin-secret", cfg.Server.AdminToken)
+	})
+}
+
 func TestParse_PublicKeysEnvErrorNamesVariables(t *testing.T) {
 	yamlData := `
 server:

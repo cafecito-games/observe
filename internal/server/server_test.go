@@ -665,3 +665,163 @@ func TestQueryAuthEnforcementAndOptOutWarning(t *testing.T) {
 		_ = resp.Body.Close()
 	})
 }
+
+func TestAdminAuthMiddleware(t *testing.T) {
+	t.Parallel()
+
+	okHandler := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+	})
+
+	newServer := func(t *testing.T, modify func(*config.Config)) *Server {
+		t.Helper()
+		cfg := newTestConfig(t)
+		if modify != nil {
+			modify(cfg)
+		}
+		store, err := storage.Open(cfg.Storage, cfg.Projects)
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = store.Close() })
+
+		srv, err := New(cfg, store)
+		require.NoError(t, err)
+		return srv
+	}
+
+	t.Run("no admin token configured returns 501 naming config field", func(t *testing.T) {
+		srv := newServer(t, func(cfg *config.Config) {
+			cfg.Server.AdminToken = ""
+		})
+		handler := srv.adminAuthMiddleware(okHandler)
+
+		for _, authHeader := range []string{"", "Bearer " + srv.cfg.Server.QueryToken, "Bearer anything"} {
+			req := httptest.NewRequest(http.MethodPut, "/v1/alerts/rulesets/demo", nil)
+			if authHeader != "" {
+				req.Header.Set("Authorization", authHeader)
+			}
+			rec := httptest.NewRecorder()
+			handler.ServeHTTP(rec, req)
+
+			assert.Equal(t, http.StatusNotImplemented, rec.Code)
+			assert.Empty(t, rec.Header().Get("WWW-Authenticate"))
+
+			var errResp struct {
+				Error string `json:"error"`
+			}
+			require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &errResp))
+			assert.Contains(t, errResp.Error, "disabled")
+			assert.Contains(t, errResp.Error, "server.admin_token")
+		}
+	})
+
+	t.Run("missing or malformed Authorization returns 401 with WWW-Authenticate", func(t *testing.T) {
+		srv := newServer(t, func(cfg *config.Config) {
+			cfg.Server.AdminToken = "secret-admin-token"
+		})
+		handler := srv.adminAuthMiddleware(okHandler)
+
+		for _, authHeader := range []string{"", "Basic dXNlcjpwYXNz", "Bearer", "Bearer   "} {
+			req := httptest.NewRequest(http.MethodPut, "/v1/alerts/rulesets/demo", nil)
+			if authHeader != "" {
+				req.Header.Set("Authorization", authHeader)
+			}
+			rec := httptest.NewRecorder()
+			handler.ServeHTTP(rec, req)
+
+			assert.Equal(t, http.StatusUnauthorized, rec.Code, "header=%q", authHeader)
+			assert.Equal(t, "Bearer", rec.Header().Get("WWW-Authenticate"), "header=%q", authHeader)
+		}
+	})
+
+	t.Run("query token and wrong tokens return 403", func(t *testing.T) {
+		srv := newServer(t, func(cfg *config.Config) {
+			cfg.Server.QueryToken = "secret-query-token"
+			cfg.Server.AdminToken = "secret-admin-token"
+		})
+		handler := srv.adminAuthMiddleware(okHandler)
+
+		for _, token := range []string{srv.cfg.Server.QueryToken, "wrong-token", "secret-admin-toke"} {
+			req := httptest.NewRequest(http.MethodPut, "/v1/alerts/rulesets/demo", nil)
+			req.Header.Set("Authorization", "Bearer "+token)
+			rec := httptest.NewRecorder()
+			handler.ServeHTTP(rec, req)
+
+			assert.Equal(t, http.StatusForbidden, rec.Code, "token=%q", token)
+			assert.Empty(t, rec.Header().Get("WWW-Authenticate"), "token=%q", token)
+		}
+	})
+
+	t.Run("valid admin token proceeds", func(t *testing.T) {
+		srv := newServer(t, func(cfg *config.Config) {
+			cfg.Server.QueryToken = "secret-query-token"
+			cfg.Server.AdminToken = "secret-admin-token"
+		})
+		handler := srv.adminAuthMiddleware(okHandler)
+
+		for _, authHeader := range []string{"Bearer secret-admin-token", "bearer secret-admin-token", "Bearer   secret-admin-token  "} {
+			req := httptest.NewRequest(http.MethodPut, "/v1/alerts/rulesets/demo", nil)
+			req.Header.Set("Authorization", authHeader)
+			rec := httptest.NewRecorder()
+			handler.ServeHTTP(rec, req)
+
+			assert.Equal(t, http.StatusOK, rec.Code, "header=%q", authHeader)
+		}
+	})
+
+	t.Run("query_auth none does not disable admin middleware", func(t *testing.T) {
+		srv := newServer(t, func(cfg *config.Config) {
+			cfg.Server.QueryToken = ""
+			cfg.Server.QueryAuth = config.QueryAuthNone
+			cfg.Server.AdminToken = "secret-admin-token"
+		})
+		handler := srv.adminAuthMiddleware(okHandler)
+
+		req := httptest.NewRequest(http.MethodPut, "/v1/alerts/rulesets/demo", nil)
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		assert.Equal(t, http.StatusUnauthorized, rec.Code)
+		assert.Equal(t, "Bearer", rec.Header().Get("WWW-Authenticate"))
+
+		req = httptest.NewRequest(http.MethodPut, "/v1/alerts/rulesets/demo", nil)
+		req.Header.Set("Authorization", "Bearer secret-admin-token")
+		rec = httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		assert.Equal(t, http.StatusOK, rec.Code)
+	})
+
+	t.Run("existing query routes remain unaffected when admin_token is configured", func(t *testing.T) {
+		srv := newServer(t, func(cfg *config.Config) {
+			cfg.Server.QueryToken = "secret-query-token"
+			cfg.Server.AdminToken = "secret-admin-token"
+		})
+		handler := srv.queryHandler()
+
+		// Query token accesses existing read and write endpoints.
+		req := httptest.NewRequest(http.MethodGet, "/v1/stats", nil)
+		req.Header.Set("Authorization", "Bearer secret-query-token")
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		assert.Equal(t, http.StatusOK, rec.Code)
+
+		req = httptest.NewRequest(http.MethodPatch, "/v1/issues/nonexistent", strings.NewReader(`{"status":"resolved"}`))
+		req.Header.Set("Authorization", "Bearer secret-query-token")
+		rec = httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		assert.Equal(t, http.StatusNotFound, rec.Code)
+
+		// Admin token is not accepted on query-only routes when it differs from query_token.
+		req = httptest.NewRequest(http.MethodGet, "/v1/stats", nil)
+		req.Header.Set("Authorization", "Bearer secret-admin-token")
+		rec = httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		assert.Equal(t, http.StatusUnauthorized, rec.Code)
+		assert.Equal(t, "Bearer", rec.Header().Get("WWW-Authenticate"))
+
+		// Unknown path without auth still returns 401.
+		req = httptest.NewRequest(http.MethodGet, "/v1/does-not-exist", nil)
+		rec = httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		assert.Equal(t, http.StatusUnauthorized, rec.Code)
+		assert.Equal(t, "Bearer", rec.Header().Get("WWW-Authenticate"))
+	})
+}
