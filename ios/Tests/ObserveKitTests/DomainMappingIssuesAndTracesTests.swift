@@ -115,6 +115,22 @@ struct DomainMappingIssuesAndTracesTests {
             )
         }
     }
+
+    @Test("Classifies SpanStatus error semantics accurately including unknown_error vs unknown")
+    func classifiesSpanStatusErrorSemantics() {
+        #expect(!SpanStatus(wireValue: "ok").isError)
+        #expect(!SpanStatus(wireValue: "unknown").isError)
+        #expect(!SpanStatus(wireValue: "unset").isError)
+
+        let unknownError = SpanStatus(wireValue: "unknown_error")
+        #expect(unknownError == .unknownError)
+        #expect(unknownError.rawValue == "unknown_error")
+        #expect(unknownError.isError)
+
+        #expect(SpanStatus(wireValue: "internal_error").isError)
+        #expect(SpanStatus(wireValue: "deadline_exceeded").isError)
+        #expect(SpanStatus(wireValue: "error").isError)
+    }
 }
 
 private enum IssuesAndTracesFixtures {

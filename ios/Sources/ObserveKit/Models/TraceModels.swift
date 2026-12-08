@@ -8,6 +8,7 @@ public enum SpanStatus: Sendable, Hashable, Codable {
     case ok
     case cancelled
     case unknown
+    case unknownError
     case invalidArgument
     case deadlineExceeded
     case notFound
@@ -29,7 +30,7 @@ public enum SpanStatus: Sendable, Hashable, Codable {
         "cancelled": .cancelled,
         "canceled": .cancelled,
         "unknown": .unknown,
-        "unknown_error": .unknown,
+        "unknown_error": .unknownError,
         "invalid_argument": .invalidArgument,
         "deadline_exceeded": .deadlineExceeded,
         "not_found": .notFound,
@@ -60,6 +61,8 @@ public enum SpanStatus: Sendable, Hashable, Codable {
             return "cancelled"
         case .unknown:
             return "unknown"
+        case .unknownError:
+            return "unknown_error"
         case .invalidArgument:
             return "invalid_argument"
         case .deadlineExceeded:
@@ -101,6 +104,7 @@ public enum SpanStatus: Sendable, Hashable, Codable {
         case .other(let value):
             return value != "unset" && value != "ok"
         case .cancelled,
+            .unknownError,
             .invalidArgument,
             .deadlineExceeded,
             .notFound,
