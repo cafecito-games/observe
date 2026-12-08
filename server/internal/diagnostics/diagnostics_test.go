@@ -857,10 +857,18 @@ func TestMetadataFieldScrubbing(t *testing.T) {
 			},
 			RawPayload: json.RawMessage(`{
 				"event_id": "evt-meta-secret",
+				"request": {
+					"method": "GET",
+					"url": "https://app.example.com/callback?next=https%3A%2F%2Fdownstream.example%2F%3Ftoken%3Dopaque-encoded-cred-9876&safe=1",
+					"query_string": "next=https%3A%2F%2Fdownstream.example%2F%3Ftoken%3Dopaque-encoded-cred-9876&safe=1"
+				},
 				"contexts": {
 					"Authorization: Bearer ctxkey-secret-4444": {"field": "ok"}
 				},
 				"extra": {
+					"accessToken": "opaque-camel-credential-1234",
+					"stripeApiKey": "opaque-stripe-camel-5678",
+					"maxTokens": 256,
 					"token=extrakey-secret-5555": "val"
 				}
 			}`),
@@ -932,9 +940,15 @@ func TestMetadataFieldScrubbing(t *testing.T) {
 		"ghp_TAGKEYSECRET1234567890123456",
 		"ctxkey-secret-4444",
 		"extrakey-secret-5555",
+		"opaque-camel-credential-1234",
+		"opaque-stripe-camel-5678",
+		"opaque-encoded-cred-9876",
 	} {
 		assert.NotContains(t, combined, leaked, "metadata secret %q must be redacted everywhere", leaked)
 	}
+	// Benign camelCase counter keys must remain intact.
+	require.NotNil(t, bundle.Bundle.PrimaryEvent)
+	assert.Equal(t, json.Number("256"), bundle.Bundle.PrimaryEvent.Extra["maxTokens"])
 	// Follow-up commands must not include redacted --service, --server, or --release flags.
 	for _, command := range bundle.Bundle.FollowUpCommands {
 		assert.NotContains(t, command, "--service")

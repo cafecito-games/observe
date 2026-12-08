@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"unicode"
 
 	"github.com/cafecito-games/observe/server/internal/protocol"
 )
@@ -43,42 +44,63 @@ var (
 		"api-key":                           {},
 		"access_token":                      {},
 		"access-token":                      {},
+		"accesstoken":                       {},
 		"refresh_token":                     {},
 		"refresh-token":                     {},
+		"refreshtoken":                      {},
 		"id_token":                          {},
 		"id-token":                          {},
+		"idtoken":                           {},
 		"auth_token":                        {},
 		"auth-token":                        {},
+		"authtoken":                         {},
 		"bearer":                            {},
 		"bearer_token":                      {},
+		"bearertoken":                       {},
 		"token":                             {},
 		"secret":                            {},
 		"secret_key":                        {},
+		"secretkey":                         {},
 		"client_secret":                     {},
 		"client-secret":                     {},
+		"clientsecret":                      {},
 		"password":                          {},
 		"passwd":                            {},
 		"pwd":                               {},
 		"passphrase":                        {},
 		"private_key":                       {},
 		"private-key":                       {},
+		"privatekey":                        {},
 		"signing_key":                       {},
+		"signingkey":                        {},
 		"encryption_key":                    {},
+		"encryptionkey":                     {},
 		"session_id":                        {},
+		"sessionid":                         {},
 		"session_token":                     {},
+		"sessiontoken":                      {},
 		"dsn":                               {},
 		"sentry_dsn":                        {},
+		"sentrydsn":                         {},
 		"observe_dsn":                       {},
+		"observedsn":                        {},
 		"sentry_key":                        {},
+		"sentrykey":                         {},
 		"database_url":                      {},
+		"databaseurl":                       {},
 		"db_password":                       {},
+		"dbpassword":                        {},
 		"webhook_url":                       {},
+		"webhookurl":                        {},
 		"webhook_secret":                    {},
+		"webhooksecret":                     {},
 		"jwt":                               {},
 		"credential":                        {},
 		"credentials":                       {},
 		"credit_card":                       {},
+		"creditcard":                        {},
 		"card_number":                       {},
+		"cardnumber":                        {},
 		"cvv":                               {},
 		"ssn":                               {},
 		"email":                             {},
@@ -138,9 +160,9 @@ var (
 	}
 
 	pemPrivateKeyPattern      = regexp.MustCompile(`-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----`)
-	quotedJSONSecretPattern   = regexp.MustCompile(`(?i)("(?:authorization|proxy-authorization|cookie|set-cookie|x-api-key|x-auth-token|x-access-token|x-csrf-token|x-xsrf-token|x-sentry-auth|x-observe-token|access_token|refresh_token|id_token|auth_token|session_token|session_id|api_key|apikey|api-key|client_secret|password|passwd|pwd|passphrase|private_key|secret_key|sentry_dsn|observe_dsn|database_url|credential|credentials|jwt|token|secret)"\s*:\s*")((?:\\.|[^"\\\r\n])*)(")`)
-	escapedJSONSecretPattern  = regexp.MustCompile(`(?i)(\\"(?:authorization|proxy-authorization|cookie|set-cookie|x-api-key|x-auth-token|x-access-token|x-csrf-token|x-xsrf-token|x-sentry-auth|x-observe-token|access_token|refresh_token|id_token|auth_token|session_token|session_id|api_key|apikey|api-key|client_secret|password|passwd|pwd|passphrase|private_key|secret_key|sentry_dsn|observe_dsn|database_url|credential|credentials|jwt|token|secret)\\"\s*:\s*\\")([^"\\\r\n]*)(\\")`)
-	quotedSingleSecretPattern = regexp.MustCompile(`(?i)('(?:authorization|proxy-authorization|cookie|set-cookie|x-api-key|x-auth-token|x-access-token|x-csrf-token|x-xsrf-token|x-sentry-auth|x-observe-token|access_token|refresh_token|id_token|auth_token|session_token|session_id|api_key|apikey|api-key|client_secret|password|passwd|pwd|passphrase|private_key|secret_key|sentry_dsn|observe_dsn|database_url|credential|credentials|jwt|token|secret)'\s*:\s*')((?:\\.|[^'\\\r\n])*)(')`)
+	quotedJSONSecretPattern   = regexp.MustCompile(`(?i)("(?:authorization|proxy-authorization|cookie|set-cookie|x-api-key|x-auth-token|x-access-token|x-csrf-token|x-xsrf-token|x-sentry-auth|x-observe-token|access_token|accesstoken|refresh_token|refreshtoken|id_token|idtoken|auth_token|authtoken|session_token|sessiontoken|session_id|sessionid|api_key|apikey|api-key|client_secret|clientsecret|password|passwd|pwd|passphrase|db_password|dbpassword|private_key|privatekey|secret_key|secretkey|sentry_dsn|sentrydsn|observe_dsn|observedsn|database_url|databaseurl|credential|credentials|jwt|token|secret)"\s*:\s*")((?:\\.|[^"\\\r\n])*)(")`)
+	escapedJSONSecretPattern  = regexp.MustCompile(`(?i)(\\"(?:authorization|proxy-authorization|cookie|set-cookie|x-api-key|x-auth-token|x-access-token|x-csrf-token|x-xsrf-token|x-sentry-auth|x-observe-token|access_token|accesstoken|refresh_token|refreshtoken|id_token|idtoken|auth_token|authtoken|session_token|sessiontoken|session_id|sessionid|api_key|apikey|api-key|client_secret|clientsecret|password|passwd|pwd|passphrase|db_password|dbpassword|private_key|privatekey|secret_key|secretkey|sentry_dsn|sentrydsn|observe_dsn|observedsn|database_url|databaseurl|credential|credentials|jwt|token|secret)\\"\s*:\s*\\")([^"\\\r\n]*)(\\")`)
+	quotedSingleSecretPattern = regexp.MustCompile(`(?i)('(?:authorization|proxy-authorization|cookie|set-cookie|x-api-key|x-auth-token|x-access-token|x-csrf-token|x-xsrf-token|x-sentry-auth|x-observe-token|access_token|accesstoken|refresh_token|refreshtoken|id_token|idtoken|auth_token|authtoken|session_token|sessiontoken|session_id|sessionid|api_key|apikey|api-key|client_secret|clientsecret|password|passwd|pwd|passphrase|db_password|dbpassword|private_key|privatekey|secret_key|secretkey|sentry_dsn|sentrydsn|observe_dsn|observedsn|database_url|databaseurl|credential|credentials|jwt|token|secret)'\s*:\s*')((?:\\.|[^'\\\r\n])*)(')`)
 	quotedJSONArrayHeaderPat  = regexp.MustCompile(`(?i)("(?:authorization|proxy-authorization|cookie|set-cookie|x-api-key|x-auth-token|x-access-token|x-csrf-token|x-xsrf-token|x-sentry-auth|x-observe-token)"\s*:\s*\[)([^\]\r\n]+)(\])`)
 	authHeaderPattern         = regexp.MustCompile(`(?i)\b(authorization|proxy-authorization)\s*([:=])\s*[^\r\n]+`)
 	bearerBasicPattern        = regexp.MustCompile(`(?i)\b(bearer|basic)\s+[A-Za-z0-9\-._~+/=]{8,}`)
@@ -150,8 +172,8 @@ var (
 	jwtPattern                = regexp.MustCompile(`\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b`)
 	providerKeyPattern        = regexp.MustCompile(`\b(?:AKIA[0-9A-Z]{16}|sk-[A-Za-z0-9_-]{20,}|xox[baprs]-[A-Za-z0-9-]{10,})\b`)
 	urlCredsPattern           = regexp.MustCompile(`([a-zA-Z][a-zA-Z0-9+.-]*://)([^/\s@'"<>]+)@`)
-	querySecretPattern        = regexp.MustCompile(`(?i)([?&](?:access_token|refresh_token|id_token|api_key|apikey|token|secret|client_secret|password|passwd|pwd|auth|auth_token|sentry_key|signature|sig|jwt)=)([^&\s#'"<>]+)`)
-	kvSecretPattern           = regexp.MustCompile(`(?i)\b((?:access_token|refresh_token|id_token|auth_token|session_token|session_id|api_key|apikey|api-key|x-api-key|x_api_key|x-auth-token|x_auth_token|client_secret|password|passwd|pwd|passphrase|private_key|secret_key|sentry_dsn|observe_dsn|database_url|credential|credentials|jwt|token|secret)\s*[:=]\s*)(?:"((?:\\.|[^"\\\r\n])+)"|'((?:\\.|[^'\\\r\n])+)'|([^\s,;&'"<>]+))`)
+	querySecretPattern        = regexp.MustCompile(`(?i)([?&](?:access_token|accesstoken|refresh_token|refreshtoken|id_token|idtoken|api_key|apikey|token|secret|client_secret|clientsecret|password|passwd|pwd|auth|auth_token|authtoken|sentry_key|signature|sig|jwt)=)([^&\s#'"<>]+)`)
+	kvSecretPattern           = regexp.MustCompile(`(?i)\b((?:access_token|accesstoken|refresh_token|refreshtoken|id_token|idtoken|auth_token|authtoken|session_token|sessiontoken|session_id|sessionid|api_key|apikey|api-key|x-api-key|x_api_key|x-auth-token|x_auth_token|client_secret|clientsecret|password|passwd|pwd|passphrase|db_password|dbpassword|private_key|privatekey|secret_key|secretkey|sentry_dsn|sentrydsn|observe_dsn|observedsn|database_url|databaseurl|credential|credentials|jwt|token|secret)\s*[:=]\s*)(?:"((?:\\.|[^"\\\r\n])+)"|'((?:\\.|[^'\\\r\n])+)'|([^\s,;&'"<>]+))`)
 )
 
 // scrubber redacts sensitive keys and secret patterns while counting applied redactions.
@@ -161,25 +183,57 @@ type scrubber struct {
 
 // isSensitiveKey reports whether a header, tag, attribute, or field key may hold secrets or PII.
 func isSensitiveKey(key string) bool {
-	normalized := strings.ToLower(strings.TrimSpace(key))
-	if normalized == "" {
+	trimmed := strings.TrimSpace(key)
+	if trimmed == "" {
 		return false
 	}
+	normalized := strings.ToLower(trimmed)
+	snake := camelToSnakeLower(trimmed)
+
 	if _, excluded := safeKeyExclusions[normalized]; excluded {
 		return false
 	}
-	if protocol.IsIPBearingKey(normalized) {
+	if _, excluded := safeKeyExclusions[snake]; excluded {
+		return false
+	}
+	if protocol.IsIPBearingKey(normalized) || protocol.IsIPBearingKey(snake) {
 		return true
 	}
 	if _, exact := exactSensitiveKeys[normalized]; exact {
 		return true
 	}
+	if _, exact := exactSensitiveKeys[snake]; exact {
+		return true
+	}
 	for _, suffix := range sensitiveKeySuffixes {
-		if strings.HasSuffix(normalized, suffix) {
+		if strings.HasSuffix(normalized, suffix) || strings.HasSuffix(snake, suffix) {
 			return true
 		}
 	}
 	return false
+}
+
+// camelToSnakeLower converts camelCase/PascalCase identifiers into lowercase snake_case
+// so keys like accessToken, clientSecret, or stripeApiKey match standard sensitive suffixes.
+func camelToSnakeLower(raw string) string {
+	runes := []rune(raw)
+	var builder strings.Builder
+	builder.Grow(len(raw) + 4)
+	for index, r := range runes {
+		if unicode.IsUpper(r) {
+			if index > 0 {
+				prev := runes[index-1]
+				hasNextLower := index+1 < len(runes) && unicode.IsLower(runes[index+1])
+				if unicode.IsLower(prev) || unicode.IsDigit(prev) || (unicode.IsUpper(prev) && hasNextLower) {
+					builder.WriteByte('_')
+				}
+			}
+			builder.WriteRune(unicode.ToLower(r))
+			continue
+		}
+		builder.WriteRune(r)
+	}
+	return builder.String()
 }
 
 // scrubString redacts sensitive credentials, tokens, headers, and query parameters from text.
@@ -336,22 +390,33 @@ func (s *scrubber) replaceAllStringFunc(input string, pattern *regexp.Regexp, re
 
 // scrubURL redacts embedded credentials and sensitive query parameters from a URL string.
 func (s *scrubber) scrubURL(rawURL string) string {
+	return s.scrubURLDepth(rawURL, 0)
+}
+
+func (s *scrubber) scrubURLDepth(rawURL string, depth int) string {
 	trimmed := strings.TrimSpace(rawURL)
 	if trimmed == "" {
 		return ""
+	}
+	if depth > 3 {
+		return s.scrubString(trimmed)
 	}
 	parsed, err := url.Parse(trimmed)
 	if err != nil {
 		return s.scrubString(trimmed)
 	}
 	if parsed.RawQuery != "" {
-		parsed.RawQuery = s.scrubQueryString(parsed.RawQuery)
+		parsed.RawQuery = s.scrubQueryStringDepth(parsed.RawQuery, depth)
 	}
 	return s.scrubString(parsed.String())
 }
 
 // scrubQueryString redacts values of sensitive keys in a URL query string.
 func (s *scrubber) scrubQueryString(rawQuery string) string {
+	return s.scrubQueryStringDepth(rawQuery, 0)
+}
+
+func (s *scrubber) scrubQueryStringDepth(rawQuery string, depth int) string {
 	trimmed := strings.TrimPrefix(strings.TrimSpace(rawQuery), "?")
 	if trimmed == "" {
 		return ""
@@ -366,7 +431,7 @@ func (s *scrubber) scrubQueryString(rawQuery string) string {
 		if err != nil {
 			decodedKey = key
 		}
-		scrubbedKey := s.scrubString(key)
+		scrubbedKey := s.scrubQueryComponent(key, depth)
 		if isSensitiveKey(decodedKey) {
 			if hasEquals && value != redactedPlaceholder && value != "" {
 				s.redactions++
@@ -375,12 +440,36 @@ func (s *scrubber) scrubQueryString(rawQuery string) string {
 			continue
 		}
 		if hasEquals {
-			parts[index] = scrubbedKey + "=" + s.scrubString(value)
+			parts[index] = scrubbedKey + "=" + s.scrubQueryComponent(value, depth)
 		} else {
-			parts[index] = s.scrubString(part)
+			parts[index] = s.scrubQueryComponent(part, depth)
 		}
 	}
 	return strings.Join(parts, "&")
+}
+
+func (s *scrubber) scrubQueryComponent(rawComponent string, depth int) string {
+	decoded, err := url.QueryUnescape(rawComponent)
+	if err != nil {
+		return s.scrubString(rawComponent)
+	}
+	if decoded == rawComponent {
+		if depth < 3 && strings.Contains(decoded, "://") {
+			return s.scrubURLDepth(decoded, depth+1)
+		}
+		return s.scrubString(decoded)
+	}
+
+	var scrubbedDecoded string
+	if depth < 3 && strings.Contains(decoded, "://") {
+		scrubbedDecoded = s.scrubURLDepth(decoded, depth+1)
+	} else {
+		scrubbedDecoded = s.scrubString(decoded)
+	}
+	if scrubbedDecoded == decoded {
+		return rawComponent
+	}
+	return url.QueryEscape(scrubbedDecoded)
 }
 
 // scrubStringMap returns a copy of values with sensitive keys, secret-bearing keys, and secret patterns redacted.
