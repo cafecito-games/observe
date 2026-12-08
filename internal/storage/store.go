@@ -42,6 +42,7 @@ var (
 	_ model.QueryBackend      = (*Store)(nil)
 	_ model.AlertStore        = (*Store)(nil)
 	_ model.AlertRuleSetStore = (*Store)(nil)
+	_ model.EnrollStore       = (*Store)(nil)
 )
 
 type readPartitionHandle struct {
@@ -113,7 +114,7 @@ type metricAccumulator struct {
 }
 
 // Store implements Observe's daily-partitioned pure-Go SQLite storage engine,
-// satisfying model.QueryBackend, model.AlertStore, and model.AlertRuleSetStore.
+// satisfying model.QueryBackend, model.AlertStore, model.AlertRuleSetStore, and model.EnrollStore.
 type Store struct {
 	cfg           config.StorageConfig
 	projects      []config.ProjectConfig
@@ -121,6 +122,7 @@ type Store struct {
 	projectBySlug map[string]config.ProjectConfig
 
 	startedAt   time.Time
+	nowFunc     func() time.Time
 	readOnly    bool
 	archiveMode bool
 	archiveDay  string
