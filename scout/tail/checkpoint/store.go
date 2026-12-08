@@ -370,6 +370,31 @@ func (s *FileStore) Record(id Identity, offset int64) {
 	s.entries[key] = entryState{offset: offset}
 }
 
+// RecordWithAnchor stores offset for id along with a caller-supplied full-prefix
+// SHA-256 hex digest covering bytes [0, offset) read directly from the open
+// file handle. Invalid or empty anchor hashes are ignored (stored without an
+// anchor so OffsetForFile will require an exact size match).
+func (s *FileStore) RecordWithAnchor(id Identity, offset int64, anchorHash string) {
+	if id.Fingerprint == "" || id.Size < 0 || offset < 0 {
+		return
+	}
+
+	validAnchor := ""
+	if offset > 0 && anchorHash != "" {
+		if decoded, err := hex.DecodeString(anchorHash); err == nil && len(decoded) == sha256.Size {
+			validAnchor = anchorHash
+		}
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	s.entries[entryKey{fingerprint: id.Fingerprint, size: id.Size}] = entryState{
+		offset:     offset,
+		anchorHash: validAnchor,
+	}
+}
+
 // RecordForFile stores offset for id along with a full-prefix content anchor
 // hash computed from path over [0, offset) after confirming path still matches
 // id.Fingerprint. This enables OffsetForFile to resume safely across restarts
@@ -387,13 +412,7 @@ func (s *FileStore) RecordForFile(path string, id Identity, offset int64) {
 		}
 	}
 
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	s.entries[entryKey{fingerprint: id.Fingerprint, size: id.Size}] = entryState{
-		offset:     offset,
-		anchorHash: anchorHash,
-	}
+	s.RecordWithAnchor(id, offset, anchorHash)
 }
 
 // computeAnchorHash verifies in a single sequential pass that path is a regular

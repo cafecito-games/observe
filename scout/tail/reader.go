@@ -6,8 +6,11 @@ package tail
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
+	"hash"
 	"io"
 	"os"
 	"regexp"
@@ -47,6 +50,7 @@ type fileReader struct {
 	file               *os.File
 	identity           checkpoint.Identity
 	readOffset         int64
+	prefixHasher       hash.Hash
 	partial            []byte
 	partialStartOffset int64
 	dropping           bool
@@ -118,16 +122,22 @@ func (r *fileReader) openHandle(id checkpoint.Identity, resumeFromStore bool) er
 		}
 	}
 
+	prefixHasher := sha256.New()
 	if startOffset > 0 {
-		if _, err := file.Seek(startOffset, io.SeekStart); err != nil {
+		copied, copyErr := io.CopyN(prefixHasher, file, startOffset)
+		if copyErr != nil || copied != startOffset {
 			_ = file.Close()
-			return err
+			if copyErr != nil {
+				return copyErr
+			}
+			return io.ErrUnexpectedEOF
 		}
 	}
 
 	r.file = file
 	r.identity = id
 	r.readOffset = startOffset
+	r.prefixHasher = prefixHasher
 	r.partial = r.partial[:0]
 	r.partialStartOffset = startOffset
 	r.dropping = false
@@ -298,6 +308,7 @@ func (r *fileReader) poll(ctx context.Context) (done bool, err error) {
 		}
 		r.identity = pathID
 		r.readOffset = 0
+		r.prefixHasher.Reset()
 		r.partial = r.partial[:0]
 		r.partialStartOffset = 0
 		r.dropping = false
@@ -384,6 +395,7 @@ func (r *fileReader) processChunk(ctx context.Context, chunk []byte, chunkBaseOf
 	for len(chunk) > 0 {
 		idx := bytes.IndexByte(chunk, '\n')
 		if idx < 0 {
+			_, _ = r.prefixHasher.Write(chunk)
 			// No newline in the remaining chunk. Buffer up to maxLineBytes;
 			// once exceeded, discard bytes in O(1) memory until the next '\n'.
 			if !r.dropping {
@@ -397,6 +409,8 @@ func (r *fileReader) processChunk(ctx context.Context, chunk []byte, chunkBaseOf
 			return nil
 		}
 
+		_, _ = r.prefixHasher.Write(chunk[:idx+1])
+		lineAnchorHash := hex.EncodeToString(r.prefixHasher.Sum(nil))
 		lineEndOffset := chunkBaseOffset + int64(idx) + 1
 		segment := chunk[:idx]
 
@@ -438,7 +452,7 @@ func (r *fileReader) processChunk(ctx context.Context, chunk []byte, chunkBaseOf
 			} else {
 				line := string(lineBytes)
 				r.partial = r.partial[:0]
-				if err := r.handleCompleteLine(ctx, line, lineEndOffset); err != nil {
+				if err := r.handleCompleteLine(ctx, line, lineEndOffset, lineAnchorHash); err != nil {
 					return err
 				}
 			}
@@ -451,8 +465,8 @@ func (r *fileReader) processChunk(ctx context.Context, chunk []byte, chunkBaseOf
 	return nil
 }
 
-func (r *fileReader) handleCompleteLine(ctx context.Context, line string, lineEndOffset int64) error {
-	event, dropped := r.multiline.Push(line, lineEndOffset)
+func (r *fileReader) handleCompleteLine(ctx context.Context, line string, lineEndOffset int64, anchorHash string) error {
+	event, dropped := r.multiline.Push(line, lineEndOffset, anchorHash)
 	if dropped > 0 {
 		r.onLineDropped(dropped)
 		r.warn(fmt.Sprintf("source %q file %q dropped multiline continuation exceeding cap at offset %d", r.source.name, r.path, lineEndOffset))
@@ -473,14 +487,15 @@ func (r *fileReader) emitEvent(ctx context.Context, event *multilineEvent) error
 	}
 
 	record := Record{
-		Source:    r.source.name,
-		Service:   r.source.service,
-		Path:      r.path,
-		Identity:  r.identity,
-		Offset:    event.offset,
-		Body:      event.body,
-		Severity:  parsed.severity,
-		Timestamp: parsed.timestamp,
+		Source:     r.source.name,
+		Service:    r.source.service,
+		Path:       r.path,
+		Identity:   r.identity,
+		Offset:     event.offset,
+		AnchorHash: event.anchorHash,
+		Body:       event.body,
+		Severity:   parsed.severity,
+		Timestamp:  parsed.timestamp,
 	}
 
 	if err := r.handler(ctx, record); err != nil {

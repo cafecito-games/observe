@@ -228,29 +228,31 @@ func TestMultilineAssembler(t *testing.T) {
 		t.Parallel()
 		asm := newMultilineAssembler(pattern, 4096)
 
-		ev, dropped := asm.Push("2026-12-08 panic: runtime error: nil pointer", 45)
+		ev, dropped := asm.Push("2026-12-08 panic: runtime error: nil pointer", 45, "hash-45")
 		assert.Nil(t, ev)
 		assert.Zero(t, dropped)
 
-		ev, dropped = asm.Push("goroutine 1 [running]:", 68)
+		ev, dropped = asm.Push("goroutine 1 [running]:", 68, "hash-68")
 		assert.Nil(t, ev)
 		assert.Zero(t, dropped)
 
-		ev, dropped = asm.Push("\tmain.handle(0x0)", 86)
+		ev, dropped = asm.Push("\tmain.handle(0x0)", 86, "hash-86")
 		assert.Nil(t, ev)
 		assert.Zero(t, dropped)
 
 		// Next start line flushes the previous stack trace.
-		ev, dropped = asm.Push("2026-12-08 info recovered", 112)
+		ev, dropped = asm.Push("2026-12-08 info recovered", 112, "hash-112")
 		require.NotNil(t, ev)
 		assert.Zero(t, dropped)
 		assert.Equal(t, int64(86), ev.offset)
+		assert.Equal(t, "hash-86", ev.anchorHash)
 		assert.Equal(t, "2026-12-08 panic: runtime error: nil pointer\ngoroutine 1 [running]:\n\tmain.handle(0x0)", ev.body)
 
 		// Flush remaining buffered record.
 		ev = asm.Flush()
 		require.NotNil(t, ev)
 		assert.Equal(t, int64(112), ev.offset)
+		assert.Equal(t, "hash-112", ev.anchorHash)
 		assert.Equal(t, "2026-12-08 info recovered", ev.body)
 	})
 
@@ -258,52 +260,55 @@ func TestMultilineAssembler(t *testing.T) {
 		t.Parallel()
 		asm := newMultilineAssembler(pattern, 4096)
 
-		ev, dropped := asm.Push("  orphan line 1", 16)
+		ev, dropped := asm.Push("  orphan line 1", 16, "hash-16")
 		assert.Nil(t, ev)
 		assert.Zero(t, dropped)
 
-		ev, dropped = asm.Push("  orphan line 2", 32)
+		ev, dropped = asm.Push("  orphan line 2", 32, "hash-32")
 		assert.Nil(t, ev)
 		assert.Zero(t, dropped)
 
-		ev, dropped = asm.Push("2026-12-08 fresh start", 55)
+		ev, dropped = asm.Push("2026-12-08 fresh start", 55, "hash-55")
 		require.NotNil(t, ev)
 		assert.Zero(t, dropped)
 		assert.Equal(t, "  orphan line 1\n  orphan line 2", ev.body)
 		assert.Equal(t, int64(32), ev.offset)
+		assert.Equal(t, "hash-32", ev.anchorHash)
 
 		ev = asm.Flush()
 		require.NotNil(t, ev)
 		assert.Equal(t, "2026-12-08 fresh start", ev.body)
 		assert.Equal(t, int64(55), ev.offset)
+		assert.Equal(t, "hash-55", ev.anchorHash)
 	})
 
 	t.Run("multiline exceeding cap emits within-cap prefix and counts remainder drops", func(t *testing.T) {
 		t.Parallel()
 		asm := newMultilineAssembler(pattern, 60)
 
-		ev, dropped := asm.Push("2026-12-08 start line", 22)
+		ev, dropped := asm.Push("2026-12-08 start line", 22, "hash-22")
 		assert.Nil(t, ev)
 		assert.Zero(t, dropped)
 
-		ev, dropped = asm.Push("  fits in cap", 36)
+		ev, dropped = asm.Push("  fits in cap", 36, "hash-36")
 		assert.Nil(t, ev)
 		assert.Zero(t, dropped)
 
 		// This continuation pushes total over 60 bytes -> emits buffered prefix, drops this line.
-		ev, dropped = asm.Push(strings.Repeat("x", 40), 77)
+		ev, dropped = asm.Push(strings.Repeat("x", 40), 77, "hash-77")
 		require.NotNil(t, ev)
 		assert.Equal(t, int64(1), dropped)
 		assert.Equal(t, "2026-12-08 start line\n  fits in cap", ev.body)
 		assert.Equal(t, int64(36), ev.offset)
+		assert.Equal(t, "hash-36", ev.anchorHash)
 
 		// Subsequent continuation lines for the same overflowed record are also dropped.
-		ev, dropped = asm.Push("  still overflowing", 97)
+		ev, dropped = asm.Push("  still overflowing", 97, "hash-97")
 		assert.Nil(t, ev)
 		assert.Equal(t, int64(1), dropped)
 
 		// Next start line resumes cleanly.
-		ev, dropped = asm.Push("2026-12-08 next ok", 116)
+		ev, dropped = asm.Push("2026-12-08 next ok", 116, "hash-116")
 		assert.Nil(t, ev)
 		assert.Zero(t, dropped)
 
@@ -311,5 +316,6 @@ func TestMultilineAssembler(t *testing.T) {
 		require.NotNil(t, ev)
 		assert.Equal(t, "2026-12-08 next ok", ev.body)
 		assert.Equal(t, int64(116), ev.offset)
+		assert.Equal(t, "hash-116", ev.anchorHash)
 	})
 }

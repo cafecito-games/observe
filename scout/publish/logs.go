@@ -558,11 +558,11 @@ func (p *LogPublisher) commitFlushedBatchLocked() {
 
 	if p.store != nil {
 		verifiedStore, hasVerified := p.store.(interface {
-			RecordForFile(path string, id checkpoint.Identity, offset int64)
+			RecordWithAnchor(id checkpoint.Identity, offset int64, anchorHash string)
 		})
 		for _, item := range p.batch {
-			if hasVerified && item.tailRecord.Path != "" {
-				verifiedStore.RecordForFile(item.tailRecord.Path, item.tailRecord.Identity, item.tailRecord.Offset)
+			if hasVerified && item.tailRecord.AnchorHash != "" {
+				verifiedStore.RecordWithAnchor(item.tailRecord.Identity, item.tailRecord.Offset, item.tailRecord.AnchorHash)
 			} else {
 				p.store.Record(item.tailRecord.Identity, item.tailRecord.Offset)
 			}
