@@ -423,6 +423,36 @@ logs:
 `,
 			wantText: []string{"logs.sources", "format", "xml"},
 		},
+		{
+			name: "log source invalid default_severity",
+			yaml: `
+observe:
+  endpoint: https://observe.internal:8080
+  project_id: "2"
+  project_key_env: OBSERVE_SCOUT_PROJECT_KEY
+logs:
+  sources:
+    - name: nginx
+      paths: [/var/log/nginx/*.log]
+      default_severity: warning
+`,
+			wantText: []string{"logs.sources", "default_severity", "warning"},
+		},
+		{
+			name: "log source invalid multiline_start_pattern",
+			yaml: `
+observe:
+  endpoint: https://observe.internal:8080
+  project_id: "2"
+  project_key_env: OBSERVE_SCOUT_PROJECT_KEY
+logs:
+  sources:
+    - name: nginx
+      paths: [/var/log/nginx/*.log]
+      multiline_start_pattern: "["
+`,
+			wantText: []string{"logs.sources", "multiline_start_pattern"},
+		},
 	}
 
 	for _, tc := range cases {

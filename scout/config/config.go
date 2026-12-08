@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -41,6 +42,11 @@ func ValidCollectors() []string {
 // ValidLogFormats returns the supported log source parser formats.
 func ValidLogFormats() []string {
 	return []string{"plain", "json", "logfmt"}
+}
+
+// ValidLogSeverities returns the supported log severity levels accepted by sdk/go.
+func ValidLogSeverities() []string {
+	return []string{"trace", "debug", "info", "warn", "error", "fatal"}
 }
 
 // DefaultDiskIgnoreFSTypes returns the default filesystem types excluded from
@@ -360,6 +366,7 @@ func validateLogsConfig(logs LogsConfig) error {
 	}
 
 	validFormats := ValidLogFormats()
+	validSeverities := ValidLogSeverities()
 	seenNames := make(map[string]struct{}, len(logs.Sources))
 	for i, source := range logs.Sources {
 		name := strings.TrimSpace(source.Name)
@@ -386,6 +393,17 @@ func validateLogsConfig(logs LogsConfig) error {
 		format := strings.TrimSpace(source.Format)
 		if !slices.Contains(validFormats, format) {
 			return fmt.Errorf("logs.sources[%d].format (%s) must be one of %s, got %q", i, name, strings.Join(validFormats, ", "), source.Format)
+		}
+
+		severity := strings.TrimSpace(source.DefaultSeverity)
+		if !slices.Contains(validSeverities, severity) {
+			return fmt.Errorf("logs.sources[%d].default_severity (%s) must be one of %s, got %q", i, name, strings.Join(validSeverities, ", "), source.DefaultSeverity)
+		}
+
+		if source.MultilineStartPattern != "" {
+			if _, err := regexp.Compile(source.MultilineStartPattern); err != nil {
+				return fmt.Errorf("logs.sources[%d].multiline_start_pattern (%s) is not a valid regexp: %w", i, name, err)
+			}
 		}
 	}
 	return nil
