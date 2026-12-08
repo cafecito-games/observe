@@ -44,6 +44,13 @@ func WithHTTPClient(httpClient *http.Client) Option {
 	}
 }
 
+// WithAdminToken configures the Bearer token used to authenticate administrative write requests.
+func WithAdminToken(token string) Option {
+	return func(c *Client) {
+		c.adminToken = strings.TrimSpace(token)
+	}
+}
+
 // APIError represents an HTTP error response returned by Observe's Query API.
 type APIError struct {
 	StatusCode int
@@ -63,6 +70,7 @@ func (e *APIError) Error() string {
 type Client struct {
 	baseURL    string
 	token      string
+	adminToken string
 	httpClient *http.Client
 }
 
@@ -556,6 +564,10 @@ func encodeLogQuery(query model.LogQuery) url.Values {
 }
 
 func (c *Client) newRequest(ctx context.Context, method, path string, params url.Values, body io.Reader) (*http.Request, error) {
+	return c.newRequestWithToken(ctx, method, path, params, body, c.token)
+}
+
+func (c *Client) newRequestWithToken(ctx context.Context, method, path string, params url.Values, body io.Reader, token string) (*http.Request, error) {
 	if c.baseURL == "" {
 		return nil, errors.New("observe client: base URL is required")
 	}
@@ -572,14 +584,36 @@ func (c *Client) newRequest(ctx context.Context, method, path string, params url
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
-	if c.token != "" {
-		req.Header.Set("Authorization", "Bearer "+c.token)
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
 	}
 	return req, nil
 }
 
 func (c *Client) doReadAll(ctx context.Context, method, path string, params url.Values, body io.Reader) ([]byte, error) {
-	req, err := c.newRequest(ctx, method, path, params, body)
+	return c.doReadAllWithToken(ctx, method, path, params, body, c.token)
+}
+
+func (c *Client) doAdminReadAll(ctx context.Context, method, path string, params url.Values, body io.Reader) ([]byte, error) {
+	if c.adminToken == "" {
+		return nil, ErrAdminTokenRequired
+	}
+	data, err := c.doReadAllWithToken(ctx, method, path, params, body, c.adminToken)
+	if err != nil {
+		var apiErr *APIError
+		if errors.As(err, &apiErr) && apiErr.StatusCode == http.StatusNotImplemented {
+			return nil, &WritePathDisabledError{
+				Message:  apiErr.Message,
+				APIError: apiErr,
+			}
+		}
+		return nil, err
+	}
+	return data, nil
+}
+
+func (c *Client) doReadAllWithToken(ctx context.Context, method, path string, params url.Values, body io.Reader, token string) ([]byte, error) {
+	req, err := c.newRequestWithToken(ctx, method, path, params, body, token)
 	if err != nil {
 		return nil, err
 	}
