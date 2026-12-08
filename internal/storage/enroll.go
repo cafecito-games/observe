@@ -18,6 +18,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/cafecito-games/observe/internal/model"
 )
@@ -54,6 +55,12 @@ var (
 
 	// ErrDeviceNotFound is returned when a device does not exist or is inactive for token lookup.
 	ErrDeviceNotFound = fmt.Errorf("device %w", ErrNotFound)
+
+	// ErrInvalidPushToken is returned when an APNs push token is missing, oversized, or malformed.
+	ErrInvalidPushToken = errors.New("push token is invalid")
+
+	// ErrInvalidPushEnvironment is returned when an APNs push environment is not sandbox or production.
+	ErrInvalidPushEnvironment = errors.New("push environment must be sandbox or production")
 )
 
 // CreateCode mints a cryptographically random single-use enrollment code with the given TTL,
@@ -360,6 +367,127 @@ func (s *Store) LookupDeviceByToken(ctx context.Context, token string) (model.De
 		id, displayName, grantsJSON, createdAtNano,
 		lastSeenNano, revokedAtNano, pushToken, pushEnvironment,
 	)
+}
+
+// SetDevicePushToken registers or updates the APNs push token and environment for an active
+// (non-revoked) device in meta.db.
+func (s *Store) SetDevicePushToken(ctx context.Context, deviceID, pushToken, environment string) error {
+	if s.readOnly || s.metaWriteDB == nil {
+		return ErrReadOnly
+	}
+	if err := validatePushToken(pushToken); err != nil {
+		return err
+	}
+	if strings.TrimSpace(environment) == "" {
+		return fmt.Errorf("%w: environment is required", ErrInvalidPushEnvironment)
+	}
+	if !model.IsValidPushEnvironment(environment) {
+		return ErrInvalidPushEnvironment
+	}
+	trimmedID := strings.TrimSpace(deviceID)
+	if trimmedID == "" {
+		return ErrDeviceNotFound
+	}
+
+	s.metaWriteMu.Lock()
+	defer s.metaWriteMu.Unlock()
+
+	result, err := s.metaWriteDB.ExecContext(ctx, `
+		UPDATE devices
+		SET push_token = ?, push_environment = ?
+		WHERE id = ? AND revoked_at IS NULL
+	`, pushToken, environment, trimmedID)
+	if err != nil {
+		return fmt.Errorf("set device %q push token: %w", trimmedID, err)
+	}
+	affected, err := result.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("set device %q push token rows affected: %w", trimmedID, err)
+	}
+	if affected == 0 {
+		return ErrDeviceNotFound
+	}
+	return nil
+}
+
+// ClearDevicePushToken clears a device's APNs push token and environment in meta.db.
+// Clearing is idempotent and applies to revoked devices as well so APNs feedback handlers
+// can purge unregistered tokens even after concurrent revocation.
+func (s *Store) ClearDevicePushToken(ctx context.Context, deviceID string) error {
+	if s.readOnly || s.metaWriteDB == nil {
+		return ErrReadOnly
+	}
+	trimmedID := strings.TrimSpace(deviceID)
+	if trimmedID == "" {
+		return ErrDeviceNotFound
+	}
+
+	s.metaWriteMu.Lock()
+	defer s.metaWriteMu.Unlock()
+
+	result, err := s.metaWriteDB.ExecContext(ctx, `
+		UPDATE devices
+		SET push_token = NULL, push_environment = NULL
+		WHERE id = ?
+	`, trimmedID)
+	if err != nil {
+		return fmt.Errorf("clear device %q push token: %w", trimmedID, err)
+	}
+	affected, err := result.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("clear device %q push token rows affected: %w", trimmedID, err)
+	}
+	if affected == 0 {
+		return ErrDeviceNotFound
+	}
+	return nil
+}
+
+// ListActivePushTargets returns all active (non-revoked) devices with a registered APNs push
+// token and valid environment, ordered newest-first.
+func (s *Store) ListActivePushTargets(ctx context.Context) ([]model.PushTarget, error) {
+	if s.archiveMode || s.metaReadDB == nil {
+		return []model.PushTarget{}, nil
+	}
+
+	rows, err := s.metaReadDB.QueryContext(ctx, `
+		SELECT id, push_token, push_environment
+		FROM devices
+		WHERE revoked_at IS NULL
+			AND push_token IS NOT NULL
+			AND push_token != ''
+			AND push_environment IN (?, ?)
+		ORDER BY created_at DESC, id ASC
+	`, model.PushEnvironmentSandbox, model.PushEnvironmentProduction)
+	if err != nil {
+		return nil, fmt.Errorf("list active push targets: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+
+	targets := []model.PushTarget{}
+	for rows.Next() {
+		var target model.PushTarget
+		if err := rows.Scan(&target.DeviceID, &target.PushToken, &target.PushEnvironment); err != nil {
+			return nil, fmt.Errorf("scan active push target: %w", err)
+		}
+		targets = append(targets, target)
+	}
+	return targets, rows.Err()
+}
+
+func validatePushToken(pushToken string) error {
+	if pushToken == "" {
+		return fmt.Errorf("%w: push_token is required", ErrInvalidPushToken)
+	}
+	if strings.ContainsFunc(pushToken, func(r rune) bool {
+		return unicode.IsSpace(r) || unicode.IsControl(r)
+	}) {
+		return fmt.Errorf("%w: must not contain whitespace or control characters", ErrInvalidPushToken)
+	}
+	if len(pushToken) > model.MaxPushTokenLength {
+		return fmt.Errorf("%w: exceeds %d bytes", ErrInvalidPushToken, model.MaxPushTokenLength)
+	}
+	return nil
 }
 
 // PruneExpiredCodes removes all expired or already-claimed enrollment codes from meta.db.

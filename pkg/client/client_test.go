@@ -749,3 +749,111 @@ func TestClientEnrollCreateAndClaim(t *testing.T) {
 		assert.Equal(t, "invalid or expired enrollment code", apiErr.Message)
 	})
 }
+
+func TestClientPushTokenRegistrationAndClear(t *testing.T) {
+	t.Parallel()
+
+	const deviceToken = "obs_dev_client_test_token"
+
+	t.Run("registers and clears push token with device bearer token", func(t *testing.T) {
+		t.Parallel()
+
+		var seenRequests []model.DevicePushRequest
+		mux := http.NewServeMux()
+		mux.HandleFunc("POST /v1/devices/push", func(w http.ResponseWriter, r *http.Request) {
+			assert.Equal(t, "Bearer "+deviceToken, r.Header.Get("Authorization"))
+			assert.Equal(t, "application/json", r.Header.Get("Content-Type"))
+
+			var payload model.DevicePushRequest
+			assert.NoError(t, json.NewDecoder(r.Body).Decode(&payload))
+			seenRequests = append(seenRequests, payload)
+
+			response := model.DevicePushResponse{
+				DeviceID:   "dev_test123",
+				Registered: payload.PushToken != "",
+			}
+			if payload.PushToken != "" {
+				response.Environment = payload.Environment
+			}
+			_ = json.NewEncoder(w).Encode(response)
+		})
+
+		srv := httptest.NewServer(mux)
+		defer srv.Close()
+
+		ctx := context.Background()
+		deviceClient := client.New(srv.URL, deviceToken, client.WithHTTPClient(srv.Client()))
+
+		registerResponse, err := deviceClient.RegisterPushToken(ctx, "apns-hex-token", model.PushEnvironmentSandbox)
+		require.NoError(t, err)
+		assert.Equal(t, "dev_test123", registerResponse.DeviceID)
+		assert.True(t, registerResponse.Registered)
+		assert.Equal(t, model.PushEnvironmentSandbox, registerResponse.Environment)
+
+		require.NoError(t, deviceClient.ClearPushToken(ctx))
+
+		require.Len(t, seenRequests, 2)
+		assert.Equal(t, model.DevicePushRequest{
+			PushToken:   "apns-hex-token",
+			Environment: model.PushEnvironmentSandbox,
+		}, seenRequests[0])
+		assert.Equal(t, model.DevicePushRequest{
+			PushToken: "",
+		}, seenRequests[1])
+	})
+
+	t.Run("rejects blank push token locally without hitting server", func(t *testing.T) {
+		t.Parallel()
+
+		var requestCount atomic.Int32
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			requestCount.Add(1)
+			w.WriteHeader(http.StatusOK)
+		}))
+		defer srv.Close()
+
+		deviceClient := client.New(srv.URL, deviceToken, client.WithHTTPClient(srv.Client()))
+		for _, blank := range []string{"", "   ", "\t"} {
+			_, err := deviceClient.RegisterPushToken(context.Background(), blank, model.PushEnvironmentProduction)
+			require.Error(t, err)
+		}
+		assert.Equal(t, int32(0), requestCount.Load())
+	})
+
+	t.Run("propagates 400, 401, and 403 server errors", func(t *testing.T) {
+		t.Parallel()
+
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.Header.Get("Authorization") {
+			case "":
+				w.WriteHeader(http.StatusUnauthorized)
+				_, _ = w.Write([]byte(`{"error":"unauthorized"}`))
+			case "Bearer obs_dev_no_push_grant":
+				w.WriteHeader(http.StatusForbidden)
+				_, _ = w.Write([]byte(`{"error":"forbidden: missing required device grant"}`))
+			default:
+				w.WriteHeader(http.StatusBadRequest)
+				_, _ = w.Write([]byte(`{"error":"push environment must be sandbox or production"}`))
+			}
+		}))
+		defer srv.Close()
+
+		ctx := context.Background()
+
+		var apiErr *client.APIError
+		_, err := client.New(srv.URL, "", client.WithHTTPClient(srv.Client())).RegisterPushToken(ctx, "apns-tok", model.PushEnvironmentSandbox)
+		require.ErrorAs(t, err, &apiErr)
+		assert.Equal(t, http.StatusUnauthorized, apiErr.StatusCode)
+		assert.Equal(t, "unauthorized", apiErr.Message)
+
+		_, err = client.New(srv.URL, "obs_dev_no_push_grant", client.WithHTTPClient(srv.Client())).RegisterPushToken(ctx, "apns-tok", model.PushEnvironmentSandbox)
+		require.ErrorAs(t, err, &apiErr)
+		assert.Equal(t, http.StatusForbidden, apiErr.StatusCode)
+		assert.Equal(t, "forbidden: missing required device grant", apiErr.Message)
+
+		_, err = client.New(srv.URL, deviceToken, client.WithHTTPClient(srv.Client())).RegisterPushToken(ctx, "apns-tok", "invalid")
+		require.ErrorAs(t, err, &apiErr)
+		assert.Equal(t, http.StatusBadRequest, apiErr.StatusCode)
+		assert.Equal(t, "push environment must be sandbox or production", apiErr.Message)
+	})
+}

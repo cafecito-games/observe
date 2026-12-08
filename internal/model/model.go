@@ -567,6 +567,41 @@ type ClaimedDevice struct {
 	Token  string `json:"token"`
 }
 
+const (
+	// PushEnvironmentSandbox identifies Apple's sandbox (development) APNs environment.
+	PushEnvironmentSandbox = "sandbox"
+	// PushEnvironmentProduction identifies Apple's production APNs environment.
+	PushEnvironmentProduction = "production"
+
+	// MaxPushTokenLength bounds accepted APNs push token strings.
+	MaxPushTokenLength = 4096
+)
+
+// IsValidPushEnvironment reports whether environment is a supported APNs environment.
+func IsValidPushEnvironment(environment string) bool {
+	return environment == PushEnvironmentSandbox || environment == PushEnvironmentProduction
+}
+
+// DevicePushRequest registers, updates, or clears an enrolled device's APNs push token.
+type DevicePushRequest struct {
+	PushToken   string `json:"push_token"`
+	Environment string `json:"environment,omitempty"`
+}
+
+// DevicePushResponse confirms an enrolled device's updated APNs push registration state.
+type DevicePushResponse struct {
+	DeviceID    string `json:"device_id"`
+	Registered  bool   `json:"registered"`
+	Environment string `json:"environment,omitempty"`
+}
+
+// PushTarget identifies an active enrolled device eligible to receive APNs push notifications.
+type PushTarget struct {
+	DeviceID        string `json:"device_id"`
+	PushToken       string `json:"push_token"`
+	PushEnvironment string `json:"push_environment"`
+}
+
 // EnrollStore manages single-use device enrollment codes and enrolled device tokens in meta.db.
 type EnrollStore interface {
 	CreateCode(ctx context.Context, label string, grants []string, ttl time.Duration) (EnrollCode, error)
@@ -575,5 +610,8 @@ type EnrollStore interface {
 	RevokeDevice(ctx context.Context, deviceID string) error
 	TouchDevice(ctx context.Context, deviceID string) error
 	LookupDeviceByToken(ctx context.Context, token string) (Device, error)
+	SetDevicePushToken(ctx context.Context, deviceID, pushToken, environment string) error
+	ClearDevicePushToken(ctx context.Context, deviceID string) error
+	ListActivePushTargets(ctx context.Context) ([]PushTarget, error)
 	PruneExpiredCodes(ctx context.Context) (int64, error)
 }
