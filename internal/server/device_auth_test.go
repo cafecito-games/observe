@@ -18,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/danielgtaylor/huma/v2"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -226,11 +227,20 @@ func TestDeviceAuthMiddlewareGrantAndRouteMatrix(t *testing.T) {
 		return response
 	}
 
-	assertErrorBody := func(t *testing.T, response *http.Response, expectedMessage string) {
+	assertLegacyErrorBody := func(t *testing.T, response *http.Response, expectedMessage string) {
 		t.Helper()
 		var payload map[string]string
 		require.NoError(t, json.NewDecoder(response.Body).Decode(&payload))
 		assert.Equal(t, expectedMessage, payload["error"])
+	}
+
+	assertProblemErrorBody := func(t *testing.T, response *http.Response, expectedStatus int, expectedDetail string) {
+		t.Helper()
+		assert.Equal(t, "application/problem+json", response.Header.Get("Content-Type"))
+		var problem huma.ErrorModel
+		require.NoError(t, json.NewDecoder(response.Body).Decode(&problem))
+		assert.Equal(t, expectedStatus, problem.Status)
+		assert.Equal(t, expectedDetail, problem.Detail)
 	}
 
 	queryRoutes := []struct {
@@ -265,7 +275,7 @@ func TestDeviceAuthMiddlewareGrantAndRouteMatrix(t *testing.T) {
 				response := doRequest(http.MethodGet, route.path, deniedToken, "")
 				assert.Equal(t, http.StatusForbidden, response.StatusCode, "route=%s", route.name)
 				assert.Empty(t, response.Header.Get("WWW-Authenticate"), "route=%s", route.name)
-				assertErrorBody(t, response, "forbidden: missing required device grant")
+				assertProblemErrorBody(t, response, http.StatusForbidden, "forbidden: missing required device grant")
 				_ = response.Body.Close()
 			}
 
@@ -282,7 +292,7 @@ func TestDeviceAuthMiddlewareGrantAndRouteMatrix(t *testing.T) {
 		deniedResp := doRequest(http.MethodGet, "/v1/logs/tail", pushOnlyDevice.Token, "")
 		assert.Equal(t, http.StatusForbidden, deniedResp.StatusCode)
 		assert.Empty(t, deniedResp.Header.Get("WWW-Authenticate"))
-		assertErrorBody(t, deniedResp, "forbidden: missing required device grant")
+		assertLegacyErrorBody(t, deniedResp, "forbidden: missing required device grant")
 		_ = deniedResp.Body.Close()
 
 		unauthResp := doRequest(http.MethodGet, "/v1/logs/tail", "invalid-token", "")
@@ -356,7 +366,7 @@ func TestDeviceAuthMiddlewareGrantAndRouteMatrix(t *testing.T) {
 			denied := doRequest(http.MethodPatch, patchPath, deniedToken, `{"status":"resolved"}`)
 			assert.Equal(t, http.StatusForbidden, denied.StatusCode)
 			assert.Empty(t, denied.Header.Get("WWW-Authenticate"))
-			assertErrorBody(t, denied, "forbidden: missing required device grant")
+			assertProblemErrorBody(t, denied, http.StatusForbidden, "forbidden: missing required device grant")
 			_ = denied.Body.Close()
 		}
 	})
@@ -375,7 +385,7 @@ func TestDeviceAuthMiddlewareGrantAndRouteMatrix(t *testing.T) {
 			response := doRequest(route.method, route.path, fullDevice.Token, route.body)
 			assert.Equal(t, http.StatusForbidden, response.StatusCode, "route=%s %s", route.method, route.path)
 			assert.Empty(t, response.Header.Get("WWW-Authenticate"))
-			assertErrorBody(t, response, "forbidden: admin token required")
+			assertLegacyErrorBody(t, response, "forbidden: admin token required")
 			_ = response.Body.Close()
 		}
 

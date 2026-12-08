@@ -64,8 +64,6 @@ func (s *Server) newQueryHumaAPI(mux *http.ServeMux) huma.API {
 	return api
 }
 
-func (s *Server) registerQueryHumaOperations(_ huma.API) {}
-
 // QueryOpenAPI returns the Huma OpenAPI 3.1 specification for the Query API
 // without starting network listeners.
 func (s *Server) QueryOpenAPI() *huma.OpenAPI {

@@ -26,6 +26,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/danielgtaylor/huma/v2"
 	"github.com/getsentry/sentry-go"
 	"github.com/getsentry/sentry-go/attribute"
 	sentryzap "github.com/getsentry/sentry-go/zap"
@@ -285,6 +286,20 @@ func (v *openAPIContractValidator) validateJSONResponse(
 	body []byte,
 ) error {
 	endpoint := strings.ToUpper(method) + " " + pathTemplate
+	if statusCode >= http.StatusBadRequest && headers != nil &&
+		strings.HasPrefix(strings.ToLower(headers.Get("Content-Type")), "application/problem+json") {
+		responseSpec, _, err := v.resolveResponse(method, pathTemplate, statusCode)
+		if err != nil {
+			return err
+		}
+		for headerName, headerSpec := range responseSpec.Headers {
+			if headerSpec.Required && headers.Get(headerName) == "" {
+				return fmt.Errorf("%s (status %d): missing required response header %q", endpoint, statusCode, headerName)
+			}
+		}
+		return validateProblemDetailsResponse(endpoint, statusCode, body)
+	}
+
 	compiledSchema, responseSpec, err := v.compiledResponseSchema(method, pathTemplate, statusCode, "application/json")
 	if err != nil {
 		return err
@@ -309,6 +324,23 @@ func (v *openAPIContractValidator) validateJSONResponse(
 
 	if err := compiledSchema.Validate(instance); err != nil {
 		return formatContractValidationError(endpoint, statusCode, err)
+	}
+	return nil
+}
+
+func validateProblemDetailsResponse(endpoint string, statusCode int, body []byte) error {
+	var problem huma.ErrorModel
+	if err := json.Unmarshal(body, &problem); err != nil {
+		return fmt.Errorf("%s (status %d): invalid RFC 7807 problem JSON (%v): %s", endpoint, statusCode, err, string(body))
+	}
+	if problem.Status != statusCode {
+		return fmt.Errorf("%s (status %d): problem status mismatch: got %d", endpoint, statusCode, problem.Status)
+	}
+	if strings.TrimSpace(problem.Title) == "" {
+		return fmt.Errorf("%s (status %d): problem response missing title", endpoint, statusCode)
+	}
+	if strings.TrimSpace(problem.Detail) == "" && len(problem.Errors) == 0 {
+		return fmt.Errorf("%s (status %d): problem response missing detail and errors", endpoint, statusCode)
 	}
 	return nil
 }

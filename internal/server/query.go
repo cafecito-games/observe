@@ -7,9 +7,7 @@ import (
 	"context"
 	"crypto/subtle"
 	"encoding/json"
-	"errors"
 	"fmt"
-	"io"
 	"math"
 	"net/http"
 	"net/url"
@@ -21,18 +19,13 @@ import (
 	"github.com/cafecito-games/observe/internal/config"
 	"github.com/cafecito-games/observe/internal/grafana"
 	"github.com/cafecito-games/observe/internal/model"
-	"github.com/cafecito-games/observe/internal/storage"
 )
 
 const maxQueryPatchBodyBytes = 1 << 20 // 1 MiB
 
 func (s *Server) queryHandler() http.Handler {
 	mux := http.NewServeMux()
-	api := s.newQueryHumaAPI(mux)
-	_ = api
-
-	mux.HandleFunc("GET /v1/healthz", s.handleHealthz)
-	mux.HandleFunc("GET /v1/readyz", s.handleReadyz)
+	s.newQueryHumaAPI(mux)
 
 	handleQuery := func(pattern string, handler http.Handler) {
 		mux.Handle(pattern, s.bearerAuthMiddleware(handler))
@@ -53,22 +46,7 @@ func (s *Server) queryHandler() http.Handler {
 		mux.Handle(pattern, s.adminAuthMiddleware(handler))
 	}
 
-	handleQueryOrDeviceFunc("GET /v1/stats", model.DeviceGrantQuery, s.handleStats)
-	handleQueryOrDeviceFunc("GET /v1/projects", model.DeviceGrantQuery, s.handleListProjects)
-	handleQueryOrDeviceFunc("GET /v1/metrics/names", model.DeviceGrantQuery, s.handleListMetricNames)
-	handleQueryOrDeviceFunc("GET /v1/metrics/query", model.DeviceGrantQuery, s.handleQueryMetrics)
-	handleQueryOrDeviceFunc("GET /v1/logs", model.DeviceGrantQuery, s.handleQueryLogs)
 	handleQueryOrDeviceFunc("GET /v1/logs/tail", model.DeviceGrantQuery, s.handleTailLogs)
-	handleQueryOrDeviceFunc("GET /v1/issues", model.DeviceGrantQuery, s.handleListIssues)
-	handleQueryOrDeviceFunc("GET /v1/issues/{group_id}", model.DeviceGrantQuery, s.handleGetIssue)
-	handleQueryOrDeviceFunc("PATCH /v1/issues/{group_id}", model.DeviceGrantIssueStatus, s.handlePatchIssue)
-	handleQueryOrDeviceFunc("GET /v1/events/{event_id}", model.DeviceGrantQuery, s.handleGetEvent)
-	handleQueryOrDeviceFunc("GET /v1/events/{event_id}/attachments/{name}", model.DeviceGrantQuery, s.handleGetAttachment)
-	handleQueryOrDeviceFunc("GET /v1/feedback", model.DeviceGrantQuery, s.handleQueryFeedback)
-	handleQueryOrDeviceFunc("GET /v1/transactions", model.DeviceGrantQuery, s.handleQueryTransactions)
-	handleQueryOrDeviceFunc("GET /v1/traces/{trace_id}", model.DeviceGrantQuery, s.handleGetTrace)
-	handleQueryOrDeviceFunc("GET /v1/sessions", model.DeviceGrantQuery, s.handleQuerySessions)
-	handleQueryOrDeviceFunc("GET /v1/alerts", model.DeviceGrantQuery, s.handleGetAlerts)
 	handleQueryFunc("POST /v1/alerts/{rule_id}/test", s.handleTestAlert)
 	handleQueryOrAdminFunc("GET /v1/alerts/rulesets", s.handleListAlertRuleSets)
 	handleQueryOrAdminFunc("GET /v1/alerts/rulesets/{name}", s.handleGetAlertRuleSet)
@@ -283,151 +261,6 @@ func (s *Server) queryOrAdminAuthMiddleware(next http.Handler) http.Handler {
 	})
 }
 
-func (s *Server) handleHealthz(w http.ResponseWriter, _ *http.Request) {
-	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
-}
-
-func (s *Server) handleReadyz(w http.ResponseWriter, r *http.Request) {
-	s.mu.Lock()
-	ready := s.started && !s.stopped
-	s.mu.Unlock()
-	if !ready {
-		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"status": "not ready"})
-		return
-	}
-	if _, err := s.store.Stats(r.Context()); err != nil {
-		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"status": "not ready"})
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]string{"status": "ready"})
-}
-
-func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
-	stats, err := s.store.Stats(r.Context())
-	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-
-	s.mu.Lock()
-	startedAt := s.startedAt
-	s.mu.Unlock()
-	if !startedAt.IsZero() {
-		stats.UptimeSeconds = int64(time.Since(startedAt).Seconds())
-	}
-	stats.QueueDepth += s.queueDepth()
-	stats.DroppedOnBackpress += s.droppedOnBackpressure.Load()
-
-	writeJSON(w, http.StatusOK, stats)
-}
-
-func (s *Server) handleListProjects(w http.ResponseWriter, r *http.Request) {
-	projects, err := s.store.ListProjects(r.Context())
-	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	if projects == nil {
-		projects = []model.ProjectSummary{}
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"projects": projects})
-}
-
-func (s *Server) handleListMetricNames(w http.ResponseWriter, r *http.Request) {
-	project := strings.TrimSpace(r.URL.Query().Get("project"))
-	names, err := s.store.ListMetricNames(r.Context(), project)
-	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	if names == nil {
-		names = []model.MetricNameInfo{}
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"metrics": names})
-}
-
-func (s *Server) handleQueryMetrics(w http.ResponseWriter, r *http.Request) {
-	values := r.URL.Query()
-	query := model.MetricQuery{
-		Project:      strings.TrimSpace(values.Get("project")),
-		Name:         strings.TrimSpace(values.Get("name")),
-		Aggregations: parseCSVParams(values["agg"]),
-		GroupBy:      parseCSVParams(values["group_by"]),
-	}
-	if query.Name == "" {
-		writeJSONError(w, http.StatusBadRequest, "query parameter 'name' is required")
-		return
-	}
-
-	fromTime, err := parseQueryTime(values.Get("from"))
-	if err != nil {
-		writeJSONError(w, http.StatusBadRequest, fmt.Sprintf("invalid 'from': %v", err))
-		return
-	}
-	query.From = fromTime
-
-	toTime, err := parseQueryTime(values.Get("to"))
-	if err != nil {
-		writeJSONError(w, http.StatusBadRequest, fmt.Sprintf("invalid 'to': %v", err))
-		return
-	}
-	query.To = toTime
-
-	if rawStep := strings.TrimSpace(values.Get("step")); rawStep != "" {
-		step, stepErr := parseQueryDuration(rawStep)
-		if stepErr != nil {
-			writeJSONError(w, http.StatusBadRequest, fmt.Sprintf("invalid 'step': %v", stepErr))
-			return
-		}
-		query.Step = step
-	}
-
-	if rawWhere := values["where"]; len(rawWhere) > 0 {
-		whereMap := make(map[string]string, len(rawWhere))
-		for _, item := range rawWhere {
-			key, val, ok := strings.Cut(item, "=")
-			key = strings.TrimSpace(key)
-			if !ok || key == "" {
-				writeJSONError(w, http.StatusBadRequest, fmt.Sprintf("invalid 'where' filter %q; expected key=value", item))
-				return
-			}
-			whereMap[key] = val
-		}
-		query.Where = whereMap
-	}
-
-	if rawTop := strings.TrimSpace(values.Get("top")); rawTop != "" {
-		top, topErr := strconv.Atoi(rawTop)
-		if topErr != nil || top < 0 {
-			writeJSONError(w, http.StatusBadRequest, fmt.Sprintf("invalid 'top': %q", rawTop))
-			return
-		}
-		query.Top = top
-	}
-
-	result, err := s.store.QueryMetrics(r.Context(), query)
-	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	writeJSON(w, http.StatusOK, result)
-}
-
-func (s *Server) handleQueryLogs(w http.ResponseWriter, r *http.Request) {
-	query, err := parseLogQuery(r.URL.Query())
-	if err != nil {
-		writeJSONError(w, http.StatusBadRequest, err.Error())
-		return
-	}
-
-	page, err := s.store.QueryLogs(r.Context(), query)
-	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	writeJSON(w, http.StatusOK, page)
-}
-
 func (s *Server) handleTailLogs(w http.ResponseWriter, r *http.Request) {
 	query, err := parseLogQuery(r.URL.Query())
 	if err != nil {
@@ -492,328 +325,6 @@ func (s *Server) handleTailLogs(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (s *Server) handleListIssues(w http.ResponseWriter, r *http.Request) {
-	values := r.URL.Query()
-	query := model.IssueQuery{
-		Project: strings.TrimSpace(values.Get("project")),
-		Status:  model.IssueStatus(strings.TrimSpace(values.Get("status"))),
-		Level:   strings.TrimSpace(values.Get("level")),
-		Service: strings.TrimSpace(values.Get("service")),
-		Search:  strings.TrimSpace(values.Get("q")),
-	}
-	if rawLimit := strings.TrimSpace(values.Get("limit")); rawLimit != "" {
-		limit, err := strconv.Atoi(rawLimit)
-		if err != nil || limit < 0 {
-			writeJSONError(w, http.StatusBadRequest, fmt.Sprintf("invalid 'limit': %q", rawLimit))
-			return
-		}
-		query.Limit = limit
-	}
-
-	issues, err := s.store.ListIssues(r.Context(), query)
-	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	if issues == nil {
-		issues = []model.IssueGroup{}
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"issues": issues})
-}
-
-func (s *Server) handleGetIssue(w http.ResponseWriter, r *http.Request) {
-	groupID := strings.TrimSpace(r.PathValue("group_id"))
-	if groupID == "" {
-		writeJSONError(w, http.StatusBadRequest, "group_id is required")
-		return
-	}
-
-	var eventLimit int
-	if rawLimit := strings.TrimSpace(r.URL.Query().Get("limit")); rawLimit != "" {
-		limit, err := strconv.Atoi(rawLimit)
-		if err != nil || limit < 0 {
-			writeJSONError(w, http.StatusBadRequest, fmt.Sprintf("invalid 'limit': %q", rawLimit))
-			return
-		}
-		eventLimit = limit
-	}
-
-	detail, err := s.store.GetIssue(r.Context(), groupID, eventLimit)
-	if err != nil {
-		if errors.Is(err, storage.ErrNotFound) {
-			writeJSONError(w, http.StatusNotFound, "issue not found")
-			return
-		}
-		writeJSONError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	writeJSON(w, http.StatusOK, detail)
-}
-
-func (s *Server) handlePatchIssue(w http.ResponseWriter, r *http.Request) {
-	groupID := strings.TrimSpace(r.PathValue("group_id"))
-	if groupID == "" {
-		writeJSONError(w, http.StatusBadRequest, "group_id is required")
-		return
-	}
-
-	body, err := io.ReadAll(io.LimitReader(r.Body, maxQueryPatchBodyBytes+1))
-	if err != nil {
-		writeJSONError(w, http.StatusBadRequest, "failed to read request body")
-		return
-	}
-	if len(body) > maxQueryPatchBodyBytes {
-		writeJSONError(w, http.StatusRequestEntityTooLarge, "request body too large")
-		return
-	}
-
-	var payload struct {
-		Status model.IssueStatus `json:"status"`
-	}
-	if err := json.Unmarshal(body, &payload); err != nil {
-		writeJSONError(w, http.StatusBadRequest, "invalid json payload")
-		return
-	}
-
-	switch payload.Status {
-	case model.IssueStatusUnresolved, model.IssueStatusResolved, model.IssueStatusIgnored:
-	default:
-		writeJSONError(w, http.StatusBadRequest, fmt.Sprintf("invalid issue status %q", payload.Status))
-		return
-	}
-
-	updated, err := s.store.UpdateIssueStatus(r.Context(), groupID, payload.Status)
-	if err != nil {
-		if errors.Is(err, storage.ErrNotFound) {
-			writeJSONError(w, http.StatusNotFound, "issue not found")
-			return
-		}
-		writeJSONError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	writeJSON(w, http.StatusOK, updated)
-}
-
-func (s *Server) handleGetEvent(w http.ResponseWriter, r *http.Request) {
-	eventID := strings.TrimSpace(r.PathValue("event_id"))
-	if eventID == "" {
-		writeJSONError(w, http.StatusBadRequest, "event_id is required")
-		return
-	}
-
-	event, err := s.store.GetEvent(r.Context(), eventID)
-	if err != nil {
-		if errors.Is(err, storage.ErrNotFound) {
-			writeJSONError(w, http.StatusNotFound, "event not found")
-			return
-		}
-		writeJSONError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	writeJSON(w, http.StatusOK, event)
-}
-
-func (s *Server) handleGetAttachment(w http.ResponseWriter, r *http.Request) {
-	eventID := strings.TrimSpace(r.PathValue("event_id"))
-	name := strings.TrimSpace(r.PathValue("name"))
-	if eventID == "" || name == "" {
-		writeJSONError(w, http.StatusBadRequest, "event_id and attachment name are required")
-		return
-	}
-
-	meta, data, err := s.store.GetAttachment(r.Context(), eventID, name)
-	if err != nil {
-		if errors.Is(err, storage.ErrNotFound) {
-			writeJSONError(w, http.StatusNotFound, "attachment not found")
-			return
-		}
-		writeJSONError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-
-	contentType := strings.TrimSpace(meta.ContentType)
-	if contentType == "" {
-		contentType = "application/octet-stream"
-	}
-	w.Header().Set("Content-Type", contentType)
-	w.Header().Set("Content-Length", strconv.Itoa(len(data)))
-	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", meta.Filename))
-	if meta.SHA256 != "" {
-		w.Header().Set("X-Observe-SHA256", meta.SHA256)
-		w.Header().Set("X-Attachment-SHA256", meta.SHA256)
-	}
-	if meta.AttachmentType != "" {
-		w.Header().Set("X-Attachment-Type", meta.AttachmentType)
-	}
-	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write(data)
-}
-
-func (s *Server) handleQueryFeedback(w http.ResponseWriter, r *http.Request) {
-	values := r.URL.Query()
-	query := model.FeedbackQuery{
-		Project: strings.TrimSpace(values.Get("project")),
-		Search:  strings.TrimSpace(values.Get("q")),
-	}
-
-	fromTime, err := parseQueryTime(values.Get("from"))
-	if err != nil {
-		writeJSONError(w, http.StatusBadRequest, fmt.Sprintf("invalid 'from': %v", err))
-		return
-	}
-	query.From = fromTime
-
-	toTime, err := parseQueryTime(values.Get("to"))
-	if err != nil {
-		writeJSONError(w, http.StatusBadRequest, fmt.Sprintf("invalid 'to': %v", err))
-		return
-	}
-	query.To = toTime
-
-	if rawLimit := strings.TrimSpace(values.Get("limit")); rawLimit != "" {
-		limit, limitErr := strconv.Atoi(rawLimit)
-		if limitErr != nil || limit < 0 {
-			writeJSONError(w, http.StatusBadRequest, fmt.Sprintf("invalid 'limit': %q", rawLimit))
-			return
-		}
-		query.Limit = limit
-	}
-
-	records, err := s.store.QueryFeedback(r.Context(), query)
-	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	if records == nil {
-		records = []model.FeedbackRecord{}
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"feedback": records})
-}
-
-func (s *Server) handleQueryTransactions(w http.ResponseWriter, r *http.Request) {
-	values := r.URL.Query()
-	query := model.TransactionQuery{
-		Project:  strings.TrimSpace(values.Get("project")),
-		Op:       strings.TrimSpace(values.Get("op")),
-		Name:     strings.TrimSpace(values.Get("name")),
-		Service:  strings.TrimSpace(values.Get("service")),
-		ServerID: strings.TrimSpace(values.Get("server_id")),
-	}
-
-	fromTime, err := parseQueryTime(values.Get("from"))
-	if err != nil {
-		writeJSONError(w, http.StatusBadRequest, fmt.Sprintf("invalid 'from': %v", err))
-		return
-	}
-	query.From = fromTime
-
-	toTime, err := parseQueryTime(values.Get("to"))
-	if err != nil {
-		writeJSONError(w, http.StatusBadRequest, fmt.Sprintf("invalid 'to': %v", err))
-		return
-	}
-	query.To = toTime
-
-	if rawMinMs := strings.TrimSpace(values.Get("min_ms")); rawMinMs != "" {
-		minMs, parseErr := strconv.ParseFloat(rawMinMs, 64)
-		if parseErr != nil || math.IsNaN(minMs) || math.IsInf(minMs, 0) || minMs < 0 {
-			writeJSONError(w, http.StatusBadRequest, fmt.Sprintf("invalid 'min_ms': %q", rawMinMs))
-			return
-		}
-		query.MinDurationMs = minMs
-	}
-
-	if rawLimit := strings.TrimSpace(values.Get("limit")); rawLimit != "" {
-		limit, limitErr := strconv.Atoi(rawLimit)
-		if limitErr != nil || limit < 0 {
-			writeJSONError(w, http.StatusBadRequest, fmt.Sprintf("invalid 'limit': %q", rawLimit))
-			return
-		}
-		query.Limit = limit
-	}
-
-	records, err := s.store.QueryTransactions(r.Context(), query)
-	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	if records == nil {
-		records = []model.TransactionRecord{}
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"transactions": records})
-}
-
-func (s *Server) handleGetTrace(w http.ResponseWriter, r *http.Request) {
-	traceID := strings.TrimSpace(r.PathValue("trace_id"))
-	if traceID == "" {
-		writeJSONError(w, http.StatusBadRequest, "trace_id is required")
-		return
-	}
-
-	bundle, err := s.store.GetTrace(r.Context(), traceID)
-	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	writeJSON(w, http.StatusOK, bundle)
-}
-
-func (s *Server) handleQuerySessions(w http.ResponseWriter, r *http.Request) {
-	values := r.URL.Query()
-	env := strings.TrimSpace(values.Get("env"))
-	if env == "" {
-		env = strings.TrimSpace(values.Get("environment"))
-	}
-	query := model.SessionQuery{
-		Project:     strings.TrimSpace(values.Get("project")),
-		Release:     strings.TrimSpace(values.Get("release")),
-		Environment: env,
-	}
-
-	fromTime, err := parseQueryTime(values.Get("from"))
-	if err != nil {
-		writeJSONError(w, http.StatusBadRequest, fmt.Sprintf("invalid 'from': %v", err))
-		return
-	}
-	query.From = fromTime
-
-	toTime, err := parseQueryTime(values.Get("to"))
-	if err != nil {
-		writeJSONError(w, http.StatusBadRequest, fmt.Sprintf("invalid 'to': %v", err))
-		return
-	}
-	query.To = toTime
-
-	rollups, err := s.store.QuerySessions(r.Context(), query)
-	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	if rollups == nil {
-		rollups = []model.SessionRollup{}
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"sessions": rollups})
-}
-
-func (s *Server) handleGetAlerts(w http.ResponseWriter, r *http.Request) {
-	var historyLimit int
-	if rawLimit := strings.TrimSpace(r.URL.Query().Get("limit")); rawLimit != "" {
-		limit, err := strconv.Atoi(rawLimit)
-		if err != nil || limit < 0 {
-			writeJSONError(w, http.StatusBadRequest, fmt.Sprintf("invalid 'limit': %q", rawLimit))
-			return
-		}
-		historyLimit = limit
-	}
-
-	snapshot, err := s.store.GetAlerts(r.Context(), historyLimit)
-	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	writeJSON(w, http.StatusOK, snapshot)
-}
-
 func (s *Server) handleTestAlert(w http.ResponseWriter, r *http.Request) {
 	ruleID := strings.TrimSpace(r.PathValue("rule_id"))
 	if ruleID == "" {
@@ -856,25 +367,18 @@ func parseLogQuery(values url.Values) (model.LogQuery, error) {
 		TraceID:     strings.TrimSpace(values.Get("trace_id")),
 	}
 
-	fromTime, err := parseQueryTime(values.Get("from"))
+	fromTime, toTime, err := parseQueryWindow(values.Get("from"), values.Get("to"))
 	if err != nil {
-		return model.LogQuery{}, fmt.Errorf("invalid 'from': %w", err)
+		return model.LogQuery{}, err
 	}
 	query.From = fromTime
-
-	toTime, err := parseQueryTime(values.Get("to"))
-	if err != nil {
-		return model.LogQuery{}, fmt.Errorf("invalid 'to': %w", err)
-	}
 	query.To = toTime
 
-	if rawLimit := strings.TrimSpace(values.Get("limit")); rawLimit != "" {
-		limit, limitErr := strconv.Atoi(rawLimit)
-		if limitErr != nil || limit < 0 {
-			return model.LogQuery{}, fmt.Errorf("invalid 'limit': %q", rawLimit)
-		}
-		query.Limit = limit
+	limit, limitErr := parseOptionalNonNegativeInt(values.Get("limit"), "limit")
+	if limitErr != nil {
+		return model.LogQuery{}, limitErr
 	}
+	query.Limit = limit
 
 	if rawCursor := strings.TrimSpace(values.Get("cursor")); rawCursor != "" {
 		cursor, cursorErr := strconv.ParseInt(rawCursor, 10, 64)
@@ -904,21 +408,24 @@ func parseLogAttributes(values url.Values) (map[string]string, error) {
 		return nil, fmt.Errorf("unsupported legacy attribute parameter %q; use attr=key=value", legacyKeys[0])
 	}
 
-	rawAttributes := values["attr"]
-	if len(rawAttributes) == 0 {
+	return parseKeyValueFilters(values["attr"], "attr")
+}
+
+func parseKeyValueFilters(rawValues []string, paramName string) (map[string]string, error) {
+	if len(rawValues) == 0 {
 		return nil, nil
 	}
 
-	attributes := make(map[string]string, len(rawAttributes))
-	for _, raw := range rawAttributes {
-		attributeKey, attributeValue, found := strings.Cut(raw, "=")
-		attributeKey = strings.TrimSpace(attributeKey)
-		if !found || attributeKey == "" {
-			return nil, fmt.Errorf("invalid 'attr' filter %q; expected key=value", raw)
+	filters := make(map[string]string, len(rawValues))
+	for _, raw := range rawValues {
+		filterKey, filterValue, found := strings.Cut(raw, "=")
+		filterKey = strings.TrimSpace(filterKey)
+		if !found || filterKey == "" {
+			return nil, fmt.Errorf("invalid '%s' filter %q; expected key=value", paramName, raw)
 		}
-		attributes[attributeKey] = attributeValue
+		filters[filterKey] = filterValue
 	}
-	return attributes, nil
+	return filters, nil
 }
 
 func matchesLogQuery(record model.LogRecord, query model.LogQuery, resolvedProjectID string) bool {
