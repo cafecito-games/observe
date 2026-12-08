@@ -288,7 +288,7 @@ func (v *openAPIContractValidator) validateJSONResponse(
 	endpoint := strings.ToUpper(method) + " " + pathTemplate
 	if statusCode >= http.StatusBadRequest && headers != nil &&
 		strings.HasPrefix(strings.ToLower(headers.Get("Content-Type")), "application/problem+json") {
-		responseSpec, _, err := v.resolveResponse(method, pathTemplate, statusCode)
+		compiledSchema, responseSpec, err := v.compiledResponseSchema(method, pathTemplate, statusCode, "application/problem+json")
 		if err != nil {
 			return err
 		}
@@ -296,6 +296,13 @@ func (v *openAPIContractValidator) validateJSONResponse(
 			if headerSpec.Required && headers.Get(headerName) == "" {
 				return fmt.Errorf("%s (status %d): missing required response header %q", endpoint, statusCode, headerName)
 			}
+		}
+		instance, err := jsonschema.UnmarshalJSON(bytes.NewReader(body))
+		if err != nil {
+			return fmt.Errorf("%s (status %d): JSON path $: invalid JSON response body (%v): %s", endpoint, statusCode, err, string(body))
+		}
+		if err := compiledSchema.Validate(instance); err != nil {
+			return formatContractValidationError(endpoint, statusCode, err)
 		}
 		return validateProblemDetailsResponse(endpoint, statusCode, body)
 	}
@@ -470,30 +477,36 @@ func escapeJSONPointerToken(token string) string {
 }
 
 type populatedContractFixture struct {
-	queryBaseURL      string
-	queryToken        string
-	groupID           string
-	gameEventID       string
-	godotEventID      string
-	simpleEventID     string
-	attachmentName    string
-	attachmentBytes   []byte
-	attachmentSHA256  string
-	traceID           string
-	windowFromRFC3339 string
-	windowToRFC3339   string
-	windowFromNano    string
-	windowToNano      string
-	expectedLogCount  int
+	queryBaseURL         string
+	queryToken           string
+	adminToken           string
+	queryOnlyDeviceToken string
+	pushOnlyDeviceToken  string
+	groupID              string
+	gameEventID          string
+	godotEventID         string
+	simpleEventID        string
+	attachmentName       string
+	attachmentBytes      []byte
+	attachmentSHA256     string
+	traceID              string
+	windowFromRFC3339    string
+	windowToRFC3339      string
+	windowFromNano       string
+	windowToNano         string
+	expectedLogCount     int
 }
 
 func startPopulatedContractServer(t *testing.T) populatedContractFixture {
 	t.Helper()
 
 	const (
-		gameKey    = "11111111111111111111111111111111"
-		clientKey  = "22222222222222222222222222222222"
-		queryToken = "contract-query-token"
+		gameKey            = "11111111111111111111111111111111"
+		clientKey          = "22222222222222222222222222222222"
+		queryToken         = "contract-query-token"
+		adminToken         = "contract-admin-token"
+		advertisedURL      = "https://observe.contract.example:8443"
+		certFingerprintHex = "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 	)
 
 	testConfig := &config.Config{
@@ -501,6 +514,9 @@ func startPopulatedContractServer(t *testing.T) populatedContractFixture {
 			IngestAddr:         "127.0.0.1:0",
 			QueryAddr:          "127.0.0.1:0",
 			QueryToken:         queryToken,
+			AdminToken:         adminToken,
+			AdvertiseURL:       advertisedURL,
+			TLSCertFingerprint: certFingerprintHex,
 			MaxEnvelopeBytes:   config.DefaultMaxEnvelopeBytes,
 			MaxAttachmentBytes: config.DefaultMaxAttachmentBytes,
 			QueueSize:          256,
@@ -746,37 +762,47 @@ func startPopulatedContractServer(t *testing.T) populatedContractFixture {
 		targetGroupID = issues[0].GroupID
 	}
 
+	queryOnlyDevice := enrollDeviceWithGrants(t, store, "contract-query-only", []string{model.DeviceGrantQuery})
+	pushOnlyDevice := enrollDeviceWithGrants(t, store, "contract-push-only", []string{model.DeviceGrantAlertPush})
+
 	digest := sha256.Sum256(minidumpBytes)
 	queryNow := time.Now().UTC()
 
 	return populatedContractFixture{
-		queryBaseURL:      queryBaseURL,
-		queryToken:        queryToken,
-		groupID:           targetGroupID,
-		gameEventID:       gameEventID,
-		godotEventID:      godotEventID,
-		simpleEventID:     simpleEventID,
-		attachmentName:    "event.minidump",
-		attachmentBytes:   minidumpBytes,
-		attachmentSHA256:  hex.EncodeToString(digest[:]),
-		traceID:           traceID,
-		windowFromRFC3339: queryNow.Add(-15 * time.Minute).Format(time.RFC3339),
-		windowToRFC3339:   queryNow.Add(5 * time.Minute).Format(time.RFC3339),
-		windowFromNano:    queryNow.Add(-15 * time.Minute).Format(time.RFC3339Nano),
-		windowToNano:      queryNow.Add(5 * time.Minute).Format(time.RFC3339Nano),
-		expectedLogCount:  2,
+		queryBaseURL:         queryBaseURL,
+		queryToken:           queryToken,
+		adminToken:           adminToken,
+		queryOnlyDeviceToken: queryOnlyDevice.Token,
+		pushOnlyDeviceToken:  pushOnlyDevice.Token,
+		groupID:              targetGroupID,
+		gameEventID:          gameEventID,
+		godotEventID:         godotEventID,
+		simpleEventID:        simpleEventID,
+		attachmentName:       "event.minidump",
+		attachmentBytes:      minidumpBytes,
+		attachmentSHA256:     hex.EncodeToString(digest[:]),
+		traceID:              traceID,
+		windowFromRFC3339:    queryNow.Add(-15 * time.Minute).Format(time.RFC3339),
+		windowToRFC3339:      queryNow.Add(5 * time.Minute).Format(time.RFC3339),
+		windowFromNano:       queryNow.Add(-15 * time.Minute).Format(time.RFC3339Nano),
+		windowToNano:         queryNow.Add(5 * time.Minute).Format(time.RFC3339Nano),
+		expectedLogCount:     2,
 	}
 }
 
-func startEmptyContractServer(t *testing.T) (string, string) {
+func startEmptyContractServer(t *testing.T) (string, string, string) {
 	t.Helper()
 
-	const queryToken = "empty-contract-query-token"
+	const (
+		queryToken = "empty-contract-query-token"
+		adminToken = "empty-contract-admin-token"
+	)
 	testConfig := &config.Config{
 		Server: config.ServerConfig{
 			IngestAddr:         "127.0.0.1:0",
 			QueryAddr:          "127.0.0.1:0",
 			QueryToken:         queryToken,
+			AdminToken:         adminToken,
 			MaxEnvelopeBytes:   config.DefaultMaxEnvelopeBytes,
 			MaxAttachmentBytes: config.DefaultMaxAttachmentBytes,
 			QueueSize:          64,
@@ -791,7 +817,7 @@ func startEmptyContractServer(t *testing.T) (string, string) {
 	}
 
 	testServer, _ := startTestServer(t, testConfig)
-	return "http://" + testServer.QueryAddr(), queryToken
+	return "http://" + testServer.QueryAddr(), queryToken, adminToken
 }
 
 func executeHTTPRequest(
@@ -800,6 +826,24 @@ func executeHTTPRequest(
 	method string,
 	targetURL string,
 	token string,
+	requestBody []byte,
+) (int, http.Header, []byte) {
+	t.Helper()
+
+	contentType := ""
+	if requestBody != nil {
+		contentType = "application/json"
+	}
+	return executeHTTPRequestWithContentType(t, httpClient, method, targetURL, token, contentType, requestBody)
+}
+
+func executeHTTPRequestWithContentType(
+	t *testing.T,
+	httpClient *http.Client,
+	method string,
+	targetURL string,
+	token string,
+	contentType string,
 	requestBody []byte,
 ) (int, http.Header, []byte) {
 	t.Helper()
@@ -814,8 +858,8 @@ func executeHTTPRequest(
 	if token != "" {
 		request.Header.Set("Authorization", "Bearer "+token)
 	}
-	if requestBody != nil {
-		request.Header.Set("Content-Type", "application/json")
+	if contentType != "" {
+		request.Header.Set("Content-Type", contentType)
 	}
 
 	response, err := httpClient.Do(request)
@@ -827,13 +871,129 @@ func executeHTTPRequest(
 	return response.StatusCode, response.Header.Clone(), responseBody
 }
 
+func TestOpenAPISpecUpToDate(t *testing.T) {
+	t.Parallel()
+
+	specPath := filepath.Join("..", "..", "docs", "api", "openapi.yaml")
+	diskBytes, err := os.ReadFile(specPath)
+	require.NoError(t, err, "read checked-in OpenAPI specification %s", specPath)
+
+	generatedFirst, err := QueryOpenAPIYAML()
+	require.NoError(t, err, "generate OpenAPI YAML (first pass)")
+	generatedSecond, err := QueryOpenAPIYAML()
+	require.NoError(t, err, "generate OpenAPI YAML (second pass)")
+
+	assert.Equal(t, generatedFirst, generatedSecond, "QueryOpenAPIYAML() must be byte-for-byte deterministic")
+	assert.Equal(t, string(generatedFirst), string(diskBytes), "docs/api/openapi.yaml has drifted from Huma v2 handlers; run `task openapi:gen`")
+
+	assert.True(t, strings.HasPrefix(string(diskBytes), openAPIGeneratedHeader), "missing generated-file header comment")
+	assert.True(t, strings.HasSuffix(string(diskBytes), "\n"), "OpenAPI YAML must end with a newline")
+	assert.False(t, strings.HasSuffix(string(diskBytes), "\n\n"), "OpenAPI YAML must end with a single trailing newline")
+
+	var parsedDocument map[string]any
+	require.NoError(t, yaml.Unmarshal(diskBytes, &parsedDocument))
+	assert.Equal(t, "3.1.0", parsedDocument["openapi"])
+
+	components, ok := parsedDocument["components"].(map[string]any)
+	require.True(t, ok, "missing components section")
+	securitySchemes, ok := components["securitySchemes"].(map[string]any)
+	require.True(t, ok, "missing securitySchemes")
+	bearerAuth, ok := securitySchemes["bearerAuth"].(map[string]any)
+	require.True(t, ok, "missing bearerAuth security scheme")
+	assert.Equal(t, "http", bearerAuth["type"])
+	assert.Equal(t, "bearer", bearerAuth["scheme"])
+
+	topSecurity, ok := parsedDocument["security"].([]any)
+	require.True(t, ok, "missing top-level security requirement")
+	require.Len(t, topSecurity, 1)
+
+	paths, ok := parsedDocument["paths"].(map[string]any)
+	require.True(t, ok, "missing paths object")
+
+	expectedPublicOperations := map[string]bool{
+		"GET /v1/healthz":       true,
+		"GET /v1/readyz":        true,
+		"POST /v1/enroll/claim": true,
+	}
+	operationIDs := make(map[string]string)
+	for pathTemplate, rawPathItem := range paths {
+		assert.False(t, strings.HasPrefix(pathTemplate, "/prom/"), "unexpected Prometheus path %s", pathTemplate)
+		assert.False(t, strings.HasPrefix(pathTemplate, "/loki/"), "unexpected Loki path %s", pathTemplate)
+		assert.NotEqual(t, "/v1/logs/tail", pathTemplate, "unexpected SSE tail path")
+
+		pathItem, isMap := rawPathItem.(map[string]any)
+		require.True(t, isMap, "path item %s must be an object", pathTemplate)
+		for methodKey, rawOperation := range pathItem {
+			upperMethod := strings.ToUpper(methodKey)
+			if !isHTTPMethod(upperMethod) {
+				continue
+			}
+			operation, isOpMap := rawOperation.(map[string]any)
+			require.True(t, isOpMap, "operation %s %s must be an object", upperMethod, pathTemplate)
+
+			operationID, _ := operation["operationId"].(string)
+			require.NotEmpty(t, operationID, "operation %s %s missing operationId", upperMethod, pathTemplate)
+			if previousEndpoint, duplicate := operationIDs[operationID]; duplicate {
+				require.Failf(t, "duplicate operationId", "operationId %q used by both %s and %s %s", operationID, previousEndpoint, upperMethod, pathTemplate)
+			}
+			operationIDs[operationID] = upperMethod + " " + pathTemplate
+
+			endpointKey := upperMethod + " " + pathTemplate
+			securityValue, hasSecurityOverride := operation["security"]
+			if expectedPublicOperations[endpointKey] {
+				require.True(t, hasSecurityOverride, "public operation %s must set security: []", endpointKey)
+				assert.Empty(t, securityValue, "public operation %s must have empty security array", endpointKey)
+			} else {
+				assert.False(t, hasSecurityOverride, "protected operation %s should inherit top-level bearerAuth", endpointKey)
+			}
+		}
+	}
+	assert.Len(t, operationIDs, 29, "expected all 29 Huma Query API operations in docs/api/openapi.yaml")
+
+	verifyAllRefsResolve(t, parsedDocument, parsedDocument, "$")
+}
+
+func verifyAllRefsResolve(t *testing.T, root map[string]any, current any, path string) {
+	t.Helper()
+
+	switch typed := current.(type) {
+	case map[string]any:
+		if rawRef, ok := typed["$ref"]; ok {
+			refString, isString := rawRef.(string)
+			require.True(t, isString, "non-string $ref at %s", path)
+			require.True(t, strings.HasPrefix(refString, "#/"), "unsupported non-local $ref %q at %s", refString, path)
+			target := any(root)
+			for token := range strings.SplitSeq(strings.TrimPrefix(refString, "#/"), "/") {
+				unescaped := strings.NewReplacer("~1", "/", "~0", "~").Replace(token)
+				targetMap, isMap := target.(map[string]any)
+				require.True(t, isMap, "cannot traverse $ref %q at %s", refString, path)
+				next, exists := targetMap[unescaped]
+				require.True(t, exists, "unresolved $ref %q at %s", refString, path)
+				target = next
+			}
+		}
+		for key, child := range typed {
+			verifyAllRefsResolve(t, root, child, path+"."+key)
+		}
+	case []any:
+		for index, child := range typed {
+			verifyAllRefsResolve(t, root, child, fmt.Sprintf("%s[%d]", path, index))
+		}
+	}
+}
+
 func TestOpenAPIContractLiveResponses(t *testing.T) {
 	t.Parallel()
 
 	validator := loadOpenAPIContract(t, filepath.Join("..", "..", "docs", "api", "openapi.yaml"))
 	populated := startPopulatedContractServer(t)
-	emptyBaseURL, emptyToken := startEmptyContractServer(t)
+	emptyBaseURL, emptyToken, emptyAdminToken := startEmptyContractServer(t)
 	httpClient := &http.Client{Timeout: 10 * time.Second}
+
+	disabledAdminCfg := newTestConfig(t)
+	disabledAdminCfg.Server.AdminToken = ""
+	disabledAdminServer, _ := startTestServer(t, disabledAdminCfg)
+	disabledAdminBaseURL := "http://" + disabledAdminServer.QueryAddr()
 
 	type coverageRecord struct {
 		populated bool
@@ -1310,6 +1470,391 @@ func TestOpenAPIContractLiveResponses(t *testing.T) {
 
 		assertJSONContract(t, "error-400-bad-limit", http.MethodGet, "/v1/alerts", populated.queryBaseURL, "/v1/alerts?limit=-1", populated.queryToken, nil, http.StatusBadRequest)
 		assertJSONContract(t, "error-401", http.MethodGet, "/v1/alerts", populated.queryBaseURL, "/v1/alerts", "", nil, http.StatusUnauthorized)
+		assertJSONContract(t, "error-403-missing-query-grant", http.MethodGet, "/v1/alerts", populated.queryBaseURL, "/v1/alerts", populated.pushOnlyDeviceToken, nil, http.StatusForbidden)
+		assertJSONContract(t, "error-403-missing-issue-status-grant", http.MethodPatch, "/v1/issues/{group_id}", populated.queryBaseURL, "/v1/issues/"+url.PathEscape(populated.groupID), populated.queryOnlyDeviceToken, []byte(`{"status":"resolved"}`), http.StatusForbidden)
+	})
+
+	assertJSONContractWithHeaders := func(
+		t *testing.T,
+		shape string,
+		method string,
+		pathTemplate string,
+		baseURL string,
+		requestPathAndQuery string,
+		token string,
+		contentType string,
+		requestBody []byte,
+		expectedStatus int,
+	) (http.Header, []byte) {
+		t.Helper()
+
+		statusCode, headers, body := executeHTTPRequestWithContentType(
+			t,
+			httpClient,
+			method,
+			baseURL+requestPathAndQuery,
+			token,
+			contentType,
+			requestBody,
+		)
+		require.Equal(
+			t,
+			expectedStatus,
+			statusCode,
+			"%s %s (%s): unexpected HTTP status %d (body: %s)",
+			method,
+			pathTemplate,
+			shape,
+			statusCode,
+			string(body),
+		)
+		require.NoError(
+			t,
+			validator.validateJSONResponse(method, pathTemplate, statusCode, headers, body),
+			"%s %s (%s) failed OpenAPI response validation",
+			method,
+			pathTemplate,
+			shape,
+		)
+		if shape == "populated" || shape == "empty" {
+			markCovered(method, pathTemplate, shape)
+		}
+		return headers, body
+	}
+
+	t.Run("POST /v1/alerts/{rule_id}/test", func(t *testing.T) {
+		populatedBody := assertJSONContract(t, "populated", http.MethodPost, "/v1/alerts/{rule_id}/test", populated.queryBaseURL, "/v1/alerts/slow-tick-p99/test", populated.queryToken, nil, http.StatusOK)
+		var testResult testAlertResponse
+		require.NoError(t, json.Unmarshal(populatedBody, &testResult))
+		assert.Equal(t, "ok", testResult.Status)
+		assert.Equal(t, "slow-tick-p99", testResult.RuleID)
+
+		assertJSONContract(t, "empty", http.MethodPost, "/v1/alerts/{rule_id}/test", emptyBaseURL, "/v1/alerts/missing-rule/test", emptyToken, nil, http.StatusServiceUnavailable)
+		assertJSONContract(t, "error-400", http.MethodPost, "/v1/alerts/{rule_id}/test", populated.queryBaseURL, "/v1/alerts/%20/test", populated.queryToken, nil, http.StatusBadRequest)
+		assertJSONContract(t, "error-401", http.MethodPost, "/v1/alerts/{rule_id}/test", populated.queryBaseURL, "/v1/alerts/slow-tick-p99/test", "", nil, http.StatusUnauthorized)
+		assertJSONContract(t, "error-404", http.MethodPost, "/v1/alerts/{rule_id}/test", populated.queryBaseURL, "/v1/alerts/does-not-exist/test", populated.queryToken, nil, http.StatusNotFound)
+
+		badGatewayConfig := newTestConfig(t)
+		badGatewayConfig.Alerts = config.AlertsConfig{
+			EvalInterval: time.Hour,
+			Notifiers: map[string]config.NotifierConfig{
+				"broken": {Type: "noop", Default: true},
+			},
+			Rules: []config.AlertRuleEntry{
+				{ID: "broken-rule", Type: "new_issue", Severity: "warning", Notify: "broken"},
+			},
+		}
+		badGatewayStore, err := storage.Open(badGatewayConfig.Storage, badGatewayConfig.Projects)
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = badGatewayStore.Close() })
+		failingRegistry, err := alerts.NewStaticNotifierRegistry("broken", map[string]alerts.Notifier{
+			"broken": failingNotifier{err: errors.New("discord upstream timeout")},
+		})
+		require.NoError(t, err)
+		failingEvaluator := alerts.NewEvaluator(badGatewayConfig.Alerts, badGatewayStore, badGatewayStore, failingRegistry)
+		badGatewayServer, err := New(badGatewayConfig, badGatewayStore, WithEvaluator(failingEvaluator))
+		require.NoError(t, err)
+		require.NoError(t, badGatewayServer.Start(t.Context()))
+		t.Cleanup(func() {
+			shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			_ = badGatewayServer.Shutdown(shutdownCtx)
+		})
+		assertJSONContract(t, "error-502", http.MethodPost, "/v1/alerts/{rule_id}/test", "http://"+badGatewayServer.QueryAddr(), "/v1/alerts/broken-rule/test", badGatewayConfig.Server.QueryToken, nil, http.StatusBadGateway)
+	})
+
+	t.Run("PUT /v1/alerts/rulesets/{name}", func(t *testing.T) {
+		submissionPayload, err := json.Marshal(putAlertRuleSetRequest{
+			RuleSet: "contract-rules",
+			Source:  "contract-test@local",
+			Rules: []config.AlertRuleEntry{
+				{
+					ID:             "high-tick",
+					Type:           "metric_threshold",
+					Severity:       "critical",
+					Project:        "game-server",
+					Metric:         "game.tick.duration_ms",
+					Agg:            "p99",
+					Window:         5 * time.Minute,
+					Where:          map[string]string{"service": "gameserver"},
+					GroupBy:        []string{"server_id"},
+					Op:             ">",
+					Threshold:      50,
+					RepeatInterval: time.Hour,
+					NotifyResolved: true,
+					Notify:         "default",
+				},
+				{
+					ID:             "error-burst",
+					Type:           "log_rate",
+					Severity:       "warning",
+					Project:        "game-server",
+					Levels:         []string{"error"},
+					Window:         5 * time.Minute,
+					Op:             ">",
+					Threshold:      10,
+					RepeatInterval: time.Hour,
+				},
+				{
+					ID:   "fresh-crash",
+					Type: "new_issue",
+				},
+			},
+		})
+		require.NoError(t, err)
+
+		populatedBody := assertJSONContract(t, "populated", http.MethodPut, "/v1/alerts/rulesets/{name}", populated.queryBaseURL, "/v1/alerts/rulesets/contract-rules", populated.adminToken, submissionPayload, http.StatusOK)
+		var putResult alertRuleSetPutResponse
+		require.NoError(t, json.Unmarshal(populatedBody, &putResult))
+		assert.Equal(t, "contract-rules", putResult.RuleSet)
+		assert.Equal(t, int64(1), putResult.Revision)
+		assert.Equal(t, []string{"error-burst", "fresh-crash", "high-tick"}, putResult.Created)
+
+		emptySubmissionBody := assertJSONContract(t, "empty", http.MethodPut, "/v1/alerts/rulesets/{name}", emptyBaseURL, "/v1/alerts/rulesets/empty-preview?dry_run=true&prune=false", emptyAdminToken, []byte(`{"rules":[]}`), http.StatusOK)
+		var emptyPutResult alertRuleSetPutResponse
+		require.NoError(t, json.Unmarshal(emptySubmissionBody, &emptyPutResult))
+		assert.True(t, emptyPutResult.DryRun)
+		assert.Empty(t, emptyPutResult.Created)
+
+		assertJSONContract(t, "error-400-invalid-name", http.MethodPut, "/v1/alerts/rulesets/{name}", populated.queryBaseURL, "/v1/alerts/rulesets/Invalid_Name", populated.adminToken, []byte(`{"rules":[]}`), http.StatusBadRequest)
+		assertJSONContract(t, "error-400-malformed-json", http.MethodPut, "/v1/alerts/rulesets/{name}", populated.queryBaseURL, "/v1/alerts/rulesets/contract-rules", populated.adminToken, []byte(`{bad`), http.StatusBadRequest)
+		assertJSONContract(t, "error-401", http.MethodPut, "/v1/alerts/rulesets/{name}", populated.queryBaseURL, "/v1/alerts/rulesets/contract-rules", "", []byte(`{"rules":[]}`), http.StatusUnauthorized)
+		assertJSONContract(t, "error-403", http.MethodPut, "/v1/alerts/rulesets/{name}", populated.queryBaseURL, "/v1/alerts/rulesets/contract-rules", populated.queryToken, []byte(`{"rules":[]}`), http.StatusForbidden)
+		assertJSONContract(t, "error-413", http.MethodPut, "/v1/alerts/rulesets/{name}", populated.queryBaseURL, "/v1/alerts/rulesets/contract-rules", populated.adminToken, bytes.Repeat([]byte(" "), maxQueryPatchBodyBytes+1), http.StatusRequestEntityTooLarge)
+		assertJSONContractWithHeaders(t, "error-415", http.MethodPut, "/v1/alerts/rulesets/{name}", populated.queryBaseURL, "/v1/alerts/rulesets/contract-rules", populated.adminToken, "text/plain", []byte(`{"rules":[]}`), http.StatusUnsupportedMediaType)
+
+		unknownNotifierBody, err := json.Marshal(putAlertRuleSetRequest{
+			Rules: []config.AlertRuleEntry{
+				{ID: "bad-notifier-rule", Type: "new_issue", Notify: "missing-destination"},
+			},
+		})
+		require.NoError(t, err)
+		unknownNotifierResponse := assertJSONContract(t, "error-422-unknown-notifier", http.MethodPut, "/v1/alerts/rulesets/{name}", populated.queryBaseURL, "/v1/alerts/rulesets/contract-rules", populated.adminToken, unknownNotifierBody, http.StatusUnprocessableEntity)
+		var problem unknownNotifierProblem
+		require.NoError(t, json.Unmarshal(unknownNotifierResponse, &problem))
+		assert.Equal(t, []string{"default"}, problem.ValidNotifiers)
+
+		assertJSONContract(t, "error-501", http.MethodPut, "/v1/alerts/rulesets/{name}", disabledAdminBaseURL, "/v1/alerts/rulesets/contract-rules", disabledAdminCfg.Server.QueryToken, []byte(`{"rules":[]}`), http.StatusNotImplemented)
+
+		collisionConfig := newTestConfig(t)
+		collisionConfig.Server.AdminToken = "collision-admin-token"
+		collisionConfig.Alerts.Rules = []config.AlertRuleEntry{
+			{ID: "contract-rules/collide", Type: "new_issue", Severity: "warning"},
+		}
+		collisionServer, _ := startTestServer(t, collisionConfig)
+		assertJSONContract(t, "error-409", http.MethodPut, "/v1/alerts/rulesets/{name}", "http://"+collisionServer.QueryAddr(), "/v1/alerts/rulesets/contract-rules", collisionConfig.Server.AdminToken, []byte(`{"rules":[{"id":"collide","type":"new_issue"}]}`), http.StatusConflict)
+	})
+
+	t.Run("GET /v1/alerts/rulesets", func(t *testing.T) {
+		populatedBody := assertJSONContract(t, "populated", http.MethodGet, "/v1/alerts/rulesets", populated.queryBaseURL, "/v1/alerts/rulesets", populated.queryToken, nil, http.StatusOK)
+		var listResult alertRuleSetListResponse
+		require.NoError(t, json.Unmarshal(populatedBody, &listResult))
+		require.Len(t, listResult.RuleSets, 1)
+		assert.Equal(t, "contract-rules", listResult.RuleSets[0].Name)
+		assert.Equal(t, 3, listResult.RuleSets[0].RuleCount)
+
+		emptyBody := assertJSONContract(t, "empty", http.MethodGet, "/v1/alerts/rulesets", emptyBaseURL, "/v1/alerts/rulesets", emptyToken, nil, http.StatusOK)
+		var emptyList alertRuleSetListResponse
+		require.NoError(t, json.Unmarshal(emptyBody, &emptyList))
+		assert.Empty(t, emptyList.RuleSets)
+
+		assertJSONContract(t, "error-401", http.MethodGet, "/v1/alerts/rulesets", populated.queryBaseURL, "/v1/alerts/rulesets", "", nil, http.StatusUnauthorized)
+	})
+
+	t.Run("GET /v1/alerts/rulesets/{name}", func(t *testing.T) {
+		populatedBody := assertJSONContract(t, "populated", http.MethodGet, "/v1/alerts/rulesets/{name}", populated.queryBaseURL, "/v1/alerts/rulesets/contract-rules", populated.queryToken, nil, http.StatusOK)
+		var ruleSet model.AlertRuleSet
+		require.NoError(t, json.Unmarshal(populatedBody, &ruleSet))
+		assert.Equal(t, "contract-rules", ruleSet.Name)
+		require.Len(t, ruleSet.Rules, 3)
+
+		assertJSONContract(t, "empty", http.MethodGet, "/v1/alerts/rulesets/{name}", emptyBaseURL, "/v1/alerts/rulesets/missing-ruleset", emptyToken, nil, http.StatusNotFound)
+		assertJSONContract(t, "error-400", http.MethodGet, "/v1/alerts/rulesets/{name}", populated.queryBaseURL, "/v1/alerts/rulesets/%20", populated.queryToken, nil, http.StatusBadRequest)
+		assertJSONContract(t, "error-401", http.MethodGet, "/v1/alerts/rulesets/{name}", populated.queryBaseURL, "/v1/alerts/rulesets/contract-rules", "", nil, http.StatusUnauthorized)
+		assertJSONContract(t, "error-404", http.MethodGet, "/v1/alerts/rulesets/{name}", populated.queryBaseURL, "/v1/alerts/rulesets/does-not-exist", populated.queryToken, nil, http.StatusNotFound)
+	})
+
+	t.Run("DELETE /v1/alerts/rulesets/{name}", func(t *testing.T) {
+		populatedBody := assertJSONContract(t, "populated", http.MethodDelete, "/v1/alerts/rulesets/{name}", populated.queryBaseURL, "/v1/alerts/rulesets/contract-rules", populated.adminToken, nil, http.StatusOK)
+		var deleteResult alertRuleSetDeleteResponse
+		require.NoError(t, json.Unmarshal(populatedBody, &deleteResult))
+		assert.Equal(t, "contract-rules", deleteResult.RuleSet)
+		assert.Equal(t, []string{"error-burst", "fresh-crash", "high-tick"}, deleteResult.Deleted)
+
+		assertJSONContract(t, "empty", http.MethodDelete, "/v1/alerts/rulesets/{name}", emptyBaseURL, "/v1/alerts/rulesets/missing-ruleset", emptyAdminToken, nil, http.StatusNotFound)
+		assertJSONContract(t, "error-400", http.MethodDelete, "/v1/alerts/rulesets/{name}", populated.queryBaseURL, "/v1/alerts/rulesets/%20", populated.adminToken, nil, http.StatusBadRequest)
+		assertJSONContract(t, "error-401", http.MethodDelete, "/v1/alerts/rulesets/{name}", populated.queryBaseURL, "/v1/alerts/rulesets/contract-rules", "", nil, http.StatusUnauthorized)
+		assertJSONContract(t, "error-403", http.MethodDelete, "/v1/alerts/rulesets/{name}", populated.queryBaseURL, "/v1/alerts/rulesets/contract-rules", populated.queryToken, nil, http.StatusForbidden)
+		assertJSONContract(t, "error-404", http.MethodDelete, "/v1/alerts/rulesets/{name}", populated.queryBaseURL, "/v1/alerts/rulesets/contract-rules", populated.adminToken, nil, http.StatusNotFound)
+		assertJSONContract(t, "error-501", http.MethodDelete, "/v1/alerts/rulesets/{name}", disabledAdminBaseURL, "/v1/alerts/rulesets/contract-rules", disabledAdminCfg.Server.QueryToken, nil, http.StatusNotImplemented)
+	})
+
+	t.Run("GET /v1/alerts/notifiers", func(t *testing.T) {
+		populatedBody := assertJSONContract(t, "populated", http.MethodGet, "/v1/alerts/notifiers", populated.queryBaseURL, "/v1/alerts/notifiers", populated.queryToken, nil, http.StatusOK)
+		var notifiersResult alertNotifierListResponse
+		require.NoError(t, json.Unmarshal(populatedBody, &notifiersResult))
+		require.Len(t, notifiersResult.Notifiers, 1)
+		assert.Equal(t, "default", notifiersResult.Notifiers[0].Name)
+		assert.True(t, notifiersResult.Notifiers[0].Default)
+
+		emptyBody := assertJSONContract(t, "empty", http.MethodGet, "/v1/alerts/notifiers", emptyBaseURL, "/v1/alerts/notifiers", emptyToken, nil, http.StatusOK)
+		var emptyNotifiers alertNotifierListResponse
+		require.NoError(t, json.Unmarshal(emptyBody, &emptyNotifiers))
+		assert.Empty(t, emptyNotifiers.Notifiers)
+
+		assertJSONContract(t, "error-401", http.MethodGet, "/v1/alerts/notifiers", populated.queryBaseURL, "/v1/alerts/notifiers", "", nil, http.StatusUnauthorized)
+	})
+
+	var enrolledPrimaryDevice model.EnrollClaimResponse
+	var enrolledSecondaryDevice model.EnrollClaimResponse
+
+	t.Run("POST /v1/enroll and POST /v1/enroll/claim", func(t *testing.T) {
+		enrollHeaders, enrollBody := assertJSONContractWithHeaders(t, "populated", http.MethodPost, "/v1/enroll", populated.queryBaseURL, "/v1/enroll", populated.adminToken, "application/json", []byte(`{"label":"Contract Phone"}`), http.StatusCreated)
+		assert.Equal(t, "no-store", enrollHeaders.Get("Cache-Control"))
+		var mintedPrimary model.EnrollResponse
+		require.NoError(t, json.Unmarshal(enrollBody, &mintedPrimary))
+		assert.Equal(t, "Contract Phone", mintedPrimary.Label)
+		assert.Equal(t, "https://observe.contract.example:8443", mintedPrimary.ServerURL)
+		assert.NotEmpty(t, mintedPrimary.CertFingerprint)
+
+		// Mint a second code on populated server so we can also exercise DELETE /v1/devices/{id}.
+		_, secondEnrollBody := assertJSONContractWithHeaders(t, "populated", http.MethodPost, "/v1/enroll", populated.queryBaseURL, "/v1/enroll", populated.adminToken, "application/json", []byte(`{"label":"Revoke Target"}`), http.StatusCreated)
+		var mintedSecondary model.EnrollResponse
+		require.NoError(t, json.Unmarshal(secondEnrollBody, &mintedSecondary))
+
+		emptyEnrollHeaders, emptyEnrollBody := assertJSONContractWithHeaders(t, "empty", http.MethodPost, "/v1/enroll", emptyBaseURL, "/v1/enroll", emptyAdminToken, "application/json", []byte(`{}`), http.StatusCreated)
+		assert.Equal(t, "no-store", emptyEnrollHeaders.Get("Cache-Control"))
+		var emptyMinted model.EnrollResponse
+		require.NoError(t, json.Unmarshal(emptyEnrollBody, &emptyMinted))
+		assert.Empty(t, emptyMinted.Label)
+		assert.Empty(t, emptyMinted.ServerURL)
+
+		assertJSONContract(t, "error-400", http.MethodPost, "/v1/enroll", populated.queryBaseURL, "/v1/enroll", populated.adminToken, []byte(`{"grants":["admin"]}`), http.StatusBadRequest)
+		assertJSONContract(t, "error-401", http.MethodPost, "/v1/enroll", populated.queryBaseURL, "/v1/enroll", "", []byte(`{}`), http.StatusUnauthorized)
+		assertJSONContract(t, "error-403", http.MethodPost, "/v1/enroll", populated.queryBaseURL, "/v1/enroll", populated.queryToken, []byte(`{}`), http.StatusForbidden)
+		assertJSONContract(t, "error-413", http.MethodPost, "/v1/enroll", populated.queryBaseURL, "/v1/enroll", populated.adminToken, bytes.Repeat([]byte(" "), maxQueryPatchBodyBytes+1), http.StatusRequestEntityTooLarge)
+		assertJSONContractWithHeaders(t, "error-415", http.MethodPost, "/v1/enroll", populated.queryBaseURL, "/v1/enroll", populated.adminToken, "text/plain", []byte(`{}`), http.StatusUnsupportedMediaType)
+		assertJSONContract(t, "error-501", http.MethodPost, "/v1/enroll", disabledAdminBaseURL, "/v1/enroll", disabledAdminCfg.Server.QueryToken, []byte(`{}`), http.StatusNotImplemented)
+
+		claimPayload, err := json.Marshal(model.EnrollClaimRequest{
+			Code:        mintedPrimary.Code,
+			DisplayName: "Contract Primary iPhone",
+		})
+		require.NoError(t, err)
+		claimHeaders, claimBody := assertJSONContractWithHeaders(t, "populated", http.MethodPost, "/v1/enroll/claim", populated.queryBaseURL, "/v1/enroll/claim", "", "application/json", claimPayload, http.StatusOK)
+		assert.Equal(t, "no-store", claimHeaders.Get("Cache-Control"))
+		require.NoError(t, json.Unmarshal(claimBody, &enrolledPrimaryDevice))
+		assert.NotEmpty(t, enrolledPrimaryDevice.Token)
+
+		secondClaimPayload, err := json.Marshal(model.EnrollClaimRequest{
+			Code:        mintedSecondary.Code,
+			DisplayName: "Contract Secondary iPhone",
+		})
+		require.NoError(t, err)
+		_, secondClaimBody := assertJSONContractWithHeaders(t, "populated", http.MethodPost, "/v1/enroll/claim", populated.queryBaseURL, "/v1/enroll/claim", "", "application/json", secondClaimPayload, http.StatusOK)
+		require.NoError(t, json.Unmarshal(secondClaimBody, &enrolledSecondaryDevice))
+
+		// Trigger an authenticated request from primary device so last_seen_at is populated in GET /v1/devices.
+		assertJSONContract(t, "device-auth-touch", http.MethodGet, "/v1/healthz", populated.queryBaseURL, "/v1/healthz", "", nil, http.StatusOK)
+		assertJSONContract(t, "device-auth-touch", http.MethodGet, "/v1/stats", populated.queryBaseURL, "/v1/stats", enrolledPrimaryDevice.Token, nil, http.StatusOK)
+
+		assertJSONContract(t, "empty", http.MethodPost, "/v1/enroll/claim", emptyBaseURL, "/v1/enroll/claim", "", []byte(`{"code":"missing-code","display_name":"Missing"}`), http.StatusUnauthorized)
+		assertJSONContract(t, "error-400", http.MethodPost, "/v1/enroll/claim", populated.queryBaseURL, "/v1/enroll/claim", "", []byte(`{"code":"","display_name":"Phone"}`), http.StatusBadRequest)
+		assertJSONContract(t, "error-401-replay", http.MethodPost, "/v1/enroll/claim", populated.queryBaseURL, "/v1/enroll/claim", "", claimPayload, http.StatusUnauthorized)
+		assertJSONContract(t, "error-413", http.MethodPost, "/v1/enroll/claim", populated.queryBaseURL, "/v1/enroll/claim", "", bytes.Repeat([]byte(" "), maxQueryPatchBodyBytes+1), http.StatusRequestEntityTooLarge)
+		assertJSONContractWithHeaders(t, "error-415", http.MethodPost, "/v1/enroll/claim", populated.queryBaseURL, "/v1/enroll/claim", "", "text/plain", claimPayload, http.StatusUnsupportedMediaType)
+
+		rateLimitConfig := newTestConfig(t)
+		rateLimitServer, _ := startTestServer(t, rateLimitConfig)
+		rateLimitServer.claimLimiter = newIPRateLimiter(0.01, 1, 16, time.Minute, nil)
+		rateLimitBaseURL := "http://" + rateLimitServer.QueryAddr()
+		assertJSONContract(t, "rate-limit-warmup", http.MethodPost, "/v1/enroll/claim", rateLimitBaseURL, "/v1/enroll/claim", "", []byte(`{"code":"missing","display_name":"Phone"}`), http.StatusUnauthorized)
+		rateLimitHeaders, _ := assertJSONContractWithHeaders(t, "error-429", http.MethodPost, "/v1/enroll/claim", rateLimitBaseURL, "/v1/enroll/claim", "", "application/json", []byte(`{"code":"missing","display_name":"Phone"}`), http.StatusTooManyRequests)
+		assert.NotEmpty(t, rateLimitHeaders.Get("Retry-After"))
+	})
+
+	t.Run("POST /v1/devices/push and DELETE /v1/devices/push", func(t *testing.T) {
+		pushHeaders, pushBody := assertJSONContractWithHeaders(t, "populated", http.MethodPost, "/v1/devices/push", populated.queryBaseURL, "/v1/devices/push", enrolledPrimaryDevice.Token, "application/json", []byte(`{"push_token":"apns-contract-token","environment":"sandbox"}`), http.StatusOK)
+		assert.Equal(t, "no-store", pushHeaders.Get("Cache-Control"))
+		var pushResult model.DevicePushResponse
+		require.NoError(t, json.Unmarshal(pushBody, &pushResult))
+		assert.True(t, pushResult.Registered)
+		assert.Equal(t, model.PushEnvironmentSandbox, pushResult.Environment)
+
+		// Clearing via POST with empty push_token also matches the schema (environment omitted).
+		clearViaPostBody := assertJSONContract(t, "populated", http.MethodPost, "/v1/devices/push", populated.queryBaseURL, "/v1/devices/push", enrolledPrimaryDevice.Token, []byte(`{"push_token":""}`), http.StatusOK)
+		var clearedViaPostResult model.DevicePushResponse
+		require.NoError(t, json.Unmarshal(clearViaPostBody, &clearedViaPostResult))
+		assert.False(t, clearedViaPostResult.Registered)
+		assert.Empty(t, clearedViaPostResult.Environment)
+
+		// Re-register with production environment before exercising DELETE /v1/devices/push.
+		reRegisterBody := assertJSONContract(t, "populated", http.MethodPost, "/v1/devices/push", populated.queryBaseURL, "/v1/devices/push", enrolledPrimaryDevice.Token, []byte(`{"push_token":"apns-contract-token-prod","environment":"production"}`), http.StatusOK)
+		var reRegisterResult model.DevicePushResponse
+		require.NoError(t, json.Unmarshal(reRegisterBody, &reRegisterResult))
+		assert.True(t, reRegisterResult.Registered)
+		assert.Equal(t, model.PushEnvironmentProduction, reRegisterResult.Environment)
+
+		assertJSONContract(t, "empty", http.MethodPost, "/v1/devices/push", emptyBaseURL, "/v1/devices/push", "", []byte(`{"push_token":""}`), http.StatusUnauthorized)
+		assertJSONContract(t, "error-400", http.MethodPost, "/v1/devices/push", populated.queryBaseURL, "/v1/devices/push", enrolledPrimaryDevice.Token, []byte(`{"push_token":"apns-contract-token","environment":"staging"}`), http.StatusBadRequest)
+		assertJSONContract(t, "error-401", http.MethodPost, "/v1/devices/push", populated.queryBaseURL, "/v1/devices/push", populated.queryToken, []byte(`{"push_token":"apns-contract-token","environment":"sandbox"}`), http.StatusUnauthorized)
+		assertJSONContract(t, "error-403", http.MethodPost, "/v1/devices/push", populated.queryBaseURL, "/v1/devices/push", populated.queryOnlyDeviceToken, []byte(`{"push_token":"apns-contract-token","environment":"sandbox"}`), http.StatusForbidden)
+		assertJSONContract(t, "error-413", http.MethodPost, "/v1/devices/push", populated.queryBaseURL, "/v1/devices/push", enrolledPrimaryDevice.Token, bytes.Repeat([]byte(" "), maxQueryPatchBodyBytes+1), http.StatusRequestEntityTooLarge)
+		assertJSONContractWithHeaders(t, "error-415", http.MethodPost, "/v1/devices/push", populated.queryBaseURL, "/v1/devices/push", enrolledPrimaryDevice.Token, "text/plain", []byte(`{"push_token":"apns-contract-token","environment":"sandbox"}`), http.StatusUnsupportedMediaType)
+
+		clearHeaders, clearBody := assertJSONContractWithHeaders(t, "populated", http.MethodDelete, "/v1/devices/push", populated.queryBaseURL, "/v1/devices/push", enrolledPrimaryDevice.Token, "", nil, http.StatusOK)
+		assert.Equal(t, "no-store", clearHeaders.Get("Cache-Control"))
+		var clearResult model.DevicePushResponse
+		require.NoError(t, json.Unmarshal(clearBody, &clearResult))
+		assert.False(t, clearResult.Registered)
+		assert.Empty(t, clearResult.Environment)
+
+		assertJSONContract(t, "empty", http.MethodDelete, "/v1/devices/push", emptyBaseURL, "/v1/devices/push", "", nil, http.StatusUnauthorized)
+		assertJSONContract(t, "error-401", http.MethodDelete, "/v1/devices/push", populated.queryBaseURL, "/v1/devices/push", populated.adminToken, nil, http.StatusUnauthorized)
+		assertJSONContract(t, "error-403", http.MethodDelete, "/v1/devices/push", populated.queryBaseURL, "/v1/devices/push", populated.queryOnlyDeviceToken, nil, http.StatusForbidden)
+	})
+
+	t.Run("DELETE /v1/devices/{id} and GET /v1/devices", func(t *testing.T) {
+		revokeHeaders, revokeBody := assertJSONContractWithHeaders(t, "populated", http.MethodDelete, "/v1/devices/{id}", populated.queryBaseURL, "/v1/devices/"+url.PathEscape(enrolledSecondaryDevice.DeviceID), populated.adminToken, "", nil, http.StatusOK)
+		assert.Equal(t, "no-store", revokeHeaders.Get("Cache-Control"))
+		var revokeResult deviceRevokeResponse
+		require.NoError(t, json.Unmarshal(revokeBody, &revokeResult))
+		assert.Equal(t, enrolledSecondaryDevice.DeviceID, revokeResult.DeviceID)
+		assert.True(t, revokeResult.Revoked)
+
+		assertJSONContract(t, "empty", http.MethodDelete, "/v1/devices/{id}", emptyBaseURL, "/v1/devices/nonexistent-device", emptyAdminToken, nil, http.StatusNotFound)
+		assertJSONContract(t, "error-400", http.MethodDelete, "/v1/devices/{id}", populated.queryBaseURL, "/v1/devices/%20", populated.adminToken, nil, http.StatusBadRequest)
+		assertJSONContract(t, "error-401", http.MethodDelete, "/v1/devices/{id}", populated.queryBaseURL, "/v1/devices/"+url.PathEscape(enrolledPrimaryDevice.DeviceID), "", nil, http.StatusUnauthorized)
+		assertJSONContract(t, "error-403", http.MethodDelete, "/v1/devices/{id}", populated.queryBaseURL, "/v1/devices/"+url.PathEscape(enrolledPrimaryDevice.DeviceID), populated.queryToken, nil, http.StatusForbidden)
+		assertJSONContract(t, "error-404", http.MethodDelete, "/v1/devices/{id}", populated.queryBaseURL, "/v1/devices/does-not-exist", populated.adminToken, nil, http.StatusNotFound)
+		assertJSONContract(t, "error-501", http.MethodDelete, "/v1/devices/{id}", disabledAdminBaseURL, "/v1/devices/any", disabledAdminCfg.Server.QueryToken, nil, http.StatusNotImplemented)
+
+		listHeaders, listBody := assertJSONContractWithHeaders(t, "populated", http.MethodGet, "/v1/devices", populated.queryBaseURL, "/v1/devices", populated.adminToken, "", nil, http.StatusOK)
+		assert.Equal(t, "no-store", listHeaders.Get("Cache-Control"))
+		var deviceList listDevicesResponse
+		require.NoError(t, json.Unmarshal(listBody, &deviceList))
+		require.GreaterOrEqual(t, len(deviceList.Devices), 4)
+		var sawLastSeen, sawRevoked bool
+		for _, device := range deviceList.Devices {
+			if device.ID == enrolledPrimaryDevice.DeviceID && device.LastSeenAt != nil {
+				sawLastSeen = true
+			}
+			if device.ID == enrolledSecondaryDevice.DeviceID && device.RevokedAt != nil {
+				sawRevoked = true
+			}
+		}
+		assert.True(t, sawLastSeen, "expected last_seen_at populated for active device")
+		assert.True(t, sawRevoked, "expected revoked_at populated for revoked device")
+
+		emptyHeaders, emptyBody := assertJSONContractWithHeaders(t, "empty", http.MethodGet, "/v1/devices", emptyBaseURL, "/v1/devices", emptyAdminToken, "", nil, http.StatusOK)
+		assert.Equal(t, "no-store", emptyHeaders.Get("Cache-Control"))
+		var emptyList listDevicesResponse
+		require.NoError(t, json.Unmarshal(emptyBody, &emptyList))
+		assert.Empty(t, emptyList.Devices)
+
+		assertJSONContract(t, "error-401", http.MethodGet, "/v1/devices", populated.queryBaseURL, "/v1/devices", "", nil, http.StatusUnauthorized)
+		assertJSONContract(t, "error-403", http.MethodGet, "/v1/devices", populated.queryBaseURL, "/v1/devices", populated.queryToken, nil, http.StatusForbidden)
+		assertJSONContract(t, "error-501", http.MethodGet, "/v1/devices", disabledAdminBaseURL, "/v1/devices", disabledAdminCfg.Server.QueryToken, nil, http.StatusNotImplemented)
 	})
 
 	t.Run("every documented OpenAPI operation was validated in both populated and empty shapes", func(t *testing.T) {

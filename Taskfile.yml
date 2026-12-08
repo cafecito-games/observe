@@ -254,9 +254,20 @@ tasks:
     cmds:
       - xcodegen generate
 
+  openapi:gen:
+    desc: Regenerate docs/api/openapi.yaml from the Huma v2 Query API
+    cmds:
+      - go run ./cmd/openapi-gen -out docs/api/openapi.yaml
+
+  openapi:check:
+    desc: Verify docs/api/openapi.yaml matches the Huma v2 Query API
+    cmds:
+      - go run ./cmd/openapi-gen -check docs/api/openapi.yaml
+
   ci:
     desc: Run all CI checks locally
     cmds:
+      - task: openapi:check
       - task: format:check
       - task: tidy:check
       - task: header:check

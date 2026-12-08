@@ -12,6 +12,7 @@ import (
 	"io"
 	"mime"
 	"net/http"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -189,6 +190,16 @@ func (s *Server) registerAlertHumaOperations(api huma.API) {
 			http.StatusNotImplemented,
 		},
 	}, s.humaPutAlertRuleSet)
+	if pathItem := api.OpenAPI().Paths["/v1/alerts/rulesets/{name}"]; pathItem != nil && pathItem.Put != nil {
+		pathItem.Put.Responses["422"] = &huma.Response{
+			Description: http.StatusText(http.StatusUnprocessableEntity),
+			Content: map[string]*huma.MediaType{
+				"application/problem+json": {
+					Schema: api.OpenAPI().Components.Schemas.Schema(reflect.TypeFor[unknownNotifierProblem](), true, ""),
+				},
+			},
+		}
+	}
 
 	huma.Register(api, huma.Operation{
 		OperationID:        "deleteAlertRuleSet",

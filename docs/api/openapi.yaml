@@ -1,902 +1,1032 @@
-openapi: 3.1.0
-info:
-  title: Observe Query API
-  version: 1.0.0
-  description: |
-    HTTP/JSON read and triage contract for Observe's Query API (`/v1/*`).
-
-    ### Authentication
-    All operations require a Bearer token (`Authorization: Bearer <token>`)
-    unless the server is explicitly configured with `server.query_auth: none`,
-    with the exception of the Kubernetes probe endpoints `/v1/healthz` and
-    `/v1/readyz`, which are always unauthenticated.
-
-    ### Parameter Formats
-    - `from` / `to`: RFC 3339 timestamps with optional fractional nanoseconds
-      (`2026-12-07T12:00:00Z` or `2026-12-07T12:00:00.123456789Z`). The server
-      also accepts Unix epoch seconds as a decimal string.
-    - `step`: Positive Go duration spelling (e.g. `10s`, `1m0s`, `5m0s`,
-      `1h0m0s`) or positive number of seconds. Effective minimum is `10s`.
-    - `agg`, `group_by`, `level` (on `/v1/logs`): Comma-separated lists
-      (`style: form`, `explode: false`, e.g. `agg=p50,p95,p99`).
-    - `where`, `attr`: Repeated `key=value` parameters (`style: form`,
-      `explode: true`, e.g. `attr=env%3Dprod&attr=region%3Deu`). Splitting is
-      performed on the first `=`; empty keys, missing `=`, and legacy
-      `attr.<key>` parameters are rejected with `400 Bad Request`.
-
-    ### Deliberate Exclusions
-    - `GET /v1/logs/tail` (`text/event-stream` Server-Sent Events): excluded
-      because OpenAPI 3.1 does not model long-lived SSE framing cleanly for
-      generated clients; consumers use a dedicated streaming SSE client.
-    - `/prom/api/v1/*` and `/loki/api/v1/*`: excluded because those routes
-      implement Grafana's upstream Prometheus and Loki HTTP wire contracts.
-    - Administrative and write endpoints beyond `PATCH /v1/issues/{group_id}`
-      — including `POST /v1/alerts/{rule_id}/test`, alert rule set management
-      (`/v1/alerts/rulesets*`, `/v1/alerts/notifiers`), and future device
-      enrollment endpoints — are excluded from this read/triage specification.
-  license:
-    name: MIT
-    identifier: MIT
-
-servers:
-  - url: http://127.0.0.1:8081
-    description: Default local Observe Query API listener
-
-security:
-  - bearerAuth: []
-
-tags:
-  - name: Health
-    description: Liveness and readiness probes (unauthenticated).
-  - name: System
-    description: Server self-observability and configured projects.
-  - name: Metrics
-    description: Metric discovery and time-series rollup queries.
-  - name: Logs
-    description: Structured log search across daily SQLite partitions.
-  - name: Issues
-    description: Fingerprinted error issue groups and triage lifecycle.
-  - name: Events
-    description: Individual error event payloads and binary attachments.
-  - name: Feedback
-    description: Player feedback and legacy user report records.
-  - name: Traces
-    description: Performance transactions and correlated trace bundles.
-  - name: Sessions
-    description: Hourly release-health session rollups.
-  - name: Alerts
-    description: Live alert rule states and transition history.
-
-paths:
-  /v1/healthz:
-    get:
-      operationId: getHealthz
-      summary: Liveness probe
-      description: Returns `{"status":"ok"}` when the HTTP server is responding. Exempt from Bearer authentication.
-      tags:
-        - Health
-      security: []
-      responses:
-        "200":
-          description: Server process is alive.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/HealthResponse"
-
-  /v1/readyz:
-    get:
-      operationId: getReadyz
-      summary: Readiness probe
-      description: Verifies that the server is started, not shutting down, and able to query storage. Exempt from Bearer authentication.
-      tags:
-        - Health
-      security: []
-      responses:
-        "200":
-          description: Server is ready to accept traffic.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ReadyResponse"
-        "503":
-          description: Server is starting, shutting down, or storage is unreachable.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/NotReadyResponse"
-
-  /v1/stats:
-    get:
-      operationId: getStats
-      summary: Get server statistics
-      description: Returns Observe ingestion counters, queue depth, active series count, disk usage, and daily partition status.
-      tags:
-        - System
-      responses:
-        "200":
-          description: Current server telemetry and partition status.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ServerStats"
-        "401":
-          $ref: "#/components/responses/Unauthorized"
-        "500":
-          $ref: "#/components/responses/InternalServerError"
-
-  /v1/projects:
-    get:
-      operationId: listProjects
-      summary: List configured projects
-      description: Returns all projects configured on this Observe server.
-      tags:
-        - System
-      responses:
-        "200":
-          description: Configured projects list (empty array when none are configured).
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ProjectListResponse"
-        "401":
-          $ref: "#/components/responses/Unauthorized"
-        "500":
-          $ref: "#/components/responses/InternalServerError"
-
-  /v1/metrics/names:
-    get:
-      operationId: listMetricNames
-      summary: List metric names
-      description: Lists distinct ingested metric names, metric types, units, series counts, and known attribute values.
-      tags:
-        - Metrics
-      parameters:
-        - $ref: "#/components/parameters/ProjectQueryParam"
-      responses:
-        "200":
-          description: Metric metadata list (empty array when no matching metrics exist).
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/MetricNameListResponse"
-        "401":
-          $ref: "#/components/responses/Unauthorized"
-        "500":
-          $ref: "#/components/responses/InternalServerError"
-
-  /v1/metrics/query:
-    get:
-      operationId: queryMetrics
-      summary: Query metric time series
-      description: |
-        Executes a cross-partition time-series metric query, merging 10s/1m
-        buckets and DDSketches across the requested `step`, `agg` functions,
-        `where` filters, and `group_by` dimensions.
-      tags:
-        - Metrics
-      parameters:
-        - $ref: "#/components/parameters/ProjectQueryParam"
-        - name: name
-          in: query
-          required: true
-          description: Exact metric name to query (required).
-          schema:
-            type: string
-            minLength: 1
-        - $ref: "#/components/parameters/FromQueryParam"
-        - $ref: "#/components/parameters/ToQueryParam"
-        - name: step
-          in: query
-          required: false
-          description: |
-            Bucket aggregation step as a positive Go duration string (e.g.
-            `10s`, `1m0s`, `5m0s`, `1h0m0s`) or positive seconds. Minimum
-            effective step is `10s`. When omitted, defaults based on the query
-            window (`<=15m`: `10s`, `<=6h`: `1m0s`, `<=24h`: `5m0s`, `>24h`:
-            `1h0m0s`).
-          schema:
-            type: string
-          example: 1m0s
-        - name: agg
-          in: query
-          required: false
-          description: Comma-separated aggregation functions to compute (defaults to `avg`).
-          style: form
-          explode: false
-          schema:
-            type: array
-            items:
-              $ref: "#/components/schemas/MetricAggregation"
-        - name: where
-          in: query
-          required: false
-          description: |
-            Repeated `key=value` series dimension filter (e.g.
-            `where=service%3Dgameserver&where=server_id%3Dnode-1`). Splits on
-            the first `=`; empty keys or missing `=` return `400 Bad Request`.
-          style: form
-          explode: true
-          schema:
-            type: array
-            items:
-              type: string
-        - name: group_by
-          in: query
-          required: false
-          description: Comma-separated dimension names to group series by (e.g. `system,region`).
-          style: form
-          explode: false
-          schema:
-            type: array
-            items:
-              type: string
-        - name: top
-          in: query
-          required: false
-          description: Limit to the top N series ranked descending by the first requested aggregation. Zero or omitted returns all series.
-          schema:
-            type: integer
-            minimum: 0
-      responses:
-        "200":
-          description: Query time window, effective step, and matching time series.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/MetricQueryResult"
-        "400":
-          $ref: "#/components/responses/BadRequest"
-        "401":
-          $ref: "#/components/responses/Unauthorized"
-        "500":
-          $ref: "#/components/responses/InternalServerError"
-
-  /v1/logs:
-    get:
-      operationId: queryLogs
-      summary: Search structured logs
-      description: |
-        Searches structured logs across daily SQLite partitions using FTS5
-        full-text search, level/dimension filters, repeated `attr=key=value`
-        attribute filters, and keyset cursor pagination.
-      tags:
-        - Logs
-      parameters:
-        - $ref: "#/components/parameters/ProjectQueryParam"
-        - $ref: "#/components/parameters/FromQueryParam"
-        - $ref: "#/components/parameters/ToQueryParam"
-        - name: q
-          in: query
-          required: false
-          description: FTS5 full-text search query across log bodies and attributes.
-          schema:
-            type: string
-        - name: level
-          in: query
-          required: false
-          description: Comma-separated log levels to match case-insensitively (e.g. `warn,error`).
-          style: form
-          explode: false
-          schema:
-            type: array
-            items:
-              type: string
-        - $ref: "#/components/parameters/ServiceQueryParam"
-        - $ref: "#/components/parameters/ServerIDQueryParam"
-        - $ref: "#/components/parameters/EnvQueryParam"
-        - $ref: "#/components/parameters/EnvironmentQueryParam"
-        - $ref: "#/components/parameters/ReleaseQueryParam"
-        - name: trace_id
-          in: query
-          required: false
-          description: Filter logs correlated with a specific trace ID.
-          schema:
-            type: string
-        - name: attr
-          in: query
-          required: false
-          description: |
-            Repeated `key=value` structured attribute filter (e.g.
-            `attr=env%3Dprod&attr=region%3Deu`). Splits on the first `=`; empty
-            keys, missing `=`, and legacy `attr.*` parameters return `400 Bad Request`.
-          style: form
-          explode: true
-          schema:
-            type: array
-            items:
-              type: string
-        - name: limit
-          in: query
-          required: false
-          description: Maximum log records per page (`<= 0` defaults to `100`, capped at `5000`).
-          schema:
-            type: integer
-            minimum: 0
-        - name: cursor
-          in: query
-          required: false
-          description: Pagination cursor (`next_cursor` Unix nanoseconds from a previous response); returns records strictly older than `cursor`.
-          schema:
-            type: integer
-            format: int64
-            minimum: 0
-      responses:
-        "200":
-          description: Paginated matching log records.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/LogPage"
-        "400":
-          $ref: "#/components/responses/BadRequest"
-        "401":
-          $ref: "#/components/responses/Unauthorized"
-        "500":
-          $ref: "#/components/responses/InternalServerError"
-
-  /v1/issues:
-    get:
-      operationId: listIssues
-      summary: List fingerprinted issues
-      description: Returns fingerprinted error issue groups ordered by `last_seen` descending.
-      tags:
-        - Issues
-      parameters:
-        - $ref: "#/components/parameters/ProjectQueryParam"
-        - name: status
-          in: query
-          required: false
-          description: Filter by issue lifecycle status.
-          schema:
-            $ref: "#/components/schemas/IssueStatus"
-        - name: level
-          in: query
-          required: false
-          description: Filter by issue severity level (case-insensitive exact match, e.g. `error`, `fatal`, `warning`).
-          schema:
-            type: string
-        - $ref: "#/components/parameters/ServiceQueryParam"
-        - name: q
-          in: query
-          required: false
-          description: Case-insensitive substring match against `title` or `culprit`, or exact `group_id`.
-          schema:
-            type: string
-        - name: limit
-          in: query
-          required: false
-          description: Maximum issue groups to return (`<= 0` defaults to `100`).
-          schema:
-            type: integer
-            minimum: 0
-      responses:
-        "200":
-          description: Matching issue groups (empty array when none match).
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/IssueListResponse"
-        "400":
-          $ref: "#/components/responses/BadRequest"
-        "401":
-          $ref: "#/components/responses/Unauthorized"
-        "500":
-          $ref: "#/components/responses/InternalServerError"
-
-  /v1/issues/{group_id}:
-    get:
-      operationId: getIssue
-      summary: Get issue details
-      description: Returns an issue group and its most recent error events across partitions.
-      tags:
-        - Issues
-      parameters:
-        - $ref: "#/components/parameters/GroupIDPathParam"
-        - name: limit
-          in: query
-          required: false
-          description: Maximum recent events to include (`<= 0` defaults to `20`).
-          schema:
-            type: integer
-            minimum: 0
-      responses:
-        "200":
-          description: Issue group metadata and recent events.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/IssueDetail"
-        "400":
-          $ref: "#/components/responses/BadRequest"
-        "401":
-          $ref: "#/components/responses/Unauthorized"
-        "404":
-          $ref: "#/components/responses/NotFound"
-        "500":
-          $ref: "#/components/responses/InternalServerError"
-    patch:
-      operationId: patchIssue
-      summary: Update issue status
-      description: Transitions an issue group's status to `unresolved`, `resolved`, or `ignored`.
-      tags:
-        - Issues
-      parameters:
-        - $ref: "#/components/parameters/GroupIDPathParam"
-      requestBody:
-        required: true
-        description: New issue lifecycle status (maximum request body size 1 MiB).
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/UpdateIssueStatusRequest"
-      responses:
-        "200":
-          description: Updated issue group.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/IssueGroup"
-        "400":
-          $ref: "#/components/responses/BadRequest"
-        "401":
-          $ref: "#/components/responses/Unauthorized"
-        "404":
-          $ref: "#/components/responses/NotFound"
-        "413":
-          $ref: "#/components/responses/PayloadTooLarge"
-        "500":
-          $ref: "#/components/responses/InternalServerError"
-
-  /v1/events/{event_id}:
-    get:
-      operationId: getEvent
-      summary: Get event by ID
-      description: Retrieves a full decompressed error/message event record and its attachment metadata.
-      tags:
-        - Events
-      parameters:
-        - $ref: "#/components/parameters/EventIDPathParam"
-      responses:
-        "200":
-          description: Decompressed event record.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/EventRecord"
-        "400":
-          $ref: "#/components/responses/BadRequest"
-        "401":
-          $ref: "#/components/responses/Unauthorized"
-        "404":
-          $ref: "#/components/responses/NotFound"
-        "500":
-          $ref: "#/components/responses/InternalServerError"
-
-  /v1/events/{event_id}/attachments/{name}:
-    get:
-      operationId: getAttachment
-      summary: Download event attachment
-      description: Streams the raw bytes of a stored event attachment with checksum and disposition metadata headers.
-      tags:
-        - Events
-      parameters:
-        - $ref: "#/components/parameters/EventIDPathParam"
-        - name: name
-          in: path
-          required: true
-          description: Attachment filename as stored on the event (e.g. `bug_report.json` or `event.minidump`).
-          schema:
-            type: string
-            minLength: 1
-      responses:
-        "200":
-          description: Raw attachment payload bytes with its stored `Content-Type` (defaults to `application/octet-stream`).
-          headers:
-            Content-Disposition:
-              description: Attachment filename disposition (`attachment; filename="<filename>"`).
-              required: false
-              schema:
-                type: string
-            X-Observe-SHA256:
-              description: Lowercase hex SHA-256 digest of the attachment payload.
-              required: false
-              schema:
-                type: string
-            X-Attachment-SHA256:
-              description: Lowercase hex SHA-256 digest of the attachment payload (legacy alias header).
-              required: false
-              schema:
-                type: string
-            X-Attachment-Type:
-              description: Sentry attachment type (e.g. `event.attachment`, `event.minidump`).
-              required: false
-              schema:
-                type: string
-          content:
-            "*/*":
-              schema:
-                type: string
-                format: binary
-        "400":
-          $ref: "#/components/responses/BadRequest"
-        "401":
-          $ref: "#/components/responses/Unauthorized"
-        "404":
-          $ref: "#/components/responses/NotFound"
-        "500":
-          $ref: "#/components/responses/InternalServerError"
-
-  /v1/feedback:
-    get:
-      operationId: queryFeedback
-      summary: Query player feedback
-      description: Returns Sentry v2 feedback and legacy `user_report` records across partitions.
-      tags:
-        - Feedback
-      parameters:
-        - $ref: "#/components/parameters/ProjectQueryParam"
-        - $ref: "#/components/parameters/FromQueryParam"
-        - $ref: "#/components/parameters/ToQueryParam"
-        - name: q
-          in: query
-          required: false
-          description: Case-insensitive substring search across `message` and `name`.
-          schema:
-            type: string
-        - name: limit
-          in: query
-          required: false
-          description: Maximum feedback records to return (`<= 0` defaults to `100`).
-          schema:
-            type: integer
-            minimum: 0
-      responses:
-        "200":
-          description: Matching feedback records (empty array when none match).
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/FeedbackListResponse"
-        "400":
-          $ref: "#/components/responses/BadRequest"
-        "401":
-          $ref: "#/components/responses/Unauthorized"
-        "500":
-          $ref: "#/components/responses/InternalServerError"
-
-  /v1/transactions:
-    get:
-      operationId: queryTransactions
-      summary: Query performance transactions
-      description: Searches performance transactions across partitions ordered by `timestamp` descending.
-      tags:
-        - Traces
-      parameters:
-        - $ref: "#/components/parameters/ProjectQueryParam"
-        - $ref: "#/components/parameters/FromQueryParam"
-        - $ref: "#/components/parameters/ToQueryParam"
-        - name: op
-          in: query
-          required: false
-          description: Exact match on transaction operation name (e.g. `http.server`, `game.tick`).
-          schema:
-            type: string
-        - name: name
-          in: query
-          required: false
-          description: Case-insensitive substring match on transaction name.
-          schema:
-            type: string
-        - $ref: "#/components/parameters/ServiceQueryParam"
-        - $ref: "#/components/parameters/ServerIDQueryParam"
-        - name: min_ms
-          in: query
-          required: false
-          description: Minimum transaction duration in milliseconds (`>= 0`).
-          schema:
-            type: number
-            format: double
-            minimum: 0
-        - name: limit
-          in: query
-          required: false
-          description: Maximum transaction records to return (`<= 0` defaults to `100`).
-          schema:
-            type: integer
-            minimum: 0
-      responses:
-        "200":
-          description: Matching performance transactions (empty array when none match).
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/TransactionListResponse"
-        "400":
-          $ref: "#/components/responses/BadRequest"
-        "401":
-          $ref: "#/components/responses/Unauthorized"
-        "500":
-          $ref: "#/components/responses/InternalServerError"
-
-  /v1/traces/{trace_id}:
-    get:
-      operationId: getTrace
-      summary: Get correlated trace bundle
-      description: Correlates all transactions, structured logs, and error events sharing `trace_id` across partitions, ordered chronologically.
-      tags:
-        - Traces
-      parameters:
-        - name: trace_id
-          in: path
-          required: true
-          description: Hexadecimal trace identifier.
-          schema:
-            type: string
-            minLength: 1
-      responses:
-        "200":
-          description: Correlated trace bundle (arrays are empty when no matching telemetry exists).
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/TraceBundle"
-        "400":
-          $ref: "#/components/responses/BadRequest"
-        "401":
-          $ref: "#/components/responses/Unauthorized"
-        "500":
-          $ref: "#/components/responses/InternalServerError"
-
-  /v1/sessions:
-    get:
-      operationId: querySessions
-      summary: Query release-health sessions
-      description: Returns hourly aggregated release-health session rollups and crash-free rates across partitions.
-      tags:
-        - Sessions
-      parameters:
-        - $ref: "#/components/parameters/ProjectQueryParam"
-        - $ref: "#/components/parameters/FromQueryParam"
-        - $ref: "#/components/parameters/ToQueryParam"
-        - $ref: "#/components/parameters/ReleaseQueryParam"
-        - $ref: "#/components/parameters/EnvQueryParam"
-        - $ref: "#/components/parameters/EnvironmentQueryParam"
-      responses:
-        "200":
-          description: Hourly session rollups (empty array when none match).
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/SessionListResponse"
-        "400":
-          $ref: "#/components/responses/BadRequest"
-        "401":
-          $ref: "#/components/responses/Unauthorized"
-        "500":
-          $ref: "#/components/responses/InternalServerError"
-
-  /v1/alerts:
-    get:
-      operationId: getAlerts
-      summary: Get alert states and history
-      description: Returns live alert rule evaluation states and recent state transition history from `meta.db`.
-      tags:
-        - Alerts
-      parameters:
-        - name: limit
-          in: query
-          required: false
-          description: Maximum transition history entries to return (`<= 0` defaults to `50`).
-          schema:
-            type: integer
-            minimum: 0
-      responses:
-        "200":
-          description: Snapshot of current alert states and transition history.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/AlertsSnapshot"
-        "400":
-          $ref: "#/components/responses/BadRequest"
-        "401":
-          $ref: "#/components/responses/Unauthorized"
-        "500":
-          $ref: "#/components/responses/InternalServerError"
-
+# Code generated by task openapi:gen from Huma v2 handlers; DO NOT EDIT.
 components:
-  securitySchemes:
-    bearerAuth:
-      type: http
-      scheme: bearer
-      description: Bearer token configured via `server.query_token` / `server.query_token_env`.
-
-  parameters:
-    ProjectQueryParam:
-      name: project
-      in: query
-      required: false
-      description: Project ID or slug to filter by.
-      schema:
-        type: string
-    FromQueryParam:
-      name: from
-      in: query
-      required: false
-      description: Inclusive start timestamp (RFC 3339 with optional nanoseconds, or Unix epoch seconds).
-      schema:
-        type: string
-        format: date-time
-    ToQueryParam:
-      name: to
-      in: query
-      required: false
-      description: Inclusive end timestamp (RFC 3339 with optional nanoseconds, or Unix epoch seconds).
-      schema:
-        type: string
-        format: date-time
-    ServiceQueryParam:
-      name: service
-      in: query
-      required: false
-      description: Filter by service name.
-      schema:
-        type: string
-    ServerIDQueryParam:
-      name: server_id
-      in: query
-      required: false
-      description: Filter by server identifier.
-      schema:
-        type: string
-    EnvQueryParam:
-      name: env
-      in: query
-      required: false
-      description: Filter by environment name (takes precedence if `environment` is also supplied).
-      schema:
-        type: string
-    EnvironmentQueryParam:
-      name: environment
-      in: query
-      required: false
-      description: Alias for `env` used when `env` is omitted.
-      schema:
-        type: string
-    ReleaseQueryParam:
-      name: release
-      in: query
-      required: false
-      description: Filter by release version string.
-      schema:
-        type: string
-    GroupIDPathParam:
-      name: group_id
-      in: path
-      required: true
-      description: Fingerprinted issue group identifier.
-      schema:
-        type: string
-        minLength: 1
-    EventIDPathParam:
-      name: event_id
-      in: path
-      required: true
-      description: Event identifier.
-      schema:
-        type: string
-        minLength: 1
-
-  responses:
-    BadRequest:
-      description: Invalid query parameter, path parameter, or request body.
-      content:
-        application/json:
-          schema:
-            $ref: "#/components/schemas/ErrorResponse"
-    Unauthorized:
-      description: Missing or invalid Bearer authentication token.
-      headers:
-        WWW-Authenticate:
-          description: Bearer authentication challenge (`Bearer`).
-          required: false
-          schema:
-            type: string
-            example: Bearer
-      content:
-        application/json:
-          schema:
-            $ref: "#/components/schemas/ErrorResponse"
-    NotFound:
-      description: Requested resource was not found.
-      content:
-        application/json:
-          schema:
-            $ref: "#/components/schemas/ErrorResponse"
-    PayloadTooLarge:
-      description: Request body exceeds the 1 MiB server limit.
-      content:
-        application/json:
-          schema:
-            $ref: "#/components/schemas/ErrorResponse"
-    InternalServerError:
-      description: Unexpected storage or server error.
-      content:
-        application/json:
-          schema:
-            $ref: "#/components/schemas/ErrorResponse"
-
   schemas:
-    ErrorResponse:
-      type: object
+    AlertNotifierListResponse:
       additionalProperties: false
-      required:
-        - error
       properties:
-        error:
-          type: string
-          description: Human-readable error message.
-
-    HealthResponse:
+        notifiers:
+          description: Configured alert notification destinations (secrets redacted).
+          items:
+            $ref: "#/components/schemas/AlertNotifierSummary"
+          type: array
+      required:
+        - notifiers
       type: object
+    AlertNotifierSummary:
       additionalProperties: false
-      required:
-        - status
       properties:
-        status:
+        default:
+          description: Whether this destination is the server default.
+          type: boolean
+        mode:
+          description: Notifier delivery mode (e.g. webhook or bot).
           type: string
+        name:
+          description: Configured notifier destination name.
+          type: string
+        type:
+          description: Notifier implementation type.
+          type: string
+      required:
+        - name
+        - type
+        - default
+      type: object
+    AlertRuleEntry:
+      additionalProperties: false
+      properties:
+        Agg:
+          type: string
+        For:
+          format: int64
+          type: integer
+        GroupBy:
+          items:
+            type: string
+          type: array
+        ID:
+          type: string
+        Levels:
+          items:
+            type: string
+          type: array
+        MentionRoleID:
+          type: string
+        Metric:
+          type: string
+        Notify:
+          type: string
+        NotifyResolved:
+          type: boolean
+        Op:
+          type: string
+        Project:
+          type: string
+        RepeatInterval:
+          format: int64
+          type: integer
+        Search:
+          type: string
+        ServerID:
+          type: string
+        Service:
+          type: string
+        Severity:
+          type: string
+        Threshold:
+          format: double
+          type: number
+        Type:
+          type: string
+        Where:
+          additionalProperties:
+            type: string
+          type: object
+        Window:
+          format: int64
+          type: integer
+      required:
+        - ID
+        - Type
+      type: object
+    AlertRuleSet:
+      additionalProperties: false
+      properties:
+        name:
+          type: string
+        revision:
+          format: int64
+          type: integer
+        rule_count:
+          format: int64
+          type: integer
+        rules:
+          items:
+            $ref: "#/components/schemas/AlertRuleEntry"
+          type: array
+        source:
+          type: string
+        updated_at:
+          format: date-time
+          type: string
+      required:
+        - name
+        - revision
+        - updated_at
+        - rules
+      type: object
+    AlertRuleSetDeleteResponse:
+      additionalProperties: false
+      properties:
+        deleted:
+          description: Unqualified IDs of rules deleted with the rule set.
+          items:
+            type: string
+          type: array
+        resolved_notifications:
+          description: Unqualified IDs of firing rules pruned with the rule set.
+          items:
+            type: string
+          type: array
+        ruleset:
+          description: Deleted alert rule set name.
+          type: string
+      required:
+        - ruleset
+        - deleted
+        - resolved_notifications
+      type: object
+    AlertRuleSetListResponse:
+      additionalProperties: false
+      properties:
+        rulesets:
+          description: Stored alert rule set summaries.
+          items:
+            $ref: "#/components/schemas/AlertRuleSetSummary"
+          type: array
+      required:
+        - rulesets
+      type: object
+    AlertRuleSetPutResponse:
+      additionalProperties: false
+      properties:
+        created:
+          description: Unqualified IDs of rules added by this submission.
+          items:
+            type: string
+          type: array
+        deleted:
+          description: Unqualified IDs of rules pruned by this submission.
+          items:
+            type: string
+          type: array
+        dry_run:
+          description: Whether this request was evaluated without persisting changes.
+          type: boolean
+        resolved_notifications:
+          description: Unqualified IDs of currently firing rules pruned by this submission.
+          items:
+            type: string
+          type: array
+        revision:
+          description: Persisted (or projected on dry run) rule set revision.
+          format: int64
+          type: integer
+        ruleset:
+          description: Alert rule set name.
+          type: string
+        unchanged:
+          description: Unqualified IDs of rules left unchanged.
+          items:
+            type: string
+          type: array
+        updated:
+          description: Unqualified IDs of rules modified by this submission.
+          items:
+            type: string
+          type: array
+      required:
+        - ruleset
+        - revision
+        - dry_run
+        - created
+        - updated
+        - deleted
+        - unchanged
+        - resolved_notifications
+      type: object
+    AlertRuleSetSummary:
+      additionalProperties: false
+      properties:
+        name:
+          description: Alert rule set name.
+          type: string
+        revision:
+          description: Monotonic rule set revision number.
+          format: int64
+          type: integer
+        rule_count:
+          description: Number of rules stored in the rule set.
+          format: int64
+          type: integer
+        source:
+          description: Advisory provenance string submitted with the rule set.
+          type: string
+        updated_at:
+          description: Timestamp when the rule set was last updated.
+          format: date-time
+          type: string
+      required:
+        - name
+        - revision
+        - rule_count
+        - updated_at
+      type: object
+    AlertState:
+      additionalProperties: false
+      properties:
+        group_key:
+          type: string
+        last_eval:
+          format: date-time
+          type: string
+        last_message:
+          type: string
+        last_notified:
+          format: date-time
+          type: string
+        last_value:
+          format: double
+          type: number
+        rule_id:
+          type: string
+        severity:
+          type: string
+        since:
+          format: date-time
+          type: string
+        state:
           enum:
             - ok
-
-    ReadyResponse:
-      type: object
-      additionalProperties: false
+            - pending
+            - firing
+          type: string
       required:
-        - status
+        - rule_id
+        - state
+        - since
+        - last_eval
+      type: object
+    AlertTransition:
+      additionalProperties: false
+      properties:
+        from_state:
+          enum:
+            - ok
+            - pending
+            - firing
+          type: string
+        group_key:
+          type: string
+        id:
+          format: int64
+          type: integer
+        notified:
+          type: boolean
+        notify_error:
+          type: string
+        rule_id:
+          type: string
+        summary:
+          type: string
+        to_state:
+          enum:
+            - ok
+            - pending
+            - firing
+          type: string
+        transition_at:
+          format: date-time
+          type: string
+        value:
+          format: double
+          type: number
+      required:
+        - id
+        - rule_id
+        - transition_at
+        - from_state
+        - to_state
+        - summary
+        - notified
+      type: object
+    AlertsSnapshot:
+      additionalProperties: false
+      properties:
+        history:
+          items:
+            $ref: "#/components/schemas/AlertTransition"
+          type: array
+        states:
+          items:
+            $ref: "#/components/schemas/AlertState"
+          type: array
+      required:
+        - states
+        - history
+      type: object
+    AttachmentMeta:
+      additionalProperties: false
+      properties:
+        attachment_type:
+          type: string
+        content_type:
+          type: string
+        event_id:
+          type: string
+        filename:
+          type: string
+        id:
+          format: int64
+          type: integer
+        project_id:
+          type: string
+        rel_path:
+          type: string
+        sha256:
+          type: string
+        size_bytes:
+          format: int64
+          type: integer
+        timestamp:
+          format: date-time
+          type: string
+      required:
+        - event_id
+        - project_id
+        - timestamp
+        - filename
+        - size_bytes
+        - sha256
+      type: object
+    DevicePushResponse:
+      additionalProperties: false
+      properties:
+        device_id:
+          type: string
+        environment:
+          enum:
+            - sandbox
+            - production
+          type: string
+        registered:
+          type: boolean
+      required:
+        - device_id
+        - registered
+      type: object
+    DeviceRevokeResponse:
+      additionalProperties: false
+      properties:
+        device_id:
+          description: Revoked device identifier.
+          type: string
+        revoked:
+          description: Whether the device is revoked.
+          type: boolean
+      required:
+        - device_id
+        - revoked
+      type: object
+    DeviceSummary:
+      additionalProperties: false
+      properties:
+        created_at:
+          description: Timestamp when the device was enrolled.
+          format: date-time
+          type: string
+        display_name:
+          description: Human-readable device display name.
+          type: string
+        grants:
+          description: Capability grants assigned to the device.
+          items:
+            type: string
+          type: array
+        id:
+          description: Enrolled device identifier.
+          type: string
+        last_seen_at:
+          description: Timestamp of the device's most recent authenticated request.
+          format: date-time
+          type: string
+        revoked_at:
+          description: Timestamp when the device was revoked, if revoked.
+          format: date-time
+          type: string
+      required:
+        - id
+        - display_name
+        - grants
+        - created_at
+      type: object
+    EnrollClaimRequest:
+      additionalProperties: false
+      properties:
+        code:
+          type: string
+        display_name:
+          type: string
+      required:
+        - code
+        - display_name
+      type: object
+    EnrollClaimResponse:
+      additionalProperties: false
+      properties:
+        created_at:
+          format: date-time
+          type: string
+        device_id:
+          type: string
+        display_name:
+          type: string
+        grants:
+          items:
+            type: string
+          type: array
+        token:
+          type: string
+      required:
+        - device_id
+        - display_name
+        - token
+        - grants
+        - created_at
+      type: object
+    EnrollRequest:
+      additionalProperties: false
+      properties:
+        label:
+          type: string
+      type: object
+    EnrollResponse:
+      additionalProperties: false
+      properties:
+        cert_fingerprint:
+          type: string
+        code:
+          type: string
+        created_at:
+          format: date-time
+          type: string
+        expires_at:
+          format: date-time
+          type: string
+        grants:
+          items:
+            type: string
+          type: array
+        label:
+          type: string
+        server_url:
+          type: string
+      required:
+        - code
+        - grants
+        - created_at
+        - expires_at
+      type: object
+    ErrorDetail:
+      additionalProperties: false
+      properties:
+        location:
+          description: Where the error occurred, e.g. 'body.items[3].tags' or 'path.thing-id'
+          type: string
+        message:
+          description: Error message text
+          type: string
+        value:
+          description: The value at the given location
+      type: object
+    ErrorModel:
+      additionalProperties: false
+      properties:
+        detail:
+          description: A human-readable explanation specific to this occurrence of the problem.
+          examples:
+            - Property foo is required but is missing.
+          type: string
+        errors:
+          description: Optional list of individual error details
+          items:
+            $ref: "#/components/schemas/ErrorDetail"
+          type: array
+        instance:
+          description: A URI reference that identifies the specific occurrence of the problem.
+          examples:
+            - https://example.com/error-log/abc123
+          format: uri
+          type: string
+        status:
+          description: HTTP status code
+          examples:
+            - 400
+          format: int64
+          type: integer
+        title:
+          description: A short, human-readable summary of the problem type. This value should not change between occurrences of the error.
+          examples:
+            - Bad Request
+          type: string
+        type:
+          default: about:blank
+          description: A URI reference to human-readable documentation for the error.
+          examples:
+            - https://example.com/errors/example
+          format: uri
+          type: string
+      type: object
+    EventRecord:
+      additionalProperties: false
+      properties:
+        attachments:
+          items:
+            $ref: "#/components/schemas/AttachmentMeta"
+          type: array
+        culprit:
+          type: string
+        environment:
+          type: string
+        event_id:
+          type: string
+        exception_type:
+          type: string
+        exception_value:
+          type: string
+        group_id:
+          type: string
+        level:
+          type: string
+        payload: {}
+        project_id:
+          type: string
+        release:
+          type: string
+        server_id:
+          type: string
+        service:
+          type: string
+        tags:
+          additionalProperties:
+            type: string
+          type: object
+        timestamp:
+          format: date-time
+          type: string
+        title:
+          type: string
+        trace_id:
+          type: string
+      required:
+        - event_id
+        - group_id
+        - timestamp
+        - project_id
+        - level
+        - title
+      type: object
+    FeedbackListResponse:
+      additionalProperties: false
+      properties:
+        feedback:
+          description: Matching feedback records.
+          items:
+            $ref: "#/components/schemas/FeedbackRecord"
+          type: array
+      required:
+        - feedback
+      type: object
+    FeedbackRecord:
+      additionalProperties: false
+      properties:
+        associated_event_id:
+          type: string
+        environment:
+          type: string
+        id:
+          type: string
+        message:
+          type: string
+        name:
+          type: string
+        payload: {}
+        project_id:
+          type: string
+        release:
+          type: string
+        timestamp:
+          format: date-time
+          type: string
+      required:
+        - id
+        - project_id
+        - timestamp
+        - message
+      type: object
+    HealthResponse:
+      additionalProperties: false
       properties:
         status:
-          type: string
+          description: Liveness probe status.
           enum:
-            - ready
-
-    NotReadyResponse:
-      type: object
-      additionalProperties: false
+            - ok
+          type: string
       required:
         - status
+      type: object
+    IssueDetail:
+      additionalProperties: false
       properties:
-        status:
+        events:
+          items:
+            $ref: "#/components/schemas/EventRecord"
+          type: array
+        issue:
+          $ref: "#/components/schemas/IssueGroup"
+      required:
+        - issue
+        - events
+      type: object
+    IssueGroup:
+      additionalProperties: false
+      properties:
+        culprit:
           type: string
+        event_count:
+          format: int64
+          type: integer
+        first_seen:
+          format: date-time
+          type: string
+        group_id:
+          type: string
+        last_env:
+          type: string
+        last_event_id:
+          type: string
+        last_release:
+          type: string
+        last_seen:
+          format: date-time
+          type: string
+        level:
+          type: string
+        project_id:
+          type: string
+        service:
+          type: string
+        status:
           enum:
-            - not ready
-
+            - unresolved
+            - resolved
+            - ignored
+          type: string
+        title:
+          type: string
+      required:
+        - group_id
+        - project_id
+        - status
+        - level
+        - title
+        - first_seen
+        - last_seen
+        - event_count
+        - last_event_id
+      type: object
+    IssueListResponse:
+      additionalProperties: false
+      properties:
+        issues:
+          description: Matching issue groups.
+          items:
+            $ref: "#/components/schemas/IssueGroup"
+          type: array
+      required:
+        - issues
+      type: object
+    ListDevicesResponse:
+      additionalProperties: false
+      properties:
+        devices:
+          description: Enrolled client devices ordered newest first.
+          items:
+            $ref: "#/components/schemas/DeviceSummary"
+          type: array
+      required:
+        - devices
+      type: object
+    LogPage:
+      additionalProperties: false
+      properties:
+        has_more:
+          type: boolean
+        logs:
+          items:
+            $ref: "#/components/schemas/LogRecord"
+          type: array
+        next_cursor:
+          format: int64
+          type: integer
+      required:
+        - logs
+        - has_more
+      type: object
+    LogRecord:
+      additionalProperties: false
+      properties:
+        attributes:
+          additionalProperties: {}
+          type: object
+        body:
+          type: string
+        environment:
+          type: string
+        id:
+          format: int64
+          type: integer
+        level:
+          type: string
+        project_id:
+          type: string
+        release:
+          type: string
+        server_id:
+          type: string
+        service:
+          type: string
+        severity:
+          format: int64
+          type: integer
+        span_id:
+          type: string
+        timestamp:
+          format: date-time
+          type: string
+        trace_id:
+          type: string
+      required:
+        - timestamp
+        - project_id
+        - level
+        - severity
+        - body
+      type: object
+    MetricNameInfo:
+      additionalProperties: false
+      properties:
+        attributes:
+          additionalProperties:
+            items:
+              type: string
+            type: array
+          type: object
+        name:
+          type: string
+        project_id:
+          type: string
+        series:
+          format: int64
+          type: integer
+        type:
+          enum:
+            - counter
+            - gauge
+            - distribution
+          type: string
+        unit:
+          type: string
+      required:
+        - project_id
+        - name
+        - type
+        - series
+      type: object
+    MetricNameListResponse:
+      additionalProperties: false
+      properties:
+        metrics:
+          description: Ingested metric metadata.
+          items:
+            $ref: "#/components/schemas/MetricNameInfo"
+          type: array
+      required:
+        - metrics
+      type: object
+    MetricPoint:
+      additionalProperties: false
+      properties:
+        count:
+          format: int64
+          type: integer
+        timestamp:
+          format: date-time
+          type: string
+        values:
+          additionalProperties:
+            format: double
+            type: number
+          type: object
+      required:
+        - timestamp
+        - values
+        - count
+      type: object
+    MetricQueryResult:
+      additionalProperties: false
+      properties:
+        from:
+          format: date-time
+          type: string
+        name:
+          type: string
+        series:
+          items:
+            $ref: "#/components/schemas/MetricSeriesResult"
+          type: array
+        step:
+          format: int64
+          type: integer
+        to:
+          format: date-time
+          type: string
+      required:
+        - name
+        - from
+        - to
+        - step
+        - series
+      type: object
+    MetricSeriesResult:
+      additionalProperties: false
+      properties:
+        labels:
+          additionalProperties:
+            type: string
+          type: object
+        name:
+          type: string
+        points:
+          items:
+            $ref: "#/components/schemas/MetricPoint"
+          type: array
+        summary:
+          additionalProperties:
+            format: double
+            type: number
+          type: object
+        type:
+          enum:
+            - counter
+            - gauge
+            - distribution
+          type: string
+        unit:
+          type: string
+      required:
+        - name
+        - type
+        - points
+      type: object
     PartitionInfo:
-      type: object
       additionalProperties: false
+      properties:
+        archived:
+          type: boolean
+        day:
+          type: string
+        path:
+          type: string
+        sealed:
+          type: boolean
+        size_bytes:
+          format: int64
+          type: integer
       required:
         - day
         - path
         - size_bytes
         - sealed
         - archived
-      properties:
-        day:
-          type: string
-          description: Partition day (`YYYY-MM-DD`) or `archive` for standalone archive files.
-        path:
-          type: string
-        size_bytes:
-          type: integer
-          format: int64
-        sealed:
-          type: boolean
-        archived:
-          type: boolean
-
-    ServerStats:
       type: object
+    ProjectListResponse:
       additionalProperties: false
+      properties:
+        projects:
+          description: Configured projects.
+          items:
+            $ref: "#/components/schemas/ProjectSummary"
+          type: array
+      required:
+        - projects
+      type: object
+    ProjectSummary:
+      additionalProperties: false
+      properties:
+        allowed_origins:
+          items:
+            type: string
+          type: array
+        id:
+          type: string
+        slug:
+          type: string
+        strip_ip:
+          type: boolean
+      required:
+        - id
+        - slug
+        - strip_ip
+      type: object
+    PutAlertRuleSetRequest:
+      additionalProperties: false
+      properties:
+        rules:
+          description: Declarative list of alert rules for the rule set.
+          items:
+            $ref: "#/components/schemas/AlertRuleEntry"
+          type: array
+        ruleset:
+          description: Optional rule set name; when provided, must match the path parameter.
+          type: string
+        source:
+          description: Advisory provenance string recorded with the rule set.
+          type: string
+      required:
+        - rules
+      type: object
+    ReadyResponse:
+      additionalProperties: false
+      properties:
+        status:
+          description: Readiness probe status.
+          enum:
+            - ready
+          type: string
+      required:
+        - status
+      type: object
+    RegisterDevicePushRequest:
+      additionalProperties: false
+      properties:
+        environment:
+          description: APNs delivery environment (sandbox or production). Required when registering a non-empty push_token.
+          enum:
+            - sandbox
+            - production
+          type: string
+        push_token:
+          description: APNs device push token (pass empty string to clear registration).
+          type: string
+      required:
+        - push_token
+      type: object
+    ServerStats:
+      additionalProperties: false
+      properties:
+        attachments_stored:
+          format: int64
+          type: integer
+        dropped_on_backpressure:
+          format: int64
+          type: integer
+        envelopes_accepted:
+          format: int64
+          type: integer
+        envelopes_rejected:
+          format: int64
+          type: integer
+        events_ingested:
+          format: int64
+          type: integer
+        feedback_ingested:
+          format: int64
+          type: integer
+        logs_ingested:
+          format: int64
+          type: integer
+        metrics_ingested:
+          format: int64
+          type: integer
+        partitions:
+          items:
+            $ref: "#/components/schemas/PartitionInfo"
+          type: array
+        queue_depth:
+          format: int64
+          type: integer
+        sdk_discarded_events:
+          format: int64
+          type: integer
+        series_count:
+          format: int64
+          type: integer
+        sessions_ingested:
+          format: int64
+          type: integer
+        total_disk_bytes:
+          format: int64
+          type: integer
+        transactions_stored:
+          format: int64
+          type: integer
+        unknown_items:
+          format: int64
+          type: integer
+        uptime_seconds:
+          format: int64
+          type: integer
       required:
         - uptime_seconds
         - envelopes_accepted
@@ -915,581 +1045,48 @@ components:
         - series_count
         - total_disk_bytes
         - partitions
+      type: object
+    SessionListResponse:
+      additionalProperties: false
       properties:
-        uptime_seconds:
-          type: integer
-          format: int64
-        envelopes_accepted:
-          type: integer
-          format: int64
-        envelopes_rejected:
-          type: integer
-          format: int64
-        metrics_ingested:
-          type: integer
-          format: int64
-        logs_ingested:
-          type: integer
-          format: int64
-        events_ingested:
-          type: integer
-          format: int64
-        attachments_stored:
-          type: integer
-          format: int64
-        feedback_ingested:
-          type: integer
-          format: int64
-        transactions_stored:
-          type: integer
-          format: int64
-        sessions_ingested:
-          type: integer
-          format: int64
-        sdk_discarded_events:
-          type: integer
-          format: int64
-        unknown_items:
-          type: integer
-          format: int64
-        dropped_on_backpressure:
-          type: integer
-          format: int64
-        queue_depth:
-          type: integer
-        series_count:
-          type: integer
-        total_disk_bytes:
-          type: integer
-          format: int64
-        partitions:
-          type: array
+        sessions:
+          description: Hourly release-health session rollups.
           items:
-            $ref: "#/components/schemas/PartitionInfo"
-
-    ProjectSummary:
-      type: object
-      additionalProperties: false
-      required:
-        - id
-        - slug
-        - strip_ip
-      properties:
-        id:
-          type: string
-        slug:
-          type: string
-        strip_ip:
-          type: boolean
-        allowed_origins:
+            $ref: "#/components/schemas/SessionRollup"
           type: array
-          items:
-            type: string
-
-    ProjectListResponse:
-      type: object
-      additionalProperties: false
       required:
-        - projects
-      properties:
-        projects:
-          type: array
-          items:
-            $ref: "#/components/schemas/ProjectSummary"
-
-    MetricType:
-      type: string
-      enum:
-        - counter
-        - gauge
-        - distribution
-
-    MetricAggregation:
-      type: string
-      enum:
-        - avg
-        - sum
-        - min
-        - max
-        - last
-        - count
-        - rate
-        - p50
-        - p90
-        - p95
-        - p99
-
-    MetricNameInfo:
+        - sessions
       type: object
-      additionalProperties: false
-      required:
-        - project_id
-        - name
-        - type
-        - series
-      properties:
-        project_id:
-          type: string
-        name:
-          type: string
-        type:
-          $ref: "#/components/schemas/MetricType"
-        unit:
-          type: string
-        series:
-          type: integer
-        attributes:
-          type: object
-          additionalProperties:
-            type: array
-            items:
-              type: string
-
-    MetricNameListResponse:
-      type: object
-      additionalProperties: false
-      required:
-        - metrics
-      properties:
-        metrics:
-          type: array
-          items:
-            $ref: "#/components/schemas/MetricNameInfo"
-
-    MetricPoint:
-      type: object
-      additionalProperties: false
-      required:
-        - timestamp
-        - values
-        - count
-      properties:
-        timestamp:
-          type: string
-          format: date-time
-        values:
-          type: object
-          additionalProperties:
-            type: number
-            format: double
-        count:
-          type: integer
-          format: int64
-
-    MetricSeriesResult:
-      type: object
-      additionalProperties: false
-      required:
-        - name
-        - type
-        - points
-      properties:
-        name:
-          type: string
-        type:
-          $ref: "#/components/schemas/MetricType"
-        unit:
-          type: string
-        labels:
-          type: object
-          additionalProperties:
-            type: string
-        points:
-          type: array
-          items:
-            $ref: "#/components/schemas/MetricPoint"
-        summary:
-          type: object
-          additionalProperties:
-            type: number
-            format: double
-
-    MetricQueryResult:
-      type: object
-      additionalProperties: false
-      required:
-        - name
-        - from
-        - to
-        - step
-        - series
-      properties:
-        name:
-          type: string
-        from:
-          type: string
-          format: date-time
-        to:
-          type: string
-          format: date-time
-        step:
-          type: integer
-          format: int64
-          description: Effective bucket step duration in nanoseconds (`time.Duration`).
-        series:
-          type: array
-          items:
-            $ref: "#/components/schemas/MetricSeriesResult"
-
-    LogRecord:
-      type: object
-      additionalProperties: false
-      required:
-        - timestamp
-        - project_id
-        - level
-        - severity
-        - body
-      properties:
-        id:
-          type: integer
-          format: int64
-        timestamp:
-          type: string
-          format: date-time
-        project_id:
-          type: string
-        level:
-          type: string
-        severity:
-          type: integer
-        service:
-          type: string
-        server_id:
-          type: string
-        environment:
-          type: string
-        release:
-          type: string
-        trace_id:
-          type: string
-        span_id:
-          type: string
-        body:
-          type: string
-        attributes:
-          type: object
-          additionalProperties: true
-
-    LogPage:
-      type: object
-      additionalProperties: false
-      required:
-        - logs
-        - has_more
-      properties:
-        logs:
-          type: array
-          items:
-            $ref: "#/components/schemas/LogRecord"
-        next_cursor:
-          type: integer
-          format: int64
-        has_more:
-          type: boolean
-
-    IssueStatus:
-      type: string
-      enum:
-        - unresolved
-        - resolved
-        - ignored
-
-    IssueGroup:
-      type: object
-      additionalProperties: false
-      required:
-        - group_id
-        - project_id
-        - status
-        - level
-        - title
-        - first_seen
-        - last_seen
-        - event_count
-        - last_event_id
-      properties:
-        group_id:
-          type: string
-        project_id:
-          type: string
-        status:
-          $ref: "#/components/schemas/IssueStatus"
-        level:
-          type: string
-        title:
-          type: string
-        culprit:
-          type: string
-        service:
-          type: string
-        first_seen:
-          type: string
-          format: date-time
-        last_seen:
-          type: string
-          format: date-time
-        event_count:
-          type: integer
-          format: int64
-        last_event_id:
-          type: string
-        last_release:
-          type: string
-        last_env:
-          type: string
-
-    IssueListResponse:
-      type: object
-      additionalProperties: false
-      required:
-        - issues
-      properties:
-        issues:
-          type: array
-          items:
-            $ref: "#/components/schemas/IssueGroup"
-
-    AttachmentMeta:
-      type: object
-      additionalProperties: false
-      required:
-        - event_id
-        - project_id
-        - timestamp
-        - filename
-        - size_bytes
-        - sha256
-      properties:
-        id:
-          type: integer
-          format: int64
-        event_id:
-          type: string
-        project_id:
-          type: string
-        timestamp:
-          type: string
-          format: date-time
-        filename:
-          type: string
-        content_type:
-          type: string
-        attachment_type:
-          type: string
-        size_bytes:
-          type: integer
-          format: int64
-        sha256:
-          type: string
-        rel_path:
-          type: string
-
-    EventRecord:
-      type: object
-      additionalProperties: false
-      required:
-        - event_id
-        - group_id
-        - timestamp
-        - project_id
-        - level
-        - title
-      properties:
-        event_id:
-          type: string
-        group_id:
-          type: string
-        timestamp:
-          type: string
-          format: date-time
-        project_id:
-          type: string
-        level:
-          type: string
-        service:
-          type: string
-        server_id:
-          type: string
-        environment:
-          type: string
-        release:
-          type: string
-        title:
-          type: string
-        culprit:
-          type: string
-        exception_type:
-          type: string
-        exception_value:
-          type: string
-        trace_id:
-          type: string
-        tags:
-          type: object
-          additionalProperties:
-            type: string
-        payload:
-          type: object
-          additionalProperties: true
-        attachments:
-          type: array
-          items:
-            $ref: "#/components/schemas/AttachmentMeta"
-
-    IssueDetail:
-      type: object
-      additionalProperties: false
-      required:
-        - issue
-        - events
-      properties:
-        issue:
-          $ref: "#/components/schemas/IssueGroup"
-        events:
-          type: array
-          items:
-            $ref: "#/components/schemas/EventRecord"
-
-    UpdateIssueStatusRequest:
-      type: object
-      additionalProperties: false
-      required:
-        - status
-      properties:
-        status:
-          $ref: "#/components/schemas/IssueStatus"
-
-    FeedbackRecord:
-      type: object
-      additionalProperties: false
-      required:
-        - id
-        - project_id
-        - timestamp
-        - message
-      properties:
-        id:
-          type: string
-        associated_event_id:
-          type: string
-        project_id:
-          type: string
-        timestamp:
-          type: string
-          format: date-time
-        name:
-          type: string
-        message:
-          type: string
-        release:
-          type: string
-        environment:
-          type: string
-        payload:
-          type: object
-          additionalProperties: true
-
-    FeedbackListResponse:
-      type: object
-      additionalProperties: false
-      required:
-        - feedback
-      properties:
-        feedback:
-          type: array
-          items:
-            $ref: "#/components/schemas/FeedbackRecord"
-
-    TransactionRecord:
-      type: object
-      additionalProperties: false
-      required:
-        - event_id
-        - trace_id
-        - span_id
-        - timestamp
-        - project_id
-        - name
-        - duration_ms
-        - span_count
-      properties:
-        event_id:
-          type: string
-        trace_id:
-          type: string
-        span_id:
-          type: string
-        timestamp:
-          type: string
-          format: date-time
-        project_id:
-          type: string
-        name:
-          type: string
-        op:
-          type: string
-        status:
-          type: string
-        duration_ms:
-          type: number
-          format: double
-        service:
-          type: string
-        server_id:
-          type: string
-        environment:
-          type: string
-        release:
-          type: string
-        span_count:
-          type: integer
-        tags:
-          type: object
-          additionalProperties:
-            type: string
-        payload:
-          type: object
-          additionalProperties: true
-
-    TransactionListResponse:
-      type: object
-      additionalProperties: false
-      required:
-        - transactions
-      properties:
-        transactions:
-          type: array
-          items:
-            $ref: "#/components/schemas/TransactionRecord"
-
-    TraceBundle:
-      type: object
-      additionalProperties: false
-      required:
-        - trace_id
-        - transactions
-        - logs
-        - events
-      properties:
-        trace_id:
-          type: string
-        transactions:
-          type: array
-          items:
-            $ref: "#/components/schemas/TransactionRecord"
-        logs:
-          type: array
-          items:
-            $ref: "#/components/schemas/LogRecord"
-        events:
-          type: array
-          items:
-            $ref: "#/components/schemas/EventRecord"
-
     SessionRollup:
-      type: object
       additionalProperties: false
+      properties:
+        abnormal:
+          format: int64
+          type: integer
+        bucket_hour:
+          format: date-time
+          type: string
+        crash_free_rate:
+          format: double
+          type: number
+        crashed:
+          format: int64
+          type: integer
+        environment:
+          type: string
+        errored:
+          format: int64
+          type: integer
+        ok:
+          format: int64
+          type: integer
+        project_id:
+          type: string
+        release:
+          type: string
+        total:
+          format: int64
+          type: integer
       required:
         - project_id
         - bucket_hour
@@ -1501,133 +1098,2089 @@ components:
         - crashed
         - abnormal
         - crash_free_rate
+      type: object
+    TestAlertResponse:
+      additionalProperties: false
       properties:
-        project_id:
+        rule_id:
+          description: Evaluated alert rule identifier.
           type: string
-        bucket_hour:
+        status:
+          description: Test notification delivery confirmation status.
+          enum:
+            - ok
           type: string
-          format: date-time
-        release:
+      required:
+        - status
+        - rule_id
+      type: object
+    TraceBundle:
+      additionalProperties: false
+      properties:
+        events:
+          items:
+            $ref: "#/components/schemas/EventRecord"
+          type: array
+        logs:
+          items:
+            $ref: "#/components/schemas/LogRecord"
+          type: array
+        trace_id:
           type: string
+        transactions:
+          items:
+            $ref: "#/components/schemas/TransactionRecord"
+          type: array
+      required:
+        - trace_id
+        - transactions
+        - logs
+        - events
+      type: object
+    TransactionListResponse:
+      additionalProperties: false
+      properties:
+        transactions:
+          description: Matching performance transactions.
+          items:
+            $ref: "#/components/schemas/TransactionRecord"
+          type: array
+      required:
+        - transactions
+      type: object
+    TransactionRecord:
+      additionalProperties: false
+      properties:
+        duration_ms:
+          format: double
+          type: number
         environment:
           type: string
-        total:
-          type: integer
+        event_id:
+          type: string
+        name:
+          type: string
+        op:
+          type: string
+        payload: {}
+        project_id:
+          type: string
+        release:
+          type: string
+        server_id:
+          type: string
+        service:
+          type: string
+        span_count:
           format: int64
-        ok:
           type: integer
-          format: int64
-        errored:
-          type: integer
-          format: int64
-        crashed:
-          type: integer
-          format: int64
-        abnormal:
-          type: integer
-          format: int64
-        crash_free_rate:
-          type: number
-          format: double
-
-    SessionListResponse:
-      type: object
-      additionalProperties: false
+        span_id:
+          type: string
+        status:
+          type: string
+        tags:
+          additionalProperties:
+            type: string
+          type: object
+        timestamp:
+          format: date-time
+          type: string
+        trace_id:
+          type: string
       required:
-        - sessions
+        - event_id
+        - trace_id
+        - span_id
+        - timestamp
+        - project_id
+        - name
+        - duration_ms
+        - span_count
+      type: object
+    UnknownNotifierProblem:
+      additionalProperties: false
       properties:
-        sessions:
-          type: array
+        detail:
+          description: A human-readable explanation specific to this occurrence of the problem.
+          examples:
+            - Property foo is required but is missing.
+          type: string
+        errors:
+          description: Optional list of individual error details
           items:
-            $ref: "#/components/schemas/SessionRollup"
-
-    AlertStatus:
-      type: string
-      enum:
-        - ok
-        - pending
-        - firing
-
-    AlertState:
-      type: object
-      additionalProperties: false
-      required:
-        - rule_id
-        - state
-        - since
-        - last_eval
-      properties:
-        rule_id:
+            $ref: "#/components/schemas/ErrorDetail"
+          type: array
+        instance:
+          description: A URI reference that identifies the specific occurrence of the problem.
+          examples:
+            - https://example.com/error-log/abc123
+          format: uri
           type: string
-        group_key:
-          type: string
-        state:
-          $ref: "#/components/schemas/AlertStatus"
-        severity:
-          type: string
-        since:
-          type: string
-          format: date-time
-        last_eval:
-          type: string
-          format: date-time
-        last_notified:
-          type: string
-          format: date-time
-        last_value:
-          type: number
-          format: double
-        last_message:
-          type: string
-
-    AlertTransition:
-      type: object
-      additionalProperties: false
-      required:
-        - id
-        - rule_id
-        - transition_at
-        - from_state
-        - to_state
-        - summary
-        - notified
-      properties:
-        id:
-          type: integer
+        status:
+          description: HTTP status code
+          examples:
+            - 400
           format: int64
-        rule_id:
+          type: integer
+        title:
+          description: A short, human-readable summary of the problem type. This value should not change between occurrences of the error.
+          examples:
+            - Bad Request
           type: string
-        group_key:
+        type:
+          default: about:blank
+          description: A URI reference to human-readable documentation for the error.
+          examples:
+            - https://example.com/errors/example
+          format: uri
           type: string
-        transition_at:
-          type: string
-          format: date-time
-        from_state:
-          $ref: "#/components/schemas/AlertStatus"
-        to_state:
-          $ref: "#/components/schemas/AlertStatus"
-        value:
-          type: number
-          format: double
-        summary:
-          type: string
-        notified:
-          type: boolean
-        notify_error:
-          type: string
-
-    AlertsSnapshot:
-      type: object
-      additionalProperties: false
+        valid_notifiers:
+          description: Configured notification destination names.
+          items:
+            type: string
+          type: array
       required:
-        - states
-        - history
+        - valid_notifiers
+      type: object
+    UpdateIssueStatusRequest:
+      additionalProperties: false
       properties:
-        states:
-          type: array
-          items:
-            $ref: "#/components/schemas/AlertState"
-        history:
-          type: array
-          items:
-            $ref: "#/components/schemas/AlertTransition"
+        status:
+          description: Target issue lifecycle status.
+          enum:
+            - unresolved
+            - resolved
+            - ignored
+          type: string
+      required:
+        - status
+      type: object
+  securitySchemes:
+    bearerAuth:
+      description: "Bearer token passed in the Authorization header (`Authorization: Bearer <token>`)."
+      scheme: bearer
+      type: http
+info:
+  description: |-
+    HTTP/JSON read, triage, alerts management, device enrolment, and push registration contract for Observe's Query API (`/v1/*`).
+
+    ### Authentication
+    Operations default to Bearer token authentication (`Authorization: Bearer <token>`), accepting the configured query token, admin token, or scoped enrolled device token depending on the endpoint. Unauthenticated operations (`/v1/healthz`, `/v1/readyz`, `POST /v1/enroll/claim`) override the default security requirement with an empty security array (`security: []`).
+
+    ### Deliberate Exclusions
+    - Sentry ingest (`:8080`, binary/NDJSON Sentry envelope protocol) runs on a separate listener outside this specification.
+    - Grafana compatibility routes (`/prom/api/v1/*` and `/loki/api/v1/*`) remain standard `http.Handler` routes outside Huma so Prometheus and Loki wire contracts are preserved verbatim.
+    - `GET /v1/logs/tail` (`text/event-stream` Server-Sent Events) remains a standard `http.HandlerFunc` outside Huma.
+  license:
+    identifier: MIT
+    name: MIT
+  title: Observe Query API
+  version: 1.0.0
+openapi: 3.1.0
+paths:
+  /v1/alerts:
+    get:
+      description: Returns live alert rule evaluation states and recent state transition history from meta.db.
+      operationId: getAlerts
+      parameters:
+        - description: Maximum transition history entries to return (<= 0 defaults to 50).
+          explode: false
+          in: query
+          name: limit
+          schema:
+            description: Maximum transition history entries to return (<= 0 defaults to 50).
+            format: int64
+            minimum: 0
+            type: integer
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AlertsSnapshot"
+          description: OK
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Bad Request
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unauthorized
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Forbidden
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Internal Server Error
+      summary: Get alert states and history
+      tags:
+        - Alerts
+  /v1/alerts/notifiers:
+    get:
+      description: Lists configured alert notification destinations without exposing secrets.
+      operationId: listAlertNotifiers
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AlertNotifierListResponse"
+          description: OK
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unauthorized
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Internal Server Error
+      summary: List alert notifiers
+      tags:
+        - Alerts
+  /v1/alerts/rulesets:
+    get:
+      description: Lists submitted alert rule set summaries from meta.db.
+      operationId: listAlertRuleSets
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AlertRuleSetListResponse"
+          description: OK
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unauthorized
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Internal Server Error
+      summary: List alert rule sets
+      tags:
+        - Alerts
+  /v1/alerts/rulesets/{name}:
+    delete:
+      description: Deletes a stored alert rule set and prunes its alert states from meta.db while retaining transition history.
+      operationId: deleteAlertRuleSet
+      parameters:
+        - description: Alert rule set name.
+          in: path
+          name: name
+          required: true
+          schema:
+            description: Alert rule set name.
+            minLength: 1
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AlertRuleSetDeleteResponse"
+          description: OK
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Bad Request
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unauthorized
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Forbidden
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Not Found
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Internal Server Error
+        "501":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Not Implemented
+      summary: Delete alert rule set
+      tags:
+        - Alerts
+    get:
+      description: Returns a single persisted alert rule set and its rules from meta.db.
+      operationId: getAlertRuleSet
+      parameters:
+        - description: Alert rule set name.
+          in: path
+          name: name
+          required: true
+          schema:
+            description: Alert rule set name.
+            minLength: 1
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AlertRuleSet"
+          description: OK
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Bad Request
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unauthorized
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Not Found
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Internal Server Error
+      summary: Get alert rule set
+      tags:
+        - Alerts
+    put:
+      description: Validates and declaratively replaces a named alert rule set in meta.db, returning the computed rule diff.
+      operationId: putAlertRuleSet
+      parameters:
+        - description: Alert rule set name matching ^[a-z0-9][a-z0-9_-]{0,63}$.
+          in: path
+          name: name
+          required: true
+          schema:
+            description: Alert rule set name matching ^[a-z0-9][a-z0-9_-]{0,63}$.
+            minLength: 1
+            type: string
+        - description: Delete stored rules absent from the submission (defaults to true).
+          explode: false
+          in: query
+          name: prune
+          schema:
+            description: Delete stored rules absent from the submission (defaults to true).
+            type: boolean
+        - description: Preview validation and diff without persisting changes (defaults to false).
+          explode: false
+          in: query
+          name: dry_run
+          schema:
+            description: Preview validation and diff without persisting changes (defaults to false).
+            type: boolean
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PutAlertRuleSetRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AlertRuleSetPutResponse"
+          description: OK
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Bad Request
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unauthorized
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Forbidden
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Conflict
+        "413":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Request Entity Too Large
+        "415":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unsupported Media Type
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/UnknownNotifierProblem"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Internal Server Error
+        "501":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Not Implemented
+      summary: Replace alert rule set
+      tags:
+        - Alerts
+  /v1/alerts/{rule_id}/test:
+    post:
+      description: Sends a synthetic test notification for a configured or submitted alert rule.
+      operationId: testAlert
+      parameters:
+        - description: Alert rule identifier (bare config ID or qualified <ruleset>/<id>).
+          in: path
+          name: rule_id
+          required: true
+          schema:
+            description: Alert rule identifier (bare config ID or qualified <ruleset>/<id>).
+            minLength: 1
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TestAlertResponse"
+          description: OK
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Bad Request
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unauthorized
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Not Found
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Internal Server Error
+        "502":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Bad Gateway
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Service Unavailable
+      summary: Trigger synthetic test alert
+      tags:
+        - Alerts
+  /v1/devices:
+    get:
+      description: Lists enrolled client devices with token hashes and APNs push tokens redacted.
+      operationId: listDevices
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ListDevicesResponse"
+          description: OK
+          headers:
+            Cache-Control:
+              schema:
+                description: Prevents caching of device inventory responses (no-store).
+                type: string
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unauthorized
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Forbidden
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Internal Server Error
+        "501":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Not Implemented
+      summary: List enrolled devices
+      tags:
+        - Devices
+  /v1/devices/push:
+    delete:
+      description: Idempotently clears the authenticated device's registered APNs push token and environment.
+      operationId: clearDevicePushToken
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DevicePushResponse"
+          description: OK
+          headers:
+            Cache-Control:
+              schema:
+                description: Prevents caching of push registration state responses (no-store).
+                type: string
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unauthorized
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Forbidden
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Internal Server Error
+      summary: Clear device push token
+      tags:
+        - Devices
+    post:
+      description: Registers, updates, or clears (when push_token is empty) the authenticated device's APNs push token and environment.
+      operationId: registerDevicePushToken
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RegisterDevicePushRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DevicePushResponse"
+          description: OK
+          headers:
+            Cache-Control:
+              schema:
+                description: Prevents caching of push registration state responses (no-store).
+                type: string
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Bad Request
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unauthorized
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Forbidden
+        "413":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Request Entity Too Large
+        "415":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unsupported Media Type
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Internal Server Error
+      summary: Register or update device push token
+      tags:
+        - Devices
+  /v1/devices/{id}:
+    delete:
+      description: Idempotently revokes an enrolled device and immediately invalidates its cached authentication state.
+      operationId: revokeDevice
+      parameters:
+        - description: Enrolled device identifier.
+          in: path
+          name: id
+          required: true
+          schema:
+            description: Enrolled device identifier.
+            minLength: 1
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DeviceRevokeResponse"
+          description: OK
+          headers:
+            Cache-Control:
+              schema:
+                description: Prevents caching of device revocation responses (no-store).
+                type: string
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Bad Request
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unauthorized
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Forbidden
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Not Found
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Internal Server Error
+        "501":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Not Implemented
+      summary: Revoke enrolled device
+      tags:
+        - Devices
+  /v1/enroll:
+    post:
+      description: Mints a single-use device enrollment code and returns server connection details.
+      operationId: createEnrollCode
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/EnrollRequest"
+      responses:
+        "201":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EnrollResponse"
+          description: Created
+          headers:
+            Cache-Control:
+              schema:
+                description: Prevents caching of sensitive enrollment credentials (no-store).
+                type: string
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Bad Request
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unauthorized
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Forbidden
+        "413":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Request Entity Too Large
+        "415":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unsupported Media Type
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Internal Server Error
+        "501":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Not Implemented
+      summary: Create enrollment code
+      tags:
+        - Enrollment
+  /v1/enroll/claim:
+    post:
+      description: Atomically redeems a single-use enrollment code for a device bearer token. Exempt from Bearer authentication and subject to per-IP rate limiting.
+      operationId: claimEnrollCode
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/EnrollClaimRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EnrollClaimResponse"
+          description: OK
+          headers:
+            Cache-Control:
+              schema:
+                description: Prevents caching of newly minted device bearer tokens (no-store).
+                type: string
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Bad Request
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unauthorized
+        "413":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Request Entity Too Large
+        "415":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unsupported Media Type
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unprocessable Entity
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Too Many Requests
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Internal Server Error
+      security: []
+      summary: Claim enrollment code
+      tags:
+        - Enrollment
+  /v1/events/{event_id}:
+    get:
+      description: Retrieves a full decompressed error/message event record and its attachment metadata.
+      operationId: getEvent
+      parameters:
+        - description: Event identifier.
+          in: path
+          name: event_id
+          required: true
+          schema:
+            description: Event identifier.
+            minLength: 1
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EventRecord"
+          description: OK
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Bad Request
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unauthorized
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Forbidden
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Not Found
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Internal Server Error
+      summary: Get event by ID
+      tags:
+        - Events
+  /v1/events/{event_id}/attachments/{name}:
+    get:
+      description: Streams the raw bytes of a stored event attachment with checksum and disposition metadata headers.
+      operationId: getEventAttachment
+      parameters:
+        - description: Event identifier.
+          in: path
+          name: event_id
+          required: true
+          schema:
+            description: Event identifier.
+            minLength: 1
+            type: string
+        - description: Attachment filename as stored on the event.
+          in: path
+          name: name
+          required: true
+          schema:
+            description: Attachment filename as stored on the event.
+            minLength: 1
+            type: string
+      responses:
+        "200":
+          content:
+            "*/*":
+              schema:
+                contentMediaType: application/octet-stream
+                format: binary
+                type: string
+          description: Raw attachment payload bytes with its stored Content-Type (defaults to application/octet-stream).
+          headers:
+            Content-Disposition:
+              description: Attachment filename disposition (`attachment; filename="<filename>"`).
+              schema:
+                type: string
+            X-Attachment-SHA256:
+              description: Lowercase hex SHA-256 digest of the attachment payload (legacy alias header).
+              schema:
+                type: string
+            X-Attachment-Type:
+              description: Sentry attachment type (e.g. event.attachment, event.minidump).
+              schema:
+                type: string
+            X-Observe-SHA256:
+              description: Lowercase hex SHA-256 digest of the attachment payload.
+              schema:
+                type: string
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Bad Request
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unauthorized
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Forbidden
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Not Found
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Internal Server Error
+      summary: Download event attachment
+      tags:
+        - Events
+  /v1/feedback:
+    get:
+      description: Returns Sentry v2 feedback and legacy user_report records across partitions.
+      operationId: queryFeedback
+      parameters:
+        - description: Project ID or slug to filter by.
+          explode: false
+          in: query
+          name: project
+          schema:
+            description: Project ID or slug to filter by.
+            type: string
+        - description: Inclusive start timestamp (RFC 3339 with optional nanoseconds, or Unix epoch seconds).
+          explode: false
+          in: query
+          name: from
+          schema:
+            description: Inclusive start timestamp (RFC 3339 with optional nanoseconds, or Unix epoch seconds).
+            format: date-time
+            type: string
+        - description: Inclusive end timestamp (RFC 3339 with optional nanoseconds, or Unix epoch seconds).
+          explode: false
+          in: query
+          name: to
+          schema:
+            description: Inclusive end timestamp (RFC 3339 with optional nanoseconds, or Unix epoch seconds).
+            format: date-time
+            type: string
+        - description: Case-insensitive substring search across message and name.
+          explode: false
+          in: query
+          name: q
+          schema:
+            description: Case-insensitive substring search across message and name.
+            type: string
+        - description: Maximum feedback records to return (<= 0 defaults to 100).
+          explode: false
+          in: query
+          name: limit
+          schema:
+            description: Maximum feedback records to return (<= 0 defaults to 100).
+            format: int64
+            minimum: 0
+            type: integer
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FeedbackListResponse"
+          description: OK
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Bad Request
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unauthorized
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Forbidden
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Internal Server Error
+      summary: Query player feedback
+      tags:
+        - Feedback
+  /v1/healthz:
+    get:
+      description: Returns `{"status":"ok"}` when the HTTP server is responding. Exempt from Bearer authentication.
+      operationId: getHealthz
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HealthResponse"
+          description: OK
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Error
+      security: []
+      summary: Liveness probe
+      tags:
+        - Health
+  /v1/issues:
+    get:
+      description: Returns fingerprinted error issue groups ordered by last_seen descending.
+      operationId: listIssues
+      parameters:
+        - description: Project ID or slug to filter by.
+          explode: false
+          in: query
+          name: project
+          schema:
+            description: Project ID or slug to filter by.
+            type: string
+        - description: Filter by issue lifecycle status.
+          explode: false
+          in: query
+          name: status
+          schema:
+            description: Filter by issue lifecycle status.
+            enum:
+              - unresolved
+              - resolved
+              - ignored
+            type: string
+        - description: Filter by issue severity level (case-insensitive exact match).
+          explode: false
+          in: query
+          name: level
+          schema:
+            description: Filter by issue severity level (case-insensitive exact match).
+            type: string
+        - description: Filter by service name.
+          explode: false
+          in: query
+          name: service
+          schema:
+            description: Filter by service name.
+            type: string
+        - description: Case-insensitive substring match against title or culprit, or exact group_id.
+          explode: false
+          in: query
+          name: q
+          schema:
+            description: Case-insensitive substring match against title or culprit, or exact group_id.
+            type: string
+        - description: Maximum issue groups to return (<= 0 defaults to 100).
+          explode: false
+          in: query
+          name: limit
+          schema:
+            description: Maximum issue groups to return (<= 0 defaults to 100).
+            format: int64
+            minimum: 0
+            type: integer
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/IssueListResponse"
+          description: OK
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Bad Request
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unauthorized
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Forbidden
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Internal Server Error
+      summary: List fingerprinted issues
+      tags:
+        - Issues
+  /v1/issues/{group_id}:
+    get:
+      description: Returns an issue group and its most recent error events across partitions.
+      operationId: getIssue
+      parameters:
+        - description: Fingerprinted issue group identifier.
+          in: path
+          name: group_id
+          required: true
+          schema:
+            description: Fingerprinted issue group identifier.
+            minLength: 1
+            type: string
+        - description: Maximum recent events to include (<= 0 defaults to 20).
+          explode: false
+          in: query
+          name: limit
+          schema:
+            description: Maximum recent events to include (<= 0 defaults to 20).
+            format: int64
+            minimum: 0
+            type: integer
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/IssueDetail"
+          description: OK
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Bad Request
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unauthorized
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Forbidden
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Not Found
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Internal Server Error
+      summary: Get issue details
+      tags:
+        - Issues
+    patch:
+      description: Transitions an issue group's status to unresolved, resolved, or ignored.
+      operationId: patchIssue
+      parameters:
+        - description: Fingerprinted issue group identifier.
+          in: path
+          name: group_id
+          required: true
+          schema:
+            description: Fingerprinted issue group identifier.
+            minLength: 1
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateIssueStatusRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/IssueGroup"
+          description: OK
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Bad Request
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unauthorized
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Forbidden
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Not Found
+        "413":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Request Entity Too Large
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Internal Server Error
+      summary: Update issue status
+      tags:
+        - Issues
+  /v1/logs:
+    get:
+      description: Searches structured logs across daily SQLite partitions using FTS5 full-text search, level/dimension filters, repeated attr=key=value attribute filters, and keyset cursor pagination.
+      operationId: queryLogs
+      parameters:
+        - description: Project ID or slug to filter by.
+          explode: false
+          in: query
+          name: project
+          schema:
+            description: Project ID or slug to filter by.
+            type: string
+        - description: Inclusive start timestamp (RFC 3339 with optional nanoseconds, or Unix epoch seconds).
+          explode: false
+          in: query
+          name: from
+          schema:
+            description: Inclusive start timestamp (RFC 3339 with optional nanoseconds, or Unix epoch seconds).
+            format: date-time
+            type: string
+        - description: Inclusive end timestamp (RFC 3339 with optional nanoseconds, or Unix epoch seconds).
+          explode: false
+          in: query
+          name: to
+          schema:
+            description: Inclusive end timestamp (RFC 3339 with optional nanoseconds, or Unix epoch seconds).
+            format: date-time
+            type: string
+        - description: FTS5 full-text search query across log bodies and attributes.
+          explode: false
+          in: query
+          name: q
+          schema:
+            description: FTS5 full-text search query across log bodies and attributes.
+            type: string
+        - description: Comma-separated log levels to match case-insensitively (e.g. warn,error).
+          explode: false
+          in: query
+          name: level
+          schema:
+            description: Comma-separated log levels to match case-insensitively (e.g. warn,error).
+            items:
+              type: string
+            type: array
+        - description: Filter by service name.
+          explode: false
+          in: query
+          name: service
+          schema:
+            description: Filter by service name.
+            type: string
+        - description: Filter by server identifier.
+          explode: false
+          in: query
+          name: server_id
+          schema:
+            description: Filter by server identifier.
+            type: string
+        - description: Filter by environment name (takes precedence if environment is also supplied).
+          explode: false
+          in: query
+          name: env
+          schema:
+            description: Filter by environment name (takes precedence if environment is also supplied).
+            type: string
+        - description: Alias for env used when env is omitted.
+          explode: false
+          in: query
+          name: environment
+          schema:
+            description: Alias for env used when env is omitted.
+            type: string
+        - description: Filter by release version string.
+          explode: false
+          in: query
+          name: release
+          schema:
+            description: Filter by release version string.
+            type: string
+        - description: Filter logs correlated with a specific trace ID.
+          explode: false
+          in: query
+          name: trace_id
+          schema:
+            description: Filter logs correlated with a specific trace ID.
+            type: string
+        - description: Repeated key=value structured attribute filter (splits on first =; legacy attr.* parameters return 400).
+          explode: true
+          in: query
+          name: attr
+          schema:
+            description: Repeated key=value structured attribute filter (splits on first =; legacy attr.* parameters return 400).
+            items:
+              type: string
+            type: array
+        - description: Maximum log records per page (<= 0 defaults to 100, capped at 5000).
+          explode: false
+          in: query
+          name: limit
+          schema:
+            description: Maximum log records per page (<= 0 defaults to 100, capped at 5000).
+            format: int64
+            minimum: 0
+            type: integer
+        - description: Pagination cursor (next_cursor Unix nanoseconds from a previous response); returns records strictly older than cursor.
+          explode: false
+          in: query
+          name: cursor
+          schema:
+            description: Pagination cursor (next_cursor Unix nanoseconds from a previous response); returns records strictly older than cursor.
+            format: int64
+            minimum: 0
+            type: integer
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LogPage"
+          description: OK
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Bad Request
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unauthorized
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Forbidden
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Internal Server Error
+      summary: Search structured logs
+      tags:
+        - Logs
+  /v1/metrics/names:
+    get:
+      description: Lists distinct ingested metric names, metric types, units, series counts, and known attribute values.
+      operationId: listMetricNames
+      parameters:
+        - description: Project ID or slug to filter by.
+          explode: false
+          in: query
+          name: project
+          schema:
+            description: Project ID or slug to filter by.
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MetricNameListResponse"
+          description: OK
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unauthorized
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Forbidden
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Internal Server Error
+      summary: List metric names
+      tags:
+        - Metrics
+  /v1/metrics/query:
+    get:
+      description: Executes a cross-partition time-series metric query, merging 10s/1m buckets and DDSketches across the requested step, agg functions, where filters, and group_by dimensions.
+      operationId: queryMetrics
+      parameters:
+        - description: Project ID or slug to filter by.
+          explode: false
+          in: query
+          name: project
+          schema:
+            description: Project ID or slug to filter by.
+            type: string
+        - description: Exact metric name to query (required).
+          explode: false
+          in: query
+          name: name
+          required: true
+          schema:
+            description: Exact metric name to query (required).
+            minLength: 1
+            type: string
+        - description: Inclusive start timestamp (RFC 3339 with optional nanoseconds, or Unix epoch seconds).
+          explode: false
+          in: query
+          name: from
+          schema:
+            description: Inclusive start timestamp (RFC 3339 with optional nanoseconds, or Unix epoch seconds).
+            format: date-time
+            type: string
+        - description: Inclusive end timestamp (RFC 3339 with optional nanoseconds, or Unix epoch seconds).
+          explode: false
+          in: query
+          name: to
+          schema:
+            description: Inclusive end timestamp (RFC 3339 with optional nanoseconds, or Unix epoch seconds).
+            format: date-time
+            type: string
+        - description: Bucket aggregation step as a positive Go duration string (e.g. 10s, 1m0s, 5m0s, 1h0m0s) or positive seconds. Minimum effective step is 10s.
+          explode: false
+          in: query
+          name: step
+          schema:
+            description: Bucket aggregation step as a positive Go duration string (e.g. 10s, 1m0s, 5m0s, 1h0m0s) or positive seconds. Minimum effective step is 10s.
+            examples:
+              - 1m0s
+            type: string
+        - description: Comma-separated aggregation functions to compute (defaults to avg).
+          explode: false
+          in: query
+          name: agg
+          schema:
+            description: Comma-separated aggregation functions to compute (defaults to avg).
+            items:
+              enum:
+                - avg
+                - sum
+                - min
+                - max
+                - last
+                - count
+                - rate
+                - p50
+                - p90
+                - p95
+                - p99
+              type: string
+            type: array
+        - description: Repeated key=value series dimension filter.
+          explode: true
+          in: query
+          name: where
+          schema:
+            description: Repeated key=value series dimension filter.
+            items:
+              type: string
+            type: array
+        - description: Comma-separated dimension names to group series by.
+          explode: false
+          in: query
+          name: group_by
+          schema:
+            description: Comma-separated dimension names to group series by.
+            items:
+              type: string
+            type: array
+        - description: Limit to the top N series ranked descending by the first requested aggregation. Zero or omitted returns all series.
+          explode: false
+          in: query
+          name: top
+          schema:
+            description: Limit to the top N series ranked descending by the first requested aggregation. Zero or omitted returns all series.
+            format: int64
+            minimum: 0
+            type: integer
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MetricQueryResult"
+          description: OK
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Bad Request
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unauthorized
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Forbidden
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Internal Server Error
+      summary: Query metric time series
+      tags:
+        - Metrics
+  /v1/projects:
+    get:
+      description: Returns all projects configured on this Observe server.
+      operationId: listProjects
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProjectListResponse"
+          description: OK
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unauthorized
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Forbidden
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Internal Server Error
+      summary: List configured projects
+      tags:
+        - System
+  /v1/readyz:
+    get:
+      description: Verifies that the server is started, not shutting down, and able to query storage. Exempt from Bearer authentication.
+      operationId: getReadyz
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReadyResponse"
+          description: OK
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Internal Server Error
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Service Unavailable
+      security: []
+      summary: Readiness probe
+      tags:
+        - Health
+  /v1/sessions:
+    get:
+      description: Returns hourly aggregated release-health session rollups and crash-free rates across partitions.
+      operationId: querySessions
+      parameters:
+        - description: Project ID or slug to filter by.
+          explode: false
+          in: query
+          name: project
+          schema:
+            description: Project ID or slug to filter by.
+            type: string
+        - description: Inclusive start timestamp (RFC 3339 with optional nanoseconds, or Unix epoch seconds).
+          explode: false
+          in: query
+          name: from
+          schema:
+            description: Inclusive start timestamp (RFC 3339 with optional nanoseconds, or Unix epoch seconds).
+            format: date-time
+            type: string
+        - description: Inclusive end timestamp (RFC 3339 with optional nanoseconds, or Unix epoch seconds).
+          explode: false
+          in: query
+          name: to
+          schema:
+            description: Inclusive end timestamp (RFC 3339 with optional nanoseconds, or Unix epoch seconds).
+            format: date-time
+            type: string
+        - description: Filter by release version string.
+          explode: false
+          in: query
+          name: release
+          schema:
+            description: Filter by release version string.
+            type: string
+        - description: Filter by environment name (takes precedence if environment is also supplied).
+          explode: false
+          in: query
+          name: env
+          schema:
+            description: Filter by environment name (takes precedence if environment is also supplied).
+            type: string
+        - description: Alias for env used when env is omitted.
+          explode: false
+          in: query
+          name: environment
+          schema:
+            description: Alias for env used when env is omitted.
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SessionListResponse"
+          description: OK
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Bad Request
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unauthorized
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Forbidden
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Internal Server Error
+      summary: Query release-health sessions
+      tags:
+        - Sessions
+  /v1/stats:
+    get:
+      description: Returns Observe ingestion counters, queue depth, active series count, disk usage, and daily partition status.
+      operationId: getStats
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ServerStats"
+          description: OK
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unauthorized
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Forbidden
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Internal Server Error
+      summary: Get server statistics
+      tags:
+        - System
+  /v1/traces/{trace_id}:
+    get:
+      description: Correlates all transactions, structured logs, and error events sharing trace_id across partitions, ordered chronologically.
+      operationId: getTrace
+      parameters:
+        - description: Hexadecimal trace identifier.
+          in: path
+          name: trace_id
+          required: true
+          schema:
+            description: Hexadecimal trace identifier.
+            minLength: 1
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TraceBundle"
+          description: OK
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Bad Request
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unauthorized
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Forbidden
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Internal Server Error
+      summary: Get correlated trace bundle
+      tags:
+        - Traces
+  /v1/transactions:
+    get:
+      description: Searches performance transactions across partitions ordered by timestamp descending.
+      operationId: queryTransactions
+      parameters:
+        - description: Project ID or slug to filter by.
+          explode: false
+          in: query
+          name: project
+          schema:
+            description: Project ID or slug to filter by.
+            type: string
+        - description: Inclusive start timestamp (RFC 3339 with optional nanoseconds, or Unix epoch seconds).
+          explode: false
+          in: query
+          name: from
+          schema:
+            description: Inclusive start timestamp (RFC 3339 with optional nanoseconds, or Unix epoch seconds).
+            format: date-time
+            type: string
+        - description: Inclusive end timestamp (RFC 3339 with optional nanoseconds, or Unix epoch seconds).
+          explode: false
+          in: query
+          name: to
+          schema:
+            description: Inclusive end timestamp (RFC 3339 with optional nanoseconds, or Unix epoch seconds).
+            format: date-time
+            type: string
+        - description: Exact match on transaction operation name.
+          explode: false
+          in: query
+          name: op
+          schema:
+            description: Exact match on transaction operation name.
+            type: string
+        - description: Case-insensitive substring match on transaction name.
+          explode: false
+          in: query
+          name: name
+          schema:
+            description: Case-insensitive substring match on transaction name.
+            type: string
+        - description: Filter by service name.
+          explode: false
+          in: query
+          name: service
+          schema:
+            description: Filter by service name.
+            type: string
+        - description: Filter by server identifier.
+          explode: false
+          in: query
+          name: server_id
+          schema:
+            description: Filter by server identifier.
+            type: string
+        - description: Minimum transaction duration in milliseconds (>= 0).
+          explode: false
+          in: query
+          name: min_ms
+          schema:
+            description: Minimum transaction duration in milliseconds (>= 0).
+            format: double
+            minimum: 0
+            type: number
+        - description: Maximum transaction records to return (<= 0 defaults to 100).
+          explode: false
+          in: query
+          name: limit
+          schema:
+            description: Maximum transaction records to return (<= 0 defaults to 100).
+            format: int64
+            minimum: 0
+            type: integer
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TransactionListResponse"
+          description: OK
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Bad Request
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unauthorized
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Forbidden
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Internal Server Error
+      summary: Query performance transactions
+      tags:
+        - Traces
+security:
+  - bearerAuth: []
+servers:
+  - description: Default local Observe Query API listener
+    url: http://127.0.0.1:8081
