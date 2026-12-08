@@ -4,9 +4,29 @@
 import Foundation
 import OpenAPIRuntime
 
+/// Typed error raised when a decoded wire DTO cannot be mapped into a valid domain model.
+public struct MappingError: Error, Sendable, Hashable, LocalizedError {
+    /// Name of the domain type whose mapping failed (for example, `"MetricQueryResult"`).
+    public let typeName: String
+    /// Wire or domain field name that failed validation or parsing (for example, `"step"`).
+    public let field: String
+    /// Human-readable explanation of why the field could not be mapped.
+    public let reason: String
+
+    public init(typeName: String, field: String, reason: String) {
+        self.typeName = typeName
+        self.field = field
+        self.reason = reason
+    }
+
+    public var errorDescription: String? {
+        "Failed to map \(typeName).\(field): \(reason)"
+    }
+}
+
 /// Typed errors surfaced by ``ObserveClient`` so callers and stores can distinguish
 /// terminal security or authentication failures from transient network or server issues.
-public enum ObserveError: Error, Sendable, Equatable, LocalizedError {
+public enum ObserveError: Error, Sendable, Hashable, LocalizedError {
     /// The server could not be reached or the underlying network connection failed.
     case unreachable(message: String)
     /// The server's TLS leaf certificate SHA-256 fingerprint did not match the enrolled pin.
@@ -25,8 +45,15 @@ public enum ObserveError: Error, Sendable, Equatable, LocalizedError {
     case cancelled
     /// The server response could not be decoded according to the OpenAPI contract.
     case decodingFailed(message: String)
+    /// A decoded wire payload failed validation or conversion into a domain model.
+    case mappingFailed(MappingError)
     /// An unexpected non-retryable transport or protocol failure occurred.
     case transport(message: String)
+
+    /// Convenience factory for a typed DTO-to-domain mapping failure naming the offending field.
+    public static func mappingFailed(type: String, field: String, reason: String) -> ObserveError {
+        .mappingFailed(MappingError(typeName: type, field: field, reason: reason))
+    }
 
     /// Indicates whether the failure is transient and eligible for automatic retry.
     ///
@@ -44,6 +71,7 @@ public enum ObserveError: Error, Sendable, Equatable, LocalizedError {
             .notFound,
             .cancelled,
             .decodingFailed,
+            .mappingFailed,
             .transport:
             return false
         }
@@ -62,6 +90,7 @@ public enum ObserveError: Error, Sendable, Equatable, LocalizedError {
             .serverError,
             .cancelled,
             .decodingFailed,
+            .mappingFailed,
             .transport:
             return false
         }
@@ -106,6 +135,8 @@ public enum ObserveError: Error, Sendable, Equatable, LocalizedError {
             return "Request was cancelled."
         case .decodingFailed(let message):
             return "Failed to decode server response: \(message)"
+        case .mappingFailed(let mappingError):
+            return mappingError.errorDescription
         case .transport(let message):
             return "Transport error: \(message)"
         }
@@ -141,6 +172,9 @@ public enum ObserveError: Error, Sendable, Equatable, LocalizedError {
         if let observeError = error as? ObserveError {
             return observeError
         }
+        if let mappingError = error as? MappingError {
+            return .mappingFailed(mappingError)
+        }
         if let clientError = error as? ClientError {
             if let underlying = clientError.underlyingError as? ObserveError {
                 return underlying
@@ -151,12 +185,43 @@ public enum ObserveError: Error, Sendable, Equatable, LocalizedError {
             return .cancelled
         }
         if let decodingError = error as? DecodingError {
-            return .decodingFailed(message: decodingError.localizedDescription)
+            return .decodingFailed(message: describeDecodingError(decodingError))
         }
         if let urlError = error as? URLError {
             return classifyURLError(urlError)
         }
         return .transport(message: error.localizedDescription)
+    }
+
+    private static func describeDecodingError(_ error: DecodingError) -> String {
+        switch error {
+        case .keyNotFound(let key, let context):
+            let path = formatCodingPath(context.codingPath + [key])
+            return "Missing required key '\(path)': \(context.debugDescription)"
+        case .valueNotFound(let valueType, let context):
+            let path = formatCodingPath(context.codingPath)
+            return "Null or missing value for '\(path)' (expected \(valueType)): \(context.debugDescription)"
+        case .typeMismatch(let expectedType, let context):
+            let path = formatCodingPath(context.codingPath)
+            return "Type mismatch for '\(path)' (expected \(expectedType)): \(context.debugDescription)"
+        case .dataCorrupted(let context):
+            let path = formatCodingPath(context.codingPath)
+            if path.isEmpty {
+                return context.debugDescription
+            }
+            return "Corrupted data at '\(path)': \(context.debugDescription)"
+        @unknown default:
+            return error.localizedDescription
+        }
+    }
+
+    private static func formatCodingPath(_ codingPath: [any CodingKey]) -> String {
+        codingPath.map { key in
+            if let intValue = key.intValue {
+                return "[\(intValue)]"
+            }
+            return key.stringValue
+        }.joined(separator: ".")
     }
 
     private static func classifyURLError(_ urlError: URLError) -> ObserveError {
