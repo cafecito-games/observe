@@ -404,6 +404,11 @@ func (s *Server) ResolveGitHubFilingAuth(ctx context.Context, actorKey, projectI
 	return model.GitHubFilingAuth{}, ErrGitHubNotConnected
 }
 
+// listAccessibleRepositoriesForActor lists repositories accessible to the caller's active GitHub authority.
+// When a user-to-server OAuth connection exists for the caller (or shared server actor), enumeration
+// strictly uses user-scoped GitHub APIs and fails closed on expired/revoked OAuth tokens instead of
+// escalating to an installation-wide token or PAT. PAT fallback is used only when no App OAuth
+// connection exists.
 func (s *Server) listAccessibleRepositoriesForActor(ctx context.Context, actorKey string) ([]model.GitHubRepository, error) {
 	client := s.activeGitHubClient()
 	app, err := s.resolveGitHubApp(ctx)
@@ -411,7 +416,6 @@ func (s *Server) listAccessibleRepositoriesForActor(ctx context.Context, actorKe
 		return nil, err
 	}
 
-	var appLastErr error
 	if app != nil {
 		trimmedActor := strings.TrimSpace(actorKey)
 		if trimmedActor == "" {
@@ -422,44 +426,29 @@ func (s *Server) listAccessibleRepositoriesForActor(ctx context.Context, actorKe
 			candidateActors = append(candidateActors, model.GitHubActorServer)
 		}
 
-		var (
-			selectedConn model.GitHubConnection
-			foundConn    bool
-		)
 		for _, candidate := range candidateActors {
 			conn, found, connErr := s.ensureFreshGitHubConnection(ctx, candidate, app)
-			if connErr == nil && found {
-				selectedConn = conn
-				foundConn = true
-				break
-			}
-			if found && connErr != nil {
-				appLastErr = connErr
-				if selectedConn.InstallationID == 0 && conn.InstallationID > 0 {
-					selectedConn = conn
+			if !found {
+				if connErr != nil {
+					return nil, connErr
 				}
+				continue
 			}
-		}
-
-		if foundConn && selectedConn.InstallationID > 0 {
-			repos, listErr := client.ListUserInstallationRepositories(ctx, selectedConn.AccessToken, selectedConn.InstallationID)
-			if listErr == nil {
-				return convertGitHubRepositories(repos), nil
+			if connErr != nil {
+				return nil, fmt.Errorf("%w: %v", ErrGitHubTokenExpired, connErr)
 			}
-			appLastErr = listErr
-		}
-
-		if selectedConn.InstallationID > 0 {
-			instToken, instErr := client.CreateInstallationToken(ctx, app.AppID, app.PrivateKey, selectedConn.InstallationID)
-			if instErr == nil {
-				repos, listErr := client.ListInstallationRepositories(ctx, instToken.Token, selectedConn.InstallationID)
-				if listErr == nil {
-					return convertGitHubRepositories(repos), nil
+			if conn.InstallationID <= 0 {
+				return nil, ErrGitHubNotConnected
+			}
+			repos, listErr := client.ListUserInstallationRepositories(ctx, conn.AccessToken, conn.InstallationID)
+			if listErr != nil {
+				var apiErr *githubapp.APIError
+				if errors.As(listErr, &apiErr) && (apiErr.StatusCode == http.StatusUnauthorized || apiErr.StatusCode == http.StatusForbidden) {
+					return nil, fmt.Errorf("%w: %v", ErrGitHubTokenExpired, listErr)
 				}
-				appLastErr = listErr
-			} else {
-				appLastErr = instErr
+				return nil, listErr
 			}
+			return convertGitHubRepositories(repos), nil
 		}
 	}
 
@@ -469,10 +458,6 @@ func (s *Server) listAccessibleRepositoriesForActor(ctx context.Context, actorKe
 			return nil, listErr
 		}
 		return convertGitHubRepositories(repos), nil
-	}
-
-	if appLastErr != nil {
-		return nil, appLastErr
 	}
 
 	return nil, ErrGitHubNotConnected

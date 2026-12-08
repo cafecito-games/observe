@@ -673,13 +673,14 @@ func TestGitHub_StaticYAMLAndHeadlessPATModes(t *testing.T) {
 		assert.Equal(t, "ghp_headless_ci_token", auth.Token)
 	})
 
-	t.Run("stale App OAuth connection falls back to installation token for repositories when no PAT configured", func(t *testing.T) {
+	t.Run("expired or revoked user OAuth token fails closed without escalating to installation token or PAT", func(t *testing.T) {
 		staleGH, staleState := newFakeGitHubServer(t)
 		staleState.failRefresh = true
 		now := time.Date(2026, 9, 1, 12, 0, 0, 0, time.UTC)
 
 		srv, store, baseURL, cfg := startGitHubTestServer(t, func(c *config.Config) {
 			c.GitHub = config.GitHubConfig{
+				Token:      "ghp_should_not_escalate",
 				APIBaseURL: staleGH.URL,
 				WebBaseURL: staleGH.URL,
 			}
@@ -711,55 +712,35 @@ func TestGitHub_StaticYAMLAndHeadlessPATModes(t *testing.T) {
 		}))
 
 		httpClient := &http.Client{Timeout: 5 * time.Second}
-		resp, body := doGitHubHTTP(t, httpClient, http.MethodGet, baseURL+"/v1/integrations/github/repositories", cfg.Server.QueryToken, nil)
+		resp, _ := doGitHubHTTP(t, httpClient, http.MethodGet, baseURL+"/v1/integrations/github/repositories", cfg.Server.QueryToken, nil)
+		require.Equal(t, http.StatusConflict, resp.StatusCode, "expired OAuth connection must require reconnect instead of escalating to installation/PAT repos")
+		assert.Equal(t, int32(0), staleState.installationTokenCalls.Load())
+
+		// Also verify a nominally unexpired token rejected by GitHub as revoked fails closed.
+		staleState.mu.Lock()
+		staleState.failUserRepos = true
+		staleState.mu.Unlock()
+		futureExp := now.Add(4 * time.Hour)
+		require.NoError(t, store.SaveGitHubConnection(ctx, model.GitHubConnection{
+			ActorKey:             model.GitHubActorServer,
+			AppID:                staleState.appID,
+			ClientID:             staleState.clientID,
+			UserID:               101,
+			UserLogin:            "octocat",
+			InstallationID:       888,
+			AccountLogin:         "cafecito-games",
+			AccessToken:          "ghu_revoked_before_expiry",
+			AccessTokenExpiresAt: &futureExp,
+		}))
+
+		resp, _ = doGitHubHTTP(t, httpClient, http.MethodGet, baseURL+"/v1/integrations/github/repositories", cfg.Server.QueryToken, nil)
+		require.Equal(t, http.StatusConflict, resp.StatusCode, "revoked OAuth connection must fail closed instead of escalating to installation/PAT repos")
+		assert.Equal(t, int32(0), staleState.installationTokenCalls.Load())
+
+		// Disconnecting the broken user connection restores PAT fallback when no OAuth connection exists.
+		resp, _ = doGitHubHTTP(t, httpClient, http.MethodDelete, baseURL+"/v1/integrations/github/connection", cfg.Server.QueryToken, nil)
 		require.Equal(t, http.StatusOK, resp.StatusCode)
-		var repoList githubRepositoryListResponse
-		require.NoError(t, json.Unmarshal(body, &repoList))
-		require.Len(t, repoList.Repositories, 2)
-		assert.Equal(t, "cafecito-games/observe", repoList.Repositories[0].FullName)
-		assert.Equal(t, int32(1), staleState.installationTokenCalls.Load())
-	})
 
-	t.Run("stale App OAuth and installation failure falls back to configured PAT for repositories", func(t *testing.T) {
-		staleGH, staleState := newFakeGitHubServer(t)
-		staleState.failRefresh = true
-		staleState.failInstallationToken = true
-		now := time.Date(2026, 9, 1, 12, 0, 0, 0, time.UTC)
-
-		srv, store, baseURL, cfg := startGitHubTestServer(t, func(c *config.Config) {
-			c.GitHub = config.GitHubConfig{
-				Token:      "ghp_fallback_token",
-				APIBaseURL: staleGH.URL,
-				WebBaseURL: staleGH.URL,
-			}
-		})
-		srv.githubClock = func() time.Time { return now }
-
-		ctx := context.Background()
-		require.NoError(t, store.SaveGitHubAppConfig(ctx, model.GitHubAppConfig{
-			AppID:         staleState.appID,
-			Slug:          staleState.appSlug,
-			Name:          staleState.appName,
-			ClientID:      staleState.clientID,
-			ClientSecret:  staleState.clientSecret,
-			PrivateKeyPEM: staleState.privateKeyPEM,
-		}))
-		expiredAt := now.Add(-time.Hour)
-		require.NoError(t, store.SaveGitHubConnection(ctx, model.GitHubConnection{
-			ActorKey:              model.GitHubActorServer,
-			AppID:                 staleState.appID,
-			ClientID:              staleState.clientID,
-			UserID:                101,
-			UserLogin:             "octocat",
-			InstallationID:        888,
-			AccountLogin:          "cafecito-games",
-			AccessToken:           "ghu_expired",
-			AccessTokenExpiresAt:  &expiredAt,
-			RefreshToken:          "ghr_revoked",
-			RefreshTokenExpiresAt: &expiredAt,
-		}))
-
-		httpClient := &http.Client{Timeout: 5 * time.Second}
 		resp, body := doGitHubHTTP(t, httpClient, http.MethodGet, baseURL+"/v1/integrations/github/repositories", cfg.Server.QueryToken, nil)
 		require.Equal(t, http.StatusOK, resp.StatusCode)
 		var repoList githubRepositoryListResponse
@@ -854,62 +835,6 @@ func TestGitHub_StaticYAMLAndHeadlessPATModes(t *testing.T) {
 		require.NoError(t, json.Unmarshal(body, &linkB))
 		assert.Equal(t, "cafecito-games/observe", linkB.Repo)
 		assert.Zero(t, linkB.InstallationID, "stale App A installation_id must be cleared on project link")
-	})
-
-	t.Run("revoked nominally unexpired OAuth token falls back to installation token and PAT for repositories", func(t *testing.T) {
-		revokedGH, revokedState := newFakeGitHubServer(t)
-		revokedState.failUserRepos = true
-		now := time.Date(2026, 9, 1, 12, 0, 0, 0, time.UTC)
-
-		srv, store, baseURL, cfg := startGitHubTestServer(t, func(c *config.Config) {
-			c.GitHub = config.GitHubConfig{
-				Token:      "ghp_revoked_fallback",
-				APIBaseURL: revokedGH.URL,
-				WebBaseURL: revokedGH.URL,
-			}
-		})
-		srv.githubClock = func() time.Time { return now }
-
-		ctx := context.Background()
-		require.NoError(t, store.SaveGitHubAppConfig(ctx, model.GitHubAppConfig{
-			AppID:         revokedState.appID,
-			Slug:          revokedState.appSlug,
-			Name:          revokedState.appName,
-			ClientID:      revokedState.clientID,
-			ClientSecret:  revokedState.clientSecret,
-			PrivateKeyPEM: revokedState.privateKeyPEM,
-		}))
-		futureExp := now.Add(4 * time.Hour)
-		require.NoError(t, store.SaveGitHubConnection(ctx, model.GitHubConnection{
-			ActorKey:             model.GitHubActorServer,
-			AppID:                revokedState.appID,
-			ClientID:             revokedState.clientID,
-			UserID:               101,
-			UserLogin:            "octocat",
-			InstallationID:       888,
-			AccountLogin:         "cafecito-games",
-			AccessToken:          "ghu_revoked_before_expiry",
-			AccessTokenExpiresAt: &futureExp,
-		}))
-
-		httpClient := &http.Client{Timeout: 5 * time.Second}
-		// Falls back to installation token when user token is rejected by GitHub.
-		resp, body := doGitHubHTTP(t, httpClient, http.MethodGet, baseURL+"/v1/integrations/github/repositories", cfg.Server.QueryToken, nil)
-		require.Equal(t, http.StatusOK, resp.StatusCode)
-		var repoList githubRepositoryListResponse
-		require.NoError(t, json.Unmarshal(body, &repoList))
-		require.Len(t, repoList.Repositories, 2)
-		assert.Equal(t, int32(1), revokedState.installationTokenCalls.Load())
-
-		// When installation token also fails, falls back to PAT.
-		revokedState.mu.Lock()
-		revokedState.failInstallationToken = true
-		revokedState.mu.Unlock()
-		resp, body = doGitHubHTTP(t, httpClient, http.MethodGet, baseURL+"/v1/integrations/github/repositories", cfg.Server.QueryToken, nil)
-		require.Equal(t, http.StatusOK, resp.StatusCode)
-		require.NoError(t, json.Unmarshal(body, &repoList))
-		require.Len(t, repoList.Repositories, 1)
-		assert.Equal(t, "cafecito-games/pat-repo", repoList.Repositories[0].FullName)
 	})
 
 	t.Run("query_auth none keeps GitHub write endpoints authenticated", func(t *testing.T) {
