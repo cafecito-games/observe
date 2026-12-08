@@ -255,14 +255,6 @@ func (s *Server) queryOrDeviceAuthMiddleware(requiredGrant string, next http.Han
 	})
 }
 
-func (s *Server) deviceOnlyAuthMiddleware(requiredGrant string, next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		serveHTTPAuth(w, r, next, func(ctx context.Context, authHeader string) authOutcome {
-			return s.authorizeDeviceOnly(ctx, authHeader, requiredGrant)
-		})
-	})
-}
-
 func (s *Server) authorizeQueryOrDevice(ctx context.Context, authHeader, requiredGrant string) authOutcome {
 	expectedToken := s.trimmedQueryToken()
 	if expectedToken == "" && s.isQueryAuthNone() {

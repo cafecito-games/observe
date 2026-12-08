@@ -611,6 +611,12 @@ func TestQueryOpenAPIMigratedOperations(t *testing.T) {
 		{method: http.MethodPut, path: "/v1/alerts/rulesets/{name}", operationID: "putAlertRuleSet", tag: "Alerts"},
 		{method: http.MethodDelete, path: "/v1/alerts/rulesets/{name}", operationID: "deleteAlertRuleSet", tag: "Alerts"},
 		{method: http.MethodGet, path: "/v1/alerts/notifiers", operationID: "listAlertNotifiers", tag: "Alerts"},
+		{method: http.MethodPost, path: "/v1/enroll", operationID: "createEnrollCode", tag: "Enrollment"},
+		{method: http.MethodPost, path: "/v1/enroll/claim", operationID: "claimEnrollCode", public: true, tag: "Enrollment"},
+		{method: http.MethodGet, path: "/v1/devices", operationID: "listDevices", tag: "Devices"},
+		{method: http.MethodDelete, path: "/v1/devices/{id}", operationID: "revokeDevice", tag: "Devices"},
+		{method: http.MethodPost, path: "/v1/devices/push", operationID: "registerDevicePushToken", tag: "Devices"},
+		{method: http.MethodDelete, path: "/v1/devices/push", operationID: "clearDevicePushToken", tag: "Devices"},
 	}
 
 	operationForMethod := func(pathItem *huma.PathItem, method string) *huma.Operation {
@@ -661,11 +667,6 @@ func TestQueryOpenAPIMigratedOperations(t *testing.T) {
 
 		for _, excludedPath := range []string{
 			"/v1/logs/tail",
-			"/v1/enroll",
-			"/v1/enroll/claim",
-			"/v1/devices",
-			"/v1/devices/{id}",
-			"/v1/devices/push",
 		} {
 			assert.NotContains(t, openAPISpec.Paths, excludedPath)
 		}
@@ -697,13 +698,20 @@ func TestQueryOpenAPIMigratedOperations(t *testing.T) {
 	pathsMap, ok := parsedYAML["paths"].(map[string]any)
 	require.True(t, ok)
 
-	for _, publicPath := range []string{"/v1/healthz", "/v1/readyz"} {
-		pathEntry, hasPath := pathsMap[publicPath].(map[string]any)
-		require.True(t, hasPath, "missing YAML path %s", publicPath)
-		getEntry, hasGet := pathEntry["get"].(map[string]any)
-		require.True(t, hasGet)
-		securityEntry, hasSecurity := getEntry["security"]
-		require.True(t, hasSecurity, "public path %s must serialize security: []", publicPath)
+	for _, publicRoute := range []struct {
+		path   string
+		method string
+	}{
+		{path: "/v1/healthz", method: "get"},
+		{path: "/v1/readyz", method: "get"},
+		{path: "/v1/enroll/claim", method: "post"},
+	} {
+		pathEntry, hasPath := pathsMap[publicRoute.path].(map[string]any)
+		require.True(t, hasPath, "missing YAML path %s", publicRoute.path)
+		opEntry, hasOp := pathEntry[publicRoute.method].(map[string]any)
+		require.True(t, hasOp)
+		securityEntry, hasSecurity := opEntry["security"]
+		require.True(t, hasSecurity, "public route %s %s must serialize security: []", publicRoute.method, publicRoute.path)
 		assert.Empty(t, securityEntry)
 	}
 
@@ -833,6 +841,101 @@ func TestQueryOpenAPIMigratedOperations(t *testing.T) {
 	require.NotNil(t, listNotifiersOperation)
 	assert.Contains(t, listNotifiersOperation.Responses, "200")
 	assert.Contains(t, listNotifiersOperation.Responses, "401")
+
+	resolveSchema := func(schema *huma.Schema) *huma.Schema {
+		if schema == nil {
+			return nil
+		}
+		if schema.Ref != "" {
+			name := strings.TrimPrefix(schema.Ref, "#/components/schemas/")
+			return spec.Components.Schemas.Map()[name]
+		}
+		return schema
+	}
+
+	createEnrollOperation := spec.Paths["/v1/enroll"].Post
+	require.NotNil(t, createEnrollOperation)
+	require.NotNil(t, createEnrollOperation.RequestBody)
+	assert.False(t, createEnrollOperation.RequestBody.Required)
+	assert.Contains(t, createEnrollOperation.RequestBody.Content, "application/json")
+	assert.Contains(t, createEnrollOperation.Responses, "201")
+	assert.Contains(t, createEnrollOperation.Responses["201"].Headers, "Cache-Control")
+	assert.Contains(t, createEnrollOperation.Responses, "400")
+	assert.Contains(t, createEnrollOperation.Responses, "401")
+	assert.Contains(t, createEnrollOperation.Responses, "403")
+	assert.Contains(t, createEnrollOperation.Responses, "413")
+	assert.Contains(t, createEnrollOperation.Responses, "415")
+	assert.Contains(t, createEnrollOperation.Responses, "501")
+
+	claimEnrollOperation := spec.Paths["/v1/enroll/claim"].Post
+	require.NotNil(t, claimEnrollOperation)
+	require.NotNil(t, claimEnrollOperation.RequestBody)
+	assert.True(t, claimEnrollOperation.RequestBody.Required)
+	assert.Contains(t, claimEnrollOperation.RequestBody.Content, "application/json")
+	assert.Contains(t, claimEnrollOperation.Responses, "200")
+	assert.Contains(t, claimEnrollOperation.Responses["200"].Headers, "Cache-Control")
+	assert.Contains(t, claimEnrollOperation.Responses, "400")
+	assert.Contains(t, claimEnrollOperation.Responses, "401")
+	assert.Contains(t, claimEnrollOperation.Responses, "413")
+	assert.Contains(t, claimEnrollOperation.Responses, "415")
+	assert.Contains(t, claimEnrollOperation.Responses, "429")
+
+	listDevicesOperation := spec.Paths["/v1/devices"].Get
+	require.NotNil(t, listDevicesOperation)
+	assert.Contains(t, listDevicesOperation.Responses, "200")
+	assert.Contains(t, listDevicesOperation.Responses["200"].Headers, "Cache-Control")
+	assert.Contains(t, listDevicesOperation.Responses, "401")
+	assert.Contains(t, listDevicesOperation.Responses, "403")
+	assert.Contains(t, listDevicesOperation.Responses, "501")
+	listDevicesSchema := resolveSchema(listDevicesOperation.Responses["200"].Content["application/json"].Schema)
+	require.NotNil(t, listDevicesSchema)
+	deviceSummarySchema := resolveSchema(listDevicesSchema.Properties["devices"].Items)
+	require.NotNil(t, deviceSummarySchema)
+	assert.NotContains(t, deviceSummarySchema.Properties, "token")
+	assert.NotContains(t, deviceSummarySchema.Properties, "token_hash")
+	assert.NotContains(t, deviceSummarySchema.Properties, "push_token")
+	assert.NotContains(t, deviceSummarySchema.Properties, "push_environment")
+
+	revokeDeviceOperation := spec.Paths["/v1/devices/{id}"].Delete
+	require.NotNil(t, revokeDeviceOperation)
+	require.Len(t, revokeDeviceOperation.Parameters, 1)
+	assert.Equal(t, "id", revokeDeviceOperation.Parameters[0].Name)
+	assert.Equal(t, "path", revokeDeviceOperation.Parameters[0].In)
+	assert.True(t, revokeDeviceOperation.Parameters[0].Required)
+	assert.Contains(t, revokeDeviceOperation.Responses, "200")
+	assert.Contains(t, revokeDeviceOperation.Responses["200"].Headers, "Cache-Control")
+	assert.Contains(t, revokeDeviceOperation.Responses, "400")
+	assert.Contains(t, revokeDeviceOperation.Responses, "401")
+	assert.Contains(t, revokeDeviceOperation.Responses, "403")
+	assert.Contains(t, revokeDeviceOperation.Responses, "404")
+	assert.Contains(t, revokeDeviceOperation.Responses, "501")
+
+	registerPushOperation := spec.Paths["/v1/devices/push"].Post
+	require.NotNil(t, registerPushOperation)
+	require.NotNil(t, registerPushOperation.RequestBody)
+	assert.True(t, registerPushOperation.RequestBody.Required)
+	assert.Contains(t, registerPushOperation.RequestBody.Content, "application/json")
+	pushReqSchema := resolveSchema(registerPushOperation.RequestBody.Content["application/json"].Schema)
+	require.NotNil(t, pushReqSchema)
+	require.Contains(t, pushReqSchema.Properties, "push_token")
+	assert.Equal(t, huma.TypeString, pushReqSchema.Properties["push_token"].Type)
+	assert.Contains(t, pushReqSchema.Required, "push_token")
+	require.Contains(t, pushReqSchema.Properties, "environment")
+	assert.Equal(t, []any{"sandbox", "production"}, pushReqSchema.Properties["environment"].Enum)
+	assert.Contains(t, registerPushOperation.Responses, "200")
+	assert.Contains(t, registerPushOperation.Responses["200"].Headers, "Cache-Control")
+	assert.Contains(t, registerPushOperation.Responses, "400")
+	assert.Contains(t, registerPushOperation.Responses, "401")
+	assert.Contains(t, registerPushOperation.Responses, "403")
+	assert.Contains(t, registerPushOperation.Responses, "413")
+	assert.Contains(t, registerPushOperation.Responses, "415")
+
+	clearPushOperation := spec.Paths["/v1/devices/push"].Delete
+	require.NotNil(t, clearPushOperation)
+	assert.Contains(t, clearPushOperation.Responses, "200")
+	assert.Contains(t, clearPushOperation.Responses["200"].Headers, "Cache-Control")
+	assert.Contains(t, clearPushOperation.Responses, "401")
+	assert.Contains(t, clearPushOperation.Responses, "403")
 }
 
 func TestHumaQueryReadOperationsEdgeCases(t *testing.T) {
@@ -1452,5 +1555,165 @@ func TestHumaAlertOperationsEdgeCases(t *testing.T) {
 		var missingAPIErr *client.APIError
 		require.ErrorAs(t, missingSetErr, &missingAPIErr)
 		assert.Equal(t, http.StatusNotFound, missingAPIErr.StatusCode)
+	})
+}
+
+func TestHumaDeviceOperationsEdgeCases(t *testing.T) {
+	t.Parallel()
+
+	assertProblemResponse := func(t *testing.T, recorder *httptest.ResponseRecorder, expectedStatus int, detailContains string) {
+		t.Helper()
+		assert.Equal(t, expectedStatus, recorder.Code, "body=%s", recorder.Body.String())
+		assert.Equal(t, "application/problem+json", recorder.Header().Get("Content-Type"))
+		var problem huma.ErrorModel
+		require.NoError(t, json.Unmarshal(recorder.Body.Bytes(), &problem))
+		assert.Equal(t, expectedStatus, problem.Status)
+		if detailContains != "" {
+			assert.Contains(t, problem.Detail, detailContains)
+		}
+	}
+
+	t.Run("unsupported content types, exact body boundaries, and charset variants", func(t *testing.T) {
+		t.Parallel()
+
+		srv, store, handler := newEnrollTestServer(t, nil)
+		device := enrollDeviceWithGrants(t, store, "edge-phone", model.DefaultDeviceGrants())
+
+		for _, testCase := range []struct {
+			name   string
+			method string
+			path   string
+			token  string
+			body   string
+		}{
+			{
+				name:   "enroll text/plain",
+				method: http.MethodPost,
+				path:   "/v1/enroll",
+				token:  srv.cfg.Server.AdminToken,
+				body:   `{"label":"prod"}`,
+			},
+			{
+				name:   "claim text/plain",
+				method: http.MethodPost,
+				path:   "/v1/enroll/claim",
+				token:  "",
+				body:   `{"code":"abc","display_name":"Phone"}`,
+			},
+			{
+				name:   "push text/plain",
+				method: http.MethodPost,
+				path:   "/v1/devices/push",
+				token:  device.Token,
+				body:   `{"push_token":"tok","environment":"sandbox"}`,
+			},
+		} {
+			request := httptest.NewRequest(testCase.method, testCase.path, strings.NewReader(testCase.body))
+			if testCase.token != "" {
+				request.Header.Set("Authorization", "Bearer "+testCase.token)
+			}
+			request.Header.Set("Content-Type", "text/plain")
+			recorder := httptest.NewRecorder()
+			handler.ServeHTTP(recorder, request)
+			assertProblemResponse(t, recorder, http.StatusUnsupportedMediaType, "")
+			assert.Contains(t, recorder.Body.String(), "text/plain")
+		}
+
+		// POST /v1/enroll accepts exact maxQueryPatchBodyBytes with charset parameter and rejects +1 byte with 413.
+		baseEnrollBody := `{"label":"boundary"}`
+		exactEnrollBody := append([]byte(baseEnrollBody), bytes.Repeat([]byte(" "), maxQueryPatchBodyBytes-len(baseEnrollBody))...)
+		require.Len(t, exactEnrollBody, maxQueryPatchBodyBytes)
+		exactEnrollReq := httptest.NewRequest(http.MethodPost, "/v1/enroll", bytes.NewReader(exactEnrollBody))
+		exactEnrollReq.Header.Set("Authorization", "Bearer "+srv.cfg.Server.AdminToken)
+		exactEnrollReq.Header.Set("Content-Type", "application/json; charset=utf-8")
+		exactEnrollRec := httptest.NewRecorder()
+		handler.ServeHTTP(exactEnrollRec, exactEnrollReq)
+		require.Equal(t, http.StatusCreated, exactEnrollRec.Code, exactEnrollRec.Body.String())
+		assert.Equal(t, "no-store", exactEnrollRec.Header().Get("Cache-Control"))
+
+		oversizedEnrollReq := httptest.NewRequest(http.MethodPost, "/v1/enroll", bytes.NewReader(bytes.Repeat([]byte(" "), maxQueryPatchBodyBytes+1)))
+		oversizedEnrollReq.Header.Set("Authorization", "Bearer "+srv.cfg.Server.AdminToken)
+		oversizedEnrollReq.Header.Set("Content-Type", "application/json")
+		oversizedEnrollRec := httptest.NewRecorder()
+		handler.ServeHTTP(oversizedEnrollRec, oversizedEnrollReq)
+		assertProblemResponse(t, oversizedEnrollRec, http.StatusRequestEntityTooLarge, "")
+
+		// Wrong JSON field types on claim and push return 400 Problem Details rather than 422.
+		badClaimType := doJSONRequest(t, handler, http.MethodPost, "/v1/enroll/claim", "", `{"code":123,"display_name":"Phone"}`)
+		assertProblemResponse(t, badClaimType, http.StatusBadRequest, "")
+
+		badPushType := doJSONRequest(t, handler, http.MethodPost, "/v1/devices/push", device.Token, `{"push_token":123,"environment":"sandbox"}`)
+		assertProblemResponse(t, badPushType, http.StatusBadRequest, "")
+	})
+
+	t.Run("DELETE /v1/devices/push precedence over DELETE /v1/devices/{id} rejects admin token with 401", func(t *testing.T) {
+		t.Parallel()
+
+		srv, store, handler := newEnrollTestServer(t, nil)
+		device := enrollDeviceWithGrants(t, store, "precedence-phone", model.DefaultDeviceGrants())
+		require.NoError(t, store.SetDevicePushToken(context.Background(), device.Device.ID, "apns-keep", model.PushEnvironmentProduction))
+
+		// Admin token against literal /v1/devices/push must hit device-only auth (401), not revokeDevice (404).
+		adminReq := httptest.NewRequest(http.MethodDelete, "/v1/devices/push", nil)
+		adminReq.Header.Set("Authorization", "Bearer "+srv.cfg.Server.AdminToken)
+		adminRec := httptest.NewRecorder()
+		handler.ServeHTTP(adminRec, adminReq)
+		assertProblemResponse(t, adminRec, http.StatusUnauthorized, "unauthorized")
+		assert.Equal(t, "Bearer", adminRec.Header().Get("WWW-Authenticate"))
+
+		// Device token clears its own push registration and sets Cache-Control: no-store.
+		deviceReq := httptest.NewRequest(http.MethodDelete, "/v1/devices/push", nil)
+		deviceReq.Header.Set("Authorization", "Bearer "+device.Token)
+		deviceRec := httptest.NewRecorder()
+		handler.ServeHTTP(deviceRec, deviceReq)
+		require.Equal(t, http.StatusOK, deviceRec.Code)
+		assert.Equal(t, "no-store", deviceRec.Header().Get("Cache-Control"))
+		var pushResp model.DevicePushResponse
+		require.NoError(t, json.Unmarshal(deviceRec.Body.Bytes(), &pushResp))
+		assert.Equal(t, device.Device.ID, pushResp.DeviceID)
+		assert.False(t, pushResp.Registered)
+	})
+
+	t.Run("nil store returns 500 Problem Details on device handlers", func(t *testing.T) {
+		t.Parallel()
+
+		nilServer := &Server{
+			cfg: &config.Config{
+				Server: config.ServerConfig{
+					AdminToken: "secret-admin-token",
+				},
+			},
+			claimLimiter: newIPRateLimiter(defaultClaimRatePerSec, defaultClaimBurst, defaultMaxTrackedIPs, defaultIPIdleExpiry, nil),
+		}
+		handler := nilServer.queryHandler()
+
+		for _, testCase := range []struct {
+			method string
+			path   string
+			token  string
+			body   string
+		}{
+			{method: http.MethodPost, path: "/v1/enroll", token: "secret-admin-token", body: `{}`},
+			{method: http.MethodPost, path: "/v1/enroll/claim", token: "", body: `{"code":"abc","display_name":"Phone"}`},
+			{method: http.MethodGet, path: "/v1/devices", token: "secret-admin-token"},
+			{method: http.MethodDelete, path: "/v1/devices/dev_1", token: "secret-admin-token"},
+		} {
+			var bodyReader *strings.Reader
+			if testCase.body != "" {
+				bodyReader = strings.NewReader(testCase.body)
+			} else {
+				bodyReader = strings.NewReader("")
+			}
+			request := httptest.NewRequest(testCase.method, testCase.path, bodyReader)
+			if testCase.token != "" {
+				request.Header.Set("Authorization", "Bearer "+testCase.token)
+			}
+			if testCase.body != "" {
+				request.Header.Set("Content-Type", "application/json")
+			}
+			recorder := httptest.NewRecorder()
+			handler.ServeHTTP(recorder, request)
+			assertProblemResponse(t, recorder, http.StatusInternalServerError, "storage backend is unavailable")
+		}
 	})
 }

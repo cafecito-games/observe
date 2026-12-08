@@ -19,6 +19,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/danielgtaylor/huma/v2"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -669,9 +670,21 @@ func TestQueryAuthEnforcementAndOptOutWarning(t *testing.T) {
 func TestAdminAuthMiddleware(t *testing.T) {
 	t.Parallel()
 
-	okHandler := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
-	})
+	newAdminProtectedHandler := func(srv *Server) http.Handler {
+		mux := http.NewServeMux()
+		api := newQueryHumaAPI(mux)
+		huma.Register(api, huma.Operation{
+			OperationID: "testAdminAuth",
+			Method:      http.MethodPut,
+			Path:        "/v1/alerts/rulesets/demo",
+			Middlewares: huma.Middlewares{srv.humaAdminAuth(api)},
+		}, func(_ context.Context, _ *struct{}) (*testHumaResponse, error) {
+			resp := &testHumaResponse{}
+			resp.Body.Status = "ok"
+			return resp, nil
+		})
+		return mux
+	}
 
 	newServer := func(t *testing.T, modify func(*config.Config)) *Server {
 		t.Helper()
@@ -692,7 +705,7 @@ func TestAdminAuthMiddleware(t *testing.T) {
 		srv := newServer(t, func(cfg *config.Config) {
 			cfg.Server.AdminToken = ""
 		})
-		handler := srv.adminAuthMiddleware(okHandler)
+		handler := newAdminProtectedHandler(srv)
 
 		for _, authHeader := range []string{"", "Bearer " + srv.cfg.Server.QueryToken, "Bearer anything"} {
 			req := httptest.NewRequest(http.MethodPut, "/v1/alerts/rulesets/demo", nil)
@@ -704,13 +717,13 @@ func TestAdminAuthMiddleware(t *testing.T) {
 
 			assert.Equal(t, http.StatusNotImplemented, rec.Code)
 			assert.Empty(t, rec.Header().Get("WWW-Authenticate"))
+			assert.Equal(t, "application/problem+json", rec.Header().Get("Content-Type"))
 
-			var errResp struct {
-				Error string `json:"error"`
-			}
-			require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &errResp))
-			assert.Contains(t, errResp.Error, "disabled")
-			assert.Contains(t, errResp.Error, "server.admin_token")
+			var problem huma.ErrorModel
+			require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &problem))
+			assert.Equal(t, http.StatusNotImplemented, problem.Status)
+			assert.Contains(t, problem.Detail, "disabled")
+			assert.Contains(t, problem.Detail, "server.admin_token")
 		}
 	})
 
@@ -718,7 +731,7 @@ func TestAdminAuthMiddleware(t *testing.T) {
 		srv := newServer(t, func(cfg *config.Config) {
 			cfg.Server.AdminToken = "secret-admin-token"
 		})
-		handler := srv.adminAuthMiddleware(okHandler)
+		handler := newAdminProtectedHandler(srv)
 
 		for _, authHeader := range []string{"", "Basic dXNlcjpwYXNz", "Bearer", "Bearer   "} {
 			req := httptest.NewRequest(http.MethodPut, "/v1/alerts/rulesets/demo", nil)
@@ -738,7 +751,7 @@ func TestAdminAuthMiddleware(t *testing.T) {
 			cfg.Server.QueryToken = "secret-query-token"
 			cfg.Server.AdminToken = "secret-admin-token"
 		})
-		handler := srv.adminAuthMiddleware(okHandler)
+		handler := newAdminProtectedHandler(srv)
 
 		for _, token := range []string{srv.cfg.Server.QueryToken, "wrong-token", "secret-admin-toke"} {
 			req := httptest.NewRequest(http.MethodPut, "/v1/alerts/rulesets/demo", nil)
@@ -756,7 +769,7 @@ func TestAdminAuthMiddleware(t *testing.T) {
 			cfg.Server.QueryToken = "secret-query-token"
 			cfg.Server.AdminToken = "secret-admin-token"
 		})
-		handler := srv.adminAuthMiddleware(okHandler)
+		handler := newAdminProtectedHandler(srv)
 
 		for _, authHeader := range []string{"Bearer secret-admin-token", "bearer secret-admin-token", "Bearer   secret-admin-token  "} {
 			req := httptest.NewRequest(http.MethodPut, "/v1/alerts/rulesets/demo", nil)
@@ -774,7 +787,7 @@ func TestAdminAuthMiddleware(t *testing.T) {
 			cfg.Server.QueryAuth = config.QueryAuthNone
 			cfg.Server.AdminToken = "secret-admin-token"
 		})
-		handler := srv.adminAuthMiddleware(okHandler)
+		handler := newAdminProtectedHandler(srv)
 
 		req := httptest.NewRequest(http.MethodPut, "/v1/alerts/rulesets/demo", nil)
 		rec := httptest.NewRecorder()

@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/danielgtaylor/huma/v2"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -39,6 +40,7 @@ func TestDevicesEndpointsAuthAndDisabledState(t *testing.T) {
 			unauthRec := doJSONRequest(t, handler, route.method, route.path, "", nil)
 			assert.Equal(t, http.StatusUnauthorized, unauthRec.Code, "route=%s %s", route.method, route.path)
 			assert.Equal(t, "Bearer", unauthRec.Header().Get("WWW-Authenticate"))
+			assert.Equal(t, "application/problem+json", unauthRec.Header().Get("Content-Type"))
 
 			for _, nonAdmin := range []struct {
 				name  string
@@ -51,6 +53,7 @@ func TestDevicesEndpointsAuthAndDisabledState(t *testing.T) {
 				rec := doJSONRequest(t, handler, route.method, route.path, nonAdmin.token, nil)
 				assert.Equal(t, http.StatusForbidden, rec.Code, "route=%s %s caller=%s", route.method, route.path, nonAdmin.name)
 				assert.Empty(t, rec.Header().Get("WWW-Authenticate"))
+				assert.Equal(t, "application/problem+json", rec.Header().Get("Content-Type"))
 			}
 		}
 	})
@@ -64,9 +67,11 @@ func TestDevicesEndpointsAuthAndDisabledState(t *testing.T) {
 
 		listRec := doJSONRequest(t, handler, http.MethodGet, "/v1/devices", "secret-query-token", nil)
 		assert.Equal(t, http.StatusNotImplemented, listRec.Code)
+		assert.Equal(t, "application/problem+json", listRec.Header().Get("Content-Type"))
 
 		deleteRec := doJSONRequest(t, handler, http.MethodDelete, "/v1/devices/dev_123", "secret-query-token", nil)
 		assert.Equal(t, http.StatusNotImplemented, deleteRec.Code)
+		assert.Equal(t, "application/problem+json", deleteRec.Header().Get("Content-Type"))
 	})
 }
 
@@ -146,9 +151,19 @@ func TestRevokeDeviceIdempotencyValidationAndPushRoutePrecedence(t *testing.T) {
 
 	missingRec := doJSONRequest(t, handler, http.MethodDelete, "/v1/devices/dev_does_not_exist", "secret-admin-token", nil)
 	assert.Equal(t, http.StatusNotFound, missingRec.Code)
+	assert.Equal(t, "application/problem+json", missingRec.Header().Get("Content-Type"))
+	var missingProblem huma.ErrorModel
+	require.NoError(t, json.Unmarshal(missingRec.Body.Bytes(), &missingProblem))
+	assert.Equal(t, http.StatusNotFound, missingProblem.Status)
+	assert.Equal(t, "device not found", missingProblem.Detail)
 
 	blankRec := doJSONRequest(t, handler, http.MethodDelete, "/v1/devices/%20%20", "secret-admin-token", nil)
 	assert.Equal(t, http.StatusBadRequest, blankRec.Code)
+	assert.Equal(t, "application/problem+json", blankRec.Header().Get("Content-Type"))
+	var blankProblem huma.ErrorModel
+	require.NoError(t, json.Unmarshal(blankRec.Body.Bytes(), &blankProblem))
+	assert.Equal(t, http.StatusBadRequest, blankProblem.Status)
+	assert.Equal(t, "device id is required", blankProblem.Detail)
 
 	target := enrollDeviceWithGrants(t, store, "Revoke Target", model.DefaultDeviceGrants())
 	pushDevice := enrollDeviceWithGrants(t, store, "Push Device", model.DefaultDeviceGrants())

@@ -33,20 +33,8 @@ func (s *Server) queryHandler() http.Handler {
 	handleQueryOrDeviceFunc := func(pattern, requiredGrant string, handler http.HandlerFunc) {
 		mux.Handle(pattern, s.queryOrDeviceAuthMiddleware(requiredGrant, handler))
 	}
-	handleDeviceOnlyFunc := func(pattern, requiredGrant string, handler http.HandlerFunc) {
-		mux.Handle(pattern, s.deviceOnlyAuthMiddleware(requiredGrant, handler))
-	}
-	handleAdminFunc := func(pattern string, handler http.HandlerFunc) {
-		mux.Handle(pattern, s.adminAuthMiddleware(handler))
-	}
 
 	handleQueryOrDeviceFunc("GET /v1/logs/tail", model.DeviceGrantQuery, s.handleTailLogs)
-	handleAdminFunc("POST /v1/enroll", s.handleCreateEnrollCode)
-	mux.HandleFunc("POST /v1/enroll/claim", s.handleClaimEnrollCode)
-	handleAdminFunc("GET /v1/devices", s.handleListDevices)
-	handleAdminFunc("DELETE /v1/devices/{id}", s.handleRevokeDevice)
-	handleDeviceOnlyFunc("POST /v1/devices/push", model.DeviceGrantAlertPush, s.handlePostDevicePush)
-	handleDeviceOnlyFunc("DELETE /v1/devices/push", model.DeviceGrantAlertPush, s.handleDeleteDevicePush)
 
 	grafanaHandler := grafana.NewHandler(s.store, s.store.SubscribeLogs)
 	handleQuery("/prom/api/v1/", grafanaHandler)
@@ -225,14 +213,6 @@ func (s *Server) bearerAuthMiddleware(next http.Handler) http.Handler {
 		}
 		serveHTTPAuth(w, r, next, func(_ context.Context, authHeader string) authOutcome {
 			return s.authorizeBearer(authHeader)
-		})
-	})
-}
-
-func (s *Server) adminAuthMiddleware(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		serveHTTPAuth(w, r, next, func(_ context.Context, authHeader string) authOutcome {
-			return s.authorizeAdmin(authHeader)
 		})
 	})
 }
