@@ -66,6 +66,8 @@ func (s *Server) queryHandler() http.Handler {
 	handleAdminFunc("PUT /v1/alerts/rulesets/{name}", s.handlePutAlertRuleSet)
 	handleAdminFunc("DELETE /v1/alerts/rulesets/{name}", s.handleDeleteAlertRuleSet)
 	handleQueryOrAdminFunc("GET /v1/alerts/notifiers", s.handleListAlertNotifiers)
+	handleAdminFunc("POST /v1/enroll", s.handleCreateEnrollCode)
+	mux.HandleFunc("POST /v1/enroll/claim", s.handleClaimEnrollCode)
 
 	grafanaHandler := grafana.NewHandler(s.store, s.store.SubscribeLogs)
 	handleQuery("/prom/api/v1/", grafanaHandler)

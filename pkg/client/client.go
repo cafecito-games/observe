@@ -517,6 +517,76 @@ func (c *Client) TestAlert(ctx context.Context, ruleID string) error {
 	return c.doEmpty(ctx, http.MethodPost, path, nil)
 }
 
+// CreateEnrollCode mints a single-use device enrollment code via POST /v1/enroll
+// authenticated with the configured admin token.
+func (c *Client) CreateEnrollCode(ctx context.Context, label string) (model.EnrollResponse, error) {
+	payload, err := json.Marshal(model.EnrollRequest{
+		Label: strings.TrimSpace(label),
+	})
+	if err != nil {
+		return model.EnrollResponse{}, fmt.Errorf("encode enroll code request: %w", err)
+	}
+
+	body, err := c.doAdminReadAll(ctx, http.MethodPost, "/v1/enroll", nil, bytes.NewReader(payload))
+	if err != nil {
+		return model.EnrollResponse{}, err
+	}
+
+	var response model.EnrollResponse
+	if err := json.Unmarshal(body, &response); err != nil {
+		return model.EnrollResponse{}, fmt.Errorf("decode response /v1/enroll: %w", err)
+	}
+	if response.Grants == nil {
+		response.Grants = []string{}
+	}
+	return response, nil
+}
+
+// ClaimEnrollCode redeems a single-use enrollment code via POST /v1/enroll/claim
+// without Bearer authentication and returns the newly enrolled device and bearer token.
+func (c *Client) ClaimEnrollCode(ctx context.Context, code, displayName string) (model.ClaimedDevice, error) {
+	payload, err := json.Marshal(model.EnrollClaimRequest{
+		Code:        code,
+		DisplayName: displayName,
+	})
+	if err != nil {
+		return model.ClaimedDevice{}, fmt.Errorf("encode enroll claim request: %w", err)
+	}
+
+	body, err := c.doReadAllWithToken(ctx, http.MethodPost, "/v1/enroll/claim", nil, bytes.NewReader(payload), "")
+	if err != nil {
+		return model.ClaimedDevice{}, err
+	}
+
+	var wire model.EnrollClaimResponse
+	if err := json.Unmarshal(body, &wire); err != nil {
+		return model.ClaimedDevice{}, fmt.Errorf("decode response /v1/enroll/claim: %w", err)
+	}
+	if wire.DeviceID == "" {
+		var nested model.ClaimedDevice
+		if err := json.Unmarshal(body, &nested); err == nil && nested.Device.ID != "" {
+			if nested.Device.Grants == nil {
+				nested.Device.Grants = []string{}
+			}
+			return nested, nil
+		}
+	}
+
+	grants := wire.Grants
+	if grants == nil {
+		grants = []string{}
+	}
+	return model.ClaimedDevice{
+		Device: model.Device{
+			ID:          wire.DeviceID,
+			DisplayName: wire.DisplayName,
+			Grants:      grants,
+			CreatedAt:   wire.CreatedAt,
+		},
+		Token: wire.Token,
+	}, nil
+}
+
 func encodeLogQuery(query model.LogQuery) url.Values {
 	params := url.Values{}
 	if query.Project != "" {

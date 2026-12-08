@@ -491,6 +491,55 @@ type AlertRuleSetStore interface {
 	DeleteAlertStates(ctx context.Context, ruleIDs []string) error
 }
 
+const (
+	// DeviceGrantQuery allows querying telemetry (metrics, logs, issues, events, traces, sessions, alerts).
+	DeviceGrantQuery = "query"
+	// DeviceGrantIssueStatus allows updating issue status (resolve/ignore/reopen).
+	DeviceGrantIssueStatus = "issue-status"
+	// DeviceGrantAlertPush allows registering a push token and receiving alert push notifications.
+	DeviceGrantAlertPush = "alert-push"
+)
+
+// DefaultDeviceGrants returns a fresh slice containing the fixed grants assigned to enrolled devices.
+func DefaultDeviceGrants() []string {
+	return []string{
+		DeviceGrantQuery,
+		DeviceGrantIssueStatus,
+		DeviceGrantAlertPush,
+	}
+}
+
+// EnrollRequest configures a request to mint a single-use enrollment code.
+type EnrollRequest struct {
+	Label string `json:"label,omitempty"`
+}
+
+// EnrollResponse describes a minted single-use enrollment code and server connection details.
+type EnrollResponse struct {
+	Code            string    `json:"code"`
+	Label           string    `json:"label,omitempty"`
+	Grants          []string  `json:"grants"`
+	CreatedAt       time.Time `json:"created_at"`
+	ExpiresAt       time.Time `json:"expires_at"`
+	ServerURL       string    `json:"server_url,omitempty"`
+	CertFingerprint string    `json:"cert_fingerprint,omitempty"`
+}
+
+// EnrollClaimRequest carries the single-use enrollment code and device display name to claim.
+type EnrollClaimRequest struct {
+	Code        string `json:"code"`
+	DisplayName string `json:"display_name"`
+}
+
+// EnrollClaimResponse is the wire payload returned when an enrollment code is redeemed.
+type EnrollClaimResponse struct {
+	DeviceID    string    `json:"device_id"`
+	DisplayName string    `json:"display_name"`
+	Token       string    `json:"token"`
+	Grants      []string  `json:"grants"`
+	CreatedAt   time.Time `json:"created_at"`
+}
+
 // EnrollCode describes a newly minted single-use enrollment code and its metadata.
 type EnrollCode struct {
 	Code      string    `json:"code"`

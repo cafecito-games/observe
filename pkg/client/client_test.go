@@ -12,6 +12,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -608,5 +609,143 @@ func TestClientErrorHandling(t *testing.T) {
 		_, err = c.GetAlerts(context.Background(), 10)
 		require.Error(t, err)
 		assert.ErrorContains(t, err, "decode response")
+	})
+}
+
+func TestClientEnrollCreateAndClaim(t *testing.T) {
+	t.Parallel()
+
+	const (
+		queryToken = "query-secret-token"
+		adminToken = "admin-secret-token"
+	)
+	now := time.Date(2026, 12, 8, 13, 0, 0, 0, time.UTC)
+
+	t.Run("create and claim round trip", func(t *testing.T) {
+		t.Parallel()
+
+		mux := http.NewServeMux()
+		mux.HandleFunc("POST /v1/enroll", func(w http.ResponseWriter, r *http.Request) {
+			assert.Equal(t, "Bearer "+adminToken, r.Header.Get("Authorization"))
+			assert.Equal(t, "application/json", r.Header.Get("Content-Type"))
+
+			var req model.EnrollRequest
+			assert.NoError(t, json.NewDecoder(r.Body).Decode(&req))
+			assert.Equal(t, "prod", req.Label)
+
+			w.WriteHeader(http.StatusCreated)
+			_ = json.NewEncoder(w).Encode(model.EnrollResponse{
+				Code:            "minted-single-use-code",
+				Label:           req.Label,
+				Grants:          model.DefaultDeviceGrants(),
+				CreatedAt:       now,
+				ExpiresAt:       now.Add(5 * time.Minute),
+				ServerURL:       "https://observe.example.com:8443",
+				CertFingerprint: "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+			})
+		})
+
+		mux.HandleFunc("POST /v1/enroll/claim", func(w http.ResponseWriter, r *http.Request) {
+			assert.Empty(t, r.Header.Get("Authorization"), "claim must not send Authorization header")
+			assert.Equal(t, "application/json", r.Header.Get("Content-Type"))
+
+			var req model.EnrollClaimRequest
+			assert.NoError(t, json.NewDecoder(r.Body).Decode(&req))
+			assert.Equal(t, "minted-single-use-code", req.Code)
+			assert.Equal(t, "On-Call iPhone", req.DisplayName)
+
+			_ = json.NewEncoder(w).Encode(model.EnrollClaimResponse{
+				DeviceID:    "dev_abc123",
+				DisplayName: req.DisplayName,
+				Token:       "obs_dev_secret",
+				Grants:      model.DefaultDeviceGrants(),
+				CreatedAt:   now.Add(15 * time.Second),
+			})
+		})
+
+		srv := httptest.NewServer(mux)
+		defer srv.Close()
+
+		ctx := context.Background()
+		adminClient := client.New(srv.URL, queryToken, client.WithAdminToken(adminToken), client.WithHTTPClient(srv.Client()))
+		enrollResp, err := adminClient.CreateEnrollCode(ctx, "  prod  ")
+		require.NoError(t, err)
+		assert.Equal(t, "minted-single-use-code", enrollResp.Code)
+		assert.Equal(t, "prod", enrollResp.Label)
+		assert.Equal(t, model.DefaultDeviceGrants(), enrollResp.Grants)
+		assert.True(t, now.Equal(enrollResp.CreatedAt))
+		assert.True(t, now.Add(5*time.Minute).Equal(enrollResp.ExpiresAt))
+		assert.Equal(t, "https://observe.example.com:8443", enrollResp.ServerURL)
+		assert.Equal(t, "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", enrollResp.CertFingerprint)
+
+		// Unauthenticated client (and client carrying tokens) both claim without Authorization header.
+		for _, claimClient := range []*client.Client{
+			client.New(srv.URL, "", client.WithHTTPClient(srv.Client())),
+			adminClient,
+		} {
+			claimed, claimErr := claimClient.ClaimEnrollCode(ctx, enrollResp.Code, "On-Call iPhone")
+			require.NoError(t, claimErr)
+			assert.Equal(t, "dev_abc123", claimed.Device.ID)
+			assert.Equal(t, "On-Call iPhone", claimed.Device.DisplayName)
+			assert.Equal(t, model.DefaultDeviceGrants(), claimed.Device.Grants)
+			assert.True(t, now.Add(15*time.Second).Equal(claimed.Device.CreatedAt))
+			assert.Equal(t, "obs_dev_secret", claimed.Token)
+		}
+	})
+
+	t.Run("create enroll code requires local admin token", func(t *testing.T) {
+		t.Parallel()
+
+		var requestCount atomic.Int32
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			requestCount.Add(1)
+			w.WriteHeader(http.StatusOK)
+		}))
+		defer srv.Close()
+
+		c := client.New(srv.URL, queryToken, client.WithHTTPClient(srv.Client()))
+		_, err := c.CreateEnrollCode(context.Background(), "prod")
+		require.ErrorIs(t, err, client.ErrAdminTokenRequired)
+		assert.Equal(t, int32(0), requestCount.Load())
+	})
+
+	t.Run("create and claim error propagation", func(t *testing.T) {
+		t.Parallel()
+
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/v1/enroll":
+				if r.Header.Get("Authorization") == "Bearer wrong-admin" {
+					w.WriteHeader(http.StatusForbidden)
+					_, _ = w.Write([]byte(`{"error":"forbidden: admin token required"}`))
+					return
+				}
+				w.WriteHeader(http.StatusNotImplemented)
+				_, _ = w.Write([]byte(`{"error":"write path is disabled: configure server.admin_token or server.admin_token_env"}`))
+			case "/v1/enroll/claim":
+				w.WriteHeader(http.StatusUnauthorized)
+				_, _ = w.Write([]byte(`{"error":"invalid or expired enrollment code"}`))
+			}
+		}))
+		defer srv.Close()
+
+		ctx := context.Background()
+
+		disabledClient := client.New(srv.URL, queryToken, client.WithAdminToken(adminToken), client.WithHTTPClient(srv.Client()))
+		_, err := disabledClient.CreateEnrollCode(ctx, "")
+		var disabledErr *client.WritePathDisabledError
+		require.ErrorAs(t, err, &disabledErr)
+
+		forbiddenClient := client.New(srv.URL, queryToken, client.WithAdminToken("wrong-admin"), client.WithHTTPClient(srv.Client()))
+		_, err = forbiddenClient.CreateEnrollCode(ctx, "")
+		var apiErr *client.APIError
+		require.ErrorAs(t, err, &apiErr)
+		assert.Equal(t, http.StatusForbidden, apiErr.StatusCode)
+
+		anonClient := client.New(srv.URL, "", client.WithHTTPClient(srv.Client()))
+		_, err = anonClient.ClaimEnrollCode(ctx, "bad-code", "iPhone")
+		require.ErrorAs(t, err, &apiErr)
+		assert.Equal(t, http.StatusUnauthorized, apiErr.StatusCode)
+		assert.Equal(t, "invalid or expired enrollment code", apiErr.Message)
 	})
 }
