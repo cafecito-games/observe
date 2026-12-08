@@ -24,6 +24,8 @@ import (
 	observe "github.com/cafecito-games/observe/sdk/go"
 
 	"github.com/cafecito-games/observe/scout/collect"
+	"github.com/cafecito-games/observe/scout/collect/delta"
+	"github.com/cafecito-games/observe/scout/config"
 	"github.com/cafecito-games/observe/scout/publish"
 )
 
@@ -577,4 +579,18 @@ func (c *recordingSDKClient) RecordCounter(ctx context.Context, name string, val
 func (c *recordingSDKClient) Shutdown(ctx context.Context) error {
 	c.shutdownCount.Add(1)
 	return c.inner.Shutdown(ctx)
+}
+
+func TestBuildCollectorRegistryRegistersDiskAndNetwork(t *testing.T) {
+	cfg := config.DefaultConfig()
+	tracker := delta.New()
+
+	registry, err := buildCollectorRegistry(&cfg, tracker)
+	require.NoError(t, err)
+
+	built, err := registry.Build([]string{"disk", "network"})
+	require.NoError(t, err)
+	require.Len(t, built, 2)
+	assert.Equal(t, "disk", built[0].Name())
+	assert.Equal(t, "network", built[1].Name())
 }

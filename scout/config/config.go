@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/url"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -296,6 +297,10 @@ func (c *Config) ValidateWithEnv(lookupEnv func(string) string) error {
 		return errors.New("configuration would publish nothing: at least one of metrics.collectors, metrics.scrape, or logs.sources must be non-empty")
 	}
 
+	if err := validateNetworkConfig(c.Metrics.Network); err != nil {
+		return err
+	}
+
 	if err := validateScrapeTargets(c.Metrics.Scrape); err != nil {
 		return err
 	}
@@ -320,6 +325,18 @@ func wrapSDKConfigError(keyEnv string, err error) error {
 	default:
 		return fmt.Errorf("observe: %w", err)
 	}
+}
+
+func validateNetworkConfig(network NetworkConfig) error {
+	for i, pattern := range network.IgnoreInterfaces {
+		if strings.TrimSpace(pattern) == "" {
+			return fmt.Errorf("metrics.network.ignore_interfaces[%d] must not be empty", i)
+		}
+		if _, err := path.Match(pattern, ""); err != nil {
+			return fmt.Errorf("metrics.network.ignore_interfaces[%d]: invalid glob pattern %q: %w", i, pattern, err)
+		}
+	}
+	return nil
 }
 
 func validateScrapeTargets(targets []ScrapeConfig) error {

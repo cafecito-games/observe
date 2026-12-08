@@ -33,6 +33,11 @@ type RunnerConfig struct {
 	// error, panics, or exceeds CollectorTimeout. Callbacks may be invoked
 	// concurrently from multiple collector goroutines.
 	OnError func(collector string, err error)
+
+	// AfterTick is an optional callback invoked once after all collectors in a
+	// tick complete (for example, to advance a shared delta.Tracker eviction
+	// clock).
+	AfterTick func()
 }
 
 // Runner ticks at a fixed interval, executing each registered Collector within
@@ -44,6 +49,7 @@ type Runner struct {
 	collectors       []Collector
 	sink             Sink
 	onError          func(collector string, err error)
+	afterTick        func()
 
 	mu              sync.RWMutex
 	collectorErrors map[string]int64
@@ -82,6 +88,7 @@ func NewRunner(cfg RunnerConfig) (*Runner, error) {
 		collectors:       collectors,
 		sink:             cfg.Sink,
 		onError:          cfg.OnError,
+		afterTick:        cfg.AfterTick,
 		collectorErrors:  make(map[string]int64),
 	}, nil
 }
@@ -120,6 +127,9 @@ func (r *Runner) RunOnce(ctx context.Context) {
 		})
 	}
 	wg.Wait()
+	if r.afterTick != nil {
+		r.afterTick()
+	}
 }
 
 func (r *Runner) runCollector(parentCtx context.Context, collector Collector) {
