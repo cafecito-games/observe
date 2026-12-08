@@ -222,6 +222,17 @@ func (s *Server) handleGitHubOAuthCallback(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
+	previewState, err := s.store.LookupGitHubOAuthState(r.Context(), stateToken, model.GitHubStateKindOAuth)
+	if err != nil {
+		status, message := classifyBrowserStateError(err)
+		renderGitHubResultHTML(w, status, "GitHub Connection Failed", message, "")
+		return
+	}
+
+	lock := s.actorRefreshMutex(previewState.ActorKey)
+	lock.Lock()
+	defer lock.Unlock()
+
 	stateRecord, err := s.store.ConsumeGitHubOAuthState(r.Context(), stateToken, model.GitHubStateKindOAuth)
 	if err != nil {
 		status, message := classifyBrowserStateError(err)
@@ -335,12 +346,16 @@ func (s *Server) handleGitHubOAuthCallback(w http.ResponseWriter, r *http.Reques
 		}
 	}
 
-	lock := s.actorRefreshMutex(stateRecord.ActorKey)
-	lock.Lock()
+	currentApp, currentAppErr := s.resolveGitHubApp(r.Context())
+	if currentAppErr != nil || currentApp == nil || currentApp.AppID != stateRecord.AppID || currentApp.ClientID != stateRecord.ClientID {
+		s.finishGitHubBrowserError(w, r, stateRecord.ReturnURI, http.StatusConflict, "app_changed", "GitHub Connection Failed", "The configured GitHub App changed while authorization was in progress. Please start again.")
+		return
+	}
+
 	saveErr := s.store.SaveGitHubConnection(r.Context(), model.GitHubConnection{
 		ActorKey:              stateRecord.ActorKey,
-		AppID:                 app.AppID,
-		ClientID:              app.ClientID,
+		AppID:                 currentApp.AppID,
+		ClientID:              currentApp.ClientID,
 		UserID:                user.ID,
 		UserLogin:             user.Login,
 		InstallationID:        selectedInstallation.ID,
@@ -351,7 +366,6 @@ func (s *Server) handleGitHubOAuthCallback(w http.ResponseWriter, r *http.Reques
 		RefreshToken:          tokens.RefreshToken,
 		RefreshTokenExpiresAt: tokens.RefreshTokenExpiresAt,
 	})
-	lock.Unlock()
 	if saveErr != nil {
 		if s.logger != nil {
 			s.logger.Error("save github connection failed", "error", saveErr)

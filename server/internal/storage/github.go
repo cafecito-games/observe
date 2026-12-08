@@ -728,7 +728,8 @@ func (s *Store) UpdateGitHubConnectionTokens(ctx context.Context, conn model.Git
 	return affected > 0, nil
 }
 
-// DeleteGitHubConnection removes the stored GitHub connection for actorKey from meta.db.
+// DeleteGitHubConnection atomically removes the stored GitHub connection and cancels any
+// pending OAuth states for actorKey in meta.db.
 func (s *Store) DeleteGitHubConnection(ctx context.Context, actorKey string) (bool, error) {
 	if s.readOnly || s.metaWriteDB == nil {
 		return false, ErrReadOnly
@@ -741,7 +742,13 @@ func (s *Store) DeleteGitHubConnection(ctx context.Context, actorKey string) (bo
 	s.metaWriteMu.Lock()
 	defer s.metaWriteMu.Unlock()
 
-	result, err := s.metaWriteDB.ExecContext(ctx, `
+	tx, err := s.metaWriteDB.BeginTx(ctx, nil)
+	if err != nil {
+		return false, fmt.Errorf("begin delete github_connection %q tx: %w", trimmedActor, err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	result, err := tx.ExecContext(ctx, `
 		DELETE FROM github_connections WHERE actor_key = ?
 	`, trimmedActor)
 	if err != nil {
@@ -750,6 +757,14 @@ func (s *Store) DeleteGitHubConnection(ctx context.Context, actorKey string) (bo
 	affected, err := result.RowsAffected()
 	if err != nil {
 		return false, fmt.Errorf("delete github_connection %q rows affected: %w", trimmedActor, err)
+	}
+	if _, err := tx.ExecContext(ctx, `
+		DELETE FROM github_oauth_states WHERE kind = ? AND actor_key = ?
+	`, model.GitHubStateKindOAuth, trimmedActor); err != nil {
+		return false, fmt.Errorf("delete pending github_oauth_states for %q: %w", trimmedActor, err)
+	}
+	if err := tx.Commit(); err != nil {
+		return false, fmt.Errorf("commit delete github_connection %q tx: %w", trimmedActor, err)
 	}
 	return affected > 0, nil
 }

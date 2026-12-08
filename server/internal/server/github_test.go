@@ -663,6 +663,23 @@ func TestGitHub_DisconnectConcurrentWithRefreshDoesNotResurrectConnection(t *tes
 	var status model.GitHubStatus
 	require.NoError(t, json.Unmarshal(body, &status))
 	assert.False(t, status.Connected, "in-flight refresh must never resurrect a disconnected connection")
+
+	// Pending OAuth state started before disconnect must also be cancelled by disconnect.
+	resp, body = doGitHubHTTP(t, httpClient, http.MethodPost, baseURL+"/v1/integrations/github/connect", cfg.Server.QueryToken, nil)
+	require.Equal(t, http.StatusCreated, resp.StatusCode)
+	var pendingConnect model.GitHubConnectResponse
+	require.NoError(t, json.Unmarshal(body, &pendingConnect))
+
+	resp, _ = doGitHubHTTP(t, httpClient, http.MethodDelete, baseURL+"/v1/integrations/github/connection", cfg.Server.QueryToken, nil)
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+
+	resp, _ = doGitHubHTTP(t, httpClient, http.MethodGet, baseURL+"/v1/integrations/github/callback?code=ok&installation_id=888&state="+url.QueryEscape(pendingConnect.State), "", nil)
+	require.Equal(t, http.StatusBadRequest, resp.StatusCode, "callback using an OAuth state cancelled by disconnect must be rejected")
+
+	resp, body = doGitHubHTTP(t, httpClient, http.MethodGet, baseURL+"/v1/integrations/github/status", cfg.Server.QueryToken, nil)
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	require.NoError(t, json.Unmarshal(body, &status))
+	assert.False(t, status.Connected, "cancelled OAuth flow must not reconnect a disconnected account")
 }
 
 func TestGitHub_StaticYAMLAndHeadlessPATModes(t *testing.T) {

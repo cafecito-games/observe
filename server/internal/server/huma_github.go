@@ -344,6 +344,8 @@ func (s *Server) humaConnectGitHub(ctx context.Context, input *connectGitHubInpu
 	}
 
 	actorKey := githubActorFromContext(ctx)
+	lock := s.actorRefreshMutex(actorKey)
+	lock.Lock()
 	issued, err := s.store.CreateGitHubOAuthState(ctx, model.GitHubOAuthStateCreate{
 		Kind:         model.GitHubStateKindOAuth,
 		ActorKey:     actorKey,
@@ -354,6 +356,7 @@ func (s *Server) humaConnectGitHub(ctx context.Context, input *connectGitHubInpu
 		Mode:         mode,
 		TTL:          defaultGitHubStateTTL,
 	})
+	lock.Unlock()
 	if err != nil {
 		if s.logger != nil {
 			s.logger.Error("create github oauth state failed", "error", err)
