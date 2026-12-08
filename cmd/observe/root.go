@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 )
@@ -90,9 +91,12 @@ type cliApp struct {
 	adminTokenOverride bool
 	profileChosen      bool
 
-	logger     *slog.Logger
-	httpClient *http.Client
-	root       *cobra.Command
+	logger             *slog.Logger
+	httpClient         *http.Client
+	root               *cobra.Command
+	now                func() time.Time
+	enrollPollInterval time.Duration
+	isColorTTY         func(io.Writer) bool
 }
 
 func runCLI(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
@@ -207,6 +211,7 @@ func (app *cliApp) newRootCommand() *cobra.Command {
 		app.newAlertsCommand(),
 		app.newArchiveCommand(),
 		app.newSendCommand(),
+		app.newEnrollCommand(),
 	)
 
 	return root
