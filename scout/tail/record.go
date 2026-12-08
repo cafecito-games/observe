@@ -54,6 +54,10 @@ type Record struct {
 	// Offset is the byte offset immediately after the final newline covered by
 	// this record. It never covers an incomplete or partial line.
 	Offset int64
+	// AnchorHash is the hex-encoded SHA-256 digest of bytes [0, Offset) read
+	// from the open file handle, enabling content-verified restart resume when
+	// the file grows while observe-scout is stopped.
+	AnchorHash string
 	// Body is the complete log message body without a trailing newline.
 	// It is always non-empty after trimming whitespace.
 	Body string

@@ -10,8 +10,9 @@ import (
 
 // multilineEvent is a completed log message produced by multilineAssembler.
 type multilineEvent struct {
-	body   string
-	offset int64
+	body       string
+	offset     int64
+	anchorHash string
 }
 
 // multilineAssembler joins continuation lines onto a preceding start line
@@ -25,10 +26,11 @@ type multilineAssembler struct {
 	startPattern *regexp.Regexp
 	maxBytes     int
 
-	buf        strings.Builder
-	hasRecord  bool
-	lastOffset int64
-	overflowed bool
+	buf            strings.Builder
+	hasRecord      bool
+	lastOffset     int64
+	lastAnchorHash string
+	overflowed     bool
 }
 
 func newMultilineAssembler(startPattern *regexp.Regexp, maxBytes int) *multilineAssembler {
@@ -41,12 +43,12 @@ func newMultilineAssembler(startPattern *regexp.Regexp, maxBytes int) *multiline
 // Push processes one complete line (without trailing newline) whose terminator
 // ends at endOffset. It returns zero or one completed record to emit, plus the
 // number of lines dropped due to multiline size cap overflow.
-func (m *multilineAssembler) Push(line string, endOffset int64) (emitted *multilineEvent, dropped int64) {
+func (m *multilineAssembler) Push(line string, endOffset int64, anchorHash string) (emitted *multilineEvent, dropped int64) {
 	if m.startPattern == nil {
 		if strings.TrimSpace(line) == "" {
 			return nil, 0
 		}
-		return &multilineEvent{body: line, offset: endOffset}, 0
+		return &multilineEvent{body: line, offset: endOffset, anchorHash: anchorHash}, 0
 	}
 
 	if m.startPattern.MatchString(line) {
@@ -63,6 +65,7 @@ func (m *multilineAssembler) Push(line string, endOffset int64) (emitted *multil
 		m.buf.WriteString(line)
 		m.hasRecord = true
 		m.lastOffset = endOffset
+		m.lastAnchorHash = anchorHash
 		return emitted, 0
 	}
 
@@ -85,6 +88,7 @@ func (m *multilineAssembler) Push(line string, endOffset int64) (emitted *multil
 		m.buf.WriteString(line)
 		m.hasRecord = true
 		m.lastOffset = endOffset
+		m.lastAnchorHash = anchorHash
 		return nil, 0
 	}
 
@@ -98,6 +102,7 @@ func (m *multilineAssembler) Push(line string, endOffset int64) (emitted *multil
 	m.buf.WriteByte('\n')
 	m.buf.WriteString(line)
 	m.lastOffset = endOffset
+	m.lastAnchorHash = anchorHash
 	return nil, 0
 }
 
@@ -114,13 +119,15 @@ func (m *multilineAssembler) Flush() *multilineEvent {
 	}
 	body := m.buf.String()
 	offset := m.lastOffset
+	anchorHash := m.lastAnchorHash
 	m.buf.Reset()
 	m.hasRecord = false
 	m.lastOffset = 0
+	m.lastAnchorHash = ""
 	if strings.TrimSpace(body) == "" {
 		return nil
 	}
-	return &multilineEvent{body: body, offset: offset}
+	return &multilineEvent{body: body, offset: offset, anchorHash: anchorHash}
 }
 
 // Reset discards any buffered multiline record (used on file truncation).
@@ -128,5 +135,6 @@ func (m *multilineAssembler) Reset() {
 	m.buf.Reset()
 	m.hasRecord = false
 	m.lastOffset = 0
+	m.lastAnchorHash = ""
 	m.overflowed = false
 }

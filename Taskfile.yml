@@ -199,6 +199,11 @@ tasks:
       - GOWORK=off go mod tidy -diff
       - GOWORK=off go list -m all
 
+  scout:integration:
+    desc: Verify observe-scout end to end against a live Observe server
+    cmds:
+      - OBSERVE_SCOUT_INTEGRATION=1 go test -race -count=1 -timeout 600s ./internal/scoutintegration/...
+
   ci:
     desc: Run all CI checks locally
     cmds:

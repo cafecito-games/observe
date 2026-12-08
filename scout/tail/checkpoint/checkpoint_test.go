@@ -176,7 +176,7 @@ func TestSamePrefixReplacementDoesNotSkipRecords(t *testing.T) {
 
 	store, err := Open(checkpointPath, testFingerprintBytes)
 	require.NoError(t, err)
-	store.Record(idOld, 3000)
+	store.RecordForFile(path, idOld, 3000)
 	require.NoError(t, store.Save())
 
 	// Replace the file with a new file that has the same opening prefix but
@@ -193,9 +193,82 @@ func TestSamePrefixReplacementDoesNotSkipRecords(t *testing.T) {
 	reloaded, err := Open(checkpointPath, testFingerprintBytes)
 	require.NoError(t, err)
 
-	// Fail closed: replacement must NOT inherit the old file's offset 3000.
+	// Fail closed: replacement must NOT inherit the old file's offset 3000,
+	// neither via Offset nor via content-verified OffsetForFile.
 	_, found := reloaded.Offset(idNew)
 	assert.False(t, found)
+	_, foundVerified := reloaded.OffsetForFile(path, idNew)
+	assert.False(t, foundVerified)
+
+	// Even a replacement that matches BOTH the opening fingerprint window AND
+	// the trailing window ending at the old offset (but differs in the middle)
+	// must be rejected so no intermediate records can ever be skipped.
+	tailWindow := makeContent("shared-tail-window", testFingerprintBytes)
+	origMiddle := makeContent("orig-middle", 7*testFingerprintBytes)
+	replMiddle := makeContent("repl-middle", 7*testFingerprintBytes)
+	const offsetAt9K = int64(9 * testFingerprintBytes)
+
+	origBytes := bytes.Join([][]byte{prefix, origMiddle, tailWindow, makeContent("orig-end", 512)}, nil)
+	replBytes := bytes.Join([][]byte{prefix, replMiddle, tailWindow, makeContent("repl-end", 2048)}, nil)
+	writeFile(t, path, origBytes)
+	idOrig9K, ok, err := Identify(path, testFingerprintBytes)
+	require.NoError(t, err)
+	require.True(t, ok)
+
+	store2, err := Open(filepath.Join(dir, "offsets-9k.json"), testFingerprintBytes)
+	require.NoError(t, err)
+	store2.RecordForFile(path, idOrig9K, offsetAt9K)
+	require.NoError(t, store2.Save())
+
+	writeFile(t, path, replBytes)
+	idRepl9K, ok, err := Identify(path, testFingerprintBytes)
+	require.NoError(t, err)
+	require.True(t, ok)
+
+	reloaded2, err := Open(filepath.Join(dir, "offsets-9k.json"), testFingerprintBytes)
+	require.NoError(t, err)
+	_, foundMiddleDiff := reloaded2.OffsetForFile(path, idRepl9K)
+	assert.False(t, foundMiddleDiff, "replacement differing between prefix and offset must not inherit offset")
+}
+
+func TestGrowingFileResumesWithVerifiedAnchorAcrossRestart(t *testing.T) {
+	dir := t.TempDir()
+	checkpointPath := filepath.Join(dir, "offsets.json")
+	prefix := makeContent("growing-header", testFingerprintBytes)
+
+	path := filepath.Join(dir, "app.log")
+	writeFile(t, path, append(bytes.Clone(prefix), makeContent("initial-body", 4096-testFingerprintBytes)...))
+
+	idBefore, ok, err := Identify(path, testFingerprintBytes)
+	require.NoError(t, err)
+	require.True(t, ok)
+
+	store, err := Open(checkpointPath, testFingerprintBytes)
+	require.NoError(t, err)
+	store.RecordForFile(path, idBefore, 3000)
+	require.NoError(t, store.Save())
+
+	// Append more bytes while scout is stopped so the file grows from 4096 to 5000.
+	appendFile(t, path, makeContent("appended-while-stopped", 904))
+
+	idAfter, ok, err := Identify(path, testFingerprintBytes)
+	require.NoError(t, err)
+	require.True(t, ok)
+	assert.Equal(t, idBefore.Fingerprint, idAfter.Fingerprint)
+	assert.Greater(t, idAfter.Size, idBefore.Size)
+
+	reloaded, err := Open(checkpointPath, testFingerprintBytes)
+	require.NoError(t, err)
+
+	// Exact Offset still requires exact (Fingerprint, Size).
+	_, foundExact := reloaded.Offset(idAfter)
+	assert.False(t, foundExact)
+
+	// Content-verified OffsetForFile confirms the bytes ending at offset 3000
+	// are unchanged and resumes from 3000 without replaying.
+	offset, foundVerified := reloaded.OffsetForFile(path, idAfter)
+	require.True(t, foundVerified)
+	assert.Equal(t, int64(3000), offset)
 }
 
 func TestAppendKeepsFingerprintWindowStable(t *testing.T) {

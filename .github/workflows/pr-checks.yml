@@ -215,6 +215,50 @@ jobs:
           path: ~/.cache/go-build
           key: go-build-${{ runner.os }}-sdk-integration-${{ hashFiles('**/go.sum') }}-${{ github.sha }}
 
+  scout-integration:
+    name: Scout Integration (black box)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - uses: actions/cache/restore@v6
+        with:
+          path: ~/go/pkg/mod
+          key: go-mod-${{ runner.os }}-${{ hashFiles('**/go.sum') }}
+          restore-keys: go-mod-${{ runner.os }}-
+
+      - uses: actions/cache/restore@v6
+        with:
+          path: ~/.cache/go-build
+          key: go-build-${{ runner.os }}-scout-integration-${{ hashFiles('**/go.sum') }}-${{ github.sha }}
+          restore-keys: |
+            go-build-${{ runner.os }}-scout-integration-${{ hashFiles('**/go.sum') }}-
+            go-build-${{ runner.os }}-scout-integration-
+
+      - uses: go-task/setup-task@v2
+        with:
+          version: 3.x
+          repo-token: ${{ secrets.GITHUB_TOKEN }}
+
+      # Starts a live Observe server, builds and runs observe-scout as a
+      # separate process from its own module, and reads every metric and log
+      # record back through the Query API.
+      - name: Scout integration
+        run: task scout:integration
+
+      - uses: actions/cache/save@v6
+        if: always() && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        continue-on-error: true
+        with:
+          path: ~/.cache/go-build
+          key: go-build-${{ runner.os }}-scout-integration-${{ hashFiles('**/go.sum') }}-${{ github.sha }}
+
   release-snapshot:
     name: Release Snapshot
     runs-on: ubuntu-latest
