@@ -7,6 +7,8 @@ import (
 	"context"
 	"encoding/json"
 	"time"
+
+	"github.com/cafecito-games/observe/internal/config"
 )
 
 // MetricType represents the Sentry trace metric kind.
@@ -436,4 +438,22 @@ type AlertStore interface {
 	SaveAlertState(ctx context.Context, state AlertState) error
 	AppendAlertTransition(ctx context.Context, transition AlertTransition) error
 	ListAlertHistory(ctx context.Context, limit int) ([]AlertTransition, error)
+}
+
+// AlertRuleSet is a named, declaratively replaced collection of submitted alert rules.
+type AlertRuleSet struct {
+	Name      string                  `json:"name"`
+	Revision  int64                   `json:"revision"`
+	UpdatedAt time.Time               `json:"updated_at"`
+	Source    string                  `json:"source,omitempty"`
+	Rules     []config.AlertRuleEntry `json:"rules"`
+}
+
+// AlertRuleSetStore persists submitted alert rule sets in meta.db.
+type AlertRuleSetStore interface {
+	ListAlertRuleSets(ctx context.Context) ([]AlertRuleSet, error)
+	GetAlertRuleSet(ctx context.Context, name string) (AlertRuleSet, bool, error)
+	PutAlertRuleSet(ctx context.Context, set AlertRuleSet) error
+	DeleteAlertRuleSet(ctx context.Context, name string) error
+	DeleteAlertStates(ctx context.Context, ruleIDs []string) error
 }

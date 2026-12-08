@@ -75,6 +75,14 @@ CREATE TABLE IF NOT EXISTS alert_history (
 );
 CREATE INDEX IF NOT EXISTS idx_alert_history_ts ON alert_history(transition_ts DESC);
 
+CREATE TABLE IF NOT EXISTS alert_rulesets (
+    name       TEXT PRIMARY KEY,
+    revision   INTEGER NOT NULL DEFAULT 1,
+    updated_ts INTEGER NOT NULL,
+    source     TEXT NOT NULL DEFAULT '',
+    rules_json TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS archive_manifest (
     day                  TEXT PRIMARY KEY,
     sealed_at            INTEGER NOT NULL DEFAULT 0,
