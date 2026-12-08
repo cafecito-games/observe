@@ -1,0 +1,64 @@
+# Example repository alert rule set for Observe.
+# Copy this file to alerts.yaml in your service repository, edit the ruleset,
+# project, notify destinations, and rules, then check and submit it with:
+#
+#   observe alerts validate --file alerts.yaml
+#   observe alerts submit --file alerts.yaml --dry-run
+#   observe alerts submit --file alerts.yaml
+#
+# Full documentation: docs/alerts.md
+
+ruleset: game-server           # required; ^[a-z0-9][a-z0-9_-]{0,63}$
+project: game-server           # default project for rules that omit `project`
+notify: game-alerts            # default destination for rules that omit `notify`
+
+rules:
+  # 1. metric_threshold: alert when an aggregated metric crosses a threshold.
+  - id: tick-overrun-p99       # effective ID becomes game-server/tick-overrun-p99
+    type: metric_threshold
+    severity: critical
+    metric: game.tick.duration_ms
+    agg: p99                   # count | sum | avg | min | max | p50 | p95 | p99
+    window: 1m                 # lookback window (default: 1m)
+    where:
+      service: gameserver
+    group_by:
+      - server_id
+    op: ">"                    # > | >= | < | <= | ==
+    threshold: 45
+    for: 2m                    # condition must hold continuously before firing
+    repeat_interval: 30m       # re-notify cadence while firing (default: 1h)
+    notify_resolved: true
+
+  # 2. log_rate: alert when matching log lines exceed a count in the window.
+  - id: high-error-rate
+    type: log_rate
+    severity: critical
+    levels: [error, fatal]
+    service: gameserver
+    window: 5m
+    op: ">"
+    threshold: 20
+    for: 5m
+    repeat_interval: 30m
+    notify_resolved: true
+    notify: infra-critical     # per-rule destination override
+    mention_role_id: "123456789012345678"
+
+  # 3. new_issue: alert when a previously unseen error group appears.
+  - id: new-unhandled-exception
+    type: new_issue
+    severity: warning
+    service: gameserver
+    repeat_interval: 1h
+
+  # 4. absence: dead-man switch when a metric stops reporting samples.
+  - id: silent-node-1
+    type: absence
+    severity: critical
+    metric: game.players
+    where:
+      server_id: node-1
+    for: 2m
+    repeat_interval: 30m
+    notify_resolved: true

@@ -288,6 +288,11 @@ alerts:
 Rule types: `metric_threshold`, `log_rate`, `new_issue`, and `absence`. Test one without waiting for
 it to fire with `observe alerts test <rule_id>`.
 
+Service repositories can also check in their own `alerts.yaml` (starting from
+[`configs/alerts.example.yaml`](configs/alerts.example.yaml)) and publish it with
+`observe alerts submit` against named server-side destinations — see
+[`docs/alerts.md`](docs/alerts.md) for operator setup, pruning semantics, and CI recipes.
+
 ## Grafana
 
 The private Query listener also speaks Prometheus (`/prom/api/v1/*`) and Loki (`/loki/api/v1/*`), so
@@ -374,7 +379,7 @@ releases; it copies the already cross-compiled binaries and is not meant for `do
 | `issues`, `events` | Grouped errors, single events, attachment download |
 | `feedback` | User feedback and legacy user reports |
 | `traces`, `sessions` | Span trees and release health |
-| `alerts` | Inspect and test alert rules |
+| `alerts` | Inspect, validate, test, and submit alert rule sets |
 | `archive` | `run` cold archival to object storage, `download` an archived partition |
 | `send` | Send `metric`, `log`, `event`, `feedback`, or a `demo` stream to any DSN |
 | `stats`, `projects` | Server and project inventory |
@@ -633,6 +638,7 @@ runtime.
 
 - [SPEC.md](SPEC.md) — full architecture, protocol compatibility, storage schema, query API, alerting, and deployment specification.
 - [docs/scout.md](docs/scout.md) — `observe-scout` operator reference (installation, full config defaults, `host.scout.*` series, alerts, contracts, and troubleshooting).
+- [docs/alerts.md](docs/alerts.md) — alert rule submission guide for operators (named destinations, admin token, startup checks) and rule authors (`alerts.yaml`, pruning, CI).
 - [sdk/go/README.md](sdk/go/README.md) — first-party Go producer SDK documentation.
 - [scout/README.md](scout/README.md) — `observe-scout` Go module and package overview.
 

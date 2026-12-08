@@ -1,0 +1,93 @@
+// Copyright (c) 2026 Cafecito Games LLC
+// SPDX-License-Identifier: MIT
+
+package alerts_test
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/cafecito-games/observe/internal/alerts"
+	"github.com/cafecito-games/observe/internal/config"
+)
+
+func extractMarkedYAML(t *testing.T, doc, startMarker, endMarker string) string {
+	t.Helper()
+
+	startIdx := strings.Index(doc, startMarker)
+	require.NotEqual(t, -1, startIdx, "missing start marker %s", startMarker)
+	afterStart := doc[startIdx+len(startMarker):]
+	endIdx := strings.Index(afterStart, endMarker)
+	require.NotEqual(t, -1, endIdx, "missing end marker %s", endMarker)
+
+	snippet := strings.TrimSpace(afterStart[:endIdx])
+	snippet = strings.TrimPrefix(snippet, "```yaml")
+	snippet = strings.TrimSuffix(strings.TrimSpace(snippet), "```")
+	return strings.TrimSpace(snippet)
+}
+
+func TestExampleAlertsYAMLParsesAndMatchesDoc(t *testing.T) {
+	exampleBytes, err := os.ReadFile(filepath.Join("..", "..", "configs", "alerts.example.yaml"))
+	require.NoError(t, err)
+
+	ruleSet, err := alerts.ParseRuleSet(exampleBytes)
+	require.NoError(t, err, "configs/alerts.example.yaml must parse and validate cleanly")
+	require.NoError(t, ruleSet.Validate([]string{"game-alerts", "infra-critical"}))
+
+	assert.Equal(t, "game-server", ruleSet.RuleSet)
+	assert.Len(t, ruleSet.Rules, 4)
+
+	seenTypes := make(map[string]bool, 4)
+	seenNotifiers := make(map[string]bool, 2)
+	for _, rule := range ruleSet.Rules {
+		seenTypes[rule.Type] = true
+		seenNotifiers[rule.Notify] = true
+	}
+	assert.True(t, seenTypes["metric_threshold"], "example alerts.yaml must include a metric_threshold rule")
+	assert.True(t, seenTypes["log_rate"], "example alerts.yaml must include a log_rate rule")
+	assert.True(t, seenTypes["new_issue"], "example alerts.yaml must include a new_issue rule")
+	assert.True(t, seenTypes["absence"], "example alerts.yaml must include an absence rule")
+	assert.True(t, seenNotifiers["game-alerts"], "example alerts.yaml must exercise the default notify destination")
+	assert.True(t, seenNotifiers["infra-critical"], "example alerts.yaml must exercise a per-rule notify override")
+
+	docBytes, err := os.ReadFile(filepath.Join("..", "..", "docs", "alerts.md"))
+	require.NoError(t, err)
+
+	docSnippet := extractMarkedYAML(t, string(docBytes), "<!-- example-alerts-yaml:start -->", "<!-- example-alerts-yaml:end -->")
+	assert.Equal(t, strings.TrimSpace(string(exampleBytes)), docSnippet, "docs/alerts.md example alerts.yaml must stay in sync with configs/alerts.example.yaml")
+}
+
+func TestAlertsDocOperatorConfigParsesCleanly(t *testing.T) {
+	docBytes, err := os.ReadFile(filepath.Join("..", "..", "docs", "alerts.md"))
+	require.NoError(t, err)
+
+	operatorYAML := extractMarkedYAML(t, string(docBytes), "<!-- example-operator-config:start -->", "<!-- example-operator-config:end -->")
+	cfg, err := config.Parse([]byte(operatorYAML), func(key string) string {
+		switch key {
+		case "OBSERVE_QUERY_TOKEN":
+			return "test-query-token"
+		case "OBSERVE_ADMIN_TOKEN":
+			return "test-admin-token"
+		case "OBSERVE_KEY_GAME_SERVER":
+			return "0123456789abcdef0123456789abcdef"
+		case "DISCORD_GAME_ALERTS_WEBHOOK":
+			return "https://discord.com/api/webhooks/123/abc"
+		case "DISCORD_BOT_TOKEN":
+			return "test-bot-token"
+		default:
+			return ""
+		}
+	})
+	require.NoError(t, err, "operator config example in docs/alerts.md must parse and validate cleanly")
+	assert.Equal(t, "test-admin-token", cfg.Server.AdminToken)
+	assert.Contains(t, cfg.Alerts.Notifiers, "game-alerts")
+	assert.True(t, cfg.Alerts.Notifiers["game-alerts"].Default)
+	assert.Contains(t, cfg.Alerts.Notifiers, "infra-critical")
+	assert.False(t, cfg.Alerts.Notifiers["infra-critical"].Default)
+	assert.Len(t, cfg.Alerts.Rules, 1)
+}

@@ -10,7 +10,7 @@
 - `internal/sketch/` implements a pure-Go mergeable DDSketch with compact binary encoding for metric quantiles.
 - `internal/storage/` implements daily-partitioned pure-Go SQLite (`modernc.org/sqlite`), `meta.db`, 10-second/1-minute metric rollups, FTS5 log search, attachment storage, retention pruning, and offline archive querying.
 - `internal/archive/` compresses sealed daily partitions and attachments with `zstd` and syncs them to S3-compatible Linode Object Storage.
-- `internal/alerts/` evaluates metric threshold, log rate, new issue, and absence rules and delivers Discord notifications via `vox`.
+- `internal/alerts/` evaluates metric threshold, log rate, new issue, and absence rules, parses and validates submitted `alerts.yaml` rule sets, reloads stored rule sets with prune-on-delete resolution, and routes Discord notifications via `vox` through a named notifier registry.
 - `internal/grafana/` exposes Prometheus (`/prom/api/v1/*`) and Loki (`/loki/api/v1/*`) compatible read APIs.
 - `internal/charts/` renders pure-Go Unicode Braille line charts, sparklines, and horizontal bar charts.
 - `internal/tui/` implements the Bubble Tea interactive TUI (`observe tui` / `observe top`).
