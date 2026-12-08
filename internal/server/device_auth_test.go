@@ -376,16 +376,21 @@ func TestDeviceAuthMiddlewareGrantAndRouteMatrix(t *testing.T) {
 			method string
 			path   string
 			body   string
+			huma   bool
 		}{
 			{method: http.MethodPost, path: "/v1/enroll", body: `{}`},
-			{method: http.MethodPut, path: "/v1/alerts/rulesets/demo", body: `{"rules":[]}`},
-			{method: http.MethodDelete, path: "/v1/alerts/rulesets/demo"},
+			{method: http.MethodPut, path: "/v1/alerts/rulesets/demo", body: `{"rules":[]}`, huma: true},
+			{method: http.MethodDelete, path: "/v1/alerts/rulesets/demo", huma: true},
 		}
 		for _, route := range adminRoutes {
 			response := doRequest(route.method, route.path, fullDevice.Token, route.body)
 			assert.Equal(t, http.StatusForbidden, response.StatusCode, "route=%s %s", route.method, route.path)
 			assert.Empty(t, response.Header.Get("WWW-Authenticate"))
-			assertLegacyErrorBody(t, response, "forbidden: admin token required")
+			if route.huma {
+				assertProblemErrorBody(t, response, http.StatusForbidden, "forbidden: admin token required")
+			} else {
+				assertLegacyErrorBody(t, response, "forbidden: admin token required")
+			}
 			_ = response.Body.Close()
 		}
 

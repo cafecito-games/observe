@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/danielgtaylor/huma/v2"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -576,6 +577,10 @@ func TestAlertRuleSetsValidationAndStatusCodes(t *testing.T) {
 		for _, tc := range cases {
 			rec := doJSONRequest(t, handler, http.MethodPut, tc.path, "secret-admin-token", tc.body)
 			assert.Equal(t, tc.expect, rec.Code, "case=%s body=%s", tc.name, rec.Body.String())
+			assert.Equal(t, "application/problem+json", rec.Header().Get("Content-Type"), "case=%s", tc.name)
+			var problem huma.ErrorModel
+			require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &problem), "case=%s", tc.name)
+			assert.Equal(t, tc.expect, problem.Status, "case=%s", tc.name)
 		}
 
 		// All-or-nothing: nothing was written to storage.
@@ -596,6 +601,7 @@ func TestAlertRuleSetsValidationAndStatusCodes(t *testing.T) {
 		oversized := strings.Repeat("a", maxQueryPatchBodyBytes+16)
 		rec := doJSONRequest(t, handler, http.MethodPut, "/v1/alerts/rulesets/oakhaven-server", "secret-admin-token", oversized)
 		assert.Equal(t, http.StatusRequestEntityTooLarge, rec.Code)
+		assert.Equal(t, "application/problem+json", rec.Header().Get("Content-Type"))
 	})
 
 	t.Run("422 on unknown notify destination lists valid destination names", func(t *testing.T) {
@@ -608,15 +614,18 @@ func TestAlertRuleSetsValidationAndStatusCodes(t *testing.T) {
 			},
 		})
 		require.Equal(t, http.StatusUnprocessableEntity, rec.Code, rec.Body.String())
+		assert.Equal(t, "application/problem+json", rec.Header().Get("Content-Type"))
 
 		var errResp struct {
-			Error          string   `json:"error"`
+			huma.ErrorModel
 			ValidNotifiers []string `json:"valid_notifiers"`
 		}
 		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &errResp))
-		assert.Contains(t, errResp.Error, "unknown-dest")
-		assert.Contains(t, errResp.Error, "game-alerts")
-		assert.Contains(t, errResp.Error, "infra-critical")
+		assert.Equal(t, http.StatusUnprocessableEntity, errResp.Status)
+		assert.Equal(t, http.StatusText(http.StatusUnprocessableEntity), errResp.Title)
+		assert.Contains(t, errResp.Detail, "unknown-dest")
+		assert.Contains(t, errResp.Detail, "game-alerts")
+		assert.Contains(t, errResp.Detail, "infra-critical")
 		assert.Equal(t, []string{"game-alerts", "infra-critical"}, errResp.ValidNotifiers)
 
 		sets, err := store.ListAlertRuleSets(ctx)

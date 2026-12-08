@@ -30,29 +30,17 @@ func (s *Server) queryHandler() http.Handler {
 	handleQuery := func(pattern string, handler http.Handler) {
 		mux.Handle(pattern, s.bearerAuthMiddleware(handler))
 	}
-	handleQueryFunc := func(pattern string, handler http.HandlerFunc) {
-		handleQuery(pattern, handler)
-	}
 	handleQueryOrDeviceFunc := func(pattern, requiredGrant string, handler http.HandlerFunc) {
 		mux.Handle(pattern, s.queryOrDeviceAuthMiddleware(requiredGrant, handler))
 	}
 	handleDeviceOnlyFunc := func(pattern, requiredGrant string, handler http.HandlerFunc) {
 		mux.Handle(pattern, s.deviceOnlyAuthMiddleware(requiredGrant, handler))
 	}
-	handleQueryOrAdminFunc := func(pattern string, handler http.HandlerFunc) {
-		mux.Handle(pattern, s.queryOrAdminAuthMiddleware(handler))
-	}
 	handleAdminFunc := func(pattern string, handler http.HandlerFunc) {
 		mux.Handle(pattern, s.adminAuthMiddleware(handler))
 	}
 
 	handleQueryOrDeviceFunc("GET /v1/logs/tail", model.DeviceGrantQuery, s.handleTailLogs)
-	handleQueryFunc("POST /v1/alerts/{rule_id}/test", s.handleTestAlert)
-	handleQueryOrAdminFunc("GET /v1/alerts/rulesets", s.handleListAlertRuleSets)
-	handleQueryOrAdminFunc("GET /v1/alerts/rulesets/{name}", s.handleGetAlertRuleSet)
-	handleAdminFunc("PUT /v1/alerts/rulesets/{name}", s.handlePutAlertRuleSet)
-	handleAdminFunc("DELETE /v1/alerts/rulesets/{name}", s.handleDeleteAlertRuleSet)
-	handleQueryOrAdminFunc("GET /v1/alerts/notifiers", s.handleListAlertNotifiers)
 	handleAdminFunc("POST /v1/enroll", s.handleCreateEnrollCode)
 	mux.HandleFunc("POST /v1/enroll/claim", s.handleClaimEnrollCode)
 	handleAdminFunc("GET /v1/devices", s.handleListDevices)
@@ -249,18 +237,6 @@ func (s *Server) adminAuthMiddleware(next http.Handler) http.Handler {
 	})
 }
 
-func (s *Server) queryOrAdminAuthMiddleware(next http.Handler) http.Handler {
-	if s.trimmedQueryToken() == "" && s.isQueryAuthNone() {
-		return next
-	}
-
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		serveHTTPAuth(w, r, next, func(_ context.Context, authHeader string) authOutcome {
-			return s.authorizeQueryOrAdmin(authHeader)
-		})
-	})
-}
-
 func (s *Server) handleTailLogs(w http.ResponseWriter, r *http.Request) {
 	query, err := parseLogQuery(r.URL.Query())
 	if err != nil {
@@ -323,32 +299,6 @@ func (s *Server) handleTailLogs(w http.ResponseWriter, r *http.Request) {
 			flusher.Flush()
 		}
 	}
-}
-
-func (s *Server) handleTestAlert(w http.ResponseWriter, r *http.Request) {
-	ruleID := strings.TrimSpace(r.PathValue("rule_id"))
-	if ruleID == "" {
-		writeJSONError(w, http.StatusBadRequest, "rule_id is required")
-		return
-	}
-	if s.evaluator == nil {
-		writeJSONError(w, http.StatusServiceUnavailable, "alert evaluator is not configured")
-		return
-	}
-
-	if err := s.evaluator.TestRule(r.Context(), ruleID); err != nil {
-		if strings.Contains(strings.ToLower(err.Error()), "not found") {
-			writeJSONError(w, http.StatusNotFound, err.Error())
-			return
-		}
-		writeJSONError(w, http.StatusBadGateway, err.Error())
-		return
-	}
-
-	writeJSON(w, http.StatusOK, map[string]string{
-		"status":  "ok",
-		"rule_id": ruleID,
-	})
 }
 
 func parseLogQuery(values url.Values) (model.LogQuery, error) {

@@ -498,6 +498,8 @@ func (s *Server) registerQueryHumaOperations(api huma.API) {
 		Middlewares:        queryAuth,
 		Errors:             []int{http.StatusBadRequest, http.StatusUnauthorized, http.StatusForbidden},
 	}, s.humaGetAlerts)
+
+	s.registerAlertHumaOperations(api)
 }
 
 func (s *Server) humaHealthz(_ context.Context, _ *struct{}) (*healthResponseOutput, error) {
