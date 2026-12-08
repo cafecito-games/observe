@@ -598,6 +598,7 @@ func TestQueryOpenAPIMigratedOperations(t *testing.T) {
 		{method: http.MethodGet, path: "/v1/issues", operationID: "listIssues"},
 		{method: http.MethodGet, path: "/v1/issues/{group_id}", operationID: "getIssue"},
 		{method: http.MethodPatch, path: "/v1/issues/{group_id}", operationID: "patchIssue"},
+		{method: http.MethodGet, path: "/v1/issues/{group_id}/diagnostic-bundle", operationID: "getIssueDiagnosticBundle", tag: "Issues"},
 		{method: http.MethodGet, path: "/v1/events/{event_id}", operationID: "getEvent"},
 		{method: http.MethodGet, path: "/v1/events/{event_id}/attachments/{name}", operationID: "getEventAttachment"},
 		{method: http.MethodGet, path: "/v1/feedback", operationID: "queryFeedback"},
