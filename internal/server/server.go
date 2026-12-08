@@ -67,6 +67,7 @@ type Server struct {
 	ingestWorkers        int
 
 	mu         sync.Mutex
+	ruleSetMu  sync.Mutex
 	started    bool
 	stopped    bool
 	startedAt  time.Time
