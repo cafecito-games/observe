@@ -611,6 +611,60 @@ func TestGitHub_ConcurrentTokenRefreshAndFilingAuthFallback(t *testing.T) {
 	assert.Equal(t, int32(1), fakeState.installationTokenCalls.Load())
 }
 
+func TestGitHub_DisconnectConcurrentWithRefreshDoesNotResurrectConnection(t *testing.T) {
+	fakeGH, fakeState := newFakeGitHubServer(t)
+	fakeState.refreshDelay = 80 * time.Millisecond
+
+	now := time.Date(2026, 9, 1, 12, 0, 0, 0, time.UTC)
+	srv, store, baseURL, cfg := startGitHubTestServer(t, func(c *config.Config) {
+		c.GitHub.APIBaseURL = fakeGH.URL
+		c.GitHub.WebBaseURL = fakeGH.URL
+	})
+	srv.githubClock = func() time.Time { return now }
+
+	ctx := context.Background()
+	require.NoError(t, store.SaveGitHubAppConfig(ctx, model.GitHubAppConfig{
+		AppID:         fakeState.appID,
+		Slug:          fakeState.appSlug,
+		Name:          fakeState.appName,
+		ClientID:      fakeState.clientID,
+		ClientSecret:  fakeState.clientSecret,
+		PrivateKeyPEM: fakeState.privateKeyPEM,
+	}))
+	expiredAt := now.Add(-10 * time.Minute)
+	refreshExp := now.Add(24 * time.Hour)
+	require.NoError(t, store.SaveGitHubConnection(ctx, model.GitHubConnection{
+		ActorKey:              model.GitHubActorServer,
+		AppID:                 fakeState.appID,
+		ClientID:              fakeState.clientID,
+		UserID:                101,
+		UserLogin:             "octocat",
+		InstallationID:        888,
+		AccountLogin:          "cafecito-games",
+		AccessToken:           "ghu_expired",
+		AccessTokenExpiresAt:  &expiredAt,
+		RefreshToken:          "ghr_valid",
+		RefreshTokenExpiresAt: &refreshExp,
+	}))
+
+	httpClient := &http.Client{Timeout: 5 * time.Second}
+	var wg sync.WaitGroup
+	wg.Go(func() {
+		_, _ = srv.ResolveGitHubFilingAuth(ctx, model.GitHubActorServer, "1")
+	})
+	time.Sleep(15 * time.Millisecond)
+
+	resp, _ := doGitHubHTTP(t, httpClient, http.MethodDelete, baseURL+"/v1/integrations/github/connection", cfg.Server.QueryToken, nil)
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	wg.Wait()
+
+	resp, body := doGitHubHTTP(t, httpClient, http.MethodGet, baseURL+"/v1/integrations/github/status", cfg.Server.QueryToken, nil)
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	var status model.GitHubStatus
+	require.NoError(t, json.Unmarshal(body, &status))
+	assert.False(t, status.Connected, "in-flight refresh must never resurrect a disconnected connection")
+}
+
 func TestGitHub_StaticYAMLAndHeadlessPATModes(t *testing.T) {
 	fakeGH, fakeState := newFakeGitHubServer(t)
 

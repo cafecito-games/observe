@@ -335,7 +335,9 @@ func (s *Server) handleGitHubOAuthCallback(w http.ResponseWriter, r *http.Reques
 		}
 	}
 
-	if err := s.store.SaveGitHubConnection(r.Context(), model.GitHubConnection{
+	lock := s.actorRefreshMutex(stateRecord.ActorKey)
+	lock.Lock()
+	saveErr := s.store.SaveGitHubConnection(r.Context(), model.GitHubConnection{
 		ActorKey:              stateRecord.ActorKey,
 		AppID:                 app.AppID,
 		ClientID:              app.ClientID,
@@ -348,9 +350,11 @@ func (s *Server) handleGitHubOAuthCallback(w http.ResponseWriter, r *http.Reques
 		AccessTokenExpiresAt:  tokens.AccessTokenExpiresAt,
 		RefreshToken:          tokens.RefreshToken,
 		RefreshTokenExpiresAt: tokens.RefreshTokenExpiresAt,
-	}); err != nil {
+	})
+	lock.Unlock()
+	if saveErr != nil {
 		if s.logger != nil {
-			s.logger.Error("save github connection failed", "error", err)
+			s.logger.Error("save github connection failed", "error", saveErr)
 		}
 		s.finishGitHubBrowserError(w, r, stateRecord.ReturnURI, http.StatusInternalServerError, "storage_error", "GitHub Connection Failed", "Failed to save the GitHub connection.")
 		return

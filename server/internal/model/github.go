@@ -212,6 +212,7 @@ type GitHubStore interface {
 	PruneExpiredGitHubOAuthStates(ctx context.Context) (int64, error)
 	GetGitHubConnection(ctx context.Context, actorKey string) (GitHubConnection, bool, error)
 	SaveGitHubConnection(ctx context.Context, conn GitHubConnection) error
+	UpdateGitHubConnectionTokens(ctx context.Context, conn GitHubConnection) (bool, error)
 	DeleteGitHubConnection(ctx context.Context, actorKey string) (bool, error)
 	GetProjectGitHubLink(ctx context.Context, projectID string) (ProjectGitHubLink, bool, error)
 	ListProjectGitHubLinks(ctx context.Context) ([]ProjectGitHubLink, error)

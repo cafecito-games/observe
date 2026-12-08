@@ -282,8 +282,12 @@ func (s *Server) ensureFreshGitHubConnection(
 	if refreshed.RefreshTokenExpiresAt != nil {
 		conn.RefreshTokenExpiresAt = refreshed.RefreshTokenExpiresAt
 	}
-	if err := s.store.SaveGitHubConnection(ctx, conn); err != nil {
+	updated, err := s.store.UpdateGitHubConnectionTokens(ctx, conn)
+	if err != nil {
 		return conn, true, fmt.Errorf("persist refreshed github user token: %w", err)
+	}
+	if !updated {
+		return model.GitHubConnection{}, false, nil
 	}
 	return conn, true, nil
 }

@@ -442,7 +442,11 @@ func (s *Server) humaDisconnectGitHub(ctx context.Context, _ *struct{}) (*discon
 	}
 
 	actorKey := githubActorFromContext(ctx)
-	if _, err := s.store.DeleteGitHubConnection(ctx, actorKey); err != nil {
+	lock := s.actorRefreshMutex(actorKey)
+	lock.Lock()
+	_, err := s.store.DeleteGitHubConnection(ctx, actorKey)
+	lock.Unlock()
+	if err != nil {
 		if s.logger != nil {
 			s.logger.Error("delete github connection failed", "actor_key", actorKey, "error", err)
 		}

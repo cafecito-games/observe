@@ -657,6 +657,77 @@ func (s *Store) SaveGitHubConnection(ctx context.Context, conn model.GitHubConne
 	return nil
 }
 
+// UpdateGitHubConnectionTokens updates refreshed OAuth tokens only if a matching connection
+// row for (actor_key, app_id, client_id) still exists, preventing a concurrent refresh from
+// resurrecting a disconnected or cross-app invalidated connection.
+func (s *Store) UpdateGitHubConnectionTokens(ctx context.Context, conn model.GitHubConnection) (bool, error) {
+	if s.readOnly || s.metaWriteDB == nil {
+		return false, ErrReadOnly
+	}
+	actorKey := strings.TrimSpace(conn.ActorKey)
+	if actorKey == "" {
+		return false, errors.New("github connection actor_key is required")
+	}
+
+	var (
+		encAccess  string
+		encRefresh string
+		err        error
+	)
+	if trimmed := strings.TrimSpace(conn.AccessToken); trimmed != "" {
+		encAccess, err = s.encryptGitHubSecret(trimmed)
+		if err != nil {
+			return false, fmt.Errorf("encrypt github access_token: %w", err)
+		}
+	}
+	if trimmed := strings.TrimSpace(conn.RefreshToken); trimmed != "" {
+		encRefresh, err = s.encryptGitHubSecret(trimmed)
+		if err != nil {
+			return false, fmt.Errorf("encrypt github refresh_token: %w", err)
+		}
+	}
+
+	var accessExpires any
+	if conn.AccessTokenExpiresAt != nil && !conn.AccessTokenExpiresAt.IsZero() {
+		accessExpires = conn.AccessTokenExpiresAt.UTC().UnixNano()
+	}
+	var refreshExpires any
+	if conn.RefreshTokenExpiresAt != nil && !conn.RefreshTokenExpiresAt.IsZero() {
+		refreshExpires = conn.RefreshTokenExpiresAt.UTC().UnixNano()
+	}
+	nowNano := s.currentTime().UnixNano()
+
+	s.metaWriteMu.Lock()
+	defer s.metaWriteMu.Unlock()
+
+	result, err := s.metaWriteDB.ExecContext(ctx, `
+		UPDATE github_connections
+		SET access_token = ?,
+		    access_token_expires_at = ?,
+		    refresh_token = ?,
+		    refresh_token_expires_at = ?,
+		    updated_at = ?
+		WHERE actor_key = ? AND app_id = ? AND client_id = ?
+	`,
+		encAccess,
+		accessExpires,
+		encRefresh,
+		refreshExpires,
+		nowNano,
+		actorKey,
+		conn.AppID,
+		strings.TrimSpace(conn.ClientID),
+	)
+	if err != nil {
+		return false, fmt.Errorf("update github_connection tokens %q: %w", actorKey, err)
+	}
+	affected, err := result.RowsAffected()
+	if err != nil {
+		return false, fmt.Errorf("update github_connection tokens %q rows affected: %w", actorKey, err)
+	}
+	return affected > 0, nil
+}
+
 // DeleteGitHubConnection removes the stored GitHub connection for actorKey from meta.db.
 func (s *Store) DeleteGitHubConnection(ctx context.Context, actorKey string) (bool, error) {
 	if s.readOnly || s.metaWriteDB == nil {
