@@ -1,0 +1,117 @@
+{
+  "transactions": [
+    {
+      "event_id": "ab0045fca4e14677bb4c6706f90305ac",
+      "trace_id": "4b249cf4dce705a954ec4af56d2cf106",
+      "span_id": "2f779ba699f4aa3e",
+      "timestamp": "2026-12-08T15:25:14.203316084Z",
+      "project_id": "1",
+      "name": "world.tick",
+      "op": "game.tick",
+      "status": "ok",
+      "duration_ms": 8.121084,
+      "service": "gameserver",
+      "server_id": "node-1",
+      "environment": "production",
+      "release": "game-server@1.4.2",
+      "span_count": 1,
+      "tags": {
+        "server_id": "node-1",
+        "service": "gameserver"
+      },
+      "payload": {
+        "contexts": {
+          "device": {
+            "arch": "arm64",
+            "num_cpu": 12
+          },
+          "os": {
+            "name": "darwin"
+          },
+          "runtime": {
+            "go_maxprocs": 12,
+            "go_numcgocalls": 0,
+            "go_numroutines": 11,
+            "name": "go",
+            "version": "go1.26.2"
+          },
+          "trace": {
+            "op": "game.tick",
+            "span_id": "2f779ba699f4aa3e",
+            "status": "ok",
+            "trace_id": "4b249cf4dce705a954ec4af56d2cf106"
+          }
+        },
+        "environment": "production",
+        "event_id": "ab0045fca4e14677bb4c6706f90305ac",
+        "level": "info",
+        "modules": {
+          "github.com/cafecito-games/observe": "(devel)",
+          "github.com/danielgtaylor/huma/v2": "v2.40.0",
+          "github.com/dustin/go-humanize": "v1.1.0",
+          "github.com/getsentry/sentry-go": "v0.46.2",
+          "github.com/getsentry/sentry-go/zap": "v0.46.2",
+          "github.com/google/uuid": "v1.6.0",
+          "github.com/gorilla/websocket": "v1.5.3",
+          "github.com/klauspost/compress": "v1.20.5",
+          "github.com/mattn/go-isatty": "v0.0.24",
+          "github.com/ncruces/go-strftime": "v1.1.0",
+          "github.com/remyoudompheng/bigfft": "v0.0.0-20230129092748-24d4a6f8daec",
+          "go.uber.org/multierr": "v1.10.0",
+          "go.uber.org/zap": "v1.28.0",
+          "golang.org/x/sys": "v0.49.0",
+          "golang.org/x/text": "v0.43.0",
+          "gopkg.in/yaml.v3": "v3.0.1",
+          "modernc.org/libc": "v1.80.1",
+          "modernc.org/mathutil": "v1.7.1",
+          "modernc.org/memory": "v1.12.1",
+          "modernc.org/sqlite": "v1.64.0"
+        },
+        "platform": "go",
+        "release": "game-server@1.4.2",
+        "sdk": {
+          "integrations": [
+            "ContextifyFrames",
+            "Environment",
+            "GlobalTags",
+            "IgnoreErrors",
+            "IgnoreTransactions",
+            "Modules"
+          ],
+          "name": "sentry.go",
+          "packages": [
+            {
+              "name": "sentry-go",
+              "version": "0.46.2"
+            }
+          ],
+          "version": "0.46.2"
+        },
+        "server_name": "node-1-node",
+        "spans": [
+          {
+            "op": "ecs.physics",
+            "origin": "manual",
+            "parent_span_id": "2f779ba699f4aa3e",
+            "span_id": "9a2a71eaff935c61",
+            "start_timestamp": "2026-12-08T10:25:14.195202-05:00",
+            "timestamp": "2026-12-08T10:25:14.200614042-05:00",
+            "trace_id": "4b249cf4dce705a954ec4af56d2cf106"
+          }
+        ],
+        "start_timestamp": "2026-12-08T10:25:14.195195-05:00",
+        "tags": {
+          "server_id": "node-1",
+          "service": "gameserver"
+        },
+        "timestamp": "2026-12-08T10:25:14.203316084-05:00",
+        "transaction": "world.tick",
+        "transaction_info": {
+          "source": "custom"
+        },
+        "type": "transaction"
+      }
+    }
+  ]
+}
+

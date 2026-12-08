@@ -1,0 +1,17 @@
+{
+  "sessions": [
+    {
+      "project_id": "2",
+      "bucket_hour": "2026-12-08T15:00:00Z",
+      "release": "game-client@0.9.0",
+      "environment": "production",
+      "total": 4,
+      "ok": 3,
+      "errored": 0,
+      "crashed": 1,
+      "abnormal": 0,
+      "crash_free_rate": 0.75
+    }
+  ]
+}
+

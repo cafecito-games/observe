@@ -1,0 +1,53 @@
+{
+  "name": "game.tick.system_ms",
+  "from": "2026-12-08T15:10:16Z",
+  "to": "2026-12-08T15:30:16Z",
+  "step": 60000000000,
+  "series": [
+    {
+      "name": "game.tick.system_ms",
+      "type": "distribution",
+      "labels": {
+        "service": "gameserver",
+        "system": "physics"
+      },
+      "points": [
+        {
+          "timestamp": "2026-12-08T15:25:00Z",
+          "values": {
+            "count": 1,
+            "p99": 18
+          },
+          "count": 1
+        }
+      ],
+      "summary": {
+        "count": 1,
+        "p99": 18
+      }
+    },
+    {
+      "name": "game.tick.system_ms",
+      "type": "distribution",
+      "labels": {
+        "service": "gameserver",
+        "system": "ai"
+      },
+      "points": [
+        {
+          "timestamp": "2026-12-08T15:25:00Z",
+          "values": {
+            "count": 1,
+            "p99": 9
+          },
+          "count": 1
+        }
+      ],
+      "summary": {
+        "count": 1,
+        "p99": 9
+      }
+    }
+  ]
+}
+

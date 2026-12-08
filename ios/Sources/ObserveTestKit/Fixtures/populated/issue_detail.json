@@ -1,0 +1,172 @@
+{
+  "issue": {
+    "group_id": "caf4e5ec1a9fdf91",
+    "project_id": "1",
+    "status": "unresolved",
+    "level": "error",
+    "title": "*errors.errorString: physics broadphase overflow",
+    "culprit": "main.func1",
+    "service": "gameserver",
+    "first_seen": "2026-12-08T15:25:14.203178Z",
+    "last_seen": "2026-12-08T15:25:14.203178Z",
+    "event_count": 1,
+    "last_event_id": "0a2776a23f0c43ffb4a06df9b823f63c",
+    "last_release": "game-server@1.4.2",
+    "last_env": "production"
+  },
+  "events": [
+    {
+      "event_id": "0a2776a23f0c43ffb4a06df9b823f63c",
+      "group_id": "caf4e5ec1a9fdf91",
+      "timestamp": "2026-12-08T15:25:14.203178Z",
+      "project_id": "1",
+      "level": "error",
+      "service": "gameserver",
+      "server_id": "node-1",
+      "environment": "production",
+      "release": "game-server@1.4.2",
+      "title": "*errors.errorString: physics broadphase overflow",
+      "exception_type": "*errors.errorString",
+      "exception_value": "physics broadphase overflow",
+      "trace_id": "4b249cf4dce705a954ec4af56d2cf106",
+      "tags": {
+        "server_id": "node-1",
+        "service": "gameserver"
+      },
+      "payload": {
+        "contexts": {
+          "device": {
+            "arch": "arm64",
+            "num_cpu": 12
+          },
+          "os": {
+            "name": "darwin"
+          },
+          "runtime": {
+            "go_maxprocs": 12,
+            "go_numcgocalls": 0,
+            "go_numroutines": 11,
+            "name": "go",
+            "version": "go1.26.2"
+          },
+          "trace": {
+            "op": "game.tick",
+            "span_id": "2f779ba699f4aa3e",
+            "trace_id": "4b249cf4dce705a954ec4af56d2cf106"
+          }
+        },
+        "environment": "production",
+        "event_id": "0a2776a23f0c43ffb4a06df9b823f63c",
+        "exception": [
+          {
+            "stacktrace": {
+              "frames": [
+                {
+                  "filename": "github.com/cafecito-games/observe/internal/tools/captureiosfixtures/main.go",
+                  "function": "main",
+                  "in_app": false,
+                  "lineno": 57,
+                  "module": "main"
+                },
+                {
+                  "filename": "github.com/cafecito-games/observe/internal/tools/captureiosfixtures/main.go",
+                  "function": "run",
+                  "in_app": false,
+                  "lineno": 84,
+                  "module": "main"
+                },
+                {
+                  "filename": "github.com/cafecito-games/observe/internal/tools/captureiosfixtures/main.go",
+                  "function": "capturePopulatedFixtures",
+                  "in_app": false,
+                  "lineno": 269,
+                  "module": "main"
+                },
+                {
+                  "filename": "github.com/cafecito-games/observe/internal/tools/captureiosfixtures/main.go",
+                  "function": "seedPopulatedTelemetry",
+                  "in_app": false,
+                  "lineno": 720,
+                  "module": "main"
+                },
+                {
+                  "filename": "github.com/cafecito-games/observe/internal/tools/captureiosfixtures/main.go",
+                  "function": "func1",
+                  "in_app": false,
+                  "lineno": 728,
+                  "module": "main"
+                }
+              ]
+            },
+            "type": "*errors.errorString",
+            "value": "physics broadphase overflow"
+          }
+        ],
+        "level": "error",
+        "modules": {
+          "github.com/cafecito-games/observe": "(devel)",
+          "github.com/danielgtaylor/huma/v2": "v2.40.0",
+          "github.com/dustin/go-humanize": "v1.1.0",
+          "github.com/getsentry/sentry-go": "v0.46.2",
+          "github.com/getsentry/sentry-go/zap": "v0.46.2",
+          "github.com/google/uuid": "v1.6.0",
+          "github.com/gorilla/websocket": "v1.5.3",
+          "github.com/klauspost/compress": "v1.20.5",
+          "github.com/mattn/go-isatty": "v0.0.24",
+          "github.com/ncruces/go-strftime": "v1.1.0",
+          "github.com/remyoudompheng/bigfft": "v0.0.0-20230129092748-24d4a6f8daec",
+          "go.uber.org/multierr": "v1.10.0",
+          "go.uber.org/zap": "v1.28.0",
+          "golang.org/x/sys": "v0.49.0",
+          "golang.org/x/text": "v0.43.0",
+          "gopkg.in/yaml.v3": "v3.0.1",
+          "modernc.org/libc": "v1.80.1",
+          "modernc.org/mathutil": "v1.7.1",
+          "modernc.org/memory": "v1.12.1",
+          "modernc.org/sqlite": "v1.64.0"
+        },
+        "platform": "go",
+        "release": "game-server@1.4.2",
+        "sdk": {
+          "integrations": [
+            "ContextifyFrames",
+            "Environment",
+            "GlobalTags",
+            "IgnoreErrors",
+            "IgnoreTransactions",
+            "Modules"
+          ],
+          "name": "sentry.go",
+          "packages": [
+            {
+              "name": "sentry-go",
+              "version": "0.46.2"
+            }
+          ],
+          "version": "0.46.2"
+        },
+        "server_name": "node-1-node",
+        "tags": {
+          "server_id": "node-1",
+          "service": "gameserver"
+        },
+        "timestamp": "2026-12-08T10:25:14.203178-05:00"
+      },
+      "attachments": [
+        {
+          "id": 1,
+          "event_id": "0a2776a23f0c43ffb4a06df9b823f63c",
+          "project_id": "1",
+          "timestamp": "2026-12-08T15:25:14.203333Z",
+          "filename": "telemetry.json",
+          "content_type": "application/json",
+          "attachment_type": "event.attachment",
+          "size_bytes": 27,
+          "sha256": "317261bb9404c7305fa091c6179405d1f0bd9ddef42996117cbf1ef264f32f28",
+          "rel_path": "attachments/2026-12-08/0a2776a23f0c43ffb4a06df9b823f63c/telemetry.json"
+        }
+      ]
+    }
+  ]
+}
+

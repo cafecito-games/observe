@@ -1,0 +1,38 @@
+{
+  "states": [
+    {
+      "rule_id": "healthy-players-ok",
+      "state": "ok",
+      "severity": "warning",
+      "since": "2026-12-08T15:25:14Z",
+      "last_eval": "2026-12-08T15:25:16Z",
+      "last_value": 142,
+      "last_message": "Metric game.players (avg) = 142 within threshold (< 1)"
+    },
+    {
+      "rule_id": "slow-tick-p99",
+      "group_key": "server_id=node-1",
+      "state": "firing",
+      "severity": "critical",
+      "since": "2026-12-08T15:25:16Z",
+      "last_eval": "2026-12-08T15:25:16Z",
+      "last_notified": "2026-12-08T15:25:16Z",
+      "last_value": 49.90296094906597,
+      "last_message": "Metric game.tick.duration_ms (p99) [server_id=node-1] = 49.90296094906597 breached threshold (> 40)"
+    }
+  ],
+  "history": [
+    {
+      "id": 1,
+      "rule_id": "slow-tick-p99",
+      "group_key": "server_id=node-1",
+      "transition_at": "2026-12-08T15:25:16Z",
+      "from_state": "ok",
+      "to_state": "firing",
+      "value": 49.90296094906597,
+      "summary": "Metric game.tick.duration_ms (p99) [server_id=node-1] = 49.90296094906597 breached threshold (> 40)",
+      "notified": true
+    }
+  ]
+}
+

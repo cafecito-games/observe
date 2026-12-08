@@ -1,0 +1,20 @@
+{
+  "issues": [
+    {
+      "group_id": "caf4e5ec1a9fdf91",
+      "project_id": "1",
+      "status": "unresolved",
+      "level": "error",
+      "title": "*errors.errorString: physics broadphase overflow",
+      "culprit": "main.func1",
+      "service": "gameserver",
+      "first_seen": "2026-12-08T15:25:14.203178Z",
+      "last_seen": "2026-12-08T15:25:14.203178Z",
+      "event_count": 1,
+      "last_event_id": "0a2776a23f0c43ffb4a06df9b823f63c",
+      "last_release": "game-server@1.4.2",
+      "last_env": "production"
+    }
+  ]
+}
+

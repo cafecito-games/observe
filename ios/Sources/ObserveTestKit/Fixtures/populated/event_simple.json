@@ -1,0 +1,17 @@
+{
+  "event_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  "group_id": "fdacd1112feee171",
+  "timestamp": "2026-12-08T15:25:14.205552Z",
+  "project_id": "1",
+  "level": "error",
+  "title": "TypeError: Cannot read properties of undefined",
+  "payload": {
+    "event_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "level": "error",
+    "message": "TypeError: Cannot read properties of undefined",
+    "user": {
+      "id": "u-1"
+    }
+  }
+}
+
