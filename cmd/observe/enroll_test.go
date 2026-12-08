@@ -4,6 +4,7 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -859,13 +860,66 @@ func TestEnrollEndToEndAgainstLiveServer(t *testing.T) {
 	assert.NotEmpty(t, claimed.Device.ID)
 	assert.NotEmpty(t, claimed.Token)
 
-	// 2. Run `observe enroll --profile prod --qr` (without --no-wait) against the real server
-	// (which currently returns 404 for GET /v1/devices) and confirm graceful completion.
-	code, stdout, stderr = execCLI(t, "enroll", "--profile", "prod", "--admin-token", adminToken, "--qr")
+	// 2. Run `observe enroll --profile prod --qr --no-wait` to verify QR output without polling.
+	code, stdout, stderr = execCLI(t, "enroll", "--profile", "prod", "--admin-token", adminToken, "--qr", "--no-wait")
 	require.Equal(t, exitCodeOK, code, "stderr=%s", stderr)
 	assert.Empty(t, stderr)
 	assert.Contains(t, stdout, advertisedURL)
 	assert.Contains(t, stdout, certFingerprint)
 	assert.Contains(t, stdout, "▀")
-	assert.Contains(t, stdout, "/v1/devices")
+
+	// 3. Run `observe enroll --profile prod` against the live server and claim the code while polling GET /v1/devices.
+	pipeReader, pipeWriter := io.Pipe()
+	var pollOut, pollErr bytes.Buffer
+	mintedCodeCh := make(chan string, 1)
+	readerDone := make(chan struct{})
+	go func() {
+		defer close(readerDone)
+		scanner := bufio.NewScanner(pipeReader)
+		sent := false
+		for scanner.Scan() {
+			line := scanner.Text()
+			if !sent && strings.HasPrefix(line, "Code:") {
+				mintedCodeCh <- strings.TrimSpace(strings.TrimPrefix(line, "Code:"))
+				sent = true
+			}
+		}
+	}()
+
+	execDone := make(chan int, 1)
+	go func() {
+		app := newCLIApp(strings.NewReader(""), io.MultiWriter(&pollOut, pipeWriter), &pollErr)
+		app.enrollPollInterval = 10 * time.Millisecond
+		execDone <- app.execute(context.Background(), []string{"enroll", "--profile", "prod", "--admin-token", adminToken})
+	}()
+
+	var secondClaim model.ClaimedDevice
+	select {
+	case mintedCode := <-mintedCodeCh:
+		secondClaim, err = client.New(queryURL, "").ClaimEnrollCode(context.Background(), mintedCode, "Live Polled iPhone")
+		require.NoError(t, err)
+	case earlyCode := <-execDone:
+		_ = pipeWriter.Close()
+		<-readerDone
+		t.Fatalf("enroll exited unexpectedly (%d): stdout=%q stderr=%q", earlyCode, pollOut.String(), pollErr.String())
+	case <-time.After(5 * time.Second):
+		_ = pipeWriter.Close()
+		<-readerDone
+		t.Fatal("timed out waiting for minted enrollment code")
+	}
+
+	select {
+	case code = <-execDone:
+	case <-time.After(5 * time.Second):
+		_ = pipeWriter.Close()
+		<-readerDone
+		t.Fatal("timed out waiting for live enroll polling to observe claim")
+	}
+	_ = pipeWriter.Close()
+	<-readerDone
+
+	require.Equal(t, exitCodeOK, code, "stderr=%s", pollErr.String())
+	assert.Empty(t, pollErr.String())
+	assert.Contains(t, pollOut.String(), `Enrolled "Live Polled iPhone" (device `+secondClaim.Device.ID+`)`)
+	assert.Contains(t, pollOut.String(), "observe devices revoke "+secondClaim.Device.ID)
 }

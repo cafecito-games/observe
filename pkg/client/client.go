@@ -587,6 +587,40 @@ func (c *Client) ClaimEnrollCode(ctx context.Context, code, displayName string) 
 	}, nil
 }
 
+// ListDevices lists enrolled client devices from GET /v1/devices
+// authenticated with the configured admin token.
+func (c *Client) ListDevices(ctx context.Context) ([]model.Device, error) {
+	body, err := c.doAdminReadAll(ctx, http.MethodGet, "/v1/devices", nil, nil)
+	if err != nil {
+		return nil, err
+	}
+	devices, err := decodeSlice[model.Device](body, "devices", "items")
+	if err != nil {
+		return nil, err
+	}
+	for index := range devices {
+		if devices[index].Grants == nil {
+			devices[index].Grants = []string{}
+		}
+	}
+	return devices, nil
+}
+
+// RevokeDevice revokes an enrolled device by ID via DELETE /v1/devices/{id}
+// authenticated with the configured admin token.
+func (c *Client) RevokeDevice(ctx context.Context, deviceID string) error {
+	if c.adminToken == "" {
+		return ErrAdminTokenRequired
+	}
+	trimmedID := strings.TrimSpace(deviceID)
+	if trimmedID == "" {
+		return errors.New("observe client: device id is required")
+	}
+	path := "/v1/devices/" + url.PathEscape(trimmedID)
+	_, err := c.doAdminReadAll(ctx, http.MethodDelete, path, nil, nil)
+	return err
+}
+
 // RegisterPushToken registers or updates the calling enrolled device's APNs push token
 // and environment ("sandbox" or "production") via POST /v1/devices/push.
 func (c *Client) RegisterPushToken(ctx context.Context, pushToken, environment string) (model.DevicePushResponse, error) {

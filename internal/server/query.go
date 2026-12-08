@@ -74,6 +74,8 @@ func (s *Server) queryHandler() http.Handler {
 	handleQueryOrAdminFunc("GET /v1/alerts/notifiers", s.handleListAlertNotifiers)
 	handleAdminFunc("POST /v1/enroll", s.handleCreateEnrollCode)
 	mux.HandleFunc("POST /v1/enroll/claim", s.handleClaimEnrollCode)
+	handleAdminFunc("GET /v1/devices", s.handleListDevices)
+	handleAdminFunc("DELETE /v1/devices/{id}", s.handleRevokeDevice)
 	handleDeviceOnlyFunc("POST /v1/devices/push", model.DeviceGrantAlertPush, s.handlePostDevicePush)
 	handleDeviceOnlyFunc("DELETE /v1/devices/push", model.DeviceGrantAlertPush, s.handleDeleteDevicePush)
 
