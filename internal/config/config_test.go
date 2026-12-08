@@ -563,3 +563,41 @@ func TestAlertRuleEntry_NotifyRoundTrip(t *testing.T) {
 	assert.InDelta(t, original.Threshold, decoded.Threshold, 1e-9)
 	assert.Equal(t, original.Notify, decoded.Notify)
 }
+
+func TestParse_RuleIDValidation(t *testing.T) {
+	baseHeader := `
+server:
+  query_token: static-secret
+projects:
+  - id: "1"
+    public_keys: ["k1"]
+`
+
+	t.Run("rule id containing slash is rejected", func(t *testing.T) {
+		yamlData := baseHeader + `
+alerts:
+  notifier:
+    type: noop
+  rules:
+    - id: team/high-error-rate
+      type: new_issue
+`
+		_, err := Parse([]byte(yamlData), func(string) string { return "" })
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "must not contain '/'")
+	})
+
+	t.Run("invalid rule id pattern is rejected", func(t *testing.T) {
+		yamlData := baseHeader + `
+alerts:
+  notifier:
+    type: noop
+  rules:
+    - id: Bad_Rule
+      type: new_issue
+`
+		_, err := Parse([]byte(yamlData), func(string) string { return "" })
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "invalid rule id")
+	})
+}
