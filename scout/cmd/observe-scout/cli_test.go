@@ -808,3 +808,61 @@ func (c *logCountingClient) Flush(ctx context.Context) error {
 func (c *logCountingClient) Shutdown(ctx context.Context) error {
 	return c.inner.Shutdown(ctx)
 }
+
+type stubResetSDKClient struct {
+	shutdownCalls atomic.Int32
+	blockOnce     atomic.Bool
+}
+
+func (s *stubResetSDKClient) RecordGauge(context.Context, string, float64, string, observe.Attributes) error {
+	return nil
+}
+
+func (s *stubResetSDKClient) RecordCounter(context.Context, string, int64, observe.Attributes) error {
+	return nil
+}
+
+func (s *stubResetSDKClient) Log(context.Context, observe.LogRecord) error {
+	return nil
+}
+
+func (s *stubResetSDKClient) Flush(context.Context) error {
+	return nil
+}
+
+func (s *stubResetSDKClient) Shutdown(ctx context.Context) error {
+	s.shutdownCalls.Add(1)
+	if s.blockOnce.CompareAndSwap(true, false) {
+		<-ctx.Done()
+		return ctx.Err()
+	}
+	return nil
+}
+
+func TestManagedClientResetRetainsInterruptedRetiredClientForShutdown(t *testing.T) {
+	first := &stubResetSDKClient{}
+	first.blockOnce.Store(true)
+	second := &stubResetSDKClient{}
+
+	var created atomic.Int32
+	mc, err := newManagedClient(func() (sdkClient, error) {
+		if created.Add(1) == 1 {
+			return first, nil
+		}
+		return second, nil
+	})
+	require.NoError(t, err)
+
+	// Cancel reset context while first.Shutdown is blocked; first must be
+	// retained and shut down when mc.Shutdown runs.
+	resetCtx, cancel := context.WithCancel(context.Background())
+	cancel()
+	_, err = mc.Reset(resetCtx)
+	require.NoError(t, err)
+	assert.Equal(t, int32(1), first.shutdownCalls.Load())
+	assert.Equal(t, int32(0), second.shutdownCalls.Load())
+
+	require.NoError(t, mc.Shutdown(context.Background()))
+	assert.Equal(t, int32(2), first.shutdownCalls.Load(), "interrupted retired client must be shut down during managedClient.Shutdown")
+	assert.Equal(t, int32(1), second.shutdownCalls.Load(), "active replacement client must be shut down")
+}

@@ -32,21 +32,20 @@ type runResult struct {
 // one SDK queue and LogPublisher can replace a client instance after a
 // permanent delivery failure without leaking worker goroutines.
 type managedClient struct {
-	mu              sync.RWMutex
-	client          sdkClient
-	factory         func() (sdkClient, error)
-	shutdownTimeout time.Duration
+	mu      sync.RWMutex
+	client  sdkClient
+	retired []sdkClient
+	factory func() (sdkClient, error)
 }
 
-func newManagedClient(factory func() (sdkClient, error), shutdownTimeout time.Duration) (*managedClient, error) {
+func newManagedClient(factory func() (sdkClient, error)) (*managedClient, error) {
 	client, err := factory()
 	if err != nil {
 		return nil, err
 	}
 	return &managedClient{
-		client:          client,
-		factory:         factory,
-		shutdownTimeout: shutdownTimeout,
+		client:  client,
+		factory: factory,
 	}, nil
 }
 
@@ -73,7 +72,33 @@ func (m *managedClient) Flush(ctx context.Context) error {
 }
 
 func (m *managedClient) Shutdown(ctx context.Context) error {
-	return m.current().Shutdown(ctx)
+	m.mu.Lock()
+	active := m.client
+	retired := append([]sdkClient(nil), m.retired...)
+	m.retired = nil
+	m.mu.Unlock()
+
+	var errs []error
+	if active != nil {
+		if err := active.Shutdown(ctx); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	var stillPending []sdkClient
+	for _, old := range retired {
+		if err := old.Shutdown(ctx); err != nil {
+			errs = append(errs, err)
+			if ctx.Err() != nil {
+				stillPending = append(stillPending, old)
+			}
+		}
+	}
+	if len(stillPending) > 0 {
+		m.mu.Lock()
+		m.retired = append(m.retired, stillPending...)
+		m.mu.Unlock()
+	}
+	return errors.Join(errs...)
 }
 
 func (m *managedClient) Reset(ctx context.Context) (publish.LogClient, error) {
@@ -88,13 +113,13 @@ func (m *managedClient) Reset(ctx context.Context) (publish.LogClient, error) {
 	m.mu.Unlock()
 
 	if previous != nil {
-		timeout := min(m.shutdownTimeout, 5*time.Second)
-		if timeout <= 0 {
-			timeout = 5 * time.Second
+		if err := previous.Shutdown(ctx); err != nil && ctx.Err() != nil {
+			// Shutdown was interrupted by ctx cancellation before the worker
+			// could stop; retain previous so managedClient.Shutdown retries it.
+			m.mu.Lock()
+			m.retired = append(m.retired, previous)
+			m.mu.Unlock()
 		}
-		shutdownCtx, cancel := context.WithTimeout(ctx, timeout)
-		_ = previous.Shutdown(shutdownCtx)
-		cancel()
 	}
 
 	return m, nil
@@ -181,7 +206,7 @@ func (app *cliApp) newRunCommand() *cobra.Command {
 				sdkCfg.Service = service
 				client, clientErr := newManagedClient(func() (sdkClient, error) {
 					return app.newClient(sdkCfg)
-				}, shutdownTimeout)
+				})
 				if clientErr != nil {
 					return nil, clientErr
 				}
