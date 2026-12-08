@@ -379,6 +379,44 @@ func TestSamePrefixRotationIgnoresStaleCheckpoint(t *testing.T) {
 	assert.Equal(t, "gen2-a", recs[5].Body)
 }
 
+func TestSamePrefixSameSizeRotationSwitchesToNewFile(t *testing.T) {
+	dir := t.TempDir()
+	logPath := filepath.Join(dir, "app.log")
+	rotatedPath := filepath.Join(dir, "app.log.1")
+
+	sharedHeader := padHeader("equal-size-banner", testFingerprintBytes)
+	gen1 := sharedHeader + "alpha-1\n"
+	gen2 := sharedHeader + "bravo-2\n"
+	require.Equal(t, len(gen1), len(gen2))
+
+	require.NoError(t, os.WriteFile(logPath, []byte(gen1), 0o600))
+
+	collector := &recordCollector{}
+	startTestWatcher(t, WatcherConfig{
+		Sources: []SourceConfig{{
+			Name:  "app",
+			Paths: []string{logPath},
+		}},
+		PollInterval: 30 * time.Millisecond,
+	}, collector.handle)
+
+	require.Eventually(t, func() bool {
+		return len(collector.snapshot()) == 2
+	}, 2*time.Second, 10*time.Millisecond)
+
+	// Rotate to a new file with identical fingerprint AND identical byte size.
+	require.NoError(t, os.Rename(logPath, rotatedPath))
+	require.NoError(t, os.WriteFile(logPath, []byte(gen2), 0o600))
+
+	require.Eventually(t, func() bool {
+		return len(collector.snapshot()) == 4
+	}, 2*time.Second, 10*time.Millisecond)
+
+	recs := collector.snapshot()
+	assert.Equal(t, "alpha-1", recs[1].Body)
+	assert.Equal(t, "bravo-2", recs[3].Body)
+}
+
 func TestTruncationFlushesPendingMultilineRecord(t *testing.T) {
 	dir := t.TempDir()
 	logPath := filepath.Join(dir, "multiline-trunc.log")

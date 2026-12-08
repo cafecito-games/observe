@@ -234,14 +234,16 @@ func (r *fileReader) poll(ctx context.Context) (done bool, err error) {
 		return true, nil
 	}
 
-	// Detect rotation either when the content fingerprint changes or when a
-	// replacement file shares the same opening prefix with a size that cannot
-	// belong to our open handle (pathID.Size > handleInfo.Size() after Identify,
-	// or pathID is shorter than readOffset while our open handle did not shrink).
+	// Detect rotation when the content fingerprint changes, when the open file
+	// descriptor is no longer the file currently at r.path (which also catches
+	// same-prefix, same-size replacements), or when pathID's size cannot belong
+	// to our open handle.
+	pathInfo, pathStatErr := os.Stat(r.path)
+	detachedHandle := handleStatErr == nil && pathStatErr == nil && !os.SameFile(handleInfo, pathInfo)
 	samePrefixRotated := pathID.Fingerprint == r.identity.Fingerprint &&
 		handleStatErr == nil &&
 		!handleTruncated &&
-		(pathID.Size > handleInfo.Size() || pathID.Truncated(r.readOffset))
+		(detachedHandle || pathID.Size > handleInfo.Size() || pathID.Truncated(r.readOffset))
 
 	if pathID.Fingerprint != r.identity.Fingerprint || samePrefixRotated {
 		if handleTruncated {
