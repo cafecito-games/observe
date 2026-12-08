@@ -1,0 +1,10 @@
+ruleset: oakhaven-server
+project: oakhaven
+
+rules:
+  - id: broken-metric-rule
+    type: metric_threshold
+    severity: critical
+    window: 5m
+    op: ">"
+    threshold: 90

@@ -1,0 +1,16 @@
+ruleset: oakhaven-server
+project: oakhaven
+
+rules:
+  - id: dup-rule
+    type: log_rate
+    levels: [error]
+    window: 5m
+    op: ">"
+    threshold: 10
+  - id: dup-rule
+    type: log_rate
+    levels: [fatal]
+    window: 5m
+    op: ">"
+    threshold: 5

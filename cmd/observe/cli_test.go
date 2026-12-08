@@ -95,6 +95,7 @@ func TestVersionAndDescribeJSON(t *testing.T) {
 	assert.Contains(t, schema.TimeRangeFormats.DurationExamples, "2w")
 	assert.Contains(t, schema.EnvironmentVars, envObserveProfile)
 	assert.Contains(t, schema.EnvironmentVars, envObserveConfigFile)
+	assert.Contains(t, schema.EnvironmentVars, envObserveAdminToken)
 
 	cmdPaths := make([]string, 0, len(schema.Commands))
 	for _, entry := range schema.Commands {
@@ -998,6 +999,567 @@ func TestStdoutStderrSeparationAndExitCodes(t *testing.T) {
 func writeJSONResp(w http.ResponseWriter, payload any) {
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(payload)
+}
+
+func TestAlertsValidateCommand(t *testing.T) {
+	// Ensure validate never contacts a server even if an unreachable URL is set.
+	t.Setenv(envObserveURL, "http://127.0.0.1:1")
+	t.Setenv(envObserveToken, "")
+	t.Setenv(envObserveAdminToken, "")
+
+	validPath := filepath.Join("testdata", "alerts_valid.yaml")
+
+	code, stdout, stderr := execCLI(t, "alerts", "validate", "--file", validPath)
+	require.Equal(t, exitCodeOK, code, "stderr=%s", stderr)
+	assert.Empty(t, stderr)
+	assert.Contains(t, stdout, "oakhaven-server")
+	assert.Contains(t, stdout, "2 rules")
+
+	code, stdout, stderr = execCLI(t, "alerts", "validate", "--file", validPath, "--json")
+	require.Equal(t, exitCodeOK, code, "stderr=%s", stderr)
+	assert.Empty(t, stderr)
+	var validateResp struct {
+		Valid     bool   `json:"valid"`
+		File      string `json:"file"`
+		RuleSet   string `json:"ruleset"`
+		RuleCount int    `json:"rule_count"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(stdout), &validateResp))
+	assert.True(t, validateResp.Valid)
+	assert.Equal(t, validPath, validateResp.File)
+	assert.Equal(t, "oakhaven-server", validateResp.RuleSet)
+	assert.Equal(t, 2, validateResp.RuleCount)
+
+	badCases := []struct {
+		name        string
+		fixture     string
+		wantContain string
+	}{
+		{
+			name:        "unknown field",
+			fixture:     "alerts_unknown_field.yaml",
+			wantContain: "unknown_top_field",
+		},
+		{
+			name:        "slash in rule id",
+			fixture:     "alerts_bad_rule_id.yaml",
+			wantContain: "bad/slash-rule",
+		},
+		{
+			name:        "duplicate rule id",
+			fixture:     "alerts_duplicate_rule.yaml",
+			wantContain: "dup-rule",
+		},
+		{
+			name:        "invalid metric rule",
+			fixture:     "alerts_invalid_rule.yaml",
+			wantContain: "broken-metric-rule",
+		},
+	}
+	for _, tc := range badCases {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join("testdata", tc.fixture)
+			code, stdout, stderr := execCLI(t, "alerts", "validate", "--file", path)
+			assert.Equal(t, exitCodeFailure, code)
+			assert.Empty(t, stdout)
+			assert.Contains(t, stderr, path)
+			assert.Contains(t, stderr, tc.wantContain)
+		})
+	}
+
+	missingPath := filepath.Join("testdata", "does_not_exist.yaml")
+	code, stdout, stderr = execCLI(t, "alerts", "validate", "--file", missingPath)
+	assert.Equal(t, exitCodeFailure, code)
+	assert.Empty(t, stdout)
+	assert.Contains(t, stderr, missingPath)
+
+	// Default --file resolves to ./alerts.yaml and defaultSubmitSource degrades cleanly outside git.
+	validBytes, err := os.ReadFile(validPath)
+	require.NoError(t, err)
+	nonGitDir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(nonGitDir, "alerts.yaml"), validBytes, 0o600))
+	t.Chdir(nonGitDir)
+
+	code, stdout, stderr = execCLI(t, "alerts", "validate")
+	require.Equal(t, exitCodeOK, code, "stderr=%s", stderr)
+	assert.Empty(t, stderr)
+	assert.Contains(t, stdout, "oakhaven-server")
+
+	src := defaultSubmitSource(context.Background())
+	assert.Contains(t, src, "@")
+	assert.NotContains(t, src, ", git ")
+}
+
+func TestAlertsSubmitRulesetsAndNotifiersCommands(t *testing.T) {
+	const (
+		queryToken = "cli-query-token"
+		adminToken = "cli-admin-token"
+	)
+	now := time.Date(2026, 12, 8, 14, 0, 0, 0, time.UTC)
+
+	var (
+		mu           sync.Mutex
+		requestCount int
+		lastPutName  string
+		lastPutQuery string
+		lastPutBody  struct {
+			Source string                  `json:"source"`
+			Rules  []config.AlertRuleEntry `json:"rules"`
+		}
+		lastDeleted   string
+		return422     bool
+		manyUnchanged bool
+	)
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		requestCount++
+		shouldReturn422 := return422
+		useManyUnchanged := manyUnchanged
+		mu.Unlock()
+
+		auth := r.Header.Get("Authorization")
+		isQuery := auth == "Bearer "+queryToken
+		isAdmin := auth == "Bearer "+adminToken
+
+		switch {
+		case r.Method == http.MethodPut && strings.HasPrefix(r.URL.Path, "/v1/alerts/rulesets/"):
+			if !isAdmin {
+				w.WriteHeader(http.StatusForbidden)
+				_, _ = w.Write([]byte(`{"error":"admin token required"}`))
+				return
+			}
+			if shouldReturn422 {
+				w.WriteHeader(http.StatusUnprocessableEntity)
+				writeJSONResp(w, map[string]any{
+					"error":           "rule oakhaven-server/high-error-rate: unknown notifier \"infra-critical\"",
+					"valid_notifiers": []string{"default", "game-alerts", "ops-pager"},
+				})
+				return
+			}
+			name := strings.TrimPrefix(r.URL.Path, "/v1/alerts/rulesets/")
+			var body struct {
+				Source string                  `json:"source"`
+				Rules  []config.AlertRuleEntry `json:"rules"`
+			}
+			assert.NoError(t, json.NewDecoder(r.Body).Decode(&body))
+			mu.Lock()
+			lastPutName = name
+			lastPutQuery = r.URL.RawQuery
+			lastPutBody = body
+			mu.Unlock()
+
+			unchanged := []string{"disk-absence"}
+			if useManyUnchanged {
+				unchanged = []string{"r1", "r2", "r3", "r4", "r5", "r6", "r7"}
+			}
+			writeJSONResp(w, model.AlertRuleSetDiff{
+				RuleSet:               name,
+				Revision:              4,
+				DryRun:                r.URL.Query().Get("dry_run") == "true",
+				Created:               []string{"high-error-rate"},
+				Updated:               []string{"tick-p99-high"},
+				Deleted:               []string{"old-rule"},
+				Unchanged:             unchanged,
+				ResolvedNotifications: []string{"old-rule"},
+			})
+
+		case r.Method == http.MethodGet && r.URL.Path == "/v1/alerts/rulesets":
+			if !isQuery && !isAdmin {
+				w.WriteHeader(http.StatusUnauthorized)
+				_, _ = w.Write([]byte(`{"error":"unauthorized"}`))
+				return
+			}
+			writeJSONResp(w, map[string]any{
+				"rulesets": []model.AlertRuleSet{
+					{
+						Name:      "oakhaven-server",
+						Revision:  4,
+						RuleCount: 2,
+						UpdatedAt: now,
+						Source:    "dev@workstation, git abc1234",
+					},
+				},
+			})
+
+		case r.Method == http.MethodGet && r.URL.Path == "/v1/alerts/rulesets/oakhaven-server":
+			if !isQuery && !isAdmin {
+				w.WriteHeader(http.StatusUnauthorized)
+				_, _ = w.Write([]byte(`{"error":"unauthorized"}`))
+				return
+			}
+			writeJSONResp(w, model.AlertRuleSet{
+				Name:      "oakhaven-server",
+				Revision:  4,
+				UpdatedAt: now,
+				Source:    "dev@workstation, git abc1234",
+				Rules: []config.AlertRuleEntry{
+					{
+						ID:        "high-error-rate",
+						Type:      "log_rate",
+						Severity:  "critical",
+						Project:   "oakhaven",
+						Notify:    "infra-critical",
+						Window:    5 * time.Minute,
+						For:       5 * time.Minute,
+						Op:        ">",
+						Threshold: 20,
+					},
+				},
+			})
+
+		case r.Method == http.MethodDelete && strings.HasPrefix(r.URL.Path, "/v1/alerts/rulesets/"):
+			if !isAdmin {
+				w.WriteHeader(http.StatusForbidden)
+				_, _ = w.Write([]byte(`{"error":"admin token required"}`))
+				return
+			}
+			mu.Lock()
+			lastDeleted = strings.TrimPrefix(r.URL.Path, "/v1/alerts/rulesets/")
+			mu.Unlock()
+			writeJSONResp(w, map[string]any{
+				"ruleset":                lastDeleted,
+				"deleted":                []string{"high-error-rate"},
+				"resolved_notifications": []string{},
+			})
+
+		case r.Method == http.MethodGet && r.URL.Path == "/v1/alerts/notifiers":
+			if !isQuery && !isAdmin {
+				w.WriteHeader(http.StatusUnauthorized)
+				_, _ = w.Write([]byte(`{"error":"unauthorized"}`))
+				return
+			}
+			writeJSONResp(w, map[string]any{
+				"notifiers": []model.AlertNotifierInfo{
+					{Name: "game-alerts", Type: "vox", Mode: "webhook", Default: true},
+					{Name: "infra-critical", Type: "vox", Mode: "bot", Default: false},
+				},
+			})
+
+		default:
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"error":"not found"}`))
+		}
+	}))
+	defer srv.Close()
+
+	validPath := filepath.Join("testdata", "alerts_valid.yaml")
+	invalidPath := filepath.Join("testdata", "alerts_invalid_rule.yaml")
+
+	t.Setenv(envObserveURL, "")
+	t.Setenv(envObserveToken, "")
+	t.Setenv(envObserveAdminToken, "")
+	t.Setenv(envObserveProfile, "")
+	t.Setenv(envObserveConfigFile, filepath.Join(t.TempDir(), "nonexistent.yaml"))
+
+	t.Run("submit without admin token fails before any request", func(t *testing.T) {
+		mu.Lock()
+		before := requestCount
+		mu.Unlock()
+
+		code, stdout, stderr := execCLI(t, "--url", srv.URL, "--token", queryToken, "alerts", "submit", "--file", validPath)
+		assert.Equal(t, exitCodeUsage, code)
+		assert.Empty(t, stdout)
+		assert.Contains(t, stderr, "--admin-token")
+		assert.Contains(t, stderr, envObserveAdminToken)
+
+		mu.Lock()
+		after := requestCount
+		mu.Unlock()
+		assert.Equal(t, before, after, "must not issue any HTTP request when admin token is missing")
+	})
+
+	t.Run("submit with invalid local file fails before any request", func(t *testing.T) {
+		mu.Lock()
+		before := requestCount
+		mu.Unlock()
+
+		code, stdout, stderr := execCLI(t, "--url", srv.URL, "--admin-token", adminToken, "alerts", "submit", "--file", invalidPath)
+		assert.Equal(t, exitCodeFailure, code)
+		assert.Empty(t, stdout)
+		assert.Contains(t, stderr, invalidPath)
+		assert.Contains(t, stderr, "broken-metric-rule")
+
+		mu.Lock()
+		after := requestCount
+		mu.Unlock()
+		assert.Equal(t, before, after, "must not issue any HTTP request when local validation fails")
+	})
+
+	t.Run("submit table and json output with source and prune", func(t *testing.T) {
+		code, stdout, stderr := execCLI(t,
+			"--url", srv.URL,
+			"--admin-token", adminToken,
+			"alerts", "submit",
+			"--file", validPath,
+			"--source", "ci@runner, git deadbee",
+		)
+		require.Equal(t, exitCodeOK, code, "stderr=%s", stderr)
+		assert.Empty(t, stderr)
+		assert.Contains(t, stdout, "ACTION")
+		assert.Contains(t, stdout, "created")
+		assert.Contains(t, stdout, "high-error-rate")
+		assert.Contains(t, stdout, "updated")
+		assert.Contains(t, stdout, "tick-p99-high")
+		assert.Contains(t, stdout, "deleted")
+		assert.Contains(t, stdout, "old-rule")
+		assert.Contains(t, stdout, "unchanged")
+		assert.Contains(t, stdout, "disk-absence")
+		assert.Contains(t, stdout, "Pruned")
+
+		mu.Lock()
+		assert.Equal(t, "oakhaven-server", lastPutName)
+		assert.Equal(t, "prune=true", lastPutQuery)
+		assert.Equal(t, "ci@runner, git deadbee", lastPutBody.Source)
+		require.Len(t, lastPutBody.Rules, 2)
+		assert.Equal(t, "oakhaven", lastPutBody.Rules[0].Project)
+		assert.Equal(t, "infra-critical", lastPutBody.Rules[0].Notify)
+		assert.Equal(t, "oakhaven", lastPutBody.Rules[1].Project)
+		assert.Equal(t, "game-alerts", lastPutBody.Rules[1].Notify)
+		mu.Unlock()
+
+		// --json shape
+		code, stdout, stderr = execCLI(t,
+			"--url", srv.URL,
+			"--admin-token", adminToken,
+			"alerts", "submit",
+			"--file", validPath,
+			"--json",
+		)
+		require.Equal(t, exitCodeOK, code, "stderr=%s", stderr)
+		assert.Empty(t, stderr)
+		var diff model.AlertRuleSetDiff
+		require.NoError(t, json.Unmarshal([]byte(stdout), &diff))
+		assert.Equal(t, "oakhaven-server", diff.RuleSet)
+		assert.Equal(t, int64(4), diff.Revision)
+		assert.False(t, diff.DryRun)
+		assert.Equal(t, []string{"high-error-rate"}, diff.Created)
+		assert.Equal(t, []string{"tick-p99-high"}, diff.Updated)
+		assert.Equal(t, []string{"old-rule"}, diff.Deleted)
+		assert.Equal(t, []string{"disk-absence"}, diff.Unchanged)
+		assert.Equal(t, []string{"old-rule"}, diff.ResolvedNotifications)
+		mu.Lock()
+		assert.NotEmpty(t, lastPutBody.Source, "default --source should be populated")
+		mu.Unlock()
+	})
+
+	t.Run("submit dry-run and prune=false with env admin token and summarized unchanged", func(t *testing.T) {
+		t.Setenv(envObserveAdminToken, adminToken)
+		mu.Lock()
+		manyUnchanged = true
+		mu.Unlock()
+		defer func() {
+			mu.Lock()
+			manyUnchanged = false
+			mu.Unlock()
+		}()
+
+		code, stdout, stderr := execCLI(t,
+			"--url", srv.URL,
+			"alerts", "submit",
+			"--file", validPath,
+			"--dry-run",
+			"--prune=false",
+		)
+		require.Equal(t, exitCodeOK, code, "stderr=%s", stderr)
+		assert.Empty(t, stderr)
+		assert.Contains(t, stdout, "dry run")
+		assert.Contains(t, stdout, "(7 rules)")
+		assert.NotContains(t, stdout, "r1")
+
+		mu.Lock()
+		assert.Contains(t, lastPutQuery, "prune=false")
+		assert.Contains(t, lastPutQuery, "dry_run=true")
+		mu.Unlock()
+	})
+
+	t.Run("submit unknown destination prints valid notifier names", func(t *testing.T) {
+		mu.Lock()
+		return422 = true
+		mu.Unlock()
+		defer func() {
+			mu.Lock()
+			return422 = false
+			mu.Unlock()
+		}()
+
+		code, stdout, stderr := execCLI(t,
+			"--url", srv.URL,
+			"--admin-token", adminToken,
+			"alerts", "submit",
+			"--file", validPath,
+		)
+		assert.Equal(t, exitCodeFailure, code)
+		assert.Empty(t, stdout)
+		assert.Contains(t, stderr, "game-alerts")
+		assert.Contains(t, stderr, "ops-pager")
+	})
+
+	t.Run("rulesets list table and json", func(t *testing.T) {
+		code, stdout, stderr := execCLI(t, "--url", srv.URL, "--token", queryToken, "alerts", "rulesets")
+		require.Equal(t, exitCodeOK, code, "stderr=%s", stderr)
+		assert.Empty(t, stderr)
+		assert.Contains(t, stdout, "NAME")
+		assert.Contains(t, stdout, "oakhaven-server")
+		assert.Contains(t, stdout, "dev@workstation")
+
+		code, stdout, stderr = execCLI(t, "--url", srv.URL, "--admin-token", adminToken, "alerts", "rulesets", "--json")
+		require.Equal(t, exitCodeOK, code, "stderr=%s", stderr)
+		assert.Empty(t, stderr)
+		var resp struct {
+			RuleSets []model.AlertRuleSet `json:"rulesets"`
+		}
+		require.NoError(t, json.Unmarshal([]byte(stdout), &resp))
+		require.Len(t, resp.RuleSets, 1)
+		assert.Equal(t, "oakhaven-server", resp.RuleSets[0].Name)
+		assert.Equal(t, int64(4), resp.RuleSets[0].Revision)
+		assert.Equal(t, 2, resp.RuleSets[0].RuleCount)
+	})
+
+	t.Run("rulesets show table and json", func(t *testing.T) {
+		code, stdout, stderr := execCLI(t, "--url", srv.URL, "--token", queryToken, "alerts", "rulesets", "show", "oakhaven-server")
+		require.Equal(t, exitCodeOK, code, "stderr=%s", stderr)
+		assert.Empty(t, stderr)
+		assert.Contains(t, stdout, "oakhaven-server")
+		assert.Contains(t, stdout, "high-error-rate")
+		assert.Contains(t, stdout, "infra-critical")
+
+		code, stdout, stderr = execCLI(t, "--url", srv.URL, "--token", queryToken, "alerts", "rulesets", "show", "oakhaven-server", "--json")
+		require.Equal(t, exitCodeOK, code, "stderr=%s", stderr)
+		assert.Empty(t, stderr)
+		var set model.AlertRuleSet
+		require.NoError(t, json.Unmarshal([]byte(stdout), &set))
+		assert.Equal(t, "oakhaven-server", set.Name)
+		require.Len(t, set.Rules, 1)
+		assert.Equal(t, "high-error-rate", set.Rules[0].ID)
+	})
+
+	t.Run("rulesets delete requires admin token and succeeds with it", func(t *testing.T) {
+		mu.Lock()
+		before := requestCount
+		mu.Unlock()
+
+		code, stdout, stderr := execCLI(t, "--url", srv.URL, "--token", queryToken, "alerts", "rulesets", "delete", "oakhaven-server")
+		assert.Equal(t, exitCodeUsage, code)
+		assert.Empty(t, stdout)
+		assert.Contains(t, stderr, "--admin-token")
+		assert.Contains(t, stderr, envObserveAdminToken)
+
+		mu.Lock()
+		after := requestCount
+		mu.Unlock()
+		assert.Equal(t, before, after)
+
+		code, stdout, stderr = execCLI(t, "--url", srv.URL, "--admin-token", adminToken, "alerts", "rulesets", "delete", "oakhaven-server")
+		require.Equal(t, exitCodeOK, code, "stderr=%s", stderr)
+		assert.Empty(t, stderr)
+		assert.Contains(t, stdout, "oakhaven-server")
+		mu.Lock()
+		assert.Equal(t, "oakhaven-server", lastDeleted)
+		mu.Unlock()
+
+		code, stdout, stderr = execCLI(t, "--url", srv.URL, "--admin-token", adminToken, "alerts", "rulesets", "delete", "oakhaven-server", "--json")
+		require.Equal(t, exitCodeOK, code, "stderr=%s", stderr)
+		assert.Empty(t, stderr)
+		var delResp map[string]any
+		require.NoError(t, json.Unmarshal([]byte(stdout), &delResp))
+		assert.Equal(t, true, delResp["ok"])
+		assert.Equal(t, "oakhaven-server", delResp["ruleset"])
+		assert.Equal(t, true, delResp["deleted"])
+	})
+
+	t.Run("notifiers list table and json", func(t *testing.T) {
+		code, stdout, stderr := execCLI(t, "--url", srv.URL, "--token", queryToken, "alerts", "notifiers")
+		require.Equal(t, exitCodeOK, code, "stderr=%s", stderr)
+		assert.Empty(t, stderr)
+		assert.Contains(t, stdout, "NAME")
+		assert.Contains(t, stdout, "game-alerts")
+		assert.Contains(t, stdout, "webhook")
+		assert.Contains(t, stdout, "infra-critical")
+		assert.Contains(t, stdout, "bot")
+
+		code, stdout, stderr = execCLI(t, "--url", srv.URL, "--token", queryToken, "alerts", "notifiers", "--json")
+		require.Equal(t, exitCodeOK, code, "stderr=%s", stderr)
+		assert.Empty(t, stderr)
+		var resp struct {
+			Notifiers []model.AlertNotifierInfo `json:"notifiers"`
+		}
+		require.NoError(t, json.Unmarshal([]byte(stdout), &resp))
+		require.Len(t, resp.Notifiers, 2)
+		assert.Equal(t, "game-alerts", resp.Notifiers[0].Name)
+		assert.True(t, resp.Notifiers[0].Default)
+	})
+
+	t.Run("explicit admin token takes precedence over default profile query token on alert reads", func(t *testing.T) {
+		cfgPath := filepath.Join(t.TempDir(), "config.yaml")
+		t.Setenv(envObserveConfigFile, cfgPath)
+		require.NoError(t, writeConnectionConfig(cfgPath, connectionConfig{
+			DefaultProfile: "other",
+			Profiles: map[string]connectionProfile{
+				"other": {
+					URL:   "https://other.example.com",
+					Token: "unrelated-profile-query-token",
+				},
+			},
+		}))
+
+		code, stdout, stderr := execCLI(t, "--url", srv.URL, "--admin-token", adminToken, "alerts", "rulesets", "--json")
+		require.Equal(t, exitCodeOK, code, "stderr=%s", stderr)
+		assert.Empty(t, stderr)
+		assert.Contains(t, stdout, "oakhaven-server")
+
+		code, stdout, stderr = execCLI(t, "--url", srv.URL, "--admin-token", adminToken, "alerts", "rulesets", "show", "oakhaven-server", "--json")
+		require.Equal(t, exitCodeOK, code, "stderr=%s", stderr)
+		assert.Empty(t, stderr)
+		assert.Contains(t, stdout, "high-error-rate")
+
+		code, stdout, stderr = execCLI(t, "--url", srv.URL, "--admin-token", adminToken, "alerts", "notifiers", "--json")
+		require.Equal(t, exitCodeOK, code, "stderr=%s", stderr)
+		assert.Empty(t, stderr)
+		assert.Contains(t, stdout, "game-alerts")
+	})
+}
+
+func TestAlertsOfflineModeRefusal(t *testing.T) {
+	// Create a valid sealed SQLite archive partition for offline --db testing.
+	ctx := context.Background()
+	dataDir := t.TempDir()
+	store, err := storage.Open(config.StorageConfig{
+		DataDir:       dataDir,
+		RetentionDays: 30,
+	}, []config.ProjectConfig{
+		{ID: "1", Slug: "game", PublicKeys: []string{"pub1"}},
+	})
+	require.NoError(t, err)
+	day := time.Date(2026, 11, 15, 10, 0, 0, 0, time.UTC)
+	require.NoError(t, store.Ingest(ctx, &model.DecodedEnvelope{
+		ProjectID: "1",
+		Logs: []model.LogRecord{
+			{Timestamp: day, ProjectID: "1", Level: "info", Body: "seed"},
+		},
+	}))
+	require.NoError(t, store.Flush(ctx))
+	require.NoError(t, store.Close())
+
+	archivePath := filepath.Join(dataDir, "partitions", "2026-11-15.db")
+	validPath := filepath.Join("testdata", "alerts_valid.yaml")
+
+	cases := [][]string{
+		{"alerts", "submit", "--db", archivePath, "--file", validPath},
+		{"alerts", "submit", "--db", archivePath, "--file", validPath, "--admin-token", "secret"},
+		{"alerts", "rulesets", "delete", "oakhaven-server", "--db", archivePath},
+		{"alerts", "rulesets", "delete", "oakhaven-server", "--db", archivePath, "--admin-token", "secret"},
+		{"alerts", "rulesets", "--db", archivePath},
+		{"alerts", "rulesets", "show", "oakhaven-server", "--db", archivePath},
+		{"alerts", "notifiers", "--db", archivePath},
+	}
+
+	for _, args := range cases {
+		code, stdout, stderr := execCLI(t, args...)
+		assert.Equal(t, exitCodeFailure, code, "args=%v", args)
+		assert.Empty(t, stdout, "args=%v", args)
+		assert.Contains(t, stderr, "not supported in offline --db mode", "args=%v", args)
+	}
 }
 
 func containsBraille(s string) bool {
