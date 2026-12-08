@@ -3,7 +3,7 @@ module github.com/cafecito-games/observe/scout
 go 1.26.0
 
 require (
-	github.com/cafecito-games/observe/sdk/go v0.2.0
+	github.com/cafecito-games/observe/sdk/go v0.4.0
 	github.com/shirou/gopsutil/v4 v4.26.8
 	github.com/spf13/cobra v1.10.2
 	github.com/stretchr/testify v1.12.1

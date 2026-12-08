@@ -1,5 +1,5 @@
-github.com/cafecito-games/observe/sdk/go v0.2.0 h1:Y/Q4ZaSsobvfkqs7q7TdzOtP5NH+hJ+knfYno9r7NM8=
-github.com/cafecito-games/observe/sdk/go v0.2.0/go.mod h1:tSlLGE+ptFckT3W1YTTtQWlFbge9nTgrSFnN2/4rQXg=
+github.com/cafecito-games/observe/sdk/go v0.4.0 h1:Er0hzSuyVR7gBmNlQqz/TXLK0CSqpZ6oF4FewCa4GtE=
+github.com/cafecito-games/observe/sdk/go v0.4.0/go.mod h1:9BM5ANiG9uxiA8rxzUQpaPC+SvaaHZcCQgnlX/kaMc0=
 github.com/cpuguy83/go-md2man/v2 v2.0.6/go.mod h1:oOW0eioCTA6cOiMLiUPZOpcVxMig6NIQQ7OS05n1F4g=
 github.com/creack/pty v1.1.9/go.mod h1:oKZEueFk5CKHvIhNR5MUki03XCEU+Q6VDXinZuGJ33E=
 github.com/ebitengine/purego v0.10.2 h1:W809HbnvzAxgdm+aOvlSekrM16wGCdT/e76+9tS7gzE=

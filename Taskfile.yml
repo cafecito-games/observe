@@ -278,12 +278,7 @@ tasks:
     dir: '{{.SERVER_DIR}}'
     cmds:
       - golangci-lint fmt --config ../.golangci.yml
-      - |
-        if ! grep -qE '^[[:space:]]*github\.com/cafecito-games/observe/sdk/go[[:space:]]+v0\.4\.' go.mod && ! grep -qE '^[[:space:]]*github\.com/cafecito-games/observe/sdk/go[[:space:]]+v[1-9]' go.mod; then
-          echo "NOTE: skipping server go mod tidy during monorepo bootstrap (sdk/go/v0.4.0 not yet published)"
-          exit 0
-        fi
-        GOWORK=off go mod tidy
+      - GOWORK=off go mod tidy
 
   server:format:check:
     desc: Verify Go source files are formatted in server
@@ -295,12 +290,7 @@ tasks:
     desc: Verify server/go.mod and go.sum are tidy
     dir: '{{.SERVER_DIR}}'
     cmds:
-      - |
-        if ! grep -qE '^[[:space:]]*github\.com/cafecito-games/observe/sdk/go[[:space:]]+v0\.4\.' go.mod && ! grep -qE '^[[:space:]]*github\.com/cafecito-games/observe/sdk/go[[:space:]]+v[1-9]' go.mod; then
-          echo "NOTE: skipping server go mod tidy -diff during monorepo bootstrap (sdk/go/v0.4.0 not yet published)"
-          exit 0
-        fi
-        GOWORK=off go mod tidy -diff
+      - GOWORK=off go mod tidy -diff
 
   server:check:no-replace:
     desc: Reject any replace directive in server/go.mod
@@ -313,12 +303,13 @@ tasks:
         fi
 
   server:check:release-order:
-    desc: Verify observe-server builds with GOWORK=off and no replace directives
+    desc: Verify server builds and passes tests with GOWORK=off against the published sdk/go version
     dir: '{{.SERVER_DIR}}'
     deps:
       - server:check:no-replace
     cmds:
-      - GOWORK=off CGO_ENABLED=0 go build ./cmd/observe-server ./cmd/openapi-gen
+      - GOWORK=off go build ./...
+      - GOWORK=off go test -count=1 ./...
 
   # --- CLI & TUI (cli/) tasks ---
 
@@ -375,12 +366,7 @@ tasks:
     dir: '{{.CLI_DIR}}'
     cmds:
       - golangci-lint fmt --config ../.golangci.yml
-      - |
-        if ! grep -qE '^[[:space:]]*github\.com/cafecito-games/observe/sdk/go[[:space:]]+v0\.4\.' go.mod && ! grep -qE '^[[:space:]]*github\.com/cafecito-games/observe/sdk/go[[:space:]]+v[1-9]' go.mod; then
-          echo "NOTE: skipping cli go mod tidy during monorepo bootstrap (sdk/go/v0.4.0 not yet published)"
-          exit 0
-        fi
-        GOWORK=off go mod tidy
+      - GOWORK=off go mod tidy
 
   cli:format:check:
     desc: Verify Go source files are formatted in cli
@@ -392,12 +378,7 @@ tasks:
     desc: Verify cli/go.mod and go.sum are tidy
     dir: '{{.CLI_DIR}}'
     cmds:
-      - |
-        if ! grep -qE '^[[:space:]]*github\.com/cafecito-games/observe/sdk/go[[:space:]]+v0\.4\.' go.mod && ! grep -qE '^[[:space:]]*github\.com/cafecito-games/observe/sdk/go[[:space:]]+v[1-9]' go.mod; then
-          echo "NOTE: skipping cli go mod tidy -diff during monorepo bootstrap (sdk/go/v0.4.0 not yet published)"
-          exit 0
-        fi
-        GOWORK=off go mod tidy -diff
+      - GOWORK=off go mod tidy -diff
 
   cli:check:no-replace:
     desc: Reject any replace directive in cli/go.mod
@@ -415,13 +396,8 @@ tasks:
     deps:
       - cli:check:no-replace
     cmds:
-      - |
-        if ! grep -qE '^[[:space:]]*github\.com/cafecito-games/observe/sdk/go[[:space:]]+v0\.4\.' go.mod && ! grep -qE '^[[:space:]]*github\.com/cafecito-games/observe/sdk/go[[:space:]]+v[1-9]' go.mod; then
-          echo "NOTE: skipping cli GOWORK=off gate during monorepo bootstrap (sdk/go/v0.4.0 not yet published)"
-          exit 0
-        fi
-        GOWORK=off go build ./...
-        GOWORK=off go test -count=1 ./...
+      - GOWORK=off go build ./...
+      - GOWORK=off go test -count=1 ./...
 
   # --- Scout (scout/) tasks ---
 
