@@ -5,10 +5,30 @@ import AVFoundation
 import SwiftUI
 import UIKit
 
+/// Selects the best back-facing camera for QR scanning, preferring multi-camera virtual devices
+/// that automatically engage macro autofocus on modern iPhone Pro hardware.
+internal enum ObserveCameraDeviceSelector {
+    static let preferredDeviceTypes: [AVCaptureDevice.DeviceType] = [
+        .builtInTripleCamera,
+        .builtInDualWideCamera,
+        .builtInDualCamera,
+        .builtInWideAngleCamera,
+    ]
+
+    static func preferredBackCamera() -> AVCaptureDevice? {
+        for deviceType in preferredDeviceTypes {
+            if let device = AVCaptureDevice.default(deviceType, for: .video, position: .back) {
+                return device
+            }
+        }
+        return AVCaptureDevice.default(for: .video)
+    }
+}
+
 /// SwiftUI wrapper around an `AVFoundation` `AVCaptureSession` configured for QR code detection.
 ///
-/// Camera session start/stop runs off the main thread on a dedicated serial queue while scanned
-/// QR payloads are delivered back on `@MainActor`.
+/// All `AVCaptureSession` configuration, start, and stop work is serialized off the main thread
+/// on a dedicated session queue so camera bring-up never races configuration or stalls the UI.
 @MainActor
 public struct AVFoundationQRScannerView: UIViewRepresentable {
     public let isScanning: Bool
@@ -37,9 +57,7 @@ public struct AVFoundationQRScannerView: UIViewRepresentable {
 
     public func makeUIView(context: Context) -> CameraPreviewContainerView {
         let view = CameraPreviewContainerView()
-        context.coordinator.configure(in: view)
-        context.coordinator.setScanning(isScanning)
-        context.coordinator.setTorchEnabled(isTorchEnabled)
+        context.coordinator.configure(in: view, startScanning: isScanning, torchEnabled: isTorchEnabled)
         return view
     }
 
@@ -60,8 +78,9 @@ public struct AVFoundationQRScannerView: UIViewRepresentable {
         fileprivate var onCameraUnavailable: @MainActor () -> Void
 
         private let sessionController = CaptureSessionController()
-        private var isConfigured = false
-        private var isScanning = false
+        private var hasRequestedConfigure = false
+        private var isScanningDesired = false
+        private var appliedTorchEnabled = false
 
         init(
             onCodeScanned: @escaping @MainActor (String) -> Void,
@@ -72,84 +91,55 @@ public struct AVFoundationQRScannerView: UIViewRepresentable {
             super.init()
         }
 
-        fileprivate func configure(in view: CameraPreviewContainerView) {
-            guard !isConfigured else {
+        fileprivate func configure(
+            in view: CameraPreviewContainerView,
+            startScanning: Bool,
+            torchEnabled: Bool
+        ) {
+            guard !hasRequestedConfigure else {
                 return
             }
-            guard let captureDevice = AVCaptureDevice.default(for: .video) else {
-                onCameraUnavailable()
-                return
-            }
+            hasRequestedConfigure = true
+            isScanningDesired = startScanning
+            appliedTorchEnabled = torchEnabled
 
-            let session = sessionController.session
-            session.beginConfiguration()
-            defer { session.commitConfiguration() }
+            view.previewLayer.session = sessionController.session
+            view.previewLayer.videoGravity = .resizeAspectFill
 
-            do {
-                let videoInput = try AVCaptureDeviceInput(device: captureDevice)
-                guard session.canAddInput(videoInput) else {
-                    onCameraUnavailable()
+            sessionController.configure(
+                delegate: self,
+                startScanning: startScanning,
+                torchEnabled: torchEnabled
+            ) { [weak self] succeeded in
+                guard !succeeded else {
                     return
                 }
-                session.addInput(videoInput)
-            } catch {
-                onCameraUnavailable()
-                return
+                Task { @MainActor [weak self] in
+                    self?.onCameraUnavailable()
+                }
             }
-
-            let metadataOutput = AVCaptureMetadataOutput()
-            guard session.canAddOutput(metadataOutput) else {
-                onCameraUnavailable()
-                return
-            }
-            session.addOutput(metadataOutput)
-            metadataOutput.setMetadataObjectsDelegate(self, queue: DispatchQueue.main)
-            guard metadataOutput.availableMetadataObjectTypes.contains(.qr) else {
-                onCameraUnavailable()
-                return
-            }
-            metadataOutput.metadataObjectTypes = [.qr]
-
-            view.previewLayer.session = session
-            view.previewLayer.videoGravity = .resizeAspectFill
-            isConfigured = true
         }
 
         fileprivate func setScanning(_ active: Bool) {
-            guard isConfigured else {
+            guard isScanningDesired != active else {
                 return
             }
-            guard isScanning != active else {
-                return
-            }
-            isScanning = active
-            if active {
-                sessionController.startRunning()
-            } else {
-                sessionController.stopRunning()
-            }
+            isScanningDesired = active
+            sessionController.setRunning(active)
         }
 
         fileprivate func setTorchEnabled(_ enabled: Bool) {
-            guard isConfigured,
-                let device = AVCaptureDevice.default(for: .video),
-                device.hasTorch
-            else {
+            guard appliedTorchEnabled != enabled else {
                 return
             }
-            do {
-                try device.lockForConfiguration()
-                defer { device.unlockForConfiguration() }
-                device.torchMode = enabled ? .on : .off
-            } catch {
-                // Torch hardware may refuse lock during thermal throttling; ignore silently.
-            }
+            appliedTorchEnabled = enabled
+            sessionController.setTorchEnabled(enabled)
         }
 
         fileprivate func teardown() {
-            setTorchEnabled(false)
-            isScanning = false
-            sessionController.stopRunning()
+            isScanningDesired = false
+            appliedTorchEnabled = false
+            sessionController.teardown()
         }
 
         public nonisolated func metadataOutput(
@@ -158,17 +148,22 @@ public struct AVFoundationQRScannerView: UIViewRepresentable {
             from connection: AVCaptureConnection
         ) {
             guard
-                let readable = metadataObjects.first(where: { $0 is AVMetadataMachineReadableCodeObject })
-                    as? AVMetadataMachineReadableCodeObject,
-                readable.type == .qr,
+                let readable = metadataObjects.first(where: { object in
+                    guard let code = object as? AVMetadataMachineReadableCodeObject else {
+                        return false
+                    }
+                    return code.type == .qr && !(code.stringValue ?? "").isEmpty
+                }) as? AVMetadataMachineReadableCodeObject,
                 let payload = readable.stringValue
             else {
                 return
             }
             MainActor.assumeIsolated {
-                guard self.isScanning else {
+                guard self.isScanningDesired else {
                     return
                 }
+                let feedback = UINotificationFeedbackGenerator()
+                feedback.notificationOccurred(.success)
                 self.onCodeScanned(payload)
             }
         }
@@ -191,28 +186,152 @@ public final class CameraPreviewContainerView: UIView {
     }
 }
 
-/// Serializes `AVCaptureSession` start/stop calls off the main thread.
+/// Serializes `AVCaptureSession` configuration, start/stop, and torch updates on one serial queue.
 private final class CaptureSessionController: @unchecked Sendable {
     let session = AVCaptureSession()
     private let queue = DispatchQueue(label: "games.cafecito.platform.observe.camera.session")
+    private var activeDevice: AVCaptureDevice?
+    private var metadataOutput: AVCaptureMetadataOutput?
+    private var isConfigured = false
 
-    func startRunning() {
-        let captureSession = session
-        queue.async {
-            guard !captureSession.isRunning else {
+    func configure(
+        delegate: AVCaptureMetadataOutputObjectsDelegate,
+        startScanning: Bool,
+        torchEnabled: Bool,
+        completion: @escaping @Sendable (Bool) -> Void
+    ) {
+        queue.async { [weak self, weak delegate] in
+            guard let self, let delegate else {
+                completion(false)
                 return
             }
-            captureSession.startRunning()
+            guard !self.isConfigured else {
+                completion(true)
+                return
+            }
+            let configured = self.configureSessionOnQueue(delegate: delegate)
+            if configured {
+                if startScanning, !self.session.isRunning {
+                    self.session.startRunning()
+                }
+                if torchEnabled {
+                    self.applyTorch(true)
+                }
+            }
+            completion(configured)
         }
     }
 
-    func stopRunning() {
-        let captureSession = session
-        queue.async {
-            guard captureSession.isRunning else {
+    private func configureSessionOnQueue(delegate: AVCaptureMetadataOutputObjectsDelegate) -> Bool {
+        guard let captureDevice = ObserveCameraDeviceSelector.preferredBackCamera() else {
+            return false
+        }
+        configureFocus(on: captureDevice)
+
+        session.beginConfiguration()
+        if session.canSetSessionPreset(.hd1920x1080) {
+            session.sessionPreset = .hd1920x1080
+        }
+
+        do {
+            let videoInput = try AVCaptureDeviceInput(device: captureDevice)
+            guard session.canAddInput(videoInput) else {
+                session.commitConfiguration()
+                return false
+            }
+            session.addInput(videoInput)
+        } catch {
+            session.commitConfiguration()
+            return false
+        }
+
+        let output = AVCaptureMetadataOutput()
+        guard session.canAddOutput(output) else {
+            session.commitConfiguration()
+            return false
+        }
+        session.addOutput(output)
+        output.setMetadataObjectsDelegate(delegate, queue: DispatchQueue.main)
+        guard output.availableMetadataObjectTypes.contains(.qr) else {
+            session.commitConfiguration()
+            return false
+        }
+        output.metadataObjectTypes = [.qr]
+        session.commitConfiguration()
+
+        activeDevice = captureDevice
+        metadataOutput = output
+        isConfigured = true
+        return true
+    }
+
+    func setRunning(_ running: Bool) {
+        queue.async { [weak self] in
+            guard let self, self.isConfigured else {
                 return
             }
-            captureSession.stopRunning()
+            if running, !self.session.isRunning {
+                self.session.startRunning()
+            } else if !running, self.session.isRunning {
+                self.session.stopRunning()
+            }
+        }
+    }
+
+    func setTorchEnabled(_ enabled: Bool) {
+        queue.async { [weak self] in
+            guard let self, self.isConfigured else {
+                return
+            }
+            self.applyTorch(enabled)
+        }
+    }
+
+    func teardown() {
+        queue.async { [weak self] in
+            guard let self else {
+                return
+            }
+            self.applyTorch(false)
+            self.metadataOutput?.setMetadataObjectsDelegate(nil, queue: nil)
+            if self.session.isRunning {
+                self.session.stopRunning()
+            }
+        }
+    }
+
+    private func configureFocus(on device: AVCaptureDevice) {
+        do {
+            try device.lockForConfiguration()
+            defer { device.unlockForConfiguration() }
+            if device.isFocusModeSupported(.continuousAutoFocus) {
+                device.focusMode = .continuousAutoFocus
+            }
+            if device.isAutoFocusRangeRestrictionSupported {
+                device.autoFocusRangeRestriction = .near
+            }
+            if device.isSmoothAutoFocusSupported {
+                device.isSmoothAutoFocusEnabled = true
+            }
+        } catch {
+            // Device focus tuning is best-effort; continue with camera defaults.
+        }
+    }
+
+    private func applyTorch(_ enabled: Bool) {
+        guard let device = activeDevice, device.hasTorch else {
+            return
+        }
+        let targetMode: AVCaptureDevice.TorchMode = enabled ? .on : .off
+        guard device.torchMode != targetMode else {
+            return
+        }
+        do {
+            try device.lockForConfiguration()
+            defer { device.unlockForConfiguration() }
+            device.torchMode = targetMode
+        } catch {
+            // Torch lock can fail under thermal throttling; ignore without halting scanning.
         }
     }
 }

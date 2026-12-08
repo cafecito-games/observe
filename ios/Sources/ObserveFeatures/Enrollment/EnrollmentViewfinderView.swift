@@ -11,22 +11,36 @@ import UIKit
 @MainActor
 internal struct EnrollmentViewfinderView: View {
     @Bindable var store: EnrollmentStore
+    @State private var useAVFoundationFallback = false
 
     var body: some View {
         ZStack {
             ObserveColors.surfaceRecessed
 
             if store.cameraAuthorization == .authorized {
-                AVFoundationQRScannerView(
-                    isScanning: store.isScannerActive,
-                    isTorchEnabled: store.isTorchEnabled,
-                    onCodeScanned: { rawPayload in
-                        store.handleScannedQRString(rawPayload)
-                    },
-                    onCameraUnavailable: {
-                        store.reportCameraUnavailable()
-                    }
-                )
+                if VisionKitQRScannerView.isSupportedOnDevice && !useAVFoundationFallback {
+                    VisionKitQRScannerView(
+                        isScanning: store.isScannerActive,
+                        isTorchEnabled: store.isTorchEnabled,
+                        onCodeScanned: { rawPayload in
+                            store.handleScannedQRString(rawPayload)
+                        },
+                        onScannerUnavailable: {
+                            useAVFoundationFallback = true
+                        }
+                    )
+                } else {
+                    AVFoundationQRScannerView(
+                        isScanning: store.isScannerActive,
+                        isTorchEnabled: store.isTorchEnabled,
+                        onCodeScanned: { rawPayload in
+                            store.handleScannedQRString(rawPayload)
+                        },
+                        onCameraUnavailable: {
+                            store.reportCameraUnavailable()
+                        }
+                    )
+                }
 
                 ViewfinderReticleOverlay()
                     .stroke(
