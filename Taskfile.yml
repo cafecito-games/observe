@@ -219,8 +219,8 @@ tasks:
     desc: Build all four iOS SwiftPM targets and the ObserveApp Xcode target for iOS Simulator
     dir: '{{.IOS_DIR}}'
     cmds:
-      - xcodebuild build-for-testing -scheme Observe-Package -destination 'generic/platform=iOS Simulator' -derivedDataPath '{{.IOS_DERIVED_DATA}}'
-      - xcodebuild build -project App/ObserveApp.xcodeproj -scheme ObserveApp -destination 'generic/platform=iOS Simulator' -derivedDataPath '{{.IOS_DERIVED_DATA}}'
+      - xcodebuild build-for-testing -scheme Observe-Package -destination 'generic/platform=iOS Simulator' -derivedDataPath '{{.IOS_DERIVED_DATA}}' -skipPackagePluginValidation
+      - xcodebuild build -project App/ObserveApp.xcodeproj -scheme ObserveApp -destination 'generic/platform=iOS Simulator' -derivedDataPath '{{.IOS_DERIVED_DATA}}' -skipPackagePluginValidation
 
   ios:test:
     desc: Run Swift Testing suites for all four iOS targets on an iOS Simulator
@@ -228,7 +228,7 @@ tasks:
     cmds:
       - |
         DESTINATION="$(./scripts/simulator-destination.sh)"
-        xcodebuild test -scheme Observe-Package -destination "${DESTINATION}" -derivedDataPath '{{.IOS_DERIVED_DATA}}'
+        xcodebuild test -scheme Observe-Package -destination "${DESTINATION}" -derivedDataPath '{{.IOS_DERIVED_DATA}}' -skipPackagePluginValidation
 
   ios:lint:
     desc: Lint iOS Swift source files with SwiftLint
