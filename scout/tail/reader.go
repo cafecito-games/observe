@@ -215,11 +215,17 @@ func (r *fileReader) poll(ctx context.Context) (done bool, err error) {
 		return true, nil
 	}
 
+	handleInfo, handleStatErr := r.file.Stat()
+	handleTruncated := handleStatErr == nil && handleInfo.Size() < r.readOffset
+
 	if !ok {
 		// Path is currently shorter than fingerprintBytes. Distinguish in-place
 		// truncation of our open handle from rotation to a brand-new small file.
-		if info, statErr := r.file.Stat(); statErr == nil && info.Size() < r.readOffset {
-			r.warn(fmt.Sprintf("source %q file %q truncated (offset %d > size %d); resetting to 0", r.source.name, r.path, r.readOffset, info.Size()))
+		if handleTruncated {
+			if flushErr := r.flushPendingMultiline(ctx); flushErr != nil {
+				return true, flushErr
+			}
+			r.warn(fmt.Sprintf("source %q file %q truncated (offset %d > size %d); resetting to 0", r.source.name, r.path, r.readOffset, handleInfo.Size()))
 			return true, nil
 		}
 		if drainErr := r.drainAndFlushEOF(ctx); drainErr != nil {
@@ -228,11 +234,21 @@ func (r *fileReader) poll(ctx context.Context) (done bool, err error) {
 		return true, nil
 	}
 
-	// Identity fingerprint changed: either rotation (rename + recreate) or
-	// in-place truncate-and-rewrite with different opening bytes.
-	if pathID.Fingerprint != r.identity.Fingerprint {
-		if info, statErr := r.file.Stat(); statErr == nil && info.Size() < r.readOffset {
-			r.warn(fmt.Sprintf("source %q file %q truncated (offset %d > size %d); resetting to 0", r.source.name, r.path, r.readOffset, info.Size()))
+	// Detect rotation either when the content fingerprint changes or when a
+	// replacement file shares the same opening prefix with a size that cannot
+	// belong to our open handle (pathID.Size > handleInfo.Size() after Identify,
+	// or pathID is shorter than readOffset while our open handle did not shrink).
+	samePrefixRotated := pathID.Fingerprint == r.identity.Fingerprint &&
+		handleStatErr == nil &&
+		!handleTruncated &&
+		(pathID.Size > handleInfo.Size() || pathID.Truncated(r.readOffset))
+
+	if pathID.Fingerprint != r.identity.Fingerprint || samePrefixRotated {
+		if handleTruncated {
+			if flushErr := r.flushPendingMultiline(ctx); flushErr != nil {
+				return true, flushErr
+			}
+			r.warn(fmt.Sprintf("source %q file %q truncated (offset %d > size %d); resetting to 0", r.source.name, r.path, r.readOffset, handleInfo.Size()))
 		} else {
 			// Rotation: always drain the old handle to EOF before switching.
 			if drainErr := r.drainAndFlushEOF(ctx); drainErr != nil {
@@ -256,8 +272,11 @@ func (r *fileReader) poll(ctx context.Context) (done bool, err error) {
 		return false, nil
 	}
 
-	// Same fingerprint, but file shrunk below our read offset: truncation.
-	if pathID.Truncated(r.readOffset) {
+	// Same fingerprint, and file shrunk below our read offset: in-place truncation.
+	if pathID.Truncated(r.readOffset) || handleTruncated {
+		if flushErr := r.flushPendingMultiline(ctx); flushErr != nil {
+			return true, flushErr
+		}
 		r.warn(fmt.Sprintf("source %q file %q truncated (offset %d > size %d); resetting to 0", r.source.name, r.path, r.readOffset, pathID.Size))
 		if _, seekErr := r.file.Seek(0, io.SeekStart); seekErr != nil {
 			r.onReadError()
@@ -284,6 +303,13 @@ func (r *fileReader) poll(ctx context.Context) (done bool, err error) {
 		return true, drainErr
 	}
 	return false, nil
+}
+
+func (r *fileReader) flushPendingMultiline(ctx context.Context) error {
+	if event := r.multiline.Flush(); event != nil {
+		return r.emitEvent(ctx, event)
+	}
+	return nil
 }
 
 // drainAndFlushEOF reads all remaining complete lines from the open handle,

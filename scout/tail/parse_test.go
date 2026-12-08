@@ -85,6 +85,20 @@ func TestParseJSON(t *testing.T) {
 			wantParseFailed: true,
 		},
 		{
+			name:            "malformed trailing garbage after json object counts parse failure",
+			defaultSeverity: "info",
+			body:            `{"level":"fatal"}oops`,
+			wantSeverity:    "info",
+			wantParseFailed: true,
+		},
+		{
+			name:            "second json object trailing counts parse failure",
+			defaultSeverity: "info",
+			body:            `{"level":"fatal"}{"extra":true}`,
+			wantSeverity:    "info",
+			wantParseFailed: true,
+		},
+		{
 			name:            "non-object json array counts parse failure",
 			defaultSeverity: "info",
 			body:            `["a","b"]`,

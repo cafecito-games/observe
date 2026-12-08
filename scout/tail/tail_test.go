@@ -276,6 +276,106 @@ func TestRotationDrainsOldFileBeforeNewFile(t *testing.T) {
 	assert.Equal(t, recs[4].Identity.Fingerprint, recs[5].Identity.Fingerprint)
 }
 
+func TestRotationWithIdenticalFingerprintSwitchesToNewFile(t *testing.T) {
+	dir := t.TempDir()
+	logPath := filepath.Join(dir, "app.log")
+	rotatedPath := filepath.Join(dir, "app.log.1")
+
+	sharedHeader := padHeader("shared-banner", testFingerprintBytes)
+	require.NoError(t, os.WriteFile(logPath, []byte(sharedHeader+"old-1\n"), 0o600))
+
+	collector := &recordCollector{}
+	startTestWatcher(t, WatcherConfig{
+		Sources: []SourceConfig{{
+			Name:  "app",
+			Paths: []string{logPath},
+		}},
+		PollInterval: 50 * time.Millisecond,
+	}, collector.handle)
+
+	require.Eventually(t, func() bool {
+		return len(collector.snapshot()) == 2
+	}, 2*time.Second, 10*time.Millisecond)
+
+	// Append one trailing line to the old file, rotate it away, and create a
+	// larger replacement file sharing the exact same opening fingerprint_bytes.
+	appendBytes(t, logPath, []byte("old-trailing\n"))
+	require.NoError(t, os.Rename(logPath, rotatedPath))
+
+	replacement := sharedHeader + "new-line-1\nnew-line-2\nnew-line-3\n"
+	require.NoError(t, os.WriteFile(logPath, []byte(replacement), 0o600))
+
+	require.Eventually(t, func() bool {
+		return len(collector.snapshot()) == 7
+	}, 2*time.Second, 10*time.Millisecond)
+
+	recs := collector.snapshot()
+	bodies := make([]string, len(recs))
+	for i, r := range recs {
+		bodies[i] = r.Body
+	}
+	assert.Equal(t, []string{
+		strings.TrimSuffix(sharedHeader, "\n"),
+		"old-1",
+		"old-trailing",
+		strings.TrimSuffix(sharedHeader, "\n"),
+		"new-line-1",
+		"new-line-2",
+		"new-line-3",
+	}, bodies)
+}
+
+func TestTruncationFlushesPendingMultilineRecord(t *testing.T) {
+	dir := t.TempDir()
+	logPath := filepath.Join(dir, "multiline-trunc.log")
+
+	header := "2026-12-08 " + strings.Repeat("m", testFingerprintBytes) + "\n"
+	initial := header +
+		"2026-12-08 panic: before truncation\n" +
+		"\tframe-1()\n" +
+		"\tframe-2()\n"
+	require.NoError(t, os.WriteFile(logPath, []byte(initial), 0o600))
+
+	collector := &recordCollector{}
+	warnings := &warningCollector{}
+	startTestWatcher(t, WatcherConfig{
+		Sources: []SourceConfig{{
+			Name:                  "ml-trunc",
+			Paths:                 []string{logPath},
+			MultilineStartPattern: `^\d{4}-\d{2}-\d{2} `,
+		}},
+		// Flush timeout much longer than poll interval so the panic record is
+		// still buffered in the multiline assembler when truncation happens.
+		PollInterval:          15 * time.Millisecond,
+		MultilineFlushTimeout: 5 * time.Second,
+		WarnFunc:              warnings.warn,
+	}, collector.handle)
+
+	// Header is flushed as soon as the panic start line is read.
+	require.Eventually(t, func() bool {
+		return len(collector.snapshot()) == 1
+	}, 2*time.Second, 10*time.Millisecond)
+
+	// Truncate and write shorter replacement content keeping the same prefix
+	// plus a new start line so the post-truncation header also flushes.
+	replacement := header + "2026-12-08 after\n"
+	require.Less(t, len(replacement), len(initial))
+	require.NoError(t, os.Truncate(logPath, 0))
+	require.NoError(t, os.WriteFile(logPath, []byte(replacement), 0o600))
+
+	// Expect:
+	// 0: initial header
+	// 1: pending multiline panic record flushed before truncation reset
+	// 2: post-truncation header (flushed by "2026-12-08 after")
+	require.Eventually(t, func() bool {
+		return len(collector.snapshot()) == 3
+	}, 2*time.Second, 10*time.Millisecond)
+
+	recs := collector.snapshot()
+	assert.Equal(t, "2026-12-08 panic: before truncation\n\tframe-1()\n\tframe-2()", recs[1].Body)
+	assert.Equal(t, strings.TrimSuffix(header, "\n"), recs[2].Body)
+}
+
 func TestTruncationResetsOffsetToZeroWithWarning(t *testing.T) {
 	dir := t.TempDir()
 	logPath := filepath.Join(dir, "trunc.log")

@@ -6,6 +6,8 @@ package tail
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
+	"io"
 	"math"
 	"strconv"
 	"strings"
@@ -135,9 +137,9 @@ func decodeJSONObject(raw string, dst *map[string]any) error {
 	if *dst == nil {
 		return errNotJSONObject
 	}
-	// Reject trailing garbage after the first JSON object.
+	// Reject any trailing JSON value or malformed trailing data after the first object.
 	var trailing any
-	if err := decoder.Decode(&trailing); err == nil {
+	if err := decoder.Decode(&trailing); !errors.Is(err, io.EOF) {
 		return errNotJSONObject
 	}
 	return nil
