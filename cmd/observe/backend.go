@@ -106,7 +106,7 @@ func (app *cliApp) openBackend(allowAdminTokenFallback bool) (cliBackend, error)
 		opts = append(opts, client.WithAdminToken(adminToken))
 	}
 	queryToken := strings.TrimSpace(app.token)
-	if queryToken == "" && allowAdminTokenFallback && adminToken != "" {
+	if allowAdminTokenFallback && adminToken != "" && (!app.tokenOverride || queryToken == "") {
 		queryToken = adminToken
 	}
 	if app.logger != nil {

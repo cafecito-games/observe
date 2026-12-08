@@ -1489,6 +1489,35 @@ func TestAlertsSubmitRulesetsAndNotifiersCommands(t *testing.T) {
 		assert.Equal(t, "game-alerts", resp.Notifiers[0].Name)
 		assert.True(t, resp.Notifiers[0].Default)
 	})
+
+	t.Run("explicit admin token takes precedence over default profile query token on alert reads", func(t *testing.T) {
+		cfgPath := filepath.Join(t.TempDir(), "config.yaml")
+		t.Setenv(envObserveConfigFile, cfgPath)
+		require.NoError(t, writeConnectionConfig(cfgPath, connectionConfig{
+			DefaultProfile: "other",
+			Profiles: map[string]connectionProfile{
+				"other": {
+					URL:   "https://other.example.com",
+					Token: "unrelated-profile-query-token",
+				},
+			},
+		}))
+
+		code, stdout, stderr := execCLI(t, "--url", srv.URL, "--admin-token", adminToken, "alerts", "rulesets", "--json")
+		require.Equal(t, exitCodeOK, code, "stderr=%s", stderr)
+		assert.Empty(t, stderr)
+		assert.Contains(t, stdout, "oakhaven-server")
+
+		code, stdout, stderr = execCLI(t, "--url", srv.URL, "--admin-token", adminToken, "alerts", "rulesets", "show", "oakhaven-server", "--json")
+		require.Equal(t, exitCodeOK, code, "stderr=%s", stderr)
+		assert.Empty(t, stderr)
+		assert.Contains(t, stdout, "high-error-rate")
+
+		code, stdout, stderr = execCLI(t, "--url", srv.URL, "--admin-token", adminToken, "alerts", "notifiers", "--json")
+		require.Equal(t, exitCodeOK, code, "stderr=%s", stderr)
+		assert.Empty(t, stderr)
+		assert.Contains(t, stdout, "game-alerts")
+	})
 }
 
 func TestAlertsOfflineModeRefusal(t *testing.T) {
