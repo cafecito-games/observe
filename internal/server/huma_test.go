@@ -6,11 +6,16 @@ package server
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -559,5 +564,480 @@ func TestHumaAuthMiddlewares(t *testing.T) {
 		var disabledErr *client.WritePathDisabledError
 		require.ErrorAs(t, err, &disabledErr)
 		assert.Contains(t, disabledErr.Message, "server.admin_token")
+	})
+}
+
+func TestQueryOpenAPIMigratedReadOperations(t *testing.T) {
+	t.Parallel()
+
+	cfg := newTestConfig(t)
+	store, err := storage.Open(cfg.Storage, cfg.Projects)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = store.Close() })
+
+	srv, err := New(cfg, store)
+	require.NoError(t, err)
+
+	type expectedOperation struct {
+		method      string
+		path        string
+		operationID string
+		public      bool
+	}
+
+	expectedOperations := []expectedOperation{
+		{method: http.MethodGet, path: "/v1/healthz", operationID: "getHealthz", public: true},
+		{method: http.MethodGet, path: "/v1/readyz", operationID: "getReadyz", public: true},
+		{method: http.MethodGet, path: "/v1/stats", operationID: "getStats"},
+		{method: http.MethodGet, path: "/v1/projects", operationID: "listProjects"},
+		{method: http.MethodGet, path: "/v1/metrics/names", operationID: "listMetricNames"},
+		{method: http.MethodGet, path: "/v1/metrics/query", operationID: "queryMetrics"},
+		{method: http.MethodGet, path: "/v1/logs", operationID: "queryLogs"},
+		{method: http.MethodGet, path: "/v1/issues", operationID: "listIssues"},
+		{method: http.MethodGet, path: "/v1/issues/{group_id}", operationID: "getIssue"},
+		{method: http.MethodPatch, path: "/v1/issues/{group_id}", operationID: "patchIssue"},
+		{method: http.MethodGet, path: "/v1/events/{event_id}", operationID: "getEvent"},
+		{method: http.MethodGet, path: "/v1/events/{event_id}/attachments/{name}", operationID: "getEventAttachment"},
+		{method: http.MethodGet, path: "/v1/feedback", operationID: "queryFeedback"},
+		{method: http.MethodGet, path: "/v1/transactions", operationID: "queryTransactions"},
+		{method: http.MethodGet, path: "/v1/traces/{trace_id}", operationID: "getTrace"},
+		{method: http.MethodGet, path: "/v1/sessions", operationID: "querySessions"},
+		{method: http.MethodGet, path: "/v1/alerts", operationID: "getAlerts"},
+	}
+
+	operationForMethod := func(pathItem *huma.PathItem, method string) *huma.Operation {
+		switch method {
+		case http.MethodGet:
+			return pathItem.Get
+		case http.MethodPatch:
+			return pathItem.Patch
+		default:
+			return nil
+		}
+	}
+
+	countOperations := func(openAPISpec *huma.OpenAPI) int {
+		count := 0
+		for _, pathItem := range openAPISpec.Paths {
+			for _, candidate := range []*huma.Operation{
+				pathItem.Get,
+				pathItem.Post,
+				pathItem.Put,
+				pathItem.Patch,
+				pathItem.Delete,
+				pathItem.Head,
+				pathItem.Options,
+				pathItem.Trace,
+			} {
+				if candidate != nil {
+					count++
+				}
+			}
+		}
+		return count
+	}
+
+	for _, openAPISpec := range []*huma.OpenAPI{
+		NewQueryOpenAPI(),
+		srv.QueryOpenAPI(),
+		((*Server)(nil)).QueryOpenAPI(),
+	} {
+		require.NotNil(t, openAPISpec)
+		assert.Equal(t, len(expectedOperations), countOperations(openAPISpec))
+
+		for _, excludedPath := range []string{
+			"/v1/logs/tail",
+			"/v1/alerts/rulesets",
+			"/v1/alerts/rulesets/{name}",
+			"/v1/alerts/notifiers",
+			"/v1/alerts/{rule_id}/test",
+			"/v1/enroll",
+			"/v1/enroll/claim",
+			"/v1/devices",
+			"/v1/devices/{id}",
+			"/v1/devices/push",
+		} {
+			assert.NotContains(t, openAPISpec.Paths, excludedPath)
+		}
+
+		for _, expected := range expectedOperations {
+			pathItem, exists := openAPISpec.Paths[expected.path]
+			require.True(t, exists, "missing OpenAPI path %s", expected.path)
+			operation := operationForMethod(pathItem, expected.method)
+			require.NotNil(t, operation, "missing operation %s %s", expected.method, expected.path)
+			assert.Equal(t, expected.operationID, operation.OperationID)
+			if expected.public {
+				assert.NotNil(t, operation.Security, "public operation %s must override security", expected.operationID)
+				assert.Empty(t, operation.Security, "public operation %s must have empty security", expected.operationID)
+			} else {
+				assert.Nil(t, operation.Security, "protected operation %s should inherit top-level bearerAuth", expected.operationID)
+			}
+		}
+	}
+
+	spec := srv.QueryOpenAPI()
+	yamlBytes, err := spec.YAML()
+	require.NoError(t, err)
+
+	var parsedYAML map[string]any
+	require.NoError(t, yaml.Unmarshal(yamlBytes, &parsedYAML))
+	pathsMap, ok := parsedYAML["paths"].(map[string]any)
+	require.True(t, ok)
+
+	for _, publicPath := range []string{"/v1/healthz", "/v1/readyz"} {
+		pathEntry, hasPath := pathsMap[publicPath].(map[string]any)
+		require.True(t, hasPath, "missing YAML path %s", publicPath)
+		getEntry, hasGet := pathEntry["get"].(map[string]any)
+		require.True(t, hasGet)
+		securityEntry, hasSecurity := getEntry["security"]
+		require.True(t, hasSecurity, "public path %s must serialize security: []", publicPath)
+		assert.Empty(t, securityEntry)
+	}
+
+	metricsPathItem := spec.Paths["/v1/metrics/query"].Get
+	require.NotNil(t, metricsPathItem)
+	metricsParameters := make(map[string]*huma.Param, len(metricsPathItem.Parameters))
+	for _, parameter := range metricsPathItem.Parameters {
+		metricsParameters[parameter.Name] = parameter
+	}
+	require.Contains(t, metricsParameters, "name")
+	assert.True(t, metricsParameters["name"].Required)
+	require.Contains(t, metricsParameters, "where")
+	require.NotNil(t, metricsParameters["where"].Explode)
+	assert.True(t, *metricsParameters["where"].Explode)
+	require.Contains(t, metricsParameters, "agg")
+	require.NotNil(t, metricsParameters["agg"].Explode)
+	assert.False(t, *metricsParameters["agg"].Explode)
+	require.NotNil(t, metricsParameters["agg"].Schema)
+	require.NotNil(t, metricsParameters["agg"].Schema.Items)
+	assert.Contains(t, metricsParameters["agg"].Schema.Items.Enum, "p99")
+	require.Contains(t, metricsParameters, "group_by")
+	require.NotNil(t, metricsParameters["group_by"].Explode)
+	assert.False(t, *metricsParameters["group_by"].Explode)
+	assert.Equal(t, "date-time", metricsParameters["from"].Schema.Format)
+	assert.Equal(t, "integer", metricsParameters["top"].Schema.Type)
+
+	logsPathItem := spec.Paths["/v1/logs"].Get
+	require.NotNil(t, logsPathItem)
+	logsParameters := make(map[string]*huma.Param, len(logsPathItem.Parameters))
+	for _, parameter := range logsPathItem.Parameters {
+		logsParameters[parameter.Name] = parameter
+	}
+	require.Contains(t, logsParameters, "attr")
+	require.NotNil(t, logsParameters["attr"].Explode)
+	assert.True(t, *logsParameters["attr"].Explode)
+	require.Contains(t, logsParameters, "level")
+	require.NotNil(t, logsParameters["level"].Explode)
+	assert.False(t, *logsParameters["level"].Explode)
+	assert.Contains(t, logsParameters, "env")
+	assert.Contains(t, logsParameters, "environment")
+	assert.Equal(t, "integer", logsParameters["limit"].Schema.Type)
+	assert.Equal(t, "int64", logsParameters["cursor"].Schema.Format)
+
+	patchIssueOperation := spec.Paths["/v1/issues/{group_id}"].Patch
+	require.NotNil(t, patchIssueOperation)
+	require.NotNil(t, patchIssueOperation.RequestBody)
+	assert.True(t, patchIssueOperation.RequestBody.Required)
+	assert.Contains(t, patchIssueOperation.RequestBody.Content, "application/json")
+	assert.Contains(t, patchIssueOperation.Responses, "413")
+
+	attachmentOperation := spec.Paths["/v1/events/{event_id}/attachments/{name}"].Get
+	require.NotNil(t, attachmentOperation)
+	attachmentOK := attachmentOperation.Responses["200"]
+	require.NotNil(t, attachmentOK)
+	require.Contains(t, attachmentOK.Content, "*/*")
+	assert.Equal(t, "binary", attachmentOK.Content["*/*"].Schema.Format)
+	assert.Contains(t, attachmentOK.Headers, "Content-Disposition")
+	assert.Contains(t, attachmentOK.Headers, "X-Observe-SHA256")
+	assert.Contains(t, attachmentOK.Headers, "X-Attachment-SHA256")
+	assert.Contains(t, attachmentOK.Headers, "X-Attachment-Type")
+}
+
+func TestHumaQueryReadOperationsEdgeCases(t *testing.T) {
+	t.Parallel()
+
+	cfg := newTestConfig(t)
+	cfg.Projects = nil
+	store, err := storage.Open(cfg.Storage, cfg.Projects)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = store.Close() })
+
+	srv, err := New(cfg, store)
+	require.NoError(t, err)
+
+	doHandlerRequest := func(handler http.Handler, method, pathWithQuery, token string, body []byte) *httptest.ResponseRecorder {
+		var bodyReader *bytes.Reader
+		if body != nil {
+			bodyReader = bytes.NewReader(body)
+		} else {
+			bodyReader = bytes.NewReader(nil)
+		}
+		request := httptest.NewRequest(method, pathWithQuery, bodyReader)
+		if token != "" {
+			request.Header.Set("Authorization", "Bearer "+token)
+		}
+		if body != nil {
+			request.Header.Set("Content-Type", "application/json")
+		}
+		recorder := httptest.NewRecorder()
+		handler.ServeHTTP(recorder, request)
+		return recorder
+	}
+
+	assertProblemResponse := func(t *testing.T, recorder *httptest.ResponseRecorder, expectedStatus int, detailContains string) {
+		t.Helper()
+		assert.Equal(t, expectedStatus, recorder.Code)
+		assert.Equal(t, "application/problem+json", recorder.Header().Get("Content-Type"))
+		var problem huma.ErrorModel
+		require.NoError(t, json.Unmarshal(recorder.Body.Bytes(), &problem))
+		assert.Equal(t, expectedStatus, problem.Status)
+		if detailContains != "" {
+			assert.Contains(t, problem.Detail, detailContains)
+		}
+	}
+
+	t.Run("readyz returns 503 when unstarted, stopped, or store unavailable", func(t *testing.T) {
+		unstartedHandler := srv.queryHandler()
+		unstartedRecorder := doHandlerRequest(unstartedHandler, http.MethodGet, "/v1/readyz", "", nil)
+		assertProblemResponse(t, unstartedRecorder, http.StatusServiceUnavailable, "not ready")
+
+		nilStoreHandler := (&Server{started: true}).queryHandler()
+		nilStoreRecorder := doHandlerRequest(nilStoreHandler, http.MethodGet, "/v1/readyz", "", nil)
+		assertProblemResponse(t, nilStoreRecorder, http.StatusServiceUnavailable, "not ready")
+
+		liveCfg := newTestConfig(t)
+		liveStore, openErr := storage.Open(liveCfg.Storage, liveCfg.Projects)
+		require.NoError(t, openErr)
+		t.Cleanup(func() { _ = liveStore.Close() })
+		liveServer, createErr := New(liveCfg, liveStore)
+		require.NoError(t, createErr)
+		require.NoError(t, liveServer.Start(context.Background()))
+
+		liveHandler := liveServer.queryHandler()
+		readyRecorder := doHandlerRequest(liveHandler, http.MethodGet, "/v1/readyz", "", nil)
+		assert.Equal(t, http.StatusOK, readyRecorder.Code)
+		assert.JSONEq(t, `{"status":"ready"}`, readyRecorder.Body.String())
+
+		require.NoError(t, liveServer.Shutdown(context.Background()))
+		stoppedRecorder := doHandlerRequest(liveHandler, http.MethodGet, "/v1/readyz", "", nil)
+		assertProblemResponse(t, stoppedRecorder, http.StatusServiceUnavailable, "not ready")
+	})
+
+	t.Run("empty slices serialize as [] rather than null", func(t *testing.T) {
+		handler := srv.queryHandler()
+
+		arrayChecks := []struct {
+			path string
+			keys []string
+		}{
+			{path: "/v1/stats", keys: []string{"partitions"}},
+			{path: "/v1/projects", keys: []string{"projects"}},
+			{path: "/v1/metrics/names", keys: []string{"metrics"}},
+			{path: "/v1/metrics/query?name=missing.metric", keys: []string{"series"}},
+			{path: "/v1/logs", keys: []string{"logs"}},
+			{path: "/v1/issues", keys: []string{"issues"}},
+			{path: "/v1/feedback", keys: []string{"feedback"}},
+			{path: "/v1/transactions", keys: []string{"transactions"}},
+			{path: "/v1/traces/00000000000000000000000000000000", keys: []string{"transactions", "logs", "events"}},
+			{path: "/v1/sessions", keys: []string{"sessions"}},
+			{path: "/v1/alerts", keys: []string{"states", "history"}},
+		}
+
+		for _, check := range arrayChecks {
+			recorder := doHandlerRequest(handler, http.MethodGet, check.path, cfg.Server.QueryToken, nil)
+			require.Equal(t, http.StatusOK, recorder.Code, "path=%s body=%s", check.path, recorder.Body.String())
+			var decoded map[string]json.RawMessage
+			require.NoError(t, json.Unmarshal(recorder.Body.Bytes(), &decoded), "path=%s", check.path)
+			for _, key := range check.keys {
+				rawValue, exists := decoded[key]
+				require.True(t, exists, "path=%s missing key %s", check.path, key)
+				assert.Equal(t, "[]", strings.TrimSpace(string(rawValue)), "path=%s key=%s must be []", check.path, key)
+			}
+		}
+	})
+
+	t.Run("logs and metrics query parameters preserve aliases, epoch timestamps, repeated params, and 400 validation", func(t *testing.T) {
+		seededCfg := newTestConfig(t)
+		seededServer, seededStore := startTestServer(t, seededCfg)
+		ctx := context.Background()
+
+		now := time.Now().UTC().Truncate(time.Second)
+		require.NoError(t, seededStore.Ingest(ctx, &model.DecodedEnvelope{
+			ProjectID: "1",
+			EventID:   "evt-att-default-ct",
+			SentAt:    now,
+			Metrics: []model.MetricSample{
+				{
+					Timestamp:  now.Add(-10 * time.Second),
+					ProjectID:  "1",
+					Name:       "tick.duration_ms",
+					Type:       model.MetricTypeDistribution,
+					Value:      20,
+					Service:    "gameserver",
+					Attributes: map[string]any{"region": "eu"},
+				},
+				{
+					Timestamp:  now,
+					ProjectID:  "1",
+					Name:       "tick.duration_ms",
+					Type:       model.MetricTypeDistribution,
+					Value:      40,
+					Service:    "gameserver",
+					Attributes: map[string]any{"region": "us"},
+				},
+			},
+			Logs: []model.LogRecord{
+				{
+					Timestamp:   now.Add(-5 * time.Second),
+					ProjectID:   "1",
+					Level:       "warn",
+					Severity:    13,
+					Service:     "gameserver",
+					Environment: "staging",
+					Body:        "staging warning",
+				},
+				{
+					Timestamp:   now,
+					ProjectID:   "1",
+					Level:       "error",
+					Severity:    17,
+					Service:     "gameserver",
+					Environment: "prod",
+					Body:        "prod error",
+				},
+			},
+			Events: []model.EventRecord{
+				{
+					EventID:   "evt-att-default-ct",
+					GroupID:   "grp-att-default-ct",
+					Timestamp: now,
+					ProjectID: "1",
+					Level:     "error",
+					Title:     "Attachment test",
+				},
+			},
+			Attachments: []model.AttachmentInput{
+				{
+					EventID:  "evt-att-default-ct",
+					Filename: "blob.bin",
+					Data:     []byte{0x00, 0x01, 0x02, 0xff},
+				},
+			},
+		}))
+		require.NoError(t, seededStore.Flush(ctx))
+
+		handler := seededServer.queryHandler()
+		token := seededCfg.Server.QueryToken
+
+		fromEpoch := strconv.FormatInt(now.Add(-time.Minute).Unix(), 10)
+		toEpoch := strconv.FormatInt(now.Add(time.Minute).Unix(), 10)
+
+		// environment alias works when env is omitted; repeated level params work.
+		logsAliasRecorder := doHandlerRequest(handler, http.MethodGet,
+			"/v1/logs?project=game-server&environment=staging&level=warn&level=error&from="+fromEpoch+"&to="+toEpoch,
+			token, nil)
+		require.Equal(t, http.StatusOK, logsAliasRecorder.Code)
+		var aliasPage model.LogPage
+		require.NoError(t, json.Unmarshal(logsAliasRecorder.Body.Bytes(), &aliasPage))
+		require.Len(t, aliasPage.Logs, 1)
+		assert.Equal(t, "staging warning", aliasPage.Logs[0].Body)
+
+		// env takes precedence over environment.
+		logsPrecedenceRecorder := doHandlerRequest(handler, http.MethodGet,
+			"/v1/logs?project=game-server&env=prod&environment=staging",
+			token, nil)
+		require.Equal(t, http.StatusOK, logsPrecedenceRecorder.Code)
+		var precedencePage model.LogPage
+		require.NoError(t, json.Unmarshal(logsPrecedenceRecorder.Body.Bytes(), &precedencePage))
+		require.Len(t, precedencePage.Logs, 1)
+		assert.Equal(t, "prod error", precedencePage.Logs[0].Body)
+
+		// Metrics query supports epoch timestamps, numeric step seconds, repeated agg and group_by.
+		metricsRecorder := doHandlerRequest(handler, http.MethodGet,
+			"/v1/metrics/query?project=game-server&name=tick.duration_ms&from="+fromEpoch+"&to="+toEpoch+"&step=15&agg=p50&agg=count&group_by=service&group_by=region",
+			token, nil)
+		require.Equal(t, http.StatusOK, metricsRecorder.Code)
+		var metricsResult model.MetricQueryResult
+		require.NoError(t, json.Unmarshal(metricsRecorder.Body.Bytes(), &metricsResult))
+		assert.Equal(t, 15*time.Second, metricsResult.Step)
+		require.Len(t, metricsResult.Series, 2)
+
+		// Validation errors return 400 Problem Details (never 422).
+		badRequests := []struct {
+			path           string
+			detailContains string
+		}{
+			{path: "/v1/logs?limit=abc", detailContains: "limit"},
+			{path: "/v1/logs?cursor=abc", detailContains: "cursor"},
+			{path: "/v1/logs?cursor=-1", detailContains: "cursor"},
+			{path: "/v1/logs?attr.env=prod", detailContains: "attr=key=value"},
+			{path: "/v1/metrics/query", detailContains: "name"},
+			{path: "/v1/metrics/query?name=tick.duration_ms&from=bad", detailContains: "from"},
+			{path: "/v1/metrics/query?name=tick.duration_ms&to=bad", detailContains: "to"},
+			{path: "/v1/metrics/query?name=tick.duration_ms&top=abc", detailContains: "top"},
+			{path: "/v1/metrics/query?name=tick.duration_ms&top=-1", detailContains: "top"},
+			{path: "/v1/issues?limit=abc", detailContains: "limit"},
+			{path: "/v1/issues/grp-att-default-ct?limit=abc", detailContains: "limit"},
+			{path: "/v1/issues/%20", detailContains: "group_id"},
+			{path: "/v1/events/%20", detailContains: "event_id"},
+			{path: "/v1/events/%20/attachments/blob.bin", detailContains: "event_id"},
+			{path: "/v1/traces/%20", detailContains: "trace_id"},
+			{path: "/v1/feedback?limit=abc", detailContains: "limit"},
+			{path: "/v1/transactions?min_ms=abc", detailContains: "min_ms"},
+			{path: "/v1/transactions?limit=abc", detailContains: "limit"},
+			{path: "/v1/alerts?limit=abc", detailContains: "limit"},
+		}
+		for _, testCase := range badRequests {
+			recorder := doHandlerRequest(handler, http.MethodGet, testCase.path, token, nil)
+			assertProblemResponse(t, recorder, http.StatusBadRequest, testCase.detailContains)
+		}
+
+		// Attachment with empty ContentType defaults to application/octet-stream and preserves binary body & headers.
+		attachmentRecorder := doHandlerRequest(handler, http.MethodGet, "/v1/events/evt-att-default-ct/attachments/blob.bin", token, nil)
+		require.Equal(t, http.StatusOK, attachmentRecorder.Code)
+		assert.Equal(t, "application/octet-stream", attachmentRecorder.Header().Get("Content-Type"))
+		assert.Equal(t, "4", attachmentRecorder.Header().Get("Content-Length"))
+		assert.Equal(t, `attachment; filename="blob.bin"`, attachmentRecorder.Header().Get("Content-Disposition"))
+		expectedDigest := sha256.Sum256([]byte{0x00, 0x01, 0x02, 0xff})
+		expectedSHA := hex.EncodeToString(expectedDigest[:])
+		assert.Equal(t, expectedSHA, attachmentRecorder.Header().Get("X-Observe-SHA256"))
+		assert.Equal(t, expectedSHA, attachmentRecorder.Header().Get("X-Attachment-SHA256"))
+		assert.Equal(t, "event.attachment", attachmentRecorder.Header().Get("X-Attachment-Type"))
+		assert.Equal(t, []byte{0x00, 0x01, 0x02, 0xff}, attachmentRecorder.Body.Bytes())
+
+		// PATCH /v1/issues/{group_id} strict validation, body size limit, and 404.
+		patchPath := "/v1/issues/" + url.PathEscape("grp-att-default-ct")
+		for _, badBody := range [][]byte{
+			[]byte(""),
+			[]byte("{not-json"),
+			[]byte("{}"),
+			[]byte(`{"status":123}`),
+			[]byte(`{"status":"bogus"}`),
+		} {
+			recorder := doHandlerRequest(handler, http.MethodPatch, patchPath, token, badBody)
+			assertProblemResponse(t, recorder, http.StatusBadRequest, "")
+		}
+
+		// Whitespace group_id returns 400.
+		whitespacePatchRecorder := doHandlerRequest(handler, http.MethodPatch, "/v1/issues/%20", token, []byte(`{"status":"resolved"}`))
+		assertProblemResponse(t, whitespacePatchRecorder, http.StatusBadRequest, "group_id")
+
+		// Unknown group_id returns 404.
+		missingPatchRecorder := doHandlerRequest(handler, http.MethodPatch, "/v1/issues/does-not-exist", token, []byte(`{"status":"resolved"}`))
+		assertProblemResponse(t, missingPatchRecorder, http.StatusNotFound, "issue not found")
+
+		// Exact maxQueryPatchBodyBytes payload succeeds (not 413); +1 byte returns 413.
+		basePayload := `{"status":"resolved"}`
+		padding := strings.Repeat(" ", maxQueryPatchBodyBytes-len(basePayload))
+		exactBoundaryPayload := []byte(fmt.Sprintf("%s%s", basePayload, padding))
+		require.Len(t, exactBoundaryPayload, maxQueryPatchBodyBytes)
+		boundaryRecorder := doHandlerRequest(handler, http.MethodPatch, patchPath, token, exactBoundaryPayload)
+		require.Equal(t, http.StatusOK, boundaryRecorder.Code)
+		var patchedIssue model.IssueGroup
+		require.NoError(t, json.Unmarshal(boundaryRecorder.Body.Bytes(), &patchedIssue))
+		assert.Equal(t, model.IssueStatusResolved, patchedIssue.Status)
+
+		oversizedRecorder := doHandlerRequest(handler, http.MethodPatch, patchPath, token, bytes.Repeat([]byte("a"), maxQueryPatchBodyBytes+1))
+		assertProblemResponse(t, oversizedRecorder, http.StatusRequestEntityTooLarge, "")
 	})
 }

@@ -7,6 +7,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/url"
 	"strings"
@@ -14,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/danielgtaylor/huma/v2"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -209,7 +211,7 @@ func TestQueryLogsAndTailLogsAttributeFiltering(t *testing.T) {
 	queryBase := "http://" + server.QueryAddr()
 	httpClient := &http.Client{Timeout: 5 * time.Second}
 
-	doQueryRequest := func(pathWithQuery string) (int, map[string]string, []byte) {
+	doQueryRequest := func(pathWithQuery string) (int, http.Header, []byte) {
 		request, err := http.NewRequestWithContext(ctx, http.MethodGet, queryBase+pathWithQuery, nil)
 		require.NoError(t, err)
 		request.Header.Set("Authorization", "Bearer "+cfg.Server.QueryToken)
@@ -217,14 +219,9 @@ func TestQueryLogsAndTailLogsAttributeFiltering(t *testing.T) {
 		require.NoError(t, err)
 		defer func() { _ = response.Body.Close() }()
 
-		var errorBody map[string]string
-		var rawPayload json.RawMessage
-		decoder := json.NewDecoder(response.Body)
-		require.NoError(t, decoder.Decode(&rawPayload))
-		if response.StatusCode >= http.StatusBadRequest {
-			require.NoError(t, json.Unmarshal(rawPayload, &errorBody))
-		}
-		return response.StatusCode, errorBody, rawPayload
+		rawPayload, err := io.ReadAll(response.Body)
+		require.NoError(t, err)
+		return response.StatusCode, response.Header.Clone(), rawPayload
 	}
 
 	t.Run("GET /v1/logs filters repeated attr and preserves equals in value", func(t *testing.T) {
@@ -277,12 +274,20 @@ func TestQueryLogsAndTailLogsAttributeFiltering(t *testing.T) {
 			{name: "legacy attr.=prod", queryString: "attr.=prod", errorContains: "attr=key=value"},
 		}
 
-		for _, endpoint := range []string{"/v1/logs", "/v1/logs/tail"} {
-			for _, invalidCase := range invalidCases {
-				statusCode, errorBody, _ := doQueryRequest(endpoint + "?" + invalidCase.queryString)
-				assert.Equal(t, http.StatusBadRequest, statusCode, "endpoint=%s case=%s", endpoint, invalidCase.name)
-				assert.Contains(t, errorBody["error"], invalidCase.errorContains, "endpoint=%s case=%s", endpoint, invalidCase.name)
-			}
+		for _, invalidCase := range invalidCases {
+			statusCode, headers, rawPayload := doQueryRequest("/v1/logs?" + invalidCase.queryString)
+			assert.Equal(t, http.StatusBadRequest, statusCode, "endpoint=/v1/logs case=%s", invalidCase.name)
+			assert.Equal(t, "application/problem+json", headers.Get("Content-Type"), "endpoint=/v1/logs case=%s", invalidCase.name)
+			var problem huma.ErrorModel
+			require.NoError(t, json.Unmarshal(rawPayload, &problem))
+			assert.Equal(t, http.StatusBadRequest, problem.Status)
+			assert.Contains(t, problem.Detail, invalidCase.errorContains, "endpoint=/v1/logs case=%s", invalidCase.name)
+
+			tailStatusCode, _, tailPayload := doQueryRequest("/v1/logs/tail?" + invalidCase.queryString)
+			assert.Equal(t, http.StatusBadRequest, tailStatusCode, "endpoint=/v1/logs/tail case=%s", invalidCase.name)
+			var legacyError map[string]string
+			require.NoError(t, json.Unmarshal(tailPayload, &legacyError))
+			assert.Contains(t, legacyError["error"], invalidCase.errorContains, "endpoint=/v1/logs/tail case=%s", invalidCase.name)
 		}
 
 		apiClient := client.New(queryBase, cfg.Server.QueryToken, client.WithHTTPClient(httpClient))
