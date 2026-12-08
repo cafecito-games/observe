@@ -175,8 +175,9 @@ func Build(ctx context.Context, source DataSource, groupID string, options Optio
 	feedbackEntries := collectCorrelatedFeedback(ctx, source, detail.Issue, detail.Events, activeScrubber)
 
 	attachmentEntries := []model.DiagnosticAttachmentEntry{}
+	var redactedAttachmentFilenames map[int]bool
 	if includeAttachments {
-		attachmentEntries = collectAttachments(ctx, source, detail.Events, activeScrubber)
+		attachmentEntries, redactedAttachmentFilenames = collectAttachments(ctx, source, detail.Events, activeScrubber)
 	}
 
 	releaseHealth := collectReleaseHealth(ctx, source, detail.Issue, windowStart, windowEnd)
@@ -190,6 +191,7 @@ func Build(ctx context.Context, source DataSource, groupID string, options Optio
 		traceID,
 		anchorTime,
 		attachmentEntries,
+		redactedAttachmentFilenames,
 	)
 
 	summary := model.DiagnosticBundleSummary{
@@ -1109,15 +1111,16 @@ func collectAttachments(
 	source DataSource,
 	events []model.EventRecord,
 	activeScrubber *scrubber,
-) []model.DiagnosticAttachmentEntry {
+) ([]model.DiagnosticAttachmentEntry, map[int]bool) {
 	entries := make([]model.DiagnosticAttachmentEntry, 0)
+	redactedIndices := make(map[int]bool)
 	seen := make(map[string]struct{})
 	inlineExcerptsRead := 0
 
 	for _, event := range events {
 		for _, attachment := range event.Attachments {
 			if len(entries) >= defaultAttachmentLimit {
-				return entries
+				return entries, redactedIndices
 			}
 			key := attachment.EventID + "\x00" + attachment.Filename
 			if _, exists := seen[key]; exists {
@@ -1125,9 +1128,10 @@ func collectAttachments(
 			}
 			seen[key] = struct{}{}
 
+			scrubbedFilename := activeScrubber.scrubString(attachment.Filename)
 			entry := model.DiagnosticAttachmentEntry{
 				EventID:        attachment.EventID,
-				Filename:       attachment.Filename,
+				Filename:       scrubbedFilename,
 				ContentType:    attachment.ContentType,
 				AttachmentType: attachment.AttachmentType,
 				SizeBytes:      attachment.SizeBytes,
@@ -1145,10 +1149,13 @@ func collectAttachments(
 				}
 			}
 
+			if scrubbedFilename != attachment.Filename {
+				redactedIndices[len(entries)] = true
+			}
 			entries = append(entries, entry)
 		}
 	}
-	return entries
+	return entries, redactedIndices
 }
 
 func isEligibleTextAttachment(attachment model.AttachmentMeta) bool {
@@ -1260,6 +1267,7 @@ func buildFollowUpCommands(
 	traceID string,
 	anchorTime time.Time,
 	attachments []model.DiagnosticAttachmentEntry,
+	redactedAttachmentFilenames map[int]bool,
 ) []string {
 	commands := []string{
 		fmt.Sprintf("observe issues get %s", shellQuote(issue.GroupID)),
@@ -1307,13 +1315,16 @@ func buildFollowUpCommands(
 	)
 	commands = append(commands, strings.Join(logParts, " "))
 
-	if len(attachments) > 0 {
-		first := attachments[0]
+	for index, attachment := range attachments {
+		if redactedAttachmentFilenames[index] {
+			continue
+		}
 		commands = append(commands, fmt.Sprintf(
 			"observe events attachment %s %s",
-			shellQuote(first.EventID),
-			shellQuote(first.Filename),
+			shellQuote(attachment.EventID),
+			shellQuote(attachment.Filename),
 		))
+		break
 	}
 
 	if strings.TrimSpace(issue.LastRelease) != "" {

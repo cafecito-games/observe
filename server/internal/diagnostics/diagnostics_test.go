@@ -626,12 +626,15 @@ func TestScrubberPatterns(t *testing.T) {
 	activeScrubber := &scrubber{}
 	input := strings.Join([]string{
 		"Authorization: Bearer abcdef1234567890",
+		"Authorization: ApiKey opaqueCredential123456",
+		"Authorization: rawOpaqueSecret987654",
 		"Basic dXNlcjpwYXNzMTIzNDU=",
 		"Cookie: session=xyz; csrf=123",
 		"X-Sentry-Auth: Sentry sentry_version=7, sentry_key=deadbeef1234",
 		`request headers={"Cookie":"sid=prod-secret-123","Set-Cookie":"s=cookie-val","X-API-Key":"api-secret-999","X-Auth-Token":"auth-tok-888","X-Observe-Token":"obs-tok-777","Authorization":"Token raw-tok-666","safe":"ok"}`,
 		`array headers={"Cookie":["sid=arr-secret-1","csrf=arr-secret-2"],"X-API-Key":["arr-key-3"]}`,
 		`dict headers={'Cookie': 'sid=py-secret-4', 'X-API-Key': 'py-key-5', 'safe': 'kept'}`,
+		"token=opaqueCredential123456 secret=opaqueSecret789012 token_count=42",
 		"token=gho_1234567890abcdefghij1234567890abcd",
 		"jwt=eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U",
 		"dsn=https://secretkey@observe.example.com/1?password=mysecret&safe=1",
@@ -641,6 +644,9 @@ func TestScrubberPatterns(t *testing.T) {
 	scrubbed := activeScrubber.scrubString(input)
 	for _, secret := range []string{
 		"abcdef1234567890",
+		"opaqueCredential123456",
+		"rawOpaqueSecret987654",
+		"opaqueSecret789012",
 		"dXNlcjpwYXNzMTIzNDU=",
 		"session=xyz",
 		"deadbeef1234",
@@ -663,8 +669,59 @@ func TestScrubberPatterns(t *testing.T) {
 	} {
 		assert.NotContains(t, scrubbed, secret)
 	}
+	assert.Contains(t, scrubbed, "Authorization: ApiKey [REDACTED]")
+	assert.Contains(t, scrubbed, "token_count=42")
 	assert.Contains(t, scrubbed, "safe=1")
 	assert.Contains(t, scrubbed, `"safe":"ok"`)
 	assert.Contains(t, scrubbed, `'safe': 'kept'`)
-	assert.GreaterOrEqual(t, activeScrubber.redactions, 15)
+	assert.GreaterOrEqual(t, activeScrubber.redactions, 18)
+}
+
+func TestAttachmentFilenameScrubbingAndFollowUpOmission(t *testing.T) {
+	t.Parallel()
+
+	store := openDiagnosticTestStore(t)
+	ctx := context.Background()
+	now := time.Date(2026, 7, 4, 9, 0, 0, 0, time.UTC)
+
+	require.NoError(t, store.Ingest(ctx, &model.DecodedEnvelope{
+		ProjectID: "1",
+		SentAt:    now,
+		Events: []model.EventRecord{{
+			EventID:        "evt-att-secret",
+			GroupID:        "grp-att-secret",
+			Timestamp:      now,
+			ProjectID:      "1",
+			Level:          "error",
+			Service:        "api",
+			Title:          "AttachmentError",
+			ExceptionType:  "AttachmentError",
+			ExceptionValue: "crash with sensitive filename",
+			RawPayload:     json.RawMessage(`{"event_id":"evt-att-secret"}`),
+		}},
+		Attachments: []model.AttachmentInput{{
+			EventID:     "evt-att-secret",
+			ProjectID:   "1",
+			Timestamp:   now,
+			Filename:    "api_key=prod-live-123.log",
+			ContentType: "text/plain",
+			Data:        []byte("safe crash log line"),
+		}},
+	}))
+	require.NoError(t, store.Flush(ctx))
+
+	bundle, err := Build(ctx, store, "grp-att-secret", Options{})
+	require.NoError(t, err)
+	require.Len(t, bundle.Bundle.Attachments, 1)
+
+	// Storage lookup still reads the excerpt using the original filename, while exported metadata is scrubbed.
+	assert.Equal(t, "safe crash log line", bundle.Bundle.Attachments[0].TextExcerpt)
+	assert.NotContains(t, bundle.Bundle.Attachments[0].Filename, "prod-live-123")
+	assert.Contains(t, bundle.Bundle.Attachments[0].Filename, "[REDACTED]")
+	assert.NotContains(t, bundle.Markdown, "prod-live-123")
+
+	for _, command := range bundle.Bundle.FollowUpCommands {
+		assert.NotContains(t, command, "observe events attachment")
+		assert.NotContains(t, command, "prod-live-123")
+	}
 }
