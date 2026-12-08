@@ -791,3 +791,106 @@ func TestAttachmentFilenameScrubbingAndFollowUpOmission(t *testing.T) {
 		assert.NotContains(t, command, "prod-live-123")
 	}
 }
+
+func TestMetadataFieldScrubbing(t *testing.T) {
+	t.Parallel()
+
+	store := openDiagnosticTestStore(t)
+	ctx := context.Background()
+	now := time.Date(2026, 7, 5, 10, 0, 0, 0, time.UTC)
+	traceID := "99998888777766665555444433332222"
+
+	require.NoError(t, store.Ingest(ctx, &model.DecodedEnvelope{
+		ProjectID: "1",
+		SentAt:    now,
+		Events: []model.EventRecord{{
+			EventID:        "evt-meta-secret",
+			GroupID:        "grp-meta-secret",
+			Timestamp:      now,
+			ProjectID:      "1",
+			Level:          "error",
+			Service:        "Authorization: Bearer svc-secret-12345678",
+			ServerID:       "host-token=srv-secret-87654321",
+			Environment:    "prod-secret=env-secret-11112222",
+			Release:        "rel-api_key=rel-secret-33334444",
+			Title:          "MetadataLeakError",
+			ExceptionType:  "MetadataLeakError",
+			ExceptionValue: "boom",
+			TraceID:        traceID,
+			RawPayload:     json.RawMessage(`{"event_id":"evt-meta-secret"}`),
+		}},
+		Transactions: []model.TransactionRecord{{
+			EventID:    "tx-meta-1",
+			TraceID:    traceID,
+			SpanID:     "span-meta-root",
+			Timestamp:  now,
+			ProjectID:  "1",
+			Name:       "GET /meta",
+			Op:         "op-token=txop-secret-5555",
+			Status:     "status-secret=txst-secret-6666",
+			DurationMs: 12.0,
+			Service:    "Authorization: Bearer txsvc-secret-7777",
+			ServerID:   "token=txsrv-secret-8888",
+		}},
+		Logs: []model.LogRecord{{
+			Timestamp: now.Add(-time.Second),
+			ProjectID: "1",
+			Level:     "error",
+			Severity:  17,
+			Service:   "Authorization: Bearer logsvc-secret-9999",
+			ServerID:  "secret=logsrv-secret-0000",
+			TraceID:   traceID,
+			Body:      "log body",
+		}},
+		Feedback: []model.FeedbackRecord{{
+			ID:                "fb-meta-1",
+			AssociatedEventID: "evt-meta-secret",
+			ProjectID:         "1",
+			Timestamp:         now,
+			Name:              "Player",
+			Message:           "help",
+			Release:           "token=fbrel-secret-1212",
+			Environment:       "secret=fbenv-secret-3434",
+			Payload:           json.RawMessage(`{}`),
+		}},
+		Sessions: []model.SessionUpdate{{
+			ProjectID:   "1",
+			Timestamp:   now,
+			Release:     "rel-api_key=rel-secret-33334444",
+			Environment: "prod-secret=env-secret-11112222",
+			Status:      "crashed",
+		}},
+	}))
+	require.NoError(t, store.Flush(ctx))
+
+	bundle, err := Build(ctx, store, "grp-meta-secret", Options{})
+	require.NoError(t, err)
+
+	encodedJSON, err := json.Marshal(bundle)
+	require.NoError(t, err)
+	combined := bundle.SuggestedTitle + "\n" + bundle.Markdown + "\n" + string(encodedJSON)
+
+	for _, leaked := range []string{
+		"svc-secret-12345678",
+		"srv-secret-87654321",
+		"env-secret-11112222",
+		"rel-secret-33334444",
+		"txop-secret-5555",
+		"txst-secret-6666",
+		"txsvc-secret-7777",
+		"txsrv-secret-8888",
+		"logsvc-secret-9999",
+		"logsrv-secret-0000",
+		"fbrel-secret-1212",
+		"fbenv-secret-3434",
+	} {
+		assert.NotContains(t, combined, leaked, "metadata secret %q must be redacted everywhere", leaked)
+	}
+	// Follow-up commands must not include redacted --service, --server, or --release flags.
+	for _, command := range bundle.Bundle.FollowUpCommands {
+		assert.NotContains(t, command, "--service")
+		assert.NotContains(t, command, "--server")
+		assert.NotContains(t, command, "observe sessions list")
+		assert.NotContains(t, command, "[REDACTED]")
+	}
+}

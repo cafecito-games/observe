@@ -126,7 +126,7 @@ func Build(ctx context.Context, source DataSource, groupID string, options Optio
 	activeScrubber := &scrubber{}
 
 	scrubbedIssue := scrubIssueGroup(detail.Issue, activeScrubber)
-	projectSlug := resolveProjectSlug(ctx, source, scrubbedIssue.ProjectID)
+	projectSlug := activeScrubber.scrubString(resolveProjectSlug(ctx, source, detail.Issue.ProjectID))
 
 	anchorTime := detail.Issue.LastSeen.UTC()
 	if anchorTime.IsZero() && len(detail.Events) > 0 {
@@ -139,7 +139,7 @@ func Build(ctx context.Context, source DataSource, groupID string, options Optio
 	windowStart := windowEnd.Add(-hourlyWindowHours * time.Hour)
 
 	hourlyCounts := collectHourlyCounts(ctx, source, trimmedGroupID, windowStart, windowEnd, detail.Events)
-	affectedServers, affectedEnvironments, affectedReleases := collectAffectedDimensions(detail.Issue, detail.Events)
+	affectedServers, affectedEnvironments, affectedReleases := collectAffectedDimensions(detail.Issue, detail.Events, activeScrubber)
 
 	var primaryEvent *model.DiagnosticEventSummary
 	var primaryRawEvent *model.EventRecord
@@ -180,18 +180,21 @@ func Build(ctx context.Context, source DataSource, groupID string, options Optio
 		attachmentEntries, redactedAttachmentFilenames = collectAttachments(ctx, source, detail.Events, activeScrubber)
 	}
 
-	releaseHealth := collectReleaseHealth(ctx, source, detail.Issue, windowStart, windowEnd)
+	releaseHealth := collectReleaseHealth(ctx, source, detail.Issue, windowStart, windowEnd, activeScrubber)
 
 	additionalNotes := activeScrubber.scrubString(strings.TrimSpace(options.AdditionalNotes))
 
 	followUpCommands := buildFollowUpCommands(
+		detail.Issue,
 		scrubbedIssue,
 		projectSlug,
 		primaryRawEvent,
+		primaryEvent,
 		traceID,
 		anchorTime,
 		attachmentEntries,
 		redactedAttachmentFilenames,
+		activeScrubber,
 	)
 
 	summary := model.DiagnosticBundleSummary{
@@ -230,8 +233,12 @@ func Build(ctx context.Context, source DataSource, groupID string, options Optio
 }
 
 func scrubIssueGroup(issue model.IssueGroup, activeScrubber *scrubber) model.IssueGroup {
+	issue.Level = activeScrubber.scrubString(issue.Level)
 	issue.Title = activeScrubber.scrubString(issue.Title)
 	issue.Culprit = activeScrubber.scrubString(issue.Culprit)
+	issue.Service = activeScrubber.scrubString(issue.Service)
+	issue.LastRelease = activeScrubber.scrubString(issue.LastRelease)
+	issue.LastEnv = activeScrubber.scrubString(issue.LastEnv)
 	return issue
 }
 
@@ -283,26 +290,26 @@ func collectHourlyCounts(
 	return derived
 }
 
-func collectAffectedDimensions(issue model.IssueGroup, events []model.EventRecord) ([]string, []string, []string) {
+func collectAffectedDimensions(issue model.IssueGroup, events []model.EventRecord, activeScrubber *scrubber) ([]string, []string, []string) {
 	serverSet := make(map[string]struct{})
 	envSet := make(map[string]struct{})
 	releaseSet := make(map[string]struct{})
 
 	if trimmed := strings.TrimSpace(issue.LastEnv); trimmed != "" {
-		envSet[trimmed] = struct{}{}
+		envSet[activeScrubber.scrubString(trimmed)] = struct{}{}
 	}
 	if trimmed := strings.TrimSpace(issue.LastRelease); trimmed != "" {
-		releaseSet[trimmed] = struct{}{}
+		releaseSet[activeScrubber.scrubString(trimmed)] = struct{}{}
 	}
 	for _, event := range events {
 		if trimmed := strings.TrimSpace(event.ServerID); trimmed != "" {
-			serverSet[trimmed] = struct{}{}
+			serverSet[activeScrubber.scrubString(trimmed)] = struct{}{}
 		}
 		if trimmed := strings.TrimSpace(event.Environment); trimmed != "" {
-			envSet[trimmed] = struct{}{}
+			envSet[activeScrubber.scrubString(trimmed)] = struct{}{}
 		}
 		if trimmed := strings.TrimSpace(event.Release); trimmed != "" {
-			releaseSet[trimmed] = struct{}{}
+			releaseSet[activeScrubber.scrubString(trimmed)] = struct{}{}
 		}
 	}
 
@@ -326,10 +333,10 @@ func buildRecentEventBriefs(events []model.EventRecord, activeScrubber *scrubber
 		briefs = append(briefs, model.DiagnosticEventBrief{
 			EventID:     event.EventID,
 			Timestamp:   event.Timestamp.UTC(),
-			Level:       event.Level,
-			ServerID:    event.ServerID,
-			Environment: event.Environment,
-			Release:     event.Release,
+			Level:       activeScrubber.scrubString(event.Level),
+			ServerID:    activeScrubber.scrubString(event.ServerID),
+			Environment: activeScrubber.scrubString(event.Environment),
+			Release:     activeScrubber.scrubString(event.Release),
 			TraceID:     event.TraceID,
 			Title:       activeScrubber.scrubString(event.Title),
 		})
@@ -350,11 +357,11 @@ func parseEventSummary(event model.EventRecord, activeScrubber *scrubber) model.
 	summary := model.DiagnosticEventSummary{
 		EventID:     event.EventID,
 		Timestamp:   event.Timestamp.UTC(),
-		Level:       event.Level,
-		Service:     event.Service,
-		ServerID:    event.ServerID,
-		Environment: event.Environment,
-		Release:     event.Release,
+		Level:       activeScrubber.scrubString(event.Level),
+		Service:     activeScrubber.scrubString(event.Service),
+		ServerID:    activeScrubber.scrubString(event.ServerID),
+		Environment: activeScrubber.scrubString(event.Environment),
+		Release:     activeScrubber.scrubString(event.Release),
 		Title:       activeScrubber.scrubString(event.Title),
 		Culprit:     activeScrubber.scrubString(event.Culprit),
 		TraceID:     event.TraceID,
@@ -432,7 +439,7 @@ func extractPayloadExceptions(payloadMap map[string]any, activeScrubber *scrubbe
 		}
 		var mechanism string
 		if mechMap, ok := exceptionMap["mechanism"].(map[string]any); ok {
-			mechanism = stringFromAny(mechMap["type"])
+			mechanism = activeScrubber.scrubString(stringFromAny(mechMap["type"]))
 		}
 		frames := []model.DiagnosticStackFrame{}
 		if stackMap, ok := exceptionMap["stacktrace"].(map[string]any); ok {
@@ -538,10 +545,10 @@ func extractPayloadBreadcrumbs(raw any, activeScrubber *scrubber) []model.Diagno
 			continue
 		}
 		crumb := model.DiagnosticBreadcrumb{
-			Timestamp: formatAnyTimestamp(crumbMap["timestamp"]),
-			Type:      stringFromAny(crumbMap["type"]),
-			Category:  stringFromAny(crumbMap["category"]),
-			Level:     stringFromAny(crumbMap["level"]),
+			Timestamp: activeScrubber.scrubString(formatAnyTimestamp(crumbMap["timestamp"])),
+			Type:      activeScrubber.scrubString(stringFromAny(crumbMap["type"])),
+			Category:  activeScrubber.scrubString(stringFromAny(crumbMap["category"])),
+			Level:     activeScrubber.scrubString(stringFromAny(crumbMap["level"])),
 			Message:   activeScrubber.scrubString(stringFromAny(crumbMap["message"])),
 		}
 		if dataMap, ok := crumbMap["data"].(map[string]any); ok && len(dataMap) > 0 {
@@ -559,7 +566,7 @@ func extractPayloadRequest(raw any, activeScrubber *scrubber) *model.DiagnosticR
 	}
 
 	requestContext := &model.DiagnosticRequestContext{
-		Method:      strings.ToUpper(stringFromAny(requestMap["method"])),
+		Method:      activeScrubber.scrubString(strings.ToUpper(stringFromAny(requestMap["method"]))),
 		URL:         activeScrubber.scrubURL(stringFromAny(requestMap["url"])),
 		QueryString: activeScrubber.scrubQueryString(stringFromAny(requestMap["query_string"])),
 	}
@@ -777,11 +784,11 @@ func summarizeTransaction(
 		EventID:    transaction.EventID,
 		SpanID:     transaction.SpanID,
 		Name:       activeScrubber.scrubString(transaction.Name),
-		Op:         transaction.Op,
-		Status:     transaction.Status,
+		Op:         activeScrubber.scrubString(transaction.Op),
+		Status:     activeScrubber.scrubString(transaction.Status),
 		DurationMs: roundMs(transaction.DurationMs),
-		Service:    transaction.Service,
-		ServerID:   transaction.ServerID,
+		Service:    activeScrubber.scrubString(transaction.Service),
+		ServerID:   activeScrubber.scrubString(transaction.ServerID),
 		SpanCount:  transaction.SpanCount,
 		Spans:      []model.DiagnosticSpanSummary{},
 	}
@@ -822,9 +829,9 @@ func summarizeTransaction(
 		parsedSpans = append(parsedSpans, rawTransactionSpan{
 			SpanID:         stringFromAny(spanMap["span_id"]),
 			ParentSpanID:   stringFromAny(spanMap["parent_span_id"]),
-			Op:             stringFromAny(spanMap["op"]),
+			Op:             activeScrubber.scrubString(stringFromAny(spanMap["op"])),
 			Description:    activeScrubber.scrubString(description),
-			Status:         stringFromAny(spanMap["status"]),
+			Status:         activeScrubber.scrubString(stringFromAny(spanMap["status"])),
 			StartTimestamp: floatTimestampFromAny(spanMap["start_timestamp"]),
 			EndTimestamp:   floatTimestampFromAny(spanMap["timestamp"]),
 			Attributes:     activeScrubber.scrubAnyMap(rawAttrs, 0),
@@ -1055,9 +1062,9 @@ func logDedupKey(record model.LogRecord) string {
 func toDiagnosticLogEntry(record model.LogRecord, source string, activeScrubber *scrubber) model.DiagnosticLogEntry {
 	return model.DiagnosticLogEntry{
 		Timestamp:  record.Timestamp.UTC(),
-		Level:      record.Level,
-		Service:    record.Service,
-		ServerID:   record.ServerID,
+		Level:      activeScrubber.scrubString(record.Level),
+		Service:    activeScrubber.scrubString(record.Service),
+		ServerID:   activeScrubber.scrubString(record.ServerID),
 		TraceID:    record.TraceID,
 		SpanID:     record.SpanID,
 		Source:     source,
@@ -1099,8 +1106,8 @@ func collectCorrelatedFeedback(
 			Timestamp:         record.Timestamp.UTC(),
 			Name:              activeScrubber.scrubString(record.Name),
 			Message:           activeScrubber.scrubString(record.Message),
-			Release:           record.Release,
-			Environment:       record.Environment,
+			Release:           activeScrubber.scrubString(record.Release),
+			Environment:       activeScrubber.scrubString(record.Environment),
 		})
 	}
 	return entries
@@ -1132,8 +1139,8 @@ func collectAttachments(
 			entry := model.DiagnosticAttachmentEntry{
 				EventID:        attachment.EventID,
 				Filename:       scrubbedFilename,
-				ContentType:    attachment.ContentType,
-				AttachmentType: attachment.AttachmentType,
+				ContentType:    activeScrubber.scrubString(attachment.ContentType),
+				AttachmentType: activeScrubber.scrubString(attachment.AttachmentType),
 				SizeBytes:      attachment.SizeBytes,
 				SHA256:         attachment.SHA256,
 			}
@@ -1207,6 +1214,7 @@ func collectReleaseHealth(
 	issue model.IssueGroup,
 	windowStart time.Time,
 	windowEnd time.Time,
+	activeScrubber *scrubber,
 ) *model.DiagnosticReleaseHealth {
 	release := strings.TrimSpace(issue.LastRelease)
 	if release == "" {
@@ -1241,8 +1249,8 @@ func collectReleaseHealth(
 	}
 
 	health := &model.DiagnosticReleaseHealth{
-		Release:     release,
-		Environment: environment,
+		Release:     activeScrubber.scrubString(release),
+		Environment: activeScrubber.scrubString(environment),
 		WindowHours: hourlyWindowHours,
 	}
 	for _, rollup := range rollups {
@@ -1261,20 +1269,23 @@ func collectReleaseHealth(
 }
 
 func buildFollowUpCommands(
-	issue model.IssueGroup,
+	rawIssue model.IssueGroup,
+	scrubbedIssue model.IssueGroup,
 	projectSlug string,
-	primaryEvent *model.EventRecord,
+	primaryRawEvent *model.EventRecord,
+	primaryScrubbedEvent *model.DiagnosticEventSummary,
 	traceID string,
 	anchorTime time.Time,
 	attachments []model.DiagnosticAttachmentEntry,
 	redactedAttachmentFilenames map[int]bool,
+	activeScrubber *scrubber,
 ) []string {
 	commands := []string{
-		fmt.Sprintf("observe issues get %s", shellQuote(issue.GroupID)),
+		fmt.Sprintf("observe issues get %s", shellQuote(scrubbedIssue.GroupID)),
 	}
 
-	if primaryEvent != nil && primaryEvent.EventID != "" {
-		commands = append(commands, fmt.Sprintf("observe events get %s", shellQuote(primaryEvent.EventID)))
+	if primaryRawEvent != nil && primaryRawEvent.EventID != "" {
+		commands = append(commands, fmt.Sprintf("observe events get %s", shellQuote(primaryRawEvent.EventID)))
 	}
 
 	if traceID != "" {
@@ -1286,26 +1297,34 @@ func buildFollowUpCommands(
 
 	projectArg := projectSlug
 	if projectArg == "" {
-		projectArg = issue.ProjectID
+		projectArg = activeScrubber.scrubString(rawIssue.ProjectID)
 	}
 
 	logParts := []string{"observe logs query"}
-	if projectArg != "" {
+	if projectArg != "" && !strings.Contains(projectArg, redactedPlaceholder) {
 		logParts = append(logParts, "--project", shellQuote(projectArg))
 	}
-	service := strings.TrimSpace(issue.Service)
-	var serverID string
-	if primaryEvent != nil {
-		if service == "" {
-			service = strings.TrimSpace(primaryEvent.Service)
+
+	rawService := strings.TrimSpace(rawIssue.Service)
+	scrubbedService := strings.TrimSpace(scrubbedIssue.Service)
+	var rawServerID, scrubbedServerID string
+	if primaryRawEvent != nil {
+		if rawService == "" {
+			rawService = strings.TrimSpace(primaryRawEvent.Service)
+			if primaryScrubbedEvent != nil {
+				scrubbedService = strings.TrimSpace(primaryScrubbedEvent.Service)
+			}
 		}
-		serverID = strings.TrimSpace(primaryEvent.ServerID)
+		rawServerID = strings.TrimSpace(primaryRawEvent.ServerID)
+		if primaryScrubbedEvent != nil {
+			scrubbedServerID = strings.TrimSpace(primaryScrubbedEvent.ServerID)
+		}
 	}
-	if service != "" {
-		logParts = append(logParts, "--service", shellQuote(service))
+	if rawService != "" && scrubbedService == rawService {
+		logParts = append(logParts, "--service", shellQuote(scrubbedService))
 	}
-	if serverID != "" {
-		logParts = append(logParts, "--server", shellQuote(serverID))
+	if rawServerID != "" && scrubbedServerID == rawServerID {
+		logParts = append(logParts, "--server", shellQuote(scrubbedServerID))
 	}
 	logParts = append(
 		logParts,
@@ -1327,12 +1346,14 @@ func buildFollowUpCommands(
 		break
 	}
 
-	if strings.TrimSpace(issue.LastRelease) != "" {
+	rawRelease := strings.TrimSpace(rawIssue.LastRelease)
+	scrubbedRelease := strings.TrimSpace(scrubbedIssue.LastRelease)
+	if rawRelease != "" && scrubbedRelease == rawRelease {
 		sessionParts := []string{"observe sessions list"}
-		if projectArg != "" {
+		if projectArg != "" && !strings.Contains(projectArg, redactedPlaceholder) {
 			sessionParts = append(sessionParts, "--project", shellQuote(projectArg))
 		}
-		sessionParts = append(sessionParts, "--release", shellQuote(issue.LastRelease))
+		sessionParts = append(sessionParts, "--release", shellQuote(scrubbedRelease))
 		commands = append(commands, strings.Join(sessionParts, " "))
 	}
 
