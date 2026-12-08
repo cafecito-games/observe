@@ -192,10 +192,10 @@ extension AlertDetailStore {
             guard batch.count >= pageLimit, let currentBest = slowestOverall else {
                 break
             }
-            let nextThreshold = max(
-                currentBest.durationMilliseconds.nextUp,
-                currentBest.durationMilliseconds + 0.001
-            )
+            let nextThreshold = currentBest.durationMilliseconds.nextUp
+            guard nextThreshold.isFinite else {
+                break
+            }
             if let previousThreshold = minimumDurationMilliseconds, nextThreshold <= previousThreshold {
                 break
             }

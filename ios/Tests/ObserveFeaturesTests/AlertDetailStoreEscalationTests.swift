@@ -117,6 +117,55 @@ struct AlertDetailStoreEscalationTests {
         #expect(traceService.fetchTransactionsCallCount == 2)
     }
 
+    @Test("Slowest trace escalation preserves sub-microsecond precision using nextUp")
+    func slowestTraceEscalationPreservesSubMicrosecondPrecision() async {
+        let pageSize = AlertDetailStore.defaultCorrelatedTransactionsLimit
+        var allTransactions: [TransactionRecord] = []
+        for index in 0..<pageSize {
+            allTransactions.append(
+                TransactionRecord(
+                    eventID: "tx-base-\(index)",
+                    traceID: "trace-base-\(index)",
+                    spanID: "span-\(index)",
+                    timestamp: now.addingTimeInterval(Double(-index)),
+                    projectID: "proj-1",
+                    name: "GET /items",
+                    durationMilliseconds: 900.0,
+                    service: "checkout-api",
+                    spanCount: 2
+                )
+            )
+        }
+        allTransactions.append(
+            TransactionRecord(
+                eventID: "tx-sub-micro-slower",
+                traceID: "trace-900-0005",
+                spanID: "span-slower",
+                timestamp: now.addingTimeInterval(-2_000),
+                projectID: "proj-1",
+                name: "POST /checkout",
+                durationMilliseconds: 900.0005,
+                service: "checkout-api",
+                spanCount: 4
+            )
+        )
+
+        let traceService = FakeTraceService()
+        let ordered = allTransactions.sorted { $0.timestamp > $1.timestamp }
+        traceService.setTransactionsHandler { query in
+            let minMs = query.minimumDurationMilliseconds ?? 0
+            let limit = query.limit ?? 100
+            return Array(ordered.filter { $0.durationMilliseconds >= minMs }.prefix(limit))
+        }
+
+        let store = AlertDetailTestFixtures.makeStore(traceService: traceService)
+        await store.load()
+
+        #expect(store.slowestTrace.value??.traceID == "trace-900-0005")
+        #expect(store.slowestTrace.value??.durationMilliseconds == 900.0005)
+        #expect(traceService.fetchTransactionsCallCount == 2)
+    }
+
     @Test("Correlated issue widens query limit when initial page truncates active window issues")
     func correlatedIssueWidensLimitOnTruncatedPage() async {
         let initialLimit = AlertDetailStore.defaultCorrelatedIssuesLimit
