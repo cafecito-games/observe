@@ -2,10 +2,9 @@
 // SPDX-License-Identifier: MIT
 
 import ObserveKit
-import ObserveUI
 import SwiftUI
 
-/// Placeholder root screen for the **Traces** tab, replaced by trace exploration in issue #103.
+/// Root screen entry point for the **Traces** tab wired into ``ObserveShellScreenRegistry``.
 @MainActor
 public struct TracesTabPlaceholderView: View {
     private let context: ObserveShellContext
@@ -15,19 +14,11 @@ public struct TracesTabPlaceholderView: View {
     }
 
     public var body: some View {
-        ObserveEmptyStateView(
-            systemImage: ObserveTab.traces.systemImage,
-            title: "Traces",
-            subtitle:
-                "Connected to \(context.activeServer.displayName) (\(context.timeRange.shortLabel) window). "
-                + "Slowest transactions and trace ID lookups will appear here."
-        )
-        .background(ObserveColors.backgroundPrimary.ignoresSafeArea())
-        .navigationTitle(ObserveTab.traces.title)
+        TracesTabView(context: context)
     }
 }
 
-/// Placeholder destination for ``TracesRoute/traceDetail(traceID:timeRange:)``, replaced in issue #103.
+/// Route destination for ``TracesRoute/traceDetail(traceID:timeRange:)`` wired into ``ObserveShellScreenRegistry``.
 @MainActor
 public struct TraceDetailPlaceholderView: View {
     public let traceID: String
@@ -45,14 +36,10 @@ public struct TraceDetailPlaceholderView: View {
     }
 
     public var body: some View {
-        ObserveEmptyStateView(
-            systemImage: "list.bullet.indent",
-            title: traceID,
-            subtitle:
-                "Trace waterfall for \(context.activeServer.displayName) over the \(timeRange.shortLabel) window."
+        TraceDetailView(
+            traceID: traceID,
+            timeRange: timeRange,
+            context: context
         )
-        .background(ObserveColors.backgroundPrimary.ignoresSafeArea())
-        .navigationTitle("Trace Detail")
-        .navigationBarTitleDisplayMode(.inline)
     }
 }
