@@ -1,0 +1,352 @@
+// Copyright (c) 2026 Cafecito Games LLC
+// SPDX-License-Identifier: MIT
+
+package githubapp
+
+import (
+	"context"
+	"crypto"
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/sha256"
+	"crypto/x509"
+	"encoding/base64"
+	"encoding/json"
+	"encoding/pem"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+var (
+	testKeyOnce sync.Once
+	testKey     *rsa.PrivateKey
+	testKeyErr  error
+)
+
+func mustTestRSAKey(t *testing.T) *rsa.PrivateKey {
+	t.Helper()
+	testKeyOnce.Do(func() {
+		testKey, testKeyErr = rsa.GenerateKey(rand.Reader, 2048)
+	})
+	require.NoError(t, testKeyErr)
+	return testKey
+}
+
+func mustTestRSAPEM(t *testing.T) string {
+	t.Helper()
+	key := mustTestRSAKey(t)
+	return string(pem.EncodeToMemory(&pem.Block{
+		Type:  "RSA PRIVATE KEY",
+		Bytes: x509.MarshalPKCS1PrivateKey(key),
+	}))
+}
+
+func TestSignAppJWT_VerifiesRS256SignatureAndClaims(t *testing.T) {
+	key := mustTestRSAKey(t)
+	now := time.Date(2026, 6, 15, 12, 0, 0, 0, time.UTC)
+
+	token, err := SignAppJWT(987654, key, now)
+	require.NoError(t, err)
+
+	parts := strings.Split(token, ".")
+	require.Len(t, parts, 3)
+
+	headerJSON, err := base64.RawURLEncoding.DecodeString(parts[0])
+	require.NoError(t, err)
+	var header jwtHeader
+	require.NoError(t, json.Unmarshal(headerJSON, &header))
+	assert.Equal(t, "RS256", header.Algorithm)
+	assert.Equal(t, "JWT", header.Type)
+
+	claimsJSON, err := base64.RawURLEncoding.DecodeString(parts[1])
+	require.NoError(t, err)
+	var claims jwtClaims
+	require.NoError(t, json.Unmarshal(claimsJSON, &claims))
+	assert.Equal(t, "987654", claims.Issuer)
+	assert.Equal(t, now.Add(-60*time.Second).Unix(), claims.IssuedAt)
+	assert.Equal(t, now.Add(9*time.Minute).Unix(), claims.ExpiresAt)
+
+	signature, err := base64.RawURLEncoding.DecodeString(parts[2])
+	require.NoError(t, err)
+	digest := sha256.Sum256([]byte(parts[0] + "." + parts[1]))
+	require.NoError(t, rsa.VerifyPKCS1v15(&key.PublicKey, crypto.SHA256, digest[:], signature))
+}
+
+func TestGeneratePKCE(t *testing.T) {
+	verifier, challenge, err := GeneratePKCE()
+	require.NoError(t, err)
+	assert.NotEmpty(t, verifier)
+	assert.Equal(t, ComputePKCEChallenge(verifier), challenge)
+	assert.NotEqual(t, verifier, challenge)
+}
+
+func TestValidateReturnURI(t *testing.T) {
+	validCases := []string{
+		"",
+		"observe://github/callback",
+		"OBSERVE://oauth/complete?step=1",
+		"http://127.0.0.1:41234/callback",
+		"http://[::1]:55123/cb?x=1",
+	}
+	for _, raw := range validCases {
+		validated, err := ValidateReturnURI(raw)
+		require.NoError(t, err, "expected valid return_uri %q", raw)
+		if raw != "" {
+			assert.NotEmpty(t, validated)
+		}
+	}
+
+	invalidCases := []string{
+		"https://evil.example/steal",
+		"http://evil.example:8080/steal",
+		"http://localhost:8080/callback",
+		"http://127.0.0.1/no-port",
+		"http://127.0.0.1:0/bad-port",
+		"http://127.0.0.1:99999/bad-port",
+		"http://user:pass@127.0.0.1:8080/cb",
+		"http://127.0.0.1:8080/cb#frag",
+		"javascript:alert(1)",
+		"//evil.example/path",
+		"observe://",
+		"observe://cb\nInjected: yes",
+	}
+	for _, raw := range invalidCases {
+		_, err := ValidateReturnURI(raw)
+		require.Error(t, err, "expected invalid return_uri %q to be rejected", raw)
+	}
+}
+
+func TestBuildReturnRedirectURL(t *testing.T) {
+	redirectURL, err := BuildReturnRedirectURL("observe://github/callback?existing=1", map[string]string{
+		"status":          "ok",
+		"user_login":      "octocat",
+		"installation_id": "77",
+	})
+	require.NoError(t, err)
+	parsed, err := url.Parse(redirectURL)
+	require.NoError(t, err)
+	assert.Equal(t, "observe", parsed.Scheme)
+	assert.Equal(t, "1", parsed.Query().Get("existing"))
+	assert.Equal(t, "ok", parsed.Query().Get("status"))
+	assert.Equal(t, "octocat", parsed.Query().Get("user_login"))
+	assert.Equal(t, "77", parsed.Query().Get("installation_id"))
+}
+
+func TestValidateRepoFullName(t *testing.T) {
+	owner, name, canonical, err := ValidateRepoFullName("cafecito-games/observe.server")
+	require.NoError(t, err)
+	assert.Equal(t, "cafecito-games", owner)
+	assert.Equal(t, "observe.server", name)
+	assert.Equal(t, "cafecito-games/observe.server", canonical)
+
+	for _, bad := range []string{
+		"",
+		"noslash",
+		"a/b/c",
+		"-badowner/repo",
+		"owner/..",
+		"owner/.",
+		"owner/repo?x=1",
+		"https://github.com/owner/repo",
+	} {
+		_, _, _, err := ValidateRepoFullName(bad)
+		require.Error(t, err, "expected %q to fail validation", bad)
+	}
+}
+
+func TestBuildManifest(t *testing.T) {
+	manifest, err := BuildManifest("https://observe.example.com/", "")
+	require.NoError(t, err)
+	assert.Equal(t, DefaultAppName, manifest.Name)
+	assert.Equal(t, "https://observe.example.com", manifest.URL)
+	assert.Equal(t, "https://observe.example.com/v1/integrations/github/manifest/callback", manifest.RedirectURL)
+	assert.Equal(t, []string{"https://observe.example.com/v1/integrations/github/callback"}, manifest.CallbackURLs)
+	assert.Equal(t, "https://observe.example.com/v1/integrations/github/callback", manifest.SetupURL)
+	assert.True(t, manifest.SetupOnUpdate)
+	assert.True(t, manifest.RequestOAuthOnInstall)
+	assert.False(t, manifest.Public)
+	assert.Equal(t, map[string]string{"issues": "write", "metadata": "read"}, manifest.DefaultPermissions)
+}
+
+func TestClient_ManifestOAuthAndRepositories(t *testing.T) {
+	key := mustTestRSAKey(t)
+	pemText := mustTestRSAPEM(t)
+	now := time.Date(2026, 7, 1, 10, 0, 0, 0, time.UTC)
+
+	fakeGitHub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/app-manifests/manifest-code-123/conversions":
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"id":            12345,
+				"slug":          "observe-selfhosted",
+				"name":          "Observe Selfhosted",
+				"client_id":     "Iv1.client123",
+				"client_secret": "client-secret-xyz",
+				"pem":           pemText,
+				"html_url":      "https://github.com/apps/observe-selfhosted",
+			})
+		case r.Method == http.MethodPost && r.URL.Path == "/login/oauth/access_token":
+			assert.NoError(t, r.ParseForm())
+			w.Header().Set("Content-Type", "application/json")
+			switch {
+			case r.Form.Get("code") == "bad-code":
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"error":             "bad_verification_code",
+					"error_description": "The code passed is incorrect or expired.",
+				})
+			case r.Form.Get("grant_type") == "refresh_token":
+				assert.Equal(t, "ghr_old_refresh", r.Form.Get("refresh_token"))
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"access_token":             "ghu_refreshed_access",
+					"token_type":               "bearer",
+					"expires_in":               28800,
+					"refresh_token":            "ghr_new_refresh",
+					"refresh_token_expires_in": 15897600,
+				})
+			default:
+				assert.Equal(t, "oauth-code-1", r.Form.Get("code"))
+				assert.Equal(t, "pkce-verifier-1", r.Form.Get("code_verifier"))
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"access_token":             "ghu_initial_access",
+					"token_type":               "bearer",
+					"expires_in":               28800,
+					"refresh_token":            "ghr_old_refresh",
+					"refresh_token_expires_in": 15897600,
+				})
+			}
+		case r.Method == http.MethodPost && r.URL.Path == "/app/installations/777/access_tokens":
+			auth := r.Header.Get("Authorization")
+			assert.True(t, strings.HasPrefix(auth, "Bearer "))
+			jwtParts := strings.Split(strings.TrimPrefix(auth, "Bearer "), ".")
+			assert.Len(t, jwtParts, 3)
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusCreated)
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"token":      "ghs_inst_token_777",
+				"expires_at": now.Add(time.Hour).Format(time.RFC3339),
+			})
+		case r.Method == http.MethodGet && r.URL.Path == "/user":
+			assert.Equal(t, "Bearer ghu_initial_access", r.Header.Get("Authorization"))
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"id":    55,
+				"login": "christian",
+				"name":  "Christian",
+			})
+		case r.Method == http.MethodGet && r.URL.Path == "/user/installations":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"total_count": 1,
+				"installations": []map[string]any{
+					{
+						"id":       777,
+						"app_id":   12345,
+						"app_slug": "observe-selfhosted",
+						"account": map[string]any{
+							"id":    999,
+							"login": "cafecito-games",
+							"type":  "Organization",
+						},
+						"repository_selection": "selected",
+					},
+				},
+			})
+		case r.Method == http.MethodGet && r.URL.Path == "/user/installations/777/repositories":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"total_count": 1,
+				"repositories": []map[string]any{
+					{
+						"full_name":      "cafecito-games/observe",
+						"name":           "observe",
+						"private":        true,
+						"default_branch": "main",
+						"html_url":       "https://github.com/cafecito-games/observe",
+						"owner":          map[string]any{"login": "cafecito-games"},
+					},
+				},
+			})
+		case r.Method == http.MethodGet && r.URL.Path == "/user/repos":
+			assert.Equal(t, "Bearer ghp_pat_token", r.Header.Get("Authorization"))
+			_ = json.NewEncoder(w).Encode([]map[string]any{
+				{
+					"full_name":      "cafecito-games/uzir",
+					"name":           "uzir",
+					"private":        true,
+					"default_branch": "main",
+					"html_url":       "https://github.com/cafecito-games/uzir",
+					"owner":          map[string]any{"login": "cafecito-games"},
+				},
+			})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer fakeGitHub.Close()
+
+	client := NewClient(
+		WithAPIBaseURL(fakeGitHub.URL),
+		WithWebBaseURL(fakeGitHub.URL),
+		WithClock(func() time.Time { return now }),
+	)
+
+	ctx := context.Background()
+
+	conv, err := client.ConvertManifest(ctx, "manifest-code-123")
+	require.NoError(t, err)
+	assert.Equal(t, int64(12345), conv.AppID)
+	assert.Equal(t, "observe-selfhosted", conv.Slug)
+	assert.Equal(t, "Iv1.client123", conv.ClientID)
+	assert.Equal(t, "client-secret-xyz", conv.ClientSecret)
+
+	_, err = client.ExchangeOAuthCode(ctx, conv.ClientID, conv.ClientSecret, "bad-code", "", "")
+	require.Error(t, err)
+	var apiErr *APIError
+	require.ErrorAs(t, err, &apiErr)
+	assert.Equal(t, "bad_verification_code", apiErr.OAuthError)
+
+	tok, err := client.ExchangeOAuthCode(ctx, conv.ClientID, conv.ClientSecret, "oauth-code-1", "https://observe.example.com/v1/integrations/github/callback", "pkce-verifier-1")
+	require.NoError(t, err)
+	assert.Equal(t, "ghu_initial_access", tok.AccessToken)
+	assert.Equal(t, "ghr_old_refresh", tok.RefreshToken)
+	require.NotNil(t, tok.AccessTokenExpiresAt)
+	assert.Equal(t, now.Add(28800*time.Second), *tok.AccessTokenExpiresAt)
+
+	refreshed, err := client.RefreshUserToken(ctx, conv.ClientID, conv.ClientSecret, tok.RefreshToken)
+	require.NoError(t, err)
+	assert.Equal(t, "ghu_refreshed_access", refreshed.AccessToken)
+	assert.Equal(t, "ghr_new_refresh", refreshed.RefreshToken)
+
+	instTok, err := client.CreateInstallationToken(ctx, conv.AppID, key, 777)
+	require.NoError(t, err)
+	assert.Equal(t, "ghs_inst_token_777", instTok.Token)
+	assert.Equal(t, now.Add(time.Hour), instTok.ExpiresAt)
+
+	user, err := client.GetAuthenticatedUser(ctx, tok.AccessToken)
+	require.NoError(t, err)
+	assert.Equal(t, int64(55), user.ID)
+	assert.Equal(t, "christian", user.Login)
+
+	installations, err := client.ListUserInstallations(ctx, tok.AccessToken)
+	require.NoError(t, err)
+	require.Len(t, installations, 1)
+	assert.Equal(t, int64(777), installations[0].ID)
+	assert.Equal(t, "cafecito-games", installations[0].Account.Login)
+
+	repos, err := client.ListUserInstallationRepositories(ctx, tok.AccessToken, 777)
+	require.NoError(t, err)
+	require.Len(t, repos, 1)
+	assert.Equal(t, "cafecito-games/observe", repos[0].FullName)
+	assert.Equal(t, int64(777), repos[0].InstallationID)
+
+	patRepos, err := client.ListPATRepositories(ctx, "ghp_pat_token")
+	require.NoError(t, err)
+	require.Len(t, patRepos, 1)
+	assert.Equal(t, "cafecito-games/uzir", patRepos[0].FullName)
+}

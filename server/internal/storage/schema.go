@@ -113,6 +113,57 @@ CREATE TABLE IF NOT EXISTS devices (
     push_environment TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_devices_created ON devices(created_at DESC);
+
+CREATE TABLE IF NOT EXISTS github_app_config (
+    singleton_id    INTEGER PRIMARY KEY CHECK (singleton_id = 1),
+    app_id          INTEGER NOT NULL,
+    slug            TEXT NOT NULL,
+    name            TEXT NOT NULL DEFAULT '',
+    client_id       TEXT NOT NULL,
+    client_secret   TEXT NOT NULL,
+    private_key_pem TEXT NOT NULL,
+    html_url        TEXT NOT NULL DEFAULT '',
+    created_at      INTEGER NOT NULL,
+    updated_at      INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS github_oauth_states (
+    state_hash    TEXT PRIMARY KEY,
+    kind          TEXT NOT NULL,
+    actor_key     TEXT NOT NULL,
+    return_uri    TEXT NOT NULL DEFAULT '',
+    code_verifier TEXT NOT NULL DEFAULT '',
+    mode          TEXT NOT NULL DEFAULT '',
+    app_name      TEXT NOT NULL DEFAULT '',
+    created_at    INTEGER NOT NULL,
+    expires_at    INTEGER NOT NULL,
+    consumed_at   INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_github_oauth_states_expires ON github_oauth_states(expires_at);
+
+CREATE TABLE IF NOT EXISTS github_connections (
+    actor_key                TEXT PRIMARY KEY,
+    user_id                  INTEGER NOT NULL DEFAULT 0,
+    user_login               TEXT NOT NULL DEFAULT '',
+    installation_id          INTEGER NOT NULL DEFAULT 0,
+    account_login            TEXT NOT NULL DEFAULT '',
+    account_type             TEXT NOT NULL DEFAULT '',
+    access_token             TEXT NOT NULL DEFAULT '',
+    access_token_expires_at  INTEGER,
+    refresh_token            TEXT NOT NULL DEFAULT '',
+    refresh_token_expires_at INTEGER,
+    created_at               INTEGER NOT NULL,
+    updated_at               INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS project_github_links (
+    project_id             TEXT PRIMARY KEY,
+    repo_full_name         TEXT NOT NULL,
+    installation_id        INTEGER NOT NULL DEFAULT 0,
+    default_labels_json    TEXT NOT NULL DEFAULT '[]',
+    default_assignees_json TEXT NOT NULL DEFAULT '[]',
+    updated_at             INTEGER NOT NULL
+);
 `
 
 const partitionSchemaSQL = `

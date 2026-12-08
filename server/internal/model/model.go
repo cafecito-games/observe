@@ -44,6 +44,7 @@ type ProjectSummary struct {
 	Slug           string   `json:"slug"`
 	StripIP        bool     `json:"strip_ip"`
 	AllowedOrigins []string `json:"allowed_origins,omitempty"`
+	GitHubRepo     string   `json:"github_repo,omitempty"`
 }
 
 // MetricSample is a single decoded Sentry trace_metric data point.

@@ -40,6 +40,8 @@ const (
 	DefaultNotifierName           = "default"
 	DefaultAPNsProductionEndpoint = "https://api.push.apple.com"
 	DefaultAPNsSandboxEndpoint    = "https://api.sandbox.push.apple.com"
+	DefaultGitHubAPIBaseURL       = "https://api.github.com"
+	DefaultGitHubWebBaseURL       = "https://github.com"
 	DefaultQueueSize              = 2048
 	QueryAuthNone                 = "none"
 
@@ -60,6 +62,7 @@ type Config struct {
 	Storage  StorageConfig   `yaml:"storage"`
 	Projects []ProjectConfig `yaml:"projects"`
 	Alerts   AlertsConfig    `yaml:"alerts"`
+	GitHub   GitHubConfig    `yaml:"github"`
 }
 
 // ServerConfig configures the split Ingest and Query HTTP servers.
@@ -509,6 +512,8 @@ func (c *Config) applyDefaults(lookupEnv func(string) string) {
 	for index := range c.Alerts.Rules {
 		ApplyAlertRuleDefaults(&c.Alerts.Rules[index])
 	}
+
+	c.GitHub.applyDefaults(lookupEnv)
 }
 
 // Validate checks all configuration invariants and fails closed on errors.
@@ -658,6 +663,8 @@ func (c *Config) Validate() error {
 	if err := ValidateAlertRules(c.Alerts.Rules, validNotifierNames, "", false); err != nil {
 		errs = append(errs, err)
 	}
+
+	errs = append(errs, c.GitHub.validate()...)
 
 	return errors.Join(errs...)
 }

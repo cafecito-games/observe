@@ -43,6 +43,7 @@ var (
 	_ model.AlertStore        = (*Store)(nil)
 	_ model.AlertRuleSetStore = (*Store)(nil)
 	_ model.EnrollStore       = (*Store)(nil)
+	_ model.GitHubStore       = (*Store)(nil)
 )
 
 type readPartitionHandle struct {
@@ -133,6 +134,9 @@ type Store struct {
 	metaWriteDB *sql.DB
 	metaReadDB  *sql.DB
 
+	secretKeyMu sync.Mutex
+	secretKey   []byte
+
 	partWriteMu sync.Mutex
 	writeDBs    map[string]*sql.DB
 
@@ -199,6 +203,10 @@ func Open(cfg config.StorageConfig, projects []config.ProjectConfig) (*Store, er
 	metaWriteDB, err := openWriterDB(metaPath)
 	if err != nil {
 		return nil, fmt.Errorf("open meta writer db: %w", err)
+	}
+	if chmodErr := os.Chmod(metaPath, 0o600); chmodErr != nil {
+		_ = metaWriteDB.Close()
+		return nil, fmt.Errorf("restrict meta.db permissions: %w", chmodErr)
 	}
 	if _, err := metaWriteDB.Exec(metaSchemaSQL); err != nil {
 		_ = metaWriteDB.Close()
@@ -420,8 +428,20 @@ func (s *Store) RecordRejectedEnvelope() {
 	s.envelopesRejected.Add(1)
 }
 
-// ListProjects returns the configured projects known to this store.
-func (s *Store) ListProjects(_ context.Context) ([]model.ProjectSummary, error) {
+// ListProjects returns the configured projects known to this store, enriched with
+// any dynamically linked GitHub repositories stored in meta.db.
+func (s *Store) ListProjects(ctx context.Context) ([]model.ProjectSummary, error) {
+	linkedRepos := make(map[string]string)
+	if !s.archiveMode && s.metaReadDB != nil {
+		links, err := s.ListProjectGitHubLinks(ctx)
+		if err != nil {
+			return nil, err
+		}
+		for _, link := range links {
+			linkedRepos[link.ProjectID] = link.Repo
+		}
+	}
+
 	result := make([]model.ProjectSummary, 0, len(s.projects))
 	for _, project := range s.projects {
 		result = append(result, model.ProjectSummary{
@@ -429,6 +449,7 @@ func (s *Store) ListProjects(_ context.Context) ([]model.ProjectSummary, error) 
 			Slug:           project.Slug,
 			StripIP:        project.ShouldStripIP(),
 			AllowedOrigins: slices.Clone(project.AllowedOrigins),
+			GitHubRepo:     linkedRepos[project.ID],
 		})
 	}
 	return result, nil

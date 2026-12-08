@@ -1,0 +1,582 @@
+// Copyright (c) 2026 Cafecito Games LLC
+// SPDX-License-Identifier: MIT
+
+package server
+
+import (
+	"context"
+	"crypto/rsa"
+	"errors"
+	"fmt"
+	"net/http"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/danielgtaylor/huma/v2"
+
+	"github.com/cafecito-games/observe/server/internal/config"
+	"github.com/cafecito-games/observe/server/internal/githubapp"
+	"github.com/cafecito-games/observe/server/internal/model"
+)
+
+const (
+	defaultGitHubStateTTL     = 15 * time.Minute
+	githubTokenRefreshSkew    = 2 * time.Minute
+	maxProjectGitHubLabels    = 50
+	maxProjectGitHubAssignees = 10
+	maxGitHubLabelLength      = 50
+)
+
+var (
+	// ErrGitHubNotConnected is returned when no GitHub App connection or headless PAT is available.
+	ErrGitHubNotConnected = errors.New("github is not connected")
+
+	// ErrGitHubTokenExpired is returned when a user-to-server OAuth token expired and cannot be refreshed.
+	ErrGitHubTokenExpired = errors.New("github user token expired and requires re-authentication")
+)
+
+type resolvedGitHubApp struct {
+	AppID         int64
+	Slug          string
+	Name          string
+	ClientID      string
+	ClientSecret  string
+	PrivateKeyPEM string
+	PrivateKey    *rsa.PrivateKey
+	HTMLURL       string
+	Static        bool
+}
+
+func (s *Server) currentGitHubTime() time.Time {
+	if s != nil && s.githubClock != nil {
+		return s.githubClock().UTC()
+	}
+	return time.Now().UTC()
+}
+
+func (s *Server) activeGitHubClient() *githubapp.Client {
+	if s != nil && s.githubClient != nil {
+		return s.githubClient
+	}
+	if s != nil && s.cfg != nil {
+		return githubapp.NewClient(
+			githubapp.WithAPIBaseURL(s.cfg.GitHub.EffectiveAPIBaseURL()),
+			githubapp.WithWebBaseURL(s.cfg.GitHub.EffectiveWebBaseURL()),
+		)
+	}
+	return githubapp.NewClient()
+}
+
+func (s *Server) trimmedGitHubPAT() string {
+	if s == nil || s.cfg == nil {
+		return ""
+	}
+	return strings.TrimSpace(s.cfg.GitHub.Token)
+}
+
+func (s *Server) resolveGitHubApp(ctx context.Context) (*resolvedGitHubApp, error) {
+	if s == nil {
+		return nil, nil
+	}
+	if s.cfg != nil && s.cfg.GitHub.HasStaticApp() {
+		settings, err := config.ResolveGitHubAppSettings(s.cfg.GitHub)
+		if err != nil {
+			return nil, fmt.Errorf("resolve static github app config: %w", err)
+		}
+		if settings != nil {
+			return &resolvedGitHubApp{
+				AppID:         settings.AppID,
+				Slug:          settings.Slug,
+				Name:          settings.Name,
+				ClientID:      settings.ClientID,
+				ClientSecret:  settings.ClientSecret,
+				PrivateKeyPEM: settings.PrivateKeyPEM,
+				PrivateKey:    settings.PrivateKey,
+				HTMLURL:       settings.HTMLURL,
+				Static:        true,
+			}, nil
+		}
+	}
+	if s.store == nil {
+		return nil, nil
+	}
+
+	stored, found, err := s.store.GetGitHubAppConfig(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if !found {
+		return nil, nil
+	}
+	privateKey, err := config.ParseGitHubPrivateKey(stored.PrivateKeyPEM)
+	if err != nil {
+		return nil, fmt.Errorf("parse stored github app private key: %w", err)
+	}
+	htmlURL := strings.TrimSpace(stored.HTMLURL)
+	if htmlURL == "" {
+		htmlURL = s.activeGitHubClient().WebBaseURL() + "/apps/" + stored.Slug
+	}
+	return &resolvedGitHubApp{
+		AppID:         stored.AppID,
+		Slug:          stored.Slug,
+		Name:          stored.Name,
+		ClientID:      stored.ClientID,
+		ClientSecret:  stored.ClientSecret,
+		PrivateKeyPEM: stored.PrivateKeyPEM,
+		PrivateKey:    privateKey,
+		HTMLURL:       htmlURL,
+		Static:        false,
+	}, nil
+}
+
+func (s *Server) actorRefreshMutex(actorKey string) *sync.Mutex {
+	s.githubRefreshMu.Lock()
+	defer s.githubRefreshMu.Unlock()
+	if s.githubRefreshLocks == nil {
+		s.githubRefreshLocks = make(map[string]*sync.Mutex)
+	}
+	lock, ok := s.githubRefreshLocks[actorKey]
+	if !ok {
+		lock = &sync.Mutex{}
+		s.githubRefreshLocks[actorKey] = lock
+	}
+	return lock
+}
+
+func (s *Server) lookupGitHubConnectionWithFallback(ctx context.Context, actorKey string) (model.GitHubConnection, bool, error) {
+	if s == nil || s.store == nil {
+		return model.GitHubConnection{}, false, nil
+	}
+	trimmedActor := strings.TrimSpace(actorKey)
+	if trimmedActor == "" {
+		trimmedActor = model.GitHubActorServer
+	}
+	conn, found, err := s.store.GetGitHubConnection(ctx, trimmedActor)
+	if err != nil || found {
+		return conn, found, err
+	}
+	if trimmedActor != model.GitHubActorServer {
+		return s.store.GetGitHubConnection(ctx, model.GitHubActorServer)
+	}
+	return model.GitHubConnection{}, false, nil
+}
+
+func (s *Server) isGitHubTokenFresh(conn model.GitHubConnection, now time.Time) bool {
+	if strings.TrimSpace(conn.AccessToken) == "" {
+		return false
+	}
+	if conn.AccessTokenExpiresAt == nil || conn.AccessTokenExpiresAt.IsZero() {
+		return true
+	}
+	return now.Add(githubTokenRefreshSkew).Before(conn.AccessTokenExpiresAt.UTC())
+}
+
+func (s *Server) ensureFreshGitHubConnection(
+	ctx context.Context,
+	actorKey string,
+	app *resolvedGitHubApp,
+) (model.GitHubConnection, bool, error) {
+	if s == nil || s.store == nil {
+		return model.GitHubConnection{}, false, nil
+	}
+	trimmedActor := strings.TrimSpace(actorKey)
+	if trimmedActor == "" {
+		trimmedActor = model.GitHubActorServer
+	}
+
+	conn, found, err := s.store.GetGitHubConnection(ctx, trimmedActor)
+	if err != nil || !found {
+		return conn, found, err
+	}
+	if s.isGitHubTokenFresh(conn, s.currentGitHubTime()) {
+		return conn, true, nil
+	}
+	if app == nil {
+		return conn, true, ErrGitHubTokenExpired
+	}
+
+	lock := s.actorRefreshMutex(trimmedActor)
+	lock.Lock()
+	defer lock.Unlock()
+
+	// Re-read after acquiring the per-actor lock in case a concurrent caller already refreshed.
+	conn, found, err = s.store.GetGitHubConnection(ctx, trimmedActor)
+	if err != nil || !found {
+		return conn, found, err
+	}
+	now := s.currentGitHubTime()
+	if s.isGitHubTokenFresh(conn, now) {
+		return conn, true, nil
+	}
+	if strings.TrimSpace(conn.RefreshToken) == "" {
+		return conn, true, ErrGitHubTokenExpired
+	}
+	if conn.RefreshTokenExpiresAt != nil && !conn.RefreshTokenExpiresAt.IsZero() && !now.Before(conn.RefreshTokenExpiresAt.UTC()) {
+		return conn, true, ErrGitHubTokenExpired
+	}
+
+	refreshed, err := s.activeGitHubClient().RefreshUserToken(ctx, app.ClientID, app.ClientSecret, conn.RefreshToken)
+	if err != nil {
+		return conn, true, fmt.Errorf("refresh github user token: %w", err)
+	}
+
+	conn.AccessToken = refreshed.AccessToken
+	conn.AccessTokenExpiresAt = refreshed.AccessTokenExpiresAt
+	if refreshed.RefreshToken != "" {
+		conn.RefreshToken = refreshed.RefreshToken
+	}
+	if refreshed.RefreshTokenExpiresAt != nil {
+		conn.RefreshTokenExpiresAt = refreshed.RefreshTokenExpiresAt
+	}
+	if err := s.store.SaveGitHubConnection(ctx, conn); err != nil {
+		return conn, true, fmt.Errorf("persist refreshed github user token: %w", err)
+	}
+	return conn, true, nil
+}
+
+// GetProjectGitHubLink returns the stored project-to-GitHub repository mapping for a project ID or slug.
+func (s *Server) GetProjectGitHubLink(ctx context.Context, projectIDOrSlug string) (model.ProjectGitHubLink, bool, error) {
+	if s == nil || s.store == nil {
+		return model.ProjectGitHubLink{}, false, nil
+	}
+	canonicalProjectID := projectIDOrSlug
+	if s.cfg != nil {
+		canonicalProjectID = s.cfg.ResolveProjectID(projectIDOrSlug)
+	}
+	return s.store.GetProjectGitHubLink(ctx, canonicalProjectID)
+}
+
+// ResolveGitHubFilingAuth resolves outbound GitHub credentials for server-side issue filing (#153).
+// Preference order:
+//  1. Caller's user-to-server OAuth token (auto-refreshed when needed)
+//  2. Shared server user-to-server OAuth token (auto-refreshed when needed)
+//  3. Short-lived GitHub App installation access token (via App RS256 JWT)
+//  4. Optional headless PAT fallback from observe.yaml (github.token / github.token_env)
+func (s *Server) ResolveGitHubFilingAuth(ctx context.Context, actorKey, projectID string) (model.GitHubFilingAuth, error) {
+	if s == nil {
+		return model.GitHubFilingAuth{}, ErrGitHubNotConnected
+	}
+
+	client := s.activeGitHubClient()
+	apiBaseURL := client.APIBaseURL()
+	trimmedActor := strings.TrimSpace(actorKey)
+	if trimmedActor == "" {
+		trimmedActor = model.GitHubActorServer
+	}
+
+	var projectLink model.ProjectGitHubLink
+	var hasProjectLink bool
+	if strings.TrimSpace(projectID) != "" && s.store != nil {
+		var err error
+		projectLink, hasProjectLink, err = s.GetProjectGitHubLink(ctx, projectID)
+		if err != nil {
+			return model.GitHubFilingAuth{}, err
+		}
+	}
+
+	app, err := s.resolveGitHubApp(ctx)
+	if err != nil {
+		return model.GitHubFilingAuth{}, err
+	}
+
+	if app != nil {
+		var fallbackInstallationID int64
+		if hasProjectLink && projectLink.InstallationID > 0 {
+			fallbackInstallationID = projectLink.InstallationID
+		}
+
+		candidateActors := []string{trimmedActor}
+		if trimmedActor != model.GitHubActorServer {
+			candidateActors = append(candidateActors, model.GitHubActorServer)
+		}
+
+		var refreshErr error
+		for _, candidate := range candidateActors {
+			conn, found, connErr := s.ensureFreshGitHubConnection(ctx, candidate, app)
+			if found && conn.InstallationID > 0 && fallbackInstallationID == 0 {
+				fallbackInstallationID = conn.InstallationID
+			}
+			if connErr == nil && found && strings.TrimSpace(conn.AccessToken) != "" {
+				installationID := conn.InstallationID
+				if hasProjectLink && projectLink.InstallationID > 0 {
+					installationID = projectLink.InstallationID
+				}
+				return model.GitHubFilingAuth{
+					Token:          conn.AccessToken,
+					AuthKind:       model.GitHubFilingAuthUserOAuth,
+					UserLogin:      conn.UserLogin,
+					InstallationID: installationID,
+					APIBaseURL:     apiBaseURL,
+				}, nil
+			}
+			if connErr != nil {
+				refreshErr = connErr
+			}
+		}
+
+		if fallbackInstallationID > 0 {
+			instToken, instErr := client.CreateInstallationToken(ctx, app.AppID, app.PrivateKey, fallbackInstallationID)
+			if instErr != nil {
+				if refreshErr != nil {
+					return model.GitHubFilingAuth{}, fmt.Errorf("github oauth refresh failed (%v) and installation token failed: %w", refreshErr, instErr)
+				}
+				return model.GitHubFilingAuth{}, fmt.Errorf("create github installation token: %w", instErr)
+			}
+			return model.GitHubFilingAuth{
+				Token:          instToken.Token,
+				AuthKind:       model.GitHubFilingAuthInstallation,
+				InstallationID: fallbackInstallationID,
+				APIBaseURL:     apiBaseURL,
+			}, nil
+		}
+
+		if refreshErr != nil {
+			return model.GitHubFilingAuth{}, refreshErr
+		}
+	}
+
+	if pat := s.trimmedGitHubPAT(); pat != "" {
+		return model.GitHubFilingAuth{
+			Token:      pat,
+			AuthKind:   model.GitHubFilingAuthPAT,
+			APIBaseURL: apiBaseURL,
+		}, nil
+	}
+
+	return model.GitHubFilingAuth{}, ErrGitHubNotConnected
+}
+
+func (s *Server) listAccessibleRepositoriesForActor(ctx context.Context, actorKey string) ([]model.GitHubRepository, error) {
+	client := s.activeGitHubClient()
+	app, err := s.resolveGitHubApp(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	if app != nil {
+		trimmedActor := strings.TrimSpace(actorKey)
+		if trimmedActor == "" {
+			trimmedActor = model.GitHubActorServer
+		}
+		candidateActors := []string{trimmedActor}
+		if trimmedActor != model.GitHubActorServer {
+			candidateActors = append(candidateActors, model.GitHubActorServer)
+		}
+
+		var (
+			selectedConn model.GitHubConnection
+			foundConn    bool
+			lastErr      error
+		)
+		for _, candidate := range candidateActors {
+			conn, found, connErr := s.ensureFreshGitHubConnection(ctx, candidate, app)
+			if connErr == nil && found {
+				selectedConn = conn
+				foundConn = true
+				break
+			}
+			if found && connErr != nil {
+				lastErr = connErr
+				if selectedConn.InstallationID == 0 && conn.InstallationID > 0 {
+					selectedConn = conn
+				}
+			}
+		}
+
+		if foundConn && selectedConn.InstallationID > 0 {
+			repos, listErr := client.ListUserInstallationRepositories(ctx, selectedConn.AccessToken, selectedConn.InstallationID)
+			if listErr != nil {
+				return nil, listErr
+			}
+			return convertGitHubRepositories(repos), nil
+		}
+		if lastErr != nil {
+			return nil, lastErr
+		}
+	}
+
+	if pat := s.trimmedGitHubPAT(); pat != "" {
+		repos, listErr := client.ListPATRepositories(ctx, pat)
+		if listErr != nil {
+			return nil, listErr
+		}
+		return convertGitHubRepositories(repos), nil
+	}
+
+	return nil, ErrGitHubNotConnected
+}
+
+func convertGitHubRepositories(repos []githubapp.Repository) []model.GitHubRepository {
+	result := make([]model.GitHubRepository, 0, len(repos))
+	for _, repo := range repos {
+		result = append(result, model.GitHubRepository{
+			FullName:       repo.FullName,
+			Owner:          repo.Owner,
+			Name:           repo.Name,
+			Private:        repo.Private,
+			DefaultBranch:  repo.DefaultBranch,
+			HTMLURL:        repo.HTMLURL,
+			InstallationID: repo.InstallationID,
+		})
+	}
+	return result
+}
+
+func (s *Server) resolveRequestBaseURL(request *http.Request) string {
+	if s != nil && s.advertisedURL != "" {
+		return s.advertisedURL
+	}
+	if request == nil {
+		return ""
+	}
+	host := strings.TrimSpace(request.Host)
+	if host == "" {
+		return ""
+	}
+	scheme := "http"
+	if request.TLS != nil || (s != nil && s.queryTLSConfig != nil) {
+		scheme = "https"
+	}
+	normalized, err := config.NormalizeAdvertiseURL(scheme + "://" + host)
+	if err != nil {
+		return ""
+	}
+	return normalized
+}
+
+func (s *Server) humaGitHubAuth(api huma.API, requiredGrant string) func(huma.Context, func(huma.Context)) {
+	return func(ctx huma.Context, next func(huma.Context)) {
+		serveHumaAuth(api, ctx, next, func(requestContext context.Context, authHeader string) authOutcome {
+			return s.authorizeGitHubActor(requestContext, authHeader, requiredGrant)
+		})
+	}
+}
+
+func (s *Server) authorizeGitHubActor(ctx context.Context, authHeader, requiredGrant string) authOutcome {
+	queryToken := s.trimmedQueryToken()
+	adminToken := s.trimmedAdminToken()
+
+	if queryToken == "" && s.isQueryAuthNone() {
+		if token, ok := parseBearerToken(authHeader); ok {
+			if adminToken != "" && constantTimeTokenMatch(token, []byte(adminToken)) {
+				return authOutcome{}
+			}
+			if s.deviceAuth != nil {
+				if outcome := s.authorizeDeviceToken(ctx, token, requiredGrant); outcome.status == 0 {
+					return outcome
+				}
+			}
+		}
+		return authOutcome{}
+	}
+
+	token, ok := parseBearerToken(authHeader)
+	if !ok {
+		return authOutcome{
+			status:          http.StatusUnauthorized,
+			message:         "unauthorized",
+			bearerChallenge: true,
+		}
+	}
+
+	if queryToken != "" && constantTimeTokenMatch(token, []byte(queryToken)) {
+		return authOutcome{}
+	}
+	if adminToken != "" && constantTimeTokenMatch(token, []byte(adminToken)) {
+		return authOutcome{}
+	}
+	return s.authorizeDeviceToken(ctx, token, requiredGrant)
+}
+
+func githubActorFromContext(ctx context.Context) string {
+	if device := deviceFromContext(ctx); device != nil && strings.TrimSpace(device.ID) != "" {
+		return device.ID
+	}
+	return model.GitHubActorServer
+}
+
+func normalizeGitHubLabels(raw []string) ([]string, error) {
+	if len(raw) == 0 {
+		return []string{}, nil
+	}
+	if len(raw) > maxProjectGitHubLabels {
+		return nil, fmt.Errorf("default_labels exceeds maximum of %d items", maxProjectGitHubLabels)
+	}
+	result := make([]string, 0, len(raw))
+	seen := make(map[string]struct{}, len(raw))
+	for _, entry := range raw {
+		trimmed := strings.TrimSpace(entry)
+		if trimmed == "" {
+			return nil, errors.New("default_labels entries must not be empty")
+		}
+		if len(trimmed) > maxGitHubLabelLength {
+			return nil, fmt.Errorf("default_labels entry %q exceeds %d characters", trimmed, maxGitHubLabelLength)
+		}
+		if strings.ContainsAny(trimmed, "\r\n\t\x00") {
+			return nil, errors.New("default_labels entries must not contain control characters")
+		}
+		lower := strings.ToLower(trimmed)
+		if _, duplicate := seen[lower]; duplicate {
+			continue
+		}
+		seen[lower] = struct{}{}
+		result = append(result, trimmed)
+	}
+	return result, nil
+}
+
+func normalizeGitHubAssignees(raw []string) ([]string, error) {
+	if len(raw) == 0 {
+		return []string{}, nil
+	}
+	if len(raw) > maxProjectGitHubAssignees {
+		return nil, fmt.Errorf("default_assignees exceeds maximum of %d items", maxProjectGitHubAssignees)
+	}
+	result := make([]string, 0, len(raw))
+	seen := make(map[string]struct{}, len(raw))
+	for _, entry := range raw {
+		validated, err := githubapp.ValidateGitHubLogin(entry)
+		if err != nil {
+			return nil, fmt.Errorf("default_assignees: %w", err)
+		}
+		lower := strings.ToLower(validated)
+		if _, duplicate := seen[lower]; duplicate {
+			continue
+		}
+		seen[lower] = struct{}{}
+		result = append(result, validated)
+	}
+	return result, nil
+}
+
+func filterInstallationsForApp(installations []githubapp.Installation, app *resolvedGitHubApp) []githubapp.Installation {
+	if app == nil {
+		return nil
+	}
+	filtered := make([]githubapp.Installation, 0, len(installations))
+	for _, inst := range installations {
+		if inst.ID <= 0 {
+			continue
+		}
+		if inst.AppID > 0 && inst.AppID != app.AppID {
+			continue
+		}
+		if inst.AppID == 0 && inst.AppSlug != "" && !strings.EqualFold(inst.AppSlug, app.Slug) {
+			continue
+		}
+		filtered = append(filtered, inst)
+	}
+	slices.SortFunc(filtered, func(a, b githubapp.Installation) int {
+		switch {
+		case a.ID < b.ID:
+			return -1
+		case a.ID > b.ID:
+			return 1
+		default:
+			return 0
+		}
+	})
+	return filtered
+}

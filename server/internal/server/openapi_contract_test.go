@@ -579,6 +579,10 @@ func startPopulatedContractServer(t *testing.T) populatedContractFixture {
 		},
 	}
 
+	fakeGitHub, _ := newFakeGitHubServer(t)
+	testConfig.GitHub.APIBaseURL = fakeGitHub.URL
+	testConfig.GitHub.WebBaseURL = fakeGitHub.URL
+
 	store, err := storage.Open(testConfig.Storage, testConfig.Projects)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = store.Close() })
@@ -948,7 +952,7 @@ func TestOpenAPISpecUpToDate(t *testing.T) {
 			}
 		}
 	}
-	assert.Len(t, operationIDs, 29, "expected all 29 Huma Query API operations in api/openapi.yaml")
+	assert.Len(t, operationIDs, 37, "expected all 37 Huma Query API operations in api/openapi.yaml")
 
 	verifyAllRefsResolve(t, parsedDocument, parsedDocument, "$")
 }
@@ -1855,6 +1859,89 @@ func TestOpenAPIContractLiveResponses(t *testing.T) {
 		assertJSONContract(t, "error-401", http.MethodGet, "/v1/devices", populated.queryBaseURL, "/v1/devices", "", nil, http.StatusUnauthorized)
 		assertJSONContract(t, "error-403", http.MethodGet, "/v1/devices", populated.queryBaseURL, "/v1/devices", populated.queryToken, nil, http.StatusForbidden)
 		assertJSONContract(t, "error-501", http.MethodGet, "/v1/devices", disabledAdminBaseURL, "/v1/devices", disabledAdminCfg.Server.QueryToken, nil, http.StatusNotImplemented)
+	})
+
+	t.Run("GitHub integration and project-to-repo mapping operations", func(t *testing.T) {
+		noRedirectClient := &http.Client{
+			Timeout: 10 * time.Second,
+			CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
+				return http.ErrUseLastResponse
+			},
+		}
+
+		// Empty server: unconfigured status, connect conflict, repositories conflict, unlinked project 404s.
+		emptyStatusHeaders, emptyStatusBody := assertJSONContractWithHeaders(t, "empty", http.MethodGet, "/v1/integrations/github/status", emptyBaseURL, "/v1/integrations/github/status", emptyToken, "", nil, http.StatusOK)
+		assert.Equal(t, "no-store", emptyStatusHeaders.Get("Cache-Control"))
+		var emptyStatus model.GitHubStatus
+		require.NoError(t, json.Unmarshal(emptyStatusBody, &emptyStatus))
+		assert.Equal(t, model.GitHubAuthModeNone, emptyStatus.Mode)
+		assert.False(t, emptyStatus.AppConfigured)
+		assert.False(t, emptyStatus.Connected)
+
+		assertJSONContract(t, "empty", http.MethodPost, "/v1/integrations/github/manifest/start", emptyBaseURL, "/v1/integrations/github/manifest/start", emptyAdminToken, nil, http.StatusCreated)
+		assertJSONContract(t, "empty", http.MethodPost, "/v1/integrations/github/connect", emptyBaseURL, "/v1/integrations/github/connect", emptyToken, nil, http.StatusConflict)
+		assertJSONContract(t, "empty", http.MethodDelete, "/v1/integrations/github/connection", emptyBaseURL, "/v1/integrations/github/connection", emptyToken, nil, http.StatusOK)
+		assertJSONContract(t, "empty", http.MethodGet, "/v1/integrations/github/repositories", emptyBaseURL, "/v1/integrations/github/repositories", emptyToken, nil, http.StatusConflict)
+		assertJSONContract(t, "empty", http.MethodGet, "/v1/projects/{project}/github", emptyBaseURL, "/v1/projects/1/github", emptyToken, nil, http.StatusNotFound)
+		assertJSONContract(t, "empty", http.MethodDelete, "/v1/projects/{project}/github", emptyBaseURL, "/v1/projects/1/github", emptyToken, nil, http.StatusNotFound)
+		assertJSONContract(t, "empty", http.MethodPut, "/v1/projects/{project}/github", emptyBaseURL, "/v1/projects/1/github", emptyToken, []byte(`{"repo":"cafecito-games/observe"}`), http.StatusNotFound)
+
+		// Populated server: manifest bootstrap -> OAuth connect -> status -> repositories -> project link CRUD -> disconnect.
+		manifestHeaders, manifestBody := assertJSONContractWithHeaders(t, "populated", http.MethodPost, "/v1/integrations/github/manifest/start", populated.queryBaseURL, "/v1/integrations/github/manifest/start", populated.adminToken, "application/json", []byte(`{"app_name":"Observe Contract"}`), http.StatusCreated)
+		assert.Equal(t, "no-store", manifestHeaders.Get("Cache-Control"))
+		var manifestStart model.GitHubManifestStartResponse
+		require.NoError(t, json.Unmarshal(manifestBody, &manifestStart))
+		require.NotEmpty(t, manifestStart.State)
+
+		manifestCallbackResp, _ := doGitHubHTTP(t, noRedirectClient, http.MethodGet, populated.queryBaseURL+"/v1/integrations/github/manifest/callback?code=ok&state="+url.QueryEscape(manifestStart.State), "", nil)
+		require.Equal(t, http.StatusOK, manifestCallbackResp.StatusCode)
+
+		connectHeaders, connectBody := assertJSONContractWithHeaders(t, "populated", http.MethodPost, "/v1/integrations/github/connect", populated.queryBaseURL, "/v1/integrations/github/connect", populated.queryToken, "application/json", []byte(`{"mode":"install","return_uri":"observe://github/callback"}`), http.StatusCreated)
+		assert.Equal(t, "no-store", connectHeaders.Get("Cache-Control"))
+		var connectResp model.GitHubConnectResponse
+		require.NoError(t, json.Unmarshal(connectBody, &connectResp))
+		require.NotEmpty(t, connectResp.State)
+
+		oauthCallbackResp, _ := doGitHubHTTP(t, noRedirectClient, http.MethodGet, populated.queryBaseURL+"/v1/integrations/github/callback?code=ok&installation_id=888&state="+url.QueryEscape(connectResp.State), "", nil)
+		require.Equal(t, http.StatusFound, oauthCallbackResp.StatusCode)
+
+		popStatusHeaders, popStatusBody := assertJSONContractWithHeaders(t, "populated", http.MethodGet, "/v1/integrations/github/status", populated.queryBaseURL, "/v1/integrations/github/status", populated.queryToken, "", nil, http.StatusOK)
+		assert.Equal(t, "no-store", popStatusHeaders.Get("Cache-Control"))
+		var popStatus model.GitHubStatus
+		require.NoError(t, json.Unmarshal(popStatusBody, &popStatus))
+		assert.Equal(t, model.GitHubAuthModeApp, popStatus.Mode)
+		assert.True(t, popStatus.AppConfigured)
+		assert.True(t, popStatus.Connected)
+		assert.Equal(t, "octocat", popStatus.UserLogin)
+
+		reposHeaders, reposBody := assertJSONContractWithHeaders(t, "populated", http.MethodGet, "/v1/integrations/github/repositories", populated.queryBaseURL, "/v1/integrations/github/repositories", populated.queryToken, "", nil, http.StatusOK)
+		assert.Equal(t, "no-store", reposHeaders.Get("Cache-Control"))
+		var reposList githubRepositoryListResponse
+		require.NoError(t, json.Unmarshal(reposBody, &reposList))
+		assert.NotEmpty(t, reposList.Repositories)
+
+		putLinkBody := assertJSONContract(t, "populated", http.MethodPut, "/v1/projects/{project}/github", populated.queryBaseURL, "/v1/projects/game-server/github", populated.queryToken, []byte(`{"repo":"cafecito-games/observe","default_labels":["bug"],"default_assignees":["octocat"]}`), http.StatusOK)
+		var linkedProject model.ProjectGitHubLink
+		require.NoError(t, json.Unmarshal(putLinkBody, &linkedProject))
+		assert.Equal(t, "1", linkedProject.ProjectID)
+		assert.Equal(t, "cafecito-games/observe", linkedProject.Repo)
+
+		getLinkBody := assertJSONContract(t, "populated", http.MethodGet, "/v1/projects/{project}/github", populated.queryBaseURL, "/v1/projects/game-server/github", populated.queryToken, nil, http.StatusOK)
+		var fetchedLink model.ProjectGitHubLink
+		require.NoError(t, json.Unmarshal(getLinkBody, &fetchedLink))
+		assert.Equal(t, "cafecito-games/observe", fetchedLink.Repo)
+
+		assertJSONContract(t, "populated", http.MethodDelete, "/v1/projects/{project}/github", populated.queryBaseURL, "/v1/projects/game-server/github", populated.queryToken, nil, http.StatusOK)
+		assertJSONContract(t, "populated", http.MethodDelete, "/v1/integrations/github/connection", populated.queryBaseURL, "/v1/integrations/github/connection", populated.queryToken, nil, http.StatusOK)
+
+		// Error contract checks.
+		assertJSONContract(t, "error-401", http.MethodPost, "/v1/integrations/github/manifest/start", populated.queryBaseURL, "/v1/integrations/github/manifest/start", "", nil, http.StatusUnauthorized)
+		assertJSONContract(t, "error-403", http.MethodPost, "/v1/integrations/github/manifest/start", populated.queryBaseURL, "/v1/integrations/github/manifest/start", populated.queryToken, nil, http.StatusForbidden)
+		assertJSONContract(t, "error-501", http.MethodPost, "/v1/integrations/github/manifest/start", disabledAdminBaseURL, "/v1/integrations/github/manifest/start", disabledAdminCfg.Server.QueryToken, nil, http.StatusNotImplemented)
+		assertJSONContract(t, "error-400", http.MethodPost, "/v1/integrations/github/connect", populated.queryBaseURL, "/v1/integrations/github/connect", populated.queryToken, []byte(`{"return_uri":"https://evil.example"}`), http.StatusBadRequest)
+		assertJSONContract(t, "error-401", http.MethodGet, "/v1/integrations/github/status", populated.queryBaseURL, "/v1/integrations/github/status", "", nil, http.StatusUnauthorized)
+		assertJSONContract(t, "error-400", http.MethodPut, "/v1/projects/{project}/github", populated.queryBaseURL, "/v1/projects/1/github", populated.queryToken, []byte(`{"repo":"invalid"}`), http.StatusBadRequest)
+		assertJSONContract(t, "error-404", http.MethodPut, "/v1/projects/{project}/github", populated.queryBaseURL, "/v1/projects/nonexistent/github", populated.queryToken, []byte(`{"repo":"cafecito-games/observe"}`), http.StatusNotFound)
 	})
 
 	t.Run("every documented OpenAPI operation was validated in both populated and empty shapes", func(t *testing.T) {

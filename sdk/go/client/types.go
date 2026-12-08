@@ -45,6 +45,7 @@ type ProjectSummary struct {
 	Slug           string   `json:"slug"`
 	StripIP        bool     `json:"strip_ip"`
 	AllowedOrigins []string `json:"allowed_origins,omitempty"`
+	GitHubRepo     string   `json:"github_repo,omitempty"`
 }
 
 // MetricNameInfo describes an ingested metric and its known attribute values.

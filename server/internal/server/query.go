@@ -36,6 +36,10 @@ func (s *Server) queryHandler() http.Handler {
 
 	handleQueryOrDeviceFunc("GET /v1/logs/tail", model.DeviceGrantQuery, s.handleTailLogs)
 
+	mux.HandleFunc("GET /v1/integrations/github/manifest/form", s.handleGitHubManifestForm)
+	mux.HandleFunc("GET /v1/integrations/github/manifest/callback", s.handleGitHubManifestCallback)
+	mux.HandleFunc("GET /v1/integrations/github/callback", s.handleGitHubOAuthCallback)
+
 	grafanaHandler := grafana.NewHandler(s.store, s.store.SubscribeLogs)
 	handleQuery("/prom/api/v1/", grafanaHandler)
 	handleQuery("/loki/api/v1/", grafanaHandler)

@@ -617,6 +617,14 @@ func TestQueryOpenAPIMigratedOperations(t *testing.T) {
 		{method: http.MethodDelete, path: "/v1/devices/{id}", operationID: "revokeDevice", tag: "Devices"},
 		{method: http.MethodPost, path: "/v1/devices/push", operationID: "registerDevicePushToken", tag: "Devices"},
 		{method: http.MethodDelete, path: "/v1/devices/push", operationID: "clearDevicePushToken", tag: "Devices"},
+		{method: http.MethodPost, path: "/v1/integrations/github/manifest/start", operationID: "startGitHubManifest", tag: "GitHub"},
+		{method: http.MethodPost, path: "/v1/integrations/github/connect", operationID: "connectGitHub", tag: "GitHub"},
+		{method: http.MethodGet, path: "/v1/integrations/github/status", operationID: "getGitHubStatus", tag: "GitHub"},
+		{method: http.MethodDelete, path: "/v1/integrations/github/connection", operationID: "disconnectGitHub", tag: "GitHub"},
+		{method: http.MethodGet, path: "/v1/integrations/github/repositories", operationID: "listGitHubRepositories", tag: "GitHub"},
+		{method: http.MethodGet, path: "/v1/projects/{project}/github", operationID: "getProjectGitHubLink", tag: "GitHub"},
+		{method: http.MethodPut, path: "/v1/projects/{project}/github", operationID: "putProjectGitHubLink", tag: "GitHub"},
+		{method: http.MethodDelete, path: "/v1/projects/{project}/github", operationID: "deleteProjectGitHubLink", tag: "GitHub"},
 	}
 
 	operationForMethod := func(pathItem *huma.PathItem, method string) *huma.Operation {
