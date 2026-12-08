@@ -1,6 +1,8 @@
 // Copyright (c) 2026 Cafecito Games LLC
 // SPDX-License-Identifier: MIT
 
+// Package checkpoint persists log tailer byte offsets keyed by content
+// fingerprint and file size using atomic temporary-file replacement.
 package checkpoint
 
 import (

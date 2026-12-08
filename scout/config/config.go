@@ -1,6 +1,8 @@
 // Copyright (c) 2026 Cafecito Games LLC
 // SPDX-License-Identifier: MIT
 
+// Package config loads, applies defaults to, and fail-closed validates
+// observe-scout YAML configuration files and environment-referenced secrets.
 package config
 
 import (

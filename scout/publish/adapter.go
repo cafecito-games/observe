@@ -1,6 +1,8 @@
 // Copyright (c) 2026 Cafecito Games LLC
 // SPDX-License-Identifier: MIT
 
+// Package publish adapts scout metric collectors and log tailers to the
+// first-party Observe Go SDK (github.com/cafecito-games/observe/sdk/go).
 package publish
 
 import (

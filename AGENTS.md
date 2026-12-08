@@ -16,19 +16,22 @@
 - `internal/tui/` implements the Bubble Tea interactive TUI (`observe tui` / `observe top`).
 - `internal/server/` wires the split Ingest (`:8080`) and Query (`:8081`) HTTP servers, rate limiting, CORS, and graceful shutdown.
 - `internal/sdkintegration/` holds the black-box round trip that runs the Go SDK as a separate process against a live server and reads every record back through the Query API (`task sdk:integration`).
+- `internal/scoutintegration/` holds the black-box round trip that runs `observe-scout` as a separate process against a live server and reads host metrics, logs, and scraped series back through the Query API (`task scout:integration`).
 - `sdk/go/` is the first-party Go producer SDK: an independently versioned nested module (`github.com/cafecito-games/observe/sdk/go`, tagged `sdk/go/vX.Y.Z`) with no third-party runtime dependencies (`testify` is test-only), no Sentry-named public API, and the envelope wire format confined to its internal `wire` package.
+- `scout/` is the Linux host telemetry agent (`observe-scout`): an independently versioned nested module (`github.com/cafecito-games/observe/scout`, tagged `scout/vX.Y.Z`) containing host collectors (`collect/`), monotonic counter delta tracking (`collect/delta/`), allowlisted Prometheus `/metrics` scraping (`collect/promscrape/`), content-fingerprinted log tailing (`tail/` and `tail/checkpoint/`), `sdk/go` publishing (`publish/`), fail-closed YAML configuration (`config/`), native package assets (`packaging/`), and the Cobra CLI (`cmd/observe-scout/`).
 
 ## Build, Test, and Development Commands
 
 Use Go 1.26 or later, Task, and golangci-lint v2. Run these commands from the repository root.
 
-- `task ci` runs formatting checks, module tidiness, copyright header checks, vet, lint, race tests, and a `CGO_ENABLED=0` build, for both the root module and `sdk/go`.
+- `task ci` runs formatting checks, module tidiness, copyright header checks, vet, lint, race tests, and a `CGO_ENABLED=0` build, for the root module, `sdk/go`, and `scout/`.
 - `task build` compiles all packages with `CGO_ENABLED=0`.
 - `task test` runs the full test suite without caching; `task test:race` runs with `-race`.
 - `task format` formats Go files and tidies module dependencies.
 - `task header:fix` adds missing MIT copyright headers (`Copyright (c) 2026 Cafecito Games LLC` / `SPDX-License-Identifier: MIT`).
-- `task sdk:build`, `sdk:test`, `sdk:test:race`, `sdk:vet`, `sdk:lint`, `sdk:header:check`, and `sdk:tidy:check` operate on `sdk/go` alone, always with `GOWORK=off`. `task sdk:integration` runs the live round trip. Never commit a `go.work` or a parent-to-child `replace` directive.
+- `task sdk:build`, `sdk:test`, `sdk:test:race`, `sdk:vet`, `sdk:lint`, `sdk:header:check`, and `sdk:tidy:check` operate on `sdk/go` alone, always with `GOWORK=off`. `task sdk:integration` runs the live round trip.
+- `task scout:build`, `scout:test`, `scout:test:race`, `scout:vet`, `scout:lint`, `scout:header:check`, and `scout:tidy:check` operate on `scout/` alone, always with `GOWORK=off`. `task scout:integration` runs the live round trip. Never commit a `go.work` or a parent-to-child `replace` directive.
 
 ## Coding Style and Naming
 
-Use tabs for Go indentation and standard Go naming. Use MixedCaps for identifiers, avoid uncommon abbreviations in variable names, and document exported symbols in `pkg/` and `sdk/go`. Every Go file must begin with the standard Cafecito Games LLC MIT license header. Keep all runtime code `CGO_ENABLED=0` pure Go.
+Use tabs for Go indentation and standard Go naming. Use MixedCaps for identifiers, avoid uncommon abbreviations in variable names, and document exported symbols in `pkg/`, `sdk/go`, and `scout/`. Every Go file must begin with the standard Cafecito Games LLC MIT license header. Keep all runtime code `CGO_ENABLED=0` pure Go.
