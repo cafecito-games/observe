@@ -97,7 +97,18 @@ func (r *fileReader) openHandle(id checkpoint.Identity, resumeFromStore bool) er
 
 	startOffset := int64(0)
 	if resumeFromStore && r.store != nil {
-		if stored, found := r.store.Offset(id); found {
+		var (
+			stored int64
+			found  bool
+		)
+		if verifiedStore, ok := r.store.(interface {
+			OffsetForFile(path string, id checkpoint.Identity) (int64, bool)
+		}); ok {
+			stored, found = verifiedStore.OffsetForFile(r.path, id)
+		} else {
+			stored, found = r.store.Offset(id)
+		}
+		if found {
 			if id.Truncated(stored) {
 				r.warn(fmt.Sprintf("source %q file %q truncated (stored offset %d > size %d); resetting to 0", r.source.name, r.path, stored, id.Size))
 				startOffset = 0

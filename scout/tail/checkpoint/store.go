@@ -92,6 +92,11 @@ type entryKey struct {
 	size        int64
 }
 
+type entryState struct {
+	offset     int64
+	anchorHash string
+}
+
 type persistedState struct {
 	Version          int              `json:"version"`
 	FingerprintBytes int              `json:"fingerprint_bytes"`
@@ -102,6 +107,7 @@ type persistedEntry struct {
 	Fingerprint string `json:"fingerprint"`
 	Size        int64  `json:"size"`
 	Offset      int64  `json:"offset"`
+	AnchorHash  string `json:"anchor_hash,omitempty"`
 }
 
 // FileStore is a concurrency-safe, JSON-backed Store that persists checkpoints
@@ -114,7 +120,7 @@ type FileStore struct {
 	now              func() time.Time
 
 	mu       sync.RWMutex
-	entries  map[entryKey]int64
+	entries  map[entryKey]entryState
 	warnings []string
 
 	// saveMu serializes Save calls so concurrent saves cannot race on rename
@@ -159,7 +165,7 @@ func Open(path string, fingerprintBytes int, opts ...Option) (*FileStore, error)
 		fingerprintBytes: fingerprintBytes,
 		ops:              cfg.ops,
 		now:              cfg.now,
-		entries:          make(map[entryKey]int64),
+		entries:          make(map[entryKey]entryState),
 	}
 
 	emitWarning := func(message string) {
@@ -198,7 +204,7 @@ func Open(path string, fingerprintBytes int, opts ...Option) (*FileStore, error)
 	return store, nil
 }
 
-func decodePersistedState(data []byte, expectedFingerprintBytes int) (map[entryKey]int64, error) {
+func decodePersistedState(data []byte, expectedFingerprintBytes int) (map[entryKey]entryState, error) {
 	if len(bytes.TrimSpace(data)) == 0 {
 		return nil, errors.New("checkpoint file is empty")
 	}
@@ -231,7 +237,7 @@ func decodePersistedState(data []byte, expectedFingerprintBytes int) (map[entryK
 		return nil, errors.New("missing entries list")
 	}
 
-	entries := make(map[entryKey]int64, len(state.Entries))
+	entries := make(map[entryKey]entryState, len(state.Entries))
 	for _, entry := range state.Entries {
 		if strings.TrimSpace(entry.Fingerprint) == "" {
 			return nil, errors.New("empty fingerprint")
@@ -246,11 +252,20 @@ func decodePersistedState(data []byte, expectedFingerprintBytes int) (map[entryK
 		if entry.Offset < 0 {
 			return nil, fmt.Errorf("negative offset %d for fingerprint %q", entry.Offset, entry.Fingerprint)
 		}
+		if entry.AnchorHash != "" {
+			decodedAnchor, anchorErr := hex.DecodeString(entry.AnchorHash)
+			if anchorErr != nil || len(decodedAnchor) != sha256.Size {
+				return nil, fmt.Errorf("invalid anchor_hash %q for fingerprint %q", entry.AnchorHash, entry.Fingerprint)
+			}
+		}
 		key := entryKey{fingerprint: entry.Fingerprint, size: entry.Size}
 		if _, duplicate := entries[key]; duplicate {
 			return nil, fmt.Errorf("duplicate entry for fingerprint %q and size %d", entry.Fingerprint, entry.Size)
 		}
-		entries[key] = entry.Offset
+		entries[key] = entryState{
+			offset:     entry.Offset,
+			anchorHash: entry.AnchorHash,
+		}
 	}
 
 	return entries, nil
@@ -265,14 +280,14 @@ func (s *FileStore) renameAside() (string, error) {
 	return backupPath, nil
 }
 
-// Offset returns the stored byte offset for id, if present.
+// Offset returns the stored byte offset for the exact (Fingerprint, Size)
+// identity, if present. Non-exact size matches fail closed and return (0, false)
+// so a replacement file sharing an opening prefix can never inherit another
+// file's offset and silently skip log records.
 //
-// An exact (Fingerprint, Size) match is always preferred. When a tracked file
-// grew while scout was stopped, Offset also resumes from an unambiguous single
-// stored entry for id.Fingerprint whose recorded size and offset are both <=
-// id.Size. If multiple entries share the fingerprint (ambiguous same-prefix
-// files) or the file shrank (truncated), Offset fails closed and returns
-// (0, false).
+// Callers that have the file path available should use OffsetForFile to also
+// support content-verified resume when a tracked file grew while scout was
+// stopped.
 func (s *FileStore) Offset(id Identity) (int64, bool) {
 	if id.Fingerprint == "" || id.Size < 0 {
 		return 0, false
@@ -281,41 +296,65 @@ func (s *FileStore) Offset(id Identity) (int64, bool) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 
-	if offset, ok := s.entries[entryKey{fingerprint: id.Fingerprint, size: id.Size}]; ok {
-		return offset, true
+	entry, ok := s.entries[entryKey{fingerprint: id.Fingerprint, size: id.Size}]
+	if !ok {
+		return 0, false
+	}
+	return entry.offset, true
+}
+
+// OffsetForFile returns the stored byte offset for id at path.
+//
+// An exact (Fingerprint, Size) match is always checked first. If the file grew
+// while scout was stopped (id.Size > stored size), OffsetForFile checks stored
+// entries with the same Fingerprint that carry a content anchor hash ending at
+// their recorded offset, verifying that path's bytes at [max(0, offset-window),
+// offset) match the stored anchor hash before resuming. A same-prefix
+// replacement file with different content fails the anchor check and returns
+// (0, false) so no records are silently skipped.
+func (s *FileStore) OffsetForFile(path string, id Identity) (int64, bool) {
+	if id.Fingerprint == "" || id.Size < 0 {
+		return 0, false
 	}
 
-	var (
-		matchedOffset int64
-		matchCount    int
-	)
-	for key, offset := range s.entries {
+	s.mu.RLock()
+	if entry, ok := s.entries[entryKey{fingerprint: id.Fingerprint, size: id.Size}]; ok {
+		s.mu.RUnlock()
+		return entry.offset, true
+	}
+
+	var candidates []entryState
+	for key, entry := range s.entries {
 		if key.fingerprint != id.Fingerprint {
 			continue
 		}
-		matchCount++
-		if matchCount > 1 {
-			return 0, false
+		if entry.anchorHash == "" || key.size > id.Size || entry.offset <= 0 || entry.offset > id.Size {
+			continue
 		}
-		if key.size <= id.Size && offset <= id.Size {
-			matchedOffset = offset
-		} else {
-			return 0, false
-		}
+		candidates = append(candidates, entry)
 	}
-	if matchCount == 1 {
-		return matchedOffset, true
+	s.mu.RUnlock()
+
+	if len(candidates) == 0 || strings.TrimSpace(path) == "" {
+		return 0, false
+	}
+
+	// Prefer the highest verified offset if multiple historical sizes exist.
+	slices.SortFunc(candidates, func(a, b entryState) int {
+		return cmp.Compare(b.offset, a.offset)
+	})
+
+	for _, candidate := range candidates {
+		hash, ok := computeAnchorHash(path, id.Fingerprint, candidate.offset, s.fingerprintBytes)
+		if ok && hash == candidate.anchorHash {
+			return candidate.offset, true
+		}
 	}
 	return 0, false
 }
 
 // Record stores offset for id in memory. Changes are persisted to disk when
 // Save is called. Empty identities and negative sizes or offsets are ignored.
-//
-// When recording an unambiguous growth update for a single tracked file
-// (same fingerprint, strictly larger size, and non-decreasing offset), the
-// prior size entry is replaced in place so growing log files do not accumulate
-// stale entries.
 func (s *FileStore) Record(id Identity, offset int64) {
 	if id.Fingerprint == "" || id.Size < 0 || offset < 0 {
 		return
@@ -324,26 +363,82 @@ func (s *FileStore) Record(id Identity, offset int64) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	var (
-		priorKey     entryKey
-		priorMatches int
-	)
-	for existingKey, existingOffset := range s.entries {
-		if existingKey.fingerprint == id.Fingerprint && existingKey.size != id.Size {
-			if existingKey.size < id.Size && existingOffset <= offset {
-				priorKey = existingKey
-				priorMatches++
-			} else {
-				priorMatches = -1
-				break
-			}
-		}
+	key := entryKey{fingerprint: id.Fingerprint, size: id.Size}
+	existing := s.entries[key]
+	if existing.offset == offset {
+		return
 	}
-	if priorMatches == 1 {
-		delete(s.entries, priorKey)
+	s.entries[key] = entryState{offset: offset}
+}
+
+// RecordForFile stores offset for id along with a content anchor hash computed
+// from path at [max(0, offset-fingerprintBytes), offset) after confirming path
+// still matches id.Fingerprint. This enables OffsetForFile to resume safely
+// across restarts when a file grows while still rejecting same-prefix
+// replacement files.
+func (s *FileStore) RecordForFile(path string, id Identity, offset int64) {
+	if id.Fingerprint == "" || id.Size < 0 || offset < 0 {
+		return
 	}
 
-	s.entries[entryKey{fingerprint: id.Fingerprint, size: id.Size}] = offset
+	var anchorHash string
+	if offset > 0 && strings.TrimSpace(path) != "" {
+		if hash, ok := computeAnchorHash(path, id.Fingerprint, offset, s.fingerprintBytes); ok {
+			anchorHash = hash
+		}
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	s.entries[entryKey{fingerprint: id.Fingerprint, size: id.Size}] = entryState{
+		offset:     offset,
+		anchorHash: anchorHash,
+	}
+}
+
+// computeAnchorHash verifies that path is a regular file whose opening
+// fingerprintBytes hash to expectedFingerprint, then returns the SHA-256 hex
+// digest of bytes [max(0, offset-fingerprintBytes), offset).
+func computeAnchorHash(path, expectedFingerprint string, offset int64, fingerprintBytes int) (string, bool) {
+	if offset <= 0 || fingerprintBytes <= 0 || expectedFingerprint == "" {
+		return "", false
+	}
+
+	file, err := os.Open(path)
+	if err != nil {
+		return "", false
+	}
+	defer func() {
+		_ = file.Close()
+	}()
+
+	info, err := file.Stat()
+	if err != nil || !info.Mode().IsRegular() {
+		return "", false
+	}
+	if info.Size() < int64(fingerprintBytes) || info.Size() < offset {
+		return "", false
+	}
+
+	prefixHasher := sha256.New()
+	if copied, err := io.CopyN(prefixHasher, file, int64(fingerprintBytes)); err != nil || copied != int64(fingerprintBytes) {
+		return "", false
+	}
+	if hex.EncodeToString(prefixHasher.Sum(nil)) != expectedFingerprint {
+		return "", false
+	}
+
+	start := max(offset-int64(fingerprintBytes), 0)
+	length := offset - start
+	if _, err := file.Seek(start, io.SeekStart); err != nil {
+		return "", false
+	}
+	anchorHasher := sha256.New()
+	if copied, err := io.CopyN(anchorHasher, file, length); err != nil || copied != length {
+		return "", false
+	}
+	return hex.EncodeToString(anchorHasher.Sum(nil)), true
 }
 
 // Prune removes stored identities whose exact (Fingerprint, Size) pair is not
@@ -460,11 +555,12 @@ func (s *FileStore) snapshot() persistedState {
 	defer s.mu.RUnlock()
 
 	entries := make([]persistedEntry, 0, len(s.entries))
-	for key, offset := range s.entries {
+	for key, entry := range s.entries {
 		entries = append(entries, persistedEntry{
 			Fingerprint: key.fingerprint,
 			Size:        key.size,
-			Offset:      offset,
+			Offset:      entry.offset,
+			AnchorHash:  entry.anchorHash,
 		})
 	}
 	slices.SortFunc(entries, func(a, b persistedEntry) int {
