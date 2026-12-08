@@ -115,13 +115,15 @@ func TestCounterCollectorsHoldNoPreviousValueState(t *testing.T) {
 	netReaderType := reflect.TypeFor[collect.NetworkReader]()
 	stringSetType := reflect.TypeFor[map[string]struct{}]()
 	stringSliceType := reflect.TypeFor[[]string]()
+	mutexType := reflect.TypeFor[sync.Mutex]()
 
 	diskType := reflect.TypeFor[collect.DiskCollector]()
 	for field := range diskType.Fields() {
 		allowed := field.Type == trackerType ||
 			field.Type == stringSetType ||
 			field.Type == durationType ||
-			field.Type == diskReaderType
+			field.Type == diskReaderType ||
+			field.Type == mutexType
 		assert.Truef(t, allowed, "DiskCollector has unexpected state field %q of type %s", field.Name, field.Type)
 	}
 
@@ -551,6 +553,65 @@ func TestDiskCollectorMountpointFailureAndHangingNFS(t *testing.T) {
 		_, found := sink.Find(collect.MetricDiskUsedBytes, map[string]string{"mountpoint": badMount})
 		assert.Falsef(t, found, "failed/hanging mountpoint %s must not publish", badMount)
 	}
+}
+
+func TestDiskCollectorHungMountDoesNotLeakGoroutinesAcrossTicks(t *testing.T) {
+	release := make(chan struct{})
+	var hungCalls atomic.Int32
+	unblocked := make(chan struct{})
+
+	reader := &fakeDiskReader{
+		partitions: []disk.PartitionStat{
+			{Device: "/dev/sda1", Mountpoint: "/", Fstype: "ext4"},
+			{Device: "nfs:/stuck", Mountpoint: "/mnt/stuck", Fstype: "nfs4"},
+		},
+		usageFn: func(_ context.Context, path string) (*disk.UsageStat, error) {
+			if path == "/mnt/stuck" {
+				// Deliberately ignore ctx, mirroring Linux gopsutil unix.Statfs.
+				if hungCalls.Add(1) == 1 {
+					<-release
+					close(unblocked)
+				}
+				return &disk.UsageStat{Path: path, Total: 4000, Used: 1000, UsedPercent: 25.0}, nil
+			}
+			return &disk.UsageStat{Path: path, Total: 2000, Used: 500, UsedPercent: 25.0}, nil
+		},
+		ioCounters: map[string]disk.IOCountersStat{},
+	}
+
+	collector, err := collect.NewDiskCollector(collect.DiskConfig{
+		Tracker:      delta.New(),
+		MountTimeout: 20 * time.Millisecond,
+		Reader:       reader,
+	})
+	require.NoError(t, err)
+
+	sink := collect.NewRecordingSink()
+
+	// Run 5 ticks while /mnt/stuck is blocked: only one Usage call must be launched.
+	for range 5 {
+		sink.Reset()
+		collectErr := collector.Collect(context.Background(), sink)
+		require.Error(t, collectErr)
+		_, ok := sink.Find(collect.MetricDiskUsedBytes, map[string]string{"mountpoint": "/"})
+		assert.True(t, ok, "healthy mount must still publish on every tick")
+		_, stuckFound := sink.Find(collect.MetricDiskUsedBytes, map[string]string{"mountpoint": "/mnt/stuck"})
+		assert.False(t, stuckFound)
+	}
+	assert.Equal(t, int32(1), hungCalls.Load(), "permanently hung mount must not launch a new goroutine on subsequent ticks")
+
+	// Unblock the original call and wait for its in-flight marker to clear.
+	close(release)
+	<-unblocked
+
+	require.Eventually(t, func() bool {
+		sink.Reset()
+		if err := collector.Collect(context.Background(), sink); err != nil {
+			return false
+		}
+		_, ok := sink.Find(collect.MetricDiskUsedBytes, map[string]string{"mountpoint": "/mnt/stuck"})
+		return ok
+	}, time.Second, 10*time.Millisecond, "mountpoint must recover once blocked Usage call finishes")
 }
 
 func TestDiskCollectorZeroCapacityMountpoint(t *testing.T) {

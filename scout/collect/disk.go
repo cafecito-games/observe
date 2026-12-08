@@ -11,6 +11,7 @@ import (
 	"math"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/shirou/gopsutil/v4/disk"
@@ -81,6 +82,9 @@ type DiskCollector struct {
 	ignoreFSTypes map[string]struct{}
 	mountTimeout  time.Duration
 	reader        DiskReader
+
+	inFlightMu sync.Mutex
+	inFlight   map[string]struct{}
 }
 
 // NewDiskCollector validates cfg and constructs a DiskCollector.
@@ -115,6 +119,7 @@ func NewDiskCollector(cfg DiskConfig) (*DiskCollector, error) {
 		ignoreFSTypes: ignoreFSTypes,
 		mountTimeout:  mountTimeout,
 		reader:        reader,
+		inFlight:      make(map[string]struct{}),
 	}, nil
 }
 
@@ -188,6 +193,17 @@ func (c *DiskCollector) collectUsage(ctx context.Context, sink Sink) error {
 }
 
 func (c *DiskCollector) readUsageWithTimeout(ctx context.Context, mountpoint string) (*disk.UsageStat, error) {
+	c.inFlightMu.Lock()
+	if _, active := c.inFlight[mountpoint]; active {
+		c.inFlightMu.Unlock()
+		return nil, fmt.Errorf("disk: usage for %q: previous call still in flight", mountpoint)
+	}
+	if c.inFlight == nil {
+		c.inFlight = make(map[string]struct{})
+	}
+	c.inFlight[mountpoint] = struct{}{}
+	c.inFlightMu.Unlock()
+
 	mountCtx, cancel := context.WithTimeout(ctx, c.mountTimeout)
 	defer cancel()
 
@@ -198,6 +214,11 @@ func (c *DiskCollector) readUsageWithTimeout(ctx context.Context, mountpoint str
 
 	resultCh := make(chan usageResult, 1)
 	go func() {
+		defer func() {
+			c.inFlightMu.Lock()
+			delete(c.inFlight, mountpoint)
+			c.inFlightMu.Unlock()
+		}()
 		stat, err := c.reader.Usage(mountCtx, mountpoint)
 		resultCh <- usageResult{stat: stat, err: err}
 	}()
