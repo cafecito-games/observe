@@ -40,6 +40,9 @@ func (s *Server) queryHandler() http.Handler {
 	handleQueryOrDeviceFunc := func(pattern, requiredGrant string, handler http.HandlerFunc) {
 		mux.Handle(pattern, s.queryOrDeviceAuthMiddleware(requiredGrant, handler))
 	}
+	handleDeviceOnlyFunc := func(pattern, requiredGrant string, handler http.HandlerFunc) {
+		mux.Handle(pattern, s.deviceOnlyAuthMiddleware(requiredGrant, handler))
+	}
 	handleQueryOrAdminFunc := func(pattern string, handler http.HandlerFunc) {
 		mux.Handle(pattern, s.queryOrAdminAuthMiddleware(handler))
 	}
@@ -71,6 +74,8 @@ func (s *Server) queryHandler() http.Handler {
 	handleQueryOrAdminFunc("GET /v1/alerts/notifiers", s.handleListAlertNotifiers)
 	handleAdminFunc("POST /v1/enroll", s.handleCreateEnrollCode)
 	mux.HandleFunc("POST /v1/enroll/claim", s.handleClaimEnrollCode)
+	handleDeviceOnlyFunc("POST /v1/devices/push", model.DeviceGrantAlertPush, s.handlePostDevicePush)
+	handleDeviceOnlyFunc("DELETE /v1/devices/push", model.DeviceGrantAlertPush, s.handleDeleteDevicePush)
 
 	grafanaHandler := grafana.NewHandler(s.store, s.store.SubscribeLogs)
 	handleQuery("/prom/api/v1/", grafanaHandler)

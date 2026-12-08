@@ -666,7 +666,159 @@ func TestEnrollStoreDevicePushColumnsAndReadOnlyArchiveMode(t *testing.T) {
 
 	require.ErrorIs(t, archiveStore.RevokeDevice(ctx, claimed.Device.ID), ErrReadOnly)
 	require.ErrorIs(t, archiveStore.TouchDevice(ctx, claimed.Device.ID), ErrReadOnly)
+	require.ErrorIs(t, archiveStore.SetDevicePushToken(ctx, claimed.Device.ID, "tok", model.PushEnvironmentProduction), ErrReadOnly)
+	require.ErrorIs(t, archiveStore.ClearDevicePushToken(ctx, claimed.Device.ID), ErrReadOnly)
+
+	archiveTargets, err := archiveStore.ListActivePushTargets(ctx)
+	require.NoError(t, err)
+	assert.Empty(t, archiveTargets)
 
 	_, err = archiveStore.PruneExpiredCodes(ctx)
 	require.ErrorIs(t, err, ErrReadOnly)
+}
+
+func TestEnrollStoreDevicePushLifecycleAndRevocation(t *testing.T) {
+	store := openTestStore(t, nil)
+	clock := newTestClock(time.Date(2026, 12, 8, 13, 0, 0, 0, time.UTC))
+	store.nowFunc = clock.Now
+	ctx := context.Background()
+
+	var enrollStore model.EnrollStore = store
+
+	initialTargets, err := enrollStore.ListActivePushTargets(ctx)
+	require.NoError(t, err)
+	assert.NotNil(t, initialTargets)
+	assert.Empty(t, initialTargets)
+
+	firstCode, err := enrollStore.CreateCode(ctx, "oncall", model.DefaultDeviceGrants(), 5*time.Minute)
+	require.NoError(t, err)
+	firstDevice, err := enrollStore.ClaimCode(ctx, firstCode.Code, "Primary Phone")
+	require.NoError(t, err)
+
+	clock.Advance(5 * time.Second)
+	secondCode, err := enrollStore.CreateCode(ctx, "backup", model.DefaultDeviceGrants(), 5*time.Minute)
+	require.NoError(t, err)
+	secondDevice, err := enrollStore.ClaimCode(ctx, secondCode.Code, "Backup iPad")
+	require.NoError(t, err)
+
+	clock.Advance(5 * time.Second)
+	thirdCode, err := enrollStore.CreateCode(ctx, "no-push", model.DefaultDeviceGrants(), 5*time.Minute)
+	require.NoError(t, err)
+	thirdDevice, err := enrollStore.ClaimCode(ctx, thirdCode.Code, "Unregistered Phone")
+	require.NoError(t, err)
+
+	// Register push tokens in both environments.
+	require.NoError(t, enrollStore.SetDevicePushToken(ctx, firstDevice.Device.ID, "apns-first-sandbox", model.PushEnvironmentSandbox))
+	require.NoError(t, enrollStore.SetDevicePushToken(ctx, secondDevice.Device.ID, "apns-second-prod", model.PushEnvironmentProduction))
+
+	// Idempotent re-registration with identical token and environment succeeds.
+	require.NoError(t, enrollStore.SetDevicePushToken(ctx, firstDevice.Device.ID, "apns-first-sandbox", model.PushEnvironmentSandbox))
+
+	// Updating replaces both token and environment.
+	require.NoError(t, enrollStore.SetDevicePushToken(ctx, firstDevice.Device.ID, "apns-first-prod", model.PushEnvironmentProduction))
+
+	targets, err := enrollStore.ListActivePushTargets(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, []model.PushTarget{
+		{
+			DeviceID:        secondDevice.Device.ID,
+			PushToken:       "apns-second-prod",
+			PushEnvironment: model.PushEnvironmentProduction,
+		},
+		{
+			DeviceID:        firstDevice.Device.ID,
+			PushToken:       "apns-first-prod",
+			PushEnvironment: model.PushEnvironmentProduction,
+		},
+	}, targets)
+
+	// LookupDeviceByToken reflects the updated push fields and excludes the unregistered device from push targets.
+	lookedUpFirst, err := enrollStore.LookupDeviceByToken(ctx, firstDevice.Token)
+	require.NoError(t, err)
+	assert.Equal(t, "apns-first-prod", lookedUpFirst.PushToken)
+	assert.Equal(t, model.PushEnvironmentProduction, lookedUpFirst.PushEnvironment)
+
+	lookedUpThird, err := enrollStore.LookupDeviceByToken(ctx, thirdDevice.Token)
+	require.NoError(t, err)
+	assert.Empty(t, lookedUpThird.PushToken)
+	assert.Empty(t, lookedUpThird.PushEnvironment)
+
+	// Revoking a device MUST immediately exclude its push token from ListActivePushTargets
+	// and forbid subsequent SetDevicePushToken updates.
+	require.NoError(t, enrollStore.RevokeDevice(ctx, secondDevice.Device.ID))
+	targets, err = enrollStore.ListActivePushTargets(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, []model.PushTarget{
+		{
+			DeviceID:        firstDevice.Device.ID,
+			PushToken:       "apns-first-prod",
+			PushEnvironment: model.PushEnvironmentProduction,
+		},
+	}, targets)
+
+	err = enrollStore.SetDevicePushToken(ctx, secondDevice.Device.ID, "apns-revoked-attempt", model.PushEnvironmentSandbox)
+	require.ErrorIs(t, err, ErrDeviceNotFound)
+
+	// ClearDevicePushToken works on revoked devices (for APNs unregistered feedback cleanup) and is idempotent.
+	require.NoError(t, enrollStore.ClearDevicePushToken(ctx, secondDevice.Device.ID))
+	require.NoError(t, enrollStore.ClearDevicePushToken(ctx, secondDevice.Device.ID))
+
+	// ClearDevicePushToken on an active device sets both columns to SQL NULL and is idempotent.
+	require.NoError(t, enrollStore.ClearDevicePushToken(ctx, firstDevice.Device.ID))
+	require.NoError(t, enrollStore.ClearDevicePushToken(ctx, firstDevice.Device.ID))
+
+	var storedToken, storedEnvironment sql.NullString
+	require.NoError(t, store.metaReadDB.QueryRowContext(ctx, `
+		SELECT push_token, push_environment
+		FROM devices
+		WHERE id = ?
+	`, firstDevice.Device.ID).Scan(&storedToken, &storedEnvironment))
+	assert.False(t, storedToken.Valid)
+	assert.False(t, storedEnvironment.Valid)
+
+	targets, err = enrollStore.ListActivePushTargets(ctx)
+	require.NoError(t, err)
+	assert.Empty(t, targets)
+
+	// Fail-closed input validation.
+	require.ErrorIs(t, enrollStore.SetDevicePushToken(ctx, "", "apns-tok", model.PushEnvironmentSandbox), ErrDeviceNotFound)
+	require.ErrorIs(t, enrollStore.SetDevicePushToken(ctx, "dev_does_not_exist", "apns-tok", model.PushEnvironmentSandbox), ErrDeviceNotFound)
+	require.ErrorIs(t, enrollStore.ClearDevicePushToken(ctx, ""), ErrDeviceNotFound)
+	require.ErrorIs(t, enrollStore.ClearDevicePushToken(ctx, "dev_does_not_exist"), ErrDeviceNotFound)
+
+	for _, invalidToken := range []string{
+		"",
+		"   ",
+		" leading",
+		"trailing ",
+		"middle space",
+		"line\nbreak",
+		strings.Repeat("a", model.MaxPushTokenLength+1),
+	} {
+		err = enrollStore.SetDevicePushToken(ctx, firstDevice.Device.ID, invalidToken, model.PushEnvironmentSandbox)
+		require.ErrorIs(t, err, ErrInvalidPushToken, "token=%q", invalidToken)
+	}
+
+	for _, invalidEnvironment := range []string{"", " ", "dev", "staging", "SANDBOX", "PRODUCTION", " sandbox "} {
+		err = enrollStore.SetDevicePushToken(ctx, firstDevice.Device.ID, "valid-apns-token", invalidEnvironment)
+		require.ErrorIs(t, err, ErrInvalidPushEnvironment, "environment=%q", invalidEnvironment)
+	}
+
+	// Legacy or malformed database rows with empty token or invalid environment are excluded from push targets.
+	_, err = store.metaWriteDB.ExecContext(ctx, `
+		UPDATE devices
+		SET push_token = '', push_environment = 'production'
+		WHERE id = ?
+	`, firstDevice.Device.ID)
+	require.NoError(t, err)
+	_, err = store.metaWriteDB.ExecContext(ctx, `
+		UPDATE devices
+		SET push_token = 'legacy-token', push_environment = 'invalid-env'
+		WHERE id = ?
+	`, thirdDevice.Device.ID)
+	require.NoError(t, err)
+
+	targets, err = enrollStore.ListActivePushTargets(ctx)
+	require.NoError(t, err)
+	assert.Empty(t, targets)
 }

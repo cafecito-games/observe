@@ -587,6 +587,48 @@ func (c *Client) ClaimEnrollCode(ctx context.Context, code, displayName string) 
 	}, nil
 }
 
+// RegisterPushToken registers or updates the calling enrolled device's APNs push token
+// and environment ("sandbox" or "production") via POST /v1/devices/push.
+func (c *Client) RegisterPushToken(ctx context.Context, pushToken, environment string) (model.DevicePushResponse, error) {
+	if strings.TrimSpace(pushToken) == "" {
+		return model.DevicePushResponse{}, errors.New("observe client: push token is required (use ClearPushToken to unregister)")
+	}
+	return c.postDevicePush(ctx, model.DevicePushRequest{
+		PushToken:   pushToken,
+		Environment: environment,
+	})
+}
+
+// ClearPushToken clears the calling enrolled device's APNs push token registration
+// via POST /v1/devices/push.
+func (c *Client) ClearPushToken(ctx context.Context) error {
+	_, err := c.postDevicePush(ctx, model.DevicePushRequest{
+		PushToken: "",
+	})
+	return err
+}
+
+func (c *Client) postDevicePush(ctx context.Context, request model.DevicePushRequest) (model.DevicePushResponse, error) {
+	payload, err := json.Marshal(request)
+	if err != nil {
+		return model.DevicePushResponse{}, fmt.Errorf("encode device push request: %w", err)
+	}
+
+	body, err := c.doReadAll(ctx, http.MethodPost, "/v1/devices/push", nil, bytes.NewReader(payload))
+	if err != nil {
+		return model.DevicePushResponse{}, err
+	}
+	if len(bytes.TrimSpace(body)) == 0 {
+		return model.DevicePushResponse{}, nil
+	}
+
+	var response model.DevicePushResponse
+	if err := json.Unmarshal(body, &response); err != nil {
+		return model.DevicePushResponse{}, fmt.Errorf("decode response /v1/devices/push: %w", err)
+	}
+	return response, nil
+}
+
 func encodeLogQuery(query model.LogQuery) url.Values {
 	params := url.Values{}
 	if query.Project != "" {
