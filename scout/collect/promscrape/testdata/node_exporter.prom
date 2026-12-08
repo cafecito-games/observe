@@ -1,0 +1,29 @@
+# HELP node_load1 1m load average.
+# TYPE node_load1 gauge
+node_load1 0.42
+# HELP node_memory_MemAvailable_bytes Memory information field MemAvailable_bytes.
+# TYPE node_memory_MemAvailable_bytes gauge
+node_memory_MemAvailable_bytes 1.073741824e+09
+# HELP node_network_receive_bytes_total Network device statistic receive_bytes.
+# TYPE node_network_receive_bytes_total counter
+node_network_receive_bytes_total{device="eth0",instance="box1"} 500000
+node_network_receive_bytes_total{device="lo",instance="box1"} 12000
+# HELP node_scrape_collector_duration_seconds node_exporter: Duration of a collector scrape.
+# TYPE node_scrape_collector_duration_seconds histogram
+node_scrape_collector_duration_seconds_bucket{collector="cpu",le="0.005"} 10
+node_scrape_collector_duration_seconds_bucket{collector="cpu",le="+Inf"} 12
+node_scrape_collector_duration_seconds_sum{collector="cpu"} 0.08
+node_scrape_collector_duration_seconds_count{collector="cpu"} 12
+# HELP go_gc_duration_seconds A summary of the pause duration of garbage collection cycles.
+# TYPE go_gc_duration_seconds summary
+go_gc_duration_seconds{quantile="0"} 1.2e-05
+go_gc_duration_seconds{quantile="0.5"} 3.4e-05
+go_gc_duration_seconds{quantile="1"} 9.8e-05
+go_gc_duration_seconds_sum 15.25
+go_gc_duration_seconds_count 100
+# HELP node_untyped_custom Example untyped series
+# TYPE node_untyped_custom untyped
+node_untyped_custom{device="eth0"} 7
+# HELP node_excluded_metric Metric outside allowlist
+# TYPE node_excluded_metric gauge
+node_excluded_metric{device="eth0"} 999

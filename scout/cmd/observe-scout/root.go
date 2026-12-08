@@ -156,6 +156,7 @@ func (app *cliApp) newRootCommand() *cobra.Command {
 
 	root.AddCommand(
 		app.newRunCommand(),
+		app.newScrapeCommand(),
 		app.newValidateCommand(),
 		app.newVersionCommand(),
 	)

@@ -368,8 +368,24 @@ func validateScrapeTargets(targets []ScrapeConfig) error {
 			return fmt.Errorf("metrics.scrape[%d].allow (%s) must not be empty; implicit scrape-all is not allowed", i, name)
 		}
 		for j, metricName := range target.Allow {
-			if strings.TrimSpace(metricName) == "" {
+			trimmed := strings.TrimSpace(metricName)
+			if trimmed == "" {
 				return fmt.Errorf("metrics.scrape[%d].allow[%d] (%s) must not be empty", i, j, name)
+			}
+			if strings.ContainsRune(trimmed, '*') {
+				return fmt.Errorf("metrics.scrape[%d].allow[%d] (%s) must not contain wildcards: %q", i, j, name, metricName)
+			}
+		}
+		for j, labelName := range target.KeepLabels {
+			trimmed := strings.TrimSpace(labelName)
+			if trimmed == "" {
+				return fmt.Errorf("metrics.scrape[%d].keep_labels[%d] (%s) must not be empty", i, j, name)
+			}
+			if strings.ContainsRune(trimmed, '*') {
+				return fmt.Errorf("metrics.scrape[%d].keep_labels[%d] (%s) must not contain wildcards: %q", i, j, name, labelName)
+			}
+			if collect.IsReservedSemanticAttribute(trimmed) {
+				return fmt.Errorf("metrics.scrape[%d].keep_labels[%d] (%s) must not include reserved semantic attribute %q", i, j, name, trimmed)
 			}
 		}
 	}
