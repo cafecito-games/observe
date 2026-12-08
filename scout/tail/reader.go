@@ -83,20 +83,20 @@ func newFileReader(
 		multiline:             newMultilineAssembler(source.startPattern, watcher.multilineMaxBytes),
 	}
 
-	if err := reader.openHandle(initialID); err != nil {
+	if err := reader.openHandle(initialID, true); err != nil {
 		return nil, err
 	}
 	return reader, nil
 }
 
-func (r *fileReader) openHandle(id checkpoint.Identity) error {
+func (r *fileReader) openHandle(id checkpoint.Identity, resumeFromStore bool) error {
 	file, err := os.Open(r.path)
 	if err != nil {
 		return err
 	}
 
 	startOffset := int64(0)
-	if r.store != nil {
+	if resumeFromStore && r.store != nil {
 		if stored, found := r.store.Offset(id); found {
 			if id.Truncated(stored) {
 				r.warn(fmt.Sprintf("source %q file %q truncated (stored offset %d > size %d); resetting to 0", r.source.name, r.path, stored, id.Size))
@@ -257,7 +257,7 @@ func (r *fileReader) poll(ctx context.Context) (done bool, err error) {
 		}
 
 		r.closeHandle()
-		if openErr := r.openHandle(pathID); openErr != nil {
+		if openErr := r.openHandle(pathID, false); openErr != nil {
 			if errors.Is(openErr, os.ErrPermission) {
 				r.onUnreadable()
 			} else if !errors.Is(openErr, os.ErrNotExist) {

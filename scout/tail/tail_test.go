@@ -325,6 +325,60 @@ func TestRotationWithIdenticalFingerprintSwitchesToNewFile(t *testing.T) {
 	}, bodies)
 }
 
+func TestSamePrefixRotationIgnoresStaleCheckpoint(t *testing.T) {
+	dir := t.TempDir()
+	logPath := filepath.Join(dir, "app.log")
+	rotatedPath := filepath.Join(dir, "app.log.1")
+	checkpointPath := filepath.Join(dir, "offsets.json")
+
+	store, err := checkpoint.Open(checkpointPath, testFingerprintBytes)
+	require.NoError(t, err)
+
+	sharedHeader := padHeader("stale-banner", testFingerprintBytes)
+	initial := sharedHeader + "gen1-a\n"
+	require.NoError(t, os.WriteFile(logPath, []byte(initial), 0o600))
+
+	collector := &recordCollector{}
+	startTestWatcher(t, WatcherConfig{
+		Sources: []SourceConfig{{
+			Name:  "app",
+			Paths: []string{logPath},
+		}},
+		Store:        store,
+		PollInterval: 40 * time.Millisecond,
+	}, func(ctx context.Context, rec Record) error {
+		store.Record(rec.Identity, rec.Offset)
+		return collector.handle(ctx, rec)
+	})
+
+	// Generation 1 reaches size len(initial) and records (F, len(initial)) -> len(initial).
+	require.Eventually(t, func() bool {
+		return len(collector.snapshot()) == 2
+	}, 2*time.Second, 10*time.Millisecond)
+
+	// Generation 1 grows further.
+	appendBytes(t, logPath, []byte("gen1-b\ngen1-c\n"))
+	require.Eventually(t, func() bool {
+		return len(collector.snapshot()) == 4
+	}, 2*time.Second, 10*time.Millisecond)
+
+	// Rotate generation 1 away and create generation 2 with the exact same
+	// prefix and exact same byte length as generation 1's earlier checkpoint!
+	require.NoError(t, os.Rename(logPath, rotatedPath))
+	replacement := sharedHeader + "gen2-a\n"
+	require.Equal(t, len(initial), len(replacement))
+	require.NoError(t, os.WriteFile(logPath, []byte(replacement), 0o600))
+
+	// Generation 2 must be read from offset 0 (not skipped via stale checkpoint).
+	require.Eventually(t, func() bool {
+		return len(collector.snapshot()) == 6
+	}, 2*time.Second, 10*time.Millisecond)
+
+	recs := collector.snapshot()
+	assert.Equal(t, strings.TrimSuffix(sharedHeader, "\n"), recs[4].Body)
+	assert.Equal(t, "gen2-a", recs[5].Body)
+}
+
 func TestTruncationFlushesPendingMultilineRecord(t *testing.T) {
 	dir := t.TempDir()
 	logPath := filepath.Join(dir, "multiline-trunc.log")
