@@ -176,7 +176,7 @@ func (c *DiskCollector) collectUsage(ctx context.Context, sink Sink) error {
 		}
 
 		attrs := map[string]string{"mountpoint": mountpoint}
-		sink.Gauge(MetricDiskUsedBytes, float64(usage.Used), unitByte, attrs)
+		sink.Gauge(MetricDiskUsedBytes, float64(usage.Used), UnitByte, attrs)
 
 		if usage.Total > 0 {
 			utilization := usage.UsedPercent
@@ -184,7 +184,7 @@ func (c *DiskCollector) collectUsage(ctx context.Context, sink Sink) error {
 				utilization = (float64(usage.Used) / float64(usage.Total)) * 100.0
 			}
 			if !math.IsNaN(utilization) && !math.IsInf(utilization, 0) {
-				sink.Gauge(MetricDiskUtilization, utilization, unitPercent, attrs)
+				sink.Gauge(MetricDiskUtilization, utilization, UnitPercent, attrs)
 			}
 		}
 	}

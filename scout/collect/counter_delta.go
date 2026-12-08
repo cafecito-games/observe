@@ -11,9 +11,6 @@ import (
 )
 
 const (
-	unitByte    = "byte"
-	unitPercent = "percent"
-
 	// maxInt64Float is 2^63. In IEEE-754 float64, float64(math.MaxInt64) rounds
 	// up to 2^63, so any float64 delta >= maxInt64Float cannot be represented as
 	// a non-negative int64 without overflowing.
