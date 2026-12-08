@@ -221,13 +221,19 @@ extension TraceStore {
 
     private func resolvedLogService(for row: TraceWaterfallRow) -> String? {
         if !row.correlatedLogs.isEmpty {
-            let logServices = Set(
-                row.correlatedLogs.compactMap { log -> String? in
-                    let trimmed = log.service?.trimmingCharacters(in: .whitespacesAndNewlines)
-                    return (trimmed?.isEmpty == false) ? trimmed : nil
+            var uniqueServices: Set<String> = []
+            for log in row.correlatedLogs {
+                guard let trimmed = log.service?.trimmingCharacters(in: .whitespacesAndNewlines),
+                    !trimmed.isEmpty
+                else {
+                    return nil
                 }
-            )
-            return logServices.count == 1 ? logServices.first : nil
+                uniqueServices.insert(trimmed)
+                if uniqueServices.count > 1 {
+                    return nil
+                }
+            }
+            return uniqueServices.first
         }
         return row.hasExplicitService ? row.serviceName : nil
     }

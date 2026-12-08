@@ -128,6 +128,56 @@ struct TraceStoreTests {
         #expect(router.issuesPath.last == .issueDetail(groupID: "grp-pg-timeout", timeRange: .last24Hours))
     }
 
+    @Test("Span-log scope omits service filter when any correlated log lacks a service or services differ")
+    func spanLogScopeOmitsServiceWhenAnyCorrelatedLogLacksService() async throws {
+        let traceID = "trace-partial-service"
+        let start = TraceTestSupport.baseDate
+        let span = TraceTestSupport.span(
+            .init(
+                id: "span-1", traceID: traceID, operation: "pg.query", offsetMs: 0, durationMs: 100, service: "postgres"
+            )
+        )
+        let tx = TraceTestSupport.transaction(
+            .init(
+                id: "root", traceID: traceID, name: "POST /checkout", operation: "http.server", durationMs: 100,
+                service: "checkout-api", spans: [span])
+        )
+        let logs = [
+            LogRecord(
+                recordID: 1,
+                timestamp: start.addingTimeInterval(0.020),
+                projectID: "1",
+                level: .warn,
+                service: "postgres",
+                traceID: traceID,
+                spanID: "span-1",
+                body: "slow query"
+            ),
+            LogRecord(
+                recordID: 2,
+                timestamp: start.addingTimeInterval(0.050),
+                projectID: "1",
+                level: .error,
+                service: nil,
+                traceID: traceID,
+                spanID: "span-1",
+                body: "driver connection reset"
+            ),
+        ]
+        let bundle = TraceBundle(traceID: traceID, transactions: [tx], logs: logs, events: [])
+        let store = TraceStore(
+            traceID: traceID,
+            timeRange: .last1Hour,
+            traceService: FakeTraceService(traceResponse: .success(bundle))
+        )
+        await store.load()
+
+        let row = try #require(store.waterfall?.row(for: "span-1"))
+        let scope = store.logScope(for: row)
+        #expect(scope.traceID == traceID)
+        #expect(scope.service == nil)
+    }
+
     @Test("Focusing a 3ms span via TraceStore zooms cleanly and resets back to Fit")
     func focusShortSpanAndResetZoom() async throws {
         let fixture = TraceTestSupport.makeCheckoutFixture()
@@ -181,7 +231,11 @@ struct TraceStoreTests {
         #expect(populatedService.invalidateCacheCallCount == 1)
         #expect(store.selectedSpanID == "9a2a71eaff935c61")
     }
+}
 
+@Suite("TracesListStore")
+@MainActor
+struct TracesListStoreTests {
     @Test("TracesListStore loads recent transactions, filters, and navigates by selection or direct trace ID")
     func tracesListStoreLoadsFiltersAndOpensTrace() async throws {
         let fakeService = try FakeTraceService.populated()
