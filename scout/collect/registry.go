@@ -60,7 +60,16 @@ func NewRegistry() *Registry {
 // DefaultRegistry returns a Registry pre-populated with any built-in host
 // collectors available in this release.
 func DefaultRegistry() *Registry {
-	return NewRegistry()
+	registry := NewRegistry()
+	for _, collector := range []Collector{
+		NewCPUCollector(),
+		NewMemoryCollector(),
+		NewLoadCollector(),
+		NewHostCollector(),
+	} {
+		_ = registry.Register(collector)
+	}
+	return registry
 }
 
 // Register adds a concrete Collector to the registry under its Name().
