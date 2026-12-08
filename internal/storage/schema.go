@@ -90,6 +90,29 @@ CREATE TABLE IF NOT EXISTS archive_manifest (
     attachments_uploaded INTEGER NOT NULL DEFAULT 0,
     uploaded_at          INTEGER NOT NULL DEFAULT 0
 );
+
+CREATE TABLE IF NOT EXISTS enroll_codes (
+    code_hash  TEXT PRIMARY KEY,
+    label      TEXT NOT NULL DEFAULT '',
+    created_at INTEGER NOT NULL,
+    expires_at INTEGER NOT NULL,
+    claimed_at INTEGER,
+    grants     TEXT NOT NULL DEFAULT '[]'
+);
+CREATE INDEX IF NOT EXISTS idx_enroll_codes_expires ON enroll_codes(expires_at);
+
+CREATE TABLE IF NOT EXISTS devices (
+    id               TEXT PRIMARY KEY,
+    display_name     TEXT NOT NULL,
+    token_hash       TEXT NOT NULL UNIQUE,
+    grants           TEXT NOT NULL DEFAULT '[]',
+    created_at       INTEGER NOT NULL,
+    last_seen_at     INTEGER,
+    revoked_at       INTEGER,
+    push_token       TEXT,
+    push_environment TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_devices_created ON devices(created_at DESC);
 `
 
 const partitionSchemaSQL = `

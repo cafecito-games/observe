@@ -490,3 +490,41 @@ type AlertRuleSetStore interface {
 	DeleteAlertRuleSet(ctx context.Context, name string) error
 	DeleteAlertStates(ctx context.Context, ruleIDs []string) error
 }
+
+// EnrollCode describes a newly minted single-use enrollment code and its metadata.
+type EnrollCode struct {
+	Code      string    `json:"code"`
+	Label     string    `json:"label,omitempty"`
+	Grants    []string  `json:"grants"`
+	CreatedAt time.Time `json:"created_at"`
+	ExpiresAt time.Time `json:"expires_at"`
+}
+
+// Device describes an enrolled client device without exposing its hashed bearer token.
+type Device struct {
+	ID              string     `json:"id"`
+	DisplayName     string     `json:"display_name"`
+	Grants          []string   `json:"grants"`
+	CreatedAt       time.Time  `json:"created_at"`
+	LastSeenAt      *time.Time `json:"last_seen_at,omitempty"`
+	RevokedAt       *time.Time `json:"revoked_at,omitempty"`
+	PushToken       string     `json:"push_token,omitempty"`
+	PushEnvironment string     `json:"push_environment,omitempty"`
+}
+
+// ClaimedDevice is returned once when a single-use enrollment code is atomically redeemed.
+type ClaimedDevice struct {
+	Device Device `json:"device"`
+	Token  string `json:"token"`
+}
+
+// EnrollStore manages single-use device enrollment codes and enrolled device tokens in meta.db.
+type EnrollStore interface {
+	CreateCode(ctx context.Context, label string, grants []string, ttl time.Duration) (EnrollCode, error)
+	ClaimCode(ctx context.Context, code, displayName string) (ClaimedDevice, error)
+	ListDevices(ctx context.Context) ([]Device, error)
+	RevokeDevice(ctx context.Context, deviceID string) error
+	TouchDevice(ctx context.Context, deviceID string) error
+	LookupDeviceByToken(ctx context.Context, token string) (Device, error)
+	PruneExpiredCodes(ctx context.Context) (int64, error)
+}

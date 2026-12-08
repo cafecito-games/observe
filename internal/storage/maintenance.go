@@ -102,6 +102,10 @@ func (s *Store) RunMaintenance(ctx context.Context, now time.Time, archiver arch
 		}
 	}
 
+	if _, pruneErr := s.pruneExpiredCodesAt(ctx, now); pruneErr != nil {
+		errs = append(errs, fmt.Errorf("prune expired enroll_codes: %w", pruneErr))
+	}
+
 	return errors.Join(errs...)
 }
 
