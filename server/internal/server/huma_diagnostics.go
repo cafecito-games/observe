@@ -21,7 +21,7 @@ import (
 type getIssueDiagnosticBundleInput struct {
 	GroupID            string              `path:"group_id" minLength:"1" doc:"Fingerprinted issue group identifier."`
 	EventLimit         rawQueryParam[int]  `query:"event_limit" minimum:"0" maximum:"100" doc:"Maximum recent events to inspect (<= 0 defaults to 20, capped at 100)."`
-	IncludeLogs        rawQueryParam[bool] `query:"include_logs" doc:"Whether to include correlated trace and surrounding logs (defaults to true)."`
+	IncludeLogs        rawQueryParam[bool] `query:"include_logs" doc:"Whether to include correlated logs (logs matching trace_id and surrounding service/server logs; defaults to true). Does not disable the correlated trace waterfall."`
 	IncludeAttachments rawQueryParam[bool] `query:"include_attachments" doc:"Whether to include attachment metadata and bounded UTF-8 text excerpts (defaults to true)."`
 	Note               string              `query:"note" maxLength:"8192" doc:"Optional human triage notes to prepend at the top of the rendered Markdown report."`
 }

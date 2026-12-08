@@ -16,7 +16,7 @@ import (
 type DiagnosticBundleOptions struct {
 	// EventLimit bounds the number of recent events inspected for the issue (<= 0 uses server default).
 	EventLimit int
-	// IncludeLogs controls whether correlated trace and surrounding logs are gathered (nil uses server default true).
+	// IncludeLogs controls whether correlated logs (logs matching trace_id and surrounding service/server logs) are gathered (nil uses server default true). Does not disable the correlated trace waterfall.
 	IncludeLogs *bool
 	// IncludeAttachments controls whether attachment metadata and bounded UTF-8 text excerpts are included (nil uses server default true).
 	IncludeAttachments *bool

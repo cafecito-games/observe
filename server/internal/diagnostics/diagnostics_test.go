@@ -428,6 +428,7 @@ func TestBuildNotFoundAndOptions(t *testing.T) {
 	require.ErrorIs(t, err, storage.ErrNotFound)
 
 	now := time.Date(2026, 7, 2, 10, 0, 0, 0, time.UTC)
+	traceID := "fedcba9876543210fedcba9876543210"
 	require.NoError(t, store.Ingest(ctx, &model.DecodedEnvelope{
 		ProjectID: "1",
 		SentAt:    now,
@@ -441,7 +442,20 @@ func TestBuildNotFoundAndOptions(t *testing.T) {
 			Title:          "timeout error",
 			ExceptionType:  "TimeoutError",
 			ExceptionValue: "deadline exceeded",
+			TraceID:        traceID,
 			RawPayload:     json.RawMessage(`{"event_id":"evt-opt-1"}`),
+		}},
+		Transactions: []model.TransactionRecord{{
+			EventID:    "tx-opt-1",
+			TraceID:    traceID,
+			SpanID:     "span-opt-root",
+			Timestamp:  now,
+			ProjectID:  "1",
+			Name:       "GET /timeout",
+			Op:         "http.server",
+			Status:     "deadline_exceeded",
+			DurationMs: 120.0,
+			Service:    "api",
 		}},
 		Logs: []model.LogRecord{{
 			Timestamp: now.Add(-5 * time.Second),
@@ -449,6 +463,7 @@ func TestBuildNotFoundAndOptions(t *testing.T) {
 			Level:     "error",
 			Severity:  17,
 			Service:   "api",
+			TraceID:   traceID,
 			Body:      "upstream timed out",
 		}},
 		Attachments: []model.AttachmentInput{{
@@ -470,8 +485,12 @@ func TestBuildNotFoundAndOptions(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, bundle.Bundle.CorrelatedLogs)
 	assert.Empty(t, bundle.Bundle.Attachments)
+	require.NotNil(t, bundle.Bundle.Trace)
+	assert.Equal(t, 0, bundle.Bundle.Trace.TraceLogCount)
+	assert.Len(t, bundle.Bundle.Trace.Transactions, 1)
 	assert.NotContains(t, bundle.Markdown, "## Correlated Logs")
 	assert.NotContains(t, bundle.Markdown, "## Attachments")
+	assert.Contains(t, bundle.Markdown, "## Correlated Trace")
 }
 
 func TestBudgetTruncationPriorityAndUTF8Safety(t *testing.T) {

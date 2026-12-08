@@ -3055,12 +3055,12 @@ paths:
             maximum: 100
             minimum: 0
             type: integer
-        - description: Whether to include correlated trace and surrounding logs (defaults to true).
+        - description: Whether to include correlated logs (logs matching trace_id and surrounding service/server logs; defaults to true). Does not disable the correlated trace waterfall.
           explode: false
           in: query
           name: include_logs
           schema:
-            description: Whether to include correlated trace and surrounding logs (defaults to true).
+            description: Whether to include correlated logs (logs matching trace_id and surrounding service/server logs; defaults to true). Does not disable the correlated trace waterfall.
             type: boolean
         - description: Whether to include attachment metadata and bounded UTF-8 text excerpts (defaults to true).
           explode: false

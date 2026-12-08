@@ -159,8 +159,9 @@ func Build(ctx context.Context, source DataSource, groupID string, options Optio
 	if traceID != "" {
 		if fetched, traceErr := source.GetTrace(ctx, traceID); traceErr == nil && fetched != nil {
 			traceBundle = fetched
-			if len(fetched.Transactions) > 0 || len(fetched.Logs) > 0 || len(fetched.Events) > 0 {
-				builtTrace := buildTraceSummary(fetched, activeScrubber)
+			hasTraceSignal := len(fetched.Transactions) > 0 || len(fetched.Events) > 0 || (includeLogs && len(fetched.Logs) > 0)
+			if hasTraceSignal {
+				builtTrace := buildTraceSummary(fetched, includeLogs, activeScrubber)
 				traceSummary = &builtTrace
 			}
 		}
@@ -715,13 +716,17 @@ type rawTransactionSpan struct {
 	Attributes     map[string]any
 }
 
-func buildTraceSummary(bundle *model.TraceBundle, activeScrubber *scrubber) model.DiagnosticTraceSummary {
+func buildTraceSummary(bundle *model.TraceBundle, includeLogs bool, activeScrubber *scrubber) model.DiagnosticTraceSummary {
+	traceLogCount := 0
+	if includeLogs {
+		traceLogCount = len(bundle.Logs)
+	}
 	summary := model.DiagnosticTraceSummary{
 		TraceID:           bundle.TraceID,
 		Transactions:      make([]model.DiagnosticTransactionSummary, 0, len(bundle.Transactions)),
 		ErrorSpans:        []model.DiagnosticSpanSummary{},
 		RelatedEventCount: len(bundle.Events),
-		TraceLogCount:     len(bundle.Logs),
+		TraceLogCount:     traceLogCount,
 	}
 
 	for _, transaction := range bundle.Transactions {
