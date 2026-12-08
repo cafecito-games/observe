@@ -2,10 +2,9 @@
 // SPDX-License-Identifier: MIT
 
 import ObserveKit
-import ObserveUI
 import SwiftUI
 
-/// Placeholder root screen for the **Metrics** tab, replaced by the metric explorer in issue #102.
+/// Root screen for the **Metrics** tab wired into ``ObserveShellScreenRegistry``.
 @MainActor
 public struct MetricsTabPlaceholderView: View {
     private let context: ObserveShellContext
@@ -15,19 +14,16 @@ public struct MetricsTabPlaceholderView: View {
     }
 
     public var body: some View {
-        ObserveEmptyStateView(
-            systemImage: ObserveTab.metrics.systemImage,
-            title: "Metrics",
-            subtitle:
-                "Connected to \(context.activeServer.displayName) (\(context.timeRange.shortLabel) window). "
-                + "Metric discovery and multi-series queries will appear here."
+        MetricsView(
+            context: context,
+            title: ObserveTab.metrics.title,
+            syncsWithShellTimeRange: true
         )
-        .background(ObserveColors.backgroundPrimary.ignoresSafeArea())
-        .navigationTitle(ObserveTab.metrics.title)
     }
 }
 
-/// Placeholder destination for ``MetricsRoute/query(metricName:timeRange:)``, replaced in issue #102.
+/// Destination for ``MetricsRoute/query(metricName:timeRange:)`` wired into
+/// ``ObserveShellScreenRegistry``.
 @MainActor
 public struct MetricsQueryPlaceholderView: View {
     public let metricName: String?
@@ -45,14 +41,13 @@ public struct MetricsQueryPlaceholderView: View {
     }
 
     public var body: some View {
-        ObserveEmptyStateView(
-            systemImage: "chart.xyaxis.line",
+        MetricsView(
+            context: context,
+            initialMetricName: metricName,
+            initialTimeRange: timeRange,
             title: metricName ?? "Metric Query",
-            subtitle:
-                "Metric explorer for \(context.activeServer.displayName) over the \(timeRange.shortLabel) window."
+            syncsWithShellTimeRange: false
         )
-        .background(ObserveColors.backgroundPrimary.ignoresSafeArea())
-        .navigationTitle("Metric Query")
         .navigationBarTitleDisplayMode(.inline)
     }
 }
