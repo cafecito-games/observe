@@ -19,6 +19,8 @@ import (
 	"gopkg.in/yaml.v3"
 
 	observe "github.com/cafecito-games/observe/sdk/go"
+
+	"github.com/cafecito-games/observe/scout/collect"
 )
 
 // Default configuration values. These are the single source of truth referenced
@@ -34,9 +36,9 @@ const (
 )
 
 // ValidCollectors returns the canonical set of supported host metric collector
-// names. This is the single source of truth until scout/collect is introduced.
+// names from scout/collect, which is the single authoritative definition.
 func ValidCollectors() []string {
-	return []string{"cpu", "memory", "load", "disk", "network", "host"}
+	return collect.ValidCollectorNames()
 }
 
 // ValidLogFormats returns the supported log source parser formats.

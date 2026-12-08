@@ -7,6 +7,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -17,6 +19,9 @@ import (
 	"time"
 
 	observe "github.com/cafecito-games/observe/sdk/go"
+
+	"github.com/cafecito-games/observe/scout/collect"
+	"github.com/cafecito-games/observe/scout/publish"
 )
 
 const testSecretKey = "super-secret-scout-key-do-not-leak-98765"
@@ -525,7 +530,135 @@ type countingClient struct {
 	shutdownCount *atomic.Int32
 }
 
+func (c *countingClient) RecordGauge(ctx context.Context, name string, value float64, unit string, attributes observe.Attributes) error {
+	return c.inner.RecordGauge(ctx, name, value, unit, attributes)
+}
+
+func (c *countingClient) RecordCounter(ctx context.Context, name string, value int64, attributes observe.Attributes) error {
+	return c.inner.RecordCounter(ctx, name, value, attributes)
+}
+
 func (c *countingClient) Shutdown(ctx context.Context) error {
+	c.shutdownCount.Add(1)
+	return c.inner.Shutdown(ctx)
+}
+
+type testMetricCollector struct {
+	name string
+	runs *atomic.Int32
+}
+
+func (c testMetricCollector) Name() string { return c.name }
+
+func (c testMetricCollector) Collect(_ context.Context, sink collect.Sink) error {
+	c.runs.Add(1)
+	sink.Gauge("host.cpu.utilization", 33.5, publish.UnitPercent, map[string]string{"mode": "user"})
+	sink.Counter("host.network.rx_bytes", 100, map[string]string{"interface": "eth0"})
+	return nil
+}
+
+func TestRunExecutesRegisteredCollectorsAndStopsCleanly(t *testing.T) {
+	t.Setenv("OBSERVE_SCOUT_PROJECT_KEY", testSecretKey)
+
+	var envelopesReceived atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		envelopesReceived.Add(1)
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer server.Close()
+
+	cfgPath := writeTempConfig(t, `
+observe:
+  endpoint: `+server.URL+`
+  project_id: "2"
+  project_key_env: OBSERVE_SCOUT_PROJECT_KEY
+metrics:
+  interval: 20ms
+  collectors: [cpu]
+`)
+
+	var (
+		runs          atomic.Int32
+		gaugeCalls    atomic.Int32
+		counterCalls  atomic.Int32
+		shutdownCount atomic.Int32
+		stdout        bytes.Buffer
+		stderr        bytes.Buffer
+	)
+
+	registry := collect.NewRegistry()
+	if err := registry.Register(testMetricCollector{name: "cpu", runs: &runs}); err != nil {
+		t.Fatalf("register test collector: %v", err)
+	}
+
+	app := newCLIApp(strings.NewReader(""), &stdout, &stderr)
+	app.registry = registry
+	app.newClient = func(cfg observe.Config) (sdkClient, error) {
+		c, err := observe.New(cfg)
+		if err != nil {
+			return nil, err
+		}
+		return &recordingSDKClient{
+			inner:         c,
+			gaugeCalls:    &gaugeCalls,
+			counterCalls:  &counterCalls,
+			shutdownCount: &shutdownCount,
+		}, nil
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan int, 1)
+	go func() {
+		done <- app.execute(ctx, []string{"run", "--config", cfgPath, "--shutdown-timeout", "2s"})
+	}()
+
+	deadline := time.Now().Add(2 * time.Second)
+	for runs.Load() < 2 && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	cancel()
+
+	select {
+	case code := <-done:
+		if code != exitCodeOK {
+			t.Fatalf("run exit code = %d, want 0 (stderr=%q)", code, stderr.String())
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("run did not exit after cancellation")
+	}
+
+	if runs.Load() < 2 {
+		t.Errorf("expected at least 2 collector ticks, got %d", runs.Load())
+	}
+	if gaugeCalls.Load() < 2 || counterCalls.Load() < 2 {
+		t.Errorf("expected >= 2 gauge and counter calls, got gauges=%d counters=%d", gaugeCalls.Load(), counterCalls.Load())
+	}
+	if shutdownCount.Load() != 1 {
+		t.Errorf("Shutdown called %d times, want 1", shutdownCount.Load())
+	}
+	if envelopesReceived.Load() < 1 {
+		t.Errorf("expected at least 1 envelope delivered to server on flush/shutdown, got %d", envelopesReceived.Load())
+	}
+}
+
+type recordingSDKClient struct {
+	inner         *observe.Client
+	gaugeCalls    *atomic.Int32
+	counterCalls  *atomic.Int32
+	shutdownCount *atomic.Int32
+}
+
+func (c *recordingSDKClient) RecordGauge(ctx context.Context, name string, value float64, unit string, attributes observe.Attributes) error {
+	c.gaugeCalls.Add(1)
+	return c.inner.RecordGauge(ctx, name, value, unit, attributes)
+}
+
+func (c *recordingSDKClient) RecordCounter(ctx context.Context, name string, value int64, attributes observe.Attributes) error {
+	c.counterCalls.Add(1)
+	return c.inner.RecordCounter(ctx, name, value, attributes)
+}
+
+func (c *recordingSDKClient) Shutdown(ctx context.Context) error {
 	c.shutdownCount.Add(1)
 	return c.inner.Shutdown(ctx)
 }
