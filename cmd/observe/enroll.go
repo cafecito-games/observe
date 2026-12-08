@@ -4,9 +4,7 @@
 package main
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -31,7 +29,6 @@ import (
 const (
 	defaultEnrollPollInterval = time.Second
 	defaultEnrollFallbackTTL  = 5 * time.Minute
-	maxDevicesErrorBodyBytes  = 64 << 10
 )
 
 type reservedPrefixRule struct {
@@ -125,35 +122,19 @@ func (app *cliApp) runEnroll(cmd *cobra.Command, opts enrollCommandOptions) erro
 		}
 	}
 
-	if err := app.applyConnectionProfile(); err != nil {
+	apiClient, targetURL, err := app.newAdminAPIClient("enrolling devices")
+	if err != nil {
 		return err
 	}
 
 	label := strings.TrimSpace(opts.label)
 	if !opts.labelOverride {
-		activeProfile, err := app.resolveActiveProfileName()
-		if err != nil {
-			return err
+		activeProfile, profileErr := app.resolveActiveProfileName()
+		if profileErr != nil {
+			return profileErr
 		}
 		label = activeProfile
 	}
-
-	adminToken := strings.TrimSpace(app.adminToken)
-	if adminToken == "" {
-		return usageError("admin token is required: pass --admin-token or set %s", envObserveAdminToken)
-	}
-
-	targetURL := strings.TrimSpace(app.url)
-	if targetURL == "" {
-		return usageError("--url (or %s) is required when --db is not set", envObserveURL)
-	}
-
-	clientOpts := make([]client.Option, 0, 2)
-	if app.httpClient != nil {
-		clientOpts = append(clientOpts, client.WithHTTPClient(app.httpClient))
-	}
-	clientOpts = append(clientOpts, client.WithAdminToken(adminToken))
-	apiClient := client.New(targetURL, strings.TrimSpace(app.token), clientOpts...)
 
 	if app.logger != nil {
 		app.logger.Debug("requesting enrollment code", "url", targetURL, "label", label)
@@ -212,7 +193,7 @@ func (app *cliApp) runEnroll(cmd *cobra.Command, opts enrollCommandOptions) erro
 		return nil
 	}
 
-	return app.waitForEnrollClaim(cmd.Context(), out, targetURL, adminToken, strings.TrimSpace(app.token), enrollResp, fallbackEnrollTime)
+	return app.waitForEnrollClaim(cmd.Context(), out, targetURL, strings.TrimSpace(app.adminToken), strings.TrimSpace(app.token), enrollResp, fallbackEnrollTime)
 }
 
 func (app *cliApp) resolveActiveProfileName() (string, error) {
@@ -408,6 +389,12 @@ func (app *cliApp) waitForEnrollClaim(
 		httpClient = &http.Client{Timeout: 10 * time.Second}
 	}
 	baseURL := strings.TrimRight(targetURL, "/")
+	pollClient := client.New(
+		baseURL,
+		queryToken,
+		client.WithHTTPClient(httpClient),
+		client.WithAdminToken(adminToken),
+	)
 	pollInterval := app.pollInterval()
 
 	for {
@@ -418,7 +405,7 @@ func (app *cliApp) waitForEnrollClaim(
 			return nil
 		}
 
-		device, unsupported, pollErr := pollClaimedDevice(sigCtx, httpClient, baseURL, adminToken, queryToken, enrollTime)
+		device, unsupported, pollErr := pollClaimedDevice(sigCtx, pollClient, httpClient, baseURL, adminToken, queryToken, enrollTime)
 		if unsupported {
 			if _, writeErr := fmt.Fprintln(out, "Server does not expose /v1/devices yet; skipping claim wait (pass --no-wait to suppress)."); writeErr != nil {
 				return runtimeError(writeErr)
@@ -471,45 +458,26 @@ func (app *cliApp) waitForEnrollClaim(
 
 func pollClaimedDevice(
 	ctx context.Context,
+	apiClient *client.Client,
 	httpClient *http.Client,
 	baseURL string,
 	adminToken string,
 	queryToken string,
 	enrollTime time.Time,
 ) (*model.Device, bool, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, baseURL+"/v1/devices", nil)
+	devices, err := apiClient.ListDevices(ctx)
 	if err != nil {
-		return nil, false, fmt.Errorf("create devices poll request: %w", err)
-	}
-	req.Header.Set("Accept", "application/json")
-	req.Header.Set("Authorization", "Bearer "+adminToken)
-
-	resp, err := httpClient.Do(req)
-	if err != nil {
-		return nil, false, fmt.Errorf("poll /v1/devices: %w", err)
-	}
-	defer func() {
-		_ = resp.Body.Close()
-	}()
-
-	if isUnsupportedDeviceEndpointStatus(resp.StatusCode) {
-		return nil, true, nil
-	}
-	if resp.StatusCode == http.StatusUnauthorized && queryToken != "" && queryToken != adminToken {
-		if probeUnsupportedWithQueryToken(ctx, httpClient, baseURL, queryToken) {
-			return nil, true, nil
+		var apiErr *client.APIError
+		if errors.As(err, &apiErr) {
+			if isUnsupportedDeviceEndpointStatus(apiErr.StatusCode) {
+				return nil, true, nil
+			}
+			if apiErr.StatusCode == http.StatusUnauthorized && queryToken != "" && queryToken != adminToken {
+				if probeUnsupportedWithQueryToken(ctx, httpClient, baseURL, queryToken) {
+					return nil, true, nil
+				}
+			}
 		}
-	}
-	if resp.StatusCode >= http.StatusBadRequest {
-		return nil, false, decodeDevicesAPIError(resp)
-	}
-
-	body, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return nil, false, fmt.Errorf("read /v1/devices response: %w", err)
-	}
-	devices, err := decodeDeviceSlice(body)
-	if err != nil {
 		return nil, false, err
 	}
 
@@ -535,65 +503,6 @@ func pollClaimedDevice(
 	})
 	matched := candidates[0]
 	return &matched, false, nil
-}
-
-func decodeDeviceSlice(data []byte) ([]model.Device, error) {
-	trimmed := bytes.TrimSpace(data)
-	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
-		return []model.Device{}, nil
-	}
-	if trimmed[0] == '[' {
-		var devices []model.Device
-		if err := json.Unmarshal(trimmed, &devices); err != nil {
-			return nil, fmt.Errorf("decode /v1/devices response: %w", err)
-		}
-		return devices, nil
-	}
-
-	var wrapped map[string]json.RawMessage
-	if err := json.Unmarshal(trimmed, &wrapped); err != nil {
-		return nil, fmt.Errorf("decode /v1/devices response: %w", err)
-	}
-	for _, key := range []string{"devices", "items"} {
-		raw, ok := wrapped[key]
-		if !ok {
-			continue
-		}
-		if bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
-			return []model.Device{}, nil
-		}
-		var devices []model.Device
-		if err := json.Unmarshal(raw, &devices); err != nil {
-			return nil, fmt.Errorf("decode /v1/devices %q field: %w", key, err)
-		}
-		return devices, nil
-	}
-	return nil, errors.New("decode /v1/devices response: missing devices array")
-}
-
-func decodeDevicesAPIError(resp *http.Response) error {
-	raw, _ := io.ReadAll(io.LimitReader(resp.Body, maxDevicesErrorBodyBytes))
-	trimmed := strings.TrimSpace(string(raw))
-
-	apiErr := &client.APIError{
-		StatusCode: resp.StatusCode,
-		Body:       trimmed,
-	}
-	var envelope struct {
-		Error   string `json:"error"`
-		Message string `json:"message"`
-	}
-	if err := json.Unmarshal(raw, &envelope); err == nil {
-		if envelope.Error != "" {
-			apiErr.Message = envelope.Error
-		} else if envelope.Message != "" {
-			apiErr.Message = envelope.Message
-		}
-	}
-	if apiErr.Message == "" && trimmed != "" {
-		apiErr.Message = trimmed
-	}
-	return apiErr
 }
 
 func isUnsupportedDeviceEndpointStatus(statusCode int) bool {

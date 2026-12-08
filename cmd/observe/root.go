@@ -212,6 +212,7 @@ func (app *cliApp) newRootCommand() *cobra.Command {
 		app.newArchiveCommand(),
 		app.newSendCommand(),
 		app.newEnrollCommand(),
+		app.newDevicesCommand(),
 	)
 
 	return root

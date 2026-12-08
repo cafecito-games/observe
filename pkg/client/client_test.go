@@ -857,3 +857,152 @@ func TestClientPushTokenRegistrationAndClear(t *testing.T) {
 		assert.Equal(t, "push environment must be sandbox or production", apiErr.Message)
 	})
 }
+
+func TestClientListAndRevokeDevices(t *testing.T) {
+	t.Parallel()
+
+	const (
+		queryToken = "query-secret-token"
+		adminToken = "admin-secret-token"
+	)
+	now := time.Date(2026, 12, 8, 13, 30, 0, 0, time.UTC)
+
+	t.Run("list and revoke round trip", func(t *testing.T) {
+		t.Parallel()
+
+		lastSeen := now.Add(-5 * time.Minute)
+		revokedAt := now.Add(-time.Minute)
+		var deletedIDs []string
+
+		mux := http.NewServeMux()
+		mux.HandleFunc("GET /v1/devices", func(w http.ResponseWriter, r *http.Request) {
+			assert.Equal(t, "Bearer "+adminToken, r.Header.Get("Authorization"))
+			assert.Empty(t, r.URL.RawQuery)
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"devices": []map[string]any{
+					{
+						"id":           "dev_active",
+						"display_name": "On-Call iPhone",
+						"grants":       model.DefaultDeviceGrants(),
+						"created_at":   now.Add(-2 * time.Hour).Format(time.RFC3339Nano),
+						"last_seen_at": lastSeen.Format(time.RFC3339Nano),
+					},
+					{
+						"id":           "dev_revoked",
+						"display_name": "Old iPad",
+						"grants":       nil,
+						"created_at":   now.Add(-24 * time.Hour).Format(time.RFC3339Nano),
+						"revoked_at":   revokedAt.Format(time.RFC3339Nano),
+					},
+				},
+			})
+		})
+
+		mux.HandleFunc("DELETE /v1/devices/{id}", func(w http.ResponseWriter, r *http.Request) {
+			assert.Equal(t, "Bearer "+adminToken, r.Header.Get("Authorization"))
+			id := r.PathValue("id")
+			deletedIDs = append(deletedIDs, id)
+			if id == "dev_no_content" {
+				w.WriteHeader(http.StatusNoContent)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"device_id": id,
+				"revoked":   true,
+			})
+		})
+
+		srv := httptest.NewServer(mux)
+		defer srv.Close()
+
+		ctx := context.Background()
+		adminClient := client.New(srv.URL, queryToken, client.WithAdminToken(adminToken), client.WithHTTPClient(srv.Client()))
+
+		devices, err := adminClient.ListDevices(ctx)
+		require.NoError(t, err)
+		require.Len(t, devices, 2)
+
+		assert.Equal(t, "dev_active", devices[0].ID)
+		assert.Equal(t, "On-Call iPhone", devices[0].DisplayName)
+		assert.Equal(t, model.DefaultDeviceGrants(), devices[0].Grants)
+		require.NotNil(t, devices[0].LastSeenAt)
+		assert.True(t, lastSeen.Equal(*devices[0].LastSeenAt))
+		assert.Nil(t, devices[0].RevokedAt)
+
+		assert.Equal(t, "dev_revoked", devices[1].ID)
+		assert.Equal(t, []string{}, devices[1].Grants)
+		assert.Nil(t, devices[1].LastSeenAt)
+		require.NotNil(t, devices[1].RevokedAt)
+		assert.True(t, revokedAt.Equal(*devices[1].RevokedAt))
+
+		require.NoError(t, adminClient.RevokeDevice(ctx, "  dev_active  "))
+		require.NoError(t, adminClient.RevokeDevice(ctx, "dev_no_content"))
+		assert.Equal(t, []string{"dev_active", "dev_no_content"}, deletedIDs)
+	})
+
+	t.Run("rejects missing admin token or blank id locally without hitting server", func(t *testing.T) {
+		t.Parallel()
+
+		var requestCount atomic.Int32
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			requestCount.Add(1)
+			w.WriteHeader(http.StatusOK)
+		}))
+		defer srv.Close()
+
+		ctx := context.Background()
+		noAdmin := client.New(srv.URL, queryToken, client.WithHTTPClient(srv.Client()))
+		_, err := noAdmin.ListDevices(ctx)
+		require.ErrorIs(t, err, client.ErrAdminTokenRequired)
+		err = noAdmin.RevokeDevice(ctx, "dev_123")
+		require.ErrorIs(t, err, client.ErrAdminTokenRequired)
+
+		adminClient := client.New(srv.URL, queryToken, client.WithAdminToken(adminToken), client.WithHTTPClient(srv.Client()))
+		for _, blank := range []string{"", "   ", "\t"} {
+			err = adminClient.RevokeDevice(ctx, blank)
+			require.Error(t, err)
+		}
+
+		assert.Equal(t, int32(0), requestCount.Load())
+	})
+
+	t.Run("propagates 403, 404, and 501 errors", func(t *testing.T) {
+		t.Parallel()
+
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch {
+			case r.Header.Get("Authorization") == "Bearer disabled-admin":
+				w.WriteHeader(http.StatusNotImplemented)
+				_, _ = w.Write([]byte(`{"error":"write path is disabled"}`))
+			case r.Header.Get("Authorization") == "Bearer wrong-admin":
+				w.WriteHeader(http.StatusForbidden)
+				_, _ = w.Write([]byte(`{"error":"forbidden: admin token required"}`))
+			case r.Method == http.MethodDelete:
+				w.WriteHeader(http.StatusNotFound)
+				_, _ = w.Write([]byte(`{"error":"device not found"}`))
+			}
+		}))
+		defer srv.Close()
+
+		ctx := context.Background()
+
+		disabledClient := client.New(srv.URL, queryToken, client.WithAdminToken("disabled-admin"), client.WithHTTPClient(srv.Client()))
+		_, err := disabledClient.ListDevices(ctx)
+		var disabledErr *client.WritePathDisabledError
+		require.ErrorAs(t, err, &disabledErr)
+		err = disabledClient.RevokeDevice(ctx, "dev_123")
+		require.ErrorAs(t, err, &disabledErr)
+
+		wrongClient := client.New(srv.URL, queryToken, client.WithAdminToken("wrong-admin"), client.WithHTTPClient(srv.Client()))
+		_, err = wrongClient.ListDevices(ctx)
+		var apiErr *client.APIError
+		require.ErrorAs(t, err, &apiErr)
+		assert.Equal(t, http.StatusForbidden, apiErr.StatusCode)
+
+		validClient := client.New(srv.URL, queryToken, client.WithAdminToken(adminToken), client.WithHTTPClient(srv.Client()))
+		err = validClient.RevokeDevice(ctx, "dev_missing")
+		require.ErrorAs(t, err, &apiErr)
+		assert.Equal(t, http.StatusNotFound, apiErr.StatusCode)
+		assert.Equal(t, "device not found", apiErr.Message)
+	})
+}
