@@ -311,6 +311,39 @@ struct ObserveClientLogTailTransportTests {
         #expect(receivedIDs == [6, 7, 8])
     }
 
+    @Test("Preserves non-2xx HTTP classification when the error response body drops mid-stream")
+    func preservesNon2xxStatusWhenErrorBodyDrops() async {
+        let transport = StubClientTransport { _, _, _ in
+            var headers = HTTPFields()
+            headers[.contentType] = "application/json"
+            let failingBodyStream = AsyncThrowingStream<ArraySlice<UInt8>, any Error> { continuation in
+                continuation.yield(Array(#"{"error":"token revoked"}"#.utf8)[...])
+                continuation.finish(throwing: URLError(.networkConnectionLost))
+            }
+            return (
+                HTTPResponse(status: .unauthorized, headerFields: headers),
+                HTTPBody(failingBodyStream, length: .unknown)
+            )
+        }
+        let client = ObserveClient(
+            baseURL: ObserveTestFixtures.baseURL,
+            bearerToken: "obs_dev_secret",
+            retryPolicy: .disabled,
+            transport: transport
+        )
+
+        do {
+            for try await _ in client.tailLogs(LogQuery(), now: Self.fixedNow) {}
+            Issue.record("Expected .unauthorized error")
+        } catch let error as ObserveError {
+            #expect(error == .unauthorized(statusCode: 401, message: "token revoked"))
+            #expect(!error.isRetryable)
+            #expect(error.requiresReenrollment)
+        } catch {
+            Issue.record("Unexpected error: \(error)")
+        }
+    }
+
     @Test("PinnedURLSessionTransport resolves subpath base URLs and preserves percent-encoded tail query")
     func resolvesSubpathBaseURLForStreamingRequest() throws {
         let baseURL = try #require(URL(string: "https://observe.example.com/observe/"))

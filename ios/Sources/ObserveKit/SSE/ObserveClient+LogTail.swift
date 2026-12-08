@@ -70,26 +70,35 @@ extension ObserveClient {
         var errorBody = Data()
         var decoder = SSEFrameDecoder()
 
-        try await context.streamingTransport.withStream(
-            request,
-            baseURL: context.baseURL,
-            operationID: tailLogsOperationID,
-            onResponse: { response in
-                httpResponse = response
-                return .continueReading
-            },
-            onChunk: { chunk in
-                if Task.isCancelled {
-                    throw ObserveError.cancelled
+        do {
+            try await context.streamingTransport.withStream(
+                request,
+                baseURL: context.baseURL,
+                operationID: tailLogsOperationID,
+                onResponse: { response in
+                    httpResponse = response
+                    return .continueReading
+                },
+                onChunk: { chunk in
+                    if Task.isCancelled {
+                        throw ObserveError.cancelled
+                    }
+                    guard let statusCode = httpResponse?.status.code, (200..<300).contains(statusCode) else {
+                        return appendErrorChunk(chunk, to: &errorBody)
+                    }
+                    let events = try decoder.feed(chunk)
+                    try emitDecodedRecords(from: events, into: continuation)
+                    return .continueReading
                 }
-                guard let statusCode = httpResponse?.status.code, (200..<300).contains(statusCode) else {
-                    return appendErrorChunk(chunk, to: &errorBody)
-                }
-                let events = try decoder.feed(chunk)
-                try emitDecodedRecords(from: events, into: continuation)
-                return .continueReading
-            }
-        )
+            )
+        } catch {
+            throw classifyTailStreamError(
+                error,
+                httpResponse: httpResponse,
+                errorBody: errorBody,
+                now: context.nowProvider()
+            )
+        }
 
         if Task.isCancelled {
             throw ObserveError.cancelled
@@ -130,6 +139,21 @@ extension ObserveClient {
         }
         errorBody.append(chunk.prefix(remaining))
         return errorBody.count >= maxTailErrorResponseBytes ? .stop : .continueReading
+    }
+
+    private static func classifyTailStreamError(
+        _ error: any Error,
+        httpResponse: HTTPResponse?,
+        errorBody: Data,
+        now: Date
+    ) -> any Error {
+        if ObserveError.classify(error) == .cancelled || Task.isCancelled {
+            return ObserveError.cancelled
+        }
+        if let response = httpResponse, !(200..<300).contains(response.status.code) {
+            return makeHTTPFailureError(response: response, errorBody: errorBody, now: now)
+        }
+        return error
     }
 
     private static func makeHTTPFailureError(
