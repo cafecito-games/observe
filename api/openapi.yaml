@@ -1113,6 +1113,8 @@ components:
           items:
             type: string
           type: array
+        github_configured:
+          type: boolean
         github_repo:
           type: string
         id:
@@ -1125,6 +1127,7 @@ components:
         - id
         - slug
         - strip_ip
+        - github_configured
       type: object
     PutAlertRuleSetRequest:
       additionalProperties: false

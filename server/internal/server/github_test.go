@@ -468,14 +468,16 @@ func TestGitHub_FullManifestOAuthAndProjectLinkFlow(t *testing.T) {
 	require.NoError(t, json.Unmarshal(body, &link))
 	assert.Equal(t, "cafecito-games/observe", link.Repo)
 
-	// GET /v1/projects surfaces read-only github_repo.
+	// GET /v1/projects surfaces read-only github_repo and github_configured.
 	resp, body = doGitHubHTTP(t, noRedirectClient, http.MethodGet, baseURL+"/v1/projects", cfg.Server.QueryToken, nil)
 	require.Equal(t, http.StatusOK, resp.StatusCode)
 	var projectsResp projectListResponse
 	require.NoError(t, json.Unmarshal(body, &projectsResp))
 	require.Len(t, projectsResp.Projects, 2)
 	assert.Equal(t, "cafecito-games/observe", projectsResp.Projects[0].GitHubRepo)
+	assert.True(t, projectsResp.Projects[0].GitHubConfigured)
 	assert.Empty(t, projectsResp.Projects[1].GitHubRepo)
+	assert.False(t, projectsResp.Projects[1].GitHubConfigured)
 
 	// DELETE /v1/projects/{project}/github unlinks cleanly.
 	resp, body = doGitHubHTTP(t, noRedirectClient, http.MethodDelete, baseURL+"/v1/projects/game-server/github", cfg.Server.QueryToken, nil)

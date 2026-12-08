@@ -41,11 +41,12 @@ const (
 
 // ProjectSummary describes a configured project and its observed activity.
 type ProjectSummary struct {
-	ID             string   `json:"id"`
-	Slug           string   `json:"slug"`
-	StripIP        bool     `json:"strip_ip"`
-	AllowedOrigins []string `json:"allowed_origins,omitempty"`
-	GitHubRepo     string   `json:"github_repo,omitempty"`
+	ID               string   `json:"id"`
+	Slug             string   `json:"slug"`
+	StripIP          bool     `json:"strip_ip"`
+	AllowedOrigins   []string `json:"allowed_origins,omitempty"`
+	GitHubRepo       string   `json:"github_repo,omitempty"`
+	GitHubConfigured bool     `json:"github_configured"`
 }
 
 // MetricNameInfo describes an ingested metric and its known attribute values.

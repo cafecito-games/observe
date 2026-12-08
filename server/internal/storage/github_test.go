@@ -229,7 +229,9 @@ func TestStore_GitHubConnectionsAndProjectLinks(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, projects, 2)
 	assert.Equal(t, "cafecito-games/observe", projects[0].GitHubRepo)
+	assert.True(t, projects[0].GitHubConfigured)
 	assert.Empty(t, projects[1].GitHubRepo)
+	assert.False(t, projects[1].GitHubConfigured)
 
 	unlinked, err := store.DeleteProjectGitHubLink(ctx, "game-server")
 	require.NoError(t, err)
@@ -238,4 +240,5 @@ func TestStore_GitHubConnectionsAndProjectLinks(t *testing.T) {
 	projectsAfter, err := store.ListProjects(ctx)
 	require.NoError(t, err)
 	assert.Empty(t, projectsAfter[0].GitHubRepo)
+	assert.False(t, projectsAfter[0].GitHubConfigured)
 }

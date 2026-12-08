@@ -444,12 +444,14 @@ func (s *Store) ListProjects(ctx context.Context) ([]model.ProjectSummary, error
 
 	result := make([]model.ProjectSummary, 0, len(s.projects))
 	for _, project := range s.projects {
+		linkedRepo := linkedRepos[project.ID]
 		result = append(result, model.ProjectSummary{
-			ID:             project.ID,
-			Slug:           project.Slug,
-			StripIP:        project.ShouldStripIP(),
-			AllowedOrigins: slices.Clone(project.AllowedOrigins),
-			GitHubRepo:     linkedRepos[project.ID],
+			ID:               project.ID,
+			Slug:             project.Slug,
+			StripIP:          project.ShouldStripIP(),
+			AllowedOrigins:   slices.Clone(project.AllowedOrigins),
+			GitHubRepo:       linkedRepo,
+			GitHubConfigured: linkedRepo != "",
 		})
 	}
 	return result, nil
