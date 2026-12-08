@@ -168,4 +168,56 @@ struct AlertsStoreDerivationTests {
         #expect(store.sparklines.isEmpty)
         #expect(metricService.fetchMetricsCallCount == 1)
     }
+
+    @Test("Ratio-unit sparklines scale points and threshold by 100 to match percentage display")
+    @MainActor
+    func ratioUnitSparklineScalesPointsAndThresholdToPercent() async throws {
+        let now = AlertsStoreTestFixtures.fixtureNow
+        let ratioAlert = AlertState(
+            ruleID: "crash-free-ratio",
+            status: .firing,
+            severity: .warning,
+            since: now.addingTimeInterval(-300),
+            lastEvaluatedAt: now,
+            lastValue: 0.994,
+            lastMessage: "Metric sessions.crash_free (avg) = 0.994 breached threshold (< 0.995)"
+        )
+        let ratioSeries = MetricSeries(
+            name: "sessions.crash_free",
+            type: .gauge,
+            unit: "ratio",
+            points: [
+                MetricPoint(timestamp: now.addingTimeInterval(-120), values: ["avg": 0.996], count: 1),
+                MetricPoint(timestamp: now, values: ["avg": 0.994], count: 1),
+            ]
+        )
+        let alertService = FakeAlertService(response: .success(AlertsSnapshot(states: [ratioAlert], history: [])))
+        let metricService = FakeMetricService(
+            metricQueryResponse: .success(
+                MetricQueryResult(
+                    name: "sessions.crash_free",
+                    from: now.addingTimeInterval(-3_600),
+                    to: now,
+                    step: 60,
+                    series: [ratioSeries]
+                )
+            )
+        )
+        let store = AlertsStoreTestFixtures.makeStore(alertService: alertService, metricService: metricService)
+
+        await store.refresh()
+
+        let item = try #require(store.firingRules.first)
+        #expect(item.formattedValue == "99.4%")
+        #expect(item.chartUnit == .percent)
+        let threshold = try #require(item.chartThreshold)
+        #expect(abs(threshold.value - 99.5) < 0.0001)
+        #expect(threshold.direction == .below)
+
+        let sparkline = try #require(item.sparklineState?.value)
+        #expect(sparkline.unit == .percent)
+        #expect(sparkline.points.count == 2)
+        #expect(abs(sparkline.points[0].value - 99.6) < 0.0001)
+        #expect(abs(sparkline.points[1].value - 99.4) < 0.0001)
+    }
 }

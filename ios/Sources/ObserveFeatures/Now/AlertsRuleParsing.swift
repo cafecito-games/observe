@@ -215,6 +215,13 @@ public enum AlertRuleSummaryParser: Sendable {
         return parsedAnyUnit ? totalSeconds : nil
     }
 
+    /// Multiplier applied to raw metric/threshold values before handing them to ``ObserveChart``
+    /// so scaled units (such as `ratio` rendered as `.percent`) match ``ObserveMetricValueFormatter``.
+    public static func chartValueScale(for rawUnit: String?) -> Double {
+        let normalized = rawUnit?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? ""
+        return normalized == "ratio" ? 100 : 1
+    }
+
     public static func chartUnit(for rawUnit: String?) -> ObserveChartUnit {
         let normalized = rawUnit?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? ""
         switch normalized {

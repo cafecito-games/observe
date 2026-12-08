@@ -225,11 +225,7 @@ public final class AlertsStore {
             invalidateCache: true,
             showFullScreenLoadingIfNotLoaded: false
         )
-        if isVisible && isAppActive && !isReenrollmentBlocked {
-            startPolling(triggerImmediateRefresh: false)
-        } else {
-            isPollingActive = false
-        }
+        restartPollingIfEligible()
     }
 
     /// Retries loading after a failure by invalidating caches and transitioning through `.loading`.
@@ -241,9 +237,13 @@ public final class AlertsStore {
             invalidateCache: true,
             showFullScreenLoadingIfNotLoaded: true
         )
-        if isVisible && isAppActive && !isReenrollmentBlocked && state.isLoaded {
+        restartPollingIfEligible()
+    }
+
+    private func restartPollingIfEligible() {
+        if isVisible && isAppActive && !isReenrollmentBlocked {
             startPolling(triggerImmediateRefresh: false)
-        } else if !isVisible || !isAppActive || isReenrollmentBlocked {
+        } else {
             isPollingActive = false
         }
     }

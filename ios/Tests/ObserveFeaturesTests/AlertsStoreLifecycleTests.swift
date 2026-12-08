@@ -120,6 +120,38 @@ struct AlertsStoreLifecycleTests {
         #expect(store.refreshError == nil)
     }
 
+    @Test("Failed retry while visible and active keeps foreground polling running for automatic recovery")
+    @MainActor
+    func failedRetryKeepsForegroundPollingActiveForRecovery() async throws {
+        let alertService = FakeAlertService.failing(with: .unreachable(message: "Offline"))
+        let pollGate = FakeSuspensionGate()
+        let store = AlertsStoreTestFixtures.makeStore(
+            alertService: alertService,
+            metricService: try FakeMetricService.populated(),
+            sleep: { _ in try await pollGate.wait() }
+        )
+
+        store.onAppear()
+        await pollGate.waitUntilArrivals(atLeast: 1)
+        #expect(store.state.isFailed)
+        #expect(store.isPollingActive)
+
+        // Manual retry also fails while server is still unreachable.
+        await store.retry()
+        #expect(store.state.isFailed)
+        #expect(store.isPollingActive)
+        await pollGate.waitUntilArrivals(atLeast: 2)
+
+        // Server recovers before the next scheduled poll tick.
+        alertService.setResponse(.success(try ObserveContractFixtures.populatedAlerts()))
+        pollGate.releaseNext()
+        await pollGate.waitUntilArrivals(atLeast: 3)
+
+        #expect(store.state.isLoaded)
+        #expect(store.summaryCounts == NowSummaryCounts(firing: 1, pending: 0, healthy: 1))
+        store.onDisappear()
+    }
+
     @Test("Terminal authentication and certificate pinning failures stop polling and request re-enrolment")
     @MainActor
     func reenrollmentErrorStopsPollingAndNotifiesShell() async {

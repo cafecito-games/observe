@@ -132,6 +132,7 @@ extension NowSnapshotPresentation {
         let window = alertWindow(for: state, metadata: metadata, now: context.now)
         let unit = resolvedUnitString(from: sparklineSeriesState?.value, inferredUnit: metadata.inferredUnit)
         let chartUnit = AlertRuleSummaryParser.chartUnit(for: unit)
+        let chartScale = AlertRuleSummaryParser.chartValueScale(for: unit)
         let formattedValue = state.lastValue.map {
             ObserveMetricValueFormatter.format($0, unit: unit, locale: context.locale)
         }
@@ -142,7 +143,12 @@ extension NowSnapshotPresentation {
         )
         let elapsed = max(0, context.now.timeIntervalSince(state.since))
         let sparklineDataState = sparklineSeriesState?.map { seriesList in
-            extractSparklineData(from: seriesList, preferredAggregation: metadata.aggregation, unit: chartUnit)
+            extractSparklineData(
+                from: seriesList,
+                preferredAggregation: metadata.aggregation,
+                unit: chartUnit,
+                scale: chartScale
+            )
         }
         return NowAlertRuleItem(
             id: state.id,
@@ -160,7 +166,7 @@ extension NowSnapshotPresentation {
             thresholdMultipleLabel: multiple,
             durationLabel: formatCompactDuration(seconds: elapsed, locale: context.locale),
             alertWindow: window,
-            chartThreshold: makeChartThreshold(for: state, threshold: metadata.threshold),
+            chartThreshold: makeChartThreshold(for: state, threshold: metadata.threshold, scale: chartScale),
             chartUnit: chartUnit,
             sparklineQuery: metadata.makeSparklineQuery(timeRange: window),
             sparklineState: sparklineDataState
@@ -257,14 +263,15 @@ extension NowSnapshotPresentation {
 
     private static func makeChartThreshold(
         for state: AlertState,
-        threshold: AlertThresholdCondition?
+        threshold: AlertThresholdCondition?,
+        scale: Double
     ) -> ObserveChartThreshold? {
         guard let threshold else {
             return nil
         }
         let severity = state.status == .pending ? .warning : observeSeverity(for: state.severity)
         return ObserveChartThreshold(
-            value: threshold.value,
+            value: threshold.value * scale,
             direction: threshold.comparison.chartDirection,
             severity: severity
         )
@@ -278,7 +285,8 @@ extension NowSnapshotPresentation {
     private static func extractSparklineData(
         from seriesList: [MetricSeries],
         preferredAggregation: MetricAggregation?,
-        unit: ObserveChartUnit
+        unit: ObserveChartUnit,
+        scale: Double
     ) -> NowSparklineData {
         guard let primarySeries = seriesList.first else {
             return NowSparklineData(points: [], unit: unit)
@@ -290,7 +298,7 @@ extension NowSnapshotPresentation {
             else {
                 return nil
             }
-            return ObserveChartPoint(timestamp: point.timestamp, value: sampleValue)
+            return ObserveChartPoint(timestamp: point.timestamp, value: sampleValue * scale)
         }
         let firstDate = chartPoints.first?.timestamp
         let lastDate = chartPoints.last?.timestamp
