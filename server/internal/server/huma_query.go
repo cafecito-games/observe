@@ -384,6 +384,8 @@ func (s *Server) registerQueryHumaOperations(api huma.API) {
 		},
 	}, s.humaPatchIssue)
 
+	s.registerDiagnosticHumaOperations(api, queryAuth)
+
 	huma.Register(api, huma.Operation{
 		OperationID:        "getEvent",
 		Method:             http.MethodGet,

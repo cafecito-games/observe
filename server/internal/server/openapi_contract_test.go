@@ -952,7 +952,7 @@ func TestOpenAPISpecUpToDate(t *testing.T) {
 			}
 		}
 	}
-	assert.Len(t, operationIDs, 37, "expected all 37 Huma Query API operations in api/openapi.yaml")
+	assert.Len(t, operationIDs, 38, "expected all 38 Huma Query API operations in api/openapi.yaml")
 
 	verifyAllRefsResolve(t, parsedDocument, parsedDocument, "$")
 }
@@ -1285,6 +1285,24 @@ func TestOpenAPIContractLiveResponses(t *testing.T) {
 		assertJSONContract(t, "error-400-bad-limit", http.MethodGet, "/v1/issues/{group_id}", populated.queryBaseURL, "/v1/issues/"+url.PathEscape(populated.groupID)+"?limit=-1", populated.queryToken, nil, http.StatusBadRequest)
 		assertJSONContract(t, "error-404", http.MethodGet, "/v1/issues/{group_id}", populated.queryBaseURL, "/v1/issues/does-not-exist", populated.queryToken, nil, http.StatusNotFound)
 		assertJSONContract(t, "error-401", http.MethodGet, "/v1/issues/{group_id}", populated.queryBaseURL, "/v1/issues/"+url.PathEscape(populated.groupID), "", nil, http.StatusUnauthorized)
+	})
+
+	t.Run("GET /v1/issues/{group_id}/diagnostic-bundle", func(t *testing.T) {
+		bundlePath := "/v1/issues/" + url.PathEscape(populated.groupID) + "/diagnostic-bundle?event_limit=10&include_logs=true&include_attachments=true&note=contract+check"
+		populatedBody := assertJSONContract(t, "populated", http.MethodGet, "/v1/issues/{group_id}/diagnostic-bundle", populated.queryBaseURL, bundlePath, populated.queryToken, nil, http.StatusOK)
+		var diagnosticBundle model.IssueDiagnosticBundle
+		require.NoError(t, json.Unmarshal(populatedBody, &diagnosticBundle))
+		assert.Equal(t, populated.groupID, diagnosticBundle.Bundle.Issue.GroupID)
+		assert.NotEmpty(t, diagnosticBundle.SuggestedTitle)
+		assert.NotEmpty(t, diagnosticBundle.Markdown)
+		assert.NotEmpty(t, diagnosticBundle.Sections)
+		assert.Equal(t, "contract check", diagnosticBundle.Bundle.AdditionalNotes)
+
+		assertJSONContract(t, "empty", http.MethodGet, "/v1/issues/{group_id}/diagnostic-bundle", emptyBaseURL, "/v1/issues/nonexistent-group/diagnostic-bundle", emptyToken, nil, http.StatusNotFound)
+		assertJSONContract(t, "error-400-bad-event-limit", http.MethodGet, "/v1/issues/{group_id}/diagnostic-bundle", populated.queryBaseURL, "/v1/issues/"+url.PathEscape(populated.groupID)+"/diagnostic-bundle?event_limit=-1", populated.queryToken, nil, http.StatusBadRequest)
+		assertJSONContract(t, "error-400-bad-include-logs", http.MethodGet, "/v1/issues/{group_id}/diagnostic-bundle", populated.queryBaseURL, "/v1/issues/"+url.PathEscape(populated.groupID)+"/diagnostic-bundle?include_logs=notabool", populated.queryToken, nil, http.StatusBadRequest)
+		assertJSONContract(t, "error-404", http.MethodGet, "/v1/issues/{group_id}/diagnostic-bundle", populated.queryBaseURL, "/v1/issues/does-not-exist/diagnostic-bundle", populated.queryToken, nil, http.StatusNotFound)
+		assertJSONContract(t, "error-401", http.MethodGet, "/v1/issues/{group_id}/diagnostic-bundle", populated.queryBaseURL, "/v1/issues/"+url.PathEscape(populated.groupID)+"/diagnostic-bundle", "", nil, http.StatusUnauthorized)
 	})
 
 	t.Run("PATCH /v1/issues/{group_id}", func(t *testing.T) {
