@@ -610,6 +610,116 @@ func TestClientErrorHandling(t *testing.T) {
 		require.Error(t, err)
 		assert.ErrorContains(t, err, "decode response")
 	})
+
+	t.Run("rfc7807 problem details with and without errors array, legacy error, and plain text", func(t *testing.T) {
+		t.Parallel()
+
+		testCases := []struct {
+			name            string
+			statusCode      int
+			contentType     string
+			body            string
+			expectedMessage string
+			expectInError   []string
+		}{
+			{
+				name:            "rfc7807 detail and title without errors",
+				statusCode:      http.StatusNotFound,
+				contentType:     "application/problem+json",
+				body:            `{"title":"Not Found","status":404,"detail":"issue not found"}`,
+				expectedMessage: "issue not found",
+				expectInError:   []string{"status 404", "issue not found"},
+			},
+			{
+				name:            "rfc7807 detail with validation errors array",
+				statusCode:      http.StatusUnprocessableEntity,
+				contentType:     "application/problem+json",
+				body:            `{"title":"Unprocessable Entity","status":422,"detail":"validation failed","errors":[{"location":"body.status","message":"expected one of resolved, unresolved, ignored","value":"bogus"},{"location":"query.limit","message":"must be >= 0"}]}`,
+				expectedMessage: "validation failed: body.status: expected one of resolved, unresolved, ignored; query.limit: must be >= 0",
+				expectInError:   []string{"status 422", "validation failed", "body.status", "query.limit"},
+			},
+			{
+				name:            "rfc7807 detail with message-only error entry",
+				statusCode:      http.StatusBadRequest,
+				contentType:     "application/problem+json",
+				body:            `{"title":"Bad Request","status":400,"detail":"invalid query","errors":[{"message":"missing name parameter"}]}`,
+				expectedMessage: "invalid query: missing name parameter",
+				expectInError:   []string{"status 400", "invalid query", "missing name parameter"},
+			},
+			{
+				name:            "rfc7807 deduplicates identical detail and single error message",
+				statusCode:      http.StatusBadRequest,
+				contentType:     "application/problem+json",
+				body:            `{"title":"Bad Request","status":400,"detail":"invalid input","errors":[{"message":"invalid input"}]}`,
+				expectedMessage: "invalid input",
+				expectInError:   []string{"status 400", "invalid input"},
+			},
+			{
+				name:            "rfc7807 errors array without detail",
+				statusCode:      http.StatusUnprocessableEntity,
+				contentType:     "application/problem+json",
+				body:            `{"title":"Unprocessable Entity","status":422,"errors":[{"location":"body.code","message":"is required"}]}`,
+				expectedMessage: "body.code: is required",
+				expectInError:   []string{"status 422", "body.code: is required"},
+			},
+			{
+				name:            "rfc7807 title fallback when detail and errors absent",
+				statusCode:      http.StatusServiceUnavailable,
+				contentType:     "application/problem+json",
+				body:            `{"title":"Service Unavailable","status":503}`,
+				expectedMessage: "Service Unavailable",
+				expectInError:   []string{"status 503", "Service Unavailable"},
+			},
+			{
+				name:            "legacy error field",
+				statusCode:      http.StatusUnauthorized,
+				contentType:     "application/json",
+				body:            `{"error":"unauthorized"}`,
+				expectedMessage: "unauthorized",
+				expectInError:   []string{"status 401", "unauthorized"},
+			},
+			{
+				name:            "plain text fallback",
+				statusCode:      http.StatusBadGateway,
+				contentType:     "text/plain",
+				body:            "  bad gateway from proxy  ",
+				expectedMessage: "bad gateway from proxy",
+				expectInError:   []string{"status 502", "bad gateway from proxy"},
+			},
+			{
+				name:            "empty body falls back to HTTP status text in Error()",
+				statusCode:      http.StatusTooManyRequests,
+				contentType:     "text/plain",
+				body:            "",
+				expectedMessage: "",
+				expectInError:   []string{"status 429", "Too Many Requests"},
+			},
+		}
+
+		for _, testCase := range testCases {
+			t.Run(testCase.name, func(t *testing.T) {
+				t.Parallel()
+
+				server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+					w.Header().Set("Content-Type", testCase.contentType)
+					w.WriteHeader(testCase.statusCode)
+					_, _ = w.Write([]byte(testCase.body))
+				}))
+				defer server.Close()
+
+				apiClient := client.New(server.URL, "tok", client.WithHTTPClient(server.Client()))
+				_, err := apiClient.Stats(context.Background())
+
+				var apiErr *client.APIError
+				require.ErrorAs(t, err, &apiErr)
+				assert.Equal(t, testCase.statusCode, apiErr.StatusCode)
+				assert.Equal(t, testCase.expectedMessage, apiErr.Message)
+				for _, substr := range testCase.expectInError {
+					assert.Contains(t, apiErr.Error(), substr)
+				}
+			})
+		}
+	})
 }
 
 func TestClientEnrollCreateAndClaim(t *testing.T) {

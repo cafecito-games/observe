@@ -4,6 +4,7 @@
 package server
 
 import (
+	"context"
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
@@ -27,6 +28,8 @@ const maxQueryPatchBodyBytes = 1 << 20 // 1 MiB
 
 func (s *Server) queryHandler() http.Handler {
 	mux := http.NewServeMux()
+	api := s.newQueryHumaAPI(mux)
+	_ = api
 
 	mux.HandleFunc("GET /v1/healthz", s.handleHealthz)
 	mux.HandleFunc("GET /v1/readyz", s.handleReadyz)
@@ -93,8 +96,15 @@ func (s *Server) queryHandler() http.Handler {
 	})
 }
 
-func extractBearerToken(r *http.Request) (string, bool) {
-	scheme, candidate, found := strings.Cut(strings.TrimSpace(r.Header.Get("Authorization")), " ")
+type authOutcome struct {
+	updatedContext  context.Context
+	status          int
+	message         string
+	bearerChallenge bool
+}
+
+func parseBearerToken(headerValue string) (string, bool) {
+	scheme, candidate, found := strings.Cut(strings.TrimSpace(headerValue), " ")
 	if !found || !strings.EqualFold(scheme, "Bearer") {
 		return "", false
 	}
@@ -110,91 +120,166 @@ func constantTimeTokenMatch(candidate string, expected []byte) bool {
 	return len(tokenBytes) == len(expected) && subtle.ConstantTimeCompare(tokenBytes, expected) == 1
 }
 
+func (s *Server) trimmedQueryToken() string {
+	if s == nil || s.cfg == nil {
+		return ""
+	}
+	return strings.TrimSpace(s.cfg.Server.QueryToken)
+}
+
+func (s *Server) trimmedAdminToken() string {
+	if s == nil || s.cfg == nil {
+		return ""
+	}
+	return strings.TrimSpace(s.cfg.Server.AdminToken)
+}
+
+func (s *Server) isQueryAuthNone() bool {
+	if s == nil || s.cfg == nil {
+		return false
+	}
+	return strings.TrimSpace(s.cfg.Server.QueryAuth) == config.QueryAuthNone
+}
+
+func (s *Server) authorizeBearer(authHeader string) authOutcome {
+	expectedToken := s.trimmedQueryToken()
+	if expectedToken == "" && s.isQueryAuthNone() {
+		return authOutcome{}
+	}
+	if expectedToken == "" {
+		return authOutcome{
+			status:          http.StatusUnauthorized,
+			message:         "unauthorized",
+			bearerChallenge: true,
+		}
+	}
+
+	token, ok := parseBearerToken(authHeader)
+	if !ok || !constantTimeTokenMatch(token, []byte(expectedToken)) {
+		return authOutcome{
+			status:          http.StatusUnauthorized,
+			message:         "unauthorized",
+			bearerChallenge: true,
+		}
+	}
+	return authOutcome{}
+}
+
+func (s *Server) authorizeAdmin(authHeader string) authOutcome {
+	expectedToken := s.trimmedAdminToken()
+	if expectedToken == "" {
+		return authOutcome{
+			status:  http.StatusNotImplemented,
+			message: "write path is disabled: configure server.admin_token or server.admin_token_env",
+		}
+	}
+
+	token, ok := parseBearerToken(authHeader)
+	if !ok {
+		return authOutcome{
+			status:          http.StatusUnauthorized,
+			message:         "unauthorized",
+			bearerChallenge: true,
+		}
+	}
+	if !constantTimeTokenMatch(token, []byte(expectedToken)) {
+		return authOutcome{
+			status:  http.StatusForbidden,
+			message: "forbidden: admin token required",
+		}
+	}
+	return authOutcome{}
+}
+
+func (s *Server) authorizeQueryOrAdmin(authHeader string) authOutcome {
+	queryToken := s.trimmedQueryToken()
+	if queryToken == "" && s.isQueryAuthNone() {
+		return authOutcome{}
+	}
+
+	adminToken := s.trimmedAdminToken()
+	if queryToken == "" && adminToken == "" {
+		return authOutcome{
+			status:          http.StatusUnauthorized,
+			message:         "unauthorized",
+			bearerChallenge: true,
+		}
+	}
+
+	token, ok := parseBearerToken(authHeader)
+	if !ok {
+		return authOutcome{
+			status:          http.StatusUnauthorized,
+			message:         "unauthorized",
+			bearerChallenge: true,
+		}
+	}
+
+	queryMatch := queryToken != "" && constantTimeTokenMatch(token, []byte(queryToken))
+	adminMatch := adminToken != "" && constantTimeTokenMatch(token, []byte(adminToken))
+	if !queryMatch && !adminMatch {
+		return authOutcome{
+			status:          http.StatusUnauthorized,
+			message:         "unauthorized",
+			bearerChallenge: true,
+		}
+	}
+	return authOutcome{}
+}
+
+func serveHTTPAuth(
+	w http.ResponseWriter,
+	r *http.Request,
+	next http.Handler,
+	authorize func(context.Context, string) authOutcome,
+) {
+	outcome := authorize(r.Context(), r.Header.Get("Authorization"))
+	if outcome.status != 0 {
+		if outcome.bearerChallenge {
+			w.Header().Set("WWW-Authenticate", "Bearer")
+		}
+		writeJSONError(w, outcome.status, outcome.message)
+		return
+	}
+	if outcome.updatedContext != nil {
+		r = r.WithContext(outcome.updatedContext)
+	}
+	next.ServeHTTP(w, r)
+}
+
 func (s *Server) bearerAuthMiddleware(next http.Handler) http.Handler {
-	expectedToken := strings.TrimSpace(s.cfg.Server.QueryToken)
-	if expectedToken == "" && strings.TrimSpace(s.cfg.Server.QueryAuth) == config.QueryAuthNone {
+	if s.trimmedQueryToken() == "" && s.isQueryAuthNone() {
 		return next
 	}
-	expectedBytes := []byte(expectedToken)
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/v1/healthz" || r.URL.Path == "/v1/readyz" {
 			next.ServeHTTP(w, r)
 			return
 		}
-
-		if len(expectedBytes) == 0 {
-			w.Header().Set("WWW-Authenticate", "Bearer")
-			writeJSONError(w, http.StatusUnauthorized, "unauthorized")
-			return
-		}
-
-		token, ok := extractBearerToken(r)
-		if !ok || !constantTimeTokenMatch(token, expectedBytes) {
-			w.Header().Set("WWW-Authenticate", "Bearer")
-			writeJSONError(w, http.StatusUnauthorized, "unauthorized")
-			return
-		}
-
-		next.ServeHTTP(w, r)
+		serveHTTPAuth(w, r, next, func(_ context.Context, authHeader string) authOutcome {
+			return s.authorizeBearer(authHeader)
+		})
 	})
 }
 
 func (s *Server) adminAuthMiddleware(next http.Handler) http.Handler {
-	expectedToken := strings.TrimSpace(s.cfg.Server.AdminToken)
-	if expectedToken == "" {
-		return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-			writeJSONError(w, http.StatusNotImplemented, "write path is disabled: configure server.admin_token or server.admin_token_env")
-		})
-	}
-	expectedBytes := []byte(expectedToken)
-
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		token, ok := extractBearerToken(r)
-		if !ok {
-			w.Header().Set("WWW-Authenticate", "Bearer")
-			writeJSONError(w, http.StatusUnauthorized, "unauthorized")
-			return
-		}
-		if !constantTimeTokenMatch(token, expectedBytes) {
-			writeJSONError(w, http.StatusForbidden, "forbidden: admin token required")
-			return
-		}
-		next.ServeHTTP(w, r)
+		serveHTTPAuth(w, r, next, func(_ context.Context, authHeader string) authOutcome {
+			return s.authorizeAdmin(authHeader)
+		})
 	})
 }
 
 func (s *Server) queryOrAdminAuthMiddleware(next http.Handler) http.Handler {
-	queryToken := strings.TrimSpace(s.cfg.Server.QueryToken)
-	if queryToken == "" && strings.TrimSpace(s.cfg.Server.QueryAuth) == config.QueryAuthNone {
+	if s.trimmedQueryToken() == "" && s.isQueryAuthNone() {
 		return next
 	}
-	queryBytes := []byte(queryToken)
-	adminBytes := []byte(strings.TrimSpace(s.cfg.Server.AdminToken))
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if len(queryBytes) == 0 && len(adminBytes) == 0 {
-			w.Header().Set("WWW-Authenticate", "Bearer")
-			writeJSONError(w, http.StatusUnauthorized, "unauthorized")
-			return
-		}
-
-		token, ok := extractBearerToken(r)
-		if !ok {
-			w.Header().Set("WWW-Authenticate", "Bearer")
-			writeJSONError(w, http.StatusUnauthorized, "unauthorized")
-			return
-		}
-
-		queryMatch := len(queryBytes) > 0 && constantTimeTokenMatch(token, queryBytes)
-		adminMatch := len(adminBytes) > 0 && constantTimeTokenMatch(token, adminBytes)
-		if !queryMatch && !adminMatch {
-			w.Header().Set("WWW-Authenticate", "Bearer")
-			writeJSONError(w, http.StatusUnauthorized, "unauthorized")
-			return
-		}
-
-		next.ServeHTTP(w, r)
+		serveHTTPAuth(w, r, next, func(_ context.Context, authHeader string) authOutcome {
+			return s.authorizeQueryOrAdmin(authHeader)
+		})
 	})
 }
 
