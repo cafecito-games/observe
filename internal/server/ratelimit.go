@@ -6,12 +6,22 @@ package server
 import (
 	"fmt"
 	"math"
+	"net"
+	"net/http"
+	"net/netip"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/cafecito-games/observe/internal/config"
 	"github.com/cafecito-games/observe/internal/model"
+)
+
+const (
+	defaultClaimRatePerSec = 10.0 / 60.0 // 10 requests per minute sustained per IP
+	defaultClaimBurst      = 10.0
+	defaultMaxTrackedIPs   = 10000
+	defaultIPIdleExpiry    = 15 * time.Minute
 )
 
 type tokenBucket struct {
@@ -191,4 +201,123 @@ func (r *rateLimiter) allow(projectID string, env *model.DecodedEnvelope) rateLi
 		entry.events.consume(eventCount)
 	}
 	return rateLimitDecision{allowed: true}
+}
+
+type ipBucketEntry struct {
+	bucket   *tokenBucket
+	lastSeen time.Time
+}
+
+type ipRateLimiter struct {
+	mu         sync.Mutex
+	clock      func() time.Time
+	ratePerSec float64
+	capacity   float64
+	maxEntries int
+	idleExpiry time.Duration
+	entries    map[string]*ipBucketEntry
+}
+
+func newIPRateLimiter(ratePerSec, capacity float64, maxEntries int, idleExpiry time.Duration, clock func() time.Time) *ipRateLimiter {
+	if clock == nil {
+		clock = func() time.Time { return time.Now().UTC() }
+	}
+	if maxEntries <= 0 {
+		maxEntries = defaultMaxTrackedIPs
+	}
+	if idleExpiry <= 0 {
+		idleExpiry = defaultIPIdleExpiry
+	}
+	return &ipRateLimiter{
+		clock:      clock,
+		ratePerSec: ratePerSec,
+		capacity:   capacity,
+		maxEntries: maxEntries,
+		idleExpiry: idleExpiry,
+		entries:    make(map[string]*ipBucketEntry),
+	}
+}
+
+func (r *ipRateLimiter) allow(clientIP string) (bool, int) {
+	if r == nil {
+		return false, 1
+	}
+	if r.ratePerSec <= 0 || r.capacity <= 0 {
+		return false, 1
+	}
+	key := strings.TrimSpace(clientIP)
+	if key == "" {
+		key = "unknown"
+	}
+
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	now := r.clock()
+	entry, exists := r.entries[key]
+	if !exists {
+		if len(r.entries) >= r.maxEntries {
+			r.evictLocked(now)
+		}
+		entry = &ipBucketEntry{
+			bucket:   newTokenBucket(r.ratePerSec, r.capacity, now),
+			lastSeen: now,
+		}
+		r.entries[key] = entry
+	}
+	entry.lastSeen = now
+
+	allowed, retryAfter := entry.bucket.check(1, now)
+	if !allowed {
+		return false, max(retryAfter, 1)
+	}
+	entry.bucket.consume(1)
+	return true, 0
+}
+
+func (r *ipRateLimiter) evictLocked(now time.Time) {
+	for key, entry := range r.entries {
+		if now.Sub(entry.lastSeen) >= r.idleExpiry {
+			delete(r.entries, key)
+		}
+	}
+	if len(r.entries) < r.maxEntries {
+		return
+	}
+	var (
+		oldestKey  string
+		oldestSeen time.Time
+		hasOldest  bool
+	)
+	for key, entry := range r.entries {
+		if !hasOldest || entry.lastSeen.Before(oldestSeen) {
+			oldestKey = key
+			oldestSeen = entry.lastSeen
+			hasOldest = true
+		}
+	}
+	if hasOldest {
+		delete(r.entries, oldestKey)
+	}
+}
+
+func remoteIP(request *http.Request) string {
+	if request == nil {
+		return "unknown"
+	}
+	raw := strings.TrimSpace(request.RemoteAddr)
+	if raw == "" {
+		return "unknown"
+	}
+	if host, _, err := net.SplitHostPort(raw); err == nil {
+		raw = host
+	}
+	raw = strings.TrimSpace(strings.Trim(raw, "[]"))
+	if parsed, err := netip.ParseAddr(raw); err == nil {
+		return parsed.Unmap().String()
+	}
+	if raw == "" {
+		return "unknown"
+	}
+	return raw
 }

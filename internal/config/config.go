@@ -4,9 +4,11 @@
 package config
 
 import (
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"maps"
+	"net/url"
 	"os"
 	"regexp"
 	"slices"
@@ -57,6 +59,10 @@ type ServerConfig struct {
 	QueryAuth          string `yaml:"query_auth"`
 	AdminToken         string `yaml:"admin_token"`
 	AdminTokenEnv      string `yaml:"admin_token_env"`
+	AdvertiseURL       string `yaml:"advertise_url"`
+	TLSCertFile        string `yaml:"tls_cert_file"`
+	TLSKeyFile         string `yaml:"tls_key_file"`
+	TLSCertFingerprint string `yaml:"tls_cert_fingerprint"`
 	MaxEnvelopeBytes   int64  `yaml:"max_envelope_bytes"`
 	MaxAttachmentBytes int64  `yaml:"max_attachment_bytes"`
 	QueueSize          int    `yaml:"queue_size"`
@@ -332,6 +338,16 @@ func (c *Config) applyDefaults(lookupEnv func(string) string) {
 	if c.Server.AdminToken == "" && c.Server.AdminTokenEnv != "" {
 		c.Server.AdminToken = strings.TrimSpace(lookupEnv(c.Server.AdminTokenEnv))
 	}
+	c.Server.AdvertiseURL = strings.TrimSpace(c.Server.AdvertiseURL)
+	if normalized, err := NormalizeAdvertiseURL(c.Server.AdvertiseURL); err == nil {
+		c.Server.AdvertiseURL = normalized
+	}
+	c.Server.TLSCertFile = strings.TrimSpace(c.Server.TLSCertFile)
+	c.Server.TLSKeyFile = strings.TrimSpace(c.Server.TLSKeyFile)
+	c.Server.TLSCertFingerprint = strings.TrimSpace(c.Server.TLSCertFingerprint)
+	if normalized, err := NormalizeCertFingerprint(c.Server.TLSCertFingerprint); err == nil {
+		c.Server.TLSCertFingerprint = normalized
+	}
 	if c.Server.MaxEnvelopeBytes <= 0 {
 		c.Server.MaxEnvelopeBytes = DefaultMaxEnvelopeBytes
 	}
@@ -443,6 +459,24 @@ func (c *Config) Validate() error {
 	adminTokenEnv := strings.TrimSpace(c.Server.AdminTokenEnv)
 	if adminToken == "" && adminTokenEnv != "" {
 		errs = append(errs, fmt.Errorf("server.admin_token_env names %s, which is unset or empty", adminTokenEnv))
+	}
+
+	if normalized, err := NormalizeAdvertiseURL(c.Server.AdvertiseURL); err != nil {
+		errs = append(errs, fmt.Errorf("server.advertise_url: %w", err))
+	} else {
+		c.Server.AdvertiseURL = normalized
+	}
+
+	certFile := strings.TrimSpace(c.Server.TLSCertFile)
+	keyFile := strings.TrimSpace(c.Server.TLSKeyFile)
+	if (certFile == "") != (keyFile == "") {
+		errs = append(errs, errors.New("server.tls_cert_file and server.tls_key_file must both be set when configuring TLS"))
+	}
+
+	if normalized, err := NormalizeCertFingerprint(c.Server.TLSCertFingerprint); err != nil {
+		errs = append(errs, fmt.Errorf("server.tls_cert_fingerprint: %w", err))
+	} else {
+		c.Server.TLSCertFingerprint = normalized
 	}
 
 	if len(c.Projects) == 0 {
@@ -567,6 +601,55 @@ func (c *Config) ResolveProjectID(idOrSlug string) string {
 		return project.ID
 	}
 	return idOrSlug
+}
+
+// NormalizeAdvertiseURL validates and normalizes an advertised server URL.
+// Empty values are returned unchanged. Non-empty values must be absolute http:// or https://
+// URLs with a non-empty hostname and no embedded credentials, query string, or fragment.
+func NormalizeAdvertiseURL(raw string) (string, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return "", nil
+	}
+	parsed, err := url.Parse(trimmed)
+	if err != nil {
+		return "", fmt.Errorf("invalid url %q: %w", raw, err)
+	}
+	if parsed.Scheme != "http" && parsed.Scheme != "https" {
+		return "", fmt.Errorf("invalid url %q: scheme must be http or https", raw)
+	}
+	if parsed.Host == "" || parsed.Hostname() == "" {
+		return "", fmt.Errorf("invalid url %q: host is required", raw)
+	}
+	if parsed.User != nil {
+		return "", fmt.Errorf("invalid url %q: embedded userinfo is not allowed", raw)
+	}
+	if parsed.RawQuery != "" || parsed.Fragment != "" || strings.ContainsAny(trimmed, "?#") {
+		return "", fmt.Errorf("invalid url %q: query strings and fragments are not allowed", raw)
+	}
+	parsed.Path = strings.TrimRight(parsed.Path, "/")
+	return strings.TrimRight(parsed.String(), "/"), nil
+}
+
+// NormalizeCertFingerprint validates and canonicalizes a TLS certificate SHA-256 fingerprint
+// to lowercase "sha256:<64-hex-chars>". Empty values are returned unchanged.
+func NormalizeCertFingerprint(raw string) (string, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return "", nil
+	}
+	prefix, rest, found := strings.Cut(trimmed, ":")
+	if !found || !strings.EqualFold(prefix, "sha256") {
+		return "", fmt.Errorf("invalid fingerprint %q: must use sha256:<hex> format", raw)
+	}
+	if len(rest) != 64 {
+		return "", fmt.Errorf("invalid fingerprint %q: expected 64 hex characters after sha256 prefix", raw)
+	}
+	decoded, err := hex.DecodeString(rest)
+	if err != nil || len(decoded) != 32 {
+		return "", fmt.Errorf("invalid fingerprint %q: invalid hex encoding", raw)
+	}
+	return "sha256:" + hex.EncodeToString(decoded), nil
 }
 
 func applyNotifierDefaults(notifier *NotifierConfig, lookupEnv func(string) string, defaultType string) {

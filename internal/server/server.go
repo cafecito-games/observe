@@ -5,6 +5,10 @@ package server
 
 import (
 	"context"
+	"crypto/sha256"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -53,14 +57,28 @@ func WithArchiver(archiver archive.Archiver) Option {
 	return func(s *Server) { s.archiver = archiver }
 }
 
+// WithQueryTLSConfig attaches a TLS configuration to the Query HTTP server.
+func WithQueryTLSConfig(tlsConfig *tls.Config) Option {
+	return func(s *Server) {
+		if tlsConfig != nil {
+			s.queryTLSConfig = tlsConfig.Clone()
+		}
+	}
+}
+
 // Server wires Observe's split Ingest and Query HTTP servers and background loops.
 type Server struct {
-	cfg       *config.Config
-	store     *storage.Store
-	logger    *slog.Logger
-	evaluator *alerts.Evaluator
-	archiver  archive.Archiver
-	limiter   *rateLimiter
+	cfg                       *config.Config
+	store                     *storage.Store
+	logger                    *slog.Logger
+	evaluator                 *alerts.Evaluator
+	archiver                  archive.Archiver
+	limiter                   *rateLimiter
+	claimLimiter              *ipRateLimiter
+	queryTLSConfig            *tls.Config
+	advertisedURL             string
+	configuredCertFingerprint string
+	tlsCertFingerprint        string
 
 	maintenanceInterval  time.Duration
 	sseKeepaliveInterval time.Duration
@@ -99,14 +117,31 @@ func New(cfg *config.Config, store *storage.Store, opts ...Option) (*Server, err
 		return nil, errors.New("storage backend is required")
 	}
 
+	advertisedURL, err := config.NormalizeAdvertiseURL(cfg.Server.AdvertiseURL)
+	if err != nil {
+		return nil, fmt.Errorf("server.advertise_url: %w", err)
+	}
+	configuredFingerprint, err := config.NormalizeCertFingerprint(cfg.Server.TLSCertFingerprint)
+	if err != nil {
+		return nil, fmt.Errorf("server.tls_cert_fingerprint: %w", err)
+	}
+	certFile := strings.TrimSpace(cfg.Server.TLSCertFile)
+	keyFile := strings.TrimSpace(cfg.Server.TLSKeyFile)
+	if (certFile == "") != (keyFile == "") {
+		return nil, errors.New("server.tls_cert_file and server.tls_key_file must both be set when configuring TLS")
+	}
+
 	srv := &Server{
-		cfg:                  cfg,
-		store:                store,
-		logger:               slog.Default(),
-		limiter:              newRateLimiter(cfg.Projects, nil),
-		maintenanceInterval:  defaultMaintenanceInterval,
-		sseKeepaliveInterval: defaultSSEKeepaliveInterval,
-		ingestWorkers:        defaultIngestWorkers,
+		cfg:                       cfg,
+		store:                     store,
+		logger:                    slog.Default(),
+		limiter:                   newRateLimiter(cfg.Projects, nil),
+		claimLimiter:              newIPRateLimiter(defaultClaimRatePerSec, defaultClaimBurst, defaultMaxTrackedIPs, defaultIPIdleExpiry, nil),
+		advertisedURL:             advertisedURL,
+		configuredCertFingerprint: configuredFingerprint,
+		maintenanceInterval:       defaultMaintenanceInterval,
+		sseKeepaliveInterval:      defaultSSEKeepaliveInterval,
+		ingestWorkers:             defaultIngestWorkers,
 	}
 	srv.drainCond = sync.NewCond(&srv.drainMu)
 
@@ -115,7 +150,46 @@ func New(cfg *config.Config, store *storage.Store, opts ...Option) (*Server, err
 			opt(srv)
 		}
 	}
+
+	if srv.queryTLSConfig == nil && certFile != "" && keyFile != "" {
+		certificate, loadErr := tls.LoadX509KeyPair(certFile, keyFile)
+		if loadErr != nil {
+			return nil, fmt.Errorf("load server tls certificate: %w", loadErr)
+		}
+		srv.queryTLSConfig = &tls.Config{
+			Certificates: []tls.Certificate{certificate},
+			MinVersion:   tls.VersionTLS12,
+		}
+	}
+	if srv.queryTLSConfig != nil {
+		if srv.queryTLSConfig.MinVersion < tls.VersionTLS12 {
+			srv.queryTLSConfig.MinVersion = tls.VersionTLS12
+		}
+		if len(srv.queryTLSConfig.Certificates) > 0 {
+			fingerprint, fingerprintErr := leafCertFingerprint(srv.queryTLSConfig.Certificates[0])
+			if fingerprintErr != nil {
+				return nil, fmt.Errorf("compute server tls certificate fingerprint: %w", fingerprintErr)
+			}
+			srv.tlsCertFingerprint = fingerprint
+		}
+	}
 	return srv, nil
+}
+
+func leafCertFingerprint(certificate tls.Certificate) (string, error) {
+	if len(certificate.Certificate) == 0 {
+		return "", errors.New("tls certificate has no certificate bytes")
+	}
+	leaf := certificate.Leaf
+	if leaf == nil {
+		var err error
+		leaf, err = x509.ParseCertificate(certificate.Certificate[0])
+		if err != nil {
+			return "", fmt.Errorf("parse leaf certificate: %w", err)
+		}
+	}
+	sum := sha256.Sum256(leaf.Raw)
+	return "sha256:" + hex.EncodeToString(sum[:]), nil
 }
 
 // Start binds listeners and begins serving requests.
@@ -200,6 +274,7 @@ func (s *Server) Start(ctx context.Context) error {
 	}
 	s.querySrv = &http.Server{
 		Handler:           s.queryHandler(),
+		TLSConfig:         s.queryTLSConfig,
 		ReadHeaderTimeout: defaultReadHeaderTimeout,
 		IdleTimeout:       defaultIdleTimeout,
 	}
@@ -343,7 +418,13 @@ func (s *Server) QueryAddr() string {
 
 func (s *Server) serveHTTP(name string, srv *http.Server, listener net.Listener) {
 	defer s.httpWG.Done()
-	if err := srv.Serve(listener); err != nil && !errors.Is(err, http.ErrServerClosed) {
+	var err error
+	if srv.TLSConfig != nil {
+		err = srv.ServeTLS(listener, "", "")
+	} else {
+		err = srv.Serve(listener)
+	}
+	if err != nil && !errors.Is(err, http.ErrServerClosed) {
 		s.logger.Error("http server exited with error", "server", name, "error", err)
 	}
 }

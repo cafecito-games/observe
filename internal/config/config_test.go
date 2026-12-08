@@ -700,3 +700,91 @@ alerts:
 		assert.Contains(t, err.Error(), "duplicate rule id")
 	})
 }
+
+func TestParse_EnrollmentAndTLSValidation(t *testing.T) {
+	baseProjects := `
+projects:
+  - id: "1"
+    public_keys: ["k1"]
+`
+	validFingerprint := "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+
+	t.Run("valid advertise_url, tls_cert_file/tls_key_file, and tls_cert_fingerprint normalize cleanly", func(t *testing.T) {
+		yamlData := `
+server:
+  query_token: static-secret
+  advertise_url: "  https://observe.example.com:8443/  "
+  tls_cert_file: " /etc/observe/cert.pem "
+  tls_key_file: " /etc/observe/key.pem "
+  tls_cert_fingerprint: " SHA256:0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF "
+` + baseProjects
+
+		cfg, err := Parse([]byte(yamlData), func(string) string { return "" })
+		require.NoError(t, err)
+		assert.Equal(t, "https://observe.example.com:8443", cfg.Server.AdvertiseURL)
+		assert.Equal(t, "/etc/observe/cert.pem", cfg.Server.TLSCertFile)
+		assert.Equal(t, "/etc/observe/key.pem", cfg.Server.TLSKeyFile)
+		assert.Equal(t, validFingerprint, cfg.Server.TLSCertFingerprint)
+	})
+
+	t.Run("advertise_url with subpath preserves path without trailing slash", func(t *testing.T) {
+		yamlData := `
+server:
+  query_token: static-secret
+  advertise_url: "https://observe.example.com/observe/"
+` + baseProjects
+
+		cfg, err := Parse([]byte(yamlData), func(string) string { return "" })
+		require.NoError(t, err)
+		assert.Equal(t, "https://observe.example.com/observe", cfg.Server.AdvertiseURL)
+	})
+
+	t.Run("invalid advertise_url values fail closed", func(t *testing.T) {
+		invalidURLs := []string{
+			"observe.example.com:8081",
+			"/relative/path",
+			"ftp://observe.example.com",
+			"https://",
+			"https://:8081",
+			"https://user:pass@observe.example.com",
+			"https://observe.example.com?a=1",
+			"https://observe.example.com#section",
+			"https://observe.example.com?",
+			"https://observe.example.com#",
+		}
+		for _, candidate := range invalidURLs {
+			yamlData := "server:\n  query_token: static-secret\n  advertise_url: " + candidate + "\n" + baseProjects
+			_, err := Parse([]byte(yamlData), func(string) string { return "" })
+			require.Error(t, err, "candidate=%q", candidate)
+			assert.Contains(t, err.Error(), "server.advertise_url", "candidate=%q", candidate)
+		}
+	})
+
+	t.Run("unpaired tls_cert_file or tls_key_file fails closed", func(t *testing.T) {
+		for _, fieldLine := range []string{
+			"  tls_cert_file: /etc/observe/cert.pem",
+			"  tls_key_file: /etc/observe/key.pem",
+		} {
+			yamlData := "server:\n  query_token: static-secret\n" + fieldLine + "\n" + baseProjects
+			_, err := Parse([]byte(yamlData), func(string) string { return "" })
+			require.Error(t, err, "field=%s", fieldLine)
+			assert.Contains(t, err.Error(), "server.tls_cert_file and server.tls_key_file")
+		}
+	})
+
+	t.Run("invalid tls_cert_fingerprint values fail closed", func(t *testing.T) {
+		invalidFingerprints := []string{
+			"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+			"sha1:0123456789abcdef0123456789abcdef01234567",
+			"sha256:abcd",
+			"sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdeg",
+			"sha256:01:23:45:67:89:ab:cd:ef:01:23:45:67:89:ab:cd:ef:01:23:45:67:89:ab:cd:ef:01:23:45:67:89:ab:cd:ef",
+		}
+		for _, candidate := range invalidFingerprints {
+			yamlData := "server:\n  query_token: static-secret\n  tls_cert_fingerprint: " + candidate + "\n" + baseProjects
+			_, err := Parse([]byte(yamlData), func(string) string { return "" })
+			require.Error(t, err, "candidate=%q", candidate)
+			assert.Contains(t, err.Error(), "server.tls_cert_fingerprint", "candidate=%q", candidate)
+		}
+	})
+}
