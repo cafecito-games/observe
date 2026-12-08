@@ -8,6 +8,12 @@ vars:
   SDK_DIR: sdk/go
   # Scout is an independently versioned nested module mirroring sdk/go.
   SCOUT_DIR: scout
+  # The iOS SwiftPM package and Xcode app shell live outside the Go module graph
+  # and are intentionally excluded from `task ci` so Linux CI needs no macOS toolchain.
+  IOS_DIR: ios
+  # Local DerivedData keeps all Xcode and SwiftPM build artifacts inside the
+  # worktree (gitignored) so removing a worktree reclaims all disk space.
+  IOS_DERIVED_DATA: .build/DerivedData
 
 tasks:
   default:
@@ -208,6 +214,45 @@ tasks:
     desc: Verify alert rule submission, evaluation, notification, and pruning end to end against a live Observe server
     cmds:
       - OBSERVE_ALERTS_INTEGRATION=1 go test -race -count=1 -timeout 600s ./internal/alertsintegration/...
+
+  ios:build:
+    desc: Build all four iOS SwiftPM targets and the ObserveApp Xcode target for iOS Simulator
+    dir: '{{.IOS_DIR}}'
+    cmds:
+      - xcodebuild build-for-testing -scheme Observe-Package -destination 'generic/platform=iOS Simulator' -derivedDataPath '{{.IOS_DERIVED_DATA}}'
+      - xcodebuild build -project App/ObserveApp.xcodeproj -scheme ObserveApp -destination 'generic/platform=iOS Simulator' -derivedDataPath '{{.IOS_DERIVED_DATA}}'
+
+  ios:test:
+    desc: Run Swift Testing suites for all four iOS targets on an iOS Simulator
+    dir: '{{.IOS_DIR}}'
+    cmds:
+      - |
+        DESTINATION="$(./scripts/simulator-destination.sh)"
+        xcodebuild test -scheme Observe-Package -destination "${DESTINATION}" -derivedDataPath '{{.IOS_DERIVED_DATA}}'
+
+  ios:lint:
+    desc: Lint iOS Swift source files with SwiftLint
+    dir: '{{.IOS_DIR}}'
+    cmds:
+      - swiftlint lint --strict --config .swiftlint.yml
+
+  ios:format:
+    desc: Format iOS Swift source files with swift-format
+    dir: '{{.IOS_DIR}}'
+    cmds:
+      - ./scripts/format-swift.sh format
+
+  ios:format:check:
+    desc: Verify all iOS Swift source files are formatted
+    dir: '{{.IOS_DIR}}'
+    cmds:
+      - ./scripts/format-swift.sh check
+
+  ios:project:
+    desc: Regenerate ios/App/ObserveApp.xcodeproj from ios/App/project.yml via XcodeGen
+    dir: '{{.IOS_DIR}}/App'
+    cmds:
+      - xcodegen generate
 
   ci:
     desc: Run all CI checks locally
