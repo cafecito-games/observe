@@ -222,18 +222,6 @@ func deviceHasGrant(device model.Device, requiredGrant string) bool {
 	return slices.Contains(device.Grants, requiredGrant)
 }
 
-func deviceHasAllGrants(device model.Device, requiredGrants ...string) bool {
-	if len(requiredGrants) == 0 {
-		return false
-	}
-	for _, requiredGrant := range requiredGrants {
-		if !deviceHasGrant(device, requiredGrant) {
-			return false
-		}
-	}
-	return true
-}
-
 func contextWithDevice(ctx context.Context, device *model.Device) context.Context {
 	if device == nil {
 		return ctx
@@ -303,10 +291,6 @@ func (s *Server) authorizeDeviceOnly(ctx context.Context, authHeader, requiredGr
 }
 
 func (s *Server) authorizeDeviceToken(ctx context.Context, token, requiredGrant string) authOutcome {
-	return s.authorizeDeviceTokenGrants(ctx, token, requiredGrant)
-}
-
-func (s *Server) authorizeDeviceTokenGrants(ctx context.Context, token string, requiredGrants ...string) authOutcome {
 	if s == nil || s.deviceAuth == nil {
 		return authOutcome{
 			status:          http.StatusUnauthorized,
@@ -333,7 +317,7 @@ func (s *Server) authorizeDeviceTokenGrants(ctx context.Context, token string, r
 		}
 	}
 
-	if !deviceHasAllGrants(device, requiredGrants...) {
+	if !deviceHasGrant(device, requiredGrant) {
 		return authOutcome{
 			status:  http.StatusForbidden,
 			message: "forbidden: missing required device grant",

@@ -420,20 +420,22 @@ func TestGitHubIssueFiling_AuthGrantsAndErrorHandling(t *testing.T) {
 	resp, _ := doGitHubHTTP(t, httpClient, http.MethodPost, endpoint, "", nil)
 	assert.Equal(t, http.StatusUnauthorized, resp.StatusCode)
 
-	// Missing required grants -> 403.
+	// Missing required issue-status grant -> 403.
 	resp, _ = doGitHubHTTP(t, httpClient, http.MethodPost, endpoint, queryOnly.Token, nil)
-	assert.Equal(t, http.StatusForbidden, resp.StatusCode)
-	resp, _ = doGitHubHTTP(t, httpClient, http.MethodPost, endpoint, issueOnly.Token, nil)
 	assert.Equal(t, http.StatusForbidden, resp.StatusCode)
 	resp, _ = doGitHubHTTP(t, httpClient, http.MethodPost, endpoint, githubOnly.Token, nil)
 	assert.Equal(t, http.StatusForbidden, resp.StatusCode)
 
+	// Device with DeviceGrantIssueStatus (matching PATCH /v1/issues/{group_id}) is authorized to file.
+	resp, body := doGitHubHTTP(t, httpClient, http.MethodPost, endpoint, issueOnly.Token, nil)
+	require.Equal(t, http.StatusCreated, resp.StatusCode, string(body))
+
 	// Full-grant enrolled device succeeds using its own OAuth token.
-	resp, body := doGitHubHTTP(t, httpClient, http.MethodPost, endpoint, fullDevice.Token, nil)
+	resp, body = doGitHubHTTP(t, httpClient, http.MethodPost, endpoint, fullDevice.Token, []byte(`{"allow_duplicate":true}`))
 	require.Equal(t, http.StatusCreated, resp.StatusCode, string(body))
 	fakeState.mu.Lock()
-	require.Len(t, fakeState.createdIssues, 1)
-	assert.Equal(t, "Bearer ghu_device_personal_token", fakeState.createdIssues[0].Auth)
+	require.Len(t, fakeState.createdIssues, 2)
+	assert.Equal(t, "Bearer ghu_device_personal_token", fakeState.createdIssues[1].Auth)
 	fakeState.mu.Unlock()
 
 	// Admin token succeeds with allow_duplicate=true.
@@ -578,4 +580,40 @@ func TestGitHubIssueFiling_QueryAuthNoneStillRequiresAuth(t *testing.T) {
 
 	resp, body := doGitHubHTTP(t, httpClient, http.MethodPost, endpoint, cfg.Server.AdminToken, nil)
 	require.Equal(t, http.StatusCreated, resp.StatusCode, string(body))
+}
+
+func TestGitHubIssueFiling_MultiInstallationOverrideValidation(t *testing.T) {
+	fakeGH, fakeState := newFakeGitHubServer(t)
+	_, store, baseURL, cfg := startGitHubTestServer(t, func(c *config.Config) {
+		c.GitHub.APIBaseURL = fakeGH.URL
+		c.GitHub.WebBaseURL = fakeGH.URL
+	})
+	ctx := context.Background()
+	seedGitHubAppAndServerConnection(t, store, fakeState)
+	seedFilingTestIssue(t, store, "1", "grp-multi-inst", "Multi installation issue")
+
+	// Project link records installation 999 (which returns 404 for the caller's OAuth token),
+	// while the caller's own OAuth connection belongs to installation 888 which has cafecito-games/uzir.
+	_, err := store.PutProjectGitHubLink(ctx, model.ProjectGitHubLink{
+		ProjectID:      "1",
+		Repo:           "other-org/project-repo",
+		AppID:          fakeState.appID,
+		InstallationID: 999,
+	})
+	require.NoError(t, err)
+
+	httpClient := &http.Client{Timeout: 10 * time.Second}
+	endpoint := baseURL + "/v1/issues/grp-multi-inst/github-issue"
+
+	// Override to a repository accessible through caller's installation 888 succeeds.
+	resp, body := doGitHubHTTP(t, httpClient, http.MethodPost, endpoint, cfg.Server.QueryToken, []byte(`{"repo":"cafecito-games/uzir"}`))
+	require.Equal(t, http.StatusCreated, resp.StatusCode, string(body))
+
+	var filed model.CreateIssueGitHubIssueResponse
+	require.NoError(t, json.Unmarshal(body, &filed))
+	assert.Equal(t, "cafecito-games/uzir", filed.Repo)
+
+	// Override to a repository inaccessible across both installations returns 422 (not 502).
+	resp, body = doGitHubHTTP(t, httpClient, http.MethodPost, endpoint, cfg.Server.QueryToken, []byte(`{"repo":"evil/ungranted","allow_duplicate":true}`))
+	assert.Equal(t, http.StatusUnprocessableEntity, resp.StatusCode, string(body))
 }

@@ -45,7 +45,7 @@ func (s *Server) registerIssueGitHubFilingHumaOperations(api huma.API) {
 		SkipValidateParams: true,
 		SkipValidateBody:   true,
 		Middlewares: huma.Middlewares{
-			s.humaGitHubAuth(api, model.DeviceGrantIssueStatus, model.DeviceGrantGitHub),
+			s.humaGitHubAuth(api, model.DeviceGrantIssueStatus),
 			s.humaOptionalStrictJSONBody(api, func() any { return &model.CreateIssueGitHubIssueRequest{} }),
 		},
 		Errors: []int{

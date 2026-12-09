@@ -539,26 +539,25 @@ func (s *Server) resolveRequestBaseURL(request *http.Request) string {
 	return normalized
 }
 
-func (s *Server) humaGitHubAuth(api huma.API, requiredGrants ...string) func(huma.Context, func(huma.Context)) {
+func (s *Server) humaGitHubAuth(api huma.API, requiredGrant string) func(huma.Context, func(huma.Context)) {
 	return func(ctx huma.Context, next func(huma.Context)) {
 		serveHumaAuth(api, ctx, next, func(requestContext context.Context, authHeader string) authOutcome {
-			return s.authorizeGitHubActor(requestContext, authHeader, requiredGrants...)
+			return s.authorizeGitHubActor(requestContext, authHeader, requiredGrant)
 		})
 	}
 }
 
-func (s *Server) authorizeGitHubActor(ctx context.Context, authHeader string, requiredGrants ...string) authOutcome {
+func (s *Server) authorizeGitHubActor(ctx context.Context, authHeader, requiredGrant string) authOutcome {
 	queryToken := s.trimmedQueryToken()
 	adminToken := s.trimmedAdminToken()
 
-	isReadOnlyQueryGrant := len(requiredGrants) == 1 && requiredGrants[0] == model.DeviceGrantQuery
-	if queryToken == "" && s.isQueryAuthNone() && isReadOnlyQueryGrant {
+	if queryToken == "" && s.isQueryAuthNone() && requiredGrant == model.DeviceGrantQuery {
 		if token, ok := parseBearerToken(authHeader); ok {
 			if adminToken != "" && constantTimeTokenMatch(token, []byte(adminToken)) {
 				return authOutcome{}
 			}
 			if s.deviceAuth != nil {
-				if outcome := s.authorizeDeviceTokenGrants(ctx, token, requiredGrants...); outcome.status == 0 {
+				if outcome := s.authorizeDeviceToken(ctx, token, requiredGrant); outcome.status == 0 {
 					return outcome
 				}
 			}
@@ -581,7 +580,7 @@ func (s *Server) authorizeGitHubActor(ctx context.Context, authHeader string, re
 	if adminToken != "" && constantTimeTokenMatch(token, []byte(adminToken)) {
 		return authOutcome{}
 	}
-	return s.authorizeDeviceTokenGrants(ctx, token, requiredGrants...)
+	return s.authorizeDeviceToken(ctx, token, requiredGrant)
 }
 
 func githubActorFromContext(ctx context.Context) string {
@@ -663,15 +662,13 @@ func (s *Server) verifyFilingRepoAccess(
 	switch filingAuth.AuthKind {
 	case model.GitHubFilingAuthUserOAuth:
 		installationIDs := make([]int64, 0, 2)
-		if filingAuth.InstallationID > 0 {
-			installationIDs = append(installationIDs, filingAuth.InstallationID)
-		}
 		if app, appErr := s.resolveGitHubApp(ctx); appErr == nil && app != nil {
 			if conn, found, connErr := s.lookupGitHubConnectionWithFallback(ctx, actorKey, app); connErr == nil && found && conn.InstallationID > 0 {
-				if !slices.Contains(installationIDs, conn.InstallationID) {
-					installationIDs = append(installationIDs, conn.InstallationID)
-				}
+				installationIDs = append(installationIDs, conn.InstallationID)
 			}
+		}
+		if filingAuth.InstallationID > 0 && !slices.Contains(installationIDs, filingAuth.InstallationID) {
+			installationIDs = append(installationIDs, filingAuth.InstallationID)
 		}
 		if len(installationIDs) == 0 {
 			return "", ErrGitHubRepoNotAccessible
@@ -680,8 +677,13 @@ func (s *Server) verifyFilingRepoAccess(
 			repos, err := client.ListUserInstallationRepositories(ctx, filingAuth.Token, installationID)
 			if err != nil {
 				var apiErr *githubapp.APIError
-				if errors.As(err, &apiErr) && (apiErr.StatusCode == http.StatusUnauthorized || apiErr.StatusCode == http.StatusForbidden) {
-					return "", fmt.Errorf("%w: %v", ErrGitHubTokenExpired, err)
+				if errors.As(err, &apiErr) {
+					switch apiErr.StatusCode {
+					case http.StatusUnauthorized, http.StatusForbidden:
+						return "", fmt.Errorf("%w: %v", ErrGitHubTokenExpired, err)
+					case http.StatusNotFound:
+						continue
+					}
 				}
 				return "", err
 			}

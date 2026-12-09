@@ -255,6 +255,11 @@ func newFakeGitHubServer(t *testing.T) (*httptest.Server, *fakeGitHubState) {
 					break
 				}
 			}
+			if instID == 0 {
+				w.WriteHeader(http.StatusNotFound)
+				_ = json.NewEncoder(w).Encode(map[string]string{"message": "Not Found"})
+				return
+			}
 			repos := reposByInst[instID]
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"total_count":  len(repos),
