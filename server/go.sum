@@ -1,5 +1,5 @@
-github.com/cafecito-games/observe/sdk/go v0.7.0 h1:FIToX1KwYYwwiNA9loinVsDroZdX0/lYlY6x4Of2Fl8=
-github.com/cafecito-games/observe/sdk/go v0.7.0/go.mod h1:iZWnR69kOsXT2Lk6sTiTN1dYd2eOycShxPCvB5epFgg=
+github.com/cafecito-games/observe/sdk/go v0.7.1-0.20261209203934-e7d7510a8360 h1:D/0wRWf5/jwpTVzcP7pBGJR/7yca7DJELw13HO6j0NM=
+github.com/cafecito-games/observe/sdk/go v0.7.1-0.20261209203934-e7d7510a8360/go.mod h1:iZWnR69kOsXT2Lk6sTiTN1dYd2eOycShxPCvB5epFgg=
 github.com/cafecito-games/observe/symbolic v0.0.0-20261209035112-3587380a012d h1:8B/JLvaTzFkHp50NvHvz1q6Kr1BAqjRTXYujzKhz6GQ=
 github.com/cafecito-games/observe/symbolic v0.0.0-20261209035112-3587380a012d/go.mod h1:KYYxhYeYHLYajta+TqW6nq7f/wIk8u5mY0b5dJnBUi0=
 github.com/cafecito-games/vox v0.4.0 h1:jISmmICwdxMm0Nq2rlO0RTLzRfjGMRfXuhPN2IUG7lA=
