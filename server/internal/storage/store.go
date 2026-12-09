@@ -141,10 +141,11 @@ type Store struct {
 	archivePath string
 	tempCleanup string
 
-	metaWriteMu sync.Mutex
-	debugFileMu sync.Mutex
-	metaWriteDB *sql.DB
-	metaReadDB  *sql.DB
+	metaWriteMu     sync.Mutex
+	debugFileMu     sync.Mutex
+	resymbolicateMu sync.Mutex
+	metaWriteDB     *sql.DB
+	metaReadDB      *sql.DB
 
 	secretKeyMu sync.Mutex
 	secretKey   []byte

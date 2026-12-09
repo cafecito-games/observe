@@ -632,6 +632,7 @@ func TestQueryOpenAPIMigratedOperations(t *testing.T) {
 		{method: http.MethodPost, path: "/v1/debug-files/{debug_id}/archive/presign-put", operationID: "presignPutDebugFile", tag: "Debug Files"},
 		{method: http.MethodPost, path: "/v1/debug-files/{debug_id}/archive/confirm", operationID: "confirmDebugFileArchive", tag: "Debug Files"},
 		{method: http.MethodPost, path: "/v1/debug-files/{debug_id}/archive/presign-get", operationID: "presignGetDebugFile", tag: "Debug Files"},
+		{method: http.MethodPost, path: "/v1/events/resymbolicate", operationID: "resymbolicateEvents", tag: "Events"},
 	}
 
 	operationForMethod := func(pathItem *huma.PathItem, method string) *huma.Operation {

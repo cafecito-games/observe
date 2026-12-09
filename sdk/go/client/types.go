@@ -139,25 +139,73 @@ type LogPage struct {
 	HasMore    bool        `json:"has_more"`
 }
 
+// SymbolicationStatus records the outcome of native frame symbolication for an event.
+type SymbolicationStatus string
+
+// Supported event symbolication statuses returned by Observe's Query API.
+const (
+	SymbolicationStatusNotApplicable  SymbolicationStatus = "not_applicable"
+	SymbolicationStatusSymbolicated   SymbolicationStatus = "symbolicated"
+	SymbolicationStatusPartial        SymbolicationStatus = "partial"
+	SymbolicationStatusMissingSymbols SymbolicationStatus = "missing_symbols"
+	SymbolicationStatusFailed         SymbolicationStatus = "failed"
+)
+
+// StackFrame holds stack frame attributes returned on symbolicated events.
+type StackFrame struct {
+	Module          string `json:"module,omitempty"`
+	Filename        string `json:"filename,omitempty"`
+	AbsPath         string `json:"abs_path,omitempty"`
+	Function        string `json:"function,omitempty"`
+	RawFunction     string `json:"raw_function,omitempty"`
+	Package         string `json:"package,omitempty"`
+	InstructionAddr uint64 `json:"instruction_addr,omitempty"`
+	AddrMode        string `json:"addr_mode,omitempty"`
+	SymbolAddr      uint64 `json:"symbol_addr,omitempty"`
+	LineNumber      int    `json:"lineno,omitempty"`
+	ColumnNumber    int    `json:"colno,omitempty"`
+	InApp           bool   `json:"in_app,omitempty"`
+	Resolved        bool   `json:"resolved,omitempty"`
+}
+
+// ExceptionInfo holds a single exception and its stacktrace frames.
+type ExceptionInfo struct {
+	Type   string       `json:"type,omitempty"`
+	Value  string       `json:"value,omitempty"`
+	Frames []StackFrame `json:"frames,omitempty"`
+}
+
+// ThreadInfo holds a single thread and its stacktrace frames.
+type ThreadInfo struct {
+	ID      string       `json:"id,omitempty"`
+	Name    string       `json:"name,omitempty"`
+	Crashed bool         `json:"crashed,omitempty"`
+	Current bool         `json:"current,omitempty"`
+	Frames  []StackFrame `json:"frames,omitempty"`
+}
+
 // EventRecord is an error or message event returned by the Query API.
 type EventRecord struct {
-	EventID        string            `json:"event_id"`
-	GroupID        string            `json:"group_id"`
-	Timestamp      time.Time         `json:"timestamp"`
-	ProjectID      string            `json:"project_id"`
-	Level          string            `json:"level"`
-	Service        string            `json:"service,omitempty"`
-	ServerID       string            `json:"server_id,omitempty"`
-	Environment    string            `json:"environment,omitempty"`
-	Release        string            `json:"release,omitempty"`
-	Title          string            `json:"title"`
-	Culprit        string            `json:"culprit,omitempty"`
-	ExceptionType  string            `json:"exception_type,omitempty"`
-	ExceptionValue string            `json:"exception_value,omitempty"`
-	TraceID        string            `json:"trace_id,omitempty"`
-	Tags           map[string]string `json:"tags,omitempty"`
-	RawPayload     json.RawMessage   `json:"payload,omitempty"`
-	Attachments    []AttachmentMeta  `json:"attachments,omitempty"`
+	EventID             string              `json:"event_id"`
+	GroupID             string              `json:"group_id"`
+	Timestamp           time.Time           `json:"timestamp"`
+	ProjectID           string              `json:"project_id"`
+	Level               string              `json:"level"`
+	Service             string              `json:"service,omitempty"`
+	ServerID            string              `json:"server_id,omitempty"`
+	Environment         string              `json:"environment,omitempty"`
+	Release             string              `json:"release,omitempty"`
+	Title               string              `json:"title"`
+	Culprit             string              `json:"culprit,omitempty"`
+	ExceptionType       string              `json:"exception_type,omitempty"`
+	ExceptionValue      string              `json:"exception_value,omitempty"`
+	TraceID             string              `json:"trace_id,omitempty"`
+	Tags                map[string]string   `json:"tags,omitempty"`
+	RawPayload          json.RawMessage     `json:"payload,omitempty"`
+	Attachments         []AttachmentMeta    `json:"attachments,omitempty"`
+	SymbolicationStatus SymbolicationStatus `json:"symbolication_status,omitempty"`
+	ResolvedExceptions  []ExceptionInfo     `json:"resolved_exceptions,omitempty"`
+	ResolvedThreads     []ThreadInfo        `json:"resolved_threads,omitempty"`
 }
 
 // IssueGroup represents a fingerprinted error issue.

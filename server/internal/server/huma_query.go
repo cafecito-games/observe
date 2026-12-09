@@ -506,6 +506,7 @@ func (s *Server) registerQueryHumaOperations(api huma.API) {
 	s.registerDeviceHumaOperations(api)
 	s.registerGitHubHumaOperations(api)
 	s.registerDebugFileHumaOperations(api)
+	s.registerResymbolicateHumaOperations(api)
 }
 
 func (s *Server) humaHealthz(_ context.Context, _ *struct{}) (*healthResponseOutput, error) {
