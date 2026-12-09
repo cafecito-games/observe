@@ -163,7 +163,7 @@ public final class AlertDetailStore {
         let bag = taskBag
         let task = Task<Void, Never> { [weak self] in
             defer { bag.clearTask(forKey: key, id: taskID) }
-            guard let self else {
+            guard !Task.isCancelled, let self else {
                 return
             }
             await operation(self)

@@ -57,6 +57,9 @@ extension AlertDetailStore {
         timeRange: TimeRange,
         generation: Int
     ) async {
+        guard !Task.isCancelled, generation == logsGeneration else {
+            return
+        }
         correlatedLogs = .loading
 
         let filterToErrors = detail.metadata.kind != .logRate
