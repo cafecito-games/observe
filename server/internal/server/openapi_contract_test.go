@@ -382,6 +382,39 @@ func (v *openAPIContractValidator) validateBinaryResponse(
 	return nil
 }
 
+func (v *openAPIContractValidator) validateJSONRequestBody(
+	method string,
+	pathTemplate string,
+	body []byte,
+) error {
+	endpoint := strings.ToUpper(method) + " " + pathTemplate
+	schemaPointer := fmt.Sprintf(
+		"%s#/paths/%s/%s/requestBody/content/%s/schema",
+		openAPIDocumentURI,
+		escapeJSONPointerToken(pathTemplate),
+		strings.ToLower(method),
+		escapeJSONPointerToken("application/json"),
+	)
+	compiled, cached := v.compiledSchemas[schemaPointer]
+	if !cached {
+		var err error
+		compiled, err = v.compiler.Compile(schemaPointer)
+		if err != nil {
+			return fmt.Errorf("%s (request): compile OpenAPI schema %q: %w", endpoint, schemaPointer, err)
+		}
+		v.compiledSchemas[schemaPointer] = compiled
+	}
+
+	instance, err := jsonschema.UnmarshalJSON(bytes.NewReader(body))
+	if err != nil {
+		return fmt.Errorf("%s (request): JSON path $: invalid JSON request body (%v): %s", endpoint, err, string(body))
+	}
+	if err := compiled.Validate(instance); err != nil {
+		return formatContractValidationError(endpoint, 0, err)
+	}
+	return nil
+}
+
 func formatContractValidationError(endpoint string, statusCode int, validationErr error) error {
 	var schemaErr *jsonschema.ValidationError
 	if !errors.As(validationErr, &schemaErr) {
@@ -2192,21 +2225,29 @@ func TestOpenAPIContractValidationFailureFormatting(t *testing.T) {
 		assert.Contains(t, message, "want array")
 	})
 
-	t.Run("undocumented extra property fails additionalProperties check with JSON path", func(t *testing.T) {
+	t.Run("additive extra property on response is accepted for forward compatibility", func(t *testing.T) {
 		headers, payload := captureJSONMap(t, "/v1/metrics/query?name=game.tick.duration_ms&step=1m0s")
 		series := payload["series"].([]any)
 		firstSeries := series[0].(map[string]any)
-		firstSeries["undocumented_field"] = "unexpected"
+		firstSeries["future_field"] = "v2"
+		firstSeries["nested_future"] = map[string]any{"enabled": true}
 
-		corrupted, err := json.Marshal(payload)
+		extended, err := json.Marshal(payload)
 		require.NoError(t, err)
 
-		validationErr := validator.validateJSONResponse(http.MethodGet, "/v1/metrics/query", http.StatusOK, headers, corrupted)
+		require.NoError(t, validator.validateJSONResponse(http.MethodGet, "/v1/metrics/query", http.StatusOK, headers, extended))
+	})
+
+	t.Run("undocumented extra property on request body fails additionalProperties check with JSON path", func(t *testing.T) {
+		validationErr := validator.validateJSONRequestBody(
+			http.MethodPatch,
+			"/v1/issues/{group_id}",
+			[]byte(`{"status":"resolved","undocumented_field":"unexpected"}`),
+		)
 		require.Error(t, validationErr)
 		message := validationErr.Error()
-		assert.Contains(t, message, "GET /v1/metrics/query")
-		assert.Contains(t, message, "status 200")
-		assert.Contains(t, message, "$.series[0]")
+		assert.Contains(t, message, "PATCH /v1/issues/{group_id}")
+		assert.Contains(t, message, "JSON path $")
 		assert.Contains(t, message, "undocumented_field")
 	})
 

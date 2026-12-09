@@ -1733,3 +1733,107 @@ func TestHumaDeviceOperationsEdgeCases(t *testing.T) {
 		}
 	})
 }
+
+func TestQueryOpenAPIRelaxesResponseAdditionalProperties(t *testing.T) {
+	t.Parallel()
+
+	spec := NewQueryOpenAPI()
+	require.NotNil(t, spec)
+	require.NotNil(t, spec.Components)
+	require.NotNil(t, spec.Components.Schemas)
+	schemas := spec.Components.Schemas.Map()
+
+	assertNoClosedAdditionalProperties := func(t *testing.T, rootName string) {
+		t.Helper()
+		visited := make(map[*huma.Schema]struct{})
+		var walk func(schema *huma.Schema, path string)
+		walk = func(schema *huma.Schema, path string) {
+			if schema == nil {
+				return
+			}
+			if _, seen := visited[schema]; seen {
+				return
+			}
+			visited[schema] = struct{}{}
+
+			if additionalBool, ok := schema.AdditionalProperties.(bool); ok {
+				assert.True(t, additionalBool, "response schema %s must not set additionalProperties: false", path)
+			} else if additionalSchema, ok := schema.AdditionalProperties.(*huma.Schema); ok {
+				walk(additionalSchema, path+".additionalProperties")
+			}
+
+			if refName, ok := strings.CutPrefix(schema.Ref, "#/components/schemas/"); ok {
+				walk(schemas[refName], refName)
+			}
+			walk(schema.Items, path+"[]")
+			for propertyName, propertySchema := range schema.Properties {
+				walk(propertySchema, path+"."+propertyName)
+			}
+			for _, subSchema := range schema.OneOf {
+				walk(subSchema, path+".oneOf")
+			}
+			for _, subSchema := range schema.AnyOf {
+				walk(subSchema, path+".anyOf")
+			}
+			for _, subSchema := range schema.AllOf {
+				walk(subSchema, path+".allOf")
+			}
+			walk(schema.Not, path+".not")
+		}
+		require.Contains(t, schemas, rootName)
+		walk(schemas[rootName], rootName)
+	}
+
+	for _, responseSchemaName := range []string{
+		"IssueGroup",
+		"EventRecord",
+		"AlertState",
+		"AlertRuleSet",
+		"AlertRuleEntry",
+		"ProjectSummary",
+		"IssueDiagnosticBundle",
+		"ErrorModel",
+	} {
+		assertNoClosedAdditionalProperties(t, responseSchemaName)
+	}
+
+	// Verify dynamic map schemas keep their typed additionalProperties schema intact.
+	eventSchema := schemas["EventRecord"]
+	require.NotNil(t, eventSchema)
+	require.Contains(t, eventSchema.Properties, "tags")
+	_, isMapSchema := eventSchema.Properties["tags"].AdditionalProperties.(*huma.Schema)
+	assert.True(t, isMapSchema, "EventRecord.tags must preserve its map value schema")
+
+	// Request-only schemas must retain strict unknown-field rejection.
+	for _, requestSchemaName := range []string{
+		"UpdateIssueStatusRequest",
+		"EnrollRequest",
+		"EnrollClaimRequest",
+		"PutAlertRuleSetRequest",
+		"RegisterDevicePushRequest",
+	} {
+		requestSchema := schemas[requestSchemaName]
+		require.NotNil(t, requestSchema, "missing request schema %s", requestSchemaName)
+		assert.Equal(t, false, requestSchema.AdditionalProperties, "request schema %s must keep additionalProperties: false", requestSchemaName)
+	}
+
+	// Live query handler must continue rejecting unknown fields on incoming requests.
+	cfg := newTestConfig(t)
+	store, err := storage.Open(cfg.Storage, cfg.Projects)
+	require.NoError(t, err)
+	defer func() { _ = store.Close() }()
+
+	srv, err := New(cfg, store)
+	require.NoError(t, err)
+	handler := srv.queryHandler()
+
+	request := httptest.NewRequest(
+		http.MethodPost,
+		"/v1/enroll/claim",
+		strings.NewReader(`{"code":"abc","display_name":"iPhone","unexpected_field":"nope"}`),
+	)
+	request.Header.Set("Content-Type", "application/json")
+	recorder := httptest.NewRecorder()
+	handler.ServeHTTP(recorder, request)
+	assert.Equal(t, http.StatusBadRequest, recorder.Code, recorder.Body.String())
+}
