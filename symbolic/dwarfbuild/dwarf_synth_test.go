@@ -99,6 +99,7 @@ type synthLineRow struct {
 	file        uint64 // 1-based in DWARF v4
 	line        int64
 	endSequence bool
+	defineFile  string // if non-empty, emits DW_LNE_define_file before the row
 }
 
 // buildLineProgram encodes a minimal DWARF v4 line table for a single compile unit.
@@ -136,6 +137,17 @@ func buildLineProgram(dirs []string, files []struct {
 	curFile := uint64(1)
 	curLine := int64(1)
 	for _, row := range rows {
+		if row.defineFile != "" {
+			// DW_LNE_define_file (extended opcode 3): filename\0, dir_idx(0), mtime(0), size(0)
+			payload := make([]byte, 0, len(row.defineFile)+4)
+			payload = append(payload, 3)
+			payload = append(payload, row.defineFile...)
+			payload = append(payload, 0, 0, 0, 0)
+			prog = append(prog, 0) // extended opcode escape
+			prog = appendULEB128(prog, uint64(len(payload)))
+			prog = append(prog, payload...)
+		}
+
 		// DW_LNE_set_address (extended opcode 2)
 		prog = append(prog, 0) // extended opcode escape
 		prog = appendULEB128(prog, 1+8)

@@ -192,12 +192,9 @@ type unitFunc struct {
 
 type activeFuncFrame struct {
 	depth        int
-	dieOffset    dwarf.Offset
 	localIndex   int
-	parentLocal  int
-	callFilePath string
-	callLine     uint32
 	inlineDepth  uint16
+	isSubprogram bool
 }
 
 type activeScopeFrame struct {
@@ -242,28 +239,6 @@ func processCompileUnit(
 	var spans []spanRecord
 	var funcStack []activeFuncFrame
 	var scopeStack []activeScopeFrame
-
-	materializeFrame := func(stackIdx int) int {
-		frame := &funcStack[stackIdx]
-		if frame.localIndex >= 0 {
-			return frame.localIndex
-		}
-		parentLocal := -1
-		if frame.parentLocal >= 0 {
-			parentLocal = frame.parentLocal
-		} else if stackIdx > 0 && frame.inlineDepth > 0 {
-			parentLocal = materializeStackParent(funcStack, stackIdx-1, &funcs)
-		}
-		frame.localIndex = len(funcs)
-		funcs = append(funcs, unitFunc{
-			dieOffset:    frame.dieOffset,
-			parentLocal:  parentLocal,
-			callFilePath: frame.callFilePath,
-			callLine:     frame.callLine,
-			inlineDepth:  frame.inlineDepth,
-		})
-		return frame.localIndex
-	}
 
 	depth := 1
 	for depth > 0 {
@@ -335,11 +310,10 @@ func processCompileUnit(
 
 			if entry.Children {
 				funcStack = append(funcStack, activeFuncFrame{
-					depth:       depth + 1,
-					dieOffset:   entry.Offset,
-					localIndex:  localIndex,
-					parentLocal: -1,
-					inlineDepth: 0,
+					depth:        depth + 1,
+					localIndex:   localIndex,
+					inlineDepth:  0,
+					isSubprogram: true,
 				})
 			}
 
@@ -356,18 +330,10 @@ func processCompileUnit(
 			callFilePath := resolveCallFile(entry, lineFiles)
 			callLine := resolveCallLine(entry)
 
-			parentStackIdx := len(funcStack) - 1
-			var inlineDepth uint16
-			if parentStackIdx >= 0 {
-				inlineDepth = funcStack[parentStackIdx].inlineDepth + 1
-			}
+			parentLocal, inlineDepth := findInlineParent(funcStack)
 
 			localIndex := -1
-			parentLocal := -1
 			if len(relRanges) > 0 {
-				if parentStackIdx >= 0 {
-					parentLocal = materializeFrame(parentStackIdx)
-				}
 				localIndex = len(funcs)
 				funcs = append(funcs, unitFunc{
 					dieOffset:    entry.Offset,
@@ -395,13 +361,9 @@ func processCompileUnit(
 
 			if entry.Children {
 				funcStack = append(funcStack, activeFuncFrame{
-					depth:        depth + 1,
-					dieOffset:    entry.Offset,
-					localIndex:   localIndex,
-					parentLocal:  parentLocal,
-					callFilePath: callFilePath,
-					callLine:     callLine,
-					inlineDepth:  inlineDepth,
+					depth:       depth + 1,
+					localIndex:  localIndex,
+					inlineDepth: inlineDepth,
 				})
 			}
 		}
@@ -447,26 +409,18 @@ func processCompileUnit(
 	return out, nil
 }
 
-func materializeStackParent(funcStack []activeFuncFrame, stackIdx int, funcs *[]unitFunc) int {
-	frame := &funcStack[stackIdx]
-	if frame.localIndex >= 0 {
-		return frame.localIndex
+func findInlineParent(funcStack []activeFuncFrame) (int, uint16) {
+	for idx := len(funcStack) - 1; idx >= 0; idx-- {
+		frame := funcStack[idx]
+		if frame.localIndex >= 0 {
+			return frame.localIndex, frame.inlineDepth + 1
+		}
+		if frame.isSubprogram {
+			// Do not cross a rangeless subprogram boundary into an unrelated outer subprogram.
+			break
+		}
 	}
-	parentLocal := -1
-	if frame.parentLocal >= 0 {
-		parentLocal = frame.parentLocal
-	} else if stackIdx > 0 && frame.inlineDepth > 0 {
-		parentLocal = materializeStackParent(funcStack, stackIdx-1, funcs)
-	}
-	frame.localIndex = len(*funcs)
-	*funcs = append(*funcs, unitFunc{
-		dieOffset:    frame.dieOffset,
-		parentLocal:  parentLocal,
-		callFilePath: frame.callFilePath,
-		callLine:     frame.callLine,
-		inlineDepth:  frame.inlineDepth,
-	})
-	return frame.localIndex
+	return -1, 1
 }
 
 func readUnitLineTable(data *dwarf.Data, unitEntry *dwarf.Entry, imageBase uint64) ([]*dwarf.LineFile, []lineInterval, error) {
@@ -478,7 +432,6 @@ func readUnitLineTable(data *dwarf.Data, unitEntry *dwarf.Entry, imageBase uint6
 		return nil, nil, nil
 	}
 
-	files := lineReader.Files()
 	var intervals []lineInterval
 	var previous dwarf.LineEntry
 	hasPrevious := false
@@ -516,6 +469,9 @@ func readUnitLineTable(data *dwarf.Data, unitEntry *dwarf.Entry, imageBase uint6
 		hasPrevious = !current.EndSequence
 	}
 
+	// Capture Files after reading the line program to EOF so entries added
+	// dynamically via DW_LNE_define_file are included for DW_AT_call_file lookup.
+	files := lineReader.Files()
 	return files, normalizeLineIntervals(intervals), nil
 }
 
@@ -564,10 +520,14 @@ func resolveFunctionName(
 	current := startOffset
 	visited := make(map[dwarf.Offset]struct{}, 4)
 	fallbackName := ""
+	followedOrigin := false
 
 	for range maxOriginChainDepth {
 		if _, seen := visited[current]; seen {
-			break
+			if followedOrigin {
+				return ""
+			}
+			return fallbackName
 		}
 		visited[current] = struct{}{}
 
@@ -576,25 +536,32 @@ func resolveFunctionName(
 			var ok bool
 			info, ok = readCrossCUNameInfo(data, lookupReader, current)
 			if !ok {
-				break
+				if followedOrigin {
+					return ""
+				}
+				return fallbackName
 			}
 		}
 
+		if info.hasOrigin {
+			followedOrigin = true
+			current = info.abstractOrigin
+			continue
+		}
 		if info.linkageName != "" {
 			return info.linkageName
 		}
 		if fallbackName == "" && info.qualifiedName != "" {
 			fallbackName = info.qualifiedName
 		}
-		if info.hasOrigin {
-			current = info.abstractOrigin
-			continue
-		}
 		if info.hasSpec {
 			current = info.specification
 			continue
 		}
-		break
+		return fallbackName
+	}
+	if followedOrigin {
+		return ""
 	}
 	return fallbackName
 }

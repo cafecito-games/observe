@@ -642,6 +642,281 @@ func TestFailClosedCorpus(t *testing.T) {
 		}
 	})
 
+	t.Run("inline_with_name_and_unresolvable_abstract_origin_records_empty_name", func(t *testing.T) {
+		abbrev := encodeAbbrevTable([]abbrevDecl{
+			{
+				code:        1,
+				tag:         dwarf.TagCompileUnit,
+				hasChildren: dwChildrenYes,
+				attrs:       []abbrevAttr{{attr: dwarf.AttrCompDir, form: dwFormString}},
+			},
+			{
+				code:        2,
+				tag:         dwarf.TagSubprogram,
+				hasChildren: dwChildrenYes,
+				attrs: []abbrevAttr{
+					{attr: dwarf.AttrName, form: dwFormString},
+					{attr: dwarf.AttrLowpc, form: dwFormAddr},
+					{attr: dwarf.AttrHighpc, form: dwFormData4},
+				},
+			},
+			{
+				code:        3,
+				tag:         dwarf.TagInlinedSubroutine,
+				hasChildren: dwChildrenNo,
+				attrs: []abbrevAttr{
+					{attr: dwarf.AttrName, form: dwFormString},
+					{attr: dwarf.AttrAbstractOrigin, form: dwFormRef4},
+					{attr: dwarf.AttrLowpc, form: dwFormAddr},
+					{attr: dwarf.AttrHighpc, form: dwFormData4},
+					{attr: dwarf.AttrCallLine, form: dwFormData2},
+				},
+			},
+		})
+
+		var body []byte
+		body = appendULEB128(body, 1)
+		body = append(body, "/named/bad/origin\x00"...)
+
+		body = appendULEB128(body, 2)
+		body = append(body, "parent_fn\x00"...)
+		body = binary.LittleEndian.AppendUint64(body, 0x100)
+		body = binary.LittleEndian.AppendUint32(body, 0x50)
+
+		// Inline DIE has both DW_AT_name and an unresolvable DW_AT_abstract_origin.
+		body = appendULEB128(body, 3)
+		body = append(body, "stale_local_name\x00"...)
+		body = binary.LittleEndian.AppendUint32(body, 0xFFFF)
+		body = binary.LittleEndian.AppendUint64(body, 0x110)
+		body = binary.LittleEndian.AppendUint32(body, 0x20)
+		body = binary.LittleEndian.AppendUint16(body, 66)
+
+		body = append(body, 0)
+		body = append(body, 0)
+
+		data := mustNewDWARF(t, abbrev, buildCompileUnit(0, body), nil, nil)
+		raw, _, err := dwarfbuild.Build(data, testBuildOpts())
+		if err != nil {
+			t.Fatalf("Build failed: %v", err)
+		}
+		reader, err := symcache.OpenBytes(raw)
+		if err != nil {
+			t.Fatalf("OpenBytes failed: %v", err)
+		}
+		frames, found, err := reader.Lookup(0x118)
+		if err != nil || !found || len(frames) != 2 {
+			t.Fatalf("Lookup(0x118) = (%+v, %v, %v), want 2 frames", frames, found, err)
+		}
+		if frames[0].Function != "" {
+			t.Fatalf("inner frame function = %q, want empty string on unresolvable abstract_origin", frames[0].Function)
+		}
+		if frames[1].Function != "parent_fn" || frames[1].Line != 66 {
+			t.Fatalf("outer frame = %+v, want parent_fn:66", frames[1])
+		}
+	})
+
+	t.Run("rangeless_parent_not_materialized_for_ranged_inlined_child", func(t *testing.T) {
+		abbrev := encodeAbbrevTable([]abbrevDecl{
+			{
+				code:        1,
+				tag:         dwarf.TagCompileUnit,
+				hasChildren: dwChildrenYes,
+				attrs:       []abbrevAttr{{attr: dwarf.AttrCompDir, form: dwFormString}},
+			},
+			{
+				// Rangeless subprogram with children.
+				code:        2,
+				tag:         dwarf.TagSubprogram,
+				hasChildren: dwChildrenYes,
+				attrs: []abbrevAttr{
+					{attr: dwarf.AttrName, form: dwFormString},
+				},
+			},
+			{
+				// Ranged inlined subroutine without children.
+				code:        3,
+				tag:         dwarf.TagInlinedSubroutine,
+				hasChildren: dwChildrenNo,
+				attrs: []abbrevAttr{
+					{attr: dwarf.AttrName, form: dwFormString},
+					{attr: dwarf.AttrLowpc, form: dwFormAddr},
+					{attr: dwarf.AttrHighpc, form: dwFormData4},
+					{attr: dwarf.AttrCallLine, form: dwFormData2},
+				},
+			},
+			{
+				// Ranged subprogram with children.
+				code:        4,
+				tag:         dwarf.TagSubprogram,
+				hasChildren: dwChildrenYes,
+				attrs: []abbrevAttr{
+					{attr: dwarf.AttrName, form: dwFormString},
+					{attr: dwarf.AttrLowpc, form: dwFormAddr},
+					{attr: dwarf.AttrHighpc, form: dwFormData4},
+				},
+			},
+			{
+				// Rangeless inlined subroutine with children.
+				code:        5,
+				tag:         dwarf.TagInlinedSubroutine,
+				hasChildren: dwChildrenYes,
+				attrs: []abbrevAttr{
+					{attr: dwarf.AttrName, form: dwFormString},
+					{attr: dwarf.AttrCallLine, form: dwFormData2},
+				},
+			},
+		})
+
+		var body []byte
+		body = appendULEB128(body, 1)
+		body = append(body, "/rangeless/parent\x00"...)
+
+		// Case 1: rangeless subprogram containing a ranged inlined child.
+		body = appendULEB128(body, 2)
+		body = append(body, "rangeless_outer\x00"...)
+		body = appendULEB128(body, 3)
+		body = append(body, "ranged_orphan_inline\x00"...)
+		body = binary.LittleEndian.AppendUint64(body, 0x100)
+		body = binary.LittleEndian.AppendUint32(body, 0x20)
+		body = binary.LittleEndian.AppendUint16(body, 11)
+		body = append(body, 0) // end rangeless_outer
+
+		// Case 2: ranged outer -> rangeless middle inline -> ranged inner inline.
+		body = appendULEB128(body, 4)
+		body = append(body, "ranged_outer\x00"...)
+		body = binary.LittleEndian.AppendUint64(body, 0x200)
+		body = binary.LittleEndian.AppendUint32(body, 0x40)
+		body = appendULEB128(body, 5)
+		body = append(body, "rangeless_mid\x00"...)
+		body = binary.LittleEndian.AppendUint16(body, 22)
+		body = appendULEB128(body, 3)
+		body = append(body, "ranged_inner\x00"...)
+		body = binary.LittleEndian.AppendUint64(body, 0x210)
+		body = binary.LittleEndian.AppendUint32(body, 0x10)
+		body = binary.LittleEndian.AppendUint16(body, 33)
+		body = append(body, 0) // end rangeless_mid
+		body = append(body, 0) // end ranged_outer
+
+		body = append(body, 0) // end CU
+
+		data := mustNewDWARF(t, abbrev, buildCompileUnit(0, body), nil, nil)
+		raw, res, err := dwarfbuild.Build(data, testBuildOpts())
+		if err != nil {
+			t.Fatalf("Build failed: %v", err)
+		}
+		if res.DroppedRecords != 2 {
+			t.Fatalf("DroppedRecords = %d, want 2 (rangeless_outer + rangeless_mid)", res.DroppedRecords)
+		}
+
+		reader, err := symcache.OpenBytes(raw)
+		if err != nil {
+			t.Fatalf("OpenBytes failed: %v", err)
+		}
+		if reader.Header().FuncsCount != 3 {
+			t.Fatalf("FuncsCount = %d, want 3 (no rangeless functions emitted)", reader.Header().FuncsCount)
+		}
+
+		frames, found, err := reader.Lookup(0x108)
+		if err != nil || !found || len(frames) != 1 || frames[0].Function != "ranged_orphan_inline" {
+			t.Fatalf("Lookup(0x108) = (%+v, %v, %v), want [ranged_orphan_inline]", frames, found, err)
+		}
+
+		frames, found, err = reader.Lookup(0x214)
+		if err != nil || !found || len(frames) != 2 {
+			t.Fatalf("Lookup(0x214) = (%+v, %v, %v), want 2 frames", frames, found, err)
+		}
+		if frames[0].Function != "ranged_inner" || frames[1].Function != "ranged_outer" || frames[1].Line != 33 {
+			t.Fatalf("Lookup(0x214) frames = %+v, want [ranged_inner, ranged_outer:33]", frames)
+		}
+	})
+
+	t.Run("dynamic_define_file_resolved_for_call_file", func(t *testing.T) {
+		abbrev := encodeAbbrevTable([]abbrevDecl{
+			{
+				code:        1,
+				tag:         dwarf.TagCompileUnit,
+				hasChildren: dwChildrenYes,
+				attrs: []abbrevAttr{
+					{attr: dwarf.AttrCompDir, form: dwFormString},
+					{attr: dwarf.AttrStmtList, form: dwFormSecOff},
+				},
+			},
+			{
+				code:        2,
+				tag:         dwarf.TagSubprogram,
+				hasChildren: dwChildrenYes,
+				attrs: []abbrevAttr{
+					{attr: dwarf.AttrName, form: dwFormString},
+					{attr: dwarf.AttrLowpc, form: dwFormAddr},
+					{attr: dwarf.AttrHighpc, form: dwFormData4},
+				},
+			},
+			{
+				code:        3,
+				tag:         dwarf.TagInlinedSubroutine,
+				hasChildren: dwChildrenNo,
+				attrs: []abbrevAttr{
+					{attr: dwarf.AttrName, form: dwFormString},
+					{attr: dwarf.AttrLowpc, form: dwFormAddr},
+					{attr: dwarf.AttrHighpc, form: dwFormData4},
+					{attr: dwarf.AttrCallFile, form: dwFormData2},
+					{attr: dwarf.AttrCallLine, form: dwFormData2},
+				},
+			},
+		})
+
+		// File 1 is in the line table header; File 2 is added dynamically via DW_LNE_define_file.
+		lineSec := buildLineProgram(
+			nil,
+			[]struct {
+				name   string
+				dirIdx uint64
+			}{{name: "header_file.cpp", dirIdx: 0}},
+			[]synthLineRow{
+				{addr: 0x100, file: 1, line: 5, defineFile: "dynamic_callsite.h"},
+				{addr: 0x110, file: 2, line: 19},
+				{addr: 0x130, endSequence: true},
+			},
+		)
+
+		var body []byte
+		body = appendULEB128(body, 1)
+		body = append(body, "/dyn\x00"...)
+		body = binary.LittleEndian.AppendUint32(body, 0)
+
+		body = appendULEB128(body, 2)
+		body = append(body, "outer_dyn\x00"...)
+		body = binary.LittleEndian.AppendUint64(body, 0x100)
+		body = binary.LittleEndian.AppendUint32(body, 0x30)
+
+		body = appendULEB128(body, 3)
+		body = append(body, "inner_dyn\x00"...)
+		body = binary.LittleEndian.AppendUint64(body, 0x110)
+		body = binary.LittleEndian.AppendUint32(body, 0x10)
+		body = binary.LittleEndian.AppendUint16(body, 2) // dynamically defined file #2!
+		body = binary.LittleEndian.AppendUint16(body, 44)
+
+		body = append(body, 0)
+		body = append(body, 0)
+
+		data := mustNewDWARF(t, abbrev, buildCompileUnit(0, body), lineSec, nil)
+		raw, _, err := dwarfbuild.Build(data, testBuildOpts())
+		if err != nil {
+			t.Fatalf("Build failed: %v", err)
+		}
+		reader, err := symcache.OpenBytes(raw)
+		if err != nil {
+			t.Fatalf("OpenBytes failed: %v", err)
+		}
+		frames, found, err := reader.Lookup(0x114)
+		if err != nil || !found || len(frames) != 2 {
+			t.Fatalf("Lookup(0x114) = (%+v, %v, %v), want 2 frames", frames, found, err)
+		}
+		if frames[1].Function != "outer_dyn" || frames[1].File != "/dyn/dynamic_callsite.h" || frames[1].Line != 44 {
+			t.Fatalf("outer frame = %+v, want outer_dyn at /dyn/dynamic_callsite.h:44", frames[1])
+		}
+	})
+
 	t.Run("inline_range_outside_parent_not_clamped_and_no_addr_parent_inference", func(t *testing.T) {
 		abbrev := encodeAbbrevTable([]abbrevDecl{
 			{
