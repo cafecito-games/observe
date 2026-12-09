@@ -99,7 +99,7 @@ func TestVersionAndDescribeJSON(t *testing.T) {
 	}
 	for _, expected := range []string{
 		"alerts", "configure", "describe", "events", "feedback",
-		"issues", "logs", "metrics", "projects",
+		"github", "issues", "logs", "metrics", "projects",
 		"sessions", "stats", "top", "traces", "tui", "version",
 	} {
 		assert.Contains(t, cmdPaths, expected)

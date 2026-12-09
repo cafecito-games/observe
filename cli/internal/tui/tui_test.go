@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/http"
 	"sync"
 	"testing"
 	"time"
@@ -32,6 +33,12 @@ type mockDataSource struct {
 	lastLogSearch   string
 	lastMetricAggs  []string
 	now             time.Time
+	githubFileCalls int
+	lastGitHubGroup string
+	lastGitHubReq   client.CreateIssueGitHubIssueRequest
+	githubFileResp  client.CreateIssueGitHubIssueResponse
+	githubFileErr   error
+	githubFileHook  func(groupID string, req client.CreateIssueGitHubIssueRequest) (client.CreateIssueGitHubIssueResponse, error)
 }
 
 func newMockDataSource() *mockDataSource {
@@ -339,6 +346,24 @@ func (m *mockDataSource) UpdateIssueStatus(_ context.Context, groupID string, st
 	return &client.IssueGroup{GroupID: groupID, Status: status}, nil
 }
 
+func (m *mockDataSource) CreateIssueGitHubIssue(_ context.Context, groupID string, req client.CreateIssueGitHubIssueRequest) (client.CreateIssueGitHubIssueResponse, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.githubFileCalls++
+	m.lastGitHubGroup = groupID
+	m.lastGitHubReq = req
+	if m.err != nil {
+		return client.CreateIssueGitHubIssueResponse{}, m.err
+	}
+	if m.githubFileHook != nil {
+		return m.githubFileHook(groupID, req)
+	}
+	if m.githubFileErr != nil {
+		return client.CreateIssueGitHubIssueResponse{}, m.githubFileErr
+	}
+	return m.githubFileResp, nil
+}
+
 func (m *mockDataSource) GetEvent(_ context.Context, eventID string) (*client.EventRecord, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -541,6 +566,8 @@ func sendKey(t *testing.T, m tui.Model, key string) (tui.Model, tea.Cmd) {
 		msg = tea.KeyMsg{Type: tea.KeyTab}
 	case "ctrl+c":
 		msg = tea.KeyMsg{Type: tea.KeyCtrlC}
+	case "ctrl+d":
+		msg = tea.KeyMsg{Type: tea.KeyCtrlD}
 	case " ":
 		msg = tea.KeyMsg{Type: tea.KeySpace, Runes: []rune{' '}}
 	case "up":
@@ -812,4 +839,113 @@ func TestTUIOfflineModeAndErrorStates(t *testing.T) {
 		require.NotNil(t, cmd)
 		assert.IsType(t, tea.QuitMsg{}, cmd())
 	})
+}
+
+func TestTUIIssueDetailGitHubDisplayAndFiling(t *testing.T) {
+	t.Parallel()
+
+	mock := newMockDataSource()
+	mock.issues[0].GitHubIssues = []client.IssueGitHubLink{
+		{
+			ID:          1,
+			GroupID:     "grp-panic-1",
+			Repo:        "cafecito-games/uzir",
+			IssueNumber: 123,
+			HTMLURL:     "https://github.com/cafecito-games/uzir/issues/123",
+		},
+	}
+	mock.githubFileHook = func(groupID string, req client.CreateIssueGitHubIssueRequest) (client.CreateIssueGitHubIssueResponse, error) {
+		if groupID == "grp-panic-1" && !req.AllowDuplicate {
+			return client.CreateIssueGitHubIssueResponse{}, &client.APIError{
+				StatusCode: http.StatusConflict,
+				Message:    "github issue already linked for grp-panic-1: cafecito-games/uzir#123 (https://github.com/cafecito-games/uzir/issues/123)",
+			}
+		}
+		return client.CreateIssueGitHubIssueResponse{
+			IssueGitHubLink: client.IssueGitHubLink{
+				ID:          2,
+				GroupID:     groupID,
+				Repo:        "cafecito-games/uzir",
+				IssueNumber: 124,
+				HTMLURL:     "https://github.com/cafecito-games/uzir/issues/124",
+			},
+			AuthKind: client.GitHubFilingAuthUserOAuth,
+		}, nil
+	}
+
+	m := tui.NewModel(mock, tui.Options{
+		InitialTab:      tui.TabIssues,
+		RefreshInterval: time.Hour,
+		Now:             func() time.Time { return mock.now },
+	})
+	defer m.Close()
+
+	next, _ := m.Update(tea.WindowSizeMsg{Width: 140, Height: 42})
+	m = next.(tui.Model)
+
+	// Load issues and open detail drawer for grp-panic-1.
+	m, cmd := sendKey(t, m, "r")
+	m = execCmd(t, m, cmd, 4)
+	m, cmd = sendKey(t, m, "enter")
+	m = execCmd(t, m, cmd, 5)
+
+	detailView := m.View()
+	assert.Contains(t, detailView, "cafecito-games/uzir#123")
+	assert.Contains(t, detailView, "https://github.com/cafecito-games/uzir/issues/123")
+	assert.Contains(t, detailView, "g github")
+
+	// Open filing prompt and cancel with esc -> no API call made.
+	m, _ = sendKey(t, m, "g")
+	assert.Contains(t, m.View(), "File GitHub Issue: grp-panic-1")
+	assert.Contains(t, m.View(), "Already linked: cafecito-games/uzir#123")
+	m, _ = sendKey(t, m, "esc")
+	assert.NotContains(t, m.View(), "File GitHub Issue: grp-panic-1")
+	assert.Equal(t, 0, mock.githubFileCalls)
+
+	// File without duplicate toggle -> triggers 409 conflict banner.
+	m, _ = sendKey(t, m, "g")
+	m, cmd = sendKey(t, m, "enter")
+	m = execCmd(t, m, cmd, 3)
+	conflictView := m.View()
+	assert.Contains(t, conflictView, "Error:")
+	assert.Contains(t, conflictView, "cafecito-games/uzir#123")
+	assert.Contains(t, conflictView, "ctrl+d")
+
+	// Retry with triage note + ctrl+d allow duplicate -> succeeds and appends new linked issue.
+	m, _ = sendKey(t, m, "g")
+	for _, ch := range "repro note" {
+		if ch == ' ' {
+			m, _ = sendKey(t, m, " ")
+		} else {
+			m, _ = sendKey(t, m, string(ch))
+		}
+	}
+	m, _ = sendKey(t, m, "ctrl+d")
+	assert.Contains(t, m.View(), "allow duplicate: on")
+	m, cmd = sendKey(t, m, "enter")
+	m = execCmd(t, m, cmd, 3)
+
+	mock.mu.Lock()
+	assert.Equal(t, 2, mock.githubFileCalls)
+	assert.Equal(t, "grp-panic-1", mock.lastGitHubGroup)
+	assert.Equal(t, "repro note", mock.lastGitHubReq.AdditionalNotes)
+	assert.True(t, mock.lastGitHubReq.AllowDuplicate)
+	mock.mu.Unlock()
+
+	filedView := m.View()
+	assert.Contains(t, filedView, "cafecito-games/uzir#124")
+	assert.Contains(t, filedView, "https://github.com/cafecito-games/uzir/issues/124")
+	assert.NotContains(t, filedView, "Error: github issue")
+
+	// Offline mode refuses GitHub filing cleanly.
+	offlineModel := tui.NewModel(mock, tui.Options{
+		InitialTab: tui.TabIssues,
+		Offline:    true,
+		Now:        func() time.Time { return mock.now },
+	})
+	defer offlineModel.Close()
+	offlineModel, cmd = sendKey(t, offlineModel, "r")
+	offlineModel = execCmd(t, offlineModel, cmd, 3)
+	offlineModel, _ = sendKey(t, offlineModel, "g")
+	assert.Contains(t, offlineModel.View(), "cannot file GitHub issues")
 }

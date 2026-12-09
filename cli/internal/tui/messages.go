@@ -77,6 +77,12 @@ type issueUpdatedMsg struct {
 	err   error
 }
 
+type issueGitHubFiledMsg struct {
+	groupID  string
+	response *client.CreateIssueGitHubIssueResponse
+	err      error
+}
+
 type attachmentLoadedMsg struct {
 	eventID  string
 	filename string

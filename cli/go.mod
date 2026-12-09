@@ -3,7 +3,7 @@ module github.com/cafecito-games/observe/cli
 go 1.26.0
 
 require (
-	github.com/cafecito-games/observe/sdk/go v0.4.0
+	github.com/cafecito-games/observe/sdk/go v0.4.1-0.20261209011133-2dec0586e87b
 	github.com/charmbracelet/bubbletea v1.3.11
 	github.com/charmbracelet/lipgloss v1.1.1
 	github.com/spf13/cobra v1.10.2
