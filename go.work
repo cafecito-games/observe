@@ -7,4 +7,5 @@ use (
 	./scout
 	./sdk/go
 	./server
+	./symbolic
 )

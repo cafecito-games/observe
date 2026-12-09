@@ -9,6 +9,7 @@ on:
       - "cli/**"
       - "sdk/go/**"
       - "scout/**"
+      - "symbolic/**"
       - "api/**"
       - "go.work"
       - "go.work.sum"
@@ -65,7 +66,7 @@ jobs:
           while IFS= read -r file; do
             [[ -z "$file" ]] && continue
             case "$file" in
-              server/*|cli/*|sdk/go/*|scout/*|api/*|go.work|go.work.sum|Taskfile.yml|.golangci.yml|.go-header.yml|.goreleaser.yaml|Dockerfile*|.github/workflows/pr-checks.yml)
+              server/*|cli/*|sdk/go/*|scout/*|symbolic/*|api/*|go.work|go.work.sum|Taskfile.yml|.golangci.yml|.go-header.yml|.goreleaser.yaml|Dockerfile*|.github/workflows/pr-checks.yml)
                 go_changed="true"
                 break
                 ;;
@@ -117,6 +118,7 @@ jobs:
           (cd server && go mod download)
           (cd cli && go mod download)
           (cd scout && GOWORK=off go mod download)
+          (cd symbolic && GOWORK=off go mod download)
 
       - uses: go-task/setup-task@v2
         if: needs.changes.outputs.go == 'true'
