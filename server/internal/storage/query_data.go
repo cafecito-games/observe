@@ -167,7 +167,7 @@ func (s *Store) QueryLogs(ctx context.Context, query model.LogQuery) (*model.Log
 		limit = maxLogLimit
 	}
 
-	projectID := s.resolveProjectID(query.Project)
+	filter := s.buildLogFilterFromLogQuery(query)
 	days, err := s.partitionDaysInRange(query.From, query.To)
 	if err != nil {
 		return nil, err
@@ -188,7 +188,7 @@ func (s *Store) QueryLogs(ctx context.Context, query model.LogQuery) (*model.Log
 			break
 		}
 		remaining := need - len(collected)
-		dayLogs, queryErr := s.queryLogsInPartition(ctx, day, projectID, query, remaining)
+		dayLogs, queryErr := s.queryLogsInPartition(ctx, day, filter, remaining)
 		if queryErr != nil {
 			return nil, fmt.Errorf("query logs partition %q: %w", day, queryErr)
 		}
@@ -204,18 +204,12 @@ func (s *Store) QueryLogs(ctx context.Context, query model.LogQuery) (*model.Log
 	return page, nil
 }
 
-func (s *Store) queryLogsInPartition(ctx context.Context, day, projectID string, query model.LogQuery, limit int) ([]model.LogRecord, error) {
+func (s *Store) queryLogsInPartition(ctx context.Context, day string, filter logFilterSpec, limit int) ([]model.LogRecord, error) {
 	var results []model.LogRecord
 	err := s.withReadPartition(day, func(db *sql.DB) error {
-		search := strings.TrimSpace(query.Search)
-		rows, qErr := runLogQuery(ctx, db, projectID, query, search, limit)
-		if qErr != nil && search != "" {
-			// Fallback to safely quoted FTS5 terms when user search contains punctuation (e.g. hyphens or colons).
-			quoted := quoteFTS5Query(search)
-			if quoted != "" && quoted != search {
-				rows, qErr = runLogQuery(ctx, db, projectID, query, quoted, limit)
-			}
-		}
+		rows, qErr := queryLogsWithFTSFallback(ctx, filter.search, func(ftsSearch string) (*sql.Rows, error) {
+			return runLogQuery(ctx, db, filter, ftsSearch, limit)
+		})
 		if qErr != nil {
 			return qErr
 		}
@@ -226,7 +220,7 @@ func (s *Store) queryLogsInPartition(ctx context.Context, day, projectID string,
 			if scanErr != nil {
 				return scanErr
 			}
-			if !matchesLogAttributes(rec.Attributes, query.Attributes) {
+			if !matchesLogAttributes(rec.Attributes, filter.attributes) {
 				continue
 			}
 			results = append(results, rec)
@@ -239,70 +233,11 @@ func (s *Store) queryLogsInPartition(ctx context.Context, day, projectID string,
 	return results, err
 }
 
-func runLogQuery(ctx context.Context, db *sql.DB, projectID string, query model.LogQuery, ftsSearch string, limit int) (*sql.Rows, error) {
-	var (
-		conds []string
-		args  []any
-	)
-
-	fromClause := "FROM logs l"
-	if ftsSearch != "" {
-		fromClause = "FROM logs l JOIN logs_fts ON logs_fts.rowid = l.id"
-		conds = append(conds, "logs_fts MATCH ?")
-		args = append(args, ftsSearch)
-	}
-	if projectID != "" {
-		conds = append(conds, "l.project_id = ?")
-		args = append(args, projectID)
-	}
-	if !query.From.IsZero() {
-		conds = append(conds, "l.ts_ns >= ?")
-		args = append(args, query.From.UTC().UnixNano())
-	}
-	if !query.To.IsZero() {
-		conds = append(conds, "l.ts_ns <= ?")
-		args = append(args, query.To.UTC().UnixNano())
-	}
-	if query.Cursor > 0 {
-		conds = append(conds, "l.ts_ns < ?")
-		args = append(args, query.Cursor)
-	}
-	if len(query.Levels) > 0 {
-		placeholders := make([]string, 0, len(query.Levels))
-		for _, level := range query.Levels {
-			placeholders = append(placeholders, "?")
-			args = append(args, strings.ToLower(strings.TrimSpace(level)))
-		}
-		conds = append(conds, "LOWER(l.level) IN ("+strings.Join(placeholders, ",")+")")
-	}
-	if query.Service != "" {
-		conds = append(conds, "l.service = ?")
-		args = append(args, query.Service)
-	}
-	if query.ServerID != "" {
-		conds = append(conds, "l.server_id = ?")
-		args = append(args, query.ServerID)
-	}
-	if query.Environment != "" {
-		conds = append(conds, "l.environment = ?")
-		args = append(args, query.Environment)
-	}
-	if query.Release != "" {
-		conds = append(conds, "l.release = ?")
-		args = append(args, query.Release)
-	}
-	if query.TraceID != "" {
-		conds = append(conds, "l.trace_id = ?")
-		args = append(args, query.TraceID)
-	}
-
-	querySQL := `SELECT l.id, l.ts_ns, l.project_id, l.level, l.severity, l.service, l.server_id, l.environment, l.release, l.trace_id, l.span_id, l.body, l.attrs_json ` + fromClause
-	if len(conds) > 0 {
-		querySQL += " WHERE " + strings.Join(conds, " AND ")
-	}
-	querySQL += " ORDER BY l.ts_ns DESC, l.id DESC"
+func runLogQuery(ctx context.Context, db *sql.DB, filter logFilterSpec, ftsSearch string, limit int) (*sql.Rows, error) {
+	fromClause, whereClause, args := buildLogFilterSQL(filter, ftsSearch)
+	querySQL := `SELECT l.id, l.ts_ns, l.project_id, l.level, l.severity, l.service, l.server_id, l.environment, l.release, l.trace_id, l.span_id, l.body, l.attrs_json ` + fromClause + whereClause + ` ORDER BY l.ts_ns DESC, l.id DESC`
 	// When filtering by JSON attributes in Go, scan beyond limit so we don't truncate early.
-	if len(query.Attributes) == 0 {
+	if len(filter.attributes) == 0 {
 		querySQL += " LIMIT ?"
 		args = append(args, limit)
 	}
