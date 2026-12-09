@@ -263,3 +263,180 @@ func TestS3ArchiverURLStylesAndValidation(t *testing.T) {
 	_, err = NewS3Archiver(config.ArchiveConfig{})
 	require.Error(t, err)
 }
+
+func TestS3ArchiverPresignDebugFilePutAndGetSigV4(t *testing.T) {
+	const (
+		accessKey = "LINODE_TEST_ACCESS"
+		secretKey = "LINODE_TEST_SECRET_KEY_123456"
+		region    = "us-ord-1"
+		bucket    = "observe-archive"
+		prefix    = "prod"
+		debugID   = "12345678-1234-4321-8765-abcdef012345"
+	)
+
+	fixedTime := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
+
+	var (
+		mu      sync.Mutex
+		objects = make(map[string][]byte)
+	)
+
+	mockS3 := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, req *http.Request) {
+		query := req.URL.Query()
+		sig := query.Get("X-Amz-Signature")
+		if sig == "" {
+			http.Error(writer, "missing presign signature", http.StatusForbidden)
+			return
+		}
+		amzDate := query.Get("X-Amz-Date")
+		expectedDate := fixedTime.Format("20060102T150405Z")
+		if amzDate != expectedDate {
+			http.Error(writer, "unexpected date", http.StatusForbidden)
+			return
+		}
+		if query.Get("X-Amz-Algorithm") != awsAlgo {
+			http.Error(writer, "unexpected algorithm", http.StatusForbidden)
+			return
+		}
+		if query.Get("X-Amz-SignedHeaders") != "host" {
+			http.Error(writer, "unexpected signed headers", http.StatusForbidden)
+			return
+		}
+
+		// Recompute SigV4 query signature independently without X-Amz-Signature.
+		unsignedQuery := req.URL.Query()
+		unsignedQuery.Del("X-Amz-Signature")
+		canonicalReq := strings.Join([]string{
+			req.Method,
+			canonicalEncodePath(req.URL.Path),
+			canonicalEncodeQuery(unsignedQuery),
+			"host:" + req.Host + "\n",
+			"host",
+			unsignedPayload,
+		}, "\n")
+		scope := "20261208/" + region + "/s3/aws4_request"
+		stringToSign := strings.Join([]string{
+			awsAlgo,
+			amzDate,
+			scope,
+			sha256Hex([]byte(canonicalReq)),
+		}, "\n")
+		signingKey := deriveSigningKey(secretKey, "20261208", region, "s3")
+		expectedSig := hex.EncodeToString(hmacSHA256(signingKey, stringToSign))
+		if sig != expectedSig {
+			http.Error(writer, "presign signature mismatch", http.StatusForbidden)
+			return
+		}
+
+		mu.Lock()
+		defer mu.Unlock()
+		switch req.Method {
+		case http.MethodPut:
+			body, err := io.ReadAll(req.Body)
+			if err != nil {
+				http.Error(writer, err.Error(), http.StatusInternalServerError)
+				return
+			}
+			objects[req.URL.Path] = body
+			writer.WriteHeader(http.StatusOK)
+		case http.MethodGet:
+			data, ok := objects[req.URL.Path]
+			if !ok {
+				http.Error(writer, "not found", http.StatusNotFound)
+				return
+			}
+			writer.WriteHeader(http.StatusOK)
+			_, _ = writer.Write(data)
+		default:
+			http.Error(writer, "method not allowed", http.StatusMethodNotAllowed)
+		}
+	}))
+	defer mockS3.Close()
+
+	archiver, err := NewS3Archiver(config.ArchiveConfig{
+		Enabled:   true,
+		Endpoint:  mockS3.URL,
+		Region:    region,
+		Bucket:    bucket,
+		Prefix:    prefix,
+		AccessKey: accessKey,
+		SecretKey: secretKey,
+	}, WithClock(func() time.Time { return fixedTime }))
+	require.NoError(t, err)
+
+	ctx := context.Background()
+	putPresign, err := archiver.PresignPutDebugFile(ctx, debugID, 10*time.Minute)
+	require.NoError(t, err)
+	assert.Equal(t, http.MethodPut, putPresign.Method)
+	assert.Equal(t, "prod/debug-files/"+debugID, putPresign.ObjectKey)
+	assert.Equal(t, fixedTime.Add(10*time.Minute), putPresign.ExpiresAt)
+	assert.Contains(t, putPresign.URL, "X-Amz-Expires=600")
+	assert.Contains(t, putPresign.URL, "X-Amz-Signature=")
+
+	// Transfer an original debug payload directly to mock S3 using the presigned PUT URL.
+	originalBytes := bytes.Repeat([]byte("DWARF-ORIGINAL-DEBUG-PAYLOAD"), 256)
+	putReq, err := http.NewRequestWithContext(ctx, putPresign.Method, putPresign.URL, bytes.NewReader(originalBytes))
+	require.NoError(t, err)
+	putResp, err := http.DefaultClient.Do(putReq)
+	require.NoError(t, err)
+	_ = putResp.Body.Close()
+	require.Equal(t, http.StatusOK, putResp.StatusCode)
+
+	// Presign GET using the stored object key and verify download succeeds.
+	getPresign, err := archiver.PresignGetDebugFile(ctx, putPresign.ObjectKey, 0)
+	require.NoError(t, err)
+	assert.Equal(t, http.MethodGet, getPresign.Method)
+	assert.Equal(t, putPresign.ObjectKey, getPresign.ObjectKey)
+	assert.Equal(t, fixedTime.Add(DefaultPresignExpiry), getPresign.ExpiresAt)
+
+	getReq, err := http.NewRequestWithContext(ctx, getPresign.Method, getPresign.URL, nil)
+	require.NoError(t, err)
+	getResp, err := http.DefaultClient.Do(getReq)
+	require.NoError(t, err)
+	downloaded, err := io.ReadAll(getResp.Body)
+	_ = getResp.Body.Close()
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, getResp.StatusCode)
+	assert.Equal(t, originalBytes, downloaded)
+}
+
+func TestS3ArchiverPresignValidation(t *testing.T) {
+	archiver, err := NewS3Archiver(config.ArchiveConfig{
+		Endpoint:  "https://us-ord-1.linodeobjects.com",
+		Region:    "us-ord-1",
+		Bucket:    "observe-archive",
+		Prefix:    "prod",
+		AccessKey: "key",
+		SecretKey: "secret",
+	})
+	require.NoError(t, err)
+
+	ctx := context.Background()
+
+	_, err = archiver.PresignPutDebugFile(ctx, "", 5*time.Minute)
+	require.Error(t, err)
+	_, err = archiver.PresignPutDebugFile(ctx, "../escape", 5*time.Minute)
+	require.Error(t, err)
+	_, err = archiver.PresignPutDebugFile(ctx, "a/b", 5*time.Minute)
+	require.Error(t, err)
+	_, err = archiver.PresignPutDebugFile(ctx, "12345678-1234-4321-8765-abcdef012345", -time.Second)
+	require.Error(t, err)
+	_, err = archiver.PresignPutDebugFile(ctx, "12345678-1234-4321-8765-abcdef012345", MaxPresignExpiry+time.Second)
+	require.Error(t, err)
+
+	_, err = archiver.PresignGetDebugFile(ctx, "", 5*time.Minute)
+	require.Error(t, err)
+	_, err = archiver.PresignGetDebugFile(ctx, "/leading/slash", 5*time.Minute)
+	require.Error(t, err)
+	_, err = archiver.PresignGetDebugFile(ctx, "prod/../secret", 5*time.Minute)
+	require.Error(t, err)
+	_, err = archiver.PresignGetDebugFile(ctx, "prod/debug-files/abc", MaxPresignExpiry+time.Second)
+	require.Error(t, err)
+
+	canceledCtx, cancel := context.WithCancel(ctx)
+	cancel()
+	_, err = archiver.PresignPutDebugFile(canceledCtx, "12345678-1234-4321-8765-abcdef012345", 5*time.Minute)
+	require.ErrorIs(t, err, context.Canceled)
+	_, err = archiver.PresignGetDebugFile(canceledCtx, "prod/debug-files/abc", 5*time.Minute)
+	require.ErrorIs(t, err, context.Canceled)
+}

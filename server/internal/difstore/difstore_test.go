@@ -1,0 +1,374 @@
+// Copyright (c) 2026 Cafecito Games LLC
+// SPDX-License-Identifier: MIT
+
+package difstore
+
+import (
+	"bytes"
+	"context"
+	"encoding/binary"
+	"errors"
+	"io"
+	"os"
+	"path/filepath"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/cafecito-games/observe/server/internal/config"
+	"github.com/cafecito-games/observe/server/internal/model"
+	"github.com/cafecito-games/observe/server/internal/storage"
+	"github.com/cafecito-games/observe/symbolic/symcache"
+)
+
+func buildValidSymcacheBytes(t *testing.T, debugID [16]byte, arch symcache.Arch, kind symcache.ObjectKind) []byte {
+	t.Helper()
+	writer := symcache.NewWriter(debugID, arch, kind)
+	fileIdx := writer.AddFile("src/main.cpp")
+	fnIdx := writer.AddFunc(symcache.FuncInput{
+		Name:     "uzir::RunFrame()",
+		Parent:   symcache.NoParent,
+		CallFile: symcache.NoFile,
+		CallLine: 0,
+	})
+	writer.AddRange(symcache.RangeInput{
+		StartAddr: 0x1000,
+		EndAddr:   0x1040,
+		LeafFunc:  fnIdx,
+		File:      fileIdx,
+		Line:      42,
+	})
+
+	var buf bytes.Buffer
+	_, err := writer.WriteTo(&buf)
+	require.NoError(t, err)
+	return buf.Bytes()
+}
+
+func openBackingStore(t *testing.T) *storage.Store {
+	t.Helper()
+	store, err := storage.Open(config.StorageConfig{
+		DataDir:       t.TempDir(),
+		RetentionDays: 14,
+	}, []config.ProjectConfig{
+		{ID: "1", Slug: "uzir-client", PublicKeys: []string{"key-1"}},
+	})
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		require.NoError(t, store.Close())
+	})
+	return store
+}
+
+type failingUpsertStore struct {
+	*storage.Store
+	failErr error
+}
+
+func (f *failingUpsertStore) UpsertDebugFile(_ context.Context, _ model.DebugFile) (storage.DebugFileUpsertResult, error) {
+	return storage.DebugFileUpsertResult{}, f.failErr
+}
+
+type countingReader struct {
+	data []byte
+	pos  int
+	read int64
+}
+
+func (r *countingReader) Read(p []byte) (int, error) {
+	if r.pos >= len(r.data) {
+		return 0, io.EOF
+	}
+	n := copy(p, r.data[r.pos:])
+	r.pos += n
+	r.read += int64(n)
+	return n, nil
+}
+
+func TestDifstorePutOpenIdempotentAndConflict(t *testing.T) {
+	backing := openBackingStore(t)
+	fixedTime := time.Date(2026, 12, 8, 15, 0, 0, 0, time.UTC)
+	ds := New(backing, WithClock(func() time.Time { return fixedTime }))
+
+	debugIDBytes := [16]byte{0x12, 0x34, 0x56, 0x78, 0x9a, 0xbc, 0xde, 0xf0, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88}
+	debugID := formatDebugID(debugIDBytes)
+	payload := buildValidSymcacheBytes(t, debugIDBytes, symcache.ArchARM64, symcache.ObjectKindMachO)
+
+	req := PutRequest{
+		ProjectID:      "1",
+		DebugID:        debugID,
+		CodeID:         "123456789abcdef01122334455667788",
+		ObjectKind:     "macho",
+		Arch:           "arm64",
+		ObjectName:     "uzir.dSYM",
+		Release:        "1.4.0",
+		OriginalSize:   50 * 1024 * 1024,
+		OriginalSHA256: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+	}
+
+	ctx := context.Background()
+	res, err := ds.Put(ctx, req, bytes.NewReader(payload))
+	require.NoError(t, err)
+	assert.True(t, res.Created)
+	assert.False(t, res.Replaced)
+	assert.Equal(t, debugID, res.DebugFile.DebugID)
+	assert.Equal(t, int(symcache.FormatVersion), res.DebugFile.SymcacheVersion)
+	assert.Equal(t, int64(len(payload)), res.DebugFile.SymcacheBytes)
+
+	// Record modtime of stored symcache to prove idempotent re-upload does not rewrite it.
+	storedPath := filepath.Join(backing.DataDir(), filepath.FromSlash(res.DebugFile.SymcacheRelPath))
+	beforeInfo, err := os.Stat(storedPath)
+	require.NoError(t, err)
+
+	// Open and verify frame lookup works.
+	opened, err := ds.Open(ctx, debugID)
+	require.NoError(t, err)
+	frames, ok, err := opened.Reader.Lookup(0x1010)
+	require.NoError(t, err)
+	require.True(t, ok)
+	require.Len(t, frames, 1)
+	assert.Equal(t, "uzir::RunFrame()", frames[0].Function)
+	assert.Equal(t, "src/main.cpp", frames[0].File)
+	assert.Equal(t, uint32(42), frames[0].Line)
+	require.NoError(t, opened.Close())
+
+	// Idempotent re-upload returns Created=false, Replaced=false, and does not rewrite file.
+	res2, err := ds.Put(ctx, req, bytes.NewReader(payload))
+	require.NoError(t, err)
+	assert.False(t, res2.Created)
+	assert.False(t, res2.Replaced)
+	afterInfo, err := os.Stat(storedPath)
+	require.NoError(t, err)
+	assert.Equal(t, beforeInfo.ModTime(), afterInfo.ModTime())
+
+	// Conflict with different original_sha256 returns ErrConflict.
+	conflictReq := req
+	conflictReq.OriginalSHA256 = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+	_, err = ds.Put(ctx, conflictReq, bytes.NewReader(payload))
+	require.ErrorIs(t, err, ErrConflict)
+}
+
+func TestDifstoreValidationErrorsAndSizeLimit(t *testing.T) {
+	backing := openBackingStore(t)
+	ds := New(backing, WithMaxSymcacheBytes(256))
+	ctx := context.Background()
+
+	debugIDBytes := [16]byte{0xaa, 0xbb, 0xcc, 0xdd, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0a, 0x0b, 0x0c}
+	debugID := formatDebugID(debugIDBytes)
+	validPayload := buildValidSymcacheBytes(t, debugIDBytes, symcache.ArchARM64, symcache.ObjectKindELF)
+
+	baseReq := PutRequest{
+		ProjectID:      "1",
+		DebugID:        debugID,
+		ObjectName:     "libuzir.so.debug",
+		OriginalSize:   1024,
+		OriginalSHA256: "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+	}
+
+	// 1. Corrupt symcache -> ErrInvalidSymcache, nothing stored.
+	_, err := ds.Put(ctx, baseReq, bytes.NewReader([]byte("not-a-symcache")))
+	require.ErrorIs(t, err, ErrInvalidSymcache)
+	_, err = backing.GetDebugFile(ctx, debugID)
+	require.ErrorIs(t, err, storage.ErrNotFound)
+
+	// 2. Request debug_id disagrees with symcache header -> ErrDebugIDMismatch naming both, nothing stored.
+	mismatchReq := baseReq
+	mismatchReq.DebugID = "00000000-0000-0000-0000-000000000000"
+	_, err = ds.Put(ctx, mismatchReq, bytes.NewReader(validPayload))
+	require.ErrorIs(t, err, ErrDebugIDMismatch)
+	assert.Contains(t, err.Error(), mismatchReq.DebugID)
+	assert.Contains(t, err.Error(), debugID)
+	_, err = backing.GetDebugFile(ctx, debugID)
+	require.ErrorIs(t, err, storage.ErrNotFound)
+
+	// 3. Unsupported symcache format version -> ErrUnsupportedVersion naming both versions.
+	futurePayload := append([]byte(nil), validPayload...)
+	binary.LittleEndian.PutUint32(futurePayload[8:12], symcache.FormatVersion+99)
+	_, err = ds.Put(ctx, baseReq, bytes.NewReader(futurePayload))
+	require.ErrorIs(t, err, ErrUnsupportedVersion)
+	assert.Contains(t, err.Error(), "100")
+	assert.Contains(t, err.Error(), "1")
+
+	// 4. Oversized upload -> ErrPayloadTooLarge without reading whole body.
+	oversized := &countingReader{data: bytes.Repeat([]byte("A"), 10*1024)}
+	_, err = ds.Put(ctx, baseReq, oversized)
+	require.ErrorIs(t, err, ErrPayloadTooLarge)
+	assert.LessOrEqual(t, oversized.read, int64(257), "must stop reading immediately after limit+1 bytes")
+}
+
+func TestDifstoreAtomicRollbackOnDBFailure(t *testing.T) {
+	backing := openBackingStore(t)
+	failingMeta := &failingUpsertStore{
+		Store:   backing,
+		failErr: errors.New("simulated sqlite failure"),
+	}
+	ds := New(failingMeta)
+	ctx := context.Background()
+
+	debugIDBytes := [16]byte{0xde, 0xad, 0xbe, 0xef, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x99, 0xaa, 0xbb, 0xcc}
+	debugID := formatDebugID(debugIDBytes)
+	payload := buildValidSymcacheBytes(t, debugIDBytes, symcache.ArchAMD64, symcache.ObjectKindELF)
+
+	_, err := ds.Put(ctx, PutRequest{
+		ProjectID:      "1",
+		DebugID:        debugID,
+		ObjectName:     "libuzir.so.debug",
+		OriginalSize:   1024,
+		OriginalSHA256: "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+	}, bytes.NewReader(payload))
+	require.Error(t, err)
+
+	// Neither DB row nor disk file may remain.
+	_, err = backing.GetDebugFile(ctx, debugID)
+	require.ErrorIs(t, err, storage.ErrNotFound)
+
+	expectedFile := filepath.Join(backing.DataDir(), filepath.FromSlash(symcacheRelPath(debugID, int(symcache.FormatVersion))))
+	_, err = os.Stat(expectedFile)
+	require.ErrorIs(t, err, os.ErrNotExist)
+}
+
+func TestDifstoreAtomicReplaceOlderSymcacheVersion(t *testing.T) {
+	backing := openBackingStore(t)
+	ds := New(backing)
+	ctx := context.Background()
+
+	debugIDBytes := [16]byte{0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f, 0x10}
+	debugID := formatDebugID(debugIDBytes)
+	sha := "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+
+	// Seed an older symcache_version (0) row and file directly in storage.
+	oldRel := symcacheRelPath(debugID, 0)
+	oldFull := filepath.Join(backing.DataDir(), filepath.FromSlash(oldRel))
+	require.NoError(t, os.MkdirAll(filepath.Dir(oldFull), 0o700))
+	require.NoError(t, os.WriteFile(oldFull, []byte("legacy-v0"), 0o600))
+	_, err := backing.UpsertDebugFile(ctx, model.DebugFile{
+		DebugID:         debugID,
+		ProjectID:       "1",
+		ObjectKind:      "macho",
+		Arch:            "arm64",
+		ObjectName:      "uzir.dSYM",
+		OriginalSize:    2048,
+		OriginalSHA256:  sha,
+		SymcacheRelPath: oldRel,
+		SymcacheBytes:   9,
+		SymcacheVersion: 0,
+		ArchiveKey:      "prod/debug-files/" + debugID,
+		UploadedAt:      time.Now().UTC().Add(-time.Hour),
+	})
+	require.NoError(t, err)
+
+	// Upload a current FormatVersion symcache for the same debug_id + original_sha256.
+	payload := buildValidSymcacheBytes(t, debugIDBytes, symcache.ArchARM64, symcache.ObjectKindMachO)
+	res, err := ds.Put(ctx, PutRequest{
+		ProjectID:      "1",
+		DebugID:        debugID,
+		ObjectName:     "uzir.dSYM",
+		OriginalSize:   2048,
+		OriginalSHA256: sha,
+	}, bytes.NewReader(payload))
+	require.NoError(t, err)
+	assert.False(t, res.Created)
+	assert.True(t, res.Replaced)
+	assert.Equal(t, int(symcache.FormatVersion), res.DebugFile.SymcacheVersion)
+	assert.Equal(t, "prod/debug-files/"+debugID, res.DebugFile.ArchiveKey)
+
+	// Old version file is removed and new version is openable.
+	_, err = os.Stat(oldFull)
+	require.ErrorIs(t, err, os.ErrNotExist)
+
+	opened, err := ds.Open(ctx, debugID)
+	require.NoError(t, err)
+	require.NoError(t, opened.Close())
+}
+
+func TestDifstoreNeverServesHalfPresentEntry(t *testing.T) {
+	backing := openBackingStore(t)
+	ds := New(backing)
+	ctx := context.Background()
+
+	debugID := "fedcba98-7654-3210-fedc-ba9876543210"
+	_, err := backing.UpsertDebugFile(ctx, model.DebugFile{
+		DebugID:         debugID,
+		ProjectID:       "1",
+		ObjectKind:      "elf",
+		Arch:            "arm64",
+		ObjectName:      "missing.so.debug",
+		OriginalSize:    100,
+		OriginalSHA256:  "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+		SymcacheRelPath: symcacheRelPath(debugID, 1),
+		SymcacheBytes:   64,
+		SymcacheVersion: 1,
+		UploadedAt:      time.Now().UTC(),
+	})
+	require.NoError(t, err)
+
+	_, err = ds.Get(ctx, debugID)
+	require.ErrorIs(t, err, ErrNotFound)
+
+	_, err = ds.Open(ctx, debugID)
+	require.ErrorIs(t, err, ErrNotFound)
+}
+
+func TestDifstoreConcurrentPutAndPrunePreservesCommittedFiles(t *testing.T) {
+	backing := openBackingStore(t)
+	now := time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC)
+	ds := New(backing, WithClock(func() time.Time { return now }))
+	ctx := context.Background()
+
+	const totalUploads = 24
+	debugIDs := make([]string, totalUploads)
+
+	var wg sync.WaitGroup
+	errCh := make(chan error, totalUploads+4)
+
+	// Upload workers commit fresh symcaches concurrently with repeated retention sweeps.
+	for index := range totalUploads {
+		var rawID [16]byte
+		rawID[0] = byte(index + 1)
+		rawID[15] = byte(index + 1)
+		debugID := formatDebugID(rawID)
+		debugIDs[index] = debugID
+		payload := buildValidSymcacheBytes(t, rawID, symcache.ArchARM64, symcache.ObjectKindMachO)
+
+		wg.Go(func() {
+			_, putErr := ds.Put(ctx, PutRequest{
+				ProjectID:      "1",
+				DebugID:        debugID,
+				ObjectName:     "uzir.dSYM",
+				OriginalSize:   1024,
+				OriginalSHA256: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+			}, bytes.NewReader(payload))
+			if putErr != nil {
+				errCh <- putErr
+			}
+		})
+	}
+
+	// Concurrent retention sweeps must never delete a newly committed symcache as a false orphan.
+	for range 4 {
+		wg.Go(func() {
+			for range 8 {
+				if _, pruneErr := backing.PruneDebugFiles(ctx, now); pruneErr != nil {
+					errCh <- pruneErr
+					return
+				}
+			}
+		})
+	}
+
+	wg.Wait()
+	close(errCh)
+	for err := range errCh {
+		require.NoError(t, err)
+	}
+
+	// Every committed symcache must still exist in meta.db and open cleanly from disk.
+	for _, debugID := range debugIDs {
+		opened, err := ds.Open(ctx, debugID)
+		require.NoError(t, err, "committed symcache %s was lost during concurrent prune", debugID)
+		require.NoError(t, opened.Close())
+	}
+}

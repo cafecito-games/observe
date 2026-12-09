@@ -1140,3 +1140,18 @@ alerts:
 		}
 	})
 }
+
+func TestParseRejectsNegativeMaxSymcacheBytes(t *testing.T) {
+	yamlData := `
+server:
+  query_token: test-token
+  max_symcache_bytes: -1
+projects:
+  - id: "1"
+    slug: test
+    public_keys: ["pub-key"]
+`
+	_, err := Parse([]byte(yamlData), nil)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "server.max_symcache_bytes cannot be negative")
+}

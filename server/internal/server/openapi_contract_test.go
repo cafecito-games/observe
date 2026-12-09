@@ -39,6 +39,7 @@ import (
 
 	"github.com/cafecito-games/observe/sdk/go/client"
 	"github.com/cafecito-games/observe/server/internal/alerts"
+	"github.com/cafecito-games/observe/server/internal/archive"
 	"github.com/cafecito-games/observe/server/internal/config"
 	"github.com/cafecito-games/observe/server/internal/model"
 	"github.com/cafecito-games/observe/server/internal/storage"
@@ -952,7 +953,7 @@ func TestOpenAPISpecUpToDate(t *testing.T) {
 			}
 		}
 	}
-	assert.Len(t, operationIDs, 39, "expected all 39 Huma Query API operations in api/openapi.yaml")
+	assert.Len(t, operationIDs, 44, "expected all 44 Huma Query API operations in api/openapi.yaml")
 
 	verifyAllRefsResolve(t, parsedDocument, parsedDocument, "$")
 }
@@ -2002,6 +2003,73 @@ func TestOpenAPIContractLiveResponses(t *testing.T) {
 		assertJSONContract(t, "error-401", http.MethodGet, "/v1/integrations/github/status", populated.queryBaseURL, "/v1/integrations/github/status", "", nil, http.StatusUnauthorized)
 		assertJSONContract(t, "error-400", http.MethodPut, "/v1/projects/{project}/github", populated.queryBaseURL, "/v1/projects/1/github", populated.queryToken, []byte(`{"repo":"invalid"}`), http.StatusBadRequest)
 		assertJSONContract(t, "error-404", http.MethodPut, "/v1/projects/{project}/github", populated.queryBaseURL, "/v1/projects/nonexistent/github", populated.queryToken, []byte(`{"repo":"cafecito-games/observe"}`), http.StatusNotFound)
+	})
+
+	t.Run("debug files", func(t *testing.T) {
+		s3Archiver, archErr := archive.NewS3Archiver(config.ArchiveConfig{
+			Enabled:   true,
+			Endpoint:  "https://us-ord-1.linodeobjects.com",
+			Region:    "us-ord-1",
+			Bucket:    "observe-archive",
+			Prefix:    "contract",
+			AccessKey: "contract-access",
+			SecretKey: "contract-secret",
+		})
+		require.NoError(t, archErr)
+
+		archiveCfg := newTestConfig(t)
+		archiveServer, _ := startTestServer(t, archiveCfg, WithArchiver(s3Archiver))
+		archiveBaseURL := "http://" + archiveServer.QueryAddr()
+		archiveToken := archiveCfg.Server.QueryToken
+
+		debugIDBytes := [16]byte{0x91, 0x92, 0x93, 0x94, 0x95, 0x96, 0x97, 0x98, 0x99, 0x9a, 0x9b, 0x9c, 0x9d, 0x9e, 0x9f, 0xa0}
+		debugID, symcacheBytes := buildTestSymcache(t, debugIDBytes)
+		uploadQuery := url.Values{
+			"project":         {"1"},
+			"object_name":     {"game.dSYM"},
+			"original_sha256": {"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
+			"original_size":   {"2048"},
+			"release":         {"1.0.0"},
+		}.Encode()
+		uploadPath := "/v1/debug-files/" + debugID + "/symcache?" + uploadQuery
+
+		// Empty shape: list returns empty array, archive presign/confirm return 501 when archive is unconfigured,
+		// and upload succeeds with empty optional fields.
+		emptyListBody := assertJSONContract(t, "empty", http.MethodGet, "/v1/debug-files", emptyBaseURL, "/v1/debug-files", emptyToken, nil, http.StatusOK)
+		var emptyList debugFileListResponse
+		require.NoError(t, json.Unmarshal(emptyListBody, &emptyList))
+		assert.Empty(t, emptyList.DebugFiles)
+
+		assertJSONContractWithHeaders(t, "empty", http.MethodPut, "/v1/debug-files/{debug_id}/symcache", emptyBaseURL, uploadPath, emptyToken, "application/octet-stream", symcacheBytes, http.StatusBadRequest)
+		assertJSONContract(t, "empty", http.MethodPost, "/v1/debug-files/{debug_id}/archive/presign-put", emptyBaseURL, "/v1/debug-files/"+debugID+"/archive/presign-put", emptyToken, nil, http.StatusNotImplemented)
+		assertJSONContract(t, "empty", http.MethodPost, "/v1/debug-files/{debug_id}/archive/confirm", emptyBaseURL, "/v1/debug-files/"+debugID+"/archive/confirm", emptyToken, []byte(`{"object_key":"contract/debug-files/`+debugID+`"}`), http.StatusNotImplemented)
+		assertJSONContract(t, "empty", http.MethodPost, "/v1/debug-files/{debug_id}/archive/presign-get", emptyBaseURL, "/v1/debug-files/"+debugID+"/archive/presign-get", emptyToken, nil, http.StatusNotImplemented)
+
+		// Populated shape against server with configured S3Archiver.
+		_, uploadedBody := assertJSONContractWithHeaders(t, "populated", http.MethodPut, "/v1/debug-files/{debug_id}/symcache", archiveBaseURL, uploadPath, archiveToken, "application/octet-stream", symcacheBytes, http.StatusOK)
+		var uploaded uploadDebugFileSymcacheResponse
+		require.NoError(t, json.Unmarshal(uploadedBody, &uploaded))
+		assert.True(t, uploaded.Created)
+
+		putPresignBody := assertJSONContract(t, "populated", http.MethodPost, "/v1/debug-files/{debug_id}/archive/presign-put", archiveBaseURL, "/v1/debug-files/"+debugID+"/archive/presign-put", archiveToken, nil, http.StatusOK)
+		var putPresign presignDebugFileResponse
+		require.NoError(t, json.Unmarshal(putPresignBody, &putPresign))
+		assert.Equal(t, http.MethodPut, putPresign.Method)
+
+		confirmPayload, err := json.Marshal(confirmDebugFileArchiveRequest{ObjectKey: putPresign.ObjectKey})
+		require.NoError(t, err)
+		assertJSONContract(t, "populated", http.MethodPost, "/v1/debug-files/{debug_id}/archive/confirm", archiveBaseURL, "/v1/debug-files/"+debugID+"/archive/confirm", archiveToken, confirmPayload, http.StatusOK)
+
+		getPresignBody := assertJSONContract(t, "populated", http.MethodPost, "/v1/debug-files/{debug_id}/archive/presign-get", archiveBaseURL, "/v1/debug-files/"+debugID+"/archive/presign-get", archiveToken, nil, http.StatusOK)
+		var getPresign presignDebugFileResponse
+		require.NoError(t, json.Unmarshal(getPresignBody, &getPresign))
+		assert.Equal(t, http.MethodGet, getPresign.Method)
+
+		popListBody := assertJSONContract(t, "populated", http.MethodGet, "/v1/debug-files", archiveBaseURL, "/v1/debug-files?project=1", archiveToken, nil, http.StatusOK)
+		var popList debugFileListResponse
+		require.NoError(t, json.Unmarshal(popListBody, &popList))
+		require.Len(t, popList.DebugFiles, 1)
+		assert.Equal(t, putPresign.ObjectKey, popList.DebugFiles[0].ArchiveKey)
 	})
 
 	t.Run("every documented OpenAPI operation was validated in both populated and empty shapes", func(t *testing.T) {

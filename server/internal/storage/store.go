@@ -141,6 +141,7 @@ type Store struct {
 	tempCleanup string
 
 	metaWriteMu sync.Mutex
+	debugFileMu sync.Mutex
 	metaWriteDB *sql.DB
 	metaReadDB  *sql.DB
 
@@ -215,6 +216,7 @@ func Open(cfg config.StorageConfig, projects []config.ProjectConfig) (*Store, er
 
 	partitionsDir := filepath.Join(cfg.DataDir, "partitions")
 	attachmentsDir := filepath.Join(cfg.DataDir, "attachments")
+	symcachesDir := filepath.Join(cfg.DataDir, "symcaches")
 	if err := ensurePrivateDir(cfg.DataDir); err != nil {
 		return nil, fmt.Errorf("create data directory: %w", err)
 	}
@@ -223,6 +225,9 @@ func Open(cfg config.StorageConfig, projects []config.ProjectConfig) (*Store, er
 	}
 	if err := ensurePrivateDir(attachmentsDir); err != nil {
 		return nil, fmt.Errorf("create attachments directory: %w", err)
+	}
+	if err := ensurePrivateDir(symcachesDir); err != nil {
+		return nil, fmt.Errorf("create symcaches directory: %w", err)
 	}
 	// Repair a store left group- or world-readable by an older release or a
 	// permissive umask before any database handle is opened.

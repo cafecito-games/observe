@@ -108,6 +108,9 @@ func (s *Store) RunMaintenance(ctx context.Context, now time.Time, archiver arch
 	if _, pruneErr := s.pruneExpiredGitHubOAuthStatesAt(ctx, now); pruneErr != nil {
 		errs = append(errs, fmt.Errorf("prune expired github_oauth_states: %w", pruneErr))
 	}
+	if _, pruneErr := s.PruneDebugFiles(ctx, now); pruneErr != nil {
+		errs = append(errs, fmt.Errorf("prune debug_files: %w", pruneErr))
+	}
 
 	return errors.Join(errs...)
 }

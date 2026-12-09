@@ -22,6 +22,7 @@ import (
 	"github.com/cafecito-games/observe/server/internal/alerts"
 	"github.com/cafecito-games/observe/server/internal/archive"
 	"github.com/cafecito-games/observe/server/internal/config"
+	"github.com/cafecito-games/observe/server/internal/difstore"
 	"github.com/cafecito-games/observe/server/internal/githubapp"
 	"github.com/cafecito-games/observe/server/internal/model"
 	"github.com/cafecito-games/observe/server/internal/protocol"
@@ -90,6 +91,7 @@ func WithGitHubClient(client *githubapp.Client) Option {
 type Server struct {
 	cfg                       *config.Config
 	store                     *storage.Store
+	difstore                  *difstore.Store
 	logger                    *slog.Logger
 	evaluator                 *alerts.Evaluator
 	archiver                  archive.Archiver
@@ -182,6 +184,7 @@ func New(cfg *config.Config, store *storage.Store, opts ...Option) (*Server, err
 	srv := &Server{
 		cfg:                       cfg,
 		store:                     store,
+		difstore:                  difstore.New(store, difstore.WithMaxSymcacheBytes(cfg.Server.MaxSymcacheBytes)),
 		logger:                    slog.Default(),
 		limiter:                   newRateLimiter(cfg.Projects, nil),
 		claimLimiter:              newIPRateLimiter(defaultClaimRatePerSec, defaultClaimBurst, defaultMaxTrackedIPs, defaultIPIdleExpiry, nil),
@@ -236,6 +239,11 @@ func New(cfg *config.Config, store *storage.Store, opts ...Option) (*Server, err
 		}
 	}
 	return srv, nil
+}
+
+// Difstore returns the server's debug-file store.
+func (s *Server) Difstore() *difstore.Store {
+	return s.difstore
 }
 
 func leafCertFingerprint(certificate tls.Certificate) (string, error) {

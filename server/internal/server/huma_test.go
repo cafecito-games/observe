@@ -627,6 +627,11 @@ func TestQueryOpenAPIMigratedOperations(t *testing.T) {
 		{method: http.MethodGet, path: "/v1/projects/{project}/github", operationID: "getProjectGitHubLink", tag: "GitHub"},
 		{method: http.MethodPut, path: "/v1/projects/{project}/github", operationID: "putProjectGitHubLink", tag: "GitHub"},
 		{method: http.MethodDelete, path: "/v1/projects/{project}/github", operationID: "deleteProjectGitHubLink", tag: "GitHub"},
+		{method: http.MethodGet, path: "/v1/debug-files", operationID: "listDebugFiles", tag: "Debug Files"},
+		{method: http.MethodPut, path: "/v1/debug-files/{debug_id}/symcache", operationID: "uploadDebugFileSymcache", tag: "Debug Files"},
+		{method: http.MethodPost, path: "/v1/debug-files/{debug_id}/archive/presign-put", operationID: "presignPutDebugFile", tag: "Debug Files"},
+		{method: http.MethodPost, path: "/v1/debug-files/{debug_id}/archive/confirm", operationID: "confirmDebugFileArchive", tag: "Debug Files"},
+		{method: http.MethodPost, path: "/v1/debug-files/{debug_id}/archive/presign-get", operationID: "presignGetDebugFile", tag: "Debug Files"},
 	}
 
 	operationForMethod := func(pathItem *huma.PathItem, method string) *huma.Operation {

@@ -18,6 +18,7 @@ import (
 	"path"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -25,16 +26,30 @@ import (
 )
 
 const (
-	emptySHA256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
-	awsService  = "s3"
-	awsAlgo     = "AWS4-HMAC-SHA256"
+	emptySHA256          = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+	unsignedPayload      = "UNSIGNED-PAYLOAD"
+	awsService           = "s3"
+	awsAlgo              = "AWS4-HMAC-SHA256"
+	DefaultPresignExpiry = 15 * time.Minute
+	MaxPresignExpiry     = time.Hour
 )
 
-// Archiver uploads sealed daily partitions and attachments to cold storage and downloads partitions for offline querying.
+// PresignedURL describes a time-bounded presigned object-storage transfer URL.
+type PresignedURL struct {
+	URL       string
+	Method    string
+	ObjectKey string
+	ExpiresAt time.Time
+}
+
+// Archiver uploads sealed daily partitions and attachments to cold storage, downloads partitions for offline querying,
+// and issues presigned URLs so clients transfer original debug files directly to and from object storage.
 type Archiver interface {
 	UploadPartition(ctx context.Context, day, dbPath string) error
 	UploadAttachments(ctx context.Context, day, attachDir string) error
 	DownloadPartition(ctx context.Context, day, dstPath string) error
+	PresignPutDebugFile(ctx context.Context, debugID string, expiry time.Duration) (PresignedURL, error)
+	PresignGetDebugFile(ctx context.Context, objectKey string, expiry time.Duration) (PresignedURL, error)
 }
 
 // S3Option customizes an S3Archiver instance.
@@ -237,6 +252,108 @@ func (a *S3Archiver) DownloadPartition(ctx context.Context, day, dstPath string)
 		return err
 	}
 	return nil
+}
+
+// DebugFileObjectKey returns the canonical object-storage key for an original debug file.
+func (a *S3Archiver) DebugFileObjectKey(debugID string) (string, error) {
+	trimmed := strings.TrimSpace(debugID)
+	if trimmed == "" || trimmed != debugID {
+		return "", errors.New("debug_id is required and must not contain surrounding whitespace")
+	}
+	if strings.ContainsAny(trimmed, "/\\") || strings.Contains(trimmed, "..") {
+		return "", fmt.Errorf("invalid debug_id %q", debugID)
+	}
+	return a.objectKey("debug-files", trimmed), nil
+}
+
+// PresignPutDebugFile issues a time-bounded SigV4 presigned PUT URL so a client
+// can upload an original debug file directly to object storage.
+func (a *S3Archiver) PresignPutDebugFile(ctx context.Context, debugID string, expiry time.Duration) (PresignedURL, error) {
+	if err := ctx.Err(); err != nil {
+		return PresignedURL{}, err
+	}
+	objectKey, err := a.DebugFileObjectKey(debugID)
+	if err != nil {
+		return PresignedURL{}, err
+	}
+	return a.presignURL(http.MethodPut, objectKey, expiry)
+}
+
+// PresignGetDebugFile issues a time-bounded SigV4 presigned GET URL so a client
+// can download an archived original debug file directly from object storage.
+func (a *S3Archiver) PresignGetDebugFile(ctx context.Context, objectKey string, expiry time.Duration) (PresignedURL, error) {
+	if err := ctx.Err(); err != nil {
+		return PresignedURL{}, err
+	}
+	trimmed := strings.TrimSpace(objectKey)
+	if trimmed == "" || trimmed != objectKey || strings.HasPrefix(trimmed, "/") || strings.Contains(trimmed, "\\") || strings.Contains(trimmed, "..") {
+		return PresignedURL{}, fmt.Errorf("invalid archive object key %q", objectKey)
+	}
+	return a.presignURL(http.MethodGet, trimmed, expiry)
+}
+
+func (a *S3Archiver) presignURL(method, objectKey string, expiry time.Duration) (PresignedURL, error) {
+	if expiry == 0 {
+		expiry = DefaultPresignExpiry
+	}
+	if expiry < time.Second || expiry > MaxPresignExpiry {
+		return PresignedURL{}, fmt.Errorf("presign expiry %s must be between 1s and %s", expiry, MaxPresignExpiry)
+	}
+
+	expiresSeconds := int64(expiry / time.Second)
+	now := a.now().UTC()
+	amzDate := now.Format("20060102T150405Z")
+	dateStamp := now.Format("20060102")
+
+	parsedURL, err := url.Parse(a.objectURL(objectKey))
+	if err != nil {
+		return PresignedURL{}, fmt.Errorf("build presign target url: %w", err)
+	}
+	host := parsedURL.Host
+	if host == "" {
+		return PresignedURL{}, errors.New("archive endpoint host is empty")
+	}
+
+	credentialScope := fmt.Sprintf("%s/%s/%s/aws4_request", dateStamp, a.region, awsService)
+	query := url.Values{
+		"X-Amz-Algorithm":     {awsAlgo},
+		"X-Amz-Credential":    {a.accessKey + "/" + credentialScope},
+		"X-Amz-Date":          {amzDate},
+		"X-Amz-Expires":       {strconv.FormatInt(expiresSeconds, 10)},
+		"X-Amz-SignedHeaders": {"host"},
+	}
+
+	canonicalURI := canonicalEncodePath(parsedURL.Path)
+	canonicalQuery := canonicalEncodeQuery(query)
+	canonicalHeaders := fmt.Sprintf("host:%s\n", host)
+	signedHeaders := "host"
+
+	canonicalRequest := strings.Join([]string{
+		method,
+		canonicalURI,
+		canonicalQuery,
+		canonicalHeaders,
+		signedHeaders,
+		unsignedPayload,
+	}, "\n")
+
+	stringToSign := strings.Join([]string{
+		awsAlgo,
+		amzDate,
+		credentialScope,
+		sha256Hex([]byte(canonicalRequest)),
+	}, "\n")
+
+	signingKey := deriveSigningKey(a.secretKey, dateStamp, a.region, awsService)
+	signature := hex.EncodeToString(hmacSHA256(signingKey, stringToSign))
+
+	parsedURL.RawQuery = canonicalQuery + "&X-Amz-Signature=" + signature
+	return PresignedURL{
+		URL:       parsedURL.String(),
+		Method:    method,
+		ObjectKey: objectKey,
+		ExpiresAt: now.Add(time.Duration(expiresSeconds) * time.Second),
+	}, nil
 }
 
 func (a *S3Archiver) putFile(ctx context.Context, key, filePath, contentType string) error {
