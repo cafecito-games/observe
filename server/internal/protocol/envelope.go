@@ -188,7 +188,15 @@ func PeekEnvelopeDSN(data []byte) string {
 // ParseEnvelope parses a Sentry envelope supporting both explicit length-prefixed
 // items (binary attachments, payloads with embedded newlines) and implicit
 // newline-delimited items (length omitted).
-func ParseEnvelope(data []byte) (*RawEnvelope, error) {
+//
+// maxItems bounds the number of framed items; zero or less means unlimited. The
+// bound belongs here rather than in the caller because framing is where the
+// allocation happens: an item frame can be as short as "{}\n\n", so an envelope
+// inside max_envelope_bytes can carry millions of them and occupy orders of
+// magnitude more memory in RawEnvelope.Items than it did on the wire. Checking
+// the count after framing would report the right error having already paid for
+// it.
+func ParseEnvelope(data []byte, maxItems int) (*RawEnvelope, error) {
 	remaining := bytes.TrimPrefix(data, []byte{0xEF, 0xBB, 0xBF})
 	if len(bytes.TrimSpace(remaining)) == 0 {
 		return nil, fmt.Errorf("%w: empty envelope", ErrInvalidEnvelope)
@@ -269,6 +277,9 @@ func ParseEnvelope(data []byte) (*RawEnvelope, error) {
 			}
 		}
 
+		if maxItems > 0 && len(envelope.Items) >= maxItems {
+			return nil, fmt.Errorf("%w: more than %d items", ErrTooManyItems, maxItems)
+		}
 		envelope.Items = append(envelope.Items, RawItem{
 			Header:  itemHeader,
 			Payload: payload,

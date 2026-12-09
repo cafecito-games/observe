@@ -5,6 +5,7 @@ package server
 
 import (
 	"bytes"
+	"compress/zlib"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -519,4 +520,84 @@ func TestIngestAcceptsEnvelopeAtExactSizeLimit(t *testing.T) {
 	recorder = httptest.NewRecorder()
 	srv.ingestHandler().ServeHTTP(recorder, request)
 	assert.Equal(t, http.StatusRequestEntityTooLarge, recorder.Code)
+}
+
+// TestIngestAcceptsChunkedBodyBelowChunkSizedLimit covers a configuration whose
+// envelope limit is smaller than one reservation chunk. Reserving a whole chunk
+// for a body with no declared length refuses every chunked request on an idle
+// server, because the speculative reservation alone exceeds the whole budget.
+func TestIngestAcceptsChunkedBodyBelowChunkSizedLimit(t *testing.T) {
+	t.Parallel()
+
+	const limit = 32 << 10
+	require.Less(t, int64(limit), int64(ingestReadChunkBytes),
+		"the limit must be below one chunk for this to exercise the cap")
+
+	cfg := newTestConfig(t)
+	cfg.Server.MaxEnvelopeBytes = limit
+	cfg.Server.MaxInflightBytes = limit
+	cfg.Server.MaxProjectInflightBytes = limit
+	cfg.Storage.MaxQueuedBytes = limit
+	srv, _ := startTestServer(t, cfg)
+
+	body := buildSimpleEventEnvelope("chunked", "", "a small body sent without a declared length")
+	request := httptest.NewRequest(http.MethodPost, "/api/1/envelope/?sentry_key=key-primary", bytes.NewReader(body))
+	// -1 is how net/http reports a chunked body with no declared length.
+	request.ContentLength = -1
+	recorder := httptest.NewRecorder()
+	srv.ingestHandler().ServeHTTP(recorder, request)
+
+	assert.Equal(t, http.StatusOK, recorder.Code,
+		"a chunked body well inside the limit must be served")
+	assert.Zero(t, srv.budget.rejectionCounts()[rejectReasonProjectBytes])
+	assert.Zero(t, srv.budget.rejectionCounts()[rejectReasonGlobalBytes])
+}
+
+// TestIngestRateLimitChargesWireBytes covers the byte budget's accounting under
+// compression. Go's zlib reader stops at the stream checksum without requiring
+// the underlying bytes to be consumed, so a tiny valid stream followed by
+// megabytes of trailing data decodes successfully. Charging only the
+// decompressed size would bill that request for the tiny part and let a peer
+// move unlimited wire traffic through a configured bytes_per_sec.
+func TestIngestRateLimitChargesWireBytes(t *testing.T) {
+	t.Parallel()
+
+	const bytesPerSec = 1 << 20
+	cfg := newTestConfig(t)
+	cfg.Projects[0].RateLimits.BytesPerSec = bytesPerSec
+	srv, _ := startTestServer(t, cfg)
+
+	var compressed bytes.Buffer
+	writer := zlib.NewWriter(&compressed)
+	_, err := writer.Write(buildSimpleEventEnvelope("deflate", "", "tiny"))
+	require.NoError(t, err)
+	require.NoError(t, writer.Close())
+
+	const trailingBytes = 4 << 20
+	wire := append(compressed.Bytes(), bytes.Repeat([]byte("Z"), trailingBytes)...)
+	require.Less(t, compressed.Len(), 1<<10, "the decompressed stream must be tiny next to the wire body")
+
+	post := func() int {
+		request := httptest.NewRequest(http.MethodPost, "/api/1/envelope/?sentry_key=key-primary", bytes.NewReader(wire))
+		request.Header.Set("Content-Encoding", "deflate")
+		recorder := httptest.NewRecorder()
+		srv.ingestHandler().ServeHTTP(recorder, request)
+		return recorder.Code
+	}
+
+	// The burst is ten seconds of sustained rate, so a handful of requests this
+	// size exhausts it. Billing the compressed size would admit all of them.
+	admitted := 0
+	for range 40 {
+		if post() == http.StatusOK {
+			admitted++
+		}
+	}
+
+	maxAdmissible := (10 * bytesPerSec / len(wire)) + 1
+	assert.LessOrEqualf(t, admitted, maxAdmissible,
+		"%d requests of %d wire bytes were admitted against bytes_per_sec=%d; "+
+			"the limiter is being charged the decompressed size instead of the wire size",
+		admitted, len(wire), bytesPerSec)
+	assert.Positive(t, admitted, "the first request must still be served")
 }

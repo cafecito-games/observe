@@ -41,12 +41,11 @@ func DecodeEnvelope(
 		return nil, err
 	}
 
-	rawEnvelope, err := ParseEnvelope(body)
+	// The item bound is applied during framing, not after it, so a flood of
+	// minimal item frames cannot be materialized before being refused.
+	rawEnvelope, err := ParseEnvelope(body, limits.MaxItems)
 	if err != nil {
 		return nil, err
-	}
-	if len(rawEnvelope.Items) > limits.MaxItems {
-		return nil, fmt.Errorf("%w: %d items exceeds the limit of %d", ErrTooManyItems, len(rawEnvelope.Items), limits.MaxItems)
 	}
 
 	now := time.Now().UTC()
@@ -154,7 +153,7 @@ func DecodeEnvelope(
 			decoded.Sessions = append(decoded.Sessions, session)
 
 		case "client_report":
-			reports, err := decodeClientReport(project.ID, item.Payload)
+			reports, err := decodeClientReport(project.ID, item.Payload, recordAllowance(decoded, limits))
 			if err != nil {
 				return nil, err
 			}
@@ -260,7 +259,7 @@ type rawMetricItem struct {
 // decoded records before any count could be checked, so concurrent requests
 // could exhaust memory while every configured limit was still satisfied.
 // Streaming bounds that expansion to what remains of the record budget.
-func streamBatchItems(payload []byte, what string, allowance int, visit func(*json.Decoder) error) error {
+func streamBatchItems(payload []byte, what, member string, allowance int, visit func(*json.Decoder) error) error {
 	malformed := func(err error) error {
 		return fmt.Errorf("%w: %s payload: %v", ErrInvalidEnvelope, what, err)
 	}
@@ -282,7 +281,7 @@ func streamBatchItems(payload []byte, what string, allowance int, visit func(*js
 	}
 
 	// Cumulative across the whole payload, not per member: duplicate keys are
-	// legal JSON, so a payload repeating "items" would otherwise get a fresh
+	// legal JSON, so a payload repeating the member would otherwise get a fresh
 	// allowance for each copy while the visitor kept appending to one slice.
 	count := 0
 
@@ -292,7 +291,7 @@ func streamBatchItems(payload []byte, what string, allowance int, visit func(*js
 			return malformed(err)
 		}
 		key, _ := keyToken.(string)
-		if key != "items" {
+		if key != member {
 			// Some other member: skip its value, whose size is already bounded
 			// by the envelope limit.
 			var discard json.RawMessage
@@ -310,7 +309,7 @@ func streamBatchItems(payload []byte, what string, allowance int, visit func(*js
 			continue
 		}
 		if delim, ok := itemsToken.(json.Delim); !ok || delim != '[' {
-			return fmt.Errorf("%w: %s payload: expected 'items' to be an array", ErrInvalidEnvelope, what)
+			return fmt.Errorf("%w: %s payload: expected %q to be an array", ErrInvalidEnvelope, what, member)
 		}
 
 		for decoder.More() {
@@ -339,7 +338,7 @@ func decodeTraceMetrics(
 	allowance int,
 ) ([]model.MetricSample, error) {
 	var samples []model.MetricSample
-	err := streamBatchItems(payload, "trace_metric", allowance, func(decoder *json.Decoder) error {
+	err := streamBatchItems(payload, "trace_metric", "items", allowance, func(decoder *json.Decoder) error {
 		var item rawMetricItem
 		if err := decoder.Decode(&item); err != nil {
 			return fmt.Errorf("%w: trace_metric payload: %v", ErrInvalidEnvelope, err)
@@ -415,7 +414,7 @@ func decodeLogs(
 	allowance int,
 ) ([]model.LogRecord, error) {
 	var records []model.LogRecord
-	err := streamBatchItems(payload, "log", allowance, func(decoder *json.Decoder) error {
+	err := streamBatchItems(payload, "log", "items", allowance, func(decoder *json.Decoder) error {
 		var item rawLogItem
 		if err := decoder.Decode(&item); err != nil {
 			return fmt.Errorf("%w: log payload: %v", ErrInvalidEnvelope, err)
@@ -843,31 +842,33 @@ func decodeSession(projectID string, payload []byte, fallbackTime time.Time) (mo
 	}, nil
 }
 
-type rawClientReport struct {
-	DiscardedEvents []struct {
-		Reason   string `json:"reason"`
-		Category string `json:"category"`
-		Quantity int64  `json:"quantity"`
-	} `json:"discarded_events"`
+type rawClientReportDiscard struct {
+	Reason   string `json:"reason"`
+	Category string `json:"category"`
+	Quantity int64  `json:"quantity"`
 }
 
-func decodeClientReport(projectID string, payload []byte) ([]model.ClientReportDiscard, error) {
-	var raw rawClientReport
-	if err := json.Unmarshal(payload, &raw); err != nil {
-		return nil, fmt.Errorf("%w: client_report payload: %v", ErrInvalidEnvelope, err)
-	}
-
-	discards := make([]model.ClientReportDiscard, 0, len(raw.DiscardedEvents))
-	for _, entry := range raw.DiscardedEvents {
-		if entry.Quantity <= 0 {
-			continue
-		}
-		discards = append(discards, model.ClientReportDiscard{
-			ProjectID: projectID,
-			Reason:    strings.TrimSpace(entry.Reason),
-			Category:  strings.TrimSpace(entry.Category),
-			Quantity:  entry.Quantity,
+func decodeClientReport(projectID string, payload []byte, allowance int) ([]model.ClientReportDiscard, error) {
+	var discards []model.ClientReportDiscard
+	err := streamBatchItems(payload, "client_report", "discarded_events", allowance,
+		func(decoder *json.Decoder) error {
+			var entry rawClientReportDiscard
+			if err := decoder.Decode(&entry); err != nil {
+				return fmt.Errorf("%w: client_report payload: %v", ErrInvalidEnvelope, err)
+			}
+			if entry.Quantity <= 0 {
+				return nil
+			}
+			discards = append(discards, model.ClientReportDiscard{
+				ProjectID: projectID,
+				Reason:    strings.TrimSpace(entry.Reason),
+				Category:  strings.TrimSpace(entry.Category),
+				Quantity:  entry.Quantity,
+			})
+			return nil
 		})
+	if err != nil {
+		return nil, err
 	}
 	return discards, nil
 }

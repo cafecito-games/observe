@@ -170,7 +170,7 @@ func TestParseEnvelopeFramingModes(t *testing.T) {
 
 	assert.Equal(t, "https://abc@host/1", PeekEnvelopeDSN(buf.Bytes()))
 
-	parsed, err := ParseEnvelope(buf.Bytes())
+	parsed, err := ParseEnvelope(buf.Bytes(), 0)
 	require.NoError(t, err)
 	assert.Equal(t, "11111111111111111111111111111111", parsed.Header.EventID)
 	require.Len(t, parsed.Items, 2)
@@ -182,7 +182,7 @@ func TestParseEnvelopeFramingModes(t *testing.T) {
 	t.Run("truncated explicit payload rejected", func(t *testing.T) {
 		t.Parallel()
 		bad := []byte("{\"event_id\":\"abc\"}\n{\"type\":\"attachment\",\"length\":100}\nshort")
-		_, err := ParseEnvelope(bad)
+		_, err := ParseEnvelope(bad, 0)
 		require.ErrorIs(t, err, ErrInvalidEnvelope)
 	})
 }

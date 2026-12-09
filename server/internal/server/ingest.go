@@ -152,7 +152,14 @@ func (s *Server) handleIngestEnvelope(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if s.acceptDecodedEnvelope(w, project, decoded, int64(len(body)), reservation) {
+	// Charged on the larger of wire and decompressed size, matching the
+	// reservation. Charging only the decompressed size would let a peer evade
+	// bytes_per_sec entirely: Go's zlib reader stops at the stream checksum
+	// without requiring the underlying bytes to be consumed, so a tiny valid
+	// stream followed by megabytes of trailing data decodes fine and would be
+	// billed for the tiny part.
+	envelopeBytes := max(int64(len(rawBody)), int64(len(body)))
+	if s.acceptDecodedEnvelope(w, project, decoded, envelopeBytes, reservation) {
 		releaseReservation = false
 	}
 }
@@ -340,7 +347,10 @@ func (s *Server) readReservedBody(
 	// one byte more would refuse the largest envelope the configuration
 	// explicitly allows. Overflow past the limit is instead detected with a
 	// one-byte probe that needs no reservation at all.
-	initial := int64(ingestReadChunkBytes)
+	// Capped by maxBytes in both cases: a configuration with an envelope limit
+	// below one chunk is valid, and reserving a whole chunk for an undeclared
+	// length would refuse every chunked request on an idle server.
+	initial := min(int64(ingestReadChunkBytes), maxBytes)
 	if declaredLength > 0 {
 		initial = min(declaredLength, maxBytes)
 	}

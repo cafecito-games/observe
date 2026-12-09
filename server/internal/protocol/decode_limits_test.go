@@ -185,3 +185,113 @@ func TestDecodeRecordBudgetSurvivesDuplicateItemsMembers(t *testing.T) {
 		"decoding allocated %d MiB for a %d MiB payload; the record budget is being reset per items member",
 		allocated>>20, len(body)>>20)
 }
+
+// TestParseEnvelopeBoundsItemsDuringFraming covers the item limit's ordering.
+// An implicitly framed item can be as short as "{}\n\n", so an envelope inside
+// max_envelope_bytes carries millions of them; counting after framing reports
+// the right error having already paid for the slice it is complaining about.
+func TestParseEnvelopeBoundsItemsDuringFraming(t *testing.T) {
+	project := config.ProjectConfig{ID: "1", Slug: "test", PublicKeys: []string{"key-primary"}}
+	limits := EnvelopeLimits{MaxItems: 1024, MaxRecords: 20000, MaxAttachmentsTotalBytes: 20 << 20}
+
+	var body bytes.Buffer
+	body.WriteString(`{"event_id":"a0b1c2d3e4f506172839405162738495"}` + "\n")
+	for body.Len() < 19<<20 {
+		body.WriteString("{}\n\n")
+	}
+	require.Less(t, body.Len(), 20<<20,
+		"the payload must stay inside max_envelope_bytes for the finding to apply")
+
+	var before, after runtime.MemStats
+	runtime.GC()
+	runtime.ReadMemStats(&before)
+
+	_, err := DecodeEnvelope(project, body.Bytes(), "", 20<<20, 1<<20, limits)
+
+	runtime.ReadMemStats(&after)
+	require.ErrorIs(t, err, ErrTooManyItems)
+
+	allocated := after.TotalAlloc - before.TotalAlloc
+	ceiling := uint64(body.Len())
+	t.Logf("a %d MiB envelope of minimal item frames allocated %d MiB (ceiling %d MiB)",
+		body.Len()>>20, allocated>>20, ceiling>>20)
+
+	assert.Lessf(t, allocated, ceiling,
+		"framing allocated %d MiB for a %d MiB envelope; items are being materialized before the limit applies",
+		allocated>>20, body.Len()>>20)
+}
+
+// TestDecodeClientReportBoundsDiscardedEvents covers the batch array that is
+// not called "items". discarded_events expands the same way a log or metric
+// batch does, so it needs the same streaming bound; decoding it whole left the
+// record limit unable to bound its memory.
+func TestDecodeClientReportBoundsDiscardedEvents(t *testing.T) {
+	project := config.ProjectConfig{ID: "1", Slug: "test", PublicKeys: []string{"key-primary"}}
+	limits := EnvelopeLimits{MaxItems: 1024, MaxRecords: 20000, MaxAttachmentsTotalBytes: 20 << 20}
+
+	var discards strings.Builder
+	discards.WriteString(`{"discarded_events":[`)
+	for index := 0; discards.Len() < 19<<20; index++ {
+		if index > 0 {
+			discards.WriteByte(',')
+		}
+		discards.WriteString(`{"quantity":1}`)
+	}
+	discards.WriteString(`]}`)
+	payload := discards.String()
+
+	var envelope bytes.Buffer
+	envelope.WriteString(`{"event_id":"a0b1c2d3e4f506172839405162738495"}` + "\n")
+	fmt.Fprintf(&envelope, `{"type":"client_report","length":%d}`+"\n", len(payload))
+	envelope.WriteString(payload)
+	envelope.WriteByte('\n')
+
+	var before, after runtime.MemStats
+	runtime.GC()
+	runtime.ReadMemStats(&before)
+
+	_, err := DecodeEnvelope(project, envelope.Bytes(), "", 20<<20, 1<<20, limits)
+
+	runtime.ReadMemStats(&after)
+	require.ErrorIs(t, err, ErrTooManyRecords)
+
+	allocated := after.TotalAlloc - before.TotalAlloc
+	ceiling := uint64(2 * envelope.Len())
+	t.Logf("a %d MiB client_report allocated %d MiB (ceiling %d MiB)",
+		envelope.Len()>>20, allocated>>20, ceiling>>20)
+
+	assert.Lessf(t, allocated, ceiling,
+		"decoding allocated %d MiB for a %d MiB payload; discarded_events is not being streamed",
+		allocated>>20, envelope.Len()>>20)
+}
+
+// TestDecodeClientReportStillDecodesWithinBudget guards the streaming rewrite
+// against breaking the ordinary case.
+func TestDecodeClientReportStillDecodesWithinBudget(t *testing.T) {
+	t.Parallel()
+
+	project := config.ProjectConfig{ID: "1", Slug: "test", PublicKeys: []string{"key-primary"}}
+	limits := DefaultEnvelopeLimits()
+
+	payload := `{"timestamp":"2026-12-09T00:00:00Z","discarded_events":[` +
+		`{"reason":"ratelimit_backoff","category":"error","quantity":7},` +
+		`{"reason":"queue_overflow","category":"transaction","quantity":3},` +
+		`{"reason":"ignored","category":"error","quantity":0}]}`
+
+	var envelope bytes.Buffer
+	envelope.WriteString(`{"event_id":"a0b1c2d3e4f506172839405162738495"}` + "\n")
+	fmt.Fprintf(&envelope, `{"type":"client_report","length":%d}`+"\n", len(payload))
+	envelope.WriteString(payload)
+	envelope.WriteByte('\n')
+
+	decoded, err := DecodeEnvelope(project, envelope.Bytes(), "", 20<<20, 1<<20, limits)
+	require.NoError(t, err)
+
+	// The zero-quantity entry is dropped, and the sibling timestamp member is
+	// skipped without disturbing the array.
+	require.Len(t, decoded.ClientReports, 2)
+	assert.Equal(t, "ratelimit_backoff", decoded.ClientReports[0].Reason)
+	assert.Equal(t, "error", decoded.ClientReports[0].Category)
+	assert.Equal(t, int64(7), decoded.ClientReports[0].Quantity)
+	assert.Equal(t, int64(3), decoded.ClientReports[1].Quantity)
+}
