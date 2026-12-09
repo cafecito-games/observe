@@ -1,0 +1,284 @@
+// Copyright (c) 2026 Cafecito Games LLC
+// SPDX-License-Identifier: MIT
+
+import Foundation
+import ObserveKit
+
+extension DashboardQueryPlanner {
+    private static let defaultQuantileBandAggregations: [MetricAggregation] = [.p50, .p90, .p99]
+    private static let percentileAggregations: Set<MetricAggregation> = [.p50, .p90, .p95, .p99]
+    private static let additiveAggregations: Set<MetricAggregation> = [.sum, .count, .rate]
+
+    internal struct ResolvedSource {
+        let querySource: DashboardQuerySource
+        let namedQuery: DashboardNamedQuery?
+        let metricName: String?
+    }
+
+    internal struct MetricExecutionInput {
+        let widget: DashboardWidget
+        let namedQuery: DashboardNamedQuery?
+        let metricName: String
+        let aggregations: [MetricAggregation]
+        let includePreviousWindow: Bool
+    }
+
+    internal static func compileWidget(
+        _ widget: DashboardWidget,
+        context: BoardContext,
+        visibleLogStreamCount: inout Int
+    ) -> DashboardWidgetPlanState {
+        switch widget.kind {
+        case .unsupported(let rawType, _):
+            return .placeholder(.unsupportedWidgetType(rawType))
+        case .known(let widgetType):
+            do {
+                return try compileKnownWidget(
+                    widget,
+                    widgetType: widgetType,
+                    context: context,
+                    visibleLogStreamCount: &visibleLogStreamCount
+                )
+            } catch {
+                return .failed(error)
+            }
+        }
+    }
+
+    private static func compileKnownWidget(
+        _ widget: DashboardWidget,
+        widgetType: DashboardWidgetType,
+        context: BoardContext,
+        visibleLogStreamCount: inout Int
+    ) throws(DashboardPlanningError) -> DashboardWidgetPlanState {
+        try validateCommonWidgetOptions(widget, widgetType: widgetType)
+
+        switch widgetType {
+        case .stat, .meter, .timeseries, .stackedArea, .bar, .heatmap:
+            return try compileMetricOrLogWidget(widget, widgetType: widgetType, context: context)
+        case .quantileBand:
+            return try compileQuantileBandWidget(widget, context: context)
+        case .histogram:
+            return try compileHistogramWidget(widget, context: context)
+        case .logVolume, .logStream, .alertStatus, .alertList, .issueList, .transactions, .sessionHealth, .note:
+            return try compileNonMetricWidget(
+                widget,
+                widgetType: widgetType,
+                context: context,
+                visibleLogStreamCount: &visibleLogStreamCount
+            )
+        }
+    }
+
+    private static func compileMetricOrLogWidget(
+        _ widget: DashboardWidget,
+        widgetType: DashboardWidgetType,
+        context: BoardContext
+    ) throws(DashboardPlanningError) -> DashboardWidgetPlanState {
+        if widgetType == .meter {
+            try validateMeterDenominator(widget.of)
+        }
+
+        if DashboardVariableResolver.normalizeOptionalRawString(widget.formula) != nil {
+            try validateSourceMutualExclusivity(widget)
+            if !widget.groupBy.isEmpty {
+                throw .invalidGroupBy(
+                    reason: "group_by is not valid on a formula widget; group the queries the formula references"
+                )
+            }
+            return .placeholder(.serverSupportRequired(.formula))
+        }
+
+        let source = try resolveMetricOrLogSource(widget, widgetType: widgetType, context: context)
+        if widgetType == .heatmap && source.querySource == .logs {
+            throw .invalidDataSource(reason: "heatmap widget requires a metric source, not logs")
+        }
+
+        switch source.querySource {
+        case .metrics:
+            return try compileMetricExecution(
+                widget: widget,
+                widgetType: widgetType,
+                source: source,
+                context: context
+            )
+        case .logs:
+            return try compileLogExecution(
+                widget: widget,
+                widgetType: widgetType,
+                namedQuery: source.namedQuery,
+                context: context
+            )
+        }
+    }
+
+    private static func compileQuantileBandWidget(
+        _ widget: DashboardWidget,
+        context: BoardContext
+    ) throws(DashboardPlanningError) -> DashboardWidgetPlanState {
+        if DashboardVariableResolver.normalizeOptionalRawString(widget.formula) != nil {
+            throw .invalidDataSource(reason: "quantile_band widget does not support formula")
+        }
+        if widget.aggregation != nil {
+            throw .invalidAggregation(
+                reason: "quantile_band widget uses aggs (a list of quantiles) rather than a single agg"
+            )
+        }
+
+        let aggregations = try resolveQuantileBandAggregations(widget.aggregations)
+        let source = try resolveMetricOrLogSource(widget, widgetType: .quantileBand, context: context)
+        guard source.querySource == .metrics, let metricName = source.metricName else {
+            throw .invalidDataSource(reason: "quantile_band widget requires a metric source, not logs")
+        }
+
+        let input = MetricExecutionInput(
+            widget: widget,
+            namedQuery: source.namedQuery,
+            metricName: metricName,
+            aggregations: aggregations,
+            includePreviousWindow: false
+        )
+        return try buildMetricPlanState(input: input, context: context)
+    }
+
+    private static func resolveQuantileBandAggregations(
+        _ raw: [MetricAggregation]
+    ) throws(DashboardPlanningError) -> [MetricAggregation] {
+        guard !raw.isEmpty else {
+            return Self.defaultQuantileBandAggregations
+        }
+        var seen: Set<MetricAggregation> = []
+        for agg in raw {
+            guard Self.percentileAggregations.contains(agg) else {
+                throw .invalidAggregation(
+                    reason: "quantile_band aggregation '\(agg.rawValue)' must be p50, p90, p95, or p99"
+                )
+            }
+            guard seen.insert(agg).inserted else {
+                throw .invalidAggregation(reason: "duplicate quantile aggregation '\(agg.rawValue)'")
+            }
+        }
+        guard seen.count >= 2 else {
+            throw .invalidAggregation(
+                reason: "quantile_band aggs must include at least two distinct percentiles"
+            )
+        }
+        return raw
+    }
+
+    private static func compileHistogramWidget(
+        _ widget: DashboardWidget,
+        context: BoardContext
+    ) throws(DashboardPlanningError) -> DashboardWidgetPlanState {
+        if DashboardVariableResolver.normalizeOptionalRawString(widget.formula) != nil {
+            throw .invalidDataSource(reason: "histogram widget does not support formula")
+        }
+        let source = try resolveMetricOrLogSource(widget, widgetType: .histogram, context: context)
+        guard source.querySource == .metrics, source.metricName != nil else {
+            throw .invalidDataSource(reason: "histogram widget requires a metric source, not logs")
+        }
+        return .placeholder(.serverSupportRequired(.histogram))
+    }
+
+    private static func compileMetricExecution(
+        widget: DashboardWidget,
+        widgetType: DashboardWidgetType,
+        source: ResolvedSource,
+        context: BoardContext
+    ) throws(DashboardPlanningError) -> DashboardWidgetPlanState {
+        guard let metricName = source.metricName else {
+            throw .invalidDataSource(reason: "metric name is required for metric query")
+        }
+
+        let aggregations = try resolveMetricAggregations(
+            widget: widget,
+            widgetType: widgetType,
+            namedQuery: source.namedQuery
+        )
+        let includePreviousWindow = widgetType == .stat && widget.compare == .previousWindow
+        let input = MetricExecutionInput(
+            widget: widget,
+            namedQuery: source.namedQuery,
+            metricName: metricName,
+            aggregations: aggregations,
+            includePreviousWindow: includePreviousWindow
+        )
+        return try buildMetricPlanState(input: input, context: context)
+    }
+
+    private static func resolveMetricAggregations(
+        widget: DashboardWidget,
+        widgetType: DashboardWidgetType,
+        namedQuery: DashboardNamedQuery?
+    ) throws(DashboardPlanningError) -> [MetricAggregation] {
+        let effectiveAgg = widget.aggregation ?? namedQuery?.aggregation
+        guard widgetType == .stackedArea else {
+            return [effectiveAgg ?? .avg]
+        }
+        guard let effectiveAgg else {
+            throw .invalidAggregation(
+                reason: "stacked_area requires an additive aggregation (sum, count, or rate)"
+            )
+        }
+        guard Self.additiveAggregations.contains(effectiveAgg) else {
+            throw .invalidAggregation(
+                reason: "stacked_area does not allow non-additive aggregation '\(effectiveAgg.rawValue)'"
+            )
+        }
+        return [effectiveAgg]
+    }
+
+    private static func buildMetricPlanState(
+        input: MetricExecutionInput,
+        context: BoardContext
+    ) throws(DashboardPlanningError) -> DashboardWidgetPlanState {
+        if let namedQuery = input.namedQuery {
+            try validateNamedMetricQuery(namedQuery)
+        }
+
+        let resolvedProject = try resolveEffectiveProject(
+            widget: input.widget,
+            namedQuery: input.namedQuery,
+            context: context
+        )
+        let window = try resolveEffectiveWindow(
+            widget: input.widget,
+            namedQuery: input.namedQuery,
+            context: context
+        )
+        let effectiveStep = try resolveEffectiveStep(
+            widget: input.widget,
+            namedQuery: input.namedQuery,
+            window: window,
+            now: context.compiledAt
+        )
+        let resolvedWhere = try resolveMergedWhereFilters(
+            widget: input.widget,
+            namedQuery: input.namedQuery,
+            context: context
+        )
+        let rawGroupBy = input.widget.groupBy.isEmpty ? (input.namedQuery?.groupBy ?? []) : input.widget.groupBy
+        let resolvedGroupBy = try validateGroupBy(rawGroupBy)
+        let resolvedTop = try resolveTop(widgetTop: input.widget.top, namedQueryTop: input.namedQuery?.top)
+
+        let primary = CanonicalMetricRequest(
+            project: resolvedProject,
+            name: input.metricName,
+            window: window,
+            step: effectiveStep,
+            aggregations: input.aggregations,
+            whereFilters: resolvedWhere,
+            groupBy: resolvedGroupBy,
+            top: resolvedTop
+        )
+        let previousKey: DashboardRequestKey? =
+            input.includePreviousWindow ? .metric(primary.previousWindowRequest) : nil
+
+        return .executable(
+            DashboardWidgetExecution(
+                primaryRequest: .metric(primary),
+                previousWindowRequest: previousKey
+            )
+        )
+    }
+}
