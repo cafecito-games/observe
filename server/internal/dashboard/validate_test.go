@@ -1485,3 +1485,74 @@ func TestLintIsSilentForFormulaWithoutDivision(t *testing.T) {
 func TestLintOnValidBaseBoardIsSilent(t *testing.T) {
 	assert.Empty(t, validBaseDashboard().Lint())
 }
+
+func TestValidateRejectsDuplicateGroupByDimensions(t *testing.T) {
+	tests := []struct {
+		name     string
+		mutate   func(board *Dashboard)
+		expected []expectedValidationError
+	}{
+		{
+			name: "duplicate dimension on a named query",
+			mutate: func(board *Dashboard) {
+				board.Queries["by_service"] = NamedQuery{Metric: "api.errors", GroupBy: []string{"service", "service"}}
+			},
+			expected: []expectedValidationError{
+				{field: "queries.by_service.group_by[1]", contains: `duplicate group_by dimension "service"`},
+			},
+		},
+		{
+			name: "duplicate dimension on a widget",
+			mutate: func(board *Dashboard) {
+				board.Sections[0].Rows[0].Widgets[0].GroupBy = []string{"env", "service", "env"}
+			},
+			expected: []expectedValidationError{
+				{sectionID: "overview", rowIndex: new(0), widgetIndex: new(0), field: "group_by[2]", contains: `duplicate group_by dimension "env"`},
+			},
+		},
+		{
+			// A repeated dimension resolves to the same label set, so it must
+			// not also be reported as a grouping conflict against an operand
+			// that groups by that same dimension once.
+			name: "duplicate dimension is not also a grouping conflict",
+			mutate: func(board *Dashboard) {
+				board.Queries["left"] = NamedQuery{Metric: "api.errors", GroupBy: []string{"service", "service"}}
+				board.Queries["right"] = NamedQuery{Metric: "api.requests", GroupBy: []string{"service"}}
+				board.Sections[0].Rows[0].Widgets = append(board.Sections[0].Rows[0].Widgets, Widget{
+					Type:    WidgetTypeTimeseries,
+					Formula: "left / right",
+					Agg:     "sum",
+					Unit:    "%",
+				})
+			},
+			expected: []expectedValidationError{
+				{field: "queries.left.group_by[1]", contains: `duplicate group_by dimension "service"`},
+			},
+		},
+		{
+			name: "distinct dimensions in a different order still agree",
+			mutate: func(board *Dashboard) {
+				board.Queries["left"] = NamedQuery{Metric: "api.errors", GroupBy: []string{"service", "env"}}
+				board.Queries["right"] = NamedQuery{Metric: "api.requests", GroupBy: []string{"env", "service"}}
+				board.Sections[0].Rows[0].Widgets = append(board.Sections[0].Rows[0].Widgets, Widget{
+					Type:    WidgetTypeTimeseries,
+					Formula: "left / right",
+					Agg:     "sum",
+					Unit:    "%",
+				})
+			},
+		},
+	}
+
+	for _, testCase := range tests {
+		t.Run(testCase.name, func(t *testing.T) {
+			board := validBaseDashboard()
+			testCase.mutate(&board)
+			if len(testCase.expected) == 0 {
+				require.NoError(t, board.Validate())
+				return
+			}
+			assertValidationErrors(t, board.Validate(), testCase.expected)
+		})
+	}
+}

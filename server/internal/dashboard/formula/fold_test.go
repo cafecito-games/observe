@@ -71,13 +71,31 @@ func TestFoldRejectsDivisionByZero(t *testing.T) {
 }
 
 func TestFoldRejectsNonFiniteResult(t *testing.T) {
-	expression, err := Parse("1e308 * 10")
-	require.NoError(t, err)
-	_, err = Fold(expression)
-	var formulaError *Error
-	require.ErrorAs(t, err, &formulaError)
-	assert.Equal(t, "constant subexpression overflows to a non-finite value", formulaError.Message)
-	assert.Equal(t, 6, formulaError.Position)
+	tests := []struct {
+		name     string
+		input    string
+		position int
+		length   int
+	}{
+		{name: "whole expression overflows", input: "1e308 * 10", position: 0, length: len("1e308 * 10")},
+		{name: "nested constant subtree overflows", input: "errors + (1e308 * 10)", position: 10, length: len("1e308 * 10")},
+		{name: "repeated multiplication overflows", input: "1e308 * 10 * 10", position: 0, length: len("1e308 * 10")},
+	}
+
+	for _, testCase := range tests {
+		t.Run(testCase.name, func(t *testing.T) {
+			expression, err := Parse(testCase.input)
+			require.NoError(t, err)
+			_, err = Fold(expression)
+			var formulaError *Error
+			require.ErrorAs(t, err, &formulaError)
+			assert.Equal(t, "constant subexpression overflows to a non-finite value", formulaError.Message)
+			assert.Equal(t, testCase.position, formulaError.Position)
+			assert.Equal(t, testCase.length, formulaError.Length)
+			assert.LessOrEqual(t, formulaError.Position+formulaError.Length, len(testCase.input),
+				"span must stay inside the expression so an editor can underline it")
+		})
+	}
 }
 
 func TestFoldNil(t *testing.T) {

@@ -470,13 +470,23 @@ func (d Dashboard) validateWithMaxVersion(maxVersion int) error {
 				Message: "top must be non-negative",
 			})
 		}
+		seenDimensions := make(map[string]struct{}, len(namedQuery.GroupBy))
 		for groupIndex, dim := range namedQuery.GroupBy {
 			if strings.TrimSpace(dim) == "" {
 				addError(ValidationError{
 					Field:   fmt.Sprintf("%s.group_by[%d]", fieldPrefix, groupIndex),
 					Message: "group_by dimension must not be empty",
 				})
+				continue
 			}
+			if _, duplicate := seenDimensions[dim]; duplicate {
+				addError(ValidationError{
+					Field:   fmt.Sprintf("%s.group_by[%d]", fieldPrefix, groupIndex),
+					Message: fmt.Sprintf("duplicate group_by dimension %q", dim),
+				})
+				continue
+			}
+			seenDimensions[dim] = struct{}{}
 		}
 
 		if namedQuery.Step != "" {
@@ -848,10 +858,17 @@ func validateWidgetCommonOptions(widget Widget, addWidgetError func(field, messa
 	if widget.Limit < 0 {
 		addWidgetError("limit", "limit must be non-negative")
 	}
+	seenDimensions := make(map[string]struct{}, len(widget.GroupBy))
 	for groupIndex, dim := range widget.GroupBy {
 		if strings.TrimSpace(dim) == "" {
 			addWidgetError(fmt.Sprintf("group_by[%d]", groupIndex), "group_by dimension must not be empty")
+			continue
 		}
+		if _, duplicate := seenDimensions[dim]; duplicate {
+			addWidgetError(fmt.Sprintf("group_by[%d]", groupIndex), fmt.Sprintf("duplicate group_by dimension %q", dim))
+			continue
+		}
+		seenDimensions[dim] = struct{}{}
 	}
 	if widget.AggOrder != "" {
 		switch {
@@ -1282,7 +1299,10 @@ func checkOperandGrouping(operands []resolvedOperand, addFormulaError func(messa
 		if len(operand.groupBy) == 0 {
 			continue
 		}
-		key := strings.Join(slices.Sorted(slices.Values(operand.groupBy)), "\x00")
+		// Compact after sorting so the key is the dimension *set*: a repeated
+		// dimension is reported where it is declared, and must not surface
+		// again here as a phantom grouping conflict.
+		key := strings.Join(slices.Compact(slices.Sorted(slices.Values(operand.groupBy))), "\x00")
 		descriptions = append(descriptions, fmt.Sprintf("%s=[%s]", operand.name, strings.Join(operand.groupBy, ",")))
 		if !firstFound {
 			firstKey = key

@@ -96,9 +96,12 @@ func fold(node Expr) (Expr, *float64, error) {
 func constantNode(value float64, original Expr) (Expr, *float64, error) {
 	position, length := exprSpan(original)
 	if math.IsNaN(value) || math.IsInf(value, 0) {
+		// The span is the whole constant subtree, not its operator: the
+		// subexpression is what overflows, and an operator offset paired with
+		// the subtree's length would describe a range running past it.
 		return nil, nil, &Error{
 			Message:  "constant subexpression overflows to a non-finite value",
-			Position: operatorPosition(original, position),
+			Position: position,
 			Length:   length,
 		}
 	}
@@ -108,17 +111,4 @@ func constantNode(value float64, original Expr) (Expr, *float64, error) {
 		Position: position,
 		Length:   length,
 	}, &value, nil
-}
-
-// operatorPosition returns the offset of the operator that produced a node, so
-// an arithmetic diagnostic points at the operation rather than its operands.
-func operatorPosition(node Expr, fallback int) int {
-	switch typed := node.(type) {
-	case *BinaryExpr:
-		return typed.Position
-	case *UnaryExpr:
-		return typed.Position
-	default:
-		return fallback
-	}
 }
