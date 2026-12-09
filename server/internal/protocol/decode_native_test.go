@@ -583,15 +583,22 @@ func TestDecodeNativeFailClosedContract(t *testing.T) {
 		res := decodeOne(t, []byte(`{
 			"exception": {"values": [{
 				"type": "SIGSEGV",
-				"stacktrace": {"frames": [{
-					"instruction_addr": "0x1000",
-					"addr_mode": "mystery:mode"
-				}]}
+				"stacktrace": {"frames": [
+					{
+						"instruction_addr": "0x1000",
+						"addr_mode": "mystery:mode"
+					},
+					{
+						"instruction_addr": "0x2000",
+						"addr_mode": " rel:0 "
+					}
+				]}
 			}]}
 		}`))
 		require.Len(t, res.exceptions, 1)
-		require.Len(t, res.exceptions[0].Frames, 1)
+		require.Len(t, res.exceptions[0].Frames, 2)
 		assert.Equal(t, "mystery:mode", res.exceptions[0].Frames[0].AddrMode)
+		assert.Equal(t, " rel:0 ", res.exceptions[0].Frames[1].AddrMode)
 	})
 
 	t.Run("image_addr or image_size absent or unparseable drops partial image", func(t *testing.T) {
@@ -618,6 +625,9 @@ func TestDecodeNativeFailClosedContract(t *testing.T) {
 				{"type": "elf", "debug_id": "550e8400-e29b-41d4-a716-44665544000g", "image_addr": "0x2000", "image_size": 4096},
 				{"type": "elf", "debug_id": "../../../etc/passwd", "image_addr": "0x3000", "image_size": 4096},
 				{"type": "elf", "debug_id": 12345, "image_addr": "0x4000", "image_size": 4096},
+				{"type": "elf", "debug_id": "", "image_addr": "0x4100", "image_size": 4096},
+				{"type": "elf", "debug_id": "   ", "image_addr": "0x4200", "image_size": 4096},
+				{"type": "elf", "debug_id": null, "image_addr": "0x4300", "image_size": 4096},
 				{"type": "elf", "image_addr": "0x5000", "image_size": 4096},
 				{"type": "elf", "debug_id": "550e8400-e29b-41d4-a716-446655440000", "image_addr": "0x6000", "image_size": 4096}
 			]}

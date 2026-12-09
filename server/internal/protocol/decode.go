@@ -1238,7 +1238,7 @@ func ExtractFrame(frameMap map[string]any) StackFrame {
 
 	var addrMode string
 	if rawAddrMode, ok := frameMap["addr_mode"].(string); ok {
-		addrMode = truncateUTF8(strings.TrimSpace(rawAddrMode), MaxAddrModeLength)
+		addrMode = truncateUTF8(rawAddrMode, MaxAddrModeLength)
 	}
 
 	return StackFrame{
@@ -1335,13 +1335,13 @@ func extractDebugImages(raw any) ([]DebugImage, bool) {
 		}
 
 		var debugID string
-		if rawDebugID, exists := imageMap["debug_id"]; exists && rawDebugID != nil {
+		if rawDebugID, exists := imageMap["debug_id"]; exists {
 			rawStr, isString := rawDebugID.(string)
 			if !isString {
 				continue
 			}
 			debugID = strings.TrimSpace(rawStr)
-			if debugID != "" && !isValidUUID(debugID) {
+			if !isValidUUID(debugID) {
 				continue
 			}
 		}
