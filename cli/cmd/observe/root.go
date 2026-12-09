@@ -97,6 +97,7 @@ type cliApp struct {
 	enrollPollInterval time.Duration
 	githubPollInterval time.Duration
 	isColorTTY         func(io.Writer) bool
+	isInputTTY         func(io.Reader) bool
 	backendFactory     func(allowAdminTokenFallback bool) (cliBackend, error)
 	browserOpener      func(rawURL string) error
 }
@@ -204,6 +205,7 @@ func (app *cliApp) newRootCommand() *cobra.Command {
 		app.newLogsCommand(),
 		app.newIssuesCommand(),
 		app.newEventsCommand(),
+		app.newDifsCommand(),
 		app.newFeedbackCommand(),
 		app.newTracesCommand(),
 		app.newSessionsCommand(),
@@ -282,6 +284,25 @@ func (app *cliApp) withBackend(cmd *cobra.Command, fn func(backend cliBackend) e
 
 func (app *cliApp) withAlertReadBackend(cmd *cobra.Command, fn func(backend cliBackend) error) (retErr error) {
 	return app.withBackendOptions(cmd, true, fn)
+}
+
+func (app *cliApp) withAuthenticatedBackend(_ *cobra.Command, fn func(backend cliBackend) error) (retErr error) {
+	backend, err := app.openAuthenticatedBackend()
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if closeErr := backend.Close(); closeErr != nil {
+			if app.logger != nil {
+				app.logger.Error("close backend failed", "error", closeErr)
+			}
+			if retErr == nil {
+				retErr = runtimeError(closeErr)
+			}
+		}
+	}()
+
+	return fn(backend)
 }
 
 func (app *cliApp) withBackendOptions(_ *cobra.Command, allowAdminTokenFallback bool, fn func(backend cliBackend) error) (retErr error) {

@@ -294,6 +294,30 @@ func (m *mockCLIBackend) CreateIssueGitHubIssue(_ context.Context, groupID strin
 	return m.createIssueResp, nil
 }
 
+func (m *mockCLIBackend) ListDebugFiles(_ context.Context, _ client.DebugFileQuery) ([]client.DebugFile, error) {
+	return nil, nil
+}
+
+func (m *mockCLIBackend) UploadDebugFileSymcache(_ context.Context, _ client.UploadDebugFileSymcacheRequest, _ io.Reader) (*client.UploadDebugFileSymcacheResult, error) {
+	return nil, nil
+}
+
+func (m *mockCLIBackend) PresignPutDebugFile(_ context.Context, _ string, _ time.Duration) (*client.PresignedDebugFileURL, error) {
+	return nil, nil
+}
+
+func (m *mockCLIBackend) PresignGetDebugFile(_ context.Context, _ string, _ time.Duration) (*client.PresignedDebugFileURL, error) {
+	return nil, nil
+}
+
+func (m *mockCLIBackend) ConfirmDebugFileArchive(_ context.Context, _, _ string) (*client.DebugFile, error) {
+	return nil, nil
+}
+
+func (m *mockCLIBackend) ResymbolicateEvents(_ context.Context, _ client.ResymbolicateEventsRequest) (*client.ResymbolicateEventsResult, error) {
+	return nil, nil
+}
+
 func (m *mockCLIBackend) Offline() bool      { return false }
 func (m *mockCLIBackend) ArchiveDay() string { return "" }
 func (m *mockCLIBackend) Close() error       { return nil }

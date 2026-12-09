@@ -5,7 +5,9 @@ package main
 
 import (
 	"context"
+	"io"
 	"strings"
+	"time"
 
 	"github.com/cafecito-games/observe/cli/internal/tui"
 	"github.com/cafecito-games/observe/sdk/go/client"
@@ -28,6 +30,12 @@ type cliBackend interface {
 	PutProjectGitHubLink(ctx context.Context, project string, req client.ProjectGitHubLinkRequest) (client.ProjectGitHubLink, error)
 	DeleteProjectGitHubLink(ctx context.Context, project string) (client.ProjectGitHubLinkDeleteResponse, error)
 	GetIssueDiagnosticBundle(ctx context.Context, groupID string, options *client.DiagnosticBundleOptions) (*client.IssueDiagnosticBundle, error)
+	ListDebugFiles(ctx context.Context, query client.DebugFileQuery) ([]client.DebugFile, error)
+	UploadDebugFileSymcache(ctx context.Context, request client.UploadDebugFileSymcacheRequest, symcache io.Reader) (*client.UploadDebugFileSymcacheResult, error)
+	PresignPutDebugFile(ctx context.Context, debugID string, expiresIn time.Duration) (*client.PresignedDebugFileURL, error)
+	PresignGetDebugFile(ctx context.Context, debugID string, expiresIn time.Duration) (*client.PresignedDebugFileURL, error)
+	ConfirmDebugFileArchive(ctx context.Context, debugID, objectKey string) (*client.DebugFile, error)
+	ResymbolicateEvents(ctx context.Context, request client.ResymbolicateEventsRequest) (*client.ResymbolicateEventsResult, error)
 	Offline() bool
 	ArchiveDay() string
 	Close() error
@@ -42,6 +50,14 @@ func (b *clientBackend) ArchiveDay() string { return "" }
 func (b *clientBackend) Close() error       { return nil }
 
 func (app *cliApp) openBackend(allowAdminTokenFallback bool) (cliBackend, error) {
+	return app.openBackendWithOptions(allowAdminTokenFallback, false)
+}
+
+func (app *cliApp) openAuthenticatedBackend() (cliBackend, error) {
+	return app.openBackendWithOptions(false, true)
+}
+
+func (app *cliApp) openBackendWithOptions(allowAdminTokenFallback, requireAuth bool) (cliBackend, error) {
 	if app.backendFactory != nil {
 		return app.backendFactory(allowAdminTokenFallback)
 	}
@@ -65,6 +81,9 @@ func (app *cliApp) openBackend(allowAdminTokenFallback bool) (cliBackend, error)
 	queryToken := strings.TrimSpace(app.token)
 	if allowAdminTokenFallback && adminToken != "" && (!app.tokenOverride || queryToken == "") {
 		queryToken = adminToken
+	}
+	if requireAuth && queryToken == "" {
+		return nil, usageError("authentication token is required: pass --token, set %s, or run `observe configure`", envObserveToken)
 	}
 	if app.logger != nil {
 		app.logger.Debug("connecting to observe query api", "url", targetURL)

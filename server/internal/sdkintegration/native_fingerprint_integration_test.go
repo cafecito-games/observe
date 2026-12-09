@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"debug/elf"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -14,16 +15,20 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strconv"
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/cafecito-games/observe/sdk/go/client"
 	"github.com/cafecito-games/observe/server/internal/config"
 	"github.com/cafecito-games/observe/server/internal/server"
 	"github.com/cafecito-games/observe/server/internal/storage"
+	"github.com/cafecito-games/observe/symbolic/dwarfbuild"
 	"github.com/cafecito-games/observe/symbolic/symcache"
 )
 
@@ -171,6 +176,220 @@ func TestNativeCrashesAcrossReleasesGroupTogether(t *testing.T) {
 	require.Equal(t, int64(1), otherDetail.Issue.EventCount)
 	require.Len(t, otherDetail.Events, 1)
 	require.Equal(t, eventRel1Color, otherDetail.Events[0].EventID)
+}
+
+func TestNativeDebugFileRoundTripAndDiagnosticBundle(t *testing.T) {
+	t.Parallel()
+
+	const (
+		projectID   = "1"
+		projectSlug = "native-game"
+		projectKey  = "abcdef1234567890abcdef1234567890"
+		queryToken  = "native-roundtrip-token"
+	)
+
+	cfg := &config.Config{
+		Server: config.ServerConfig{
+			IngestAddr:         "127.0.0.1:0",
+			QueryAddr:          "127.0.0.1:0",
+			QueryToken:         queryToken,
+			MaxEnvelopeBytes:   config.DefaultMaxEnvelopeBytes,
+			MaxAttachmentBytes: config.DefaultMaxAttachmentBytes,
+			QueueSize:          256,
+		},
+		Storage: config.StorageConfig{
+			DataDir:             t.TempDir(),
+			RetentionDays:       14,
+			MaxSeriesPerProject: 5000,
+			FlushInterval:       25 * time.Millisecond,
+		},
+		Projects: []config.ProjectConfig{{
+			ID:         projectID,
+			Slug:       projectSlug,
+			PublicKeys: []string{projectKey},
+		}},
+	}
+
+	store, err := storage.Open(cfg.Storage, cfg.Projects)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = store.Close() })
+
+	srv, err := server.New(cfg, store)
+	require.NoError(t, err)
+	require.NoError(t, srv.Start(context.Background()))
+	t.Cleanup(func() {
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		_ = srv.Shutdown(shutdownCtx)
+	})
+
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	// Build a real symcache from the prebuilt C++ inline fixture ELF using dwarfbuild.Build.
+	fixturePath := filepath.Join("..", "..", "..", "symbolic", "dwarfbuild", "testdata", "inline_fixture", "inline_fixture.elf")
+	originalBytes, err := os.ReadFile(fixturePath)
+	require.NoError(t, err)
+	originalSum := sha256.Sum256(originalBytes)
+	originalSHA256 := hex.EncodeToString(originalSum[:])
+
+	elfFile, err := elf.Open(fixturePath)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = elfFile.Close() })
+
+	var imageBase uint64
+	foundLoad := false
+	for _, prog := range elfFile.Progs {
+		if prog.Type == elf.PT_LOAD {
+			if !foundLoad || prog.Vaddr < imageBase {
+				imageBase = prog.Vaddr
+				foundLoad = true
+			}
+		}
+	}
+	dwarfData, err := elfFile.DWARF()
+	require.NoError(t, err)
+
+	debugIDBytes := [16]byte{0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x99, 0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xff, 0x01}
+	const debugIDStr = "11223344-5566-7788-99aa-bbccddeeff01"
+
+	symcacheBytes, buildRes, err := dwarfbuild.Build(dwarfData, dwarfbuild.Options{
+		DebugID:    debugIDBytes,
+		Arch:       symcache.ArchAMD64,
+		ObjectKind: symcache.ObjectKindELF,
+		ImageBase:  imageBase,
+	})
+	require.NoError(t, err)
+	require.Positive(t, buildRes.UnitsProcessed)
+
+	apiClient := client.New("http://"+srv.QueryAddr(), queryToken)
+
+	// Upload via sdk/go/client and verify idempotency + ListDebugFiles.
+	uploadReq := client.UploadDebugFileSymcacheRequest{
+		DebugID:        debugIDStr,
+		Project:        projectSlug,
+		ObjectName:     "inline_fixture.elf",
+		OriginalSHA256: originalSHA256,
+		OriginalSize:   int64(len(originalBytes)),
+		ObjectKind:     symcache.ObjectKindELF.String(),
+		Arch:           symcache.ArchAMD64.String(),
+		Release:        "3.0.0",
+		ContentLength:  int64(len(symcacheBytes)),
+	}
+	uploadRes, err := apiClient.UploadDebugFileSymcache(ctx, uploadReq, bytes.NewReader(symcacheBytes))
+	require.NoError(t, err)
+	require.True(t, uploadRes.Created)
+	require.False(t, uploadRes.AlreadyPresent())
+
+	retryRes, err := apiClient.UploadDebugFileSymcache(ctx, uploadReq, bytes.NewReader(symcacheBytes))
+	require.NoError(t, err)
+	require.True(t, retryRes.AlreadyPresent())
+
+	listed, err := apiClient.ListDebugFiles(ctx, client.DebugFileQuery{Project: projectSlug})
+	require.NoError(t, err)
+	require.Len(t, listed, 1)
+	require.Equal(t, debugIDStr, listed[0].DebugID)
+
+	// Ingest a native crash event whose non-leaf return address (0x1032, adjusted -1 -> 0x1031)
+	// resolves to game::leaf_compute(int) force-inlined into game::caller_a(int).
+	const eventID = "b1111111111111111111111111111111"
+	postNativeCrashEnvelope(t, ctx, "http://"+srv.IngestAddr(), projectID, projectKey, eventID, "3.0.0", debugIDStr, "0x700000000000", "0x700000001032")
+
+	var event *client.EventRecord
+	requireEventually(t, ctx, "symbolicated native event", func() error {
+		var getErr error
+		event, getErr = apiClient.GetEvent(ctx, eventID)
+		if getErr != nil {
+			return getErr
+		}
+		if event.SymbolicationStatus != client.SymbolicationStatusSymbolicated {
+			return fmt.Errorf("expected symbolicated status, got %q", event.SymbolicationStatus)
+		}
+		return nil
+	})
+
+	// Assert resolved inline frames come back from the Query API.
+	require.NotEmpty(t, event.ResolvedExceptions)
+	resolvedFunctions := make([]string, 0, len(event.ResolvedExceptions[0].Frames))
+	for _, frame := range event.ResolvedExceptions[0].Frames {
+		resolvedFunctions = append(resolvedFunctions, frame.Function)
+	}
+	assert.Contains(t, resolvedFunctions, "game::leaf_compute(int)")
+	assert.Contains(t, resolvedFunctions, "game::caller_a(int)")
+
+	// Assert resolved frames also appear in the diagnostic bundle (#152).
+	bundle, err := apiClient.GetIssueDiagnosticBundle(ctx, event.GroupID, nil)
+	require.NoError(t, err)
+	require.NotNil(t, bundle.Bundle.PrimaryEvent)
+	require.NotEmpty(t, bundle.Bundle.PrimaryEvent.Exceptions)
+	bundleFunctions := make([]string, 0, len(bundle.Bundle.PrimaryEvent.Exceptions[0].Frames))
+	for _, frame := range bundle.Bundle.PrimaryEvent.Exceptions[0].Frames {
+		bundleFunctions = append(bundleFunctions, frame.Function)
+	}
+	assert.Contains(t, bundleFunctions, "game::leaf_compute(int)")
+	assert.Contains(t, bundleFunctions, "game::caller_a(int)")
+	assert.Contains(t, bundle.Markdown, "game::leaf_compute(int)")
+	assert.Contains(t, bundle.Markdown, "game::caller_a(int)")
+
+	// Verify late-upload repair via client.ResymbolicateEvents.
+	lateDebugIDBytes := [16]byte{0xaa, 0xbb, 0xcc, 0xdd, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x99, 0x00, 0xaa, 0x02}
+	const lateDebugIDStr = "aabbccdd-1122-3344-5566-77889900aa02"
+	const lateEventID = "b2222222222222222222222222222222"
+
+	postNativeCrashEnvelope(t, ctx, "http://"+srv.IngestAddr(), projectID, projectKey, lateEventID, "3.1.0", lateDebugIDStr, "0x700000000000", "0x700000001032")
+
+	var lateEvent *client.EventRecord
+	requireEventually(t, ctx, "unsymbolicated late native event", func() error {
+		var getErr error
+		lateEvent, getErr = apiClient.GetEvent(ctx, lateEventID)
+		return getErr
+	})
+	require.Equal(t, client.SymbolicationStatusMissingSymbols, lateEvent.SymbolicationStatus)
+	oldGroupID := lateEvent.GroupID
+
+	lateSymcacheBytes, _, err := dwarfbuild.Build(dwarfData, dwarfbuild.Options{
+		DebugID:    lateDebugIDBytes,
+		Arch:       symcache.ArchAMD64,
+		ObjectKind: symcache.ObjectKindELF,
+		ImageBase:  imageBase,
+	})
+	require.NoError(t, err)
+
+	_, err = apiClient.UploadDebugFileSymcache(ctx, client.UploadDebugFileSymcacheRequest{
+		DebugID:        lateDebugIDStr,
+		Project:        projectSlug,
+		ObjectName:     "inline_fixture.elf",
+		OriginalSHA256: originalSHA256,
+		OriginalSize:   int64(len(originalBytes)),
+		ObjectKind:     symcache.ObjectKindELF.String(),
+		Arch:           symcache.ArchAMD64.String(),
+		Release:        "3.1.0",
+		ContentLength:  int64(len(lateSymcacheBytes)),
+	}, bytes.NewReader(lateSymcacheBytes))
+	require.NoError(t, err)
+
+	resymFirst, err := apiClient.ResymbolicateEvents(ctx, client.ResymbolicateEventsRequest{
+		Project: projectSlug,
+		Release: "3.1.0",
+	})
+	require.NoError(t, err)
+	assert.Equal(t, 1, resymFirst.EventsScanned)
+	assert.Equal(t, 1, resymFirst.EventsResymbolicated)
+	assert.Equal(t, 1, resymFirst.EventsMoved)
+	assert.Contains(t, resymFirst.AbandonedGroups, oldGroupID)
+
+	repairedEvent, err := apiClient.GetEvent(ctx, lateEventID)
+	require.NoError(t, err)
+	assert.Equal(t, client.SymbolicationStatusSymbolicated, repairedEvent.SymbolicationStatus)
+	assert.NotEqual(t, oldGroupID, repairedEvent.GroupID)
+
+	resymSecond, err := apiClient.ResymbolicateEvents(ctx, client.ResymbolicateEventsRequest{
+		Project: projectSlug,
+		Release: "3.1.0",
+	})
+	require.NoError(t, err)
+	assert.Equal(t, 0, resymSecond.EventsScanned)
+	assert.Equal(t, 0, resymSecond.EventsMoved)
 }
 
 func buildNativeSymcache(t *testing.T, debugID [16]byte, populate func(*symcache.Writer)) []byte {
