@@ -109,6 +109,12 @@ queries:
     group_by: [service]             # optional (metrics only); dimensions to group series by (default: none)
     top: 3                          # optional (metrics only); keep top N grouped series (default: 0, unlimited)
 
+# Reusable named formulas over declared query names (default: none).
+# Formula names share one namespace with `queries`: a name belongs to one or the other, never both.
+# A named formula may reference another named formula; reference cycles are rejected by name.
+formulas:
+  error_rate: errors / total * 100
+
 # Required; ordered sections containing rows of widgets laid out across 12 columns (no x/y coordinates).
 sections:
   - id: overview                    # required; unique within board, ^[a-z0-9][a-z0-9_-]{0,63}$
@@ -131,7 +137,9 @@ sections:
           # (POST /v1/metrics/batch). Until Stage 2 ships, this widget will not render data.
           - type: stat
             title: Error rate
-            formula: errors / total * 100  # arithmetic over declared queries sharing step and window
+            formula: error_rate   # an entry in `formulas`, or an inline expression such as `errors / total * 100`
+            agg: sum              # optional; how the formula's operands reduce to one number
+            agg_order: before     # optional (stat/meter with a formula only); before (default) | after
             unit: "%"
 
           - type: alert_status      # firing / pending / ok counts from getAlerts
@@ -214,6 +222,7 @@ rejected.
 | `variables` | `list<Variable>` | No | `[]` | Board-scoped template variables substituted via `$name`. |
 | `glance` | `GlanceConfig` | No | none | Settings for chromeless wall-mounted iPad glance mode. |
 | `queries` | `map<string, NamedQuery>` | No | `{}` | Reusable named queries referenced by widgets and formulas. Each key must match `^[A-Za-z_][A-Za-z0-9_]{0,63}$`. |
+| `formulas` | `map<string, string>` | No | `{}` | Reusable named arithmetic expressions over query names, referenced by widgets and by other formulas. Shares one namespace with `queries`, and each key must match `^[A-Za-z_][A-Za-z0-9_]{0,63}$`. See [Named formulas](#named-formulas). |
 | `sections` | `list<Section>` | Yes | — | Ordered dashboard sections. Must contain at least one section. |
 
 ### `variables[]`
@@ -286,7 +295,7 @@ more than one on the same widget is rejected.
 | Field | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
 | `query` | `string` | Conditional | none | Name of a declared entry in top-level `queries`. |
-| `formula` | `string` | Conditional | none | Arithmetic expression over declared query names. See [Formulas](#formulas). |
+| `formula` | `string` | Conditional | none | Arithmetic expression over declared query names, or the name of an entry in top-level `formulas`. See [Formulas](#formulas). |
 | `source` | `string` | Conditional | none | Inline query source: `metrics` (requires `metric`) or `logs` (forbids `metric`). |
 | `metric` | `string` | Conditional | none | Inline metric name (implies `source: metrics`). |
 | `where` | `map<string, string>` | No | `{}` | Inline dimension/attribute filters. Keys must be non-whitespace; values support `$variable` interpolation. |
@@ -300,6 +309,7 @@ more than one on the same widget is rejected.
 | `agg` | `string` | Conditional | none | Metric aggregation: `avg`, `sum`, `min`, `max`, `last`, `count`, `rate`, `p50`, `p90`, `p95`, `p99`. Required (additive only) on metric-backed `stacked_area` unless set on the referenced query. Forbidden on `quantile_band`. |
 | `aggs` | `list<string>` | No | `["p50","p90","p99"]` | **Only valid on `quantile_band`.** When supplied, must contain at least two distinct percentiles from `p50`, `p90`, `p95`, `p99`. |
 | `step` | `duration` | No | none | Positive duration bucket step override. |
+| `agg_order` | `string` | No | `before` | For a `stat` or `meter` with a `formula`, whether `agg` runs on each operand before the formula (`before`) or on the formula result after it (`after`). Rejected on any other widget. See [Aggregation order](#aggregation-order). |
 | `unit` | `string` | No | none | Display unit label (for example `ms`, `%`, `req/s`). |
 | `compare` | `string` | No | none | Delta comparison mode for `stat` widgets. Only accepted value: `previous_window`. |
 | `sparkline` | `bool` | No | `false` | Render a trend sparkline inside a `stat` widget. |
@@ -404,36 +414,110 @@ queries:
   unit: "%"
 ```
 
+### Named formulas
+
+An expression may be written inline on a widget, as above, or declared once under a top-level
+`formulas:` map and referenced by name:
+
+```yaml
+queries:
+  errors: {source: logs, levels: [error, fatal]}
+  total: {metric: api.requests}
+
+formulas:
+  error_rate: errors / total * 100
+
+sections:
+  - id: overview
+    title: Overview
+    rows:
+      - widgets:
+          - {type: stat, title: Error rate, formula: error_rate, unit: "%"}
+          - {type: timeseries, title: Error rate over time, formula: error_rate}
+```
+
+A named formula may reference another named formula, so a definition is written once rather than
+repeated per widget. `queries` and `formulas` share **one namespace**: a name belongs to one or the
+other, never both. A reference cycle is rejected by name, naming the path it found
+(`formula reference cycle: first -> second -> first`).
+
 ### Grammar and validation rules
 
 - **Operators:** binary `+`, `-`, `*`, `/`, unary negation `-`, and grouping parentheses `( )`.
   Standard precedence applies (`*` and `/` bind tighter than `+` and `-`, left-associative).
-- **Operands:** decimal literals (integers such as `100` or decimals with digits on both sides of
-  `.`, such as `0.5`) and declared query names (`[A-Za-z_][A-Za-z0-9_]*`).
+- **Operands:** decimal literals and declared query or formula names
+  (`[A-Za-z_][A-Za-z0-9_]*`). Literals accept a leading or trailing `.` (`.5`, `5.`) and exponent
+  notation (`1e5`, `1.5e-3`).
+- **Reserved names:** identifiers the grammar may later claim as functions — `min`, `max`, `sum`,
+  `avg`, `rate`, `clamp`, `if` and the rest — cannot be used as query or formula names, compared
+  case insensitively. Reserving them now means adding `min()` later cannot break a board that
+  happened to name a query `min`.
 - **Limits and restrictions:**
   - Maximum expression length: `4096` bytes; maximum parenthesis nesting depth: `64`.
-  - No functions (`rate(...)` is rejected), no time-shift, no nested formulas, no empty `()`.
+  - No functions (`rate(...)` is rejected), no time-shift, no empty `()`.
   - A formula must reference **at least one** declared query (constant-only expressions like `1 + 2`
     are rejected).
-  - Every identifier in the formula must exist in top-level `queries`.
+  - Every identifier must exist in top-level `queries` or `formulas`.
   - `formula` cannot be combined with `query` or inline `metric`/`source` on the same widget.
+- **Diagnostics** carry the position within the expression, and name the character they found.
+  Smart punctuation pasted from a document is called out specifically rather than reported as a
+  generic parse failure: an en or em dash, a Unicode minus, `×`, `÷`, a non-breaking space and
+  curly or fullwidth quotes each name the ASCII operator to use instead.
 - **Shared `step` and window (`range`)**: All queries referenced by one formula must resolve to the
   same bucket `step` and the same time window `range`, enforced at validation time:
   - Effective `step` of each operand is `query.step` if set, otherwise `widget.step`, otherwise
     `default`. Mixing an explicit `step` on one operand with `default` on another is rejected.
   - Effective `range` of each operand is `query.range` if set, otherwise `widget.range`, otherwise
     the board's `range` (which defaults to `1h`).
+- **Agreed grouping:** every grouped operand must `group_by` the same dimensions, compared as a
+  **set**, so `[service, env]` and `[env, service]` agree. An operand with no `group_by` resolves
+  to a single series and **broadcasts** across a grouped operand's series, which is what
+  `errors_by_service / total` means. Two different non-empty groupings have no defined pairing and
+  are rejected rather than guessed at.
+  - `top` on an operand is refused: top-N ranks series by that operand's own values, so `top: 3` on
+    the numerator yields the top three error *counts*, not the top three error *rates*. `top`
+    belongs on the formula widget, where it applies after evaluation.
+  - `group_by` on a formula widget is refused: grouping is a property of the operand queries.
+- **Constant division by zero is rejected.** `errors / 0` and `errors / (3 - 3)` can never produce a
+  value in any bucket, so they fail validation rather than leaving a board to render an empty chart
+  forever. A constant subexpression that overflows to a non-finite value is rejected the same way.
 - **Allowed widget types:** `stat`, `meter`, `timeseries`, `stacked_area` (referenced metric queries
   with an `agg` must use additive `sum`, `count`, or `rate`), `bar`, and `heatmap`. Formulas are
   rejected on `quantile_band`, `histogram`, `log_volume`, `log_stream`, `alert_status`,
   `alert_list`, `issue_list`, `transactions`, `session_health`, and `note`.
 
+### Aggregation order
+
+`stat` and `meter` reduce a series to a single number, and for a formula the order of operations
+changes the answer: `sum(errors) / sum(total)` is the error rate over the window, while
+`avg(errors / total)` is the mean of the per-bucket rates. Both are legitimate, so the widget says
+which it means:
+
+| `agg_order` | Meaning |
+| --- | --- |
+| `before` (default) | Aggregate each operand over the window, then apply the formula. The error-rate reading, and what almost every ratio wants. |
+| `after` | Apply the formula per bucket, then aggregate the resulting series. |
+
+```yaml
+- type: stat
+  title: Error rate over the window
+  formula: error_rate
+  agg: sum
+  agg_order: before
+  unit: "%"
+```
+
+`agg_order` is accepted only on a `stat` or `meter` that has a `formula`; every other widget plots
+every bucket, so there is no order to choose.
+
 > **Stage 2 server requirement:** Formula expressions are parsed, validated, and stored in Stage 1,
 > so `observe dashboards validate` and `observe dashboards apply` accept them today. Evaluating
 > formulas requires the Stage 2 server batch query endpoint (`POST /v1/metrics/batch`). **Until
 > Stage 2 ships**, dashboards containing formula widgets validate and save cleanly on the server,
-> but clients cannot evaluate or render data for those widgets yet. Once Stage 2 is live, division
-> by zero in a bucket produces a gap in the series rather than zero or an error.
+> but clients cannot evaluate or render data for those widgets yet. Once Stage 2 is live, a bucket
+> whose denominator is zero produces a **gap** in the series rather than zero or an error: a bucket
+> with no requests has no error rate, and plotting zero there would be a lie. A gap propagates
+> through every operator and affects only the bucket it occurs in, never the whole series.
 
 ---
 

@@ -9,6 +9,7 @@ Observe is a polyglot monorepo with five Go modules wired together via `go.work`
 - `sdk/go/` (`github.com/cafecito-games/observe/sdk/go`, tagged `sdk/go/vX.Y.Z`) is the first-party Go SDK with no third-party runtime dependencies (`testify` is test-only):
   - Root package (`package observe`) emits metrics, structured logs, errors, and traces (`slogobserve`, `observehttp`, `observetest`), confining the envelope wire format to its internal `wire` package.
   - `sdk/go/client/` (`package client`) is the self-sufficient HTTP and SSE client for Observe's Query and Admin REST APIs. It imports nothing from `server/internal/`.
+  - `sdk/go/dashboard/` (`package dashboard`) is the single definition of the dashboard document: the schema and its Huma struct tags, fail-closed validation, lint warnings, the migration chain, the structural diff, and the formula parser (`formula/`). The server and the CLI both validate with it, so a board one accepts is a board the other accepts. Every field carries matching `yaml` and `json` tags, guarded by a reflection test, because a board is authored as YAML and transported as JSON.
 - `server/` (`github.com/cafecito-games/observe/server`) contains the Observe server binary (`observe-server`), OpenAPI generator, configs, and server internals (with no TUI, charts, or QR dependencies):
   - `server/cmd/observe-server/` contains the server CLI (`serve`, `archive`, `version`).
   - `server/cmd/openapi-gen/` generates and checks `api/openapi.yaml` from the Huma v2 Query API.
@@ -21,6 +22,7 @@ Observe is a polyglot monorepo with five Go modules wired together via `go.work`
   - `server/internal/archive/` compresses sealed daily partitions and attachments with `zstd` and syncs them to S3-compatible Linode Object Storage.
   - `server/internal/alerts/` evaluates metric threshold, log rate, new issue, and absence rules, parses and validates submitted `alerts.yaml` rule sets, reloads stored rule sets with prune-on-delete resolution, and routes Discord and APNs notifications through a named notifier registry.
   - `server/internal/grafana/` exposes Prometheus (`/prom/api/v1/*`) and Loki (`/loki/api/v1/*`) compatible read APIs.
+  - `server/internal/dashboardstore/` stores dashboard documents in `meta.db` with optimistic concurrency, revision history, and dry-run previews, migrating and validating each submitted document through `sdk/go/dashboard`.
   - `server/internal/difstore/` indexes uploaded native debug information files by `debug_id`, validates their symcaches, and archives the originals for later rebuilds.
   - `server/internal/symbolicate/` resolves native stack frames against stored symcaches under per-event time budgets, with an in-process cache.
   - `server/internal/diagnostics/` assembles scrubbed, size-budgeted issue diagnostic bundles and their deterministic Markdown reports.
@@ -33,6 +35,7 @@ Observe is a polyglot monorepo with five Go modules wired together via `go.work`
   - `cli/internal/tui/` implements the Bubble Tea interactive TUI.
   - `cli/internal/charts/` renders pure-Go Unicode Braille line charts, sparklines, and horizontal bar charts.
   - `cli/internal/qr/` renders pure-Go terminal QR codes for device enrollment.
+  - `cli/internal/dashboardspec/` decodes local dashboard YAML files with unknown-field rejection and line and column attribution, walks directories, and compiles canonical JSON for `observe dashboards validate` and `apply`. The schema and validation rules it applies come from `sdk/go/dashboard`, not a local copy.
   - `cli/internal/alertrules/` parses and validates local `alerts.yaml` files offline for `observe alerts validate` and `apply`.
 - `scout/` (`github.com/cafecito-games/observe/scout`) is the Linux host telemetry agent (`observe-scout`): host collectors (`collect/`), monotonic counter delta tracking (`collect/delta/`), allowlisted Prometheus `/metrics` scraping (`collect/promscrape/`), content-fingerprinted log tailing (`tail/` and `tail/checkpoint/`), `sdk/go` publishing (`publish/`), fail-closed YAML configuration (`config/`), native package assets (`packaging/`), and the Cobra CLI (`cmd/observe-scout/`).
 - `symbolic/` (`github.com/cafecito-games/observe/symbolic`) is the native symbolication library shared by `server` and `cli`: debug identifier parsing (`debugid/`), Itanium C++ ABI symbol demangling (`demangle/`), Mach-O and ELF DWARF readers (`machodwarf/`, `elfdwarf/`), symcache construction (`dwarfbuild/`), and the compact symcache binary format (`symcache/`). Its only runtime dependency is `github.com/ianlancetaylor/demangle`.

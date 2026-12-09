@@ -1,0 +1,98 @@
+// Copyright (c) 2026 Cafecito Games LLC
+// SPDX-License-Identifier: MIT
+
+package server
+
+import (
+	"encoding/json"
+	"reflect"
+	"testing"
+
+	"github.com/danielgtaylor/huma/v2"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/cafecito-games/observe/sdk/go/dashboard"
+	"github.com/cafecito-games/observe/server/internal/model"
+)
+
+// TestDashboardHumaSchemaGeneration guards the struct tags on the shared
+// document types, which now live in sdk/go/dashboard while openapi-gen that
+// reflects over them lives here. A tag lost in that move would silently change
+// the published contract, so the assertions stay with the generator.
+func TestDashboardHumaSchemaGeneration(t *testing.T) {
+	registry := huma.NewMapRegistry("#/components/schemas/", huma.DefaultSchemaNamer)
+	schema := registry.Schema(reflect.TypeFor[dashboard.Dashboard](), true, "")
+	require.NotNil(t, schema)
+
+	schemas := registry.Map()
+	dashboardSchema := schemas["Dashboard"]
+	require.NotNil(t, dashboardSchema)
+	assert.Equal(t, "object", dashboardSchema.Type)
+	assert.Contains(t, dashboardSchema.Required, "version")
+	assert.Contains(t, dashboardSchema.Required, "dashboard")
+	assert.Contains(t, dashboardSchema.Required, "title")
+	assert.Contains(t, dashboardSchema.Required, "sections")
+
+	nameProp := dashboardSchema.Properties["dashboard"]
+	require.NotNil(t, nameProp)
+	assert.Equal(t, dashboard.NamePattern, nameProp.Pattern)
+
+	assert.NotNil(t, dashboardSchema.Properties["formulas"], "named formulas must reach the contract")
+
+	widgetSchema := schemas["Widget"]
+	require.NotNil(t, widgetSchema)
+	typeProp := widgetSchema.Properties["type"]
+	require.NotNil(t, typeProp)
+	require.Len(t, typeProp.Enum, 16)
+	for _, widgetType := range dashboard.AllWidgetTypes() {
+		assert.Contains(t, typeProp.Enum, string(widgetType))
+	}
+
+	aggOrderProp := widgetSchema.Properties["agg_order"]
+	require.NotNil(t, aggOrderProp, "agg_order must reach the contract")
+	assert.Equal(t, []any{"before", "after"}, aggOrderProp.Enum)
+
+	rowSchema := schemas["Row"]
+	require.NotNil(t, rowSchema)
+	heightProp := rowSchema.Properties["height"]
+	require.NotNil(t, heightProp)
+	assert.Equal(t, []any{"compact", "medium", "tall"}, heightProp.Enum)
+
+	variableSchema := schemas["Variable"]
+	require.NotNil(t, variableSchema)
+	assert.Contains(t, variableSchema.Required, "name")
+
+	namedQuerySchema := schemas["NamedQuery"]
+	require.NotNil(t, namedQuerySchema)
+	assert.NotNil(t, namedQuerySchema.Properties["metric"])
+	assert.NotNil(t, namedQuerySchema.Properties["source"])
+
+	sectionSchema := schemas["Section"]
+	require.NotNil(t, sectionSchema)
+	assert.Contains(t, sectionSchema.Required, "id")
+	assert.Contains(t, sectionSchema.Required, "title")
+	assert.Contains(t, sectionSchema.Required, "rows")
+
+	// Verify the generated schemas serialize cleanly to JSON for OpenAPI emission.
+	encoded, err := json.Marshal(schemas)
+	require.NoError(t, err)
+	assert.NotEmpty(t, encoded)
+}
+
+// TestDashboardAggregationsAgreeWithQueryModel is the guard this
+// de-duplication exists to make possible. The dashboard document validates an
+// agg against sdk/go/dashboard's canonical list, while the query API answers
+// from server/internal/model's. If the two ever disagree, a board would
+// validate on submission and then fail to render, so they are asserted equal
+// rather than kept in step by hand.
+func TestDashboardAggregationsAgreeWithQueryModel(t *testing.T) {
+	assert.Equal(t, model.MetricAggregations, dashboard.MetricAggregations)
+
+	for _, status := range dashboard.IssueStatuses {
+		assert.Contains(t,
+			[]model.IssueStatus{model.IssueStatusUnresolved, model.IssueStatusResolved, model.IssueStatusIgnored},
+			model.IssueStatus(status),
+			"dashboard issue status %q must be a model issue status", status)
+	}
+}

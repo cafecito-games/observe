@@ -9,10 +9,11 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/cafecito-games/observe/sdk/go/dashboard"
 )
 
 func TestValidFixturesGoldenJSON(t *testing.T) {
@@ -105,7 +106,7 @@ func TestInvalidFixturesFullErrorList(t *testing.T) {
 			wantErrors: []string{
 				`testdata/invalid_formula_mismatch.yaml: section "formulas" row 0 widget 0 (formula): invalid formula "q_fast + (": unexpected end of formula at position 10`,
 				`testdata/invalid_formula_mismatch.yaml: section "formulas" row 0 widget 1 (formula): formula must reference at least one declared query`,
-				`testdata/invalid_formula_mismatch.yaml: section "formulas" row 0 widget 2 (formula): references undeclared query "unknown_q"`,
+				`testdata/invalid_formula_mismatch.yaml: section "formulas" row 0 widget 2 (formula): references undeclared query or formula "unknown_q"`,
 				`testdata/invalid_formula_mismatch.yaml: section "formulas" row 0 widget 3 (formula): queries feeding formula resolve to different steps (q_fast=1m0s, q_slow=5m0s)`,
 				`testdata/invalid_formula_mismatch.yaml: section "formulas" row 0 widget 3 (formula): queries feeding formula resolve to different windows (q_fast=1h0m0s, q_slow=2h0m0s)`,
 				`testdata/invalid_formula_mismatch.yaml: section "formulas" row 0 widget 4 (formula): stacked_area formula references query "q_p99" with percentile aggregation "p99"; only sum, count, and rate are additive`,
@@ -153,7 +154,7 @@ func TestInvalidFixturesFullErrorList(t *testing.T) {
 			_, err := ParseFile(tc.fixture)
 			require.Error(t, err)
 
-			var validationErrs ValidationErrors
+			var validationErrs dashboard.ValidationErrors
 			require.ErrorAs(t, err, &validationErrs)
 
 			got := make([]string, len(validationErrs))
@@ -163,10 +164,10 @@ func TestInvalidFixturesFullErrorList(t *testing.T) {
 			assert.Equal(t, tc.wantErrors, got)
 
 			if tc.fixture == filepath.Join("testdata", "invalid_multi_errors.yaml") {
-				var versionErr *UnsupportedVersionError
+				var versionErr *dashboard.UnsupportedVersionError
 				require.ErrorAs(t, err, &versionErr)
 				assert.Equal(t, 99, versionErr.Version)
-				assert.Equal(t, LatestVersion, versionErr.MaxVersion)
+				assert.Equal(t, dashboard.LatestVersion, versionErr.MaxVersion)
 			}
 		})
 	}
@@ -380,113 +381,4 @@ func TestCanonicalYAMLProjectionRoundTrip(t *testing.T) {
 			}
 		})
 	}
-}
-
-func TestResolveRowSpans(t *testing.T) {
-	intPtr := func(value int) *int { return &value }
-
-	tests := []struct {
-		name    string
-		widgets []Widget
-		want    []int
-		wantErr string
-	}{
-		{
-			name: "all declared",
-			widgets: []Widget{
-				{Span: intPtr(8)},
-				{Span: intPtr(4)},
-			},
-			want: []int{8, 4},
-		},
-		{
-			name:    "none declared even division",
-			widgets: make([]Widget, 3),
-			want:    []int{4, 4, 4},
-		},
-		{
-			name:    "none declared remainder distributed left to right",
-			widgets: make([]Widget, 5),
-			want:    []int{3, 3, 2, 2, 2},
-		},
-		{
-			name: "mixed with remainder distributed left to right",
-			widgets: []Widget{
-				{Span: intPtr(5)},
-				{},
-				{},
-			},
-			want: []int{5, 4, 3},
-		},
-		{
-			name: "declared sum exceeds 12",
-			widgets: []Widget{
-				{Span: intPtr(7)},
-				{Span: intPtr(6)},
-			},
-			wantErr: "exceeding 12 columns",
-		},
-	}
-
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			got, err := ResolveRowSpans(tc.widgets)
-			if tc.wantErr != "" {
-				require.Error(t, err)
-				assert.Contains(t, err.Error(), tc.wantErr)
-				return
-			}
-			require.NoError(t, err)
-			assert.Equal(t, tc.want, got)
-		})
-	}
-}
-
-func TestParseFormula(t *testing.T) {
-	t.Run("precedence and parenthesization", func(t *testing.T) {
-		expr, err := ParseFormula("errors / total * 100 + (a - b) * -2.5")
-		require.NoError(t, err)
-		assert.Equal(t, "(((errors / total) * 100) + ((a - b) * (-2.5)))", expr.String())
-		assert.Equal(t, []string{"errors", "total", "a", "b"}, FormulaQueryRefs(expr))
-	})
-
-	t.Run("malformed expressions rejected without panicking", func(t *testing.T) {
-		bad := []string{
-			"",
-			"   ",
-			"()",
-			"sum(a)",
-			"a +",
-			"a * * b",
-			"1.",
-			"1.2.3",
-			"1abc",
-			"a @ b",
-			strings.Repeat("(", 70) + "a" + strings.Repeat(")", 70),
-			strings.Repeat("a+", 3000) + "a",
-		}
-		for _, expr := range bad {
-			_, err := ParseFormula(expr)
-			assert.Error(t, err, "expected error for %q", expr)
-		}
-	})
-}
-
-func TestDefaultsAndHelpers(t *testing.T) {
-	assert.Len(t, AllWidgetTypes(), 16)
-	assert.True(t, IsValidWidgetType(WidgetTypeStat))
-	assert.False(t, IsValidWidgetType("unknown"))
-
-	var board Dashboard
-	effectiveRange, err := board.EffectiveRange()
-	require.NoError(t, err)
-	assert.Equal(t, time.Hour, effectiveRange)
-
-	effectiveRefresh, err := board.EffectiveRefresh()
-	require.NoError(t, err)
-	assert.Equal(t, 30*time.Second, effectiveRefresh)
-
-	board.ApplyDefaults()
-	assert.Equal(t, DefaultRange, board.Range)
-	assert.Equal(t, DefaultRefresh, board.Refresh)
 }

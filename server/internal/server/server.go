@@ -22,7 +22,7 @@ import (
 	"github.com/cafecito-games/observe/server/internal/alerts"
 	"github.com/cafecito-games/observe/server/internal/archive"
 	"github.com/cafecito-games/observe/server/internal/config"
-	"github.com/cafecito-games/observe/server/internal/dashboard"
+	"github.com/cafecito-games/observe/server/internal/dashboardstore"
 	"github.com/cafecito-games/observe/server/internal/difstore"
 	"github.com/cafecito-games/observe/server/internal/githubapp"
 	"github.com/cafecito-games/observe/server/internal/model"
@@ -102,7 +102,7 @@ func WithSymbolicator(sym *symbolicate.Symbolicator) Option {
 type Server struct {
 	cfg                       *config.Config
 	store                     *storage.Store
-	dashboards                *dashboard.Store
+	dashboards                *dashboardstore.Store
 	difstore                  *difstore.Store
 	symbolicator              *symbolicate.Symbolicator
 	logger                    *slog.Logger
@@ -197,7 +197,7 @@ func New(cfg *config.Config, store *storage.Store, opts ...Option) (*Server, err
 	srv := &Server{
 		cfg:                       cfg,
 		store:                     store,
-		dashboards:                dashboard.NewStore(store),
+		dashboards:                dashboardstore.NewStore(store),
 		difstore:                  difstore.New(store, difstore.WithMaxSymcacheBytes(cfg.Server.MaxSymcacheBytes)),
 		logger:                    slog.Default(),
 		limiter:                   newRateLimiter(cfg.Projects, nil),

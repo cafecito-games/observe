@@ -17,6 +17,8 @@ import (
 	"strings"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/cafecito-games/observe/sdk/go/dashboard"
 )
 
 // ErrNoDashboardFiles is returned by LoadPath when a directory contains no *.yaml files.
@@ -73,16 +75,16 @@ func (e ParseErrors) Unwrap() []error {
 // together with its compiled JSON document.
 type LoadedDashboard struct {
 	File      string
-	Dashboard Dashboard
+	Dashboard dashboard.Dashboard
 	JSON      []byte
 }
 
 // ParseYAMLUnvalidated decodes a single YAML dashboard document strictly
 // (rejecting syntax errors, unknown fields, duplicate keys, non-mapping roots,
 // and multiple YAML documents) without running semantic validation.
-func ParseYAMLUnvalidated(file string, data []byte) (Dashboard, error) {
+func ParseYAMLUnvalidated(file string, data []byte) (dashboard.Dashboard, error) {
 	if len(bytes.TrimSpace(data)) == 0 {
-		return Dashboard{}, ParseErrors{{
+		return dashboard.Dashboard{}, ParseErrors{{
 			File:    file,
 			Line:    1,
 			Column:  1,
@@ -94,7 +96,7 @@ func ParseYAMLUnvalidated(file string, data []byte) (Dashboard, error) {
 	nodeDecoder := yaml.NewDecoder(bytes.NewReader(data))
 	if err := nodeDecoder.Decode(&rootNode); err != nil {
 		if errors.Is(err, io.EOF) {
-			return Dashboard{}, ParseErrors{{
+			return dashboard.Dashboard{}, ParseErrors{{
 				File:    file,
 				Line:    1,
 				Column:  1,
@@ -102,7 +104,7 @@ func ParseYAMLUnvalidated(file string, data []byte) (Dashboard, error) {
 			}}
 		}
 		line, column, msg := parseYAMLErrorLocation(err, data, nil)
-		return Dashboard{}, ParseErrors{{
+		return dashboard.Dashboard{}, ParseErrors{{
 			File:    file,
 			Line:    line,
 			Column:  column,
@@ -114,7 +116,7 @@ func ParseYAMLUnvalidated(file string, data []byte) (Dashboard, error) {
 	if err := nodeDecoder.Decode(&trailing); !errors.Is(err, io.EOF) {
 		if err != nil {
 			line, column, msg := parseYAMLErrorLocation(err, data, nil)
-			return Dashboard{}, ParseErrors{{
+			return dashboard.Dashboard{}, ParseErrors{{
 				File:    file,
 				Line:    line,
 				Column:  column,
@@ -122,7 +124,7 @@ func ParseYAMLUnvalidated(file string, data []byte) (Dashboard, error) {
 			}}
 		}
 		line, column := nodePosition(&trailing, data)
-		return Dashboard{}, ParseErrors{{
+		return dashboard.Dashboard{}, ParseErrors{{
 			File:    file,
 			Line:    line,
 			Column:  column,
@@ -132,7 +134,7 @@ func ParseYAMLUnvalidated(file string, data []byte) (Dashboard, error) {
 
 	if rootNode.Kind != yaml.DocumentNode || len(rootNode.Content) == 0 || rootNode.Content[0].Tag == "!!null" {
 		line, column := nodePosition(&rootNode, data)
-		return Dashboard{}, ParseErrors{{
+		return dashboard.Dashboard{}, ParseErrors{{
 			File:    file,
 			Line:    line,
 			Column:  column,
@@ -143,7 +145,7 @@ func ParseYAMLUnvalidated(file string, data []byte) (Dashboard, error) {
 	rootMapping := rootNode.Content[0]
 	if rootMapping.Kind != yaml.MappingNode {
 		line, column := nodePosition(rootMapping, data)
-		return Dashboard{}, ParseErrors{{
+		return dashboard.Dashboard{}, ParseErrors{{
 			File:    file,
 			Line:    line,
 			Column:  column,
@@ -152,10 +154,10 @@ func ParseYAMLUnvalidated(file string, data []byte) (Dashboard, error) {
 	}
 
 	if dupErrs := findDuplicateMappingKeys(file, rootMapping); len(dupErrs) > 0 {
-		return Dashboard{}, dupErrs
+		return dashboard.Dashboard{}, dupErrs
 	}
 
-	var board Dashboard
+	var board dashboard.Dashboard
 	structDecoder := yaml.NewDecoder(bytes.NewReader(data))
 	structDecoder.KnownFields(true)
 	if err := structDecoder.Decode(&board); err != nil {
@@ -171,10 +173,10 @@ func ParseYAMLUnvalidated(file string, data []byte) (Dashboard, error) {
 					Message: msg,
 				})
 			}
-			return Dashboard{}, parseErrs
+			return dashboard.Dashboard{}, parseErrs
 		}
 		line, column, msg := parseYAMLErrorLocation(err, data, rootMapping)
-		return Dashboard{}, ParseErrors{{
+		return dashboard.Dashboard{}, ParseErrors{{
 			File:    file,
 			Line:    line,
 			Column:  column,
@@ -185,23 +187,39 @@ func ParseYAMLUnvalidated(file string, data []byte) (Dashboard, error) {
 	return board, nil
 }
 
+// validateFile runs the shared fail-closed document validation and attaches
+// file to every finding, so a message names the file to fix. The rules
+// themselves live in sdk/go/dashboard, which the server validates with too:
+// a board this accepts is a board the server accepts, for the same reasons.
+func validateFile(board dashboard.Dashboard, file string) error {
+	err := board.Validate()
+	if err == nil {
+		return nil
+	}
+	var findings dashboard.ValidationErrors
+	if errors.As(err, &findings) {
+		return findings.WithFile(file)
+	}
+	return err
+}
+
 // ParseYAML decodes and fail-closed validates a single YAML dashboard document.
-func ParseYAML(file string, data []byte) (Dashboard, error) {
+func ParseYAML(file string, data []byte) (dashboard.Dashboard, error) {
 	board, err := ParseYAMLUnvalidated(file, data)
 	if err != nil {
-		return Dashboard{}, err
+		return dashboard.Dashboard{}, err
 	}
-	if err := board.ValidateFile(file); err != nil {
-		return Dashboard{}, err
+	if err := validateFile(board, file); err != nil {
+		return dashboard.Dashboard{}, err
 	}
 	return board, nil
 }
 
 // ParseFile reads path from disk and parses and validates it as a dashboard YAML document.
-func ParseFile(path string) (Dashboard, error) {
+func ParseFile(path string) (dashboard.Dashboard, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return Dashboard{}, fmt.Errorf("read %s: %w", path, err)
+		return dashboard.Dashboard{}, fmt.Errorf("read %s: %w", path, err)
 	}
 	return ParseYAML(path, data)
 }
@@ -267,14 +285,14 @@ func LoadPath(path string) ([]LoadedDashboard, error) {
 		}
 
 		fileHasErr := false
-		if validateErr := board.ValidateFile(filePath); validateErr != nil {
+		if validateErr := validateFile(board, filePath); validateErr != nil {
 			allErrs = append(allErrs, validateErr)
 			fileHasErr = true
 		}
 
 		if board.Dashboard != "" {
 			if firstFile, dup := seenNames[board.Dashboard]; dup {
-				allErrs = append(allErrs, ValidationErrors{{
+				allErrs = append(allErrs, dashboard.ValidationErrors{{
 					File:    filePath,
 					Field:   "dashboard",
 					Message: fmt.Sprintf("duplicate dashboard name %q (also declared in %s)", board.Dashboard, firstFile),
@@ -310,7 +328,7 @@ func LoadPath(path string) ([]LoadedDashboard, error) {
 
 // CompileJSON encodes board to deterministic compact JSON matching the Observe
 // Query API wire contract without HTML-escaping operators such as > or <.
-func CompileJSON(board Dashboard) ([]byte, error) {
+func CompileJSON(board dashboard.Dashboard) ([]byte, error) {
 	var buf bytes.Buffer
 	encoder := json.NewEncoder(&buf)
 	encoder.SetEscapeHTML(false)
@@ -322,7 +340,7 @@ func CompileJSON(board Dashboard) ([]byte, error) {
 
 // CompileJSONIndent encodes board to deterministic 2-space indented JSON
 // without HTML-escaping operators such as > or <.
-func CompileJSONIndent(board Dashboard) ([]byte, error) {
+func CompileJSONIndent(board dashboard.Dashboard) ([]byte, error) {
 	var buf bytes.Buffer
 	encoder := json.NewEncoder(&buf)
 	encoder.SetIndent("", "  ")
@@ -336,7 +354,7 @@ func CompileJSONIndent(board Dashboard) ([]byte, error) {
 // MarshalYAML renders board as a canonical 2-space indented YAML projection.
 // The output is deterministic and re-parses to an identical Dashboard document,
 // but is a projection rather than a byte-for-byte round-trip of hand-authored YAML.
-func MarshalYAML(board Dashboard) ([]byte, error) {
+func MarshalYAML(board dashboard.Dashboard) ([]byte, error) {
 	var buf bytes.Buffer
 	encoder := yaml.NewEncoder(&buf)
 	encoder.SetIndent(2)
@@ -357,7 +375,7 @@ func ProjectJSONToYAML(rawJSON []byte) ([]byte, error) {
 	if len(trimmed) == 0 {
 		return nil, errors.New("dashboard JSON document is empty")
 	}
-	var board Dashboard
+	var board dashboard.Dashboard
 	decoder := json.NewDecoder(bytes.NewReader(trimmed))
 	if err := decoder.Decode(&board); err != nil {
 		return nil, fmt.Errorf("decode dashboard json: %w", err)

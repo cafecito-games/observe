@@ -19,6 +19,8 @@ import (
 
 	"github.com/cafecito-games/observe/cli/internal/dashboardspec"
 	"github.com/cafecito-games/observe/sdk/go/client"
+
+	"github.com/cafecito-games/observe/sdk/go/dashboard"
 )
 
 type dashboardValidateEntry struct {
@@ -417,7 +419,7 @@ func (app *cliApp) newDashboardsGetCommand() *cobra.Command {
 					return app.writeJSON(cmd, stored)
 				}
 
-				var doc dashboardspec.Dashboard
+				var doc dashboard.Dashboard
 				_ = json.Unmarshal(stored.Document, &doc)
 
 				out := cmd.OutOrStdout()

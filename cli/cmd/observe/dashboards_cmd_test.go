@@ -23,6 +23,8 @@ import (
 
 	"github.com/cafecito-games/observe/cli/internal/dashboardspec"
 	"github.com/cafecito-games/observe/sdk/go/client"
+
+	"github.com/cafecito-games/observe/sdk/go/dashboard"
 )
 
 type fakeDashboardServer struct {
@@ -87,7 +89,7 @@ func (f *fakeDashboardServer) handler() http.Handler {
 			f.listCalls++
 			summaries := make([]client.DashboardSummary, 0, len(f.boards))
 			for _, stored := range f.boards {
-				var doc dashboardspec.Dashboard
+				var doc dashboard.Dashboard
 				_ = json.Unmarshal(stored.Document, &doc)
 				summaries = append(summaries, client.DashboardSummary{
 					Name:        stored.Name,
@@ -171,9 +173,9 @@ func (f *fakeDashboardServer) handler() http.Handler {
 					return
 				}
 
-				var newDoc dashboardspec.Dashboard
+				var newDoc dashboard.Dashboard
 				_ = json.Unmarshal(payload.Document, &newDoc)
-				var oldDoc dashboardspec.Dashboard
+				var oldDoc dashboard.Dashboard
 				if exists {
 					_ = json.Unmarshal(existing.Document, &oldDoc)
 				}
@@ -241,7 +243,7 @@ func (f *fakeDashboardServer) handler() http.Handler {
 	})
 }
 
-func computeFakeDashboardDiff(exists bool, oldDoc, newDoc dashboardspec.Dashboard) client.DashboardDiff {
+func computeFakeDashboardDiff(exists bool, oldDoc, newDoc dashboard.Dashboard) client.DashboardDiff {
 	diff := client.DashboardDiff{
 		SectionsAdded:   []string{},
 		SectionsRemoved: []string{},

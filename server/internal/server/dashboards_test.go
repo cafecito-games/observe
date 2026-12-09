@@ -18,8 +18,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/cafecito-games/observe/sdk/go/dashboard"
 	"github.com/cafecito-games/observe/server/internal/config"
-	"github.com/cafecito-games/observe/server/internal/dashboard"
+	"github.com/cafecito-games/observe/server/internal/dashboardstore"
 	"github.com/cafecito-games/observe/server/internal/model"
 )
 
@@ -66,7 +67,7 @@ func makeDashboardEnvelope(t *testing.T, revision *int64, docJSON string) []byte
 }
 
 type failingWriteMetaDB struct {
-	delegate dashboard.MetaDB
+	delegate dashboardstore.MetaDB
 	failErr  error
 }
 
@@ -444,11 +445,11 @@ func TestDashboardFailClosedContractTable(t *testing.T) {
 		)
 		require.Equal(t, http.StatusOK, createRec.Code, createRec.Body.String())
 
-		// Swap in a dashboard.Store whose MetaDB fails after the UPDATE statement (forcing rollback).
+		// Swap in a dashboardstore.Store whose MetaDB fails after the UPDATE statement (forcing rollback).
 		failingSrv := &Server{
 			cfg:        cfg,
 			store:      store,
-			dashboards: dashboard.NewStore(failingWriteMetaDB{delegate: store, failErr: errors.New("injected commit failure")}),
+			dashboards: dashboardstore.NewStore(failingWriteMetaDB{delegate: store, failErr: errors.New("injected commit failure")}),
 		}
 		rev1 := int64(1)
 		failRec := doDashboardHTTP(

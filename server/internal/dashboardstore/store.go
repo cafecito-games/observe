@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Cafecito Games LLC
 // SPDX-License-Identifier: MIT
 
-package dashboard
+package dashboardstore
 
 import (
 	"bytes"
@@ -15,6 +15,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/cafecito-games/observe/sdk/go/dashboard"
 )
 
 var (
@@ -82,12 +84,12 @@ type MetaDB interface {
 
 // Record holds a persisted dashboard document and its server-managed metadata.
 type Record struct {
-	Name      string    `json:"name" doc:"Unique dashboard identifier."`
-	Revision  int64     `json:"revision" doc:"Monotonic integer revision incremented on every persisted write."`
-	CreatedAt time.Time `json:"created_at" doc:"UTC timestamp when the dashboard was first created."`
-	UpdatedAt time.Time `json:"updated_at" doc:"UTC timestamp when the dashboard was last updated."`
-	UpdatedBy string    `json:"updated_by" doc:"Device or token identity that performed the last write."`
-	Document  Dashboard `json:"document" doc:"Migrated, validated dashboard document."`
+	Name      string              `json:"name" doc:"Unique dashboard identifier."`
+	Revision  int64               `json:"revision" doc:"Monotonic integer revision incremented on every persisted write."`
+	CreatedAt time.Time           `json:"created_at" doc:"UTC timestamp when the dashboard was first created."`
+	UpdatedAt time.Time           `json:"updated_at" doc:"UTC timestamp when the dashboard was last updated."`
+	UpdatedBy string              `json:"updated_by" doc:"Device or token identity that performed the last write."`
+	Document  dashboard.Dashboard `json:"document" doc:"Migrated, validated dashboard document."`
 }
 
 // Summary describes a stored dashboard without transferring its full document body.
@@ -110,20 +112,20 @@ type PutOptions struct {
 
 // PutResult reports the outcome of a dashboard PUT (persisted or dry-run preview).
 type PutResult struct {
-	Name      string    `json:"name" doc:"Unique dashboard identifier."`
-	Revision  int64     `json:"revision" doc:"Persisted revision (or projected next revision on dry run)."`
-	DryRun    bool      `json:"dry_run" doc:"Whether this request was evaluated without persisting changes."`
-	CreatedAt time.Time `json:"created_at" doc:"UTC timestamp when the dashboard was created."`
-	UpdatedAt time.Time `json:"updated_at" doc:"UTC timestamp of this write (or preview timestamp on dry run)."`
-	UpdatedBy string    `json:"updated_by" doc:"Device or token identity recorded for this write."`
-	Diff      Diff      `json:"diff" doc:"Structural diff of sections and widgets added, removed, and changed."`
+	Name      string         `json:"name" doc:"Unique dashboard identifier."`
+	Revision  int64          `json:"revision" doc:"Persisted revision (or projected next revision on dry run)."`
+	DryRun    bool           `json:"dry_run" doc:"Whether this request was evaluated without persisting changes."`
+	CreatedAt time.Time      `json:"created_at" doc:"UTC timestamp when the dashboard was created."`
+	UpdatedAt time.Time      `json:"updated_at" doc:"UTC timestamp of this write (or preview timestamp on dry run)."`
+	UpdatedBy string         `json:"updated_by" doc:"Device or token identity recorded for this write."`
+	Diff      dashboard.Diff `json:"diff" doc:"Structural diff of sections and widgets added, removed, and changed."`
 }
 
 // StoreOption customizes a Store instance.
 type StoreOption func(*Store)
 
 // WithMigrationRegistry overrides the schema migration registry used on writes.
-func WithMigrationRegistry(registry *MigrationRegistry) StoreOption {
+func WithMigrationRegistry(registry *dashboard.MigrationRegistry) StoreOption {
 	return func(s *Store) {
 		if registry != nil {
 			s.migrations = registry
@@ -144,7 +146,7 @@ func WithClock(clock func() time.Time) StoreOption {
 // and optimistic concurrency control.
 type Store struct {
 	db         MetaDB
-	migrations *MigrationRegistry
+	migrations *dashboard.MigrationRegistry
 	clock      func() time.Time
 }
 
@@ -152,7 +154,7 @@ type Store struct {
 func NewStore(db MetaDB, opts ...StoreOption) *Store {
 	s := &Store{
 		db:         db,
-		migrations: DefaultMigrationRegistry(),
+		migrations: dashboard.DefaultMigrationRegistry(),
 		clock:      func() time.Time { return time.Now().UTC() },
 	}
 	for _, opt := range opts {
@@ -196,7 +198,7 @@ func (s *Store) List(ctx context.Context) ([]Summary, error) {
 		if parseErr != nil {
 			return nil, fmt.Errorf("parse dashboard %q updated_at: %w", name, parseErr)
 		}
-		var board Dashboard
+		var board dashboard.Dashboard
 		if unmarshalErr := json.Unmarshal([]byte(docJSON), &board); unmarshalErr != nil {
 			return nil, fmt.Errorf("unmarshal dashboard %q document: %w", name, unmarshalErr)
 		}
@@ -219,8 +221,8 @@ func (s *Store) List(ctx context.Context) ([]Summary, error) {
 // Get retrieves a single stored dashboard record by name.
 // Invalid names are rejected with ErrInvalidName before any storage access.
 func (s *Store) Get(ctx context.Context, name string) (Record, error) {
-	if !IsValidDashboardName(name) {
-		return Record{}, fmt.Errorf("%w: %q (must match %s)", ErrInvalidName, name, namePattern.String())
+	if !dashboard.IsValidDashboardName(name) {
+		return Record{}, fmt.Errorf("%w: %q (must match %s)", ErrInvalidName, name, dashboard.NamePattern)
 	}
 
 	readDB := s.readDB()
@@ -242,8 +244,8 @@ func (s *Store) Get(ctx context.Context, name string) (Record, error) {
 // concurrency, computes the structural diff, and (unless DryRun is true) atomically
 // persists the dashboard in a single meta.db transaction.
 func (s *Store) PutRaw(ctx context.Context, name string, rawDocument []byte, opts PutOptions) (PutResult, error) {
-	if !IsValidDashboardName(name) {
-		return PutResult{}, fmt.Errorf("%w: %q (must match %s)", ErrInvalidName, name, namePattern.String())
+	if !dashboard.IsValidDashboardName(name) {
+		return PutResult{}, fmt.Errorf("%w: %q (must match %s)", ErrInvalidName, name, dashboard.NamePattern)
 	}
 
 	board, err := s.prepareBoardForPut(name, rawDocument)
@@ -278,7 +280,7 @@ func (s *Store) PutRaw(ctx context.Context, name string, rawDocument []byte, opt
 		if conflictErr := checkRevision(name, existing, found, opts.ExpectedRevision); conflictErr != nil {
 			return PutResult{}, conflictErr
 		}
-		var prevDoc *Dashboard
+		var prevDoc *dashboard.Dashboard
 		nextRevision := int64(1)
 		createdAt := now
 		if found {
@@ -294,7 +296,7 @@ func (s *Store) PutRaw(ctx context.Context, name string, rawDocument []byte, opt
 			CreatedAt: createdAt,
 			UpdatedAt: now,
 			UpdatedBy: updatedBy,
-			Diff:      ComputeDiff(prevDoc, board),
+			Diff:      dashboard.ComputeDiff(prevDoc, board),
 		}, nil
 	}
 
@@ -322,7 +324,7 @@ func (s *Store) PutRaw(ctx context.Context, name string, rawDocument []byte, opt
 				CreatedAt: now,
 				UpdatedAt: now,
 				UpdatedBy: updatedBy,
-				Diff:      ComputeDiff(nil, board),
+				Diff:      dashboard.ComputeDiff(nil, board),
 			}
 			return nil
 		}
@@ -358,7 +360,7 @@ func (s *Store) PutRaw(ctx context.Context, name string, rawDocument []byte, opt
 			CreatedAt: existing.CreatedAt,
 			UpdatedAt: now,
 			UpdatedBy: updatedBy,
-			Diff:      ComputeDiff(&prevCopy, board),
+			Diff:      dashboard.ComputeDiff(&prevCopy, board),
 		}
 		return nil
 	})
@@ -372,8 +374,8 @@ func (s *Store) PutRaw(ctx context.Context, name string, rawDocument []byte, opt
 // Invalid names are rejected with ErrInvalidName before any storage access;
 // missing dashboards return ErrNotFound.
 func (s *Store) Delete(ctx context.Context, name string) error {
-	if !IsValidDashboardName(name) {
-		return fmt.Errorf("%w: %q (must match %s)", ErrInvalidName, name, namePattern.String())
+	if !dashboard.IsValidDashboardName(name) {
+		return fmt.Errorf("%w: %q (must match %s)", ErrInvalidName, name, dashboard.NamePattern)
 	}
 	if s == nil || s.db == nil {
 		return ErrUnavailable
@@ -395,32 +397,32 @@ func (s *Store) Delete(ctx context.Context, name string) error {
 	})
 }
 
-func (s *Store) prepareBoardForPut(pathName string, rawDocument []byte) (Dashboard, error) {
-	doc, err := decodeDocument(rawDocument)
+func (s *Store) prepareBoardForPut(pathName string, rawDocument []byte) (dashboard.Dashboard, error) {
+	doc, err := dashboard.DecodeDocument(rawDocument)
 	if err != nil {
-		return Dashboard{}, &InvalidPayloadError{Err: err}
+		return dashboard.Dashboard{}, &InvalidPayloadError{Err: err}
 	}
 
 	version, hasValidIntVersion, versionErr := inspectDocumentVersion(doc)
 	if versionErr != nil {
-		return Dashboard{}, &InvalidPayloadError{Err: versionErr}
+		return dashboard.Dashboard{}, &InvalidPayloadError{Err: versionErr}
 	}
 
 	var boardBytes []byte
 	if hasValidIntVersion && version >= 1 {
 		if version > s.migrations.LatestVersion() {
-			return Dashboard{}, &UnsupportedVersionError{
+			return dashboard.Dashboard{}, &dashboard.UnsupportedVersionError{
 				Version:    version,
 				MaxVersion: s.migrations.LatestVersion(),
 			}
 		}
 		migrated, migrateErr := s.migrations.Migrate(doc)
 		if migrateErr != nil {
-			return Dashboard{}, migrateErr
+			return dashboard.Dashboard{}, migrateErr
 		}
 		encoded, marshalErr := json.Marshal(migrated)
 		if marshalErr != nil {
-			return Dashboard{}, fmt.Errorf("marshal migrated dashboard document: %w", marshalErr)
+			return dashboard.Dashboard{}, fmt.Errorf("marshal migrated dashboard document: %w", marshalErr)
 		}
 		boardBytes = encoded
 	} else {
@@ -431,20 +433,20 @@ func (s *Store) prepareBoardForPut(pathName string, rawDocument []byte) (Dashboa
 
 	board, err := decodeDashboardStrict(boardBytes)
 	if err != nil {
-		return Dashboard{}, &InvalidPayloadError{Err: err}
+		return dashboard.Dashboard{}, &InvalidPayloadError{Err: err}
 	}
 
 	if board.Dashboard != pathName {
-		return Dashboard{}, fmt.Errorf("%w: path name %q does not match document dashboard %q", ErrNameMismatch, pathName, board.Dashboard)
+		return dashboard.Dashboard{}, fmt.Errorf("%w: path name %q does not match document dashboard %q", ErrNameMismatch, pathName, board.Dashboard)
 	}
 
-	if err := board.validateWithMaxVersion(s.migrations.LatestVersion()); err != nil {
-		return Dashboard{}, err
+	if err := s.migrations.Validate(board); err != nil {
+		return dashboard.Dashboard{}, err
 	}
 	return board, nil
 }
 
-func inspectDocumentVersion(doc Document) (int, bool, error) {
+func inspectDocumentVersion(doc dashboard.Document) (int, bool, error) {
 	rawVersion, exists := doc["version"]
 	if !exists || rawVersion == nil {
 		return 0, false, nil
@@ -479,19 +481,19 @@ func inspectDocumentVersion(doc Document) (int, bool, error) {
 	}
 }
 
-func decodeDashboardStrict(raw []byte) (Dashboard, error) {
-	var board Dashboard
+func decodeDashboardStrict(raw []byte) (dashboard.Dashboard, error) {
+	var board dashboard.Dashboard
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&board); err != nil {
-		return Dashboard{}, fmt.Errorf("decode dashboard document: %w", err)
+		return dashboard.Dashboard{}, fmt.Errorf("decode dashboard document: %w", err)
 	}
 	var trailing any
 	if err := decoder.Decode(&trailing); !errors.Is(err, io.EOF) {
 		if err != nil {
-			return Dashboard{}, fmt.Errorf("decode dashboard document: %w", err)
+			return dashboard.Dashboard{}, fmt.Errorf("decode dashboard document: %w", err)
 		}
-		return Dashboard{}, errors.New("decode dashboard document: unexpected trailing data")
+		return dashboard.Dashboard{}, errors.New("decode dashboard document: unexpected trailing data")
 	}
 	return board, nil
 }
