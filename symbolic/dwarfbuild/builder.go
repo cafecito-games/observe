@@ -520,11 +520,11 @@ func resolveFunctionName(
 	current := startOffset
 	visited := make(map[dwarf.Offset]struct{}, 4)
 	fallbackName := ""
-	followedOrigin := false
+	followingOriginEdge := false
 
 	for range maxOriginChainDepth {
 		if _, seen := visited[current]; seen {
-			if followedOrigin {
+			if followingOriginEdge {
 				return ""
 			}
 			return fallbackName
@@ -536,7 +536,7 @@ func resolveFunctionName(
 			var ok bool
 			info, ok = readCrossCUNameInfo(data, lookupReader, current)
 			if !ok {
-				if followedOrigin {
+				if followingOriginEdge {
 					return ""
 				}
 				return fallbackName
@@ -544,7 +544,7 @@ func resolveFunctionName(
 		}
 
 		if info.hasOrigin {
-			followedOrigin = true
+			followingOriginEdge = true
 			current = info.abstractOrigin
 			continue
 		}
@@ -555,12 +555,13 @@ func resolveFunctionName(
 			fallbackName = info.qualifiedName
 		}
 		if info.hasSpec {
+			followingOriginEdge = false
 			current = info.specification
 			continue
 		}
 		return fallbackName
 	}
-	if followedOrigin {
+	if followingOriginEdge {
 		return ""
 	}
 	return fallbackName

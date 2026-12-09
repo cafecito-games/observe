@@ -715,6 +715,91 @@ func TestFailClosedCorpus(t *testing.T) {
 		}
 	})
 
+	t.Run("valid_named_abstract_origin_with_dangling_specification_preserves_name", func(t *testing.T) {
+		abbrev := encodeAbbrevTable([]abbrevDecl{
+			{
+				code:        1,
+				tag:         dwarf.TagCompileUnit,
+				hasChildren: dwChildrenYes,
+				attrs:       []abbrevAttr{{attr: dwarf.AttrCompDir, form: dwFormString}},
+			},
+			{
+				code:        2,
+				tag:         dwarf.TagSubprogram,
+				hasChildren: dwChildrenNo,
+				attrs: []abbrevAttr{
+					{attr: dwarf.AttrName, form: dwFormString},
+					{attr: dwarf.AttrSpecification, form: dwFormRef4},
+					{attr: dwarf.AttrInline, form: dwFormData1},
+				},
+			},
+			{
+				code:        3,
+				tag:         dwarf.TagSubprogram,
+				hasChildren: dwChildrenYes,
+				attrs: []abbrevAttr{
+					{attr: dwarf.AttrName, form: dwFormString},
+					{attr: dwarf.AttrLowpc, form: dwFormAddr},
+					{attr: dwarf.AttrHighpc, form: dwFormData4},
+				},
+			},
+			{
+				code:        4,
+				tag:         dwarf.TagInlinedSubroutine,
+				hasChildren: dwChildrenNo,
+				attrs: []abbrevAttr{
+					{attr: dwarf.AttrAbstractOrigin, form: dwFormRef4},
+					{attr: dwarf.AttrLowpc, form: dwFormAddr},
+					{attr: dwarf.AttrHighpc, form: dwFormData4},
+					{attr: dwarf.AttrCallLine, form: dwFormData2},
+				},
+			},
+		})
+
+		const headerSize = 11
+		var body []byte
+		body = appendULEB128(body, 1)
+		body = append(body, "/origin/dangling/spec\x00"...)
+
+		// Valid abstract origin with DW_AT_name and a dangling DW_AT_specification.
+		originOffset := uint32(headerSize + len(body))
+		body = appendULEB128(body, 2)
+		body = append(body, "origin_preserved_name\x00"...)
+		body = binary.LittleEndian.AppendUint32(body, 0xFFFF)
+		body = append(body, 1)
+
+		body = appendULEB128(body, 3)
+		body = append(body, "outer_fn\x00"...)
+		body = binary.LittleEndian.AppendUint64(body, 0x100)
+		body = binary.LittleEndian.AppendUint32(body, 0x40)
+
+		body = appendULEB128(body, 4)
+		body = binary.LittleEndian.AppendUint32(body, originOffset)
+		body = binary.LittleEndian.AppendUint64(body, 0x110)
+		body = binary.LittleEndian.AppendUint32(body, 0x10)
+		body = binary.LittleEndian.AppendUint16(body, 91)
+
+		body = append(body, 0)
+		body = append(body, 0)
+
+		data := mustNewDWARF(t, abbrev, buildCompileUnit(0, body), nil, nil)
+		raw, _, err := dwarfbuild.Build(data, testBuildOpts())
+		if err != nil {
+			t.Fatalf("Build failed: %v", err)
+		}
+		reader, err := symcache.OpenBytes(raw)
+		if err != nil {
+			t.Fatalf("OpenBytes failed: %v", err)
+		}
+		frames, found, err := reader.Lookup(0x114)
+		if err != nil || !found || len(frames) != 2 {
+			t.Fatalf("Lookup(0x114) = (%+v, %v, %v), want 2 frames", frames, found, err)
+		}
+		if frames[0].Function != "origin_preserved_name" || frames[1].Function != "outer_fn" || frames[1].Line != 91 {
+			t.Fatalf("Lookup(0x114) frames = %+v, want [origin_preserved_name, outer_fn:91]", frames)
+		}
+	})
+
 	t.Run("rangeless_parent_not_materialized_for_ranged_inlined_child", func(t *testing.T) {
 		abbrev := encodeAbbrevTable([]abbrevDecl{
 			{
