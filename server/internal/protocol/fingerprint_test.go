@@ -476,6 +476,7 @@ func TestResolvedFrameFingerprinting(t *testing.T) {
 			Exceptions: []ExceptionInfo{{
 				Type: "SIGSEGV",
 				Frames: []StackFrame{{
+					Module:   "libuzir-v1.so",
 					Package:  "/var/containers/AppA/libuzir.dylib",
 					Function: "Audio::mix()",
 					InApp:    true,
@@ -488,6 +489,7 @@ func TestResolvedFrameFingerprinting(t *testing.T) {
 			Exceptions: []ExceptionInfo{{
 				Type: "SIGSEGV",
 				Frames: []StackFrame{{
+					Module:   "libuzir-v2.so",
 					Package:  "/data/app/com.cafecito.uzir-2/lib/arm64/libuzir.so",
 					Function: "Audio::mix()",
 					InApp:    true,

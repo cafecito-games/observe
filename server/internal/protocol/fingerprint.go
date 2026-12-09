@@ -166,18 +166,22 @@ func classifyExplicitFingerprint(fingerprint []string) (custom []string, hasDefa
 func computeDefaultComponents(input FingerprintInput) []string {
 	if exc, ok := primaryException(input.Exceptions); ok {
 		if frame, hasFrame := selectFingerprintFrame(exc.Frames); hasFrame {
+			module := frame.Module
 			filename := frame.Filename
 			if filename == "" {
 				filename = frame.AbsPath
 			}
 			if frame.Resolved {
 				filename = NormalizeFramePath(filename, frame.CompDir)
+				if filename == "" {
+					module = ""
+				}
 			}
 			return []string{
 				"exception-frame",
 				input.ProjectID,
 				exc.Type,
-				frame.Module,
+				module,
 				filename,
 				frame.Function,
 			}
