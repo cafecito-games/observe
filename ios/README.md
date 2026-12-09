@@ -36,6 +36,8 @@ All `xcodebuild` commands and Fastlane archive/IPA outputs write to `ios/.build/
 
 **Observe GuardTower** (`games.cafecito.platform.observe`) is distributed to **internal TestFlight testers only**. `ios/fastlane/Fastfile` sets `distribute_external: false`, `notify_external_testers: false`, and `skip_waiting_for_build_processing: true`, and never attaches external beta groups.
 
+See [`docs/runbooks/ios-signing.md`](../docs/runbooks/ios-signing.md) for credential ownership, protected-environment setup, first-upload checks, signing canary triage, and certificate renewal.
+
 ### Prerequisites
 
 - Xcode 26+ (iPhoneOS SDK 26.0+, enforced by `ObserveFastlane::MIN_IOS_SDK_VERSION` in `ios/fastlane/release_helpers.rb`)
@@ -81,8 +83,9 @@ VERSION=0.2.0 BUILD_NUMBER=42 task ios:testflight
 ### GitHub Actions Release Pipeline
 
 - `.github/workflows/ios-testflight.yml` runs on `macos-26` via `workflow_dispatch` or `workflow_call`, pins Fastlane from `ios/fastlane/.fastlane-version`, selects an Xcode satisfying `ObserveFastlane::MIN_IOS_SDK_VERSION`, builds/uploads to internal TestFlight, and retains `*.dSYM.zip` for 90 days.
-- Authentication supports Infisical OIDC (`vars.INFISICAL_PROJECT_ID`, `vars.INFISICAL_IDENTITY_ID`, optional `vars.INFISICAL_HOST`), Infisical Universal Auth (`secrets.INFISICAL_CLIENT_ID`, `secrets.INFISICAL_CLIENT_SECRET`), or direct GitHub Actions secrets (`APP_STORE_CONNECT_API_KEY_ID`, `APP_STORE_CONNECT_API_KEY_ISSUER_ID`, `APP_STORE_CONNECT_API_KEY_P8`, `MATCH_PASSWORD`, `MATCH_SSH_PRIVATE_KEY`, optional `APPLE_TEAM_ID` / `MATCH_KEYCHAIN_PASSWORD`).
+- Both iOS workflows use the protected `ios-release` environment. Authentication supports Infisical OIDC (`vars.INFISICAL_PROJECT_ID`, `vars.INFISICAL_IDENTITY_ID`, optional `vars.INFISICAL_HOST`), Infisical Universal Auth (`secrets.INFISICAL_CLIENT_ID`, `secrets.INFISICAL_CLIENT_SECRET`), or the environment secrets `APPSTORE_CONNECT_KEY_ID`, `APPSTORE_CONNECT_ISSUER_ID`, `APPSTORE_CONNECT_PRIVATE_KEY_BASE64`, `MATCH_PASSWORD`, and `MATCH_SSH_PRIVATE_KEY` (plus optional `APPLE_TEAM_ID` / `MATCH_KEYCHAIN_PASSWORD`).
 - `.github/workflows/release.yml` calls `ios-testflight.yml` after `goreleaser` only when repository variable `IOS_TESTFLIGHT_ENABLED` is set to `true`, so Linux Go and Docker releases remain unaffected if iOS signing secrets are not yet configured.
+- `.github/workflows/ios-signing-canary.yml` runs monthly and on demand, performs a read-only signing sync and signed archive without uploading, and opens or updates an issue if signing fails.
 
 ### App Icon
 

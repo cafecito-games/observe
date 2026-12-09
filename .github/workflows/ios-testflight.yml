@@ -1,3 +1,6 @@
+# Copyright (c) 2026 Cafecito Games LLC
+# SPDX-License-Identifier: MIT
+
 name: iOS TestFlight
 
 on:
@@ -28,7 +31,6 @@ on:
 
 permissions:
   contents: read
-  id-token: write
 
 concurrency:
   group: ios-testflight
@@ -37,11 +39,18 @@ concurrency:
 jobs:
   testflight:
     name: Build and upload to internal TestFlight
+    # Apple signing material lives in this protected environment. Repository
+    # and private-only organization secrets are not exposed to this public repo.
+    environment: ios-release
     runs-on: macos-26
     timeout-minutes: 25
+    permissions:
+      contents: read
+      id-token: write
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
+          persist-credentials: false
           ref: ${{ inputs.ref || github.ref }}
 
       - name: Resolve version metadata
@@ -186,9 +195,9 @@ jobs:
           INFISICAL_PATH: ${{ vars.INFISICAL_PATH || '/client/ios' }}
           INFISICAL_CLIENT_ID: ${{ secrets.INFISICAL_CLIENT_ID }}
           INFISICAL_CLIENT_SECRET: ${{ secrets.INFISICAL_CLIENT_SECRET }}
-          DIRECT_ASC_KEY_ID: ${{ secrets.APP_STORE_CONNECT_API_KEY_ID }}
-          DIRECT_ASC_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_API_KEY_ISSUER_ID }}
-          DIRECT_ASC_KEY_P8: ${{ secrets.APP_STORE_CONNECT_API_KEY_P8 }}
+          DIRECT_ASC_KEY_ID: ${{ secrets.APPSTORE_CONNECT_KEY_ID }}
+          DIRECT_ASC_ISSUER_ID: ${{ secrets.APPSTORE_CONNECT_ISSUER_ID }}
+          DIRECT_ASC_KEY_P8: ${{ secrets.APPSTORE_CONNECT_PRIVATE_KEY_BASE64 }}
           DIRECT_MATCH_PASSWORD: ${{ secrets.MATCH_PASSWORD }}
           DIRECT_MATCH_SSH_PRIVATE_KEY: ${{ secrets.MATCH_SSH_PRIVATE_KEY }}
           DIRECT_MATCH_KEYCHAIN_PASSWORD: ${{ secrets.MATCH_KEYCHAIN_PASSWORD }}
@@ -318,9 +327,9 @@ jobs:
           missing = [
               name
               for name, value in [
-                  ("APP_STORE_CONNECT_API_KEY_ID", asc_key_id),
-                  ("APP_STORE_CONNECT_API_KEY_ISSUER_ID", asc_issuer_id),
-                  ("APP_STORE_CONNECT_API_KEY_P8", asc_key_raw),
+                  ("APPSTORE_CONNECT_KEY_ID", asc_key_id),
+                  ("APPSTORE_CONNECT_ISSUER_ID", asc_issuer_id),
+                  ("APPSTORE_CONNECT_PRIVATE_KEY_BASE64", asc_key_raw),
                   ("MATCH_PASSWORD", match_password),
                   ("MATCH_SSH_PRIVATE_KEY", match_ssh_raw),
               ]
@@ -328,7 +337,11 @@ jobs:
           ]
           if missing:
               raise SystemExit(
-                  "Missing required Apple signing credentials: " + ", ".join(missing)
+                  "Missing required Apple signing credentials: "
+                  + ", ".join(missing)
+                  + ". Add them as secrets of the ios-release environment; this "
+                  "repository is public, so organization secrets scoped to "
+                  "private repositories are never exposed to it."
               )
 
           asc_key_pem = decode_maybe_base64(asc_key_raw)
@@ -393,7 +406,7 @@ jobs:
 
       - name: Upload dSYMs artifact
         if: success()
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: observe-ios-dsyms-${{ steps.version.outputs.version }}-${{ steps.version.outputs.commit_sha }}
           path: ios/.build/fastlane/*.dSYM.zip
