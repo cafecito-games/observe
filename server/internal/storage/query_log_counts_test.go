@@ -45,27 +45,27 @@ func exhaustiveQueryLogs(t *testing.T, store *Store, query model.LogQuery) []mod
 
 func bucketLogRecords(records []model.LogRecord, step time.Duration) ([]model.LogCountPoint, int64) {
 	step = max(step, minLogCountStep)
-	stepSeconds := int64(step / time.Second)
+	stepNanos := int64(step)
 	counts := make(map[int64]int64)
 	for _, record := range records {
-		bucketSeconds := alignLogBucketSeconds(record.Timestamp.UTC().UnixNano(), stepSeconds)
-		counts[bucketSeconds]++
+		bucketNanos := alignLogBucketNanos(record.Timestamp.UTC().UnixNano(), stepNanos)
+		counts[bucketNanos]++
 	}
 	if len(counts) == 0 {
 		return []model.LogCountPoint{}, 0
 	}
 	timestamps := make([]int64, 0, len(counts))
-	for bucketSeconds := range counts {
-		timestamps = append(timestamps, bucketSeconds)
+	for bucketNanos := range counts {
+		timestamps = append(timestamps, bucketNanos)
 	}
 	slices.Sort(timestamps)
 
 	points := make([]model.LogCountPoint, 0, len(timestamps))
 	var total int64
-	for _, bucketSeconds := range timestamps {
-		count := counts[bucketSeconds]
+	for _, bucketNanos := range timestamps {
+		count := counts[bucketNanos]
 		points = append(points, model.LogCountPoint{
-			Timestamp: time.Unix(bucketSeconds, 0).UTC(),
+			Timestamp: time.Unix(0, bucketNanos).UTC(),
 			Count:     count,
 		})
 		total += count
@@ -337,6 +337,60 @@ func TestQueryLogCountsAlignmentAndMinimumStep(t *testing.T) {
 	}, instantRes.Points)
 }
 
+func TestQueryLogCountsFractionalSecondStepPreservesExactAlignment(t *testing.T) {
+	t.Parallel()
+
+	store := openTestStore(t, nil)
+	ctx := context.Background()
+
+	// 1800000090s is an exact multiple of 10.5s (171428580 * 10.5s).
+	base := time.Unix(1800000090, 0).UTC()
+	step := 10*time.Second + 500*time.Millisecond
+
+	ingestLogsAndFlush(t, store, "1", []model.LogRecord{
+		{
+			Timestamp:  base.Add(10*time.Second + 250*time.Millisecond), // < 10.5s -> base bucket
+			ProjectID:  "1",
+			Level:      "error",
+			Severity:   17,
+			Service:    "api",
+			Body:       "first fractional bucket",
+			Attributes: map[string]any{"zone": "town"},
+		},
+		{
+			Timestamp:  base.Add(10*time.Second + 500*time.Millisecond), // == 10.5s -> base+10.5s bucket
+			ProjectID:  "1",
+			Level:      "error",
+			Severity:   17,
+			Service:    "api",
+			Body:       "second fractional bucket",
+			Attributes: map[string]any{"zone": "town"},
+		},
+	})
+
+	expectedPoints := []model.LogCountPoint{
+		{Timestamp: base, Count: 1},
+		{Timestamp: base.Add(step), Count: 1},
+	}
+
+	for _, where := range []map[string]string{
+		{"service": "api"},
+		{"service": "api", "zone": "town"},
+	} {
+		res, err := store.QueryLogCounts(ctx, model.LogCountQuery{
+			Project: "1",
+			From:    base,
+			To:      base.Add(20 * time.Second),
+			Step:    step,
+			Where:   where,
+		})
+		require.NoError(t, err)
+		assert.Equal(t, step, res.Step)
+		assert.Equal(t, int64(2), res.Total)
+		assert.Equal(t, expectedPoints, res.Points)
+	}
+}
+
 func TestQueryLogCountsCrossDayPartitions(t *testing.T) {
 	t.Parallel()
 
@@ -408,10 +462,10 @@ func TestQueryLogCountsCrossDayPartitions(t *testing.T) {
 		},
 	})
 	wideStep := 48 * time.Hour
-	wideStepSec := int64(wideStep / time.Second)
-	day1Bucket := alignSecondsToStep(day1.Unix(), wideStepSec)
-	day2Bucket := alignSecondsToStep(day2.Unix(), wideStepSec)
-	day3Bucket := alignSecondsToStep(day3Early.Unix(), wideStepSec)
+	wideStepNanos := int64(wideStep)
+	day1Bucket := alignLogBucketNanos(day1.UnixNano(), wideStepNanos)
+	day2Bucket := alignLogBucketNanos(day2.UnixNano(), wideStepNanos)
+	day3Bucket := alignLogBucketNanos(day3Early.UnixNano(), wideStepNanos)
 	require.True(t, day1Bucket == day2Bucket || day2Bucket == day3Bucket, "adjacent days must share one 48h UTC bucket")
 
 	mergedRes, err := store.QueryLogCounts(ctx, model.LogCountQuery{
