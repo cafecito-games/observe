@@ -19,6 +19,8 @@ on:
       - ".goreleaser.yaml"
       - "Dockerfile*"
       - ".github/workflows/pr-checks.yml"
+      - ".github/workflows/release.yml"
+      - ".github/scripts/**"
 
 permissions:
   contents: read
@@ -66,7 +68,7 @@ jobs:
           while IFS= read -r file; do
             [[ -z "$file" ]] && continue
             case "$file" in
-              server/*|cli/*|sdk/go/*|scout/*|symbolic/*|api/*|go.work|go.work.sum|Taskfile.yml|.golangci.yml|.go-header.yml|.goreleaser.yaml|Dockerfile*|.github/workflows/pr-checks.yml)
+              server/*|cli/*|sdk/go/*|scout/*|symbolic/*|api/*|go.work|go.work.sum|Taskfile.yml|.golangci.yml|.go-header.yml|.goreleaser.yaml|Dockerfile*|.github/workflows/pr-checks.yml|.github/workflows/release.yml|.github/scripts/*)
                 go_changed="true"
                 break
                 ;;
@@ -279,6 +281,10 @@ jobs:
       - name: Lint
         if: needs.changes.outputs.go == 'true'
         run: task lint
+
+      - name: Lint shell scripts
+        if: needs.changes.outputs.go == 'true'
+        run: task lint:shell
 
       - uses: actions/cache/save@v6
         if: always() && needs.changes.outputs.go == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main'

@@ -72,6 +72,10 @@ if [[ -z "${project_id}" ]]; then
   exit 1
 fi
 
+# The inner /bin/bash -c body is deliberately single quoted: `infisical run`
+# injects the secrets as environment variables, so the expansions below must
+# happen in that inner shell, not here.
+# shellcheck disable=SC2016
 exec infisical run \
   --projectId="${project_id}" \
   --env="${env_name}" \
