@@ -290,3 +290,44 @@ struct GitHubIntegrationStoreTests {
         #expect(!store.isLoadingProjectLink)
     }
 }
+
+extension GitHubIntegrationStoreTests {
+    @Test("Project switching is blocked while saving a project link so mutations cannot overwrite another project")
+    @MainActor
+    func projectSwitchBlockedDuringSaveMutation() async throws {
+        let saveGate = FakeSuspensionGate()
+        let githubService = FakeGitHubIntegrationService.populated()
+        githubService.setUpdateProjectLinkHandler { request in
+            try await saveGate.wait()
+            return ObserveProjectGitHubLink(
+                projectID: request.project,
+                repo: request.update.repo,
+                installationID: request.update.installationID,
+                defaultLabels: request.update.defaultLabels ?? [],
+                defaultAssignees: [],
+                updatedAt: Date(timeIntervalSince1970: 1_765_109_000)
+            )
+        }
+
+        let store = GitHubIntegrationStore(
+            githubService: githubService,
+            systemService: try FakeSystemService.populated(),
+            authSessionPerformer: FakeGitHubWebAuthSessionPerformer()
+        )
+        await store.load()
+        #expect(store.selectedProject?.id == "1")
+
+        let saveTask = Task { await store.saveProjectLink() }
+        await saveGate.waitUntilArrivals(atLeast: 1)
+        #expect(store.isSavingProjectLink)
+
+        await store.selectProject("2")
+        #expect(store.selectedProject?.id == "1")
+
+        saveGate.releaseAll()
+        let saved = await saveTask.value
+        #expect(saved?.projectID == "1")
+        #expect(store.selectedProject?.id == "1")
+        #expect(store.projectLink?.projectID == "1")
+    }
+}

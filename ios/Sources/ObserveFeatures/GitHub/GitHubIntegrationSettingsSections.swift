@@ -124,6 +124,7 @@ extension GitHubIntegrationSettingsView {
                         .foregroundStyle(ObserveColors.textTertiary)
                 }
             }
+            .disabled(store.isSavingProjectLink || store.isRemovingProjectLink)
         }
         .padding(.horizontal, ObserveSpacing.md)
         .padding(.vertical, ObserveSpacing.sm + ObserveSpacing.xxs)

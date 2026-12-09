@@ -64,6 +64,9 @@ extension GitHubIntegrationStore {
 
     /// Switches the active project in the repository-linking form and fetches its stored link.
     public func selectProject(_ projectID: String) async {
+        guard !isSavingProjectLink, !isRemovingProjectLink else {
+            return
+        }
         selectedProjectID = projectID
         bannerMessage = nil
         clearProjectLinkSelection()
@@ -91,6 +94,8 @@ extension GitHubIntegrationStore {
     public func saveProjectLink() async -> ObserveProjectGitHubLink? {
         guard
             !isLoadingProjectLink,
+            !isSavingProjectLink,
+            !isRemovingProjectLink,
             let project = selectedProject,
             let repo = selectedRepositoryFullName?.trimmingCharacters(in: .whitespacesAndNewlines),
             !repo.isEmpty
@@ -113,11 +118,13 @@ extension GitHubIntegrationStore {
 
         do {
             let saved = try await githubService.updateProjectGitHubLink(project: project.id, update: update)
-            projectLink = saved
-            selectedRepositoryFullName = saved.repo
-            defaultLabelsText = GitHubLabelParser.format(saved.defaultLabels)
             await refreshProjectsAfterMutation()
-            bannerMessage = GitHubBannerMessage(kind: .success, text: "Linked \(project.slug) to \(saved.repo).")
+            if selectedProject?.id == project.id {
+                projectLink = saved
+                selectedRepositoryFullName = saved.repo
+                defaultLabelsText = GitHubLabelParser.format(saved.defaultLabels)
+                bannerMessage = GitHubBannerMessage(kind: .success, text: "Linked \(project.slug) to \(saved.repo).")
+            }
             onConfigurationChanged?()
             return saved
         } catch {
@@ -128,7 +135,12 @@ extension GitHubIntegrationStore {
 
     /// Removes the stored GitHub repository link for the active Observe project.
     public func removeProjectLink() async {
-        guard let project = selectedProject else {
+        guard
+            !isLoadingProjectLink,
+            !isSavingProjectLink,
+            !isRemovingProjectLink,
+            let project = selectedProject
+        else {
             return
         }
         isRemovingProjectLink = true
@@ -137,14 +149,14 @@ extension GitHubIntegrationStore {
 
         do {
             _ = try await githubService.deleteProjectGitHubLink(project: project.id)
-            projectLink = nil
-            selectedRepositoryFullName = nil
-            defaultLabelsText = ""
             await refreshProjectsAfterMutation()
-            bannerMessage = GitHubBannerMessage(
-                kind: .info,
-                text: "Unlinked GitHub repository from \(project.slug)."
-            )
+            if selectedProject?.id == project.id {
+                clearProjectLinkSelection()
+                bannerMessage = GitHubBannerMessage(
+                    kind: .info,
+                    text: "Unlinked GitHub repository from \(project.slug)."
+                )
+            }
             onConfigurationChanged?()
         } catch {
             surfaceActionError(error)

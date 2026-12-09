@@ -28,7 +28,7 @@ extension FileGitHubIssueStore {
                 return
             }
 
-            await loadLinkedStateAndPreview()
+            try await loadLinkedStateAndPreview()
         } catch {
             let observeError = GitHubErrorClassifier.classify(error)
             guard observeError != .cancelled else {
@@ -167,8 +167,8 @@ extension FileGitHubIssueStore {
         }
     }
 
-    private func loadLinkedStateAndPreview() async {
-        let fetchedLink = await fetchProjectLinkIgnoringNotFound()
+    private func loadLinkedStateAndPreview() async throws {
+        let fetchedLink = try await fetchProjectLinkIgnoringNotFound()
         projectLink = fetchedLink
 
         await reloadRepositories()
@@ -183,7 +183,7 @@ extension FileGitHubIssueStore {
         await loadDiagnosticPreview()
     }
 
-    private func fetchProjectLinkIgnoringNotFound() async -> ObserveProjectGitHubLink? {
+    private func fetchProjectLinkIgnoringNotFound() async throws -> ObserveProjectGitHubLink? {
         do {
             return try await githubService.fetchProjectGitHubLink(project: issue.projectID)
         } catch {
@@ -191,8 +191,7 @@ extension FileGitHubIssueStore {
             if case .notFound = observeError {
                 return nil
             }
-            handleObserveErrorIfNeeded(observeError)
-            return nil
+            throw observeError
         }
     }
 

@@ -222,6 +222,39 @@ struct IssueDetailGitHubFilingTests {
         #expect(fileStore.bannerMessage?.text.contains("expired") == true)
     }
 
+    @Test("Non-404 project-link fetch failure enters .failed instead of .needsRepoLink")
+    @MainActor
+    func projectLinkServerErrorTransitionsToFailedInsteadOfRepoLink() async throws {
+        let fixtureDetail = try ObserveContractFixtures.populatedIssueDetail()
+        let issueService = try FakeIssueService.populated()
+        let githubService = FakeGitHubIntegrationService.populated()
+        githubService.setFetchProjectLinkResponse(
+            .failure(.serverError(statusCode: 500, message: "meta.db temporarily unavailable"))
+        )
+
+        let fileStore = FileGitHubIssueStore(
+            issue: fixtureDetail.issue,
+            issueService: issueService,
+            githubService: githubService,
+            systemService: try FakeSystemService.populated()
+        )
+
+        await fileStore.load()
+
+        guard case .failed(let error) = fileStore.phase else {
+            Issue.record("Expected .failed phase, got \(fileStore.phase)")
+            return
+        }
+        guard case .serverError(let statusCode, _) = error else {
+            Issue.record("Expected 500 serverError, got \(error)")
+            return
+        }
+        #expect(statusCode == 500)
+        #expect(githubService.updateProjectLinkCallCount == 0)
+    }
+}
+
+extension IssueDetailGitHubFilingTests {
     @Test("IssuePresentation.gitHubBadgeText formats unlinked, single, and multiple GitHub links")
     func formatsIssueRowGitHubBadge() {
         let baseIssue = IssueGroup(
