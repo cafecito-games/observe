@@ -12,7 +12,7 @@ Observe is a polyglot monorepo with five Go modules wired together via `go.work`
 - `server/` (`github.com/cafecito-games/observe/server`) contains the Observe server binary (`observe-server`), OpenAPI generator, configs, and server internals (with no TUI, charts, or QR dependencies):
   - `server/cmd/observe-server/` contains the server CLI (`serve`, `archive`, `version`).
   - `server/cmd/openapi-gen/` generates and checks `api/openapi.yaml` from the Huma v2 Query API.
-  - `server/configs/` contains annotated `example.yaml`, `container.yaml`, and `alerts.example.yaml`.
+  - `server/configs/` contains annotated `example.yaml`, `container.yaml`, `alerts.example.yaml`, and `dashboards.example.yaml`.
   - `server/internal/model/` defines shared domain records, query filters, and response types.
   - `server/internal/config/` loads and fail-closed validates `observe.yaml` and environment secrets.
   - `server/internal/protocol/` implements Sentry envelope framing, DSN authentication, compression, IP scrubbing, fingerprinting, and item decoders (`trace_metric`, `log`, `event`, `attachment`, `feedback`, `user_report`, `transaction`, `session`, `client_report`).

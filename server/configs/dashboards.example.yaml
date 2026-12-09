@@ -1,0 +1,112 @@
+# Example declarative dashboard for Observe.
+# Copy this file into your service repository (for example, dashboards/checkout.yaml),
+# edit the dashboard name, project, queries, and sections, then check and apply it with:
+#
+#   observe dashboards validate --file dashboards/checkout.yaml
+#   observe dashboards apply    --file dashboards/checkout.yaml --dry-run
+#   observe dashboards apply    --file dashboards/checkout.yaml
+#
+# Full documentation: docs/dashboards.md
+
+version: 1                          # required; integer schema version (currently 1; migrated on write)
+dashboard: checkout-health          # required; unique board ID, ^[a-z0-9][a-z0-9_-]{0,63}$
+title: Checkout health              # required; human-readable board title
+project: checkout-api               # optional; default project ID or slug for widgets (default: none)
+range: 1h                           # optional; default query time window, positive duration (default: 1h)
+refresh: 10s                        # optional; auto-refresh cadence, positive duration (default: 30s)
+
+# Board-scoped template variables, interpolated as $name in filter values (default: none).
+variables:
+  - name: service                   # required; ^[A-Za-z_][A-Za-z0-9_]{0,63}$
+    from: dimension                 # discover values dynamically from metric dimensions (mutually exclusive with values)
+    default: checkout-api           # optional; initial selection when the board opens (default: none)
+  - name: env
+    values: [prod, staging]         # explicit enumeration of allowed values (mutually exclusive with from)
+    default: prod                   # optional; must appear in values when values is set
+
+# Optional configuration for chromeless mounted-iPad glance mode (default: none).
+glance:
+  sections: [overview]              # optional; section IDs shown at wall scale (default: none)
+  dim_after: "22:00"                # optional; local 24-hour HH:MM when brightness and refresh dim (default: none)
+  alert_takeover: critical          # optional; minimum severity that takes over the screen: none | info | warning | critical
+
+# Reusable named queries referenced by widgets and formulas (default: none).
+# Query names must match ^[A-Za-z_][A-Za-z0-9_]{0,63}$ (no hyphens, so `-` stays unambiguous in formulas).
+queries:
+  checkout_latency:
+    metric: api.latency             # required when source is metrics (source defaults to metrics)
+    where: {service: $service, env: $env}  # optional; dimension filters supporting $variable interpolation
+  errors:
+    source: logs                    # metrics (default) | logs
+    levels: [error, fatal]          # optional (logs only); trace | debug | info | warn | warning | error | fatal
+    where: {service: $service}      # optional; log attribute filters supporting $variable interpolation
+  total:
+    metric: api.requests
+    where: {service: $service}
+  by_service:
+    metric: api.latency
+    where: {env: $env}
+    group_by: [service]             # optional (metrics only); dimensions to group series by (default: none)
+    top: 3                          # optional (metrics only); keep top N grouped series (default: 0, unlimited)
+
+# Required; ordered sections containing rows of widgets laid out across 12 columns (no x/y coordinates).
+sections:
+  - id: overview                    # required; unique within board, ^[a-z0-9][a-z0-9_-]{0,63}$
+    title: Overview                 # required; section heading
+    rows:
+      - height: compact             # required; compact | medium | tall (no default)
+        widgets:                    # 3 widgets without span divide 12 columns evenly (4 + 4 + 4)
+          - type: stat              # required; one of the 16 widget types
+            title: p99 checkout     # optional; widget header title (default: none)
+            query: checkout_latency # named query from `queries` (mutually exclusive with formula / inline metric)
+            agg: p99                # avg | sum | min | max | last | count | rate | p50 | p90 | p95 | p99
+            unit: ms                # optional; display unit label (default: none)
+            compare: previous_window  # optional (stat); delta against previous window (default: none)
+            colour_by:              # optional (stat, meter, bar); severity thresholds (default: none)
+              warn_above: 600
+              critical_above: 800
+
+          # Stage 2 dependency: formulas parse, validate, and store in Stage 1,
+          # but evaluating this widget requires the Stage 2 server batch query endpoint
+          # (POST /v1/metrics/batch). Until Stage 2 ships, this widget will not render data.
+          - type: stat
+            title: Error rate
+            formula: errors / total * 100  # arithmetic over declared queries sharing step and window
+            unit: "%"
+
+          - type: alert_status      # firing / pending / ok counts from getAlerts
+            ruleset: checkout       # optional; filter to one alert ruleset (default: all rulesets)
+
+      - height: tall
+        widgets:                    # span: 8 leaves 4 columns for the second widget (8 + 4 = 12)
+          - type: timeseries
+            title: p99 latency by service
+            query: by_service
+            agg: p99
+            step: 1m                # optional; bucket step duration override (default: server/client auto)
+            span: 8                 # optional; columns out of 12 (default: even split of remaining columns)
+            threshold:              # optional; horizontal reference line (op required; value defaults to 0; label optional)
+              op: ">"               # > | >= | < | <= | ==
+              value: 800            # optional; finite numeric threshold (default: 0)
+              label: SLO            # optional; label displayed beside the threshold line (default: none)
+
+          - type: alert_list
+            title: Firing
+            states: [firing, pending]  # optional; firing | pending | ok (default: all states)
+
+  - id: payments-path
+    title: Payments path
+    collapsed: true                 # optional; starts collapsed and issues no queries until expanded (default: false)
+    rows:
+      - height: medium
+        widgets:                    # 2 widgets without span split 12 columns evenly (6 + 6)
+          # Stage 2 dependency: histogram validates and stores in Stage 1,
+          # but distribution buckets require the Stage 2 endpoint (GET /v1/metrics/distribution).
+          - type: histogram
+            title: Latency shape
+            query: checkout_latency
+
+          - type: note              # static Markdown tile (no telemetry queries)
+            markdown: |             # required on note widgets
+              If **p99** is red and **orders/min** is flat, payments
+              upstream is throttling us. [Runbook](https://example.com/runbooks/checkout)
