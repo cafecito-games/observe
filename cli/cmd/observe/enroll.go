@@ -17,6 +17,7 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"unicode"
 
 	"github.com/spf13/cobra"
 
@@ -57,6 +58,7 @@ type enrollJSONOutput struct {
 	Code            string    `json:"code"`
 	AdvertisedURL   string    `json:"advertised_url"`
 	CertFingerprint string    `json:"cert_fingerprint"`
+	EnrollURL       string    `json:"enroll_url"`
 	Label           string    `json:"label,omitempty"`
 	Grants          []string  `json:"grants"`
 	CreatedAt       time.Time `json:"created_at"`
@@ -65,6 +67,7 @@ type enrollJSONOutput struct {
 
 type enrollCommandOptions struct {
 	qrMode                bool
+	linkMode              bool
 	advertiseURL          string
 	advertiseURLOverride  bool
 	allowInsecureLoopback bool
@@ -78,13 +81,15 @@ func (app *cliApp) newEnrollCommand() *cobra.Command {
 
 	cmd := &cobra.Command{
 		Use:   "enroll",
-		Short: "Mint a single-use device enrollment code and optionally render a QR code",
+		Short: "Mint a single-use device enrollment code, QR code, or deep link",
 		Long: "Mint a single-use enrollment code from the configured Observe server using\n" +
 			"admin credentials, validate that the advertised server URL is reachable from\n" +
-			"another device, and optionally render a scannable terminal QR code.\n\n" +
+			"another device, and optionally render a scannable terminal QR code or an\n" +
+			"observe://enroll deep link for one-tap iOS enrollment.\n\n" +
 			"Unless --no-wait or --json is set, polls the server until a device claims\n" +
 			"the code or the code expires.",
 		Example: "  observe enroll --profile prod --qr\n" +
+			"  observe enroll --profile prod --link\n" +
 			"  observe enroll --profile prod --qr --advertise-url https://observe.example.com:8443\n" +
 			"  observe enroll --profile prod --json\n" +
 			"  observe enroll --url https://observe.example.com:8443 --admin-token \"$OBSERVE_ADMIN_TOKEN\" --qr --no-wait",
@@ -98,6 +103,7 @@ func (app *cliApp) newEnrollCommand() *cobra.Command {
 
 	flags := cmd.Flags()
 	flags.BoolVar(&opts.qrMode, "qr", false, "Render the enrollment payload as a scannable terminal QR code")
+	flags.BoolVar(&opts.linkMode, "link", false, "Print an observe://enroll deep link for one-tap device enrollment")
 	flags.StringVar(&opts.advertiseURL, "advertise-url", "", "Override the https:// server URL encoded for devices (bypasses reachability check)")
 	flags.BoolVar(&opts.allowInsecureLoopback, "allow-insecure-loopback", false, "Development only: permit an http:// advertised URL on a loopback host")
 	flags.BoolVar(&opts.noWait, "no-wait", false, "Exit immediately after printing enrollment output without waiting for a claim")
@@ -155,11 +161,14 @@ func (app *cliApp) runEnroll(cmd *cobra.Command, opts enrollCommandOptions) erro
 		grants = []string{}
 	}
 
+	enrollPayload := buildEnrollPayload(advertisedURL, enrollResp.Code, enrollResp.CertFingerprint, enrollResp.Label)
+
 	if app.jsonOutput {
 		return app.writeJSON(cmd, enrollJSONOutput{
 			Code:            enrollResp.Code,
 			AdvertisedURL:   advertisedURL,
 			CertFingerprint: enrollResp.CertFingerprint,
+			EnrollURL:       enrollPayload,
 			Label:           enrollResp.Label,
 			Grants:          grants,
 			CreatedAt:       enrollResp.CreatedAt,
@@ -169,8 +178,7 @@ func (app *cliApp) runEnroll(cmd *cobra.Command, opts enrollCommandOptions) erro
 
 	out := cmd.OutOrStdout()
 	if opts.qrMode {
-		payload := buildEnrollPayload(advertisedURL, enrollResp.Code, enrollResp.CertFingerprint)
-		qrCode, err := qr.EncodeString(payload, qr.LevelM)
+		qrCode, err := qr.EncodeString(enrollPayload, qr.LevelM)
 		if err != nil {
 			return runtimeError(fmt.Errorf("encode enrollment QR code: %w", err))
 		}
@@ -184,7 +192,19 @@ func (app *cliApp) runEnroll(cmd *cobra.Command, opts enrollCommandOptions) erro
 		}
 	}
 
-	if err := writeEnrollSummary(out, advertisedURL, enrollResp, grants, !opts.qrMode); err != nil {
+	if opts.linkMode {
+		if _, err := fmt.Fprintf(
+			out,
+			"Open on an iOS device with Observe installed:\n\n%s\n\n"+
+				"Warning: this link contains a single-use enrollment code valid for 5 minutes.\n"+
+				"Share it only over a trusted channel (such as AirDrop or an encrypted message).\n\n",
+			enrollPayload,
+		); err != nil {
+			return runtimeError(err)
+		}
+	}
+
+	if err := writeEnrollSummary(out, advertisedURL, enrollResp, grants, !opts.qrMode && !opts.linkMode); err != nil {
 		return runtimeError(err)
 	}
 
@@ -307,17 +327,20 @@ func unreachableHostReason(host string) string {
 	return ""
 }
 
-func buildEnrollPayload(advertisedURL, code, certFingerprint string) string {
+func buildEnrollPayload(advertisedURL, code, certFingerprint, label string) string {
 	query := url.Values{}
 	query.Set("url", advertisedURL)
 	query.Set("code", code)
 	if trimmedFingerprint := strings.TrimSpace(certFingerprint); trimmedFingerprint != "" {
 		query.Set("fp", trimmedFingerprint)
 	}
+	if trimmedLabel := strings.TrimSpace(label); trimmedLabel != "" && !strings.ContainsFunc(trimmedLabel, unicode.IsControl) {
+		query.Set("label", trimmedLabel)
+	}
 	return (&url.URL{
 		Scheme:   "observe",
 		Host:     "enroll",
-		RawQuery: query.Encode(),
+		RawQuery: strings.ReplaceAll(query.Encode(), "+", "%20"),
 	}).String()
 }
 
@@ -351,7 +374,7 @@ func writeEnrollSummary(out io.Writer, advertisedURL string, resp client.EnrollR
 		return err
 	}
 	if includeCode {
-		if _, err := fmt.Fprintln(out, "\nTip: pass --qr to display a scannable terminal QR code."); err != nil {
+		if _, err := fmt.Fprintln(out, "\nTip: pass --qr for a scannable QR code or --link for an observe://enroll deep link."); err != nil {
 			return err
 		}
 	}
