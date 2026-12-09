@@ -211,6 +211,9 @@ public struct DashboardAlertFilter: Sendable, Hashable {
 public struct DashboardIssueProjection: Sendable, Hashable {
     /// Server default page size when `GET /v1/issues` omits `limit`.
     public static let defaultServerIssueLimit = 100
+    /// Bounded high candidate fetch limit used when locally sorting by `.events` or `.firstSeen`
+    /// on Observe's `last_seen`-ordered `GET /v1/issues` endpoint.
+    public static let alternateOrderCandidateLimit = 1_000
 
     /// Effective sort order (`last_seen` by default, matching the server).
     public let orderBy: DashboardIssueOrderBy

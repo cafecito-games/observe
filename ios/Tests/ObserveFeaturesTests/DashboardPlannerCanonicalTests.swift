@@ -189,9 +189,9 @@ extension DashboardPlannerCanonicalTests {
                 kind: .known(.issueList),
                 status: .unresolved,
                 level: .error,
-                orderBy: .lastSeen,
+                orderBy: .firstSeen,
                 service: "api",
-                limit: nil
+                limit: 10
             ),
         ]
     }

@@ -8,54 +8,54 @@ import Testing
 
 @Suite("Dashboard Planner — Issue List Ordering & Projection")
 struct DashboardPlannerIssueTests {
-    @Test("issue_list retains server limit for last_seen and omits wire limit for events/first_seen")
+    @Test("issue_list retains server limit for last_seen and fetches bounded candidate window for events/first_seen")
     func issueListWireLimitsRespectServerOrdering() {
-        let now = DashboardPlannerTestFixtures.referenceNow
-        let byEvents = DashboardWidget(
-            position: DashboardPlannerTestFixtures.position(widget: 0),
-            kind: .known(.issueList),
-            orderBy: .events,
-            limit: 1
-        )
-        let byFirstSeen = DashboardWidget(
-            position: DashboardPlannerTestFixtures.position(widget: 1),
-            kind: .known(.issueList),
-            orderBy: .firstSeen,
-            limit: 2
-        )
-        let byLastSeen = DashboardWidget(
-            position: DashboardPlannerTestFixtures.position(widget: 2),
-            kind: .known(.issueList),
-            orderBy: .lastSeen,
-            limit: 1
-        )
-        let largeEvents = DashboardWidget(
-            position: DashboardPlannerTestFixtures.position(widget: 3),
-            kind: .known(.issueList),
-            orderBy: .events,
-            limit: 150
-        )
-        let document = DashboardPlannerTestFixtures.makeSingleSectionDocument(
-            widgets: [byEvents, byFirstSeen, byLastSeen, largeEvents]
-        )
-        let plan = DashboardQueryPlanner.compile(document: document, now: now)
+        let widgets = [
+            makeIssueWidget(index: 0, orderBy: .events, limit: 1),
+            makeIssueWidget(index: 1, orderBy: .firstSeen, limit: nil),
+            makeIssueWidget(index: 2, orderBy: .lastSeen, limit: 1),
+            makeIssueWidget(index: 3, orderBy: .events, limit: 1_500),
+        ]
+        let document = DashboardPlannerTestFixtures.makeSingleSectionDocument(widgets: widgets)
+        let plan = DashboardQueryPlanner.compile(document: document, now: DashboardPlannerTestFixtures.referenceNow)
 
         #expect(plan.requests.count == 3)
-        guard case .executable(let eventsExec) = plan.widgetPlan(at: byEvents.position)?.state,
+        guard case .executable(let eventsExec) = plan.widgetPlan(at: widgets[0].position)?.state,
             case .issues(let eventsReq) = eventsExec.primaryRequest,
-            case .executable(let lastSeenExec) = plan.widgetPlan(at: byLastSeen.position)?.state,
+            case .executable(let firstSeenExec) = plan.widgetPlan(at: widgets[1].position)?.state,
+            case .executable(let lastSeenExec) = plan.widgetPlan(at: widgets[2].position)?.state,
             case .issues(let lastSeenReq) = lastSeenExec.primaryRequest,
-            case .executable(let largeExec) = plan.widgetPlan(at: largeEvents.position)?.state,
-            case .issues(let largeReq) = largeExec.primaryRequest
+            case .executable(let hugeExec) = plan.widgetPlan(at: widgets[3].position)?.state,
+            case .issues(let hugeReq) = hugeExec.primaryRequest
         else {
             Issue.record("Expected executable issue_list plans")
             return
         }
-        #expect(eventsReq.limit == nil)
+        #expect(eventsReq.limit == DashboardIssueProjection.alternateOrderCandidateLimit)
         #expect(eventsExec.issueProjection == DashboardIssueProjection(orderBy: .events, limit: 1))
+        #expect(
+            firstSeenExec.issueProjection
+                == DashboardIssueProjection(
+                    orderBy: .firstSeen,
+                    limit: DashboardIssueProjection.defaultServerIssueLimit
+                )
+        )
         #expect(lastSeenReq.limit == 1)
         #expect(lastSeenExec.issueProjection == DashboardIssueProjection(orderBy: .lastSeen, limit: 1))
-        #expect(largeReq.limit == 150)
+        #expect(hugeReq.limit == 1_500)
+    }
+
+    private func makeIssueWidget(
+        index: Int,
+        orderBy: DashboardIssueOrderBy,
+        limit: Int?
+    ) -> DashboardWidget {
+        DashboardWidget(
+            position: DashboardPlannerTestFixtures.position(widget: index),
+            kind: .known(.issueList),
+            orderBy: orderBy,
+            limit: limit
+        )
     }
 
     @Test("DashboardIssueProjection sorts by events, first_seen, and last_seen before applying limit")
