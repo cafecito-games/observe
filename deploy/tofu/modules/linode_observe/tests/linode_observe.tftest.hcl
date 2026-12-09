@@ -259,6 +259,20 @@ run "alert_notifiers_and_rules_render_with_env_backed_credentials" {
     ])
     error_message = "alert credentials must reach the host through the root-only environment file."
   }
+
+  # docker run --env-file is line-oriented, so a multiline APNs PEM must be
+  # written as a single line of literal \n escapes or the key is truncated.
+  assert {
+    condition     = strcontains(nonsensitive(local.observe_env), "OBSERVE_ALERT_SECRET_3=-----BEGIN PRIVATE KEY-----\\nkey\\n-----END PRIVATE KEY-----")
+    error_message = "a multiline APNs signing key must be escaped onto a single environment-file line."
+  }
+
+  assert {
+    condition = length([
+      for line in split("\n", nonsensitive(local.observe_env)) : line if line != ""
+    ]) == 8
+    error_message = "every observe.env entry must occupy exactly one line."
+  }
 }
 
 run "alert_notifiers_require_exactly_one_default" {
@@ -307,6 +321,21 @@ run "vox_bot_notifiers_must_declare_a_channel" {
   }
 
   expect_failures = [check.vox_bot_notifiers_have_channel_id]
+}
+
+run "discord_credentials_must_be_single_line" {
+  command = plan
+
+  variables {
+    alert_notifiers = {
+      game-alerts = { type = "vox", mode = "webhook", default = true }
+    }
+    alert_notifier_secrets = {
+      game-alerts = "https://discord.com/api/webhooks/1/a\ntrailing"
+    }
+  }
+
+  expect_failures = [check.vox_notifier_secrets_are_single_line]
 }
 
 run "alert_rules_must_route_to_a_declared_notifier" {

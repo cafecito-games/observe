@@ -347,8 +347,11 @@ func buildDiscordMessage(event Notification) voxclient.Message {
 	message := voxclient.Message{
 		Embeds: []voxclient.Embed{
 			{
-				Title:       embedTitle(transition, severity, event.RuleID),
-				Description: event.Summary,
+				Title: embedTitle(transition, severity, event.RuleID),
+				// vox's EscapeFields option covers field names and values but not
+				// the description, and summaries interpolate untrusted telemetry
+				// such as captured issue titles, so escape it here.
+				Description: voxclient.EscapeMarkdown(event.Summary),
 				Color:       embedColor(transition, severity),
 				Fields:      fields,
 				Footer: &voxclient.EmbedFooter{

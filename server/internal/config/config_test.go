@@ -1187,6 +1187,10 @@ func TestParse_AcceptsTofuRenderedAlertsBlock(t *testing.T) {
 	derBytes, err := x509.MarshalPKCS8PrivateKey(key)
 	require.NoError(t, err)
 	signingKeyPEM := string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: derBytes}))
+	// docker run --env-file is line-oriented, so the template escapes the PEM's
+	// newlines; the server must accept that single-line form.
+	escapedSigningKeyPEM := strings.ReplaceAll(strings.TrimSpace(signingKeyPEM), "\n", `\n`)
+	require.NotContains(t, escapedSigningKeyPEM, "\n")
 
 	env := map[string]string{
 		"OBSERVE_QUERY_TOKEN":    "query-token",

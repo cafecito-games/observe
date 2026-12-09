@@ -108,8 +108,11 @@ locals {
       "OBSERVE_ARCHIVE_SECRET_KEY=${linode_object_storage_key.archive[0].secret_key}",
     ] : [],
     [
+      # observe.env is consumed by docker run --env-file, which is line-oriented,
+      # so an APNs PEM's newlines are written as literal \n escapes. The server's
+      # PEM normalization converts them back before parsing the signing key.
       for name in local.secret_notifier_names :
-      "${local.alert_secret_env_names[name]}=${try(var.alert_notifier_secrets[name], "")}"
+      "${local.alert_secret_env_names[name]}=${replace(replace(try(var.alert_notifier_secrets[name], ""), "\r\n", "\n"), "\n", "\\n")}"
     ],
   )
   observe_env = "${join("\n", local.observe_env_lines)}\n"
@@ -184,6 +187,17 @@ check "alert_notifier_secrets_are_present" {
       length(trimspace(try(var.alert_notifier_secrets[name], ""))) > 0
     ])
     error_message = "every vox or apns alert notifier must have a non-empty credential in alert_notifier_secrets."
+  }
+}
+
+check "vox_notifier_secrets_are_single_line" {
+  assert {
+    condition = alltrue([
+      for name in local.secret_notifier_names :
+      var.alert_notifiers[name].type != "vox" ||
+      !strcontains(try(var.alert_notifier_secrets[name], ""), "\n")
+    ])
+    error_message = "a Discord webhook URL or bot token must be a single line."
   }
 }
 

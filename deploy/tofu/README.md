@@ -90,6 +90,10 @@ Each credential is written only to the root-only `/etc/observe/observe.env` and 
 rendered into `observe.yaml`. Supported destinations are `vox` in `webhook` or `bot` mode, `apns`,
 and `noop`.
 
+`observe.env` is read by `docker run --env-file`, which is line-oriented, so a multiline APNs `.p8`
+PEM is written as a single line of literal `\n` escapes and converted back to newlines by the
+server. Paste the key as-is; Discord webhook URLs and bot tokens must be single-line.
+
 Discord delivery runs inside `observe-server` over HTTPS in both modes, so the deployment needs no
 `vox` binary on the host or in the container image. `apns` additionally needs `key_id`, `team_id`,
 and `bundle_id`.

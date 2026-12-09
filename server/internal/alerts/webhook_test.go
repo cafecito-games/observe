@@ -342,6 +342,13 @@ func TestVoxNotifierEscapesMarkdownInUntrustedFields(t *testing.T) {
 	}
 	require.NotEmpty(t, target)
 	assert.Equal(t, "server\\_id=\\`node-1\\` \\*\\*owned\\*\\*", target)
+
+	// The description carries the captured issue title, and vox escapes only
+	// field names and values, so an unescaped link would render as a live link.
+	description, ok := embed["description"].(string)
+	require.True(t, ok)
+	assert.NotContains(t, description, "[click](https://evil.example)")
+	assert.Contains(t, description, "\\[click\\]")
 }
 
 // Discord rejects embeds past its documented limits, so an overlong summary must
