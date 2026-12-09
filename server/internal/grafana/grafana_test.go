@@ -335,7 +335,7 @@ func doRequestJSON(t *testing.T, h http.Handler, method, target string, form url
 
 func TestPrometheusMetadataEndpoints(t *testing.T) {
 	backend, _ := newTestFixture()
-	h := NewHandler(backend, nil)
+	h := NewHandler(backend, nil, nil)
 
 	// /prom/api/v1/labels (GET & POST)
 	for _, method := range []string{http.MethodGet, http.MethodPost} {
@@ -368,7 +368,7 @@ func TestPrometheusMetadataEndpoints(t *testing.T) {
 
 func TestPrometheusQueriesQuantilesAggregationsAndArithmetic(t *testing.T) {
 	backend, t0 := newTestFixture()
-	h := NewHandler(backend, nil)
+	h := NewHandler(backend, nil, nil)
 	start := strconv.FormatInt(t0.Unix(), 10)
 	end := strconv.FormatInt(t0.Add(time.Minute).Unix(), 10)
 
@@ -472,7 +472,7 @@ func TestPrometheusQueriesQuantilesAggregationsAndArithmetic(t *testing.T) {
 
 func TestLokiEndpointsAndLogQL(t *testing.T) {
 	backend, t0 := newTestFixture()
-	h := NewHandler(backend, nil)
+	h := NewHandler(backend, nil, nil)
 	startNs := strconv.FormatInt(t0.UnixNano(), 10)
 	endNs := strconv.FormatInt(t0.Add(2*time.Minute).UnixNano(), 10)
 
@@ -561,7 +561,7 @@ func TestLokiWebSocketTail(t *testing.T) {
 		}
 	}
 
-	h := NewHandler(backend, subscribe)
+	h := NewHandler(backend, subscribe, nil)
 	srv := httptest.NewServer(h)
 	defer srv.Close()
 
@@ -629,7 +629,7 @@ func TestLokiWebSocketTailBoundsInboundMessages(t *testing.T) {
 		return logCh, func() { unsubOnce.Do(func() { close(unsubscribed) }) }
 	}
 
-	srv := httptest.NewServer(NewHandler(backend, subscribe))
+	srv := httptest.NewServer(NewHandler(backend, subscribe, nil))
 	defer srv.Close()
 
 	wsURL := "ws" + strings.TrimPrefix(srv.URL, "http") + "/loki/api/v1/tail?query=" +
@@ -669,7 +669,7 @@ func TestLokiWebSocketTailRejectsClientApplicationData(t *testing.T) {
 		return logCh, func() { unsubOnce.Do(func() { close(unsubscribed) }) }
 	}
 
-	srv := httptest.NewServer(NewHandler(backend, subscribe))
+	srv := httptest.NewServer(NewHandler(backend, subscribe, nil))
 	defer srv.Close()
 
 	wsURL := "ws" + strings.TrimPrefix(srv.URL, "http") + "/loki/api/v1/tail?query=" +
@@ -699,7 +699,7 @@ func TestPromAndLokiMapQueryBudgetErrorToBadRequest(t *testing.T) {
 	backend, _ := newTestFixture()
 	backend.queryErr = fmt.Errorf("query metric %q: %w", "game.tick.duration_ms", model.ErrQueryBudgetExceeded)
 
-	srv := httptest.NewServer(NewHandler(backend, nil))
+	srv := httptest.NewServer(NewHandler(backend, nil, nil))
 	defer srv.Close()
 
 	// A query refused for exceeding its work budget can never succeed on retry,
@@ -726,7 +726,7 @@ func TestPromMapsGenuineBackendFailureToExecutionError(t *testing.T) {
 	backend, _ := newTestFixture()
 	backend.queryErr = errors.New("disk on fire")
 
-	srv := httptest.NewServer(NewHandler(backend, nil))
+	srv := httptest.NewServer(NewHandler(backend, nil, nil))
 	defer srv.Close()
 
 	resp, err := http.Get(srv.URL + "/prom/api/v1/query?query=game_tick_duration_ms")
@@ -737,4 +737,74 @@ func TestPromMapsGenuineBackendFailureToExecutionError(t *testing.T) {
 
 	assert.Equal(t, http.StatusInternalServerError, resp.StatusCode)
 	assert.Contains(t, string(body), "execution")
+}
+
+// TestLokiTailRejectsForeignOrigin covers the only cross-origin control that
+// applies to the live tail. A WebSocket handshake is not subject to CORS, so a
+// page on any site can complete one and read live log frames; bearer
+// authentication cannot be relied on to stop it because query_auth: none is a
+// supported configuration. A server-side Grafana data source sends no Origin
+// header and must still connect.
+func TestLokiTailRejectsForeignOrigin(t *testing.T) {
+	t.Parallel()
+
+	backend, _ := newTestFixture()
+	subscribe := func() (<-chan model.LogRecord, func()) {
+		return make(chan model.LogRecord), func() {}
+	}
+
+	for _, testCase := range []struct {
+		name           string
+		originPatterns []string
+		origin         string
+		wantConnected  bool
+	}{
+		{name: "no origin header is a backend client", wantConnected: true},
+		{name: "same host origin is allowed", origin: "SELF", wantConnected: true},
+		{name: "foreign origin is refused", origin: "http://evil.example", wantConnected: false},
+		{
+			name:           "configured origin is allowed",
+			originPatterns: []string{"grafana.internal"},
+			origin:         "http://grafana.internal",
+			wantConnected:  true,
+		},
+		{
+			name:           "unconfigured origin is still refused",
+			originPatterns: []string{"grafana.internal"},
+			origin:         "http://evil.example",
+			wantConnected:  false,
+		},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+
+			srv := httptest.NewServer(NewHandler(backend, subscribe, testCase.originPatterns))
+			defer srv.Close()
+
+			header := http.Header{}
+			switch testCase.origin {
+			case "":
+			case "SELF":
+				header.Set("Origin", srv.URL)
+			default:
+				header.Set("Origin", testCase.origin)
+			}
+
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+
+			url := "ws" + strings.TrimPrefix(srv.URL, "http") +
+				"/loki/api/v1/tail?query=" + url.QueryEscape(`{service="gameserver"}`)
+			conn, _, err := websocket.Dial(ctx, url, &websocket.DialOptions{HTTPHeader: header})
+			if conn != nil {
+				defer func() { _ = conn.CloseNow() }()
+			}
+
+			if testCase.wantConnected {
+				require.NoError(t, err, "origin %q should have been accepted", testCase.origin)
+				return
+			}
+			require.Error(t, err, "origin %q should have been refused", testCase.origin)
+		})
+	}
 }

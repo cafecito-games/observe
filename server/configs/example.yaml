@@ -35,6 +35,13 @@ server:
   # Simultaneously served ingest connections. Further connections stay in the
   # kernel backlog instead of each holding a goroutine and read buffers.
   max_ingest_connections: 512
+  # Browser origins allowed to open the Loki live tail WebSocket. A WebSocket
+  # handshake is not subject to CORS, so this is the only cross-origin control
+  # on that endpoint, and bearer auth cannot stand in for it because
+  # query_auth: none is supported. Empty (the default) accepts same-host origins
+  # and requests that send no Origin header, which is what a server-side Grafana
+  # data source does. Set it only for a real browser client, and never to "*".
+  query_tail_origin_patterns: []
 
   # Envelope shape limits, applied during decoding. One small compressed
   # envelope can otherwise expand into millions of decoded records, and

@@ -7,6 +7,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -122,6 +123,11 @@ func (s *Store) ListMetricNames(ctx context.Context, project string) ([]model.Me
 
 // QueryMetrics executes a cross-partition time-series metric query, merging 10s/1m buckets
 // and DDSketches across the requested step and group_by dimensions.
+// errQueryPointBudget unwinds the partition scan the moment the point budget is
+// reached. It is internal: the caller translates it into ErrQueryBudgetExceeded
+// with the limit named, so the scan loop does not have to format a message.
+var errQueryPointBudget = errors.New("query point budget reached")
+
 func (s *Store) QueryMetrics(ctx context.Context, query model.MetricQuery) (*model.MetricQueryResult, error) {
 	now := time.Now().UTC()
 	to := query.To.UTC()
@@ -267,6 +273,11 @@ func (s *Store) QueryMetrics(ctx context.Context, query model.MetricQuery) (*mod
 
 	groups := make(map[string]*seriesGroup)
 
+	// Charged as points are materialized during the scan below, so a query that
+	// would blow the budget stops partway instead of completing the work first.
+	maxPoints := s.cfg.MaxQueryPoints
+	materializedPoints := 0
+
 	// Build IN clause for matched series IDs.
 	seriesIDs := make([]any, 0, len(matched))
 	placeholders := make([]string, 0, len(matched))
@@ -365,6 +376,15 @@ func (s *Store) QueryMetrics(ctx context.Context, query model.MetricQuery) (*mod
 				alignedTS := (bucketTS / stepSec) * stepSec
 				bucket, ok := group.buckets[alignedTS]
 				if !ok {
+					// The budget is charged as each point is materialized, not
+					// after the scan completes: a grouped query over many series
+					// allocates one bucket per group and aligned timestamp, so
+					// counting afterwards would mean the memory the budget
+					// exists to bound has already been committed.
+					materializedPoints++
+					if maxPoints > 0 && materializedPoints > maxPoints {
+						return errQueryPointBudget
+					}
 					bucket = &bucketAgg{}
 					group.buckets[alignedTS] = bucket
 				}
@@ -375,6 +395,12 @@ func (s *Store) QueryMetrics(ctx context.Context, query model.MetricQuery) (*mod
 			return rows.Err()
 		})
 		if err != nil {
+			if errors.Is(err, errQueryPointBudget) {
+				return nil, fmt.Errorf(
+					"%w: result exceeds the maximum of %d points; widen 'step', narrow the range, or set 'top'",
+					ErrQueryBudgetExceeded, maxPoints,
+				)
+			}
 			return nil, fmt.Errorf("query metrics partition %q: %w", day, err)
 		}
 	}
@@ -392,24 +418,12 @@ func (s *Store) QueryMetrics(ctx context.Context, query model.MetricQuery) (*mod
 	ranked := make([]rankedSeries, 0, len(groups))
 	primaryAgg := aggs[0]
 
-	// Bounds the points actually materialized, and so the response size, across
-	// every grouped series.
-	materializedPoints := 0
-
 	for _, group := range groups {
 		timestamps := make([]int64, 0, len(group.buckets))
 		for ts := range group.buckets {
 			timestamps = append(timestamps, ts)
 		}
 		slices.Sort(timestamps)
-
-		materializedPoints += len(timestamps)
-		if maxPoints := s.cfg.MaxQueryPoints; maxPoints > 0 && materializedPoints > maxPoints {
-			return nil, fmt.Errorf(
-				"%w: result exceeds the maximum of %d points; widen 'step', narrow the range, or set 'top'",
-				ErrQueryBudgetExceeded, maxPoints,
-			)
-		}
 
 		points := make([]model.MetricPoint, 0, len(timestamps))
 		for _, ts := range timestamps {

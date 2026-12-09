@@ -40,7 +40,7 @@ func (s *Server) queryHandler() http.Handler {
 	mux.HandleFunc("GET /v1/integrations/github/manifest/callback", s.handleGitHubManifestCallback)
 	mux.HandleFunc("GET /v1/integrations/github/callback", s.handleGitHubOAuthCallback)
 
-	grafanaHandler := grafana.NewHandler(s.store, s.store.SubscribeLogs)
+	grafanaHandler := grafana.NewHandler(s.store, s.store.SubscribeLogs, s.queryTailOriginPatterns())
 	handleQuery("/prom/api/v1/", grafanaHandler)
 	handleQuery("/loki/api/v1/", grafanaHandler)
 
@@ -203,6 +203,15 @@ func serveHTTPAuth(
 		r = r.WithContext(outcome.updatedContext)
 	}
 	next.ServeHTTP(w, r)
+}
+
+// queryTailOriginPatterns returns the browser origins allowed to open the Loki
+// live tail. Nil means same-host only.
+func (s *Server) queryTailOriginPatterns() []string {
+	if s.cfg == nil {
+		return nil
+	}
+	return s.cfg.Server.QueryTailOriginPatterns
 }
 
 func (s *Server) bearerAuthMiddleware(next http.Handler) http.Handler {

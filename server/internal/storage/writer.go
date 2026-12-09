@@ -86,6 +86,21 @@ type writeBatch struct {
 	feedback     []model.FeedbackRecord
 	transactions []model.TransactionRecord
 	sessions     []model.SessionUpdate
+
+	// retainedBytes is the ingest-gate charge for the envelopes folded into
+	// this batch. The batch holds attachment payloads and records until it is
+	// flushed, so the charge has to follow the data rather than being released
+	// when folding returns: releasing early lets the queue admit more work
+	// while the batch still owns every byte of the last.
+	retainedBytes int64
+}
+
+// takeRetainedBytes returns the accumulated gate charge and clears it, so the
+// caller can release exactly once.
+func (b *writeBatch) takeRetainedBytes() int64 {
+	retained := b.retainedBytes
+	b.retainedBytes = 0
+	return retained
 }
 
 func (b *writeBatch) itemCount() int {
@@ -204,14 +219,26 @@ func (s *Store) writerLoop() {
 	metricTicker := time.NewTicker(defaultMetricFlushPeriod)
 	defer metricTicker.Stop()
 
+	// flushBatch releases the gate charge the batch was holding. It is called
+	// in place of flushWriteBatch everywhere in this loop so that no exit path,
+	// including shutdown, can drop the charge: flushWriteBatch always resets the
+	// batch, and when it returns early because the batch is empty there is
+	// nothing retained to account for either way.
+	flushBatch := func() error {
+		err := s.flushWriteBatch(batch)
+		s.ingestGate.release(batch.takeRetainedBytes())
+		return err
+	}
+
 	consumeEnvelope := func(req ingestRequest) {
-		// The gate is released whether or not the envelope held anything, so a
-		// nil envelope cannot leak its reservation.
-		defer s.ingestGate.release(req.approxBytes)
 		if req.envelope == nil {
+			// Nothing was folded, so nothing is retained and the charge is
+			// released immediately rather than waiting for a flush.
+			s.ingestGate.release(req.approxBytes)
 			return
 		}
 		s.foldEnvelope(req.envelope, batch, accumulators)
+		batch.retainedBytes += req.approxBytes
 	}
 
 	drainQueued := func() {
@@ -230,12 +257,12 @@ func (s *Store) writerLoop() {
 		case req := <-s.ingestCh:
 			consumeEnvelope(req)
 			if batch.itemCount() >= defaultBatchFlushSize {
-				_ = s.flushWriteBatch(batch)
+				_ = flushBatch()
 			}
 
 		case <-batchTicker.C:
-			if batch.itemCount() > 0 {
-				_ = s.flushWriteBatch(batch)
+			if batch.itemCount() > 0 || batch.retainedBytes > 0 {
+				_ = flushBatch()
 			}
 
 		case <-metricTicker.C:
@@ -245,13 +272,13 @@ func (s *Store) writerLoop() {
 
 		case req := <-s.flushCh:
 			drainQueued()
-			errBatch := s.flushWriteBatch(batch)
+			errBatch := flushBatch()
 			errMetrics := s.flushMetricAccumulators(accumulators)
 			req.done <- errors.Join(errBatch, errMetrics)
 
 		case <-s.stopCh:
 			drainQueued()
-			_ = s.flushWriteBatch(batch)
+			_ = flushBatch()
 			_ = s.flushMetricAccumulators(accumulators)
 			return
 		}

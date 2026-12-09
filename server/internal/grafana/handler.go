@@ -20,18 +20,26 @@ import (
 )
 
 type handler struct {
-	backend       model.QueryBackend
-	subscribeLogs func() (<-chan model.LogRecord, func())
+	backend            model.QueryBackend
+	subscribeLogs      func() (<-chan model.LogRecord, func())
+	tailOriginPatterns []string
 }
 
-// NewHandler returns an http.Handler serving Grafana-compatible Prometheus and Loki APIs.
+// NewHandler returns an http.Handler serving Grafana-compatible Prometheus and
+// Loki APIs.
+//
+// tailOriginPatterns lists the browser origins permitted to open the Loki live
+// tail WebSocket. Empty means same-host origins only, which is what a
+// server-side Grafana data source needs: it sends no Origin header at all.
 func NewHandler(
 	backend model.QueryBackend,
 	subscribeLogs func() (<-chan model.LogRecord, func()),
+	tailOriginPatterns []string,
 ) http.Handler {
 	h := &handler{
-		backend:       backend,
-		subscribeLogs: subscribeLogs,
+		backend:            backend,
+		subscribeLogs:      subscribeLogs,
+		tailOriginPatterns: tailOriginPatterns,
 	}
 
 	mux := http.NewServeMux()

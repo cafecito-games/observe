@@ -75,7 +75,15 @@ func (s *Server) handleIngestEnvelope(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	rawBody, err := readBoundedBody(r.Body, maxEnvelopeBytes)
+	// The reservation is claimed as the body is read, not after, and is held
+	// from here until storage has taken the envelope. Released on every
+	// rejection path below, and otherwise handed to the ingest worker alongside
+	// the decoded envelope.
+	rawBody, reservation, reason, err := s.readReservedBody(r.Body, maxEnvelopeBytes, project.ID, r.ContentLength)
+	if reason != "" {
+		s.writeBudgetRejection(w)
+		return
+	}
 	if err != nil {
 		switch {
 		case errors.Is(err, protocol.ErrEnvelopeTooLarge):
@@ -88,15 +96,6 @@ func (s *Server) handleIngestEnvelope(w http.ResponseWriter, r *http.Request) {
 			s.rejectEnvelope(rejectReasonDecodeFailed)
 			writeJSONError(w, http.StatusBadRequest, "failed to read request body")
 		}
-		return
-	}
-
-	// Hold a byte reservation from here until storage has taken the envelope.
-	// Released on every rejection path below, and otherwise handed to the ingest
-	// worker alongside the decoded envelope.
-	reservation, reason := s.budget.reserve(project.ID, int64(len(rawBody)))
-	if reason != "" {
-		s.writeBudgetRejection(w)
 		return
 	}
 	releaseReservation := true
@@ -302,6 +301,107 @@ func readBoundedBody(body io.Reader, maxBytes int64) ([]byte, error) {
 		return nil, protocol.ErrEnvelopeTooLarge
 	}
 	return data, nil
+}
+
+// ingestReadChunkBytes is how much reservation the reader claims ahead of the
+// bytes it is about to read. It bounds how far any single connection can run
+// ahead of the admission budget.
+const ingestReadChunkBytes = 64 << 10
+
+// readReservedBody reads a request body while holding a byte reservation that
+// grows to cover it, and returns that reservation to the caller.
+//
+// Reserving after the read would defeat the budget: the allocation it is meant
+// to bound would already have happened, so concurrent peers could hold
+// maxIngestConnections x maxEnvelopeBytes of bodies — orders of magnitude past
+// the configured limit — before any of them was refused. The body is also read
+// before the request can be authenticated, since a self-authenticated envelope
+// carries its DSN in the payload, so these are bytes an unauthenticated peer
+// can make the server allocate.
+//
+// A declared Content-Length is reserved up front, so a body that cannot fit is
+// refused without reading any of it. Absent or dishonest lengths grow one chunk
+// at a time, and the reservation is always claimed before the bytes it covers
+// are read.
+func (s *Server) readReservedBody(
+	body io.Reader,
+	maxBytes int64,
+	projectID string,
+	declaredLength int64,
+) (rawBody []byte, reservation *budgetReservation, rejectReason string, err error) {
+	if body == nil {
+		reservation, rejectReason = s.budget.reserve(projectID, 0)
+		return nil, reservation, rejectReason, nil
+	}
+
+	// One byte past the limit is read so that an oversized body is detected
+	// rather than silently truncated.
+	readCeiling := maxBytes + 1
+
+	// A declared length is reserved with one byte of slack, so the terminal
+	// read that observes EOF has somewhere to land and an honest client passes
+	// through the budget exactly once.
+	initial := int64(ingestReadChunkBytes)
+	if declaredLength > 0 {
+		initial = min(declaredLength+1, readCeiling)
+	}
+
+	reservation, rejectReason = s.budget.reserve(projectID, initial)
+	if rejectReason != "" {
+		return nil, nil, rejectReason, nil
+	}
+
+	reserved := initial
+	buf := make([]byte, 0, initial)
+
+	// A reader may legally return (0, nil); give up rather than spin if one
+	// does so repeatedly.
+	emptyReads := 0
+	const maxEmptyReads = 128
+
+	for {
+		if int64(len(buf)) == reserved {
+			// The reservation is exhausted, so claim more before reading on.
+			if reserved >= readCeiling {
+				break
+			}
+			want := min(reserved+ingestReadChunkBytes, readCeiling)
+			if rejectReason = reservation.grow(want); rejectReason != "" {
+				reservation.release()
+				return nil, nil, rejectReason, nil
+			}
+			reserved = want
+
+			grown := make([]byte, len(buf), reserved)
+			copy(grown, buf)
+			buf = grown
+		}
+
+		read, readErr := body.Read(buf[len(buf):reserved])
+		buf = buf[:int64(len(buf))+int64(read)]
+		if readErr != nil {
+			if errors.Is(readErr, io.EOF) {
+				break
+			}
+			reservation.release()
+			return nil, nil, "", readErr
+		}
+		if read == 0 {
+			emptyReads++
+			if emptyReads >= maxEmptyReads {
+				reservation.release()
+				return nil, nil, "", io.ErrNoProgress
+			}
+			continue
+		}
+		emptyReads = 0
+	}
+
+	if int64(len(buf)) > maxBytes {
+		reservation.release()
+		return nil, nil, "", protocol.ErrEnvelopeTooLarge
+	}
+	return buf, reservation, "", nil
 }
 
 func applyCORSResponseHeaders(w http.ResponseWriter, r *http.Request, allowedOrigins []string) {

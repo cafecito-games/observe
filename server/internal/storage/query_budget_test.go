@@ -6,6 +6,8 @@ package storage
 import (
 	"context"
 	"fmt"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -187,4 +189,60 @@ func TestQueryMetricsStopsOnCancellation(t *testing.T) {
 	})
 	require.Error(t, err)
 	assert.ErrorIs(t, err, context.Canceled)
+}
+
+// TestQueryMetricsStopsScanningWhenPointBudgetIsReached proves the point budget
+// aborts the scan rather than reporting after the fact. Enforcing it only once
+// every partition had been scanned would mean the memory and CPU the budget
+// exists to bound were already spent before the request was refused.
+//
+// The proof is a second daily partition that cannot be opened. The query window
+// is kept deliberately narrow so that the cheap bucket pre-check cannot fire
+// and the in-scan charge is the only thing that can refuse the query, while
+// grouping over many series still materializes far more points than the budget
+// allows. Partitions are scanned oldest first, so a query that stops at the
+// budget never touches the corrupt file; one that scanned every partition
+// before counting would surface the open failure instead.
+func TestQueryMetricsStopsScanningWhenPointBudgetIsReached(t *testing.T) {
+	t.Parallel()
+
+	const maxPoints = 50
+	store := openTestStore(t, func(cfg *config.StorageConfig) {
+		cfg.MaxQueryPoints = maxPoints
+	})
+
+	// Two minutes before midnight, so the samples land in yesterday's partition
+	// while the query window still reaches into today's.
+	midnight := time.Now().UTC().Truncate(24 * time.Hour)
+	base := midnight.Add(-2 * time.Minute)
+	const seriesCount = 20
+	const samplesPerSeries = 12
+	ingestSeries(t, store, base, seriesCount, samplesPerSeries)
+
+	from := base
+	to := midnight.Add(4 * time.Minute)
+
+	// The bucket pre-check must not be what refuses this query, or the test
+	// would pass without the scan ever being entered.
+	bucketsInRange := int(to.Sub(from)/(10*time.Second)) + 1
+	require.LessOrEqual(t, bucketsInRange, maxPoints,
+		"window must be narrow enough that only the in-scan charge can refuse the query")
+	require.Greater(t, seriesCount*samplesPerSeries, maxPoints,
+		"grouped points must exceed the budget for the scan to abort")
+
+	todayPartition := store.partitionPath(midnight.Format("2006-01-02"))
+	require.NoError(t, os.MkdirAll(filepath.Dir(todayPartition), 0o700))
+	require.NoError(t, os.WriteFile(todayPartition, []byte("this is not a sqlite database"), 0o600))
+
+	_, err := store.QueryMetrics(context.Background(), model.MetricQuery{
+		Name:    "budget.requests",
+		From:    from,
+		To:      to,
+		Step:    10 * time.Second,
+		GroupBy: []string{"host"},
+	})
+
+	require.ErrorIs(t, err, ErrQueryBudgetExceeded,
+		"the scan must abort at the budget before reaching the unreadable partition")
+	assert.Contains(t, err.Error(), "maximum of 50 points")
 }

@@ -116,3 +116,67 @@ func TestEnvelopeApproxBytesCountsAttachmentPayloadsExactly(t *testing.T) {
 	assert.Equal(t, int64(3072+5*approxRecordBytes), envelopeApproxBytes(env))
 	assert.Zero(t, envelopeApproxBytes(nil))
 }
+
+// TestIngestGateChargeHeldUntilBatchFlush proves the queue charge follows the
+// data instead of being released when folding returns. The write batch keeps
+// every attachment payload until it is flushed, so releasing the charge as soon
+// as an envelope was folded would let the queue keep admitting work while the
+// batch still owns all of it — the queue byte bound would read as empty while
+// memory kept growing.
+//
+// The discriminator is backpressure that persists: with a flush interval long
+// enough that no timed flush intervenes, a second envelope that does not fit
+// alongside the first must stay blocked until an explicit flush clears the
+// batch. Releasing the charge after folding would admit it within microseconds.
+func TestIngestGateChargeHeldUntilBatchFlush(t *testing.T) {
+	t.Parallel()
+
+	const attachmentBytes = 2 << 20
+	store := openTestStore(t, func(cfg *config.StorageConfig) {
+		// Long enough that only the explicit Flush below can clear the batch.
+		cfg.FlushInterval = time.Hour
+		// Room for one envelope but not two.
+		cfg.MaxQueuedBytes = 3 << 20
+	})
+
+	attachmentEnvelope := func(eventID string) *model.DecodedEnvelope {
+		return &model.DecodedEnvelope{
+			ProjectID: "1",
+			SentAt:    time.Now().UTC(),
+			Attachments: []model.AttachmentInput{{
+				EventID:   eventID,
+				ProjectID: "1",
+				Timestamp: time.Now().UTC(),
+				Filename:  eventID + ".bin",
+				Data:      make([]byte, attachmentBytes),
+			}},
+		}
+	}
+
+	ctx := context.Background()
+	require.NoError(t, store.Ingest(ctx, attachmentEnvelope("first")))
+
+	// The second envelope cannot fit while the batch still holds the first.
+	secondDone := make(chan error, 1)
+	go func() { secondDone <- store.Ingest(ctx, attachmentEnvelope("second")) }()
+
+	select {
+	case err := <-secondDone:
+		t.Fatalf("second envelope was admitted while the batch still held the first: %v", err)
+	case <-time.After(300 * time.Millisecond):
+		// Still blocked, which is the point.
+	}
+
+	// Flushing writes the batch out and releases its charge, which unblocks it.
+	require.NoError(t, store.Flush(ctx))
+
+	select {
+	case err := <-secondDone:
+		require.NoError(t, err)
+	case <-time.After(10 * time.Second):
+		t.Fatal("second envelope stayed blocked after the batch was flushed; the charge was not released")
+	}
+
+	require.NoError(t, store.Flush(ctx))
+	assert.Zero(t, store.ingestGate.queuedBytes(), "every charge must be released once the batch is flushed")
+}

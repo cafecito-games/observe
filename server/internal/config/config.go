@@ -135,9 +135,16 @@ type ServerConfig struct {
 	QueryToken    string `yaml:"query_token"`
 	QueryTokenEnv string `yaml:"query_token_env"`
 	QueryAuth     string `yaml:"query_auth"`
-	AdminToken    string `yaml:"admin_token"`
-	AdminTokenEnv string `yaml:"admin_token_env"`
-	AdvertiseURL  string `yaml:"advertise_url"`
+
+	// QueryTailOriginPatterns lists browser origins permitted to open the Loki
+	// live tail WebSocket. Empty means same-host origins only. A WebSocket
+	// handshake is not subject to CORS, so this is the only cross-origin
+	// control on that endpoint; set it only for a real browser client, and
+	// never to "*" on a listener reachable from an operator's browser.
+	QueryTailOriginPatterns []string `yaml:"query_tail_origin_patterns"`
+	AdminToken              string   `yaml:"admin_token"`
+	AdminTokenEnv           string   `yaml:"admin_token_env"`
+	AdvertiseURL            string   `yaml:"advertise_url"`
 
 	// EnrollmentAllowInsecureLoopback permits http:// enrollment URLs on a
 	// loopback host, for local development only. LAN HTTP stays refused.

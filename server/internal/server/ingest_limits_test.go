@@ -348,3 +348,100 @@ func TestQueryStreamingIsNotAffectedByBodyDeadline(t *testing.T) {
 		t.Fatal("timed out waiting for SSE data")
 	}
 }
+
+// trickleReader yields the payload in small pieces and reports the furthest
+// offset it was asked to deliver, so a test can tell how much a handler
+// allocated before giving up.
+type trickleReader struct {
+	payload  []byte
+	offset   int
+	maxRead  int
+	pieceLen int
+}
+
+func (r *trickleReader) Read(p []byte) (int, error) {
+	if r.offset >= len(r.payload) {
+		return 0, io.EOF
+	}
+	size := min(len(p), r.pieceLen, len(r.payload)-r.offset)
+	copy(p[:size], r.payload[r.offset:r.offset+size])
+	r.offset += size
+	r.maxRead = max(r.maxRead, r.offset)
+	return size, nil
+}
+
+// TestIngestReservesBeforeAllocatingBody covers the ordering the admission
+// budget depends on. Reserving after the body was read would defeat it: the
+// allocation the budget exists to bound would already have happened, and
+// because a self-authenticated envelope carries its DSN in the payload, these
+// are bytes an unauthenticated peer can make the server allocate. The budget
+// must therefore refuse the request having read little or none of it.
+func TestIngestReservesBeforeAllocatingBody(t *testing.T) {
+	t.Parallel()
+
+	cfg := newTestConfig(t)
+	cfg.Server.MaxInflightBytes = 1 << 20
+	cfg.Server.MaxProjectInflightBytes = 1 << 20
+	srv, _ := startTestServer(t, cfg)
+	handler := srv.ingestHandler()
+
+	// Exhaust the budget so the next request cannot be admitted at all.
+	held, reason := srv.budget.reserve("1", 1<<20)
+	require.Empty(t, reason)
+	defer held.release()
+
+	const bodyBytes = 4 << 20
+	payload := bytes.Repeat([]byte("x"), bodyBytes)
+
+	t.Run("declared length is refused without reading the body", func(t *testing.T) {
+		reader := &trickleReader{payload: payload, pieceLen: 16 << 10}
+		request := httptest.NewRequest(http.MethodPost, "/api/1/envelope/?sentry_key=key-primary", reader)
+		request.ContentLength = bodyBytes
+		recorder := httptest.NewRecorder()
+		handler.ServeHTTP(recorder, request)
+
+		assert.Equal(t, http.StatusTooManyRequests, recorder.Code)
+		assert.Zero(t, reader.maxRead, "a declared length over the budget must be refused before any read")
+	})
+
+	t.Run("undeclared length is refused after at most one chunk", func(t *testing.T) {
+		reader := &trickleReader{payload: payload, pieceLen: 16 << 10}
+		request := httptest.NewRequest(http.MethodPost, "/api/1/envelope/?sentry_key=key-primary", reader)
+		// -1 is how net/http reports a chunked body with no declared length.
+		request.ContentLength = -1
+		recorder := httptest.NewRecorder()
+		handler.ServeHTTP(recorder, request)
+
+		assert.Equal(t, http.StatusTooManyRequests, recorder.Code)
+		assert.LessOrEqual(t, reader.maxRead, ingestReadChunkBytes,
+			"an undeclared body must be cut off within one reservation chunk, not read to completion")
+	})
+
+	assert.Positive(t, srv.budget.rejectionCounts()[rejectReasonProjectBytes]+
+		srv.budget.rejectionCounts()[rejectReasonGlobalBytes],
+		"both refusals must be recorded as budget rejections")
+}
+
+// TestIngestDishonestContentLengthStaysBounded covers a client that declares a
+// small body and then sends far more: the reservation must grow with the bytes
+// actually read rather than trusting the declared length.
+func TestIngestDishonestContentLengthStaysBounded(t *testing.T) {
+	t.Parallel()
+
+	cfg := newTestConfig(t)
+	cfg.Server.MaxInflightBytes = 512 << 10
+	cfg.Server.MaxProjectInflightBytes = 512 << 10
+	srv, _ := startTestServer(t, cfg)
+
+	const bodyBytes = 4 << 20
+	reader := &trickleReader{payload: bytes.Repeat([]byte("x"), bodyBytes), pieceLen: 16 << 10}
+	request := httptest.NewRequest(http.MethodPost, "/api/1/envelope/?sentry_key=key-primary", reader)
+	request.ContentLength = 64
+	recorder := httptest.NewRecorder()
+	srv.ingestHandler().ServeHTTP(recorder, request)
+
+	assert.Equal(t, http.StatusTooManyRequests, recorder.Code)
+	assert.LessOrEqual(t, int64(reader.maxRead), int64(512<<10)+ingestReadChunkBytes,
+		"a lying Content-Length must not let the body outrun the budget")
+	assert.Zero(t, srv.budget.inflightBytes(), "the reservation must be released on refusal")
+}

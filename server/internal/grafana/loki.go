@@ -472,14 +472,25 @@ func (h *handler) handleLokiVolumeRange(w http.ResponseWriter, r *http.Request) 
 	})
 }
 
-// lokiTailAcceptOptions accepts tail upgrades from any origin because Grafana
-// reaches this endpoint from its own backend rather than from a browser, and a
-// browser cannot set the bearer Authorization header the query API requires.
-// If browser access is ever added, replace InsecureSkipVerify with
-// OriginPatterns naming the configured allowed origins before that assumption
-// stops holding.
-var lokiTailAcceptOptions = &websocket.AcceptOptions{
-	InsecureSkipVerify: true,
+// tailAcceptOptions builds the upgrade policy for the live tail.
+//
+// The origin check is the only cross-origin control that applies here: a
+// WebSocket handshake is not subject to CORS, so a browser on any site can
+// complete one and read whatever it returns. Accepting every origin would
+// therefore expose live logs to any page the operator visits whenever the query
+// listener is browser-reachable, and bearer authentication cannot be relied on
+// to prevent it because query_auth: none is a supported configuration that
+// removes the token requirement entirely.
+//
+// Nil options select the library's default, which rejects a mismatched Origin
+// and allows a request that sends none. That is what a server-side Grafana data
+// source needs, since it connects from its own backend without an Origin
+// header. Operators with a genuine browser client name its origins explicitly.
+func tailAcceptOptions(originPatterns []string) *websocket.AcceptOptions {
+	if len(originPatterns) == 0 {
+		return nil
+	}
+	return &websocket.AcceptOptions{OriginPatterns: slices.Clone(originPatterns)}
 }
 
 type lokiTailFrame struct {
@@ -537,7 +548,7 @@ func (h *handler) handleLokiTail(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	conn, err := websocket.Accept(w, r, lokiTailAcceptOptions)
+	conn, err := websocket.Accept(w, r, tailAcceptOptions(h.tailOriginPatterns))
 	if err != nil {
 		return
 	}
