@@ -334,16 +334,15 @@ func (s *Server) readReservedBody(
 		return nil, reservation, rejectReason, nil
 	}
 
-	// One byte past the limit is read so that an oversized body is detected
-	// rather than silently truncated.
-	readCeiling := maxBytes + 1
-
-	// A declared length is reserved with one byte of slack, so the terminal
-	// read that observes EOF has somewhere to land and an honest client passes
-	// through the budget exactly once.
+	// A declared length is reserved exactly, never rounded up. Config
+	// validation permits max_envelope_bytes to equal the inflight budgets
+	// precisely so an envelope at the size limit is servable, so reserving even
+	// one byte more would refuse the largest envelope the configuration
+	// explicitly allows. Overflow past the limit is instead detected with a
+	// one-byte probe that needs no reservation at all.
 	initial := int64(ingestReadChunkBytes)
 	if declaredLength > 0 {
-		initial = min(declaredLength+1, readCeiling)
+		initial = min(declaredLength, maxBytes)
 	}
 
 	reservation, rejectReason = s.budget.reserve(projectID, initial)
@@ -361,11 +360,36 @@ func (s *Server) readReservedBody(
 
 	for {
 		if int64(len(buf)) == reserved {
-			// The reservation is exhausted, so claim more before reading on.
-			if reserved >= readCeiling {
-				break
+			// The reservation is full. Probe a single byte off-reservation to
+			// learn whether the body actually continues before claiming more:
+			// a body that ends exactly at its declared length must not reserve
+			// past it, which is what lets max_envelope_bytes equal the inflight
+			// budgets. One byte in flight per connection is not amplifiable.
+			var probe [1]byte
+			read, readErr := body.Read(probe[:])
+			if read == 0 {
+				if readErr != nil {
+					if errors.Is(readErr, io.EOF) {
+						break
+					}
+					reservation.release()
+					return nil, nil, "", readErr
+				}
+				emptyReads++
+				if emptyReads >= maxEmptyReads {
+					reservation.release()
+					return nil, nil, "", io.ErrNoProgress
+				}
+				continue
 			}
-			want := min(reserved+ingestReadChunkBytes, readCeiling)
+
+			// The body continues, so it is either larger than it declared or
+			// had no declared length at all.
+			if reserved >= maxBytes {
+				reservation.release()
+				return nil, nil, "", protocol.ErrEnvelopeTooLarge
+			}
+			want := min(reserved+ingestReadChunkBytes, maxBytes)
 			if rejectReason = reservation.grow(want); rejectReason != "" {
 				reservation.release()
 				return nil, nil, rejectReason, nil
@@ -374,7 +398,9 @@ func (s *Server) readReservedBody(
 
 			grown := make([]byte, len(buf), reserved)
 			copy(grown, buf)
-			buf = grown
+			buf = append(grown, probe[0])
+			emptyReads = 0
+			continue
 		}
 
 		read, readErr := body.Read(buf[len(buf):reserved])
@@ -397,6 +423,8 @@ func (s *Server) readReservedBody(
 		emptyReads = 0
 	}
 
+	// Oversized bodies are caught by the probe above; this is a guard against a
+	// reader that overfilled the buffer it was given.
 	if int64(len(buf)) > maxBytes {
 		reservation.release()
 		return nil, nil, "", protocol.ErrEnvelopeTooLarge

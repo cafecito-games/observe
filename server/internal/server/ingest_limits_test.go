@@ -445,3 +445,78 @@ func TestIngestDishonestContentLengthStaysBounded(t *testing.T) {
 		"a lying Content-Length must not let the body outrun the budget")
 	assert.Zero(t, srv.budget.inflightBytes(), "the reservation must be released on refusal")
 }
+
+// buildExactSizeLogEnvelope builds a valid log envelope of exactly size bytes,
+// padding the log body to make up the difference. Implicit newline framing is
+// used so the item header carries no length whose digit count would shift as
+// the padding changes.
+func buildExactSizeLogEnvelope(t *testing.T, size int) []byte {
+	t.Helper()
+
+	const header = `{"event_id":"a0b1c2d3e4f506172839405162738495"}`
+	const itemHeader = `{"type":"log"}`
+	const payloadPrefix = `{"items":[{"body":"`
+	const payloadSuffix = `"}]}`
+
+	// header \n itemHeader \n payloadPrefix <pad> payloadSuffix \n
+	fixed := len(header) + 1 + len(itemHeader) + 1 + len(payloadPrefix) + len(payloadSuffix) + 1
+	require.Greater(t, size, fixed, "requested size must leave room for the envelope framing")
+
+	var envelope bytes.Buffer
+	envelope.WriteString(header + "\n" + itemHeader + "\n" + payloadPrefix)
+	envelope.Write(bytes.Repeat([]byte("p"), size-fixed))
+	envelope.WriteString(payloadSuffix + "\n")
+
+	require.Len(t, envelope.Bytes(), size)
+	return envelope.Bytes()
+}
+
+// TestIngestAcceptsEnvelopeAtExactSizeLimit covers the guarantee config
+// validation exists to provide. max_envelope_bytes is allowed to equal the
+// inflight budgets precisely so that an envelope at the size limit is
+// servable, so rounding the reservation up by even one byte would refuse the
+// largest envelope the configuration explicitly permits — and refuse it as
+// capacity exhaustion on a completely idle server.
+func TestIngestAcceptsEnvelopeAtExactSizeLimit(t *testing.T) {
+	t.Parallel()
+
+	const limit = 16 << 20
+	cfg := newTestConfig(t)
+	cfg.Server.MaxEnvelopeBytes = limit
+	cfg.Server.MaxInflightBytes = limit
+	cfg.Server.MaxProjectInflightBytes = limit
+	cfg.Server.MaxAttachmentsTotalBytes = limit
+	cfg.Storage.MaxQueuedBytes = limit
+	// The shared test config carries unrelated gaps, such as an unset alert
+	// notifier type; what matters here is that equality between the envelope
+	// size limit and the inflight budgets draws no objection of its own.
+	if validationErr := cfg.Validate(); validationErr != nil {
+		for _, forbidden := range []string{
+			"max_envelope_bytes", "max_inflight_bytes",
+			"max_project_inflight_bytes", "max_queued_bytes",
+		} {
+			require.NotContainsf(t, validationErr.Error(), forbidden,
+				"equal limits must be accepted, but validation objected to %s", forbidden)
+		}
+	}
+
+	srv, _ := startTestServer(t, cfg)
+
+	body := buildExactSizeLogEnvelope(t, limit)
+	request := httptest.NewRequest(http.MethodPost, "/api/1/envelope/?sentry_key=key-primary", bytes.NewReader(body))
+	require.Equal(t, int64(limit), request.ContentLength)
+	recorder := httptest.NewRecorder()
+	srv.ingestHandler().ServeHTTP(recorder, request)
+
+	assert.Equal(t, http.StatusOK, recorder.Code,
+		"an envelope at exactly max_envelope_bytes must be served, not refused")
+	assert.Zero(t, srv.budget.rejectionCounts()[rejectReasonGlobalBytes])
+	assert.Zero(t, srv.budget.rejectionCounts()[rejectReasonProjectBytes])
+
+	// One byte more is still refused, as too large rather than as capacity.
+	oversized := append(buildExactSizeLogEnvelope(t, limit), 'x')
+	request = httptest.NewRequest(http.MethodPost, "/api/1/envelope/?sentry_key=key-primary", bytes.NewReader(oversized))
+	recorder = httptest.NewRecorder()
+	srv.ingestHandler().ServeHTTP(recorder, request)
+	assert.Equal(t, http.StatusRequestEntityTooLarge, recorder.Code)
+}

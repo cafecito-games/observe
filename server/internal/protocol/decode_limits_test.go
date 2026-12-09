@@ -120,3 +120,68 @@ func TestDecodeBatchAllocationStaysBounded(t *testing.T) {
 		"decoding allocated %d MiB for a %d MiB payload; the batch is being materialized before the record budget is applied",
 		allocated>>20, len(body)>>20)
 }
+
+// buildDuplicateItemsEnvelope repeats the "items" member of one log payload.
+// Duplicate object keys are legal JSON, so this is a payload a peer can
+// actually send, not a malformed one.
+func buildDuplicateItemsEnvelope(members, recordsPerMember int) []byte {
+	var payload strings.Builder
+	payload.WriteByte('{')
+	for member := range members {
+		if member > 0 {
+			payload.WriteByte(',')
+		}
+		payload.WriteString(`"items":[`)
+		for record := range recordsPerMember {
+			if record > 0 {
+				payload.WriteByte(',')
+			}
+			payload.WriteString(`{"body":""}`)
+		}
+		payload.WriteByte(']')
+	}
+	payload.WriteByte('}')
+
+	body := payload.String()
+	var envelope bytes.Buffer
+	envelope.WriteString(`{"event_id":"a0b1c2d3e4f506172839405162738495"}` + "\n")
+	fmt.Fprintf(&envelope, `{"type":"log","length":%d}`+"\n", len(body))
+	envelope.WriteString(body)
+	envelope.WriteByte('\n')
+	return envelope.Bytes()
+}
+
+// TestDecodeRecordBudgetSurvivesDuplicateItemsMembers covers the way a
+// per-member element counter can be reset to restore the very expansion the
+// record budget prevents. Each repeated "items" array stays within the
+// allowance on its own while the decoder appends all of them to one slice, so
+// the budget has to count across the whole payload rather than per member.
+func TestDecodeRecordBudgetSurvivesDuplicateItemsMembers(t *testing.T) {
+	project := config.ProjectConfig{ID: "1", Slug: "test", PublicKeys: []string{"key-primary"}}
+	limits := EnvelopeLimits{MaxItems: 1024, MaxRecords: 20000, MaxAttachmentsTotalBytes: 20 << 20}
+
+	// Every array is exactly at the allowance, so a per-member counter would
+	// admit all of them.
+	const members = 80
+	body := buildDuplicateItemsEnvelope(members, limits.MaxRecords)
+	require.Less(t, len(body), 20<<20,
+		"the payload must stay inside max_envelope_bytes for the finding to apply")
+
+	var before, after runtime.MemStats
+	runtime.GC()
+	runtime.ReadMemStats(&before)
+
+	_, err := DecodeEnvelope(project, body, "", 20<<20, 1<<20, limits)
+
+	runtime.ReadMemStats(&after)
+	require.ErrorIs(t, err, ErrTooManyRecords)
+
+	allocated := after.TotalAlloc - before.TotalAlloc
+	budget := uint64(4 * len(body))
+	t.Logf("%d duplicate members of %d records in a %d MiB payload allocated %d MiB (ceiling %d MiB)",
+		members, limits.MaxRecords, len(body)>>20, allocated>>20, budget>>20)
+
+	assert.Lessf(t, allocated, budget,
+		"decoding allocated %d MiB for a %d MiB payload; the record budget is being reset per items member",
+		allocated>>20, len(body)>>20)
+}

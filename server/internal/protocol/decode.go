@@ -281,6 +281,11 @@ func streamBatchItems(payload []byte, what string, allowance int, visit func(*js
 		return fmt.Errorf("%w: %s payload: expected an object", ErrInvalidEnvelope, what)
 	}
 
+	// Cumulative across the whole payload, not per member: duplicate keys are
+	// legal JSON, so a payload repeating "items" would otherwise get a fresh
+	// allowance for each copy while the visitor kept appending to one slice.
+	count := 0
+
 	for decoder.More() {
 		keyToken, err := decoder.Token()
 		if err != nil {
@@ -308,7 +313,6 @@ func streamBatchItems(payload []byte, what string, allowance int, visit func(*js
 			return fmt.Errorf("%w: %s payload: expected 'items' to be an array", ErrInvalidEnvelope, what)
 		}
 
-		count := 0
 		for decoder.More() {
 			count++
 			if allowance >= 0 && count > allowance {
