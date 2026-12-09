@@ -903,6 +903,14 @@ func TestGitHub_StaticYAMLAndHeadlessPATModes(t *testing.T) {
 		t.Cleanup(func() { _ = srvB.Shutdown(context.Background()) })
 		baseURLB := "http://" + srvB.QueryAddr()
 
+		// First request after restart is GET /v1/projects/1/github — must already reflect startup reconciliation.
+		resp, body = doGitHubHTTP(t, httpClient, http.MethodGet, baseURLB+"/v1/projects/1/github", cfgB.Server.QueryToken, nil)
+		require.Equal(t, http.StatusOK, resp.StatusCode)
+		var linkB model.ProjectGitHubLink
+		require.NoError(t, json.Unmarshal(body, &linkB))
+		assert.Equal(t, "cafecito-games/observe", linkB.Repo)
+		assert.Zero(t, linkB.InstallationID, "stale App A installation_id must be cleared at server startup")
+
 		resp, body = doGitHubHTTP(t, httpClient, http.MethodGet, baseURLB+"/v1/integrations/github/status", cfgB.Server.QueryToken, nil)
 		require.Equal(t, http.StatusOK, resp.StatusCode)
 		var statusB model.GitHubStatus
@@ -918,13 +926,6 @@ func TestGitHub_StaticYAMLAndHeadlessPATModes(t *testing.T) {
 
 		_, err = srvB.ResolveGitHubFilingAuth(context.Background(), model.GitHubActorServer, "1")
 		require.ErrorIs(t, err, ErrGitHubNotConnected)
-
-		resp, body = doGitHubHTTP(t, httpClient, http.MethodGet, baseURLB+"/v1/projects/1/github", cfgB.Server.QueryToken, nil)
-		require.Equal(t, http.StatusOK, resp.StatusCode)
-		var linkB model.ProjectGitHubLink
-		require.NoError(t, json.Unmarshal(body, &linkB))
-		assert.Equal(t, "cafecito-games/observe", linkB.Repo)
-		assert.Zero(t, linkB.InstallationID, "stale App A installation_id must be cleared on project link")
 	})
 
 	t.Run("query_auth none keeps GitHub write endpoints authenticated", func(t *testing.T) {

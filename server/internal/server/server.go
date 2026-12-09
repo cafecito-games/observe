@@ -249,6 +249,10 @@ func (s *Server) Start(ctx context.Context) error {
 		}
 	}
 
+	if _, err := s.resolveGitHubApp(ctx); err != nil {
+		return fmt.Errorf("reconcile github app configuration: %w", err)
+	}
+
 	ingestAddr := s.cfg.Server.IngestAddr
 	if ingestAddr == "" {
 		ingestAddr = config.DefaultIngestAddr
