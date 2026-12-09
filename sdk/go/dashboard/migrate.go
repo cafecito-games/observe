@@ -133,7 +133,7 @@ func (r *MigrationRegistry) Migrate(doc Document) (Document, error) {
 // migration chain before validation, decodes strictly into Dashboard
 // (rejecting unknown fields), and runs fail-closed validation.
 func (r *MigrationRegistry) DecodeMigrateAndValidate(raw []byte) (Dashboard, error) {
-	doc, err := decodeDocument(raw)
+	doc, err := DecodeDocument(raw)
 	if err != nil {
 		return Dashboard{}, err
 	}
@@ -165,6 +165,13 @@ func (r *MigrationRegistry) DecodeMigrateAndValidate(raw []byte) (Dashboard, err
 	return board, nil
 }
 
+// Validate checks board fail-closed against this registry's latest supported
+// version, rather than the package-wide LatestVersion, so a caller holding a
+// registry validates against the same ceiling it migrates to.
+func (r *MigrationRegistry) Validate(board Dashboard) error {
+	return board.validateWithMaxVersion(r.latestVersion)
+}
+
 // Migrate runs the default server migration chain over doc.
 func Migrate(doc Document) (Document, error) {
 	return defaultMigrations.Migrate(doc)
@@ -176,7 +183,11 @@ func DecodeMigrateAndValidate(raw []byte) (Dashboard, error) {
 	return defaultMigrations.DecodeMigrateAndValidate(raw)
 }
 
-func decodeDocument(raw []byte) (Document, error) {
+// DecodeDocument parses raw JSON into the untyped document representation,
+// decoding numbers as json.Number so a caller can inspect a document's version
+// without a float round trip. It rejects anything that is not a single JSON
+// object.
+func DecodeDocument(raw []byte) (Document, error) {
 	trimmed := bytes.TrimSpace(raw)
 	if len(trimmed) == 0 {
 		return nil, errors.New("dashboard JSON document is empty")

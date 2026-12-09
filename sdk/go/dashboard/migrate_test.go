@@ -8,6 +8,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"regexp"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -290,4 +291,55 @@ func TestMigrationRegistryValidationAndStepErrors(t *testing.T) {
 	_, err = wrongVersionRegistry.Migrate(Document{"version": 1})
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "unexpected version 5")
+}
+
+func TestDecodeDocumentExposesTheUntypedDocument(t *testing.T) {
+	doc, err := DecodeDocument([]byte(`{"version": 2, "dashboard": "probe"}`))
+	require.NoError(t, err)
+	assert.Equal(t, "probe", doc["dashboard"])
+
+	// Numbers decode as json.Number so a caller can inspect a version without
+	// a float round trip.
+	number, ok := doc["version"].(json.Number)
+	require.True(t, ok, "version should decode as json.Number, got %T", doc["version"])
+	assert.Equal(t, "2", number.String())
+
+	for _, invalid := range []string{``, `   `, `[]`, `{`, `{} {}`} {
+		_, err := DecodeDocument([]byte(invalid))
+		assert.Error(t, err, "input %q must be rejected", invalid)
+	}
+}
+
+func TestMigrationRegistryValidateUsesItsOwnVersionCeiling(t *testing.T) {
+	board := validBaseDashboard()
+	board.Version = 2
+
+	registry, err := NewMigrationRegistry(1, nil)
+	require.NoError(t, err)
+	err = registry.Validate(board)
+	require.Error(t, err, "version 2 exceeds a registry whose latest version is 1")
+	var unsupported *UnsupportedVersionError
+	require.ErrorAs(t, err, &unsupported)
+	assert.Equal(t, 1, unsupported.MaxVersion)
+
+	tolerant, err := NewMigrationRegistry(3, map[int]MigrationFunc{
+		1: func(previous Document) (Document, error) { return previous, nil },
+		2: func(previous Document) (Document, error) { return previous, nil },
+	})
+	require.NoError(t, err)
+	require.NoError(t, tolerant.Validate(board), "version 2 is within a registry whose latest version is 3")
+}
+
+func TestNamePatternIsThePatternIsValidDashboardNameEnforces(t *testing.T) {
+	assert.Equal(t, `^[a-z0-9][a-z0-9_-]{0,63}$`, NamePattern)
+
+	compiled, err := regexp.Compile(NamePattern)
+	require.NoError(t, err)
+	for _, name := range []string{"checkout-health", "a", "a_b-9"} {
+		assert.True(t, compiled.MatchString(name))
+		assert.True(t, IsValidDashboardName(name))
+	}
+	for _, name := range []string{"", "-leading", "Upper", "has space"} {
+		assert.Equal(t, compiled.MatchString(name), IsValidDashboardName(name), "disagreement on %q", name)
+	}
 }

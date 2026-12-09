@@ -23,6 +23,10 @@ func (e *UnsupportedVersionError) Error() string {
 // ValidationError describes a single validation failure at a specific location
 // in a dashboard document.
 type ValidationError struct {
+	// File names the document this finding came from. The server validates a
+	// submitted payload and leaves it empty; a caller that loads boards from
+	// disk sets it, so the message names the file to fix.
+	File        string `json:"file,omitempty"`
 	SectionID   string `json:"section_id,omitempty"`
 	RowIndex    *int   `json:"row_index,omitempty"`
 	WidgetIndex *int   `json:"widget_index,omitempty"`
@@ -34,12 +38,12 @@ type ValidationError struct {
 // Error formats the validation error with section id, row index, widget index,
 // and field when present.
 func (e ValidationError) Error() string {
-	return formatFinding(e.SectionID, e.RowIndex, e.WidgetIndex, e.Field, e.Message)
+	return formatFinding(e.File, e.SectionID, e.RowIndex, e.WidgetIndex, e.Field, e.Message)
 }
 
 // formatFinding renders the location of a validation error or warning followed
 // by its message.
-func formatFinding(sectionID string, rowIndex, widgetIndex *int, field, message string) string {
+func formatFinding(file, sectionID string, rowIndex, widgetIndex *int, field, message string) string {
 	var location []string
 	if sectionID != "" {
 		location = append(location, fmt.Sprintf("section %q", sectionID))
@@ -52,16 +56,22 @@ func formatFinding(sectionID string, rowIndex, widgetIndex *int, field, message 
 	}
 
 	prefix := strings.Join(location, " ")
+	var detail string
 	switch {
 	case prefix != "" && field != "":
-		return fmt.Sprintf("%s (%s): %s", prefix, field, message)
+		detail = fmt.Sprintf("%s (%s): %s", prefix, field, message)
 	case prefix != "":
-		return fmt.Sprintf("%s: %s", prefix, message)
+		detail = fmt.Sprintf("%s: %s", prefix, message)
 	case field != "":
-		return fmt.Sprintf("%s: %s", field, message)
+		detail = fmt.Sprintf("%s: %s", field, message)
 	default:
-		return message
+		detail = message
 	}
+
+	if file != "" {
+		return fmt.Sprintf("%s: %s", file, detail)
+	}
+	return detail
 }
 
 // Unwrap returns the underlying sentinel or typed cause when present.
@@ -81,6 +91,18 @@ func (e ValidationErrors) Error() string {
 	return strings.Join(lines, "\n")
 }
 
+// WithFile returns a copy of the findings with file set on each one, so a
+// caller that validated a document loaded from disk can report which file to
+// fix without re-implementing the message format.
+func (e ValidationErrors) WithFile(file string) ValidationErrors {
+	located := make(ValidationErrors, len(e))
+	for index, finding := range e {
+		finding.File = file
+		located[index] = finding
+	}
+	return located
+}
+
 // Unwrap exposes each individual ValidationError to errors.Is and errors.As.
 func (e ValidationErrors) Unwrap() []error {
 	errs := make([]error, len(e))
@@ -95,6 +117,8 @@ func (e ValidationErrors) Unwrap() []error {
 // and reports only genuine errors, while Lint reports conventions a board is
 // free to ignore.
 type ValidationWarning struct {
+	// File names the document this warning came from; see ValidationError.File.
+	File        string `json:"file,omitempty"`
 	SectionID   string `json:"section_id,omitempty"`
 	RowIndex    *int   `json:"row_index,omitempty"`
 	WidgetIndex *int   `json:"widget_index,omitempty"`
@@ -106,7 +130,7 @@ type ValidationWarning struct {
 // field when present. A warning is deliberately not an error: nothing should
 // be able to return one where a validation failure is expected.
 func (w ValidationWarning) String() string {
-	return formatFinding(w.SectionID, w.RowIndex, w.WidgetIndex, w.Field, w.Message)
+	return formatFinding(w.File, w.SectionID, w.RowIndex, w.WidgetIndex, w.Field, w.Message)
 }
 
 // ValidationWarnings collects every advisory finding in a dashboard document.
