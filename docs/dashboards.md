@@ -565,7 +565,8 @@ Validation runs fail-closed both locally (`observe dashboards validate`) and on 
   `rate` may be stacked; `p50`, `p90`, `p95`, `p99`, `avg`, `min`, `max`, and `last` are rejected.
 - **Strict widget-type enumeration.** Any `type` outside the 16 types listed above is rejected
   rather than silently skipped.
-- **Strict field decoding.** Unknown YAML or JSON keys anywhere in the document fail validation.
+- **Strict YAML and JSON decoding.** Unknown keys, duplicate mapping keys, non-mapping roots, and
+  multi-document YAML (`---`) fail validation with file, line, and column diagnostics.
 - **Query names cannot contain hyphens.** `dashboard` names and `sections[].id` match
   `^[a-z0-9][a-z0-9_-]{0,63}$`, while `variables[].name` and `queries` keys match
   `^[A-Za-z_][A-Za-z0-9_]{0,63}$` so they can be parsed cleanly inside `$name` and `formula`
@@ -590,37 +591,52 @@ diagnostics on stderr.
 
 ### Local validation (`validate`)
 
-`observe dashboards validate --file <path>` (or `-f <path>`) runs **100% offline** with no server
-URL or token required. `<path>` may be a single YAML file or a directory of `*.yaml` files. It
-checks YAML syntax, unknown fields, duplicate dashboard names across files, variable and query
-references, formulas, row spans, widget constraints, and the `log_stream` cap, reporting every error
-with its file, section, row, and widget.
+`observe dashboards validate --file <path>` (shorthand `-f <path>`, required) runs **100%
+offline** with no server URL, token, or network access required. `<path>` may be a single YAML file
+or a directory of `*.yaml` files (loaded in lexicographical filename order; missing paths and empty
+directories fail closed). It checks YAML syntax, duplicate mapping keys, unknown fields, duplicate
+dashboard names across files, variable and query references, formulas, row spans, widget
+constraints, and the `log_stream` cap, reporting every error with its file, section, row, and
+widget.
 
 ### Applying files and directories (`apply`)
 
-- **Single file:** `observe dashboards apply --file dashboards/checkout.yaml` validates locally,
-  compiles the YAML to JSON, fetches the current revision (if the board already exists), and submits
+```sh
+observe dashboards apply --file dashboards/checkout.yaml [--dry-run]
+observe dashboards apply --file dashboards/              [--prune] [--dry-run] [--yes]
+```
+
+- **Single file:** `observe dashboards apply --file dashboards/checkout.yaml` (shorthand `-f`)
+  validates locally, compiles the YAML to JSON, reads the current revision via
+  `GET /v1/dashboards/{name}` (omitting `revision` when creating a new board), and submits
   `PUT /v1/dashboards/{name}`.
 - **Dry run (`--dry-run`):** validates locally and sends `?dry_run=true` to preview the server diff
-  (sections/widgets added, removed, or changed) without writing anything.
+  (sections and widgets added, removed, or changed) — plus any boards that `--prune` would delete —
+  without writing or deleting anything.
 - **Directory apply is not atomic:** Passing a directory (`--file dashboards/`) validates every
-  `*.yaml` file locally before making any network call, then applies each board sequentially. If a
-  later board fails (for example on a `409 Conflict` or network error), earlier boards remain
-  applied and the CLI reports both applied and unapplied boards.
+  `*.yaml` file locally before making any network call, then submits each board sequentially in
+  lexicographical filename order. If a later board fails (for example on a `409 Conflict`, `422`
+  validation error, or network error), earlier boards remain applied, pruning is skipped, and the
+  CLI reports both applied and unapplied boards (or previewed and unpreviewed boards during
+  `--dry-run`).
 - **Pruning (`--prune`):**
 
   > **Warning: `--prune` deletes published dashboards.** Passing `--prune` with `apply` deletes
   > every published dashboard on the server whose name is **not** present in the submitted file or
-  > directory. Always inspect the deletions with `--dry-run` first. Missing paths, empty
-  > directories, or invalid files fail closed before any deletion runs.
+  > directory, after all submitted boards succeed. Always inspect deletions with `--dry-run` first.
+  > Missing paths, empty directories, or invalid files fail closed offline before any network call
+  > or deletion runs. In a non-`--dry-run` run with boards to delete, `--prune` lists the boards
+  > first and requires `--yes` (`-y`), `--json` (for non-interactive callers), or interactive TTY
+  > confirmation.
 
 ### Optimistic concurrency (`revision` and `409 Conflict`)
 
 Every stored dashboard carries a monotonic integer `revision`. `GET /v1/dashboards/{name}` returns
-it and `PUT /v1/dashboards/{name}` echoes it. If another client (such as someone editing on an iPad
-or a concurrent CI run) modified the board since the CLI read it, the server rejects the write with
-**`409 Conflict`** carrying the current `revision`, `updated_at`, and `updated_by`. The CLI does
-not silently retry or overwrite conflicting changes.
+it and `PUT /v1/dashboards/{name}` echoes it (omitted only when creating a new dashboard). If
+another client (such as someone editing on an iPad or a concurrent CI run) modified the board since
+the CLI read it, the server rejects the write with **`409 Conflict`** carrying the current
+`revision`, `updated_at`, and `updated_by`. The CLI exits non-zero without silently retrying or
+overwriting conflicting changes.
 
 ### Inspecting and deleting published boards
 
@@ -628,11 +644,14 @@ not silently retry or overwrite conflicting changes.
 observe dashboards list
 observe dashboards get    checkout-health
 observe dashboards get    checkout-health --yaml
-observe dashboards delete checkout-health
+observe dashboards delete checkout-health [--yes]
 ```
 
-- `get <name> --yaml` renders a stored board back into canonical YAML. This is a **one-way
-  projection**, not a byte-for-byte round-trip: comments and original key ordering are not stored on
-  the server, though the projected YAML validates and can be re-applied cleanly.
+- `list` prints stored dashboards sorted by name (`NAME`, `TITLE`, `PROJECT`, `REVISION`,
+  `WIDGETS`, `UPDATED`, `UPDATED_BY`), or JSON with `--json`.
+- `get <name> --yaml` renders a stored board back into canonical YAML (`--yaml` and `--json` are
+  mutually exclusive). This is a **one-way projection**, not a byte-for-byte round-trip: comments
+  and original formatting are not stored on the server, though the projected YAML validates offline
+  and re-applies to an identical stored document.
 - `delete <name>` permanently deletes the published board from the server (deletion does not take a
-  revision).
+  revision). Interactive TTY confirmation on stderr is required unless `--yes` (`-y`) is passed.
