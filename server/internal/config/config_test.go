@@ -347,14 +347,12 @@ alerts:
 	gameAlerts := cfg.Alerts.Notifiers["game-alerts"]
 	assert.Equal(t, "vox", gameAlerts.Type)
 	assert.Equal(t, "webhook", gameAlerts.Mode)
-	assert.Equal(t, DefaultVoxBin, gameAlerts.VoxBin)
 	assert.Equal(t, "https://discord.com/api/webhooks/game/1", gameAlerts.WebhookURL)
 	assert.True(t, gameAlerts.Default)
 
 	infraCritical := cfg.Alerts.Notifiers["infra-critical"]
 	assert.Equal(t, "vox", infraCritical.Type)
 	assert.Equal(t, "bot", infraCritical.Mode)
-	assert.Equal(t, DefaultVoxBin, infraCritical.VoxBin)
 	assert.Equal(t, "bot-secret-token", infraCritical.BotToken)
 	assert.Equal(t, "1234567890", infraCritical.ChannelID)
 	assert.False(t, infraCritical.Default)
@@ -402,7 +400,6 @@ alerts:
 	assert.True(t, dest.Default)
 	assert.Equal(t, "vox", dest.Type)
 	assert.Equal(t, "webhook", dest.Mode)
-	assert.Equal(t, DefaultVoxBin, dest.VoxBin)
 	assert.Equal(t, "https://discord.com/api/webhooks/default/1", dest.WebhookURL)
 	assert.Equal(t, dest, cfg.Alerts.Notifier)
 	assert.Equal(t, "default", cfg.Alerts.Rules[0].Notify)
@@ -1154,4 +1151,129 @@ projects:
 	_, err := Parse([]byte(yamlData), nil)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "server.max_symcache_bytes cannot be negative")
+}
+
+// vox_bin was removed when Discord delivery moved in-process. Strict decoding
+// turns a leftover setting into a named startup error rather than silently
+// ignoring a field an operator still believes is wired up.
+func TestParse_RejectsRemovedVoxBinField(t *testing.T) {
+	yamlData := `
+server:
+  query_token: static-secret
+projects:
+  - id: "1"
+    public_keys: ["k1"]
+alerts:
+  notifier:
+    type: vox
+    mode: webhook
+    vox_bin: /usr/local/bin/vox
+    webhook_url: https://discord.com/api/webhooks/123456789012345678/token
+`
+
+	_, err := Parse([]byte(yamlData), func(string) string { return "" })
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "vox_bin")
+}
+
+// The reference OpenTofu deployment renders alerts.notifiers and alerts.rules with
+// yamlencode, which quotes every mapping key and routes each credential through an
+// environment variable. Strict decoding makes that rendering a contract, so this
+// pins the exact shape deploy/tofu produces (see
+// deploy/tofu/modules/linode_observe/tests/linode_observe.tftest.hcl).
+func TestParse_AcceptsTofuRenderedAlertsBlock(t *testing.T) {
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	require.NoError(t, err)
+	derBytes, err := x509.MarshalPKCS8PrivateKey(key)
+	require.NoError(t, err)
+	signingKeyPEM := string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: derBytes}))
+	// docker run --env-file is line-oriented, so the template escapes the PEM's
+	// newlines; the server must accept that single-line form.
+	escapedSigningKeyPEM := strings.ReplaceAll(strings.TrimSpace(signingKeyPEM), "\n", `\n`)
+	require.NotContains(t, escapedSigningKeyPEM, "\n")
+
+	env := map[string]string{
+		"OBSERVE_QUERY_TOKEN":    "query-token",
+		"OBSERVE_PROJECT_KEY_1":  "project-key-1",
+		"OBSERVE_ALERT_SECRET_1": "https://discord.com/api/webhooks/123456789012345678/webhook-token",
+		"OBSERVE_ALERT_SECRET_2": "discord-bot-token",
+		"OBSERVE_ALERT_SECRET_3": signingKeyPEM,
+	}
+
+	yamlData := `"alerts":
+  "eval_interval": "15s"
+  "notifiers":
+    "game-alerts":
+      "default": true
+      "mode": "webhook"
+      "type": "vox"
+      "webhook_url_env": "OBSERVE_ALERT_SECRET_1"
+    "infra-critical":
+      "bot_token_env": "OBSERVE_ALERT_SECRET_2"
+      "channel_id": "123456789012345678"
+      "default": false
+      "mode": "bot"
+      "type": "vox"
+    "ios-oncall":
+      "bundle_id": "com.cafecito.observe"
+      "default": false
+      "key_id": "ABC123DEF0"
+      "signing_key_env": "OBSERVE_ALERT_SECRET_3"
+      "team_id": "TEAM123456"
+      "type": "apns"
+  "rules":
+  - "agg": "max"
+    "for": "5m"
+    "id": "host-disk-full"
+    "metric": "host.disk.utilization"
+    "notify": "infra-critical"
+    "op": ">"
+    "project": "infrastructure"
+    "repeat_interval": "1h"
+    "severity": "critical"
+    "threshold": 90
+    "type": "metric_threshold"
+    "window": "5m"
+"projects":
+- "id": "1"
+  "public_keys_env":
+  - "OBSERVE_PROJECT_KEY_1"
+  "slug": "infrastructure"
+  "strip_ip": true
+"server":
+  "ingest_addr": "127.0.0.1:8080"
+  "query_addr": "127.0.0.1:8081"
+  "query_token_env": "OBSERVE_QUERY_TOKEN"
+"storage":
+  "data_dir": "/var/lib/observe"
+  "flush_interval": "500ms"
+  "max_series_per_project": 50000
+  "retention_days": 14
+`
+
+	cfg, err := Parse([]byte(yamlData), func(key string) string { return env[key] })
+	require.NoError(t, err)
+	require.NoError(t, cfg.Validate())
+
+	require.Len(t, cfg.Alerts.Notifiers, 3)
+	assert.Equal(t, 15*time.Second, cfg.Alerts.EvalInterval)
+
+	gameAlerts := cfg.Alerts.Notifiers["game-alerts"]
+	assert.Equal(t, "vox", gameAlerts.Type)
+	assert.Equal(t, "webhook", gameAlerts.Mode)
+	assert.True(t, gameAlerts.Default)
+	assert.Equal(t, env["OBSERVE_ALERT_SECRET_1"], gameAlerts.WebhookURL)
+
+	infraCritical := cfg.Alerts.Notifiers["infra-critical"]
+	assert.Equal(t, "bot", infraCritical.Mode)
+	assert.Equal(t, "123456789012345678", infraCritical.ChannelID)
+	assert.Equal(t, "discord-bot-token", infraCritical.BotToken)
+
+	iosOncall := cfg.Alerts.Notifiers["ios-oncall"]
+	assert.Equal(t, "apns", iosOncall.Type)
+	assert.Equal(t, "ABC123DEF0", iosOncall.KeyID)
+
+	require.Len(t, cfg.Alerts.Rules, 1)
+	assert.Equal(t, "host-disk-full", cfg.Alerts.Rules[0].ID)
+	assert.Equal(t, "infra-critical", cfg.Alerts.Rules[0].Notify)
 }

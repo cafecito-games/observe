@@ -38,7 +38,6 @@ const (
 	DefaultFlushInterval          = 500 * time.Millisecond
 	DefaultAlertEvalInterval      = 15 * time.Second
 	DefaultRepeatInterval         = time.Hour
-	DefaultVoxBin                 = "vox"
 	DefaultNotifierName           = "default"
 	DefaultAPNsProductionEndpoint = "https://api.push.apple.com"
 	DefaultAPNsSandboxEndpoint    = "https://api.sandbox.push.apple.com"
@@ -338,7 +337,6 @@ type AlertsConfig struct {
 type NotifierConfig struct {
 	Type               string `yaml:"type"`                // vox | apns | noop
 	Mode               string `yaml:"mode"`                // webhook | bot
-	VoxBin             string `yaml:"vox_bin"`             // binary name or path
 	WebhookURL         string `yaml:"webhook_url"`         // direct override (tests)
 	WebhookURLEnv      string `yaml:"webhook_url_env"`     // env var carrying DISCORD_WEBHOOK_URL
 	BotToken           string `yaml:"bot_token"`           // direct override (tests)
@@ -1073,7 +1071,6 @@ func NormalizeCertFingerprint(raw string) (string, error) {
 func applyNotifierDefaults(notifier *NotifierConfig, lookupEnv func(string) string, defaultType string) {
 	notifier.Type = strings.ToLower(strings.TrimSpace(notifier.Type))
 	notifier.Mode = strings.TrimSpace(notifier.Mode)
-	notifier.VoxBin = strings.TrimSpace(notifier.VoxBin)
 	notifier.WebhookURL = strings.TrimSpace(notifier.WebhookURL)
 	notifier.WebhookURLEnv = strings.TrimSpace(notifier.WebhookURLEnv)
 	notifier.BotToken = strings.TrimSpace(notifier.BotToken)
@@ -1096,9 +1093,6 @@ func applyNotifierDefaults(notifier *NotifierConfig, lookupEnv func(string) stri
 	case "vox":
 		if notifier.Mode == "" {
 			notifier.Mode = "webhook"
-		}
-		if notifier.VoxBin == "" {
-			notifier.VoxBin = DefaultVoxBin
 		}
 		if notifier.WebhookURL == "" && notifier.WebhookURLEnv != "" {
 			notifier.WebhookURL = strings.TrimSpace(lookupEnv(notifier.WebhookURLEnv))

@@ -231,3 +231,67 @@ variable "archive_require_before_delete" {
   type        = bool
   default     = true
 }
+
+variable "alerts_eval_interval" {
+  description = "Alert rule evaluation interval."
+  type        = string
+  default     = "15s"
+}
+
+variable "alert_notifiers" {
+  description = <<-EOT
+    Alert notification destinations keyed by name, rendered into alerts.notifiers in
+    observe.yaml. Exactly one destination must set default = true. Credentials are supplied
+    separately in alert_notifier_secrets and reach the server as environment variables, never
+    inline in observe.yaml. Leave empty to deploy without alerting.
+  EOT
+  type = map(object({
+    type       = optional(string, "vox")
+    mode       = optional(string, "webhook")
+    channel_id = optional(string, "")
+    default    = optional(bool, false)
+    key_id     = optional(string, "")
+    team_id    = optional(string, "")
+    bundle_id  = optional(string, "")
+  }))
+  default = {}
+
+  validation {
+    condition     = alltrue([for name in keys(var.alert_notifiers) : can(regex("^[a-z0-9][a-z0-9_-]{0,63}$", name))])
+    error_message = "alert notifier names must match ^[a-z0-9][a-z0-9_-]{0,63}$."
+  }
+
+  validation {
+    condition     = alltrue([for notifier in values(var.alert_notifiers) : contains(["vox", "apns", "noop"], notifier.type)])
+    error_message = "alert notifier type must be vox, apns, or noop."
+  }
+
+  validation {
+    condition = alltrue([
+      for notifier in values(var.alert_notifiers) :
+      notifier.type != "vox" || contains(["webhook", "bot"], notifier.mode)
+    ])
+    error_message = "vox alert notifiers must use mode webhook or bot."
+  }
+}
+
+variable "alert_notifier_secrets" {
+  description = <<-EOT
+    Credential per alert notifier, keyed exactly like the vox and apns entries in
+    alert_notifiers: the Discord webhook URL in webhook mode, the Discord bot token in bot
+    mode, or the APNs .p8 PEM private key for an apns destination.
+  EOT
+  type        = map(string)
+  default     = {}
+  sensitive   = true
+}
+
+variable "alert_rules" {
+  description = <<-EOT
+    Operator-owned alert rules rendered into alerts.rules in observe.yaml. Each entry is an
+    alert rule object as documented in server/configs/example.yaml; the server validates rule
+    shape fail-closed at startup.
+  EOT
+  type        = any
+  default     = []
+}

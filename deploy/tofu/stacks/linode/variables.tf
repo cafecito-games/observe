@@ -163,3 +163,36 @@ variable "archive_require_before_delete" {
   type    = bool
   default = true
 }
+
+variable "alerts_eval_interval" {
+  description = "Alert rule evaluation interval."
+  type        = string
+  default     = "15s"
+}
+
+variable "alert_notifiers" {
+  description = "Alert notification destinations keyed by name. Exactly one must set default = true. Empty deploys without alerting."
+  type = map(object({
+    type       = optional(string, "vox")
+    mode       = optional(string, "webhook")
+    channel_id = optional(string, "")
+    default    = optional(bool, false)
+    key_id     = optional(string, "")
+    team_id    = optional(string, "")
+    bundle_id  = optional(string, "")
+  }))
+  default = {}
+}
+
+variable "alert_notifier_secrets" {
+  description = "Credential per vox or apns alert notifier: Discord webhook URL, Discord bot token, or APNs .p8 PEM key."
+  type        = map(string)
+  default     = {}
+  sensitive   = true
+}
+
+variable "alert_rules" {
+  description = "Operator-owned alert rules rendered into alerts.rules in observe.yaml."
+  type        = any
+  default     = []
+}

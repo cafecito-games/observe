@@ -33,7 +33,7 @@ func TestNewNotifierRegistry(t *testing.T) {
 				"game-alerts": {
 					Type:       "vox",
 					Mode:       "webhook",
-					WebhookURL: "https://discord.example/game",
+					WebhookURL: testWebhookURL,
 					Default:    true,
 				},
 				"infra-critical": {
@@ -65,7 +65,7 @@ func TestNewNotifierRegistry(t *testing.T) {
 		assert.Equal(t, "game-alerts", resolved)
 		voxDefault, isVox := n.(*VoxNotifier)
 		require.True(t, isVox)
-		assert.Equal(t, "https://discord.example/game", voxDefault.cfg.WebhookURL)
+		assert.Equal(t, testWebhookURL, voxDefault.cfg.WebhookURL)
 
 		// Explicit named destination resolves to its own notifier.
 		n, resolved, ok = reg.Resolve("infra-critical")
@@ -95,7 +95,7 @@ func TestNewNotifierRegistry(t *testing.T) {
 				"game-alerts": {
 					Type:       "vox",
 					Mode:       "webhook",
-					WebhookURL: "https://discord.example/game",
+					WebhookURL: testWebhookURL,
 					Default:    true,
 				},
 				"ios-oncall": {
@@ -255,9 +255,9 @@ alerts:
 			{
 				name: "singular notifier conflicts with notifiers map",
 				cfg: config.AlertsConfig{
-					Notifier: config.NotifierConfig{Type: "vox", WebhookURL: "https://a"},
+					Notifier: config.NotifierConfig{Type: "vox", WebhookURL: testWebhookURL},
 					Notifiers: map[string]config.NotifierConfig{
-						"default": {Type: "vox", WebhookURL: "https://b", Default: true},
+						"default": {Type: "vox", WebhookURL: testWebhookURL + "2", Default: true},
 					},
 				},
 				wantErr: "conflicts",

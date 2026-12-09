@@ -33,6 +33,19 @@ matching `^[a-z0-9][a-z0-9_-]{0,63}$`. Every secret stays in an environment vari
 Exactly **one** destination must carry `default: true`. Startup fails closed if zero or more than
 one destination is marked default, or if a referenced secret environment variable is unset or empty.
 
+Observe also resolves each Discord destination's credential while it builds notifiers at startup, so
+a webhook URL that is missing or is not a Discord webhook URL, a missing bot token, a bot-mode
+destination without `channel_id`, or an unsupported `mode` refuses to boot. Alert delivery problems
+surface before the deployment is live rather than on every notification once an alert finally fires.
+
+> **Delivery runs in-process.** Both `mode: webhook` and `mode: bot` post to Discord's REST API
+> directly from `observe-server` using the
+> [`vox` client library](https://github.com/cafecito-games/vox), so no `vox` binary needs to be
+> installed and alerting works unchanged in the distroless container image. Bot mode is HTTP-only
+> and never opens a Discord Gateway session. Embeds are clipped to Discord's documented limits and
+> markdown in field values is escaped, because alert summaries and group keys carry untrusted
+> telemetry such as captured issue titles and metric label values.
+
 <!-- example-operator-config:start -->
 ```yaml
 server:

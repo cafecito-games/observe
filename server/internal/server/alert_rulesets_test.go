@@ -144,7 +144,6 @@ func newRuleSetTestServer(t *testing.T, mutate func(*config.Config)) (*Server, *
 			BotToken:    "super-secret-bot-token",
 			BotTokenEnv: "DISCORD_INFRA_BOT_TOKEN",
 			ChannelID:   "123456789012345678",
-			VoxBin:      "/usr/local/bin/custom-vox",
 		},
 	}
 	if mutate != nil {
@@ -697,7 +696,7 @@ func TestAlertNotifiersEndpointRedactsSecrets(t *testing.T) {
 	require.Equal(t, http.StatusOK, rec.Code)
 
 	rawBody := rec.Body.String()
-	// Assert no secrets, env var names, channel IDs, or vox_bin paths appear in the response.
+	// Assert no secrets, env var names, or channel IDs appear in the response.
 	forbidden := []string{
 		"https://discord.com/api/webhooks/999/super-secret-webhook",
 		"super-secret-webhook",
@@ -705,11 +704,9 @@ func TestAlertNotifiersEndpointRedactsSecrets(t *testing.T) {
 		"super-secret-bot-token",
 		"DISCORD_INFRA_BOT_TOKEN",
 		"123456789012345678",
-		"/usr/local/bin/custom-vox",
 		"webhook_url",
 		"bot_token",
 		"channel_id",
-		"vox_bin",
 	}
 	for _, needle := range forbidden {
 		assert.NotContains(t, rawBody, needle, "response leaked %q", needle)

@@ -169,3 +169,193 @@ run "project_ids_must_be_unique" {
 
   expect_failures = [check.project_ids_are_unique]
 }
+
+run "alerting_is_absent_until_notifiers_are_declared" {
+  command = plan
+
+  assert {
+    condition     = !strcontains(local.observe_config, "alerts")
+    error_message = "observe.yaml must declare no alerts block when no notifier is configured."
+  }
+}
+
+run "alert_notifiers_and_rules_render_with_env_backed_credentials" {
+  command = plan
+
+  variables {
+    alert_notifiers = {
+      game-alerts = {
+        type    = "vox"
+        mode    = "webhook"
+        default = true
+      }
+      infra-critical = {
+        type       = "vox"
+        mode       = "bot"
+        channel_id = "123456789012345678"
+      }
+      ios-oncall = {
+        type      = "apns"
+        key_id    = "ABC123DEF0"
+        team_id   = "TEAM123456"
+        bundle_id = "com.cafecito.observe"
+      }
+    }
+    alert_notifier_secrets = {
+      game-alerts    = "https://discord.com/api/webhooks/123456789012345678/webhook-token"
+      infra-critical = "discord-bot-token"
+      ios-oncall     = "-----BEGIN PRIVATE KEY-----\nkey\n-----END PRIVATE KEY-----"
+    }
+    alert_rules = [
+      {
+        id              = "host-disk-full"
+        type            = "metric_threshold"
+        severity        = "critical"
+        project         = "infrastructure"
+        metric          = "host.disk.utilization"
+        agg             = "max"
+        window          = "5m"
+        op              = ">"
+        threshold       = 90
+        for             = "5m"
+        repeat_interval = "1h"
+        notify          = "infra-critical"
+      },
+    ]
+  }
+
+  assert {
+    condition = alltrue([
+      strcontains(local.observe_config, "\"alerts\":"),
+      strcontains(local.observe_config, "\"eval_interval\": \"15s\""),
+      strcontains(local.observe_config, "host-disk-full"),
+      strcontains(local.observe_config, "\"channel_id\": \"123456789012345678\""),
+    ])
+    error_message = "observe.yaml must render the alerts block with its notifiers and operator rules."
+  }
+
+  assert {
+    condition = alltrue([
+      strcontains(local.observe_config, "\"webhook_url_env\": \"OBSERVE_ALERT_SECRET_1\""),
+      strcontains(local.observe_config, "\"bot_token_env\": \"OBSERVE_ALERT_SECRET_2\""),
+      strcontains(local.observe_config, "\"signing_key_env\": \"OBSERVE_ALERT_SECRET_3\""),
+    ])
+    error_message = "alert credentials must be referenced through environment variables."
+  }
+
+  assert {
+    condition = alltrue([
+      !strcontains(local.observe_config, "webhook-token"),
+      !strcontains(local.observe_config, "discord-bot-token"),
+      !strcontains(local.observe_config, "BEGIN PRIVATE KEY"),
+    ])
+    error_message = "observe.yaml must never inline a Discord or APNs credential."
+  }
+
+  assert {
+    condition = alltrue([
+      strcontains(nonsensitive(output.cloud_init_user_data), "OBSERVE_ALERT_SECRET_1"),
+      strcontains(nonsensitive(output.cloud_init_user_data), "OBSERVE_ALERT_SECRET_3"),
+    ])
+    error_message = "alert credentials must reach the host through the root-only environment file."
+  }
+
+  # docker run --env-file is line-oriented, so a multiline APNs PEM must be
+  # written as a single line of literal \n escapes or the key is truncated.
+  assert {
+    condition     = strcontains(nonsensitive(local.observe_env), "OBSERVE_ALERT_SECRET_3=-----BEGIN PRIVATE KEY-----\\nkey\\n-----END PRIVATE KEY-----")
+    error_message = "a multiline APNs signing key must be escaped onto a single environment-file line."
+  }
+
+  assert {
+    condition = length([
+      for line in split("\n", nonsensitive(local.observe_env)) : line if line != ""
+    ]) == 8
+    error_message = "every observe.env entry must occupy exactly one line."
+  }
+}
+
+run "alert_notifiers_require_exactly_one_default" {
+  command = plan
+
+  variables {
+    alert_notifiers = {
+      game-alerts    = { type = "vox", mode = "webhook", default = true }
+      infra-critical = { type = "vox", mode = "webhook", default = true }
+    }
+    alert_notifier_secrets = {
+      game-alerts    = "https://discord.com/api/webhooks/1/a"
+      infra-critical = "https://discord.com/api/webhooks/2/b"
+    }
+  }
+
+  expect_failures = [check.exactly_one_default_alert_notifier]
+}
+
+run "alert_notifier_secrets_must_cover_every_notifier" {
+  command = plan
+
+  variables {
+    alert_notifiers = {
+      game-alerts = { type = "vox", mode = "webhook", default = true }
+    }
+    alert_notifier_secrets = {}
+  }
+
+  expect_failures = [
+    check.alert_notifier_secrets_match_notifiers,
+    check.alert_notifier_secrets_are_present,
+  ]
+}
+
+run "vox_bot_notifiers_must_declare_a_channel" {
+  command = plan
+
+  variables {
+    alert_notifiers = {
+      infra-critical = { type = "vox", mode = "bot", default = true }
+    }
+    alert_notifier_secrets = {
+      infra-critical = "discord-bot-token"
+    }
+  }
+
+  expect_failures = [check.vox_bot_notifiers_have_channel_id]
+}
+
+run "discord_credentials_must_be_single_line" {
+  command = plan
+
+  variables {
+    alert_notifiers = {
+      game-alerts = { type = "vox", mode = "webhook", default = true }
+    }
+    alert_notifier_secrets = {
+      game-alerts = "https://discord.com/api/webhooks/1/a\ntrailing"
+    }
+  }
+
+  expect_failures = [check.vox_notifier_secrets_are_single_line]
+}
+
+run "alert_rules_must_route_to_a_declared_notifier" {
+  command = plan
+
+  variables {
+    alert_notifiers = {
+      game-alerts = { type = "vox", mode = "webhook", default = true }
+    }
+    alert_notifier_secrets = {
+      game-alerts = "https://discord.com/api/webhooks/1/a"
+    }
+    alert_rules = [
+      {
+        id     = "typo-destination"
+        type   = "new_issue"
+        notify = "does-not-exist"
+      },
+    ]
+  }
+
+  expect_failures = [check.alert_rules_reference_known_notifiers]
+}

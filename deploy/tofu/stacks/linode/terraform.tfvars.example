@@ -26,6 +26,48 @@ projects = {
   }
 }
 
+# Alerting is off until at least one notifier is declared. Exactly one must be
+# default. Delivery is in-process, so no vox binary is needed on the host.
+alerts_eval_interval = "15s"
+
+alert_notifiers = {
+  oncall = {
+    type    = "vox"
+    mode    = "webhook"
+    default = true
+  }
+  # infra-bot = {
+  #   type       = "vox"
+  #   mode       = "bot"
+  #   channel_id = "replace-with-discord-channel-id"
+  # }
+  # ios-oncall = {
+  #   type      = "apns"
+  #   key_id    = "replace-with-apns-key-id"
+  #   team_id   = "replace-with-apple-team-id"
+  #   bundle_id = "com.example.observe"
+  # }
+}
+
+# Operator-owned rules. Submitted rule sets are additive and never touch these.
+alert_rules = [
+  {
+    id              = "host-disk-full"
+    type            = "metric_threshold"
+    severity        = "critical"
+    project         = "infrastructure"
+    metric          = "host.disk.utilization"
+    agg             = "max"
+    window          = "5m"
+    group_by        = ["server_id"]
+    op              = ">"
+    threshold       = 90
+    for             = "5m"
+    repeat_interval = "1h"
+    notify_resolved = true
+  },
+]
+
 # Supply these through Boveda, another secret manager, or TF_VAR_* rather than
 # committing real values to a tfvars file. Sensitive values still enter state.
 root_pass   = "replace-with-random-root-password"
@@ -33,4 +75,10 @@ query_token = "replace-with-at-least-32-random-characters"
 project_keys = {
   infrastructure = "replace-with-32-character-public-key"
   application    = "replace-with-32-character-public-key"
+}
+
+# One credential per vox or apns notifier, keyed exactly like alert_notifiers:
+# a Discord webhook URL, a Discord bot token, or an APNs .p8 PEM key.
+alert_notifier_secrets = {
+  oncall = "https://discord.com/api/webhooks/replace/with-real-webhook"
 }
