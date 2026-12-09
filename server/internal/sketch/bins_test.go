@@ -7,6 +7,7 @@ import (
 	"encoding/binary"
 	"math"
 	"math/rand/v2"
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -522,7 +523,7 @@ func TestDDSketchDistributionInvalidInternalStateFailsClosed(t *testing.T) {
 func TestDDSketchUnmarshalBinaryRejectsCorruptBoundsAndKeys(t *testing.T) {
 	t.Parallel()
 
-	encodeRaw := func(minVal, maxVal float64, zeroCount uint64, posKey int32, posCount uint64) []byte {
+	encodeRawFull := func(minVal, maxVal float64, zeroCount uint64, posBins map[int32]uint64, negBins map[int32]uint64) []byte {
 		buf := []byte{binaryVersion, flagHasValues}
 		var floatBuf [8]byte
 		binary.LittleEndian.PutUint64(floatBuf[:], math.Float64bits(minVal))
@@ -530,14 +531,29 @@ func TestDDSketchUnmarshalBinaryRejectsCorruptBoundsAndKeys(t *testing.T) {
 		binary.LittleEndian.PutUint64(floatBuf[:], math.Float64bits(maxVal))
 		buf = append(buf, floatBuf[:]...)
 		buf = binary.AppendUvarint(buf, zeroCount)
-		if posCount > 0 {
-			buf = binary.AppendUvarint(buf, 1)
-			buf = binary.AppendVarint(buf, int64(posKey))
-			buf = binary.AppendUvarint(buf, posCount)
-		} else {
-			buf = binary.AppendUvarint(buf, 0)
+		appendMap := func(m map[int32]uint64) {
+			buf = binary.AppendUvarint(buf, uint64(len(m)))
+			if len(m) == 0 {
+				return
+			}
+			keys := make([]int32, 0, len(m))
+			for key := range m {
+				keys = append(keys, key)
+			}
+			slices.Sort(keys)
+			var prevKey int32
+			for index, key := range keys {
+				if index == 0 {
+					buf = binary.AppendVarint(buf, int64(key))
+				} else {
+					buf = binary.AppendUvarint(buf, uint64(int64(key)-int64(prevKey)))
+				}
+				buf = binary.AppendUvarint(buf, m[key])
+				prevKey = key
+			}
 		}
-		buf = binary.AppendUvarint(buf, 0) // negBins
+		appendMap(posBins)
+		appendMap(negBins)
 		return buf
 	}
 
@@ -546,13 +562,19 @@ func TestDDSketchUnmarshalBinaryRejectsCorruptBoundsAndKeys(t *testing.T) {
 		data []byte
 	}{
 		{name: "trailing bytes on empty sketch", data: []byte{binaryVersion, 0, 0x42}},
-		{name: "NaN min bound", data: encodeRaw(math.NaN(), 1.0, 0, 0, 1)},
-		{name: "Inf max bound", data: encodeRaw(1.0, math.Inf(1), 0, 0, 1)},
-		{name: "min greater than max", data: encodeRaw(10.0, 1.0, 0, 0, 1)},
-		{name: "positive bin key beyond maxVal", data: encodeRaw(1.0, 1.0, 0, 500, 1)},
-		{name: "positive bin key below minBinIndex", data: encodeRaw(1.0, 1.0, 0, minBinIndex-1, 1)},
-		{name: "zero bin outside positive bounds", data: encodeRaw(1.0, 2.0, 1, 0, 1)},
-		{name: "total count overflow", data: encodeRaw(0.0, 1.0, math.MaxInt64, 0, 1)},
+		{name: "NaN min bound", data: encodeRawFull(math.NaN(), 1.0, 0, map[int32]uint64{0: 1}, nil)},
+		{name: "Inf max bound", data: encodeRawFull(1.0, math.Inf(1), 0, map[int32]uint64{0: 1}, nil)},
+		{name: "min greater than max", data: encodeRawFull(10.0, 1.0, 0, map[int32]uint64{0: 1}, nil)},
+		{name: "positive bin key beyond maxVal", data: encodeRawFull(1.0, 1.0, 0, map[int32]uint64{500: 1}, nil)},
+		{name: "positive bin key below minBinIndex", data: encodeRawFull(1.0, 1.0, 0, map[int32]uint64{minBinIndex - 1: 1}, nil)},
+		{name: "zero bin outside positive bounds", data: encodeRawFull(1.0, 2.0, 1, map[int32]uint64{valueIndex(2.0): 1}, nil)},
+		{name: "total count overflow", data: encodeRawFull(0.0, 1.0, math.MaxInt64, map[int32]uint64{0: 1}, nil)},
+		{name: "positive max bound missing corresponding bin", data: encodeRawFull(1.0, 1.0, 0, map[int32]uint64{valueIndex(0.5): 1}, nil)},
+		{name: "positive range missing max bin", data: encodeRawFull(1.0, 10.0, 0, map[int32]uint64{valueIndex(1.0): 1}, nil)},
+		{name: "negative min bound missing corresponding bin", data: encodeRawFull(-1.0, -1.0, 0, nil, map[int32]uint64{valueIndex(0.5): 1})},
+		{name: "observed min in zero bucket without zero count", data: encodeRawFull(0.0, 10.0, 0, map[int32]uint64{valueIndex(10.0): 1}, nil)},
+		{name: "observed max in zero bucket without zero count", data: encodeRawFull(-10.0, 0.0, 0, nil, map[int32]uint64{valueIndex(10.0): 1})},
+		{name: "mixed sign bounds missing negative min bin", data: encodeRawFull(-10.0, 10.0, 0, map[int32]uint64{valueIndex(10.0): 1}, nil)},
 	}
 
 	for _, tc := range cases {

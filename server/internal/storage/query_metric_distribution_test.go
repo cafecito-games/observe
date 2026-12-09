@@ -716,6 +716,60 @@ func TestQueryMetricDistributionFailsClosedOnCorruptOrMissingSketches(t *testing
 		assert.Contains(t, err.Error(), "does not match bucket count")
 	})
 
+	t.Run("zero-count bucket with missing or empty sketch fails closed alongside valid row", func(t *testing.T) {
+		t.Parallel()
+
+		emptyBytes, err := sketch.New().MarshalBinary()
+		require.NoError(t, err)
+
+		for _, tc := range []struct {
+			name   string
+			sketch any
+		}{
+			{name: "null sketch", sketch: nil},
+			{name: "encoded empty sketch", sketch: emptyBytes},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
+				store := openTestStore(t, nil)
+				ingestDistributionSamples(t, store, []model.MetricSample{
+					{
+						Timestamp: base,
+						ProjectID: "1",
+						Name:      "rpc.latency_ms",
+						Type:      model.MetricTypeDistribution,
+						Value:     15.0,
+					},
+					{
+						Timestamp: base.Add(10 * time.Second),
+						ProjectID: "1",
+						Name:      "rpc.latency_ms",
+						Type:      model.MetricTypeDistribution,
+						Value:     25.0,
+					},
+				})
+
+				db, err := store.getOrOpenWritePartition(day)
+				require.NoError(t, err)
+				_, err = db.Exec(
+					`UPDATE metric_buckets_10s SET count = 0, sketch = ? WHERE bucket_ts = ?`,
+					tc.sketch, (base.Add(10*time.Second).Unix()/10)*10,
+				)
+				require.NoError(t, err)
+
+				res, err := store.QueryMetricDistribution(ctx, model.MetricDistributionQuery{
+					Project: "1",
+					Name:    "rpc.latency_ms",
+					From:    base.Add(-time.Minute),
+					To:      base.Add(time.Minute),
+				})
+				require.Error(t, err)
+				assert.Nil(t, res)
+				assert.Contains(t, err.Error(), "non-positive count")
+			})
+		}
+	})
+
 	t.Run("corrupt sketch bytes in 1m rollup table fails closed", func(t *testing.T) {
 		t.Parallel()
 		store := openTestStore(t, nil)

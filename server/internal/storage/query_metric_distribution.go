@@ -162,30 +162,11 @@ func (s *Store) QueryMetricDistribution(
 				if scanErr := rows.Scan(&seriesID, &bucketTS, &count, &sketchBlob); scanErr != nil {
 					return scanErr
 				}
-				if count < 0 {
+				if count <= 0 {
 					return fmt.Errorf(
-						"metric distribution bucket in %s (series_id=%d, bucket_ts=%d): negative count %d",
+						"metric distribution bucket in %s (series_id=%d, bucket_ts=%d): non-positive count %d",
 						table, seriesID, bucketTS, count,
 					)
-				}
-				if count == 0 {
-					if len(sketchBlob) == 0 {
-						continue
-					}
-					decoded := sketch.New()
-					if unmarshalErr := decoded.UnmarshalBinary(sketchBlob); unmarshalErr != nil {
-						return fmt.Errorf(
-							"metric distribution bucket in %s (series_id=%d, bucket_ts=%d): decode sketch: %w",
-							table, seriesID, bucketTS, unmarshalErr,
-						)
-					}
-					if decoded.Count() != 0 {
-						return fmt.Errorf(
-							"metric distribution bucket in %s (series_id=%d, bucket_ts=%d): zero bucket count with sketch count %d",
-							table, seriesID, bucketTS, decoded.Count(),
-						)
-					}
-					continue
 				}
 
 				meta, ok := seriesByID[seriesID]

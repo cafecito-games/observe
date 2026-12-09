@@ -169,30 +169,50 @@ func binUpperMagnitude(index int32) float64 {
 }
 
 func validateBinKeys(minVal, maxVal float64, zeroCount int64, posBins, negBins map[int32]int64) error {
+	minInZero := minVal > -minIndexableValue && minVal < minIndexableValue
+	maxInZero := maxVal > -minIndexableValue && maxVal < minIndexableValue
+	if (minInZero || maxInZero) && zeroCount <= 0 {
+		return fmt.Errorf("observed bound in zero bucket without zero count [%v, %v]", minVal, maxVal)
+	}
 	if zeroCount > 0 && (minVal >= minIndexableValue || maxVal <= -minIndexableValue) {
 		return fmt.Errorf("zero bin outside observed bounds [%v, %v]", minVal, maxVal)
 	}
-	if len(posBins) > 0 {
-		if maxVal < minIndexableValue {
-			return fmt.Errorf("positive bins with max %v", maxVal)
-		}
+
+	if maxVal >= minIndexableValue {
 		maxPosKey := valueIndex(maxVal)
+		if posBins[maxPosKey] <= 0 {
+			return fmt.Errorf("missing positive bin for observed max %v (key %d)", maxVal, maxPosKey)
+		}
+		minAllowedPosKey := minBinIndex
+		if minVal >= minIndexableValue {
+			minAllowedPosKey = valueIndex(minVal)
+		}
 		for key := range posBins {
-			if key < minBinIndex || key > maxPosKey {
-				return fmt.Errorf("positive bin key %d outside [%d, %d]", key, minBinIndex, maxPosKey)
+			if key < minAllowedPosKey || key > maxPosKey {
+				return fmt.Errorf("positive bin key %d outside [%d, %d]", key, minAllowedPosKey, maxPosKey)
 			}
 		}
+	} else if len(posBins) > 0 {
+		return fmt.Errorf("positive bins with max %v", maxVal)
 	}
-	if len(negBins) > 0 {
-		if minVal > -minIndexableValue {
-			return fmt.Errorf("negative bins with min %v", minVal)
-		}
+
+	if minVal <= -minIndexableValue {
 		maxNegKey := valueIndex(-minVal)
+		if negBins[maxNegKey] <= 0 {
+			return fmt.Errorf("missing negative bin for observed min %v (key %d)", minVal, maxNegKey)
+		}
+		minAllowedNegKey := minBinIndex
+		if maxVal <= -minIndexableValue {
+			minAllowedNegKey = valueIndex(-maxVal)
+		}
 		for key := range negBins {
-			if key < minBinIndex || key > maxNegKey {
-				return fmt.Errorf("negative bin key %d outside [%d, %d]", key, minBinIndex, maxNegKey)
+			if key < minAllowedNegKey || key > maxNegKey {
+				return fmt.Errorf("negative bin key %d outside [%d, %d]", key, minAllowedNegKey, maxNegKey)
 			}
 		}
+	} else if len(negBins) > 0 {
+		return fmt.Errorf("negative bins with min %v", minVal)
 	}
+
 	return nil
 }
