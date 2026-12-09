@@ -595,6 +595,7 @@ func TestQueryOpenAPIMigratedOperations(t *testing.T) {
 		{method: http.MethodGet, path: "/v1/metrics/names", operationID: "listMetricNames"},
 		{method: http.MethodGet, path: "/v1/metrics/query", operationID: "queryMetrics"},
 		{method: http.MethodGet, path: "/v1/metrics/distribution", operationID: "getMetricDistribution", tag: "Metrics"},
+		{method: http.MethodPost, path: "/v1/metrics/batch", operationID: "batchQueryMetrics", tag: "Metrics"},
 		{method: http.MethodGet, path: "/v1/logs", operationID: "queryLogs"},
 		{method: http.MethodGet, path: "/v1/issues", operationID: "listIssues"},
 		{method: http.MethodGet, path: "/v1/issues/{group_id}", operationID: "getIssue"},
@@ -780,6 +781,29 @@ func TestQueryOpenAPIMigratedOperations(t *testing.T) {
 	assert.NotContains(t, distParameters, "agg")
 	assert.NotContains(t, distParameters, "buckets")
 	assert.NotContains(t, distParameters, "bounds")
+
+	batchPathItem := spec.Paths["/v1/metrics/batch"].Post
+	require.NotNil(t, batchPathItem)
+	require.NotNil(t, batchPathItem.RequestBody)
+	assert.True(t, batchPathItem.RequestBody.Required)
+	batchReqSchema := spec.Components.Schemas.SchemaFromRef("#/components/schemas/BatchMetricsRequest")
+	require.NotNil(t, batchReqSchema)
+	assert.Equal(t, false, batchReqSchema.AdditionalProperties)
+	assert.ElementsMatch(t, []string{"from", "to", "queries"}, batchReqSchema.Required)
+	batchQuerySchema := spec.Components.Schemas.SchemaFromRef("#/components/schemas/BatchMetricQuery")
+	require.NotNil(t, batchQuerySchema)
+	assert.Equal(t, false, batchQuerySchema.AdditionalProperties)
+	assert.NotContains(t, batchQuerySchema.Properties, "top")
+	batchFormulaSchema := spec.Components.Schemas.SchemaFromRef("#/components/schemas/BatchMetricFormula")
+	require.NotNil(t, batchFormulaSchema)
+	assert.Equal(t, false, batchFormulaSchema.AdditionalProperties)
+	batchPointSchema := spec.Components.Schemas.SchemaFromRef("#/components/schemas/BatchMetricPoint")
+	require.NotNil(t, batchPointSchema)
+	assert.True(t, batchPointSchema.Properties["value"].Nullable)
+	batchSeriesSchema := spec.Components.Schemas.SchemaFromRef("#/components/schemas/BatchMetricSeries")
+	require.NotNil(t, batchSeriesSchema)
+	assert.True(t, batchSeriesSchema.Properties["value"].Nullable)
+	assert.True(t, batchSeriesSchema.Properties["previous_value"].Nullable)
 
 	logsPathItem := spec.Paths["/v1/logs"].Get
 	require.NotNil(t, logsPathItem)

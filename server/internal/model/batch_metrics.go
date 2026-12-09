@@ -4,6 +4,7 @@
 package model
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"math"
@@ -205,26 +206,26 @@ type BatchMetricFormula struct {
 // A nil Value encodes an explicit gap (missing operand, runtime division by zero,
 // or non-finite arithmetic), never zero or NaN.
 type BatchMetricPoint struct {
-	Timestamp time.Time `json:"timestamp"`
-	Value     *float64  `json:"value"`
+	Timestamp time.Time `json:"timestamp" doc:"UTC-aligned bucket timestamp."`
+	Value     *float64  `json:"value" nullable:"true" doc:"Evaluated bucket value, or null for an explicit gap (missing operand, runtime division by zero, or non-finite arithmetic)."`
 }
 
 // BatchMetricSeries represents one aligned series in either series or scalar
 // output form. Labels is omitted for ungrouped series.
 type BatchMetricSeries struct {
-	Labels           map[string]string  `json:"labels,omitempty"`
-	Points           []BatchMetricPoint `json:"points,omitempty"`
-	Value            *float64           `json:"value,omitempty"`
+	Labels           map[string]string  `json:"labels,omitempty" doc:"Optional grouped dimension labels (omitted for ungrouped series)."`
+	Points           []BatchMetricPoint `json:"points,omitempty" doc:"Ordered UTC-aligned bucket points (present when output is series)."`
+	Value            *float64           `json:"value,omitempty" nullable:"true" doc:"Evaluated scalar value, or null for an explicit gap (present when output is scalar)."`
 	HasValue         bool               `json:"-"`
-	PreviousValue    *float64           `json:"previous_value,omitempty"`
+	PreviousValue    *float64           `json:"previous_value,omitempty" nullable:"true" doc:"Previous-window scalar value, or null for an explicit gap (present when output is scalar with compare=previous_window)."`
 	HasPreviousValue bool               `json:"-"`
 }
 
 type batchMetricSeriesWire struct {
-	Labels        map[string]string  `json:"labels,omitempty"`
-	Points        []BatchMetricPoint `json:"points,omitempty"`
-	Value         json.RawMessage    `json:"value,omitempty"`
-	PreviousValue json.RawMessage    `json:"previous_value,omitempty"`
+	Labels        map[string]string   `json:"labels,omitempty"`
+	Points        *[]BatchMetricPoint `json:"points,omitempty"`
+	Value         json.RawMessage     `json:"value,omitempty"`
+	PreviousValue json.RawMessage     `json:"previous_value,omitempty"`
 }
 
 // MarshalJSON encodes BatchMetricSeries with explicit JSON null for scalar gaps
@@ -241,7 +242,7 @@ func (s BatchMetricSeries) MarshalJSON() ([]byte, error) {
 				Value:     sanitizeFloatPtr(point.Value),
 			}
 		}
-		wire.Points = points
+		wire.Points = &points
 	}
 	if s.HasValue {
 		encoded, err := marshalNullableFloat(s.Value)
@@ -267,13 +268,20 @@ func (s *BatchMetricSeries) UnmarshalJSON(data []byte) error {
 	if err := json.Unmarshal(data, &wire); err != nil {
 		return err
 	}
+	var points []BatchMetricPoint
+	if wire.Points != nil {
+		points = *wire.Points
+		if points == nil {
+			points = []BatchMetricPoint{}
+		}
+	}
 	*s = BatchMetricSeries{
 		Labels: wire.Labels,
-		Points: wire.Points,
+		Points: points,
 	}
 	if len(wire.Value) > 0 {
 		s.HasValue = true
-		if string(wire.Value) != "null" {
+		if !bytes.Equal(bytes.TrimSpace(wire.Value), []byte("null")) {
 			var parsed float64
 			if err := json.Unmarshal(wire.Value, &parsed); err != nil {
 				return err
@@ -283,7 +291,7 @@ func (s *BatchMetricSeries) UnmarshalJSON(data []byte) error {
 	}
 	if len(wire.PreviousValue) > 0 {
 		s.HasPreviousValue = true
-		if string(wire.PreviousValue) != "null" {
+		if !bytes.Equal(bytes.TrimSpace(wire.PreviousValue), []byte("null")) {
 			var parsed float64
 			if err := json.Unmarshal(wire.PreviousValue, &parsed); err != nil {
 				return err
@@ -320,27 +328,27 @@ func marshalNullableFloat(value *float64) (json.RawMessage, error) {
 // BatchQueryResult holds one normalized operand query returned when
 // IncludeQueries is true.
 type BatchQueryResult struct {
-	Name   string              `json:"name"`
-	Output BatchMetricOutput   `json:"output"`
-	Series []BatchMetricSeries `json:"series"`
+	Name   string              `json:"name" doc:"Declared leaf query name."`
+	Output BatchMetricOutput   `json:"output" enum:"series" doc:"Result output shape (always series for leaf queries)."`
+	Series []BatchMetricSeries `json:"series" doc:"Ordered leaf query series (empty array when no samples match)."`
 }
 
 // BatchFormulaResult holds the deterministic evaluated result of one declared
 // formula. PreviousFrom and PreviousTo are populated when Compare is
 // previous_window.
 type BatchFormulaResult struct {
-	Name         string              `json:"name"`
-	Output       BatchMetricOutput   `json:"output"`
-	Series       []BatchMetricSeries `json:"series"`
-	PreviousFrom *time.Time          `json:"previous_from,omitempty"`
-	PreviousTo   *time.Time          `json:"previous_to,omitempty"`
+	Name         string              `json:"name" doc:"Declared formula name."`
+	Output       BatchMetricOutput   `json:"output" enum:"series,scalar" doc:"Result output shape (series or scalar)."`
+	Series       []BatchMetricSeries `json:"series" doc:"Ordered evaluated formula series (empty array when no samples match)."`
+	PreviousFrom *time.Time          `json:"previous_from,omitempty" doc:"Inclusive start timestamp of the previous comparison window (present when compare=previous_window)."`
+	PreviousTo   *time.Time          `json:"previous_to,omitempty" doc:"Exclusive end timestamp of the previous comparison window (present when compare=previous_window)."`
 }
 
 // BatchMetricsResult is the response envelope for a bounded batch metrics execution.
 type BatchMetricsResult struct {
-	From     time.Time            `json:"from"`
-	To       time.Time            `json:"to"`
-	Step     time.Duration        `json:"step"`
-	Formulas []BatchFormulaResult `json:"formulas"`
-	Queries  []BatchQueryResult   `json:"queries,omitempty"`
+	From     time.Time            `json:"from" doc:"Resolved inclusive query window start timestamp."`
+	To       time.Time            `json:"to" doc:"Resolved inclusive query window end timestamp."`
+	Step     time.Duration        `json:"step" doc:"Resolved bucket aggregation step in nanoseconds (matching GET /v1/metrics/query)."`
+	Formulas []BatchFormulaResult `json:"formulas" doc:"Ordered evaluated formula results (empty array when no formulas were declared)."`
+	Queries  []BatchQueryResult   `json:"queries,omitempty" doc:"Ordered normalized leaf query results (present only when include_queries is true)."`
 }

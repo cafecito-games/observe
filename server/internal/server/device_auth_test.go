@@ -9,6 +9,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -252,15 +253,24 @@ func TestDeviceAuthMiddlewareGrantAndRouteMatrix(t *testing.T) {
 		assert.Equal(t, expectedDetail, problem.Detail)
 	}
 
+	batchBody := fmt.Sprintf(
+		`{"from":%q,"to":%q,"step":"1m","queries":[{"name":"tick","metric":"game.tick.ms"}],"formulas":[{"name":"double_tick","expression":"tick * 2"}]}`,
+		now.Add(-5*time.Minute).Format(time.RFC3339),
+		now.Add(5*time.Minute).Format(time.RFC3339),
+	)
+
 	queryRoutes := []struct {
-		name string
-		path string
+		name   string
+		method string
+		path   string
+		body   string
 	}{
 		{name: "stats", path: "/v1/stats"},
 		{name: "projects", path: "/v1/projects"},
 		{name: "metrics names", path: "/v1/metrics/names"},
 		{name: "metrics query", path: "/v1/metrics/query?name=game.tick.ms"},
 		{name: "metrics distribution", path: "/v1/metrics/distribution?name=game.tick.distribution_ms"},
+		{name: "metrics batch", method: http.MethodPost, path: "/v1/metrics/batch", body: batchBody},
 		{name: "logs", path: "/v1/logs"},
 		{name: "issues list", path: "/v1/issues"},
 		{name: "issue get", path: "/v1/issues/" + groupID},
@@ -275,14 +285,18 @@ func TestDeviceAuthMiddlewareGrantAndRouteMatrix(t *testing.T) {
 
 	t.Run("all read endpoints accept query token or device with query grant and reject missing query grant with 403", func(t *testing.T) {
 		for _, route := range queryRoutes {
+			method := route.method
+			if method == "" {
+				method = http.MethodGet
+			}
 			for _, allowedToken := range []string{cfg.Server.QueryToken, fullDevice.Token, queryOnlyDevice.Token} {
-				response := doRequest(http.MethodGet, route.path, allowedToken, "")
+				response := doRequest(method, route.path, allowedToken, route.body)
 				assert.Equal(t, http.StatusOK, response.StatusCode, "route=%s", route.name)
 				_ = response.Body.Close()
 			}
 
 			for _, deniedToken := range []string{issueOnlyDevice.Token, pushOnlyDevice.Token, emptyGrantsDevice.Token} {
-				response := doRequest(http.MethodGet, route.path, deniedToken, "")
+				response := doRequest(method, route.path, deniedToken, route.body)
 				assert.Equal(t, http.StatusForbidden, response.StatusCode, "route=%s", route.name)
 				assert.Empty(t, response.Header.Get("WWW-Authenticate"), "route=%s", route.name)
 				assertProblemErrorBody(t, response, http.StatusForbidden, "forbidden: missing required device grant")
@@ -290,7 +304,7 @@ func TestDeviceAuthMiddlewareGrantAndRouteMatrix(t *testing.T) {
 			}
 
 			for _, badToken := range []string{"", "wrong-device-token"} {
-				response := doRequest(http.MethodGet, route.path, badToken, "")
+				response := doRequest(method, route.path, badToken, route.body)
 				assert.Equal(t, http.StatusUnauthorized, response.StatusCode, "route=%s", route.name)
 				assert.Equal(t, "Bearer", response.Header.Get("WWW-Authenticate"), "route=%s", route.name)
 				_ = response.Body.Close()

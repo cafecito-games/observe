@@ -356,6 +356,8 @@ func (s *Server) registerQueryHumaOperations(api huma.API) {
 		Errors:             []int{http.StatusBadRequest, http.StatusUnauthorized, http.StatusForbidden},
 	}, s.humaGetMetricDistribution)
 
+	s.registerBatchMetricsHumaOperations(api, queryAuth)
+
 	huma.Register(api, huma.Operation{
 		OperationID:        "queryLogs",
 		Method:             http.MethodGet,

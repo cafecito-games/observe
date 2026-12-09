@@ -337,6 +337,271 @@ components:
         - size_bytes
         - sha256
       type: object
+    BatchFormulaResult:
+      properties:
+        name:
+          description: Declared formula name.
+          type: string
+        output:
+          description: Result output shape (series or scalar).
+          enum:
+            - series
+            - scalar
+          type: string
+        previous_from:
+          description: Inclusive start timestamp of the previous comparison window (present when compare=previous_window).
+          format: date-time
+          type: string
+        previous_to:
+          description: Exclusive end timestamp of the previous comparison window (present when compare=previous_window).
+          format: date-time
+          type: string
+        series:
+          description: Ordered evaluated formula series (empty array when no samples match).
+          items:
+            $ref: "#/components/schemas/BatchMetricSeries"
+          type: array
+      required:
+        - name
+        - output
+        - series
+      type: object
+    BatchMetricFormula:
+      additionalProperties: false
+      properties:
+        agg:
+          description: Reduction aggregation for scalar output or series top-k ranking (defaults to avg).
+          enum:
+            - avg
+            - sum
+            - min
+            - max
+            - last
+            - count
+            - rate
+            - p50
+            - p90
+            - p95
+            - p99
+          type: string
+        agg_order:
+          description: "Scalar reduction order: before (default) or after formula evaluation (valid only when output is scalar)."
+          enum:
+            - before
+            - after
+          type: string
+        compare:
+          description: Optional comparison mode (previous_window; valid only when output is scalar).
+          enum:
+            - previous_window
+          type: string
+        expression:
+          description: Arithmetic expression referencing declared queries or other formulas.
+          minLength: 1
+          type: string
+        name:
+          description: Unique formula identifier.
+          minLength: 1
+          type: string
+        output:
+          description: "Output form: series (default) or scalar."
+          enum:
+            - series
+            - scalar
+          type: string
+        top:
+          description: Limit output to the top N series after evaluation. Zero or omitted returns all series.
+          format: int64
+          minimum: 0
+          type: integer
+      required:
+        - name
+        - expression
+      type: object
+    BatchMetricPoint:
+      properties:
+        timestamp:
+          description: UTC-aligned bucket timestamp.
+          format: date-time
+          type: string
+        value:
+          description: Evaluated bucket value, or null for an explicit gap (missing operand, runtime division by zero, or non-finite arithmetic).
+          format: double
+          type:
+            - number
+            - "null"
+      required:
+        - timestamp
+        - value
+      type: object
+    BatchMetricQuery:
+      additionalProperties: false
+      properties:
+        agg:
+          description: Metric bucket aggregation (defaults to avg; forbidden when source is logs).
+          enum:
+            - avg
+            - sum
+            - min
+            - max
+            - last
+            - count
+            - rate
+            - p50
+            - p90
+            - p95
+            - p99
+          type: string
+        group_by:
+          description: Metric dimensions to group series by (valid only when source is metrics).
+          items:
+            type: string
+          type: array
+        levels:
+          description: Log severity levels to match (valid only when source is logs).
+          items:
+            type: string
+          type: array
+        metric:
+          description: Metric name (required when source is metrics).
+          type: string
+        name:
+          description: Unique operand identifier referenced by formulas.
+          minLength: 1
+          type: string
+        project:
+          description: Optional project ID or slug filter.
+          type: string
+        q:
+          description: Full-text search query (valid only when source is logs).
+          type: string
+        source:
+          description: Operand data source (metrics by default, or logs).
+          enum:
+            - metrics
+            - logs
+          type: string
+        where:
+          additionalProperties:
+            type: string
+          description: Exact key-value label or attribute filters.
+          type: object
+      required:
+        - name
+      type: object
+    BatchMetricSeries:
+      properties:
+        labels:
+          additionalProperties:
+            type: string
+          description: Optional grouped dimension labels (omitted for ungrouped series).
+          type: object
+        points:
+          description: Ordered UTC-aligned bucket points (present when output is series).
+          items:
+            $ref: "#/components/schemas/BatchMetricPoint"
+          type: array
+        previous_value:
+          description: Previous-window scalar value, or null for an explicit gap (present when output is scalar with compare=previous_window).
+          format: double
+          type:
+            - number
+            - "null"
+        value:
+          description: Evaluated scalar value, or null for an explicit gap (present when output is scalar).
+          format: double
+          type:
+            - number
+            - "null"
+      type: object
+    BatchMetricsRequest:
+      additionalProperties: false
+      properties:
+        formulas:
+          description: Named arithmetic formulas evaluated over declared queries and other formulas.
+          items:
+            $ref: "#/components/schemas/BatchMetricFormula"
+          maxItems: 64
+          type: array
+        from:
+          description: Inclusive start timestamp (RFC3339).
+          format: date-time
+          type: string
+        include_queries:
+          description: When true, include normalized leaf query results in the response.
+          type: boolean
+        queries:
+          description: Named metric or bucketed log-count leaf queries.
+          items:
+            $ref: "#/components/schemas/BatchMetricQuery"
+          maxItems: 64
+          minItems: 1
+          type: array
+        step:
+          description: Optional bucket aggregation step as a positive Go duration string (e.g. 10s, 1m, 5m, 1h). Defaults based on window span; minimum effective step is 10s.
+          examples:
+            - 1m
+          minLength: 1
+          type: string
+        to:
+          description: Inclusive end timestamp (RFC3339).
+          format: date-time
+          type: string
+      required:
+        - from
+        - to
+        - queries
+      type: object
+    BatchMetricsResult:
+      properties:
+        formulas:
+          description: Ordered evaluated formula results (empty array when no formulas were declared).
+          items:
+            $ref: "#/components/schemas/BatchFormulaResult"
+          type: array
+        from:
+          description: Resolved inclusive query window start timestamp.
+          format: date-time
+          type: string
+        queries:
+          description: Ordered normalized leaf query results (present only when include_queries is true).
+          items:
+            $ref: "#/components/schemas/BatchQueryResult"
+          type: array
+        step:
+          description: Resolved bucket aggregation step in nanoseconds (matching GET /v1/metrics/query).
+          format: int64
+          type: integer
+        to:
+          description: Resolved inclusive query window end timestamp.
+          format: date-time
+          type: string
+      required:
+        - from
+        - to
+        - step
+        - formulas
+      type: object
+    BatchQueryResult:
+      properties:
+        name:
+          description: Declared leaf query name.
+          type: string
+        output:
+          description: Result output shape (always series for leaf queries).
+          enum:
+            - series
+          type: string
+        series:
+          description: Ordered leaf query series (empty array when no samples match).
+          items:
+            $ref: "#/components/schemas/BatchMetricSeries"
+          type: array
+      required:
+        - name
+        - output
+        - series
+      type: object
     ColourThresholds:
       properties:
         critical_above:
@@ -5742,6 +6007,68 @@ paths:
       summary: Search structured logs
       tags:
         - Logs
+  /v1/metrics/batch:
+    post:
+      description: Evaluates named metric and bucketed log-count operands together with named arithmetic formulas over a shared time window and step under aggregate work budgets.
+      operationId: batchQueryMetrics
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/BatchMetricsRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BatchMetricsResult"
+          description: OK
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Bad Request
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unauthorized
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Forbidden
+        "413":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Request Entity Too Large
+        "415":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unsupported Media Type
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Internal Server Error
+      summary: Execute batch metric and formula queries
+      tags:
+        - Metrics
   /v1/metrics/distribution:
     get:
       description: "Merges persisted DDSketch blobs across the requested inclusive time window per label group and returns adaptive approximate histogram bins. Bounds are ordered and approximate; empty distributions return series: []."
