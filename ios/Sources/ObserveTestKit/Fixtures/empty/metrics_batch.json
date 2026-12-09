@@ -1,0 +1,13 @@
+{
+  "from": "2026-12-09T21:15:09Z",
+  "to": "2026-12-09T21:35:09Z",
+  "step": 60000000000,
+  "formulas": [
+    {
+      "name": "doubled",
+      "output": "series",
+      "series": []
+    }
+  ]
+}
+

@@ -11,6 +11,7 @@
 package sdkintegration
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -25,6 +26,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/cafecito-games/observe/sdk/go/client"
@@ -234,6 +236,108 @@ func TestGoSDKProducesCorrelatedTelemetry(t *testing.T) {
 		require.Equal(t, report.ServerID, series.Labels["server_id"])
 		require.Equal(t, report.Environment, series.Labels["environment"])
 		require.Equal(t, report.Release, series.Labels["release"])
+	})
+
+	t.Run("batch metrics", func(t *testing.T) {
+		httpClient := &http.Client{Timeout: 10 * time.Second}
+		var batchResult model.BatchMetricsResult
+		requireEventually(t, ctx, "batch metrics "+report.CounterName, func() error {
+			from, to := window()
+			reqPayload, marshalErr := json.Marshal(map[string]any{
+				"from":            from.UTC().Format(time.RFC3339Nano),
+				"to":              to.UTC().Format(time.RFC3339Nano),
+				"step":            "1m",
+				"include_queries": true,
+				"queries": []map[string]any{
+					{
+						"name":    "warnings",
+						"source":  "logs",
+						"project": projectSlug,
+						"levels":  []string{"warn"},
+						"where":   map[string]string{"service": report.Service},
+					},
+					{
+						"name":    "total",
+						"project": projectSlug,
+						"metric":  report.CounterName,
+						"agg":     "sum",
+						"where":   map[string]string{"service": report.Service},
+					},
+				},
+				"formulas": []map[string]any{
+					{
+						"name":       "warn_rate_series",
+						"expression": "warnings / total * 100",
+					},
+					{
+						"name":       "warn_rate_scalar",
+						"expression": "warnings / total * 100",
+						"output":     "scalar",
+						"agg":        "sum",
+						"agg_order":  "before",
+						"compare":    "previous_window",
+					},
+				},
+			})
+			if marshalErr != nil {
+				return marshalErr
+			}
+
+			req, reqErr := http.NewRequestWithContext(
+				ctx,
+				http.MethodPost,
+				"http://"+srv.QueryAddr()+"/v1/metrics/batch",
+				bytes.NewReader(reqPayload),
+			)
+			if reqErr != nil {
+				return reqErr
+			}
+			req.Header.Set("Authorization", "Bearer "+queryToken)
+			req.Header.Set("Content-Type", "application/json")
+
+			resp, doErr := httpClient.Do(req)
+			if doErr != nil {
+				return doErr
+			}
+			defer func() { _ = resp.Body.Close() }()
+
+			body, readErr := io.ReadAll(resp.Body)
+			if readErr != nil {
+				return readErr
+			}
+			if resp.StatusCode != http.StatusOK {
+				return fmt.Errorf("status %d: %s", resp.StatusCode, string(body))
+			}
+
+			var decoded model.BatchMetricsResult
+			if unmarshalErr := json.Unmarshal(body, &decoded); unmarshalErr != nil {
+				return unmarshalErr
+			}
+			if len(decoded.Formulas) != 2 || len(decoded.Formulas[1].Series) == 0 || decoded.Formulas[1].Series[0].Value == nil {
+				return errors.New("batch formula operands not stored yet")
+			}
+			batchResult = decoded
+			return nil
+		})
+
+		require.Equal(t, time.Minute, batchResult.Step)
+		require.Len(t, batchResult.Formulas, 2)
+		require.Len(t, batchResult.Queries, 2)
+		assert.Equal(t, "warn_rate_series", batchResult.Formulas[0].Name)
+		assert.Equal(t, model.BatchMetricOutputSeries, batchResult.Formulas[0].Output)
+		require.Len(t, batchResult.Formulas[0].Series, 1)
+		require.NotEmpty(t, batchResult.Formulas[0].Series[0].Points)
+
+		scalarFormula := batchResult.Formulas[1]
+		assert.Equal(t, "warn_rate_scalar", scalarFormula.Name)
+		assert.Equal(t, model.BatchMetricOutputScalar, scalarFormula.Output)
+		require.NotNil(t, scalarFormula.PreviousFrom)
+		require.NotNil(t, scalarFormula.PreviousTo)
+		require.Len(t, scalarFormula.Series, 1)
+		require.NotNil(t, scalarFormula.Series[0].Value)
+		assert.Greater(t, *scalarFormula.Series[0].Value, 0.0)
+		assert.True(t, scalarFormula.Series[0].HasPreviousValue)
+		assert.Nil(t, scalarFormula.Series[0].PreviousValue)
 	})
 
 	var storedLog client.LogRecord

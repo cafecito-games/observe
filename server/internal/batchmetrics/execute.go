@@ -103,11 +103,22 @@ func (s *Service) executePlan(ctx context.Context, plan *batchPlan) (*model.Batc
 	// series formulas, or scalar agg_order:after formulas.
 	currentSeriesLeaves := make(map[string][]formula.Series)
 	if plan.includeQueries {
+		emittedLeaves := make(map[*fetchedLeaf]struct{}, len(plan.queries))
 		for index := range plan.queries {
 			query := &plan.queries[index]
 			leaf, err := s.fetchLeaf(ctx, query, currentWindow, plan.step, query.effectiveAgg, budget, cache)
 			if err != nil {
 				return nil, err
+			}
+			// A cached leaf reused by another included query still duplicates
+			// its points in the response body, so charge those emitted points
+			// against the shared point budget.
+			if _, alreadyEmitted := emittedLeaves[leaf]; alreadyEmitted {
+				if err := chargeSeriesPoints(budget, leaf.series); err != nil {
+					return nil, err
+				}
+			} else {
+				emittedLeaves[leaf] = struct{}{}
 			}
 			currentSeriesLeaves[query.name] = leaf.series
 		}

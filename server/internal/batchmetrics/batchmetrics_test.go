@@ -1261,4 +1261,28 @@ func TestBatchMetricNestedDependencySeriesBudgetAccounting(t *testing.T) {
 		require.NoError(t, err)
 		require.Len(t, res.Formulas, 2)
 	})
+
+	t.Run("duplicate cached queries with include_queries count emitted points toward MaxPoints", func(t *testing.T) {
+		t.Parallel()
+		req := model.BatchMetricsRequest{
+			From: base, To: to, Step: step, IncludeQueries: true,
+			Queries: []model.BatchMetricQuery{
+				{Name: "q1", Metric: "m"},
+				{Name: "q2", Metric: "m"},
+				{Name: "q3", Metric: "m"},
+			},
+		}
+
+		// Storage fetches once (4 points), while q2 and q3 duplicate those 4
+		// points each in result.Queries (4 + 4 + 4 = 12 emitted points).
+		svcTight := batchmetrics.NewService(makeBackend(), &fakeLogBackend{}, model.QueryLimits{MaxPoints: 8})
+		res, err := svcTight.Execute(context.Background(), req)
+		require.Nil(t, res)
+		require.ErrorIs(t, err, storage.ErrQueryBudgetExceeded)
+
+		svcExact := batchmetrics.NewService(makeBackend(), &fakeLogBackend{}, model.QueryLimits{MaxPoints: 12})
+		res, err = svcExact.Execute(context.Background(), req)
+		require.NoError(t, err)
+		require.Len(t, res.Queries, 3)
+	})
 }

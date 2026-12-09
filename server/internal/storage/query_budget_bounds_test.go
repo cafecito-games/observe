@@ -329,3 +329,165 @@ func TestMetricDistributionBudgetFitsClientResponseLimit(t *testing.T) {
 			encodedBytes>>20, maxUtilizationPercent, firstPartyClientResponseLimit>>20)
 	})
 }
+
+// TestBatchMetricsBudgetFitsClientResponseLimit pins the worst-case serialized
+// wire size of POST /v1/metrics/batch against client.DefaultMaxResponseBytes
+// across series, include_queries, and scalar previous-window comparison shapes.
+func TestBatchMetricsBudgetFitsClientResponseLimit(t *testing.T) {
+	t.Parallel()
+
+	const maxUtilizationPercent = 80
+	windowFrom := time.Date(2026, 12, 9, 16, 0, 0, 0, time.UTC)
+	windowTo := time.Date(2026, 12, 9, 17, 0, 0, 0, time.UTC)
+	prevFrom := windowFrom.Add(-time.Hour)
+	prevTo := windowFrom
+
+	// Realistic 17-significant-digit floating-point values from arithmetic division.
+	sampleVal := 100.0 / 7.0
+	prevVal := 200.0 / 13.0
+
+	makeLabels := func(index int) map[string]string {
+		return map[string]string{
+			"server_id": "node-17.us-east-1.prod",
+			"service":   "gameserver",
+			"region":    "us-east-1",
+			"release":   "2026.12.09-a1b2c3d",
+			"instance":  fmt.Sprintf("instance-%05d", index),
+		}
+	}
+
+	t.Run("series formulas sharing DefaultMaxQueryPoints across max matched series", func(t *testing.T) {
+		t.Parallel()
+
+		// Worst-case per-point overhead: 1 point per series spread across
+		// DefaultMaxQueryMatchedSeries per formula so every series header and
+		// label map is paid for on every point.
+		seriesPerFormula := config.DefaultMaxQueryMatchedSeries
+		// Leaf fetch consumes 1x seriesPerFormula points, leaving the remaining
+		// point budget for evaluated formula series.
+		formulaCount := (config.DefaultMaxQueryPoints - seriesPerFormula) / seriesPerFormula
+		require.Positive(t, formulaCount)
+
+		seriesTemplate := make([]model.BatchMetricSeries, seriesPerFormula)
+		for index := range seriesTemplate {
+			seriesTemplate[index] = model.BatchMetricSeries{
+				Labels: makeLabels(index),
+				Points: []model.BatchMetricPoint{{
+					Timestamp: windowFrom,
+					Value:     &sampleVal,
+				}},
+			}
+		}
+
+		formulas := make([]model.BatchFormulaResult, formulaCount)
+		for index := range formulas {
+			formulas[index] = model.BatchFormulaResult{
+				Name:   fmt.Sprintf("formula_%02d", index),
+				Output: model.BatchMetricOutputSeries,
+				Series: seriesTemplate,
+			}
+		}
+
+		encoded, err := json.Marshal(model.BatchMetricsResult{
+			From:     windowFrom,
+			To:       windowTo,
+			Step:     time.Minute,
+			Formulas: formulas,
+			Queries: []model.BatchQueryResult{{
+				Name:   "leaf_00",
+				Output: model.BatchMetricOutputSeries,
+				Series: seriesTemplate,
+			}},
+		})
+		require.NoError(t, err)
+
+		encodedBytes := int64(len(encoded))
+		utilization := encodedBytes * 100 / firstPartyClientResponseLimit
+		t.Logf("batch series+include_queries worst case: %d formulas + 1 query x %d 1-pt series = %d MiB (%d%% of %d MiB limit)",
+			formulaCount, seriesPerFormula, encodedBytes>>20, utilization, firstPartyClientResponseLimit>>20)
+		assert.LessOrEqualf(t, utilization, int64(maxUtilizationPercent),
+			"maximal batch series response (%d MiB) exceeds %d%% of client.DefaultMaxResponseBytes (%d MiB)",
+			encodedBytes>>20, maxUtilizationPercent, firstPartyClientResponseLimit>>20)
+	})
+
+	t.Run("single series at full DefaultMaxQueryPoints budget", func(t *testing.T) {
+		t.Parallel()
+
+		points := make([]model.BatchMetricPoint, config.DefaultMaxQueryPoints)
+		for index := range points {
+			points[index] = model.BatchMetricPoint{
+				Timestamp: windowFrom.Add(time.Duration(index) * 10 * time.Second),
+				Value:     &sampleVal,
+			}
+		}
+
+		encoded, err := json.Marshal(model.BatchMetricsResult{
+			From: windowFrom,
+			To:   windowTo,
+			Step: 10 * time.Second,
+			Formulas: []model.BatchFormulaResult{{
+				Name:   "dense_formula",
+				Output: model.BatchMetricOutputSeries,
+				Series: []model.BatchMetricSeries{{
+					Labels: makeLabels(0),
+					Points: points,
+				}},
+			}},
+		})
+		require.NoError(t, err)
+
+		encodedBytes := int64(len(encoded))
+		utilization := encodedBytes * 100 / firstPartyClientResponseLimit
+		t.Logf("batch dense single series: %d points = %d MiB (%d%% of %d MiB limit)",
+			len(points), encodedBytes>>20, utilization, firstPartyClientResponseLimit>>20)
+		assert.LessOrEqualf(t, utilization, int64(maxUtilizationPercent),
+			"dense batch series response (%d MiB) exceeds %d%% of client.DefaultMaxResponseBytes (%d MiB)",
+			encodedBytes>>20, maxUtilizationPercent, firstPartyClientResponseLimit>>20)
+	})
+
+	t.Run("scalar comparison formulas sharing DefaultMaxQueryPoints across max matched series", func(t *testing.T) {
+		t.Parallel()
+
+		seriesPerFormula := config.DefaultMaxQueryMatchedSeries
+		formulaCount := (config.DefaultMaxQueryPoints - seriesPerFormula) / seriesPerFormula
+		require.Positive(t, formulaCount)
+
+		scalarSeries := make([]model.BatchMetricSeries, seriesPerFormula)
+		for index := range scalarSeries {
+			scalarSeries[index] = model.BatchMetricSeries{
+				Labels:           makeLabels(index),
+				Value:            &sampleVal,
+				HasValue:         true,
+				PreviousValue:    &prevVal,
+				HasPreviousValue: true,
+			}
+		}
+
+		formulas := make([]model.BatchFormulaResult, formulaCount)
+		for index := range formulas {
+			formulas[index] = model.BatchFormulaResult{
+				Name:         fmt.Sprintf("scalar_%02d", index),
+				Output:       model.BatchMetricOutputScalar,
+				Series:       scalarSeries,
+				PreviousFrom: &prevFrom,
+				PreviousTo:   &prevTo,
+			}
+		}
+
+		encoded, err := json.Marshal(model.BatchMetricsResult{
+			From:     windowFrom,
+			To:       windowTo,
+			Step:     time.Minute,
+			Formulas: formulas,
+		})
+		require.NoError(t, err)
+
+		encodedBytes := int64(len(encoded))
+		utilization := encodedBytes * 100 / firstPartyClientResponseLimit
+		t.Logf("batch scalar comparison worst case: %d formulas x %d series = %d MiB (%d%% of %d MiB limit)",
+			formulaCount, seriesPerFormula, encodedBytes>>20, utilization, firstPartyClientResponseLimit>>20)
+		assert.LessOrEqualf(t, utilization, int64(maxUtilizationPercent),
+			"maximal batch scalar comparison response (%d MiB) exceeds %d%% of client.DefaultMaxResponseBytes (%d MiB)",
+			encodedBytes>>20, maxUtilizationPercent, firstPartyClientResponseLimit>>20)
+	})
+}

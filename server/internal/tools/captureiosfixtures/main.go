@@ -293,6 +293,77 @@ alerts:
 	windowFrom := queryNow.Add(-15 * time.Minute).Format(time.RFC3339)
 	windowTo := queryNow.Add(5 * time.Minute).Format(time.RFC3339)
 
+	populatedBatchBody, err := json.Marshal(map[string]any{
+		"from":            windowFrom,
+		"to":              windowTo,
+		"step":            "1m",
+		"include_queries": true,
+		"queries": []map[string]any{
+			{
+				"name":    "errors",
+				"source":  "logs",
+				"project": "game-server",
+				"levels":  []string{"error"},
+				"where":   map[string]string{"service": "gameserver"},
+			},
+			{
+				"name":    "players",
+				"project": "game-server",
+				"metric":  "game.players",
+				"agg":     "avg",
+				"where":   map[string]string{"service": "gameserver"},
+			},
+		},
+		"formulas": []map[string]any{
+			{
+				"name":       "errors_per_player",
+				"expression": "errors / players * 100",
+			},
+			{
+				"name":       "error_ratio",
+				"expression": "errors / players * 100",
+				"output":     "scalar",
+				"agg":        "sum",
+				"agg_order":  "before",
+				"compare":    "previous_window",
+			},
+		},
+	})
+	if err != nil {
+		return fmt.Errorf("marshal populated metrics_batch request: %w", err)
+	}
+	populatedBatchGroupedBody, err := json.Marshal(map[string]any{
+		"from": windowFrom,
+		"to":   windowTo,
+		"step": "1m",
+		"queries": []map[string]any{
+			{
+				"name":     "system_ms",
+				"project":  "game-server",
+				"metric":   "game.tick.system_ms",
+				"agg":      "avg",
+				"group_by": []string{"service", "system"},
+			},
+			{
+				"name":    "total_ms",
+				"project": "game-server",
+				"metric":  "game.tick.duration_ms",
+				"agg":     "avg",
+				"where":   map[string]string{"service": "gameserver"},
+			},
+		},
+		"formulas": []map[string]any{
+			{
+				"name":       "system_share",
+				"expression": "system_ms / total_ms * 100",
+				"top":        2,
+			},
+		},
+	})
+	if err != nil {
+		return fmt.Errorf("marshal populated metrics_batch_grouped request: %w", err)
+	}
+
 	type endpointCapture struct {
 		fileName    string
 		method      string
@@ -368,6 +439,20 @@ alerts:
 				"&to=" + url.QueryEscape(windowTo) +
 				"&group_by=service,system&top=2",
 			token: populatedToken,
+		},
+		{
+			fileName:    "metrics_batch.json",
+			method:      http.MethodPost,
+			pathAndArgs: "/v1/metrics/batch",
+			token:       populatedToken,
+			body:        populatedBatchBody,
+		},
+		{
+			fileName:    "metrics_batch_grouped.json",
+			method:      http.MethodPost,
+			pathAndArgs: "/v1/metrics/batch",
+			token:       populatedToken,
+			body:        populatedBatchGroupedBody,
 		},
 		{
 			fileName: "logs.json",
@@ -551,10 +636,34 @@ alerts:
 	windowFrom := queryNow.Add(-15 * time.Minute).Format(time.RFC3339)
 	windowTo := queryNow.Add(5 * time.Minute).Format(time.RFC3339)
 
+	emptyBatchBody, err := json.Marshal(map[string]any{
+		"from": windowFrom,
+		"to":   windowTo,
+		"step": "1m",
+		"queries": []map[string]any{
+			{
+				"name":   "total",
+				"metric": "game.tick.duration_ms",
+				"agg":    "sum",
+			},
+		},
+		"formulas": []map[string]any{
+			{
+				"name":       "doubled",
+				"expression": "total * 2",
+			},
+		},
+	})
+	if err != nil {
+		return fmt.Errorf("marshal empty metrics_batch request: %w", err)
+	}
+
 	type endpointCapture struct {
 		fileName    string
+		method      string
 		pathAndArgs string
 		token       string
+		body        []byte
 	}
 
 	captures := []endpointCapture{
@@ -578,6 +687,13 @@ alerts:
 			token: emptyQueryToken,
 		},
 		{
+			fileName:    "metrics_batch.json",
+			method:      http.MethodPost,
+			pathAndArgs: "/v1/metrics/batch",
+			token:       emptyQueryToken,
+			body:        emptyBatchBody,
+		},
+		{
 			fileName: "logs.json",
 			pathAndArgs: "/v1/logs?from=" + url.QueryEscape(windowFrom) +
 				"&to=" + url.QueryEscape(windowTo),
@@ -593,9 +709,13 @@ alerts:
 	}
 
 	for _, item := range captures {
-		raw, captureErr := fetchJSON(ctx, httpClient, http.MethodGet, queryBaseURL+item.pathAndArgs, item.token, nil)
+		method := item.method
+		if method == "" {
+			method = http.MethodGet
+		}
+		raw, captureErr := fetchJSON(ctx, httpClient, method, queryBaseURL+item.pathAndArgs, item.token, item.body)
 		if captureErr != nil {
-			return fmt.Errorf("%s (GET %s): %w", item.fileName, item.pathAndArgs, captureErr)
+			return fmt.Errorf("%s (%s %s): %w", item.fileName, method, item.pathAndArgs, captureErr)
 		}
 		if err := writeIndentedJSON(filepath.Join(outDir, item.fileName), raw); err != nil {
 			return err

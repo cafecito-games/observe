@@ -1,0 +1,38 @@
+{
+  "from": "2026-12-09T21:15:09Z",
+  "to": "2026-12-09T21:35:09Z",
+  "step": 60000000000,
+  "formulas": [
+    {
+      "name": "system_share",
+      "output": "series",
+      "series": [
+        {
+          "labels": {
+            "service": "gameserver",
+            "system": "physics"
+          },
+          "points": [
+            {
+              "timestamp": "2026-12-09T21:30:00Z",
+              "value": 71.28712871287128
+            }
+          ]
+        },
+        {
+          "labels": {
+            "service": "gameserver",
+            "system": "ai"
+          },
+          "points": [
+            {
+              "timestamp": "2026-12-09T21:30:00Z",
+              "value": 35.64356435643564
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
+

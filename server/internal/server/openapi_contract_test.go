@@ -987,7 +987,7 @@ func TestOpenAPISpecUpToDate(t *testing.T) {
 			}
 		}
 	}
-	assert.Len(t, operationIDs, 50, "expected all 50 Huma Query API operations in api/openapi.yaml")
+	assert.Len(t, operationIDs, 51, "expected all 51 Huma Query API operations in api/openapi.yaml")
 
 	verifyAllRefsResolve(t, parsedDocument, parsedDocument, "$")
 }
@@ -1316,6 +1316,111 @@ func TestOpenAPIContractLiveResponses(t *testing.T) {
 			url.QueryEscape(corruptNow.Add(-time.Minute).Format(time.RFC3339)) +
 			"&to=" + url.QueryEscape(corruptNow.Add(time.Minute).Format(time.RFC3339))
 		assertJSONContract(t, "error-500-corrupt-sketch", http.MethodGet, "/v1/metrics/distribution", "http://"+corruptServer.QueryAddr(), corruptPath, corruptCfg.Server.QueryToken, nil, http.StatusInternalServerError)
+	})
+
+	t.Run("POST /v1/metrics/batch", func(t *testing.T) {
+		populatedReq := fmt.Appendf(nil, `{
+			"from": %q,
+			"to": %q,
+			"step": "1m",
+			"include_queries": true,
+			"queries": [
+				{"name": "errors", "source": "logs", "project": "game-server", "levels": ["error"], "where": {"service": "gameserver"}},
+				{"name": "players", "project": "game-server", "metric": "game.players", "agg": "avg", "where": {"service": "gameserver"}}
+			],
+			"formulas": [
+				{"name": "errors_per_player", "expression": "errors / players * 100"},
+				{"name": "error_ratio", "expression": "errors / players * 100", "output": "scalar", "agg": "sum", "agg_order": "before", "compare": "previous_window"}
+			]
+		}`, populated.windowFromRFC3339, populated.windowToRFC3339)
+
+		populatedBody := assertJSONContract(t, "populated", http.MethodPost, "/v1/metrics/batch", populated.queryBaseURL, "/v1/metrics/batch", populated.queryToken, populatedReq, http.StatusOK)
+		var populatedRes model.BatchMetricsResult
+		require.NoError(t, json.Unmarshal(populatedBody, &populatedRes))
+		require.Len(t, populatedRes.Formulas, 2)
+		require.Len(t, populatedRes.Queries, 2)
+		assert.Equal(t, model.BatchMetricOutputSeries, populatedRes.Formulas[0].Output)
+		assert.Equal(t, model.BatchMetricOutputScalar, populatedRes.Formulas[1].Output)
+		require.NotNil(t, populatedRes.Formulas[1].PreviousFrom)
+		require.NotNil(t, populatedRes.Formulas[1].PreviousTo)
+		require.Len(t, populatedRes.Formulas[1].Series, 1)
+		assert.True(t, populatedRes.Formulas[1].Series[0].HasValue)
+		assert.NotNil(t, populatedRes.Formulas[1].Series[0].Value)
+		assert.True(t, populatedRes.Formulas[1].Series[0].HasPreviousValue)
+		assert.Nil(t, populatedRes.Formulas[1].Series[0].PreviousValue)
+
+		groupedReq := fmt.Appendf(nil, `{
+			"from": %q,
+			"to": %q,
+			"step": "1m",
+			"queries": [
+				{"name": "system_ms", "project": "game-server", "metric": "game.tick.system_ms", "agg": "avg", "group_by": ["service", "system"]},
+				{"name": "total_ms", "project": "game-server", "metric": "game.tick.duration_ms", "agg": "avg", "where": {"service": "gameserver"}}
+			],
+			"formulas": [
+				{"name": "system_share", "expression": "system_ms / total_ms * 100", "top": 2}
+			]
+		}`, populated.windowFromRFC3339, populated.windowToRFC3339)
+
+		groupedBody := assertJSONContract(t, "populated-grouped", http.MethodPost, "/v1/metrics/batch", populated.queryBaseURL, "/v1/metrics/batch", populated.queryToken, groupedReq, http.StatusOK)
+		var groupedWire map[string]any
+		require.NoError(t, json.Unmarshal(groupedBody, &groupedWire))
+		assert.NotContains(t, groupedWire, "queries")
+		var groupedRes model.BatchMetricsResult
+		require.NoError(t, json.Unmarshal(groupedBody, &groupedRes))
+		require.Len(t, groupedRes.Formulas, 1)
+		require.Len(t, groupedRes.Formulas[0].Series, 2)
+		assert.Equal(t, "physics", groupedRes.Formulas[0].Series[0].Labels["system"])
+
+		// Runtime division-by-zero gap produces explicit null point value that validates against OpenAPI.
+		gapReq := fmt.Appendf(nil, `{
+			"from": %q,
+			"to": %q,
+			"step": "1m",
+			"queries": [
+				{"name": "players", "project": "game-server", "metric": "game.players", "agg": "avg", "where": {"service": "gameserver"}}
+			],
+			"formulas": [
+				{"name": "gap_ratio", "expression": "players / (players - players)"}
+			]
+		}`, populated.windowFromRFC3339, populated.windowToRFC3339)
+
+		gapBody := assertJSONContract(t, "populated-gap", http.MethodPost, "/v1/metrics/batch", populated.queryBaseURL, "/v1/metrics/batch", populated.queryToken, gapReq, http.StatusOK)
+		var gapRes model.BatchMetricsResult
+		require.NoError(t, json.Unmarshal(gapBody, &gapRes))
+		require.Len(t, gapRes.Formulas, 1)
+		require.Len(t, gapRes.Formulas[0].Series, 1)
+		require.NotEmpty(t, gapRes.Formulas[0].Series[0].Points)
+		assert.Nil(t, gapRes.Formulas[0].Series[0].Points[0].Value)
+
+		emptyReq := fmt.Appendf(nil, `{
+			"from": %q,
+			"to": %q,
+			"step": "1m",
+			"queries": [{"name": "total", "metric": "game.tick.duration_ms", "agg": "sum"}],
+			"formulas": [{"name": "doubled", "expression": "total * 2"}]
+		}`, populated.windowFromRFC3339, populated.windowToRFC3339)
+		emptyBody := assertJSONContract(t, "empty", http.MethodPost, "/v1/metrics/batch", emptyBaseURL, "/v1/metrics/batch", emptyToken, emptyReq, http.StatusOK)
+		var emptyRes model.BatchMetricsResult
+		require.NoError(t, json.Unmarshal(emptyBody, &emptyRes))
+		require.Len(t, emptyRes.Formulas, 1)
+		assert.Empty(t, emptyRes.Formulas[0].Series)
+		assert.Nil(t, emptyRes.Queries)
+
+		assertJSONContract(t, "error-400-malformed", http.MethodPost, "/v1/metrics/batch", populated.queryBaseURL, "/v1/metrics/batch", populated.queryToken, []byte(`{"from":`), http.StatusBadRequest)
+		assertJSONContract(t, "error-400-unknown-field", http.MethodPost, "/v1/metrics/batch", populated.queryBaseURL, "/v1/metrics/batch", populated.queryToken, fmt.Appendf(nil, `{"from":%q,"to":%q,"extra":1,"queries":[{"name":"a","metric":"m"}],"formulas":[{"name":"f","expression":"a"}]}`, populated.windowFromRFC3339, populated.windowToRFC3339), http.StatusBadRequest)
+		assertJSONContract(t, "error-400-bad-step", http.MethodPost, "/v1/metrics/batch", populated.queryBaseURL, "/v1/metrics/batch", populated.queryToken, fmt.Appendf(nil, `{"from":%q,"to":%q,"step":"-1m","queries":[{"name":"a","metric":"m"}],"formulas":[{"name":"f","expression":"a"}]}`, populated.windowFromRFC3339, populated.windowToRFC3339), http.StatusBadRequest)
+		assertJSONContract(t, "error-400-validation", http.MethodPost, "/v1/metrics/batch", populated.queryBaseURL, "/v1/metrics/batch", populated.queryToken, fmt.Appendf(nil, `{"from":%q,"to":%q,"queries":[{"name":"a","metric":"m"}],"formulas":[{"name":"f","expression":"missing"}]}`, populated.windowFromRFC3339, populated.windowToRFC3339), http.StatusBadRequest)
+		assertJSONContract(t, "error-401", http.MethodPost, "/v1/metrics/batch", populated.queryBaseURL, "/v1/metrics/batch", "", emptyReq, http.StatusUnauthorized)
+		assertJSONContract(t, "error-403-missing-query-grant", http.MethodPost, "/v1/metrics/batch", populated.queryBaseURL, "/v1/metrics/batch", populated.pushOnlyDeviceToken, emptyReq, http.StatusForbidden)
+		assertJSONContract(t, "error-413", http.MethodPost, "/v1/metrics/batch", populated.queryBaseURL, "/v1/metrics/batch", populated.queryToken, bytes.Repeat([]byte(" "), maxQueryPatchBodyBytes+1), http.StatusRequestEntityTooLarge)
+
+		failingCfg := newTestConfig(t)
+		failingServer, _ := startTestServer(t, failingCfg)
+		failingServer.batchQueryMetricsFunc = func(_ context.Context, _ model.BatchMetricsRequest) (*model.BatchMetricsResult, error) {
+			return nil, errors.New("backend failure")
+		}
+		assertJSONContract(t, "error-500-backend", http.MethodPost, "/v1/metrics/batch", "http://"+failingServer.QueryAddr(), "/v1/metrics/batch", failingCfg.Server.QueryToken, emptyReq, http.StatusInternalServerError)
 	})
 
 	t.Run("GET /v1/logs", func(t *testing.T) {
@@ -2473,6 +2578,8 @@ func TestIOSContractFixturesMatchOpenAPI(t *testing.T) {
 		"logs.json":                         {method: http.MethodGet, pathTemplate: "/v1/logs", statusCode: http.StatusOK},
 		"logs_paged.json":                   {method: http.MethodGet, pathTemplate: "/v1/logs", statusCode: http.StatusOK},
 		"metric_names.json":                 {method: http.MethodGet, pathTemplate: "/v1/metrics/names", statusCode: http.StatusOK},
+		"metrics_batch.json":                {method: http.MethodPost, pathTemplate: "/v1/metrics/batch", statusCode: http.StatusOK},
+		"metrics_batch_grouped.json":        {method: http.MethodPost, pathTemplate: "/v1/metrics/batch", statusCode: http.StatusOK},
 		"metrics_distribution.json":         {method: http.MethodGet, pathTemplate: "/v1/metrics/distribution", statusCode: http.StatusOK},
 		"metrics_distribution_grouped.json": {method: http.MethodGet, pathTemplate: "/v1/metrics/distribution", statusCode: http.StatusOK},
 		"metrics_query.json":                {method: http.MethodGet, pathTemplate: "/v1/metrics/query", statusCode: http.StatusOK},

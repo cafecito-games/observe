@@ -1,0 +1,64 @@
+{
+  "from": "2026-12-09T21:15:09Z",
+  "to": "2026-12-09T21:35:09Z",
+  "step": 60000000000,
+  "formulas": [
+    {
+      "name": "errors_per_player",
+      "output": "series",
+      "series": [
+        {
+          "points": [
+            {
+              "timestamp": "2026-12-09T21:30:00Z",
+              "value": 0.7042253521126761
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "error_ratio",
+      "output": "scalar",
+      "series": [
+        {
+          "value": 0.7042253521126761,
+          "previous_value": null
+        }
+      ],
+      "previous_from": "2026-12-09T20:55:09Z",
+      "previous_to": "2026-12-09T21:15:09Z"
+    }
+  ],
+  "queries": [
+    {
+      "name": "errors",
+      "output": "series",
+      "series": [
+        {
+          "points": [
+            {
+              "timestamp": "2026-12-09T21:30:00Z",
+              "value": 1
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "players",
+      "output": "series",
+      "series": [
+        {
+          "points": [
+            {
+              "timestamp": "2026-12-09T21:30:00Z",
+              "value": 142
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
+

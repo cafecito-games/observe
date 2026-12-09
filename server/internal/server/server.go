@@ -21,6 +21,7 @@ import (
 
 	"github.com/cafecito-games/observe/server/internal/alerts"
 	"github.com/cafecito-games/observe/server/internal/archive"
+	"github.com/cafecito-games/observe/server/internal/batchmetrics"
 	"github.com/cafecito-games/observe/server/internal/config"
 	"github.com/cafecito-games/observe/server/internal/dashboardstore"
 	"github.com/cafecito-games/observe/server/internal/difstore"
@@ -102,6 +103,7 @@ func WithSymbolicator(sym *symbolicate.Symbolicator) Option {
 type Server struct {
 	cfg                         *config.Config
 	store                       *storage.Store
+	batchMetrics                *batchmetrics.Service
 	dashboards                  *dashboardstore.Store
 	difstore                    *difstore.Store
 	symbolicator                *symbolicate.Symbolicator
@@ -114,6 +116,7 @@ type Server struct {
 	githubClient                *githubapp.Client
 	githubClock                 func() time.Time
 	queryMetricDistributionFunc func(context.Context, model.MetricDistributionQuery) (*model.MetricDistributionResult, error)
+	batchQueryMetricsFunc       func(context.Context, model.BatchMetricsRequest) (*model.BatchMetricsResult, error)
 	githubRefreshMu             sync.Mutex
 	githubRefreshLocks          map[string]*sync.Mutex
 	githubFilingMu              sync.Mutex
@@ -198,6 +201,7 @@ func New(cfg *config.Config, store *storage.Store, opts ...Option) (*Server, err
 	srv := &Server{
 		cfg:                       cfg,
 		store:                     store,
+		batchMetrics:              batchmetrics.NewServiceFromStore(store),
 		dashboards:                dashboardstore.NewStore(store),
 		difstore:                  difstore.New(store, difstore.WithMaxSymcacheBytes(cfg.Server.MaxSymcacheBytes)),
 		logger:                    slog.Default(),
