@@ -1,0 +1,204 @@
+// Copyright (c) 2026 Cafecito Games LLC
+// SPDX-License-Identifier: MIT
+
+import Foundation
+import ObserveKit
+
+/// Canonical request identity for `GET /v1/issues`.
+public struct CanonicalIssueRequest: Sendable, Hashable {
+    public let project: String?
+    public let status: IssueStatus?
+    public let level: EventLevel?
+    public let service: String?
+    public let search: String?
+    public let limit: Int?
+
+    public init(
+        project: String?,
+        status: IssueStatus?,
+        level: EventLevel?,
+        service: String?,
+        search: String?,
+        limit: Int?
+    ) {
+        self.project = project
+        self.status = status
+        self.level = level
+        self.service = service
+        self.search = search
+        self.limit = limit.flatMap { $0 > 0 ? $0 : nil }
+    }
+
+    /// ObserveKit ``IssueQuery`` ready for `IssueService.fetchIssues(_:)`.
+    public var issueQuery: IssueQuery {
+        IssueQuery(
+            project: project,
+            status: status,
+            level: level,
+            service: service,
+            search: search,
+            limit: limit
+        )
+    }
+}
+
+/// Canonical board-level request identity for `GET /v1/alerts`.
+///
+/// Every `alert_status` and `alert_list` widget on a board shares this single request key and
+/// filters the resulting ``AlertsSnapshot`` locally via ``DashboardAlertFilter``.
+public struct CanonicalAlertRequest: Sendable, Hashable {
+    public init() {}
+}
+
+/// Canonical request identity for `GET /v1/transactions`.
+public struct CanonicalTransactionRequest: Sendable, Hashable {
+    public let project: String?
+    public let window: DashboardAbsoluteWindow
+    public let operation: String?
+    public let name: String?
+    public let service: String?
+    public let minimumDurationMilliseconds: Double?
+    public let limit: Int?
+
+    public init(
+        project: String?,
+        window: DashboardAbsoluteWindow,
+        operation: String?,
+        name: String?,
+        service: String?,
+        minimumDurationMilliseconds: Double?,
+        limit: Int?
+    ) {
+        self.project = project
+        self.window = window
+        self.operation = operation
+        self.name = name
+        self.service = service
+        if let minimumDurationMilliseconds {
+            self.minimumDurationMilliseconds = minimumDurationMilliseconds == 0 ? 0 : minimumDurationMilliseconds
+        } else {
+            self.minimumDurationMilliseconds = nil
+        }
+        self.limit = limit.flatMap { $0 > 0 ? $0 : nil }
+    }
+
+    /// ObserveKit ``TransactionQuery`` ready for `TraceService.fetchTransactions(_:)`.
+    public var transactionQuery: TransactionQuery {
+        TransactionQuery(
+            project: project,
+            timeRange: window.timeRange,
+            operation: operation,
+            name: name,
+            service: service,
+            serverID: nil,
+            minimumDurationMilliseconds: minimumDurationMilliseconds,
+            limit: limit
+        )
+    }
+}
+
+/// Canonical request identity for `GET /v1/sessions`.
+public struct CanonicalSessionRequest: Sendable, Hashable {
+    public let project: String?
+    public let window: DashboardAbsoluteWindow
+    public let release: String?
+    public let environment: String?
+
+    public init(
+        project: String?,
+        window: DashboardAbsoluteWindow,
+        release: String?,
+        environment: String?
+    ) {
+        self.project = project
+        self.window = window
+        self.release = release
+        self.environment = environment
+    }
+
+    /// ObserveKit ``SessionQuery`` ready for `SessionService.fetchSessions(_:)`.
+    public var sessionQuery: SessionQuery {
+        SessionQuery(
+            project: project,
+            timeRange: window.timeRange,
+            release: release,
+            environment: environment
+        )
+    }
+}
+
+/// Strongly-typed canonical key identifying one deduplicated telemetry operation in a ``DashboardQueryPlan``.
+public enum DashboardRequestKey: Sendable, Hashable {
+    case metric(CanonicalMetricRequest)
+    case log(CanonicalLogRequest)
+    case logStream(CanonicalLogStreamRequest)
+    case issues(CanonicalIssueRequest)
+    case alerts(CanonicalAlertRequest)
+    case transactions(CanonicalTransactionRequest)
+    case sessions(CanonicalSessionRequest)
+
+    /// Indicates whether this key represents a long-lived SSE stream rather than a unary fetch.
+    public var isStream: Bool {
+        if case .logStream = self {
+            return true
+        }
+        return false
+    }
+}
+
+/// Local projection filter applied by `alert_status` and `alert_list` widgets to the shared board-level
+/// `fetchAlerts` snapshot.
+public struct DashboardAlertFilter: Sendable, Hashable {
+    /// Optional alert ruleset name matched by exact `"<ruleset>/"` prefix against `AlertState.ruleID`.
+    public let ruleset: String?
+    /// Allowed alert statuses in canonical order; empty includes all statuses.
+    public let states: [AlertStatus]
+    /// Optional maximum number of matching states to retain (`nil` = unlimited).
+    public let limit: Int?
+
+    public init(
+        ruleset: String? = nil,
+        states: [AlertStatus] = [],
+        limit: Int? = nil
+    ) {
+        self.ruleset = ruleset
+        self.states = Self.canonicalStates(states)
+        self.limit = limit.flatMap { $0 > 0 ? $0 : nil }
+    }
+
+    /// Returns whether `ruleID` belongs to ``ruleset``.
+    ///
+    /// Matches qualified alert IDs with the exact `"<ruleset>/"` prefix (`server/internal/alerts/ruleset.go`).
+    /// An unqualified rule ID never matches a non-nil ruleset filter.
+    public func matches(ruleID: String) -> Bool {
+        guard let ruleset else {
+            return true
+        }
+        return ruleID.hasPrefix("\(ruleset)/")
+    }
+
+    /// Filters `snapshot.states` deterministically using ``ruleset``, ``states``, and ``limit``.
+    public func filterStates(from snapshot: AlertsSnapshot) -> [AlertState] {
+        let allowedStates = Set(states)
+        var filtered = snapshot.states.filter { alertState in
+            guard matches(ruleID: alertState.ruleID) else {
+                return false
+            }
+            if !allowedStates.isEmpty {
+                return allowedStates.contains(alertState.status)
+            }
+            return true
+        }
+        if let limit {
+            filtered = Array(filtered.prefix(limit))
+        }
+        return filtered
+    }
+
+    private static func canonicalStates(_ raw: [AlertStatus]) -> [AlertStatus] {
+        let order: [AlertStatus: Int] = [.firing: 0, .pending: 1, .ok: 2]
+        return Array(Set(raw)).sorted { lhs, rhs in
+            (order[lhs] ?? Int.max) < (order[rhs] ?? Int.max)
+        }
+    }
+}
