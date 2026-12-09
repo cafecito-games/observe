@@ -5,7 +5,7 @@ import Foundation
 import ObserveKit
 
 extension ObserveContractFixtures {
-    /// Complete list of committed dashboard contract fixture basenames under `Fixtures/dashboards/`.
+    /// Complete list of committed dashboard contract fixture basenames under `DashboardFixtures/`.
     public static let dashboardFixtureNames: [String] = [
         "list_empty",
         "list_populated",
@@ -16,16 +16,16 @@ extension ObserveContractFixtures {
         "record_unknown_widget",
     ]
 
-    /// Loads raw JSON bytes for a committed dashboard fixture under `Fixtures/dashboards/`.
+    /// Loads raw JSON bytes for a committed dashboard fixture under `DashboardFixtures/`.
     public static func rawDashboardData(named name: String) throws -> Data {
         guard
             let url = Bundle.module.url(
                 forResource: name,
                 withExtension: "json",
-                subdirectory: "Fixtures/dashboards"
+                subdirectory: "DashboardFixtures"
             )
         else {
-            throw ContractFixtureError.missingResource(name: "dashboards/\(name)", variant: .populated)
+            throw ContractFixtureError.missingResource(name: "DashboardFixtures/\(name)", variant: .populated)
         }
         return try Data(contentsOf: url)
     }
