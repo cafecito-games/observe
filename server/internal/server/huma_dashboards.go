@@ -18,7 +18,8 @@ import (
 
 	"github.com/danielgtaylor/huma/v2"
 
-	"github.com/cafecito-games/observe/server/internal/dashboard"
+	"github.com/cafecito-games/observe/sdk/go/dashboard"
+	"github.com/cafecito-games/observe/server/internal/dashboardstore"
 	"github.com/cafecito-games/observe/server/internal/model"
 )
 
@@ -126,7 +127,7 @@ type dashboardConflictProblem struct {
 	UpdatedBy string     `json:"updated_by,omitempty" doc:"Device or token identity that wrote the current revision."`
 }
 
-func newDashboardConflictProblem(conflict *dashboard.ConflictError) *dashboardConflictProblem {
+func newDashboardConflictProblem(conflict *dashboardstore.ConflictError) *dashboardConflictProblem {
 	return &dashboardConflictProblem{
 		ErrorModel: huma.ErrorModel{
 			Title:  http.StatusText(http.StatusConflict),
@@ -398,7 +399,7 @@ func dashboardActorFromContext(ctx context.Context) string {
 	return "unknown"
 }
 
-func (s *Server) dashboardStore() *dashboard.Store {
+func (s *Server) dashboardStore() *dashboardstore.Store {
 	if s == nil {
 		return nil
 	}
@@ -406,7 +407,7 @@ func (s *Server) dashboardStore() *dashboard.Store {
 		return s.dashboards
 	}
 	if s.store != nil {
-		return dashboard.NewStore(s.store)
+		return dashboardstore.NewStore(s.store)
 	}
 	return nil
 }
@@ -443,10 +444,10 @@ func (s *Server) humaGetDashboard(ctx context.Context, input *getDashboardInput)
 
 	record, err := store.Get(ctx, input.Name)
 	if err != nil {
-		if errors.Is(err, dashboard.ErrNotFound) {
+		if errors.Is(err, dashboardstore.ErrNotFound) {
 			return nil, huma.Error404NotFound("dashboard not found")
 		}
-		if errors.Is(err, dashboard.ErrInvalidName) {
+		if errors.Is(err, dashboardstore.ErrInvalidName) {
 			return nil, huma.Error400BadRequest(err.Error())
 		}
 		return nil, huma.Error500InternalServerError(err.Error())
@@ -484,7 +485,7 @@ func (s *Server) humaPutDashboard(ctx context.Context, input *putDashboardInput)
 		return nil, huma.Error500InternalServerError("storage backend is unavailable")
 	}
 
-	result, err := store.PutRaw(ctx, input.Name, payload.Document, dashboard.PutOptions{
+	result, err := store.PutRaw(ctx, input.Name, payload.Document, dashboardstore.PutOptions{
 		ExpectedRevision: payload.Revision,
 		UpdatedBy:        dashboardActorFromContext(ctx),
 		DryRun:           dryRun,
@@ -518,10 +519,10 @@ func (s *Server) humaDeleteDashboard(ctx context.Context, input *deleteDashboard
 	}
 
 	if err := store.Delete(ctx, input.Name); err != nil {
-		if errors.Is(err, dashboard.ErrNotFound) {
+		if errors.Is(err, dashboardstore.ErrNotFound) {
 			return nil, huma.Error404NotFound("dashboard not found")
 		}
-		if errors.Is(err, dashboard.ErrInvalidName) {
+		if errors.Is(err, dashboardstore.ErrInvalidName) {
 			return nil, huma.Error400BadRequest(err.Error())
 		}
 		return nil, huma.Error500InternalServerError(err.Error())
@@ -571,17 +572,17 @@ func mapDashboardWriteError(err error) error {
 		return newDashboardValidationProblem(validationErrs)
 	}
 
-	var conflictErr *dashboard.ConflictError
+	var conflictErr *dashboardstore.ConflictError
 	if errors.As(err, &conflictErr) {
 		return newDashboardConflictProblem(conflictErr)
 	}
 
-	var payloadErr *dashboard.InvalidPayloadError
+	var payloadErr *dashboardstore.InvalidPayloadError
 	if errors.As(err, &payloadErr) {
 		return huma.Error400BadRequest(payloadErr.Error())
 	}
 
-	if errors.Is(err, dashboard.ErrInvalidName) || errors.Is(err, dashboard.ErrNameMismatch) {
+	if errors.Is(err, dashboardstore.ErrInvalidName) || errors.Is(err, dashboardstore.ErrNameMismatch) {
 		return huma.Error400BadRequest(err.Error())
 	}
 

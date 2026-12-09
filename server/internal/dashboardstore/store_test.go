@@ -1,13 +1,12 @@
 // Copyright (c) 2026 Cafecito Games LLC
 // SPDX-License-Identifier: MIT
 
-package dashboard
+package dashboardstore
 
 import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"os"
 	"path/filepath"
 	"sync"
 	"testing"
@@ -16,6 +15,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	_ "modernc.org/sqlite"
+
+	"github.com/cafecito-games/observe/sdk/go/dashboard"
 )
 
 type testMetaDB struct {
@@ -84,9 +85,62 @@ func (panicMetaDB) WithMetaWriteTx(context.Context, func(tx *sql.Tx) error) erro
 	panic("WithMetaWriteTx must not be called for invalid dashboard names")
 }
 
+// mustLoadGoldenV1 returns a valid two-section board as JSON. It is built from
+// the shared document types rather than read from a fixture file, so that a
+// schema change that would invalidate it fails to compile here instead of
+// failing at run time against stale JSON. The canonical document fixture lives
+// with the schema, in the sdk/go/dashboard package.
 func mustLoadGoldenV1(t *testing.T) []byte {
 	t.Helper()
-	raw, err := os.ReadFile(filepath.Join("testdata", "v1_golden.json"))
+	board := dashboard.Dashboard{
+		Version:   1,
+		Dashboard: "checkout-health",
+		Title:     "Checkout health",
+		Project:   "checkout-api",
+		Range:     "1h",
+		Refresh:   "10s",
+		Queries: map[string]dashboard.NamedQuery{
+			"checkout_latency": {Metric: "api.latency"},
+		},
+		Sections: []dashboard.Section{
+			{
+				ID:    "overview",
+				Title: "Overview",
+				Rows: []dashboard.Row{{
+					Height: dashboard.RowHeightCompact,
+					Widgets: []dashboard.Widget{{
+						Type:  dashboard.WidgetTypeStat,
+						Title: "p99 checkout",
+						Query: "checkout_latency",
+						Agg:   "p99",
+						Unit:  "ms",
+					}},
+				}},
+			},
+			{
+				ID:    "payments-path",
+				Title: "Payments path",
+				Rows: []dashboard.Row{{
+					Height: dashboard.RowHeightMedium,
+					Widgets: []dashboard.Widget{
+						{
+							Type:  dashboard.WidgetTypeTimeseries,
+							Title: "Latency",
+							Query: "checkout_latency",
+							Agg:   "p99",
+						},
+						{
+							Type:     dashboard.WidgetTypeNote,
+							Title:    "Runbook",
+							Markdown: "Original runbook text",
+						},
+					},
+				}},
+			},
+		},
+	}
+	require.NoError(t, board.Validate(), "the constructed golden board must be valid")
+	raw, err := json.Marshal(board)
 	require.NoError(t, err)
 	return raw
 }
@@ -98,8 +152,8 @@ func TestStoreRoundTripMigrateValidateStoreAndRead(t *testing.T) {
 	db := newTestMetaDB(t)
 
 	// Configure a v1 -> v2 migration that strips a legacy v1-only field and rewrites title.
-	registry, err := NewMigrationRegistry(2, map[int]MigrationFunc{
-		1: func(previous Document) (Document, error) {
+	registry, err := dashboard.NewMigrationRegistry(2, map[int]dashboard.MigrationFunc{
+		1: func(previous dashboard.Document) (dashboard.Document, error) {
 			delete(previous, "legacy_v1_hint")
 			if previous["title"] == "Legacy Title" {
 				previous["title"] = "Migrated Title"
@@ -229,7 +283,7 @@ func TestStoreDryRunDoesNotPersist(t *testing.T) {
 	assert.Equal(t, int64(1), created.Revision)
 
 	// Modify a widget and dry-run update against revision 1.
-	var updated Dashboard
+	var updated dashboard.Dashboard
 	require.NoError(t, json.Unmarshal(golden, &updated))
 	updated.Sections[1].Rows[0].Widgets[1].Markdown = "Updated runbook text"
 	updatedBytes, err := json.Marshal(updated)
@@ -370,21 +424,21 @@ func TestStoreOptimisticConcurrencyAndRace(t *testing.T) {
 }
 
 func TestComputeDiffAllChangeKinds(t *testing.T) {
-	prev := &Dashboard{
+	prev := &dashboard.Dashboard{
 		Version:   1,
 		Dashboard: "diff-board",
 		Title:     "Diff Board",
-		Sections: []Section{
+		Sections: []dashboard.Section{
 			{
 				ID:    "overview",
 				Title: "Overview",
-				Rows: []Row{
+				Rows: []dashboard.Row{
 					{
-						Height: RowHeightCompact,
-						Widgets: []Widget{
-							{Type: WidgetTypeNote, Title: "Keep", Markdown: "unchanged"},
-							{Type: WidgetTypeNote, Title: "Edit Me", Markdown: "before"},
-							{Type: WidgetTypeNote, Title: "Remove Me", Markdown: "gone"},
+						Height: dashboard.RowHeightCompact,
+						Widgets: []dashboard.Widget{
+							{Type: dashboard.WidgetTypeNote, Title: "Keep", Markdown: "unchanged"},
+							{Type: dashboard.WidgetTypeNote, Title: "Edit Me", Markdown: "before"},
+							{Type: dashboard.WidgetTypeNote, Title: "Remove Me", Markdown: "gone"},
 						},
 					},
 				},
@@ -392,11 +446,11 @@ func TestComputeDiffAllChangeKinds(t *testing.T) {
 			{
 				ID:    "old-section",
 				Title: "Old Section",
-				Rows: []Row{
+				Rows: []dashboard.Row{
 					{
-						Height: RowHeightMedium,
-						Widgets: []Widget{
-							{Type: WidgetTypeAlertStatus, Title: "Old Alerts"},
+						Height: dashboard.RowHeightMedium,
+						Widgets: []dashboard.Widget{
+							{Type: dashboard.WidgetTypeAlertStatus, Title: "Old Alerts"},
 						},
 					},
 				},
@@ -404,26 +458,26 @@ func TestComputeDiffAllChangeKinds(t *testing.T) {
 		},
 	}
 
-	next := Dashboard{
+	next := dashboard.Dashboard{
 		Version:   1,
 		Dashboard: "diff-board",
 		Title:     "Diff Board",
-		Sections: []Section{
+		Sections: []dashboard.Section{
 			{
 				ID:    "overview",
 				Title: "Overview",
-				Rows: []Row{
+				Rows: []dashboard.Row{
 					{
-						Height: RowHeightCompact,
-						Widgets: []Widget{
-							{Type: WidgetTypeNote, Title: "Keep", Markdown: "unchanged"},
-							{Type: WidgetTypeNote, Title: "Edit Me", Markdown: "after"},
+						Height: dashboard.RowHeightCompact,
+						Widgets: []dashboard.Widget{
+							{Type: dashboard.WidgetTypeNote, Title: "Keep", Markdown: "unchanged"},
+							{Type: dashboard.WidgetTypeNote, Title: "Edit Me", Markdown: "after"},
 						},
 					},
 					{
-						Height: RowHeightMedium,
-						Widgets: []Widget{
-							{Type: WidgetTypeNote, Title: "Added In Row 1", Markdown: "new"},
+						Height: dashboard.RowHeightMedium,
+						Widgets: []dashboard.Widget{
+							{Type: dashboard.WidgetTypeNote, Title: "Added In Row 1", Markdown: "new"},
 						},
 					},
 				},
@@ -431,11 +485,11 @@ func TestComputeDiffAllChangeKinds(t *testing.T) {
 			{
 				ID:    "new-section",
 				Title: "New Section",
-				Rows: []Row{
+				Rows: []dashboard.Row{
 					{
-						Height: RowHeightTall,
-						Widgets: []Widget{
-							{Type: WidgetTypeIssueList, Title: "Top Issues"},
+						Height: dashboard.RowHeightTall,
+						Widgets: []dashboard.Widget{
+							{Type: dashboard.WidgetTypeIssueList, Title: "Top Issues"},
 						},
 					},
 				},
@@ -443,23 +497,23 @@ func TestComputeDiffAllChangeKinds(t *testing.T) {
 		},
 	}
 
-	diff := ComputeDiff(prev, next)
+	diff := dashboard.ComputeDiff(prev, next)
 	assert.Equal(t, []string{"new-section"}, diff.SectionsAdded)
 	assert.Equal(t, []string{"old-section"}, diff.SectionsRemoved)
-	assert.Equal(t, []WidgetChange{
-		{Section: "new-section", Row: 0, Widget: 0, Type: WidgetTypeIssueList, Title: "Top Issues"},
-		{Section: "overview", Row: 1, Widget: 0, Type: WidgetTypeNote, Title: "Added In Row 1"},
+	assert.Equal(t, []dashboard.WidgetChange{
+		{Section: "new-section", Row: 0, Widget: 0, Type: dashboard.WidgetTypeIssueList, Title: "Top Issues"},
+		{Section: "overview", Row: 1, Widget: 0, Type: dashboard.WidgetTypeNote, Title: "Added In Row 1"},
 	}, diff.WidgetsAdded)
-	assert.Equal(t, []WidgetChange{
-		{Section: "old-section", Row: 0, Widget: 0, Type: WidgetTypeAlertStatus, Title: "Old Alerts"},
-		{Section: "overview", Row: 0, Widget: 2, Type: WidgetTypeNote, Title: "Remove Me"},
+	assert.Equal(t, []dashboard.WidgetChange{
+		{Section: "old-section", Row: 0, Widget: 0, Type: dashboard.WidgetTypeAlertStatus, Title: "Old Alerts"},
+		{Section: "overview", Row: 0, Widget: 2, Type: dashboard.WidgetTypeNote, Title: "Remove Me"},
 	}, diff.WidgetsRemoved)
-	assert.Equal(t, []WidgetChange{
-		{Section: "overview", Row: 0, Widget: 1, Type: WidgetTypeNote, Title: "Edit Me"},
+	assert.Equal(t, []dashboard.WidgetChange{
+		{Section: "overview", Row: 0, Widget: 1, Type: dashboard.WidgetTypeNote, Title: "Edit Me"},
 	}, diff.WidgetsChanged)
 
 	// Identical dashboard produces empty (non-nil) diff slices.
-	sameDiff := ComputeDiff(&next, next)
+	sameDiff := dashboard.ComputeDiff(&next, next)
 	assert.NotNil(t, sameDiff.SectionsAdded)
 	assert.Empty(t, sameDiff.SectionsAdded)
 	assert.NotNil(t, sameDiff.SectionsRemoved)
@@ -533,10 +587,10 @@ func TestStoreFailClosedValidationAndErrors(t *testing.T) {
 	t.Run("unsupported version above latest", func(t *testing.T) {
 		raw := []byte(`{"version":99,"dashboard":"future","title":"Future","sections":[]}`)
 		_, err := store.PutRaw(ctx, "future", raw, PutOptions{})
-		var unsupported *UnsupportedVersionError
+		var unsupported *dashboard.UnsupportedVersionError
 		require.ErrorAs(t, err, &unsupported)
 		assert.Equal(t, 99, unsupported.Version)
-		assert.Equal(t, LatestVersion, unsupported.MaxVersion)
+		assert.Equal(t, dashboard.LatestVersion, unsupported.MaxVersion)
 	})
 
 	t.Run("path name mismatch", func(t *testing.T) {
@@ -556,7 +610,7 @@ func TestStoreFailClosedValidationAndErrors(t *testing.T) {
 			}]
 		}`)
 		_, err := store.PutRaw(ctx, "broken-board", raw, PutOptions{})
-		var validationErrs ValidationErrors
+		var validationErrs dashboard.ValidationErrors
 		require.ErrorAs(t, err, &validationErrs)
 		assert.GreaterOrEqual(t, len(validationErrs), 4, "expected all validation errors, got: %v", validationErrs)
 	})

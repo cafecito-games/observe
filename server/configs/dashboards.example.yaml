@@ -49,6 +49,12 @@ queries:
     group_by: [service]             # optional (metrics only); dimensions to group series by (default: none)
     top: 3                          # optional (metrics only); keep top N grouped series (default: 0, unlimited)
 
+# Reusable named formulas over declared query names (default: none).
+# Formula names share one namespace with `queries`: a name belongs to one or the other, never both.
+# A named formula may reference another named formula; reference cycles are rejected by name.
+formulas:
+  error_rate: errors / total * 100
+
 # Required; ordered sections containing rows of widgets laid out across 12 columns (no x/y coordinates).
 sections:
   - id: overview                    # required; unique within board, ^[a-z0-9][a-z0-9_-]{0,63}$
@@ -71,7 +77,9 @@ sections:
           # (POST /v1/metrics/batch). Until Stage 2 ships, this widget will not render data.
           - type: stat
             title: Error rate
-            formula: errors / total * 100  # arithmetic over declared queries sharing step and window
+            formula: error_rate   # an entry in `formulas`, or an inline expression such as `errors / total * 100`
+            agg: sum              # optional; how the formula's operands reduce to one number
+            agg_order: before     # optional (stat/meter with a formula only); before (default) | after
             unit: "%"
 
           - type: alert_status      # firing / pending / ok counts from getAlerts
