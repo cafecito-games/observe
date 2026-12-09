@@ -8,6 +8,8 @@ import (
 	"encoding/hex"
 	"regexp"
 	"strings"
+
+	"github.com/cafecito-games/observe/server/internal/model"
 )
 
 const defaultFingerprintPlaceholder = "{{ default }}"
@@ -21,21 +23,17 @@ var (
 	whitespacePattern = regexp.MustCompile(`\s+`)
 )
 
-// StackFrame holds the stack frame attributes used for fingerprinting and culprit derivation.
-type StackFrame struct {
-	Module   string
-	Filename string
-	AbsPath  string
-	Function string
-	InApp    bool
-}
+// StackFrame holds the stack frame attributes extracted from a Sentry event.
+type StackFrame = model.StackFrame
 
 // ExceptionInfo holds a single exception and its stacktrace frames.
-type ExceptionInfo struct {
-	Type   string
-	Value  string
-	Frames []StackFrame
-}
+type ExceptionInfo = model.ExceptionInfo
+
+// ThreadInfo holds a single thread and its stacktrace frames.
+type ThreadInfo = model.ThreadInfo
+
+// DebugImage describes a loaded binary image reported in a Sentry event's debug_meta.images list.
+type DebugImage = model.DebugImage
 
 // FingerprintInput contains the fields used to compute a deterministic issue group ID.
 type FingerprintInput struct {
