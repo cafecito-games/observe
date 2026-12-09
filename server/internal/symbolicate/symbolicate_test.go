@@ -634,7 +634,11 @@ func TestFailClosedMatrix(t *testing.T) {
 		assert.True(t, ev.ResolvedExceptions[0].Frames[0].Resolved)
 		assert.Equal(t, "frame1", ev.ResolvedExceptions[0].Frames[1].Function)
 		assert.False(t, ev.ResolvedExceptions[0].Frames[1].Resolved)
-		assert.Len(t, ev.GroupID, 16)
+		expectedRawGroupID := protocol.ComputeFingerprint(protocol.FingerprintInput{
+			ProjectID:  ev.ProjectID,
+			Exceptions: ev.Exceptions,
+		})
+		assert.Equal(t, expectedRawGroupID, ev.GroupID)
 	})
 
 	t.Run("per-event time budget exceeded stops resolving and marks failed", func(t *testing.T) {
@@ -849,7 +853,7 @@ func TestFingerprintStabilityAcrossEnrichment(t *testing.T) {
 			},
 		},
 		{
-			name: "native stripped crash with matching symcache still keeps identical group_id in issue 169",
+			name: "native stripped crash with matching symcache fingerprints on resolved frame",
 			payload: map[string]any{
 				"event_id": "44444444444444444444444444444444",
 				"exception": map[string]any{
@@ -867,6 +871,47 @@ func TestFingerprintStabilityAcrossEnrichment(t *testing.T) {
 					"images": []any{map[string]any{
 						"type":       "macho",
 						"debug_id":   formatUUID(debugID),
+						"image_addr": "0x104000000",
+						"image_size": "0x10000",
+					}},
+				},
+			},
+			input: protocol.FingerprintInput{
+				ProjectID: "1",
+				Exceptions: []model.ExceptionInfo{{
+					Type:  "EXC_BAD_ACCESS",
+					Value: "Invalid read at 0x00000018",
+					Frames: []model.StackFrame{{
+						InstructionAddr: 0x104001050,
+						Function:        "Renderer::draw_frame()",
+						Filename:        "src/renderer.cpp",
+						AbsPath:         "src/renderer.cpp",
+						LineNumber:      200,
+						InApp:           true,
+						Resolved:        true,
+					}},
+				}},
+			},
+		},
+		{
+			name: "unsymbolicated native crash falls back to tier 3",
+			payload: map[string]any{
+				"event_id": "55555555555555555555555555555555",
+				"exception": map[string]any{
+					"values": []any{map[string]any{
+						"type":  "EXC_BAD_ACCESS",
+						"value": "Invalid read at 0x00000018",
+						"stacktrace": map[string]any{
+							"frames": []any{
+								map[string]any{"instruction_addr": "0x104001050", "in_app": true},
+							},
+						},
+					}},
+				},
+				"debug_meta": map[string]any{
+					"images": []any{map[string]any{
+						"type":       "macho",
+						"debug_id":   "99999999-8888-7777-6666-555555555555",
 						"image_addr": "0x104000000",
 						"image_size": "0x10000",
 					}},

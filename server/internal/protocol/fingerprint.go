@@ -6,6 +6,7 @@ package protocol
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"path"
 	"regexp"
 	"strings"
 
@@ -106,6 +107,47 @@ func NormalizeMessage(message string) string {
 	return normalized
 }
 
+// NormalizeFramePath strips compDir from rawPath when compDir is a matching
+// directory prefix, falling back to the path basename when compDir is absent or
+// does not match. It never returns an absolute path.
+func NormalizeFramePath(rawPath, compDir string) string {
+	trimmedPath := strings.TrimSpace(rawPath)
+	if trimmedPath == "" {
+		return ""
+	}
+	cleanPath := cleanSlashPath(trimmedPath)
+	if cleanPath == "" || cleanPath == "." || cleanPath == "/" || cleanPath == ".." {
+		return ""
+	}
+
+	trimmedCompDir := strings.TrimSpace(compDir)
+	if trimmedCompDir != "" {
+		cleanCompDir := cleanSlashPath(trimmedCompDir)
+		if cleanCompDir != "" && cleanCompDir != "." && cleanCompDir != "/" && cleanCompDir != ".." {
+			if relative, ok := strings.CutPrefix(cleanPath, cleanCompDir+"/"); ok && relative != "" && !isAbsoluteSlashPath(relative) {
+				return relative
+			}
+		}
+	}
+
+	base := path.Base(cleanPath)
+	if base == "." || base == "/" || base == ".." || strings.HasSuffix(base, ":") {
+		return ""
+	}
+	return base
+}
+
+func cleanSlashPath(value string) string {
+	return path.Clean(strings.ReplaceAll(value, `\`, "/"))
+}
+
+func isAbsoluteSlashPath(value string) bool {
+	if strings.HasPrefix(value, "/") {
+		return true
+	}
+	return len(value) >= 2 && value[1] == ':'
+}
+
 func classifyExplicitFingerprint(fingerprint []string) (custom []string, hasDefault bool) {
 	for _, rawPart := range fingerprint {
 		part := strings.TrimSpace(rawPart)
@@ -123,16 +165,23 @@ func classifyExplicitFingerprint(fingerprint []string) (custom []string, hasDefa
 
 func computeDefaultComponents(input FingerprintInput) []string {
 	if exc, ok := primaryException(input.Exceptions); ok {
-		if frame, hasFrame := topInAppFrame(exc.Frames); hasFrame {
+		if frame, hasFrame := selectFingerprintFrame(exc.Frames); hasFrame {
+			module := frame.Module
 			filename := frame.Filename
 			if filename == "" {
 				filename = frame.AbsPath
+			}
+			if frame.Resolved {
+				filename = NormalizeFramePath(filename, frame.CompDir)
+				if filename == "" {
+					module = ""
+				}
 			}
 			return []string{
 				"exception-frame",
 				input.ProjectID,
 				exc.Type,
-				frame.Module,
+				module,
 				filename,
 				frame.Function,
 			}
@@ -174,16 +223,51 @@ func primaryException(exceptions []ExceptionInfo) (ExceptionInfo, bool) {
 	return exceptions[len(exceptions)-1], true
 }
 
+// selectFingerprintFrame chooses the stack frame used for default exception grouping.
+//
+// Preference order:
+//  1. Topmost in-app frame resolved by the symbolication pipeline with a non-empty function.
+//  2. Topmost frame resolved by the symbolication pipeline with a non-empty function.
+//     Tier 2 relies on Apple and Android system symbols not being resolved (a stated
+//     non-goal); if system symbol sources are ever added, system frames such as abort or
+//     __pthread_kill would resolve and Tier 2 would select them, so frame selection must
+//     be revisited before enabling system symbols.
+//  3. Unresolved fallback matching pre-symbolication behavior: topmost in-app non-empty
+//     frame, then topmost non-empty frame. Resolved frames with an empty function name are
+//     ineligible in all tiers.
+func selectFingerprintFrame(frames []StackFrame) (StackFrame, bool) {
+	// Sentry orders stacktrace frames bottom-to-top; the topmost frame is last.
+	for index := len(frames) - 1; index >= 0; index-- {
+		frame := frames[index]
+		if frame.Resolved && frame.InApp && strings.TrimSpace(frame.Function) != "" {
+			return frame, true
+		}
+	}
+	for index := len(frames) - 1; index >= 0; index-- {
+		frame := frames[index]
+		if frame.Resolved && strings.TrimSpace(frame.Function) != "" {
+			return frame, true
+		}
+	}
+	return topInAppFrame(frames)
+}
+
 func topInAppFrame(frames []StackFrame) (StackFrame, bool) {
 	// Sentry orders stacktrace frames bottom-to-top; the topmost frame is last.
 	for index := len(frames) - 1; index >= 0; index-- {
 		frame := frames[index]
+		if frame.Resolved && strings.TrimSpace(frame.Function) == "" {
+			continue
+		}
 		if frame.InApp && !frameIsEmpty(frame) {
 			return frame, true
 		}
 	}
 	for index := len(frames) - 1; index >= 0; index-- {
 		frame := frames[index]
+		if frame.Resolved && strings.TrimSpace(frame.Function) == "" {
+			continue
+		}
 		if !frameIsEmpty(frame) {
 			return frame, true
 		}

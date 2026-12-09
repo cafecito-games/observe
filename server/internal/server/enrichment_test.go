@@ -165,17 +165,34 @@ func TestIngestEnrichmentSymbolicatesAndPreservesRawPayload(t *testing.T) {
 	got := getQueryEvent(t, srv, eventID)
 	assert.Equal(t, model.SymbolicationStatusSymbolicated, got.SymbolicationStatus)
 
-	// GroupID must match ComputeFingerprint on the raw (pre-symbolication) event.
+	// GroupID must match ComputeFingerprint on the resolved frames (innermost inlined frame).
 	expectedGroupID := protocol.ComputeFingerprint(protocol.FingerprintInput{
 		ProjectID: "1",
 		Exceptions: []model.ExceptionInfo{{
 			Type:  "EXC_BAD_ACCESS",
 			Value: "Invalid read at 0x18",
-			Frames: []model.StackFrame{{
-				InstructionAddr: 0x104001010,
-				Function:        "_stripped_sym",
-				InApp:           true,
-			}},
+			Frames: []model.StackFrame{
+				{
+					InstructionAddr: 0x104001010,
+					RawFunction:     "_stripped_sym",
+					Function:        "Node::update()",
+					Filename:        "scene/node.cpp",
+					AbsPath:         "scene/node.cpp",
+					LineNumber:      88,
+					InApp:           true,
+					Resolved:        true,
+				},
+				{
+					InstructionAddr: 0x104001010,
+					RawFunction:     "_stripped_sym",
+					Function:        "Vec::scale()",
+					Filename:        "core/vec.h",
+					AbsPath:         "core/vec.h",
+					LineNumber:      14,
+					InApp:           true,
+					Resolved:        true,
+				},
+			},
 		}},
 	})
 	assert.Equal(t, expectedGroupID, got.GroupID)

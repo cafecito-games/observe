@@ -186,10 +186,16 @@ func (s *Symbolicator) EnrichEvent(ctx context.Context, event *model.EventRecord
 	}
 
 	event.SymbolicationStatus = result.Status
+	exceptionsForFingerprint := event.Exceptions
+	if len(event.ResolvedExceptions) > 0 &&
+		result.Status != model.SymbolicationStatusFailed &&
+		result.Status != model.SymbolicationStatusMissingSymbols {
+		exceptionsForFingerprint = event.ResolvedExceptions
+	}
 	event.GroupID = protocol.ComputeFingerprint(protocol.FingerprintInput{
 		ProjectID:   event.ProjectID,
 		Fingerprint: event.Fingerprint,
-		Exceptions:  event.Exceptions,
+		Exceptions:  exceptionsForFingerprint,
 		Logger:      event.Logger,
 		Message:     event.Message,
 	})

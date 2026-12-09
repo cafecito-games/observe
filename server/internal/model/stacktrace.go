@@ -48,6 +48,7 @@ type StackFrame struct {
 	ColumnNumber    int    `json:"colno,omitempty"`
 	InApp           bool   `json:"in_app,omitempty"`
 	Resolved        bool   `json:"resolved,omitempty"`
+	CompDir         string `json:"comp_dir,omitempty"`
 }
 
 // ExceptionInfo holds a single exception and its stacktrace frames.
