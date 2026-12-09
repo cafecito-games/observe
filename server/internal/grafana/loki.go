@@ -5,6 +5,7 @@ package grafana
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"maps"
 	"net/http"
@@ -13,7 +14,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/gorilla/websocket"
+	"github.com/coder/websocket"
 
 	"github.com/cafecito-games/observe/server/internal/model"
 )
@@ -28,11 +29,9 @@ const (
 	maxLokiScanPages      = 50
 	lokiTailWriteDeadline = 10 * time.Second
 
-	// lokiTailReadLimit bounds inbound WebSocket messages on a live tail.
-	// gorilla/websocket buffers a whole message before returning it, so without
-	// a read limit a client could make the server allocate an arbitrarily large
-	// frame. The Loki tail protocol is server-to-client: a client sends only
-	// close and ping control frames, which are far below this bound.
+	// lokiTailReadLimit bounds inbound WebSocket messages on a live tail. The
+	// Loki tail protocol is server-to-client: a client sends only close and
+	// ping control frames, which are far below this bound.
 	lokiTailReadLimit = 4 << 10
 )
 
@@ -473,17 +472,32 @@ func (h *handler) handleLokiVolumeRange(w http.ResponseWriter, r *http.Request) 
 	})
 }
 
-// lokiTailUpgrader accepts tail upgrades from any origin because Grafana
+// lokiTailAcceptOptions accepts tail upgrades from any origin because Grafana
 // reaches this endpoint from its own backend rather than from a browser, and a
 // browser cannot set the bearer Authorization header the query API requires.
-// If browser access is ever added, CheckOrigin must be narrowed to the
-// configured allowed origins before that assumption stops holding.
-var lokiTailUpgrader = websocket.Upgrader{
-	CheckOrigin: func(*http.Request) bool { return true },
+// If browser access is ever added, replace InsecureSkipVerify with
+// OriginPatterns naming the configured allowed origins before that assumption
+// stops holding.
+var lokiTailAcceptOptions = &websocket.AcceptOptions{
+	InsecureSkipVerify: true,
 }
 
 type lokiTailFrame struct {
 	Streams []lokiStream `json:"streams"`
+}
+
+// writeLokiTailFrame writes one frame under a bounded write deadline. The
+// deadline is expressed as a context because coder/websocket has no
+// SetWriteDeadline: every operation takes a context instead.
+func writeLokiTailFrame(ctx context.Context, conn *websocket.Conn, frame lokiTailFrame) error {
+	writeCtx, cancel := context.WithTimeout(ctx, lokiTailWriteDeadline)
+	defer cancel()
+
+	payload, err := json.Marshal(frame)
+	if err != nil {
+		return err
+	}
+	return conn.Write(writeCtx, websocket.MessageText, payload)
 }
 
 func (h *handler) handleLokiTail(w http.ResponseWriter, r *http.Request) {
@@ -523,11 +537,17 @@ func (h *handler) handleLokiTail(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	conn, err := lokiTailUpgrader.Upgrade(w, r, nil)
+	conn, err := websocket.Accept(w, r, lokiTailAcceptOptions)
 	if err != nil {
 		return
 	}
-	defer func() { _ = conn.Close() }()
+	// CloseNow closes the underlying connection without waiting for a close
+	// handshake, so an unresponsive peer cannot hold the handler open.
+	defer func() { _ = conn.CloseNow() }()
+
+	// Read messages are buffered whole before being returned, so without a read
+	// limit a client could make the server allocate an arbitrarily large frame.
+	// Past the limit the library closes the connection itself.
 	conn.SetReadLimit(lokiTailReadLimit)
 
 	ch, unsubscribe := h.subscribeLogs()
@@ -538,28 +558,23 @@ func (h *handler) handleLokiTail(w http.ResponseWriter, r *http.Request) {
 	tailCtx, cancel := context.WithCancel(r.Context())
 	defer cancel()
 
-	// Drain client frames so close messages cancel tailCtx promptly. The tail
+	// Drain client frames so a close message cancels tailCtx promptly. The tail
 	// protocol carries no client-to-server application data, so an inbound data
 	// message is a protocol error: close the connection rather than keep
 	// buffering whatever the peer chooses to send.
 	go func() {
 		defer cancel()
-		if _, _, readErr := conn.ReadMessage(); readErr != nil {
+		if _, _, readErr := conn.Read(tailCtx); readErr != nil {
 			return
 		}
-		_ = conn.WriteControl(
-			websocket.CloseMessage,
-			websocket.FormatCloseMessage(websocket.ClosePolicyViolation, "live tail does not accept client messages"),
-			time.Now().Add(lokiTailWriteDeadline),
-		)
+		_ = conn.Close(websocket.StatusPolicyViolation, "live tail does not accept client messages")
 	}()
 
 	if !backfillStart.IsZero() && h.backend != nil {
 		initial, fetchErr := h.fetchMatchingLogs(tailCtx, parsed.pipeline, backfillStart, time.Now().UTC(), limit, "forward")
 		if fetchErr == nil && len(initial) > 0 {
 			frame := lokiTailFrame{Streams: groupLogsIntoStreams(initial, "forward")}
-			_ = conn.SetWriteDeadline(time.Now().Add(lokiTailWriteDeadline))
-			if writeErr := conn.WriteJSON(frame); writeErr != nil {
+			if writeErr := writeLokiTailFrame(tailCtx, conn, frame); writeErr != nil {
 				return
 			}
 		}
@@ -586,8 +601,7 @@ func (h *handler) handleLokiTail(w http.ResponseWriter, r *http.Request) {
 					},
 				},
 			}
-			_ = conn.SetWriteDeadline(time.Now().Add(lokiTailWriteDeadline))
-			if writeErr := conn.WriteJSON(frame); writeErr != nil {
+			if writeErr := writeLokiTailFrame(tailCtx, conn, frame); writeErr != nil {
 				return
 			}
 		}

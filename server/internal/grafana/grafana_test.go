@@ -17,7 +17,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gorilla/websocket"
+	"github.com/coder/websocket"
+	"github.com/coder/websocket/wsjson"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -559,7 +560,9 @@ func TestLokiWebSocketTail(t *testing.T) {
 	wsURL := "ws" + strings.TrimPrefix(srv.URL, "http") + "/loki/api/v1/tail?query=" +
 		url.QueryEscape(`{service="gameserver", level=~"warn|error"} |= "tick"`)
 
-	conn, _, err := websocket.DefaultDialer.Dial(wsURL, nil)
+	dialCtx, dialCancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer dialCancel()
+	conn, _, err := websocket.Dial(dialCtx, wsURL, nil)
 	require.NoError(t, err)
 
 	// Send one non-matching log (info) and one matching log (error + "tick").
@@ -580,9 +583,11 @@ func TestLokiWebSocketTail(t *testing.T) {
 		Body:      "critical tick overrun 95ms",
 	}
 
-	require.NoError(t, conn.SetReadDeadline(time.Now().Add(2*time.Second)))
+	// coder/websocket expresses deadlines as contexts rather than SetReadDeadline.
+	readCtx, readCancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer readCancel()
 	var frame lokiTailFrame
-	require.NoError(t, conn.ReadJSON(&frame))
+	require.NoError(t, wsjson.Read(readCtx, conn, &frame))
 	require.Len(t, frame.Streams, 1)
 	assert.Equal(t, "error", frame.Streams[0].Stream["level"])
 	assert.Equal(t, "node-1", frame.Streams[0].Stream["server_id"])
@@ -590,11 +595,7 @@ func TestLokiWebSocketTail(t *testing.T) {
 	assert.Equal(t, "critical tick overrun 95ms", frame.Streams[0].Values[0][1])
 
 	// Close WebSocket and verify server unsubscribes cleanly.
-	require.NoError(t, conn.WriteMessage(
-		websocket.CloseMessage,
-		websocket.FormatCloseMessage(websocket.CloseNormalClosure, "bye"),
-	))
-	_ = conn.Close()
+	require.NoError(t, conn.Close(websocket.StatusNormalClosure, "bye"))
 
 	select {
 	case <-unsubscribed:
@@ -618,21 +619,23 @@ func TestLokiWebSocketTailBoundsInboundMessages(t *testing.T) {
 
 	wsURL := "ws" + strings.TrimPrefix(srv.URL, "http") + "/loki/api/v1/tail?query=" +
 		url.QueryEscape(`{service="gameserver"}`)
-	conn, _, err := websocket.DefaultDialer.Dial(wsURL, nil)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	conn, _, err := websocket.Dial(ctx, wsURL, nil)
 	require.NoError(t, err)
-	defer func() { _ = conn.Close() }()
+	defer func() { _ = conn.CloseNow() }()
 
-	// A frame far above lokiTailReadLimit. ReadMessage buffers a whole message
+	// A frame far above lokiTailReadLimit. A read buffers a whole message
 	// before returning it, so an unbounded reader would allocate all of this.
 	// The server may reset the connection before the whole frame is written, so
 	// the write itself is allowed to fail.
 	oversized := bytes.Repeat([]byte("x"), 8*lokiTailReadLimit)
-	_ = conn.WriteMessage(websocket.TextMessage, oversized)
+	_ = conn.Write(ctx, websocket.MessageText, oversized)
 
 	// Either way the connection ends rather than buffering the frame.
-	require.NoError(t, conn.SetReadDeadline(time.Now().Add(2*time.Second)))
-	_, _, readErr := conn.ReadMessage()
+	_, _, readErr := conn.Read(ctx)
 	require.Error(t, readErr, "an oversized inbound frame must close the tail connection")
+	assert.Equal(t, websocket.StatusMessageTooBig, websocket.CloseStatus(readErr), "got %v", readErr)
 
 	select {
 	case <-unsubscribed:
@@ -656,18 +659,19 @@ func TestLokiWebSocketTailRejectsClientApplicationData(t *testing.T) {
 
 	wsURL := "ws" + strings.TrimPrefix(srv.URL, "http") + "/loki/api/v1/tail?query=" +
 		url.QueryEscape(`{service="gameserver"}`)
-	conn, _, err := websocket.DefaultDialer.Dial(wsURL, nil)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	conn, _, err := websocket.Dial(ctx, wsURL, nil)
 	require.NoError(t, err)
-	defer func() { _ = conn.Close() }()
+	defer func() { _ = conn.CloseNow() }()
 
 	// The tail protocol is server-to-client only, so even a small application
 	// data message ends the connection instead of being buffered.
-	require.NoError(t, conn.WriteMessage(websocket.TextMessage, []byte(`{"unexpected":true}`)))
+	require.NoError(t, conn.Write(ctx, websocket.MessageText, []byte(`{"unexpected":true}`)))
 
-	require.NoError(t, conn.SetReadDeadline(time.Now().Add(2*time.Second)))
-	_, _, readErr := conn.ReadMessage()
+	_, _, readErr := conn.Read(ctx)
 	require.Error(t, readErr)
-	assert.True(t, websocket.IsCloseError(readErr, websocket.ClosePolicyViolation), "got %v", readErr)
+	assert.Equal(t, websocket.StatusPolicyViolation, websocket.CloseStatus(readErr), "got %v", readErr)
 
 	select {
 	case <-unsubscribed:
