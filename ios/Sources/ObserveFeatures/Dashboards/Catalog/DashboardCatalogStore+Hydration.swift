@@ -109,7 +109,6 @@ extension DashboardCatalogStore {
                 return nil
             }
             handlePublishedListFailure(error)
-            rebuildAndPublishCatalog()
             return nil
         }
     }
@@ -229,8 +228,11 @@ extension DashboardCatalogStore {
             return
         }
         publishedRefreshError = observeError
-        if !publishedListState.isLoaded {
+        if publishedListState.isLoaded {
+            rebuildAndPublishCatalog()
+        } else {
             publishedListState = .failed(observeError)
+            catalogState = .failed(observeError)
         }
         if observeError.requiresReenrollment {
             onReenrollmentRequired?(observeError)
@@ -245,6 +247,7 @@ extension DashboardCatalogStore {
     ) async {
         let maxConcurrency = Self.maxHydrationConcurrency
         let service = dashboardService
+        let limiter = hydrationLimiter
 
         await withTaskGroup(of: HydrationOutcome.self) { group in
             var nextIndex = 0
@@ -256,7 +259,11 @@ extension DashboardCatalogStore {
                 let summary = targets[nextIndex]
                 nextIndex += 1
                 group.addTask {
-                    await Self.fetchPublishedRecord(summary: summary, using: service)
+                    await Self.fetchPublishedRecord(
+                        summary: summary,
+                        using: service,
+                        limiter: limiter
+                    )
                 }
             }
 
@@ -289,8 +296,9 @@ extension DashboardCatalogStore {
         }
 
         let service = dashboardService
+        let limiter = hydrationLimiter
         let task = Task { @MainActor [weak self] in
-            let outcome = await Self.fetchPublishedRecord(summary: summary, using: service)
+            let outcome = await Self.fetchPublishedRecord(summary: summary, using: service, limiter: limiter)
             guard let self,
                 self.isActiveGeneration(capturedRefreshGeneration),
                 self.perEntryHydrationGeneration[summary.name] == entryGeneration
@@ -307,19 +315,16 @@ extension DashboardCatalogStore {
 
     private nonisolated static func fetchPublishedRecord(
         summary: DashboardSummary,
-        using service: any DashboardService
+        using service: any DashboardService,
+        limiter: HydrationConcurrencyLimiter
     ) async -> HydrationOutcome {
         do {
-            let record = try await service.getDashboard(
-                name: summary.name,
-                expectedRevision: summary.revision
-            )
+            let record = try await limiter.withPermit {
+                try await service.getDashboard(name: summary.name, expectedRevision: summary.revision)
+            }
             return HydrationOutcome(summary: summary, result: .success(record))
         } catch {
-            return HydrationOutcome(
-                summary: summary,
-                result: .failure(Self.classifyObserveError(error))
-            )
+            return HydrationOutcome(summary: summary, result: .failure(Self.classifyObserveError(error)))
         }
     }
 

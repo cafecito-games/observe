@@ -43,6 +43,10 @@ public final class DashboardCatalogStore {
     internal var perEntryHydrationGeneration: [String: UInt64] = [:]
     @ObservationIgnored
     internal var activeEntryHydrationTasks: [String: Task<Void, Never>] = [:]
+    @ObservationIgnored
+    internal let hydrationLimiter = HydrationConcurrencyLimiter(
+        maxPermits: DashboardCatalogStore.maxHydrationConcurrency
+    )
 
     @ObservationIgnored
     internal var cachedLocalRecords: [LocalDashboardRecord] = []
@@ -164,7 +168,9 @@ public final class DashboardCatalogStore {
         }
         do {
             try loadLocalRecordsFromRepository()
-            rebuildAndPublishCatalog()
+            if !publishedListState.isFailed {
+                rebuildAndPublishCatalog()
+            }
         } catch {
             failLocalStorage(with: error)
         }
