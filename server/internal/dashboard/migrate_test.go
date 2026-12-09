@@ -27,13 +27,19 @@ func TestGoldenV1FixtureRoundTrip(t *testing.T) {
 	assert.Equal(t, "checkout-api", board.Project)
 	assert.Len(t, board.Variables, 2)
 	assert.Len(t, board.Queries, 4)
+	assert.Equal(t, map[string]string{"error_rate": "errors / total * 100"}, board.Formulas)
 	assert.Len(t, board.Sections, 2)
+
+	errorRateWidget := board.Sections[0].Rows[0].Widgets[1]
+	assert.Equal(t, "error_rate", errorRateWidget.Formula)
+	assert.Equal(t, AggOrderBefore, errorRateWidget.EffectiveAggOrder())
+	assert.Equal(t, AggOrderAfter, board.Sections[0].Rows[0].Widgets[2].AggOrder)
 	assert.Equal(t, []string{"overview"}, board.Glance.Sections)
 
 	// Verify row spans resolve cleanly on the golden fixture.
 	row0Spans, err := board.Sections[0].Rows[0].ResolveSpans()
 	require.NoError(t, err)
-	assert.Equal(t, []int{4, 4, 4}, row0Spans)
+	assert.Equal(t, []int{3, 3, 3, 3}, row0Spans)
 
 	row1Spans, err := board.Sections[0].Rows[1].ResolveSpans()
 	require.NoError(t, err)

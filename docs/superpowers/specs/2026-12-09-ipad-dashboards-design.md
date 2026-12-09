@@ -88,7 +88,7 @@ is one-way by design: the document is the truth, the YAML is a projection of it.
 | Package | Role |
 |---|---|
 | `server/internal/dashboard/` | document types, fail-closed validation, migration chain, `meta.db` storage |
-| `server/internal/dashboard/formula/` | expression parser and evaluator over aligned series |
+| `server/internal/dashboard/formula/` | expression parser, constant folding, and evaluator over aligned series |
 | `server/internal/storage/` | metric distribution buckets read from stored DDSketches |
 | `cli/internal/dashboardspec/` | offline YAML parse and validation, mirroring `cli/internal/alertrules/` |
 | `cli/cmd/observe/` | the `observe dashboards` command group |
@@ -105,8 +105,9 @@ constraints hold unchanged.
 
 ### 3.1 Shape
 
-This is the complete schema. The `formula:` field shown below lands in stage 2; everything
-else is stage 1.
+This is the complete schema. The `formula:` and `formulas:` fields shown below are evaluated in
+stage 2; everything else is stage 1. Their validation is stage 1, so a board that misuses them is
+rejected before the evaluator exists.
 
 ```yaml
 version: 1
@@ -146,6 +147,9 @@ queries:
     group_by: [service]
     top: 3
 
+formulas:                           # reusable arithmetic over query names
+  error_rate: errors / total * 100  # referenced by widgets and other formulas
+
 sections:
   - id: overview
     title: Overview
@@ -162,7 +166,9 @@ sections:
 
           - type: stat
             title: Error rate
-            formula: errors / total * 100
+            formula: error_rate       # a named formula, or an inline expression
+            agg: sum
+            agg_order: before         # sum(errors)/sum(total), not avg(errors/total)
             unit: "%"
 
           - type: alert_status
@@ -267,8 +273,19 @@ another service. This is the best interaction on the screen and it falls out of 
 ### 3.7 Formulas
 
 A formula is an arithmetic expression over named queries: `errors / total * 100`. The grammar is
-deliberately small for v1 — `+ - * / ( )`, decimal literals, and query names. No functions, no
-time-shift, no nested formulas.
+deliberately small — `+ - * / ( )`, decimal literals including exponent notation (`1e6`), and
+query names. No functions and no time-shift.
+
+An expression may be written inline on a widget or declared once under `formulas:` and referenced
+by name. Named formulas may reference other named formulas, so `error_rate` and
+`error_rate_smoothed` share one definition instead of repeating it per widget. `queries:` and
+`formulas:` share one namespace: a name belongs to one or the other, never both, and a reference
+cycle is rejected by name, naming the path (`formula reference cycle: first -> second -> first`).
+
+Identifiers that the grammar may later claim as functions — `min`, `max`, `sum`, `rate`, `clamp`,
+`if` and the rest of `formula.ReservedNames()` — cannot be used as query or formula names, case
+insensitively. Reserving them now means adding `min()` later does not break a board that happened
+to name a query `min`.
 
 Formulas are evaluated **server-side**, by a new batch query endpoint. The alternative, evaluating
 in Swift, was rejected because:
@@ -279,8 +296,61 @@ in Swift, was rejected because:
 - A server-side evaluator is the prerequisite for formula-based **alert rules**, which are not
   expressible today at all: "alert when the error rate exceeds 2%" currently cannot be written.
 
-Queries feeding one formula must resolve to the same `step` and window. This is enforced at
-validation, not at evaluation, so the error names the file and the widget.
+#### Operand alignment
+
+Queries feeding one formula must resolve to the same `step` and window, and must agree on
+grouping. These are enforced at validation, not at evaluation, so the error names the file and the
+widget:
+
+- **Grouping.** Every grouped operand must group by the same dimensions, compared as a set so that
+  `[service, env]` and `[env, service]` agree. An operand with no `group_by` resolves to a single
+  series and **broadcasts** across the grouped operand's series, which is what
+  `errors_by_service / total` means. Two different non-empty groupings have no defined pairing and
+  are rejected rather than guessed at.
+- **`top` on an operand is refused.** Top-N ranks series by that operand's own values, so
+  `top: 3` on the numerator yields the top three error counts, not the top three error *rates*.
+  `top` belongs on the formula widget, where it applies after evaluation.
+- **`group_by` on a formula widget is refused.** Grouping is a property of the operand queries.
+
+#### Gaps and division by zero
+
+A bucket where the denominator is zero yields a **gap** in the output series, not zero and not an
+error: a bucket with no requests has no error rate, and plotting zero there would be a lie. The
+same rule propagates through every operator — if either operand has a gap in a bucket, the result
+has a gap in that bucket, and the surrounding buckets are unaffected. A gap never removes a whole
+series.
+
+A denominator that is a *constant* zero is different: `errors / 0` and `errors / (3 - 3)` can never
+produce a value in any bucket, so constant folding rejects them at validation time rather than
+leaving a board to render an empty chart forever. Folding also rejects a constant subexpression
+that overflows to a non-finite value.
+
+#### Aggregation order
+
+`stat` and `meter` reduce a series to one number, and for a formula the order of operations
+changes the answer: `sum(errors) / sum(total)` is the error rate over the window, while
+`avg(errors / total)` is the mean of the per-bucket rates. These are different numbers and both
+are legitimate, so the widget says which:
+
+- `agg_order: before` (the default) aggregates each operand over the window, then applies the
+  formula. This is the error-rate reading, and it is what almost every ratio wants.
+- `agg_order: after` applies the formula per bucket, then aggregates the resulting series.
+
+`agg_order` is accepted only on a `stat` or `meter` with a formula; every other widget plots every
+bucket, so there is no order to choose.
+
+`compare: previous_window` on a formula stat re-evaluates the whole formula over the shifted
+window under the same `agg_order`. It does not shift the already-computed result, which for a
+ratio would be a different quantity.
+
+#### Diagnostics
+
+A parse or fold failure is a `*formula.Error` carrying `Position` and `Length` as rune offsets into
+the expression, so the iOS editor and the CLI can underline the exact span rather than parsing a
+position out of a message. The lexer decodes UTF-8 before reporting, and names the confusable
+characters a board written on an iPad actually contains — smart punctuation turns a typed `-` into
+an en dash, which is invisible in the YAML and would otherwise fail as
+`unexpected character '\xe2'`.
 
 ---
 
@@ -338,6 +408,14 @@ degrading device.
 diff without persisting, and the response carries the diff on a real write too. Unlike alert rule
 sets, it is not last-write-wins.
 
+Validation stays fail-closed and reports only genuine errors. Conventions a board is free to
+ignore are **warnings**, returned by `Dashboard.Lint()`; they never block a write. The first rule is
+that a widget whose formula divides but sets no `unit` is flagged, because a ratio is dimensionless
+and `errors / total * 100` without `unit: "%"` renders a bare number that means nothing on a
+wall-mounted board. Surfacing them on the `putDashboard` response and in
+`observe dashboards validate` is follow-up work: `Lint` is deliberately a separate pass, so adding
+a `warnings` field to the response is additive and changes nothing about what is accepted.
+
 ### 5.2 Optimistic concurrency
 
 Each stored dashboard carries a monotonic `revision`. `GET` returns it; `PUT` must echo it. A
@@ -366,8 +444,7 @@ board with no trace of it having existed.
 ```
 
 The response carries only the formula results, not the operand series, unless
-`include_queries` is set. Division by zero yields a gap in the series, not zero and not an error — a bucket with no requests
-has no error rate, and plotting zero there would be a lie.
+`include_queries` is set. Gap and division-by-zero semantics are those of §3.7.
 
 ### 5.4 Storage
 
@@ -477,9 +554,11 @@ gathered in this session and are specified when they are ready to be worked.
 
 ## 9. Testing
 
-- `server/internal/dashboard/` — table-driven validation tests, one case per rejectable condition;
+- `server/internal/dashboard/` — table-driven validation tests, one case per rejectable condition,
+  plus named-formula resolution, reference cycles, operand alignment, and `Lint` warnings;
   migration chain tests asserting a v1 document stored today is readable after a v2 is introduced.
-- `server/internal/dashboard/formula/` — parser tests including precedence and malformed input;
+- `server/internal/dashboard/formula/` — parser tests including precedence, malformed input,
+  numeric literal forms, confusable-character diagnostics, constant folding, and reserved names;
   evaluator tests for bucket alignment, gaps and division by zero.
 - `cli/internal/dashboardspec/` — golden-file tests over example YAML, asserting the compiled JSON
   and the full error list for each invalid fixture.
@@ -494,7 +573,7 @@ gathered in this session and are specified when they are ready to be worked.
 
 ## 10. Deferred
 
-- Formula functions, time-shift comparison, and formulas over formulas.
+- Formula functions and time-shift comparison. Their names are already reserved; see §3.7.
 - Formula-based alert rules — the batch query evaluator is the prerequisite, and this is the
   reason it is built server-side.
 - Per-board permissions.

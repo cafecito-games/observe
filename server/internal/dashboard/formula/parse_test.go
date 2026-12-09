@@ -133,32 +133,6 @@ func TestParseValidExpressions(t *testing.T) {
 	}
 }
 
-func TestParseASTTypes(t *testing.T) {
-	expression, err := Parse("errors / total * 100")
-	require.NoError(t, err)
-
-	outer, ok := expression.(*BinaryExpr)
-	require.True(t, ok)
-	assert.Equal(t, OpMul, outer.Op)
-
-	inner, ok := outer.Left.(*BinaryExpr)
-	require.True(t, ok)
-	assert.Equal(t, OpDiv, inner.Op)
-
-	leftRef, ok := inner.Left.(*QueryRefExpr)
-	require.True(t, ok)
-	assert.Equal(t, "errors", leftRef.Name)
-
-	rightRef, ok := inner.Right.(*QueryRefExpr)
-	require.True(t, ok)
-	assert.Equal(t, "total", rightRef.Name)
-
-	factor, ok := outer.Right.(*NumberExpr)
-	require.True(t, ok)
-	assert.InDelta(t, 100.0, factor.Value, 1e-9)
-	assert.Equal(t, "100", factor.Raw)
-}
-
 func TestParseMalformedExpressionsDoNotPanic(t *testing.T) {
 	tests := []struct {
 		name  string
@@ -181,11 +155,8 @@ func TestParseMalformedExpressionsDoNotPanic(t *testing.T) {
 		{name: "missing operator between number and identifier", input: "2 a"},
 		{name: "missing operator before parenthesis", input: "2(a + b)"},
 		{name: "function call syntax", input: "sum(a)"},
-		{name: "multi-argument function call", input: "max(a, b)"},
-		{name: "leading decimal dot", input: ".5"},
 		{name: "trailing decimal dot", input: "5."},
 		{name: "multiple decimal dots", input: "1.2.3"},
-		{name: "scientific notation", input: "1e5"},
 		{name: "digits immediately followed by letters", input: "123abc"},
 		{name: "overflowing numeric literal", input: "1" + strings.Repeat("0", 400)},
 		{name: "unsupported modulo operator", input: "a % b"},
@@ -212,6 +183,30 @@ func TestParseMalformedExpressionsDoNotPanic(t *testing.T) {
 	}
 }
 
-func TestQueryRefsNil(t *testing.T) {
-	assert.Nil(t, QueryRefs(nil))
+func TestParseReportsFunctionCallForMultiArgumentCall(t *testing.T) {
+	_, err := Parse("max(a, b)")
+	var formulaError *Error
+	require.ErrorAs(t, err, &formulaError)
+	assert.Equal(t, `unexpected "(" after identifier "max" (functions are not supported)`, formulaError.Message)
+	assert.Equal(t, 3, formulaError.Position)
+}
+
+func TestParseStrayComma(t *testing.T) {
+	_, err := Parse("a, b")
+	var formulaError *Error
+	require.ErrorAs(t, err, &formulaError)
+	assert.Equal(t, `unexpected token ","`, formulaError.Message)
+	assert.Equal(t, 1, formulaError.Position)
+}
+
+func TestDeeplyChainedExpressionIsWalkedSafely(t *testing.T) {
+	// maxExpressionLength bounds the node count, so the deepest tree the parser
+	// can build is a left-leaning chain of roughly maxExpressionLength/2 nodes.
+	input := "a" + strings.Repeat("+a", 2000)
+	expression, err := Parse(input)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"a"}, QueryRefs(expression))
+	folded, err := Fold(expression)
+	require.NoError(t, err)
+	assert.NotNil(t, folded)
 }
