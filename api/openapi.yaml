@@ -2114,6 +2114,8 @@ components:
         colno:
           format: int64
           type: integer
+        comp_dir:
+          type: string
         filename:
           type: string
         function:
