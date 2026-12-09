@@ -1,0 +1,20 @@
+[Unit]
+Description=Observe observability server
+Documentation=https://github.com/cafecito-games/observe
+After=docker.service network-online.target var-lib-observe.mount
+Wants=network-online.target
+Requires=docker.service
+
+[Service]
+Type=simple
+Restart=always
+RestartSec=5s
+TimeoutStartSec=5m
+TimeoutStopSec=40s
+ExecStartPre=/usr/bin/docker pull ${observe_image}
+ExecStartPre=-/usr/bin/docker rm -f observe
+ExecStart=/usr/bin/docker run --rm --name observe --network host --user 65532:65532 --env-file /etc/observe/observe.env --volume /etc/observe/observe.yaml:/etc/observe/observe.yaml:ro --volume /var/lib/observe:/var/lib/observe ${observe_image} serve --config /etc/observe/observe.yaml --log-level info
+ExecStop=/usr/bin/docker stop --time 30 observe
+
+[Install]
+WantedBy=multi-user.target

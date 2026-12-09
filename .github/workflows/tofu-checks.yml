@@ -1,0 +1,42 @@
+name: OpenTofu Checks
+
+on:
+  pull_request:
+    paths:
+      - "deploy/tofu/**"
+      - "Taskfile.yml"
+      - ".github/workflows/tofu-checks.yml"
+  push:
+    branches: [main]
+    paths:
+      - "deploy/tofu/**"
+      - "Taskfile.yml"
+      - ".github/workflows/tofu-checks.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.head_ref || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  contract-tests:
+    name: Format, Validate & Contract Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: opentofu/setup-opentofu@v2
+        with:
+          tofu_version: 1.9.4
+
+      - uses: go-task/setup-task@v2
+        with:
+          version: 3.x
+          repo-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - run: task tofu:format:check
+      - run: task tofu:lint
+      - run: task tofu:test

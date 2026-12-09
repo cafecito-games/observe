@@ -47,3 +47,16 @@ xcuserdata/
 *.dSYM.zip
 *.dSYM
 *.xcresult
+
+# OpenTofu working data and local state
+**/.terraform/*
+*.tfstate
+*.tfstate.*
+*.tfvars
+!*.tfvars.example
+crash.log
+override.tf
+override.tf.json
+*_override.tf
+*_override.tf.json
+deploy/tofu/modules/**/.terraform.lock.hcl

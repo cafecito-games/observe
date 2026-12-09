@@ -10,6 +10,7 @@ vars:
   SYMBOLIC_DIR: symbolic
   IOS_DIR: ios
   IOS_DERIVED_DATA: .build/DerivedData
+  TOFU_DIR: deploy/tofu
 
 tasks:
   default:
@@ -113,6 +114,31 @@ tasks:
       - task: cli:format
       - task: scout:format
       - task: symbolic:format
+
+  tofu:format:
+    desc: Format the OpenTofu deployment modules and stacks
+    cmds:
+      - tofu fmt -recursive {{.TOFU_DIR}}
+
+  tofu:format:check:
+    desc: Verify OpenTofu deployment files are formatted
+    cmds:
+      - tofu fmt -check -recursive {{.TOFU_DIR}}
+
+  tofu:lint:
+    desc: Lint OpenTofu deployment shell scripts
+    cmds:
+      - shellcheck {{.TOFU_DIR}}/scripts/*.sh
+
+  tofu:test:
+    desc: Run mocked OpenTofu deployment contract tests
+    cmds:
+      - tofu -chdir={{.TOFU_DIR}}/modules/cloud_init_observe init -backend=false -input=false
+      - tofu -chdir={{.TOFU_DIR}}/modules/cloud_init_observe test
+      - tofu -chdir={{.TOFU_DIR}}/modules/linode_observe init -backend=false -input=false
+      - tofu -chdir={{.TOFU_DIR}}/modules/linode_observe test
+      - tofu -chdir={{.TOFU_DIR}}/stacks/linode init -backend=false -input=false
+      - tofu -chdir={{.TOFU_DIR}}/stacks/linode test
 
   format:check:
     desc: Verify all Go source files are formatted across all Go modules

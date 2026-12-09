@@ -1,0 +1,71 @@
+#!/bin/bash
+set -euo pipefail
+export DEBIAN_FRONTEND=noninteractive
+
+apt-get update -qq
+apt-get install -y -qq ca-certificates curl docker.io
+systemctl enable --now docker
+
+install -d -m 0700 /etc/observe
+install -d -m 0755 /usr/local/share/observe-deploy
+install -d -m 0700 -o 65532 -g 65532 /var/lib/observe
+install -d -m 0750 /var/lib/observe-caddy/data /var/lib/observe-caddy/config
+
+data_device='${data_volume_device_path}'
+if [ -n "$data_device" ]; then
+  for _ in $(seq 1 180); do
+    if [ -e "$data_device" ]; then
+      break
+    fi
+    sleep 1
+  done
+  if [ ! -e "$data_device" ]; then
+    echo "Observe data volume did not appear: $data_device" >&2
+    exit 1
+  fi
+  if ! blkid "$data_device" >/dev/null 2>&1; then
+    mkfs.ext4 -F "$data_device"
+  fi
+  grep -q ' /var/lib/observe ' /etc/fstab || echo "$data_device /var/lib/observe ext4 defaults,nofail 0 2" >> /etc/fstab
+  mountpoint -q /var/lib/observe || mount /var/lib/observe
+  chown 65532:65532 /var/lib/observe
+  chmod 0700 /var/lib/observe
+fi
+
+version='${observe_version}'
+case "$(dpkg --print-architecture)" in
+  amd64) scout_arch=amd64 ;;
+  arm64) scout_arch=arm64 ;;
+  *) echo "unsupported observe-scout architecture: $(dpkg --print-architecture)" >&2; exit 1 ;;
+esac
+release_base="https://github.com/cafecito-games/observe/releases/download/v$version"
+package="observe-scout_$${version}_linux_$${scout_arch}.deb"
+tmp_dir="$(mktemp -d)"
+trap 'rm -rf "$tmp_dir"' EXIT
+curl -fsSL "$release_base/$package" -o "$tmp_dir/$package"
+curl -fsSL "$release_base/checksums.txt" -o "$tmp_dir/checksums.txt"
+(cd "$tmp_dir" && sha256sum --ignore-missing -c checksums.txt)
+apt-get install -y -qq "$tmp_dir/$package"
+
+install -o root -g root -m 0644 /usr/local/share/observe-deploy/observe-scout.yaml /etc/observe-scout/observe-scout.yaml
+install -o observe-scout -g observe-scout -m 0600 /usr/local/share/observe-deploy/observe-scout.env /etc/observe-scout/observe-scout.env
+
+systemctl daemon-reload
+systemctl enable --now observe
+
+for _ in $(seq 1 120); do
+  if curl -fsS http://127.0.0.1:8081/v1/readyz >/dev/null; then
+    break
+  fi
+  sleep 1
+done
+curl -fsS http://127.0.0.1:8081/v1/readyz >/dev/null
+
+unauthenticated_status="$(curl -sS -o /dev/null -w '%%{http_code}' http://127.0.0.1:8081/v1/stats)"
+if [ "$unauthenticated_status" != "401" ]; then
+  echo "Observe query API authentication check failed: unauthenticated /v1/stats returned $unauthenticated_status" >&2
+  exit 1
+fi
+
+systemctl enable --now observe-caddy
+systemctl enable --now observe-scout
