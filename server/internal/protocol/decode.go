@@ -925,24 +925,41 @@ func decodeClientReport(projectID string, payload []byte, allowance int) ([]mode
 	return discards, nil
 }
 
+// typedAttributeEnvelope is the {type, value} wrapper the Sentry item wire
+// format uses for a typed attribute.
+type typedAttributeEnvelope struct {
+	Type  string          `json:"type"`
+	Value json.RawMessage `json:"value"`
+}
+
 func decodeTypedAttributes(rawAttrs map[string]json.RawMessage) map[string]any {
 	if len(rawAttrs) == 0 {
 		return nil
 	}
 	result := make(map[string]any, len(rawAttrs))
+
+	// One scratch envelope unwraps every attribute of this record.
+	// json.RawMessage unmarshals by appending into its existing capacity, so a
+	// record's attribute values are copied into the same buffer instead of a
+	// fresh one each. No value returned below keeps a reference into that
+	// buffer: every path turns the bytes into a string, a number, a bool, or a
+	// separately decoded value.
+	var scratch typedAttributeEnvelope
+
 	for key, rawVal := range rawAttrs {
-		result[key] = decodeTypedAttributeValue(rawVal)
+		result[key] = decodeTypedAttributeValue(rawVal, &scratch)
 	}
 	return result
 }
 
-func decodeTypedAttributeValue(raw json.RawMessage) any {
-	var envelope struct {
-		Type  string          `json:"type"`
-		Value json.RawMessage `json:"value"`
-	}
-	if err := json.Unmarshal(raw, &envelope); err == nil && envelope.Type != "" && len(envelope.Value) > 0 {
-		return coerceTypedValue(envelope.Type, envelope.Value)
+func decodeTypedAttributeValue(raw json.RawMessage, scratch *typedAttributeEnvelope) any {
+	// A member the payload omits leaves its struct field untouched, so the
+	// scratch is cleared before each decode rather than trusting the payload to
+	// overwrite everything a previous attribute left behind.
+	scratch.Type = ""
+	scratch.Value = scratch.Value[:0]
+	if err := json.Unmarshal(raw, scratch); err == nil && scratch.Type != "" && len(scratch.Value) > 0 {
+		return coerceTypedValue(scratch.Type, scratch.Value)
 	}
 
 	var plain any
@@ -957,32 +974,54 @@ func decodeTypedAttributeValue(raw json.RawMessage) any {
 func coerceTypedValue(attrType string, rawValue json.RawMessage) any {
 	switch strings.ToLower(strings.TrimSpace(attrType)) {
 	case "string":
+		// A plain ASCII string literal is read straight out of the payload.
+		// Anything else, including a malformed literal, goes to encoding/json
+		// so it is unescaped, UTF-8 corrected, or rejected exactly as before.
+		if str, ok := unquoteASCIIJSONString(rawValue); ok {
+			return str
+		}
 		var str string
 		if err := json.Unmarshal(rawValue, &str); err == nil {
 			return str
 		}
 	case "integer", "int":
-		var num json.Number
-		decoder := json.NewDecoder(bytes.NewReader(rawValue))
-		decoder.UseNumber()
-		if err := decoder.Decode(&num); err == nil {
-			if parsed, err := num.Int64(); err == nil {
-				return parsed
+		num, ok := jsonNumberLiteral(rawValue)
+		if !ok {
+			// Whatever the literal scan declines goes through encoding/json,
+			// which accepts more than the bare grammar: a quoted number, a
+			// literal with trailing bytes, a JSON null. Keeping that path for
+			// those inputs is what makes the fast path above a pure speed-up.
+			decoder := json.NewDecoder(bytes.NewReader(rawValue))
+			decoder.UseNumber()
+			if err := decoder.Decode(&num); err != nil {
+				break
 			}
-			if parsed, err := num.Float64(); err == nil {
-				return int64(parsed)
-			}
+		}
+		if parsed, err := num.Int64(); err == nil {
+			return parsed
+		}
+		if parsed, err := num.Float64(); err == nil {
+			return int64(parsed)
 		}
 	case "double", "float":
-		var num json.Number
-		decoder := json.NewDecoder(bytes.NewReader(rawValue))
-		decoder.UseNumber()
-		if err := decoder.Decode(&num); err == nil {
-			if parsed, err := num.Float64(); err == nil {
-				return parsed
+		num, ok := jsonNumberLiteral(rawValue)
+		if !ok {
+			decoder := json.NewDecoder(bytes.NewReader(rawValue))
+			decoder.UseNumber()
+			if err := decoder.Decode(&num); err != nil {
+				break
 			}
 		}
+		if parsed, err := num.Float64(); err == nil {
+			return parsed
+		}
 	case "boolean", "bool":
+		switch trimmed := bytes.TrimSpace(rawValue); {
+		case bytes.Equal(trimmed, jsonTrueLiteral):
+			return true
+		case bytes.Equal(trimmed, jsonFalseLiteral):
+			return false
+		}
 		var flag bool
 		if err := json.Unmarshal(rawValue, &flag); err == nil {
 			return flag
@@ -1006,6 +1045,102 @@ func coerceTypedValue(attrType string, rawValue json.RawMessage) any {
 		return string(rawValue)
 	}
 	return normalizeJSONValue(fallback)
+}
+
+var (
+	jsonTrueLiteral  = []byte("true")
+	jsonFalseLiteral = []byte("false")
+)
+
+// unquoteASCIIJSONString returns the contents of a JSON string literal that
+// needs no unescaping and holds only printable ASCII, which is the one case
+// encoding/json itself resolves by returning the payload bytes unchanged. It
+// declines a literal carrying a backslash, an interior quote, a control
+// character or any byte outside ASCII, so unescaping, UTF-8 replacement and
+// rejection of a malformed literal all stay with encoding/json.
+func unquoteASCIIJSONString(raw json.RawMessage) (string, bool) {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) < 2 || trimmed[0] != '"' || trimmed[len(trimmed)-1] != '"' {
+		return "", false
+	}
+	inner := trimmed[1 : len(trimmed)-1]
+	for _, char := range inner {
+		if char < 0x20 || char >= utf8.RuneSelf || char == '"' || char == '\\' {
+			return "", false
+		}
+	}
+	return string(inner), true
+}
+
+// jsonNumberLiteral reports the bytes as a json.Number when the whole payload,
+// ignoring surrounding whitespace, is one JSON number literal. It is a sound
+// shortcut rather than a complete one: encoding/json accepts strictly more than
+// this, so a declined payload is handed to it rather than rejected here. When
+// this does accept, encoding/json would have returned exactly these bytes.
+//
+// The grammar is checked here rather than left to strconv, whose wider syntax
+// would otherwise admit NaN, Inf, a hex float or a leading plus as a number.
+func jsonNumberLiteral(raw json.RawMessage) (json.Number, bool) {
+	trimmed := bytes.TrimSpace(raw)
+	if !isJSONNumberLiteral(trimmed) {
+		return "", false
+	}
+	return json.Number(trimmed), true
+}
+
+// isJSONNumberLiteral reports whether data is exactly one JSON number, per the
+// grammar: an optional minus, an integer part with no redundant leading zero,
+// an optional fraction, and an optional exponent.
+func isJSONNumberLiteral(data []byte) bool {
+	index := 0
+	if index < len(data) && data[index] == '-' {
+		index++
+	}
+
+	// Integer part: a lone zero, or a non-zero digit followed by digits.
+	switch {
+	case index < len(data) && data[index] == '0':
+		index++
+	case index < len(data) && data[index] >= '1' && data[index] <= '9':
+		for index < len(data) && isASCIIDigit(data[index]) {
+			index++
+		}
+	default:
+		return false
+	}
+
+	if index < len(data) && data[index] == '.' {
+		index++
+		digits := 0
+		for index < len(data) && isASCIIDigit(data[index]) {
+			index++
+			digits++
+		}
+		if digits == 0 {
+			return false
+		}
+	}
+
+	if index < len(data) && (data[index] == 'e' || data[index] == 'E') {
+		index++
+		if index < len(data) && (data[index] == '+' || data[index] == '-') {
+			index++
+		}
+		digits := 0
+		for index < len(data) && isASCIIDigit(data[index]) {
+			index++
+			digits++
+		}
+		if digits == 0 {
+			return false
+		}
+	}
+
+	return index == len(data)
+}
+
+func isASCIIDigit(char byte) bool {
+	return char >= '0' && char <= '9'
 }
 
 func normalizeJSONValue(value any) any {
