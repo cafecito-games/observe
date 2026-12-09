@@ -129,6 +129,10 @@ func (s *Store) ListMetricNames(ctx context.Context, project string) ([]model.Me
 var errQueryPointBudget = errors.New("query point budget reached")
 
 func (s *Store) QueryMetrics(ctx context.Context, query model.MetricQuery) (*model.MetricQueryResult, error) {
+	return s.queryMetrics(ctx, query, model.QueryOptions{})
+}
+
+func (s *Store) queryMetrics(ctx context.Context, query model.MetricQuery, opts model.QueryOptions) (*model.MetricQueryResult, error) {
 	now := time.Now().UTC()
 	to := query.To.UTC()
 	from := query.From.UTC()
@@ -150,6 +154,9 @@ func (s *Store) QueryMetrics(ctx context.Context, query model.MetricQuery) (*mod
 			ErrQueryBudgetExceeded, to.Sub(from).Round(time.Second), maxWindow,
 		)
 	}
+	if err := opts.Budget.CheckWindow(from, to); err != nil {
+		return nil, err
+	}
 
 	step := query.Step
 	if step <= 0 {
@@ -160,13 +167,33 @@ func (s *Store) QueryMetrics(ctx context.Context, query model.MetricQuery) (*mod
 	}
 	stepSec := int64(step.Seconds())
 
+	effectiveTo := to
+	if opts.ExclusiveTo {
+		if !to.After(from) {
+			return &model.MetricQueryResult{
+				Name:   query.Name,
+				From:   from,
+				To:     to,
+				Step:   step,
+				Series: []model.MetricSeriesResult{},
+			}, nil
+		}
+		effectiveTo = to.Add(-time.Nanosecond)
+	}
+
 	// A single series cannot exceed the point budget on its own, so an absurd
 	// range-over-step combination is refused before any partition is opened.
-	bucketsInRange := int64(to.Sub(from)/step) + 1
-	if maxPoints := s.cfg.MaxQueryPoints; maxPoints > 0 && bucketsInRange > int64(maxPoints) {
+	bucketsInRange := int64(effectiveTo.Sub(from)/step) + 1
+	effectiveMaxPoints := s.cfg.MaxQueryPoints
+	if opts.Budget != nil {
+		if budgetMax := opts.Budget.Limits().MaxPoints; budgetMax > 0 && (effectiveMaxPoints <= 0 || budgetMax < effectiveMaxPoints) {
+			effectiveMaxPoints = budgetMax
+		}
+	}
+	if effectiveMaxPoints > 0 && bucketsInRange > int64(effectiveMaxPoints) {
 		return nil, fmt.Errorf(
 			"%w: %d time buckets exceeds the maximum of %d points; widen 'step' or narrow the range",
-			ErrQueryBudgetExceeded, bucketsInRange, maxPoints,
+			ErrQueryBudgetExceeded, bucketsInRange, effectiveMaxPoints,
 		)
 	}
 
@@ -187,8 +214,11 @@ func (s *Store) QueryMetrics(ctx context.Context, query model.MetricQuery) (*mod
 	if len(matched) == 0 {
 		return result, nil
 	}
+	if err := opts.Budget.ChargeMatchedSeries(len(matched)); err != nil {
+		return nil, err
+	}
 
-	days, err := s.partitionDaysInRange(from, to)
+	days, err := s.partitionDaysInRange(from, effectiveTo)
 	if err != nil {
 		return nil, err
 	}
@@ -263,6 +293,11 @@ func (s *Store) QueryMetrics(ctx context.Context, query model.MetricQuery) (*mod
 
 	seriesIDs, inClause := buildSeriesIDClause(matched)
 
+	upperBoundOp := "<="
+	if opts.ExclusiveTo && to.Nanosecond() == 0 {
+		upperBoundOp = "<"
+	}
+
 	for _, day := range days {
 		err := s.withReadPartition(day, func(db *sql.DB) error {
 			table, queryFromSec, tableErr := selectMetricBucketTable(ctx, db, from, prefer1m)
@@ -274,13 +309,13 @@ func (s *Store) QueryMetrics(ctx context.Context, query model.MetricQuery) (*mod
 			args = append(args, seriesIDs...)
 			args = append(args, queryFromSec, toSec)
 
-			// #nosec G201 -- table name is strictly selected from two hardcoded constants.
+			// #nosec G201 -- table name and comparison operator are strictly selected from hardcoded constants.
 			querySQL := fmt.Sprintf(`
 				SELECT series_id, bucket_ts, count, sum, min, max, last, sketch
 				FROM %s
-				WHERE series_id IN (%s) AND bucket_ts >= ? AND bucket_ts <= ?
+				WHERE series_id IN (%s) AND bucket_ts >= ? AND bucket_ts %s ?
 				ORDER BY bucket_ts ASC
-			`, table, inClause)
+			`, table, inClause, upperBoundOp)
 
 			rows, queryErr := db.QueryContext(ctx, querySQL, args...)
 			if queryErr != nil {
@@ -356,6 +391,9 @@ func (s *Store) QueryMetrics(ctx context.Context, query model.MetricQuery) (*mod
 					if maxPoints > 0 && materializedPoints > maxPoints {
 						return errQueryPointBudget
 					}
+					if budgetErr := opts.Budget.ChargePoints(1); budgetErr != nil {
+						return budgetErr
+					}
 					bucket = &bucketAgg{}
 					group.buckets[alignedTS] = bucket
 				}
@@ -371,6 +409,9 @@ func (s *Store) QueryMetrics(ctx context.Context, query model.MetricQuery) (*mod
 					"%w: result exceeds the maximum of %d points; widen 'step', narrow the range, or set 'top'",
 					ErrQueryBudgetExceeded, maxPoints,
 				)
+			}
+			if errors.Is(err, ErrQueryBudgetExceeded) {
+				return nil, err
 			}
 			return nil, fmt.Errorf("query metrics partition %q: %w", day, err)
 		}

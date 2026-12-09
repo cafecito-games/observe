@@ -29,6 +29,7 @@ type logFilterSpec struct {
 	projectID   string
 	from        time.Time
 	to          time.Time
+	exclusiveTo bool
 	cursor      int64
 	search      string
 	levels      []string
@@ -168,7 +169,11 @@ func buildLogFilterSQL(filter logFilterSpec, ftsSearch string) (string, string, 
 		args = append(args, filter.from.UTC().UnixNano())
 	}
 	if !filter.to.IsZero() {
-		conditions = append(conditions, "l.ts_ns <= ?")
+		if filter.exclusiveTo {
+			conditions = append(conditions, "l.ts_ns < ?")
+		} else {
+			conditions = append(conditions, "l.ts_ns <= ?")
+		}
 		args = append(args, filter.to.UTC().UnixNano())
 	}
 	if filter.cursor > 0 {
@@ -249,6 +254,14 @@ func alignLogBucketNanos(timestampNanos, stepNanos int64) int64 {
 // QueryLogCounts aggregates matching structured logs into sparse UTC-aligned
 // time buckets using the same filter and FTS fallback semantics as QueryLogs.
 func (s *Store) QueryLogCounts(ctx context.Context, query model.LogCountQuery) (*model.LogCountResult, error) {
+	return s.queryLogCounts(ctx, query, model.QueryOptions{})
+}
+
+func (s *Store) queryLogCounts(
+	ctx context.Context,
+	query model.LogCountQuery,
+	opts model.QueryOptions,
+) (*model.LogCountResult, error) {
 	if query.From.IsZero() || query.To.IsZero() {
 		return nil, errors.New("log count query requires non-zero 'from' and 'to' timestamps")
 	}
@@ -268,6 +281,7 @@ func (s *Store) QueryLogCounts(ctx context.Context, query model.LogCountQuery) (
 	if err != nil {
 		return nil, err
 	}
+	filter.exclusiveTo = opts.ExclusiveTo
 
 	if maxWindow := s.cfg.MaxQueryWindow; maxWindow > 0 && to.Sub(from) > maxWindow {
 		return nil, fmt.Errorf(
@@ -275,15 +289,37 @@ func (s *Store) QueryLogCounts(ctx context.Context, query model.LogCountQuery) (
 			ErrQueryBudgetExceeded, to.Sub(from).Round(time.Second), maxWindow,
 		)
 	}
+	if err := opts.Budget.CheckWindow(from, to); err != nil {
+		return nil, err
+	}
+
+	effectiveTo := to
+	if opts.ExclusiveTo {
+		if !to.After(from) {
+			return &model.LogCountResult{
+				From:   from,
+				To:     to,
+				Step:   step,
+				Points: []model.LogCountPoint{},
+			}, nil
+		}
+		effectiveTo = to.Add(-time.Nanosecond)
+	}
 
 	fromBucketIndex := from.UnixNano() / stepNanos
-	toBucketIndex := to.UnixNano() / stepNanos
+	toBucketIndex := effectiveTo.UnixNano() / stepNanos
 	bucketsInRange := (toBucketIndex - fromBucketIndex) + 1
 	maxPoints := s.cfg.MaxQueryPoints
-	if maxPoints > 0 && bucketsInRange > int64(maxPoints) {
+	effectiveMaxPoints := maxPoints
+	if opts.Budget != nil {
+		if budgetMax := opts.Budget.Limits().MaxPoints; budgetMax > 0 && (effectiveMaxPoints <= 0 || budgetMax < effectiveMaxPoints) {
+			effectiveMaxPoints = budgetMax
+		}
+	}
+	if effectiveMaxPoints > 0 && bucketsInRange > int64(effectiveMaxPoints) {
 		return nil, fmt.Errorf(
 			"%w: %d time buckets exceeds the maximum of %d points; widen 'step' or narrow the range",
-			ErrQueryBudgetExceeded, bucketsInRange, maxPoints,
+			ErrQueryBudgetExceeded, bucketsInRange, effectiveMaxPoints,
 		)
 	}
 
@@ -298,7 +334,7 @@ func (s *Store) QueryLogCounts(ctx context.Context, query model.LogCountQuery) (
 		Points: []model.LogCountPoint{},
 	}
 
-	days, err := s.partitionDaysInRange(from, to)
+	days, err := s.partitionDaysInRange(from, effectiveTo)
 	if err != nil {
 		return nil, err
 	}
@@ -316,13 +352,16 @@ func (s *Store) QueryLogCounts(ctx context.Context, query model.LogCountQuery) (
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		dayTotal, partErr := s.queryLogCountsInPartition(ctx, day, filter, stepNanos, maxPoints, countsByBucket)
+		dayTotal, partErr := s.queryLogCountsInPartition(ctx, day, filter, stepNanos, maxPoints, opts.Budget, countsByBucket)
 		if partErr != nil {
 			if errors.Is(partErr, errQueryPointBudget) {
 				return nil, fmt.Errorf(
 					"%w: result exceeds the maximum of %d points; widen 'step' or narrow the range",
 					ErrQueryBudgetExceeded, maxPoints,
 				)
+			}
+			if errors.Is(partErr, ErrQueryBudgetExceeded) {
+				return nil, partErr
 			}
 			if errors.Is(partErr, context.Canceled) || errors.Is(partErr, context.DeadlineExceeded) {
 				return nil, partErr
@@ -360,6 +399,7 @@ func (s *Store) queryLogCountsInPartition(
 	filter logFilterSpec,
 	stepNanos int64,
 	maxPoints int,
+	budget *model.QueryBudget,
 	countsByBucket map[int64]int64,
 ) (int64, error) {
 	var dayTotal int64
@@ -395,6 +435,14 @@ func (s *Store) queryLogCountsInPartition(
 				if _, exists := countsByBucket[bucketNanos]; !exists {
 					if maxPoints > 0 && len(countsByBucket)+1 > maxPoints {
 						return errQueryPointBudget
+					}
+					if len(countsByBucket) == 0 {
+						if err := budget.ChargeMatchedSeries(1); err != nil {
+							return err
+						}
+					}
+					if err := budget.ChargePoints(1); err != nil {
+						return err
 					}
 				}
 				countsByBucket[bucketNanos] += count
@@ -439,6 +487,14 @@ func (s *Store) queryLogCountsInPartition(
 			if _, exists := countsByBucket[bucketNanos]; !exists {
 				if maxPoints > 0 && len(countsByBucket)+1 > maxPoints {
 					return errQueryPointBudget
+				}
+				if len(countsByBucket) == 0 {
+					if err := budget.ChargeMatchedSeries(1); err != nil {
+						return err
+					}
+				}
+				if err := budget.ChargePoints(1); err != nil {
+					return err
 				}
 			}
 			countsByBucket[bucketNanos]++
