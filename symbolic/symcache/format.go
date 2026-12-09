@@ -6,6 +6,7 @@ package symcache
 import (
 	"encoding/binary"
 	"fmt"
+	"strings"
 )
 
 const (
@@ -71,6 +72,23 @@ func (a Arch) String() string {
 	}
 }
 
+// ParseArch parses an architecture name (including common toolchain aliases such
+// as "aarch64", "x86_64", and "i386") into a canonical Arch constant.
+func ParseArch(name string) (Arch, bool) {
+	switch strings.ToLower(strings.TrimSpace(name)) {
+	case "arm64", "arm64e", "aarch64":
+		return ArchARM64, true
+	case "amd64", "x86_64", "x86-64", "x64":
+		return ArchAMD64, true
+	case "arm", "armv7", "armv7s", "armv7k", "armeabi", "armeabi-v7a":
+		return ArchARM, true
+	case "x86", "i386", "i686":
+		return ArchX86, true
+	default:
+		return ArchUnknown, false
+	}
+}
+
 // ObjectKind identifies the binary container format of the source debug object.
 type ObjectKind uint8
 
@@ -94,6 +112,18 @@ func (k ObjectKind) String() string {
 		return "elf"
 	default:
 		return fmt.Sprintf("object_kind(%d)", uint8(k))
+	}
+}
+
+// ParseObjectKind parses a canonical object kind name ("macho" or "elf").
+func ParseObjectKind(name string) (ObjectKind, bool) {
+	switch strings.ToLower(strings.TrimSpace(name)) {
+	case "macho":
+		return ObjectKindMachO, true
+	case "elf":
+		return ObjectKindELF, true
+	default:
+		return ObjectKindUnknown, false
 	}
 }
 
