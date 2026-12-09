@@ -13,6 +13,8 @@
   "unknown_items": 0,
   "dropped_on_backpressure": 0,
   "queue_depth": 0,
+  "ingest_inflight_bytes": 0,
+  "ingest_queued_bytes": 0,
   "series_count": 6,
   "total_disk_bytes": 317314,
   "partitions": [

@@ -11,6 +11,7 @@ on:
       - "scout/**"
       - "symbolic/**"
       - "api/**"
+      - "ios/**"
       - "go.work"
       - "go.work.sum"
       - "Taskfile.yml"
@@ -39,9 +40,9 @@ jobs:
     timeout-minutes: 5
     outputs:
       go: ${{ steps.filter.outputs.go }}
+      ios: ${{ steps.filter.outputs.ios }}
     steps:
       - uses: actions/checkout@v7
-        if: github.event_name == 'pull_request'
         with:
           fetch-depth: 0
 
@@ -52,30 +53,44 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          BEFORE_SHA: ${{ github.event.before }}
+          PUSH_SHA: ${{ github.sha }}
         run: |
-          if [[ "$EVENT_NAME" != "pull_request" ]]; then
+          if [[ "$EVENT_NAME" == "pull_request" ]]; then
+            diff_range="$BASE_SHA...$HEAD_SHA"
+          elif [[ "$EVENT_NAME" == "push" && -n "$BEFORE_SHA" && "$BEFORE_SHA" != "0000000000000000000000000000000000000000" ]]; then
+            diff_range="$BEFORE_SHA..$PUSH_SHA"
+          else
             echo "go=true" >> "$GITHUB_OUTPUT"
+            echo "ios=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
 
-          if ! changed_files="$(git diff --name-only "$BASE_SHA...$HEAD_SHA")"; then
-            echo "Unable to diff $BASE_SHA...$HEAD_SHA; defaulting to go=true."
+          if ! changed_files="$(git diff --name-only "$diff_range")"; then
+            echo "Unable to diff $diff_range; defaulting to go=true and ios=true."
             echo "go=true" >> "$GITHUB_OUTPUT"
+            echo "ios=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
 
           go_changed="false"
+          ios_changed="false"
           while IFS= read -r file; do
             [[ -z "$file" ]] && continue
             case "$file" in
-              server/*|cli/*|sdk/go/*|scout/*|symbolic/*|api/*|go.work|go.work.sum|Taskfile.yml|.golangci.yml|.go-header.yml|.goreleaser.yaml|Dockerfile*|.github/workflows/pr-checks.yml|.github/workflows/release.yml|.github/scripts/*)
+              server/*|cli/*|sdk/go/*|scout/*|symbolic/*|api/*|ios/Sources/ObserveTestKit/Fixtures/*|go.work|go.work.sum|Taskfile.yml|.golangci.yml|.go-header.yml|.goreleaser.yaml|Dockerfile*|.github/workflows/pr-checks.yml|.github/workflows/release.yml|.github/scripts/*)
                 go_changed="true"
-                break
+                ;;
+            esac
+            case "$file" in
+              ios/*|api/*|Taskfile.yml|.github/workflows/pr-checks.yml)
+                ios_changed="true"
                 ;;
             esac
           done <<< "$changed_files"
 
           echo "go=${go_changed}" >> "$GITHUB_OUTPUT"
+          echo "ios=${ios_changed}" >> "$GITHUB_OUTPUT"
 
   build-vet:
     name: Build & Vet
@@ -464,3 +479,50 @@ jobs:
           distribution: goreleaser
           version: "~> v2"
           args: release --snapshot --clean
+
+  ios-checks:
+    name: iOS Build, Lint & Test
+    needs: [changes]
+    if: needs.changes.outputs.ios == 'true'
+    runs-on: macos-26
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: go-task/setup-task@v2
+        with:
+          version: 3.x
+          repo-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Ensure SwiftLint is installed
+        run: |
+          if ! command -v swiftlint >/dev/null 2>&1; then
+            brew install swiftlint
+          fi
+          swiftlint version
+
+      - uses: actions/cache/restore@v6
+        id: ios-spm-cache
+        with:
+          path: ios/.build/DerivedData/SourcePackages
+          key: ios-spm-${{ runner.os }}-${{ hashFiles('ios/Package.swift', 'ios/Package.resolved') }}
+          restore-keys: ios-spm-${{ runner.os }}-
+
+      - name: Swift format check
+        run: task ios:format:check
+
+      - name: SwiftLint
+        run: task ios:lint
+
+      - name: Build iOS targets
+        run: task ios:build
+
+      - name: Run iOS Swift Testing suites
+        run: task ios:test
+
+      - uses: actions/cache/save@v6
+        if: always() && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.ios-spm-cache.outputs.cache-hit != 'true'
+        continue-on-error: true
+        with:
+          path: ios/.build/DerivedData/SourcePackages
+          key: ios-spm-${{ runner.os }}-${{ hashFiles('ios/Package.swift', 'ios/Package.resolved') }}

@@ -2276,3 +2276,65 @@ func TestOpenAPIContractValidationFailureFormatting(t *testing.T) {
 		assert.Contains(t, message, "$.issues[0].status")
 	})
 }
+
+func TestIOSContractFixturesMatchOpenAPI(t *testing.T) {
+	t.Parallel()
+
+	validator := loadOpenAPIContract(t, filepath.Join("..", "..", "..", "api", "openapi.yaml"))
+	fixturesRoot := filepath.Join("..", "..", "..", "ios", "Sources", "ObserveTestKit", "Fixtures")
+
+	type fixtureEndpoint struct {
+		method       string
+		pathTemplate string
+		statusCode   int
+	}
+	endpointByFilename := map[string]fixtureEndpoint{
+		"alerts.json":                {method: http.MethodGet, pathTemplate: "/v1/alerts", statusCode: http.StatusOK},
+		"devices.json":               {method: http.MethodGet, pathTemplate: "/v1/devices", statusCode: http.StatusOK},
+		"enrollment_claim.json":      {method: http.MethodPost, pathTemplate: "/v1/enroll/claim", statusCode: http.StatusOK},
+		"event.json":                 {method: http.MethodGet, pathTemplate: "/v1/events/{event_id}", statusCode: http.StatusOK},
+		"event_simple.json":          {method: http.MethodGet, pathTemplate: "/v1/events/{event_id}", statusCode: http.StatusOK},
+		"feedback.json":              {method: http.MethodGet, pathTemplate: "/v1/feedback", statusCode: http.StatusOK},
+		"healthz.json":               {method: http.MethodGet, pathTemplate: "/v1/healthz", statusCode: http.StatusOK},
+		"issue_detail.json":          {method: http.MethodGet, pathTemplate: "/v1/issues/{group_id}", statusCode: http.StatusOK},
+		"issue_patch.json":           {method: http.MethodPatch, pathTemplate: "/v1/issues/{group_id}", statusCode: http.StatusOK},
+		"issues.json":                {method: http.MethodGet, pathTemplate: "/v1/issues", statusCode: http.StatusOK},
+		"logs.json":                  {method: http.MethodGet, pathTemplate: "/v1/logs", statusCode: http.StatusOK},
+		"logs_paged.json":            {method: http.MethodGet, pathTemplate: "/v1/logs", statusCode: http.StatusOK},
+		"metric_names.json":          {method: http.MethodGet, pathTemplate: "/v1/metrics/names", statusCode: http.StatusOK},
+		"metrics_query.json":         {method: http.MethodGet, pathTemplate: "/v1/metrics/query", statusCode: http.StatusOK},
+		"metrics_query_grouped.json": {method: http.MethodGet, pathTemplate: "/v1/metrics/query", statusCode: http.StatusOK},
+		"projects.json":              {method: http.MethodGet, pathTemplate: "/v1/projects", statusCode: http.StatusOK},
+		"readyz.json":                {method: http.MethodGet, pathTemplate: "/v1/readyz", statusCode: http.StatusOK},
+		"sessions.json":              {method: http.MethodGet, pathTemplate: "/v1/sessions", statusCode: http.StatusOK},
+		"stats.json":                 {method: http.MethodGet, pathTemplate: "/v1/stats", statusCode: http.StatusOK},
+		"trace.json":                 {method: http.MethodGet, pathTemplate: "/v1/traces/{trace_id}", statusCode: http.StatusOK},
+		"transactions.json":          {method: http.MethodGet, pathTemplate: "/v1/transactions", statusCode: http.StatusOK},
+	}
+
+	var validatedCount int
+	err := filepath.WalkDir(fixturesRoot, func(path string, entry os.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if entry.IsDir() || filepath.Ext(entry.Name()) != ".json" {
+			return nil
+		}
+
+		relativePath, relErr := filepath.Rel(fixturesRoot, path)
+		require.NoError(t, relErr)
+
+		endpoint, known := endpointByFilename[entry.Name()]
+		require.True(t, known, "unmapped iOS contract fixture %s; register its OpenAPI endpoint in TestIOSContractFixturesMatchOpenAPI", relativePath)
+
+		body, readErr := os.ReadFile(path)
+		require.NoError(t, readErr, "read fixture %s", relativePath)
+
+		validationErr := validator.validateJSONResponse(endpoint.method, endpoint.pathTemplate, endpoint.statusCode, nil, body)
+		assert.NoError(t, validationErr, "iOS contract fixture %s does not match api/openapi.yaml; run `task ios:fixtures` to regenerate", relativePath)
+		validatedCount++
+		return nil
+	})
+	require.NoError(t, err)
+	assert.Positive(t, validatedCount, "expected committed iOS contract fixtures under %s", fixturesRoot)
+}
