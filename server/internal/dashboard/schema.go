@@ -57,6 +57,29 @@ func IsValidQueryName(name string) bool {
 	return queryNamePattern.MatchString(name)
 }
 
+// AggOrder selects whether a widget that reduces a series to a single number
+// aggregates each formula operand over the window before applying the formula,
+// or applies the formula per bucket and aggregates the result. The two give
+// different answers: sum(errors)/sum(total) is the error rate over the window,
+// while avg(errors/total) is the mean of the per-bucket rates.
+type AggOrder string
+
+const (
+	// AggOrderBefore aggregates each operand over the window, then applies the
+	// formula to the aggregated values.
+	AggOrderBefore AggOrder = "before"
+	// AggOrderAfter applies the formula per bucket, then aggregates the
+	// resulting series over the window.
+	AggOrderAfter AggOrder = "after"
+	// DefaultAggOrder is assumed when a widget omits agg_order.
+	DefaultAggOrder = AggOrderBefore
+)
+
+// IsValidAggOrder reports whether order is a supported aggregation order.
+func IsValidAggOrder(order AggOrder) bool {
+	return order == AggOrderBefore || order == AggOrderAfter
+}
+
 // VariableSource enumerates dynamic discovery sources for template variables.
 type VariableSource string
 
@@ -170,6 +193,7 @@ type Dashboard struct {
 	Variables []Variable            `json:"variables,omitempty" doc:"Board-scoped template variables substituted via $name in filter values."`
 	Glance    *GlanceConfig         `json:"glance,omitempty" doc:"Optional configuration for chromeless mounted-iPad glance mode."`
 	Queries   map[string]NamedQuery `json:"queries,omitempty" doc:"Named reusable queries referenced by widgets and formulas."`
+	Formulas  map[string]string     `json:"formulas,omitempty" doc:"Named reusable arithmetic expressions over query names, referenced by widgets and by other formulas."`
 	Sections  []Section             `json:"sections" doc:"Ordered dashboard sections containing rows of widgets."`
 }
 
@@ -250,6 +274,7 @@ type Widget struct {
 	Top     int               `json:"top,omitempty" minimum:"0" doc:"Inline top-N series limit for grouped queries."`
 
 	Agg       string            `json:"agg,omitempty" enum:"avg,sum,min,max,last,count,rate,p50,p90,p95,p99" doc:"Metric aggregation function."`
+	AggOrder  AggOrder          `json:"agg_order,omitempty" enum:"before,after" doc:"For a stat or meter widget with a formula, whether agg runs on each operand before the formula (default) or on the formula result after it."`
 	Aggs      []string          `json:"aggs,omitempty" doc:"Multiple quantile aggregations for quantile_band widgets (defaults to p50, p90, p99)."`
 	Step      string            `json:"step,omitempty" example:"1m" doc:"Bucket aggregation step as a positive duration string."`
 	Unit      string            `json:"unit,omitempty" doc:"Display unit label (e.g. ms, %, req/s)."`
@@ -287,6 +312,15 @@ func (d *Dashboard) ApplyDefaults() {
 	if d.Refresh == "" {
 		d.Refresh = DefaultRefresh
 	}
+}
+
+// EffectiveAggOrder returns the widget's aggregation order, defaulting to
+// DefaultAggOrder when omitted.
+func (w Widget) EffectiveAggOrder() AggOrder {
+	if w.AggOrder == "" {
+		return DefaultAggOrder
+	}
+	return w.AggOrder
 }
 
 // EffectiveRange returns the parsed dashboard range duration, defaulting to DefaultRange when omitted.

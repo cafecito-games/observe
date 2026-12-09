@@ -52,6 +52,9 @@
       "top": 3
     }
   },
+  "formulas": {
+    "error_rate": "errors / total * 100"
+  },
   "sections": [
     {
       "id": "overview",
@@ -75,7 +78,18 @@
             {
               "type": "stat",
               "title": "Error rate",
-              "formula": "errors / total * 100",
+              "formula": "error_rate",
+              "agg": "sum",
+              "agg_order": "before",
+              "unit": "%"
+            },
+            {
+              "type": "meter",
+              "title": "Mean per-bucket error rate",
+              "formula": "error_rate",
+              "agg": "avg",
+              "agg_order": "after",
+              "of": 100,
               "unit": "%"
             },
             {
