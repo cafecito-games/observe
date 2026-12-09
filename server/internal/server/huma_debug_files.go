@@ -79,7 +79,7 @@ type uploadDebugFileSymcacheOutput struct {
 
 type presignDebugFileInput struct {
 	DebugID          string             `path:"debug_id" minLength:"1" doc:"Canonical lowercase UUID debug identifier."`
-	ExpiresInSeconds rawQueryParam[int] `query:"expires_in_seconds" minimum:"0" doc:"Optional presigned URL lifetime in seconds (defaults to 900, capped at 3600)."`
+	ExpiresInSeconds rawQueryParam[int] `query:"expires_in_seconds" minimum:"1" doc:"Optional presigned URL lifetime in seconds (defaults to 900, capped at 3600)."`
 }
 
 type presignDebugFileResponse struct {

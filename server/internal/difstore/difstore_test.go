@@ -11,6 +11,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
@@ -309,4 +310,65 @@ func TestDifstoreNeverServesHalfPresentEntry(t *testing.T) {
 
 	_, err = ds.Open(ctx, debugID)
 	require.ErrorIs(t, err, ErrNotFound)
+}
+
+func TestDifstoreConcurrentPutAndPrunePreservesCommittedFiles(t *testing.T) {
+	backing := openBackingStore(t)
+	now := time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC)
+	ds := New(backing, WithClock(func() time.Time { return now }))
+	ctx := context.Background()
+
+	const totalUploads = 24
+	debugIDs := make([]string, totalUploads)
+
+	var wg sync.WaitGroup
+	errCh := make(chan error, totalUploads+4)
+
+	// Upload workers commit fresh symcaches concurrently with repeated retention sweeps.
+	for index := range totalUploads {
+		var rawID [16]byte
+		rawID[0] = byte(index + 1)
+		rawID[15] = byte(index + 1)
+		debugID := formatDebugID(rawID)
+		debugIDs[index] = debugID
+		payload := buildValidSymcacheBytes(t, rawID, symcache.ArchARM64, symcache.ObjectKindMachO)
+
+		wg.Go(func() {
+			_, putErr := ds.Put(ctx, PutRequest{
+				ProjectID:      "1",
+				DebugID:        debugID,
+				ObjectName:     "uzir.dSYM",
+				OriginalSize:   1024,
+				OriginalSHA256: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+			}, bytes.NewReader(payload))
+			if putErr != nil {
+				errCh <- putErr
+			}
+		})
+	}
+
+	// Concurrent retention sweeps must never delete a newly committed symcache as a false orphan.
+	for range 4 {
+		wg.Go(func() {
+			for range 8 {
+				if _, pruneErr := backing.PruneDebugFiles(ctx, now); pruneErr != nil {
+					errCh <- pruneErr
+					return
+				}
+			}
+		})
+	}
+
+	wg.Wait()
+	close(errCh)
+	for err := range errCh {
+		require.NoError(t, err)
+	}
+
+	// Every committed symcache must still exist in meta.db and open cleanly from disk.
+	for _, debugID := range debugIDs {
+		opened, err := ds.Open(ctx, debugID)
+		require.NoError(t, err, "committed symcache %s was lost during concurrent prune", debugID)
+		require.NoError(t, opened.Close())
+	}
 }

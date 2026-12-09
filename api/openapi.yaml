@@ -2830,7 +2830,7 @@ paths:
           schema:
             description: Optional presigned URL lifetime in seconds (defaults to 900, capped at 3600).
             format: int64
-            minimum: 0
+            minimum: 1
             type: integer
       responses:
         "200":
@@ -2910,7 +2910,7 @@ paths:
           schema:
             description: Optional presigned URL lifetime in seconds (defaults to 900, capped at 3600).
             format: int64
-            minimum: 0
+            minimum: 1
             type: integer
       responses:
         "200":

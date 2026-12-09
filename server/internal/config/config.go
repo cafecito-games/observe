@@ -628,7 +628,7 @@ func (c *Config) applyDefaults(lookupEnv func(string) string) {
 	if c.Server.MaxAttachmentBytes <= 0 {
 		c.Server.MaxAttachmentBytes = DefaultMaxAttachmentBytes
 	}
-	if c.Server.MaxSymcacheBytes <= 0 {
+	if c.Server.MaxSymcacheBytes == 0 {
 		c.Server.MaxSymcacheBytes = DefaultMaxSymcacheBytes
 	}
 	if c.Server.QueueSize <= 0 {

@@ -63,6 +63,14 @@ func (s *Store) DataDir() string {
 	return s.cfg.DataDir
 }
 
+// WithDebugFileLock serializes debug-file commit operations against PruneDebugFiles
+// so retention cannot delete a newly renamed symcache as a false orphan.
+func (s *Store) WithDebugFileLock(fn func() error) error {
+	s.debugFileMu.Lock()
+	defer s.debugFileMu.Unlock()
+	return fn()
+}
+
 // GetDebugFile looks up a debug file row in meta.db by its canonical debug_id.
 func (s *Store) GetDebugFile(ctx context.Context, debugID string) (*model.DebugFile, error) {
 	if s.metaReadDB == nil {
@@ -388,6 +396,9 @@ func (s *Store) PruneDebugFiles(ctx context.Context, now time.Time) (DebugFilePr
 	if err != nil {
 		return DebugFilePruneReport{}, fmt.Errorf("load retained event releases: %w", err)
 	}
+
+	s.debugFileMu.Lock()
+	defer s.debugFileMu.Unlock()
 
 	allRows, err := s.listAllDebugFiles(ctx)
 	if err != nil {

@@ -141,6 +141,7 @@ type Store struct {
 	tempCleanup string
 
 	metaWriteMu sync.Mutex
+	debugFileMu sync.Mutex
 	metaWriteDB *sql.DB
 	metaReadDB  *sql.DB
 

@@ -12,7 +12,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/cafecito-games/observe/server/internal/config"
@@ -47,6 +46,7 @@ var (
 // MetadataStore is the subset of storage.Store required by difstore.
 type MetadataStore interface {
 	DataDir() string
+	WithDebugFileLock(fn func() error) error
 	GetDebugFile(ctx context.Context, debugID string) (*model.DebugFile, error)
 	ListDebugFiles(ctx context.Context, query model.DebugFileQuery) ([]model.DebugFile, error)
 	UpsertDebugFile(ctx context.Context, record model.DebugFile) (storage.DebugFileUpsertResult, error)
@@ -116,7 +116,6 @@ type Store struct {
 	meta             MetadataStore
 	maxSymcacheBytes int64
 	nowFunc          func() time.Time
-	commitMu         sync.Mutex
 }
 
 // New constructs a Store backed by meta.
@@ -236,90 +235,96 @@ func (s *Store) Put(ctx context.Context, req PutRequest, body io.Reader) (*PutRe
 		return nil, pathErr
 	}
 
-	s.commitMu.Lock()
-	defer s.commitMu.Unlock()
-
-	existing, getErr := s.meta.GetDebugFile(ctx, headerDebugID)
-	if getErr != nil && !errors.Is(getErr, storage.ErrNotFound) {
-		return nil, fmt.Errorf("check existing debug_file %q: %w", headerDebugID, getErr)
-	}
-
-	if existing != nil {
-		if existing.OriginalSHA256 != req.OriginalSHA256 {
-			return nil, fmt.Errorf(
-				"%w: debug_id %s already exists with a different original_sha256",
-				ErrConflict, headerDebugID,
-			)
+	var result *PutResult
+	lockErr := s.meta.WithDebugFileLock(func() error {
+		existing, getErr := s.meta.GetDebugFile(ctx, headerDebugID)
+		if getErr != nil && !errors.Is(getErr, storage.ErrNotFound) {
+			return fmt.Errorf("check existing debug_file %q: %w", headerDebugID, getErr)
 		}
-		if existing.SymcacheVersion > symcacheVersion {
-			return nil, fmt.Errorf(
-				"%w: stored symcache version %d is newer than uploaded version %d; rebuild the symcache",
-				ErrUnsupportedVersion, existing.SymcacheVersion, symcacheVersion,
-			)
-		}
-		if existing.SymcacheVersion == symcacheVersion {
-			existingPath, existingPathErr := s.resolveSymcachePath(existing.SymcacheRelPath)
-			if existingPathErr == nil {
-				if info, statErr := os.Stat(existingPath); statErr == nil && info.Mode().IsRegular() {
-					return &PutResult{
-						DebugFile: *existing,
-						Created:   false,
-						Replaced:  false,
-					}, nil
+
+		if existing != nil {
+			if existing.OriginalSHA256 != req.OriginalSHA256 {
+				return fmt.Errorf(
+					"%w: debug_id %s already exists with a different original_sha256",
+					ErrConflict, headerDebugID,
+				)
+			}
+			if existing.SymcacheVersion > symcacheVersion {
+				return fmt.Errorf(
+					"%w: stored symcache version %d is newer than uploaded version %d; rebuild the symcache",
+					ErrUnsupportedVersion, existing.SymcacheVersion, symcacheVersion,
+				)
+			}
+			if existing.SymcacheVersion == symcacheVersion {
+				existingPath, existingPathErr := s.resolveSymcachePath(existing.SymcacheRelPath)
+				if existingPathErr == nil {
+					if info, statErr := os.Stat(existingPath); statErr == nil && info.Mode().IsRegular() {
+						result = &PutResult{
+							DebugFile: *existing,
+							Created:   false,
+							Replaced:  false,
+						}
+						return nil
+					}
 				}
 			}
 		}
-	}
 
-	if mkdirErr := os.MkdirAll(filepath.Dir(destPath), 0o700); mkdirErr != nil {
-		return nil, fmt.Errorf("create symcache shard dir: %w", mkdirErr)
-	}
-
-	if renameErr := os.Rename(tmpPath, destPath); renameErr != nil {
-		return nil, fmt.Errorf("commit symcache file: %w", renameErr)
-	}
-	keepTemp = true
-
-	record := model.DebugFile{
-		DebugID:         headerDebugID,
-		ProjectID:       req.ProjectID,
-		CodeID:          req.CodeID,
-		ObjectKind:      headerObjectKind,
-		Arch:            headerArch,
-		ObjectName:      req.ObjectName,
-		Release:         req.Release,
-		OriginalSize:    req.OriginalSize,
-		OriginalSHA256:  req.OriginalSHA256,
-		SymcacheRelPath: relPath,
-		SymcacheBytes:   written,
-		SymcacheVersion: symcacheVersion,
-		UploadedAt:      s.nowFunc().UTC(),
-	}
-
-	upsertRes, upsertErr := s.meta.UpsertDebugFile(ctx, record)
-	if upsertErr != nil {
-		// Roll back the committed file so failure leaves neither file nor row.
-		_ = os.Remove(destPath)
-		if errors.Is(upsertErr, storage.ErrDebugFileConflict) {
-			return nil, fmt.Errorf("%w: %v", ErrConflict, upsertErr)
+		if mkdirErr := os.MkdirAll(filepath.Dir(destPath), 0o700); mkdirErr != nil {
+			return fmt.Errorf("create symcache shard dir: %w", mkdirErr)
 		}
-		if errors.Is(upsertErr, storage.ErrDebugFileVersionConflict) {
-			return nil, fmt.Errorf("%w: %v", ErrUnsupportedVersion, upsertErr)
-		}
-		return nil, fmt.Errorf("commit debug_file row: %w", upsertErr)
-	}
 
-	if upsertRes.Outcome == storage.DebugFileReplaced && upsertRes.PreviousRelPath != "" && upsertRes.PreviousRelPath != relPath {
-		if oldPath, oldPathErr := s.resolveSymcachePath(upsertRes.PreviousRelPath); oldPathErr == nil {
-			_ = os.Remove(oldPath)
+		if renameErr := os.Rename(tmpPath, destPath); renameErr != nil {
+			return fmt.Errorf("commit symcache file: %w", renameErr)
 		}
-	}
+		keepTemp = true
 
-	return &PutResult{
-		DebugFile: upsertRes.Record,
-		Created:   upsertRes.Outcome == storage.DebugFileCreated,
-		Replaced:  upsertRes.Outcome == storage.DebugFileReplaced,
-	}, nil
+		record := model.DebugFile{
+			DebugID:         headerDebugID,
+			ProjectID:       req.ProjectID,
+			CodeID:          req.CodeID,
+			ObjectKind:      headerObjectKind,
+			Arch:            headerArch,
+			ObjectName:      req.ObjectName,
+			Release:         req.Release,
+			OriginalSize:    req.OriginalSize,
+			OriginalSHA256:  req.OriginalSHA256,
+			SymcacheRelPath: relPath,
+			SymcacheBytes:   written,
+			SymcacheVersion: symcacheVersion,
+			UploadedAt:      s.nowFunc().UTC(),
+		}
+
+		upsertRes, upsertErr := s.meta.UpsertDebugFile(ctx, record)
+		if upsertErr != nil {
+			// Roll back the committed file so failure leaves neither file nor row.
+			_ = os.Remove(destPath)
+			if errors.Is(upsertErr, storage.ErrDebugFileConflict) {
+				return fmt.Errorf("%w: %v", ErrConflict, upsertErr)
+			}
+			if errors.Is(upsertErr, storage.ErrDebugFileVersionConflict) {
+				return fmt.Errorf("%w: %v", ErrUnsupportedVersion, upsertErr)
+			}
+			return fmt.Errorf("commit debug_file row: %w", upsertErr)
+		}
+
+		if upsertRes.Outcome == storage.DebugFileReplaced && upsertRes.PreviousRelPath != "" && upsertRes.PreviousRelPath != relPath {
+			if oldPath, oldPathErr := s.resolveSymcachePath(upsertRes.PreviousRelPath); oldPathErr == nil {
+				_ = os.Remove(oldPath)
+			}
+		}
+
+		result = &PutResult{
+			DebugFile: upsertRes.Record,
+			Created:   upsertRes.Outcome == storage.DebugFileCreated,
+			Replaced:  upsertRes.Outcome == storage.DebugFileReplaced,
+		}
+		return nil
+	})
+	if lockErr != nil {
+		return nil, lockErr
+	}
+	return result, nil
 }
 
 // Get returns debug file metadata if both the meta.db row and symcache file on disk exist.
