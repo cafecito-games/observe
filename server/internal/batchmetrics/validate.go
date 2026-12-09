@@ -33,7 +33,6 @@ type plannedQuery struct {
 	where           map[string]string
 	groupBy         []string
 	sortedGroupBy   []string
-	explicitAgg     string
 	effectiveAgg    string
 	groupKey        string
 	whereKey        string
@@ -45,7 +44,6 @@ type plannedFormula struct {
 	name        string
 	expression  string
 	output      model.BatchMetricOutput
-	explicitAgg string
 	agg         string
 	aggOrder    dashboard.AggOrder
 	top         int
@@ -360,7 +358,6 @@ func validateQuery(index int, raw model.BatchMetricQuery, declaredNames map[stri
 			}
 		}
 		planned.metric = metric
-		planned.explicitAgg = raw.Agg
 		if raw.Agg != "" {
 			planned.effectiveAgg = raw.Agg
 		} else {
@@ -603,14 +600,13 @@ func validateFormulaHeader(index int, raw model.BatchMetricFormula, declaredName
 	}
 
 	return plannedFormula{
-		name:        name,
-		expression:  raw.Expression,
-		output:      output,
-		explicitAgg: agg,
-		agg:         effectiveAgg,
-		aggOrder:    aggOrder,
-		top:         raw.Top,
-		compare:     compare,
+		name:       name,
+		expression: raw.Expression,
+		output:     output,
+		agg:        effectiveAgg,
+		aggOrder:   aggOrder,
+		top:        raw.Top,
+		compare:    compare,
 	}, nil
 }
 

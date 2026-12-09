@@ -293,11 +293,6 @@ func (s *Store) queryMetrics(ctx context.Context, query model.MetricQuery, opts 
 
 	seriesIDs, inClause := buildSeriesIDClause(matched)
 
-	upperBoundOp := "<="
-	if opts.ExclusiveTo && to.Nanosecond() == 0 {
-		upperBoundOp = "<"
-	}
-
 	for _, day := range days {
 		err := s.withReadPartition(day, func(db *sql.DB) error {
 			table, queryFromSec, tableErr := selectMetricBucketTable(ctx, db, from, prefer1m)
@@ -305,9 +300,20 @@ func (s *Store) queryMetrics(ctx context.Context, query model.MetricQuery, opts 
 				return tableErr
 			}
 
+			queryToSec := toSec
+			upperBoundOp := "<="
+			if opts.ExclusiveTo {
+				bucketSec := int64(10)
+				if table == "metric_buckets_1m" {
+					bucketSec = 60
+				}
+				queryToSec = (to.Unix() / bucketSec) * bucketSec
+				upperBoundOp = "<"
+			}
+
 			args := make([]any, 0, len(seriesIDs)+2)
 			args = append(args, seriesIDs...)
-			args = append(args, queryFromSec, toSec)
+			args = append(args, queryFromSec, queryToSec)
 
 			// #nosec G201 -- table name and comparison operator are strictly selected from hardcoded constants.
 			querySQL := fmt.Sprintf(`

@@ -527,3 +527,74 @@ func TestBatchMetricStorageStandaloneQueriesWithoutFormulas(t *testing.T) {
 	require.NotNil(t, res.Queries[0].Series[0].Points[0].Value)
 	assert.InDelta(t, 75.0, *res.Queries[0].Series[0].Points[0].Value, 1e-9)
 }
+
+func TestBatchMetricStorageNonAlignedComparisonBoundaryIsolation(t *testing.T) {
+	t.Parallel()
+
+	t.Run("10s buckets do not straddle non-aligned from boundary", func(t *testing.T) {
+		t.Parallel()
+		store := openBatchTestStore(t, nil)
+
+		// Non-aligned from=11:00:05: current window rounds lower bound down to 11:00:00.
+		// Previous window [10:58:05, 11:00:05) must exclude bucket 11:00:00 so the sample
+		// at 11:00:05 contributes only to the current window, never to both.
+		from := time.Date(2026, 12, 8, 11, 0, 5, 0, time.UTC)
+		to := from.Add(2 * time.Minute)
+
+		ingestAndFlush(t, store, []model.MetricSample{
+			{Timestamp: from.Add(-10 * time.Second), ProjectID: "1", Name: "api.hits", Type: model.MetricTypeCounter, Value: 10}, // bucket 10:59:50
+			{Timestamp: from, ProjectID: "1", Name: "api.hits", Type: model.MetricTypeCounter, Value: 100},                       // bucket 11:00:00
+		}, nil)
+
+		svc := batchmetrics.NewServiceFromStore(store)
+		res, err := svc.Execute(context.Background(), model.BatchMetricsRequest{
+			From: from, To: to, Step: time.Minute,
+			Queries: []model.BatchMetricQuery{{Name: "hits", Metric: "api.hits", Agg: "sum"}},
+			Formulas: []model.BatchMetricFormula{{
+				Name: "hits_stat", Expression: "hits * 1",
+				Output: model.BatchMetricOutputScalar, Agg: "sum", AggOrder: dashboard.AggOrderBefore,
+				Compare: dashboard.ComparePreviousWindow,
+			}},
+		})
+		require.NoError(t, err)
+		require.Len(t, res.Formulas, 1)
+		require.Len(t, res.Formulas[0].Series, 1)
+		require.NotNil(t, res.Formulas[0].Series[0].Value)
+		require.NotNil(t, res.Formulas[0].Series[0].PreviousValue)
+		assert.InDelta(t, 100.0, *res.Formulas[0].Series[0].Value, 1e-9)
+		assert.InDelta(t, 10.0, *res.Formulas[0].Series[0].PreviousValue, 1e-9)
+	})
+
+	t.Run("1m rollup buckets do not straddle non-aligned from boundary", func(t *testing.T) {
+		t.Parallel()
+		store := openBatchTestStore(t, nil)
+
+		// Window > 6h selects metric_buckets_1m; from=12:00:30 rounds down to 12:00:00.
+		// Sample at 12:00:30 lands in 1m bucket 12:00:00 and must not leak into previous window.
+		from := time.Date(2026, 12, 8, 12, 0, 30, 0, time.UTC)
+		to := from.Add(7 * time.Hour)
+
+		ingestAndFlush(t, store, []model.MetricSample{
+			{Timestamp: from.Add(-2 * time.Minute), ProjectID: "1", Name: "api.hits", Type: model.MetricTypeCounter, Value: 15}, // 1m bucket 11:58:00
+			{Timestamp: from, ProjectID: "1", Name: "api.hits", Type: model.MetricTypeCounter, Value: 200},                      // 1m bucket 12:00:00
+		}, nil)
+
+		svc := batchmetrics.NewServiceFromStore(store)
+		res, err := svc.Execute(context.Background(), model.BatchMetricsRequest{
+			From: from, To: to, Step: 5 * time.Minute,
+			Queries: []model.BatchMetricQuery{{Name: "hits", Metric: "api.hits", Agg: "sum"}},
+			Formulas: []model.BatchMetricFormula{{
+				Name: "hits_stat", Expression: "hits * 1",
+				Output: model.BatchMetricOutputScalar, Agg: "sum", AggOrder: dashboard.AggOrderBefore,
+				Compare: dashboard.ComparePreviousWindow,
+			}},
+		})
+		require.NoError(t, err)
+		require.Len(t, res.Formulas, 1)
+		require.Len(t, res.Formulas[0].Series, 1)
+		require.NotNil(t, res.Formulas[0].Series[0].Value)
+		require.NotNil(t, res.Formulas[0].Series[0].PreviousValue)
+		assert.InDelta(t, 200.0, *res.Formulas[0].Series[0].Value, 1e-9)
+		assert.InDelta(t, 15.0, *res.Formulas[0].Series[0].PreviousValue, 1e-9)
+	})
+}

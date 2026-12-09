@@ -1119,3 +1119,146 @@ func TestBatchMetricGroupedScalarCompareDisjointWindowsAndTop(t *testing.T) {
 	assert.Equal(t, "curr_only", topTwo[0].Labels["service"])
 	assert.Equal(t, "alpha", topTwo[1].Labels["service"])
 }
+
+func TestBatchMetricScalarBeforeDefaultAvgOnMetricAndLogs(t *testing.T) {
+	t.Parallel()
+
+	base := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
+	to := base.Add(2 * time.Minute)
+	step := time.Minute
+
+	metricsBackend := &fakeMetricBackend{
+		fn: func(_ context.Context, query model.MetricQuery, _ model.QueryOptions) (*model.MetricQueryResult, error) {
+			agg := query.Aggregations[0]
+			summaryVal := 25.0
+			if agg == "sum" {
+				summaryVal = 100.0
+			}
+			return &model.MetricQueryResult{
+				Name: query.Name,
+				Series: []model.MetricSeriesResult{{
+					Name:    query.Name,
+					Points:  []model.MetricPoint{metricPoint(base, agg, summaryVal)},
+					Summary: map[string]float64{agg: summaryVal},
+				}},
+			}, nil
+		},
+	}
+	logsBackend := &fakeLogBackend{
+		fn: func(_ context.Context, query model.LogCountQuery, _ model.QueryOptions) (*model.LogCountResult, error) {
+			return &model.LogCountResult{
+				From: query.From,
+				To:   query.To,
+				Step: query.Step,
+				Points: []model.LogCountPoint{
+					{Timestamp: base, Count: 1},
+					{Timestamp: base.Add(step), Count: 3},
+				},
+				Total: 4,
+			}, nil
+		},
+	}
+
+	svc := batchmetrics.NewService(metricsBackend, logsBackend, model.QueryLimits{})
+	res, err := svc.Execute(context.Background(), model.BatchMetricsRequest{
+		From: base, To: to, Step: step,
+		Queries: []model.BatchMetricQuery{
+			{Name: "m", Metric: "req.latency", Agg: "sum"},
+			{Name: "l", Source: dashboard.QuerySourceLogs, Levels: []string{"error"}},
+		},
+		Formulas: []model.BatchMetricFormula{
+			// Omitted agg must default to avg (25.0), not inherit operand agg sum (100.0).
+			{Name: "metric_default_avg", Expression: "m * 1", Output: model.BatchMetricOutputScalar, AggOrder: dashboard.AggOrderBefore},
+			// Omitted agg on log leaf must default to avg over bucket counts ((1+3)/2 = 2.0), not Total (4).
+			{Name: "log_default_avg", Expression: "l * 1", Output: model.BatchMetricOutputScalar, AggOrder: dashboard.AggOrderBefore},
+		},
+	})
+	require.NoError(t, err)
+	require.Len(t, res.Formulas, 2)
+
+	require.Len(t, res.Formulas[0].Series, 1)
+	require.NotNil(t, res.Formulas[0].Series[0].Value)
+	assert.InDelta(t, 25.0, *res.Formulas[0].Series[0].Value, 1e-9)
+
+	require.Len(t, res.Formulas[1].Series, 1)
+	require.NotNil(t, res.Formulas[1].Series[0].Value)
+	assert.InDelta(t, 2.0, *res.Formulas[1].Series[0].Value, 1e-9)
+}
+
+func TestBatchMetricNestedDependencySeriesBudgetAccounting(t *testing.T) {
+	t.Parallel()
+
+	base := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
+	to := base.Add(4 * time.Minute)
+	step := time.Minute
+
+	makeBackend := func() *fakeMetricBackend {
+		return &fakeMetricBackend{
+			fn: func(_ context.Context, query model.MetricQuery, _ model.QueryOptions) (*model.MetricQueryResult, error) {
+				agg := query.Aggregations[0]
+				pts := make([]model.MetricPoint, 4)
+				for idx := range 4 {
+					pts[idx] = metricPoint(query.From.Add(time.Duration(idx)*step), agg, float64(idx+1))
+				}
+				return &model.MetricQueryResult{
+					Name: query.Name,
+					Series: []model.MetricSeriesResult{{
+						Name:    query.Name,
+						Points:  pts,
+						Summary: map[string]float64{agg: 2.5},
+					}},
+				}, nil
+			},
+		}
+	}
+
+	t.Run("scalar-before dependency materialized by series formula counts toward MaxPoints", func(t *testing.T) {
+		t.Parallel()
+		req := model.BatchMetricsRequest{
+			From: base, To: to, Step: step,
+			Queries: []model.BatchMetricQuery{{Name: "q", Metric: "m"}},
+			Formulas: []model.BatchMetricFormula{
+				{Name: "mid", Expression: "q * 2", Output: model.BatchMetricOutputScalar, AggOrder: dashboard.AggOrderBefore},
+				{Name: "out", Expression: "mid + 1", Output: model.BatchMetricOutputSeries},
+			},
+		}
+
+		// 4 input + 4 mid series + 4 out series + 1 mid scalar = 13 total points.
+		svcTight := batchmetrics.NewService(makeBackend(), &fakeLogBackend{}, model.QueryLimits{MaxPoints: 10})
+		res, err := svcTight.Execute(context.Background(), req)
+		require.Nil(t, res)
+		require.ErrorIs(t, err, storage.ErrQueryBudgetExceeded)
+
+		svcExact := batchmetrics.NewService(makeBackend(), &fakeLogBackend{}, model.QueryLimits{MaxPoints: 13})
+		res, err = svcExact.Execute(context.Background(), req)
+		require.NoError(t, err)
+		require.Len(t, res.Formulas, 2)
+	})
+
+	t.Run("non-compared dependency materialized in previous window counts toward MaxPoints", func(t *testing.T) {
+		t.Parallel()
+		req := model.BatchMetricsRequest{
+			From: base, To: to, Step: step,
+			Queries: []model.BatchMetricQuery{{Name: "q", Metric: "m"}},
+			Formulas: []model.BatchMetricFormula{
+				{Name: "helper", Expression: "q * 2", Output: model.BatchMetricOutputSeries},
+				{
+					Name: "stat", Expression: "helper + 1",
+					Output: model.BatchMetricOutputScalar, Agg: "avg", AggOrder: dashboard.AggOrderAfter,
+					Compare: dashboard.ComparePreviousWindow,
+				},
+			},
+		}
+
+		// Current: 4 input + 4 helper + 4 stat = 12. Previous: 4 input + 4 helper + 4 stat = 12. Total = 24.
+		svcTight := batchmetrics.NewService(makeBackend(), &fakeLogBackend{}, model.QueryLimits{MaxPoints: 20})
+		res, err := svcTight.Execute(context.Background(), req)
+		require.Nil(t, res)
+		require.ErrorIs(t, err, storage.ErrQueryBudgetExceeded)
+
+		svcExact := batchmetrics.NewService(makeBackend(), &fakeLogBackend{}, model.QueryLimits{MaxPoints: 24})
+		res, err = svcExact.Execute(context.Background(), req)
+		require.NoError(t, err)
+		require.Len(t, res.Formulas, 2)
+	})
+}

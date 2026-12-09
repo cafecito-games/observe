@@ -133,7 +133,7 @@ func (s *Service) executePlan(ctx context.Context, plan *batchPlan) (*model.Batc
 			}
 		}
 
-		if err := precheckSeriesProgramBudget(ctx, plan, false, currentSeriesLeaves, budget); err != nil {
+		if err := precheckSeriesProgramBudget(ctx, plan.seriesProgram, currentSeriesLeaves, budget); err != nil {
 			return nil, err
 		}
 
@@ -143,12 +143,8 @@ func (s *Service) executePlan(ctx context.Context, plan *batchPlan) (*model.Batc
 		}
 		currentSeriesResults = evaluated
 
-		for index := range plan.formulas {
-			item := &plan.formulas[index]
-			if item.output == model.BatchMetricOutputScalar && item.aggOrder == dashboard.AggOrderBefore {
-				continue
-			}
-			if err := chargeSeriesPoints(budget, currentSeriesResults[item.name]); err != nil {
+		for _, name := range plan.seriesProgram.Order() {
+			if err := chargeSeriesPoints(budget, currentSeriesResults[name]); err != nil {
 				return nil, err
 			}
 		}
@@ -207,7 +203,7 @@ func (s *Service) executePlan(ctx context.Context, plan *batchPlan) (*model.Batc
 			}
 		}
 
-		if err := precheckSeriesProgramBudget(ctx, plan, true, prevSeriesLeaves, budget); err != nil {
+		if err := precheckSeriesProgramBudget(ctx, plan.prevSeriesProgram, prevSeriesLeaves, budget); err != nil {
 			return nil, err
 		}
 
@@ -217,12 +213,8 @@ func (s *Service) executePlan(ctx context.Context, plan *batchPlan) (*model.Batc
 		}
 		prevSeriesResults = evaluated
 
-		for index := range plan.formulas {
-			item := &plan.formulas[index]
-			if item.compare != dashboard.ComparePreviousWindow || item.aggOrder != dashboard.AggOrderAfter {
-				continue
-			}
-			if err := chargeSeriesPoints(budget, prevSeriesResults[item.name]); err != nil {
+		for _, name := range plan.prevSeriesProgram.Order() {
+			if err := chargeSeriesPoints(budget, prevSeriesResults[name]); err != nil {
 				return nil, err
 			}
 		}
@@ -575,12 +567,11 @@ func (s *Service) evaluateScalarFormula(
 
 		for _, leafName := range item.leafRefs {
 			query := plan.queryByName[leafName]
-			requiredAgg := beforeLeafAgg(query, item)
-			leaf, err := s.fetchLeaf(ctx, query, window, plan.step, requiredAgg, budget, cache)
+			leaf, err := s.fetchLeaf(ctx, query, window, plan.step, item.agg, budget, cache)
 			if err != nil {
 				return nil, err
 			}
-			summary, err := buildScalarLeafSummary(query, leaf, item.explicitAgg, requiredAgg, plan.windowSeconds)
+			summary, err := buildScalarLeafSummary(query, leaf, item.agg, plan.windowSeconds)
 			if err != nil {
 				return nil, err
 			}
@@ -672,34 +663,16 @@ func (s *Service) evaluateScalarFormula(
 	}
 }
 
-func beforeLeafAgg(query *plannedQuery, item *plannedFormula) string {
-	if query.source == dashboard.QuerySourceLogs {
-		if item.explicitAgg != "" {
-			return item.explicitAgg
-		}
-		return "count"
-	}
-	if item.explicitAgg != "" {
-		return item.explicitAgg
-	}
-	return query.effectiveAgg
-}
-
 func buildScalarLeafSummary(
 	query *plannedQuery,
 	leaf *fetchedLeaf,
-	explicitFormulaAgg string,
-	requiredAgg string,
+	agg string,
 	windowSeconds float64,
 ) (scalarLeafSummary, error) {
 	if query.source == dashboard.QuerySourceLogs {
 		res := leaf.logCount
 		if res == nil || (len(res.Points) == 0 && res.Total == 0) {
 			return scalarLeafSummary{empty: true}, nil
-		}
-		agg := explicitFormulaAgg
-		if agg == "" {
-			agg = "count"
 		}
 		var scalar formula.Scalar
 		switch agg {
@@ -740,7 +713,7 @@ func buildScalarLeafSummary(
 		}
 		series := res.Series[0]
 		scalar := formula.Gap()
-		if val, ok := series.Summary[requiredAgg]; ok {
+		if val, ok := series.Summary[agg]; ok {
 			scalar = formula.Number(val)
 		}
 		return scalarLeafSummary{
@@ -761,7 +734,7 @@ func buildScalarLeafSummary(
 			}
 		}
 		scalar := formula.Gap()
-		if val, ok := series.Summary[requiredAgg]; ok {
+		if val, ok := series.Summary[agg]; ok {
 			scalar = formula.Number(val)
 		}
 		entry := groupedScalarEntry{
@@ -786,32 +759,20 @@ func buildScalarLeafSummary(
 
 func precheckSeriesProgramBudget(
 	ctx context.Context,
-	plan *batchPlan,
-	prevOnly bool,
+	program *formula.Program,
 	leafSeries map[string][]formula.Series,
 	budget *model.QueryBudget,
 ) error {
-	if budget == nil || budget.Limits().MaxPoints <= 0 {
+	if program == nil || budget == nil || budget.Limits().MaxPoints <= 0 {
 		return nil
 	}
 
 	totalEstimated := 0
-	for index := range plan.formulas {
+	for _, name := range program.Order() {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		item := &plan.formulas[index]
-		if prevOnly {
-			if item.compare != dashboard.ComparePreviousWindow || item.aggOrder != dashboard.AggOrderAfter {
-				continue
-			}
-		} else {
-			if item.output == model.BatchMetricOutputScalar && item.aggOrder == dashboard.AggOrderBefore {
-				continue
-			}
-		}
-
-		estimated, err := estimateFormulaSeriesPoints(ctx, item.leafRefs, leafSeries, budget, totalEstimated)
+		estimated, err := estimateFormulaSeriesPoints(ctx, program.LeafRefs(name), leafSeries, budget, totalEstimated)
 		if err != nil {
 			return err
 		}
