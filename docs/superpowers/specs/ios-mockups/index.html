@@ -86,6 +86,35 @@ h2{margin:44px 0 14px 0;font-size:11px;letter-spacing:0.09em;text-transform:uppe
     </a>
   </div>
 
+  <h2>Dashboards (iPad)</h2>
+  <div class="grid">
+    <a class="card" href="Dashboards.html">
+      <div class="card-title">Dashboards — placement</div>
+      <div class="card-blurb">Three iPad placements for the board list, and the mounted glance view with its type doubled for reading across a room.</div>
+      <div class="card-file">Dashboards.html</div>
+    </a>
+    <a class="card" href="DashboardWidgets.html">
+      <div class="card-title">Widget catalog</div>
+      <div class="card-blurb">All sixteen widget types at board scale, each tagged with the Query API call that feeds it.</div>
+      <div class="card-file">DashboardWidgets.html</div>
+    </a>
+    <a class="card" href="DashboardSchema.html">
+      <div class="card-title">Dashboard YAML</div>
+      <div class="card-blurb">Three ways a board can express layout, and the whole file an assistant would emit in the shape that was chosen.</div>
+      <div class="card-file">DashboardSchema.html</div>
+    </a>
+    <a class="card" href="DashboardPriorArt.html">
+      <div class="card-title">Measured against Datadog and Grafana</div>
+      <div class="card-blurb">The same widget in all three formats, where they differ, and the four changes that comparison forced.</div>
+      <div class="card-file">DashboardPriorArt.html</div>
+    </a>
+    <a class="card" href="DashboardsEdit.html">
+      <div class="card-title">iPad edit mode</div>
+      <div class="card-blurb">The palette replacing the nav sidebar, line-only drop targets, divider-drag resize, and the inspector.</div>
+      <div class="card-file">DashboardsEdit.html</div>
+    </a>
+  </div>
+
   <h2>Flow and architecture</h2>
   <div class="grid">
     <a class="card" href="Flow.html">
@@ -104,6 +133,12 @@ h2{margin:44px 0 14px 0;font-size:11px;letter-spacing:0.09em;text-transform:uppe
   scannable code &mdash; no QR encoder was available when these were drawn, so the real one
   has to come from the CLI. And severity is separated by lightness as well as hue, with no
   red/green pairing, so it survives being read in grayscale.</p>
+
+  <p class="note">The Dashboards boards are the exception to the note below: they were drawn
+  directly as HTML during the design session recorded in
+  <a href="../2026-12-09-ipad-dashboards-design.md">the dashboards design spec</a>, not exported
+  from the canvas. Each carries a banner stating the decision it produced, including the options
+  that were rejected, so an implementer can see what was considered and not just what was chosen.</p>
 
   <p class="note">These files are generated from the canvas sources: the editor runtime is
   removed, styles are inlined, and cross-board links are rewritten to plain relative hrefs.

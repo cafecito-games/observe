@@ -60,3 +60,6 @@ override.tf.json
 *_override.tf
 *_override.tf.json
 deploy/tofu/modules/**/.terraform.lock.hcl
+
+# Brainstorming companion scratch
+.superpowers/

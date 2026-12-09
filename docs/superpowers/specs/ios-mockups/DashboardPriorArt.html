@@ -1,0 +1,235 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Observe &mdash; Dashboard schema vs Datadog and Grafana</title>
+<style>
+body{margin:0;background:#0A0B0D;color:#F2F4F7;font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text",system-ui,sans-serif;-webkit-font-smoothing:antialiased;padding:48px 32px 72px 32px}
+a{color:#5B8CFF;text-decoration:none}
+a:hover{color:#8FB0FF}
+main{max-width:1180px;margin:0 auto}
+h2{margin:0 0 6px 0;font-size:28px;font-weight:700;letter-spacing:-0.02em}
+h3{margin:0;font-size:17px;font-weight:650;letter-spacing:-0.01em}
+h4{margin:0 0 6px 0;font-size:11px;letter-spacing:0.08em;text-transform:uppercase;color:#7E8792;font-weight:700}
+p{margin:0}
+.subtitle{margin:0 0 26px 0;font-size:14.5px;line-height:22px;color:#A2AAB5;max-width:88ch}
+.label{font-size:10px;letter-spacing:0.09em;text-transform:uppercase;color:#7E8792;font-weight:700}
+.option{background:#101216;border:1px solid #1E2127;border-radius:14px}
+.letter{flex:none;width:23px;height:23px;border-radius:999px;background:#1F232A;color:#9FB7FF;font-size:12px;font-weight:800;display:inline-flex;align-items:center;justify-content:center}
+.pros-cons{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+.pros ul,.cons ul{margin:0;padding-left:17px;color:#A2AAB5}
+.pros h4{color:#9AECE0}
+.cons h4{color:#EBB049}
+code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12.5px;background:#1A1D23;border-radius:4px;padding:1px 4px}
+pre code{background:none;padding:0}
+table{font-variant-numeric:tabular-nums}
+.board-nav{position:fixed;left:14px;top:14px;font:600 12px/1 -apple-system,system-ui,sans-serif;color:#7E8792;z-index:50}
+.board-nav a{color:#7E8792}
+.decided{margin:0 0 30px 0;background:#122624;border:1px solid #254B47;border-radius:12px;padding:13px 15px;font-size:13.5px;line-height:21px;color:#C3CAD3;max-width:100ch}
+.decided b{color:#9AECE0;letter-spacing:0.05em;font-size:10.5px;text-transform:uppercase;display:block;margin-bottom:4px}
+</style>
+</head>
+<body>
+<div class="board-nav"><a href="index.html">&larr; all boards</a></div>
+<main>
+<div class="decided"><b>Decided in session</b>All four changes adopted. Rows nest under named collapsible <code>sections</code>; template <code>variables</code> with <code>$name</code> interpolation; <code>formulas</code> over named queries, evaluated server-side by a new batch query endpoint; <code>version: 1</code> integer migrated on write. No server-assigned identity appears in the document.</div>
+<h2>Measured against Datadog and Grafana</h2>
+<p class="subtitle">The same widget — p99 latency by service, grouped, with an SLO line at 800ms — expressed in all three formats. Datadog and Grafana are the two formats that have actually survived a decade of people and machines generating them, so where they agree it's worth copying, and where they're painful it's worth knowing why.</p>
+
+<div style="display:grid;grid-template-columns:1fr 1fr;gap:14px;align-items:start">
+
+<div>
+<div class="label" style="color:#B996FF">DATADOG — free layout</div>
+<pre style="margin:6px 0 0 0;background:#101216;border:1px solid #262A31;border-radius:12px;padding:14px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11px;line-height:16.5px;color:#C3CAD3;overflow-x:auto">{
+  <span style="color:#9FB7FF">"title"</span>: <span style="color:#9AECE0">"Checkout health"</span>,
+  <span style="color:#9FB7FF">"layout_type"</span>: <span style="color:#9AECE0">"free"</span>,
+  <span style="color:#9FB7FF">"template_variables"</span>: [
+    { <span style="color:#9FB7FF">"name"</span>: <span style="color:#9AECE0">"service"</span>,
+      <span style="color:#9FB7FF">"prefix"</span>: <span style="color:#9AECE0">"service"</span>,
+      <span style="color:#9FB7FF">"default"</span>: <span style="color:#9AECE0">"checkout-api"</span> }
+  ],
+  <span style="color:#9FB7FF">"widgets"</span>: [
+    {
+      <span style="color:#9FB7FF">"id"</span>: <span style="color:#EBB049">4081726394</span>,
+      <span style="color:#9FB7FF">"layout"</span>: {
+        <span style="color:#9FB7FF">"x"</span>: 0, <span style="color:#9FB7FF">"y"</span>: 0,
+        <span style="color:#9FB7FF">"width"</span>: 8, <span style="color:#9FB7FF">"height"</span>: 4
+      },
+      <span style="color:#9FB7FF">"definition"</span>: {
+        <span style="color:#9FB7FF">"type"</span>: <span style="color:#9AECE0">"timeseries"</span>,
+        <span style="color:#9FB7FF">"title"</span>: <span style="color:#9AECE0">"p99 latency by service"</span>,
+        <span style="color:#9FB7FF">"requests"</span>: [
+          {
+            <span style="color:#9FB7FF">"response_format"</span>: <span style="color:#9AECE0">"timeseries"</span>,
+            <span style="color:#9FB7FF">"queries"</span>: [
+              { <span style="color:#9FB7FF">"name"</span>: <span style="color:#9AECE0">"q1"</span>,
+                <span style="color:#9FB7FF">"data_source"</span>: <span style="color:#9AECE0">"metrics"</span>,
+                <span style="color:#9FB7FF">"query"</span>:
+                  <span style="color:#9AECE0">"p99:api.latency{env:prod,</span>
+<span style="color:#9AECE0">                   service:$service} by {service}"</span> }
+            ],
+            <span style="color:#9FB7FF">"formulas"</span>: [{ <span style="color:#9FB7FF">"formula"</span>: <span style="color:#9AECE0">"q1"</span> }],
+            <span style="color:#9FB7FF">"display_type"</span>: <span style="color:#9AECE0">"line"</span>
+          }
+        ],
+        <span style="color:#9FB7FF">"markers"</span>: [
+          { <span style="color:#9FB7FF">"value"</span>: <span style="color:#9AECE0">"y = 800"</span>,
+            <span style="color:#9FB7FF">"display_type"</span>: <span style="color:#9AECE0">"error dashed"</span>,
+            <span style="color:#9FB7FF">"label"</span>: <span style="color:#9AECE0">"SLO"</span> }
+        ]
+      }
+    }
+  ]
+}</pre>
+<div style="font-size:12px;color:#7E8792;margin-top:7px">~38 lines · server-assigned numeric <code>id</code> · query is an opaque DSL string</div>
+</div>
+
+<div>
+<div class="label" style="color:#9AECE0">GRAFANA — panels with gridPos</div>
+<pre style="margin:6px 0 0 0;background:#101216;border:1px solid #262A31;border-radius:12px;padding:14px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11px;line-height:16.5px;color:#C3CAD3;overflow-x:auto">{
+  <span style="color:#9FB7FF">"schemaVersion"</span>: <span style="color:#EBB049">39</span>,
+  <span style="color:#9FB7FF">"title"</span>: <span style="color:#9AECE0">"Checkout health"</span>,
+  <span style="color:#9FB7FF">"templating"</span>: { <span style="color:#9FB7FF">"list"</span>: [
+    { <span style="color:#9FB7FF">"name"</span>: <span style="color:#9AECE0">"service"</span>,
+      <span style="color:#9FB7FF">"type"</span>: <span style="color:#9AECE0">"query"</span>,
+      <span style="color:#9FB7FF">"current"</span>: {
+        <span style="color:#9FB7FF">"value"</span>: <span style="color:#9AECE0">"checkout-api"</span> } }
+  ]},
+  <span style="color:#9FB7FF">"panels"</span>: [
+    {
+      <span style="color:#9FB7FF">"id"</span>: <span style="color:#EBB049">4</span>,
+      <span style="color:#9FB7FF">"type"</span>: <span style="color:#9AECE0">"timeseries"</span>,
+      <span style="color:#9FB7FF">"title"</span>: <span style="color:#9AECE0">"p99 latency by service"</span>,
+      <span style="color:#9FB7FF">"gridPos"</span>: {
+        <span style="color:#9FB7FF">"x"</span>: 0, <span style="color:#9FB7FF">"y"</span>: 0,
+        <span style="color:#9FB7FF">"w"</span>: 16, <span style="color:#9FB7FF">"h"</span>: 8
+      },
+      <span style="color:#9FB7FF">"targets"</span>: [
+        { <span style="color:#9FB7FF">"refId"</span>: <span style="color:#9AECE0">"A"</span>,
+          <span style="color:#9FB7FF">"expr"</span>:
+            <span style="color:#9AECE0">"histogram_quantile(0.99, sum by</span>
+<span style="color:#9AECE0">             (le, service) (rate(...)))"</span> }
+      ],
+      <span style="color:#9FB7FF">"fieldConfig"</span>: { <span style="color:#9FB7FF">"defaults"</span>: {
+        <span style="color:#9FB7FF">"unit"</span>: <span style="color:#9AECE0">"ms"</span>,
+        <span style="color:#9FB7FF">"thresholds"</span>: { <span style="color:#9FB7FF">"steps"</span>: [
+          { <span style="color:#9FB7FF">"color"</span>: <span style="color:#9AECE0">"green"</span>, <span style="color:#9FB7FF">"value"</span>: <span style="color:#9AECE0">null</span> },
+          { <span style="color:#9FB7FF">"color"</span>: <span style="color:#9AECE0">"red"</span>, <span style="color:#9FB7FF">"value"</span>: <span style="color:#EBB049">800</span> }
+        ]}
+      }}
+    }
+  ]
+}</pre>
+<div style="font-size:12px;color:#7E8792;margin-top:7px">~32 lines · 24-column grid, <code>h</code> in 30px units · <code>schemaVersion</code> churns</div>
+</div>
+
+</div>
+
+<div style="margin-top:14px">
+<div class="label" style="color:#5B8CFF">OBSERVE — proposal B</div>
+<pre style="margin:6px 0 0 0;background:#101216;border:1px solid #254B47;border-radius:12px;padding:14px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11.5px;line-height:17.5px;color:#C3CAD3;overflow-x:auto"><span style="color:#B996FF">queries</span>:
+  <span style="color:#B996FF">by_service</span>: {<span style="color:#B996FF">metric</span>: api.latency, <span style="color:#B996FF">where</span>: {<span style="color:#B996FF">env</span>: prod, <span style="color:#B996FF">service</span>: $service}, <span style="color:#B996FF">group_by</span>: [service]}
+
+<span style="color:#B996FF">rows</span>:
+  - <span style="color:#B996FF">height</span>: tall
+    <span style="color:#B996FF">widgets</span>:
+      - <span style="color:#B996FF">type</span>: timeseries
+        <span style="color:#B996FF">title</span>: p99 latency by service
+        <span style="color:#B996FF">query</span>: by_service
+        <span style="color:#B996FF">agg</span>: p99
+        <span style="color:#B996FF">unit</span>: ms
+        <span style="color:#B996FF">span</span>: <span style="color:#9AECE0">8</span>
+        <span style="color:#B996FF">threshold</span>: {<span style="color:#B996FF">op</span>: <span style="color:#9AECE0">'&gt;'</span>, <span style="color:#B996FF">value</span>: <span style="color:#9AECE0">800</span>, <span style="color:#B996FF">label</span>: SLO}</pre>
+<div style="font-size:12px;color:#7E8792;margin-top:7px">13 lines · no server-assigned ids · query is structured, not a DSL string</div>
+</div>
+
+<h3 style="margin-top:32px">Where they actually differ</h3>
+<div style="overflow-x:auto;margin-top:10px">
+<table style="width:100%;border-collapse:collapse;font-size:13px">
+<thead>
+<tr style="text-align:left">
+  <th style="padding:8px 10px;border-bottom:1px solid #2E333B;font-size:10px;letter-spacing:0.08em;color:#7E8792;font-weight:700">&nbsp;</th>
+  <th style="padding:8px 10px;border-bottom:1px solid #2E333B;font-size:10px;letter-spacing:0.08em;color:#B996FF;font-weight:700">DATADOG</th>
+  <th style="padding:8px 10px;border-bottom:1px solid #2E333B;font-size:10px;letter-spacing:0.08em;color:#9AECE0;font-weight:700">GRAFANA</th>
+  <th style="padding:8px 10px;border-bottom:1px solid #2E333B;font-size:10px;letter-spacing:0.08em;color:#5B8CFF;font-weight:700">OBSERVE (B)</th>
+</tr>
+</thead>
+<tbody style="color:#C3CAD3">
+<tr><td style="padding:9px 10px;border-bottom:1px solid #1A1D23;color:#A2AAB5">Layout model</td><td style="padding:9px 10px;border-bottom:1px solid #1A1D23"><code style="font-size:11.5px">ordered</code> (flow) <strong>or</strong> <code style="font-size:11.5px">free</code> (x/y/w/h) — board picks one</td><td style="padding:9px 10px;border-bottom:1px solid #1A1D23">Coordinates only, <code style="font-size:11.5px">gridPos</code></td><td style="padding:9px 10px;border-bottom:1px solid #1A1D23">Rows only</td></tr>
+<tr><td style="padding:9px 10px;border-bottom:1px solid #1A1D23;color:#A2AAB5">Grid width</td><td style="padding:9px 10px;border-bottom:1px solid #1A1D23">12 columns</td><td style="padding:9px 10px;border-bottom:1px solid #1A1D23">24 columns, height in 30px units</td><td style="padding:9px 10px;border-bottom:1px solid #1A1D23">12 columns, named row heights</td></tr>
+<tr><td style="padding:9px 10px;border-bottom:1px solid #1A1D23;color:#A2AAB5">Invalid layout possible?</td><td style="padding:9px 10px;border-bottom:1px solid #1A1D23"><span style="color:#F26552;font-weight:600">Yes</span> in free mode — overlaps allowed</td><td style="padding:9px 10px;border-bottom:1px solid #1A1D23"><span style="color:#F26552;font-weight:600">Yes</span> — mitigated by "negative gravity" auto-compaction</td><td style="padding:9px 10px;border-bottom:1px solid #1A1D23"><span style="color:#9AECE0;font-weight:600">No</span> — not expressible</td></tr>
+<tr><td style="padding:9px 10px;border-bottom:1px solid #1A1D23;color:#A2AAB5">Grouping</td><td style="padding:9px 10px;border-bottom:1px solid #1A1D23"><strong style="color:#F2F4F7"><code style="font-size:11.5px">group</code> widget</strong> — named, collapsible, nests widgets, carries its own <code style="font-size:11.5px">layout_type</code></td><td style="padding:9px 10px;border-bottom:1px solid #1A1D23"><code style="font-size:11.5px">row</code> panels — collapsible but a flat marker, not a container</td><td style="padding:9px 10px;border-bottom:1px solid #1A1D23">None — rows are anonymous</td></tr>
+<tr><td style="padding:9px 10px;border-bottom:1px solid #1A1D23;color:#A2AAB5">Query shape</td><td style="padding:9px 10px;border-bottom:1px solid #1A1D23">Named <code style="font-size:11.5px">queries</code> + <code style="font-size:11.5px">formulas</code> over them; query body is an opaque DSL string</td><td style="padding:9px 10px;border-bottom:1px solid #1A1D23"><code style="font-size:11.5px">targets</code> with <code style="font-size:11.5px">refId</code>; body is PromQL</td><td style="padding:9px 10px;border-bottom:1px solid #1A1D23">Named <code style="font-size:11.5px">queries</code>, structured fields, no formulas</td></tr>
+<tr><td style="padding:9px 10px;border-bottom:1px solid #1A1D23;color:#A2AAB5">Variables</td><td style="padding:9px 10px;border-bottom:1px solid #1A1D23"><strong style="color:#F2F4F7"><code style="font-size:11.5px">template_variables</code></strong> — <code style="font-size:11.5px">$service</code> interpolated into queries</td><td style="padding:9px 10px;border-bottom:1px solid #1A1D23"><strong style="color:#F2F4F7"><code style="font-size:11.5px">templating.list</code></strong> — same idea, richer</td><td style="padding:9px 10px;border-bottom:1px solid #1A1D23"><span style="color:#F26552;font-weight:600">Missing</span></td></tr>
+<tr><td style="padding:9px 10px;border-bottom:1px solid #1A1D23;color:#A2AAB5">Identity in the file</td><td style="padding:9px 10px;border-bottom:1px solid #1A1D23">Server-assigned numeric <code style="font-size:11.5px">id</code> per widget</td><td style="padding:9px 10px;border-bottom:1px solid #1A1D23">Numeric <code style="font-size:11.5px">id</code> per panel</td><td style="padding:9px 10px;border-bottom:1px solid #1A1D23">None</td></tr>
+<tr><td style="padding:9px 10px;border-bottom:1px solid #1A1D23;color:#A2AAB5">Schema evolution</td><td style="padding:9px 10px;border-bottom:1px solid #1A1D23">Unversioned; fields deprecated in place (<code style="font-size:11.5px">q</code> → <code style="font-size:11.5px">queries</code>)</td><td style="padding:9px 10px;border-bottom:1px solid #1A1D23"><code style="font-size:11.5px">schemaVersion</code> integer, migrated on read</td><td style="padding:9px 10px;border-bottom:1px solid #1A1D23"><span style="color:#F26552;font-weight:600">Undecided</span></td></tr>
+<tr><td style="padding:9px 10px;color:#A2AAB5">Lines for one widget</td><td style="padding:9px 10px">~38</td><td style="padding:9px 10px">~32</td><td style="padding:9px 10px;font-weight:600">13</td></tr>
+</tbody>
+</table>
+</div>
+
+<h3 style="margin-top:32px">What I'd change in the proposal</h3>
+
+<div class="options" style="display:block">
+
+<div class="option" style="display:block;padding:16px">
+  <div style="display:flex;align-items:baseline;gap:10px"><div class="letter" style="position:static">1</div><h3 style="margin:0">Rows become sections — steal Datadog's <code>group</code></h3></div>
+  <p style="margin:8px 0 0 0;color:#A2AAB5;font-size:13.5px;line-height:20px">Datadog's <code>group</code> widget is the single best idea in either format, and it's the one thing that makes a long board navigable: a named, collapsible container that holds widgets and declares its own internal layout. My anonymous rows have the safety but none of the meaning. A <code>sections</code> → <code>rows</code> → <code>widgets</code> nesting keeps invalid layouts unexpressible while giving you a titled unit — which is also what <code>glance.rows: [0, 1]</code> was clumsily reaching for. It becomes <code>glance.sections: [overview]</code>, which survives someone inserting a row.</p>
+  <pre style="margin:12px 0 0 0;background:#0A0B0D;border:1px solid #262A31;border-radius:10px;padding:13px;font-family:ui-monospace,Menlo,monospace;font-size:11.5px;line-height:17px;color:#C3CAD3"><span style="color:#B996FF">sections</span>:
+  - <span style="color:#B996FF">id</span>: overview
+    <span style="color:#B996FF">title</span>: Overview
+    <span style="color:#B996FF">rows</span>:
+      - <span style="color:#B996FF">widgets</span>: [...]
+  - <span style="color:#B996FF">id</span>: payments-path
+    <span style="color:#B996FF">title</span>: Payments path
+    <span style="color:#B996FF">collapsed</span>: <span style="color:#9AECE0">true</span>        <span style="color:#5C6675"># closed until tapped; its queries don't run</span>
+    <span style="color:#B996FF">rows</span>:
+      - <span style="color:#B996FF">widgets</span>: [...]</pre>
+  <p style="margin:10px 0 0 0;color:#8A929D;font-size:12.5px;line-height:19px">Bonus that matters for a mounted iPad: a collapsed section doesn't issue queries. That's a real refresh-budget lever, not just tidiness.</p>
+</div>
+
+<div class="option" style="display:block;padding:16px;margin-top:14px">
+  <div style="display:flex;align-items:baseline;gap:10px"><div class="letter" style="position:static">2</div><h3 style="margin:0">Add template variables — both formats have them and I missed it</h3></div>
+  <p style="margin:8px 0 0 0;color:#A2AAB5;font-size:13.5px;line-height:20px">This is the gap that actually embarrasses the proposal. Datadog has <code>template_variables</code>, Grafana has <code>templating.list</code>, and they exist because <em>one board times N services</em> is the normal case — without them you get eight near-identical YAML files that drift. On iPad it's also the best interaction on the whole screen: the variables become a picker in the board header, so one tap re-points every widget at another service.</p>
+  <pre style="margin:12px 0 0 0;background:#0A0B0D;border:1px solid #262A31;border-radius:10px;padding:13px;font-family:ui-monospace,Menlo,monospace;font-size:11.5px;line-height:17px;color:#C3CAD3"><span style="color:#B996FF">variables</span>:
+  - <span style="color:#B996FF">name</span>: service
+    <span style="color:#B996FF">from</span>: dimension        <span style="color:#5C6675"># values discovered from the metric's dimensions</span>
+    <span style="color:#B996FF">default</span>: checkout-api
+  - <span style="color:#B996FF">name</span>: env
+    <span style="color:#B996FF">values</span>: [prod, staging]
+    <span style="color:#B996FF">default</span>: prod
+
+<span style="color:#5C6675"># then anywhere a filter is accepted:</span>
+<span style="color:#B996FF">where</span>: {<span style="color:#B996FF">service</span>: $service, <span style="color:#B996FF">env</span>: $env}</pre>
+  <div style="margin-top:12px;background:#0A0B0D;border:1px solid #262A31;border-radius:10px;padding:12px">
+    <div style="font-size:10px;color:#5C6675;letter-spacing:0.08em;font-weight:700;margin-bottom:9px">HOW IT LOOKS IN THE BOARD HEADER</div>
+    <div style="display:flex;align-items:center;gap:9px;font-family:-apple-system,system-ui,sans-serif">
+      <div style="font-size:19px;font-weight:700;letter-spacing:-0.02em;color:#F2F4F7">Service health</div>
+      <div style="display:flex;align-items:center;gap:5px;background:#14161A;border:1px solid #262A31;border-radius:999px;padding:4px 10px"><span style="font-size:10.5px;color:#7E8792">service</span><span style="font-size:11.5px;font-weight:600;color:#F2F4F7;font-family:ui-monospace,Menlo,monospace">checkout-api</span><svg width="8" height="5" viewBox="0 0 9 6" style="fill:none;stroke:#7E8792;stroke-width:1.6;stroke-linecap:round"><path d="M1 1.5 4.5 4.5 8 1.5"/></svg></div>
+      <div style="display:flex;align-items:center;gap:5px;background:#14161A;border:1px solid #262A31;border-radius:999px;padding:4px 10px"><span style="font-size:10.5px;color:#7E8792">env</span><span style="font-size:11.5px;font-weight:600;color:#F2F4F7;font-family:ui-monospace,Menlo,monospace">prod</span><svg width="8" height="5" viewBox="0 0 9 6" style="fill:none;stroke:#7E8792;stroke-width:1.6;stroke-linecap:round"><path d="M1 1.5 4.5 4.5 8 1.5"/></svg></div>
+    </div>
+  </div>
+</div>
+
+<div class="option" style="display:block;padding:16px;margin-top:14px">
+  <div style="display:flex;align-items:baseline;gap:10px"><div class="letter" style="position:static">3</div><h3 style="margin:0">Keep named queries, defer formulas — but reserve the room now</h3></div>
+  <p style="margin:8px 0 0 0;color:#A2AAB5;font-size:13.5px;line-height:20px">Both formats separate <em>queries</em> from <em>what you compute over them</em>, and that's why they can express an error rate as <code>errors / total</code>. Observe can't: <code>queryMetrics</code> returns one metric's aggregations, so any ratio needs two calls and client-side division. I would <strong>not</strong> build formulas in v1 — but the fact that my <code>queries:</code> block already names things is exactly what lets <code>formula: errors / total</code> be added later without a breaking change. Naming queries was the right instinct for a reason I hadn't articulated.</p>
+  <p style="margin:10px 0 0 0;color:#8A929D;font-size:12.5px;line-height:19px">The <code>meter</code> widget in my example quietly needs division already (<code>2.4% of 3.0%</code>). For v1 I'd have it take an explicit <code>of:</code> constant rather than a second query, and revisit when formulas land.</p>
+</div>
+
+<div class="option" style="display:block;padding:16px;margin-top:14px">
+  <div style="display:flex;align-items:baseline;gap:10px"><div class="letter" style="position:static">4</div><h3 style="margin:0">Version the schema, and keep server ids out of the file</h3></div>
+  <p style="margin:8px 0 0 0;color:#A2AAB5;font-size:13.5px;line-height:20px">Two opposite lessons. Grafana's <code>schemaVersion</code> is genuinely useful — a stored board from two years ago still loads because the server migrates it on read — so a <code>version: 1</code> at the top of our file is cheap insurance. But both formats stamp server-assigned numeric ids into every widget, and that's pure friction for exactly your use case: an AI regenerating a board either invents ids or drops them, and the diff churns either way. Our files should carry <strong>no server-assigned identity</strong> — the dashboard name is the key, and widgets are identified by their position in their section.</p>
+</div>
+
+</div>
+
+<div class="section" style="margin-top:24px;border-left:2px solid #2E333B;padding:2px 0 2px 14px;color:#8A929D;font-size:13.5px;line-height:21px">
+  Net read: <strong style="color:#C3CAD3">rows beat both prior formats on the axis you care about</strong> — a model can't emit an invalid board — and Datadog implicitly agrees, since <code>ordered</code> is the layout it recommends for dashboards meant to be read. The two things worth taking wholesale are <strong style="color:#C3CAD3">sections</strong> and <strong style="color:#C3CAD3">variables</strong>. Click the changes you want; all four are independent.
+  <br><br>
+  One caveat on the above: these are drawn from the published API references and provider docs, and I didn't find a single authoritative machine-readable schema for Datadog's free-layout widget object, so treat the line counts as representative rather than exact.
+</div>
+</main>
+</body>
+</html>
