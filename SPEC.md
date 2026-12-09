@@ -17,7 +17,7 @@ Observe is a minimal, cheap-to-run, single-binary observability server, CLI, and
 - **Low infrastructure footprint**: runs comfortably on a single `$5/mo` 1 GB RAM VM (or `$12/mo` 2 GB RAM VM, or a local home server), strictly isolated from production application databases.
 - **CLI + TUI first (no custom Web UI):** Cobra CLI with universal `--json`, strict `stdout`/`stderr` separation, `observe send` for smoke testing and demos, and `observe describe --json` schema introspection, paired with a pure-Go interactive TUI (`observe tui` / `observe top`) featuring high-resolution Unicode Braille charts and live log tailing.
 - **Grafana-ready without building a frontend:** Built-in Prometheus (`/prom/api/v1/*`) and Loki (`/loki/api/v1/*`) compatible read endpoints let you point Grafana at Observe anytime over a private network without maintaining a custom web app.
-- **Discord alerting via `vox`**: declarative metric, log-rate, new-issue, and absence (dead-man) alert rules delivered through `github.com/cafecito-games/vox`.
+- **Discord alerting via `vox`**: declarative metric, log-rate, new-issue, and absence (dead-man) alert rules delivered in-process over Discord's REST API through the `github.com/cafecito-games/vox` client library, so alerting needs no external binary and works in the distroless container image.
 - **Privacy by default**: strip client IP addresses on ingest (`strip_ip: true`) before persistence.
 
 ### Non-Goals (v1)
@@ -103,7 +103,7 @@ Observe ships an optional Linux host telemetry agent, `observe-scout`, as an ind
 |  [Partition Lifecycle & Archiver]         [Alert Evaluator (every 15s)]     |
 |   - Seal past UTC days (checkpoint + 1m)   - Metric threshold / log rate /  |
 |   - Optional zstd upload to S3 storage       new issue / absence rules      |
-|   - O(1) retention prune (os.Remove)       - VoxNotifier -> `vox` CLI       |
+|   - O(1) retention prune (os.Remove)       - VoxNotifier -> vox client lib  |
 +-----------------------------------------------------------------------------+
                                                       |
                                                       v
@@ -266,7 +266,9 @@ Mounted on the Query listener under the same Bearer auth:
 Declarative rules in `observe.yaml` evaluated on `alerts.eval_interval` (default `15s`):
 - Rule types: `metric_threshold` (with optional `group_by`), `log_rate`, `new_issue`, and `absence` (dead-man's switch).
 - State machine: `ok -> pending -> firing -> ok`, honoring `for`, `repeat_interval`, and `notify_resolved`, persisted in `meta.db`.
-- `VoxNotifier` invokes `vox webhook post --payload-file - --truncate --escape-fields --json` (or `vox message send` in bot mode) with color-coded Discord embeds, triage CLI command, and mention suppression by default.
+- `VoxNotifier` posts color-coded Discord embeds with a triage CLI command and mention suppression by default, using the `vox` client library (`github.com/cafecito-games/vox/pkg/vox`). Webhook mode uses its `WebhookClient`, bot mode its HTTP-only `BotClient`; neither opens a Discord Gateway session nor executes a subprocess, so both work in the distroless image.
+- Embeds are clipped to Discord's documented limits and markdown in field values is escaped, because summaries and group keys carry untrusted telemetry such as captured issue titles and label values.
+- Discord credentials are resolved and validated when notifiers are built at startup, so a bad webhook URL, a missing bot token, or an unsupported mode refuses to boot instead of failing on every notification once an alert finally fires.
 
 ---
 

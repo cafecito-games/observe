@@ -4,16 +4,16 @@
 package alerts
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"os"
-	"os/exec"
 	"strconv"
 	"strings"
 	"time"
+
+	voxclient "github.com/cafecito-games/vox/pkg/vox"
 
 	"github.com/cafecito-games/observe/server/internal/config"
 )
@@ -68,24 +68,168 @@ func (NoopNotifier) Notify(context.Context, Notification) error {
 	return nil
 }
 
-// VoxNotifier invokes the vox CLI to send Discord embed notifications.
+// voxSender posts an already-built Discord message through the vox client library.
+type voxSender interface {
+	send(ctx context.Context, message voxclient.Message) error
+	close(ctx context.Context)
+}
+
+// VoxOption configures optional dependencies for a VoxNotifier.
+type VoxOption func(*voxNotifierOptions)
+
+type voxNotifierOptions struct {
+	httpClient *http.Client
+}
+
+// WithVoxHTTPClient overrides the HTTP client used for Discord REST delivery.
+func WithVoxHTTPClient(httpClient *http.Client) VoxOption {
+	return func(options *voxNotifierOptions) {
+		if httpClient != nil {
+			options.httpClient = httpClient
+		}
+	}
+}
+
+// VoxNotifier delivers Discord embed notifications for alert transitions.
+//
+// Delivery runs in this process over Discord's HTTP REST API through the vox
+// client library, in both webhook and bot mode. Nothing is executed, so alerting
+// works in the distroless release image, which ships no shell and no vox binary.
+// The library also applies Discord's documented embed limits and escapes markdown
+// in field values, which matters because summaries and group keys carry untrusted
+// telemetry such as captured issue titles and label values.
 type VoxNotifier struct {
-	cfg     config.NotifierConfig
-	timeout time.Duration
+	cfg    config.NotifierConfig
+	sender voxSender
 }
 
 // NewVoxNotifier constructs a VoxNotifier from configuration.
-func NewVoxNotifier(cfg config.NotifierConfig) *VoxNotifier {
-	if cfg.VoxBin == "" {
-		cfg.VoxBin = config.DefaultVoxBin
-	}
+//
+// Credentials are resolved and validated here so that a misconfigured destination
+// fails at startup instead of on every notification once an alert finally fires.
+func NewVoxNotifier(cfg config.NotifierConfig, options ...VoxOption) (*VoxNotifier, error) {
 	if cfg.Mode == "" {
 		cfg.Mode = "webhook"
 	}
-	return &VoxNotifier{
-		cfg:     cfg,
-		timeout: defaultVoxTimeout,
+
+	var resolved voxNotifierOptions
+	for _, option := range options {
+		if option != nil {
+			option(&resolved)
+		}
 	}
+
+	// Match the embed handling Observe has always relied on: clip to Discord's
+	// limits and render untrusted field text literally.
+	embedOptions := voxclient.EmbedOptions{
+		Truncate:     true,
+		EscapeFields: true,
+	}
+
+	switch cfg.Mode {
+	case "webhook":
+		webhookURL, err := resolveWebhookURL(cfg)
+		if err != nil {
+			return nil, err
+		}
+		clientOptions := []voxclient.WebhookOption{
+			voxclient.WithWebhookEmbedOptions(embedOptions),
+			voxclient.WithWebhookTimeout(defaultVoxTimeout),
+		}
+		if resolved.httpClient != nil {
+			clientOptions = append(clientOptions, voxclient.WithWebhookHTTPClient(resolved.httpClient))
+		}
+		client, err := voxclient.NewWebhookClient(webhookURL, clientOptions...)
+		if err != nil {
+			// vox sentinel errors never embed the URL, so this is safe to return.
+			return nil, fmt.Errorf("discord webhook url is invalid: %w", err)
+		}
+		return &VoxNotifier{cfg: cfg, sender: &voxWebhookSender{client: client}}, nil
+
+	case "bot":
+		channelID := strings.TrimSpace(cfg.ChannelID)
+		if channelID == "" {
+			return nil, errors.New("discord channel_id is required in bot mode")
+		}
+		botToken, err := resolveBotToken(cfg)
+		if err != nil {
+			return nil, err
+		}
+		clientOptions := []voxclient.BotOption{
+			voxclient.WithEmbedOptions(embedOptions),
+		}
+		if resolved.httpClient != nil {
+			clientOptions = append(clientOptions, voxclient.WithHTTPClient(resolved.httpClient))
+		}
+		client, err := voxclient.NewBotClient(botToken, clientOptions...)
+		if err != nil {
+			return nil, fmt.Errorf("discord bot token is invalid: %w", err)
+		}
+		return &VoxNotifier{
+			cfg:    cfg,
+			sender: &voxBotSender{client: client, channelID: channelID},
+		}, nil
+
+	default:
+		return nil, fmt.Errorf("unsupported vox notifier mode %q", cfg.Mode)
+	}
+}
+
+// resolveWebhookURL resolves the Discord webhook URL from config or the environment.
+func resolveWebhookURL(cfg config.NotifierConfig) (string, error) {
+	webhookURL := strings.TrimSpace(cfg.WebhookURL)
+	if webhookURL == "" && cfg.WebhookURLEnv != "" {
+		webhookURL = strings.TrimSpace(os.Getenv(cfg.WebhookURLEnv))
+	}
+	if webhookURL == "" {
+		webhookURL = strings.TrimSpace(os.Getenv("DISCORD_WEBHOOK_URL"))
+	}
+	if webhookURL == "" {
+		return "", errors.New("discord webhook url is not configured")
+	}
+	return webhookURL, nil
+}
+
+// resolveBotToken resolves the Discord bot token from config or the environment.
+func resolveBotToken(cfg config.NotifierConfig) (string, error) {
+	botToken := strings.TrimSpace(cfg.BotToken)
+	if botToken == "" && cfg.BotTokenEnv != "" {
+		botToken = strings.TrimSpace(os.Getenv(cfg.BotTokenEnv))
+	}
+	if botToken == "" {
+		botToken = strings.TrimSpace(os.Getenv("DISCORD_BOT_TOKEN"))
+	}
+	if botToken == "" {
+		return "", errors.New("discord bot token is not configured")
+	}
+	return botToken, nil
+}
+
+type voxWebhookSender struct {
+	client *voxclient.WebhookClient
+}
+
+func (s *voxWebhookSender) send(ctx context.Context, message voxclient.Message) error {
+	_, err := s.client.Post(ctx, message)
+	return err
+}
+
+func (s *voxWebhookSender) close(ctx context.Context) {
+	s.client.Close(ctx)
+}
+
+type voxBotSender struct {
+	client    *voxclient.BotClient
+	channelID string
+}
+
+func (s *voxBotSender) send(ctx context.Context, message voxclient.Message) error {
+	_, err := s.client.SendMessage(ctx, s.channelID, message)
+	return err
+}
+
+func (s *voxBotSender) close(ctx context.Context) {
+	s.client.Close(ctx)
 }
 
 type failingNotifier struct {
@@ -100,7 +244,11 @@ func (f failingNotifier) Notify(context.Context, Notification) error {
 func NewNotifier(cfg config.NotifierConfig) Notifier {
 	switch strings.ToLower(strings.TrimSpace(cfg.Type)) {
 	case "vox":
-		return NewVoxNotifier(cfg)
+		notifier, err := NewVoxNotifier(cfg)
+		if err != nil {
+			return failingNotifier{err: err}
+		}
+		return notifier
 	case "apns":
 		notifier, err := NewAPNsNotifier(cfg)
 		if err != nil {
@@ -112,120 +260,29 @@ func NewNotifier(cfg config.NotifierConfig) Notifier {
 	}
 }
 
-// Notify formats a Discord JSON payload and pipes it to the vox CLI on stdin.
+// Notify builds the Discord embed for an alert transition and delivers it.
 func (n *VoxNotifier) Notify(ctx context.Context, event Notification) error {
-	payload, err := buildDiscordPayload(event)
-	if err != nil {
-		return fmt.Errorf("build discord payload: %w", err)
-	}
+	message := buildDiscordMessage(event)
 
-	args, envKey, envVal, err := n.commandSpec()
-	if err != nil {
-		return err
-	}
-
-	execCtx, cancel := context.WithTimeout(ctx, n.timeout)
+	execCtx, cancel := context.WithTimeout(ctx, defaultVoxTimeout)
 	defer cancel()
 
-	cmd := exec.CommandContext(execCtx, n.cfg.VoxBin, args...)
-	cmd.Stdin = bytes.NewReader(payload)
-	cmd.Env = withEnvVar(os.Environ(), envKey, envVal)
-
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
-
-	if err := cmd.Run(); err != nil {
-		detail := strings.TrimSpace(stderr.String())
-		if detail == "" {
-			detail = strings.TrimSpace(stdout.String())
-		}
-		if detail != "" {
-			return fmt.Errorf("vox %s failed: %w: %s", n.cfg.Mode, err, detail)
-		}
-		return fmt.Errorf("vox %s failed: %w", n.cfg.Mode, err)
+	if err := n.sender.send(execCtx, message); err != nil {
+		return fmt.Errorf("discord %s delivery failed: %w", n.cfg.Mode, err)
 	}
 	return nil
 }
 
-func (n *VoxNotifier) commandSpec() (args []string, envKey, envVal string, err error) {
-	switch n.cfg.Mode {
-	case "", "webhook":
-		webhookURL := strings.TrimSpace(n.cfg.WebhookURL)
-		if webhookURL == "" && n.cfg.WebhookURLEnv != "" {
-			webhookURL = strings.TrimSpace(os.Getenv(n.cfg.WebhookURLEnv))
-		}
-		if webhookURL == "" {
-			webhookURL = strings.TrimSpace(os.Getenv("DISCORD_WEBHOOK_URL"))
-		}
-		if webhookURL == "" {
-			return nil, "", "", errors.New("discord webhook url is not configured")
-		}
-		return []string{
-			"webhook", "post",
-			"--payload-file", "-",
-			"--truncate",
-			"--escape-fields",
-			"--json",
-		}, "DISCORD_WEBHOOK_URL", webhookURL, nil
-
-	case "bot":
-		channelID := strings.TrimSpace(n.cfg.ChannelID)
-		if channelID == "" {
-			return nil, "", "", errors.New("discord channel_id is required in bot mode")
-		}
-		botToken := strings.TrimSpace(n.cfg.BotToken)
-		if botToken == "" && n.cfg.BotTokenEnv != "" {
-			botToken = strings.TrimSpace(os.Getenv(n.cfg.BotTokenEnv))
-		}
-		if botToken == "" {
-			botToken = strings.TrimSpace(os.Getenv("DISCORD_BOT_TOKEN"))
-		}
-		if botToken == "" {
-			return nil, "", "", errors.New("discord bot token is not configured")
-		}
-		return []string{
-			"message", "send", channelID,
-			"--payload-file", "-",
-			"--json",
-		}, "DISCORD_BOT_TOKEN", botToken, nil
-
-	default:
-		return nil, "", "", fmt.Errorf("unsupported vox notifier mode %q", n.cfg.Mode)
+// Close releases the Discord client's HTTP and rate-limiter resources.
+func (n *VoxNotifier) Close(ctx context.Context) error {
+	if n == nil || n.sender == nil {
+		return nil
 	}
+	n.sender.close(ctx)
+	return nil
 }
 
-type discordPayload struct {
-	Content         string                `json:"content,omitempty"`
-	Embeds          []discordEmbed        `json:"embeds"`
-	AllowedMentions discordAllowedMention `json:"allowed_mentions"`
-}
-
-type discordAllowedMention struct {
-	Parse []string `json:"parse"`
-	Roles []string `json:"roles,omitempty"`
-}
-
-type discordEmbed struct {
-	Title       string              `json:"title"`
-	Description string              `json:"description,omitempty"`
-	Color       int                 `json:"color"`
-	Fields      []discordEmbedField `json:"fields,omitempty"`
-	Timestamp   string              `json:"timestamp,omitempty"`
-	Footer      *discordEmbedFooter `json:"footer,omitempty"`
-}
-
-type discordEmbedField struct {
-	Name   string `json:"name"`
-	Value  string `json:"value"`
-	Inline bool   `json:"inline,omitempty"`
-}
-
-type discordEmbedFooter struct {
-	Text string `json:"text"`
-}
-
-func buildDiscordPayload(event Notification) ([]byte, error) {
+func buildDiscordMessage(event Notification) voxclient.Message {
 	transition := strings.ToLower(strings.TrimSpace(event.Transition))
 	if transition == "" {
 		transition = TransitionFiring
@@ -235,12 +292,9 @@ func buildDiscordPayload(event Notification) ([]byte, error) {
 		severity = "info"
 	}
 
-	color := embedColor(transition, severity)
-	title := embedTitle(transition, severity, event.RuleID)
-
-	fields := make([]discordEmbedField, 0, 5)
+	fields := make([]voxclient.EmbedField, 0, 5)
 	if event.Project != "" {
-		fields = append(fields, discordEmbedField{
+		fields = append(fields, voxclient.EmbedField{
 			Name:   "Project",
 			Value:  event.Project,
 			Inline: true,
@@ -252,7 +306,7 @@ func buildDiscordPayload(event Notification) ([]byte, error) {
 		ruleLabel = fmt.Sprintf("%s (%s)", event.RuleID, event.RuleType)
 	}
 	if ruleLabel != "" {
-		fields = append(fields, discordEmbedField{
+		fields = append(fields, voxclient.EmbedField{
 			Name:   "Rule",
 			Value:  ruleLabel,
 			Inline: true,
@@ -263,14 +317,14 @@ func buildDiscordPayload(event Notification) ([]byte, error) {
 	if target == "" {
 		target = "all"
 	}
-	fields = append(fields, discordEmbedField{
+	fields = append(fields, voxclient.EmbedField{
 		Name:   "Target",
 		Value:  target,
 		Inline: true,
 	})
 
 	if valueSummary := formatValueVsThreshold(event.ObservedValue, event.Operator, event.Threshold); valueSummary != "" {
-		fields = append(fields, discordEmbedField{
+		fields = append(fields, voxclient.EmbedField{
 			Name:   "Value vs Threshold",
 			Value:  valueSummary,
 			Inline: true,
@@ -278,41 +332,42 @@ func buildDiscordPayload(event Notification) ([]byte, error) {
 	}
 
 	if event.TriageCommand != "" {
-		fields = append(fields, discordEmbedField{
+		fields = append(fields, voxclient.EmbedField{
 			Name:   "Quick Triage",
 			Value:  "`" + event.TriageCommand + "`",
 			Inline: false,
 		})
 	}
 
-	ts := event.Timestamp
-	if ts.IsZero() {
-		ts = time.Now().UTC()
+	timestamp := event.Timestamp
+	if timestamp.IsZero() {
+		timestamp = time.Now().UTC()
 	}
 
-	payload := discordPayload{
-		Embeds: []discordEmbed{
+	message := voxclient.Message{
+		Embeds: []voxclient.Embed{
 			{
-				Title:       title,
+				Title:       embedTitle(transition, severity, event.RuleID),
 				Description: event.Summary,
-				Color:       color,
+				Color:       embedColor(transition, severity),
 				Fields:      fields,
-				Timestamp:   ts.UTC().Format(time.RFC3339),
-				Footer:      &discordEmbedFooter{Text: "Observe Alerts"},
+				Footer: &voxclient.EmbedFooter{
+					Text: fmt.Sprintf("Observe Alerts · %s", timestamp.UTC().Format(time.RFC3339)),
+				},
 			},
 		},
-		AllowedMentions: discordAllowedMention{
-			Parse: []string{},
+		AllowedMentions: &voxclient.AllowedMentions{
+			Parse: []voxclient.MentionType{},
 		},
 	}
 
 	roleID := strings.TrimSpace(event.MentionRoleID)
 	if transition == TransitionFiring && roleID != "" {
-		payload.Content = fmt.Sprintf("<@&%s>", roleID)
-		payload.AllowedMentions.Roles = []string{roleID}
+		message.Content = fmt.Sprintf("<@&%s>", roleID)
+		message.AllowedMentions.Roles = []string{roleID}
 	}
 
-	return json.Marshal(payload)
+	return message
 }
 
 func embedColor(transition, severity string) int {
@@ -364,17 +419,4 @@ func formatValueVsThreshold(observed *float64, op string, threshold *float64) st
 
 func formatNumber(value float64) string {
 	return strconv.FormatFloat(value, 'f', -1, 64)
-}
-
-func withEnvVar(base []string, key, value string) []string {
-	prefix := key + "="
-	out := make([]string, 0, len(base)+1)
-	for _, entry := range base {
-		if strings.HasPrefix(entry, prefix) {
-			continue
-		}
-		out = append(out, entry)
-	}
-	out = append(out, prefix+value)
-	return out
 }

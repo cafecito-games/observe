@@ -140,7 +140,6 @@ alerts:
   notifier:
     type: vox
     mode: webhook
-    vox_bin: vox
     webhook_url_env: DISCORD_WEBHOOK_URL
   rules:
     - id: gameserver-tick-overrun-p99

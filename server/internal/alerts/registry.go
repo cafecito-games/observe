@@ -42,7 +42,7 @@ func WithRegistryLogger(logger *slog.Logger) NotifierRegistryOption {
 	}
 }
 
-// WithRegistryHTTPClient overrides the HTTP client used by APNs notifiers built by the registry.
+// WithRegistryHTTPClient overrides the HTTP client used by Discord and APNs notifiers built by the registry.
 func WithRegistryHTTPClient(httpClient *http.Client) NotifierRegistryOption {
 	return func(options *registryOptions) {
 		if httpClient != nil {
@@ -255,17 +255,19 @@ func buildNotifier(name string, cfg config.NotifierConfig, options registryOptio
 	case "noop":
 		return NewNotifier(cfg), nil
 	case "vox":
-		mode := strings.ToLower(strings.TrimSpace(cfg.Mode))
-		switch mode {
-		case "", "webhook":
-		case "bot":
-			if strings.TrimSpace(cfg.ChannelID) == "" {
-				return nil, fmt.Errorf("alerts: notifier %q: channel_id is required in bot mode", name)
-			}
-		default:
-			return nil, fmt.Errorf("alerts: notifier %q: unsupported vox notifier mode %q", name, cfg.Mode)
+		cfg.Mode = strings.ToLower(strings.TrimSpace(cfg.Mode))
+		voxOptions := make([]VoxOption, 0, 1)
+		if options.httpClient != nil {
+			voxOptions = append(voxOptions, WithVoxHTTPClient(options.httpClient))
 		}
-		return NewNotifier(cfg), nil
+		// Resolving the Discord client here turns a bad webhook URL, a missing
+		// token, or an unsupported mode into a startup failure rather than an
+		// error on every notification once an alert finally fires.
+		notifier, err := NewVoxNotifier(cfg, voxOptions...)
+		if err != nil {
+			return nil, fmt.Errorf("alerts: notifier %q: %w", name, err)
+		}
+		return notifier, nil
 	case "apns":
 		apnsOptions := make([]APNsOption, 0, 3)
 		if options.store != nil {

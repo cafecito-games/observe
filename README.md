@@ -259,8 +259,10 @@ sparklines, and horizontal bar charts rendered in pure Go.
 
 ## Alerting
 
-Declarative rules evaluated in-process and delivered to Discord through
-[`vox`](https://github.com/cafecito-games/vox):
+Declarative rules evaluated in-process and delivered to Discord through the
+[`vox`](https://github.com/cafecito-games/vox) client library. Delivery is a plain HTTPS
+call from the server process in both webhook and bot mode, so alerting needs no `vox`
+binary on the host and works unchanged in the distroless container image:
 
 ```yaml
 alerts:

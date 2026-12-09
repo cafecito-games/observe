@@ -30,7 +30,49 @@ locals {
       } : {},
     )
   ]
-  observe_config = yamlencode({
+  # Notifier destinations that carry a credential; noop needs none.
+  sorted_notifier_names = sort(keys(var.alert_notifiers))
+  secret_notifier_names = [
+    for name in local.sorted_notifier_names : name
+    if contains(["vox", "apns"], var.alert_notifiers[name].type)
+  ]
+  alert_secret_env_names = {
+    for index, name in local.secret_notifier_names : name => "OBSERVE_ALERT_SECRET_${index + 1}"
+  }
+  rendered_notifiers = {
+    for name, notifier in var.alert_notifiers : name => merge(
+      {
+        type    = notifier.type
+        default = notifier.default
+      },
+      notifier.type == "vox" ? merge(
+        { mode = notifier.mode },
+        notifier.mode == "webhook" ? {
+          webhook_url_env = local.alert_secret_env_names[name]
+          } : {
+          bot_token_env = local.alert_secret_env_names[name]
+          channel_id    = notifier.channel_id
+        },
+      ) : {},
+      notifier.type == "apns" ? {
+        signing_key_env = local.alert_secret_env_names[name]
+        key_id          = notifier.key_id
+        team_id         = notifier.team_id
+        bundle_id       = notifier.bundle_id
+      } : {},
+    )
+  }
+  alerts_config = length(var.alert_notifiers) > 0 ? {
+    alerts = merge(
+      {
+        eval_interval = var.alerts_eval_interval
+        notifiers     = local.rendered_notifiers
+      },
+      length(var.alert_rules) > 0 ? { rules = var.alert_rules } : {},
+    )
+  } : {}
+
+  observe_config = yamlencode(merge(local.alerts_config, {
     server = {
       ingest_addr     = "127.0.0.1:8080"
       query_addr      = "127.0.0.1:8081"
@@ -57,7 +99,7 @@ locals {
       } : {},
     )
     projects = local.rendered_projects
-  })
+  }))
   observe_env_lines = concat(
     ["OBSERVE_QUERY_TOKEN=${var.query_token}"],
     [for slug in local.sorted_project_slugs : "${local.project_env_names[slug]}=${try(var.project_keys[slug], "")}"],
@@ -65,6 +107,10 @@ locals {
       "OBSERVE_ARCHIVE_ACCESS_KEY=${linode_object_storage_key.archive[0].access_key}",
       "OBSERVE_ARCHIVE_SECRET_KEY=${linode_object_storage_key.archive[0].secret_key}",
     ] : [],
+    [
+      for name in local.secret_notifier_names :
+      "${local.alert_secret_env_names[name]}=${try(var.alert_notifier_secrets[name], "")}"
+    ],
   )
   observe_env = "${join("\n", local.observe_env_lines)}\n"
 
@@ -118,6 +164,69 @@ check "project_keys_are_valid" {
       for key in values(var.project_keys) : length(key) >= 16 && !strcontains(key, "\n") && !strcontains(key, "\r")
     ])
     error_message = "project keys must be at least 16 characters and contain no newlines."
+  }
+}
+
+check "alert_notifier_secrets_match_notifiers" {
+  assert {
+    condition = alltrue([
+      length(var.alert_notifier_secrets) == length(local.secret_notifier_names),
+      alltrue([for name in local.secret_notifier_names : contains(keys(var.alert_notifier_secrets), name)]),
+    ])
+    error_message = "alert_notifier_secrets must contain exactly one entry per vox or apns notifier in alert_notifiers."
+  }
+}
+
+check "alert_notifier_secrets_are_present" {
+  assert {
+    condition = alltrue([
+      for name in local.secret_notifier_names :
+      length(trimspace(try(var.alert_notifier_secrets[name], ""))) > 0
+    ])
+    error_message = "every vox or apns alert notifier must have a non-empty credential in alert_notifier_secrets."
+  }
+}
+
+check "exactly_one_default_alert_notifier" {
+  assert {
+    condition = length(var.alert_notifiers) == 0 || length([
+      for notifier in values(var.alert_notifiers) : notifier if notifier.default
+    ]) == 1
+    error_message = "exactly one alert notifier must set default = true."
+  }
+}
+
+check "vox_bot_notifiers_have_channel_id" {
+  assert {
+    condition = alltrue([
+      for notifier in values(var.alert_notifiers) :
+      notifier.type != "vox" || notifier.mode != "bot" || length(trimspace(notifier.channel_id)) > 0
+    ])
+    error_message = "a vox alert notifier in bot mode requires channel_id."
+  }
+}
+
+check "apns_notifiers_are_complete" {
+  assert {
+    condition = alltrue([
+      for notifier in values(var.alert_notifiers) :
+      notifier.type != "apns" || alltrue([
+        length(trimspace(notifier.key_id)) > 0,
+        length(trimspace(notifier.team_id)) > 0,
+        length(trimspace(notifier.bundle_id)) > 0,
+      ])
+    ])
+    error_message = "an apns alert notifier requires key_id, team_id, and bundle_id."
+  }
+}
+
+check "alert_rules_reference_known_notifiers" {
+  assert {
+    condition = alltrue([
+      for rule in var.alert_rules :
+      !can(rule.notify) || try(rule.notify, "") == "" || contains(local.sorted_notifier_names, try(rule.notify, ""))
+    ])
+    error_message = "every alert rule notify value must name a destination declared in alert_notifiers."
   }
 }
 

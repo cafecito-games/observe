@@ -33,4 +33,8 @@ module "observe" {
   archive_bucket_label          = var.archive_bucket_label
   archive_prefix                = var.archive_prefix
   archive_require_before_delete = var.archive_require_before_delete
+  alerts_eval_interval          = var.alerts_eval_interval
+  alert_notifiers               = var.alert_notifiers
+  alert_notifier_secrets        = var.alert_notifier_secrets
+  alert_rules                   = var.alert_rules
 }

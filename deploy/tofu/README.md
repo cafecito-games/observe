@@ -20,6 +20,7 @@ a production secret.
 - One DNS-only Cloudflare A record so Caddy terminates TLS directly.
 - An optional private Object Storage bucket and bucket-scoped read/write key for sealed archives.
 - Public `/v1/healthz` and `/v1/readyz`; the authenticated Query API stays private by default.
+- Optional Discord and APNs alert notifiers with operator-owned alert rules, off until declared.
 
 Observe's `8080` ingest and `8081` Query listeners bind to loopback and are never opened by the
 Linode firewall. Caddy routes `/api/*` to ingest. Set `public_query = true` only when remote CLI,
@@ -68,6 +69,39 @@ The cloud-init bootstrap refuses to complete unless local `/v1/readyz` succeeds 
 unauthenticated `/v1/stats` request returns `401`. This catches the most dangerous Query-token
 misconfiguration before the host is considered provisioned.
 
+## Alerting
+
+Alerting is off until `alert_notifiers` declares at least one destination. Exactly one must set
+`default = true`. Rules go in `alert_rules`, and credentials go in `alert_notifier_secrets`, keyed
+by notifier name:
+
+```hcl
+alert_notifiers = {
+  oncall = { type = "vox", mode = "webhook", default = true }
+}
+
+alert_notifier_secrets = {
+  oncall = "https://discord.com/api/webhooks/..."
+}
+```
+
+Each credential is written only to the root-only `/etc/observe/observe.env` and referenced from
+`observe.yaml` as `webhook_url_env`, `bot_token_env`, or `signing_key_env`, so no secret is ever
+rendered into `observe.yaml`. Supported destinations are `vox` in `webhook` or `bot` mode, `apns`,
+and `noop`.
+
+Discord delivery runs inside `observe-server` over HTTPS in both modes, so the deployment needs no
+`vox` binary on the host or in the container image. `apns` additionally needs `key_id`, `team_id`,
+and `bundle_id`.
+
+The stack fails closed before apply if a notifier is missing its credential, if zero or several
+destinations are default, if a `bot`-mode destination has no `channel_id`, if an `apns` destination
+is incomplete, or if a rule's `notify` names a destination that is not declared. Rule bodies
+themselves are validated by `observe-server` at startup.
+
+Rules declared here are operator-owned and are never modified by submitted rule sets. See
+[docs/alerts.md](../../docs/alerts.md).
+
 ## Persistence and replacement
 
 `data_volume_label` defaults to a persistent Block Storage volume. The volume carries
@@ -111,5 +145,6 @@ task tofu:test
 
 The contract tests use mocked Linode and Cloudflare providers and make no cloud changes. They
 assert the public network surface, persistent-volume attachment, archive-key scope, rendered
-systemd shutdown behavior, Caddy routing, Scout version alignment, and Query-auth fail-closed
-bootstrap check.
+systemd shutdown behavior, Caddy routing, Scout version alignment, the Query-auth fail-closed
+bootstrap check, and that alert notifiers render with environment-backed credentials and fail
+closed on misconfiguration.
