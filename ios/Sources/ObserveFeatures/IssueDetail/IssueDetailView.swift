@@ -29,11 +29,17 @@ public struct IssueDetailView: View {
                 timeRange: timeRange,
                 serverID: context.activeServer.id,
                 issueService: context.services.issues,
+                githubService: context.services.github,
+                systemService: context.services.system,
+                authSessionPerformer: context.shellStore.gitHubWebAuthSessionPerformer,
                 statusMutator: ServiceIssueStatusMutator(issueService: context.services.issues),
                 bookmarkStore: resolvedBookmarkStore,
                 serverURL: context.activeServer.baseURL,
                 onReenrollmentRequired: { error in
                     context.handleReenrollmentRequired(for: error)
+                },
+                onGitHubLinksUpdated: { links in
+                    context.shellStore.recordGitHubIssueLinks(links, forGroupID: groupID)
                 }
             )
         _store = State(initialValue: initialStore)
@@ -57,6 +63,18 @@ public struct IssueDetailView: View {
             }
             .overlay(alignment: .bottom) {
                 bannerOverlay
+            }
+            .sheet(isPresented: $store.isPresentingFileGitHubIssueSheet) {
+                if let fileStore = store.makeFileGitHubIssueStore() {
+                    FileGitHubIssueSheetView(
+                        store: fileStore,
+                        serverURL: context.activeServer.baseURL,
+                        onDismiss: {
+                            store.dismissFileGitHubIssueSheet()
+                        }
+                    )
+                    .id(store.fileGitHubIssuePresentationID)
+                }
             }
             .task {
                 await store.loadIfNeeded()
@@ -104,6 +122,14 @@ public struct IssueDetailView: View {
                     },
                     onToggleBookmark: {
                         store.toggleBookmark()
+                    }
+                )
+
+                IssueDetailGitHubSectionView(
+                    actionState: store.gitHubActionState,
+                    isMutatingStatus: store.isMutatingStatus,
+                    onFileGitHubIssue: {
+                        store.presentFileGitHubIssueSheet()
                     }
                 )
 

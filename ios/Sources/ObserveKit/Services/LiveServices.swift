@@ -124,6 +124,29 @@ public final class LiveIssueService: IssueService, Sendable {
         }
     }
 
+    public func fetchDiagnosticBundle(
+        groupID: String,
+        additionalNotes: String?
+    ) async throws -> ObserveDiagnosticBundlePreview {
+        try await client.fetchDiagnosticBundle(groupID: groupID, additionalNotes: additionalNotes)
+    }
+
+    public func createGitHubIssue(
+        groupID: String,
+        request: ObserveCreateGitHubIssueRequest
+    ) async throws -> ObserveCreateGitHubIssueResult {
+        do {
+            let result = try await client.createGitHubIssue(groupID: groupID, request: request)
+            issueListCache.invalidateAll()
+            issueDetailCache.invalidate { $0.groupID == groupID }
+            return result
+        } catch let error as ObserveError where error.isConflict {
+            issueListCache.invalidateAll()
+            issueDetailCache.invalidate { $0.groupID == groupID }
+            throw error
+        }
+    }
+
     public func invalidateCache() async {
         issueListCache.invalidateAll()
         issueDetailCache.invalidateAll()

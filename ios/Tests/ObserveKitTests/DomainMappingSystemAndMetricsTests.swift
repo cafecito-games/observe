@@ -103,7 +103,9 @@ struct DomainMappingSystemAndMetricsTests {
 
         MappingTestAssertions.expectMappingFailure(type: "ProjectSummary", field: "slug") {
             try ObserveWireDecoder.decodeProjects(
-                from: MappingTestAssertions.jsonData(#"{"projects":[{"id":"1","slug":"","strip_ip":true}]}"#)
+                from: MappingTestAssertions.jsonData(
+                    #"{"projects":[{"id":"1","slug":"","strip_ip":true,"github_configured":false}]}"#
+                )
             )
         }
     }
@@ -265,9 +267,13 @@ private enum SystemMetricsFixtures {
     static let projectsJSON = """
         {
           "projects": [
-            {"id": "1", "slug": "game-server", "strip_ip": true, "allowed_origins": ["https://uzir.gg"]},
-            {"id": "2", "slug": "game-client", "strip_ip": false},
-            {"id": "3", "slug": "tools", "strip_ip": true, "allowed_origins": null}
+            {
+              "id": "1", "slug": "game-server", "strip_ip": true,
+              "allowed_origins": ["https://uzir.gg"], "github_configured": true,
+              "github_repo": "cafecito-games/game-server"
+            },
+            {"id": "2", "slug": "game-client", "strip_ip": false, "github_configured": false},
+            {"id": "3", "slug": "tools", "strip_ip": true, "allowed_origins": null, "github_configured": false}
           ]
         }
         """

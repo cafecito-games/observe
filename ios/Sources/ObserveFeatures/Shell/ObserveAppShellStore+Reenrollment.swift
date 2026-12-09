@@ -70,4 +70,29 @@ extension ObserveAppShellStore {
             return
         }
     }
+
+    internal func firstViableProfile(in profiles: [ServerProfileSnapshot]) -> ServerProfileSnapshot? {
+        let viableProfiles = profiles.filter { profile in
+            (try? profileStore.loadCredentials(forProfileID: profile.id)) != nil
+        }
+        return viableProfiles.first(where: { $0.isActive }) ?? viableProfiles.last
+    }
+
+    internal func syncProfilesAfterExternalChange() async {
+        let latestProfiles = (try? profileStore.fetchSnapshots()) ?? []
+        enrolledProfiles = latestProfiles
+
+        guard let desiredActive = latestProfiles.first(where: { $0.isActive }) ?? latestProfiles.last else {
+            if case .mainShell = rootRoute {
+                await transitionToEnrollment(notice: nil)
+            }
+            return
+        }
+
+        if isCurrentlyActiveMainShell(for: desiredActive.id) {
+            return
+        }
+
+        await switchServer(to: desiredActive.id)
+    }
 }

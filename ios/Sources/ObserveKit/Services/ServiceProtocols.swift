@@ -21,13 +21,18 @@ extension AlertService {
 }
 
 /// Service interface for listing issues, inspecting issue/event details, downloading attachments,
-/// and updating issue triage status (`GET/PATCH /v1/issues*`, `GET /v1/events*`).
+/// updating issue triage status, and filing GitHub issues (`GET/PATCH /v1/issues*`, `GET /v1/events*`).
 public protocol IssueService: CacheInvalidatingService {
     func fetchIssues(_ query: IssueQuery) async throws -> [IssueGroup]
     func fetchIssueDetail(groupID: String, eventLimit: Int?) async throws -> IssueDetail
     func updateIssueStatus(groupID: String, status: IssueStatus) async throws -> IssueGroup
     func fetchEvent(eventID: String) async throws -> EventRecord
     func downloadAttachment(eventID: String, name: String, maxBytes: Int) async throws -> AttachmentDownload
+    func fetchDiagnosticBundle(groupID: String, additionalNotes: String?) async throws -> ObserveDiagnosticBundlePreview
+    func createGitHubIssue(
+        groupID: String,
+        request: ObserveCreateGitHubIssueRequest
+    ) async throws -> ObserveCreateGitHubIssueResult
 }
 
 extension IssueService {
@@ -41,6 +46,10 @@ extension IssueService {
 
     public func downloadAttachment(eventID: String, name: String) async throws -> AttachmentDownload {
         try await downloadAttachment(eventID: eventID, name: name, maxBytes: 50 * 1024 * 1024)
+    }
+
+    public func fetchDiagnosticBundle(groupID: String) async throws -> ObserveDiagnosticBundlePreview {
+        try await fetchDiagnosticBundle(groupID: groupID, additionalNotes: nil)
     }
 }
 
@@ -126,4 +135,30 @@ public protocol PushRegistrationService: Sendable {
         environment: PushEnvironment
     ) async throws -> DevicePushRegistrationStatus
     func clearPushToken() async throws -> DevicePushRegistrationStatus
+}
+
+/// Service interface for GitHub App OAuth connection status, repository discovery, and per-project
+/// repository bindings (`/v1/integrations/github/*`, `/v1/projects/{project}/github`).
+public protocol GitHubIntegrationService: Sendable {
+    func fetchGitHubStatus() async throws -> ObserveGitHubStatus
+    func startGitHubConnect(
+        returnURI: String?,
+        mode: ObserveGitHubConnectMode?
+    ) async throws -> ObserveGitHubConnectSession
+    @discardableResult
+    func disconnectGitHub() async throws -> Bool
+    func listGitHubRepositories() async throws -> [ObserveGitHubRepository]
+    func fetchProjectGitHubLink(project: String) async throws -> ObserveProjectGitHubLink
+    func updateProjectGitHubLink(
+        project: String,
+        update: ObserveProjectGitHubLinkUpdate
+    ) async throws -> ObserveProjectGitHubLink
+    @discardableResult
+    func deleteProjectGitHubLink(project: String) async throws -> Bool
+}
+
+extension GitHubIntegrationService {
+    public func startGitHubConnect(returnURI: String?) async throws -> ObserveGitHubConnectSession {
+        try await startGitHubConnect(returnURI: returnURI, mode: nil)
+    }
 }

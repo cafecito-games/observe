@@ -210,7 +210,9 @@ internal enum DomainMapper {
             id: try requireNonEmpty(dto.id, typeName: "ProjectSummary", field: "id"),
             slug: try requireNonEmpty(dto.slug, typeName: "ProjectSummary", field: "slug"),
             stripIP: dto.strip_ip,
-            allowedOrigins: dto.allowed_origins ?? []
+            allowedOrigins: dto.allowed_origins ?? [],
+            gitHubRepo: optionalNonEmpty(dto.github_repo),
+            gitHubConfigured: dto.github_configured
         )
     }
 

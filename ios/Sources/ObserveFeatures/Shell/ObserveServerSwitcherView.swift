@@ -48,6 +48,12 @@ public struct ObserveServerSwitcherView: View {
             }
 
             Button {
+                shellStore.presentGitHubSettings()
+            } label: {
+                Label("GitHub…", systemImage: "link")
+            }
+
+            Button {
                 shellStore.presentAddServerSheet()
             } label: {
                 Label("Add Server…", systemImage: "plus.circle")

@@ -20,6 +20,10 @@ public final class ObserveAppShellStore {
     public private(set) var canCancelRootEnrollment: Bool
     public private(set) var selectedTimeRange: TimeRange
     public var isPresentingAddServerSheet: Bool = false
+    public var isPresentingGitHubSettings: Bool = false
+    public internal(set) var gitHubSettingsPresentationID: UUID = UUID()
+    public internal(set) var issueGitHubLinksRevision: UUID = UUID()
+    public internal(set) var filedGitHubLinksByGroupID: [String: [ObserveIssueGitHubLink]] = [:]
     public internal(set) var pushAlertRefreshToken: UUID = UUID()
     public internal(set) var pushAlertRefreshRuleID: String?
 
@@ -34,6 +38,8 @@ public final class ObserveAppShellStore {
     private let enrollmentClientFactory: any EnrollmentClientFactory
     @ObservationIgnored
     private let cameraAuthorizationProvider: any CameraAuthorizationProviding
+    @ObservationIgnored
+    public let gitHubWebAuthSessionPerformer: any GitHubWebAuthSessionPerforming
     @ObservationIgnored
     private let preferencesStore: ObserveShellPreferencesStore
     @ObservationIgnored
@@ -52,6 +58,7 @@ public final class ObserveAppShellStore {
         serviceSessionFactory: any ObserveServiceSessionFactory = LiveObserveServiceSessionFactory(),
         enrollmentClientFactory: any EnrollmentClientFactory = LiveEnrollmentClientFactory(),
         cameraAuthorizationProvider: any CameraAuthorizationProviding = SystemCameraAuthorizationProvider(),
+        gitHubWebAuthSessionPerformer: any GitHubWebAuthSessionPerforming = SystemGitHubWebAuthSessionPerformer(),
         pushNotificationCenter: any PushNotificationCenterProviding = SystemPushNotificationCenterProvider(),
         remoteNotificationRegistrar: any RemoteNotificationRegistering = SystemRemoteNotificationRegistrar(),
         pushEnvironment: PushEnvironment = .currentBuildDefault,
@@ -72,6 +79,7 @@ public final class ObserveAppShellStore {
         self.serviceSessionFactory = serviceSessionFactory
         self.enrollmentClientFactory = enrollmentClientFactory
         self.cameraAuthorizationProvider = cameraAuthorizationProvider
+        self.gitHubWebAuthSessionPerformer = gitHubWebAuthSessionPerformer
         self.preferencesStore = preferences
         self.pushBridge = pushBridge
         self.pushCoordinator = coordinator
@@ -117,6 +125,7 @@ public final class ObserveAppShellStore {
 
     /// Opens the modal enrolment sheet to add an additional server from the server switcher.
     public func presentAddServerSheet() {
+        isPresentingGitHubSettings = false
         enrollmentPresentationID = UUID()
         isPresentingAddServerSheet = true
     }
@@ -265,6 +274,8 @@ public final class ObserveAppShellStore {
         activeServer = nil
         activeSession = nil
         isPresentingAddServerSheet = false
+        isPresentingGitHubSettings = false
+        filedGitHubLinksByGroupID = [:]
         router.resetAllStacks()
         serverSessionToken = UUID()
         enrollmentPresentationID = UUID()
@@ -344,6 +355,8 @@ extension ObserveAppShellStore {
         enrolledProfiles = profiles
         activeServer = profile
         activeSession = newSession
+        isPresentingGitHubSettings = false
+        filedGitHubLinksByGroupID = [:]
         router.resetAllStacks()
         serverSessionToken = UUID()
         updateCanCancelRootEnrollment()
@@ -352,31 +365,6 @@ extension ObserveAppShellStore {
         if let previousSession {
             await previousSession.invalidate()
         }
-    }
-
-    internal func firstViableProfile(in profiles: [ServerProfileSnapshot]) -> ServerProfileSnapshot? {
-        let viableProfiles = profiles.filter { profile in
-            (try? profileStore.loadCredentials(forProfileID: profile.id)) != nil
-        }
-        return viableProfiles.first(where: { $0.isActive }) ?? viableProfiles.last
-    }
-
-    internal func syncProfilesAfterExternalChange() async {
-        let latestProfiles = (try? profileStore.fetchSnapshots()) ?? []
-        enrolledProfiles = latestProfiles
-
-        guard let desiredActive = latestProfiles.first(where: { $0.isActive }) ?? latestProfiles.last else {
-            if case .mainShell = rootRoute {
-                await transitionToEnrollment(notice: nil)
-            }
-            return
-        }
-
-        if isCurrentlyActiveMainShell(for: desiredActive.id) {
-            return
-        }
-
-        await switchServer(to: desiredActive.id)
     }
 
     internal func isCurrentlyActiveMainShell(for serverID: String) -> Bool {

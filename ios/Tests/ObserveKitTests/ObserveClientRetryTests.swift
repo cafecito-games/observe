@@ -26,7 +26,10 @@ struct ObserveClientRetryTests {
             case 2:
                 return jsonResponse(status: 503, json: #"{"error":"storage busy"}"#)
             default:
-                return jsonResponse(status: 200, json: #"{"projects":[{"id":"p1","slug":"demo","strip_ip":false}]}"#)
+                return jsonResponse(
+                    status: 200,
+                    json: #"{"projects":[{"id":"p1","slug":"demo","strip_ip":false,"github_configured":false}]}"#
+                )
             }
         }
 

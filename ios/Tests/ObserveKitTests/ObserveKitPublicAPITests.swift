@@ -98,6 +98,24 @@ struct ObserveKitPublicAPITests {
         Self.requireSendable(LiveEnrollmentClientFactory.self)
     }
 
+    @Test("GitHub integration and diagnostic bundle models are public and Sendable")
+    func gitHubModelsArePublicAndSendable() {
+        Self.requireSendable(LiveGitHubIntegrationService.self)
+        Self.requireSendable(ObserveIssueGitHubLink.self)
+        Self.requireSendable(ObserveGitHubMode.self)
+        Self.requireSendable(ObserveGitHubStatus.self)
+        Self.requireSendable(ObserveGitHubConnectMode.self)
+        Self.requireSendable(ObserveGitHubConnectSession.self)
+        Self.requireSendable(ObserveGitHubRepository.self)
+        Self.requireSendable(ObserveProjectGitHubLink.self)
+        Self.requireSendable(ObserveProjectGitHubLinkUpdate.self)
+        Self.requireSendable(ObserveDiagnosticBundleSection.self)
+        Self.requireSendable(ObserveDiagnosticBundlePreview.self)
+        Self.requireSendable(ObserveGitHubAuthKind.self)
+        Self.requireSendable(ObserveCreateGitHubIssueRequest.self)
+        Self.requireSendable(ObserveCreateGitHubIssueResult.self)
+    }
+
     @Test("EnrollmentClaim redacts full bearer token in description and debugDescription")
     func enrollmentClaimRedactsSecretToken() {
         let secretToken = "obs_dev_super_secret_token_value_123456"

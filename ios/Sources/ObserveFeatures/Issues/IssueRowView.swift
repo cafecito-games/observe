@@ -43,6 +43,10 @@ public struct IssueRowView: View {
         IssuePresentation.metadataSummary(for: issue, relativeTo: referenceDate)
     }
 
+    private var gitHubBadgeText: String? {
+        IssuePresentation.gitHubBadgeText(for: issue)
+    }
+
     public var body: some View {
         Button(action: onSelect) {
             HStack(alignment: .top, spacing: ObserveSpacing.md) {
@@ -67,11 +71,32 @@ public struct IssueRowView: View {
                             .truncationMode(.middle)
                     }
 
-                    Text(metadataLine)
-                        .font(ObserveTypography.caption)
-                        .foregroundStyle(ObserveColors.textSecondary)
-                        .lineLimit(1)
-                        .padding(.top, ObserveSpacing.xxs)
+                    HStack(spacing: ObserveSpacing.sm) {
+                        Text(metadataLine)
+                            .font(ObserveTypography.caption)
+                            .foregroundStyle(ObserveColors.textSecondary)
+                            .lineLimit(1)
+
+                        if let gitHubBadgeText {
+                            HStack(spacing: ObserveSpacing.xxs) {
+                                Image(systemName: "link")
+                                    .font(ObserveTypography.microLabel)
+                                Text(gitHubBadgeText)
+                                    .font(ObserveTypography.codeCompact)
+                            }
+                            .foregroundStyle(ObserveColors.accentText)
+                            .padding(.horizontal, ObserveSpacing.xs + ObserveSpacing.xxs)
+                            .padding(.vertical, 1)
+                            .background(ObserveColors.accentSurface)
+                            .overlay(
+                                Capsule()
+                                    .stroke(ObserveColors.accentBorder, lineWidth: 1)
+                            )
+                            .clipShape(Capsule())
+                            .fixedSize()
+                        }
+                    }
+                    .padding(.top, ObserveSpacing.xxs)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
 
@@ -126,6 +151,9 @@ public struct IssueRowView: View {
             parts.append(serviceAndCulprit)
         }
         parts.append(metadataLine)
+        if let firstLink = issue.gitHubIssues.first {
+            parts.append("linked to GitHub \(firstLink.reference)")
+        }
         return parts.joined(separator: ", ")
     }
 }

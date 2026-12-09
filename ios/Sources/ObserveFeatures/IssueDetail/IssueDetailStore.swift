@@ -25,9 +25,18 @@ public final class IssueDetailStore {
     public internal(set) var mutationErrorBanner: IssueMutationErrorBanner?
     public internal(set) var isBookmarked: Bool = false
     public internal(set) var bookmarkErrorMessage: String?
+    public internal(set) var gitHubStatus: ObserveGitHubStatus?
+    public var isPresentingFileGitHubIssueSheet: Bool = false
+    public internal(set) var fileGitHubIssuePresentationID: UUID = UUID()
 
     @ObservationIgnored
     internal let issueService: any IssueService
+    @ObservationIgnored
+    internal let githubService: (any GitHubIntegrationService)?
+    @ObservationIgnored
+    internal let systemService: (any SystemService)?
+    @ObservationIgnored
+    internal let authSessionPerformer: (any GitHubWebAuthSessionPerforming)?
     @ObservationIgnored
     internal let statusMutator: any IssueStatusMutator
     @ObservationIgnored
@@ -44,6 +53,8 @@ public final class IssueDetailStore {
     internal let locale: Locale
     @ObservationIgnored
     internal let onReenrollmentRequired: (@MainActor (ObserveError) -> Void)?
+    @ObservationIgnored
+    internal let onGitHubLinksUpdated: (@MainActor ([ObserveIssueGitHubLink]) -> Void)?
 
     @ObservationIgnored
     internal var loadGeneration: UInt64 = 0
@@ -67,6 +78,9 @@ public final class IssueDetailStore {
         timeRange: TimeRange,
         serverID: String,
         issueService: any IssueService,
+        githubService: (any GitHubIntegrationService)? = nil,
+        systemService: (any SystemService)? = nil,
+        authSessionPerformer: (any GitHubWebAuthSessionPerforming)? = nil,
         statusMutator: (any IssueStatusMutator)? = nil,
         bookmarkStore: (any IssueBookmarkStoring)? = nil,
         serverURL: URL? = nil,
@@ -75,13 +89,17 @@ public final class IssueDetailStore {
         calendar: Calendar = Calendar(identifier: .gregorian),
         timeZone: TimeZone = .current,
         locale: Locale = Locale(identifier: "en_US_POSIX"),
-        onReenrollmentRequired: (@MainActor (ObserveError) -> Void)? = nil
+        onReenrollmentRequired: (@MainActor (ObserveError) -> Void)? = nil,
+        onGitHubLinksUpdated: (@MainActor ([ObserveIssueGitHubLink]) -> Void)? = nil
     ) {
         self.groupID = groupID
         self.timeRange = timeRange
         self.serverID = serverID
         self.serverURL = serverURL
         self.issueService = issueService
+        self.githubService = githubService
+        self.systemService = systemService
+        self.authSessionPerformer = authSessionPerformer
         self.statusMutator = statusMutator ?? ServiceIssueStatusMutator(issueService: issueService)
         self.bookmarkStore = bookmarkStore
         self.eventLimit = eventLimit
@@ -90,6 +108,7 @@ public final class IssueDetailStore {
         self.timeZone = timeZone
         self.locale = locale
         self.onReenrollmentRequired = onReenrollmentRequired
+        self.onGitHubLinksUpdated = onGitHubLinksUpdated
 
         refreshBookmarkState()
     }
@@ -131,6 +150,122 @@ public final class IssueDetailStore {
         isRefreshing = false
     }
 
+    internal func invalidateInFlightLoadsForMutation() {
+        loadGeneration &+= 1
+        mutationRevision &+= 1
+        activeLoadTask?.cancel()
+        activeLoadTask = nil
+        isRefreshing = false
+    }
+
+    private func runLoad(preserveLoadedState: Bool) async {
+        activeLoadTask?.cancel()
+        activeLoadTask = nil
+
+        loadGeneration &+= 1
+        let generation = loadGeneration
+        let startedMutationRevision = mutationRevision
+
+        if !preserveLoadedState {
+            state = .loading
+        }
+
+        let targetGroupID = groupID
+        let limit = eventLimit
+        let service = issueService
+        let optionalGitHubService = githubService
+
+        let task = Task { [weak self] in
+            do {
+                let fetched = try await service.fetchIssueDetail(groupID: targetGroupID, eventLimit: limit)
+                guard !Task.isCancelled else {
+                    return
+                }
+                let fetchedGitHubStatus: ObserveGitHubStatus?
+                if let optionalGitHubService {
+                    fetchedGitHubStatus = try? await optionalGitHubService.fetchGitHubStatus()
+                } else {
+                    fetchedGitHubStatus = nil
+                }
+                guard !Task.isCancelled else {
+                    return
+                }
+                self?.applyLoadedDetail(
+                    fetched,
+                    gitHubStatus: fetchedGitHubStatus,
+                    generation: generation,
+                    startedMutationRevision: startedMutationRevision
+                )
+            } catch {
+                self?.handleLoadFailure(
+                    error,
+                    generation: generation,
+                    startedMutationRevision: startedMutationRevision
+                )
+            }
+        }
+
+        activeLoadTask = task
+        await task.value
+        if generation == loadGeneration {
+            activeLoadTask = nil
+        }
+    }
+
+    private func applyLoadedDetail(
+        _ fetched: IssueDetail,
+        gitHubStatus: ObserveGitHubStatus?,
+        generation: UInt64,
+        startedMutationRevision: UInt64
+    ) {
+        guard generation == loadGeneration, startedMutationRevision == mutationRevision else {
+            return
+        }
+
+        if let gitHubStatus {
+            self.gitHubStatus = gitHubStatus
+        }
+        lastConfirmedIssue = fetched.issue
+        let reconciledDetail: IssueDetail
+        if let pendingStatus = pendingMutationTargetStatus {
+            reconciledDetail = IssueDetail(
+                issue: Self.issueWithStatus(fetched.issue, status: pendingStatus),
+                events: fetched.events
+            )
+        } else {
+            reconciledDetail = fetched
+        }
+
+        state = .loaded(reconciledDetail)
+        eventRateSeries = IssueEventRateBuilder.build24HourSeries(
+            from: reconciledDetail.events,
+            level: reconciledDetail.issue.level,
+            referenceDate: now(),
+            calendar: calendar
+        )
+        refreshBookmarkState()
+    }
+
+    private func handleLoadFailure(
+        _ error: any Error,
+        generation: UInt64,
+        startedMutationRevision: UInt64
+    ) {
+        guard !Task.isCancelled, generation == loadGeneration, startedMutationRevision == mutationRevision else {
+            return
+        }
+        let observeError = ServiceIssueStatusMutator.classifyError(error)
+        guard observeError != .cancelled else {
+            return
+        }
+        state = .failed(observeError)
+        if observeError.requiresReenrollment {
+            onReenrollmentRequired?(observeError)
+        }
+    }
+}
+
+extension IssueDetailStore {
     // MARK: - Bookmarks
 
     /// Refreshes ``isBookmarked`` from the injected SwiftData bookmark store.
@@ -194,105 +329,6 @@ public final class IssueDetailStore {
             return
         }
         router.openScopedLogs(destination.logScope)
-    }
-
-    internal func invalidateInFlightLoadsForMutation() {
-        loadGeneration &+= 1
-        mutationRevision &+= 1
-        activeLoadTask?.cancel()
-        activeLoadTask = nil
-        isRefreshing = false
-    }
-
-    private func runLoad(preserveLoadedState: Bool) async {
-        activeLoadTask?.cancel()
-        activeLoadTask = nil
-
-        loadGeneration &+= 1
-        let generation = loadGeneration
-        let startedMutationRevision = mutationRevision
-
-        if !preserveLoadedState {
-            state = .loading
-        }
-
-        let targetGroupID = groupID
-        let limit = eventLimit
-        let service = issueService
-
-        let task = Task { [weak self] in
-            do {
-                let fetched = try await service.fetchIssueDetail(groupID: targetGroupID, eventLimit: limit)
-                guard !Task.isCancelled else {
-                    return
-                }
-                self?.applyLoadedDetail(
-                    fetched,
-                    generation: generation,
-                    startedMutationRevision: startedMutationRevision
-                )
-            } catch {
-                self?.handleLoadFailure(
-                    error,
-                    generation: generation,
-                    startedMutationRevision: startedMutationRevision
-                )
-            }
-        }
-
-        activeLoadTask = task
-        await task.value
-        if generation == loadGeneration {
-            activeLoadTask = nil
-        }
-    }
-
-    private func applyLoadedDetail(
-        _ fetched: IssueDetail,
-        generation: UInt64,
-        startedMutationRevision: UInt64
-    ) {
-        guard generation == loadGeneration, startedMutationRevision == mutationRevision else {
-            return
-        }
-
-        lastConfirmedIssue = fetched.issue
-        let reconciledDetail: IssueDetail
-        if let pendingStatus = pendingMutationTargetStatus {
-            reconciledDetail = IssueDetail(
-                issue: Self.issueWithStatus(fetched.issue, status: pendingStatus),
-                events: fetched.events
-            )
-        } else {
-            reconciledDetail = fetched
-        }
-
-        state = .loaded(reconciledDetail)
-        eventRateSeries = IssueEventRateBuilder.build24HourSeries(
-            from: reconciledDetail.events,
-            level: reconciledDetail.issue.level,
-            referenceDate: now(),
-            calendar: calendar
-        )
-        refreshBookmarkState()
-    }
-
-    private func handleLoadFailure(
-        _ error: any Error,
-        generation: UInt64,
-        startedMutationRevision: UInt64
-    ) {
-        guard !Task.isCancelled, generation == loadGeneration, startedMutationRevision == mutationRevision else {
-            return
-        }
-        let observeError = ServiceIssueStatusMutator.classifyError(error)
-        guard observeError != .cancelled else {
-            return
-        }
-        state = .failed(observeError)
-        if observeError.requiresReenrollment {
-            onReenrollmentRequired?(observeError)
-        }
     }
 }
 

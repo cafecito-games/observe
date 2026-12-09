@@ -85,6 +85,25 @@ public struct ObserveMainShellView: View {
                     }
                 )
         )
+        .background(
+            Color.clear
+                .sheet(
+                    isPresented: $shellStore.isPresentingGitHubSettings,
+                    content: {
+                        if let gitHubStore = shellStore.makeGitHubIntegrationStore() {
+                            GitHubIntegrationSettingsView(
+                                store: gitHubStore,
+                                activeServerName: shellStore.activeServer?.displayName,
+                                serverURL: shellStore.activeServer?.baseURL,
+                                onDismiss: {
+                                    shellStore.dismissGitHubSettings()
+                                }
+                            )
+                            .id(shellStore.gitHubSettingsPresentationID)
+                        }
+                    }
+                )
+        )
         .task {
             await shellStore.handleSceneDidBecomeActive()
         }
