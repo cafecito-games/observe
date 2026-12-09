@@ -76,15 +76,13 @@ func (app *cliApp) newGitHubSetupCommand() *cobra.Command {
 			}
 
 			return app.withBackend(cmd, func(backend cliBackend) error {
-				var (
-					baseline    client.GitHubStatus
-					hasBaseline bool
-				)
+				var baseline client.GitHubStatus
 				if shouldWait {
-					if current, statusErr := backend.GetGitHubStatus(cmd.Context()); statusErr == nil {
-						baseline = current
-						hasBaseline = true
+					current, statusErr := backend.GetGitHubStatus(cmd.Context())
+					if statusErr != nil {
+						return runtimeError(statusErr)
 					}
+					baseline = current
 				}
 
 				var (
@@ -160,7 +158,7 @@ func (app *cliApp) newGitHubSetupCommand() *cobra.Command {
 						if !status.AppConfigured {
 							return false
 						}
-						if !hasBaseline || !baseline.AppConfigured {
+						if !baseline.AppConfigured {
 							return true
 						}
 						return status.AppID != baseline.AppID || status.AppSlug != baseline.AppSlug
@@ -230,15 +228,13 @@ func (app *cliApp) newGitHubConnectCommand() *cobra.Command {
 			}
 
 			return app.withBackend(cmd, func(backend cliBackend) error {
-				var (
-					baseline    client.GitHubStatus
-					hasBaseline bool
-				)
+				var baseline client.GitHubStatus
 				if shouldWait {
-					if current, statusErr := backend.GetGitHubStatus(cmd.Context()); statusErr == nil {
-						baseline = current
-						hasBaseline = true
+					current, statusErr := backend.GetGitHubStatus(cmd.Context())
+					if statusErr != nil {
+						return runtimeError(statusErr)
 					}
+					baseline = current
 				}
 
 				var (
@@ -315,7 +311,7 @@ func (app *cliApp) newGitHubConnectCommand() *cobra.Command {
 						if !status.Connected {
 							return false
 						}
-						if !hasBaseline || !baseline.Connected {
+						if !baseline.Connected {
 							return true
 						}
 						if status.UserLogin != baseline.UserLogin || status.InstallationID != baseline.InstallationID {
@@ -745,17 +741,31 @@ func (app *cliApp) waitForGitHubFlow(
 		deadline = expiresAt
 	}
 
+	remaining := deadline.Sub(now)
+	if remaining <= 0 {
+		return client.GitHubStatus{}, runtimeError(fmt.Errorf("timed out waiting for GitHub %s to complete", flowName))
+	}
+
+	waitCtx, cancelWait := context.WithDeadline(sigCtx, deadline)
+	defer cancelWait()
+
 	pollInterval := app.githubWaitPollInterval()
 	var callbackCh <-chan githubCallbackResult
 	if loopback != nil {
 		callbackCh = loopback.results
 	}
 
-	timer := time.NewTimer(pollInterval)
-	defer timer.Stop()
+	deadlineTimer := time.NewTimer(remaining)
+	defer deadlineTimer.Stop()
+
+	pollTimer := time.NewTimer(pollInterval)
+	defer pollTimer.Stop()
 
 	for {
 		select {
+		case <-deadlineTimer.C:
+			return client.GitHubStatus{}, runtimeError(fmt.Errorf("timed out waiting for GitHub %s to complete", flowName))
+
 		case <-sigCtx.Done():
 			if ctx.Err() != nil {
 				return client.GitHubStatus{}, runtimeError(ctx.Err())
@@ -771,17 +781,26 @@ func (app *cliApp) waitForGitHubFlow(
 				return client.GitHubStatus{}, runtimeError(fmt.Errorf("GitHub %s failed: %s", flowName, code))
 			}
 			if result.status == "ok" {
-				status, err := backend.GetGitHubStatus(sigCtx)
+				status, err := backend.GetGitHubStatus(waitCtx)
 				if err != nil {
+					if errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
+						return client.GitHubStatus{}, runtimeError(fmt.Errorf("timed out waiting for GitHub %s to complete", flowName))
+					}
 					return client.GitHubStatus{}, runtimeError(err)
 				}
 				return status, nil
 			}
 			return client.GitHubStatus{}, runtimeError(fmt.Errorf("GitHub %s returned unexpected callback status %q", flowName, result.status))
 
-		case <-timer.C:
-			status, err := backend.GetGitHubStatus(sigCtx)
+		case <-pollTimer.C:
+			if !app.currentTime().Before(deadline) {
+				return client.GitHubStatus{}, runtimeError(fmt.Errorf("timed out waiting for GitHub %s to complete", flowName))
+			}
+			status, err := backend.GetGitHubStatus(waitCtx)
 			if err != nil {
+				if errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
+					return client.GitHubStatus{}, runtimeError(fmt.Errorf("timed out waiting for GitHub %s to complete", flowName))
+				}
 				var apiErr *client.APIError
 				if errors.As(err, &apiErr) && (apiErr.StatusCode == http.StatusUnauthorized || apiErr.StatusCode == http.StatusForbidden) {
 					return client.GitHubStatus{}, runtimeError(err)
@@ -799,11 +818,11 @@ func (app *cliApp) waitForGitHubFlow(
 				return status, nil
 			}
 
-			remaining := deadline.Sub(app.currentTime())
+			remaining = deadline.Sub(app.currentTime())
 			if remaining <= 0 {
 				return client.GitHubStatus{}, runtimeError(fmt.Errorf("timed out waiting for GitHub %s to complete", flowName))
 			}
-			timer.Reset(min(pollInterval, remaining))
+			pollTimer.Reset(pollInterval)
 		}
 	}
 }

@@ -459,6 +459,17 @@ func TestGitHubSetupCommand(t *testing.T) {
 		assert.Contains(t, stderr, envObserveAdminToken)
 	})
 
+	t.Run("baseline status error aborts setup wait cleanly", func(t *testing.T) {
+		backend := &mockCLIBackend{
+			statusErr: errors.New("server unavailable"),
+		}
+		code, stdout, stderr := execCLIWithMockBackend(t, backend, "", nil, "github", "setup", "--no-open", "--timeout", "1s")
+		assert.Equal(t, exitCodeFailure, code)
+		assert.Empty(t, stdout)
+		assert.Contains(t, stderr, "server unavailable")
+		assert.Empty(t, backend.manifestReqs)
+	})
+
 	t.Run("conflicting wait flags fail with usage error", func(t *testing.T) {
 		backend := &mockCLIBackend{}
 		code, stdout, stderr := execCLIWithMockBackend(t, backend, "", nil, "github", "setup", "--wait=true", "--no-wait=true")
@@ -578,6 +589,42 @@ func TestGitHubConnectCommand(t *testing.T) {
 		}, "github", "connect", "--no-open", "--timeout", "5s")
 		assert.Equal(t, exitCodeFailure, code)
 		assert.Contains(t, stderr, "installation_pending_approval")
+	})
+
+	t.Run("baseline status error aborts connect wait cleanly", func(t *testing.T) {
+		backend := &mockCLIBackend{
+			statusErr: errors.New("transient 500"),
+		}
+		code, stdout, stderr := execCLIWithMockBackend(t, backend, "", nil, "github", "connect", "--no-open", "--timeout", "1s")
+		assert.Equal(t, exitCodeFailure, code)
+		assert.Empty(t, stdout)
+		assert.Contains(t, stderr, "transient 500")
+		assert.Empty(t, backend.connectReqs)
+	})
+
+	t.Run("short timeout fires before full poll interval", func(t *testing.T) {
+		backend := &mockCLIBackend{
+			connectResp: client.GitHubConnectResponse{
+				AuthorizeURL: "https://github.com/apps/observe-app/installations/new?state=s4",
+				State:        "s4",
+				Mode:         client.GitHubConnectModeInstall,
+				ExpiresAt:    time.Now().Add(2 * time.Minute),
+			},
+			statusSeq: []client.GitHubStatus{
+				{Mode: client.GitHubAuthModeApp, AppConfigured: true, Connected: false},
+				{Mode: client.GitHubAuthModeApp, AppConfigured: true, Connected: true, UserLogin: "late"},
+			},
+		}
+
+		start := time.Now()
+		code, _, stderr := execCLIWithMockBackend(t, backend, "", func(app *cliApp) {
+			app.githubPollInterval = time.Second
+		}, "github", "connect", "--no-open", "--timeout", "60ms")
+		elapsed := time.Since(start)
+		assert.Equal(t, exitCodeFailure, code)
+		assert.Contains(t, stderr, "timed out waiting for GitHub connection")
+		assert.Less(t, elapsed, 500*time.Millisecond)
+		assert.Equal(t, 1, backend.statusCalls)
 	})
 
 	t.Run("timeout returns failure", func(t *testing.T) {
