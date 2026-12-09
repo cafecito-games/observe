@@ -6,6 +6,7 @@ package storage
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -95,6 +96,13 @@ type seriesKey struct {
 	attrsHash  [16]byte
 }
 
+// seriesNameKey indexes cached series metadata by the project and metric name
+// a metric query filters on.
+type seriesNameKey struct {
+	projectID string
+	name      string
+}
+
 type seriesMeta struct {
 	id             int64
 	projectID      string
@@ -161,6 +169,17 @@ type Store struct {
 	seriesCache    map[seriesKey]int64
 	seriesPerProj  map[string]int
 	totalSeriesCnt int
+
+	// Cached metric series metadata, read by every metric query and written
+	// only when a new series appears. metric_series rows in meta.db are
+	// insert-only, so a cached entry can never go stale, and the cache is
+	// bounded by the same MaxSeriesPerProject ceiling as seriesCache.
+	// seriesMetaOrder keeps series_id order so query results stay identical to
+	// those of a table scan; the two maps are indexes into it.
+	seriesMetaOrder     []*seriesMeta
+	seriesMetaByID      map[int64]*seriesMeta
+	seriesMetaByName    map[seriesNameKey][]*seriesMeta
+	seriesMetaByProject map[string][]*seriesMeta
 
 	ingestCh   chan ingestRequest
 	ingestGate *byteGate
@@ -269,12 +288,16 @@ func Open(cfg config.StorageConfig, projects []config.ProjectConfig) (*Store, er
 		readDBs:       make(map[string]*readPartitionHandle),
 		seriesCache:   make(map[seriesKey]int64),
 		seriesPerProj: make(map[string]int),
-		ingestCh:      make(chan ingestRequest, defaultIngestQueueCap),
-		ingestGate:    newByteGate(cfg.MaxQueuedBytes),
-		flushCh:       make(chan flushRequest, 32),
-		stopCh:        make(chan struct{}),
-		writerDone:    make(chan struct{}),
-		subscribers:   make(map[int64]chan model.LogRecord),
+
+		seriesMetaByID:      make(map[int64]*seriesMeta),
+		seriesMetaByName:    make(map[seriesNameKey][]*seriesMeta),
+		seriesMetaByProject: make(map[string][]*seriesMeta),
+		ingestCh:            make(chan ingestRequest, defaultIngestQueueCap),
+		ingestGate:          newByteGate(cfg.MaxQueuedBytes),
+		flushCh:             make(chan flushRequest, 32),
+		stopCh:              make(chan struct{}),
+		writerDone:          make(chan struct{}),
+		subscribers:         make(map[int64]chan model.LogRecord),
 	}
 	for _, project := range projects {
 		store.projectByID[project.ID] = project
@@ -731,8 +754,15 @@ func (s *Store) partitionDaysInRange(from, to time.Time) ([]string, error) {
 	return filtered, nil
 }
 
+// preloadSeriesCache fills both series caches from meta.db in one scan: the
+// write-path identity cache keyed by attribute hash, and the query-path
+// metadata cache read by every metric query.
 func (s *Store) preloadSeriesCache() error {
-	rows, err := s.metaReadDB.Query(`SELECT series_id, project_id, name, metric_type, unit, attrs_hash FROM metric_series`)
+	rows, err := s.metaReadDB.Query(`
+		SELECT series_id, project_id, name, metric_type, unit,
+		       service, server_id, environment, release, attrs_canonical, attrs_hash
+		FROM metric_series
+		ORDER BY series_id`)
 	if err != nil {
 		return err
 	}
@@ -743,31 +773,101 @@ func (s *Store) preloadSeriesCache() error {
 
 	for rows.Next() {
 		var (
-			id         int64
-			projectID  string
-			name       string
+			meta       seriesMeta
 			metricType string
-			unit       string
 			hashBytes  []byte
 		)
-		if err := rows.Scan(&id, &projectID, &name, &metricType, &unit, &hashBytes); err != nil {
+		if err := rows.Scan(
+			&meta.id, &meta.projectID, &meta.name, &metricType, &meta.unit,
+			&meta.service, &meta.serverID, &meta.environment, &meta.release,
+			&meta.attrsCanonical, &hashBytes,
+		); err != nil {
 			return err
 		}
+		meta.metricType = model.MetricType(metricType)
+		meta.attrs = parseCanonicalSeriesAttrs(meta.attrsCanonical)
+		s.registerSeriesMetaLocked(&meta)
+
 		if len(hashBytes) != 16 {
 			continue
 		}
 		var hash16 [16]byte
 		copy(hash16[:], hashBytes)
 		key := seriesKey{
-			projectID:  projectID,
-			name:       name,
-			metricType: model.MetricType(metricType),
-			unit:       unit,
+			projectID:  meta.projectID,
+			name:       meta.name,
+			metricType: meta.metricType,
+			unit:       meta.unit,
 			attrsHash:  hash16,
 		}
-		s.seriesCache[key] = id
-		s.seriesPerProj[projectID]++
+		s.seriesCache[key] = meta.id
+		s.seriesPerProj[meta.projectID]++
 		s.totalSeriesCnt++
 	}
 	return rows.Err()
+}
+
+// parseCanonicalSeriesAttrs decodes a series' canonical attribute JSON. It
+// returns nil for the empty object so a cached entry is indistinguishable from
+// one read back out of metric_series.
+func parseCanonicalSeriesAttrs(canonical string) map[string]string {
+	if canonical == "" || canonical == "{}" {
+		return nil
+	}
+	var parsed map[string]string
+	if err := json.Unmarshal([]byte(canonical), &parsed); err != nil {
+		return nil
+	}
+	return parsed
+}
+
+// registerSeriesMetaLocked adds one series' metadata to the query cache. The
+// caller must hold seriesMu for writing. The entry is treated as immutable from
+// here on, so readers may share it without copying.
+func (s *Store) registerSeriesMetaLocked(meta *seriesMeta) {
+	if meta == nil || meta.id == 0 {
+		return
+	}
+	if _, exists := s.seriesMetaByID[meta.id]; exists {
+		return
+	}
+	s.seriesMetaByID[meta.id] = meta
+	s.seriesMetaOrder = append(s.seriesMetaOrder, meta)
+	nameKey := seriesNameKey{projectID: meta.projectID, name: meta.name}
+	s.seriesMetaByName[nameKey] = append(s.seriesMetaByName[nameKey], meta)
+	s.seriesMetaByProject[meta.projectID] = append(s.seriesMetaByProject[meta.projectID], meta)
+}
+
+// cachedSeriesMatching returns the cached series metadata matching projectID,
+// metricName, and where; an empty projectID or metricName matches any. The
+// filtering runs under the read lock so the returned slice is the only
+// allocation, and the entries it points at are immutable.
+func (s *Store) cachedSeriesMatching(projectID, metricName string, where map[string]string) []*seriesMeta {
+	s.seriesMu.RLock()
+	defer s.seriesMu.RUnlock()
+
+	var candidates []*seriesMeta
+	switch {
+	case projectID != "" && metricName != "":
+		candidates = s.seriesMetaByName[seriesNameKey{projectID: projectID, name: metricName}]
+	case projectID != "":
+		candidates = s.seriesMetaByProject[projectID]
+	default:
+		candidates = s.seriesMetaOrder
+	}
+	if len(candidates) == 0 {
+		return nil
+	}
+
+	matched := make([]*seriesMeta, 0, len(candidates))
+	for _, meta := range candidates {
+		if metricName != "" && meta.name != metricName {
+			continue
+		}
+		if !matchesWhere(meta, where) {
+			continue
+		}
+		matched = append(matched, meta)
+	}
+	return matched
 }
