@@ -214,12 +214,18 @@ func (c *DiskCollector) readUsageWithTimeout(ctx context.Context, mountpoint str
 
 	resultCh := make(chan usageResult, 1)
 	go func() {
-		defer func() {
-			c.inFlightMu.Lock()
-			delete(c.inFlight, mountpoint)
-			c.inFlightMu.Unlock()
-		}()
 		stat, err := c.reader.Usage(mountCtx, mountpoint)
+
+		// Release the mountpoint before the result becomes visible to the
+		// caller. Publishing first would let a caller return from a completed
+		// call while its own slot was still registered, so the next collection
+		// would be rejected as still in flight even though nothing is. On the
+		// timeout path this send never runs until Usage returns, so an
+		// abandoned call keeps holding the slot and is not re-entered.
+		c.inFlightMu.Lock()
+		delete(c.inFlight, mountpoint)
+		c.inFlightMu.Unlock()
+
 		resultCh <- usageResult{stat: stat, err: err}
 	}()
 
