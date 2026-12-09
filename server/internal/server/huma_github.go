@@ -356,16 +356,32 @@ func (s *Server) humaConnectGitHub(ctx context.Context, input *connectGitHubInpu
 	actorKey := githubActorFromContext(ctx)
 	lock := s.actorRefreshMutex(actorKey)
 	lock.Lock()
+	s.githubAppReplaceMu.Lock()
+	currentApp, currentAppErr := s.resolveGitHubAppLocked(ctx)
+	if currentAppErr != nil {
+		s.githubAppReplaceMu.Unlock()
+		lock.Unlock()
+		if s.logger != nil {
+			s.logger.Error("resolve github app for connect failed", "error", currentAppErr)
+		}
+		return nil, huma.Error500InternalServerError("failed to load github app configuration")
+	}
+	if currentApp == nil || currentApp.AppID != app.AppID || currentApp.ClientID != app.ClientID {
+		s.githubAppReplaceMu.Unlock()
+		lock.Unlock()
+		return nil, huma.Error409Conflict("github app configuration changed; retry connecting")
+	}
 	issued, err := s.store.CreateGitHubOAuthState(ctx, model.GitHubOAuthStateCreate{
 		Kind:         model.GitHubStateKindOAuth,
 		ActorKey:     actorKey,
-		AppID:        app.AppID,
-		ClientID:     app.ClientID,
+		AppID:        currentApp.AppID,
+		ClientID:     currentApp.ClientID,
 		ReturnURI:    returnURI,
 		CodeVerifier: codeVerifier,
 		Mode:         mode,
 		TTL:          defaultGitHubStateTTL,
 	})
+	s.githubAppReplaceMu.Unlock()
 	lock.Unlock()
 	if err != nil {
 		if s.logger != nil {
@@ -673,6 +689,22 @@ func (s *Server) humaPutProjectGitHubLink(ctx context.Context, input *putProject
 		return nil, huma.Error422UnprocessableEntity("installation_id cannot be set without an active verified github connection")
 	}
 
+	s.githubAppReplaceMu.Lock()
+	if verifiedAppID > 0 {
+		currentApp, currentAppErr := s.resolveGitHubAppLocked(ctx)
+		if currentAppErr != nil {
+			s.githubAppReplaceMu.Unlock()
+			if s.logger != nil {
+				s.logger.Error("re-verify github app for project link failed", "error", currentAppErr)
+			}
+			return nil, huma.Error500InternalServerError("failed to load github app configuration")
+		}
+		if currentApp == nil || app == nil || currentApp.AppID != app.AppID || currentApp.ClientID != app.ClientID {
+			s.githubAppReplaceMu.Unlock()
+			return nil, huma.Error409Conflict("github app configuration changed during repository verification; retry linking")
+		}
+	}
+
 	saved, err := s.store.PutProjectGitHubLink(ctx, model.ProjectGitHubLink{
 		ProjectID:        project.ID,
 		Repo:             canonicalRepo,
@@ -681,6 +713,7 @@ func (s *Server) humaPutProjectGitHubLink(ctx context.Context, input *putProject
 		DefaultLabels:    labels,
 		DefaultAssignees: assignees,
 	})
+	s.githubAppReplaceMu.Unlock()
 	if err != nil {
 		if s.logger != nil {
 			s.logger.Error("put project github link failed", "project_id", project.ID, "error", err)
