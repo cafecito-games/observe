@@ -183,9 +183,14 @@ func (c *Client) WebBaseURL() string {
 }
 
 // ManifestNewURL returns the GitHub URL to which Observe posts the App Manifest form.
-func (c *Client) ManifestNewURL(state string) string {
+// When organization is non-empty, it targets the organization's App registration URL so
+// private GitHub Apps can be owned by and installed on that organization.
+func (c *Client) ManifestNewURL(state, organization string) string {
 	query := url.Values{}
 	query.Set("state", state)
+	if trimmedOrg := strings.TrimSpace(organization); trimmedOrg != "" {
+		return c.webBaseURL + "/organizations/" + url.PathEscape(trimmedOrg) + "/settings/apps/new?" + query.Encode()
+	}
 	return c.webBaseURL + "/settings/apps/new?" + query.Encode()
 }
 

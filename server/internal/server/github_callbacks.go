@@ -111,7 +111,7 @@ func (s *Server) handleGitHubManifestForm(w http.ResponseWriter, r *http.Request
 	}
 	nonce := base64.RawURLEncoding.EncodeToString(nonceBytes)
 
-	actionURL := s.activeGitHubClient().ManifestNewURL(stateToken)
+	actionURL := s.activeGitHubClient().ManifestNewURL(stateToken, stateRecord.Organization)
 	setGitHubHTMLSecurityHeaders(w, fmt.Sprintf("default-src 'none'; script-src 'nonce-%s'; form-action %s; base-uri 'none'; frame-ancestors 'none'", nonce, s.activeGitHubClient().WebBaseURL()))
 	w.WriteHeader(http.StatusOK)
 	_ = githubManifestFormTemplate.Execute(w, struct {
@@ -350,7 +350,7 @@ func (s *Server) handleGitHubOAuthCallback(w http.ResponseWriter, r *http.Reques
 	}
 
 	s.githubAppReplaceMu.Lock()
-	currentApp, currentAppErr := s.resolveGitHubApp(r.Context())
+	currentApp, currentAppErr := s.resolveGitHubAppLocked(r.Context())
 	if currentAppErr != nil || currentApp == nil || currentApp.AppID != stateRecord.AppID || currentApp.ClientID != stateRecord.ClientID {
 		s.githubAppReplaceMu.Unlock()
 		s.finishGitHubBrowserError(w, r, stateRecord.ReturnURI, http.StatusConflict, "app_changed", "GitHub Connection Failed", "The configured GitHub App changed while authorization was in progress. Please start again.")

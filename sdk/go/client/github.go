@@ -31,8 +31,9 @@ const (
 
 // GitHubManifestStartRequest configures a GitHub App Manifest setup session.
 type GitHubManifestStartRequest struct {
-	AppName   string `json:"app_name,omitempty"`
-	ReturnURI string `json:"return_uri,omitempty"`
+	AppName      string `json:"app_name,omitempty"`
+	Organization string `json:"organization,omitempty"`
+	ReturnURI    string `json:"return_uri,omitempty"`
 }
 
 // GitHubManifestStartResponse returns the hosted Manifest setup URL and single-use state metadata.
@@ -120,7 +121,7 @@ func (c *Client) StartGitHubManifest(ctx context.Context, req GitHubManifestStar
 	}
 
 	var bodyReader io.Reader
-	if strings.TrimSpace(req.AppName) != "" || strings.TrimSpace(req.ReturnURI) != "" {
+	if strings.TrimSpace(req.AppName) != "" || strings.TrimSpace(req.Organization) != "" || strings.TrimSpace(req.ReturnURI) != "" {
 		payload, err := json.Marshal(req)
 		if err != nil {
 			return GitHubManifestStartResponse{}, fmt.Errorf("encode github manifest start request: %w", err)

@@ -351,9 +351,20 @@ func TestGitHub_FullManifestOAuthAndProjectLinkFlow(t *testing.T) {
 	resp, _ = doGitHubHTTP(t, noRedirectClient, http.MethodPost, baseURL+"/v1/integrations/github/manifest/start", cfg.Server.QueryToken, nil)
 	require.Equal(t, http.StatusForbidden, resp.StatusCode)
 
-	// Rejects open redirect return_uri.
+	// Rejects open redirect return_uri and invalid organization name.
 	resp, _ = doGitHubHTTP(t, noRedirectClient, http.MethodPost, baseURL+"/v1/integrations/github/manifest/start", cfg.Server.AdminToken, []byte(`{"return_uri":"https://evil.example/steal"}`))
 	require.Equal(t, http.StatusBadRequest, resp.StatusCode)
+	resp, _ = doGitHubHTTP(t, noRedirectClient, http.MethodPost, baseURL+"/v1/integrations/github/manifest/start", cfg.Server.AdminToken, []byte(`{"organization":"bad/org"}`))
+	require.Equal(t, http.StatusBadRequest, resp.StatusCode)
+
+	// Organization-scoped manifest start renders organization App registration URL.
+	resp, body = doGitHubHTTP(t, noRedirectClient, http.MethodPost, baseURL+"/v1/integrations/github/manifest/start", cfg.Server.AdminToken, []byte(`{"app_name":"Observe Org","organization":"cafecito-games"}`))
+	require.Equal(t, http.StatusCreated, resp.StatusCode)
+	var orgManifestStart model.GitHubManifestStartResponse
+	require.NoError(t, json.Unmarshal(body, &orgManifestStart))
+	resp, body = doGitHubHTTP(t, noRedirectClient, http.MethodGet, orgManifestStart.SetupURL, "", nil)
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	assert.Contains(t, string(body), fakeGH.URL+"/organizations/cafecito-games/settings/apps/new?state=")
 
 	// Valid manifest start with loopback return_uri.
 	resp, body = doGitHubHTTP(t, noRedirectClient, http.MethodPost, baseURL+"/v1/integrations/github/manifest/start", cfg.Server.AdminToken, []byte(`{"app_name":"Observe Local","return_uri":"http://127.0.0.1:43210/done"}`))

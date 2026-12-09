@@ -255,15 +255,24 @@ func (s *Server) humaStartGitHubManifest(ctx context.Context, input *startGitHub
 		return nil, huma.Error409Conflict("github app is statically configured in observe.yaml")
 	}
 
-	var rawAppName, rawReturnURI string
+	var rawAppName, rawOrganization, rawReturnURI string
 	if input != nil && input.Body != nil {
 		rawAppName = input.Body.AppName
+		rawOrganization = input.Body.Organization
 		rawReturnURI = input.Body.ReturnURI
 	}
 
 	appName, err := githubapp.ValidateAppName(rawAppName)
 	if err != nil {
 		return nil, huma.Error400BadRequest(err.Error())
+	}
+	organization := ""
+	if strings.TrimSpace(rawOrganization) != "" {
+		validatedOrg, orgErr := githubapp.ValidateGitHubLogin(rawOrganization)
+		if orgErr != nil {
+			return nil, huma.Error400BadRequest(fmt.Sprintf("invalid organization: %v", orgErr))
+		}
+		organization = validatedOrg
 	}
 	returnURI, err := githubapp.ValidateReturnURI(rawReturnURI)
 	if err != nil {
@@ -276,11 +285,12 @@ func (s *Server) humaStartGitHubManifest(ctx context.Context, input *startGitHub
 	}
 
 	issued, err := s.store.CreateGitHubOAuthState(ctx, model.GitHubOAuthStateCreate{
-		Kind:      model.GitHubStateKindManifest,
-		ActorKey:  model.GitHubActorAdmin,
-		ReturnURI: returnURI,
-		AppName:   appName,
-		TTL:       defaultGitHubStateTTL,
+		Kind:         model.GitHubStateKindManifest,
+		ActorKey:     model.GitHubActorAdmin,
+		ReturnURI:    returnURI,
+		AppName:      appName,
+		Organization: organization,
+		TTL:          defaultGitHubStateTTL,
 	})
 	if err != nil {
 		if s.logger != nil {

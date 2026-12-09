@@ -297,8 +297,8 @@ func (s *Store) CreateGitHubOAuthState(ctx context.Context, req model.GitHubOAut
 
 	if _, err := s.metaWriteDB.ExecContext(ctx, `
 		INSERT INTO github_oauth_states (
-			state_hash, kind, actor_key, app_id, client_id, return_uri, code_verifier, mode, app_name, created_at, expires_at, consumed_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)
+			state_hash, kind, actor_key, app_id, client_id, return_uri, code_verifier, mode, app_name, organization, created_at, expires_at, consumed_at
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)
 	`,
 		stateHash,
 		kind,
@@ -309,6 +309,7 @@ func (s *Store) CreateGitHubOAuthState(ctx context.Context, req model.GitHubOAut
 		encVerifier,
 		strings.TrimSpace(req.Mode),
 		strings.TrimSpace(req.AppName),
+		strings.TrimSpace(req.Organization),
 		nowNano,
 		expiresAtNano,
 	); err != nil {
@@ -342,12 +343,12 @@ func (s *Store) LookupGitHubOAuthState(ctx context.Context, state, expectedKind 
 		consumedAtNano sql.NullInt64
 	)
 	err := s.metaReadDB.QueryRowContext(ctx, `
-		SELECT kind, actor_key, app_id, client_id, return_uri, code_verifier, mode, app_name, created_at, expires_at, consumed_at
+		SELECT kind, actor_key, app_id, client_id, return_uri, code_verifier, mode, app_name, organization, created_at, expires_at, consumed_at
 		FROM github_oauth_states
 		WHERE state_hash = ?
 	`, stateHash).Scan(
 		&record.Kind, &record.ActorKey, &record.AppID, &record.ClientID, &record.ReturnURI, &encVerifier,
-		&record.Mode, &record.AppName, &createdAtNano, &expiresAtNano, &consumedAtNano,
+		&record.Mode, &record.AppName, &record.Organization, &createdAtNano, &expiresAtNano, &consumedAtNano,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
 		return model.GitHubOAuthState{}, ErrGitHubStateNotFound
@@ -423,12 +424,12 @@ func (s *Store) ConsumeGitHubOAuthState(ctx context.Context, state, expectedKind
 		expiresAtNano int64
 	)
 	if err := tx.QueryRowContext(ctx, `
-		SELECT kind, actor_key, app_id, client_id, return_uri, code_verifier, mode, app_name, created_at, expires_at
+		SELECT kind, actor_key, app_id, client_id, return_uri, code_verifier, mode, app_name, organization, created_at, expires_at
 		FROM github_oauth_states
 		WHERE state_hash = ?
 	`, stateHash).Scan(
 		&record.Kind, &record.ActorKey, &record.AppID, &record.ClientID, &record.ReturnURI, &encVerifier,
-		&record.Mode, &record.AppName, &createdAtNano, &expiresAtNano,
+		&record.Mode, &record.AppName, &record.Organization, &createdAtNano, &expiresAtNano,
 	); err != nil {
 		return model.GitHubOAuthState{}, fmt.Errorf("load consumed github_oauth_state: %w", err)
 	}

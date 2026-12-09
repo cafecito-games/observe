@@ -137,6 +137,7 @@ CREATE TABLE IF NOT EXISTS github_oauth_states (
     code_verifier TEXT NOT NULL DEFAULT '',
     mode          TEXT NOT NULL DEFAULT '',
     app_name      TEXT NOT NULL DEFAULT '',
+    organization  TEXT NOT NULL DEFAULT '',
     created_at    INTEGER NOT NULL,
     expires_at    INTEGER NOT NULL,
     consumed_at   INTEGER

@@ -1155,6 +1155,8 @@ components:
       properties:
         app_name:
           type: string
+        organization:
+          type: string
         return_uri:
           type: string
       type: object

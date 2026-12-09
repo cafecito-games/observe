@@ -63,6 +63,7 @@ type GitHubOAuthStateCreate struct {
 	CodeVerifier string
 	Mode         string
 	AppName      string
+	Organization string
 	TTL          time.Duration
 }
 
@@ -83,6 +84,7 @@ type GitHubOAuthState struct {
 	CodeVerifier string
 	Mode         string
 	AppName      string
+	Organization string
 	CreatedAt    time.Time
 	ExpiresAt    time.Time
 	ConsumedAt   *time.Time
@@ -109,8 +111,9 @@ type GitHubConnection struct {
 
 // GitHubManifestStartRequest configures a GitHub App Manifest setup session.
 type GitHubManifestStartRequest struct {
-	AppName   string `json:"app_name,omitempty"`
-	ReturnURI string `json:"return_uri,omitempty"`
+	AppName      string `json:"app_name,omitempty"`
+	Organization string `json:"organization,omitempty"`
+	ReturnURI    string `json:"return_uri,omitempty"`
 }
 
 // GitHubManifestStartResponse returns the hosted Manifest setup URL and state metadata.

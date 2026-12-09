@@ -97,6 +97,15 @@ func (s *Server) resolveGitHubApp(ctx context.Context) (*resolvedGitHubApp, erro
 	if s == nil {
 		return nil, nil
 	}
+	s.githubAppReplaceMu.Lock()
+	defer s.githubAppReplaceMu.Unlock()
+	return s.resolveGitHubAppLocked(ctx)
+}
+
+func (s *Server) resolveGitHubAppLocked(ctx context.Context) (*resolvedGitHubApp, error) {
+	if s == nil {
+		return nil, nil
+	}
 	if s.cfg != nil && s.cfg.GitHub.HasStaticApp() {
 		settings, err := config.ResolveGitHubAppSettings(s.cfg.GitHub)
 		if err != nil {
@@ -189,22 +198,16 @@ func (s *Server) lookupGitHubConnectionWithFallback(ctx context.Context, actorKe
 	if err != nil {
 		return model.GitHubConnection{}, false, err
 	}
-	if found {
-		if connectionMatchesApp(conn, app) {
-			return conn, true, nil
-		}
-		_, _ = s.store.DeleteGitHubConnection(ctx, trimmedActor)
+	if found && connectionMatchesApp(conn, app) {
+		return conn, true, nil
 	}
 	if trimmedActor != model.GitHubActorServer {
 		serverConn, serverFound, serverErr := s.store.GetGitHubConnection(ctx, model.GitHubActorServer)
 		if serverErr != nil {
 			return model.GitHubConnection{}, false, serverErr
 		}
-		if serverFound {
-			if connectionMatchesApp(serverConn, app) {
-				return serverConn, true, nil
-			}
-			_, _ = s.store.DeleteGitHubConnection(ctx, model.GitHubActorServer)
+		if serverFound && connectionMatchesApp(serverConn, app) {
+			return serverConn, true, nil
 		}
 	}
 	return model.GitHubConnection{}, false, nil
@@ -238,7 +241,6 @@ func (s *Server) ensureFreshGitHubConnection(
 		return conn, found, err
 	}
 	if !connectionMatchesApp(conn, app) {
-		_, _ = s.store.DeleteGitHubConnection(ctx, trimmedActor)
 		return model.GitHubConnection{}, false, nil
 	}
 	if s.isGitHubTokenFresh(conn, s.currentGitHubTime()) {
@@ -255,7 +257,6 @@ func (s *Server) ensureFreshGitHubConnection(
 		return conn, found, err
 	}
 	if !connectionMatchesApp(conn, app) {
-		_, _ = s.store.DeleteGitHubConnection(ctx, trimmedActor)
 		return model.GitHubConnection{}, false, nil
 	}
 	now := s.currentGitHubTime()
