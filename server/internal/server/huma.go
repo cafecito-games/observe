@@ -75,7 +75,102 @@ func (s *Server) newQueryHumaAPI(mux *http.ServeMux) huma.API {
 // QueryOpenAPI returns the Huma OpenAPI 3.1 specification for the Query API
 // without starting network listeners.
 func (s *Server) QueryOpenAPI() *huma.OpenAPI {
-	return s.newQueryHumaAPI(http.NewServeMux()).OpenAPI()
+	openAPI := s.newQueryHumaAPI(http.NewServeMux()).OpenAPI()
+	relaxResponseAdditionalProperties(openAPI)
+	return openAPI
+}
+
+// relaxResponseAdditionalProperties removes `additionalProperties: false` from
+// every object schema reachable from API responses so generated clients ignore
+// unknown additive fields on older builds while request-only schemas retain
+// strict unknown-field validation.
+func relaxResponseAdditionalProperties(openAPI *huma.OpenAPI) {
+	if openAPI == nil {
+		return
+	}
+
+	var componentSchemas map[string]*huma.Schema
+	if openAPI.Components != nil && openAPI.Components.Schemas != nil {
+		componentSchemas = openAPI.Components.Schemas.Map()
+	}
+
+	visited := make(map[*huma.Schema]struct{})
+	var relax func(schema *huma.Schema)
+	relax = func(schema *huma.Schema) {
+		if schema == nil {
+			return
+		}
+		if _, seen := visited[schema]; seen {
+			return
+		}
+		visited[schema] = struct{}{}
+
+		if additionalProperties, ok := schema.AdditionalProperties.(bool); ok && !additionalProperties {
+			schema.AdditionalProperties = nil
+		} else if additionalSchema, ok := schema.AdditionalProperties.(*huma.Schema); ok {
+			relax(additionalSchema)
+		}
+
+		const componentSchemaPrefix = "#/components/schemas/"
+		if schemaName, ok := strings.CutPrefix(schema.Ref, componentSchemaPrefix); ok {
+			relax(componentSchemas[schemaName])
+		}
+
+		relax(schema.Items)
+		for _, propertySchema := range schema.Properties {
+			relax(propertySchema)
+		}
+		for _, subSchema := range schema.OneOf {
+			relax(subSchema)
+		}
+		for _, subSchema := range schema.AnyOf {
+			relax(subSchema)
+		}
+		for _, subSchema := range schema.AllOf {
+			relax(subSchema)
+		}
+		relax(schema.Not)
+	}
+
+	relaxResponse := func(response *huma.Response) {
+		if response == nil {
+			return
+		}
+		for _, mediaType := range response.Content {
+			if mediaType != nil {
+				relax(mediaType.Schema)
+			}
+		}
+	}
+
+	for _, pathItem := range openAPI.Paths {
+		if pathItem == nil {
+			continue
+		}
+		for _, operation := range []*huma.Operation{
+			pathItem.Get,
+			pathItem.Put,
+			pathItem.Post,
+			pathItem.Delete,
+			pathItem.Options,
+			pathItem.Head,
+			pathItem.Patch,
+			pathItem.Trace,
+		} {
+			if operation == nil {
+				continue
+			}
+			for _, response := range operation.Responses {
+				relaxResponse(response)
+			}
+		}
+	}
+
+	if openAPI.Components != nil {
+		for _, response := range openAPI.Components.Responses {
+			relaxResponse(response)
+		}
+	}
 }
 
 // NewQueryOpenAPI builds the Query API OpenAPI 3.1 specification without

@@ -2,7 +2,6 @@
 components:
   schemas:
     AlertNotifierListResponse:
-      additionalProperties: false
       properties:
         notifiers:
           description: Configured alert notification destinations (secrets redacted).
@@ -13,7 +12,6 @@ components:
         - notifiers
       type: object
     AlertNotifierSummary:
-      additionalProperties: false
       properties:
         default:
           description: Whether this destination is the server default.
@@ -33,7 +31,6 @@ components:
         - default
       type: object
     AlertRuleEntry:
-      additionalProperties: false
       properties:
         Agg:
           type: string
@@ -90,7 +87,6 @@ components:
         - Type
       type: object
     AlertRuleSet:
-      additionalProperties: false
       properties:
         name:
           type: string
@@ -116,7 +112,6 @@ components:
         - rules
       type: object
     AlertRuleSetDeleteResponse:
-      additionalProperties: false
       properties:
         deleted:
           description: Unqualified IDs of rules deleted with the rule set.
@@ -137,7 +132,6 @@ components:
         - resolved_notifications
       type: object
     AlertRuleSetListResponse:
-      additionalProperties: false
       properties:
         rulesets:
           description: Stored alert rule set summaries.
@@ -148,7 +142,6 @@ components:
         - rulesets
       type: object
     AlertRuleSetPutResponse:
-      additionalProperties: false
       properties:
         created:
           description: Unqualified IDs of rules added by this submission.
@@ -196,7 +189,6 @@ components:
         - resolved_notifications
       type: object
     AlertRuleSetSummary:
-      additionalProperties: false
       properties:
         name:
           description: Alert rule set name.
@@ -223,7 +215,6 @@ components:
         - updated_at
       type: object
     AlertState:
-      additionalProperties: false
       properties:
         group_key:
           type: string
@@ -258,7 +249,6 @@ components:
         - last_eval
       type: object
     AlertTransition:
-      additionalProperties: false
       properties:
         from_state:
           enum:
@@ -301,7 +291,6 @@ components:
         - notified
       type: object
     AlertsSnapshot:
-      additionalProperties: false
       properties:
         history:
           items:
@@ -316,7 +305,6 @@ components:
         - history
       type: object
     AttachmentMeta:
-      additionalProperties: false
       properties:
         attachment_type:
           type: string
@@ -360,7 +348,6 @@ components:
         - object_key
       type: object
     ConfirmDebugFileArchiveResponse:
-      additionalProperties: false
       properties:
         debug_file:
           $ref: "#/components/schemas/DebugFile"
@@ -397,7 +384,6 @@ components:
           type: string
       type: object
     CreateIssueGitHubIssueResponse:
-      additionalProperties: false
       properties:
         auth_kind:
           description: GitHub credential type used to file the issue.
@@ -450,7 +436,6 @@ components:
         - created_at
       type: object
     DebugFile:
-      additionalProperties: false
       properties:
         arch:
           description: Target CPU architecture (e.g. arm64, amd64).
@@ -508,7 +493,6 @@ components:
         - uploaded_at
       type: object
     DebugFileListResponse:
-      additionalProperties: false
       properties:
         debug_files:
           description: Indexed debug file symcaches.
@@ -519,7 +503,6 @@ components:
         - debug_files
       type: object
     DevicePushResponse:
-      additionalProperties: false
       properties:
         device_id:
           type: string
@@ -535,7 +518,6 @@ components:
         - registered
       type: object
     DeviceRevokeResponse:
-      additionalProperties: false
       properties:
         device_id:
           description: Revoked device identifier.
@@ -548,7 +530,6 @@ components:
         - revoked
       type: object
     DeviceSummary:
-      additionalProperties: false
       properties:
         created_at:
           description: Timestamp when the device was enrolled.
@@ -580,7 +561,6 @@ components:
         - created_at
       type: object
     DiagnosticAttachmentEntry:
-      additionalProperties: false
       properties:
         attachment_type:
           type: string
@@ -606,7 +586,6 @@ components:
         - sha256
       type: object
     DiagnosticBreadcrumb:
-      additionalProperties: false
       properties:
         category:
           type: string
@@ -623,7 +602,6 @@ components:
           type: string
       type: object
     DiagnosticBundleSection:
-      additionalProperties: false
       properties:
         included:
           description: Whether this section is present in the rendered Markdown.
@@ -649,7 +627,6 @@ components:
         - item_count
       type: object
     DiagnosticBundleSummary:
-      additionalProperties: false
       properties:
         additional_notes:
           type: string
@@ -724,7 +701,6 @@ components:
         - redactions_applied
       type: object
     DiagnosticEventBrief:
-      additionalProperties: false
       properties:
         environment:
           type: string
@@ -750,7 +726,6 @@ components:
         - title
       type: object
     DiagnosticEventSummary:
-      additionalProperties: false
       properties:
         breadcrumbs:
           items:
@@ -810,7 +785,6 @@ components:
         - breadcrumbs
       type: object
     DiagnosticException:
-      additionalProperties: false
       properties:
         frames:
           items:
@@ -826,7 +800,6 @@ components:
         - frames
       type: object
     DiagnosticFeedbackEntry:
-      additionalProperties: false
       properties:
         associated_event_id:
           type: string
@@ -849,7 +822,6 @@ components:
         - message
       type: object
     DiagnosticHourlyBucket:
-      additionalProperties: false
       properties:
         count:
           description: Number of events recorded in this hour.
@@ -864,7 +836,6 @@ components:
         - count
       type: object
     DiagnosticLogEntry:
-      additionalProperties: false
       properties:
         attributes:
           additionalProperties: {}
@@ -896,7 +867,6 @@ components:
         - body
       type: object
     DiagnosticReleaseHealth:
-      additionalProperties: false
       properties:
         abnormal_sessions:
           format: int64
@@ -934,7 +904,6 @@ components:
         - crash_free_rate
       type: object
     DiagnosticRequestContext:
-      additionalProperties: false
       properties:
         headers:
           additionalProperties:
@@ -948,7 +917,6 @@ components:
           type: string
       type: object
     DiagnosticSpanSummary:
-      additionalProperties: false
       properties:
         attributes:
           additionalProperties: {}
@@ -982,7 +950,6 @@ components:
         - is_error
       type: object
     DiagnosticStackFrame:
-      additionalProperties: false
       properties:
         abs_path:
           type: string
@@ -1014,7 +981,6 @@ components:
         - in_app
       type: object
     DiagnosticTraceSummary:
-      additionalProperties: false
       properties:
         error_spans:
           items:
@@ -1042,7 +1008,6 @@ components:
         - trace_log_count
       type: object
     DiagnosticTransactionSummary:
-      additionalProperties: false
       properties:
         duration_ms:
           format: double
@@ -1087,7 +1052,6 @@ components:
         - display_name
       type: object
     EnrollClaimResponse:
-      additionalProperties: false
       properties:
         created_at:
           format: date-time
@@ -1116,7 +1080,6 @@ components:
           type: string
       type: object
     EnrollResponse:
-      additionalProperties: false
       properties:
         cert_fingerprint:
           type: string
@@ -1143,7 +1106,6 @@ components:
         - expires_at
       type: object
     ErrorDetail:
-      additionalProperties: false
       properties:
         location:
           description: Where the error occurred, e.g. 'body.items[3].tags' or 'path.thing-id'
@@ -1155,7 +1117,6 @@ components:
           description: The value at the given location
       type: object
     ErrorModel:
-      additionalProperties: false
       properties:
         detail:
           description: A human-readable explanation specific to this occurrence of the problem.
@@ -1193,7 +1154,6 @@ components:
           type: string
       type: object
     EventRecord:
-      additionalProperties: false
       properties:
         attachments:
           items:
@@ -1258,7 +1218,6 @@ components:
         - title
       type: object
     ExceptionInfo:
-      additionalProperties: false
       properties:
         frames:
           items:
@@ -1270,7 +1229,6 @@ components:
           type: string
       type: object
     FeedbackListResponse:
-      additionalProperties: false
       properties:
         feedback:
           description: Matching feedback records.
@@ -1281,7 +1239,6 @@ components:
         - feedback
       type: object
     FeedbackRecord:
-      additionalProperties: false
       properties:
         associated_event_id:
           type: string
@@ -1319,7 +1276,6 @@ components:
           type: string
       type: object
     GitHubConnectResponse:
-      additionalProperties: false
       properties:
         authorize_url:
           type: string
@@ -1340,7 +1296,6 @@ components:
         - expires_at
       type: object
     GitHubDisconnectResponse:
-      additionalProperties: false
       properties:
         disconnected:
           type: boolean
@@ -1358,7 +1313,6 @@ components:
           type: string
       type: object
     GitHubManifestStartResponse:
-      additionalProperties: false
       properties:
         expires_at:
           format: date-time
@@ -1373,7 +1327,6 @@ components:
         - expires_at
       type: object
     GitHubRepository:
-      additionalProperties: false
       properties:
         default_branch:
           type: string
@@ -1397,7 +1350,6 @@ components:
         - private
       type: object
     GitHubStatus:
-      additionalProperties: false
       properties:
         account_login:
           type: string
@@ -1436,7 +1388,6 @@ components:
         - connected
       type: object
     GithubRepositoryListResponse:
-      additionalProperties: false
       properties:
         repositories:
           description: GitHub repositories accessible to the connected integration.
@@ -1447,7 +1398,6 @@ components:
         - repositories
       type: object
     HealthResponse:
-      additionalProperties: false
       properties:
         status:
           description: Liveness probe status.
@@ -1458,7 +1408,6 @@ components:
         - status
       type: object
     IssueDetail:
-      additionalProperties: false
       properties:
         events:
           items:
@@ -1471,7 +1420,6 @@ components:
         - events
       type: object
     IssueDiagnosticBundle:
-      additionalProperties: false
       properties:
         bundle:
           $ref: "#/components/schemas/DiagnosticBundleSummary"
@@ -1508,7 +1456,6 @@ components:
         - bundle
       type: object
     IssueGitHubLink:
-      additionalProperties: false
       properties:
         created_at:
           format: date-time
@@ -1539,7 +1486,6 @@ components:
         - created_at
       type: object
     IssueGroup:
-      additionalProperties: false
       properties:
         culprit:
           type: string
@@ -1590,7 +1536,6 @@ components:
         - last_event_id
       type: object
     IssueListResponse:
-      additionalProperties: false
       properties:
         issues:
           description: Matching issue groups.
@@ -1601,7 +1546,6 @@ components:
         - issues
       type: object
     ListDevicesResponse:
-      additionalProperties: false
       properties:
         devices:
           description: Enrolled client devices ordered newest first.
@@ -1612,7 +1556,6 @@ components:
         - devices
       type: object
     LogPage:
-      additionalProperties: false
       properties:
         has_more:
           type: boolean
@@ -1628,7 +1571,6 @@ components:
         - has_more
       type: object
     LogRecord:
-      additionalProperties: false
       properties:
         attributes:
           additionalProperties: {}
@@ -1668,7 +1610,6 @@ components:
         - body
       type: object
     MetricNameInfo:
-      additionalProperties: false
       properties:
         attributes:
           additionalProperties:
@@ -1698,7 +1639,6 @@ components:
         - series
       type: object
     MetricNameListResponse:
-      additionalProperties: false
       properties:
         metrics:
           description: Ingested metric metadata.
@@ -1709,7 +1649,6 @@ components:
         - metrics
       type: object
     MetricPoint:
-      additionalProperties: false
       properties:
         count:
           format: int64
@@ -1728,7 +1667,6 @@ components:
         - count
       type: object
     MetricQueryResult:
-      additionalProperties: false
       properties:
         from:
           format: date-time
@@ -1753,7 +1691,6 @@ components:
         - series
       type: object
     MetricSeriesResult:
-      additionalProperties: false
       properties:
         labels:
           additionalProperties:
@@ -1784,7 +1721,6 @@ components:
         - points
       type: object
     PartitionInfo:
-      additionalProperties: false
       properties:
         archived:
           type: boolean
@@ -1805,7 +1741,6 @@ components:
         - archived
       type: object
     PresignDebugFileResponse:
-      additionalProperties: false
       properties:
         expires_at:
           description: UTC timestamp after which the presigned URL expires.
@@ -1830,7 +1765,6 @@ components:
         - expires_at
       type: object
     ProjectGitHubLink:
-      additionalProperties: false
       properties:
         default_assignees:
           items:
@@ -1858,7 +1792,6 @@ components:
         - updated_at
       type: object
     ProjectGitHubLinkDeleteResponse:
-      additionalProperties: false
       properties:
         project_id:
           type: string
@@ -1888,7 +1821,6 @@ components:
         - repo
       type: object
     ProjectListResponse:
-      additionalProperties: false
       properties:
         projects:
           description: Configured projects.
@@ -1899,7 +1831,6 @@ components:
         - projects
       type: object
     ProjectSummary:
-      additionalProperties: false
       properties:
         allowed_origins:
           items:
@@ -1939,7 +1870,6 @@ components:
         - rules
       type: object
     ReadyResponse:
-      additionalProperties: false
       properties:
         status:
           description: Readiness probe status.
@@ -1987,7 +1917,6 @@ components:
           type: array
       type: object
     ResymbolicateEventsResult:
-      additionalProperties: false
       properties:
         abandoned_groups:
           description: Sorted issue group IDs whose event count dropped to zero.
@@ -2022,7 +1951,6 @@ components:
         - dry_run
       type: object
     ServerStats:
-      additionalProperties: false
       properties:
         attachments_stored:
           format: int64
@@ -2109,7 +2037,6 @@ components:
         - partitions
       type: object
     SessionListResponse:
-      additionalProperties: false
       properties:
         sessions:
           description: Hourly release-health session rollups.
@@ -2120,7 +2047,6 @@ components:
         - sessions
       type: object
     SessionRollup:
-      additionalProperties: false
       properties:
         abnormal:
           format: int64
@@ -2162,7 +2088,6 @@ components:
         - crash_free_rate
       type: object
     StackFrame:
-      additionalProperties: false
       properties:
         abs_path:
           type: string
@@ -2200,7 +2125,6 @@ components:
           type: integer
       type: object
     TestAlertResponse:
-      additionalProperties: false
       properties:
         rule_id:
           description: Evaluated alert rule identifier.
@@ -2215,7 +2139,6 @@ components:
         - rule_id
       type: object
     ThreadInfo:
-      additionalProperties: false
       properties:
         crashed:
           type: boolean
@@ -2231,7 +2154,6 @@ components:
           type: string
       type: object
     TraceBundle:
-      additionalProperties: false
       properties:
         events:
           items:
@@ -2254,7 +2176,6 @@ components:
         - events
       type: object
     TransactionListResponse:
-      additionalProperties: false
       properties:
         transactions:
           description: Matching performance transactions.
@@ -2265,7 +2186,6 @@ components:
         - transactions
       type: object
     TransactionRecord:
-      additionalProperties: false
       properties:
         duration_ms:
           format: double
@@ -2314,7 +2234,6 @@ components:
         - span_count
       type: object
     UnknownNotifierProblem:
-      additionalProperties: false
       properties:
         detail:
           description: A human-readable explanation specific to this occurrence of the problem.
@@ -2372,7 +2291,6 @@ components:
         - status
       type: object
     UploadDebugFileSymcacheResponse:
-      additionalProperties: false
       properties:
         created:
           description: True when a new debug_files row was inserted.

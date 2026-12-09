@@ -1115,3 +1115,130 @@ func TestClientListAndRevokeDevices(t *testing.T) {
 		assert.Equal(t, "device not found", apiErr.Message)
 	})
 }
+
+func TestClientIgnoresUnknownAdditiveResponseFields(t *testing.T) {
+	t.Parallel()
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /v1/issues", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{
+			"issues": [{
+				"group_id": "grp-1",
+				"project_id": "1",
+				"status": "unresolved",
+				"level": "error",
+				"title": "nil pointer dereference",
+				"event_count": 4,
+				"future_field": "v2",
+				"future_nested": {"symbolication_mode": "dwarf", "score": 99}
+			}],
+			"future_page_cursor": "cursor-v2"
+		}`))
+	})
+	mux.HandleFunc("GET /v1/events/{event_id}", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{
+			"event_id": "evt-1",
+			"group_id": "grp-1",
+			"project_id": "1",
+			"title": "crash",
+			"level": "error",
+			"future_symbolication_version": 2,
+			"attachments": [{
+				"event_id": "evt-1",
+				"filename": "crash.dmp",
+				"size_bytes": 128,
+				"future_attachment_tag": "minidump"
+			}]
+		}`))
+	})
+	mux.HandleFunc("GET /v1/alerts", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{
+			"states": [{
+				"rule_id": "slow-tick",
+				"state": "firing",
+				"severity": "critical",
+				"future_alert_metadata": {"owner": "ops"}
+			}],
+			"history": [],
+			"future_revision": 42
+		}`))
+	})
+	mux.HandleFunc("GET /v1/projects", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{
+			"projects": [{
+				"id": "1",
+				"slug": "game-server",
+				"strip_ip": true,
+				"future_retention_policy": "hot"
+			}],
+			"future_total": 1
+		}`))
+	})
+	mux.HandleFunc("GET /v1/issues/{group_id}/diagnostic-bundle", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{
+			"suggested_title": "nil pointer dereference",
+			"markdown": "# Diagnostic Bundle",
+			"truncated": false,
+			"markdown_length": 19,
+			"max_markdown_length": 60000,
+			"sections": [{
+				"id": "summary",
+				"title": "Summary",
+				"included": true,
+				"truncated": false,
+				"future_section_hint": "collapsed"
+			}],
+			"bundle": {
+				"schema_version": "1",
+				"generated_at": "2026-12-07T12:00:00Z",
+				"issue": {
+					"group_id": "grp-1",
+					"project_id": "1",
+					"status": "unresolved",
+					"level": "error",
+					"title": "nil pointer dereference",
+					"future_issue_field": true
+				},
+				"future_summary_score": 0.98
+			},
+			"future_bundle_extension": {"notes": ["additive"]}
+		}`))
+	})
+
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	apiClient := client.New(srv.URL, "query-token", client.WithHTTPClient(srv.Client()))
+	ctx := context.Background()
+
+	issues, err := apiClient.ListIssues(ctx, client.IssueQuery{})
+	require.NoError(t, err)
+	require.Len(t, issues, 1)
+	assert.Equal(t, "grp-1", issues[0].GroupID)
+
+	event, err := apiClient.GetEvent(ctx, "evt-1")
+	require.NoError(t, err)
+	assert.Equal(t, "evt-1", event.EventID)
+	require.Len(t, event.Attachments, 1)
+	assert.Equal(t, "crash.dmp", event.Attachments[0].Filename)
+
+	alertsSnapshot, err := apiClient.GetAlerts(ctx, 10)
+	require.NoError(t, err)
+	require.Len(t, alertsSnapshot.States, 1)
+	assert.Equal(t, "slow-tick", alertsSnapshot.States[0].RuleID)
+
+	projects, err := apiClient.ListProjects(ctx)
+	require.NoError(t, err)
+	require.Len(t, projects, 1)
+	assert.Equal(t, "game-server", projects[0].Slug)
+
+	bundle, err := apiClient.GetIssueDiagnosticBundle(ctx, "grp-1", nil)
+	require.NoError(t, err)
+	assert.Equal(t, "grp-1", bundle.Bundle.Issue.GroupID)
+	assert.Equal(t, "nil pointer dereference", bundle.SuggestedTitle)
+}
