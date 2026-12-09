@@ -40,6 +40,10 @@ public struct IssuesView: View {
         }
         .task {
             await store.loadIfNeeded()
+            syncFiledGitHubLinks()
+        }
+        .onChange(of: context.shellStore.issueGitHubLinksRevision) { _, _ in
+            syncFiledGitHubLinks()
         }
         .onChange(of: context.timeRange) { _, updatedRange in
             guard store.query.timeRange != updatedRange else {
@@ -51,6 +55,12 @@ public struct IssuesView: View {
         }
         .onDisappear {
             store.cancelPendingWork()
+        }
+    }
+
+    private func syncFiledGitHubLinks() {
+        for (groupID, links) in context.shellStore.filedGitHubLinksByGroupID {
+            store.applyGitHubLinks(links, forGroupID: groupID)
         }
     }
 

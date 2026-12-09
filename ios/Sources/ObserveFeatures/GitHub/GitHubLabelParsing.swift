@@ -35,15 +35,22 @@ public enum GitHubLabelParser: Sendable {
 
 /// Shared error classification helpers for GitHub integration flows.
 internal enum GitHubErrorClassifier: Sendable {
-    /// Distinguishes Observe device credential failures (`401` or TLS pin mismatch) from
-    /// GitHub-side permission or grant rejections (`403`) so a repo-level 403 does not kick
-    /// the operator out of the app shell.
-    internal static func shouldTriggerReenrollment(_ error: ObserveError) -> Bool {
+    /// Distinguishes Observe device credential/grant failures from GitHub-side permission errors.
+    ///
+    /// Pass `treatForbiddenAsReenrollment: true` for Observe-only write endpoints gated by
+    /// `DeviceGrantGitHub` (`POST /v1/integrations/github/connect`, `DELETE .../connection`,
+    /// `PUT/DELETE /v1/projects/{project}/github`) so previously enrolled devices without the
+    /// `github` grant are routed to re-enrol and upgrade their grants. Keep it `false` for issue
+    /// filing and read endpoints where GitHub itself can return HTTP `403` for repository permissions.
+    internal static func shouldTriggerReenrollment(
+        _ error: ObserveError,
+        treatForbiddenAsReenrollment: Bool = false
+    ) -> Bool {
         switch error {
         case .fingerprintMismatch:
             return true
         case .unauthorized(let statusCode, _):
-            return statusCode == 401
+            return statusCode == 401 || (treatForbiddenAsReenrollment && statusCode == 403)
         default:
             return false
         }

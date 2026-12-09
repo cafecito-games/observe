@@ -53,6 +53,8 @@ public final class IssueDetailStore {
     internal let locale: Locale
     @ObservationIgnored
     internal let onReenrollmentRequired: (@MainActor (ObserveError) -> Void)?
+    @ObservationIgnored
+    internal let onGitHubLinksUpdated: (@MainActor ([ObserveIssueGitHubLink]) -> Void)?
 
     @ObservationIgnored
     internal var loadGeneration: UInt64 = 0
@@ -87,7 +89,8 @@ public final class IssueDetailStore {
         calendar: Calendar = Calendar(identifier: .gregorian),
         timeZone: TimeZone = .current,
         locale: Locale = Locale(identifier: "en_US_POSIX"),
-        onReenrollmentRequired: (@MainActor (ObserveError) -> Void)? = nil
+        onReenrollmentRequired: (@MainActor (ObserveError) -> Void)? = nil,
+        onGitHubLinksUpdated: (@MainActor ([ObserveIssueGitHubLink]) -> Void)? = nil
     ) {
         self.groupID = groupID
         self.timeRange = timeRange
@@ -105,6 +108,7 @@ public final class IssueDetailStore {
         self.timeZone = timeZone
         self.locale = locale
         self.onReenrollmentRequired = onReenrollmentRequired
+        self.onGitHubLinksUpdated = onGitHubLinksUpdated
 
         refreshBookmarkState()
     }

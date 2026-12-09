@@ -31,7 +31,7 @@ extension GitHubIntegrationStore {
             }
             bannerMessage = GitHubBannerMessage(kind: .error, text: webAuthError.localizedDescription)
         } catch {
-            surfaceActionError(error)
+            surfaceActionError(error, treatForbiddenAsReenrollment: true)
         }
     }
 
@@ -58,7 +58,7 @@ extension GitHubIntegrationStore {
             bannerMessage = GitHubBannerMessage(kind: .info, text: "Disconnected GitHub account.")
             onConfigurationChanged?()
         } catch {
-            surfaceActionError(error)
+            surfaceActionError(error, treatForbiddenAsReenrollment: true)
         }
     }
 
@@ -128,7 +128,7 @@ extension GitHubIntegrationStore {
             onConfigurationChanged?()
             return saved
         } catch {
-            surfaceActionError(error)
+            surfaceActionError(error, treatForbiddenAsReenrollment: true)
             return nil
         }
     }
@@ -159,7 +159,7 @@ extension GitHubIntegrationStore {
             }
             onConfigurationChanged?()
         } catch {
-            surfaceActionError(error)
+            surfaceActionError(error, treatForbiddenAsReenrollment: true)
         }
     }
 
@@ -184,8 +184,14 @@ extension GitHubIntegrationStore {
         }
     }
 
-    internal func handleObserveErrorIfNeeded(_ error: ObserveError) {
-        if GitHubErrorClassifier.shouldTriggerReenrollment(error) {
+    internal func handleObserveErrorIfNeeded(
+        _ error: ObserveError,
+        treatForbiddenAsReenrollment: Bool = false
+    ) {
+        if GitHubErrorClassifier.shouldTriggerReenrollment(
+            error,
+            treatForbiddenAsReenrollment: treatForbiddenAsReenrollment
+        ) {
             onReenrollmentRequired?(error)
         }
     }
@@ -260,7 +266,10 @@ extension GitHubIntegrationStore {
         }
     }
 
-    private func surfaceActionError(_ error: any Error) {
+    private func surfaceActionError(
+        _ error: any Error,
+        treatForbiddenAsReenrollment: Bool = false
+    ) {
         let observeError = GitHubErrorClassifier.classify(error)
         guard observeError != .cancelled else {
             return
@@ -269,6 +278,9 @@ extension GitHubIntegrationStore {
             kind: .error,
             text: GitHubErrorClassifier.displayMessage(for: observeError)
         )
-        handleObserveErrorIfNeeded(observeError)
+        handleObserveErrorIfNeeded(
+            observeError,
+            treatForbiddenAsReenrollment: treatForbiddenAsReenrollment
+        )
     }
 }

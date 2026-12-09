@@ -71,7 +71,7 @@ extension FileGitHubIssueStore {
             }
             bannerMessage = GitHubBannerMessage(kind: .error, text: webAuthError.localizedDescription)
         } catch {
-            surfaceInlineError(error)
+            surfaceInlineError(error, treatForbiddenAsReenrollment: true)
         }
     }
 
@@ -121,7 +121,7 @@ extension FileGitHubIssueStore {
             await systemService.invalidateCache()
             await loadDiagnosticPreview()
         } catch {
-            surfaceInlineError(error)
+            surfaceInlineError(error, treatForbiddenAsReenrollment: true)
         }
     }
 
@@ -232,7 +232,10 @@ extension FileGitHubIssueStore {
         )
     }
 
-    private func surfaceInlineError(_ error: any Error) {
+    private func surfaceInlineError(
+        _ error: any Error,
+        treatForbiddenAsReenrollment: Bool = false
+    ) {
         let observeError = GitHubErrorClassifier.classify(error)
         guard observeError != .cancelled else {
             return
@@ -241,11 +244,20 @@ extension FileGitHubIssueStore {
             kind: .error,
             text: GitHubErrorClassifier.displayMessage(for: observeError)
         )
-        handleObserveErrorIfNeeded(observeError)
+        handleObserveErrorIfNeeded(
+            observeError,
+            treatForbiddenAsReenrollment: treatForbiddenAsReenrollment
+        )
     }
 
-    private func handleObserveErrorIfNeeded(_ error: ObserveError) {
-        if GitHubErrorClassifier.shouldTriggerReenrollment(error) {
+    private func handleObserveErrorIfNeeded(
+        _ error: ObserveError,
+        treatForbiddenAsReenrollment: Bool = false
+    ) {
+        if GitHubErrorClassifier.shouldTriggerReenrollment(
+            error,
+            treatForbiddenAsReenrollment: treatForbiddenAsReenrollment
+        ) {
             onReenrollmentRequired?(error)
         }
     }

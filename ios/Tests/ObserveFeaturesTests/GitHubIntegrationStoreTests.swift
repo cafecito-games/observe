@@ -330,4 +330,32 @@ extension GitHubIntegrationStoreTests {
         #expect(store.selectedProject?.id == "1")
         #expect(store.projectLink?.projectID == "1")
     }
+
+    @Test("403 on DeviceGrantGitHub write endpoints triggers re-enrollment so upgraded devices can obtain the grant")
+    @MainActor
+    func forbiddenOnGitHubWriteEndpointsRequestsReenrollment() async throws {
+        let githubService = FakeGitHubIntegrationService.populated()
+        githubService.setConnectResponse(
+            .failure(.unauthorized(statusCode: 403, message: "device lacks github grant"))
+        )
+        githubService.setUpdateProjectLinkResponse(
+            .failure(.unauthorized(statusCode: 403, message: "device lacks github grant"))
+        )
+        githubService.setUpdateProjectLinkHandler(nil)
+
+        var reenrollmentErrors: [ObserveError] = []
+        let store = GitHubIntegrationStore(
+            githubService: githubService,
+            systemService: try FakeSystemService.populated(),
+            authSessionPerformer: FakeGitHubWebAuthSessionPerformer(),
+            onReenrollmentRequired: { reenrollmentErrors.append($0) }
+        )
+
+        await store.load()
+        await store.connectGitHub()
+        #expect(reenrollmentErrors.count == 1)
+
+        _ = await store.saveProjectLink()
+        #expect(reenrollmentErrors.count == 2)
+    }
 }

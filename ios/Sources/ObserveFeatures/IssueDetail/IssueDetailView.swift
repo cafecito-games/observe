@@ -37,6 +37,9 @@ public struct IssueDetailView: View {
                 serverURL: context.activeServer.baseURL,
                 onReenrollmentRequired: { error in
                     context.handleReenrollmentRequired(for: error)
+                },
+                onGitHubLinksUpdated: { links in
+                    context.shellStore.recordGitHubIssueLinks(links, forGroupID: groupID)
                 }
             )
         _store = State(initialValue: initialStore)

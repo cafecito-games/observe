@@ -50,6 +50,7 @@ extension IssueDetailStore {
         let updatedIssue = Self.issueWithGitHubIssues(currentDetail.issue, gitHubIssues: updatedLinks)
         lastConfirmedIssue = updatedIssue
         state = .loaded(IssueDetail(issue: updatedIssue, events: currentDetail.events))
+        onGitHubLinksUpdated?(updatedLinks)
     }
 
     /// Replaces the loaded issue detail after a `409 Conflict` duplicate refresh returns
@@ -63,6 +64,9 @@ extension IssueDetailStore {
             referenceDate: now(),
             calendar: calendar
         )
+        if !refreshedDetail.issue.gitHubIssues.isEmpty {
+            onGitHubLinksUpdated?(refreshedDetail.issue.gitHubIssues)
+        }
     }
 
     internal static func issueWithGitHubIssues(

@@ -300,4 +300,65 @@ extension IssueDetailGitHubFilingTests {
         )
         #expect(IssuePresentation.gitHubBadgeText(for: multiLinkIssue) == "#123 +1")
     }
+
+    @Test("Filing an issue notifies onGitHubLinksUpdated and updates loaded IssueStore row badge immediately")
+    @MainActor
+    func filingUpdatesLoadedIssueStoreRowBadge() async throws {
+        let fixtureDetail = try ObserveContractFixtures.populatedIssueDetail()
+        let issueService = try FakeIssueService.populated()
+        let githubService = FakeGitHubIntegrationService.populated()
+        let systemService = try FakeSystemService.populated()
+
+        let listStore = IssueStore(
+            issueService: issueService,
+            initialQuery: IssueListQuery(timeRange: .last24Hours),
+            now: { fixtureDetail.issue.lastSeen.addingTimeInterval(60) }
+        )
+        await listStore.loadIfNeeded()
+        #expect(listStore.issues.first?.gitHubIssues.isEmpty == true)
+
+        let detailStore = IssueDetailStore(
+            groupID: fixtureDetail.issue.groupID,
+            timeRange: .last24Hours,
+            serverID: "srv-1",
+            issueService: issueService,
+            githubService: githubService,
+            systemService: systemService,
+            onGitHubLinksUpdated: { links in
+                listStore.applyGitHubLinks(links, forGroupID: fixtureDetail.issue.groupID)
+            }
+        )
+        await detailStore.load()
+
+        let fileStore = try #require(detailStore.makeFileGitHubIssueStore())
+        await fileStore.load()
+        let filed = try #require(await fileStore.submit())
+
+        let updatedRow = try #require(listStore.issues.first { $0.groupID == fixtureDetail.issue.groupID })
+        #expect(updatedRow.gitHubIssues == [filed.link])
+        #expect(IssuePresentation.gitHubBadgeText(for: updatedRow) == "#\(filed.link.issueNumber)")
+    }
+
+    @Test("403 from GitHub during issue filing stays an inline action error without forcing device re-enrollment")
+    @MainActor
+    func forbiddenDuringIssueFilingDoesNotTriggerReenrollment() async throws {
+        let fixtureDetail = try ObserveContractFixtures.populatedIssueDetail()
+        let issueService = try FakeIssueService.populated()
+        issueService.setCreateGitHubIssueResponse(
+            .failure(.unauthorized(statusCode: 403, message: "GitHub rejected issue creation for this repository."))
+        )
+        var reenrollmentErrors: [ObserveError] = []
+
+        let fileStore = FileGitHubIssueStore(
+            issue: fixtureDetail.issue,
+            issueService: issueService,
+            githubService: FakeGitHubIntegrationService.populated(),
+            systemService: try FakeSystemService.populated(),
+            onReenrollmentRequired: { reenrollmentErrors.append($0) }
+        )
+        await fileStore.load()
+        #expect(await fileStore.submit() == nil)
+        #expect(reenrollmentErrors.isEmpty)
+        #expect(fileStore.bannerMessage?.kind == .error)
+    }
 }
