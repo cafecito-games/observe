@@ -229,4 +229,64 @@ struct GitHubIntegrationStoreTests {
         await store.load()
         #expect(reenrollmentErrors.count == 1)
     }
+
+    @Test("Switching projects clears stale link state on failure and ignores out-of-order responses")
+    @MainActor
+    func projectSwitchClearsStaleStateAndGuardsOutOfOrderResponses() async throws {
+        let projectALink = ObserveContractFixtures.sampleProjectGitHubLink(
+            projectID: "1",
+            repo: "cafecito-games/game-server"
+        )
+        let projectBLink = ObserveProjectGitHubLink(
+            projectID: "2",
+            repo: "cafecito-games/game-client",
+            installationID: 9001,
+            defaultLabels: ["client"],
+            defaultAssignees: [],
+            updatedAt: Date(timeIntervalSince1970: 1_765_109_000)
+        )
+        let gate = FakeSuspensionGate()
+        let githubService = FakeGitHubIntegrationService.populated()
+        githubService.setFetchProjectLinkHandler { project in
+            if project == "1" { return projectALink }
+            throw ObserveError.serverError(statusCode: 500, message: "Database temporarily unavailable")
+        }
+
+        let store = GitHubIntegrationStore(
+            githubService: githubService,
+            systemService: try FakeSystemService.populated(),
+            authSessionPerformer: FakeGitHubWebAuthSessionPerformer()
+        )
+        await store.load()
+        #expect(store.selectedRepositoryFullName == "cafecito-games/game-server")
+
+        await store.selectProject("2")
+        #expect(store.projectLink == nil)
+        #expect(store.selectedRepositoryFullName == nil)
+        #expect(store.defaultLabelsText.isEmpty)
+        #expect(!store.canSaveProjectLink)
+        #expect(await store.saveProjectLink() == nil)
+
+        githubService.setFetchProjectLinkHandler { project in
+            if project == "1" {
+                try await gate.wait()
+                return projectALink
+            }
+            return projectBLink
+        }
+        let slowProjectATask = Task { await store.selectProject("1") }
+        await gate.waitUntilArrivals(atLeast: 1)
+        #expect(store.isLoadingProjectLink)
+        #expect(!store.canSaveProjectLink)
+
+        await store.selectProject("2")
+        gate.releaseAll()
+        await slowProjectATask.value
+
+        #expect(store.selectedProject?.id == "2")
+        #expect(store.projectLink?.repo == "cafecito-games/game-client")
+        #expect(store.selectedRepositoryFullName == "cafecito-games/game-client")
+        #expect(store.defaultLabelsText == "client")
+        #expect(!store.isLoadingProjectLink)
+    }
 }

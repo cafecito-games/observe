@@ -21,9 +21,13 @@ public final class GitHubIntegrationStore {
     public var defaultLabelsText: String = ""
     public internal(set) var isConnecting: Bool = false
     public internal(set) var isDisconnecting: Bool = false
+    public internal(set) var isLoadingProjectLink: Bool = false
     public internal(set) var isSavingProjectLink: Bool = false
     public internal(set) var isRemovingProjectLink: Bool = false
     public internal(set) var bannerMessage: GitHubBannerMessage?
+
+    @ObservationIgnored
+    internal var projectLinkLoadGeneration: UInt64 = 0
 
     @ObservationIgnored
     internal let githubService: any GitHubIntegrationService
@@ -96,6 +100,7 @@ public final class GitHubIntegrationStore {
             selectedProject != nil,
             let repo = selectedRepositoryFullName?.trimmingCharacters(in: .whitespacesAndNewlines),
             !repo.isEmpty,
+            !isLoadingProjectLink,
             !isSavingProjectLink,
             !isRemovingProjectLink
         else {

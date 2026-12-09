@@ -75,6 +75,41 @@ struct ObserveClientGitHubOperationsTests {
         #expect(counter.detailCalls == 3)
     }
 
+    @Test("Never automatically retries createGitHubIssue on 5xx or transport errors even with default retry policy")
+    func doesNotRetryCreateGitHubIssueOnTransientFailures() async {
+        let serverErrorTransport = StubClientTransport { _, _, _ in
+            var headers = HTTPFields()
+            headers[.contentType] = "application/problem+json"
+            let response = HTTPResponse(status: HTTPResponse.Status(code: 500), headerFields: headers)
+            let body = HTTPBody(Data(#"{"title":"Internal Server Error","detail":"persisting link failed"}"#.utf8))
+            return (response, body)
+        }
+        let serverErrorClient = Self.makeRetryingClient(transport: serverErrorTransport)
+        await #expect(throws: ObserveError.self) {
+            _ = try await serverErrorClient.createGitHubIssue(groupID: "grp_1")
+        }
+        #expect(serverErrorTransport.attemptCount == 1)
+
+        let timeoutTransport = StubClientTransport { _, _, _ in
+            throw URLError(.timedOut)
+        }
+        let timeoutClient = Self.makeRetryingClient(transport: timeoutTransport)
+        await #expect(throws: ObserveError.self) {
+            _ = try await timeoutClient.createGitHubIssue(groupID: "grp_1")
+        }
+        #expect(timeoutTransport.attemptCount == 1)
+    }
+
+    private static func makeRetryingClient(transport: any ClientTransport) -> ObserveClient {
+        ObserveClient(
+            baseURL: URL(string: "https://observe.example.com:8081")!,
+            bearerToken: "obs_dev_test",
+            retryPolicy: ObserveRetryPolicy(maxRetries: 3, baseDelay: 0, maxDelay: 0),
+            transport: transport,
+            sleep: { _ in }
+        )
+    }
+
     private static func makeIntegrationTransport() -> StubClientTransport {
         StubClientTransport { request, _, operationID in
             switch operationID {

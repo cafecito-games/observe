@@ -47,6 +47,11 @@ extension GitHubIntegrationStore {
         do {
             _ = try await githubService.disconnectGitHub()
             let refreshedStatus = try await githubService.fetchGitHubStatus()
+            projectLinkLoadGeneration &+= 1
+            isLoadingProjectLink = false
+            projectLink = nil
+            selectedRepositoryFullName = nil
+            defaultLabelsText = ""
             statusState = .loaded(refreshedStatus)
             repositoriesState = .idle
             repositorySearchText = ""
@@ -61,6 +66,7 @@ extension GitHubIntegrationStore {
     public func selectProject(_ projectID: String) async {
         selectedProjectID = projectID
         bannerMessage = nil
+        clearProjectLinkSelection()
         await loadProjectLink(for: projectID)
     }
 
@@ -84,6 +90,7 @@ extension GitHubIntegrationStore {
     @discardableResult
     public func saveProjectLink() async -> ObserveProjectGitHubLink? {
         guard
+            !isLoadingProjectLink,
             let project = selectedProject,
             let repo = selectedRepositoryFullName?.trimmingCharacters(in: .whitespacesAndNewlines),
             !repo.isEmpty
@@ -188,13 +195,36 @@ extension GitHubIntegrationStore {
         }
     }
 
+    private func clearProjectLinkSelection() {
+        projectLink = nil
+        selectedRepositoryFullName = nil
+        defaultLabelsText = ""
+    }
+
     private func loadProjectLink(for projectID: String) async {
+        projectLinkLoadGeneration &+= 1
+        let generation = projectLinkLoadGeneration
+        isLoadingProjectLink = true
+        clearProjectLinkSelection()
+
+        defer {
+            if generation == projectLinkLoadGeneration {
+                isLoadingProjectLink = false
+            }
+        }
+
         do {
             let link = try await githubService.fetchProjectGitHubLink(project: projectID)
+            guard generation == projectLinkLoadGeneration, selectedProject?.id == projectID else {
+                return
+            }
             projectLink = link
             selectedRepositoryFullName = link.repo
             defaultLabelsText = GitHubLabelParser.format(link.defaultLabels)
         } catch {
+            guard generation == projectLinkLoadGeneration, selectedProject?.id == projectID else {
+                return
+            }
             let observeError = GitHubErrorClassifier.classify(error)
             if case .notFound = observeError {
                 applyUnlinkedProjectDefaults(for: projectID)

@@ -10,34 +10,6 @@ internal typealias SleepFunction = @Sendable (Duration) async throws -> Void
 internal typealias RandomUnitFunction = @Sendable () -> Double
 internal typealias NowFunction = @Sendable () -> Date
 
-/// Thread-safe holder for the client's optional bearer token so updates take effect
-/// immediately without rebuilding the underlying `URLSession`.
-internal final class BearerTokenStore: Sendable {
-    private let tokenLock: LockedValue<String?>
-
-    internal init(initialToken: String?) {
-        self.tokenLock = LockedValue(Self.normalize(initialToken))
-    }
-
-    internal var currentToken: String? {
-        tokenLock.withLock { $0 }
-    }
-
-    internal func update(_ token: String?) {
-        let normalized = Self.normalize(token)
-        tokenLock.withLock { state in
-            state = normalized
-        }
-    }
-
-    private static func normalize(_ token: String?) -> String? {
-        guard let trimmed = token?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else {
-            return nil
-        }
-        return trimmed
-    }
-}
-
 /// `ClientTransport` owning an ephemeral `URLSession` pair configured with leaf
 /// certificate SHA-256 pinning and TLS 1.2+ enforcement (one for unary requests and one
 /// long-lived session for SSE streaming).
@@ -175,6 +147,11 @@ internal struct ObservePipelineTransport: ClientTransport, Sendable {
         Operations.claimEnrollCode.id,
         "claimEnrollment",
     ]
+    /// Non-idempotent write operations that trigger external side effects (such as creating a
+    /// GitHub issue) and must never be automatically retried on 5xx/transport uncertainty.
+    private static let nonRetryableOperations: Set<String> = [
+        Operations.createIssueGitHubIssue.id
+    ]
     private static let maxBufferedRequestBodyBytes = 1 << 20
     private static let maxErrorResponseBodyBytes = 64 * 1024
 
@@ -208,7 +185,7 @@ internal struct ObservePipelineTransport: ClientTransport, Sendable {
         operationID: String
     ) async throws -> (HTTPResponse, HTTPBody?) {
         let preparedRequest = applyingBearerAuth(to: request, operationID: operationID)
-        let replayableBodyData = try await bufferBodyIfRetryable(body)
+        let replayableBodyData = try await bufferBodyIfRetryable(body, operationID: operationID)
 
         var retryAttempt = 0
         while true {
@@ -226,7 +203,13 @@ internal struct ObservePipelineTransport: ClientTransport, Sendable {
             case .success(let result):
                 return result
             case .failure(let failure):
-                guard let delay = nextRetryDelay(for: failure, retryAttempt: retryAttempt) else {
+                guard
+                    let delay = nextRetryDelay(
+                        for: failure,
+                        retryAttempt: retryAttempt,
+                        operationID: operationID
+                    )
+                else {
                     throw failure
                 }
                 retryAttempt += 1
@@ -235,8 +218,8 @@ internal struct ObservePipelineTransport: ClientTransport, Sendable {
         }
     }
 
-    private func bufferBodyIfRetryable(_ body: HTTPBody?) async throws -> Data? {
-        guard let body, retryPolicy.maxRetries > 0 else {
+    private func bufferBodyIfRetryable(_ body: HTTPBody?, operationID: String) async throws -> Data? {
+        guard let body, retryPolicy.maxRetries > 0, !Self.nonRetryableOperations.contains(operationID) else {
             return nil
         }
         return try await collectBodyData(body, maxBytes: Self.maxBufferedRequestBodyBytes)
@@ -275,8 +258,12 @@ internal struct ObservePipelineTransport: ClientTransport, Sendable {
         }
     }
 
-    private func nextRetryDelay(for failure: ObserveError, retryAttempt: Int) -> Duration? {
-        guard failure.isRetryable else {
+    private func nextRetryDelay(
+        for failure: ObserveError,
+        retryAttempt: Int,
+        operationID: String
+    ) -> Duration? {
+        guard !Self.nonRetryableOperations.contains(operationID), failure.isRetryable else {
             return nil
         }
         let retryAfter: TimeInterval?
