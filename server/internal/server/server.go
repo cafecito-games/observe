@@ -22,6 +22,7 @@ import (
 	"github.com/cafecito-games/observe/server/internal/alerts"
 	"github.com/cafecito-games/observe/server/internal/archive"
 	"github.com/cafecito-games/observe/server/internal/config"
+	"github.com/cafecito-games/observe/server/internal/githubapp"
 	"github.com/cafecito-games/observe/server/internal/model"
 	"github.com/cafecito-games/observe/server/internal/storage"
 )
@@ -75,6 +76,15 @@ func WithDeviceAuthCacheTTL(ttl time.Duration) Option {
 	}
 }
 
+// WithGitHubClient overrides the GitHub App HTTP client used for Manifest, OAuth, and REST calls.
+func WithGitHubClient(client *githubapp.Client) Option {
+	return func(s *Server) {
+		if client != nil {
+			s.githubClient = client
+		}
+	}
+}
+
 // Server wires Observe's split Ingest and Query HTTP servers and background loops.
 type Server struct {
 	cfg                       *config.Config
@@ -84,6 +94,15 @@ type Server struct {
 	archiver                  archive.Archiver
 	limiter                   *rateLimiter
 	claimLimiter              *ipRateLimiter
+	oauthLimiter              *ipRateLimiter
+	githubClient              *githubapp.Client
+	githubClock               func() time.Time
+	githubRefreshMu           sync.Mutex
+	githubRefreshLocks        map[string]*sync.Mutex
+	githubAppReplaceMu        sync.Mutex
+	githubReconcileMu         sync.Mutex
+	reconciledGitHubAppID     int64
+	reconciledGitHubClientID  string
 	queryTLSConfig            *tls.Config
 	advertisedURL             string
 	configuredCertFingerprint string
@@ -150,6 +169,9 @@ func New(cfg *config.Config, store *storage.Store, opts ...Option) (*Server, err
 		logger:                    slog.Default(),
 		limiter:                   newRateLimiter(cfg.Projects, nil),
 		claimLimiter:              newIPRateLimiter(defaultClaimRatePerSec, defaultClaimBurst, defaultMaxTrackedIPs, defaultIPIdleExpiry, nil),
+		oauthLimiter:              newIPRateLimiter(defaultClaimRatePerSec, defaultClaimBurst, defaultMaxTrackedIPs, defaultIPIdleExpiry, nil),
+		githubClient:              githubapp.NewClient(githubapp.WithAPIBaseURL(cfg.GitHub.EffectiveAPIBaseURL()), githubapp.WithWebBaseURL(cfg.GitHub.EffectiveWebBaseURL())),
+		githubRefreshLocks:        make(map[string]*sync.Mutex),
 		advertisedURL:             advertisedURL,
 		configuredCertFingerprint: configuredFingerprint,
 		maintenanceInterval:       defaultMaintenanceInterval,
@@ -225,6 +247,10 @@ func (s *Server) Start(ctx context.Context) error {
 		if err := s.evaluator.ValidateStoredRuleSets(ctx); err != nil {
 			return fmt.Errorf("validate stored alert rule sets: %w", err)
 		}
+	}
+
+	if _, err := s.resolveGitHubApp(ctx); err != nil {
+		return fmt.Errorf("reconcile github app configuration: %w", err)
 	}
 
 	ingestAddr := s.cfg.Server.IngestAddr

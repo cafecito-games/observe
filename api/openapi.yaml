@@ -1110,6 +1110,145 @@ components:
         - timestamp
         - message
       type: object
+    GitHubConnectRequest:
+      additionalProperties: false
+      properties:
+        mode:
+          enum:
+            - install
+            - authorize
+          type: string
+        return_uri:
+          type: string
+      type: object
+    GitHubConnectResponse:
+      additionalProperties: false
+      properties:
+        authorize_url:
+          type: string
+        expires_at:
+          format: date-time
+          type: string
+        mode:
+          enum:
+            - install
+            - authorize
+          type: string
+        state:
+          type: string
+      required:
+        - authorize_url
+        - state
+        - mode
+        - expires_at
+      type: object
+    GitHubDisconnectResponse:
+      additionalProperties: false
+      properties:
+        disconnected:
+          type: boolean
+      required:
+        - disconnected
+      type: object
+    GitHubManifestStartRequest:
+      additionalProperties: false
+      properties:
+        app_name:
+          type: string
+        organization:
+          type: string
+        return_uri:
+          type: string
+      type: object
+    GitHubManifestStartResponse:
+      additionalProperties: false
+      properties:
+        expires_at:
+          format: date-time
+          type: string
+        setup_url:
+          type: string
+        state:
+          type: string
+      required:
+        - setup_url
+        - state
+        - expires_at
+      type: object
+    GitHubRepository:
+      additionalProperties: false
+      properties:
+        default_branch:
+          type: string
+        full_name:
+          type: string
+        html_url:
+          type: string
+        installation_id:
+          format: int64
+          type: integer
+        name:
+          type: string
+        owner:
+          type: string
+        private:
+          type: boolean
+      required:
+        - full_name
+        - owner
+        - name
+        - private
+      type: object
+    GitHubStatus:
+      additionalProperties: false
+      properties:
+        account_login:
+          type: string
+        account_type:
+          type: string
+        app_configured:
+          type: boolean
+        app_html_url:
+          type: string
+        app_id:
+          format: int64
+          type: integer
+        app_name:
+          type: string
+        app_slug:
+          type: string
+        connected:
+          type: boolean
+        installation_id:
+          format: int64
+          type: integer
+        mode:
+          enum:
+            - app
+            - pat
+            - none
+          type: string
+        updated_at:
+          format: date-time
+          type: string
+        user_login:
+          type: string
+      required:
+        - mode
+        - app_configured
+        - connected
+      type: object
+    GithubRepositoryListResponse:
+      additionalProperties: false
+      properties:
+        repositories:
+          description: GitHub repositories accessible to the connected integration.
+          items:
+            $ref: "#/components/schemas/GitHubRepository"
+          type: array
+      required:
+        - repositories
+      type: object
     HealthResponse:
       additionalProperties: false
       properties:
@@ -1433,6 +1572,64 @@ components:
         - sealed
         - archived
       type: object
+    ProjectGitHubLink:
+      additionalProperties: false
+      properties:
+        default_assignees:
+          items:
+            type: string
+          type: array
+        default_labels:
+          items:
+            type: string
+          type: array
+        installation_id:
+          format: int64
+          type: integer
+        project_id:
+          type: string
+        repo:
+          type: string
+        updated_at:
+          format: date-time
+          type: string
+      required:
+        - project_id
+        - repo
+        - default_labels
+        - default_assignees
+        - updated_at
+      type: object
+    ProjectGitHubLinkDeleteResponse:
+      additionalProperties: false
+      properties:
+        project_id:
+          type: string
+        unlinked:
+          type: boolean
+      required:
+        - project_id
+        - unlinked
+      type: object
+    ProjectGitHubLinkRequest:
+      additionalProperties: false
+      properties:
+        default_assignees:
+          items:
+            type: string
+          type: array
+        default_labels:
+          items:
+            type: string
+          type: array
+        installation_id:
+          format: int64
+          type: integer
+        repo:
+          type: string
+      required:
+        - repo
+      type: object
     ProjectListResponse:
       additionalProperties: false
       properties:
@@ -1451,6 +1648,10 @@ components:
           items:
             type: string
           type: array
+        github_configured:
+          type: boolean
+        github_repo:
+          type: string
         id:
           type: string
         slug:
@@ -1461,6 +1662,7 @@ components:
         - id
         - slug
         - strip_ip
+        - github_configured
       type: object
     PutAlertRuleSetRequest:
       additionalProperties: false
@@ -1804,6 +2006,7 @@ info:
     - Sentry ingest (`:8080`, binary/NDJSON Sentry envelope protocol) runs on a separate listener outside this specification.
     - Grafana compatibility routes (`/prom/api/v1/*` and `/loki/api/v1/*`) remain standard `http.Handler` routes outside Huma so Prometheus and Loki wire contracts are preserved verbatim.
     - `GET /v1/logs/tail` (`text/event-stream` Server-Sent Events) remains a standard `http.HandlerFunc` outside Huma.
+    - GitHub browser HTML and redirect routes (`GET /v1/integrations/github/manifest/form`, `GET /v1/integrations/github/manifest/callback`, `GET /v1/integrations/github/callback`) remain standard `http.HandlerFunc` routes outside Huma so HTML forms and OAuth redirects work natively in browsers.
   license:
     identifier: MIT
     name: MIT
@@ -2801,6 +3004,279 @@ paths:
       summary: Liveness probe
       tags:
         - Health
+  /v1/integrations/github/connect:
+    post:
+      description: Mints a single-use CSRF state token (with server-side PKCE for authorize mode) and returns the GitHub installation or OAuth authorization URL.
+      operationId: connectGitHub
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/GitHubConnectRequest"
+      responses:
+        "201":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GitHubConnectResponse"
+          description: Created
+          headers:
+            Cache-Control:
+              schema:
+                description: Prevents caching of OAuth state responses (no-store).
+                type: string
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Bad Request
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unauthorized
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Forbidden
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Conflict
+        "413":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Request Entity Too Large
+        "415":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unsupported Media Type
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Internal Server Error
+      summary: Start GitHub OAuth and installation linking
+      tags:
+        - GitHub
+  /v1/integrations/github/connection:
+    delete:
+      description: Idempotently removes the stored GitHub OAuth connection for the authenticated caller or server.
+      operationId: disconnectGitHub
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GitHubDisconnectResponse"
+          description: OK
+          headers:
+            Cache-Control:
+              schema:
+                description: Prevents caching of integration disconnect responses (no-store).
+                type: string
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unauthorized
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Forbidden
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Internal Server Error
+      summary: Disconnect GitHub account
+      tags:
+        - GitHub
+  /v1/integrations/github/manifest/start:
+    post:
+      description: Mints a single-use manifest setup state and returns the Observe setup URL that posts a minimal-permission private GitHub App manifest to GitHub.
+      operationId: startGitHubManifest
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/GitHubManifestStartRequest"
+      responses:
+        "201":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GitHubManifestStartResponse"
+          description: Created
+          headers:
+            Cache-Control:
+              schema:
+                description: Prevents caching of manifest setup state responses (no-store).
+                type: string
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Bad Request
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unauthorized
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Forbidden
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Conflict
+        "413":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Request Entity Too Large
+        "415":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unsupported Media Type
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Internal Server Error
+        "501":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Not Implemented
+      summary: Start GitHub App Manifest setup
+      tags:
+        - GitHub
+  /v1/integrations/github/repositories:
+    get:
+      description: Lists GitHub repositories accessible to the connected GitHub App installation (or headless PAT fallback).
+      operationId: listGitHubRepositories
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GithubRepositoryListResponse"
+          description: OK
+          headers:
+            Cache-Control:
+              schema:
+                description: Prevents caching of repository inventory responses (no-store).
+                type: string
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unauthorized
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Forbidden
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Conflict
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Internal Server Error
+        "502":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Bad Gateway
+      summary: List accessible GitHub repositories
+      tags:
+        - GitHub
+  /v1/integrations/github/status:
+    get:
+      description: Reports whether a GitHub App or headless PAT is configured and whether the caller or server has an active GitHub connection without exposing any secrets.
+      operationId: getGitHubStatus
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GitHubStatus"
+          description: OK
+          headers:
+            Cache-Control:
+              schema:
+                description: Prevents caching of integration status responses (no-store).
+                type: string
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unauthorized
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Forbidden
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Internal Server Error
+      summary: Get GitHub integration status
+      tags:
+        - GitHub
   /v1/issues:
     get:
       description: Returns fingerprinted error issue groups ordered by last_seen descending.
@@ -3488,6 +3964,211 @@ paths:
       summary: List configured projects
       tags:
         - System
+  /v1/projects/{project}/github:
+    delete:
+      description: Removes the stored GitHub repository link for an Observe project from meta.db.
+      operationId: deleteProjectGitHubLink
+      parameters:
+        - description: Observe project ID or slug.
+          in: path
+          name: project
+          required: true
+          schema:
+            description: Observe project ID or slug.
+            minLength: 1
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProjectGitHubLinkDeleteResponse"
+          description: OK
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Bad Request
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unauthorized
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Forbidden
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Not Found
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Internal Server Error
+      summary: Remove project GitHub repository link
+      tags:
+        - GitHub
+    get:
+      description: Returns the dynamically mapped GitHub repository, installation ID, default labels, and default assignees for an Observe project.
+      operationId: getProjectGitHubLink
+      parameters:
+        - description: Observe project ID or slug.
+          in: path
+          name: project
+          required: true
+          schema:
+            description: Observe project ID or slug.
+            minLength: 1
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProjectGitHubLink"
+          description: OK
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Bad Request
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unauthorized
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Forbidden
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Not Found
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Internal Server Error
+      summary: Get project GitHub repository link
+      tags:
+        - GitHub
+    put:
+      description: Binds an Observe project to a GitHub owner/name repository with optional installation ID, default labels, and default assignees in meta.db.
+      operationId: putProjectGitHubLink
+      parameters:
+        - description: Observe project ID or slug.
+          in: path
+          name: project
+          required: true
+          schema:
+            description: Observe project ID or slug.
+            minLength: 1
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ProjectGitHubLinkRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProjectGitHubLink"
+          description: OK
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Bad Request
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unauthorized
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Forbidden
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Not Found
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Conflict
+        "413":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Request Entity Too Large
+        "415":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unsupported Media Type
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Internal Server Error
+        "502":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Bad Gateway
+      summary: Set project GitHub repository link
+      tags:
+        - GitHub
   /v1/readyz:
     get:
       description: Verifies that the server is started, not shutting down, and able to query storage. Exempt from Bearer authentication.

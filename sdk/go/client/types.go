@@ -41,10 +41,12 @@ const (
 
 // ProjectSummary describes a configured project and its observed activity.
 type ProjectSummary struct {
-	ID             string   `json:"id"`
-	Slug           string   `json:"slug"`
-	StripIP        bool     `json:"strip_ip"`
-	AllowedOrigins []string `json:"allowed_origins,omitempty"`
+	ID               string   `json:"id"`
+	Slug             string   `json:"slug"`
+	StripIP          bool     `json:"strip_ip"`
+	AllowedOrigins   []string `json:"allowed_origins,omitempty"`
+	GitHubRepo       string   `json:"github_repo,omitempty"`
+	GitHubConfigured bool     `json:"github_configured"`
 }
 
 // MetricNameInfo describes an ingested metric and its known attribute values.
@@ -427,6 +429,8 @@ const (
 	DeviceGrantIssueStatus = "issue-status"
 	// DeviceGrantAlertPush allows registering a push token and receiving alert push notifications.
 	DeviceGrantAlertPush = "alert-push"
+	// DeviceGrantGitHub allows connecting a GitHub account and managing project-to-GitHub repository links.
+	DeviceGrantGitHub = "github"
 )
 
 // DefaultDeviceGrants returns a fresh slice containing the fixed grants assigned to enrolled devices.
@@ -435,6 +439,7 @@ func DefaultDeviceGrants() []string {
 		DeviceGrantQuery,
 		DeviceGrantIssueStatus,
 		DeviceGrantAlertPush,
+		DeviceGrantGitHub,
 	}
 }
 
