@@ -953,7 +953,7 @@ func TestOpenAPISpecUpToDate(t *testing.T) {
 			}
 		}
 	}
-	assert.Len(t, operationIDs, 44, "expected all 44 Huma Query API operations in api/openapi.yaml")
+	assert.Len(t, operationIDs, 45, "expected all 45 Huma Query API operations in api/openapi.yaml")
 
 	verifyAllRefsResolve(t, parsedDocument, parsedDocument, "$")
 }
@@ -2070,6 +2070,19 @@ func TestOpenAPIContractLiveResponses(t *testing.T) {
 		require.NoError(t, json.Unmarshal(popListBody, &popList))
 		require.Len(t, popList.DebugFiles, 1)
 		assert.Equal(t, putPresign.ObjectKey, popList.DebugFiles[0].ArchiveKey)
+
+		// Resymbolicate empty shape (no matching events).
+		emptyResymBody := assertJSONContract(t, "empty", http.MethodPost, "/v1/events/resymbolicate", emptyBaseURL, "/v1/events/resymbolicate", emptyToken, []byte(`{}`), http.StatusOK)
+		var emptyResym model.ResymbolicateEventsResult
+		require.NoError(t, json.Unmarshal(emptyResymBody, &emptyResym))
+		assert.Equal(t, 0, emptyResym.EventsScanned)
+		assert.Empty(t, emptyResym.AbandonedGroups)
+
+		// Resymbolicate populated shape against the populated archive server.
+		popResymBody := assertJSONContract(t, "populated", http.MethodPost, "/v1/events/resymbolicate", archiveBaseURL, "/v1/events/resymbolicate", archiveToken, []byte(`{"project":"1","release":"1.0.0"}`), http.StatusOK)
+		var popResym model.ResymbolicateEventsResult
+		require.NoError(t, json.Unmarshal(popResymBody, &popResym))
+		assert.Empty(t, popResym.AbandonedGroups)
 	})
 
 	t.Run("every documented OpenAPI operation was validated in both populated and empty shapes", func(t *testing.T) {
