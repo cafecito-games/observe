@@ -91,6 +91,11 @@ func (s *Store) ResymbolicateEvents(
 		return result, err
 	}
 
+	if !filter.DryRun {
+		s.resymbolicateMu.Lock()
+		defer s.resymbolicateMu.Unlock()
+	}
+
 	if !s.readOnly {
 		if flushErr := s.Flush(ctx); flushErr != nil {
 			return result, fmt.Errorf("flush pending writes before resymbolicate: %w", flushErr)

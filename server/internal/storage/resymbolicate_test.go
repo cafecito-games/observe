@@ -6,6 +6,7 @@ package storage
 import (
 	"context"
 	"encoding/json"
+	"sync"
 	"testing"
 	"time"
 
@@ -278,4 +279,102 @@ func TestStoreResymbolicateRejectsNonRepairableStatuses(t *testing.T) {
 		}, noop)
 		require.Error(t, err, "expected rejection for status %q", status)
 	}
+}
+
+func TestStoreResymbolicateConcurrentRunsDoNotDoubleApplyGroupMoves(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	store := openResymbolicateTestStore(t)
+	now := time.Now().UTC().Truncate(time.Second)
+
+	rawPayload := json.RawMessage(`{"event_id":"concurrent","exception":{"values":[{"type":"SIGSEGV"}]}}`)
+	// Seed two events in old-group:
+	// - ev-move (missing_symbols) will move to new-group
+	// - ev-stay (symbolicated) stays in old-group, so old-group must end with event_count == 1 and never be abandoned.
+	require.NoError(t, store.Ingest(ctx, &model.DecodedEnvelope{
+		ProjectID: "1",
+		SentAt:    now,
+		Events: []model.EventRecord{
+			{
+				EventID:             "ev-move",
+				GroupID:             "old-group",
+				Timestamp:           now.Add(-time.Minute),
+				ProjectID:           "1",
+				Level:               "fatal",
+				Release:             "1.0.0",
+				Title:               "SIGSEGV",
+				RawPayload:          rawPayload,
+				SymbolicationStatus: model.SymbolicationStatusMissingSymbols,
+			},
+			{
+				EventID:             "ev-stay",
+				GroupID:             "old-group",
+				Timestamp:           now,
+				ProjectID:           "1",
+				Level:               "fatal",
+				Release:             "1.0.0",
+				Title:               "SIGSEGV",
+				RawPayload:          rawPayload,
+				SymbolicationStatus: model.SymbolicationStatusSymbolicated,
+			},
+		},
+	}))
+	require.NoError(t, store.Flush(ctx))
+
+	const workers = 4
+	startGate := make(chan struct{})
+	results := make([]model.ResymbolicateEventsResult, workers)
+	errs := make([]error, workers)
+
+	var wg sync.WaitGroup
+	for index := range workers {
+		wg.Add(1)
+		go func(slot int) {
+			defer wg.Done()
+			<-startGate
+			results[slot], errs[slot] = store.ResymbolicateEvents(ctx, ResymbolicateFilter{
+				ProjectID: "1",
+				Release:   "1.0.0",
+			}, func(_ context.Context, ev *model.EventRecord) {
+				time.Sleep(15 * time.Millisecond)
+				ev.SymbolicationStatus = model.SymbolicationStatusSymbolicated
+				ev.GroupID = "new-group"
+				ev.ResolvedExceptions = []model.ExceptionInfo{{
+					Type: "SIGSEGV",
+					Frames: []model.StackFrame{{
+						Function:   "World::step()",
+						Filename:   "game/world.cpp",
+						LineNumber: 17,
+						Resolved:   true,
+					}},
+				}}
+			})
+		}(index)
+	}
+	close(startGate)
+	wg.Wait()
+
+	totalScanned := 0
+	totalResymbolicated := 0
+	totalMoved := 0
+	for index := range workers {
+		require.NoError(t, errs[index])
+		totalScanned += results[index].EventsScanned
+		totalResymbolicated += results[index].EventsResymbolicated
+		totalMoved += results[index].EventsMoved
+		assert.Empty(t, results[index].AbandonedGroups, "non-empty old-group must never be reported abandoned")
+	}
+
+	assert.Equal(t, 1, totalScanned, "only one concurrent run should scan ev-move")
+	assert.Equal(t, 1, totalResymbolicated, "only one concurrent run should resymbolicate ev-move")
+	assert.Equal(t, 1, totalMoved, "ev-move must move exactly once across concurrent runs")
+
+	oldIssue, err := store.GetIssue(ctx, "old-group", 10)
+	require.NoError(t, err)
+	assert.Equal(t, int64(1), oldIssue.Issue.EventCount)
+
+	newIssue, err := store.GetIssue(ctx, "new-group", 10)
+	require.NoError(t, err)
+	assert.Equal(t, int64(1), newIssue.Issue.EventCount)
 }
