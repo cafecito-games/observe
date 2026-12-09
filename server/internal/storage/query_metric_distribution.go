@@ -104,6 +104,12 @@ func (s *Store) QueryMetricDistribution(
 	maxPoints := s.cfg.MaxQueryPoints
 	seriesIDs, inClause := buildSeriesIDClause(matched)
 
+	// Group identity is resolved once per matched series rather than once per
+	// scanned bucket row, and one scratch sketch decodes every row; a group
+	// clones it when it first needs a sketch.
+	groupings := buildSeriesGroupings(matched, groupBy)
+	rowScratch := sketch.New()
+
 	type distributionGroup struct {
 		key           string
 		metricType    model.MetricType
@@ -174,7 +180,8 @@ func (s *Store) QueryMetricDistribution(
 					continue
 				}
 
-				groupKey, labels := buildGroupLabels(meta, groupBy)
+				grouping := groupings[seriesID]
+				groupKey, labels := grouping.key, grouping.labels
 				group, exists := groups[groupKey]
 				if !exists {
 					// Every non-empty group contributes at least 1 series header
@@ -204,7 +211,7 @@ func (s *Store) QueryMetricDistribution(
 					)
 				}
 
-				decoded := sketch.New()
+				decoded := rowScratch
 				if unmarshalErr := decoded.UnmarshalBinary(sketchBlob); unmarshalErr != nil {
 					return fmt.Errorf(
 						"metric distribution bucket in %s (series_id=%d, bucket_ts=%d): decode sketch: %w",
@@ -229,7 +236,9 @@ func (s *Store) QueryMetricDistribution(
 				}
 				group.expectedCount += count
 				if group.sketch == nil {
-					group.sketch = decoded
+					// The scratch sketch is reused by the next row, so the
+					// group takes a copy rather than a reference.
+					group.sketch = decoded.Clone()
 				} else {
 					group.sketch.Merge(decoded)
 				}
