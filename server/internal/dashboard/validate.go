@@ -267,7 +267,7 @@ func (d Dashboard) validateWithMaxVersion(maxVersion int) error {
 	for _, queryName := range slices.Sorted(maps.Keys(d.Queries)) {
 		namedQuery := d.Queries[queryName]
 		fieldPrefix := fmt.Sprintf("queries.%s", queryName)
-		if !queryNamePattern.MatchString(queryName) {
+		if !IsValidQueryName(queryName) {
 			addError(ValidationError{
 				Field:   fieldPrefix,
 				Message: fmt.Sprintf("invalid query name %q (must match %s)", queryName, queryNamePattern.String()),

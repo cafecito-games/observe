@@ -9,6 +9,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/cafecito-games/observe/server/internal/dashboard/formula"
 )
 
 type expectedValidationError struct {
@@ -784,6 +786,15 @@ func TestValidateTableDrivenConditions(t *testing.T) {
 			},
 		},
 		{
+			name: "query name with hyphen rejected so formulas stay unambiguous",
+			mutate: func(board *Dashboard) {
+				board.Queries["error-count"] = NamedQuery{Metric: "api.errors"}
+			},
+			expected: []expectedValidationError{
+				{field: "queries.error-count", contains: `invalid query name "error-count"`},
+			},
+		},
+		{
 			name: "threshold invalid operator and NaN value",
 			mutate: func(board *Dashboard) {
 				board.Sections[0].Rows[0].Widgets[0].Threshold = &ThresholdRule{
@@ -955,4 +966,35 @@ func TestValidateVersionAboveMaxUnwrapsUnsupportedVersionError(t *testing.T) {
 	assert.Equal(t, 7, unsupported.Version)
 	assert.Equal(t, LatestVersion, unsupported.MaxVersion)
 	assert.Contains(t, err.Error(), "1")
+}
+
+func TestAcceptedQueryNamesParseAsSingleFormulaIdentifier(t *testing.T) {
+	accepted := []string{
+		"errors",
+		"checkout_latency",
+		"_internal_1",
+		"Total2",
+		"a",
+	}
+	for _, name := range accepted {
+		require.True(t, IsValidQueryName(name), "expected %q to be a valid query name", name)
+		parsed, err := formula.Parse(name)
+		require.NoError(t, err)
+		ref, ok := parsed.(*formula.QueryRefExpr)
+		require.True(t, ok, "expected %q to parse as a single QueryRefExpr", name)
+		assert.Equal(t, name, ref.Name)
+		assert.Equal(t, []string{name}, formula.QueryRefs(parsed))
+	}
+
+	rejected := []string{
+		"",
+		"error-count",
+		"1total",
+		"has space",
+		"a+b",
+		"$service",
+	}
+	for _, name := range rejected {
+		assert.False(t, IsValidQueryName(name), "expected %q to be rejected as a query name", name)
+	}
 }

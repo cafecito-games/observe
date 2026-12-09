@@ -30,7 +30,7 @@ const (
 var (
 	namePattern         = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
 	variableNamePattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,63}$`)
-	queryNamePattern    = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_-]{0,63}$`)
+	queryNamePattern    = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,63}$`)
 	clockTimePattern    = regexp.MustCompile(`^\d{2}:\d{2}$`)
 )
 
@@ -42,6 +42,12 @@ func IsValidDashboardName(name string) bool {
 // IsValidSectionID reports whether id matches ^[a-z0-9][a-z0-9_-]{0,63}$.
 func IsValidSectionID(id string) bool {
 	return namePattern.MatchString(id)
+}
+
+// IsValidQueryName reports whether name matches ^[A-Za-z_][A-Za-z0-9_]{0,63}$ so
+// every declared query name is unambiguously referenceable in formula expressions.
+func IsValidQueryName(name string) bool {
+	return queryNamePattern.MatchString(name)
 }
 
 // VariableSource enumerates dynamic discovery sources for template variables.
