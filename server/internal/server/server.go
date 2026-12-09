@@ -27,6 +27,7 @@ import (
 	"github.com/cafecito-games/observe/server/internal/model"
 	"github.com/cafecito-games/observe/server/internal/protocol"
 	"github.com/cafecito-games/observe/server/internal/storage"
+	"github.com/cafecito-games/observe/server/internal/symbolicate"
 )
 
 const (
@@ -87,11 +88,21 @@ func WithGitHubClient(client *githubapp.Client) Option {
 	}
 }
 
+// WithSymbolicator overrides the writer-stage symbolicator and enrichment stage.
+func WithSymbolicator(sym *symbolicate.Symbolicator) Option {
+	return func(s *Server) {
+		if sym != nil {
+			s.symbolicator = sym
+		}
+	}
+}
+
 // Server wires Observe's split Ingest and Query HTTP servers and background loops.
 type Server struct {
 	cfg                       *config.Config
 	store                     *storage.Store
 	difstore                  *difstore.Store
+	symbolicator              *symbolicate.Symbolicator
 	logger                    *slog.Logger
 	evaluator                 *alerts.Evaluator
 	archiver                  archive.Archiver
@@ -209,6 +220,10 @@ func New(cfg *config.Config, store *storage.Store, opts ...Option) (*Server, err
 		if opt != nil {
 			opt(srv)
 		}
+	}
+
+	if srv.symbolicator == nil {
+		srv.symbolicator = symbolicate.New(srv.difstore, symbolicate.WithLogger(srv.logger))
 	}
 
 	srv.deviceAuth = newDeviceAuthCache(store, srv.deviceAuthCacheTTL, srv.deviceTouchInterval, srv.deviceAuthClock)
@@ -429,6 +444,12 @@ func (s *Server) Shutdown(ctx context.Context) error {
 	s.workerWG.Wait()
 	s.bgWG.Wait()
 
+	if s.symbolicator != nil {
+		if err := s.symbolicator.Close(); err != nil {
+			errs = append(errs, fmt.Errorf("close symbolicator: %w", err))
+		}
+	}
+
 	if s.evaluator != nil {
 		if err := s.evaluator.Close(ctx); err != nil {
 			errs = append(errs, fmt.Errorf("close alert notifiers: %w", err))
@@ -549,6 +570,7 @@ func (s *Server) queueDepth() int {
 func (s *Server) ingestWorkerLoop() {
 	defer s.workerWG.Done()
 	for queued := range s.ingestQueue {
+		s.symbolicator.EnrichEnvelope(context.Background(), queued.envelope)
 		if err := s.store.Ingest(context.Background(), queued.envelope); err != nil {
 			s.logger.Error("failed to ingest envelope into storage", "project_id", queued.envelope.ProjectID, "error", err)
 		}

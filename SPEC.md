@@ -160,7 +160,7 @@ The decoder handles **both** framing modes:
 ### 4.4 Supported Envelope Item Types
 - `trace_metric` (`application/vnd.sentry.items.trace-metric+json`)
 - `log` (`application/vnd.sentry.items.log+json`)
-- `event` (exceptions, stacktraces, breadcrumbs, tags, contexts, server-side fingerprinting)
+- `event` (exceptions, stacktraces, `debug_meta.images`, breadcrumbs, tags, contexts; enriched downstream with native symbolication and fingerprinting in the ingest worker stage)
 - `attachment` (sanitized filename, SHA-256, bounded by `max_attachment_bytes`)
 - `feedback` & legacy `user_report`
 - `transaction` (root span + child spans correlated by `trace_id`)
@@ -211,8 +211,10 @@ tightened at startup.
 - Daily seal rolls `metric_buckets_10s` into `metric_buckets_1m` (merging sketches) for fast multi-day queries (`> 6h`).
 - Volatile SDK attributes (`sentry.sdk.name`, `sentry.sdk.version`, `trace_id`, `span_id`) are excluded from series identity and `max_series_per_project` guards against cardinality explosions.
 
-### 5.4 Issue Grouping & Regression Detection
-Events are fingerprinted deterministically (16-hex SHA-256 prefix) from explicit `fingerprint`, else `(project, exception.type, top in-app frame)`, else `(project, exception.type, normalized value)`, else `(project, logger, normalized message)` with UUID/ULID/hex/number normalization. Events for a `resolved` issue carrying a newer `release` automatically reopen the issue to `unresolved`.
+### 5.4 Writer-Stage Enrichment, Issue Grouping & Regression Detection
+Decoded events pass through a writer-stage enrichment step ahead of storage persistence (off the `:8080` HTTP ingest hot path):
+- Native stack frames are symbolicated against uploaded `symcache` indexes via a bounded reader LRU without overwriting `events.payload_zstd`, recording `symbolication_status` (`not_applicable`, `symbolicated`, `partial`, `missing_symbols`, `failed`) alongside any resolved frames. Symbolication degrades fail-closed and never drops or delays an event.
+- Events are fingerprinted deterministically (16-hex SHA-256 prefix) from explicit `fingerprint`, else `(project, exception.type, top in-app frame)`, else `(project, exception.type, normalized value)`, else `(project, logger, normalized message)` with UUID/ULID/hex/number normalization. Events for a `resolved` issue carrying a newer `release` automatically reopen the issue to `unresolved`.
 
 ### 5.5 Retention & Cold Archival (S3-Compatible Object Storage)
 Hourly and daily maintenance seals past UTC days (`10s -> 1m` rollup, `metric_series` snapshot for standalone offline queries, `PRAGMA wal_checkpoint(TRUNCATE)`, `PRAGMA optimize`), optionally uploads `zstd`-compressed partitions and `.tar.zst` attachment bundles via AWS Signature V4, records idempotent completion in `archive_manifest`, and prunes local partitions older than `retention_days`.

@@ -181,27 +181,33 @@ type LogPage struct {
 
 // EventRecord is a decoded Sentry error/message event.
 type EventRecord struct {
-	EventID              string            `json:"event_id"`
-	GroupID              string            `json:"group_id"`
-	Timestamp            time.Time         `json:"timestamp"`
-	ProjectID            string            `json:"project_id"`
-	Level                string            `json:"level"`
-	Service              string            `json:"service,omitempty"`
-	ServerID             string            `json:"server_id,omitempty"`
-	Environment          string            `json:"environment,omitempty"`
-	Release              string            `json:"release,omitempty"`
-	Title                string            `json:"title"`
-	Culprit              string            `json:"culprit,omitempty"`
-	ExceptionType        string            `json:"exception_type,omitempty"`
-	ExceptionValue       string            `json:"exception_value,omitempty"`
-	TraceID              string            `json:"trace_id,omitempty"`
-	Tags                 map[string]string `json:"tags,omitempty"`
-	RawPayload           json.RawMessage   `json:"payload,omitempty"`
-	Attachments          []AttachmentMeta  `json:"attachments,omitempty"`
-	Exceptions           []ExceptionInfo   `json:"-"`
-	Threads              []ThreadInfo      `json:"-"`
-	DebugImages          []DebugImage      `json:"-"`
-	DebugImagesTruncated bool              `json:"-"`
+	EventID              string              `json:"event_id"`
+	GroupID              string              `json:"group_id"`
+	Timestamp            time.Time           `json:"timestamp"`
+	ProjectID            string              `json:"project_id"`
+	Level                string              `json:"level"`
+	Service              string              `json:"service,omitempty"`
+	ServerID             string              `json:"server_id,omitempty"`
+	Environment          string              `json:"environment,omitempty"`
+	Release              string              `json:"release,omitempty"`
+	Title                string              `json:"title"`
+	Culprit              string              `json:"culprit,omitempty"`
+	ExceptionType        string              `json:"exception_type,omitempty"`
+	ExceptionValue       string              `json:"exception_value,omitempty"`
+	TraceID              string              `json:"trace_id,omitempty"`
+	Tags                 map[string]string   `json:"tags,omitempty"`
+	RawPayload           json.RawMessage     `json:"payload,omitempty"`
+	Attachments          []AttachmentMeta    `json:"attachments,omitempty"`
+	SymbolicationStatus  SymbolicationStatus `json:"symbolication_status,omitempty" enum:"not_applicable,symbolicated,partial,missing_symbols,failed"`
+	ResolvedExceptions   []ExceptionInfo     `json:"resolved_exceptions,omitempty"`
+	ResolvedThreads      []ThreadInfo        `json:"resolved_threads,omitempty"`
+	Exceptions           []ExceptionInfo     `json:"-"`
+	Threads              []ThreadInfo        `json:"-"`
+	DebugImages          []DebugImage        `json:"-"`
+	DebugImagesTruncated bool                `json:"-"`
+	Fingerprint          []string            `json:"-"`
+	Logger               string              `json:"-"`
+	Message              string              `json:"-"`
 }
 
 // IssueGroup represents a fingerprinted error issue in meta.db.

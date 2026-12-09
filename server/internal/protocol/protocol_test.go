@@ -290,7 +290,7 @@ func TestDecodeGodotStyleEnvelope(t *testing.T) {
 	require.Len(t, decoded.Events, 1)
 	evt := decoded.Events[0]
 	assert.Equal(t, eventID, evt.EventID)
-	assert.Len(t, evt.GroupID, 16)
+	assert.Empty(t, evt.GroupID)
 	assert.Equal(t, "client", evt.Service)
 	assert.Equal(t, "game-client@1.6.0", evt.Release)
 	assert.Equal(t, "production", evt.Environment)

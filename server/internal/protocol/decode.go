@@ -36,8 +36,9 @@ const (
 	MaxDebugImageFieldLength = 256
 )
 
-// DecodeEnvelope decompresses, frames, scrubs, fingerprints, and decodes a Sentry
+// DecodeEnvelope decompresses, frames, scrubs, and decodes a Sentry
 // HTTP envelope into a model.DecodedEnvelope.
+// Event fingerprinting and symbolication happen downstream in the enrichment stage.
 func DecodeEnvelope(
 	project config.ProjectConfig,
 	rawBody []byte,
@@ -564,17 +565,8 @@ func decodeEvent(
 	title := deriveEventTitle(excType, excValue, message, transactionName)
 	culprit := deriveEventCulprit(stringField(rawMap, "culprit"), transactionName, exceptions, logger)
 
-	groupID := ComputeFingerprint(FingerprintInput{
-		ProjectID:   projectID,
-		Fingerprint: fingerprint,
-		Exceptions:  exceptions,
-		Logger:      logger,
-		Message:     message,
-	})
-
 	return model.EventRecord{
 		EventID:              eventID,
-		GroupID:              groupID,
 		Timestamp:            ts,
 		ProjectID:            projectID,
 		Level:                level,
@@ -593,7 +585,30 @@ func decodeEvent(
 		Threads:              threads,
 		DebugImages:          debugImages,
 		DebugImagesTruncated: debugImagesTruncated,
+		Fingerprint:          fingerprint,
+		Logger:               logger,
+		Message:              message,
 	}, nil
+}
+
+// PopulateEventEnrichmentInputs extracts stacktraces, debug_meta images, and
+// fingerprinting inputs from event.RawPayload when they are not already
+// populated (for example on an event loaded back from storage for repair).
+func PopulateEventEnrichmentInputs(event *model.EventRecord) error {
+	if event == nil || len(event.RawPayload) == 0 {
+		return nil
+	}
+	rawMap, err := unmarshalObject(event.RawPayload)
+	if err != nil {
+		return fmt.Errorf("parse event payload: %w", err)
+	}
+	event.Exceptions = extractExceptions(rawMap["exception"])
+	event.Threads = extractThreads(rawMap["threads"])
+	event.DebugImages, event.DebugImagesTruncated = extractDebugImages(rawMap["debug_meta"])
+	event.Fingerprint = extractStringSlice(rawMap["fingerprint"])
+	event.Logger = stringField(rawMap, "logger")
+	event.Message = extractEventMessage(rawMap)
+	return nil
 }
 
 func decodeAttachment(
@@ -1246,6 +1261,7 @@ func ExtractFrame(frameMap map[string]any) StackFrame {
 		Filename:        stringField(frameMap, "filename"),
 		AbsPath:         stringField(frameMap, "abs_path"),
 		Function:        stringField(frameMap, "function"),
+		RawFunction:     stringField(frameMap, "raw_function"),
 		Package:         truncateUTF8(stringField(frameMap, "package"), MaxFramePackageLength),
 		InstructionAddr: instructionAddr,
 		AddrMode:        addrMode,
