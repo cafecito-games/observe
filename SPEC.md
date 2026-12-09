@@ -267,7 +267,7 @@ Declarative rules in `observe.yaml` evaluated on `alerts.eval_interval` (default
 - Rule types: `metric_threshold` (with optional `group_by`), `log_rate`, `new_issue`, and `absence` (dead-man's switch).
 - State machine: `ok -> pending -> firing -> ok`, honoring `for`, `repeat_interval`, and `notify_resolved`, persisted in `meta.db`.
 - `VoxNotifier` posts color-coded Discord embeds with a triage CLI command and mention suppression by default, using the `vox` client library (`github.com/cafecito-games/vox/pkg/vox`). Webhook mode uses its `WebhookClient`, bot mode its HTTP-only `BotClient`; neither opens a Discord Gateway session nor executes a subprocess, so both work in the distroless image.
-- Embeds are clipped to Discord's documented limits and markdown in field values is escaped, because summaries and group keys carry untrusted telemetry such as captured issue titles and label values.
+- Embeds are clipped to Discord's documented limits and markdown is escaped in every embed text slot, because summaries and group keys carry untrusted telemetry such as captured issue titles and label values. The alert time is delivered as Discord's native embed timestamp.
 - Discord credentials are resolved and validated when notifiers are built at startup, so a bad webhook URL, a missing bot token, or an unsupported mode refuses to boot instead of failing on every notification once an alert finally fires.
 
 ---

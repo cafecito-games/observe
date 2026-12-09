@@ -43,8 +43,8 @@ surface before the deployment is live rather than on every notification once an 
 > [`vox` client library](https://github.com/cafecito-games/vox), so no `vox` binary needs to be
 > installed and alerting works unchanged in the distroless container image. Bot mode is HTTP-only
 > and never opens a Discord Gateway session. Embeds are clipped to Discord's documented limits and
-> markdown in field values is escaped, because alert summaries and group keys carry untrusted
-> telemetry such as captured issue titles and metric label values.
+> markdown is escaped in every embed text slot, because alert summaries and group keys carry
+> untrusted telemetry such as captured issue titles and metric label values.
 
 <!-- example-operator-config:start -->
 ```yaml

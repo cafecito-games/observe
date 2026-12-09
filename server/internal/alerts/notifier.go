@@ -339,8 +339,8 @@ func buildDiscordMessage(event Notification) voxclient.Message {
 		})
 	}
 
-	timestamp := event.Timestamp
-	if timestamp.IsZero() {
+	timestamp := event.Timestamp.UTC()
+	if event.Timestamp.IsZero() {
 		timestamp = time.Now().UTC()
 	}
 
@@ -348,15 +348,14 @@ func buildDiscordMessage(event Notification) voxclient.Message {
 		Embeds: []voxclient.Embed{
 			{
 				Title: embedTitle(transition, severity, event.RuleID),
-				// vox's EscapeFields option covers field names and values but not
-				// the description, and summaries interpolate untrusted telemetry
-				// such as captured issue titles, so escape it here.
-				Description: voxclient.EscapeMarkdown(event.Summary),
+				// Summaries and group keys interpolate untrusted telemetry such as
+				// captured issue titles and metric label values. EscapeFields covers
+				// every embed text slot, so no slot is escaped again here.
+				Description: event.Summary,
 				Color:       embedColor(transition, severity),
 				Fields:      fields,
-				Footer: &voxclient.EmbedFooter{
-					Text: fmt.Sprintf("Observe Alerts · %s", timestamp.UTC().Format(time.RFC3339)),
-				},
+				Timestamp:   &timestamp,
+				Footer:      &voxclient.EmbedFooter{Text: "Observe Alerts"},
 			},
 		},
 		AllowedMentions: &voxclient.AllowedMentions{
