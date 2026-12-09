@@ -5,8 +5,11 @@ import Foundation
 import ObserveKit
 
 extension IssueDetailStore {
-    /// Opens the File GitHub Issue confirmation sheet.
+    /// Opens the File GitHub Issue confirmation sheet when no status mutation is in flight.
     public func presentFileGitHubIssueSheet() {
+        guard !isMutatingStatus else {
+            return
+        }
         fileGitHubIssuePresentationID = UUID()
         isPresentingFileGitHubIssueSheet = true
     }
@@ -38,17 +41,20 @@ extension IssueDetailStore {
     }
 
     /// Immediately attaches a newly filed GitHub issue link to the loaded detail state so the UI
-    /// updates without waiting for a secondary fetch.
+    /// updates without waiting for a secondary fetch, while preserving the server-confirmed
+    /// ``lastConfirmedIssue`` baseline if an optimistic status mutation is in flight.
     public func recordFiledGitHubIssue(_ link: ObserveIssueGitHubLink) {
         guard case .loaded(let currentDetail) = state else {
             return
         }
-        var updatedLinks = currentDetail.issue.gitHubIssues
-        if !updatedLinks.contains(where: { $0.id == link.id || $0.reference == link.reference }) {
-            updatedLinks.append(link)
-        }
+        let updatedLinks = Self.appendingGitHubLink(link, to: currentDetail.issue.gitHubIssues)
         let updatedIssue = Self.issueWithGitHubIssues(currentDetail.issue, gitHubIssues: updatedLinks)
-        lastConfirmedIssue = updatedIssue
+        if let confirmed = lastConfirmedIssue {
+            let confirmedLinks = Self.appendingGitHubLink(link, to: confirmed.gitHubIssues)
+            lastConfirmedIssue = Self.issueWithGitHubIssues(confirmed, gitHubIssues: confirmedLinks)
+        } else if pendingMutationTargetStatus == nil {
+            lastConfirmedIssue = updatedIssue
+        }
         state = .loaded(IssueDetail(issue: updatedIssue, events: currentDetail.events))
         onGitHubLinksUpdated?(updatedLinks)
     }
@@ -57,16 +63,36 @@ extension IssueDetailStore {
     /// server-confirmed linked GitHub issues.
     public func applyRefreshedDetailFromConflict(_ refreshedDetail: IssueDetail) {
         lastConfirmedIssue = refreshedDetail.issue
-        state = .loaded(refreshedDetail)
+        let reconciledDetail: IssueDetail
+        if let pendingStatus = pendingMutationTargetStatus {
+            reconciledDetail = IssueDetail(
+                issue: Self.issueWithStatus(refreshedDetail.issue, status: pendingStatus),
+                events: refreshedDetail.events
+            )
+        } else {
+            reconciledDetail = refreshedDetail
+        }
+        state = .loaded(reconciledDetail)
         eventRateSeries = IssueEventRateBuilder.build24HourSeries(
-            from: refreshedDetail.events,
-            level: refreshedDetail.issue.level,
+            from: reconciledDetail.events,
+            level: reconciledDetail.issue.level,
             referenceDate: now(),
             calendar: calendar
         )
         if !refreshedDetail.issue.gitHubIssues.isEmpty {
             onGitHubLinksUpdated?(refreshedDetail.issue.gitHubIssues)
         }
+    }
+
+    private static func appendingGitHubLink(
+        _ link: ObserveIssueGitHubLink,
+        to existingLinks: [ObserveIssueGitHubLink]
+    ) -> [ObserveIssueGitHubLink] {
+        var updatedLinks = existingLinks
+        if !updatedLinks.contains(where: { $0.id == link.id || $0.reference == link.reference }) {
+            updatedLinks.append(link)
+        }
+        return updatedLinks
     }
 
     internal static func issueWithGitHubIssues(

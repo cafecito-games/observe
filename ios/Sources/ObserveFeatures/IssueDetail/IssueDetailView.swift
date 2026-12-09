@@ -127,6 +127,7 @@ public struct IssueDetailView: View {
 
                 IssueDetailGitHubSectionView(
                     actionState: store.gitHubActionState,
+                    isMutatingStatus: store.isMutatingStatus,
                     onFileGitHubIssue: {
                         store.presentFileGitHubIssueSheet()
                     }

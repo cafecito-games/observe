@@ -17,6 +17,7 @@ public enum IssueGitHubActionState: Sendable, Hashable {
 @MainActor
 internal struct IssueDetailGitHubSectionView: View {
     let actionState: IssueGitHubActionState
+    let isMutatingStatus: Bool
     let onFileGitHubIssue: () -> Void
 
     var body: some View {
@@ -129,6 +130,8 @@ internal struct IssueDetailGitHubSectionView: View {
             .clipShape(RoundedRectangle(cornerRadius: ObserveRadius.md, style: .continuous))
         }
         .buttonStyle(.plain)
+        .disabled(isMutatingStatus)
+        .opacity(isMutatingStatus ? 0.65 : 1)
         .accessibilityLabel("File GitHub issue")
     }
 }
