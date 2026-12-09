@@ -4,7 +4,7 @@
 import Foundation
 import ObserveKit
 
-/// Convenience test harness holding all ten hand-written fake services alongside a typed
+/// Convenience test harness holding all hand-written fake services alongside a typed
 /// ``ObserveServiceContainer`` view for injecting into stores and app shells.
 public struct FakeObserveServices: Sendable {
     public let alerts: FakeAlertService
@@ -14,6 +14,7 @@ public struct FakeObserveServices: Sendable {
     public let traces: FakeTraceService
     public let sessions: FakeSessionService
     public let system: FakeSystemService
+    public let dashboards: FakeDashboardService
     public let enrollment: FakeEnrollmentService
     public let push: FakePushRegistrationService
     public let github: FakeGitHubIntegrationService
@@ -26,6 +27,7 @@ public struct FakeObserveServices: Sendable {
         traces: FakeTraceService = FakeTraceService(),
         sessions: FakeSessionService = FakeSessionService(),
         system: FakeSystemService = FakeSystemService(),
+        dashboards: FakeDashboardService = FakeDashboardService(),
         enrollment: FakeEnrollmentService = FakeEnrollmentService(),
         push: FakePushRegistrationService = FakePushRegistrationService(),
         github: FakeGitHubIntegrationService = FakeGitHubIntegrationService()
@@ -37,6 +39,7 @@ public struct FakeObserveServices: Sendable {
         self.traces = traces
         self.sessions = sessions
         self.system = system
+        self.dashboards = dashboards
         self.enrollment = enrollment
         self.push = push
         self.github = github
@@ -52,6 +55,7 @@ public struct FakeObserveServices: Sendable {
             traces: try .populated(delay: delay),
             sessions: try .populated(delay: delay),
             system: try .populated(delay: delay),
+            dashboards: try .populated(delay: delay),
             enrollment: try .populated(delay: delay),
             push: .succeeding(delay: delay),
             github: .populated(delay: delay)
@@ -68,6 +72,7 @@ public struct FakeObserveServices: Sendable {
             traces: try .empty(delay: delay),
             sessions: try .empty(delay: delay),
             system: try .empty(delay: delay),
+            dashboards: try .empty(delay: delay),
             enrollment: .empty(delay: delay),
             push: .succeeding(delay: delay),
             github: .unconfigured(delay: delay)
@@ -84,6 +89,7 @@ public struct FakeObserveServices: Sendable {
             traces: .failing(with: error, delay: delay),
             sessions: .failing(with: error, delay: delay),
             system: .failing(with: error, delay: delay),
+            dashboards: .failing(with: error, delay: delay),
             enrollment: .failing(with: error, delay: delay),
             push: .failing(with: error, delay: delay),
             github: .failing(with: error, delay: delay)
@@ -100,13 +106,14 @@ public struct FakeObserveServices: Sendable {
             traces: traces,
             sessions: sessions,
             system: system,
+            dashboards: dashboards,
             enrollment: enrollment,
             push: push,
             github: github
         )
     }
 
-    /// Applies the same controllable delay strategy across all ten fakes.
+    /// Applies the same controllable delay strategy across all fakes.
     public func setDelay(_ delay: FakeDelay) {
         alerts.setDelay(delay)
         issues.setDelay(delay)
@@ -115,12 +122,13 @@ public struct FakeObserveServices: Sendable {
         traces.setDelay(delay)
         sessions.setDelay(delay)
         system.setDelay(delay)
+        dashboards.setDelay(delay)
         enrollment.setDelay(delay)
         push.setDelay(delay)
         github.setDelay(delay)
     }
 
-    /// Clears recorded call histories on all ten fakes.
+    /// Clears recorded call histories on all fakes.
     public func resetRecordedCalls() {
         alerts.resetRecordedCalls()
         issues.resetRecordedCalls()
@@ -129,6 +137,7 @@ public struct FakeObserveServices: Sendable {
         traces.resetRecordedCalls()
         sessions.resetRecordedCalls()
         system.resetRecordedCalls()
+        dashboards.resetRecordedCalls()
         enrollment.resetRecordedCalls()
         push.resetRecordedCalls()
         github.resetRecordedCalls()

@@ -165,4 +165,26 @@ struct ContractFixturesTests {
             _ = try ObserveContractFixtures.rawData(named: "does_not_exist", variant: .populated)
         }
     }
+
+    @Test("All committed dashboard contract fixtures load and decode expected states")
+    func decodeDashboardFixtures() throws {
+        for name in ObserveContractFixtures.dashboardFixtureNames {
+            let data = try ObserveContractFixtures.rawDashboardData(named: name)
+            #expect(!data.isEmpty, "Dashboard fixture '\(name)' must be non-empty JSON")
+        }
+
+        let summaries = try ObserveContractFixtures.populatedDashboardSummaries()
+        #expect(summaries.count == 2)
+        #expect(try ObserveContractFixtures.emptyDashboardSummaries().isEmpty)
+
+        let complete = try ObserveContractFixtures.populatedDashboardRecord()
+        #expect(complete.name == "checkout-health")
+        #expect(complete.document.widgetCount == 16)
+
+        let unknownFields = try ObserveContractFixtures.dashboardRecordWithUnknownFields()
+        #expect(!unknownFields.document.unknownFields.isEmpty)
+
+        let unknownWidget = try ObserveContractFixtures.dashboardRecordWithUnknownWidgetType()
+        #expect(unknownWidget.document.sections[0].rows[0].widgets[1].rawType == "service_topology")
+    }
 }

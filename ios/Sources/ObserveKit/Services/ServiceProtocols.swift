@@ -122,6 +122,19 @@ public protocol SystemService: CacheInvalidatingService {
     func fetchProjects() async throws -> [ProjectSummary]
 }
 
+/// Service interface for listing stored dashboard summaries and retrieving full lossless
+/// dashboard records (`GET /v1/dashboards`, `GET /v1/dashboards/{name}`).
+public protocol DashboardService: CacheInvalidatingService {
+    func listDashboards() async throws -> [DashboardSummary]
+    func getDashboard(name: String, expectedRevision: Int64?) async throws -> DashboardRecord
+}
+
+extension DashboardService {
+    public func getDashboard(name: String) async throws -> DashboardRecord {
+        try await getDashboard(name: name, expectedRevision: nil)
+    }
+}
+
 /// Service interface for redeeming single-use device enrollment codes (`POST /v1/enroll/claim`).
 public protocol EnrollmentService: Sendable {
     func claimEnrollment(code: String, displayName: String) async throws -> EnrollmentClaim

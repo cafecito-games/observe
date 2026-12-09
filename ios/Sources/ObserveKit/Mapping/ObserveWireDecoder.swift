@@ -150,6 +150,33 @@ public enum ObserveWireDecoder: Sendable {
         )
     }
 
+    public static func decodeDashboardSummaries(from data: Data) throws -> [DashboardSummary] {
+        try decodeAndMap(
+            data,
+            as: Components.Schemas.DashboardListResponse.self,
+            transform: DomainMapper.mapDashboardSummaries
+        )
+    }
+
+    public static func decodeDashboardRecord(
+        from data: Data,
+        expectedName: String? = nil,
+        maxBytes: Int = DashboardDecoder.defaultMaxResponseBytes
+    ) throws -> DashboardRecord {
+        try DashboardDecoder.decodeRecord(
+            from: data,
+            expectedName: expectedName,
+            maxBytes: maxBytes
+        )
+    }
+
+    public static func decodeDashboardDocument(
+        from data: Data,
+        maxBytes: Int = DashboardDecoder.defaultMaxResponseBytes
+    ) throws -> DashboardDocument {
+        try DashboardDecoder.decodeDocument(from: data, maxBytes: maxBytes)
+    }
+
     internal static func makeJSONDecoder() -> JSONDecoder {
         let decoder = JSONDecoder()
         let transcoder = ObserveDateTranscoder()

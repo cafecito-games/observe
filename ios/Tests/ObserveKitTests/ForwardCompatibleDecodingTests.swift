@@ -77,6 +77,26 @@ struct ForwardCompatibleDecodingTests {
         #expect(preview.sections[0].key == "stack_trace")
         #expect(preview.redactionsApplied == 2)
     }
+
+    @Test("Decodes DashboardRecord with unknown additive fields and unknown widget types losslessly")
+    func decodesDashboardRecordWithUnknownFieldsAndWidgetTypes() throws {
+        let record = try ObserveWireDecoder.decodeDashboardRecord(
+            from: Data(ForwardCompatiblePayloads.dashboardRecordJSON.utf8)
+        )
+        #expect(record.name == "fwd-board")
+        #expect(record.unknownFields["future_record_flag"] == .bool(true))
+        #expect(record.document.unknownFields["future_theme"] == .string("midnight"))
+        let widgets = record.document.sections[0].rows[0].widgets
+        #expect(widgets.count == 2)
+        #expect(widgets[0].kind == .known(.stat))
+        #expect(widgets[0].unknownFields["future_sparkline_fill"] == .string("gradient"))
+        if case .unsupported(let widgetType, let rawObject) = widgets[1].kind {
+            #expect(widgetType == "flamegraph_v2")
+            #expect(rawObject["sample_rate"] == .integer(100))
+        } else {
+            Issue.record("Expected unsupported widget kind for unknown widget type")
+        }
+    }
 }
 
 private enum ForwardCompatiblePayloads {
@@ -287,6 +307,48 @@ private enum ForwardCompatiblePayloads {
             "follow_up_commands": [],
             "redactions_applied": 2,
             "future_bundle_meta": {"generator": "v2"}
+          }
+        }
+        """#
+
+    static let dashboardRecordJSON = #"""
+        {
+          "name": "fwd-board",
+          "revision": 2,
+          "created_at": "2026-12-08T10:00:00Z",
+          "updated_at": "2026-12-09T12:00:00Z",
+          "updated_by": "cli",
+          "future_record_flag": true,
+          "document": {
+            "version": 2,
+            "dashboard": "fwd-board",
+            "title": "Forward Board",
+            "future_theme": "midnight",
+            "sections": [
+              {
+                "id": "overview",
+                "title": "Overview",
+                "rows": [
+                  {
+                    "height": "compact",
+                    "widgets": [
+                      {
+                        "type": "stat",
+                        "title": "Latency",
+                        "metric": "api.latency",
+                        "future_sparkline_fill": "gradient"
+                      },
+                      {
+                        "type": "flamegraph_v2",
+                        "title": "CPU Profile",
+                        "span": 6,
+                        "sample_rate": 100
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
           }
         }
         """#

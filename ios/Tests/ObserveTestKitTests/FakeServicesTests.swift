@@ -155,6 +155,7 @@ struct FakeServicesTests {
 
         #expect(try await container.system.fetchProjects().isEmpty)
         #expect(try await container.system.fetchServerStats().partitions.isEmpty)
+        #expect(try await container.dashboards.listDashboards().isEmpty)
 
         let emptyClaim = try await container.enrollment.claimEnrollment(code: "c", displayName: "d")
         #expect(emptyClaim.grants.isEmpty)
@@ -280,6 +281,46 @@ struct FakeServicesTests {
         await #expect(throws: expectedError) { _ = try await container.system.fetchProjects() }
         await #expect(throws: expectedError) {
             _ = try await container.enrollment.claimEnrollment(code: "c1", displayName: "Phone")
+        }
+    }
+}
+
+@Suite("Fake Dashboard Service")
+struct FakeDashboardServiceTests {
+    @Test("FakeDashboardService supports populated, empty, failing, recording, and invalidation flows")
+    func fakeDashboardServiceEndToEnd() async throws {
+        let fakes = try FakeObserveServices.populated()
+        let container = fakes.container
+
+        let summaries = try await container.dashboards.listDashboards()
+        #expect(summaries.count == 2)
+        #expect(fakes.dashboards.listDashboardsCallCount == 1)
+
+        let record = try await container.dashboards.getDashboard(name: "checkout-health", expectedRevision: 3)
+        #expect(record.name == "checkout-health")
+        #expect(
+            fakes.dashboards.recordedRecordRequests == [
+                FakeDashboardService.RecordRequest(name: "checkout-health", expectedRevision: 3)
+            ]
+        )
+
+        await container.invalidateAllCaches()
+        #expect(fakes.dashboards.invalidateCacheCallCount == 1)
+
+        fakes.resetRecordedCalls()
+        #expect(fakes.dashboards.invalidateCacheCallCount == 0)
+        #expect(fakes.dashboards.listDashboardsCallCount == 0)
+        #expect(fakes.dashboards.getDashboardCallCount == 0)
+
+        let emptyFakes = try FakeObserveServices.empty()
+        #expect(try await emptyFakes.container.dashboards.listDashboards().isEmpty)
+
+        let failing = FakeObserveServices.failing(with: .unauthorized(statusCode: 401, message: "revoked"))
+        await #expect(throws: ObserveError.unauthorized(statusCode: 401, message: "revoked")) {
+            _ = try await failing.container.dashboards.listDashboards()
+        }
+        await #expect(throws: ObserveError.unauthorized(statusCode: 401, message: "revoked")) {
+            _ = try await failing.container.dashboards.getDashboard(name: "checkout-health", expectedRevision: 3)
         }
     }
 }

@@ -51,7 +51,8 @@ let package = Package(
             name: "ObserveTestKit",
             dependencies: ["ObserveKit"],
             resources: [
-                .copy("Fixtures")
+                .copy("Fixtures"),
+                .copy("DashboardFixtures"),
             ]
         ),
         .testTarget(

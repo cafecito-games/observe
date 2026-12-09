@@ -1,0 +1,294 @@
+// Copyright (c) 2026 Cafecito Games LLC
+// SPDX-License-Identifier: MIT
+
+import Foundation
+
+/// Positional identity of a widget inside a dashboard document (`section ID + row index + widget index`).
+///
+/// Dashboard documents intentionally omit server-assigned widget IDs; wire identity is strictly positional.
+public struct DashboardWidgetPosition: Sendable, Hashable, Identifiable, CustomStringConvertible {
+    public let sectionID: String
+    public let rowIndex: Int
+    public let widgetIndex: Int
+
+    public var id: String {
+        "\(sectionID):\(rowIndex):\(widgetIndex)"
+    }
+
+    public var description: String {
+        id
+    }
+
+    public init(sectionID: String, rowIndex: Int, widgetIndex: Int) {
+        self.sectionID = sectionID
+        self.rowIndex = rowIndex
+        self.widgetIndex = widgetIndex
+    }
+}
+
+/// Canonical version-1 dashboard widget visualization types.
+public enum DashboardWidgetType: String, Sendable, Hashable, CaseIterable, Codable {
+    case stat
+    case meter
+    case alertStatus = "alert_status"
+    case sessionHealth = "session_health"
+    case timeseries
+    case quantileBand = "quantile_band"
+    case stackedArea = "stacked_area"
+    case logVolume = "log_volume"
+    case bar
+    case heatmap
+    case histogram
+    case issueList = "issue_list"
+    case alertList = "alert_list"
+    case logStream = "log_stream"
+    case transactions
+    case note
+}
+
+/// Forward-compatible widget kind separating recognized version-1 widget types from
+/// unrecognized future widget types whose raw JSON object is preserved verbatim.
+public enum DashboardWidgetKind: Sendable, Hashable {
+    case known(DashboardWidgetType)
+    case unsupported(type: String, rawObject: [String: JSONValue])
+
+    /// Wire type string for both recognized and unrecognized widgets.
+    public var rawType: String {
+        switch self {
+        case .known(let widgetType):
+            return widgetType.rawValue
+        case .unsupported(let type, _):
+            return type
+        }
+    }
+
+    /// Recognized version-1 widget type, or `nil` for `.unsupported`.
+    public var knownType: DashboardWidgetType? {
+        if case .known(let widgetType) = self {
+            return widgetType
+        }
+        return nil
+    }
+}
+
+/// Selects whether a scalar formula widget aggregates each operand before evaluating the formula
+/// (`.before`, default) or evaluates the formula per bucket before aggregating (`.after`).
+public enum DashboardAggregationOrder: String, Sendable, Hashable, CaseIterable, Codable {
+    case before
+    case after
+}
+
+/// Supported comparison periods for stat widgets.
+public enum DashboardCompareMode: String, Sendable, Hashable, CaseIterable, Codable {
+    case previousWindow = "previous_window"
+}
+
+/// Supported issue sort orders for `issue_list` widgets.
+public enum DashboardIssueOrderBy: String, Sendable, Hashable, CaseIterable, Codable {
+    case events
+    case lastSeen = "last_seen"
+    case firstSeen = "first_seen"
+}
+
+/// Comparison operator for horizontal reference lines on time-series charts.
+public enum DashboardThresholdOperator: String, Sendable, Hashable, CaseIterable, Codable {
+    case greaterThan = ">"
+    case greaterThanOrEqual = ">="
+    case lessThan = "<"
+    case lessThanOrEqual = "<="
+    case equal = "=="
+}
+
+/// Severity-based colouring thresholds for stat, meter, and bar widgets.
+public struct DashboardColourThresholds: Sendable, Hashable {
+    public let warnAbove: Double?
+    public let criticalAbove: Double?
+    public let warnBelow: Double?
+    public let criticalBelow: Double?
+    public let unknownFields: [String: JSONValue]
+
+    public init(
+        warnAbove: Double? = nil,
+        criticalAbove: Double? = nil,
+        warnBelow: Double? = nil,
+        criticalBelow: Double? = nil,
+        unknownFields: [String: JSONValue] = [:]
+    ) {
+        self.warnAbove = warnAbove
+        self.criticalAbove = criticalAbove
+        self.warnBelow = warnBelow
+        self.criticalBelow = criticalBelow
+        self.unknownFields = unknownFields
+    }
+}
+
+/// Horizontal reference threshold line rendered on time-series chart widgets.
+public struct DashboardThresholdRule: Sendable, Hashable {
+    public let op: DashboardThresholdOperator
+    public let value: Double
+    public let label: String?
+    public let unknownFields: [String: JSONValue]
+
+    public init(
+        op: DashboardThresholdOperator,
+        value: Double,
+        label: String? = nil,
+        unknownFields: [String: JSONValue] = [:]
+    ) {
+        self.op = op
+        self.value = value
+        self.label = label
+        self.unknownFields = unknownFields
+    }
+}
+
+/// Single visualization or informational tile inside a ``DashboardRow``.
+///
+/// Known version-1 fields are strongly typed for rendering while any unrecognized keys on known
+/// widgets remain intact in ``unknownFields``. Unrecognized widget types decode as
+/// ``DashboardWidgetKind/unsupported(type:rawObject:)`` with readable ``title``, ``span``,
+/// and positional ``position`` preserved.
+public struct DashboardWidget: Sendable, Hashable, Identifiable {
+    public var id: DashboardWidgetPosition {
+        position
+    }
+
+    public let position: DashboardWidgetPosition
+    public let kind: DashboardWidgetKind
+    public let title: String?
+    public let span: Int?
+
+    public let project: String?
+    public let range: String?
+
+    public let query: String?
+    public let formula: String?
+    public let source: DashboardQuerySource?
+    public let metric: String?
+    public let whereFilters: [String: String]
+    public let groupBy: [String]
+    public let top: Int?
+
+    public let aggregation: MetricAggregation?
+    public let aggregationOrder: DashboardAggregationOrder?
+    public let aggregations: [MetricAggregation]
+    public let step: String?
+    public let unit: String?
+    public let compare: DashboardCompareMode?
+    public let sparkline: Bool
+    public let colourBy: DashboardColourThresholds?
+    public let threshold: DashboardThresholdRule?
+    public let of: Double?
+
+    public let ruleset: String?
+    public let states: [AlertStatus]
+
+    public let levels: [LogLevel]
+    public let search: String?
+    public let status: IssueStatus?
+    public let level: EventLevel?
+    public let orderBy: DashboardIssueOrderBy?
+    public let service: String?
+    public let operation: String?
+    public let name: String?
+    public let minimumDurationMilliseconds: Double?
+    public let release: String?
+    public let environment: String?
+    public let limit: Int?
+
+    public let markdown: String?
+    /// Unrecognized keys retained verbatim on known widgets (or non-header keys on unsupported widgets).
+    public let unknownFields: [String: JSONValue]
+
+    /// Effective aggregation order, defaulting to `.before` when omitted.
+    public var effectiveAggregationOrder: DashboardAggregationOrder {
+        aggregationOrder ?? .before
+    }
+
+    /// Wire type string for this widget.
+    public var rawType: String {
+        kind.rawType
+    }
+
+    public init(
+        position: DashboardWidgetPosition,
+        kind: DashboardWidgetKind,
+        title: String? = nil,
+        span: Int? = nil,
+        project: String? = nil,
+        range: String? = nil,
+        query: String? = nil,
+        formula: String? = nil,
+        source: DashboardQuerySource? = nil,
+        metric: String? = nil,
+        whereFilters: [String: String] = [:],
+        groupBy: [String] = [],
+        top: Int? = nil,
+        aggregation: MetricAggregation? = nil,
+        aggregationOrder: DashboardAggregationOrder? = nil,
+        aggregations: [MetricAggregation] = [],
+        step: String? = nil,
+        unit: String? = nil,
+        compare: DashboardCompareMode? = nil,
+        sparkline: Bool = false,
+        colourBy: DashboardColourThresholds? = nil,
+        threshold: DashboardThresholdRule? = nil,
+        of: Double? = nil,
+        ruleset: String? = nil,
+        states: [AlertStatus] = [],
+        levels: [LogLevel] = [],
+        search: String? = nil,
+        status: IssueStatus? = nil,
+        level: EventLevel? = nil,
+        orderBy: DashboardIssueOrderBy? = nil,
+        service: String? = nil,
+        operation: String? = nil,
+        name: String? = nil,
+        minimumDurationMilliseconds: Double? = nil,
+        release: String? = nil,
+        environment: String? = nil,
+        limit: Int? = nil,
+        markdown: String? = nil,
+        unknownFields: [String: JSONValue] = [:]
+    ) {
+        self.position = position
+        self.kind = kind
+        self.title = title
+        self.span = span
+        self.project = project
+        self.range = range
+        self.query = query
+        self.formula = formula
+        self.source = source
+        self.metric = metric
+        self.whereFilters = whereFilters
+        self.groupBy = groupBy
+        self.top = top
+        self.aggregation = aggregation
+        self.aggregationOrder = aggregationOrder
+        self.aggregations = aggregations
+        self.step = step
+        self.unit = unit
+        self.compare = compare
+        self.sparkline = sparkline
+        self.colourBy = colourBy
+        self.threshold = threshold
+        self.of = of
+        self.ruleset = ruleset
+        self.states = states
+        self.levels = levels
+        self.search = search
+        self.status = status
+        self.level = level
+        self.orderBy = orderBy
+        self.service = service
+        self.operation = operation
+        self.name = name
+        self.minimumDurationMilliseconds = minimumDurationMilliseconds
+        self.release = release
+        self.environment = environment
+        self.limit = limit
+        self.markdown = markdown
+        self.unknownFields = unknownFields
+    }
+}

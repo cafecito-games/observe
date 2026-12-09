@@ -14,6 +14,7 @@ public struct ObserveServiceContainer: Sendable {
     public let traces: any TraceService
     public let sessions: any SessionService
     public let system: any SystemService
+    public let dashboards: any DashboardService
     public let enrollment: any EnrollmentService
     public let push: any PushRegistrationService
     public let github: any GitHubIntegrationService
@@ -26,6 +27,7 @@ public struct ObserveServiceContainer: Sendable {
         traces: any TraceService,
         sessions: any SessionService,
         system: any SystemService,
+        dashboards: any DashboardService,
         enrollment: any EnrollmentService,
         push: any PushRegistrationService,
         github: any GitHubIntegrationService
@@ -37,6 +39,7 @@ public struct ObserveServiceContainer: Sendable {
         self.traces = traces
         self.sessions = sessions
         self.system = system
+        self.dashboards = dashboards
         self.enrollment = enrollment
         self.push = push
         self.github = github
@@ -49,11 +52,7 @@ public struct ObserveServiceContainer: Sendable {
         now: @escaping ObserveClock = { Date() }
     ) -> ObserveServiceContainer {
         ObserveServiceContainer(
-            alerts: LiveAlertService(
-                client: client,
-                alertsTTL: cacheConfiguration.alertsTTL,
-                now: now
-            ),
+            alerts: LiveAlertService(client: client, alertsTTL: cacheConfiguration.alertsTTL, now: now),
             issues: LiveIssueService(
                 client: client,
                 issueListTTL: cacheConfiguration.issueListTTL,
@@ -61,11 +60,7 @@ public struct ObserveServiceContainer: Sendable {
                 eventTTL: cacheConfiguration.eventTTL,
                 now: now
             ),
-            logs: LiveLogService(
-                client: client,
-                logsTTL: cacheConfiguration.logsTTL,
-                now: now
-            ),
+            logs: LiveLogService(client: client, logsTTL: cacheConfiguration.logsTTL, now: now),
             metrics: LiveMetricService(
                 client: client,
                 metricNamesTTL: cacheConfiguration.metricNamesTTL,
@@ -92,6 +87,12 @@ public struct ObserveServiceContainer: Sendable {
                 healthTTL: cacheConfiguration.healthTTL,
                 now: now
             ),
+            dashboards: LiveDashboardService(
+                client: client,
+                dashboardListTTL: cacheConfiguration.dashboardListTTL,
+                dashboardRecordTTL: cacheConfiguration.dashboardRecordTTL,
+                now: now
+            ),
             enrollment: LiveEnrollmentService(client: client),
             push: LivePushRegistrationService(client: client),
             github: LiveGitHubIntegrationService(client: client)
@@ -107,5 +108,6 @@ public struct ObserveServiceContainer: Sendable {
         await traces.invalidateCache()
         await sessions.invalidateCache()
         await system.invalidateCache()
+        await dashboards.invalidateCache()
     }
 }

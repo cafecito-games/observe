@@ -1,0 +1,13 @@
+{
+  "name": "checkout-health",
+  "revision": 2,
+  "created_at": "2026-12-08T10:00:00Z",
+  "updated_at": "2026-12-09T19:20:00Z",
+  "updated_by": "cli-admin",
+  "document": {
+    "version": 1,
+    "dashboard": "payments-health",
+    "title": "Mismatched dashboard",
+    "sections": []
+  }
+}

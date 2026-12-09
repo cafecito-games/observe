@@ -116,6 +116,35 @@ struct ObserveKitPublicAPITests {
         Self.requireSendable(ObserveCreateGitHubIssueResult.self)
     }
 
+    @Test("Dashboard domain models, decoder, and live service are public and Sendable")
+    func dashboardModelsArePublicAndSendable() {
+        Self.requireSendable(DashboardSource.self)
+        Self.requireSendable(DashboardVariableSource.self)
+        Self.requireSendable(DashboardAlertTakeoverLevel.self)
+        Self.requireSendable(DashboardQuerySource.self)
+        Self.requireSendable(DashboardRowHeight.self)
+        Self.requireSendable(DashboardSummary.self)
+        Self.requireSendable(DashboardRecord.self)
+        Self.requireSendable(DashboardDocument.self)
+        Self.requireSendable(DashboardVariable.self)
+        Self.requireSendable(DashboardGlanceConfig.self)
+        Self.requireSendable(DashboardNamedQuery.self)
+        Self.requireSendable(DashboardSection.self)
+        Self.requireSendable(DashboardRow.self)
+        Self.requireSendable(DashboardWidgetPosition.self)
+        Self.requireSendable(DashboardWidgetType.self)
+        Self.requireSendable(DashboardWidgetKind.self)
+        Self.requireSendable(DashboardAggregationOrder.self)
+        Self.requireSendable(DashboardCompareMode.self)
+        Self.requireSendable(DashboardIssueOrderBy.self)
+        Self.requireSendable(DashboardThresholdOperator.self)
+        Self.requireSendable(DashboardColourThresholds.self)
+        Self.requireSendable(DashboardThresholdRule.self)
+        Self.requireSendable(DashboardWidget.self)
+        Self.requireSendable(DashboardDecoder.self)
+        Self.requireSendable(LiveDashboardService.self)
+    }
+
     @Test("EnrollmentClaim redacts full bearer token in description and debugDescription")
     func enrollmentClaimRedactsSecretToken() {
         let secretToken = "obs_dev_super_secret_token_value_123456"
