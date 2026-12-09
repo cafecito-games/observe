@@ -135,3 +135,42 @@ func TestLegacyPartitionEventsMigrationAndIndexCreation(t *testing.T) {
 	require.Len(t, newEvent.ResolvedExceptions[0].Frames, 1)
 	assert.Equal(t, "Player::tick()", newEvent.ResolvedExceptions[0].Frames[0].Function)
 }
+
+func TestNewPartitionInitializationRefreshesPrematureReader(t *testing.T) {
+	t.Parallel()
+
+	store := openTestStore(t, nil)
+	eventTime := time.Date(2026, 12, 9, 13, 0, 0, 0, time.UTC)
+	day := eventTime.Format(dayLayout)
+
+	// Reproduce the creation window where a query notices the SQLite file after
+	// openWriterDB creates it but before getOrOpenWritePartition installs the
+	// schema. The cached reader therefore initially treats it as a legacy
+	// partition without symbolication columns.
+	emptyDB, err := openWriterDB(store.partitionPath(day))
+	require.NoError(t, err)
+	require.NoError(t, emptyDB.Close())
+
+	prematureReader, err := store.getOrOpenReadPartition(day)
+	require.NoError(t, err)
+	require.False(t, prematureReader.hasSymbolicationCols)
+
+	require.NoError(t, store.Ingest(context.Background(), &model.DecodedEnvelope{
+		ProjectID: "1",
+		Events: []model.EventRecord{{
+			EventID:             "new-partition-event",
+			GroupID:             "new-partition-group",
+			Timestamp:           eventTime,
+			ProjectID:           "1",
+			Level:               "fatal",
+			Title:               "Native Crash",
+			RawPayload:          json.RawMessage(`{"event_id":"new-partition-event"}`),
+			SymbolicationStatus: model.SymbolicationStatusSymbolicated,
+		}},
+	}))
+	require.NoError(t, store.Flush(context.Background()))
+
+	event, err := store.GetEvent(context.Background(), "new-partition-event")
+	require.NoError(t, err)
+	assert.Equal(t, model.SymbolicationStatusSymbolicated, event.SymbolicationStatus)
+}

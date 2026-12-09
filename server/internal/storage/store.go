@@ -536,14 +536,17 @@ func (s *Store) getOrOpenWritePartition(day string) (*sql.DB, error) {
 		_ = db.Close()
 		return nil, fmt.Errorf("initialize partition schema for %q: %w", day, err)
 	}
-	migrated, err := ensureEventSymbolicationColumns(db)
+	_, err = ensureEventSymbolicationColumns(db)
 	if err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("migrate partition events schema for %q: %w", day, err)
 	}
-	if migrated {
-		_ = s.closeReadPartition(day)
-	}
+	// A query can observe the SQLite file after openWriterDB creates it but
+	// before the schema above is installed. Always discard any cached reader so
+	// its schema capabilities are detected again after initialization, even for
+	// a brand-new partition where ensureEventSymbolicationColumns had nothing to
+	// migrate.
+	_ = s.closeReadPartition(day)
 	s.writeDBs[day] = db
 	return db, nil
 }
