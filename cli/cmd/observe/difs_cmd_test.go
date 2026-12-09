@@ -53,6 +53,9 @@ type fakeDifsServer struct {
 	mu                 sync.Mutex
 	expectedToken      string
 	archiveConfigured  bool
+	listFailCode       int
+	lastListDebugID    string
+	lastListLimit      string
 	presignPutFailCode int
 	presignGetFailCode int
 	uploadFailByID     map[string]struct {
@@ -162,12 +165,25 @@ func newFakeDifsServer(t *testing.T, token string) *fakeDifsServer {
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/debug-files":
 			fake.mu.Lock()
+			listFailCode := fake.listFailCode
+			debugIDFilter := strings.TrimSpace(r.URL.Query().Get("debug_id"))
+			fake.lastListDebugID = debugIDFilter
+			fake.lastListLimit = strings.TrimSpace(r.URL.Query().Get("limit"))
 			projectFilter := r.URL.Query().Get("project")
 			releaseFilter := r.URL.Query().Get("release")
 			kindFilter := r.URL.Query().Get("object_kind")
 			archFilter := r.URL.Query().Get("arch")
+			if listFailCode != 0 {
+				fake.mu.Unlock()
+				w.WriteHeader(listFailCode)
+				_ = json.NewEncoder(w).Encode(map[string]any{"detail": "debug file metadata lookup failed"})
+				return
+			}
 			list := make([]client.DebugFile, 0, len(fake.files))
 			for _, item := range fake.files {
+				if debugIDFilter != "" && !strings.EqualFold(item.DebugID, debugIDFilter) {
+					continue
+				}
 				if projectFilter != "" && item.ProjectID != projectFilter {
 					continue
 				}
@@ -614,6 +630,31 @@ func TestDifsUploadFailClosedMatrix(t *testing.T) {
 		assert.Equal(t, 1, fake.storagePutCount, "good object in batch must still complete")
 	})
 
+	t.Run("partial batch continues remaining targets when OpenTarget fails", func(t *testing.T) {
+		fake := newFakeDifsServer(t, token)
+		goodELF := symbolicFixturePath(t, "elf", "libsample.so")
+		badELF := symbolicFixturePath(t, "elf", "no_build_id.so")
+
+		code, stdout, stderr := execDifsCLI(t, "", nil,
+			"--url", fake.apiServer.URL,
+			"--token", token,
+			"difs", "upload",
+			"--project", "uzir",
+			"--json",
+			goodELF,
+			badELF,
+		)
+		assert.Equal(t, exitCodeFailure, code, "partial batch must never exit 0")
+		assert.NotEmpty(t, stderr)
+
+		var summary difsUploadSummary
+		require.NoError(t, json.Unmarshal([]byte(stdout), &summary))
+		assert.Equal(t, 2, summary.Total)
+		assert.Equal(t, 1, summary.Uploaded)
+		assert.Equal(t, 1, summary.Failed)
+		assert.Equal(t, 1, fake.storagePutCount, "good target must still complete when another target fails OpenTarget")
+	})
+
 	t.Run("server 400 surfaces reason verbatim with no retry", func(t *testing.T) {
 		fake := newFakeDifsServer(t, token)
 		goodELF := symbolicFixturePath(t, "elf", "libsample.so")
@@ -800,6 +841,8 @@ func TestDifsRebuildCommand(t *testing.T) {
 	)
 	require.Equal(t, exitCodeOK, code, "stderr=%s stdout=%s", stderr, stdout)
 	assert.Contains(t, stderr, "Downloading archived original")
+	assert.Equal(t, debugID, fake.lastListDebugID, "rebuild must query exact debug_id filter")
+	assert.Equal(t, "1", fake.lastListLimit, "rebuild must query with limit=1")
 	assert.Equal(t, 1, fake.presignGetCount)
 	assert.Equal(t, 1, fake.storageGetCount)
 
@@ -809,6 +852,25 @@ func TestDifsRebuildCommand(t *testing.T) {
 	assert.Equal(t, "uzir-client", rebuildRes.ProjectID)
 	assert.True(t, rebuildRes.Replaced)
 	assert.Equal(t, int(symcache.FormatVersion), rebuildRes.SymcacheVersion)
+
+	// Rebuild fails fast on metadata lookup error without requesting presign-get or downloading.
+	fake.mu.Lock()
+	fake.listFailCode = http.StatusInternalServerError
+	fake.mu.Unlock()
+	code, stdout, stderr = execDifsCLI(t, "", nil,
+		"--url", fake.apiServer.URL,
+		"--token", token,
+		"difs", "rebuild",
+		debugID,
+	)
+	assert.Equal(t, exitCodeFailure, code)
+	assert.Empty(t, stdout)
+	assert.Contains(t, stderr, "debug file metadata lookup failed")
+	assert.Equal(t, 1, fake.presignGetCount, "must not request presign-get when metadata lookup fails")
+	assert.Equal(t, 1, fake.storageGetCount, "must not download archive when metadata lookup fails")
+	fake.mu.Lock()
+	fake.listFailCode = 0
+	fake.mu.Unlock()
 
 	// Rebuild for an unarchived debug ID fails closed naming the debug ID and instructing re-upload.
 	const unarchivedID = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
@@ -822,6 +884,7 @@ func TestDifsRebuildCommand(t *testing.T) {
 	assert.Empty(t, stdout)
 	assert.Contains(t, stderr, unarchivedID)
 	assert.Contains(t, stderr, "observe difs upload")
+	assert.Equal(t, 1, fake.presignGetCount, "must fail fast before presign-get when debug_id is missing and --project is unset")
 }
 
 func TestEventsResymbolicateCommand(t *testing.T) {

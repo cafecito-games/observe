@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -126,13 +127,15 @@ func (app *cliApp) newDifsUploadCommand() *cobra.Command {
 			release = strings.TrimSpace(release)
 
 			return app.withAuthenticatedBackend(cmd, func(backend cliBackend) error {
-				objects, err := symbolic.DiscoverPaths(args, symbolic.DiscoverOptions{})
+				targets, err := symbolic.DiscoverTargets(args, symbolic.DiscoverOptions{})
 				if err != nil {
 					return runtimeError(err)
 				}
-				defer closeSymbolicObjects(objects)
 
-				results := app.uploadDiscoveredObjects(cmd, backend, objects, project, release, jobs)
+				results := app.uploadDiscoveredTargets(cmd, backend, targets, project, release, jobs)
+				if len(results) == 0 {
+					return runtimeError(&symbolic.NoObjectsFoundError{Paths: args})
+				}
 
 				summary := difsUploadSummary{
 					Project: project,
@@ -179,15 +182,15 @@ func (app *cliApp) newDifsUploadCommand() *cobra.Command {
 	return cmd
 }
 
-func (app *cliApp) uploadDiscoveredObjects(
+func (app *cliApp) uploadDiscoveredTargets(
 	cmd *cobra.Command,
 	backend cliBackend,
-	objects []*symbolic.Object,
+	targets []symbolic.Target,
 	project string,
 	release string,
 	jobs int,
 ) []difsUploadItemResult {
-	results := make([]difsUploadItemResult, len(objects))
+	perTarget := make([][]difsUploadItemResult, len(targets))
 	stderrOut := cmd.ErrOrStderr()
 	var stderrMu sync.Mutex
 	logProgress := func(format string, args ...any) {
@@ -196,29 +199,62 @@ func (app *cliApp) uploadDiscoveredObjects(
 		_, _ = fmt.Fprintf(stderrOut, format+"\n", args...)
 	}
 
-	workerCount := min(jobs, len(objects))
+	workerCount := min(jobs, len(targets))
 	if workerCount <= 1 {
-		for index, object := range objects {
-			results[index] = app.uploadSingleObject(cmd.Context(), backend, object, project, release, logProgress)
+		for index, target := range targets {
+			perTarget[index] = app.uploadSingleTarget(cmd.Context(), backend, target, project, release, logProgress)
 		}
-		return results
+	} else {
+		indices := make(chan int, len(targets))
+		for index := range targets {
+			indices <- index
+		}
+		close(indices)
+
+		var waitGroup sync.WaitGroup
+		for range workerCount {
+			waitGroup.Go(func() {
+				for index := range indices {
+					perTarget[index] = app.uploadSingleTarget(cmd.Context(), backend, targets[index], project, release, logProgress)
+				}
+			})
+		}
+		waitGroup.Wait()
 	}
 
-	indices := make(chan int, len(objects))
-	for index := range objects {
-		indices <- index
+	results := make([]difsUploadItemResult, 0, len(targets))
+	for _, group := range perTarget {
+		results = append(results, group...)
 	}
-	close(indices)
+	return results
+}
 
-	var waitGroup sync.WaitGroup
-	for range workerCount {
-		waitGroup.Go(func() {
-			for index := range indices {
-				results[index] = app.uploadSingleObject(cmd.Context(), backend, objects[index], project, release, logProgress)
-			}
-		})
+func (app *cliApp) uploadSingleTarget(
+	ctx context.Context,
+	backend cliBackend,
+	target symbolic.Target,
+	project string,
+	release string,
+	logProgress func(format string, args ...any),
+) []difsUploadItemResult {
+	objects, err := symbolic.OpenTarget(target, symbolic.DiscoverOptions{})
+	if err != nil {
+		errMsg := fmt.Sprintf("open %s: %v", target.Path, err)
+		logProgress("  error: %s", errMsg)
+		return []difsUploadItemResult{{
+			Path:       target.Path,
+			ObjectName: filepath.Base(target.Path),
+			ObjectKind: target.ObjectKind.String(),
+			Status:     difUploadStatusFailed,
+			Error:      errMsg,
+		}}
 	}
-	waitGroup.Wait()
+	defer closeSymbolicObjects(objects)
+
+	results := make([]difsUploadItemResult, 0, len(objects))
+	for _, object := range objects {
+		results = append(results, app.uploadSingleObject(ctx, backend, object, project, release, logProgress))
+	}
 	return results
 }
 
@@ -497,17 +533,25 @@ func (app *cliApp) runDifsRebuild(
 	stderrOut := cmd.ErrOrStderr()
 
 	var existing *client.DebugFile
-	if listed, listErr := backend.ListDebugFiles(ctx, client.DebugFileQuery{
-		Project: projectOverride,
-		Limit:   1000,
-	}); listErr == nil {
-		for index := range listed {
-			if strings.EqualFold(listed[index].DebugID, debugID) {
-				match := listed[index]
-				existing = &match
-				break
-			}
+	listed, listErr := backend.ListDebugFiles(ctx, client.DebugFileQuery{
+		DebugID: debugID,
+		Limit:   1,
+	})
+	if listErr != nil {
+		return runtimeError(listErr)
+	}
+	for index := range listed {
+		if strings.EqualFold(listed[index].DebugID, debugID) {
+			match := listed[index]
+			existing = &match
+			break
 		}
+	}
+	if existing == nil && projectOverride == "" {
+		return runtimeError(fmt.Errorf(
+			"archived original for debug_id %s is unavailable (debug file not found on server): re-upload from local build artifacts with `observe difs upload`",
+			debugID,
+		))
 	}
 
 	presigned, err := backend.PresignGetDebugFile(ctx, debugID, 0)

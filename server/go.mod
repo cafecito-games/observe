@@ -3,8 +3,8 @@ module github.com/cafecito-games/observe/server
 go 1.26.12
 
 require (
-	github.com/cafecito-games/observe/sdk/go v0.4.1-0.20261209032721-2bd3f8103540
-	github.com/cafecito-games/observe/symbolic v0.0.0-20261209032721-2bd3f8103540
+	github.com/cafecito-games/observe/sdk/go v0.4.1-0.20261209035112-3587380a012d
+	github.com/cafecito-games/observe/symbolic v0.0.0-20261209035112-3587380a012d
 	github.com/coder/websocket v1.8.16
 	github.com/danielgtaylor/huma/v2 v2.40.0
 	github.com/getsentry/sentry-go v0.46.2
