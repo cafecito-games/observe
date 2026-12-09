@@ -147,6 +147,47 @@ func TestValidateNamedFormulas(t *testing.T) {
 			},
 		},
 		{
+			name: "transitive cycle reached through another formula",
+			mutate: func(board *Dashboard) {
+				board.Formulas = map[string]string{
+					"entry":  "second + total",
+					"second": "third + 1",
+					"third":  "second + 1",
+				}
+			},
+			expected: []expectedValidationError{
+				{field: "formulas.second", contains: "formula reference cycle: second -> third -> second"},
+			},
+		},
+		{
+			name: "formula depending on formula with unknown reference emits only root error",
+			mutate: func(board *Dashboard) {
+				board.Formulas = map[string]string{
+					"alpha": "zeta + total",
+					"zeta":  "missing + total",
+				}
+			},
+			expected: []expectedValidationError{
+				{field: "formulas.zeta", contains: `references undeclared query or formula "missing"`},
+			},
+		},
+		{
+			name: "diamond named formulas surface leaf step conflict",
+			mutate: func(board *Dashboard) {
+				board.Queries["slow"] = NamedQuery{Metric: "api.requests", Step: "5m"}
+				board.Formulas = map[string]string{
+					"shared": "errors / total",
+					"left":   "shared * 100",
+					"right":  "shared + slow",
+					"final":  "left + right",
+				}
+			},
+			expected: []expectedValidationError{
+				{field: "formulas.final", contains: "resolve to different steps"},
+				{field: "formulas.right", contains: "resolve to different steps"},
+			},
+		},
+		{
 			name: "operands resolve to different steps",
 			mutate: func(board *Dashboard) {
 				board.Queries["slow"] = NamedQuery{Metric: "api.requests", Step: "5m"}

@@ -1,8 +1,8 @@
 // Copyright (c) 2026 Cafecito Games LLC
 // SPDX-License-Identifier: MIT
 
-// Package formula parses and analyses the arithmetic expressions a dashboard
-// widget may carry over named queries, such as "errors / total * 100".
+// Package formula parses, compiles, and evaluates the arithmetic expressions a
+// dashboard widget may carry over named queries, such as "errors / total * 100".
 //
 // The grammar is deliberately small: the four arithmetic operators,
 // parentheses, decimal literals with optional exponent, and query names. It
@@ -22,7 +22,10 @@
 //     ones that can never produce a value.
 //   - walk.go: the iterative traversals, QueryRefs and HasDivision.
 //   - reserved.go: the identifiers reserved for future functions.
-//
-// Nothing here evaluates an expression against series data; that belongs to the
-// batch query endpoint, which consumes the tree this package produces.
+//   - graph.go: ClassifyRefs and ResolveGraph, the shared reference-graph,
+//     cycle-detection, topological-ordering, and leaf-expansion primitives.
+//   - compile.go: Compile and Program, compiling named formulas over declared
+//     leaf symbols.
+//   - eval.go: Scalar, Point, Series, and pure deterministic evaluation over
+//     scalars or aligned grouped and ungrouped series.
 package formula

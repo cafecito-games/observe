@@ -28,12 +28,21 @@ func (d Dashboard) validateFormulas(
 	}
 
 	names := slices.Sorted(maps.Keys(d.Formulas))
-	directFormulaRefs := make(map[string][]string, len(names))
+	leafSet := make(map[string]struct{}, len(queryMeta))
+	for queryName := range queryMeta {
+		leafSet[queryName] = struct{}{}
+	}
 
+	expressions := make(map[string]formula.Expr, len(names))
+	perFormulaErrors := make(map[string][]ValidationError, len(names))
 	for _, name := range names {
+		expressions[name] = nil
 		fieldPrefix := fmt.Sprintf("formulas.%s", name)
 		addFormulaError := func(message string) {
-			addError(ValidationError{Field: fieldPrefix, Message: message})
+			perFormulaErrors[name] = append(perFormulaErrors[name], ValidationError{
+				Field:   fieldPrefix,
+				Message: message,
+			})
 		}
 
 		switch {
@@ -63,20 +72,60 @@ func (d Dashboard) validateFormulas(
 			continue
 		}
 
-		_, referencedFormulas, resolved := classifyFormulaRefs(parsed, queryMeta, d.Formulas, addFormulaError)
-		directFormulaRefs[name] = referencedFormulas
-		formulaMeta[name] = parsedFormulaMeta{expression: parsed, usable: resolved}
+		expressions[name] = parsed
 	}
 
-	rejectFormulaCycles(names, directFormulaRefs, formulaMeta, addError)
+	graph := formula.ResolveGraph(expressions, leafSet)
+
+	for _, name := range names {
+		for _, validationErr := range perFormulaErrors[name] {
+			addError(validationErr)
+		}
+		parsed := expressions[name]
+		if parsed == nil {
+			continue
+		}
+		fieldPrefix := fmt.Sprintf("formulas.%s", name)
+		issues := graph.Issues[name]
+		reportFormulaRefIssues(issues, func(message string) {
+			addError(ValidationError{Field: fieldPrefix, Message: message})
+		})
+		formulaMeta[name] = parsedFormulaMeta{
+			expression: parsed,
+			usable:     len(issues) == 0 && !graph.Cyclic[name],
+		}
+	}
+
+	for _, cycle := range graph.Cycles {
+		addError(ValidationError{
+			Field:   fmt.Sprintf("formulas.%s", cycle[0]),
+			Message: fmt.Sprintf("formula reference cycle: %s", strings.Join(cycle, " -> ")),
+		})
+	}
+
+	for _, name := range graph.Order {
+		meta, exists := formulaMeta[name]
+		if !exists || !meta.usable {
+			continue
+		}
+		for _, referenced := range graph.DirectFormulas[name] {
+			referencedMeta, referencedExists := formulaMeta[referenced]
+			if !referencedExists || !referencedMeta.usable {
+				meta.usable = false
+				break
+			}
+		}
+		if meta.usable {
+			meta.leafQueries = graph.Leaves[name]
+		}
+		formulaMeta[name] = meta
+	}
 
 	for _, name := range names {
 		meta, exists := formulaMeta[name]
 		if !exists || !meta.usable {
 			continue
 		}
-		meta.leafQueries = expandFormulaLeaves(name, d.Formulas, queryMeta, formulaMeta)
-		formulaMeta[name] = meta
 
 		fieldPrefix := fmt.Sprintf("formulas.%s", name)
 		// A named formula has no widget, so only an explicitly declared step
@@ -95,115 +144,6 @@ func (d Dashboard) validateFormulas(
 	}
 
 	return formulaMeta
-}
-
-// rejectFormulaCycles reports every reference cycle among named formulas and
-// marks each formula that sits on or depends on one unusable, so that leaf
-// expansion cannot recurse forever.
-func rejectFormulaCycles(
-	names []string,
-	directFormulaRefs map[string][]string,
-	formulaMeta map[string]parsedFormulaMeta,
-	addError func(ValidationError),
-) {
-	const (
-		unvisited = 0
-		onStack   = 1
-		done      = 2
-	)
-	state := make(map[string]int, len(names))
-	reported := make(map[string]struct{}, len(names))
-	var stack []string
-
-	var visit func(name string) bool
-	visit = func(name string) bool {
-		switch state[name] {
-		case onStack:
-			cycleStart := slices.Index(stack, name)
-			if cycleStart < 0 {
-				return true
-			}
-			path := append(slices.Clone(stack[cycleStart:]), name)
-			if _, already := reported[path[0]]; !already {
-				for _, member := range path {
-					reported[member] = struct{}{}
-				}
-				addError(ValidationError{
-					Field:   fmt.Sprintf("formulas.%s", path[0]),
-					Message: fmt.Sprintf("formula reference cycle: %s", strings.Join(path, " -> ")),
-				})
-			}
-			return true
-		case done:
-			_, onCycle := reported[name]
-			if onCycle {
-				return true
-			}
-			meta, exists := formulaMeta[name]
-			return exists && !meta.usable
-		}
-
-		state[name] = onStack
-		stack = append(stack, name)
-		cyclic := false
-		for _, reference := range directFormulaRefs[name] {
-			if visit(reference) {
-				cyclic = true
-			}
-		}
-		stack = stack[:len(stack)-1]
-		state[name] = done
-
-		if cyclic {
-			if meta, exists := formulaMeta[name]; exists {
-				meta.usable = false
-				formulaMeta[name] = meta
-			}
-		}
-		return cyclic
-	}
-
-	for _, name := range names {
-		if state[name] == unvisited {
-			visit(name)
-		}
-	}
-}
-
-// expandFormulaLeaves returns the leaf queries a named formula reads, following
-// references through other named formulas, in first-appearance order.
-func expandFormulaLeaves(
-	name string,
-	declaredFormulas map[string]string,
-	queryMeta map[string]parsedQueryMeta,
-	formulaMeta map[string]parsedFormulaMeta,
-) []string {
-	var leaves []string
-	visited := make(map[string]struct{})
-
-	var walk func(current string)
-	walk = func(current string) {
-		if _, seen := visited[current]; seen {
-			return
-		}
-		visited[current] = struct{}{}
-		meta, exists := formulaMeta[current]
-		if !exists || meta.expression == nil {
-			return
-		}
-		for _, reference := range formula.QueryRefs(meta.expression) {
-			if _, isQuery := queryMeta[reference]; isQuery {
-				leaves = append(leaves, reference)
-				continue
-			}
-			if _, isFormula := declaredFormulas[reference]; isFormula {
-				walk(reference)
-			}
-		}
-	}
-	walk(name)
-
-	return dedupeInOrder(leaves)
 }
 
 // resolvedOperand is a leaf query feeding a formula, with its step, window,
@@ -377,6 +317,18 @@ func checkOperandGrouping(operands []resolvedOperand, addFormulaError func(messa
 	}
 }
 
+// reportFormulaRefIssues formats unresolved or reserved formula reference
+// diagnostics returned by the shared formula reference-graph primitive.
+func reportFormulaRefIssues(issues []formula.RefIssue, addFormulaError func(message string)) {
+	for _, issue := range issues {
+		if issue.Kind == formula.RefReserved {
+			addFormulaError(fmt.Sprintf("%q is reserved for a future formula function and cannot be used as a name", issue.Name))
+		} else {
+			addFormulaError(fmt.Sprintf("references undeclared query or formula %q", issue.Name))
+		}
+	}
+}
+
 // classifyFormulaRefs resolves the names an expression references into leaf
 // queries and named formulas, reporting any that resolve to neither.
 func classifyFormulaRefs(
@@ -385,24 +337,18 @@ func classifyFormulaRefs(
 	declaredFormulas map[string]string,
 	addFormulaError func(message string),
 ) (queries []string, formulas []string, resolved bool) {
-	resolved = true
-	for _, reference := range formula.QueryRefs(expression) {
-		_, isQuery := queryMeta[reference]
-		_, isFormula := declaredFormulas[reference]
-		switch {
-		case isQuery:
-			queries = append(queries, reference)
-		case isFormula:
-			formulas = append(formulas, reference)
-		case formula.IsReservedName(reference):
-			addFormulaError(fmt.Sprintf("%q is reserved for a future formula function and cannot be used as a name", reference))
-			resolved = false
-		default:
-			addFormulaError(fmt.Sprintf("references undeclared query or formula %q", reference))
-			resolved = false
-		}
+	leafSet := make(map[string]struct{}, len(queryMeta))
+	for queryName := range queryMeta {
+		leafSet[queryName] = struct{}{}
 	}
-	return queries, formulas, resolved
+	formulaSet := make(map[string]struct{}, len(declaredFormulas))
+	for formulaName := range declaredFormulas {
+		formulaSet[formulaName] = struct{}{}
+	}
+
+	classified := formula.ClassifyRefs(expression, leafSet, formulaSet)
+	reportFormulaRefIssues(classified.Issues, addFormulaError)
+	return classified.Leaves, classified.Formulas, len(classified.Issues) == 0
 }
 
 // validateWidgetFormula parses and checks a widget's formula expression and
