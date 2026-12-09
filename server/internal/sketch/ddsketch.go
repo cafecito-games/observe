@@ -47,6 +47,20 @@ func New() *DDSketch {
 	return &DDSketch{}
 }
 
+// Reset empties the sketch while keeping its bin maps, so one value can decode
+// many stored sketches in a scan and pay for its maps once.
+func (s *DDSketch) Reset() {
+	if s == nil {
+		return
+	}
+	clear(s.posBins)
+	clear(s.negBins)
+	s.zeroCount = 0
+	s.count = 0
+	s.minVal = 0
+	s.maxVal = 0
+}
+
 // Clone returns a deep copy of the sketch.
 func (s *DDSketch) Clone() *DDSketch {
 	if s == nil {
@@ -224,11 +238,23 @@ func (s *DDSketch) MarshalBinary() ([]byte, error) {
 	return buf, nil
 }
 
-// UnmarshalBinary decodes a sketch previously encoded by MarshalBinary.
+// UnmarshalBinary decodes a sketch previously encoded by MarshalBinary. It
+// refills the receiver's existing bin maps rather than allocating new ones, so
+// decoding a sequence of stored sketches through one value allocates once. A
+// malformed payload leaves the receiver empty rather than carrying over what it
+// held before.
 func (s *DDSketch) UnmarshalBinary(data []byte) error {
 	if s == nil {
 		return ErrInvalidBinary
 	}
+	if err := s.unmarshalBinary(data); err != nil {
+		s.Reset()
+		return err
+	}
+	return nil
+}
+
+func (s *DDSketch) unmarshalBinary(data []byte) error {
 	if len(data) < 2 {
 		return fmt.Errorf("%w: truncated header", ErrInvalidBinary)
 	}
@@ -241,7 +267,7 @@ func (s *DDSketch) UnmarshalBinary(data []byte) error {
 		if len(data) != 2 {
 			return fmt.Errorf("%w: trailing bytes on empty sketch (%d)", ErrInvalidBinary, len(data)-2)
 		}
-		*s = DDSketch{}
+		s.Reset()
 		return nil
 	}
 	if flags != flagHasValues {
@@ -265,13 +291,16 @@ func (s *DDSketch) UnmarshalBinary(data []byte) error {
 	}
 	offset += n
 
-	posBins, posTotal, nextOffset, err := decodeBins(data, offset)
+	// The receiver's maps are reused as the decode destination. Every failure
+	// below leaves them partly filled, which UnmarshalBinary resolves by
+	// resetting the sketch before it returns the error.
+	posBins, posTotal, nextOffset, err := decodeBinsInto(s.posBins, data, offset)
 	if err != nil {
 		return err
 	}
 	offset = nextOffset
 
-	negBins, negTotal, nextOffset, err := decodeBins(data, offset)
+	negBins, negTotal, nextOffset, err := decodeBinsInto(s.negBins, data, offset)
 	if err != nil {
 		return err
 	}
@@ -301,14 +330,12 @@ func (s *DDSketch) UnmarshalBinary(data []byte) error {
 		return fmt.Errorf("%w: %v", ErrInvalidBinary, err)
 	}
 
-	*s = DDSketch{
-		posBins:   posBins,
-		negBins:   negBins,
-		zeroCount: zeroCount,
-		count:     totalCount,
-		minVal:    minVal,
-		maxVal:    maxVal,
-	}
+	s.posBins = posBins
+	s.negBins = negBins
+	s.zeroCount = zeroCount
+	s.count = totalCount
+	s.minVal = minVal
+	s.maxVal = maxVal
 	return nil
 }
 
@@ -403,7 +430,14 @@ func encodeBins(buf []byte, bins map[int32]int64) []byte {
 	return buf
 }
 
-func decodeBins(data []byte, offset int) (map[int32]int64, int64, int, error) {
+// decodeBinsInto decodes one bin table, refilling dst when the caller supplies
+// a map to reuse and allocating one otherwise. dst is cleared first, so a
+// sketch decoded through a reused value never inherits a previous payload's
+// bins. An empty bin table yields a nil map, exactly as a freshly built sketch
+// with no bins carries.
+func decodeBinsInto(dst map[int32]int64, data []byte, offset int) (map[int32]int64, int64, int, error) {
+	clear(dst)
+
 	binCountU64, n := binary.Uvarint(data[offset:])
 	if n <= 0 {
 		return nil, 0, 0, fmt.Errorf("%w: invalid bin count", ErrInvalidBinary)
@@ -416,7 +450,10 @@ func decodeBins(data []byte, offset int) (map[int32]int64, int64, int, error) {
 		return nil, 0, offset, nil
 	}
 
-	bins := make(map[int32]int64, binCountU64)
+	bins := dst
+	if bins == nil {
+		bins = make(map[int32]int64, binCountU64)
+	}
 	var total int64
 	var prevKey int64
 	for index := range int(binCountU64) {

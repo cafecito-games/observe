@@ -285,12 +285,23 @@ func (s *Store) queryMetrics(ctx context.Context, query model.MetricQuery, opts 
 
 	groups := make(map[string]*seriesGroup)
 
+	// A series' group key and labels depend only on its metadata, so they are
+	// resolved once per matched series instead of once per scanned bucket row.
+	// A query with no group_by builds no table at all and the scan's lookups
+	// simply miss, which is the empty key and nil labels it wants anyway.
+	groupings := buildSeriesGroupings(matched, query.GroupBy)
+
 	// Charged as points are materialized during the scan below, so a query that
 	// would blow the budget stops partway instead of completing the work first.
 	maxPoints := s.cfg.MaxQueryPoints
 	materializedPoints := 0
 
 	seriesIDs, inClause := buildSeriesIDClause(matched)
+
+	// One scratch sketch decodes every stored row of the scan. mergeInto clones
+	// it the first time a bucket needs a sketch and merges into the bucket's own
+	// sketch after that, so the scratch is read and never retained.
+	rowScratch := sketch.New()
 
 	for _, day := range days {
 		err := s.withReadPartition(day, func(db *sql.DB) error {
@@ -364,13 +375,13 @@ func (s *Store) queryMetrics(ctx context.Context, query model.MetricQuery, opts 
 
 				var rowSketch *sketch.DDSketch
 				if len(sketchBlob) > 0 {
-					decoded := sketch.New()
-					if unmarshalErr := decoded.UnmarshalBinary(sketchBlob); unmarshalErr == nil {
-						rowSketch = decoded
+					if unmarshalErr := rowScratch.UnmarshalBinary(sketchBlob); unmarshalErr == nil {
+						rowSketch = rowScratch
 					}
 				}
 
-				groupKey, labels := buildGroupLabels(meta, query.GroupBy)
+				grouping := groupings[seriesID]
+				groupKey, labels := grouping.key, grouping.labels
 				group, exists := groups[groupKey]
 				if !exists {
 					group = &seriesGroup{
@@ -554,6 +565,29 @@ func (s *Store) seriesMetaMatching(
 		}
 	}
 	return matched, nil
+}
+
+// seriesGrouping is the group identity one series contributes to, resolved
+// before a scan begins. The labels map is shared by every row of that series
+// and is cloned before it leaves the query, so no caller can mutate it.
+type seriesGrouping struct {
+	key    string
+	labels map[string]string
+}
+
+// buildSeriesGroupings resolves the group identity of every matched series.
+// It returns nil when the query does not group, because the zero grouping is
+// then the right answer for every series.
+func buildSeriesGroupings(matched []*seriesMeta, groupBy []string) map[int64]seriesGrouping {
+	if len(groupBy) == 0 {
+		return nil
+	}
+	groupings := make(map[int64]seriesGrouping, len(matched))
+	for _, meta := range matched {
+		key, labels := buildGroupLabels(meta, groupBy)
+		groupings[meta.id] = seriesGrouping{key: key, labels: labels}
+	}
+	return groupings
 }
 
 func buildSeriesIDClause(matched []*seriesMeta) ([]any, string) {
