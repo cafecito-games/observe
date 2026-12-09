@@ -6,7 +6,6 @@ package storage
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -34,7 +33,7 @@ const (
 // ListMetricNames returns distinct metric names, types, units, series counts, and known attribute values.
 func (s *Store) ListMetricNames(ctx context.Context, project string) ([]model.MetricNameInfo, error) {
 	projectID := s.resolveProjectID(project)
-	seriesList, err := s.loadSeriesMeta(ctx, projectID, "")
+	seriesList, err := s.seriesMetaMatching(ctx, projectID, "", nil)
 	if err != nil {
 		return nil, err
 	}
@@ -507,23 +506,19 @@ func (s *Store) matchMetricSeries(
 	project string,
 	metricName string,
 	where map[string]string,
-) ([]seriesMeta, map[int64]seriesMeta, error) {
+) ([]*seriesMeta, map[int64]*seriesMeta, error) {
 	projectID := s.resolveProjectID(project)
-	allSeries, err := s.loadSeriesMeta(ctx, projectID, metricName)
+	matched, err := s.seriesMetaMatching(ctx, projectID, metricName, where)
 	if err != nil {
 		return nil, nil, err
 	}
-
-	matched := make([]seriesMeta, 0, len(allSeries))
-	seriesByID := make(map[int64]seriesMeta, len(allSeries))
-	for _, meta := range allSeries {
-		if matchesWhere(meta, where) {
-			matched = append(matched, meta)
-			seriesByID[meta.id] = meta
-		}
-	}
 	if len(matched) == 0 {
 		return nil, nil, nil
+	}
+
+	seriesByID := make(map[int64]*seriesMeta, len(matched))
+	for _, meta := range matched {
+		seriesByID[meta.id] = meta
 	}
 	if maxSeries := s.cfg.MaxQueryMatchedSeries; maxSeries > 0 && len(matched) > maxSeries {
 		return nil, nil, fmt.Errorf(
@@ -534,7 +529,34 @@ func (s *Store) matchMetricSeries(
 	return matched, seriesByID, nil
 }
 
-func buildSeriesIDClause(matched []seriesMeta) ([]any, string) {
+// seriesMetaMatching returns the series metadata matching projectID,
+// metricName, and where. A live store answers from its in-memory cache, which
+// metric_series' insert-only lifecycle keeps authoritative. An archive store
+// has no such cache and reads the snapshot table embedded in the partition.
+func (s *Store) seriesMetaMatching(
+	ctx context.Context,
+	projectID string,
+	metricName string,
+	where map[string]string,
+) ([]*seriesMeta, error) {
+	if !s.archiveMode {
+		return s.cachedSeriesMatching(projectID, metricName, where), nil
+	}
+
+	allSeries, err := s.loadSeriesMeta(ctx, projectID, metricName)
+	if err != nil {
+		return nil, err
+	}
+	matched := make([]*seriesMeta, 0, len(allSeries))
+	for _, meta := range allSeries {
+		if matchesWhere(meta, where) {
+			matched = append(matched, meta)
+		}
+	}
+	return matched, nil
+}
+
+func buildSeriesIDClause(matched []*seriesMeta) ([]any, string) {
 	seriesIDs := make([]any, 0, len(matched))
 	placeholders := make([]string, 0, len(matched))
 	for _, meta := range matched {
@@ -563,8 +585,8 @@ func selectMetricBucketTable(ctx context.Context, db *sql.DB, from time.Time, pr
 	return "metric_buckets_10s", fromSec, nil
 }
 
-func (s *Store) loadSeriesMeta(ctx context.Context, projectID, metricName string) ([]seriesMeta, error) {
-	querySeries := func(db *sql.DB) ([]seriesMeta, error) {
+func (s *Store) loadSeriesMeta(ctx context.Context, projectID, metricName string) ([]*seriesMeta, error) {
+	querySeries := func(db *sql.DB) ([]*seriesMeta, error) {
 		var (
 			conds []string
 			args  []any
@@ -588,7 +610,7 @@ func (s *Store) loadSeriesMeta(ctx context.Context, projectID, metricName string
 		}
 		defer func() { _ = rows.Close() }()
 
-		var list []seriesMeta
+		var list []*seriesMeta
 		for rows.Next() {
 			var (
 				meta       seriesMeta
@@ -601,19 +623,14 @@ func (s *Store) loadSeriesMeta(ctx context.Context, projectID, metricName string
 				return nil, err
 			}
 			meta.metricType = model.MetricType(metricType)
-			if meta.attrsCanonical != "" && meta.attrsCanonical != "{}" {
-				var parsed map[string]string
-				if err := json.Unmarshal([]byte(meta.attrsCanonical), &parsed); err == nil {
-					meta.attrs = parsed
-				}
-			}
-			list = append(list, meta)
+			meta.attrs = parseCanonicalSeriesAttrs(meta.attrsCanonical)
+			list = append(list, &meta)
 		}
 		return list, rows.Err()
 	}
 
 	if s.archiveMode {
-		var list []seriesMeta
+		var list []*seriesMeta
 		err := s.withReadPartition(s.archiveDay, func(db *sql.DB) error {
 			var tableName string
 			if checkErr := db.QueryRowContext(ctx, `SELECT name FROM sqlite_master WHERE type='table' AND name='metric_series'`).Scan(&tableName); checkErr != nil {
@@ -629,7 +646,7 @@ func (s *Store) loadSeriesMeta(ctx context.Context, projectID, metricName string
 	return querySeries(s.metaReadDB)
 }
 
-func seriesAttrValue(meta seriesMeta, key string) (string, bool) {
+func seriesAttrValue(meta *seriesMeta, key string) (string, bool) {
 	switch key {
 	case "project", "project_id":
 		return meta.projectID, meta.projectID != ""
@@ -647,7 +664,7 @@ func seriesAttrValue(meta seriesMeta, key string) (string, bool) {
 	}
 }
 
-func matchesWhere(meta seriesMeta, where map[string]string) bool {
+func matchesWhere(meta *seriesMeta, where map[string]string) bool {
 	for key, expected := range where {
 		actual, ok := seriesAttrValue(meta, key)
 		if !ok || actual != expected {
@@ -657,7 +674,7 @@ func matchesWhere(meta seriesMeta, where map[string]string) bool {
 	return true
 }
 
-func buildGroupLabels(meta seriesMeta, groupBy []string) (string, map[string]string) {
+func buildGroupLabels(meta *seriesMeta, groupBy []string) (string, map[string]string) {
 	if len(groupBy) == 0 {
 		return "", nil
 	}

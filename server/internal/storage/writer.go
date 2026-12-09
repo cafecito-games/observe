@@ -435,7 +435,7 @@ func (s *Store) foldEnvelope(env *model.DecodedEnvelope, batch *writeBatch, accu
 }
 
 func (s *Store) resolveOrCreateSeries(sample model.MetricSample) (int64, bool, error) {
-	attrsCanonical, attrsHash := canonicalizeSeriesAttrs(
+	attrsCanonical, attrsFiltered, attrsHash := canonicalizeSeriesAttrs(
 		sample.Service, sample.ServerID, sample.Environment, sample.Release, sample.Attributes,
 	)
 
@@ -480,6 +480,7 @@ func (s *Store) resolveOrCreateSeries(sample model.MetricSample) (int64, bool, e
 	).Scan(&seriesID)
 	if err == nil {
 		s.seriesCache[key] = seriesID
+		s.registerSeriesMetaLocked(newSeriesMeta(sample, seriesID, attrsCanonical, attrsFiltered))
 		return seriesID, true, nil
 	}
 	if !errors.Is(err, sql.ErrNoRows) {
@@ -504,12 +505,39 @@ func (s *Store) resolveOrCreateSeries(sample model.MetricSample) (int64, bool, e
 	}
 
 	s.seriesCache[key] = seriesID
+	s.registerSeriesMetaLocked(newSeriesMeta(sample, seriesID, attrsCanonical, attrsFiltered))
 	s.seriesPerProj[sample.ProjectID]++
 	s.totalSeriesCnt++
 	return seriesID, true, nil
 }
 
-func canonicalizeSeriesAttrs(service, serverID, environment, release string, attrs map[string]any) (string, [16]byte) {
+// newSeriesMeta builds the immutable query-cache entry for a series that has
+// just been resolved, holding exactly the columns metric_series stores.
+func newSeriesMeta(sample model.MetricSample, seriesID int64, attrsCanonical string, attrs map[string]string) *seriesMeta {
+	return &seriesMeta{
+		id:             seriesID,
+		projectID:      sample.ProjectID,
+		name:           sample.Name,
+		metricType:     sample.Type,
+		unit:           sample.Unit,
+		service:        sample.Service,
+		serverID:       sample.ServerID,
+		environment:    sample.Environment,
+		release:        sample.Release,
+		attrsCanonical: attrsCanonical,
+		attrs:          attrs,
+	}
+}
+
+// canonicalizeSeriesAttrs reduces a sample's attributes to the stable subset
+// that identifies a series, returning the canonical JSON stored in
+// metric_series, that same subset as a map for the query metadata cache, and
+// the identity hash. The map is nil when there are no stable attributes, which
+// is how a series read back out of metric_series also presents.
+func canonicalizeSeriesAttrs(
+	service, serverID, environment, release string,
+	attrs map[string]any,
+) (string, map[string]string, [16]byte) {
 	filtered := make(map[string]string, len(attrs))
 	for key, val := range attrs {
 		if _, excluded := volatileMetricAttrKeys[key]; excluded {
@@ -540,7 +568,10 @@ func canonicalizeSeriesAttrs(service, serverID, environment, release string, att
 
 	var digest [16]byte
 	copy(digest[:], hasher.Sum(nil)[:16])
-	return canonical, digest
+	if len(filtered) == 0 {
+		return canonical, nil, digest
+	}
+	return canonical, filtered, digest
 }
 
 func stringifyAttrValue(val any) string {
