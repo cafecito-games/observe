@@ -1,0 +1,243 @@
+// Copyright (c) 2026 Cafecito Games LLC
+// SPDX-License-Identifier: MIT
+
+import Foundation
+import ObserveTestKit
+import Testing
+
+@testable import ObserveKit
+
+@Suite("Dashboard Lossless Decoder")
+struct DashboardDecoderTests {
+    @Test("Decodes complete version-1 dashboard header, variables, glance, queries, and formulas")
+    func decodesCompleteBoardHeaderAndQueries() throws {
+        let rawData = try ObserveContractFixtures.rawDashboardData(named: "record_complete_v1")
+        let record = try ObserveWireDecoder.decodeDashboardRecord(
+            from: rawData,
+            expectedName: "checkout-health"
+        )
+
+        #expect(record.name == "checkout-health")
+        #expect(record.revision == 3)
+        #expect(record.updatedBy == "cli-admin")
+        #expect(record.unknownFields.isEmpty)
+
+        let document = record.document
+        #expect(document.version == 1)
+        #expect(document.dashboard == "checkout-health")
+        #expect(document.title == "Checkout health")
+        #expect(document.project == "checkout-api")
+        #expect(document.range == "6h")
+        #expect(document.refresh == "15s")
+        #expect(document.variables.count == 2)
+        #expect(document.variables[0].from == .dimension)
+        #expect(document.variables[0].defaultValue == "checkout-api")
+        #expect(document.variables[1].values == ["prod", "staging"])
+        #expect(document.glance?.sections == ["overview"])
+        #expect(document.glance?.dimAfter == "22:00")
+        #expect(document.glance?.alertTakeover == .critical)
+        #expect(document.queries.count == 3)
+        #expect(document.queries["checkout_latency"]?.aggregation == .p99)
+        #expect(document.queries["checkout_latency"]?.groupBy == ["service"])
+        #expect(document.queries["checkout_latency"]?.top == 5)
+        #expect(document.queries["errors"]?.source == .logs)
+        #expect(document.queries["errors"]?.levels == [.warn, .error, .fatal])
+        #expect(document.queries["errors"]?.search == "timeout OR declined")
+        #expect(document.formulas == ["error_rate": "errors / total * 100"])
+        #expect(document.sections.count == 2)
+        #expect(!document.sections[0].collapsed)
+        #expect(document.sections[1].collapsed)
+        #expect(document.widgetCount == 16)
+    }
+
+    @Test("Decodes all 16 widget types, positional identities, thresholds, and canonical raw JSON")
+    func decodesAllSixteenWidgetTypesAndPositions() throws {
+        let record = try ObserveContractFixtures.populatedDashboardRecord()
+        let document = record.document
+
+        let allWidgets = document.sections.flatMap { section in
+            section.rows.flatMap(\.widgets)
+        }
+        let decodedTypes = Set(allWidgets.compactMap(\.kind.knownType))
+        #expect(decodedTypes == Set(DashboardWidgetType.allCases))
+
+        let firstStat = document.sections[0].rows[0].widgets[0]
+        #expect(firstStat.position == DashboardWidgetPosition(sectionID: "overview", rowIndex: 0, widgetIndex: 0))
+        #expect(firstStat.kind == .known(.stat))
+        #expect(firstStat.span == 3)
+        #expect(firstStat.compare == .previousWindow)
+        #expect(firstStat.sparkline)
+        #expect(firstStat.effectiveAggregationOrder == .before)
+        #expect(firstStat.colourBy?.warnAbove == 600)
+        #expect(firstStat.colourBy?.criticalAbove == 800)
+        #expect(firstStat.colourBy?.warnBelow == 10.5)
+        #expect(firstStat.colourBy?.criticalBelow == 2.5)
+
+        let meterWidget = document.sections[0].rows[0].widgets[1]
+        #expect(meterWidget.position == DashboardWidgetPosition(sectionID: "overview", rowIndex: 0, widgetIndex: 1))
+        #expect(meterWidget.effectiveAggregationOrder == .after)
+        #expect(meterWidget.of == 5.0)
+
+        let timeseriesWidget = document.sections[0].rows[1].widgets[0]
+        #expect(timeseriesWidget.threshold?.op == .greaterThanOrEqual)
+        #expect(timeseriesWidget.threshold?.value == 800)
+        #expect(timeseriesWidget.threshold?.label == "SLO")
+
+        let quantileBand = document.sections[0].rows[1].widgets[1]
+        #expect(quantileBand.aggregations == [.p50, .p90, .p99])
+
+        let issueList = document.sections[1].rows[2].widgets[0]
+        #expect(issueList.status == .unresolved)
+        #expect(issueList.level == .error)
+        #expect(issueList.orderBy == .events)
+        #expect(issueList.limit == 10)
+
+        let alertList = document.sections[1].rows[2].widgets[1]
+        #expect(alertList.states == [.firing, .pending])
+
+        let transactions = document.sections[1].rows[3].widgets[0]
+        #expect(transactions.operation == "http.server")
+        #expect(transactions.name == "POST /checkout")
+        #expect(transactions.minimumDurationMilliseconds == 250.5)
+
+        let noteWidget = document.sections[1].rows[3].widgets[1]
+        #expect(noteWidget.position == DashboardWidgetPosition(sectionID: "deep-dive", rowIndex: 3, widgetIndex: 1))
+        #expect(noteWidget.markdown?.contains("\n\n- Escalate") == true)
+
+        let reparsedDocument = try ObserveWireDecoder.decodeDashboardDocument(from: record.rawDocumentJSON)
+        #expect(reparsedDocument == document)
+    }
+
+    @Test("Preserves unknown additive fields verbatim and applies default range and refresh")
+    func preservesUnknownFieldsAndAppliesDefaults() throws {
+        let rawData = try ObserveContractFixtures.rawDashboardData(named: "record_unknown_fields")
+        let record = try ObserveWireDecoder.decodeDashboardRecord(from: rawData)
+
+        #expect(record.unknownFields["future_record_etag"] == .string("sha256:abc123"))
+
+        let document = record.document
+        #expect(document.version == 2)
+        #expect(document.range == DashboardDocument.defaultRange)
+        #expect(document.refresh == DashboardDocument.defaultRefresh)
+        #expect(
+            document.unknownFields["future_board_badge"]
+                == .object(["priority": .integer(1), "tier": .string("gold")])
+        )
+        #expect(document.variables[0].unknownFields["future_multi_select"] == .bool(true))
+        #expect(document.glance?.unknownFields["future_rotation_seconds"] == .integer(45))
+        #expect(document.queries["latency"]?.unknownFields["future_downsample"] == .string("lttb"))
+        #expect(document.sections[0].unknownFields["future_icon"] == .string("bolt.fill"))
+        #expect(document.sections[0].rows[0].unknownFields["future_sticky"] == .bool(true))
+
+        let widget = document.sections[0].rows[0].widgets[0]
+        #expect(widget.kind == .known(.stat))
+        #expect(widget.unknownFields["future_sparkline_style"] == .string("area"))
+        #expect(widget.unknownFields["future_annotations"] == .array([.string("deploys"), .string("incidents")]))
+        #expect(widget.colourBy?.unknownFields["future_palette"] == .string("high_contrast"))
+        #expect(widget.threshold?.unknownFields["future_dashed"] == .bool(true))
+
+        let rawDocumentText = try #require(String(data: document.rawJSON, encoding: .utf8))
+        #expect(rawDocumentText.contains("\"future_board_badge\""))
+        #expect(rawDocumentText.contains("\"future_sparkline_style\":\"area\""))
+        #expect(rawDocumentText.contains("\"future_palette\":\"high_contrast\""))
+        #expect(rawDocumentText.contains("\"future_dashed\":true"))
+        #expect(!rawDocumentText.contains("\"range\""))
+        #expect(!rawDocumentText.contains("\"refresh\""))
+
+        let redecoded = try ObserveWireDecoder.decodeDashboardDocument(from: document.rawJSON)
+        #expect(redecoded == document)
+    }
+
+    @Test("Decodes unrecognized widget type as unsupported without failing known siblings")
+    func decodesUnknownWidgetTypeWithoutFailingSiblings() throws {
+        let rawData = try ObserveContractFixtures.rawDashboardData(named: "record_unknown_widget")
+        let record = try ObserveWireDecoder.decodeDashboardRecord(from: rawData)
+        let widgets = record.document.sections[0].rows[0].widgets
+
+        #expect(widgets.count == 3)
+        #expect(widgets[0].kind == .known(.stat))
+        #expect(widgets[0].position == DashboardWidgetPosition(sectionID: "overview", rowIndex: 0, widgetIndex: 0))
+
+        let unsupported = widgets[1]
+        #expect(unsupported.position == DashboardWidgetPosition(sectionID: "overview", rowIndex: 0, widgetIndex: 1))
+        #expect(unsupported.title == "Dependency map")
+        #expect(unsupported.span == 6)
+        #expect(unsupported.rawType == "service_topology")
+
+        if case .unsupported(let widgetType, let rawObject) = unsupported.kind {
+            #expect(widgetType == "service_topology")
+            #expect(rawObject["layout_mode"] == .string("force_directed"))
+            #expect(rawObject["edge_metric"] == .string("rpc.errors"))
+            #expect(rawObject["max_hops"] == .integer(3))
+        } else {
+            Issue.record("Expected .unsupported widget kind")
+        }
+
+        #expect(widgets[2].kind == .known(.note))
+        #expect(widgets[2].position == DashboardWidgetPosition(sectionID: "overview", rowIndex: 0, widgetIndex: 2))
+
+        let rawDocumentText = try #require(String(data: record.rawDocumentJSON, encoding: .utf8))
+        #expect(rawDocumentText.contains("\"service_topology\""))
+        #expect(rawDocumentText.contains("\"layout_mode\":\"force_directed\""))
+    }
+
+    @Test("Unsupported widget ignores non-readable title and out-of-range span instead of failing board")
+    func unsupportedWidgetToleratesUnreadableOptionalHeaderFields() throws {
+        let json = #"""
+            {
+              "version": 3,
+              "dashboard": "future-header",
+              "title": "Future header",
+              "sections": [
+                {
+                  "id": "main",
+                  "title": "Main",
+                  "rows": [
+                    {
+                      "height": "medium",
+                      "widgets": [
+                        {
+                          "type": "custom_canvas_v3",
+                          "title": {"localized": "Canvas"},
+                          "span": 24,
+                          "nodes": [1, 2, 3]
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+            """#
+
+        let document = try ObserveWireDecoder.decodeDashboardDocument(from: Data(json.utf8))
+        let widget = try #require(document.sections.first?.rows.first?.widgets.first)
+        #expect(widget.title == nil)
+        #expect(widget.span == nil)
+        if case .unsupported(let type, let rawObject) = widget.kind {
+            #expect(type == "custom_canvas_v3")
+            #expect(rawObject["span"] == .integer(24))
+            #expect(rawObject["title"] == .object(["localized": .string("Canvas")]))
+        } else {
+            Issue.record("Expected .unsupported widget kind")
+        }
+    }
+
+    @Test("Decodes dashboard summaries list including empty and populated fixtures")
+    func decodesDashboardSummariesList() throws {
+        let summaries = try ObserveContractFixtures.populatedDashboardSummaries()
+        #expect(summaries.count == 2)
+        #expect(summaries[0].name == "checkout-health")
+        #expect(summaries[0].title == "Checkout health")
+        #expect(summaries[0].project == "checkout-api")
+        #expect(summaries[0].revision == 3)
+        #expect(summaries[0].updatedBy == "cli-admin")
+        #expect(summaries[0].widgetCount == 16)
+        #expect(summaries[1].name == "minimal-board")
+        #expect(summaries[1].project == nil)
+        #expect(summaries[1].updatedBy.isEmpty)
+
+        let empty = try ObserveContractFixtures.emptyDashboardSummaries()
+        #expect(empty.isEmpty)
+    }
+}

@@ -1,0 +1,66 @@
+{
+  "name": "forward-compat-board",
+  "revision": 7,
+  "created_at": "2026-12-08T10:00:00Z",
+  "updated_at": "2026-12-09T19:00:00Z",
+  "updated_by": "server-v2",
+  "future_record_etag": "sha256:abc123",
+  "document": {
+    "version": 2,
+    "dashboard": "forward-compat-board",
+    "title": "Forward compatible board",
+    "future_board_badge": {
+      "tier": "gold",
+      "priority": 1
+    },
+    "variables": [
+      {
+        "name": "env",
+        "values": ["prod"],
+        "future_multi_select": true
+      }
+    ],
+    "glance": {
+      "sections": ["overview"],
+      "future_rotation_seconds": 45
+    },
+    "queries": {
+      "latency": {
+        "metric": "api.latency",
+        "future_downsample": "lttb"
+      }
+    },
+    "sections": [
+      {
+        "id": "overview",
+        "title": "Overview",
+        "future_icon": "bolt.fill",
+        "rows": [
+          {
+            "height": "compact",
+            "future_sticky": true,
+            "widgets": [
+              {
+                "type": "stat",
+                "title": "Latency",
+                "query": "latency",
+                "agg": "p99",
+                "colour_by": {
+                  "warn_above": 500,
+                  "future_palette": "high_contrast"
+                },
+                "threshold": {
+                  "op": ">",
+                  "value": 800,
+                  "future_dashed": true
+                },
+                "future_sparkline_style": "area",
+                "future_annotations": ["deploys", "incidents"]
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -33,6 +33,10 @@ public struct ObserveServiceCacheConfiguration: Sendable, Hashable {
     public var statsTTL: TimeInterval
     /// TTL for `GET /v1/healthz` and `GET /v1/readyz` probes (`0` disables caching while preserving coalescing).
     public var healthTTL: TimeInterval
+    /// TTL for `GET /v1/dashboards` summary lists.
+    public var dashboardListTTL: TimeInterval
+    /// TTL for `GET /v1/dashboards/{name}` full records keyed by `(name, expectedRevision)`.
+    public var dashboardRecordTTL: TimeInterval
 
     /// Recommended production cache lifetimes tailored per endpoint volatility.
     public static let `default` = ObserveServiceCacheConfiguration()
@@ -52,7 +56,9 @@ public struct ObserveServiceCacheConfiguration: Sendable, Hashable {
         feedbackTTL: 0,
         projectsTTL: 0,
         statsTTL: 0,
-        healthTTL: 0
+        healthTTL: 0,
+        dashboardListTTL: 0,
+        dashboardRecordTTL: 0
     )
 
     public init(
@@ -69,7 +75,9 @@ public struct ObserveServiceCacheConfiguration: Sendable, Hashable {
         feedbackTTL: TimeInterval = 60,
         projectsTTL: TimeInterval = 300,
         statsTTL: TimeInterval = 30,
-        healthTTL: TimeInterval = 0
+        healthTTL: TimeInterval = 0,
+        dashboardListTTL: TimeInterval = 30,
+        dashboardRecordTTL: TimeInterval = 300
     ) {
         self.alertsTTL = alertsTTL
         self.issueListTTL = issueListTTL
@@ -85,5 +93,7 @@ public struct ObserveServiceCacheConfiguration: Sendable, Hashable {
         self.projectsTTL = projectsTTL
         self.statsTTL = statsTTL
         self.healthTTL = healthTTL
+        self.dashboardListTTL = dashboardListTTL
+        self.dashboardRecordTTL = dashboardRecordTTL
     }
 }

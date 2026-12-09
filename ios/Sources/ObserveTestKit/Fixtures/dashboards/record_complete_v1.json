@@ -1,0 +1,258 @@
+{
+  "name": "checkout-health",
+  "revision": 3,
+  "created_at": "2026-12-08T12:00:00Z",
+  "updated_at": "2026-12-09T18:30:00.250Z",
+  "updated_by": "cli-admin",
+  "document": {
+    "version": 1,
+    "dashboard": "checkout-health",
+    "title": "Checkout health",
+    "project": "checkout-api",
+    "range": "6h",
+    "refresh": "15s",
+    "variables": [
+      {
+        "name": "service",
+        "from": "dimension",
+        "default": "checkout-api"
+      },
+      {
+        "name": "env",
+        "values": ["prod", "staging"],
+        "default": "prod"
+      }
+    ],
+    "glance": {
+      "sections": ["overview"],
+      "dim_after": "22:00",
+      "alert_takeover": "critical"
+    },
+    "queries": {
+      "checkout_latency": {
+        "project": "checkout-api",
+        "source": "metrics",
+        "metric": "api.latency",
+        "where": {
+          "service": "$service",
+          "env": "$env"
+        },
+        "group_by": ["service"],
+        "top": 5,
+        "agg": "p99",
+        "step": "1m",
+        "range": "1h"
+      },
+      "errors": {
+        "source": "logs",
+        "q": "timeout OR declined",
+        "levels": ["warning", "error", "fatal"],
+        "where": {
+          "service": "$service"
+        }
+      },
+      "total": {
+        "metric": "api.requests",
+        "where": {
+          "service": "$service"
+        }
+      }
+    },
+    "formulas": {
+      "error_rate": "errors / total * 100"
+    },
+    "sections": [
+      {
+        "id": "overview",
+        "title": "Overview",
+        "rows": [
+          {
+            "height": "compact",
+            "widgets": [
+              {
+                "type": "stat",
+                "title": "p99 checkout",
+                "span": 3,
+                "query": "checkout_latency",
+                "agg": "p99",
+                "unit": "ms",
+                "compare": "previous_window",
+                "sparkline": true,
+                "colour_by": {
+                  "warn_above": 600,
+                  "critical_above": 800,
+                  "warn_below": 10.5,
+                  "critical_below": 2.5
+                }
+              },
+              {
+                "type": "meter",
+                "title": "Error budget",
+                "span": 3,
+                "formula": "error_rate",
+                "agg": "sum",
+                "agg_order": "after",
+                "of": 5.0,
+                "unit": "%",
+                "colour_by": {
+                  "warn_above": 1.5,
+                  "critical_above": 3.0
+                }
+              },
+              {
+                "type": "alert_status",
+                "title": "Alerts",
+                "span": 3,
+                "ruleset": "checkout"
+              },
+              {
+                "type": "session_health",
+                "title": "Release health",
+                "span": 3,
+                "project": "checkout-mobile",
+                "release": "checkout@2.4.0",
+                "env": "$env"
+              }
+            ]
+          },
+          {
+            "height": "tall",
+            "widgets": [
+              {
+                "type": "timeseries",
+                "title": "Latency by service",
+                "span": 6,
+                "query": "checkout_latency",
+                "agg": "p99",
+                "step": "1m",
+                "range": "2h",
+                "threshold": {
+                  "op": ">=",
+                  "value": 800,
+                  "label": "SLO"
+                }
+              },
+              {
+                "type": "quantile_band",
+                "title": "Latency quantiles",
+                "span": 6,
+                "metric": "api.latency",
+                "aggs": ["p50", "p90", "p99"],
+                "where": {
+                  "env": "$env"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "deep-dive",
+        "title": "Deep dive",
+        "collapsed": true,
+        "rows": [
+          {
+            "height": "medium",
+            "widgets": [
+              {
+                "type": "stacked_area",
+                "title": "Traffic by region",
+                "metric": "api.requests",
+                "agg": "rate",
+                "group_by": ["region"],
+                "top": 4
+              },
+              {
+                "type": "log_volume",
+                "title": "Error log volume",
+                "levels": ["error", "fatal"],
+                "q": "payment",
+                "where": {
+                  "service": "$service"
+                }
+              },
+              {
+                "type": "bar",
+                "title": "Top endpoints",
+                "metric": "api.latency",
+                "agg": "p95",
+                "group_by": ["route"],
+                "top": 5,
+                "colour_by": {
+                  "warn_above": 300
+                }
+              }
+            ]
+          },
+          {
+            "height": "medium",
+            "widgets": [
+              {
+                "type": "heatmap",
+                "title": "Latency heatmap",
+                "metric": "api.latency",
+                "step": "1m"
+              },
+              {
+                "type": "histogram",
+                "title": "Latency shape",
+                "query": "checkout_latency"
+              }
+            ]
+          },
+          {
+            "height": "tall",
+            "widgets": [
+              {
+                "type": "issue_list",
+                "title": "Unresolved issues",
+                "status": "unresolved",
+                "level": "error",
+                "order_by": "events",
+                "service": "$service",
+                "q": "card",
+                "limit": 10
+              },
+              {
+                "type": "alert_list",
+                "title": "Active alerts",
+                "ruleset": "checkout",
+                "states": ["firing", "pending"],
+                "limit": 20
+              },
+              {
+                "type": "log_stream",
+                "title": "Live errors",
+                "levels": ["error", "fatal"],
+                "q": "checkout",
+                "where": {
+                  "env": "$env"
+                },
+                "limit": 50
+              }
+            ]
+          },
+          {
+            "height": "medium",
+            "widgets": [
+              {
+                "type": "transactions",
+                "title": "Slow checkouts",
+                "service": "$service",
+                "op": "http.server",
+                "name": "POST /checkout",
+                "min_ms": 250.5,
+                "limit": 15
+              },
+              {
+                "type": "note",
+                "title": "Runbook",
+                "markdown": "If **p99** is red, check payments upstream.\n\n- Escalate to #checkout-oncall"
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

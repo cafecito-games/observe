@@ -1,0 +1,46 @@
+{
+  "name": "future-widgets-board",
+  "revision": 4,
+  "created_at": "2026-12-08T10:00:00Z",
+  "updated_at": "2026-12-09T19:15:00Z",
+  "updated_by": "server-v2",
+  "document": {
+    "version": 2,
+    "dashboard": "future-widgets-board",
+    "title": "Future widgets board",
+    "sections": [
+      {
+        "id": "overview",
+        "title": "Overview",
+        "rows": [
+          {
+            "height": "tall",
+            "widgets": [
+              {
+                "type": "stat",
+                "title": "Request rate",
+                "span": 3,
+                "metric": "api.requests",
+                "agg": "rate"
+              },
+              {
+                "type": "service_topology",
+                "title": "Dependency map",
+                "span": 6,
+                "layout_mode": "force_directed",
+                "edge_metric": "rpc.errors",
+                "max_hops": 3
+              },
+              {
+                "type": "note",
+                "title": "Notes",
+                "span": 3,
+                "markdown": "Known sibling beside an unknown future widget."
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}
