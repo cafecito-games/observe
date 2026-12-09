@@ -4,7 +4,7 @@
 import Foundation
 import ObserveKit
 
-/// Convenience test harness holding all nine hand-written fake services alongside a typed
+/// Convenience test harness holding all ten hand-written fake services alongside a typed
 /// ``ObserveServiceContainer`` view for injecting into stores and app shells.
 public struct FakeObserveServices: Sendable {
     public let alerts: FakeAlertService
@@ -16,6 +16,7 @@ public struct FakeObserveServices: Sendable {
     public let system: FakeSystemService
     public let enrollment: FakeEnrollmentService
     public let push: FakePushRegistrationService
+    public let github: FakeGitHubIntegrationService
 
     public init(
         alerts: FakeAlertService = FakeAlertService(),
@@ -26,7 +27,8 @@ public struct FakeObserveServices: Sendable {
         sessions: FakeSessionService = FakeSessionService(),
         system: FakeSystemService = FakeSystemService(),
         enrollment: FakeEnrollmentService = FakeEnrollmentService(),
-        push: FakePushRegistrationService = FakePushRegistrationService()
+        push: FakePushRegistrationService = FakePushRegistrationService(),
+        github: FakeGitHubIntegrationService = FakeGitHubIntegrationService()
     ) {
         self.alerts = alerts
         self.issues = issues
@@ -37,6 +39,7 @@ public struct FakeObserveServices: Sendable {
         self.system = system
         self.enrollment = enrollment
         self.push = push
+        self.github = github
     }
 
     /// Creates a full set of fakes preloaded with real server-captured populated contract fixtures.
@@ -50,7 +53,8 @@ public struct FakeObserveServices: Sendable {
             sessions: try .populated(delay: delay),
             system: try .populated(delay: delay),
             enrollment: try .populated(delay: delay),
-            push: .succeeding(delay: delay)
+            push: .succeeding(delay: delay),
+            github: .populated(delay: delay)
         )
     }
 
@@ -65,7 +69,8 @@ public struct FakeObserveServices: Sendable {
             sessions: try .empty(delay: delay),
             system: try .empty(delay: delay),
             enrollment: .empty(delay: delay),
-            push: .succeeding(delay: delay)
+            push: .succeeding(delay: delay),
+            github: .unconfigured(delay: delay)
         )
     }
 
@@ -80,7 +85,8 @@ public struct FakeObserveServices: Sendable {
             sessions: .failing(with: error, delay: delay),
             system: .failing(with: error, delay: delay),
             enrollment: .failing(with: error, delay: delay),
-            push: .failing(with: error, delay: delay)
+            push: .failing(with: error, delay: delay),
+            github: .failing(with: error, delay: delay)
         )
     }
 
@@ -95,11 +101,12 @@ public struct FakeObserveServices: Sendable {
             sessions: sessions,
             system: system,
             enrollment: enrollment,
-            push: push
+            push: push,
+            github: github
         )
     }
 
-    /// Applies the same controllable delay strategy across all nine fakes.
+    /// Applies the same controllable delay strategy across all ten fakes.
     public func setDelay(_ delay: FakeDelay) {
         alerts.setDelay(delay)
         issues.setDelay(delay)
@@ -110,9 +117,10 @@ public struct FakeObserveServices: Sendable {
         system.setDelay(delay)
         enrollment.setDelay(delay)
         push.setDelay(delay)
+        github.setDelay(delay)
     }
 
-    /// Clears recorded call histories on all nine fakes.
+    /// Clears recorded call histories on all ten fakes.
     public func resetRecordedCalls() {
         alerts.resetRecordedCalls()
         issues.resetRecordedCalls()
@@ -123,5 +131,6 @@ public struct FakeObserveServices: Sendable {
         system.resetRecordedCalls()
         enrollment.resetRecordedCalls()
         push.resetRecordedCalls()
+        github.resetRecordedCalls()
     }
 }

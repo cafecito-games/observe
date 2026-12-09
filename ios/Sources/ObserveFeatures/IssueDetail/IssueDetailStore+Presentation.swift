@@ -20,6 +20,26 @@ extension IssueDetailStore {
         state.value?.issue
     }
 
+    /// GitHub issues currently linked to the loaded Observe issue group.
+    public var linkedGitHubIssues: [ObserveIssueGitHubLink] {
+        issue?.gitHubIssues ?? []
+    }
+
+    /// Derived UI state for the GitHub section on ``IssueDetailView``.
+    public var gitHubActionState: IssueGitHubActionState {
+        let links = linkedGitHubIssues
+        if !links.isEmpty {
+            return .linked(links)
+        }
+        guard githubService != nil, systemService != nil else {
+            return .unavailable
+        }
+        if let gitHubStatus, !gitHubStatus.isAvailableForFiling {
+            return .serverNotConfigured
+        }
+        return .canFile
+    }
+
     /// Most recent ``EventRecord`` in the loaded detail payload, if any.
     public var latestEvent: EventRecord? {
         guard let detail = state.value else {

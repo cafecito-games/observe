@@ -87,6 +87,7 @@ public struct IssueGroup: Sendable, Hashable, Identifiable {
     public let lastEventID: String
     public let lastRelease: String?
     public let lastEnvironment: String?
+    public let gitHubIssues: [ObserveIssueGitHubLink]
 
     public init(
         groupID: String,
@@ -101,7 +102,8 @@ public struct IssueGroup: Sendable, Hashable, Identifiable {
         eventCount: Int64,
         lastEventID: String,
         lastRelease: String? = nil,
-        lastEnvironment: String? = nil
+        lastEnvironment: String? = nil,
+        gitHubIssues: [ObserveIssueGitHubLink] = []
     ) {
         self.groupID = groupID
         self.projectID = projectID
@@ -116,6 +118,7 @@ public struct IssueGroup: Sendable, Hashable, Identifiable {
         self.lastEventID = lastEventID
         self.lastRelease = lastRelease
         self.lastEnvironment = lastEnvironment
+        self.gitHubIssues = gitHubIssues
     }
 }
 

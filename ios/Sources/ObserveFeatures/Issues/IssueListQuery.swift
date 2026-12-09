@@ -174,6 +174,18 @@ public enum IssuePresentation: Sendable {
         return "\(countLabel) \(statusNoun(for: status)) · \(recentCount) new in 24h"
     }
 
+    /// Compact GitHub link badge text (for example `"#123"` or `"#123 +1"`), or `nil` when unlinked.
+    public static func gitHubBadgeText(for issue: IssueGroup) -> String? {
+        guard let firstLink = issue.gitHubIssues.first else {
+            return nil
+        }
+        let extraCount = issue.gitHubIssues.count - 1
+        if extraCount > 0 {
+            return "\(firstLink.shortNumberLabel) +\(extraCount)"
+        }
+        return firstLink.shortNumberLabel
+    }
+
     /// Chip display label for the selected ``TimeRange``.
     public static func timeRangeChipLabel(for timeRange: TimeRange) -> String {
         switch timeRange {

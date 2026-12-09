@@ -8,6 +8,7 @@ extension ObserveAppShellStore {
     /// Opens the Alert Notifications settings sheet from the shell header menu.
     public func presentNotificationSettings() {
         isPresentingAddServerSheet = false
+        isPresentingGitHubSettings = false
         pushCoordinator.presentNotificationSettings()
     }
 

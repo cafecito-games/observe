@@ -106,6 +106,50 @@ public enum ObserveWireDecoder: Sendable {
         try decodeAndMap(data, as: DeviceListResponseDTO.self, transform: DomainMapper.mapEnrolledDevices)
     }
 
+    public static func decodeGitHubStatus(from data: Data) throws -> ObserveGitHubStatus {
+        try decodeAndMap(data, as: Components.Schemas.GitHubStatus.self, transform: DomainMapper.mapGitHubStatus)
+    }
+
+    public static func decodeGitHubConnectSession(from data: Data) throws -> ObserveGitHubConnectSession {
+        try decodeAndMap(
+            data,
+            as: Components.Schemas.GitHubConnectResponse.self,
+            transform: DomainMapper.mapGitHubConnectSession
+        )
+    }
+
+    public static func decodeGitHubRepositories(from data: Data) throws -> [ObserveGitHubRepository] {
+        try decodeAndMap(
+            data,
+            as: Components.Schemas.GithubRepositoryListResponse.self,
+            transform: DomainMapper.mapGitHubRepositories
+        )
+    }
+
+    public static func decodeProjectGitHubLink(from data: Data) throws -> ObserveProjectGitHubLink {
+        try decodeAndMap(
+            data,
+            as: Components.Schemas.ProjectGitHubLink.self,
+            transform: DomainMapper.mapProjectGitHubLink
+        )
+    }
+
+    public static func decodeDiagnosticBundlePreview(from data: Data) throws -> ObserveDiagnosticBundlePreview {
+        try decodeAndMap(
+            data,
+            as: Components.Schemas.IssueDiagnosticBundle.self,
+            transform: DomainMapper.mapDiagnosticBundlePreview
+        )
+    }
+
+    public static func decodeCreateGitHubIssueResult(from data: Data) throws -> ObserveCreateGitHubIssueResult {
+        try decodeAndMap(
+            data,
+            as: Components.Schemas.CreateIssueGitHubIssueResponse.self,
+            transform: DomainMapper.mapCreateGitHubIssueResult
+        )
+    }
+
     internal static func makeJSONDecoder() -> JSONDecoder {
         let decoder = JSONDecoder()
         let transcoder = ObserveDateTranscoder()

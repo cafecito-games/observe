@@ -368,7 +368,8 @@ extension IssueStore {
             eventCount: issue.eventCount,
             lastEventID: issue.lastEventID,
             lastRelease: issue.lastRelease,
-            lastEnvironment: issue.lastEnvironment
+            lastEnvironment: issue.lastEnvironment,
+            gitHubIssues: issue.gitHubIssues
         )
     }
 }

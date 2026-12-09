@@ -96,6 +96,14 @@ public enum ObserveError: Error, Sendable, Hashable, LocalizedError {
         }
     }
 
+    /// Indicates whether the server rejected the request with HTTP `409 Conflict`.
+    public var isConflict: Bool {
+        if case .badRequest(let statusCode, _) = self {
+            return statusCode == 409
+        }
+        return false
+    }
+
     public var errorDescription: String? {
         switch self {
         case .unreachable(let message):

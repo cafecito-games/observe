@@ -222,7 +222,9 @@ struct CertificatePinningTests {
                     headerFields: ["Content-Type": "application/json"]
                 )
             )
-            let payload = Data(#"{"projects":[{"id":"proj-1","slug":"uzir","strip_ip":true}]}"#.utf8)
+            let payload = Data(
+                #"{"projects":[{"id":"proj-1","slug":"uzir","strip_ip":true,"github_configured":false}]}"#.utf8
+            )
             return (response, payload)
         }
 

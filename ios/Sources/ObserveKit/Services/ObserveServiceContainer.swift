@@ -16,6 +16,7 @@ public struct ObserveServiceContainer: Sendable {
     public let system: any SystemService
     public let enrollment: any EnrollmentService
     public let push: any PushRegistrationService
+    public let github: any GitHubIntegrationService
 
     public init(
         alerts: any AlertService,
@@ -26,7 +27,8 @@ public struct ObserveServiceContainer: Sendable {
         sessions: any SessionService,
         system: any SystemService,
         enrollment: any EnrollmentService,
-        push: any PushRegistrationService
+        push: any PushRegistrationService,
+        github: any GitHubIntegrationService
     ) {
         self.alerts = alerts
         self.issues = issues
@@ -37,6 +39,7 @@ public struct ObserveServiceContainer: Sendable {
         self.system = system
         self.enrollment = enrollment
         self.push = push
+        self.github = github
     }
 
     /// Creates a container wired to live service implementations sharing one ``ObserveClient``.
@@ -90,7 +93,8 @@ public struct ObserveServiceContainer: Sendable {
                 now: now
             ),
             enrollment: LiveEnrollmentService(client: client),
-            push: LivePushRegistrationService(client: client)
+            push: LivePushRegistrationService(client: client),
+            github: LiveGitHubIntegrationService(client: client)
         )
     }
 

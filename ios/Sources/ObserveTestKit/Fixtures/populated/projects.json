@@ -6,12 +6,15 @@
       "strip_ip": true,
       "allowed_origins": [
         "https://example.com"
-      ]
+      ],
+      "github_repo": "cafecito-games/game-server",
+      "github_configured": true
     },
     {
       "id": "2",
       "slug": "game-client",
-      "strip_ip": true
+      "strip_ip": true,
+      "github_configured": false
     }
   ]
 }

@@ -106,16 +106,22 @@ public struct ProjectSummary: Sendable, Hashable, Identifiable {
     public let slug: String
     public let stripIP: Bool
     public let allowedOrigins: [String]
+    public let gitHubRepo: String?
+    public let gitHubConfigured: Bool
 
     public init(
         id: String,
         slug: String,
         stripIP: Bool,
-        allowedOrigins: [String]
+        allowedOrigins: [String],
+        gitHubRepo: String? = nil,
+        gitHubConfigured: Bool = false
     ) {
         self.id = id
         self.slug = slug
         self.stripIP = stripIP
         self.allowedOrigins = allowedOrigins
+        self.gitHubRepo = gitHubRepo
+        self.gitHubConfigured = gitHubConfigured
     }
 }

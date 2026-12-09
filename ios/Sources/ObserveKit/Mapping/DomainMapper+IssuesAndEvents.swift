@@ -59,6 +59,8 @@ extension DomainMapper {
             )
         }
 
+        let gitHubIssues = try (dto.github_issues ?? []).map(mapIssueGitHubLink)
+
         return IssueGroup(
             groupID: groupID,
             projectID: projectID,
@@ -72,7 +74,8 @@ extension DomainMapper {
             eventCount: eventCount,
             lastEventID: lastEventID,
             lastRelease: optionalNonEmpty(dto.last_release),
-            lastEnvironment: optionalNonEmpty(dto.last_env)
+            lastEnvironment: optionalNonEmpty(dto.last_env),
+            gitHubIssues: gitHubIssues
         )
     }
 
