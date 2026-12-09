@@ -109,6 +109,10 @@ extension AlertDetailStore {
         generation: Int,
         invalidateBaselineCache: Bool
     ) async {
+        guard !Task.isCancelled, generation == seriesGeneration else {
+            return
+        }
+
         let params = timeRange.queryParameters(now: anchorDate)
         let window = AlertSeriesWindow(timeRange: timeRange, bounds: params.from...params.to, step: params.step)
 
@@ -144,25 +148,50 @@ extension AlertDetailStore {
             aggregations: [context.baselineKey.aggregation],
             whereFilters: context.baselineKey.filters
         )
-        let baselineTask = startBaselineTaskIfNeeded(
+        let needsBaselineFetch = shouldFetchBaseline(
             windowDuration: context.windowDuration,
-            windowEnd: windowEnd,
             key: context.baselineKey,
             invalidateCache: context.invalidateCache
         )
+
+        guard needsBaselineFetch else {
+            _ = await fetchAndPublishPrimarySeries(primaryQuery: primaryQuery, context: context)
+            return
+        }
+
+        async let baselineSamples = Self.fetchBaselineSamples(
+            service: metricService,
+            key: context.baselineKey,
+            windowEnd: windowEnd
+        )
+
+        guard let primaryResult = await fetchAndPublishPrimarySeries(primaryQuery: primaryQuery, context: context)
+        else {
+            return
+        }
+
+        let fetchedSamples = await baselineSamples
+        applyFetchedBaseline(fetchedSamples, context: context, queryResult: primaryResult)
+    }
+
+    private func fetchAndPublishPrimarySeries(
+        primaryQuery: MetricQuery,
+        context: SeriesLoadContext
+    ) async -> MetricQueryResult? {
+        guard !Task.isCancelled, context.generation == seriesGeneration else {
+            return nil
+        }
 
         let primaryResult: MetricQueryResult
         do {
             primaryResult = try await metricService.fetchMetrics(primaryQuery)
         } catch {
-            baselineTask?.cancel()
             handleSeriesFailure(error, generation: context.generation)
-            return
+            return nil
         }
 
         guard !Task.isCancelled, context.generation == seriesGeneration else {
-            baselineTask?.cancel()
-            return
+            return nil
         }
 
         publishSeriesState(
@@ -175,14 +204,7 @@ extension AlertDetailStore {
                 invalidateCache: context.invalidateCache
             )
         )
-
-        if let baselineTask {
-            await refineSeriesWithBaseline(
-                baselineTask: baselineTask,
-                context: context,
-                queryResult: primaryResult
-            )
-        }
+        return primaryResult
     }
 
     private func prepareLoadingPhasesIfNeeded() {
@@ -226,19 +248,13 @@ extension AlertDetailStore {
         return detail
     }
 
-    private func startBaselineTaskIfNeeded(
+    private func shouldFetchBaseline(
         windowDuration: TimeInterval,
-        windowEnd: Date,
         key: AlertBaselineCacheKey,
         invalidateCache: Bool
-    ) -> Task<[Double]?, Never>? {
-        let needsFetch =
-            windowDuration < AlertDetailBaseline.defaultLookbackDuration
+    ) -> Bool {
+        windowDuration < AlertDetailBaseline.defaultLookbackDuration
             && (invalidateCache || cachedBaselineKey != key || cachedBaselineSamples == nil)
-        guard needsFetch else {
-            return nil
-        }
-        return makeBaselineFetchTask(service: metricService, key: key, windowEnd: windowEnd)
     }
 
     private func cachedBaselineInput(
@@ -272,16 +288,11 @@ extension AlertDetailStore {
         )
     }
 
-    private func refineSeriesWithBaseline(
-        baselineTask: Task<[Double]?, Never>,
+    private func applyFetchedBaseline(
+        _ fetchedSamples: [Double]?,
         context: SeriesLoadContext,
         queryResult: MetricQueryResult
-    ) async {
-        let fetchedSamples = await withTaskCancellationHandler {
-            await baselineTask.value
-        } onCancel: {
-            baselineTask.cancel()
-        }
+    ) {
         guard !Task.isCancelled, context.generation == seriesGeneration else {
             return
         }
@@ -298,11 +309,14 @@ extension AlertDetailStore {
         )
     }
 
-    private func makeBaselineFetchTask(
+    private nonisolated static func fetchBaselineSamples(
         service: any MetricService,
         key: AlertBaselineCacheKey,
         windowEnd: Date
-    ) -> Task<[Double]?, Never> {
+    ) async -> [Double]? {
+        guard !Task.isCancelled else {
+            return nil
+        }
         let lookbackDuration = AlertDetailBaseline.defaultLookbackDuration
         let lookbackRange = TimeRange.absolute(
             from: windowEnd.addingTimeInterval(-lookbackDuration),
@@ -315,16 +329,14 @@ extension AlertDetailStore {
             aggregations: [key.aggregation],
             whereFilters: key.filters
         )
-        return Task {
-            do {
-                let result = try await service.fetchMetrics(baselineQuery)
-                return AlertDetailCalculator.extractRawSamples(
-                    from: result.series,
-                    preferredAggregation: key.aggregation
-                ).map(\.value)
-            } catch {
-                return nil
-            }
+        do {
+            let result = try await service.fetchMetrics(baselineQuery)
+            return AlertDetailCalculator.extractRawSamples(
+                from: result.series,
+                preferredAggregation: key.aggregation
+            ).map(\.value)
+        } catch {
+            return nil
         }
     }
 }
@@ -336,60 +348,6 @@ private struct SeriesLoadContext: Sendable {
     let generation: Int
     let windowDuration: TimeInterval
     let invalidateCache: Bool
-}
-
-/// Thread-safe task bag allowing ``AlertDetailStore/deinit`` to cancel active background tasks
-/// without touching `@MainActor`-isolated state under Swift 6 strict concurrency.
-internal final class AlertDetailTaskBag: @unchecked Sendable {
-    private struct Entry {
-        let id: UUID
-        let task: Task<Void, Never>
-    }
-
-    private let lock = NSLock()
-    private var entries: [String: Entry] = [:]
-
-    func hasActiveTask(forKey key: String) -> Bool {
-        lock.withLock { entries[key] != nil }
-    }
-
-    @discardableResult
-    func replaceTask(_ task: Task<Void, Never>?, forKey key: String, id: UUID = UUID()) -> UUID {
-        let previous: Task<Void, Never>? = lock.withLock {
-            let old = entries[key]?.task
-            if let task {
-                entries[key] = Entry(id: id, task: task)
-            } else {
-                entries.removeValue(forKey: key)
-            }
-            return old
-        }
-        previous?.cancel()
-        return id
-    }
-
-    func clearTask(forKey key: String, id: UUID) {
-        lock.withLock {
-            if entries[key]?.id == id {
-                entries.removeValue(forKey: key)
-            }
-        }
-    }
-
-    func cancelAll() {
-        let active: [Task<Void, Never>] = lock.withLock {
-            let all = entries.values.map(\.task)
-            entries.removeAll()
-            return all
-        }
-        for task in active {
-            task.cancel()
-        }
-    }
-
-    deinit {
-        cancelAll()
-    }
 }
 
 internal struct AlertBaselineCacheKey: Sendable, Hashable {

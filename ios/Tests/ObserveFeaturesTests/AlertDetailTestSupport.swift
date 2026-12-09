@@ -263,3 +263,22 @@ internal enum AlertDetailTestFixtures {
         )
     }
 }
+
+extension AlertDetailTestFixtures {
+    @MainActor
+    static func waitUntil(
+        timeoutIterations: Int = 200,
+        _ condition: @MainActor () -> Bool
+    ) async {
+        for _ in 0..<timeoutIterations {
+            if condition() {
+                return
+            }
+            await Task.yield()
+            if condition() {
+                return
+            }
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+    }
+}

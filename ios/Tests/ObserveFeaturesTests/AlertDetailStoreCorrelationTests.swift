@@ -23,10 +23,7 @@ struct AlertDetailStoreCorrelationTests {
 
         let loadTask = Task { await store.load() }
         await logsGate.waitUntilArrivals(atLeast: 1)
-
-        for _ in 0..<20 where !store.series.isLoaded {
-            await Task.yield()
-        }
+        await AlertDetailTestFixtures.waitUntil { store.series.isLoaded }
 
         #expect(store.ruleState.isLoaded)
         #expect(store.series.isLoaded)
@@ -157,26 +154,69 @@ struct AlertDetailStoreCorrelationTests {
 
         store.onAppear()
         await logsGate.waitUntilArrivals(atLeast: 1)
-
-        for _ in 0..<20 where !store.series.isLoaded {
-            await Task.yield()
+        await AlertDetailTestFixtures.waitUntil {
+            store.series.value?.baseline?.lookbackLabel == "24h"
         }
 
         #expect(store.series.isLoaded)
         #expect(store.correlatedLogs.isLoading)
 
         let metricCallsBeforeDisappear = metricService.fetchMetricsCallCount
+        #expect(metricCallsBeforeDisappear == 2)
         store.onDisappear()
 
         logsGate.open()
         store.onAppear()
 
-        for _ in 0..<50 where !store.correlatedLogs.isLoaded {
-            await Task.yield()
-            try? await Task.sleep(for: .milliseconds(5))
-        }
+        await AlertDetailTestFixtures.waitUntil { store.correlatedLogs.isLoaded }
 
         #expect(store.correlatedLogs.value?.matchedCount == 4)
+        #expect(metricService.fetchMetricsCallCount == metricCallsBeforeDisappear)
+    }
+
+    @Test("Disappearing cancels an in-flight baseline fetch and reappearing does not refetch loaded series")
+    func disappearCancelsInFlightBaselineAndReappearDoesNotRefetchLoadedSeries() async {
+        let logsGate = FakeSuspensionGate()
+        let baselineGate = FakeSuspensionGate()
+        let logService = FakeLogService(
+            response: .success(AlertDetailTestFixtures.makeCorrelatedLogsPage(now: now, count: 4)),
+            delay: .gate(logsGate)
+        )
+        let metricResult = AlertDetailTestFixtures.makeLatencyMetricResult(now: now)
+        let metricService = FakeMetricService()
+        metricService.setMetricQueryHandler { query in
+            if query.timeRange != .last1Hour {
+                try await baselineGate.wait()
+            }
+            return metricResult
+        }
+        let store = AlertDetailTestFixtures.makeStore(
+            metricService: metricService,
+            logService: logService
+        )
+
+        store.onAppear()
+        await logsGate.waitUntilArrivals(atLeast: 1)
+        await baselineGate.waitUntilArrivals(atLeast: 1)
+        await AlertDetailTestFixtures.waitUntil { store.series.isLoaded }
+
+        #expect(store.series.value?.baseline?.lookbackLabel == "1h")
+        #expect(baselineGate.waitingCount == 1)
+        #expect(store.correlatedLogs.isLoading)
+
+        let metricCallsBeforeDisappear = metricService.fetchMetricsCallCount
+        #expect(metricCallsBeforeDisappear == 2)
+
+        store.onDisappear()
+        await AlertDetailTestFixtures.waitUntil { baselineGate.waitingCount == 0 }
+        #expect(baselineGate.waitingCount == 0)
+
+        logsGate.open()
+        store.onAppear()
+        await AlertDetailTestFixtures.waitUntil { store.correlatedLogs.isLoaded }
+
+        #expect(store.correlatedLogs.value?.matchedCount == 4)
+        #expect(store.series.value?.baseline?.lookbackLabel == "1h")
         #expect(metricService.fetchMetricsCallCount == metricCallsBeforeDisappear)
     }
 }
