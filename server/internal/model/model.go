@@ -23,6 +23,18 @@ import (
 // from an internal failure and answer with a client error.
 var ErrQueryBudgetExceeded = errors.New("query exceeds the configured work budget")
 
+// MetricAggregations is the canonical ordered set of aggregation names a metric
+// query may request. A query may request all of them at once, so this is also
+// the worst case for the size of a single MetricPoint, which is what the
+// server's query point budget is sized against.
+//
+// This list is the single source of truth: the storage evaluator is tested
+// against it, so adding a name here without implementing it fails that test.
+var MetricAggregations = []string{
+	"avg", "sum", "min", "max", "last", "count", "rate",
+	"p50", "p90", "p95", "p99",
+}
+
 // MetricType represents the Sentry trace metric kind.
 type MetricType string
 
@@ -94,7 +106,7 @@ type MetricQuery struct {
 	From         time.Time         `json:"from"`
 	To           time.Time         `json:"to"`
 	Step         time.Duration     `json:"step"`
-	Aggregations []string          `json:"aggregations"` // avg, sum, min, max, last, count, rate, p50, p90, p95, p99
+	Aggregations []string          `json:"aggregations"` // see MetricAggregations
 	Where        map[string]string `json:"where,omitempty"`
 	GroupBy      []string          `json:"group_by,omitempty"`
 	Top          int               `json:"top,omitempty"`

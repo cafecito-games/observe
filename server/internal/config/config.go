@@ -92,12 +92,21 @@ const (
 	// DefaultMaxQueryPoints bounds the total points a single metric query may
 	// materialize across all returned series.
 	//
-	// This also bounds the response body, so it is chosen to stay inside the
-	// first-party client's own read limit (client.DefaultMaxResponseBytes,
-	// 64 MiB). A point serializes to roughly 85 bytes with one aggregation and
-	// 167 with six, so 200,000 points is at most ~31 MiB; a 1,000,000 point
-	// budget would have allowed a 159 MiB response that those clients refuse.
-	DefaultMaxQueryPoints = 200000
+	// This also bounds the response body, so it is bracketed from both sides.
+	// The floor is a 90-day query at a 1-minute step over a single series,
+	// 129,600 points, which DefaultMaxQueryWindow implicitly permits. The
+	// ceiling is the first-party client's own read limit
+	// (client.DefaultMaxResponseBytes, 64 MiB): at the worst case measured by
+	// TestDefaultQueryPointBudgetFitsClientResponseLimit — all 11 aggregations,
+	// whose computed averages and quantiles need 17 significant digits, spread
+	// across the DefaultMaxQueryMatchedSeries cap so every series header and
+	// summary is paid for — a point costs about 323 bytes, putting this budget
+	// at ~46 MiB, roughly 72% of the limit.
+	//
+	// The remaining headroom is deliberate rather than slack: label values are
+	// caller-controlled and unbounded in length, so no fixed point budget can
+	// prove a response fits. This is a design margin, not a guarantee.
+	DefaultMaxQueryPoints = 150000
 
 	apnsIdentifierLength       = 10
 	maxAPNsSigningKeyFileBytes = 64 << 10 // 64 KiB
@@ -148,11 +157,14 @@ type ServerConfig struct {
 	MaxProjectInflightBytes int64 `yaml:"max_project_inflight_bytes"`
 
 	// MaxRequestBodyDuration bounds how long a client may take to deliver a
-	// request body. Zero disables the deadline.
+	// request body. Zero selects DefaultMaxRequestBodyDuration; there is
+	// deliberately no way to disable the deadline, because a slow-body peer
+	// holding a connection open indefinitely is the exhaustion this bounds.
 	MaxRequestBodyDuration time.Duration `yaml:"max_request_body_duration"`
 
 	// MaxIngestConnections bounds simultaneously served ingest connections.
-	// Zero disables the limit.
+	// Zero selects DefaultMaxIngestConnections; as above, the limit cannot be
+	// disabled, only raised.
 	MaxIngestConnections int `yaml:"max_ingest_connections"`
 
 	// Envelope shape limits applied during decoding.

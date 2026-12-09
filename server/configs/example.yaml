@@ -64,9 +64,11 @@ storage:
   # with a 400 naming the knob to change rather than served.
   max_query_window: 2160h           # 90 days
   max_query_matched_series: 10000
-  # Also bounds the response body; kept inside the first-party client's own
-  # 64 MiB read limit (a point is ~85-167 bytes depending on aggregations).
-  max_query_points: 200000
+  # Also bounds the response body, so it is kept inside the first-party client's
+  # own 64 MiB read limit: a point costs up to ~323 bytes with all 11
+  # aggregations requested, so this budget is ~46 MiB. The floor is 129,600,
+  # a 90-day query at a 1-minute step, which max_query_window permits.
+  max_query_points: 150000
   archive:
     enabled: false
     endpoint: https://us-ord-1.linodeobjects.com
@@ -98,9 +100,9 @@ projects:
     public_keys_env: [OBSERVE_KEY_ADMIN_API]
     strip_ip: true
     # Optional per-project ingestion budgets; every field defaults to
-    # unlimited. Per-second budgets carry a burst capacity of several seconds
-    # of sustained rate, and a batch costing more than that capacity is
-    # refused rather than admitted against a full bucket.
+    # unlimited. Per-second budgets carry a burst capacity of 10 seconds of
+    # sustained rate, and a batch costing more than that capacity is refused
+    # rather than admitted against a full bucket.
     rate_limits:
       metrics_per_sec: 2000
       logs_per_sec: 1000

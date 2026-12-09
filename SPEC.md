@@ -233,9 +233,13 @@ Authenticated with `Authorization: Bearer <token>` (exempting `/v1/healthz` and 
 
 Metric queries are bounded by a server-side work budget, because scanning,
 grouping, and aggregation all happen before a result limit could take effect:
-`storage.max_query_window`, `max_query_matched_series`, and `max_query_points`
-(which also bounds the response body, kept inside the first-party client's own
-read limit). `top` is capped server-side. A request above any budget is refused
+`storage.max_query_window`, `max_query_matched_series`, and `max_query_points`.
+The point budget also bounds the response body and is bracketed from both
+sides: above a 90-day single-series query at a 1-minute step (129,600 points),
+which the window setting permits, and far enough below the first-party client's
+own 64 MiB read limit that caller-controlled label lengths have room — a design
+margin rather than a guarantee, since label values are unbounded. `top` is
+capped server-side. A request above any budget is refused
 with `400` naming the limit to change, and the Prometheus and Loki handlers map
 the same condition to `400 bad_data` rather than a retryable `5xx`.
 

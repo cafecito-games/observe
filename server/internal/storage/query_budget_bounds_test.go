@@ -1,0 +1,170 @@
+// Copyright (c) 2026 Cafecito Games LLC
+// SPDX-License-Identifier: MIT
+
+package storage
+
+import (
+	"encoding/json"
+	"fmt"
+	"math"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/cafecito-games/observe/server/internal/config"
+	"github.com/cafecito-games/observe/server/internal/model"
+	"github.com/cafecito-games/observe/server/internal/sketch"
+)
+
+// firstPartyClientResponseLimit mirrors client.DefaultMaxResponseBytes in
+// sdk/go. It is duplicated rather than imported because the release-order gate
+// builds this module with GOWORK=off against the *released* sdk/go, where a
+// symbol added in the same change does not yet exist. TestDefaultMaxResponseBytes
+// in sdk/go/client asserts the other half of this pair, so changing either
+// number fails a test that names the other.
+const firstPartyClientResponseLimit int64 = 64 << 20
+
+// worstCaseAggregationValues returns the value map a query requesting every
+// aggregation produces, computed through the real evaluator over a real
+// DDSketch. Hand-written values understate the cost badly: the per-point cost
+// is dominated by how long the *computed* doubles are when serialized, and an
+// average or an interpolated quantile needs 17 significant digits to
+// round-trip where a constant like 1234.5678 needs 9.
+func worstCaseAggregationValues(t *testing.T) (map[string]float64, int64) {
+	t.Helper()
+
+	distribution := sketch.New()
+	var (
+		count   int64
+		sum     float64
+		minVal  = math.Inf(1)
+		maxVal  = math.Inf(-1)
+		lastVal float64
+	)
+	for index := range 1000 {
+		value := 7.3121 + float64(index)*0.9173
+		distribution.Add(value)
+		count++
+		sum += value
+		minVal = min(minVal, value)
+		maxVal = max(maxVal, value)
+		lastVal = value
+	}
+
+	values := evaluateAggregations(model.MetricAggregations, count, sum, minVal, maxVal, lastVal, distribution, 10)
+	require.Len(t, values, len(model.MetricAggregations), "every requested aggregation must produce a value")
+	return values, count
+}
+
+// TestDefaultQueryPointBudgetFitsClientResponseLimit pins the relationship
+// between the two limits added for the query-budget finding. The server's point
+// budget bounds the response body it will produce, and the first-party client
+// refuses a body above its own read bound; if the former outgrows the latter,
+// an extreme but entirely legal query fails in every first-party client with a
+// size error instead of returning data.
+//
+// The response is built at the genuine worst case: every aggregation a query
+// may request, spread across the matched-series cap so that each series header,
+// label set, and summary is paid for, since spreading the same point budget
+// over more series costs more bytes rather than fewer.
+func TestDefaultQueryPointBudgetFitsClientResponseLimit(t *testing.T) {
+	t.Parallel()
+
+	values, pointCount := worstCaseAggregationValues(t)
+
+	// Spreading the budget across the maximum number of series is the worst
+	// case: per-series overhead is paid once per series.
+	seriesCount := config.DefaultMaxQueryMatchedSeries
+	pointsPerSeries := config.DefaultMaxQueryPoints / seriesCount
+	require.Positive(t, pointsPerSeries, "point budget must allow at least one point per matched series")
+
+	const metricName = "gameserver.match.tick.duration_milliseconds"
+	series := make([]model.MetricSeriesResult, seriesCount)
+	for index := range series {
+		points := make([]model.MetricPoint, pointsPerSeries)
+		for pointIndex := range points {
+			points[pointIndex] = model.MetricPoint{
+				Timestamp: time.Now().UTC().Add(time.Duration(pointIndex) * 10 * time.Second),
+				Values:    values,
+				Count:     pointCount,
+			}
+		}
+		series[index] = model.MetricSeriesResult{
+			Name: metricName,
+			Type: model.MetricTypeDistribution,
+			Unit: "ms",
+			Labels: map[string]string{
+				"server_id": "node-17.us-east-1.prod",
+				"service":   "gameserver",
+				"region":    "us-east-1",
+				"release":   "2026.12.09-a1b2c3d",
+				"instance":  fmt.Sprintf("instance-%05d", index),
+			},
+			Points:  points,
+			Summary: values,
+		}
+	}
+
+	encoded, err := json.Marshal(model.MetricQueryResult{
+		Name:   metricName,
+		From:   time.Now().UTC(),
+		To:     time.Now().UTC(),
+		Step:   10 * time.Second,
+		Series: series,
+	})
+	require.NoError(t, err)
+
+	materialized := int64(seriesCount) * int64(pointsPerSeries)
+	bytesPerPoint := int64(len(encoded)) / materialized
+	worstCaseResponse := bytesPerPoint * int64(config.DefaultMaxQueryPoints)
+	t.Logf("worst case: %d bytes/point over %d aggregations and %d series => %d points is %d MiB, %d%% of the client's %d MiB limit",
+		bytesPerPoint, len(model.MetricAggregations), seriesCount, config.DefaultMaxQueryPoints,
+		worstCaseResponse>>20, worstCaseResponse*100/firstPartyClientResponseLimit,
+		firstPartyClientResponseLimit>>20)
+
+	// Label values are caller-controlled and unbounded in length, so a budget
+	// that merely squeezes under the limit is not safe. Require real headroom.
+	const maxUtilizationPercent = 80
+	assert.LessOrEqualf(t, worstCaseResponse*100/firstPartyClientResponseLimit, int64(maxUtilizationPercent),
+		"a %d point response is ~%d MiB at %d bytes/point, over %d%% of the client's %d MiB read limit; "+
+			"label values are caller-controlled, so lower config.DefaultMaxQueryPoints or raise "+
+			"client.DefaultMaxResponseBytes together",
+		config.DefaultMaxQueryPoints, worstCaseResponse>>20, bytesPerPoint,
+		maxUtilizationPercent, firstPartyClientResponseLimit>>20)
+}
+
+// TestDefaultQueryPointBudgetAllowsFullWindowQuery pins the other side of the
+// bracket. The point budget must not contradict the query window: a single
+// series queried over the whole default window at a 1-minute step is an
+// ordinary long-range request, and refusing it would make max_query_window a
+// promise the point budget breaks.
+func TestDefaultQueryPointBudgetAllowsFullWindowQuery(t *testing.T) {
+	t.Parallel()
+
+	fullWindowPoints := int64(config.DefaultMaxQueryWindow / time.Minute)
+	assert.LessOrEqualf(t, fullWindowPoints, int64(config.DefaultMaxQueryPoints),
+		"a single series over the full %s window at a 1m step is %d points, above the %d point budget; "+
+			"raising config.DefaultMaxQueryPoints requires rechecking the client response bound",
+		config.DefaultMaxQueryWindow, fullWindowPoints, config.DefaultMaxQueryPoints)
+}
+
+// TestEvaluateAggregationsCoversCanonicalSet guards the source of truth: a name
+// added to model.MetricAggregations without a case in evaluateAggregations
+// would silently return no value for it, and would also slip past the point
+// budget measurement above.
+func TestEvaluateAggregationsCoversCanonicalSet(t *testing.T) {
+	t.Parallel()
+
+	distribution := sketch.New()
+	distribution.Add(1)
+	distribution.Add(2)
+
+	values := evaluateAggregations(model.MetricAggregations, 2, 3, 1, 2, 2, distribution, 10)
+	for _, name := range model.MetricAggregations {
+		_, ok := values[name]
+		assert.Truef(t, ok, "evaluateAggregations has no case for canonical aggregation %q", name)
+	}
+	assert.Len(t, values, len(model.MetricAggregations))
+}

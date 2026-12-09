@@ -102,9 +102,9 @@ func TestClientDisablesLimitWithNonPositiveValue(t *testing.T) {
 }
 
 // TestDefaultMaxResponseBytes pins the client's default read bound because the
-// server sizes its own default metric-query point budget against it: at the
-// widest aggregation set a point serializes to roughly 167 bytes, so the
-// server's budget is chosen so a maximal response stays under this number.
+// server sizes its own default metric-query point budget against it: with every
+// aggregation requested a point costs up to ~330 bytes, so the server's budget
+// is chosen so a maximal response stays well under this number.
 // Raising or lowering this requires revisiting config.DefaultMaxQueryPoints in
 // the server module, whose test mirrors this constant.
 func TestDefaultMaxResponseBytes(t *testing.T) {
