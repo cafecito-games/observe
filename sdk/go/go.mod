@@ -1,8 +1,6 @@
 module github.com/cafecito-games/observe/sdk/go
 
-go 1.26.0
-
-toolchain go1.26.12
+go 1.26.12
 
 require github.com/stretchr/testify v1.12.1
 

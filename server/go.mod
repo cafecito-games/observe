@@ -1,8 +1,6 @@
 module github.com/cafecito-games/observe/server
 
-go 1.26.0
-
-toolchain go1.26.12
+go 1.26.12
 
 require (
 	github.com/cafecito-games/observe/sdk/go v0.4.0
