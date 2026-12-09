@@ -113,7 +113,7 @@ func (h *handler) handleLokiQueryRange(w http.ResponseWriter, r *http.Request) {
 
 	logs, err := h.fetchMatchingLogs(r.Context(), parsed.pipeline, start, end, limit, direction)
 	if err != nil {
-		writePromError(w, http.StatusInternalServerError, "execution", err.Error())
+		writePromBackendError(w, err)
 		return
 	}
 
@@ -134,7 +134,7 @@ func (h *handler) serveLokiMetricQuery(
 	scanFrom := start.Add(-parsed.window)
 	logs, err := h.fetchMatchingLogs(r.Context(), parsed.pipeline, scanFrom, end, maxLokiLimit*10, "forward")
 	if err != nil {
-		writePromError(w, http.StatusInternalServerError, "execution", err.Error())
+		writePromBackendError(w, err)
 		return
 	}
 
@@ -284,7 +284,7 @@ func (h *handler) handleLokiLabelValues(w http.ResponseWriter, r *http.Request) 
 
 	logs, err := h.fetchMatchingLogs(r.Context(), logPipeline{}, start, end, maxLokiLimit, "backward")
 	if err != nil {
-		writePromError(w, http.StatusInternalServerError, "execution", err.Error())
+		writePromBackendError(w, err)
 		return
 	}
 
@@ -332,7 +332,7 @@ func (h *handler) handleLokiSeries(w http.ResponseWriter, r *http.Request) {
 
 	logs, err := h.fetchMatchingLogs(r.Context(), logPipeline{}, start, end, maxLokiLimit, "backward")
 	if err != nil {
-		writePromError(w, http.StatusInternalServerError, "execution", err.Error())
+		writePromBackendError(w, err)
 		return
 	}
 
@@ -418,7 +418,7 @@ func (h *handler) handleLokiVolumeRange(w http.ResponseWriter, r *http.Request) 
 
 	logs, err := h.fetchMatchingLogs(r.Context(), pipe, start, end, maxLokiLimit*10, "forward")
 	if err != nil {
-		writePromError(w, http.StatusInternalServerError, "execution", err.Error())
+		writePromBackendError(w, err)
 		return
 	}
 

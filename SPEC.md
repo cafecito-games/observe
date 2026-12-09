@@ -129,7 +129,16 @@ Each project declared in `observe.yaml` configures:
 - `public_keys` / `public_keys_env`: one or more public keys (zero-downtime key rotation).
 - `strip_ip`: boolean, **default `true`**.
 - `allowed_origins`: optional CORS origins for browser SDKs.
-- `rate_limits`: optional per-category budgets (`metrics_per_sec`, `logs_per_sec`, `events_per_min`).
+- `rate_limits`: optional ingestion budgets, all defaulting to unlimited —
+  `metrics_per_sec`, `logs_per_sec`, `events_per_min`, plus `bytes_per_sec`
+  (envelope wire bytes, which is what bounds attachment, feedback, transaction,
+  session, and client report volume) and `items_per_sec` (total decoded records
+  across every category). Per-second budgets carry a **burst capacity of 10
+  seconds of sustained rate**; a batch costing more than that capacity is
+  rejected with `413` rather than admitted against a full bucket. The sustained
+  rate is unchanged, but the instantaneous burst ceiling is higher than a
+  capacity equal to one second of rate would allow — required so that ordinary
+  SDK batching is not permanently refused.
 
 ### 4.2 HTTP Endpoints & Authentication
 - `POST /api/{project_id}/envelope/` — Ingestion endpoint.
@@ -138,8 +147,10 @@ Each project declared in `observe.yaml` configures:
   1. `X-Sentry-Auth` header (`Sentry sentry_version=7, sentry_key=<key>, ...`).
   2. Query parameter `sentry_key=<key>` (used by browser transports to avoid CORS preflight).
   3. Envelope header `dsn` field (self-authenticated envelopes).
-- **Compression:** Uncompressed, `Content-Encoding: gzip`, and `Content-Encoding: deflate` with bounded decompression capped at `max_envelope_bytes` (default `20 MiB`).
-- **Backpressure:** Returns `429 Too Many Requests` with `Retry-After` and `X-Sentry-Rate-Limits` headers per Sentry's rate-limit spec.
+- **Compression:** Uncompressed, `Content-Encoding: gzip`, and `Content-Encoding: deflate` with bounded decompression capped at `max_envelope_bytes` (default `20 MiB`). A compressed body is charged its **decompressed** size against the admission budget, so a compression bomb cannot bypass admission. When the DSN arrives in the `X-Sentry-Auth` header or `sentry_key` parameter the request is authenticated **before** decompression; only a self-authenticated envelope (DSN in the envelope header) is decompressed first, because its key cannot be read otherwise.
+- **Admission control:** Admission is denominated in **bytes, not envelope count**. A byte reservation is held from the request body read until storage accepts the envelope, bounded globally (`max_inflight_bytes`) and per project (`max_project_inflight_bytes`); the storage writer queue carries its own byte bound (`storage.max_queued_bytes`). A declared `Content-Length` above `max_envelope_bytes` is refused before the body is read. Envelope shape is bounded by `max_envelope_items`, `max_envelope_records`, and `max_attachments_total_bytes`.
+- **Request-body deadline:** `max_request_body_duration` (default `60s`) bounds how long a client may take to deliver a body, applied only to body-carrying methods so SSE and the Loki tail WebSocket stream uninterrupted. `max_ingest_connections` caps simultaneously served ingest connections.
+- **Backpressure:** Returns `429 Too Many Requests` with `Retry-After` and `X-Sentry-Rate-Limits` headers per Sentry's rate-limit spec. Rejection reasons and current reserved bytes are reported via `/v1/stats` (`ingest_rejections`, `ingest_inflight_bytes`, `ingest_queued_bytes`).
 
 ### 4.3 Envelope Framing
 The decoder handles **both** framing modes:
@@ -187,6 +198,13 @@ When `strip_ip: true` (default):
             └── bug_report.json
 ```
 
+Directories are created `0700` and SQLite databases, WAL, and SHM files `0600`,
+enforced explicitly rather than left to the process umask, because these files
+hold telemetry, device records, enrollment code hashes, alert rules, and APNs
+push tokens: a local filesystem reader would otherwise bypass API authorization
+entirely. A store left group- or world-readable by an earlier release is
+tightened at startup.
+
 ### 5.3 Metric Aggregation & DDSketch Quantiles
 - Incoming `trace_metric` items fold in memory into `(series_id, bucket_ts_10s)` accumulators tracking `count`, `sum`, `min`, `max`, `last`, and—for distributions—a mergeable **DDSketch** (`relative_accuracy = 0.01`, sparse logarithmic bins, max 512 bins, varint binary codec).
 - Dirty buckets flush periodically and on `Flush`/`Close` into `metric_buckets_10s`.
@@ -213,6 +231,14 @@ Authenticated with `Authorization: Bearer <token>` (exempting `/v1/healthz` and 
 - `GET /v1/feedback`, `/v1/transactions`, `/v1/traces/{trace_id}`, `/v1/sessions`
 - `GET /v1/alerts`, `POST /v1/alerts/{rule_id}/test`
 
+Metric queries are bounded by a server-side work budget, because scanning,
+grouping, and aggregation all happen before a result limit could take effect:
+`storage.max_query_window`, `max_query_matched_series`, and `max_query_points`
+(which also bounds the response body, kept inside the first-party client's own
+read limit). `top` is capped server-side. A request above any budget is refused
+with `400` naming the limit to change, and the Prometheus and Loki handlers map
+the same condition to `400 bad_data` rather than a retryable `5xx`.
+
 ### 6.2 CLI (`cmd/observe`, Cobra)
 - Global flags: `--url` (`OBSERVE_URL`), `--token` (`OBSERVE_TOKEN`), `--db` (offline `.db`/`.db.zst`), `--json`, `--log-level`, `--log-format`.
 - Strict stdout/stderr separation and machine-readable `observe describe --json`.
@@ -224,7 +250,7 @@ Pure-Go Bubble Tea + Lip Gloss TUI with Unicode Braille line charts (`2×4` sub-
 ### 6.4 Grafana Compatibility
 Mounted on the Query listener under the same Bearer auth:
 - **Prometheus Data Source (`/prom/api/v1/*`):** `query_range`, `query`, `labels`, `label/{name}/values`, `series` with `_`↔`.` translation, matchers, aggregations (`sum`/`avg`/`min`/`max`/`count`/`topk` `by`), `rate`/`increase`, arithmetic, and DDSketch quantiles (`quantile_over_time` and `:p50`/`:p90`/`:p95`/`:p99`).
-- **Loki Data Source (`/loki/api/v1/*`):** `query_range`, `labels`, `label/{name}/values`, `series`, `index/volume_range`, and `tail` (WebSocket).
+- **Loki Data Source (`/loki/api/v1/*`):** `query_range`, `labels`, `label/{name}/values`, `series`, `index/volume_range`, and `tail` (WebSocket via `coder/websocket`, with a 4 KiB inbound read limit; the tail protocol is server-to-client, so client application data closes the connection with a policy-violation status).
 
 ---
 

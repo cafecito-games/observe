@@ -91,7 +91,13 @@ const (
 
 	// DefaultMaxQueryPoints bounds the total points a single metric query may
 	// materialize across all returned series.
-	DefaultMaxQueryPoints = 1000000
+	//
+	// This also bounds the response body, so it is chosen to stay inside the
+	// first-party client's own read limit (client.DefaultMaxResponseBytes,
+	// 64 MiB). A point serializes to roughly 85 bytes with one aggregation and
+	// 167 with six, so 200,000 points is at most ~31 MiB; a 1,000,000 point
+	// budget would have allowed a 159 MiB response that those clients refuse.
+	DefaultMaxQueryPoints = 200000
 
 	apnsIdentifierLength       = 10
 	maxAPNsSigningKeyFileBytes = 64 << 10 // 64 KiB

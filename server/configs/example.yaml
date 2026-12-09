@@ -64,7 +64,9 @@ storage:
   # with a 400 naming the knob to change rather than served.
   max_query_window: 2160h           # 90 days
   max_query_matched_series: 10000
-  max_query_points: 1000000
+  # Also bounds the response body; kept inside the first-party client's own
+  # 64 MiB read limit (a point is ~85-167 bytes depending on aggregations).
+  max_query_points: 200000
   archive:
     enabled: false
     endpoint: https://us-ord-1.linodeobjects.com

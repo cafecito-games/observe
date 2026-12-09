@@ -5,6 +5,7 @@ package grafana
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"math"
@@ -303,4 +304,17 @@ func writePromError(w http.ResponseWriter, status int, errorType, message string
 		"errorType": errorType,
 		"error":     message,
 	})
+}
+
+// writePromBackendError answers a query backend failure. A query refused for
+// exceeding its work budget is a client error, not an internal one: the request
+// asked for more than the server will do and the message names the limit to
+// change. Reporting it as a 5xx would tell Grafana to retry a request that can
+// never succeed.
+func writePromBackendError(w http.ResponseWriter, err error) {
+	if errors.Is(err, model.ErrQueryBudgetExceeded) {
+		writePromError(w, http.StatusBadRequest, "bad_data", err.Error())
+		return
+	}
+	writePromError(w, http.StatusInternalServerError, "execution", err.Error())
 }

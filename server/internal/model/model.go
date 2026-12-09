@@ -6,10 +6,22 @@ package model
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"time"
 
 	"github.com/cafecito-games/observe/server/internal/config"
 )
+
+// ErrQueryBudgetExceeded is returned by a QueryBackend when a query would scan
+// or materialize more than the configured budget allows. Scanning, grouping,
+// and aggregation all happen before a result limit could take effect, so work
+// that exceeds the budget is refused rather than truncated.
+//
+// It lives here rather than in the storage package because it is part of the
+// QueryBackend contract: every surface that calls a QueryBackend, including the
+// Prometheus and Loki compatibility handlers, must be able to tell this apart
+// from an internal failure and answer with a client error.
+var ErrQueryBudgetExceeded = errors.New("query exceeds the configured work budget")
 
 // MetricType represents the Sentry trace metric kind.
 type MetricType string

@@ -100,3 +100,17 @@ func TestClientDisablesLimitWithNonPositiveValue(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, int64(7), stats.UptimeSeconds)
 }
+
+// TestDefaultMaxResponseBytes pins the client's default read bound because the
+// server sizes its own default metric-query point budget against it: at the
+// widest aggregation set a point serializes to roughly 167 bytes, so the
+// server's budget is chosen so a maximal response stays under this number.
+// Raising or lowering this requires revisiting config.DefaultMaxQueryPoints in
+// the server module, whose test mirrors this constant.
+func TestDefaultMaxResponseBytes(t *testing.T) {
+	t.Parallel()
+
+	assert.Equal(t, int64(64<<20), int64(DefaultMaxResponseBytes),
+		"server config.DefaultMaxQueryPoints is sized against this bound; change both together")
+	assert.Equal(t, int64(64<<20), int64(DefaultMaxAttachmentBytes))
+}

@@ -82,7 +82,7 @@ func (h *handler) handlePromQueryRange(w http.ResponseWriter, r *http.Request) {
 	}
 	res, err := evalCtx.eval(r.Context(), expr, nil)
 	if err != nil {
-		writePromError(w, http.StatusInternalServerError, "execution", err.Error())
+		writePromBackendError(w, err)
 		return
 	}
 
@@ -153,7 +153,7 @@ func (h *handler) handlePromQuery(w http.ResponseWriter, r *http.Request) {
 	}
 	res, err := evalCtx.eval(r.Context(), expr, nil)
 	if err != nil {
-		writePromError(w, http.StatusInternalServerError, "execution", err.Error())
+		writePromBackendError(w, err)
 		return
 	}
 
@@ -201,7 +201,7 @@ func (h *handler) handlePromLabels(w http.ResponseWriter, r *http.Request) {
 
 	infos, err := h.backend.ListMetricNames(r.Context(), "")
 	if err != nil {
-		writePromError(w, http.StatusInternalServerError, "execution", err.Error())
+		writePromBackendError(w, err)
 		return
 	}
 
@@ -239,7 +239,7 @@ func (h *handler) handlePromLabelValues(w http.ResponseWriter, r *http.Request) 
 
 	infos, err := h.backend.ListMetricNames(r.Context(), "")
 	if err != nil {
-		writePromError(w, http.StatusInternalServerError, "execution", err.Error())
+		writePromBackendError(w, err)
 		return
 	}
 
@@ -271,7 +271,7 @@ func (h *handler) handlePromSeries(w http.ResponseWriter, r *http.Request) {
 
 	infos, err := h.backend.ListMetricNames(r.Context(), "")
 	if err != nil {
-		writePromError(w, http.StatusInternalServerError, "execution", err.Error())
+		writePromBackendError(w, err)
 		return
 	}
 

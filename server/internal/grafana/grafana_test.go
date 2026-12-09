@@ -7,6 +7,9 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -30,6 +33,10 @@ type fakeQueryBackend struct {
 	metricNames []model.MetricNameInfo
 	seriesData  map[string][]model.MetricSeriesResult
 	logs        []model.LogRecord
+
+	// queryErr, when set, is returned by QueryMetrics and QueryLogs so error
+	// mapping can be exercised.
+	queryErr error
 }
 
 func (f *fakeQueryBackend) Stats(context.Context) (*model.ServerStats, error) { return nil, nil }
@@ -48,6 +55,10 @@ func (f *fakeQueryBackend) ListMetricNames(_ context.Context, project string) ([
 func (f *fakeQueryBackend) QueryMetrics(_ context.Context, query model.MetricQuery) (*model.MetricQueryResult, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+
+	if f.queryErr != nil {
+		return nil, f.queryErr
+	}
 
 	rawSeries := f.seriesData[query.Name]
 	filtered := make([]model.MetricSeriesResult, 0, len(rawSeries))
@@ -91,6 +102,10 @@ func (f *fakeQueryBackend) QueryMetrics(_ context.Context, query model.MetricQue
 func (f *fakeQueryBackend) QueryLogs(_ context.Context, query model.LogQuery) (*model.LogPage, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+
+	if f.queryErr != nil {
+		return nil, f.queryErr
+	}
 
 	var matched []model.LogRecord
 	for _, rec := range f.logs {
@@ -678,4 +693,48 @@ func TestLokiWebSocketTailRejectsClientApplicationData(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("tail handler did not unsubscribe")
 	}
+}
+
+func TestPromAndLokiMapQueryBudgetErrorToBadRequest(t *testing.T) {
+	backend, _ := newTestFixture()
+	backend.queryErr = fmt.Errorf("query metric %q: %w", "game.tick.duration_ms", model.ErrQueryBudgetExceeded)
+
+	srv := httptest.NewServer(NewHandler(backend, nil))
+	defer srv.Close()
+
+	// A query refused for exceeding its work budget can never succeed on retry,
+	// so the compatibility handlers must report a client error rather than the
+	// 5xx that tells Grafana to retry.
+	for _, path := range []string{
+		"/prom/api/v1/query?query=game_tick_duration_ms",
+		"/prom/api/v1/query_range?query=game_tick_duration_ms&start=0&end=600&step=60",
+		"/loki/api/v1/query_range?query=" + url.QueryEscape(`sum(count_over_time({service="gameserver"}[1m]))`),
+	} {
+		resp, err := http.Get(srv.URL + path)
+		require.NoError(t, err, path)
+		body, readErr := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		require.NoError(t, readErr)
+
+		assert.Equal(t, http.StatusBadRequest, resp.StatusCode, "path=%s body=%s", path, body)
+		assert.Contains(t, string(body), "bad_data", "path=%s", path)
+		assert.Contains(t, string(body), "work budget", "path=%s", path)
+	}
+}
+
+func TestPromMapsGenuineBackendFailureToExecutionError(t *testing.T) {
+	backend, _ := newTestFixture()
+	backend.queryErr = errors.New("disk on fire")
+
+	srv := httptest.NewServer(NewHandler(backend, nil))
+	defer srv.Close()
+
+	resp, err := http.Get(srv.URL + "/prom/api/v1/query?query=game_tick_duration_ms")
+	require.NoError(t, err)
+	body, readErr := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	require.NoError(t, readErr)
+
+	assert.Equal(t, http.StatusInternalServerError, resp.StatusCode)
+	assert.Contains(t, string(body), "execution")
 }

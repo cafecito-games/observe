@@ -38,10 +38,9 @@ var (
 	ErrReadOnly = errors.New("storage is read-only")
 
 	// ErrQueryBudgetExceeded is returned when a query would scan or materialize
-	// more than the configured budget allows. Scanning, grouping, and
-	// aggregation all happen before a result limit could take effect, so work
-	// that exceeds the budget is refused rather than truncated.
-	ErrQueryBudgetExceeded = errors.New("query exceeds the configured work budget")
+	// more than the configured budget allows. It is the QueryBackend contract's
+	// sentinel, re-exported here for callers that already depend on storage.
+	ErrQueryBudgetExceeded = model.ErrQueryBudgetExceeded
 )
 
 var (
