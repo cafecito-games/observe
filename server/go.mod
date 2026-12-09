@@ -3,8 +3,8 @@ module github.com/cafecito-games/observe/server
 go 1.26.12
 
 require (
-	github.com/cafecito-games/observe/sdk/go v0.4.0
-	github.com/cafecito-games/observe/symbolic v0.0.0-20261209022249-28fa73bf6567
+	github.com/cafecito-games/observe/sdk/go v0.4.1-0.20261209032721-2bd3f8103540
+	github.com/cafecito-games/observe/symbolic v0.0.0-20261209032721-2bd3f8103540
 	github.com/coder/websocket v1.8.16
 	github.com/danielgtaylor/huma/v2 v2.40.0
 	github.com/getsentry/sentry-go v0.46.2
@@ -21,6 +21,7 @@ require (
 require (
 	github.com/dustin/go-humanize v1.1.0 // indirect
 	github.com/google/uuid v1.6.0 // indirect
+	github.com/ianlancetaylor/demangle v0.0.0-20261130012334-e0087895d102 // indirect
 	github.com/inconshreveable/mousetrap v1.1.0 // indirect
 	github.com/mattn/go-isatty v0.0.24 // indirect
 	github.com/ncruces/go-strftime v1.1.0 // indirect

@@ -7,9 +7,12 @@ import (
 	"bytes"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -20,11 +23,12 @@ import (
 func (app *cliApp) newEventsCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "events",
-		Short: "Inspect full error events and download event attachments",
+		Short: "Inspect full error events, download attachments, and repair native symbolication",
 	}
 	cmd.AddCommand(
 		app.newEventsGetCommand(),
 		app.newEventsAttachmentCommand(),
+		app.newEventsResymbolicateCommand(),
 	)
 	return cmd
 }
@@ -168,4 +172,148 @@ func formatExceptionSummary(event *client.EventRecord) string {
 		return event.ExceptionType
 	}
 	return event.ExceptionValue
+}
+
+func (app *cliApp) newEventsResymbolicateCommand() *cobra.Command {
+	var (
+		project  string
+		release  string
+		statuses []string
+		dryRun   bool
+		yes      bool
+	)
+
+	cmd := &cobra.Command{
+		Use:   "resymbolicate",
+		Short: "Re-run native symbolication and fingerprinting on stored unsymbolicated events",
+		Long: "Triggers server-side repair symbolication and re-fingerprinting for stored native events whose " +
+			"symbolication status is missing_symbols, partial, or failed. Already-symbolicated events are untouched.\n\n" +
+			"Re-fingerprinting may move events into new issue groups and leave old groups abandoned (requiring manual " +
+			"reconciliation of any linked GitHub issues). Interactive confirmation is required unless --yes or --dry-run is set.",
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			parsedStatuses, err := parseResymbolicateStatuses(statuses)
+			if err != nil {
+				return err
+			}
+
+			return app.withAuthenticatedBackend(cmd, func(backend cliBackend) error {
+				if !dryRun && !yes {
+					if !app.isInteractiveInput(cmd.InOrStdin()) {
+						return runtimeError(errors.New(
+							"resymbolicate modifies stored issue group assignments; pass --yes to confirm on non-interactive stdin (or --dry-run to preview)",
+						))
+					}
+
+					promptOut := cmd.ErrOrStderr()
+					if _, writeErr := fmt.Fprintf(
+						promptOut,
+						"Resymbolicating events may reassign issue groups and leave existing groups abandoned (requiring manual GitHub link reconciliation). Continue? [y/N]: ",
+					); writeErr != nil {
+						return runtimeError(writeErr)
+					}
+
+					confirmed, confirmErr := readConfirmation(cmd.InOrStdin())
+					if confirmErr != nil {
+						return runtimeError(confirmErr)
+					}
+					if !confirmed {
+						_, _ = fmt.Fprintln(promptOut)
+						return runtimeError(errors.New("resymbolication aborted"))
+					}
+				}
+
+				result, err := backend.ResymbolicateEvents(cmd.Context(), client.ResymbolicateEventsRequest{
+					Project:  strings.TrimSpace(project),
+					Release:  strings.TrimSpace(release),
+					Statuses: parsedStatuses,
+					DryRun:   dryRun,
+				})
+				if err != nil {
+					return runtimeError(err)
+				}
+				if result.AbandonedGroups == nil {
+					result.AbandonedGroups = []string{}
+				}
+
+				if app.jsonOutput {
+					return app.writeJSON(cmd, result)
+				}
+
+				out := cmd.OutOrStdout()
+				rows := [][]string{
+					{"Mode", resymbolicateModeLabel(result.DryRun)},
+					{"Events Scanned", strconv.Itoa(result.EventsScanned)},
+					{"Events Resymbolicated", strconv.Itoa(result.EventsResymbolicated)},
+					{"Events Moved", strconv.Itoa(result.EventsMoved)},
+					{"Unchanged", strconv.Itoa(result.Unchanged)},
+					{"Abandoned Groups", strconv.Itoa(len(result.AbandonedGroups))},
+				}
+				if err := writeTable(out, []string{"METRIC", "VALUE"}, rows); err != nil {
+					return runtimeError(err)
+				}
+
+				if len(result.AbandonedGroups) > 0 {
+					_, _ = fmt.Fprintln(out)
+					groupRows := make([][]string, 0, len(result.AbandonedGroups))
+					for _, groupID := range result.AbandonedGroups {
+						groupRows = append(groupRows, []string{groupID})
+					}
+					if err := writeTable(out, []string{"ABANDONED_GROUP_ID"}, groupRows); err != nil {
+						return runtimeError(err)
+					}
+					_, _ = fmt.Fprintln(out, "\nNote: check any GitHub issue links pointing to the abandoned group(s) above and reconcile them manually.")
+				}
+				return nil
+			})
+		},
+	}
+
+	cmd.Flags().StringVar(&project, "project", "", "Filter events by project ID or slug")
+	cmd.Flags().StringVar(&release, "release", "", "Filter events by release version")
+	cmd.Flags().StringSliceVar(&statuses, "status", nil, "Repairable symbolication statuses to include (missing_symbols, partial, failed)")
+	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "Preview resymbolication without modifying stored events or issue groups")
+	cmd.Flags().BoolVarP(&yes, "yes", "y", false, "Skip interactive confirmation prompt")
+	return cmd
+}
+
+func parseResymbolicateStatuses(rawValues []string) ([]client.SymbolicationStatus, error) {
+	if len(rawValues) == 0 {
+		return nil, nil
+	}
+	parsed := make([]client.SymbolicationStatus, 0, len(rawValues))
+	for _, raw := range rawValues {
+		normalized := client.SymbolicationStatus(strings.ToLower(strings.TrimSpace(raw)))
+		switch normalized {
+		case client.SymbolicationStatusMissingSymbols,
+			client.SymbolicationStatusPartial,
+			client.SymbolicationStatusFailed:
+			parsed = append(parsed, normalized)
+		default:
+			return nil, usageError("invalid --status %q: must be one of missing_symbols, partial, failed", raw)
+		}
+	}
+	return parsed, nil
+}
+
+func resymbolicateModeLabel(dryRun bool) string {
+	if dryRun {
+		return "dry-run"
+	}
+	return "applied"
+}
+
+func (app *cliApp) isInteractiveInput(input io.Reader) bool {
+	if app.isInputTTY != nil {
+		return app.isInputTTY(input)
+	}
+	file, ok := input.(*os.File)
+	if !ok || file == nil {
+		return false
+	}
+	info, err := file.Stat()
+	if err != nil {
+		return false
+	}
+	return info.Mode()&os.ModeCharDevice != 0
 }

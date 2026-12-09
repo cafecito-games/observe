@@ -98,7 +98,7 @@ func TestVersionAndDescribeJSON(t *testing.T) {
 		cmdPaths = append(cmdPaths, entry.Path)
 	}
 	for _, expected := range []string{
-		"alerts", "configure", "describe", "events", "feedback",
+		"alerts", "configure", "describe", "difs", "events", "feedback",
 		"github", "issues", "logs", "metrics", "projects",
 		"sessions", "stats", "top", "traces", "tui", "version",
 	} {
