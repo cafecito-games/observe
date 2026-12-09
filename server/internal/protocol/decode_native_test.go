@@ -404,7 +404,8 @@ func TestParseAddressHexAndNumberEquivalence(t *testing.T) {
 
 		assert.Equal(t, hexDecoded.Events[0].Exceptions, numDecoded.Events[0].Exceptions)
 		assert.Equal(t, hexDecoded.Events[0].DebugImages, numDecoded.Events[0].DebugImages)
-		assert.Equal(t, hexDecoded.Events[0].GroupID, numDecoded.Events[0].GroupID)
+		assert.Empty(t, hexDecoded.Events[0].GroupID)
+		assert.Empty(t, numDecoded.Events[0].GroupID)
 	})
 }
 

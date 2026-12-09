@@ -1218,9 +1218,25 @@ components:
           type: string
         release:
           type: string
+        resolved_exceptions:
+          items:
+            $ref: "#/components/schemas/ExceptionInfo"
+          type: array
+        resolved_threads:
+          items:
+            $ref: "#/components/schemas/ThreadInfo"
+          type: array
         server_id:
           type: string
         service:
+          type: string
+        symbolication_status:
+          enum:
+            - not_applicable
+            - symbolicated
+            - partial
+            - missing_symbols
+            - failed
           type: string
         tags:
           additionalProperties:
@@ -1240,6 +1256,18 @@ components:
         - project_id
         - level
         - title
+      type: object
+    ExceptionInfo:
+      additionalProperties: false
+      properties:
+        frames:
+          items:
+            $ref: "#/components/schemas/StackFrame"
+          type: array
+        type:
+          type: string
+        value:
+          type: string
       type: object
     FeedbackListResponse:
       additionalProperties: false
@@ -2076,6 +2104,42 @@ components:
         - abnormal
         - crash_free_rate
       type: object
+    StackFrame:
+      additionalProperties: false
+      properties:
+        abs_path:
+          type: string
+        addr_mode:
+          type: string
+        colno:
+          format: int64
+          type: integer
+        filename:
+          type: string
+        function:
+          type: string
+        in_app:
+          type: boolean
+        instruction_addr:
+          format: int64
+          minimum: 0
+          type: integer
+        lineno:
+          format: int64
+          type: integer
+        module:
+          type: string
+        package:
+          type: string
+        raw_function:
+          type: string
+        resolved:
+          type: boolean
+        symbol_addr:
+          format: int64
+          minimum: 0
+          type: integer
+      type: object
     TestAlertResponse:
       additionalProperties: false
       properties:
@@ -2090,6 +2154,22 @@ components:
       required:
         - status
         - rule_id
+      type: object
+    ThreadInfo:
+      additionalProperties: false
+      properties:
+        crashed:
+          type: boolean
+        current:
+          type: boolean
+        frames:
+          items:
+            $ref: "#/components/schemas/StackFrame"
+          type: array
+        id:
+          type: string
+        name:
+          type: string
       type: object
     TraceBundle:
       additionalProperties: false

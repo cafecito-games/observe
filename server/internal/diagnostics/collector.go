@@ -414,6 +414,10 @@ func parseEventSummary(event model.EventRecord, activeScrubber *scrubber) model.
 		summary.Extra = extractPayloadExtra(payloadMap["extra"], activeScrubber)
 	}
 
+	if len(event.ResolvedExceptions) > 0 {
+		summary.Exceptions = mergeResolvedExceptions(summary.Exceptions, event.ResolvedExceptions, activeScrubber)
+	}
+
 	if len(summary.Exceptions) == 0 && (event.ExceptionType != "" || event.ExceptionValue != "") {
 		summary.Exceptions = []model.DiagnosticException{{
 			Type:   activeScrubber.scrubString(event.ExceptionType),
@@ -513,6 +517,45 @@ func extractPayloadFrames(raw any, activeScrubber *scrubber) []model.DiagnosticS
 	// Sentry encodes stack frames bottom-to-top; reverse so the innermost crashing frame is first.
 	slices.Reverse(frames)
 	return frames
+}
+
+func mergeResolvedExceptions(
+	rawExceptions []model.DiagnosticException,
+	resolved []model.ExceptionInfo,
+	activeScrubber *scrubber,
+) []model.DiagnosticException {
+	merged := make([]model.DiagnosticException, 0, len(resolved))
+	for index, exc := range resolved {
+		var mechanism string
+		if index < len(rawExceptions) {
+			mechanism = rawExceptions[index].Mechanism
+		}
+		frames := make([]model.DiagnosticStackFrame, 0, len(exc.Frames))
+		for _, decoded := range exc.Frames {
+			frame := model.DiagnosticStackFrame{
+				Filename:     activeScrubber.scrubString(decoded.Filename),
+				AbsPath:      activeScrubber.scrubString(decoded.AbsPath),
+				Function:     activeScrubber.scrubString(decoded.Function),
+				Module:       activeScrubber.scrubString(decoded.Module),
+				LineNumber:   decoded.LineNumber,
+				ColumnNumber: decoded.ColumnNumber,
+				InApp:        decoded.InApp,
+			}
+			if frame.AbsPath == frame.Filename {
+				frame.AbsPath = ""
+			}
+			frames = append(frames, frame)
+		}
+		// Resolved frames follow Sentry's bottom-to-top ordering; reverse so innermost is first.
+		slices.Reverse(frames)
+		merged = append(merged, model.DiagnosticException{
+			Type:      activeScrubber.scrubString(exc.Type),
+			Value:     activeScrubber.scrubString(exc.Value),
+			Mechanism: mechanism,
+			Frames:    frames,
+		})
+	}
+	return merged
 }
 
 func scrubStringSlice(lines []string, activeScrubber *scrubber) []string {

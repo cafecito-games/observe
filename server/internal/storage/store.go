@@ -52,12 +52,13 @@ var (
 )
 
 type readPartitionHandle struct {
-	mu       sync.RWMutex
-	day      string
-	path     string
-	db       *sql.DB
-	lastUsed int64
-	closed   bool
+	mu                   sync.RWMutex
+	day                  string
+	path                 string
+	db                   *sql.DB
+	hasSymbolicationCols bool
+	lastUsed             int64
+	closed               bool
 }
 
 func (h *readPartitionHandle) close() error {
@@ -327,10 +328,11 @@ func OpenArchive(path string) (*Store, error) {
 
 	day := inferArchiveDay(path)
 	handle := &readPartitionHandle{
-		day:      day,
-		path:     dbPath,
-		db:       readDB,
-		lastUsed: 1,
+		day:                  day,
+		path:                 dbPath,
+		db:                   readDB,
+		hasSymbolicationCols: partitionHasSymbolicationColumns(readDB),
+		lastUsed:             1,
 	}
 
 	store := &Store{
@@ -533,6 +535,10 @@ func (s *Store) getOrOpenWritePartition(day string) (*sql.DB, error) {
 		_ = db.Close()
 		return nil, fmt.Errorf("initialize partition schema for %q: %w", day, err)
 	}
+	if err := ensureEventSymbolicationColumns(db); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("migrate partition events schema for %q: %w", day, err)
+	}
 	s.writeDBs[day] = db
 	return db, nil
 }
@@ -563,6 +569,12 @@ func (s *Store) closeReadPartition(day string) error {
 
 // withReadPartition acquires an RLock on the day's read-only partition pool and runs fn.
 func (s *Store) withReadPartition(day string, fn func(db *sql.DB) error) error {
+	return s.withReadPartitionHandle(day, func(handle *readPartitionHandle) error {
+		return fn(handle.db)
+	})
+}
+
+func (s *Store) withReadPartitionHandle(day string, fn func(handle *readPartitionHandle) error) error {
 	for range 2 {
 		handle, err := s.getOrOpenReadPartition(day)
 		if err != nil {
@@ -573,7 +585,7 @@ func (s *Store) withReadPartition(day string, fn func(db *sql.DB) error) error {
 			handle.mu.RUnlock()
 			continue
 		}
-		err = fn(handle.db)
+		err = fn(handle)
 		handle.mu.RUnlock()
 		return err
 	}
@@ -612,10 +624,11 @@ func (s *Store) getOrOpenReadPartition(day string) (*readPartitionHandle, error)
 	}
 
 	handle := &readPartitionHandle{
-		day:      day,
-		path:     path,
-		db:       db,
-		lastUsed: s.lruCounter.Add(1),
+		day:                  day,
+		path:                 path,
+		db:                   db,
+		hasSymbolicationCols: partitionHasSymbolicationColumns(db),
+		lastUsed:             s.lruCounter.Add(1),
 	}
 	s.readDBs[day] = handle
 

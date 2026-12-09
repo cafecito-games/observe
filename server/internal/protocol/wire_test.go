@@ -248,7 +248,7 @@ func runSentryGoWireSuite(t *testing.T, disableTelemetryBuffer bool) {
 	require.Len(t, allEvents, 1)
 	evt := allEvents[0]
 	assert.NotEmpty(t, evt.EventID)
-	assert.Len(t, evt.GroupID, 16)
+	assert.Empty(t, evt.GroupID)
 	assert.Equal(t, "error", evt.Level)
 	assert.Equal(t, "gameserver", evt.Service)
 	assert.Equal(t, "node-1", evt.ServerID)

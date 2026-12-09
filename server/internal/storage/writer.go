@@ -813,8 +813,9 @@ func (s *Store) writeDayItems(
 		stmt, prepErr := tx.Prepare(`
 			INSERT OR REPLACE INTO events (
 				event_id, group_id, ts_ns, project_id, level, service, server_id, environment, release,
-				title, exception_type, exception_value, trace_id, tags_json, payload_zstd
-			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+				title, exception_type, exception_value, trace_id, tags_json, payload_zstd,
+				symbolication_status, resolved_frames_json
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		`)
 		if prepErr != nil {
 			return prepErr
@@ -831,10 +832,20 @@ func (s *Store) writeDayItems(
 				_ = stmt.Close()
 				return fmt.Errorf("compress event payload: %w", cErr)
 			}
+			symStatus := ev.SymbolicationStatus
+			if !symStatus.Valid() {
+				symStatus = model.SymbolicationStatusNotApplicable
+			}
+			resolvedFramesJSON, rfErr := marshalResolvedFrames(ev.ResolvedExceptions, ev.ResolvedThreads)
+			if rfErr != nil {
+				_ = stmt.Close()
+				return fmt.Errorf("marshal resolved frames: %w", rfErr)
+			}
 			if _, execErr := stmt.Exec(
 				ev.EventID, ev.GroupID, ev.Timestamp.UTC().UnixNano(), ev.ProjectID, ev.Level,
 				ev.Service, ev.ServerID, ev.Environment, ev.Release,
 				ev.Title, ev.ExceptionType, ev.ExceptionValue, ev.TraceID, tagsJSON, compressed,
+				string(symStatus), resolvedFramesJSON,
 			); execErr != nil {
 				_ = stmt.Close()
 				return fmt.Errorf("insert event: %w", execErr)

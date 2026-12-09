@@ -260,24 +260,27 @@ CREATE TRIGGER IF NOT EXISTS logs_ai AFTER INSERT ON logs BEGIN
 END;
 
 CREATE TABLE IF NOT EXISTS events (
-    event_id        TEXT PRIMARY KEY,
-    group_id        TEXT NOT NULL,
-    ts_ns           INTEGER NOT NULL,
-    project_id      TEXT NOT NULL,
-    level           TEXT NOT NULL,
-    service         TEXT NOT NULL DEFAULT '',
-    server_id       TEXT NOT NULL DEFAULT '',
-    environment     TEXT NOT NULL DEFAULT '',
-    release         TEXT NOT NULL DEFAULT '',
-    title           TEXT NOT NULL,
-    exception_type  TEXT NOT NULL DEFAULT '',
-    exception_value TEXT NOT NULL DEFAULT '',
-    trace_id        TEXT NOT NULL DEFAULT '',
-    tags_json       TEXT NOT NULL DEFAULT '{}',
-    payload_zstd    BLOB NOT NULL
+    event_id             TEXT PRIMARY KEY,
+    group_id             TEXT NOT NULL,
+    ts_ns                INTEGER NOT NULL,
+    project_id           TEXT NOT NULL,
+    level                TEXT NOT NULL,
+    service              TEXT NOT NULL DEFAULT '',
+    server_id            TEXT NOT NULL DEFAULT '',
+    environment          TEXT NOT NULL DEFAULT '',
+    release              TEXT NOT NULL DEFAULT '',
+    title                TEXT NOT NULL,
+    exception_type       TEXT NOT NULL DEFAULT '',
+    exception_value      TEXT NOT NULL DEFAULT '',
+    trace_id             TEXT NOT NULL DEFAULT '',
+    tags_json            TEXT NOT NULL DEFAULT '{}',
+    payload_zstd         BLOB NOT NULL,
+    symbolication_status TEXT NOT NULL DEFAULT 'not_applicable',
+    resolved_frames_json TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS idx_events_group ON events(group_id, ts_ns DESC);
 CREATE INDEX IF NOT EXISTS idx_events_proj ON events(project_id, ts_ns DESC);
+CREATE INDEX IF NOT EXISTS idx_events_sym_status ON events(project_id, symbolication_status, ts_ns DESC);
 
 CREATE TABLE IF NOT EXISTS attachments (
     id              INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -417,4 +420,61 @@ func openReaderDB(path string, immutable bool) (*sql.DB, error) {
 		return nil, fmt.Errorf("ping reader sqlite %q: %w", path, err)
 	}
 	return db, nil
+}
+
+func eventTableColumns(db *sql.DB) (map[string]bool, error) {
+	rows, err := db.Query(`PRAGMA table_info(events)`)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+
+	cols := make(map[string]bool)
+	for rows.Next() {
+		var (
+			cid        int
+			name       string
+			colType    string
+			notNull    int
+			defaultVal sql.NullString
+			primaryKey int
+		)
+		if scanErr := rows.Scan(&cid, &name, &colType, &notNull, &defaultVal, &primaryKey); scanErr != nil {
+			return nil, scanErr
+		}
+		cols[name] = true
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return cols, nil
+}
+
+func partitionHasSymbolicationColumns(db *sql.DB) bool {
+	cols, err := eventTableColumns(db)
+	if err != nil {
+		return false
+	}
+	return cols["symbolication_status"] && cols["resolved_frames_json"]
+}
+
+func ensureEventSymbolicationColumns(db *sql.DB) error {
+	cols, err := eventTableColumns(db)
+	if err != nil {
+		return fmt.Errorf("inspect events columns: %w", err)
+	}
+	if !cols["symbolication_status"] {
+		if _, execErr := db.Exec(`ALTER TABLE events ADD COLUMN symbolication_status TEXT NOT NULL DEFAULT 'not_applicable'`); execErr != nil {
+			return fmt.Errorf("add symbolication_status column: %w", execErr)
+		}
+	}
+	if !cols["resolved_frames_json"] {
+		if _, execErr := db.Exec(`ALTER TABLE events ADD COLUMN resolved_frames_json TEXT NOT NULL DEFAULT ''`); execErr != nil {
+			return fmt.Errorf("add resolved_frames_json column: %w", execErr)
+		}
+	}
+	if _, execErr := db.Exec(`CREATE INDEX IF NOT EXISTS idx_events_sym_status ON events(project_id, symbolication_status, ts_ns DESC)`); execErr != nil {
+		return fmt.Errorf("create symbolication status index: %w", execErr)
+	}
+	return nil
 }

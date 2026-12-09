@@ -478,11 +478,8 @@ func (s *Store) GetIssue(ctx context.Context, groupID string, eventLimit int) (*
 			break
 		}
 		remaining := eventLimit - len(events)
-		partErr := s.withReadPartition(day, func(db *sql.DB) error {
-			rows, qErr := db.QueryContext(ctx, `
-				SELECT event_id, group_id, ts_ns, project_id, level, service, server_id, environment, release,
-				       title, exception_type, exception_value, trace_id, tags_json, payload_zstd
-				FROM events
+		partErr := s.withReadPartitionHandle(day, func(handle *readPartitionHandle) error {
+			rows, qErr := handle.db.QueryContext(ctx, eventSelectSQL(handle.hasSymbolicationCols)+`
 				WHERE group_id = ?
 				ORDER BY ts_ns DESC
 				LIMIT ?
@@ -505,7 +502,7 @@ func (s *Store) GetIssue(ctx context.Context, groupID string, eventLimit int) (*
 			}
 
 			for index := range dayEvents {
-				atts, attErr := loadEventAttachments(ctx, db, dayEvents[index].EventID)
+				atts, attErr := loadEventAttachments(ctx, handle.db, dayEvents[index].EventID)
 				if attErr != nil {
 					return attErr
 				}
@@ -751,11 +748,8 @@ func (s *Store) GetEvent(ctx context.Context, eventID string) (*model.EventRecor
 
 	for _, day := range days {
 		var found *model.EventRecord
-		partErr := s.withReadPartition(day, func(db *sql.DB) error {
-			rows, qErr := db.QueryContext(ctx, `
-				SELECT event_id, group_id, ts_ns, project_id, level, service, server_id, environment, release,
-				       title, exception_type, exception_value, trace_id, tags_json, payload_zstd
-				FROM events
+		partErr := s.withReadPartitionHandle(day, func(handle *readPartitionHandle) error {
+			rows, qErr := handle.db.QueryContext(ctx, eventSelectSQL(handle.hasSymbolicationCols)+`
 				WHERE event_id = ?
 				LIMIT 1
 			`, eventID)
@@ -774,7 +768,7 @@ func (s *Store) GetEvent(ctx context.Context, eventID string) (*model.EventRecor
 			if closeErr := rows.Close(); closeErr != nil {
 				return closeErr
 			}
-			atts, attErr := loadEventAttachments(ctx, db, ev.EventID)
+			atts, attErr := loadEventAttachments(ctx, handle.db, ev.EventID)
 			if attErr != nil {
 				return attErr
 			}
@@ -1087,10 +1081,8 @@ func (s *Store) GetTrace(ctx context.Context, traceID string) (*model.TraceBundl
 			_ = logRows.Close()
 
 			// Events.
-			evRows, qErr := db.QueryContext(ctx, `
-				SELECT event_id, group_id, ts_ns, project_id, level, service, server_id, environment, release,
-				       title, exception_type, exception_value, trace_id, tags_json, payload_zstd
-				FROM events WHERE trace_id = ? ORDER BY ts_ns ASC
+			evRows, qErr := db.QueryContext(ctx, eventSelectSQL(partitionHasSymbolicationColumns(db))+`
+				WHERE trace_id = ? ORDER BY ts_ns ASC
 			`, traceID)
 			if qErr != nil {
 				return qErr
@@ -1285,21 +1277,66 @@ func scanIssueGroupRow(row *sql.Row) (model.IssueGroup, error) {
 	return issue, nil
 }
 
+type resolvedStacktracesPayload struct {
+	Exceptions []model.ExceptionInfo `json:"exceptions,omitempty"`
+	Threads    []model.ThreadInfo    `json:"threads,omitempty"`
+}
+
+func marshalResolvedFrames(exceptions []model.ExceptionInfo, threads []model.ThreadInfo) (string, error) {
+	if len(exceptions) == 0 && len(threads) == 0 {
+		return "", nil
+	}
+	encoded, err := json.Marshal(resolvedStacktracesPayload{
+		Exceptions: exceptions,
+		Threads:    threads,
+	})
+	if err != nil {
+		return "", err
+	}
+	return string(encoded), nil
+}
+
+func eventSelectSQL(hasSymbolicationCols bool) string {
+	if hasSymbolicationCols {
+		return `SELECT event_id, group_id, ts_ns, project_id, level, service, server_id, environment, release,
+			       title, exception_type, exception_value, trace_id, tags_json, payload_zstd,
+			       symbolication_status, resolved_frames_json
+			FROM events`
+	}
+	return `SELECT event_id, group_id, ts_ns, project_id, level, service, server_id, environment, release,
+		       title, exception_type, exception_value, trace_id, tags_json, payload_zstd,
+		       'not_applicable', ''
+		FROM events`
+}
+
 func scanEventRecord(rows *sql.Rows) (model.EventRecord, error) {
 	var (
-		ev          model.EventRecord
-		tsNS        int64
-		tagsJSON    string
-		payloadZstd []byte
+		ev                 model.EventRecord
+		tsNS               int64
+		tagsJSON           string
+		payloadZstd        []byte
+		symStatus          string
+		resolvedFramesJSON string
 	)
 	if err := rows.Scan(
 		&ev.EventID, &ev.GroupID, &tsNS, &ev.ProjectID, &ev.Level,
 		&ev.Service, &ev.ServerID, &ev.Environment, &ev.Release,
 		&ev.Title, &ev.ExceptionType, &ev.ExceptionValue, &ev.TraceID, &tagsJSON, &payloadZstd,
+		&symStatus, &resolvedFramesJSON,
 	); err != nil {
 		return model.EventRecord{}, err
 	}
 	ev.Timestamp = time.Unix(0, tsNS).UTC()
+	if symStatus != "" {
+		ev.SymbolicationStatus = model.SymbolicationStatus(symStatus)
+	}
+	if resolvedFramesJSON != "" {
+		var resolved resolvedStacktracesPayload
+		if err := json.Unmarshal([]byte(resolvedFramesJSON), &resolved); err == nil {
+			ev.ResolvedExceptions = resolved.Exceptions
+			ev.ResolvedThreads = resolved.Threads
+		}
+	}
 	if tagsJSON != "" && tagsJSON != "{}" {
 		var tags map[string]string
 		if err := json.Unmarshal([]byte(tagsJSON), &tags); err == nil {
