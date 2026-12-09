@@ -489,8 +489,9 @@ func TestGitHubIssueFiling_AuthGrantsAndErrorHandling(t *testing.T) {
 			wantStatus: http.StatusConflict,
 		},
 		{
-			name:       "403 non-rate-limit maps to 403",
+			name:       "403 non-rate-limit with standard rate-limit headers maps to 403",
 			ghStatus:   http.StatusForbidden,
+			ghHeaders:  map[string]string{"X-RateLimit-Remaining": "4999", "X-RateLimit-Reset": "4102444800"},
 			ghBody:     map[string]any{"message": "Resource not accessible by integration"},
 			wantStatus: http.StatusForbidden,
 		},

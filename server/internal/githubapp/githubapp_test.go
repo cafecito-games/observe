@@ -509,6 +509,15 @@ func TestClient_CreateIssue(t *testing.T) {
 				wantSubstr: "Bad credentials",
 			},
 			{
+				name:        "403 permission denied with normal rate-limit headers is not rate limited",
+				status:      http.StatusForbidden,
+				headers:     map[string]string{"X-RateLimit-Remaining": "4999", "X-RateLimit-Reset": strconv.FormatInt(now.Add(time.Hour).Unix(), 10)},
+				body:        map[string]any{"message": "Resource not accessible by integration"},
+				rateLimited: false,
+				retryAfter:  0,
+				wantSubstr:  "Resource not accessible by integration",
+			},
+			{
 				name:        "403 rate limited via reset header",
 				status:      http.StatusForbidden,
 				headers:     map[string]string{"X-RateLimit-Remaining": "0", "X-RateLimit-Reset": strconv.FormatInt(now.Add(45*time.Second).Unix(), 10)},

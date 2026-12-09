@@ -871,10 +871,12 @@ func parseGitHubRetryAfter(headers http.Header, now time.Time) int {
 			}
 		}
 	}
-	if rawReset := strings.TrimSpace(headers.Get("X-RateLimit-Reset")); rawReset != "" {
-		if resetEpoch, err := strconv.ParseInt(rawReset, 10, 64); err == nil {
-			if delta := int(time.Unix(resetEpoch, 0).UTC().Sub(now).Seconds()); delta > 0 {
-				return delta
+	if strings.TrimSpace(headers.Get("X-RateLimit-Remaining")) == "0" {
+		if rawReset := strings.TrimSpace(headers.Get("X-RateLimit-Reset")); rawReset != "" {
+			if resetEpoch, err := strconv.ParseInt(rawReset, 10, 64); err == nil {
+				if delta := int(time.Unix(resetEpoch, 0).UTC().Sub(now).Seconds()); delta > 0 {
+					return delta
+				}
 			}
 		}
 	}
