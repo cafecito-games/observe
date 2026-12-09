@@ -19,7 +19,7 @@ struct DashboardPlannerIssueTests {
         let document = DashboardPlannerTestFixtures.makeSingleSectionDocument(widgets: widgets)
         let plan = DashboardQueryPlanner.compile(document: document, now: DashboardPlannerTestFixtures.referenceNow)
 
-        #expect(plan.requests.count == 3)
+        #expect(plan.requests.count == 2)
         guard case .executable(let eventsExec) = plan.widgetPlan(at: widgets[0].position)?.state,
             case .issues(let eventsReq) = eventsExec.primaryRequest,
             case .executable(let firstSeenExec) = plan.widgetPlan(at: widgets[1].position)?.state,
@@ -42,7 +42,8 @@ struct DashboardPlannerIssueTests {
         )
         #expect(lastSeenReq.limit == 1)
         #expect(lastSeenExec.issueProjection == DashboardIssueProjection(orderBy: .lastSeen, limit: 1))
-        #expect(hugeReq.limit == 1_500)
+        #expect(hugeReq.limit == DashboardIssueProjection.alternateOrderCandidateLimit)
+        #expect(hugeExec.issueProjection == DashboardIssueProjection(orderBy: .events, limit: 1_500))
     }
 
     private func makeIssueWidget(

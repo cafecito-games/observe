@@ -209,7 +209,7 @@ extension DashboardQueryPlanner {
             projectionLimit = normalizedLimit
         case .events, .firstSeen:
             let effectiveDisplayLimit = normalizedLimit ?? DashboardIssueProjection.defaultServerIssueLimit
-            wireLimit = max(effectiveDisplayLimit, DashboardIssueProjection.alternateOrderCandidateLimit)
+            wireLimit = DashboardIssueProjection.alternateOrderCandidateLimit
             projectionLimit = effectiveDisplayLimit
         }
 
