@@ -2004,6 +2004,98 @@ components:
         - severity
         - body
       type: object
+    MetricDistributionBucket:
+      properties:
+        count:
+          description: Approximate integer sample count projected into this adaptive bin.
+          format: int64
+          minimum: 1
+          type: integer
+        lower:
+          description: Approximate lower bound of this adaptive histogram bin (ordered, finite).
+          format: double
+          type: number
+        upper:
+          description: Approximate upper bound of this adaptive histogram bin (ordered, finite, upper >= lower).
+          format: double
+          type: number
+      required:
+        - lower
+        - upper
+        - count
+      type: object
+    MetricDistributionResult:
+      properties:
+        from:
+          description: Resolved inclusive query window start timestamp.
+          format: date-time
+          type: string
+        name:
+          description: Resolved metric name.
+          type: string
+        series:
+          description: Grouped adaptive distributions (empty array when no samples match; count zero is represented by absence of a series).
+          items:
+            $ref: "#/components/schemas/MetricDistributionSeries"
+          type: array
+        to:
+          description: Resolved inclusive query window end timestamp.
+          format: date-time
+          type: string
+      required:
+        - name
+        - from
+        - to
+        - series
+      type: object
+    MetricDistributionSeries:
+      properties:
+        buckets:
+          description: Ascending adaptive approximate histogram bins covering the observed value interval.
+          items:
+            $ref: "#/components/schemas/MetricDistributionBucket"
+          minItems: 1
+          type: array
+        count:
+          description: Total merged sample count across all bins in this series.
+          format: int64
+          minimum: 1
+          type: integer
+        labels:
+          additionalProperties:
+            type: string
+          description: Optional grouped dimension labels.
+          type: object
+        max:
+          description: Maximum observed sample value across the merged sketch.
+          format: double
+          type: number
+        min:
+          description: Minimum observed sample value across the merged sketch.
+          format: double
+          type: number
+        relative_accuracy:
+          description: DDSketch relative accuracy parameter governing adaptive bin widths.
+          format: double
+          type: number
+        type:
+          description: Metric kind.
+          enum:
+            - counter
+            - gauge
+            - distribution
+          type: string
+        unit:
+          description: Optional metric unit.
+          type: string
+      required:
+        - type
+        - count
+        - min
+        - max
+        - relative_accuracy
+        - buckets
+      type: object
     MetricNameInfo:
       properties:
         attributes:
@@ -5650,6 +5742,110 @@ paths:
       summary: Search structured logs
       tags:
         - Logs
+  /v1/metrics/distribution:
+    get:
+      description: "Merges persisted DDSketch blobs across the requested inclusive time window per label group and returns adaptive approximate histogram bins. Bounds are ordered and approximate; empty distributions return series: []."
+      operationId: getMetricDistribution
+      parameters:
+        - description: Project ID or slug to filter by.
+          explode: false
+          in: query
+          name: project
+          schema:
+            description: Project ID or slug to filter by.
+            type: string
+        - description: Exact metric name to query (required).
+          explode: false
+          in: query
+          name: name
+          required: true
+          schema:
+            description: Exact metric name to query (required).
+            minLength: 1
+            type: string
+        - description: Inclusive start timestamp (RFC 3339 with optional nanoseconds, or Unix epoch seconds).
+          explode: false
+          in: query
+          name: from
+          schema:
+            description: Inclusive start timestamp (RFC 3339 with optional nanoseconds, or Unix epoch seconds).
+            format: date-time
+            type: string
+        - description: Inclusive end timestamp (RFC 3339 with optional nanoseconds, or Unix epoch seconds).
+          explode: false
+          in: query
+          name: to
+          schema:
+            description: Inclusive end timestamp (RFC 3339 with optional nanoseconds, or Unix epoch seconds).
+            format: date-time
+            type: string
+        - description: Repeated key=value series dimension filter.
+          explode: true
+          in: query
+          name: where
+          schema:
+            description: Repeated key=value series dimension filter.
+            items:
+              type: string
+            type: array
+        - description: Comma-separated or repeated dimension names to group series by.
+          explode: false
+          in: query
+          name: group_by
+          schema:
+            description: Comma-separated or repeated dimension names to group series by.
+            items:
+              type: string
+            type: array
+        - description: Limit to the top N series ranked descending by total sample count. Zero or omitted returns all series.
+          explode: false
+          in: query
+          name: top
+          schema:
+            description: Limit to the top N series ranked descending by total sample count. Zero or omitted returns all series.
+            format: int64
+            minimum: 0
+            type: integer
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MetricDistributionResult"
+          description: OK
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Bad Request
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unauthorized
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Forbidden
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Internal Server Error
+      summary: Get metric distribution
+      tags:
+        - Metrics
   /v1/metrics/names:
     get:
       description: Lists distinct ingested metric names, metric types, units, series counts, and known attribute values.

@@ -15,6 +15,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -26,6 +29,7 @@ import (
 
 	"github.com/cafecito-games/observe/sdk/go/client"
 	"github.com/cafecito-games/observe/server/internal/config"
+	"github.com/cafecito-games/observe/server/internal/model"
 	"github.com/cafecito-games/observe/server/internal/server"
 	"github.com/cafecito-games/observe/server/internal/storage"
 )
@@ -164,6 +168,72 @@ func TestGoSDKProducesCorrelatedTelemetry(t *testing.T) {
 			require.Equal(t, report.Environment, series.Labels["environment"], "metric %s environment label", want.name)
 			require.Equal(t, report.Release, series.Labels["release"], "metric %s release label", want.name)
 		}
+	})
+
+	t.Run("metric distribution", func(t *testing.T) {
+		httpClient := &http.Client{Timeout: 10 * time.Second}
+		var distResult model.MetricDistributionResult
+		requireEventually(t, ctx, "metric distribution "+report.DistName, func() error {
+			from, to := window()
+			params := url.Values{
+				"project":  {projectSlug},
+				"name":     {report.DistName},
+				"from":     {from.UTC().Format(time.RFC3339Nano)},
+				"to":       {to.UTC().Format(time.RFC3339Nano)},
+				"where":    {"shard=4"},
+				"group_by": {"service,server_id,environment,release"},
+			}
+			req, reqErr := http.NewRequestWithContext(
+				ctx,
+				http.MethodGet,
+				"http://"+srv.QueryAddr()+"/v1/metrics/distribution?"+params.Encode(),
+				nil,
+			)
+			if reqErr != nil {
+				return reqErr
+			}
+			req.Header.Set("Authorization", "Bearer "+queryToken)
+
+			resp, doErr := httpClient.Do(req)
+			if doErr != nil {
+				return doErr
+			}
+			defer func() { _ = resp.Body.Close() }()
+
+			body, readErr := io.ReadAll(resp.Body)
+			if readErr != nil {
+				return readErr
+			}
+			if resp.StatusCode != http.StatusOK {
+				return fmt.Errorf("status %d: %s", resp.StatusCode, string(body))
+			}
+
+			var decoded model.MetricDistributionResult
+			if unmarshalErr := json.Unmarshal(body, &decoded); unmarshalErr != nil {
+				return unmarshalErr
+			}
+			if len(decoded.Series) == 0 {
+				return errors.New("no distribution series stored yet")
+			}
+			distResult = decoded
+			return nil
+		})
+
+		require.Equal(t, report.DistName, distResult.Name)
+		require.Len(t, distResult.Series, 1)
+		series := distResult.Series[0]
+		require.Equal(t, model.MetricTypeDistribution, series.Type)
+		require.Equal(t, "millisecond", series.Unit)
+		require.Equal(t, int64(1), series.Count)
+		require.InDelta(t, 41.25, series.Min, 0.001)
+		require.InDelta(t, 41.25, series.Max, 0.001)
+		require.Positive(t, series.RelativeAccuracy)
+		require.Len(t, series.Buckets, 1)
+		require.Equal(t, int64(1), series.Buckets[0].Count)
+		require.Equal(t, report.Service, series.Labels["service"])
+		require.Equal(t, report.ServerID, series.Labels["server_id"])
+		require.Equal(t, report.Environment, series.Labels["environment"])
+		require.Equal(t, report.Release, series.Labels["release"])
 	})
 
 	var storedLog client.LogRecord
