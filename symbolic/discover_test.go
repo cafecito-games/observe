@@ -191,3 +191,161 @@ func TestDiscoverFailClosed(t *testing.T) {
 		}
 	})
 }
+
+func TestDiscoverTargetsAndOpenTarget(t *testing.T) {
+	t.Run("mixed directory yields identical objects when opened one by one", func(t *testing.T) {
+		mixedDir := filepath.Join("testdata", "mixed")
+
+		expected, err := symbolic.Discover(mixedDir, symbolic.DiscoverOptions{})
+		if err != nil {
+			t.Fatalf("Discover(%s) failed: %v", mixedDir, err)
+		}
+		t.Cleanup(func() {
+			for _, obj := range expected {
+				_ = obj.Close()
+			}
+		})
+
+		targets, err := symbolic.DiscoverTargets([]string{mixedDir}, symbolic.DiscoverOptions{})
+		if err != nil {
+			t.Fatalf("DiscoverTargets(%s) failed: %v", mixedDir, err)
+		}
+		if len(targets) != 2 {
+			t.Fatalf("len(targets) = %d, want 2", len(targets))
+		}
+		if targets[0].Kind != symbolic.TargetKindBundle || targets[0].ObjectKind != symcache.ObjectKindMachO {
+			t.Fatalf("targets[0] = %+v, want Mach-O bundle", targets[0])
+		}
+		if targets[1].Kind != symbolic.TargetKindELFPair || targets[1].ObjectKind != symcache.ObjectKindELF {
+			t.Fatalf("targets[1] = %+v, want ELF pair", targets[1])
+		}
+
+		// Open each target one at a time, capture metadata, and close before opening the next.
+		type objectSummary struct {
+			DebugID       string
+			CodeID        string
+			Arch          symcache.Arch
+			ObjectKind    symcache.ObjectKind
+			ObjectName    string
+			ImageBase     uint64
+			OriginalPath  string
+			BundlePath    string
+			CompanionPath string
+		}
+		summarize := func(obj *symbolic.Object) objectSummary {
+			return objectSummary{
+				DebugID:       obj.DebugID,
+				CodeID:        obj.CodeID,
+				Arch:          obj.Arch,
+				ObjectKind:    obj.ObjectKind,
+				ObjectName:    obj.ObjectName,
+				ImageBase:     obj.ImageBase,
+				OriginalPath:  obj.OriginalPath,
+				BundlePath:    obj.BundlePath,
+				CompanionPath: obj.CompanionPath,
+			}
+		}
+
+		var got []objectSummary
+		for _, target := range targets {
+			opened, openErr := symbolic.OpenTarget(target, symbolic.DiscoverOptions{})
+			if openErr != nil {
+				t.Fatalf("OpenTarget(%+v) failed: %v", target, openErr)
+			}
+			for _, obj := range opened {
+				if obj.DWARF == nil {
+					t.Fatalf("OpenTarget(%+v) returned nil DWARF", target)
+				}
+				got = append(got, summarize(obj))
+				if closeErr := obj.Close(); closeErr != nil {
+					t.Fatalf("Close(%s) failed: %v", obj.ObjectName, closeErr)
+				}
+			}
+		}
+
+		if len(got) != len(expected) {
+			t.Fatalf("len(got) = %d, want %d", len(got), len(expected))
+		}
+		for idx := range expected {
+			want := summarize(expected[idx])
+			if got[idx] != want {
+				t.Fatalf("object[%d] = %+v, want %+v", idx, got[idx], want)
+			}
+		}
+	})
+
+	t.Run("fat binary target opens multiple slices and honors Arch filter", func(t *testing.T) {
+		fatPath := filepath.Join("testdata", "macho", "fat_universal.macho")
+		targets, err := symbolic.DiscoverTargets([]string{fatPath}, symbolic.DiscoverOptions{})
+		if err != nil {
+			t.Fatalf("DiscoverTargets(fat) failed: %v", err)
+		}
+		if len(targets) != 1 || targets[0].Kind != symbolic.TargetKindMachO {
+			t.Fatalf("targets = %+v, want 1 Mach-O target", targets)
+		}
+
+		allSlices, err := symbolic.OpenTarget(targets[0], symbolic.DiscoverOptions{})
+		if err != nil {
+			t.Fatalf("OpenTarget(fat) failed: %v", err)
+		}
+		t.Cleanup(func() {
+			for _, obj := range allSlices {
+				_ = obj.Close()
+			}
+		})
+		if len(allSlices) != 2 || allSlices[0].Arch != symcache.ArchARM64 || allSlices[1].Arch != symcache.ArchAMD64 {
+			t.Fatalf("unexpected fat slices: %+v", allSlices)
+		}
+
+		arm64Only, err := symbolic.OpenTarget(targets[0], symbolic.DiscoverOptions{Arch: symcache.ArchARM64})
+		if err != nil {
+			t.Fatalf("OpenTarget(fat, arm64) failed: %v", err)
+		}
+		t.Cleanup(func() {
+			for _, obj := range arm64Only {
+				_ = obj.Close()
+			}
+		})
+		if len(arm64Only) != 1 || arm64Only[0].Arch != symcache.ArchARM64 {
+			t.Fatalf("unexpected filtered fat slices: %+v", arm64Only)
+		}
+	})
+
+	t.Run("does not open DWARF during discovery", func(t *testing.T) {
+		noDwarfPath := filepath.Join("testdata", "macho", "no_dwarf.macho")
+		targets, err := symbolic.DiscoverTargets([]string{noDwarfPath}, symbolic.DiscoverOptions{})
+		if err != nil {
+			t.Fatalf("DiscoverTargets(no_dwarf.macho) should succeed without opening DWARF, got: %v", err)
+		}
+		if len(targets) != 1 || targets[0].Kind != symbolic.TargetKindMachO {
+			t.Fatalf("targets = %+v, want 1 Mach-O target", targets)
+		}
+
+		_, openErr := symbolic.OpenTarget(targets[0], symbolic.DiscoverOptions{})
+		if !errors.Is(openErr, machodwarf.ErrNoDWARF) {
+			t.Fatalf("OpenTarget(no_dwarf.macho) error = %v, want ErrNoDWARF", openErr)
+		}
+	})
+
+	t.Run("fail-closed errors match Discover", func(t *testing.T) {
+		if _, err := symbolic.DiscoverTargets(nil, symbolic.DiscoverOptions{}); !errors.Is(err, symbolic.ErrNoObjectsFound) {
+			t.Fatalf("DiscoverTargets(nil) error = %v, want ErrNoObjectsFound", err)
+		}
+
+		emptyDir := t.TempDir()
+		if _, err := symbolic.DiscoverTargets([]string{emptyDir}, symbolic.DiscoverOptions{}); !errors.Is(err, symbolic.ErrNoObjectsFound) {
+			t.Fatalf("DiscoverTargets(emptyDir) error = %v, want ErrNoObjectsFound", err)
+		}
+
+		for _, path := range []string{
+			filepath.Join("testdata", "elf", "not_an_object.so"),
+			filepath.Join("testdata", "macho", "fake_java.class"),
+		} {
+			_, err := symbolic.DiscoverTargets([]string{path}, symbolic.DiscoverOptions{})
+			var unrecErr *symbolic.UnrecognizedObjectError
+			if !errors.As(err, &unrecErr) || !errors.Is(err, symbolic.ErrUnrecognizedObject) {
+				t.Fatalf("DiscoverTargets(%s) error = %v, want UnrecognizedObjectError", path, err)
+			}
+		}
+	})
+}

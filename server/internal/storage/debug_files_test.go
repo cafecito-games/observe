@@ -5,8 +5,10 @@ package storage
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -129,6 +131,75 @@ func TestDebugFileUpsertLookupListAndConfirm(t *testing.T) {
 	emptyList, err := store.ListDebugFiles(ctx, model.DebugFileQuery{Project: "uzir-server"})
 	require.NoError(t, err)
 	assert.Empty(t, emptyList)
+}
+
+func TestListDebugFilesFilterByExactDebugID(t *testing.T) {
+	store := openTestDebugFileStore(t, 14)
+	ctx := context.Background()
+
+	baseTime := time.Date(2026, 12, 8, 10, 0, 0, 0, time.UTC)
+	targetID := "00000000-1111-2222-3333-444444444444"
+	_, err := store.UpsertDebugFile(ctx, model.DebugFile{
+		DebugID:         targetID,
+		ProjectID:       "1",
+		ObjectKind:      "macho",
+		Arch:            "arm64",
+		ObjectName:      "oldest-target.dSYM",
+		Release:         "1.0.0",
+		OriginalSize:    1024,
+		OriginalSHA256:  strings.Repeat("a", 64),
+		SymcacheRelPath: "symcaches/00/" + targetID + ".v1.symc",
+		SymcacheBytes:   512,
+		SymcacheVersion: 1,
+		UploadedAt:      baseTime,
+	})
+	require.NoError(t, err)
+
+	// Insert many newer records (more than defaultDebugFileListLimit) so an unfiltered
+	// listing would not include targetID.
+	for i := 1; i <= defaultDebugFileListLimit+5; i++ {
+		newerID := fmt.Sprintf("11111111-2222-3333-4444-%012x", i)
+		_, upsertErr := store.UpsertDebugFile(ctx, model.DebugFile{
+			DebugID:         newerID,
+			ProjectID:       "1",
+			ObjectKind:      "macho",
+			Arch:            "arm64",
+			ObjectName:      fmt.Sprintf("newer-%d.dSYM", i),
+			Release:         "1.1.0",
+			OriginalSize:    1024,
+			OriginalSHA256:  strings.Repeat("b", 64),
+			SymcacheRelPath: "symcaches/11/" + newerID + ".v1.symc",
+			SymcacheBytes:   512,
+			SymcacheVersion: 1,
+			UploadedAt:      baseTime.Add(time.Duration(i) * time.Second),
+		})
+		require.NoError(t, upsertErr)
+	}
+
+	// Default unfiltered list does not reach the oldest target record.
+	unfiltered, err := store.ListDebugFiles(ctx, model.DebugFileQuery{})
+	require.NoError(t, err)
+	require.Len(t, unfiltered, defaultDebugFileListLimit)
+	for _, rec := range unfiltered {
+		assert.NotEqual(t, targetID, rec.DebugID)
+	}
+
+	// Exact debug_id filter returns the target record even with Limit: 1 and uppercase input.
+	exact, err := store.ListDebugFiles(ctx, model.DebugFileQuery{
+		DebugID: strings.ToUpper(targetID),
+		Limit:   1,
+	})
+	require.NoError(t, err)
+	require.Len(t, exact, 1)
+	assert.Equal(t, targetID, exact[0].DebugID)
+	assert.Equal(t, "oldest-target.dSYM", exact[0].ObjectName)
+
+	// Non-matching debug_id returns empty slice.
+	missing, err := store.ListDebugFiles(ctx, model.DebugFileQuery{
+		DebugID: "ffffffff-ffff-ffff-ffff-ffffffffffff",
+	})
+	require.NoError(t, err)
+	assert.Empty(t, missing)
 }
 
 func TestPruneDebugFilesRetentionAndOrphans(t *testing.T) {

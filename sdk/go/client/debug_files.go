@@ -37,6 +37,7 @@ type DebugFile struct {
 
 // DebugFileQuery filters indexed debug files returned by ListDebugFiles.
 type DebugFileQuery struct {
+	DebugID    string
 	Project    string
 	Release    string
 	ObjectKind string
@@ -120,6 +121,9 @@ type ResymbolicateEventsResult struct {
 // ListDebugFiles lists indexed debug-file symcaches from GET /v1/debug-files.
 func (c *Client) ListDebugFiles(ctx context.Context, query DebugFileQuery) ([]DebugFile, error) {
 	params := url.Values{}
+	if debugID := strings.TrimSpace(query.DebugID); debugID != "" {
+		params.Set("debug_id", debugID)
+	}
 	if project := strings.TrimSpace(query.Project); project != "" {
 		params.Set("project", project)
 	}
