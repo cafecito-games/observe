@@ -287,7 +287,8 @@ func (s *Server) writeProtocolError(w http.ResponseWriter, projectID, path strin
 		errors.Is(err, protocol.ErrAttachmentTooLarge),
 		errors.Is(err, protocol.ErrAttachmentsTooLarge),
 		errors.Is(err, protocol.ErrTooManyItems),
-		errors.Is(err, protocol.ErrTooManyRecords):
+		errors.Is(err, protocol.ErrTooManyRecords),
+		errors.Is(err, protocol.ErrTooManyJSONNodes):
 		writeJSONError(w, http.StatusRequestEntityTooLarge, err.Error())
 	case errors.Is(err, protocol.ErrUnsupportedEncoding):
 		writeJSONError(w, http.StatusUnsupportedMediaType, err.Error())

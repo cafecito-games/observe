@@ -63,6 +63,7 @@ func DecodeEnvelope(
 
 	stripIP := project.ShouldStripIP()
 	attachmentBytes := int64(0)
+	jsonNodes := 0
 
 	for _, item := range rawEnvelope.Items {
 		// Bounded after every item so a single envelope cannot expand into an
@@ -72,6 +73,18 @@ func DecodeEnvelope(
 		}
 
 		itemType := strings.ToLower(strings.TrimSpace(item.Header.Type))
+
+		// Charged before the item is decoded, and summed across the envelope:
+		// every decoder below turns JSON into Go values that cost far more than
+		// the bytes they arrived as, and neither the item nor the record bound
+		// limits that. Attachments are opaque bytes, so they are exempt.
+		if itemType != "attachment" {
+			jsonNodes, err = scanJSONShape(item.Payload, limits.jsonShape(), jsonNodes)
+			if err != nil {
+				return nil, err
+			}
+		}
+
 		switch itemType {
 		case "trace_metric":
 			metrics, err := decodeTraceMetrics(project.ID, item.Payload, sentAt, envelopeTraceID, stripIP,

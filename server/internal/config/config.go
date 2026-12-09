@@ -78,6 +78,63 @@ const (
 	// events, spans, and the rest) produced by a single envelope.
 	DefaultMaxEnvelopeRecords = 20000
 
+	// DefaultMaxEnvelopeJSONNodes bounds the JSON structure of one envelope,
+	// summed across its items.
+	//
+	// Neither the item count nor the record count bounds decode memory, because
+	// one item — or one record with a large enough attribute map — can carry
+	// millions of tiny JSON values, and each costs roughly 86 bytes once decoded
+	// into Go values. Measured expansion on such a payload is about 70x its wire
+	// size, so a 20 MiB envelope could allocate over 1 GiB while every other
+	// limit was satisfied.
+	//
+	// The budget is set from both sides, and the measured numbers are worth
+	// stating because they are not intuitive. Decode costs between roughly 250
+	// and 1000 bytes per node depending on shape. A full 20,000-record log
+	// batch carrying ten attributes per record — the most demanding legitimate
+	// shape, since max_envelope_records bounds the batch — is 680,000 nodes and
+	// 160 MiB, so the budget cannot fall much below a million without refusing
+	// ordinary traffic.
+	//
+	// At this value the worst shape satisfying every bound measures about
+	// 820 MiB, against 1.4 GiB for the same wire size before any bound existed
+	// and against no fixed ceiling at all as max_envelope_bytes grows. The gap
+	// between 160 MiB and 820 MiB is not a missing bound: it is what allowing
+	// 20,000 records with attributes costs, and closing it means lowering this
+	// budget or max_envelope_records, which is a capacity decision rather than
+	// a correctness one.
+	//
+	// Worst-case decode is this budget times the envelopes max_inflight_bytes
+	// admits concurrently. Operators wanting a tighter ceiling should lower
+	// this rather than max_envelope_bytes, because it is the structure and not
+	// the size that costs the memory.
+	DefaultMaxEnvelopeJSONNodes = 1000000
+
+	// DefaultMaxEnvelopeJSONMembers bounds the members of any single JSON
+	// object or array, and DefaultMaxEnvelopeJSONDepth the nesting.
+	//
+	// Width needs its own bound because node count alone does not predict cost:
+	// measured decode runs about 86 bytes per node for an array of empty
+	// objects but over 1000 for one object carrying hundreds of thousands of
+	// members, since a single enormous map pays for oversized buckets and
+	// repeated rehashing. One record with 300,000 attributes and 20,000 records
+	// with ten attributes each have similar node counts and a fourfold
+	// difference in cost, and only the width bound tells them apart.
+	//
+	// The default matches DefaultMaxEnvelopeRecords, which is the widest
+	// collection an envelope legitimately needs: a full batch's item array. A
+	// tighter value would refuse ordinary batches, since real telemetry carries
+	// a handful of attributes per record but may carry many records.
+	// Arrays are bounded at the widest collection an envelope legitimately
+	// needs, a full batch's item array; objects are bounded far tighter because
+	// that is where the expense concentrates. Real telemetry carries a handful
+	// of attributes per record, and measured decode runs about 250 bytes per
+	// node at ten attributes but over 1000 at a thousand, since a wider map
+	// pays for repeated rehashing as it grows.
+	DefaultMaxEnvelopeJSONObjectMembers = 512
+	DefaultMaxEnvelopeJSONArrayElements = DefaultMaxEnvelopeRecords
+	DefaultMaxEnvelopeJSONDepth         = 64
+
 	// DefaultMaxAttachmentsTotalBytes bounds the combined size of every
 	// attachment in a single envelope, which max_attachment_bytes alone does not.
 	DefaultMaxAttachmentsTotalBytes = 20 << 20 // 20 MiB
@@ -175,9 +232,13 @@ type ServerConfig struct {
 	MaxIngestConnections int `yaml:"max_ingest_connections"`
 
 	// Envelope shape limits applied during decoding.
-	MaxEnvelopeItems         int   `yaml:"max_envelope_items"`
-	MaxEnvelopeRecords       int   `yaml:"max_envelope_records"`
-	MaxAttachmentsTotalBytes int64 `yaml:"max_attachments_total_bytes"`
+	MaxEnvelopeItems             int   `yaml:"max_envelope_items"`
+	MaxEnvelopeRecords           int   `yaml:"max_envelope_records"`
+	MaxEnvelopeJSONNodes         int   `yaml:"max_envelope_json_nodes"`
+	MaxEnvelopeJSONObjectMembers int   `yaml:"max_envelope_json_object_members"`
+	MaxEnvelopeJSONArrayElements int   `yaml:"max_envelope_json_array_elements"`
+	MaxEnvelopeJSONDepth         int   `yaml:"max_envelope_json_depth"`
+	MaxAttachmentsTotalBytes     int64 `yaml:"max_attachments_total_bytes"`
 }
 
 // StorageConfig configures SQLite partitioning, retention, and optional S3 archival.
@@ -585,6 +646,18 @@ func (c *Config) applyDefaults(lookupEnv func(string) string) {
 	}
 	if c.Server.MaxEnvelopeRecords <= 0 {
 		c.Server.MaxEnvelopeRecords = DefaultMaxEnvelopeRecords
+	}
+	if c.Server.MaxEnvelopeJSONNodes <= 0 {
+		c.Server.MaxEnvelopeJSONNodes = DefaultMaxEnvelopeJSONNodes
+	}
+	if c.Server.MaxEnvelopeJSONObjectMembers <= 0 {
+		c.Server.MaxEnvelopeJSONObjectMembers = DefaultMaxEnvelopeJSONObjectMembers
+	}
+	if c.Server.MaxEnvelopeJSONArrayElements <= 0 {
+		c.Server.MaxEnvelopeJSONArrayElements = DefaultMaxEnvelopeJSONArrayElements
+	}
+	if c.Server.MaxEnvelopeJSONDepth <= 0 {
+		c.Server.MaxEnvelopeJSONDepth = DefaultMaxEnvelopeJSONDepth
 	}
 	if c.Server.MaxAttachmentsTotalBytes <= 0 {
 		c.Server.MaxAttachmentsTotalBytes = DefaultMaxAttachmentsTotalBytes

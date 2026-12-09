@@ -33,6 +33,9 @@ var (
 	// exceed the configured limit. One small compressed envelope can otherwise
 	// expand into millions of decoded Go structs.
 	ErrTooManyRecords = errors.New("envelope produced too many records")
+	// ErrTooManyJSONNodes reports a payload with more JSON structure than the
+	// envelope's node budget allows.
+	ErrTooManyJSONNodes = errors.New("envelope payload is too complex")
 
 	// ErrAttachmentsTooLarge is returned when the combined size of an
 	// envelope's attachments exceeds the configured total, which the per
@@ -52,6 +55,25 @@ type EnvelopeLimits struct {
 	// MaxAttachmentsTotalBytes bounds the combined payload size of all
 	// attachments in one envelope.
 	MaxAttachmentsTotalBytes int64
+
+	// MaxJSONNodes bounds the JSON structure, summed across every item in one
+	// envelope. Decoding attacker-shaped JSON into Go values costs far more
+	// memory than the bytes it arrived as — roughly 86 bytes per node, because
+	// every value becomes a boxed interface and every object a map — so a
+	// payload made of millions of tiny values expands by a factor of about 70.
+	// Neither the item count nor the record count bounds that: one item, or one
+	// record with a large enough attribute map, is enough.
+	MaxJSONNodes int
+
+	// MaxJSONObjectMembers bounds the members of any single JSON object and
+	// MaxJSONArrayElements the elements of any single array; MaxJSONDepth
+	// bounds nesting. Width is bounded separately from total structure, and
+	// objects separately from arrays, because a wide map costs several times
+	// more per node than the same structure spread across many narrow ones,
+	// while a wide array is how a legitimate record batch arrives.
+	MaxJSONObjectMembers int
+	MaxJSONArrayElements int
+	MaxJSONDepth         int
 }
 
 // DefaultEnvelopeLimits returns the limits applied when a caller supplies none.
@@ -60,6 +82,10 @@ func DefaultEnvelopeLimits() EnvelopeLimits {
 		MaxItems:                 config.DefaultMaxEnvelopeItems,
 		MaxRecords:               config.DefaultMaxEnvelopeRecords,
 		MaxAttachmentsTotalBytes: config.DefaultMaxAttachmentsTotalBytes,
+		MaxJSONNodes:             config.DefaultMaxEnvelopeJSONNodes,
+		MaxJSONObjectMembers:     config.DefaultMaxEnvelopeJSONObjectMembers,
+		MaxJSONArrayElements:     config.DefaultMaxEnvelopeJSONArrayElements,
+		MaxJSONDepth:             config.DefaultMaxEnvelopeJSONDepth,
 	}
 }
 
@@ -74,6 +100,18 @@ func (l EnvelopeLimits) withDefaults() EnvelopeLimits {
 	}
 	if l.MaxAttachmentsTotalBytes <= 0 {
 		l.MaxAttachmentsTotalBytes = defaults.MaxAttachmentsTotalBytes
+	}
+	if l.MaxJSONNodes <= 0 {
+		l.MaxJSONNodes = defaults.MaxJSONNodes
+	}
+	if l.MaxJSONObjectMembers <= 0 {
+		l.MaxJSONObjectMembers = defaults.MaxJSONObjectMembers
+	}
+	if l.MaxJSONArrayElements <= 0 {
+		l.MaxJSONArrayElements = defaults.MaxJSONArrayElements
+	}
+	if l.MaxJSONDepth <= 0 {
+		l.MaxJSONDepth = defaults.MaxJSONDepth
 	}
 	return l
 }
@@ -287,4 +325,112 @@ func ParseEnvelope(data []byte, maxItems int) (*RawEnvelope, error) {
 	}
 
 	return envelope, nil
+}
+
+// jsonShapeLimits bounds the shape of a JSON payload.
+type jsonShapeLimits struct {
+	maxNodes         int
+	maxObjectMembers int
+	maxArrayElements int
+	maxDepth         int
+}
+
+// scanJSONShape measures a JSON payload's structure without decoding it and
+// refuses it as soon as any bound is passed.
+//
+// This is deliberately a byte scan: it is the bound that has to precede
+// decoding, so it cannot afford to allocate what it is measuring.
+// json.Decoder.Token would box every token and cost as much as the decode it
+// gates.
+//
+// Objects and arrays are bounded separately because the semantics differ and so
+// does the cost. Records legitimately arrive as a batch array of up to
+// max_envelope_records elements, so arrays must stay loose; attributes arrive as
+// object members, a handful per record in real telemetry, and that is where the
+// expense concentrates. Measured decode is about 250 bytes per node at ten
+// attributes per record but over 1000 at a thousand, because a wider map pays
+// for repeated rehashing on the way up.
+//
+// Node count alone does not predict cost.
+// Measured decode cost ranges from about 86 bytes per node for an array of
+// empty objects to over 1000 for one object with hundreds of thousands of
+// members, since a single enormous map pays for oversized buckets and repeated
+// rehashing. Bounding width as well as total structure is what separates a
+// pathological payload from ordinary telemetry of the same node count: real
+// records carry a handful of attributes each, not a map of 300,000.
+func scanJSONShape(payload []byte, limits jsonShapeLimits, alreadyCounted int) (int, error) {
+	nodes := alreadyCounted
+	inString := false
+	escaped := false
+
+	// One counter per nesting level, tracking whether it is an object or an
+	// array. Depth is bounded below, so this cannot grow without limit.
+	type container struct {
+		isObject bool
+		members  int
+	}
+	var open []container
+	depth := 0
+
+	fail := func(format string, args ...any) error {
+		return fmt.Errorf("%w: %s", ErrTooManyJSONNodes, fmt.Sprintf(format, args...))
+	}
+
+	for _, b := range payload {
+		if inString {
+			switch {
+			case escaped:
+				escaped = false
+			case b == '\\':
+				escaped = true
+			case b == '"':
+				inString = false
+			}
+			continue
+		}
+
+		switch b {
+		case '"':
+			inString = true
+		case '{', '[':
+			nodes++
+			depth++
+			if limits.maxDepth > 0 && depth > limits.maxDepth {
+				return nodes, fail("nested deeper than %d levels", limits.maxDepth)
+			}
+			open = append(open, container{isObject: b == '{', members: 1})
+		case '}', ']':
+			if depth > 0 {
+				depth--
+				open = open[:len(open)-1]
+			}
+		case ',':
+			nodes++
+			if len(open) > 0 {
+				current := &open[len(open)-1]
+				current.members++
+				limit, kind := limits.maxArrayElements, "array"
+				if current.isObject {
+					limit, kind = limits.maxObjectMembers, "object"
+				}
+				if limit > 0 && current.members > limit {
+					return nodes, fail("a single JSON %s holds more than %d members", kind, limit)
+				}
+			}
+		}
+		if limits.maxNodes > 0 && nodes > limits.maxNodes {
+			return nodes, fail("more than %d JSON nodes; send fewer or larger items", limits.maxNodes)
+		}
+	}
+	return nodes, nil
+}
+
+// jsonShape returns the scanner bounds for these limits.
+func (l EnvelopeLimits) jsonShape() jsonShapeLimits {
+	return jsonShapeLimits{
+		maxNodes:         l.MaxJSONNodes,
+		maxObjectMembers: l.MaxJSONObjectMembers,
+		maxArrayElements: l.MaxJSONArrayElements,
+		maxDepth:         l.MaxJSONDepth,
+	}
 }

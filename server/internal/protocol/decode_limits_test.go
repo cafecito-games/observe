@@ -95,7 +95,14 @@ func TestDecodeStopsExpandingBatchAtRecordBudget(t *testing.T) {
 // limit is supposed to prevent.
 func TestDecodeBatchAllocationStaysBounded(t *testing.T) {
 	project := config.ProjectConfig{ID: "1", Slug: "test", PublicKeys: []string{"key-primary"}}
-	limits := EnvelopeLimits{MaxItems: 1024, MaxRecords: 20000, MaxAttachmentsTotalBytes: 20 << 20}
+	limits := EnvelopeLimits{MaxItems: 1024, MaxRecords: 20000, MaxAttachmentsTotalBytes: 20 << 20,
+		MaxJSONNodes:         1 << 30,
+		MaxJSONObjectMembers: 1 << 30,
+		MaxJSONArrayElements: 1 << 30,
+		MaxJSONDepth:         64}
+	// The JSON shape bounds are deliberately lifted here: they would refuse
+	// this payload first, and this test exists to prove the *record* bound
+	// stops the expansion. TestEnvelopeJSONNodeBudget covers them on their own.
 
 	const recordCount = 1_000_000
 	body := buildLogBatchEnvelope(recordCount)
@@ -158,7 +165,14 @@ func buildDuplicateItemsEnvelope(members, recordsPerMember int) []byte {
 // the budget has to count across the whole payload rather than per member.
 func TestDecodeRecordBudgetSurvivesDuplicateItemsMembers(t *testing.T) {
 	project := config.ProjectConfig{ID: "1", Slug: "test", PublicKeys: []string{"key-primary"}}
-	limits := EnvelopeLimits{MaxItems: 1024, MaxRecords: 20000, MaxAttachmentsTotalBytes: 20 << 20}
+	limits := EnvelopeLimits{MaxItems: 1024, MaxRecords: 20000, MaxAttachmentsTotalBytes: 20 << 20,
+		MaxJSONNodes:         1 << 30,
+		MaxJSONObjectMembers: 1 << 30,
+		MaxJSONArrayElements: 1 << 30,
+		MaxJSONDepth:         64}
+	// The JSON shape bounds are deliberately lifted here: they would refuse
+	// this payload first, and this test exists to prove the *record* bound
+	// stops the expansion. TestEnvelopeJSONNodeBudget covers them on their own.
 
 	// Every array is exactly at the allowance, so a per-member counter would
 	// admit all of them.
@@ -227,7 +241,14 @@ func TestParseEnvelopeBoundsItemsDuringFraming(t *testing.T) {
 // record limit unable to bound its memory.
 func TestDecodeClientReportBoundsDiscardedEvents(t *testing.T) {
 	project := config.ProjectConfig{ID: "1", Slug: "test", PublicKeys: []string{"key-primary"}}
-	limits := EnvelopeLimits{MaxItems: 1024, MaxRecords: 20000, MaxAttachmentsTotalBytes: 20 << 20}
+	limits := EnvelopeLimits{MaxItems: 1024, MaxRecords: 20000, MaxAttachmentsTotalBytes: 20 << 20,
+		MaxJSONNodes:         1 << 30,
+		MaxJSONObjectMembers: 1 << 30,
+		MaxJSONArrayElements: 1 << 30,
+		MaxJSONDepth:         64}
+	// The JSON shape bounds are deliberately lifted here: they would refuse
+	// this payload first, and this test exists to prove the *record* bound
+	// stops the expansion. TestEnvelopeJSONNodeBudget covers them on their own.
 
 	var discards strings.Builder
 	discards.WriteString(`{"discarded_events":[`)
@@ -294,4 +315,220 @@ func TestDecodeClientReportStillDecodesWithinBudget(t *testing.T) {
 	assert.Equal(t, "error", decoded.ClientReports[0].Category)
 	assert.Equal(t, int64(7), decoded.ClientReports[0].Quantity)
 	assert.Equal(t, int64(3), decoded.ClientReports[1].Quantity)
+}
+
+// TestEnvelopeJSONNodeBudget covers the bound on JSON structure, which exists
+// because neither the item count nor the record count limits decode memory.
+// Decoding attacker-shaped JSON into Go values costs roughly 86 bytes per node,
+// so a single item — or a single record with a large enough attribute map — can
+// expand by a factor of about 70 with every other limit satisfied.
+func TestEnvelopeJSONNodeBudget(t *testing.T) {
+	project := config.ProjectConfig{ID: "1", Slug: "test", PublicKeys: []string{"key-primary"}}
+
+	wrap := func(itemType, payload string) []byte {
+		var envelope bytes.Buffer
+		envelope.WriteString(`{"event_id":"a0b1c2d3e4f506172839405162738495"}` + "\n")
+		fmt.Fprintf(&envelope, `{"type":%q,"length":%d}`+"\n", itemType, len(payload))
+		envelope.WriteString(payload)
+		envelope.WriteByte('\n')
+		return envelope.Bytes()
+	}
+
+	repeat := func(prefix, unit, suffix string, target int) string {
+		var builder strings.Builder
+		builder.WriteString(prefix)
+		for index := 0; builder.Len() < target; index++ {
+			if index > 0 {
+				builder.WriteByte(',')
+			}
+			builder.WriteString(unit)
+		}
+		builder.WriteString(suffix)
+		return builder.String()
+	}
+
+	// Every generic decoder reaches map[string]any, and a batch record's
+	// attribute map reaches it too, so all of these expand the same way.
+	for _, testCase := range []struct {
+		name     string
+		itemType string
+		payload  string
+	}{
+		{"transaction spans", "transaction", repeat(`{"spans":[`, `{}`, `]}`, 19<<20)},
+		{"transaction span fields", "transaction", repeat(`{"spans":[`, `{"a":1}`, `]}`, 19<<20)},
+		{"event breadcrumbs", "event", repeat(`{"breadcrumbs":[`, `{}`, `]}`, 19<<20)},
+		{"feedback body", "feedback", repeat(`{"spans":[`, `{}`, `]}`, 19<<20)},
+		{"log record attributes", "log",
+			repeat(`{"items":[{"body":"x","attributes":{`, `"k":{"type":"integer","value":1}`, `}}]}`, 19<<20)},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			body := wrap(testCase.itemType, testCase.payload)
+			require.Less(t, len(body), 20<<20,
+				"the payload must stay inside max_envelope_bytes for the finding to apply")
+
+			var before, after runtime.MemStats
+			runtime.GC()
+			runtime.ReadMemStats(&before)
+
+			_, err := DecodeEnvelope(project, body, "", 20<<20, 1<<20, DefaultEnvelopeLimits())
+
+			runtime.ReadMemStats(&after)
+			require.ErrorIs(t, err, ErrTooManyJSONNodes)
+
+			allocated := after.TotalAlloc - before.TotalAlloc
+			ceiling := uint64(len(body))
+			t.Logf("%s: %d MiB wire allocated %d MiB (ceiling %d MiB)",
+				testCase.name, len(body)>>20, allocated>>20, ceiling>>20)
+
+			assert.Lessf(t, allocated, ceiling,
+				"refusing a %d MiB payload allocated %d MiB; the node bound is not preceding the decode",
+				len(body)>>20, allocated>>20)
+		})
+	}
+}
+
+// TestEnvelopeJSONNodeBudgetAdmitsRealisticTraffic guards the other side of the
+// bound. The node budget is only useful if it refuses pathological shapes
+// without refusing the largest shapes real SDKs send, so the most demanding
+// legitimate payload — a full record batch carrying attributes on every
+// record — must still decode.
+func TestEnvelopeJSONNodeBudgetAdmitsRealisticTraffic(t *testing.T) {
+	t.Parallel()
+
+	project := config.ProjectConfig{ID: "1", Slug: "test", PublicKeys: []string{"key-primary"}}
+	limits := DefaultEnvelopeLimits()
+
+	var payload strings.Builder
+	payload.WriteString(`{"items":[`)
+	for record := range limits.MaxRecords {
+		if record > 0 {
+			payload.WriteByte(',')
+		}
+		fmt.Fprintf(&payload, `{"body":"request %d completed","level":"info","attributes":{`, record)
+		for attribute, name := range []string{
+			"service", "server_id", "environment", "release",
+			"http.method", "http.route", "http.status_code", "user.id", "span.kind", "retry",
+		} {
+			if attribute > 0 {
+				payload.WriteByte(',')
+			}
+			fmt.Fprintf(&payload, `%q:{"type":"string","value":"v"}`, name)
+		}
+		payload.WriteString(`}}`)
+	}
+	payload.WriteString(`]}`)
+
+	var envelope bytes.Buffer
+	envelope.WriteString(`{"event_id":"a0b1c2d3e4f506172839405162738495"}` + "\n")
+	fmt.Fprintf(&envelope, `{"type":"log","length":%d}`+"\n", payload.Len())
+	envelope.WriteString(payload.String())
+	envelope.WriteByte('\n')
+
+	nodes, err := scanJSONShape(envelope.Bytes(), jsonShapeLimits{}, 0)
+	require.NoError(t, err)
+	t.Logf("a full %d-record batch with ten attributes each is %d nodes against a budget of %d",
+		limits.MaxRecords, nodes, limits.MaxJSONNodes)
+
+	decoded, err := DecodeEnvelope(project, envelope.Bytes(), "", 20<<20, 1<<20, limits)
+	require.NoError(t, err, "the most demanding legitimate batch must still decode")
+	assert.Len(t, decoded.Logs, limits.MaxRecords)
+	// The margin here is deliberately modest, about 1.5x. The budget sets the
+	// worst-case decode ceiling directly, so a larger margin would mean a
+	// proportionally larger ceiling; this asserts there is real room above
+	// ordinary traffic without pretending the headroom is generous.
+	assert.Lessf(t, nodes*14/10, limits.MaxJSONNodes,
+		"the node budget must clear the most demanding legitimate batch by at least 1.4x, but it used %d of %d",
+		nodes, limits.MaxJSONNodes)
+}
+
+// TestEnvelopeJSONShapeBoundsWidthAndDepth covers the two bounds that exist
+// because node count alone does not predict decode cost. Objects are bounded
+// far tighter than arrays: a record batch legitimately arrives as a wide array,
+// while a map of hundreds of thousands of attributes is a shape no SDK sends
+// and the most expensive one to decode.
+func TestEnvelopeJSONShapeBoundsWidthAndDepth(t *testing.T) {
+	t.Parallel()
+
+	project := config.ProjectConfig{ID: "1", Slug: "test", PublicKeys: []string{"key-primary"}}
+	limits := DefaultEnvelopeLimits()
+
+	decode := func(t *testing.T, payload string) error {
+		t.Helper()
+		var envelope bytes.Buffer
+		envelope.WriteString(`{"event_id":"a0b1c2d3e4f506172839405162738495"}` + "\n")
+		fmt.Fprintf(&envelope, `{"type":"transaction","length":%d}`+"\n", len(payload))
+		envelope.WriteString(payload)
+		envelope.WriteByte('\n')
+		_, err := DecodeEnvelope(project, envelope.Bytes(), "", 20<<20, 1<<20, limits)
+		return err
+	}
+
+	wideObject := func(members int) string {
+		var builder strings.Builder
+		builder.WriteString(`{"contexts":{`)
+		for member := range members {
+			if member > 0 {
+				builder.WriteByte(',')
+			}
+			fmt.Fprintf(&builder, `"k%06d":1`, member)
+		}
+		builder.WriteString(`}}`)
+		return builder.String()
+	}
+
+	require.NoError(t, decode(t, wideObject(limits.MaxJSONObjectMembers)),
+		"an object at the member limit must be accepted")
+	require.ErrorIs(t, decode(t, wideObject(limits.MaxJSONObjectMembers+1)), ErrTooManyJSONNodes,
+		"an object past the member limit must be refused")
+
+	wideArray := func(elements int) string {
+		var builder strings.Builder
+		builder.WriteString(`{"spans":[`)
+		for element := range elements {
+			if element > 0 {
+				builder.WriteByte(',')
+			}
+			builder.WriteString(`1`)
+		}
+		builder.WriteString(`]}`)
+		return builder.String()
+	}
+
+	// Arrays are deliberately looser than objects, so a width an object would
+	// be refused for is fine here.
+	require.Greater(t, limits.MaxJSONArrayElements, limits.MaxJSONObjectMembers,
+		"arrays must stay looser than objects, since a record batch is a wide array")
+	require.NoError(t, decode(t, wideArray(limits.MaxJSONObjectMembers+1)),
+		"an array wider than the object limit must still be accepted")
+	require.ErrorIs(t, decode(t, wideArray(limits.MaxJSONArrayElements+1)), ErrTooManyJSONNodes,
+		"an array past the element limit must be refused")
+
+	nested := func(depth int) string {
+		return strings.Repeat(`{"a":`, depth) + `1` + strings.Repeat(`}`, depth)
+	}
+
+	require.NoError(t, decode(t, nested(limits.MaxJSONDepth-1)),
+		"nesting inside the depth limit must be accepted")
+	require.ErrorIs(t, decode(t, nested(limits.MaxJSONDepth+1)), ErrTooManyJSONNodes,
+		"nesting past the depth limit must be refused")
+}
+
+// TestScanJSONShapeIgnoresStructureInsideStrings guards the scanner's only
+// subtlety: braces, brackets, and commas inside string literals are data, not
+// structure, and an escaped quote does not end the string. Miscounting here
+// would refuse ordinary payloads that merely mention JSON in a log message.
+func TestScanJSONShapeIgnoresStructureInsideStrings(t *testing.T) {
+	t.Parallel()
+
+	payload := []byte(`{"body":"{\"a\":[1,2,3]},{},[],\\","level":"info"}`)
+	nodes, err := scanJSONShape(payload, jsonShapeLimits{}, 0)
+	require.NoError(t, err)
+
+	// One opening brace plus one separating comma: everything else is inside
+	// string literals.
+	assert.Equal(t, 2, nodes, "structure inside string literals must not be counted")
+
+	// The same payload must survive a budget that only the real structure fits.
+	_, err = scanJSONShape(payload, jsonShapeLimits{maxNodes: 2, maxObjectMembers: 2, maxDepth: 4}, 0)
+	assert.NoError(t, err)
 }

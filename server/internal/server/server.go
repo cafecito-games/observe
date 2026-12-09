@@ -614,12 +614,16 @@ func (s *Server) maxIngestConnections() int {
 }
 
 // envelopeShapeLimits returns the configured bounds on envelope item count,
-// decoded record count, and total attachment bytes.
+// decoded record count, total attachment bytes, and JSON structure.
 func (s *Server) envelopeShapeLimits() protocol.EnvelopeLimits {
 	return protocol.EnvelopeLimits{
 		MaxItems:                 s.cfg.Server.MaxEnvelopeItems,
 		MaxRecords:               s.cfg.Server.MaxEnvelopeRecords,
 		MaxAttachmentsTotalBytes: s.cfg.Server.MaxAttachmentsTotalBytes,
+		MaxJSONNodes:             s.cfg.Server.MaxEnvelopeJSONNodes,
+		MaxJSONObjectMembers:     s.cfg.Server.MaxEnvelopeJSONObjectMembers,
+		MaxJSONArrayElements:     s.cfg.Server.MaxEnvelopeJSONArrayElements,
+		MaxJSONDepth:             s.cfg.Server.MaxEnvelopeJSONDepth,
 	}
 }
 
