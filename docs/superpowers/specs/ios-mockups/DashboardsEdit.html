@@ -1,0 +1,294 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Observe &mdash; Dashboards &mdash; iPad edit mode</title>
+<style>
+body{margin:0;background:#0A0B0D;color:#F2F4F7;font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text",system-ui,sans-serif;-webkit-font-smoothing:antialiased;padding:48px 32px 72px 32px}
+a{color:#5B8CFF;text-decoration:none}
+a:hover{color:#8FB0FF}
+main{max-width:1180px;margin:0 auto}
+h2{margin:0 0 6px 0;font-size:28px;font-weight:700;letter-spacing:-0.02em}
+h3{margin:0;font-size:17px;font-weight:650;letter-spacing:-0.01em}
+h4{margin:0 0 6px 0;font-size:11px;letter-spacing:0.08em;text-transform:uppercase;color:#7E8792;font-weight:700}
+p{margin:0}
+.subtitle{margin:0 0 26px 0;font-size:14.5px;line-height:22px;color:#A2AAB5;max-width:88ch}
+.label{font-size:10px;letter-spacing:0.09em;text-transform:uppercase;color:#7E8792;font-weight:700}
+.option{background:#101216;border:1px solid #1E2127;border-radius:14px}
+.letter{flex:none;width:23px;height:23px;border-radius:999px;background:#1F232A;color:#9FB7FF;font-size:12px;font-weight:800;display:inline-flex;align-items:center;justify-content:center}
+.pros-cons{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+.pros ul,.cons ul{margin:0;padding-left:17px;color:#A2AAB5}
+.pros h4{color:#9AECE0}
+.cons h4{color:#EBB049}
+code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12.5px;background:#1A1D23;border-radius:4px;padding:1px 4px}
+pre code{background:none;padding:0}
+table{font-variant-numeric:tabular-nums}
+.board-nav{position:fixed;left:14px;top:14px;font:600 12px/1 -apple-system,system-ui,sans-serif;color:#7E8792;z-index:50}
+.board-nav a{color:#7E8792}
+.decided{margin:0 0 30px 0;background:#122624;border:1px solid #254B47;border-radius:12px;padding:13px 15px;font-size:13.5px;line-height:21px;color:#C3CAD3;max-width:100ch}
+.decided b{color:#9AECE0;letter-spacing:0.05em;font-size:10.5px;text-transform:uppercase;display:block;margin-bottom:4px}
+</style>
+</head>
+<body>
+<div class="board-nav"><a href="index.html">&larr; all boards</a></div>
+<main>
+<div class="decided"><b>Decided in session</b>The YAML tab is read-only (option A) with a separate atomic <em>Paste YAML</em> action, because text editing on a touch keyboard is not worth a parse-error state. Concurrent edits use optimistic concurrency: the document carries the revision it was loaded at and a stale <code>PUT</code> is rejected with <code>409</code>.</div>
+<h2>Edit mode on iPad</h2>
+<p class="subtitle">One design, annotated — the row-and-section model makes direct manipulation unusually tractable, because every drop target is a line rather than a region, and nothing you can drop is invalid. Numbered callouts are explained underneath; two sub-decisions at the bottom are genuinely open.</p>
+
+<div style="width:1060px;max-width:100%;height:700px;box-sizing:border-box;background:#0A0B0D;border:1px solid #262A31;border-radius:18px;overflow:hidden;display:flex;font-family:-apple-system,BlinkMacSystemFont,'SF Pro Text',system-ui,sans-serif;color:#F2F4F7;position:relative">
+
+  <!-- PALETTE (was the nav sidebar) -->
+  <div style="width:200px;flex:none;background:#0D0F12;border-right:1px solid #1E2127;padding:16px 10px;box-sizing:border-box;display:flex;flex-direction:column;position:relative">
+    <div style="position:absolute;right:-11px;top:14px;z-index:5;width:22px;height:22px;border-radius:999px;background:#5B8CFF;color:#0A0B0D;font-size:11px;font-weight:800;display:flex;align-items:center;justify-content:center">1</div>
+    <div style="padding:0 8px 12px 8px">
+      <div style="font-size:10px;font-weight:700;letter-spacing:0.09em;color:#7E8792">ADD WIDGET</div>
+      <div style="font-size:10.5px;color:#5C6675;margin-top:3px;line-height:15px">Drag onto the board, or tap to append</div>
+    </div>
+
+    <div style="display:flex;align-items:center;gap:7px;background:#14161A;border:1px solid #262A31;border-radius:9px;padding:7px 9px;margin-bottom:6px">
+      <svg width="15" height="15" viewBox="0 0 20 20" style="fill:none;stroke:#9FB7FF;stroke-width:1.7;stroke-linecap:round"><path d="M3 15V9"/><path d="M8 15V5"/><path d="M13 15v-4"/></svg>
+      <span style="font-size:12px;font-weight:600">Stat</span>
+    </div>
+    <div style="display:flex;align-items:center;gap:7px;background:#14161A;border:1px solid #262A31;border-radius:9px;padding:7px 9px;margin-bottom:6px">
+      <svg width="15" height="15" viewBox="0 0 20 20" style="fill:none;stroke:#9FB7FF;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round"><path d="M3 3v14h14"/><path d="M5.5 13 9 8l2.5 2.3L15 5"/></svg>
+      <span style="font-size:12px;font-weight:600">Line chart</span>
+    </div>
+    <div style="display:flex;align-items:center;gap:7px;background:#14161A;border:1px solid #262A31;border-radius:9px;padding:7px 9px;margin-bottom:6px">
+      <svg width="15" height="15" viewBox="0 0 20 20" style="fill:none;stroke:#9FB7FF;stroke-width:1.7;stroke-linecap:round"><path d="M3 5h11"/><path d="M3 10h7"/><path d="M3 15h13"/></svg>
+      <span style="font-size:12px;font-weight:600">Top-k bars</span>
+    </div>
+    <div style="display:flex;align-items:center;gap:7px;background:#1F232A;border:1px solid #39414C;border-radius:9px;padding:7px 9px;margin-bottom:6px;box-shadow:0 2px 10px rgba(0,0,0,0.4)">
+      <svg width="15" height="15" viewBox="0 0 20 20" style="fill:none;stroke:#9FB7FF;stroke-width:1.7;stroke-linecap:round"><path d="M3 16V7"/><path d="M7 16V4"/><path d="M11 16v-6"/><path d="M15 16v-9"/></svg>
+      <span style="font-size:12px;font-weight:600">Histogram</span>
+      <svg width="12" height="12" viewBox="0 0 20 20" style="margin-left:auto;fill:none;stroke:#5C6675;stroke-width:1.8;stroke-linecap:round"><path d="M4 6h12"/><path d="M4 10h12"/><path d="M4 14h12"/></svg>
+    </div>
+    <div style="display:flex;align-items:center;gap:7px;background:#14161A;border:1px solid #262A31;border-radius:9px;padding:7px 9px;margin-bottom:6px">
+      <svg width="15" height="15" viewBox="0 0 20 20" style="fill:none;stroke:#9FB7FF;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round"><path d="M10 3.5 17 16H3z"/><path d="M10 8v3"/></svg>
+      <span style="font-size:12px;font-weight:600">Top issues</span>
+    </div>
+    <div style="display:flex;align-items:center;gap:7px;background:#14161A;border:1px solid #262A31;border-radius:9px;padding:7px 9px;margin-bottom:6px">
+      <svg width="15" height="15" viewBox="0 0 20 20" style="fill:none;stroke:#9FB7FF;stroke-width:1.7;stroke-linecap:round"><rect x="3" y="4" width="14" height="12" rx="2"/><path d="M6 8h8"/><path d="M6 11.5h5"/></svg>
+      <span style="font-size:12px;font-weight:600">Note</span>
+    </div>
+    <div style="font-size:11px;color:#5B8CFF;font-weight:600;padding:6px 9px">Show all 16 →</div>
+
+    <div style="margin-top:auto;border-top:1px solid #1E2127;padding:11px 9px 0 9px">
+      <div style="font-size:10px;font-weight:700;letter-spacing:0.09em;color:#7E8792;margin-bottom:7px">VARIABLES</div>
+      <div style="display:flex;align-items:center;gap:6px;margin-bottom:5px"><span style="font-family:ui-monospace,Menlo,monospace;font-size:11px;color:#9AECE0">$service</span><span style="font-size:10px;color:#5C6675;margin-left:auto">dimension</span></div>
+      <div style="display:flex;align-items:center;gap:6px"><span style="font-family:ui-monospace,Menlo,monospace;font-size:11px;color:#9AECE0">$env</span><span style="font-size:10px;color:#5C6675;margin-left:auto">2 values</span></div>
+      <div style="font-size:11px;color:#5B8CFF;font-weight:600;margin-top:7px">+ add variable</div>
+    </div>
+  </div>
+
+  <!-- BOARD -->
+  <div style="flex:1;min-width:0;display:flex;flex-direction:column">
+
+    <!-- header -->
+    <div style="padding:14px 18px 10px 18px;display:flex;align-items:center;gap:10px;border-bottom:1px solid #1A1D23">
+      <div style="min-width:0">
+        <div style="display:flex;align-items:center;gap:6px">
+          <span style="font-size:20px;font-weight:700;letter-spacing:-0.02em">Checkout health</span>
+          <svg width="13" height="13" viewBox="0 0 20 20" style="fill:none;stroke:#5C6675;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round"><path d="M13.5 3.5 16.5 6.5 7 16H4v-3z"/></svg>
+        </div>
+        <div style="font-size:10.5px;color:#7E8792;margin-top:2px;font-family:ui-monospace,Menlo,monospace">checkout-health · v1</div>
+      </div>
+
+      <div style="margin-left:auto;display:flex;align-items:center;gap:7px;flex:none;position:relative">
+        <div style="position:absolute;left:-16px;top:-15px;z-index:5;width:22px;height:22px;border-radius:999px;background:#5B8CFF;color:#0A0B0D;font-size:11px;font-weight:800;display:flex;align-items:center;justify-content:center">7</div>
+        <div style="display:flex;background:#14161A;border:1px solid #262A31;border-radius:9px;padding:2px">
+          <span style="padding:4px 11px;border-radius:7px;background:#2A2F37;font-size:11.5px;font-weight:600">Board</span>
+          <span style="padding:4px 11px;border-radius:7px;font-size:11.5px;color:#7E8792;font-family:ui-monospace,Menlo,monospace">YAML</span>
+        </div>
+        <span style="background:#231C11;border:1px solid #47371D;border-radius:999px;padding:4px 10px;font-size:10.5px;color:#EBB049;font-weight:700">3 UNSAVED</span>
+        <span style="background:#1B1E24;border:1px solid #2E333B;border-radius:9px;padding:6px 12px;font-size:12px;color:#C3CAD3;font-weight:600">Discard</span>
+        <span style="background:#5B8CFF;border-radius:9px;padding:6px 13px;font-size:12px;color:#0A0B0D;font-weight:700">Done</span>
+      </div>
+    </div>
+
+    <!-- canvas -->
+    <div style="flex:1;min-height:0;padding:12px 18px;overflow:hidden">
+
+      <!-- section header -->
+      <div style="display:flex;align-items:center;gap:8px;position:relative">
+        <div style="position:absolute;left:-16px;top:-2px;z-index:5;width:22px;height:22px;border-radius:999px;background:#5B8CFF;color:#0A0B0D;font-size:11px;font-weight:800;display:flex;align-items:center;justify-content:center">2</div>
+        <svg width="13" height="13" viewBox="0 0 20 20" style="fill:none;stroke:#5C6675;stroke-width:1.9;stroke-linecap:round"><path d="M5 7h10"/><path d="M5 13h10"/></svg>
+        <svg width="9" height="6" viewBox="0 0 9 6" style="fill:none;stroke:#7E8792;stroke-width:1.7;stroke-linecap:round"><path d="M1 1.5 4.5 4.5 8 1.5"/></svg>
+        <span style="font-size:10px;font-weight:700;letter-spacing:0.09em;color:#A2AAB5">OVERVIEW</span>
+        <span style="font-size:10px;color:#5C6675">· 3 widgets</span>
+        <div style="margin-left:auto;display:flex;align-items:center;gap:5px">
+          <span style="background:#14161A;border:1px solid #262A31;border-radius:7px;padding:3px 8px;font-size:10px;color:#A2AAB5">Rename</span>
+          <span style="background:#14161A;border:1px solid #262A31;border-radius:7px;padding:3px 8px;font-size:10px;color:#F26552">Delete</span>
+        </div>
+      </div>
+
+      <!-- row 1 with span divider -->
+      <div style="display:flex;gap:0;margin-top:10px;position:relative;align-items:stretch">
+        <div style="flex:4;background:#14161A;border:1px solid #262A31;border-radius:11px;padding:11px 12px;position:relative">
+          <div style="position:absolute;top:7px;right:8px;display:flex;gap:4px">
+            <span style="width:17px;height:17px;border-radius:5px;background:#1F232A;display:flex;align-items:center;justify-content:center"><svg width="9" height="9" viewBox="0 0 20 20" style="fill:none;stroke:#A2AAB5;stroke-width:2.2;stroke-linecap:round"><path d="M5 7h10"/><path d="M5 13h10"/></svg></span>
+          </div>
+          <div style="font-size:9px;font-weight:700;letter-spacing:0.09em;color:#7E8792">P99 CHECKOUT</div>
+          <div style="display:flex;align-items:flex-end;gap:6px;margin-top:3px"><div style="font-size:24px;font-weight:650;letter-spacing:-0.02em;font-variant-numeric:tabular-nums">1,284</div><div style="font-size:10px;color:#7E8792;padding-bottom:4px">ms</div></div>
+        </div>
+
+        <!-- span divider -->
+        <div style="width:14px;flex:none;display:flex;align-items:center;justify-content:center;position:relative;cursor:col-resize">
+          <div style="position:absolute;left:-7px;top:-20px;z-index:5;width:22px;height:22px;border-radius:999px;background:#5B8CFF;color:#0A0B0D;font-size:11px;font-weight:800;display:flex;align-items:center;justify-content:center">4</div>
+          <div style="width:3px;height:30px;border-radius:999px;background:#5B8CFF"></div>
+        </div>
+
+        <div style="flex:4;background:#14161A;border:1px solid #262A31;border-radius:11px;padding:11px 12px">
+          <div style="font-size:9px;font-weight:700;letter-spacing:0.09em;color:#7E8792">ERROR RATE</div>
+          <div style="display:flex;align-items:flex-end;gap:6px;margin-top:3px"><div style="font-size:24px;font-weight:650;letter-spacing:-0.02em;font-variant-numeric:tabular-nums">2.4</div><div style="font-size:10px;color:#7E8792;padding-bottom:4px">%</div></div>
+          <div style="font-size:9.5px;color:#9AECE0;margin-top:2px;font-family:ui-monospace,Menlo,monospace">= errors / total × 100</div>
+        </div>
+
+        <div style="width:10px;flex:none"></div>
+
+        <div style="flex:4;background:#14161A;border:1px solid #262A31;border-radius:11px;padding:11px 12px">
+          <div style="font-size:9px;font-weight:700;letter-spacing:0.09em;color:#7E8792">ORDERS / MIN</div>
+          <div style="font-size:24px;font-weight:650;letter-spacing:-0.02em;margin-top:3px;font-variant-numeric:tabular-nums">142</div>
+        </div>
+      </div>
+
+      <!-- row height control -->
+      <div style="display:flex;align-items:center;gap:6px;margin-top:7px;position:relative">
+        <div style="position:absolute;left:-16px;top:-1px;z-index:5;width:22px;height:22px;border-radius:999px;background:#5B8CFF;color:#0A0B0D;font-size:11px;font-weight:800;display:flex;align-items:center;justify-content:center">6</div>
+        <span style="font-size:9.5px;color:#5C6675;letter-spacing:0.06em;font-weight:700">ROW HEIGHT</span>
+        <div style="display:flex;background:#101216;border:1px solid #1E2127;border-radius:7px;padding:2px">
+          <span style="padding:2px 9px;border-radius:5px;background:#2A2F37;font-size:10px;font-weight:600">compact</span>
+          <span style="padding:2px 9px;border-radius:5px;font-size:10px;color:#7E8792">medium</span>
+          <span style="padding:2px 9px;border-radius:5px;font-size:10px;color:#7E8792">tall</span>
+        </div>
+      </div>
+
+      <!-- drop line -->
+      <div style="margin-top:11px;position:relative">
+        <div style="position:absolute;left:-16px;top:-7px;z-index:5;width:22px;height:22px;border-radius:999px;background:#5B8CFF;color:#0A0B0D;font-size:11px;font-weight:800;display:flex;align-items:center;justify-content:center">3</div>
+        <div style="height:3px;border-radius:999px;background:#5B8CFF"></div>
+        <div style="position:absolute;right:0;top:-8px;background:#5B8CFF;color:#0A0B0D;border-radius:999px;padding:2px 9px;font-size:9.5px;font-weight:700">NEW ROW</div>
+      </div>
+
+      <!-- selected widget -->
+      <div style="margin-top:11px;background:#14161A;border:1.5px solid #5B8CFF;border-radius:11px;padding:11px 12px;position:relative;box-shadow:0 0 0 3px rgba(91,140,255,0.12)">
+        <div style="position:absolute;left:-16px;top:8px;z-index:5;width:22px;height:22px;border-radius:999px;background:#5B8CFF;color:#0A0B0D;font-size:11px;font-weight:800;display:flex;align-items:center;justify-content:center">5</div>
+        <div style="display:flex;align-items:center">
+          <div style="font-size:11.5px;font-weight:600">p99 latency by service</div>
+          <div style="margin-left:auto;display:flex;gap:4px">
+            <span style="width:17px;height:17px;border-radius:5px;background:#1F232A;display:flex;align-items:center;justify-content:center"><svg width="9" height="9" viewBox="0 0 20 20" style="fill:none;stroke:#A2AAB5;stroke-width:2.2;stroke-linecap:round"><path d="M5 7h10"/><path d="M5 13h10"/></svg></span>
+            <span style="width:17px;height:17px;border-radius:5px;background:#1F232A;display:flex;align-items:center;justify-content:center"><svg width="9" height="9" viewBox="0 0 20 20" style="fill:none;stroke:#A2AAB5;stroke-width:2.2;stroke-linecap:round"><path d="M6 6l8 8"/><path d="M14 6l-8 8"/></svg></span>
+          </div>
+        </div>
+        <svg viewBox="0 0 560 96" style="width:100%;height:auto;margin-top:7px;display:block">
+          <path d="M26 8 H560 M26 50 H560 M26 88 H560" stroke="#1E2127" stroke-width="1" fill="none"/>
+          <path d="M26 16 H560" stroke="#858E99" stroke-width="1" stroke-dasharray="4 4" fill="none"/>
+          <path d="M26 62 L70 60 L114 64 L158 57 L202 59 L246 52 L290 54 L334 42 L378 36 L422 26 L470 19 L560 13" fill="none" stroke="#5B8CFF" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"/>
+          <path d="M26 55 L70 53 L114 56 L158 52 L202 55 L246 53 L290 56 L334 54 L378 52 L422 55 L470 53 L560 52" fill="none" stroke="#EBB049" stroke-width="2.2" stroke-dasharray="6 4" stroke-linejoin="round"/>
+          <path d="M26 72 L70 74 L114 71 L158 73 L202 70 L246 72 L290 74 L334 71 L378 73 L422 70 L470 72 L560 71" fill="none" stroke="#9AECE0" stroke-width="2.2" stroke-dasharray="2 4" stroke-linejoin="round"/>
+          <text x="0" y="12" fill="#7E8792" font-size="8.5" font-family="ui-monospace,Menlo,monospace">1.4k</text>
+          <text x="14" y="91" fill="#7E8792" font-size="8.5" font-family="ui-monospace,Menlo,monospace">0</text>
+        </svg>
+      </div>
+
+      <!-- dragged widget ghost -->
+      <div style="position:absolute;right:270px;bottom:36px;width:190px;background:#1B1E24;border:1px solid #39414C;border-radius:11px;padding:11px 12px;box-shadow:0 14px 34px rgba(0,0,0,0.6);transform:rotate(-1.6deg);opacity:0.97">
+        <div style="font-size:9px;font-weight:700;letter-spacing:0.09em;color:#7E8792">HISTOGRAM</div>
+        <div style="display:flex;align-items:flex-end;gap:2px;margin-top:8px;height:28px">
+          <div style="flex:1;height:30%;background:#5B8CFF;border-radius:2px"></div><div style="flex:1;height:55%;background:#5B8CFF;border-radius:2px"></div><div style="flex:1;height:85%;background:#5B8CFF;border-radius:2px"></div><div style="flex:1;height:100%;background:#5B8CFF;border-radius:2px"></div><div style="flex:1;height:70%;background:#5B8CFF;border-radius:2px"></div><div style="flex:1;height:42%;background:#5B8CFF;border-radius:2px"></div><div style="flex:1;height:25%;background:#EBB049;border-radius:2px"></div><div style="flex:1;height:14%;background:#EBB049;border-radius:2px"></div><div style="flex:1;height:8%;background:#F26552;border-radius:2px"></div>
+        </div>
+      </div>
+
+    </div>
+  </div>
+
+  <!-- INSPECTOR -->
+  <div style="width:250px;flex:none;background:#0D0F12;border-left:1px solid #1E2127;padding:16px 14px;box-sizing:border-box;overflow:hidden">
+    <div style="font-size:10px;font-weight:700;letter-spacing:0.09em;color:#7E8792">LINE CHART</div>
+    <div style="font-size:14px;font-weight:600;margin-top:4px;letter-spacing:-0.01em">p99 latency by service</div>
+
+    <div style="margin-top:14px">
+      <div style="font-size:9.5px;font-weight:700;letter-spacing:0.07em;color:#5C6675">QUERY</div>
+      <div style="display:flex;align-items:center;gap:6px;background:#14161A;border:1px solid #262A31;border-radius:8px;padding:7px 9px;margin-top:5px">
+        <span style="font-family:ui-monospace,Menlo,monospace;font-size:11px;color:#9AECE0">by_service</span>
+        <svg width="8" height="5" viewBox="0 0 9 6" style="margin-left:auto;fill:none;stroke:#7E8792;stroke-width:1.7;stroke-linecap:round"><path d="M1 1.5 4.5 4.5 8 1.5"/></svg>
+      </div>
+      <div style="font-family:ui-monospace,Menlo,monospace;font-size:9.5px;color:#5C6675;margin-top:5px;line-height:14px">api.latency<br>where env=$env, service=$service<br>group_by service · top 3</div>
+    </div>
+
+    <div style="margin-top:14px">
+      <div style="font-size:9.5px;font-weight:700;letter-spacing:0.07em;color:#5C6675">AGGREGATION</div>
+      <div style="display:flex;gap:4px;flex-wrap:wrap;margin-top:6px">
+        <span style="background:#5B8CFF;border-radius:6px;padding:3px 8px;font-size:10.5px;color:#0A0B0D;font-weight:700">p99</span>
+        <span style="background:#1F232A;border-radius:6px;padding:3px 8px;font-size:10.5px;color:#A2AAB5">p95</span>
+        <span style="background:#1F232A;border-radius:6px;padding:3px 8px;font-size:10.5px;color:#A2AAB5">p90</span>
+        <span style="background:#1F232A;border-radius:6px;padding:3px 8px;font-size:10.5px;color:#A2AAB5">p50</span>
+        <span style="background:#1F232A;border-radius:6px;padding:3px 8px;font-size:10.5px;color:#A2AAB5">avg</span>
+        <span style="background:#1F232A;border-radius:6px;padding:3px 8px;font-size:10.5px;color:#A2AAB5">rate</span>
+      </div>
+    </div>
+
+    <div style="margin-top:14px">
+      <div style="font-size:9.5px;font-weight:700;letter-spacing:0.07em;color:#5C6675">THRESHOLD RULE</div>
+      <div style="display:flex;gap:5px;margin-top:6px">
+        <div style="background:#14161A;border:1px solid #262A31;border-radius:8px;padding:6px 9px;font-family:ui-monospace,Menlo,monospace;font-size:11px">&gt;</div>
+        <div style="flex:1;background:#14161A;border:1px solid #262A31;border-radius:8px;padding:6px 9px;font-family:ui-monospace,Menlo,monospace;font-size:11px">800</div>
+        <div style="flex:1;background:#14161A;border:1px solid #262A31;border-radius:8px;padding:6px 9px;font-size:11px;color:#C3CAD3">SLO</div>
+      </div>
+    </div>
+
+    <div style="margin-top:14px">
+      <div style="font-size:9.5px;font-weight:700;letter-spacing:0.07em;color:#5C6675">WIDTH IN ROW</div>
+      <div style="display:flex;align-items:center;gap:8px;margin-top:7px">
+        <div style="flex:1;height:5px;border-radius:999px;background:#2E3238;position:relative"><div style="position:absolute;left:0;top:0;bottom:0;width:66%;background:#5B8CFF;border-radius:999px"></div><div style="position:absolute;left:66%;top:-5px;width:15px;height:15px;border-radius:999px;background:#F2F4F7;transform:translateX(-50%)"></div></div>
+        <span style="font-family:ui-monospace,Menlo,monospace;font-size:11px;color:#C3CAD3">8/12</span>
+      </div>
+    </div>
+
+    <div style="margin-top:16px;border-top:1px solid #1E2127;padding-top:13px">
+      <div style="font-size:9.5px;font-weight:700;letter-spacing:0.07em;color:#5C6675">BOARD</div>
+      <div style="display:flex;align-items:center;gap:7px;margin-top:8px">
+        <span style="background:#122624;border:1px solid #254B47;border-radius:999px;padding:3px 9px;font-size:10px;color:#9AECE0;font-weight:700;letter-spacing:0.04em">PUBLISHED</span>
+        <span style="font-size:10.5px;color:#7E8792">visible to everyone</span>
+      </div>
+      <div style="position:relative;margin-top:10px">
+        <div style="position:absolute;left:-26px;top:5px;z-index:5;width:22px;height:22px;border-radius:999px;background:#5B8CFF;color:#0A0B0D;font-size:11px;font-weight:800;display:flex;align-items:center;justify-content:center">8</div>
+        <div style="background:#5B8CFF;border-radius:9px;padding:8px 0;text-align:center;font-size:12px;font-weight:700;color:#0A0B0D">Publish 3 changes</div>
+        <div style="background:#1B1E24;border:1px solid #2E333B;border-radius:9px;padding:8px 0;text-align:center;font-size:12px;font-weight:600;color:#C3CAD3;margin-top:6px">Save on this iPad only</div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<h3 style="margin-top:26px">The callouts</h3>
+<div style="display:grid;grid-template-columns:1fr 1fr;gap:10px 22px;margin-top:12px">
+  <div style="display:flex;gap:10px"><span style="flex:none;width:21px;height:21px;border-radius:999px;background:#5B8CFF;color:#0A0B0D;font-size:11px;font-weight:800;display:flex;align-items:center;justify-content:center">1</span><p style="margin:0;font-size:13px;line-height:19px;color:#A2AAB5"><strong style="color:#F2F4F7">The nav sidebar becomes the palette.</strong> No new chrome, no bottom tray stealing board height — the navigation you can't use while editing is replaced by the thing you need. Variables live at its foot because they're board-scoped, not widget-scoped.</p></div>
+  <div style="display:flex;gap:10px"><span style="flex:none;width:21px;height:21px;border-radius:999px;background:#5B8CFF;color:#0A0B0D;font-size:11px;font-weight:800;display:flex;align-items:center;justify-content:center">2</span><p style="margin:0;font-size:13px;line-height:19px;color:#A2AAB5"><strong style="color:#F2F4F7">Section headers gain a grip, a collapse chevron and controls.</strong> Dragging the grip moves the whole section with its rows. Collapsing it in edit mode is also how you get a long board out of your way.</p></div>
+  <div style="display:flex;gap:10px"><span style="flex:none;width:21px;height:21px;border-radius:999px;background:#5B8CFF;color:#0A0B0D;font-size:11px;font-weight:800;display:flex;align-items:center;justify-content:center">3</span><p style="margin:0;font-size:13px;line-height:19px;color:#A2AAB5"><strong style="color:#F2F4F7">Every drop target is a line, not a region.</strong> This is the payoff of the row model: between rows you get a <em>new row</em> line, between widgets in a row you get an insertion caret. There's no 2D hit-testing and no invalid drop, so the gesture can't fail.</p></div>
+  <div style="display:flex;gap:10px"><span style="flex:none;width:21px;height:21px;border-radius:999px;background:#5B8CFF;color:#0A0B0D;font-size:11px;font-weight:800;display:flex;align-items:center;justify-content:center">4</span><p style="margin:0;font-size:13px;line-height:19px;color:#A2AAB5"><strong style="color:#F2F4F7">Resize is dragging the divider between two widgets.</strong> It moves columns from one to the other, so the row always sums to 12 — you cannot create a gap or an overflow. Snaps to whole columns with a light haptic.</p></div>
+  <div style="display:flex;gap:10px"><span style="flex:none;width:21px;height:21px;border-radius:999px;background:#5B8CFF;color:#0A0B0D;font-size:11px;font-weight:800;display:flex;align-items:center;justify-content:center">5</span><p style="margin:0;font-size:13px;line-height:19px;color:#A2AAB5"><strong style="color:#F2F4F7">Selection drives a right-hand inspector</strong> rather than a modal sheet. iPad has the width, and keeping the widget visible while you change its aggregation means you see the chart redraw as you tap — which is most of why this feels good instead of tedious.</p></div>
+  <div style="display:flex;gap:10px"><span style="flex:none;width:21px;height:21px;border-radius:999px;background:#5B8CFF;color:#0A0B0D;font-size:11px;font-weight:800;display:flex;align-items:center;justify-content:center">6</span><p style="margin:0;font-size:13px;line-height:19px;color:#A2AAB5"><strong style="color:#F2F4F7">Row height is a named choice, not a drag.</strong> Three values keep boards visually consistent and keep the YAML readable. Free-dragging heights is how Grafana boards end up with 23 slightly different panel sizes.</p></div>
+  <div style="display:flex;gap:10px"><span style="flex:none;width:21px;height:21px;border-radius:999px;background:#5B8CFF;color:#0A0B0D;font-size:11px;font-weight:800;display:flex;align-items:center;justify-content:center">7</span><p style="margin:0;font-size:13px;line-height:19px;color:#A2AAB5"><strong style="color:#F2F4F7">A YAML tab beside the board,</strong> with a live unsaved-change count. Since YAML is the real contract and an AI is a first-class author, hiding it would be dishonest — you should always be able to see exactly what you're about to publish.</p></div>
+  <div style="display:flex;gap:10px"><span style="flex:none;width:21px;height:21px;border-radius:999px;background:#5B8CFF;color:#0A0B0D;font-size:11px;font-weight:800;display:flex;align-items:center;justify-content:center">8</span><p style="margin:0;font-size:13px;line-height:19px;color:#A2AAB5"><strong style="color:#F2F4F7">Publishing is an explicit, separate act from saving.</strong> "Save on this iPad only" keeps a scratch board private; "Publish" PUTs it and everyone sees it. The distinction is stated at the moment of commitment, not buried in settings.</p></div>
+</div>
+
+<h3 style="margin-top:30px">Two things I'd like you to decide</h3>
+
+<div class="options" style="display:block">
+  <div class="option" style="display:block;padding:16px">
+    <div style="display:flex;align-items:baseline;gap:10px"><div class="letter" style="position:static">A</div><h3 style="margin:0">The YAML tab is read-only — view, copy, share</h3></div>
+    <p style="margin:8px 0 0 0;color:#A2AAB5;font-size:13.5px;line-height:20px">You can read it, copy it into a repo, see your drag-and-drop reflected as text. You can't type into it. One editing model, one source of truth, no cursor-in-a-code-editor-on-a-touchscreen problem, and no need to handle a half-typed invalid document.</p>
+  </div>
+  <div class="option" style="display:block;padding:16px;margin-top:12px">
+    <div style="display:flex;align-items:baseline;gap:10px"><div class="letter" style="position:static">B</div><h3 style="margin:0">The YAML tab is editable, with paste as the headline use</h3></div>
+    <p style="margin:8px 0 0 0;color:#A2AAB5;font-size:13.5px;line-height:20px">Much more powerful given your AI-authoring goal: paste a board an assistant wrote straight into the iPad and watch it render. But it means a parse-error state, a reconcile path when the text and the board disagree, and text editing on a touch keyboard. <strong>Middle option worth considering:</strong> read-only with a dedicated <em>Paste YAML</em> action that replaces the whole board atomically — you get the paste workflow without an editor.</p>
+  </div>
+</div>
+
+<div class="section" style="margin-top:20px;border-left:2px solid #2E333B;padding:2px 0 2px 14px;color:#8A929D;font-size:13.5px;line-height:21px">
+  The second question, which doesn't need a mockup: <strong style="color:#C3CAD3">what happens when you edit a published board that someone else changed underneath you?</strong> Alert rule sets sidestep this — last write wins. For dashboards I'd rather take the <code>PUT</code> conflict seriously: the board carries the revision it was loaded at, the server rejects a stale write with 409, and the iPad offers "reload theirs" or "overwrite with mine". It's one extra field and it's the difference between a collaborative artifact and a lossy one. Say if you'd rather just let last-write-win and keep it simple.
+</div>
+</main>
+</body>
+</html>

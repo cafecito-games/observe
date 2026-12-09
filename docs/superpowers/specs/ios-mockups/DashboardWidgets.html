@@ -1,0 +1,393 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Observe &mdash; Dashboard widget catalog</title>
+<style>
+body{margin:0;background:#0A0B0D;color:#F2F4F7;font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text",system-ui,sans-serif;-webkit-font-smoothing:antialiased;padding:48px 32px 72px 32px}
+a{color:#5B8CFF;text-decoration:none}
+a:hover{color:#8FB0FF}
+main{max-width:1180px;margin:0 auto}
+h2{margin:0 0 6px 0;font-size:28px;font-weight:700;letter-spacing:-0.02em}
+h3{margin:0;font-size:17px;font-weight:650;letter-spacing:-0.01em}
+h4{margin:0 0 6px 0;font-size:11px;letter-spacing:0.08em;text-transform:uppercase;color:#7E8792;font-weight:700}
+p{margin:0}
+.subtitle{margin:0 0 26px 0;font-size:14.5px;line-height:22px;color:#A2AAB5;max-width:88ch}
+.label{font-size:10px;letter-spacing:0.09em;text-transform:uppercase;color:#7E8792;font-weight:700}
+.option{background:#101216;border:1px solid #1E2127;border-radius:14px}
+.letter{flex:none;width:23px;height:23px;border-radius:999px;background:#1F232A;color:#9FB7FF;font-size:12px;font-weight:800;display:inline-flex;align-items:center;justify-content:center}
+.pros-cons{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+.pros ul,.cons ul{margin:0;padding-left:17px;color:#A2AAB5}
+.pros h4{color:#9AECE0}
+.cons h4{color:#EBB049}
+code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12.5px;background:#1A1D23;border-radius:4px;padding:1px 4px}
+pre code{background:none;padding:0}
+table{font-variant-numeric:tabular-nums}
+.board-nav{position:fixed;left:14px;top:14px;font:600 12px/1 -apple-system,system-ui,sans-serif;color:#7E8792;z-index:50}
+.board-nav a{color:#7E8792}
+.decided{margin:0 0 30px 0;background:#122624;border:1px solid #254B47;border-radius:12px;padding:13px 15px;font-size:13.5px;line-height:21px;color:#C3CAD3;max-width:100ch}
+.decided b{color:#9AECE0;letter-spacing:0.05em;font-size:10.5px;text-transform:uppercase;display:block;margin-bottom:4px}
+</style>
+</head>
+<body>
+<div class="board-nav"><a href="index.html">&larr; all boards</a></div>
+<main>
+<div class="decided"><b>Decided in session</b>All sixteen widget types are in scope. Histogram is the only one that cannot ship without server work: the DDSketch data is stored but <code>queryMetrics</code> exposes only fixed aggregations, so it needs a bucket-returning endpoint. Live log tail is capped at two per board.</div>
+<h2>Widget catalog — pick what ships in v1</h2>
+<p class="subtitle">Every tile below is rendered at roughly its real size on a 12-column iPad board. The badge on each says which Query API call feeds it, so you can see the cost: anything marked <span style="color:#EBB049;font-weight:600">server work</span> needs a new endpoint or schema change before the widget can exist. Multi-select — click everything you want in v1.</p>
+
+<div class="options" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(290px,1fr));gap:14px">
+
+<!-- ========== NUMBERS & STATUS ========== -->
+
+<div class="option" style="display:block;padding:14px">
+  <div style="font-size:9.5px;font-weight:700;letter-spacing:0.1em;color:#5B8CFF">NUMBERS</div>
+  <h3 style="margin:5px 0 3px 0;font-size:15px">Stat</h3>
+  <p style="margin:0 0 11px 0;color:#A2AAB5;font-size:12.5px;line-height:18px">One aggregated number, its unit, and the change against the previous window. Optional sparkline and optional threshold colouring.</p>
+  <div style="background:#0A0B0D;border-radius:10px;padding:12px">
+    <div style="background:#14161A;border:1px solid #262A31;border-radius:12px;padding:12px 13px">
+      <div style="font-size:9.5px;font-weight:700;letter-spacing:0.09em;color:#7E8792">P99 CHECKOUT</div>
+      <div style="display:flex;align-items:flex-end;gap:7px;margin-top:4px"><div style="font-size:30px;font-weight:650;letter-spacing:-0.02em;font-variant-numeric:tabular-nums;color:#F2F4F7">1,284</div><div style="font-size:11px;color:#7E8792;padding-bottom:6px">ms</div></div>
+      <div style="display:flex;align-items:center;gap:7px;margin-top:2px">
+        <span style="font-size:10.5px;color:#F26552;font-weight:600">+191%</span>
+        <svg viewBox="0 0 70 16" style="width:70px;height:16px"><path d="M0 12 L10 11 L20 12 L30 9 L40 8 L50 6 L60 3 L70 1" fill="none" stroke="#F26552" stroke-width="1.6" stroke-linecap="round"/></svg>
+      </div>
+    </div>
+  </div>
+  <div style="margin-top:9px;font-family:ui-monospace,Menlo,monospace;font-size:10.5px;color:#5C6675">queryMetrics · 1&times;3 to 3&times;3</div>
+</div>
+
+<div class="option" style="display:block;padding:14px">
+  <div style="font-size:9.5px;font-weight:700;letter-spacing:0.1em;color:#5B8CFF">NUMBERS</div>
+  <h3 style="margin:5px 0 3px 0;font-size:15px">Meter against threshold</h3>
+  <p style="margin:0 0 11px 0;color:#A2AAB5;font-size:12.5px;line-height:18px">A value read as a fraction of a budget or alert threshold. Linear, not a dial — a bar is legible at a distance and in grayscale where an arc isn't.</p>
+  <div style="background:#0A0B0D;border-radius:10px;padding:12px">
+    <div style="background:#14161A;border:1px solid #262A31;border-radius:12px;padding:12px 13px">
+      <div style="display:flex;align-items:baseline;gap:7px">
+        <div style="font-size:9.5px;font-weight:700;letter-spacing:0.09em;color:#7E8792">ERROR BUDGET</div>
+        <div style="margin-left:auto;font-size:10.5px;color:#EBB049;font-weight:600">78% spent</div>
+      </div>
+      <div style="display:flex;align-items:flex-end;gap:7px;margin-top:5px"><div style="font-size:26px;font-weight:650;letter-spacing:-0.02em;font-variant-numeric:tabular-nums">2.4</div><div style="font-size:11px;color:#7E8792;padding-bottom:5px">% of 3.0%</div></div>
+      <div style="margin-top:9px;height:7px;border-radius:999px;background:#2E3238;overflow:hidden;position:relative">
+        <div style="position:absolute;left:0;top:0;bottom:0;width:78%;background:#EBB049;border-radius:999px"></div>
+        <div style="position:absolute;left:66%;top:-3px;bottom:-3px;width:1.5px;background:#F2F4F7"></div>
+      </div>
+      <div style="display:flex;margin-top:5px;font-size:9.5px;color:#5C6675;font-family:ui-monospace,Menlo,monospace"><span>0</span><span style="margin-left:auto">3.0%</span></div>
+    </div>
+  </div>
+  <div style="margin-top:9px;font-family:ui-monospace,Menlo,monospace;font-size:10.5px;color:#5C6675">queryMetrics · 2&times;3</div>
+</div>
+
+<div class="option" style="display:block;padding:14px">
+  <div style="font-size:9.5px;font-weight:700;letter-spacing:0.1em;color:#5B8CFF">NUMBERS</div>
+  <h3 style="margin:5px 0 3px 0;font-size:15px">Alert status roll-up</h3>
+  <p style="margin:0 0 11px 0;color:#A2AAB5;font-size:12.5px;line-height:18px">Firing / pending / healthy counts for the whole server or one rule set. The single most glanceable tile on a mounted board.</p>
+  <div style="background:#0A0B0D;border-radius:10px;padding:12px">
+    <div style="display:flex;gap:9px">
+      <div style="flex:1;background:#14161A;border:1px solid #4A262B;border-radius:12px;padding:11px 12px">
+        <div style="font-size:9px;font-weight:700;letter-spacing:0.09em;color:#F26552">FIRING</div>
+        <div style="font-size:26px;font-weight:650;margin-top:3px;font-variant-numeric:tabular-nums">2</div>
+      </div>
+      <div style="flex:1;background:#14161A;border:1px solid #47371D;border-radius:12px;padding:11px 12px">
+        <div style="font-size:9px;font-weight:700;letter-spacing:0.09em;color:#EBB049">PENDING</div>
+        <div style="font-size:26px;font-weight:650;margin-top:3px;font-variant-numeric:tabular-nums">1</div>
+      </div>
+      <div style="flex:1;background:#14161A;border:1px solid #262A31;border-radius:12px;padding:11px 12px">
+        <div style="font-size:9px;font-weight:700;letter-spacing:0.09em;color:#9AECE0">HEALTHY</div>
+        <div style="font-size:26px;font-weight:650;margin-top:3px;font-variant-numeric:tabular-nums">14</div>
+      </div>
+    </div>
+  </div>
+  <div style="margin-top:9px;font-family:ui-monospace,Menlo,monospace;font-size:10.5px;color:#5C6675">getAlerts · 3&times;3</div>
+</div>
+
+<!-- ========== TIME SERIES ========== -->
+
+<div class="option" style="display:block;padding:14px">
+  <div style="font-size:9.5px;font-weight:700;letter-spacing:0.1em;color:#9AECE0">TIME SERIES</div>
+  <h3 style="margin:5px 0 3px 0;font-size:15px">Line chart</h3>
+  <p style="margin:0 0 11px 0;color:#A2AAB5;font-size:12.5px;line-height:18px">Multi-series over time with group-by and top-k, an optional threshold rule, and a legend carrying each series' current value. The workhorse.</p>
+  <div style="background:#0A0B0D;border-radius:10px;padding:12px">
+    <div style="background:#14161A;border:1px solid #262A31;border-radius:12px;padding:11px 12px">
+      <div style="font-size:11.5px;font-weight:600">p99 latency by service</div>
+      <svg viewBox="0 0 250 100" style="width:100%;height:auto;margin-top:7px;display:block">
+        <path d="M22 8 H250 M22 45 H250 M22 82 H250" stroke="#1E2127" stroke-width="1" fill="none"/>
+        <path d="M22 16 H250" stroke="#858E99" stroke-width="1" stroke-dasharray="4 4" fill="none"/>
+        <path d="M22 58 L45 56 L68 60 L91 54 L114 55 L137 50 L160 52 L183 42 L206 36 L229 26 L250 18" fill="none" stroke="#5B8CFF" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+        <path d="M22 52 L45 50 L68 53 L91 49 L114 52 L137 50 L160 53 L183 51 L206 49 L229 52 L250 50" fill="none" stroke="#EBB049" stroke-width="2" stroke-dasharray="6 4" stroke-linejoin="round" stroke-linecap="round"/>
+        <path d="M22 68 L45 70 L68 67 L91 69 L114 66 L137 68 L160 70 L183 67 L206 69 L229 66 L250 68" fill="none" stroke="#9AECE0" stroke-width="2" stroke-dasharray="2 4" stroke-linejoin="round" stroke-linecap="round"/>
+        <circle cx="250" cy="18" r="2.6" fill="#5B8CFF"/>
+        <text x="0" y="11" fill="#7E8792" font-size="8" font-family="ui-monospace,Menlo,monospace">1.4k</text>
+        <text x="12" y="85" fill="#7E8792" font-size="8" font-family="ui-monospace,Menlo,monospace">0</text>
+        <text x="22" y="97" fill="#7E8792" font-size="8" font-family="ui-monospace,Menlo,monospace">11:00</text>
+        <text x="232" y="97" fill="#7E8792" font-size="8" font-family="ui-monospace,Menlo,monospace">now</text>
+      </svg>
+      <div style="display:flex;gap:10px;margin-top:3px">
+        <div style="display:flex;align-items:center;gap:4px"><svg width="11" height="5" viewBox="0 0 11 5"><path d="M0 2.5h11" stroke="#5B8CFF" stroke-width="2"/></svg><span style="font-size:9.5px;font-family:ui-monospace,Menlo,monospace;color:#C3CAD3">checkout</span><span style="font-size:9.5px;font-weight:650">1,284</span></div>
+        <div style="display:flex;align-items:center;gap:4px"><svg width="11" height="5" viewBox="0 0 11 5"><path d="M0 2.5h11" stroke="#EBB049" stroke-width="2" stroke-dasharray="3 2"/></svg><span style="font-size:9.5px;font-family:ui-monospace,Menlo,monospace;color:#C3CAD3">search</span><span style="font-size:9.5px;font-weight:650">531</span></div>
+        <div style="display:flex;align-items:center;gap:4px"><svg width="11" height="5" viewBox="0 0 11 5"><path d="M0 2.5h11" stroke="#9AECE0" stroke-width="2" stroke-dasharray="1 2"/></svg><span style="font-size:9.5px;font-family:ui-monospace,Menlo,monospace;color:#C3CAD3">bff</span><span style="font-size:9.5px;font-weight:650">303</span></div>
+      </div>
+    </div>
+  </div>
+  <div style="margin-top:9px;font-family:ui-monospace,Menlo,monospace;font-size:10.5px;color:#5C6675">queryMetrics · 4&times;4 to 12&times;6</div>
+</div>
+
+<div class="option" style="display:block;padding:14px">
+  <div style="font-size:9.5px;font-weight:700;letter-spacing:0.1em;color:#9AECE0">TIME SERIES</div>
+  <h3 style="margin:5px 0 3px 0;font-size:15px">Quantile band</h3>
+  <p style="margin:0 0 11px 0;color:#A2AAB5;font-size:12.5px;line-height:18px">p50 / p90 / p99 of one distribution metric as a shaded band with the median as a line. Shows tail divergence — the thing a p99 line alone hides. One <code style="font-size:11px">queryMetrics</code> call, since <code style="font-size:11px">agg</code> takes a list.</p>
+  <div style="background:#0A0B0D;border-radius:10px;padding:12px">
+    <div style="background:#14161A;border:1px solid #262A31;border-radius:12px;padding:11px 12px">
+      <div style="font-size:11.5px;font-weight:600">api.latency distribution</div>
+      <svg viewBox="0 0 250 100" style="width:100%;height:auto;margin-top:7px;display:block">
+        <path d="M22 8 H250 M22 45 H250 M22 82 H250" stroke="#1E2127" stroke-width="1" fill="none"/>
+        <path d="M22 58 L45 56 L68 60 L91 54 L114 55 L137 50 L160 52 L183 42 L206 36 L229 26 L250 18 L250 54 L229 55 L206 56 L183 57 L160 60 L137 60 L114 62 L91 61 L68 64 L45 63 L22 64 Z" fill="#5B8CFF" fill-opacity="0.13" stroke="none"/>
+        <path d="M22 58 L45 56 L68 60 L91 54 L114 55 L137 50 L160 52 L183 42 L206 36 L229 26 L250 18" fill="none" stroke="#5B8CFF" stroke-width="1.4" stroke-opacity="0.55" stroke-linejoin="round"/>
+        <path d="M22 64 L45 63 L68 64 L91 61 L114 62 L137 60 L160 60 L183 57 L206 56 L229 55 L250 54" fill="none" stroke="#5B8CFF" stroke-width="1.4" stroke-opacity="0.55" stroke-linejoin="round"/>
+        <path d="M22 71 L45 70 L68 72 L91 69 L114 70 L137 69 L160 70 L183 68 L206 68 L229 67 L250 67" fill="none" stroke="#5B8CFF" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"/>
+        <text x="0" y="11" fill="#7E8792" font-size="8" font-family="ui-monospace,Menlo,monospace">1.4k</text>
+        <text x="12" y="85" fill="#7E8792" font-size="8" font-family="ui-monospace,Menlo,monospace">0</text>
+        <text x="186" y="15" fill="#5B8CFF" font-size="8" font-family="ui-monospace,Menlo,monospace">p99</text>
+        <text x="186" y="50" fill="#5B8CFF" font-size="8" font-family="ui-monospace,Menlo,monospace" opacity="0.7">p90</text>
+        <text x="186" y="64" fill="#5B8CFF" font-size="8" font-family="ui-monospace,Menlo,monospace" opacity="0.7">p50</text>
+      </svg>
+    </div>
+  </div>
+  <div style="margin-top:9px;font-family:ui-monospace,Menlo,monospace;font-size:10.5px;color:#5C6675">queryMetrics · 4&times;4 to 8&times;5</div>
+</div>
+
+<div class="option" style="display:block;padding:14px">
+  <div style="font-size:9.5px;font-weight:700;letter-spacing:0.1em;color:#9AECE0">TIME SERIES</div>
+  <h3 style="margin:5px 0 3px 0;font-size:15px">Stacked area</h3>
+  <p style="margin:0 0 11px 0;color:#A2AAB5;font-size:12.5px;line-height:18px">For additive quantities where the total matters as much as the split — throughput by endpoint, requests by status class. Only valid for <code style="font-size:11px">sum</code>, <code style="font-size:11px">count</code> and <code style="font-size:11px">rate</code>; the editor should refuse it for percentiles.</p>
+  <div style="background:#0A0B0D;border-radius:10px;padding:12px">
+    <div style="background:#14161A;border:1px solid #262A31;border-radius:12px;padding:11px 12px">
+      <div style="font-size:11.5px;font-weight:600">requests/s by status</div>
+      <svg viewBox="0 0 250 100" style="width:100%;height:auto;margin-top:7px;display:block">
+        <path d="M22 8 H250 M22 45 H250 M22 82 H250" stroke="#1E2127" stroke-width="1" fill="none"/>
+        <path d="M22 50 L45 48 L68 52 L91 46 L114 48 L137 44 L160 46 L183 42 L206 44 L229 40 L250 42 L250 82 L22 82 Z" fill="#5B8CFF" fill-opacity="0.5" stroke="none"/>
+        <path d="M22 50 L45 48 L68 52 L91 46 L114 48 L137 44 L160 46 L183 42 L206 44 L229 40 L250 42" fill="none" stroke="#5B8CFF" stroke-width="1.6"/>
+        <path d="M22 42 L45 40 L68 44 L91 38 L114 40 L137 35 L160 37 L183 31 L206 32 L229 26 L250 27 L250 42 L229 40 L206 44 L183 42 L160 46 L137 44 L114 48 L91 46 L68 52 L45 48 L22 50 Z" fill="#EBB049" fill-opacity="0.45" stroke="none"/>
+        <path d="M22 42 L45 40 L68 44 L91 38 L114 40 L137 35 L160 37 L183 31 L206 32 L229 26 L250 27" fill="none" stroke="#EBB049" stroke-width="1.6"/>
+        <path d="M22 38 L45 36 L68 40 L91 33 L114 35 L137 29 L160 30 L183 22 L206 23 L229 15 L250 16 L250 27 L229 26 L206 32 L183 31 L160 37 L137 35 L114 40 L91 38 L68 44 L45 40 L22 42 Z" fill="#F26552" fill-opacity="0.45" stroke="none"/>
+        <path d="M22 38 L45 36 L68 40 L91 33 L114 35 L137 29 L160 30 L183 22 L206 23 L229 15 L250 16" fill="none" stroke="#F26552" stroke-width="1.6"/>
+        <text x="12" y="85" fill="#7E8792" font-size="8" font-family="ui-monospace,Menlo,monospace">0</text>
+      </svg>
+      <div style="display:flex;gap:10px;margin-top:3px;font-size:9.5px;color:#A2AAB5">
+        <span><span style="display:inline-block;width:7px;height:7px;border-radius:2px;background:#F26552;margin-right:3px"></span>5xx</span>
+        <span><span style="display:inline-block;width:7px;height:7px;border-radius:2px;background:#EBB049;margin-right:3px"></span>4xx</span>
+        <span><span style="display:inline-block;width:7px;height:7px;border-radius:2px;background:#5B8CFF;margin-right:3px"></span>2xx</span>
+      </div>
+    </div>
+  </div>
+  <div style="margin-top:9px;font-family:ui-monospace,Menlo,monospace;font-size:10.5px;color:#5C6675">queryMetrics · 4&times;4 to 12&times;6</div>
+</div>
+
+<div class="option" style="display:block;padding:14px">
+  <div style="font-size:9.5px;font-weight:700;letter-spacing:0.1em;color:#9AECE0">TIME SERIES</div>
+  <h3 style="margin:5px 0 3px 0;font-size:15px">Log volume by level</h3>
+  <p style="margin:0 0 11px 0;color:#A2AAB5;font-size:12.5px;line-height:18px">Stacked buckets with error on top so a spike reads instantly. The builder already exists — <code style="font-size:11px">LogVolumeHistogramBuilder</code> in the Logs feature — so this is mostly a re-wrap.</p>
+  <div style="background:#0A0B0D;border-radius:10px;padding:12px">
+    <div style="background:#14161A;border:1px solid #262A31;border-radius:12px;padding:11px 12px">
+      <div style="font-size:11.5px;font-weight:600">Log volume · 1m buckets</div>
+      <svg viewBox="0 0 250 84" style="width:100%;height:auto;margin-top:8px;display:block">
+        <g fill="#5C6675"><rect x="2" y="50" width="9" height="26" rx="1.5"/><rect x="15" y="46" width="9" height="30" rx="1.5"/><rect x="28" y="52" width="9" height="24" rx="1.5"/><rect x="41" y="44" width="9" height="32" rx="1.5"/><rect x="54" y="48" width="9" height="28" rx="1.5"/><rect x="67" y="42" width="9" height="34" rx="1.5"/><rect x="80" y="46" width="9" height="30" rx="1.5"/><rect x="93" y="40" width="9" height="36" rx="1.5"/><rect x="106" y="44" width="9" height="32" rx="1.5"/><rect x="119" y="38" width="9" height="38" rx="1.5"/><rect x="132" y="42" width="9" height="34" rx="1.5"/><rect x="145" y="36" width="9" height="40" rx="1.5"/><rect x="158" y="40" width="9" height="36" rx="1.5"/><rect x="171" y="34" width="9" height="42" rx="1.5"/><rect x="184" y="38" width="9" height="38" rx="1.5"/><rect x="197" y="32" width="9" height="44" rx="1.5"/><rect x="210" y="36" width="9" height="40" rx="1.5"/><rect x="223" y="30" width="9" height="46" rx="1.5"/><rect x="236" y="34" width="9" height="42" rx="1.5"/></g>
+        <g fill="#EBB049"><rect x="119" y="30" width="9" height="8" rx="1.5"/><rect x="132" y="33" width="9" height="9" rx="1.5"/><rect x="145" y="26" width="9" height="10" rx="1.5"/><rect x="158" y="29" width="9" height="11" rx="1.5"/><rect x="171" y="21" width="9" height="13" rx="1.5"/><rect x="184" y="24" width="9" height="14" rx="1.5"/><rect x="197" y="17" width="9" height="15" rx="1.5"/><rect x="210" y="20" width="9" height="16" rx="1.5"/><rect x="223" y="13" width="9" height="17" rx="1.5"/><rect x="236" y="16" width="9" height="18" rx="1.5"/></g>
+        <g fill="#F26552"><rect x="158" y="22" width="9" height="7" rx="1.5"/><rect x="171" y="13" width="9" height="8" rx="1.5"/><rect x="184" y="15" width="9" height="9" rx="1.5"/><rect x="197" y="6" width="9" height="11" rx="1.5"/><rect x="210" y="8" width="9" height="12" rx="1.5"/><rect x="223" y="2" width="9" height="11" rx="1.5"/><rect x="236" y="4" width="9" height="12" rx="1.5"/></g>
+        <path d="M0 76 H248" stroke="#262A31" stroke-width="1"/>
+      </svg>
+      <div style="display:flex;gap:10px;margin-top:4px;font-size:9.5px;color:#A2AAB5">
+        <span><span style="display:inline-block;width:7px;height:7px;border-radius:2px;background:#F26552;margin-right:3px"></span>error 412</span>
+        <span><span style="display:inline-block;width:7px;height:7px;border-radius:2px;background:#EBB049;margin-right:3px"></span>warn 1.1k</span>
+        <span><span style="display:inline-block;width:7px;height:7px;border-radius:2px;background:#5C6675;margin-right:3px"></span>info 24k</span>
+      </div>
+    </div>
+  </div>
+  <div style="margin-top:9px;font-family:ui-monospace,Menlo,monospace;font-size:10.5px;color:#5C6675">queryLogs · 4&times;4 to 8&times;5</div>
+</div>
+
+<div class="option" style="display:block;padding:14px">
+  <div style="font-size:9.5px;font-weight:700;letter-spacing:0.1em;color:#B996FF">COMPARISON</div>
+  <h3 style="margin:5px 0 3px 0;font-size:15px">Top-k bars</h3>
+  <p style="margin:0 0 11px 0;color:#A2AAB5;font-size:12.5px;line-height:18px">One value per group over the whole window, ranked. Horizontal so long labels — service names, endpoints, hostnames — stay readable without rotation.</p>
+  <div style="background:#0A0B0D;border-radius:10px;padding:12px">
+    <div style="background:#14161A;border:1px solid #262A31;border-radius:12px;padding:11px 12px">
+      <div style="font-size:11.5px;font-weight:600">p99 by endpoint · 1h</div>
+      <div style="margin-top:9px;display:flex;flex-direction:column;gap:7px">
+        <div><div style="display:flex;font-size:10px;margin-bottom:3px"><span style="font-family:ui-monospace,Menlo,monospace;color:#C3CAD3">POST /checkout</span><span style="margin-left:auto;font-weight:650;font-variant-numeric:tabular-nums">1,284</span></div><div style="height:6px;border-radius:999px;background:#2E3238"><div style="width:100%;height:6px;border-radius:999px;background:#F26552"></div></div></div>
+        <div><div style="display:flex;font-size:10px;margin-bottom:3px"><span style="font-family:ui-monospace,Menlo,monospace;color:#C3CAD3">POST /cart/items</span><span style="margin-left:auto;font-weight:650;font-variant-numeric:tabular-nums">612</span></div><div style="height:6px;border-radius:999px;background:#2E3238"><div style="width:48%;height:6px;border-radius:999px;background:#EBB049"></div></div></div>
+        <div><div style="display:flex;font-size:10px;margin-bottom:3px"><span style="font-family:ui-monospace,Menlo,monospace;color:#C3CAD3">GET /search</span><span style="margin-left:auto;font-weight:650;font-variant-numeric:tabular-nums">531</span></div><div style="height:6px;border-radius:999px;background:#2E3238"><div style="width:41%;height:6px;border-radius:999px;background:#5B8CFF"></div></div></div>
+        <div><div style="display:flex;font-size:10px;margin-bottom:3px"><span style="font-family:ui-monospace,Menlo,monospace;color:#C3CAD3">GET /products/:id</span><span style="margin-left:auto;font-weight:650;font-variant-numeric:tabular-nums">303</span></div><div style="height:6px;border-radius:999px;background:#2E3238"><div style="width:24%;height:6px;border-radius:999px;background:#5B8CFF"></div></div></div>
+        <div><div style="display:flex;font-size:10px;margin-bottom:3px"><span style="font-family:ui-monospace,Menlo,monospace;color:#C3CAD3">GET /healthz</span><span style="margin-left:auto;font-weight:650;font-variant-numeric:tabular-nums">12</span></div><div style="height:6px;border-radius:999px;background:#2E3238"><div style="width:3%;height:6px;border-radius:999px;background:#5B8CFF"></div></div></div>
+      </div>
+    </div>
+  </div>
+  <div style="margin-top:9px;font-family:ui-monospace,Menlo,monospace;font-size:10.5px;color:#5C6675">queryMetrics · 4&times;4 to 6&times;6</div>
+</div>
+
+<div class="option" style="display:block;padding:14px">
+  <div style="font-size:9.5px;font-weight:700;letter-spacing:0.1em;color:#B996FF">COMPARISON</div>
+  <h3 style="margin:5px 0 3px 0;font-size:15px">Group &times; time heatmap</h3>
+  <p style="margin:0 0 11px 0;color:#A2AAB5;font-size:12.5px;line-height:18px">One row per group, one cell per bucket. The only widget that stays readable with 40 series, where a line chart becomes spaghetti — good for per-host or per-shard fleets. Rendered client-side from the same grouped series.</p>
+  <div style="background:#0A0B0D;border-radius:10px;padding:12px">
+    <div style="background:#14161A;border:1px solid #262A31;border-radius:12px;padding:11px 12px">
+      <div style="font-size:11.5px;font-weight:600">tick duration by node</div>
+      <svg viewBox="0 0 250 92" style="width:100%;height:auto;margin-top:8px;display:block">
+        <text x="0" y="14" fill="#7E8792" font-size="8" font-family="ui-monospace,Menlo,monospace">node-1</text>
+        <text x="0" y="29" fill="#7E8792" font-size="8" font-family="ui-monospace,Menlo,monospace">node-2</text>
+        <text x="0" y="44" fill="#7E8792" font-size="8" font-family="ui-monospace,Menlo,monospace">node-3</text>
+        <text x="0" y="59" fill="#7E8792" font-size="8" font-family="ui-monospace,Menlo,monospace">node-4</text>
+        <text x="0" y="74" fill="#7E8792" font-size="8" font-family="ui-monospace,Menlo,monospace">node-5</text>
+        <g>
+          <rect x="40" y="6" width="13" height="11" rx="2" fill="#5B8CFF" fill-opacity="0.2"/><rect x="55" y="6" width="13" height="11" rx="2" fill="#5B8CFF" fill-opacity="0.3"/><rect x="70" y="6" width="13" height="11" rx="2" fill="#5B8CFF" fill-opacity="0.25"/><rect x="85" y="6" width="13" height="11" rx="2" fill="#5B8CFF" fill-opacity="0.4"/><rect x="100" y="6" width="13" height="11" rx="2" fill="#5B8CFF" fill-opacity="0.35"/><rect x="115" y="6" width="13" height="11" rx="2" fill="#5B8CFF" fill-opacity="0.5"/><rect x="130" y="6" width="13" height="11" rx="2" fill="#EBB049" fill-opacity="0.5"/><rect x="145" y="6" width="13" height="11" rx="2" fill="#EBB049" fill-opacity="0.7"/><rect x="160" y="6" width="13" height="11" rx="2" fill="#F26552" fill-opacity="0.6"/><rect x="175" y="6" width="13" height="11" rx="2" fill="#F26552" fill-opacity="0.85"/><rect x="190" y="6" width="13" height="11" rx="2" fill="#F26552"/><rect x="205" y="6" width="13" height="11" rx="2" fill="#F26552"/><rect x="220" y="6" width="13" height="11" rx="2" fill="#F26552" fill-opacity="0.9"/><rect x="235" y="6" width="13" height="11" rx="2" fill="#F26552"/>
+          <rect x="40" y="21" width="13" height="11" rx="2" fill="#5B8CFF" fill-opacity="0.25"/><rect x="55" y="21" width="13" height="11" rx="2" fill="#5B8CFF" fill-opacity="0.2"/><rect x="70" y="21" width="13" height="11" rx="2" fill="#5B8CFF" fill-opacity="0.3"/><rect x="85" y="21" width="13" height="11" rx="2" fill="#5B8CFF" fill-opacity="0.25"/><rect x="100" y="21" width="13" height="11" rx="2" fill="#5B8CFF" fill-opacity="0.3"/><rect x="115" y="21" width="13" height="11" rx="2" fill="#5B8CFF" fill-opacity="0.2"/><rect x="130" y="21" width="13" height="11" rx="2" fill="#5B8CFF" fill-opacity="0.35"/><rect x="145" y="21" width="13" height="11" rx="2" fill="#5B8CFF" fill-opacity="0.3"/><rect x="160" y="21" width="13" height="11" rx="2" fill="#5B8CFF" fill-opacity="0.25"/><rect x="175" y="21" width="13" height="11" rx="2" fill="#5B8CFF" fill-opacity="0.3"/><rect x="190" y="21" width="13" height="11" rx="2" fill="#5B8CFF" fill-opacity="0.35"/><rect x="205" y="21" width="13" height="11" rx="2" fill="#5B8CFF" fill-opacity="0.25"/><rect x="220" y="21" width="13" height="11" rx="2" fill="#5B8CFF" fill-opacity="0.3"/><rect x="235" y="21" width="13" height="11" rx="2" fill="#5B8CFF" fill-opacity="0.2"/>
+          <rect x="40" y="36" width="13" height="11" rx="2" fill="#5B8CFF" fill-opacity="0.3"/><rect x="55" y="36" width="13" height="11" rx="2" fill="#5B8CFF" fill-opacity="0.35"/><rect x="70" y="36" width="13" height="11" rx="2" fill="#5B8CFF" fill-opacity="0.3"/><rect x="85" y="36" width="13" height="11" rx="2" fill="#EBB049" fill-opacity="0.4"/><rect x="100" y="36" width="13" height="11" rx="2" fill="#EBB049" fill-opacity="0.5"/><rect x="115" y="36" width="13" height="11" rx="2" fill="#EBB049" fill-opacity="0.45"/><rect x="130" y="36" width="13" height="11" rx="2" fill="#5B8CFF" fill-opacity="0.35"/><rect x="145" y="36" width="13" height="11" rx="2" fill="#5B8CFF" fill-opacity="0.3"/><rect x="160" y="36" width="13" height="11" rx="2" fill="#5B8CFF" fill-opacity="0.35"/><rect x="175" y="36" width="13" height="11" rx="2" fill="#5B8CFF" fill-opacity="0.3"/><rect x="190" y="36" width="13" height="11" rx="2" fill="#5B8CFF" fill-opacity="0.4"/><rect x="205" y="36" width="13" height="11" rx="2" fill="#5B8CFF" fill-opacity="0.3"/><rect x="220" y="36" width="13" height="11" rx="2" fill="#5B8CFF" fill-opacity="0.35"/><rect x="235" y="36" width="13" height="11" rx="2" fill="#5B8CFF" fill-opacity="0.3"/>
+          <rect x="40" y="51" width="13" height="11" rx="2" fill="#5B8CFF" fill-opacity="0.2"/><rect x="55" y="51" width="13" height="11" rx="2" fill="#5B8CFF" fill-opacity="0.25"/><rect x="70" y="51" width="13" height="11" rx="2" fill="#5B8CFF" fill-opacity="0.2"/><rect x="85" y="51" width="13" height="11" rx="2" fill="#5B8CFF" fill-opacity="0.3"/><rect x="100" y="51" width="13" height="11" rx="2" fill="#5B8CFF" fill-opacity="0.25"/><rect x="115" y="51" width="13" height="11" rx="2" fill="#5B8CFF" fill-opacity="0.2"/><rect x="130" y="51" width="13" height="11" rx="2" fill="#5B8CFF" fill-opacity="0.3"/><rect x="145" y="51" width="13" height="11" rx="2" fill="#5B8CFF" fill-opacity="0.25"/><rect x="160" y="51" width="13" height="11" rx="2" fill="#5B8CFF" fill-opacity="0.2"/><rect x="175" y="51" width="13" height="11" rx="2" fill="#5B8CFF" fill-opacity="0.25"/><rect x="190" y="51" width="13" height="11" rx="2" fill="#5B8CFF" fill-opacity="0.3"/><rect x="205" y="51" width="13" height="11" rx="2" fill="#5B8CFF" fill-opacity="0.2"/><rect x="220" y="51" width="13" height="11" rx="2" fill="#5B8CFF" fill-opacity="0.25"/><rect x="235" y="51" width="13" height="11" rx="2" fill="#5B8CFF" fill-opacity="0.3"/>
+          <rect x="40" y="66" width="13" height="11" rx="2" fill="#2E3238"/><rect x="55" y="66" width="13" height="11" rx="2" fill="#2E3238"/><rect x="70" y="66" width="13" height="11" rx="2" fill="#5B8CFF" fill-opacity="0.2"/><rect x="85" y="66" width="13" height="11" rx="2" fill="#5B8CFF" fill-opacity="0.25"/><rect x="100" y="66" width="13" height="11" rx="2" fill="#5B8CFF" fill-opacity="0.2"/><rect x="115" y="66" width="13" height="11" rx="2" fill="#5B8CFF" fill-opacity="0.3"/><rect x="130" y="66" width="13" height="11" rx="2" fill="#5B8CFF" fill-opacity="0.25"/><rect x="145" y="66" width="13" height="11" rx="2" fill="#5B8CFF" fill-opacity="0.2"/><rect x="160" y="66" width="13" height="11" rx="2" fill="#2E3238"/><rect x="175" y="66" width="13" height="11" rx="2" fill="#2E3238"/><rect x="190" y="66" width="13" height="11" rx="2" fill="#2E3238"/><rect x="205" y="66" width="13" height="11" rx="2" fill="#2E3238"/><rect x="220" y="66" width="13" height="11" rx="2" fill="#2E3238"/><rect x="235" y="66" width="13" height="11" rx="2" fill="#2E3238"/>
+        </g>
+        <text x="40" y="89" fill="#7E8792" font-size="7.5" font-family="ui-monospace,Menlo,monospace">11:00</text>
+        <text x="222" y="89" fill="#7E8792" font-size="7.5" font-family="ui-monospace,Menlo,monospace">now</text>
+      </svg>
+    </div>
+  </div>
+  <div style="margin-top:9px;font-family:ui-monospace,Menlo,monospace;font-size:10.5px;color:#5C6675">queryMetrics · 6&times;4 to 12&times;6</div>
+</div>
+
+<div class="option" style="display:block;padding:14px">
+  <div style="font-size:9.5px;font-weight:700;letter-spacing:0.1em;color:#B996FF">COMPARISON</div>
+  <h3 style="margin:5px 0 3px 0;font-size:15px">Latency histogram <span style="color:#EBB049;font-size:10px;letter-spacing:0.05em">· SERVER WORK</span></h3>
+  <p style="margin:0 0 11px 0;color:#A2AAB5;font-size:12.5px;line-height:18px">The shape of the distribution, not just its quantiles — it's how you spot bimodality (a fast cache path and a slow cold path) that p99 alone flattens. The DDSketch data is already stored, but <code style="font-size:11px">queryMetrics</code> only exposes fixed aggregations, so this needs a bucket-returning endpoint.</p>
+  <div style="background:#0A0B0D;border-radius:10px;padding:12px">
+    <div style="background:#14161A;border:1px solid #262A31;border-radius:12px;padding:11px 12px">
+      <div style="font-size:11.5px;font-weight:600">api.latency · 1h</div>
+      <svg viewBox="0 0 250 86" style="width:100%;height:auto;margin-top:8px;display:block">
+        <g fill="#5B8CFF">
+          <rect x="4" y="62" width="14" height="16" rx="2"/><rect x="21" y="40" width="14" height="38" rx="2"/><rect x="38" y="18" width="14" height="60" rx="2"/><rect x="55" y="8" width="14" height="70" rx="2"/><rect x="72" y="22" width="14" height="56" rx="2"/><rect x="89" y="44" width="14" height="34" rx="2"/><rect x="106" y="60" width="14" height="18" rx="2"/><rect x="123" y="68" width="14" height="10" rx="2"/><rect x="140" y="70" width="14" height="8" rx="2"/><rect x="157" y="64" width="14" height="14" rx="2" fill="#EBB049"/><rect x="174" y="56" width="14" height="22" rx="2" fill="#EBB049"/><rect x="191" y="66" width="14" height="12" rx="2" fill="#EBB049"/><rect x="208" y="72" width="14" height="6" rx="2" fill="#F26552"/><rect x="225" y="74" width="14" height="4" rx="2" fill="#F26552"/>
+        </g>
+        <path d="M0 78 H246" stroke="#262A31" stroke-width="1"/>
+        <path d="M200 4 V80" stroke="#858E99" stroke-width="1" stroke-dasharray="3 3"/>
+        <text x="203" y="11" fill="#858E99" font-size="7.5" font-family="ui-monospace,Menlo,monospace">p99</text>
+        <text x="4" y="85" fill="#7E8792" font-size="7.5" font-family="ui-monospace,Menlo,monospace">10ms</text>
+        <text x="100" y="85" fill="#7E8792" font-size="7.5" font-family="ui-monospace,Menlo,monospace">200ms</text>
+        <text x="214" y="85" fill="#7E8792" font-size="7.5" font-family="ui-monospace,Menlo,monospace">2s</text>
+      </svg>
+      <div style="font-size:9.5px;color:#7E8792;margin-top:4px">second mode near 1.2s — cold cache path</div>
+    </div>
+  </div>
+  <div style="margin-top:9px;font-family:ui-monospace,Menlo,monospace;font-size:10.5px;color:#EBB049">new endpoint · 4&times;4 to 8&times;5</div>
+</div>
+
+<!-- ========== LISTS & STREAMS ========== -->
+
+<div class="option" style="display:block;padding:14px">
+  <div style="font-size:9.5px;font-weight:700;letter-spacing:0.1em;color:#F26552">LISTS</div>
+  <h3 style="margin:5px 0 3px 0;font-size:15px">Top issues</h3>
+  <p style="margin:0 0 11px 0;color:#A2AAB5;font-size:12.5px;line-height:18px">Unresolved error groups ranked by events, each with its own sparkline so you can tell a new spike from steady background noise. Tapping a row leaves the board for issue detail.</p>
+  <div style="background:#0A0B0D;border-radius:10px;padding:12px">
+    <div style="background:#14161A;border:1px solid #262A31;border-radius:12px;padding:11px 12px">
+      <div style="font-size:11.5px;font-weight:600">Top issues · unresolved</div>
+      <div style="margin-top:7px">
+        <div style="display:flex;align-items:center;gap:8px;padding:5px 0;border-bottom:1px solid #1A1D23"><span style="width:5px;height:5px;border-radius:999px;background:#F26552;flex:none"></span><span style="font-size:10.5px;font-family:ui-monospace,Menlo,monospace;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">TimeoutError: upstream</span><svg viewBox="0 0 40 12" style="width:40px;height:12px;flex:none"><path d="M0 9 L8 8 L16 9 L24 6 L32 4 L40 1" fill="none" stroke="#F26552" stroke-width="1.3"/></svg><span style="font-size:10px;font-weight:650;width:34px;text-align:right;font-variant-numeric:tabular-nums">1,284</span></div>
+        <div style="display:flex;align-items:center;gap:8px;padding:5px 0;border-bottom:1px solid #1A1D23"><span style="width:5px;height:5px;border-radius:999px;background:#EBB049;flex:none"></span><span style="font-size:10.5px;font-family:ui-monospace,Menlo,monospace;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">NilCartItem</span><svg viewBox="0 0 40 12" style="width:40px;height:12px;flex:none"><path d="M0 7 L8 8 L16 6 L24 7 L32 6 L40 5" fill="none" stroke="#EBB049" stroke-width="1.3"/></svg><span style="font-size:10px;font-weight:650;width:34px;text-align:right;font-variant-numeric:tabular-nums">318</span></div>
+        <div style="display:flex;align-items:center;gap:8px;padding:5px 0;border-bottom:1px solid #1A1D23"><span style="width:5px;height:5px;border-radius:999px;background:#858E99;flex:none"></span><span style="font-size:10.5px;font-family:ui-monospace,Menlo,monospace;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">SIGSEGV libgame.so</span><svg viewBox="0 0 40 12" style="width:40px;height:12px;flex:none"><path d="M0 6 L8 6 L16 7 L24 5 L32 7 L40 6" fill="none" stroke="#5C6675" stroke-width="1.3"/></svg><span style="font-size:10px;font-weight:650;width:34px;text-align:right;font-variant-numeric:tabular-nums">97</span></div>
+        <div style="display:flex;align-items:center;gap:8px;padding:5px 0"><span style="width:5px;height:5px;border-radius:999px;background:#858E99;flex:none"></span><span style="font-size:10.5px;font-family:ui-monospace,Menlo,monospace;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">DecodingError /v1/cart</span><svg viewBox="0 0 40 12" style="width:40px;height:12px;flex:none"><path d="M0 7 L8 6 L16 7 L24 7 L32 6 L40 7" fill="none" stroke="#5C6675" stroke-width="1.3"/></svg><span style="font-size:10px;font-weight:650;width:34px;text-align:right;font-variant-numeric:tabular-nums">41</span></div>
+      </div>
+    </div>
+  </div>
+  <div style="margin-top:9px;font-family:ui-monospace,Menlo,monospace;font-size:10.5px;color:#5C6675">listIssues · 4&times;4 to 8&times;6</div>
+</div>
+
+<div class="option" style="display:block;padding:14px">
+  <div style="font-size:9.5px;font-weight:700;letter-spacing:0.1em;color:#F26552">LISTS</div>
+  <h3 style="margin:5px 0 3px 0;font-size:15px">Firing rules</h3>
+  <p style="margin:0 0 11px 0;color:#A2AAB5;font-size:12.5px;line-height:18px">Each firing or pending rule with its observed value against threshold and how long it's been in that state. This is what the built-in <em>On call</em> board is mostly made of.</p>
+  <div style="background:#0A0B0D;border-radius:10px;padding:12px">
+    <div style="background:#14161A;border:1px solid #262A31;border-radius:12px;padding:11px 12px">
+      <div style="font-size:11.5px;font-weight:600">Firing</div>
+      <div style="margin-top:8px;border-left:2px solid #F26552;padding-left:9px"><div style="font-size:10.5px;font-weight:600;font-family:ui-monospace,Menlo,monospace">checkout-p99-breach</div><div style="font-size:9.5px;color:#7E8792;margin-top:2px">1,284 ms &gt; 800 ms · 12m</div></div>
+      <div style="margin-top:9px;border-left:2px solid #F26552;padding-left:9px"><div style="font-size:10.5px;font-weight:600;font-family:ui-monospace,Menlo,monospace">high-error-rate</div><div style="font-size:9.5px;color:#7E8792;margin-top:2px">34 lines &gt; 20 · 6m</div></div>
+      <div style="margin-top:9px;border-left:2px solid #EBB049;padding-left:9px"><div style="font-size:10.5px;font-weight:600;font-family:ui-monospace,Menlo,monospace">cart-absence</div><div style="font-size:9.5px;color:#7E8792;margin-top:2px">pending · 1m of 2m</div></div>
+    </div>
+  </div>
+  <div style="margin-top:9px;font-family:ui-monospace,Menlo,monospace;font-size:10.5px;color:#5C6675">getAlerts · 3&times;4 to 6&times;6</div>
+</div>
+
+<div class="option" style="display:block;padding:14px">
+  <div style="font-size:9.5px;font-weight:700;letter-spacing:0.1em;color:#F26552">LISTS</div>
+  <h3 style="margin:5px 0 3px 0;font-size:15px">Live log tail</h3>
+  <p style="margin:0 0 11px 0;color:#A2AAB5;font-size:12.5px;line-height:18px">A filtered SSE stream pinned to the board — errors only, one service. Worth flagging: this is the one widget that holds an open connection, so it needs a cap (one or two per board) or a mounted iPad will keep N streams alive forever.</p>
+  <div style="background:#0A0B0D;border-radius:10px;padding:12px">
+    <div style="background:#14161A;border:1px solid #262A31;border-radius:12px;padding:11px 12px">
+      <div style="display:flex;align-items:center;gap:6px"><div style="font-size:11.5px;font-weight:600">Errors · checkout-api</div><span style="width:5px;height:5px;border-radius:999px;background:#9AECE0"></span><span style="font-size:9px;color:#7E8792">live</span></div>
+      <div style="margin-top:8px;font-family:ui-monospace,Menlo,monospace;font-size:9.5px;line-height:15px">
+        <div style="display:flex;gap:6px"><span style="color:#5C6675">11:58:02</span><span style="color:#F26552;font-weight:700">ERR</span><span style="color:#C3CAD3;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">upstream payments timeout after 3s</span></div>
+        <div style="display:flex;gap:6px"><span style="color:#5C6675">11:57:58</span><span style="color:#F26552;font-weight:700">ERR</span><span style="color:#C3CAD3;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">order 8821 rollback: charge failed</span></div>
+        <div style="display:flex;gap:6px"><span style="color:#5C6675">11:57:51</span><span style="color:#F26552;font-weight:700">ERR</span><span style="color:#C3CAD3;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">upstream payments timeout after 3s</span></div>
+        <div style="display:flex;gap:6px"><span style="color:#5C6675">11:57:44</span><span style="color:#EBB049;font-weight:700">WRN</span><span style="color:#A2AAB5;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">retry budget 82% consumed</span></div>
+        <div style="display:flex;gap:6px;opacity:0.5"><span style="color:#5C6675">11:57:39</span><span style="color:#F26552;font-weight:700">ERR</span><span style="color:#C3CAD3;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">upstream payments timeout after 3s</span></div>
+      </div>
+    </div>
+  </div>
+  <div style="margin-top:9px;font-family:ui-monospace,Menlo,monospace;font-size:10.5px;color:#5C6675">queryLogs SSE · 4&times;4 to 8&times;8</div>
+</div>
+
+<div class="option" style="display:block;padding:14px">
+  <div style="font-size:9.5px;font-weight:700;letter-spacing:0.1em;color:#F26552">LISTS</div>
+  <h3 style="margin:5px 0 3px 0;font-size:15px">Slowest transactions</h3>
+  <p style="margin:0 0 11px 0;color:#A2AAB5;font-size:12.5px;line-height:18px">A table of the slowest transaction names with p99, throughput and error rate per row — the bridge from "something is slow" to a specific trace. Taps through to the waterfall.</p>
+  <div style="background:#0A0B0D;border-radius:10px;padding:12px">
+    <div style="background:#14161A;border:1px solid #262A31;border-radius:12px;padding:11px 12px">
+      <div style="font-size:11.5px;font-weight:600">Slowest transactions · 1h</div>
+      <div style="display:flex;gap:8px;margin-top:8px;font-size:8.5px;font-weight:700;letter-spacing:0.07em;color:#5C6675"><span style="flex:1">NAME</span><span style="width:38px;text-align:right">P99</span><span style="width:30px;text-align:right">RPM</span><span style="width:28px;text-align:right">ERR</span></div>
+      <div style="display:flex;gap:8px;padding:5px 0;border-top:1px solid #1A1D23;font-size:10px"><span style="flex:1;min-width:0;font-family:ui-monospace,Menlo,monospace;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">POST /checkout</span><span style="width:38px;text-align:right;font-weight:650;color:#F26552;font-variant-numeric:tabular-nums">1.28s</span><span style="width:30px;text-align:right;font-variant-numeric:tabular-nums">142</span><span style="width:28px;text-align:right;color:#F26552;font-variant-numeric:tabular-nums">4.1%</span></div>
+      <div style="display:flex;gap:8px;padding:5px 0;border-top:1px solid #1A1D23;font-size:10px"><span style="flex:1;min-width:0;font-family:ui-monospace,Menlo,monospace;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">POST /cart/items</span><span style="width:38px;text-align:right;font-weight:650;font-variant-numeric:tabular-nums">612ms</span><span style="width:30px;text-align:right;font-variant-numeric:tabular-nums">980</span><span style="width:28px;text-align:right;color:#7E8792;font-variant-numeric:tabular-nums">0.2%</span></div>
+      <div style="display:flex;gap:8px;padding:5px 0;border-top:1px solid #1A1D23;font-size:10px"><span style="flex:1;min-width:0;font-family:ui-monospace,Menlo,monospace;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">GET /search</span><span style="width:38px;text-align:right;font-weight:650;font-variant-numeric:tabular-nums">531ms</span><span style="width:30px;text-align:right;font-variant-numeric:tabular-nums">2.4k</span><span style="width:28px;text-align:right;color:#7E8792;font-variant-numeric:tabular-nums">0.1%</span></div>
+      <div style="display:flex;gap:8px;padding:5px 0;border-top:1px solid #1A1D23;font-size:10px"><span style="flex:1;min-width:0;font-family:ui-monospace,Menlo,monospace;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">GET /products/:id</span><span style="width:38px;text-align:right;font-weight:650;font-variant-numeric:tabular-nums">303ms</span><span style="width:30px;text-align:right;font-variant-numeric:tabular-nums">6.1k</span><span style="width:28px;text-align:right;color:#7E8792;font-variant-numeric:tabular-nums">0.0%</span></div>
+    </div>
+  </div>
+  <div style="margin-top:9px;font-family:ui-monospace,Menlo,monospace;font-size:10.5px;color:#5C6675">queryTransactions · 6&times;4 to 12&times;6</div>
+</div>
+
+<div class="option" style="display:block;padding:14px">
+  <div style="font-size:9.5px;font-weight:700;letter-spacing:0.1em;color:#5B8CFF">NUMBERS</div>
+  <h3 style="margin:5px 0 3px 0;font-size:15px">Release health</h3>
+  <p style="margin:0 0 11px 0;color:#A2AAB5;font-size:12.5px;line-height:18px">Crash-free sessions and crash-free users per release, with adoption. The one widget aimed at shipping a client build rather than watching a server.</p>
+  <div style="background:#0A0B0D;border-radius:10px;padding:12px">
+    <div style="background:#14161A;border:1px solid #262A31;border-radius:12px;padding:11px 12px">
+      <div style="font-size:11.5px;font-weight:600">Release health</div>
+      <div style="margin-top:9px">
+        <div style="display:flex;align-items:center;gap:8px;padding:5px 0;border-bottom:1px solid #1A1D23"><span style="font-size:10px;font-family:ui-monospace,Menlo,monospace;flex:1">1.8.2 <span style="color:#5C6675">· 62%</span></span><span style="font-size:11px;font-weight:650;color:#9AECE0;font-variant-numeric:tabular-nums">99.7%</span></div>
+        <div style="display:flex;align-items:center;gap:8px;padding:5px 0;border-bottom:1px solid #1A1D23"><span style="font-size:10px;font-family:ui-monospace,Menlo,monospace;flex:1">1.8.1 <span style="color:#5C6675">· 31%</span></span><span style="font-size:11px;font-weight:650;color:#9AECE0;font-variant-numeric:tabular-nums">99.9%</span></div>
+        <div style="display:flex;align-items:center;gap:8px;padding:5px 0"><span style="font-size:10px;font-family:ui-monospace,Menlo,monospace;flex:1">1.9.0-beta <span style="color:#5C6675">· 7%</span></span><span style="font-size:11px;font-weight:650;color:#F26552;font-variant-numeric:tabular-nums">94.2%</span></div>
+      </div>
+    </div>
+  </div>
+  <div style="margin-top:9px;font-family:ui-monospace,Menlo,monospace;font-size:10.5px;color:#5C6675">querySessions · 4&times;4 to 6&times;5</div>
+</div>
+
+<!-- ========== LAYOUT ========== -->
+
+<div class="option" style="display:block;padding:14px">
+  <div style="font-size:9.5px;font-weight:700;letter-spacing:0.1em;color:#7E8792">LAYOUT</div>
+  <h3 style="margin:5px 0 3px 0;font-size:15px">Note &amp; section heading</h3>
+  <p style="margin:0 0 11px 0;color:#A2AAB5;font-size:12.5px;line-height:18px">Static markdown: a runbook link, what to do when the top-left tile goes red, who owns this board. Costs nothing to build and it's what makes a YAML-authored board self-explanatory to whoever walks up to the iPad.</p>
+  <div style="background:#0A0B0D;border-radius:10px;padding:12px">
+    <div style="font-size:9.5px;font-weight:700;letter-spacing:0.1em;color:#7E8792;padding-bottom:7px;border-bottom:1px solid #1E2127">PAYMENTS PATH</div>
+    <div style="background:#14161A;border:1px solid #262A31;border-radius:12px;padding:11px 12px;margin-top:10px">
+      <div style="font-size:11px;line-height:17px;color:#C3CAD3">If <strong style="color:#F2F4F7">p99 checkout</strong> is red and <strong style="color:#F2F4F7">orders/min</strong> is flat, the payments upstream is throttling us — not our problem to fix.</div>
+      <div style="font-size:11px;color:#5B8CFF;margin-top:7px">Runbook: payments-degraded →</div>
+    </div>
+  </div>
+  <div style="margin-top:9px;font-family:ui-monospace,Menlo,monospace;font-size:10.5px;color:#5C6675">no query · 2&times;2 to 12&times;3</div>
+</div>
+
+</div>
+
+<div class="section" style="margin-top:26px;border-left:2px solid #2E333B;padding:2px 0 2px 14px;color:#8A929D;font-size:13.5px;line-height:21px">
+  <strong style="color:#C3CAD3">My recommendation for v1:</strong> stat, meter, alert roll-up, line chart, log volume, top-k bars, top issues, firing rules, note. That's nine types that cover every existing data source, need zero server work beyond the dashboard CRUD itself, and reuse chart code you already have in <code>ObserveUI/Chart</code> and the Logs feature. I'd hold back quantile band, stacked area, heatmap, live tail, transactions table and release health for v2 — each is genuinely useful but each also adds a rendering mode or a connection-lifecycle problem. <strong style="color:#EBB049">Histogram</strong> is the only one that can't ship without server work at all.
+  <br><br>Click the ones you want. If my nine are right, just say so and I'll move on.
+</div>
+</main>
+</body>
+</html>

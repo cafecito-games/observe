@@ -1,0 +1,298 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Observe &mdash; Dashboard YAML &mdash; layout expression</title>
+<style>
+body{margin:0;background:#0A0B0D;color:#F2F4F7;font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text",system-ui,sans-serif;-webkit-font-smoothing:antialiased;padding:48px 32px 72px 32px}
+a{color:#5B8CFF;text-decoration:none}
+a:hover{color:#8FB0FF}
+main{max-width:1180px;margin:0 auto}
+h2{margin:0 0 6px 0;font-size:28px;font-weight:700;letter-spacing:-0.02em}
+h3{margin:0;font-size:17px;font-weight:650;letter-spacing:-0.01em}
+h4{margin:0 0 6px 0;font-size:11px;letter-spacing:0.08em;text-transform:uppercase;color:#7E8792;font-weight:700}
+p{margin:0}
+.subtitle{margin:0 0 26px 0;font-size:14.5px;line-height:22px;color:#A2AAB5;max-width:88ch}
+.label{font-size:10px;letter-spacing:0.09em;text-transform:uppercase;color:#7E8792;font-weight:700}
+.option{background:#101216;border:1px solid #1E2127;border-radius:14px}
+.letter{flex:none;width:23px;height:23px;border-radius:999px;background:#1F232A;color:#9FB7FF;font-size:12px;font-weight:800;display:inline-flex;align-items:center;justify-content:center}
+.pros-cons{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+.pros ul,.cons ul{margin:0;padding-left:17px;color:#A2AAB5}
+.pros h4{color:#9AECE0}
+.cons h4{color:#EBB049}
+code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12.5px;background:#1A1D23;border-radius:4px;padding:1px 4px}
+pre code{background:none;padding:0}
+table{font-variant-numeric:tabular-nums}
+.board-nav{position:fixed;left:14px;top:14px;font:600 12px/1 -apple-system,system-ui,sans-serif;color:#7E8792;z-index:50}
+.board-nav a{color:#7E8792}
+.decided{margin:0 0 30px 0;background:#122624;border:1px solid #254B47;border-radius:12px;padding:13px 15px;font-size:13.5px;line-height:21px;color:#C3CAD3;max-width:100ch}
+.decided b{color:#9AECE0;letter-spacing:0.05em;font-size:10.5px;text-transform:uppercase;display:block;margin-bottom:4px}
+</style>
+</head>
+<body>
+<div class="board-nav"><a href="index.html">&larr; all boards</a></div>
+<main>
+<div class="decided"><b>Decided in session</b>Option <b style="display:inline;font-size:inherit;text-transform:none;letter-spacing:0;color:#F2F4F7">B</b>, rows &mdash; later nested under sections, see the prior-art board. One file is one dashboard. Named reusable queries in a <code>queries:</code> block, with inline queries still allowed. Coordinates (A) and flow packing (C) were both rejected.</div>
+<h2>How does a board describe its layout in YAML?</h2>
+<p class="subtitle">All sixteen widget types are in. This question is only about <em>layout expression</em>, and it's the one that decides two things at once: whether an AI can reliably emit a valid board on the first try, and whether touch drag-and-drop on the iPad can round-trip back to YAML without churning the file. Same board in all three.</p>
+
+<div class="options" style="display:block">
+
+<!-- ============ A ============ -->
+<div class="option" style="display:block;padding:18px">
+  <div style="display:flex;align-items:baseline;gap:10px;margin-bottom:4px">
+    <div class="letter" style="position:static">A</div>
+    <h3 style="margin:0">Explicit grid coordinates</h3>
+  </div>
+  <p style="margin:0 0 14px 0;color:#A2AAB5;font-size:13.5px;line-height:20px">Every widget names its column, row and span. This is exactly what a drag-and-drop editor produces, so round-tripping is lossless — but it's the hardest shape for anything to author by hand or by model.</p>
+
+  <div style="display:grid;grid-template-columns:1fr 1fr;gap:14px;align-items:start">
+    <pre style="margin:0;background:#101216;border:1px solid #262A31;border-radius:12px;padding:14px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11.5px;line-height:17px;color:#C3CAD3;overflow-x:auto"><span style="color:#B996FF">dashboard</span>: checkout-health
+<span style="color:#B996FF">title</span>: Checkout health
+<span style="color:#B996FF">range</span>: 1h
+
+<span style="color:#B996FF">widgets</span>:
+  - <span style="color:#B996FF">id</span>: p99
+    <span style="color:#B996FF">type</span>: stat
+    <span style="color:#B996FF">at</span>: [<span style="color:#9AECE0">0</span>, <span style="color:#9AECE0">0</span>]
+    <span style="color:#B996FF">size</span>: [<span style="color:#9AECE0">4</span>, <span style="color:#9AECE0">3</span>]
+  - <span style="color:#B996FF">id</span>: errors
+    <span style="color:#B996FF">type</span>: stat
+    <span style="color:#B996FF">at</span>: [<span style="color:#9AECE0">4</span>, <span style="color:#9AECE0">0</span>]
+    <span style="color:#B996FF">size</span>: [<span style="color:#9AECE0">4</span>, <span style="color:#9AECE0">3</span>]
+  - <span style="color:#B996FF">id</span>: orders
+    <span style="color:#B996FF">type</span>: stat
+    <span style="color:#B996FF">at</span>: [<span style="color:#9AECE0">8</span>, <span style="color:#9AECE0">0</span>]
+    <span style="color:#B996FF">size</span>: [<span style="color:#9AECE0">4</span>, <span style="color:#9AECE0">3</span>]
+  - <span style="color:#B996FF">id</span>: latency
+    <span style="color:#B996FF">type</span>: timeseries
+    <span style="color:#B996FF">at</span>: [<span style="color:#9AECE0">0</span>, <span style="color:#9AECE0">3</span>]
+    <span style="color:#B996FF">size</span>: [<span style="color:#9AECE0">12</span>, <span style="color:#9AECE0">6</span>]
+  - <span style="color:#B996FF">id</span>: issues
+    <span style="color:#B996FF">type</span>: issue_list
+    <span style="color:#B996FF">at</span>: [<span style="color:#9AECE0">0</span>, <span style="color:#9AECE0">9</span>]
+    <span style="color:#B996FF">size</span>: [<span style="color:#9AECE0">6</span>, <span style="color:#9AECE0">4</span>]
+  - <span style="color:#B996FF">id</span>: logvol
+    <span style="color:#B996FF">type</span>: log_volume
+    <span style="color:#B996FF">at</span>: [<span style="color:#9AECE0">6</span>, <span style="color:#9AECE0">9</span>]
+    <span style="color:#B996FF">size</span>: [<span style="color:#9AECE0">6</span>, <span style="color:#9AECE0">4</span>]</pre>
+
+    <div>
+      <div style="display:grid;grid-template-columns:repeat(12,1fr);gap:7px;background:#0A0B0D;border:1px solid #1E2127;border-radius:12px;padding:12px">
+        <div style="grid-column:span 4;height:52px;background:#14161A;border:1px solid #262A31;border-radius:8px;display:flex;align-items:center;justify-content:center;font-size:10.5px;color:#7E8792">stat</div>
+        <div style="grid-column:span 4;height:52px;background:#14161A;border:1px solid #262A31;border-radius:8px;display:flex;align-items:center;justify-content:center;font-size:10.5px;color:#7E8792">stat</div>
+        <div style="grid-column:span 4;height:52px;background:#14161A;border:1px solid #262A31;border-radius:8px;display:flex;align-items:center;justify-content:center;font-size:10.5px;color:#7E8792">stat</div>
+        <div style="grid-column:span 12;height:104px;background:#14161A;border:1px solid #262A31;border-radius:8px;display:flex;align-items:center;justify-content:center;font-size:10.5px;color:#7E8792">timeseries</div>
+        <div style="grid-column:span 6;height:70px;background:#14161A;border:1px solid #262A31;border-radius:8px;display:flex;align-items:center;justify-content:center;font-size:10.5px;color:#7E8792">issue_list</div>
+        <div style="grid-column:span 6;height:70px;background:#14161A;border:1px solid #262A31;border-radius:8px;display:flex;align-items:center;justify-content:center;font-size:10.5px;color:#7E8792">log_volume</div>
+      </div>
+      <div class="pros-cons" style="margin-top:12px">
+        <div class="pros"><h4>Pros</h4><ul style="font-size:12.5px;line-height:18px"><li>Lossless round-trip from drag-and-drop</li><li>Total control, including deliberate gaps</li></ul></div>
+        <div class="cons"><h4>Cons</h4><ul style="font-size:12.5px;line-height:18px"><li>Overlap and out-of-bounds are expressible, so the validator has to catch them</li><li>Inserting one widget means rewriting every <code>at</code> below it — terrible diffs</li><li>An AI has to solve 2D packing to emit a valid board</li></ul></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ============ B ============ -->
+<div class="option" style="display:block;padding:18px;margin-top:20px">
+  <div style="display:flex;align-items:baseline;gap:10px;margin-bottom:4px">
+    <div class="letter" style="position:static">B</div>
+    <h3 style="margin:0">Rows of widgets <span style="font-size:12px;color:#9AECE0;font-weight:600;letter-spacing:0.04em">· RECOMMENDED</span></h3>
+  </div>
+  <p style="margin:0 0 14px 0;color:#A2AAB5;font-size:13.5px;line-height:20px">A board is an ordered list of rows; a row is an ordered list of widgets that split the 12 columns evenly unless one claims a <code style="font-size:12px">span</code>. There are no coordinates, so <strong>an invalid layout is not expressible</strong> — no overlaps, no gaps, no out-of-bounds, nothing for the validator to reject. Drag-and-drop maps to reordering within a row and dragging between rows.</p>
+
+  <div style="display:grid;grid-template-columns:1fr 1fr;gap:14px;align-items:start">
+    <pre style="margin:0;background:#101216;border:1px solid #254B47;border-radius:12px;padding:14px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11.5px;line-height:17px;color:#C3CAD3;overflow-x:auto"><span style="color:#B996FF">dashboard</span>: checkout-health
+<span style="color:#B996FF">title</span>: Checkout health
+<span style="color:#B996FF">range</span>: 1h
+
+<span style="color:#B996FF">rows</span>:
+  - <span style="color:#B996FF">height</span>: compact
+    <span style="color:#B996FF">widgets</span>:
+      - <span style="color:#B996FF">type</span>: stat
+        <span style="color:#B996FF">title</span>: p99 checkout
+      - <span style="color:#B996FF">type</span>: stat
+        <span style="color:#B996FF">title</span>: Error rate
+      - <span style="color:#B996FF">type</span>: stat
+        <span style="color:#B996FF">title</span>: Orders / min
+
+  - <span style="color:#B996FF">height</span>: tall
+    <span style="color:#B996FF">widgets</span>:
+      - <span style="color:#B996FF">type</span>: timeseries
+        <span style="color:#B996FF">title</span>: p99 by service
+
+  - <span style="color:#B996FF">height</span>: medium
+    <span style="color:#B996FF">widgets</span>:
+      - <span style="color:#B996FF">type</span>: issue_list
+        <span style="color:#B996FF">title</span>: Top issues
+      - <span style="color:#B996FF">type</span>: log_volume
+        <span style="color:#B996FF">title</span>: Log volume
+<span style="color:#5C6675"># two widgets, no spans → 6 + 6</span></pre>
+
+    <div>
+      <div style="background:#0A0B0D;border:1px solid #1E2127;border-radius:12px;padding:12px">
+        <div style="display:flex;gap:7px;position:relative">
+          <div style="position:absolute;left:-4px;top:0;bottom:0;width:2px;background:#254B47;border-radius:999px"></div>
+          <div style="flex:1;height:52px;background:#14161A;border:1px solid #262A31;border-radius:8px;display:flex;align-items:center;justify-content:center;font-size:10.5px;color:#7E8792">stat</div>
+          <div style="flex:1;height:52px;background:#14161A;border:1px solid #262A31;border-radius:8px;display:flex;align-items:center;justify-content:center;font-size:10.5px;color:#7E8792">stat</div>
+          <div style="flex:1;height:52px;background:#14161A;border:1px solid #262A31;border-radius:8px;display:flex;align-items:center;justify-content:center;font-size:10.5px;color:#7E8792">stat</div>
+        </div>
+        <div style="display:flex;gap:7px;margin-top:7px;position:relative">
+          <div style="position:absolute;left:-4px;top:0;bottom:0;width:2px;background:#254B47;border-radius:999px"></div>
+          <div style="flex:1;height:104px;background:#14161A;border:1px solid #262A31;border-radius:8px;display:flex;align-items:center;justify-content:center;font-size:10.5px;color:#7E8792">timeseries</div>
+        </div>
+        <div style="display:flex;gap:7px;margin-top:7px;position:relative">
+          <div style="position:absolute;left:-4px;top:0;bottom:0;width:2px;background:#254B47;border-radius:999px"></div>
+          <div style="flex:1;height:70px;background:#14161A;border:1px solid #262A31;border-radius:8px;display:flex;align-items:center;justify-content:center;font-size:10.5px;color:#7E8792">issue_list</div>
+          <div style="flex:1;height:70px;background:#14161A;border:1px solid #262A31;border-radius:8px;display:flex;align-items:center;justify-content:center;font-size:10.5px;color:#7E8792">log_volume</div>
+        </div>
+      </div>
+      <div class="pros-cons" style="margin-top:12px">
+        <div class="pros"><h4>Pros</h4><ul style="font-size:12.5px;line-height:18px"><li>Invalid layouts cannot be written — nothing to validate, nothing to reject</li><li>Adding a widget touches one row, so diffs stay small and reviewable</li><li>An AI only has to group widgets, not pack a grid</li><li>Collapses cleanly to one-widget-per-row on iPhone</li></ul></div>
+        <div class="cons"><h4>Cons</h4><ul style="font-size:12.5px;line-height:18px"><li>Can't express a tall widget spanning two rows beside two short ones</li><li>Drag-and-drop is constrained to row semantics, not free placement</li></ul></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ============ C ============ -->
+<div class="option" style="display:block;padding:18px;margin-top:20px">
+  <div style="display:flex;align-items:baseline;gap:10px;margin-bottom:4px">
+    <div class="letter" style="position:static">C</div>
+    <h3 style="margin:0">Flat list with size names</h3>
+  </div>
+  <p style="margin:0 0 14px 0;color:#A2AAB5;font-size:13.5px;line-height:20px">One ordered list, each widget tagged <code style="font-size:12px">small</code> / <code style="font-size:12px">wide</code> / <code style="font-size:12px">full</code>, and a packing algorithm flows them left to right. The least a model has to know — but the layout is now an emergent property of the packer, so adding a widget can reshuffle the whole board.</p>
+
+  <div style="display:grid;grid-template-columns:1fr 1fr;gap:14px;align-items:start">
+    <pre style="margin:0;background:#101216;border:1px solid #262A31;border-radius:12px;padding:14px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11.5px;line-height:17px;color:#C3CAD3;overflow-x:auto"><span style="color:#B996FF">dashboard</span>: checkout-health
+<span style="color:#B996FF">title</span>: Checkout health
+<span style="color:#B996FF">range</span>: 1h
+
+<span style="color:#B996FF">widgets</span>:
+  - <span style="color:#B996FF">type</span>: stat
+    <span style="color:#B996FF">size</span>: small
+    <span style="color:#B996FF">title</span>: p99 checkout
+  - <span style="color:#B996FF">type</span>: stat
+    <span style="color:#B996FF">size</span>: small
+    <span style="color:#B996FF">title</span>: Error rate
+  - <span style="color:#B996FF">type</span>: stat
+    <span style="color:#B996FF">size</span>: small
+    <span style="color:#B996FF">title</span>: Orders / min
+  - <span style="color:#B996FF">type</span>: timeseries
+    <span style="color:#B996FF">size</span>: full
+    <span style="color:#B996FF">title</span>: p99 by service
+  - <span style="color:#B996FF">type</span>: issue_list
+    <span style="color:#B996FF">size</span>: wide
+    <span style="color:#B996FF">title</span>: Top issues
+  - <span style="color:#B996FF">type</span>: log_volume
+    <span style="color:#B996FF">size</span>: wide
+    <span style="color:#B996FF">title</span>: Log volume</pre>
+
+    <div>
+      <div style="background:#0A0B0D;border:1px solid #1E2127;border-radius:12px;padding:12px;display:grid;grid-template-columns:repeat(12,1fr);gap:7px">
+        <div style="grid-column:span 4;height:52px;background:#14161A;border:1px solid #262A31;border-radius:8px;display:flex;align-items:center;justify-content:center;font-size:10.5px;color:#7E8792">small</div>
+        <div style="grid-column:span 4;height:52px;background:#14161A;border:1px solid #262A31;border-radius:8px;display:flex;align-items:center;justify-content:center;font-size:10.5px;color:#7E8792">small</div>
+        <div style="grid-column:span 4;height:52px;background:#14161A;border:1px solid #262A31;border-radius:8px;display:flex;align-items:center;justify-content:center;font-size:10.5px;color:#7E8792">small</div>
+        <div style="grid-column:span 12;height:104px;background:#14161A;border:1px solid #262A31;border-radius:8px;display:flex;align-items:center;justify-content:center;font-size:10.5px;color:#7E8792">full</div>
+        <div style="grid-column:span 6;height:70px;background:#14161A;border:1px solid #262A31;border-radius:8px;display:flex;align-items:center;justify-content:center;font-size:10.5px;color:#7E8792">wide</div>
+        <div style="grid-column:span 6;height:70px;background:#14161A;border:1px solid #262A31;border-radius:8px;display:flex;align-items:center;justify-content:center;font-size:10.5px;color:#7E8792">wide</div>
+      </div>
+      <div class="pros-cons" style="margin-top:12px">
+        <div class="pros"><h4>Pros</h4><ul style="font-size:12.5px;line-height:18px"><li>Shortest possible YAML</li><li>Also impossible to make invalid</li></ul></div>
+        <div class="cons"><h4>Cons</h4><ul style="font-size:12.5px;line-height:18px"><li>Changing one widget's size can reflow everything after it — the author can't predict the result</li><li>Drag-and-drop has no stable target to write back to</li><li>No way to say "these three belong together"</li></ul></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+</div>
+
+<h3 style="margin-top:34px">What a real board looks like in shape B</h3>
+<p class="subtitle" style="margin-bottom:12px">Judge the ergonomics, not just the layout model. This is the whole file an AI would emit and <code>observe dashboards apply</code> would submit — note the <code>queries</code> block so three widgets reading the same metric don't repeat its filters, and the <code>glance</code> block carrying the mounted-view settings you asked for.</p>
+
+<pre style="margin:0;background:#101216;border:1px solid #262A31;border-radius:12px;padding:18px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;line-height:18.5px;color:#C3CAD3;overflow-x:auto"><span style="color:#5C6675"># dashboards/checkout.yaml</span>
+<span style="color:#B996FF">dashboard</span>: checkout-health          <span style="color:#5C6675"># ^[a-z0-9][a-z0-9_-]{0,63}$</span>
+<span style="color:#B996FF">title</span>: Checkout health
+<span style="color:#B996FF">project</span>: checkout-api             <span style="color:#5C6675"># default project for every widget</span>
+<span style="color:#B996FF">range</span>: 1h                        <span style="color:#5C6675"># default window; a widget may override</span>
+<span style="color:#B996FF">refresh</span>: 10s
+
+<span style="color:#B996FF">glance</span>:                            <span style="color:#5C6675"># the mounted-iPad view</span>
+  <span style="color:#B996FF">rows</span>: [<span style="color:#9AECE0">0</span>, <span style="color:#9AECE0">1</span>]                      <span style="color:#5C6675"># which rows survive at wall scale</span>
+  <span style="color:#B996FF">dim_after</span>: 22:00
+  <span style="color:#B996FF">alert_takeover</span>: critical          <span style="color:#5C6675"># a critical alert replaces the board</span>
+
+<span style="color:#B996FF">queries</span>:                           <span style="color:#5C6675"># named, reusable; keeps widgets terse</span>
+  <span style="color:#B996FF">checkout_latency</span>:
+    <span style="color:#B996FF">metric</span>: api.latency
+    <span style="color:#B996FF">where</span>: {<span style="color:#B996FF">service</span>: checkout-api, <span style="color:#B996FF">env</span>: prod}
+  <span style="color:#B996FF">by_service</span>:
+    <span style="color:#B996FF">metric</span>: api.latency
+    <span style="color:#B996FF">where</span>: {<span style="color:#B996FF">env</span>: prod}
+    <span style="color:#B996FF">group_by</span>: [service]
+    <span style="color:#B996FF">top</span>: <span style="color:#9AECE0">3</span>
+
+<span style="color:#B996FF">rows</span>:
+  - <span style="color:#B996FF">height</span>: compact
+    <span style="color:#B996FF">widgets</span>:
+      - <span style="color:#B996FF">type</span>: stat
+        <span style="color:#B996FF">title</span>: p99 checkout
+        <span style="color:#B996FF">query</span>: checkout_latency
+        <span style="color:#B996FF">agg</span>: p99
+        <span style="color:#B996FF">unit</span>: ms
+        <span style="color:#B996FF">compare</span>: previous_window
+        <span style="color:#B996FF">colour_by</span>:                     <span style="color:#5C6675"># drives the tile's border and delta colour</span>
+          <span style="color:#B996FF">warn_above</span>: <span style="color:#9AECE0">600</span>
+          <span style="color:#B996FF">critical_above</span>: <span style="color:#9AECE0">800</span>
+
+      - <span style="color:#B996FF">type</span>: meter
+        <span style="color:#B996FF">title</span>: Error budget
+        <span style="color:#B996FF">source</span>: logs
+        <span style="color:#B996FF">levels</span>: [error, fatal]
+        <span style="color:#B996FF">of</span>: <span style="color:#9AECE0">3.0</span>
+        <span style="color:#B996FF">unit</span>: <span style="color:#9AECE0">'%'</span>
+
+      - <span style="color:#B996FF">type</span>: alert_status
+        <span style="color:#B996FF">ruleset</span>: checkout
+
+  - <span style="color:#B996FF">height</span>: tall
+    <span style="color:#B996FF">widgets</span>:
+      - <span style="color:#B996FF">type</span>: timeseries
+        <span style="color:#B996FF">title</span>: p99 latency by service
+        <span style="color:#B996FF">query</span>: by_service
+        <span style="color:#B996FF">agg</span>: p99
+        <span style="color:#B996FF">step</span>: 1m
+        <span style="color:#B996FF">span</span>: <span style="color:#9AECE0">8</span>
+        <span style="color:#B996FF">threshold</span>: {<span style="color:#B996FF">op</span>: <span style="color:#9AECE0">'&gt;'</span>, <span style="color:#B996FF">value</span>: <span style="color:#9AECE0">800</span>, <span style="color:#B996FF">label</span>: SLO}
+      - <span style="color:#B996FF">type</span>: alert_list
+        <span style="color:#B996FF">title</span>: Firing
+        <span style="color:#B996FF">states</span>: [firing, pending]
+        <span style="color:#5C6675"># span omitted → takes the remaining 4</span>
+
+  - <span style="color:#B996FF">height</span>: medium
+    <span style="color:#B996FF">widgets</span>:
+      - <span style="color:#B996FF">type</span>: issue_list
+        <span style="color:#B996FF">title</span>: Top issues
+        <span style="color:#B996FF">status</span>: unresolved
+        <span style="color:#B996FF">order_by</span>: events
+        <span style="color:#B996FF">limit</span>: <span style="color:#9AECE0">5</span>
+      - <span style="color:#B996FF">type</span>: histogram
+        <span style="color:#B996FF">title</span>: Latency shape
+        <span style="color:#B996FF">query</span>: checkout_latency
+      - <span style="color:#B996FF">type</span>: note
+        <span style="color:#B996FF">markdown</span>: |
+          If **p99** is red and **orders/min** is flat, payments
+          upstream is throttling us. [Runbook](https://…)</pre>
+
+<div class="section" style="margin-top:22px;border-left:2px solid #2E333B;padding:2px 0 2px 14px;color:#8A929D;font-size:13.5px;line-height:21px">
+  <strong style="color:#C3CAD3">Two things I decided for you in that file — push back if either is wrong.</strong>
+  <br><br>
+  <strong style="color:#C3CAD3">One file is one dashboard</strong>, not a set of them. Alert rules go the other way — <code>alerts.yaml</code> carries a whole <code>ruleset</code> — because rules are small and share notify destinations. A dashboard is already a hundred lines on its own, and the thing you'd hand an AI is "write me a board", singular. The server still stores them in one namespace, so <code>observe dashboards apply -f dashboards/</code> can submit a directory and <code>--prune</code> deletes what's absent, exactly like rule sets.
+  <br><br>
+  <strong style="color:#C3CAD3">Named queries are reusable but not required.</strong> A widget can inline <code>metric:</code> and <code>where:</code> directly. The <code>queries</code> block exists so a board watching one service doesn't repeat the same four filters eight times — which is both a diff problem and the exact place a model drifts and gets one filter subtly wrong.
+</div>
+</main>
+</body>
+</html>
