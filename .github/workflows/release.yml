@@ -93,6 +93,9 @@ jobs:
         with:
           go-version-file: server/go.mod
           cache: true
+          # See the note in pr-checks.yml: there is no root go.mod for
+          # setup-go to key its cache on.
+          cache-dependency-path: '**/go.sum'
 
       - name: Compute version and create release tag
         id: create-tag

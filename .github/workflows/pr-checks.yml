@@ -466,6 +466,12 @@ jobs:
         with:
           go-version-file: server/go.mod
           cache: true
+          # This repository has no root go.mod: go.work sits at the root and
+          # every module lives in a subdirectory. Without this, setup-go finds
+          # no dependency file, caches nothing, and GoReleaser re-downloads
+          # every module -- including the Windows-only cross-build trees --
+          # from the proxy on each run.
+          cache-dependency-path: '**/go.sum'
 
       - uses: docker/setup-qemu-action@v4
         if: needs.changes.outputs.go == 'true'
