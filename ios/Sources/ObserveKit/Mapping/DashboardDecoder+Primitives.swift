@@ -4,17 +4,6 @@
 import Foundation
 
 extension DashboardDecoder {
-    internal static func extractUnknownFields(
-        from object: [String: JSONValue],
-        knownKeys: Set<String>
-    ) -> [String: JSONValue] {
-        var extra: [String: JSONValue] = [:]
-        for (key, value) in object where !knownKeys.contains(key) {
-            extra[key] = value
-        }
-        return extra
-    }
-
     internal static func requireObject(
         in object: [String: JSONValue],
         key: String,
@@ -48,6 +37,25 @@ extension DashboardDecoder {
             throw decodingFailure(path: path, reason: "required string must not be empty")
         }
         return trimmed
+    }
+
+    internal static func requireIdentifierString(
+        in object: [String: JSONValue],
+        key: String,
+        path: String
+    ) throws -> String {
+        let stringValue = try requireString(in: object, key: key, path: path)
+        let trimmed = stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            throw decodingFailure(path: path, reason: "required identifier must not be empty")
+        }
+        guard stringValue == trimmed else {
+            throw decodingFailure(
+                path: path,
+                reason: "identifier '\(stringValue)' must not contain leading or trailing whitespace"
+            )
+        }
+        return stringValue
     }
 
     internal static func optionalNonEmptyString(
@@ -352,8 +360,11 @@ extension DashboardDecoder {
         var decoded: [String: String] = [:]
         decoded.reserveCapacity(dictionary.count)
         for entryKey in dictionary.keys.sorted() {
-            if requireNonEmptyKeys, entryKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                throw decodingFailure(path: path, reason: "key must not be empty")
+            if requireNonEmptyKeys {
+                let trimmedKey = entryKey.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !trimmedKey.isEmpty, entryKey == trimmedKey else {
+                    throw decodingFailure(path: path, reason: "key '\(entryKey)' must be a non-empty identifier")
+                }
             }
             guard case .string(let stringValue) = dictionary[entryKey] else {
                 throw decodingFailure(path: joinPath(path, entryKey), reason: "expected string")
@@ -361,13 +372,5 @@ extension DashboardDecoder {
             decoded[entryKey] = stringValue
         }
         return decoded
-    }
-
-    internal static func joinPath(_ parent: String, _ child: String) -> String {
-        parent.isEmpty ? child : "\(parent).\(child)"
-    }
-
-    internal static func decodingFailure(path: String, reason: String) -> ObserveError {
-        ObserveError.decodingFailed(message: "Invalid dashboard field '\(path)': \(reason)")
     }
 }

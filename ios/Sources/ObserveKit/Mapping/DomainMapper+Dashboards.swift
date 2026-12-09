@@ -5,8 +5,16 @@ import Foundation
 
 extension DomainMapper {
     internal static func mapDashboardSummary(_ dto: Components.Schemas.DashboardSummary) throws -> DashboardSummary {
-        DashboardSummary(
-            name: try requireNonEmpty(dto.name, typeName: "DashboardSummary", field: "name"),
+        let name = try requireNonEmpty(dto.name, typeName: "DashboardSummary", field: "name")
+        guard dto.name == name else {
+            throw MappingError(
+                typeName: "DashboardSummary",
+                field: "name",
+                reason: "identifier must not contain leading or trailing whitespace"
+            )
+        }
+        return DashboardSummary(
+            name: name,
             title: try requireNonEmpty(dto.title, typeName: "DashboardSummary", field: "title"),
             project: optionalNonEmpty(dto.project),
             revision: try requirePositive(dto.revision, typeName: "DashboardSummary", field: "revision"),

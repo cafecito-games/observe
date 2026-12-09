@@ -51,13 +51,13 @@ public enum DashboardDecoder: Sendable {
         maxBytes: Int = defaultMaxResponseBytes
     ) throws -> DashboardRecord {
         let rootObject = try parseBoundedRootObject(from: data, maxBytes: maxBytes)
-        let name = try requireNonEmptyString(in: rootObject, key: "name", path: "name")
+        let name = try requireIdentifierString(in: rootObject, key: "name", path: "name")
         if let expectedName {
             let trimmedExpected = expectedName.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !trimmedExpected.isEmpty, name == trimmedExpected else {
+            guard !trimmedExpected.isEmpty, expectedName == trimmedExpected, name == trimmedExpected else {
                 let message =
                     "Dashboard identity mismatch: response name '\(name)' "
-                    + "does not match requested '\(trimmedExpected)'."
+                    + "does not match requested '\(expectedName)'."
                 throw ObserveError.decodingFailed(message: message)
             }
         }
@@ -138,7 +138,7 @@ extension DashboardDecoder {
         path: String
     ) throws -> DashboardDocument {
         let version = try requirePositiveInt(in: object, key: "version", path: joinPath(path, "version"))
-        let dashboard = try requireNonEmptyString(in: object, key: "dashboard", path: joinPath(path, "dashboard"))
+        let dashboard = try requireIdentifierString(in: object, key: "dashboard", path: joinPath(path, "dashboard"))
         let title = try requireNonEmptyString(in: object, key: "title", path: joinPath(path, "title"))
         let project = try optionalNonEmptyString(in: object, key: "project", path: joinPath(path, "project"))
         let range = try optionalDurationString(
@@ -197,7 +197,7 @@ extension DashboardDecoder {
             guard case .object(let variableObject) = element else {
                 throw decodingFailure(path: itemPath, reason: "expected JSON object")
             }
-            let name = try requireNonEmptyString(
+            let name = try requireIdentifierString(
                 in: variableObject,
                 key: "name",
                 path: joinPath(itemPath, "name")
@@ -274,8 +274,8 @@ extension DashboardDecoder {
         decoded.reserveCapacity(queryMap.count)
         for queryName in queryMap.keys.sorted() {
             let trimmedName = queryName.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !trimmedName.isEmpty else {
-                throw decodingFailure(path: path, reason: "query name must not be empty")
+            guard !trimmedName.isEmpty, queryName == trimmedName else {
+                throw decodingFailure(path: path, reason: "query name '\(queryName)' must be a non-empty identifier")
             }
             let queryPath = joinPath(path, queryName)
             guard case .object(let queryObject) = queryMap[queryName] else {
@@ -324,7 +324,7 @@ extension DashboardDecoder {
             guard case .object(let sectionObject) = element else {
                 throw decodingFailure(path: sectionPath, reason: "expected JSON object")
             }
-            let sectionID = try requireNonEmptyString(
+            let sectionID = try requireIdentifierString(
                 in: sectionObject,
                 key: "id",
                 path: joinPath(sectionPath, "id")
@@ -359,5 +359,24 @@ extension DashboardDecoder {
                 unknownFields: extractUnknownFields(from: sectionObject, knownKeys: sectionKnownKeys)
             )
         }
+    }
+
+    internal static func extractUnknownFields(
+        from object: [String: JSONValue],
+        knownKeys: Set<String>
+    ) -> [String: JSONValue] {
+        var extra: [String: JSONValue] = [:]
+        for (key, value) in object where !knownKeys.contains(key) {
+            extra[key] = value
+        }
+        return extra
+    }
+
+    internal static func joinPath(_ parent: String, _ child: String) -> String {
+        parent.isEmpty ? child : "\(parent).\(child)"
+    }
+
+    internal static func decodingFailure(path: String, reason: String) -> ObserveError {
+        ObserveError.decodingFailed(message: "Invalid dashboard field '\(path)': \(reason)")
     }
 }

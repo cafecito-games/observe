@@ -20,6 +20,63 @@ struct DashboardDecoderFailureTests {
         expectDecodingFailed {
             _ = try ObserveWireDecoder.decodeDashboardRecord(from: validData, expectedName: "different-name")
         }
+        expectDecodingFailed {
+            _ = try ObserveWireDecoder.decodeDashboardRecord(from: validData, expectedName: "checkout-health ")
+        }
+    }
+
+    @Test("Rejects surrounding whitespace on record name, document dashboard, section id, and variable name")
+    func rejectsWhitespacePaddedIdentifiers() {
+        let whitespaceRecords: [String] = [
+            """
+            {
+              "name": "checkout-health ",
+              "revision": 1,
+              "created_at": "2026-12-08T10:00:00Z",
+              "updated_at": "2026-12-09T10:00:00Z",
+              "updated_by": "cli",
+              "document": {
+                "version": 1,
+                "dashboard": "checkout-health",
+                "title": "Checkout",
+                "sections": []
+              }
+            }
+            """,
+            """
+            {
+              "name": "checkout-health",
+              "revision": 1,
+              "created_at": "2026-12-08T10:00:00Z",
+              "updated_at": "2026-12-09T10:00:00Z",
+              "updated_by": "cli",
+              "document": {
+                "version": 1,
+                "dashboard": " checkout-health",
+                "title": "Checkout",
+                "sections": []
+              }
+            }
+            """,
+        ]
+
+        for payload in whitespaceRecords {
+            expectDecodingFailed {
+                _ = try ObserveWireDecoder.decodeDashboardRecord(from: Data(payload.utf8))
+            }
+        }
+
+        let whitespaceDocuments: [String] = [
+            #"{"version": 1, "dashboard": "a", "title": "A", "variables": [{"name": " env "}], "sections": []}"#,
+            #"{"version": 1, "dashboard": "a", "title": "A", "sections": [{"id": "s1 ", "title": "S1", "rows": []}]}"#,
+            #"{"version": 1, "dashboard": "a", "title": "A", "formulas": {" err ": "a / b"}, "sections": []}"#,
+        ]
+
+        for payload in whitespaceDocuments {
+            expectDecodingFailed {
+                _ = try ObserveWireDecoder.decodeDashboardDocument(from: Data(payload.utf8))
+            }
+        }
     }
 
     @Test("Rejects malformed root, top-level, section, and row fields")
