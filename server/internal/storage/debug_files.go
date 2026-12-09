@@ -109,6 +109,10 @@ func (s *Store) ListDebugFiles(ctx context.Context, query model.DebugFileQuery) 
 	var conditions []string
 	var args []any
 
+	if trimmedDebugID := strings.ToLower(strings.TrimSpace(query.DebugID)); trimmedDebugID != "" {
+		conditions = append(conditions, "debug_id = ?")
+		args = append(args, trimmedDebugID)
+	}
 	if trimmedProject := strings.TrimSpace(query.Project); trimmedProject != "" {
 		projectID := s.resolveProjectID(trimmedProject)
 		conditions = append(conditions, "project_id = ?")

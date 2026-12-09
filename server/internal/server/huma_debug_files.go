@@ -39,6 +39,7 @@ func (b *streamRequestBody) Resolve(ctx huma.Context) []error {
 }
 
 type listDebugFilesInput struct {
+	DebugID    string             `query:"debug_id" doc:"Exact canonical lowercase UUID debug identifier to filter by."`
 	Project    string             `query:"project" doc:"Project ID or slug to filter by."`
 	Release    string             `query:"release" doc:"Filter by associated release version."`
 	ObjectKind string             `query:"object_kind" doc:"Filter by binary container format (e.g. macho, elf)."`
@@ -223,6 +224,7 @@ func (s *Server) humaListDebugFiles(ctx context.Context, input *listDebugFilesIn
 	}
 
 	records, err := s.difstore.List(ctx, model.DebugFileQuery{
+		DebugID:    strings.ToLower(strings.TrimSpace(input.DebugID)),
 		Project:    strings.TrimSpace(input.Project),
 		Release:    strings.TrimSpace(input.Release),
 		ObjectKind: strings.TrimSpace(input.ObjectKind),

@@ -456,3 +456,65 @@ func TestDebugFilesPresignedTransferBypassesServerMemory(t *testing.T) {
 	assert.NotContains(t, rec.Body.String(), "symcache_rel_path")
 	_ = model.DebugFile{}
 }
+
+func TestListDebugFilesFilterByDebugID(t *testing.T) {
+	_, handler, token := newTestDebugFileServer(t, 1024*1024, nil)
+
+	targetIDBytes := [16]byte{0xaa, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f}
+	targetID, targetSymcache := buildTestSymcache(t, targetIDBytes)
+
+	upload := func(debugID string, symcacheBytes []byte, objectName string) {
+		t.Helper()
+		params := url.Values{
+			"project":         {"uzir-client"},
+			"object_name":     {objectName},
+			"original_sha256": {"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
+			"original_size":   {"1024"},
+		}
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, uploadSymcacheRequest(debugID, params, bytes.NewReader(symcacheBytes), token))
+		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	}
+
+	upload(targetID, targetSymcache, "target-old.dSYM")
+
+	// Upload several newer debug files so a limit=1 unfiltered query returns a newer record.
+	for i := byte(1); i <= 5; i++ {
+		newerBytes := [16]byte{0xbb, i, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, i}
+		newerID, newerSymcache := buildTestSymcache(t, newerBytes)
+		upload(newerID, newerSymcache, fmt.Sprintf("newer-%d.dSYM", i))
+	}
+
+	// Unfiltered with limit=1 returns one of the newer records, not targetID.
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "/v1/debug-files?limit=1", nil)
+	req.Header.Set("Authorization", "Bearer "+token)
+	handler.ServeHTTP(rec, req)
+	require.Equal(t, http.StatusOK, rec.Code)
+	var latestResp debugFileListResponse
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &latestResp))
+	require.Len(t, latestResp.DebugFiles, 1)
+	assert.NotEqual(t, targetID, latestResp.DebugFiles[0].DebugID)
+
+	// Filtering by debug_id returns the exact target record even with limit=1.
+	rec = httptest.NewRecorder()
+	req = httptest.NewRequest(http.MethodGet, "/v1/debug-files?debug_id="+targetID+"&limit=1", nil)
+	req.Header.Set("Authorization", "Bearer "+token)
+	handler.ServeHTTP(rec, req)
+	require.Equal(t, http.StatusOK, rec.Code)
+	var filteredResp debugFileListResponse
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &filteredResp))
+	require.Len(t, filteredResp.DebugFiles, 1)
+	assert.Equal(t, targetID, filteredResp.DebugFiles[0].DebugID)
+	assert.Equal(t, "target-old.dSYM", filteredResp.DebugFiles[0].ObjectName)
+
+	// Non-matching debug_id returns empty debug_files list.
+	rec = httptest.NewRecorder()
+	req = httptest.NewRequest(http.MethodGet, "/v1/debug-files?debug_id=ffffffff-ffff-ffff-ffff-ffffffffffff", nil)
+	req.Header.Set("Authorization", "Bearer "+token)
+	handler.ServeHTTP(rec, req)
+	require.Equal(t, http.StatusOK, rec.Code)
+	var emptyResp debugFileListResponse
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &emptyResp))
+	assert.Empty(t, emptyResp.DebugFiles)
+}
