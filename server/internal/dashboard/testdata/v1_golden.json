@@ -1,0 +1,134 @@
+{
+  "version": 1,
+  "dashboard": "checkout-health",
+  "title": "Checkout health",
+  "project": "checkout-api",
+  "range": "1h",
+  "refresh": "10s",
+  "variables": [
+    {
+      "name": "service",
+      "from": "dimension",
+      "default": "checkout-api"
+    },
+    {
+      "name": "env",
+      "values": ["prod", "staging"],
+      "default": "prod"
+    }
+  ],
+  "glance": {
+    "sections": ["overview"],
+    "dim_after": "22:00",
+    "alert_takeover": "critical"
+  },
+  "queries": {
+    "checkout_latency": {
+      "metric": "api.latency",
+      "where": {
+        "service": "$service",
+        "env": "$env"
+      }
+    },
+    "errors": {
+      "source": "logs",
+      "levels": ["error", "fatal"],
+      "where": {
+        "service": "$service"
+      }
+    },
+    "total": {
+      "metric": "api.requests",
+      "where": {
+        "service": "$service"
+      }
+    },
+    "by_service": {
+      "metric": "api.latency",
+      "where": {
+        "env": "$env"
+      },
+      "group_by": ["service"],
+      "top": 3
+    }
+  },
+  "sections": [
+    {
+      "id": "overview",
+      "title": "Overview",
+      "rows": [
+        {
+          "height": "compact",
+          "widgets": [
+            {
+              "type": "stat",
+              "title": "p99 checkout",
+              "query": "checkout_latency",
+              "agg": "p99",
+              "unit": "ms",
+              "compare": "previous_window",
+              "colour_by": {
+                "warn_above": 600,
+                "critical_above": 800
+              }
+            },
+            {
+              "type": "stat",
+              "title": "Error rate",
+              "formula": "errors / total * 100",
+              "unit": "%"
+            },
+            {
+              "type": "alert_status",
+              "ruleset": "checkout"
+            }
+          ]
+        },
+        {
+          "height": "tall",
+          "widgets": [
+            {
+              "type": "timeseries",
+              "title": "p99 latency by service",
+              "query": "by_service",
+              "agg": "p99",
+              "step": "1m",
+              "span": 8,
+              "threshold": {
+                "op": ">",
+                "value": 800,
+                "label": "SLO"
+              }
+            },
+            {
+              "type": "alert_list",
+              "title": "Firing",
+              "states": ["firing", "pending"]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "payments-path",
+      "title": "Payments path",
+      "collapsed": true,
+      "rows": [
+        {
+          "height": "medium",
+          "widgets": [
+            {
+              "type": "histogram",
+              "title": "Latency shape",
+              "query": "checkout_latency"
+            },
+            {
+              "type": "note",
+              "markdown": "If **p99** is red and **orders/min** is flat, payments upstream is throttling us."
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
