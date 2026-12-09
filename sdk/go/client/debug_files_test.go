@@ -26,6 +26,7 @@ func TestListDebugFiles(t *testing.T) {
 		assert.Equal(t, http.MethodGet, r.Method)
 		assert.Equal(t, "/v1/debug-files", r.URL.Path)
 		assert.Equal(t, "Bearer query-token", r.Header.Get("Authorization"))
+		assert.Equal(t, "11111111-2222-3333-4444-555555555555", r.URL.Query().Get("debug_id"))
 		assert.Equal(t, "uzir-client", r.URL.Query().Get("project"))
 		assert.Equal(t, "1.2.3", r.URL.Query().Get("release"))
 		assert.Equal(t, "macho", r.URL.Query().Get("object_kind"))
@@ -56,6 +57,7 @@ func TestListDebugFiles(t *testing.T) {
 
 	c := New(srv.URL, "query-token")
 	files, err := c.ListDebugFiles(context.Background(), DebugFileQuery{
+		DebugID:    "11111111-2222-3333-4444-555555555555",
 		Project:    "uzir-client",
 		Release:    "1.2.3",
 		ObjectKind: "macho",

@@ -2801,6 +2801,13 @@ paths:
       description: Returns debug-file symcache metadata indexed in `meta.db`, ordered newest first.
       operationId: listDebugFiles
       parameters:
+        - description: Exact canonical lowercase UUID debug identifier to filter by.
+          explode: false
+          in: query
+          name: debug_id
+          schema:
+            description: Exact canonical lowercase UUID debug identifier to filter by.
+            type: string
         - description: Project ID or slug to filter by.
           explode: false
           in: query

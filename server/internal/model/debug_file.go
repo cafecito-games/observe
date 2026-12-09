@@ -25,6 +25,7 @@ type DebugFile struct {
 
 // DebugFileQuery filters debug file listings.
 type DebugFileQuery struct {
+	DebugID    string
 	Project    string
 	Release    string
 	ObjectKind string

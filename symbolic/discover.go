@@ -5,6 +5,9 @@ package symbolic
 
 import (
 	"cmp"
+	"debug/elf"
+	"debug/macho"
+	"encoding/binary"
 	"errors"
 	"io"
 	"io/fs"
@@ -16,6 +19,39 @@ import (
 	"github.com/cafecito-games/observe/symbolic/machodwarf"
 	"github.com/cafecito-games/observe/symbolic/symcache"
 )
+
+const magicFatLE uint32 = 0xbebafeca
+
+// TargetKind identifies the on-disk form of a discovered debug object target.
+type TargetKind uint8
+
+const (
+	// TargetKindBundle is a Mach-O dSYM bundle directory.
+	TargetKindBundle TargetKind = iota + 1
+	// TargetKindMachO is a bare thin or universal (fat) Mach-O file.
+	TargetKindMachO
+	// TargetKindELF is a standalone ELF file.
+	TargetKindELF
+	// TargetKindELFPair is a stripped ELF file paired with its .debug companion.
+	TargetKindELFPair
+)
+
+// Target describes a discovered debug object location on disk without loading
+// its DWARF sections. Pass a Target to OpenTarget to load its Object(s) on
+// demand and release them before opening the next target.
+type Target struct {
+	// Kind identifies whether this target is a dSYM bundle, bare Mach-O,
+	// standalone ELF, or ELF + .debug pair.
+	Kind TargetKind
+	// ObjectKind is the binary container format (Mach-O or ELF).
+	ObjectKind symcache.ObjectKind
+	// Path is the primary filesystem path (bundle directory, bare binary, or
+	// the .debug file for an ELF pair).
+	Path string
+	// CompanionPath is the stripped ELF object path for TargetKindELFPair, or
+	// empty for all other target kinds.
+	CompanionPath string
+}
 
 // DiscoverOptions configures debug object discovery across files, bundles,
 // pairs, and directories.
@@ -35,6 +71,38 @@ func Discover(path string, opts DiscoverOptions) ([]*Object, error) {
 // bundles, bare Mach-O/ELF files, explicit .so + .so.debug pairs, and
 // directories to walk recursively. Results are deterministically ordered.
 func DiscoverPaths(paths []string, opts DiscoverOptions) ([]*Object, error) {
+	targets, err := DiscoverTargets(paths, opts)
+	if err != nil {
+		return nil, err
+	}
+
+	var objects []*Object
+	for _, target := range targets {
+		opened, openErr := OpenTarget(target, opts)
+		if openErr != nil {
+			closeAll(objects)
+			return nil, openErr
+		}
+		objects = append(objects, opened...)
+	}
+
+	if len(objects) == 0 {
+		cleaned := make([]string, len(paths))
+		for idx, rawPath := range paths {
+			cleaned[idx] = filepath.Clean(rawPath)
+		}
+		return nil, &NoObjectsFoundError{Paths: cleaned}
+	}
+
+	sortObjects(objects)
+	return objects, nil
+}
+
+// DiscoverTargets locates debug object targets across one or more paths
+// (supporting dSYM bundles, bare Mach-O/ELF files, explicit .so + .so.debug
+// pairs, and directories to walk recursively) without opening DWARF sections.
+// Results are deterministically ordered.
+func DiscoverTargets(paths []string, _ DiscoverOptions) ([]Target, error) {
 	if len(paths) == 0 {
 		return nil, &NoObjectsFoundError{}
 	}
@@ -48,7 +116,7 @@ func DiscoverPaths(paths []string, opts DiscoverOptions) ([]*Object, error) {
 	}
 
 	consumed := make(map[string]struct{}, len(cleaned))
-	var objects []*Object
+	var targets []Target
 
 	// First pair any explicitly provided <file> + <file>.debug ELF companions.
 	for _, path := range cleaned {
@@ -63,12 +131,12 @@ func DiscoverPaths(paths []string, opts DiscoverOptions) ([]*Object, error) {
 			continue
 		}
 		if isRegularELF(path) && isRegularELF(debugPath) {
-			elfObj, err := elfdwarf.OpenPair(path, debugPath)
-			if err != nil {
-				closeAll(objects)
-				return nil, err
-			}
-			objects = append(objects, fromELF(elfObj))
+			targets = append(targets, Target{
+				Kind:          TargetKindELFPair,
+				ObjectKind:    symcache.ObjectKindELF,
+				Path:          debugPath,
+				CompanionPath: path,
+			})
 			consumed[path] = struct{}{}
 			consumed[debugPath] = struct{}{}
 		}
@@ -82,50 +150,87 @@ func DiscoverPaths(paths []string, opts DiscoverOptions) ([]*Object, error) {
 
 		info, err := os.Stat(path)
 		if err != nil {
-			closeAll(objects)
 			return nil, err
 		}
 
 		if info.IsDir() {
 			if machodwarf.IsBundle(path) {
-				bundleObjs, openErr := machodwarf.Open(path, machodwarf.OpenOptions{Arch: opts.Arch})
-				if openErr != nil {
-					closeAll(objects)
-					return nil, openErr
-				}
-				for _, obj := range bundleObjs {
-					objects = append(objects, fromMachO(obj))
-				}
+				targets = append(targets, Target{
+					Kind:       TargetKindBundle,
+					ObjectKind: symcache.ObjectKindMachO,
+					Path:       path,
+				})
 				continue
 			}
 
-			dirObjs, walkErr := discoverDirectory(path, opts)
+			dirTargets, walkErr := discoverDirectoryTargets(path)
 			if walkErr != nil {
-				closeAll(objects)
 				return nil, walkErr
 			}
-			objects = append(objects, dirObjs...)
+			targets = append(targets, dirTargets...)
 			continue
 		}
 
-		fileObjs, openErr := openExplicitFile(path, opts)
-		if openErr != nil {
-			closeAll(objects)
-			return nil, openErr
+		fileTarget, classifyErr := classifyExplicitFile(path)
+		if classifyErr != nil {
+			return nil, classifyErr
 		}
-		objects = append(objects, fileObjs...)
+		targets = append(targets, fileTarget)
 	}
 
-	if len(objects) == 0 {
+	if len(targets) == 0 {
 		return nil, &NoObjectsFoundError{Paths: cleaned}
 	}
 
-	sortObjects(objects)
-	return objects, nil
+	sortTargets(targets)
+	return targets, nil
 }
 
-func discoverDirectory(root string, opts DiscoverOptions) ([]*Object, error) {
-	var objects []*Object
+// OpenTarget opens a single discovered Target and loads its DWARF data. It
+// returns one Object for ELF, thin Mach-O, or single-slice dSYM targets, and
+// one Object per matching slice for universal (fat) Mach-O targets. Callers
+// must Close every returned Object when finished.
+func OpenTarget(target Target, opts DiscoverOptions) ([]*Object, error) {
+	switch target.Kind {
+	case TargetKindBundle, TargetKindMachO:
+		machoObjs, err := machodwarf.Open(target.Path, machodwarf.OpenOptions{Arch: opts.Arch})
+		if err != nil {
+			if errors.Is(err, machodwarf.ErrNotMachO) {
+				return nil, &UnrecognizedObjectError{Path: target.Path, Cause: err}
+			}
+			return nil, err
+		}
+		objects := make([]*Object, len(machoObjs))
+		for idx, obj := range machoObjs {
+			objects[idx] = fromMachO(obj)
+		}
+		sortObjects(objects)
+		return objects, nil
+
+	case TargetKindELF:
+		elfObj, err := elfdwarf.Open(target.Path)
+		if err != nil {
+			if errors.Is(err, elfdwarf.ErrNotELF) {
+				return nil, &UnrecognizedObjectError{Path: target.Path, Cause: err}
+			}
+			return nil, err
+		}
+		return []*Object{fromELF(elfObj)}, nil
+
+	case TargetKindELFPair:
+		elfObj, err := elfdwarf.OpenPair(target.CompanionPath, target.Path)
+		if err != nil {
+			return nil, err
+		}
+		return []*Object{fromELF(elfObj)}, nil
+
+	default:
+		return nil, &UnrecognizedObjectError{Path: target.Path}
+	}
+}
+
+func discoverDirectoryTargets(root string) ([]Target, error) {
+	var targets []Target
 	var regularFiles []string
 
 	walkErr := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
@@ -134,13 +239,11 @@ func discoverDirectory(root string, opts DiscoverOptions) ([]*Object, error) {
 		}
 		if entry.IsDir() {
 			if path != root && machodwarf.IsBundle(path) {
-				bundleObjs, openErr := machodwarf.Open(path, machodwarf.OpenOptions{Arch: opts.Arch})
-				if openErr != nil {
-					return openErr
-				}
-				for _, obj := range bundleObjs {
-					objects = append(objects, fromMachO(obj))
-				}
+				targets = append(targets, Target{
+					Kind:       TargetKindBundle,
+					ObjectKind: symcache.ObjectKindMachO,
+					Path:       path,
+				})
 				return filepath.SkipDir
 			}
 			return nil
@@ -159,7 +262,6 @@ func discoverDirectory(root string, opts DiscoverOptions) ([]*Object, error) {
 		return nil
 	})
 	if walkErr != nil {
-		closeAll(objects)
 		return nil, walkErr
 	}
 
@@ -184,12 +286,12 @@ func discoverDirectory(root string, opts DiscoverOptions) ([]*Object, error) {
 			continue
 		}
 		if isRegularELF(filePath) && isRegularELF(debugPath) {
-			elfObj, err := elfdwarf.OpenPair(filePath, debugPath)
-			if err != nil {
-				closeAll(objects)
-				return nil, err
-			}
-			objects = append(objects, fromELF(elfObj))
+			targets = append(targets, Target{
+				Kind:          TargetKindELFPair,
+				ObjectKind:    symcache.ObjectKindELF,
+				Path:          debugPath,
+				CompanionPath: filePath,
+			})
 			consumed[filePath] = struct{}{}
 			consumed[debugPath] = struct{}{}
 		}
@@ -201,7 +303,6 @@ func discoverDirectory(root string, opts DiscoverOptions) ([]*Object, error) {
 		}
 		magic, ok, err := readMagic(filePath)
 		if err != nil {
-			closeAll(objects)
 			return nil, err
 		}
 		if !ok {
@@ -210,77 +311,129 @@ func discoverDirectory(root string, opts DiscoverOptions) ([]*Object, error) {
 
 		switch {
 		case elfdwarf.HasELFMagic(magic[:]):
-			elfObj, openErr := elfdwarf.Open(filePath)
-			if openErr != nil {
-				if errors.Is(openErr, elfdwarf.ErrNotELF) {
-					continue
-				}
-				closeAll(objects)
-				return nil, openErr
+			valid, _, probeErr := probeELFHeader(filePath)
+			if probeErr != nil {
+				return nil, probeErr
 			}
-			objects = append(objects, fromELF(elfObj))
+			if !valid {
+				continue
+			}
+			targets = append(targets, Target{
+				Kind:       TargetKindELF,
+				ObjectKind: symcache.ObjectKindELF,
+				Path:       filePath,
+			})
 
 		case machodwarf.HasMachOMagic(magic[:]):
-			machoObjs, openErr := machodwarf.Open(filePath, machodwarf.OpenOptions{Arch: opts.Arch})
-			if openErr != nil {
-				if errors.Is(openErr, machodwarf.ErrNotMachO) {
-					// Skip non-Mach-O files sharing 0xcafebabe magic (e.g. Java class files).
-					continue
-				}
-				closeAll(objects)
-				return nil, openErr
+			valid, _, probeErr := probeMachOHeader(filePath, magic)
+			if probeErr != nil {
+				return nil, probeErr
 			}
-			for _, obj := range machoObjs {
-				objects = append(objects, fromMachO(obj))
+			if !valid {
+				// Skip non-Mach-O files sharing 0xcafebabe magic (e.g. Java class files).
+				continue
 			}
+			targets = append(targets, Target{
+				Kind:       TargetKindMachO,
+				ObjectKind: symcache.ObjectKindMachO,
+				Path:       filePath,
+			})
 		}
 	}
 
-	if len(objects) == 0 {
+	if len(targets) == 0 {
 		return nil, &NoObjectsFoundError{Paths: []string{root}}
 	}
 
-	sortObjects(objects)
-	return objects, nil
+	sortTargets(targets)
+	return targets, nil
 }
 
-func openExplicitFile(path string, opts DiscoverOptions) ([]*Object, error) {
+func classifyExplicitFile(path string) (Target, error) {
 	magic, ok, err := readMagic(path)
 	if err != nil {
-		return nil, err
+		return Target{}, err
 	}
 	if !ok {
-		return nil, &UnrecognizedObjectError{Path: path}
+		return Target{}, &UnrecognizedObjectError{Path: path}
 	}
 
 	switch {
 	case elfdwarf.HasELFMagic(magic[:]):
-		elfObj, openErr := elfdwarf.Open(path)
-		if openErr != nil {
-			if errors.Is(openErr, elfdwarf.ErrNotELF) {
-				return nil, &UnrecognizedObjectError{Path: path, Cause: openErr}
-			}
-			return nil, openErr
+		valid, cause, probeErr := probeELFHeader(path)
+		if probeErr != nil {
+			return Target{}, probeErr
 		}
-		return []*Object{fromELF(elfObj)}, nil
+		if !valid {
+			return Target{}, &UnrecognizedObjectError{Path: path, Cause: cause}
+		}
+		return Target{
+			Kind:       TargetKindELF,
+			ObjectKind: symcache.ObjectKindELF,
+			Path:       path,
+		}, nil
 
 	case machodwarf.HasMachOMagic(magic[:]):
-		machoObjs, openErr := machodwarf.Open(path, machodwarf.OpenOptions{Arch: opts.Arch})
-		if openErr != nil {
-			if errors.Is(openErr, machodwarf.ErrNotMachO) {
-				return nil, &UnrecognizedObjectError{Path: path, Cause: openErr}
-			}
-			return nil, openErr
+		valid, cause, probeErr := probeMachOHeader(path, magic)
+		if probeErr != nil {
+			return Target{}, probeErr
 		}
-		result := make([]*Object, len(machoObjs))
-		for idx, obj := range machoObjs {
-			result[idx] = fromMachO(obj)
+		if !valid {
+			return Target{}, &UnrecognizedObjectError{Path: path, Cause: cause}
 		}
-		return result, nil
+		return Target{
+			Kind:       TargetKindMachO,
+			ObjectKind: symcache.ObjectKindMachO,
+			Path:       path,
+		}, nil
 
 	default:
-		return nil, &UnrecognizedObjectError{Path: path}
+		return Target{}, &UnrecognizedObjectError{Path: path}
 	}
+}
+
+func probeELFHeader(path string) (bool, error, error) {
+	file, err := os.Open(path)
+	if err != nil {
+		return false, nil, err
+	}
+	defer func() {
+		_ = file.Close()
+	}()
+
+	elfFile, parseErr := elf.NewFile(file)
+	if parseErr != nil {
+		return false, parseErr, nil
+	}
+	_ = elfFile.Close()
+	return true, nil, nil
+}
+
+func probeMachOHeader(path string, magic [4]byte) (bool, error, error) {
+	file, err := os.Open(path)
+	if err != nil {
+		return false, nil, err
+	}
+	defer func() {
+		_ = file.Close()
+	}()
+
+	magicNum := binary.BigEndian.Uint32(magic[:])
+	if magicNum == macho.MagicFat || magicNum == magicFatLE {
+		fatFile, parseErr := macho.NewFatFile(file)
+		if parseErr != nil {
+			return false, parseErr, nil
+		}
+		_ = fatFile.Close()
+		return true, nil, nil
+	}
+
+	machoFile, parseErr := macho.NewFile(file)
+	if parseErr != nil {
+		return false, parseErr, nil
+	}
+	_ = machoFile.Close()
+	return true, nil, nil
 }
 
 func readMagic(path string) ([4]byte, bool, error) {
@@ -310,6 +463,18 @@ func isRegularELF(path string) bool {
 	}
 	magic, ok, err := readMagic(path)
 	return err == nil && ok && elfdwarf.HasELFMagic(magic[:])
+}
+
+func sortTargets(targets []Target) {
+	slices.SortFunc(targets, func(left, right Target) int {
+		if order := cmp.Compare(left.ObjectKind, right.ObjectKind); order != 0 {
+			return order
+		}
+		if order := cmp.Compare(left.Path, right.Path); order != 0 {
+			return order
+		}
+		return cmp.Compare(left.CompanionPath, right.CompanionPath)
+	})
 }
 
 func sortObjects(objects []*Object) {
