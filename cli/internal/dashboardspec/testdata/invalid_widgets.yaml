@@ -1,0 +1,48 @@
+version: 1
+dashboard: invalid-widgets
+title: Invalid widgets
+
+queries:
+  lat:
+    metric: api.latency
+  logs_q:
+    source: logs
+    levels: [error]
+
+sections:
+  - id: widgets
+    title: Widgets
+    rows:
+      - height: medium
+        widgets:
+          - type: unknown_widget
+          - title: Missing type
+          - type: meter
+            query: lat
+          - type: stacked_area
+            query: lat
+            agg: p99
+      - height: medium
+        widgets:
+          - type: quantile_band
+            query: lat
+            agg: p99
+            aggs: [avg, p99]
+          - type: histogram
+            query: logs_q
+          - type: log_volume
+            query: lat
+          - type: note
+            query: lat
+            markdown: "   "
+      - height: compact
+        widgets:
+          - type: stat
+            query: lat
+            colour_by: {warn_above: 900, critical_above: 500}
+            threshold: {op: "!=", value: 100}
+          - type: alert_list
+            states: [broken]
+          - type: issue_list
+            status: archived
+            order_by: random

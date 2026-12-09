@@ -1,0 +1,39 @@
+version: 1
+dashboard: layout-and-caps
+title: Layout and caps
+
+sections:
+  - id: layout
+    title: Layout
+    rows:
+      - height: gigantic
+        widgets: []
+      - height: compact
+        widgets:
+          - type: alert_status
+            span: 0
+          - type: alert_status
+            span: 13
+      - height: compact
+        widgets:
+          - type: alert_status
+            span: 7
+          - type: alert_status
+            span: 6
+      - height: compact
+        widgets:
+          - type: alert_status
+            span: 11
+          - type: alert_status
+          - type: alert_status
+  - id: streams
+    title: Streams
+    rows:
+      - height: medium
+        widgets:
+          - type: log_stream
+            source: logs
+          - type: log_stream
+            source: logs
+          - type: log_stream
+            source: logs
