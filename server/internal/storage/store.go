@@ -535,9 +535,13 @@ func (s *Store) getOrOpenWritePartition(day string) (*sql.DB, error) {
 		_ = db.Close()
 		return nil, fmt.Errorf("initialize partition schema for %q: %w", day, err)
 	}
-	if err := ensureEventSymbolicationColumns(db); err != nil {
+	migrated, err := ensureEventSymbolicationColumns(db)
+	if err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("migrate partition events schema for %q: %w", day, err)
+	}
+	if migrated {
+		_ = s.closeReadPartition(day)
 	}
 	s.writeDBs[day] = db
 	return db, nil

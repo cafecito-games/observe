@@ -644,11 +644,10 @@ func TestFailClosedMatrix(t *testing.T) {
 		sym := New(fs,
 			WithPerEventTimeout(50*time.Millisecond),
 			WithClock(func() time.Time {
-				// First call sets deadline = baseTime + 50ms.
-				// Second call (frame 0 check) is within budget.
-				// Third call (frame 1 check) is past deadline.
+				// Calls 1..4 cover deadline setup, pre-frame0, post-acquire0, and post-lookup0.
+				// Call 5 (pre-frame1) is past the deadline.
 				n := ticks.Add(1)
-				if n <= 2 {
+				if n <= 4 {
 					return baseTime
 				}
 				return baseTime.Add(100 * time.Millisecond)
@@ -676,6 +675,52 @@ func TestFailClosedMatrix(t *testing.T) {
 		require.Len(t, ev.ResolvedExceptions, 1)
 		assert.True(t, ev.ResolvedExceptions[0].Frames[0].Resolved)
 		assert.False(t, ev.ResolvedExceptions[0].Frames[1].Resolved)
+	})
+
+	t.Run("single-frame event exceeding time budget during open or lookup marks failed", func(t *testing.T) {
+		for _, sub := range []struct {
+			name        string
+			exceedAtNth int64
+		}{
+			{name: "after acquireImage", exceedAtNth: 3},
+			{name: "after lookup", exceedAtNth: 4},
+		} {
+			t.Run(sub.name, func(t *testing.T) {
+				fs, _ := newStoreForCase()
+				baseTime := time.Date(2026, 12, 9, 0, 0, 0, 0, time.UTC)
+				var ticks atomic.Int64
+				sym := New(fs,
+					WithPerEventTimeout(50*time.Millisecond),
+					WithClock(func() time.Time {
+						if ticks.Add(1) < sub.exceedAtNth {
+							return baseTime
+						}
+						return baseTime.Add(100 * time.Millisecond)
+					}),
+				)
+				defer func() { _ = sym.Close() }()
+
+				ev := &model.EventRecord{
+					EventID:   "evt-single-frame-budget",
+					ProjectID: "1",
+					DebugImages: []model.DebugImage{
+						{DebugID: formatUUID(goodID), ImageAddr: 0x100000000, ImageSize: 0x10000},
+					},
+					Exceptions: []model.ExceptionInfo{{
+						Type: "SIGSEGV",
+						Frames: []model.StackFrame{
+							{InstructionAddr: 0x100001010, Function: "orig_frame", InApp: true},
+						},
+					}},
+				}
+				res := sym.EnrichEvent(context.Background(), ev)
+				assert.Equal(t, model.SymbolicationStatusFailed, res.Status)
+				assert.Equal(t, model.SymbolicationStatusFailed, ev.SymbolicationStatus)
+				assert.True(t, res.BudgetExceeded)
+				assert.Nil(t, ev.ResolvedExceptions)
+				assert.Len(t, ev.GroupID, 16)
+			})
+		}
 	})
 
 	t.Run("panic inside symbolication is recovered and event still fingerprints", func(t *testing.T) {

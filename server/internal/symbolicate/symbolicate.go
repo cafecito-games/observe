@@ -252,7 +252,7 @@ func (st *eventSymbolicationState) releaseAll() {
 	}
 }
 
-func (st *eventSymbolicationState) checkBudget() bool {
+func (st *eventSymbolicationState) checkDeadline() bool {
 	if st.budgetExceeded {
 		return false
 	}
@@ -260,11 +260,18 @@ func (st *eventSymbolicationState) checkBudget() bool {
 		st.budgetExceeded = true
 		return false
 	}
-	if st.symbolicator.maxFramesPerEvent > 0 && st.lookupsPerformed >= st.symbolicator.maxFramesPerEvent {
+	if !st.deadline.IsZero() && st.symbolicator.nowFunc().After(st.deadline) {
 		st.budgetExceeded = true
 		return false
 	}
-	if !st.deadline.IsZero() && st.symbolicator.nowFunc().After(st.deadline) {
+	return true
+}
+
+func (st *eventSymbolicationState) checkBudget() bool {
+	if !st.checkDeadline() {
+		return false
+	}
+	if st.symbolicator.maxFramesPerEvent > 0 && st.lookupsPerformed >= st.symbolicator.maxFramesPerEvent {
 		st.budgetExceeded = true
 		return false
 	}
@@ -421,6 +428,10 @@ func (st *eventSymbolicationState) resolveFrameSlice(frames []model.StackFrame) 
 		}
 
 		imageRecord := st.acquireImage(imageIndex, frame.InApp)
+		if !st.checkDeadline() {
+			resolved = append(resolved, frame)
+			continue
+		}
 		if imageRecord.state != imageStateResolved || imageRecord.handle == nil {
 			resolved = append(resolved, frame)
 			continue
@@ -442,6 +453,10 @@ func (st *eventSymbolicationState) resolveFrameSlice(frames []model.StackFrame) 
 		}
 
 		symFrames, found, err := reader.Lookup(uint32(lookupAddr))
+		if !st.checkDeadline() {
+			resolved = append(resolved, frame)
+			continue
+		}
 		if err != nil {
 			st.hadFailure = true
 			st.symbolicator.logger.Warn("symcache lookup failed",

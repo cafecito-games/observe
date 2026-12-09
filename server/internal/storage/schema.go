@@ -280,7 +280,6 @@ CREATE TABLE IF NOT EXISTS events (
 );
 CREATE INDEX IF NOT EXISTS idx_events_group ON events(group_id, ts_ns DESC);
 CREATE INDEX IF NOT EXISTS idx_events_proj ON events(project_id, ts_ns DESC);
-CREATE INDEX IF NOT EXISTS idx_events_sym_status ON events(project_id, symbolication_status, ts_ns DESC);
 
 CREATE TABLE IF NOT EXISTS attachments (
     id              INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -458,23 +457,26 @@ func partitionHasSymbolicationColumns(db *sql.DB) bool {
 	return cols["symbolication_status"] && cols["resolved_frames_json"]
 }
 
-func ensureEventSymbolicationColumns(db *sql.DB) error {
+func ensureEventSymbolicationColumns(db *sql.DB) (bool, error) {
 	cols, err := eventTableColumns(db)
 	if err != nil {
-		return fmt.Errorf("inspect events columns: %w", err)
+		return false, fmt.Errorf("inspect events columns: %w", err)
 	}
+	migrated := false
 	if !cols["symbolication_status"] {
 		if _, execErr := db.Exec(`ALTER TABLE events ADD COLUMN symbolication_status TEXT NOT NULL DEFAULT 'not_applicable'`); execErr != nil {
-			return fmt.Errorf("add symbolication_status column: %w", execErr)
+			return false, fmt.Errorf("add symbolication_status column: %w", execErr)
 		}
+		migrated = true
 	}
 	if !cols["resolved_frames_json"] {
 		if _, execErr := db.Exec(`ALTER TABLE events ADD COLUMN resolved_frames_json TEXT NOT NULL DEFAULT ''`); execErr != nil {
-			return fmt.Errorf("add resolved_frames_json column: %w", execErr)
+			return false, fmt.Errorf("add resolved_frames_json column: %w", execErr)
 		}
+		migrated = true
 	}
 	if _, execErr := db.Exec(`CREATE INDEX IF NOT EXISTS idx_events_sym_status ON events(project_id, symbolication_status, ts_ns DESC)`); execErr != nil {
-		return fmt.Errorf("create symbolication status index: %w", execErr)
+		return false, fmt.Errorf("create symbolication status index: %w", execErr)
 	}
-	return nil
+	return migrated, nil
 }
