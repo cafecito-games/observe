@@ -43,7 +43,25 @@ var (
 
 	// ErrInvalidGitHubState is returned when a GitHub state creation or lookup argument is invalid.
 	ErrInvalidGitHubState = errors.New("github oauth state is invalid")
+
+	// ErrIssueGitHubLinkExists is returned when creating a GitHub issue link for a group that already has one and allow_duplicate is false.
+	ErrIssueGitHubLinkExists = errors.New("issue already has a linked github issue")
 )
+
+// IssueGitHubLinkExistsError wraps ErrIssueGitHubLinkExists with the existing linked GitHub issue metadata.
+type IssueGitHubLinkExistsError struct {
+	Existing model.IssueGitHubLink
+}
+
+// Error implements the error interface.
+func (e *IssueGitHubLinkExistsError) Error() string {
+	return fmt.Sprintf("issue %s already linked to %s#%d (%s)", e.Existing.GroupID, e.Existing.Repo, e.Existing.IssueNumber, e.Existing.HTMLURL)
+}
+
+// Unwrap allows errors.Is matching against ErrIssueGitHubLinkExists.
+func (e *IssueGitHubLinkExistsError) Unwrap() error {
+	return ErrIssueGitHubLinkExists
+}
 
 // GetGitHubAppConfig returns the persisted GitHub App credentials from meta.db, if configured.
 func (s *Store) GetGitHubAppConfig(ctx context.Context) (model.GitHubAppConfig, bool, error) {
@@ -949,6 +967,247 @@ func (s *Store) DeleteProjectGitHubLink(ctx context.Context, projectID string) (
 		return false, fmt.Errorf("delete project_github_link %q rows affected: %w", canonicalProjectID, err)
 	}
 	return affected > 0, nil
+}
+
+// CreateIssueGitHubLink persists a link between an Observe issue group and a GitHub issue in meta.db.
+// When allowDuplicate is false, the duplicate check and insert execute atomically under the meta.db
+// writer lock and transaction, returning IssueGitHubLinkExistsError if a link already exists.
+func (s *Store) CreateIssueGitHubLink(
+	ctx context.Context,
+	link model.IssueGitHubLink,
+	allowDuplicate bool,
+) (model.IssueGitHubLink, error) {
+	if s.readOnly || s.metaWriteDB == nil {
+		return model.IssueGitHubLink{}, ErrReadOnly
+	}
+	groupID := strings.TrimSpace(link.GroupID)
+	if groupID == "" {
+		return model.IssueGitHubLink{}, errors.New("group_id is required")
+	}
+	repo := strings.TrimSpace(link.Repo)
+	if repo == "" {
+		return model.IssueGitHubLink{}, errors.New("repo is required")
+	}
+	if link.IssueNumber <= 0 {
+		return model.IssueGitHubLink{}, errors.New("issue_number must be positive")
+	}
+	htmlURL := strings.TrimSpace(link.HTMLURL)
+	if htmlURL == "" {
+		return model.IssueGitHubLink{}, errors.New("html_url is required")
+	}
+	title := strings.TrimSpace(link.Title)
+	if title == "" {
+		return model.IssueGitHubLink{}, errors.New("title is required")
+	}
+	createdByLogin := strings.TrimSpace(link.CreatedByLogin)
+	createdAt := link.CreatedAt.UTC()
+	if createdAt.IsZero() {
+		createdAt = s.currentTime()
+	}
+	createdAtNano := createdAt.UnixNano()
+
+	s.metaWriteMu.Lock()
+	defer s.metaWriteMu.Unlock()
+
+	tx, err := s.metaWriteDB.BeginTx(ctx, nil)
+	if err != nil {
+		return model.IssueGitHubLink{}, fmt.Errorf("begin create issue_github_link tx: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	var exists int
+	if err := tx.QueryRowContext(ctx, `SELECT 1 FROM issue_groups WHERE group_id = ?`, groupID).Scan(&exists); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return model.IssueGitHubLink{}, ErrNotFound
+		}
+		return model.IssueGitHubLink{}, fmt.Errorf("verify issue_group %q: %w", groupID, err)
+	}
+
+	if !allowDuplicate {
+		existing, found, err := scanFirstIssueGitHubLinkTx(ctx, tx, groupID)
+		if err != nil {
+			return model.IssueGitHubLink{}, err
+		}
+		if found {
+			return model.IssueGitHubLink{}, &IssueGitHubLinkExistsError{Existing: existing}
+		}
+	}
+
+	result, err := tx.ExecContext(ctx, `
+		INSERT INTO issue_github_links (
+			group_id, repo, issue_number, html_url, title, created_by_login, created_at
+		) VALUES (?, ?, ?, ?, ?, ?, ?)
+	`, groupID, repo, link.IssueNumber, htmlURL, title, createdByLogin, createdAtNano)
+	if err != nil {
+		return model.IssueGitHubLink{}, fmt.Errorf("insert issue_github_link for %q: %w", groupID, err)
+	}
+	insertedID, err := result.LastInsertId()
+	if err != nil {
+		return model.IssueGitHubLink{}, fmt.Errorf("insert issue_github_link last insert id: %w", err)
+	}
+
+	if err := tx.Commit(); err != nil {
+		return model.IssueGitHubLink{}, fmt.Errorf("commit create issue_github_link tx: %w", err)
+	}
+
+	return model.IssueGitHubLink{
+		ID:             insertedID,
+		GroupID:        groupID,
+		Repo:           repo,
+		IssueNumber:    link.IssueNumber,
+		HTMLURL:        htmlURL,
+		Title:          title,
+		CreatedByLogin: createdByLogin,
+		CreatedAt:      time.Unix(0, createdAtNano).UTC(),
+	}, nil
+}
+
+func scanFirstIssueGitHubLinkTx(ctx context.Context, tx *sql.Tx, groupID string) (model.IssueGitHubLink, bool, error) {
+	var (
+		existing      model.IssueGitHubLink
+		createdAtNano int64
+	)
+	err := tx.QueryRowContext(ctx, `
+		SELECT id, group_id, repo, issue_number, html_url, title, created_by_login, created_at
+		FROM issue_github_links
+		WHERE group_id = ?
+		ORDER BY created_at ASC, id ASC
+		LIMIT 1
+	`, groupID).Scan(
+		&existing.ID,
+		&existing.GroupID,
+		&existing.Repo,
+		&existing.IssueNumber,
+		&existing.HTMLURL,
+		&existing.Title,
+		&existing.CreatedByLogin,
+		&createdAtNano,
+	)
+	if errors.Is(err, sql.ErrNoRows) {
+		return model.IssueGitHubLink{}, false, nil
+	}
+	if err != nil {
+		return model.IssueGitHubLink{}, false, fmt.Errorf("check existing issue_github_link for %q: %w", groupID, err)
+	}
+	existing.CreatedAt = time.Unix(0, createdAtNano).UTC()
+	return existing, true, nil
+}
+
+// ListIssueGitHubLinks returns all persisted GitHub issue links for groupID ordered chronologically.
+func (s *Store) ListIssueGitHubLinks(ctx context.Context, groupID string) ([]model.IssueGitHubLink, error) {
+	if s.archiveMode || s.metaReadDB == nil {
+		return []model.IssueGitHubLink{}, nil
+	}
+	trimmedGroupID := strings.TrimSpace(groupID)
+	if trimmedGroupID == "" {
+		return []model.IssueGitHubLink{}, nil
+	}
+
+	rows, err := s.metaReadDB.QueryContext(ctx, `
+		SELECT id, group_id, repo, issue_number, html_url, title, created_by_login, created_at
+		FROM issue_github_links
+		WHERE group_id = ?
+		ORDER BY created_at ASC, id ASC
+	`, trimmedGroupID)
+	if err != nil {
+		return nil, fmt.Errorf("list issue_github_links for %q: %w", trimmedGroupID, err)
+	}
+	defer func() { _ = rows.Close() }()
+
+	links := []model.IssueGitHubLink{}
+	for rows.Next() {
+		link, scanErr := scanIssueGitHubLink(rows)
+		if scanErr != nil {
+			return nil, scanErr
+		}
+		links = append(links, link)
+	}
+	return links, rows.Err()
+}
+
+// ListIssueGitHubLinksByGroupIDs batch-loads persisted GitHub issue links for a set of issue group IDs,
+// preserving chronological order per group and avoiding N+1 queries.
+func (s *Store) ListIssueGitHubLinksByGroupIDs(ctx context.Context, groupIDs []string) (map[string][]model.IssueGitHubLink, error) {
+	result := make(map[string][]model.IssueGitHubLink)
+	if s.archiveMode || s.metaReadDB == nil || len(groupIDs) == 0 {
+		return result, nil
+	}
+
+	uniqueIDs := make([]string, 0, len(groupIDs))
+	seen := make(map[string]struct{}, len(groupIDs))
+	for _, groupID := range groupIDs {
+		trimmed := strings.TrimSpace(groupID)
+		if trimmed == "" {
+			continue
+		}
+		if _, ok := seen[trimmed]; ok {
+			continue
+		}
+		seen[trimmed] = struct{}{}
+		uniqueIDs = append(uniqueIDs, trimmed)
+	}
+	if len(uniqueIDs) == 0 {
+		return result, nil
+	}
+
+	const batchSize = 500
+	for start := 0; start < len(uniqueIDs); start += batchSize {
+		end := min(start+batchSize, len(uniqueIDs))
+		batch := uniqueIDs[start:end]
+
+		placeholders := make([]string, len(batch))
+		args := make([]any, len(batch))
+		for index, id := range batch {
+			placeholders[index] = "?"
+			args[index] = id
+		}
+
+		querySQL := `SELECT id, group_id, repo, issue_number, html_url, title, created_by_login, created_at
+			FROM issue_github_links
+			WHERE group_id IN (` + strings.Join(placeholders, ",") + `)
+			ORDER BY group_id ASC, created_at ASC, id ASC`
+		rows, err := s.metaReadDB.QueryContext(ctx, querySQL, args...)
+		if err != nil {
+			return nil, fmt.Errorf("batch list issue_github_links: %w", err)
+		}
+		for rows.Next() {
+			link, scanErr := scanIssueGitHubLink(rows)
+			if scanErr != nil {
+				_ = rows.Close()
+				return nil, scanErr
+			}
+			result[link.GroupID] = append(result[link.GroupID], link)
+		}
+		if rowsErr := rows.Err(); rowsErr != nil {
+			_ = rows.Close()
+			return nil, rowsErr
+		}
+		if closeErr := rows.Close(); closeErr != nil {
+			return nil, closeErr
+		}
+	}
+	return result, nil
+}
+
+func scanIssueGitHubLink(rows *sql.Rows) (model.IssueGitHubLink, error) {
+	var (
+		link          model.IssueGitHubLink
+		createdAtNano int64
+	)
+	if err := rows.Scan(
+		&link.ID,
+		&link.GroupID,
+		&link.Repo,
+		&link.IssueNumber,
+		&link.HTMLURL,
+		&link.Title,
+		&link.CreatedByLogin,
+		&createdAtNano,
+	); err != nil {
+		return model.IssueGitHubLink{}, fmt.Errorf("scan issue_github_link: %w", err)
+	}
+	link.CreatedAt = time.Unix(0, createdAtNano).UTC()
+	return link, nil
 }
 
 func unmarshalStringSliceJSON(raw string) ([]string, error) {

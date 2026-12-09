@@ -162,19 +162,20 @@ type EventRecord struct {
 
 // IssueGroup represents a fingerprinted error issue.
 type IssueGroup struct {
-	GroupID     string      `json:"group_id"`
-	ProjectID   string      `json:"project_id"`
-	Status      IssueStatus `json:"status"`
-	Level       string      `json:"level"`
-	Title       string      `json:"title"`
-	Culprit     string      `json:"culprit,omitempty"`
-	Service     string      `json:"service,omitempty"`
-	FirstSeen   time.Time   `json:"first_seen"`
-	LastSeen    time.Time   `json:"last_seen"`
-	EventCount  int64       `json:"event_count"`
-	LastEventID string      `json:"last_event_id"`
-	LastRelease string      `json:"last_release,omitempty"`
-	LastEnv     string      `json:"last_env,omitempty"`
+	GroupID      string            `json:"group_id"`
+	ProjectID    string            `json:"project_id"`
+	Status       IssueStatus       `json:"status"`
+	Level        string            `json:"level"`
+	Title        string            `json:"title"`
+	Culprit      string            `json:"culprit,omitempty"`
+	Service      string            `json:"service,omitempty"`
+	FirstSeen    time.Time         `json:"first_seen"`
+	LastSeen     time.Time         `json:"last_seen"`
+	EventCount   int64             `json:"event_count"`
+	LastEventID  string            `json:"last_event_id"`
+	LastRelease  string            `json:"last_release,omitempty"`
+	LastEnv      string            `json:"last_env,omitempty"`
+	GitHubIssues []IssueGitHubLink `json:"github_issues,omitempty"`
 }
 
 // IssueQuery filters issue groups.

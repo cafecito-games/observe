@@ -239,6 +239,14 @@ func scrubIssueGroup(issue model.IssueGroup, activeScrubber *scrubber) model.Iss
 	issue.Service = activeScrubber.scrubString(issue.Service)
 	issue.LastRelease = activeScrubber.scrubString(issue.LastRelease)
 	issue.LastEnv = activeScrubber.scrubString(issue.LastEnv)
+	if len(issue.GitHubIssues) > 0 {
+		scrubbedLinks := make([]model.IssueGitHubLink, len(issue.GitHubIssues))
+		for index, link := range issue.GitHubIssues {
+			link.Title = activeScrubber.scrubString(link.Title)
+			scrubbedLinks[index] = link
+		}
+		issue.GitHubIssues = scrubbedLinks
+	}
 	return issue
 }
 

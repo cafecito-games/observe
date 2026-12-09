@@ -385,6 +385,7 @@ func (s *Server) registerQueryHumaOperations(api huma.API) {
 	}, s.humaPatchIssue)
 
 	s.registerDiagnosticHumaOperations(api, queryAuth)
+	s.registerIssueGitHubFilingHumaOperations(api)
 
 	huma.Register(api, huma.Operation{
 		OperationID:        "getEvent",

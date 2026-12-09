@@ -29,6 +29,13 @@ const (
 	GitHubConnectModeAuthorize = "authorize"
 )
 
+// Supported GitHub filing credential types reported by POST /v1/issues/{group_id}/github-issue.
+const (
+	GitHubFilingAuthUserOAuth    = "user_oauth"
+	GitHubFilingAuthInstallation = "installation"
+	GitHubFilingAuthPAT          = "pat"
+)
+
 // GitHubManifestStartRequest configures a GitHub App Manifest setup session.
 type GitHubManifestStartRequest struct {
 	AppName      string `json:"app_name,omitempty"`
@@ -111,6 +118,68 @@ type ProjectGitHubLinkRequest struct {
 type ProjectGitHubLinkDeleteResponse struct {
 	ProjectID string `json:"project_id"`
 	Unlinked  bool   `json:"unlinked"`
+}
+
+// IssueGitHubLink records a persisted link between an Observe issue group and a filed GitHub issue.
+type IssueGitHubLink struct {
+	ID             int64     `json:"id"`
+	GroupID        string    `json:"group_id"`
+	Repo           string    `json:"repo"`
+	IssueNumber    int64     `json:"issue_number"`
+	HTMLURL        string    `json:"html_url"`
+	Title          string    `json:"title"`
+	CreatedByLogin string    `json:"created_by_login,omitempty"`
+	CreatedAt      time.Time `json:"created_at"`
+}
+
+// CreateIssueGitHubIssueRequest configures server-side GitHub issue filing via
+// POST /v1/issues/{group_id}/github-issue.
+// Leaving Labels or Assignees nil inherits project defaults; passing an empty
+// non-nil slice ([]string{}) explicitly files with no labels or assignees.
+type CreateIssueGitHubIssueRequest struct {
+	Repo            string   `json:"repo,omitempty"`
+	Title           string   `json:"title,omitempty"`
+	Labels          []string `json:"labels,omitempty"`
+	Assignees       []string `json:"assignees,omitempty"`
+	AdditionalNotes string   `json:"additional_notes,omitempty"`
+	AllowDuplicate  bool     `json:"allow_duplicate,omitempty"`
+}
+
+// MarshalJSON preserves explicit empty slices for Labels and Assignees while
+// omitting nil slices so server-side project defaults apply.
+func (r CreateIssueGitHubIssueRequest) MarshalJSON() ([]byte, error) {
+	payload := struct {
+		Repo            string    `json:"repo,omitempty"`
+		Title           string    `json:"title,omitempty"`
+		Labels          *[]string `json:"labels,omitempty"`
+		Assignees       *[]string `json:"assignees,omitempty"`
+		AdditionalNotes string    `json:"additional_notes,omitempty"`
+		AllowDuplicate  bool      `json:"allow_duplicate,omitempty"`
+	}{
+		Repo:            r.Repo,
+		Title:           r.Title,
+		AdditionalNotes: r.AdditionalNotes,
+		AllowDuplicate:  r.AllowDuplicate,
+	}
+	if r.Labels != nil {
+		labels := r.Labels
+		payload.Labels = &labels
+	}
+	if r.Assignees != nil {
+		assignees := r.Assignees
+		payload.Assignees = &assignees
+	}
+	return json.Marshal(payload)
+}
+
+// CreateIssueGitHubIssueResponse returns the persisted Observe-to-GitHub link metadata
+// along with diagnostic filing metadata.
+type CreateIssueGitHubIssueResponse struct {
+	IssueGitHubLink
+	AuthKind          string `json:"auth_kind"`
+	Truncated         bool   `json:"truncated"`
+	MarkdownLength    int    `json:"markdown_length"`
+	RedactionsApplied int    `json:"redactions_applied"`
 }
 
 // StartGitHubManifest starts the self-hosted GitHub App Manifest setup flow via
@@ -263,6 +332,45 @@ func (c *Client) DeleteProjectGitHubLink(ctx context.Context, project string) (P
 	var response ProjectGitHubLinkDeleteResponse
 	if err := json.Unmarshal(raw, &response); err != nil {
 		return ProjectGitHubLinkDeleteResponse{}, fmt.Errorf("decode response %s: %w", path, err)
+	}
+	return response, nil
+}
+
+// CreateIssueGitHubIssue files a GitHub issue for an Observe issue group via
+// POST /v1/issues/{group_id}/github-issue and returns the persisted link metadata.
+func (c *Client) CreateIssueGitHubIssue(
+	ctx context.Context,
+	groupID string,
+	req CreateIssueGitHubIssueRequest,
+) (CreateIssueGitHubIssueResponse, error) {
+	trimmedGroupID := strings.TrimSpace(groupID)
+	if trimmedGroupID == "" {
+		return CreateIssueGitHubIssueResponse{}, errors.New("observe client: group_id is required")
+	}
+
+	var bodyReader io.Reader
+	if strings.TrimSpace(req.Repo) != "" ||
+		strings.TrimSpace(req.Title) != "" ||
+		req.Labels != nil ||
+		req.Assignees != nil ||
+		strings.TrimSpace(req.AdditionalNotes) != "" ||
+		req.AllowDuplicate {
+		payload, err := json.Marshal(req)
+		if err != nil {
+			return CreateIssueGitHubIssueResponse{}, fmt.Errorf("encode create issue github issue request: %w", err)
+		}
+		bodyReader = bytes.NewReader(payload)
+	}
+
+	path := "/v1/issues/" + url.PathEscape(trimmedGroupID) + "/github-issue"
+	raw, err := c.doGitHubReadAll(ctx, http.MethodPost, path, nil, bodyReader)
+	if err != nil {
+		return CreateIssueGitHubIssueResponse{}, err
+	}
+
+	var response CreateIssueGitHubIssueResponse
+	if err := json.Unmarshal(raw, &response); err != nil {
+		return CreateIssueGitHubIssueResponse{}, fmt.Errorf("decode response %s: %w", path, err)
 	}
 	return response, nil
 }

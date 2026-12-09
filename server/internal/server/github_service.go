@@ -35,7 +35,15 @@ var (
 
 	// ErrGitHubTokenExpired is returned when a user-to-server OAuth token expired and cannot be refreshed.
 	ErrGitHubTokenExpired = errors.New("github user token expired and requires re-authentication")
+
+	// ErrGitHubRepoNotAccessible is returned when a requested target repository is not accessible to the active GitHub integration.
+	ErrGitHubRepoNotAccessible = errors.New("github repository is not accessible to the active github integration")
 )
+
+type keyedMutex struct {
+	mu   sync.Mutex
+	refs int
+}
 
 type resolvedGitHubApp struct {
 	AppID         int64
@@ -177,6 +185,31 @@ func (s *Server) actorRefreshMutex(actorKey string) *sync.Mutex {
 		s.githubRefreshLocks[actorKey] = lock
 	}
 	return lock
+}
+
+func (s *Server) lockIssueFiling(groupID string) func() {
+	s.githubFilingMu.Lock()
+	if s.githubFilingLocks == nil {
+		s.githubFilingLocks = make(map[string]*keyedMutex)
+	}
+	entry, ok := s.githubFilingLocks[groupID]
+	if !ok {
+		entry = &keyedMutex{}
+		s.githubFilingLocks[groupID] = entry
+	}
+	entry.refs++
+	s.githubFilingMu.Unlock()
+
+	entry.mu.Lock()
+	return func() {
+		entry.mu.Unlock()
+		s.githubFilingMu.Lock()
+		entry.refs--
+		if entry.refs == 0 {
+			delete(s.githubFilingLocks, groupID)
+		}
+		s.githubFilingMu.Unlock()
+	}
 }
 
 func connectionMatchesApp(conn model.GitHubConnection, app *resolvedGitHubApp) bool {
@@ -506,25 +539,26 @@ func (s *Server) resolveRequestBaseURL(request *http.Request) string {
 	return normalized
 }
 
-func (s *Server) humaGitHubAuth(api huma.API, requiredGrant string) func(huma.Context, func(huma.Context)) {
+func (s *Server) humaGitHubAuth(api huma.API, requiredGrants ...string) func(huma.Context, func(huma.Context)) {
 	return func(ctx huma.Context, next func(huma.Context)) {
 		serveHumaAuth(api, ctx, next, func(requestContext context.Context, authHeader string) authOutcome {
-			return s.authorizeGitHubActor(requestContext, authHeader, requiredGrant)
+			return s.authorizeGitHubActor(requestContext, authHeader, requiredGrants...)
 		})
 	}
 }
 
-func (s *Server) authorizeGitHubActor(ctx context.Context, authHeader, requiredGrant string) authOutcome {
+func (s *Server) authorizeGitHubActor(ctx context.Context, authHeader string, requiredGrants ...string) authOutcome {
 	queryToken := s.trimmedQueryToken()
 	adminToken := s.trimmedAdminToken()
 
-	if queryToken == "" && s.isQueryAuthNone() && requiredGrant == model.DeviceGrantQuery {
+	isReadOnlyQueryGrant := len(requiredGrants) == 1 && requiredGrants[0] == model.DeviceGrantQuery
+	if queryToken == "" && s.isQueryAuthNone() && isReadOnlyQueryGrant {
 		if token, ok := parseBearerToken(authHeader); ok {
 			if adminToken != "" && constantTimeTokenMatch(token, []byte(adminToken)) {
 				return authOutcome{}
 			}
 			if s.deviceAuth != nil {
-				if outcome := s.authorizeDeviceToken(ctx, token, requiredGrant); outcome.status == 0 {
+				if outcome := s.authorizeDeviceTokenGrants(ctx, token, requiredGrants...); outcome.status == 0 {
 					return outcome
 				}
 			}
@@ -547,7 +581,7 @@ func (s *Server) authorizeGitHubActor(ctx context.Context, authHeader, requiredG
 	if adminToken != "" && constantTimeTokenMatch(token, []byte(adminToken)) {
 		return authOutcome{}
 	}
-	return s.authorizeDeviceToken(ctx, token, requiredGrant)
+	return s.authorizeDeviceTokenGrants(ctx, token, requiredGrants...)
 }
 
 func githubActorFromContext(ctx context.Context) string {
@@ -558,24 +592,28 @@ func githubActorFromContext(ctx context.Context) string {
 }
 
 func normalizeGitHubLabels(raw []string) ([]string, error) {
+	return normalizeGitHubLabelsField(raw, "default_labels")
+}
+
+func normalizeGitHubLabelsField(raw []string, fieldName string) ([]string, error) {
 	if len(raw) == 0 {
 		return []string{}, nil
 	}
 	if len(raw) > maxProjectGitHubLabels {
-		return nil, fmt.Errorf("default_labels exceeds maximum of %d items", maxProjectGitHubLabels)
+		return nil, fmt.Errorf("%s exceeds maximum of %d items", fieldName, maxProjectGitHubLabels)
 	}
 	result := make([]string, 0, len(raw))
 	seen := make(map[string]struct{}, len(raw))
 	for _, entry := range raw {
 		trimmed := strings.TrimSpace(entry)
 		if trimmed == "" {
-			return nil, errors.New("default_labels entries must not be empty")
+			return nil, fmt.Errorf("%s entries must not be empty", fieldName)
 		}
 		if len(trimmed) > maxGitHubLabelLength {
-			return nil, fmt.Errorf("default_labels entry %q exceeds %d characters", trimmed, maxGitHubLabelLength)
+			return nil, fmt.Errorf("%s entry %q exceeds %d characters", fieldName, trimmed, maxGitHubLabelLength)
 		}
 		if strings.ContainsAny(trimmed, "\r\n\t\x00") {
-			return nil, errors.New("default_labels entries must not contain control characters")
+			return nil, fmt.Errorf("%s entries must not contain control characters", fieldName)
 		}
 		lower := strings.ToLower(trimmed)
 		if _, duplicate := seen[lower]; duplicate {
@@ -588,18 +626,22 @@ func normalizeGitHubLabels(raw []string) ([]string, error) {
 }
 
 func normalizeGitHubAssignees(raw []string) ([]string, error) {
+	return normalizeGitHubAssigneesField(raw, "default_assignees")
+}
+
+func normalizeGitHubAssigneesField(raw []string, fieldName string) ([]string, error) {
 	if len(raw) == 0 {
 		return []string{}, nil
 	}
 	if len(raw) > maxProjectGitHubAssignees {
-		return nil, fmt.Errorf("default_assignees exceeds maximum of %d items", maxProjectGitHubAssignees)
+		return nil, fmt.Errorf("%s exceeds maximum of %d items", fieldName, maxProjectGitHubAssignees)
 	}
 	result := make([]string, 0, len(raw))
 	seen := make(map[string]struct{}, len(raw))
 	for _, entry := range raw {
 		validated, err := githubapp.ValidateGitHubLogin(entry)
 		if err != nil {
-			return nil, fmt.Errorf("default_assignees: %w", err)
+			return nil, fmt.Errorf("%s: %w", fieldName, err)
 		}
 		lower := strings.ToLower(validated)
 		if _, duplicate := seen[lower]; duplicate {
@@ -609,6 +651,75 @@ func normalizeGitHubAssignees(raw []string) ([]string, error) {
 		result = append(result, validated)
 	}
 	return result, nil
+}
+
+func (s *Server) verifyFilingRepoAccess(
+	ctx context.Context,
+	actorKey string,
+	filingAuth model.GitHubFilingAuth,
+	canonicalRepo string,
+) (string, error) {
+	client := s.activeGitHubClient()
+	switch filingAuth.AuthKind {
+	case model.GitHubFilingAuthUserOAuth:
+		installationIDs := make([]int64, 0, 2)
+		if filingAuth.InstallationID > 0 {
+			installationIDs = append(installationIDs, filingAuth.InstallationID)
+		}
+		if app, appErr := s.resolveGitHubApp(ctx); appErr == nil && app != nil {
+			if conn, found, connErr := s.lookupGitHubConnectionWithFallback(ctx, actorKey, app); connErr == nil && found && conn.InstallationID > 0 {
+				if !slices.Contains(installationIDs, conn.InstallationID) {
+					installationIDs = append(installationIDs, conn.InstallationID)
+				}
+			}
+		}
+		if len(installationIDs) == 0 {
+			return "", ErrGitHubRepoNotAccessible
+		}
+		for _, installationID := range installationIDs {
+			repos, err := client.ListUserInstallationRepositories(ctx, filingAuth.Token, installationID)
+			if err != nil {
+				var apiErr *githubapp.APIError
+				if errors.As(err, &apiErr) && (apiErr.StatusCode == http.StatusUnauthorized || apiErr.StatusCode == http.StatusForbidden) {
+					return "", fmt.Errorf("%w: %v", ErrGitHubTokenExpired, err)
+				}
+				return "", err
+			}
+			for _, repo := range repos {
+				if strings.EqualFold(repo.FullName, canonicalRepo) {
+					return repo.FullName, nil
+				}
+			}
+		}
+		return "", ErrGitHubRepoNotAccessible
+	case model.GitHubFilingAuthInstallation:
+		if filingAuth.InstallationID <= 0 {
+			return "", ErrGitHubRepoNotAccessible
+		}
+		repos, err := client.ListInstallationRepositories(ctx, filingAuth.Token, filingAuth.InstallationID)
+		if err != nil {
+			return "", err
+		}
+		for _, repo := range repos {
+			if strings.EqualFold(repo.FullName, canonicalRepo) {
+				return repo.FullName, nil
+			}
+		}
+		return "", ErrGitHubRepoNotAccessible
+	case model.GitHubFilingAuthPAT:
+		repos, err := client.ListPATRepositories(ctx, filingAuth.Token)
+		if err != nil {
+			return "", err
+		}
+		for _, repo := range repos {
+			if strings.EqualFold(repo.FullName, canonicalRepo) {
+				return repo.FullName, nil
+			}
+		}
+		return "", ErrGitHubRepoNotAccessible
+	default:
+		return "", ErrGitHubNotConnected
+	}
 }
 
 func filterInstallationsForApp(installations []githubapp.Installation, app *resolvedGitHubApp) []githubapp.Installation {

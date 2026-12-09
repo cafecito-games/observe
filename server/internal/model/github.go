@@ -203,7 +203,38 @@ type GitHubFilingAuth struct {
 	APIBaseURL     string `json:"api_base_url"`
 }
 
-// GitHubStore persists GitHub App credentials, single-use OAuth states, connections, and project links in meta.db.
+// IssueGitHubLink records a persisted link between an Observe issue group and a filed GitHub issue.
+type IssueGitHubLink struct {
+	ID             int64     `json:"id"`
+	GroupID        string    `json:"group_id"`
+	Repo           string    `json:"repo"`
+	IssueNumber    int64     `json:"issue_number"`
+	HTMLURL        string    `json:"html_url"`
+	Title          string    `json:"title"`
+	CreatedByLogin string    `json:"created_by_login,omitempty"`
+	CreatedAt      time.Time `json:"created_at"`
+}
+
+// CreateIssueGitHubIssueRequest configures server-side GitHub issue filing for an Observe issue group.
+type CreateIssueGitHubIssueRequest struct {
+	Repo            string   `json:"repo,omitempty" doc:"Optional target GitHub repository override in owner/name form (defaults to the project's linked repository)."`
+	Title           string   `json:"title,omitempty" maxLength:"256" doc:"Optional GitHub issue title override (defaults to the diagnostic bundle's suggested title, bounded to 256 characters)."`
+	Labels          []string `json:"labels,omitempty" doc:"Optional GitHub issue labels. When omitted, defaults to the project link's default_labels; pass an empty array to file with no labels."`
+	Assignees       []string `json:"assignees,omitempty" doc:"Optional GitHub issue assignees. When omitted, defaults to the project link's default_assignees; pass an empty array to file with no assignees."`
+	AdditionalNotes string   `json:"additional_notes,omitempty" maxLength:"8192" doc:"Optional human triage context prepended near the top of the GitHub issue body (scrubbed for secrets)."`
+	AllowDuplicate  bool     `json:"allow_duplicate,omitempty" doc:"When true, creates a new GitHub issue even if one is already linked to this Observe issue group."`
+}
+
+// CreateIssueGitHubIssueResponse returns the persisted Observe-to-GitHub link metadata along with diagnostic filing metadata.
+type CreateIssueGitHubIssueResponse struct {
+	IssueGitHubLink
+	AuthKind          string `json:"auth_kind" enum:"user_oauth,installation,pat" doc:"GitHub credential type used to file the issue."`
+	Truncated         bool   `json:"truncated" doc:"Whether the diagnostic Markdown body was truncated to fit GitHub's size budget."`
+	MarkdownLength    int    `json:"markdown_length" doc:"Byte length of the rendered diagnostic Markdown body filed to GitHub."`
+	RedactionsApplied int    `json:"redactions_applied" doc:"Number of secret/PII redactions applied to the diagnostic report before filing."`
+}
+
+// GitHubStore persists GitHub App credentials, single-use OAuth states, connections, project links, and issue links in meta.db.
 type GitHubStore interface {
 	GetGitHubAppConfig(ctx context.Context) (GitHubAppConfig, bool, error)
 	SaveGitHubAppConfig(ctx context.Context, cfg GitHubAppConfig) error
@@ -221,4 +252,7 @@ type GitHubStore interface {
 	ListProjectGitHubLinks(ctx context.Context) ([]ProjectGitHubLink, error)
 	PutProjectGitHubLink(ctx context.Context, link ProjectGitHubLink) (ProjectGitHubLink, error)
 	DeleteProjectGitHubLink(ctx context.Context, projectID string) (bool, error)
+	CreateIssueGitHubLink(ctx context.Context, link IssueGitHubLink, allowDuplicate bool) (IssueGitHubLink, error)
+	ListIssueGitHubLinks(ctx context.Context, groupID string) ([]IssueGitHubLink, error)
+	ListIssueGitHubLinksByGroupIDs(ctx context.Context, groupIDs []string) (map[string][]IssueGitHubLink, error)
 }

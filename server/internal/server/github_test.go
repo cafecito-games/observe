@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -49,6 +50,16 @@ func mustServerTestRSAKey(t *testing.T) (*rsa.PrivateKey, string) {
 	return serverTestRSAKey, pemText
 }
 
+type fakeCreatedGitHubIssue struct {
+	Repo      string
+	Auth      string
+	Title     string
+	Body      string
+	Labels    []string
+	Assignees []string
+	Number    int64
+}
+
 type fakeGitHubState struct {
 	mu                     sync.Mutex
 	appID                  int64
@@ -72,6 +83,12 @@ type fakeGitHubState struct {
 	failUserRepos          bool
 	lastCodeVerifier       string
 	installationTokenCalls atomic.Int32
+	nextIssueNumber        int64
+	createdIssues          []fakeCreatedGitHubIssue
+	createIssueDelay       time.Duration
+	createIssueStatus      int
+	createIssueHeaders     map[string]string
+	createIssueErrorBody   map[string]any
 }
 
 func newFakeGitHubServer(t *testing.T) (*httptest.Server, *fakeGitHubState) {
@@ -263,6 +280,76 @@ func newFakeGitHubServer(t *testing.T) (*httptest.Server, *fakeGitHubState) {
 			})
 		case r.Method == http.MethodGet && r.URL.Path == "/user/repos":
 			_ = json.NewEncoder(w).Encode(patRepos)
+		case r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, "/repos/") && strings.HasSuffix(r.URL.Path, "/issues"):
+			state.mu.Lock()
+			delay := state.createIssueDelay
+			errStatus := state.createIssueStatus
+			errHeaders := make(map[string]string, len(state.createIssueHeaders))
+			maps.Copy(errHeaders, state.createIssueHeaders)
+			errBody := state.createIssueErrorBody
+			state.mu.Unlock()
+
+			if delay > 0 {
+				time.Sleep(delay)
+			}
+			if errStatus >= http.StatusBadRequest {
+				for k, v := range errHeaders {
+					w.Header().Set(k, v)
+				}
+				w.WriteHeader(errStatus)
+				if errBody != nil {
+					_ = json.NewEncoder(w).Encode(errBody)
+				} else {
+					_ = json.NewEncoder(w).Encode(map[string]string{"message": http.StatusText(errStatus)})
+				}
+				return
+			}
+
+			repo := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/repos/"), "/issues")
+			var reqPayload struct {
+				Title     string   `json:"title"`
+				Body      string   `json:"body"`
+				Labels    []string `json:"labels"`
+				Assignees []string `json:"assignees"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&reqPayload); err != nil {
+				w.WriteHeader(http.StatusBadRequest)
+				_ = json.NewEncoder(w).Encode(map[string]string{"message": "invalid json"})
+				return
+			}
+
+			authHeader := r.Header.Get("Authorization")
+			creatorLogin := userLogin
+			switch {
+			case strings.Contains(authHeader, "ghs_installation_token"):
+				creatorLogin = appSlug + "[bot]"
+			case strings.Contains(authHeader, "ghp_"):
+				creatorLogin = "pat-bot"
+			}
+
+			state.mu.Lock()
+			state.nextIssueNumber++
+			issueNumber := state.nextIssueNumber
+			state.createdIssues = append(state.createdIssues, fakeCreatedGitHubIssue{
+				Repo:      repo,
+				Auth:      authHeader,
+				Title:     reqPayload.Title,
+				Body:      reqPayload.Body,
+				Labels:    reqPayload.Labels,
+				Assignees: reqPayload.Assignees,
+				Number:    issueNumber,
+			})
+			state.mu.Unlock()
+
+			w.WriteHeader(http.StatusCreated)
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"number":     issueNumber,
+				"html_url":   "https://github.com/" + repo + "/issues/" + githubapp.FormatInt64(issueNumber),
+				"title":      reqPayload.Title,
+				"state":      "open",
+				"created_at": time.Now().UTC().Format(time.RFC3339),
+				"user":       map[string]any{"login": creatorLogin},
+			})
 		default:
 			http.NotFound(w, r)
 		}

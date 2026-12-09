@@ -5,6 +5,8 @@ package storage
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"sync"
@@ -293,4 +295,137 @@ func TestStore_GitHubConnectionsAndProjectLinks(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, projectsAfter[0].GitHubRepo)
 	assert.False(t, projectsAfter[0].GitHubConfigured)
+}
+
+func TestStore_IssueGitHubLinks(t *testing.T) {
+	now := time.Date(2026, 7, 1, 14, 0, 0, 0, time.UTC)
+	store, _ := openTestGitHubStore(t, func() time.Time { return now })
+	ctx := context.Background()
+
+	// Ingest two distinct issue groups.
+	require.NoError(t, store.Ingest(ctx, &model.DecodedEnvelope{
+		ProjectID: "1",
+		SentAt:    now,
+		Events: []model.EventRecord{
+			{
+				EventID:    "evt-1",
+				GroupID:    "grp-1",
+				Timestamp:  now,
+				ProjectID:  "1",
+				Level:      "error",
+				Service:    "api",
+				Title:      "nil pointer in handler",
+				RawPayload: []byte(`{"message":"nil pointer"}`),
+			},
+			{
+				EventID:    "evt-2",
+				GroupID:    "grp-2",
+				Timestamp:  now.Add(time.Minute),
+				ProjectID:  "1",
+				Level:      "error",
+				Service:    "worker",
+				Title:      "queue timeout",
+				RawPayload: []byte(`{"message":"queue timeout"}`),
+			},
+		},
+	}))
+	require.NoError(t, store.Flush(ctx))
+
+	// Missing issue group fails with ErrNotFound.
+	_, err := store.CreateIssueGitHubLink(ctx, model.IssueGitHubLink{
+		GroupID:     "grp-does-not-exist",
+		Repo:        "cafecito-games/observe",
+		IssueNumber: 1,
+		HTMLURL:     "https://github.com/cafecito-games/observe/issues/1",
+		Title:       "Missing",
+	}, false)
+	require.ErrorIs(t, err, ErrNotFound)
+
+	// Unlinked issues omit GitHubIssues.
+	listedBefore, err := store.ListIssues(ctx, model.IssueQuery{Project: "1"})
+	require.NoError(t, err)
+	require.Len(t, listedBefore, 2)
+	assert.Nil(t, listedBefore[0].GitHubIssues)
+	assert.Nil(t, listedBefore[1].GitHubIssues)
+
+	// Concurrent CreateIssueGitHubLink with allowDuplicate=false permits exactly one winner.
+	const workers = 8
+	var (
+		wg          sync.WaitGroup
+		mu          sync.Mutex
+		successes   []model.IssueGitHubLink
+		conflictErr int
+	)
+	for index := range workers {
+		wg.Add(1)
+		go func(issueNum int64) {
+			defer wg.Done()
+			saved, createErr := store.CreateIssueGitHubLink(ctx, model.IssueGitHubLink{
+				GroupID:        "grp-1",
+				Repo:           "cafecito-games/observe",
+				IssueNumber:    issueNum,
+				HTMLURL:        fmt.Sprintf("https://github.com/cafecito-games/observe/issues/%d", issueNum),
+				Title:          "Concurrent link",
+				CreatedByLogin: "octocat",
+				CreatedAt:      now.Add(time.Duration(issueNum) * time.Second),
+			}, false)
+			mu.Lock()
+			defer mu.Unlock()
+			if createErr == nil {
+				successes = append(successes, saved)
+				return
+			}
+			var existsErr *IssueGitHubLinkExistsError
+			if errors.As(createErr, &existsErr) && errors.Is(createErr, ErrIssueGitHubLinkExists) {
+				conflictErr++
+				assert.Equal(t, "grp-1", existsErr.Existing.GroupID)
+			}
+		}(int64(index + 1))
+	}
+	wg.Wait()
+	require.Len(t, successes, 1)
+	assert.Equal(t, workers-1, conflictErr)
+	firstLink := successes[0]
+
+	// allowDuplicate=true appends a second link ordered chronologically.
+	secondLink, err := store.CreateIssueGitHubLink(ctx, model.IssueGitHubLink{
+		GroupID:        "grp-1",
+		Repo:           "cafecito-games/observe",
+		IssueNumber:    99,
+		HTMLURL:        "https://github.com/cafecito-games/observe/issues/99",
+		Title:          "Follow-up issue",
+		CreatedByLogin: "observe-bot",
+		CreatedAt:      now.Add(10 * time.Minute),
+	}, true)
+	require.NoError(t, err)
+	assert.Greater(t, secondLink.ID, firstLink.ID)
+
+	// ListIssueGitHubLinks returns links ordered chronologically.
+	links, err := store.ListIssueGitHubLinks(ctx, "grp-1")
+	require.NoError(t, err)
+	require.Len(t, links, 2)
+	assert.Equal(t, firstLink.IssueNumber, links[0].IssueNumber)
+	assert.Equal(t, int64(99), links[1].IssueNumber)
+	assert.Equal(t, "observe-bot", links[1].CreatedByLogin)
+
+	// ListIssues batch-loads links onto matching groups only.
+	listedAfter, err := store.ListIssues(ctx, model.IssueQuery{Project: "1"})
+	require.NoError(t, err)
+	require.Len(t, listedAfter, 2)
+	byGroup := map[string]model.IssueGroup{}
+	for _, issue := range listedAfter {
+		byGroup[issue.GroupID] = issue
+	}
+	require.Len(t, byGroup["grp-1"].GitHubIssues, 2)
+	assert.Nil(t, byGroup["grp-2"].GitHubIssues)
+
+	// GetIssue and UpdateIssueStatus also surface GitHubIssues.
+	detail, err := store.GetIssue(ctx, "grp-1", 10)
+	require.NoError(t, err)
+	require.Len(t, detail.Issue.GitHubIssues, 2)
+	assert.Equal(t, int64(99), detail.Issue.GitHubIssues[1].IssueNumber)
+
+	updated, err := store.UpdateIssueStatus(ctx, "grp-1", model.IssueStatusResolved)
+	require.NoError(t, err)
+	require.Len(t, updated.GitHubIssues, 2)
 }

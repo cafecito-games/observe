@@ -349,6 +349,87 @@ components:
         - size_bytes
         - sha256
       type: object
+    CreateIssueGitHubIssueRequest:
+      additionalProperties: false
+      properties:
+        additional_notes:
+          description: Optional human triage context prepended near the top of the GitHub issue body (scrubbed for secrets).
+          maxLength: 8192
+          type: string
+        allow_duplicate:
+          description: When true, creates a new GitHub issue even if one is already linked to this Observe issue group.
+          type: boolean
+        assignees:
+          description: Optional GitHub issue assignees. When omitted, defaults to the project link's default_assignees; pass an empty array to file with no assignees.
+          items:
+            type: string
+          type: array
+        labels:
+          description: Optional GitHub issue labels. When omitted, defaults to the project link's default_labels; pass an empty array to file with no labels.
+          items:
+            type: string
+          type: array
+        repo:
+          description: Optional target GitHub repository override in owner/name form (defaults to the project's linked repository).
+          type: string
+        title:
+          description: Optional GitHub issue title override (defaults to the diagnostic bundle's suggested title, bounded to 256 characters).
+          maxLength: 256
+          type: string
+      type: object
+    CreateIssueGitHubIssueResponse:
+      additionalProperties: false
+      properties:
+        auth_kind:
+          description: GitHub credential type used to file the issue.
+          enum:
+            - user_oauth
+            - installation
+            - pat
+          type: string
+        created_at:
+          format: date-time
+          type: string
+        created_by_login:
+          type: string
+        group_id:
+          type: string
+        html_url:
+          type: string
+        id:
+          format: int64
+          type: integer
+        issue_number:
+          format: int64
+          type: integer
+        markdown_length:
+          description: Byte length of the rendered diagnostic Markdown body filed to GitHub.
+          format: int64
+          type: integer
+        redactions_applied:
+          description: Number of secret/PII redactions applied to the diagnostic report before filing.
+          format: int64
+          type: integer
+        repo:
+          type: string
+        title:
+          type: string
+        truncated:
+          description: Whether the diagnostic Markdown body was truncated to fit GitHub's size budget.
+          type: boolean
+      required:
+        - auth_kind
+        - truncated
+        - markdown_length
+        - redactions_applied
+        - id
+        - group_id
+        - repo
+        - issue_number
+        - html_url
+        - title
+        - created_at
+      type: object
     DevicePushResponse:
       additionalProperties: false
       properties:
@@ -1310,6 +1391,37 @@ components:
         - sections
         - bundle
       type: object
+    IssueGitHubLink:
+      additionalProperties: false
+      properties:
+        created_at:
+          format: date-time
+          type: string
+        created_by_login:
+          type: string
+        group_id:
+          type: string
+        html_url:
+          type: string
+        id:
+          format: int64
+          type: integer
+        issue_number:
+          format: int64
+          type: integer
+        repo:
+          type: string
+        title:
+          type: string
+      required:
+        - id
+        - group_id
+        - repo
+        - issue_number
+        - html_url
+        - title
+        - created_at
+      type: object
     IssueGroup:
       additionalProperties: false
       properties:
@@ -1321,6 +1433,10 @@ components:
         first_seen:
           format: date-time
           type: string
+        github_issues:
+          items:
+            $ref: "#/components/schemas/IssueGitHubLink"
+          type: array
         group_id:
           type: string
         last_env:
@@ -3597,6 +3713,100 @@ paths:
                 $ref: "#/components/schemas/ErrorModel"
           description: Internal Server Error
       summary: Get agent-ready diagnostic bundle for an issue
+      tags:
+        - Issues
+  /v1/issues/{group_id}/github-issue:
+    post:
+      description: Assembles a scrubbed diagnostic Markdown report for the issue group, files a GitHub issue via the connected GitHub App (or headless PAT fallback), and persists the Observe-to-GitHub link in meta.db.
+      operationId: createIssueGitHubIssue
+      parameters:
+        - description: Fingerprinted issue group identifier.
+          in: path
+          name: group_id
+          required: true
+          schema:
+            description: Fingerprinted issue group identifier.
+            minLength: 1
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateIssueGitHubIssueRequest"
+      responses:
+        "201":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CreateIssueGitHubIssueResponse"
+          description: Created
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Bad Request
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unauthorized
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Forbidden
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Not Found
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Conflict
+        "413":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Request Entity Too Large
+        "415":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unsupported Media Type
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unprocessable Entity
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Too Many Requests
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Internal Server Error
+        "502":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Bad Gateway
+      summary: File a GitHub issue for an Observe issue
       tags:
         - Issues
   /v1/logs:

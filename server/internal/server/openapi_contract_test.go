@@ -952,7 +952,7 @@ func TestOpenAPISpecUpToDate(t *testing.T) {
 			}
 		}
 	}
-	assert.Len(t, operationIDs, 38, "expected all 38 Huma Query API operations in api/openapi.yaml")
+	assert.Len(t, operationIDs, 39, "expected all 39 Huma Query API operations in api/openapi.yaml")
 
 	verifyAllRefsResolve(t, parsedDocument, parsedDocument, "$")
 }
@@ -1903,6 +1903,7 @@ func TestOpenAPIContractLiveResponses(t *testing.T) {
 		assertJSONContract(t, "empty", http.MethodGet, "/v1/projects/{project}/github", emptyBaseURL, "/v1/projects/1/github", emptyToken, nil, http.StatusNotFound)
 		assertJSONContract(t, "empty", http.MethodDelete, "/v1/projects/{project}/github", emptyBaseURL, "/v1/projects/1/github", emptyToken, nil, http.StatusNotFound)
 		assertJSONContract(t, "empty", http.MethodPut, "/v1/projects/{project}/github", emptyBaseURL, "/v1/projects/1/github", emptyToken, []byte(`{"repo":"cafecito-games/observe"}`), http.StatusNotFound)
+		assertJSONContract(t, "empty", http.MethodPost, "/v1/issues/{group_id}/github-issue", emptyBaseURL, "/v1/issues/nonexistent-group/github-issue", emptyToken, nil, http.StatusNotFound)
 
 		// Populated server: manifest bootstrap -> OAuth connect -> status -> repositories -> project link CRUD -> disconnect.
 		manifestHeaders, manifestBody := assertJSONContractWithHeaders(t, "populated", http.MethodPost, "/v1/integrations/github/manifest/start", populated.queryBaseURL, "/v1/integrations/github/manifest/start", populated.adminToken, "application/json", []byte(`{"app_name":"Observe Contract"}`), http.StatusCreated)
@@ -1948,6 +1949,47 @@ func TestOpenAPIContractLiveResponses(t *testing.T) {
 		var fetchedLink model.ProjectGitHubLink
 		require.NoError(t, json.Unmarshal(getLinkBody, &fetchedLink))
 		assert.Equal(t, "cafecito-games/observe", fetchedLink.Repo)
+
+		// File a GitHub issue for populated.groupID, verify duplicate 409, and verify github_issues on GET /v1/issues and GET /v1/issues/{group_id}.
+		filePath := "/v1/issues/" + url.PathEscape(populated.groupID) + "/github-issue"
+		filedBody := assertJSONContract(t, "populated", http.MethodPost, "/v1/issues/{group_id}/github-issue", populated.queryBaseURL, filePath, populated.queryToken, []byte(`{"additional_notes":"Contract filing check"}`), http.StatusCreated)
+		var filedResp model.CreateIssueGitHubIssueResponse
+		require.NoError(t, json.Unmarshal(filedBody, &filedResp))
+		assert.Equal(t, populated.groupID, filedResp.GroupID)
+		assert.Equal(t, "cafecito-games/observe", filedResp.Repo)
+		assert.Positive(t, filedResp.IssueNumber)
+		assert.NotEmpty(t, filedResp.HTMLURL)
+		assert.Equal(t, model.GitHubFilingAuthUserOAuth, filedResp.AuthKind)
+
+		assertJSONContract(t, "error-409-duplicate", http.MethodPost, "/v1/issues/{group_id}/github-issue", populated.queryBaseURL, filePath, populated.queryToken, nil, http.StatusConflict)
+		assertJSONContract(t, "error-400-bad-repo", http.MethodPost, "/v1/issues/{group_id}/github-issue", populated.queryBaseURL, filePath, populated.queryToken, []byte(`{"repo":"invalid"}`), http.StatusBadRequest)
+		assertJSONContract(t, "error-401", http.MethodPost, "/v1/issues/{group_id}/github-issue", populated.queryBaseURL, filePath, "", nil, http.StatusUnauthorized)
+		assertJSONContract(t, "error-403-missing-grants", http.MethodPost, "/v1/issues/{group_id}/github-issue", populated.queryBaseURL, filePath, populated.queryOnlyDeviceToken, nil, http.StatusForbidden)
+		assertJSONContract(t, "error-404", http.MethodPost, "/v1/issues/{group_id}/github-issue", populated.queryBaseURL, "/v1/issues/does-not-exist/github-issue", populated.queryToken, nil, http.StatusNotFound)
+		assertJSONContract(t, "error-413", http.MethodPost, "/v1/issues/{group_id}/github-issue", populated.queryBaseURL, filePath, populated.queryToken, bytes.Repeat([]byte(" "), maxQueryPatchBodyBytes+1), http.StatusRequestEntityTooLarge)
+		assertJSONContract(t, "error-422-ungranted-repo", http.MethodPost, "/v1/issues/{group_id}/github-issue", populated.queryBaseURL, filePath, populated.queryToken, []byte(`{"repo":"evil/ungranted","allow_duplicate":true}`), http.StatusUnprocessableEntity)
+
+		// Validate IssueGroup schema with non-empty github_issues on list and detail endpoints.
+		linkedListBody := assertJSONContract(t, "populated-with-github-links", http.MethodGet, "/v1/issues", populated.queryBaseURL, "/v1/issues?project=game-server", populated.queryToken, nil, http.StatusOK)
+		var linkedList issueListResponse
+		require.NoError(t, json.Unmarshal(linkedListBody, &linkedList))
+		require.NotEmpty(t, linkedList.Issues)
+		var foundLinkedInList bool
+		for _, item := range linkedList.Issues {
+			if item.GroupID == populated.groupID {
+				require.Len(t, item.GitHubIssues, 1)
+				assert.Equal(t, filedResp.HTMLURL, item.GitHubIssues[0].HTMLURL)
+				foundLinkedInList = true
+				break
+			}
+		}
+		assert.True(t, foundLinkedInList, "expected populated.groupID in GET /v1/issues response with github_issues")
+
+		linkedDetailBody := assertJSONContract(t, "populated-with-github-links", http.MethodGet, "/v1/issues/{group_id}", populated.queryBaseURL, "/v1/issues/"+url.PathEscape(populated.groupID), populated.queryToken, nil, http.StatusOK)
+		var linkedDetail model.IssueDetail
+		require.NoError(t, json.Unmarshal(linkedDetailBody, &linkedDetail))
+		require.Len(t, linkedDetail.Issue.GitHubIssues, 1)
+		assert.Equal(t, filedResp.HTMLURL, linkedDetail.Issue.GitHubIssues[0].HTMLURL)
 
 		assertJSONContract(t, "populated", http.MethodDelete, "/v1/projects/{project}/github", populated.queryBaseURL, "/v1/projects/game-server/github", populated.queryToken, nil, http.StatusOK)
 		assertJSONContract(t, "populated", http.MethodDelete, "/v1/integrations/github/connection", populated.queryBaseURL, "/v1/integrations/github/connection", populated.queryToken, nil, http.StatusOK)

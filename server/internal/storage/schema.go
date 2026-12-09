@@ -170,6 +170,19 @@ CREATE TABLE IF NOT EXISTS project_github_links (
     default_assignees_json TEXT NOT NULL DEFAULT '[]',
     updated_at             INTEGER NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS issue_github_links (
+    id               INTEGER PRIMARY KEY AUTOINCREMENT,
+    group_id         TEXT NOT NULL,
+    repo             TEXT NOT NULL,
+    issue_number     INTEGER NOT NULL,
+    html_url         TEXT NOT NULL,
+    title            TEXT NOT NULL,
+    created_by_login TEXT NOT NULL DEFAULT '',
+    created_at       INTEGER NOT NULL,
+    UNIQUE(group_id, repo, issue_number)
+);
+CREATE INDEX IF NOT EXISTS idx_issue_github_links_group ON issue_github_links(group_id, created_at ASC, id ASC);
 `
 
 const partitionSchemaSQL = `
