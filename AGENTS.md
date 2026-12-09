@@ -4,6 +4,7 @@
 
 Observe is a polyglot monorepo with five Go modules wired together via `go.work` (`./cli`, `./scout`, `./sdk/go`, `./server`, and `./symbolic`), plus an OpenAPI contract in `api/` and a native Swift 6 iOS client in `ios/`:
 
+- `.github/scripts/` holds the release pipeline's shell steps (`create-release-tag.sh`, `resolve-release-metadata.sh`, `publish-sdk-tag.sh`), kept out of the workflow YAML so they can be shellchecked and run locally. The tag-pushing ones take `--dry-run`.
 - `api/` holds the language-neutral OpenAPI 3.1 specification (`openapi.yaml`), generated from `server/cmd/openapi-gen` and consumed by `ios/` via symlink.
 - `sdk/go/` (`github.com/cafecito-games/observe/sdk/go`, tagged `sdk/go/vX.Y.Z`) is the first-party Go SDK with no third-party runtime dependencies (`testify` is test-only):
   - Root package (`package observe`) emits metrics, structured logs, errors, and traces (`slogobserve`, `observehttp`, `observetest`), confining the envelope wire format to its internal `wire` package.
@@ -39,13 +40,14 @@ Observe is a polyglot monorepo with five Go modules wired together via `go.work`
 
 ## Build, Test, and Development Commands
 
-Use Go 1.26 or later, Task, and golangci-lint v2. Run these commands from the repository root.
+Use Go 1.26 or later, Task, golangci-lint v2, and shellcheck. Run these commands from the repository root.
 
-- `task ci` runs OpenAPI drift checks, formatting checks, module tidiness, copyright header checks, vet, lint, `govulncheck`, race tests, `CGO_ENABLED=0` builds, and the `GOWORK=off` release-order gate across `sdk/go`, `server`, `cli`, `scout`, and `symbolic`.
+- `task ci` runs OpenAPI drift checks, formatting checks, module tidiness, copyright header checks, vet, lint, shell lint, `govulncheck`, race tests, `CGO_ENABLED=0` builds, and the `GOWORK=off` release-order gate across `sdk/go`, `server`, `cli`, `scout`, and `symbolic`.
 - `task build` compiles all Go modules with `CGO_ENABLED=0` (`sdk:go:build`, `server:build`, `cli:build`, `scout:build`, `symbolic:build`).
 - `task test` runs the full test suite without caching; `task test:race` runs with `-race`.
 - `task format` formats Go files and tidies module dependencies.
 - `task header:fix` adds missing MIT copyright headers (`Copyright (c) 2026 Cafecito Games LLC` / `SPDX-License-Identifier: MIT`).
+- `task lint:shell` runs shellcheck over every tracked `*.sh` file, including `.github/scripts/`.
 - `task openapi` regenerates `api/openapi.yaml`; `task openapi:check` verifies it matches the server handlers.
 - `task check:release-order` verifies `server/go.mod`, `cli/go.mod`, `scout/go.mod`, and `symbolic/go.mod` contain no `replace` directives and build cleanly with `GOWORK=off`.
 - `task sdk:integration`, `task scout:integration`, and `task alerts:integration` run the black-box round trips against a live server.
@@ -58,8 +60,9 @@ Releases run through the `Release` GitHub Actions workflow (`workflow_dispatch` 
 
 - `vX.Y.Z` is the umbrella release tag that drives GoReleaser (binaries, Docker images, Homebrew tap) and the GitHub release.
 - `sdk/go/vX.Y.Z` is the nested module tag the workflow pushes for the same commit, so `go get github.com/cafecito-games/observe/sdk/go@vX.Y.Z` resolves. It is the only module tag the workflow creates; `server`, `cli`, `scout`, and `symbolic` ship as binaries and are consumed internally through pseudo-versions.
+- The workflow's logic lives in `.github/scripts/`, not inline in `release.yml`. `create-release-tag.sh <increment> --dry-run` reports the version a dispatch would pick without tagging anything, and `publish-sdk-tag.sh <tag> <commit> --dry-run` reports the module tag it would push.
 - Module tags are immutable once `proxy.golang.org` and `sum.golang.org` have cached a version, so a version claimed by any release-shaped tag is never reissued: the workflow raises its version floor above every existing `v*` and `sdk/go/v*` tag that is not on the release commit, and skips a candidate whose tags already point elsewhere. A hand-made tag therefore permanently burns that version.
 
 ## Coding Style and Naming
 
-Use tabs for Go indentation and standard Go naming. Use MixedCaps for identifiers, avoid uncommon abbreviations in variable names, and document exported symbols in `sdk/go/`. Every Go file must begin with the standard Cafecito Games LLC MIT license header. Keep all runtime code `CGO_ENABLED=0` pure Go. Never add `replace` directives to any `go.mod` file. Swift files in `ios/` use 4-space indentation (`swift format`), Swift 6 strict concurrency as an error, Swift Testing (`import Testing`), and the same MIT copyright header enforced by `task ios:lint` (after `// swift-tools-version: 6.0` in `ios/Package.swift`).
+Use tabs for Go indentation and standard Go naming. Use MixedCaps for identifiers, avoid uncommon abbreviations in variable names, and document exported symbols in `sdk/go/`. Every Go file must begin with the standard Cafecito Games LLC MIT license header. Keep all runtime code `CGO_ENABLED=0` pure Go. Never add `replace` directives to any `go.mod` file. Shell scripts use `#!/usr/bin/env bash`, `set -euo pipefail`, 4-space indentation, and the same MIT header, and must pass `task lint:shell`. Swift files in `ios/` use 4-space indentation (`swift format`), Swift 6 strict concurrency as an error, Swift Testing (`import Testing`), and the same MIT copyright header enforced by `task ios:lint` (after `// swift-tools-version: 6.0` in `ios/Package.swift`).

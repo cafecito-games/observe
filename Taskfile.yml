@@ -105,6 +105,16 @@ tasks:
       - task: scout:lint
       - task: symbolic:lint
 
+  lint:shell:
+    desc: Run shellcheck across the repository's shell scripts
+    cmds:
+      - |
+        if ! command -v shellcheck >/dev/null 2>&1; then
+          echo "shellcheck is required: brew install shellcheck (apt: shellcheck)" >&2
+          exit 1
+        fi
+        git ls-files '*.sh' | xargs shellcheck --
+
   format:
     desc: Format Go source files and tidy go.mod across all Go modules
     cmds:
@@ -166,6 +176,7 @@ tasks:
       - task: header:check
       - task: vet
       - task: lint
+      - task: lint:shell
       - task: vulncheck
       - task: test:race
       - task: build
