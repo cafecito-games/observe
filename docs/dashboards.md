@@ -145,10 +145,10 @@ sections:
             agg: p99
             step: 1m                # optional; bucket step duration override (default: server/client auto)
             span: 8                 # optional; columns out of 12 (default: even split of remaining columns)
-            threshold:              # optional; horizontal reference line (op and value required; label optional)
+            threshold:              # optional; horizontal reference line (op required; value defaults to 0; label optional)
               op: ">"               # > | >= | < | <= | ==
-              value: 800
-              label: SLO
+              value: 800            # optional; finite numeric threshold (default: 0)
+              label: SLO            # optional; label displayed beside the threshold line (default: none)
 
           - type: alert_list
             title: Firing
@@ -340,7 +340,7 @@ numbers. If both `warn_above` and `critical_above` are set, `critical_above >= w
 | Field | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
 | `op` | `string` | Yes | — | Comparison operator: `>`, `>=`, `<`, `<=`, or `==`. |
-| `value` | `float` | Yes | — | Finite numeric threshold value. |
+| `value` | `float` | No | `0` | Finite numeric threshold value (defaults to `0` when omitted). |
 | `label` | `string` | No | none | Optional label shown beside the horizontal threshold line. |
 
 ---
