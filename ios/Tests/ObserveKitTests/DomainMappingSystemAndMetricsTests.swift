@@ -221,8 +221,8 @@ private enum SystemMetricsFixtures {
           "metrics_ingested": 500, "logs_ingested": 300, "events_ingested": 15,
           "attachments_stored": 4, "feedback_ingested": 3, "transactions_stored": 20,
           "sessions_ingested": 40, "sdk_discarded_events": 1, "unknown_items": 0,
-          "dropped_on_backpressure": 0, "queue_depth": 5, "series_count": 42,
-          "total_disk_bytes": 1048576,
+          "dropped_on_backpressure": 0, "queue_depth": 5, "ingest_inflight_bytes": 2048,
+          "ingest_queued_bytes": 1024, "series_count": 42, "total_disk_bytes": 1048576,
           "partitions": [
             {"day": "2026-12-07", "path": "/var/lib/observe/2026-12-07.db",
              "size_bytes": 65536, "sealed": true, "archived": false}
@@ -236,8 +236,8 @@ private enum SystemMetricsFixtures {
           "metrics_ingested": 0, "logs_ingested": 0, "events_ingested": 0,
           "attachments_stored": 0, "feedback_ingested": 0, "transactions_stored": 0,
           "sessions_ingested": 0, "sdk_discarded_events": 0, "unknown_items": 0,
-          "dropped_on_backpressure": 0, "queue_depth": 0, "series_count": 0,
-          "total_disk_bytes": 0, "partitions": []
+          "dropped_on_backpressure": 0, "queue_depth": 0, "ingest_inflight_bytes": 0,
+          "ingest_queued_bytes": 0, "series_count": 0, "total_disk_bytes": 0, "partitions": []
         }
         """
 
@@ -247,8 +247,8 @@ private enum SystemMetricsFixtures {
           "metrics_ingested": 0, "logs_ingested": 0, "events_ingested": 0,
           "attachments_stored": 0, "feedback_ingested": 0, "transactions_stored": 0,
           "sessions_ingested": 0, "sdk_discarded_events": 0, "unknown_items": 0,
-          "dropped_on_backpressure": 0, "queue_depth": -1, "series_count": 0,
-          "total_disk_bytes": 0, "partitions": []
+          "dropped_on_backpressure": 0, "queue_depth": -1, "ingest_inflight_bytes": 0,
+          "ingest_queued_bytes": 0, "series_count": 0, "total_disk_bytes": 0, "partitions": []
         }
         """
 
@@ -258,8 +258,8 @@ private enum SystemMetricsFixtures {
           "metrics_ingested": 0, "logs_ingested": 0, "events_ingested": 0,
           "attachments_stored": 0, "feedback_ingested": 0, "transactions_stored": 0,
           "sessions_ingested": 0, "sdk_discarded_events": 0, "unknown_items": 0,
-          "dropped_on_backpressure": 0, "queue_depth": 0, "series_count": 0,
-          "total_disk_bytes": 0,
+          "dropped_on_backpressure": 0, "queue_depth": 0, "ingest_inflight_bytes": 0,
+          "ingest_queued_bytes": 0, "series_count": 0, "total_disk_bytes": 0,
           "partitions": [{"day": " ", "path": "/tmp/a.db", "size_bytes": 1, "sealed": false, "archived": false}]
         }
         """
