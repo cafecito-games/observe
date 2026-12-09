@@ -503,6 +503,7 @@ func (s *Server) registerQueryHumaOperations(api huma.API) {
 	}, s.humaGetAlerts)
 
 	s.registerAlertHumaOperations(api)
+	s.registerDashboardHumaOperations(api)
 	s.registerDeviceHumaOperations(api)
 	s.registerGitHubHumaOperations(api)
 	s.registerDebugFileHumaOperations(api)

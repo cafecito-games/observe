@@ -201,6 +201,15 @@ CREATE TABLE IF NOT EXISTS debug_files (
     uploaded_at_ns    INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_debug_files_project ON debug_files(project_id, uploaded_at_ns DESC);
+
+CREATE TABLE IF NOT EXISTS dashboards (
+    name       TEXT PRIMARY KEY,
+    document   TEXT NOT NULL,
+    revision   INTEGER NOT NULL,
+    created_at TIMESTAMP NOT NULL,
+    updated_at TIMESTAMP NOT NULL,
+    updated_by TEXT NOT NULL DEFAULT ''
+);
 `
 
 const partitionSchemaSQL = `

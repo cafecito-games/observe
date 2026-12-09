@@ -986,7 +986,7 @@ func TestOpenAPISpecUpToDate(t *testing.T) {
 			}
 		}
 	}
-	assert.Len(t, operationIDs, 45, "expected all 45 Huma Query API operations in api/openapi.yaml")
+	assert.Len(t, operationIDs, 49, "expected all 49 Huma Query API operations in api/openapi.yaml")
 
 	verifyAllRefsResolve(t, parsedDocument, parsedDocument, "$")
 }
@@ -2116,6 +2116,100 @@ func TestOpenAPIContractLiveResponses(t *testing.T) {
 		var popResym model.ResymbolicateEventsResult
 		require.NoError(t, json.Unmarshal(popResymBody, &popResym))
 		assert.Empty(t, popResym.AbandonedGroups)
+	})
+
+	t.Run("Dashboards CRUD endpoints", func(t *testing.T) {
+		boardPayload := []byte(`{
+			"document": {
+				"version": 1,
+				"dashboard": "contract-board",
+				"title": "Contract Board",
+				"project": "game-server",
+				"sections": [
+					{
+						"id": "overview",
+						"title": "Overview",
+						"rows": [
+							{
+								"height": "compact",
+								"widgets": [
+									{"type": "note", "title": "Intro", "markdown": "Hello contract"}
+								]
+							}
+						]
+					}
+				]
+			}
+		}`)
+
+		// PUT create (populated) and dry_run preview (empty).
+		putBody := assertJSONContract(t, "populated", http.MethodPut, "/v1/dashboards/{name}", populated.queryBaseURL, "/v1/dashboards/contract-board", populated.adminToken, boardPayload, http.StatusOK)
+		var putResp dashboardPutResponse
+		require.NoError(t, json.Unmarshal(putBody, &putResp))
+		assert.Equal(t, "contract-board", putResp.Name)
+		assert.Equal(t, int64(1), putResp.Revision)
+		assert.False(t, putResp.DryRun)
+		assert.Equal(t, []string{"overview"}, putResp.Diff.SectionsAdded)
+
+		emptyPutBody := assertJSONContract(t, "empty", http.MethodPut, "/v1/dashboards/{name}", emptyBaseURL, "/v1/dashboards/contract-board?dry_run=true", emptyToken, boardPayload, http.StatusOK)
+		var emptyPutResp dashboardPutResponse
+		require.NoError(t, json.Unmarshal(emptyPutBody, &emptyPutResp))
+		assert.True(t, emptyPutResp.DryRun)
+
+		// PUT error responses matching OpenAPI schemas (400, 401, 403, 409, 413, 415, 422).
+		assertJSONContract(t, "error-400-invalid-name", http.MethodPut, "/v1/dashboards/{name}", populated.queryBaseURL, "/v1/dashboards/Invalid_Name", populated.adminToken, boardPayload, http.StatusBadRequest)
+		assertJSONContract(t, "error-400-name-mismatch", http.MethodPut, "/v1/dashboards/{name}", populated.queryBaseURL, "/v1/dashboards/other-board", populated.adminToken, boardPayload, http.StatusBadRequest)
+		assertJSONContract(t, "error-400-version-too-high", http.MethodPut, "/v1/dashboards/{name}", populated.queryBaseURL, "/v1/dashboards/contract-board", populated.adminToken, []byte(`{"document":{"version":99,"dashboard":"contract-board","title":"Future","sections":[]}}`), http.StatusBadRequest)
+		assertJSONContract(t, "error-401", http.MethodPut, "/v1/dashboards/{name}", populated.queryBaseURL, "/v1/dashboards/contract-board", "", boardPayload, http.StatusUnauthorized)
+		assertJSONContract(t, "error-403", http.MethodPut, "/v1/dashboards/{name}", populated.queryBaseURL, "/v1/dashboards/contract-board", populated.pushOnlyDeviceToken, boardPayload, http.StatusForbidden)
+		conflictBody := assertJSONContract(t, "error-409", http.MethodPut, "/v1/dashboards/{name}", populated.queryBaseURL, "/v1/dashboards/contract-board", populated.adminToken, boardPayload, http.StatusConflict)
+		var conflictProblem dashboardConflictProblem
+		require.NoError(t, json.Unmarshal(conflictBody, &conflictProblem))
+		assert.Equal(t, int64(1), conflictProblem.Revision)
+		assert.Equal(t, "admin", conflictProblem.UpdatedBy)
+		assertJSONContract(t, "error-413", http.MethodPut, "/v1/dashboards/{name}", populated.queryBaseURL, "/v1/dashboards/contract-board", populated.adminToken, bytes.Repeat([]byte(" "), maxQueryPatchBodyBytes+1), http.StatusRequestEntityTooLarge)
+		assertJSONContractWithHeaders(t, "error-415", http.MethodPut, "/v1/dashboards/{name}", populated.queryBaseURL, "/v1/dashboards/contract-board", populated.adminToken, "text/plain", boardPayload, http.StatusUnsupportedMediaType)
+		validationBody := assertJSONContract(t, "error-422", http.MethodPut, "/v1/dashboards/{name}", populated.queryBaseURL, "/v1/dashboards/contract-board", populated.adminToken, []byte(`{"document":{"version":1,"dashboard":"contract-board","title":"","sections":[]}}`), http.StatusUnprocessableEntity)
+		var validationProblem dashboardValidationProblem
+		require.NoError(t, json.Unmarshal(validationBody, &validationProblem))
+		assert.NotEmpty(t, validationProblem.ValidationErrors)
+
+		// GET /v1/dashboards (populated & empty).
+		listBody := assertJSONContract(t, "populated", http.MethodGet, "/v1/dashboards", populated.queryBaseURL, "/v1/dashboards", populated.queryToken, nil, http.StatusOK)
+		var listResp dashboardListResponse
+		require.NoError(t, json.Unmarshal(listBody, &listResp))
+		require.Len(t, listResp.Dashboards, 1)
+		assert.Equal(t, "contract-board", listResp.Dashboards[0].Name)
+		assert.Equal(t, 1, listResp.Dashboards[0].WidgetCount)
+
+		emptyListBody := assertJSONContract(t, "empty", http.MethodGet, "/v1/dashboards", emptyBaseURL, "/v1/dashboards", emptyToken, nil, http.StatusOK)
+		var emptyListResp dashboardListResponse
+		require.NoError(t, json.Unmarshal(emptyListBody, &emptyListResp))
+		assert.Empty(t, emptyListResp.Dashboards)
+		assertJSONContract(t, "error-401", http.MethodGet, "/v1/dashboards", populated.queryBaseURL, "/v1/dashboards", "", nil, http.StatusUnauthorized)
+		assertJSONContract(t, "error-403", http.MethodGet, "/v1/dashboards", populated.queryBaseURL, "/v1/dashboards", populated.pushOnlyDeviceToken, nil, http.StatusForbidden)
+
+		// GET /v1/dashboards/{name} (populated & empty/404).
+		getBody := assertJSONContract(t, "populated", http.MethodGet, "/v1/dashboards/{name}", populated.queryBaseURL, "/v1/dashboards/contract-board", populated.queryToken, nil, http.StatusOK)
+		var getResp dashboardRecord
+		require.NoError(t, json.Unmarshal(getBody, &getResp))
+		assert.Equal(t, "contract-board", getResp.Name)
+		assert.Equal(t, int64(1), getResp.Revision)
+		assertJSONContract(t, "empty", http.MethodGet, "/v1/dashboards/{name}", emptyBaseURL, "/v1/dashboards/missing-board", emptyToken, nil, http.StatusNotFound)
+		assertJSONContract(t, "error-400", http.MethodGet, "/v1/dashboards/{name}", populated.queryBaseURL, "/v1/dashboards/Invalid_Name", populated.queryToken, nil, http.StatusBadRequest)
+		assertJSONContract(t, "error-401", http.MethodGet, "/v1/dashboards/{name}", populated.queryBaseURL, "/v1/dashboards/contract-board", "", nil, http.StatusUnauthorized)
+		assertJSONContract(t, "error-403", http.MethodGet, "/v1/dashboards/{name}", populated.queryBaseURL, "/v1/dashboards/contract-board", populated.pushOnlyDeviceToken, nil, http.StatusForbidden)
+
+		// DELETE /v1/dashboards/{name} (populated & empty/404).
+		delBody := assertJSONContract(t, "populated", http.MethodDelete, "/v1/dashboards/{name}", populated.queryBaseURL, "/v1/dashboards/contract-board", populated.adminToken, nil, http.StatusOK)
+		var delResp dashboardDeleteResponse
+		require.NoError(t, json.Unmarshal(delBody, &delResp))
+		assert.Equal(t, "contract-board", delResp.Name)
+		assert.True(t, delResp.Deleted)
+		assertJSONContract(t, "empty", http.MethodDelete, "/v1/dashboards/{name}", emptyBaseURL, "/v1/dashboards/missing-board", emptyToken, nil, http.StatusNotFound)
+		assertJSONContract(t, "error-400", http.MethodDelete, "/v1/dashboards/{name}", populated.queryBaseURL, "/v1/dashboards/Invalid_Name", populated.adminToken, nil, http.StatusBadRequest)
+		assertJSONContract(t, "error-401", http.MethodDelete, "/v1/dashboards/{name}", populated.queryBaseURL, "/v1/dashboards/contract-board", "", nil, http.StatusUnauthorized)
+		assertJSONContract(t, "error-403", http.MethodDelete, "/v1/dashboards/{name}", populated.queryBaseURL, "/v1/dashboards/contract-board", populated.pushOnlyDeviceToken, nil, http.StatusForbidden)
 	})
 
 	t.Run("every documented OpenAPI operation was validated in both populated and empty shapes", func(t *testing.T) {
