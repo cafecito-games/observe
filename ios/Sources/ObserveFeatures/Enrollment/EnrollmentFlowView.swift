@@ -35,6 +35,12 @@ public struct EnrollmentFlowView: View {
                     bannerGuidance: bannerGuidance,
                     onCancel: onCancel
                 )
+            case .linkConfirmation:
+                EnrollmentLinkConfirmationView(
+                    store: store,
+                    bannerGuidance: bannerGuidance,
+                    onCancel: onCancel
+                )
             case .manualEntry:
                 ManualEnrollView(store: store)
             case .confirmed(let summary):
@@ -51,6 +57,11 @@ public struct EnrollmentFlowView: View {
         }
         .task {
             await store.onAppear()
+        }
+        .task(id: store.step) {
+            if store.step == .scanner {
+                await store.resolveCameraAuthorization()
+            }
         }
     }
 }

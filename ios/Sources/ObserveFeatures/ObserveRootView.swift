@@ -145,6 +145,9 @@ public struct ObserveRootView: View {
                 storageUnavailableView(message: storageError ?? "Unknown storage error.")
             }
         }
+        .onOpenURL { url in
+            _ = shellStore?.handleIncomingURL(url)
+        }
     }
 
     private func storageUnavailableView(message: String) -> some View {

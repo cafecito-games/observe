@@ -126,7 +126,7 @@ func TestEnrollQRProfileLabelAndPayload(t *testing.T) {
 	assert.Contains(t, stdout, certFingerprint)
 	assert.Contains(t, stdout, "Label:        prod")
 
-	expectedPayload := buildEnrollPayload(advertisedURL, mintedCode, certFingerprint)
+	expectedPayload := buildEnrollPayload(advertisedURL, mintedCode, certFingerprint, "prod")
 	parsedPayload, err := url.Parse(expectedPayload)
 	require.NoError(t, err)
 	assert.Equal(t, "observe", parsedPayload.Scheme)
@@ -134,6 +134,7 @@ func TestEnrollQRProfileLabelAndPayload(t *testing.T) {
 	assert.Equal(t, advertisedURL, parsedPayload.Query().Get("url"))
 	assert.Equal(t, mintedCode, parsedPayload.Query().Get("code"))
 	assert.Equal(t, certFingerprint, parsedPayload.Query().Get("fp"))
+	assert.Equal(t, "prod", parsedPayload.Query().Get("label"))
 
 	expectedQR, err := qr.EncodeString(expectedPayload, qr.LevelM)
 	require.NoError(t, err)
@@ -189,6 +190,7 @@ func TestEnrollQRProfileLabelAndPayload(t *testing.T) {
 		flagNames = append(flagNames, flag.Name)
 	}
 	assert.Contains(t, flagNames, "qr")
+	assert.Contains(t, flagNames, "link")
 	assert.Contains(t, flagNames, "advertise-url")
 	assert.Contains(t, flagNames, "no-wait")
 	assert.Contains(t, flagNames, "label")
@@ -249,6 +251,7 @@ func TestEnrollJSONOutputAndNoCodeLogging(t *testing.T) {
 	assert.Equal(t, "https://observe.example.com:8443", out.AdvertisedURL)
 	assert.Equal(t, certFingerprint, out.CertFingerprint)
 	assert.Equal(t, "ops", out.Label)
+	assert.Equal(t, buildEnrollPayload("https://observe.example.com:8443", mintedCode, certFingerprint, "ops"), out.EnrollURL)
 	assert.Equal(t, client.DefaultDeviceGrants(), out.Grants)
 	assert.True(t, expires.Equal(out.ExpiresAt))
 }
@@ -815,7 +818,87 @@ func TestEnrollPlainOutputEnvProfileAndBareArrayDevices(t *testing.T) {
 	assert.Empty(t, stderr)
 	assert.Equal(t, "prod", seenLabel)
 	assert.Contains(t, stdout, "Code:         plain-code-777")
-	assert.Contains(t, stdout, "Tip: pass --qr")
+	assert.Contains(t, stdout, "Tip: pass --qr for a scannable QR code or --link for an observe://enroll deep link.")
 	assert.Contains(t, stdout, "Field iPad")
 	assert.Contains(t, stdout, "observe devices revoke dev_array_1")
+}
+
+func TestEnrollLinkFlagOutput(t *testing.T) {
+	resetEnrollTestEnv(t)
+
+	const (
+		adminToken      = "link-admin-secret"
+		mintedCode      = "one-time-link-code-884422"
+		certFingerprint = "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+		advertisedURL   = "https://observe.example.com:8443"
+	)
+	now := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost && r.URL.Path == "/v1/enroll" {
+			var req client.EnrollRequest
+			if !assert.NoError(t, json.NewDecoder(r.Body).Decode(&req)) {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			w.WriteHeader(http.StatusCreated)
+			writeJSONResp(w, client.EnrollResponse{
+				Code:            mintedCode,
+				Label:           req.Label,
+				Grants:          client.DefaultDeviceGrants(),
+				CreatedAt:       now,
+				ExpiresAt:       now.Add(5 * time.Minute),
+				ServerURL:       advertisedURL,
+				CertFingerprint: certFingerprint,
+			})
+			return
+		}
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	defer srv.Close()
+
+	t.Run("link flag prints observe deep link with percent-encoded label and 5-minute reminder", func(t *testing.T) {
+		code, stdout, stderr := execCLI(t,
+			"--url", srv.URL,
+			"--admin-token", adminToken,
+			"--log-level", "debug",
+			"--log-format", "json",
+			"enroll",
+			"--link",
+			"--label", "Prod EU",
+			"--no-wait",
+		)
+		require.Equal(t, exitCodeOK, code, "stderr=%s", stderr)
+		assert.NotContains(t, stderr, mintedCode, "enrollment code must never be logged")
+		assert.NotContains(t, stderr, "observe://enroll", "enrollment link must never be logged")
+		assert.NotContains(t, stdout, "█", "--link alone must not render QR blocks")
+
+		expectedLink := buildEnrollPayload(advertisedURL, mintedCode, certFingerprint, "Prod EU")
+		assert.Contains(t, expectedLink, "label=Prod%20EU", "spaces must be RFC 3986 percent-encoded for iOS URLComponents")
+		assert.NotContains(t, expectedLink, "+")
+		assert.Contains(t, stdout, expectedLink)
+		assert.Contains(t, stdout, "single-use enrollment code valid for 5 minutes")
+		assert.NotContains(t, stdout, "Code:         ")
+	})
+
+	t.Run("link and qr flags can be combined", func(t *testing.T) {
+		code, stdout, stderr := execCLI(t,
+			"--url", srv.URL,
+			"--admin-token", adminToken,
+			"enroll",
+			"--qr",
+			"--link",
+			"--no-wait",
+		)
+		require.Equal(t, exitCodeOK, code, "stderr=%s", stderr)
+		assert.Empty(t, stderr)
+
+		expectedLink := buildEnrollPayload(advertisedURL, mintedCode, certFingerprint, "")
+		parsed, err := url.Parse(expectedLink)
+		require.NoError(t, err)
+		assert.Empty(t, parsed.Query().Get("label"))
+		assert.Contains(t, stdout, "Scan with the Observe app:")
+		assert.Contains(t, stdout, expectedLink)
+		assert.Contains(t, stdout, "single-use enrollment code valid for 5 minutes")
+	})
 }

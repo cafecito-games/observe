@@ -14,8 +14,8 @@ import UIKit
 public final class EnrollmentStore {
     public internal(set) var step: EnrollmentStep = .scanner
     public private(set) var cameraAuthorization: CameraAuthorizationStatus = .notDetermined
-    public private(set) var scannedPayload: EnrollmentQRPayload?
-    public private(set) var qrParseError: EnrollmentQRPayloadError?
+    public internal(set) var scannedPayload: EnrollmentQRPayload?
+    public internal(set) var qrParseError: EnrollmentQRPayloadError?
     public internal(set) var claimPhase: Loadable<EnrolledServerSummary> = .idle
     public internal(set) var errorGuidance: ObserveErrorGuidance?
     public private(set) var enrolledProfiles: [ServerProfileSnapshot] = []
@@ -41,6 +41,7 @@ public final class EnrollmentStore {
         profileStore: ServerProfileStore,
         cameraAuthorizationProvider: any CameraAuthorizationProviding = SystemCameraAuthorizationProvider(),
         deviceDisplayName: String? = nil,
+        initialDeepLink: PendingEnrollmentDeepLink? = nil,
         now: @escaping @Sendable () -> Date = { Date() }
     ) {
         self.enrollmentClientFactory = enrollmentClientFactory
@@ -49,6 +50,9 @@ public final class EnrollmentStore {
         let resolvedName = (deviceDisplayName ?? UIDevice.current.name).trimmingCharacters(in: .whitespacesAndNewlines)
         self.deviceDisplayName = resolvedName.isEmpty ? "iPhone" : resolvedName
         self.now = now
+        if let initialDeepLink {
+            applyPendingDeepLink(initialDeepLink)
+        }
     }
 
     /// `true` when camera access was denied, restricted, or unavailable on this device/simulator.
@@ -84,10 +88,12 @@ public final class EnrollmentStore {
         pendingClaimPersistence != nil
     }
 
-    /// Loads persisted server profiles and resolves camera permission state.
+    /// Loads persisted server profiles and resolves camera permission state when scanning.
     public func onAppear() async {
         refreshProfiles()
-        await resolveCameraAuthorization()
+        if step == .scanner {
+            await resolveCameraAuthorization()
+        }
     }
 
     /// Reloads the list of persisted server profiles from SwiftData.

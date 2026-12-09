@@ -17,6 +17,7 @@ public final class ObserveAppShellStore {
     public internal(set) var activeSession: ObserveServiceSession?
     public internal(set) var serverSessionToken: UUID
     public internal(set) var enrollmentPresentationID: UUID
+    public internal(set) var pendingDeepLinkEnrollment: PendingEnrollmentDeepLink?
     public private(set) var canCancelRootEnrollment: Bool
     public private(set) var selectedTimeRange: TimeRange
     public var isPresentingAddServerSheet: Bool = false
@@ -125,6 +126,7 @@ public final class ObserveAppShellStore {
 
     /// Opens the modal enrolment sheet to add an additional server from the server switcher.
     public func presentAddServerSheet() {
+        pendingDeepLinkEnrollment = nil
         isPresentingGitHubSettings = false
         enrollmentPresentationID = UUID()
         isPresentingAddServerSheet = true
@@ -132,6 +134,7 @@ public final class ObserveAppShellStore {
 
     /// Dismisses the modal add-server enrolment sheet.
     public func dismissAddServerSheet() {
+        pendingDeepLinkEnrollment = nil
         isPresentingAddServerSheet = false
     }
 
@@ -140,7 +143,8 @@ public final class ObserveAppShellStore {
         EnrollmentStore(
             enrollmentClientFactory: enrollmentClientFactory,
             profileStore: profileStore,
-            cameraAuthorizationProvider: cameraAuthorizationProvider
+            cameraAuthorizationProvider: cameraAuthorizationProvider,
+            initialDeepLink: pendingDeepLinkEnrollment
         )
     }
 
@@ -206,6 +210,7 @@ public final class ObserveAppShellStore {
     /// Completes initial enrolment or modal add-server enrolment, switching cleanly into the five-tab
     /// shell bound to the newly enrolled server.
     public func handleEnrollmentCompleted(_ summary: EnrolledServerSummary) async {
+        pendingDeepLinkEnrollment = nil
         isPresentingAddServerSheet = false
         let refreshedProfiles = (try? profileStore.fetchSnapshots()) ?? []
         enrolledProfiles = refreshedProfiles
@@ -248,6 +253,7 @@ public final class ObserveAppShellStore {
     /// Reconciles shell state after an interactive dismissal of the modal add-server sheet in case
     /// the user finished enrolling a new server and swiped down instead of tapping the finish button.
     public func syncProfilesAfterAddServerDismissal() async {
+        pendingDeepLinkEnrollment = nil
         isPresentingAddServerSheet = false
         await syncProfilesAfterExternalChange()
     }
@@ -255,6 +261,7 @@ public final class ObserveAppShellStore {
     /// Cancels root enrolment when another enrolled server with valid Keychain credentials still
     /// exists (for example after one of multiple enrolled servers was revoked or lost credentials).
     public func cancelRootEnrollmentIfPossible() async {
+        pendingDeepLinkEnrollment = nil
         let latestProfiles = (try? profileStore.fetchSnapshots()) ?? []
         enrolledProfiles = latestProfiles
         updateCanCancelRootEnrollment()
@@ -273,6 +280,7 @@ public final class ObserveAppShellStore {
 
         activeServer = nil
         activeSession = nil
+        pendingDeepLinkEnrollment = nil
         isPresentingAddServerSheet = false
         isPresentingGitHubSettings = false
         filedGitHubLinksByGroupID = [:]

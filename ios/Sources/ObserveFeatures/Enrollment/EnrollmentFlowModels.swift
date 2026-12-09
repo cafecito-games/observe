@@ -7,8 +7,51 @@ import ObserveKit
 /// Active step inside the enrolment workflow.
 public enum EnrollmentStep: Sendable, Equatable {
     case scanner
+    case linkConfirmation
     case manualEntry
     case confirmed(EnrolledServerSummary)
+}
+
+/// Parsed outcome of an incoming `observe://enroll?...` deep link awaiting explicit user
+/// confirmation (or error dismissal).
+///
+/// Structurally redacts single-use claim codes from `description` and `debugDescription`.
+public enum PendingEnrollmentDeepLink: Sendable, Equatable, CustomStringConvertible, CustomDebugStringConvertible {
+    case payload(EnrollmentQRPayload)
+    case invalid(EnrollmentQRPayloadError)
+
+    /// Returns `true` when `url` targets the `observe://enroll` deep-link route, leaving
+    /// `observe://github/callback` and unrelated URLs untouched.
+    public static func isEnrollmentURL(_ url: URL) -> Bool {
+        url.scheme?.lowercased() == "observe" && url.host?.lowercased() == "enroll"
+    }
+
+    /// Parses `url` when it targets `observe://enroll`; returns `nil` for unrelated URLs.
+    public static func parse(url: URL) -> PendingEnrollmentDeepLink? {
+        guard isEnrollmentURL(url) else {
+            return nil
+        }
+        do {
+            return .payload(try EnrollmentQRPayload.parse(url.absoluteString))
+        } catch let error as EnrollmentQRPayloadError {
+            return .invalid(error)
+        } catch {
+            return .invalid(.malformedPayload(reason: error.localizedDescription))
+        }
+    }
+
+    public var description: String {
+        switch self {
+        case .payload(let payload):
+            return "PendingEnrollmentDeepLink.payload(\(payload.description))"
+        case .invalid(let error):
+            return "PendingEnrollmentDeepLink.invalid(\(error))"
+        }
+    }
+
+    public var debugDescription: String {
+        description
+    }
 }
 
 /// Human-readable capability rows displayed on the enrolment confirmation screen.
