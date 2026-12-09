@@ -416,7 +416,25 @@ func (s *Store) ListIssues(ctx context.Context, query model.IssueQuery) ([]model
 		}
 		issues = append(issues, issue)
 	}
-	return issues, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if len(issues) > 0 {
+		groupIDs := make([]string, len(issues))
+		for index, issue := range issues {
+			groupIDs[index] = issue.GroupID
+		}
+		linksByGroup, linkErr := s.ListIssueGitHubLinksByGroupIDs(ctx, groupIDs)
+		if linkErr != nil {
+			return nil, linkErr
+		}
+		for index := range issues {
+			if links := linksByGroup[issues[index].GroupID]; len(links) > 0 {
+				issues[index].GitHubIssues = links
+			}
+		}
+	}
+	return issues, nil
 }
 
 // GetIssue returns an issue group and its most recent events across partitions.
@@ -438,6 +456,14 @@ func (s *Store) GetIssue(ctx context.Context, groupID string, eventLimit int) (*
 			return nil, ErrNotFound
 		}
 		return nil, fmt.Errorf("get issue_group %q: %w", groupID, err)
+	}
+
+	githubLinks, linkErr := s.ListIssueGitHubLinks(ctx, issue.GroupID)
+	if linkErr != nil {
+		return nil, linkErr
+	}
+	if len(githubLinks) > 0 {
+		issue.GitHubIssues = githubLinks
 	}
 
 	days, err := s.listPartitionDays()
@@ -704,6 +730,13 @@ func (s *Store) UpdateIssueStatus(ctx context.Context, groupID string, status mo
 	issue, err := scanIssueGroupRow(row)
 	if err != nil {
 		return nil, err
+	}
+	githubLinks, linkErr := s.ListIssueGitHubLinks(ctx, issue.GroupID)
+	if linkErr != nil {
+		return nil, linkErr
+	}
+	if len(githubLinks) > 0 {
+		issue.GitHubIssues = githubLinks
 	}
 	return &issue, nil
 }

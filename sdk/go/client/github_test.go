@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -229,4 +230,140 @@ func TestClient_GitHubEndpoints(t *testing.T) {
 	discResp, err := adminOnlyClient.DisconnectGitHub(ctx)
 	require.NoError(t, err)
 	assert.True(t, discResp.Disconnected)
+}
+
+func TestClient_CreateIssueGitHubIssueAndLinkSurfacing(t *testing.T) {
+	createdAt := time.Date(2026, 7, 1, 15, 30, 0, 0, time.UTC)
+
+	var (
+		gotBodies []string
+		callCount int
+	)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, "Bearer query-tok", r.Header.Get("Authorization"))
+		w.Header().Set("Content-Type", "application/json")
+
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/v1/issues/grp-1/github-issue":
+			callCount++
+			var rawBody []byte
+			if r.Body != nil {
+				rawBody, _ = io.ReadAll(r.Body)
+			}
+			gotBodies = append(gotBodies, string(rawBody))
+			if callCount == 3 {
+				w.Header().Set("Content-Type", "application/problem+json")
+				w.WriteHeader(http.StatusConflict)
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"title":  "Conflict",
+					"status": http.StatusConflict,
+					"detail": "github issue already linked for grp-1: cafecito-games/observe#42 (https://github.com/cafecito-games/observe/issues/42)",
+				})
+				return
+			}
+			w.WriteHeader(http.StatusCreated)
+			_ = json.NewEncoder(w).Encode(CreateIssueGitHubIssueResponse{
+				IssueGitHubLink: IssueGitHubLink{
+					ID:             int64(callCount),
+					GroupID:        "grp-1",
+					Repo:           "cafecito-games/observe",
+					IssueNumber:    41 + int64(callCount),
+					HTMLURL:        "https://github.com/cafecito-games/observe/issues/42",
+					Title:          "[api] panic in handler",
+					CreatedByLogin: "octocat",
+					CreatedAt:      createdAt,
+				},
+				AuthKind:          GitHubFilingAuthUserOAuth,
+				Truncated:         false,
+				MarkdownLength:    2048,
+				RedactionsApplied: 2,
+			})
+		case r.Method == http.MethodGet && r.URL.Path == "/v1/issues":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"issues": []IssueGroup{
+					{
+						GroupID:     "grp-1",
+						ProjectID:   "1",
+						Status:      IssueStatusUnresolved,
+						Level:       "error",
+						Title:       "panic in handler",
+						FirstSeen:   createdAt,
+						LastSeen:    createdAt,
+						EventCount:  5,
+						LastEventID: "evt-1",
+						GitHubIssues: []IssueGitHubLink{
+							{
+								ID:             1,
+								GroupID:        "grp-1",
+								Repo:           "cafecito-games/observe",
+								IssueNumber:    42,
+								HTMLURL:        "https://github.com/cafecito-games/observe/issues/42",
+								Title:          "[api] panic in handler",
+								CreatedByLogin: "octocat",
+								CreatedAt:      createdAt,
+							},
+						},
+					},
+				},
+			})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	client := New(srv.URL, "query-tok")
+	ctx := context.Background()
+
+	// Validation: empty groupID fails locally.
+	_, err := client.CreateIssueGitHubIssue(ctx, "   ", CreateIssueGitHubIssueRequest{})
+	require.Error(t, err)
+
+	// 1. Default empty request sends no body.
+	resp1, err := client.CreateIssueGitHubIssue(ctx, "grp-1", CreateIssueGitHubIssueRequest{})
+	require.NoError(t, err)
+	assert.Equal(t, int64(42), resp1.IssueNumber)
+	assert.Equal(t, "cafecito-games/observe", resp1.Repo)
+	assert.Equal(t, "octocat", resp1.CreatedByLogin)
+	assert.Equal(t, GitHubFilingAuthUserOAuth, resp1.AuthKind)
+	assert.Equal(t, 2048, resp1.MarkdownLength)
+	assert.Equal(t, 2, resp1.RedactionsApplied)
+	assert.Empty(t, gotBodies[0])
+
+	// 2. Explicit empty slices marshal as [] while nil omits the field.
+	_, err = client.CreateIssueGitHubIssue(ctx, "grp-1", CreateIssueGitHubIssueRequest{
+		Repo:            "cafecito-games/observe",
+		Title:           "Custom title",
+		Labels:          []string{},
+		AdditionalNotes: "Triaged by on-call",
+		AllowDuplicate:  true,
+	})
+	require.NoError(t, err)
+	var sent map[string]any
+	require.NoError(t, json.Unmarshal([]byte(gotBodies[1]), &sent))
+	assert.Equal(t, "cafecito-games/observe", sent["repo"])
+	assert.Equal(t, "Custom title", sent["title"])
+	assert.Equal(t, "Triaged by on-call", sent["additional_notes"])
+	assert.Equal(t, true, sent["allow_duplicate"])
+	_, hasLabels := sent["labels"]
+	assert.True(t, hasLabels, "explicit empty Labels slice should serialize as []")
+	assert.Empty(t, sent["labels"])
+	_, hasAssignees := sent["assignees"]
+	assert.False(t, hasAssignees, "nil Assignees slice should be omitted")
+
+	// 3. 409 Conflict surfaces as *APIError.
+	_, err = client.CreateIssueGitHubIssue(ctx, "grp-1", CreateIssueGitHubIssueRequest{})
+	require.Error(t, err)
+	var apiErr *APIError
+	require.ErrorAs(t, err, &apiErr)
+	assert.Equal(t, http.StatusConflict, apiErr.StatusCode)
+	assert.Contains(t, apiErr.Body, "cafecito-games/observe#42")
+
+	// 4. ListIssues decodes GitHubIssues on IssueGroup.
+	issues, err := client.ListIssues(ctx, IssueQuery{})
+	require.NoError(t, err)
+	require.Len(t, issues, 1)
+	require.Len(t, issues[0].GitHubIssues, 1)
+	assert.Equal(t, int64(42), issues[0].GitHubIssues[0].IssueNumber)
+	assert.Equal(t, "https://github.com/cafecito-games/observe/issues/42", issues[0].GitHubIssues[0].HTMLURL)
 }

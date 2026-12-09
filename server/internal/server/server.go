@@ -99,6 +99,8 @@ type Server struct {
 	githubClock               func() time.Time
 	githubRefreshMu           sync.Mutex
 	githubRefreshLocks        map[string]*sync.Mutex
+	githubFilingMu            sync.Mutex
+	githubFilingLocks         map[string]*keyedMutex
 	githubAppReplaceMu        sync.Mutex
 	githubReconcileMu         sync.Mutex
 	reconciledGitHubAppID     int64
@@ -172,6 +174,7 @@ func New(cfg *config.Config, store *storage.Store, opts ...Option) (*Server, err
 		oauthLimiter:              newIPRateLimiter(defaultClaimRatePerSec, defaultClaimBurst, defaultMaxTrackedIPs, defaultIPIdleExpiry, nil),
 		githubClient:              githubapp.NewClient(githubapp.WithAPIBaseURL(cfg.GitHub.EffectiveAPIBaseURL()), githubapp.WithWebBaseURL(cfg.GitHub.EffectiveWebBaseURL())),
 		githubRefreshLocks:        make(map[string]*sync.Mutex),
+		githubFilingLocks:         make(map[string]*keyedMutex),
 		advertisedURL:             advertisedURL,
 		configuredCertFingerprint: configuredFingerprint,
 		maintenanceInterval:       defaultMaintenanceInterval,

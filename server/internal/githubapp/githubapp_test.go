@@ -422,3 +422,183 @@ func TestClient_TransportErrorRedactsManifestConversionCode(t *testing.T) {
 	require.Error(t, err)
 	assert.NotContains(t, err.Error(), secretCode, "transport error must not expose manifest conversion code")
 }
+
+func TestClient_CreateIssue(t *testing.T) {
+	now := time.Date(2026, 7, 1, 12, 0, 0, 0, time.UTC)
+
+	t.Run("creates issue and parses metadata", func(t *testing.T) {
+		var (
+			gotAuth   string
+			gotPath   string
+			gotMethod string
+			gotBody   CreateIssueRequest
+		)
+		fakeGitHub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			gotAuth = r.Header.Get("Authorization")
+			gotPath = r.URL.Path
+			gotMethod = r.Method
+			assert.Equal(t, "application/vnd.github+json", r.Header.Get("Accept"))
+			assert.Equal(t, githubAPIVersion, r.Header.Get("X-GitHub-Api-Version"))
+			assert.Equal(t, "application/json", r.Header.Get("Content-Type"))
+			assert.NoError(t, json.NewDecoder(r.Body).Decode(&gotBody))
+
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusCreated)
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"number":     42,
+				"html_url":   "https://github.com/cafecito-games/observe/issues/42",
+				"title":      gotBody.Title,
+				"state":      "open",
+				"created_at": now.Format(time.RFC3339),
+				"user":       map[string]any{"login": "octocat"},
+			})
+		}))
+		defer fakeGitHub.Close()
+
+		client := NewClient(WithAPIBaseURL(fakeGitHub.URL), WithClock(func() time.Time { return now }))
+		created, err := client.CreateIssue(context.Background(), "ghu_secret_token", "cafecito-games/observe", CreateIssueRequest{
+			Title:     "[api] nil pointer dereference",
+			Body:      "## Summary\nStack trace here",
+			Labels:    []string{"bug", "observe"},
+			Assignees: []string{"octocat"},
+		})
+		require.NoError(t, err)
+		assert.Equal(t, http.MethodPost, gotMethod)
+		assert.Equal(t, "/repos/cafecito-games/observe/issues", gotPath)
+		assert.Equal(t, "Bearer ghu_secret_token", gotAuth)
+		assert.Equal(t, "[api] nil pointer dereference", gotBody.Title)
+		assert.Equal(t, []string{"bug", "observe"}, gotBody.Labels)
+		assert.Equal(t, []string{"octocat"}, gotBody.Assignees)
+
+		assert.Equal(t, int64(42), created.Number)
+		assert.Equal(t, "https://github.com/cafecito-games/observe/issues/42", created.HTMLURL)
+		assert.Equal(t, "[api] nil pointer dereference", created.Title)
+		assert.Equal(t, "open", created.State)
+		assert.Equal(t, "octocat", created.UserLogin)
+		assert.Equal(t, now, created.CreatedAt)
+	})
+
+	t.Run("validates arguments before network call", func(t *testing.T) {
+		client := NewClient(WithAPIBaseURL("http://127.0.0.1:1"))
+		_, err := client.CreateIssue(context.Background(), "", "cafecito-games/observe", CreateIssueRequest{Title: "ok"})
+		require.Error(t, err)
+		_, err = client.CreateIssue(context.Background(), "tok", "invalid-repo", CreateIssueRequest{Title: "ok"})
+		require.Error(t, err)
+		_, err = client.CreateIssue(context.Background(), "tok", "cafecito-games/observe", CreateIssueRequest{Title: "   "})
+		require.Error(t, err)
+		_, err = client.CreateIssue(context.Background(), "tok", "cafecito-games/observe", CreateIssueRequest{Title: "line1\nline2"})
+		require.Error(t, err)
+		_, err = client.CreateIssue(context.Background(), "tok", "cafecito-games/observe", CreateIssueRequest{Title: strings.Repeat("a", 257)})
+		require.Error(t, err)
+	})
+
+	t.Run("handles 401 403 rate-limit 404 422 without leaking tokens or URLs", func(t *testing.T) {
+		cases := []struct {
+			name        string
+			status      int
+			headers     map[string]string
+			body        map[string]any
+			rateLimited bool
+			retryAfter  int
+			wantSubstr  string
+		}{
+			{
+				name:       "401 unauthorized",
+				status:     http.StatusUnauthorized,
+				body:       map[string]any{"message": "Bad credentials", "documentation_url": "https://docs.github.com/rest"},
+				wantSubstr: "Bad credentials",
+			},
+			{
+				name:        "403 permission denied with normal rate-limit headers is not rate limited",
+				status:      http.StatusForbidden,
+				headers:     map[string]string{"X-RateLimit-Remaining": "4999", "X-RateLimit-Reset": strconv.FormatInt(now.Add(time.Hour).Unix(), 10)},
+				body:        map[string]any{"message": "Resource not accessible by integration"},
+				rateLimited: false,
+				retryAfter:  0,
+				wantSubstr:  "Resource not accessible by integration",
+			},
+			{
+				name:        "403 rate limited via reset header",
+				status:      http.StatusForbidden,
+				headers:     map[string]string{"X-RateLimit-Remaining": "0", "X-RateLimit-Reset": strconv.FormatInt(now.Add(45*time.Second).Unix(), 10)},
+				body:        map[string]any{"message": "API rate limit exceeded"},
+				rateLimited: true,
+				retryAfter:  45,
+				wantSubstr:  "rate limit",
+			},
+			{
+				name:        "429 rate limited via Retry-After",
+				status:      http.StatusTooManyRequests,
+				headers:     map[string]string{"Retry-After": "120"},
+				body:        map[string]any{"message": "Secondary rate limit"},
+				rateLimited: true,
+				retryAfter:  120,
+				wantSubstr:  "Secondary rate limit",
+			},
+			{
+				name:       "404 not found",
+				status:     http.StatusNotFound,
+				body:       map[string]any{"message": "Not Found"},
+				wantSubstr: "Not Found",
+			},
+			{
+				name:   "422 validation error strips URLs",
+				status: http.StatusUnprocessableEntity,
+				body: map[string]any{
+					"message":           "Validation Failed see https://api.github.com/secret-path",
+					"documentation_url": "https://docs.github.com/rest/issues",
+					"errors": []map[string]any{
+						{"resource": "Issue", "field": "assignees", "code": "invalid"},
+					},
+				},
+				wantSubstr: "assignees (invalid)",
+			},
+		}
+
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				secretToken := "ghu_super_secret_token_never_leak"
+				fakeGitHub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+					for k, v := range tc.headers {
+						w.Header().Set(k, v)
+					}
+					w.Header().Set("Content-Type", "application/json")
+					w.WriteHeader(tc.status)
+					_ = json.NewEncoder(w).Encode(tc.body)
+				}))
+				defer fakeGitHub.Close()
+
+				client := NewClient(WithAPIBaseURL(fakeGitHub.URL), WithClock(func() time.Time { return now }))
+				_, err := client.CreateIssue(context.Background(), secretToken, "cafecito-games/observe", CreateIssueRequest{Title: "Bug"})
+				require.Error(t, err)
+				var apiErr *APIError
+				require.ErrorAs(t, err, &apiErr)
+				assert.Equal(t, tc.status, apiErr.StatusCode)
+				assert.Equal(t, tc.rateLimited, apiErr.RateLimited)
+				assert.Equal(t, tc.retryAfter, apiErr.RetryAfter)
+				assert.Contains(t, apiErr.Error(), tc.wantSubstr)
+				assert.NotContains(t, apiErr.Error(), secretToken)
+				assert.NotContains(t, apiErr.Error(), "https://")
+				assert.NotContains(t, apiErr.Error(), "http://")
+			})
+		}
+	})
+
+	t.Run("rejects invalid issue response payloads", func(t *testing.T) {
+		fakeGitHub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusCreated)
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"number":   10,
+				"html_url": "javascript:alert(1)",
+				"title":    "Bad URL",
+			})
+		}))
+		defer fakeGitHub.Close()
+
+		client := NewClient(WithAPIBaseURL(fakeGitHub.URL))
+		_, err := client.CreateIssue(context.Background(), "ghu_tok", "cafecito-games/observe", CreateIssueRequest{Title: "Bug"})
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "html_url")
+	})
+}

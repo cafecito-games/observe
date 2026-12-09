@@ -4,6 +4,7 @@
 package githubapp
 
 import (
+	"bytes"
 	"context"
 	"crypto/rsa"
 	"encoding/json"
@@ -15,6 +16,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/cafecito-games/observe/server/internal/config"
 )
@@ -23,6 +26,8 @@ const (
 	defaultHTTPTimeout    = 15 * time.Second
 	maxGitHubBodyBytes    = 4 << 20 // 4 MiB
 	maxGitHubErrorBytes   = 16 << 10
+	maxGitHubMessageChars = 512
+	maxGitHubIssueTitle   = 256
 	githubAPIVersion      = "2022-11-28"
 	githubUserAgent       = "observe-server"
 	maxPaginationPages    = 1000
@@ -69,11 +74,13 @@ func WithClock(clock func() time.Time) Option {
 }
 
 // APIError represents an upstream error returned by GitHub's HTTP APIs.
-// It intentionally excludes credentials and tokens from error strings.
+// It intentionally excludes credentials, tokens, and upstream URLs from error strings.
 type APIError struct {
-	StatusCode int
-	OAuthError string
-	Message    string
+	StatusCode  int
+	OAuthError  string
+	Message     string
+	RateLimited bool
+	RetryAfter  int
 }
 
 // Error implements the error interface.
@@ -141,6 +148,24 @@ type Repository struct {
 	DefaultBranch  string `json:"default_branch,omitempty"`
 	HTMLURL        string `json:"html_url,omitempty"`
 	InstallationID int64  `json:"installation_id,omitempty"`
+}
+
+// CreateIssueRequest carries the payload sent to GitHub's POST /repos/{owner}/{repo}/issues endpoint.
+type CreateIssueRequest struct {
+	Title     string   `json:"title"`
+	Body      string   `json:"body,omitempty"`
+	Labels    []string `json:"labels,omitempty"`
+	Assignees []string `json:"assignees,omitempty"`
+}
+
+// CreatedIssue holds the GitHub issue metadata returned by POST /repos/{owner}/{repo}/issues.
+type CreatedIssue struct {
+	Number    int64     `json:"number"`
+	HTMLURL   string    `json:"html_url"`
+	Title     string    `json:"title"`
+	State     string    `json:"state"`
+	UserLogin string    `json:"user_login,omitempty"`
+	CreatedAt time.Time `json:"created_at"`
 }
 
 // Client communicates with GitHub's App Manifest, OAuth 2.0, and REST APIs.
@@ -291,7 +316,7 @@ func (c *Client) postOAuthTokenForm(ctx context.Context, form url.Values) (*OAut
 		return nil, errors.New("github oauth token response exceeded maximum size")
 	}
 	if response.StatusCode >= http.StatusBadRequest {
-		return nil, parseGitHubAPIError(response.StatusCode, rawBody)
+		return nil, parseGitHubAPIErrorResponse(response.StatusCode, response.Header, rawBody, c.currentTime())
 	}
 
 	var payload struct {
@@ -525,6 +550,97 @@ func (c *Client) ListPATRepositories(ctx context.Context, personalAccessToken st
 	return repositories, nil
 }
 
+// CreateIssue creates a GitHub issue via POST /repos/{owner}/{repo}/issues.
+func (c *Client) CreateIssue(
+	ctx context.Context,
+	accessToken string,
+	repoFullName string,
+	req CreateIssueRequest,
+) (*CreatedIssue, error) {
+	if strings.TrimSpace(accessToken) == "" {
+		return nil, errors.New("github access token is required")
+	}
+	owner, name, _, err := ValidateRepoFullName(repoFullName)
+	if err != nil {
+		return nil, err
+	}
+	title := strings.TrimSpace(req.Title)
+	if title == "" {
+		return nil, errors.New("github issue title is required")
+	}
+	if strings.ContainsAny(title, "\r\n\x00") {
+		return nil, errors.New("github issue title must not contain newlines or null characters")
+	}
+	if utf8.RuneCountInString(title) > maxGitHubIssueTitle {
+		return nil, fmt.Errorf("github issue title exceeds %d characters", maxGitHubIssueTitle)
+	}
+
+	payload := CreateIssueRequest{
+		Title: title,
+		Body:  req.Body,
+	}
+	if len(req.Labels) > 0 {
+		payload.Labels = req.Labels
+	}
+	if len(req.Assignees) > 0 {
+		payload.Assignees = req.Assignees
+	}
+
+	encodedBody, err := json.Marshal(payload)
+	if err != nil {
+		return nil, fmt.Errorf("encode github create issue request: %w", err)
+	}
+
+	endpoint := fmt.Sprintf("%s/repos/%s/%s/issues", c.apiBaseURL, url.PathEscape(owner), url.PathEscape(name))
+	responseBody, err := c.doAPIRequest(ctx, http.MethodPost, endpoint, accessToken, bytes.NewReader(encodedBody))
+	if err != nil {
+		return nil, err
+	}
+
+	var decoded struct {
+		Number    int64     `json:"number"`
+		HTMLURL   string    `json:"html_url"`
+		Title     string    `json:"title"`
+		State     string    `json:"state"`
+		CreatedAt time.Time `json:"created_at"`
+		User      *struct {
+			Login string `json:"login"`
+		} `json:"user"`
+	}
+	if err := json.Unmarshal(responseBody, &decoded); err != nil {
+		return nil, fmt.Errorf("decode github create issue response: %w", err)
+	}
+	if decoded.Number <= 0 {
+		return nil, errors.New("github create issue response missing valid issue number")
+	}
+	htmlURL := strings.TrimSpace(decoded.HTMLURL)
+	if !isValidHTTPURL(htmlURL) {
+		return nil, errors.New("github create issue response missing valid html_url")
+	}
+
+	createdTitle := strings.TrimSpace(decoded.Title)
+	if createdTitle == "" {
+		createdTitle = title
+	}
+	createdAt := decoded.CreatedAt.UTC()
+	if createdAt.IsZero() {
+		createdAt = c.currentTime()
+	}
+	userLogin := ""
+	if decoded.User != nil {
+		userLogin = strings.TrimSpace(decoded.User.Login)
+	}
+
+	return &CreatedIssue{
+		Number:    decoded.Number,
+		HTMLURL:   htmlURL,
+		Title:     createdTitle,
+		State:     strings.TrimSpace(decoded.State),
+		UserLogin: userLogin,
+		CreatedAt: createdAt,
+	}, nil
+}
+
 type githubRepositoryPayload struct {
 	FullName      string `json:"full_name"`
 	Name          string `json:"name"`
@@ -658,7 +774,7 @@ func (c *Client) doAPIRequestWithHeaders(
 		return nil, nil, errors.New("github api response exceeded maximum size")
 	}
 	if response.StatusCode >= http.StatusBadRequest {
-		return nil, nil, parseGitHubAPIError(response.StatusCode, rawBody)
+		return nil, nil, parseGitHubAPIErrorResponse(response.StatusCode, response.Header, rawBody, c.currentTime())
 	}
 	return rawBody, response.Header.Clone(), nil
 }
@@ -670,7 +786,7 @@ func (c *Client) currentTime() time.Time {
 	return time.Now().UTC()
 }
 
-func parseGitHubAPIError(statusCode int, rawBody []byte) *APIError {
+func parseGitHubAPIErrorResponse(statusCode int, headers http.Header, rawBody []byte, now time.Time) *APIError {
 	if len(rawBody) > maxGitHubErrorBytes {
 		rawBody = rawBody[:maxGitHubErrorBytes]
 	}
@@ -679,19 +795,147 @@ func parseGitHubAPIError(statusCode int, rawBody []byte) *APIError {
 		Message          string `json:"message"`
 		Error            string `json:"error"`
 		ErrorDescription string `json:"error_description"`
+		Errors           []struct {
+			Resource string `json:"resource"`
+			Field    string `json:"field"`
+			Code     string `json:"code"`
+			Message  string `json:"message"`
+		} `json:"errors"`
 	}
 	if err := json.Unmarshal(rawBody, &payload); err == nil {
-		apiErr.OAuthError = strings.TrimSpace(payload.Error)
-		if desc := strings.TrimSpace(payload.ErrorDescription); desc != "" {
+		apiErr.OAuthError = sanitizeGitHubErrorText(payload.Error)
+		if desc := sanitizeGitHubErrorText(payload.ErrorDescription); desc != "" {
 			apiErr.Message = desc
 		} else {
-			apiErr.Message = strings.TrimSpace(payload.Message)
+			apiErr.Message = sanitizeGitHubErrorText(payload.Message)
+		}
+		if len(payload.Errors) > 0 {
+			details := make([]string, 0, min(len(payload.Errors), 4))
+			for _, item := range payload.Errors {
+				if len(details) >= 4 {
+					break
+				}
+				field := sanitizeGitHubErrorText(item.Field)
+				code := sanitizeGitHubErrorText(item.Code)
+				itemMessage := sanitizeGitHubErrorText(item.Message)
+				switch {
+				case field != "" && itemMessage != "":
+					details = append(details, field+": "+itemMessage)
+				case field != "" && code != "":
+					details = append(details, field+" ("+code+")")
+				case itemMessage != "":
+					details = append(details, itemMessage)
+				case code != "":
+					details = append(details, code)
+				}
+			}
+			if len(details) > 0 {
+				combined := strings.Join(details, "; ")
+				if apiErr.Message != "" {
+					apiErr.Message = sanitizeGitHubErrorText(apiErr.Message + ": " + combined)
+				} else {
+					apiErr.Message = sanitizeGitHubErrorText(combined)
+				}
+			}
 		}
 	}
 	if apiErr.Message == "" {
 		apiErr.Message = http.StatusText(statusCode)
 	}
+
+	apiErr.RetryAfter = parseGitHubRetryAfter(headers, now)
+	switch statusCode {
+	case http.StatusTooManyRequests:
+		apiErr.RateLimited = true
+	case http.StatusForbidden:
+		remaining := strings.TrimSpace(headers.Get("X-RateLimit-Remaining"))
+		lowerMsg := strings.ToLower(apiErr.Message)
+		if remaining == "0" || apiErr.RetryAfter > 0 || strings.Contains(lowerMsg, "rate limit") {
+			apiErr.RateLimited = true
+		}
+	}
 	return apiErr
+}
+
+func parseGitHubRetryAfter(headers http.Header, now time.Time) int {
+	if headers == nil {
+		return 0
+	}
+	if raw := strings.TrimSpace(headers.Get("Retry-After")); raw != "" {
+		if seconds, err := strconv.Atoi(raw); err == nil && seconds > 0 {
+			return seconds
+		}
+		if retryTime, err := http.ParseTime(raw); err == nil {
+			if delta := int(retryTime.Sub(now).Seconds()); delta > 0 {
+				return delta
+			}
+		}
+	}
+	if strings.TrimSpace(headers.Get("X-RateLimit-Remaining")) == "0" {
+		if rawReset := strings.TrimSpace(headers.Get("X-RateLimit-Reset")); rawReset != "" {
+			if resetEpoch, err := strconv.ParseInt(rawReset, 10, 64); err == nil {
+				if delta := int(time.Unix(resetEpoch, 0).UTC().Sub(now).Seconds()); delta > 0 {
+					return delta
+				}
+			}
+		}
+	}
+	return 0
+}
+
+func sanitizeGitHubErrorText(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return ""
+	}
+	var builder strings.Builder
+	builder.Grow(min(len(trimmed), maxGitHubMessageChars))
+	lastSpace := false
+	for _, r := range trimmed {
+		if unicode.IsControl(r) || unicode.IsSpace(r) {
+			if !lastSpace {
+				builder.WriteByte(' ')
+				lastSpace = true
+			}
+			continue
+		}
+		builder.WriteRune(r)
+		lastSpace = false
+	}
+	cleaned := strings.TrimSpace(builder.String())
+	if cleaned == "" {
+		return ""
+	}
+	// Strip URL tokens so upstream API or documentation URLs are never surfaced in error messages.
+	words := strings.Fields(cleaned)
+	filtered := make([]string, 0, len(words))
+	for _, word := range words {
+		lower := strings.ToLower(strings.Trim(word, "()[]<>.,;:\"'"))
+		if strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://") {
+			continue
+		}
+		filtered = append(filtered, word)
+	}
+	cleaned = strings.TrimSpace(strings.Join(filtered, " "))
+	if utf8.RuneCountInString(cleaned) > maxGitHubMessageChars {
+		runes := []rune(cleaned)
+		cleaned = strings.TrimSpace(string(runes[:maxGitHubMessageChars]))
+	}
+	return cleaned
+}
+
+func isValidHTTPURL(raw string) bool {
+	if raw == "" || strings.ContainsFunc(raw, func(r rune) bool {
+		return unicode.IsSpace(r) || unicode.IsControl(r)
+	}) {
+		return false
+	}
+	parsed, err := url.Parse(raw)
+	if err != nil {
+		return false
+	}
+	scheme := strings.ToLower(parsed.Scheme)
+	return (scheme == "https" || scheme == "http") && parsed.Host != ""
 }
 
 func sanitizeTransportError(err error) error {
