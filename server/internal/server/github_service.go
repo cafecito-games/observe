@@ -678,6 +678,9 @@ func (s *Server) verifyFilingRepoAccess(
 			if err != nil {
 				var apiErr *githubapp.APIError
 				if errors.As(err, &apiErr) {
+					if apiErr.RateLimited {
+						return "", err
+					}
 					switch apiErr.StatusCode {
 					case http.StatusUnauthorized, http.StatusForbidden:
 						return "", fmt.Errorf("%w: %v", ErrGitHubTokenExpired, err)

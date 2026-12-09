@@ -81,6 +81,7 @@ type fakeGitHubState struct {
 	failRefresh            bool
 	failInstallationToken  bool
 	failUserRepos          bool
+	rateLimitUserRepos     bool
 	lastCodeVerifier       string
 	installationTokenCalls atomic.Int32
 	nextIssueNumber        int64
@@ -171,6 +172,7 @@ func newFakeGitHubServer(t *testing.T) (*httptest.Server, *fakeGitHubState) {
 		failRefresh := state.failRefresh
 		failInstallationToken := state.failInstallationToken
 		failUserRepos := state.failUserRepos
+		rateLimitUserRepos := state.rateLimitUserRepos
 		state.mu.Unlock()
 
 		w.Header().Set("Content-Type", "application/json")
@@ -242,6 +244,13 @@ func newFakeGitHubServer(t *testing.T) (*httptest.Server, *fakeGitHubState) {
 				"installations": installations,
 			})
 		case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/user/installations/") && strings.HasSuffix(r.URL.Path, "/repositories"):
+			if rateLimitUserRepos {
+				w.Header().Set("X-RateLimit-Remaining", "0")
+				w.Header().Set("Retry-After", "75")
+				w.WriteHeader(http.StatusForbidden)
+				_ = json.NewEncoder(w).Encode(map[string]string{"message": "API rate limit exceeded"})
+				return
+			}
 			if failUserRepos {
 				w.WriteHeader(http.StatusUnauthorized)
 				_ = json.NewEncoder(w).Encode(map[string]string{"message": "Bad credentials"})

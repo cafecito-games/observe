@@ -617,4 +617,17 @@ func TestGitHubIssueFiling_MultiInstallationOverrideValidation(t *testing.T) {
 	// Override to a repository inaccessible across both installations returns 422 (not 502).
 	resp, body = doGitHubHTTP(t, httpClient, http.MethodPost, endpoint, cfg.Server.QueryToken, []byte(`{"repo":"evil/ungranted","allow_duplicate":true}`))
 	assert.Equal(t, http.StatusUnprocessableEntity, resp.StatusCode, string(body))
+
+	// Rate limit during repo-override verification propagates 429 with Retry-After (not 409 or 502).
+	fakeState.mu.Lock()
+	fakeState.rateLimitUserRepos = true
+	fakeState.mu.Unlock()
+	t.Cleanup(func() {
+		fakeState.mu.Lock()
+		fakeState.rateLimitUserRepos = false
+		fakeState.mu.Unlock()
+	})
+	resp, body = doGitHubHTTP(t, httpClient, http.MethodPost, endpoint, cfg.Server.QueryToken, []byte(`{"repo":"cafecito-games/uzir","allow_duplicate":true}`))
+	assert.Equal(t, http.StatusTooManyRequests, resp.StatusCode, string(body))
+	assert.Equal(t, "75", resp.Header.Get("Retry-After"))
 }

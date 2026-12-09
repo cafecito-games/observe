@@ -193,6 +193,10 @@ func (s *Server) humaCreateIssueGitHubIssue(
 	if repoOverride != "" && !repoMatchesProjectLink {
 		verifiedRepo, accessErr := s.verifyFilingRepoAccess(ctx, actorKey, filingAuth, targetRepo)
 		if accessErr != nil {
+			var apiErr *githubapp.APIError
+			if errors.As(accessErr, &apiErr) && apiErr.RateLimited {
+				return nil, githubRateLimitError(apiErr)
+			}
 			switch {
 			case errors.Is(accessErr, ErrGitHubRepoNotAccessible):
 				return nil, huma.Error422UnprocessableEntity(fmt.Sprintf("repository %q is not accessible to the active github integration", targetRepo))
@@ -301,7 +305,21 @@ func issueGitHubDuplicateConflict(groupID string, existing model.IssueGitHubLink
 	))
 }
 
+func githubRateLimitError(apiErr *githubapp.APIError) error {
+	statusErr := huma.Error429TooManyRequests("github api rate limit exceeded; retry later")
+	if apiErr != nil && apiErr.RetryAfter > 0 {
+		return huma.ErrorWithHeaders(statusErr, http.Header{
+			"Retry-After": []string{strconv.Itoa(apiErr.RetryAfter)},
+		})
+	}
+	return statusErr
+}
+
 func (s *Server) mapGitHubFilingAuthError(err error) error {
+	var apiErr *githubapp.APIError
+	if errors.As(err, &apiErr) && apiErr.RateLimited {
+		return githubRateLimitError(apiErr)
+	}
 	switch {
 	case errors.Is(err, ErrGitHubNotConnected):
 		return huma.Error409Conflict("github is not connected; connect a github account or configure a github token first")
@@ -319,13 +337,7 @@ func (s *Server) mapGitHubCreateIssueError(groupID, repo, authKind string, err e
 	var apiErr *githubapp.APIError
 	if errors.As(err, &apiErr) {
 		if apiErr.RateLimited {
-			statusErr := huma.Error429TooManyRequests("github api rate limit exceeded; retry later")
-			if apiErr.RetryAfter > 0 {
-				return huma.ErrorWithHeaders(statusErr, http.Header{
-					"Retry-After": []string{strconv.Itoa(apiErr.RetryAfter)},
-				})
-			}
-			return statusErr
+			return githubRateLimitError(apiErr)
 		}
 		switch apiErr.StatusCode {
 		case http.StatusUnauthorized:
