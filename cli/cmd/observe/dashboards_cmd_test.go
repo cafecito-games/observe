@@ -876,6 +876,41 @@ func TestDashboardsApplyFailClosedTable(t *testing.T) {
 		assert.Contains(t, fake.boards, "old-board", "must not prune after partial apply failure")
 	})
 
+	t.Run("directory dry-run failing partway reports previewed boards without claiming mutations", func(t *testing.T) {
+		fake := newFakeDashboardServer()
+		fake.seed(t, "old-board", 1, "admin", sampleDashboardYAML("old-board", "Old"))
+		fake.putOverrides["board-b"] = func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/problem+json")
+			w.WriteHeader(http.StatusConflict)
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"status":     http.StatusConflict,
+				"detail":     "dashboard revision conflict",
+				"revision":   5,
+				"updated_by": "device:ipad",
+			})
+		}
+		srv := httptest.NewServer(fake.handler())
+		defer srv.Close()
+
+		dir := t.TempDir()
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "01-a.yaml"), sampleDashboardYAML("board-a", "Board A"), 0o600))
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "02-b.yaml"), sampleDashboardYAML("board-b", "Board B"), 0o600))
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "03-c.yaml"), sampleDashboardYAML("board-c", "Board C"), 0o600))
+
+		code, stdout, stderr := execDashboardsCLI(t, "", nil,
+			"--url", srv.URL, "--token", "tok",
+			"dashboards", "apply", "--file", dir, "--dry-run", "--prune",
+		)
+		assert.Equal(t, exitCodeFailure, code)
+		assert.Empty(t, stdout)
+		assert.Contains(t, stderr, "Previewed boards (dry run — no changes applied): board-a (rev 1)")
+		assert.Contains(t, stderr, "Unpreviewed boards: board-b, board-c")
+		assert.Contains(t, stderr, "Prune preview skipped (not deleted): old-board")
+		assert.NotContains(t, stderr, "Applied boards:")
+		assert.NotContains(t, fake.boards, "board-a", "dry-run must persist nothing")
+		assert.Contains(t, fake.boards, "old-board", "dry-run must delete nothing")
+	})
+
 	t.Run("help texts document projection and non-atomic directory apply", func(t *testing.T) {
 		code, stdout, stderr := execDashboardsCLI(t, "", nil, "dashboards", "get", "--help")
 		require.Equal(t, exitCodeOK, code, "stderr=%s", stderr)

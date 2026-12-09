@@ -228,6 +228,7 @@ func (app *cliApp) newDashboardsApplyCommand() *cobra.Command {
 					expectedRevision, revErr := lookupDashboardRevision(ctx, backend, boardName)
 					if revErr != nil {
 						return runtimeError(formatPartialApplyError(
+							dryRun,
 							applied,
 							item,
 							loaded[index+1:],
@@ -243,6 +244,7 @@ func (app *cliApp) newDashboardsApplyCommand() *cobra.Command {
 					})
 					if putErr != nil {
 						return runtimeError(formatPartialApplyError(
+							dryRun,
 							applied,
 							item,
 							loaded[index+1:],
@@ -569,6 +571,7 @@ func formatDashboardPutError(file, name string, err error) error {
 }
 
 func formatPartialApplyError(
+	dryRun bool,
 	applied []dashboardApplyEntry,
 	failed dashboardspec.LoadedDashboard,
 	remaining []dashboardspec.LoadedDashboard,
@@ -579,6 +582,15 @@ func formatPartialApplyError(
 		return cause
 	}
 
+	doneLabel := "Applied boards"
+	pendingLabel := "Unapplied boards"
+	pruneLabel := "Prune skipped (not deleted)"
+	if dryRun {
+		doneLabel = "Previewed boards (dry run — no changes applied)"
+		pendingLabel = "Unpreviewed boards"
+		pruneLabel = "Prune preview skipped (not deleted)"
+	}
+
 	var lines []string
 	lines = append(lines, cause.Error())
 	if len(applied) > 0 {
@@ -586,9 +598,9 @@ func formatPartialApplyError(
 		for _, entry := range applied {
 			names = append(names, fmt.Sprintf("%s (rev %d)", entry.Name, entry.Revision))
 		}
-		lines = append(lines, fmt.Sprintf("Applied boards: %s", strings.Join(names, ", ")))
+		lines = append(lines, fmt.Sprintf("%s: %s", doneLabel, strings.Join(names, ", ")))
 	} else {
-		lines = append(lines, "Applied boards: none")
+		lines = append(lines, fmt.Sprintf("%s: none", doneLabel))
 	}
 
 	unapplied := make([]string, 0, 1+len(remaining))
@@ -596,10 +608,10 @@ func formatPartialApplyError(
 	for _, item := range remaining {
 		unapplied = append(unapplied, item.Dashboard.Dashboard)
 	}
-	lines = append(lines, fmt.Sprintf("Unapplied boards: %s", strings.Join(unapplied, ", ")))
+	lines = append(lines, fmt.Sprintf("%s: %s", pendingLabel, strings.Join(unapplied, ", ")))
 
 	if len(pendingPrune) > 0 {
-		lines = append(lines, fmt.Sprintf("Prune skipped (not deleted): %s", strings.Join(pendingPrune, ", ")))
+		lines = append(lines, fmt.Sprintf("%s: %s", pruneLabel, strings.Join(pendingPrune, ", ")))
 	}
 	return errors.New(strings.Join(lines, "\n"))
 }
