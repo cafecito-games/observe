@@ -1,0 +1,36 @@
+label             = "observe-prod"
+region            = "us-ord"
+instance_type     = "g6-nanode-1"
+observe_version   = "0.4.0"
+hostname          = "observe.example.com"
+cloudflare_zone_id = "replace-with-zone-id"
+
+# Restrict SSH to an operator address or private VPC. Empty disables public SSH.
+ssh_allowed_ipv4      = ["198.51.100.4/32"]
+deploy_ssh_public_key = "ssh-ed25519 replace-with-public-key observe-deploy"
+
+data_volume_label   = "observe-prod-data"
+data_volume_size_gb = 20
+
+projects = {
+  infrastructure = {
+    id = "1"
+    rate_limits = {
+      metrics_per_sec = 2000
+      logs_per_sec    = 1000
+      items_per_sec   = 5000
+    }
+  }
+  application = {
+    id = "2"
+  }
+}
+
+# Supply these through Boveda, another secret manager, or TF_VAR_* rather than
+# committing real values to a tfvars file. Sensitive values still enter state.
+root_pass   = "replace-with-random-root-password"
+query_token = "replace-with-at-least-32-random-characters"
+project_keys = {
+  infrastructure = "replace-with-32-character-public-key"
+  application    = "replace-with-32-character-public-key"
+}

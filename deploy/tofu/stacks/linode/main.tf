@@ -1,0 +1,36 @@
+module "observe" {
+  source = "../../modules/linode_observe"
+
+  label                         = var.label
+  region                        = var.region
+  instance_type                 = var.instance_type
+  image                         = var.image
+  root_pass                     = var.root_pass
+  deploy_ssh_public_key         = var.deploy_ssh_public_key
+  ssh_allowed_ipv4              = var.ssh_allowed_ipv4
+  ssh_allowed_ipv6              = var.ssh_allowed_ipv6
+  vpc_subnet_id                 = var.vpc_subnet_id
+  vpc_ip                        = var.vpc_ip
+  vpc_subnet_cidr               = var.vpc_subnet_cidr
+  data_volume_label             = var.data_volume_label
+  data_volume_size_gb           = var.data_volume_size_gb
+  cloudflare_zone_id            = var.cloudflare_zone_id
+  hostname                      = var.hostname
+  cloudflare_proxied            = var.cloudflare_proxied
+  observe_version               = var.observe_version
+  observe_image                 = var.observe_image
+  caddy_image                   = var.caddy_image
+  query_token                   = var.query_token
+  projects                      = var.projects
+  project_keys                  = var.project_keys
+  scout_project                 = var.scout_project
+  environment                   = var.environment
+  retention_days                = var.retention_days
+  max_series_per_project        = var.max_series_per_project
+  public_query                  = var.public_query
+  archive_enabled               = var.archive_enabled
+  archive_region                = var.archive_region
+  archive_bucket_label          = var.archive_bucket_label
+  archive_prefix                = var.archive_prefix
+  archive_require_before_delete = var.archive_require_before_delete
+}

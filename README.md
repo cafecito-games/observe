@@ -368,6 +368,18 @@ docker build -t observe .
 ([`Dockerfile.goreleaser`](Dockerfile.goreleaser) is the runtime-only variant GoReleaser uses for
 releases; it copies the already cross-compiled binaries and is not meant for `docker build`.)
 
+## Opinionated Linode deployment
+
+[`deploy/tofu/`](deploy/tofu/) contains the supported OpenTofu single-node stack for Linode. It
+provisions the VM, default-deny firewall, persistent Block Storage, Cloudflare DNS, private Object
+Storage archives, Caddy TLS, and a matching native `observe-scout`. The Query API stays private by
+default, origin ports are never exposed, and mocked provider contract tests run without cloud
+credentials via `task tofu:test`.
+
+The module is secret-manager-neutral. Resolve credentials through Boveda or another system before
+invoking OpenTofu, and protect remote state because sensitive inputs and cloud-init user data are
+stored there.
+
 ## CLI reference
 
 | Command | Purpose |

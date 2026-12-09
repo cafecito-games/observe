@@ -1,0 +1,20 @@
+[Unit]
+Description=Observe TLS reverse proxy
+Documentation=https://caddyserver.com/docs/
+After=docker.service network-online.target observe.service
+Wants=network-online.target
+Requires=docker.service
+
+[Service]
+Type=simple
+Restart=always
+RestartSec=5s
+TimeoutStartSec=5m
+TimeoutStopSec=30s
+ExecStartPre=/usr/bin/docker pull ${caddy_image}
+ExecStartPre=-/usr/bin/docker rm -f observe-caddy
+ExecStart=/usr/bin/docker run --rm --name observe-caddy --network host --volume /etc/observe/Caddyfile:/etc/caddy/Caddyfile:ro --volume /var/lib/observe-caddy/data:/data --volume /var/lib/observe-caddy/config:/config ${caddy_image} caddy run --config /etc/caddy/Caddyfile --adapter caddyfile
+ExecStop=/usr/bin/docker stop --time 20 observe-caddy
+
+[Install]
+WantedBy=multi-user.target
