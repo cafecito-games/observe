@@ -462,6 +462,11 @@ components:
           minLength: 1
           pattern: ^[a-z0-9][a-z0-9_-]{0,63}$
           type: string
+        formulas:
+          additionalProperties:
+            type: string
+          description: Named reusable arithmetic expressions over query names, referenced by widgets and by other formulas.
+          type: object
         glance:
           $ref: "#/components/schemas/GlanceConfig"
           description: Optional configuration for chromeless mounted-iPad glance mode.
@@ -2878,6 +2883,12 @@ components:
             - p90
             - p95
             - p99
+          type: string
+        agg_order:
+          description: For a stat or meter widget with a formula, whether agg runs on each operand before the formula (default) or on the formula result after it.
+          enum:
+            - before
+            - after
           type: string
         aggs:
           description: Multiple quantile aggregations for quantile_band widgets (defaults to p50, p90, p99).

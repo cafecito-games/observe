@@ -409,11 +409,12 @@ diff without persisting, and the response carries the diff on a real write too. 
 sets, it is not last-write-wins.
 
 Validation stays fail-closed and reports only genuine errors. Conventions a board is free to
-ignore are **warnings**, returned alongside the document by `Dashboard.Lint()` and carried on the
-`putDashboard` response and by `observe dashboards validate`; they never block a write. The first
-rule is that a widget whose formula divides but sets no `unit` is flagged, because a ratio is
-dimensionless and `errors / total * 100` without `unit: "%"` renders a bare number that means
-nothing on a wall-mounted board.
+ignore are **warnings**, returned by `Dashboard.Lint()`; they never block a write. The first rule is
+that a widget whose formula divides but sets no `unit` is flagged, because a ratio is dimensionless
+and `errors / total * 100` without `unit: "%"` renders a bare number that means nothing on a
+wall-mounted board. Surfacing them on the `putDashboard` response and in
+`observe dashboards validate` is follow-up work: `Lint` is deliberately a separate pass, so adding
+a `warnings` field to the response is additive and changes nothing about what is accepted.
 
 ### 5.2 Optimistic concurrency
 
