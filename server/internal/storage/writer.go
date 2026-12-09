@@ -219,6 +219,12 @@ func (s *Store) writerLoop() {
 	metricTicker := time.NewTicker(defaultMetricFlushPeriod)
 	defer metricTicker.Stop()
 
+	// The checkpoint runs on this goroutine so it is serialized with the
+	// flushes that share the same write handle, rather than contending with
+	// them for the partition's single writer connection.
+	checkpointTicker := time.NewTicker(writeAheadCheckpointPeriod)
+	defer checkpointTicker.Stop()
+
 	// flushBatch releases the gate charge the batch was holding. It is called
 	// in place of flushWriteBatch everywhere in this loop so that no exit path,
 	// including shutdown, can drop the charge: flushWriteBatch always resets the
@@ -269,6 +275,9 @@ func (s *Store) writerLoop() {
 			if len(accumulators) > 0 {
 				_ = s.flushMetricAccumulators(accumulators)
 			}
+
+		case <-checkpointTicker.C:
+			s.checkpointOversizedWriteAheadLogs(context.Background())
 
 		case req := <-s.flushCh:
 			drainQueued()

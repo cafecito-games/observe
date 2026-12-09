@@ -166,6 +166,11 @@ type Store struct {
 	sealCompactions       atomic.Int64
 	sealCompactionsFailed atomic.Int64
 
+	// Counts of explicit write-ahead log restarts and of the attempts that
+	// found no gap between readers before busy_timeout expired.
+	writeAheadRestarts     atomic.Int64
+	writeAheadRestartsBusy atomic.Int64
+
 	partReadMu sync.Mutex
 	readDBs    map[string]*readPartitionHandle
 	lruCounter atomic.Int64
