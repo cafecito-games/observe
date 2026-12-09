@@ -136,6 +136,10 @@ jobs:
         if: needs.changes.outputs.go == 'true'
         run: task vet
 
+      - name: Vulnerability scan (govulncheck)
+        if: needs.changes.outputs.go == 'true'
+        run: task vulncheck
+
       - name: Check OpenAPI specification
         if: needs.changes.outputs.go == 'true'
         run: task openapi:check

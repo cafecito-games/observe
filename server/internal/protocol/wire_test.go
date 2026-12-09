@@ -192,7 +192,7 @@ func runSentryGoWireSuite(t *testing.T, disableTelemetryBuffer bool) {
 		key := ExtractPublicKey(httpReq, PeekEnvelopeDSN(decompressed))
 		assert.True(t, AuthenticateProject(project, key), "request auth key %q failed", key)
 
-		decoded, err := DecodeEnvelope(project, req.Body, req.ContentEncoding, config.DefaultMaxEnvelopeBytes, config.DefaultMaxAttachmentBytes)
+		decoded, err := DecodeEnvelope(project, req.Body, req.ContentEncoding, config.DefaultMaxEnvelopeBytes, config.DefaultMaxAttachmentBytes, DefaultEnvelopeLimits())
 		require.NoError(t, err)
 
 		allMetrics = append(allMetrics, decoded.Metrics...)

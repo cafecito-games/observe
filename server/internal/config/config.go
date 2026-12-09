@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"net/netip"
 	"net/url"
 	"os"
 	"regexp"
@@ -45,6 +46,125 @@ const (
 	DefaultQueueSize              = 2048
 	QueryAuthNone                 = "none"
 
+	// DefaultMaxInflightBytes bounds the total decoded envelope bytes the ingest
+	// pipeline may hold across every project at once. Admission is byte-based
+	// because a count-bounded queue of maximum-size envelopes would otherwise
+	// allow queue_size * max_envelope_bytes of resident payload.
+	DefaultMaxInflightBytes = 128 << 20 // 128 MiB
+
+	// DefaultMaxProjectInflightBytes bounds the in-flight envelope bytes a single
+	// project may hold, so one noisy or hostile DSN cannot consume the whole
+	// global budget.
+	DefaultMaxProjectInflightBytes = 32 << 20 // 32 MiB
+
+	// DefaultMaxQueuedBytes bounds the decoded envelope bytes the storage writer
+	// queue may hold before Ingest applies backpressure.
+	DefaultMaxQueuedBytes = 128 << 20 // 128 MiB
+
+	// DefaultMaxRequestBodyDuration bounds how long a client may take to deliver
+	// a request body. It is generous enough for a large attachment on a slow
+	// mobile link but still disconnects a peer that trickles bytes to hold a
+	// connection open.
+	DefaultMaxRequestBodyDuration = 60 * time.Second
+
+	// DefaultMaxIngestConnections bounds simultaneously served ingest
+	// connections. Further connections stay in the kernel backlog.
+	DefaultMaxIngestConnections = 512
+
+	// DefaultMaxEnvelopeItems bounds the item count in a single envelope.
+	DefaultMaxEnvelopeItems = 1024
+
+	// DefaultMaxEnvelopeRecords bounds the total decoded records (metrics, logs,
+	// events, spans, and the rest) produced by a single envelope.
+	DefaultMaxEnvelopeRecords = 20000
+
+	// DefaultMaxEnvelopeJSONNodes bounds the JSON structure of one envelope,
+	// summed across its items.
+	//
+	// Neither the item count nor the record count bounds decode memory, because
+	// one item — or one record with a large enough attribute map — can carry
+	// millions of tiny JSON values, and each costs roughly 86 bytes once decoded
+	// into Go values. Measured expansion on such a payload is about 70x its wire
+	// size, so a 20 MiB envelope could allocate over 1 GiB while every other
+	// limit was satisfied.
+	//
+	// The budget is set from both sides, and the measured numbers are worth
+	// stating because they are not intuitive. Decode costs between roughly 250
+	// and 1000 bytes per node depending on shape. A full 20,000-record log
+	// batch carrying ten attributes per record — the most demanding legitimate
+	// shape, since max_envelope_records bounds the batch — is 680,000 nodes and
+	// 160 MiB, so the budget cannot fall much below a million without refusing
+	// ordinary traffic.
+	//
+	// At this value the worst shape satisfying every bound measures about
+	// 820 MiB, against 1.4 GiB for the same wire size before any bound existed
+	// and against no fixed ceiling at all as max_envelope_bytes grows. The gap
+	// between 160 MiB and 820 MiB is not a missing bound: it is what allowing
+	// 20,000 records with attributes costs, and closing it means lowering this
+	// budget or max_envelope_records, which is a capacity decision rather than
+	// a correctness one.
+	//
+	// Worst-case decode is this budget times the envelopes max_inflight_bytes
+	// admits concurrently. Operators wanting a tighter ceiling should lower
+	// this rather than max_envelope_bytes, because it is the structure and not
+	// the size that costs the memory.
+	DefaultMaxEnvelopeJSONNodes = 1000000
+
+	// DefaultMaxEnvelopeJSONMembers bounds the members of any single JSON
+	// object or array, and DefaultMaxEnvelopeJSONDepth the nesting.
+	//
+	// Width needs its own bound because node count alone does not predict cost:
+	// measured decode runs about 86 bytes per node for an array of empty
+	// objects but over 1000 for one object carrying hundreds of thousands of
+	// members, since a single enormous map pays for oversized buckets and
+	// repeated rehashing. One record with 300,000 attributes and 20,000 records
+	// with ten attributes each have similar node counts and a fourfold
+	// difference in cost, and only the width bound tells them apart.
+	//
+	// The default matches DefaultMaxEnvelopeRecords, which is the widest
+	// collection an envelope legitimately needs: a full batch's item array. A
+	// tighter value would refuse ordinary batches, since real telemetry carries
+	// a handful of attributes per record but may carry many records.
+	// Arrays are bounded at the widest collection an envelope legitimately
+	// needs, a full batch's item array; objects are bounded far tighter because
+	// that is where the expense concentrates. Real telemetry carries a handful
+	// of attributes per record, and measured decode runs about 250 bytes per
+	// node at ten attributes but over 1000 at a thousand, since a wider map
+	// pays for repeated rehashing as it grows.
+	DefaultMaxEnvelopeJSONObjectMembers = 512
+	DefaultMaxEnvelopeJSONArrayElements = DefaultMaxEnvelopeRecords
+	DefaultMaxEnvelopeJSONDepth         = 64
+
+	// DefaultMaxAttachmentsTotalBytes bounds the combined size of every
+	// attachment in a single envelope, which max_attachment_bytes alone does not.
+	DefaultMaxAttachmentsTotalBytes = 20 << 20 // 20 MiB
+
+	// DefaultMaxQueryWindow bounds the time span a single metric query may scan.
+	DefaultMaxQueryWindow = 90 * 24 * time.Hour
+
+	// DefaultMaxQueryMatchedSeries bounds how many metric series one query may
+	// match before any partition work is done.
+	DefaultMaxQueryMatchedSeries = 10000
+
+	// DefaultMaxQueryPoints bounds the total points a single metric query may
+	// materialize across all returned series.
+	//
+	// This also bounds the response body, so it is bracketed from both sides.
+	// The floor is a 90-day query at a 1-minute step over a single series,
+	// 129,600 points, which DefaultMaxQueryWindow implicitly permits. The
+	// ceiling is the first-party client's own read limit
+	// (client.DefaultMaxResponseBytes, 64 MiB): at the worst case measured by
+	// TestDefaultQueryPointBudgetFitsClientResponseLimit — all 11 aggregations,
+	// whose computed averages and quantiles need 17 significant digits, spread
+	// across the DefaultMaxQueryMatchedSeries cap so every series header and
+	// summary is paid for — a point costs about 323 bytes, putting this budget
+	// at ~46 MiB, roughly 72% of the limit.
+	//
+	// The remaining headroom is deliberate rather than slack: label values are
+	// caller-controlled and unbounded in length, so no fixed point budget can
+	// prove a response fits. This is a design margin, not a guarantee.
+	DefaultMaxQueryPoints = 150000
+
 	apnsIdentifierLength       = 10
 	maxAPNsSigningKeyFileBytes = 64 << 10 // 64 KiB
 )
@@ -67,20 +187,58 @@ type Config struct {
 
 // ServerConfig configures the split Ingest and Query HTTP servers.
 type ServerConfig struct {
-	IngestAddr         string `yaml:"ingest_addr"`
-	QueryAddr          string `yaml:"query_addr"`
-	QueryToken         string `yaml:"query_token"`
-	QueryTokenEnv      string `yaml:"query_token_env"`
-	QueryAuth          string `yaml:"query_auth"`
-	AdminToken         string `yaml:"admin_token"`
-	AdminTokenEnv      string `yaml:"admin_token_env"`
-	AdvertiseURL       string `yaml:"advertise_url"`
+	IngestAddr    string `yaml:"ingest_addr"`
+	QueryAddr     string `yaml:"query_addr"`
+	QueryToken    string `yaml:"query_token"`
+	QueryTokenEnv string `yaml:"query_token_env"`
+	QueryAuth     string `yaml:"query_auth"`
+
+	// QueryTailOriginPatterns lists browser origins permitted to open the Loki
+	// live tail WebSocket. Empty means same-host origins only. A WebSocket
+	// handshake is not subject to CORS, so this is the only cross-origin
+	// control on that endpoint; set it only for a real browser client, and
+	// never to "*" on a listener reachable from an operator's browser.
+	QueryTailOriginPatterns []string `yaml:"query_tail_origin_patterns"`
+	AdminToken              string   `yaml:"admin_token"`
+	AdminTokenEnv           string   `yaml:"admin_token_env"`
+	AdvertiseURL            string   `yaml:"advertise_url"`
+
+	// EnrollmentAllowInsecureLoopback permits http:// enrollment URLs on a
+	// loopback host, for local development only. LAN HTTP stays refused.
+	EnrollmentAllowInsecureLoopback bool `yaml:"enrollment_allow_insecure_loopback"`
+
 	TLSCertFile        string `yaml:"tls_cert_file"`
 	TLSKeyFile         string `yaml:"tls_key_file"`
 	TLSCertFingerprint string `yaml:"tls_cert_fingerprint"`
 	MaxEnvelopeBytes   int64  `yaml:"max_envelope_bytes"`
 	MaxAttachmentBytes int64  `yaml:"max_attachment_bytes"`
 	QueueSize          int    `yaml:"queue_size"`
+
+	// MaxInflightBytes and MaxProjectInflightBytes bound the decoded envelope
+	// bytes held between the request body read and the handoff to storage,
+	// globally and per project.
+	MaxInflightBytes        int64 `yaml:"max_inflight_bytes"`
+	MaxProjectInflightBytes int64 `yaml:"max_project_inflight_bytes"`
+
+	// MaxRequestBodyDuration bounds how long a client may take to deliver a
+	// request body. Zero selects DefaultMaxRequestBodyDuration; there is
+	// deliberately no way to disable the deadline, because a slow-body peer
+	// holding a connection open indefinitely is the exhaustion this bounds.
+	MaxRequestBodyDuration time.Duration `yaml:"max_request_body_duration"`
+
+	// MaxIngestConnections bounds simultaneously served ingest connections.
+	// Zero selects DefaultMaxIngestConnections; as above, the limit cannot be
+	// disabled, only raised.
+	MaxIngestConnections int `yaml:"max_ingest_connections"`
+
+	// Envelope shape limits applied during decoding.
+	MaxEnvelopeItems             int   `yaml:"max_envelope_items"`
+	MaxEnvelopeRecords           int   `yaml:"max_envelope_records"`
+	MaxEnvelopeJSONNodes         int   `yaml:"max_envelope_json_nodes"`
+	MaxEnvelopeJSONObjectMembers int   `yaml:"max_envelope_json_object_members"`
+	MaxEnvelopeJSONArrayElements int   `yaml:"max_envelope_json_array_elements"`
+	MaxEnvelopeJSONDepth         int   `yaml:"max_envelope_json_depth"`
+	MaxAttachmentsTotalBytes     int64 `yaml:"max_attachments_total_bytes"`
 }
 
 // StorageConfig configures SQLite partitioning, retention, and optional S3 archival.
@@ -90,6 +248,17 @@ type StorageConfig struct {
 	MaxSeriesPerProject int           `yaml:"max_series_per_project"`
 	FlushInterval       time.Duration `yaml:"flush_interval"`
 	Archive             ArchiveConfig `yaml:"archive"`
+
+	// MaxQueuedBytes bounds the decoded envelope bytes the writer queue may hold
+	// before Ingest blocks. Zero uses DefaultMaxQueuedBytes.
+	MaxQueuedBytes int64 `yaml:"max_queued_bytes"`
+
+	// Query work budgets. A request that exceeds any of these is rejected rather
+	// than served, because the expensive scan and aggregation happen before a
+	// result limit could take effect.
+	MaxQueryWindow        time.Duration `yaml:"max_query_window"`
+	MaxQueryMatchedSeries int           `yaml:"max_query_matched_series"`
+	MaxQueryPoints        int           `yaml:"max_query_points"`
 }
 
 // ArchiveConfig configures optional zstd archival to S3-compatible Linode Object Storage.
@@ -106,11 +275,31 @@ type ArchiveConfig struct {
 	RequireBeforeDelete bool   `yaml:"require_before_delete"`
 }
 
-// RateLimitConfig specifies optional per-project ingestion budgets.
+// RateLimitConfig specifies optional per-project ingestion budgets. Every field
+// defaults to unlimited. Per-second budgets carry a burst capacity of several
+// seconds of sustained rate so that ordinary SDK batching is not rejected.
 type RateLimitConfig struct {
 	MetricsPerSec int `yaml:"metrics_per_sec"`
 	LogsPerSec    int `yaml:"logs_per_sec"`
 	EventsPerMin  int `yaml:"events_per_min"`
+
+	// BytesPerSec meters envelope wire bytes, which is what bounds attachment,
+	// feedback, transaction, session, and client report volume: those item
+	// types have no dedicated per-category bucket.
+	BytesPerSec int `yaml:"bytes_per_sec"`
+
+	// ItemsPerSec meters the total decoded records in an envelope across every
+	// item category.
+	ItemsPerSec int `yaml:"items_per_sec"`
+}
+
+// Configured reports whether any budget in the set is set to a finite value.
+func (r RateLimitConfig) Configured() bool {
+	return r.MetricsPerSec > 0 ||
+		r.LogsPerSec > 0 ||
+		r.EventsPerMin > 0 ||
+		r.BytesPerSec > 0 ||
+		r.ItemsPerSec > 0
 }
 
 // ProjectConfig defines one Sentry project accepted by Observe.
@@ -440,6 +629,39 @@ func (c *Config) applyDefaults(lookupEnv func(string) string) {
 	if c.Server.QueueSize <= 0 {
 		c.Server.QueueSize = DefaultQueueSize
 	}
+	if c.Server.MaxInflightBytes <= 0 {
+		c.Server.MaxInflightBytes = DefaultMaxInflightBytes
+	}
+	if c.Server.MaxProjectInflightBytes <= 0 {
+		c.Server.MaxProjectInflightBytes = DefaultMaxProjectInflightBytes
+	}
+	if c.Server.MaxRequestBodyDuration == 0 {
+		c.Server.MaxRequestBodyDuration = DefaultMaxRequestBodyDuration
+	}
+	if c.Server.MaxIngestConnections == 0 {
+		c.Server.MaxIngestConnections = DefaultMaxIngestConnections
+	}
+	if c.Server.MaxEnvelopeItems <= 0 {
+		c.Server.MaxEnvelopeItems = DefaultMaxEnvelopeItems
+	}
+	if c.Server.MaxEnvelopeRecords <= 0 {
+		c.Server.MaxEnvelopeRecords = DefaultMaxEnvelopeRecords
+	}
+	if c.Server.MaxEnvelopeJSONNodes <= 0 {
+		c.Server.MaxEnvelopeJSONNodes = DefaultMaxEnvelopeJSONNodes
+	}
+	if c.Server.MaxEnvelopeJSONObjectMembers <= 0 {
+		c.Server.MaxEnvelopeJSONObjectMembers = DefaultMaxEnvelopeJSONObjectMembers
+	}
+	if c.Server.MaxEnvelopeJSONArrayElements <= 0 {
+		c.Server.MaxEnvelopeJSONArrayElements = DefaultMaxEnvelopeJSONArrayElements
+	}
+	if c.Server.MaxEnvelopeJSONDepth <= 0 {
+		c.Server.MaxEnvelopeJSONDepth = DefaultMaxEnvelopeJSONDepth
+	}
+	if c.Server.MaxAttachmentsTotalBytes <= 0 {
+		c.Server.MaxAttachmentsTotalBytes = DefaultMaxAttachmentsTotalBytes
+	}
 
 	if c.Storage.DataDir == "" {
 		c.Storage.DataDir = DefaultDataDir
@@ -452,6 +674,18 @@ func (c *Config) applyDefaults(lookupEnv func(string) string) {
 	}
 	if c.Storage.FlushInterval <= 0 {
 		c.Storage.FlushInterval = DefaultFlushInterval
+	}
+	if c.Storage.MaxQueuedBytes <= 0 {
+		c.Storage.MaxQueuedBytes = DefaultMaxQueuedBytes
+	}
+	if c.Storage.MaxQueryWindow <= 0 {
+		c.Storage.MaxQueryWindow = DefaultMaxQueryWindow
+	}
+	if c.Storage.MaxQueryMatchedSeries <= 0 {
+		c.Storage.MaxQueryMatchedSeries = DefaultMaxQueryMatchedSeries
+	}
+	if c.Storage.MaxQueryPoints <= 0 {
+		c.Storage.MaxQueryPoints = DefaultMaxQueryPoints
 	}
 	if c.Storage.Archive.AccessKey == "" && c.Storage.Archive.AccessKeyEnv != "" {
 		c.Storage.Archive.AccessKey = strings.TrimSpace(lookupEnv(c.Storage.Archive.AccessKeyEnv))
@@ -562,6 +796,39 @@ func (c *Config) Validate() error {
 		errs = append(errs, fmt.Errorf("server.tls_cert_fingerprint: %w", err))
 	} else {
 		c.Server.TLSCertFingerprint = normalized
+	}
+
+	if c.Server.MaxRequestBodyDuration < 0 {
+		errs = append(errs, errors.New("server.max_request_body_duration cannot be negative"))
+	}
+	if c.Server.MaxIngestConnections < 0 {
+		errs = append(errs, errors.New("server.max_ingest_connections cannot be negative"))
+	}
+	if c.Server.MaxProjectInflightBytes > c.Server.MaxInflightBytes {
+		errs = append(errs, fmt.Errorf(
+			"server.max_project_inflight_bytes (%d) cannot exceed server.max_inflight_bytes (%d)",
+			c.Server.MaxProjectInflightBytes, c.Server.MaxInflightBytes,
+		))
+	}
+	// A single maximum-size envelope must fit in both budgets, otherwise every
+	// envelope at the size limit would be rejected as unservable.
+	if c.Server.MaxEnvelopeBytes > c.Server.MaxProjectInflightBytes {
+		errs = append(errs, fmt.Errorf(
+			"server.max_envelope_bytes (%d) cannot exceed server.max_project_inflight_bytes (%d)",
+			c.Server.MaxEnvelopeBytes, c.Server.MaxProjectInflightBytes,
+		))
+	}
+	if c.Server.MaxEnvelopeBytes > c.Storage.MaxQueuedBytes {
+		errs = append(errs, fmt.Errorf(
+			"server.max_envelope_bytes (%d) cannot exceed storage.max_queued_bytes (%d)",
+			c.Server.MaxEnvelopeBytes, c.Storage.MaxQueuedBytes,
+		))
+	}
+	if c.Server.MaxAttachmentBytes > c.Server.MaxAttachmentsTotalBytes {
+		errs = append(errs, fmt.Errorf(
+			"server.max_attachment_bytes (%d) cannot exceed server.max_attachments_total_bytes (%d)",
+			c.Server.MaxAttachmentBytes, c.Server.MaxAttachmentsTotalBytes,
+		))
 	}
 
 	if len(c.Projects) == 0 {
@@ -716,6 +983,62 @@ func NormalizeAdvertiseURL(raw string) (string, error) {
 	}
 	parsed.Path = strings.TrimRight(parsed.Path, "/")
 	return strings.TrimRight(parsed.String(), "/"), nil
+}
+
+// NormalizeEnrollmentURL validates and normalizes a URL that will be advertised
+// to a device for enrollment. It is deliberately stricter than
+// NormalizeAdvertiseURL: a device enrollment claim carries a one-time code and
+// returns a long-lived device bearer token, so an on-path observer of a
+// cleartext claim learns both, and an active attacker can race the claim.
+//
+// HTTPS is therefore required. When allowInsecureLoopback is set, http:// is
+// permitted for a loopback host only; LAN HTTP is never permitted, because it is
+// exactly the case that looks like it works and is not private.
+func NormalizeEnrollmentURL(raw string, allowInsecureLoopback bool) (string, error) {
+	normalized, err := NormalizeAdvertiseURL(raw)
+	if err != nil {
+		return "", err
+	}
+	if normalized == "" {
+		return "", nil
+	}
+
+	parsed, err := url.Parse(normalized)
+	if err != nil {
+		return "", fmt.Errorf("invalid url %q: %w", raw, err)
+	}
+	if parsed.Scheme == "https" {
+		return normalized, nil
+	}
+
+	if !allowInsecureLoopback {
+		return "", fmt.Errorf(
+			"invalid url %q: device enrollment requires https, because the enrollment code and the "+
+				"device token it returns would otherwise travel in cleartext",
+			raw,
+		)
+	}
+	if !isLoopbackHost(parsed.Hostname()) {
+		return "", fmt.Errorf(
+			"invalid url %q: http is permitted for device enrollment only on a loopback host; "+
+				"%q is not loopback, so use https",
+			raw, parsed.Hostname(),
+		)
+	}
+	return normalized, nil
+}
+
+// isLoopbackHost reports whether host is a loopback address or a loopback name.
+func isLoopbackHost(host string) bool {
+	trimmed := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(host), "."))
+	if trimmed == "localhost" || strings.HasSuffix(trimmed, ".localhost") {
+		return true
+	}
+	address, err := netip.ParseAddr(trimmed)
+	if err != nil {
+		return false
+	}
+	return address.Unmap().IsLoopback()
 }
 
 // NormalizeCertFingerprint validates and canonicalizes a TLS certificate SHA-256 fingerprint

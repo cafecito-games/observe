@@ -116,7 +116,7 @@ private enum ManualEnrollmentValidator {
     ) throws -> ValidatedManualInput {
         let normalizedURL: URL
         do {
-            normalizedURL = try ObserveServerURLValidator.normalize(rawServerURL, requireHTTPS: true)
+            normalizedURL = try ObserveServerURLValidator.normalize(rawServerURL, httpsRequirement: .enrolment)
         } catch let error as ObserveServerURLValidationError {
             throw ManualInputValidationError(message: error.errorDescription ?? "Server URL is invalid.")
         }

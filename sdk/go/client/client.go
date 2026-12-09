@@ -26,7 +26,19 @@ const (
 	maxErrorBodyBytes     = 64 << 10 // 64 KiB
 	sseScannerInitialSize = 64 << 10 // 64 KiB
 	sseScannerMaxSize     = 2 << 20  // 2 MiB
+
+	// DefaultMaxResponseBytes bounds a single JSON API response. A broad,
+	// high-cardinality query can produce a very large body, and a client that
+	// reads it whole into memory is as exposed as the server that produced it.
+	DefaultMaxResponseBytes = 64 << 20 // 64 MiB
+
+	// DefaultMaxAttachmentBytes bounds a single attachment download.
+	DefaultMaxAttachmentBytes = 64 << 20 // 64 MiB
 )
+
+// ErrResponseTooLarge is returned when a response body exceeds the client's
+// configured limit.
+var ErrResponseTooLarge = errors.New("response exceeds the configured maximum size")
 
 var _ QueryBackend = (*Client)(nil)
 
@@ -49,6 +61,42 @@ func WithAdminToken(token string) Option {
 	}
 }
 
+// WithMaxResponseBytes overrides the maximum JSON API response the client will
+// read. A non-positive value disables the limit.
+func WithMaxResponseBytes(maxBytes int64) Option {
+	return func(c *Client) {
+		c.maxResponseBytes = maxBytes
+	}
+}
+
+// WithMaxAttachmentBytes overrides the maximum attachment download the client
+// will read. A non-positive value disables the limit.
+func WithMaxAttachmentBytes(maxBytes int64) Option {
+	return func(c *Client) {
+		c.maxAttachmentBytes = maxBytes
+	}
+}
+
+// readBoundedResponse reads an HTTP response body, refusing one that exceeds
+// maxBytes. A Content-Length above the limit is refused before the body is read
+// at all; the streaming limit covers absent and dishonest lengths.
+func readBoundedResponse(resp *http.Response, maxBytes int64, what string) ([]byte, error) {
+	if maxBytes <= 0 {
+		return io.ReadAll(resp.Body)
+	}
+	if resp.ContentLength > maxBytes {
+		return nil, fmt.Errorf("%w: %s declares %d bytes, limit is %d", ErrResponseTooLarge, what, resp.ContentLength, maxBytes)
+	}
+	data, err := io.ReadAll(io.LimitReader(resp.Body, maxBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(data)) > maxBytes {
+		return nil, fmt.Errorf("%w: %s exceeds the limit of %d bytes", ErrResponseTooLarge, what, maxBytes)
+	}
+	return data, nil
+}
+
 // APIError represents an HTTP error response returned by Observe's Query API.
 type APIError struct {
 	StatusCode int
@@ -66,10 +114,12 @@ func (e *APIError) Error() string {
 
 // Client talks to Observe's Query REST API and SSE live log tailing endpoint.
 type Client struct {
-	baseURL    string
-	token      string
-	adminToken string
-	httpClient *http.Client
+	baseURL            string
+	token              string
+	adminToken         string
+	httpClient         *http.Client
+	maxResponseBytes   int64
+	maxAttachmentBytes int64
 }
 
 // New constructs a Client targeting baseURL and authenticating with a Bearer token.
@@ -80,6 +130,8 @@ func New(baseURL, token string, opts ...Option) *Client {
 		httpClient: &http.Client{
 			Timeout: defaultHTTPTimeout,
 		},
+		maxResponseBytes:   DefaultMaxResponseBytes,
+		maxAttachmentBytes: DefaultMaxAttachmentBytes,
 	}
 	for _, opt := range opts {
 		if opt != nil {
@@ -374,7 +426,7 @@ func (c *Client) GetAttachment(ctx context.Context, eventID, filename string) (*
 		return nil, nil, decodeAPIError(resp)
 	}
 
-	data, err := io.ReadAll(resp.Body)
+	data, err := readBoundedResponse(resp, c.maxAttachmentBytes, "attachment "+filename)
 	if err != nil {
 		return nil, nil, fmt.Errorf("read attachment %q: %w", filename, err)
 	}
@@ -774,7 +826,7 @@ func (c *Client) doReadAllWithToken(ctx context.Context, method, path string, pa
 		return nil, decodeAPIError(resp)
 	}
 
-	data, err := io.ReadAll(resp.Body)
+	data, err := readBoundedResponse(resp, c.maxResponseBytes, method+" "+path)
 	if err != nil {
 		return nil, fmt.Errorf("read response %s %s: %w", method, path, err)
 	}

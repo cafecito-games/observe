@@ -5,6 +5,7 @@ package grafana
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"maps"
 	"net/http"
@@ -13,7 +14,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/gorilla/websocket"
+	"github.com/coder/websocket"
 
 	"github.com/cafecito-games/observe/server/internal/model"
 )
@@ -27,6 +28,11 @@ const (
 	lokiScanPageSize      = 1000
 	maxLokiScanPages      = 50
 	lokiTailWriteDeadline = 10 * time.Second
+
+	// lokiTailReadLimit bounds inbound WebSocket messages on a live tail. The
+	// Loki tail protocol is server-to-client: a client sends only close and
+	// ping control frames, which are far below this bound.
+	lokiTailReadLimit = 4 << 10
 )
 
 var lokiCoreLabels = []string{
@@ -107,7 +113,7 @@ func (h *handler) handleLokiQueryRange(w http.ResponseWriter, r *http.Request) {
 
 	logs, err := h.fetchMatchingLogs(r.Context(), parsed.pipeline, start, end, limit, direction)
 	if err != nil {
-		writePromError(w, http.StatusInternalServerError, "execution", err.Error())
+		writePromBackendError(w, err)
 		return
 	}
 
@@ -128,7 +134,7 @@ func (h *handler) serveLokiMetricQuery(
 	scanFrom := start.Add(-parsed.window)
 	logs, err := h.fetchMatchingLogs(r.Context(), parsed.pipeline, scanFrom, end, maxLokiLimit*10, "forward")
 	if err != nil {
-		writePromError(w, http.StatusInternalServerError, "execution", err.Error())
+		writePromBackendError(w, err)
 		return
 	}
 
@@ -278,7 +284,7 @@ func (h *handler) handleLokiLabelValues(w http.ResponseWriter, r *http.Request) 
 
 	logs, err := h.fetchMatchingLogs(r.Context(), logPipeline{}, start, end, maxLokiLimit, "backward")
 	if err != nil {
-		writePromError(w, http.StatusInternalServerError, "execution", err.Error())
+		writePromBackendError(w, err)
 		return
 	}
 
@@ -326,7 +332,7 @@ func (h *handler) handleLokiSeries(w http.ResponseWriter, r *http.Request) {
 
 	logs, err := h.fetchMatchingLogs(r.Context(), logPipeline{}, start, end, maxLokiLimit, "backward")
 	if err != nil {
-		writePromError(w, http.StatusInternalServerError, "execution", err.Error())
+		writePromBackendError(w, err)
 		return
 	}
 
@@ -412,7 +418,7 @@ func (h *handler) handleLokiVolumeRange(w http.ResponseWriter, r *http.Request) 
 
 	logs, err := h.fetchMatchingLogs(r.Context(), pipe, start, end, maxLokiLimit*10, "forward")
 	if err != nil {
-		writePromError(w, http.StatusInternalServerError, "execution", err.Error())
+		writePromBackendError(w, err)
 		return
 	}
 
@@ -466,12 +472,43 @@ func (h *handler) handleLokiVolumeRange(w http.ResponseWriter, r *http.Request) 
 	})
 }
 
-var lokiTailUpgrader = websocket.Upgrader{
-	CheckOrigin: func(*http.Request) bool { return true },
+// tailAcceptOptions builds the upgrade policy for the live tail.
+//
+// The origin check is the only cross-origin control that applies here: a
+// WebSocket handshake is not subject to CORS, so a browser on any site can
+// complete one and read whatever it returns. Accepting every origin would
+// therefore expose live logs to any page the operator visits whenever the query
+// listener is browser-reachable, and bearer authentication cannot be relied on
+// to prevent it because query_auth: none is a supported configuration that
+// removes the token requirement entirely.
+//
+// Nil options select the library's default, which rejects a mismatched Origin
+// and allows a request that sends none. That is what a server-side Grafana data
+// source needs, since it connects from its own backend without an Origin
+// header. Operators with a genuine browser client name its origins explicitly.
+func tailAcceptOptions(originPatterns []string) *websocket.AcceptOptions {
+	if len(originPatterns) == 0 {
+		return nil
+	}
+	return &websocket.AcceptOptions{OriginPatterns: slices.Clone(originPatterns)}
 }
 
 type lokiTailFrame struct {
 	Streams []lokiStream `json:"streams"`
+}
+
+// writeLokiTailFrame writes one frame under a bounded write deadline. The
+// deadline is expressed as a context because coder/websocket has no
+// SetWriteDeadline: every operation takes a context instead.
+func writeLokiTailFrame(ctx context.Context, conn *websocket.Conn, frame lokiTailFrame) error {
+	writeCtx, cancel := context.WithTimeout(ctx, lokiTailWriteDeadline)
+	defer cancel()
+
+	payload, err := json.Marshal(frame)
+	if err != nil {
+		return err
+	}
+	return conn.Write(writeCtx, websocket.MessageText, payload)
 }
 
 func (h *handler) handleLokiTail(w http.ResponseWriter, r *http.Request) {
@@ -511,11 +548,18 @@ func (h *handler) handleLokiTail(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	conn, err := lokiTailUpgrader.Upgrade(w, r, nil)
+	conn, err := websocket.Accept(w, r, tailAcceptOptions(h.tailOriginPatterns))
 	if err != nil {
 		return
 	}
-	defer func() { _ = conn.Close() }()
+	// CloseNow closes the underlying connection without waiting for a close
+	// handshake, so an unresponsive peer cannot hold the handler open.
+	defer func() { _ = conn.CloseNow() }()
+
+	// Read messages are buffered whole before being returned, so without a read
+	// limit a client could make the server allocate an arbitrarily large frame.
+	// Past the limit the library closes the connection itself.
+	conn.SetReadLimit(lokiTailReadLimit)
 
 	ch, unsubscribe := h.subscribeLogs()
 	if unsubscribe != nil {
@@ -525,22 +569,23 @@ func (h *handler) handleLokiTail(w http.ResponseWriter, r *http.Request) {
 	tailCtx, cancel := context.WithCancel(r.Context())
 	defer cancel()
 
-	// Drain client frames so close messages cancel tailCtx promptly.
+	// Drain client frames so a close message cancels tailCtx promptly. The tail
+	// protocol carries no client-to-server application data, so an inbound data
+	// message is a protocol error: close the connection rather than keep
+	// buffering whatever the peer chooses to send.
 	go func() {
 		defer cancel()
-		for {
-			if _, _, readErr := conn.ReadMessage(); readErr != nil {
-				return
-			}
+		if _, _, readErr := conn.Read(tailCtx); readErr != nil {
+			return
 		}
+		_ = conn.Close(websocket.StatusPolicyViolation, "live tail does not accept client messages")
 	}()
 
 	if !backfillStart.IsZero() && h.backend != nil {
 		initial, fetchErr := h.fetchMatchingLogs(tailCtx, parsed.pipeline, backfillStart, time.Now().UTC(), limit, "forward")
 		if fetchErr == nil && len(initial) > 0 {
 			frame := lokiTailFrame{Streams: groupLogsIntoStreams(initial, "forward")}
-			_ = conn.SetWriteDeadline(time.Now().Add(lokiTailWriteDeadline))
-			if writeErr := conn.WriteJSON(frame); writeErr != nil {
+			if writeErr := writeLokiTailFrame(tailCtx, conn, frame); writeErr != nil {
 				return
 			}
 		}
@@ -567,8 +612,7 @@ func (h *handler) handleLokiTail(w http.ResponseWriter, r *http.Request) {
 					},
 				},
 			}
-			_ = conn.SetWriteDeadline(time.Now().Add(lokiTailWriteDeadline))
-			if writeErr := conn.WriteJSON(frame); writeErr != nil {
+			if writeErr := writeLokiTailFrame(tailCtx, conn, frame); writeErr != nil {
 				return
 			}
 		}

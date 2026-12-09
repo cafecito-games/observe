@@ -6,10 +6,34 @@ package model
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"time"
 
 	"github.com/cafecito-games/observe/server/internal/config"
 )
+
+// ErrQueryBudgetExceeded is returned by a QueryBackend when a query would scan
+// or materialize more than the configured budget allows. Scanning, grouping,
+// and aggregation all happen before a result limit could take effect, so work
+// that exceeds the budget is refused rather than truncated.
+//
+// It lives here rather than in the storage package because it is part of the
+// QueryBackend contract: every surface that calls a QueryBackend, including the
+// Prometheus and Loki compatibility handlers, must be able to tell this apart
+// from an internal failure and answer with a client error.
+var ErrQueryBudgetExceeded = errors.New("query exceeds the configured work budget")
+
+// MetricAggregations is the canonical ordered set of aggregation names a metric
+// query may request. A query may request all of them at once, so this is also
+// the worst case for the size of a single MetricPoint, which is what the
+// server's query point budget is sized against.
+//
+// This list is the single source of truth: the storage evaluator is tested
+// against it, so adding a name here without implementing it fails that test.
+var MetricAggregations = []string{
+	"avg", "sum", "min", "max", "last", "count", "rate",
+	"p50", "p90", "p95", "p99",
+}
 
 // MetricType represents the Sentry trace metric kind.
 type MetricType string
@@ -82,7 +106,7 @@ type MetricQuery struct {
 	From         time.Time         `json:"from"`
 	To           time.Time         `json:"to"`
 	Step         time.Duration     `json:"step"`
-	Aggregations []string          `json:"aggregations"` // avg, sum, min, max, last, count, rate, p50, p90, p95, p99
+	Aggregations []string          `json:"aggregations"` // see MetricAggregations
 	Where        map[string]string `json:"where,omitempty"`
 	GroupBy      []string          `json:"group_by,omitempty"`
 	Top          int               `json:"top,omitempty"`
@@ -382,23 +406,34 @@ type PartitionInfo struct {
 
 // ServerStats exposes Observe self-observability telemetry.
 type ServerStats struct {
-	UptimeSeconds      int64           `json:"uptime_seconds"`
-	EnvelopesAccepted  int64           `json:"envelopes_accepted"`
-	EnvelopesRejected  int64           `json:"envelopes_rejected"`
-	MetricsIngested    int64           `json:"metrics_ingested"`
-	LogsIngested       int64           `json:"logs_ingested"`
-	EventsIngested     int64           `json:"events_ingested"`
-	AttachmentsStored  int64           `json:"attachments_stored"`
-	FeedbackIngested   int64           `json:"feedback_ingested"`
-	TransactionsStored int64           `json:"transactions_stored"`
-	SessionsIngested   int64           `json:"sessions_ingested"`
-	SDKDiscardedEvents int64           `json:"sdk_discarded_events"`
-	UnknownItems       int64           `json:"unknown_items"`
-	DroppedOnBackpress int64           `json:"dropped_on_backpressure"`
-	QueueDepth         int             `json:"queue_depth"`
-	SeriesCount        int             `json:"series_count"`
-	TotalDiskBytes     int64           `json:"total_disk_bytes"`
-	Partitions         []PartitionInfo `json:"partitions"`
+	UptimeSeconds      int64 `json:"uptime_seconds"`
+	EnvelopesAccepted  int64 `json:"envelopes_accepted"`
+	EnvelopesRejected  int64 `json:"envelopes_rejected"`
+	MetricsIngested    int64 `json:"metrics_ingested"`
+	LogsIngested       int64 `json:"logs_ingested"`
+	EventsIngested     int64 `json:"events_ingested"`
+	AttachmentsStored  int64 `json:"attachments_stored"`
+	FeedbackIngested   int64 `json:"feedback_ingested"`
+	TransactionsStored int64 `json:"transactions_stored"`
+	SessionsIngested   int64 `json:"sessions_ingested"`
+	SDKDiscardedEvents int64 `json:"sdk_discarded_events"`
+	UnknownItems       int64 `json:"unknown_items"`
+	DroppedOnBackpress int64 `json:"dropped_on_backpressure"`
+	QueueDepth         int   `json:"queue_depth"`
+
+	// IngestInflightBytes is the envelope payload currently reserved by the
+	// ingest admission budget, and IngestQueuedBytes the payload held by the
+	// storage writer queue. Together they are what bounds ingest memory.
+	IngestInflightBytes int64 `json:"ingest_inflight_bytes"`
+	IngestQueuedBytes   int64 `json:"ingest_queued_bytes"`
+
+	// IngestRejections counts rejected ingest requests by reason, so a
+	// saturated server can be told apart from a misconfigured one.
+	IngestRejections map[string]int64 `json:"ingest_rejections,omitempty"`
+
+	SeriesCount    int             `json:"series_count"`
+	TotalDiskBytes int64           `json:"total_disk_bytes"`
+	Partitions     []PartitionInfo `json:"partitions"`
 }
 
 // DecodedEnvelope holds all decoded telemetry items from one Sentry HTTP envelope.

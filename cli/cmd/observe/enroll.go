@@ -64,12 +64,13 @@ type enrollJSONOutput struct {
 }
 
 type enrollCommandOptions struct {
-	qrMode               bool
-	advertiseURL         string
-	advertiseURLOverride bool
-	noWait               bool
-	label                string
-	labelOverride        bool
+	qrMode                bool
+	advertiseURL          string
+	advertiseURLOverride  bool
+	allowInsecureLoopback bool
+	noWait                bool
+	label                 string
+	labelOverride         bool
 }
 
 func (app *cliApp) newEnrollCommand() *cobra.Command {
@@ -97,7 +98,8 @@ func (app *cliApp) newEnrollCommand() *cobra.Command {
 
 	flags := cmd.Flags()
 	flags.BoolVar(&opts.qrMode, "qr", false, "Render the enrollment payload as a scannable terminal QR code")
-	flags.StringVar(&opts.advertiseURL, "advertise-url", "", "Override the server URL encoded for devices (bypasses reachability check)")
+	flags.StringVar(&opts.advertiseURL, "advertise-url", "", "Override the https:// server URL encoded for devices (bypasses reachability check)")
+	flags.BoolVar(&opts.allowInsecureLoopback, "allow-insecure-loopback", false, "Development only: permit an http:// advertised URL on a loopback host")
 	flags.BoolVar(&opts.noWait, "no-wait", false, "Exit immediately after printing enrollment output without waiting for a claim")
 	flags.StringVar(&opts.label, "label", "", "Optional label for the enrollment code (defaults to the active profile name)")
 	return cmd
@@ -142,6 +144,9 @@ func (app *cliApp) runEnroll(cmd *cobra.Command, opts enrollCommandOptions) erro
 
 	advertisedURL, err := resolveEnrollAdvertisedURL(normalizedOverride, opts.advertiseURLOverride, enrollResp.ServerURL, targetURL)
 	if err != nil {
+		return err
+	}
+	if err := requireHTTPSAdvertisedURL(advertisedURL, opts.allowInsecureLoopback); err != nil {
 		return err
 	}
 
@@ -545,6 +550,54 @@ func (app *cliApp) pollInterval() time.Duration {
 		return app.enrollPollInterval
 	}
 	return defaultEnrollPollInterval
+}
+
+// requireHTTPSAdvertisedURL refuses a cleartext enrollment advertisement. A
+// device claim carries the one-time enrollment code and returns a long-lived
+// device bearer token, so over http:// an on-path observer learns both and an
+// active attacker can race the claim.
+//
+// http:// is permitted only for a loopback host and only behind the explicit
+// --allow-insecure-loopback flag; LAN HTTP is never permitted, because it is the
+// case that looks like it works and is not private.
+func requireHTTPSAdvertisedURL(rawURL string, allowInsecureLoopback bool) error {
+	parsed, err := url.Parse(rawURL)
+	if err != nil {
+		return usageError("resolved advertised URL %q is invalid (%v)", rawURL, err)
+	}
+	if parsed.Scheme == "https" {
+		return nil
+	}
+
+	if !allowInsecureLoopback {
+		return usageError(
+			"refusing to advertise %q for enrollment: device enrollment requires https, because the "+
+				"enrollment code and the device token it returns would otherwise travel in cleartext; "+
+				"serve the Query API over TLS and pass --advertise-url with an https:// URL",
+			rawURL,
+		)
+	}
+	if !isLoopbackEnrollHost(parsed.Hostname()) {
+		return usageError(
+			"refusing to advertise %q for enrollment: --allow-insecure-loopback permits http only on a "+
+				"loopback host, and %q is not loopback; use an https:// URL",
+			rawURL, parsed.Hostname(),
+		)
+	}
+	return nil
+}
+
+// isLoopbackEnrollHost reports whether host is a loopback address or name.
+func isLoopbackEnrollHost(host string) bool {
+	trimmed := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(host), "."))
+	if trimmed == "localhost" || strings.HasSuffix(trimmed, ".localhost") {
+		return true
+	}
+	address, err := netip.ParseAddr(trimmed)
+	if err != nil {
+		return false
+	}
+	return address.Unmap().IsLoopback()
 }
 
 func normalizeAdvertiseURL(raw string) (string, error) {

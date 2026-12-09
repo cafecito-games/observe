@@ -548,6 +548,8 @@ func (s *Server) humaStats(ctx context.Context, _ *struct{}) (*statsOutput, erro
 	}
 	stats.QueueDepth += s.queueDepth()
 	stats.DroppedOnBackpress += s.droppedOnBackpressure.Load()
+	stats.IngestInflightBytes = s.budget.inflightBytes()
+	stats.IngestRejections = s.budget.rejectionCounts()
 	if stats.Partitions == nil {
 		stats.Partitions = []model.PartitionInfo{}
 	}
@@ -641,6 +643,12 @@ func (s *Server) humaQueryMetrics(ctx context.Context, input *queryMetricsInput)
 
 	result, err := s.store.QueryMetrics(ctx, query)
 	if err != nil {
+		// A query refused for exceeding its work budget is a client error: the
+		// request asked for more than the server will do, and the message says
+		// which knob to change.
+		if errors.Is(err, storage.ErrQueryBudgetExceeded) {
+			return nil, huma.Error400BadRequest(err.Error())
+		}
 		return nil, huma.Error500InternalServerError(err.Error())
 	}
 	if result.Series == nil {

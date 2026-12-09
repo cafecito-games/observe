@@ -1844,6 +1844,17 @@ components:
         feedback_ingested:
           format: int64
           type: integer
+        ingest_inflight_bytes:
+          format: int64
+          type: integer
+        ingest_queued_bytes:
+          format: int64
+          type: integer
+        ingest_rejections:
+          additionalProperties:
+            format: int64
+            type: integer
+          type: object
         logs_ingested:
           format: int64
           type: integer
@@ -1893,6 +1904,8 @@ components:
         - unknown_items
         - dropped_on_backpressure
         - queue_depth
+        - ingest_inflight_bytes
+        - ingest_queued_bytes
         - series_count
         - total_disk_bytes
         - partitions

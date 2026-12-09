@@ -49,6 +49,7 @@ func (s *Store) Stats(ctx context.Context) (*model.ServerStats, error) {
 		UnknownItems:       s.unknownItems.Load(),
 		DroppedOnBackpress: s.droppedOnBackpress.Load(),
 		QueueDepth:         len(s.ingestCh),
+		IngestQueuedBytes:  s.ingestGate.queuedBytes(),
 		SeriesCount:        seriesCount,
 		Partitions:         []model.PartitionInfo{},
 	}

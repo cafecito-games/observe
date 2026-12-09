@@ -49,13 +49,29 @@ struct EnrollmentQRPayloadTests {
         #expect(parsedProfile.pinnedFingerprint == nil)
     }
 
-    @Test("Accepts unpinned HTTP payload when fp is omitted")
-    func parsesUnpinnedHTTPPayload() throws {
-        let rawPayload = "observe://enroll?code=lan-code-99&url=http%3A%2F%2F100.64.0.10%3A8081"
-        let parsed = try EnrollmentQRPayload.parse(rawPayload)
-        #expect(parsed.serverURL.absoluteString == "http://100.64.0.10:8081")
-        #expect(parsed.code == "lan-code-99")
-        #expect(parsed.pinnedFingerprint == nil)
+    @Test("Rejects unpinned HTTP payload even when fp is omitted")
+    func rejectsUnpinnedHTTPPayload() {
+        // Enrolment requires HTTPS whether or not the payload pins a
+        // fingerprint: the claim carries the single-use code and returns a
+        // long-lived device bearer token, so over http an on-path observer
+        // learns both and an active attacker can race the claim.
+        #expect(throws: EnrollmentQRPayloadError.invalidServerURL(.insecureSchemeForEnrollment)) {
+            try EnrollmentQRPayload.parse("observe://enroll?code=lan-code-99&url=http%3A%2F%2F100.64.0.10%3A8081")
+        }
+    }
+
+    @Test("Rejects cleartext enrolment payloads for loopback and LAN hosts alike")
+    func rejectsCleartextEnrolmentHosts() {
+        for rawURL in [
+            "http%3A%2F%2F127.0.0.1%3A8081",
+            "http%3A%2F%2Flocalhost%3A8081",
+            "http%3A%2F%2F192.168.1.50%3A8081",
+            "http%3A%2F%2Fobserve.example.com",
+        ] {
+            #expect(throws: EnrollmentQRPayloadError.invalidServerURL(.insecureSchemeForEnrollment)) {
+                try EnrollmentQRPayload.parse("observe://enroll?url=\(rawURL)&code=abc")
+            }
+        }
     }
 
     @Test("Redacts single-use code in description and debugDescription")

@@ -359,17 +359,19 @@ func TestEnrollReachabilityChecksAndAdvertiseURLOverride(t *testing.T) {
 		assert.NotContains(t, stderr, mintedCode)
 	})
 
+	// Reachability and scheme are separate checks; these candidates vary the
+	// host so they must all use https, which enrollment now requires.
 	reachableCandidates := []string{
 		"https://observe.example.com:8443",
-		"http://100.64.0.9:8081",
-		"http://192.168.1.50:8081",
-		"http://172.16.0.10:8081",
-		"http://10.0.0.5:8081",
+		"https://100.64.0.9:8443",
+		"https://192.168.1.50:8443",
+		"https://172.16.0.10:8443",
+		"https://10.0.0.5:8443",
 		"https://93.184.216.34:8443",
-		"http://[fd7a:115c:a1e0::1]:8081",
-		"http://[fc00::1]:8081",
+		"https://[fd7a:115c:a1e0::1]:8443",
+		"https://[fc00::1]:8443",
 		"https://[2606:4700:4700::1111]:8443",
-		"http://[::ffff:192.168.1.50]:8081",
+		"https://[::ffff:192.168.1.50]:8443",
 	}
 
 	for _, candidate := range reachableCandidates {
@@ -407,7 +409,7 @@ func TestEnrollReachabilityChecksAndAdvertiseURLOverride(t *testing.T) {
 		assert.Equal(t, "https://phone.example.com:8443", out.AdvertisedURL)
 
 		// Explicit --advertise-url also overrides loopback and reserved-range checks if intentionally supplied.
-		for _, forcedURL := range []string{"http://127.0.0.1:8081", "http://192.0.2.10:8081", "http://[2001:db8::1]:8081"} {
+		for _, forcedURL := range []string{"https://127.0.0.1:8443", "https://192.0.2.10:8443", "https://[2001:db8::1]:8443"} {
 			code, stdout, stderr = execCLI(t,
 				"--url", srv.URL,
 				"--admin-token", adminToken,
@@ -418,6 +420,50 @@ func TestEnrollReachabilityChecksAndAdvertiseURLOverride(t *testing.T) {
 			require.NoError(t, json.Unmarshal([]byte(stdout), &out))
 			assert.Equal(t, forcedURL, out.AdvertisedURL)
 		}
+	})
+
+	t.Run("refuses cleartext advertise-url and mints no QR", func(t *testing.T) {
+		// An on-path observer of an http claim reads the one-time code and the
+		// device bearer token the claim returns, so the CLI must not encode one.
+		for _, cleartext := range []string{
+			"http://observe.example.com:8081",
+			"http://192.168.1.50:8081",
+			"http://127.0.0.1:8081",
+		} {
+			code, stdout, stderr := execCLI(t,
+				"--url", srv.URL,
+				"--admin-token", adminToken,
+				"enroll", "--qr", "--no-wait", "--advertise-url", cleartext,
+			)
+			assert.Equal(t, exitCodeUsage, code, "cleartext=%q", cleartext)
+			assert.Empty(t, stdout)
+			assert.Contains(t, stderr, "requires https")
+			assert.NotContains(t, stderr, mintedCode)
+		}
+	})
+
+	t.Run("allow-insecure-loopback permits loopback http only", func(t *testing.T) {
+		code, stdout, stderr := execCLI(t,
+			"--url", srv.URL,
+			"--admin-token", adminToken,
+			"enroll", "--no-wait", "--json",
+			"--allow-insecure-loopback", "--advertise-url", "http://127.0.0.1:8081",
+		)
+		require.Equal(t, exitCodeOK, code, "stderr=%s", stderr)
+		var loopbackOut enrollJSONOutput
+		require.NoError(t, json.Unmarshal([]byte(stdout), &loopbackOut))
+		assert.Equal(t, "http://127.0.0.1:8081", loopbackOut.AdvertisedURL)
+
+		// The opt-in does not extend to LAN HTTP.
+		code, stdout, stderr = execCLI(t,
+			"--url", srv.URL,
+			"--admin-token", adminToken,
+			"enroll", "--no-wait",
+			"--allow-insecure-loopback", "--advertise-url", "http://192.168.1.50:8081",
+		)
+		assert.Equal(t, exitCodeUsage, code)
+		assert.Empty(t, stdout)
+		assert.Contains(t, stderr, "loopback")
 	})
 
 	t.Run("invalid advertise-url fails before any HTTP call", func(t *testing.T) {

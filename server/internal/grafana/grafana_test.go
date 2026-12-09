@@ -4,8 +4,12 @@
 package grafana
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -16,7 +20,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gorilla/websocket"
+	"github.com/coder/websocket"
+	"github.com/coder/websocket/wsjson"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -28,6 +33,10 @@ type fakeQueryBackend struct {
 	metricNames []model.MetricNameInfo
 	seriesData  map[string][]model.MetricSeriesResult
 	logs        []model.LogRecord
+
+	// queryErr, when set, is returned by QueryMetrics and QueryLogs so error
+	// mapping can be exercised.
+	queryErr error
 }
 
 func (f *fakeQueryBackend) Stats(context.Context) (*model.ServerStats, error) { return nil, nil }
@@ -46,6 +55,10 @@ func (f *fakeQueryBackend) ListMetricNames(_ context.Context, project string) ([
 func (f *fakeQueryBackend) QueryMetrics(_ context.Context, query model.MetricQuery) (*model.MetricQueryResult, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+
+	if f.queryErr != nil {
+		return nil, f.queryErr
+	}
 
 	rawSeries := f.seriesData[query.Name]
 	filtered := make([]model.MetricSeriesResult, 0, len(rawSeries))
@@ -89,6 +102,10 @@ func (f *fakeQueryBackend) QueryMetrics(_ context.Context, query model.MetricQue
 func (f *fakeQueryBackend) QueryLogs(_ context.Context, query model.LogQuery) (*model.LogPage, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+
+	if f.queryErr != nil {
+		return nil, f.queryErr
+	}
 
 	var matched []model.LogRecord
 	for _, rec := range f.logs {
@@ -318,7 +335,7 @@ func doRequestJSON(t *testing.T, h http.Handler, method, target string, form url
 
 func TestPrometheusMetadataEndpoints(t *testing.T) {
 	backend, _ := newTestFixture()
-	h := NewHandler(backend, nil)
+	h := NewHandler(backend, nil, nil)
 
 	// /prom/api/v1/labels (GET & POST)
 	for _, method := range []string{http.MethodGet, http.MethodPost} {
@@ -351,7 +368,7 @@ func TestPrometheusMetadataEndpoints(t *testing.T) {
 
 func TestPrometheusQueriesQuantilesAggregationsAndArithmetic(t *testing.T) {
 	backend, t0 := newTestFixture()
-	h := NewHandler(backend, nil)
+	h := NewHandler(backend, nil, nil)
 	start := strconv.FormatInt(t0.Unix(), 10)
 	end := strconv.FormatInt(t0.Add(time.Minute).Unix(), 10)
 
@@ -455,7 +472,7 @@ func TestPrometheusQueriesQuantilesAggregationsAndArithmetic(t *testing.T) {
 
 func TestLokiEndpointsAndLogQL(t *testing.T) {
 	backend, t0 := newTestFixture()
-	h := NewHandler(backend, nil)
+	h := NewHandler(backend, nil, nil)
 	startNs := strconv.FormatInt(t0.UnixNano(), 10)
 	endNs := strconv.FormatInt(t0.Add(2*time.Minute).UnixNano(), 10)
 
@@ -544,7 +561,7 @@ func TestLokiWebSocketTail(t *testing.T) {
 		}
 	}
 
-	h := NewHandler(backend, subscribe)
+	h := NewHandler(backend, subscribe, nil)
 	srv := httptest.NewServer(h)
 	defer srv.Close()
 
@@ -558,7 +575,9 @@ func TestLokiWebSocketTail(t *testing.T) {
 	wsURL := "ws" + strings.TrimPrefix(srv.URL, "http") + "/loki/api/v1/tail?query=" +
 		url.QueryEscape(`{service="gameserver", level=~"warn|error"} |= "tick"`)
 
-	conn, _, err := websocket.DefaultDialer.Dial(wsURL, nil)
+	dialCtx, dialCancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer dialCancel()
+	conn, _, err := websocket.Dial(dialCtx, wsURL, nil)
 	require.NoError(t, err)
 
 	// Send one non-matching log (info) and one matching log (error + "tick").
@@ -579,9 +598,11 @@ func TestLokiWebSocketTail(t *testing.T) {
 		Body:      "critical tick overrun 95ms",
 	}
 
-	require.NoError(t, conn.SetReadDeadline(time.Now().Add(2*time.Second)))
+	// coder/websocket expresses deadlines as contexts rather than SetReadDeadline.
+	readCtx, readCancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer readCancel()
 	var frame lokiTailFrame
-	require.NoError(t, conn.ReadJSON(&frame))
+	require.NoError(t, wsjson.Read(readCtx, conn, &frame))
 	require.Len(t, frame.Streams, 1)
 	assert.Equal(t, "error", frame.Streams[0].Stream["level"])
 	assert.Equal(t, "node-1", frame.Streams[0].Stream["server_id"])
@@ -589,15 +610,201 @@ func TestLokiWebSocketTail(t *testing.T) {
 	assert.Equal(t, "critical tick overrun 95ms", frame.Streams[0].Values[0][1])
 
 	// Close WebSocket and verify server unsubscribes cleanly.
-	require.NoError(t, conn.WriteMessage(
-		websocket.CloseMessage,
-		websocket.FormatCloseMessage(websocket.CloseNormalClosure, "bye"),
-	))
-	_ = conn.Close()
+	require.NoError(t, conn.Close(websocket.StatusNormalClosure, "bye"))
 
 	select {
 	case <-unsubscribed:
 	case <-time.After(2 * time.Second):
 		t.Fatal("tail handler did not unsubscribe after client close")
+	}
+}
+
+func TestLokiWebSocketTailBoundsInboundMessages(t *testing.T) {
+	backend, _ := newTestFixture()
+
+	logCh := make(chan model.LogRecord, 1)
+	unsubscribed := make(chan struct{})
+	var unsubOnce sync.Once
+	subscribe := func() (<-chan model.LogRecord, func()) {
+		return logCh, func() { unsubOnce.Do(func() { close(unsubscribed) }) }
+	}
+
+	srv := httptest.NewServer(NewHandler(backend, subscribe, nil))
+	defer srv.Close()
+
+	wsURL := "ws" + strings.TrimPrefix(srv.URL, "http") + "/loki/api/v1/tail?query=" +
+		url.QueryEscape(`{service="gameserver"}`)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	conn, _, err := websocket.Dial(ctx, wsURL, nil)
+	require.NoError(t, err)
+	defer func() { _ = conn.CloseNow() }()
+
+	// A frame far above lokiTailReadLimit. A read buffers a whole message
+	// before returning it, so an unbounded reader would allocate all of this.
+	// The server may reset the connection before the whole frame is written, so
+	// the write itself is allowed to fail.
+	oversized := bytes.Repeat([]byte("x"), 8*lokiTailReadLimit)
+	_ = conn.Write(ctx, websocket.MessageText, oversized)
+
+	// Either way the connection ends rather than buffering the frame.
+	_, _, readErr := conn.Read(ctx)
+	require.Error(t, readErr, "an oversized inbound frame must close the tail connection")
+	assert.Equal(t, websocket.StatusMessageTooBig, websocket.CloseStatus(readErr), "got %v", readErr)
+
+	select {
+	case <-unsubscribed:
+	case <-time.After(2 * time.Second):
+		t.Fatal("tail handler did not unsubscribe after the oversized frame closed the connection")
+	}
+}
+
+func TestLokiWebSocketTailRejectsClientApplicationData(t *testing.T) {
+	backend, _ := newTestFixture()
+
+	logCh := make(chan model.LogRecord, 1)
+	unsubscribed := make(chan struct{})
+	var unsubOnce sync.Once
+	subscribe := func() (<-chan model.LogRecord, func()) {
+		return logCh, func() { unsubOnce.Do(func() { close(unsubscribed) }) }
+	}
+
+	srv := httptest.NewServer(NewHandler(backend, subscribe, nil))
+	defer srv.Close()
+
+	wsURL := "ws" + strings.TrimPrefix(srv.URL, "http") + "/loki/api/v1/tail?query=" +
+		url.QueryEscape(`{service="gameserver"}`)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	conn, _, err := websocket.Dial(ctx, wsURL, nil)
+	require.NoError(t, err)
+	defer func() { _ = conn.CloseNow() }()
+
+	// The tail protocol is server-to-client only, so even a small application
+	// data message ends the connection instead of being buffered.
+	require.NoError(t, conn.Write(ctx, websocket.MessageText, []byte(`{"unexpected":true}`)))
+
+	_, _, readErr := conn.Read(ctx)
+	require.Error(t, readErr)
+	assert.Equal(t, websocket.StatusPolicyViolation, websocket.CloseStatus(readErr), "got %v", readErr)
+
+	select {
+	case <-unsubscribed:
+	case <-time.After(2 * time.Second):
+		t.Fatal("tail handler did not unsubscribe")
+	}
+}
+
+func TestPromAndLokiMapQueryBudgetErrorToBadRequest(t *testing.T) {
+	backend, _ := newTestFixture()
+	backend.queryErr = fmt.Errorf("query metric %q: %w", "game.tick.duration_ms", model.ErrQueryBudgetExceeded)
+
+	srv := httptest.NewServer(NewHandler(backend, nil, nil))
+	defer srv.Close()
+
+	// A query refused for exceeding its work budget can never succeed on retry,
+	// so the compatibility handlers must report a client error rather than the
+	// 5xx that tells Grafana to retry.
+	for _, path := range []string{
+		"/prom/api/v1/query?query=game_tick_duration_ms",
+		"/prom/api/v1/query_range?query=game_tick_duration_ms&start=0&end=600&step=60",
+		"/loki/api/v1/query_range?query=" + url.QueryEscape(`sum(count_over_time({service="gameserver"}[1m]))`),
+	} {
+		resp, err := http.Get(srv.URL + path)
+		require.NoError(t, err, path)
+		body, readErr := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		require.NoError(t, readErr)
+
+		assert.Equal(t, http.StatusBadRequest, resp.StatusCode, "path=%s body=%s", path, body)
+		assert.Contains(t, string(body), "bad_data", "path=%s", path)
+		assert.Contains(t, string(body), "work budget", "path=%s", path)
+	}
+}
+
+func TestPromMapsGenuineBackendFailureToExecutionError(t *testing.T) {
+	backend, _ := newTestFixture()
+	backend.queryErr = errors.New("disk on fire")
+
+	srv := httptest.NewServer(NewHandler(backend, nil, nil))
+	defer srv.Close()
+
+	resp, err := http.Get(srv.URL + "/prom/api/v1/query?query=game_tick_duration_ms")
+	require.NoError(t, err)
+	body, readErr := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	require.NoError(t, readErr)
+
+	assert.Equal(t, http.StatusInternalServerError, resp.StatusCode)
+	assert.Contains(t, string(body), "execution")
+}
+
+// TestLokiTailRejectsForeignOrigin covers the only cross-origin control that
+// applies to the live tail. A WebSocket handshake is not subject to CORS, so a
+// page on any site can complete one and read live log frames; bearer
+// authentication cannot be relied on to stop it because query_auth: none is a
+// supported configuration. A server-side Grafana data source sends no Origin
+// header and must still connect.
+func TestLokiTailRejectsForeignOrigin(t *testing.T) {
+	t.Parallel()
+
+	backend, _ := newTestFixture()
+	subscribe := func() (<-chan model.LogRecord, func()) {
+		return make(chan model.LogRecord), func() {}
+	}
+
+	for _, testCase := range []struct {
+		name           string
+		originPatterns []string
+		origin         string
+		wantConnected  bool
+	}{
+		{name: "no origin header is a backend client", wantConnected: true},
+		{name: "same host origin is allowed", origin: "SELF", wantConnected: true},
+		{name: "foreign origin is refused", origin: "http://evil.example", wantConnected: false},
+		{
+			name:           "configured origin is allowed",
+			originPatterns: []string{"grafana.internal"},
+			origin:         "http://grafana.internal",
+			wantConnected:  true,
+		},
+		{
+			name:           "unconfigured origin is still refused",
+			originPatterns: []string{"grafana.internal"},
+			origin:         "http://evil.example",
+			wantConnected:  false,
+		},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+
+			srv := httptest.NewServer(NewHandler(backend, subscribe, testCase.originPatterns))
+			defer srv.Close()
+
+			header := http.Header{}
+			switch testCase.origin {
+			case "":
+			case "SELF":
+				header.Set("Origin", srv.URL)
+			default:
+				header.Set("Origin", testCase.origin)
+			}
+
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+
+			url := "ws" + strings.TrimPrefix(srv.URL, "http") +
+				"/loki/api/v1/tail?query=" + url.QueryEscape(`{service="gameserver"}`)
+			conn, _, err := websocket.Dial(ctx, url, &websocket.DialOptions{HTTPHeader: header})
+			if conn != nil {
+				defer func() { _ = conn.CloseNow() }()
+			}
+
+			if testCase.wantConnected {
+				require.NoError(t, err, "origin %q should have been accepted", testCase.origin)
+				return
+			}
+			require.Error(t, err, "origin %q should have been refused", testCase.origin)
+		})
 	}
 }

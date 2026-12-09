@@ -24,6 +24,7 @@ import (
 	"github.com/cafecito-games/observe/server/internal/config"
 	"github.com/cafecito-games/observe/server/internal/githubapp"
 	"github.com/cafecito-games/observe/server/internal/model"
+	"github.com/cafecito-games/observe/server/internal/protocol"
 	"github.com/cafecito-games/observe/server/internal/storage"
 )
 
@@ -107,6 +108,8 @@ type Server struct {
 	reconciledGitHubClientID  string
 	queryTLSConfig            *tls.Config
 	advertisedURL             string
+	enrollmentURL             string
+	enrollmentURLError        error
 	configuredCertFingerprint string
 	tlsCertFingerprint        string
 
@@ -130,7 +133,8 @@ type Server struct {
 	bgCancel   context.CancelFunc
 	shutdownCh chan struct{}
 
-	ingestQueue           chan *model.DecodedEnvelope
+	budget                *ingestBudget
+	ingestQueue           chan queuedEnvelope
 	drainMu               sync.Mutex
 	drainCond             *sync.Cond
 	pendingIngest         int
@@ -155,6 +159,16 @@ func New(cfg *config.Config, store *storage.Store, opts ...Option) (*Server, err
 	if err != nil {
 		return nil, fmt.Errorf("server.advertise_url: %w", err)
 	}
+
+	// Enrollment advertisement is validated separately and more strictly than
+	// the general advertised URL, which may legitimately be http:// for local
+	// development of everything other than enrollment. A failure here is held
+	// rather than returned so that a server configured for cleartext local use
+	// still starts; only enrollment is refused.
+	enrollmentURL, enrollmentURLError := config.NormalizeEnrollmentURL(
+		cfg.Server.AdvertiseURL,
+		cfg.Server.EnrollmentAllowInsecureLoopback,
+	)
 	configuredFingerprint, err := config.NormalizeCertFingerprint(cfg.Server.TLSCertFingerprint)
 	if err != nil {
 		return nil, fmt.Errorf("server.tls_cert_fingerprint: %w", err)
@@ -176,12 +190,15 @@ func New(cfg *config.Config, store *storage.Store, opts ...Option) (*Server, err
 		githubRefreshLocks:        make(map[string]*sync.Mutex),
 		githubFilingLocks:         make(map[string]*keyedMutex),
 		advertisedURL:             advertisedURL,
+		enrollmentURL:             enrollmentURL,
+		enrollmentURLError:        enrollmentURLError,
 		configuredCertFingerprint: configuredFingerprint,
 		maintenanceInterval:       defaultMaintenanceInterval,
 		sseKeepaliveInterval:      defaultSSEKeepaliveInterval,
 		deviceAuthCacheTTL:        defaultDeviceAuthCacheTTL,
 		deviceTouchInterval:       defaultDeviceTouchInterval,
 		ingestWorkers:             defaultIngestWorkers,
+		budget:                    newIngestBudget(maxInflightBytes(cfg), maxProjectInflightBytes(cfg)),
 	}
 	srv.drainCond = sync.NewCond(&srv.drainMu)
 
@@ -283,7 +300,7 @@ func (s *Server) Start(ctx context.Context) error {
 	}
 
 	s.drainMu.Lock()
-	s.ingestQueue = make(chan *model.DecodedEnvelope, queueSize)
+	s.ingestQueue = make(chan queuedEnvelope, queueSize)
 	s.pendingIngest = 0
 	s.queueClosed = false
 	s.drainMu.Unlock()
@@ -316,17 +333,24 @@ func (s *Server) Start(ctx context.Context) error {
 	s.bgWG.Add(1)
 	go s.maintenanceLoop(bgCtx)
 
+	// The body deadline is a read deadline on body-carrying methods only, so
+	// SSE and the Loki tail WebSocket (both GET) stream without interruption.
+	bodyDeadline := s.maxRequestBodyDuration()
 	s.ingestSrv = &http.Server{
-		Handler:           s.ingestHandler(),
+		Handler:           withRequestBodyDeadline(bodyDeadline, s.ingestHandler()),
 		ReadHeaderTimeout: defaultReadHeaderTimeout,
 		IdleTimeout:       defaultIdleTimeout,
 	}
 	s.querySrv = &http.Server{
-		Handler:           s.queryHandler(),
+		Handler:           withRequestBodyDeadline(bodyDeadline, s.queryHandler()),
 		TLSConfig:         s.queryTLSConfig,
 		ReadHeaderTimeout: defaultReadHeaderTimeout,
 		IdleTimeout:       defaultIdleTimeout,
 	}
+
+	// Cap concurrently served ingest connections so a flood of slow peers stays
+	// in the kernel backlog instead of each holding a goroutine and buffers.
+	ingestListener = newLimitListener(ingestListener, s.maxIngestConnections())
 
 	s.httpWG.Add(2)
 	go s.serveHTTP("ingest", s.ingestSrv, ingestListener)
@@ -484,7 +508,15 @@ func (s *Server) serveHTTP(name string, srv *http.Server, listener net.Listener)
 	}
 }
 
-func (s *Server) enqueueEnvelope(env *model.DecodedEnvelope) bool {
+// queuedEnvelope pairs a decoded envelope with the ingest byte reservation held
+// on its behalf. The reservation is released once storage has taken the
+// envelope, or when the queue is drained at shutdown.
+type queuedEnvelope struct {
+	envelope    *model.DecodedEnvelope
+	reservation *budgetReservation
+}
+
+func (s *Server) enqueueEnvelope(queued queuedEnvelope) bool {
 	s.drainMu.Lock()
 	defer s.drainMu.Unlock()
 
@@ -492,7 +524,7 @@ func (s *Server) enqueueEnvelope(env *model.DecodedEnvelope) bool {
 		return false
 	}
 	select {
-	case s.ingestQueue <- env:
+	case s.ingestQueue <- queued:
 		s.pendingIngest++
 		return true
 	default:
@@ -508,10 +540,15 @@ func (s *Server) queueDepth() int {
 
 func (s *Server) ingestWorkerLoop() {
 	defer s.workerWG.Done()
-	for env := range s.ingestQueue {
-		if err := s.store.Ingest(context.Background(), env); err != nil {
-			s.logger.Error("failed to ingest envelope into storage", "project_id", env.ProjectID, "error", err)
+	for queued := range s.ingestQueue {
+		if err := s.store.Ingest(context.Background(), queued.envelope); err != nil {
+			s.logger.Error("failed to ingest envelope into storage", "project_id", queued.envelope.ProjectID, "error", err)
 		}
+		// Released on success and on failure alike: storage either owns the
+		// envelope now or has dropped it, and either way the ingest pipeline no
+		// longer holds it.
+		queued.reservation.release()
+
 		s.drainMu.Lock()
 		s.pendingIngest--
 		if s.pendingIngest == 0 {
@@ -560,4 +597,46 @@ func (s *Server) maxAttachmentBytes() int64 {
 		return s.cfg.Server.MaxAttachmentBytes
 	}
 	return config.DefaultMaxAttachmentBytes
+}
+
+func (s *Server) maxRequestBodyDuration() time.Duration {
+	if s.cfg.Server.MaxRequestBodyDuration != 0 {
+		return s.cfg.Server.MaxRequestBodyDuration
+	}
+	return config.DefaultMaxRequestBodyDuration
+}
+
+func (s *Server) maxIngestConnections() int {
+	if s.cfg.Server.MaxIngestConnections != 0 {
+		return s.cfg.Server.MaxIngestConnections
+	}
+	return config.DefaultMaxIngestConnections
+}
+
+// envelopeShapeLimits returns the configured bounds on envelope item count,
+// decoded record count, total attachment bytes, and JSON structure.
+func (s *Server) envelopeShapeLimits() protocol.EnvelopeLimits {
+	return protocol.EnvelopeLimits{
+		MaxItems:                 s.cfg.Server.MaxEnvelopeItems,
+		MaxRecords:               s.cfg.Server.MaxEnvelopeRecords,
+		MaxAttachmentsTotalBytes: s.cfg.Server.MaxAttachmentsTotalBytes,
+		MaxJSONNodes:             s.cfg.Server.MaxEnvelopeJSONNodes,
+		MaxJSONObjectMembers:     s.cfg.Server.MaxEnvelopeJSONObjectMembers,
+		MaxJSONArrayElements:     s.cfg.Server.MaxEnvelopeJSONArrayElements,
+		MaxJSONDepth:             s.cfg.Server.MaxEnvelopeJSONDepth,
+	}
+}
+
+func maxInflightBytes(cfg *config.Config) int64 {
+	if cfg.Server.MaxInflightBytes > 0 {
+		return cfg.Server.MaxInflightBytes
+	}
+	return config.DefaultMaxInflightBytes
+}
+
+func maxProjectInflightBytes(cfg *config.Config) int64 {
+	if cfg.Server.MaxProjectInflightBytes > 0 {
+		return cfg.Server.MaxProjectInflightBytes
+	}
+	return config.DefaultMaxProjectInflightBytes
 }

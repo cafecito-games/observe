@@ -86,6 +86,21 @@ type writeBatch struct {
 	feedback     []model.FeedbackRecord
 	transactions []model.TransactionRecord
 	sessions     []model.SessionUpdate
+
+	// retainedBytes is the ingest-gate charge for the envelopes folded into
+	// this batch. The batch holds attachment payloads and records until it is
+	// flushed, so the charge has to follow the data rather than being released
+	// when folding returns: releasing early lets the queue admit more work
+	// while the batch still owns every byte of the last.
+	retainedBytes int64
+}
+
+// takeRetainedBytes returns the accumulated gate charge and clears it, so the
+// caller can release exactly once.
+func (b *writeBatch) takeRetainedBytes() int64 {
+	retained := b.retainedBytes
+	b.retainedBytes = 0
+	return retained
 }
 
 func (b *writeBatch) itemCount() int {
@@ -139,16 +154,29 @@ func (s *Store) Ingest(ctx context.Context, env *model.DecodedEnvelope) error {
 		}
 	}
 
+	// Acquire the envelope's share of the writer queue's byte budget before
+	// enqueueing it. The channel's item capacity alone does not bound how much
+	// payload the queue holds.
+	approxBytes := envelopeApproxBytes(normalized)
+	if err := s.ingestGate.acquire(ctx, s.stopCh, approxBytes); err != nil {
+		if !errors.Is(err, ErrReadOnly) {
+			s.droppedOnBackpress.Add(1)
+		}
+		return err
+	}
+
 	select {
-	case s.ingestCh <- ingestRequest{envelope: normalized}:
+	case s.ingestCh <- ingestRequest{envelope: normalized, approxBytes: approxBytes}:
 		s.envelopesAccepted.Add(1)
 		for _, logRecord := range normalized.Logs {
 			s.publishLog(logRecord)
 		}
 		return nil
 	case <-s.stopCh:
+		s.ingestGate.release(approxBytes)
 		return ErrReadOnly
 	case <-ctx.Done():
+		s.ingestGate.release(approxBytes)
 		s.droppedOnBackpress.Add(1)
 		return ctx.Err()
 	}
@@ -191,18 +219,33 @@ func (s *Store) writerLoop() {
 	metricTicker := time.NewTicker(defaultMetricFlushPeriod)
 	defer metricTicker.Stop()
 
-	consumeEnvelope := func(env *model.DecodedEnvelope) {
-		if env == nil {
+	// flushBatch releases the gate charge the batch was holding. It is called
+	// in place of flushWriteBatch everywhere in this loop so that no exit path,
+	// including shutdown, can drop the charge: flushWriteBatch always resets the
+	// batch, and when it returns early because the batch is empty there is
+	// nothing retained to account for either way.
+	flushBatch := func() error {
+		err := s.flushWriteBatch(batch)
+		s.ingestGate.release(batch.takeRetainedBytes())
+		return err
+	}
+
+	consumeEnvelope := func(req ingestRequest) {
+		if req.envelope == nil {
+			// Nothing was folded, so nothing is retained and the charge is
+			// released immediately rather than waiting for a flush.
+			s.ingestGate.release(req.approxBytes)
 			return
 		}
-		s.foldEnvelope(env, batch, accumulators)
+		s.foldEnvelope(req.envelope, batch, accumulators)
+		batch.retainedBytes += req.approxBytes
 	}
 
 	drainQueued := func() {
 		for {
 			select {
 			case req := <-s.ingestCh:
-				consumeEnvelope(req.envelope)
+				consumeEnvelope(req)
 			default:
 				return
 			}
@@ -212,14 +255,14 @@ func (s *Store) writerLoop() {
 	for {
 		select {
 		case req := <-s.ingestCh:
-			consumeEnvelope(req.envelope)
+			consumeEnvelope(req)
 			if batch.itemCount() >= defaultBatchFlushSize {
-				_ = s.flushWriteBatch(batch)
+				_ = flushBatch()
 			}
 
 		case <-batchTicker.C:
-			if batch.itemCount() > 0 {
-				_ = s.flushWriteBatch(batch)
+			if batch.itemCount() > 0 || batch.retainedBytes > 0 {
+				_ = flushBatch()
 			}
 
 		case <-metricTicker.C:
@@ -229,13 +272,13 @@ func (s *Store) writerLoop() {
 
 		case req := <-s.flushCh:
 			drainQueued()
-			errBatch := s.flushWriteBatch(batch)
+			errBatch := flushBatch()
 			errMetrics := s.flushMetricAccumulators(accumulators)
 			req.done <- errors.Join(errBatch, errMetrics)
 
 		case <-s.stopCh:
 			drainQueued()
-			_ = s.flushWriteBatch(batch)
+			_ = flushBatch()
 			_ = s.flushMetricAccumulators(accumulators)
 			return
 		}
@@ -947,10 +990,11 @@ func (s *Store) writeAttachmentFile(day string, att model.AttachmentInput) (mode
 	relPath := filepath.ToSlash(filepath.Join("attachments", day, safeEventID, safeFilename))
 	fullPath := filepath.Join(s.cfg.DataDir, filepath.FromSlash(relPath))
 
-	if err := os.MkdirAll(filepath.Dir(fullPath), 0o755); err != nil {
+	if err := ensurePrivateDir(filepath.Dir(fullPath)); err != nil {
 		return model.AttachmentMeta{}, fmt.Errorf("create attachment directory: %w", err)
 	}
 
+	// os.CreateTemp creates the file 0600, and os.Rename preserves that mode.
 	tmpFile, err := os.CreateTemp(filepath.Dir(fullPath), ".observe-att-*")
 	if err != nil {
 		return model.AttachmentMeta{}, fmt.Errorf("create temp attachment file: %w", err)

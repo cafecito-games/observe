@@ -1,13 +1,13 @@
 module github.com/cafecito-games/observe/server
 
-go 1.26.0
+go 1.26.12
 
 require (
 	github.com/cafecito-games/observe/sdk/go v0.4.0
+	github.com/coder/websocket v1.8.16
 	github.com/danielgtaylor/huma/v2 v2.40.0
 	github.com/getsentry/sentry-go v0.46.2
 	github.com/getsentry/sentry-go/zap v0.46.2
-	github.com/gorilla/websocket v1.5.3
 	github.com/klauspost/compress v1.20.5
 	github.com/santhosh-tekuri/jsonschema/v6 v6.0.2
 	github.com/spf13/cobra v1.10.2
