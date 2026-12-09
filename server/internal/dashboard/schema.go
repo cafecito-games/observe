@@ -1,6 +1,13 @@
 // Copyright (c) 2026 Cafecito Games LLC
 // SPDX-License-Identifier: MIT
 
+// Package dashboard defines the declarative dashboard document schema,
+// fail-closed validation, schema migration chain, structural diffing, and
+// meta.db persistence for the Observe server.
+//
+// Counterpart: cli/internal/dashboardspec mirrors this document schema, formula
+// grammar, validation rule set, and error wording for offline CLI YAML parsing.
+// Keep both packages in sync whenever schema or validation rules change.
 package dashboard
 
 import (

@@ -21,6 +21,10 @@ type cliBackend interface {
 	PutAlertRuleSet(ctx context.Context, name string, req client.AlertRuleSetSubmission) (client.AlertRuleSetDiff, error)
 	DeleteAlertRuleSet(ctx context.Context, name string) error
 	ListAlertNotifiers(ctx context.Context) ([]client.AlertNotifierInfo, error)
+	ListDashboards(ctx context.Context) ([]client.DashboardSummary, error)
+	GetDashboard(ctx context.Context, name string) (client.StoredDashboard, error)
+	PutDashboard(ctx context.Context, name string, req client.DashboardSubmission) (client.DashboardPutResponse, error)
+	DeleteDashboard(ctx context.Context, name string) (client.DashboardDeleteResponse, error)
 	StartGitHubManifest(ctx context.Context, req client.GitHubManifestStartRequest) (client.GitHubManifestStartResponse, error)
 	ConnectGitHub(ctx context.Context, req client.GitHubConnectRequest) (client.GitHubConnectResponse, error)
 	GetGitHubStatus(ctx context.Context) (client.GitHubStatus, error)
