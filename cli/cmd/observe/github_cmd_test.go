@@ -169,6 +169,18 @@ func (m *mockCLIBackend) DeleteAlertRuleSet(_ context.Context, _ string) error {
 func (m *mockCLIBackend) ListAlertNotifiers(_ context.Context) ([]client.AlertNotifierInfo, error) {
 	return nil, nil
 }
+func (m *mockCLIBackend) ListDashboards(_ context.Context) ([]client.DashboardSummary, error) {
+	return nil, nil
+}
+func (m *mockCLIBackend) GetDashboard(_ context.Context, _ string) (client.StoredDashboard, error) {
+	return client.StoredDashboard{}, nil
+}
+func (m *mockCLIBackend) PutDashboard(_ context.Context, _ string, _ client.DashboardSubmission) (client.DashboardPutResponse, error) {
+	return client.DashboardPutResponse{}, nil
+}
+func (m *mockCLIBackend) DeleteDashboard(_ context.Context, _ string) (client.DashboardDeleteResponse, error) {
+	return client.DashboardDeleteResponse{}, nil
+}
 
 func (m *mockCLIBackend) StartGitHubManifest(_ context.Context, req client.GitHubManifestStartRequest) (client.GitHubManifestStartResponse, error) {
 	m.mu.Lock()

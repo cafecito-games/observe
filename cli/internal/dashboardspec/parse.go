@@ -1,0 +1,539 @@
+// Copyright (c) 2026 Cafecito Games LLC
+// SPDX-License-Identifier: MIT
+
+package dashboardspec
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+
+	"gopkg.in/yaml.v3"
+)
+
+// ErrNoDashboardFiles is returned by LoadPath when a directory contains no *.yaml files.
+var ErrNoDashboardFiles = errors.New("no *.yaml dashboard files found")
+
+var (
+	yamlLinePattern         = regexp.MustCompile(`line (\d+)`)
+	yamlColumnPattern       = regexp.MustCompile(`column (\d+)`)
+	yamlTypeErrorLinePrefix = regexp.MustCompile(`^line (\d+):\s*(.+)$`)
+	yamlUnknownFieldPattern = regexp.MustCompile(`^field ([^ ]+) not found\b`)
+)
+
+// ParseError describes a YAML syntax, structure, or decode failure with file,
+// 1-based line, and 1-based column information.
+type ParseError struct {
+	File    string `json:"file,omitempty"`
+	Line    int    `json:"line"`
+	Column  int    `json:"column"`
+	Message string `json:"message"`
+}
+
+// Error formats the parse error naming file, line, and column.
+func (e ParseError) Error() string {
+	line := max(e.Line, 1)
+	column := max(e.Column, 1)
+	if e.File != "" {
+		return fmt.Sprintf("%s: line %d, column %d: %s", e.File, line, column, e.Message)
+	}
+	return fmt.Sprintf("line %d, column %d: %s", line, column, e.Message)
+}
+
+// ParseErrors collects one or more YAML parse or decode failures.
+type ParseErrors []ParseError
+
+// Error joins all parse error messages separated by newlines.
+func (e ParseErrors) Error() string {
+	lines := make([]string, len(e))
+	for index, item := range e {
+		lines[index] = item.Error()
+	}
+	return strings.Join(lines, "\n")
+}
+
+// Unwrap exposes each individual ParseError to errors.Is and errors.As.
+func (e ParseErrors) Unwrap() []error {
+	errs := make([]error, len(e))
+	for index, item := range e {
+		errs[index] = item
+	}
+	return errs
+}
+
+// LoadedDashboard represents a single validated dashboard loaded from disk
+// together with its compiled JSON document.
+type LoadedDashboard struct {
+	File      string
+	Dashboard Dashboard
+	JSON      []byte
+}
+
+// ParseYAMLUnvalidated decodes a single YAML dashboard document strictly
+// (rejecting syntax errors, unknown fields, duplicate keys, non-mapping roots,
+// and multiple YAML documents) without running semantic validation.
+func ParseYAMLUnvalidated(file string, data []byte) (Dashboard, error) {
+	if len(bytes.TrimSpace(data)) == 0 {
+		return Dashboard{}, ParseErrors{{
+			File:    file,
+			Line:    1,
+			Column:  1,
+			Message: "dashboard YAML document is empty",
+		}}
+	}
+
+	var rootNode yaml.Node
+	nodeDecoder := yaml.NewDecoder(bytes.NewReader(data))
+	if err := nodeDecoder.Decode(&rootNode); err != nil {
+		if errors.Is(err, io.EOF) {
+			return Dashboard{}, ParseErrors{{
+				File:    file,
+				Line:    1,
+				Column:  1,
+				Message: "dashboard YAML document is empty",
+			}}
+		}
+		line, column, msg := parseYAMLErrorLocation(err, data, nil)
+		return Dashboard{}, ParseErrors{{
+			File:    file,
+			Line:    line,
+			Column:  column,
+			Message: msg,
+		}}
+	}
+
+	var trailing yaml.Node
+	if err := nodeDecoder.Decode(&trailing); !errors.Is(err, io.EOF) {
+		if err != nil {
+			line, column, msg := parseYAMLErrorLocation(err, data, nil)
+			return Dashboard{}, ParseErrors{{
+				File:    file,
+				Line:    line,
+				Column:  column,
+				Message: msg,
+			}}
+		}
+		line, column := nodePosition(&trailing, data)
+		return Dashboard{}, ParseErrors{{
+			File:    file,
+			Line:    line,
+			Column:  column,
+			Message: "multiple YAML documents are not supported",
+		}}
+	}
+
+	if rootNode.Kind != yaml.DocumentNode || len(rootNode.Content) == 0 || rootNode.Content[0].Tag == "!!null" {
+		line, column := nodePosition(&rootNode, data)
+		return Dashboard{}, ParseErrors{{
+			File:    file,
+			Line:    line,
+			Column:  column,
+			Message: "dashboard YAML document is empty",
+		}}
+	}
+
+	rootMapping := rootNode.Content[0]
+	if rootMapping.Kind != yaml.MappingNode {
+		line, column := nodePosition(rootMapping, data)
+		return Dashboard{}, ParseErrors{{
+			File:    file,
+			Line:    line,
+			Column:  column,
+			Message: "dashboard YAML document must be a mapping",
+		}}
+	}
+
+	if dupErrs := findDuplicateMappingKeys(file, rootMapping); len(dupErrs) > 0 {
+		return Dashboard{}, dupErrs
+	}
+
+	var board Dashboard
+	structDecoder := yaml.NewDecoder(bytes.NewReader(data))
+	structDecoder.KnownFields(true)
+	if err := structDecoder.Decode(&board); err != nil {
+		var typeErr *yaml.TypeError
+		if errors.As(err, &typeErr) && len(typeErr.Errors) > 0 {
+			parseErrs := make(ParseErrors, 0, len(typeErr.Errors))
+			for _, entry := range typeErr.Errors {
+				line, column, msg := parseTypeErrorEntry(entry, data, rootMapping)
+				parseErrs = append(parseErrs, ParseError{
+					File:    file,
+					Line:    line,
+					Column:  column,
+					Message: msg,
+				})
+			}
+			return Dashboard{}, parseErrs
+		}
+		line, column, msg := parseYAMLErrorLocation(err, data, rootMapping)
+		return Dashboard{}, ParseErrors{{
+			File:    file,
+			Line:    line,
+			Column:  column,
+			Message: msg,
+		}}
+	}
+
+	return board, nil
+}
+
+// ParseYAML decodes and fail-closed validates a single YAML dashboard document.
+func ParseYAML(file string, data []byte) (Dashboard, error) {
+	board, err := ParseYAMLUnvalidated(file, data)
+	if err != nil {
+		return Dashboard{}, err
+	}
+	if err := board.ValidateFile(file); err != nil {
+		return Dashboard{}, err
+	}
+	return board, nil
+}
+
+// ParseFile reads path from disk and parses and validates it as a dashboard YAML document.
+func ParseFile(path string) (Dashboard, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return Dashboard{}, fmt.Errorf("read %s: %w", path, err)
+	}
+	return ParseYAML(path, data)
+}
+
+// LoadPath loads, validates, and compiles either a single YAML file or every
+// *.yaml file in a directory (sorted lexicographically). It fails closed on
+// missing paths, directories containing no *.yaml files, YAML parse errors,
+// validation errors, and duplicate dashboard names across files.
+func LoadPath(path string) ([]LoadedDashboard, error) {
+	trimmed := strings.TrimSpace(path)
+	if trimmed == "" {
+		return nil, errors.New("dashboard path must not be empty")
+	}
+
+	info, err := os.Stat(trimmed)
+	if err != nil {
+		return nil, fmt.Errorf("stat %s: %w", trimmed, err)
+	}
+
+	var files []string
+	if !info.IsDir() {
+		files = []string{trimmed}
+	} else {
+		entries, readErr := os.ReadDir(trimmed)
+		if readErr != nil {
+			return nil, fmt.Errorf("read directory %s: %w", trimmed, readErr)
+		}
+		for _, entry := range entries {
+			if !strings.HasSuffix(entry.Name(), ".yaml") {
+				continue
+			}
+			fullPath := filepath.Join(trimmed, entry.Name())
+			entryInfo, statErr := os.Stat(fullPath)
+			if statErr != nil {
+				return nil, fmt.Errorf("stat %s: %w", fullPath, statErr)
+			}
+			if entryInfo.IsDir() {
+				continue
+			}
+			files = append(files, fullPath)
+		}
+		slices.Sort(files)
+		if len(files) == 0 {
+			return nil, fmt.Errorf("directory %q: %w", trimmed, ErrNoDashboardFiles)
+		}
+	}
+
+	loaded := make([]LoadedDashboard, 0, len(files))
+	seenNames := make(map[string]string, len(files))
+	var allErrs []error
+
+	for _, filePath := range files {
+		data, readErr := os.ReadFile(filePath)
+		if readErr != nil {
+			allErrs = append(allErrs, fmt.Errorf("read %s: %w", filePath, readErr))
+			continue
+		}
+
+		board, parseErr := ParseYAMLUnvalidated(filePath, data)
+		if parseErr != nil {
+			allErrs = append(allErrs, parseErr)
+			continue
+		}
+
+		fileHasErr := false
+		if validateErr := board.ValidateFile(filePath); validateErr != nil {
+			allErrs = append(allErrs, validateErr)
+			fileHasErr = true
+		}
+
+		if board.Dashboard != "" {
+			if firstFile, dup := seenNames[board.Dashboard]; dup {
+				allErrs = append(allErrs, ValidationErrors{{
+					File:    filePath,
+					Field:   "dashboard",
+					Message: fmt.Sprintf("duplicate dashboard name %q (also declared in %s)", board.Dashboard, firstFile),
+				}})
+				fileHasErr = true
+			} else {
+				seenNames[board.Dashboard] = filePath
+			}
+		}
+
+		if fileHasErr {
+			continue
+		}
+
+		compiled, compileErr := CompileJSON(board)
+		if compileErr != nil {
+			allErrs = append(allErrs, fmt.Errorf("%s: compile json: %w", filePath, compileErr))
+			continue
+		}
+
+		loaded = append(loaded, LoadedDashboard{
+			File:      filePath,
+			Dashboard: board,
+			JSON:      compiled,
+		})
+	}
+
+	if len(allErrs) > 0 {
+		return nil, errors.Join(allErrs...)
+	}
+	return loaded, nil
+}
+
+// CompileJSON encodes board to deterministic compact JSON matching the Observe
+// Query API wire contract without HTML-escaping operators such as > or <.
+func CompileJSON(board Dashboard) ([]byte, error) {
+	var buf bytes.Buffer
+	encoder := json.NewEncoder(&buf)
+	encoder.SetEscapeHTML(false)
+	if err := encoder.Encode(board); err != nil {
+		return nil, fmt.Errorf("encode dashboard json: %w", err)
+	}
+	return bytes.TrimSuffix(buf.Bytes(), []byte("\n")), nil
+}
+
+// CompileJSONIndent encodes board to deterministic 2-space indented JSON
+// without HTML-escaping operators such as > or <.
+func CompileJSONIndent(board Dashboard) ([]byte, error) {
+	var buf bytes.Buffer
+	encoder := json.NewEncoder(&buf)
+	encoder.SetIndent("", "  ")
+	encoder.SetEscapeHTML(false)
+	if err := encoder.Encode(board); err != nil {
+		return nil, fmt.Errorf("encode dashboard json: %w", err)
+	}
+	return buf.Bytes(), nil
+}
+
+// MarshalYAML renders board as a canonical 2-space indented YAML projection.
+// The output is deterministic and re-parses to an identical Dashboard document,
+// but is a projection rather than a byte-for-byte round-trip of hand-authored YAML.
+func MarshalYAML(board Dashboard) ([]byte, error) {
+	var buf bytes.Buffer
+	encoder := yaml.NewEncoder(&buf)
+	encoder.SetIndent(2)
+	if err := encoder.Encode(board); err != nil {
+		_ = encoder.Close()
+		return nil, fmt.Errorf("encode dashboard yaml: %w", err)
+	}
+	if err := encoder.Close(); err != nil {
+		return nil, fmt.Errorf("close dashboard yaml encoder: %w", err)
+	}
+	return buf.Bytes(), nil
+}
+
+// ProjectJSONToYAML decodes a stored JSON dashboard document and projects it
+// to canonical YAML.
+func ProjectJSONToYAML(rawJSON []byte) ([]byte, error) {
+	trimmed := bytes.TrimSpace(rawJSON)
+	if len(trimmed) == 0 {
+		return nil, errors.New("dashboard JSON document is empty")
+	}
+	var board Dashboard
+	decoder := json.NewDecoder(bytes.NewReader(trimmed))
+	if err := decoder.Decode(&board); err != nil {
+		return nil, fmt.Errorf("decode dashboard json: %w", err)
+	}
+	var trailing any
+	if err := decoder.Decode(&trailing); !errors.Is(err, io.EOF) {
+		return nil, errors.New("decode dashboard json: unexpected trailing data")
+	}
+	return MarshalYAML(board)
+}
+
+func findDuplicateMappingKeys(file string, node *yaml.Node) ParseErrors {
+	if node == nil {
+		return nil
+	}
+	var errs ParseErrors
+	var walk func(current *yaml.Node)
+	walk = func(current *yaml.Node) {
+		if current == nil {
+			return
+		}
+		if current.Kind == yaml.MappingNode {
+			seen := make(map[string]*yaml.Node, len(current.Content)/2)
+			for index := 0; index+1 < len(current.Content); index += 2 {
+				keyNode := current.Content[index]
+				valueNode := current.Content[index+1]
+				if keyNode.Kind == yaml.ScalarNode {
+					if first, dup := seen[keyNode.Value]; dup {
+						errs = append(errs, ParseError{
+							File:    file,
+							Line:    max(keyNode.Line, 1),
+							Column:  max(keyNode.Column, 1),
+							Message: fmt.Sprintf("duplicate key %q (already defined at line %d, column %d)", keyNode.Value, max(first.Line, 1), max(first.Column, 1)),
+						})
+					} else {
+						seen[keyNode.Value] = keyNode
+					}
+				}
+				walk(valueNode)
+			}
+			return
+		}
+		for _, child := range current.Content {
+			walk(child)
+		}
+	}
+	walk(node)
+	return errs
+}
+
+func nodePosition(node *yaml.Node, data []byte) (int, int) {
+	if node != nil && node.Line > 0 {
+		column := node.Column
+		if column <= 0 {
+			column = fallbackColumnForLine(data, node.Line)
+		}
+		return node.Line, column
+	}
+	return 1, 1
+}
+
+func parseYAMLErrorLocation(err error, data []byte, root *yaml.Node) (int, int, string) {
+	message := strings.TrimSpace(err.Error())
+	message = strings.TrimPrefix(message, "yaml: ")
+
+	line := 1
+	if match := yamlLinePattern.FindStringSubmatch(message); len(match) == 2 {
+		if parsed, convErr := strconv.Atoi(match[1]); convErr == nil && parsed > 0 {
+			line = parsed
+		}
+	}
+
+	column := 0
+	if match := yamlColumnPattern.FindStringSubmatch(message); len(match) == 2 {
+		if parsed, convErr := strconv.Atoi(match[1]); convErr == nil && parsed > 0 {
+			column = parsed
+		}
+	}
+
+	if sub := yamlTypeErrorLinePrefix.FindStringSubmatch(message); len(sub) == 3 {
+		message = strings.TrimSpace(sub[2])
+	}
+
+	if column <= 0 && root != nil {
+		column = findNodeColumnOnLine(root, line, "")
+	}
+	if column <= 0 {
+		column = fallbackColumnForLine(data, line)
+	}
+	return line, column, message
+}
+
+func parseTypeErrorEntry(entry string, data []byte, root *yaml.Node) (int, int, string) {
+	trimmed := strings.TrimSpace(entry)
+	line := 1
+	message := trimmed
+	if match := yamlTypeErrorLinePrefix.FindStringSubmatch(trimmed); len(match) == 3 {
+		if parsed, convErr := strconv.Atoi(match[1]); convErr == nil && parsed > 0 {
+			line = parsed
+		}
+		message = strings.TrimSpace(match[2])
+	}
+
+	targetField := ""
+	if match := yamlUnknownFieldPattern.FindStringSubmatch(message); len(match) == 2 {
+		targetField = match[1]
+	}
+
+	column := findNodeColumnOnLine(root, line, targetField)
+	if column <= 0 {
+		column = fallbackColumnForLine(data, line)
+	}
+	return line, column, message
+}
+
+func findNodeColumnOnLine(root *yaml.Node, line int, keyName string) int {
+	if root == nil || line <= 0 {
+		return 0
+	}
+	var fallbackCol int
+	var walk func(node *yaml.Node) int
+	walk = func(node *yaml.Node) int {
+		if node == nil {
+			return 0
+		}
+		if node.Kind == yaml.MappingNode {
+			for index := 0; index+1 < len(node.Content); index += 2 {
+				keyNode := node.Content[index]
+				valNode := node.Content[index+1]
+				if keyName != "" && keyNode.Line == line && keyNode.Value == keyName && keyNode.Column > 0 {
+					return keyNode.Column
+				}
+				if keyName == "" && valNode.Line == line && valNode.Column > 0 && fallbackCol == 0 {
+					fallbackCol = valNode.Column
+				}
+				if keyName == "" && keyNode.Line == line && keyNode.Column > 0 && fallbackCol == 0 {
+					fallbackCol = keyNode.Column
+				}
+				if found := walk(valNode); found > 0 {
+					return found
+				}
+			}
+			return 0
+		}
+		if keyName == "" && node.Line == line && node.Column > 0 && fallbackCol == 0 {
+			fallbackCol = node.Column
+		}
+		for _, child := range node.Content {
+			if found := walk(child); found > 0 {
+				return found
+			}
+		}
+		return 0
+	}
+	if found := walk(root); found > 0 {
+		return found
+	}
+	return fallbackCol
+}
+
+func fallbackColumnForLine(data []byte, line int) int {
+	if line <= 0 || len(data) == 0 {
+		return 1
+	}
+	lines := strings.Split(string(data), "\n")
+	if line > len(lines) {
+		return 1
+	}
+	text := strings.TrimSuffix(lines[line-1], "\r")
+	if tabIdx := strings.IndexByte(text, '\t'); tabIdx >= 0 {
+		return tabIdx + 1
+	}
+	for index := 0; index < len(text); index++ {
+		if text[index] != ' ' {
+			return index + 1
+		}
+	}
+	return 1
+}

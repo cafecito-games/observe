@@ -1,0 +1,36 @@
+version: 99
+dashboard: Bad_Name!
+title: "   "
+range: "-5m"
+refresh: notaduration
+
+variables:
+  - name: env
+    from: dimension
+    values: [prod]
+  - name: env
+    values: [prod, staging]
+    default: qa
+
+glance:
+  sections: [missing-section]
+  dim_after: "25:99"
+  alert_takeover: nuclear
+
+queries:
+  bad-query:
+    metric: api.latency
+    where: {region: $undeclared_var}
+
+sections:
+  - id: overview
+    title: Overview
+    rows:
+      - height: compact
+        widgets:
+          - type: stat
+            query: nonexistent
+            where: {env: $missing_widget_var}
+  - id: overview
+    title: ""
+    rows: []

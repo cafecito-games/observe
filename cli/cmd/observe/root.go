@@ -210,6 +210,7 @@ func (app *cliApp) newRootCommand() *cobra.Command {
 		app.newTracesCommand(),
 		app.newSessionsCommand(),
 		app.newAlertsCommand(),
+		app.newDashboardsCommand(),
 		app.newGitHubCommand(),
 		app.newSendCommand(),
 		app.newEnrollCommand(),

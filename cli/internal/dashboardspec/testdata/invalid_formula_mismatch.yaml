@@ -1,0 +1,33 @@
+version: 1
+dashboard: formula-mismatch
+title: Formula mismatch
+
+queries:
+  q_fast:
+    metric: api.requests
+    step: 1m
+    range: 1h
+  q_slow:
+    metric: api.errors
+    step: 5m
+    range: 2h
+  q_p99:
+    metric: api.latency
+    agg: p99
+
+sections:
+  - id: formulas
+    title: Formulas
+    rows:
+      - height: medium
+        widgets:
+          - type: stat
+            formula: "q_fast + ("
+          - type: stat
+            formula: "100 / 2"
+          - type: stat
+            formula: "q_fast / unknown_q"
+          - type: stat
+            formula: "q_fast / q_slow * 100"
+          - type: stacked_area
+            formula: "q_p99 * 2"

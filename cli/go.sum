@@ -1,7 +1,7 @@
 github.com/aymanbagabas/go-osc52/v2 v2.0.1 h1:HwpRHbFMcZLEVr42D4p7XBqjyuxQH5SMiErDT4WkJ2k=
 github.com/aymanbagabas/go-osc52/v2 v2.0.1/go.mod h1:uYgXzlJ7ZpABp8OJ+exZzJJhRNQ2ASbcXHWsFqH8hp8=
-github.com/cafecito-games/observe/sdk/go v0.4.1-0.20261209035112-3587380a012d h1:M+5RUUCXO8n0G0Ax7Ecp0RF6S6dXShPyB84jcE2yixQ=
-github.com/cafecito-games/observe/sdk/go v0.4.1-0.20261209035112-3587380a012d/go.mod h1:iZWnR69kOsXT2Lk6sTiTN1dYd2eOycShxPCvB5epFgg=
+github.com/cafecito-games/observe/sdk/go v0.5.1-0.20261209164753-7f9e210f8223 h1:ArWwvvA3d0u3/x/c6OpFY8WLAo/+yQvu/zwq12hd6cY=
+github.com/cafecito-games/observe/sdk/go v0.5.1-0.20261209164753-7f9e210f8223/go.mod h1:iZWnR69kOsXT2Lk6sTiTN1dYd2eOycShxPCvB5epFgg=
 github.com/cafecito-games/observe/symbolic v0.0.0-20261209035112-3587380a012d h1:8B/JLvaTzFkHp50NvHvz1q6Kr1BAqjRTXYujzKhz6GQ=
 github.com/cafecito-games/observe/symbolic v0.0.0-20261209035112-3587380a012d/go.mod h1:KYYxhYeYHLYajta+TqW6nq7f/wIk8u5mY0b5dJnBUi0=
 github.com/charmbracelet/bubbletea v1.3.11 h1:WwUn0joW0ZisQUYyXsBHcl2LJTOzq9vSevGgDLe0KXk=
