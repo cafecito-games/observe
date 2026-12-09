@@ -26,13 +26,6 @@ public struct NowView: View {
             .navigationTitle(ObserveTab.now.title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    Text("OBSERVE")
-                        .font(ObserveTypography.microLabel)
-                        .tracking(ObserveTypography.sectionHeaderTracking)
-                        .foregroundStyle(ObserveColors.textTertiary)
-                        .accessibilityAddTraits(.isHeader)
-                }
                 ToolbarItem(placement: .principal) {
                     Color.clear
                         .frame(width: 1, height: 1)

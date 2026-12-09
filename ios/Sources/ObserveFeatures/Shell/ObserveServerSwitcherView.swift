@@ -4,60 +4,26 @@
 import ObserveUI
 import SwiftUI
 
-/// Header capsule server switcher matching `Main.html`, listing all enrolled ``ServerProfile``s
-/// with active selection indicator and an **Add Server…** action.
+/// Compact alias-first server context control that presents server selection and management.
 @MainActor
 public struct ObserveServerSwitcherView: View {
-    private let shellStore: ObserveAppShellStore
+    private enum DeferredPresentation {
+        case addServer
+        case notificationSettings
+        case gitHubSettings
+    }
+
+    @Bindable private var shellStore: ObserveAppShellStore
+    @State private var isPresentingServers = false
+    @State private var deferredPresentation: DeferredPresentation?
 
     public init(shellStore: ObserveAppShellStore) {
-        self.shellStore = shellStore
+        _shellStore = Bindable(shellStore)
     }
 
     public var body: some View {
-        Menu {
-            Section("Servers") {
-                ForEach(shellStore.enrolledProfiles) { profile in
-                    Button {
-                        Task {
-                            await shellStore.switchServer(to: profile.id)
-                        }
-                    } label: {
-                        if profile.id == shellStore.activeServer?.id {
-                            Label(
-                                "\(profile.displayName) · \(profile.hostDisplay)",
-                                systemImage: "checkmark"
-                            )
-                        } else {
-                            Text("\(profile.displayName) · \(profile.hostDisplay)")
-                        }
-                    }
-                }
-            }
-
-            Divider()
-
-            Button {
-                shellStore.presentNotificationSettings()
-            } label: {
-                if shellStore.pushCoordinator.isPermissionDenied {
-                    Label("Notifications · Off", systemImage: "bell.slash")
-                } else {
-                    Label("Notifications…", systemImage: "bell")
-                }
-            }
-
-            Button {
-                shellStore.presentGitHubSettings()
-            } label: {
-                Label("GitHub…", systemImage: "link")
-            }
-
-            Button {
-                shellStore.presentAddServerSheet()
-            } label: {
-                Label("Add Server…", systemImage: "plus.circle")
-            }
+        Button {
+            isPresentingServers = true
         } label: {
             HStack(spacing: ObserveSpacing.xs + ObserveSpacing.xxs) {
                 Circle()
@@ -70,6 +36,7 @@ public struct ObserveServerSwitcherView: View {
                     .foregroundStyle(ObserveColors.textPrimary)
                     .lineLimit(1)
                     .truncationMode(.tail)
+                    .frame(maxWidth: 112)
 
                 if shellStore.pushCoordinator.isPermissionDenied {
                     Image(systemName: "bell.slash.fill")
@@ -93,6 +60,27 @@ public struct ObserveServerSwitcherView: View {
             .clipShape(Capsule())
         }
         .accessibilityLabel(switcherAccessibilityLabel)
+        .accessibilityHint("Opens server selection and management")
+        .sheet(
+            isPresented: $isPresentingServers,
+            onDismiss: presentDeferredDestination,
+            content: {
+                ObserveServerSelectionView(
+                    shellStore: shellStore,
+                    onAddServer: {
+                        deferPresentation(.addServer)
+                    },
+                    onPresentNotificationSettings: {
+                        deferPresentation(.notificationSettings)
+                    },
+                    onPresentGitHubSettings: {
+                        deferPresentation(.gitHubSettings)
+                    }
+                )
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
+            }
+        )
     }
 
     private var switcherAccessibilityLabel: String {
@@ -103,12 +91,26 @@ public struct ObserveServerSwitcherView: View {
     }
 
     private var activeServerLabel: String {
-        guard let activeServer = shellStore.activeServer else {
-            return "No server"
+        shellStore.activeServer?.displayName ?? "No server"
+    }
+
+    private func deferPresentation(_ presentation: DeferredPresentation) {
+        deferredPresentation = presentation
+        isPresentingServers = false
+    }
+
+    private func presentDeferredDestination() {
+        guard let deferredPresentation else {
+            return
         }
-        if activeServer.displayName == activeServer.hostDisplay {
-            return activeServer.displayName
+        self.deferredPresentation = nil
+        switch deferredPresentation {
+        case .addServer:
+            shellStore.presentAddServerSheet()
+        case .notificationSettings:
+            shellStore.presentNotificationSettings()
+        case .gitHubSettings:
+            shellStore.presentGitHubSettings()
         }
-        return "\(activeServer.displayName) · \(activeServer.hostDisplay)"
     }
 }
