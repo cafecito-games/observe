@@ -27,6 +27,9 @@ var (
 	// ErrStringOutOfBounds indicates that a string offset and length exceed the strings blob.
 	ErrStringOutOfBounds = errors.New("symcache: string reference out of bounds")
 
+	// ErrInvalidUTF8 indicates that a referenced string is not valid UTF-8.
+	ErrInvalidUTF8 = errors.New("symcache: invalid UTF-8 string data")
+
 	// ErrInvalidParent indicates that a function's parent index is out of bounds.
 	ErrInvalidParent = errors.New("symcache: function parent index out of range")
 

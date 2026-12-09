@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"slices"
+	"unicode/utf8"
 )
 
 const validationChunkBytes = 64 * 1024
@@ -282,6 +283,7 @@ func validateFilesSection(source io.ReaderAt, header Header) error {
 	stringsSize := uint64(header.StringsSize)
 	entriesPerChunk := uint32(validationChunkBytes / FileEntrySize)
 	chunk := make([]byte, int(entriesPerChunk)*FileEntrySize)
+	var stringScratch []byte
 
 	for start := uint32(0); start < header.FilesCount; start += entriesPerChunk {
 		batch := min(entriesPerChunk, header.FilesCount-start)
@@ -294,6 +296,9 @@ func validateFilesSection(source io.ReaderAt, header Header) error {
 			record := decodeFileRecord(slice[int(item)*FileEntrySize : int(item+1)*FileEntrySize])
 			if uint64(record.pathOffset)+uint64(record.pathLength) > stringsSize {
 				return fmt.Errorf("%w: file %d path [%d, +%d) exceeds strings size %d", ErrStringOutOfBounds, start+item, record.pathOffset, record.pathLength, stringsSize)
+			}
+			if err := validateUTF8Span(source, header.StringsOffset, record.pathOffset, record.pathLength, &stringScratch); err != nil {
+				return fmt.Errorf("%w: file %d path", err, start+item)
 			}
 		}
 	}
@@ -308,6 +313,7 @@ func validateFuncsSection(source io.ReaderAt, header Header) error {
 	parents := make([]uint32, header.FuncsCount)
 	entriesPerChunk := uint32(validationChunkBytes / FuncEntrySize)
 	chunk := make([]byte, int(entriesPerChunk)*FuncEntrySize)
+	var stringScratch []byte
 
 	for start := uint32(0); start < header.FuncsCount; start += entriesPerChunk {
 		batch := min(entriesPerChunk, header.FuncsCount-start)
@@ -322,6 +328,9 @@ func validateFuncsSection(source io.ReaderAt, header Header) error {
 			if uint64(record.nameOffset)+uint64(record.nameLength) > stringsSize {
 				return fmt.Errorf("%w: function %d name [%d, +%d) exceeds strings size %d", ErrStringOutOfBounds, funcIndex, record.nameOffset, record.nameLength, stringsSize)
 			}
+			if err := validateUTF8Span(source, header.StringsOffset, record.nameOffset, record.nameLength, &stringScratch); err != nil {
+				return fmt.Errorf("%w: function %d name", err, funcIndex)
+			}
 			if record.parent != NoParent && record.parent >= header.FuncsCount {
 				return fmt.Errorf("%w: function %d parent %d >= %d", ErrInvalidParent, funcIndex, record.parent, header.FuncsCount)
 			}
@@ -333,6 +342,25 @@ func validateFuncsSection(source io.ReaderAt, header Header) error {
 	}
 
 	return detectParentCycles(parents)
+}
+
+func validateUTF8Span(source io.ReaderAt, stringsOffset uint32, offset uint32, length uint32, scratch *[]byte) error {
+	if length == 0 {
+		return nil
+	}
+	needed := int(length)
+	if cap(*scratch) < needed {
+		*scratch = make([]byte, needed)
+	}
+	buffer := (*scratch)[:needed]
+	fileOffset := int64(stringsOffset) + int64(offset)
+	if err := readExactAt(source, buffer, fileOffset); err != nil {
+		return err
+	}
+	if !utf8.Valid(buffer) {
+		return ErrInvalidUTF8
+	}
+	return nil
 }
 
 func validateRangesSection(source io.ReaderAt, header Header) error {

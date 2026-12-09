@@ -10,6 +10,7 @@ import (
 	"io"
 	"math"
 	"slices"
+	"unicode/utf8"
 )
 
 // FuncInput describes a function record to add to a symcache Writer.
@@ -306,6 +307,9 @@ func newStringTable() *stringTable {
 }
 
 func (t *stringTable) intern(value string) (uint32, uint32, error) {
+	if !utf8.ValidString(value) {
+		return 0, 0, fmt.Errorf("%w: %w", ErrInvalidInput, ErrInvalidUTF8)
+	}
 	if existing, exists := t.index[value]; exists {
 		return existing.offset, existing.length, nil
 	}

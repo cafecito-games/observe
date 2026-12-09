@@ -695,6 +695,49 @@ func TestFailClosedCorruptions(t *testing.T) {
 			t.Fatalf("OpenBytes(missing terminator) = (%v, %v), want ErrMissingTerminator", reader, err)
 		}
 	})
+
+	t.Run("invalid UTF-8 in file path", func(t *testing.T) {
+		corrupt := cloneValid()
+		fileEntry := decodeFileRecord(corrupt[header.FilesOffset : header.FilesOffset+FileEntrySize])
+		corrupt[header.StringsOffset+fileEntry.pathOffset] = 0xff
+		reader, err := OpenBytes(corrupt)
+		if reader != nil || !errors.Is(err, ErrInvalidUTF8) {
+			t.Fatalf("OpenBytes(invalid file UTF-8) = (%v, %v), want ErrInvalidUTF8", reader, err)
+		}
+	})
+
+	t.Run("invalid UTF-8 in function name", func(t *testing.T) {
+		corrupt := cloneValid()
+		funcEntry := decodeFuncRecord(corrupt[header.FuncsOffset : header.FuncsOffset+FuncEntrySize])
+		corrupt[header.StringsOffset+funcEntry.nameOffset] = 0xff
+		reader, err := OpenBytes(corrupt)
+		if reader != nil || !errors.Is(err, ErrInvalidUTF8) {
+			t.Fatalf("OpenBytes(invalid func UTF-8) = (%v, %v), want ErrInvalidUTF8", reader, err)
+		}
+	})
+
+	t.Run("invalid UTF-8 mid-codepoint slice in function name", func(t *testing.T) {
+		writer := NewWriter(testDebugID(), ArchARM64, ObjectKindELF)
+		fileIdx := writer.AddFile("café.cpp")
+		funcIdx := writer.AddFunc(FuncInput{Name: "café", Parent: NoParent, CallFile: NoFile})
+		writer.AddRange(RangeInput{StartAddr: 0x100, EndAddr: 0x200, LeafFunc: funcIdx, File: fileIdx, Line: 1})
+		encoded, err := writer.Bytes()
+		if err != nil {
+			t.Fatalf("Bytes(): %v", err)
+		}
+		validReader, err := OpenBytes(encoded)
+		if err != nil {
+			t.Fatalf("OpenBytes(): %v", err)
+		}
+		hdr := validReader.Header()
+		// "café" is bytes 'c','a','f',0xc3,0xa9; slicing length 4 cuts off the trailing byte of 'é'.
+		funcOff := int(hdr.FuncsOffset)
+		binary.LittleEndian.PutUint32(encoded[funcOff+4:funcOff+8], 4)
+		reader, err := OpenBytes(encoded)
+		if reader != nil || !errors.Is(err, ErrInvalidUTF8) {
+			t.Fatalf("OpenBytes(mid-codepoint slice) = (%v, %v), want ErrInvalidUTF8", reader, err)
+		}
+	})
 }
 
 func TestWriterValidation(t *testing.T) {
@@ -723,6 +766,22 @@ func TestWriterValidation(t *testing.T) {
 		writer.AddFunc(FuncInput{Name: "b", Parent: 0, CallFile: NoFile})
 		if _, err := writer.Bytes(); !errors.Is(err, ErrInlineCycle) {
 			t.Fatalf("err = %v, want ErrInlineCycle", err)
+		}
+	})
+
+	t.Run("invalid UTF-8 file path rejected on write", func(t *testing.T) {
+		writer := NewWriter(testDebugID(), ArchARM64, ObjectKindELF)
+		writer.AddFile("bad\xffpath.cpp")
+		if _, err := writer.Bytes(); !errors.Is(err, ErrInvalidUTF8) || !errors.Is(err, ErrInvalidInput) {
+			t.Fatalf("err = %v, want ErrInvalidUTF8 and ErrInvalidInput", err)
+		}
+	})
+
+	t.Run("invalid UTF-8 function name rejected on write", func(t *testing.T) {
+		writer := NewWriter(testDebugID(), ArchARM64, ObjectKindELF)
+		writer.AddFunc(FuncInput{Name: "bad\xffFunc", Parent: NoParent, CallFile: NoFile})
+		if _, err := writer.Bytes(); !errors.Is(err, ErrInvalidUTF8) || !errors.Is(err, ErrInvalidInput) {
+			t.Fatalf("err = %v, want ErrInvalidUTF8 and ErrInvalidInput", err)
 		}
 	})
 }
