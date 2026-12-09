@@ -171,7 +171,6 @@ func (s *Store) QueryMetrics(ctx context.Context, query model.MetricQuery) (*mod
 	}
 
 	aggs := normalizeAggregations(query.Aggregations)
-	projectID := s.resolveProjectID(query.Project)
 
 	result := &model.MetricQueryResult{
 		Name:   query.Name,
@@ -181,27 +180,12 @@ func (s *Store) QueryMetrics(ctx context.Context, query model.MetricQuery) (*mod
 		Series: []model.MetricSeriesResult{},
 	}
 
-	allSeries, err := s.loadSeriesMeta(ctx, projectID, query.Name)
+	matched, seriesByID, err := s.matchMetricSeries(ctx, query.Project, query.Name, query.Where)
 	if err != nil {
 		return nil, err
 	}
-
-	matched := make([]seriesMeta, 0, len(allSeries))
-	seriesByID := make(map[int64]seriesMeta, len(allSeries))
-	for _, meta := range allSeries {
-		if matchesWhere(meta, query.Where) {
-			matched = append(matched, meta)
-			seriesByID[meta.id] = meta
-		}
-	}
 	if len(matched) == 0 {
 		return result, nil
-	}
-	if maxSeries := s.cfg.MaxQueryMatchedSeries; maxSeries > 0 && len(matched) > maxSeries {
-		return nil, fmt.Errorf(
-			"%w: %d matched series exceeds the maximum of %d; add 'where' filters to narrow the query",
-			ErrQueryBudgetExceeded, len(matched), maxSeries,
-		)
 	}
 
 	days, err := s.partitionDaysInRange(from, to)
@@ -215,7 +199,6 @@ func (s *Store) QueryMetrics(ctx context.Context, query model.MetricQuery) (*mod
 	// Process days oldest-first so last-value tie-breaking is naturally chronological.
 	slices.Reverse(days)
 
-	fromSec := (from.Unix() / 10) * 10
 	toSec := to.Unix()
 	prefer1m := to.Sub(from) > sixHours
 
@@ -278,25 +261,13 @@ func (s *Store) QueryMetrics(ctx context.Context, query model.MetricQuery) (*mod
 	maxPoints := s.cfg.MaxQueryPoints
 	materializedPoints := 0
 
-	// Build IN clause for matched series IDs.
-	seriesIDs := make([]any, 0, len(matched))
-	placeholders := make([]string, 0, len(matched))
-	for _, meta := range matched {
-		seriesIDs = append(seriesIDs, meta.id)
-		placeholders = append(placeholders, "?")
-	}
-	inClause := strings.Join(placeholders, ",")
+	seriesIDs, inClause := buildSeriesIDClause(matched)
 
 	for _, day := range days {
 		err := s.withReadPartition(day, func(db *sql.DB) error {
-			table := "metric_buckets_10s"
-			queryFromSec := fromSec
-			if prefer1m {
-				var has1m int
-				if checkErr := db.QueryRowContext(ctx, `SELECT 1 FROM metric_buckets_1m LIMIT 1`).Scan(&has1m); checkErr == nil {
-					table = "metric_buckets_1m"
-					queryFromSec = (from.Unix() / 60) * 60
-				}
+			table, queryFromSec, tableErr := selectMetricBucketTable(ctx, db, from, prefer1m)
+			if tableErr != nil {
+				return tableErr
 			}
 
 			args := make([]any, 0, len(seriesIDs)+2)
@@ -482,6 +453,67 @@ func (s *Store) QueryMetrics(ctx context.Context, query model.MetricQuery) (*mod
 		result.Series = append(result.Series, item.res)
 	}
 	return result, nil
+}
+
+func (s *Store) matchMetricSeries(
+	ctx context.Context,
+	project string,
+	metricName string,
+	where map[string]string,
+) ([]seriesMeta, map[int64]seriesMeta, error) {
+	projectID := s.resolveProjectID(project)
+	allSeries, err := s.loadSeriesMeta(ctx, projectID, metricName)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	matched := make([]seriesMeta, 0, len(allSeries))
+	seriesByID := make(map[int64]seriesMeta, len(allSeries))
+	for _, meta := range allSeries {
+		if matchesWhere(meta, where) {
+			matched = append(matched, meta)
+			seriesByID[meta.id] = meta
+		}
+	}
+	if len(matched) == 0 {
+		return nil, nil, nil
+	}
+	if maxSeries := s.cfg.MaxQueryMatchedSeries; maxSeries > 0 && len(matched) > maxSeries {
+		return nil, nil, fmt.Errorf(
+			"%w: %d matched series exceeds the maximum of %d; add 'where' filters to narrow the query",
+			ErrQueryBudgetExceeded, len(matched), maxSeries,
+		)
+	}
+	return matched, seriesByID, nil
+}
+
+func buildSeriesIDClause(matched []seriesMeta) ([]any, string) {
+	seriesIDs := make([]any, 0, len(matched))
+	placeholders := make([]string, 0, len(matched))
+	for _, meta := range matched {
+		seriesIDs = append(seriesIDs, meta.id)
+		placeholders = append(placeholders, "?")
+	}
+	return seriesIDs, strings.Join(placeholders, ",")
+}
+
+func selectMetricBucketTable(ctx context.Context, db *sql.DB, from time.Time, prefer1m bool) (string, int64, error) {
+	fromSec := (from.Unix() / 10) * 10
+	if !prefer1m {
+		return "metric_buckets_10s", fromSec, nil
+	}
+	var has1m int
+	checkErr := db.QueryRowContext(ctx, `SELECT 1 FROM metric_buckets_1m LIMIT 1`).Scan(&has1m)
+	if checkErr == nil {
+		return "metric_buckets_1m", (from.Unix() / 60) * 60, nil
+	}
+	if errors.Is(checkErr, sql.ErrNoRows) {
+		return "metric_buckets_10s", fromSec, nil
+	}
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return "", 0, ctxErr
+	}
+	return "metric_buckets_10s", fromSec, nil
 }
 
 func (s *Store) loadSeriesMeta(ctx context.Context, projectID, metricName string) ([]seriesMeta, error) {

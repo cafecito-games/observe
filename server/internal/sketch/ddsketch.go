@@ -238,6 +238,9 @@ func (s *DDSketch) UnmarshalBinary(data []byte) error {
 
 	flags := data[1]
 	if flags == 0 {
+		if len(data) != 2 {
+			return fmt.Errorf("%w: trailing bytes on empty sketch (%d)", ErrInvalidBinary, len(data)-2)
+		}
 		*s = DDSketch{}
 		return nil
 	}
@@ -251,6 +254,9 @@ func (s *DDSketch) UnmarshalBinary(data []byte) error {
 	}
 	minVal := math.Float64frombits(binary.LittleEndian.Uint64(data[offset : offset+8]))
 	maxVal := math.Float64frombits(binary.LittleEndian.Uint64(data[offset+8 : offset+16]))
+	if math.IsNaN(minVal) || math.IsInf(minVal, 0) || math.IsNaN(maxVal) || math.IsInf(maxVal, 0) || minVal > maxVal {
+		return fmt.Errorf("%w: invalid bounds [%v, %v]", ErrInvalidBinary, minVal, maxVal)
+	}
 	offset += 16
 
 	zeroCountU64, n := binary.Uvarint(data[offset:])
@@ -278,15 +284,27 @@ func (s *DDSketch) UnmarshalBinary(data []byte) error {
 		return fmt.Errorf("%w: bin count %d exceeds max %d", ErrInvalidBinary, len(posBins)+len(negBins), MaxBins)
 	}
 
-	totalCount := int64(zeroCountU64) + posTotal + negTotal
+	zeroCount := int64(zeroCountU64)
+	if posTotal > math.MaxInt64-zeroCount {
+		return fmt.Errorf("%w: total count overflow", ErrInvalidBinary)
+	}
+	totalCount := zeroCount + posTotal
+	if negTotal > math.MaxInt64-totalCount {
+		return fmt.Errorf("%w: total count overflow", ErrInvalidBinary)
+	}
+	totalCount += negTotal
 	if totalCount <= 0 {
 		return fmt.Errorf("%w: non-empty flags with zero total count", ErrInvalidBinary)
+	}
+
+	if err := validateBinKeys(minVal, maxVal, zeroCount, posBins, negBins); err != nil {
+		return fmt.Errorf("%w: %v", ErrInvalidBinary, err)
 	}
 
 	*s = DDSketch{
 		posBins:   posBins,
 		negBins:   negBins,
-		zeroCount: int64(zeroCountU64),
+		zeroCount: zeroCount,
 		count:     totalCount,
 		minVal:    minVal,
 		maxVal:    maxVal,
@@ -427,8 +445,12 @@ func decodeBins(data []byte, offset int) (map[int32]int64, int64, int, error) {
 		}
 		offset += readLen
 
-		bins[int32(key)] = int64(countU64)
-		total += int64(countU64)
+		count := int64(countU64)
+		if count > math.MaxInt64-total {
+			return nil, 0, 0, fmt.Errorf("%w: bin count overflow", ErrInvalidBinary)
+		}
+		bins[int32(key)] = count
+		total += count
 		prevKey = key
 	}
 
