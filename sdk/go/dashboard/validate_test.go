@@ -5,6 +5,7 @@ package dashboard
 
 import (
 	"math"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -927,4 +928,47 @@ func TestValidateVersionAboveMaxUnwrapsUnsupportedVersionError(t *testing.T) {
 	assert.Equal(t, 7, unsupported.Version)
 	assert.Equal(t, LatestVersion, unsupported.MaxVersion)
 	assert.Contains(t, err.Error(), "1")
+}
+
+func TestValidationFindingsCanNameTheFileTheyCameFrom(t *testing.T) {
+	err := ValidationError{
+		File:      "boards/checkout.yaml",
+		SectionID: "overview",
+		RowIndex:  new(0),
+		Field:     "agg",
+		Message:   "unsupported aggregation \"median\"",
+	}
+	assert.Equal(t,
+		`boards/checkout.yaml: section "overview" row 0 (agg): unsupported aggregation "median"`,
+		err.Error())
+
+	withoutFile := err
+	withoutFile.File = ""
+	assert.Equal(t,
+		`section "overview" row 0 (agg): unsupported aggregation "median"`,
+		withoutFile.Error(),
+		"a finding with no file formats exactly as before")
+
+	warning := ValidationWarning{File: "boards/checkout.yaml", Field: "unit", Message: "set a unit"}
+	assert.Equal(t, "boards/checkout.yaml: unit: set a unit", warning.String())
+}
+
+func TestValidationErrorsWithFileAttachesToEveryFinding(t *testing.T) {
+	board := validBaseDashboard()
+	board.Title = ""
+	board.Queries["rate"] = NamedQuery{Metric: "api.requests"}
+
+	err := board.Validate()
+	var findings ValidationErrors
+	require.ErrorAs(t, err, &findings)
+	require.Len(t, findings, 2)
+
+	located := findings.WithFile("boards/checkout.yaml")
+	require.Len(t, located, len(findings))
+	for index, finding := range located {
+		assert.Equal(t, "boards/checkout.yaml", finding.File)
+		assert.Equal(t, findings[index].Message, finding.Message, "only the file is added")
+		assert.True(t, strings.HasPrefix(finding.Error(), "boards/checkout.yaml: "))
+	}
+	assert.Empty(t, findings[0].File, "WithFile must not mutate the receiver")
 }

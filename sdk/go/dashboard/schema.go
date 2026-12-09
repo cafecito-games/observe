@@ -35,11 +35,15 @@ const (
 )
 
 var (
-	namePattern         = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
+	namePattern         = regexp.MustCompile(NamePattern)
 	variableNamePattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,63}$`)
 	queryNamePattern    = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,63}$`)
 	clockTimePattern    = regexp.MustCompile(`^\d{2}:\d{2}$`)
 )
+
+// NamePattern is the regular expression a dashboard name must match. It is
+// exported so that a caller rejecting a name can quote the rule it enforces.
+const NamePattern = `^[a-z0-9][a-z0-9_-]{0,63}$`
 
 // IsValidDashboardName reports whether name matches ^[a-z0-9][a-z0-9_-]{0,63}$.
 func IsValidDashboardName(name string) bool {
@@ -213,123 +217,123 @@ func IsValidWidgetType(widgetType WidgetType) bool {
 // Dashboard is the canonical declarative dashboard document stored by the server
 // and exposed over the Query API.
 type Dashboard struct {
-	Version   int                   `json:"version" minimum:"1" doc:"Schema version of the dashboard document."`
-	Dashboard string                `json:"dashboard" minLength:"1" maxLength:"64" pattern:"^[a-z0-9][a-z0-9_-]{0,63}$" doc:"Unique dashboard identifier used as the storage key and URL path segment."`
-	Title     string                `json:"title" minLength:"1" doc:"Human-readable dashboard title."`
-	Project   string                `json:"project,omitempty" doc:"Optional default project ID or slug for widgets that omit one."`
-	Range     string                `json:"range,omitempty" example:"1h" doc:"Default query time window as a positive duration string (defaults to 1h)."`
-	Refresh   string                `json:"refresh,omitempty" example:"30s" doc:"Auto-refresh interval as a positive duration string (defaults to 30s)."`
-	Variables []Variable            `json:"variables,omitempty" doc:"Board-scoped template variables substituted via $name in filter values."`
-	Glance    *GlanceConfig         `json:"glance,omitempty" doc:"Optional configuration for chromeless mounted-iPad glance mode."`
-	Queries   map[string]NamedQuery `json:"queries,omitempty" doc:"Named reusable queries referenced by widgets and formulas."`
-	Formulas  map[string]string     `json:"formulas,omitempty" doc:"Named reusable arithmetic expressions over query names, referenced by widgets and by other formulas."`
-	Sections  []Section             `json:"sections" doc:"Ordered dashboard sections containing rows of widgets."`
+	Version   int                   `yaml:"version" json:"version" minimum:"1" doc:"Schema version of the dashboard document."`
+	Dashboard string                `yaml:"dashboard" json:"dashboard" minLength:"1" maxLength:"64" pattern:"^[a-z0-9][a-z0-9_-]{0,63}$" doc:"Unique dashboard identifier used as the storage key and URL path segment."`
+	Title     string                `yaml:"title" json:"title" minLength:"1" doc:"Human-readable dashboard title."`
+	Project   string                `yaml:"project,omitempty" json:"project,omitempty" doc:"Optional default project ID or slug for widgets that omit one."`
+	Range     string                `yaml:"range,omitempty" json:"range,omitempty" example:"1h" doc:"Default query time window as a positive duration string (defaults to 1h)."`
+	Refresh   string                `yaml:"refresh,omitempty" json:"refresh,omitempty" example:"30s" doc:"Auto-refresh interval as a positive duration string (defaults to 30s)."`
+	Variables []Variable            `yaml:"variables,omitempty" json:"variables,omitempty" doc:"Board-scoped template variables substituted via $name in filter values."`
+	Glance    *GlanceConfig         `yaml:"glance,omitempty" json:"glance,omitempty" doc:"Optional configuration for chromeless mounted-iPad glance mode."`
+	Queries   map[string]NamedQuery `yaml:"queries,omitempty" json:"queries,omitempty" doc:"Named reusable queries referenced by widgets and formulas."`
+	Formulas  map[string]string     `yaml:"formulas,omitempty" json:"formulas,omitempty" doc:"Named reusable arithmetic expressions over query names, referenced by widgets and by other formulas."`
+	Sections  []Section             `yaml:"sections" json:"sections" doc:"Ordered dashboard sections containing rows of widgets."`
 }
 
 // Variable defines a board-scoped template variable substituted via $name in filters.
 type Variable struct {
-	Name    string         `json:"name" minLength:"1" maxLength:"64" pattern:"^[A-Za-z_][A-Za-z0-9_]{0,63}$" doc:"Variable name referenced as $name in query and widget filters."`
-	From    VariableSource `json:"from,omitempty" enum:"dimension" doc:"Dynamic value discovery source (mutually exclusive with values)."`
-	Values  []string       `json:"values,omitempty" doc:"Explicit list of allowed variable values (mutually exclusive with from)."`
-	Default string         `json:"default,omitempty" doc:"Optional default value selected when the board opens."`
+	Name    string         `yaml:"name" json:"name" minLength:"1" maxLength:"64" pattern:"^[A-Za-z_][A-Za-z0-9_]{0,63}$" doc:"Variable name referenced as $name in query and widget filters."`
+	From    VariableSource `yaml:"from,omitempty" json:"from,omitempty" enum:"dimension" doc:"Dynamic value discovery source (mutually exclusive with values)."`
+	Values  []string       `yaml:"values,omitempty" json:"values,omitempty" doc:"Explicit list of allowed variable values (mutually exclusive with from)."`
+	Default string         `yaml:"default,omitempty" json:"default,omitempty" doc:"Optional default value selected when the board opens."`
 }
 
 // GlanceConfig configures chromeless wall-mounted iPad glance mode.
 type GlanceConfig struct {
-	Sections      []string           `json:"sections,omitempty" doc:"Section IDs shown in glance mode."`
-	DimAfter      string             `json:"dim_after,omitempty" example:"22:00" doc:"Local 24-hour clock time (HH:MM) after which brightness and refresh rate dim."`
-	AlertTakeover AlertTakeoverLevel `json:"alert_takeover,omitempty" enum:"none,info,warning,critical" doc:"Minimum alert severity that takes over the glance screen."`
+	Sections      []string           `yaml:"sections,omitempty" json:"sections,omitempty" doc:"Section IDs shown in glance mode."`
+	DimAfter      string             `yaml:"dim_after,omitempty" json:"dim_after,omitempty" example:"22:00" doc:"Local 24-hour clock time (HH:MM) after which brightness and refresh rate dim."`
+	AlertTakeover AlertTakeoverLevel `yaml:"alert_takeover,omitempty" json:"alert_takeover,omitempty" enum:"none,info,warning,critical" doc:"Minimum alert severity that takes over the glance screen."`
 }
 
 // NamedQuery defines a reusable metric or log query referenced by widgets and formulas.
 type NamedQuery struct {
-	Project string            `json:"project,omitempty" doc:"Optional project override; inherits dashboard project when omitted."`
-	Source  QuerySource       `json:"source,omitempty" enum:"metrics,logs" doc:"Data source (metrics by default when metric is set, or logs)."`
-	Metric  string            `json:"metric,omitempty" doc:"Metric name to query when source is metrics (or omitted)."`
-	Search  string            `json:"q,omitempty" doc:"Optional full-text log search query when source is logs."`
-	Levels  []string          `json:"levels,omitempty" doc:"Log severity levels to include when source is logs."`
-	Where   map[string]string `json:"where,omitempty" doc:"Dimension or attribute key-value filters (supports $variable interpolation)."`
-	GroupBy []string          `json:"group_by,omitempty" doc:"Dimensions to group metric series by."`
-	Top     int               `json:"top,omitempty" minimum:"0" doc:"Limit grouped results to the top N series."`
-	Agg     string            `json:"agg,omitempty" enum:"avg,sum,min,max,last,count,rate,p50,p90,p95,p99" doc:"Optional default aggregation for metric queries."`
-	Step    string            `json:"step,omitempty" example:"1m" doc:"Optional bucket step override as a positive duration string."`
-	Range   string            `json:"range,omitempty" example:"1h" doc:"Optional time window override as a positive duration string; inherits dashboard range when omitted."`
+	Project string            `yaml:"project,omitempty" json:"project,omitempty" doc:"Optional project override; inherits dashboard project when omitted."`
+	Source  QuerySource       `yaml:"source,omitempty" json:"source,omitempty" enum:"metrics,logs" doc:"Data source (metrics by default when metric is set, or logs)."`
+	Metric  string            `yaml:"metric,omitempty" json:"metric,omitempty" doc:"Metric name to query when source is metrics (or omitted)."`
+	Search  string            `yaml:"q,omitempty" json:"q,omitempty" doc:"Optional full-text log search query when source is logs."`
+	Levels  []string          `yaml:"levels,omitempty" json:"levels,omitempty" doc:"Log severity levels to include when source is logs."`
+	Where   map[string]string `yaml:"where,omitempty" json:"where,omitempty" doc:"Dimension or attribute key-value filters (supports $variable interpolation)."`
+	GroupBy []string          `yaml:"group_by,omitempty" json:"group_by,omitempty" doc:"Dimensions to group metric series by."`
+	Top     int               `yaml:"top,omitempty" json:"top,omitempty" minimum:"0" doc:"Limit grouped results to the top N series."`
+	Agg     string            `yaml:"agg,omitempty" json:"agg,omitempty" enum:"avg,sum,min,max,last,count,rate,p50,p90,p95,p99" doc:"Optional default aggregation for metric queries."`
+	Step    string            `yaml:"step,omitempty" json:"step,omitempty" example:"1m" doc:"Optional bucket step override as a positive duration string."`
+	Range   string            `yaml:"range,omitempty" json:"range,omitempty" example:"1h" doc:"Optional time window override as a positive duration string; inherits dashboard range when omitted."`
 }
 
 // Section is a named, optionally collapsible container of rows.
 type Section struct {
-	ID        string `json:"id" minLength:"1" maxLength:"64" pattern:"^[a-z0-9][a-z0-9_-]{0,63}$" doc:"Unique section identifier within the dashboard."`
-	Title     string `json:"title" minLength:"1" doc:"Display heading for the section."`
-	Collapsed bool   `json:"collapsed,omitempty" doc:"Whether the section starts collapsed (collapsed sections issue no queries until expanded)."`
-	Rows      []Row  `json:"rows" doc:"Ordered rows of widgets within the section."`
+	ID        string `yaml:"id" json:"id" minLength:"1" maxLength:"64" pattern:"^[a-z0-9][a-z0-9_-]{0,63}$" doc:"Unique section identifier within the dashboard."`
+	Title     string `yaml:"title" json:"title" minLength:"1" doc:"Display heading for the section."`
+	Collapsed bool   `yaml:"collapsed,omitempty" json:"collapsed,omitempty" doc:"Whether the section starts collapsed (collapsed sections issue no queries until expanded)."`
+	Rows      []Row  `yaml:"rows" json:"rows" doc:"Ordered rows of widgets within the section."`
 }
 
 // Row holds a horizontal sequence of widgets laid out across 12 columns.
 type Row struct {
-	Height  RowHeight `json:"height" enum:"compact,medium,tall" doc:"Named row height (compact, medium, or tall)."`
-	Widgets []Widget  `json:"widgets" doc:"Ordered widgets sharing the 12-column row."`
+	Height  RowHeight `yaml:"height" json:"height" enum:"compact,medium,tall" doc:"Named row height (compact, medium, or tall)."`
+	Widgets []Widget  `yaml:"widgets" json:"widgets" doc:"Ordered widgets sharing the 12-column row."`
 }
 
 // ColourThresholds configures severity-based colouring for stat, meter, and bar widgets.
 type ColourThresholds struct {
-	WarnAbove     *float64 `json:"warn_above,omitempty" doc:"Value at or above which the widget enters warning state."`
-	CriticalAbove *float64 `json:"critical_above,omitempty" doc:"Value at or above which the widget enters critical state."`
-	WarnBelow     *float64 `json:"warn_below,omitempty" doc:"Value at or below which the widget enters warning state."`
-	CriticalBelow *float64 `json:"critical_below,omitempty" doc:"Value at or below which the widget enters critical state."`
+	WarnAbove     *float64 `yaml:"warn_above,omitempty" json:"warn_above,omitempty" doc:"Value at or above which the widget enters warning state."`
+	CriticalAbove *float64 `yaml:"critical_above,omitempty" json:"critical_above,omitempty" doc:"Value at or above which the widget enters critical state."`
+	WarnBelow     *float64 `yaml:"warn_below,omitempty" json:"warn_below,omitempty" doc:"Value at or below which the widget enters warning state."`
+	CriticalBelow *float64 `yaml:"critical_below,omitempty" json:"critical_below,omitempty" doc:"Value at or below which the widget enters critical state."`
 }
 
 // ThresholdRule draws a horizontal reference line on time-series charts.
 type ThresholdRule struct {
-	Op    string  `json:"op" enum:">,>=,<,<=,==" doc:"Comparison operator for threshold evaluation."`
-	Value float64 `json:"value" doc:"Numeric threshold value."`
-	Label string  `json:"label,omitempty" doc:"Optional label displayed next to the threshold line."`
+	Op    string  `yaml:"op" json:"op" enum:">,>=,<,<=,==" doc:"Comparison operator for threshold evaluation."`
+	Value float64 `yaml:"value" json:"value" doc:"Numeric threshold value."`
+	Label string  `yaml:"label,omitempty" json:"label,omitempty" doc:"Optional label displayed next to the threshold line."`
 }
 
 // Widget describes a single visualization or informational tile inside a Row.
 type Widget struct {
-	Type  WidgetType `json:"type" enum:"stat,meter,alert_status,session_health,timeseries,quantile_band,stacked_area,log_volume,bar,heatmap,histogram,issue_list,alert_list,log_stream,transactions,note" doc:"Widget visualization type."`
-	Title string     `json:"title,omitempty" doc:"Optional display title shown in the widget header."`
-	Span  *int       `json:"span,omitempty" minimum:"1" maximum:"12" doc:"Optional column width out of 12; omitted widgets share remaining row columns evenly."`
+	Type  WidgetType `yaml:"type" json:"type" enum:"stat,meter,alert_status,session_health,timeseries,quantile_band,stacked_area,log_volume,bar,heatmap,histogram,issue_list,alert_list,log_stream,transactions,note" doc:"Widget visualization type."`
+	Title string     `yaml:"title,omitempty" json:"title,omitempty" doc:"Optional display title shown in the widget header."`
+	Span  *int       `yaml:"span,omitempty" json:"span,omitempty" minimum:"1" maximum:"12" doc:"Optional column width out of 12; omitted widgets share remaining row columns evenly."`
 
-	Project string `json:"project,omitempty" doc:"Optional project override; inherits dashboard project when omitted."`
-	Range   string `json:"range,omitempty" example:"1h" doc:"Optional time window override as a positive duration string; inherits dashboard range when omitted."`
+	Project string `yaml:"project,omitempty" json:"project,omitempty" doc:"Optional project override; inherits dashboard project when omitted."`
+	Range   string `yaml:"range,omitempty" json:"range,omitempty" example:"1h" doc:"Optional time window override as a positive duration string; inherits dashboard range when omitted."`
 
-	Query   string            `json:"query,omitempty" doc:"Name of a declared entry in dashboard queries."`
-	Formula string            `json:"formula,omitempty" doc:"Arithmetic expression over declared query names (+, -, *, /, parentheses, decimal literals)."`
-	Source  QuerySource       `json:"source,omitempty" enum:"metrics,logs" doc:"Inline query source when not referencing a named query or formula."`
-	Metric  string            `json:"metric,omitempty" doc:"Inline metric name when not referencing a named query or formula."`
-	Where   map[string]string `json:"where,omitempty" doc:"Inline dimension or attribute key-value filters (supports $variable interpolation)."`
-	GroupBy []string          `json:"group_by,omitempty" doc:"Inline dimensions to group series by."`
-	Top     int               `json:"top,omitempty" minimum:"0" doc:"Inline top-N series limit for grouped queries."`
+	Query   string            `yaml:"query,omitempty" json:"query,omitempty" doc:"Name of a declared entry in dashboard queries."`
+	Formula string            `yaml:"formula,omitempty" json:"formula,omitempty" doc:"Arithmetic expression over declared query names (+, -, *, /, parentheses, decimal literals)."`
+	Source  QuerySource       `yaml:"source,omitempty" json:"source,omitempty" enum:"metrics,logs" doc:"Inline query source when not referencing a named query or formula."`
+	Metric  string            `yaml:"metric,omitempty" json:"metric,omitempty" doc:"Inline metric name when not referencing a named query or formula."`
+	Where   map[string]string `yaml:"where,omitempty" json:"where,omitempty" doc:"Inline dimension or attribute key-value filters (supports $variable interpolation)."`
+	GroupBy []string          `yaml:"group_by,omitempty" json:"group_by,omitempty" doc:"Inline dimensions to group series by."`
+	Top     int               `yaml:"top,omitempty" json:"top,omitempty" minimum:"0" doc:"Inline top-N series limit for grouped queries."`
 
-	Agg       string            `json:"agg,omitempty" enum:"avg,sum,min,max,last,count,rate,p50,p90,p95,p99" doc:"Metric aggregation function."`
-	AggOrder  AggOrder          `json:"agg_order,omitempty" enum:"before,after" doc:"For a stat or meter widget with a formula, whether agg runs on each operand before the formula (default) or on the formula result after it."`
-	Aggs      []string          `json:"aggs,omitempty" doc:"Multiple quantile aggregations for quantile_band widgets (defaults to p50, p90, p99)."`
-	Step      string            `json:"step,omitempty" example:"1m" doc:"Bucket aggregation step as a positive duration string."`
-	Unit      string            `json:"unit,omitempty" doc:"Display unit label (e.g. ms, %, req/s)."`
-	Compare   CompareMode       `json:"compare,omitempty" enum:"previous_window" doc:"Delta comparison mode for stat widgets."`
-	Sparkline bool              `json:"sparkline,omitempty" doc:"Whether to render a trend sparkline inside a stat widget."`
-	ColourBy  *ColourThresholds `json:"colour_by,omitempty" doc:"Threshold colouring rules for stat, meter, and bar widgets."`
-	Threshold *ThresholdRule    `json:"threshold,omitempty" doc:"Optional horizontal reference threshold line on charts."`
-	Of        *float64          `json:"of,omitempty" doc:"Budget or target denominator for meter widgets (must be positive)."`
+	Agg       string            `yaml:"agg,omitempty" json:"agg,omitempty" enum:"avg,sum,min,max,last,count,rate,p50,p90,p95,p99" doc:"Metric aggregation function."`
+	AggOrder  AggOrder          `yaml:"agg_order,omitempty" json:"agg_order,omitempty" enum:"before,after" doc:"For a stat or meter widget with a formula, whether agg runs on each operand before the formula (default) or on the formula result after it."`
+	Aggs      []string          `yaml:"aggs,omitempty" json:"aggs,omitempty" doc:"Multiple quantile aggregations for quantile_band widgets (defaults to p50, p90, p99)."`
+	Step      string            `yaml:"step,omitempty" json:"step,omitempty" example:"1m" doc:"Bucket aggregation step as a positive duration string."`
+	Unit      string            `yaml:"unit,omitempty" json:"unit,omitempty" doc:"Display unit label (e.g. ms, %, req/s)."`
+	Compare   CompareMode       `yaml:"compare,omitempty" json:"compare,omitempty" enum:"previous_window" doc:"Delta comparison mode for stat widgets."`
+	Sparkline bool              `yaml:"sparkline,omitempty" json:"sparkline,omitempty" doc:"Whether to render a trend sparkline inside a stat widget."`
+	ColourBy  *ColourThresholds `yaml:"colour_by,omitempty" json:"colour_by,omitempty" doc:"Threshold colouring rules for stat, meter, and bar widgets."`
+	Threshold *ThresholdRule    `yaml:"threshold,omitempty" json:"threshold,omitempty" doc:"Optional horizontal reference threshold line on charts."`
+	Of        *float64          `yaml:"of,omitempty" json:"of,omitempty" doc:"Budget or target denominator for meter widgets (must be positive)."`
 
-	RuleSet string   `json:"ruleset,omitempty" doc:"Optional alert rule set filter for alert_status and alert_list widgets."`
-	States  []string `json:"states,omitempty" doc:"Alert states to include in alert_list widgets (firing, pending, ok)."`
+	RuleSet string   `yaml:"ruleset,omitempty" json:"ruleset,omitempty" doc:"Optional alert rule set filter for alert_status and alert_list widgets."`
+	States  []string `yaml:"states,omitempty" json:"states,omitempty" doc:"Alert states to include in alert_list widgets (firing, pending, ok)."`
 
-	Levels  []string     `json:"levels,omitempty" doc:"Log severity levels to include for log queries, log_volume, and log_stream widgets."`
-	Search  string       `json:"q,omitempty" doc:"Search query for log, issue_list, or log_stream widgets."`
-	Status  string       `json:"status,omitempty" enum:"unresolved,resolved,ignored" doc:"Issue lifecycle status filter for issue_list widgets."`
-	Level   string       `json:"level,omitempty" doc:"Issue severity level filter for issue_list widgets."`
-	OrderBy IssueOrderBy `json:"order_by,omitempty" enum:"events,last_seen,first_seen" doc:"Sort order for issue_list widgets."`
-	Service string       `json:"service,omitempty" doc:"Service filter for issue_list and transactions widgets."`
-	Op      string       `json:"op,omitempty" doc:"Exact transaction operation filter for transactions widgets."`
-	Name    string       `json:"name,omitempty" doc:"Transaction name filter for transactions widgets."`
-	MinMs   *float64     `json:"min_ms,omitempty" minimum:"0" doc:"Minimum transaction duration in milliseconds for transactions widgets."`
-	Release string       `json:"release,omitempty" doc:"Release version filter for session_health widgets."`
-	Env     string       `json:"env,omitempty" doc:"Environment filter for session_health widgets."`
-	Limit   int          `json:"limit,omitempty" minimum:"0" doc:"Maximum items returned by list or stream widgets."`
+	Levels  []string     `yaml:"levels,omitempty" json:"levels,omitempty" doc:"Log severity levels to include for log queries, log_volume, and log_stream widgets."`
+	Search  string       `yaml:"q,omitempty" json:"q,omitempty" doc:"Search query for log, issue_list, or log_stream widgets."`
+	Status  string       `yaml:"status,omitempty" json:"status,omitempty" enum:"unresolved,resolved,ignored" doc:"Issue lifecycle status filter for issue_list widgets."`
+	Level   string       `yaml:"level,omitempty" json:"level,omitempty" doc:"Issue severity level filter for issue_list widgets."`
+	OrderBy IssueOrderBy `yaml:"order_by,omitempty" json:"order_by,omitempty" enum:"events,last_seen,first_seen" doc:"Sort order for issue_list widgets."`
+	Service string       `yaml:"service,omitempty" json:"service,omitempty" doc:"Service filter for issue_list and transactions widgets."`
+	Op      string       `yaml:"op,omitempty" json:"op,omitempty" doc:"Exact transaction operation filter for transactions widgets."`
+	Name    string       `yaml:"name,omitempty" json:"name,omitempty" doc:"Transaction name filter for transactions widgets."`
+	MinMs   *float64     `yaml:"min_ms,omitempty" json:"min_ms,omitempty" minimum:"0" doc:"Minimum transaction duration in milliseconds for transactions widgets."`
+	Release string       `yaml:"release,omitempty" json:"release,omitempty" doc:"Release version filter for session_health widgets."`
+	Env     string       `yaml:"env,omitempty" json:"env,omitempty" doc:"Environment filter for session_health widgets."`
+	Limit   int          `yaml:"limit,omitempty" json:"limit,omitempty" minimum:"0" doc:"Maximum items returned by list or stream widgets."`
 
-	Markdown string `json:"markdown,omitempty" doc:"Static Markdown content for note widgets."`
+	Markdown string `yaml:"markdown,omitempty" json:"markdown,omitempty" doc:"Static Markdown content for note widgets."`
 }
 
 // ApplyDefaults populates omitted top-level duration defaults without
