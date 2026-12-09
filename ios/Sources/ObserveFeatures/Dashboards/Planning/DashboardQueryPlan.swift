@@ -126,10 +126,15 @@ public struct DashboardWidgetExecution: Sendable, Hashable {
     public let previousWindowRequest: DashboardRequestKey?
     /// Optional local alert projection filter (`alert_status` and `alert_list`).
     public let alertFilter: DashboardAlertFilter?
-    /// Optional local sort order for `issue_list` widgets.
-    public let issueOrderBy: DashboardIssueOrderBy?
+    /// Optional local sort and post-sort limit projection for `issue_list` widgets.
+    public let issueProjection: DashboardIssueProjection?
     /// Resolved bucket step in seconds for log-backed time-series/volume widgets.
     public let logBucketStep: TimeInterval?
+
+    /// Effective local sort order for `issue_list` widgets, if applicable.
+    public var issueOrderBy: DashboardIssueOrderBy? {
+        issueProjection?.orderBy
+    }
 
     /// Ordered unique canonical request keys required by this widget.
     public var requestKeys: [DashboardRequestKey] {
@@ -143,13 +148,13 @@ public struct DashboardWidgetExecution: Sendable, Hashable {
         primaryRequest: DashboardRequestKey,
         previousWindowRequest: DashboardRequestKey? = nil,
         alertFilter: DashboardAlertFilter? = nil,
-        issueOrderBy: DashboardIssueOrderBy? = nil,
+        issueProjection: DashboardIssueProjection? = nil,
         logBucketStep: TimeInterval? = nil
     ) {
         self.primaryRequest = primaryRequest
         self.previousWindowRequest = previousWindowRequest
         self.alertFilter = alertFilter
-        self.issueOrderBy = issueOrderBy
+        self.issueProjection = issueProjection
         self.logBucketStep = logBucketStep
     }
 }

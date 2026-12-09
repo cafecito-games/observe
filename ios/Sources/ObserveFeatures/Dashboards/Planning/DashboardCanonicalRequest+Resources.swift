@@ -202,3 +202,59 @@ public struct DashboardAlertFilter: Sendable, Hashable {
         }
     }
 }
+
+/// Local sort and post-sort limit projection applied by `issue_list` widgets to `listIssues` results.
+///
+/// Observe's `GET /v1/issues` endpoint always orders by `last_seen_ns DESC` before applying its `limit`.
+/// For `.events` and `.firstSeen` ordering, the planner avoids premature server-side truncation and
+/// applies deterministic local sorting before capping to ``limit``.
+public struct DashboardIssueProjection: Sendable, Hashable {
+    /// Server default page size when `GET /v1/issues` omits `limit`.
+    public static let defaultServerIssueLimit = 100
+
+    /// Effective sort order (`last_seen` by default, matching the server).
+    public let orderBy: DashboardIssueOrderBy
+    /// Optional maximum number of ranked issues to keep (`nil` = unlimited).
+    public let limit: Int?
+
+    public init(
+        orderBy: DashboardIssueOrderBy = .lastSeen,
+        limit: Int? = nil
+    ) {
+        self.orderBy = orderBy
+        self.limit = limit.flatMap { $0 > 0 ? $0 : nil }
+    }
+
+    /// Sorts `issues` deterministically according to ``orderBy`` and applies ``limit``.
+    public func project(_ issues: [IssueGroup]) -> [IssueGroup] {
+        let sorted = issues.sorted { lhs, rhs in
+            switch orderBy {
+            case .events:
+                if lhs.eventCount != rhs.eventCount {
+                    return lhs.eventCount > rhs.eventCount
+                }
+                if lhs.lastSeen != rhs.lastSeen {
+                    return lhs.lastSeen > rhs.lastSeen
+                }
+                return lhs.groupID < rhs.groupID
+            case .lastSeen:
+                if lhs.lastSeen != rhs.lastSeen {
+                    return lhs.lastSeen > rhs.lastSeen
+                }
+                return lhs.groupID < rhs.groupID
+            case .firstSeen:
+                if lhs.firstSeen != rhs.firstSeen {
+                    return lhs.firstSeen > rhs.firstSeen
+                }
+                if lhs.lastSeen != rhs.lastSeen {
+                    return lhs.lastSeen > rhs.lastSeen
+                }
+                return lhs.groupID < rhs.groupID
+            }
+        }
+        if let limit {
+            return Array(sorted.prefix(limit))
+        }
+        return sorted
+    }
+}

@@ -137,6 +137,25 @@ internal enum DashboardPlannerTestFixtures {
         )
     }
 
+    internal static func makeIssueGroup(
+        groupID: String,
+        eventCount: Int64,
+        firstSeenOffset: TimeInterval,
+        lastSeenOffset: TimeInterval
+    ) -> IssueGroup {
+        IssueGroup(
+            groupID: groupID,
+            projectID: "checkout-api",
+            status: .unresolved,
+            level: .error,
+            title: "Issue \(groupID)",
+            firstSeen: referenceNow.addingTimeInterval(firstSeenOffset),
+            lastSeen: referenceNow.addingTimeInterval(lastSeenOffset),
+            eventCount: eventCount,
+            lastEventID: "evt-\(groupID)"
+        )
+    }
+
     internal static func metricRequest(
         from plan: DashboardQueryPlan,
         at position: DashboardWidgetPosition

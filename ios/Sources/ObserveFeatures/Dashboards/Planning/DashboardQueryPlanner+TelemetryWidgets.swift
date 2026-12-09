@@ -195,6 +195,22 @@ extension DashboardQueryPlanner {
         let resolvedService = try substituteOptionalString(widget.service, context: context)
         let resolvedSearch = try substituteOptionalString(widget.search, context: context)
         let normalizedLimit = try validateOptionalLimit(widget.limit)
+        let effectiveOrderBy = widget.orderBy ?? .lastSeen
+
+        // Observe's `listIssues` endpoint always sorts by `last_seen_ns DESC` before applying `limit`.
+        // Keep server-side limiting for `last_seen`; for `events` and `first_seen`, avoid premature
+        // truncation before local sorting unless the widget asks for more than the server default.
+        let wireLimit: Int?
+        switch effectiveOrderBy {
+        case .lastSeen:
+            wireLimit = normalizedLimit
+        case .events, .firstSeen:
+            if let normalizedLimit, normalizedLimit > DashboardIssueProjection.defaultServerIssueLimit {
+                wireLimit = normalizedLimit
+            } else {
+                wireLimit = nil
+            }
+        }
 
         let request = CanonicalIssueRequest(
             project: resolvedProject,
@@ -202,12 +218,13 @@ extension DashboardQueryPlanner {
             level: widget.level,
             service: resolvedService,
             search: resolvedSearch,
-            limit: normalizedLimit
+            limit: wireLimit
         )
+        let projection = DashboardIssueProjection(orderBy: effectiveOrderBy, limit: normalizedLimit)
         return .executable(
             DashboardWidgetExecution(
                 primaryRequest: .issues(request),
-                issueOrderBy: widget.orderBy
+                issueProjection: projection
             )
         )
     }
