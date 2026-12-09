@@ -1,0 +1,336 @@
+// Copyright (c) 2026 Cafecito Games LLC
+// SPDX-License-Identifier: MIT
+
+package dashboard
+
+import (
+	"fmt"
+	"math"
+	"slices"
+	"strings"
+)
+
+func validateWidgetCommonOptions(widget Widget, addWidgetError func(field, message string)) {
+	if widget.Agg != "" && !IsValidAggregation(widget.Agg) {
+		addWidgetError("agg", fmt.Sprintf("unsupported aggregation %q", widget.Agg))
+	}
+	if len(widget.Aggs) > 0 && widget.Type != WidgetTypeQuantileBand {
+		addWidgetError("aggs", "aggs is only supported on quantile_band widgets")
+	}
+	if widget.Top < 0 {
+		addWidgetError("top", "top must be non-negative")
+	}
+	if widget.Limit < 0 {
+		addWidgetError("limit", "limit must be non-negative")
+	}
+	seenDimensions := make(map[string]struct{}, len(widget.GroupBy))
+	for groupIndex, dim := range widget.GroupBy {
+		if strings.TrimSpace(dim) == "" {
+			addWidgetError(fmt.Sprintf("group_by[%d]", groupIndex), "group_by dimension must not be empty")
+			continue
+		}
+		if _, duplicate := seenDimensions[dim]; duplicate {
+			addWidgetError(fmt.Sprintf("group_by[%d]", groupIndex), fmt.Sprintf("duplicate group_by dimension %q", dim))
+			continue
+		}
+		seenDimensions[dim] = struct{}{}
+	}
+	if widget.AggOrder != "" {
+		switch {
+		case !IsValidAggOrder(widget.AggOrder):
+			addWidgetError("agg_order", fmt.Sprintf("unsupported agg_order %q (must be %q or %q)", widget.AggOrder, AggOrderBefore, AggOrderAfter))
+		case widget.Type != WidgetTypeStat && widget.Type != WidgetTypeMeter:
+			addWidgetError("agg_order", "agg_order only applies to stat and meter widgets, which reduce a series to one number")
+		case widget.Formula == "":
+			addWidgetError("agg_order", "agg_order only applies to a widget with a formula")
+		}
+	}
+	if widget.Compare != "" && widget.Compare != ComparePreviousWindow {
+		addWidgetError("compare", fmt.Sprintf("unsupported compare mode %q (must be %q)", widget.Compare, ComparePreviousWindow))
+	}
+	if widget.ColourBy != nil {
+		validateColourBy(*widget.ColourBy, addWidgetError)
+	}
+	if widget.Threshold != nil {
+		validateThreshold(*widget.Threshold, addWidgetError)
+	}
+	if widget.Of != nil {
+		if math.IsNaN(*widget.Of) || math.IsInf(*widget.Of, 0) || *widget.Of <= 0 {
+			addWidgetError("of", "of must be a finite positive number")
+		}
+	}
+	if widget.MinMs != nil {
+		if math.IsNaN(*widget.MinMs) || math.IsInf(*widget.MinMs, 0) || *widget.MinMs < 0 {
+			addWidgetError("min_ms", "min_ms must be a finite non-negative number")
+		}
+	}
+	for levelIndex, level := range widget.Levels {
+		if !isValidLogLevel(level) {
+			addWidgetError(fmt.Sprintf("levels[%d]", levelIndex), fmt.Sprintf("invalid log level %q", level))
+		}
+	}
+	for stateIndex, state := range widget.States {
+		if !isValidAlertState(state) {
+			addWidgetError(fmt.Sprintf("states[%d]", stateIndex), fmt.Sprintf("invalid alert state %q (must be firing, pending, or ok)", state))
+		}
+	}
+	if widget.Status != "" && !isValidIssueStatus(widget.Status) {
+		addWidgetError("status", fmt.Sprintf("invalid issue status %q (must be unresolved, resolved, or ignored)", widget.Status))
+	}
+	if widget.OrderBy != "" && !isValidIssueOrderBy(widget.OrderBy) {
+		addWidgetError("order_by", fmt.Sprintf("invalid order_by %q (must be events, last_seen, or first_seen)", widget.OrderBy))
+	}
+}
+
+func validateColourBy(colour ColourThresholds, addWidgetError func(field, message string)) {
+	if colour.WarnAbove == nil && colour.CriticalAbove == nil && colour.WarnBelow == nil && colour.CriticalBelow == nil {
+		addWidgetError("colour_by", "colour_by must set at least one threshold")
+		return
+	}
+	checkFinite := func(field string, value *float64) bool {
+		if value == nil {
+			return true
+		}
+		if math.IsNaN(*value) || math.IsInf(*value, 0) {
+			addWidgetError("colour_by."+field, field+" must be a finite number")
+			return false
+		}
+		return true
+	}
+	warnAboveValid := checkFinite("warn_above", colour.WarnAbove)
+	critAboveValid := checkFinite("critical_above", colour.CriticalAbove)
+	warnBelowValid := checkFinite("warn_below", colour.WarnBelow)
+	critBelowValid := checkFinite("critical_below", colour.CriticalBelow)
+
+	if warnAboveValid && critAboveValid && colour.WarnAbove != nil && colour.CriticalAbove != nil && *colour.CriticalAbove < *colour.WarnAbove {
+		addWidgetError("colour_by", "critical_above must be greater than or equal to warn_above")
+	}
+	if warnBelowValid && critBelowValid && colour.WarnBelow != nil && colour.CriticalBelow != nil && *colour.CriticalBelow > *colour.WarnBelow {
+		addWidgetError("colour_by", "critical_below must be less than or equal to warn_below")
+	}
+}
+
+func validateThreshold(threshold ThresholdRule, addWidgetError func(field, message string)) {
+	if !slices.Contains([]string{">", ">=", "<", "<=", "=="}, threshold.Op) {
+		addWidgetError("threshold.op", fmt.Sprintf("invalid threshold operator %q (must be >, >=, <, <=, or ==)", threshold.Op))
+	}
+	if math.IsNaN(threshold.Value) || math.IsInf(threshold.Value, 0) {
+		addWidgetError("threshold.value", "threshold value must be a finite number")
+	}
+}
+
+func validateWidgetByType(
+	widget Widget,
+	hasQuery bool,
+	hasFormula bool,
+	hasInlineMetric bool,
+	hasInlineSource bool,
+	referencedQuery parsedQueryMeta,
+	referencedQueryDeclared bool,
+	formulaQueryRefs []string,
+	queryMeta map[string]parsedQueryMeta,
+	addWidgetError func(field, message string),
+) {
+	hasAnyDataSource := hasQuery || hasFormula || hasInlineMetric || hasInlineSource
+
+	rejectMetricSources := func(typeName string) {
+		if hasQuery {
+			addWidgetError("query", fmt.Sprintf("%s widget does not accept query", typeName))
+		}
+		if hasFormula {
+			addWidgetError("formula", fmt.Sprintf("%s widget does not accept formula", typeName))
+		}
+		if hasInlineMetric {
+			addWidgetError("metric", fmt.Sprintf("%s widget does not accept metric", typeName))
+		}
+		if hasInlineSource {
+			addWidgetError("source", fmt.Sprintf("%s widget does not accept source", typeName))
+		}
+	}
+
+	switch widget.Type {
+	case WidgetTypeStat:
+		if !hasAnyDataSource {
+			addWidgetError("query", "stat widget requires query, formula, or inline metric/source")
+		}
+
+	case WidgetTypeMeter:
+		if !hasAnyDataSource {
+			addWidgetError("query", "meter widget requires query, formula, or inline metric/source")
+		}
+		if widget.Of == nil {
+			addWidgetError("of", "meter widget requires a positive denominator in of")
+		}
+
+	case WidgetTypeTimeseries:
+		if !hasAnyDataSource {
+			addWidgetError("query", "timeseries widget requires query, formula, or inline metric/source")
+		}
+
+	case WidgetTypeBar:
+		if !hasAnyDataSource {
+			addWidgetError("query", "bar widget requires query, formula, or inline metric/source")
+		}
+
+	case WidgetTypeHeatmap:
+		if !hasAnyDataSource {
+			addWidgetError("query", "heatmap widget requires query, formula, or inline metric")
+		}
+		if hasInlineSource && widget.Source == QuerySourceLogs {
+			addWidgetError("source", "heatmap widget requires a metric source, not logs")
+		}
+		if referencedQueryDeclared && referencedQuery.source == QuerySourceLogs {
+			addWidgetError("query", fmt.Sprintf("heatmap widget requires a metric query, but %q has source logs", widget.Query))
+		}
+
+	case WidgetTypeQuantileBand:
+		if !hasQuery && !hasInlineMetric {
+			addWidgetError("query", "quantile_band widget requires a metric query or inline metric")
+		}
+		if hasFormula {
+			addWidgetError("formula", "quantile_band widget does not support formula")
+		}
+		if hasInlineSource && widget.Source == QuerySourceLogs {
+			addWidgetError("source", "quantile_band widget requires a metric source, not logs")
+		}
+		if referencedQueryDeclared && referencedQuery.source == QuerySourceLogs {
+			addWidgetError("query", fmt.Sprintf("quantile_band widget requires a metric query, but %q has source logs", widget.Query))
+		}
+		if widget.Agg != "" {
+			addWidgetError("agg", "quantile_band widget uses aggs (a list of quantiles) rather than a single agg")
+		}
+		if len(widget.Aggs) > 0 {
+			seenQuantiles := make(map[string]struct{}, len(widget.Aggs))
+			for index, agg := range widget.Aggs {
+				if !isPercentileAggregation(agg) {
+					addWidgetError(fmt.Sprintf("aggs[%d]", index), fmt.Sprintf("quantile_band aggregation %q must be a percentile (p50, p90, p95, or p99)", agg))
+					continue
+				}
+				if _, dup := seenQuantiles[agg]; dup {
+					addWidgetError(fmt.Sprintf("aggs[%d]", index), fmt.Sprintf("duplicate quantile aggregation %q", agg))
+				}
+				seenQuantiles[agg] = struct{}{}
+			}
+			if len(seenQuantiles) < 2 {
+				addWidgetError("aggs", "quantile_band aggs must include at least two distinct percentiles")
+			}
+		}
+
+	case WidgetTypeStackedArea:
+		if !hasAnyDataSource {
+			addWidgetError("query", "stacked_area widget requires query, formula, or inline metric")
+		}
+		effectiveAgg := widget.Agg
+		if effectiveAgg == "" && referencedQueryDeclared {
+			effectiveAgg = referencedQuery.agg
+		}
+		if effectiveAgg != "" {
+			if IsValidAggregation(effectiveAgg) && !isAdditiveAggregation(effectiveAgg) {
+				if isPercentileAggregation(effectiveAgg) {
+					addWidgetError("agg", fmt.Sprintf("stacked_area does not allow percentile aggregation %q; only sum, count, and rate are additive", effectiveAgg))
+				} else {
+					addWidgetError("agg", fmt.Sprintf("stacked_area does not allow non-additive aggregation %q; only sum, count, and rate are additive", effectiveAgg))
+				}
+			}
+		} else {
+			isMetricBacked := hasInlineMetric || (referencedQueryDeclared && referencedQuery.source == QuerySourceMetrics)
+			if isMetricBacked && !hasFormula {
+				addWidgetError("agg", "stacked_area requires an additive aggregation (sum, count, or rate)")
+			}
+		}
+		if hasFormula {
+			for _, ref := range formulaQueryRefs {
+				meta, exists := queryMeta[ref]
+				if !exists || meta.agg == "" || !IsValidAggregation(meta.agg) || isAdditiveAggregation(meta.agg) {
+					continue
+				}
+				if isPercentileAggregation(meta.agg) {
+					addWidgetError("formula", fmt.Sprintf("stacked_area formula references query %q with percentile aggregation %q; only sum, count, and rate are additive", ref, meta.agg))
+				} else {
+					addWidgetError("formula", fmt.Sprintf("stacked_area formula references query %q with non-additive aggregation %q; only sum, count, and rate are additive", ref, meta.agg))
+				}
+			}
+		}
+
+	case WidgetTypeHistogram:
+		if !hasQuery && !hasInlineMetric {
+			addWidgetError("query", "histogram widget requires a metric query or inline metric")
+		}
+		if hasFormula {
+			addWidgetError("formula", "histogram widget does not support formula")
+		}
+		if hasInlineSource && widget.Source == QuerySourceLogs {
+			addWidgetError("source", "histogram widget requires a metric source, not logs")
+		}
+		if referencedQueryDeclared && referencedQuery.source == QuerySourceLogs {
+			addWidgetError("query", fmt.Sprintf("histogram widget requires a metric query, but %q has source logs", widget.Query))
+		}
+
+	case WidgetTypeLogVolume:
+		if hasFormula {
+			addWidgetError("formula", "log_volume widget does not accept formula")
+		}
+		if hasInlineMetric {
+			addWidgetError("metric", "log_volume widget does not accept metric")
+		}
+		if hasInlineSource && widget.Source != QuerySourceLogs {
+			addWidgetError("source", "log_volume widget only supports source logs")
+		}
+		if referencedQueryDeclared && referencedQuery.source != QuerySourceLogs {
+			addWidgetError("query", fmt.Sprintf("log_volume widget requires a log query, but %q is a metric query", widget.Query))
+		}
+
+	case WidgetTypeLogStream:
+		if hasFormula {
+			addWidgetError("formula", "log_stream widget does not accept formula")
+		}
+		if hasInlineMetric {
+			addWidgetError("metric", "log_stream widget does not accept metric")
+		}
+		if hasInlineSource && widget.Source != QuerySourceLogs {
+			addWidgetError("source", "log_stream widget only supports source logs")
+		}
+		if referencedQueryDeclared && referencedQuery.source != QuerySourceLogs {
+			addWidgetError("query", fmt.Sprintf("log_stream widget requires a log query, but %q is a metric query", widget.Query))
+		}
+
+	case WidgetTypeAlertStatus:
+		rejectMetricSources(string(WidgetTypeAlertStatus))
+
+	case WidgetTypeAlertList:
+		rejectMetricSources(string(WidgetTypeAlertList))
+
+	case WidgetTypeIssueList:
+		rejectMetricSources(string(WidgetTypeIssueList))
+
+	case WidgetTypeTransactions:
+		rejectMetricSources(string(WidgetTypeTransactions))
+
+	case WidgetTypeSessionHealth:
+		rejectMetricSources(string(WidgetTypeSessionHealth))
+
+	case WidgetTypeNote:
+		rejectMetricSources(string(WidgetTypeNote))
+		if strings.TrimSpace(widget.Markdown) == "" {
+			addWidgetError("markdown", "note widget requires non-empty markdown")
+		}
+	}
+}
+
+func isPercentileAggregation(agg string) bool {
+	switch agg {
+	case "p50", "p90", "p95", "p99":
+		return true
+	default:
+		return false
+	}
+}
+
+func isAdditiveAggregation(agg string) bool {
+	switch agg {
+	case "sum", "count", "rate":
+		return true
+	default:
+		return false
+	}
+}
