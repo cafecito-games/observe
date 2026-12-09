@@ -183,6 +183,24 @@ CREATE TABLE IF NOT EXISTS issue_github_links (
     UNIQUE(group_id, repo, issue_number)
 );
 CREATE INDEX IF NOT EXISTS idx_issue_github_links_group ON issue_github_links(group_id, created_at ASC, id ASC);
+
+CREATE TABLE IF NOT EXISTS debug_files (
+    debug_id          TEXT PRIMARY KEY,
+    project_id        TEXT NOT NULL,
+    code_id           TEXT NOT NULL DEFAULT '',
+    object_kind       TEXT NOT NULL,
+    arch              TEXT NOT NULL,
+    object_name       TEXT NOT NULL,
+    release           TEXT NOT NULL DEFAULT '',
+    original_size     INTEGER NOT NULL,
+    original_sha256   TEXT NOT NULL,
+    symcache_rel_path TEXT NOT NULL,
+    symcache_bytes    INTEGER NOT NULL,
+    symcache_version  INTEGER NOT NULL,
+    archive_key       TEXT NOT NULL DEFAULT '',
+    uploaded_at_ns    INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_debug_files_project ON debug_files(project_id, uploaded_at_ns DESC);
 `
 
 const partitionSchemaSQL = `

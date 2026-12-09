@@ -29,8 +29,9 @@ import (
 const (
 	DefaultIngestAddr             = ":8080"
 	DefaultQueryAddr              = "127.0.0.1:8081"
-	DefaultMaxEnvelopeBytes       = 20 << 20 // 20 MiB
-	DefaultMaxAttachmentBytes     = 10 << 20 // 10 MiB
+	DefaultMaxEnvelopeBytes       = 20 << 20  // 20 MiB
+	DefaultMaxAttachmentBytes     = 10 << 20  // 10 MiB
+	DefaultMaxSymcacheBytes       = 256 << 20 // 256 MiB
 	DefaultDataDir                = "./data"
 	DefaultRetentionDays          = 14
 	DefaultMaxSeriesPerProject    = 50000
@@ -212,6 +213,7 @@ type ServerConfig struct {
 	TLSCertFingerprint string `yaml:"tls_cert_fingerprint"`
 	MaxEnvelopeBytes   int64  `yaml:"max_envelope_bytes"`
 	MaxAttachmentBytes int64  `yaml:"max_attachment_bytes"`
+	MaxSymcacheBytes   int64  `yaml:"max_symcache_bytes"`
 	QueueSize          int    `yaml:"queue_size"`
 
 	// MaxInflightBytes and MaxProjectInflightBytes bound the decoded envelope
@@ -626,6 +628,9 @@ func (c *Config) applyDefaults(lookupEnv func(string) string) {
 	if c.Server.MaxAttachmentBytes <= 0 {
 		c.Server.MaxAttachmentBytes = DefaultMaxAttachmentBytes
 	}
+	if c.Server.MaxSymcacheBytes <= 0 {
+		c.Server.MaxSymcacheBytes = DefaultMaxSymcacheBytes
+	}
 	if c.Server.QueueSize <= 0 {
 		c.Server.QueueSize = DefaultQueueSize
 	}
@@ -800,6 +805,9 @@ func (c *Config) Validate() error {
 
 	if c.Server.MaxRequestBodyDuration < 0 {
 		errs = append(errs, errors.New("server.max_request_body_duration cannot be negative"))
+	}
+	if c.Server.MaxSymcacheBytes < 0 {
+		errs = append(errs, errors.New("server.max_symcache_bytes cannot be negative"))
 	}
 	if c.Server.MaxIngestConnections < 0 {
 		errs = append(errs, errors.New("server.max_ingest_connections cannot be negative"))
