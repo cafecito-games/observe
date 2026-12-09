@@ -95,7 +95,10 @@ type cliApp struct {
 	root               *cobra.Command
 	now                func() time.Time
 	enrollPollInterval time.Duration
+	githubPollInterval time.Duration
 	isColorTTY         func(io.Writer) bool
+	backendFactory     func(allowAdminTokenFallback bool) (cliBackend, error)
+	browserOpener      func(rawURL string) error
 }
 
 func runCLI(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
@@ -205,6 +208,7 @@ func (app *cliApp) newRootCommand() *cobra.Command {
 		app.newTracesCommand(),
 		app.newSessionsCommand(),
 		app.newAlertsCommand(),
+		app.newGitHubCommand(),
 		app.newSendCommand(),
 		app.newEnrollCommand(),
 		app.newDevicesCommand(),

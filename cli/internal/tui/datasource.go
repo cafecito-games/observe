@@ -18,6 +18,7 @@ type DataSource interface {
 	client.QueryBackend
 	ListProjects(ctx context.Context) ([]client.ProjectSummary, error)
 	TailLogs(ctx context.Context, query client.LogQuery) (<-chan client.LogRecord, <-chan error)
+	CreateIssueGitHubIssue(ctx context.Context, groupID string, req client.CreateIssueGitHubIssueRequest) (client.CreateIssueGitHubIssueResponse, error)
 }
 
 // Tab identifies one of the six top-level TUI views.

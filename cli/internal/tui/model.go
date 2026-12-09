@@ -325,6 +325,30 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 
+	case issueGitHubFiledMsg:
+		m.issues.filingInFlight = false
+		if msg.err != nil {
+			if m.statusMsg == "Filing GitHub issue..." {
+				m.statusMsg = ""
+			}
+			m.lastErr = formatTUIGitHubFilingError(msg.err)
+			return m, nil
+		}
+		m.lastErr = ""
+		if msg.response != nil {
+			link := msg.response.IssueGitHubLink
+			m.statusMsg = fmt.Sprintf("Filed GitHub issue %s", formatTUIGitHubLink(link))
+			for i := range m.issues.items {
+				if m.issues.items[i].GroupID == msg.groupID {
+					m.issues.items[i].GitHubIssues = appendUniqueGitHubLink(m.issues.items[i].GitHubIssues, link)
+				}
+			}
+			if m.issues.detail != nil && m.issues.detail.Issue.GroupID == msg.groupID {
+				m.issues.detail.Issue.GitHubIssues = appendUniqueGitHubLink(m.issues.detail.Issue.GitHubIssues, link)
+			}
+		}
+		return m, nil
+
 	case feedbackLoadedMsg:
 		if !m.finishLoading(msg.err) {
 			return m, nil
@@ -386,6 +410,10 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 
 	if m.searchActive {
 		return m.handleSearchKey(msg)
+	}
+
+	if m.issues.filingPromptActive {
+		return m.handleGitHubFilingKey(msg)
 	}
 
 	if m.showHelp {
@@ -489,10 +517,15 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		if m.activeTab == TabIssues && !m.issues.showFeedback {
 			return m.updateSelectedIssueStatus(client.IssueStatusIgnored)
 		}
+	case "g":
+		if m.activeTab == TabIssues && !m.issues.showFeedback {
+			return m.openGitHubFilingPrompt()
+		}
 	case "f", "tab":
 		if m.activeTab == TabIssues {
 			m.issues.showFeedback = !m.issues.showFeedback
 			m.issues.drawerOpen = false
+			m.issues.filingPromptActive = false
 			m.loading = true
 			return m, m.loadIssuesTabCmd()
 		}
@@ -871,7 +904,7 @@ func (m Model) renderFooter(width int) string {
 	case TabLogs:
 		extra = "l level  T trace  "
 	case TabIssues:
-		extra = "x resolve  i ignore  f issues/feedback  "
+		extra = "x resolve  i ignore  g github  f issues/feedback  "
 	}
 	if len(m.projects) > 0 {
 		extra += "p project  "
@@ -896,6 +929,7 @@ func (m Model) renderHelpOverlay(width int) string {
 		"  l            (Logs) Cycle log level filter",
 		"  T            (Logs) Jump to correlated trace in Traces view",
 		"  x / i        (Issues) Resolve or ignore selected issue",
+		"  g            (Issues) File a GitHub issue with optional triage note",
 		"  f / tab      (Issues) Toggle Issues vs /bug Player Feedback sub-tab",
 		"  ?            Toggle this help overlay",
 		"  q / ctrl+c   Quit",

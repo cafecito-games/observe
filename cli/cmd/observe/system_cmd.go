@@ -103,10 +103,11 @@ func (app *cliApp) newProjectsCommand() *cobra.Command {
 						project.ID,
 						project.Slug,
 						strconv.FormatBool(project.StripIP),
+						nonEmptyOrDash(project.GitHubRepo),
 						origins,
 					})
 				}
-				return runtimeError(writeTable(out, []string{"ID", "SLUG", "STRIP_IP", "ALLOWED_ORIGINS"}, rows))
+				return runtimeError(writeTable(out, []string{"ID", "SLUG", "STRIP_IP", "GITHUB_REPO", "ALLOWED_ORIGINS"}, rows))
 			})
 		},
 	}

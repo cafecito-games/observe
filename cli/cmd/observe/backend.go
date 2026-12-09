@@ -19,6 +19,15 @@ type cliBackend interface {
 	PutAlertRuleSet(ctx context.Context, name string, req client.AlertRuleSetSubmission) (client.AlertRuleSetDiff, error)
 	DeleteAlertRuleSet(ctx context.Context, name string) error
 	ListAlertNotifiers(ctx context.Context) ([]client.AlertNotifierInfo, error)
+	StartGitHubManifest(ctx context.Context, req client.GitHubManifestStartRequest) (client.GitHubManifestStartResponse, error)
+	ConnectGitHub(ctx context.Context, req client.GitHubConnectRequest) (client.GitHubConnectResponse, error)
+	GetGitHubStatus(ctx context.Context) (client.GitHubStatus, error)
+	DisconnectGitHub(ctx context.Context) (client.GitHubDisconnectResponse, error)
+	ListGitHubRepositories(ctx context.Context) ([]client.GitHubRepository, error)
+	GetProjectGitHubLink(ctx context.Context, project string) (client.ProjectGitHubLink, error)
+	PutProjectGitHubLink(ctx context.Context, project string, req client.ProjectGitHubLinkRequest) (client.ProjectGitHubLink, error)
+	DeleteProjectGitHubLink(ctx context.Context, project string) (client.ProjectGitHubLinkDeleteResponse, error)
+	GetIssueDiagnosticBundle(ctx context.Context, groupID string, options *client.DiagnosticBundleOptions) (*client.IssueDiagnosticBundle, error)
 	Offline() bool
 	ArchiveDay() string
 	Close() error
@@ -33,6 +42,9 @@ func (b *clientBackend) ArchiveDay() string { return "" }
 func (b *clientBackend) Close() error       { return nil }
 
 func (app *cliApp) openBackend(allowAdminTokenFallback bool) (cliBackend, error) {
+	if app.backendFactory != nil {
+		return app.backendFactory(allowAdminTokenFallback)
+	}
 	if err := app.applyConnectionProfile(); err != nil {
 		return nil, err
 	}

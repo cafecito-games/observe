@@ -7,7 +7,9 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"net/http"
 	"slices"
 	"strings"
 	"time"
@@ -19,15 +21,22 @@ import (
 )
 
 type issuesState struct {
-	items          []client.IssueGroup
-	feedback       []client.FeedbackRecord
-	selected       int
-	search         string
-	showFeedback   bool
-	drawerOpen     bool
-	detail         *client.IssueDetail
-	attachmentName string
-	attachmentJSON string
+	items                []client.IssueGroup
+	feedback             []client.FeedbackRecord
+	selected             int
+	search               string
+	showFeedback         bool
+	drawerOpen           bool
+	detail               *client.IssueDetail
+	attachmentName       string
+	attachmentJSON       string
+	filingPromptActive   bool
+	filingGroupID        string
+	filingTitle          string
+	filingNote           string
+	filingAllowDuplicate bool
+	filingExistingRef    string
+	filingInFlight       bool
 }
 
 func newIssuesState() issuesState {
@@ -165,6 +174,100 @@ func (m Model) updateSelectedIssueStatus(status client.IssueStatus) (tea.Model, 
 	}
 }
 
+func (m Model) openGitHubFilingPrompt() (tea.Model, tea.Cmd) {
+	if m.issues.filingInFlight {
+		return m, nil
+	}
+	if m.offline {
+		m.statusMsg = "Offline archive mode (cannot file GitHub issues)"
+		return m, nil
+	}
+	if m.source == nil {
+		return m, nil
+	}
+
+	var target *client.IssueGroup
+	if m.issues.drawerOpen && m.issues.detail != nil {
+		issueCopy := m.issues.detail.Issue
+		target = &issueCopy
+	} else if len(m.issues.items) > 0 && m.issues.selected < len(m.issues.items) {
+		issueCopy := m.issues.items[m.issues.selected]
+		target = &issueCopy
+	}
+	if target == nil || strings.TrimSpace(target.GroupID) == "" {
+		return m, nil
+	}
+
+	m.issues.filingPromptActive = true
+	m.issues.filingGroupID = target.GroupID
+	m.issues.filingTitle = target.Title
+	m.issues.filingNote = ""
+	m.issues.filingAllowDuplicate = false
+	m.issues.filingExistingRef = ""
+	if len(target.GitHubIssues) > 0 {
+		m.issues.filingExistingRef = formatTUIGitHubLink(target.GitHubIssues[0])
+	}
+	m.lastErr = ""
+	return m, nil
+}
+
+func (m Model) handleGitHubFilingKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	switch msg.Type {
+	case tea.KeyEsc:
+		m.issues.filingPromptActive = false
+		m.issues.filingNote = ""
+		m.issues.filingAllowDuplicate = false
+		m.statusMsg = "GitHub filing cancelled"
+		return m, nil
+	case tea.KeyCtrlD:
+		m.issues.filingAllowDuplicate = !m.issues.filingAllowDuplicate
+		return m, nil
+	case tea.KeyEnter:
+		groupID := m.issues.filingGroupID
+		note := strings.TrimSpace(m.issues.filingNote)
+		allowDuplicate := m.issues.filingAllowDuplicate
+		m.issues.filingPromptActive = false
+		m.issues.filingNote = ""
+		m.issues.filingAllowDuplicate = false
+		m.issues.filingInFlight = true
+		m.lastErr = ""
+		m.statusMsg = "Filing GitHub issue..."
+		return m, m.fileIssueGitHubIssueCmd(groupID, note, allowDuplicate)
+	case tea.KeyBackspace:
+		runes := []rune(m.issues.filingNote)
+		if len(runes) > 0 {
+			m.issues.filingNote = string(runes[:len(runes)-1])
+		}
+		return m, nil
+	case tea.KeySpace:
+		m.issues.filingNote += " "
+		return m, nil
+	case tea.KeyRunes:
+		m.issues.filingNote += string(msg.Runes)
+		return m, nil
+	}
+	return m, nil
+}
+
+func (m Model) fileIssueGitHubIssueCmd(groupID, note string, allowDuplicate bool) tea.Cmd {
+	source := m.source
+	return func() tea.Msg {
+		if source == nil {
+			return issueGitHubFiledMsg{groupID: groupID, err: errors.New("data source is unavailable")}
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		resp, err := source.CreateIssueGitHubIssue(ctx, groupID, client.CreateIssueGitHubIssueRequest{
+			AdditionalNotes: note,
+			AllowDuplicate:  allowDuplicate,
+		})
+		if err != nil {
+			return issueGitHubFiledMsg{groupID: groupID, err: err}
+		}
+		return issueGitHubFiledMsg{groupID: groupID, response: &resp}
+	}
+}
+
 func (m Model) renderIssues(width, height int) string {
 	issuesTab := m.styles.subTabActive.Render("Issues")
 	feedbackTab := m.styles.subTabPassive.Render("/bug Feedback")
@@ -231,21 +334,52 @@ func (m Model) renderIssuesListView(subHeader string, width, height int) string 
 	}
 
 	out := []string{m.styles.panel.Width(width).Render(strings.Join(lines, "\n"))}
+	if m.issues.filingPromptActive {
+		out = append(out, m.renderIssueGitHubFilingPrompt(width))
+	}
 	if m.issues.drawerOpen && m.issues.detail != nil {
 		out = append(out, m.renderIssueDetailDrawer(width))
 	}
 	return strings.Join(out, "\n")
 }
 
+func (m Model) renderIssueGitHubFilingPrompt(width int) string {
+	promptLines := []string{
+		m.styles.panelTitle.Render("File GitHub Issue: "+m.issues.filingGroupID) + "  " +
+			m.styles.muted.Render(truncateText(m.issues.filingTitle, max(width-38, 16))),
+	}
+	if m.issues.filingExistingRef != "" {
+		dupState := "off"
+		if m.issues.filingAllowDuplicate {
+			dupState = "on"
+		}
+		promptLines = append(promptLines, m.styles.warnBadge.Render(
+			fmt.Sprintf("Already linked: %s  (ctrl+d allow duplicate: %s)", m.issues.filingExistingRef, dupState),
+		))
+	}
+	promptLines = append(promptLines,
+		m.styles.rowNormal.Render("Note (optional): "+m.issues.filingNote+"▌"),
+		m.styles.muted.Render("enter confirm & file · esc cancel · ctrl+d toggle duplicate"),
+	)
+	return m.styles.searchBar.Width(width).Render(strings.Join(promptLines, "\n"))
+}
+
 func (m Model) renderIssueDetailDrawer(width int) string {
 	detail := m.issues.detail
 	iss := detail.Issue
 	lines := []string{
-		m.styles.panelTitle.Render("Issue "+iss.GroupID) + "  " + m.formatIssueStatusBadge(iss.Status) + "  " + m.styles.muted.Render("(x resolve · i ignore · esc close)"),
+		m.styles.panelTitle.Render("Issue "+iss.GroupID) + "  " + m.formatIssueStatusBadge(iss.Status) + "  " + m.styles.muted.Render("(x resolve · i ignore · g github · esc close)"),
 		m.styles.rowNormal.Render("title:   " + iss.Title),
 	}
 	if iss.Culprit != "" {
 		lines = append(lines, m.styles.muted.Render("culprit: "+iss.Culprit))
+	}
+	for index, link := range iss.GitHubIssues {
+		prefix := "github:  "
+		if index > 0 {
+			prefix = "         "
+		}
+		lines = append(lines, m.styles.accent.Render(prefix+formatTUIGitHubLink(link)))
 	}
 
 	if len(detail.Events) > 0 {
@@ -426,4 +560,48 @@ func prettyJSONOrRaw(data []byte) string {
 		return buf.String()
 	}
 	return string(data)
+}
+
+func formatTUIGitHubLink(link client.IssueGitHubLink) string {
+	ref := ""
+	switch {
+	case strings.TrimSpace(link.Repo) != "" && link.IssueNumber > 0:
+		ref = fmt.Sprintf("%s#%d", link.Repo, link.IssueNumber)
+	case link.IssueNumber > 0:
+		ref = fmt.Sprintf("#%d", link.IssueNumber)
+	}
+	urlText := strings.TrimSpace(link.HTMLURL)
+	switch {
+	case ref != "" && urlText != "":
+		return fmt.Sprintf("%s (%s)", ref, urlText)
+	case ref != "":
+		return ref
+	default:
+		return urlText
+	}
+}
+
+func appendUniqueGitHubLink(existing []client.IssueGitHubLink, added client.IssueGitHubLink) []client.IssueGitHubLink {
+	for _, item := range existing {
+		if (added.ID > 0 && item.ID == added.ID) ||
+			(strings.EqualFold(item.Repo, added.Repo) && item.IssueNumber == added.IssueNumber && added.IssueNumber > 0) {
+			return existing
+		}
+	}
+	return append(existing, added)
+}
+
+func formatTUIGitHubFilingError(err error) string {
+	var apiErr *client.APIError
+	if errors.As(err, &apiErr) && apiErr.StatusCode == http.StatusConflict {
+		message := strings.TrimSpace(apiErr.Message)
+		lower := strings.ToLower(message)
+		if strings.Contains(lower, "already linked") || strings.Contains(lower, "allow_duplicate") || strings.Contains(lower, "duplicate") {
+			return message + " (press g then ctrl+d to allow duplicate)"
+		}
+		if message != "" {
+			return message
+		}
+	}
+	return err.Error()
 }

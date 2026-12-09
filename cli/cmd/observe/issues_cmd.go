@@ -4,14 +4,21 @@
 package main
 
 import (
+	"errors"
 	"fmt"
+	"io"
+	"net/http"
+	"os"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/spf13/cobra"
 
 	"github.com/cafecito-games/observe/sdk/go/client"
 )
+
+const maxNoteFileBytes = 256 << 10 // 256 KiB
 
 func (app *cliApp) newIssuesCommand() *cobra.Command {
 	cmd := &cobra.Command{
@@ -21,6 +28,7 @@ func (app *cliApp) newIssuesCommand() *cobra.Command {
 	cmd.AddCommand(
 		app.newIssuesListCommand(),
 		app.newIssuesGetCommand(),
+		app.newIssuesGitHubCommand(),
 		app.newIssuesStatusCommand("resolve", "Mark an issue as resolved", client.IssueStatusResolved),
 		app.newIssuesStatusCommand("ignore", "Mark an issue as ignored", client.IssueStatusIgnored),
 		app.newIssuesStatusCommand("reopen", "Reopen an issue as unresolved", client.IssueStatusUnresolved),
@@ -85,11 +93,12 @@ func (app *cliApp) newIssuesListCommand() *cobra.Command {
 						strings.ToUpper(issue.Level),
 						strconv.FormatInt(issue.EventCount, 10),
 						svc,
+						formatIssueGitHubSummary(issue.GitHubIssues),
 						formatTimeShort(issue.LastSeen),
 						truncateString(issue.Title, 72),
 					})
 				}
-				return runtimeError(writeTable(out, []string{"GROUP_ID", "STATUS", "LEVEL", "EVENTS", "SERVICE", "LAST_SEEN", "TITLE"}, rows))
+				return runtimeError(writeTable(out, []string{"GROUP_ID", "STATUS", "LEVEL", "EVENTS", "SERVICE", "GITHUB", "LAST_SEEN", "TITLE"}, rows))
 			})
 		},
 	}
@@ -145,6 +154,13 @@ func (app *cliApp) newIssuesGetCommand() *cobra.Command {
 					{"Last release", nonEmptyOrDash(issue.LastRelease)},
 					{"Last env", nonEmptyOrDash(issue.LastEnv)},
 				}
+				for index, link := range issue.GitHubIssues {
+					label := "GitHub"
+					if index > 0 {
+						label = ""
+					}
+					metaRows = append(metaRows, []string{label, formatIssueGitHubLink(link)})
+				}
 				if err := writeTable(out, []string{"FIELD", "VALUE"}, metaRows); err != nil {
 					return runtimeError(err)
 				}
@@ -171,6 +187,243 @@ func (app *cliApp) newIssuesGetCommand() *cobra.Command {
 
 	cmd.Flags().IntVar(&eventLimit, "events", 20, "Maximum number of recent events to include")
 	return cmd
+}
+
+func (app *cliApp) newIssuesGitHubCommand() *cobra.Command {
+	var (
+		preview        bool
+		dryRun         bool
+		events         int
+		repo           string
+		title          string
+		labels         []string
+		assignees      []string
+		note           string
+		noteFile       string
+		allowDuplicate bool
+	)
+
+	cmd := &cobra.Command{
+		Use:   "github <group_id>",
+		Short: "Preview or file an agent-ready GitHub issue for an Observe issue",
+		Long: "Builds a scrubbed, agent-ready diagnostic report for an Observe issue group and files\n" +
+			"a GitHub issue via observe-server, or prints the Markdown report with --preview / --dry-run.",
+		Args: cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			groupID := strings.TrimSpace(args[0])
+			if groupID == "" {
+				return usageError("group_id is required")
+			}
+			if events < 0 {
+				return usageError("--events must be non-negative")
+			}
+			if cmd.Flags().Changed("note") && cmd.Flags().Changed("note-file") {
+				return usageError("--note and --note-file cannot be used together")
+			}
+
+			noteText := note
+			if cmd.Flags().Changed("note-file") {
+				loadedNote, err := readNoteFile(cmd.InOrStdin(), noteFile)
+				if err != nil {
+					return err
+				}
+				noteText = loadedNote
+			}
+
+			isPreview := preview || dryRun
+			if isPreview {
+				return app.withBackend(cmd, func(backend cliBackend) error {
+					bundle, err := backend.GetIssueDiagnosticBundle(cmd.Context(), groupID, &client.DiagnosticBundleOptions{
+						EventLimit: events,
+						Note:       noteText,
+					})
+					if err != nil {
+						return runtimeError(err)
+					}
+					if app.jsonOutput {
+						return app.writeJSON(cmd, bundle)
+					}
+					out := cmd.OutOrStdout()
+					if _, writeErr := io.WriteString(out, bundle.Markdown); writeErr != nil {
+						return runtimeError(writeErr)
+					}
+					if bundle.Markdown != "" && !strings.HasSuffix(bundle.Markdown, "\n") {
+						if _, writeErr := fmt.Fprintln(out); writeErr != nil {
+							return runtimeError(writeErr)
+						}
+					}
+					return nil
+				})
+			}
+
+			if cmd.Flags().Changed("events") && events > 0 {
+				return usageError("--events is only supported with --preview or --dry-run")
+			}
+
+			var validatedRepo string
+			if strings.TrimSpace(repo) != "" {
+				parsedRepo, err := validateGitHubRepoArg(repo)
+				if err != nil {
+					return err
+				}
+				validatedRepo = parsedRepo
+			}
+
+			var requestLabels []string
+			if cmd.Flags().Changed("label") {
+				normalizedLabels, err := normalizeNonEmptyFlagValues(labels, "--label")
+				if err != nil {
+					return err
+				}
+				requestLabels = normalizedLabels
+			}
+
+			var requestAssignees []string
+			if cmd.Flags().Changed("assignee") {
+				normalizedAssignees, err := normalizeNonEmptyFlagValues(assignees, "--assignee")
+				if err != nil {
+					return err
+				}
+				requestAssignees = normalizedAssignees
+			}
+
+			return app.withBackend(cmd, func(backend cliBackend) error {
+				resp, err := backend.CreateIssueGitHubIssue(cmd.Context(), groupID, client.CreateIssueGitHubIssueRequest{
+					Repo:            validatedRepo,
+					Title:           strings.TrimSpace(title),
+					Labels:          requestLabels,
+					Assignees:       requestAssignees,
+					AdditionalNotes: noteText,
+					AllowDuplicate:  allowDuplicate,
+				})
+				if err != nil {
+					return runtimeError(formatIssueGitHubFilingError(err))
+				}
+				if app.jsonOutput {
+					return app.writeJSON(cmd, resp)
+				}
+				out := cmd.OutOrStdout()
+				_, writeErr := fmt.Fprintf(out, "Filed GitHub issue %s#%d\n%s\n", resp.Repo, resp.IssueNumber, resp.HTMLURL)
+				return runtimeError(writeErr)
+			})
+		},
+	}
+
+	flags := cmd.Flags()
+	flags.BoolVar(&preview, "preview", false, "Preview the rendered Markdown diagnostic report without creating a GitHub issue")
+	flags.BoolVar(&dryRun, "dry-run", false, "Alias for --preview: render the diagnostic report without creating a GitHub issue")
+	flags.IntVar(&events, "events", 0, "Maximum number of recent events to inspect in preview mode")
+	flags.StringVar(&repo, "repo", "", "Target GitHub repository in owner/repo form (overrides project default)")
+	flags.StringVar(&title, "title", "", "Custom GitHub issue title (overrides suggested title)")
+	flags.StringArrayVar(&labels, "label", nil, "GitHub issue label (repeatable; overrides project defaults)")
+	flags.StringArrayVar(&assignees, "assignee", nil, "GitHub assignee username (repeatable; overrides project defaults)")
+	flags.StringVar(&note, "note", "", "Additional triage note to include near the top of the report")
+	flags.StringVar(&noteFile, "note-file", "", "Path to a UTF-8 file containing additional triage notes ('-' reads from stdin)")
+	flags.BoolVar(&allowDuplicate, "allow-duplicate", false, "Allow filing another GitHub issue even if one is already linked")
+	return cmd
+}
+
+func readNoteFile(stdin io.Reader, path string) (string, error) {
+	trimmedPath := strings.TrimSpace(path)
+	if trimmedPath == "" {
+		return "", usageError("--note-file path must not be empty")
+	}
+
+	var reader io.Reader
+	if trimmedPath == "-" {
+		if stdin == nil {
+			return "", usageError("cannot read --note-file from empty stdin")
+		}
+		reader = stdin
+	} else {
+		file, err := os.Open(trimmedPath)
+		if err != nil {
+			return "", runtimeError(fmt.Errorf("read --note-file %q: %w", trimmedPath, err))
+		}
+		defer func() {
+			_ = file.Close()
+		}()
+		reader = file
+	}
+
+	raw, err := io.ReadAll(io.LimitReader(reader, maxNoteFileBytes+1))
+	if err != nil {
+		return "", runtimeError(fmt.Errorf("read --note-file %q: %w", trimmedPath, err))
+	}
+	if len(raw) > maxNoteFileBytes {
+		return "", usageError("--note-file exceeds maximum size of %d bytes", maxNoteFileBytes)
+	}
+	if !utf8.Valid(raw) {
+		return "", usageError("--note-file %q must be valid UTF-8 text", trimmedPath)
+	}
+	return string(raw), nil
+}
+
+func formatIssueGitHubFilingError(err error) error {
+	var apiErr *client.APIError
+	if !errors.As(err, &apiErr) || apiErr.StatusCode != http.StatusConflict {
+		return err
+	}
+
+	message := strings.TrimSpace(apiErr.Message)
+	lower := strings.ToLower(message)
+	if isDuplicateGitHubIssueConflict(lower) {
+		cleaned := stripDuplicateAPISuffix(message)
+		if cleaned == "" {
+			return errors.New("a GitHub issue is already linked to this Observe issue; re-run with --allow-duplicate to file another issue")
+		}
+		return fmt.Errorf("%s; re-run with --allow-duplicate to file another issue", cleaned)
+	}
+	if strings.Contains(lower, "not connected") || strings.Contains(lower, "expired") || strings.Contains(lower, "reconnect") {
+		return fmt.Errorf("%s (run 'observe github connect' to authorize GitHub)", message)
+	}
+	return err
+}
+
+func isDuplicateGitHubIssueConflict(lowerMessage string) bool {
+	return strings.Contains(lowerMessage, "already linked") ||
+		strings.Contains(lowerMessage, "allow_duplicate") ||
+		strings.Contains(lowerMessage, "duplicate") ||
+		strings.Contains(lowerMessage, "https://") ||
+		strings.Contains(lowerMessage, "http://")
+}
+
+func stripDuplicateAPISuffix(message string) string {
+	const suffix = "; set allow_duplicate=true to file another issue"
+	if len(message) >= len(suffix) && strings.EqualFold(message[len(message)-len(suffix):], suffix) {
+		return strings.TrimSpace(message[:len(message)-len(suffix)])
+	}
+	return message
+}
+
+func formatIssueGitHubSummary(links []client.IssueGitHubLink) string {
+	if len(links) == 0 {
+		return "-"
+	}
+	first := formatIssueGitHubRef(links[0])
+	if len(links) == 1 {
+		return first
+	}
+	return fmt.Sprintf("%s (+%d)", first, len(links)-1)
+}
+
+func formatIssueGitHubRef(link client.IssueGitHubLink) string {
+	if strings.TrimSpace(link.Repo) != "" && link.IssueNumber > 0 {
+		return fmt.Sprintf("%s#%d", link.Repo, link.IssueNumber)
+	}
+	if link.IssueNumber > 0 {
+		return fmt.Sprintf("#%d", link.IssueNumber)
+	}
+	return nonEmptyOrDash(link.HTMLURL)
+}
+
+func formatIssueGitHubLink(link client.IssueGitHubLink) string {
+	reference := formatIssueGitHubRef(link)
+	urlText := strings.TrimSpace(link.HTMLURL)
+	if urlText != "" && reference != urlText {
+		return fmt.Sprintf("%s (%s)", reference, urlText)
+	}
+	return reference
 }
 
 func (app *cliApp) newIssuesStatusCommand(use, short string, target client.IssueStatus) *cobra.Command {
