@@ -10,12 +10,30 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"math/bits"
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/cafecito-games/observe/server/internal/config"
 	"github.com/cafecito-games/observe/server/internal/model"
+)
+
+const (
+	// MaxDebugImages bounds the number of debug_meta.images entries decoded from one event.
+	// Real iOS crash reports carry ~300-700 loaded images, so 1024 fits legitimate events
+	// while bounding memory and CPU on hostile payloads.
+	MaxDebugImages = 1024
+
+	// MaxFramePackageLength bounds the byte length of a decoded frame's package path.
+	MaxFramePackageLength = 1024
+
+	// MaxAddrModeLength bounds the byte length of a decoded frame's addr_mode string.
+	MaxAddrModeLength = 128
+
+	// MaxDebugImageFieldLength bounds the byte length of a debug image's type and code_id strings.
+	MaxDebugImageFieldLength = 256
 )
 
 // DecodeEnvelope decompresses, frames, scrubs, fingerprints, and decodes a Sentry
@@ -530,6 +548,8 @@ func decodeEvent(
 	}
 
 	exceptions := extractExceptions(rawMap["exception"])
+	threads := extractThreads(rawMap["threads"])
+	debugImages, debugImagesTruncated := extractDebugImages(rawMap["debug_meta"])
 	message := extractEventMessage(rawMap)
 	logger := stringField(rawMap, "logger")
 	transactionName := stringField(rawMap, "transaction")
@@ -553,22 +573,26 @@ func decodeEvent(
 	})
 
 	return model.EventRecord{
-		EventID:        eventID,
-		GroupID:        groupID,
-		Timestamp:      ts,
-		ProjectID:      projectID,
-		Level:          level,
-		Service:        service,
-		ServerID:       serverID,
-		Environment:    environment,
-		Release:        release,
-		Title:          title,
-		Culprit:        culprit,
-		ExceptionType:  excType,
-		ExceptionValue: excValue,
-		TraceID:        traceID,
-		Tags:           tags,
-		RawPayload:     scrubbedJSON,
+		EventID:              eventID,
+		GroupID:              groupID,
+		Timestamp:            ts,
+		ProjectID:            projectID,
+		Level:                level,
+		Service:              service,
+		ServerID:             serverID,
+		Environment:          environment,
+		Release:              release,
+		Title:                title,
+		Culprit:              culprit,
+		ExceptionType:        excType,
+		ExceptionValue:       excValue,
+		TraceID:              traceID,
+		Tags:                 tags,
+		RawPayload:           scrubbedJSON,
+		Exceptions:           exceptions,
+		Threads:              threads,
+		DebugImages:          debugImages,
+		DebugImagesTruncated: debugImagesTruncated,
 	}, nil
 }
 
@@ -1198,16 +1222,260 @@ func extractFrames(raw any) []StackFrame {
 		if !ok {
 			continue
 		}
-		inApp, _ := frameMap["in_app"].(bool)
-		frames = append(frames, StackFrame{
-			Module:   stringField(frameMap, "module"),
-			Filename: stringField(frameMap, "filename"),
-			AbsPath:  stringField(frameMap, "abs_path"),
-			Function: stringField(frameMap, "function"),
-			InApp:    inApp,
-		})
+		frames = append(frames, ExtractFrame(frameMap))
 	}
 	return frames
+}
+
+// ExtractFrame parses a single Sentry stacktrace frame map into a StackFrame.
+func ExtractFrame(frameMap map[string]any) StackFrame {
+	if frameMap == nil {
+		return StackFrame{}
+	}
+	inApp, _ := frameMap["in_app"].(bool)
+	instructionAddr, _ := ParseAddress(frameMap["instruction_addr"])
+	symbolAddr, _ := ParseAddress(frameMap["symbol_addr"])
+
+	var addrMode string
+	if rawAddrMode, ok := frameMap["addr_mode"].(string); ok {
+		addrMode = truncateUTF8(rawAddrMode, MaxAddrModeLength)
+	}
+
+	return StackFrame{
+		Module:          stringField(frameMap, "module"),
+		Filename:        stringField(frameMap, "filename"),
+		AbsPath:         stringField(frameMap, "abs_path"),
+		Function:        stringField(frameMap, "function"),
+		Package:         truncateUTF8(stringField(frameMap, "package"), MaxFramePackageLength),
+		InstructionAddr: instructionAddr,
+		AddrMode:        addrMode,
+		SymbolAddr:      symbolAddr,
+		LineNumber:      parseNonNegativeInt(frameMap["lineno"]),
+		ColumnNumber:    parseNonNegativeInt(frameMap["colno"]),
+		InApp:           inApp,
+	}
+}
+
+func extractThreads(raw any) []ThreadInfo {
+	if raw == nil {
+		return nil
+	}
+	var rawList []any
+	switch typed := raw.(type) {
+	case []any:
+		rawList = typed
+	case map[string]any:
+		if values, ok := typed["values"].([]any); ok {
+			rawList = values
+		}
+	default:
+		return nil
+	}
+	if len(rawList) == 0 {
+		return nil
+	}
+
+	threads := make([]ThreadInfo, 0, len(rawList))
+	for _, entry := range rawList {
+		threadMap, ok := entry.(map[string]any)
+		if !ok {
+			continue
+		}
+		crashed, _ := threadMap["crashed"].(bool)
+		current, _ := threadMap["current"].(bool)
+		info := ThreadInfo{
+			ID:      stringField(threadMap, "id"),
+			Name:    stringField(threadMap, "name"),
+			Crashed: crashed,
+			Current: current,
+		}
+		if stackMap := mapField(threadMap, "stacktrace"); stackMap != nil {
+			info.Frames = extractFrames(stackMap["frames"])
+		}
+		threads = append(threads, info)
+	}
+	if len(threads) == 0 {
+		return nil
+	}
+	return threads
+}
+
+func extractDebugImages(raw any) ([]DebugImage, bool) {
+	debugMeta, ok := raw.(map[string]any)
+	if !ok || debugMeta == nil {
+		return nil, false
+	}
+	rawImages, ok := debugMeta["images"].([]any)
+	if !ok || len(rawImages) == 0 {
+		return nil, false
+	}
+
+	truncated := false
+	if len(rawImages) > MaxDebugImages {
+		rawImages = rawImages[:MaxDebugImages]
+		truncated = true
+	}
+
+	images := make([]DebugImage, 0, len(rawImages))
+	for _, entry := range rawImages {
+		imageMap, ok := entry.(map[string]any)
+		if !ok {
+			continue
+		}
+		imageAddr, ok := ParseAddress(imageMap["image_addr"])
+		if !ok {
+			continue
+		}
+		imageSize, ok := ParseAddress(imageMap["image_size"])
+		if !ok {
+			continue
+		}
+		if _, carry := bits.Add64(imageAddr, imageSize, 0); carry != 0 {
+			continue
+		}
+
+		var debugID string
+		if rawDebugID, exists := imageMap["debug_id"]; exists {
+			rawStr, isString := rawDebugID.(string)
+			if !isString {
+				continue
+			}
+			debugID = strings.TrimSpace(rawStr)
+			if !isValidUUID(debugID) {
+				continue
+			}
+		}
+
+		images = append(images, DebugImage{
+			Type:      truncateUTF8(stringField(imageMap, "type"), MaxDebugImageFieldLength),
+			DebugID:   debugID,
+			CodeID:    truncateUTF8(stringField(imageMap, "code_id"), MaxDebugImageFieldLength),
+			ImageAddr: imageAddr,
+			ImageSize: imageSize,
+		})
+	}
+	if len(images) == 0 {
+		return nil, truncated
+	}
+	return images, truncated
+}
+
+// ParseAddress parses a Sentry wire address or unsigned size encoded as a 0x-prefixed hex string,
+// a decimal string, or a non-negative JSON number into a uint64.
+func ParseAddress(raw any) (uint64, bool) {
+	switch typed := raw.(type) {
+	case string:
+		trimmed := strings.TrimSpace(typed)
+		if trimmed == "" {
+			return 0, false
+		}
+		if strings.HasPrefix(trimmed, "0x") || strings.HasPrefix(trimmed, "0X") {
+			parsed, err := strconv.ParseUint(trimmed[2:], 16, 64)
+			if err != nil {
+				return 0, false
+			}
+			return parsed, true
+		}
+		parsed, err := strconv.ParseUint(trimmed, 10, 64)
+		if err != nil {
+			return 0, false
+		}
+		return parsed, true
+	case json.Number:
+		parsed, err := strconv.ParseUint(strings.TrimSpace(typed.String()), 10, 64)
+		if err != nil {
+			return 0, false
+		}
+		return parsed, true
+	case uint64:
+		return typed, true
+	case uint:
+		return uint64(typed), true
+	case int64:
+		if typed < 0 {
+			return 0, false
+		}
+		return uint64(typed), true
+	case int:
+		if typed < 0 {
+			return 0, false
+		}
+		return uint64(typed), true
+	case float64:
+		const twoTo64 = float64(1<<63) * 2
+		if math.IsNaN(typed) || math.IsInf(typed, 0) || typed < 0 || typed >= twoTo64 || math.Trunc(typed) != typed {
+			return 0, false
+		}
+		return uint64(typed), true
+	default:
+		return 0, false
+	}
+}
+
+func parseNonNegativeInt(raw any) int {
+	switch typed := raw.(type) {
+	case json.Number:
+		if parsed, err := typed.Int64(); err == nil {
+			if parsed >= 0 && parsed <= math.MaxInt {
+				return int(parsed)
+			}
+			return 0
+		}
+		if parsed, err := typed.Float64(); err == nil {
+			if !math.IsNaN(parsed) && !math.IsInf(parsed, 0) && parsed >= 0 && parsed <= float64(math.MaxInt) && math.Trunc(parsed) == parsed {
+				return int(parsed)
+			}
+		}
+	case float64:
+		if !math.IsNaN(typed) && !math.IsInf(typed, 0) && typed >= 0 && typed <= float64(math.MaxInt) && math.Trunc(typed) == typed {
+			return int(typed)
+		}
+	case int:
+		if typed >= 0 {
+			return typed
+		}
+	case int64:
+		if typed >= 0 && typed <= math.MaxInt {
+			return int(typed)
+		}
+	case string:
+		if parsed, err := strconv.Atoi(strings.TrimSpace(typed)); err == nil && parsed >= 0 {
+			return parsed
+		}
+	}
+	return 0
+}
+
+func isValidUUID(value string) bool {
+	if len(value) != 36 {
+		return false
+	}
+	for index := range len(value) {
+		ch := value[index]
+		switch index {
+		case 8, 13, 18, 23:
+			if ch != '-' {
+				return false
+			}
+		default:
+			isHex := (ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f') || (ch >= 'A' && ch <= 'F')
+			if !isHex {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func truncateUTF8(value string, maxBytes int) string {
+	if len(value) <= maxBytes {
+		return value
+	}
+	limit := maxBytes
+	for limit > 0 && !utf8.RuneStart(value[limit]) {
+		limit--
+	}
+	return value[:limit]
 }
 
 func extractEventMessage(rawMap map[string]any) string {

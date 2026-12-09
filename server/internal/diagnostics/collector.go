@@ -19,6 +19,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/cafecito-games/observe/server/internal/model"
+	"github.com/cafecito-games/observe/server/internal/protocol"
 	"github.com/cafecito-games/observe/server/internal/storage"
 )
 
@@ -490,15 +491,15 @@ func extractPayloadFrames(raw any, activeScrubber *scrubber) []model.DiagnosticS
 		if !ok {
 			continue
 		}
-		inApp, _ := frameMap["in_app"].(bool)
+		decoded := protocol.ExtractFrame(frameMap)
 		frame := model.DiagnosticStackFrame{
-			Filename:     activeScrubber.scrubString(stringFromAny(frameMap["filename"])),
-			AbsPath:      activeScrubber.scrubString(stringFromAny(frameMap["abs_path"])),
-			Function:     activeScrubber.scrubString(stringFromAny(frameMap["function"])),
-			Module:       activeScrubber.scrubString(stringFromAny(frameMap["module"])),
-			LineNumber:   intFromAny(frameMap["lineno"]),
-			ColumnNumber: intFromAny(frameMap["colno"]),
-			InApp:        inApp,
+			Filename:     activeScrubber.scrubString(decoded.Filename),
+			AbsPath:      activeScrubber.scrubString(decoded.AbsPath),
+			Function:     activeScrubber.scrubString(decoded.Function),
+			Module:       activeScrubber.scrubString(decoded.Module),
+			LineNumber:   decoded.LineNumber,
+			ColumnNumber: decoded.ColumnNumber,
+			InApp:        decoded.InApp,
 			PreContext:   scrubStringSlice(stringSliceFromAny(frameMap["pre_context"]), activeScrubber),
 			ContextLine:  activeScrubber.scrubString(stringFromAny(frameMap["context_line"])),
 			PostContext:  scrubStringSlice(stringSliceFromAny(frameMap["post_context"]), activeScrubber),
@@ -1427,29 +1428,6 @@ func stringFromAny(value any) string {
 	default:
 		return ""
 	}
-}
-
-func intFromAny(value any) int {
-	switch typed := value.(type) {
-	case json.Number:
-		if parsed, err := typed.Int64(); err == nil {
-			return int(parsed)
-		}
-		if parsed, err := typed.Float64(); err == nil {
-			return int(parsed)
-		}
-	case float64:
-		return int(typed)
-	case int:
-		return typed
-	case int64:
-		return int(typed)
-	case string:
-		if parsed, err := strconv.Atoi(strings.TrimSpace(typed)); err == nil {
-			return parsed
-		}
-	}
-	return 0
 }
 
 func floatTimestampFromAny(value any) float64 {
