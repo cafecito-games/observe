@@ -594,6 +594,7 @@ func TestQueryOpenAPIMigratedOperations(t *testing.T) {
 		{method: http.MethodGet, path: "/v1/projects", operationID: "listProjects"},
 		{method: http.MethodGet, path: "/v1/metrics/names", operationID: "listMetricNames"},
 		{method: http.MethodGet, path: "/v1/metrics/query", operationID: "queryMetrics"},
+		{method: http.MethodGet, path: "/v1/metrics/distribution", operationID: "getMetricDistribution", tag: "Metrics"},
 		{method: http.MethodGet, path: "/v1/logs", operationID: "queryLogs"},
 		{method: http.MethodGet, path: "/v1/issues", operationID: "listIssues"},
 		{method: http.MethodGet, path: "/v1/issues/{group_id}", operationID: "getIssue"},
@@ -757,6 +758,28 @@ func TestQueryOpenAPIMigratedOperations(t *testing.T) {
 	assert.False(t, *metricsParameters["group_by"].Explode)
 	assert.Equal(t, "date-time", metricsParameters["from"].Schema.Format)
 	assert.Equal(t, "integer", metricsParameters["top"].Schema.Type)
+
+	distPathItem := spec.Paths["/v1/metrics/distribution"].Get
+	require.NotNil(t, distPathItem)
+	distParameters := make(map[string]*huma.Param, len(distPathItem.Parameters))
+	for _, parameter := range distPathItem.Parameters {
+		distParameters[parameter.Name] = parameter
+	}
+	require.Contains(t, distParameters, "name")
+	assert.True(t, distParameters["name"].Required)
+	require.Contains(t, distParameters, "where")
+	require.NotNil(t, distParameters["where"].Explode)
+	assert.True(t, *distParameters["where"].Explode)
+	require.Contains(t, distParameters, "group_by")
+	require.NotNil(t, distParameters["group_by"].Explode)
+	assert.False(t, *distParameters["group_by"].Explode)
+	assert.Equal(t, "date-time", distParameters["from"].Schema.Format)
+	assert.Equal(t, "date-time", distParameters["to"].Schema.Format)
+	assert.Equal(t, "integer", distParameters["top"].Schema.Type)
+	assert.NotContains(t, distParameters, "step")
+	assert.NotContains(t, distParameters, "agg")
+	assert.NotContains(t, distParameters, "buckets")
+	assert.NotContains(t, distParameters, "bounds")
 
 	logsPathItem := spec.Paths["/v1/logs"].Get
 	require.NotNil(t, logsPathItem)
@@ -1039,6 +1062,7 @@ func TestHumaQueryReadOperationsEdgeCases(t *testing.T) {
 			{path: "/v1/projects", keys: []string{"projects"}},
 			{path: "/v1/metrics/names", keys: []string{"metrics"}},
 			{path: "/v1/metrics/query?name=missing.metric", keys: []string{"series"}},
+			{path: "/v1/metrics/distribution?name=missing.metric", keys: []string{"series"}},
 			{path: "/v1/logs", keys: []string{"logs"}},
 			{path: "/v1/issues", keys: []string{"issues"}},
 			{path: "/v1/feedback", keys: []string{"feedback"}},

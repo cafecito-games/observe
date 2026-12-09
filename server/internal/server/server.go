@@ -100,33 +100,34 @@ func WithSymbolicator(sym *symbolicate.Symbolicator) Option {
 
 // Server wires Observe's split Ingest and Query HTTP servers and background loops.
 type Server struct {
-	cfg                       *config.Config
-	store                     *storage.Store
-	dashboards                *dashboardstore.Store
-	difstore                  *difstore.Store
-	symbolicator              *symbolicate.Symbolicator
-	logger                    *slog.Logger
-	evaluator                 *alerts.Evaluator
-	archiver                  archive.Archiver
-	limiter                   *rateLimiter
-	claimLimiter              *ipRateLimiter
-	oauthLimiter              *ipRateLimiter
-	githubClient              *githubapp.Client
-	githubClock               func() time.Time
-	githubRefreshMu           sync.Mutex
-	githubRefreshLocks        map[string]*sync.Mutex
-	githubFilingMu            sync.Mutex
-	githubFilingLocks         map[string]*keyedMutex
-	githubAppReplaceMu        sync.Mutex
-	githubReconcileMu         sync.Mutex
-	reconciledGitHubAppID     int64
-	reconciledGitHubClientID  string
-	queryTLSConfig            *tls.Config
-	advertisedURL             string
-	enrollmentURL             string
-	enrollmentURLError        error
-	configuredCertFingerprint string
-	tlsCertFingerprint        string
+	cfg                         *config.Config
+	store                       *storage.Store
+	dashboards                  *dashboardstore.Store
+	difstore                    *difstore.Store
+	symbolicator                *symbolicate.Symbolicator
+	logger                      *slog.Logger
+	evaluator                   *alerts.Evaluator
+	archiver                    archive.Archiver
+	limiter                     *rateLimiter
+	claimLimiter                *ipRateLimiter
+	oauthLimiter                *ipRateLimiter
+	githubClient                *githubapp.Client
+	githubClock                 func() time.Time
+	queryMetricDistributionFunc func(context.Context, model.MetricDistributionQuery) (*model.MetricDistributionResult, error)
+	githubRefreshMu             sync.Mutex
+	githubRefreshLocks          map[string]*sync.Mutex
+	githubFilingMu              sync.Mutex
+	githubFilingLocks           map[string]*keyedMutex
+	githubAppReplaceMu          sync.Mutex
+	githubReconcileMu           sync.Mutex
+	reconciledGitHubAppID       int64
+	reconciledGitHubClientID    string
+	queryTLSConfig              *tls.Config
+	advertisedURL               string
+	enrollmentURL               string
+	enrollmentURLError          error
+	configuredCertFingerprint   string
+	tlsCertFingerprint          string
 
 	maintenanceInterval  time.Duration
 	sseKeepaliveInterval time.Duration

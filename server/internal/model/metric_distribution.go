@@ -27,29 +27,29 @@ type MetricDistributionQuery struct {
 // MetricDistributionBucket is one adaptive numeric interval [Lower, Upper] and
 // the number of samples projected into it.
 type MetricDistributionBucket struct {
-	Lower float64 `json:"lower"`
-	Upper float64 `json:"upper"`
-	Count int64   `json:"count"`
+	Lower float64 `json:"lower" doc:"Approximate lower bound of this adaptive histogram bin (ordered, finite)."`
+	Upper float64 `json:"upper" doc:"Approximate upper bound of this adaptive histogram bin (ordered, finite, upper >= lower)."`
+	Count int64   `json:"count" minimum:"1" doc:"Approximate integer sample count projected into this adaptive bin."`
 }
 
 // MetricDistributionSeries is one grouped distribution returned by
 // QueryMetricDistribution.
 type MetricDistributionSeries struct {
-	Type             MetricType                 `json:"type" enum:"counter,gauge,distribution"`
-	Unit             string                     `json:"unit,omitempty"`
-	Labels           map[string]string          `json:"labels,omitempty"`
-	Count            int64                      `json:"count"`
-	Min              float64                    `json:"min"`
-	Max              float64                    `json:"max"`
-	RelativeAccuracy float64                    `json:"relative_accuracy"`
-	Buckets          []MetricDistributionBucket `json:"buckets"`
+	Type             MetricType                 `json:"type" enum:"counter,gauge,distribution" doc:"Metric kind."`
+	Unit             string                     `json:"unit,omitempty" doc:"Optional metric unit."`
+	Labels           map[string]string          `json:"labels,omitempty" doc:"Optional grouped dimension labels."`
+	Count            int64                      `json:"count" minimum:"1" doc:"Total merged sample count across all bins in this series."`
+	Min              float64                    `json:"min" doc:"Minimum observed sample value across the merged sketch."`
+	Max              float64                    `json:"max" doc:"Maximum observed sample value across the merged sketch."`
+	RelativeAccuracy float64                    `json:"relative_accuracy" doc:"DDSketch relative accuracy parameter governing adaptive bin widths."`
+	Buckets          []MetricDistributionBucket `json:"buckets" minItems:"1" doc:"Ascending adaptive approximate histogram bins covering the observed value interval."`
 }
 
 // MetricDistributionResult is the response envelope for metric distribution
 // queries.
 type MetricDistributionResult struct {
-	Name   string                     `json:"name"`
-	From   time.Time                  `json:"from"`
-	To     time.Time                  `json:"to"`
-	Series []MetricDistributionSeries `json:"series"`
+	Name   string                     `json:"name" doc:"Resolved metric name."`
+	From   time.Time                  `json:"from" doc:"Resolved inclusive query window start timestamp."`
+	To     time.Time                  `json:"to" doc:"Resolved inclusive query window end timestamp."`
+	Series []MetricDistributionSeries `json:"series" doc:"Grouped adaptive distributions (empty array when no samples match; count zero is represented by absence of a series)."`
 }

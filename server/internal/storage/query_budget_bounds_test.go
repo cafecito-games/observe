@@ -168,3 +168,164 @@ func TestEvaluateAggregationsCoversCanonicalSet(t *testing.T) {
 	}
 	assert.Len(t, values, len(model.MetricAggregations))
 }
+
+func worstCaseDistributionBuckets(t *testing.T) (model.MetricDistributionSeries, int) {
+	t.Helper()
+
+	distribution := sketch.New()
+	distribution.Add(0)
+	// Populate exactly MaxBins/2 distinct positive bins and MaxBins/2 distinct
+	// negative bins (plus the zero bin) so the projected distribution hits the
+	// full MaxBins+1 cap with real 17-digit floating-point bounds.
+	halfBins := sketch.MaxBins / 2
+	for index := range halfBins {
+		value := math.Pow(1.05, float64(index)) * 1.137
+		distribution.Add(value)
+		distribution.Add(-value)
+	}
+
+	projected, err := distribution.Distribution()
+	require.NoError(t, err)
+	require.Len(t, projected.Bins, sketch.MaxBins+1, "expected saturated mixed-sign sketch to hit MaxBins+1 bins")
+
+	buckets := make([]model.MetricDistributionBucket, 0, len(projected.Bins))
+	for _, bin := range projected.Bins {
+		buckets = append(buckets, model.MetricDistributionBucket{
+			Lower: bin.Lower,
+			Upper: bin.Upper,
+			Count: bin.Count,
+		})
+	}
+
+	series := model.MetricDistributionSeries{
+		Type:             model.MetricTypeDistribution,
+		Unit:             "millisecond",
+		Count:            projected.Count,
+		Min:              projected.Min,
+		Max:              projected.Max,
+		RelativeAccuracy: projected.RelativeAccuracy,
+		Buckets:          buckets,
+	}
+	return series, len(buckets)
+}
+
+// TestMetricDistributionBudgetFitsClientResponseLimit pins the distribution
+// wire size against client.DefaultMaxResponseBytes across three worst-case
+// shapes:
+//  1. Maximal full-bin series (sketch.MaxBins+1 bins each) allowed by
+//     config.DefaultMaxQueryPoints.
+//  2. Maximal matched series (config.DefaultMaxQueryMatchedSeries) splitting
+//     config.DefaultMaxQueryPoints so every series header and label set is paid.
+//  3. maxMetricQueryTop full-bin series with realistic labels, pinning headroom
+//     even at the top-k ceiling.
+func TestMetricDistributionBudgetFitsClientResponseLimit(t *testing.T) {
+	t.Parallel()
+
+	templateSeries, maxProjectedBins := worstCaseDistributionBuckets(t)
+	const metricName = "gameserver.match.tick.duration_milliseconds"
+	const maxUtilizationPercent = 80
+	windowFrom := time.Now().UTC().Add(-time.Hour)
+	windowTo := time.Now().UTC()
+
+	makeLabels := func(index int) map[string]string {
+		return map[string]string{
+			"server_id": "node-17.us-east-1.prod",
+			"service":   "gameserver",
+			"region":    "us-east-1",
+			"release":   "2026.12.09-a1b2c3d",
+			"instance":  fmt.Sprintf("instance-%05d", index),
+		}
+	}
+
+	t.Run("full-bin series within DefaultMaxQueryPoints", func(t *testing.T) {
+		t.Parallel()
+
+		pointsPerFullSeries := 1 + maxProjectedBins
+		seriesCount := config.DefaultMaxQueryPoints / pointsPerFullSeries
+		require.Positive(t, seriesCount)
+
+		series := make([]model.MetricDistributionSeries, seriesCount)
+		for index := range series {
+			item := templateSeries
+			item.Labels = makeLabels(index)
+			series[index] = item
+		}
+
+		encoded, err := json.Marshal(model.MetricDistributionResult{
+			Name:   metricName,
+			From:   windowFrom,
+			To:     windowTo,
+			Series: series,
+		})
+		require.NoError(t, err)
+
+		encodedBytes := int64(len(encoded))
+		utilization := encodedBytes * 100 / firstPartyClientResponseLimit
+		t.Logf("distribution full-bin budget: %d series x %d bins = %d MiB (%d%% of %d MiB limit)",
+			seriesCount, maxProjectedBins, encodedBytes>>20, utilization, firstPartyClientResponseLimit>>20)
+		assert.LessOrEqualf(t, utilization, int64(maxUtilizationPercent),
+			"full-bin distribution response (%d MiB) exceeds %d%% of client.DefaultMaxResponseBytes (%d MiB)",
+			encodedBytes>>20, maxUtilizationPercent, firstPartyClientResponseLimit>>20)
+	})
+
+	t.Run("max matched series sharing DefaultMaxQueryPoints", func(t *testing.T) {
+		t.Parallel()
+
+		seriesCount := config.DefaultMaxQueryMatchedSeries
+		binsPerSeries := config.DefaultMaxQueryPoints/seriesCount - 1
+		require.Positive(t, binsPerSeries)
+		require.LessOrEqual(t, binsPerSeries, len(templateSeries.Buckets))
+
+		subsetBuckets := templateSeries.Buckets[:binsPerSeries]
+		series := make([]model.MetricDistributionSeries, seriesCount)
+		for index := range series {
+			item := templateSeries
+			item.Labels = makeLabels(index)
+			item.Buckets = subsetBuckets
+			series[index] = item
+		}
+
+		encoded, err := json.Marshal(model.MetricDistributionResult{
+			Name:   metricName,
+			From:   windowFrom,
+			To:     windowTo,
+			Series: series,
+		})
+		require.NoError(t, err)
+
+		encodedBytes := int64(len(encoded))
+		utilization := encodedBytes * 100 / firstPartyClientResponseLimit
+		t.Logf("distribution max-series budget: %d series x %d bins = %d MiB (%d%% of %d MiB limit)",
+			seriesCount, binsPerSeries, encodedBytes>>20, utilization, firstPartyClientResponseLimit>>20)
+		assert.LessOrEqualf(t, utilization, int64(maxUtilizationPercent),
+			"max-series distribution response (%d MiB) exceeds %d%% of client.DefaultMaxResponseBytes (%d MiB)",
+			encodedBytes>>20, maxUtilizationPercent, firstPartyClientResponseLimit>>20)
+	})
+
+	t.Run("maxMetricQueryTop full-bin series ceiling", func(t *testing.T) {
+		t.Parallel()
+
+		series := make([]model.MetricDistributionSeries, maxMetricQueryTop)
+		for index := range series {
+			item := templateSeries
+			item.Labels = makeLabels(index)
+			series[index] = item
+		}
+
+		encoded, err := json.Marshal(model.MetricDistributionResult{
+			Name:   metricName,
+			From:   windowFrom,
+			To:     windowTo,
+			Series: series,
+		})
+		require.NoError(t, err)
+
+		encodedBytes := int64(len(encoded))
+		utilization := encodedBytes * 100 / firstPartyClientResponseLimit
+		t.Logf("distribution top-k full-bin ceiling: %d series x %d bins = %d MiB (%d%% of %d MiB limit)",
+			maxMetricQueryTop, maxProjectedBins, encodedBytes>>20, utilization, firstPartyClientResponseLimit>>20)
+		assert.LessOrEqualf(t, utilization, int64(maxUtilizationPercent),
+			"maxMetricQueryTop full-bin distribution response (%d MiB) exceeds %d%% of client.DefaultMaxResponseBytes (%d MiB)",
+			encodedBytes>>20, maxUtilizationPercent, firstPartyClientResponseLimit>>20)
+	})
+}

@@ -351,6 +351,25 @@ alerts:
 			token: populatedToken,
 		},
 		{
+			fileName: "metrics_distribution.json",
+			method:   http.MethodGet,
+			pathAndArgs: "/v1/metrics/distribution?project=game-server&name=game.tick.duration_ms" +
+				"&from=" + url.QueryEscape(windowFrom) +
+				"&to=" + url.QueryEscape(windowTo) +
+				"&where=" + url.QueryEscape("service=gameserver") +
+				"&where=" + url.QueryEscape("server_id=node-1"),
+			token: populatedToken,
+		},
+		{
+			fileName: "metrics_distribution_grouped.json",
+			method:   http.MethodGet,
+			pathAndArgs: "/v1/metrics/distribution?project=game-server&name=game.tick.system_ms" +
+				"&from=" + url.QueryEscape(windowFrom) +
+				"&to=" + url.QueryEscape(windowTo) +
+				"&group_by=service,system&top=2",
+			token: populatedToken,
+		},
+		{
 			fileName: "logs.json",
 			method:   http.MethodGet,
 			pathAndArgs: "/v1/logs?project=game-server" +
@@ -549,6 +568,13 @@ alerts:
 				"&from=" + url.QueryEscape(windowFrom) +
 				"&to=" + url.QueryEscape(windowTo) +
 				"&step=1m0s",
+			token: emptyQueryToken,
+		},
+		{
+			fileName: "metrics_distribution.json",
+			pathAndArgs: "/v1/metrics/distribution?name=game.tick.duration_ms" +
+				"&from=" + url.QueryEscape(windowFrom) +
+				"&to=" + url.QueryEscape(windowTo),
 			token: emptyQueryToken,
 		},
 		{

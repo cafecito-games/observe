@@ -129,6 +129,15 @@ func TestDeviceAuthMiddlewareGrantAndRouteMatrix(t *testing.T) {
 				Value:      12.5,
 				Attributes: map[string]any{"service": "gameserver"},
 			},
+			{
+				Timestamp:  now,
+				ProjectID:  "1",
+				Name:       "game.tick.distribution_ms",
+				Type:       model.MetricTypeDistribution,
+				Unit:       "millisecond",
+				Value:      12.5,
+				Attributes: map[string]any{"service": "gameserver"},
+			},
 		},
 		Logs: []model.LogRecord{
 			{
@@ -251,6 +260,7 @@ func TestDeviceAuthMiddlewareGrantAndRouteMatrix(t *testing.T) {
 		{name: "projects", path: "/v1/projects"},
 		{name: "metrics names", path: "/v1/metrics/names"},
 		{name: "metrics query", path: "/v1/metrics/query?name=game.tick.ms"},
+		{name: "metrics distribution", path: "/v1/metrics/distribution?name=game.tick.distribution_ms"},
 		{name: "logs", path: "/v1/logs"},
 		{name: "issues list", path: "/v1/issues"},
 		{name: "issue get", path: "/v1/issues/" + groupID},

@@ -101,6 +101,21 @@ type queryMetricsOutput struct {
 	Body *model.MetricQueryResult
 }
 
+type getMetricDistributionInput struct {
+	rawURLQuery
+	Project string                   `query:"project" doc:"Project ID or slug to filter by."`
+	Name    string                   `query:"name" required:"true" minLength:"1" doc:"Exact metric name to query (required)."`
+	From    rawQueryParam[time.Time] `query:"from" format:"date-time" doc:"Inclusive start timestamp (RFC 3339 with optional nanoseconds, or Unix epoch seconds)."`
+	To      rawQueryParam[time.Time] `query:"to" format:"date-time" doc:"Inclusive end timestamp (RFC 3339 with optional nanoseconds, or Unix epoch seconds)."`
+	Where   []string                 `query:"where,explode" doc:"Repeated key=value series dimension filter."`
+	GroupBy []string                 `query:"group_by" doc:"Comma-separated or repeated dimension names to group series by."`
+	Top     rawQueryParam[int]       `query:"top" minimum:"0" doc:"Limit to the top N series ranked descending by total sample count. Zero or omitted returns all series."`
+}
+
+type getMetricDistributionOutput struct {
+	Body *model.MetricDistributionResult
+}
+
 type queryLogsInput struct {
 	rawURLQuery
 	Project     string                   `query:"project" doc:"Project ID or slug to filter by."`
@@ -328,6 +343,18 @@ func (s *Server) registerQueryHumaOperations(api huma.API) {
 		Middlewares:        queryAuth,
 		Errors:             []int{http.StatusBadRequest, http.StatusUnauthorized, http.StatusForbidden},
 	}, s.humaQueryMetrics)
+
+	huma.Register(api, huma.Operation{
+		OperationID:        "getMetricDistribution",
+		Method:             http.MethodGet,
+		Path:               "/v1/metrics/distribution",
+		Summary:            "Get metric distribution",
+		Description:        "Merges persisted DDSketch blobs across the requested inclusive time window per label group and returns adaptive approximate histogram bins. Bounds are ordered and approximate; empty distributions return series: [].",
+		Tags:               []string{"Metrics"},
+		SkipValidateParams: true,
+		Middlewares:        queryAuth,
+		Errors:             []int{http.StatusBadRequest, http.StatusUnauthorized, http.StatusForbidden},
+	}, s.humaGetMetricDistribution)
 
 	huma.Register(api, huma.Operation{
 		OperationID:        "queryLogs",
@@ -658,6 +685,148 @@ func (s *Server) humaQueryMetrics(ctx context.Context, input *queryMetricsInput)
 		result.Series = []model.MetricSeriesResult{}
 	}
 	return &queryMetricsOutput{Body: result}, nil
+}
+
+func (s *Server) humaGetMetricDistribution(
+	ctx context.Context,
+	input *getMetricDistributionInput,
+) (*getMetricDistributionOutput, error) {
+	if s == nil || (s.store == nil && s.queryMetricDistributionFunc == nil) {
+		return nil, huma.Error500InternalServerError("storage backend is unavailable")
+	}
+
+	rawGroupBy := input.GroupBy
+	rawWhere := input.Where
+	if input.values != nil {
+		rawGroupBy = input.values["group_by"]
+		rawWhere = input.values["where"]
+	}
+
+	metricName := strings.TrimSpace(input.Name)
+	if metricName == "" {
+		return nil, huma.Error400BadRequest("query parameter 'name' is required")
+	}
+
+	fromTime, toTime, err := parseQueryWindow(input.From.Raw, input.To.Raw)
+	if err != nil {
+		return nil, huma.Error400BadRequest(err.Error())
+	}
+	if !fromTime.IsZero() && !toTime.IsZero() && toTime.Before(fromTime) {
+		return nil, huma.Error400BadRequest(fmt.Sprintf(
+			"invalid query window: 'from' (%s) must not be after 'to' (%s)",
+			fromTime.Format(time.RFC3339Nano),
+			toTime.Format(time.RFC3339Nano),
+		))
+	}
+
+	whereMap, whereErr := parseKeyValueFilters(rawWhere, "where")
+	if whereErr != nil {
+		return nil, huma.Error400BadRequest(whereErr.Error())
+	}
+
+	groupBy, groupByErr := parseDistributionGroupBy(rawGroupBy)
+	if groupByErr != nil {
+		return nil, huma.Error400BadRequest(groupByErr.Error())
+	}
+
+	top, topErr := parseOptionalNonNegativeInt(input.Top.Raw, "top")
+	if topErr != nil {
+		return nil, huma.Error400BadRequest(topErr.Error())
+	}
+
+	query := model.MetricDistributionQuery{
+		Project: strings.TrimSpace(input.Project),
+		Name:    metricName,
+		From:    fromTime,
+		To:      toTime,
+		Where:   whereMap,
+		GroupBy: groupBy,
+		Top:     top,
+	}
+
+	queryFn := s.queryMetricDistributionFunc
+	if queryFn == nil {
+		queryFn = s.store.QueryMetricDistribution
+	}
+	result, err := queryFn(ctx, query)
+	if err != nil {
+		if errors.Is(err, storage.ErrInvalidQuery) || errors.Is(err, storage.ErrQueryBudgetExceeded) {
+			return nil, huma.Error400BadRequest(err.Error())
+		}
+		return nil, huma.Error500InternalServerError(err.Error())
+	}
+	if err := validateMetricDistributionResult(result); err != nil {
+		return nil, huma.Error500InternalServerError(err.Error())
+	}
+	if result.Series == nil {
+		result.Series = []model.MetricDistributionSeries{}
+	}
+	return &getMetricDistributionOutput{Body: result}, nil
+}
+
+func parseDistributionGroupBy(rawValues []string) ([]string, error) {
+	if len(rawValues) == 0 {
+		return nil, nil
+	}
+	dimensions := make([]string, 0, len(rawValues))
+	for _, raw := range rawValues {
+		for part := range strings.SplitSeq(raw, ",") {
+			trimmed := strings.TrimSpace(part)
+			if trimmed == "" {
+				return nil, errors.New("invalid 'group_by': dimension must not be empty")
+			}
+			dimensions = append(dimensions, trimmed)
+		}
+	}
+	return dimensions, nil
+}
+
+func validateMetricDistributionResult(result *model.MetricDistributionResult) error {
+	if result == nil {
+		return errors.New("metric distribution result is nil")
+	}
+	for seriesIndex := range result.Series {
+		series := &result.Series[seriesIndex]
+		if !isFiniteFloat(series.Min) || !isFiniteFloat(series.Max) || !isFiniteFloat(series.RelativeAccuracy) {
+			return fmt.Errorf("metric distribution series %d contains non-finite summary values", seriesIndex)
+		}
+		if series.Min > series.Max {
+			return fmt.Errorf("metric distribution series %d has inverted observed bounds [%v, %v]", seriesIndex, series.Min, series.Max)
+		}
+		if series.Count <= 0 || len(series.Buckets) == 0 {
+			return fmt.Errorf("metric distribution series %d has invalid count %d or empty buckets", seriesIndex, series.Count)
+		}
+		var bucketCountSum int64
+		for bucketIndex, bucket := range series.Buckets {
+			if !isFiniteFloat(bucket.Lower) || !isFiniteFloat(bucket.Upper) {
+				return fmt.Errorf("metric distribution series %d bucket %d contains non-finite bounds", seriesIndex, bucketIndex)
+			}
+			if bucket.Lower > bucket.Upper {
+				return fmt.Errorf("metric distribution series %d bucket %d has inverted bounds [%v, %v]", seriesIndex, bucketIndex, bucket.Lower, bucket.Upper)
+			}
+			if bucket.Lower < series.Min || bucket.Upper > series.Max {
+				return fmt.Errorf("metric distribution series %d bucket %d bounds [%v, %v] exceed observed [%v, %v]", seriesIndex, bucketIndex, bucket.Lower, bucket.Upper, series.Min, series.Max)
+			}
+			if bucketIndex > 0 && series.Buckets[bucketIndex-1].Upper > bucket.Lower {
+				return fmt.Errorf("metric distribution series %d bucket %d overlaps previous bucket", seriesIndex, bucketIndex)
+			}
+			if bucket.Count <= 0 {
+				return fmt.Errorf("metric distribution series %d bucket %d has non-positive count %d", seriesIndex, bucketIndex, bucket.Count)
+			}
+			if bucket.Count > math.MaxInt64-bucketCountSum {
+				return fmt.Errorf("metric distribution series %d bucket count sum overflow", seriesIndex)
+			}
+			bucketCountSum += bucket.Count
+		}
+		if bucketCountSum != series.Count {
+			return fmt.Errorf("metric distribution series %d bucket count sum %d differs from series count %d", seriesIndex, bucketCountSum, series.Count)
+		}
+	}
+	return nil
+}
+
+func isFiniteFloat(value float64) bool {
+	return !math.IsNaN(value) && !math.IsInf(value, 0)
 }
 
 func (s *Server) humaQueryLogs(ctx context.Context, input *queryLogsInput) (*queryLogsOutput, error) {

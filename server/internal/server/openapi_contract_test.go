@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -986,7 +987,7 @@ func TestOpenAPISpecUpToDate(t *testing.T) {
 			}
 		}
 	}
-	assert.Len(t, operationIDs, 49, "expected all 49 Huma Query API operations in api/openapi.yaml")
+	assert.Len(t, operationIDs, 50, "expected all 50 Huma Query API operations in api/openapi.yaml")
 
 	verifyAllRefsResolve(t, parsedDocument, parsedDocument, "$")
 }
@@ -1239,6 +1240,82 @@ func TestOpenAPIContractLiveResponses(t *testing.T) {
 		assertJSONContract(t, "error-400-bad-where", http.MethodGet, "/v1/metrics/query", populated.queryBaseURL, "/v1/metrics/query?name=game.players&where=missingequals", populated.queryToken, nil, http.StatusBadRequest)
 		assertJSONContract(t, "error-400-bad-step", http.MethodGet, "/v1/metrics/query", populated.queryBaseURL, "/v1/metrics/query?name=game.players&step=-1s", populated.queryToken, nil, http.StatusBadRequest)
 		assertJSONContract(t, "error-401", http.MethodGet, "/v1/metrics/query", populated.queryBaseURL, "/v1/metrics/query?name=game.players", "", nil, http.StatusUnauthorized)
+	})
+
+	t.Run("GET /v1/metrics/distribution", func(t *testing.T) {
+		whereQuery := "/v1/metrics/distribution?project=game-server&name=game.tick.duration_ms" +
+			"&from=" + url.QueryEscape(populated.windowFromRFC3339) +
+			"&to=" + url.QueryEscape(populated.windowToRFC3339) +
+			"&where=" + url.QueryEscape("service=gameserver") +
+			"&where=" + url.QueryEscape("server_id=node-1")
+
+		whereBody := assertJSONContract(t, "populated", http.MethodGet, "/v1/metrics/distribution", populated.queryBaseURL, whereQuery, populated.queryToken, nil, http.StatusOK)
+		var whereResult model.MetricDistributionResult
+		require.NoError(t, json.Unmarshal(whereBody, &whereResult))
+		assert.Equal(t, "game.tick.duration_ms", whereResult.Name)
+		require.Len(t, whereResult.Series, 1)
+		assert.Equal(t, model.MetricTypeDistribution, whereResult.Series[0].Type)
+		assert.Equal(t, "millisecond", whereResult.Series[0].Unit)
+		assert.Equal(t, int64(100), whereResult.Series[0].Count)
+		assertDistributionSeriesValid(t, whereResult.Series[0])
+
+		groupByQuery := "/v1/metrics/distribution?project=game-server&name=game.tick.system_ms" +
+			"&from=" + url.QueryEscape(populated.windowFromNano) +
+			"&to=" + url.QueryEscape(populated.windowToNano) +
+			"&group_by=service,system" +
+			"&top=2"
+
+		groupByBody := assertJSONContract(t, "populated", http.MethodGet, "/v1/metrics/distribution", populated.queryBaseURL, groupByQuery, populated.queryToken, nil, http.StatusOK)
+		var groupByResult model.MetricDistributionResult
+		require.NoError(t, json.Unmarshal(groupByBody, &groupByResult))
+		require.Len(t, groupByResult.Series, 2)
+		assert.Equal(t, "gameserver", groupByResult.Series[0].Labels["service"])
+		assert.Equal(t, "ai", groupByResult.Series[0].Labels["system"])
+		assert.Equal(t, "gameserver", groupByResult.Series[1].Labels["service"])
+		assert.Equal(t, "physics", groupByResult.Series[1].Labels["system"])
+		assertDistributionSeriesValid(t, groupByResult.Series[0])
+		assertDistributionSeriesValid(t, groupByResult.Series[1])
+
+		filteredEmptyBody := assertJSONContract(t, "empty-filter", http.MethodGet, "/v1/metrics/distribution", populated.queryBaseURL, "/v1/metrics/distribution?name=game.tick.duration_ms&where=service%3Dmissing", populated.queryToken, nil, http.StatusOK)
+		var filteredEmptyResult model.MetricDistributionResult
+		require.NoError(t, json.Unmarshal(filteredEmptyBody, &filteredEmptyResult))
+		assert.Empty(t, filteredEmptyResult.Series)
+
+		emptyQuery := "/v1/metrics/distribution?name=game.tick.duration_ms&from=" + url.QueryEscape(populated.windowFromRFC3339) + "&to=" + url.QueryEscape(populated.windowToRFC3339)
+		emptyBody := assertJSONContract(t, "empty", http.MethodGet, "/v1/metrics/distribution", emptyBaseURL, emptyQuery, emptyToken, nil, http.StatusOK)
+		var emptyResult model.MetricDistributionResult
+		require.NoError(t, json.Unmarshal(emptyBody, &emptyResult))
+		assert.Empty(t, emptyResult.Series)
+
+		assertJSONContract(t, "error-400-missing-name", http.MethodGet, "/v1/metrics/distribution", populated.queryBaseURL, "/v1/metrics/distribution", populated.queryToken, nil, http.StatusBadRequest)
+		assertJSONContract(t, "error-400-bad-where", http.MethodGet, "/v1/metrics/distribution", populated.queryBaseURL, "/v1/metrics/distribution?name=game.tick.duration_ms&where=missingequals", populated.queryToken, nil, http.StatusBadRequest)
+		assertJSONContract(t, "error-400-bad-group-by", http.MethodGet, "/v1/metrics/distribution", populated.queryBaseURL, "/v1/metrics/distribution?name=game.tick.duration_ms&group_by=service,,system", populated.queryToken, nil, http.StatusBadRequest)
+		assertJSONContract(t, "error-400-bad-top", http.MethodGet, "/v1/metrics/distribution", populated.queryBaseURL, "/v1/metrics/distribution?name=game.tick.duration_ms&top=-1", populated.queryToken, nil, http.StatusBadRequest)
+		assertJSONContract(t, "error-400-reversed-window", http.MethodGet, "/v1/metrics/distribution", populated.queryBaseURL, "/v1/metrics/distribution?name=game.tick.duration_ms&from="+url.QueryEscape(populated.windowToRFC3339)+"&to="+url.QueryEscape(populated.windowFromRFC3339), populated.queryToken, nil, http.StatusBadRequest)
+		assertJSONContract(t, "error-401", http.MethodGet, "/v1/metrics/distribution", populated.queryBaseURL, "/v1/metrics/distribution?name=game.tick.duration_ms", "", nil, http.StatusUnauthorized)
+		assertJSONContract(t, "error-403-missing-query-grant", http.MethodGet, "/v1/metrics/distribution", populated.queryBaseURL, "/v1/metrics/distribution?name=game.tick.duration_ms", populated.pushOnlyDeviceToken, nil, http.StatusForbidden)
+
+		corruptCfg := newTestConfig(t)
+		corruptServer, _ := startTestServer(t, corruptCfg)
+		corruptNow := time.Date(2026, 12, 8, 16, 0, 0, 0, time.UTC)
+		seedMetricDistributionSamples(t, corruptServer, []model.MetricSample{{
+			Timestamp: corruptNow,
+			ProjectID: "1",
+			Name:      "contract.corrupt.dist",
+			Type:      model.MetricTypeDistribution,
+			Value:     42.0,
+		}})
+		corruptDBPath := filepath.Join(corruptCfg.Storage.DataDir, "partitions", corruptNow.Format("2006-01-02")+".db")
+		corruptDB, openErr := sql.Open("sqlite", corruptDBPath)
+		require.NoError(t, openErr)
+		t.Cleanup(func() { _ = corruptDB.Close() })
+		_, execErr := corruptDB.Exec(`UPDATE metric_buckets_10s SET sketch = X'DEADBEEF'`)
+		require.NoError(t, execErr)
+
+		corruptPath := "/v1/metrics/distribution?name=contract.corrupt.dist&from=" +
+			url.QueryEscape(corruptNow.Add(-time.Minute).Format(time.RFC3339)) +
+			"&to=" + url.QueryEscape(corruptNow.Add(time.Minute).Format(time.RFC3339))
+		assertJSONContract(t, "error-500-corrupt-sketch", http.MethodGet, "/v1/metrics/distribution", "http://"+corruptServer.QueryAddr(), corruptPath, corruptCfg.Server.QueryToken, nil, http.StatusInternalServerError)
 	})
 
 	t.Run("GET /v1/logs", func(t *testing.T) {
@@ -2383,27 +2460,29 @@ func TestIOSContractFixturesMatchOpenAPI(t *testing.T) {
 		statusCode   int
 	}
 	endpointByFilename := map[string]fixtureEndpoint{
-		"alerts.json":                {method: http.MethodGet, pathTemplate: "/v1/alerts", statusCode: http.StatusOK},
-		"devices.json":               {method: http.MethodGet, pathTemplate: "/v1/devices", statusCode: http.StatusOK},
-		"enrollment_claim.json":      {method: http.MethodPost, pathTemplate: "/v1/enroll/claim", statusCode: http.StatusOK},
-		"event.json":                 {method: http.MethodGet, pathTemplate: "/v1/events/{event_id}", statusCode: http.StatusOK},
-		"event_simple.json":          {method: http.MethodGet, pathTemplate: "/v1/events/{event_id}", statusCode: http.StatusOK},
-		"feedback.json":              {method: http.MethodGet, pathTemplate: "/v1/feedback", statusCode: http.StatusOK},
-		"healthz.json":               {method: http.MethodGet, pathTemplate: "/v1/healthz", statusCode: http.StatusOK},
-		"issue_detail.json":          {method: http.MethodGet, pathTemplate: "/v1/issues/{group_id}", statusCode: http.StatusOK},
-		"issue_patch.json":           {method: http.MethodPatch, pathTemplate: "/v1/issues/{group_id}", statusCode: http.StatusOK},
-		"issues.json":                {method: http.MethodGet, pathTemplate: "/v1/issues", statusCode: http.StatusOK},
-		"logs.json":                  {method: http.MethodGet, pathTemplate: "/v1/logs", statusCode: http.StatusOK},
-		"logs_paged.json":            {method: http.MethodGet, pathTemplate: "/v1/logs", statusCode: http.StatusOK},
-		"metric_names.json":          {method: http.MethodGet, pathTemplate: "/v1/metrics/names", statusCode: http.StatusOK},
-		"metrics_query.json":         {method: http.MethodGet, pathTemplate: "/v1/metrics/query", statusCode: http.StatusOK},
-		"metrics_query_grouped.json": {method: http.MethodGet, pathTemplate: "/v1/metrics/query", statusCode: http.StatusOK},
-		"projects.json":              {method: http.MethodGet, pathTemplate: "/v1/projects", statusCode: http.StatusOK},
-		"readyz.json":                {method: http.MethodGet, pathTemplate: "/v1/readyz", statusCode: http.StatusOK},
-		"sessions.json":              {method: http.MethodGet, pathTemplate: "/v1/sessions", statusCode: http.StatusOK},
-		"stats.json":                 {method: http.MethodGet, pathTemplate: "/v1/stats", statusCode: http.StatusOK},
-		"trace.json":                 {method: http.MethodGet, pathTemplate: "/v1/traces/{trace_id}", statusCode: http.StatusOK},
-		"transactions.json":          {method: http.MethodGet, pathTemplate: "/v1/transactions", statusCode: http.StatusOK},
+		"alerts.json":                       {method: http.MethodGet, pathTemplate: "/v1/alerts", statusCode: http.StatusOK},
+		"devices.json":                      {method: http.MethodGet, pathTemplate: "/v1/devices", statusCode: http.StatusOK},
+		"enrollment_claim.json":             {method: http.MethodPost, pathTemplate: "/v1/enroll/claim", statusCode: http.StatusOK},
+		"event.json":                        {method: http.MethodGet, pathTemplate: "/v1/events/{event_id}", statusCode: http.StatusOK},
+		"event_simple.json":                 {method: http.MethodGet, pathTemplate: "/v1/events/{event_id}", statusCode: http.StatusOK},
+		"feedback.json":                     {method: http.MethodGet, pathTemplate: "/v1/feedback", statusCode: http.StatusOK},
+		"healthz.json":                      {method: http.MethodGet, pathTemplate: "/v1/healthz", statusCode: http.StatusOK},
+		"issue_detail.json":                 {method: http.MethodGet, pathTemplate: "/v1/issues/{group_id}", statusCode: http.StatusOK},
+		"issue_patch.json":                  {method: http.MethodPatch, pathTemplate: "/v1/issues/{group_id}", statusCode: http.StatusOK},
+		"issues.json":                       {method: http.MethodGet, pathTemplate: "/v1/issues", statusCode: http.StatusOK},
+		"logs.json":                         {method: http.MethodGet, pathTemplate: "/v1/logs", statusCode: http.StatusOK},
+		"logs_paged.json":                   {method: http.MethodGet, pathTemplate: "/v1/logs", statusCode: http.StatusOK},
+		"metric_names.json":                 {method: http.MethodGet, pathTemplate: "/v1/metrics/names", statusCode: http.StatusOK},
+		"metrics_distribution.json":         {method: http.MethodGet, pathTemplate: "/v1/metrics/distribution", statusCode: http.StatusOK},
+		"metrics_distribution_grouped.json": {method: http.MethodGet, pathTemplate: "/v1/metrics/distribution", statusCode: http.StatusOK},
+		"metrics_query.json":                {method: http.MethodGet, pathTemplate: "/v1/metrics/query", statusCode: http.StatusOK},
+		"metrics_query_grouped.json":        {method: http.MethodGet, pathTemplate: "/v1/metrics/query", statusCode: http.StatusOK},
+		"projects.json":                     {method: http.MethodGet, pathTemplate: "/v1/projects", statusCode: http.StatusOK},
+		"readyz.json":                       {method: http.MethodGet, pathTemplate: "/v1/readyz", statusCode: http.StatusOK},
+		"sessions.json":                     {method: http.MethodGet, pathTemplate: "/v1/sessions", statusCode: http.StatusOK},
+		"stats.json":                        {method: http.MethodGet, pathTemplate: "/v1/stats", statusCode: http.StatusOK},
+		"trace.json":                        {method: http.MethodGet, pathTemplate: "/v1/traces/{trace_id}", statusCode: http.StatusOK},
+		"transactions.json":                 {method: http.MethodGet, pathTemplate: "/v1/transactions", statusCode: http.StatusOK},
 	}
 
 	var validatedCount int
