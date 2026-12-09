@@ -2,8 +2,8 @@ github.com/cafecito-games/observe/sdk/go v0.4.1-0.20261209035112-3587380a012d h1
 github.com/cafecito-games/observe/sdk/go v0.4.1-0.20261209035112-3587380a012d/go.mod h1:iZWnR69kOsXT2Lk6sTiTN1dYd2eOycShxPCvB5epFgg=
 github.com/cafecito-games/observe/symbolic v0.0.0-20261209035112-3587380a012d h1:8B/JLvaTzFkHp50NvHvz1q6Kr1BAqjRTXYujzKhz6GQ=
 github.com/cafecito-games/observe/symbolic v0.0.0-20261209035112-3587380a012d/go.mod h1:KYYxhYeYHLYajta+TqW6nq7f/wIk8u5mY0b5dJnBUi0=
-github.com/cafecito-games/vox v0.3.0 h1:tyB6DTMctUOkePXy/hiFvJAtW4TJJ0+DqLDmDBXF3Mc=
-github.com/cafecito-games/vox v0.3.0/go.mod h1:VSsckq4xPVf4iBU6U4aCYSmwOF57QjOm7/a5o6xXqXg=
+github.com/cafecito-games/vox v0.4.0 h1:jISmmICwdxMm0Nq2rlO0RTLzRfjGMRfXuhPN2IUG7lA=
+github.com/cafecito-games/vox v0.4.0/go.mod h1:VSsckq4xPVf4iBU6U4aCYSmwOF57QjOm7/a5o6xXqXg=
 github.com/coder/websocket v1.8.16 h1:3u7G2/C4IF5ncN2CgWFzJDxi6r2YcAkrH4iuhW9Ufwo=
 github.com/coder/websocket v1.8.16/go.mod h1:slZlZ2RCpBuY7SoXP2ua+STdhFHqyi8S9HbNrP06H18=
 github.com/cpuguy83/go-md2man/v2 v2.0.6/go.mod h1:oOW0eioCTA6cOiMLiUPZOpcVxMig6NIQQ7OS05n1F4g=

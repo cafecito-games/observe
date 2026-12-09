@@ -199,9 +199,13 @@ func TestVoxNotifierWebhookDeliversInProcess(t *testing.T) {
 
 	embed := firstEmbed(t, payload)
 	assert.Equal(t, colorCritical, int(embed["color"].(float64)))
-	assert.Equal(t, "[CRITICAL] FIRING: gameserver-tick-overrun-p99", embed["title"])
+	assert.Equal(t, "\\[CRITICAL\\] FIRING: gameserver-tick-overrun-p99", embed["title"])
 	assert.Equal(t, "Tick p99 exceeded 45ms", embed["description"])
-	assert.Contains(t, embed["footer"].(map[string]any)["text"], "2026-12-07T15:30:00Z")
+	assert.Equal(t, "Observe Alerts", embed["footer"].(map[string]any)["text"])
+
+	// The alert time is delivered as Discord's native embed timestamp, which
+	// renders localized, rather than as footer text.
+	assert.Equal(t, "2026-12-07T15:30:00Z", embed["timestamp"])
 
 	fields, ok := embed["fields"].([]any)
 	require.True(t, ok)
@@ -238,7 +242,7 @@ func TestVoxNotifierBotModeDeliversInProcess(t *testing.T) {
 	assert.Equal(t, "Bot bot-secret-token", recorded[0].authorization)
 
 	embed := firstEmbed(t, stub.latestPayload(t))
-	assert.Equal(t, "[TEST] bot-rule", embed["title"])
+	assert.Equal(t, "\\[TEST\\] bot-rule", embed["title"])
 }
 
 func TestVoxNotifierMentionSuppressionAndColors(t *testing.T) {
@@ -349,6 +353,9 @@ func TestVoxNotifierEscapesMarkdownInUntrustedFields(t *testing.T) {
 	require.True(t, ok)
 	assert.NotContains(t, description, "[click](https://evil.example)")
 	assert.Contains(t, description, "\\[click\\]")
+	// vox escapes every embed text slot, so escaping here too would deliver
+	// visible double backslashes.
+	assert.NotContains(t, description, "\\\\[click")
 }
 
 // Discord rejects embeds past its documented limits, so an overlong summary must
