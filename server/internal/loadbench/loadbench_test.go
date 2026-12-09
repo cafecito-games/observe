@@ -129,13 +129,14 @@ func TestLoadBench(t *testing.T) {
 	ingestURL := "http://" + srv.IngestAddr() + "/api/" + projectID + "/envelope/"
 	apiClient := client.New("http://"+srv.QueryAddr(), queryToken)
 
-	run := newRun(opts)
+	run := newRun(opts, dataDir)
 	ctx, cancel := context.WithTimeout(context.Background(), opts.duration)
 	defer cancel()
 
 	var wait sync.WaitGroup
 	sampleDone := make(chan struct{})
 	wait.Go(func() { run.sampleMemory(ctx, sampleDone) })
+	wait.Go(func() { run.sampleDisk(ctx, sampleDone) })
 
 	for worker := range opts.writers {
 		wait.Go(func() { run.writeLoop(ctx, t, worker, ingestURL) })
@@ -194,9 +195,10 @@ projects:
 
 // latencyRecorder collects query latencies for one query shape.
 type latencyRecorder struct {
-	mutex   sync.Mutex
-	samples []time.Duration
-	errors  int64
+	mutex      sync.Mutex
+	samples    []time.Duration
+	errors     int64
+	firstError string
 }
 
 func (r *latencyRecorder) observe(elapsed time.Duration, err error) {
@@ -204,6 +206,12 @@ func (r *latencyRecorder) observe(elapsed time.Duration, err error) {
 	defer r.mutex.Unlock()
 	if err != nil {
 		r.errors++
+		// The first error per shape is kept so a run that reports a nonzero
+		// error count says what failed, instead of needing the harness patched
+		// and the run repeated to find out.
+		if r.firstError == "" {
+			r.firstError = err.Error()
+		}
 		return
 	}
 	r.samples = append(r.samples, elapsed)
@@ -215,12 +223,13 @@ func (r *latencyRecorder) summary() latencySummary {
 	sorted := slices.Clone(r.samples)
 	slices.Sort(sorted)
 	return latencySummary{
-		Count:    len(sorted),
-		Errors:   r.errors,
-		P50Milli: percentileMilli(sorted, 0.50),
-		P95Milli: percentileMilli(sorted, 0.95),
-		P99Milli: percentileMilli(sorted, 0.99),
-		MaxMilli: percentileMilli(sorted, 1.0),
+		Count:      len(sorted),
+		Errors:     r.errors,
+		FirstError: r.firstError,
+		P50Milli:   percentileMilli(sorted, 0.50),
+		P95Milli:   percentileMilli(sorted, 0.95),
+		P99Milli:   percentileMilli(sorted, 0.99),
+		MaxMilli:   percentileMilli(sorted, 1.0),
 	}
 }
 
@@ -233,12 +242,13 @@ func percentileMilli(sorted []time.Duration, quantile float64) float64 {
 }
 
 type latencySummary struct {
-	Count    int     `json:"count"`
-	Errors   int64   `json:"errors"`
-	P50Milli float64 `json:"p50_ms"`
-	P95Milli float64 `json:"p95_ms"`
-	P99Milli float64 `json:"p99_ms"`
-	MaxMilli float64 `json:"max_ms"`
+	Count      int     `json:"count"`
+	Errors     int64   `json:"errors"`
+	FirstError string  `json:"first_error,omitempty"`
+	P50Milli   float64 `json:"p50_ms"`
+	P95Milli   float64 `json:"p95_ms"`
+	P99Milli   float64 `json:"p99_ms"`
+	MaxMilli   float64 `json:"max_ms"`
 }
 
 type memorySample struct {
@@ -250,9 +260,22 @@ type memorySample struct {
 	gcPauseTotal uint64
 }
 
+// diskSample is one observation of how many bytes the store occupies, split so
+// that write-ahead log growth can be told apart from the data it will be
+// checkpointed into.
+type diskSample struct {
+	at            time.Duration
+	databaseSet   int64
+	writeAheadSet int64
+	otherSet      int64
+}
+
+func (s diskSample) total() int64 { return s.databaseSet + s.writeAheadSet + s.otherSet }
+
 type benchRun struct {
 	opts    settings
 	started time.Time
+	dataDir string
 
 	envelopesOK      atomic.Int64
 	envelopesRetried atomic.Int64
@@ -264,12 +287,16 @@ type benchRun struct {
 
 	sampleMutex sync.Mutex
 	samples     []memorySample
+
+	diskMutex   sync.Mutex
+	diskSamples []diskSample
 }
 
-func newRun(opts settings) *benchRun {
+func newRun(opts settings, dataDir string) *benchRun {
 	return &benchRun{
 		opts:    opts,
 		started: time.Now(),
+		dataDir: dataDir,
 		queryRecorders: map[string]*latencyRecorder{
 			"metric_aggregation": {},
 			"metric_group_by":    {},
@@ -303,6 +330,54 @@ func (r *benchRun) sampleMemory(ctx context.Context, done <-chan struct{}) {
 			r.sampleMutex.Unlock()
 		}
 	}
+}
+
+// sampleDisk walks the store's data directory on a slow ticker. Bytes on disk
+// move far more slowly than the heap does, and the walk costs a handful of
+// stat calls, so it samples every two seconds rather than with the memory
+// sampler's cadence.
+func (r *benchRun) sampleDisk(ctx context.Context, done <-chan struct{}) {
+	ticker := time.NewTicker(2 * time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-done:
+			return
+		case <-ticker.C:
+			sample := r.measureDisk()
+			r.diskMutex.Lock()
+			r.diskSamples = append(r.diskSamples, sample)
+			r.diskMutex.Unlock()
+		}
+	}
+}
+
+// measureDisk classifies every file under the data directory as database,
+// write-ahead log, or other, so the report can show write-ahead amplification
+// rather than one opaque total.
+func (r *benchRun) measureDisk() diskSample {
+	sample := diskSample{at: time.Since(r.started)}
+	_ = filepath.WalkDir(r.dataDir, func(path string, entry os.DirEntry, err error) error {
+		if err != nil || entry.IsDir() {
+			return nil //nolint:nilerr // a file removed mid-walk is not a measurement failure.
+		}
+		info, statErr := entry.Info()
+		if statErr != nil {
+			return nil
+		}
+		switch {
+		case strings.HasSuffix(path, "-wal"):
+			sample.writeAheadSet += info.Size()
+		case strings.HasSuffix(path, ".db"):
+			sample.databaseSet += info.Size()
+		default:
+			sample.otherSet += info.Size()
+		}
+		return nil
+	})
+	return sample
 }
 
 // residentSetBytes reads the process resident set size from /proc, which is the
@@ -678,6 +753,55 @@ type benchReport struct {
 	LogsIngested          int64                     `json:"logs_ingested"`
 	MetricsIngested       int64                     `json:"metrics_ingested"`
 	SeriesCount           int                       `json:"series_count"`
+
+	// Disk figures describe the store at the end of the run, except for the
+	// peak, which is the largest total any sample saw. BytesPerRecord and
+	// BytesPerSeries divide the final total by what the run actually stored, so
+	// a storage change can be judged without comparing raw directory sizes
+	// across runs of different throughput.
+	FinalDatabaseMiB   float64 `json:"final_database_mib"`
+	FinalWriteAheadMiB float64 `json:"final_write_ahead_mib"`
+	FinalOtherMiB      float64 `json:"final_other_mib"`
+	FinalDiskMiB       float64 `json:"final_disk_mib"`
+	PeakDiskMiB        float64 `json:"peak_disk_mib"`
+	WriteAheadRatio    float64 `json:"write_ahead_ratio"`
+	DiskBytesPerRecord float64 `json:"disk_bytes_per_record"`
+	DiskBytesPerSeries float64 `json:"disk_bytes_per_series"`
+}
+
+// collectDiskSamples returns the samples taken during the run plus one final
+// measurement, so the report describes the store as it was left rather than up
+// to two seconds before the writers stopped.
+func (r *benchRun) collectDiskSamples() []diskSample {
+	r.diskMutex.Lock()
+	samples := make([]diskSample, len(r.diskSamples), len(r.diskSamples)+1)
+	copy(samples, r.diskSamples)
+	r.diskMutex.Unlock()
+	return append(samples, r.measureDisk())
+}
+
+func (report *benchReport) applyDiskSamples(samples []diskSample) {
+	if len(samples) == 0 {
+		return
+	}
+	const mebibyte = 1 << 20
+	final := samples[len(samples)-1]
+	report.FinalDatabaseMiB = float64(final.databaseSet) / mebibyte
+	report.FinalWriteAheadMiB = float64(final.writeAheadSet) / mebibyte
+	report.FinalOtherMiB = float64(final.otherSet) / mebibyte
+	report.FinalDiskMiB = float64(final.total()) / mebibyte
+	for _, sample := range samples {
+		report.PeakDiskMiB = max(report.PeakDiskMiB, float64(sample.total())/mebibyte)
+	}
+	if final.databaseSet > 0 {
+		report.WriteAheadRatio = float64(final.writeAheadSet) / float64(final.databaseSet)
+	}
+	if records := report.LogsIngested + report.MetricsIngested; records > 0 {
+		report.DiskBytesPerRecord = float64(final.total()) / float64(records)
+	}
+	if report.SeriesCount > 0 {
+		report.DiskBytesPerSeries = float64(final.total()) / float64(report.SeriesCount)
+	}
 }
 
 func (r *benchRun) report(elapsed time.Duration, store *storage.Store) benchReport {
@@ -707,6 +831,8 @@ func (r *benchRun) report(elapsed time.Duration, store *storage.Store) benchRepo
 		report.MetricsIngested = stats.MetricsIngested
 		report.SeriesCount = stats.SeriesCount
 	}
+
+	report.applyDiskSamples(r.collectDiskSamples())
 
 	if len(samples) == 0 {
 		return report
