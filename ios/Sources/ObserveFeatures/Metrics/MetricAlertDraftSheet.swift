@@ -4,307 +4,213 @@
 import ObserveKit
 import ObserveUI
 import SwiftUI
-import UIKit
 
-/// Non-submitting "Alert on this" rule draft sheet.
-///
-/// Pre-fills an Observe `alerts.yaml` `metric_threshold` draft directly from the canonical
-/// ``MetricExplorerQuery``, explains that device tokens are read-only for alert rules, and
-/// provides copy and share affordances without any submit action.
+/// Focused alert creation flow prefilled from the metric explorer's canonical query.
 @MainActor
 internal struct MetricAlertDraftSheet: View {
-    @Environment(\.dismiss) private var dismiss
-    @State private var draft: MetricAlertRuleDraft
-    @State private var thresholdText: String
-    @State private var didCopyYAML: Bool = false
+    @Environment(\.dismiss) var dismiss
+    @FocusState var focusedField: Field?
 
-    private static let forDurationOptions: [String] = ["1m", "2m", "5m", "10m", "15m"]
+    @State var draft: MetricAlertRuleDraft
+    @State var thresholdText: String
+    @State var destinations: [AlertDestination] = []
+    @State var selectedDestination: String?
+    @State var isLoadingDestinations: Bool = true
+    @State var destinationErrorMessage: String?
+    @State var isSubmitting: Bool = false
+    @State var submissionErrorMessage: String?
+    @State var creationResult: AlertRuleCreationResult?
 
-    init(draft: MetricAlertRuleDraft) {
+    let alertRuleService: any AlertRuleService
+    let onReenrollmentRequired: (@MainActor (ObserveError) -> Void)?
+
+    static let windowOptions = ["1m", "5m", "15m", "30m", "1h"]
+    static let forDurationOptions = ["0s", "1m", "2m", "5m", "10m", "15m"]
+
+    enum Field: Hashable {
+        case threshold
+        case name
+    }
+
+    init(
+        draft: MetricAlertRuleDraft,
+        alertRuleService: any AlertRuleService,
+        onReenrollmentRequired: (@MainActor (ObserveError) -> Void)? = nil
+    ) {
         _draft = State(initialValue: draft)
-        let formatted: String
-        if abs(draft.threshold.rounded() - draft.threshold) < 1e-9 {
-            formatted = String(format: "%.0f", draft.threshold)
-        } else {
-            formatted = String(draft.threshold)
-        }
-        _thresholdText = State(initialValue: formatted)
+        _thresholdText = State(initialValue: Self.formatThreshold(draft.threshold))
+        self.alertRuleService = alertRuleService
+        self.onReenrollmentRequired = onReenrollmentRequired
     }
 
     var body: some View {
         NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: ObserveSpacing.lg) {
-                    readOnlyNoticeBanner
-                    draftParametersCard
-                    yamlPreviewCard
-                    cliCommandsCard
+            Group {
+                if let creationResult {
+                    successView(result: creationResult)
+                } else {
+                    editor
                 }
-                .padding(.horizontal, ObserveSpacing.xl)
-                .padding(.vertical, ObserveSpacing.lg)
             }
             .background(ObserveColors.backgroundPrimary.ignoresSafeArea())
-            .safeAreaInset(edge: .bottom) {
-                actionBar
-            }
-            .navigationTitle("Alert Rule Draft")
+            .navigationTitle(creationResult == nil ? "Create alert" : "Alert created")
             .navigationBarTitleDisplayMode(.inline)
+            .interactiveDismissDisabled(isSubmitting)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Done") {
+                    Button(creationResult == nil ? "Cancel" : "Done") {
                         dismiss()
                     }
+                    .disabled(isSubmitting)
                 }
             }
+        }
+        .task {
+            await loadDestinations()
         }
     }
 
-    private var readOnlyNoticeBanner: some View {
-        HStack(alignment: .top, spacing: ObserveSpacing.md) {
-            Image(systemName: "lock.shield")
-                .font(ObserveTypography.bodySemibold)
-                .foregroundStyle(ObserveColors.accentText)
-                .accessibilityHidden(true)
-
-            VStack(alignment: .leading, spacing: ObserveSpacing.xs) {
-                Text("Draft only — apply via CLI")
-                    .font(ObserveTypography.cardTitle)
-                    .foregroundStyle(ObserveColors.textPrimary)
-
-                Text(MetricAlertRuleDraft.readOnlyExplanation)
-                    .font(ObserveTypography.bodySecondary)
-                    .foregroundStyle(ObserveColors.textSecondary)
-                    .fixedSize(horizontal: false, vertical: true)
+    private var editor: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: ObserveSpacing.xxl) {
+                metricHero
+                conditionSection
+                deliverySection
+                detailsSection
+                if let submissionErrorMessage {
+                    errorBanner(message: submissionErrorMessage)
+                }
             }
+            .padding(.horizontal, ObserveSpacing.xl)
+            .padding(.top, ObserveSpacing.lg)
+            .padding(.bottom, ObserveSpacing.xxl)
         }
-        .padding(ObserveSpacing.md)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(ObserveColors.accentSurface)
-        .overlay(
-            RoundedRectangle(cornerRadius: ObserveRadius.lg, style: .continuous)
-                .stroke(ObserveColors.accentBorder, lineWidth: 1)
-        )
-        .clipShape(RoundedRectangle(cornerRadius: ObserveRadius.lg, style: .continuous))
-    }
-
-    private var draftParametersCard: some View {
-        VStack(alignment: .leading, spacing: ObserveSpacing.md) {
-            Text("RULE PARAMETERS")
-                .font(ObserveTypography.sectionHeader)
-                .tracking(ObserveTypography.sectionHeaderTracking)
-                .foregroundStyle(ObserveColors.textTertiary)
-
-            VStack(spacing: ObserveSpacing.md) {
-                parameterRow(label: "Rule ID") {
-                    TextField("Rule ID", text: $draft.ruleID)
-                        .font(ObserveTypography.code)
-                        .foregroundStyle(ObserveColors.textPrimary)
-                        .multilineTextAlignment(.trailing)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                }
-
-                Divider().overlay(ObserveColors.borderSubtle)
-
-                parameterRow(label: "Metric") {
-                    Text(draft.query.metricName)
-                        .font(ObserveTypography.code)
-                        .foregroundStyle(ObserveColors.textPrimary)
-                        .lineLimit(1)
-                }
-
-                Divider().overlay(ObserveColors.borderSubtle)
-
-                parameterRow(label: "Aggregation") {
-                    if draft.query.aggregations.count > 1 {
-                        Picker("Aggregation", selection: $draft.aggregation) {
-                            ForEach(draft.query.aggregations, id: \.self) { aggregation in
-                                Text(aggregation.rawValue).tag(aggregation)
-                            }
-                        }
-                        .pickerStyle(.menu)
-                    } else {
-                        Text(draft.aggregation.rawValue)
-                            .font(ObserveTypography.code)
-                            .foregroundStyle(ObserveColors.textPrimary)
-                    }
-                }
-
-                Divider().overlay(ObserveColors.borderSubtle)
-
-                parameterRow(label: "Severity") {
-                    Picker("Severity", selection: $draft.severity) {
-                        ForEach(MetricAlertDraftSeverity.allCases, id: \.self) { severity in
-                            Text(severity.rawValue).tag(severity)
-                        }
-                    }
-                    .pickerStyle(.segmented)
-                    .frame(maxWidth: 210)
-                }
-
-                Divider().overlay(ObserveColors.borderSubtle)
-
-                parameterRow(label: "Condition") {
-                    conditionEditor
-                }
-
-                Divider().overlay(ObserveColors.borderSubtle)
-
-                parameterRow(label: "For duration") {
-                    Picker("For", selection: $draft.forDuration) {
-                        ForEach(Self.forDurationOptions, id: \.self) { option in
-                            Text(option).tag(option)
-                        }
-                    }
-                    .pickerStyle(.menu)
-                }
-            }
-            .padding(ObserveSpacing.md)
-            .background(ObserveColors.surfaceCard)
-            .overlay(
-                RoundedRectangle(cornerRadius: ObserveRadius.lg, style: .continuous)
-                    .stroke(ObserveColors.borderDefault, lineWidth: 1)
-            )
-            .clipShape(RoundedRectangle(cornerRadius: ObserveRadius.lg, style: .continuous))
-        }
-    }
-}
-
-extension MetricAlertDraftSheet {
-    private var conditionEditor: some View {
-        HStack(spacing: ObserveSpacing.sm) {
-            Picker("Operator", selection: $draft.comparisonOperator) {
-                ForEach(MetricAlertDraftOperator.allCases, id: \.self) { comparisonOperator in
-                    Text(comparisonOperator.rawValue).tag(comparisonOperator)
-                }
-            }
-            .pickerStyle(.menu)
-
-            TextField("Threshold", text: $thresholdText)
-                .font(ObserveTypography.code)
-                .foregroundStyle(ObserveColors.textPrimary)
-                .keyboardType(.decimalPad)
-                .multilineTextAlignment(.trailing)
-                .frame(width: 88)
-                .padding(.horizontal, ObserveSpacing.sm)
-                .padding(.vertical, ObserveSpacing.xs)
-                .background(ObserveColors.surfaceControl)
-                .clipShape(RoundedRectangle(cornerRadius: ObserveRadius.sm, style: .continuous))
-                .onChange(of: thresholdText) { _, newValue in
-                    let trimmed = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
-                    if let parsed = Double(trimmed), parsed.isFinite {
-                        draft.threshold = parsed
-                    }
-                }
+        .scrollDismissesKeyboard(.interactively)
+        .safeAreaInset(edge: .bottom) {
+            actionBar
         }
     }
 
-    private var yamlPreviewCard: some View {
-        VStack(alignment: .leading, spacing: ObserveSpacing.sm) {
-            Text("ALERTS.YAML DRAFT")
-                .font(ObserveTypography.sectionHeader)
-                .tracking(ObserveTypography.sectionHeaderTracking)
-                .foregroundStyle(ObserveColors.textTertiary)
+    var conditionSummary: String {
+        "\(draft.aggregation.rawValue.uppercased()) \(draft.comparisonOperator.displayName.lowercased()) "
+            + "\(Self.formatThreshold(draft.threshold)) for "
+            + (draft.forDuration == "0s" ? "one evaluation" : Self.durationLabel(draft.forDuration))
+    }
 
-            ScrollView(.horizontal, showsIndicators: false) {
-                Text(draft.yamlSnippet)
-                    .font(ObserveTypography.code)
-                    .foregroundStyle(ObserveColors.textPrimary)
-                    .textSelection(.enabled)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+    var filterSummary: String {
+        draft.query.whereFilters.keys.sorted().compactMap { key in
+            draft.query.whereFilters[key].map { "\(key)=\($0)" }
+        }.joined(separator: ", ")
+    }
+
+    var canSubmit: Bool {
+        !isSubmitting
+            && !isLoadingDestinations
+            && destinationErrorMessage == nil
+            && selectedDestination != nil
+            && !draft.ruleID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && Double(thresholdText.trimmingCharacters(in: .whitespacesAndNewlines))?.isFinite == true
+    }
+
+    func loadDestinations() async {
+        isLoadingDestinations = true
+        destinationErrorMessage = nil
+        do {
+            let loaded = try await alertRuleService.listAlertDestinations()
+            destinations = loaded.sorted { lhs, rhs in
+                if lhs.isDefault != rhs.isDefault { return lhs.isDefault }
+                return lhs.name.localizedStandardCompare(rhs.name) == .orderedAscending
             }
-            .padding(ObserveSpacing.md)
-            .background(ObserveColors.surfaceRecessed)
-            .overlay(
-                RoundedRectangle(cornerRadius: ObserveRadius.md, style: .continuous)
-                    .stroke(ObserveColors.borderDefault, lineWidth: 1)
-            )
-            .clipShape(RoundedRectangle(cornerRadius: ObserveRadius.md, style: .continuous))
+            if selectedDestination == nil || !loaded.contains(where: { $0.name == selectedDestination }) {
+                selectedDestination = loaded.first(where: \.isDefault)?.name ?? loaded.first?.name
+            }
+        } catch let error as ObserveError {
+            handleAuthorizationError(error)
+            destinationErrorMessage = message(for: error)
+        } catch {
+            destinationErrorMessage = "Check your connection and try again."
+        }
+        isLoadingDestinations = false
+    }
+
+    func createAlert() async {
+        guard let selectedDestination else { return }
+        updateThreshold(thresholdText)
+        guard let request = draft.makeRequest(notificationDestination: selectedDestination) else {
+            submissionErrorMessage = "Check the threshold and timing values, then try again."
+            return
+        }
+
+        isSubmitting = true
+        submissionErrorMessage = nil
+        do {
+            creationResult = try await alertRuleService.createMetricAlert(request)
+        } catch let error as ObserveError {
+            handleAuthorizationError(error)
+            submissionErrorMessage = message(for: error)
+        } catch {
+            submissionErrorMessage = "The server couldn't create this alert. Check your connection and try again."
+        }
+        isSubmitting = false
+    }
+
+    private func handleAuthorizationError(_ error: ObserveError) {
+        if error.requiresReenrollment {
+            onReenrollmentRequired?(error)
         }
     }
 
-    private var cliCommandsCard: some View {
-        VStack(alignment: .leading, spacing: ObserveSpacing.xs) {
-            Text("APPLY FROM YOUR LAPTOP")
-                .font(ObserveTypography.sectionHeader)
-                .tracking(ObserveTypography.sectionHeaderTracking)
-                .foregroundStyle(ObserveColors.textTertiary)
-
-            VStack(alignment: .leading, spacing: ObserveSpacing.xs) {
-                Text(MetricAlertRuleDraft.validateCommand)
-                    .font(ObserveTypography.code)
-                    .foregroundStyle(ObserveColors.textSecondary)
-                Text(MetricAlertRuleDraft.submitCommand)
-                    .font(ObserveTypography.code)
-                    .foregroundStyle(ObserveColors.textPrimary)
-            }
-            .textSelection(.enabled)
-            .padding(ObserveSpacing.md)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(ObserveColors.surfaceCard)
-            .overlay(
-                RoundedRectangle(cornerRadius: ObserveRadius.md, style: .continuous)
-                    .stroke(ObserveColors.borderDefault, lineWidth: 1)
-            )
-            .clipShape(RoundedRectangle(cornerRadius: ObserveRadius.md, style: .continuous))
+    private func message(for error: ObserveError) -> String {
+        switch error {
+        case .unauthorized(let statusCode, _) where statusCode == 403:
+            return "This device doesn't have permission to manage alerts. Re-enrol it with alert management enabled."
+        default:
+            return error.presentationGuidance(context: .authenticatedRequest).message
         }
     }
 
-    private var actionBar: some View {
-        HStack(spacing: ObserveSpacing.sm) {
-            Button {
-                UIPasteboard.general.string = draft.yamlSnippet
-                didCopyYAML = true
-            } label: {
-                Label(
-                    didCopyYAML ? "Copied YAML" : "Copy YAML",
-                    systemImage: didCopyYAML ? "checkmark" : "doc.on.doc"
-                )
-                .font(ObserveTypography.bodySemibold)
-                .foregroundStyle(ObserveColors.textOnAccent)
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, ObserveSpacing.md)
-                .background(ObserveColors.accent)
-                .clipShape(RoundedRectangle(cornerRadius: ObserveRadius.md, style: .continuous))
-            }
-            .buttonStyle(.plain)
-
-            ShareLink(
-                item: draft.yamlSnippet,
-                subject: Text("Observe alert draft: \(draft.ruleID)")
-            ) {
-                Label("Share", systemImage: "square.and.arrow.up")
-                    .font(ObserveTypography.bodySemibold)
-                    .foregroundStyle(ObserveColors.textPrimary)
-                    .padding(.horizontal, ObserveSpacing.lg)
-                    .padding(.vertical, ObserveSpacing.md)
-                    .background(ObserveColors.surfaceControl)
-                    .overlay(
-                        RoundedRectangle(cornerRadius: ObserveRadius.md, style: .continuous)
-                            .stroke(ObserveColors.borderStrong, lineWidth: 1)
-                    )
-                    .clipShape(RoundedRectangle(cornerRadius: ObserveRadius.md, style: .continuous))
-            }
-            .buttonStyle(.plain)
-        }
-        .padding(.horizontal, ObserveSpacing.xl)
-        .padding(.vertical, ObserveSpacing.md)
-        .background(ObserveColors.backgroundSecondary)
-        .overlay(alignment: .top) {
-            Divider().overlay(ObserveColors.borderSubtle)
+    func updateThreshold(_ rawValue: String) {
+        let trimmed = rawValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let parsed = Double(trimmed), parsed.isFinite {
+            draft.threshold = parsed
         }
     }
 
-    private func parameterRow<Content: View>(
-        label: String,
-        @ViewBuilder content: () -> Content
-    ) -> some View {
-        HStack(spacing: ObserveSpacing.sm) {
-            Text(label)
-                .font(ObserveTypography.bodySecondary)
-                .foregroundStyle(ObserveColors.textSecondary)
-            Spacer(minLength: ObserveSpacing.sm)
-            content()
+    func successMessage(result: AlertRuleCreationResult) -> String {
+        let ruleID = MetricAlertRuleDraft.sanitizeIdentifier(draft.ruleID, fallback: "metric-alert")
+        if result.updatedRuleIDs.contains(ruleID) {
+            return "Your alert was updated and is already being evaluated."
         }
+        return "Your alert is live and will be evaluated on the next cycle."
+    }
+
+    static func destinationLabel(_ destination: AlertDestination) -> String {
+        if destination.isDefault {
+            return "Default · \(destination.type.capitalized)"
+        }
+        return destination.name
+    }
+
+    static func durationLabel(_ value: String) -> String {
+        guard let suffix = value.last, let amount = Int(value.dropLast()) else { return value }
+        let unit: String
+        switch suffix {
+        case "s": unit = amount == 1 ? "second" : "seconds"
+        case "m": unit = amount == 1 ? "minute" : "minutes"
+        case "h": unit = amount == 1 ? "hour" : "hours"
+        case "d": unit = amount == 1 ? "day" : "days"
+        default: return value
+        }
+        return "\(amount) \(unit)"
+    }
+
+    static func formatThreshold(_ value: Double) -> String {
+        guard value.isFinite else { return "" }
+        if abs(value.rounded() - value) < 1e-9 {
+            return String(format: "%.0f", value)
+        }
+        return String(format: "%.2f", value)
+            .replacingOccurrences(of: #"0+$"#, with: "", options: .regularExpression)
+            .replacingOccurrences(of: #"\.$"#, with: "", options: .regularExpression)
     }
 }

@@ -58,8 +58,7 @@ public enum PendingEnrollmentDeepLink: Sendable, Equatable, CustomStringConverti
 public enum EnrollmentCapabilities: Sendable {
     /// Explicit actions an enrolled mobile device is NOT permitted to perform.
     public static let deniedCapabilities: [String] = [
-        "Change alert rules or server config",
-        "Manage server administration or ingest config",
+        "Manage server administration or ingest config"
     ]
 
     /// Maps a granted ``DeviceGrant`` to its user-facing description matching the mockups.
@@ -71,6 +70,8 @@ public enum EnrollmentCapabilities: Sendable {
             return "Resolve and ignore issues"
         case .alertPush:
             return "Receive alert pushes for firing rules"
+        case .alertRules:
+            return "Create and update alert rules"
         case .custom(let rawValue):
             return "Custom access: \(rawValue)"
         }
@@ -103,7 +104,11 @@ public struct EnrolledServerSummary: Sendable, Hashable, CustomStringConvertible
     }
 
     public var deniedCapabilityDescriptions: [String] {
-        EnrollmentCapabilities.deniedCapabilities
+        var capabilities = EnrollmentCapabilities.deniedCapabilities
+        if !grants.contains(.alertRules) {
+            capabilities.append("Create and update alert rules")
+        }
+        return capabilities
     }
 
     public var description: String {

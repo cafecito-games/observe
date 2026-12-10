@@ -8,6 +8,7 @@ import ObserveKit
 /// ``ObserveServiceContainer`` view for injecting into stores and app shells.
 public struct FakeObserveServices: Sendable {
     public let alerts: FakeAlertService
+    public let alertRules: FakeAlertRuleService
     public let issues: FakeIssueService
     public let logs: FakeLogService
     public let metrics: FakeMetricService
@@ -21,6 +22,7 @@ public struct FakeObserveServices: Sendable {
 
     public init(
         alerts: FakeAlertService = FakeAlertService(),
+        alertRules: FakeAlertRuleService = FakeAlertRuleService(),
         issues: FakeIssueService = FakeIssueService(),
         logs: FakeLogService = FakeLogService(),
         metrics: FakeMetricService = FakeMetricService(),
@@ -33,6 +35,7 @@ public struct FakeObserveServices: Sendable {
         github: FakeGitHubIntegrationService = FakeGitHubIntegrationService()
     ) {
         self.alerts = alerts
+        self.alertRules = alertRules
         self.issues = issues
         self.logs = logs
         self.metrics = metrics
@@ -49,6 +52,7 @@ public struct FakeObserveServices: Sendable {
     public static func populated(delay: FakeDelay = .none) throws -> FakeObserveServices {
         FakeObserveServices(
             alerts: try .populated(delay: delay),
+            alertRules: FakeAlertRuleService(),
             issues: try .populated(delay: delay),
             logs: try .populated(delay: delay),
             metrics: try .populated(delay: delay),
@@ -66,6 +70,7 @@ public struct FakeObserveServices: Sendable {
     public static func empty(delay: FakeDelay = .none) throws -> FakeObserveServices {
         FakeObserveServices(
             alerts: try .empty(delay: delay),
+            alertRules: FakeAlertRuleService(),
             issues: try .empty(delay: delay),
             logs: try .empty(delay: delay),
             metrics: try .empty(delay: delay),
@@ -83,6 +88,7 @@ public struct FakeObserveServices: Sendable {
     public static func failing(with error: ObserveError, delay: FakeDelay = .none) -> FakeObserveServices {
         FakeObserveServices(
             alerts: .failing(with: error, delay: delay),
+            alertRules: .failing(with: error),
             issues: .failing(with: error, delay: delay),
             logs: .failing(with: error, delay: delay),
             metrics: .failing(with: error, delay: delay),
@@ -100,6 +106,7 @@ public struct FakeObserveServices: Sendable {
     public var container: ObserveServiceContainer {
         ObserveServiceContainer(
             alerts: alerts,
+            alertRules: alertRules,
             issues: issues,
             logs: logs,
             metrics: metrics,
@@ -116,6 +123,7 @@ public struct FakeObserveServices: Sendable {
     /// Applies the same controllable delay strategy across all fakes.
     public func setDelay(_ delay: FakeDelay) {
         alerts.setDelay(delay)
+        alertRules.setDelay(delay)
         issues.setDelay(delay)
         logs.setDelay(delay)
         metrics.setDelay(delay)
@@ -131,6 +139,7 @@ public struct FakeObserveServices: Sendable {
     /// Clears recorded call histories on all fakes.
     public func resetRecordedCalls() {
         alerts.resetRecordedCalls()
+        alertRules.resetRecordedCalls()
         issues.resetRecordedCalls()
         logs.resetRecordedCalls()
         metrics.resetRecordedCalls()

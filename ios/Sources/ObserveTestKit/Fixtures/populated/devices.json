@@ -6,7 +6,8 @@
       "grants": [
         "query",
         "issue-status",
-        "alert-push"
+        "alert-push",
+        "alert-rules"
       ],
       "created_at": "2026-12-08T15:25:16.202755Z"
     }
