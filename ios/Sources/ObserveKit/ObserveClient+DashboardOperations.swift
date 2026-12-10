@@ -70,7 +70,7 @@ extension ObserveClient {
         }
     }
 
-    private func collectBoundedDashboardResponseBody(
+    internal func collectBoundedDashboardResponseBody(
         _ responseBody: HTTPBody?,
         maxBytes: Int
     ) async throws -> Data {

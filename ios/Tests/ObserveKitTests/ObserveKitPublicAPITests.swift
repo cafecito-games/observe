@@ -145,6 +145,41 @@ struct ObserveKitPublicAPITests {
         Self.requireSendable(LiveDashboardService.self)
     }
 
+    @Test("Dashboard formula and write models are public and Sendable")
+    func dashboardFormulaAndWriteModelsArePublicAndSendable() {
+        Self.requireSendable(DashboardNameValidator.self)
+        Self.requireSendable(DashboardSubmissionIntent.self)
+        Self.requireSendable(DashboardWidgetChange.self)
+        Self.requireSendable(DashboardDiff.self)
+        Self.requireSendable(DashboardSubmissionOutcome.self)
+        Self.requireSendable(DashboardDeleteConfirmation.self)
+        Self.requireSendable(DashboardValidationFinding.self)
+        Self.requireSendable(DashboardConflictMetadata.self)
+        Self.requireSendable(DashboardValidationFailure.self)
+        Self.requireSendable(DashboardFormulaOperator.self)
+        Self.requireSendable(DashboardFormulaSpan.self)
+        Self.requireSendable(DashboardFormulaIdentifierReference.self)
+        Self.requireSendable(DashboardFormulaExpression.self)
+        Self.requireSendable(DashboardFormulaDiagnosticSource.self)
+        Self.requireSendable(DashboardFormulaDiagnosticKind.self)
+        Self.requireSendable(DashboardFormulaDiagnostic.self)
+        Self.requireSendable(DashboardFormulaReservedNames.self)
+        Self.requireSendable(DashboardFormulaParser.self)
+        Self.requireSendable(DashboardFormulaFolder.self)
+        Self.requireSendable(DashboardFormulaSymbols.self)
+        Self.requireSendable(DashboardFormulaReferenceIssueKind.self)
+        Self.requireSendable(DashboardFormulaReferenceIssue.self)
+        Self.requireSendable(DashboardFormulaClassifiedReferences.self)
+        Self.requireSendable(DashboardFormulaReferenceGraph.self)
+        Self.requireSendable(DashboardFormulaSymbolKind.self)
+        Self.requireSendable(DashboardFormulaCompletionCandidate.self)
+        Self.requireSendable(DashboardFormulaAnalysis.self)
+        Self.requireSendable(DashboardBoardFormulaReport.self)
+        Self.requireSendable(DashboardFormulaLinter.self)
+        Self.requireSendable(DashboardFormulaLiveAnalyzer.self)
+        Self.requireSendable(DashboardFormulaLiveAnalyzer.Snapshot.self)
+    }
+
     @Test("EnrollmentClaim redacts full bearer token in description and debugDescription")
     func enrollmentClaimRedactsSecretToken() {
         let secretToken = "obs_dev_super_secret_token_value_123456"

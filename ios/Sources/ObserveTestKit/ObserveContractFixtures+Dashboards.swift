@@ -7,6 +7,7 @@ import ObserveKit
 extension ObserveContractFixtures {
     /// Complete list of committed dashboard contract fixture basenames under `DashboardFixtures/`.
     public static let dashboardFixtureNames: [String] = [
+        "formula_conformance_v1",
         "list_empty",
         "list_populated",
         "record_complete_v1",
@@ -15,6 +16,11 @@ extension ObserveContractFixtures {
         "record_unknown_fields",
         "record_unknown_widget",
     ]
+
+    /// Loads raw JSON bytes for the shared Go/Swift dashboard formula conformance corpus.
+    public static func rawFormulaConformanceData() throws -> Data {
+        try rawDashboardData(named: "formula_conformance_v1")
+    }
 
     /// Loads raw JSON bytes for a committed dashboard fixture under `DashboardFixtures/`.
     public static func rawDashboardData(named name: String) throws -> Data {

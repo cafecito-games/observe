@@ -120,17 +120,10 @@ internal final class PinnedURLSessionTransport: ClientTransport, Sendable {
     }
 
     internal static func isPinningFailureCandidate(_ error: any Error) -> Bool {
-        guard let urlError = error as? URLError else {
-            return false
-        }
+        guard let urlError = error as? URLError else { return false }
         switch urlError.code {
-        case .cancelled,
-            .secureConnectionFailed,
-            .serverCertificateHasBadDate,
-            .serverCertificateUntrusted,
-            .serverCertificateHasUnknownRoot,
-            .serverCertificateNotYetValid,
-            .clientCertificateRejected:
+        case .cancelled, .secureConnectionFailed, .serverCertificateHasBadDate, .serverCertificateUntrusted,
+            .serverCertificateHasUnknownRoot, .serverCertificateNotYetValid, .clientCertificateRejected:
             return true
         default:
             return false
@@ -141,22 +134,29 @@ internal final class PinnedURLSessionTransport: ClientTransport, Sendable {
 /// Transport middleware applying bearer authentication, error classification,
 /// and transient-only retry with exponential backoff + jitter.
 internal struct ObservePipelineTransport: ClientTransport, Sendable {
+    internal static let putDashboardDryRunOperationID = "putDashboardDryRun"
+
     private static let unauthenticatedOperations: Set<String> = [
         Operations.getHealthz.id,
         Operations.getReadyz.id,
         Operations.claimEnrollCode.id,
         "claimEnrollment",
     ]
-    /// Non-idempotent write operations that trigger external side effects (such as creating a
-    /// GitHub issue) and must never be automatically retried on 5xx/transport uncertainty.
+    private static let adminPreferredOperations: Set<String> = [
+        Operations.putDashboard.id, putDashboardDryRunOperationID, Operations.deleteDashboard.id,
+    ]
+    private static let dashboardReadOperations: Set<String> = [
+        Operations.listDashboards.id, Operations.getDashboard.id,
+    ]
     private static let nonRetryableOperations: Set<String> = [
-        Operations.createIssueGitHubIssue.id
+        Operations.createIssueGitHubIssue.id, Operations.putDashboard.id, Operations.deleteDashboard.id,
     ]
     private static let maxBufferedRequestBodyBytes = 1 << 20
     private static let maxErrorResponseBodyBytes = 64 * 1024
 
     private let underlying: any ClientTransport
     private let tokenStore: BearerTokenStore
+    private let adminTokenStore: BearerTokenStore
     private let retryPolicy: ObserveRetryPolicy
     private let sleep: SleepFunction
     private let randomUnit: RandomUnitFunction
@@ -165,6 +165,7 @@ internal struct ObservePipelineTransport: ClientTransport, Sendable {
     internal init(
         underlying: any ClientTransport,
         tokenStore: BearerTokenStore,
+        adminTokenStore: BearerTokenStore = BearerTokenStore(initialToken: nil),
         retryPolicy: ObserveRetryPolicy,
         sleep: @escaping SleepFunction = { duration in try await Task.sleep(for: duration) },
         randomUnit: @escaping RandomUnitFunction = { Double.random(in: 0...1) },
@@ -172,6 +173,7 @@ internal struct ObservePipelineTransport: ClientTransport, Sendable {
     ) {
         self.underlying = underlying
         self.tokenStore = tokenStore
+        self.adminTokenStore = adminTokenStore
         self.retryPolicy = retryPolicy
         self.sleep = sleep
         self.randomUnit = randomUnit
@@ -292,7 +294,7 @@ internal struct ObservePipelineTransport: ClientTransport, Sendable {
     private func applyingBearerAuth(to request: HTTPRequest, operationID: String) -> HTTPRequest {
         guard !Self.unauthenticatedOperations.contains(operationID),
             request.headerFields[.authorization] == nil,
-            let token = tokenStore.currentToken
+            let token = resolvedBearerToken(for: operationID)
         else {
             return request
         }
@@ -302,12 +304,27 @@ internal struct ObservePipelineTransport: ClientTransport, Sendable {
         return authenticated
     }
 
+    private func resolvedBearerToken(for operationID: String) -> String? {
+        if Self.adminPreferredOperations.contains(operationID) {
+            return adminTokenStore.currentToken ?? tokenStore.currentToken
+        }
+        if Self.dashboardReadOperations.contains(operationID) {
+            return tokenStore.currentToken ?? adminTokenStore.currentToken
+        }
+        return tokenStore.currentToken
+    }
+
     private func shouldPassThrough(response: HTTPResponse, operationID: String) -> Bool {
         if (200..<300).contains(response.status.code) {
             return true
         }
         // GET /v1/readyz documents 503 with a typed ErrorModel payload.
         if operationID == Operations.getReadyz.id, response.status.code == 503 {
+            return true
+        }
+        let isDashboardPut =
+            operationID == Operations.putDashboard.id || operationID == Self.putDashboardDryRunOperationID
+        if isDashboardPut && (response.status.code == 409 || response.status.code == 422) {
             return true
         }
         return false
