@@ -516,6 +516,27 @@ func TestQueryTraceSummariesValidationAndBudgetsFailClosed(t *testing.T) {
 		require.ErrorIs(t, err, ErrQueryBudgetExceeded)
 		assert.Nil(t, page)
 		assert.Contains(t, err.Error(), "scanned transaction rows")
+
+		// A single trace ID with many rows in the window must also respect MaxTraceScanRows
+		// during candidate discovery (Phase 1) without scanning unbounded duplicate trace IDs.
+		singleTraceStore := openTestStore(t, func(cfg *config.StorageConfig) {
+			cfg.MaxTraceMaterializedTraces = 10
+			cfg.MaxTraceScanRows = 3
+		})
+		ingestTransactions(t, singleTraceStore,
+			makeTraceTransaction("s1", "trace-many", "1", "op", "http", "ok", base, base.Add(1*time.Second), "api", "", "", "", nil, nil),
+			makeTraceTransaction("s2", "trace-many", "1", "op", "http", "ok", base, base.Add(2*time.Second), "api", "", "", "", nil, nil),
+			makeTraceTransaction("s3", "trace-many", "1", "op", "http", "ok", base, base.Add(3*time.Second), "api", "", "", "", nil, nil),
+			makeTraceTransaction("s4", "trace-many", "1", "op", "http", "ok", base, base.Add(4*time.Second), "api", "", "", "", nil, nil),
+		)
+		page, err = singleTraceStore.QueryTraceSummaries(ctx, model.TraceSummaryQuery{
+			Project: "1",
+			From:    base.Add(-time.Minute),
+			To:      base.Add(time.Minute),
+		})
+		require.ErrorIs(t, err, ErrQueryBudgetExceeded)
+		assert.Nil(t, page)
+		assert.Contains(t, err.Error(), "scanned transaction rows")
 	})
 
 	t.Run("context cancellation returns promptly", func(t *testing.T) {
@@ -717,5 +738,29 @@ func TestQueryTraceSummariesLegacyFallbackAndCorruptEvidence(t *testing.T) {
 			To:      base.Add(time.Minute),
 		})
 		require.ErrorIs(t, err, ErrCorruptTransactionData)
+
+		// Negative stored ts_ns on a version-1 row fails closed instead of being aggregated.
+		negStore := openTestStore(t, nil)
+		goodRow := makeTraceTransaction(
+			"neg-good-1", "trace-neg-end", "1", "GET /good", "http.server", "ok",
+			base, base.Add(100*time.Millisecond), "api", "srv-1", "prod", "1.0.0", nil, nil,
+		)
+		badRow := makeTraceTransaction(
+			"neg-bad-2", "trace-neg-end", "1", "GET /bad", "http.server", "ok",
+			base, base.Add(200*time.Millisecond), "api", "srv-1", "prod", "1.0.0", nil, nil,
+		)
+		ingestTransactions(t, negStore, goodRow, badRow)
+		negWriteDB, err := negStore.getOrOpenWritePartition("2026-12-10")
+		require.NoError(t, err)
+		_, err = negWriteDB.Exec(`UPDATE transactions SET ts_ns = -1 WHERE event_id = ?`, badRow.EventID)
+		require.NoError(t, err)
+
+		_, err = negStore.QueryTraceSummaries(ctx, model.TraceSummaryQuery{
+			Project: "1",
+			From:    base.Add(-time.Minute),
+			To:      base.Add(time.Minute),
+		})
+		require.ErrorIs(t, err, ErrCorruptTransactionData)
+		assert.Contains(t, err.Error(), "negative end timestamp")
 	})
 }

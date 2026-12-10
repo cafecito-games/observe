@@ -532,7 +532,8 @@ func (s *Store) queryTraceSummariesWithOptions(
 		HasMore: false,
 	}
 
-	candidateIDs, err := s.discoverCandidateTraceIDs(ctx, normalized, options)
+	scannedRows := 0
+	candidateIDs, err := s.discoverCandidateTraceIDs(ctx, normalized, options, &scannedRows)
 	if err != nil {
 		return nil, err
 	}
@@ -540,7 +541,7 @@ func (s *Store) queryTraceSummariesWithOptions(
 		return emptyPage, nil
 	}
 
-	aggregates, err := s.loadTraceAggregates(ctx, normalized, candidateIDs, options)
+	aggregates, err := s.loadTraceAggregates(ctx, normalized, candidateIDs, options, &scannedRows)
 	if err != nil {
 		return nil, err
 	}
@@ -609,6 +610,7 @@ func (s *Store) discoverCandidateTraceIDs(
 	ctx context.Context,
 	query normalizedTraceSummaryQuery,
 	options traceQueryOptions,
+	scannedRows *int,
 ) ([]string, error) {
 	effectiveTo := query.to
 	if query.hasCursor {
@@ -646,20 +648,25 @@ func (s *Store) discoverCandidateTraceIDs(
 				args = append(args, query.cursor.LastActivityNS, query.cursor.LastActivityNS, query.cursor.TraceID)
 			}
 
-			querySQL := "SELECT DISTINCT trace_id FROM transactions WHERE " + strings.Join(conds, " AND ")
+			querySQL := "SELECT trace_id FROM transactions WHERE " + strings.Join(conds, " AND ")
 			rows, queryErr := db.QueryContext(ctx, querySQL, args...)
 			if queryErr != nil {
 				return queryErr
 			}
 			defer func() { _ = rows.Close() }()
 
-			scanned := 0
 			for rows.Next() {
-				scanned++
-				if scanned%queryCancellationCheckRows == 0 {
+				*scannedRows++
+				if *scannedRows%queryCancellationCheckRows == 0 {
 					if ctxErr := ctx.Err(); ctxErr != nil {
 						return ctxErr
 					}
+				}
+				if options.maxScanRows > 0 && *scannedRows > options.maxScanRows {
+					return fmt.Errorf(
+						"%w: trace query exceeded maximum of %d scanned transaction rows; narrow the time window or add filters",
+						ErrQueryBudgetExceeded, options.maxScanRows,
+					)
 				}
 				var traceID string
 				if scanErr := rows.Scan(&traceID); scanErr != nil {
@@ -701,6 +708,7 @@ func (s *Store) loadTraceAggregates(
 	query normalizedTraceSummaryQuery,
 	candidateIDs []string,
 	options traceQueryOptions,
+	scannedRows *int,
 ) (map[string]*traceAggregate, error) {
 	allDays, err := s.listPartitionDays()
 	if err != nil {
@@ -710,7 +718,6 @@ func (s *Store) loadTraceAggregates(
 	aggregates := make(map[string]*traceAggregate, len(candidateIDs))
 	legacyBudget := newLegacyTransactionDerivationBudget(options.maxLegacyRows, options.maxLegacyPayloadBytes)
 	needTags := len(query.tags) > 0
-	scannedRows := 0
 
 	for _, day := range allDays {
 		if ctxErr := ctx.Err(); ctxErr != nil {
@@ -737,7 +744,7 @@ func (s *Store) loadTraceAggregates(
 					query.searchLower,
 					needTags,
 					options.maxScanRows,
-					&scannedRows,
+					scannedRows,
 					legacyBudget,
 					aggregates,
 				)
@@ -863,6 +870,9 @@ func scanTraceBatchRows(
 			return scanErr
 		}
 
+		if endNS < 0 {
+			return corruptTransactionError(partitionDay, eventID, "negative end timestamp %d", endNS)
+		}
 		if spanCount < 0 {
 			return corruptTransactionError(partitionDay, eventID, "negative span_count %d", spanCount)
 		}
