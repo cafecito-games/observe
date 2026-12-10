@@ -211,20 +211,35 @@ public final class DashboardSessionController {
     // MARK: - Private Helpers
 
     private func resolveEffectiveAlertsState(for boardStore: DashboardStore?) -> Loadable<AlertsSnapshot> {
-        if let boardAlerts = boardStore?.alertsRequestState {
-            switch boardAlerts {
-            case .loaded,
-                .failed:
-                return boardAlerts
-            case .idle,
-                .loading:
-                if alertsEvidenceState.isLoaded {
-                    return alertsEvidenceState
-                }
-                return boardAlerts
-            }
+        if alertsEvidenceState.isLoading || alertsEvidenceState.isFailed {
+            return alertsEvidenceState
+        }
+        if let boardStore, let override = resolveBoardAlertsOverride(for: boardStore) {
+            return override
         }
         return alertsEvidenceState
+    }
+
+    private func resolveBoardAlertsOverride(for boardStore: DashboardStore) -> Loadable<AlertsSnapshot>? {
+        guard let boardEntry = boardStore.requestState(for: .alerts(CanonicalAlertRequest())) else {
+            return nil
+        }
+        if let refreshError = boardEntry.refreshError {
+            return .failed(refreshError)
+        }
+        guard let boardAlerts = boardStore.alertsRequestState else {
+            return nil
+        }
+        switch boardAlerts {
+        case .failed:
+            return boardAlerts
+        case .loaded:
+            return (boardStore.isVisible || alertsEvidenceState.isIdle) ? boardAlerts : nil
+        case .loading:
+            return (boardStore.isVisible && !alertsEvidenceState.isLoaded) ? boardAlerts : nil
+        case .idle:
+            return nil
+        }
     }
 
     private func loadAlertsEvidenceIfNeeded() async {

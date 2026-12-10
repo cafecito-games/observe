@@ -149,6 +149,45 @@ struct DashboardShellSessionLifecycleTests {
         #expect(session.catalogStore.entries.isEmpty)
     }
 
+    @Test("Failed or loading catalog alert refresh overrides stale cached board snapshot with unknown indicator")
+    @MainActor
+    func failedCatalogRefreshOverridesStaleCachedBoardSnapshot() async throws {
+        let harness = try ShellTestHarness()
+        defer { harness.cleanup() }
+        _ = try Self.enrollProd(in: harness)
+
+        harness.sessionFactory.setSessionConfigurator { _, fakes in
+            fakes.alerts.setResponse(.success(AlertsSnapshot(states: [], history: [])))
+        }
+
+        let shellStore = harness.makeShellStore()
+        let session = try #require(shellStore.dashboardSession)
+        let prodSession = try #require(harness.sessionFactory.recordedSessions.last)
+
+        await session.loadCatalogIfNeeded()
+        let onCallEntry = try #require(session.catalogStore.builtInOnCallEntry)
+        let boardStore = session.boardStore(for: .builtInOnCall)
+        await boardStore.refresh()
+        #expect(session.alertIndicator(for: onCallEntry) == .healthy)
+
+        // Simulate alerts failing on subsequent catalog refresh while old board store remains cached.
+        prodSession.fakes.alerts.setResponse(.failure(.unreachable(message: "alerts offline")))
+        await session.refreshCatalog()
+        #expect(session.alertIndicator(for: onCallEntry) == .unknown)
+
+        // When alerts recover with a firing rule, cached inactive board reflects the fresh firing state.
+        let firing = AlertState(
+            ruleID: "payments/error-spike",
+            status: .firing,
+            severity: .critical,
+            since: Self.referenceDate.addingTimeInterval(-60),
+            lastEvaluatedAt: Self.referenceDate
+        )
+        prodSession.fakes.alerts.setResponse(.success(AlertsSnapshot(states: [firing], history: [])))
+        await session.refreshCatalog()
+        #expect(session.alertIndicator(for: onCallEntry) == .firing(count: 1))
+    }
+
     @MainActor
     private static func enrollProd(in harness: ShellTestHarness) throws -> String {
         try harness.enrollServer(

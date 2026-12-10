@@ -132,6 +132,18 @@ struct DashboardShellNavigationTests {
 
         router.reconcileDashboardNavigation(from: .regularSplitView, to: .compactTabs)
         #expect(router.dashboardsPath == [.board(checkoutID)])
+
+        // Rotating compact -> regular -> compact while on an Explore tab preserves the board route.
+        router.selectedTab = .issues
+        router.reconcileDashboardNavigation(from: .compactTabs, to: .regularSplitView)
+        #expect(router.selectedTab == .issues)
+        #expect(router.selectedDashboardID == checkoutID)
+        #expect(router.dashboardsPath.isEmpty)
+
+        router.reconcileDashboardNavigation(from: .regularSplitView, to: .compactTabs)
+        #expect(router.selectedTab == .issues)
+        #expect(router.selectedDashboardID == checkoutID)
+        #expect(router.dashboardsPath == [.board(checkoutID)])
     }
 
     @Test("DashboardNavigationActions routes widget taps across stacks and Back returns to same board state")

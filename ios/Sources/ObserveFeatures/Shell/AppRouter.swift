@@ -173,7 +173,7 @@ public final class AppRouter {
             }
             if !dashboardsPath.isEmpty {
                 dashboardsPath.insert(.board(selectedDashboardID), at: 0)
-            } else if selectedTab == .dashboards {
+            } else {
                 dashboardsPath = [.board(selectedDashboardID)]
             }
         }
