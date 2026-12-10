@@ -66,13 +66,9 @@ public struct ObserveMainShellView: View {
                 .sheet(
                     isPresented: $pushCoordinator.isPresentingPermissionPrompt,
                     onDismiss: {
-                        if pushCoordinator.canRequestPermission {
-                            pushCoordinator.dismissPermissionPrompt()
-                        }
+                        if pushCoordinator.canRequestPermission { pushCoordinator.dismissPermissionPrompt() }
                     },
-                    content: {
-                        PushPermissionPromptView(coordinator: pushCoordinator)
-                    }
+                    content: { PushPermissionPromptView(coordinator: pushCoordinator) }
                 )
         )
         .background(
@@ -97,9 +93,7 @@ public struct ObserveMainShellView: View {
                                 store: gitHubStore,
                                 activeServerName: shellStore.activeServer?.displayName,
                                 serverURL: shellStore.activeServer?.baseURL,
-                                onDismiss: {
-                                    shellStore.dismissGitHubSettings()
-                                }
+                                onDismiss: { shellStore.dismissGitHubSettings() }
                             )
                             .id(shellStore.gitHubSettingsPresentationID)
                         }
@@ -121,8 +115,9 @@ public struct ObserveMainShellView: View {
 }
 
 @MainActor
-private struct ObserveAdaptiveShellContentView: View {
+internal struct ObserveAdaptiveShellContentView: View {
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.scenePhase) private var scenePhase
     @Environment(\.openURL) private var openURL
 
     let context: ObserveShellContext
@@ -130,9 +125,14 @@ private struct ObserveAdaptiveShellContentView: View {
     let screenRegistry: ObserveShellScreenRegistry
 
     @State private var lastLayoutMode: ObserveShellLayoutMode?
+    @State private var splitViewVisibility: NavigationSplitViewVisibility = .automatic
 
     private var layoutMode: ObserveShellLayoutMode {
         ObserveShellLayoutMode.resolve(horizontalSizeClass: horizontalSizeClass)
+    }
+
+    private var editSceneController: DashboardEditSceneController {
+        context.dashboardSession.editSceneController
     }
 
     var body: some View {
@@ -144,8 +144,19 @@ private struct ObserveAdaptiveShellContentView: View {
             }
             .onChange(of: layoutMode) { _, nextMode in
                 reconcileLayoutMode(to: nextMode)
+                let widthMode: DashboardLayoutWidthMode =
+                    nextMode == .regularSplitView ? .regular : .compact
+                editSceneController.handleWidthModeChange(widthMode)
                 if nextMode == .compactTabs {
                     glanceController.handleWidthModeChange(.compact)
+                }
+            }
+            .onChange(of: scenePhase) { _, newPhase in
+                editSceneController.handleScenePhaseChange(newPhase)
+            }
+            .onChange(of: editSceneController.restoredSidebarVisibility) { _, restored in
+                if let restored {
+                    splitViewVisibility = restored
                 }
             }
             .onChange(of: router.selectedDashboardID) { _, nextBoardID in
@@ -187,6 +198,13 @@ private struct ObserveAdaptiveShellContentView: View {
                     }
                 )
             }
+            .modifier(
+                ObserveDashboardLifecycleModalsModifier(
+                    context: context,
+                    router: router,
+                    splitViewVisibility: splitViewVisibility
+                )
+            )
     }
 
     @ViewBuilder
@@ -205,27 +223,58 @@ private struct ObserveAdaptiveShellContentView: View {
     }
 
     private var compactTabShell: some View {
-        TabView(selection: $router.selectedTab) {
-            ForEach(ObserveTab.allCases) { tab in
-                tabStack(for: tab)
-                    .tabItem {
-                        Label(tab.title, systemImage: tab.systemImage)
+        ZStack {
+            TabView(selection: $router.selectedTab) {
+                ForEach(ObserveTab.allCases) { tab in
+                    tabStack(for: tab)
+                        .tabItem {
+                            Label(tab.title, systemImage: tab.systemImage)
+                        }
+                        .tag(tab)
+                }
+            }
+            .tint(ObserveColors.accent)
+
+            if editSceneController.isCompactWidthPaused, let editContext = editSceneController.activeContext {
+                DashboardCompactWidthPauseView(
+                    title: editContext.session.draft.title,
+                    isDirty: editContext.session.isDirty,
+                    canSaveLocal: editContext.canCommitLocally,
+                    onSaveLocal: {
+                        editSceneController.chooseSaveLocalAndExit()
+                    },
+                    onDiscardAndView: {
+                        editSceneController.chooseDiscardAndExit()
                     }
-                    .tag(tab)
+                )
             }
         }
-        .tint(ObserveColors.accent)
     }
 
     private var regularSplitViewShell: some View {
-        NavigationSplitView {
-            DashboardSidebarView(
-                context: context,
-                selection: splitViewSelection
-            )
+        NavigationSplitView(columnVisibility: $splitViewVisibility) {
+            if let editContext = editSceneController.activeContext {
+                DashboardWidgetPaletteView(controller: editContext.canvasController)
+                    .navigationTitle("Widgets")
+                    .navigationBarTitleDisplayMode(.inline)
+            } else {
+                DashboardSidebarView(
+                    context: context,
+                    selection: splitViewSelection,
+                    sidebarVisibility: splitViewVisibility
+                )
+            }
         } detail: {
-            regularDetailStack
-                .id(router.selectedTab)
+            if let editContext = editSceneController.activeContext {
+                DashboardEditWorkspaceView(
+                    sceneController: editSceneController,
+                    context: editContext,
+                    shellContext: context
+                )
+            } else {
+                regularDetailStack
+                    .id(router.selectedTab)
+            }
         }
         .tint(ObserveColors.accent)
     }
@@ -309,43 +358,6 @@ private struct ObserveAdaptiveShellContentView: View {
     private var serverSwitcherToolbarItem: some ToolbarContent {
         ToolbarItem(placement: .topBarTrailing) {
             ObserveServerSwitcherView(shellStore: context.shellStore)
-        }
-    }
-
-    private func dashboardsDestination(for route: DashboardRoute) -> AnyView {
-        switch route {
-        case .board(let boardID):
-            return screenRegistry.makeDashboardViewer(boardID, context)
-        case .alertDetail(let ruleID, let timeRange):
-            return screenRegistry.makeAlertDetail(ruleID, timeRange, context)
-        }
-    }
-
-    private func issuesDestination(for route: IssuesRoute) -> AnyView {
-        switch route {
-        case .issueDetail(let groupID, let timeRange):
-            return screenRegistry.makeIssueDetail(groupID, timeRange, context)
-        }
-    }
-
-    private func logsDestination(for route: LogsRoute) -> AnyView {
-        switch route {
-        case .scoped(let scope):
-            return screenRegistry.makeScopedLogs(scope, context)
-        }
-    }
-
-    private func metricsDestination(for route: MetricsRoute) -> AnyView {
-        switch route {
-        case .query(let metricName, let timeRange):
-            return screenRegistry.makeMetricsQuery(metricName, timeRange, context)
-        }
-    }
-
-    private func tracesDestination(for route: TracesRoute) -> AnyView {
-        switch route {
-        case .traceDetail(let traceID, let timeRange):
-            return screenRegistry.makeTraceDetail(traceID, timeRange, context)
         }
     }
 }

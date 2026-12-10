@@ -24,6 +24,7 @@ public struct DashboardViewerView: View {
     public let rendererRegistry: DashboardWidgetRendererRegistry
     public let navigation: DashboardNavigationActions
     private let onEnterGlance: (() -> Void)?
+    private let onEnterEdit: (() -> Void)?
     private let onReenroll: ((ObserveError) -> Void)?
 
     public init(
@@ -32,6 +33,7 @@ public struct DashboardViewerView: View {
         rendererRegistry: DashboardWidgetRendererRegistry = .empty,
         navigation: DashboardNavigationActions = DashboardNavigationActions(),
         onEnterGlance: (() -> Void)? = nil,
+        onEnterEdit: (() -> Void)? = nil,
         onReenroll: ((ObserveError) -> Void)? = nil
     ) {
         self.store = store
@@ -39,6 +41,7 @@ public struct DashboardViewerView: View {
         self.rendererRegistry = rendererRegistry
         self.navigation = navigation
         self.onEnterGlance = onEnterGlance
+        self.onEnterEdit = onEnterEdit
         self.onReenroll = onReenroll
     }
 
@@ -112,6 +115,7 @@ public struct DashboardViewerView: View {
                     widthMode: widthMode,
                     serverURL: serverURL,
                     onEnterGlance: onEnterGlance,
+                    onEnterEdit: widthMode == .regular ? onEnterEdit : nil,
                     onReenroll: onReenroll
                 )
 

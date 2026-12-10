@@ -88,6 +88,78 @@ extension DashboardCatalogStore {
         }
     }
 
+    // MARK: - Published Record Adoption & Removal (Stage 4 Commit & Lifecycle)
+
+    /// Atomically adopts a freshly refetched published ``DashboardRecord`` into the merged catalog
+    /// without altering any local or built-in catalog entries.
+    ///
+    /// Fails closed if `record.name != record.document.dashboard`.
+    @discardableResult
+    public func adoptPublishedRecord(_ record: DashboardRecord) -> Bool {
+        guard record.name == record.document.dashboard else {
+            return false
+        }
+        let summary = DashboardSummary(
+            name: record.name,
+            title: record.document.title,
+            project: record.document.project,
+            revision: record.revision,
+            updatedAt: record.updatedAt,
+            updatedBy: record.updatedBy,
+            widgetCount: record.document.widgetCount
+        )
+        perEntryHydrationGeneration[record.name, default: 0] &+= 1
+        activeEntryHydrationTasks.removeValue(forKey: record.name)?.cancel()
+        latestPublishedSummaries[record.name] = summary
+        let cacheKey = PublishedDocumentCacheKey(name: record.name, revision: record.revision)
+        publishedRecordCache[cacheKey] = record
+        publishedEntryStates[record.name] = PublishedEntryState(
+            summary: summary,
+            lastGoodRecord: record,
+            isHydrating: false,
+            hydrationError: nil
+        )
+        let orderedSummaries = latestPublishedSummaries.values.sorted { lhs, rhs in
+            let titleOrder = lhs.title.localizedCaseInsensitiveCompare(rhs.title)
+            if titleOrder != .orderedSame {
+                return titleOrder == .orderedAscending
+            }
+            return lhs.name < rhs.name
+        }
+        publishedListState = .loaded(orderedSummaries)
+        publishedRefreshError = nil
+        if ensureLocalRepositoryOpen(), !hasLoadedLocalRecords {
+            try? loadLocalRecordsFromRepository()
+        }
+        rebuildAndPublishCatalog()
+        return true
+    }
+
+    /// Removes only the `.published` catalog entry named `dashboardName`, leaving any same-name
+    /// `.local` or `.builtIn` entries untouched.
+    public func removePublishedEntry(named dashboardName: String) {
+        perEntryHydrationGeneration[dashboardName, default: 0] &+= 1
+        activeEntryHydrationTasks.removeValue(forKey: dashboardName)?.cancel()
+        latestPublishedSummaries.removeValue(forKey: dashboardName)
+        publishedEntryStates.removeValue(forKey: dashboardName)
+        publishedRecordCache = publishedRecordCache.filter { key, _ in
+            key.name != dashboardName
+        }
+        if publishedListState.isLoaded {
+            let orderedSummaries = latestPublishedSummaries.values.sorted { lhs, rhs in
+                let titleOrder = lhs.title.localizedCaseInsensitiveCompare(rhs.title)
+                if titleOrder != .orderedSame {
+                    return titleOrder == .orderedAscending
+                }
+                return lhs.name < rhs.name
+            }
+            publishedListState = .loaded(orderedSummaries)
+        }
+        if !publishedListState.isFailed {
+            rebuildAndPublishCatalog()
+        }
+    }
+
     // MARK: - Internal Storage & Task Helpers
 
     internal func requireOpenLocalRepository() throws -> any LocalDashboardRepository {

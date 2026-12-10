@@ -36,6 +36,8 @@ public struct DashboardInspectorPanelView: View {
     public let onMoveUnsupportedWidget: ((UUID) -> Void)?
     public let onDuplicateUnsupportedWidget: ((UUID) -> Void)?
     public let onDeleteUnsupportedWidget: ((UUID) -> Void)?
+    public let onUncommittedErrorChanged: ((DashboardEditSelection, String?) -> Void)?
+    public let onCopyYAML: (() -> Void)?
 
     @State internal var boardTab: DashboardBoardInspectorTab = .board
     @State internal var uncommittedWidgetError: String?
@@ -48,7 +50,9 @@ public struct DashboardInspectorPanelView: View {
         onResizeWidget: ((UUID) -> Void)? = nil,
         onMoveUnsupportedWidget: ((UUID) -> Void)? = nil,
         onDuplicateUnsupportedWidget: ((UUID) -> Void)? = nil,
-        onDeleteUnsupportedWidget: ((UUID) -> Void)? = nil
+        onDeleteUnsupportedWidget: ((UUID) -> Void)? = nil,
+        onUncommittedErrorChanged: ((DashboardEditSelection, String?) -> Void)? = nil,
+        onCopyYAML: (() -> Void)? = nil
     ) {
         self.session = session
         self.findingNavigator = findingNavigator
@@ -58,6 +62,8 @@ public struct DashboardInspectorPanelView: View {
         self.onMoveUnsupportedWidget = onMoveUnsupportedWidget
         self.onDuplicateUnsupportedWidget = onDuplicateUnsupportedWidget
         self.onDeleteUnsupportedWidget = onDeleteUnsupportedWidget
+        self.onUncommittedErrorChanged = onUncommittedErrorChanged
+        self.onCopyYAML = onCopyYAML
     }
 
     public var body: some View {
@@ -79,8 +85,11 @@ public struct DashboardInspectorPanelView: View {
             syncBoardTabFromSelection()
             schedulePreviewIfNeeded()
         }
-        .onChange(of: session.selection) { _, _ in
-            uncommittedWidgetError = nil
+        .onChange(of: session.selection) { oldSelection, _ in
+            if uncommittedWidgetError != nil {
+                uncommittedWidgetError = nil
+                onUncommittedErrorChanged?(oldSelection, nil)
+            }
             syncBoardTabFromSelection()
             schedulePreviewIfNeeded()
         }
@@ -177,9 +186,18 @@ public struct DashboardInspectorPanelView: View {
                     .fixedSize(horizontal: false, vertical: true)
 
                 if !current.isRepresentedByControl {
-                    Text("Raw field path: \(current.target.rawFieldKey)")
-                        .font(ObserveTypography.codeCompact)
-                        .foregroundStyle(ObserveColors.textSecondary)
+                    HStack(spacing: ObserveSpacing.xs) {
+                        Text("Raw field path: \(current.target.rawFieldKey)")
+                            .font(ObserveTypography.codeCompact)
+                            .foregroundStyle(ObserveColors.textSecondary)
+                        Spacer(minLength: 0)
+                        if let onCopyYAML {
+                            Button("Copy YAML", action: onCopyYAML)
+                                .font(ObserveTypography.captionSemibold)
+                                .buttonStyle(.bordered)
+                                .controlSize(.mini)
+                        }
+                    }
                 }
             }
         }
@@ -198,56 +216,41 @@ public struct DashboardInspectorPanelView: View {
     private var inspectorBody: some View {
         let serverDiags = findingNavigator.serverDiagnostics(for: session.selection)
         let focused = findingNavigator.focusedTarget
-
         switch session.selection {
         case .board:
             boardTabBody(focused: focused, serverDiags: serverDiags)
-        case .variable(let id):
-            if boardTab == .variables {
-                DashboardVariableInspectorView(
-                    session: session,
-                    selectedVariableID: id,
-                    focusedTarget: focused,
-                    serverDiagnostics: serverDiags,
-                    onSessionMutated: schedulePreviewIfNeeded
-                )
-            } else {
-                boardTabBody(focused: focused, serverDiags: serverDiags)
-            }
-        case .namedQuery(let id):
-            if boardTab == .queries {
-                DashboardNamedQueryInspectorView(
-                    session: session,
-                    selectedQueryID: id,
-                    focusedTarget: focused,
-                    serverDiagnostics: serverDiags,
-                    onSessionMutated: schedulePreviewIfNeeded
-                )
-            } else {
-                boardTabBody(focused: focused, serverDiags: serverDiags)
-            }
-        case .namedFormula(let id):
-            if boardTab == .formulas {
-                DashboardNamedFormulaInspectorView(
-                    session: session,
-                    selectedFormulaID: id,
-                    focusedTarget: focused,
-                    serverDiagnostics: serverDiags,
-                    onSessionMutated: schedulePreviewIfNeeded
-                )
-            } else {
-                boardTabBody(focused: focused, serverDiags: serverDiags)
-            }
+        case .variable(let id) where boardTab == .variables:
+            DashboardVariableInspectorView(
+                session: session,
+                selectedVariableID: id,
+                focusedTarget: focused,
+                serverDiagnostics: serverDiags,
+                onSessionMutated: schedulePreviewIfNeeded
+            )
+        case .namedQuery(let id) where boardTab == .queries:
+            DashboardNamedQueryInspectorView(
+                session: session,
+                selectedQueryID: id,
+                focusedTarget: focused,
+                serverDiagnostics: serverDiags,
+                onSessionMutated: schedulePreviewIfNeeded
+            )
+        case .namedFormula(let id) where boardTab == .formulas:
+            DashboardNamedFormulaInspectorView(
+                session: session,
+                selectedFormulaID: id,
+                focusedTarget: focused,
+                serverDiagnostics: serverDiags,
+                onSessionMutated: schedulePreviewIfNeeded
+            )
+        case .variable, .namedQuery, .namedFormula:
+            boardTabBody(focused: focused, serverDiags: serverDiags)
         case .widget(let widgetID):
             widgetInspectorBody(widgetID: widgetID, focused: focused, serverDiags: serverDiags)
         case .section(let sectionID):
-            if let section = session.section(id: sectionID) {
-                sectionSummaryCard(section)
-            }
+            if let section = session.section(id: sectionID) { sectionSummaryCard(section) }
         case .row(let rowID):
-            if let row = session.row(id: rowID) {
-                rowSummaryCard(row)
-            }
+            if let row = session.row(id: rowID) { rowSummaryCard(row) }
         }
     }
 }
@@ -270,6 +273,7 @@ extension DashboardInspectorPanelView {
                     onSessionMutated: schedulePreviewIfNeeded,
                     onUncommittedErrorChanged: { error in
                         uncommittedWidgetError = error
+                        onUncommittedErrorChanged?(.widget(widgetID), error)
                         schedulePreviewIfNeeded()
                     }
                 )
@@ -352,8 +356,7 @@ extension DashboardInspectorPanelView {
                     .textFieldStyle(.roundedBorder)
                     .accessibilityLabel("Section title")
             }
-            Toggle("Start collapsed", isOn: collapsedBinding)
-                .font(ObserveTypography.body)
+            Toggle("Start collapsed", isOn: collapsedBinding).font(ObserveTypography.body)
             DashboardInspectorUnknownFieldsBanner(keys: section.unknownFields.keys.sorted())
         }
     }
@@ -365,9 +368,7 @@ extension DashboardInspectorPanelView {
         )
         return DashboardInspectorSectionCard(title: "Row Layout") {
             Picker("Row Height", selection: heightBinding) {
-                ForEach(DashboardRowHeight.allCases, id: \.self) { height in
-                    Text(height.rawValue.capitalized).tag(height)
-                }
+                ForEach(DashboardRowHeight.allCases, id: \.self) { Text($0.rawValue.capitalized).tag($0) }
             }
             .pickerStyle(.segmented)
             .accessibilityLabel("Row height")

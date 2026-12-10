@@ -200,7 +200,7 @@ public struct DashboardHeaderPresentation: Sendable, Hashable {
     public let activeRangeOverride: TimeRange?
     public let isRefreshing: Bool
     public let showsGlanceAction: Bool
-    /// Always `false` in Stage 3 (read-only viewer).
+    /// `true` only on regular-width iPad when an Edit handler is supplied; always `false` on compact width.
     public let showsEditAction: Bool
     public let nonDestructiveError: ObserveError?
     public let isDocumentRefreshError: Bool
@@ -223,6 +223,7 @@ public struct DashboardHeaderPresentation: Sendable, Hashable {
         document: DashboardDocument,
         widthMode: DashboardLayoutWidthMode,
         hasGlanceAction: Bool,
+        hasEditAction: Bool = false,
         referenceDate: Date
     ) -> DashboardHeaderPresentation {
         let title = resolveTitle(document: document, catalogEntry: store.catalogEntry, boardID: store.boardID)
@@ -262,7 +263,7 @@ public struct DashboardHeaderPresentation: Sendable, Hashable {
             activeRangeOverride: store.viewerState.rangeOverride,
             isRefreshing: combinedRefreshing,
             showsGlanceAction: widthMode == .regular && hasGlanceAction,
-            showsEditAction: false,
+            showsEditAction: widthMode == .regular && hasEditAction,
             nonDestructiveError: store.documentRefreshError ?? store.refreshError,
             isDocumentRefreshError: store.documentRefreshError != nil,
             variables: variableModels

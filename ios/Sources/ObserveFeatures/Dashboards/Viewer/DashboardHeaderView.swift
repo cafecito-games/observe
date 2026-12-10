@@ -17,6 +17,7 @@ internal struct DashboardHeaderView: View {
     let widthMode: DashboardLayoutWidthMode
     let serverURL: URL?
     let onEnterGlance: (() -> Void)?
+    let onEnterEdit: (() -> Void)?
     let onReenroll: ((ObserveError) -> Void)?
 
     var body: some View {
@@ -26,6 +27,7 @@ internal struct DashboardHeaderView: View {
                 document: document,
                 widthMode: widthMode,
                 hasGlanceAction: onEnterGlance != nil,
+                hasEditAction: onEnterEdit != nil,
                 referenceDate: timelineContext.date
             )
 
@@ -116,6 +118,10 @@ internal struct DashboardHeaderView: View {
 
             if presentation.showsGlanceAction, let onEnterGlance {
                 glanceButton(action: onEnterGlance)
+            }
+
+            if presentation.showsEditAction, let onEnterEdit {
+                editButton(action: onEnterEdit)
             }
         }
     }
@@ -245,5 +251,29 @@ internal struct DashboardHeaderView: View {
         .buttonStyle(.plain)
         .accessibilityLabel("Enter Glance mode")
         .accessibilityHint("Opens full-screen wall display for this dashboard")
+    }
+
+    private func editButton(action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: ObserveSpacing.xs) {
+                Image(systemName: "pencil")
+                    .font(ObserveTypography.captionSemibold)
+                    .accessibilityHidden(true)
+
+                Text("Edit")
+                    .font(ObserveTypography.captionSemibold)
+            }
+            .foregroundStyle(ObserveColors.textPrimary)
+            .padding(.horizontal, ObserveSpacing.md)
+            .frame(minHeight: DashboardLayoutTokens.minimumTouchTarget)
+            .background(ObserveColors.accentSurface)
+            .overlay(Capsule().stroke(ObserveColors.accentBorder, lineWidth: 1))
+            .clipShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .keyboardShortcut("e", modifiers: .command)
+        .accessibilityLabel("Edit dashboard")
+        .accessibilityHint("Opens iPad dashboard edit mode")
+        .accessibilityIdentifier("dashboard-viewer-edit-button")
     }
 }

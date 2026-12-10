@@ -14,18 +14,25 @@ public struct DashboardEditCanvasView<WidgetPreview: View>: View {
 
     public let controller: DashboardCanvasEditController
     private let widgetPreview: (DashboardWidgetDraft) -> WidgetPreview
+    private let preservedScrollOffsetY: Binding<CGFloat>?
+    private let onEscapePressed: (() -> Void)?
 
     @State private var isCreateSectionPresented = false
     @State private var renamingSection: DashboardSectionDraft?
     @State private var canvasViewportHeight: CGFloat = 0
     @State private var scrollPosition = ScrollPosition(edge: .top)
     @State private var scrollGeometry: ScrollGeometry?
+    @State private var hasRestoredInitialScroll = false
 
     public init(
         controller: DashboardCanvasEditController,
+        preservedScrollOffsetY: Binding<CGFloat>? = nil,
+        onEscapePressed: (() -> Void)? = nil,
         @ViewBuilder widgetPreview: @escaping (DashboardWidgetDraft) -> WidgetPreview
     ) {
         self.controller = controller
+        self.preservedScrollOffsetY = preservedScrollOffsetY
+        self.onEscapePressed = onEscapePressed
         self.widgetPreview = widgetPreview
     }
 
@@ -60,10 +67,18 @@ public struct DashboardEditCanvasView<WidgetPreview: View>: View {
             .padding(ObserveSpacing.lg)
         }
         .scrollPosition($scrollPosition)
+        .onAppear {
+            if !hasRestoredInitialScroll, let savedOffset = preservedScrollOffsetY?.wrappedValue, savedOffset > 0 {
+                hasRestoredInitialScroll = true
+                scrollPosition.scrollTo(y: savedOffset)
+            }
+        }
         .onScrollGeometryChange(for: ScrollGeometry.self) { geometry in
             geometry
         } action: { _, newGeometry in
             scrollGeometry = newGeometry
+            let liveOffsetY = max(0, newGeometry.contentOffset.y + newGeometry.contentInsets.top)
+            preservedScrollOffsetY?.wrappedValue = liveOffsetY
         }
         .background(ObserveColors.backgroundPrimary)
         .onGeometryChange(for: CGFloat.self) { proxy in
@@ -91,7 +106,10 @@ public struct DashboardEditCanvasView<WidgetPreview: View>: View {
         .task(id: controller.activeAutoScroll) {
             await runSpringLoadedAutoScroll(direction: controller.activeAutoScroll)
         }
-        .dashboardCanvasKeyboardShortcuts(controller: controller)
+        .dashboardCanvasKeyboardShortcuts(
+            controller: controller,
+            onEscapePressed: onEscapePressed
+        )
         .sheet(isPresented: $isCreateSectionPresented) {
             DashboardCreateSectionSheet(session: controller.session)
         }
@@ -191,7 +209,8 @@ extension View {
     /// reordering, moving to a new row, duplicating, deleting, and changing row heights.
     @MainActor
     public func dashboardCanvasKeyboardShortcuts(
-        controller: DashboardCanvasEditController
+        controller: DashboardCanvasEditController,
+        onEscapePressed: (() -> Void)? = nil
     ) -> some View {
         background(
             Group {
@@ -216,8 +235,12 @@ extension View {
                 Button("") { _ = controller.handleKeyboardCommand(.setSelectedRowHeight(.tall)) }
                     .keyboardShortcut("3", modifiers: [.command, .option])
                 Button("") {
-                    controller.cancelActiveDrag()
-                    controller.cancelDividerResize()
+                    if let onEscapePressed {
+                        onEscapePressed()
+                    } else {
+                        controller.cancelActiveDrag()
+                        controller.cancelDividerResize()
+                    }
                 }
                 .keyboardShortcut(.escape, modifiers: [])
             }

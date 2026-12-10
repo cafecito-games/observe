@@ -27,6 +27,7 @@ public final class DashboardSessionController {
     public let serverProfileID: String
     public let catalogStore: DashboardCatalogStore
     public let glanceController: DashboardGlanceController
+    public let editSceneController: DashboardEditSceneController
     public private(set) var alertsEvidenceState: Loadable<AlertsSnapshot> = .idle
     public private(set) var isDisposed: Bool = false
 
@@ -63,10 +64,16 @@ public final class DashboardSessionController {
         self.indicatorResolver = indicatorResolver
         self.glanceController = glanceController ?? DashboardGlanceController()
         self.onReenrollmentRequired = onReenrollmentRequired
-        self.catalogStore = DashboardCatalogStore(
+        let catalog = DashboardCatalogStore(
             serverProfileID: serverProfileID,
             dashboardService: services.dashboards,
             openLocalRepository: openLocalRepository,
+            onReenrollmentRequired: onReenrollmentRequired
+        )
+        self.catalogStore = catalog
+        self.editSceneController = DashboardEditSceneController(
+            catalogStore: catalog,
+            services: services,
             onReenrollmentRequired: onReenrollmentRequired
         )
     }
@@ -76,21 +83,6 @@ public final class DashboardSessionController {
     }
 
     // MARK: - Board Store Lifecycle
-
-    /// Composite catalog IDs currently backed by cached ``DashboardStore`` instances in this session.
-    public var cachedBoardIDs: Set<DashboardCatalogID> {
-        Set(boardStores.keys)
-    }
-
-    /// Number of cached ``DashboardStore`` instances owned by this session.
-    public var cachedBoardCount: Int {
-        boardStores.count
-    }
-
-    /// Returns the existing cached ``DashboardStore`` for `boardID`, if one has been created.
-    public func existingBoardStore(for boardID: DashboardCatalogID) -> DashboardStore? {
-        boardStores[boardID]
-    }
 
     /// Returns a session-scoped ``DashboardStore`` for `boardID`, preserving viewer controls and
     /// runtime data across drill-down navigation, tab switches, and compact/regular layout changes.
@@ -204,6 +196,7 @@ public final class DashboardSessionController {
             return
         }
         isDisposed = true
+        editSceneController.dispose()
         glanceController.exit(reason: .serverSwitch)
         alertsGeneration &+= 1
         activeAlertsTask?.cancel()
@@ -309,5 +302,22 @@ public final class DashboardSessionController {
 
         activeAlertsTask = task
         await task.value
+    }
+}
+
+extension DashboardSessionController {
+    /// Returns the existing cached ``DashboardStore`` for `boardID`, if one has been created.
+    public func existingBoardStore(for boardID: DashboardCatalogID) -> DashboardStore? {
+        boardStores[boardID]
+    }
+
+    /// Composite catalog IDs currently backed by cached ``DashboardStore`` instances in this session.
+    public var cachedBoardIDs: Set<DashboardCatalogID> {
+        Set(boardStores.keys)
+    }
+
+    /// Number of cached ``DashboardStore`` instances owned by this session.
+    public var cachedBoardCount: Int {
+        boardStores.count
     }
 }
