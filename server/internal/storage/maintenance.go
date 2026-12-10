@@ -139,6 +139,10 @@ func (s *Store) sealPartition(ctx context.Context, day string, now time.Time) er
 		return fmt.Errorf("snapshot metric_series: %w", err)
 	}
 
+	if err := optimizeLogSearchIndex(ctx, db); err != nil {
+		return fmt.Errorf("optimize log search index: %w", err)
+	}
+
 	if _, err := db.ExecContext(ctx, `PRAGMA wal_checkpoint(TRUNCATE);`); err != nil {
 		return fmt.Errorf("wal_checkpoint: %w", err)
 	}
@@ -163,6 +167,43 @@ func (s *Store) sealPartition(ctx context.Context, day string, now time.Time) er
 		ON CONFLICT(day) DO UPDATE SET sealed_at = excluded.sealed_at
 	`, day, now.UTC().Unix())
 	return err
+}
+
+// optimizeLogSearchIndex merges the partition's FTS5 index into a single
+// segment.
+//
+// FTS5 writes one segment per transaction and merges them in the background
+// only as its levels fill, so a day of ingest leaves a partition holding many:
+// a 60 s benchmark run leaves 24 segments across 9 levels. A log search is
+// planned as a scan of logs in timestamp order with a rowid probe into logs_fts
+// for each candidate row, and every probe has to seek the matched term's
+// doclist in each segment separately, so the cost of the shape tracks the
+// segment count rather than the number of rows returned. Merging to one segment
+// takes the benchmark's log search from 72.7 ms to 5.13 ms at p50, measured
+// against the same partition.
+//
+// It runs at seal rather than during ingest because each merge rewrites the
+// whole index, so holding an actively written partition at one segment would
+// cost O(n^2) over a day. A sealed partition is never written again, so it is
+// worth merging exactly once, and it is the partitions that have been sealed
+// that hold most of the history a search covers.
+func optimizeLogSearchIndex(ctx context.Context, db *sql.DB) error {
+	// A partition may predate the FTS table or have had it removed, and the
+	// log query path already falls back to a plain scan when it is absent, so a
+	// missing index is not a seal failure.
+	var present int
+	if err := db.QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM sqlite_schema WHERE type = 'table' AND name = 'logs_fts'`,
+	).Scan(&present); err != nil {
+		return fmt.Errorf("probe for logs_fts: %w", err)
+	}
+	if present == 0 {
+		return nil
+	}
+	if _, err := db.ExecContext(ctx, `INSERT INTO logs_fts(logs_fts) VALUES('optimize')`); err != nil {
+		return fmt.Errorf("merge logs_fts segments: %w", err)
+	}
+	return nil
 }
 
 func rollup10sTo1m(ctx context.Context, db *sql.DB) error {
