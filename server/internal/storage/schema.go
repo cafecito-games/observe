@@ -334,7 +334,11 @@ CREATE TABLE IF NOT EXISTS transactions (
     release         TEXT NOT NULL DEFAULT '',
     span_count      INTEGER NOT NULL DEFAULT 0,
     tags_json       TEXT NOT NULL DEFAULT '{}',
-    payload_zstd    BLOB NOT NULL
+    payload_zstd    BLOB NOT NULL,
+    summary_version INTEGER NOT NULL DEFAULT 0,
+    start_ns        INTEGER NOT NULL DEFAULT 0,
+    error_count     INTEGER NOT NULL DEFAULT 0,
+    services_json   TEXT NOT NULL DEFAULT '[]'
 );
 CREATE INDEX IF NOT EXISTS idx_tx_proj ON transactions(project_id, ts_ns DESC);
 CREATE INDEX IF NOT EXISTS idx_tx_trace ON transactions(trace_id);
@@ -524,8 +528,18 @@ func openReaderDB(path string, immutable bool) (*sql.DB, error) {
 	return db, nil
 }
 
-func eventTableColumns(db *sql.DB) (map[string]bool, error) {
-	rows, err := db.Query(`PRAGMA table_info(events)`)
+func tableColumns(db *sql.DB, tableName string) (map[string]bool, error) {
+	var pragmaSQL string
+	switch tableName {
+	case "events":
+		pragmaSQL = `PRAGMA table_info(events)`
+	case "transactions":
+		pragmaSQL = `PRAGMA table_info(transactions)`
+	default:
+		return nil, fmt.Errorf("unsupported table inspection target %q", tableName)
+	}
+
+	rows, err := db.Query(pragmaSQL)
 	if err != nil {
 		return nil, err
 	}
@@ -552,12 +566,31 @@ func eventTableColumns(db *sql.DB) (map[string]bool, error) {
 	return cols, nil
 }
 
+func eventTableColumns(db *sql.DB) (map[string]bool, error) {
+	return tableColumns(db, "events")
+}
+
+func transactionTableColumns(db *sql.DB) (map[string]bool, error) {
+	return tableColumns(db, "transactions")
+}
+
 func partitionHasSymbolicationColumns(db *sql.DB) bool {
 	cols, err := eventTableColumns(db)
 	if err != nil {
 		return false
 	}
 	return cols["symbolication_status"] && cols["resolved_frames_json"]
+}
+
+func partitionHasTransactionSummaryColumns(db *sql.DB) bool {
+	cols, err := transactionTableColumns(db)
+	if err != nil {
+		return false
+	}
+	return cols["summary_version"] &&
+		cols["start_ns"] &&
+		cols["error_count"] &&
+		cols["services_json"]
 }
 
 func ensureEventSymbolicationColumns(db *sql.DB) (bool, error) {
@@ -582,4 +615,68 @@ func ensureEventSymbolicationColumns(db *sql.DB) (bool, error) {
 		return false, fmt.Errorf("create symbolication status index: %w", execErr)
 	}
 	return migrated, nil
+}
+
+// ensureTransactionSummaryColumns additively migrates the transactions table on
+// an existing partition so new ingests can persist versioned whole-trace
+// contribution metadata. Existing rows remain summary_version=0 without
+// guessing derived values. Missing columns are added atomically inside a single
+// SQLite transaction, and replaying after any partial state converges cleanly.
+func ensureTransactionSummaryColumns(db *sql.DB) (bool, error) {
+	cols, err := transactionTableColumns(db)
+	if err != nil {
+		return false, fmt.Errorf("inspect transactions columns: %w", err)
+	}
+	if len(cols) == 0 {
+		return false, errors.New("inspect transactions columns: transactions table does not exist")
+	}
+
+	type columnMigration struct {
+		name string
+		ddl  string
+	}
+	migrations := []columnMigration{
+		{
+			name: "summary_version",
+			ddl:  `ALTER TABLE transactions ADD COLUMN summary_version INTEGER NOT NULL DEFAULT 0`,
+		},
+		{
+			name: "start_ns",
+			ddl:  `ALTER TABLE transactions ADD COLUMN start_ns INTEGER NOT NULL DEFAULT 0`,
+		},
+		{
+			name: "error_count",
+			ddl:  `ALTER TABLE transactions ADD COLUMN error_count INTEGER NOT NULL DEFAULT 0`,
+		},
+		{
+			name: "services_json",
+			ddl:  `ALTER TABLE transactions ADD COLUMN services_json TEXT NOT NULL DEFAULT '[]'`,
+		},
+	}
+
+	var pending []columnMigration
+	for _, migration := range migrations {
+		if !cols[migration.name] {
+			pending = append(pending, migration)
+		}
+	}
+	if len(pending) == 0 {
+		return false, nil
+	}
+
+	tx, err := db.Begin()
+	if err != nil {
+		return false, fmt.Errorf("begin transactions schema migration: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	for _, migration := range pending {
+		if _, execErr := tx.Exec(migration.ddl); execErr != nil {
+			return false, fmt.Errorf("add %s column: %w", migration.name, execErr)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return false, fmt.Errorf("commit transactions schema migration: %w", err)
+	}
+	return true, nil
 }
