@@ -250,6 +250,19 @@ type StorageConfig struct {
 	FlushInterval       time.Duration `yaml:"flush_interval"`
 	Archive             ArchiveConfig `yaml:"archive"`
 
+	// CompactOnSeal repacks a daily partition when it is sealed, reclaiming the
+	// space that ingest's random-order inserts leave in half-filled b-tree
+	// pages: about 9% of a partition's size.
+	//
+	// It defaults to off because it is an operational trade, not a free win. A
+	// repack writes a complete second copy of the partition before replacing
+	// the original, so it needs roughly the partition's own size in free disk
+	// while it runs and proceeds at around 200 MB/s. Nothing bounds a
+	// partition's size but the ingest rate: a day of saturated ingest measured
+	// 644 GiB, which would be a multi-hour rewrite needing 644 GiB spare.
+	// Operators who know their daily partitions are modest can turn it on.
+	CompactOnSeal bool `yaml:"compact_on_seal"`
+
 	// MaxQueuedBytes bounds the decoded envelope bytes the writer queue may hold
 	// before Ingest blocks. Zero uses DefaultMaxQueuedBytes.
 	MaxQueuedBytes int64 `yaml:"max_queued_bytes"`

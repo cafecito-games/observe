@@ -76,6 +76,14 @@ storage:
   max_series_per_project: 50000
   flush_interval: 500ms
 
+  # Repack a daily partition when it is sealed, reclaiming the ~9% of its size
+  # that ingest's random-order inserts leave in half-filled b-tree pages. Off by
+  # default: a repack writes a complete second copy of the partition before
+  # replacing the original, so it needs roughly the partition's own size in free
+  # disk while it runs, at around 200 MB/s. Nothing bounds a partition's size but
+  # the ingest rate, so check what a day actually weighs here before enabling it.
+  compact_on_seal: false
+
   # Bytes the storage writer queue may hold before Ingest applies backpressure.
   # The queue's item capacity alone does not bound its memory.
   max_queued_bytes: 134217728  # 128 MiB
