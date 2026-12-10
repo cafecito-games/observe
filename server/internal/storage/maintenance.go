@@ -16,13 +16,22 @@ import (
 	"github.com/cafecito-games/observe/server/internal/sketch"
 )
 
+// minDiskPressureRetainedDays is the minimum number of daily partitions kept on
+// disk when early pruning runs under disk budget pressure.
+const minDiskPressureRetainedDays = 1
+
 // RunMaintenance seals past UTC daily partitions (10s -> 1m metric rollup, WAL checkpoint, optimize),
 // uploads sealed partitions and attachments via archiver when provided, and prunes local partitions
-// and attachments older than RetentionDays.
+// and attachments older than RetentionDays. When a disk budget is configured and usage remains at
+// or above MaxDiskBytes after retention pruning, it also prunes the oldest safe past days down to
+// the configured resume threshold.
 func (s *Store) RunMaintenance(ctx context.Context, now time.Time, archiver archive.Archiver) error {
 	if s.readOnly {
 		return ErrReadOnly
 	}
+	s.maintenanceMu.Lock()
+	defer s.maintenanceMu.Unlock()
+
 	if now.IsZero() {
 		now = time.Now().UTC()
 	} else {
@@ -54,38 +63,10 @@ func (s *Store) RunMaintenance(ctx context.Context, now time.Time, archiver arch
 		}
 
 		status := manifest[day]
-		if !status.sealed {
-			if sealErr := s.sealPartition(ctx, day, now); sealErr != nil {
-				errs = append(errs, fmt.Errorf("seal partition %q: %w", day, sealErr))
-				continue
-			}
-			status.sealed = true
-		}
-
-		if archiver != nil {
-			if !status.partitionUploaded {
-				if upErr := archiver.UploadPartition(ctx, day, s.partitionPath(day)); upErr != nil {
-					errs = append(errs, fmt.Errorf("upload partition %q: %w", day, upErr))
-				} else {
-					if markErr := s.markArchiveUploaded(ctx, day, true, false, now); markErr != nil {
-						errs = append(errs, markErr)
-					} else {
-						status.partitionUploaded = true
-						status.archived = true
-					}
-				}
-			}
-			if !status.attachmentsUploaded {
-				if upErr := archiver.UploadAttachments(ctx, day, s.attachmentsDirForDay(day)); upErr != nil {
-					errs = append(errs, fmt.Errorf("upload attachments %q: %w", day, upErr))
-				} else {
-					if markErr := s.markArchiveUploaded(ctx, day, false, true, now); markErr != nil {
-						errs = append(errs, markErr)
-					} else {
-						status.attachmentsUploaded = true
-					}
-				}
-			}
+		sealErrs, sealed := s.sealAndArchiveDay(ctx, day, now, &status, archiver)
+		errs = append(errs, sealErrs...)
+		if !sealed {
+			continue
 		}
 
 		dayTime, parseErr := time.Parse(dayLayout, day)
@@ -112,7 +93,174 @@ func (s *Store) RunMaintenance(ctx context.Context, now time.Time, archiver arch
 		errs = append(errs, fmt.Errorf("prune debug_files: %w", pruneErr))
 	}
 
+	if s.cfg.MaxDiskBytes > 0 {
+		usedBytes, usageErr := s.DiskUsageBytes()
+		if usageErr != nil {
+			errs = append(errs, fmt.Errorf("measure disk usage during maintenance: %w", usageErr))
+		} else if usedBytes >= s.cfg.MaxDiskBytes {
+			_, _, pressureErr := s.pruneForDiskPressureLocked(ctx, now, archiver, s.cfg.EffectiveResumeDiskBytes(), true)
+			if pressureErr != nil {
+				errs = append(errs, pressureErr)
+			}
+		}
+	}
+
 	return errors.Join(errs...)
+}
+
+// PruneForDiskPressure prunes the oldest past daily partitions ahead of
+// RetentionDays until disk usage drops below targetBytes or no safe candidates
+// remain. It never prunes today's or any future partition, always keeps at
+// least minDiskPressureRetainedDays partitions on disk, and skips any day not
+// yet uploaded when Archive.RequireBeforeDelete is enabled.
+func (s *Store) PruneForDiskPressure(ctx context.Context, now time.Time, archiver archive.Archiver, targetBytes int64) (int, int64, error) {
+	if s.readOnly {
+		return 0, 0, ErrReadOnly
+	}
+	s.maintenanceMu.Lock()
+	defer s.maintenanceMu.Unlock()
+	return s.pruneForDiskPressureLocked(ctx, now, archiver, targetBytes, false)
+}
+
+func (s *Store) pruneForDiskPressureLocked(
+	ctx context.Context,
+	now time.Time,
+	archiver archive.Archiver,
+	targetBytes int64,
+	alreadyFlushed bool,
+) (int, int64, error) {
+	if now.IsZero() {
+		now = time.Now().UTC()
+	} else {
+		now = now.UTC()
+	}
+
+	usedBytes, err := s.DiskUsageBytes()
+	if err != nil {
+		return 0, 0, err
+	}
+	if targetBytes <= 0 || usedBytes < targetBytes {
+		return 0, usedBytes, nil
+	}
+
+	days, err := s.listPartitionDays()
+	if err != nil {
+		return 0, usedBytes, err
+	}
+	if len(days) <= minDiskPressureRetainedDays {
+		return 0, usedBytes, nil
+	}
+	// Process oldest days first.
+	slices.Reverse(days)
+
+	today := now.Format(dayLayout)
+	manifest := s.loadArchiveManifest(ctx)
+	remainingDays := len(days)
+	pruned := 0
+	flushed := alreadyFlushed
+	var errs []error
+
+	ensureFlushed := func() error {
+		if flushed {
+			return nil
+		}
+		if flushErr := s.Flush(ctx); flushErr != nil {
+			return fmt.Errorf("flush before disk pressure prune: %w", flushErr)
+		}
+		flushed = true
+		return nil
+	}
+
+	for _, day := range days {
+		if ctx.Err() != nil {
+			return pruned, usedBytes, ctx.Err()
+		}
+		if usedBytes < targetBytes || remainingDays <= minDiskPressureRetainedDays {
+			break
+		}
+		if day >= today {
+			continue
+		}
+
+		status := manifest[day]
+		if archiver != nil && (!status.partitionUploaded || !status.attachmentsUploaded) {
+			if flushErr := ensureFlushed(); flushErr != nil {
+				errs = append(errs, flushErr)
+				break
+			}
+			sealErrs, _ := s.sealAndArchiveDay(ctx, day, now, &status, archiver)
+			errs = append(errs, sealErrs...)
+		}
+
+		if s.cfg.Archive.RequireBeforeDelete && !status.partitionUploaded {
+			continue
+		}
+
+		if flushErr := ensureFlushed(); flushErr != nil {
+			errs = append(errs, flushErr)
+			break
+		}
+		if pruneErr := s.pruneDay(day); pruneErr != nil {
+			errs = append(errs, fmt.Errorf("prune day %q under disk pressure: %w", day, pruneErr))
+			continue
+		}
+		pruned++
+		remainingDays--
+
+		updatedBytes, measureErr := s.DiskUsageBytes()
+		if measureErr != nil {
+			errs = append(errs, measureErr)
+			break
+		}
+		usedBytes = updatedBytes
+	}
+
+	return pruned, usedBytes, errors.Join(errs...)
+}
+
+func (s *Store) sealAndArchiveDay(
+	ctx context.Context,
+	day string,
+	now time.Time,
+	status *manifestStatus,
+	archiver archive.Archiver,
+) ([]error, bool) {
+	var errs []error
+	if !status.sealed {
+		if sealErr := s.sealPartition(ctx, day, now); sealErr != nil {
+			errs = append(errs, fmt.Errorf("seal partition %q: %w", day, sealErr))
+			return errs, false
+		}
+		status.sealed = true
+	}
+
+	if archiver != nil {
+		if !status.partitionUploaded {
+			if upErr := archiver.UploadPartition(ctx, day, s.partitionPath(day)); upErr != nil {
+				errs = append(errs, fmt.Errorf("upload partition %q: %w", day, upErr))
+			} else {
+				if markErr := s.markArchiveUploaded(ctx, day, true, false, now); markErr != nil {
+					errs = append(errs, markErr)
+				} else {
+					status.partitionUploaded = true
+					status.archived = true
+				}
+			}
+		}
+		if !status.attachmentsUploaded {
+			if upErr := archiver.UploadAttachments(ctx, day, s.attachmentsDirForDay(day)); upErr != nil {
+				errs = append(errs, fmt.Errorf("upload attachments %q: %w", day, upErr))
+			} else {
+				if markErr := s.markArchiveUploaded(ctx, day, false, true, now); markErr != nil {
+					errs = append(errs, markErr)
+				} else {
+					status.attachmentsUploaded = true
+				}
+			}
+		}
+	}
+
+	return errs, true
 }
 
 func (s *Store) sealPartition(ctx context.Context, day string, now time.Time) error {

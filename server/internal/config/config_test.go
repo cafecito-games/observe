@@ -1482,3 +1482,124 @@ projects:
 		assert.Contains(t, err.Error(), "storage.max_trace_facet_distinct_values cannot be negative")
 	})
 }
+
+func TestParse_DiskBudgetValidation(t *testing.T) {
+	t.Run("unset disables disk budget", func(t *testing.T) {
+		cfg, err := Parse([]byte(`
+server:
+  query_token: secret
+projects:
+  - id: "1"
+    public_keys: ["k1"]
+`), func(string) string { return "" })
+		require.NoError(t, err)
+		assert.Zero(t, cfg.Storage.MaxDiskBytes)
+		assert.Zero(t, cfg.Storage.ResumeDiskBytes)
+		assert.Zero(t, cfg.Storage.EffectiveResumeDiskBytes())
+	})
+
+	t.Run("max_disk_bytes defaults resume_disk_bytes to 95 percent", func(t *testing.T) {
+		cfg, err := Parse([]byte(`
+server:
+  query_token: secret
+storage:
+  max_disk_bytes: 214748364800
+projects:
+  - id: "1"
+    public_keys: ["k1"]
+`), func(string) string { return "" })
+		require.NoError(t, err)
+		assert.Equal(t, int64(214748364800), cfg.Storage.MaxDiskBytes)
+		assert.Equal(t, int64(204010946560), cfg.Storage.ResumeDiskBytes)
+		assert.Equal(t, int64(204010946560), cfg.Storage.EffectiveResumeDiskBytes())
+	})
+
+	t.Run("explicit resume_disk_bytes preserved", func(t *testing.T) {
+		cfg, err := Parse([]byte(`
+server:
+  query_token: secret
+storage:
+  max_disk_bytes: 1000000
+  resume_disk_bytes: 800000
+projects:
+  - id: "1"
+    public_keys: ["k1"]
+`), func(string) string { return "" })
+		require.NoError(t, err)
+		assert.Equal(t, int64(1000000), cfg.Storage.MaxDiskBytes)
+		assert.Equal(t, int64(800000), cfg.Storage.ResumeDiskBytes)
+	})
+
+	t.Run("resume_disk_bytes equal to max_disk_bytes is allowed", func(t *testing.T) {
+		cfg, err := Parse([]byte(`
+server:
+  query_token: secret
+storage:
+  max_disk_bytes: 1000000
+  resume_disk_bytes: 1000000
+projects:
+  - id: "1"
+    public_keys: ["k1"]
+`), func(string) string { return "" })
+		require.NoError(t, err)
+		assert.Equal(t, int64(1000000), cfg.Storage.ResumeDiskBytes)
+	})
+
+	t.Run("negative max_disk_bytes fails closed", func(t *testing.T) {
+		_, err := Parse([]byte(`
+server:
+  query_token: secret
+storage:
+  max_disk_bytes: -1
+projects:
+  - id: "1"
+    public_keys: ["k1"]
+`), func(string) string { return "" })
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "storage.max_disk_bytes cannot be negative")
+	})
+
+	t.Run("negative resume_disk_bytes fails closed", func(t *testing.T) {
+		_, err := Parse([]byte(`
+server:
+  query_token: secret
+storage:
+  max_disk_bytes: 1000000
+  resume_disk_bytes: -1
+projects:
+  - id: "1"
+    public_keys: ["k1"]
+`), func(string) string { return "" })
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "storage.resume_disk_bytes cannot be negative")
+	})
+
+	t.Run("resume_disk_bytes without max_disk_bytes fails closed", func(t *testing.T) {
+		_, err := Parse([]byte(`
+server:
+  query_token: secret
+storage:
+  resume_disk_bytes: 500000
+projects:
+  - id: "1"
+    public_keys: ["k1"]
+`), func(string) string { return "" })
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "storage.resume_disk_bytes requires storage.max_disk_bytes")
+	})
+
+	t.Run("resume_disk_bytes exceeding max_disk_bytes fails closed", func(t *testing.T) {
+		_, err := Parse([]byte(`
+server:
+  query_token: secret
+storage:
+  max_disk_bytes: 1000000
+  resume_disk_bytes: 1000001
+projects:
+  - id: "1"
+    public_keys: ["k1"]
+`), func(string) string { return "" })
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "storage.resume_disk_bytes (1000001) cannot exceed storage.max_disk_bytes (1000000)")
+	})
+}

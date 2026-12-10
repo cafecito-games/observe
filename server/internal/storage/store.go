@@ -151,6 +151,7 @@ type Store struct {
 	tempCleanup string
 
 	metaWriteMu     sync.Mutex
+	maintenanceMu   sync.Mutex
 	debugFileMu     sync.Mutex
 	resymbolicateMu sync.Mutex
 	metaWriteDB     *sql.DB
@@ -235,6 +236,9 @@ func Open(cfg config.StorageConfig, projects []config.ProjectConfig) (*Store, er
 	}
 	if cfg.MaxQueuedBytes <= 0 {
 		cfg.MaxQueuedBytes = config.DefaultMaxQueuedBytes
+	}
+	if cfg.MaxDiskBytes > 0 && cfg.ResumeDiskBytes <= 0 {
+		cfg.ResumeDiskBytes = config.DefaultResumeDiskBytes(cfg.MaxDiskBytes)
 	}
 	if cfg.MaxQueryWindow <= 0 {
 		cfg.MaxQueryWindow = config.DefaultMaxQueryWindow

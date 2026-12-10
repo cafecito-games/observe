@@ -135,6 +135,8 @@ type Server struct {
 	tlsCertFingerprint          string
 
 	maintenanceInterval  time.Duration
+	diskSampleInterval   time.Duration
+	diskClock            func() time.Time
 	sseKeepaliveInterval time.Duration
 	deviceAuthCacheTTL   time.Duration
 	deviceTouchInterval  time.Duration
@@ -155,6 +157,7 @@ type Server struct {
 	shutdownCh chan struct{}
 
 	budget                *ingestBudget
+	diskBudget            *diskBudget
 	ingestQueue           chan queuedEnvelope
 	drainMu               sync.Mutex
 	drainCond             *sync.Cond
@@ -218,11 +221,13 @@ func New(cfg *config.Config, store *storage.Store, opts ...Option) (*Server, err
 		enrollmentURLError:        enrollmentURLError,
 		configuredCertFingerprint: configuredFingerprint,
 		maintenanceInterval:       defaultMaintenanceInterval,
+		diskSampleInterval:        defaultDiskSampleInterval,
 		sseKeepaliveInterval:      defaultSSEKeepaliveInterval,
 		deviceAuthCacheTTL:        defaultDeviceAuthCacheTTL,
 		deviceTouchInterval:       defaultDeviceTouchInterval,
 		ingestWorkers:             defaultIngestWorkers,
 		budget:                    newIngestBudget(maxInflightBytes(cfg), maxProjectInflightBytes(cfg)),
+		diskBudget:                newDiskBudget(cfg.Storage.MaxDiskBytes, cfg.Storage.EffectiveResumeDiskBytes()),
 	}
 	srv.drainCond = sync.NewCond(&srv.drainMu)
 
@@ -365,6 +370,11 @@ func (s *Server) Start(ctx context.Context) error {
 
 	s.bgWG.Add(1)
 	go s.maintenanceLoop(bgCtx)
+
+	if s.diskBudget.enabled() {
+		s.bgWG.Add(1)
+		go s.diskBudgetLoop(bgCtx)
+	}
 
 	// The body deadline is a read deadline on body-carrying methods only, so
 	// SSE and the Loki tail WebSocket (both GET) stream without interruption.
@@ -615,6 +625,7 @@ func (s *Server) maintenanceLoop(ctx context.Context) {
 			if err := s.store.RunMaintenance(ctx, time.Now().UTC(), s.archiver); err != nil && !errors.Is(err, context.Canceled) {
 				s.logger.Error("storage maintenance failed", "error", err)
 			}
+			s.refreshDiskBudget()
 		}
 	}
 }

@@ -187,6 +187,11 @@ const (
 	// closed.
 	DefaultMaxTraceFacetDistinctValues = 10000
 
+	// DefaultResumeDiskPercent is the percentage of storage.max_disk_bytes below
+	// which a shedding server resumes accepting ingest when
+	// storage.resume_disk_bytes is unset.
+	DefaultResumeDiskPercent = 95
+
 	apnsIdentifierLength       = 10
 	maxAPNsSigningKeyFileBytes = 64 << 10 // 64 KiB
 )
@@ -289,6 +294,16 @@ type StorageConfig struct {
 	// before Ingest blocks. Zero uses DefaultMaxQueuedBytes.
 	MaxQueuedBytes int64 `yaml:"max_queued_bytes"`
 
+	// MaxDiskBytes stops accepting ingest when the data directory reaches or
+	// exceeds this size. Zero disables the check, matching how rate limits
+	// default to unlimited.
+	MaxDiskBytes int64 `yaml:"max_disk_bytes"`
+
+	// ResumeDiskBytes is the disk usage below which a server shedding ingest
+	// for MaxDiskBytes resumes accepting envelopes. Defaults to 95% of
+	// MaxDiskBytes when MaxDiskBytes is set and ResumeDiskBytes is omitted.
+	ResumeDiskBytes int64 `yaml:"resume_disk_bytes"`
+
 	// Query work budgets. A request that exceeds any of these is rejected rather
 	// than served, because the expensive scan and aggregation happen before a
 	// result limit could take effect.
@@ -300,6 +315,31 @@ type StorageConfig struct {
 	MaxTraceScanRows            int           `yaml:"max_trace_scan_rows"`
 	MaxTraceMaterializedTraces  int           `yaml:"max_trace_materialized_traces"`
 	MaxTraceFacetDistinctValues int           `yaml:"max_trace_facet_distinct_values"`
+}
+
+// DefaultResumeDiskBytes returns the default resume threshold (95% of
+// maxDiskBytes) without overflowing int64 for large budgets.
+func DefaultResumeDiskBytes(maxDiskBytes int64) int64 {
+	if maxDiskBytes <= 0 {
+		return 0
+	}
+	resume := (maxDiskBytes/100)*DefaultResumeDiskPercent + ((maxDiskBytes%100)*DefaultResumeDiskPercent)/100
+	if resume <= 0 {
+		return 1
+	}
+	return resume
+}
+
+// EffectiveResumeDiskBytes returns the configured ResumeDiskBytes, defaulting to
+// 95% of MaxDiskBytes when MaxDiskBytes is positive and ResumeDiskBytes is unset.
+func (c StorageConfig) EffectiveResumeDiskBytes() int64 {
+	if c.MaxDiskBytes <= 0 {
+		return 0
+	}
+	if c.ResumeDiskBytes > 0 {
+		return min(c.ResumeDiskBytes, c.MaxDiskBytes)
+	}
+	return DefaultResumeDiskBytes(c.MaxDiskBytes)
 }
 
 // ArchiveConfig configures optional zstd archival to S3-compatible Linode Object Storage.
@@ -725,6 +765,9 @@ func (c *Config) applyDefaults(lookupEnv func(string) string) {
 	if c.Storage.MaxQueuedBytes <= 0 {
 		c.Storage.MaxQueuedBytes = DefaultMaxQueuedBytes
 	}
+	if c.Storage.MaxDiskBytes > 0 && c.Storage.ResumeDiskBytes == 0 {
+		c.Storage.ResumeDiskBytes = DefaultResumeDiskBytes(c.Storage.MaxDiskBytes)
+	}
 	if c.Storage.MaxQueryWindow <= 0 {
 		c.Storage.MaxQueryWindow = DefaultMaxQueryWindow
 	}
@@ -978,6 +1021,22 @@ func (c *Config) Validate() error {
 				errs = append(errs, fmt.Errorf("projects[%d] (%s): upload key must not equal any projects[].public_keys value", index, project.ID))
 			}
 		}
+	}
+
+	if c.Storage.MaxDiskBytes < 0 {
+		errs = append(errs, errors.New("storage.max_disk_bytes cannot be negative"))
+	}
+	if c.Storage.ResumeDiskBytes < 0 {
+		errs = append(errs, errors.New("storage.resume_disk_bytes cannot be negative"))
+	}
+	if c.Storage.MaxDiskBytes == 0 && c.Storage.ResumeDiskBytes > 0 {
+		errs = append(errs, errors.New("storage.resume_disk_bytes requires storage.max_disk_bytes to be set"))
+	}
+	if c.Storage.MaxDiskBytes > 0 && c.Storage.ResumeDiskBytes > c.Storage.MaxDiskBytes {
+		errs = append(errs, fmt.Errorf(
+			"storage.resume_disk_bytes (%d) cannot exceed storage.max_disk_bytes (%d)",
+			c.Storage.ResumeDiskBytes, c.Storage.MaxDiskBytes,
+		))
 	}
 
 	if c.Storage.MaxLogFacetScanRows < 0 {

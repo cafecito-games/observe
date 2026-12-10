@@ -88,6 +88,15 @@ storage:
   # The queue's item capacity alone does not bound its memory.
   max_queued_bytes: 134217728  # 128 MiB
 
+  # Optional disk budget for data_dir (meta.db, daily partitions + WALs, and
+  # attachments). Unset or 0 disables the check, matching how rate limits
+  # default to unlimited. When usage reaches max_disk_bytes, ingest sheds new
+  # envelopes with 429 until usage drops below resume_disk_bytes (defaults to
+  # 95% of max_disk_bytes), while queries, /stats, checkpoints, archival, and
+  # early retention pruning keep running to relieve pressure.
+  # max_disk_bytes: 214748364800     # 200 GiB
+  # resume_disk_bytes: 204010946560  # 95% of max_disk_bytes
+
   # Query work budgets. Scanning, grouping, and aggregation all happen before a
   # result limit could take effect, so a request above any of these is refused
   # with a 400 naming the knob to change rather than served.

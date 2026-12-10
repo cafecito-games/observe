@@ -55,33 +55,70 @@ func (s *Store) Stats(ctx context.Context) (*model.ServerStats, error) {
 	}
 
 	if s.archiveMode {
+		totalBytes, partitions, err := s.measureDiskUsage(true, nil)
+		if err != nil {
+			return nil, err
+		}
+		stats.TotalDiskBytes = totalBytes
+		stats.Partitions = partitions
+		return stats, nil
+	}
+
+	manifest := s.loadArchiveManifest(ctx)
+	totalBytes, partitions, err := s.measureDiskUsage(true, manifest)
+	if err != nil {
+		return nil, err
+	}
+	stats.TotalDiskBytes = totalBytes
+	stats.Partitions = partitions
+	return stats, nil
+}
+
+// DiskUsageBytes returns the total bytes currently occupied by the store's
+// metadata database, daily partitions (including active write-ahead logs), and
+// attachments directory, using the same accounting as Stats.TotalDiskBytes.
+func (s *Store) DiskUsageBytes() (int64, error) {
+	totalBytes, _, err := s.measureDiskUsage(false, nil)
+	return totalBytes, err
+}
+
+func (s *Store) measureDiskUsage(includePartitions bool, manifest map[string]manifestStatus) (int64, []model.PartitionInfo, error) {
+	if s.archiveMode {
 		var sizeBytes int64
 		if info, err := os.Stat(s.archivePath); err == nil {
 			sizeBytes = info.Size()
 		}
-		stats.TotalDiskBytes = sizeBytes
-		stats.Partitions = []model.PartitionInfo{{
+		if !includePartitions {
+			return sizeBytes, nil, nil
+		}
+		return sizeBytes, []model.PartitionInfo{{
 			Day:       s.archiveDay,
 			Path:      s.archivePath,
 			SizeBytes: sizeBytes,
 			Sealed:    true,
 			Archived:  true,
-		}}
-		return stats, nil
+		}}, nil
 	}
 
-	manifest := s.loadArchiveManifest(ctx)
 	days, err := s.listPartitionDays()
 	if err != nil {
-		return nil, err
+		return 0, nil, err
 	}
 
 	var totalBytes int64
-	if info, statErr := os.Stat(filepath.Join(s.cfg.DataDir, "meta.db")); statErr == nil {
+	metaPath := filepath.Join(s.cfg.DataDir, "meta.db")
+	if info, statErr := os.Stat(metaPath); statErr == nil {
+		totalBytes += info.Size()
+	}
+	if info, statErr := os.Stat(metaPath + "-wal"); statErr == nil {
 		totalBytes += info.Size()
 	}
 	totalBytes += dirSizeBytes(filepath.Join(s.cfg.DataDir, "attachments"))
 
+	var partitions []model.PartitionInfo
+	if includePartitions {
+		partitions = make([]model.PartitionInfo, 0, len(days))
+	}
 	for _, day := range days {
 		partPath := s.partitionPath(day)
 		var size int64
@@ -93,17 +130,18 @@ func (s *Store) Stats(ctx context.Context) (*model.ServerStats, error) {
 		}
 		totalBytes += size
 
-		entry := manifest[day]
-		stats.Partitions = append(stats.Partitions, model.PartitionInfo{
-			Day:       day,
-			Path:      partPath,
-			SizeBytes: size,
-			Sealed:    entry.sealed,
-			Archived:  entry.archived,
-		})
+		if includePartitions {
+			entry := manifest[day]
+			partitions = append(partitions, model.PartitionInfo{
+				Day:       day,
+				Path:      partPath,
+				SizeBytes: size,
+				Sealed:    entry.sealed,
+				Archived:  entry.archived,
+			})
+		}
 	}
-	stats.TotalDiskBytes = totalBytes
-	return stats, nil
+	return totalBytes, partitions, nil
 }
 
 type manifestStatus struct {
