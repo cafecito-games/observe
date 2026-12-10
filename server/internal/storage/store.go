@@ -161,6 +161,11 @@ type Store struct {
 	partWriteMu sync.Mutex
 	writeDBs    map[string]*sql.DB
 
+	// Counts of sealed partitions repacked, and of the repacks that failed and
+	// were skipped so the seal could still complete.
+	sealCompactions       atomic.Int64
+	sealCompactionsFailed atomic.Int64
+
 	partReadMu sync.Mutex
 	readDBs    map[string]*readPartitionHandle
 	lruCounter atomic.Int64
