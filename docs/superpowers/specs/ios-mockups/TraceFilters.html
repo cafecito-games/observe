@@ -1,0 +1,634 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Observe — Trace filtering</title>
+<style>
+:root {
+  color-scheme: dark;
+  --bg: #0a0b0d;
+  --surface: #14161a;
+  --surface-raised: #181b21;
+  --surface-control: #101216;
+  --border: #262a31;
+  --border-strong: #39414c;
+  --text: #f2f4f7;
+  --text-secondary: #c3cad3;
+  --muted: #a2aab5;
+  --quiet: #949ca7;
+  --accent: #5b8cff;
+  --accent-text: #8fb0ff;
+  --accent-surface: #17213a;
+  --accent-border: #2b467d;
+  --critical: #ff8e7c;
+  --critical-surface: #2a1a1c;
+  --critical-border: #4a2b2e;
+  --warning: #e9a845;
+  --warning-surface: #262016;
+  --warning-border: #3f3420;
+  --success: #9fe8c8;
+  --phone-width: 390px;
+  --phone-height: 844px;
+}
+
+* { box-sizing: border-box; }
+html { background: var(--bg); }
+body {
+  margin: 0;
+  min-width: 320px;
+  background: var(--bg);
+  color: var(--text);
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+button, input { font: inherit; }
+button { color: inherit; }
+button, a { -webkit-tap-highlight-color: transparent; }
+button:focus-visible, input:focus-visible, a:focus-visible {
+  outline: 2px solid var(--accent-text);
+  outline-offset: 2px;
+}
+::selection { background: #3157a5; color: white; }
+.mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-variant-numeric: tabular-nums; }
+
+.page-header {
+  max-width: 1320px;
+  margin: 0 auto;
+  padding: 40px 28px 0;
+}
+.back {
+  display: inline-flex;
+  align-items: center;
+  min-height: 32px;
+  color: var(--quiet);
+  text-decoration: none;
+  font-size: 13px;
+  font-weight: 600;
+}
+.back:hover { color: var(--text-secondary); }
+.page-title {
+  max-width: 760px;
+  margin: 22px 0 0;
+  font-size: clamp(28px, 4vw, 42px);
+  line-height: 1.08;
+  letter-spacing: -0.03em;
+}
+.page-lede {
+  max-width: 720px;
+  margin: 12px 0 0;
+  color: var(--muted);
+  font-size: 15px;
+  line-height: 23px;
+}
+.legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 18px;
+  margin-top: 20px;
+  color: var(--quiet);
+  font-size: 12px;
+}
+.legend span { display: inline-flex; align-items: center; gap: 7px; }
+.legend i { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); }
+.legend span:nth-child(2) i { background: var(--critical); }
+.legend span:nth-child(3) i { background: var(--warning); }
+
+.boards {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(var(--phone-width), 1fr));
+  gap: 28px;
+  max-width: 1320px;
+  margin: 30px auto 0;
+  padding: 0 28px 64px;
+  overflow-x: auto;
+}
+.board { min-width: var(--phone-width); }
+.board-label {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  min-height: 43px;
+  padding: 0 3px 11px;
+}
+.board-label strong { font-size: 14px; letter-spacing: -0.01em; }
+.board-label span { color: var(--quiet); font-size: 11px; }
+
+.phone {
+  position: relative;
+  width: var(--phone-width);
+  height: var(--phone-height);
+  overflow: hidden;
+  background: var(--bg);
+  border: 1px solid var(--border-strong);
+  border-radius: 28px;
+  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.34);
+}
+.screen {
+  display: flex;
+  height: 100%;
+  flex-direction: column;
+  padding-top: 20px;
+}
+.app-header { padding: 7px 20px 0; }
+.app-heading { display: flex; align-items: end; justify-content: space-between; }
+.app-heading h2 {
+  margin: 0;
+  font-size: 34px;
+  line-height: 40px;
+  letter-spacing: -0.025em;
+}
+.time-button {
+  min-height: 32px;
+  border: 0;
+  background: none;
+  color: var(--accent-text);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.result-summary { margin-top: 2px; color: var(--muted); font-size: 13px; }
+
+.controls { padding: 13px 20px 0; }
+.search-row { display: flex; gap: 8px; }
+.search {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  align-items: center;
+  gap: 8px;
+  height: 38px;
+  padding: 0 11px;
+  background: var(--surface);
+  border: 1px solid var(--accent-border);
+  border-radius: 10px;
+}
+.search svg { flex: none; color: var(--quiet); }
+.search input {
+  width: 100%;
+  min-width: 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+}
+.search input::placeholder { color: var(--quiet); opacity: 1; }
+.clear-search {
+  display: none;
+  width: 26px;
+  height: 30px;
+  border: 0;
+  padding: 0;
+  background: none;
+  color: var(--quiet);
+  cursor: pointer;
+}
+.search.has-value .clear-search { display: grid; place-items: center; }
+.id-button {
+  width: 42px;
+  height: 38px;
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--muted);
+  cursor: pointer;
+}
+.id-button:hover { border-color: var(--border-strong); color: var(--text); }
+
+.chip-scroll {
+  margin: 10px -20px 0;
+  padding: 0 20px 3px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.chip-scroll::-webkit-scrollbar { display: none; }
+.chips { display: flex; width: max-content; align-items: center; gap: 6px; }
+.chip {
+  display: inline-flex;
+  min-height: 28px;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1;
+  white-space: nowrap;
+}
+button.chip { cursor: pointer; }
+.chip.selected-critical {
+  border-color: var(--critical-border);
+  background: var(--critical-surface);
+  color: var(--critical);
+  font-weight: 650;
+}
+.chip.selected-warning {
+  border-color: var(--warning-border);
+  background: var(--warning-surface);
+  color: var(--warning);
+  font-weight: 650;
+}
+.chip.removable { color: var(--text-secondary); }
+.chip.removable svg { color: var(--quiet); }
+.chip.add {
+  border-color: var(--accent-border);
+  background: var(--accent-surface);
+  color: var(--accent-text);
+  font-weight: 650;
+}
+.clear-filters {
+  min-height: 28px;
+  padding: 0 6px;
+  border: 0;
+  background: none;
+  color: var(--accent-text);
+  font-size: 11px;
+  font-weight: 650;
+  cursor: pointer;
+}
+
+.list {
+  flex: 1;
+  min-height: 0;
+  padding: 11px 20px 16px;
+  overflow-y: auto;
+  scrollbar-color: var(--border-strong) transparent;
+  scrollbar-width: thin;
+}
+.trace-row {
+  width: 100%;
+  margin: 0 0 8px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.trace-row:hover { border-color: var(--border-strong); background: var(--surface-raised); }
+.trace-row.error { border-color: var(--critical-border); background: var(--critical-surface); }
+.trace-head { display: flex; align-items: first baseline; gap: 8px; }
+.trace-title {
+  flex: 1;
+  overflow: hidden;
+  color: var(--text);
+  font-size: 14px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.trace-row.error .trace-title, .trace-row.error .duration { color: var(--critical); }
+.duration { flex: none; font-size: 12px; font-weight: 700; color: var(--text-secondary); }
+.trace-meta, .trace-foot { display: flex; align-items: center; gap: 7px; min-width: 0; }
+.trace-meta { margin-top: 7px; }
+.service { color: var(--text-secondary); font-size: 11px; }
+.trace-id { color: var(--quiet); font-size: 11px; }
+.trace-foot { margin-top: 7px; color: var(--quiet); font-size: 11px; }
+.trace-foot .status-error { color: var(--critical); font-weight: 650; }
+.trace-foot .status-ok { color: var(--success); }
+.trace-foot time { margin-left: auto; }
+
+.tab-bar {
+  display: flex;
+  flex: none;
+  min-height: 70px;
+  padding: 9px 8px 16px;
+  border-top: 1px solid #1e2127;
+  background: #0d0f12;
+}
+.tab {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  border: 0;
+  background: none;
+  color: var(--quiet);
+  font-size: 11px;
+}
+.tab.active { color: var(--accent); font-weight: 650; }
+.tab svg { width: 22px; height: 22px; }
+
+.sheet-backdrop {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  background: rgba(0, 0, 0, 0.48);
+}
+.filter-sheet {
+  position: absolute;
+  inset: 92px 0 0;
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border-top: 1px solid var(--border-strong);
+  border-radius: 20px 20px 0 0;
+  background: #101216;
+  box-shadow: 0 -18px 45px rgba(0, 0, 0, 0.3);
+}
+.grabber { width: 36px; height: 5px; margin: 7px auto 2px; border-radius: 999px; background: #484f59; }
+.sheet-nav { display: flex; align-items: center; justify-content: space-between; padding: 8px 16px 11px; }
+.sheet-nav strong { font-size: 16px; }
+.sheet-nav button { min-width: 58px; border: 0; background: none; color: var(--accent-text); cursor: pointer; }
+.sheet-nav button:first-child { color: var(--muted); text-align: left; }
+.filter-form { flex: 1; padding: 0 16px 24px; overflow-y: auto; scrollbar-color: var(--border-strong) transparent; scrollbar-width: thin; }
+.form-section { margin-top: 17px; }
+.form-section:first-child { margin-top: 4px; }
+.section-title { margin: 0 4px 7px; color: var(--quiet); font-size: 11px; font-weight: 700; letter-spacing: .07em; text-transform: uppercase; }
+.form-group { overflow: hidden; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); }
+.form-row {
+  display: flex;
+  min-height: 46px;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 12px;
+  border: 0;
+  border-bottom: 1px solid var(--border);
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+}
+button.form-row { width: 100%; cursor: pointer; }
+.form-row:last-child { border-bottom: 0; }
+.row-copy { flex: 1; min-width: 0; }
+.row-title { display: block; font-size: 13px; }
+.row-value { display: block; margin-top: 2px; color: var(--muted); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.row-count { color: var(--quiet); font-size: 11px; }
+.check {
+  display: grid;
+  width: 21px;
+  height: 21px;
+  flex: none;
+  place-items: center;
+  border: 1px solid var(--accent);
+  border-radius: 6px;
+  background: var(--accent);
+  color: var(--bg);
+}
+.duration-pills { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; padding: 10px; }
+.duration-pills button {
+  min-height: 31px;
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface-control);
+  color: var(--muted);
+  font-size: 11px;
+  cursor: pointer;
+}
+.duration-pills button.active { border-color: var(--warning-border); background: var(--warning-surface); color: var(--warning); font-weight: 650; }
+.apply-bar { padding: 10px 16px 17px; border-top: 1px solid var(--border); background: #101216; }
+.apply-button {
+  width: 100%;
+  min-height: 45px;
+  padding: 10px 16px;
+  border: 0;
+  border-radius: 11px;
+  background: var(--accent);
+  color: var(--bg);
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.empty-list { display: grid; flex: 1; place-items: center; padding: 24px 42px 70px; text-align: center; }
+.empty-icon {
+  display: grid;
+  width: 34px;
+  height: 34px;
+  margin: 0 auto 11px;
+  place-items: center;
+  color: var(--quiet);
+}
+.empty-list h3 { margin: 0; font-size: 18px; letter-spacing: -0.015em; }
+.empty-list p { margin: 7px 0 0; color: var(--muted); font-size: 13px; line-height: 19px; }
+.empty-list button {
+  min-height: 38px;
+  margin-top: 18px;
+  padding: 8px 15px;
+  border: 1px solid var(--accent-border);
+  border-radius: 10px;
+  background: var(--accent-surface);
+  color: var(--accent-text);
+  font-weight: 650;
+  cursor: pointer;
+}
+.toast {
+  position: absolute;
+  z-index: 8;
+  right: 16px;
+  bottom: 83px;
+  left: 16px;
+  padding: 11px 13px;
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  background: #20242b;
+  color: var(--text-secondary);
+  box-shadow: 0 10px 30px rgba(0,0,0,.38);
+  font-size: 12px;
+  transform: translateY(16px);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 170ms ease-out, transform 240ms cubic-bezier(.16,1,.3,1);
+}
+.toast.visible { transform: translateY(0); opacity: 1; }
+
+@media (max-width: 760px) {
+  .page-header { padding: 24px 16px 0; }
+  .page-title { margin-top: 14px; }
+  .boards { display: block; padding: 0 0 48px; overflow: visible; }
+  .board { min-width: 0; margin-top: 28px; }
+  .board-label { width: min(var(--phone-width), calc(100vw - 24px)); margin: 0 auto; }
+  .phone { width: min(var(--phone-width), calc(100vw - 24px)); margin: 0 auto; border-radius: 24px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { scroll-behavior: auto !important; transition-duration: 0.01ms !important; }
+}
+</style>
+</head>
+<body>
+<header class="page-header">
+  <a class="back" href="index.html">← All iOS mockups</a>
+  <h1 class="page-title">Trace filtering that feels native to Observe</h1>
+  <p class="page-lede">The Logs pattern carries over: focused search, horizontally scrolling filter chips, removable scoped filters, and one editor sheet. Trace-specific controls add error outcome and latency without turning the list into a query builder.</p>
+  <div class="legend" aria-label="Design notes">
+    <span><i></i>Borrowed from Logs</span>
+    <span><i></i>Trace-specific outcome</span>
+    <span><i></i>Requires server support</span>
+  </div>
+</header>
+
+<main class="boards">
+  <section class="board">
+    <div class="board-label"><strong>1. Filtered results</strong><span>tap chips to remove</span></div>
+    <div class="phone" id="results-phone">
+      <div class="screen">
+        <header class="app-header">
+          <div class="app-heading"><h2>Traces</h2><button class="time-button" type="button">Last 15m⌄</button></div>
+          <div class="result-summary" id="result-summary">18 traces · 3 errors</div>
+        </header>
+        <div class="controls">
+          <div class="search-row">
+            <label class="search" id="search-shell">
+              <svg width="15" height="15" viewBox="0 0 15 15" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><circle cx="6.3" cy="6.3" r="4.6"/><path d="m9.7 9.7 3.5 3.5"/></svg>
+              <input id="trace-search" aria-label="Search transaction names" placeholder="Search transaction names…" autocomplete="off">
+              <button class="clear-search" id="clear-search" type="button" aria-label="Clear search"><svg width="13" height="13" viewBox="0 0 13 13" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path d="m3 3 7 7M10 3l-7 7"/></svg></button>
+            </label>
+            <button class="id-button mono" id="open-id" type="button" aria-label="Open a trace by ID">#</button>
+          </div>
+          <div class="chip-scroll"><div class="chips" id="active-chips">
+            <button class="chip selected-critical removable filter-chip" data-filter="errors" type="button">errors <svg width="9" height="9" viewBox="0 0 9 9" fill="none" stroke="currentColor" stroke-width="1.4"><path d="m2 2 5 5M7 2 2 7"/></svg></button>
+            <button class="chip selected-warning removable filter-chip" data-filter="slow" type="button">≥ 500 ms <svg width="9" height="9" viewBox="0 0 9 9" fill="none" stroke="currentColor" stroke-width="1.4"><path d="m2 2 5 5M7 2 2 7"/></svg></button>
+            <button class="chip removable filter-chip" data-filter="service" type="button"><span class="mono">service=checkout-api</span> <svg width="9" height="9" viewBox="0 0 9 9" fill="none" stroke="currentColor" stroke-width="1.4"><path d="m2 2 5 5M7 2 2 7"/></svg></button>
+            <button class="chip removable filter-chip" data-filter="environment" type="button"><span class="mono">env=production</span> <svg width="9" height="9" viewBox="0 0 9 9" fill="none" stroke="currentColor" stroke-width="1.4"><path d="m2 2 5 5M7 2 2 7"/></svg></button>
+            <button class="chip add" id="show-filter" type="button">＋ Filter</button>
+            <button class="clear-filters" id="clear-filters" type="button">Clear</button>
+          </div></div>
+        </div>
+        <div class="list" id="trace-list">
+          <button class="trace-row error" type="button">
+            <div class="trace-head"><span class="trace-title">POST /checkout</span><span class="duration mono">1.28 s</span></div>
+            <div class="trace-meta"><span class="service mono">checkout-api</span><span class="trace-id mono">4f2a91be…c81</span></div>
+            <div class="trace-foot"><span class="status-error">1 error</span><span>9 spans</span><span>3 services</span><time>12s ago</time></div>
+          </button>
+          <button class="trace-row error" type="button">
+            <div class="trace-head"><span class="trace-title">POST /checkout/confirm</span><span class="duration mono">892 ms</span></div>
+            <div class="trace-meta"><span class="service mono">checkout-api</span><span class="trace-id mono">91de37ac…042</span></div>
+            <div class="trace-foot"><span class="status-error">deadline exceeded</span><span>7 spans</span><span>2 services</span><time>1m ago</time></div>
+          </button>
+          <button class="trace-row error" type="button">
+            <div class="trace-head"><span class="trace-title">POST /checkout</span><span class="duration mono">744 ms</span></div>
+            <div class="trace-meta"><span class="service mono">checkout-api</span><span class="trace-id mono">5c124ffe…ba9</span></div>
+            <div class="trace-foot"><span class="status-error">internal error</span><span>11 spans</span><span>3 services</span><time>4m ago</time></div>
+          </button>
+          <button class="trace-row" type="button">
+            <div class="trace-head"><span class="trace-title">POST /checkout/apply-coupon</span><span class="duration mono">618 ms</span></div>
+            <div class="trace-meta"><span class="service mono">checkout-api</span><span class="trace-id mono">a816eb20…771</span></div>
+            <div class="trace-foot"><span class="status-ok">ok</span><span>6 spans</span><span>2 services</span><time>7m ago</time></div>
+          </button>
+        </div>
+        <nav class="tab-bar" aria-label="App tabs">
+          <button class="tab" type="button"><svg viewBox="0 0 22 22" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M11 3.5a5 5 0 0 1 5 5v3.2l1.8 2.8H4.2L6 11.7V8.5a5 5 0 0 1 5-5zM9 17.4a2 2 0 0 0 4 0"/></svg><span>Now</span></button><button class="tab" type="button"><svg viewBox="0 0 22 22" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M11 3.6 19.2 17.8H2.8zM11 8.8v3.6M11 15.3h.01"/></svg><span>Issues</span></button><button class="tab" type="button"><svg viewBox="0 0 22 22" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M3.6 6h14.8M3.6 11h14.8M3.6 16h9.4"/></svg><span>Logs</span></button><button class="tab" type="button"><svg viewBox="0 0 22 22" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3.6 3.6v14.8h14.8M6.4 14.6 10 9.4l3 2.6 4.2-6.4"/></svg><span>Metrics</span></button>
+          <button class="tab active" type="button"><svg viewBox="0 0 22 22" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M3.4 5.6h11.2M6.2 11h10.4M9 16.4h8.6"/></svg><span>Traces</span></button>
+        </nav>
+      </div>
+      <div class="toast" id="toast" role="status"></div>
+    </div>
+  </section>
+
+  <section class="board">
+    <div class="board-label"><strong>2. Filter editor</strong><span>contextual values + counts</span></div>
+    <div class="phone">
+      <div class="screen" aria-hidden="true">
+        <header class="app-header"><div class="app-heading"><h2>Traces</h2></div></header>
+        <div class="controls"><div class="search-row"><div class="search"><svg width="15" height="15" viewBox="0 0 15 15" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="6.3" cy="6.3" r="4.6"/><path d="m9.7 9.7 3.5 3.5"/></svg><span class="mono" style="color:var(--quiet);font-size:12px">Search transaction names…</span></div></div></div>
+      </div>
+      <div class="sheet-backdrop"></div>
+      <section class="filter-sheet" aria-label="Trace filters">
+        <div class="grabber"></div>
+        <div class="sheet-nav"><button type="button">Cancel</button><strong>Trace Filters</strong><button type="button">Reset</button></div>
+        <div class="filter-form">
+          <section class="form-section">
+            <h3 class="section-title">Outcome</h3>
+            <div class="form-group">
+              <button class="form-row" type="button"><span class="row-copy"><span class="row-title">Errors only</span><span class="row-value">Any transaction or child span failed</span></span><span class="row-count">3</span><span class="check"><svg width="12" height="10" viewBox="0 0 12 10" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m1.5 5 3 3 6-6.5"/></svg></span></button>
+            </div>
+          </section>
+          <section class="form-section">
+            <h3 class="section-title">Minimum duration</h3>
+            <div class="form-group"><div class="duration-pills"><button type="button">Any</button><button type="button">100 ms</button><button class="active" type="button">500 ms</button><button type="button">1 s</button></div></div>
+          </section>
+          <section class="form-section">
+            <h3 class="section-title">Scope</h3>
+            <div class="form-group">
+              <button class="form-row" type="button"><span class="row-copy"><span class="row-title">Service</span><span class="row-value mono">checkout-api</span></span><span class="row-count">18</span><svg width="8" height="13" viewBox="0 0 8 13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m2 2 4 4.5L2 11"/></svg></button>
+              <button class="form-row" type="button"><span class="row-copy"><span class="row-title">Environment</span><span class="row-value mono">production</span></span><span class="row-count">18</span><svg width="8" height="13" viewBox="0 0 8 13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m2 2 4 4.5L2 11"/></svg></button>
+              <button class="form-row" type="button"><span class="row-copy"><span class="row-title">Operation</span><span class="row-value">Any operation</span></span><span class="row-count">5</span><svg width="8" height="13" viewBox="0 0 8 13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m2 2 4 4.5L2 11"/></svg></button>
+              <button class="form-row" type="button"><span class="row-copy"><span class="row-title">Release</span><span class="row-value">Any release</span></span><span class="row-count">4</span><svg width="8" height="13" viewBox="0 0 8 13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m2 2 4 4.5L2 11"/></svg></button>
+            </div>
+          </section>
+          <section class="form-section">
+            <h3 class="section-title">Tags</h3>
+            <div class="form-group"><button class="form-row" type="button"><span class="row-copy"><span class="row-title">Add tag filter</span><span class="row-value">Region, route, customer tier…</span></span><span style="color:var(--accent-text)">＋</span></button></div>
+          </section>
+        </div>
+        <div class="apply-bar"><button class="apply-button" id="apply-demo" type="button">Show 18 traces</button></div>
+      </section>
+      <div class="toast" id="filter-toast" role="status"></div>
+    </div>
+  </section>
+
+  <section class="board">
+    <div class="board-label"><strong>3. No matches</strong><span>filters remain visible</span></div>
+    <div class="phone">
+      <div class="screen">
+        <header class="app-header">
+          <div class="app-heading"><h2>Traces</h2><button class="time-button" type="button">Last 15m⌄</button></div>
+          <div class="result-summary">0 traces</div>
+        </header>
+        <div class="controls">
+          <div class="search-row"><div class="search has-value"><svg width="15" height="15" viewBox="0 0 15 15" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="6.3" cy="6.3" r="4.6"/><path d="m9.7 9.7 3.5 3.5"/></svg><span class="mono" style="color:var(--text-secondary);font-size:12px">payment confirmation</span><svg style="margin-left:auto;color:var(--quiet)" width="13" height="13" viewBox="0 0 13 13" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="m3 3 7 7M10 3l-7 7"/></svg></div><button class="id-button mono" type="button">#</button></div>
+          <div class="chip-scroll"><div class="chips"><span class="chip selected-critical">errors</span><span class="chip selected-warning">≥ 1 s</span><span class="chip removable mono">service=checkout-api <svg width="9" height="9" viewBox="0 0 9 9" fill="none" stroke="currentColor" stroke-width="1.4"><path d="m2 2 5 5M7 2 2 7"/></svg></span><span class="chip add">＋ Filter</span></div></div>
+        </div>
+        <div class="empty-list"><div><div class="empty-icon"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="10" cy="10" r="6"/><path d="m14.5 14.5 5 5M8 8l4 4m0-4-4 4"/></svg></div><h3>No matching traces</h3><p>Try a shorter search, lower the duration, or clear one of the active filters.</p><button id="empty-clear" type="button">Clear all filters</button></div></div>
+        <nav class="tab-bar" aria-label="App tabs"><button class="tab" type="button"><svg viewBox="0 0 22 22" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M11 3.5a5 5 0 0 1 5 5v3.2l1.8 2.8H4.2L6 11.7V8.5a5 5 0 0 1 5-5zM9 17.4a2 2 0 0 0 4 0"/></svg><span>Now</span></button><button class="tab" type="button"><svg viewBox="0 0 22 22" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M11 3.6 19.2 17.8H2.8zM11 8.8v3.6M11 15.3h.01"/></svg><span>Issues</span></button><button class="tab" type="button"><svg viewBox="0 0 22 22" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M3.6 6h14.8M3.6 11h14.8M3.6 16h9.4"/></svg><span>Logs</span></button><button class="tab" type="button"><svg viewBox="0 0 22 22" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3.6 3.6v14.8h14.8M6.4 14.6 10 9.4l3 2.6 4.2-6.4"/></svg><span>Metrics</span></button><button class="tab active" type="button"><svg viewBox="0 0 22 22" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M3.4 5.6h11.2M6.2 11h10.4M9 16.4h8.6"/></svg><span>Traces</span></button></nav>
+      </div>
+      <div class="toast" id="empty-toast" role="status"></div>
+    </div>
+  </section>
+</main>
+
+<script>
+const search = document.querySelector('#trace-search');
+const searchShell = document.querySelector('#search-shell');
+const toast = document.querySelector('#toast');
+let toastTimer;
+
+function showToast(message, target = toast) {
+  target.textContent = message;
+  target.classList.add('visible');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => target.classList.remove('visible'), 1800);
+}
+
+function updateSearch() {
+  searchShell.classList.toggle('has-value', search.value.length > 0);
+  const visibleRows = [...document.querySelectorAll('#trace-list .trace-row')].filter(row => {
+    const match = row.textContent.toLowerCase().includes(search.value.trim().toLowerCase());
+    row.hidden = !match;
+    return match;
+  });
+  document.querySelector('#result-summary').textContent = search.value ? `${visibleRows.length} matching traces` : '18 traces · 3 errors';
+}
+
+search.addEventListener('input', updateSearch);
+document.querySelector('#clear-search').addEventListener('click', event => {
+  event.preventDefault();
+  search.value = '';
+  updateSearch();
+  search.focus();
+});
+document.querySelectorAll('.filter-chip').forEach(chip => chip.addEventListener('click', () => {
+  const label = chip.textContent.replace('×', '').trim();
+  chip.remove();
+  showToast(`Removed ${label} filter`);
+}));
+document.querySelector('#clear-filters').addEventListener('click', () => {
+  document.querySelectorAll('#active-chips .filter-chip').forEach(chip => chip.remove());
+  showToast('All trace filters cleared');
+});
+document.querySelector('#show-filter').addEventListener('click', () => showToast('Filter editor is shown in the next mockup →'));
+document.querySelector('#open-id').addEventListener('click', () => showToast('Trace ID lookup stays a separate action'));
+document.querySelector('#apply-demo').addEventListener('click', () => showToast('Applied: 18 matching traces', document.querySelector('#filter-toast')));
+document.querySelector('#empty-clear').addEventListener('click', () => showToast('Filters cleared — results reloading', document.querySelector('#empty-toast')));
+</script>
+</body>
+</html>

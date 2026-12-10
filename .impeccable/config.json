@@ -1,0 +1,17 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "nested-cards",
+        "value": "*",
+        "files": [
+          "docs/superpowers/specs/ios-mockups/TraceFilters.html"
+        ],
+        "createdAt": "2026-12-10T02:12:14.271Z",
+        "reason": "assistant decided: the outer bordered surface is an iPhone bezel in a comparative mockup, while the inner bordered rows are the app's existing trace-list cards; flattening them would change the product UI being evaluated"
+      }
+    ]
+  }
+}
