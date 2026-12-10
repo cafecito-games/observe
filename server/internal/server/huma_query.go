@@ -18,6 +18,7 @@ import (
 
 	"github.com/danielgtaylor/huma/v2"
 
+	"github.com/cafecito-games/observe/server/internal/logpredicate"
 	"github.com/cafecito-games/observe/server/internal/model"
 	"github.com/cafecito-games/observe/server/internal/storage"
 )
@@ -123,13 +124,15 @@ type queryLogsInput struct {
 	To          rawQueryParam[time.Time] `query:"to" format:"date-time" doc:"Inclusive end timestamp (RFC 3339 with optional nanoseconds, or Unix epoch seconds)."`
 	Q           string                   `query:"q" doc:"FTS5 full-text search query across log bodies and attributes."`
 	Level       []string                 `query:"level" doc:"Comma-separated log levels to match case-insensitively (e.g. warn,error)."`
-	Service     string                   `query:"service" doc:"Filter by service name."`
-	ServerID    string                   `query:"server_id" doc:"Filter by server identifier."`
-	Env         string                   `query:"env" doc:"Filter by environment name (takes precedence if environment is also supplied)."`
-	Environment string                   `query:"environment" doc:"Alias for env used when env is omitted."`
-	Release     string                   `query:"release" doc:"Filter by release version string."`
-	TraceID     string                   `query:"trace_id" doc:"Filter logs correlated with a specific trace ID."`
-	Attr        []string                 `query:"attr,explode" doc:"Repeated key=value structured attribute filter (splits on first =; legacy attr.* parameters return 400)."`
+	Service     string                   `query:"service" doc:"Filter by service name (supports full-value case-sensitive globs with * and ?, escaped via \\*, \\?, \\\\)."`
+	ServerID    string                   `query:"server_id" doc:"Filter by server identifier (supports full-value case-sensitive globs with * and ?, escaped via \\*, \\?, \\\\)."`
+	Env         string                   `query:"env" doc:"Filter by environment name (supports full-value case-sensitive globs; returns 400 if both env and environment are supplied with different values)."`
+	Environment string                   `query:"environment" doc:"Alias for env (supports full-value case-sensitive globs; returns 400 if both env and environment are supplied with different values)."`
+	Release     string                   `query:"release" doc:"Filter by release version string (supports full-value case-sensitive globs with * and ?, escaped via \\*, \\?, \\\\)."`
+	TraceID     string                   `query:"trace_id" doc:"Filter logs correlated with a specific trace ID (supports full-value case-sensitive globs with * and ?, escaped via \\*, \\?, \\\\)."`
+	Attr        []string                 `query:"attr,explode" doc:"Repeated key=value structured attribute filter (splits on first =; supports full-value case-sensitive globs; legacy attr.* parameters return 400)."`
+	Not         []string                 `query:"not,explode" doc:"Repeated field=value negated filter for promoted dimensions (service, server_id, environment, release, trace_id) or attr.<key> attributes; supports full-value case-sensitive globs (* and ?, escaped via \\*, \\?, \\\\)."`
+	Exists      []string                 `query:"exists,explode" doc:"Repeated field existence filter requiring promoted dimensions (service, server_id, environment, release, trace_id) or attr.<key> attributes to be present and non-empty."`
 	Limit       rawQueryParam[int]       `query:"limit" minimum:"0" doc:"Maximum log records per page (<= 0 defaults to 100, capped at 5000)."`
 	Cursor      rawQueryParam[int64]     `query:"cursor" minimum:"0" doc:"Pagination cursor (next_cursor Unix nanoseconds from a previous response); returns records strictly older than cursor."`
 }
@@ -363,7 +366,7 @@ func (s *Server) registerQueryHumaOperations(api huma.API) {
 		Method:             http.MethodGet,
 		Path:               "/v1/logs",
 		Summary:            "Search structured logs",
-		Description:        "Searches structured logs across daily SQLite partitions using FTS5 full-text search, level/dimension filters, repeated attr=key=value attribute filters, and keyset cursor pagination.",
+		Description:        "Searches structured logs across daily SQLite partitions using FTS5 full-text search, level/dimension filters, wildcard-aware canonical predicates (attr, not, exists), and keyset cursor pagination.",
 		Tags:               []string{"Logs"},
 		SkipValidateParams: true,
 		Middlewares:        queryAuth,
@@ -836,13 +839,16 @@ func (s *Server) humaQueryLogs(ctx context.Context, input *queryLogsInput) (*que
 		return nil, huma.Error500InternalServerError("storage backend is unavailable")
 	}
 
-	query, err := parseLogQuery(input.values)
+	query, _, err := parseLogQuery(input.values)
 	if err != nil {
 		return nil, huma.Error400BadRequest(err.Error())
 	}
 
 	page, err := s.store.QueryLogs(ctx, query)
 	if err != nil {
+		if errors.Is(err, logpredicate.ErrInvalidPredicate) {
+			return nil, huma.Error400BadRequest(err.Error())
+		}
 		return nil, huma.Error500InternalServerError(err.Error())
 	}
 	if page.Logs == nil {

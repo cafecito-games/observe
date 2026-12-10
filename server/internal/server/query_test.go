@@ -35,56 +35,96 @@ func TestParseLogQueryAttributes(t *testing.T) {
 	testCases := []struct {
 		name               string
 		rawQuery           string
-		expectedAttributes map[string]string
+		expectedPredicates []model.LogPredicate
 		errorContains      string
 	}{
 		{
 			name:               "no attributes",
 			rawQuery:           "project=game-server",
-			expectedAttributes: nil,
+			expectedPredicates: nil,
 		},
 		{
 			name:     "repeated attr filters",
 			rawQuery: "attr=env%3Dprod&attr=region%3Deu",
-			expectedAttributes: map[string]string{
-				"env":    "prod",
-				"region": "eu",
+			expectedPredicates: []model.LogPredicate{
+				{Field: "attr.env", Kind: model.LogPredicateFieldAttribute, Operator: model.LogPredicateOperatorMatch, Value: "prod"},
+				{Field: "attr.region", Kind: model.LogPredicateFieldAttribute, Operator: model.LogPredicateOperatorMatch, Value: "eu"},
 			},
 		},
 		{
 			name:     "value containing equals splits on first equals only",
 			rawQuery: "attr=url%3Dhttps%3A%2F%2Fx%3Fa%3Db",
-			expectedAttributes: map[string]string{
-				"url": "https://x?a=b",
+			expectedPredicates: []model.LogPredicate{
+				{Field: "attr.url", Kind: model.LogPredicateFieldAttribute, Operator: model.LogPredicateOperatorMatch, Value: "https://x?a=b"},
 			},
 		},
 		{
 			name:     "unencoded equals in value splits on first equals only",
 			rawQuery: "attr=url=https://x?a=b",
-			expectedAttributes: map[string]string{
-				"url": "https://x?a=b",
+			expectedPredicates: []model.LogPredicate{
+				{Field: "attr.url", Kind: model.LogPredicateFieldAttribute, Operator: model.LogPredicateOperatorMatch, Value: "https://x?a=b"},
 			},
 		},
 		{
-			name:     "empty value allowed when key is non-empty",
-			rawQuery: "attr=flag%3D",
-			expectedAttributes: map[string]string{
-				"flag": "",
-			},
+			name:          "empty value rejected fail-closed",
+			rawQuery:      "attr=flag%3D",
+			errorContains: "value must not be empty",
 		},
 		{
 			name:     "dotted attribute key under attr parameter",
 			rawQuery: "attr=http.method%3DGET",
-			expectedAttributes: map[string]string{
-				"http.method": "GET",
+			expectedPredicates: []model.LogPredicate{
+				{Field: "attr.http.method", Kind: model.LogPredicateFieldAttribute, Operator: model.LogPredicateOperatorMatch, Value: "GET"},
 			},
 		},
 		{
-			name:     "preserves spaces in value while trimming key",
-			rawQuery: "attr=%20msg%20%3Da%20%3D%20b",
-			expectedAttributes: map[string]string{
-				"msg": "a = b",
+			name:          "leading or trailing whitespace in attribute key rejected fail-closed",
+			rawQuery:      "attr=%20msg%20%3Da%20%3D%20b",
+			errorContains: "whitespace",
+		},
+		{
+			name:     "promoted wildcard, not, and exists predicates",
+			rawQuery: "service=uzir-*&env=prod&not=release=v1.*&not=attr.region=us-*&exists=trace_id&exists=attr.zone",
+			expectedPredicates: []model.LogPredicate{
+				{Field: "service", Kind: model.LogPredicateFieldPromoted, Operator: model.LogPredicateOperatorMatch, Value: "uzir-*"},
+				{Field: "environment", Kind: model.LogPredicateFieldPromoted, Operator: model.LogPredicateOperatorMatch, Value: "prod"},
+				{Field: "release", Kind: model.LogPredicateFieldPromoted, Operator: model.LogPredicateOperatorNotMatch, Value: "v1.*"},
+				{Field: "trace_id", Kind: model.LogPredicateFieldPromoted, Operator: model.LogPredicateOperatorExists},
+				{Field: "attr.region", Kind: model.LogPredicateFieldAttribute, Operator: model.LogPredicateOperatorNotMatch, Value: "us-*"},
+				{Field: "attr.zone", Kind: model.LogPredicateFieldAttribute, Operator: model.LogPredicateOperatorExists},
 			},
+		},
+		{
+			name:     "matching env and environment deduplicates",
+			rawQuery: "env=prod&environment=prod",
+			expectedPredicates: []model.LogPredicate{
+				{Field: "environment", Kind: model.LogPredicateFieldPromoted, Operator: model.LogPredicateOperatorMatch, Value: "prod"},
+			},
+		},
+		{
+			name:          "conflicting env and environment rejected",
+			rawQuery:      "env=prod&environment=staging",
+			errorContains: "conflicting",
+		},
+		{
+			name:          "duplicate field across positive and not rejected",
+			rawQuery:      "service=uzir-*&not=service=uzir-bad",
+			errorContains: "duplicate or conflicting",
+		},
+		{
+			name:          "duplicate field across positive and exists rejected",
+			rawQuery:      "attr=zone=eu&exists=attr.zone",
+			errorContains: "duplicate or conflicting",
+		},
+		{
+			name:          "invalid escape in glob rejected",
+			rawQuery:      "service=uzir-%5Cx",
+			errorContains: "unsupported escape",
+		},
+		{
+			name:          "unknown field in exists rejected",
+			rawQuery:      "exists=unknown_field",
+			errorContains: "unknown field",
 		},
 		{
 			name:          "attr missing equals",
@@ -104,12 +144,12 @@ func TestParseLogQueryAttributes(t *testing.T) {
 		{
 			name:          "attr empty key",
 			rawQuery:      "attr=%3Dval",
-			errorContains: "'attr'",
+			errorContains: "attribute key",
 		},
 		{
 			name:          "attr whitespace key",
 			rawQuery:      "attr=%20%20%3Dval",
-			errorContains: "'attr'",
+			errorContains: "whitespace",
 		},
 		{
 			name:          "mixed valid and malformed attr",
@@ -140,15 +180,18 @@ func TestParseLogQueryAttributes(t *testing.T) {
 			values, err := url.ParseQuery(testCase.rawQuery)
 			require.NoError(t, err)
 
-			query, parseErr := parseLogQuery(values)
+			query, compiled, parseErr := parseLogQuery(values)
 			if testCase.errorContains != "" {
 				require.Error(t, parseErr)
+				assert.Nil(t, compiled)
 				assert.ErrorContains(t, parseErr, testCase.errorContains)
 				return
 			}
 
 			require.NoError(t, parseErr)
-			assert.Equal(t, testCase.expectedAttributes, query.Attributes)
+			require.NotNil(t, compiled)
+			assert.Equal(t, testCase.expectedPredicates, query.Predicates)
+			assert.Equal(t, testCase.expectedPredicates, compiled.Predicates())
 		})
 	}
 }
@@ -456,4 +499,189 @@ func TestQueryLogsAndTailLogsAttributeFiltering(t *testing.T) {
 			t.Fatal("timed out waiting for TailLogs SSE record")
 		}
 	})
+}
+
+func TestQueryLogsAndTailLogsCanonicalPredicateParity(t *testing.T) {
+	t.Parallel()
+
+	cfg := newTestConfig(t)
+	server, store := startTestServer(t, cfg)
+	ctx := context.Background()
+
+	now := time.Now().UTC().Truncate(time.Second)
+	dataset := []model.LogRecord{
+		{
+			Timestamp:   now.Add(-5 * time.Second),
+			ProjectID:   "1",
+			Level:       "info",
+			Severity:    9,
+			Service:     "uzir-api",
+			Environment: "prod",
+			TraceID:     "trace-a",
+			Body:        "rec-uzir-api-eu",
+			Attributes:  map[string]any{"region": "eu-west", "tag": "alpha"},
+		},
+		{
+			Timestamp:   now.Add(-4 * time.Second),
+			ProjectID:   "1",
+			Level:       "warn",
+			Severity:    13,
+			Service:     "uzir-world",
+			Environment: "prod",
+			TraceID:     "",
+			Body:        "rec-uzir-world-us",
+			Attributes:  map[string]any{"region": "us-east"},
+		},
+		{
+			Timestamp:   now.Add(-3 * time.Second),
+			ProjectID:   "1",
+			Level:       "info",
+			Severity:    9,
+			Service:     "UZIR-api",
+			Environment: "prod",
+			TraceID:     "trace-b",
+			Body:        "rec-uppercase",
+			Attributes:  map[string]any{"region": "eu-west"},
+		},
+		{
+			Timestamp:   now.Add(-2 * time.Second),
+			ProjectID:   "1",
+			Level:       "info",
+			Severity:    9,
+			Service:     `uzir-*?\lit`,
+			Environment: "prod",
+			TraceID:     "trace-c",
+			Body:        "rec-literal-glob",
+			Attributes:  map[string]any{"expr": `a*b?c\d`},
+		},
+		{
+			Timestamp:   now.Add(-1 * time.Second),
+			ProjectID:   "1",
+			Level:       "error",
+			Severity:    17,
+			Service:     "billing",
+			Environment: "staging",
+			Body:        "rec-billing-no-attrs",
+		},
+	}
+	require.NoError(t, store.Ingest(ctx, &model.DecodedEnvelope{
+		ProjectID: "1",
+		Logs:      dataset,
+	}))
+	require.NoError(t, store.Flush(ctx))
+
+	queryBase := "http://" + server.QueryAddr()
+	httpClient := &http.Client{Timeout: 5 * time.Second}
+
+	t.Run("GET /v1/logs and GET /v1/logs/tail reject invalid canonical predicates with 400", func(t *testing.T) {
+		invalidQueries := []string{
+			"service=uzir-%5Cx",
+			"service=uzir-%5C",
+			"env=prod&environment=staging",
+			"not=unknown=val",
+			"not=service=",
+			"exists=unknown",
+			"service=uzir-*&not=service=uzir-api",
+			"attr=region=eu&exists=attr.region",
+			"attr.region=eu",
+		}
+		for _, rawQuery := range invalidQueries {
+			for _, path := range []string{"/v1/logs?", "/v1/logs/tail?"} {
+				req, err := http.NewRequestWithContext(ctx, http.MethodGet, queryBase+path+rawQuery, nil)
+				require.NoError(t, err)
+				req.Header.Set("Authorization", "Bearer "+cfg.Server.QueryToken)
+				resp, err := httpClient.Do(req)
+				require.NoError(t, err)
+				_ = resp.Body.Close()
+				assert.Equal(t, http.StatusBadRequest, resp.StatusCode, "path=%s query=%s", path, rawQuery)
+				assert.NotEqual(t, "text/event-stream", resp.Header.Get("Content-Type"), "SSE must not open on 400 for %s", rawQuery)
+			}
+		}
+	})
+
+	parityCases := []struct {
+		name           string
+		rawQuery       string
+		expectedBodies []string
+	}{
+		{
+			name:           "wildcard prefix on service",
+			rawQuery:       "project=game-server&service=uzir-*&not=attr.region=us-*",
+			expectedBodies: []string{"rec-literal-glob", "rec-uzir-api-eu"},
+		},
+		{
+			name:           "escaped literal glob characters",
+			rawQuery:       "project=game-server&service=" + url.QueryEscape(`uzir-\*\?\\lit`) + "&attr=" + url.QueryEscape(`expr=a\*b\?c\\d`),
+			expectedBodies: []string{"rec-literal-glob"},
+		},
+		{
+			name:           "not and exists across promoted and attribute fields",
+			rawQuery:       "project=game-server&not=service=uzir-*&exists=trace_id&exists=attr.region",
+			expectedBodies: []string{"rec-uppercase"},
+		},
+	}
+
+	for _, parityCase := range parityCases {
+		t.Run(parityCase.name, func(t *testing.T) {
+			// 1. Historical GET /v1/logs
+			req, err := http.NewRequestWithContext(ctx, http.MethodGet, queryBase+"/v1/logs?"+parityCase.rawQuery, nil)
+			require.NoError(t, err)
+			req.Header.Set("Authorization", "Bearer "+cfg.Server.QueryToken)
+			resp, err := httpClient.Do(req)
+			require.NoError(t, err)
+			defer func() { _ = resp.Body.Close() }()
+			require.Equal(t, http.StatusOK, resp.StatusCode)
+
+			var page model.LogPage
+			require.NoError(t, json.NewDecoder(resp.Body).Decode(&page))
+			historyBodies := make([]string, 0, len(page.Logs))
+			for _, rec := range page.Logs {
+				historyBodies = append(historyBodies, rec.Body)
+			}
+			assert.Equal(t, parityCase.expectedBodies, historyBodies)
+
+			// 2. Live SSE GET /v1/logs/tail with the exact same query string
+			sseCtx, cancelSSE := context.WithTimeout(ctx, 5*time.Second)
+			defer cancelSSE()
+
+			sseReq, err := http.NewRequestWithContext(sseCtx, http.MethodGet, queryBase+"/v1/logs/tail?"+parityCase.rawQuery, nil)
+			require.NoError(t, err)
+			sseReq.Header.Set("Authorization", "Bearer "+cfg.Server.QueryToken)
+
+			sseClient := &http.Client{}
+			sseResp, err := sseClient.Do(sseReq)
+			require.NoError(t, err)
+			defer func() { _ = sseResp.Body.Close() }()
+			require.Equal(t, http.StatusOK, sseResp.StatusCode)
+
+			scanner := bufio.NewScanner(sseResp.Body)
+			require.True(t, scanner.Scan())
+			assert.Equal(t, ": connected", scanner.Text())
+
+			// Replay the same dataset live in reverse order (matching history's newest-first order)
+			// plus a sentinel record only if needed; we know exact count expected.
+			liveBase := time.Now().UTC()
+			liveBatch := make([]model.LogRecord, 0, len(dataset))
+			for idx := len(dataset) - 1; idx >= 0; idx-- {
+				rec := dataset[idx]
+				rec.Timestamp = liveBase.Add(time.Duration(len(dataset)-idx) * time.Millisecond)
+				liveBatch = append(liveBatch, rec)
+			}
+			require.NoError(t, store.Ingest(ctx, &model.DecodedEnvelope{
+				ProjectID: "1",
+				Logs:      liveBatch,
+			}))
+
+			sseBodies := make([]string, 0, len(parityCase.expectedBodies))
+			for len(sseBodies) < len(parityCase.expectedBodies) && scanner.Scan() {
+				line := scanner.Text()
+				if payload, ok := strings.CutPrefix(line, "data: "); ok {
+					var rec model.LogRecord
+					require.NoError(t, json.Unmarshal([]byte(payload), &rec))
+					sseBodies = append(sseBodies, rec.Body)
+				}
+			}
+			assert.Equal(t, parityCase.expectedBodies, sseBodies)
+		})
+	}
 }
