@@ -50,14 +50,23 @@ extension ObserveAppShellStore {
         pendingColdLaunchDisambiguation = nil
         notificationOpenGeneration += 1
         let openGeneration = notificationOpenGeneration
+        let initialSessionToken = serverSessionToken
+        let initialResetGeneration = router.resetGeneration
 
         let resolvedTarget = await resolveTargetProfile(for: notification)
-        guard openGeneration == notificationOpenGeneration else {
+        guard openGeneration == notificationOpenGeneration,
+            serverSessionToken == initialSessionToken,
+            router.resetGeneration == initialResetGeneration,
+            case .mainShell = rootRoute
+        else {
             return
         }
 
         if let targetProfile = resolvedTarget, targetProfile.id != activeServer?.id {
             await switchServer(to: targetProfile.id)
+            guard activeServer?.id == targetProfile.id else {
+                return
+            }
         }
 
         guard openGeneration == notificationOpenGeneration else {
@@ -69,8 +78,19 @@ extension ObserveAppShellStore {
             return
         }
 
+        let postSwitchSessionToken = serverSessionToken
+        let postSwitchResetGeneration = router.resetGeneration
+
         // Push is a wake-up signal only: discard cached GET /v1/alerts snapshots before opening.
         await activeServices.alerts.invalidateCache()
+
+        guard openGeneration == notificationOpenGeneration,
+            serverSessionToken == postSwitchSessionToken,
+            router.resetGeneration == postSwitchResetGeneration,
+            case .mainShell = rootRoute
+        else {
+            return
+        }
 
         pendingAlertForceRefreshRuleID = notification.ruleID
         pushAlertRefreshRuleID = notification.ruleID
@@ -102,17 +122,36 @@ extension ObserveAppShellStore {
             return
         }
         let openGeneration = notificationOpenGeneration
+        let initialSessionToken = serverSessionToken
+        let initialResetGeneration = router.resetGeneration
         guard let resolvedTarget = await resolveTargetProfile(for: notification) else {
             return
         }
-        guard openGeneration == notificationOpenGeneration, resolvedTarget.id != activeServer?.id else {
+        guard openGeneration == notificationOpenGeneration,
+            serverSessionToken == initialSessionToken,
+            router.resetGeneration == initialResetGeneration,
+            case .mainShell = rootRoute,
+            resolvedTarget.id != activeServer?.id
+        else {
             return
         }
         await switchServer(to: resolvedTarget.id)
-        guard openGeneration == notificationOpenGeneration, let activeServices else {
+        guard openGeneration == notificationOpenGeneration,
+            activeServer?.id == resolvedTarget.id,
+            let activeServices
+        else {
             return
         }
+        let postSwitchSessionToken = serverSessionToken
+        let postSwitchResetGeneration = router.resetGeneration
         await activeServices.alerts.invalidateCache()
+        guard openGeneration == notificationOpenGeneration,
+            serverSessionToken == postSwitchSessionToken,
+            router.resetGeneration == postSwitchResetGeneration,
+            case .mainShell = rootRoute
+        else {
+            return
+        }
         pendingAlertForceRefreshRuleID = notification.ruleID
         pushAlertRefreshRuleID = notification.ruleID
         pushAlertRefreshToken = UUID()

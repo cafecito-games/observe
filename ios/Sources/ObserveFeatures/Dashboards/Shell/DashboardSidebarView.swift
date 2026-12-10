@@ -34,7 +34,11 @@ public struct DashboardSidebarView: View {
     }
 
     public var body: some View {
-        List(selection: $selection) {
+        // Explicit row buttons avoid `List(selection:)`'s implicit `NavigationSplitView`
+        // `NavigationColumnState.popAllForSelectionChange`, which otherwise clears the active
+        // detail `NavigationStack` path whenever `selection` changes programmatically or via
+        // sidebar taps.
+        List {
             dashboardsSection
             exploreSection
         }
@@ -55,13 +59,22 @@ public struct DashboardSidebarView: View {
             let entries = catalogStore.entries
             if !entries.isEmpty {
                 ForEach(entries) { entry in
-                    DashboardCatalogRowView(
-                        entry: entry,
-                        indicator: context.dashboardSession.alertIndicator(for: entry),
-                        isSelected: selection == .dashboard(entry.id),
-                        showsCompactMetadata: false
-                    )
-                    .tag(ObserveSidebarSelection.dashboard(entry.id))
+                    let isSelected = selection == .dashboard(entry.id)
+                    Button {
+                        selection = .dashboard(entry.id)
+                    } label: {
+                        DashboardCatalogRowView(
+                            entry: entry,
+                            indicator: context.dashboardSession.alertIndicator(for: entry),
+                            isSelected: isSelected,
+                            showsCompactMetadata: false
+                        )
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .listRowBackground(sidebarRowBackground(isSelected: isSelected))
+                    .accessibilityAddTraits(isSelected ? .isSelected : [])
                     .contextMenu {
                         rowContextMenu(for: entry)
                     }
@@ -225,8 +238,18 @@ public struct DashboardSidebarView: View {
     private var exploreSection: some View {
         Section {
             ForEach(ObserveTab.exploreTabs) { tab in
-                Label(tab.title, systemImage: tab.systemImage)
-                    .tag(ObserveSidebarSelection.explore(tab))
+                let isSelected = selection == .explore(tab)
+                Button {
+                    selection = .explore(tab)
+                } label: {
+                    Label(tab.title, systemImage: tab.systemImage)
+                        .foregroundStyle(isSelected ? ObserveColors.accentText : ObserveColors.textPrimary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .listRowBackground(sidebarRowBackground(isSelected: isSelected))
+                .accessibilityAddTraits(isSelected ? .isSelected : [])
             }
         } header: {
             Text("EXPLORE")
@@ -234,5 +257,11 @@ public struct DashboardSidebarView: View {
                 .tracking(ObserveTypography.sectionHeaderTracking)
                 .foregroundStyle(ObserveColors.textTertiary)
         }
+    }
+
+    private func sidebarRowBackground(isSelected: Bool) -> some View {
+        RoundedRectangle(cornerRadius: 8, style: .continuous)
+            .fill(isSelected ? ObserveColors.accent.opacity(0.16) : Color.clear)
+            .padding(.horizontal, ObserveSpacing.xs)
     }
 }

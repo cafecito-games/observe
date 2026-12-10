@@ -14,6 +14,7 @@ public final class AppRouter {
     public var selectedTab: ObserveTab {
         didSet {
             if selectedTab != oldValue {
+                lastTransitionChangedTab = true
                 onTabSelected?(selectedTab)
             }
         }
@@ -28,6 +29,16 @@ public final class AppRouter {
     public var logsPath: [LogsRoute] = []
     public var metricsPath: [MetricsRoute] = []
     public var tracesPath: [TracesRoute] = []
+
+    /// Monotonic counter incremented atomically whenever ``resetAllStacks()`` clears session routes
+    /// so any in-flight async deep-link or lifecycle work can detect a reset and avoid repopulating
+    /// a cleared stack.
+    public private(set) var resetGeneration: UInt64 = 0
+
+    /// `true` when the most recent router mutation changed ``selectedTab`` so the regular-width
+    /// detail `NavigationStack` can suppress cross-tab push animations without disabling in-tab
+    /// push/pop transitions.
+    internal private(set) var lastTransitionChangedTab: Bool = false
 
     @ObservationIgnored
     private var onTabSelected: ((ObserveTab) -> Void)?
@@ -91,11 +102,7 @@ public final class AppRouter {
         case .dashboard(let boardID):
             selectDashboard(boardID)
         case .explore(let tab):
-            if tab == .dashboards {
-                selectedTab = .dashboards
-            } else {
-                selectedTab = tab
-            }
+            commitTransition(to: tab) {}
         }
     }
 
@@ -105,21 +112,13 @@ public final class AppRouter {
     /// chosen board renders immediately; returning to the already-selected board preserves its stack.
     public func selectDashboard(_ boardID: DashboardCatalogID) {
         let boardChanged = selectedDashboardID != boardID
-        selectedDashboardID = boardID
-        selectedTab = .dashboards
-        if boardChanged {
-            dashboardsPath.removeAll()
-        } else if dashboardsPath.contains(where: { route in
-            if case .board = route {
-                return true
-            }
-            return false
-        }) {
-            dashboardsPath.removeAll { route in
-                if case .board = route {
-                    return true
+        commitTransition(to: .dashboards, dashboardID: boardID) {
+            if boardChanged {
+                if !dashboardsPath.isEmpty {
+                    dashboardsPath.removeAll()
                 }
-                return false
+            } else {
+                removeBoardRoutesFromDashboardsPath()
             }
         }
     }
@@ -131,9 +130,9 @@ public final class AppRouter {
         replacingStack: Bool = false
     ) {
         let route = DashboardRoute.board(boardID)
-        selectedDashboardID = boardID
-        selectedTab = .dashboards
-        apply(route, to: &dashboardsPath, replacingStack: replacingStack)
+        commitTransition(to: .dashboards, dashboardID: boardID) {
+            apply(route, to: &dashboardsPath, replacingStack: replacingStack)
+        }
     }
 
     /// Navigates to an alert rule detail screen on the **Dashboards** stack.
@@ -143,8 +142,9 @@ public final class AppRouter {
         replacingStack: Bool = false
     ) {
         let route = DashboardRoute.alertDetail(ruleID: ruleID, timeRange: timeRange)
-        selectedTab = .dashboards
-        apply(route, to: &dashboardsPath, replacingStack: replacingStack)
+        commitTransition(to: .dashboards) {
+            apply(route, to: &dashboardsPath, replacingStack: replacingStack)
+        }
     }
 
     /// Navigates to an origin-preserving metric query screen on the **Dashboards** stack so a
@@ -155,10 +155,119 @@ public final class AppRouter {
         replacingStack: Bool = false
     ) {
         let route = DashboardRoute.metricQuery(metricName: metricName, timeRange: timeRange)
-        selectedTab = .dashboards
-        apply(route, to: &dashboardsPath, replacingStack: replacingStack)
+        commitTransition(to: .dashboards) {
+            apply(route, to: &dashboardsPath, replacingStack: replacingStack)
+        }
     }
 
+    /// Navigates to an issue group detail screen on the **Issues** stack.
+    public func openIssueDetail(
+        groupID: String,
+        timeRange: TimeRange,
+        replacingStack: Bool = false
+    ) {
+        let route = IssuesRoute.issueDetail(groupID: groupID, timeRange: timeRange)
+        commitTransition(to: .issues) {
+            apply(route, to: &issuesPath, replacingStack: replacingStack)
+        }
+    }
+
+    /// Navigates to a scoped log query view on the **Logs** stack.
+    public func openScopedLogs(
+        _ scope: LogScope,
+        replacingStack: Bool = false
+    ) {
+        let route = LogsRoute.scoped(scope)
+        commitTransition(to: .logs) {
+            apply(route, to: &logsPath, replacingStack: replacingStack)
+        }
+    }
+
+    /// Navigates to a metric query screen on the **Metrics** stack.
+    public func openMetricsQuery(
+        metricName: String?,
+        timeRange: TimeRange,
+        replacingStack: Bool = false
+    ) {
+        let route = MetricsRoute.query(metricName: metricName, timeRange: timeRange)
+        commitTransition(to: .metrics) {
+            apply(route, to: &metricsPath, replacingStack: replacingStack)
+        }
+    }
+
+    /// Navigates to a trace waterfall detail screen on the **Traces** stack.
+    public func openTrace(
+        traceID: String,
+        timeRange: TimeRange,
+        replacingStack: Bool = false
+    ) {
+        let route = TracesRoute.traceDetail(traceID: traceID, timeRange: timeRange)
+        commitTransition(to: .traces) {
+            apply(route, to: &tracesPath, replacingStack: replacingStack)
+        }
+    }
+
+    /// Clears the cross-tab animation suppression flag for in-tab SwiftUI path updates.
+    internal func clearTabChangeAnimationFlag() {
+        lastTransitionChangedTab = false
+    }
+
+    /// Commits a route transition atomically in SwiftUI-safe order: prepares the destination stack
+    /// and optional dashboard identity before exposing `targetTab` so neither `TabView` nor
+    /// `NavigationSplitView` observes a tab switch followed by a secondary bound-path mutation.
+    internal func commitTransition(
+        to targetTab: ObserveTab,
+        dashboardID: DashboardCatalogID? = nil,
+        mutatePath: () -> Void
+    ) {
+        let tabWillChange = selectedTab != targetTab
+        lastTransitionChangedTab = tabWillChange
+        mutatePath()
+        if let dashboardID, selectedDashboardID != dashboardID {
+            selectedDashboardID = dashboardID
+        }
+        if tabWillChange {
+            selectedTab = targetTab
+        }
+    }
+
+    fileprivate func incrementResetGeneration() {
+        resetGeneration &+= 1
+    }
+
+    fileprivate func markTabChangeTransition() {
+        lastTransitionChangedTab = true
+    }
+
+    fileprivate func removeBoardRoutesFromDashboardsPath() {
+        let stripped = dashboardsPath.filter { route in
+            if case .board = route {
+                return false
+            }
+            return true
+        }
+        if stripped != dashboardsPath {
+            dashboardsPath = stripped
+        }
+    }
+
+    private func apply<Route: Equatable>(
+        _ route: Route,
+        to path: inout [Route],
+        replacingStack: Bool
+    ) {
+        if replacingStack {
+            let replacement = [route]
+            if path != replacement {
+                path = replacement
+            }
+        } else if path.last != route {
+            path.append(route)
+        }
+    }
+}
+
+extension AppRouter {
     /// Maps dashboard selection and stack routes cleanly across compact and regular size classes so
     /// neither layout duplicates board routes nor loses active drill-down state.
     public func reconcileDashboardNavigation(
@@ -167,14 +276,10 @@ public final class AppRouter {
     ) {
         switch nextMode {
         case .regularSplitView:
-            if let lastBoardID = lastBoardID(in: dashboardsPath) {
-                selectedDashboardID = lastBoardID
-            }
-            dashboardsPath.removeAll { route in
-                if case .board = route {
-                    return true
-                }
-                return false
+            let resolvedBoardID = lastBoardID(in: dashboardsPath)
+            removeBoardRoutesFromDashboardsPath()
+            if let resolvedBoardID, selectedDashboardID != resolvedBoardID {
+                selectedDashboardID = resolvedBoardID
             }
         case .compactTabs:
             guard previousMode == .regularSplitView else {
@@ -197,88 +302,84 @@ public final class AppRouter {
         guard catalogStore.catalogState.isLoaded else {
             return
         }
+        let filteredPath = dashboardsPath.filter { route in
+            if case .board(let boardID) = route {
+                return catalogStore.entry(for: boardID) != nil
+            }
+            return true
+        }
+        if filteredPath != dashboardsPath {
+            dashboardsPath = filteredPath
+        }
         if catalogStore.entry(for: selectedDashboardID) == nil {
-            selectedDashboardID =
+            let fallbackBoardID =
                 catalogStore.builtInOnCallEntry?.id
                 ?? catalogStore.entries.first?.id
                 ?? .builtInOnCall
-        }
-        dashboardsPath.removeAll { route in
-            if case .board(let boardID) = route {
-                return catalogStore.entry(for: boardID) == nil
+            if selectedDashboardID != fallbackBoardID {
+                selectedDashboardID = fallbackBoardID
             }
-            return false
         }
-    }
-
-    /// Navigates to an issue group detail screen on the **Issues** stack.
-    public func openIssueDetail(
-        groupID: String,
-        timeRange: TimeRange,
-        replacingStack: Bool = false
-    ) {
-        let route = IssuesRoute.issueDetail(groupID: groupID, timeRange: timeRange)
-        selectedTab = .issues
-        apply(route, to: &issuesPath, replacingStack: replacingStack)
-    }
-
-    /// Navigates to a scoped log query view on the **Logs** stack.
-    public func openScopedLogs(
-        _ scope: LogScope,
-        replacingStack: Bool = false
-    ) {
-        let route = LogsRoute.scoped(scope)
-        selectedTab = .logs
-        apply(route, to: &logsPath, replacingStack: replacingStack)
-    }
-
-    /// Navigates to a metric query screen on the **Metrics** stack.
-    public func openMetricsQuery(
-        metricName: String?,
-        timeRange: TimeRange,
-        replacingStack: Bool = false
-    ) {
-        let route = MetricsRoute.query(metricName: metricName, timeRange: timeRange)
-        selectedTab = .metrics
-        apply(route, to: &metricsPath, replacingStack: replacingStack)
-    }
-
-    /// Navigates to a trace waterfall detail screen on the **Traces** stack.
-    public func openTrace(
-        traceID: String,
-        timeRange: TimeRange,
-        replacingStack: Bool = false
-    ) {
-        let route = TracesRoute.traceDetail(traceID: traceID, timeRange: timeRange)
-        selectedTab = .traces
-        apply(route, to: &tracesPath, replacingStack: replacingStack)
     }
 
     /// Pops every route from `tab`'s stack back to its root view.
     public func resetStack(for tab: ObserveTab) {
         switch tab {
         case .dashboards:
-            dashboardsPath.removeAll()
+            if !dashboardsPath.isEmpty { dashboardsPath.removeAll() }
         case .issues:
-            issuesPath.removeAll()
+            if !issuesPath.isEmpty { issuesPath.removeAll() }
         case .logs:
-            logsPath.removeAll()
+            if !logsPath.isEmpty { logsPath.removeAll() }
         case .metrics:
-            metricsPath.removeAll()
+            if !metricsPath.isEmpty { metricsPath.removeAll() }
         case .traces:
-            tracesPath.removeAll()
+            if !tracesPath.isEmpty { tracesPath.removeAll() }
         }
     }
 
     /// Clears all five tab stacks and resets the active board selection to built-in *On call* so no
     /// routes or board identities from a previous server or session remain active.
     public func resetAllStacks() {
-        selectedDashboardID = .builtInOnCall
-        dashboardsPath.removeAll()
-        issuesPath.removeAll()
-        logsPath.removeAll()
-        metricsPath.removeAll()
-        tracesPath.removeAll()
+        markTabChangeTransition()
+        if !dashboardsPath.isEmpty { dashboardsPath.removeAll() }
+        if !issuesPath.isEmpty { issuesPath.removeAll() }
+        if !logsPath.isEmpty { logsPath.removeAll() }
+        if !metricsPath.isEmpty { metricsPath.removeAll() }
+        if !tracesPath.isEmpty { tracesPath.removeAll() }
+        if selectedDashboardID != .builtInOnCall {
+            selectedDashboardID = .builtInOnCall
+        }
+        incrementResetGeneration()
+    }
+
+    /// Pops the top route from `tab`'s stack (or the currently selected tab when `tab` is `nil`),
+    /// returning `true` if a route was popped.
+    @discardableResult
+    public func popTopRoute(for tab: ObserveTab? = nil) -> Bool {
+        clearTabChangeAnimationFlag()
+        switch tab ?? selectedTab {
+        case .dashboards:
+            guard !dashboardsPath.isEmpty else { return false }
+            dashboardsPath.removeLast()
+            return true
+        case .issues:
+            guard !issuesPath.isEmpty else { return false }
+            issuesPath.removeLast()
+            return true
+        case .logs:
+            guard !logsPath.isEmpty else { return false }
+            logsPath.removeLast()
+            return true
+        case .metrics:
+            guard !metricsPath.isEmpty else { return false }
+            metricsPath.removeLast()
+            return true
+        case .traces:
+            guard !tracesPath.isEmpty else { return false }
+            tracesPath.removeLast()
+            return true
+        }
     }
 
     private func lastBoardID(in path: [DashboardRoute]) -> DashboardCatalogID? {
@@ -288,17 +389,5 @@ public final class AppRouter {
             }
         }
         return nil
-    }
-
-    private func apply<Route: Equatable>(
-        _ route: Route,
-        to path: inout [Route],
-        replacingStack: Bool
-    ) {
-        if replacingStack {
-            path = [route]
-        } else if path.last != route {
-            path.append(route)
-        }
     }
 }
