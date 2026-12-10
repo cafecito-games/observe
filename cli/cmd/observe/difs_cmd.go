@@ -115,7 +115,8 @@ func (app *cliApp) newDifsUploadCommand() *cobra.Command {
 		Long: "Discovers Mach-O dSYM bundles, bare Mach-O/ELF binaries, paired .so + .so.debug files, or " +
 			"directories, builds inline-aware symcaches locally without mutating source files, uploads each " +
 			"symcache to Observe, and streams the original directly to object storage via a presigned PUT. " +
-			"Use a project-scoped --upload-token in CI; --admin-token and --token remain compatibility fallbacks.",
+			"In CI, point --url at the public Ingest listener and use a project-scoped --upload-token; " +
+			"--admin-token and --token remain compatibility fallbacks.",
 		Args: cobra.MinimumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			project = strings.TrimSpace(project)
