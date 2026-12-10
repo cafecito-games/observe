@@ -298,6 +298,16 @@ func TestLogPredicateValidationFailsClosedBeforeHTTP(t *testing.T) {
 			},
 			errSubstr: "duplicate or conflicting",
 		},
+		{
+			name:      "legacy attribute key with equals",
+			logQuery:  client.LogQuery{Attributes: map[string]string{"a=b": "c"}},
+			errSubstr: "'='",
+		},
+		{
+			name:      "legacy attribute key with whitespace",
+			logQuery:  client.LogQuery{Attributes: map[string]string{" region ": "eu-west"}},
+			errSubstr: "whitespace",
+		},
 	}
 
 	for _, tc := range invalidQueries {

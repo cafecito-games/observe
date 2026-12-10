@@ -912,6 +912,11 @@ func normalizeLogPredicates(input logFilterInput) ([]normalizedLogPredicate, err
 	addLegacyPromoted("trace_id", input.TraceID)
 
 	for _, key := range sortedMapKeys(input.Attributes) {
+		if key != "" {
+			if err := validateLogAttributeKey(key); err != nil {
+				return nil, err
+			}
+		}
 		field := logAttributeFieldPrefix + key
 		seenFields[field] = struct{}{}
 		normalized = append(normalized, normalizedLogPredicate{
