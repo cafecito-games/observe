@@ -207,6 +207,57 @@ type LogPage struct {
 	HasMore    bool        `json:"has_more"`
 }
 
+// LogFacetFieldKind identifies whether a discovered log facet field is a
+// promoted log dimension or a structured attribute.
+type LogFacetFieldKind string
+
+const (
+	LogFacetFieldPromoted  LogFacetFieldKind = "promoted"
+	LogFacetFieldAttribute LogFacetFieldKind = "attribute"
+)
+
+// LogFacetQuery filters structured logs and bounds returned facet fields and values.
+type LogFacetQuery struct {
+	Project     string            `json:"project,omitempty"`
+	From        time.Time         `json:"from"`
+	To          time.Time         `json:"to"`
+	Search      string            `json:"q,omitempty"`
+	Levels      []string          `json:"levels,omitempty"`
+	Service     string            `json:"service,omitempty"`
+	ServerID    string            `json:"server_id,omitempty"`
+	Environment string            `json:"environment,omitempty"`
+	Release     string            `json:"release,omitempty"`
+	TraceID     string            `json:"trace_id,omitempty"`
+	Attributes  map[string]string `json:"attributes,omitempty"`
+	Predicates  []LogPredicate    `json:"predicates,omitempty"`
+	FieldLimit  int               `json:"field_limit,omitempty"`
+	ValueLimit  int               `json:"value_limit,omitempty"`
+}
+
+// LogFacetValue is a single concrete value and its matching log count for a facet field.
+type LogFacetValue struct {
+	Value string `json:"value"`
+	Count int64  `json:"count"`
+}
+
+// LogFacetField summarizes matching log coverage and top values for one facet field.
+type LogFacetField struct {
+	Key             string            `json:"key"`
+	Kind            LogFacetFieldKind `json:"kind" enum:"promoted,attribute"`
+	MatchingLogs    int64             `json:"matching_logs"`
+	Values          []LogFacetValue   `json:"values"`
+	ValuesTruncated bool              `json:"values_truncated"`
+}
+
+// LogFacetsResponse is the contextual log facet discovery payload.
+type LogFacetsResponse struct {
+	From            time.Time       `json:"from"`
+	To              time.Time       `json:"to"`
+	MatchingLogs    int64           `json:"matching_logs"`
+	Fields          []LogFacetField `json:"fields"`
+	FieldsTruncated bool            `json:"fields_truncated"`
+}
+
 // EventRecord is a decoded Sentry error/message event.
 type EventRecord struct {
 	EventID              string              `json:"event_id"`

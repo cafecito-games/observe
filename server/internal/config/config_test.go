@@ -1378,3 +1378,62 @@ func TestParse_AcceptsTofuRenderedAlertsBlock(t *testing.T) {
 	assert.Equal(t, "host-disk-full", cfg.Alerts.Rules[0].ID)
 	assert.Equal(t, "infra-critical", cfg.Alerts.Rules[0].Notify)
 }
+
+func TestParse_LogFacetBudgets(t *testing.T) {
+	t.Parallel()
+
+	t.Run("defaults applied when omitted", func(t *testing.T) {
+		cfg, err := Parse([]byte(`
+server:
+  query_token: secret
+projects:
+  - id: "1"
+    public_keys: ["k1"]
+`), func(string) string { return "" })
+		require.NoError(t, err)
+		assert.Equal(t, DefaultMaxLogFacetScanRows, cfg.Storage.MaxLogFacetScanRows)
+		assert.Equal(t, DefaultMaxLogFacetDistinctValues, cfg.Storage.MaxLogFacetDistinctValues)
+	})
+
+	t.Run("explicit positive values preserved", func(t *testing.T) {
+		cfg, err := Parse([]byte(`
+server:
+  query_token: secret
+storage:
+  max_log_facet_scan_rows: 25000
+  max_log_facet_distinct_values: 2500
+projects:
+  - id: "1"
+    public_keys: ["k1"]
+`), func(string) string { return "" })
+		require.NoError(t, err)
+		assert.Equal(t, 25000, cfg.Storage.MaxLogFacetScanRows)
+		assert.Equal(t, 2500, cfg.Storage.MaxLogFacetDistinctValues)
+	})
+
+	t.Run("negative values fail closed", func(t *testing.T) {
+		_, err := Parse([]byte(`
+server:
+  query_token: secret
+storage:
+  max_log_facet_scan_rows: -1
+projects:
+  - id: "1"
+    public_keys: ["k1"]
+`), func(string) string { return "" })
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "storage.max_log_facet_scan_rows cannot be negative")
+
+		_, err = Parse([]byte(`
+server:
+  query_token: secret
+storage:
+  max_log_facet_distinct_values: -5
+projects:
+  - id: "1"
+    public_keys: ["k1"]
+`), func(string) string { return "" })
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "storage.max_log_facet_distinct_values cannot be negative")
+	})
+}

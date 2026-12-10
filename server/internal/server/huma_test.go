@@ -597,6 +597,7 @@ func TestQueryOpenAPIMigratedOperations(t *testing.T) {
 		{method: http.MethodGet, path: "/v1/metrics/distribution", operationID: "getMetricDistribution", tag: "Metrics"},
 		{method: http.MethodPost, path: "/v1/metrics/batch", operationID: "batchQueryMetrics", tag: "Metrics"},
 		{method: http.MethodGet, path: "/v1/logs", operationID: "queryLogs"},
+		{method: http.MethodGet, path: "/v1/logs/facets", operationID: "queryLogFacets", tag: "Logs"},
 		{method: http.MethodGet, path: "/v1/issues", operationID: "listIssues"},
 		{method: http.MethodGet, path: "/v1/issues/{group_id}", operationID: "getIssue"},
 		{method: http.MethodPatch, path: "/v1/issues/{group_id}", operationID: "patchIssue"},

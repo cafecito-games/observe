@@ -141,6 +141,30 @@ type queryLogsOutput struct {
 	Body *model.LogPage
 }
 
+type queryLogFacetsInput struct {
+	rawURLQuery
+	Project     string                   `query:"project" doc:"Project ID or slug to filter by."`
+	From        rawQueryParam[time.Time] `query:"from" format:"date-time" doc:"Inclusive start timestamp (RFC 3339 with optional nanoseconds, or Unix epoch seconds). Defaults to 1 hour before 'to'."`
+	To          rawQueryParam[time.Time] `query:"to" format:"date-time" doc:"Inclusive end timestamp (RFC 3339 with optional nanoseconds, or Unix epoch seconds). Defaults to now."`
+	Q           string                   `query:"q" doc:"FTS5 full-text search query across log bodies and attributes."`
+	Level       []string                 `query:"level" doc:"Comma-separated log levels to match case-insensitively (e.g. warn,error)."`
+	Service     string                   `query:"service" doc:"Filter by service name (supports full-value case-sensitive globs with * and ?, escaped via \\*, \\?, \\\\)."`
+	ServerID    string                   `query:"server_id" doc:"Filter by server identifier (supports full-value case-sensitive globs with * and ?, escaped via \\*, \\?, \\\\)."`
+	Env         string                   `query:"env" doc:"Filter by environment name (supports full-value case-sensitive globs; returns 400 if both env and environment are supplied with different values)."`
+	Environment string                   `query:"environment" doc:"Alias for env (supports full-value case-sensitive globs; returns 400 if both env and environment are supplied with different values)."`
+	Release     string                   `query:"release" doc:"Filter by release version string (supports full-value case-sensitive globs with * and ?, escaped via \\*, \\?, \\\\)."`
+	TraceID     string                   `query:"trace_id" doc:"Filter logs correlated with a specific trace ID (supports full-value case-sensitive globs with * and ?, escaped via \\*, \\?, \\\\)."`
+	Attr        []string                 `query:"attr,explode" doc:"Repeated key=value structured attribute filter (splits on first =; supports full-value case-sensitive globs; legacy attr.* parameters return 400)."`
+	Not         []string                 `query:"not,explode" doc:"Repeated field=value negated filter for promoted dimensions (service, server_id, environment, release, trace_id) or attr.<key> attributes; supports full-value case-sensitive globs (* and ?, escaped via \\*, \\?, \\\\)."`
+	Exists      []string                 `query:"exists,explode" doc:"Repeated field existence filter requiring promoted dimensions (service, server_id, environment, release, trace_id) or attr.<key> attributes to be present and non-empty."`
+	FieldLimit  rawQueryParam[int]       `query:"field_limit" minimum:"0" maximum:"100" doc:"Maximum facet fields to return (0 or omitted defaults to 32; maximum 100)."`
+	ValueLimit  rawQueryParam[int]       `query:"value_limit" minimum:"0" maximum:"100" doc:"Maximum values per facet field to return (0 or omitted defaults to 20; maximum 100)."`
+}
+
+type queryLogFacetsOutput struct {
+	Body *model.LogFacetsResponse
+}
+
 type listIssuesInput struct {
 	Project string             `query:"project" doc:"Project ID or slug to filter by."`
 	Status  model.IssueStatus  `query:"status" enum:"unresolved,resolved,ignored" doc:"Filter by issue lifecycle status."`
@@ -372,6 +396,18 @@ func (s *Server) registerQueryHumaOperations(api huma.API) {
 		Middlewares:        queryAuth,
 		Errors:             []int{http.StatusBadRequest, http.StatusUnauthorized, http.StatusForbidden},
 	}, s.humaQueryLogs)
+
+	huma.Register(api, huma.Operation{
+		OperationID:        "queryLogFacets",
+		Method:             http.MethodGet,
+		Path:               "/v1/logs/facets",
+		Summary:            "Discover contextual log facets",
+		Description:        "Returns bounded, deterministically ordered promoted fields (service, environment, server_id, release) and discovered structured attributes with concrete value counts for logs matching the active time window and predicates.",
+		Tags:               []string{"Logs"},
+		SkipValidateParams: true,
+		Middlewares:        queryAuth,
+		Errors:             []int{http.StatusBadRequest, http.StatusUnauthorized, http.StatusForbidden},
+	}, s.humaQueryLogFacets)
 
 	huma.Register(api, huma.Operation{
 		OperationID:        "listIssues",
@@ -855,6 +891,31 @@ func (s *Server) humaQueryLogs(ctx context.Context, input *queryLogsInput) (*que
 		page.Logs = []model.LogRecord{}
 	}
 	return &queryLogsOutput{Body: page}, nil
+}
+
+func (s *Server) humaQueryLogFacets(ctx context.Context, input *queryLogFacetsInput) (*queryLogFacetsOutput, error) {
+	if s == nil || s.store == nil {
+		return nil, huma.Error500InternalServerError("storage backend is unavailable")
+	}
+
+	query, err := parseLogFacetQuery(input.values)
+	if err != nil {
+		return nil, huma.Error400BadRequest(err.Error())
+	}
+
+	result, err := s.store.QueryLogFacets(ctx, query)
+	if err != nil {
+		if errors.Is(err, storage.ErrInvalidQuery) ||
+			errors.Is(err, logpredicate.ErrInvalidPredicate) ||
+			errors.Is(err, storage.ErrQueryBudgetExceeded) {
+			return nil, huma.Error400BadRequest(err.Error())
+		}
+		return nil, huma.Error500InternalServerError(err.Error())
+	}
+	if result.Fields == nil {
+		result.Fields = []model.LogFacetField{}
+	}
+	return &queryLogFacetsOutput{Body: result}, nil
 }
 
 func (s *Server) humaListIssues(ctx context.Context, input *listIssuesInput) (*issueListOutput, error) {

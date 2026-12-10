@@ -987,7 +987,7 @@ func TestOpenAPISpecUpToDate(t *testing.T) {
 			}
 		}
 	}
-	assert.Len(t, operationIDs, 51, "expected all 51 Huma Query API operations in api/openapi.yaml")
+	assert.Len(t, operationIDs, 52, "expected all 52 Huma Query API operations in api/openapi.yaml")
 
 	verifyAllRefsResolve(t, parsedDocument, parsedDocument, "$")
 }
@@ -1462,6 +1462,37 @@ func TestOpenAPIContractLiveResponses(t *testing.T) {
 		assertJSONContract(t, "error-400-legacy-attr", http.MethodGet, "/v1/logs", populated.queryBaseURL, "/v1/logs?attr.env=prod", populated.queryToken, nil, http.StatusBadRequest)
 		assertJSONContract(t, "error-400-bad-from", http.MethodGet, "/v1/logs", populated.queryBaseURL, "/v1/logs?from=not-a-timestamp", populated.queryToken, nil, http.StatusBadRequest)
 		assertJSONContract(t, "error-401", http.MethodGet, "/v1/logs", populated.queryBaseURL, "/v1/logs", "", nil, http.StatusUnauthorized)
+	})
+
+	t.Run("GET /v1/logs/facets", func(t *testing.T) {
+		facetsQuery := "/v1/logs/facets?project=game-server" +
+			"&from=" + url.QueryEscape(populated.windowFromRFC3339) +
+			"&to=" + url.QueryEscape(populated.windowToRFC3339) +
+			"&level=warn,error" +
+			"&attr=" + url.QueryEscape("env=prod") +
+			"&attr=" + url.QueryEscape("region=eu")
+
+		populatedBody := assertJSONContract(t, "populated", http.MethodGet, "/v1/logs/facets", populated.queryBaseURL, facetsQuery, populated.queryToken, nil, http.StatusOK)
+		var facetsResp model.LogFacetsResponse
+		require.NoError(t, json.Unmarshal(populatedBody, &facetsResp))
+		assert.Equal(t, int64(populated.expectedLogCount), facetsResp.MatchingLogs)
+		assert.NotEmpty(t, facetsResp.Fields)
+
+		filteredEmptyBody := assertJSONContract(t, "empty-filter", http.MethodGet, "/v1/logs/facets", populated.queryBaseURL, "/v1/logs/facets?project=game-server&from="+url.QueryEscape(populated.windowFromRFC3339)+"&to="+url.QueryEscape(populated.windowToRFC3339)+"&attr=env%3Dmissing", populated.queryToken, nil, http.StatusOK)
+		var filteredEmptyResp model.LogFacetsResponse
+		require.NoError(t, json.Unmarshal(filteredEmptyBody, &filteredEmptyResp))
+		assert.Equal(t, int64(0), filteredEmptyResp.MatchingLogs)
+		assert.Empty(t, filteredEmptyResp.Fields)
+
+		emptyBody := assertJSONContract(t, "empty", http.MethodGet, "/v1/logs/facets", emptyBaseURL, "/v1/logs/facets?from="+url.QueryEscape(populated.windowFromNano)+"&to="+url.QueryEscape(populated.windowToNano), emptyToken, nil, http.StatusOK)
+		var emptyResp model.LogFacetsResponse
+		require.NoError(t, json.Unmarshal(emptyBody, &emptyResp))
+		assert.Equal(t, int64(0), emptyResp.MatchingLogs)
+		assert.Empty(t, emptyResp.Fields)
+
+		assertJSONContract(t, "error-400-bad-field-limit", http.MethodGet, "/v1/logs/facets", populated.queryBaseURL, "/v1/logs/facets?field_limit=101", populated.queryToken, nil, http.StatusBadRequest)
+		assertJSONContract(t, "error-400-legacy-attr", http.MethodGet, "/v1/logs/facets", populated.queryBaseURL, "/v1/logs/facets?attr.env=prod", populated.queryToken, nil, http.StatusBadRequest)
+		assertJSONContract(t, "error-401", http.MethodGet, "/v1/logs/facets", populated.queryBaseURL, "/v1/logs/facets", "", nil, http.StatusUnauthorized)
 	})
 
 	t.Run("GET /v1/issues", func(t *testing.T) {

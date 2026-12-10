@@ -98,6 +98,10 @@ storage:
   # aggregations requested, so this budget is ~46 MiB. The floor is 129,600,
   # a 90-day query at a 1-minute step, which max_query_window permits.
   max_query_points: 150000
+  # Bounds for contextual log facet discovery (GET /v1/logs/facets). Both fail
+  # closed with a 400 query-budget error rather than returning partial counts.
+  max_log_facet_scan_rows: 100000
+  max_log_facet_distinct_values: 10000
   archive:
     enabled: false
     endpoint: https://us-ord-1.linodeobjects.com
