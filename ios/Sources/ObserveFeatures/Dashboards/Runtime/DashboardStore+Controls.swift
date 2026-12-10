@@ -13,7 +13,8 @@ extension DashboardStore {
     /// visible and active are idempotent no-ops.
     public func onAppear() {
         let wasVisible = isVisible
-        isVisible = true
+        isViewerVisible = true
+        isVisible = isViewerVisible || isGlanceVisible
         syncFromCatalog(triggerExecutionIfChanged: false)
 
         guard isExecutionActive else {
@@ -24,10 +25,14 @@ extension DashboardStore {
         }
     }
 
-    /// Marks the board hidden and immediately cancels all polling, unary tasks, and SSE streams.
+    /// Marks the board hidden and immediately cancels all polling, unary tasks, and SSE streams
+    /// unless Glance mode is actively presenting this same store.
     public func onDisappear() {
-        isVisible = false
-        suspendAllActiveWork()
+        isViewerVisible = false
+        isVisible = isViewerVisible || isGlanceVisible
+        if !isVisible {
+            suspendAllActiveWork()
+        }
     }
 
     /// Updates app foreground/background activity from SwiftUI's `scenePhase`.
@@ -67,6 +72,9 @@ extension DashboardStore {
             syncFromCatalog(triggerExecutionIfChanged: true)
             return
         }
+
+        let switchObserver = onBoardSwitchObserver
+        switchObserver?()
 
         suspendAllActiveWork()
         resetBoardScopedState(for: newBoardID, viewerState: initialViewerState)
@@ -163,6 +171,90 @@ extension DashboardStore {
         replanAndExecuteImmediately()
     }
 
+    /// Controls whether the board runtime must include the shared `GET /v1/alerts` request even
+    /// when no visible widget directly queries alerts (for example, Glance `alert_takeover`).
+    /// Coalesces with any alert widget's canonical alerts request when present.
+    public func setRequiresAlertsEvidence(_ required: Bool) {
+        guard requiresAlertsEvidence != required else {
+            return
+        }
+        requiresAlertsEvidence = required
+        replanAndExecuteImmediately()
+    }
+
+    /// Atomically applies Glance presentation visibility, fixed visible sections, refresh policy,
+    /// and alert-takeover evidence requirement in a single replan/reschedule pass.
+    public func applyGlanceOverrides(
+        visibleSectionIDs: Set<String>?,
+        refreshPolicy newPolicy: DashboardRefreshPolicy,
+        requiresAlertsEvidence requiredAlerts: Bool
+    ) {
+        let wasVisible = isVisible
+        let planInputsChanged =
+            glanceVisibleSectionIDs != visibleSectionIDs || requiresAlertsEvidence != requiredAlerts
+        let policyChanged = refreshPolicy != newPolicy
+
+        isGlanceVisible = true
+        isVisible = isViewerVisible || isGlanceVisible
+        glanceVisibleSectionIDs = visibleSectionIDs
+        requiresAlertsEvidence = requiredAlerts
+        refreshPolicy = newPolicy
+        syncFromCatalog(triggerExecutionIfChanged: false)
+
+        guard isExecutionActive else {
+            if planInputsChanged {
+                recompileWithoutExecuting()
+            }
+            return
+        }
+
+        if planInputsChanged || !wasVisible || !hasActiveSession {
+            replanAndExecuteImmediately()
+        } else if policyChanged {
+            reschedulePollingLoopForPolicyChange()
+        }
+    }
+
+    /// Atomically restores prior section visibility, refresh policy, and alert-evidence settings
+    /// when exiting Glance mode, keeping viewer work running if the viewer remains visible or
+    /// suspending all active work if nothing presents this store anymore.
+    public func restoreFromGlance(
+        visibleSectionIDs: Set<String>?,
+        refreshPolicy restoredPolicy: DashboardRefreshPolicy,
+        requiresAlertsEvidence restoredAlerts: Bool
+    ) {
+        let planInputsChanged =
+            glanceVisibleSectionIDs != visibleSectionIDs || requiresAlertsEvidence != restoredAlerts
+        let policyChanged = refreshPolicy != restoredPolicy
+
+        isGlanceVisible = false
+        isVisible = isViewerVisible || isGlanceVisible
+        glanceVisibleSectionIDs = visibleSectionIDs
+        requiresAlertsEvidence = restoredAlerts
+        refreshPolicy = restoredPolicy
+
+        guard isVisible else {
+            suspendAllActiveWork()
+            if planInputsChanged {
+                recompileWithoutExecuting()
+            }
+            return
+        }
+
+        guard isExecutionActive else {
+            if planInputsChanged {
+                recompileWithoutExecuting()
+            }
+            return
+        }
+
+        if planInputsChanged {
+            replanAndExecuteImmediately()
+        } else if policyChanged {
+            reschedulePollingLoopForPolicyChange()
+        }
+    }
+
     /// Updates the periodic refresh cadence policy (for example, Glance dimmed cadence) without
     /// duplicating the single polling loop.
     public func setRefreshPolicy(_ newPolicy: DashboardRefreshPolicy) {
@@ -223,6 +315,9 @@ extension DashboardStore {
         isDocumentRefreshing = false
         viewerState = newViewerState
         glanceVisibleSectionIDs = nil
+        requiresAlertsEvidence = false
+        isGlanceVisible = false
+        isVisible = isViewerVisible
         plan = nil
         requestStates = [:]
         widgetStates = [:]

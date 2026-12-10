@@ -191,8 +191,8 @@ struct DashboardOperationalAlertWidgetsTests {
         let navigation = DashboardNavigationActions(router: router)
         navigation.openAlertDetail?("checkout/high-p99", .last6Hours)
 
-        #expect(router.selectedTab == .now)
-        #expect(router.nowPath == [.alertDetail(ruleID: "checkout/high-p99", timeRange: .last6Hours)])
+        #expect(router.selectedTab == .dashboards)
+        #expect(router.dashboardsPath == [.alertDetail(ruleID: "checkout/high-p99", timeRange: .last6Hours)])
         #expect(router.issuesPath == [.issueDetail(groupID: "existing-issue", timeRange: .last24Hours)])
     }
 
@@ -229,7 +229,9 @@ struct DashboardOperationalAlertWidgetsTests {
         let router = AppRouter()
         let navigation = DashboardNavigationActions(router: router)
         navigation.openAlertDetail?(secondaryRow.id, .last6Hours)
-        #expect(router.nowPath == [.alertDetail(ruleID: "checkout/latency:region=eu-west", timeRange: .last6Hours)])
+        #expect(
+            router.dashboardsPath == [.alertDetail(ruleID: "checkout/latency:region=eu-west", timeRange: .last6Hours)]
+        )
     }
 }
 

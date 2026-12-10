@@ -123,6 +123,7 @@ public struct ObserveMainShellView: View {
 @MainActor
 private struct ObserveAdaptiveShellContentView: View {
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.openURL) private var openURL
 
     let context: ObserveShellContext
     @Bindable var router: AppRouter
@@ -135,16 +136,56 @@ private struct ObserveAdaptiveShellContentView: View {
     }
 
     var body: some View {
+        let glanceController = context.dashboardSession.glanceController
+
         adaptiveShell
             .onAppear {
                 reconcileLayoutMode(to: layoutMode)
             }
             .onChange(of: layoutMode) { _, nextMode in
                 reconcileLayoutMode(to: nextMode)
+                if nextMode == .compactTabs {
+                    glanceController.handleWidthModeChange(.compact)
+                }
+            }
+            .onChange(of: router.selectedDashboardID) { _, nextBoardID in
+                if glanceController.isPresented && glanceController.activeBoardID != nextBoardID {
+                    glanceController.exit(reason: .boardSwitch)
+                }
+            }
+            .onChange(of: router.selectedTab) { _, nextTab in
+                if glanceController.isPresented && nextTab != .dashboards {
+                    glanceController.exit(reason: .boardSwitch)
+                }
             }
             .onChange(of: context.dashboardSession.catalogStore.catalogState) { _, _ in
                 router.reconcileSelectedDashboard(against: context.dashboardSession.catalogStore)
                 context.dashboardSession.pruneRemovedBoardStores(keeping: router.selectedDashboardID)
+            }
+            .fullScreenCover(
+                isPresented: Binding(
+                    get: { glanceController.isPresented },
+                    set: { presented in
+                        if !presented {
+                            glanceController.exit(reason: .userClose)
+                        }
+                    }
+                )
+            ) {
+                DashboardGlanceView(
+                    controller: glanceController,
+                    serverURL: context.activeServer.baseURL,
+                    rendererRegistry: screenRegistry.dashboardRendererRegistry,
+                    navigation: DashboardNavigationActions(
+                        router: router,
+                        openExternalURL: { url in
+                            openURL(url)
+                        }
+                    ),
+                    onReenroll: { error in
+                        context.handleReenrollmentRequired(for: error)
+                    }
+                )
             }
     }
 

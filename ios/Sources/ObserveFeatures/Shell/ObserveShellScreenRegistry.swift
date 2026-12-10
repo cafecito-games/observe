@@ -27,7 +27,7 @@ public struct ObserveShellScreenRegistry {
     public let makeTraceDetail: @MainActor (String, TimeRange, ObserveShellContext) -> AnyView
 
     public init(
-        dashboardRendererRegistry: DashboardWidgetRendererRegistry = .empty,
+        dashboardRendererRegistry: DashboardWidgetRendererRegistry = .default,
         onEnterGlance: (@MainActor (DashboardStore, ObserveShellContext) -> Void)? = nil,
         makeDashboardsCatalogRoot: @escaping @MainActor (ObserveShellContext) -> AnyView =
             Self.defaultDashboardsCatalogRoot,
@@ -82,7 +82,7 @@ public struct ObserveShellScreenRegistry {
     public static func defaultDashboardViewer(
         boardID: DashboardCatalogID,
         context: ObserveShellContext,
-        rendererRegistry: DashboardWidgetRendererRegistry = .empty,
+        rendererRegistry: DashboardWidgetRendererRegistry = .default,
         onEnterGlance: (@MainActor (DashboardStore, ObserveShellContext) -> Void)? = nil
     ) -> AnyView {
         let glanceHandler: (@MainActor (DashboardStore) -> Void)?

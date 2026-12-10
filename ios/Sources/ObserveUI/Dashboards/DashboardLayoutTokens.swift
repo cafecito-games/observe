@@ -80,7 +80,37 @@ public enum DashboardLayoutTokens: Sendable {
         case .viewer:
             return ObserveSpacing.md
         case .glance:
-            return ObserveSpacing.lg
+            return DashboardGlanceTokens.cardPadding
+        }
+    }
+
+    /// Returns horizontal column spacing for the active presentation mode.
+    public static func columnSpacing(for mode: DashboardPresentationMode = .viewer) -> CGFloat {
+        switch mode {
+        case .viewer:
+            return columnSpacing
+        case .glance:
+            return DashboardGlanceTokens.columnSpacing
+        }
+    }
+
+    /// Returns vertical row spacing for the active presentation mode.
+    public static func rowSpacing(for mode: DashboardPresentationMode = .viewer) -> CGFloat {
+        switch mode {
+        case .viewer:
+            return rowSpacing
+        case .glance:
+            return DashboardGlanceTokens.rowSpacing
+        }
+    }
+
+    /// Returns vertical section spacing for the active presentation mode.
+    public static func sectionSpacing(for mode: DashboardPresentationMode = .viewer) -> CGFloat {
+        switch mode {
+        case .viewer:
+            return sectionSpacing
+        case .glance:
+            return DashboardGlanceTokens.sectionSpacing
         }
     }
 }

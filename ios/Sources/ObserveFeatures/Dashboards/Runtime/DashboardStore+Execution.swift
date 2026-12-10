@@ -91,7 +91,13 @@ extension DashboardStore {
         compileNow: Date,
         generation: UInt64
     ) async {
-        let unaryRequests = compiledPlan.unaryRequests
+        var unaryRequests = compiledPlan.unaryRequests
+        if requiresAlertsEvidence {
+            let alertsKey = DashboardRequestKey.alerts(CanonicalAlertRequest())
+            if !unaryRequests.contains(alertsKey) {
+                unaryRequests.append(alertsKey)
+            }
+        }
         if unaryRequests.isEmpty {
             if metricDiscoveryError == nil {
                 refreshError = nil
@@ -345,6 +351,7 @@ extension DashboardStore {
         isReenrollmentBlocked = true
         refreshError = error
         suspendAllActiveWork()
+        onReenrollmentObserver?(error)
         onReenrollmentRequired?(error)
     }
 

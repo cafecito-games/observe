@@ -174,6 +174,9 @@ extension DashboardStore {
             viewerState: viewerState
         )
         scope.metrics = !requiredDiscovery.isEmpty
+        if requiresAlertsEvidence {
+            scope.alerts = true
+        }
 
         if let currentPlan = plan {
             recordRequestKeys(currentPlan.requests, into: &scope)
