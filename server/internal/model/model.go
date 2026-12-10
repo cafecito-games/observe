@@ -155,6 +155,33 @@ type LogRecord struct {
 	Attributes  map[string]any `json:"attributes,omitempty"`
 }
 
+// LogPredicateFieldKind identifies whether a log predicate targets a promoted
+// log dimension or a structured attribute under the attr.<key> namespace.
+type LogPredicateFieldKind string
+
+const (
+	LogPredicateFieldPromoted  LogPredicateFieldKind = "promoted"
+	LogPredicateFieldAttribute LogPredicateFieldKind = "attribute"
+)
+
+// LogPredicateOperator identifies how a log predicate evaluates a field value.
+type LogPredicateOperator string
+
+const (
+	LogPredicateOperatorMatch    LogPredicateOperator = "match"
+	LogPredicateOperatorNotMatch LogPredicateOperator = "not_match"
+	LogPredicateOperatorExists   LogPredicateOperator = "exists"
+)
+
+// LogPredicate is a canonical, normalized filter predicate on a promoted log
+// dimension or structured attribute.
+type LogPredicate struct {
+	Field    string                `json:"field"`
+	Kind     LogPredicateFieldKind `json:"kind" enum:"promoted,attribute"`
+	Operator LogPredicateOperator  `json:"operator" enum:"match,not_match,exists"`
+	Value    string                `json:"value,omitempty"`
+}
+
 // LogQuery filters structured logs across partitions.
 type LogQuery struct {
 	Project     string            `json:"project,omitempty"`
@@ -168,6 +195,7 @@ type LogQuery struct {
 	Release     string            `json:"release,omitempty"`
 	TraceID     string            `json:"trace_id,omitempty"`
 	Attributes  map[string]string `json:"attributes,omitempty"`
+	Predicates  []LogPredicate    `json:"predicates,omitempty"`
 	Limit       int               `json:"limit,omitempty"`
 	Cursor      int64             `json:"cursor,omitempty"`
 }
