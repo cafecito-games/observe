@@ -851,3 +851,85 @@ func TestCounterCollectorsConcurrentRaceWithSharedTracker(t *testing.T) {
 	assert.Equal(t, 9, len(sink.ByName(collect.MetricNetworkRxBytes)))
 	assert.Equal(t, 6, tracker.Len(), "expected 2 disk + 4 network keys, zero veth keys")
 }
+
+// A filesystem runs out of inodes independently of its bytes, so the inode
+// gauges must track the inode fields rather than being derived from the byte
+// ones. The fixture is deliberately lopsided — 2% of bytes used, 80% of inodes
+// — which is the shape of the host these metrics exist to catch, and which a
+// byte-derived or copy-pasted implementation cannot reproduce.
+func TestDiskCollectorPublishesInodeCapacitySeparatelyFromBytes(t *testing.T) {
+	t.Parallel()
+
+	tracker := delta.New()
+
+	reader := &fakeDiskReader{
+		partitions: []disk.PartitionStat{
+			{Mountpoint: "/", Fstype: "ext4"},
+			{Mountpoint: "/dynamic", Fstype: "btrfs"},
+		},
+		usageFn: func(_ context.Context, path string) (*disk.UsageStat, error) {
+			switch path {
+			case "/":
+				return &disk.UsageStat{
+					Path:              path,
+					Total:             1000,
+					Used:              20,
+					UsedPercent:       2,
+					InodesTotal:       500,
+					InodesUsed:        400,
+					InodesUsedPercent: 80,
+				}, nil
+			case "/dynamic":
+				// btrfs and XFS allocate inodes dynamically and report no
+				// total. There is no utilization to report for such a
+				// filesystem, and 0% would read as abundant free capacity.
+				return &disk.UsageStat{
+					Path:        path,
+					Total:       1000,
+					Used:        500,
+					UsedPercent: 50,
+					InodesTotal: 0,
+					InodesUsed:  0,
+				}, nil
+			}
+			return nil, fmt.Errorf("unexpected mountpoint %q", path)
+		},
+	}
+
+	collector, err := collect.NewDiskCollector(collect.DiskConfig{
+		Tracker: tracker,
+		Reader:  reader,
+	})
+	require.NoError(t, err)
+
+	sink := collect.NewRecordingSink()
+	require.NoError(t, collector.Collect(context.Background(), sink))
+
+	rootAttrs := map[string]string{"mountpoint": "/"}
+
+	bytesUtilization, ok := sink.Find(collect.MetricDiskUtilization, rootAttrs)
+	require.True(t, ok, "expected a byte utilization gauge for /")
+	assert.InDelta(t, 2.0, bytesUtilization.Value, 1e-9)
+
+	inodesUtilization, ok := sink.Find(collect.MetricDiskInodesUtilization, rootAttrs)
+	require.True(t, ok, "expected an inode utilization gauge for /")
+	assert.InDelta(t, 80.0, inodesUtilization.Value, 1e-9,
+		"inode utilization must come from the inode fields, not the byte ones")
+	assert.Equal(t, collect.UnitPercent, inodesUtilization.Unit)
+
+	inodesUsed, ok := sink.Find(collect.MetricDiskInodesUsed, rootAttrs)
+	require.True(t, ok, "expected an inode count gauge for /")
+	assert.InDelta(t, 400.0, inodesUsed.Value, 1e-9)
+
+	dynamicAttrs := map[string]string{"mountpoint": "/dynamic"}
+
+	_, ok = sink.Find(collect.MetricDiskUtilization, dynamicAttrs)
+	assert.True(t, ok, "a dynamic-inode filesystem still reports byte utilization")
+
+	_, ok = sink.Find(collect.MetricDiskInodesUtilization, dynamicAttrs)
+	assert.False(t, ok,
+		"a filesystem reporting no inode total must publish no inode utilization")
+	_, ok = sink.Find(collect.MetricDiskInodesUsed, dynamicAttrs)
+	assert.False(t, ok,
+		"a filesystem reporting no inode total must publish no inode count")
+}

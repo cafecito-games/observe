@@ -21,10 +21,12 @@ import (
 
 // Disk metric names published by DiskCollector.
 const (
-	MetricDiskUsedBytes    = "host.disk.used_bytes"
-	MetricDiskUtilization  = "host.disk.utilization"
-	MetricDiskIOReadBytes  = "host.disk.io.read_bytes"
-	MetricDiskIOWriteBytes = "host.disk.io.write_bytes"
+	MetricDiskUsedBytes         = "host.disk.used_bytes"
+	MetricDiskUtilization       = "host.disk.utilization"
+	MetricDiskInodesUsed        = "host.disk.inodes_used"
+	MetricDiskInodesUtilization = "host.disk.inodes_utilization"
+	MetricDiskIOReadBytes       = "host.disk.io.read_bytes"
+	MetricDiskIOWriteBytes      = "host.disk.io.write_bytes"
 )
 
 // DefaultDiskMountTimeout is the default per-mountpoint timeout bounding each
@@ -179,17 +181,54 @@ func (c *DiskCollector) collectUsage(ctx context.Context, sink Sink) error {
 		sink.Gauge(MetricDiskUsedBytes, float64(usage.Used), UnitByte, attrs)
 
 		if usage.Total > 0 {
-			utilization := usage.UsedPercent
-			if utilization == 0 && usage.Used > 0 {
-				utilization = (float64(usage.Used) / float64(usage.Total)) * 100.0
-			}
-			if !math.IsNaN(utilization) && !math.IsInf(utilization, 0) {
-				sink.Gauge(MetricDiskUtilization, utilization, UnitPercent, attrs)
-			}
+			publishUtilization(sink, MetricDiskUtilization, usage.UsedPercent, usage.Used, usage.Total, attrs)
+		}
+
+		// Inodes are a capacity dimension of their own, and a filesystem
+		// exhausts them independently of its bytes: many small files fill the
+		// table while df still reports room, and the kernel then reports
+		// ENOSPC ("no space left on device") on a disk that looks half empty.
+		// A byte gauge alone cannot distinguish that host from a healthy one.
+		//
+		// Not every filesystem has a fixed inode table -- btrfs and XFS
+		// allocate dynamically and report InodesTotal as 0 -- so a zero total
+		// means "not applicable here" and publishes nothing, rather than a
+		// utilization of 0% that would read as abundant free capacity.
+		if usage.InodesTotal > 0 {
+			sink.Gauge(MetricDiskInodesUsed, float64(usage.InodesUsed), UnitNone, attrs)
+			publishUtilization(
+				sink,
+				MetricDiskInodesUtilization,
+				usage.InodesUsedPercent,
+				usage.InodesUsed,
+				usage.InodesTotal,
+				attrs,
+			)
 		}
 	}
 
 	return errors.Join(errs...)
+}
+
+// publishUtilization records a percentage gauge, deriving it from the used and
+// total pair when the reported percentage is absent. gopsutil leaves the
+// percentage at zero on some platforms while still reporting both totals, so a
+// used-but-zero-percent reading is a gap to fill rather than a real zero.
+func publishUtilization(
+	sink Sink,
+	name string,
+	reportedPercent float64,
+	used, total uint64,
+	attrs map[string]string,
+) {
+	utilization := reportedPercent
+	if utilization == 0 && used > 0 {
+		utilization = (float64(used) / float64(total)) * 100.0
+	}
+	if math.IsNaN(utilization) || math.IsInf(utilization, 0) {
+		return
+	}
+	sink.Gauge(name, utilization, UnitPercent, attrs)
 }
 
 func (c *DiskCollector) readUsageWithTimeout(ctx context.Context, mountpoint string) (*disk.UsageStat, error) {

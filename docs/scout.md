@@ -25,7 +25,7 @@ Default host series:
 | `cpu` | `host.cpu.utilization` | gauge (`percent`) | `mode` (`user`, `system`, `iowait`, `steal`) — `steal` isolates noisy-neighbor VM contention |
 | `memory` | `host.memory.used_bytes`, `host.memory.available_bytes`, `host.memory.utilization`, `host.swap.used_bytes`, `host.swap.utilization` | gauge (`byte` / `percent`) | Swap series are omitted when swap total is 0 |
 | `load` | `host.load.1m`, `host.load.5m`, `host.load.15m`, `host.load.1m_per_core` | gauge | Per-core normalized load is emitted when core count >= 1 |
-| `disk` | `host.disk.used_bytes`, `host.disk.utilization`, `host.disk.io.read_bytes`, `host.disk.io.write_bytes` | gauge / counter | Usage by `mountpoint` (filtered by `ignore_fs_types`); I/O deltas by `device` |
+| `disk` | `host.disk.used_bytes`, `host.disk.utilization`, `host.disk.inodes_used`, `host.disk.inodes_utilization`, `host.disk.io.read_bytes`, `host.disk.io.write_bytes` | gauge / counter | Usage by `mountpoint` (filtered by `ignore_fs_types`); I/O deltas by `device`. Inode series are omitted for a filesystem that reports no inode total, such as btrfs or XFS |
 | `network` | `host.network.rx_bytes`, `host.network.tx_bytes`, `host.network.errors`, `host.network.drops` | counter | Deltas by `interface` (filtered by `ignore_interfaces`) |
 | `host` | `host.uptime_seconds`, `host.fd.used`, `host.process.count` | gauge (`second` / none) | Aggregate host counts only — no per-process series |
 | `scout` (always on) | `host.scout.*` | gauge / counter | Self-observability — see [Self-observability (`host.scout.*`)](#self-observability-hostscout) |
