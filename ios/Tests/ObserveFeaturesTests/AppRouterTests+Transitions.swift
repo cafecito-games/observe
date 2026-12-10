@@ -65,7 +65,7 @@ extension AppRouterTests {
         #expect(router.dashboardsPath.isEmpty)
         #expect(router.issuesPath == [.issueDetail(groupID: "grp-1", timeRange: .last1Hour)])
         #expect(router.logsPath == [.scoped(scope)])
-        #expect(router.metricsPath == [.query(metricName: "http.latency", timeRange: .last6Hours)])
+        #expect(router.metricsPath == [.query(MetricScope(metricName: "http.latency", timeRange: .last6Hours))])
         #expect(router.tracesPath == [.traceDetail(traceID: "trace-1", timeRange: .last15Minutes)])
     }
 
@@ -94,14 +94,14 @@ extension AppRouterTests {
 
         router.openMetricsQuery(metricName: "edge.rps", timeRange: .last1Hour)
         router.openMetricsQuery(metricName: "edge.rps", timeRange: .last1Hour)
-        #expect(router.metricsPath == [.query(metricName: "edge.rps", timeRange: .last1Hour)])
+        #expect(router.metricsPath == [.query(MetricScope(metricName: "edge.rps", timeRange: .last1Hour))])
 
         router.openTrace(traceID: "tr-1", timeRange: .last1Hour)
         router.openTrace(traceID: "tr-1", timeRange: .last1Hour)
         #expect(router.tracesPath == [.traceDetail(traceID: "tr-1", timeRange: .last1Hour)])
 
         router.openMetricsQuery(metricName: "edge.errors", timeRange: .last15Minutes, replacingStack: true)
-        #expect(router.metricsPath == [.query(metricName: "edge.errors", timeRange: .last15Minutes)])
+        #expect(router.metricsPath == [.query(MetricScope(metricName: "edge.errors", timeRange: .last15Minutes))])
     }
 
     @Test("popTopRoute pops exactly one route on the target tab without touching independent tab stacks")
@@ -116,7 +116,7 @@ extension AppRouterTests {
 
         #expect(router.selectedTab == .metrics)
         #expect(router.popTopRoute())
-        #expect(router.metricsPath == [.query(metricName: "cpu.load", timeRange: .last1Hour)])
+        #expect(router.metricsPath == [.query(MetricScope(metricName: "cpu.load", timeRange: .last1Hour))])
         #expect(router.dashboardsPath.count == 2)
 
         #expect(router.popTopRoute())
@@ -143,20 +143,20 @@ extension AppRouterTests {
         #expect(!router.lastTransitionChangedTab)
         #expect(
             router.regularDetailPath == [
-                .metric(.query(metricName: "cpu.load", timeRange: .last1Hour)),
-                .metric(.query(metricName: "mem.used", timeRange: .last1Hour)),
+                .metric(.query(MetricScope(metricName: "cpu.load", timeRange: .last1Hour))),
+                .metric(.query(MetricScope(metricName: "mem.used", timeRange: .last1Hour))),
             ]
         )
 
         // Single-step Back pop removes only the top route on the active tab.
         router.applyRegularDetailPath(Array(router.regularDetailPath.dropLast()))
         #expect(!router.lastTransitionChangedTab)
-        #expect(router.metricsPath == [.query(metricName: "cpu.load", timeRange: .last1Hour)])
+        #expect(router.metricsPath == [.query(MetricScope(metricName: "cpu.load", timeRange: .last1Hour))])
         #expect(router.dashboardsPath.count == 2)
 
         // Stale cross-tab callback containing a DashboardRoute while on Metrics is rejected.
         router.applyRegularDetailPath([.dashboard(.alertDetail(ruleID: "rule-1", timeRange: .last1Hour))])
-        #expect(router.metricsPath == [.query(metricName: "cpu.load", timeRange: .last1Hour)])
+        #expect(router.metricsPath == [.query(MetricScope(metricName: "cpu.load", timeRange: .last1Hour))])
         #expect(router.dashboardsPath.count == 2)
 
         // Empty path pops the remaining active-tab route without touching other tabs.

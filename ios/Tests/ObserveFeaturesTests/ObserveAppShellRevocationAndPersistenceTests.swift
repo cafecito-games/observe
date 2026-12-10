@@ -216,7 +216,7 @@ struct ObserveShellRevocationPersistenceTests {
         _ = registry.makeLogsRoot(context)
         _ = registry.makeScopedLogs(LogScope(timeRange: .last1Hour, service: "checkout-api"), context)
         _ = registry.makeMetricsRoot(context)
-        _ = registry.makeMetricsQuery("api.latency", .last24Hours, context)
+        _ = registry.makeMetricsQuery(MetricScope(metricName: "api.latency", timeRange: .last24Hours), context)
         _ = registry.makeTracesRoot(context)
         _ = registry.makeTraceDetail("trace-123", .last15Minutes, context)
     }

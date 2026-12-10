@@ -177,8 +177,8 @@ extension ObserveAdaptiveShellContentView {
             return screenRegistry.makeDashboardViewer(boardID, context)
         case .alertDetail(let ruleID, let timeRange):
             return screenRegistry.makeAlertDetail(ruleID, timeRange, context)
-        case .metricQuery(let metricName, let timeRange):
-            return screenRegistry.makeMetricsQuery(metricName, timeRange, context)
+        case .metricQuery(let scope):
+            return screenRegistry.makeMetricsQuery(scope, context)
         }
     }
 
@@ -198,8 +198,8 @@ extension ObserveAdaptiveShellContentView {
 
     internal func metricsDestination(for route: MetricsRoute) -> AnyView {
         switch route {
-        case .query(let metricName, let timeRange):
-            return screenRegistry.makeMetricsQuery(metricName, timeRange, context)
+        case .query(let scope):
+            return screenRegistry.makeMetricsQuery(scope, context)
         }
     }
 

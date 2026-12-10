@@ -163,7 +163,10 @@ extension ObserveShellNavigationStressTests {
         router.openMetricsQuery(metricName: "http.latency.\(suffix)", timeRange: .last1Hour)
         await host.flushSwiftUI()
         #expect(router.selectedTab == .metrics)
-        #expect(router.metricsPath.last == .query(metricName: "http.latency.\(suffix)", timeRange: .last1Hour))
+        #expect(
+            router.metricsPath.last
+                == .query(MetricScope(metricName: "http.latency.\(suffix)", timeRange: .last1Hour))
+        )
 
         let depthBeforeDuplicate = router.metricsPath.count
         router.openMetricsQuery(metricName: "http.latency.\(suffix)", timeRange: .last1Hour)
@@ -244,7 +247,10 @@ extension ObserveShellNavigationStressTests {
         router.openMetricsQuery(metricName: "api.p95.\(suffix)", timeRange: .last6Hours)
         await host.flushSwiftUI()
         #expect(router.selectedTab == .metrics)
-        #expect(router.metricsPath.last == .query(metricName: "api.p95.\(suffix)", timeRange: .last6Hours))
+        #expect(
+            router.metricsPath.last
+                == .query(MetricScope(metricName: "api.p95.\(suffix)", timeRange: .last6Hours))
+        )
 
         actions.openIssueDetail?("grp-\(suffix)", .last1Hour)
         actions.openScopedLogs?(LogScope(timeRange: .last15Minutes, service: "worker-\(suffix)"))

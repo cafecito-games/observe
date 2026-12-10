@@ -47,12 +47,11 @@ struct DashboardMetricDrilldownShellTests {
 
         context.router.openMetricsQuery(metricName: "api.latency_ms", timeRange: .last6Hours)
         let metricsNav = try await Support.waitForActiveNavigationController(in: hosted, minimumDepth: 2)
+        let expectedMetricsScope = MetricScope(metricName: "api.latency_ms", timeRange: .last6Hours)
         #expect(context.router.selectedTab == .metrics)
-        #expect(context.router.metricsPath == [.query(metricName: "api.latency_ms", timeRange: .last6Hours)])
+        #expect(context.router.metricsPath == [.query(expectedMetricsScope)])
         #expect(context.router.dashboardsPath == [.board(checkoutID)])
-        #expect(
-            Set(captured.requests) == [CapturedMetricQueryRequest(metricName: "api.latency_ms", timeRange: .last6Hours)]
-        )
+        #expect(Set(captured.scopes) == [expectedMetricsScope])
         #expect(metricsNav.navigationBar.backItem != nil)
 
         Support.driveVisibleBackAction(on: metricsNav)
@@ -66,7 +65,12 @@ struct DashboardMetricDrilldownShellTests {
     }
 
     private func verifyHostedMetricDrilldown(layout: HostedShellLayout) async throws {
-        let harness = try Support.makeCheckoutBoardHarness()
+        var fakeMetricsService: FakeMetricService?
+        let harness = try Support.makeCheckoutBoardHarness { metricsService in
+            MainActor.assumeIsolated {
+                fakeMetricsService = metricsService
+            }
+        }
         defer { harness.cleanup() }
         let shellStore = harness.makeShellStore()
         defer { shellStore.dashboardSession?.dispose() }
@@ -94,6 +98,8 @@ struct DashboardMetricDrilldownShellTests {
         assertPushedMetricState(router: context.router, boardID: boardID, layout: layout, captured: captured)
         #expect(navController.navigationBar.backItem != nil)
 
+        try await assertExecutedExplorerQuery(metricsService: try #require(fakeMetricsService), in: hosted)
+
         Support.driveVisibleBackAction(on: navController)
         let expectedDepthAfterBack = layout == .regular ? 1 : 2
         try await Support.waitUntil(hosted) {
@@ -107,6 +113,24 @@ struct DashboardMetricDrilldownShellTests {
             initialStore: initialStore,
             statPosition: statPosition
         )
+    }
+
+    private func assertExecutedExplorerQuery(
+        metricsService: FakeMetricService,
+        in hosted: HostedShellContainer
+    ) async throws {
+        try await Support.waitUntil(hosted) {
+            metricsService.recordedMetricQueries.contains { $0.timeRange == .last6Hours }
+        }
+        let explorerQuery = try #require(
+            metricsService.recordedMetricQueries.last { $0.timeRange == .last6Hours }
+        )
+        #expect(explorerQuery.name == "api.latency_ms")
+        #expect(explorerQuery.aggregations == [.p99])
+        #expect(explorerQuery.whereFilters == ["env": "staging", "service": "checkout-api"])
+        #expect(explorerQuery.groupBy == ["route"])
+        #expect(explorerQuery.top == 5)
+        #expect(explorerQuery.step == nil)
     }
 
     private func loadAndCustomizeBoard(
@@ -138,14 +162,20 @@ struct DashboardMetricDrilldownShellTests {
     ) {
         #expect(router.selectedTab == .dashboards && router.selectedDashboardID == boardID)
         #expect(router.metricsPath.isEmpty)
+        let expectedScope = MetricScope(
+            metricName: "api.latency_ms",
+            timeRange: .last6Hours,
+            aggregations: [.p99],
+            groupBy: ["route"],
+            whereFilters: ["env": "staging", "service": "checkout-api"],
+            topK: 5
+        )
         let expectedPath: [DashboardRoute] =
             layout == .regular
-            ? [.metricQuery(metricName: "api.latency_ms", timeRange: .last6Hours)]
-            : [.board(boardID), .metricQuery(metricName: "api.latency_ms", timeRange: .last6Hours)]
+            ? [.metricQuery(expectedScope)]
+            : [.board(boardID), .metricQuery(expectedScope)]
         #expect(router.dashboardsPath == expectedPath)
-        #expect(
-            Set(captured.requests) == [CapturedMetricQueryRequest(metricName: "api.latency_ms", timeRange: .last6Hours)]
-        )
+        #expect(Set(captured.scopes) == [expectedScope])
     }
 
     private func assertReturnedBoardState(

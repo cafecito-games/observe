@@ -58,7 +58,7 @@ struct AppRouterTests {
         #expect(router.dashboardsPath == [.alertDetail(ruleID: "api.latency.p99", timeRange: .last1Hour)])
         #expect(router.issuesPath == [.issueDetail(groupID: "grp-1", timeRange: .last6Hours)])
         #expect(router.logsPath == [.scoped(logScope)])
-        #expect(router.metricsPath == [.query(metricName: "api.latency", timeRange: .last24Hours)])
+        #expect(router.metricsPath == [.query(MetricScope(metricName: "api.latency", timeRange: .last24Hours))])
         #expect(router.tracesPath == [.traceDetail(traceID: "trace-abc", timeRange: .last15Minutes)])
 
         for tab in ObserveTab.allCases {
@@ -117,7 +117,7 @@ struct AppRouterTests {
 
         router.openMetricsQuery(metricName: "http.requests", timeRange: .last24Hours)
         #expect(router.selectedTab == .metrics)
-        #expect(router.metricsPath == [.query(metricName: "http.requests", timeRange: .last24Hours)])
+        #expect(router.metricsPath == [.query(MetricScope(metricName: "http.requests", timeRange: .last24Hours))])
 
         router.openTrace(traceID: "trace-77", timeRange: .last1Hour)
         #expect(router.selectedTab == .traces)
@@ -186,7 +186,7 @@ struct AppRouterTests {
         #expect(
             router.dashboardsPath == [
                 .board(checkoutBoard),
-                .metricQuery(metricName: "api.latency", timeRange: .last6Hours),
+                .metricQuery(MetricScope(metricName: "api.latency", timeRange: .last6Hours)),
             ]
         )
         #expect(router.metricsPath.isEmpty)
@@ -195,15 +195,19 @@ struct AppRouterTests {
         #expect(router.dashboardsPath.count == 3)
 
         router.openDashboardMetricQuery(metricName: "http.requests", timeRange: .last1Hour, replacingStack: true)
-        #expect(router.dashboardsPath == [.metricQuery(metricName: "http.requests", timeRange: .last1Hour)])
+        #expect(
+            router.dashboardsPath == [.metricQuery(MetricScope(metricName: "http.requests", timeRange: .last1Hour))]
+        )
 
         // Generic openMetricsQuery selects .metrics and uses metricsPath without altering dashboardsPath.
         router.openMetricsQuery(metricName: "http.requests", timeRange: .last1Hour)
         router.openMetricsQuery(metricName: "http.requests", timeRange: .last1Hour)
         #expect(router.selectedTab == .metrics)
         #expect(router.selectedDashboardID == checkoutBoard)
-        #expect(router.metricsPath == [.query(metricName: "http.requests", timeRange: .last1Hour)])
-        #expect(router.dashboardsPath == [.metricQuery(metricName: "http.requests", timeRange: .last1Hour)])
+        #expect(router.metricsPath == [.query(MetricScope(metricName: "http.requests", timeRange: .last1Hour))])
+        #expect(
+            router.dashboardsPath == [.metricQuery(MetricScope(metricName: "http.requests", timeRange: .last1Hour))]
+        )
     }
 
     @Test("Stack resets clear dashboard metric queries and generic metrics routes independently and completely")
@@ -218,7 +222,7 @@ struct AppRouterTests {
 
         router.resetStack(for: .dashboards)
         #expect(router.dashboardsPath.isEmpty)
-        #expect(router.metricsPath == [.query(metricName: "api.latency", timeRange: .last6Hours)])
+        #expect(router.metricsPath == [.query(MetricScope(metricName: "api.latency", timeRange: .last6Hours))])
 
         router.openDashboardMetricQuery(metricName: "cpu.load", timeRange: .last15Minutes)
         router.resetAllStacks()

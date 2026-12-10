@@ -22,31 +22,46 @@ public struct MetricsTabPlaceholderView: View {
     }
 }
 
-/// Destination for ``MetricsRoute/query(metricName:timeRange:)`` and
-/// ``DashboardRoute/metricQuery(metricName:timeRange:)`` wired into
+/// Destination for ``MetricsRoute/query(_:)`` and
+/// ``DashboardRoute/metricQuery(_:)`` wired into
 /// ``ObserveShellScreenRegistry``.
 @MainActor
 public struct MetricsQueryPlaceholderView: View {
-    public let metricName: String?
-    public let timeRange: TimeRange
+    public let scope: MetricScope
     private let context: ObserveShellContext
+
+    public var metricName: String? {
+        scope.metricName
+    }
+
+    public var timeRange: TimeRange {
+        scope.timeRange
+    }
+
+    public init(
+        scope: MetricScope,
+        context: ObserveShellContext
+    ) {
+        self.scope = scope
+        self.context = context
+    }
 
     public init(
         metricName: String?,
         timeRange: TimeRange,
         context: ObserveShellContext
     ) {
-        self.metricName = metricName
-        self.timeRange = timeRange
-        self.context = context
+        self.init(
+            scope: MetricScope(metricName: metricName, timeRange: timeRange),
+            context: context
+        )
     }
 
     public var body: some View {
         MetricsView(
             context: context,
-            initialMetricName: metricName,
-            initialTimeRange: timeRange,
-            title: metricName ?? "Metric Query",
+            initialQuery: scope.toExplorerQuery(),
+            title: scope.metricName ?? "Metric Query",
             syncsWithShellTimeRange: false
         )
         .navigationBarTitleDisplayMode(.inline)

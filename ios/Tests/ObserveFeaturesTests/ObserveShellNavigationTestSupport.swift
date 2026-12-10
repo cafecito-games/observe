@@ -155,9 +155,9 @@ internal final class ObserveShellNavigationTestWindow {
                 onRender?("root:metrics")
                 return AnyView(Text("Metrics Root"))
             },
-            makeMetricsQuery: { metricName, _, _ in
-                onRender?("metric:\(metricName ?? "all")")
-                return AnyView(Text("Metric \(metricName ?? "all")"))
+            makeMetricsQuery: { scope, _ in
+                onRender?("metric:\(scope.metricName ?? "all")")
+                return AnyView(Text("Metric \(scope.metricName ?? "all")"))
             },
             makeTracesRoot: { _ in
                 onRender?("root:traces")

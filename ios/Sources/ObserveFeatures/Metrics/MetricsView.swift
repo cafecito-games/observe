@@ -25,6 +25,7 @@ public struct MetricsView: View {
     public init(
         context: ObserveShellContext,
         store: MetricQueryStore? = nil,
+        initialQuery: MetricExplorerQuery? = nil,
         initialMetricName: String? = nil,
         initialTimeRange: TimeRange? = nil,
         title: String = ObserveTab.metrics.title,
@@ -39,16 +40,18 @@ public struct MetricsView: View {
             resolvedStore = store
         } else {
             let savedStore = Self.makeDefaultSavedQueryStore()
-            let initialQuery = MetricExplorerQuery(
-                metricName: initialMetricName ?? "",
-                timeRange: initialTimeRange ?? context.timeRange
-            )
+            let resolvedInitialQuery =
+                initialQuery
+                ?? MetricExplorerQuery(
+                    metricName: initialMetricName ?? "",
+                    timeRange: initialTimeRange ?? context.timeRange
+                )
             resolvedStore = MetricQueryStore(
                 metricService: context.services.metrics,
                 savedQueryStore: savedStore,
                 serverID: context.activeServer.id,
                 serverURL: context.activeServer.baseURL,
-                initialQuery: initialQuery,
+                initialQuery: resolvedInitialQuery,
                 onReenrollmentRequired: { error in
                     context.handleReenrollmentRequired(for: error)
                 }
