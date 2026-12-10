@@ -24,7 +24,8 @@ internal struct TraceFilterEditorSheet: View {
 
     internal init(store: TracesListStore) {
         self.store = store
-        let initial = store.filter
+        var initial = store.filter
+        initial.queryText = store.searchText.trimmingCharacters(in: .whitespacesAndNewlines)
         self._draft = State(initialValue: initial)
         self._minDurationText = State(
             initialValue: TraceListPresentation.editableDurationText(

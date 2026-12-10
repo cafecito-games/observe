@@ -132,6 +132,34 @@ struct TracesListStoreFilteringTests {
         #expect(store.searchText.isEmpty)
     }
 
+    @Test("Time-range change and refresh reconcile pending debounced search text into the server query")
+    func pendingSearchReconciledOnTimeRangeAndRefresh() async throws {
+        let fakeService = try FakeTraceService.populated()
+        let gate = FakeSuspensionGate()
+        let store = TracesListStore(
+            traceService: fakeService,
+            timeRange: .last1Hour,
+            searchDebounceDuration: .milliseconds(300),
+            sleep: { _ in try await gate.wait() }
+        )
+        await store.load()
+        fakeService.resetRecordedCalls()
+
+        // Type search text and switch time range before debounce fires
+        store.updateSearchText("  checkout  ")
+        await store.updateTimeRange(.last6Hours)
+        #expect(store.filter.queryText == "checkout")
+        #expect(store.searchText == "checkout")
+        #expect(fakeService.recordedTraceQueries.last?.queryText == "checkout")
+        #expect(fakeService.fetchTracesCallCount == 1)
+
+        // Type updated search text and refresh before debounce fires
+        store.updateSearchText("payment")
+        await store.refresh()
+        #expect(store.filter.queryText == "payment")
+        #expect(fakeService.recordedTraceQueries.last?.queryText == "payment")
+    }
+
     @Test("Duration text parser accepts ms/s units and fails closed on negative or malformed strings")
     func durationTextParsing() throws {
         #expect(try TraceFilterState.parseDurationMilliseconds("").get() == nil)

@@ -204,6 +204,91 @@ struct TracesListStoreLifecycleTests {
     }
 }
 
+extension TracesListStoreLifecycleTests {
+    @Test("Relative time range is pinned across first page, facets, and continuations even as clock advances")
+    func relativeWindowPinnedAcrossPagination() async throws {
+        let clock = LockedClock(Self.baseDate)
+        let traceA = makeSummary(id: "trace-a", name: "POST /a")
+        let traceB = makeSummary(id: "trace-b", name: "POST /b")
+        let fakeService = FakeTraceService()
+        fakeService.setTracesHandler { query in
+            if query.cursor == nil {
+                return TracePage(traces: [traceA], nextCursor: "cur-2", hasMore: true)
+            }
+            return TracePage(traces: [traceB], nextCursor: nil, hasMore: false)
+        }
+
+        let store = TracesListStore(
+            traceService: fakeService,
+            timeRange: .last1Hour,
+            limit: 1,
+            now: { clock.current }
+        )
+        await store.load()
+        let expectedWindow = TimeRange.absolute(
+            from: Self.baseDate.addingTimeInterval(-3_600),
+            to: Self.baseDate
+        )
+        #expect(fakeService.recordedTraceQueries.first?.timeRange == expectedWindow)
+        #expect(fakeService.recordedTraceFacetQueries.first?.timeRange == expectedWindow)
+
+        clock.advance(by: 300)
+        await store.loadNextPage()
+        #expect(fakeService.recordedTraceQueries.last?.timeRange == expectedWindow)
+        #expect(store.summaries.map(\.traceID) == ["trace-a", "trace-b"])
+    }
+
+    @Test("Cancelled facet discovery resumes automatically when loadIfNeeded runs on a loaded list")
+    func cancelledFacetsResumeOnLoadIfNeeded() async throws {
+        let facetsGate = FakeSuspensionGate()
+        let summary = makeSummary(id: "trace-1", name: "GET /health")
+        let fakeService = FakeTraceService(
+            tracesResponse: .success(TracePage(traces: [summary], nextCursor: nil, hasMore: false))
+        )
+        fakeService.setTraceFacetsHandler { _ in
+            try await facetsGate.wait()
+            return Self.makeFacetResult(matchingTraces: 1)
+        }
+
+        let store = TracesListStore(traceService: fakeService, timeRange: .last1Hour)
+        let initialLoad = Task { await store.load() }
+        await facetsGate.waitUntilArrivals(atLeast: 1)
+        #expect(store.state.isLoaded)
+
+        store.cancelPendingWork()
+        await initialLoad.value
+        #expect(store.state.isLoaded)
+        #expect(store.facets.status == .idle)
+
+        facetsGate.open()
+        await store.loadIfNeeded()
+        #expect(fakeService.fetchTracesCallCount == 1)
+        #expect(fakeService.fetchTraceFacetsCallCount == 2)
+        #expect(store.facets.status == .loaded)
+    }
+}
+
+private final class LockedClock: @unchecked Sendable {
+    private let lock = NSLock()
+    private var date: Date
+
+    init(_ initial: Date) {
+        self.date = initial
+    }
+
+    var current: Date {
+        lock.lock()
+        defer { lock.unlock() }
+        return date
+    }
+
+    func advance(by interval: TimeInterval) {
+        lock.lock()
+        defer { lock.unlock() }
+        date = date.addingTimeInterval(interval)
+    }
+}
+
 private final class LockedCounter: @unchecked Sendable {
     private let lock = NSLock()
     private var count = 0

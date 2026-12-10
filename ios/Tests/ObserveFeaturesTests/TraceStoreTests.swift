@@ -239,17 +239,22 @@ struct TracesListStoreTests {
     @Test("TracesListStore loads server trace summaries, contextual facets, and navigates without mutating filters")
     func tracesListStoreLoadsSummariesAndOpensTrace() async throws {
         let fakeService = try FakeTraceService.populated()
+        let fixedNow = Date(timeIntervalSince1970: 1_765_207_500)
         let listStore = TracesListStore(
             traceService: fakeService,
             timeRange: .last6Hours,
-            searchDebounceDuration: .zero
+            searchDebounceDuration: .zero,
+            now: { fixedNow }
         )
 
         await listStore.loadIfNeeded()
         #expect(fakeService.fetchTracesCallCount == 1)
         #expect(fakeService.fetchTraceFacetsCallCount == 1)
         #expect(fakeService.fetchTransactionsCallCount == 0)
-        #expect(fakeService.recordedTraceQueries.first?.timeRange == .last6Hours)
+        #expect(
+            fakeService.recordedTraceQueries.first?.timeRange
+                == .absolute(from: fixedNow.addingTimeInterval(-6 * 3_600), to: fixedNow)
+        )
         #expect(listStore.summaries.count == 1)
         #expect(listStore.summaries.first?.name == "world.tick")
         #expect(listStore.facets.status == .loaded)
@@ -267,6 +272,9 @@ struct TracesListStoreTests {
         await listStore.updateTimeRange(.last24Hours)
         #expect(fakeService.fetchTracesCallCount == 2)
         #expect(fakeService.fetchTraceFacetsCallCount == 2)
-        #expect(fakeService.recordedTraceQueries.last?.timeRange == .last24Hours)
+        #expect(
+            fakeService.recordedTraceQueries.last?.timeRange
+                == .absolute(from: fixedNow.addingTimeInterval(-24 * 3_600), to: fixedNow)
+        )
     }
 }

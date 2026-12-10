@@ -19,7 +19,7 @@ extension TracesListStore {
         }
 
         let generation = resultsGeneration
-        let query = filter.toSummaryQuery(project: project, limit: limit, cursor: cursor)
+        let query = executionFilter().toSummaryQuery(project: project, limit: limit, cursor: cursor)
         let service = traceService
         paginationState = .loadingMore
 
@@ -52,15 +52,20 @@ extension TracesListStore {
     }
 
     internal func reloadResultsAndFacets(preserveLoadedState: Bool) async {
-        prepareForReload(preserveLoadedState: preserveLoadedState)
+        let executionWindow = pinnedExecutionTimeRange(for: filter.timeRange)
+        prepareForReload(preserveLoadedState: preserveLoadedState, executionWindow: executionWindow)
 
         let currentResultsGeneration = resultsGeneration
         let currentFacetsGeneration = facetsGeneration
         let resultsTask = startFirstPageTask(
+            executionWindow: executionWindow,
             preserveLoadedState: preserveLoadedState,
             generation: currentResultsGeneration
         )
-        let facetsTask = startFacetsTask(generation: currentFacetsGeneration)
+        let facetsTask = startFacetsTask(
+            executionWindow: executionWindow,
+            generation: currentFacetsGeneration
+        )
 
         activeResultsTask = resultsTask
         activeFacetsTask = facetsTask
@@ -98,7 +103,7 @@ extension TracesListStore {
         return cursor
     }
 
-    private func prepareForReload(preserveLoadedState: Bool) {
+    private func prepareForReload(preserveLoadedState: Bool, executionWindow: TimeRange) {
         activeResultsTask?.cancel()
         activeResultsTask = nil
         activePaginationTask?.cancel()
@@ -111,6 +116,7 @@ extension TracesListStore {
         refreshError = nil
 
         if !preserveLoadedState {
+            activeWindowTimeRange = executionWindow
             summaries = []
             nextCursor = nil
             hasMore = false
@@ -128,10 +134,15 @@ extension TracesListStore {
     }
 
     private func startFirstPageTask(
+        executionWindow: TimeRange,
         preserveLoadedState: Bool,
         generation: UInt64
     ) -> Task<Void, Never> {
-        let query = filter.toSummaryQuery(project: project, limit: limit, cursor: nil)
+        let query = executionFilter(using: executionWindow).toSummaryQuery(
+            project: project,
+            limit: limit,
+            cursor: nil
+        )
         let service = traceService
         return Task { [weak self] in
             do {
@@ -139,7 +150,7 @@ extension TracesListStore {
                 guard !Task.isCancelled else {
                     return
                 }
-                self?.applyFirstPage(page, generation: generation)
+                self?.applyFirstPage(page, executionWindow: executionWindow, generation: generation)
             } catch {
                 self?.handleFirstPageFailure(
                     error,
@@ -150,8 +161,11 @@ extension TracesListStore {
         }
     }
 
-    private func startFacetsTask(generation: UInt64) -> Task<Void, Never> {
-        let query = filter.toFacetQuery(project: project)
+    private func startFacetsTask(
+        executionWindow: TimeRange,
+        generation: UInt64
+    ) -> Task<Void, Never> {
+        let query = executionFilter(using: executionWindow).toFacetQuery(project: project)
         let service = traceService
         return Task { [weak self] in
             do {
@@ -166,12 +180,17 @@ extension TracesListStore {
         }
     }
 
-    private func applyFirstPage(_ page: TracePage, generation: UInt64) {
+    private func applyFirstPage(
+        _ page: TracePage,
+        executionWindow: TimeRange,
+        generation: UInt64
+    ) {
         guard generation == resultsGeneration else {
             return
         }
 
         let deduplicated = Self.deduplicate(page.traces, existingIDs: [])
+        activeWindowTimeRange = executionWindow
         summaries = deduplicated
         state = .loaded(deduplicated)
         seenCursors = []
@@ -304,6 +323,22 @@ extension TracesListStore {
         paginationState = .failed(observeError)
         if observeError.requiresReenrollment {
             onReenrollmentRequired?(observeError)
+        }
+    }
+
+    internal func executionFilter(using overrideWindow: TimeRange? = nil) -> TraceFilterState {
+        var resolved = filter
+        resolved.timeRange = overrideWindow ?? activeWindowTimeRange ?? pinnedExecutionTimeRange(for: filter.timeRange)
+        return resolved
+    }
+
+    internal func pinnedExecutionTimeRange(for timeRange: TimeRange) -> TimeRange {
+        switch timeRange {
+        case .absolute:
+            return timeRange
+        default:
+            let window = timeRange.queryParameters(now: now())
+            return .absolute(from: window.from, to: window.to)
         }
     }
 

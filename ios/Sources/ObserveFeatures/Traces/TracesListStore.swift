@@ -66,6 +66,8 @@ public final class TracesListStore {
     internal var searchDebounceGeneration: UInt64 = 0
     @ObservationIgnored
     internal var seenCursors: Set<String> = []
+    @ObservationIgnored
+    internal var activeWindowTimeRange: TimeRange?
 
     @ObservationIgnored
     internal var activeResultsTask: Task<Void, Never>?
@@ -151,13 +153,19 @@ public final class TracesListStore {
 
     // MARK: - Lifecycle
 
-    /// Loads the first page and contextual facets when ``state`` is `.idle` or was interrupted.
+    /// Loads the first page and contextual facets when ``state`` is `.idle` or was interrupted,
+    /// and resumes cancelled/idle contextual facets when returning to an already-loaded list.
     public func loadIfNeeded() async {
         let hasOrphanedLoadingState = state.isLoading && activeResultsTask == nil
-        guard state.isIdle || hasOrphanedLoadingState else {
+        if state.isIdle || hasOrphanedLoadingState {
+            await load()
             return
         }
-        await load()
+        let hasPendingFacets =
+            facets.status == .idle || (facets.status == .loading && activeFacetsTask == nil)
+        if state.isLoaded && !isUnsupportedServer && hasPendingFacets && activeFacetsTask == nil {
+            await retryFacets()
+        }
     }
 
     /// Fetches the first page of trace summaries and contextual facets for the active ``filter``.
@@ -168,7 +176,7 @@ public final class TracesListStore {
     /// Invalidates trace list and facet caches (preserving trace detail cache) and reloads while
     /// keeping last-good rows visible until the replacement first page succeeds.
     public func refresh() async {
-        cancelSearchDebounceOnly()
+        reconcilePendingSearchTextIntoFilter()
         isRefreshing = true
         await traceService.invalidateTraceListCaches()
         await reloadResultsAndFacets(preserveLoadedState: !summaries.isEmpty)

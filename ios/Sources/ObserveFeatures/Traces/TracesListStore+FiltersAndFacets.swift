@@ -171,7 +171,7 @@ extension TracesListStore {
         guard newTimeRange != filter.timeRange else {
             return
         }
-        cancelSearchDebounceOnly()
+        reconcilePendingSearchTextIntoFilter()
         filter.timeRange = newTimeRange
         await reloadResultsAndFacets(preserveLoadedState: false)
     }
@@ -187,6 +187,7 @@ extension TracesListStore {
             return
         }
         cancelPendingWork()
+        reconcilePendingSearchTextIntoFilter()
         self.serverID = serverID
         self.serverURL = serverURL
         self.traceService = traceService
@@ -194,6 +195,7 @@ extension TracesListStore {
         self.nextCursor = nil
         self.hasMore = false
         self.seenCursors = []
+        self.activeWindowTimeRange = nil
         self.paginationState = .idle
         self.refreshError = nil
         self.unsupportedServerMessage = nil
@@ -218,7 +220,7 @@ extension TracesListStore {
             isStale: facets.lastResult != nil
         )
 
-        let query = filter.toFacetQuery(project: project)
+        let query = executionFilter().toFacetQuery(project: project)
         let service = traceService
 
         let task = Task { [weak self] in
@@ -294,6 +296,13 @@ extension TracesListStore {
         searchDebounceGeneration &+= 1
         activeSearchDebounceTask?.cancel()
         activeSearchDebounceTask = nil
+    }
+
+    internal func reconcilePendingSearchTextIntoFilter() {
+        cancelSearchDebounceOnly()
+        let trimmed = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        filter.queryText = trimmed
+        searchText = trimmed
     }
 
     private func commitNormalizedQueryText(_ trimmed: String) async {
