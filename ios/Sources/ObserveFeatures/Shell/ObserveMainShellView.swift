@@ -5,15 +5,14 @@ import ObserveKit
 import ObserveUI
 import SwiftUI
 
-/// Adaptive five-tab app shell switching between a compact `TabView` on iPhone and a regular
-/// `NavigationSplitView` sidebar on iPad, with independent preserved `NavigationStack`s per tab.
+/// Adaptive five-tab app shell switching between a compact `TabView` (Dashboards, Issues, Logs,
+/// Metrics, Traces) on iPhone and a regular two-section `NavigationSplitView` sidebar (`DASHBOARDS`
+/// above `EXPLORE`) on iPad, with independent preserved `NavigationStack`s per destination.
 @MainActor
 public struct ObserveMainShellView: View {
-    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.scenePhase) private var scenePhase
 
     @Bindable private var shellStore: ObserveAppShellStore
-    @Bindable private var router: AppRouter
     @Bindable private var pushCoordinator: PushNotificationCoordinator
     private let screenRegistry: ObserveShellScreenRegistry
 
@@ -22,7 +21,6 @@ public struct ObserveMainShellView: View {
         screenRegistry: ObserveShellScreenRegistry = .default
     ) {
         self.shellStore = shellStore
-        self.router = shellStore.router
         self.pushCoordinator = shellStore.pushCoordinator
         self.screenRegistry = screenRegistry
     }
@@ -30,8 +28,12 @@ public struct ObserveMainShellView: View {
     public var body: some View {
         Group {
             if let context = shellStore.makeShellContext() {
-                adaptiveShell(context: context)
-                    .id(shellStore.serverSessionToken)
+                ObserveAdaptiveShellContentView(
+                    context: context,
+                    router: context.router,
+                    screenRegistry: screenRegistry
+                )
+                .id(shellStore.serverSessionToken)
             } else {
                 ObserveLoadingView(title: "Connecting to server…")
                     .background(ObserveColors.backgroundPrimary.ignoresSafeArea())
@@ -116,21 +118,55 @@ public struct ObserveMainShellView: View {
             }
         }
     }
+}
+
+@MainActor
+private struct ObserveAdaptiveShellContentView: View {
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+
+    let context: ObserveShellContext
+    @Bindable var router: AppRouter
+    let screenRegistry: ObserveShellScreenRegistry
+
+    @State private var lastLayoutMode: ObserveShellLayoutMode?
+
+    private var layoutMode: ObserveShellLayoutMode {
+        ObserveShellLayoutMode.resolve(horizontalSizeClass: horizontalSizeClass)
+    }
+
+    var body: some View {
+        adaptiveShell
+            .onAppear {
+                reconcileLayoutMode(to: layoutMode)
+            }
+            .onChange(of: layoutMode) { _, nextMode in
+                reconcileLayoutMode(to: nextMode)
+            }
+            .onChange(of: context.dashboardSession.catalogStore.catalogState) { _, _ in
+                router.reconcileSelectedDashboard(against: context.dashboardSession.catalogStore)
+                context.dashboardSession.pruneRemovedBoardStores(keeping: router.selectedDashboardID)
+            }
+    }
 
     @ViewBuilder
-    private func adaptiveShell(context: ObserveShellContext) -> some View {
-        switch ObserveShellLayoutMode.resolve(horizontalSizeClass: horizontalSizeClass) {
+    private var adaptiveShell: some View {
+        switch layoutMode {
         case .compactTabs:
-            compactTabShell(context: context)
+            compactTabShell
         case .regularSplitView:
-            regularSplitViewShell(context: context)
+            regularSplitViewShell
         }
     }
 
-    private func compactTabShell(context: ObserveShellContext) -> some View {
+    private func reconcileLayoutMode(to nextMode: ObserveShellLayoutMode) {
+        router.reconcileDashboardNavigation(from: lastLayoutMode, to: nextMode)
+        lastLayoutMode = nextMode
+    }
+
+    private var compactTabShell: some View {
         TabView(selection: $router.selectedTab) {
             ForEach(ObserveTab.allCases) { tab in
-                tabStack(for: tab, context: context)
+                tabStack(for: tab)
                     .tabItem {
                         Label(tab.title, systemImage: tab.systemImage)
                     }
@@ -140,56 +176,76 @@ public struct ObserveMainShellView: View {
         .tint(ObserveColors.accent)
     }
 
-    private func regularSplitViewShell(context: ObserveShellContext) -> some View {
+    private var regularSplitViewShell: some View {
         NavigationSplitView {
-            List(ObserveTab.allCases, selection: splitViewSelection) { tab in
-                Label(tab.title, systemImage: tab.systemImage)
-                    .tag(tab)
-            }
-            .listStyle(.sidebar)
-            .scrollContentBackground(.hidden)
-            .background(ObserveColors.backgroundSecondary)
-            .navigationTitle("Observe")
+            DashboardSidebarView(
+                context: context,
+                selection: splitViewSelection
+            )
         } detail: {
-            tabStack(for: router.selectedTab, context: context)
+            regularDetailStack
                 .id(router.selectedTab)
         }
         .tint(ObserveColors.accent)
     }
 
-    private var splitViewSelection: Binding<ObserveTab?> {
+    private var splitViewSelection: Binding<ObserveSidebarSelection?> {
         Binding(
-            get: { router.selectedTab },
-            set: { newTab in
-                if let newTab {
-                    router.selectedTab = newTab
+            get: { router.sidebarSelection },
+            set: { newSelection in
+                if let newSelection {
+                    router.applySidebarSelection(newSelection)
                 }
             }
         )
     }
 
     @ViewBuilder
-    private func tabStack(for tab: ObserveTab, context: ObserveShellContext) -> some View {
+    private var regularDetailStack: some View {
+        switch router.selectedTab {
+        case .dashboards:
+            makeStack(
+                path: $router.dashboardsPath,
+                root: AnyView(
+                    screenRegistry.makeDashboardViewer(router.selectedDashboardID, context)
+                        .id(router.selectedDashboardID)
+                )
+            ) { route in
+                dashboardsDestination(for: route)
+            }
+        case .issues,
+            .logs,
+            .metrics,
+            .traces:
+            tabStack(for: router.selectedTab)
+        }
+    }
+
+    @ViewBuilder
+    private func tabStack(for tab: ObserveTab) -> some View {
         switch tab {
-        case .now:
-            makeStack(path: $router.nowPath, root: screenRegistry.makeNowRoot(context)) { route in
-                nowDestination(for: route, context: context)
+        case .dashboards:
+            makeStack(
+                path: $router.dashboardsPath,
+                root: screenRegistry.makeDashboardsCatalogRoot(context)
+            ) { route in
+                dashboardsDestination(for: route)
             }
         case .issues:
             makeStack(path: $router.issuesPath, root: screenRegistry.makeIssuesRoot(context)) { route in
-                issuesDestination(for: route, context: context)
+                issuesDestination(for: route)
             }
         case .logs:
             makeStack(path: $router.logsPath, root: screenRegistry.makeLogsRoot(context)) { route in
-                logsDestination(for: route, context: context)
+                logsDestination(for: route)
             }
         case .metrics:
             makeStack(path: $router.metricsPath, root: screenRegistry.makeMetricsRoot(context)) { route in
-                metricsDestination(for: route, context: context)
+                metricsDestination(for: route)
             }
         case .traces:
             makeStack(path: $router.tracesPath, root: screenRegistry.makeTracesRoot(context)) { route in
-                tracesDestination(for: route, context: context)
+                tracesDestination(for: route)
             }
         }
     }
@@ -211,39 +267,41 @@ public struct ObserveMainShellView: View {
     @ToolbarContentBuilder
     private var serverSwitcherToolbarItem: some ToolbarContent {
         ToolbarItem(placement: .topBarTrailing) {
-            ObserveServerSwitcherView(shellStore: shellStore)
+            ObserveServerSwitcherView(shellStore: context.shellStore)
         }
     }
 
-    private func nowDestination(for route: NowRoute, context: ObserveShellContext) -> AnyView {
+    private func dashboardsDestination(for route: DashboardRoute) -> AnyView {
         switch route {
+        case .board(let boardID):
+            return screenRegistry.makeDashboardViewer(boardID, context)
         case .alertDetail(let ruleID, let timeRange):
             return screenRegistry.makeAlertDetail(ruleID, timeRange, context)
         }
     }
 
-    private func issuesDestination(for route: IssuesRoute, context: ObserveShellContext) -> AnyView {
+    private func issuesDestination(for route: IssuesRoute) -> AnyView {
         switch route {
         case .issueDetail(let groupID, let timeRange):
             return screenRegistry.makeIssueDetail(groupID, timeRange, context)
         }
     }
 
-    private func logsDestination(for route: LogsRoute, context: ObserveShellContext) -> AnyView {
+    private func logsDestination(for route: LogsRoute) -> AnyView {
         switch route {
         case .scoped(let scope):
             return screenRegistry.makeScopedLogs(scope, context)
         }
     }
 
-    private func metricsDestination(for route: MetricsRoute, context: ObserveShellContext) -> AnyView {
+    private func metricsDestination(for route: MetricsRoute) -> AnyView {
         switch route {
         case .query(let metricName, let timeRange):
             return screenRegistry.makeMetricsQuery(metricName, timeRange, context)
         }
     }
 
-    private func tracesDestination(for route: TracesRoute, context: ObserveShellContext) -> AnyView {
+    private func tracesDestination(for route: TracesRoute) -> AnyView {
         switch route {
         case .traceDetail(let traceID, let timeRange):
             return screenRegistry.makeTraceDetail(traceID, timeRange, context)

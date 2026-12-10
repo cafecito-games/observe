@@ -260,9 +260,9 @@ struct AlertsStoreLifecycleTests {
         let firingRule = try #require(store.firingRules.first)
         #expect(firingRule.alertWindow == .last6Hours)
         store.selectRule(firingRule)
-        #expect(router.selectedTab == .now)
+        #expect(router.selectedTab == .dashboards)
         #expect(
-            router.nowPath == [
+            router.dashboardsPath == [
                 .alertDetail(ruleID: "checkout-latency-p99:service=checkout-api", timeRange: .last6Hours)
             ]
         )
@@ -271,7 +271,7 @@ struct AlertsStoreLifecycleTests {
         #expect(resolvedRule.alertWindow == .last1Hour)
         store.selectResolved(resolvedRule)
         #expect(
-            router.nowPath == [
+            router.dashboardsPath == [
                 .alertDetail(ruleID: "checkout-latency-p99:service=checkout-api", timeRange: .last6Hours),
                 .alertDetail(ruleID: "host-cpu-high", timeRange: .last1Hour),
             ]

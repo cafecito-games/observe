@@ -69,7 +69,7 @@ struct PushDeepLinkAndKeychainTests {
         }
     }
 
-    @Test("Cold launch deep link lands directly on Alert Detail synchronously without flashing Now")
+    @Test("Cold launch deep link lands directly on Alert Detail synchronously without flashing Dashboards")
     @MainActor
     func coldLaunchDeepLinkLandsDirectlyOnAlertDetailWithoutFlash() throws {
         let harness = try PushShellHarness(initialAuthorizationStatus: .authorized)
@@ -93,11 +93,11 @@ struct PushDeepLinkAndKeychainTests {
 
         let store = harness.makeShellStore()
 
-        // Synchronously resolved before first render pass: zero flash of Now or Issues.
+        // Synchronously resolved before first render pass: zero flash of Dashboards or Issues.
         #expect(store.rootRoute == .mainShell(activeServerID: prodID))
-        #expect(store.router.selectedTab == .now)
+        #expect(store.router.selectedTab == .dashboards)
         #expect(
-            store.router.nowPath == [
+            store.router.dashboardsPath == [
                 .alertDetail(
                     ruleID: "game-server/api.latency.p99",
                     timeRange: .absolute(from: Self.windowFrom, to: Self.windowTo)
@@ -143,9 +143,9 @@ struct PushDeepLinkAndKeychainTests {
         let handled = await store.handleNotificationPayload(stagingPayload)
         #expect(handled)
         #expect(store.activeServer?.id == stagingID)
-        #expect(store.router.selectedTab == .now)
+        #expect(store.router.selectedTab == .dashboards)
         #expect(
-            store.router.nowPath == [
+            store.router.dashboardsPath == [
                 .alertDetail(
                     ruleID: "staging-app/db.connections",
                     timeRange: .absolute(from: Self.windowFrom, to: Self.windowTo)
@@ -187,7 +187,7 @@ struct PushDeepLinkAndKeychainTests {
         let handled = await store.handleNotificationPayload(Self.makeFiringPayload(ruleID: ruleID, state: "firing"))
         #expect(handled)
 
-        let route = try #require(store.router.nowPath.last)
+        let route = try #require(store.router.dashboardsPath.last)
         guard case .alertDetail(let targetRuleID, let targetWindow) = route else {
             Issue.record("Expected alertDetail route")
             return
@@ -279,7 +279,7 @@ struct PushDeepLinkAndKeychainTests {
         #expect(store.rootRoute == .mainShell(activeServerID: prodID))
         #expect(store.activeServer?.id == prodID)
         #expect(
-            store.router.nowPath == [
+            store.router.dashboardsPath == [
                 .alertDetail(
                     ruleID: "game-server/api.latency.p99",
                     timeRange: .absolute(from: Self.windowFrom, to: Self.windowTo)

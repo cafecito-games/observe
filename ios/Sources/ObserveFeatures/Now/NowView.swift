@@ -23,7 +23,7 @@ public struct NowView: View {
         contentView
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(ObserveColors.backgroundPrimary.ignoresSafeArea())
-            .navigationTitle(ObserveTab.now.title)
+            .navigationTitle("Now")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .principal) {
@@ -125,7 +125,7 @@ public struct NowView: View {
     private func headerSection(presentation: NowSnapshotPresentation) -> some View {
         VStack(alignment: .leading, spacing: ObserveSpacing.xs) {
             HStack(alignment: .lastTextBaseline, spacing: ObserveSpacing.md) {
-                Text(ObserveTab.now.title)
+                Text("Now")
                     .font(ObserveTypography.screenTitle)
                     .foregroundStyle(ObserveColors.textPrimary)
 

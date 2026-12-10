@@ -169,9 +169,9 @@ struct PushConcurrencyAndMultiServerTests {
         )
         #expect(handled)
         #expect(store.activeServer?.id == stagingID)
-        #expect(store.router.selectedTab == .now)
+        #expect(store.router.selectedTab == .dashboards)
         #expect(
-            store.router.nowPath == [
+            store.router.dashboardsPath == [
                 .alertDetail(
                     ruleID: "staging-only/db.connections",
                     timeRange: .absolute(from: PushShellHarness.windowFrom, to: PushShellHarness.windowTo)
@@ -212,13 +212,13 @@ struct PushConcurrencyAndMultiServerTests {
         )
         let store = harness.makeShellStore()
         #expect(store.activeServer?.id == prodID)
-        #expect(store.router.selectedTab == .now)
-        #expect(store.router.nowPath.count == 1)
+        #expect(store.router.selectedTab == .dashboards)
+        #expect(store.router.dashboardsPath.count == 1)
 
         await store.handleSceneDidBecomeActive()
         #expect(store.activeServer?.id == stagingID)
         #expect(
-            store.router.nowPath == [
+            store.router.dashboardsPath == [
                 .alertDetail(
                     ruleID: sharedRuleID,
                     timeRange: .absolute(from: PushShellHarness.windowFrom, to: PushShellHarness.windowTo)

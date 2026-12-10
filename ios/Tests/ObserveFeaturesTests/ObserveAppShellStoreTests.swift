@@ -27,6 +27,7 @@ struct ObserveAppShellStoreTests {
             modelContainer: harness.modelContainer,
             credentialStore: harness.credentialStore,
             serviceSessionFactory: harness.sessionFactory,
+            localDashboardRepositoryProvider: { harness.localDashboardRepository },
             enrollmentClientFactory: FakeEnrollmentClientFactory(service: FakeEnrollmentService.empty()),
             cameraAuthorizationProvider: EnrollmentStubCameraProvider(initialStatus: .denied),
             userDefaults: harness.userDefaults
@@ -64,6 +65,7 @@ struct ObserveAppShellStoreTests {
             modelContainer: harness.modelContainer,
             credentialStore: harness.credentialStore,
             serviceSessionFactory: harness.sessionFactory,
+            localDashboardRepositoryProvider: { harness.localDashboardRepository },
             enrollmentClientFactory: FakeEnrollmentClientFactory(service: FakeEnrollmentService.empty()),
             cameraAuthorizationProvider: EnrollmentStubCameraProvider(initialStatus: .denied),
             userDefaults: harness.userDefaults

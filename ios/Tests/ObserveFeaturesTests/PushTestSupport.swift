@@ -18,6 +18,7 @@ internal final class PushShellHarness {
     let credentialStore: any CredentialStore
     let profileStore: ServerProfileStore
     let sessionFactory: RecordingServiceSessionFactory
+    let localDashboardRepository: InMemoryLocalDashboardRepository
     let notificationCenter: FakePushNotificationCenter
     let remoteRegistrar: FakeRemoteNotificationRegistrar
     let pushBridge: ObservePushBridge
@@ -38,6 +39,7 @@ internal final class PushShellHarness {
             credentialStore: credentialStore
         )
         self.sessionFactory = RecordingServiceSessionFactory()
+        self.localDashboardRepository = InMemoryLocalDashboardRepository()
         self.notificationCenter = FakePushNotificationCenter(
             initialStatus: initialAuthorizationStatus,
             grantOnRequest: grantOnRequest
@@ -108,9 +110,11 @@ internal final class PushShellHarness {
     }
 
     func makeShellStore() -> ObserveAppShellStore {
-        ObserveAppShellStore(
+        let repository = localDashboardRepository
+        return ObserveAppShellStore(
             profileStore: profileStore,
             serviceSessionFactory: sessionFactory,
+            localDashboardRepositoryProvider: { repository },
             enrollmentClientFactory: FakeEnrollmentClientFactory(service: FakeEnrollmentService.empty()),
             cameraAuthorizationProvider: EnrollmentStubCameraProvider(initialStatus: .denied),
             pushNotificationCenter: notificationCenter,

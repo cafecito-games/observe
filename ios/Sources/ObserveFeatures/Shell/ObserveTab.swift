@@ -5,11 +5,14 @@ import Foundation
 
 /// Top-level navigation destinations in the Observe iOS app shell.
 public enum ObserveTab: String, CaseIterable, Hashable, Codable, Sendable, Identifiable {
-    case now
+    case dashboards
     case issues
     case logs
     case metrics
     case traces
+
+    /// Four exploration destinations grouped under the `EXPLORE` section in regular-width sidebars.
+    public static let exploreTabs: [ObserveTab] = [.issues, .logs, .metrics, .traces]
 
     public var id: String {
         rawValue
@@ -18,8 +21,8 @@ public enum ObserveTab: String, CaseIterable, Hashable, Codable, Sendable, Ident
     /// Tab bar and sidebar display title matching the Observe mockups.
     public var title: String {
         switch self {
-        case .now:
-            return "Now"
+        case .dashboards:
+            return "Dashboards"
         case .issues:
             return "Issues"
         case .logs:
@@ -34,8 +37,8 @@ public enum ObserveTab: String, CaseIterable, Hashable, Codable, Sendable, Ident
     /// SF Symbol name representing this tab in both compact tab bars and regular sidebars.
     public var systemImage: String {
         switch self {
-        case .now:
-            return "bell"
+        case .dashboards:
+            return "rectangle.grid.2x2"
         case .issues:
             return "exclamationmark.triangle"
         case .logs:
@@ -50,8 +53,8 @@ public enum ObserveTab: String, CaseIterable, Hashable, Codable, Sendable, Ident
     /// Concise functional subtitle for placeholder views and accessibility hints.
     public var subtitle: String {
         switch self {
-        case .now:
-            return "Firing alerts"
+        case .dashboards:
+            return "Boards & alerts"
         case .issues:
             return "Unresolved first"
         case .logs:
