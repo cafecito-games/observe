@@ -31,9 +31,11 @@ extension LogTailStore {
             lastUpdatedAt = now()
             loadState = .loaded(records)
 
-            if shouldStartTail {
+            if shouldStartTail && permitsLiveTailExecution {
+                isTailSuspendedForLifecycle = false
                 startTailLoop(query: tailQuery, generation: generation)
             } else {
+                isTailSuspendedForLifecycle = shouldStartTail
                 streamState = .stopped
             }
         } catch {
@@ -134,9 +136,10 @@ extension LogTailStore {
         generation: UInt64,
         reconnectAttempt: inout Int
     ) async -> TailAttemptOutcome {
-        if reconnectAttempt == 0 {
-            streamState = .connected
+        guard generation == sessionGeneration, !Task.isCancelled else {
+            return .cancelled
         }
+        streamState = .connected
 
         let stream = logService.tailLogs(query)
         do {

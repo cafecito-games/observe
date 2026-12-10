@@ -35,6 +35,8 @@ public final class LogTailStore {
     public internal(set) var isLoadingMoreHistory: Bool = false
     public internal(set) var scrollToLiveToken: Int = 0
     public internal(set) var lastUpdatedAt: Date?
+    public internal(set) var isVisible: Bool = false
+    public internal(set) var isAppActive: Bool = true
 
     @ObservationIgnored
     internal let logService: any LogService
@@ -55,6 +57,10 @@ public final class LogTailStore {
     internal var sessionGeneration: UInt64 = 0
     @ObservationIgnored
     internal var isStarted: Bool = false
+    @ObservationIgnored
+    internal var isLifecycleManaged: Bool = false
+    @ObservationIgnored
+    internal var isTailSuspendedForLifecycle: Bool = false
     @ObservationIgnored
     internal var loadTask: Task<Void, Never>?
     @ObservationIgnored
@@ -165,29 +171,6 @@ public final class LogTailStore {
 
     // MARK: - Lifecycle
 
-    /// Starts initial paginated log loading followed by live SSE tailing (idempotent if already active).
-    public func start() {
-        guard !isStarted else {
-            return
-        }
-        isStarted = true
-        reload()
-    }
-
-    /// Cancels active load and SSE tail tasks without clearing already loaded records.
-    public func stop() {
-        isStarted = false
-        sessionGeneration &+= 1
-        loadTask?.cancel()
-        loadTask = nil
-        loadMoreTask?.cancel()
-        loadMoreTask = nil
-        tailTask?.cancel()
-        tailTask = nil
-        isLoadingMoreHistory = false
-        streamState = .stopped
-    }
-
     /// Re-queries paginated history and restarts the live SSE tail with the active filter state.
     public func reload() {
         isStarted = true
@@ -210,7 +193,9 @@ public final class LogTailStore {
         loadState = .loading
 
         let shouldStartTail = filter.supportsLiveTail(now: now())
-        streamState = shouldStartTail ? .connecting : .stopped
+        let mayStartTail = shouldStartTail && permitsLiveTailExecution
+        isTailSuspendedForLifecycle = shouldStartTail && !mayStartTail
+        streamState = mayStartTail ? .connecting : .stopped
 
         let historyQuery = filter.toLogQuery(limit: pageSize)
         let tailQuery = filter.toLogQuery()
@@ -251,9 +236,15 @@ public final class LogTailStore {
         guard filter.supportsLiveTail(now: now()) else {
             return
         }
+        guard permitsLiveTailExecution else {
+            isTailSuspendedForLifecycle = true
+            streamState = .stopped
+            return
+        }
         let generation = sessionGeneration
         tailTask?.cancel()
         tailTask = nil
+        isTailSuspendedForLifecycle = false
         streamState = .connecting
         startTailLoop(query: filter.toLogQuery(), generation: generation)
     }
