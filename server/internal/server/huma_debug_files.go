@@ -113,6 +113,11 @@ type confirmDebugFileArchiveOutput struct {
 }
 
 func (s *Server) registerDebugFileHumaOperations(api huma.API) {
+	s.registerDebugFileQueryHumaOperations(api)
+	s.registerDebugFileUploadHumaOperations(api)
+}
+
+func (s *Server) registerDebugFileQueryHumaOperations(api huma.API) {
 	queryAuth := huma.Middlewares{s.humaQueryOrDeviceAuth(api, model.DeviceGrantQuery)}
 	uploadAuth := huma.Middlewares{s.humaDebugFileUploadAuth(api)}
 
@@ -127,6 +132,29 @@ func (s *Server) registerDebugFileHumaOperations(api huma.API) {
 		Middlewares:        queryAuth,
 		Errors:             []int{http.StatusBadRequest, http.StatusUnauthorized, http.StatusForbidden},
 	}, s.humaListDebugFiles)
+
+	huma.Register(api, huma.Operation{
+		OperationID:        "presignGetDebugFile",
+		Method:             http.MethodPost,
+		Path:               "/v1/debug-files/{debug_id}/archive/presign-get",
+		Summary:            "Issue presigned GET for archived original debug file",
+		Description:        "Issues a time-bounded SigV4 presigned GET URL so `observe difs rebuild` can fetch an archived original debug file directly from object storage.",
+		Tags:               []string{"Debug Files"},
+		SkipValidateParams: true,
+		Middlewares:        queryAuth,
+		Errors: []int{
+			http.StatusBadRequest,
+			http.StatusUnauthorized,
+			http.StatusForbidden,
+			http.StatusNotFound,
+			http.StatusNotImplemented,
+			http.StatusBadGateway,
+		},
+	}, s.humaPresignGetDebugFile)
+}
+
+func (s *Server) registerDebugFileUploadHumaOperations(api huma.API) {
+	uploadAuth := huma.Middlewares{s.humaQueryOrDeviceAuth(api, model.DeviceGrantQuery)}
 
 	huma.Register(api, huma.Operation{
 		OperationID:        "uploadDebugFileSymcache",
@@ -195,25 +223,6 @@ func (s *Server) registerDebugFileHumaOperations(api huma.API) {
 			http.StatusNotImplemented,
 		},
 	}, s.humaConfirmDebugFileArchive)
-
-	huma.Register(api, huma.Operation{
-		OperationID:        "presignGetDebugFile",
-		Method:             http.MethodPost,
-		Path:               "/v1/debug-files/{debug_id}/archive/presign-get",
-		Summary:            "Issue presigned GET for archived original debug file",
-		Description:        "Issues a time-bounded SigV4 presigned GET URL so `observe difs rebuild` can fetch an archived original debug file directly from object storage.",
-		Tags:               []string{"Debug Files"},
-		SkipValidateParams: true,
-		Middlewares:        queryAuth,
-		Errors: []int{
-			http.StatusBadRequest,
-			http.StatusUnauthorized,
-			http.StatusForbidden,
-			http.StatusNotFound,
-			http.StatusNotImplemented,
-			http.StatusBadGateway,
-		},
-	}, s.humaPresignGetDebugFile)
 }
 
 type debugFileUploadScopeContextKey struct{}

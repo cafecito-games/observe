@@ -125,6 +125,56 @@ func uploadSymcacheRequest(debugID string, params url.Values, body io.Reader, to
 	return req
 }
 
+func TestDebugFileUploadRoutesAvailableOnIngestListener(t *testing.T) {
+	srv, _, token := newTestDebugFileServer(t, 1024*1024, nil)
+	handler := srv.ingestHandler()
+
+	debugIDBytes := [16]byte{0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x99, 0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xff, 0x01}
+	debugID, symcacheBytes := buildTestSymcache(t, debugIDBytes)
+	params := url.Values{
+		"project":         {"uzir-client"},
+		"object_name":     {"uzir.dSYM"},
+		"original_sha256": {"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
+		"original_size":   {"1048576"},
+	}
+
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, uploadSymcacheRequest(debugID, params, bytes.NewReader(symcacheBytes), token))
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+
+	for _, endpoint := range []struct {
+		path string
+		body string
+	}{
+		{"/v1/debug-files/" + debugID + "/archive/presign-put", ""},
+		{"/v1/debug-files/" + debugID + "/archive/confirm", `{"object_key":"debug-files/` + debugID + `"}`},
+	} {
+		rec = httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodPost, endpoint.path, bytes.NewBufferString(endpoint.body))
+		req.Header.Set("Authorization", "Bearer "+token)
+		if endpoint.body != "" {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		handler.ServeHTTP(rec, req)
+		assert.Equal(t, http.StatusNotImplemented, rec.Code, endpoint.path)
+		assert.Contains(t, rec.Body.String(), "storage.archive.enabled", endpoint.path)
+	}
+
+	for _, endpoint := range []struct {
+		method string
+		path   string
+	}{
+		{http.MethodGet, "/v1/debug-files"},
+		{http.MethodPost, "/v1/debug-files/" + debugID + "/archive/presign-get"},
+	} {
+		rec = httptest.NewRecorder()
+		req := httptest.NewRequest(endpoint.method, endpoint.path, nil)
+		req.Header.Set("Authorization", "Bearer "+token)
+		handler.ServeHTTP(rec, req)
+		assert.Equal(t, http.StatusNotFound, rec.Code, endpoint.path)
+	}
+}
+
 func TestDebugFilesAuthAndFailClosedTable(t *testing.T) {
 	srv, handler, token := newTestDebugFileServer(t, 512, nil)
 
