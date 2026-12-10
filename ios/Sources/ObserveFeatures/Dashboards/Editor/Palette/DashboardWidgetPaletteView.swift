@@ -14,6 +14,7 @@ public struct DashboardWidgetPaletteView<VariablesFooter: View>: View {
 
     @State private var searchQuery: String = ""
     @State private var showAllWidgets: Bool = true
+    @State private var paletteViewportHeight: CGFloat = 0
 
     public init(
         controller: DashboardCanvasEditController,
@@ -30,10 +31,30 @@ public struct DashboardWidgetPaletteView<VariablesFooter: View>: View {
                 .padding(.horizontal, ObserveSpacing.sm)
                 .padding(.bottom, ObserveSpacing.sm)
 
-            ScrollView {
-                paletteListContent
-                    .padding(.horizontal, ObserveSpacing.sm)
-                    .padding(.bottom, ObserveSpacing.md)
+            ScrollViewReader { scrollProxy in
+                ScrollView {
+                    paletteListContent
+                        .padding(.horizontal, ObserveSpacing.sm)
+                        .padding(.bottom, ObserveSpacing.md)
+                }
+                .onGeometryChange(for: CGFloat.self) { proxy in
+                    proxy.size.height
+                } action: { newHeight in
+                    paletteViewportHeight = newHeight
+                }
+                .onDrop(
+                    of: [.json],
+                    delegate: DashboardDragAutoScrollDropDelegate(
+                        controller: controller,
+                        viewportHeight: paletteViewportHeight
+                    )
+                )
+                .task(id: controller.activeAutoScroll) {
+                    await runPaletteAutoScroll(
+                        direction: controller.activeAutoScroll,
+                        proxy: scrollProxy
+                    )
+                }
             }
 
             Divider()
@@ -156,58 +177,113 @@ public struct DashboardWidgetPaletteView<VariablesFooter: View>: View {
             }
         }
     }
+}
 
+extension DashboardWidgetPaletteView {
+    @ViewBuilder
     private func paletteTile(_ item: DashboardWidgetPaletteItem) -> some View {
-        Button {
+        let availability = controller.session.addPaletteWidgetAvailability(item.widgetType)
+        let tileButton = Button {
             _ = controller.tapAddPaletteWidget(item.widgetType)
         } label: {
-            HStack(spacing: ObserveSpacing.sm) {
-                Image(systemName: item.systemImage)
+            paletteTileContent(item: item, availability: availability)
+        }
+        .buttonStyle(.plain)
+        .disabled(!availability.isEnabled)
+        .id(item.id)
+        .accessibilityLabel("Add \(item.title) widget")
+        .accessibilityHint(
+            availability.disabledReason ?? "Double tap to insert, or drag onto a row line target."
+        )
+        .accessibilityIdentifier("dashboard-palette-\(item.widgetType.rawValue)")
+
+        if availability.isEnabled {
+            tileButton.draggable(DashboardEditDragPayload.paletteWidget(item.widgetType)) {
+                paletteDragPreview(item)
+                    .onAppear {
+                        _ = controller.beginDrag(.paletteWidget(item.widgetType))
+                    }
+            }
+        } else {
+            tileButton
+        }
+    }
+
+    private func paletteTileContent(
+        item: DashboardWidgetPaletteItem,
+        availability: DashboardStructuralActionAvailability
+    ) -> some View {
+        HStack(spacing: ObserveSpacing.sm) {
+            Image(systemName: item.systemImage)
+                .font(ObserveTypography.bodySemibold)
+                .foregroundStyle(
+                    availability.isEnabled ? ObserveColors.accentText : ObserveColors.textMuted
+                )
+                .frame(width: 20, alignment: .center)
+                .accessibilityHidden(true)
+
+            VStack(alignment: .leading, spacing: ObserveSpacing.xxs) {
+                Text(item.title)
                     .font(ObserveTypography.bodySemibold)
-                    .foregroundStyle(ObserveColors.accentText)
-                    .frame(width: 20, alignment: .center)
-                    .accessibilityHidden(true)
+                    .foregroundStyle(
+                        availability.isEnabled
+                            ? ObserveColors.textPrimary : ObserveColors.textMuted
+                    )
+                    .fixedSize(horizontal: false, vertical: true)
 
-                VStack(alignment: .leading, spacing: ObserveSpacing.xxs) {
-                    Text(item.title)
-                        .font(ObserveTypography.bodySemibold)
-                        .foregroundStyle(ObserveColors.textPrimary)
-                        .fixedSize(horizontal: false, vertical: true)
+                Text(availability.disabledReason ?? item.subtitle)
+                    .font(ObserveTypography.caption)
+                    .foregroundStyle(ObserveColors.textMuted)
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
 
-                    Text(item.subtitle)
-                        .font(ObserveTypography.caption)
-                        .foregroundStyle(ObserveColors.textMuted)
-                        .lineLimit(2)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
+            Spacer(minLength: ObserveSpacing.xs)
 
-                Spacer(minLength: ObserveSpacing.xs)
-
+            if availability.isEnabled {
                 Image(systemName: "line.3.horizontal")
                     .font(ObserveTypography.caption)
                     .foregroundStyle(ObserveColors.textMuted)
                     .accessibilityHidden(true)
             }
-            .padding(.horizontal, ObserveSpacing.sm)
-            .padding(.vertical, ObserveSpacing.xs)
-            .frame(maxWidth: .infinity, minHeight: DashboardLayoutTokens.minimumTouchTarget, alignment: .leading)
-            .background(ObserveColors.surfaceCard)
-            .overlay(
-                RoundedRectangle(cornerRadius: ObserveRadius.md, style: .continuous)
-                    .stroke(ObserveColors.borderDefault, lineWidth: 1)
-            )
-            .clipShape(RoundedRectangle(cornerRadius: ObserveRadius.md, style: .continuous))
         }
-        .buttonStyle(.plain)
-        .draggable(DashboardEditDragPayload.paletteWidget(item.widgetType)) {
-            paletteDragPreview(item)
-                .onAppear {
-                    _ = controller.beginDrag(.paletteWidget(item.widgetType))
+        .padding(.horizontal, ObserveSpacing.sm)
+        .padding(.vertical, ObserveSpacing.xs)
+        .frame(
+            maxWidth: .infinity,
+            minHeight: DashboardLayoutTokens.minimumTouchTarget,
+            alignment: .leading
+        )
+        .background(ObserveColors.surfaceCard)
+        .overlay(
+            RoundedRectangle(cornerRadius: ObserveRadius.md, style: .continuous)
+                .stroke(ObserveColors.borderDefault, lineWidth: 1)
+        )
+        .clipShape(RoundedRectangle(cornerRadius: ObserveRadius.md, style: .continuous))
+    }
+
+    private func runPaletteAutoScroll(
+        direction: DashboardDragAutoScrollDirection,
+        proxy: ScrollViewProxy
+    ) async {
+        let items = DashboardWidgetPaletteCatalog.allItems
+        guard !items.isEmpty else { return }
+        switch direction {
+        case .none:
+            return
+        case .up:
+            if let first = items.first {
+                withAnimation(.easeOut(duration: 0.2)) {
+                    proxy.scrollTo(first.id, anchor: .top)
                 }
+            }
+        case .down:
+            if let last = items.last {
+                withAnimation(.easeOut(duration: 0.2)) {
+                    proxy.scrollTo(last.id, anchor: .bottom)
+                }
+            }
         }
-        .accessibilityLabel("Add \(item.title) widget")
-        .accessibilityHint("Double tap to insert, or drag onto a row line target.")
-        .accessibilityIdentifier("dashboard-palette-\(item.widgetType.rawValue)")
     }
 
     private func paletteDragPreview(_ item: DashboardWidgetPaletteItem) -> some View {
@@ -245,96 +321,5 @@ extension DashboardWidgetPaletteView where VariablesFooter == DashboardPaletteVa
                 onAddVariable: onAddVariable
             )
         }
-    }
-}
-
-/// Default pinned board-variables footer displayed at the bottom of the widget palette, providing
-/// a clean handoff slot for the board-variables inspector (#243).
-@MainActor
-public struct DashboardPaletteVariablesFooterView: View {
-    public let session: DashboardEditSession
-    public let onSelectVariable: ((UUID) -> Void)?
-    public let onAddVariable: (() -> Void)?
-
-    public init(
-        session: DashboardEditSession,
-        onSelectVariable: ((UUID) -> Void)? = nil,
-        onAddVariable: (() -> Void)? = nil
-    ) {
-        self.session = session
-        self.onSelectVariable = onSelectVariable
-        self.onAddVariable = onAddVariable
-    }
-
-    public var body: some View {
-        VStack(alignment: .leading, spacing: ObserveSpacing.xs) {
-            Text("VARIABLES")
-                .font(ObserveTypography.sectionHeader)
-                .tracking(ObserveTypography.sectionHeaderTracking)
-                .foregroundStyle(ObserveColors.textTertiary)
-                .accessibilityAddTraits(.isHeader)
-
-            if session.draft.variables.isEmpty {
-                Text("No board variables")
-                    .font(ObserveTypography.caption)
-                    .foregroundStyle(ObserveColors.textMuted)
-            } else {
-                ForEach(session.draft.variables) { variable in
-                    Button {
-                        if let onSelectVariable {
-                            onSelectVariable(variable.id)
-                        } else {
-                            try? session.select(.variable(variable.id))
-                        }
-                    } label: {
-                        HStack(spacing: ObserveSpacing.xs) {
-                            Text("$\(variable.name)")
-                                .font(ObserveTypography.code)
-                                .foregroundStyle(ObserveColors.severityHealthy)
-                                .lineLimit(1)
-                            Spacer(minLength: ObserveSpacing.xs)
-                            Text(variableSummary(variable))
-                                .font(ObserveTypography.caption)
-                                .foregroundStyle(ObserveColors.textMuted)
-                        }
-                        .padding(.vertical, ObserveSpacing.xxs)
-                        .frame(
-                            maxWidth: .infinity,
-                            minHeight: 32,
-                            alignment: .leading
-                        )
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Variable \(variable.name), \(variableSummary(variable))")
-                }
-            }
-
-            if let onAddVariable {
-                Button(action: onAddVariable) {
-                    Text("+ Add variable")
-                        .font(ObserveTypography.captionSemibold)
-                        .foregroundStyle(ObserveColors.accentText)
-                        .frame(
-                            maxWidth: .infinity,
-                            minHeight: DashboardLayoutTokens.minimumTouchTarget,
-                            alignment: .leading
-                        )
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Add board variable")
-            }
-        }
-        .padding(.horizontal, ObserveSpacing.xs)
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("dashboard-palette-variables-footer")
-    }
-
-    private func variableSummary(_ variable: DashboardVariableDraft) -> String {
-        if let from = variable.from {
-            return from.rawValue
-        }
-        let count = variable.values.count
-        return count == 1 ? "1 value" : "\(count) values"
     }
 }

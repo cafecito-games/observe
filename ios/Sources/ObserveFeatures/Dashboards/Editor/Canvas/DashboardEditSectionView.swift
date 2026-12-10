@@ -50,6 +50,7 @@ internal struct DashboardEditSectionView<WidgetPreview: View>: View {
                         rowCount: section.rows.count,
                         widgetPreview: widgetPreview
                     )
+                    .id(row.id)
                 }
                 newRowDropLine(at: section.rows.count)
             }
@@ -281,7 +282,11 @@ internal struct DashboardCreateSectionSheet: View {
 
                 Section("Initial Widget") {
                     Picker("Widget type", selection: $initialWidgetType) {
-                        ForEach(DashboardWidgetPaletteCatalog.allItems) { item in
+                        ForEach(
+                            DashboardWidgetPaletteCatalog.allItems.filter {
+                                session.addPaletteWidgetAvailability($0.widgetType).isEnabled
+                            }
+                        ) { item in
                             Label(item.title, systemImage: item.systemImage)
                                 .tag(item.widgetType)
                         }

@@ -7,6 +7,35 @@ import ObserveKit
 /// Pure fail-closed evaluator deciding which line targets are valid and visible for an active drag
 /// payload so that no disabled or failing drop target is ever shown.
 public enum DashboardDropTargetEvaluator: Sendable {
+    /// Maximum number of `log_stream` widgets permitted on a single dashboard (matching Go's
+    /// `MaxLogStreamWidgets`).
+    public static let maxLogStreamWidgets: Int = 2
+
+    /// Counts existing `log_stream` widgets across the entire board draft.
+    public static func logStreamCount(in draft: DashboardDocumentDraft) -> Int {
+        var count = 0
+        for section in draft.sections {
+            for row in section.rows {
+                for widget in row.widgets where widget.kind == .known(.logStream) {
+                    count += 1
+                }
+            }
+        }
+        return count
+    }
+
+    /// Returns `true` when `widget` can be placed alone in a new 12-column row without violating
+    /// either 12-column invariants or opaque raw-object preservation.
+    public static func canPlaceAloneInNewRow(_ widget: DashboardWidgetDraft) -> Bool {
+        if widget.isConfigurable {
+            return true
+        }
+        guard let fixedSpan = widget.span else {
+            return true
+        }
+        return fixedSpan == DashboardRowLayoutEngine.totalColumns
+    }
+
     /// Returns `true` if `target` can accept `payload` atomically without violating 12-column or
     /// non-empty structural invariants.
     public static func canAccept(
@@ -16,8 +45,9 @@ public enum DashboardDropTargetEvaluator: Sendable {
         authoringCollapsedSectionIDs: Set<UUID> = []
     ) -> Bool {
         switch payload {
-        case .paletteWidget:
+        case .paletteWidget(let widgetType):
             return canAcceptPaletteWidget(
+                widgetType,
                 at: target,
                 in: draft,
                 collapsedSectionIDs: authoringCollapsedSectionIDs
@@ -104,92 +134,15 @@ extension DashboardDropTargetEvaluator {
         let collapsedSectionIDs: Set<UUID>
     }
 
-    private static func collectWidgetTargets(
-        for payload: DashboardEditDragPayload,
-        in draft: DashboardDocumentDraft,
-        collapsedSectionIDs: Set<UUID>
-    ) -> Set<DashboardDropTarget> {
-        var targets: Set<DashboardDropTarget> = []
-        for section in draft.sections where !collapsedSectionIDs.contains(section.id) {
-            for rowIndex in 0...section.rows.count {
-                let target = DashboardDropTarget.newRow(
-                    sectionID: section.id,
-                    rowInsertionIndex: rowIndex
-                )
-                if canAccept(
-                    target,
-                    payload: payload,
-                    in: draft,
-                    authoringCollapsedSectionIDs: collapsedSectionIDs
-                ) {
-                    targets.insert(target)
-                }
-            }
-            for row in section.rows {
-                for slotIndex in 0...row.widgets.count {
-                    let target = DashboardDropTarget.inRowWidgetSlot(
-                        sectionID: section.id,
-                        rowID: row.id,
-                        insertionIndex: slotIndex
-                    )
-                    if canAccept(
-                        target,
-                        payload: payload,
-                        in: draft,
-                        authoringCollapsedSectionIDs: collapsedSectionIDs
-                    ) {
-                        targets.insert(target)
-                    }
-                }
-            }
-        }
-        return targets
-    }
-
-    private static func collectRowTargets(
-        for payload: DashboardEditDragPayload,
-        in draft: DashboardDocumentDraft,
-        collapsedSectionIDs: Set<UUID>
-    ) -> Set<DashboardDropTarget> {
-        var targets: Set<DashboardDropTarget> = []
-        for section in draft.sections where !collapsedSectionIDs.contains(section.id) {
-            for rowIndex in 0...section.rows.count {
-                let target = DashboardDropTarget.newRow(
-                    sectionID: section.id,
-                    rowInsertionIndex: rowIndex
-                )
-                if canAccept(
-                    target,
-                    payload: payload,
-                    in: draft,
-                    authoringCollapsedSectionIDs: collapsedSectionIDs
-                ) {
-                    targets.insert(target)
-                }
-            }
-        }
-        return targets
-    }
-
-    private static func collectSectionTargets(
-        for payload: DashboardEditDragPayload,
-        in draft: DashboardDocumentDraft
-    ) -> Set<DashboardDropTarget> {
-        var targets: Set<DashboardDropTarget> = []
-        for index in 0...draft.sections.count {
-            let target = DashboardDropTarget.sectionReorder(sectionInsertionIndex: index)
-            if canAccept(target, payload: payload, in: draft) {
-                targets.insert(target)
-            }
-        }
-        return targets
-    }
-
     private static func canAcceptPaletteWidget(
+        _ widgetType: DashboardWidgetType,
         at target: DashboardDropTarget,
         in draft: DashboardDocumentDraft,
         collapsedSectionIDs: Set<UUID>
     ) -> Bool {
+        if widgetType == .logStream, logStreamCount(in: draft) >= maxLogStreamWidgets {
+            return false
+        }
         switch target {
         case .inRowWidgetSlot(let sectionID, let rowID, let insertionIndex):
             guard !collapsedSectionIDs.contains(sectionID),
@@ -296,6 +249,10 @@ extension DashboardDropTargetEvaluator {
         else {
             return false
         }
+        let draggedWidget = context.sourceRow.widgets[context.source.widgetIndex]
+        guard canPlaceAloneInNewRow(draggedWidget) else {
+            return false
+        }
         let isNoOpSlot =
             context.sourceRow.widgets.count == 1
             && sectionID == context.source.sectionID
@@ -340,45 +297,5 @@ extension DashboardDropTargetEvaluator {
             return false
         }
         return insertionIndex != sourceIndex && insertionIndex != sourceIndex + 1
-    }
-
-    private static func findRowLocation(
-        forRowID rowID: UUID,
-        in draft: DashboardDocumentDraft
-    ) -> DashboardRowDraftLocation? {
-        for (sIdx, section) in draft.sections.enumerated() {
-            for (rIdx, row) in section.rows.enumerated() where row.id == rowID {
-                return DashboardRowDraftLocation(
-                    sectionID: section.id,
-                    sectionKey: section.sectionID,
-                    sectionIndex: sIdx,
-                    rowID: row.id,
-                    rowIndex: rIdx
-                )
-            }
-        }
-        return nil
-    }
-
-    private static func findWidgetLocation(
-        forWidgetID widgetID: UUID,
-        in draft: DashboardDocumentDraft
-    ) -> DashboardWidgetDraftLocation? {
-        for (sIdx, section) in draft.sections.enumerated() {
-            for (rIdx, row) in section.rows.enumerated() {
-                for (wIdx, widget) in row.widgets.enumerated() where widget.id == widgetID {
-                    return DashboardWidgetDraftLocation(
-                        sectionID: section.id,
-                        sectionKey: section.sectionID,
-                        sectionIndex: sIdx,
-                        rowID: row.id,
-                        rowIndex: rIdx,
-                        widgetID: widget.id,
-                        widgetIndex: wIdx
-                    )
-                }
-            }
-        }
-        return nil
     }
 }

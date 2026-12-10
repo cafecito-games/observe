@@ -102,58 +102,146 @@ struct DashboardCanvasStructureTests {
         }
         #expect(session.draft == snapshotBefore)
     }
+}
 
-    @Test("Opaque unsupported widgets preserve exact raw fields through move, duplicate, and delete")
-    func opaqueUnsupportedWidgetStructuralOperations() throws {
+@Suite("Dashboard Canvas Opaque Widgets, Limits & Section Guards")
+@MainActor
+struct DashboardCanvasBoundaryTests {
+    @Test("Fixed-span opaque widgets preserve raw fields and reject underfilled new rows")
+    func opaqueFixedSpanWidgetStructuralOperations() throws {
         let record = try ObserveContractFixtures.dashboardRecordWithUnknownWidgetType()
         let session = try DashboardEditSession(publishedRecord: record)
 
-        let foundUnsupported = session.draft.sections
-            .flatMap(\.rows)
-            .flatMap(\.widgets)
+        let foundUnsupported = session.draft.sections.flatMap(\.rows).flatMap(\.widgets)
             .first(where: \.isUnsupported)
         let unsupported = try #require(foundUnsupported)
         let originalRaw = unsupported.rawObject
         let originalLoc = try #require(session.location(forWidgetID: unsupported.id))
+        #expect(unsupported.span == 6)
 
-        // Duplicate unsupported widget -> fresh ephemeral ID, exact raw-field copy.
-        let copyID = try session.duplicateWidgetWithAllocation(id: unsupported.id)
-        #expect(copyID != unsupported.id)
-        #expect(session.selection == .widget(copyID))
-        let copy = try #require(session.widget(id: copyID))
-        #expect(copy.isUnsupported)
-        #expect(copy.rawObject == originalRaw)
-
-        // Move copy into a new row -> exact raw-field copy preserved.
-        try session.moveWidgetAtomically(
-            id: copyID,
-            onto: .newRow(sectionID: originalLoc.sectionID, rowInsertionIndex: 0)
-        )
-        let movedCopy = try #require(session.widget(id: copyID))
-        #expect(movedCopy.rawObject == originalRaw)
-        #expect(session.selection == .widget(copyID))
-
-        // Attempting to resize a divider touching an unsupported widget fails closed.
-        let rowWithUnsupported = session.draft.sections[originalLoc.sectionIndex].rows
-            .first { $0.widgets.contains { $0.id == unsupported.id } }
-        if let row = rowWithUnsupported, row.widgets.count > 1 {
-            if let idx = row.widgets.firstIndex(where: { $0.id == unsupported.id }) {
-                let leftIdx = idx > 0 ? idx - 1 : 0
-                #expect(throws: DashboardEditError.self) {
-                    try session.commitDividerResize(
-                        rowID: row.id,
-                        leftWidgetID: row.widgets[leftIdx].id,
-                        rightWidgetID: row.widgets[leftIdx + 1].id,
-                        proposedDelta: 1
-                    )
-                }
-            }
+        // Row is [3, 6, 3] (4 donor cols < 6), and fixed span 6 cannot sit alone in a 12-col row.
+        let dragTargets = DashboardDropTargetEvaluator.validTargets(for: .widget(unsupported.id), in: session.draft)
+        let hasNewRowTarget = dragTargets.contains {
+            if case .newRow = $0 { return true }
+            return false
         }
+        #expect(!hasNewRowTarget)
+        #expect(!session.duplicateWidgetAvailability(id: unsupported.id).isEnabled)
+        #expect(!session.moveWidgetToNewRowAvailability(id: unsupported.id).isEnabled)
+        let snapshotBefore = session.draft
+        #expect(throws: DashboardEditError.self) {
+            _ = try session.duplicateWidgetWithAllocation(id: unsupported.id)
+        }
+        #expect(throws: DashboardEditError.self) {
+            try session.moveWidgetAtomically(
+                id: unsupported.id,
+                onto: .newRow(sectionID: originalLoc.sectionID, rowInsertionIndex: 0)
+            )
+        }
+        #expect(session.draft == snapshotBefore)
 
-        // Delete duplicated unsupported widget succeeds while original remains intact.
-        try session.removeWidgetWithRedistribution(id: copyID)
-        #expect(session.widget(id: copyID) == nil)
+        // Move fixed-span-6 unsupported widget into a fresh [12] row (11 donor cols >= 6).
+        try session.select(.board)
+        let hostWidgetID = try session.tapAddPaletteWidget(.note)
+        let hostRowID = try #require(session.location(forWidgetID: hostWidgetID)?.rowID)
+        try session.moveWidgetAtomically(
+            id: unsupported.id,
+            onto: .inRowWidgetSlot(sectionID: originalLoc.sectionID, rowID: hostRowID, insertionIndex: 1)
+        )
         #expect(session.widget(id: unsupported.id)?.rawObject == originalRaw)
+        #expect(session.row(id: hostRowID)?.widgets.map(\.span) == [6, 6])
+        #expect(session.row(id: originalLoc.rowID)?.widgets.map(\.span) == [9, 3])
+        #expect(throws: DashboardEditError.self) {
+            try session.commitDividerResize(
+                rowID: hostRowID, leftWidgetID: hostWidgetID, rightWidgetID: unsupported.id, proposedDelta: 1
+            )
+        }
+        try session.removeWidgetWithRedistribution(id: unsupported.id)
+        #expect(session.widget(id: unsupported.id) == nil)
+        #expect(session.row(id: hostRowID)?.widgets.map(\.span) == [12])
+    }
+
+    @Test("Omitted-span opaque widget duplicates cleanly into a 12-column new row")
+    func opaqueOmittedSpanWidgetDuplicatesIntoNewRow() throws {
+        let omittedUnsupportedJSON = Data(
+            """
+            {
+              "version": 1,
+              "dashboard": "opaque-omitted",
+              "title": "Opaque Omitted",
+              "sections": [{
+                "id": "s1",
+                "title": "Section 1",
+                "rows": [{
+                  "height": "medium",
+                  "widgets": [
+                    {"type": "note", "markdown": "A"},
+                    {"type": "future_graph", "title": "Future", "custom_cfg": {"depth": 3}}
+                  ]
+                }]
+              }]
+            }
+            """.utf8
+        )
+        let session = try DashboardEditSession(rawJSON: omittedUnsupportedJSON, origin: .newBoard)
+        let opaque = session.draft.sections[0].rows[0].widgets[1]
+        let copyID = try session.duplicateWidgetWithAllocation(id: opaque.id)
+        let copy = try #require(session.widget(id: copyID))
+        #expect(copy.id != opaque.id)
+        #expect(copy.rawObject == opaque.rawObject)
+        #expect(session.draft.sections[0].rows.count == 2)
+        let newRowID = session.draft.sections[0].rows[1].id
+        #expect(session.rowGeometryHealth(forRowID: newRowID) == .valid(effectiveWidths: [12]))
+    }
+
+    @Test("Max 2 log_stream limit is enforced across palette, duplicate, section create, and drops")
+    func maxTwoLogStreamLimitEnforcedAcrossAllCreationPaths() throws {
+        let session = try DashboardEditSession.makeNewBoard(name: "log-limit", title: "Log Limit")
+        let controller = DashboardCanvasEditController(session: session, haptics: NoOpDashboardEditHaptics())
+        let section0ID = session.draft.sections[0].id
+
+        let stream1 = try session.tapAddPaletteWidget(.logStream)
+        let stream2 = try session.tapAddPaletteWidget(.logStream)
+        #expect(session.logStreamWidgetCount == 2)
+
+        // Adding a 3rd log_stream is disabled everywhere (palette, drop targets, duplicate, section create).
+        #expect(!session.addPaletteWidgetAvailability(.logStream).isEnabled)
+        #expect(!session.duplicateWidgetAvailability(id: stream1).isEnabled)
+        #expect(!controller.beginDrag(.paletteWidget(.logStream)))
+        #expect(
+            DashboardDropTargetEvaluator.validTargets(
+                for: .paletteWidget(.logStream),
+                in: session.draft
+            ).isEmpty
+        )
+
+        let before = session.draft
+        #expect(throws: DashboardEditError.self) {
+            _ = try session.tapAddPaletteWidget(.logStream)
+        }
+        #expect(throws: DashboardEditError.self) {
+            _ = try session.duplicateWidgetWithAllocation(id: stream2)
+        }
+        #expect(throws: DashboardEditError.self) {
+            _ = try session.createSectionWithInitialWidget(
+                sectionID: "logs",
+                title: "Logs",
+                initialWidgetType: .logStream
+            )
+        }
+        #expect(session.draft == before)
+
+        // Moving an existing log_stream remains permitted and preserves count == 2.
+        try session.moveWidgetAtomically(
+            id: stream2,
+            onto: .newRow(sectionID: section0ID, rowInsertionIndex: 0)
+        )
+        #expect(session.logStreamWidgetCount == 2)
+
+        // Deleting one log_stream re-enables adding another.
+        try session.removeWidgetWithRedistribution(id: stream1)
+        #expect(session.logStreamWidgetCount == 1)
+        #expect(session.addPaletteWidgetAvailability(.logStream).isEnabled)
     }
 
     @Test("Section create, rename, reorder, stored vs authoring collapse, and last-item guards")

@@ -95,64 +95,6 @@ extension DashboardEditSession {
         return true
     }
 
-    /// Duplicates `widgetID` (known or unsupported) with a fresh ephemeral UUID and exact raw-field
-    /// copy, inserting immediately after it using 12-column donor allocation when capacity exists, or
-    /// creating a new medium row immediately below otherwise.
-    @discardableResult
-    public func duplicateWidgetWithAllocation(id widgetID: UUID) throws -> UUID {
-        guard let source = location(forWidgetID: widgetID) else {
-            throw DashboardEditError.entityNotFound(
-                entity: .widget(id: widgetID, rawType: "unknown", field: nil)
-            )
-        }
-        var sourceRow = draft.sections[source.sectionIndex].rows[source.rowIndex]
-        var copy = sourceRow.widgets[source.widgetIndex].duplicateWithFreshIdentity()
-        try ensureWidgetIDIsUnused(copy)
-
-        let requiredColumns =
-            copy.isUnsupported
-            ? (copy.span ?? DashboardRowLayoutEngine.minimumWidgetSpan)
-            : DashboardRowLayoutEngine.minimumWidgetSpan
-        let canInsertInRow = DashboardDropTargetEvaluator.rowCanAcceptInsertion(
-            sourceRow,
-            requiredColumns: requiredColumns,
-            isUnsupportedOmittedSpan: copy.isUnsupported && copy.span == nil
-        )
-        let startingWidths = DashboardRowLayoutEngine.evaluateHealth(for: sourceRow).effectiveWidths
-
-        if let startingWidths, canInsertInRow {
-            let priorWidth = startingWidths[source.widgetIndex]
-            let immutable = DashboardDropTargetEvaluator.immutableWidgetIndices(in: sourceRow)
-            let allocation = try DashboardRowLayoutEngine.allocateInsertion(
-                into: startingWidths,
-                at: source.widgetIndex + 1,
-                requestedColumns: copy.isUnsupported ? (copy.span ?? priorWidth) : priorWidth,
-                minimumRequiredColumns: requiredColumns,
-                immutableIndices: immutable
-            )
-            sourceRow.widgets.insert(copy, at: source.widgetIndex + 1)
-            Self.materializeExplicitSpans(allocation.widths, into: &sourceRow)
-
-            var candidate = draft
-            candidate.sections[source.sectionIndex].rows[source.rowIndex] = sourceRow
-            try commitCandidate(candidate, preferredSelection: .widget(copy.id))
-            return copy.id
-        }
-
-        if copy.isConfigurable {
-            copy.span = DashboardRowLayoutEngine.totalColumns
-            copy.rawObject["span"] = .integer(Int64(DashboardRowLayoutEngine.totalColumns))
-        }
-        let newRow = DashboardRowDraft(
-            height: DashboardRowLayoutEngine.defaultNewRowHeight,
-            widgets: [copy]
-        )
-        var candidate = draft
-        candidate.sections[source.sectionIndex].rows.insert(newRow, at: source.rowIndex + 1)
-        try commitCandidate(candidate, preferredSelection: .widget(copy.id))
-        return copy.id
-    }
-
     // MARK: - Private Move Implementation
 
     private struct CrossRowMoveContext {
@@ -269,6 +211,14 @@ extension DashboardEditSession {
             && (rowInsertionIndex == source.rowIndex || rowInsertionIndex == source.rowIndex + 1)
         if isNoOp { return }
         var movedWidget = sourceRow.widgets[source.widgetIndex]
+        guard DashboardDropTargetEvaluator.canPlaceAloneInNewRow(movedWidget) else {
+            throw DashboardEditError.invalidRowSpans(
+                entity: .widget(id: movedWidget.id, rawType: movedWidget.rawType, field: "span"),
+                reason:
+                    "Unsupported widget '\(movedWidget.rawType)' has fixed span "
+                    + "\(movedWidget.span ?? 0) and cannot occupy a 12-column row alone."
+            )
+        }
         if !sourceWillBeEmpty {
             try removeWidgetFromMultiWidgetRowStrict(&sourceRow, at: source.widgetIndex, source: source)
             candidate.sections[source.sectionIndex].rows[source.rowIndex] = sourceRow

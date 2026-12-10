@@ -162,6 +162,14 @@ extension DashboardEditSession {
         collapsed: Bool = false,
         at index: Int? = nil
     ) throws -> (sectionID: UUID, widgetID: UUID) {
+        let availability = addPaletteWidgetAvailability(initialWidgetType)
+        guard availability.isEnabled else {
+            throw DashboardEditError.structuralInvariantViolation(
+                entity: .board(field: "sections"),
+                reason: availability.disabledReason
+                    ?? "Cannot add another \(initialWidgetType.rawValue) widget."
+            )
+        }
         let trimmedID = sectionID.trimmingCharacters(in: .whitespacesAndNewlines)
         guard DashboardEditValidation.isValidStorageIdentifier(trimmedID) else {
             throw DashboardEditError.invalidFieldValue(

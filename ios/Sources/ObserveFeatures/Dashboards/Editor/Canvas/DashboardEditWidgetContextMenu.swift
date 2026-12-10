@@ -18,12 +18,21 @@ internal struct DashboardEditWidgetContextMenu: View {
     let isGeometryEditable: Bool
     let deleteAvailability: DashboardStructuralActionAvailability
 
+    private var duplicateAvailability: DashboardStructuralActionAvailability {
+        controller.session.duplicateWidgetAvailability(id: widget.id)
+    }
+
+    private var moveToNewRowAvailability: DashboardStructuralActionAvailability {
+        controller.session.moveWidgetToNewRowAvailability(id: widget.id)
+    }
+
     var body: some View {
         Button {
             _ = controller.duplicateWidget(id: widget.id)
         } label: {
             Label("Duplicate", systemImage: "plus.square.on.square")
         }
+        .disabled(!duplicateAvailability.isEnabled)
 
         if widgetIndex > 0 {
             Button {
@@ -47,6 +56,7 @@ internal struct DashboardEditWidgetContextMenu: View {
             } label: {
                 Label("Move to New Row", systemImage: "arrow.down.to.line")
             }
+            .disabled(!moveToNewRowAvailability.isEnabled)
         }
 
         if isGeometryEditable && widget.isConfigurable && rowWidgetCount > 1 {

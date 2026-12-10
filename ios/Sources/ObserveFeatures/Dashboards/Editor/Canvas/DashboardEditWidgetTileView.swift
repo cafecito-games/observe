@@ -54,6 +54,10 @@ public struct DashboardEditWidgetTileView<PreviewContent: View>: View {
         DashboardWidgetConfigurationReadiness.evaluate(widget)
     }
 
+    private var duplicateAvailability: DashboardStructuralActionAvailability {
+        controller.session.duplicateWidgetAvailability(id: widget.id)
+    }
+
     private var deleteAvailability: DashboardStructuralActionAvailability {
         controller.session.deleteWidgetAvailability(id: widget.id)
     }
@@ -179,13 +183,18 @@ extension DashboardEditWidgetTileView {
         } label: {
             Image(systemName: "plus.square.on.square")
                 .font(ObserveTypography.captionSemibold)
-                .foregroundStyle(ObserveColors.textSecondary)
+                .foregroundStyle(
+                    duplicateAvailability.isEnabled
+                        ? ObserveColors.textSecondary : ObserveColors.textMuted
+                )
                 .frame(width: 30, height: 30)
                 .background(ObserveColors.surfaceControl)
                 .clipShape(RoundedRectangle(cornerRadius: ObserveRadius.sm, style: .continuous))
         }
         .buttonStyle(.plain)
+        .disabled(!duplicateAvailability.isEnabled)
         .accessibilityLabel("Duplicate \(displayTitle)")
+        .accessibilityHint(duplicateAvailability.disabledReason ?? "")
     }
 
     private var deleteButton: some View {

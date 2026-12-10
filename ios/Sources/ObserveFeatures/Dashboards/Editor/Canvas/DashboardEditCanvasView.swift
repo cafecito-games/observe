@@ -17,6 +17,8 @@ public struct DashboardEditCanvasView<WidgetPreview: View>: View {
 
     @State private var isCreateSectionPresented = false
     @State private var renamingSection: DashboardSectionDraft?
+    @State private var canvasViewportHeight: CGFloat = 0
+    @State private var autoScrollAnchorIndex: Int = 0
 
     public init(
         controller: DashboardCanvasEditController,
@@ -58,11 +60,33 @@ public struct DashboardEditCanvasView<WidgetPreview: View>: View {
                 .padding(ObserveSpacing.lg)
             }
             .background(ObserveColors.backgroundPrimary)
+            .onGeometryChange(for: CGFloat.self) { proxy in
+                proxy.size.height
+            } action: { newHeight in
+                canvasViewportHeight = newHeight
+            }
+            .onDrop(
+                of: [.json],
+                delegate: DashboardDragAutoScrollDropDelegate(
+                    controller: controller,
+                    viewportHeight: canvasViewportHeight
+                )
+            )
+            .simultaneousGesture(
+                TapGesture().onEnded {
+                    if controller.activeDragPayload != nil {
+                        controller.cancelActiveDrag()
+                    }
+                }
+            )
             .onChange(of: scenePhase) { _, newPhase in
                 controller.handleScenePhaseChange(newPhase)
             }
-            .onChange(of: controller.activeAutoScroll) { _, direction in
-                handleAutoScroll(direction, proxy: scrollProxy)
+            .task(id: controller.activeAutoScroll) {
+                await runSpringLoadedAutoScroll(
+                    direction: controller.activeAutoScroll,
+                    proxy: scrollProxy
+                )
             }
             .dashboardCanvasKeyboardShortcuts(controller: controller)
             .sheet(isPresented: $isCreateSectionPresented) {
@@ -74,25 +98,44 @@ public struct DashboardEditCanvasView<WidgetPreview: View>: View {
         }
     }
 
-    private func handleAutoScroll(
-        _ direction: DashboardDragAutoScrollDirection,
+    private func runSpringLoadedAutoScroll(
+        direction: DashboardDragAutoScrollDirection,
         proxy: ScrollViewProxy
-    ) {
+    ) async {
+        let anchorIDs = controller.session.draft.sections.flatMap { section in
+            [section.id] + section.rows.map(\.id)
+        }
+        guard !anchorIDs.isEmpty else { return }
+
+        let step: Int
+        let intensity: Double
+        let anchor: UnitPoint
         switch direction {
         case .none:
             return
-        case .up:
-            if let firstID = controller.session.draft.sections.first?.id {
-                withAnimation(.easeOut(duration: 0.2)) {
-                    proxy.scrollTo(firstID, anchor: .top)
-                }
+        case .up(let level):
+            step = -1
+            intensity = level
+            anchor = .top
+        case .down(let level):
+            step = 1
+            intensity = level
+            anchor = .bottom
+        }
+
+        let clampedStart = min(max(0, autoScrollAnchorIndex), anchorIDs.count - 1)
+        var currentIndex = clampedStart
+        let delayMilliseconds = UInt64(max(80, 260 - Int(intensity * 160)))
+
+        while !Task.isCancelled && controller.activeAutoScroll == direction {
+            let nextIndex = min(max(0, currentIndex + step), anchorIDs.count - 1)
+            autoScrollAnchorIndex = nextIndex
+            withAnimation(.easeOut(duration: 0.16)) {
+                proxy.scrollTo(anchorIDs[nextIndex], anchor: anchor)
             }
-        case .down:
-            if let lastID = controller.session.draft.sections.last?.id {
-                withAnimation(.easeOut(duration: 0.2)) {
-                    proxy.scrollTo(lastID, anchor: .bottom)
-                }
-            }
+            if nextIndex == currentIndex { break }
+            currentIndex = nextIndex
+            try? await Task.sleep(for: .milliseconds(delayMilliseconds))
         }
     }
 
@@ -187,6 +230,11 @@ extension View {
                     .keyboardShortcut("2", modifiers: [.command, .option])
                 Button("") { _ = controller.handleKeyboardCommand(.setSelectedRowHeight(.tall)) }
                     .keyboardShortcut("3", modifiers: [.command, .option])
+                Button("") {
+                    controller.cancelActiveDrag()
+                    controller.cancelDividerResize()
+                }
+                .keyboardShortcut(.escape, modifiers: [])
             }
             .opacity(0)
             .frame(width: 0, height: 0)

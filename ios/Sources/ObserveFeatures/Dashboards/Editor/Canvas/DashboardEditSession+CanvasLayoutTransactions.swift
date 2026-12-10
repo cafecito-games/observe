@@ -4,82 +4,7 @@
 import Foundation
 import ObserveKit
 
-/// Availability and user-facing explanation for structural delete/resize actions that must fail
-/// closed at board boundaries (last widget, last section, unsafe legacy row).
-public struct DashboardStructuralActionAvailability: Sendable, Hashable {
-    public let isEnabled: Bool
-    public let disabledReason: String?
-
-    public static let enabled = DashboardStructuralActionAvailability(
-        isEnabled: true,
-        disabledReason: nil
-    )
-
-    public static func disabled(_ reason: String) -> DashboardStructuralActionAvailability {
-        DashboardStructuralActionAvailability(isEnabled: false, disabledReason: reason)
-    }
-}
-
 extension DashboardEditSession {
-    // MARK: - Boundary Availability & Diagnostics
-
-    /// Evaluates whether deleting `widgetID` is permitted, returning an explanation when disabled.
-    public func deleteWidgetAvailability(id widgetID: UUID) -> DashboardStructuralActionAvailability {
-        guard location(forWidgetID: widgetID) != nil else {
-            return .disabled("Widget no longer exists.")
-        }
-        guard draft.widgetCount > 1 else {
-            return .disabled("A dashboard must contain at least one widget.")
-        }
-        return .enabled
-    }
-
-    /// Evaluates whether deleting `rowID` is permitted, returning an explanation when disabled.
-    public func deleteRowAvailability(id rowID: UUID) -> DashboardStructuralActionAvailability {
-        guard let source = location(forRowID: rowID) else {
-            return .disabled("Row no longer exists.")
-        }
-        let section = draft.sections[source.sectionIndex]
-        if draft.sections.count == 1 && section.rows.count == 1 {
-            return .disabled("Cannot delete the last row on the dashboard.")
-        }
-        return .enabled
-    }
-
-    /// Evaluates whether deleting `sectionID` is permitted, returning an explanation when disabled.
-    public func deleteSectionAvailability(id sectionID: UUID) -> DashboardStructuralActionAvailability {
-        guard draft.sections.contains(where: { $0.id == sectionID }) else {
-            return .disabled("Section no longer exists.")
-        }
-        guard draft.sections.count > 1 else {
-            return .disabled("A dashboard must contain at least one section.")
-        }
-        return .enabled
-    }
-
-    /// Evaluates the 12-column geometry health of `rowID`.
-    public func rowGeometryHealth(forRowID rowID: UUID) -> DashboardRowGeometryHealth {
-        guard let source = location(forRowID: rowID) else {
-            return .invalid(reason: "Row no longer exists.")
-        }
-        let row = draft.sections[source.sectionIndex].rows[source.rowIndex]
-        return DashboardRowLayoutEngine.evaluateHealth(for: row)
-    }
-
-    /// Returns all widget drafts currently needing required query/field configuration.
-    public var widgetsNeedingConfiguration: [DashboardWidgetDraft] {
-        var result: [DashboardWidgetDraft] = []
-        for section in draft.sections {
-            for row in section.rows {
-                for widget in row.widgets
-                where DashboardWidgetConfigurationReadiness.evaluate(widget).needsConfiguration {
-                    result.append(widget)
-                }
-            }
-        }
-        return result
-    }
-
     // MARK: - Divider Resize Transaction
 
     /// Commits a validated divider resize between `leftWidgetID` and `rightWidgetID` in `rowID` as
@@ -128,6 +53,14 @@ extension DashboardEditSession {
         _ widgetType: DashboardWidgetType,
         onto target: DashboardDropTarget
     ) throws -> UUID {
+        let availability = addPaletteWidgetAvailability(widgetType)
+        guard availability.isEnabled else {
+            throw DashboardEditError.structuralInvariantViolation(
+                entity: .board(field: "sections"),
+                reason: availability.disabledReason
+                    ?? "Cannot add another \(widgetType.rawValue) widget."
+            )
+        }
         switch target {
         case .inRowWidgetSlot(let sectionID, let rowID, let insertionIndex):
             return try insertPaletteWidgetInRow(

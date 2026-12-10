@@ -5,6 +5,81 @@ import Foundation
 import ObserveKit
 
 extension DashboardEditSession {
+    /// Duplicates `widgetID` (known or unsupported) with a fresh ephemeral UUID and exact raw-field
+    /// copy, inserting immediately after it using 12-column donor allocation when capacity exists, or
+    /// creating a new medium row immediately below when valid.
+    @discardableResult
+    public func duplicateWidgetWithAllocation(id widgetID: UUID) throws -> UUID {
+        guard let source = location(forWidgetID: widgetID) else {
+            throw DashboardEditError.entityNotFound(
+                entity: .widget(id: widgetID, rawType: "unknown", field: nil)
+            )
+        }
+        let availability = duplicateWidgetAvailability(id: widgetID)
+        guard availability.isEnabled else {
+            let widget =
+                draft.sections[source.sectionIndex].rows[source.rowIndex].widgets[source.widgetIndex]
+            throw DashboardEditError.structuralInvariantViolation(
+                entity: .widget(id: widget.id, rawType: widget.rawType, field: nil),
+                reason: availability.disabledReason ?? "Widget cannot be duplicated."
+            )
+        }
+        var sourceRow = draft.sections[source.sectionIndex].rows[source.rowIndex]
+        var copy = sourceRow.widgets[source.widgetIndex].duplicateWithFreshIdentity()
+        try ensureWidgetIDIsUnused(copy)
+
+        let requiredColumns =
+            copy.isUnsupported
+            ? (copy.span ?? DashboardRowLayoutEngine.minimumWidgetSpan)
+            : DashboardRowLayoutEngine.minimumWidgetSpan
+        let canInsertInRow = DashboardDropTargetEvaluator.rowCanAcceptInsertion(
+            sourceRow,
+            requiredColumns: requiredColumns,
+            isUnsupportedOmittedSpan: copy.isUnsupported && copy.span == nil
+        )
+        let startingWidths = DashboardRowLayoutEngine.evaluateHealth(for: sourceRow).effectiveWidths
+
+        if let startingWidths, canInsertInRow {
+            let priorWidth = startingWidths[source.widgetIndex]
+            let immutable = DashboardDropTargetEvaluator.immutableWidgetIndices(in: sourceRow)
+            let allocation = try DashboardRowLayoutEngine.allocateInsertion(
+                into: startingWidths,
+                at: source.widgetIndex + 1,
+                requestedColumns: copy.isUnsupported ? (copy.span ?? priorWidth) : priorWidth,
+                minimumRequiredColumns: requiredColumns,
+                immutableIndices: immutable
+            )
+            sourceRow.widgets.insert(copy, at: source.widgetIndex + 1)
+            Self.materializeExplicitSpans(allocation.widths, into: &sourceRow)
+
+            var candidate = draft
+            candidate.sections[source.sectionIndex].rows[source.rowIndex] = sourceRow
+            try commitCandidate(candidate, preferredSelection: .widget(copy.id))
+            return copy.id
+        }
+
+        return try commitDuplicateInNewRow(copy, after: source)
+    }
+
+    private func commitDuplicateInNewRow(
+        _ initialCopy: DashboardWidgetDraft,
+        after source: DashboardWidgetDraftLocation
+    ) throws -> UUID {
+        var copy = initialCopy
+        if copy.isConfigurable {
+            copy.span = DashboardRowLayoutEngine.totalColumns
+            copy.rawObject["span"] = .integer(Int64(DashboardRowLayoutEngine.totalColumns))
+        }
+        let newRow = DashboardRowDraft(
+            height: DashboardRowLayoutEngine.defaultNewRowHeight,
+            widgets: [copy]
+        )
+        var candidate = draft
+        candidate.sections[source.sectionIndex].rows.insert(newRow, at: source.rowIndex + 1)
+        try commitCandidate(candidate, preferredSelection: .widget(copy.id))
+        return copy.id
+    }
+
     /// Removes `widgetID`, transferring its freed columns to the immediate left survivor (or
     /// immediate right survivor), removing the row/section when emptied, and selecting the nearest
     /// surviving sibling widget, row, or section.

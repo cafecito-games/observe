@@ -273,5 +273,25 @@ struct DashboardCanvasAccessibilityTests {
             .environment(\.dynamicTypeSize, .accessibility3)
         _ = paletteView
         _ = canvasView
+
+        // Verify drag lifecycle drives edge auto-scroll and background drop cancels cleanly.
+        #expect(controller.beginDrag(.paletteWidget(.stat)))
+        #expect(!controller.validDropTargets.isEmpty)
+        let scrollDir = controller.updateDragAutoScroll(pointerY: 590, viewportHeight: 600)
+        if case .down = scrollDir {
+            #expect(controller.activeAutoScroll == scrollDir)
+        } else {
+            Issue.record("Expected downward auto-scroll during active drag near bottom edge")
+        }
+        controller.stopAutoScroll()
+        #expect(controller.activeAutoScroll == .none)
+        #expect(controller.activeDragPayload == .paletteWidget(.stat))
+
+        controller.handleBackgroundDropCancellation()
+        #expect(controller.activeDragPayload == nil)
+        #expect(controller.hoveredDropTarget == nil)
+        #expect(controller.activeAutoScroll == .none)
+        #expect(controller.validDropTargets.isEmpty)
+        #expect(!session.isDirty)
     }
 }

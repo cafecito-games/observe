@@ -211,6 +211,17 @@ public final class DashboardCanvasEditController {
         return direction
     }
 
+    /// Stops edge auto-scroll when the drag leaves the scroll container without cancelling the drag.
+    public func stopAutoScroll() {
+        activeAutoScroll = .none
+    }
+
+    /// Handles a drag released over the canvas/palette background outside any valid line drop
+    /// target by clearing active drag state with zero mutation to ``session``.
+    public func handleBackgroundDropCancellation() {
+        cancelActiveDrag()
+    }
+
     /// Cancels the active drag gesture with zero mutation to ``session``.
     public func cancelActiveDrag() {
         activeDragPayload = nil
@@ -285,8 +296,9 @@ public final class DashboardCanvasEditController {
 
     private func isPayloadValid(_ payload: DashboardEditDragPayload) -> Bool {
         switch payload {
-        case .paletteWidget:
+        case .paletteWidget(let widgetType):
             return !session.draft.sections.isEmpty
+                && session.addPaletteWidgetAvailability(widgetType).isEnabled
         case .widget(let widgetID):
             return session.location(forWidgetID: widgetID) != nil
         case .row(let rowID):
