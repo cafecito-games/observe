@@ -59,16 +59,21 @@ extension IssueService {
     }
 }
 
-/// Service interface for paginated structured log queries (`GET /v1/logs`) and live SSE tailing
-/// (`GET /v1/logs/tail`).
+/// Service interface for paginated structured log queries (`GET /v1/logs`), contextual facet
+/// discovery (`GET /v1/logs/facets`), and live SSE tailing (`GET /v1/logs/tail`).
 public protocol LogService: CacheInvalidatingService {
     func fetchLogs(_ query: LogQuery) async throws -> LogPage
+    func fetchLogFacets(_ query: LogFacetQuery) async throws -> LogFacetsResult
     func tailLogs(_ query: LogQuery) -> AsyncThrowingStream<LogRecord, any Error>
 }
 
 extension LogService {
     public func fetchLogs() async throws -> LogPage {
         try await fetchLogs(LogQuery())
+    }
+
+    public func fetchLogFacets() async throws -> LogFacetsResult {
+        try await fetchLogFacets(LogFacetQuery())
     }
 
     public func tailLogs() -> AsyncThrowingStream<LogRecord, any Error> {

@@ -5,18 +5,33 @@ import ObserveKit
 import ObserveUI
 import SwiftUI
 
-/// Search input, level chips, active service/environment/attribute chips, and add-filter sheet
-/// controlling both paginated log history and live SSE tail filters.
+/// Search input, level chips, editable/removable canonical predicate chips, progressive filter
+/// builder, and root-only saved-filter controls governing both paginated log history and live SSE
+/// tailing.
 @MainActor
 internal struct LogFilterBarView: View {
     @Bindable private var store: LogTailStore
+    private let serverURL: URL?
+    private let onReenroll: (ObserveError) -> Void
+    private let onRecalledSavedFilter: () -> Void
+
     @State private var draftQuery: String
-    @State private var isPresentingFilterEditor = false
+    @State private var activeBuilderMode: LogFilterBuilderEntryMode?
+    @State private var isPresentingSavedFilters = false
+    @State private var isPresentingSaveCurrent = false
 
     private static let displayLevels: [LogLevel] = [.error, .warn, .info, .debug, .fatal, .trace]
 
-    internal init(store: LogTailStore) {
+    internal init(
+        store: LogTailStore,
+        serverURL: URL? = nil,
+        onReenroll: @escaping (ObserveError) -> Void = { _ in },
+        onRecalledSavedFilter: @escaping () -> Void = {}
+    ) {
         self.store = store
+        self.serverURL = serverURL
+        self.onReenroll = onReenroll
+        self.onRecalledSavedFilter = onRecalledSavedFilter
         self._draftQuery = State(initialValue: store.filter.queryText)
     }
 
@@ -24,15 +39,29 @@ internal struct LogFilterBarView: View {
         VStack(alignment: .leading, spacing: ObserveSpacing.sm) {
             searchField
             filterChipsRow
+            savedFeedbackBanner
         }
         .onChange(of: store.filter.queryText) { _, updated in
             if draftQuery != updated {
                 draftQuery = updated
             }
         }
-        .sheet(isPresented: $isPresentingFilterEditor) {
-            LogAttributeFilterEditorSheet(store: store)
-                .presentationDetents([.medium])
+        .sheet(item: $activeBuilderMode) { mode in
+            LogFilterBuilderSheet(
+                store: store,
+                entryMode: mode,
+                serverURL: serverURL,
+                onReenroll: onReenroll
+            )
+        }
+        .sheet(isPresented: $isPresentingSavedFilters) {
+            LogSavedFiltersSheet(
+                store: store,
+                onRecalled: onRecalledSavedFilter
+            )
+        }
+        .sheet(isPresented: $isPresentingSaveCurrent) {
+            LogSaveFilterSheet(store: store)
         }
     }
 
@@ -64,24 +93,14 @@ internal struct LogFilterBarView: View {
                 levelChip(for: level)
             }
 
-            if !store.filter.service.isEmpty {
-                ObserveFilterChip.removable(
-                    "service=\(store.filter.service)",
-                    isMonospaced: true,
-                    removeAccessibilityLabel: "Remove filter service equals \(store.filter.service)",
+            ForEach(store.filter.canonicalPredicates) { predicate in
+                LogPredicateChipView(
+                    predicate: predicate,
+                    onEdit: {
+                        activeBuilderMode = .edit(predicate)
+                    },
                     onRemove: {
-                        store.setService("")
-                    }
-                )
-            }
-
-            if !store.filter.environment.isEmpty {
-                ObserveFilterChip.removable(
-                    "env=\(store.filter.environment)",
-                    isMonospaced: true,
-                    removeAccessibilityLabel: "Remove filter environment equals \(store.filter.environment)",
-                    onRemove: {
-                        store.setEnvironment("")
+                        store.removePredicate(for: predicate.field)
                     }
                 )
             }
@@ -109,24 +128,19 @@ internal struct LogFilterBarView: View {
                 )
             }
 
-            ForEach(store.filter.sortedAttributes, id: \.key) { pair in
-                ObserveFilterChip.removable(
-                    "\(pair.key)=\(pair.value)",
-                    isMonospaced: true,
-                    removeAccessibilityLabel: "Remove filter \(pair.key) equals \(pair.value)",
-                    onRemove: {
-                        store.removeAttribute(key: pair.key)
-                    }
-                )
-            }
-
             ObserveFilterChip.addFilter(
                 "Filter",
-                accessibilityLabel: "Add service, environment, or attribute filter",
+                accessibilityLabel: "Add log filter",
+                accessibilityHint: "Discover fields and compose exact, wildcard, negated, or existence filters",
                 action: {
-                    isPresentingFilterEditor = true
+                    activeBuilderMode = .discover
                 }
             )
+
+            if !store.isScoped {
+                savedFiltersButton
+                saveCurrentButton
+            }
 
             if store.filter.hasActiveFilters {
                 ObserveFilterChip.clear(
@@ -138,6 +152,95 @@ internal struct LogFilterBarView: View {
                         store.clearAllFilters()
                     }
                 )
+            }
+        }
+    }
+
+    private var savedFiltersButton: some View {
+        let count = store.savedFilterCount
+        let title = count > 0 ? "Saved · \(count)" : "Saved"
+        let hasError = store.savedFiltersPersistenceError != nil
+        let label =
+            hasError
+            ? "Saved filters unavailable"
+            : (count > 0 ? "Saved filters, \(count) saved" : "Saved filters")
+
+        return Button {
+            isPresentingSavedFilters = true
+        } label: {
+            ObserveFilterChipLabel(
+                title: title,
+                tone: hasError ? .severity(.critical) : (count > 0 ? .accent : .neutral),
+                leadingSystemImage: hasError ? "exclamationmark.triangle" : "bookmark"
+            )
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
+        .accessibilityHint("View, recall, rename, or delete saved log filters")
+    }
+
+    private var saveCurrentButton: some View {
+        Button {
+            isPresentingSaveCurrent = true
+        } label: {
+            ObserveFilterChipLabel(
+                title: "Save",
+                tone: .neutral,
+                leadingSystemImage: "bookmark.fill",
+                isDisabled: !store.canSaveFilters
+            )
+        }
+        .buttonStyle(.plain)
+        .disabled(!store.canSaveFilters)
+        .accessibilityLabel("Save current log filter")
+        .accessibilityHint(
+            store.canSaveFilters
+                ? "Save search text, levels, predicates, and time window on this device"
+                : "Unavailable because saved filter storage failed"
+        )
+    }
+
+    @ViewBuilder
+    private var savedFeedbackBanner: some View {
+        if !store.isScoped {
+            if let errorMessage = store.savedFiltersPersistenceError {
+                HStack(spacing: ObserveSpacing.sm) {
+                    Image(systemName: "exclamationmark.triangle")
+                        .foregroundStyle(ObserveSeverity.critical.color)
+                        .accessibilityHidden(true)
+                    Text(errorMessage)
+                        .font(ObserveTypography.caption)
+                        .foregroundStyle(ObserveColors.textSecondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .padding(.horizontal, ObserveSpacing.md)
+                .padding(.vertical, ObserveSpacing.xs)
+                .background(ObserveSeverity.critical.surfaceColor)
+                .clipShape(RoundedRectangle(cornerRadius: ObserveRadius.sm, style: .continuous))
+            } else if let statusMessage = store.savedFilterStatusMessage {
+                HStack(spacing: ObserveSpacing.sm) {
+                    Image(systemName: "checkmark.circle")
+                        .foregroundStyle(ObserveColors.accentText)
+                        .accessibilityHidden(true)
+                    Text(statusMessage)
+                        .font(ObserveTypography.caption)
+                        .foregroundStyle(ObserveColors.textSecondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    Button {
+                        store.clearSavedFilterStatusMessage()
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(ObserveTypography.microLabel)
+                            .foregroundStyle(ObserveColors.textMuted)
+                            .frame(minWidth: 28, minHeight: 28)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Dismiss saved filter notice")
+                }
+                .padding(.horizontal, ObserveSpacing.md)
+                .padding(.vertical, ObserveSpacing.xs)
+                .background(ObserveColors.surfaceControl)
+                .clipShape(RoundedRectangle(cornerRadius: ObserveRadius.sm, style: .continuous))
             }
         }
     }
@@ -165,71 +268,6 @@ internal struct LogFilterBarView: View {
             .debug,
             .trace:
             return .accent
-        }
-    }
-}
-
-@MainActor
-private struct LogAttributeFilterEditorSheet: View {
-    @Environment(\.dismiss) private var dismiss
-    @Bindable private var store: LogTailStore
-
-    @State private var service: String
-    @State private var environment: String
-    @State private var attributeKey: String = ""
-    @State private var attributeValue: String = ""
-
-    init(store: LogTailStore) {
-        self.store = store
-        self._service = State(initialValue: store.filter.service)
-        self._environment = State(initialValue: store.filter.environment)
-    }
-
-    var body: some View {
-        NavigationStack {
-            Form {
-                Section("Scope") {
-                    TextField("Service (e.g. checkout-api)", text: $service)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                    TextField("Environment (e.g. production)", text: $environment)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                }
-
-                Section("Attribute Filter (attr=key=value)") {
-                    TextField("Key (e.g. region)", text: $attributeKey)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                    TextField("Value (e.g. eu)", text: $attributeValue)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                }
-            }
-            .navigationTitle("Log Filters")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") {
-                        dismiss()
-                    }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Apply") {
-                        applyFilters()
-                        dismiss()
-                    }
-                }
-            }
-        }
-    }
-
-    private func applyFilters() {
-        store.setService(service)
-        store.setEnvironment(environment)
-        let trimmedKey = attributeKey.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !trimmedKey.isEmpty {
-            store.setAttribute(key: trimmedKey, value: attributeValue)
         }
     }
 }

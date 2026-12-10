@@ -37,6 +37,7 @@ public enum ObserveContractFixtures: Sendable {
         "issue_detail",
         "issue_patch",
         "issues",
+        "log_facets",
         "logs",
         "logs_paged",
         "metric_names",
@@ -61,6 +62,7 @@ public enum ObserveContractFixtures: Sendable {
         "feedback",
         "healthz",
         "issues",
+        "log_facets",
         "logs",
         "metric_names",
         "metrics_batch",
@@ -129,6 +131,10 @@ public enum ObserveContractFixtures: Sendable {
 
     public static func populatedPagedLogs() throws -> LogPage {
         try ObserveWireDecoder.decodeLogPage(from: rawData(named: "logs_paged", variant: .populated))
+    }
+
+    public static func populatedLogFacets() throws -> LogFacetsResult {
+        try ObserveWireDecoder.decodeLogFacets(from: rawData(named: "log_facets", variant: .populated))
     }
 
     public static func populatedIssues() throws -> [IssueGroup] {
@@ -218,6 +224,10 @@ public enum ObserveContractFixtures: Sendable {
 
     public static func emptyLogs() throws -> LogPage {
         try ObserveWireDecoder.decodeLogPage(from: rawData(named: "logs", variant: .empty))
+    }
+
+    public static func emptyLogFacets() throws -> LogFacetsResult {
+        try ObserveWireDecoder.decodeLogFacets(from: rawData(named: "log_facets", variant: .empty))
     }
 
     public static func emptyIssues() throws -> [IssueGroup] {

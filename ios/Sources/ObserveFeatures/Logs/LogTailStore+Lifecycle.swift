@@ -23,6 +23,7 @@ extension LogTailStore {
         loadMoreTask = nil
         tailTask?.cancel()
         tailTask = nil
+        cancelFacetDiscovery()
         isTailSuspendedForLifecycle = false
         isLoadingMoreHistory = false
         streamState = .stopped

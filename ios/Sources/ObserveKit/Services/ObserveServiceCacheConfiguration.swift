@@ -15,6 +15,8 @@ public struct ObserveServiceCacheConfiguration: Sendable, Hashable {
     public var eventTTL: TimeInterval
     /// TTL for `GET /v1/logs` paginated log queries.
     public var logsTTL: TimeInterval
+    /// TTL for `GET /v1/logs/facets` contextual facet discovery queries.
+    public var logFacetsTTL: TimeInterval
     /// TTL for `GET /v1/metrics/names` discovery lists (minutes because metric catalog changes slowly).
     public var metricNamesTTL: TimeInterval
     /// TTL for `GET /v1/metrics/query` time-series queries.
@@ -48,6 +50,7 @@ public struct ObserveServiceCacheConfiguration: Sendable, Hashable {
         issueDetailTTL: 0,
         eventTTL: 0,
         logsTTL: 0,
+        logFacetsTTL: 0,
         metricNamesTTL: 0,
         metricQueryTTL: 0,
         traceTTL: 0,
@@ -67,6 +70,7 @@ public struct ObserveServiceCacheConfiguration: Sendable, Hashable {
         issueDetailTTL: TimeInterval = 30,
         eventTTL: TimeInterval = 300,
         logsTTL: TimeInterval = 15,
+        logFacetsTTL: TimeInterval = 15,
         metricNamesTTL: TimeInterval = 300,
         metricQueryTTL: TimeInterval = 30,
         traceTTL: TimeInterval = 120,
@@ -84,6 +88,7 @@ public struct ObserveServiceCacheConfiguration: Sendable, Hashable {
         self.issueDetailTTL = issueDetailTTL
         self.eventTTL = eventTTL
         self.logsTTL = logsTTL
+        self.logFacetsTTL = logFacetsTTL
         self.metricNamesTTL = metricNamesTTL
         self.metricQueryTTL = metricQueryTTL
         self.traceTTL = traceTTL

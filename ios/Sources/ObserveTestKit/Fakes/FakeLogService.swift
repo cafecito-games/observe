@@ -5,178 +5,6 @@ import Foundation
 import ObserveKit
 import os
 
-/// Deterministic `Sendable` controller for driving a single fake SSE log tail stream in tests.
-///
-/// Events yielded or terminal errors injected before the consumer attaches are buffered and
-/// delivered immediately when the stream opens, eliminating startup races in tests.
-public final class FakeLogTailChannel: Sendable {
-    private enum PendingItem: Sendable {
-        case record(LogRecord)
-        case finish
-        case fail(any Error)
-    }
-
-    private struct State: Sendable {
-        var continuation: AsyncThrowingStream<LogRecord, any Error>.Continuation?
-        var pendingItems: [PendingItem] = []
-        var isConnected = false
-        var isTerminated = false
-        var connectWaiters: [CheckedContinuation<Void, Never>] = []
-        var terminationWaiters: [CheckedContinuation<Void, Never>] = []
-    }
-
-    private let state = OSAllocatedUnfairLock(initialState: State())
-
-    public init() {}
-
-    /// `true` once ``FakeLogService/tailLogs(_:)`` has bound this channel to an active stream.
-    public var isConnected: Bool {
-        state.withLock { $0.isConnected }
-    }
-
-    /// `true` once the stream has finished, failed, or been cancelled by the consumer.
-    public var isTerminated: Bool {
-        state.withLock { $0.isTerminated }
-    }
-
-    /// Suspends until a consumer connects to this channel via ``FakeLogService/tailLogs(_:)``.
-    public func waitUntilConnected() async {
-        await withCheckedContinuation { continuation in
-            let alreadyConnected = state.withLock { current -> Bool in
-                if current.isConnected {
-                    return true
-                }
-                current.connectWaiters.append(continuation)
-                return false
-            }
-            if alreadyConnected {
-                continuation.resume()
-            }
-        }
-    }
-
-    /// Suspends until the stream terminates (finishes, fails, or is cancelled).
-    public func waitUntilTerminated() async {
-        await withCheckedContinuation { continuation in
-            let alreadyTerminated = state.withLock { current -> Bool in
-                if current.isTerminated {
-                    return true
-                }
-                current.terminationWaiters.append(continuation)
-                return false
-            }
-            if alreadyTerminated {
-                continuation.resume()
-            }
-        }
-    }
-
-    /// Emits a single ``LogRecord`` into the active stream (or buffers it until connected).
-    public func yield(_ record: LogRecord) {
-        enqueueOrSend(.record(record))
-    }
-
-    /// Emits a sequence of ``LogRecord`` values in order.
-    public func yield(contentsOf records: [LogRecord]) {
-        for record in records {
-            enqueueOrSend(.record(record))
-        }
-    }
-
-    /// Closes the stream cleanly (simulating a server EOF / graceful disconnect).
-    public func finish() {
-        enqueueOrSend(.finish)
-    }
-
-    /// Terminates the stream with an error (simulating a transient drop or terminal auth/pin failure).
-    public func fail(_ error: any Error) {
-        enqueueOrSend(.fail(error))
-    }
-
-    private func enqueueOrSend(_ item: PendingItem) {
-        let continuation = state.withLock { current -> AsyncThrowingStream<LogRecord, any Error>.Continuation? in
-            guard !current.isTerminated else {
-                return nil
-            }
-            if let continuation = current.continuation {
-                return continuation
-            }
-            current.pendingItems.append(item)
-            return nil
-        }
-        guard let continuation else {
-            return
-        }
-        switch item {
-        case .record(let record):
-            continuation.yield(record)
-        case .finish:
-            continuation.finish()
-        case .fail(let error):
-            continuation.finish(throwing: error)
-        }
-    }
-
-    private struct ConnectSnapshot: Sendable {
-        let pendingItems: [PendingItem]
-        let connectWaiters: [CheckedContinuation<Void, Never>]
-    }
-
-    internal func makeStream(
-        onTerminate: @escaping @Sendable (Bool) -> Void
-    ) -> AsyncThrowingStream<LogRecord, any Error> {
-        AsyncThrowingStream { continuation in
-            let snapshot = state.withLock { current -> ConnectSnapshot in
-                current.continuation = continuation
-                current.isConnected = true
-                let items = current.pendingItems
-                current.pendingItems.removeAll()
-                let waiters = current.connectWaiters
-                current.connectWaiters.removeAll()
-                return ConnectSnapshot(pendingItems: items, connectWaiters: waiters)
-            }
-
-            for waiter in snapshot.connectWaiters {
-                waiter.resume()
-            }
-
-            continuation.onTermination = { [weak self] termination in
-                let wasCancelled: Bool
-                if case .cancelled = termination {
-                    wasCancelled = true
-                } else {
-                    wasCancelled = false
-                }
-                let waiters =
-                    self?.state.withLock { current -> [CheckedContinuation<Void, Never>] in
-                        current.continuation = nil
-                        current.isTerminated = true
-                        let pending = current.terminationWaiters
-                        current.terminationWaiters.removeAll()
-                        return pending
-                    } ?? []
-                for waiter in waiters {
-                    waiter.resume()
-                }
-                onTerminate(wasCancelled)
-            }
-
-            for item in snapshot.pendingItems {
-                switch item {
-                case .record(let record):
-                    continuation.yield(record)
-                case .finish:
-                    continuation.finish()
-                    return
-                case .fail(let error):
-                    continuation.finish(throwing: error)
-                    return
-                }
-            }
-        }
-    }
-}
-
 /// Hand-written `Sendable` fake for ``LogService`` supporting fixture pages, empty pages,
 /// arbitrary ``ObserveError`` failures, controllable delays, query recording, and controllable
 /// live SSE tail streams.
@@ -185,6 +13,7 @@ public final class FakeLogService: LogService, Sendable {
 
     private struct ServiceState: Sendable {
         var delay: FakeDelay = .none
+        var facetsDelay: FakeDelay?
         var invalidateCacheCallCount: Int = 0
         var recordedTailQueries: [LogQuery] = []
         var queuedTailChannels: [FakeLogTailChannel] = []
@@ -195,39 +24,58 @@ public final class FakeLogService: LogService, Sendable {
     }
 
     private let logsStub: FakeEndpointStub<LogQuery, LogPage>
+    private let facetsStub: FakeEndpointStub<LogFacetQuery, LogFacetsResult>
     private let serviceState: OSAllocatedUnfairLock<ServiceState>
 
     public init(
         response: FakeResponse<LogPage> = .success(LogPage(logs: [], nextCursor: nil, hasMore: false)),
+        facetsResponse: FakeResponse<LogFacetsResult> = .success(
+            LogFacetsResult(
+                from: Date(timeIntervalSince1970: 1_765_200_000),
+                to: Date(timeIntervalSince1970: 1_765_203_600),
+                matchingLogs: 0,
+                fields: [],
+                fieldsTruncated: false
+            )
+        ),
         delay: FakeDelay = .none
     ) {
         self.logsStub = FakeEndpointStub(defaultResponse: response)
+        self.facetsStub = FakeEndpointStub(defaultResponse: facetsResponse)
         self.serviceState = OSAllocatedUnfairLock(initialState: ServiceState(delay: delay))
     }
 
-    /// Creates a fake preloaded with the real server-captured populated logs fixture.
+    /// Creates a fake preloaded with the real server-captured populated logs and facets fixtures.
     public static func populated(delay: FakeDelay = .none) throws -> FakeLogService {
         FakeLogService(
             response: .success(try ObserveContractFixtures.populatedLogs()),
+            facetsResponse: .success(try ObserveContractFixtures.populatedLogFacets()),
             delay: delay
         )
     }
 
-    /// Creates a fake preloaded with the real server-captured empty logs fixture.
+    /// Creates a fake preloaded with the real server-captured empty logs and facets fixtures.
     public static func empty(delay: FakeDelay = .none) throws -> FakeLogService {
         FakeLogService(
             response: .success(try ObserveContractFixtures.emptyLogs()),
+            facetsResponse: .success(try ObserveContractFixtures.emptyLogFacets()),
             delay: delay
         )
     }
 
-    /// Creates a fake configured to throw `error` on every log query.
+    /// Creates a fake configured to throw `error` on every log and facet query.
     public static func failing(with error: ObserveError, delay: FakeDelay = .none) -> FakeLogService {
-        FakeLogService(response: .failure(error), delay: delay)
+        FakeLogService(
+            response: .failure(error),
+            facetsResponse: .failure(error),
+            delay: delay
+        )
     }
 
     public var fetchLogsCallCount: Int { logsStub.callCount }
     public var recordedLogQueries: [LogQuery] { logsStub.recordedInputs }
+    public var fetchLogFacetsCallCount: Int { facetsStub.callCount }
+    public var recordedFacetQueries: [LogFacetQuery] { facetsStub.recordedInputs }
     public var invalidateCacheCallCount: Int { serviceState.withLock { $0.invalidateCacheCallCount } }
     public var tailLogsCallCount: Int { serviceState.withLock { $0.recordedTailQueries.count } }
     public var recordedTailQueries: [LogQuery] { serviceState.withLock { $0.recordedTailQueries } }
@@ -246,8 +94,24 @@ public final class FakeLogService: LogService, Sendable {
         logsStub.setHandler(handler)
     }
 
+    public func setFacetsResponse(_ response: FakeResponse<LogFacetsResult>) {
+        facetsStub.setDefaultResponse(response)
+    }
+
+    public func enqueueFacetsResponse(_ response: FakeResponse<LogFacetsResult>) {
+        facetsStub.enqueueResponse(response)
+    }
+
+    public func setFacetsHandler(_ handler: (@Sendable (LogFacetQuery) async throws -> LogFacetsResult)?) {
+        facetsStub.setHandler(handler)
+    }
+
     public func setDelay(_ delay: FakeDelay) {
         serviceState.withLock { $0.delay = delay }
+    }
+
+    public func setFacetsDelay(_ delay: FakeDelay?) {
+        serviceState.withLock { $0.facetsDelay = delay }
     }
 
     /// Installs a custom handler for ``tailLogs(_:)`` calls (overrides queued channels when set).
@@ -301,6 +165,7 @@ public final class FakeLogService: LogService, Sendable {
 
     public func resetRecordedCalls() {
         logsStub.resetRecordedCalls()
+        facetsStub.resetRecordedCalls()
         serviceState.withLock { state in
             state.invalidateCacheCallCount = 0
             state.recordedTailQueries.removeAll()
@@ -311,6 +176,11 @@ public final class FakeLogService: LogService, Sendable {
     public func fetchLogs(_ query: LogQuery) async throws -> LogPage {
         let delay = serviceState.withLock { $0.delay }
         return try await logsStub.execute(query, fallbackDelay: delay)
+    }
+
+    public func fetchLogFacets(_ query: LogFacetQuery) async throws -> LogFacetsResult {
+        let delay = serviceState.withLock { $0.facetsDelay ?? $0.delay }
+        return try await facetsStub.execute(query, fallbackDelay: delay)
     }
 
     private struct TailDispatch: Sendable {

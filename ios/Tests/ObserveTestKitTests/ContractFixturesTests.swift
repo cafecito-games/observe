@@ -56,6 +56,13 @@ struct ContractFixturesTests {
         #expect(pagedLogs.logs.count == 1)
         #expect(pagedLogs.hasMore)
         #expect(pagedLogs.nextCursor != nil)
+
+        let logFacets = try ObserveContractFixtures.populatedLogFacets()
+        #expect(logFacets.matchingLogs == 2)
+        #expect(!logFacets.fields.isEmpty)
+        #expect(logFacets.promotedFields.map(\.key) == ["service", "environment", "server_id", "release"])
+        #expect(logFacets.field(for: .promoted(.service))?.values.first?.value == "gameserver")
+        #expect(logFacets.field(for: .attribute("region"))?.values.first?.value == "eu")
     }
 
     @Test("Populated metrics, traces, sessions, feedback, system, and enrollment fixtures decode cleanly")
@@ -141,6 +148,11 @@ struct ContractFixturesTests {
         #expect(emptyLogs.logs.isEmpty)
         #expect(!emptyLogs.hasMore)
         #expect(emptyLogs.nextCursor == nil)
+
+        let emptyLogFacets = try ObserveContractFixtures.emptyLogFacets()
+        #expect(emptyLogFacets.matchingLogs == 0)
+        #expect(emptyLogFacets.fields.isEmpty)
+        #expect(!emptyLogFacets.fieldsTruncated)
 
         #expect(try ObserveContractFixtures.emptyIssues().isEmpty)
         #expect(try ObserveContractFixtures.emptyFeedback().isEmpty)

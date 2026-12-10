@@ -64,7 +64,7 @@ public struct ObserveServiceContainer: Sendable {
                 eventTTL: cacheConfiguration.eventTTL,
                 now: now
             ),
-            logs: LiveLogService(client: client, logsTTL: cacheConfiguration.logsTTL, now: now),
+            logs: makeLiveLogService(client: client, cacheConfiguration: cacheConfiguration, now: now),
             metrics: LiveMetricService(
                 client: client,
                 metricNamesTTL: cacheConfiguration.metricNamesTTL,
@@ -113,5 +113,18 @@ public struct ObserveServiceContainer: Sendable {
         await sessions.invalidateCache()
         await system.invalidateCache()
         await dashboards.invalidateCache()
+    }
+
+    private static func makeLiveLogService(
+        client: ObserveClient,
+        cacheConfiguration: ObserveServiceCacheConfiguration,
+        now: @escaping ObserveClock
+    ) -> LiveLogService {
+        LiveLogService(
+            client: client,
+            logsTTL: cacheConfiguration.logsTTL,
+            logFacetsTTL: cacheConfiguration.logFacetsTTL,
+            now: now
+        )
     }
 }
