@@ -17,6 +17,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/klauspost/compress/zstd"
 )
 
 const (
@@ -169,6 +171,17 @@ func (budget *legacyTransactionDerivationBudget) chargePayloadBytes(byteCount in
 	}
 	budget.decompressedBytes += byteCount
 	return nil
+}
+
+func (budget *legacyTransactionDerivationBudget) remainingPayloadBytes() (int64, bool) {
+	if budget == nil || budget.maxPayloadBytes < 0 {
+		return 0, false
+	}
+	remaining := budget.maxPayloadBytes - budget.decompressedBytes
+	if remaining < 0 {
+		return 0, true
+	}
+	return remaining, true
 }
 
 func (budget *legacyTransactionDerivationBudget) DerivedRows() int {
@@ -423,12 +436,10 @@ func deriveLegacyTransactionContribution(
 		)
 	}
 
-	rawPayload, err := decompressPayload(row.PayloadZstd)
+	remainingBytes, boundedBytes := budget.remainingPayloadBytes()
+	rawPayload, err := decompressLegacyPayload(ctx, row.PartitionDay, row.EventID, row.PayloadZstd, remainingBytes, boundedBytes, budget)
 	if err != nil {
-		return transactionContribution{}, corruptTransactionError(
-			row.PartitionDay, row.EventID,
-			"decompress payload_zstd: %v", err,
-		)
+		return transactionContribution{}, err
 	}
 	if err := budget.chargePayloadBytes(int64(len(rawPayload))); err != nil {
 		return transactionContribution{}, err
@@ -446,6 +457,72 @@ func deriveLegacyTransactionContribution(
 		RootService:  row.RootService,
 		RawPayload:   rawPayload,
 	})
+}
+
+func decompressLegacyPayload(
+	ctx context.Context,
+	partitionDay string,
+	eventID string,
+	compressed []byte,
+	remainingBytes int64,
+	bounded bool,
+	budget *legacyTransactionDerivationBudget,
+) ([]byte, error) {
+	if !bounded {
+		rawPayload, err := decompressPayload(compressed)
+		if err != nil {
+			return nil, corruptTransactionError(
+				partitionDay, eventID,
+				"decompress payload_zstd: %v", err,
+			)
+		}
+		return rawPayload, nil
+	}
+
+	decoder, err := zstd.NewReader(bytes.NewReader(compressed), zstd.WithDecoderConcurrency(1))
+	if err != nil {
+		return nil, corruptTransactionError(
+			partitionDay, eventID,
+			"init zstd decoder: %v", err,
+		)
+	}
+	defer decoder.Close()
+
+	// Cap streaming decompression to remainingBytes+1 so an oversized payload is
+	// rejected the moment it crosses the budget without decompressing the rest.
+	limit := remainingBytes
+	if limit < math.MaxInt64 {
+		limit++
+	}
+	limitedReader := io.LimitReader(decoder, limit)
+
+	var buffer bytes.Buffer
+	chunk := make([]byte, 4096)
+	for {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return nil, ctxErr
+		}
+		readCount, readErr := limitedReader.Read(chunk)
+		if readCount > 0 {
+			buffer.Write(chunk[:readCount])
+			if int64(buffer.Len()) > remainingBytes {
+				return nil, fmt.Errorf(
+					"%w: legacy transaction derivation exceeded payload byte budget (%d)",
+					ErrQueryBudgetExceeded, budget.maxPayloadBytes,
+				)
+			}
+		}
+		if errors.Is(readErr, io.EOF) {
+			break
+		}
+		if readErr != nil {
+			return nil, corruptTransactionError(
+				partitionDay, eventID,
+				"decompress payload_zstd: %v", readErr,
+			)
+		}
+	}
+	return buffer.Bytes(), nil
 }
 
 func transactionSummarySelectSQL(hasSummaryCols bool) string {
@@ -547,6 +624,14 @@ func parsePayloadTimestampNS(raw any) (int64, error) {
 			if parsed, err := time.Parse(layout, trimmed); err == nil {
 				return timeToSafeUnixNano(parsed)
 			}
+		}
+		if !strings.ContainsAny(trimmed, ".eE") {
+			if integerVal, err := strconv.ParseInt(trimmed, 10, 64); err == nil {
+				return parseUnixIntegerNS(integerVal)
+			}
+		}
+		if floatVal, err := strconv.ParseFloat(trimmed, 64); err == nil {
+			return parseUnixFloatNS(floatVal)
 		}
 		return 0, fmt.Errorf("unparseable timestamp string %q", typed)
 	case json.Number:

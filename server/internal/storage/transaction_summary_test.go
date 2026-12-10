@@ -10,6 +10,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -138,6 +139,44 @@ func TestDeriveTransactionContributionServicesAndErrors(t *testing.T) {
 			wantErrorCount:   0,
 			wantServices:     []string{},
 			wantServicesJSON: `[]`,
+		},
+		{
+			name: "numeric string unix float start_timestamp matches protocol parser",
+			input: transactionContributionInput{
+				PartitionDay: "2026-12-10",
+				EventID:      "tx-numeric-string-start",
+				EndNS:        endTime.UnixNano(),
+				DurationMs:   0,
+				RootStatus:   "ok",
+				RootService:  "api",
+				RawPayload: json.RawMessage(`{
+					"start_timestamp": "1765368240.25",
+					"spans": []
+				}`),
+			},
+			wantStartNS:      time.Unix(1765368240, 250_000_000).UTC().UnixNano(),
+			wantErrorCount:   0,
+			wantServices:     []string{"api"},
+			wantServicesJSON: `["api"]`,
+		},
+		{
+			name: "numeric string unix integer start_timestamp matches protocol parser",
+			input: transactionContributionInput{
+				PartitionDay: "2026-12-10",
+				EventID:      "tx-numeric-int-string-start",
+				EndNS:        endTime.UnixNano(),
+				DurationMs:   0,
+				RootStatus:   "ok",
+				RootService:  "api",
+				RawPayload: json.RawMessage(`{
+					"start_timestamp": "1765368240",
+					"spans": []
+				}`),
+			},
+			wantStartNS:      time.Unix(1765368240, 0).UTC().UnixNano(),
+			wantErrorCount:   0,
+			wantServices:     []string{"api"},
+			wantServicesJSON: `["api"]`,
 		},
 		{
 			name: "root status falls back to payload contexts trace status when column empty",
@@ -694,6 +733,8 @@ func TestTransactionContributionFailClosedContract(t *testing.T) {
 			`{"spans":[123]}`,
 			`{"spans":[{"status":42}]}`,
 			`{"start_timestamp":"not-a-timestamp"}`,
+			`{"start_timestamp":"-10"}`,
+			`{"start_timestamp":"1e30"}`,
 			`{"start_timestamp":-10}`,
 			`{"start_timestamp":1e30}`,
 			`{"contexts":{"trace":{"status":99}}}`,
@@ -863,11 +904,38 @@ func TestTransactionContributionFailClosedContract(t *testing.T) {
 		require.ErrorIs(t, secondErr, ErrQueryBudgetExceeded)
 		assert.Equal(t, 1, oneRowBudget.DerivedRows())
 
-		// Payload byte budget rejects payloads exceeding the limit.
+		// Payload byte budget rejects payloads exceeding the limit during streaming
+		// decompression without decompressing an oversized payload in full.
 		tinyByteBudget := newLegacyTransactionDerivationBudget(-1, 4)
 		_, byteErr := resolveTransactionContribution(ctx, legacyRow, tinyByteBudget)
 		require.ErrorIs(t, byteErr, ErrQueryBudgetExceeded)
 		assert.Equal(t, int64(0), tinyByteBudget.DecompressedBytes())
+
+		largePayload := []byte(`{"padding":"` + strings.Repeat("a", 512*1024) + `","spans":[]}`)
+		largeCompressed, compErr := compressPayload(largePayload)
+		require.NoError(t, compErr)
+		largeRow := storedTransactionSummaryRow{
+			PartitionDay:   "2026-12-10",
+			EventID:        "evt-large-budget",
+			EndNS:          endTime.UnixNano(),
+			SummaryVersion: transactionSummaryVersionLegacy,
+			PayloadZstd:    largeCompressed,
+		}
+		boundedBudget := newLegacyTransactionDerivationBudget(5, 128)
+		_, largeErr := resolveTransactionContribution(ctx, largeRow, boundedBudget)
+		require.ErrorIs(t, largeErr, ErrQueryBudgetExceeded)
+		assert.Equal(t, int64(0), boundedBudget.DecompressedBytes())
+
+		// Corrupt zstd under a bounded byte budget still fails closed as corrupt data.
+		corruptBoundedBudget := newLegacyTransactionDerivationBudget(5, 1024)
+		_, corruptBoundedErr := resolveTransactionContribution(ctx, storedTransactionSummaryRow{
+			PartitionDay:   "2026-12-10",
+			EventID:        "evt-corrupt-bounded",
+			EndNS:          endTime.UnixNano(),
+			SummaryVersion: transactionSummaryVersionLegacy,
+			PayloadZstd:    []byte("not-valid-zstd"),
+		}, corruptBoundedBudget)
+		require.ErrorIs(t, corruptBoundedErr, ErrCorruptTransactionData)
 	})
 }
 
