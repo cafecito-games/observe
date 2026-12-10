@@ -1393,6 +1393,8 @@ projects:
 		require.NoError(t, err)
 		assert.Equal(t, DefaultMaxLogFacetScanRows, cfg.Storage.MaxLogFacetScanRows)
 		assert.Equal(t, DefaultMaxLogFacetDistinctValues, cfg.Storage.MaxLogFacetDistinctValues)
+		assert.Equal(t, DefaultMaxTraceScanRows, cfg.Storage.MaxTraceScanRows)
+		assert.Equal(t, DefaultMaxTraceMaterializedTraces, cfg.Storage.MaxTraceMaterializedTraces)
 	})
 
 	t.Run("explicit positive values preserved", func(t *testing.T) {
@@ -1402,6 +1404,8 @@ server:
 storage:
   max_log_facet_scan_rows: 25000
   max_log_facet_distinct_values: 2500
+  max_trace_scan_rows: 15000
+  max_trace_materialized_traces: 1500
 projects:
   - id: "1"
     public_keys: ["k1"]
@@ -1409,6 +1413,8 @@ projects:
 		require.NoError(t, err)
 		assert.Equal(t, 25000, cfg.Storage.MaxLogFacetScanRows)
 		assert.Equal(t, 2500, cfg.Storage.MaxLogFacetDistinctValues)
+		assert.Equal(t, 15000, cfg.Storage.MaxTraceScanRows)
+		assert.Equal(t, 1500, cfg.Storage.MaxTraceMaterializedTraces)
 	})
 
 	t.Run("negative values fail closed", func(t *testing.T) {
@@ -1435,5 +1441,29 @@ projects:
 `), func(string) string { return "" })
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "storage.max_log_facet_distinct_values cannot be negative")
+
+		_, err = Parse([]byte(`
+server:
+  query_token: secret
+storage:
+  max_trace_scan_rows: -1
+projects:
+  - id: "1"
+    public_keys: ["k1"]
+`), func(string) string { return "" })
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "storage.max_trace_scan_rows cannot be negative")
+
+		_, err = Parse([]byte(`
+server:
+  query_token: secret
+storage:
+  max_trace_materialized_traces: -5
+projects:
+  - id: "1"
+    public_keys: ["k1"]
+`), func(string) string { return "" })
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "storage.max_trace_materialized_traces cannot be negative")
 	})
 }

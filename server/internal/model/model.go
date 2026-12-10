@@ -554,6 +554,7 @@ type QueryBackend interface {
 	GetAttachment(ctx context.Context, eventID, filename string) (*AttachmentMeta, []byte, error)
 	QueryFeedback(ctx context.Context, query FeedbackQuery) ([]FeedbackRecord, error)
 	QueryTransactions(ctx context.Context, query TransactionQuery) ([]TransactionRecord, error)
+	QueryTraceSummaries(ctx context.Context, query TraceSummaryQuery) (*TracePage, error)
 	GetTrace(ctx context.Context, traceID string) (*TraceBundle, error)
 	QuerySessions(ctx context.Context, query SessionQuery) ([]SessionRollup, error)
 	GetAlerts(ctx context.Context, historyLimit int) (*AlertsSnapshot, error)
