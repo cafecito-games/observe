@@ -32,6 +32,7 @@ func (app *cliApp) newIssuesCommand() *cobra.Command {
 		app.newIssuesStatusCommand("resolve", "Mark an issue as resolved", client.IssueStatusResolved),
 		app.newIssuesStatusCommand("ignore", "Mark an issue as ignored", client.IssueStatusIgnored),
 		app.newIssuesStatusCommand("reopen", "Reopen an issue as unresolved", client.IssueStatusUnresolved),
+		app.newIssuesDeleteCommand(),
 	)
 	return cmd
 }

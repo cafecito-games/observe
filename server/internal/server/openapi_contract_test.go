@@ -995,7 +995,7 @@ func TestOpenAPISpecUpToDate(t *testing.T) {
 			}
 		}
 	}
-	assert.Len(t, operationIDs, 54, "expected all 54 Huma Query API operations in api/openapi.yaml")
+	assert.Len(t, operationIDs, 59, "expected all 59 Huma Query API operations in api/openapi.yaml")
 
 	verifyAllRefsResolve(t, parsedDocument, parsedDocument, "$")
 }
@@ -2538,6 +2538,42 @@ func TestOpenAPIContractLiveResponses(t *testing.T) {
 		assertJSONContract(t, "error-400", http.MethodDelete, "/v1/dashboards/{name}", populated.queryBaseURL, "/v1/dashboards/Invalid_Name", populated.adminToken, nil, http.StatusBadRequest)
 		assertJSONContract(t, "error-401", http.MethodDelete, "/v1/dashboards/{name}", populated.queryBaseURL, "/v1/dashboards/contract-board", "", nil, http.StatusUnauthorized)
 		assertJSONContract(t, "error-403", http.MethodDelete, "/v1/dashboards/{name}", populated.queryBaseURL, "/v1/dashboards/contract-board", populated.pushOnlyDeviceToken, nil, http.StatusForbidden)
+	})
+
+	t.Run("telemetry delete endpoints", func(t *testing.T) {
+		// DELETE /v1/metrics (populated dry_run & empty dry_run + errors).
+		assertJSONContract(t, "populated", http.MethodDelete, "/v1/metrics", populated.queryBaseURL, "/v1/metrics?project=1&environment=prod&dry_run=true", populated.adminToken, nil, http.StatusOK)
+		assertJSONContract(t, "empty", http.MethodDelete, "/v1/metrics", emptyBaseURL, "/v1/metrics?project=1&environment=prod&dry_run=true", emptyAdminToken, nil, http.StatusOK)
+		assertJSONContract(t, "error-400", http.MethodDelete, "/v1/metrics", populated.queryBaseURL, "/v1/metrics?project=1", populated.adminToken, nil, http.StatusBadRequest)
+		assertJSONContract(t, "error-401", http.MethodDelete, "/v1/metrics", populated.queryBaseURL, "/v1/metrics?project=1&environment=prod", "", nil, http.StatusUnauthorized)
+		assertJSONContract(t, "error-403", http.MethodDelete, "/v1/metrics", populated.queryBaseURL, "/v1/metrics?project=1&environment=prod", populated.queryToken, nil, http.StatusForbidden)
+
+		// DELETE /v1/logs (populated dry_run & empty dry_run + errors).
+		assertJSONContract(t, "populated", http.MethodDelete, "/v1/logs", populated.queryBaseURL, "/v1/logs?project=1&environment=prod&dry_run=true", populated.adminToken, nil, http.StatusOK)
+		assertJSONContract(t, "empty", http.MethodDelete, "/v1/logs", emptyBaseURL, "/v1/logs?project=1&environment=prod&dry_run=true", emptyAdminToken, nil, http.StatusOK)
+		assertJSONContract(t, "error-400", http.MethodDelete, "/v1/logs", populated.queryBaseURL, "/v1/logs?project=1", populated.adminToken, nil, http.StatusBadRequest)
+		assertJSONContract(t, "error-401", http.MethodDelete, "/v1/logs", populated.queryBaseURL, "/v1/logs?project=1&environment=prod", "", nil, http.StatusUnauthorized)
+		assertJSONContract(t, "error-403", http.MethodDelete, "/v1/logs", populated.queryBaseURL, "/v1/logs?project=1&environment=prod", populated.queryToken, nil, http.StatusForbidden)
+
+		// DELETE /v1/events (populated dry_run & empty dry_run + errors).
+		assertJSONContract(t, "populated", http.MethodDelete, "/v1/events", populated.queryBaseURL, "/v1/events?project=1&environment=prod&dry_run=true", populated.adminToken, nil, http.StatusOK)
+		assertJSONContract(t, "empty", http.MethodDelete, "/v1/events", emptyBaseURL, "/v1/events?project=1&environment=prod&dry_run=true", emptyAdminToken, nil, http.StatusOK)
+		assertJSONContract(t, "error-400", http.MethodDelete, "/v1/events", populated.queryBaseURL, "/v1/events?project=1", populated.adminToken, nil, http.StatusBadRequest)
+		assertJSONContract(t, "error-401", http.MethodDelete, "/v1/events", populated.queryBaseURL, "/v1/events?project=1&environment=prod", "", nil, http.StatusUnauthorized)
+		assertJSONContract(t, "error-403", http.MethodDelete, "/v1/events", populated.queryBaseURL, "/v1/events?project=1&environment=prod", populated.queryToken, nil, http.StatusForbidden)
+
+		// DELETE /v1/traces (populated dry_run & empty dry_run + errors).
+		assertJSONContract(t, "populated", http.MethodDelete, "/v1/traces", populated.queryBaseURL, "/v1/traces?project=1&environment=prod&dry_run=true", populated.adminToken, nil, http.StatusOK)
+		assertJSONContract(t, "empty", http.MethodDelete, "/v1/traces", emptyBaseURL, "/v1/traces?project=1&environment=prod&dry_run=true", emptyAdminToken, nil, http.StatusOK)
+		assertJSONContract(t, "error-400", http.MethodDelete, "/v1/traces", populated.queryBaseURL, "/v1/traces?project=1", populated.adminToken, nil, http.StatusBadRequest)
+		assertJSONContract(t, "error-401", http.MethodDelete, "/v1/traces", populated.queryBaseURL, "/v1/traces?project=1&environment=prod", "", nil, http.StatusUnauthorized)
+		assertJSONContract(t, "error-403", http.MethodDelete, "/v1/traces", populated.queryBaseURL, "/v1/traces?project=1&environment=prod", populated.queryToken, nil, http.StatusForbidden)
+
+		// DELETE /v1/issues/{group_id} (populated dry_run & empty/404 + errors).
+		assertJSONContract(t, "populated", http.MethodDelete, "/v1/issues/{group_id}", populated.queryBaseURL, "/v1/issues/"+populated.groupID+"?dry_run=true", populated.adminToken, nil, http.StatusOK)
+		assertJSONContract(t, "empty", http.MethodDelete, "/v1/issues/{group_id}", emptyBaseURL, "/v1/issues/missing-group", emptyAdminToken, nil, http.StatusNotFound)
+		assertJSONContract(t, "error-401", http.MethodDelete, "/v1/issues/{group_id}", populated.queryBaseURL, "/v1/issues/"+populated.groupID, "", nil, http.StatusUnauthorized)
+		assertJSONContract(t, "error-403", http.MethodDelete, "/v1/issues/{group_id}", populated.queryBaseURL, "/v1/issues/"+populated.groupID, populated.queryToken, nil, http.StatusForbidden)
 	})
 
 	t.Run("every documented OpenAPI operation was validated in both populated and empty shapes", func(t *testing.T) {

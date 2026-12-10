@@ -26,6 +26,7 @@ func (app *cliApp) newLogsCommand() *cobra.Command {
 	cmd.AddCommand(
 		app.newLogsQueryCommand(),
 		app.newLogsTailCommand(),
+		app.newLogsDeleteCommand(),
 	)
 	return cmd
 }

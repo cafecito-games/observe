@@ -23,6 +23,7 @@ func (app *cliApp) newTracesCommand() *cobra.Command {
 	cmd.AddCommand(
 		app.newTracesListCommand(),
 		app.newTracesGetCommand(),
+		app.newTracesDeleteCommand(),
 	)
 	return cmd
 }

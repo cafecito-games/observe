@@ -29,6 +29,7 @@ func (app *cliApp) newEventsCommand() *cobra.Command {
 		app.newEventsGetCommand(),
 		app.newEventsAttachmentCommand(),
 		app.newEventsResymbolicateCommand(),
+		app.newEventsDeleteCommand(),
 	)
 	return cmd
 }

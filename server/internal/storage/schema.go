@@ -269,6 +269,10 @@ CREATE TRIGGER IF NOT EXISTS logs_ai AFTER INSERT ON logs BEGIN
     INSERT INTO logs_fts(rowid, body, attrs_json) VALUES (new.id, new.body, new.attrs_json);
 END;
 
+CREATE TRIGGER IF NOT EXISTS logs_ad AFTER DELETE ON logs BEGIN
+    INSERT INTO logs_fts(logs_fts, rowid, body, attrs_json) VALUES('delete', old.id, old.body, old.attrs_json);
+END;
+
 CREATE TABLE IF NOT EXISTS events (
     event_id             TEXT PRIMARY KEY,
     group_id             TEXT NOT NULL,
