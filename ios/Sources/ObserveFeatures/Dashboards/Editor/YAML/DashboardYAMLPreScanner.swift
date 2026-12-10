@@ -176,8 +176,9 @@ internal struct DashboardYAMLScannerState {
             if try handleNodeStartToken(scalar, inlineNesting: &inlineNesting) {
                 return .continueLine
             }
-            if isBlockScalarHeader(at: index) {
-                skipBlockScalar(parentIndent: lineIndent)
+            let blockHeader = parseBlockScalarHeader(at: index)
+            if blockHeader.valid {
+                skipBlockScalar(parentIndent: lineIndent, explicitIndent: blockHeader.explicitIndent)
                 return .finishedLine
             }
         }

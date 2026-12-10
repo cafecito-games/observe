@@ -122,51 +122,42 @@ extension DashboardYAMLScannerState {
         }
     }
 
-    internal func isBlockScalarHeader(at position: Int) -> Bool {
+    internal func parseBlockScalarHeader(at position: Int) -> (valid: Bool, explicitIndent: Int?) {
         guard flowDepth == 0 else {
-            return false
+            return (false, nil)
         }
         let first = scalars[position]
         guard first == "|" || first == ">" else {
-            return false
+            return (false, nil)
         }
         var cursor = position + 1
         var seenChomp = false
-        var seenIndent = false
+        var explicitIndent: Int?
         while cursor < scalars.count {
             let current = scalars[cursor]
             if (current == "-" || current == "+") && !seenChomp {
                 seenChomp = true
                 cursor += 1
-            } else if current >= "1" && current <= "9" && !seenIndent {
-                seenIndent = true
+            } else if current >= "1" && current <= "9" && explicitIndent == nil {
+                explicitIndent = Int(current.value - UnicodeScalar("0").value)
                 cursor += 1
             } else {
                 break
             }
         }
+        let afterModifiers = cursor
         while cursor < scalars.count && (scalars[cursor] == " " || scalars[cursor] == "\t") {
             cursor += 1
         }
         if cursor >= scalars.count || isLineBreak(scalars[cursor]) {
-            return true
+            return (true, explicitIndent)
         }
-        return scalars[cursor] == "#" && cursor > position + 1
+        let hasCommentWithSeparator = scalars[cursor] == "#" && cursor > afterModifiers
+        return (hasCommentWithSeparator, explicitIndent)
     }
 
-    internal mutating func skipBlockScalar(parentIndent: Int) {
-        var explicitIndent: Int?
-        advanceOne()
-        while index < scalars.count && !isLineBreak(scalars[index]) {
-            let current = scalars[index]
-            if current >= "1" && current <= "9" && explicitIndent == nil {
-                explicitIndent = Int(current.value - UnicodeScalar("0").value)
-            }
-            advanceOne()
-        }
-        if index < scalars.count && isLineBreak(scalars[index]) {
-            advanceLineBreak()
-        }
+    internal mutating func skipBlockScalar(parentIndent: Int, explicitIndent: Int?) {
+        skipToLineEnd()
 
         var contentIndent: Int? = explicitIndent.map { parentIndent + $0 }
         activeScalarOwnerIndent = nil

@@ -181,6 +181,24 @@ struct DashboardYAMLCodecTests {
         #expect(parsed["title"] == .string("Latency & Errors !"))
         #expect(parsed["formula"] == .string("errors / total * 100"))
         #expect(parsed["markdown"] == .string("**p99** is elevated.\n- *Check upstream*\n- &amp; !important\n"))
+
+        // Digits in block-scalar header comments must never be mistaken for indentation indicators.
+        let commentedBlock = """
+            note_literal: | # Markdown 9
+              **p99** is elevated.
+            note_strip: |- # Runbook v2
+              *Check upstream*
+            note_folded: > # Folded 8
+              **bold** text
+            note_explicit: |2 # indent 2, ignore 9
+                **indented**
+
+            """
+        let parsedCommented = try DashboardYAMLCodec.parseToJSONObject(commentedBlock)
+        #expect(parsedCommented["note_literal"] == .string("**p99** is elevated.\n"))
+        #expect(parsedCommented["note_strip"] == .string("*Check upstream*"))
+        #expect(parsedCommented["note_folded"] == .string("**bold** text\n"))
+        #expect(parsedCommented["note_explicit"] == .string("  **indented**\n"))
     }
 
     @Test("Rejects non-finite floats, unquoted timestamps, Int64 overflow, and legacy leading-zero ints")
