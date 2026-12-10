@@ -168,10 +168,6 @@ public struct DashboardWidgetCardPresentation: Sendable, Equatable {
                 accessibilityValue: "Static content"
             )
         case .known:
-            let formula = widget.formula?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            if !formula.isEmpty {
-                return makePlaceholder(widget: widget, title: title, reason: .serverSupportRequired(.formula))
-            }
             return simple(
                 widget: widget,
                 title: title,
@@ -340,6 +336,8 @@ extension DashboardWidgetData {
             return primary.series.allSatisfy { $0.points.isEmpty && $0.summary.isEmpty }
         case .metricDistribution(let result):
             return result.series.isEmpty || result.series.allSatisfy { $0.buckets.isEmpty || $0.count < 1 }
+        case .formula(let formulaData):
+            return MetricWidgetFormulaAdapter.isResultEmpty(formulaData.primary)
         case .log(let primary, _, _):
             return primary.logs.isEmpty
         case .logStream(let snapshot):
@@ -362,6 +360,8 @@ extension DashboardWidgetData {
             return "\(primary.series.count) metric series loaded"
         case .metricDistribution(let result):
             return "\(result.series.count) distribution series loaded"
+        case .formula(let formulaData):
+            return "\(formulaData.primary.series.count) formula series loaded"
         case .log(let primary, _, _):
             let count = primary.logs.count
             return "\(count) log \(count == 1 ? "record" : "records") loaded"

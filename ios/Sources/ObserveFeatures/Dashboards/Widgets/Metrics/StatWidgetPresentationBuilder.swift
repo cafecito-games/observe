@@ -7,7 +7,7 @@ import ObserveUI
 
 /// Pure presentation builder for `stat` metric (and log-count) dashboard widgets.
 public enum StatWidgetPresentationBuilder: Sendable {
-    private struct BuildContext {
+    internal struct BuildContext {
         let widget: DashboardWidget
         let config: MetricWidgetResolvedConfig
         let locale: Locale
@@ -40,6 +40,8 @@ public enum StatWidgetPresentationBuilder: Sendable {
         switch data {
         case .metric(let primary, let previousWindow):
             return buildFromMetric(context: context, primary: primary, previousWindow: previousWindow)
+        case .formula(let formulaData):
+            return buildFromFormula(context: context, formulaData: formulaData)
         case .log(let primary, let previousWindow, let bucketStep):
             return buildFromLogs(
                 context: context,
@@ -50,7 +52,7 @@ public enum StatWidgetPresentationBuilder: Sendable {
         default:
             return .dataError(
                 title: "Incompatible widget data",
-                message: "Stat widget expected metric or log data."
+                message: "Stat widget expected metric, formula, or log data."
             )
         }
     }
@@ -328,7 +330,7 @@ extension StatWidgetPresentationBuilder {
         return segments
     }
 
-    private static func buildAccessibilitySummary(
+    internal static func buildAccessibilitySummary(
         formattedValue: String,
         severity: ObserveSeverity,
         comparison: StatComparisonPresentation?

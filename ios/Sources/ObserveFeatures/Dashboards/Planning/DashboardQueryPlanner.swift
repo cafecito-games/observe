@@ -18,9 +18,10 @@ public enum DashboardQueryPlanner: Sendable {
         let compiledAt: Date
         let boardWindowResult: Result<DashboardAbsoluteWindow, DashboardPlanningError>
         let variableResolution: DashboardVariableResolver.Resolution
+        let boardFormulaReport: DashboardBoardFormulaReport
     }
 
-    private struct PlanAccumulator {
+    internal struct PlanAccumulator {
         var expandedSectionIDs: Set<String> = []
         var sectionPlans: [DashboardSectionPlan] = []
         var orderedRequests: [DashboardRequestKey] = []
@@ -57,7 +58,8 @@ public enum DashboardQueryPlanner: Sendable {
             document: document,
             compiledAt: now,
             boardWindowResult: rangeOutcome.windowResult,
-            variableResolution: variableResolution
+            variableResolution: variableResolution,
+            boardFormulaReport: DashboardFormulaLinter.lintBoard(document)
         )
 
         var accumulator = PlanAccumulator()
@@ -70,6 +72,7 @@ public enum DashboardQueryPlanner: Sendable {
                 accumulator: &accumulator
             )
         }
+        coalesceFormulaBatches(in: &accumulator)
 
         return DashboardQueryPlan(
             dashboardID: document.dashboard,

@@ -163,7 +163,7 @@ struct DashboardPlannerDefaultsTests {
         for widget in plan.allWidgets {
             switch widget.kind.knownType {
             case .meter:
-                #expect(widget.state == .placeholder(.serverSupportRequired(.formula)))
+                verifyCompleteV1FormulaMeter(widget)
             case .histogram:
                 assertHistogramDistributionPlan(widget)
             case .note:
@@ -194,6 +194,22 @@ struct DashboardPlannerDefaultsTests {
             return
         }
         Issue.record("Expected metricDistribution executable state for histogram, got \(widget.state)")
+    }
+
+    private func verifyCompleteV1FormulaMeter(_ widget: DashboardWidgetPlan) {
+        guard case .executable(let execution) = widget.state,
+            case .metricBatch(let batch) = execution.primaryRequest
+        else {
+            Issue.record("Expected executable batch plan for formula meter, got \(widget.state)")
+            return
+        }
+        #expect(batch.queries.map(\.name) == ["errors", "total"])
+        #expect(batch.formulas.count == 1)
+        #expect(batch.formulas[0].name == "error_rate")
+        #expect(batch.formulas[0].output == .scalar)
+        #expect(batch.formulas[0].aggregation == .sum)
+        #expect(batch.formulas[0].aggregationOrder == .after)
+        #expect(execution.formulaTarget?.primaryFormulaName == "error_rate")
     }
 
     @Test("Alert ruleset filtering requires exact 'ruleset/' prefix and never matches unqualified IDs")
@@ -355,6 +371,9 @@ struct DashboardPlannerWindowTests {
             case .metricDistribution(let req):
                 #expect(req.window == expectedWindow)
                 #expect(req.distributionQuery.timeRange == expectedWindow.timeRange)
+            case .metricBatch(let req):
+                #expect(req.window == expectedWindow)
+                #expect(req.batchMetricsRequest.timeRange == expectedWindow.timeRange)
             case .log(let req):
                 #expect(req.window == expectedWindow)
                 #expect(req.logQuery.timeRange == expectedWindow.timeRange)

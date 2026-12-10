@@ -75,6 +75,7 @@ public enum DashboardPlanningError: Error, LocalizedError, Sendable, Hashable {
     case missingNamedQuery(name: String)
     case namedQueryIsFormula(name: String)
     case invalidDataSource(reason: String)
+    case invalidFormula(reason: String)
     case invalidAggregation(reason: String)
     case invalidFilter(reason: String)
     case invalidGroupBy(reason: String)
@@ -96,6 +97,8 @@ public enum DashboardPlanningError: Error, LocalizedError, Sendable, Hashable {
             return "'\(name)' is a formula, not a query; reference it with formula instead."
         case .invalidDataSource(let reason):
             return "Invalid widget data source: \(reason)."
+        case .invalidFormula(let reason):
+            return "Invalid formula: \(reason)."
         case .invalidAggregation(let reason):
             return "Invalid metric aggregation: \(reason)."
         case .invalidFilter(let reason):
@@ -130,6 +133,8 @@ public struct DashboardWidgetExecution: Sendable, Hashable {
     public let issueProjection: DashboardIssueProjection?
     /// Resolved bucket step in seconds for log-backed time-series/volume widgets.
     public let logBucketStep: TimeInterval?
+    /// Formula result target and metadata when ``primaryRequest`` is `.metricBatch`.
+    public let formulaTarget: DashboardFormulaTarget?
 
     /// Effective local sort order for `issue_list` widgets, if applicable.
     public var issueOrderBy: DashboardIssueOrderBy? {
@@ -149,13 +154,15 @@ public struct DashboardWidgetExecution: Sendable, Hashable {
         previousWindowRequest: DashboardRequestKey? = nil,
         alertFilter: DashboardAlertFilter? = nil,
         issueProjection: DashboardIssueProjection? = nil,
-        logBucketStep: TimeInterval? = nil
+        logBucketStep: TimeInterval? = nil,
+        formulaTarget: DashboardFormulaTarget? = nil
     ) {
         self.primaryRequest = primaryRequest
         self.previousWindowRequest = previousWindowRequest
         self.alertFilter = alertFilter
         self.issueProjection = issueProjection
         self.logBucketStep = logBucketStep
+        self.formulaTarget = formulaTarget
     }
 }
 

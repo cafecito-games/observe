@@ -86,7 +86,7 @@ extension DashboardQueryPlanner {
                     reason: "group_by is not valid on a formula widget; group the queries the formula references"
                 )
             }
-            return .placeholder(.serverSupportRequired(.formula))
+            return try compileFormulaWidget(widget, widgetType: widgetType, context: context)
         }
 
         let source = try resolveMetricOrLogSource(widget, widgetType: widgetType, context: context)

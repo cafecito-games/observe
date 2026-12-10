@@ -19,12 +19,12 @@ public struct HeatmapWidgetPresentation: Sendable, Equatable {
 /// zero substitution), and a bounded rendered cell limit (default `5_000`) with an explicit
 /// truncation notice.
 public enum HeatmapWidgetPresentationBuilder: Sendable {
-    private struct SeriesValuesEntry {
-        let item: MetricOrderedSeries
+    internal struct SeriesValuesEntry {
+        let displayLabel: String
         let valuesByTimestamp: [Date: Double]
     }
 
-    private struct GridScanResult {
+    internal struct GridScanResult {
         let entries: [SeriesValuesEntry]
         let columns: [Date]
         let totalFiniteCount: Int
@@ -32,7 +32,7 @@ public enum HeatmapWidgetPresentationBuilder: Sendable {
         let sawOtherValues: Bool
     }
 
-    private struct BoundedGrid {
+    internal struct BoundedGrid {
         let entries: ArraySlice<SeriesValuesEntry>
         let columns: [Date]
         let rowsTruncated: Bool
@@ -74,29 +74,39 @@ public enum HeatmapWidgetPresentationBuilder: Sendable {
         guard let data else {
             return .empty(title: "No heatmap data", subtitle: "No matching samples in this time range.")
         }
-        guard case .metric(let primary, _) = data else {
+        switch data {
+        case .metric(let primary, _):
+            guard !MetricWidgetDataExtractor.isResultEmpty(primary) else {
+                return .empty(title: "No heatmap data", subtitle: "No matching samples in this time range.")
+            }
+            let scan = scanGrid(primary: primary, config: config)
+            guard !scan.entries.isEmpty, !scan.columns.isEmpty else {
+                return failureOrEmpty(scan: scan, aggregation: config.aggregation)
+            }
+            let bounded = boundGrid(scan: scan, maxCells: max(1, maxCells))
+            return assemblePresentation(
+                widget: widget,
+                config: config,
+                formatterUnit: config.formatterUnit(from: primary, aggregation: config.aggregation),
+                chartUnit: config.chartUnit(from: primary, aggregations: [config.aggregation]),
+                baseTimeDomain: config.timeDomain(from: primary, fallbackDates: bounded.columns),
+                bounded: bounded,
+                locale: locale
+            )
+        case .formula(let formulaData):
+            return buildFromFormula(
+                widget: widget,
+                config: config,
+                formulaData: formulaData,
+                maxCells: maxCells,
+                locale: locale
+            )
+        default:
             return .dataError(
                 title: "Incompatible widget data",
-                message: "Heatmap widget requires metric telemetry data."
+                message: "Heatmap widget requires metric or formula telemetry data."
             )
         }
-        guard !MetricWidgetDataExtractor.isResultEmpty(primary) else {
-            return .empty(title: "No heatmap data", subtitle: "No matching samples in this time range.")
-        }
-
-        let scan = scanGrid(primary: primary, config: config)
-        guard !scan.entries.isEmpty, !scan.columns.isEmpty else {
-            return failureOrEmpty(scan: scan, aggregation: config.aggregation)
-        }
-
-        let bounded = boundGrid(scan: scan, maxCells: max(1, maxCells))
-        return assemblePresentation(
-            widget: widget,
-            config: config,
-            primary: primary,
-            bounded: bounded,
-            locale: locale
-        )
     }
 
     private static func scanGrid(
@@ -130,7 +140,9 @@ public enum HeatmapWidgetPresentationBuilder: Sendable {
             }
             if !valuesByTimestamp.isEmpty {
                 totalFiniteCount += valuesByTimestamp.count
-                entries.append(SeriesValuesEntry(item: item, valuesByTimestamp: valuesByTimestamp))
+                entries.append(
+                    SeriesValuesEntry(displayLabel: item.displayLabel, valuesByTimestamp: valuesByTimestamp)
+                )
             }
         }
         return GridScanResult(
@@ -142,7 +154,7 @@ public enum HeatmapWidgetPresentationBuilder: Sendable {
         )
     }
 
-    private static func boundGrid(scan: GridScanResult, maxCells: Int) -> BoundedGrid {
+    internal static func boundGrid(scan: GridScanResult, maxCells: Int) -> BoundedGrid {
         let totalRows = scan.entries.count
         let totalCols = scan.columns.count
         let displayedEntries: ArraySlice<SeriesValuesEntry>
@@ -171,15 +183,16 @@ public enum HeatmapWidgetPresentationBuilder: Sendable {
 }
 
 extension HeatmapWidgetPresentationBuilder {
-    private static func assemblePresentation(
+    // swiftlint:disable:next function_parameter_count
+    internal static func assemblePresentation(
         widget: DashboardWidget,
         config: MetricWidgetResolvedConfig,
-        primary: MetricQueryResult,
+        formatterUnit: String?,
+        chartUnit: ObserveChartUnit,
+        baseTimeDomain: ClosedRange<Date>,
         bounded: BoundedGrid,
         locale: Locale
     ) -> MetricWidgetOutcome<HeatmapWidgetPresentation> {
-        let formatterUnit = config.formatterUnit(from: primary, aggregation: config.aggregation)
-        let chartUnit = config.chartUnit(from: primary, aggregations: [config.aggregation])
         let bounds = computeBounds(bounded: bounded)
         let cells = buildCells(bounded: bounded, bounds: bounds, unit: formatterUnit, locale: locale)
 
@@ -187,11 +200,11 @@ extension HeatmapWidgetPresentationBuilder {
         if bounded.columnsTruncated, let firstCol = bounded.columns.first, let lastCol = bounded.columns.last {
             timeDomain = ObserveChartGeometry.xDomain(dates: [firstCol, lastCol])
         } else {
-            timeDomain = config.timeDomain(from: primary, fallbackDates: bounded.columns)
+            timeDomain = baseTimeDomain
         }
 
         let heatmap = ObserveHeatmapModel(
-            rows: bounded.entries.map(\.item.displayLabel),
+            rows: bounded.entries.map(\.displayLabel),
             columns: bounded.columns,
             cells: cells,
             minValue: bounds.minValue,
@@ -271,7 +284,7 @@ extension HeatmapWidgetPresentationBuilder {
                     ObserveHeatmapCell(
                         rowIndex: rowIndex,
                         columnIndex: columnIndex,
-                        rowLabel: entry.item.displayLabel,
+                        rowLabel: entry.displayLabel,
                         timestamp: timestamp,
                         value: value,
                         formattedValue: MetricWidgetDataExtractor.formatMetricValue(
@@ -287,7 +300,7 @@ extension HeatmapWidgetPresentationBuilder {
         return cells
     }
 
-    private static func failureOrEmpty(
+    internal static func failureOrEmpty(
         scan: GridScanResult,
         aggregation: MetricAggregation
     ) -> MetricWidgetOutcome<HeatmapWidgetPresentation> {

@@ -95,6 +95,7 @@ public struct DashboardLogStreamSnapshot: Sendable, Equatable {
 public enum DashboardRequestPayload: Sendable, Equatable {
     case metric(MetricQueryResult)
     case metricDistribution(MetricDistributionResult)
+    case metricBatch(BatchMetricsResult)
     case log(LogPage)
     case logStream(DashboardLogStreamSnapshot)
     case issues([IssueGroup])
@@ -111,6 +112,13 @@ public enum DashboardRequestPayload: Sendable, Equatable {
 
     public var metricDistributionResult: MetricDistributionResult? {
         if case .metricDistribution(let result) = self {
+            return result
+        }
+        return nil
+    }
+
+    public var batchMetricsResult: BatchMetricsResult? {
+        if case .metricBatch(let result) = self {
             return result
         }
         return nil
@@ -187,10 +195,34 @@ public struct DashboardRequestEntryState: Sendable, Equatable {
     }
 }
 
+/// Evaluated formula payload projected from a ``BatchMetricsResult`` for one formula-backed widget.
+public struct DashboardFormulaWidgetData: Sendable, Equatable {
+    public let from: Date
+    public let to: Date
+    public let step: TimeInterval
+    public let primary: BatchFormulaResult
+    public let sparkline: BatchFormulaResult?
+
+    public init(
+        from: Date,
+        to: Date,
+        step: TimeInterval,
+        primary: BatchFormulaResult,
+        sparkline: BatchFormulaResult? = nil
+    ) {
+        self.from = from
+        self.to = to
+        self.step = step
+        self.primary = primary
+        self.sparkline = sparkline
+    }
+}
+
 /// Strongly-typed projected data consumed by an executable dashboard widget renderer.
 public enum DashboardWidgetData: Sendable, Equatable {
     case metric(primary: MetricQueryResult, previousWindow: MetricQueryResult?)
     case metricDistribution(MetricDistributionResult)
+    case formula(DashboardFormulaWidgetData)
     case log(primary: LogPage, previousWindow: LogPage?, bucketStep: TimeInterval?)
     case logStream(DashboardLogStreamSnapshot)
     case issues(issues: [IssueGroup], projection: DashboardIssueProjection)
