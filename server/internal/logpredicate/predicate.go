@@ -601,14 +601,14 @@ func StringifyAttributeValue(val any) string {
 
 func singleOptionalParam(values url.Values, name string) (string, bool, error) {
 	rawList, exists := values[name]
-	if !exists || len(rawList) == 0 {
+	if !exists {
 		return "", false, nil
 	}
 	if len(rawList) > 1 {
 		return "", false, newValidationError(name, "duplicate '%s' query parameter is not allowed", name)
 	}
-	if rawList[0] == "" {
-		return "", false, nil
+	if len(rawList) == 0 || rawList[0] == "" {
+		return "", false, newValidationError(name, "query parameter '%s' must not be empty", name)
 	}
 	return rawList[0], true, nil
 }

@@ -335,14 +335,13 @@ func TestParseURLValuesEnvAndEnvironmentAgreement(t *testing.T) {
 		require.ErrorIs(t, err, ErrInvalidPredicate)
 	})
 
-	t.Run("empty env with non-empty environment accepted", func(t *testing.T) {
-		set, err := ParseURLValues(url.Values{
+	t.Run("empty env with non-empty environment rejected", func(t *testing.T) {
+		_, err := ParseURLValues(url.Values{
 			"env":         {""},
 			"environment": {"staging"},
 		})
-		require.NoError(t, err)
-		require.Equal(t, 1, set.Len())
-		assert.Equal(t, "staging", set.Predicates()[0].Value)
+		require.Error(t, err)
+		require.ErrorIs(t, err, ErrInvalidPredicate)
 	})
 }
 
@@ -354,6 +353,30 @@ func TestParseURLValuesFailClosed(t *testing.T) {
 		{
 			name:   "legacy attr.key query param",
 			values: url.Values{"attr.region": {"us-east"}},
+		},
+		{
+			name:   "empty promoted service param",
+			values: url.Values{"service": {""}},
+		},
+		{
+			name:   "empty promoted server_id param",
+			values: url.Values{"server_id": {""}},
+		},
+		{
+			name:   "empty promoted env param",
+			values: url.Values{"env": {""}},
+		},
+		{
+			name:   "empty promoted environment param",
+			values: url.Values{"environment": {""}},
+		},
+		{
+			name:   "empty promoted release param",
+			values: url.Values{"release": {""}},
+		},
+		{
+			name:   "empty promoted trace_id param",
+			values: url.Values{"trace_id": {""}},
 		},
 		{
 			name:   "duplicate scalar service param",
