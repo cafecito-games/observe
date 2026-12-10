@@ -6,6 +6,7 @@ package client
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -19,6 +20,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 )
 
 const (
@@ -236,12 +239,37 @@ func (c *Client) QueryMetrics(ctx context.Context, query MetricQuery) (*MetricQu
 
 // QueryLogs searches structured logs via GET /v1/logs.
 func (c *Client) QueryLogs(ctx context.Context, query LogQuery) (*LogPage, error) {
-	params := encodeLogQuery(query)
+	params, err := encodeLogQuery(query)
+	if err != nil {
+		return nil, err
+	}
 	var page LogPage
 	if err := c.getJSON(ctx, "/v1/logs", params, &page); err != nil {
 		return nil, err
 	}
 	return &page, nil
+}
+
+// QueryLogFacets discovers contextual promoted and attribute log facets via
+// GET /v1/logs/facets for the logs matching query.
+func (c *Client) QueryLogFacets(ctx context.Context, query LogFacetQuery) (*LogFacetsResponse, error) {
+	params, err := encodeLogFacetQuery(query)
+	if err != nil {
+		return nil, err
+	}
+	var response LogFacetsResponse
+	if err := c.getJSON(ctx, "/v1/logs/facets", params, &response); err != nil {
+		return nil, err
+	}
+	if response.Fields == nil {
+		response.Fields = []LogFacetField{}
+	}
+	for index := range response.Fields {
+		if response.Fields[index].Values == nil {
+			response.Fields[index].Values = []LogFacetValue{}
+		}
+	}
+	return &response, nil
 }
 
 // TailLogs streams live structured logs over Server-Sent Events from GET /v1/logs/tail.
@@ -263,7 +291,10 @@ func (c *Client) TailLogs(ctx context.Context, query LogQuery) (<-chan LogRecord
 }
 
 func (c *Client) streamLogs(ctx context.Context, query LogQuery, records chan<- LogRecord) error {
-	params := encodeLogQuery(query)
+	params, err := encodeLogQuery(query)
+	if err != nil {
+		return err
+	}
 	req, err := c.newRequest(ctx, http.MethodGet, "/v1/logs/tail", params, nil)
 	if err != nil {
 		return err
@@ -724,42 +755,56 @@ func (c *Client) postDevicePush(ctx context.Context, request DevicePushRequest) 
 	return response, nil
 }
 
-func encodeLogQuery(query LogQuery) url.Values {
-	params := url.Values{}
-	if query.Project != "" {
-		params.Set("project", query.Project)
-	}
-	if !query.From.IsZero() {
-		params.Set("from", query.From.UTC().Format(time.RFC3339Nano))
-	}
-	if !query.To.IsZero() {
-		params.Set("to", query.To.UTC().Format(time.RFC3339Nano))
-	}
-	if query.Search != "" {
-		params.Set("q", query.Search)
-	}
-	if len(query.Levels) > 0 {
-		params.Set("level", strings.Join(query.Levels, ","))
-	}
-	if query.Service != "" {
-		params.Set("service", query.Service)
-	}
-	if query.ServerID != "" {
-		params.Set("server_id", query.ServerID)
-	}
-	if query.Environment != "" {
-		params.Set("env", query.Environment)
-	}
-	if query.Release != "" {
-		params.Set("release", query.Release)
-	}
-	if query.TraceID != "" {
-		params.Set("trace_id", query.TraceID)
-	}
-	if len(query.Attributes) > 0 {
-		for _, key := range sortedMapKeys(query.Attributes) {
-			params.Add("attr", key+"="+query.Attributes[key])
-		}
+const logAttributeFieldPrefix = "attr."
+
+var promotedLogFieldOrder = map[string]int{
+	"service":     0,
+	"environment": 1,
+	"server_id":   2,
+	"release":     3,
+	"trace_id":    4,
+}
+
+type logFilterInput struct {
+	Project     string
+	From        time.Time
+	To          time.Time
+	Search      string
+	Levels      []string
+	Service     string
+	ServerID    string
+	Environment string
+	Release     string
+	TraceID     string
+	Attributes  map[string]string
+	Predicates  []LogPredicate
+}
+
+type normalizedLogPredicate struct {
+	Field        string
+	Kind         LogPredicateFieldKind
+	AttributeKey string
+	Operator     LogPredicateOperator
+	Value        string
+}
+
+func encodeLogQuery(query LogQuery) (url.Values, error) {
+	params, err := encodeLogFilterParams(logFilterInput{
+		Project:     query.Project,
+		From:        query.From,
+		To:          query.To,
+		Search:      query.Search,
+		Levels:      query.Levels,
+		Service:     query.Service,
+		ServerID:    query.ServerID,
+		Environment: query.Environment,
+		Release:     query.Release,
+		TraceID:     query.TraceID,
+		Attributes:  query.Attributes,
+		Predicates:  query.Predicates,
+	})
+	if err != nil {
+		return nil, err
 	}
 	if query.Limit > 0 {
 		params.Set("limit", strconv.Itoa(query.Limit))
@@ -767,7 +812,229 @@ func encodeLogQuery(query LogQuery) url.Values {
 	if query.Cursor > 0 {
 		params.Set("cursor", strconv.FormatInt(query.Cursor, 10))
 	}
-	return params
+	return params, nil
+}
+
+func encodeLogFacetQuery(query LogFacetQuery) (url.Values, error) {
+	if query.FieldLimit < 0 {
+		return nil, fmt.Errorf("observe client: field_limit must be non-negative (got %d)", query.FieldLimit)
+	}
+	if query.ValueLimit < 0 {
+		return nil, fmt.Errorf("observe client: value_limit must be non-negative (got %d)", query.ValueLimit)
+	}
+	params, err := encodeLogFilterParams(logFilterInput{
+		Project:     query.Project,
+		From:        query.From,
+		To:          query.To,
+		Search:      query.Search,
+		Levels:      query.Levels,
+		Service:     query.Service,
+		ServerID:    query.ServerID,
+		Environment: query.Environment,
+		Release:     query.Release,
+		TraceID:     query.TraceID,
+		Attributes:  query.Attributes,
+		Predicates:  query.Predicates,
+	})
+	if err != nil {
+		return nil, err
+	}
+	if query.FieldLimit > 0 {
+		params.Set("field_limit", strconv.Itoa(query.FieldLimit))
+	}
+	if query.ValueLimit > 0 {
+		params.Set("value_limit", strconv.Itoa(query.ValueLimit))
+	}
+	return params, nil
+}
+
+func encodeLogFilterParams(input logFilterInput) (url.Values, error) {
+	params := url.Values{}
+	if input.Project != "" {
+		params.Set("project", input.Project)
+	}
+	if !input.From.IsZero() {
+		params.Set("from", input.From.UTC().Format(time.RFC3339Nano))
+	}
+	if !input.To.IsZero() {
+		params.Set("to", input.To.UTC().Format(time.RFC3339Nano))
+	}
+	if input.Search != "" {
+		params.Set("q", input.Search)
+	}
+	if len(input.Levels) > 0 {
+		params.Set("level", strings.Join(input.Levels, ","))
+	}
+
+	predicates, err := normalizeLogPredicates(input)
+	if err != nil {
+		return nil, err
+	}
+	for _, predicate := range predicates {
+		switch predicate.Operator {
+		case LogPredicateOperatorMatch:
+			if predicate.Kind == LogPredicateFieldPromoted {
+				params.Set(promotedLogWireParam(predicate.Field), predicate.Value)
+			} else {
+				params.Add("attr", predicate.AttributeKey+"="+predicate.Value)
+			}
+		case LogPredicateOperatorNotMatch:
+			params.Add("not", predicate.Field+"="+predicate.Value)
+		case LogPredicateOperatorExists:
+			params.Add("exists", predicate.Field)
+		}
+	}
+	return params, nil
+}
+
+func normalizeLogPredicates(input logFilterInput) ([]normalizedLogPredicate, error) {
+	totalCapacity := len(input.Predicates) + len(input.Attributes) + 5
+	normalized := make([]normalizedLogPredicate, 0, totalCapacity)
+	seenFields := make(map[string]struct{}, totalCapacity)
+
+	addLegacyPromoted := func(field, value string) {
+		if value == "" {
+			return
+		}
+		seenFields[field] = struct{}{}
+		normalized = append(normalized, normalizedLogPredicate{
+			Field:    field,
+			Kind:     LogPredicateFieldPromoted,
+			Operator: LogPredicateOperatorMatch,
+			Value:    value,
+		})
+	}
+
+	addLegacyPromoted("service", input.Service)
+	addLegacyPromoted("environment", input.Environment)
+	addLegacyPromoted("server_id", input.ServerID)
+	addLegacyPromoted("release", input.Release)
+	addLegacyPromoted("trace_id", input.TraceID)
+
+	for _, key := range sortedMapKeys(input.Attributes) {
+		field := logAttributeFieldPrefix + key
+		seenFields[field] = struct{}{}
+		normalized = append(normalized, normalizedLogPredicate{
+			Field:        field,
+			Kind:         LogPredicateFieldAttribute,
+			AttributeKey: key,
+			Operator:     LogPredicateOperatorMatch,
+			Value:        input.Attributes[key],
+		})
+	}
+
+	for _, raw := range input.Predicates {
+		kind, attrKey, err := parseLogPredicateField(raw.Field)
+		if err != nil {
+			return nil, err
+		}
+		if raw.Kind != "" && raw.Kind != kind {
+			return nil, fmt.Errorf("observe client: predicate field %q kind %q does not match expected kind %q", raw.Field, raw.Kind, kind)
+		}
+		if _, duplicate := seenFields[raw.Field]; duplicate {
+			return nil, fmt.Errorf("observe client: duplicate or conflicting log predicate for field %q", raw.Field)
+		}
+		seenFields[raw.Field] = struct{}{}
+
+		switch raw.Operator {
+		case LogPredicateOperatorMatch, LogPredicateOperatorNotMatch:
+			if raw.Value == "" {
+				return nil, fmt.Errorf("observe client: log predicate %q with operator %q requires a non-empty value", raw.Field, raw.Operator)
+			}
+		case LogPredicateOperatorExists:
+			if raw.Value != "" {
+				return nil, fmt.Errorf("observe client: log predicate %q with operator %q must not include a value", raw.Field, raw.Operator)
+			}
+		default:
+			return nil, fmt.Errorf("observe client: unsupported log predicate operator %q for field %q", raw.Operator, raw.Field)
+		}
+
+		normalized = append(normalized, normalizedLogPredicate{
+			Field:        raw.Field,
+			Kind:         kind,
+			AttributeKey: attrKey,
+			Operator:     raw.Operator,
+			Value:        raw.Value,
+		})
+	}
+
+	if len(normalized) == 0 {
+		return nil, nil
+	}
+
+	slices.SortFunc(normalized, compareNormalizedLogPredicates)
+	return normalized, nil
+}
+
+func parseLogPredicateField(field string) (LogPredicateFieldKind, string, error) {
+	if field == "" {
+		return "", "", errors.New("observe client: log predicate field must not be empty")
+	}
+	if !utf8.ValidString(field) {
+		return "", "", errors.New("observe client: log predicate field must be valid UTF-8")
+	}
+	if strings.TrimSpace(field) != field {
+		return "", "", fmt.Errorf("observe client: log predicate field %q must not have leading or trailing whitespace", field)
+	}
+	for _, r := range field {
+		if unicode.IsControl(r) {
+			return "", "", fmt.Errorf("observe client: log predicate field %q must not contain control characters", field)
+		}
+	}
+
+	if _, isPromoted := promotedLogFieldOrder[field]; isPromoted {
+		return LogPredicateFieldPromoted, "", nil
+	}
+	if attrKey, isAttr := strings.CutPrefix(field, logAttributeFieldPrefix); isAttr {
+		if err := validateLogAttributeKey(attrKey); err != nil {
+			return "", "", err
+		}
+		return LogPredicateFieldAttribute, attrKey, nil
+	}
+	return "", "", fmt.Errorf("observe client: unknown log predicate field %q; expected one of service, server_id, environment, release, trace_id, or attr.<key>", field)
+}
+
+func validateLogAttributeKey(key string) error {
+	if key == "" {
+		return errors.New("observe client: log attribute key must not be empty")
+	}
+	if !utf8.ValidString(key) {
+		return errors.New("observe client: log attribute key must be valid UTF-8")
+	}
+	if strings.TrimSpace(key) != key {
+		return fmt.Errorf("observe client: log attribute key %q must not have leading or trailing whitespace", key)
+	}
+	if strings.ContainsRune(key, '=') {
+		return fmt.Errorf("observe client: log attribute key %q must not contain '='", key)
+	}
+	for _, r := range key {
+		if unicode.IsControl(r) {
+			return fmt.Errorf("observe client: log attribute key %q must not contain control characters", key)
+		}
+	}
+	return nil
+}
+
+func promotedLogWireParam(field string) string {
+	if field == "environment" {
+		return "env"
+	}
+	return field
+}
+
+func compareNormalizedLogPredicates(left, right normalizedLogPredicate) int {
+	leftPromoted := left.Kind == LogPredicateFieldPromoted
+	rightPromoted := right.Kind == LogPredicateFieldPromoted
+	if leftPromoted != rightPromoted {
+		if leftPromoted {
+			return -1
+		}
+		return 1
+	}
+	if leftPromoted {
+		return cmp.Compare(promotedLogFieldOrder[left.Field], promotedLogFieldOrder[right.Field])
+	}
+	return cmp.Compare(left.Field, right.Field)
 }
 
 func (c *Client) newRequest(ctx context.Context, method, path string, params url.Values, body io.Reader) (*http.Request, error) {

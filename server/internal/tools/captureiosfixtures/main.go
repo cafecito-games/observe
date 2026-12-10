@@ -475,6 +475,17 @@ alerts:
 			token: populatedToken,
 		},
 		{
+			fileName: "log_facets.json",
+			method:   http.MethodGet,
+			pathAndArgs: "/v1/logs/facets?project=game-server" +
+				"&from=" + url.QueryEscape(windowFrom) +
+				"&to=" + url.QueryEscape(windowTo) +
+				"&level=warn,error" +
+				"&attr=" + url.QueryEscape("env=prod") +
+				"&attr=" + url.QueryEscape("region=eu"),
+			token: populatedToken,
+		},
+		{
 			fileName:    "issues.json",
 			method:      http.MethodGet,
 			pathAndArgs: "/v1/issues?project=game-server&status=unresolved&level=error&service=gameserver&limit=10",
@@ -696,6 +707,12 @@ alerts:
 		{
 			fileName: "logs.json",
 			pathAndArgs: "/v1/logs?from=" + url.QueryEscape(windowFrom) +
+				"&to=" + url.QueryEscape(windowTo),
+			token: emptyQueryToken,
+		},
+		{
+			fileName: "log_facets.json",
+			pathAndArgs: "/v1/logs/facets?from=" + url.QueryEscape(windowFrom) +
 				"&to=" + url.QueryEscape(windowTo),
 			token: emptyQueryToken,
 		},
