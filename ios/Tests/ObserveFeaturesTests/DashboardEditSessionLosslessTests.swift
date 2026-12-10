@@ -106,7 +106,64 @@ struct DashboardEditSessionLosslessTests {
         #expect(try session.compile().canonicalJSON == record.rawDocumentJSON)
     }
 
+    @Test("Whitespace-padded board title, section title, row height, and widget type round-trip verbatim")
+    func whitespacePaddedRawStringsRoundTripVerbatim() throws {
+        let decodedBaseline = try DashboardDecoder.decodeDocument(from: Self.paddedRawStringsFixture)
+        let session = try DashboardEditSession(document: decodedBaseline)
+
+        #expect(session.draft.title == "Checkout health")
+        #expect(session.draft.sections[0].title == "Overview")
+        #expect(!session.isDirty)
+        #expect(try session.compile().canonicalJSON == decodedBaseline.rawJSON)
+
+        try session.setProject("checkout-api")
+        let editedObject = try decodeJSONObject(from: try session.compile().canonicalJSON)
+        #expect(editedObject["title"] == .string(" Checkout health "))
+        let sectionObj = try #require(editedObject["sections"]?.arrayValue?.first?.objectValue)
+        #expect(sectionObj["title"] == .string(" Overview "))
+        let rowObj = try #require(sectionObj["rows"]?.arrayValue?.first?.objectValue)
+        #expect(rowObj["height"] == .string(" compact "))
+        let widgetObj = try #require(rowObj["widgets"]?.arrayValue?.first?.objectValue)
+        #expect(widgetObj["type"] == .string(" stat "))
+
+        try session.setTitle("Renamed board")
+        let renamedObject = try decodeJSONObject(from: try session.compile().canonicalJSON)
+        #expect(renamedObject["title"] == .string("Renamed board"))
+
+        session.discard()
+        #expect(!session.isDirty)
+        #expect(try session.compile().canonicalJSON == decodedBaseline.rawJSON)
+    }
+
     // MARK: - Helpers
+
+    private static let paddedRawStringsFixture = Data(
+        """
+        {
+          "version": 1,
+          "dashboard": "padded-board",
+          "title": " Checkout health ",
+          "sections": [
+            {
+              "id": "overview",
+              "title": " Overview ",
+              "rows": [
+                {
+                  "height": " compact ",
+                  "widgets": [
+                    {
+                      "type": " stat ",
+                      "title": "Latency",
+                      "metric": "api.latency"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+        """.utf8
+    )
 
     private func applySiblingKnownEditsAcrossAllLevels(to session: DashboardEditSession) throws {
         try session.setTitle("Edited forward compatible board")

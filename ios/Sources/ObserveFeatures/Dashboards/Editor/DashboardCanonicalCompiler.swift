@@ -97,7 +97,7 @@ extension DashboardCanonicalCompiler {
         var root = draft.rawObject
         root["version"] = .integer(Int64(draft.version))
         root["dashboard"] = .string(header.dashboardID)
-        root["title"] = .string(header.title)
+        setTrimmedPreservingRaw("title", semanticValue: header.title, in: &root)
 
         try compileVariables(from: draft, into: &root)
         try compileGlance(from: draft, into: &root)
@@ -237,6 +237,19 @@ extension DashboardCanonicalCompiler {
             queryMap[name] = .object(query.rawObject)
         }
         root["queries"] = .object(queryMap)
+    }
+
+    internal static func setTrimmedPreservingRaw(
+        _ key: String,
+        semanticValue: String,
+        in object: inout [String: JSONValue]
+    ) {
+        if case .string(let existing) = object[key] {
+            if existing.trimmingCharacters(in: .whitespacesAndNewlines) == semanticValue {
+                return
+            }
+        }
+        object[key] = .string(semanticValue)
     }
 
     private static func compileNamedFormulas(

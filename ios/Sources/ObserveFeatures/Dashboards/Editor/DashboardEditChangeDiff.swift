@@ -289,14 +289,22 @@ extension DashboardEditChangeDiff {
     private static func ownSectionObject(_ section: DashboardSectionDraft) -> [String: JSONValue] {
         var object = section.rawObject
         object["id"] = .string(section.sectionID)
-        object["title"] = .string(section.title)
+        DashboardCanonicalCompiler.setTrimmedPreservingRaw(
+            "title",
+            semanticValue: section.title,
+            in: &object
+        )
         object.removeValue(forKey: "rows")
         return object
     }
 
     private static func ownRowObject(_ row: DashboardRowDraft) -> [String: JSONValue] {
         var object = row.rawObject
-        object["height"] = .string(row.height.rawValue)
+        DashboardCanonicalCompiler.setTrimmedPreservingRaw(
+            "height",
+            semanticValue: row.height.rawValue,
+            in: &object
+        )
         object.removeValue(forKey: "widgets")
         return object
     }
@@ -304,7 +312,11 @@ extension DashboardEditChangeDiff {
     private static func widgetComparableObject(_ widget: DashboardWidgetDraft) -> [String: JSONValue] {
         if widget.isUnsupported { return widget.rawObject }
         var object = widget.rawObject
-        object["type"] = .string(widget.rawType)
+        DashboardCanonicalCompiler.setTrimmedPreservingRaw(
+            "type",
+            semanticValue: widget.rawType,
+            in: &object
+        )
         if let colourBy = widget.colourBy { object["colour_by"] = .object(colourBy.rawObject) }
         if let threshold = widget.threshold { object["threshold"] = .object(threshold.rawObject) }
         return object

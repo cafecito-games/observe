@@ -91,7 +91,7 @@ extension DashboardCanonicalCompiler {
 
         var sectionObject = section.rawObject
         sectionObject["id"] = .string(sectionKey)
-        sectionObject["title"] = .string(sectionTitle)
+        setTrimmedPreservingRaw("title", semanticValue: sectionTitle, in: &sectionObject)
         sectionObject["rows"] = .array(compiledRows)
         try DashboardEditValidation.validateFiniteNumbers(
             in: .object(sectionObject),
@@ -125,7 +125,7 @@ extension DashboardCanonicalCompiler {
             compiledWidgets.append(.object(widgetObject))
         }
         var rowObject = row.rawObject
-        rowObject["height"] = .string(row.height.rawValue)
+        setTrimmedPreservingRaw("height", semanticValue: row.height.rawValue, in: &rowObject)
         rowObject["widgets"] = .array(compiledWidgets)
         try DashboardEditValidation.validateFiniteNumbers(
             in: .object(rowObject),
@@ -154,7 +154,7 @@ extension DashboardCanonicalCompiler {
         try validateKnownWidgetNumericFields(widget)
 
         var object = widget.rawObject
-        object["type"] = .string(widget.rawType)
+        setTrimmedPreservingRaw("type", semanticValue: widget.rawType, in: &object)
         try attachValidatedNestedWidgetObjects(widget, into: &object)
         try DashboardEditValidation.validateFiniteNumbers(
             in: .object(object),
