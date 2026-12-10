@@ -22,7 +22,8 @@ public struct MetricsTabPlaceholderView: View {
     }
 }
 
-/// Destination for ``MetricsRoute/query(metricName:timeRange:)`` wired into
+/// Destination for ``MetricsRoute/query(metricName:timeRange:)`` and
+/// ``DashboardRoute/metricQuery(metricName:timeRange:)`` wired into
 /// ``ObserveShellScreenRegistry``.
 @MainActor
 public struct MetricsQueryPlaceholderView: View {

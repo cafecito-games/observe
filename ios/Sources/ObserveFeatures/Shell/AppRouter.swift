@@ -147,6 +147,18 @@ public final class AppRouter {
         apply(route, to: &dashboardsPath, replacingStack: replacingStack)
     }
 
+    /// Navigates to an origin-preserving metric query screen on the **Dashboards** stack so a
+    /// single Back action returns to the originating dashboard rather than the **Metrics** root.
+    public func openDashboardMetricQuery(
+        metricName: String?,
+        timeRange: TimeRange,
+        replacingStack: Bool = false
+    ) {
+        let route = DashboardRoute.metricQuery(metricName: metricName, timeRange: timeRange)
+        selectedTab = .dashboards
+        apply(route, to: &dashboardsPath, replacingStack: replacingStack)
+    }
+
     /// Maps dashboard selection and stack routes cleanly across compact and regular size classes so
     /// neither layout duplicates board routes nor loses active drill-down state.
     public func reconcileDashboardNavigation(

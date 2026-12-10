@@ -171,4 +171,60 @@ struct AppRouterTests {
             #expect(router.stackDepth(for: tab) == 0)
         }
     }
+
+    @Test("openDashboardMetricQuery pushes on Dashboards stack while generic openMetricsQuery stays on Metrics")
+    @MainActor
+    func dashboardMetricQueryStaysSeparateFromGenericMetricsQuery() {
+        let router = AppRouter()
+        let checkoutBoard = DashboardCatalogID(source: .published, stableID: "checkout-health")
+
+        router.openDashboard(checkoutBoard)
+        router.openDashboardMetricQuery(metricName: "api.latency", timeRange: .last6Hours)
+        router.openDashboardMetricQuery(metricName: "api.latency", timeRange: .last6Hours)
+        #expect(router.selectedTab == .dashboards)
+        #expect(router.selectedDashboardID == checkoutBoard)
+        #expect(
+            router.dashboardsPath == [
+                .board(checkoutBoard),
+                .metricQuery(metricName: "api.latency", timeRange: .last6Hours),
+            ]
+        )
+        #expect(router.metricsPath.isEmpty)
+
+        router.openDashboardMetricQuery(metricName: "api.latency", timeRange: .last24Hours)
+        #expect(router.dashboardsPath.count == 3)
+
+        router.openDashboardMetricQuery(metricName: "http.requests", timeRange: .last1Hour, replacingStack: true)
+        #expect(router.dashboardsPath == [.metricQuery(metricName: "http.requests", timeRange: .last1Hour)])
+
+        // Generic openMetricsQuery selects .metrics and uses metricsPath without altering dashboardsPath.
+        router.openMetricsQuery(metricName: "http.requests", timeRange: .last1Hour)
+        router.openMetricsQuery(metricName: "http.requests", timeRange: .last1Hour)
+        #expect(router.selectedTab == .metrics)
+        #expect(router.selectedDashboardID == checkoutBoard)
+        #expect(router.metricsPath == [.query(metricName: "http.requests", timeRange: .last1Hour)])
+        #expect(router.dashboardsPath == [.metricQuery(metricName: "http.requests", timeRange: .last1Hour)])
+    }
+
+    @Test("Stack resets clear dashboard metric queries and generic metrics routes independently and completely")
+    @MainActor
+    func dashboardMetricQueryResetBehavior() {
+        let router = AppRouter()
+        let checkoutBoard = DashboardCatalogID(source: .published, stableID: "checkout-health")
+
+        router.openDashboard(checkoutBoard)
+        router.openDashboardMetricQuery(metricName: "api.latency", timeRange: .last6Hours)
+        router.openMetricsQuery(metricName: "api.latency", timeRange: .last6Hours)
+
+        router.resetStack(for: .dashboards)
+        #expect(router.dashboardsPath.isEmpty)
+        #expect(router.metricsPath == [.query(metricName: "api.latency", timeRange: .last6Hours)])
+
+        router.openDashboardMetricQuery(metricName: "cpu.load", timeRange: .last15Minutes)
+        router.resetAllStacks()
+        #expect(router.dashboardsPath.isEmpty)
+        #expect(router.metricsPath.isEmpty)
+        #expect(router.selectedDashboardID == .builtInOnCall)
+        #expect(!router.hasAnyPushedRoutes)
+    }
 }

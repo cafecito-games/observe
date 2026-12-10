@@ -54,6 +54,7 @@ public struct LogScope: Hashable, Sendable {
 public enum DashboardRoute: Hashable, Sendable {
     case board(DashboardCatalogID)
     case alertDetail(ruleID: String, timeRange: TimeRange)
+    case metricQuery(metricName: String?, timeRange: TimeRange)
 }
 
 /// Unified selection identity for the regular-width iPad two-section sidebar (`DASHBOARDS` and `EXPLORE`).

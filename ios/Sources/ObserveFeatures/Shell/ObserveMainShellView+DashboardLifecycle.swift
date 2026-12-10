@@ -176,6 +176,8 @@ extension ObserveAdaptiveShellContentView {
             return screenRegistry.makeDashboardViewer(boardID, context)
         case .alertDetail(let ruleID, let timeRange):
             return screenRegistry.makeAlertDetail(ruleID, timeRange, context)
+        case .metricQuery(let metricName, let timeRange):
+            return screenRegistry.makeMetricsQuery(metricName, timeRange, context)
         }
     }
 
