@@ -1,0 +1,143 @@
+// Copyright (c) 2026 Cafecito Games LLC
+// SPDX-License-Identifier: MIT
+
+import Foundation
+import ObserveKit
+
+/// Evaluates whether a ``DashboardWidgetDraft`` has the minimum required fields for live preview
+/// and server validation, or must display a visible `"Needs configuration"` edit state.
+public enum DashboardWidgetConfigurationReadiness: Sendable, Hashable {
+    case ready
+    case needsConfiguration(reasons: [String])
+    case unsupported(rawType: String)
+
+    private static let anyDataSourceTypes: Set<DashboardWidgetType> = [
+        .stat, .meter, .timeseries, .bar, .heatmap, .stackedArea,
+    ]
+    private static let metricOnlySourceTypes: Set<DashboardWidgetType> = [
+        .quantileBand, .histogram,
+    ]
+
+    public var needsConfiguration: Bool {
+        if case .needsConfiguration = self {
+            return true
+        }
+        return false
+    }
+
+    public var primaryReason: String? {
+        if case .needsConfiguration(let reasons) = self {
+            return reasons.first
+        }
+        return nil
+    }
+
+    /// Evaluates required field completeness for `widget`, mirroring `sdk/go/dashboard/validate_widget.go`.
+    public static func evaluate(_ widget: DashboardWidgetDraft) -> DashboardWidgetConfigurationReadiness {
+        switch widget.kind {
+        case .unsupported(let rawType):
+            return .unsupported(rawType: rawType)
+        case .known(let widgetType):
+            let missing = missingReasons(for: widget, widgetType: widgetType)
+            return missing.isEmpty ? .ready : .needsConfiguration(reasons: missing)
+        }
+    }
+
+    private static func missingReasons(
+        for widget: DashboardWidgetDraft,
+        widgetType: DashboardWidgetType
+    ) -> [String] {
+        let hasQuery = hasNonEmptyText(widget.query)
+        let hasFormula = hasNonEmptyText(widget.formula)
+        let hasMetric = hasNonEmptyText(widget.metric)
+        let hasAnySource = hasQuery || hasFormula || hasMetric || widget.source != nil
+
+        var missing: [String] = []
+        if anyDataSourceTypes.contains(widgetType), !hasAnySource {
+            let prompt =
+                widgetType == .heatmap
+                ? "Select a metric or metric query."
+                : "Select a metric, named query, or formula."
+            missing.append(prompt)
+        }
+        if metricOnlySourceTypes.contains(widgetType), !hasQuery && !hasMetric {
+            missing.append("Select a metric or metric query.")
+        }
+        if widgetType == .meter, (widget.of ?? 0) <= 0 {
+            missing.append("Set a positive target denominator.")
+        }
+        if widgetType == .note, !hasNonEmptyText(widget.markdown) {
+            missing.append("Add Markdown text for this note.")
+        }
+        return missing
+    }
+
+    private static func hasNonEmptyText(_ value: String?) -> Bool {
+        guard let value else { return false }
+        return !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+}
+
+/// Builds minimal type-specific valid widget drafts when adding widgets from the palette or
+/// creating a new section atomically.
+public enum DashboardWidgetSeedFactory: Sendable {
+    public static let defaultNoteMarkdown = "Add notes here."
+    public static let defaultMeterDenominator: Double = 100
+
+    /// Creates a minimal type-specific seed draft for `widgetType` with optional explicit `span`.
+    public static func makeSeed(
+        for widgetType: DashboardWidgetType,
+        span: Int? = nil,
+        id: UUID = UUID()
+    ) -> DashboardWidgetDraft {
+        let paletteItem = DashboardWidgetPaletteCatalog.item(for: widgetType)
+        var rawObject: [String: JSONValue] = [
+            "type": .string(widgetType.rawValue),
+            "title": .string(paletteItem.title),
+        ]
+        if let span {
+            rawObject["span"] = .integer(Int64(span))
+        }
+
+        switch widgetType {
+        case .meter:
+            rawObject["of"] = .double(defaultMeterDenominator)
+            return DashboardWidgetDraft(
+                id: id,
+                kind: .known(.meter),
+                title: paletteItem.title,
+                span: span,
+                of: defaultMeterDenominator,
+                rawObject: rawObject
+            )
+        case .stackedArea:
+            rawObject["agg"] = .string(MetricAggregation.sum.rawValue)
+            return DashboardWidgetDraft(
+                id: id,
+                kind: .known(.stackedArea),
+                title: paletteItem.title,
+                span: span,
+                aggregation: .sum,
+                rawObject: rawObject
+            )
+        case .note:
+            rawObject["markdown"] = .string(defaultNoteMarkdown)
+            return DashboardWidgetDraft(
+                id: id,
+                kind: .known(.note),
+                title: paletteItem.title,
+                span: span,
+                markdown: defaultNoteMarkdown,
+                rawObject: rawObject
+            )
+        default:
+            return DashboardWidgetDraft(
+                id: id,
+                kind: .known(widgetType),
+                title: paletteItem.title,
+                span: span,
+                rawObject: rawObject
+            )
+        }
+    }
+}
