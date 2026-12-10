@@ -56,6 +56,61 @@ extension DashboardLivePreviewController {
         )
     }
 
+    /// Synchronizes the full compiled board snapshot into ``previewStore`` for live Board-canvas
+    /// rendering while preserving debounced execution, generation guards, and clean teardown on `stop()`.
+    public func scheduleBoardCanvasSync(for session: DashboardEditSession) {
+        if case .widget = session.selection {
+            schedulePreview(for: session)
+            return
+        }
+        guard let snapshot = try? DashboardCanonicalCompiler.compile(session.draft) else { return }
+
+        cancelPendingPreviewWork()
+        let generation = previewGeneration
+        isPreviewRunning = true
+        let sleepClosure = debounceSleep
+        let interval = debounceInterval
+
+        let task = Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer {
+                if self.previewGeneration == generation {
+                    self.isPreviewRunning = false
+                    self.activeTask = nil
+                }
+            }
+            if interval > .zero {
+                guard (try? await sleepClosure(interval)) != nil else { return }
+            }
+            guard !Task.isCancelled, self.previewGeneration == generation else { return }
+            await self.applyBoardCanvasSnapshot(snapshot)
+        }
+        activeTask = task
+    }
+
+    private func applyBoardCanvasSnapshot(_ snapshot: DashboardCompiledSnapshot) async {
+        previewExecutionCount += 1
+        let previewEntry = DashboardCatalogEntry(
+            id: previewBoardID,
+            dashboardName: snapshot.document.dashboard,
+            title: snapshot.document.title,
+            project: snapshot.document.project,
+            widgetCount: snapshot.document.widgetCount,
+            documentState: .loaded(snapshot.document),
+            lastGoodDocument: snapshot.document,
+            localRawJSON: snapshot.canonicalJSON
+        )
+        if !previewStore.isVisible {
+            previewStore.onAppear()
+        }
+        let wasSameDocument = previewStore.activeDocument == snapshot.document
+        previewStore.applyCatalogEntry(previewEntry, triggerExecutionIfChanged: !wasSameDocument)
+        if wasSameDocument {
+            previewStore.replanAndExecuteImmediately()
+        }
+        await previewStore.waitForActiveRefresh()
+    }
+
     internal func cancelPendingPreviewWork() {
         if activeTask != nil {
             cancelledPreviewCount += 1

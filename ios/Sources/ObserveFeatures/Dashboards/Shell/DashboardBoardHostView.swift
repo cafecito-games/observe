@@ -35,6 +35,7 @@ public struct DashboardBoardHostView: View {
         let store = context.dashboardSession.boardStore(for: boardID)
         let widthMode = DashboardLayoutWidthMode.resolve(horizontalSizeClass: horizontalSizeClass)
         let glanceController = context.dashboardSession.glanceController
+        let editSceneController = context.dashboardSession.editSceneController
         let navigation = DashboardNavigationActions(
             router: context.router,
             openExternalURL: { url in
@@ -48,6 +49,7 @@ public struct DashboardBoardHostView: View {
             rendererRegistry: rendererRegistry,
             navigation: navigation,
             onEnterGlance: makeGlanceAction(for: store, widthMode: widthMode),
+            onEnterEdit: makeEditAction(for: store, widthMode: widthMode),
             onReenroll: { error in
                 context.handleReenrollmentRequired(for: error)
             }
@@ -73,6 +75,25 @@ public struct DashboardBoardHostView: View {
                 Text(glanceController.entryRefusalError?.localizedDescription ?? "")
             }
         )
+        .alert(
+            "Unable to open Edit mode",
+            isPresented: Binding(
+                get: { editSceneController.entryError != nil },
+                set: { presented in
+                    if !presented {
+                        editSceneController.clearEntryError()
+                    }
+                }
+            ),
+            actions: {
+                Button("OK", role: .cancel) {
+                    editSceneController.clearEntryError()
+                }
+            },
+            message: {
+                Text(editSceneController.entryError ?? "")
+            }
+        )
         .task {
             await context.dashboardSession.loadCatalogIfNeeded()
         }
@@ -96,6 +117,27 @@ public struct DashboardBoardHostView: View {
         let glanceController = context.dashboardSession.glanceController
         return {
             _ = glanceController.enter(store: store, widthMode: widthMode)
+        }
+    }
+
+    private func makeEditAction(
+        for store: DashboardStore,
+        widthMode: DashboardLayoutWidthMode
+    ) -> (() -> Void)? {
+        guard widthMode == .regular,
+            store.activeDocument != nil,
+            let entry = store.catalogEntry
+        else {
+            return nil
+        }
+        let editSceneController = context.dashboardSession.editSceneController
+        let router = context.router
+        return {
+            _ = editSceneController.enterEditMode(
+                entry: entry,
+                widthMode: widthMode,
+                router: router
+            )
         }
     }
 

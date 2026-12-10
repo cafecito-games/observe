@@ -91,46 +91,19 @@ extension DashboardEditSession {
 
     /// Creates a new version-1 local dashboard edit session with canonical defaults (`range: 1h`,
     /// `refresh: 30s`, one `overview` section, one `medium` row, and one 12-column starter `note`
-    /// widget selected for immediate authoring).
+    /// widget selected for immediate authoring) derived from ``DashboardStarterFixture``.
     public static func makeNewBoard(
         name: String,
         title: String,
         project: String? = nil
     ) throws -> DashboardEditSession {
-        guard DashboardEditValidation.isValidStorageIdentifier(name) else {
-            throw DashboardEditError.invalidFieldValue(
-                entity: .board(field: "dashboard"),
-                reason: "storage name '\(name)' must match ^[a-z0-9][a-z0-9_-]{0,63}$."
-            )
-        }
-        let validatedTitle = try DashboardEditValidation.requireNonEmptyString(
-            title,
-            entity: .board(field: "title")
+        let canonicalJSON = try DashboardStarterFixture.makeCanonicalJSON(
+            name: name,
+            title: title,
+            project: project
         )
-        let normalizedProject = DashboardEditValidation.normalizeOptionalString(project)
-
-        let starterWidget = DashboardWidgetDraft.makeKnown(
-            type: .note,
-            span: DashboardDocument.rowColumns,
-            markdown: starterNoteMarkdown
-        )
-        let starterSection = DashboardSectionDraft(
-            sectionID: "overview",
-            title: "Overview",
-            rows: [DashboardRowDraft(height: .medium, widgets: [starterWidget])]
-        )
-        let documentDraft = DashboardDocumentDraft(
-            version: DashboardDocument.latestVersion,
-            dashboard: name,
-            title: validatedTitle,
-            project: normalizedProject,
-            range: DashboardDocument.defaultRange,
-            refresh: DashboardDocument.defaultRefresh,
-            sections: [starterSection]
-        )
-        let snapshot = try DashboardCanonicalCompiler.compile(documentDraft)
         let session = try DashboardEditSession(
-            rawJSON: snapshot.canonicalJSON,
+            rawJSON: canonicalJSON,
             revision: nil,
             origin: .newBoard
         )

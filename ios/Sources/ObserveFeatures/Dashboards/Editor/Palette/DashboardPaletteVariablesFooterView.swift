@@ -1,12 +1,14 @@
 // Copyright (c) 2026 Cafecito Games LLC
 // SPDX-License-Identifier: MIT
 
+import Foundation
 import ObserveKit
 import ObserveUI
 import SwiftUI
 
-/// Default pinned board-variables footer displayed at the bottom of the widget palette, providing
-/// a clean handoff slot for the board-variables inspector (#243).
+/// Pinned board-variables footer displayed at the foot of the iPad edit-mode widget palette,
+/// reflecting ``DashboardEditSession/draft`` variables and routing selection directly to the
+/// persistent variables inspector.
 @MainActor
 public struct DashboardPaletteVariablesFooterView: View {
     public let session: DashboardEditSession
@@ -36,51 +38,68 @@ public struct DashboardPaletteVariablesFooterView: View {
                     .font(ObserveTypography.caption)
                     .foregroundStyle(ObserveColors.textMuted)
             } else {
-                ForEach(session.draft.variables) { variable in
-                    Button {
-                        if let onSelectVariable {
-                            onSelectVariable(variable.id)
-                        } else {
-                            try? session.select(.variable(variable.id))
-                        }
-                    } label: {
-                        HStack(spacing: ObserveSpacing.xs) {
-                            Text("$\(variable.name)")
-                                .font(ObserveTypography.code)
-                                .foregroundStyle(ObserveColors.severityHealthy)
-                                .lineLimit(1)
-                            Spacer(minLength: ObserveSpacing.xs)
-                            Text(variableSummary(variable))
-                                .font(ObserveTypography.caption)
-                                .foregroundStyle(ObserveColors.textMuted)
-                        }
-                        .padding(.vertical, ObserveSpacing.xxs)
-                        .frame(maxWidth: .infinity, minHeight: 32, alignment: .leading)
-                        .contentShape(Rectangle())
+                VStack(alignment: .leading, spacing: ObserveSpacing.xxs) {
+                    ForEach(session.draft.variables) { variable in
+                        footerRow(for: variable)
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Variable \(variable.name), \(variableSummary(variable))")
                 }
             }
 
-            if let onAddVariable {
-                Button(action: onAddVariable) {
-                    Text("+ Add variable")
-                        .font(ObserveTypography.captionSemibold)
-                        .foregroundStyle(ObserveColors.accentText)
-                        .frame(
-                            maxWidth: .infinity,
-                            minHeight: DashboardLayoutTokens.minimumTouchTarget,
-                            alignment: .leading
-                        )
+            Button {
+                if let onAddVariable {
+                    onAddVariable()
+                } else {
+                    addNextDefaultVariable()
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Add board variable")
+            } label: {
+                Text("+ Add variable")
+                    .font(ObserveTypography.captionSemibold)
+                    .foregroundStyle(ObserveColors.accentText)
+                    .frame(
+                        maxWidth: .infinity,
+                        minHeight: DashboardLayoutTokens.minimumTouchTarget,
+                        alignment: .leading
+                    )
             }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Add board variable")
         }
         .padding(.horizontal, ObserveSpacing.xs)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("dashboard-palette-variables-footer")
+    }
+
+    private func footerRow(for variable: DashboardVariableDraft) -> some View {
+        let isSelected = session.selection == .variable(variable.id)
+        let summary = variableSummary(variable)
+        return Button {
+            try? session.select(.variable(variable.id))
+            onSelectVariable?(variable.id)
+        } label: {
+            HStack(spacing: ObserveSpacing.xs) {
+                Text("$\(variable.name)")
+                    .font(ObserveTypography.code)
+                    .foregroundStyle(
+                        isSelected ? ObserveColors.accentText : ObserveColors.severityHealthy
+                    )
+                    .lineLimit(1)
+                Spacer(minLength: ObserveSpacing.xs)
+                Text(summary)
+                    .font(ObserveTypography.caption)
+                    .foregroundStyle(ObserveColors.textMuted)
+            }
+            .padding(.horizontal, ObserveSpacing.xs)
+            .padding(.vertical, ObserveSpacing.xxs)
+            .frame(maxWidth: .infinity, minHeight: 32, alignment: .leading)
+            .background(
+                isSelected ? ObserveColors.surfaceSelected : Color.clear,
+                in: RoundedRectangle(cornerRadius: ObserveRadius.sm, style: .continuous)
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Variable \(variable.name), \(summary)")
+        .accessibilityAddTraits(isSelected ? [.isSelected] : [])
     }
 
     private func variableSummary(_ variable: DashboardVariableDraft) -> String {
@@ -89,5 +108,25 @@ public struct DashboardPaletteVariablesFooterView: View {
         }
         let count = variable.values.count
         return count == 1 ? "1 value" : "\(count) values"
+    }
+
+    private func addNextDefaultVariable() {
+        let baseName = nextUniqueVariableName(in: session.draft)
+        if let id = try? session.addVariable(name: baseName, from: .dimension) {
+            try? session.select(.variable(id))
+            onSelectVariable?(id)
+        }
+    }
+
+    private func nextUniqueVariableName(in draft: DashboardDocumentDraft) -> String {
+        let existing = Set(draft.variables.map(\.name))
+        if !existing.contains("env") {
+            return "env"
+        }
+        var suffix = 1
+        while existing.contains("var_\(suffix)") {
+            suffix += 1
+        }
+        return "var_\(suffix)"
     }
 }

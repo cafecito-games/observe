@@ -1,0 +1,209 @@
+// Copyright (c) 2026 Cafecito Games LLC
+// SPDX-License-Identifier: MIT
+
+import Foundation
+import ObserveKit
+import ObserveUI
+import SwiftUI
+
+/// Presents the source-aware board lifecycle modal sheets (New Board, Duplicate, Delete Local,
+/// Reset On call, and Published Delete) from the adaptive iPad shell (`#247`).
+@MainActor
+internal struct ObserveDashboardLifecycleModalsModifier: ViewModifier {
+    let context: ObserveShellContext
+    let router: AppRouter
+    let splitViewVisibility: NavigationSplitViewVisibility
+
+    private var editSceneController: DashboardEditSceneController {
+        context.dashboardSession.editSceneController
+    }
+
+    func body(content: Content) -> some View {
+        content
+            .sheet(
+                item: Binding(
+                    get: { editSceneController.activeModal },
+                    set: { next in
+                        if next == nil {
+                            editSceneController.dismissActiveModal()
+                        }
+                    }
+                )
+            ) { modal in
+                modalView(for: modal)
+            }
+            .sheet(
+                isPresented: Binding(
+                    get: { editSceneController.lifecycleController.publishedDeletePhase != .idle },
+                    set: { presented in
+                        if !presented {
+                            editSceneController.lifecycleController.cancelPendingDelete()
+                        }
+                    }
+                )
+            ) {
+                DashboardPublishedDeleteSheet(
+                    phase: editSceneController.lifecycleController.publishedDeletePhase,
+                    onConfirmDelete: { confirmation in
+                        Task {
+                            let deleted = await editSceneController.lifecycleController
+                                .confirmPublishedDelete(confirmation)
+                            if deleted {
+                                router.reconcileSelectedDashboard(
+                                    against: context.dashboardSession.catalogStore
+                                )
+                            }
+                        }
+                    },
+                    onDismiss: {
+                        editSceneController.lifecycleController.cancelPendingDelete()
+                    }
+                )
+            }
+    }
+
+    @ViewBuilder
+    private func modalView(for modal: DashboardEditSceneModal) -> some View {
+        switch modal {
+        case .createNewBoard:
+            DashboardIdentityFormSheet(
+                mode: .createNew,
+                catalogEntries: context.dashboardSession.catalogStore.entries,
+                onCancel: { editSceneController.dismissActiveModal() },
+                onSubmit: { title, storageName, acknowledgedCollision in
+                    try editSceneController.submitCreateNewBoard(
+                        title: title,
+                        storageName: storageName,
+                        acknowledgedPublishedCollision: acknowledgedCollision,
+                        router: router,
+                        sidebarVisibility: splitViewVisibility
+                    )
+                }
+            )
+        case .duplicateBoard(let sourceEntry):
+            DashboardIdentityFormSheet(
+                mode: .duplicate(sourceEntry: sourceEntry),
+                catalogEntries: context.dashboardSession.catalogStore.entries,
+                onCancel: { editSceneController.dismissActiveModal() },
+                onSubmit: { title, storageName, acknowledgedCollision in
+                    try editSceneController.submitDuplicateBoard(
+                        sourceEntry: sourceEntry,
+                        newTitle: title,
+                        newStorageName: storageName,
+                        acknowledgedPublishedCollision: acknowledgedCollision,
+                        router: router,
+                        sidebarVisibility: splitViewVisibility
+                    )
+                }
+            )
+        case .deleteLocalBoard(let entry):
+            deleteLocalConfirmationView(for: entry)
+        case .resetOnCall(let entry):
+            resetOnCallConfirmationView(for: entry)
+        }
+    }
+
+    private func deleteLocalConfirmationView(for entry: DashboardCatalogEntry) -> some View {
+        NavigationStack {
+            VStack(alignment: .leading, spacing: ObserveSpacing.md) {
+                Label("Delete Local Dashboard?", systemImage: "trash")
+                    .font(ObserveTypography.detailTitle)
+                    .foregroundStyle(ObserveColors.severityCritical)
+                Text(
+                    "Deletes '\(entry.title)' (\(entry.dashboardName)) from this iPad only. "
+                        + "Any published or built-in dashboard with the same name is untouched."
+                )
+                .font(ObserveTypography.body)
+                .foregroundStyle(ObserveColors.textPrimary)
+                Spacer(minLength: 0)
+                Button("Delete from This iPad", role: .destructive) {
+                    try? editSceneController.confirmDeleteLocalBoard(entry: entry, router: router)
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(ObserveColors.severityCritical)
+                .frame(maxWidth: .infinity)
+            }
+            .padding(ObserveSpacing.lg)
+            .background(ObserveColors.backgroundPrimary)
+            .navigationTitle("Delete Local Board")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { editSceneController.dismissActiveModal() }
+                }
+            }
+        }
+    }
+
+    private func resetOnCallConfirmationView(for entry: DashboardCatalogEntry) -> some View {
+        NavigationStack {
+            VStack(alignment: .leading, spacing: ObserveSpacing.md) {
+                Label("Reset On call to Default?", systemImage: "arrow.counterclockwise")
+                    .font(ObserveTypography.detailTitle)
+                    .foregroundStyle(ObserveColors.severityWarning)
+                Text(
+                    "Removes your device-only customization of built-in On call and restores "
+                        + "the shipped layout. Published and ordinary local boards named 'on-call' "
+                        + "will not be touched."
+                )
+                .font(ObserveTypography.body)
+                .foregroundStyle(ObserveColors.textPrimary)
+                Spacer(minLength: 0)
+                Button("Reset to Shipped Default", role: .destructive) {
+                    try? editSceneController.confirmResetOnCallOverride(entry: entry)
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(ObserveColors.severityCritical)
+                .frame(maxWidth: .infinity)
+            }
+            .padding(ObserveSpacing.lg)
+            .background(ObserveColors.backgroundPrimary)
+            .navigationTitle("Reset On call")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { editSceneController.dismissActiveModal() }
+                }
+            }
+        }
+    }
+}
+
+extension ObserveAdaptiveShellContentView {
+    internal func dashboardsDestination(for route: DashboardRoute) -> AnyView {
+        switch route {
+        case .board(let boardID):
+            return screenRegistry.makeDashboardViewer(boardID, context)
+        case .alertDetail(let ruleID, let timeRange):
+            return screenRegistry.makeAlertDetail(ruleID, timeRange, context)
+        }
+    }
+
+    internal func issuesDestination(for route: IssuesRoute) -> AnyView {
+        switch route {
+        case .issueDetail(let groupID, let timeRange):
+            return screenRegistry.makeIssueDetail(groupID, timeRange, context)
+        }
+    }
+
+    internal func logsDestination(for route: LogsRoute) -> AnyView {
+        switch route {
+        case .scoped(let scope):
+            return screenRegistry.makeScopedLogs(scope, context)
+        }
+    }
+
+    internal func metricsDestination(for route: MetricsRoute) -> AnyView {
+        switch route {
+        case .query(let metricName, let timeRange):
+            return screenRegistry.makeMetricsQuery(metricName, timeRange, context)
+        }
+    }
+
+    internal func tracesDestination(for route: TracesRoute) -> AnyView {
+        switch route {
+        case .traceDetail(let traceID, let timeRange):
+            return screenRegistry.makeTraceDetail(traceID, timeRange, context)
+        }
+    }
+}
