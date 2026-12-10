@@ -5,6 +5,7 @@ package storage
 
 import (
 	"database/sql"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -369,6 +370,58 @@ CREATE TABLE IF NOT EXISTS metric_series (
     last_seen_ts    INTEGER NOT NULL
 );
 `
+
+// errPartitionNotReady reports that a day's partition cannot be read yet,
+// either because its schema is still being installed or because the file was
+// pruned. Read paths treat it as a day holding no rows.
+var errPartitionNotReady = errors.New("partition not ready")
+
+// installPartitionSchema creates the partition's tables, indexes and triggers
+// in a single transaction.
+//
+// SQLite makes schema changes transactional, and the atomicity matters here
+// rather than only the tidiness: openWriterDB creates the partition file before
+// this runs, so a concurrent query can open that file, and executing the script
+// statement by statement would let the query observe a schema built only part
+// of the way. That surfaced as queries failing with "no such table: logs_fts"
+// while "logs", created earlier in the same script, already existed. Committing
+// the script as a unit means a reader sees either no tables at all, which it
+// now treats as an empty day, or all of them.
+func installPartitionSchema(db *sql.DB) error {
+	tx, err := db.Begin()
+	if err != nil {
+		return fmt.Errorf("begin partition schema transaction: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	if _, err := tx.Exec(partitionSchemaSQL); err != nil {
+		return fmt.Errorf("execute partition schema: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit partition schema: %w", err)
+	}
+	return nil
+}
+
+// partitionSchemaInstalled reports whether a partition holds any table yet.
+//
+// The test is deliberately "any table" rather than a named one. openWriterDB
+// creates the file with no tables at all, and installPartitionSchema commits
+// the whole script at once, so for a partition this code created the two states
+// a reader can observe are empty and complete. Naming a table instead would
+// also have to hold for partitions written by older versions, which do not
+// necessarily contain it: a partition that only ever received events has no
+// logs table, and treating it as unready would hide its events.
+func partitionSchemaInstalled(db *sql.DB) (bool, error) {
+	var present int
+	err := db.QueryRow(
+		`SELECT COUNT(*) FROM sqlite_schema WHERE type = 'table' LIMIT 1`,
+	).Scan(&present)
+	if err != nil {
+		return false, fmt.Errorf("probe partition schema: %w", err)
+	}
+	return present > 0, nil
+}
 
 func sqliteFileDSN(path string, queryParams []string) string {
 	slashPath := filepath.ToSlash(path)

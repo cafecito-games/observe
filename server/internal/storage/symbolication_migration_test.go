@@ -145,15 +145,20 @@ func TestNewPartitionInitializationRefreshesPrematureReader(t *testing.T) {
 
 	// Reproduce the creation window where a query notices the SQLite file after
 	// openWriterDB creates it but before getOrOpenWritePartition installs the
-	// schema. The cached reader therefore initially treats it as a legacy
-	// partition without symbolication columns.
+	// schema. The reader is refused rather than caching a handle that probed
+	// its schema capabilities against an empty database and would keep the
+	// wrong answer for the handle's lifetime.
 	emptyDB, err := openWriterDB(store.partitionPath(day))
 	require.NoError(t, err)
 	require.NoError(t, emptyDB.Close())
 
-	prematureReader, err := store.getOrOpenReadPartition(day)
-	require.NoError(t, err)
-	require.False(t, prematureReader.hasSymbolicationCols)
+	_, err = store.getOrOpenReadPartition(day)
+	require.ErrorIs(t, err, errPartitionNotReady)
+
+	store.partReadMu.Lock()
+	_, cached := store.readDBs[day]
+	store.partReadMu.Unlock()
+	require.False(t, cached, "a partition without its schema must not be cached as a reader")
 
 	require.NoError(t, store.Ingest(context.Background(), &model.DecodedEnvelope{
 		ProjectID: "1",
