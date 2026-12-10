@@ -12,6 +12,7 @@ import SwiftUI
 @MainActor
 public struct DashboardBoardHostView: View {
     @Environment(\.openURL) private var openURL
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
     public let boardID: DashboardCatalogID
     private let context: ObserveShellContext
@@ -21,7 +22,7 @@ public struct DashboardBoardHostView: View {
     public init(
         boardID: DashboardCatalogID,
         context: ObserveShellContext,
-        rendererRegistry: DashboardWidgetRendererRegistry = .empty,
+        rendererRegistry: DashboardWidgetRendererRegistry = .default,
         onEnterGlance: (@MainActor (DashboardStore) -> Void)? = nil
     ) {
         self.boardID = boardID
@@ -32,6 +33,8 @@ public struct DashboardBoardHostView: View {
 
     public var body: some View {
         let store = context.dashboardSession.boardStore(for: boardID)
+        let widthMode = DashboardLayoutWidthMode.resolve(horizontalSizeClass: horizontalSizeClass)
+        let glanceController = context.dashboardSession.glanceController
         let navigation = DashboardNavigationActions(
             router: context.router,
             openExternalURL: { url in
@@ -44,13 +47,32 @@ public struct DashboardBoardHostView: View {
             serverURL: context.activeServer.baseURL,
             rendererRegistry: rendererRegistry,
             navigation: navigation,
-            onEnterGlance: makeGlanceAction(for: store),
+            onEnterGlance: makeGlanceAction(for: store, widthMode: widthMode),
             onReenroll: { error in
                 context.handleReenrollmentRequired(for: error)
             }
         )
         .navigationTitle(navigationTitle(for: store))
         .navigationBarTitleDisplayMode(.inline)
+        .alert(
+            "Unable to start Glance mode",
+            isPresented: Binding(
+                get: { glanceController.entryRefusalError != nil },
+                set: { presented in
+                    if !presented {
+                        glanceController.clearEntryRefusalError()
+                    }
+                }
+            ),
+            actions: {
+                Button("OK", role: .cancel) {
+                    glanceController.clearEntryRefusalError()
+                }
+            },
+            message: {
+                Text(glanceController.entryRefusalError?.localizedDescription ?? "")
+            }
+        )
         .task {
             await context.dashboardSession.loadCatalogIfNeeded()
         }
@@ -59,12 +81,21 @@ public struct DashboardBoardHostView: View {
         }
     }
 
-    private func makeGlanceAction(for store: DashboardStore) -> (() -> Void)? {
-        guard let onEnterGlance else {
+    private func makeGlanceAction(
+        for store: DashboardStore,
+        widthMode: DashboardLayoutWidthMode
+    ) -> (() -> Void)? {
+        guard widthMode == .regular else {
             return nil
         }
+        if let onEnterGlance {
+            return {
+                onEnterGlance(store)
+            }
+        }
+        let glanceController = context.dashboardSession.glanceController
         return {
-            onEnterGlance(store)
+            _ = glanceController.enter(store: store, widthMode: widthMode)
         }
     }
 

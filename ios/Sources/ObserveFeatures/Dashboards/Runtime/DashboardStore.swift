@@ -37,6 +37,7 @@ public final class DashboardStore {
 
     public internal(set) var viewerState: DashboardViewerState
     public internal(set) var glanceVisibleSectionIDs: Set<String>?
+    public internal(set) var requiresAlertsEvidence: Bool = false
     public internal(set) var refreshPolicy: DashboardRefreshPolicy = .normal
 
     public internal(set) var plan: DashboardQueryPlan?
@@ -81,6 +82,10 @@ public final class DashboardStore {
     @ObservationIgnored internal var activeStreamStates: [CanonicalLogStreamRequest: StreamRuntimeState] = [:]
     @ObservationIgnored internal var excessStreamKeys: Set<CanonicalLogStreamRequest> = []
     @ObservationIgnored internal var visibleIssueGroupFilter: Set<String>?
+    @ObservationIgnored internal var isViewerVisible: Bool = false
+    @ObservationIgnored internal var isGlanceVisible: Bool = false
+    @ObservationIgnored internal var onBoardSwitchObserver: (@MainActor () -> Void)?
+    @ObservationIgnored internal var onReenrollmentObserver: (@MainActor (ObserveError) -> Void)?
 
     public init(
         boardID: DashboardCatalogID,

@@ -111,11 +111,11 @@ public struct DashboardWidgetCardShell<Content: View>: View {
         HStack(alignment: .firstTextBaseline, spacing: ObserveSpacing.sm) {
             VStack(alignment: .leading, spacing: ObserveSpacing.xxs) {
                 Text(title)
-                    .font(presentationMode == .glance ? ObserveTypography.statValue : ObserveTypography.cardTitle)
+                    .font(presentationMode == .glance ? DashboardGlanceTokens.cardTitle : ObserveTypography.cardTitle)
                     .foregroundStyle(titleColor)
                     .fixedSize(horizontal: false, vertical: true)
 
-                if let subtitle, !subtitle.isEmpty {
+                if presentationMode == .viewer, let subtitle, !subtitle.isEmpty {
                     Text(subtitle)
                         .font(ObserveTypography.codeCompact)
                         .foregroundStyle(ObserveColors.textTertiary)
@@ -129,7 +129,7 @@ public struct DashboardWidgetCardShell<Content: View>: View {
                 statusBadge(headerStatus)
             }
 
-            if onTap != nil {
+            if presentationMode == .viewer && onTap != nil {
                 Image(systemName: "chevron.right")
                     .font(ObserveTypography.captionSemibold)
                     .foregroundStyle(ObserveColors.textTertiary)

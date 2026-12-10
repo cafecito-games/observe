@@ -26,6 +26,7 @@ public typealias DashboardAlertIndicatorResolverClosure =
 public final class DashboardSessionController {
     public let serverProfileID: String
     public let catalogStore: DashboardCatalogStore
+    public let glanceController: DashboardGlanceController
     public private(set) var alertsEvidenceState: Loadable<AlertsSnapshot> = .idle
     public private(set) var isDisposed: Bool = false
 
@@ -53,12 +54,14 @@ public final class DashboardSessionController {
         alertHistoryLimit: Int? = AlertsStore.defaultHistoryLimit,
         indicatorResolver: @escaping DashboardAlertIndicatorResolverClosure =
             DashboardBoardAlertIndicatorResolver.resolve(entry:alertsState:viewerState:metricDiscovery:),
+        glanceController: DashboardGlanceController? = nil,
         onReenrollmentRequired: (@MainActor (ObserveError) -> Void)? = nil
     ) {
         self.serverProfileID = serverProfileID
         self.services = services
         self.alertHistoryLimit = alertHistoryLimit
         self.indicatorResolver = indicatorResolver
+        self.glanceController = glanceController ?? DashboardGlanceController()
         self.onReenrollmentRequired = onReenrollmentRequired
         self.catalogStore = DashboardCatalogStore(
             serverProfileID: serverProfileID,
@@ -129,6 +132,9 @@ public final class DashboardSessionController {
             id != selectedBoardID && !validIDs.contains(id)
         }
         for staleID in staleIDs {
+            if glanceController.activeBoardID == staleID {
+                glanceController.exit(reason: .boardSwitch)
+            }
             if let removed = boardStores.removeValue(forKey: staleID) {
                 removed.onDisappear()
             }
@@ -198,6 +204,7 @@ public final class DashboardSessionController {
             return
         }
         isDisposed = true
+        glanceController.exit(reason: .serverSwitch)
         alertsGeneration &+= 1
         activeAlertsTask?.cancel()
         activeAlertsTask = nil

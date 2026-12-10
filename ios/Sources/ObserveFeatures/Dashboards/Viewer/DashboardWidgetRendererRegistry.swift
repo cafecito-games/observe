@@ -233,4 +233,19 @@ public struct DashboardWidgetRendererRegistry {
         }
         return combined
     }
+
+    /// Returns the complete Stage 3 widget renderer registry combining all metric, operational,
+    /// and telemetry widget renderers (including explicit server-support placeholders).
+    public static func allWidgets() -> DashboardWidgetRendererRegistry {
+        combining([
+            .metricWidgets(),
+            .operationalWidgets(),
+            .telemetryWidgets(),
+        ])
+    }
+
+    /// Default live renderer registry wired into the dashboard shell and Glance presentation.
+    public static var `default`: DashboardWidgetRendererRegistry {
+        allWidgets()
+    }
 }

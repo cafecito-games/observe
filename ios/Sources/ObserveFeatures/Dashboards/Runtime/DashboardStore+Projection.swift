@@ -20,7 +20,13 @@ extension DashboardStore {
         let streamPartition = partitionStreamRequests(in: newPlan)
         excessStreamKeys = streamPartition.excess
 
-        let allowedRequests = newPlan.requests.filter { isAllowedRequestKey($0) }
+        var allowedRequests = newPlan.requests.filter { isAllowedRequestKey($0) }
+        if requiresAlertsEvidence {
+            let alertsKey = DashboardRequestKey.alerts(CanonicalAlertRequest())
+            if !allowedRequests.contains(alertsKey) {
+                allowedRequests.append(alertsKey)
+            }
+        }
         var nextRequestStates: [DashboardRequestKey: DashboardRequestEntryState] = [:]
         nextRequestStates.reserveCapacity(allowedRequests.count)
         for key in allowedRequests {

@@ -144,6 +144,8 @@ public struct DashboardViewerView: View {
 /// chromeless Glance mode so both presentations share one layout and widget host pipeline.
 @MainActor
 public struct DashboardBoardSectionsView: View {
+    @Environment(\.dashboardPresentationMode) private var presentationMode
+
     public let layout: DashboardResolvedBoardLayout
     public let document: DashboardDocument
     public let store: DashboardStore
@@ -181,7 +183,7 @@ public struct DashboardBoardSectionsView: View {
                 subtitle: "This dashboard does not define any visible sections."
             )
         } else {
-            VStack(alignment: .leading, spacing: DashboardLayoutTokens.sectionSpacing) {
+            VStack(alignment: .leading, spacing: DashboardLayoutTokens.sectionSpacing(for: presentationMode)) {
                 ForEach(layout.sections) { section in
                     DashboardSectionView(
                         section: section,

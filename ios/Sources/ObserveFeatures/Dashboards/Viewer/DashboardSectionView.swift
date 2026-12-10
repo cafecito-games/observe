@@ -61,7 +61,7 @@ internal struct DashboardSectionView: View {
     var body: some View {
         let headerPresentation = DashboardSectionHeaderPresentation.make(from: section)
 
-        VStack(alignment: .leading, spacing: DashboardLayoutTokens.rowSpacing) {
+        VStack(alignment: .leading, spacing: DashboardLayoutTokens.rowSpacing(for: presentationMode)) {
             sectionHeader(presentation: headerPresentation)
 
             if section.isExpanded {
@@ -128,20 +128,28 @@ internal struct DashboardSectionView: View {
             }
 
             Text(presentation.title.uppercased())
-                .font(ObserveTypography.sectionHeader)
+                .font(
+                    presentationMode == .glance
+                        ? DashboardGlanceTokens.sectionHeader
+                        : ObserveTypography.sectionHeader
+                )
                 .tracking(ObserveTypography.sectionHeaderTracking)
-                .foregroundStyle(ObserveColors.textTertiary)
+                .foregroundStyle(
+                    presentationMode == .glance ? ObserveColors.textSecondary : ObserveColors.textTertiary
+                )
                 .fixedSize(horizontal: false, vertical: true)
 
             Spacer(minLength: ObserveSpacing.sm)
 
-            Text(
-                presentation.isExpanded
-                    ? presentation.widgetCountLabel
-                    : "\(presentation.widgetCountLabel) · collapsed"
-            )
-            .font(ObserveTypography.caption)
-            .foregroundStyle(ObserveColors.textMuted)
+            if presentationMode == .viewer {
+                Text(
+                    presentation.isExpanded
+                        ? presentation.widgetCountLabel
+                        : "\(presentation.widgetCountLabel) · collapsed"
+                )
+                .font(ObserveTypography.caption)
+                .foregroundStyle(ObserveColors.textMuted)
+            }
         }
         .frame(maxWidth: .infinity, minHeight: DashboardLayoutTokens.minimumTouchTarget, alignment: .leading)
         .contentShape(Rectangle())
@@ -158,7 +166,7 @@ internal struct DashboardSectionView: View {
         case .regular:
             DashboardRowGridLayout(
                 columnCount: DashboardLayoutTokens.columnCount,
-                columnSpacing: DashboardLayoutTokens.columnSpacing,
+                columnSpacing: DashboardLayoutTokens.columnSpacing(for: presentationMode),
                 minimumRowHeight: minimumHeight
             ) {
                 ForEach(row.slots) { slot in

@@ -23,7 +23,7 @@ public struct StatWidgetView: View {
         MetricWidgetOutcomeView(outcome: outcome, emptySystemImage: "number") { model in
             VStack(alignment: .leading, spacing: ObserveSpacing.sm) {
                 Text(model.formattedValue)
-                    .font(presentationMode == .glance ? ObserveTypography.detailTitle : ObserveTypography.metricHero)
+                    .font(presentationMode == .glance ? DashboardGlanceTokens.metricHero : ObserveTypography.metricHero)
                     .foregroundStyle(valueColor(for: model.severity))
                     .lineLimit(1)
                     .minimumScaleFactor(0.7)
