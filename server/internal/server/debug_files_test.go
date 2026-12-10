@@ -14,6 +14,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"sync"
@@ -269,6 +271,7 @@ func TestDebugFileUploadKeysAreWriteOnlyAndProjectScoped(t *testing.T) {
 		adminToken   = "debug-admin-token"
 		clientUpload = "client-upload-key"
 		serverUpload = "server-upload-key"
+		sharedUpload = "shared-upload-key"
 	)
 	cfg := &config.Config{
 		Server: config.ServerConfig{
@@ -281,8 +284,8 @@ func TestDebugFileUploadKeysAreWriteOnlyAndProjectScoped(t *testing.T) {
 			RetentionDays: 14,
 		},
 		Projects: []config.ProjectConfig{
-			{ID: "1", Slug: "game-client", PublicKeys: []string{"client-ingest"}, UploadKeys: []string{clientUpload}},
-			{ID: "2", Slug: "game-server", PublicKeys: []string{"server-ingest"}, UploadKeys: []string{serverUpload}},
+			{ID: "1", Slug: "game-client", PublicKeys: []string{"client-ingest"}, UploadKeys: []string{clientUpload, sharedUpload}},
+			{ID: "2", Slug: "game-server", PublicKeys: []string{"server-ingest"}, UploadKeys: []string{serverUpload, sharedUpload}},
 		},
 	}
 
@@ -351,6 +354,43 @@ func TestDebugFileUploadKeysAreWriteOnlyAndProjectScoped(t *testing.T) {
 		handler.ServeHTTP(rec, request)
 		assert.Contains(t, []int{http.StatusUnauthorized, http.StatusForbidden}, rec.Code, request.URL.Path)
 	}
+
+	// Existing debug IDs are authorized against their authoritative stored project,
+	// not only the caller-controlled project query parameter. This check must use
+	// metadata even when the symcache file itself is missing.
+	sharedIDBytes := [16]byte{0xb1, 0xb2, 0xb3, 0xb4, 0xb5, 0xb6, 0xb7, 0xb8, 0xb9, 0xba, 0xbb, 0xbc, 0xbd, 0xbe, 0xbf, 0xc0}
+	sharedID, sharedSymcache := buildTestSymcache(t, sharedIDBytes)
+	sharedParams := url.Values{
+		"project":         {"game-server"},
+		"object_name":     {"shared.dSYM"},
+		"original_sha256": {"dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"},
+		"original_size":   {"8192"},
+	}
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, uploadSymcacheRequest(sharedID, sharedParams, bytes.NewReader(sharedSymcache), queryToken))
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+
+	claimParams := sharedParams
+	claimParams.Set("project", "game-client")
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, uploadSymcacheRequest(sharedID, claimParams, bytes.NewReader(sharedSymcache), clientUpload))
+	assert.Equal(t, http.StatusForbidden, rec.Code)
+	assert.NotContains(t, rec.Body.String(), "game-server")
+
+	stored, err := store.GetDebugFile(context.Background(), sharedID)
+	require.NoError(t, err)
+	require.NoError(t, os.Remove(filepath.Join(cfg.Storage.DataDir, filepath.FromSlash(stored.SymcacheRelPath))))
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, uploadSymcacheRequest(sharedID, claimParams, bytes.NewReader(sharedSymcache), clientUpload))
+	assert.Equal(t, http.StatusForbidden, rec.Code, "metadata scope must still apply when the symcache file is missing")
+
+	// A credential deliberately assigned to both projects retains shared-build reuse.
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, uploadSymcacheRequest(sharedID, claimParams, bytes.NewReader(sharedSymcache), sharedUpload))
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	var sharedResponse uploadDebugFileSymcacheResponse
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &sharedResponse))
+	assert.Equal(t, "2", sharedResponse.DebugFile.ProjectID)
 }
 
 func TestDebugFileUploadAuthDoesNotInheritAnonymousQueryMode(t *testing.T) {

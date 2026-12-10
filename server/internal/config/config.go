@@ -314,6 +314,8 @@ type ProjectConfig struct {
 	StripIP        *bool           `yaml:"strip_ip"`
 	AllowedOrigins []string        `yaml:"allowed_origins"`
 	RateLimits     RateLimitConfig `yaml:"rate_limits"`
+
+	unresolvedUploadKeyEnvs []string
 }
 
 // ShouldStripIP reports whether IP scrubbing is enabled for the project (default true).
@@ -717,8 +719,18 @@ func (c *Config) applyDefaults(lookupEnv func(string) string) {
 				normalizedUploadKeys = append(normalizedUploadKeys, trimmed)
 			}
 		}
-		for _, envName := range project.UploadKeysEnv {
-			if value := strings.TrimSpace(lookupEnv(strings.TrimSpace(envName))); value != "" && !slices.Contains(normalizedUploadKeys, value) {
+		project.unresolvedUploadKeyEnvs = nil
+		for _, rawEnvName := range project.UploadKeysEnv {
+			envName := strings.TrimSpace(rawEnvName)
+			if envName == "" {
+				continue
+			}
+			value := strings.TrimSpace(lookupEnv(envName))
+			if value == "" {
+				project.unresolvedUploadKeyEnvs = append(project.unresolvedUploadKeyEnvs, envName)
+				continue
+			}
+			if !slices.Contains(normalizedUploadKeys, value) {
 				normalizedUploadKeys = append(normalizedUploadKeys, value)
 			}
 		}
@@ -892,16 +904,13 @@ func (c *Config) Validate() error {
 			}
 		}
 
-		if len(project.UploadKeys) == 0 && len(project.UploadKeysEnv) > 0 {
-			var envNames []string
-			for _, envName := range project.UploadKeysEnv {
-				if trimmed := strings.TrimSpace(envName); trimmed != "" {
-					envNames = append(envNames, trimmed)
-				}
+		for envIndex, envName := range project.UploadKeysEnv {
+			if strings.TrimSpace(envName) == "" {
+				errs = append(errs, fmt.Errorf("projects[%d] (%s): upload_keys_env[%d] must name a non-empty environment variable", index, project.ID, envIndex))
 			}
-			if len(envNames) > 0 {
-				errs = append(errs, fmt.Errorf("projects[%d] (%s): at least one upload key is required (upload_keys_env %s unset or empty)", index, project.ID, strings.Join(envNames, ", ")))
-			}
+		}
+		for _, envName := range project.unresolvedUploadKeyEnvs {
+			errs = append(errs, fmt.Errorf("projects[%d] (%s): upload_keys_env names %s, which is unset or empty", index, project.ID, envName))
 		}
 		for _, key := range project.UploadKeys {
 			if key == queryToken {

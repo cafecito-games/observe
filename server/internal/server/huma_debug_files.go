@@ -303,6 +303,14 @@ func hasScopedDebugFileUploadCredential(ctx context.Context) bool {
 	return scoped
 }
 
+func scopedDebugFileUploadProjectIDs(ctx context.Context) []string {
+	scope, scoped := ctx.Value(debugFileUploadScopeContextKey{}).(debugFileUploadScope)
+	if !scoped {
+		return nil
+	}
+	return slices.Clone(scope.projectIDs)
+}
+
 func requireDebugFileUploadProject(ctx context.Context, projectID string) error {
 	if debugFileUploadProjectAllowed(ctx, projectID) {
 		return nil
@@ -360,6 +368,14 @@ func (s *Server) humaUploadDebugFileSymcache(ctx context.Context, input *uploadD
 	if err := requireDebugFileUploadProject(ctx, project.ID); err != nil {
 		return nil, err
 	}
+	allowedExistingProjects := scopedDebugFileUploadProjectIDs(ctx)
+	existing, err := s.difstore.GetMetadata(ctx, input.DebugID)
+	switch {
+	case err == nil && allowedExistingProjects != nil && !slices.Contains(allowedExistingProjects, existing.ProjectID):
+		return nil, huma.Error403Forbidden("debug file upload credential is not authorized for this debug file")
+	case err != nil && !errors.Is(err, difstore.ErrNotFound):
+		return nil, huma.Error500InternalServerError(err.Error())
+	}
 
 	originalSize, err := parseRequiredNonNegativeInt64(input.OriginalSize.Raw, "original_size")
 	if err != nil {
@@ -367,15 +383,16 @@ func (s *Server) humaUploadDebugFileSymcache(ctx context.Context, input *uploadD
 	}
 
 	putRes, err := s.difstore.Put(ctx, difstore.PutRequest{
-		ProjectID:      project.ID,
-		DebugID:        input.DebugID,
-		CodeID:         strings.TrimSpace(input.CodeID),
-		ObjectKind:     strings.TrimSpace(input.ObjectKind),
-		Arch:           strings.TrimSpace(input.Arch),
-		ObjectName:     strings.TrimSpace(input.ObjectName),
-		Release:        strings.TrimSpace(input.Release),
-		OriginalSize:   originalSize,
-		OriginalSHA256: strings.TrimSpace(input.OriginalSHA256),
+		ProjectID:                 project.ID,
+		DebugID:                   input.DebugID,
+		CodeID:                    strings.TrimSpace(input.CodeID),
+		ObjectKind:                strings.TrimSpace(input.ObjectKind),
+		Arch:                      strings.TrimSpace(input.Arch),
+		ObjectName:                strings.TrimSpace(input.ObjectName),
+		Release:                   strings.TrimSpace(input.Release),
+		OriginalSize:              originalSize,
+		OriginalSHA256:            strings.TrimSpace(input.OriginalSHA256),
+		AllowedExistingProjectIDs: allowedExistingProjects,
 	}, input.reader)
 	if err != nil {
 		switch {
@@ -388,6 +405,8 @@ func (s *Server) humaUploadDebugFileSymcache(ctx context.Context, input *uploadD
 		case errors.Is(err, difstore.ErrConflict),
 			errors.Is(err, difstore.ErrUnsupportedVersion):
 			return nil, huma.Error409Conflict(err.Error())
+		case errors.Is(err, difstore.ErrExistingProjectScope):
+			return nil, huma.Error403Forbidden("debug file upload credential is not authorized for this debug file")
 		default:
 			return nil, huma.Error500InternalServerError(err.Error())
 		}
