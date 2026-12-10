@@ -1,0 +1,217 @@
+// Copyright (c) 2026 Cafecito Games LLC
+// SPDX-License-Identifier: MIT
+
+import Foundation
+import ObserveKit
+
+/// Table-driven widget field inspector and clearer keeping transition cyclomatic complexity flat.
+internal enum DashboardWidgetFieldCodec: Sendable {
+    private struct FieldBinding: Sendable {
+        let field: DashboardWidgetField
+        let isPopulated: @Sendable (DashboardWidgetDraft) -> Bool
+        let clear: @Sendable (inout DashboardKnownWidgetMutation) -> Void
+    }
+
+    private static let bindings: [FieldBinding] =
+        headerAndQueryBindings + visualizationBindings + operationalAndNoteBindings
+
+    static func populatedKnownFields(in widget: DashboardWidgetDraft) -> [DashboardWidgetField] {
+        bindings.compactMap { binding in
+            binding.isPopulated(widget) ? binding.field : nil
+        }
+    }
+
+    static func clearDisallowedFields(
+        in mutation: inout DashboardKnownWidgetMutation,
+        keeping allowed: Set<DashboardWidgetField>
+    ) {
+        for binding in bindings where !allowed.contains(binding.field) {
+            binding.clear(&mutation)
+        }
+    }
+
+    static func rebuildWidget(
+        _ existing: DashboardWidgetDraft,
+        targetDescriptor: DashboardWidgetDescriptor,
+        unknownFieldsPolicy: DashboardUnknownFieldsTransitionPolicy,
+        queries: [DashboardNamedQueryDraft]
+    ) -> DashboardWidgetDraft {
+        let targetType = targetDescriptor.widgetType
+        var rawObject: [String: JSONValue] =
+            unknownFieldsPolicy == .preserveUnknown ? existing.rawObject : [:]
+        if unknownFieldsPolicy == .discardUnknown {
+            for key in DashboardEditKnownKeys.widget {
+                if let value = existing.rawObject[key] {
+                    rawObject[key] = value
+                }
+            }
+        }
+        rawObject["type"] = .string(targetType.rawValue)
+
+        let base = copyDraft(existing, targetType: targetType, rawObject: rawObject)
+        var mutation = DashboardKnownWidgetMutation(draft: base)
+        clearDisallowedFields(in: &mutation, keeping: targetDescriptor.allSupportedFields)
+        sanitizeTargetSemantics(
+            in: &mutation,
+            targetDescriptor: targetDescriptor,
+            queries: queries
+        )
+        return mutation.draft
+    }
+
+    private static func copyDraft(
+        _ existing: DashboardWidgetDraft,
+        targetType: DashboardWidgetType,
+        rawObject: [String: JSONValue]
+    ) -> DashboardWidgetDraft {
+        DashboardWidgetDraft(
+            id: existing.id,
+            kind: .known(targetType),
+            title: existing.title,
+            span: existing.span,
+            project: existing.project,
+            range: existing.range,
+            query: existing.query,
+            formula: existing.formula,
+            source: existing.source,
+            metric: existing.metric,
+            whereFilters: existing.whereFilters,
+            groupBy: existing.groupBy,
+            top: existing.top,
+            aggregation: existing.aggregation,
+            aggregationOrder: existing.aggregationOrder,
+            aggregations: existing.aggregations,
+            step: existing.step,
+            unit: existing.unit,
+            compare: existing.compare,
+            sparkline: existing.sparkline,
+            colourBy: existing.colourBy,
+            threshold: existing.threshold,
+            of: existing.of,
+            ruleset: existing.ruleset,
+            states: existing.states,
+            levels: existing.levels,
+            search: existing.search,
+            status: existing.status,
+            level: existing.level,
+            orderBy: existing.orderBy,
+            service: existing.service,
+            operation: existing.operation,
+            name: existing.name,
+            minimumDurationMilliseconds: existing.minimumDurationMilliseconds,
+            release: existing.release,
+            environment: existing.environment,
+            limit: existing.limit,
+            markdown: existing.markdown,
+            rawObject: rawObject
+        )
+    }
+
+    private static func sanitizeTargetSemantics(
+        in mutation: inout DashboardKnownWidgetMutation,
+        targetDescriptor: DashboardWidgetDescriptor,
+        queries: [DashboardNamedQueryDraft]
+    ) {
+        if let agg = mutation.widget.aggregation {
+            let allowedAggs = targetDescriptor.aggregationPolicy.allowedSingleAggregations
+            if !allowedAggs.contains(agg) {
+                mutation.setAggregation(nil)
+            }
+        }
+        if let queryName = mutation.widget.query {
+            let namedQuery = queries.first { $0.name == queryName }
+            if let namedQuery, !targetDescriptor.namedQueryFilter.accepts(namedQuery) {
+                mutation.setQuery(nil)
+            }
+        }
+        if let source = mutation.widget.source {
+            let sourceMode: DashboardWidgetInputMode = source == .logs ? .inlineLogs : .inlineMetrics
+            if !targetDescriptor.supportedInputModes.contains(sourceMode) {
+                mutation.setSource(nil)
+            }
+        }
+        if targetDescriptor.widgetType == .note {
+            let trimmed = mutation.widget.markdown?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            if trimmed.isEmpty {
+                mutation.setMarkdown(DashboardEditSession.starterNoteMarkdown)
+            }
+        }
+    }
+
+    private static let headerAndQueryBindings: [FieldBinding] = [
+        FieldBinding(field: .title, isPopulated: { $0.title != nil }, clear: { $0.setTitle(nil) }),
+        FieldBinding(field: .span, isPopulated: { $0.span != nil }, clear: { _ = try? $0.setSpan(nil) }),
+        FieldBinding(field: .project, isPopulated: { $0.project != nil }, clear: { $0.setProject(nil) }),
+        FieldBinding(field: .range, isPopulated: { $0.range != nil }, clear: { $0.setRange(nil) }),
+        FieldBinding(field: .query, isPopulated: { $0.query != nil }, clear: { $0.setQuery(nil) }),
+        FieldBinding(field: .formula, isPopulated: { $0.formula != nil }, clear: { $0.setFormula(nil) }),
+        FieldBinding(field: .source, isPopulated: { $0.source != nil }, clear: { $0.setSource(nil) }),
+        FieldBinding(field: .metric, isPopulated: { $0.metric != nil }, clear: { $0.setMetric(nil) }),
+        FieldBinding(
+            field: .whereFilters,
+            isPopulated: { !$0.whereFilters.isEmpty },
+            clear: { $0.setWhereFilters([:]) }
+        ),
+        FieldBinding(field: .groupBy, isPopulated: { !$0.groupBy.isEmpty }, clear: { $0.setGroupBy([]) }),
+        FieldBinding(field: .top, isPopulated: { $0.top != nil }, clear: { _ = try? $0.setTop(nil) }),
+    ]
+
+    private static let visualizationBindings: [FieldBinding] = [
+        FieldBinding(
+            field: .aggregation,
+            isPopulated: { $0.aggregation != nil },
+            clear: { $0.setAggregation(nil) }
+        ),
+        FieldBinding(
+            field: .aggregationOrder,
+            isPopulated: { $0.aggregationOrder != nil },
+            clear: { $0.setAggregationOrder(nil) }
+        ),
+        FieldBinding(
+            field: .aggregations,
+            isPopulated: { !$0.aggregations.isEmpty },
+            clear: { $0.setAggregations([]) }
+        ),
+        FieldBinding(field: .step, isPopulated: { $0.step != nil }, clear: { $0.setStep(nil) }),
+        FieldBinding(field: .unit, isPopulated: { $0.unit != nil }, clear: { $0.setUnit(nil) }),
+        FieldBinding(field: .compare, isPopulated: { $0.compare != nil }, clear: { $0.setCompare(nil) }),
+        FieldBinding(field: .sparkline, isPopulated: { $0.sparkline }, clear: { $0.setSparkline(false) }),
+        FieldBinding(
+            field: .colourBy,
+            isPopulated: { $0.colourBy != nil },
+            clear: { _ = try? $0.setColourBy(nil) }
+        ),
+        FieldBinding(
+            field: .threshold,
+            isPopulated: { $0.threshold != nil },
+            clear: { _ = try? $0.setThreshold(nil) }
+        ),
+        FieldBinding(field: .of, isPopulated: { $0.of != nil }, clear: { _ = try? $0.setOf(nil) }),
+    ]
+
+    private static let operationalAndNoteBindings: [FieldBinding] = [
+        FieldBinding(field: .ruleset, isPopulated: { $0.ruleset != nil }, clear: { $0.setRuleset(nil) }),
+        FieldBinding(field: .states, isPopulated: { !$0.states.isEmpty }, clear: { $0.setStates([]) }),
+        FieldBinding(field: .levels, isPopulated: { !$0.levels.isEmpty }, clear: { $0.setLevels([]) }),
+        FieldBinding(field: .search, isPopulated: { $0.search != nil }, clear: { $0.setSearch(nil) }),
+        FieldBinding(field: .status, isPopulated: { $0.status != nil }, clear: { $0.setStatus(nil) }),
+        FieldBinding(field: .level, isPopulated: { $0.level != nil }, clear: { $0.setLevel(nil) }),
+        FieldBinding(field: .orderBy, isPopulated: { $0.orderBy != nil }, clear: { $0.setOrderBy(nil) }),
+        FieldBinding(field: .service, isPopulated: { $0.service != nil }, clear: { $0.setService(nil) }),
+        FieldBinding(field: .operation, isPopulated: { $0.operation != nil }, clear: { $0.setOperation(nil) }),
+        FieldBinding(field: .name, isPopulated: { $0.name != nil }, clear: { $0.setName(nil) }),
+        FieldBinding(
+            field: .minimumDurationMilliseconds,
+            isPopulated: { $0.minimumDurationMilliseconds != nil },
+            clear: { _ = try? $0.setMinimumDurationMilliseconds(nil) }
+        ),
+        FieldBinding(field: .release, isPopulated: { $0.release != nil }, clear: { $0.setRelease(nil) }),
+        FieldBinding(
+            field: .environment,
+            isPopulated: { $0.environment != nil },
+            clear: { $0.setEnvironment(nil) }
+        ),
+        FieldBinding(field: .limit, isPopulated: { $0.limit != nil }, clear: { _ = try? $0.setLimit(nil) }),
+        FieldBinding(field: .markdown, isPopulated: { $0.markdown != nil }, clear: { $0.setMarkdown(nil) }),
+    ]
+}
