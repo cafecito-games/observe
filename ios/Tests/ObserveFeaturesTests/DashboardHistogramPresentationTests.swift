@@ -295,6 +295,28 @@ extension DashboardHistogramPresentationTests {
         #expect(model.accessibilitySummary.contains("estimated p50 5 ms"))
     }
 
+    @Test("Quantile boundary before empty gap and later point mass avoids floating-point drift")
+    func quantileBoundaryBeforeEmptyGapAndPointMassIsExact() {
+        let buckets = [
+            MetricDistributionBucket(lower: 0, upper: 0.1, count: 1),
+            MetricDistributionBucket(lower: 0, upper: 1.3, count: 3),
+            MetricDistributionBucket(lower: 2.3, upper: 2.3, count: 4),
+        ]
+        let p50 = HistogramWidgetPresentationBuilder.estimateQuantile(
+            0.50, from: buckets, totalCount: 8, minValue: 0, maxValue: 2.3
+        )
+        #expect(abs((p50 ?? -1) - 1.3) < 1e-9)
+
+        let ulpBoundaryBuckets = [
+            MetricDistributionBucket(lower: 0, upper: 10, count: 14),
+            MetricDistributionBucket(lower: 20, upper: 20, count: 86),
+        ]
+        let p14 = HistogramWidgetPresentationBuilder.estimateQuantile(
+            0.14, from: ulpBoundaryBuckets, totalCount: 100, minValue: 0, maxValue: 20
+        )
+        #expect(abs((p14 ?? -1) - 10.0) < 1e-9)
+    }
+
     private func makeHistogramWidget(
         title: String,
         metric: String,

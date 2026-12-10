@@ -199,63 +199,111 @@ extension HistogramWidgetPresentationBuilder {
         maxValue: Double
     ) -> Double {
         let normalized = decomposeDistributionBuckets(buckets)
-        var activeIntervals: [MetricDistributionBucket] = []
-        var nextIntervalIndex = 0
-        var cumulative = 0.0
+        let boundaryTolerance = max(1e-12, targetRank.ulp * 4)
+        var sweep = QuantileSweepState(intervals: normalized.intervals)
 
         for index in normalized.coordinates.indices {
             let coord = normalized.coordinates[index]
-            activeIntervals.removeAll { $0.upper <= coord }
-            while nextIntervalIndex < normalized.intervals.count {
-                let candidate = normalized.intervals[nextIntervalIndex]
-                guard candidate.lower <= coord else {
-                    break
-                }
-                if candidate.upper > coord {
-                    activeIntervals.append(candidate)
-                }
-                nextIntervalIndex += 1
-            }
+            sweep.advance(to: coord)
 
-            if let pointMass = normalized.pointMassByCoord[coord], pointMass > 0 {
-                if cumulative + pointMass >= targetRank {
+            if let pointCount = normalized.pointCountByCoord[coord], pointCount >= 1 {
+                sweep.completedCount += pointCount
+                let massAfterPoint = Double(sweep.completedCount) + straddlingMass(at: coord, active: sweep.active)
+                if massAfterPoint + boundaryTolerance >= targetRank {
                     return min(max(coord, minValue), maxValue)
                 }
-                cumulative += pointMass
             }
 
-            guard index + 1 < normalized.coordinates.count else {
+            guard index + 1 < normalized.coordinates.count, !sweep.active.isEmpty else {
                 continue
             }
             let nextCoord = normalized.coordinates[index + 1]
             let width = nextCoord - coord
-            guard width > 0, !activeIntervals.isEmpty else {
+            guard width > 0 else {
                 continue
             }
 
-            let intervalMass = activeIntervals.reduce(0.0) { partial, bucket in
-                partial + Double(bucket.count) * (width / (bucket.upper - bucket.lower))
-            }
-            if intervalMass > 0, cumulative + intervalMass >= targetRank {
-                let fraction = min(max((targetRank - cumulative) / intervalMass, 0.0), 1.0)
+            let startMass = Double(sweep.completedCount) + straddlingMass(at: coord, active: sweep.active)
+            let endMass = cumulativeMassBeforePoints(
+                at: nextCoord,
+                completedCount: sweep.completedCount,
+                active: sweep.active
+            )
+            if endMass + boundaryTolerance >= targetRank {
+                let intervalMass = endMass - startMass
+                let fraction = intervalMass > 0 ? min(max((targetRank - startMass) / intervalMass, 0.0), 1.0) : 0.0
                 return min(max(coord + fraction * width, minValue), maxValue)
             }
-            cumulative += intervalMass
         }
         return maxValue
+    }
+
+    private struct QuantileSweepState {
+        let intervals: [MetricDistributionBucket]
+        var active: [MetricDistributionBucket] = []
+        var nextIndex = 0
+        var completedCount: Int64 = 0
+
+        mutating func advance(to coord: Double) {
+            active.removeAll { bucket in
+                if bucket.upper <= coord {
+                    completedCount += bucket.count
+                    return true
+                }
+                return false
+            }
+            while nextIndex < intervals.count {
+                let candidate = intervals[nextIndex]
+                guard candidate.lower <= coord else {
+                    break
+                }
+                if candidate.upper > coord {
+                    active.append(candidate)
+                } else {
+                    completedCount += candidate.count
+                }
+                nextIndex += 1
+            }
+        }
     }
 
     private struct DecomposedDistributionBuckets {
         let coordinates: [Double]
         let intervals: [MetricDistributionBucket]
-        let pointMassByCoord: [Double: Double]
+        let pointCountByCoord: [Double: Int64]
+    }
+
+    private static func straddlingMass(at coord: Double, active: [MetricDistributionBucket]) -> Double {
+        active.reduce(0.0) { partial, bucket in
+            guard bucket.lower < coord, coord < bucket.upper else {
+                return partial
+            }
+            return partial + Double(bucket.count) * ((coord - bucket.lower) / (bucket.upper - bucket.lower))
+        }
+    }
+
+    private static func cumulativeMassBeforePoints(
+        at coord: Double,
+        completedCount: Int64,
+        active: [MetricDistributionBucket]
+    ) -> Double {
+        var exactCount = completedCount
+        var fractionalMass = 0.0
+        for bucket in active {
+            if bucket.upper <= coord {
+                exactCount += bucket.count
+            } else if bucket.lower < coord {
+                fractionalMass += Double(bucket.count) * ((coord - bucket.lower) / (bucket.upper - bucket.lower))
+            }
+        }
+        return Double(exactCount) + fractionalMass
     }
 
     private static func decomposeDistributionBuckets(
         _ buckets: [MetricDistributionBucket]
     ) -> DecomposedDistributionBuckets {
         var coordinateSet: Set<Double> = []
-        var pointMassByCoord: [Double: Double] = [:]
+        var pointCountByCoord: [Double: Int64] = [:]
         var intervals: [MetricDistributionBucket] = []
         intervals.reserveCapacity(buckets.count)
 
@@ -265,7 +313,7 @@ extension HistogramWidgetPresentationBuilder {
             coordinateSet.insert(lower)
             coordinateSet.insert(upper)
             if lower == upper {
-                pointMassByCoord[lower, default: 0] += Double(bucket.count)
+                pointCountByCoord[lower, default: 0] += bucket.count
             } else {
                 intervals.append(MetricDistributionBucket(lower: lower, upper: upper, count: bucket.count))
             }
@@ -277,7 +325,7 @@ extension HistogramWidgetPresentationBuilder {
         return DecomposedDistributionBuckets(
             coordinates: coordinateSet.sorted(),
             intervals: intervals,
-            pointMassByCoord: pointMassByCoord
+            pointCountByCoord: pointCountByCoord
         )
     }
 }
