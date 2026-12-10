@@ -64,13 +64,15 @@ public enum ObserveError: Error, Sendable, Hashable, LocalizedError {
     /// Indicates whether the failure is transient and eligible for automatic retry.
     ///
     /// Security and authentication errors (`.fingerprintMismatch`, `.unauthorized`),
-    /// client errors (`.badRequest`, `.notFound`), and `.cancelled` are never retried.
+    /// client errors (`.badRequest`, `.notFound`), HTTP `501 Not Implemented`, and `.cancelled`
+    /// are never retried.
     public var isRetryable: Bool {
         switch self {
         case .unreachable,
-            .rateLimited,
-            .serverError:
+            .rateLimited:
             return true
+        case .serverError(let statusCode, _):
+            return statusCode != 501
         case .fingerprintMismatch,
             .unauthorized,
             .badRequest,
@@ -129,6 +131,24 @@ public enum ObserveError: Error, Sendable, Hashable, LocalizedError {
             return true
         case .badRequest(let statusCode, _):
             return statusCode == 409
+        default:
+            return false
+        }
+    }
+
+    /// Indicates whether the server reported that the requested endpoint or HTTP method is not
+    /// supported (HTTP `404 Not Found`, `405 Method Not Allowed`, or `501 Not Implemented`).
+    ///
+    /// Feature stores use this to degrade newer endpoints gracefully against older Observe servers
+    /// without retrying or triggering device re-enrolment.
+    public var isUnsupportedEndpoint: Bool {
+        switch self {
+        case .notFound:
+            return true
+        case .badRequest(let statusCode, _):
+            return statusCode == 405
+        case .serverError(let statusCode, _):
+            return statusCode == 501
         default:
             return false
         }

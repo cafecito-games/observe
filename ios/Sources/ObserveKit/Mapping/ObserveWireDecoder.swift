@@ -50,6 +50,22 @@ public enum ObserveWireDecoder: Sendable {
         )
     }
 
+    public static func decodeBatchMetricsResult(from data: Data) throws -> BatchMetricsResult {
+        try decodeAndMap(
+            data,
+            as: Components.Schemas.BatchMetricsResult.self,
+            transform: DomainMapper.mapBatchMetricsResult
+        )
+    }
+
+    public static func decodeMetricDistributionResult(from data: Data) throws -> MetricDistributionResult {
+        try decodeAndMap(
+            data,
+            as: Components.Schemas.MetricDistributionResult.self,
+            transform: DomainMapper.mapMetricDistributionResult
+        )
+    }
+
     public static func decodeLogRecord(from data: Data) throws -> LogRecord {
         try decodeAndMap(data, as: Components.Schemas.LogRecord.self, transform: DomainMapper.mapLogRecord)
     }

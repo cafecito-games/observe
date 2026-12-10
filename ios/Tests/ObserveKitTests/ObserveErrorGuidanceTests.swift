@@ -122,4 +122,47 @@ struct ObserveErrorGuidanceTests {
         #expect(guidance.isRetryable)
         #expect(!guidance.requiresReenrollment)
     }
+
+    @Test("HTTP 404, 405, and 501 are classified as unsupported endpoints without retry or revocation")
+    func unsupportedEndpointClassificationAndGuidance() {
+        let unsupportedErrors: [ObserveError] = [
+            ObserveError.fromHTTPStatus(404, message: "not found"),
+            ObserveError.fromHTTPStatus(405, message: "method not allowed"),
+            ObserveError.fromHTTPStatus(501, message: "not implemented"),
+        ]
+
+        for error in unsupportedErrors {
+            #expect(error.isUnsupportedEndpoint)
+            #expect(!error.isRetryable)
+            #expect(!error.requiresReenrollment)
+            #expect(!error.isForbidden)
+
+            let guidance = error.presentationGuidance(
+                serverURL: Self.sampleServerURL,
+                context: .authenticatedRequest
+            )
+            #expect(guidance.kind == .validationFailure)
+            #expect(!guidance.isRetryable)
+            #expect(!guidance.requiresReenrollment)
+        }
+
+        let otherErrors: [ObserveError] = [
+            .badRequest(statusCode: 400, message: "invalid"),
+            .unauthorized(statusCode: 401, message: "revoked"),
+            .unauthorized(statusCode: 403, message: "forbidden"),
+            .badRequest(statusCode: 413, message: "too large"),
+            .badRequest(statusCode: 415, message: "unsupported media type"),
+            .badRequest(statusCode: 422, message: "unprocessable"),
+            .rateLimited(retryAfter: 5, message: "slow down"),
+            .serverError(statusCode: 500, message: "internal"),
+            .serverError(statusCode: 503, message: "unavailable"),
+            .unreachable(message: "offline"),
+            .cancelled,
+        ]
+        for error in otherErrors {
+            #expect(!error.isUnsupportedEndpoint)
+        }
+        #expect(ObserveError.serverError(statusCode: 500, message: "internal").isRetryable)
+        #expect(ObserveError.serverError(statusCode: 503, message: "unavailable").isRetryable)
+    }
 }

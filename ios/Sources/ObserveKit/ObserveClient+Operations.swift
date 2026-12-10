@@ -116,6 +116,58 @@ extension ObserveClient {
         }
     }
 
+    internal func batchQueryMetrics(
+        body: Components.Schemas.BatchMetricsRequest
+    ) async throws -> Components.Schemas.BatchMetricsResult {
+        try await perform {
+            let output = try await self.generatedClient.batchQueryMetrics(body: .json(body))
+            switch output {
+            case .ok(let response):
+                return try response.body.json
+            case .badRequest(let response):
+                throw Self.problemError(statusCode: 400, problem: try? response.body.application_problem_plus_json)
+            case .unauthorized(let response):
+                throw Self.problemError(statusCode: 401, problem: try? response.body.application_problem_plus_json)
+            case .forbidden(let response):
+                throw Self.problemError(statusCode: 403, problem: try? response.body.application_problem_plus_json)
+            case .contentTooLarge(let response):
+                throw Self.problemError(statusCode: 413, problem: try? response.body.application_problem_plus_json)
+            case .unsupportedMediaType(let response):
+                throw Self.problemError(statusCode: 415, problem: try? response.body.application_problem_plus_json)
+            case .unprocessableContent(let response):
+                throw Self.problemError(statusCode: 422, problem: try? response.body.application_problem_plus_json)
+            case .internalServerError(let response):
+                throw Self.problemError(statusCode: 500, problem: try? response.body.application_problem_plus_json)
+            case .undocumented(let statusCode, _):
+                throw ObserveError.fromHTTPStatus(statusCode)
+            }
+        }
+    }
+
+    internal func getMetricDistribution(
+        query: Operations.getMetricDistribution.Input.Query
+    ) async throws -> Components.Schemas.MetricDistributionResult {
+        try await perform {
+            let output = try await self.generatedClient.getMetricDistribution(query: query)
+            switch output {
+            case .ok(let response):
+                return try response.body.json
+            case .badRequest(let response):
+                throw Self.problemError(statusCode: 400, problem: try? response.body.application_problem_plus_json)
+            case .unauthorized(let response):
+                throw Self.problemError(statusCode: 401, problem: try? response.body.application_problem_plus_json)
+            case .forbidden(let response):
+                throw Self.problemError(statusCode: 403, problem: try? response.body.application_problem_plus_json)
+            case .unprocessableContent(let response):
+                throw Self.problemError(statusCode: 422, problem: try? response.body.application_problem_plus_json)
+            case .internalServerError(let response):
+                throw Self.problemError(statusCode: 500, problem: try? response.body.application_problem_plus_json)
+            case .undocumented(let statusCode, _):
+                throw ObserveError.fromHTTPStatus(statusCode)
+            }
+        }
+    }
+
     internal func queryLogs(
         query: Operations.queryLogs.Input.Query = Operations.queryLogs.Input.Query()
     ) async throws -> Components.Schemas.LogPage {

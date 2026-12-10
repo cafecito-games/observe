@@ -81,10 +81,13 @@ extension LogService {
     }
 }
 
-/// Service interface for metric discovery and time-series queries (`GET /v1/metrics/*`).
+/// Service interface for metric discovery, time-series queries, batch formula evaluation,
+/// and adaptive distribution queries (`GET /v1/metrics/*`, `POST /v1/metrics/batch`).
 public protocol MetricService: CacheInvalidatingService {
     func fetchMetricNames(project: String?) async throws -> [MetricNameInfo]
     func fetchMetrics(_ query: MetricQuery) async throws -> MetricQueryResult
+    func fetchBatchMetrics(_ request: BatchMetricsRequest) async throws -> BatchMetricsResult
+    func fetchMetricDistribution(_ query: MetricDistributionQuery) async throws -> MetricDistributionResult
 }
 
 extension MetricService {
