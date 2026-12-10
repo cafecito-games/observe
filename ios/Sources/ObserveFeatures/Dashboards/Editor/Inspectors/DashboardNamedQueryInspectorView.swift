@@ -170,7 +170,7 @@ public struct DashboardNamedQueryInspectorView: View {
 
     internal func requestDelete(queryID: UUID) {
         guard let impact = session.namedQueryRefactorImpact(id: queryID) else { return }
-        if impact.hasReferences || impact.hasWarnings {
+        if impact.requiresDeleteConfirmation {
             pendingDeleteQueryID = queryID
             pendingDeleteImpact = impact
         } else {
@@ -180,16 +180,7 @@ public struct DashboardNamedQueryInspectorView: View {
     }
 
     internal func deleteSummary(for impact: DashboardRefactorImpact) -> String {
-        var parts: [String] = []
-        if !impact.references.isEmpty {
-            let refs = impact.references.map { "\($0.displayTitle) (\($0.field))" }.joined(separator: ", ")
-            parts.append("Referenced by: \(refs).")
-        }
-        if impact.hasWarnings {
-            parts.append("Unknown objects exist on this board and will not be modified.")
-        }
-        parts.append("Deleting anyway leaves unresolved-reference diagnostics until updated.")
-        return parts.joined(separator: " ")
+        impact.deleteConfirmationSummary()
     }
 
     internal func commitDuration(

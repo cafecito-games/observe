@@ -16,6 +16,35 @@ public struct DashboardRefactorImpact: Sendable, Hashable {
     public var hasWarnings: Bool { !unknownObjectWarnings.isEmpty }
     public var isBlockedByUnparsableFormulas: Bool { !unparsableFormulas.isEmpty }
 
+    /// `true` when deleting this entity must ask for explicit confirmation because known references,
+    /// unparsable formulas that cannot be inspected for references, or opaque unknown objects exist.
+    public var requiresDeleteConfirmation: Bool {
+        hasReferences || hasWarnings || isBlockedByUnparsableFormulas
+    }
+
+    /// Human-readable disclosure summary presented before confirming a potentially destructive delete.
+    public func deleteConfirmationSummary(
+        referencePrefix: String = "Referenced by",
+        orphanedDiagnosticMessage: String = "Deleting anyway leaves unresolved-reference diagnostics until updated."
+    ) -> String {
+        var parts: [String] = []
+        if !references.isEmpty {
+            let refs = references.map { "\($0.displayTitle) (\($0.field))" }.joined(separator: ", ")
+            parts.append("\(referencePrefix): \(refs).")
+        }
+        if !unparsableFormulas.isEmpty {
+            let locations = unparsableFormulas.map(\.displayTitle).joined(separator: ", ")
+            parts.append(
+                "Unparsable formulas could not be checked for references: \(locations)."
+            )
+        }
+        if hasWarnings {
+            parts.append("Unknown objects exist on this board and will not be modified.")
+        }
+        parts.append(orphanedDiagnosticMessage)
+        return parts.joined(separator: " ")
+    }
+
     public init(
         entityName: String,
         references: [DashboardReferenceOccurrence],

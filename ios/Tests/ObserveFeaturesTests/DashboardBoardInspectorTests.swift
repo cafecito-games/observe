@@ -255,6 +255,27 @@ struct DashboardBoardInspectorTests {
         try session.removeNamedFormulaWithDeterministicSelection(id: pctID)
         #expect(session.selection == .namedFormula(baseID))
     }
+
+    @Test("Unparsable formulas require delete confirmation and disclose uninspectable formula locations")
+    func unparsableFormulasRequireDeleteConfirmation() throws {
+        let session = try DashboardEditSession.makeNewBoard(name: "broken-del", title: "Broken Delete")
+        let queryID = try session.addNamedQuery(name: "err") { $0.setMetric("http.errors") }
+        let formulaID = try session.addNamedFormula(name: "base", expression: "err * 100")
+        _ = try session.addNamedFormula(name: "broken_ratio", expression: "err / (")
+
+        let queryImpact = try #require(session.namedQueryRefactorImpact(id: queryID))
+        #expect(queryImpact.isBlockedByUnparsableFormulas)
+        #expect(queryImpact.requiresDeleteConfirmation)
+        #expect(queryImpact.deleteConfirmationSummary().contains("broken_ratio"))
+
+        // Remove known references to `base` so only the unparsable formula remains.
+        let formulaImpact = try #require(session.namedFormulaRefactorImpact(id: formulaID))
+        #expect(!formulaImpact.hasReferences)
+        #expect(!formulaImpact.hasWarnings)
+        #expect(formulaImpact.isBlockedByUnparsableFormulas)
+        #expect(formulaImpact.requiresDeleteConfirmation)
+        #expect(formulaImpact.deleteConfirmationSummary().contains("broken_ratio"))
+    }
 }
 
 extension DashboardBoardInspectorTests {

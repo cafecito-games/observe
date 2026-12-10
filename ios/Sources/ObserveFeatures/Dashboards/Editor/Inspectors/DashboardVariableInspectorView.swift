@@ -200,7 +200,7 @@ public struct DashboardVariableInspectorView: View {
 
     internal func requestDelete(variableID: UUID) {
         guard let impact = session.variableRefactorImpact(id: variableID) else { return }
-        if impact.hasReferences || impact.hasWarnings {
+        if impact.requiresDeleteConfirmation {
             pendingDeleteVariableID = variableID
             pendingDeleteImpact = impact
         } else {
@@ -210,16 +210,10 @@ public struct DashboardVariableInspectorView: View {
     }
 
     internal func deleteImpactSummaryText(for impact: DashboardRefactorImpact) -> String {
-        var lines: [String] = []
-        if !impact.references.isEmpty {
-            let locations = impact.references.map { "\($0.displayTitle) (\($0.field))" }.joined(separator: ", ")
-            lines.append("Used by: \(locations).")
-        }
-        if !impact.unknownObjectWarnings.isEmpty {
-            lines.append("Unknown objects exist on this board and will not be modified.")
-        }
-        lines.append("Deleting anyway will leave unresolved $variable diagnostics until updated.")
-        return lines.joined(separator: " ")
+        impact.deleteConfirmationSummary(
+            referencePrefix: "Used by",
+            orphanedDiagnosticMessage: "Deleting anyway will leave unresolved $variable diagnostics until updated."
+        )
     }
 
     internal func syncActiveVariableDrafts() {

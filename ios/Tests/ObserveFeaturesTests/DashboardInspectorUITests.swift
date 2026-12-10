@@ -164,4 +164,36 @@ struct DashboardInspectorUITests {
         #expect(DashboardInspectorValidation.validateVariable(variable, in: draft).isEmpty)
         #expect(variable.values == ["us-east-1,primary"])
     }
+
+    @Test("Required finite numeric field rejects empty text instead of silently retaining prior value")
+    func requiredFiniteDoubleFieldRejectsEmptyInput() {
+        #expect(
+            DashboardInspectorFiniteDoubleField.evaluateInput(
+                "",
+                label: "Threshold value",
+                allowEmpty: false
+            ) == .invalid("Threshold value is required.")
+        )
+        #expect(
+            DashboardInspectorFiniteDoubleField.evaluateInput(
+                "   ",
+                label: "Threshold value",
+                allowEmpty: false
+            ) == .invalid("Threshold value is required.")
+        )
+        #expect(
+            DashboardInspectorFiniteDoubleField.evaluateInput(
+                "",
+                label: "Warn above",
+                allowEmpty: true
+            ) == .commit(nil)
+        )
+        #expect(
+            DashboardInspectorFiniteDoubleField.evaluateInput(
+                "42.5",
+                label: "Threshold value",
+                allowEmpty: false
+            ) == .commit(42.5)
+        )
+    }
 }

@@ -175,9 +175,15 @@ internal struct DashboardInspectorUnknownFieldsBanner: View {
 /// edit session until the text parses as a valid finite `Double` matching optional constraints.
 @MainActor
 internal struct DashboardInspectorFiniteDoubleField: View {
+    internal enum InputEvaluation: Equatable {
+        case commit(Double?)
+        case invalid(String)
+    }
+
     let label: String
     let placeholder: String
     let value: Double?
+    let allowEmpty: Bool
     let requirePositive: Bool
     let requireNonNegative: Bool
     let onCommit: (Double?) -> Void
@@ -190,6 +196,7 @@ internal struct DashboardInspectorFiniteDoubleField: View {
         label: String,
         placeholder: String = "Number",
         value: Double?,
+        allowEmpty: Bool = true,
         requirePositive: Bool = false,
         requireNonNegative: Bool = false,
         onCommit: @escaping (Double?) -> Void,
@@ -198,6 +205,7 @@ internal struct DashboardInspectorFiniteDoubleField: View {
         self.label = label
         self.placeholder = placeholder
         self.value = value
+        self.allowEmpty = allowEmpty
         self.requirePositive = requirePositive
         self.requireNonNegative = requireNonNegative
         self.onCommit = onCommit
@@ -233,34 +241,44 @@ internal struct DashboardInspectorFiniteDoubleField: View {
     }
 
     private func validateAndMaybeCommit(_ text: String) {
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmed.isEmpty {
+        switch Self.evaluateInput(
+            text,
+            label: label,
+            allowEmpty: allowEmpty,
+            requirePositive: requirePositive,
+            requireNonNegative: requireNonNegative
+        ) {
+        case .commit(let parsed):
             localError = nil
             onValidationStateChanged?(nil)
-            onCommit(nil)
-            return
+            onCommit(parsed)
+        case .invalid(let message):
+            localError = message
+            onValidationStateChanged?(message)
+        }
+    }
+
+    internal static func evaluateInput(
+        _ text: String,
+        label: String,
+        allowEmpty: Bool = true,
+        requirePositive: Bool = false,
+        requireNonNegative: Bool = false
+    ) -> InputEvaluation {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty {
+            return allowEmpty ? .commit(nil) : .invalid("\(label) is required.")
         }
         guard let parsed = DashboardInspectorValidation.parseFiniteDouble(trimmed) else {
-            let message = "\(label) must be a finite number."
-            localError = message
-            onValidationStateChanged?(message)
-            return
+            return .invalid("\(label) must be a finite number.")
         }
         if requirePositive && parsed <= 0 {
-            let message = "\(label) must be greater than 0."
-            localError = message
-            onValidationStateChanged?(message)
-            return
+            return .invalid("\(label) must be greater than 0.")
         }
         if requireNonNegative && parsed < 0 {
-            let message = "\(label) must be 0 or greater."
-            localError = message
-            onValidationStateChanged?(message)
-            return
+            return .invalid("\(label) must be 0 or greater.")
         }
-        localError = nil
-        onValidationStateChanged?(nil)
-        onCommit(parsed)
+        return .commit(parsed)
     }
 
     internal static func formatValue(_ value: Double?) -> String {

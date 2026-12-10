@@ -357,8 +357,12 @@ internal struct DashboardInspectorThresholdRuleEditor: View {
             label: "Threshold value",
             placeholder: "0",
             value: current.value,
+            allowEmpty: false,
             onCommit: { newValue in
-                guard let newValue else { return }
+                guard let newValue else {
+                    onValidationStateChanged?("Threshold value is required.")
+                    return
+                }
                 var raw = current.rawObject
                 raw["value"] = .double(newValue)
                 onUpdate(

@@ -128,6 +128,48 @@ struct DashboardWidgetTransitionTests {
         navigator.navigatePrevious(in: session)
         #expect(navigator.currentIndex == 6)
     }
+
+    @Test("Finding mapper routes unrepresented row span, section id, and forbidden widget fields to rawFallback")
+    func unrepresentedFieldsRouteToRawFallback() throws {
+        let session = try DashboardEditSession.makeNewBoard(name: "fallback-map", title: "Fallback Map")
+        let sectionID = session.draft.sections[0].id
+        let rowID = session.draft.sections[0].rows[0].id
+        let noteID = session.draft.sections[0].rows[0].widgets[0].id
+
+        let rowSpan = DashboardValidationFindingMapper.map(
+            DashboardValidationFinding(sectionID: "overview", rowIndex: 0, field: "span", message: "sum > 12"),
+            in: session.draft
+        )
+        #expect(!rowSpan.isRepresentedByControl)
+        #expect(rowSpan.target == .rawFallback(selection: .row(rowID), rawFieldPath: "span"))
+
+        let rowHeight = DashboardValidationFindingMapper.map(
+            DashboardValidationFinding(sectionID: "overview", rowIndex: 0, field: "height", message: "bad height"),
+            in: session.draft
+        )
+        #expect(rowHeight.isRepresentedByControl)
+        #expect(rowHeight.target == .rowField(id: rowID, field: "height"))
+
+        let sectionIDFinding = DashboardValidationFindingMapper.map(
+            DashboardValidationFinding(sectionID: "overview", field: "id", message: "duplicate section id"),
+            in: session.draft
+        )
+        #expect(!sectionIDFinding.isRepresentedByControl)
+        #expect(sectionIDFinding.target == .rawFallback(selection: .section(sectionID), rawFieldPath: "id"))
+
+        let forbiddenMetricOnNote = DashboardValidationFindingMapper.map(
+            DashboardValidationFinding(
+                sectionID: "overview",
+                rowIndex: 0,
+                widgetIndex: 0,
+                field: "metric",
+                message: "note widgets do not accept metric"
+            ),
+            in: session.draft
+        )
+        #expect(!forbiddenMetricOnNote.isRepresentedByControl)
+        #expect(forbiddenMetricOnNote.target == .rawFallback(selection: .widget(noteID), rawFieldPath: "metric"))
+    }
 }
 
 extension DashboardWidgetTransitionTests {

@@ -50,7 +50,7 @@ public enum DashboardValidationFindingMapper: Sendable {
         guard let widgetIndex = finding.widgetIndex, row.widgets.indices.contains(widgetIndex) else {
             return mapRowFinding(finding, index: index, row: row)
         }
-        return mapWidgetFinding(finding, index: index, widget: row.widgets[widgetIndex])
+        return mapWidgetFinding(finding, index: index, widget: row.widgets[widgetIndex], in: draft)
     }
 
     private static func mapSectionFinding(
@@ -58,15 +58,15 @@ public enum DashboardValidationFindingMapper: Sendable {
         index: Int,
         section: DashboardSectionDraft
     ) -> DashboardMappedValidationFinding {
-        let field = finding.field ?? "id"
-        let known: Set<String> = ["id", "title", "collapsed", "rows"]
+        let field = finding.field ?? ""
+        let known: Set<String> = ["title", "collapsed"]
         let represented = known.contains(field)
         return DashboardMappedValidationFinding(
             index: index,
             finding: finding,
             target: represented
                 ? .sectionField(id: section.id, field: field)
-                : .rawFallback(selection: .section(section.id), rawFieldPath: field),
+                : .rawFallback(selection: .section(section.id), rawFieldPath: field.isEmpty ? "section" : field),
             isRepresentedByControl: represented
         )
     }
@@ -76,15 +76,15 @@ public enum DashboardValidationFindingMapper: Sendable {
         index: Int,
         row: DashboardRowDraft
     ) -> DashboardMappedValidationFinding {
-        let field = finding.field ?? "height"
-        let known: Set<String> = ["height", "widgets", "span"]
+        let field = finding.field ?? ""
+        let known: Set<String> = ["height"]
         let represented = known.contains(field)
         return DashboardMappedValidationFinding(
             index: index,
             finding: finding,
             target: represented
                 ? .rowField(id: row.id, field: field)
-                : .rawFallback(selection: .row(row.id), rawFieldPath: field),
+                : .rawFallback(selection: .row(row.id), rawFieldPath: field.isEmpty ? "row" : field),
             isRepresentedByControl: represented
         )
     }
@@ -92,27 +92,48 @@ public enum DashboardValidationFindingMapper: Sendable {
     private static func mapWidgetFinding(
         _ finding: DashboardValidationFinding,
         index: Int,
-        widget: DashboardWidgetDraft
+        widget: DashboardWidgetDraft,
+        in draft: DashboardDocumentDraft
     ) -> DashboardMappedValidationFinding {
         let rawField = finding.field ?? ""
         let normalizedField = baseFieldKey(from: rawField)
-        if widget.isConfigurable, let widgetField = DashboardWidgetField(rawValue: normalizedField) {
+        guard widget.isConfigurable,
+            let widgetType = widget.kind.knownType,
+            let widgetField = DashboardWidgetField(rawValue: normalizedField),
+            representedFields(for: widget, widgetType: widgetType, in: draft).contains(widgetField)
+        else {
             return DashboardMappedValidationFinding(
                 index: index,
                 finding: finding,
-                target: .widgetField(id: widget.id, field: widgetField),
-                isRepresentedByControl: true
+                target: .rawFallback(
+                    selection: .widget(widget.id),
+                    rawFieldPath: rawField.isEmpty ? "widget" : rawField
+                ),
+                isRepresentedByControl: false
             )
         }
         return DashboardMappedValidationFinding(
             index: index,
             finding: finding,
-            target: .rawFallback(
-                selection: .widget(widget.id),
-                rawFieldPath: rawField.isEmpty ? "widget" : rawField
-            ),
-            isRepresentedByControl: false
+            target: .widgetField(id: widget.id, field: widgetField),
+            isRepresentedByControl: true
         )
+    }
+
+    private static func representedFields(
+        for widget: DashboardWidgetDraft,
+        widgetType: DashboardWidgetType,
+        in draft: DashboardDocumentDraft
+    ) -> Set<DashboardWidgetField> {
+        let descriptor = DashboardWidgetDescriptorMatrix.descriptor(for: widgetType)
+        let mode = DashboardWidgetDescriptorMatrix.activeInputMode(for: widget)
+        let referencedSource = widget.query.flatMap { name in
+            draft.queries.first { $0.name == name }?.source ?? .metrics
+        }
+        var represented = descriptor.allowedFields(for: mode, referencedQuerySource: referencedSource)
+        represented.insert(.title)
+        represented.insert(.span)
+        return represented
     }
 
     // MARK: - Board / Glance / Variable / Query / Formula Mapping
@@ -138,7 +159,7 @@ extension DashboardValidationFindingMapper {
             return mapGlanceFinding(finding, index: index, rawField: rawField)
         }
 
-        let knownBoardFields: Set<String> = ["version", "dashboard", "title", "project", "range", "refresh"]
+        let knownBoardFields: Set<String> = ["dashboard", "title", "project", "range", "refresh"]
         if knownBoardFields.contains(rawField) {
             return DashboardMappedValidationFinding(
                 index: index,
@@ -252,7 +273,8 @@ extension DashboardValidationFindingMapper {
         in draft: DashboardDocumentDraft
     ) -> DashboardMappedValidationFinding {
         let remainder = String(rawField.dropFirst("formulas.".count))
-        let formulaName = String(remainder.split(separator: ".", maxSplits: 1).first ?? "")
+        let parts = remainder.split(separator: ".", maxSplits: 1, omittingEmptySubsequences: false)
+        let formulaName = String(parts[0])
         guard let formula = draft.formulas.first(where: { $0.name == formulaName }) else {
             return DashboardMappedValidationFinding(
                 index: index,
@@ -261,11 +283,16 @@ extension DashboardValidationFindingMapper {
                 isRepresentedByControl: false
             )
         }
+        let subField = parts.count > 1 ? baseFieldKey(from: String(parts[1])) : "expression"
+        let knownFields: Set<String> = ["name", "expression"]
+        let represented = knownFields.contains(subField)
         return DashboardMappedValidationFinding(
             index: index,
             finding: finding,
-            target: .namedFormulaField(id: formula.id, field: "expression"),
-            isRepresentedByControl: true
+            target: represented
+                ? .namedFormulaField(id: formula.id, field: subField)
+                : .rawFallback(selection: .namedFormula(formula.id), rawFieldPath: rawField),
+            isRepresentedByControl: represented
         )
     }
 
