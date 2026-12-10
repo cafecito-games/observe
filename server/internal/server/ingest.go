@@ -23,7 +23,7 @@ const queueBackpressureRetrySeconds = 5
 func (s *Server) ingestHandler() http.Handler {
 	mux := http.NewServeMux()
 	api := newQueryHumaAPI(mux)
-	s.registerDebugFileUploadHumaOperations(api, huma.Middlewares{s.humaAdminAuth(api)})
+	s.registerDebugFileUploadHumaOperations(api, huma.Middlewares{s.humaPublicDebugFileUploadAuth(api)})
 	mux.HandleFunc("POST /api/{project_id}/envelope/", s.handleIngestEnvelope)
 	mux.HandleFunc("POST /api/{project_id}/envelope", s.handleIngestEnvelope)
 	mux.HandleFunc("OPTIONS /api/{project_id}/envelope/", s.handleIngestCORS)

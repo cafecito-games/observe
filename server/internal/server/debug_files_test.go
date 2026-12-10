@@ -44,8 +44,10 @@ type failingPresignArchiver struct {
 }
 
 const (
-	testDebugFileQueryToken = "test-query-token-difs"
-	testDebugFileAdminToken = "test-admin-token-difs"
+	testDebugFileQueryToken       = "test-query-token-difs"
+	testDebugFileAdminToken       = "test-admin-token-difs"
+	testDebugFileUploadToken      = "test-upload-token-difs"
+	testDebugFileOtherUploadToken = "test-other-upload-token-difs"
 )
 
 func (f *failingPresignArchiver) UploadPartition(_ context.Context, _, _ string) error { return nil }
@@ -75,7 +77,8 @@ func newTestDebugFileServer(t *testing.T, maxSymcacheBytes int64, archiver archi
 			RetentionDays: 14,
 		},
 		Projects: []config.ProjectConfig{
-			{ID: "1", Slug: "uzir-client", PublicKeys: []string{"pub-key-1"}},
+			{ID: "1", Slug: "uzir-client", PublicKeys: []string{"pub-key-1"}, UploadKeys: []string{testDebugFileUploadToken}},
+			{ID: "2", Slug: "uzir-server", PublicKeys: []string{"pub-key-2"}, UploadKeys: []string{testDebugFileOtherUploadToken}},
 		},
 	}
 
@@ -145,9 +148,10 @@ func TestDebugFileUploadRoutesAvailableOnIngestListener(t *testing.T) {
 	}
 
 	for name, token := range map[string]string{
-		"missing bearer": "",
-		"query token":    queryToken,
-		"query device":   queryDevice.Token,
+		"missing bearer":       "",
+		"query token":          queryToken,
+		"query device":         queryDevice.Token,
+		"other project upload": testDebugFileOtherUploadToken,
 	} {
 		t.Run(name, func(t *testing.T) {
 			rec := httptest.NewRecorder()
@@ -161,6 +165,10 @@ func TestDebugFileUploadRoutesAvailableOnIngestListener(t *testing.T) {
 	}
 
 	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, uploadSymcacheRequest(debugID, params, bytes.NewReader(symcacheBytes), testDebugFileUploadToken))
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+
+	rec = httptest.NewRecorder()
 	handler.ServeHTTP(rec, uploadSymcacheRequest(debugID, params, bytes.NewReader(symcacheBytes), testDebugFileAdminToken))
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 
@@ -171,15 +179,26 @@ func TestDebugFileUploadRoutesAvailableOnIngestListener(t *testing.T) {
 		{"/v1/debug-files/" + debugID + "/archive/presign-put", ""},
 		{"/v1/debug-files/" + debugID + "/archive/confirm", `{"object_key":"debug-files/` + debugID + `"}`},
 	} {
-		rec = httptest.NewRecorder()
-		req := httptest.NewRequest(http.MethodPost, endpoint.path, bytes.NewBufferString(endpoint.body))
-		req.Header.Set("Authorization", "Bearer "+testDebugFileAdminToken)
-		if endpoint.body != "" {
-			req.Header.Set("Content-Type", "application/json")
+		for _, auth := range []struct {
+			token  string
+			status int
+		}{
+			{token: testDebugFileUploadToken, status: http.StatusNotImplemented},
+			{token: testDebugFileAdminToken, status: http.StatusNotImplemented},
+			{token: testDebugFileOtherUploadToken, status: http.StatusForbidden},
+		} {
+			rec = httptest.NewRecorder()
+			req := httptest.NewRequest(http.MethodPost, endpoint.path, bytes.NewBufferString(endpoint.body))
+			req.Header.Set("Authorization", "Bearer "+auth.token)
+			if endpoint.body != "" {
+				req.Header.Set("Content-Type", "application/json")
+			}
+			handler.ServeHTTP(rec, req)
+			assert.Equal(t, auth.status, rec.Code, "%s with token %q", endpoint.path, auth.token)
+			if auth.status == http.StatusNotImplemented {
+				assert.Contains(t, rec.Body.String(), "storage.archive.enabled", endpoint.path)
+			}
 		}
-		handler.ServeHTTP(rec, req)
-		assert.Equal(t, http.StatusNotImplemented, rec.Code, endpoint.path)
-		assert.Contains(t, rec.Body.String(), "storage.archive.enabled", endpoint.path)
 	}
 
 	for _, endpoint := range []struct {
@@ -191,7 +210,7 @@ func TestDebugFileUploadRoutesAvailableOnIngestListener(t *testing.T) {
 	} {
 		rec = httptest.NewRecorder()
 		req := httptest.NewRequest(endpoint.method, endpoint.path, nil)
-		req.Header.Set("Authorization", "Bearer "+testDebugFileAdminToken)
+		req.Header.Set("Authorization", "Bearer "+testDebugFileUploadToken)
 		handler.ServeHTTP(rec, req)
 		assert.Equal(t, http.StatusNotFound, rec.Code, endpoint.path)
 	}
@@ -386,6 +405,11 @@ func TestDebugFileUploadKeysAreWriteOnlyAndProjectScoped(t *testing.T) {
 	// The matching upload key can publish the symcache without query or admin authority.
 	rec = httptest.NewRecorder()
 	handler.ServeHTTP(rec, uploadSymcacheRequest(debugID, params, bytes.NewReader(symcacheBytes), clientUpload))
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+
+	// The private Query listener retains the admin-token compatibility authority.
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, uploadSymcacheRequest(debugID, params, bytes.NewReader(symcacheBytes), adminToken))
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 
 	// The key is accepted for the write-side presign and confirmation endpoints,

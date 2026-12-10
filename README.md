@@ -357,7 +357,14 @@ baked into an image layer. A project upload key is accepted only by that project
 symcache upload, presigned PUT, and archive confirmation operations; it cannot read telemetry or
 call administrative APIs. Pass it to `observe difs upload` through `--upload-token` or
 `OBSERVE_DIF_UPLOAD_TOKEN`. For compatibility, that command falls back first to `--admin-token`
-and then to the ordinary `--token`; CI should use the scoped upload token.
+and then to the ordinary `--token`; CI should use the scoped upload token. Those three publication
+operations are also mounted on the public Ingest listener, so CI can keep the Query listener private
+and point `--url` (or `OBSERVE_URL`) at the Ingest base:
+
+```sh
+observe difs upload --url https://ingest.example.com --upload-token "$OBSERVE_DIF_UPLOAD_TOKEN" \
+  --project game-client ./build/Game.dSYM
+```
 
 `ENTRYPOINT` is the binary itself, so the same image runs any CLI command against a running server
 for one-off use:

@@ -115,13 +115,12 @@ type confirmDebugFileArchiveOutput struct {
 func (s *Server) registerDebugFileHumaOperations(api huma.API) {
 	s.registerDebugFileQueryHumaOperations(api)
 	s.registerDebugFileUploadHumaOperations(api, huma.Middlewares{
-		s.humaQueryOrDeviceAuth(api, model.DeviceGrantQuery),
+		s.humaDebugFileUploadAuth(api),
 	})
 }
 
 func (s *Server) registerDebugFileQueryHumaOperations(api huma.API) {
 	queryAuth := huma.Middlewares{s.humaQueryOrDeviceAuth(api, model.DeviceGrantQuery)}
-	uploadAuth := huma.Middlewares{s.humaDebugFileUploadAuth(api)}
 
 	huma.Register(api, huma.Operation{
 		OperationID:        "listDebugFiles",
@@ -234,12 +233,24 @@ type debugFileUploadScope struct {
 func (s *Server) humaDebugFileUploadAuth(api huma.API) func(huma.Context, func(huma.Context)) {
 	return func(ctx huma.Context, next func(huma.Context)) {
 		serveHumaAuth(api, ctx, next, func(requestContext context.Context, authHeader string) authOutcome {
-			return s.authorizeDebugFileUpload(requestContext, authHeader)
+			return s.authorizeDebugFilePublication(requestContext, authHeader, true)
 		})
 	}
 }
 
 func (s *Server) authorizeDebugFileUpload(ctx context.Context, authHeader string) authOutcome {
+	return s.authorizeDebugFilePublication(ctx, authHeader, true)
+}
+
+func (s *Server) humaPublicDebugFileUploadAuth(api huma.API) func(huma.Context, func(huma.Context)) {
+	return func(ctx huma.Context, next func(huma.Context)) {
+		serveHumaAuth(api, ctx, next, func(requestContext context.Context, authHeader string) authOutcome {
+			return s.authorizeDebugFilePublication(requestContext, authHeader, false)
+		})
+	}
+}
+
+func (s *Server) authorizeDebugFilePublication(ctx context.Context, authHeader string, allowQueryToken bool) authOutcome {
 	queryToken := s.trimmedQueryToken()
 	adminToken := s.trimmedAdminToken()
 	hasUploadKey := false
@@ -250,7 +261,7 @@ func (s *Server) authorizeDebugFileUpload(ctx context.Context, authHeader string
 			}
 		}
 	}
-	if queryToken == "" && adminToken == "" && !hasUploadKey {
+	if (!allowQueryToken || queryToken == "") && adminToken == "" && !hasUploadKey {
 		return authOutcome{
 			status:  http.StatusNotImplemented,
 			message: "debug file upload path is disabled: configure server.admin_token, server.admin_token_env, or projects[].upload_keys_env",
@@ -266,7 +277,7 @@ func (s *Server) authorizeDebugFileUpload(ctx context.Context, authHeader string
 		}
 	}
 
-	if queryToken != "" && constantTimeTokenMatch(token, []byte(queryToken)) {
+	if allowQueryToken && queryToken != "" && constantTimeTokenMatch(token, []byte(queryToken)) {
 		return authOutcome{}
 	}
 	if adminToken != "" && constantTimeTokenMatch(token, []byte(adminToken)) {
