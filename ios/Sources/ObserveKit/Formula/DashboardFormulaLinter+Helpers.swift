@@ -98,7 +98,7 @@ extension DashboardFormulaLinter {
     internal static func parseBoardFormulas(symbols: DashboardFormulaSymbols) -> BoardFormulaParseResult {
         var result = BoardFormulaParseResult()
         for formulaName in symbols.formulas.keys.sorted() {
-            result.parsed[formulaName] = nil
+            result.graphExpressions.updateValue(nil, forKey: formulaName)
             let nameIssues = validateDeclaredFormulaName(formulaName, queries: symbols.queries)
             if !nameIssues.isEmpty {
                 result.baseDiagnostics[formulaName] = nameIssues
@@ -109,6 +109,7 @@ extension DashboardFormulaLinter {
                 let parsed = try DashboardFormulaParser.parse(rawText)
                 result.parsed[formulaName] = parsed
                 result.folded[formulaName] = try DashboardFormulaFolder.fold(parsed)
+                result.graphExpressions[formulaName] = parsed
                 result.usableSyntax.insert(formulaName)
             } catch {
                 result.baseDiagnostics[formulaName] = [asFormulaDiagnostic(error)]
@@ -125,7 +126,7 @@ extension DashboardFormulaLinter {
         graph: DashboardFormulaReferenceGraph
     ) -> DashboardFormulaAnalysis {
         let rawText = symbols.formulas[formulaName] ?? ""
-        let parsed = parseResult.parsed[formulaName] ?? nil
+        let parsed = parseResult.parsed[formulaName]
         let folded = parseResult.folded[formulaName]
         var diagnostics = parseResult.baseDiagnostics[formulaName] ?? []
 
@@ -240,7 +241,7 @@ extension DashboardFormulaLinter {
             if let parsed = parseAndFoldOrNil(raw) {
                 effective[name] = parsed
             } else {
-                effective[name] = nil
+                effective.updateValue(nil, forKey: name)
                 unparseable.insert(name)
             }
         }

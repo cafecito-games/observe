@@ -16,7 +16,8 @@ public enum DashboardFormulaLinter: Sendable {
     }
 
     internal struct BoardFormulaParseResult {
-        var parsed: [String: DashboardFormulaExpression?] = [:]
+        var graphExpressions: [String: DashboardFormulaExpression?] = [:]
+        var parsed: [String: DashboardFormulaExpression] = [:]
         var folded: [String: DashboardFormulaExpression] = [:]
         var baseDiagnostics: [String: [DashboardFormulaDiagnostic]] = [:]
         var usableSyntax: Set<String> = []
@@ -76,7 +77,7 @@ public enum DashboardFormulaLinter: Sendable {
         )
         let validLeaves = Set(symbols.queries.filter { !DashboardFormulaReservedNames.isReserved($0) })
         let parseResult = parseBoardFormulas(symbols: symbols)
-        let graph = resolveGraph(expressions: parseResult.parsed, leaves: validLeaves)
+        let graph = resolveGraph(expressions: parseResult.graphExpressions, leaves: validLeaves)
 
         var formulaAnalyses: [String: DashboardFormulaAnalysis] = [:]
         var allDiagnostics = queryDiagnosticList
@@ -149,10 +150,10 @@ public enum DashboardFormulaLinter: Sendable {
     ) -> DashboardFormulaReferenceGraph {
         var parsedExpressions: [String: DashboardFormulaExpression?] = [:]
         for (name, raw) in formulas {
-            parsedExpressions[name] = try? DashboardFormulaParser.parse(raw)
+            parsedExpressions.updateValue(try? DashboardFormulaParser.parse(raw), forKey: name)
         }
-        if let editingName = editingFormulaName, parsedExpressions[editingName] == nil {
-            parsedExpressions[editingName] = nil
+        if let editingName = editingFormulaName, parsedExpressions.index(forKey: editingName) == nil {
+            parsedExpressions.updateValue(nil, forKey: editingName)
         }
         return resolveGraph(expressions: parsedExpressions, leaves: validQueries)
     }

@@ -119,6 +119,32 @@ struct DashboardFormulaLinterTests {
         #expect(report.formulaAnalyses["valid"]?.isLocallyClean == true)
     }
 
+    @Test("Parse- and fold-invalid formulas remain declared in graph without emitting spurious downstream errors")
+    func invalidFormulasStayDeclaredWithoutGraphEdges() {
+        let parseBrokenSymbols = DashboardFormulaSymbols(
+            queries: ["q"],
+            formulas: ["broken": "q +", "wrapper": "broken"]
+        )
+        let parseReport = DashboardFormulaLinter.lintBoard(symbols: parseBrokenSymbols)
+        #expect(parseReport.formulaAnalyses["broken"]?.diagnostics.map(\.kind) == [.unexpectedEndOfInput])
+        #expect(parseReport.formulaAnalyses["wrapper"]?.diagnostics.isEmpty == true)
+        #expect(parseReport.graph.directFormulas["wrapper"] == ["broken"])
+
+        let inlineAnalysis = DashboardFormulaLinter.analyze("broken + q", symbols: parseBrokenSymbols)
+        #expect(inlineAnalysis.diagnostics.isEmpty)
+        #expect(inlineAnalysis.directFormulaReferences == ["broken"])
+
+        let foldBrokenSymbols = DashboardFormulaSymbols(
+            queries: ["q"],
+            formulas: ["a": "b / 0", "b": "a + q"]
+        )
+        let foldReport = DashboardFormulaLinter.lintBoard(symbols: foldBrokenSymbols)
+        #expect(foldReport.formulaAnalyses["a"]?.diagnostics.map(\.kind) == [.divisionByZero])
+        #expect(foldReport.formulaAnalyses["b"]?.diagnostics.isEmpty == true)
+        #expect(foldReport.graph.cycles.isEmpty)
+        #expect(!foldReport.graph.cyclicFormulas.contains("b"))
+    }
+
     @Test("Completion candidates exclude self, indirect cycles, already-cyclic, reserved, and colliding names")
     func completionCandidatesAreCycleSafeAndLegal() {
         let symbols = DashboardFormulaSymbols(
