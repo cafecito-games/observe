@@ -203,6 +203,72 @@ struct DashboardFormulaWidgetsPresentationTests {
         #expect(heatModel.heatmap.formattedMinValue == "4%" && heatModel.heatmap.formattedMaxValue == "12%")
         #expect(heatModel.accessibilitySummary.contains("Error heat"))
     }
+
+    @Test("Formula series reductions mirror server count, rate, and R-7 percentile semantics in legends")
+    func formulaSeriesCountRateAndPercentileReductions() {
+        verifyCountAndRateReductions()
+        verifyR7PercentileReductions()
+    }
+}
+
+extension DashboardFormulaWidgetsPresentationTests {
+    private func verifyCountAndRateReductions() {
+        let countSeries = BatchMetricSeries(points: [
+            BatchMetricPoint(timestamp: Self.t0, value: 5),
+            BatchMetricPoint(timestamp: Self.t1, value: nil),
+            BatchMetricPoint(timestamp: Self.t2, value: 7),
+        ])
+        let countVal = MetricWidgetFormulaAdapter.summaryValue(
+            for: countSeries, output: .series, aggregation: .count, windowSeconds: 120)
+        #expect(countVal == .value(2))
+
+        let rateSeries = BatchMetricSeries(points: [
+            BatchMetricPoint(timestamp: Self.t0, value: 30),
+            BatchMetricPoint(timestamp: Self.t2, value: 90),
+        ])
+        let rateVal = MetricWidgetFormulaAdapter.summaryValue(
+            for: rateSeries, output: .series, aggregation: .rate, windowSeconds: 120)
+        let emptyRate = MetricWidgetFormulaAdapter.summaryValue(
+            for: rateSeries, output: .series, aggregation: .rate, windowSeconds: 0)
+        #expect(rateVal == .value(1.0) && emptyRate == .empty)
+
+        let tsWidget = Fixtures.makeWidget(type: .timeseries, title: "Req rate", formula: "a + b", aggregation: .rate)
+        let tsData = DashboardWidgetData.formula(
+            DashboardFormulaWidgetData(
+                from: Self.t0, to: Self.t2, step: 60,
+                primary: BatchFormulaResult(name: "f1", output: .series, series: [rateSeries])))
+        let tsOutcome = TimeSeriesWidgetPresentationBuilder.build(
+            widget: tsWidget, document: Fixtures.makeDocument(widgets: [tsWidget]), data: tsData, locale: Fixtures.posix
+        )
+        guard case .loaded(let tsModel) = tsOutcome else {
+            Issue.record("Expected loaded timeseries, got \(tsOutcome)")
+            return
+        }
+        #expect(tsModel.series.first?.summaryValue == 1.0)
+    }
+
+    private func verifyR7PercentileReductions() {
+        let series = BatchMetricSeries(points: [
+            BatchMetricPoint(timestamp: Self.t0, value: 30),
+            BatchMetricPoint(timestamp: Self.t0.addingTimeInterval(30), value: 10),
+            BatchMetricPoint(timestamp: Self.t1, value: 40),
+            BatchMetricPoint(timestamp: Self.t2, value: 20),
+        ])
+        let p50 = MetricWidgetFormulaAdapter.summaryValue(
+            for: series, output: .series, aggregation: .p50, windowSeconds: 120)
+        let p90 = MetricWidgetFormulaAdapter.summaryValue(
+            for: series, output: .series, aggregation: .p90, windowSeconds: 120)
+        let p95 = MetricWidgetFormulaAdapter.summaryValue(
+            for: series, output: .series, aggregation: .p95, windowSeconds: 120)
+        let p99 = MetricWidgetFormulaAdapter.summaryValue(
+            for: series, output: .series, aggregation: .p99, windowSeconds: 120)
+        #expect(p50 == .value(25.0) && p90 == .value(37.0) && p95 == .value(38.5))
+        if case .value(let val) = p99 {
+            #expect(abs(val - 39.7) < 1e-9)
+        } else {
+            Issue.record("Expected R-7 p99 value, got \(p99)")
+        }
+    }
 }
 
 extension DashboardFormulaWidgetsPresentationTests {

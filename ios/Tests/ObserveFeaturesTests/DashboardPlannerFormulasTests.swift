@@ -117,6 +117,45 @@ struct DashboardPlannerFormulasTests {
             #expect(plan.requests.count == 1, "Expected 1 batch request for healthy sibling: \(label)")
         }
     }
+
+    @Test("Stacked-area formula omitting widget agg sends resolved additive agg on wire for top-N ranking")
+    func stackedAreaOmittedAggEmitsResolvedAdditiveWireAgg() throws {
+        let queries: [String: DashboardNamedQuery] = [
+            "sum_a": DashboardNamedQuery(metric: "api.a", groupBy: ["service"], aggregation: .sum),
+            "sum_b": DashboardNamedQuery(metric: "api.b", groupBy: ["service"], aggregation: .sum),
+            "rate_a": DashboardNamedQuery(metric: "api.r", groupBy: ["service"], aggregation: .rate),
+            "logs_a": DashboardNamedQuery(source: .logs, levels: [.error]),
+        ]
+        let sumStack = DashboardWidget(
+            position: DashboardPlannerTestFixtures.position(widget: 0),
+            kind: .known(.stackedArea), formula: "sum_a + sum_b", top: 2
+        )
+        let rateStack = DashboardWidget(
+            position: DashboardPlannerTestFixtures.position(widget: 1),
+            kind: .known(.stackedArea), formula: "rate_a * 2", top: 2
+        )
+        let logStack = DashboardWidget(
+            position: DashboardPlannerTestFixtures.position(widget: 2),
+            kind: .known(.stackedArea), formula: "logs_a * 1", top: 2
+        )
+        let doc = DashboardPlannerTestFixtures.makeSingleSectionDocument(
+            range: "1h", queries: queries, widgets: [sumStack, rateStack, logStack]
+        )
+        let plan = DashboardQueryPlanner.compile(document: doc, now: Self.now)
+        guard case .metricBatch(let batch) = plan.requests.first else {
+            Issue.record("Expected coalesced .metricBatch request")
+            return
+        }
+        let sumName = execution(for: sumStack.position, in: plan)?.formulaTarget?.primaryFormulaName
+        let rateName = execution(for: rateStack.position, in: plan)?.formulaTarget?.primaryFormulaName
+        let logName = execution(for: logStack.position, in: plan)?.formulaTarget?.primaryFormulaName
+        let sumFormula = try #require(batch.formulas.first { $0.name == sumName })
+        let rateFormula = try #require(batch.formulas.first { $0.name == rateName })
+        let logFormula = try #require(batch.formulas.first { $0.name == logName })
+        #expect(sumFormula.aggregation == .sum && sumFormula.top == 2)
+        #expect(rateFormula.aggregation == .rate && rateFormula.top == 2)
+        #expect(logFormula.aggregation == .count && logFormula.top == 2)
+    }
 }
 
 extension DashboardPlannerFormulasTests {

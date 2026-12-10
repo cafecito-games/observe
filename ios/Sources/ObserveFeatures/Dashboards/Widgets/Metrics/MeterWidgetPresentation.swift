@@ -133,7 +133,8 @@ public enum MeterWidgetPresentationBuilder: Sendable {
             from: formulaData.primary,
             defaultLabel: defaultLabel,
             aggregation: config.aggregation,
-            groupBy: config.groupBy
+            groupBy: config.groupBy,
+            windowSeconds: formulaData.windowDuration
         )
 
         switch extraction {

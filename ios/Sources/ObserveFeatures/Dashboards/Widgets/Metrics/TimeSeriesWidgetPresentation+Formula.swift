@@ -91,7 +91,8 @@ extension TimeSeriesWidgetPresentationBuilder {
             let summary = resolveFormulaSummary(
                 for: item.series,
                 output: formulaData.primary.output,
-                aggregation: config.aggregation
+                aggregation: config.aggregation,
+                windowSeconds: formulaData.windowDuration
             )
             sawNonFinite = sawNonFinite || summary.sawNonFinite
 
@@ -116,9 +117,15 @@ extension TimeSeriesWidgetPresentationBuilder {
     private static func resolveFormulaSummary(
         for series: BatchMetricSeries,
         output: BatchMetricOutput,
-        aggregation: MetricAggregation
+        aggregation: MetricAggregation,
+        windowSeconds: TimeInterval
     ) -> (value: Double?, sawNonFinite: Bool) {
-        switch MetricWidgetFormulaAdapter.summaryValue(for: series, output: output, aggregation: aggregation) {
+        switch MetricWidgetFormulaAdapter.summaryValue(
+            for: series,
+            output: output,
+            aggregation: aggregation,
+            windowSeconds: windowSeconds
+        ) {
         case .value(let val):
             return (val, false)
         case .nonFinite:

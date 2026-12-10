@@ -110,7 +110,8 @@ public enum MetricWidgetFormulaAdapter: Sendable {
     public static func summaryValue(
         for series: BatchMetricSeries,
         output: BatchMetricOutput,
-        aggregation: MetricAggregation
+        aggregation: MetricAggregation,
+        windowSeconds: TimeInterval? = nil
     ) -> MetricScalarExtraction {
         switch output {
         case .scalar:
@@ -120,7 +121,7 @@ public enum MetricWidgetFormulaAdapter: Sendable {
             return rawValue.isFinite ? .value(rawValue) : .nonFinite(aggregation)
 
         case .series:
-            return reduceSeriesPoints(series.points, aggregation: aggregation)
+            return reduceSeriesPoints(series.points, aggregation: aggregation, windowSeconds: windowSeconds)
         }
     }
 
@@ -141,6 +142,7 @@ public enum MetricWidgetFormulaAdapter: Sendable {
         defaultLabel: String,
         aggregation: MetricAggregation,
         groupBy: [String],
+        windowSeconds: TimeInterval? = nil,
         usePreviousWindow: Bool = false
     ) -> MetricScalarExtraction {
         let ordered = orderedSeries(from: formula, defaultLabel: defaultLabel, groupBy: groupBy)
@@ -154,7 +156,12 @@ public enum MetricWidgetFormulaAdapter: Sendable {
             let extraction: MetricScalarExtraction =
                 usePreviousWindow
                 ? previousWindowValue(for: item.series, aggregation: aggregation)
-                : summaryValue(for: item.series, output: formula.output, aggregation: aggregation)
+                : summaryValue(
+                    for: item.series,
+                    output: formula.output,
+                    aggregation: aggregation,
+                    windowSeconds: windowSeconds
+                )
             switch extraction {
             case .value(let val):
                 values.append(val)
@@ -254,7 +261,8 @@ public enum MetricWidgetFormulaAdapter: Sendable {
 extension MetricWidgetFormulaAdapter {
     private static func reduceSeriesPoints(
         _ points: [BatchMetricPoint],
-        aggregation: MetricAggregation
+        aggregation: MetricAggregation,
+        windowSeconds: TimeInterval?
     ) -> MetricScalarExtraction {
         let sorted = points.sorted { $0.timestamp < $1.timestamp }
         var finiteValues: [Double] = []
@@ -273,6 +281,13 @@ extension MetricWidgetFormulaAdapter {
 
         guard !finiteValues.isEmpty else {
             return sawNonFinite ? .nonFinite(aggregation) : .empty
+        }
+        if aggregation == .rate {
+            guard let windowSeconds, windowSeconds.isFinite, windowSeconds > 0 else {
+                return .empty
+            }
+            let rate = finiteValues.reduce(0, +) / windowSeconds
+            return rate.isFinite ? .value(rate) : .nonFinite(aggregation)
         }
         guard let reduced = reduceFiniteValues(finiteValues, aggregation: aggregation), reduced.isFinite else {
             return .nonFinite(aggregation)
@@ -303,25 +318,34 @@ extension MetricWidgetFormulaAdapter {
         return combined.isFinite ? .value(combined) : .nonFinite(aggregation)
     }
 
-    private static func reduceFiniteValues(
-        _ values: [Double],
-        aggregation: MetricAggregation
-    ) -> Double? {
-        guard !values.isEmpty else {
-            return nil
+    private static let percentileQuantiles: [MetricAggregation: Double] = [
+        .p50: 0.50, .p90: 0.90, .p95: 0.95, .p99: 0.99,
+    ]
+
+    private static func reduceFiniteValues(_ values: [Double], aggregation: MetricAggregation) -> Double? {
+        guard !values.isEmpty else { return nil }
+        if let quantile = percentileQuantiles[aggregation] {
+            return exactPercentile(values, quantile: quantile)
         }
         switch aggregation {
-        case .last, .p50, .p90, .p95, .p99:
-            return values.last
-        case .min:
-            return values.min()
-        case .max:
-            return values.max()
-        case .sum, .count:
-            return values.reduce(0, +)
-        case .avg, .rate:
-            return values.reduce(0, +) / Double(values.count)
+        case .count: return Double(values.count)
+        case .last: return values.last
+        case .min: return values.min()
+        case .max: return values.max()
+        case .sum: return values.reduce(0, +)
+        case .avg: return values.reduce(0, +) / Double(values.count)
+        case .rate, .p50, .p90, .p95, .p99: return nil
         }
+    }
+
+    private static func exactPercentile(_ values: [Double], quantile: Double) -> Double? {
+        let sorted = values.sorted()
+        guard sorted.count > 1 else { return sorted.first }
+        let rank = quantile * Double(sorted.count - 1)
+        let lower = Int(floor(rank))
+        let upper = Int(ceil(rank))
+        if lower == upper { return sorted[lower] }
+        return sorted[lower] + (rank - Double(lower)) * (sorted[upper] - sorted[lower])
     }
 
     private static func buildSummedSparklineSegments(
@@ -341,29 +365,24 @@ extension MetricWidgetFormulaAdapter {
         let maxGap: TimeInterval? = (step.isFinite && step > 0) ? step * 1.5 : nil
         var segments: [ObserveChartLineSegment] = []
         var active: [ObserveChartPoint] = []
+        func flush() {
+            guard !active.isEmpty else { return }
+            segments.append(ObserveChartLineSegment(id: "sparkline-\(segments.count)", points: active))
+            active.removeAll(keepingCapacity: true)
+        }
         for timestamp in allTimestamps.sorted() {
             guard let sum = sumsByTimestamp[timestamp], sum.isFinite else {
-                if !active.isEmpty {
-                    segments.append(
-                        ObserveChartLineSegment(id: "sparkline-\(segments.count)", points: active)
-                    )
-                    active.removeAll(keepingCapacity: true)
-                }
+                flush()
                 continue
             }
-            if MetricWidgetDataExtractor.exceedsGap(
-                current: timestamp,
-                previous: active.last?.timestamp,
-                maxGap: maxGap
-            ) {
-                segments.append(ObserveChartLineSegment(id: "sparkline-\(segments.count)", points: active))
-                active.removeAll(keepingCapacity: true)
+            let hasGap = MetricWidgetDataExtractor.exceedsGap(
+                current: timestamp, previous: active.last?.timestamp, maxGap: maxGap)
+            if hasGap {
+                flush()
             }
             active.append(ObserveChartPoint(timestamp: timestamp, value: sum))
         }
-        if !active.isEmpty {
-            segments.append(ObserveChartLineSegment(id: "sparkline-\(segments.count)", points: active))
-        }
+        flush()
         return segments
     }
 }

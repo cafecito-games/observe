@@ -16,7 +16,7 @@ extension BarWidgetPresentationBuilder {
             return .empty(title: "No bar data", subtitle: "No matching samples in this time range.")
         }
 
-        let extracted = extractFormulaCandidates(widget: widget, config: config, formula: formulaData.primary)
+        let extracted = extractFormulaCandidates(widget: widget, config: config, formulaData: formulaData)
         guard !extracted.candidates.isEmpty else {
             return failureOrEmpty(
                 sawNonFinite: extracted.sawNonFinite,
@@ -57,8 +57,9 @@ extension BarWidgetPresentationBuilder {
     private static func extractFormulaCandidates(
         widget: DashboardWidget,
         config: MetricWidgetResolvedConfig,
-        formula: BatchFormulaResult
+        formulaData: DashboardFormulaWidgetData
     ) -> CandidateExtraction {
+        let formula = formulaData.primary
         let defaultLabel = MetricWidgetFormulaAdapter.defaultSeriesLabel(widget: widget, formula: formula)
         let ordered = MetricWidgetFormulaAdapter.orderedSeries(
             from: formula,
@@ -72,7 +73,8 @@ extension BarWidgetPresentationBuilder {
             switch MetricWidgetFormulaAdapter.summaryValue(
                 for: item.series,
                 output: formula.output,
-                aggregation: config.aggregation
+                aggregation: config.aggregation,
+                windowSeconds: formulaData.windowDuration
             ) {
             case .value(let val):
                 candidates.append(Candidate(id: item.canonicalID, label: item.displayLabel, value: val))

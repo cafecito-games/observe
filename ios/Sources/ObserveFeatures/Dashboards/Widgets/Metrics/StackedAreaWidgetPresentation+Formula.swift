@@ -44,7 +44,7 @@ extension StackedAreaWidgetPresentationBuilder {
         let extracted = extractFormulaStackInputs(
             widget: widget,
             config: config,
-            formula: formulaData.primary,
+            formulaData: formulaData,
             aggregation: effectiveAgg,
             locale: locale
         )
@@ -80,10 +80,11 @@ extension StackedAreaWidgetPresentationBuilder {
     private static func extractFormulaStackInputs(
         widget: DashboardWidget,
         config: MetricWidgetResolvedConfig,
-        formula: BatchFormulaResult,
+        formulaData: DashboardFormulaWidgetData,
         aggregation: MetricAggregation,
         locale: Locale
     ) -> FormulaStackInputs {
+        let formula = formulaData.primary
         let defaultLabel = MetricWidgetFormulaAdapter.defaultSeriesLabel(widget: widget, formula: formula)
         let ordered = MetricWidgetFormulaAdapter.orderedSeries(
             from: formula,
@@ -98,7 +99,7 @@ extension StackedAreaWidgetPresentationBuilder {
         for item in ordered {
             let scanned = scanFormulaStackSeries(
                 item: item,
-                output: formula.output,
+                formulaData: formulaData,
                 aggregation: aggregation,
                 formatterUnit: formatterUnit,
                 locale: locale
@@ -114,7 +115,7 @@ extension StackedAreaWidgetPresentationBuilder {
 
     private static func scanFormulaStackSeries(
         item: FormulaOrderedSeries,
-        output: BatchMetricOutput,
+        formulaData: DashboardFormulaWidgetData,
         aggregation: MetricAggregation,
         formatterUnit: String?,
         locale: Locale
@@ -139,7 +140,12 @@ extension StackedAreaWidgetPresentationBuilder {
         }
 
         let summaryValue: Double?
-        switch MetricWidgetFormulaAdapter.summaryValue(for: item.series, output: output, aggregation: aggregation) {
+        switch MetricWidgetFormulaAdapter.summaryValue(
+            for: item.series,
+            output: formulaData.primary.output,
+            aggregation: aggregation,
+            windowSeconds: formulaData.windowDuration
+        ) {
         case .value(let val):
             summaryValue = val
         case .nonFinite:

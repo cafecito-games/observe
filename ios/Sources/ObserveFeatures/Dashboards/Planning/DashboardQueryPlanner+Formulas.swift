@@ -58,10 +58,12 @@ extension DashboardQueryPlanner {
             (widgetType == .stat || widgetType == .meter || widgetType == .bar) ? .scalar : .series
         let includeCompare = widgetType == .stat && widget.compare == .previousWindow
 
+        let formulaAggregation: MetricAggregation? =
+            widgetType == .stackedArea ? effectiveAggregation : widget.aggregation
         let primarySpec = FormulaOutputSemanticSpec(
             expression: graph.targetExpression,
             output: primaryOutput,
-            aggregation: widget.aggregation,
+            aggregation: formulaAggregation,
             aggregationOrder: primaryOutput == .scalar ? widget.aggregationOrder : nil,
             top: resolvedTop,
             compare: includeCompare ? .previousWindow : nil

@@ -18,7 +18,8 @@ extension StatWidgetPresentationBuilder {
             from: formulaData.primary,
             defaultLabel: defaultLabel,
             aggregation: context.config.aggregation,
-            groupBy: context.config.groupBy
+            groupBy: context.config.groupBy,
+            windowSeconds: formulaData.windowDuration
         )
 
         switch extraction {
