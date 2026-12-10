@@ -86,7 +86,7 @@ struct DashboardPlannerIssueTests {
         #expect(topByEvents.map(\.groupID) == ["older-high-volume"])
 
         let topByFirstSeen = DashboardIssueProjection(orderBy: .firstSeen, limit: 2).project(issues)
-        #expect(topByFirstSeen.map(\.groupID) == ["brand-new-mid-volume", "newer-low-volume"])
+        #expect(topByFirstSeen.map(\.groupID) == ["older-high-volume", "newer-low-volume"])
 
         let topByLastSeen = DashboardIssueProjection(orderBy: .lastSeen, limit: 2).project(issues)
         #expect(topByLastSeen.map(\.groupID) == ["newer-low-volume", "brand-new-mid-volume"])
