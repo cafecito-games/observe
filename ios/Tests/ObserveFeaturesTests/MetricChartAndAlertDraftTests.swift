@@ -8,7 +8,7 @@ import ObserveTestKit
 import ObserveUI
 import Testing
 
-@Suite("Metric Chart Presentation & Non-Submitting Alert Draft")
+@Suite("Metric Chart Presentation & Alert Creation")
 struct MetricChartAndAlertDraftTests {
     private static let referenceDate = Date(timeIntervalSince1970: 1_765_200_000)
 
@@ -231,9 +231,9 @@ struct MetricChartAndAlertDraftTests {
     }
 
     @Test(
-        "Alert on this composes a complete alerts.yaml draft from the canonical query and performs zero network calls")
+        "Alert on this composes a typed creation request from the canonical query and performs zero network calls")
     @MainActor
-    func alertDraftCarriesCanonicalQueryWithoutSubmitting() async throws {
+    func alertDraftCarriesCanonicalQueryIntoCreationRequest() async throws {
         let (metric, result) = Self.makeTickDraftFixtures()
         let fakeService = FakeMetricService(
             metricNamesResponse: .success([metric]),
@@ -257,19 +257,24 @@ struct MetricChartAndAlertDraftTests {
         #expect(draft.project == "game-server")
         #expect(draft.ruleID == "game-tick-duration_ms-p99")
         #expect(draft.aggregation == .p99)
-        #expect(draft.windowDuration == "168h")
+        #expect(draft.windowDuration == "5m")
         #expect(draft.threshold == 50)
 
-        let yaml = draft.yamlSnippet
-        #expect(yaml.contains("type: metric_threshold"))
-        #expect(yaml.contains("metric: game.tick.duration_ms"))
-        #expect(yaml.contains("agg: p99"))
-        #expect(yaml.contains("window: 168h"))
-        #expect(yaml.contains("env: prod"))
-        #expect(yaml.contains("service: gameserver"))
-        #expect(yaml.contains("group_by:\n      - server_id"))
-        #expect(yaml.contains("threshold: 50"))
-        #expect(yaml.contains("observe alerts submit --file alerts.yaml"))
-        #expect(MetricAlertRuleDraft.readOnlyExplanation.contains("read-only"))
+        let request = try #require(draft.makeRequest(notificationDestination: "default"))
+        #expect(request.ruleSetName == "game-server")
+        #expect(request.ruleID == "game-tick-duration_ms-p99")
+        #expect(request.project == "game-server")
+        #expect(request.metric == "game.tick.duration_ms")
+        #expect(request.aggregation == "p99")
+        #expect(request.windowSeconds == 300)
+        #expect(request.filters == ["env": "prod", "service": "gameserver"])
+        #expect(request.groupBy == ["server_id"])
+        #expect(request.comparisonOperator == ">")
+        #expect(request.threshold == 50)
+        #expect(request.forSeconds == 120)
+        #expect(request.repeatIntervalSeconds == 1_800)
+        #expect(request.notificationDestination == "default")
+        #expect(request.notifyResolved)
+        #expect(request.severity == .warning)
     }
 }

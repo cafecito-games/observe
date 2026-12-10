@@ -8,6 +8,7 @@ import Foundation
 /// (for example, when switching active server profiles).
 public struct ObserveServiceContainer: Sendable {
     public let alerts: any AlertService
+    public let alertRules: any AlertRuleService
     public let issues: any IssueService
     public let logs: any LogService
     public let metrics: any MetricService
@@ -21,6 +22,7 @@ public struct ObserveServiceContainer: Sendable {
 
     public init(
         alerts: any AlertService,
+        alertRules: any AlertRuleService,
         issues: any IssueService,
         logs: any LogService,
         metrics: any MetricService,
@@ -33,6 +35,7 @@ public struct ObserveServiceContainer: Sendable {
         github: any GitHubIntegrationService
     ) {
         self.alerts = alerts
+        self.alertRules = alertRules
         self.issues = issues
         self.logs = logs
         self.metrics = metrics
@@ -53,6 +56,7 @@ public struct ObserveServiceContainer: Sendable {
     ) -> ObserveServiceContainer {
         ObserveServiceContainer(
             alerts: LiveAlertService(client: client, alertsTTL: cacheConfiguration.alertsTTL, now: now),
+            alertRules: LiveAlertRuleService(client: client),
             issues: LiveIssueService(
                 client: client,
                 issueListTTL: cacheConfiguration.issueListTTL,

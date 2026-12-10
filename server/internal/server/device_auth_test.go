@@ -395,7 +395,7 @@ func TestDeviceAuthMiddlewareGrantAndRouteMatrix(t *testing.T) {
 		}
 	})
 
-	t.Run("admin routes return 403 and non-device routes return 401 for full-grant device token", func(t *testing.T) {
+	t.Run("full-grant devices manage alert rules while unrelated admin routes stay forbidden", func(t *testing.T) {
 		adminRoutes := []struct {
 			method string
 			path   string
@@ -405,8 +405,6 @@ func TestDeviceAuthMiddlewareGrantAndRouteMatrix(t *testing.T) {
 			{method: http.MethodPost, path: "/v1/enroll", body: `{}`, huma: true},
 			{method: http.MethodGet, path: "/v1/devices", huma: true},
 			{method: http.MethodDelete, path: "/v1/devices/demo", huma: true},
-			{method: http.MethodPut, path: "/v1/alerts/rulesets/demo", body: `{"rules":[]}`, huma: true},
-			{method: http.MethodDelete, path: "/v1/alerts/rulesets/demo", huma: true},
 		}
 		for _, route := range adminRoutes {
 			response := doRequest(route.method, route.path, fullDevice.Token, route.body)
@@ -420,14 +418,49 @@ func TestDeviceAuthMiddlewareGrantAndRouteMatrix(t *testing.T) {
 			_ = response.Body.Close()
 		}
 
+		putRuleSet := doRequest(
+			http.MethodPut,
+			"/v1/alerts/rulesets/demo",
+			fullDevice.Token,
+			`{"rules":[]}`,
+		)
+		assert.Equal(t, http.StatusOK, putRuleSet.StatusCode)
+		_ = putRuleSet.Body.Close()
+
+		for _, path := range []string{
+			"/v1/alerts/rulesets",
+			"/v1/alerts/rulesets/demo",
+			"/v1/alerts/notifiers",
+		} {
+			response := doRequest(http.MethodGet, path, fullDevice.Token, "")
+			assert.Equal(t, http.StatusOK, response.StatusCode, "path=%s", path)
+			_ = response.Body.Close()
+		}
+
+		deniedRuleWrite := doRequest(
+			http.MethodPut,
+			"/v1/alerts/rulesets/denied",
+			queryOnlyDevice.Token,
+			`{"rules":[]}`,
+		)
+		assert.Equal(t, http.StatusForbidden, deniedRuleWrite.StatusCode)
+		assertProblemErrorBody(
+			t,
+			deniedRuleWrite,
+			http.StatusForbidden,
+			"forbidden: missing required device grant",
+		)
+		_ = deniedRuleWrite.Body.Close()
+
+		deleteRuleSet := doRequest(http.MethodDelete, "/v1/alerts/rulesets/demo", fullDevice.Token, "")
+		assert.Equal(t, http.StatusOK, deleteRuleSet.StatusCode)
+		_ = deleteRuleSet.Body.Close()
+
 		rejectedWith401 := []struct {
 			method string
 			path   string
 		}{
 			{method: http.MethodPost, path: "/v1/alerts/rule-1/test"},
-			{method: http.MethodGet, path: "/v1/alerts/rulesets"},
-			{method: http.MethodGet, path: "/v1/alerts/rulesets/demo"},
-			{method: http.MethodGet, path: "/v1/alerts/notifiers"},
 			{method: http.MethodGet, path: "/prom/api/v1/labels"},
 			{method: http.MethodGet, path: "/loki/api/v1/labels"},
 			{method: http.MethodGet, path: "/v1/does-not-exist"},

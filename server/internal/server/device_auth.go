@@ -277,6 +277,70 @@ func (s *Server) authorizeQueryOrDevice(ctx context.Context, authHeader, require
 	return s.authorizeDeviceToken(ctx, token, requiredGrant)
 }
 
+func (s *Server) authorizeQueryAdminOrDevice(
+	ctx context.Context,
+	authHeader string,
+	requiredGrant string,
+) authOutcome {
+	if s.trimmedQueryToken() == "" && s.isQueryAuthNone() {
+		return authOutcome{}
+	}
+
+	token, ok := parseBearerToken(authHeader)
+	if !ok {
+		return authOutcome{
+			status:          http.StatusUnauthorized,
+			message:         "unauthorized",
+			bearerChallenge: true,
+		}
+	}
+
+	queryToken := s.trimmedQueryToken()
+	if queryToken != "" && constantTimeTokenMatch(token, []byte(queryToken)) {
+		return authOutcome{}
+	}
+	adminToken := s.trimmedAdminToken()
+	if adminToken != "" && constantTimeTokenMatch(token, []byte(adminToken)) {
+		return authOutcome{}
+	}
+	return s.authorizeDeviceToken(ctx, token, requiredGrant)
+}
+
+func (s *Server) authorizeAdminOrDevice(
+	ctx context.Context,
+	authHeader string,
+	requiredGrant string,
+) authOutcome {
+	token, ok := parseBearerToken(authHeader)
+	if !ok {
+		return authOutcome{
+			status:          http.StatusUnauthorized,
+			message:         "unauthorized",
+			bearerChallenge: true,
+		}
+	}
+
+	adminToken := s.trimmedAdminToken()
+	if adminToken != "" && constantTimeTokenMatch(token, []byte(adminToken)) {
+		return authOutcome{}
+	}
+
+	deviceOutcome := s.authorizeDeviceToken(ctx, token, requiredGrant)
+	if deviceOutcome.status == 0 || deviceOutcome.status == http.StatusForbidden || deviceOutcome.status >= 500 {
+		return deviceOutcome
+	}
+	if adminToken == "" {
+		return authOutcome{
+			status:  http.StatusNotImplemented,
+			message: "write path is disabled: configure server.admin_token or server.admin_token_env",
+		}
+	}
+	return authOutcome{
+		status:  http.StatusForbidden,
+		message: "forbidden: admin token or alert-rules device grant required",
+	}
+}
+
 func (s *Server) authorizeDeviceOnly(ctx context.Context, authHeader, requiredGrant string) authOutcome {
 	token, ok := parseBearerToken(authHeader)
 	if !ok {

@@ -11,6 +11,8 @@ public enum DeviceGrant: Sendable, Hashable, Codable {
     case issueStatus
     /// Allows registering an APNs push token and receiving alert notifications.
     case alertPush
+    /// Allows creating and updating alert rules.
+    case alertRules
     /// Forward-compatible representation for future server-defined grants.
     case custom(String)
 
@@ -19,6 +21,7 @@ public enum DeviceGrant: Sendable, Hashable, Codable {
         .query,
         .issueStatus,
         .alertPush,
+        .alertRules,
     ]
 
     public init(wireValue: String) throws {
@@ -37,6 +40,8 @@ public enum DeviceGrant: Sendable, Hashable, Codable {
             self = .issueStatus
         case "alert-push":
             self = .alertPush
+        case "alert-rules":
+            self = .alertRules
         default:
             self = .custom(trimmed)
         }
@@ -51,6 +56,8 @@ public enum DeviceGrant: Sendable, Hashable, Codable {
             return "issue-status"
         case .alertPush:
             return "alert-push"
+        case .alertRules:
+            return "alert-rules"
         case .custom(let value):
             return value
         }

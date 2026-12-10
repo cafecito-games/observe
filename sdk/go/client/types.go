@@ -478,6 +478,8 @@ const (
 	DeviceGrantIssueStatus = "issue-status"
 	// DeviceGrantAlertPush allows registering a push token and receiving alert push notifications.
 	DeviceGrantAlertPush = "alert-push"
+	// DeviceGrantAlertRules allows creating and updating submitted alert rules.
+	DeviceGrantAlertRules = "alert-rules"
 	// DeviceGrantGitHub allows connecting a GitHub account and managing project-to-GitHub repository links.
 	DeviceGrantGitHub = "github"
 )
@@ -488,6 +490,7 @@ func DefaultDeviceGrants() []string {
 		DeviceGrantQuery,
 		DeviceGrantIssueStatus,
 		DeviceGrantAlertPush,
+		DeviceGrantAlertRules,
 		DeviceGrantGitHub,
 	}
 }

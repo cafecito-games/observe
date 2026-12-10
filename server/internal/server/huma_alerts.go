@@ -124,8 +124,8 @@ func newUnknownNotifierProblem(detail string, validNotifiers []string) *unknownN
 
 func (s *Server) registerAlertHumaOperations(api huma.API) {
 	bearerAuth := huma.Middlewares{s.humaBearerAuth(api)}
-	queryOrAdminAuth := huma.Middlewares{s.humaQueryOrAdminAuth(api)}
-	adminAuth := huma.Middlewares{s.humaAdminAuth(api)}
+	alertReadAuth := huma.Middlewares{s.humaQueryAdminOrDeviceAuth(api, model.DeviceGrantQuery)}
+	alertWriteAuth := huma.Middlewares{s.humaAdminOrDeviceAuth(api, model.DeviceGrantAlertRules)}
 
 	huma.Register(api, huma.Operation{
 		OperationID:        "testAlert",
@@ -152,7 +152,7 @@ func (s *Server) registerAlertHumaOperations(api huma.API) {
 		Summary:     "List alert rule sets",
 		Description: "Lists submitted alert rule set summaries from meta.db.",
 		Tags:        []string{"Alerts"},
-		Middlewares: queryOrAdminAuth,
+		Middlewares: alertReadAuth,
 		Errors:      []int{http.StatusUnauthorized},
 	}, s.humaListAlertRuleSets)
 
@@ -164,7 +164,7 @@ func (s *Server) registerAlertHumaOperations(api huma.API) {
 		Description:        "Returns a single persisted alert rule set and its rules from meta.db.",
 		Tags:               []string{"Alerts"},
 		SkipValidateParams: true,
-		Middlewares:        queryOrAdminAuth,
+		Middlewares:        alertReadAuth,
 		Errors:             []int{http.StatusBadRequest, http.StatusUnauthorized, http.StatusNotFound},
 	}, s.humaGetAlertRuleSet)
 
@@ -178,7 +178,7 @@ func (s *Server) registerAlertHumaOperations(api huma.API) {
 		MaxBodyBytes:       maxQueryPatchBodyBytes,
 		SkipValidateParams: true,
 		SkipValidateBody:   true,
-		Middlewares:        adminAuth,
+		Middlewares:        alertWriteAuth,
 		Errors: []int{
 			http.StatusBadRequest,
 			http.StatusUnauthorized,
@@ -209,7 +209,7 @@ func (s *Server) registerAlertHumaOperations(api huma.API) {
 		Description:        "Deletes a stored alert rule set and prunes its alert states from meta.db while retaining transition history.",
 		Tags:               []string{"Alerts"},
 		SkipValidateParams: true,
-		Middlewares:        adminAuth,
+		Middlewares:        alertWriteAuth,
 		Errors: []int{
 			http.StatusBadRequest,
 			http.StatusUnauthorized,
@@ -226,7 +226,7 @@ func (s *Server) registerAlertHumaOperations(api huma.API) {
 		Summary:     "List alert notifiers",
 		Description: "Lists configured alert notification destinations without exposing secrets.",
 		Tags:        []string{"Alerts"},
-		Middlewares: queryOrAdminAuth,
+		Middlewares: alertReadAuth,
 		Errors:      []int{http.StatusUnauthorized},
 	}, s.humaListAlertNotifiers)
 }

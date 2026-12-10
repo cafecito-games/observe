@@ -4,39 +4,52 @@
 import Foundation
 import ObserveKit
 
-/// Comparison operators supported by Observe `metric_threshold` alert rules in `alerts.yaml`.
+/// Comparison operators supported by metric threshold alerts.
 public enum MetricAlertDraftOperator: String, Sendable, CaseIterable, Hashable, Codable {
     case greaterThan = ">"
     case greaterThanOrEqual = ">="
     case lessThan = "<"
     case lessThanOrEqual = "<="
     case equal = "=="
+
+    public var displayName: String {
+        switch self {
+        case .greaterThan:
+            return "Above"
+        case .greaterThanOrEqual:
+            return "At least"
+        case .lessThan:
+            return "Below"
+        case .lessThanOrEqual:
+            return "At most"
+        case .equal:
+            return "Equal to"
+        }
+    }
 }
 
-/// Severity levels supported by Observe `alerts.yaml` rules.
+/// Severity levels supported by Observe alert rules.
 public enum MetricAlertDraftSeverity: String, Sendable, CaseIterable, Hashable, Codable {
     case critical
     case warning
     case info
+
+    public var displayName: String { rawValue.capitalized }
+
+    public var alertSeverity: AlertSeverity {
+        switch self {
+        case .critical:
+            return .critical
+        case .warning:
+            return .warning
+        case .info:
+            return .info
+        }
+    }
 }
 
-/// Non-submitting alert rule draft composed directly from the store's canonical
-/// ``MetricExplorerQuery``.
-///
-/// Device tokens are scoped read-only for alert rules by design; this draft generates a copyable
-/// `alerts.yaml` snippet to validate and submit via the CLI (`observe alerts submit`).
+/// Editable alert rule composed directly from the store's canonical ``MetricExplorerQuery``.
 public struct MetricAlertRuleDraft: Sendable, Hashable, Identifiable {
-    /// Explicit CLI command for validating a local `alerts.yaml` file.
-    public static let validateCommand = "observe alerts validate --file alerts.yaml"
-
-    /// Explicit CLI command for submitting alert rules with an admin token.
-    public static let submitCommand = "observe alerts submit --file alerts.yaml"
-
-    /// Explanation displayed in the UI clarifying why rules cannot be submitted from iOS.
-    public static let readOnlyExplanation =
-        "Device tokens are read-only for alert rules by design. Copy or share this draft into your "
-        + "repository's alerts.yaml and apply it with an admin token using 'observe alerts submit'."
-
     public var id: String {
         "\(rulesetName)/\(ruleID)/\(aggregation.rawValue)/\(windowDuration)"
     }
@@ -44,7 +57,6 @@ public struct MetricAlertRuleDraft: Sendable, Hashable, Identifiable {
     public var ruleID: String
     public var rulesetName: String
     public var project: String
-    public var notifyDestination: String
     public var severity: MetricAlertDraftSeverity
     public let query: MetricExplorerQuery
     public var aggregation: MetricAggregation
@@ -59,7 +71,6 @@ public struct MetricAlertRuleDraft: Sendable, Hashable, Identifiable {
         ruleID: String,
         rulesetName: String,
         project: String,
-        notifyDestination: String = "alerts",
         severity: MetricAlertDraftSeverity = .warning,
         query: MetricExplorerQuery,
         aggregation: MetricAggregation,
@@ -73,7 +84,6 @@ public struct MetricAlertRuleDraft: Sendable, Hashable, Identifiable {
         self.ruleID = Self.sanitizeIdentifier(ruleID, fallback: "metric-alert")
         self.rulesetName = Self.sanitizeIdentifier(rulesetName, fallback: "default")
         self.project = project.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "default" : project
-        self.notifyDestination = Self.sanitizeIdentifier(notifyDestination, fallback: "alerts")
         self.severity = severity
         self.query = query
         self.aggregation = aggregation
@@ -103,7 +113,7 @@ public struct MetricAlertRuleDraft: Sendable, Hashable, Identifiable {
             ?? metricInfo?.projectID
             ?? "default"
         let rawRuleID = "\(query.metricName)-\(primaryAggregation.rawValue)"
-        let windowString = goWindowDuration(for: query.timeRange, referenceDate: referenceDate)
+        let windowString = "5m"
         let suggestedThreshold = suggestThreshold(
             result: result,
             aggregation: primaryAggregation
@@ -113,7 +123,6 @@ public struct MetricAlertRuleDraft: Sendable, Hashable, Identifiable {
             ruleID: sanitizeIdentifier(rawRuleID, fallback: "metric-alert"),
             rulesetName: sanitizeIdentifier(resolvedProject, fallback: "default"),
             project: resolvedProject,
-            notifyDestination: "alerts",
             severity: .warning,
             query: query,
             aggregation: primaryAggregation,
@@ -126,13 +135,7 @@ public struct MetricAlertRuleDraft: Sendable, Hashable, Identifiable {
         )
     }
 
-    /// Renders a valid Observe `alerts.yaml` snippet ready to copy or share.
-    public var yamlSnippet: String {
-        MetricAlertYAMLFormatter.render(self)
-    }
-
-    /// Formats a ``TimeRange`` duration into a Go `time.ParseDuration` string suitable for
-    /// `alerts.yaml` (`window:`).
+    /// Formats a ``TimeRange`` duration into the compact representation used by the alert editor.
     public static func goWindowDuration(
         for timeRange: TimeRange,
         referenceDate: Date = Date()
@@ -153,7 +156,60 @@ public struct MetricAlertRuleDraft: Sendable, Hashable, Identifiable {
 
     /// Sanitizes a raw identifier into Observe's `^[a-z0-9][a-z0-9_-]{0,63}$` rule/ruleset format.
     public static func sanitizeIdentifier(_ raw: String, fallback: String) -> String {
-        MetricAlertYAMLFormatter.sanitizeIdentifier(raw, fallback: fallback)
+        MetricAlertIdentifier.sanitize(raw, fallback: fallback)
+    }
+
+    /// Produces the typed API request represented by the current editor values.
+    public func makeRequest(notificationDestination: String) -> MetricAlertRuleRequest? {
+        guard
+            threshold.isFinite,
+            let windowSeconds = Self.durationSeconds(windowDuration),
+            let forSeconds = Self.durationSeconds(forDuration),
+            let repeatIntervalSeconds = Self.durationSeconds(repeatInterval)
+        else {
+            return nil
+        }
+
+        return MetricAlertRuleRequest(
+            ruleSetName: Self.sanitizeIdentifier(rulesetName, fallback: "default"),
+            ruleID: Self.sanitizeIdentifier(ruleID, fallback: "metric-alert"),
+            project: project,
+            metric: query.metricName,
+            aggregation: aggregation.rawValue,
+            windowSeconds: windowSeconds,
+            filters: query.whereFilters,
+            groupBy: query.groupBy,
+            comparisonOperator: comparisonOperator.rawValue,
+            threshold: threshold,
+            forSeconds: forSeconds,
+            repeatIntervalSeconds: repeatIntervalSeconds,
+            notificationDestination: notificationDestination,
+            notifyResolved: notifyResolved,
+            severity: severity.alertSeverity
+        )
+    }
+
+    public static func durationSeconds(_ rawValue: String) -> Int64? {
+        let value = rawValue.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard let suffix = value.last else {
+            return nil
+        }
+        let numberPart = value.dropLast()
+        guard let amount = Int64(numberPart), amount >= 0 else {
+            return nil
+        }
+        switch suffix {
+        case "s":
+            return amount
+        case "m":
+            return amount * 60
+        case "h":
+            return amount * 3_600
+        case "d":
+            return amount * 86_400
+        default:
+            return nil
+        }
     }
 
     private static func suggestThreshold(
@@ -187,55 +243,8 @@ public struct MetricAlertRuleDraft: Sendable, Hashable, Identifiable {
     }
 }
 
-private enum MetricAlertYAMLFormatter {
-    static func render(_ draft: MetricAlertRuleDraft) -> String {
-        let sanitizedRuleID = sanitizeIdentifier(draft.ruleID, fallback: "metric-alert")
-        let sanitizedRuleset = sanitizeIdentifier(draft.rulesetName, fallback: "default")
-        let sanitizedNotify = sanitizeIdentifier(draft.notifyDestination, fallback: "alerts")
-
-        var lines: [String] = [
-            "# Apply with an admin token:",
-            "#   \(MetricAlertRuleDraft.validateCommand)",
-            "#   \(MetricAlertRuleDraft.submitCommand)",
-            "ruleset: \(sanitizedRuleset)",
-            "project: \(yamlScalar(draft.project))",
-            "notify: \(sanitizedNotify)",
-            "",
-            "rules:",
-            "  - id: \(sanitizedRuleID)",
-            "    type: metric_threshold",
-            "    severity: \(draft.severity.rawValue)",
-            "    metric: \(yamlScalar(draft.query.metricName))",
-            "    agg: \(draft.aggregation.rawValue)",
-            "    window: \(draft.windowDuration)",
-        ]
-
-        if !draft.query.whereFilters.isEmpty {
-            lines.append("    where:")
-            for key in draft.query.whereFilters.keys.sorted() {
-                if let value = draft.query.whereFilters[key] {
-                    lines.append("      \(yamlScalar(key)): \(yamlScalar(value))")
-                }
-            }
-        }
-
-        if !draft.query.groupBy.isEmpty {
-            lines.append("    group_by:")
-            for key in draft.query.groupBy {
-                lines.append("      - \(yamlScalar(key))")
-            }
-        }
-
-        lines.append("    op: \"\(draft.comparisonOperator.rawValue)\"")
-        lines.append("    threshold: \(formatThreshold(draft.threshold))")
-        lines.append("    for: \(draft.forDuration)")
-        lines.append("    repeat_interval: \(draft.repeatInterval)")
-        lines.append("    notify_resolved: \(draft.notifyResolved ? "true" : "false")")
-
-        return lines.joined(separator: "\n")
-    }
-
-    static func sanitizeIdentifier(_ raw: String, fallback: String) -> String {
+private enum MetricAlertIdentifier {
+    static func sanitize(_ raw: String, fallback: String) -> String {
         var result = ""
         var previousWasSeparator = false
 
@@ -273,50 +282,5 @@ private enum MetricAlertYAMLFormatter {
             output.removeLast()
         }
         return output
-    }
-
-    private static func formatThreshold(_ value: Double) -> String {
-        guard value.isFinite else {
-            return "1"
-        }
-        if abs(value.rounded() - value) < 1e-9 {
-            return String(format: "%.0f", value)
-        }
-        var trimmed = String(format: "%.4f", value)
-        while trimmed.hasSuffix("0") {
-            trimmed.removeLast()
-        }
-        if trimmed.hasSuffix(".") {
-            trimmed.removeLast()
-        }
-        return trimmed
-    }
-
-    private static func yamlScalar(_ raw: String) -> String {
-        let reserved: Set<String> = [
-            "true", "false", "null", "yes", "no", "on", "off", "~",
-        ]
-        let specialCharacters = ":#{}[]&*!|>'\"%@`?\n\r\t,"
-        let needsQuoting =
-            raw.isEmpty
-            || reserved.contains(raw.lowercased())
-            || Double(raw) != nil
-            || raw.hasPrefix(" ")
-            || raw.hasSuffix(" ")
-            || raw.hasPrefix("-")
-            || raw.contains { specialCharacters.contains($0) }
-
-        guard needsQuoting else {
-            return raw
-        }
-
-        let escaped =
-            raw
-            .replacingOccurrences(of: "\\", with: "\\\\")
-            .replacingOccurrences(of: "\"", with: "\\\"")
-            .replacingOccurrences(of: "\n", with: "\\n")
-            .replacingOccurrences(of: "\r", with: "\\r")
-            .replacingOccurrences(of: "\t", with: "\\t")
-        return "\"\(escaped)\""
     }
 }

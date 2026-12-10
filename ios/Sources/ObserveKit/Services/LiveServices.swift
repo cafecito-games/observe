@@ -35,6 +35,23 @@ public final class LiveAlertService: AlertService, Sendable {
     }
 }
 
+/// Live alert rule management backed by the authenticated Observe client.
+public final class LiveAlertRuleService: AlertRuleService, Sendable {
+    private let client: ObserveClient
+
+    public init(client: ObserveClient) {
+        self.client = client
+    }
+
+    public func listAlertDestinations() async throws -> [AlertDestination] {
+        try await client.listAlertDestinations()
+    }
+
+    public func createMetricAlert(_ request: MetricAlertRuleRequest) async throws -> AlertRuleCreationResult {
+        try await client.createMetricAlert(request)
+    }
+}
+
 /// Live ``IssueService`` backed by ``ObserveClient`` with per-endpoint TTL caching,
 /// in-flight request coalescing, and automatic cache invalidation on status updates.
 public final class LiveIssueService: IssueService, Sendable {

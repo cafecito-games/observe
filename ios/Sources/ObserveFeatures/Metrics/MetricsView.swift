@@ -8,7 +8,7 @@ import SwiftUI
 /// Metric explorer screen providing searchable metric discovery, type-gated aggregation chips,
 /// attribute-driven group-by and where editors, top-k and step controls, a multi-series
 /// ``ObserveChart`` with detailed summary/delta legend, SwiftData saved-query recall, and a
-/// non-submitting "Alert on this" rule draft sheet.
+/// native alert creation flow.
 @MainActor
 public struct MetricsView: View {
     @State private var store: MetricQueryStore
@@ -139,7 +139,13 @@ public struct MetricsView: View {
             )
         }
         .sheet(item: $activeAlertDraft) { draft in
-            MetricAlertDraftSheet(draft: draft)
+            MetricAlertDraftSheet(
+                draft: draft,
+                alertRuleService: context.services.alertRules,
+                onReenrollmentRequired: { error in
+                    context.handleReenrollmentRequired(for: error)
+                }
+            )
         }
     }
 

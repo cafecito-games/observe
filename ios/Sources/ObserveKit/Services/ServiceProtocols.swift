@@ -20,6 +20,12 @@ extension AlertService {
     }
 }
 
+/// Service interface for discovering notification destinations and creating metric alert rules.
+public protocol AlertRuleService: Sendable {
+    func listAlertDestinations() async throws -> [AlertDestination]
+    func createMetricAlert(_ request: MetricAlertRuleRequest) async throws -> AlertRuleCreationResult
+}
+
 /// Service interface for listing issues, inspecting issue/event details, downloading attachments,
 /// updating issue triage status, and filing GitHub issues (`GET/PATCH /v1/issues*`, `GET /v1/events*`).
 public protocol IssueService: CacheInvalidatingService {

@@ -217,6 +217,28 @@ func (s *Server) humaQueryOrAdminAuth(api huma.API) func(huma.Context, func(huma
 	}
 }
 
+func (s *Server) humaQueryAdminOrDeviceAuth(
+	api huma.API,
+	requiredGrant string,
+) func(huma.Context, func(huma.Context)) {
+	return func(ctx huma.Context, next func(huma.Context)) {
+		serveHumaAuth(api, ctx, next, func(requestContext context.Context, authHeader string) authOutcome {
+			return s.authorizeQueryAdminOrDevice(requestContext, authHeader, requiredGrant)
+		})
+	}
+}
+
+func (s *Server) humaAdminOrDeviceAuth(
+	api huma.API,
+	requiredGrant string,
+) func(huma.Context, func(huma.Context)) {
+	return func(ctx huma.Context, next func(huma.Context)) {
+		serveHumaAuth(api, ctx, next, func(requestContext context.Context, authHeader string) authOutcome {
+			return s.authorizeAdminOrDevice(requestContext, authHeader, requiredGrant)
+		})
+	}
+}
+
 func (s *Server) humaQueryOrDeviceAuth(api huma.API, requiredGrant string) func(huma.Context, func(huma.Context)) {
 	return func(ctx huma.Context, next func(huma.Context)) {
 		serveHumaAuth(api, ctx, next, func(requestContext context.Context, authHeader string) authOutcome {

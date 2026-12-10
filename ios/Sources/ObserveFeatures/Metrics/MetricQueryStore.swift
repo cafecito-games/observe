@@ -8,7 +8,7 @@ import ObserveKit
 /// `@MainActor @Observable` store owning the Metrics explorer: metric discovery, the single
 /// canonical ``MetricExplorerQuery`` under construction, type-gated aggregation selection,
 /// attribute-driven group-by and where editors, top-k and step controls, multi-series chart
-/// presentation, SwiftData saved queries, and non-submitting "Alert on this" rule drafts.
+/// presentation, SwiftData saved queries, and prefilled "Alert on this" rules.
 @MainActor
 @Observable
 public final class MetricQueryStore {
