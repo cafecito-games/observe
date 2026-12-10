@@ -50,15 +50,16 @@ func execDifsCLI(t *testing.T, stdin string, configure func(*cliApp), args ...st
 }
 
 type fakeDifsServer struct {
-	mu                 sync.Mutex
-	expectedToken      string
-	archiveConfigured  bool
-	listFailCode       int
-	lastListDebugID    string
-	lastListLimit      string
-	presignPutFailCode int
-	presignGetFailCode int
-	uploadFailByID     map[string]struct {
+	mu                  sync.Mutex
+	expectedToken       string
+	expectedUploadToken string
+	archiveConfigured   bool
+	listFailCode        int
+	lastListDebugID     string
+	lastListLimit       string
+	presignPutFailCode  int
+	presignGetFailCode  int
+	uploadFailByID      map[string]struct {
 		code    int
 		message string
 	}
@@ -85,8 +86,9 @@ type fakeDifsServer struct {
 func newFakeDifsServer(t *testing.T, token string) *fakeDifsServer {
 	t.Helper()
 	fake := &fakeDifsServer{
-		expectedToken:     token,
-		archiveConfigured: true,
+		expectedToken:       token,
+		expectedUploadToken: token,
+		archiveConfigured:   true,
 		uploadFailByID: make(map[string]struct {
 			code    int
 			message string
@@ -153,7 +155,12 @@ func newFakeDifsServer(t *testing.T, token string) *fakeDifsServer {
 	t.Cleanup(fake.storageServer.Close)
 
 	fake.apiServer = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("Authorization") != "Bearer "+fake.expectedToken {
+		expectedToken := fake.expectedToken
+		if (r.Method == http.MethodPut && strings.HasSuffix(r.URL.Path, "/symcache")) ||
+			(r.Method == http.MethodPost && (strings.HasSuffix(r.URL.Path, "/archive/presign-put") || strings.HasSuffix(r.URL.Path, "/archive/confirm"))) {
+			expectedToken = fake.expectedUploadToken
+		}
+		if r.Header.Get("Authorization") != "Bearer "+expectedToken {
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusUnauthorized)
 			_ = json.NewEncoder(w).Encode(map[string]any{"detail": "invalid bearer token"})
@@ -528,6 +535,89 @@ func TestDifsUploadDirectoryAndIdempotency(t *testing.T) {
 	assert.Contains(t, stdout, summary.Results[1].DebugID)
 }
 
+func TestDifsUploadUsesDedicatedTokenWithoutLeakingItToReads(t *testing.T) {
+	const (
+		queryToken  = "difs-query-token"
+		uploadToken = "difs-project-upload-token"
+	)
+	fake := newFakeDifsServer(t, queryToken)
+	fake.expectedUploadToken = uploadToken
+	target := symbolicFixturePath(t, "mixed", "SampleApp.dSYM")
+
+	// The command-specific flag takes precedence over a conflicting environment value.
+	t.Setenv(envObserveDIFUploadToken, "wrong-environment-upload-token")
+	code, stdout, stderr := execDifsCLI(t, "", nil,
+		"--url", fake.apiServer.URL,
+		"--token", queryToken,
+		"difs", "upload",
+		"--upload-token", uploadToken,
+		"--project", "uzir-client",
+		"--json",
+		target,
+	)
+	require.Equal(t, exitCodeOK, code, "stderr=%s stdout=%s", stderr, stdout)
+
+	// Read operations continue to use the query token even after the upload flow.
+	code, stdout, stderr = execDifsCLI(t, "", nil,
+		"--url", fake.apiServer.URL,
+		"--token", queryToken,
+		"difs", "list",
+		"--project", "uzir-client",
+		"--json",
+	)
+	require.Equal(t, exitCodeOK, code, "stderr=%s stdout=%s", stderr, stdout)
+	assert.NotEqual(t, "[]\n", stdout)
+
+	// The dedicated environment variable is used when the flag is omitted.
+	const envUploadToken = "difs-environment-upload-token"
+	fake.expectedUploadToken = envUploadToken
+	t.Setenv(envObserveDIFUploadToken, envUploadToken)
+	code, _, stderr = execDifsCLI(t, "", nil,
+		"--url", fake.apiServer.URL,
+		"--token", queryToken,
+		"difs", "upload",
+		"--project", "uzir-client",
+		target,
+	)
+	require.Equal(t, exitCodeOK, code, "stderr=%s", stderr)
+
+	// With no explicit upload token, the existing query token remains a documented
+	// compatibility credential; with no credential at all the command fails locally.
+	t.Setenv(envObserveDIFUploadToken, "")
+	fallback := newFakeDifsServer(t, queryToken)
+	code, _, stderr = execDifsCLI(t, "", nil,
+		"--url", fallback.apiServer.URL,
+		"--token", queryToken,
+		"difs", "upload",
+		"--project", "uzir-client",
+		target,
+	)
+	require.Equal(t, exitCodeOK, code, "stderr=%s", stderr)
+
+	const adminToken = "difs-admin-compatibility-token"
+	adminFallback := newFakeDifsServer(t, "unused-query-token")
+	adminFallback.expectedUploadToken = adminToken
+	code, _, stderr = execDifsCLI(t, "", nil,
+		"--url", adminFallback.apiServer.URL,
+		"--admin-token", adminToken,
+		"difs", "upload",
+		"--project", "uzir-client",
+		target,
+	)
+	require.Equal(t, exitCodeOK, code, "stderr=%s", stderr)
+
+	code, stdout, stderr = execDifsCLI(t, "", nil,
+		"--url", fake.apiServer.URL,
+		"difs", "upload",
+		"--project", "uzir-client",
+		target,
+	)
+	assert.Equal(t, exitCodeUsage, code)
+	assert.Empty(t, stdout)
+	assert.Contains(t, stderr, "--upload-token")
+	assert.Contains(t, stderr, envObserveDIFUploadToken)
+}
+
 func TestDifsUploadFailClosedMatrix(t *testing.T) {
 	const token = "difs-fail-closed-token"
 
@@ -768,6 +858,8 @@ func TestDifsUploadFailClosedMatrix(t *testing.T) {
 
 	t.Run("auth missing exits non-zero without sending unauthenticated request", func(t *testing.T) {
 		t.Setenv(envObserveToken, "")
+		t.Setenv(envObserveAdminToken, "")
+		t.Setenv(envObserveDIFUploadToken, "")
 		t.Setenv(envObserveConfigFile, filepath.Join(t.TempDir(), "nonexistent.yaml"))
 		var hitCount atomic.Int32
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -785,7 +877,7 @@ func TestDifsUploadFailClosedMatrix(t *testing.T) {
 		)
 		assert.NotEqual(t, exitCodeOK, code)
 		assert.Empty(t, stdout)
-		assert.Contains(t, stderr, "authentication token is required")
+		assert.Contains(t, stderr, "debug-file upload token is required")
 		assert.Zero(t, hitCount.Load(), "must never send an unauthenticated request")
 	})
 

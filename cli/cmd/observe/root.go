@@ -19,11 +19,12 @@ import (
 )
 
 const (
-	defaultQueryURL      = "http://127.0.0.1:8081"
-	envObserveURL        = "OBSERVE_URL"
-	envObserveToken      = "OBSERVE_TOKEN"
-	envObserveAdminToken = "OBSERVE_ADMIN_TOKEN"
-	envObserveProfile    = "OBSERVE_PROFILE"
+	defaultQueryURL          = "http://127.0.0.1:8081"
+	envObserveURL            = "OBSERVE_URL"
+	envObserveToken          = "OBSERVE_TOKEN"
+	envObserveAdminToken     = "OBSERVE_ADMIN_TOKEN"
+	envObserveDIFUploadToken = "OBSERVE_DIF_UPLOAD_TOKEN"
+	envObserveProfile        = "OBSERVE_PROFILE"
 
 	exitCodeOK      = 0
 	exitCodeFailure = 1
@@ -77,18 +78,20 @@ type cliApp struct {
 	stdout io.Writer
 	stderr io.Writer
 
-	url        string
-	token      string
-	adminToken string
-	profile    string
-	jsonOutput bool
-	logLevel   string
-	logFormat  string
+	url                  string
+	token                string
+	adminToken           string
+	debugFileUploadToken string
+	profile              string
+	jsonOutput           bool
+	logLevel             string
+	logFormat            string
 
-	urlOverride        bool
-	tokenOverride      bool
-	adminTokenOverride bool
-	profileChosen      bool
+	urlOverride                  bool
+	tokenOverride                bool
+	adminTokenOverride           bool
+	debugFileUploadTokenOverride bool
+	profileChosen                bool
 
 	logger             *slog.Logger
 	httpClient         *http.Client
@@ -171,6 +174,15 @@ func (app *cliApp) newRootCommand() *cobra.Command {
 				if envAdminToken := strings.TrimSpace(os.Getenv(envObserveAdminToken)); envAdminToken != "" {
 					app.adminToken = envAdminToken
 					app.adminTokenOverride = true
+				}
+			}
+			if cmd.Flags().Lookup("upload-token") != nil {
+				app.debugFileUploadTokenOverride = cmd.Flags().Changed("upload-token")
+				if !app.debugFileUploadTokenOverride {
+					if envUploadToken := strings.TrimSpace(os.Getenv(envObserveDIFUploadToken)); envUploadToken != "" {
+						app.debugFileUploadToken = envUploadToken
+						app.debugFileUploadTokenOverride = true
+					}
 				}
 			}
 			app.profileChosen = cmd.Flags().Changed("profile")
@@ -289,6 +301,25 @@ func (app *cliApp) withAlertReadBackend(cmd *cobra.Command, fn func(backend cliB
 
 func (app *cliApp) withAuthenticatedBackend(_ *cobra.Command, fn func(backend cliBackend) error) (retErr error) {
 	backend, err := app.openAuthenticatedBackend()
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if closeErr := backend.Close(); closeErr != nil {
+			if app.logger != nil {
+				app.logger.Error("close backend failed", "error", closeErr)
+			}
+			if retErr == nil {
+				retErr = runtimeError(closeErr)
+			}
+		}
+	}()
+
+	return fn(backend)
+}
+
+func (app *cliApp) withDifsUploadBackend(_ *cobra.Command, fn func(backend cliBackend) error) (retErr error) {
+	backend, err := app.openDifsUploadBackend()
 	if err != nil {
 		return err
 	}

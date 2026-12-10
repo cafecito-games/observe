@@ -300,6 +300,107 @@ projects:
 	assert.Contains(t, err.Error(), "OBSERVE_KEY_ROTATED")
 }
 
+func TestParse_ProjectUploadKeys(t *testing.T) {
+	t.Run("literal and environment keys are resolved and deduplicated", func(t *testing.T) {
+		yamlData := `
+server:
+  query_token: static-query-secret
+projects:
+  - id: "1"
+    slug: game-client
+    public_keys: ["ingest-key"]
+    upload_keys: [" literal-upload-key "]
+    upload_keys_env: [OBSERVE_UPLOAD_KEY, OBSERVE_ROTATED_UPLOAD_KEY]
+`
+		env := map[string]string{
+			"OBSERVE_UPLOAD_KEY":         " env-upload-key ",
+			"OBSERVE_ROTATED_UPLOAD_KEY": "literal-upload-key",
+		}
+		cfg, err := Parse([]byte(yamlData), func(key string) string { return env[key] })
+		require.NoError(t, err)
+		assert.Equal(t, []string{"literal-upload-key", "env-upload-key"}, cfg.Projects[0].UploadKeys)
+	})
+
+	t.Run("configured but unresolved environment keys fail closed", func(t *testing.T) {
+		yamlData := `
+server:
+  query_token: static-query-secret
+projects:
+  - id: "1"
+    public_keys: ["ingest-key"]
+    upload_keys_env: [OBSERVE_UPLOAD_KEY, OBSERVE_ROTATED_UPLOAD_KEY]
+`
+		_, err := Parse([]byte(yamlData), func(string) string { return "" })
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "projects[0] (1): upload_keys_env names OBSERVE_UPLOAD_KEY, which is unset or empty")
+		assert.Contains(t, err.Error(), "projects[0] (1): upload_keys_env names OBSERVE_ROTATED_UPLOAD_KEY, which is unset or empty")
+	})
+
+	t.Run("every named environment key must resolve even alongside literal and resolved keys", func(t *testing.T) {
+		yamlData := `
+server:
+  query_token: static-query-secret
+projects:
+  - id: "1"
+    public_keys: ["ingest-key"]
+    upload_keys: ["literal-upload-key"]
+    upload_keys_env: [OBSERVE_UPLOAD_KEY, OBSERVE_MISSING_UPLOAD_KEY]
+`
+		env := map[string]string{"OBSERVE_UPLOAD_KEY": "env-upload-key"}
+		_, err := Parse([]byte(yamlData), func(key string) string { return env[key] })
+		require.Error(t, err)
+		assert.NotContains(t, err.Error(), "OBSERVE_UPLOAD_KEY, which is unset")
+		assert.Contains(t, err.Error(), "projects[0] (1): upload_keys_env names OBSERVE_MISSING_UPLOAD_KEY, which is unset or empty")
+	})
+
+	t.Run("blank environment key names are rejected", func(t *testing.T) {
+		yamlData := `
+server:
+  query_token: static-query-secret
+projects:
+  - id: "1"
+    public_keys: ["ingest-key"]
+    upload_keys: ["literal-upload-key"]
+    upload_keys_env: ["", "   "]
+`
+		_, err := Parse([]byte(yamlData), func(string) string { return "" })
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "projects[0] (1): upload_keys_env[0] must name a non-empty environment variable")
+		assert.Contains(t, err.Error(), "projects[0] (1): upload_keys_env[1] must name a non-empty environment variable")
+	})
+
+	for _, test := range []struct {
+		name      string
+		serverKey string
+	}{
+		{name: "query token", serverKey: "query_token"},
+		{name: "admin token", serverKey: "admin_token"},
+	} {
+		t.Run("upload key cannot equal "+test.name, func(t *testing.T) {
+			yamlData := "server:\n  query_token: query-secret\n  admin_token: admin-secret\n" +
+				"projects:\n  - id: \"1\"\n    public_keys: [\"ingest-key\"]\n    upload_keys: [\"" +
+				map[string]string{"query_token": "query-secret", "admin_token": "admin-secret"}[test.serverKey] + "\"]\n"
+			_, err := Parse([]byte(yamlData), func(string) string { return "" })
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), "upload key must not equal server."+test.serverKey)
+		})
+	}
+
+	t.Run("upload key cannot equal an ingestion public key", func(t *testing.T) {
+		yamlData := `
+server:
+  query_token: query-secret
+projects:
+  - id: "1"
+    public_keys: ["shared-key"]
+    upload_keys: ["shared-key"]
+`
+		_, err := Parse([]byte(yamlData), func(string) string { return "" })
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "upload key must not equal any projects[].public_keys value")
+	})
+}
+
 func TestParse_NamedNotifiersAndRuleNotify(t *testing.T) {
 	yamlData := `
 server:

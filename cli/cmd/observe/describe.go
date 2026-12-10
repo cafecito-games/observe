@@ -105,6 +105,7 @@ func buildDescribeSchema(root *cobra.Command) describeSchema {
 			envObserveURL,
 			envObserveToken,
 			envObserveAdminToken,
+			envObserveDIFUploadToken,
 			envObserveDSN,
 			envSentryDSN,
 		},

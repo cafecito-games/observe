@@ -114,7 +114,8 @@ func (app *cliApp) newDifsUploadCommand() *cobra.Command {
 		Short: "Build symcaches locally, upload them to Observe, and archive originals",
 		Long: "Discovers Mach-O dSYM bundles, bare Mach-O/ELF binaries, paired .so + .so.debug files, or " +
 			"directories, builds inline-aware symcaches locally without mutating source files, uploads each " +
-			"symcache to Observe, and streams the original directly to object storage via a presigned PUT.",
+			"symcache to Observe, and streams the original directly to object storage via a presigned PUT. " +
+			"Use a project-scoped --upload-token in CI; --admin-token and --token remain compatibility fallbacks.",
 		Args: cobra.MinimumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			project = strings.TrimSpace(project)
@@ -126,7 +127,7 @@ func (app *cliApp) newDifsUploadCommand() *cobra.Command {
 			}
 			release = strings.TrimSpace(release)
 
-			return app.withAuthenticatedBackend(cmd, func(backend cliBackend) error {
+			return app.withDifsUploadBackend(cmd, func(backend cliBackend) error {
 				targets, err := symbolic.DiscoverTargets(args, symbolic.DiscoverOptions{})
 				if err != nil {
 					return runtimeError(err)
@@ -179,6 +180,7 @@ func (app *cliApp) newDifsUploadCommand() *cobra.Command {
 	cmd.Flags().StringVar(&project, "project", "", "Project ID or slug (required)")
 	cmd.Flags().StringVar(&release, "release", "", "Optional release version associated with uploaded debug files")
 	cmd.Flags().IntVar(&jobs, "jobs", defaultUploadJobs, "Number of debug objects to process concurrently")
+	cmd.Flags().StringVar(&app.debugFileUploadToken, "upload-token", "", "Project-scoped debug-file upload Bearer token (env: "+envObserveDIFUploadToken+"; falls back to --admin-token, then --token)")
 	return cmd
 }
 

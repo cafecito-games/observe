@@ -309,9 +309,13 @@ type ProjectConfig struct {
 	Slug           string          `yaml:"slug"`
 	PublicKeys     []string        `yaml:"public_keys"`
 	PublicKeysEnv  []string        `yaml:"public_keys_env"`
+	UploadKeys     []string        `yaml:"upload_keys"`
+	UploadKeysEnv  []string        `yaml:"upload_keys_env"`
 	StripIP        *bool           `yaml:"strip_ip"`
 	AllowedOrigins []string        `yaml:"allowed_origins"`
 	RateLimits     RateLimitConfig `yaml:"rate_limits"`
+
+	unresolvedUploadKeyEnvs []string
 }
 
 // ShouldStripIP reports whether IP scrubbing is enabled for the project (default true).
@@ -709,6 +713,28 @@ func (c *Config) applyDefaults(lookupEnv func(string) string) {
 				}
 			}
 		}
+		normalizedUploadKeys := make([]string, 0, len(project.UploadKeys)+len(project.UploadKeysEnv))
+		for _, key := range project.UploadKeys {
+			if trimmed := strings.TrimSpace(key); trimmed != "" && !slices.Contains(normalizedUploadKeys, trimmed) {
+				normalizedUploadKeys = append(normalizedUploadKeys, trimmed)
+			}
+		}
+		project.unresolvedUploadKeyEnvs = nil
+		for _, rawEnvName := range project.UploadKeysEnv {
+			envName := strings.TrimSpace(rawEnvName)
+			if envName == "" {
+				continue
+			}
+			value := strings.TrimSpace(lookupEnv(envName))
+			if value == "" {
+				project.unresolvedUploadKeyEnvs = append(project.unresolvedUploadKeyEnvs, envName)
+				continue
+			}
+			if !slices.Contains(normalizedUploadKeys, value) {
+				normalizedUploadKeys = append(normalizedUploadKeys, value)
+			}
+		}
+		project.UploadKeys = normalizedUploadKeys
 	}
 
 	if c.Alerts.EvalInterval <= 0 {
@@ -843,6 +869,12 @@ func (c *Config) Validate() error {
 
 	seenIDs := make(map[string]struct{}, len(c.Projects))
 	seenSlugs := make(map[string]struct{}, len(c.Projects))
+	publicKeys := make(map[string]struct{})
+	for _, project := range c.Projects {
+		for _, key := range project.PublicKeys {
+			publicKeys[key] = struct{}{}
+		}
+	}
 	for index, project := range c.Projects {
 		if strings.TrimSpace(project.ID) == "" {
 			errs = append(errs, fmt.Errorf("projects[%d]: id is required", index))
@@ -869,6 +901,26 @@ func (c *Config) Validate() error {
 				errs = append(errs, fmt.Errorf("projects[%d] (%s): at least one public key is required (public_keys_env %s unset or empty)", index, project.ID, strings.Join(envNames, ", ")))
 			} else {
 				errs = append(errs, fmt.Errorf("projects[%d] (%s): at least one public key is required", index, project.ID))
+			}
+		}
+
+		for envIndex, envName := range project.UploadKeysEnv {
+			if strings.TrimSpace(envName) == "" {
+				errs = append(errs, fmt.Errorf("projects[%d] (%s): upload_keys_env[%d] must name a non-empty environment variable", index, project.ID, envIndex))
+			}
+		}
+		for _, envName := range project.unresolvedUploadKeyEnvs {
+			errs = append(errs, fmt.Errorf("projects[%d] (%s): upload_keys_env names %s, which is unset or empty", index, project.ID, envName))
+		}
+		for _, key := range project.UploadKeys {
+			if key == queryToken {
+				errs = append(errs, fmt.Errorf("projects[%d] (%s): upload key must not equal server.query_token", index, project.ID))
+			}
+			if adminToken != "" && key == adminToken {
+				errs = append(errs, fmt.Errorf("projects[%d] (%s): upload key must not equal server.admin_token", index, project.ID))
+			}
+			if _, exists := publicKeys[key]; exists {
+				errs = append(errs, fmt.Errorf("projects[%d] (%s): upload key must not equal any projects[].public_keys value", index, project.ID))
 			}
 		}
 	}

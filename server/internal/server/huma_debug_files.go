@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -113,6 +114,7 @@ type confirmDebugFileArchiveOutput struct {
 
 func (s *Server) registerDebugFileHumaOperations(api huma.API) {
 	queryAuth := huma.Middlewares{s.humaQueryOrDeviceAuth(api, model.DeviceGrantQuery)}
+	uploadAuth := huma.Middlewares{s.humaDebugFileUploadAuth(api)}
 
 	huma.Register(api, huma.Operation{
 		OperationID:        "listDebugFiles",
@@ -136,7 +138,7 @@ func (s *Server) registerDebugFileHumaOperations(api huma.API) {
 		MaxBodyBytes:       -1,
 		BodyReadTimeout:    -1,
 		SkipValidateParams: true,
-		Middlewares:        queryAuth,
+		Middlewares:        uploadAuth,
 		RequestBody: &huma.RequestBody{
 			Required:    true,
 			Description: "Raw binary symcache bytes built by `symbolic/symcache`.",
@@ -166,7 +168,7 @@ func (s *Server) registerDebugFileHumaOperations(api huma.API) {
 		Description:        "Issues a time-bounded SigV4 presigned PUT URL so the client can archive the original debug file directly to object storage without routing its bytes through `observe-server`.",
 		Tags:               []string{"Debug Files"},
 		SkipValidateParams: true,
-		Middlewares:        queryAuth,
+		Middlewares:        uploadAuth,
 		Errors: []int{
 			http.StatusBadRequest,
 			http.StatusUnauthorized,
@@ -184,7 +186,7 @@ func (s *Server) registerDebugFileHumaOperations(api huma.API) {
 		Summary:     "Confirm original debug file archive upload",
 		Description: "Records `archive_key` on an existing `debug_files` row after the client completes a direct PUT to object storage.",
 		Tags:        []string{"Debug Files"},
-		Middlewares: queryAuth,
+		Middlewares: uploadAuth,
 		Errors: []int{
 			http.StatusBadRequest,
 			http.StatusUnauthorized,
@@ -212,6 +214,108 @@ func (s *Server) registerDebugFileHumaOperations(api huma.API) {
 			http.StatusBadGateway,
 		},
 	}, s.humaPresignGetDebugFile)
+}
+
+type debugFileUploadScopeContextKey struct{}
+
+type debugFileUploadScope struct {
+	projectIDs []string
+}
+
+func (s *Server) humaDebugFileUploadAuth(api huma.API) func(huma.Context, func(huma.Context)) {
+	return func(ctx huma.Context, next func(huma.Context)) {
+		serveHumaAuth(api, ctx, next, func(requestContext context.Context, authHeader string) authOutcome {
+			return s.authorizeDebugFileUpload(requestContext, authHeader)
+		})
+	}
+}
+
+func (s *Server) authorizeDebugFileUpload(ctx context.Context, authHeader string) authOutcome {
+	queryToken := s.trimmedQueryToken()
+	adminToken := s.trimmedAdminToken()
+	hasUploadKey := false
+	if s != nil && s.cfg != nil {
+		for _, project := range s.cfg.Projects {
+			if len(project.UploadKeys) > 0 {
+				hasUploadKey = true
+			}
+		}
+	}
+	if queryToken == "" && adminToken == "" && !hasUploadKey {
+		return authOutcome{
+			status:  http.StatusNotImplemented,
+			message: "debug file upload path is disabled: configure server.admin_token, server.admin_token_env, or projects[].upload_keys_env",
+		}
+	}
+
+	token, ok := parseBearerToken(authHeader)
+	if !ok {
+		return authOutcome{
+			status:          http.StatusUnauthorized,
+			message:         "unauthorized",
+			bearerChallenge: true,
+		}
+	}
+
+	if queryToken != "" && constantTimeTokenMatch(token, []byte(queryToken)) {
+		return authOutcome{}
+	}
+	if adminToken != "" && constantTimeTokenMatch(token, []byte(adminToken)) {
+		return authOutcome{}
+	}
+
+	var projectIDs []string
+	if s != nil && s.cfg != nil {
+		for _, project := range s.cfg.Projects {
+			matched := false
+			for _, uploadKey := range project.UploadKeys {
+				if constantTimeTokenMatch(token, []byte(uploadKey)) {
+					matched = true
+				}
+			}
+			if matched {
+				projectIDs = append(projectIDs, project.ID)
+			}
+		}
+	}
+	if len(projectIDs) > 0 {
+		return authOutcome{
+			updatedContext: context.WithValue(ctx, debugFileUploadScopeContextKey{}, debugFileUploadScope{projectIDs: projectIDs}),
+		}
+	}
+
+	return authOutcome{
+		status:  http.StatusForbidden,
+		message: "forbidden: debug file upload credential required",
+	}
+}
+
+func debugFileUploadProjectAllowed(ctx context.Context, projectID string) bool {
+	scope, scoped := ctx.Value(debugFileUploadScopeContextKey{}).(debugFileUploadScope)
+	if !scoped {
+		return true
+	}
+	return slices.Contains(scope.projectIDs, projectID)
+}
+
+func hasScopedDebugFileUploadCredential(ctx context.Context) bool {
+	_, scoped := ctx.Value(debugFileUploadScopeContextKey{}).(debugFileUploadScope)
+	return scoped
+}
+
+func scopedDebugFileUploadProjectIDs(ctx context.Context) []string {
+	scope, scoped := ctx.Value(debugFileUploadScopeContextKey{}).(debugFileUploadScope)
+	if !scoped {
+		return nil
+	}
+	return slices.Clone(scope.projectIDs)
+}
+
+func requireDebugFileUploadProject(ctx context.Context, projectID string) error {
+	if debugFileUploadProjectAllowed(ctx, projectID) {
+		return nil
+	}
+	return huma.Error403Forbidden(fmt.Sprintf("debug file upload credential is not authorized for project %q", projectID))
 }
 
 func (s *Server) humaListDebugFiles(ctx context.Context, input *listDebugFilesInput) (*debugFileListOutput, error) {
@@ -261,6 +365,17 @@ func (s *Server) humaUploadDebugFileSymcache(ctx context.Context, input *uploadD
 	if !ok {
 		return nil, huma.Error400BadRequest(fmt.Sprintf("unknown project %q", projectInput))
 	}
+	if err := requireDebugFileUploadProject(ctx, project.ID); err != nil {
+		return nil, err
+	}
+	allowedExistingProjects := scopedDebugFileUploadProjectIDs(ctx)
+	existing, err := s.difstore.GetMetadata(ctx, input.DebugID)
+	switch {
+	case err == nil && allowedExistingProjects != nil && !slices.Contains(allowedExistingProjects, existing.ProjectID):
+		return nil, huma.Error403Forbidden("debug file upload credential is not authorized for this debug file")
+	case err != nil && !errors.Is(err, difstore.ErrNotFound):
+		return nil, huma.Error500InternalServerError(err.Error())
+	}
 
 	originalSize, err := parseRequiredNonNegativeInt64(input.OriginalSize.Raw, "original_size")
 	if err != nil {
@@ -268,15 +383,16 @@ func (s *Server) humaUploadDebugFileSymcache(ctx context.Context, input *uploadD
 	}
 
 	putRes, err := s.difstore.Put(ctx, difstore.PutRequest{
-		ProjectID:      project.ID,
-		DebugID:        input.DebugID,
-		CodeID:         strings.TrimSpace(input.CodeID),
-		ObjectKind:     strings.TrimSpace(input.ObjectKind),
-		Arch:           strings.TrimSpace(input.Arch),
-		ObjectName:     strings.TrimSpace(input.ObjectName),
-		Release:        strings.TrimSpace(input.Release),
-		OriginalSize:   originalSize,
-		OriginalSHA256: strings.TrimSpace(input.OriginalSHA256),
+		ProjectID:                 project.ID,
+		DebugID:                   input.DebugID,
+		CodeID:                    strings.TrimSpace(input.CodeID),
+		ObjectKind:                strings.TrimSpace(input.ObjectKind),
+		Arch:                      strings.TrimSpace(input.Arch),
+		ObjectName:                strings.TrimSpace(input.ObjectName),
+		Release:                   strings.TrimSpace(input.Release),
+		OriginalSize:              originalSize,
+		OriginalSHA256:            strings.TrimSpace(input.OriginalSHA256),
+		AllowedExistingProjectIDs: allowedExistingProjects,
 	}, input.reader)
 	if err != nil {
 		switch {
@@ -289,6 +405,8 @@ func (s *Server) humaUploadDebugFileSymcache(ctx context.Context, input *uploadD
 		case errors.Is(err, difstore.ErrConflict),
 			errors.Is(err, difstore.ErrUnsupportedVersion):
 			return nil, huma.Error409Conflict(err.Error())
+		case errors.Is(err, difstore.ErrExistingProjectScope):
+			return nil, huma.Error403Forbidden("debug file upload credential is not authorized for this debug file")
 		default:
 			return nil, huma.Error500InternalServerError(err.Error())
 		}
@@ -307,7 +425,7 @@ func (s *Server) humaPresignPutDebugFile(ctx context.Context, input *presignDebu
 	if s == nil || s.difstore == nil {
 		return nil, huma.Error500InternalServerError("debug file store is unavailable")
 	}
-	if s.archiver == nil {
+	if s.archiver == nil && !hasScopedDebugFileUploadCredential(ctx) {
 		return nil, huma.Error501NotImplemented(archiveUnconfiguredMessage)
 	}
 
@@ -316,11 +434,18 @@ func (s *Server) humaPresignPutDebugFile(ctx context.Context, input *presignDebu
 		return nil, huma.Error400BadRequest(err.Error())
 	}
 
-	if _, err := s.difstore.Get(ctx, input.DebugID); err != nil {
+	record, err := s.difstore.Get(ctx, input.DebugID)
+	if err != nil {
 		if errors.Is(err, difstore.ErrNotFound) {
 			return nil, huma.Error404NotFound(fmt.Sprintf("debug file %q not found", input.DebugID))
 		}
 		return nil, huma.Error500InternalServerError(err.Error())
+	}
+	if err := requireDebugFileUploadProject(ctx, record.ProjectID); err != nil {
+		return nil, err
+	}
+	if s.archiver == nil {
+		return nil, huma.Error501NotImplemented(archiveUnconfiguredMessage)
 	}
 
 	presigned, err := s.archiver.PresignPutDebugFile(ctx, input.DebugID, expiry)
@@ -341,6 +466,19 @@ func (s *Server) humaPresignPutDebugFile(ctx context.Context, input *presignDebu
 func (s *Server) humaConfirmDebugFileArchive(ctx context.Context, input *confirmDebugFileArchiveInput) (*confirmDebugFileArchiveOutput, error) {
 	if s == nil || s.difstore == nil {
 		return nil, huma.Error500InternalServerError("debug file store is unavailable")
+	}
+	if s.archiver == nil && !hasScopedDebugFileUploadCredential(ctx) {
+		return nil, huma.Error501NotImplemented(archiveUnconfiguredMessage)
+	}
+	record, err := s.difstore.Get(ctx, input.DebugID)
+	if err != nil {
+		if errors.Is(err, difstore.ErrNotFound) {
+			return nil, huma.Error404NotFound(fmt.Sprintf("debug file %q not found", input.DebugID))
+		}
+		return nil, huma.Error500InternalServerError(err.Error())
+	}
+	if err := requireDebugFileUploadProject(ctx, record.ProjectID); err != nil {
+		return nil, err
 	}
 	if s.archiver == nil {
 		return nil, huma.Error501NotImplemented(archiveUnconfiguredMessage)

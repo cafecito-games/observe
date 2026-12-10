@@ -149,6 +149,21 @@ func TestDifstorePutOpenIdempotentAndConflict(t *testing.T) {
 	conflictReq.OriginalSHA256 = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 	_, err = ds.Put(ctx, conflictReq, bytes.NewReader(payload))
 	require.ErrorIs(t, err, ErrConflict)
+
+	// Existing-row project scope is enforced inside the same metadata lock as
+	// reuse/replacement, closing the race between an HTTP preflight and Put.
+	scopedReq := req
+	scopedReq.ProjectID = "2"
+	scopedReq.AllowedExistingProjectIDs = []string{"2"}
+	_, err = ds.Put(ctx, scopedReq, bytes.NewReader(payload))
+	require.ErrorIs(t, err, ErrExistingProjectScope)
+
+	scopedReq.AllowedExistingProjectIDs = []string{"1", "2"}
+	shared, err := ds.Put(ctx, scopedReq, bytes.NewReader(payload))
+	require.NoError(t, err)
+	assert.False(t, shared.Created)
+	assert.False(t, shared.Replaced)
+	assert.Equal(t, "1", shared.DebugFile.ProjectID)
 }
 
 func TestDifstoreValidationErrorsAndSizeLimit(t *testing.T) {

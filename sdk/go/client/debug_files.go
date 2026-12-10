@@ -83,6 +83,16 @@ type PresignedDebugFileURL struct {
 	ExpiresAt time.Time `json:"expires_at"`
 }
 
+func (c *Client) selectedDebugFileUploadToken() string {
+	if c.debugFileUploadToken != "" {
+		return c.debugFileUploadToken
+	}
+	if c.adminToken != "" {
+		return c.adminToken
+	}
+	return c.token
+}
+
 // String formats PresignedDebugFileURL with its signed URL redacted.
 func (p PresignedDebugFileURL) String() string {
 	return fmt.Sprintf("PresignedDebugFileURL{Method:%s ObjectKey:%s ExpiresAt:%s URL:[redacted]}",
@@ -195,7 +205,7 @@ func (c *Client) UploadDebugFileSymcache(
 	}
 
 	path := "/v1/debug-files/" + url.PathEscape(debugID) + "/symcache"
-	req, err := c.newRequest(ctx, http.MethodPut, path, params, symcache)
+	req, err := c.newRequestWithToken(ctx, http.MethodPut, path, params, symcache, c.selectedDebugFileUploadToken())
 	if err != nil {
 		return nil, err
 	}
@@ -259,7 +269,11 @@ func (c *Client) presignDebugFile(ctx context.Context, debugID, action string, e
 	}
 
 	path := "/v1/debug-files/" + url.PathEscape(trimmedID) + "/archive/" + action
-	body, err := c.doReadAll(ctx, http.MethodPost, path, params, nil)
+	token := c.token
+	if action == "presign-put" {
+		token = c.selectedDebugFileUploadToken()
+	}
+	body, err := c.doReadAllWithToken(ctx, http.MethodPost, path, params, nil, token)
 	if err != nil {
 		return nil, err
 	}
@@ -293,7 +307,7 @@ func (c *Client) ConfirmDebugFileArchive(ctx context.Context, debugID, objectKey
 	}
 
 	path := "/v1/debug-files/" + url.PathEscape(trimmedID) + "/archive/confirm"
-	body, err := c.doReadAll(ctx, http.MethodPost, path, nil, bytes.NewReader(payload))
+	body, err := c.doReadAllWithToken(ctx, http.MethodPost, path, nil, bytes.NewReader(payload), c.selectedDebugFileUploadToken())
 	if err != nil {
 		return nil, err
 	}

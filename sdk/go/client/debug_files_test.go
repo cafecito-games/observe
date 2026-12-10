@@ -55,7 +55,7 @@ func TestListDebugFiles(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	c := New(srv.URL, "query-token")
+	c := New(srv.URL, "query-token", WithDebugFileUploadToken("upload-token"))
 	files, err := c.ListDebugFiles(context.Background(), DebugFileQuery{
 		DebugID:    "11111111-2222-3333-4444-555555555555",
 		Project:    "uzir-client",
@@ -81,7 +81,7 @@ func TestUploadDebugFileSymcache(t *testing.T) {
 		assert.Equal(t, http.MethodPut, r.Method)
 		assert.Equal(t, "/v1/debug-files/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee/symcache", r.URL.Path)
 		assert.Equal(t, "application/octet-stream", r.Header.Get("Content-Type"))
-		assert.Equal(t, "Bearer query-token", r.Header.Get("Authorization"))
+		assert.Equal(t, "Bearer upload-token", r.Header.Get("Authorization"))
 		assert.Equal(t, "uzir-client", r.URL.Query().Get("project"))
 		assert.Equal(t, "uzir.dSYM", r.URL.Query().Get("object_name"))
 		assert.Equal(t, "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", r.URL.Query().Get("original_sha256"))
@@ -113,7 +113,7 @@ func TestUploadDebugFileSymcache(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	c := New(srv.URL, "query-token")
+	c := New(srv.URL, "query-token", WithDebugFileUploadToken("upload-token"))
 	req := UploadDebugFileSymcacheRequest{
 		DebugID:        "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
 		Project:        "uzir-client",
@@ -164,6 +164,23 @@ func TestUploadDebugFileSymcacheValidation(t *testing.T) {
 	require.Error(t, err)
 }
 
+func TestDebugFileUploadTokenPrecedence(t *testing.T) {
+	t.Parallel()
+
+	assert.Equal(t, "query-token", New("https://observe.example", "query-token").selectedDebugFileUploadToken())
+	assert.Equal(t, "admin-token", New(
+		"https://observe.example",
+		"query-token",
+		WithAdminToken("admin-token"),
+	).selectedDebugFileUploadToken())
+	assert.Equal(t, "upload-token", New(
+		"https://observe.example",
+		"query-token",
+		WithAdminToken("admin-token"),
+		WithDebugFileUploadToken("upload-token"),
+	).selectedDebugFileUploadToken())
+}
+
 func TestPresignAndConfirmDebugFileArchive(t *testing.T) {
 	t.Parallel()
 
@@ -173,11 +190,11 @@ func TestPresignAndConfirmDebugFileArchive(t *testing.T) {
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		assert.Equal(t, http.MethodPost, r.Method)
-		assert.Equal(t, "Bearer query-token", r.Header.Get("Authorization"))
 		w.Header().Set("Content-Type", "application/json")
 
 		switch r.URL.Path {
 		case "/v1/debug-files/11111111-2222-3333-4444-555555555555/archive/presign-put":
+			assert.Equal(t, "Bearer upload-token", r.Header.Get("Authorization"))
 			assert.Equal(t, "600", r.URL.Query().Get("expires_in_seconds"))
 			_ = json.NewEncoder(w).Encode(PresignedDebugFileURL{
 				URL:       secretPresignedPut,
@@ -186,6 +203,7 @@ func TestPresignAndConfirmDebugFileArchive(t *testing.T) {
 				ExpiresAt: expiresAt,
 			})
 		case "/v1/debug-files/11111111-2222-3333-4444-555555555555/archive/confirm":
+			assert.Equal(t, "Bearer upload-token", r.Header.Get("Authorization"))
 			var body struct {
 				ObjectKey string `json:"object_key"`
 			}
@@ -198,6 +216,7 @@ func TestPresignAndConfirmDebugFileArchive(t *testing.T) {
 				},
 			})
 		case "/v1/debug-files/11111111-2222-3333-4444-555555555555/archive/presign-get":
+			assert.Equal(t, "Bearer query-token", r.Header.Get("Authorization"))
 			assert.Empty(t, r.URL.Query().Get("expires_in_seconds"))
 			_ = json.NewEncoder(w).Encode(PresignedDebugFileURL{
 				URL:       secretPresignedGet,
@@ -211,7 +230,7 @@ func TestPresignAndConfirmDebugFileArchive(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	c := New(srv.URL, "query-token")
+	c := New(srv.URL, "query-token", WithDebugFileUploadToken("upload-token"))
 	const debugID = "11111111-2222-3333-4444-555555555555"
 
 	putURL, err := c.PresignPutDebugFile(context.Background(), debugID, 10*time.Minute)

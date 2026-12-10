@@ -11,6 +11,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -41,6 +42,10 @@ var (
 
 	// ErrConflict indicates that the debug_id already exists with a different original_sha256.
 	ErrConflict = errors.New("debug_id already exists with different original_sha256")
+
+	// ErrExistingProjectScope indicates that a scoped upload is not authorized
+	// for the project that owns an existing debug_id.
+	ErrExistingProjectScope = errors.New("debug_id belongs to a project outside the upload credential scope")
 )
 
 // MetadataStore is the subset of storage.Store required by difstore.
@@ -87,6 +92,10 @@ type PutRequest struct {
 	Release        string
 	OriginalSize   int64
 	OriginalSHA256 string
+
+	// AllowedExistingProjectIDs restricts reuse or replacement of an existing
+	// debug_id to these project IDs. Nil means the caller is unscoped.
+	AllowedExistingProjectIDs []string
 }
 
 // PutResult reports the stored debug file metadata and whether it was newly created or replaced.
@@ -243,6 +252,9 @@ func (s *Store) Put(ctx context.Context, req PutRequest, body io.Reader) (*PutRe
 		}
 
 		if existing != nil {
+			if req.AllowedExistingProjectIDs != nil && !slices.Contains(req.AllowedExistingProjectIDs, existing.ProjectID) {
+				return ErrExistingProjectScope
+			}
 			if existing.OriginalSHA256 != req.OriginalSHA256 {
 				return fmt.Errorf(
 					"%w: debug_id %s already exists with a different original_sha256",
@@ -325,6 +337,16 @@ func (s *Store) Put(ctx context.Context, req PutRequest, body io.Reader) (*PutRe
 		return nil, lockErr
 	}
 	return result, nil
+}
+
+// GetMetadata returns the authoritative debug-file row without requiring its
+// symcache file to exist on disk.
+func (s *Store) GetMetadata(ctx context.Context, debugID string) (*model.DebugFile, error) {
+	record, err := s.meta.GetDebugFile(ctx, debugID)
+	if errors.Is(err, storage.ErrNotFound) {
+		return nil, ErrNotFound
+	}
+	return record, err
 }
 
 // Get returns debug file metadata if both the meta.db row and symcache file on disk exist.
