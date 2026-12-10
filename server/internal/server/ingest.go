@@ -197,6 +197,15 @@ func (s *Server) acceptDecodedEnvelope(
 	envelopeBytes int64,
 	reservation *budgetReservation,
 ) bool {
+	if s.diskBudgetExceeded() {
+		s.droppedOnBackpressure.Add(1)
+		s.rejectEnvelope(rejectReasonDiskBudget)
+		w.Header().Set("Retry-After", strconv.Itoa(diskBackpressureRetrySeconds))
+		w.Header().Set("X-Sentry-Rate-Limits", strconv.Itoa(diskBackpressureRetrySeconds)+"::project")
+		writeJSONError(w, http.StatusTooManyRequests, "disk budget exhausted")
+		return false
+	}
+
 	if decision := s.limiter.allow(project.ID, decoded, envelopeBytes); !decision.allowed {
 		s.droppedOnBackpressure.Add(1)
 		reason := rejectReasonRateLimit

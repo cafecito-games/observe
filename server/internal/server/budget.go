@@ -20,6 +20,7 @@ const (
 	rejectReasonRateLimit         = "rate_limit"
 	rejectReasonRateLimitOversize = "rate_limit_batch_oversize"
 	rejectReasonQueueFull         = "queue_full"
+	rejectReasonDiskBudget        = "disk_budget"
 	rejectReasonDecodeFailed      = "decode_failed"
 	rejectReasonUnauthorized      = "unauthorized"
 	rejectReasonUnknownProject    = "unknown_project"

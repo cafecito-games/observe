@@ -33,6 +33,7 @@ import (
 
 	"github.com/cafecito-games/observe/sdk/go/client"
 	"github.com/cafecito-games/observe/server/internal/config"
+	"github.com/cafecito-games/observe/server/internal/model"
 	"github.com/cafecito-games/observe/server/internal/server"
 	"github.com/cafecito-games/observe/server/internal/storage"
 )
@@ -46,42 +47,55 @@ const (
 // settings are the harness knobs, all overridable by environment variable so a
 // baseline run and a comparison run are the same command.
 type settings struct {
-	duration        time.Duration
-	writers         int
-	queriers        int
-	logsPerEnvelope int
-	metricsPerBatch int
-	servers         int
-	routes          int
-	burstEvery      time.Duration
-	burstFor        time.Duration
-	burstFactor     int
-	templates       int
-	profileDir      string
-	outPath         string
+	duration           time.Duration
+	writers            int
+	queriers           int
+	logsPerEnvelope    int
+	metricsPerBatch    int
+	servers            int
+	routes             int
+	burstEvery         time.Duration
+	burstFor           time.Duration
+	burstFactor        int
+	templates          int
+	maxDiskBytes       int64
+	diskSampleInterval time.Duration
+	profileDir         string
+	outPath            string
 }
 
 func loadSettings() settings {
 	return settings{
-		duration:        envDuration("OBSERVE_LOADBENCH_DURATION", 150*time.Second),
-		writers:         envInt("OBSERVE_LOADBENCH_WRITERS", 6),
-		queriers:        envInt("OBSERVE_LOADBENCH_QUERIERS", 4),
-		logsPerEnvelope: envInt("OBSERVE_LOADBENCH_LOGS", 40),
-		metricsPerBatch: envInt("OBSERVE_LOADBENCH_METRICS", 40),
-		servers:         envInt("OBSERVE_LOADBENCH_SERVERS", 24),
-		routes:          envInt("OBSERVE_LOADBENCH_ROUTES", 8),
-		burstEvery:      envDuration("OBSERVE_LOADBENCH_BURST_EVERY", 20*time.Second),
-		burstFor:        envDuration("OBSERVE_LOADBENCH_BURST_FOR", 4*time.Second),
-		burstFactor:     envInt("OBSERVE_LOADBENCH_BURST_FACTOR", 3),
-		templates:       envInt("OBSERVE_LOADBENCH_TEMPLATES", 8),
-		profileDir:      os.Getenv("OBSERVE_LOADBENCH_PROFILE_DIR"),
-		outPath:         os.Getenv("OBSERVE_LOADBENCH_OUT"),
+		duration:           envDuration("OBSERVE_LOADBENCH_DURATION", 150*time.Second),
+		writers:            envInt("OBSERVE_LOADBENCH_WRITERS", 6),
+		queriers:           envInt("OBSERVE_LOADBENCH_QUERIERS", 4),
+		logsPerEnvelope:    envInt("OBSERVE_LOADBENCH_LOGS", 40),
+		metricsPerBatch:    envInt("OBSERVE_LOADBENCH_METRICS", 40),
+		servers:            envInt("OBSERVE_LOADBENCH_SERVERS", 24),
+		routes:             envInt("OBSERVE_LOADBENCH_ROUTES", 8),
+		burstEvery:         envDuration("OBSERVE_LOADBENCH_BURST_EVERY", 20*time.Second),
+		burstFor:           envDuration("OBSERVE_LOADBENCH_BURST_FOR", 4*time.Second),
+		burstFactor:        envInt("OBSERVE_LOADBENCH_BURST_FACTOR", 3),
+		templates:          envInt("OBSERVE_LOADBENCH_TEMPLATES", 8),
+		maxDiskBytes:       envInt64("OBSERVE_LOADBENCH_MAX_DISK_BYTES", 0),
+		diskSampleInterval: envDuration("OBSERVE_LOADBENCH_DISK_SAMPLE_INTERVAL", 0),
+		profileDir:         os.Getenv("OBSERVE_LOADBENCH_PROFILE_DIR"),
+		outPath:            os.Getenv("OBSERVE_LOADBENCH_OUT"),
 	}
 }
 
 func envInt(name string, fallback int) int {
 	if raw := os.Getenv(name); raw != "" {
 		if parsed, err := strconv.Atoi(raw); err == nil {
+			return parsed
+		}
+	}
+	return fallback
+}
+
+func envInt64(name string, fallback int64) int64 {
+	if raw := os.Getenv(name); raw != "" {
+		if parsed, err := strconv.ParseInt(raw, 10, 64); err == nil {
 			return parsed
 		}
 	}
@@ -112,12 +126,16 @@ func TestLoadBench(t *testing.T) {
 		require.NoError(t, os.MkdirAll(dataDir, 0o755))
 	}
 
-	cfg := writeConfig(t, dataDir)
+	cfg := writeConfig(t, dataDir, opts.maxDiskBytes)
 	store, err := storage.Open(cfg.Storage, cfg.Projects)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = store.Close() })
 
-	srv, err := server.New(cfg, store)
+	var serverOpts []server.Option
+	if opts.diskSampleInterval > 0 {
+		serverOpts = append(serverOpts, server.WithDiskSampleInterval(opts.diskSampleInterval))
+	}
+	srv, err := server.New(cfg, store, serverOpts...)
 	require.NoError(t, err)
 	require.NoError(t, srv.Start(context.Background()))
 	t.Cleanup(func() {
@@ -157,7 +175,7 @@ func TestLoadBench(t *testing.T) {
 	defer flushCancel()
 	require.NoError(t, store.Flush(flushCtx))
 
-	report := run.report(elapsed, store)
+	report := run.report(elapsed, store, srv.QueryAddr())
 	encoded, err := json.MarshalIndent(report, "", "  ")
 	require.NoError(t, err)
 	t.Logf("load benchmark report:\n%s", encoded)
@@ -166,8 +184,12 @@ func TestLoadBench(t *testing.T) {
 	}
 }
 
-func writeConfig(t *testing.T, dataDir string) *config.Config {
+func writeConfig(t *testing.T, dataDir string, maxDiskBytes int64) *config.Config {
 	t.Helper()
+	diskBudgetLine := ""
+	if maxDiskBytes > 0 {
+		diskBudgetLine = fmt.Sprintf("  max_disk_bytes: %d\n", maxDiskBytes)
+	}
 	yaml := fmt.Sprintf(`
 server:
   ingest_addr: "127.0.0.1:0"
@@ -180,17 +202,30 @@ storage:
   flush_interval: 500ms
   max_query_matched_series: 100000
   max_query_points: 2000000
-projects:
+%sprojects:
   - id: %q
     slug: loadbench
     public_keys: [%q]
-`, queryToken, dataDir, projectID, publicKey)
+`, queryToken, dataDir, diskBudgetLine, projectID, publicKey)
 
 	path := filepath.Join(t.TempDir(), "observe.yaml")
 	require.NoError(t, os.WriteFile(path, []byte(yaml), 0o600))
 	cfg, err := config.Load(path)
 	require.NoError(t, err)
 	return cfg
+}
+
+func TestLoadBenchConfigMaxDiskBytes(t *testing.T) {
+	t.Setenv("OBSERVE_LOADBENCH_MAX_DISK_BYTES", "104857600")
+	t.Setenv("OBSERVE_LOADBENCH_DISK_SAMPLE_INTERVAL", "2s")
+
+	opts := loadSettings()
+	require.Equal(t, int64(104857600), opts.maxDiskBytes)
+	require.Equal(t, 2*time.Second, opts.diskSampleInterval)
+
+	cfg := writeConfig(t, t.TempDir(), opts.maxDiskBytes)
+	require.Equal(t, int64(104857600), cfg.Storage.MaxDiskBytes)
+	require.Equal(t, config.DefaultResumeDiskBytes(104857600), cfg.Storage.ResumeDiskBytes)
 }
 
 // latencyRecorder collects query latencies for one query shape.
@@ -750,6 +785,8 @@ type benchReport struct {
 	GCCount               uint32                    `json:"gc_count"`
 	GCPauseFraction       float64                   `json:"gc_pause_fraction"`
 	DroppedOnBackpressure int64                     `json:"dropped_on_backpressure"`
+	IngestRejections      map[string]int64          `json:"ingest_rejections,omitempty"`
+	MaxDiskBytes          int64                     `json:"max_disk_bytes,omitempty"`
 	LogsIngested          int64                     `json:"logs_ingested"`
 	MetricsIngested       int64                     `json:"metrics_ingested"`
 	SeriesCount           int                       `json:"series_count"`
@@ -804,7 +841,7 @@ func (report *benchReport) applyDiskSamples(samples []diskSample) {
 	}
 }
 
-func (r *benchRun) report(elapsed time.Duration, store *storage.Store) benchReport {
+func (r *benchRun) report(elapsed time.Duration, store *storage.Store, queryAddr string) benchReport {
 	r.sampleMutex.Lock()
 	samples := make([]memorySample, len(r.samples))
 	copy(samples, r.samples)
@@ -817,6 +854,7 @@ func (r *benchRun) report(elapsed time.Duration, store *storage.Store) benchRepo
 		EnvelopesOK:      r.envelopesOK.Load(),
 		EnvelopesRetried: r.envelopesRetried.Load(),
 		EnvelopesFailed:  r.envelopesFailed.Load(),
+		MaxDiskBytes:     r.opts.maxDiskBytes,
 		Queries:          make(map[string]latencySummary, len(r.queryRecorders)),
 	}
 	report.EnvelopesPerSecond = float64(report.EnvelopesOK) / elapsed.Seconds()
@@ -825,7 +863,13 @@ func (r *benchRun) report(elapsed time.Duration, store *storage.Store) benchRepo
 	for name, recorder := range r.queryRecorders {
 		report.Queries[name] = recorder.summary()
 	}
-	if stats, err := store.Stats(context.Background()); err == nil && stats != nil {
+	if stats, err := fetchStatsFromQueryAPI(queryAddr); err == nil && stats != nil {
+		report.DroppedOnBackpressure = stats.DroppedOnBackpress
+		report.IngestRejections = stats.IngestRejections
+		report.LogsIngested = stats.LogsIngested
+		report.MetricsIngested = stats.MetricsIngested
+		report.SeriesCount = stats.SeriesCount
+	} else if stats, err := store.Stats(context.Background()); err == nil && stats != nil {
 		report.DroppedOnBackpressure = stats.DroppedOnBackpress
 		report.LogsIngested = stats.LogsIngested
 		report.MetricsIngested = stats.MetricsIngested
@@ -865,4 +909,27 @@ func (r *benchRun) report(elapsed time.Duration, store *storage.Store) benchRepo
 		report.GCPauseFraction = float64(last.gcPauseTotal-first.gcPauseTotal) / float64(span*float64(time.Second))
 	}
 	return report
+}
+
+func fetchStatsFromQueryAPI(queryAddr string) (*model.ServerStats, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+queryAddr+"/v1/stats", nil)
+	if err != nil {
+		return nil, err
+	}
+	request.Header.Set("Authorization", "Bearer "+queryToken)
+	response, err := http.DefaultClient.Do(request)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = response.Body.Close() }()
+	if response.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("stats status %d", response.StatusCode)
+	}
+	var stats model.ServerStats
+	if err := json.NewDecoder(response.Body).Decode(&stats); err != nil {
+		return nil, err
+	}
+	return &stats, nil
 }
