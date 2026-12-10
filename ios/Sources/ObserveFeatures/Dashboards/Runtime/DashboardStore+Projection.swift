@@ -124,6 +124,9 @@ extension DashboardStore {
                     .logStreamLimitExceeded(maximum: DashboardStore.maxActiveLogStreams)
                 )
             }
+            if let unsupportedFeature = unsupportedServerFeature(for: execution) {
+                return .placeholder(.serverSupportRequired(unsupportedFeature))
+            }
             return .executable(
                 computeExecutableWidgetState(
                     widgetPlan: widgetPlan,
@@ -132,6 +135,23 @@ extension DashboardStore {
                 )
             )
         }
+    }
+
+    private func unsupportedServerFeature(
+        for execution: DashboardWidgetExecution
+    ) -> DashboardServerSupportFeature? {
+        for key in execution.requestKeys {
+            guard let feature = key.serverSupportFeature,
+                let entry = requestStates[key],
+                !entry.isRefreshing,
+                let error = entry.effectiveError,
+                error.isUnsupportedEndpoint
+            else {
+                continue
+            }
+            return feature
+        }
+        return nil
     }
 
     private func isExcessLogStream(_ key: DashboardRequestKey) -> Bool {
@@ -298,6 +318,8 @@ extension DashboardStore {
         switch primaryPayload {
         case .metric(let result):
             return assembleMetricWidgetData(primary: result, previousPayload: previousPayload)
+        case .metricDistribution(let result):
+            return .metricDistribution(result)
         case .log(let page):
             return assembleLogWidgetData(
                 primary: page,

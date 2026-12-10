@@ -221,6 +221,9 @@ extension DashboardStore {
         else {
             return
         }
+        if case .placeholder = widgetStates[position] {
+            return
+        }
 
         if case .logStream(let streamRequest) = execution.primaryRequest {
             guard !excessStreamKeys.contains(streamRequest), isExecutionActive else {
@@ -262,9 +265,17 @@ extension DashboardStore {
         taskBag.clearWidgetRetryTaskIfMatching(retryTask, for: execution.primaryRequest)
 
         if isGenerationActive(capturedGeneration) {
-            let remainingError = requestStates.values.compactMap(\.effectiveError).first
-            refreshError = remainingError ?? metricDiscoveryError
+            refreshError = remainingBoardRefreshError() ?? metricDiscoveryError
         }
+    }
+
+    private func remainingBoardRefreshError() -> ObserveError? {
+        requestStates.first { key, entry in
+            guard let error = entry.effectiveError else {
+                return false
+            }
+            return !(error.isUnsupportedEndpoint && key.serverSupportFeature != nil)
+        }?.value.effectiveError
     }
 
     private func markKeyRefreshing(

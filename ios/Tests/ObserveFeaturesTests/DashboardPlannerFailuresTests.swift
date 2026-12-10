@@ -38,27 +38,27 @@ struct DashboardPlannerFailuresTests {
         )
 
         let plan = DashboardQueryPlanner.compile(document: document, now: now)
-        #expect(plan.requests.isEmpty)
+        #expect(plan.requests.count == 1)
         #expect(plan.widgetPlan(at: formulaStat.position)?.state == .placeholder(.serverSupportRequired(.formula)))
+        let histName: String? =
+            switch plan.widgetPlan(at: histogramWidget.position)?.state {
+            case .executable(let exec):
+                if case .metricDistribution(let req) = exec.primaryRequest { req.name } else { nil }
+            default:
+                nil
+            }
+        #expect(histName == "api.latency")
         #expect(
-            plan.widgetPlan(at: histogramWidget.position)?.state
-                == .placeholder(.serverSupportRequired(.histogram))
-        )
-        #expect(
-            plan.widgetPlan(at: unknownWidget.position)?.state
-                == .placeholder(.unsupportedWidgetType("sankey_flow"))
-        )
+            plan.widgetPlan(at: unknownWidget.position)?.state == .placeholder(.unsupportedWidgetType("sankey_flow")))
         #expect(plan.widgetPlan(at: noteWidget.position)?.state == .noRequest)
 
         let unknownRecord = try ObserveContractFixtures.dashboardRecordWithUnknownWidgetType()
         let unknownFixturePlan = DashboardQueryPlanner.compile(document: unknownRecord.document, now: now)
-        let hasUnknownPlaceholder = unknownFixturePlan.allWidgets.contains {
-            if case .placeholder(.unsupportedWidgetType) = $0.state {
-                return true
-            }
-            return false
-        }
-        #expect(hasUnknownPlaceholder)
+        #expect(
+            unknownFixturePlan.allWidgets.contains {
+                if case .placeholder(.unsupportedWidgetType) = $0.state { return true }
+                return false
+            })
     }
 
     @Test("Malformed widgets fail closed individually without erasing valid sibling widgets")

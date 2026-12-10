@@ -174,10 +174,45 @@ extension DashboardQueryPlanner {
             throw .invalidDataSource(reason: "histogram widget does not support formula")
         }
         let source = try resolveMetricOrLogSource(widget, widgetType: .histogram, context: context)
-        guard source.querySource == .metrics, source.metricName != nil else {
+        guard source.querySource == .metrics, let metricName = source.metricName else {
             throw .invalidDataSource(reason: "histogram widget requires a metric source, not logs")
         }
-        return .placeholder(.serverSupportRequired(.histogram))
+        if let namedQuery = source.namedQuery {
+            try validateNamedMetricQuery(namedQuery)
+        }
+
+        let resolvedProject = try resolveEffectiveProject(
+            widget: widget,
+            namedQuery: source.namedQuery,
+            context: context
+        )
+        let window = try resolveEffectiveWindow(
+            widget: widget,
+            namedQuery: source.namedQuery,
+            context: context
+        )
+        let resolvedWhere = try resolveMergedWhereFilters(
+            widget: widget,
+            namedQuery: source.namedQuery,
+            context: context
+        )
+        let rawGroupBy = widget.groupBy.isEmpty ? (source.namedQuery?.groupBy ?? []) : widget.groupBy
+        let resolvedGroupBy = try validateGroupBy(rawGroupBy)
+        let resolvedTop = try resolveTop(widgetTop: widget.top, namedQueryTop: source.namedQuery?.top)
+
+        let primary = CanonicalMetricDistributionRequest(
+            project: resolvedProject,
+            name: metricName,
+            window: window,
+            whereFilters: resolvedWhere,
+            groupBy: resolvedGroupBy,
+            top: resolvedTop
+        )
+        return .executable(
+            DashboardWidgetExecution(
+                primaryRequest: .metricDistribution(primary)
+            )
+        )
     }
 
     private static func compileMetricExecution(

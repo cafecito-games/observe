@@ -94,6 +94,7 @@ public struct DashboardLogStreamSnapshot: Sendable, Equatable {
 /// Strongly-typed telemetry payload stored per canonical ``DashboardRequestKey``.
 public enum DashboardRequestPayload: Sendable, Equatable {
     case metric(MetricQueryResult)
+    case metricDistribution(MetricDistributionResult)
     case log(LogPage)
     case logStream(DashboardLogStreamSnapshot)
     case issues([IssueGroup])
@@ -103,6 +104,13 @@ public enum DashboardRequestPayload: Sendable, Equatable {
 
     public var metricResult: MetricQueryResult? {
         if case .metric(let result) = self {
+            return result
+        }
+        return nil
+    }
+
+    public var metricDistributionResult: MetricDistributionResult? {
+        if case .metricDistribution(let result) = self {
             return result
         }
         return nil
@@ -182,6 +190,7 @@ public struct DashboardRequestEntryState: Sendable, Equatable {
 /// Strongly-typed projected data consumed by an executable dashboard widget renderer.
 public enum DashboardWidgetData: Sendable, Equatable {
     case metric(primary: MetricQueryResult, previousWindow: MetricQueryResult?)
+    case metricDistribution(MetricDistributionResult)
     case log(primary: LogPage, previousWindow: LogPage?, bucketStep: TimeInterval?)
     case logStream(DashboardLogStreamSnapshot)
     case issues(issues: [IssueGroup], projection: DashboardIssueProjection)

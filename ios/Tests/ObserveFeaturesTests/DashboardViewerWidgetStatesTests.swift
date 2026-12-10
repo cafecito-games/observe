@@ -25,6 +25,8 @@ struct DashboardViewerWidgetStatesTests {
                 && env.store.widgetState(at: env.positions.empty)?.loadState?.isLoaded == true
                 && env.store.widgetState(at: env.positions.failed)?.loadState?.isFailed == true
                 && env.store.widgetState(at: env.positions.stale)?.loadState?.isLoaded == true
+                && env.store.widgetState(at: env.positions.histogram)
+                    == .placeholder(.serverSupportRequired(.histogram))
         }
 
         let slowPres = presentation(env.widgets.slow, in: env.store)

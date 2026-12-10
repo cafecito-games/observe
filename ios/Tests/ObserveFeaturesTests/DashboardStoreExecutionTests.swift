@@ -16,6 +16,24 @@ struct DashboardStoreExecutionTests {
         services.metrics.setMetricQueryHandler { query in
             DashboardRuntimeTestFixtures.makeMetricResult(name: query.name, value: 99)
         }
+        services.metrics.setMetricDistributionHandler { query in
+            MetricDistributionResult(
+                name: query.name,
+                from: DashboardRuntimeTestFixtures.baseNow.addingTimeInterval(-3600),
+                to: DashboardRuntimeTestFixtures.baseNow,
+                series: [
+                    MetricDistributionSeries(
+                        type: .distribution,
+                        unit: "ms",
+                        count: 10,
+                        min: 5,
+                        max: 50,
+                        relativeAccuracy: 0.01,
+                        buckets: [MetricDistributionBucket(lower: 5, upper: 50, count: 10)]
+                    )
+                ]
+            )
+        }
         services.alerts.setResponse(.success(DashboardRuntimeTestFixtures.makeAlertSnapshot()))
 
         let board = DashboardStoreTestBoards.fanOutBoard()
@@ -23,6 +41,7 @@ struct DashboardStoreExecutionTests {
         await store.refresh()
 
         #expect(services.metrics.fetchMetricsCallCount == 1)
+        #expect(services.metrics.fetchMetricDistributionCallCount == 1)
         #expect(services.alerts.fetchAlertsCallCount == 1)
         #expect(services.metrics.fetchMetricNamesCallCount == 0)
 
@@ -39,10 +58,13 @@ struct DashboardStoreExecutionTests {
             Issue.record("Expected projected alert_list data")
         }
         #expect(store.widgetState(at: DashboardStoreTestBoards.pos("s1", 2, 0)) == .staticWidget)
-        #expect(
-            store.widgetState(at: DashboardStoreTestBoards.pos("s1", 2, 1))
-                == .placeholder(.serverSupportRequired(.histogram))
-        )
+        if case .loaded(.metricDistribution(let distribution)) = store.widgetState(
+            at: DashboardStoreTestBoards.pos("s1", 2, 1)
+        )?.loadState {
+            #expect(distribution.name == "http.latency_ms")
+        } else {
+            Issue.record("Expected loaded metricDistribution data for histogram widget")
+        }
     }
 
     @Test("Partial failure shares typed error across dependent widgets while siblings and planner errors stay isolated")
@@ -215,6 +237,7 @@ struct DashboardStoreExecutionTests {
             return DashboardRuntimeTestFixtures.makeMetricResult(name: query.name, value: 200)
         }
 
+        services.metrics.setMetricDistributionResponse(.failure(.notFound(message: "Unsupported endpoint")))
         let posStat = DashboardStoreTestBoards.pos("s1", 0, 0)
         let posHist = DashboardStoreTestBoards.pos("s1", 0, 1)
         let board = DashboardStoreTestBoards.discoveryCompareBoard()
