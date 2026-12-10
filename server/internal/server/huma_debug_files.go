@@ -114,7 +114,9 @@ type confirmDebugFileArchiveOutput struct {
 
 func (s *Server) registerDebugFileHumaOperations(api huma.API) {
 	s.registerDebugFileQueryHumaOperations(api)
-	s.registerDebugFileUploadHumaOperations(api)
+	s.registerDebugFileUploadHumaOperations(api, huma.Middlewares{
+		s.humaQueryOrDeviceAuth(api, model.DeviceGrantQuery),
+	})
 }
 
 func (s *Server) registerDebugFileQueryHumaOperations(api huma.API) {
@@ -153,9 +155,7 @@ func (s *Server) registerDebugFileQueryHumaOperations(api huma.API) {
 	}, s.humaPresignGetDebugFile)
 }
 
-func (s *Server) registerDebugFileUploadHumaOperations(api huma.API) {
-	uploadAuth := huma.Middlewares{s.humaQueryOrDeviceAuth(api, model.DeviceGrantQuery)}
-
+func (s *Server) registerDebugFileUploadHumaOperations(api huma.API, uploadAuth huma.Middlewares) {
 	huma.Register(api, huma.Operation{
 		OperationID:        "uploadDebugFileSymcache",
 		Method:             http.MethodPut,

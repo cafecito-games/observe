@@ -43,6 +43,11 @@ type failingPresignArchiver struct {
 	getErr error
 }
 
+const (
+	testDebugFileQueryToken = "test-query-token-difs"
+	testDebugFileAdminToken = "test-admin-token-difs"
+)
+
 func (f *failingPresignArchiver) UploadPartition(_ context.Context, _, _ string) error { return nil }
 func (f *failingPresignArchiver) UploadAttachments(_ context.Context, _, _ string) error {
 	return nil
@@ -59,10 +64,10 @@ func (f *failingPresignArchiver) PresignGetDebugFile(_ context.Context, _ string
 
 func newTestDebugFileServer(t *testing.T, maxSymcacheBytes int64, archiver archive.Archiver) (*Server, http.Handler, string) {
 	t.Helper()
-	const queryToken = "test-query-token-difs"
 	cfg := &config.Config{
 		Server: config.ServerConfig{
-			QueryToken:       queryToken,
+			QueryToken:       testDebugFileQueryToken,
+			AdminToken:       testDebugFileAdminToken,
 			MaxSymcacheBytes: maxSymcacheBytes,
 		},
 		Storage: config.StorageConfig{
@@ -87,7 +92,7 @@ func newTestDebugFileServer(t *testing.T, maxSymcacheBytes int64, archiver archi
 	srv, err := New(cfg, store, opts...)
 	require.NoError(t, err)
 
-	return srv, srv.queryHandler(), queryToken
+	return srv, srv.queryHandler(), testDebugFileQueryToken
 }
 
 func buildTestSymcache(t *testing.T, debugID [16]byte) (string, []byte) {
@@ -126,8 +131,9 @@ func uploadSymcacheRequest(debugID string, params url.Values, body io.Reader, to
 }
 
 func TestDebugFileUploadRoutesAvailableOnIngestListener(t *testing.T) {
-	srv, _, token := newTestDebugFileServer(t, 1024*1024, nil)
+	srv, _, queryToken := newTestDebugFileServer(t, 1024*1024, nil)
 	handler := srv.ingestHandler()
+	queryDevice := enrollDeviceWithGrants(t, srv.store, "query-device", []string{model.DeviceGrantQuery})
 
 	debugIDBytes := [16]byte{0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x99, 0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xff, 0x01}
 	debugID, symcacheBytes := buildTestSymcache(t, debugIDBytes)
@@ -138,8 +144,24 @@ func TestDebugFileUploadRoutesAvailableOnIngestListener(t *testing.T) {
 		"original_size":   {"1048576"},
 	}
 
+	for name, token := range map[string]string{
+		"missing bearer": "",
+		"query token":    queryToken,
+		"query device":   queryDevice.Token,
+	} {
+		t.Run(name, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			handler.ServeHTTP(rec, uploadSymcacheRequest(debugID, params, bytes.NewReader(symcacheBytes), token))
+			if token == "" {
+				assert.Equal(t, http.StatusUnauthorized, rec.Code)
+				return
+			}
+			assert.Equal(t, http.StatusForbidden, rec.Code)
+		})
+	}
+
 	rec := httptest.NewRecorder()
-	handler.ServeHTTP(rec, uploadSymcacheRequest(debugID, params, bytes.NewReader(symcacheBytes), token))
+	handler.ServeHTTP(rec, uploadSymcacheRequest(debugID, params, bytes.NewReader(symcacheBytes), testDebugFileAdminToken))
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 
 	for _, endpoint := range []struct {
@@ -151,7 +173,7 @@ func TestDebugFileUploadRoutesAvailableOnIngestListener(t *testing.T) {
 	} {
 		rec = httptest.NewRecorder()
 		req := httptest.NewRequest(http.MethodPost, endpoint.path, bytes.NewBufferString(endpoint.body))
-		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set("Authorization", "Bearer "+testDebugFileAdminToken)
 		if endpoint.body != "" {
 			req.Header.Set("Content-Type", "application/json")
 		}
@@ -169,7 +191,7 @@ func TestDebugFileUploadRoutesAvailableOnIngestListener(t *testing.T) {
 	} {
 		rec = httptest.NewRecorder()
 		req := httptest.NewRequest(endpoint.method, endpoint.path, nil)
-		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set("Authorization", "Bearer "+testDebugFileAdminToken)
 		handler.ServeHTTP(rec, req)
 		assert.Equal(t, http.StatusNotFound, rec.Code, endpoint.path)
 	}

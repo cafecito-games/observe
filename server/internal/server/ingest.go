@@ -11,6 +11,8 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/danielgtaylor/huma/v2"
+
 	"github.com/cafecito-games/observe/server/internal/config"
 	"github.com/cafecito-games/observe/server/internal/model"
 	"github.com/cafecito-games/observe/server/internal/protocol"
@@ -21,7 +23,7 @@ const queueBackpressureRetrySeconds = 5
 func (s *Server) ingestHandler() http.Handler {
 	mux := http.NewServeMux()
 	api := newQueryHumaAPI(mux)
-	s.registerDebugFileUploadHumaOperations(api)
+	s.registerDebugFileUploadHumaOperations(api, huma.Middlewares{s.humaAdminAuth(api)})
 	mux.HandleFunc("POST /api/{project_id}/envelope/", s.handleIngestEnvelope)
 	mux.HandleFunc("POST /api/{project_id}/envelope", s.handleIngestEnvelope)
 	mux.HandleFunc("OPTIONS /api/{project_id}/envelope/", s.handleIngestCORS)
