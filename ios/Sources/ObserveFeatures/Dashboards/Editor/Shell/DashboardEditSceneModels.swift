@@ -105,6 +105,7 @@ public enum DashboardEditShellCommand: Sendable, Hashable {
 @Observable
 public final class DashboardActiveEditContext {
     public let generation: UInt64
+    public let initialCatalogID: DashboardCatalogID
     public let session: DashboardEditSession
     public let canvasController: DashboardCanvasEditController
     public let yamlProjectionController: DashboardYAMLProjectionController
@@ -127,6 +128,7 @@ public final class DashboardActiveEditContext {
 
     public init(
         generation: UInt64,
+        initialCatalogID: DashboardCatalogID,
         session: DashboardEditSession,
         canvasController: DashboardCanvasEditController,
         yamlProjectionController: DashboardYAMLProjectionController,
@@ -136,6 +138,7 @@ public final class DashboardActiveEditContext {
         preEditSnapshot: DashboardPreEditShellSnapshot
     ) {
         self.generation = generation
+        self.initialCatalogID = initialCatalogID
         self.session = session
         self.canvasController = canvasController
         self.yamlProjectionController = yamlProjectionController

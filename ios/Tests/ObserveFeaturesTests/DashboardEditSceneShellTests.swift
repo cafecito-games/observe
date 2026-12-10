@@ -80,6 +80,37 @@ struct DashboardEditSceneShellTests {
         #expect(fixture.services.dashboards.dryRunDashboardCallCount == 0)
     }
 
+    @Test("Clean exit restores exact pre-edit sidebar selection even when editing another board via context action")
+    func cleanExitRestoresDistinctPreEditSelection() async throws {
+        let pubRecord = try ObserveContractFixtures.populatedDashboardRecord()
+        let fixture = try await makeLoadedFixture(record: pubRecord)
+        let onCallEntry = try #require(fixture.catalog.builtInOnCallEntry)
+
+        // Pre-edit state: published dashboard is selected; user opens built-in On call directly via context/VoiceOver.
+        let router = AppRouter(selectedTab: .dashboards, selectedDashboardID: fixture.id)
+        let scene = DashboardEditSceneController(
+            catalogStore: fixture.catalog,
+            services: fixture.services.container
+        )
+
+        #expect(
+            scene.enterEditMode(
+                entry: onCallEntry,
+                widthMode: .regular,
+                router: router,
+                sidebarVisibility: .doubleColumn
+            )
+        )
+        #expect(scene.activeContext?.activeCatalogID == .builtInOnCall)
+
+        // Clean exit restores exact prior selection (published dashboard) and sidebar visibility.
+        scene.requestDone()
+        #expect(!scene.isEditing)
+        #expect(router.sidebarSelection == .dashboard(fixture.id))
+        #expect(router.selectedDashboardID == fixture.id)
+        #expect(scene.restoredSidebarVisibility == .doubleColumn)
+    }
+
     @Test("Unhydrated or corrupt board fails closed on edit entry and stays read-only")
     func unreadableBoardFailsClosedOnEntry() async {
         let services = FakeObserveServices()

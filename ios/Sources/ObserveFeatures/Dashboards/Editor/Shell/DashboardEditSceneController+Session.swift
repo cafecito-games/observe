@@ -132,6 +132,7 @@ extension DashboardEditSceneController {
         lastAnnouncedBlockingIssueCount = 0
 
         guard let context = activeContext else { return }
+        let initialCatalogID = context.initialCatalogID
         let targetCatalogID = context.activeCatalogID
         let preEditSnapshot = context.preEditSnapshot
 
@@ -144,6 +145,7 @@ extension DashboardEditSceneController {
         if restoreShellState, let router = boundRouter {
             restorePreEditNavigation(
                 snapshot: preEditSnapshot,
+                initialCatalogID: initialCatalogID,
                 activeCatalogID: targetCatalogID,
                 router: router
             )
@@ -200,6 +202,7 @@ extension DashboardEditSceneController {
 
         let context = DashboardActiveEditContext(
             generation: generation,
+            initialCatalogID: catalogID,
             session: session,
             canvasController: canvasController,
             yamlProjectionController: yamlController,
@@ -277,14 +280,18 @@ extension DashboardEditSceneController {
 
     private func restorePreEditNavigation(
         snapshot: DashboardPreEditShellSnapshot,
+        initialCatalogID: DashboardCatalogID,
         activeCatalogID: DashboardCatalogID,
         router: AppRouter
     ) {
         restoredSidebarVisibility = snapshot.sidebarVisibility
-        if catalogStore.entry(for: activeCatalogID) != nil {
+        let didTransitionSourceIdentity = activeCatalogID != initialCatalogID
+        if didTransitionSourceIdentity, catalogStore.entry(for: activeCatalogID) != nil {
             router.selectDashboard(activeCatalogID)
-        } else {
-            router.applySidebarSelection(snapshot.sidebarSelection)
+            return
         }
+        router.selectedDashboardID = snapshot.selectedDashboardID
+        router.applySidebarSelection(snapshot.sidebarSelection)
+        router.reconcileSelectedDashboard(against: catalogStore)
     }
 }
