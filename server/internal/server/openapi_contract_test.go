@@ -942,6 +942,14 @@ func TestOpenAPISpecUpToDate(t *testing.T) {
 	assert.Equal(t, "http", bearerAuth["type"])
 	assert.Equal(t, "bearer", bearerAuth["scheme"])
 
+	infoObj, ok := parsedDocument["info"].(map[string]any)
+	require.True(t, ok, "missing top-level info object")
+	apiDescription, _ := infoObj["description"].(string)
+	assert.Contains(t, apiDescription, "GET /v1/logs/tail", "API description must document /v1/logs/tail")
+	assert.Contains(t, apiDescription, "attr=key=value", "API description must document /v1/logs/tail attr predicate contract")
+	assert.Contains(t, apiDescription, "not=field=value", "API description must document /v1/logs/tail not predicate contract")
+	assert.Contains(t, apiDescription, "exists=field", "API description must document /v1/logs/tail exists predicate contract")
+
 	topSecurity, ok := parsedDocument["security"].([]any)
 	require.True(t, ok, "missing top-level security requirement")
 	require.Len(t, topSecurity, 1)
@@ -1493,6 +1501,52 @@ func TestOpenAPIContractLiveResponses(t *testing.T) {
 		assertJSONContract(t, "error-400-bad-field-limit", http.MethodGet, "/v1/logs/facets", populated.queryBaseURL, "/v1/logs/facets?field_limit=101", populated.queryToken, nil, http.StatusBadRequest)
 		assertJSONContract(t, "error-400-legacy-attr", http.MethodGet, "/v1/logs/facets", populated.queryBaseURL, "/v1/logs/facets?attr.env=prod", populated.queryToken, nil, http.StatusBadRequest)
 		assertJSONContract(t, "error-401", http.MethodGet, "/v1/logs/facets", populated.queryBaseURL, "/v1/logs/facets", "", nil, http.StatusUnauthorized)
+	})
+
+	t.Run("GET /v1/logs/tail shared predicate contract", func(t *testing.T) {
+		httpClient := &http.Client{Timeout: 5 * time.Second}
+
+		unauthReq, reqErr := http.NewRequestWithContext(context.Background(), http.MethodGet, populated.queryBaseURL+"/v1/logs/tail?project=game-server", nil)
+		require.NoError(t, reqErr)
+		unauthResp, doErr := httpClient.Do(unauthReq)
+		require.NoError(t, doErr)
+		_ = unauthResp.Body.Close()
+		assert.Equal(t, http.StatusUnauthorized, unauthResp.StatusCode)
+
+		for _, badQuery := range []string{
+			"/v1/logs/tail?service=" + url.QueryEscape(`bad\`),
+			"/v1/logs/tail?env=prod&environment=staging",
+			"/v1/logs/tail?attr.env=prod",
+			"/v1/logs/tail?not=missingequals",
+			"/v1/logs/tail?exists=unknown_field",
+		} {
+			badReq, err := http.NewRequestWithContext(context.Background(), http.MethodGet, populated.queryBaseURL+badQuery, nil)
+			require.NoError(t, err)
+			badReq.Header.Set("Authorization", "Bearer "+populated.queryToken)
+			badResp, err := httpClient.Do(badReq)
+			require.NoError(t, err)
+			body, readErr := io.ReadAll(badResp.Body)
+			_ = badResp.Body.Close()
+			require.NoError(t, readErr)
+			assert.Equal(t, http.StatusBadRequest, badResp.StatusCode, "query %s body %s", badQuery, string(body))
+			assert.Contains(t, badResp.Header.Get("Content-Type"), "application/json")
+		}
+
+		streamCtx, cancelStream := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancelStream()
+		tailURL := populated.queryBaseURL + "/v1/logs/tail?project=game-server" +
+			"&service=" + url.QueryEscape("game*") +
+			"&attr=" + url.QueryEscape("env=prod") +
+			"&not=" + url.QueryEscape("attr.region=us-*") +
+			"&exists=release"
+		tailReq, err := http.NewRequestWithContext(streamCtx, http.MethodGet, tailURL, nil)
+		require.NoError(t, err)
+		tailReq.Header.Set("Authorization", "Bearer "+populated.queryToken)
+		tailResp, err := httpClient.Do(tailReq)
+		require.NoError(t, err)
+		defer func() { _ = tailResp.Body.Close() }()
+		assert.Equal(t, http.StatusOK, tailResp.StatusCode)
+		assert.Contains(t, tailResp.Header.Get("Content-Type"), "text/event-stream")
 	})
 
 	t.Run("GET /v1/issues", func(t *testing.T) {
@@ -2608,6 +2662,7 @@ func TestIOSContractFixturesMatchOpenAPI(t *testing.T) {
 		"issues.json":                       {method: http.MethodGet, pathTemplate: "/v1/issues", statusCode: http.StatusOK},
 		"logs.json":                         {method: http.MethodGet, pathTemplate: "/v1/logs", statusCode: http.StatusOK},
 		"logs_paged.json":                   {method: http.MethodGet, pathTemplate: "/v1/logs", statusCode: http.StatusOK},
+		"log_facets.json":                   {method: http.MethodGet, pathTemplate: "/v1/logs/facets", statusCode: http.StatusOK},
 		"metric_names.json":                 {method: http.MethodGet, pathTemplate: "/v1/metrics/names", statusCode: http.StatusOK},
 		"metrics_batch.json":                {method: http.MethodPost, pathTemplate: "/v1/metrics/batch", statusCode: http.StatusOK},
 		"metrics_batch_grouped.json":        {method: http.MethodPost, pathTemplate: "/v1/metrics/batch", statusCode: http.StatusOK},

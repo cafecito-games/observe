@@ -115,7 +115,54 @@ type LogRecord struct {
 	Attributes  map[string]any `json:"attributes,omitempty"`
 }
 
+// LogPredicateFieldKind identifies whether a log predicate targets a promoted
+// log dimension or a structured attribute under the attr.<key> namespace.
+type LogPredicateFieldKind string
+
+// Supported log predicate field kinds.
+const (
+	// LogPredicateFieldPromoted targets a promoted log column
+	// (service, server_id, environment, release, or trace_id).
+	LogPredicateFieldPromoted LogPredicateFieldKind = "promoted"
+	// LogPredicateFieldAttribute targets a structured attribute under attr.<key>.
+	LogPredicateFieldAttribute LogPredicateFieldKind = "attribute"
+)
+
+// LogPredicateOperator identifies how a log predicate evaluates a field value.
+type LogPredicateOperator string
+
+// Supported log predicate operators.
+const (
+	// LogPredicateOperatorMatch matches logs whose field value satisfies the
+	// full-value case-sensitive glob pattern in Value.
+	LogPredicateOperatorMatch LogPredicateOperator = "match"
+	// LogPredicateOperatorNotMatch matches logs whose field value does not
+	// satisfy the full-value case-sensitive glob pattern in Value (including
+	// logs where the field is absent).
+	LogPredicateOperatorNotMatch LogPredicateOperator = "not_match"
+	// LogPredicateOperatorExists matches logs where the field is present and
+	// non-empty. Value must be empty for this operator.
+	LogPredicateOperatorExists LogPredicateOperator = "exists"
+)
+
+// LogPredicate is a canonical filter predicate on a promoted log dimension
+// (service, server_id, environment, release, trace_id) or structured attribute
+// (attr.<key>). Kind is optional when constructing requests; if omitted it is
+// inferred from Field, and if specified it must match Field.
+type LogPredicate struct {
+	Field    string                `json:"field"`
+	Kind     LogPredicateFieldKind `json:"kind,omitempty"`
+	Operator LogPredicateOperator  `json:"operator"`
+	Value    string                `json:"value,omitempty"`
+}
+
 // LogQuery filters structured logs across partitions.
+//
+// Legacy scalar/map fields (Service, ServerID, Environment, Release, TraceID,
+// Attributes) are preserved as backward-compatible positive match conveniences
+// and may contain full-value case-sensitive glob patterns (* and ?, escaped
+// via \*, \?, \\). A given canonical field may appear at most once across
+// legacy fields and Predicates.
 type LogQuery struct {
 	Project     string            `json:"project,omitempty"`
 	From        time.Time         `json:"from"`
@@ -128,6 +175,7 @@ type LogQuery struct {
 	Release     string            `json:"release,omitempty"`
 	TraceID     string            `json:"trace_id,omitempty"`
 	Attributes  map[string]string `json:"attributes,omitempty"`
+	Predicates  []LogPredicate    `json:"predicates,omitempty"`
 	Limit       int               `json:"limit,omitempty"`
 	Cursor      int64             `json:"cursor,omitempty"`
 }
@@ -137,6 +185,64 @@ type LogPage struct {
 	Logs       []LogRecord `json:"logs"`
 	NextCursor int64       `json:"next_cursor,omitempty"`
 	HasMore    bool        `json:"has_more"`
+}
+
+// LogFacetFieldKind identifies whether a discovered log facet field is a
+// promoted log dimension or a structured attribute.
+type LogFacetFieldKind string
+
+// Supported log facet field kinds returned by QueryLogFacets.
+const (
+	// LogFacetFieldPromoted identifies a promoted log dimension facet.
+	LogFacetFieldPromoted LogFacetFieldKind = "promoted"
+	// LogFacetFieldAttribute identifies a structured attribute facet.
+	LogFacetFieldAttribute LogFacetFieldKind = "attribute"
+)
+
+// LogFacetQuery filters structured logs and bounds returned facet fields and
+// values for GET /v1/logs/facets.
+type LogFacetQuery struct {
+	Project     string            `json:"project,omitempty"`
+	From        time.Time         `json:"from"`
+	To          time.Time         `json:"to"`
+	Search      string            `json:"q,omitempty"`
+	Levels      []string          `json:"levels,omitempty"`
+	Service     string            `json:"service,omitempty"`
+	ServerID    string            `json:"server_id,omitempty"`
+	Environment string            `json:"environment,omitempty"`
+	Release     string            `json:"release,omitempty"`
+	TraceID     string            `json:"trace_id,omitempty"`
+	Attributes  map[string]string `json:"attributes,omitempty"`
+	Predicates  []LogPredicate    `json:"predicates,omitempty"`
+	FieldLimit  int               `json:"field_limit,omitempty"`
+	ValueLimit  int               `json:"value_limit,omitempty"`
+}
+
+// LogFacetValue is a single concrete value and its matching log count for a
+// facet field.
+type LogFacetValue struct {
+	Value string `json:"value"`
+	Count int64  `json:"count"`
+}
+
+// LogFacetField summarizes matching log coverage and top values for one
+// discovered facet field.
+type LogFacetField struct {
+	Key             string            `json:"key"`
+	Kind            LogFacetFieldKind `json:"kind"`
+	MatchingLogs    int64             `json:"matching_logs"`
+	Values          []LogFacetValue   `json:"values"`
+	ValuesTruncated bool              `json:"values_truncated"`
+}
+
+// LogFacetsResponse is the contextual log facet discovery payload returned by
+// GET /v1/logs/facets.
+type LogFacetsResponse struct {
+	From            time.Time       `json:"from"`
+	To              time.Time       `json:"to"`
+	MatchingLogs    int64           `json:"matching_logs"`
+	Fields          []LogFacetField `json:"fields"`
+	FieldsTruncated bool            `json:"fields_truncated"`
 }
 
 // SymbolicationStatus records the outcome of native frame symbolication for an event.

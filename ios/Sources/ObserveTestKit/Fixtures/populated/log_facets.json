@@ -1,0 +1,205 @@
+{
+  "from": "2026-12-10T01:16:29Z",
+  "to": "2026-12-10T01:36:29Z",
+  "matching_logs": 2,
+  "fields": [
+    {
+      "key": "service",
+      "kind": "promoted",
+      "matching_logs": 2,
+      "values": [
+        {
+          "value": "gameserver",
+          "count": 2
+        }
+      ],
+      "values_truncated": false
+    },
+    {
+      "key": "environment",
+      "kind": "promoted",
+      "matching_logs": 2,
+      "values": [
+        {
+          "value": "production",
+          "count": 2
+        }
+      ],
+      "values_truncated": false
+    },
+    {
+      "key": "server_id",
+      "kind": "promoted",
+      "matching_logs": 2,
+      "values": [
+        {
+          "value": "node-1",
+          "count": 2
+        }
+      ],
+      "values_truncated": false
+    },
+    {
+      "key": "release",
+      "kind": "promoted",
+      "matching_logs": 2,
+      "values": [
+        {
+          "value": "game-server@1.4.2",
+          "count": 2
+        }
+      ],
+      "values_truncated": false
+    },
+    {
+      "key": "env",
+      "kind": "attribute",
+      "matching_logs": 2,
+      "values": [
+        {
+          "value": "prod",
+          "count": 2
+        }
+      ],
+      "values_truncated": false
+    },
+    {
+      "key": "region",
+      "kind": "attribute",
+      "matching_logs": 2,
+      "values": [
+        {
+          "value": "eu",
+          "count": 2
+        }
+      ],
+      "values_truncated": false
+    },
+    {
+      "key": "sentry.environment",
+      "kind": "attribute",
+      "matching_logs": 2,
+      "values": [
+        {
+          "value": "production",
+          "count": 2
+        }
+      ],
+      "values_truncated": false
+    },
+    {
+      "key": "sentry.origin",
+      "kind": "attribute",
+      "matching_logs": 2,
+      "values": [
+        {
+          "value": "auto.log.zap",
+          "count": 2
+        }
+      ],
+      "values_truncated": false
+    },
+    {
+      "key": "sentry.release",
+      "kind": "attribute",
+      "matching_logs": 2,
+      "values": [
+        {
+          "value": "game-server@1.4.2",
+          "count": 2
+        }
+      ],
+      "values_truncated": false
+    },
+    {
+      "key": "sentry.sdk.name",
+      "kind": "attribute",
+      "matching_logs": 2,
+      "values": [
+        {
+          "value": "sentry.go",
+          "count": 2
+        }
+      ],
+      "values_truncated": false
+    },
+    {
+      "key": "sentry.sdk.version",
+      "kind": "attribute",
+      "matching_logs": 2,
+      "values": [
+        {
+          "value": "0.46.2",
+          "count": 2
+        }
+      ],
+      "values_truncated": false
+    },
+    {
+      "key": "sentry.server.address",
+      "kind": "attribute",
+      "matching_logs": 2,
+      "values": [
+        {
+          "value": "node-1-node",
+          "count": 2
+        }
+      ],
+      "values_truncated": false
+    },
+    {
+      "key": "server_id",
+      "kind": "attribute",
+      "matching_logs": 2,
+      "values": [
+        {
+          "value": "node-1",
+          "count": 2
+        }
+      ],
+      "values_truncated": false
+    },
+    {
+      "key": "service",
+      "kind": "attribute",
+      "matching_logs": 2,
+      "values": [
+        {
+          "value": "gameserver",
+          "count": 2
+        }
+      ],
+      "values_truncated": false
+    },
+    {
+      "key": "tick",
+      "kind": "attribute",
+      "matching_logs": 2,
+      "values": [
+        {
+          "value": "9001",
+          "count": 1
+        },
+        {
+          "value": "9002",
+          "count": 1
+        }
+      ],
+      "values_truncated": false
+    },
+    {
+      "key": "duration_ms",
+      "kind": "attribute",
+      "matching_logs": 1,
+      "values": [
+        {
+          "value": "51.4",
+          "count": 1
+        }
+      ],
+      "values_truncated": false
+    }
+  ],
+  "fields_truncated": false
+}
+
