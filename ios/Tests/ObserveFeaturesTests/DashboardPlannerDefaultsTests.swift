@@ -165,7 +165,7 @@ struct DashboardPlannerDefaultsTests {
             case .meter:
                 #expect(widget.state == .placeholder(.serverSupportRequired(.formula)))
             case .histogram:
-                #expect(widget.state == .placeholder(.serverSupportRequired(.histogram)))
+                assertHistogramDistributionPlan(widget)
             case .note:
                 #expect(widget.state == .noRequest)
             case .some:
@@ -187,6 +187,13 @@ struct DashboardPlannerDefaultsTests {
                 #expect(plan.dependentsByRequest[key]?.contains(widget.position) == true)
             }
         }
+    }
+
+    private func assertHistogramDistributionPlan(_ widget: DashboardWidgetPlan) {
+        if case .executable(let execution) = widget.state, case .metricDistribution = execution.primaryRequest {
+            return
+        }
+        Issue.record("Expected metricDistribution executable state for histogram, got \(widget.state)")
     }
 
     @Test("Alert ruleset filtering requires exact 'ruleset/' prefix and never matches unqualified IDs")
@@ -345,6 +352,9 @@ struct DashboardPlannerWindowTests {
             case .metric(let req):
                 #expect(req.window == expectedWindow)
                 #expect(req.metricQuery.timeRange == expectedWindow.timeRange)
+            case .metricDistribution(let req):
+                #expect(req.window == expectedWindow)
+                #expect(req.distributionQuery.timeRange == expectedWindow.timeRange)
             case .log(let req):
                 #expect(req.window == expectedWindow)
                 #expect(req.logQuery.timeRange == expectedWindow.timeRange)

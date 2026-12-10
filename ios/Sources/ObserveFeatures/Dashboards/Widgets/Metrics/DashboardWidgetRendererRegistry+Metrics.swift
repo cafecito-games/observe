@@ -7,9 +7,8 @@ import ObserveUI
 import SwiftUI
 
 extension DashboardWidgetRendererRegistry {
-    /// Registers concrete renderers for all seven metric dashboard widget types (`stat`, `meter`,
-    /// `timeseries`, `quantile_band`, `stacked_area`, `bar`, `heatmap`) alongside explicit
-    /// server-support placeholder handling for `histogram` and formula-backed widgets.
+    /// Registers concrete renderers for all eight metric dashboard widget types (`stat`, `meter`,
+    /// `timeseries`, `quantile_band`, `stacked_area`, `bar`, `heatmap`, `histogram`).
     public static func metricWidgets() -> DashboardWidgetRendererRegistry {
         var registry = DashboardWidgetRendererRegistry()
         registry.register(.stat, registration: makeStatRegistration())
@@ -19,7 +18,7 @@ extension DashboardWidgetRendererRegistry {
         registry.register(.stackedArea, registration: makeStackedAreaRegistration())
         registry.register(.bar, registration: makeBarRegistration())
         registry.register(.heatmap, registration: makeHeatmapRegistration())
-        registry.register(.histogram, registration: makeHistogramPlaceholderRegistration())
+        registry.register(.histogram, registration: makeHistogramRegistration())
         return registry
     }
 
@@ -207,34 +206,27 @@ extension DashboardWidgetRendererRegistry {
         )
     }
 
-    private static func makeHistogramPlaceholderRegistration() -> DashboardWidgetRegistration {
-        let fallback = DashboardPlaceholderCopy(
-            systemImage: "chart.bar.xaxis",
-            badgeText: "SERVER SUPPORT",
-            title: "Needs server support",
-            message: "Distribution histograms require server bucket distribution support before they can render."
-        )
-        return DashboardWidgetRegistration(
-            chrome: { context in
-                let copy = MetricWidgetPlaceholderResolver.placeholderCopy(for: context.widget) ?? fallback
-                return MetricWidgetChromeFactory.make(
-                    context: context,
-                    descriptor: MetricWidgetChromeDescriptor(
-                        subtitle: nil,
-                        severity: .neutral,
-                        accessibilityValue: "\(copy.title). \(copy.message)",
-                        metricName: nil,
-                        isPlaceholder: true
-                    )
+    private static func makeHistogramRegistration() -> DashboardWidgetRegistration {
+        makeMetricRegistration(
+            build: { context in
+                HistogramWidgetPresentationBuilder.build(
+                    widget: context.widget,
+                    document: context.document,
+                    widgetPlan: context.widgetPlan,
+                    data: context.data,
+                    resolvedWindow: context.resolvedWindow
                 )
             },
-            makeBody: { context in
-                let copy = MetricWidgetPlaceholderResolver.placeholderCopy(for: context.widget) ?? fallback
-                DashboardWidgetPlaceholderView(
-                    systemImage: copy.systemImage,
-                    badgeText: copy.badgeText,
-                    title: copy.title,
-                    message: copy.message
+            projection: LoadedChromeProjection(
+                subtitle: \.subtitle,
+                severity: { _ in .neutral },
+                accessibility: \.accessibilitySummary
+            ),
+            makeView: { context, outcome in
+                HistogramWidgetView(
+                    title: DashboardWidgetDisplayTitle.resolve(for: context.widget),
+                    rowHeight: context.rowHeight,
+                    outcome: outcome
                 )
             }
         )

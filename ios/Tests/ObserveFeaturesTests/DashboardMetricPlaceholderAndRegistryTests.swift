@@ -15,9 +15,9 @@ import UIKit
 struct DashboardMetricRegistryTests {
     private typealias Fixtures = DashboardMetricWidgetTestSupport
 
-    @Test("Formula-backed widgets and histogram always render Needs server support with zero fallback queries")
+    @Test("Formula-backed widgets render Needs server support while histogram is live")
     @MainActor
-    func formulaAndHistogramPlaceholdersAndZeroQueries() async {
+    func formulaPlaceholdersAndLiveHistogram() async {
         let formulaStat = Fixtures.makeWidget(type: .stat, title: "Error rate", formula: "errors / total * 100")
         let formulaSeries = Fixtures.makeWidget(type: .timeseries, title: "Formula chart", formula: "a + b")
         let formulaMeter = Fixtures.makeWidget(type: .meter, title: "Formula meter", formula: "a / b", of: 100)
@@ -28,7 +28,7 @@ struct DashboardMetricRegistryTests {
 
         let doc = Fixtures.makeDocument(
             widgets: [
-                formulaStat, formulaSeries, formulaMeter, formulaBar, formulaStacked, formulaHeatmap, histogram,
+                formulaStat, formulaSeries, formulaMeter, formulaBar, formulaStacked, formulaHeatmap,
             ]
         )
         let dummyData = DashboardWidgetData.metric(
@@ -54,8 +54,7 @@ struct DashboardMetricRegistryTests {
         Fixtures.verifyServerSupport(
             HeatmapWidgetPresentationBuilder.build(widget: formulaHeatmap, document: doc, data: dummyData)
         )
-        let histCopy = MetricWidgetPlaceholderResolver.placeholderCopy(for: histogram)
-        #expect(histCopy?.title == "Needs server support" && histCopy?.message.contains("#200") == false)
+        #expect(MetricWidgetPlaceholderResolver.placeholderCopy(for: histogram) == nil)
 
         let services = FakeObserveServices()
         let clock = DashboardTestClock(Fixtures.baseNow)
@@ -79,6 +78,9 @@ struct DashboardMetricRegistryTests {
         let clock = DashboardTestClock(Fixtures.baseNow)
         services.metrics.setMetricQueryHandler { query in
             Self.makeSampleResult(name: query.name)
+        }
+        services.metrics.setMetricDistributionHandler { query in
+            Self.makeSampleDistributionResult(name: query.name)
         }
 
         let store = await DashboardViewerTestSupport.makeStore(document: doc, services: services, clock: clock)
@@ -280,6 +282,32 @@ extension DashboardMetricRegistryTests {
                         ),
                     ],
                     summary: ["avg": 110, "sum": 370, "p50": 65, "p90": 170, "p99": 410]
+                )
+            ]
+        )
+    }
+
+    private static func makeSampleDistributionResult(name: String) -> MetricDistributionResult {
+        let t0 = Fixtures.baseNow.addingTimeInterval(-300)
+        let t2 = Fixtures.baseNow.addingTimeInterval(-60)
+        return MetricDistributionResult(
+            name: name,
+            from: t0,
+            to: t2,
+            series: [
+                MetricDistributionSeries(
+                    type: .distribution,
+                    unit: "ms",
+                    labels: ["service": "checkout-api"],
+                    count: 30,
+                    min: 10,
+                    max: 410,
+                    relativeAccuracy: 0.01,
+                    buckets: [
+                        MetricDistributionBucket(lower: 10, upper: 100, count: 15),
+                        MetricDistributionBucket(lower: 100, upper: 250, count: 10),
+                        MetricDistributionBucket(lower: 250, upper: 410, count: 5),
+                    ]
                 )
             ]
         )

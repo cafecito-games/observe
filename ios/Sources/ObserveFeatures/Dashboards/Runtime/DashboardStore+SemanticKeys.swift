@@ -18,6 +18,14 @@ extension DashboardStore {
             groupBy: [String],
             top: Int?
         )
+        case metricDistribution(
+            project: String?,
+            name: String,
+            windowSignature: SemanticWindowSignature,
+            whereFilters: [DashboardCanonicalFilter],
+            groupBy: [String],
+            top: Int?
+        )
         case log(
             project: String?,
             windowSignature: SemanticWindowSignature,
@@ -118,20 +126,17 @@ extension DashboardStore {
                 groupBy: request.groupBy,
                 top: request.top
             )
-        case .log(let request):
-            return .log(
+        case .metricDistribution(let request):
+            return .metricDistribution(
                 project: request.project,
+                name: request.name,
                 windowSignature: semanticWindow(for: request.window, in: currentPlan),
-                search: request.search,
-                levels: request.levels,
-                service: request.service,
-                serverID: request.serverID,
-                environment: request.environment,
-                release: request.release,
-                traceID: request.traceID,
-                attributes: request.attributes,
-                limit: request.limit
+                whereFilters: request.whereFilters,
+                groupBy: request.groupBy,
+                top: request.top
             )
+        case .log(let request):
+            return semanticLogKey(for: request, in: currentPlan)
         case .logStream(let request):
             return .logStream(request)
         case .issues(let request):
@@ -156,6 +161,25 @@ extension DashboardStore {
                 environment: request.environment
             )
         }
+    }
+
+    private func semanticLogKey(
+        for request: CanonicalLogRequest,
+        in currentPlan: DashboardQueryPlan
+    ) -> SemanticRequestKey {
+        .log(
+            project: request.project,
+            windowSignature: semanticWindow(for: request.window, in: currentPlan),
+            search: request.search,
+            levels: request.levels,
+            service: request.service,
+            serverID: request.serverID,
+            environment: request.environment,
+            release: request.release,
+            traceID: request.traceID,
+            attributes: request.attributes,
+            limit: request.limit
+        )
     }
 
     private func semanticWindow(

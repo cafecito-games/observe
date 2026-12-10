@@ -160,8 +160,6 @@ public struct DashboardWidgetCardPresentation: Sendable, Equatable {
         switch widget.kind {
         case .unsupported(let rawType, _):
             return makePlaceholder(widget: widget, title: title, reason: .unsupportedWidgetType(rawType))
-        case .known(.histogram):
-            return makePlaceholder(widget: widget, title: title, reason: .serverSupportRequired(.histogram))
         case .known(.note):
             return simple(
                 widget: widget,
@@ -345,6 +343,8 @@ extension DashboardWidgetData {
         switch self {
         case .metric(let primary, _):
             return primary.series.allSatisfy { $0.points.isEmpty && $0.summary.isEmpty }
+        case .metricDistribution(let result):
+            return result.series.isEmpty || result.series.allSatisfy { $0.buckets.isEmpty || $0.count < 1 }
         case .log(let primary, _, _):
             return primary.logs.isEmpty
         case .logStream(let snapshot):
@@ -365,6 +365,8 @@ extension DashboardWidgetData {
         switch self {
         case .metric(let primary, _):
             return "\(primary.series.count) metric series loaded"
+        case .metricDistribution(let result):
+            return "\(result.series.count) distribution series loaded"
         case .log(let primary, _, _):
             let count = primary.logs.count
             return "\(count) log \(count == 1 ? "record" : "records") loaded"

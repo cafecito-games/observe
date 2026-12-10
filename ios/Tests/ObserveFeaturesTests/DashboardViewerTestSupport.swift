@@ -338,6 +338,9 @@ extension DashboardViewerTestSupport {
         failStale: LockedTestBox<Bool>,
         gate: FakeSuspensionGate?
     ) {
+        services.metrics.setMetricDistributionResponse(
+            .failure(.notFound(message: "Unsupported endpoint"))
+        )
         services.metrics.setMetricQueryHandler { request in
             switch request.name {
             case "empty.metric":

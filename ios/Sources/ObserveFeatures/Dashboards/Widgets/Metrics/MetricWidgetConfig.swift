@@ -5,22 +5,13 @@ import Foundation
 import ObserveKit
 import ObserveUI
 
-/// Standard server-support placeholder resolver for `histogram` and formula-backed widgets.
+/// Standard server-support placeholder resolver for formula-backed widgets.
 ///
 /// Never evaluates formulas on-device, never issues substitute queries, and keeps copy
 /// product-facing without exposing internal issue numbers.
 public enum MetricWidgetPlaceholderResolver: Sendable {
     /// Returns explicit placeholder copy when `widget` requires unsupported server features, or `nil` otherwise.
     public static func placeholderCopy(for widget: DashboardWidget) -> DashboardPlaceholderCopy? {
-        if case .known(.histogram) = widget.kind {
-            return DashboardPlaceholderCopy(
-                systemImage: "chart.bar.xaxis",
-                badgeText: "SERVER SUPPORT",
-                title: "Needs server support",
-                message:
-                    "Distribution histograms require server bucket distribution support before they can render."
-            )
-        }
         let trimmedFormula = widget.formula?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         if !trimmedFormula.isEmpty {
             return DashboardPlaceholderCopy(
@@ -67,8 +58,10 @@ public struct MetricWidgetResolvedConfig: Sendable, Equatable {
     ) -> MetricWidgetResolvedConfig {
         let namedQuery = Self.resolveNamedQuery(widget: widget, document: document)
         let plannedRequest = Self.resolvePlannedMetricRequest(widgetPlan: widgetPlan)
+        let plannedDistributionRequest = Self.resolvePlannedDistributionRequest(widgetPlan: widgetPlan)
         let rawMetric =
             plannedRequest?.name
+            ?? plannedDistributionRequest?.name
             ?? nonEmptyTrimmed(widget.metric)
             ?? nonEmptyTrimmed(namedQuery?.metric)
         let explicitAgg = widget.aggregation ?? namedQuery?.aggregation
@@ -88,7 +81,7 @@ public struct MetricWidgetResolvedConfig: Sendable, Equatable {
             widgetUnit: nonEmptyTrimmed(widget.unit),
             thresholdRule: widget.threshold.flatMap(Self.convertThreshold),
             colourBy: widget.colourBy,
-            resolvedWindow: plannedRequest?.window ?? resolvedWindow
+            resolvedWindow: plannedRequest?.window ?? plannedDistributionRequest?.window ?? resolvedWindow
         )
     }
 
@@ -214,6 +207,17 @@ public struct MetricWidgetResolvedConfig: Sendable, Equatable {
     ) -> CanonicalMetricRequest? {
         guard case .executable(let execution) = widgetPlan?.state,
             case .metric(let request) = execution.primaryRequest
+        else {
+            return nil
+        }
+        return request
+    }
+
+    private static func resolvePlannedDistributionRequest(
+        widgetPlan: DashboardWidgetPlan?
+    ) -> CanonicalMetricDistributionRequest? {
+        guard case .executable(let execution) = widgetPlan?.state,
+            case .metricDistribution(let request) = execution.primaryRequest
         else {
             return nil
         }

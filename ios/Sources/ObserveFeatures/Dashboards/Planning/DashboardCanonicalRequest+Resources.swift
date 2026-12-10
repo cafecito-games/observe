@@ -130,6 +130,7 @@ public struct CanonicalSessionRequest: Sendable, Hashable {
 /// Strongly-typed canonical key identifying one deduplicated telemetry operation in a ``DashboardQueryPlan``.
 public enum DashboardRequestKey: Sendable, Hashable {
     case metric(CanonicalMetricRequest)
+    case metricDistribution(CanonicalMetricDistributionRequest)
     case log(CanonicalLogRequest)
     case logStream(CanonicalLogStreamRequest)
     case issues(CanonicalIssueRequest)
@@ -143,6 +144,21 @@ public enum DashboardRequestKey: Sendable, Hashable {
             return true
         }
         return false
+    }
+
+    /// Optional Stage 2 server capability required by this request key.
+    ///
+    /// When a request carrying a non-nil feature receives an unsupported-endpoint error
+    /// (`404`, `405`, or `501`), ``DashboardStore`` degrades dependent widgets to
+    /// `.placeholder(.serverSupportRequired(feature))` without failing the board or triggering
+    /// device re-enrolment.
+    public var serverSupportFeature: DashboardServerSupportFeature? {
+        switch self {
+        case .metricDistribution:
+            return .histogram
+        case .metric, .log, .logStream, .issues, .alerts, .transactions, .sessions:
+            return nil
+        }
     }
 }
 

@@ -219,6 +219,9 @@ extension DashboardStore {
                 return false
             }
             applyRequestFailure(error, for: key, in: context.plan)
+            if error.isUnsupportedEndpoint, key.serverSupportFeature != nil {
+                return false
+            }
             if error.requiresReenrollment {
                 handleReenrollmentRequired(error)
                 return true
@@ -288,6 +291,16 @@ extension DashboardStore {
         for key: DashboardRequestKey,
         in compiledPlan: DashboardQueryPlan
     ) {
+        if error.isUnsupportedEndpoint, key.serverSupportFeature != nil {
+            requestStates[key] = DashboardRequestEntryState(
+                loadState: .failed(error),
+                isRefreshing: false,
+                refreshError: nil,
+                lastSucceededAt: nil
+            )
+            projectDependents(of: key, in: compiledPlan)
+            return
+        }
         if let existing = requestStates[key], existing.loadState.isLoaded {
             requestStates[key] = DashboardRequestEntryState(
                 loadState: existing.loadState,
