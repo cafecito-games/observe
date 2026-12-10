@@ -25,6 +25,7 @@ func (app *cliApp) newMetricsCommand() *cobra.Command {
 	cmd.AddCommand(
 		app.newMetricsNamesCommand(),
 		app.newMetricsQueryCommand(),
+		app.newMetricsDeleteCommand(),
 	)
 	return cmd
 }

@@ -89,6 +89,11 @@ type flushRequest struct {
 	done chan error
 }
 
+type writerBarrierRequest struct {
+	fn   func() error
+	done chan error
+}
+
 type seriesKey struct {
 	projectID  string
 	name       string
@@ -193,11 +198,12 @@ type Store struct {
 	seriesMetaByName    map[seriesNameKey][]*seriesMeta
 	seriesMetaByProject map[string][]*seriesMeta
 
-	ingestCh   chan ingestRequest
-	ingestGate *byteGate
-	flushCh    chan flushRequest
-	stopCh     chan struct{}
-	writerDone chan struct{}
+	ingestCh        chan ingestRequest
+	ingestGate      *byteGate
+	flushCh         chan flushRequest
+	writerBarrierCh chan writerBarrierRequest
+	stopCh          chan struct{}
+	writerDone      chan struct{}
 
 	closeOnce sync.Once
 	closed    atomic.Bool
@@ -325,6 +331,7 @@ func Open(cfg config.StorageConfig, projects []config.ProjectConfig) (*Store, er
 		ingestCh:            make(chan ingestRequest, defaultIngestQueueCap),
 		ingestGate:          newByteGate(cfg.MaxQueuedBytes),
 		flushCh:             make(chan flushRequest, 32),
+		writerBarrierCh:     make(chan writerBarrierRequest, 8),
 		stopCh:              make(chan struct{}),
 		writerDone:          make(chan struct{}),
 		subscribers:         make(map[int64]chan model.LogRecord),

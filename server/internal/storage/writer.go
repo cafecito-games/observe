@@ -207,6 +207,35 @@ func (s *Store) Flush(ctx context.Context) error {
 	}
 }
 
+// runWithWriterBarrier drains and flushes all pending batches and in-memory
+// metric accumulators on the writer goroutine, then executes fn while no new
+// envelopes can be folded into batches or accumulators.
+func (s *Store) runWithWriterBarrier(ctx context.Context, fn func() error) error {
+	if s.readOnly || s.closed.Load() {
+		return ErrReadOnly
+	}
+	req := writerBarrierRequest{
+		fn:   fn,
+		done: make(chan error, 1),
+	}
+	select {
+	case s.writerBarrierCh <- req:
+	case <-s.stopCh:
+		return ErrReadOnly
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+
+	select {
+	case err := <-req.done:
+		return err
+	case <-s.writerDone:
+		return ErrReadOnly
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
 func (s *Store) writerLoop() {
 	defer close(s.writerDone)
 
@@ -284,6 +313,16 @@ func (s *Store) writerLoop() {
 			errBatch := flushBatch()
 			errMetrics := s.flushMetricAccumulators(accumulators)
 			req.done <- errors.Join(errBatch, errMetrics)
+
+		case req := <-s.writerBarrierCh:
+			drainQueued()
+			errBatch := flushBatch()
+			errMetrics := s.flushMetricAccumulators(accumulators)
+			if flushErr := errors.Join(errBatch, errMetrics); flushErr != nil {
+				req.done <- flushErr
+			} else {
+				req.done <- req.fn()
+			}
 
 		case <-s.stopCh:
 			drainQueued()
