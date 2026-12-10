@@ -148,6 +148,58 @@ struct DashboardViewerWidgetStatesTests {
         #expect(header.isDocumentRefreshError)
     }
 
+    @Test("Filtered alert widget with zero matching states classifies as empty in the shell")
+    func filteredAlertWidgetWithNoMatchesIsEmptyInShell() {
+        let position = DashboardWidgetPosition(sectionID: "s1", rowIndex: 0, widgetIndex: 0)
+        let widget = DashboardWidget(
+            position: position,
+            kind: .known(.alertList),
+            title: "Firing alerts",
+            states: [.firing]
+        )
+        let healthyOnlySnapshot = AlertsSnapshot(
+            states: [
+                AlertState(
+                    ruleID: "payments/latency",
+                    status: .ok,
+                    severity: .info,
+                    since: DashboardRuntimeTestFixtures.baseNow,
+                    lastEvaluatedAt: DashboardRuntimeTestFixtures.baseNow,
+                    lastValue: 10,
+                    lastMessage: "Healthy"
+                )
+            ],
+            history: []
+        )
+        let filter = DashboardAlertFilter(states: [.firing])
+        let data = DashboardWidgetData.alerts(
+            snapshot: healthyOnlySnapshot,
+            filteredStates: filter.filterStates(from: healthyOnlySnapshot),
+            filter: filter
+        )
+        let runtimeState = DashboardWidgetRuntimeState.executable(
+            DashboardWidgetExecutionState(
+                loadState: .loaded(data),
+                primaryRequest: .alerts(CanonicalAlertRequest())
+            )
+        )
+
+        let shellPresentation = DashboardWidgetCardPresentation.make(
+            widget: widget,
+            runtimeState: runtimeState,
+            hasConcreteRenderer: false
+        )
+        #expect(shellPresentation.phase == .empty(data))
+        #expect(shellPresentation.accessibilityValue == "No data")
+
+        let rendererPresentation = DashboardWidgetCardPresentation.make(
+            widget: widget,
+            runtimeState: runtimeState,
+            hasConcreteRenderer: true
+        )
+        #expect(rendererPresentation.phase == .loaded(data))
+    }
+
     @Test("Renderer registry composes independent families and viewer hosts cleanly on iPad and AX5 iPhone")
     @MainActor
     func rendererRegistryAndSwiftUIHosting() async {

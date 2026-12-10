@@ -351,8 +351,8 @@ extension DashboardWidgetData {
             return snapshot.entries.isEmpty
         case .issues(let issues, _):
             return issues.isEmpty
-        case .alerts(let snapshot, let filteredStates, _):
-            return filteredStates.isEmpty && snapshot.states.isEmpty
+        case .alerts(_, let filteredStates, _):
+            return filteredStates.isEmpty
         case .transactions(let records):
             return records.isEmpty
         case .sessions(let rollups):
