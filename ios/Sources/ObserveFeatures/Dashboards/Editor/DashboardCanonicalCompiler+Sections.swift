@@ -1,0 +1,240 @@
+// Copyright (c) 2026 Cafecito Games LLC
+// SPDX-License-Identifier: MIT
+
+import Foundation
+import ObserveKit
+
+extension DashboardCanonicalCompiler {
+    internal struct CompiledSections {
+        let sectionValues: [JSONValue]
+        let sectionIndicesByID: [UUID: Int]
+        let rowPositionsByID: [UUID: DashboardRowPosition]
+        let widgetPositionsByID: [UUID: DashboardWidgetPosition]
+    }
+
+    internal static func compileSections(
+        from draft: DashboardDocumentDraft
+    ) throws -> CompiledSections {
+        guard !draft.sections.isEmpty else {
+            throw DashboardEditError.structuralInvariantViolation(
+                entity: .board(field: "sections"),
+                reason: "dashboard must contain at least one section."
+            )
+        }
+        var seenSectionIDs: Set<String> = []
+        var sectionValues: [JSONValue] = []
+        sectionValues.reserveCapacity(draft.sections.count)
+        var sectionIndicesByID: [UUID: Int] = [:]
+        var rowPositionsByID: [UUID: DashboardRowPosition] = [:]
+        var widgetPositionsByID: [UUID: DashboardWidgetPosition] = [:]
+
+        for (sectionIndex, section) in draft.sections.enumerated() {
+            let value = try compileSection(
+                section,
+                sectionIndex: sectionIndex,
+                seenSectionIDs: &seenSectionIDs,
+                rowPositionsByID: &rowPositionsByID,
+                widgetPositionsByID: &widgetPositionsByID
+            )
+            sectionIndicesByID[section.id] = sectionIndex
+            sectionValues.append(value)
+        }
+
+        return CompiledSections(
+            sectionValues: sectionValues,
+            sectionIndicesByID: sectionIndicesByID,
+            rowPositionsByID: rowPositionsByID,
+            widgetPositionsByID: widgetPositionsByID
+        )
+    }
+
+    private static func compileSection(
+        _ section: DashboardSectionDraft,
+        sectionIndex: Int,
+        seenSectionIDs: inout Set<String>,
+        rowPositionsByID: inout [UUID: DashboardRowPosition],
+        widgetPositionsByID: inout [UUID: DashboardWidgetPosition]
+    ) throws -> JSONValue {
+        let sectionKey = try DashboardEditValidation.requireIdentifier(
+            section.sectionID,
+            entity: .section(id: section.id, sectionID: section.sectionID, field: "id")
+        )
+        guard seenSectionIDs.insert(sectionKey).inserted else {
+            throw DashboardEditError.duplicateIdentifier(
+                entity: .section(id: section.id, sectionID: sectionKey, field: "id"),
+                identifier: sectionKey
+            )
+        }
+        let sectionTitle = try DashboardEditValidation.requireNonEmptyString(
+            section.title,
+            entity: .section(id: section.id, sectionID: sectionKey, field: "title")
+        )
+        guard !section.rows.isEmpty else {
+            throw DashboardEditError.structuralInvariantViolation(
+                entity: .section(id: section.id, sectionID: sectionKey, field: "rows"),
+                reason: "section '\(sectionKey)' must contain at least one row."
+            )
+        }
+
+        var compiledRows: [JSONValue] = []
+        compiledRows.reserveCapacity(section.rows.count)
+        for (rowIndex, row) in section.rows.enumerated() {
+            let rowValue = try compileRow(
+                row,
+                sectionKey: sectionKey,
+                rowIndex: rowIndex,
+                widgetPositionsByID: &widgetPositionsByID
+            )
+            rowPositionsByID[row.id] = DashboardRowPosition(sectionID: sectionKey, rowIndex: rowIndex)
+            compiledRows.append(rowValue)
+        }
+
+        var sectionObject = section.rawObject
+        sectionObject["id"] = .string(sectionKey)
+        sectionObject["title"] = .string(sectionTitle)
+        sectionObject["rows"] = .array(compiledRows)
+        try DashboardEditValidation.validateFiniteNumbers(
+            in: .object(sectionObject),
+            entity: .section(id: section.id, sectionID: sectionKey, field: nil),
+            path: "sections[\(sectionIndex)]"
+        )
+        return .object(sectionObject)
+    }
+
+    private static func compileRow(
+        _ row: DashboardRowDraft,
+        sectionKey: String,
+        rowIndex: Int,
+        widgetPositionsByID: inout [UUID: DashboardWidgetPosition]
+    ) throws -> JSONValue {
+        guard !row.widgets.isEmpty else {
+            throw DashboardEditError.structuralInvariantViolation(
+                entity: .row(id: row.id, sectionID: sectionKey, rowIndex: rowIndex, field: "widgets"),
+                reason: "row must contain at least one widget."
+            )
+        }
+        var compiledWidgets: [JSONValue] = []
+        compiledWidgets.reserveCapacity(row.widgets.count)
+        for (widgetIndex, widget) in row.widgets.enumerated() {
+            let widgetObject = try compileWidget(widget)
+            widgetPositionsByID[widget.id] = DashboardWidgetPosition(
+                sectionID: sectionKey,
+                rowIndex: rowIndex,
+                widgetIndex: widgetIndex
+            )
+            compiledWidgets.append(.object(widgetObject))
+        }
+        var rowObject = row.rawObject
+        rowObject["height"] = .string(row.height.rawValue)
+        rowObject["widgets"] = .array(compiledWidgets)
+        try DashboardEditValidation.validateFiniteNumbers(
+            in: .object(rowObject),
+            entity: .row(id: row.id, sectionID: sectionKey, rowIndex: rowIndex, field: nil),
+            path: "rows[\(rowIndex)]"
+        )
+        return .object(rowObject)
+    }
+
+    internal static func compileWidget(
+        _ widget: DashboardWidgetDraft
+    ) throws -> [String: JSONValue] {
+        let widgetEntity = DashboardEditEntityRef.widget(
+            id: widget.id,
+            rawType: widget.rawType,
+            field: nil
+        )
+        if widget.isUnsupported {
+            try DashboardEditValidation.validateFiniteNumbers(
+                in: .object(widget.rawObject),
+                entity: widgetEntity,
+                path: ""
+            )
+            return widget.rawObject
+        }
+        try validateKnownWidgetNumericFields(widget)
+
+        var object = widget.rawObject
+        object["type"] = .string(widget.rawType)
+        try attachValidatedNestedWidgetObjects(widget, into: &object)
+        try DashboardEditValidation.validateFiniteNumbers(
+            in: .object(object),
+            entity: widgetEntity,
+            path: ""
+        )
+        return object
+    }
+
+    private static func validateKnownWidgetNumericFields(_ widget: DashboardWidgetDraft) throws {
+        if let span = widget.span, !(1...DashboardDocument.rowColumns).contains(span) {
+            throw DashboardEditError.invalidFieldValue(
+                entity: .widget(id: widget.id, rawType: widget.rawType, field: "span"),
+                reason: "must be between 1 and \(DashboardDocument.rowColumns) (got \(span))."
+            )
+        }
+        if let top = widget.top, top < 0 {
+            throw DashboardEditError.invalidFieldValue(
+                entity: .widget(id: widget.id, rawType: widget.rawType, field: "top"),
+                reason: "must be non-negative (got \(top))."
+            )
+        }
+        if let limit = widget.limit, limit < 0 {
+            throw DashboardEditError.invalidFieldValue(
+                entity: .widget(id: widget.id, rawType: widget.rawType, field: "limit"),
+                reason: "must be non-negative (got \(limit))."
+            )
+        }
+        if let denominator = widget.of {
+            _ = try DashboardEditValidation.requireFiniteDouble(
+                denominator,
+                entity: .widget(id: widget.id, rawType: widget.rawType, field: "of"),
+                path: "of"
+            )
+            guard denominator > 0 else {
+                throw DashboardEditError.invalidFieldValue(
+                    entity: .widget(id: widget.id, rawType: widget.rawType, field: "of"),
+                    reason: "must be a positive finite number."
+                )
+            }
+        }
+        if let minDuration = widget.minimumDurationMilliseconds {
+            _ = try DashboardEditValidation.requireFiniteDouble(
+                minDuration,
+                entity: .widget(id: widget.id, rawType: widget.rawType, field: "min_ms"),
+                path: "min_ms"
+            )
+            guard minDuration >= 0 else {
+                throw DashboardEditError.invalidFieldValue(
+                    entity: .widget(id: widget.id, rawType: widget.rawType, field: "min_ms"),
+                    reason: "must be a non-negative finite number."
+                )
+            }
+        }
+    }
+
+    private static func attachValidatedNestedWidgetObjects(
+        _ widget: DashboardWidgetDraft,
+        into object: inout [String: JSONValue]
+    ) throws {
+        if let colourBy = widget.colourBy {
+            try DashboardEditValidation.validateFiniteNumbers(
+                in: .object(colourBy.rawObject),
+                entity: .widget(id: widget.id, rawType: widget.rawType, field: "colour_by"),
+                path: "colour_by"
+            )
+            object["colour_by"] = .object(colourBy.rawObject)
+        }
+        if let threshold = widget.threshold {
+            _ = try DashboardEditValidation.requireFiniteDouble(
+                threshold.value,
+                entity: .widget(id: widget.id, rawType: widget.rawType, field: "threshold.value"),
+                path: "threshold.value"
+            )
+            try DashboardEditValidation.validateFiniteNumbers(
+                in: .object(threshold.rawObject),
+                entity: .widget(id: widget.id, rawType: widget.rawType, field: "threshold"),
+                path: "threshold"
+            )
+            object["threshold"] = .object(threshold.rawObject)
+        }
+    }
+}
