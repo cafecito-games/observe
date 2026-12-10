@@ -185,14 +185,24 @@ func (s *Store) sealPartition(ctx context.Context, day string, now time.Time) er
 // and about to be compressed and uploaded, so a one-time repack is in keeping
 // with the full checkpoint and journal-mode switch sealing already does.
 //
-// It is best-effort. VACUUM writes a complete second copy before replacing the
-// original, so it needs roughly the partition's size in free disk space while
-// it runs, and it is the one step here whose failure costs nothing: SQLite
-// either replaces the database or leaves it exactly as it was. Failing the seal
-// over it would leave the day unsealed and retry the whole seal indefinitely on
-// a disk that is merely short of headroom, so the outcome is counted and the
-// seal proceeds.
+// It is off unless storage.compact_on_seal is set, because a repack writes a
+// complete second copy of the partition before replacing the original. That
+// needs roughly the partition's own size in free disk while it runs, and
+// nothing in Observe bounds how large a partition gets: it is the ingest rate
+// times a day, and a day of saturated benchmark ingest measured 644 GiB. A
+// repack of that would run for hours and need 644 GiB spare, so whether the
+// trade is worth making is a property of the deployment and not something to
+// decide here.
+//
+// When it is enabled it stays best-effort, because it is the one step in a seal
+// whose failure costs nothing: VACUUM either replaces the database or leaves it
+// exactly as it was. Failing the seal over it would leave the day unsealed and
+// retry the whole seal indefinitely on a disk that is merely short of headroom,
+// so the outcome is counted and the seal proceeds.
 func (s *Store) compactSealedPartition(ctx context.Context, db *sql.DB) {
+	if !s.cfg.CompactOnSeal {
+		return
+	}
 	if _, err := db.ExecContext(ctx, `VACUUM`); err != nil {
 		s.sealCompactionsFailed.Add(1)
 		return

@@ -75,6 +75,7 @@ func TestSealCompactsThePartitionAndKeepsEveryRow(t *testing.T) {
 	dayBase := time.Date(2026, 11, 14, 6, 0, 0, 0, time.UTC)
 	store := openTestStore(t, func(cfg *config.StorageConfig) {
 		cfg.RetentionDays = 400
+		cfg.CompactOnSeal = true
 	})
 	ctx := context.Background()
 	day := dayBase.Format(dayLayout)
@@ -124,4 +125,36 @@ func TestSealCompactsThePartitionAndKeepsEveryRow(t *testing.T) {
 	})
 	require.NoError(t, err)
 	require.NotEmpty(t, metrics.Series)
+}
+
+func TestSealLeavesThePartitionUnrepackedByDefault(t *testing.T) {
+	dayBase := time.Date(2026, 11, 13, 6, 0, 0, 0, time.UTC)
+	store := openTestStore(t, func(cfg *config.StorageConfig) {
+		cfg.RetentionDays = 400
+	})
+	ctx := context.Background()
+	day := dayBase.Format(dayLayout)
+
+	require.False(t, store.cfg.CompactOnSeal, "repacking must stay opt-in")
+	ingestCompactionFixture(t, store, dayBase, 5)
+	require.NoError(t, store.closeReadPartition(day))
+	require.NoError(t, store.closeWritePartition(day))
+	info, err := os.Stat(store.partitionPath(day))
+	require.NoError(t, err)
+	sizeBefore := info.Size()
+
+	require.NoError(t, store.RunMaintenance(ctx, dayBase.Add(26*time.Hour), nil))
+
+	require.Zero(t, store.sealCompactions.Load(), "no repack may run unless it is configured")
+	require.Zero(t, store.sealCompactionsFailed.Load())
+
+	info, err = os.Stat(store.partitionPath(day))
+	require.NoError(t, err)
+	require.GreaterOrEqual(t, info.Size(), sizeBefore, "the partition must not be rewritten")
+
+	logs, err := store.QueryLogs(ctx, model.LogQuery{
+		Project: "1", From: dayBase.Add(-time.Hour), To: dayBase.Add(time.Hour), Limit: 100,
+	})
+	require.NoError(t, err)
+	require.NotEmpty(t, logs.Logs)
 }
