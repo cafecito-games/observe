@@ -320,10 +320,9 @@ extension QuantileBandWidgetPresentationBuilder {
             observed.formUnion(scan.observed)
             sawNonFinite = sawNonFinite || scan.sawNonFinite
 
-            guard let lower = point.values[spec.lower.rawValue],
-                let upper = point.values[spec.upper.rawValue],
-                lower.isFinite,
-                upper.isFinite
+            guard hasAllFiniteQuantiles(in: point, requested: spec.requested),
+                let lower = point.values[spec.lower.rawValue],
+                let upper = point.values[spec.upper.rawValue]
             else {
                 flush()
                 continue
@@ -346,6 +345,15 @@ extension QuantileBandWidgetPresentationBuilder {
             sawNonFinite: sawNonFinite,
             sawOtherValues: sawOtherValues
         )
+    }
+
+    private static func hasAllFiniteQuantiles(
+        in point: MetricPoint,
+        requested: [MetricAggregation]
+    ) -> Bool {
+        requested.allSatisfy { agg in
+            point.values[agg.rawValue]?.isFinite == true
+        }
     }
 
     private static func scanPointQuantiles(

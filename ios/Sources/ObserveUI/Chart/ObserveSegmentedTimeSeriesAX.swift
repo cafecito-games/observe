@@ -107,24 +107,31 @@ public struct ObserveSegmentedChartAXModel: Sendable {
     }
 
     private func makeSeriesDescriptors(origin: Date, duration: TimeInterval) -> [AXDataSeriesDescriptor] {
-        var descriptors = series.enumerated().map { index, item -> AXDataSeriesDescriptor in
+        var descriptors: [AXDataSeriesDescriptor] = []
+        for (index, item) in series.enumerated() {
             let pattern = item.strokePattern ?? ObserveChartStrokePattern.pattern(at: index)
-            let points = item.allPoints.map { point in
-                let offset = point.timestamp.timeIntervalSince(origin)
-                let timeText = ObserveChartTimeAxis.formatTick(
-                    point.timestamp,
-                    in: xDomain,
-                    timeZone: timeZone,
-                    locale: locale
-                )
-                return AXDataPoint(
-                    x: offset,
-                    y: point.value,
-                    label: "\(item.name), \(timeText): \(formatValue(point.value))"
+            let baseTitle = series.count > 1 ? "\(item.name) (\(pattern.accessibilityDescription))" : item.name
+            let nonEmptySegments = item.segments.filter { !$0.points.isEmpty }
+            for (segIndex, segment) in nonEmptySegments.enumerated() {
+                let points = segment.points.sorted { $0.timestamp < $1.timestamp }.map { point in
+                    let offset = point.timestamp.timeIntervalSince(origin)
+                    let timeText = ObserveChartTimeAxis.formatTick(
+                        point.timestamp,
+                        in: xDomain,
+                        timeZone: timeZone,
+                        locale: locale
+                    )
+                    return AXDataPoint(
+                        x: offset,
+                        y: point.value,
+                        label: "\(item.name), \(timeText): \(formatValue(point.value))"
+                    )
+                }
+                let segTitle = nonEmptySegments.count > 1 ? "\(baseTitle), segment \(segIndex + 1)" : baseTitle
+                descriptors.append(
+                    AXDataSeriesDescriptor(name: segTitle, isContinuous: points.count > 1, dataPoints: points)
                 )
             }
-            let seriesTitle = series.count > 1 ? "\(item.name) (\(pattern.accessibilityDescription))" : item.name
-            return AXDataSeriesDescriptor(name: seriesTitle, isContinuous: true, dataPoints: points)
         }
 
         if let threshold, threshold.value.isFinite {

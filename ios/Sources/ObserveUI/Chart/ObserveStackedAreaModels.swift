@@ -314,28 +314,32 @@ public struct ObserveStackedAreaAccessibilityModel: Sendable {
     }
 
     private func makeSeriesDescriptors(origin: Date, duration: TimeInterval) -> [AXDataSeriesDescriptor] {
-        var descriptors = series.enumerated().map { index, item -> AXDataSeriesDescriptor in
+        var descriptors: [AXDataSeriesDescriptor] = []
+        for (index, item) in series.enumerated() {
             let pattern = item.strokePattern ?? ObserveChartStrokePattern.pattern(at: index)
-            let dataPoints = item.allPoints.map { point in
-                let timeText = ObserveChartTimeAxis.formatTick(
-                    point.timestamp,
-                    in: xDomain,
-                    timeZone: timeZone,
-                    locale: locale
-                )
-                let rawText = formatValue(point.rawValue)
-                let totalText = formatValue(point.yEnd)
-                return AXDataPoint(
-                    x: point.timestamp.timeIntervalSince(origin),
-                    y: point.yEnd,
-                    label: "\(item.name), \(timeText): \(rawText), cumulative \(totalText)"
+            let baseName = "\(item.name) (\(pattern.accessibilityDescription))"
+            let nonEmptySegments = item.segments.filter { !$0.points.isEmpty }
+            for (segIndex, segment) in nonEmptySegments.enumerated() {
+                let dataPoints = segment.points.sorted { $0.timestamp < $1.timestamp }.map { point in
+                    let timeText = ObserveChartTimeAxis.formatTick(
+                        point.timestamp,
+                        in: xDomain,
+                        timeZone: timeZone,
+                        locale: locale
+                    )
+                    let rawText = formatValue(point.rawValue)
+                    let totalText = formatValue(point.yEnd)
+                    return AXDataPoint(
+                        x: point.timestamp.timeIntervalSince(origin),
+                        y: point.yEnd,
+                        label: "\(item.name), \(timeText): \(rawText), cumulative \(totalText)"
+                    )
+                }
+                let segName = nonEmptySegments.count > 1 ? "\(baseName), segment \(segIndex + 1)" : baseName
+                descriptors.append(
+                    AXDataSeriesDescriptor(name: segName, isContinuous: dataPoints.count > 1, dataPoints: dataPoints)
                 )
             }
-            return AXDataSeriesDescriptor(
-                name: "\(item.name) (\(pattern.accessibilityDescription))",
-                isContinuous: true,
-                dataPoints: dataPoints
-            )
         }
         if let threshold, threshold.value.isFinite {
             let label = threshold.formattedLabel(unit: unit, locale: locale)

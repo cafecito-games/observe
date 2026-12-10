@@ -143,6 +143,9 @@ public enum StatWidgetPresentationBuilder: Sendable {
         previousWindow: LogPage?,
         bucketStep: TimeInterval?
     ) -> MetricWidgetOutcome<StatWidgetPresentation> {
+        if let truncatedMessage = MetricWidgetDataExtractor.truncatedLogPageMessage(for: primary) {
+            return .dataError(title: "Incomplete log window", message: truncatedMessage)
+        }
         guard !primary.logs.isEmpty else {
             return .empty(title: "No matching logs", subtitle: "No logs matched in this time range.")
         }
@@ -227,6 +230,9 @@ public enum StatWidgetPresentationBuilder: Sendable {
         }
         guard let previousWindow else {
             return .unavailable(label: "Prior window unavailable")
+        }
+        if previousWindow.hasMore {
+            return .unavailable(label: "Prior window truncated")
         }
         return .delta(
             StatComparisonDelta.make(

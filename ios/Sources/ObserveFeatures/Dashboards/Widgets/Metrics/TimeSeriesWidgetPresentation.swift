@@ -227,6 +227,9 @@ extension TimeSeriesWidgetPresentationBuilder {
         bucketStep: TimeInterval?,
         locale: Locale
     ) -> MetricWidgetOutcome<TimeSeriesWidgetPresentation> {
+        if let truncatedMessage = MetricWidgetDataExtractor.truncatedLogPageMessage(for: primary) {
+            return .dataError(title: "Incomplete log window", message: truncatedMessage)
+        }
         let step = bucketStep.flatMap { ($0.isFinite && $0 > 0) ? $0 : nil } ?? 60
         let bucketed = MetricWidgetDataExtractor.bucketedLogSeries(
             from: primary,

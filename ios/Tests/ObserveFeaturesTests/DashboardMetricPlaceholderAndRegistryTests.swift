@@ -107,6 +107,93 @@ struct DashboardMetricRegistryTests {
         #expect(iPhoneHost.view.bounds.width == 390)
     }
 
+    @Test("Quantile band breaks band segments when an interior requested quantile is missing")
+    func quantileBandMissingInteriorCreatesBandGap() {
+        let t0 = Fixtures.baseNow.addingTimeInterval(-180)
+        let t1 = Fixtures.baseNow.addingTimeInterval(-120)
+        let t2 = Fixtures.baseNow.addingTimeInterval(-60)
+        let series = MetricSeries(
+            name: "api.latency_ms",
+            type: .distribution,
+            unit: "ms",
+            points: [
+                MetricPoint(timestamp: t0, values: ["p50": 40, "p90": 90, "p99": 180], count: 20),
+                MetricPoint(timestamp: t1, values: ["p50": 45, "p99": 190], count: 20),
+                MetricPoint(timestamp: t2, values: ["p50": 50, "p90": 100, "p99": 210], count: 20),
+            ]
+        )
+        let widget = Fixtures.makeWidget(type: .quantileBand, metric: "api.latency_ms")
+        let outcome = QuantileBandWidgetPresentationBuilder.build(
+            widget: widget,
+            document: Fixtures.makeDocument(widgets: [widget]),
+            data: .metric(
+                primary: MetricQueryResult(name: "api.latency_ms", from: t0, to: t2, step: 60, series: [series]),
+                previousWindow: nil
+            ),
+            locale: Fixtures.posix
+        )
+        guard case .loaded(let model) = outcome else {
+            Issue.record("Expected loaded quantile_band, got \(outcome)")
+            return
+        }
+        #expect(model.series[0].bandSegments.count == 2)
+        #expect(model.series[0].bandSegments[0].samples.map(\.timestamp) == [t0])
+        #expect(model.series[0].bandSegments[1].samples.map(\.timestamp) == [t2])
+    }
+
+    @Test("Paginated log pages (hasMore == true) fail closed instead of reporting truncated counts")
+    func paginatedLogPagesFailClosed() {
+        let log = LogRecord(
+            timestamp: Fixtures.baseNow,
+            projectID: "p1",
+            level: .error,
+            service: "api",
+            body: "boom"
+        )
+        let truncated = LogPage(logs: [log], nextCursor: 100, hasMore: true)
+        let complete = LogPage(logs: [log], nextCursor: nil, hasMore: false)
+        let statWidget = Fixtures.makeWidget(type: .stat, compare: .previousWindow)
+        let meterWidget = Fixtures.makeWidget(type: .meter, of: 10)
+        let tsWidget = Fixtures.makeWidget(type: .timeseries)
+        let stackWidget = Fixtures.makeWidget(type: .stackedArea)
+        let barWidget = Fixtures.makeWidget(type: .bar)
+        let doc = Fixtures.makeDocument(widgets: [statWidget, meterWidget, tsWidget, stackWidget, barWidget])
+        let truncatedData = DashboardWidgetData.log(primary: truncated, previousWindow: complete, bucketStep: 60)
+
+        assertIncompleteLogError(
+            StatWidgetPresentationBuilder.build(widget: statWidget, document: doc, data: truncatedData))
+        assertIncompleteLogError(
+            MeterWidgetPresentationBuilder.build(widget: meterWidget, document: doc, data: truncatedData))
+        assertIncompleteLogError(
+            TimeSeriesWidgetPresentationBuilder.build(widget: tsWidget, document: doc, data: truncatedData))
+        assertIncompleteLogError(
+            StackedAreaWidgetPresentationBuilder.build(widget: stackWidget, document: doc, data: truncatedData)
+        )
+        assertIncompleteLogError(
+            BarWidgetPresentationBuilder.build(widget: barWidget, document: doc, data: truncatedData))
+
+        let priorTruncated = StatWidgetPresentationBuilder.build(
+            widget: statWidget,
+            document: doc,
+            data: .log(primary: complete, previousWindow: truncated, bucketStep: 60)
+        )
+        if case .loaded(let model) = priorTruncated, case .unavailable(let label) = model.comparison {
+            #expect(label == "Prior window truncated")
+        } else {
+            Issue.record("Expected unavailable comparison when prior log page is truncated")
+        }
+    }
+}
+
+extension DashboardMetricRegistryTests {
+    private func assertIncompleteLogError<T: Sendable & Equatable>(_ outcome: MetricWidgetOutcome<T>) {
+        if case .dataError(let title, _) = outcome {
+            #expect(title == "Incomplete log window")
+        } else {
+            Issue.record("Expected Incomplete log window dataError, got \(outcome)")
+        }
+    }
+
     private func makeAllMetricWidgetsBoard() -> DashboardDocument {
         Fixtures.makeDocument(
             widgets: [

@@ -206,6 +206,9 @@ public enum BarWidgetPresentationBuilder: Sendable {
         primary: LogPage,
         locale: Locale
     ) -> MetricWidgetOutcome<BarWidgetPresentation> {
+        if let truncatedMessage = MetricWidgetDataExtractor.truncatedLogPageMessage(for: primary) {
+            return .dataError(title: "Incomplete log window", message: truncatedMessage)
+        }
         let grouped = MetricWidgetDataExtractor.logGroupCounts(from: primary, groupBy: config.groupBy)
         guard !grouped.isEmpty else {
             return .empty(title: "No matching logs", subtitle: "No logs matched in this time range.")

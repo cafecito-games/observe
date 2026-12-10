@@ -229,32 +229,36 @@ public struct ObserveQuantileBandAccessibilityModel: Sendable {
     ) -> [AXDataSeriesDescriptor] {
         let prefix = series.count > 1 ? "\(item.name) " : ""
         var result: [AXDataSeriesDescriptor] = []
-        for line in item.lines where !line.allPoints.isEmpty {
-            let dataPoints = line.allPoints.map { point in
-                AXDataPoint(
-                    x: point.timestamp.timeIntervalSince(origin),
-                    y: point.value,
-                    label: "\(prefix)\(line.label), \(formatTick(point.timestamp)): \(formatValue(point.value))"
+        for line in item.lines {
+            let segments = line.segments.filter { !$0.points.isEmpty }
+            let baseName = "\(prefix)\(line.label) (\(line.strokePattern.accessibilityDescription))"
+            for (segIndex, segment) in segments.enumerated() {
+                let dataPoints = segment.points.sorted { $0.timestamp < $1.timestamp }.map { point in
+                    AXDataPoint(
+                        x: point.timestamp.timeIntervalSince(origin),
+                        y: point.value,
+                        label: "\(prefix)\(line.label), \(formatTick(point.timestamp)): \(formatValue(point.value))"
+                    )
+                }
+                let name = segments.count > 1 ? "\(baseName), segment \(segIndex + 1)" : baseName
+                result.append(
+                    AXDataSeriesDescriptor(name: name, isContinuous: dataPoints.count > 1, dataPoints: dataPoints)
                 )
             }
-            let descriptorName = "\(prefix)\(line.label) (\(line.strokePattern.accessibilityDescription))"
-            result.append(AXDataSeriesDescriptor(name: descriptorName, isContinuous: true, dataPoints: dataPoints))
         }
-        let samples = item.allBandSamples
-        if !samples.isEmpty {
-            let upperPoints = samples.map { sample in
+        let nonEmptyBands = item.bandSegments.filter { !$0.samples.isEmpty }
+        let bandBaseName = "\(prefix)\(item.upperLabel) band upper"
+        for (segIndex, segment) in nonEmptyBands.enumerated() {
+            let upperPoints = segment.samples.sorted { $0.timestamp < $1.timestamp }.map { sample in
                 AXDataPoint(
                     x: sample.timestamp.timeIntervalSince(origin),
                     y: sample.upper,
                     label: "\(prefix)\(item.upperLabel), \(formatTick(sample.timestamp)): \(formatValue(sample.upper))"
                 )
             }
+            let name = nonEmptyBands.count > 1 ? "\(bandBaseName), segment \(segIndex + 1)" : bandBaseName
             result.append(
-                AXDataSeriesDescriptor(
-                    name: "\(prefix)\(item.upperLabel) band upper",
-                    isContinuous: true,
-                    dataPoints: upperPoints
-                )
+                AXDataSeriesDescriptor(name: name, isContinuous: upperPoints.count > 1, dataPoints: upperPoints)
             )
         }
         return result

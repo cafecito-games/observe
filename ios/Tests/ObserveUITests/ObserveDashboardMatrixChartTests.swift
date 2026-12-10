@@ -52,7 +52,9 @@ struct ObserveDashboardMatrixChartTests {
             accessibilityTitle: "Checkout latency"
         )
         let descriptor = chart.makeAccessibilityDescriptor(timeZone: Self.utc, locale: Self.posix)
-        #expect(descriptor.title == "Checkout latency" && descriptor.series.count == 3)
+        #expect(descriptor.title == "Checkout latency" && descriptor.series.count == 4)
+        #expect(descriptor.series[2].name == "p99 band upper, segment 1" && descriptor.series[2].isContinuous)
+        #expect(descriptor.series[3].name == "p99 band upper, segment 2" && !descriptor.series[3].isContinuous)
         #expect(descriptor.summary?.contains("band p50 to p99") == true)
         #expect(descriptor.summary?.contains("p50 60 ms") == true)
     }
@@ -115,9 +117,10 @@ struct ObserveDashboardMatrixChartTests {
 
         let chart = ObserveStackedAreaChart(series: stacked, unit: .perSecond, accessibilityTitle: "Throughput")
         let descriptor = chart.makeAccessibilityDescriptor(timeZone: Self.utc, locale: Self.posix)
-        #expect(descriptor.series.count == 2)
-        #expect(descriptor.series[0].name == "alpha (solid line)")
-        #expect(descriptor.series[1].name == "beta (dashed line)")
+        #expect(descriptor.series.count == 3)
+        #expect(descriptor.series[0].name == "alpha (solid line)" && descriptor.series[0].isContinuous)
+        #expect(descriptor.series[1].name == "beta (dashed line), segment 1" && !descriptor.series[1].isContinuous)
+        #expect(descriptor.series[2].name == "beta (dashed line), segment 2" && !descriptor.series[2].isContinuous)
         #expect(descriptor.summary?.contains("peak total 55/s") == true)
     }
 

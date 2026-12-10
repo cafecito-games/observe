@@ -82,10 +82,11 @@ struct ObserveDashboardChartPrimitivesTests {
             accessibilityTitle: "API latency"
         )
         let descriptor = chart.makeAccessibilityDescriptor(timeZone: Self.utc, locale: Self.posix)
-        #expect(descriptor.title == "API latency" && descriptor.series.count == 3)
-        #expect(descriptor.series[0].name == "api-a (solid line)")
-        #expect(descriptor.series[1].name == "api-b (dashed line)")
-        #expect(descriptor.series[2].name == "SLO 200ms")
+        #expect(descriptor.title == "API latency" && descriptor.series.count == 4)
+        #expect(descriptor.series[0].name == "api-a (solid line), segment 1" && descriptor.series[0].isContinuous)
+        #expect(descriptor.series[1].name == "api-a (solid line), segment 2" && !descriptor.series[1].isContinuous)
+        #expect(descriptor.series[2].name == "api-b (dashed line)" && descriptor.series[2].isContinuous)
+        #expect(descriptor.series[3].name == "SLO 200ms")
         #expect(try #require(descriptor.yAxis).title == "Value (ms)")
     }
 

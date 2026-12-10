@@ -7,6 +7,16 @@ import ObserveUI
 import SwiftUI
 
 extension MetricWidgetDataExtractor {
+    /// Returns a fail-closed data error message when a log page is truncated by pagination (`hasMore == true`).
+    public static func truncatedLogPageMessage(for page: LogPage) -> String? {
+        guard page.hasMore else {
+            return nil
+        }
+        return
+            "Matched more logs than fit in one page (\(page.logs.count)+); "
+            + "narrow the time range or filters for an exact count."
+    }
+
     /// Projects log records into deterministic grouped counts for log-backed `stat`/`meter`/`bar` widgets.
     public static func logGroupCounts(
         from page: LogPage,
