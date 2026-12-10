@@ -226,6 +226,48 @@ func TestQueryLogFacetsContextualNarrowingAndOrdering(t *testing.T) {
 		assert.False(t, hasCurrency)
 	})
 
+	t.Run("negated predicates keep constrained promoted and attribute fields present even when matching logs omit them", func(t *testing.T) {
+		resp, err := store.QueryLogFacets(ctx, model.LogFacetQuery{
+			Project: "1",
+			From:    from,
+			To:      to,
+			Predicates: []model.LogPredicate{
+				{Field: "service", Kind: model.LogPredicateFieldPromoted, Operator: model.LogPredicateOperatorMatch, Value: "billing-api"},
+				{Field: "release", Kind: model.LogPredicateFieldPromoted, Operator: model.LogPredicateOperatorNotMatch, Value: "v1.*"},
+				{Field: "trace_id", Kind: model.LogPredicateFieldPromoted, Operator: model.LogPredicateOperatorNotMatch, Value: "trace-999"},
+				{Field: "attr.tier", Kind: model.LogPredicateFieldAttribute, Operator: model.LogPredicateOperatorNotMatch, Value: "edge"},
+			},
+		})
+		require.NoError(t, err)
+		assert.Equal(t, int64(1), resp.MatchingLogs)
+
+		fieldsByKey := make(map[string]model.LogFacetField, len(resp.Fields))
+		for _, field := range resp.Fields {
+			fieldsByKey[field.Key] = field
+		}
+
+		// billing-api log has empty release and no tier attribute, yet both constrained fields stay present.
+		releaseField, hasRelease := fieldsByKey["release"]
+		require.True(t, hasRelease, "constrained promoted field release must remain present")
+		assert.Equal(t, model.LogFacetFieldPromoted, releaseField.Kind)
+		assert.Equal(t, int64(0), releaseField.MatchingLogs)
+		assert.NotNil(t, releaseField.Values)
+		assert.Empty(t, releaseField.Values)
+		assert.False(t, releaseField.ValuesTruncated)
+
+		tierField, hasTier := fieldsByKey["tier"]
+		require.True(t, hasTier, "constrained attribute field tier must remain present")
+		assert.Equal(t, model.LogFacetFieldAttribute, tierField.Kind)
+		assert.Equal(t, int64(0), tierField.MatchingLogs)
+		assert.NotNil(t, tierField.Values)
+		assert.Empty(t, tierField.Values)
+		assert.False(t, tierField.ValuesTruncated)
+
+		// trace_id remains excluded even when constrained.
+		_, hasTraceID := fieldsByKey["trace_id"]
+		assert.False(t, hasTraceID, "trace_id must remain excluded from discoverable facets")
+	})
+
 	t.Run("trace_id is filterable via predicate while excluded from discoverable facets", func(t *testing.T) {
 		resp, err := store.QueryLogFacets(ctx, model.LogFacetQuery{
 			Project: "1",

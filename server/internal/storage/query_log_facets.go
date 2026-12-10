@@ -41,6 +41,7 @@ var discoverablePromotedFacetFields = [...]string{
 type facetFieldAccumulator struct {
 	key          string
 	kind         model.LogFacetFieldKind
+	constrained  bool
 	matchingLogs int64
 	values       map[string]int64
 }
@@ -55,7 +56,7 @@ type logFacetAggregator struct {
 	attributes        map[string]*facetFieldAccumulator
 }
 
-func newLogFacetAggregator(maxScanRows, maxDistinctValues int) *logFacetAggregator {
+func newLogFacetAggregator(maxScanRows, maxDistinctValues int, predicates *logpredicate.CompiledSet) *logFacetAggregator {
 	agg := &logFacetAggregator{
 		maxScanRows:       maxScanRows,
 		maxDistinctValues: maxDistinctValues,
@@ -65,6 +66,28 @@ func newLogFacetAggregator(maxScanRows, maxDistinctValues int) *logFacetAggregat
 		agg.promoted[index] = facetFieldAccumulator{
 			key:  key,
 			kind: model.LogFacetFieldPromoted,
+		}
+	}
+	if predicates != nil {
+		for _, pred := range predicates.Compiled() {
+			switch pred.Kind() {
+			case model.LogPredicateFieldPromoted:
+				for index, key := range discoverablePromotedFacetFields {
+					if pred.Field() == key {
+						agg.promoted[index].constrained = true
+						break
+					}
+				}
+			case model.LogPredicateFieldAttribute:
+				attrKey := pred.AttributeKey()
+				if attrKey != "" {
+					agg.attributes[attrKey] = &facetFieldAccumulator{
+						key:         attrKey,
+						kind:        model.LogFacetFieldAttribute,
+						constrained: true,
+					}
+				}
+			}
 		}
 	}
 	return agg
@@ -129,6 +152,9 @@ func (a *logFacetAggregator) addAttributeValue(key, value string) error {
 		if err := a.chargeDistinctValue(); err != nil {
 			return err
 		}
+		if field.values == nil {
+			field.values = make(map[string]int64, 1)
+		}
 	}
 	field.matchingLogs++
 	field.values[value]++
@@ -168,9 +194,19 @@ func (a *logFacetAggregator) materialize(
 	from, to time.Time,
 	fieldLimit, valueLimit int,
 ) *model.LogFacetsResponse {
+	if a.matchingLogs == 0 {
+		return &model.LogFacetsResponse{
+			From:            from,
+			To:              to,
+			MatchingLogs:    0,
+			Fields:          []model.LogFacetField{},
+			FieldsTruncated: false,
+		}
+	}
+
 	ordered := make([]*facetFieldAccumulator, 0, len(a.promoted)+len(a.attributes))
 	for index := range a.promoted {
-		if a.promoted[index].matchingLogs > 0 {
+		if a.promoted[index].matchingLogs > 0 || a.promoted[index].constrained {
 			ordered = append(ordered, &a.promoted[index])
 		}
 	}
@@ -178,7 +214,7 @@ func (a *logFacetAggregator) materialize(
 	if len(a.attributes) > 0 {
 		attrFields := make([]*facetFieldAccumulator, 0, len(a.attributes))
 		for _, field := range a.attributes {
-			if field.matchingLogs > 0 {
+			if field.matchingLogs > 0 || field.constrained {
 				attrFields = append(attrFields, field)
 			}
 		}
@@ -331,7 +367,7 @@ func (s *Store) QueryLogFacets(ctx context.Context, query model.LogFacetQuery) (
 		maxDistinctValues = config.DefaultMaxLogFacetDistinctValues
 	}
 
-	agg := newLogFacetAggregator(maxScanRows, maxDistinctValues)
+	agg := newLogFacetAggregator(maxScanRows, maxDistinctValues, filter.predicates)
 	for _, day := range days {
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return nil, ctxErr
