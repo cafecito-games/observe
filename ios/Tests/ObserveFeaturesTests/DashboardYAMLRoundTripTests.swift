@@ -1,0 +1,112 @@
+// Copyright (c) 2026 Cafecito Games LLC
+// SPDX-License-Identifier: MIT
+
+import Foundation
+import ObserveKit
+import ObserveTestKit
+import Testing
+
+@testable import ObserveFeatures
+
+@Suite("Dashboard Shared CLI & iOS YAML/JSON Semantic Round-Trip")
+struct DashboardYAMLRoundTripTests {
+    @Test("Bundled iOS YAML/JSON round-trip fixtures are byte-identical to CLI testdata")
+    func bundledFixturesMatchCLITestdataByteForByte() throws {
+        let repoRootURL = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let cliTestdataURL = repoRootURL.appendingPathComponent("cli/internal/dashboardspec/testdata")
+
+        for name in ObserveContractFixtures.dashboardYAMLRoundTripFixtureNames {
+            let bundledYAML = try ObserveContractFixtures.rawDashboardYAMLFixture(named: name)
+            let cliYAML = try String(
+                contentsOf: cliTestdataURL.appendingPathComponent("\(name).yaml"),
+                encoding: .utf8
+            )
+            #expect(bundledYAML == cliYAML, "YAML fixture '\(name)' drifted from cli/internal/dashboardspec/testdata")
+
+            let bundledJSON = try ObserveContractFixtures.rawDashboardGoldenJSONFixture(named: name)
+            let cliJSON = try Data(contentsOf: cliTestdataURL.appendingPathComponent("\(name).golden.json"))
+            #expect(
+                bundledJSON == cliJSON,
+                "Golden JSON fixture '\(name)' drifted from cli/internal/dashboardspec/testdata"
+            )
+        }
+    }
+
+    @Test("Shared fixtures round-trip YAML -> canonical JSON -> YAML -> identical JSON including all 16 widgets")
+    func sharedFixturesSemanticRoundTrip() throws {
+        for name in ObserveContractFixtures.dashboardYAMLRoundTripFixtureNames {
+            let yamlText = try ObserveContractFixtures.rawDashboardYAMLFixture(named: name)
+            let goldenJSONData = try ObserveContractFixtures.rawDashboardGoldenJSONFixture(named: name)
+
+            let goldenValue = try JSONDecoder().decode(JSONValue.self, from: goldenJSONData)
+            guard case .object(let goldenObject) = goldenValue else {
+                Issue.record("Golden fixture '\(name)' is not a JSON object.")
+                continue
+            }
+            let expectedCanonicalJSON = try DashboardCanonicalCompiler.encodeCanonicalJSON(goldenObject)
+
+            // 1. YAML -> canonical JSON matches CLI golden JSON semantically and canonically.
+            let parsedObject = try DashboardYAMLCodec.parseToJSONObject(yamlText)
+            #expect(JSONValue.object(parsedObject) == goldenValue, "Parsed YAML mismatch for '\(name)'")
+            let parsedCanonicalJSON = try DashboardYAMLCodec.parseToCanonicalJSON(yamlText)
+            #expect(parsedCanonicalJSON == expectedCanonicalJSON, "Canonical JSON mismatch for '\(name)'")
+
+            // 2. JSON -> YAML -> JSON produces identical canonical JSON and deterministic YAML.
+            let projectedYAML = try DashboardYAMLCodec.emitYAML(fromJSONData: expectedCanonicalJSON)
+            let projectedAgain = try DashboardYAMLCodec.emitYAML(fromJSONData: expectedCanonicalJSON)
+            #expect(projectedYAML == projectedAgain, "YAML projection is not deterministic for '\(name)'")
+            #expect(projectedYAML.hasSuffix("\n"))
+            #expect(!projectedYAML.contains("!!"))
+
+            let reparsedCanonicalJSON = try DashboardYAMLCodec.parseToCanonicalJSON(projectedYAML)
+            #expect(reparsedCanonicalJSON == expectedCanonicalJSON, "Round-trip JSON mismatch for '\(name)'")
+        }
+    }
+
+    @Test("All-16-widget fixture decodes every known widget type and preserves unknown-field fixture verbatim")
+    @MainActor
+    func losslessEditSessionPreservesAllWidgetsAndUnknownFields() throws {
+        // All 16 widget types from CLI valid_all_widgets.yaml.
+        let allWidgetsYAML = try ObserveContractFixtures.rawDashboardYAMLFixture(named: "valid_all_widgets")
+        let allWidgetsJSON = try DashboardYAMLCodec.parseToCanonicalJSON(allWidgetsYAML)
+        let allWidgetsSession = try DashboardEditSession(rawJSON: allWidgetsJSON, origin: .newBoard)
+
+        var seenTypes: Set<DashboardWidgetType> = []
+        for section in allWidgetsSession.lastCompiledSnapshot.document.sections {
+            for row in section.rows {
+                for widget in row.widgets {
+                    if let knownType = widget.kind.knownType {
+                        seenTypes.insert(knownType)
+                    }
+                }
+            }
+        }
+        #expect(seenTypes == Set(DashboardWidgetType.allCases))
+        #expect(seenTypes.count == 16)
+
+        // Unknown additive fields and future widget type from valid_unknown_fields.yaml.
+        let unknownYAML = try ObserveContractFixtures.rawDashboardYAMLFixture(named: "valid_unknown_fields")
+        let unknownJSON = try DashboardYAMLCodec.parseToCanonicalJSON(unknownYAML)
+        let unknownSession = try DashboardEditSession(rawJSON: unknownJSON, origin: .newBoard)
+        #expect(unknownSession.lastCompiledSnapshot.canonicalJSON == unknownJSON)
+
+        try unknownSession.setTitle("Updated forward-compatible board")
+        let updatedYAML = try DashboardYAMLCodec.emitYAML(
+            fromJSONData: unknownSession.lastCompiledSnapshot.canonicalJSON)
+        let reparsed = try DashboardYAMLCodec.parseToJSONObject(updatedYAML)
+        #expect(reparsed["title"] == .string("Updated forward-compatible board"))
+        #expect(reparsed["future_board_flag"] == .bool(true))
+        #expect(reparsed["future_metadata"]?.objectValue?["owner"] == .string("platform"))
+
+        let secondWidget =
+            reparsed["sections"]?.arrayValue?.first?.objectValue?["rows"]?.arrayValue?.first?.objectValue?["widgets"]?
+            .arrayValue?[1].objectValue
+        #expect(secondWidget?["type"] == .string("future_flamegraph"))
+        #expect(secondWidget?["future_options"]?.objectValue?["palette"] == .string("true"))
+        #expect(secondWidget?["future_options"]?.objectValue?["note"] == .string("2026-12-09"))
+    }
+}

@@ -5,6 +5,7 @@ package dashboardspec
 
 import (
 	"bytes"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gopkg.in/yaml.v3"
 
 	"github.com/cafecito-games/observe/sdk/go/dashboard"
 )
@@ -381,4 +383,35 @@ func TestCanonicalYAMLProjectionRoundTrip(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestSharedUnknownFieldsYAMLJSONSemanticEquivalence(t *testing.T) {
+	yamlBytes, err := os.ReadFile(filepath.Join("testdata", "valid_unknown_fields.yaml"))
+	require.NoError(t, err)
+	wantJSONBytes, err := os.ReadFile(filepath.Join("testdata", "valid_unknown_fields.golden.json"))
+	require.NoError(t, err)
+
+	// Strictly-known CLI parser still rejects unknown fields.
+	_, err = ParseYAML("valid_unknown_fields.yaml", yamlBytes)
+	require.Error(t, err)
+
+	// Generic YAML -> JSON -> YAML -> JSON semantic round-trip preserves unknown additive fields.
+	var decoded map[string]any
+	require.NoError(t, yaml.Unmarshal(yamlBytes, &decoded))
+
+	compiledJSON, err := json.Marshal(decoded)
+	require.NoError(t, err)
+	assert.JSONEq(t, string(wantJSONBytes), string(compiledJSON))
+
+	var projectedBuf bytes.Buffer
+	encoder := yaml.NewEncoder(&projectedBuf)
+	encoder.SetIndent(2)
+	require.NoError(t, encoder.Encode(decoded))
+	require.NoError(t, encoder.Close())
+
+	var reparsed map[string]any
+	require.NoError(t, yaml.Unmarshal(projectedBuf.Bytes(), &reparsed))
+	reparsedJSON, err := json.Marshal(reparsed)
+	require.NoError(t, err)
+	assert.JSONEq(t, string(wantJSONBytes), string(reparsedJSON))
 }

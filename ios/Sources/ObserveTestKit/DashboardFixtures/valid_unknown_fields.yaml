@@ -1,0 +1,55 @@
+version: 1
+dashboard: forward-compat-board
+title: Forward compatible board
+project: edge-api
+range: 1h
+refresh: 30s
+future_board_flag: true
+future_metadata:
+  owner: platform
+  tier: 2
+  weights: [0.25, 0.75]
+
+variables:
+  - name: env
+    values: [prod, staging]
+    default: prod
+    future_var_hint: "yes"
+
+glance:
+  sections: [overview]
+  dim_after: "23:00"
+  alert_takeover: warning
+  future_glance_theme: amber
+
+queries:
+  req_rate:
+    metric: http.requests
+    agg: rate
+    where: {env: $env}
+    future_sampling: 0.5
+
+formulas:
+  doubled_rate: req_rate * 2
+
+sections:
+  - id: overview
+    title: Overview
+    future_section_badge: beta
+    rows:
+      - height: medium
+        future_row_mode: dense
+        widgets:
+          - type: stat
+            title: Requests
+            formula: doubled_rate
+            unit: req/s
+            span: 6
+            future_precision: 3
+          - type: future_flamegraph
+            title: Flamegraph preview
+            span: 6
+            future_options:
+              palette: "true"
+              depth: 12
+              note: "2026-12-09"
