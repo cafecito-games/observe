@@ -3419,7 +3419,7 @@ info:
     HTTP/JSON read, triage, alerts management, device enrolment, and push registration contract for Observe's Query API (`/v1/*`).
 
     ### Authentication
-    Operations default to Bearer token authentication (`Authorization: Bearer <token>`), accepting the configured query token, admin token, or scoped enrolled device token depending on the endpoint. Unauthenticated operations (`/v1/healthz`, `/v1/readyz`, `POST /v1/enroll/claim`) override the default security requirement with an empty security array (`security: []`).
+    Operations default to Bearer token authentication (`Authorization: Bearer <token>`), accepting the configured query token, admin token, project-scoped debug-file upload key, or scoped enrolled device token depending on the endpoint. Upload keys are write-only: they are accepted only by the symcache upload, original-file presigned PUT, and archive confirmation operations, and only for their configured projects. Unauthenticated operations (`/v1/healthz`, `/v1/readyz`, `POST /v1/enroll/claim`) override the default security requirement with an empty security array (`security: []`).
 
     ### Deliberate Exclusions
     - Sentry ingest (`:8080`, binary/NDJSON Sentry envelope protocol) runs on a separate listener outside this specification.

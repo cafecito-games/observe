@@ -61,6 +61,16 @@ func WithAdminToken(token string) Option {
 	}
 }
 
+// WithDebugFileUploadToken configures the project-scoped Bearer token used by
+// debug-file publication requests. It takes precedence over the admin and
+// query tokens for symcache upload, presigned PUT, and archive confirmation,
+// and is never sent on debug-file read requests or other API operations.
+func WithDebugFileUploadToken(token string) Option {
+	return func(c *Client) {
+		c.debugFileUploadToken = strings.TrimSpace(token)
+	}
+}
+
 // WithMaxResponseBytes overrides the maximum JSON API response the client will
 // read. A non-positive value disables the limit.
 func WithMaxResponseBytes(maxBytes int64) Option {
@@ -114,12 +124,13 @@ func (e *APIError) Error() string {
 
 // Client talks to Observe's Query REST API and SSE live log tailing endpoint.
 type Client struct {
-	baseURL            string
-	token              string
-	adminToken         string
-	httpClient         *http.Client
-	maxResponseBytes   int64
-	maxAttachmentBytes int64
+	baseURL              string
+	token                string
+	adminToken           string
+	debugFileUploadToken string
+	httpClient           *http.Client
+	maxResponseBytes     int64
+	maxAttachmentBytes   int64
 }
 
 // New constructs a Client targeting baseURL and authenticating with a Bearer token.

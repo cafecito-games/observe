@@ -92,6 +92,7 @@ func TestVersionAndDescribeJSON(t *testing.T) {
 	assert.Contains(t, schema.EnvironmentVars, envObserveProfile)
 	assert.Contains(t, schema.EnvironmentVars, envObserveConfigFile)
 	assert.Contains(t, schema.EnvironmentVars, envObserveAdminToken)
+	assert.Contains(t, schema.EnvironmentVars, envObserveDIFUploadToken)
 
 	cmdPaths := make([]string, 0, len(schema.Commands))
 	for _, entry := range schema.Commands {

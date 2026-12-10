@@ -108,6 +108,12 @@ projects:
   - id: "2"
     slug: game-client
     public_keys_env: [OBSERVE_KEY_GAME_CLIENT]
+    # Optional CI credential for debug-file publication only. It can upload a
+    # symcache and issue/confirm the original-file presigned PUT for this
+    # project, but cannot read telemetry or use any other write API. Repeat the
+    # same key under multiple projects only when one CI principal owns all of
+    # them.
+    # upload_keys_env: [OBSERVE_UPLOAD_KEY_GAME_CLIENT]
     strip_ip: true
   - id: "3"
     slug: web-app

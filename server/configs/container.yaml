@@ -43,6 +43,9 @@ projects:
   - id: "1"
     slug: game-server
     public_keys_env: [OBSERVE_KEY_GAME_SERVER]
+    # Optional write-only, project-scoped credential used by `observe difs
+    # upload` in CI. Keep it distinct from ingestion, query, and admin tokens.
+    # upload_keys_env: [OBSERVE_UPLOAD_KEY_GAME_SERVER]
     strip_ip: true
   - id: "2"
     slug: web-app

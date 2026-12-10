@@ -120,6 +120,7 @@ projects:
   - id: "1"
     slug: game-server
     public_keys_env: [OBSERVE_KEY_GAME_SERVER]
+    # upload_keys_env: [OBSERVE_UPLOAD_KEY_GAME_SERVER] # optional: DIF publication only
     strip_ip: true                # privacy by default
 ```
 
@@ -350,8 +351,13 @@ flushes in-memory metric buckets, with a 15-second internal budget. Docker's def
 grace period can `SIGKILL` through that and drop the newest buckets. Pass `--stop-timeout 30`
 (compose: `stop_grace_period: 30s`).
 
-Secrets stay in the environment — `query_token_env`, `public_keys_env`, and the `*_env` archive
-and webhook keys — so no DSN public key or query token is ever baked into an image layer.
+Secrets stay in the environment — `query_token_env`, `public_keys_env`, `upload_keys_env`, and the
+`*_env` archive and webhook keys — so no ingestion, debug-file upload, or query credential is ever
+baked into an image layer. A project upload key is accepted only by that project's debug-file
+symcache upload, presigned PUT, and archive confirmation operations; it cannot read telemetry or
+call administrative APIs. Pass it to `observe difs upload` through `--upload-token` or
+`OBSERVE_DIF_UPLOAD_TOKEN`. For compatibility, that command falls back first to `--admin-token`
+and then to the ordinary `--token`; CI should use the scoped upload token.
 
 `ENTRYPOINT` is the binary itself, so the same image runs any CLI command against a running server
 for one-off use:

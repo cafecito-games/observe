@@ -54,14 +54,18 @@ func (b *clientBackend) ArchiveDay() string { return "" }
 func (b *clientBackend) Close() error       { return nil }
 
 func (app *cliApp) openBackend(allowAdminTokenFallback bool) (cliBackend, error) {
-	return app.openBackendWithOptions(allowAdminTokenFallback, false)
+	return app.openBackendWithOptions(allowAdminTokenFallback, false, false)
 }
 
 func (app *cliApp) openAuthenticatedBackend() (cliBackend, error) {
-	return app.openBackendWithOptions(false, true)
+	return app.openBackendWithOptions(false, true, false)
 }
 
-func (app *cliApp) openBackendWithOptions(allowAdminTokenFallback, requireAuth bool) (cliBackend, error) {
+func (app *cliApp) openDifsUploadBackend() (cliBackend, error) {
+	return app.openBackendWithOptions(false, false, true)
+}
+
+func (app *cliApp) openBackendWithOptions(allowAdminTokenFallback, requireAuth, requireDIFUploadAuth bool) (cliBackend, error) {
 	if app.backendFactory != nil {
 		return app.backendFactory(allowAdminTokenFallback)
 	}
@@ -79,15 +83,27 @@ func (app *cliApp) openBackendWithOptions(allowAdminTokenFallback, requireAuth b
 		opts = append(opts, client.WithHTTPClient(app.httpClient))
 	}
 	adminToken := strings.TrimSpace(app.adminToken)
-	if adminToken != "" {
+	if adminToken != "" && !requireDIFUploadAuth {
 		opts = append(opts, client.WithAdminToken(adminToken))
 	}
+	uploadToken := strings.TrimSpace(app.debugFileUploadToken)
 	queryToken := strings.TrimSpace(app.token)
 	if allowAdminTokenFallback && adminToken != "" && (!app.tokenOverride || queryToken == "") {
 		queryToken = adminToken
 	}
 	if requireAuth && queryToken == "" {
 		return nil, usageError("authentication token is required: pass --token, set %s, or run `observe configure`", envObserveToken)
+	}
+	if requireDIFUploadAuth && uploadToken == "" && adminToken == "" && queryToken == "" {
+		return nil, usageError("debug-file upload token is required: pass --upload-token, set %s, or use --admin-token/--token as a compatibility credential", envObserveDIFUploadToken)
+	}
+	if requireDIFUploadAuth {
+		switch {
+		case uploadToken != "":
+			queryToken = uploadToken
+		case adminToken != "":
+			queryToken = adminToken
+		}
 	}
 	if app.logger != nil {
 		app.logger.Debug("connecting to observe query api", "url", targetURL)
