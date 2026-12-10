@@ -5,20 +5,37 @@ import Foundation
 import ObserveKit
 import os
 
-/// Hand-written `Sendable` fake for ``TraceService`` supporting fixture bundles, empty traces,
-/// arbitrary ``ObserveError`` failures, controllable delays, and call recording.
+/// Hand-written `Sendable` fake for ``TraceService`` supporting trace summary pages, contextual
+/// trace facets, fixture bundles, empty traces, arbitrary ``ObserveError`` failures, controllable
+/// delays, and exact call recording.
 public final class FakeTraceService: TraceService, Sendable {
     private struct ServiceState: Sendable {
         var delay: FakeDelay = .none
+        var facetsDelay: FakeDelay?
         var invalidateCacheCallCount: Int = 0
+        var invalidateTraceListCachesCallCount: Int = 0
     }
 
+    private let tracesStub: FakeEndpointStub<TraceSummaryQuery, TracePage>
+    private let traceFacetsStub: FakeEndpointStub<TraceFacetQuery, TraceFacetsResult>
     private let traceStub: FakeEndpointStub<String, TraceBundle>
     private let transactionsStub: FakeEndpointStub<TransactionQuery, [TransactionRecord]>
     private let eventStub: FakeEndpointStub<String, EventRecord>
     private let serviceState: OSAllocatedUnfairLock<ServiceState>
 
     public init(
+        tracesResponse: FakeResponse<TracePage> = .success(
+            TracePage(traces: [], nextCursor: nil, hasMore: false)
+        ),
+        traceFacetsResponse: FakeResponse<TraceFacetsResult> = .success(
+            TraceFacetsResult(
+                from: Date(timeIntervalSince1970: 1_765_200_000),
+                to: Date(timeIntervalSince1970: 1_765_203_600),
+                matchingTraces: 0,
+                fields: [],
+                fieldsTruncated: false
+            )
+        ),
         traceResponse: FakeResponse<TraceBundle> = .success(
             TraceBundle(traceID: "", transactions: [], logs: [], events: [])
         ),
@@ -26,15 +43,20 @@ public final class FakeTraceService: TraceService, Sendable {
         eventResponse: FakeResponse<EventRecord> = .failure(.notFound(message: "Event not found.")),
         delay: FakeDelay = .none
     ) {
+        self.tracesStub = FakeEndpointStub(defaultResponse: tracesResponse)
+        self.traceFacetsStub = FakeEndpointStub(defaultResponse: traceFacetsResponse)
         self.traceStub = FakeEndpointStub(defaultResponse: traceResponse)
         self.transactionsStub = FakeEndpointStub(defaultResponse: transactionsResponse)
         self.eventStub = FakeEndpointStub(defaultResponse: eventResponse)
         self.serviceState = OSAllocatedUnfairLock(initialState: ServiceState(delay: delay))
     }
 
-    /// Creates a fake preloaded with real server-captured populated trace, transaction, and event fixtures.
+    /// Creates a fake preloaded with real server-captured populated trace summary, facet, detail,
+    /// transaction, and event fixtures.
     public static func populated(delay: FakeDelay = .none) throws -> FakeTraceService {
         FakeTraceService(
+            tracesResponse: .success(try ObserveContractFixtures.populatedTraces()),
+            traceFacetsResponse: .success(try ObserveContractFixtures.populatedTraceFacets()),
             traceResponse: .success(try ObserveContractFixtures.populatedTrace()),
             transactionsResponse: .success(try ObserveContractFixtures.populatedTransactions()),
             eventResponse: .success(try ObserveContractFixtures.populatedEvent()),
@@ -42,9 +64,12 @@ public final class FakeTraceService: TraceService, Sendable {
         )
     }
 
-    /// Creates a fake preloaded with real server-captured empty trace and empty transaction fixtures.
+    /// Creates a fake preloaded with real server-captured empty trace summary, facet, detail,
+    /// and transaction fixtures.
     public static func empty(delay: FakeDelay = .none) throws -> FakeTraceService {
         FakeTraceService(
+            tracesResponse: .success(try ObserveContractFixtures.emptyTraces()),
+            traceFacetsResponse: .success(try ObserveContractFixtures.emptyTraceFacets()),
             traceResponse: .success(try ObserveContractFixtures.emptyTrace()),
             transactionsResponse: .success(try ObserveContractFixtures.emptyTransactions()),
             eventResponse: .failure(.notFound(message: "Event not found.")),
@@ -55,6 +80,8 @@ public final class FakeTraceService: TraceService, Sendable {
     /// Creates a fake configured to throw `error` across all trace endpoints.
     public static func failing(with error: ObserveError, delay: FakeDelay = .none) -> FakeTraceService {
         FakeTraceService(
+            tracesResponse: .failure(error),
+            traceFacetsResponse: .failure(error),
             traceResponse: .failure(error),
             transactionsResponse: .failure(error),
             eventResponse: .failure(error),
@@ -62,6 +89,10 @@ public final class FakeTraceService: TraceService, Sendable {
         )
     }
 
+    public var fetchTracesCallCount: Int { tracesStub.callCount }
+    public var recordedTraceQueries: [TraceSummaryQuery] { tracesStub.recordedInputs }
+    public var fetchTraceFacetsCallCount: Int { traceFacetsStub.callCount }
+    public var recordedTraceFacetQueries: [TraceFacetQuery] { traceFacetsStub.recordedInputs }
     public var fetchTraceCallCount: Int { traceStub.callCount }
     public var recordedTraceIDs: [String] { traceStub.recordedInputs }
     public var fetchTransactionsCallCount: Int { transactionsStub.callCount }
@@ -69,6 +100,35 @@ public final class FakeTraceService: TraceService, Sendable {
     public var fetchEventCallCount: Int { eventStub.callCount }
     public var recordedEventIDs: [String] { eventStub.recordedInputs }
     public var invalidateCacheCallCount: Int { serviceState.withLock { $0.invalidateCacheCallCount } }
+    public var invalidateTraceListCachesCallCount: Int {
+        serviceState.withLock { $0.invalidateTraceListCachesCallCount }
+    }
+
+    public func setTracesResponse(_ response: FakeResponse<TracePage>) {
+        tracesStub.setDefaultResponse(response)
+    }
+
+    public func enqueueTracesResponse(_ response: FakeResponse<TracePage>) {
+        tracesStub.enqueueResponse(response)
+    }
+
+    public func setTracesHandler(_ handler: (@Sendable (TraceSummaryQuery) async throws -> TracePage)?) {
+        tracesStub.setHandler(handler)
+    }
+
+    public func setTraceFacetsResponse(_ response: FakeResponse<TraceFacetsResult>) {
+        traceFacetsStub.setDefaultResponse(response)
+    }
+
+    public func enqueueTraceFacetsResponse(_ response: FakeResponse<TraceFacetsResult>) {
+        traceFacetsStub.enqueueResponse(response)
+    }
+
+    public func setTraceFacetsHandler(
+        _ handler: (@Sendable (TraceFacetQuery) async throws -> TraceFacetsResult)?
+    ) {
+        traceFacetsStub.setHandler(handler)
+    }
 
     public func setTraceResponse(_ response: FakeResponse<TraceBundle>) {
         traceStub.setDefaultResponse(response)
@@ -90,7 +150,9 @@ public final class FakeTraceService: TraceService, Sendable {
         transactionsStub.enqueueResponse(response)
     }
 
-    public func setTransactionsHandler(_ handler: (@Sendable (TransactionQuery) async throws -> [TransactionRecord])?) {
+    public func setTransactionsHandler(
+        _ handler: (@Sendable (TransactionQuery) async throws -> [TransactionRecord])?
+    ) {
         transactionsStub.setHandler(handler)
     }
 
@@ -106,11 +168,30 @@ public final class FakeTraceService: TraceService, Sendable {
         serviceState.withLock { $0.delay = delay }
     }
 
+    public func setFacetsDelay(_ delay: FakeDelay?) {
+        serviceState.withLock { $0.facetsDelay = delay }
+    }
+
     public func resetRecordedCalls() {
+        tracesStub.resetRecordedCalls()
+        traceFacetsStub.resetRecordedCalls()
         traceStub.resetRecordedCalls()
         transactionsStub.resetRecordedCalls()
         eventStub.resetRecordedCalls()
-        serviceState.withLock { $0.invalidateCacheCallCount = 0 }
+        serviceState.withLock { state in
+            state.invalidateCacheCallCount = 0
+            state.invalidateTraceListCachesCallCount = 0
+        }
+    }
+
+    public func fetchTraces(_ query: TraceSummaryQuery) async throws -> TracePage {
+        let delay = serviceState.withLock { $0.delay }
+        return try await tracesStub.execute(query, fallbackDelay: delay)
+    }
+
+    public func fetchTraceFacets(_ query: TraceFacetQuery) async throws -> TraceFacetsResult {
+        let delay = serviceState.withLock { $0.facetsDelay ?? $0.delay }
+        return try await traceFacetsStub.execute(query, fallbackDelay: delay)
     }
 
     public func fetchTrace(traceID: String) async throws -> TraceBundle {
@@ -126,6 +207,10 @@ public final class FakeTraceService: TraceService, Sendable {
     public func fetchEvent(eventID: String) async throws -> EventRecord {
         let delay = serviceState.withLock { $0.delay }
         return try await eventStub.execute(eventID, fallbackDelay: delay)
+    }
+
+    public func invalidateTraceListCaches() async {
+        serviceState.withLock { $0.invalidateTraceListCachesCallCount += 1 }
     }
 
     public func invalidateCache() async {

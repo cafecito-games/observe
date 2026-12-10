@@ -52,6 +52,8 @@ public enum ObserveContractFixtures: Sendable {
         "sessions",
         "stats",
         "trace",
+        "trace_facets",
+        "traces",
         "transactions",
     ]
 
@@ -73,6 +75,8 @@ public enum ObserveContractFixtures: Sendable {
         "sessions",
         "stats",
         "trace",
+        "trace_facets",
+        "traces",
         "transactions",
     ]
 
@@ -169,6 +173,14 @@ public enum ObserveContractFixtures: Sendable {
         try ObserveWireDecoder.decodeTraceBundle(from: rawData(named: "trace", variant: .populated))
     }
 
+    public static func populatedTraces() throws -> TracePage {
+        try ObserveWireDecoder.decodeTracePage(from: rawData(named: "traces", variant: .populated))
+    }
+
+    public static func populatedTraceFacets() throws -> TraceFacetsResult {
+        try ObserveWireDecoder.decodeTraceFacets(from: rawData(named: "trace_facets", variant: .populated))
+    }
+
     public static func populatedSessions() throws -> [SessionRollup] {
         try ObserveWireDecoder.decodeSessions(from: rawData(named: "sessions", variant: .populated))
     }
@@ -244,6 +256,14 @@ public enum ObserveContractFixtures: Sendable {
 
     public static func emptyTrace() throws -> TraceBundle {
         try ObserveWireDecoder.decodeTraceBundle(from: rawData(named: "trace", variant: .empty))
+    }
+
+    public static func emptyTraces() throws -> TracePage {
+        try ObserveWireDecoder.decodeTracePage(from: rawData(named: "traces", variant: .empty))
+    }
+
+    public static func emptyTraceFacets() throws -> TraceFacetsResult {
+        try ObserveWireDecoder.decodeTraceFacets(from: rawData(named: "trace_facets", variant: .empty))
     }
 
     public static func emptySessions() throws -> [SessionRollup] {

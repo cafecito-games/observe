@@ -94,6 +94,18 @@ public enum ObserveWireDecoder: Sendable {
         try decodeAndMap(data, as: Components.Schemas.TraceBundle.self, transform: DomainMapper.mapTraceBundle)
     }
 
+    public static func decodeTracePage(from data: Data) throws -> TracePage {
+        try decodeAndMap(data, as: Components.Schemas.TracePage.self, transform: DomainMapper.mapTracePage)
+    }
+
+    public static func decodeTraceFacets(from data: Data) throws -> TraceFacetsResult {
+        try decodeAndMap(
+            data,
+            as: Components.Schemas.TraceFacetsResponse.self,
+            transform: DomainMapper.mapTraceFacets
+        )
+    }
+
     public static func decodeSessions(from data: Data) throws -> [SessionRollup] {
         try decodeAndMap(data, as: Components.Schemas.SessionListResponse.self, transform: DomainMapper.mapSessions)
     }

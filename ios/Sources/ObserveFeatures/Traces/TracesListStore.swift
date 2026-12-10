@@ -7,224 +7,259 @@ import ObserveKit
 
 /// `@MainActor @Observable` store backing the **Traces** tab root screen.
 ///
-/// Loads recent performance transactions via `GET /v1/transactions` for the active time range and
-/// lets the operator either tap a transaction to open its waterfall or enter any trace ID directly
-/// to jump straight to ``TracesRoute/traceDetail(traceID:timeRange:)``.
+/// Executes server-filtered, cursor-paginated `GET /v1/traces` queries and contextual
+/// `GET /v1/traces/facets` discovery from a single immutable ``TraceFilterState`` snapshot.
+/// Direct trace-ID lookup stays completely isolated from the list filter and never mutates
+/// active query or cache identity.
 @MainActor
 @Observable
 public final class TracesListStore {
     public static let defaultLimit = 50
+    public static let defaultSearchDebounce: Duration = .milliseconds(300)
+    public static let defaultPaginationThreshold = 5
 
-    public let serverURL: URL?
+    public static let unsupportedTracesMessage =
+        "This Observe server does not support aggregated trace summaries (/v1/traces). "
+        + "Upgrade observe-server to enable trace filtering and contextual facets."
+
+    public static let unsupportedFacetsMessage =
+        "This Observe server does not support contextual trace facets (/v1/traces/facets). "
+        + "You can still enter filter values manually."
+
+    public internal(set) var serverID: String?
+    public internal(set) var serverURL: URL?
+    public let project: String?
     public let limit: Int
 
-    public internal(set) var timeRange: TimeRange
-    public internal(set) var state: Loadable<[TransactionRecord]> = .idle
+    public internal(set) var filter: TraceFilterState
+    public var searchText: String
+    public internal(set) var state: Loadable<[TraceSummary]> = .idle
+    public internal(set) var summaries: [TraceSummary] = []
+    public internal(set) var nextCursor: String?
+    public internal(set) var hasMore: Bool = false
+    public internal(set) var paginationState: TracePaginationState = .idle
     public internal(set) var isRefreshing: Bool = false
-    public var traceIDInput: String = ""
+    public internal(set) var refreshError: ObserveError?
+    public internal(set) var unsupportedServerMessage: String?
+    public internal(set) var facets: TraceFacetDiscoveryState = TraceFacetDiscoveryState()
+
+    /// Isolated direct trace-ID lookup input; never alters ``filter``, ``summaries``, or queries.
+    public var directTraceIDInput: String = ""
+    public internal(set) var directTraceIDValidation: TraceDirectLookupValidation = .valid
 
     @ObservationIgnored
-    private let traceService: any TraceService
+    internal var traceService: any TraceService
     @ObservationIgnored
-    private let now: @Sendable () -> Date
+    internal let searchDebounceDuration: Duration
     @ObservationIgnored
-    private let onReenrollmentRequired: (@MainActor (ObserveError) -> Void)?
+    internal let sleep: @Sendable (Duration) async throws -> Void
     @ObservationIgnored
-    private var loadGeneration: UInt64 = 0
+    internal let now: @Sendable () -> Date
     @ObservationIgnored
-    private var activeLoadTask: Task<Void, Never>?
+    internal let onReenrollmentRequired: (@MainActor (ObserveError) -> Void)?
+
+    @ObservationIgnored
+    internal var resultsGeneration: UInt64 = 0
+    @ObservationIgnored
+    internal var facetsGeneration: UInt64 = 0
+    @ObservationIgnored
+    internal var searchDebounceGeneration: UInt64 = 0
+    @ObservationIgnored
+    internal var seenCursors: Set<String> = []
+
+    @ObservationIgnored
+    internal var activeResultsTask: Task<Void, Never>?
+    @ObservationIgnored
+    internal var activePaginationTask: Task<Void, Never>?
+    @ObservationIgnored
+    internal var activeFacetsTask: Task<Void, Never>?
+    @ObservationIgnored
+    internal var activeSearchDebounceTask: Task<Void, Never>?
 
     public init(
         traceService: any TraceService,
         timeRange: TimeRange = .last1Hour,
+        serverID: String? = nil,
         serverURL: URL? = nil,
+        project: String? = nil,
         limit: Int = TracesListStore.defaultLimit,
+        searchDebounceDuration: Duration = TracesListStore.defaultSearchDebounce,
+        sleep: @escaping @Sendable (Duration) async throws -> Void = { duration in
+            try await Task.sleep(for: duration)
+        },
         now: @escaping @Sendable () -> Date = { Date() },
         onReenrollmentRequired: (@MainActor (ObserveError) -> Void)? = nil
     ) {
         self.traceService = traceService
-        self.timeRange = timeRange
+        self.serverID = serverID
         self.serverURL = serverURL
-        self.limit = max(1, limit)
+        self.project = project
+        self.limit = min(max(1, limit), TraceQueryEncoder.maxPageLimit)
+        self.filter = TraceFilterState(timeRange: timeRange)
+        self.searchText = ""
+        self.searchDebounceDuration = searchDebounceDuration
+        self.sleep = sleep
         self.now = now
         self.onReenrollmentRequired = onReenrollmentRequired
     }
 
     deinit {
-        activeLoadTask?.cancel()
+        activeResultsTask?.cancel()
+        activePaginationTask?.cancel()
+        activeFacetsTask?.cancel()
+        activeSearchDebounceTask?.cancel()
     }
 
     // MARK: - Derived State
 
-    /// Trimmed non-empty trace ID or search string entered in the lookup bar.
-    public var normalizedLookupInput: String? {
-        let trimmed = traceIDInput.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.isEmpty ? nil : trimmed
+    /// Active global time range governing both summary queries and contextual facets.
+    public var timeRange: TimeRange {
+        filter.timeRange
     }
 
-    /// `true` when the lookup bar contains a non-empty trace ID that can be opened directly.
-    public var canOpenLookupTraceID: Bool {
-        normalizedLookupInput != nil
+    /// `true` when the server reported that `/v1/traces` is unsupported.
+    public var isUnsupportedServer: Bool {
+        unsupportedServerMessage != nil
     }
 
-    /// Loaded transactions sorted newest-first and filtered by ``traceIDInput`` when non-empty.
-    public var filteredTransactions: [TransactionRecord] {
-        guard let transactions = state.value else {
-            return []
+    /// Formats a trace summary's last activity timestamp relative to the injectable clock.
+    public func relativeTimestamp(for summary: TraceSummary) -> String {
+        ObserveRelativeTimestampFormatter.format(summary.lastActivityAt, relativeTo: now())
+    }
+
+    /// Returns `true` when scrolling onto `traceID` should trigger ``loadNextPage()``.
+    public func shouldLoadMore(
+        for traceID: String,
+        threshold: Int = TracesListStore.defaultPaginationThreshold
+    ) -> Bool {
+        guard hasMore,
+            paginationState == .idle,
+            !isRefreshing,
+            activeResultsTask == nil,
+            activePaginationTask == nil,
+            !summaries.isEmpty
+        else {
+            return false
         }
-        guard let needle = normalizedLookupInput?.lowercased() else {
-            return transactions
+        let clampedThreshold = max(1, threshold)
+        let triggerIndex = max(0, summaries.count - clampedThreshold)
+        guard let itemIndex = summaries.firstIndex(where: { $0.traceID == traceID }) else {
+            return false
         }
-        return transactions.filter { transaction in
-            transaction.traceID.lowercased().contains(needle)
-                || transaction.name.lowercased().contains(needle)
-                || (transaction.operation?.lowercased().contains(needle) ?? false)
-                || (transaction.service?.lowercased().contains(needle) ?? false)
-        }
+        return itemIndex >= triggerIndex
     }
 
-    /// Formats a transaction's end timestamp relative to the injectable clock.
-    public func relativeTimestamp(for transaction: TransactionRecord) -> String {
-        ObserveRelativeTimestampFormatter.format(transaction.timestamp, relativeTo: now())
-    }
+    // MARK: - Lifecycle
 
-    // MARK: - Loading Lifecycle
-
-    /// Loads recent transactions when ``state`` is `.idle` or an earlier load was interrupted.
+    /// Loads the first page and contextual facets when ``state`` is `.idle` or was interrupted.
     public func loadIfNeeded() async {
-        let hasOrphanedLoadingState = state.isLoading && activeLoadTask == nil
+        let hasOrphanedLoadingState = state.isLoading && activeResultsTask == nil
         guard state.isIdle || hasOrphanedLoadingState else {
             return
         }
         await load()
     }
 
-    /// Fetches recent transactions for ``timeRange``.
+    /// Fetches the first page of trace summaries and contextual facets for the active ``filter``.
     public func load() async {
-        await runLoad(preserveLoadedState: false)
+        await reloadResultsAndFacets(preserveLoadedState: false)
     }
 
-    /// Invalidates the trace cache and reloads recent transactions.
+    /// Invalidates trace list and facet caches (preserving trace detail cache) and reloads while
+    /// keeping last-good rows visible until the replacement first page succeeds.
     public func refresh() async {
+        cancelSearchDebounceOnly()
         isRefreshing = true
-        await traceService.invalidateCache()
-        await runLoad(preserveLoadedState: state.isLoaded)
+        await traceService.invalidateTraceListCaches()
+        await reloadResultsAndFacets(preserveLoadedState: !summaries.isEmpty)
         isRefreshing = false
     }
 
-    /// Retries loading after a failure.
+    /// Retries loading both first page and contextual facets after a failure.
     public func retry() async {
         await load()
     }
 
-    /// Updates ``timeRange`` and reloads recent transactions if the range changed.
-    public func updateTimeRange(_ newTimeRange: TimeRange) async {
-        guard newTimeRange != timeRange else {
-            return
-        }
-        timeRange = newTimeRange
-        await load()
-    }
-
-    /// Cancels any in-flight transaction list fetch.
+    /// Cancels all in-flight list, pagination, facet, and debounce tasks and invalidates generations.
     public func cancelPendingWork() {
-        loadGeneration &+= 1
-        activeLoadTask?.cancel()
-        activeLoadTask = nil
+        resultsGeneration &+= 1
+        facetsGeneration &+= 1
+        searchDebounceGeneration &+= 1
+
+        activeResultsTask?.cancel()
+        activeResultsTask = nil
+        activePaginationTask?.cancel()
+        activePaginationTask = nil
+        activeFacetsTask?.cancel()
+        activeFacetsTask = nil
+        activeSearchDebounceTask?.cancel()
+        activeSearchDebounceTask = nil
+
         isRefreshing = false
+        if paginationState == .loadingMore {
+            paginationState = .idle
+        }
+        if facets.status == .loading {
+            facets = TraceFacetDiscoveryState(
+                status: .idle,
+                lastResult: facets.lastResult,
+                isStale: facets.lastResult != nil
+            )
+        }
     }
 
-    // MARK: - Navigation
+    // MARK: - Navigation & Isolated Direct Trace-ID Lookup
 
-    /// Pushes ``TracesRoute/traceDetail(traceID:timeRange:)`` for `traceID`.
+    /// Opens the existing Trace Detail route for `traceID` using the active ``timeRange`` without
+    /// mutating ``filter`` or loaded summaries.
     public func openTrace(traceID: String, using router: AppRouter) {
         let trimmed = traceID.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
             return
         }
-        router.openTrace(traceID: trimmed, timeRange: timeRange)
+        router.openTrace(traceID: trimmed, timeRange: filter.timeRange)
     }
 
-    /// Opens the trace ID currently typed in ``traceIDInput`` if non-empty.
+    /// Validates a direct trace-ID string fail-closed before routing.
+    public static func validateDirectTraceID(_ raw: String) -> TraceDirectLookupValidation {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            return .invalid(message: "Enter a trace ID to open.")
+        }
+        if trimmed.rangeOfCharacter(from: .whitespacesAndNewlines) != nil {
+            return .invalid(message: "Trace IDs cannot contain spaces.")
+        }
+        if trimmed.contains("/") || trimmed.contains("?") || trimmed.contains("#") {
+            return .invalid(message: "Trace ID contains unsupported characters.")
+        }
+        return .valid
+    }
+
+    /// Validates ``directTraceIDInput`` and navigates to the trace detail waterfall without
+    /// modifying active list filters, search text, results, or cache identity.
     @discardableResult
-    public func openLookupTrace(using router: AppRouter) -> Bool {
-        guard let target = normalizedLookupInput else {
+    public func openDirectTraceID(using router: AppRouter) -> Bool {
+        let validation = Self.validateDirectTraceID(directTraceIDInput)
+        directTraceIDValidation = validation
+        guard validation == .valid else {
             return false
         }
-        router.openTrace(traceID: target, timeRange: timeRange)
+        let target = directTraceIDInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        router.openTrace(traceID: target, timeRange: filter.timeRange)
         return true
     }
 
-    // MARK: - Private Helpers
-
-    private func runLoad(preserveLoadedState: Bool) async {
-        activeLoadTask?.cancel()
-        activeLoadTask = nil
-
-        loadGeneration &+= 1
-        let generation = loadGeneration
-
-        if !preserveLoadedState {
-            state = .loading
-        }
-
-        let query = TransactionQuery(timeRange: timeRange, limit: limit)
-        let service = traceService
-
-        let task = Task { [weak self] in
-            do {
-                let records = try await service.fetchTransactions(query)
-                guard !Task.isCancelled else {
-                    return
-                }
-                self?.applyLoadedTransactions(records, generation: generation)
-            } catch {
-                self?.handleLoadFailure(error, generation: generation)
-            }
-        }
-
-        activeLoadTask = task
-        await task.value
-        if generation == loadGeneration {
-            activeLoadTask = nil
-        }
+    /// Resets the isolated direct-lookup draft and clears any validation error.
+    public func resetDirectTraceIDLookup() {
+        directTraceIDInput = ""
+        directTraceIDValidation = .valid
     }
 
-    private func applyLoadedTransactions(_ records: [TransactionRecord], generation: UInt64) {
-        guard generation == loadGeneration else {
-            return
-        }
-        let sorted = records.sorted { lhs, rhs in
-            if lhs.timestamp != rhs.timestamp {
-                return lhs.timestamp > rhs.timestamp
-            }
-            if lhs.durationMilliseconds != rhs.durationMilliseconds {
-                return lhs.durationMilliseconds > rhs.durationMilliseconds
-            }
-            return lhs.eventID < rhs.eventID
-        }
-        state = .loaded(sorted)
-    }
-
-    private func handleLoadFailure(_ rawError: any Error, generation: UInt64) {
-        guard !Task.isCancelled, generation == loadGeneration else {
-            return
-        }
-        if rawError is CancellationError {
-            return
-        }
-        let observeError: ObserveError
-        if let typed = rawError as? ObserveError {
-            observeError = typed
-        } else {
-            observeError = .transport(message: rawError.localizedDescription)
-        }
-        guard observeError != .cancelled else {
-            return
-        }
-        state = .failed(observeError)
-        if observeError.requiresReenrollment {
-            onReenrollmentRequired?(observeError)
+    /// Clears any stale direct-lookup validation message as the user edits the ID field.
+    public func updateDirectTraceIDInput(_ newValue: String) {
+        directTraceIDInput = newValue
+        if directTraceIDValidation.isInvalid {
+            directTraceIDValidation = .valid
         }
     }
 }

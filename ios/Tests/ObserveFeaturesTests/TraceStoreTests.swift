@@ -236,33 +236,37 @@ struct TraceStoreTests {
 @Suite("TracesListStore")
 @MainActor
 struct TracesListStoreTests {
-    @Test("TracesListStore loads recent transactions, filters, and navigates by selection or direct trace ID")
-    func tracesListStoreLoadsFiltersAndOpensTrace() async throws {
+    @Test("TracesListStore loads server trace summaries, contextual facets, and navigates without mutating filters")
+    func tracesListStoreLoadsSummariesAndOpensTrace() async throws {
         let fakeService = try FakeTraceService.populated()
         let listStore = TracesListStore(
             traceService: fakeService,
-            timeRange: .last6Hours
+            timeRange: .last6Hours,
+            searchDebounceDuration: .zero
         )
 
         await listStore.loadIfNeeded()
-        #expect(fakeService.fetchTransactionsCallCount == 1)
-        #expect(fakeService.recordedTransactionQueries.first?.timeRange == .last6Hours)
-        #expect(listStore.filteredTransactions.count == 1)
+        #expect(fakeService.fetchTracesCallCount == 1)
+        #expect(fakeService.fetchTraceFacetsCallCount == 1)
+        #expect(fakeService.fetchTransactionsCallCount == 0)
+        #expect(fakeService.recordedTraceQueries.first?.timeRange == .last6Hours)
+        #expect(listStore.summaries.count == 1)
+        #expect(listStore.summaries.first?.name == "world.tick")
+        #expect(listStore.facets.status == .loaded)
+        #expect(listStore.facets.matchingTracesCount == 1)
 
-        listStore.traceIDInput = "gameserver"
-        #expect(listStore.filteredTransactions.count == 1)
-
-        listStore.traceIDInput = "custom-trace-id-123"
-        #expect(listStore.filteredTransactions.isEmpty)
-        #expect(listStore.canOpenLookupTraceID == true)
-
+        // Direct trace ID lookup opens detail route without modifying active filter or results.
         let router = AppRouter(selectedTab: .traces)
-        let opened = listStore.openLookupTrace(using: router)
+        listStore.directTraceIDInput = "custom-trace-id-123"
+        let opened = listStore.openDirectTraceID(using: router)
         #expect(opened == true)
         #expect(router.tracesPath.last == .traceDetail(traceID: "custom-trace-id-123", timeRange: .last6Hours))
+        #expect(listStore.filter == TraceFilterState(timeRange: .last6Hours))
+        #expect(fakeService.fetchTracesCallCount == 1)
 
         await listStore.updateTimeRange(.last24Hours)
-        #expect(fakeService.fetchTransactionsCallCount == 2)
-        #expect(fakeService.recordedTransactionQueries.last?.timeRange == .last24Hours)
+        #expect(fakeService.fetchTracesCallCount == 2)
+        #expect(fakeService.fetchTraceFacetsCallCount == 2)
+        #expect(fakeService.recordedTraceQueries.last?.timeRange == .last24Hours)
     }
 }

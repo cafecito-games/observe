@@ -251,6 +251,42 @@ extension ObserveClient {
         return try performMapping { try DomainMapper.mapTransactions(dto) }
     }
 
+    /// Queries aggregated distributed trace summaries (`GET /v1/traces`).
+    public func fetchTraces(
+        _ query: TraceSummaryQuery = TraceSummaryQuery(),
+        now: Date = Date()
+    ) async throws -> TracePage {
+        let wireQuery = try TraceQueryEncoder.makeQueryTracesInput(query, now: now)
+        let dto = try await queryTraces(query: wireQuery)
+        return try performMapping { try DomainMapper.mapTracePage(dto) }
+    }
+
+    /// Discovers contextual promoted and transaction tag facets (`GET /v1/traces/facets`).
+    public func fetchTraceFacets(
+        _ query: TraceFacetQuery = TraceFacetQuery(),
+        now: Date = Date()
+    ) async throws -> TraceFacetsResult {
+        let wireQuery = try TraceQueryEncoder.makeQueryTraceFacetsInput(query, now: now)
+        let dto = try await queryTraceFacets(query: wireQuery)
+        return try performMapping { try DomainMapper.mapTraceFacets(dto) }
+    }
+
+    /// Returns a lazy cursor-paginated sequence of domain ``TracePage`` values from `GET /v1/traces`.
+    public nonisolated func tracePages(
+        for query: TraceSummaryQuery = TraceSummaryQuery(),
+        now: Date = Date()
+    ) -> ObserveTracePageSequence {
+        ObserveTracePageSequence(client: self, query: query, now: now)
+    }
+
+    /// Returns a lazy cursor-paginated sequence of domain ``TraceSummary`` values from `GET /v1/traces`.
+    public nonisolated func traceSummaries(
+        for query: TraceSummaryQuery = TraceSummaryQuery(),
+        now: Date = Date()
+    ) -> ObserveTraceSummarySequence {
+        ObserveTraceSummarySequence(client: self, query: query, now: now)
+    }
+
     /// Fetches a correlated trace bundle containing transactions, logs, and events (`GET /v1/traces/{trace_id}`).
     public func fetchTrace(traceID: String) async throws -> TraceBundle {
         let dto = try await getTrace(traceID: traceID)

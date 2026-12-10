@@ -73,6 +73,8 @@ public struct ObserveServiceContainer: Sendable {
             ),
             traces: LiveTraceService(
                 client: client,
+                traceSummariesTTL: cacheConfiguration.traceSummariesTTL,
+                traceFacetsTTL: cacheConfiguration.traceFacetsTTL,
                 traceTTL: cacheConfiguration.traceTTL,
                 transactionsTTL: cacheConfiguration.transactionsTTL,
                 eventTTL: cacheConfiguration.eventTTL,

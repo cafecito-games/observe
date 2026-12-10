@@ -53,6 +53,54 @@ extension ObserveClient {
         }
     }
 
+    internal func queryTraces(
+        query: Operations.queryTraces.Input.Query = Operations.queryTraces.Input.Query()
+    ) async throws -> Components.Schemas.TracePage {
+        try await perform {
+            let output = try await self.generatedClient.queryTraces(query: query)
+            switch output {
+            case .ok(let response):
+                return try response.body.json
+            case .badRequest(let response):
+                throw Self.problemError(statusCode: 400, problem: try? response.body.application_problem_plus_json)
+            case .unauthorized(let response):
+                throw Self.problemError(statusCode: 401, problem: try? response.body.application_problem_plus_json)
+            case .forbidden(let response):
+                throw Self.problemError(statusCode: 403, problem: try? response.body.application_problem_plus_json)
+            case .unprocessableContent(let response):
+                throw Self.problemError(statusCode: 422, problem: try? response.body.application_problem_plus_json)
+            case .internalServerError(let response):
+                throw Self.problemError(statusCode: 500, problem: try? response.body.application_problem_plus_json)
+            case .undocumented(let statusCode, _):
+                throw ObserveError.fromHTTPStatus(statusCode)
+            }
+        }
+    }
+
+    internal func queryTraceFacets(
+        query: Operations.queryTraceFacets.Input.Query = Operations.queryTraceFacets.Input.Query()
+    ) async throws -> Components.Schemas.TraceFacetsResponse {
+        try await perform {
+            let output = try await self.generatedClient.queryTraceFacets(query: query)
+            switch output {
+            case .ok(let response):
+                return try response.body.json
+            case .badRequest(let response):
+                throw Self.problemError(statusCode: 400, problem: try? response.body.application_problem_plus_json)
+            case .unauthorized(let response):
+                throw Self.problemError(statusCode: 401, problem: try? response.body.application_problem_plus_json)
+            case .forbidden(let response):
+                throw Self.problemError(statusCode: 403, problem: try? response.body.application_problem_plus_json)
+            case .unprocessableContent(let response):
+                throw Self.problemError(statusCode: 422, problem: try? response.body.application_problem_plus_json)
+            case .internalServerError(let response):
+                throw Self.problemError(statusCode: 500, problem: try? response.body.application_problem_plus_json)
+            case .undocumented(let statusCode, _):
+                throw ObserveError.fromHTTPStatus(statusCode)
+            }
+        }
+    }
+
     internal func getTrace(traceID: String) async throws -> Components.Schemas.TraceBundle {
         try await perform {
             let output = try await self.generatedClient.getTrace(
