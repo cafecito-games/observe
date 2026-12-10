@@ -21,9 +21,7 @@ struct DashboardMetricRegistryTests {
         let histogram: DashboardWidget
     }
 
-    @Test(
-        "Formula and histogram widgets compile to dedicated endpoints and degrade cleanly to Needs server support on 404"
-    )
+    @Test("Formula and histogram widgets compile to dedicated endpoints and degrade to Needs server support on 404")
     @MainActor
     func formulaAndHistogramPlaceholdersAndZeroQueries() async {
         let compat = makeFormulaAndHistogramCompatBoard()
@@ -45,7 +43,7 @@ struct DashboardMetricRegistryTests {
         await store.waitForActiveRefresh()
         #expect(services.metrics.recordedMetricQueries.isEmpty)
         #expect(services.metrics.recordedBatchMetricsRequests.count == 1)
-        #expect(services.metrics.recordedDistributionQueries.count == 1)
+        #expect(services.metrics.recordedMetricDistributionQueries.count == 1)
         #expect(store.refreshError == nil)
         for widget in compat.formulaWidgets {
             #expect(store.widgetState(at: widget.position) == .placeholder(.serverSupportRequired(.formula)))

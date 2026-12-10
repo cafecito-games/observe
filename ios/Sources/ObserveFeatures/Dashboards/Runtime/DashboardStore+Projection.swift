@@ -319,7 +319,18 @@ extension DashboardStore {
         if execution.previousWindowRequest != nil && previousPayload == nil {
             return nil
         }
+        return assembleReadyUnaryPayload(
+            primaryPayload,
+            previousPayload: previousPayload,
+            execution: execution
+        )
+    }
 
+    private func assembleReadyUnaryPayload(
+        _ primaryPayload: DashboardRequestPayload,
+        previousPayload: DashboardRequestPayload?,
+        execution: DashboardWidgetExecution
+    ) -> Result<DashboardWidgetData, ObserveError>? {
         switch primaryPayload {
         case .metric(let result):
             return assembleMetricWidgetData(primary: result, previousPayload: previousPayload).map(Result.success)
