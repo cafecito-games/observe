@@ -191,4 +191,93 @@ extension HistogramWidgetPresentationBuilder {
             formattedCount: ObserveDistributionHistogramGeometry.formatSampleCount(count, locale: context.locale)
         )
     }
+
+    internal static func evaluatePiecewiseUniformQuantile(
+        targetRank: Double,
+        buckets: [MetricDistributionBucket],
+        minValue: Double,
+        maxValue: Double
+    ) -> Double {
+        let normalized = decomposeDistributionBuckets(buckets)
+        var activeIntervals: [MetricDistributionBucket] = []
+        var nextIntervalIndex = 0
+        var cumulative = 0.0
+
+        for index in normalized.coordinates.indices {
+            let coord = normalized.coordinates[index]
+            activeIntervals.removeAll { $0.upper <= coord }
+            while nextIntervalIndex < normalized.intervals.count {
+                let candidate = normalized.intervals[nextIntervalIndex]
+                guard candidate.lower <= coord else {
+                    break
+                }
+                if candidate.upper > coord {
+                    activeIntervals.append(candidate)
+                }
+                nextIntervalIndex += 1
+            }
+
+            if let pointMass = normalized.pointMassByCoord[coord], pointMass > 0 {
+                if cumulative + pointMass >= targetRank {
+                    return min(max(coord, minValue), maxValue)
+                }
+                cumulative += pointMass
+            }
+
+            guard index + 1 < normalized.coordinates.count else {
+                continue
+            }
+            let nextCoord = normalized.coordinates[index + 1]
+            let width = nextCoord - coord
+            guard width > 0, !activeIntervals.isEmpty else {
+                continue
+            }
+
+            let intervalMass = activeIntervals.reduce(0.0) { partial, bucket in
+                partial + Double(bucket.count) * (width / (bucket.upper - bucket.lower))
+            }
+            if intervalMass > 0, cumulative + intervalMass >= targetRank {
+                let fraction = min(max((targetRank - cumulative) / intervalMass, 0.0), 1.0)
+                return min(max(coord + fraction * width, minValue), maxValue)
+            }
+            cumulative += intervalMass
+        }
+        return maxValue
+    }
+
+    private struct DecomposedDistributionBuckets {
+        let coordinates: [Double]
+        let intervals: [MetricDistributionBucket]
+        let pointMassByCoord: [Double: Double]
+    }
+
+    private static func decomposeDistributionBuckets(
+        _ buckets: [MetricDistributionBucket]
+    ) -> DecomposedDistributionBuckets {
+        var coordinateSet: Set<Double> = []
+        var pointMassByCoord: [Double: Double] = [:]
+        var intervals: [MetricDistributionBucket] = []
+        intervals.reserveCapacity(buckets.count)
+
+        for bucket in buckets {
+            let lower = bucket.lower == 0 ? 0.0 : bucket.lower
+            let upper = bucket.upper == 0 ? 0.0 : bucket.upper
+            coordinateSet.insert(lower)
+            coordinateSet.insert(upper)
+            if lower == upper {
+                pointMassByCoord[lower, default: 0] += Double(bucket.count)
+            } else {
+                intervals.append(MetricDistributionBucket(lower: lower, upper: upper, count: bucket.count))
+            }
+        }
+
+        intervals.sort { lhs, rhs in
+            lhs.lower != rhs.lower ? lhs.lower < rhs.lower : lhs.upper < rhs.upper
+        }
+        return DecomposedDistributionBuckets(
+            coordinates: coordinateSet.sorted(),
+            intervals: intervals,
+            pointMassByCoord: pointMassByCoord
+        )
+    }
 }

@@ -204,6 +204,96 @@ struct DashboardHistogramPresentationTests {
             Issue.record("Expected invalid distribution data error")
         }
     }
+}
+
+extension DashboardHistogramPresentationTests {
+    @Test("Aggregate quantile estimation handles coincident and overlapping non-aligned multi-series buckets")
+    func aggregateQuantileEstimationAcrossGroupedSeries() {
+        let coincident = [
+            MetricDistributionBucket(lower: 0, upper: 10, count: 50),
+            MetricDistributionBucket(lower: 0, upper: 10, count: 50),
+        ]
+        let coincidentP50 = HistogramWidgetPresentationBuilder.estimateQuantile(
+            0.50, from: coincident, totalCount: 100, minValue: 0, maxValue: 10
+        )
+        let coincidentP90 = HistogramWidgetPresentationBuilder.estimateQuantile(
+            0.90, from: coincident, totalCount: 100, minValue: 0, maxValue: 10
+        )
+        #expect(abs((coincidentP50 ?? -1) - 5.0) < 1e-9)
+        #expect(abs((coincidentP90 ?? -1) - 9.0) < 1e-9)
+
+        let overlapping = [
+            MetricDistributionBucket(lower: 0, upper: 10, count: 50),
+            MetricDistributionBucket(lower: 5, upper: 15, count: 50),
+        ]
+        let overlapP50 = HistogramWidgetPresentationBuilder.estimateQuantile(
+            0.50, from: overlapping, totalCount: 100, minValue: 0, maxValue: 15
+        )
+        let overlapP90 = HistogramWidgetPresentationBuilder.estimateQuantile(
+            0.90, from: overlapping, totalCount: 100, minValue: 0, maxValue: 15
+        )
+        #expect(abs((overlapP50 ?? -1) - 7.5) < 1e-9)
+        #expect(abs((overlapP90 ?? -1) - 13.0) < 1e-9)
+
+        let mixedPointAndInterval = [
+            MetricDistributionBucket(lower: 5, upper: 5, count: 50),
+            MetricDistributionBucket(lower: 0, upper: 10, count: 50),
+        ]
+        let mixedP50 = HistogramWidgetPresentationBuilder.estimateQuantile(
+            0.50, from: mixedPointAndInterval, totalCount: 100, minValue: 0, maxValue: 10
+        )
+        let mixedP90 = HistogramWidgetPresentationBuilder.estimateQuantile(
+            0.90, from: mixedPointAndInterval, totalCount: 100, minValue: 0, maxValue: 10
+        )
+        #expect(abs((mixedP50 ?? -1) - 5.0) < 1e-9)
+        #expect(abs((mixedP90 ?? -1) - 8.0) < 1e-9)
+    }
+
+    @Test("Presentation builder computes accurate summary quantiles for grouped coincident series")
+    func presentationBuilderAggregatesGroupedCoincidentSeriesQuantiles() {
+        let groupedResult = MetricDistributionResult(
+            name: "api.latency",
+            from: Self.baseNow.addingTimeInterval(-60),
+            to: Self.baseNow,
+            series: [
+                MetricDistributionSeries(
+                    type: .distribution,
+                    unit: "ms",
+                    labels: ["service": "api"],
+                    count: 50,
+                    min: 0,
+                    max: 10,
+                    relativeAccuracy: 0.01,
+                    buckets: [MetricDistributionBucket(lower: 0, upper: 10, count: 50)]
+                ),
+                MetricDistributionSeries(
+                    type: .distribution,
+                    unit: "ms",
+                    labels: ["service": "worker"],
+                    count: 50,
+                    min: 0,
+                    max: 10,
+                    relativeAccuracy: 0.01,
+                    buckets: [MetricDistributionBucket(lower: 0, upper: 10, count: 50)]
+                ),
+            ]
+        )
+        let widget = makeHistogramWidget(title: "Latency", metric: "api.latency", groupBy: ["service"])
+        let outcome = HistogramWidgetPresentationBuilder.build(
+            widget: widget,
+            document: makeBoard(widget: widget),
+            data: .metricDistribution(groupedResult),
+            locale: Self.posix
+        )
+        guard case .loaded(let model) = outcome else {
+            Issue.record("Expected loaded grouped histogram")
+            return
+        }
+        #expect(model.chartModel.summary.formattedP50 == "5 ms")
+        #expect(model.chartModel.summary.formattedP90 == "9 ms")
+        #expect(model.chartModel.summary.formattedP99 == "9.9 ms")
+        #expect(model.accessibilitySummary.contains("estimated p50 5 ms"))
+    }
 
     private func makeHistogramWidget(
         title: String,

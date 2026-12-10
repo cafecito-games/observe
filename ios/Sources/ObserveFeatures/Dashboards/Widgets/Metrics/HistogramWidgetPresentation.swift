@@ -78,6 +78,9 @@ public enum HistogramWidgetPresentationBuilder: Sendable {
     }
 
     /// Estimates quantile `quantile` (in `0...1`) from cumulative raw DDSketch bucket counts.
+    ///
+    /// Aggregates coincident and overlapping non-aligned intervals across multiple series using an
+    /// exact piecewise-uniform CDF before interpolating.
     public static func estimateQuantile(
         _ quantile: Double,
         from buckets: [MetricDistributionBucket],
@@ -88,28 +91,21 @@ public enum HistogramWidgetPresentationBuilder: Sendable {
         guard totalCount >= 1, !buckets.isEmpty, minValue.isFinite, maxValue.isFinite, minValue <= maxValue else {
             return nil
         }
+        let validBuckets = buckets.filter {
+            $0.count >= 1 && $0.lower.isFinite && $0.upper.isFinite && $0.lower <= $0.upper
+        }
+        let bucketMassTotal = validBuckets.reduce(Int64(0)) { $0 + $1.count }
+        guard bucketMassTotal >= 1 else {
+            return nil
+        }
         let clampedQuantile = min(max(quantile, 0.0), 1.0)
-        let sorted = buckets.sorted { lhs, rhs in
-            let lhsMid = (lhs.lower + lhs.upper) * 0.5
-            let rhsMid = (rhs.lower + rhs.upper) * 0.5
-            if lhsMid != rhsMid {
-                return lhsMid < rhsMid
-            }
-            return lhs.lower != rhs.lower ? lhs.lower < rhs.lower : lhs.upper < rhs.upper
-        }
-
-        let target = clampedQuantile * Double(totalCount)
-        var cumulative: Int64 = 0
-        for bucket in sorted where bucket.count >= 1 && bucket.lower.isFinite && bucket.upper.isFinite {
-            let nextCumulative = cumulative + bucket.count
-            if Double(nextCumulative) >= target {
-                let fraction = min(max((target - Double(cumulative)) / Double(bucket.count), 0.0), 1.0)
-                let rawEstimate = bucket.lower + fraction * max(bucket.upper - bucket.lower, 0)
-                return min(max(rawEstimate, minValue), maxValue)
-            }
-            cumulative = nextCumulative
-        }
-        return maxValue
+        let targetRank = clampedQuantile * Double(bucketMassTotal)
+        return evaluatePiecewiseUniformQuantile(
+            targetRank: targetRank,
+            buckets: validBuckets,
+            minValue: minValue,
+            maxValue: maxValue
+        )
     }
 
     private static func buildFromDistribution(
