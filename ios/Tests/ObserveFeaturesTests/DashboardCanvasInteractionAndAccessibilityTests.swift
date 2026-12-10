@@ -233,7 +233,11 @@ struct DashboardCanvasAccessibilityTests {
         #expect(controller.handleKeyboardCommand(.deleteSelectedEntity))
         #expect(session.draft.sections[0].rows.count == 1)
     }
+}
 
+@Suite("Dashboard Canvas Auto-Scroll, RTL & Dynamic Type")
+@MainActor
+struct DashboardCanvasAutoScrollRTLTests {
     @Test("Auto-scroll edge calculator, RTL mirroring, and 44pt Dynamic Type divider hit targets")
     func autoScrollRTLAndDynamicTypeGeometry() throws {
         // Auto-scroll edges
@@ -293,5 +297,49 @@ struct DashboardCanvasAccessibilityTests {
         #expect(controller.activeAutoScroll == .none)
         #expect(controller.validDropTargets.isEmpty)
         #expect(!session.isDirty)
+    }
+
+    @Test("Live-offset auto-scroll steps strictly in the requested direction from any scrolled position")
+    func autoScrollNextOffsetRespectsLivePositionAndBounds() {
+        let downFromMid = DashboardDragAutoScrollCalculator.nextScrollOffset(
+            currentOffsetY: 900,
+            contentHeight: 2000,
+            visibleHeight: 600,
+            direction: .down(intensity: 0.5)
+        )
+        #expect((downFromMid ?? 0) > 900 && (downFromMid ?? 0) <= 1400)
+
+        let upFromMid = DashboardDragAutoScrollCalculator.nextScrollOffset(
+            currentOffsetY: 900,
+            contentHeight: 2000,
+            visibleHeight: 600,
+            direction: .up(intensity: 0.5)
+        )
+        #expect((upFromMid ?? 900) < 900 && (upFromMid ?? -1) >= 0)
+
+        #expect(
+            DashboardDragAutoScrollCalculator.nextScrollOffset(
+                currentOffsetY: 1400,
+                contentHeight: 2000,
+                visibleHeight: 600,
+                direction: .down(intensity: 1.0)
+            ) == nil
+        )
+        #expect(
+            DashboardDragAutoScrollCalculator.nextScrollOffset(
+                currentOffsetY: 0,
+                contentHeight: 2000,
+                visibleHeight: 600,
+                direction: .up(intensity: 1.0)
+            ) == nil
+        )
+        #expect(
+            DashboardDragAutoScrollCalculator.nextScrollOffset(
+                currentOffsetY: 0,
+                contentHeight: 500,
+                visibleHeight: 600,
+                direction: .down(intensity: 1.0)
+            ) == nil
+        )
     }
 }

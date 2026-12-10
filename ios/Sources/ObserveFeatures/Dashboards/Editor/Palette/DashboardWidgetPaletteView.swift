@@ -15,6 +15,8 @@ public struct DashboardWidgetPaletteView<VariablesFooter: View>: View {
     @State private var searchQuery: String = ""
     @State private var showAllWidgets: Bool = true
     @State private var paletteViewportHeight: CGFloat = 0
+    @State private var paletteScrollPosition = ScrollPosition(edge: .top)
+    @State private var paletteScrollGeometry: ScrollGeometry?
 
     public init(
         controller: DashboardCanvasEditController,
@@ -31,30 +33,31 @@ public struct DashboardWidgetPaletteView<VariablesFooter: View>: View {
                 .padding(.horizontal, ObserveSpacing.sm)
                 .padding(.bottom, ObserveSpacing.sm)
 
-            ScrollViewReader { scrollProxy in
-                ScrollView {
-                    paletteListContent
-                        .padding(.horizontal, ObserveSpacing.sm)
-                        .padding(.bottom, ObserveSpacing.md)
-                }
-                .onGeometryChange(for: CGFloat.self) { proxy in
-                    proxy.size.height
-                } action: { newHeight in
-                    paletteViewportHeight = newHeight
-                }
-                .onDrop(
-                    of: [.json],
-                    delegate: DashboardDragAutoScrollDropDelegate(
-                        controller: controller,
-                        viewportHeight: paletteViewportHeight
-                    )
+            ScrollView {
+                paletteListContent
+                    .padding(.horizontal, ObserveSpacing.sm)
+                    .padding(.bottom, ObserveSpacing.md)
+            }
+            .scrollPosition($paletteScrollPosition)
+            .onScrollGeometryChange(for: ScrollGeometry.self) { geometry in
+                geometry
+            } action: { _, newGeometry in
+                paletteScrollGeometry = newGeometry
+            }
+            .onGeometryChange(for: CGFloat.self) { proxy in
+                proxy.size.height
+            } action: { newHeight in
+                paletteViewportHeight = newHeight
+            }
+            .onDrop(
+                of: [.json],
+                delegate: DashboardDragAutoScrollDropDelegate(
+                    controller: controller,
+                    viewportHeight: paletteViewportHeight
                 )
-                .task(id: controller.activeAutoScroll) {
-                    await runPaletteAutoScroll(
-                        direction: controller.activeAutoScroll,
-                        proxy: scrollProxy
-                    )
-                }
+            )
+            .task(id: controller.activeAutoScroll) {
+                await runPaletteAutoScroll(direction: controller.activeAutoScroll)
             }
 
             Divider()
@@ -263,26 +266,26 @@ extension DashboardWidgetPaletteView {
     }
 
     private func runPaletteAutoScroll(
-        direction: DashboardDragAutoScrollDirection,
-        proxy: ScrollViewProxy
+        direction: DashboardDragAutoScrollDirection
     ) async {
-        let items = DashboardWidgetPaletteCatalog.allItems
-        guard !items.isEmpty else { return }
-        switch direction {
-        case .none:
-            return
-        case .up:
-            if let first = items.first {
-                withAnimation(.easeOut(duration: 0.2)) {
-                    proxy.scrollTo(first.id, anchor: .top)
-                }
+        guard direction != .none else { return }
+        while !Task.isCancelled && controller.activeAutoScroll == direction {
+            guard let geometry = paletteScrollGeometry else { break }
+            let liveOffsetY = max(0, geometry.contentOffset.y + geometry.contentInsets.top)
+            guard
+                let nextY = DashboardDragAutoScrollCalculator.nextScrollOffset(
+                    currentOffsetY: liveOffsetY,
+                    contentHeight: geometry.contentSize.height,
+                    visibleHeight: geometry.visibleRect.height,
+                    direction: direction
+                )
+            else {
+                break
             }
-        case .down:
-            if let last = items.last {
-                withAnimation(.easeOut(duration: 0.2)) {
-                    proxy.scrollTo(last.id, anchor: .bottom)
-                }
+            withAnimation(.linear(duration: 0.05)) {
+                paletteScrollPosition.scrollTo(y: nextY)
             }
+            try? await Task.sleep(for: .milliseconds(50))
         }
     }
 

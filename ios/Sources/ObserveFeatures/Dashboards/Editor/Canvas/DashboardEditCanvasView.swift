@@ -18,7 +18,8 @@ public struct DashboardEditCanvasView<WidgetPreview: View>: View {
     @State private var isCreateSectionPresented = false
     @State private var renamingSection: DashboardSectionDraft?
     @State private var canvasViewportHeight: CGFloat = 0
-    @State private var autoScrollAnchorIndex: Int = 0
+    @State private var scrollPosition = ScrollPosition(edge: .top)
+    @State private var scrollGeometry: ScrollGeometry?
 
     public init(
         controller: DashboardCanvasEditController,
@@ -29,113 +30,97 @@ public struct DashboardEditCanvasView<WidgetPreview: View>: View {
     }
 
     public var body: some View {
-        ScrollViewReader { scrollProxy in
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: DashboardLayoutTokens.sectionSpacing) {
-                    if let notice = controller.lastActionNotice {
-                        actionNoticeBanner(notice)
-                    }
-
-                    ForEach(Array(controller.session.draft.sections.enumerated()), id: \.element.id) { pair in
-                        let sectionIndex = pair.offset
-                        let section = pair.element
-                        VStack(alignment: .leading, spacing: ObserveSpacing.sm) {
-                            sectionDropLine(at: sectionIndex)
-
-                            DashboardEditSectionView(
-                                controller: controller,
-                                section: section,
-                                sectionIndex: sectionIndex,
-                                sectionCount: controller.session.draft.sections.count,
-                                onRequestRename: { renamingSection = section },
-                                widgetPreview: widgetPreview
-                            )
-                            .id(section.id)
-                        }
-                    }
-
-                    sectionDropLine(at: controller.session.draft.sections.count)
-                    addSectionButton
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: DashboardLayoutTokens.sectionSpacing) {
+                if let notice = controller.lastActionNotice {
+                    actionNoticeBanner(notice)
                 }
-                .padding(ObserveSpacing.lg)
-            }
-            .background(ObserveColors.backgroundPrimary)
-            .onGeometryChange(for: CGFloat.self) { proxy in
-                proxy.size.height
-            } action: { newHeight in
-                canvasViewportHeight = newHeight
-            }
-            .onDrop(
-                of: [.json],
-                delegate: DashboardDragAutoScrollDropDelegate(
-                    controller: controller,
-                    viewportHeight: canvasViewportHeight
-                )
-            )
-            .simultaneousGesture(
-                TapGesture().onEnded {
-                    if controller.activeDragPayload != nil {
-                        controller.cancelActiveDrag()
+
+                ForEach(Array(controller.session.draft.sections.enumerated()), id: \.element.id) { pair in
+                    let sectionIndex = pair.offset
+                    let section = pair.element
+                    VStack(alignment: .leading, spacing: ObserveSpacing.sm) {
+                        sectionDropLine(at: sectionIndex)
+
+                        DashboardEditSectionView(
+                            controller: controller,
+                            section: section,
+                            sectionIndex: sectionIndex,
+                            sectionCount: controller.session.draft.sections.count,
+                            onRequestRename: { renamingSection = section },
+                            widgetPreview: widgetPreview
+                        )
+                        .id(section.id)
                     }
                 }
+
+                sectionDropLine(at: controller.session.draft.sections.count)
+                addSectionButton
+            }
+            .padding(ObserveSpacing.lg)
+        }
+        .scrollPosition($scrollPosition)
+        .onScrollGeometryChange(for: ScrollGeometry.self) { geometry in
+            geometry
+        } action: { _, newGeometry in
+            scrollGeometry = newGeometry
+        }
+        .background(ObserveColors.backgroundPrimary)
+        .onGeometryChange(for: CGFloat.self) { proxy in
+            proxy.size.height
+        } action: { newHeight in
+            canvasViewportHeight = newHeight
+        }
+        .onDrop(
+            of: [.json],
+            delegate: DashboardDragAutoScrollDropDelegate(
+                controller: controller,
+                viewportHeight: canvasViewportHeight
             )
-            .onChange(of: scenePhase) { _, newPhase in
-                controller.handleScenePhaseChange(newPhase)
+        )
+        .simultaneousGesture(
+            TapGesture().onEnded {
+                if controller.activeDragPayload != nil {
+                    controller.cancelActiveDrag()
+                }
             }
-            .task(id: controller.activeAutoScroll) {
-                await runSpringLoadedAutoScroll(
-                    direction: controller.activeAutoScroll,
-                    proxy: scrollProxy
-                )
-            }
-            .dashboardCanvasKeyboardShortcuts(controller: controller)
-            .sheet(isPresented: $isCreateSectionPresented) {
-                DashboardCreateSectionSheet(session: controller.session)
-            }
-            .sheet(item: $renamingSection) { section in
-                DashboardRenameSectionSheet(session: controller.session, section: section)
-            }
+        )
+        .onChange(of: scenePhase) { _, newPhase in
+            controller.handleScenePhaseChange(newPhase)
+        }
+        .task(id: controller.activeAutoScroll) {
+            await runSpringLoadedAutoScroll(direction: controller.activeAutoScroll)
+        }
+        .dashboardCanvasKeyboardShortcuts(controller: controller)
+        .sheet(isPresented: $isCreateSectionPresented) {
+            DashboardCreateSectionSheet(session: controller.session)
+        }
+        .sheet(item: $renamingSection) { section in
+            DashboardRenameSectionSheet(session: controller.session, section: section)
         }
     }
 
     private func runSpringLoadedAutoScroll(
-        direction: DashboardDragAutoScrollDirection,
-        proxy: ScrollViewProxy
+        direction: DashboardDragAutoScrollDirection
     ) async {
-        let anchorIDs = controller.session.draft.sections.flatMap { section in
-            [section.id] + section.rows.map(\.id)
-        }
-        guard !anchorIDs.isEmpty else { return }
-
-        let step: Int
-        let intensity: Double
-        let anchor: UnitPoint
-        switch direction {
-        case .none:
-            return
-        case .up(let level):
-            step = -1
-            intensity = level
-            anchor = .top
-        case .down(let level):
-            step = 1
-            intensity = level
-            anchor = .bottom
-        }
-
-        let clampedStart = min(max(0, autoScrollAnchorIndex), anchorIDs.count - 1)
-        var currentIndex = clampedStart
-        let delayMilliseconds = UInt64(max(80, 260 - Int(intensity * 160)))
-
+        guard direction != .none else { return }
         while !Task.isCancelled && controller.activeAutoScroll == direction {
-            let nextIndex = min(max(0, currentIndex + step), anchorIDs.count - 1)
-            autoScrollAnchorIndex = nextIndex
-            withAnimation(.easeOut(duration: 0.16)) {
-                proxy.scrollTo(anchorIDs[nextIndex], anchor: anchor)
+            guard let geometry = scrollGeometry else { break }
+            let liveOffsetY = max(0, geometry.contentOffset.y + geometry.contentInsets.top)
+            guard
+                let nextY = DashboardDragAutoScrollCalculator.nextScrollOffset(
+                    currentOffsetY: liveOffsetY,
+                    contentHeight: geometry.contentSize.height,
+                    visibleHeight: geometry.visibleRect.height,
+                    direction: direction
+                )
+            else {
+                break
             }
-            if nextIndex == currentIndex { break }
-            currentIndex = nextIndex
-            try? await Task.sleep(for: .milliseconds(delayMilliseconds))
+            withAnimation(.linear(duration: 0.05)) {
+                scrollPosition.scrollTo(y: nextY)
+            }
+            try? await Task.sleep(for: .milliseconds(50))
         }
     }
 

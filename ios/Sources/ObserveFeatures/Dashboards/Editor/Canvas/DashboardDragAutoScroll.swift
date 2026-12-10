@@ -44,6 +44,40 @@ public enum DashboardDragAutoScrollCalculator: Sendable {
         }
         return .none
     }
+
+    /// Computes the next vertical scroll offset strictly in the requested direction from the
+    /// live scroll offset, clamped to `[0, max(0, contentHeight - visibleHeight)]`.
+    /// Returns `nil` when no further movement in `direction` is possible.
+    public static func nextScrollOffset(
+        currentOffsetY: CGFloat,
+        contentHeight: CGFloat,
+        visibleHeight: CGFloat,
+        direction: DashboardDragAutoScrollDirection,
+        minimumStep: CGFloat = 18,
+        maximumStep: CGFloat = 64
+    ) -> CGFloat? {
+        guard currentOffsetY.isFinite, contentHeight.isFinite, visibleHeight.isFinite else {
+            return nil
+        }
+        let maxOffset = max(0, contentHeight - visibleHeight)
+        guard maxOffset > 0 else { return nil }
+        let clampedCurrent = min(max(0, currentOffsetY), maxOffset)
+
+        switch direction {
+        case .none:
+            return nil
+        case .up(let intensity):
+            let clampedIntensity = CGFloat(min(max(0, intensity), 1))
+            let step = minimumStep + clampedIntensity * max(0, maximumStep - minimumStep)
+            let next = max(0, clampedCurrent - step)
+            return next < clampedCurrent ? next : nil
+        case .down(let intensity):
+            let clampedIntensity = CGFloat(min(max(0, intensity), 1))
+            let step = minimumStep + clampedIntensity * max(0, maximumStep - minimumStep)
+            let next = min(maxOffset, clampedCurrent + step)
+            return next > clampedCurrent ? next : nil
+        }
+    }
 }
 
 /// SwiftUI `DropDelegate` attached to the canvas and palette scroll containers so active drags
