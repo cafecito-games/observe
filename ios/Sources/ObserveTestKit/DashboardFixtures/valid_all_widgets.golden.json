@@ -1,0 +1,206 @@
+{
+  "version": 1,
+  "dashboard": "all-widgets-board",
+  "title": "All 16 widgets",
+  "project": "core-api",
+  "variables": [
+    {
+      "name": "env",
+      "values": [
+        "prod",
+        "staging"
+      ],
+      "default": "prod"
+    }
+  ],
+  "queries": {
+    "app_logs": {
+      "source": "logs",
+      "q": "timeout $env",
+      "levels": [
+        "warn",
+        "error"
+      ]
+    },
+    "latency": {
+      "metric": "http.duration",
+      "where": {
+        "cost": "$$literal",
+        "env": "$env"
+      }
+    },
+    "requests": {
+      "metric": "http.requests",
+      "where": {
+        "env": "$env"
+      },
+      "agg": "sum"
+    }
+  },
+  "sections": [
+    {
+      "id": "metrics-and-status",
+      "title": "Metrics and status",
+      "rows": [
+        {
+          "height": "compact",
+          "widgets": [
+            {
+              "type": "stat",
+              "title": "Latency p50",
+              "query": "latency",
+              "agg": "p50",
+              "sparkline": true,
+              "colour_by": {
+                "warn_below": 10,
+                "critical_below": 0
+              }
+            },
+            {
+              "type": "meter",
+              "title": "Error budget",
+              "query": "requests",
+              "of": 1000
+            },
+            {
+              "type": "alert_status",
+              "title": "Alerts"
+            },
+            {
+              "type": "session_health",
+              "title": "Sessions",
+              "release": "1.2.3",
+              "env": "$env"
+            }
+          ]
+        },
+        {
+          "height": "medium",
+          "widgets": [
+            {
+              "type": "timeseries",
+              "title": "Throughput",
+              "span": 6,
+              "metric": "http.requests",
+              "agg": "rate"
+            },
+            {
+              "type": "quantile_band",
+              "title": "Latency band",
+              "span": 6,
+              "query": "latency",
+              "aggs": [
+                "p50",
+                "p90",
+                "p99"
+              ]
+            }
+          ]
+        },
+        {
+          "height": "medium",
+          "widgets": [
+            {
+              "type": "stacked_area",
+              "title": "Requests by route",
+              "query": "requests",
+              "group_by": [
+                "route"
+              ],
+              "top": 5
+            },
+            {
+              "type": "log_volume",
+              "title": "Log volume",
+              "query": "app_logs"
+            },
+            {
+              "type": "bar",
+              "title": "Top endpoints",
+              "query": "requests",
+              "top": 5,
+              "agg": "sum"
+            }
+          ]
+        },
+        {
+          "height": "tall",
+          "widgets": [
+            {
+              "type": "heatmap",
+              "title": "Latency heatmap",
+              "query": "latency",
+              "group_by": [
+                "service"
+              ]
+            },
+            {
+              "type": "histogram",
+              "title": "Latency distribution",
+              "query": "latency"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "lists-and-streams",
+      "title": "Lists and streams",
+      "rows": [
+        {
+          "height": "tall",
+          "widgets": [
+            {
+              "type": "issue_list",
+              "title": "Unresolved issues",
+              "status": "unresolved",
+              "level": "error",
+              "order_by": "events",
+              "limit": 10
+            },
+            {
+              "type": "alert_list",
+              "title": "Active alerts",
+              "states": [
+                "firing",
+                "pending",
+                "ok"
+              ]
+            },
+            {
+              "type": "transactions",
+              "title": "Slowest transactions",
+              "op": "http.server",
+              "min_ms": 0,
+              "limit": 10
+            }
+          ]
+        },
+        {
+          "height": "medium",
+          "widgets": [
+            {
+              "type": "log_stream",
+              "title": "Error tail 1",
+              "query": "app_logs",
+              "limit": 50
+            },
+            {
+              "type": "log_stream",
+              "title": "Error tail 2",
+              "source": "logs",
+              "levels": [
+                "fatal"
+              ]
+            },
+            {
+              "type": "note",
+              "title": "Runbook",
+              "markdown": "Line one.\nLine two.\n"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

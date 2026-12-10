@@ -1,0 +1,82 @@
+{
+  "dashboard": "forward-compat-board",
+  "formulas": {
+    "doubled_rate": "req_rate * 2"
+  },
+  "future_board_flag": true,
+  "future_metadata": {
+    "owner": "platform",
+    "tier": 2,
+    "weights": [
+      0.25,
+      0.75
+    ]
+  },
+  "glance": {
+    "alert_takeover": "warning",
+    "dim_after": "23:00",
+    "future_glance_theme": "amber",
+    "sections": [
+      "overview"
+    ]
+  },
+  "project": "edge-api",
+  "queries": {
+    "req_rate": {
+      "agg": "rate",
+      "future_sampling": 0.5,
+      "metric": "http.requests",
+      "where": {
+        "env": "$env"
+      }
+    }
+  },
+  "range": "1h",
+  "refresh": "30s",
+  "sections": [
+    {
+      "future_section_badge": "beta",
+      "id": "overview",
+      "rows": [
+        {
+          "future_row_mode": "dense",
+          "height": "medium",
+          "widgets": [
+            {
+              "formula": "doubled_rate",
+              "future_precision": 3,
+              "span": 6,
+              "title": "Requests",
+              "type": "stat",
+              "unit": "req/s"
+            },
+            {
+              "future_options": {
+                "depth": 12,
+                "note": "2026-12-09",
+                "palette": "true"
+              },
+              "span": 6,
+              "title": "Flamegraph preview",
+              "type": "future_flamegraph"
+            }
+          ]
+        }
+      ],
+      "title": "Overview"
+    }
+  ],
+  "title": "Forward compatible board",
+  "variables": [
+    {
+      "default": "prod",
+      "future_var_hint": "yes",
+      "name": "env",
+      "values": [
+        "prod",
+        "staging"
+      ]
+    }
+  ],
+  "version": 1
+}
