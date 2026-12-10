@@ -18,14 +18,16 @@ extension DomainMapper {
         let encodedStep = try encodeBatchStep(request.step)
         try validateBatchCounts(request)
 
+        var declaredNames: [String: String] = [:]
+        declaredNames.reserveCapacity(request.queries.count + request.formulas.count)
         let wireQueries = try request.queries.enumerated().map { index, query in
-            try encodeBatchQuery(query, index: index)
+            try encodeBatchQuery(query, index: index, declaredNames: &declaredNames)
         }
         let wireFormulas: [Components.Schemas.BatchMetricFormula]? =
             request.formulas.isEmpty
             ? nil
             : try request.formulas.enumerated().map { index, formula in
-                try encodeBatchFormula(formula, index: index)
+                try encodeBatchFormula(formula, index: index, declaredNames: &declaredNames)
             }
 
         return Components.Schemas.BatchMetricsRequest(
@@ -83,12 +85,14 @@ extension DomainMapper {
 
     private static func encodeBatchQuery(
         _ query: BatchMetricQuery,
-        index: Int
+        index: Int,
+        declaredNames: inout [String: String]
     ) throws -> Components.Schemas.BatchMetricQuery {
         let name = query.name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty else {
             throw ObserveError.badRequest(statusCode: 400, message: "queries[\(index)].name must not be empty")
         }
+        try registerBatchIdentifier(name, kind: "query", field: "queries[\(index)].name", in: &declaredNames)
         try validateMetricFilterKeys(query.whereFilters, fieldPrefix: "queries[\(index)].where")
         let wireWhere: Components.Schemas.BatchMetricQuery._wherePayload? =
             query.whereFilters.isEmpty
@@ -99,20 +103,10 @@ extension DomainMapper {
         switch query.source {
         case .metrics:
             return try encodeMetricSourceBatchQuery(
-                query,
-                index: index,
-                name: name,
-                project: project,
-                wireWhere: wireWhere
-            )
+                query, index: index, name: name, project: project, wireWhere: wireWhere)
         case .logs:
             return try encodeLogSourceBatchQuery(
-                query,
-                index: index,
-                name: name,
-                project: project,
-                wireWhere: wireWhere
-            )
+                query, index: index, name: name, project: project, wireWhere: wireWhere)
         }
     }
 
@@ -142,6 +136,15 @@ extension DomainMapper {
             )
         }
         try validateMetricGroupByDimensions(query.groupBy, fieldPrefix: "queries[\(index)].group_by")
+        var seenDimensions: Set<String> = []
+        for dimension in query.groupBy {
+            guard seenDimensions.insert(dimension).inserted else {
+                throw ObserveError.badRequest(
+                    statusCode: 400,
+                    message: "queries[\(index)].group_by contains duplicate dimension '\(dimension)'"
+                )
+            }
+        }
         return Components.Schemas.BatchMetricQuery(
             agg: query.aggregation.map(mapBatchQueryAggregationToWire),
             group_by: query.groupBy.isEmpty ? nil : query.groupBy,
@@ -195,12 +198,14 @@ extension DomainMapper {
 
     private static func encodeBatchFormula(
         _ formula: BatchMetricFormula,
-        index: Int
+        index: Int,
+        declaredNames: inout [String: String]
     ) throws -> Components.Schemas.BatchMetricFormula {
         let name = formula.name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty else {
             throw ObserveError.badRequest(statusCode: 400, message: "formulas[\(index)].name must not be empty")
         }
+        try registerBatchIdentifier(name, kind: "formula", field: "formulas[\(index)].name", in: &declaredNames)
         let expression = formula.expression.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !expression.isEmpty else {
             throw ObserveError.badRequest(
@@ -237,6 +242,21 @@ extension DomainMapper {
         )
     }
 
+    private static func registerBatchIdentifier(
+        _ name: String,
+        kind: String,
+        field: String,
+        in declaredNames: inout [String: String]
+    ) throws {
+        if let existingKind = declaredNames[name] {
+            throw ObserveError.badRequest(
+                statusCode: 400,
+                message: "\(field) duplicates '\(name)' (already declared as a \(existingKind))"
+            )
+        }
+        declaredNames[name] = kind
+    }
+
     private static func mapBatchQueryAggregationToWire(
         _ aggregation: MetricAggregation
     ) -> Components.Schemas.BatchMetricQuery.aggPayload {
@@ -265,130 +285,5 @@ extension DomainMapper {
         _ output: BatchMetricOutput
     ) -> Components.Schemas.BatchMetricFormula.outputPayload {
         Components.Schemas.BatchMetricFormula.outputPayload(rawValue: output.rawValue) ?? .series
-    }
-
-    // MARK: - Batch Metrics Response Mapping
-
-    internal static func mapBatchMetricsResult(
-        _ dto: Components.Schemas.BatchMetricsResult
-    ) throws -> BatchMetricsResult {
-        guard dto.to >= dto.from else {
-            throw MappingError(
-                typeName: "BatchMetricsResult",
-                field: "to",
-                reason: "end timestamp must not precede start timestamp"
-            )
-        }
-        let stepNanoseconds = try requirePositive(dto.step, typeName: "BatchMetricsResult", field: "step")
-
-        var seenFormulaNames: Set<String> = []
-        var mappedFormulas: [BatchFormulaResult] = []
-        mappedFormulas.reserveCapacity(dto.formulas.count)
-        for formulaDTO in dto.formulas {
-            let mapped = try mapBatchFormulaResult(formulaDTO)
-            guard seenFormulaNames.insert(mapped.name).inserted else {
-                throw MappingError(
-                    typeName: "BatchMetricsResult",
-                    field: "formulas",
-                    reason: "duplicate formula name '\(mapped.name)'"
-                )
-            }
-            mappedFormulas.append(mapped)
-        }
-
-        let mappedQueries = try dto.queries.map(mapBatchQueryResults)
-        return BatchMetricsResult(
-            from: dto.from,
-            to: dto.to,
-            step: Double(stepNanoseconds) / 1_000_000_000,
-            formulas: mappedFormulas,
-            queries: mappedQueries
-        )
-    }
-
-    private static func mapBatchQueryResults(
-        _ rawQueries: [Components.Schemas.BatchQueryResult]
-    ) throws -> [BatchQueryResult] {
-        var seenQueryNames: Set<String> = []
-        var resolvedQueries: [BatchQueryResult] = []
-        resolvedQueries.reserveCapacity(rawQueries.count)
-        for queryDTO in rawQueries {
-            let mapped = try mapBatchQueryResult(queryDTO)
-            guard seenQueryNames.insert(mapped.name).inserted else {
-                throw MappingError(
-                    typeName: "BatchMetricsResult",
-                    field: "queries",
-                    reason: "duplicate query name '\(mapped.name)'"
-                )
-            }
-            resolvedQueries.append(mapped)
-        }
-        return resolvedQueries
-    }
-
-    internal static func mapBatchFormulaResult(
-        _ dto: Components.Schemas.BatchFormulaResult
-    ) throws -> BatchFormulaResult {
-        let name = try requireNonEmpty(dto.name, typeName: "BatchFormulaResult", field: "name")
-        let output: BatchMetricOutput = dto.output == .scalar ? .scalar : .series
-
-        guard (dto.previous_from == nil) == (dto.previous_to == nil) else {
-            throw MappingError(
-                typeName: "BatchFormulaResult",
-                field: "previous_from",
-                reason: "previous comparison bounds must both be present or both be omitted"
-            )
-        }
-        if let previousFrom = dto.previous_from, let previousTo = dto.previous_to, previousTo < previousFrom {
-            throw MappingError(
-                typeName: "BatchFormulaResult",
-                field: "previous_to",
-                reason: "previous comparison end timestamp must not precede start timestamp"
-            )
-        }
-
-        let series = try dto.series.map(mapBatchMetricSeries)
-        return BatchFormulaResult(
-            name: name,
-            output: output,
-            series: series,
-            previousFrom: dto.previous_from,
-            previousTo: dto.previous_to
-        )
-    }
-
-    internal static func mapBatchQueryResult(
-        _ dto: Components.Schemas.BatchQueryResult
-    ) throws -> BatchQueryResult {
-        let name = try requireNonEmpty(dto.name, typeName: "BatchQueryResult", field: "name")
-        let series = try dto.series.map(mapBatchMetricSeries)
-        return BatchQueryResult(name: name, series: series)
-    }
-
-    internal static func mapBatchMetricSeries(
-        _ dto: Components.Schemas.BatchMetricSeries
-    ) throws -> BatchMetricSeries {
-        let points = try (dto.points ?? []).map(mapBatchMetricPoint)
-        let value = try optionalFinite(dto.value, typeName: "BatchMetricSeries", field: "value")
-        let previousValue = try optionalFinite(
-            dto.previous_value,
-            typeName: "BatchMetricSeries",
-            field: "previous_value"
-        )
-        return BatchMetricSeries(
-            labels: dto.labels?.additionalProperties ?? [:],
-            points: points,
-            value: value,
-            previousValue: previousValue
-        )
-    }
-
-    internal static func mapBatchMetricPoint(
-        _ dto: Components.Schemas.BatchMetricPoint
-    ) throws -> BatchMetricPoint {
-        BatchMetricPoint(
-            timestamp: dto.timestamp,
-            value: try optionalFinite(dto.value, typeName: "BatchMetricPoint", field: "value")
-        )
     }
 }

@@ -223,6 +223,10 @@ struct MetricBatchClientTests {
 
 extension MetricBatchClientTests {
     fileprivate static func invalidBatchRequests() -> [BatchMetricsRequest] {
+        invalidBatchStructureRequests() + invalidBatchIdentifierRequests()
+    }
+
+    private static func invalidBatchStructureRequests() -> [BatchMetricsRequest] {
         let validQuery = BatchMetricQuery(name: "a", metric: "m")
         let validFormula = BatchMetricFormula(name: "f", expression: "a")
         return [
@@ -261,6 +265,35 @@ extension MetricBatchClientTests {
             BatchMetricsRequest(
                 queries: [validQuery],
                 formulas: [BatchMetricFormula(name: "f", expression: "a", top: -1)]
+            ),
+        ]
+    }
+
+    private static func invalidBatchIdentifierRequests() -> [BatchMetricsRequest] {
+        let validQuery = BatchMetricQuery(name: "a", metric: "m")
+        let validFormula = BatchMetricFormula(name: "f", expression: "a")
+        return [
+            BatchMetricsRequest(
+                queries: [
+                    BatchMetricQuery(name: "a", metric: "m1"),
+                    BatchMetricQuery(name: " a ", metric: "m2"),
+                ],
+                formulas: [validFormula]
+            ),
+            BatchMetricsRequest(
+                queries: [validQuery],
+                formulas: [
+                    BatchMetricFormula(name: "f", expression: "a"),
+                    BatchMetricFormula(name: "f", expression: "a * 2"),
+                ]
+            ),
+            BatchMetricsRequest(
+                queries: [validQuery],
+                formulas: [BatchMetricFormula(name: "a", expression: "a * 2")]
+            ),
+            BatchMetricsRequest(
+                queries: [BatchMetricQuery(name: "a", metric: "m", groupBy: ["service", "service"])],
+                formulas: [validFormula]
             ),
         ]
     }
