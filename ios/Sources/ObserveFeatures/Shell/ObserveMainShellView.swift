@@ -273,7 +273,6 @@ internal struct ObserveAdaptiveShellContentView: View {
                 )
             } else {
                 regularDetailStack
-                    .id(router.selectedTab)
             }
         }
         .tint(ObserveColors.accent)
@@ -290,24 +289,49 @@ internal struct ObserveAdaptiveShellContentView: View {
         )
     }
 
-    @ViewBuilder
-    private var regularDetailStack: some View {
-        switch router.selectedTab {
-        case .dashboards:
-            makeStack(
-                path: $router.dashboardsPath,
-                root: AnyView(
-                    screenRegistry.makeDashboardViewer(router.selectedDashboardID, context)
-                        .id(router.selectedDashboardID)
-                )
-            ) { route in
-                dashboardsDestination(for: route)
+    private var regularDetailPathBinding: Binding<[ObserveRegularDetailRoute]> {
+        Binding(
+            get: { router.regularDetailPath },
+            set: { newPath in
+                router.applyRegularDetailPath(newPath)
             }
-        case .issues,
-            .logs,
-            .metrics,
-            .traces:
-            tabStack(for: router.selectedTab)
+        )
+    }
+
+    private var regularDetailStack: some View {
+        NavigationStack(path: regularDetailPathBinding) {
+            ObserveRegularDetailRootView(
+                selectedTab: router.selectedTab,
+                selectedDashboardID: router.selectedDashboardID,
+                context: context,
+                screenRegistry: screenRegistry
+            )
+            .toolbar {
+                serverSwitcherToolbarItem
+            }
+            .navigationDestination(for: ObserveRegularDetailRoute.self) { route in
+                regularDetailDestination(for: route)
+            }
+        }
+        .transaction { transaction in
+            if router.lastTransitionChangedTab {
+                transaction.disablesAnimations = true
+            }
+        }
+    }
+
+    private func regularDetailDestination(for route: ObserveRegularDetailRoute) -> AnyView {
+        switch route {
+        case .dashboard(let dashboardRoute):
+            return dashboardsDestination(for: dashboardRoute)
+        case .issue(let issuesRoute):
+            return issuesDestination(for: issuesRoute)
+        case .log(let logsRoute):
+            return logsDestination(for: logsRoute)
+        case .metric(let metricsRoute):
+            return metricsDestination(for: metricsRoute)
+        case .trace(let tracesRoute):
+            return tracesDestination(for: tracesRoute)
         }
     }
 

@@ -45,10 +45,11 @@ internal struct ObserveDashboardLifecycleModalsModifier: ViewModifier {
                 DashboardPublishedDeleteSheet(
                     phase: editSceneController.lifecycleController.publishedDeletePhase,
                     onConfirmDelete: { confirmation in
+                        let initialResetGeneration = router.resetGeneration
                         Task {
                             let deleted = await editSceneController.lifecycleController
                                 .confirmPublishedDelete(confirmation)
-                            if deleted {
+                            if deleted, router.resetGeneration == initialResetGeneration {
                                 router.reconcileSelectedDashboard(
                                     against: context.dashboardSession.catalogStore
                                 )
