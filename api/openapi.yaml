@@ -2215,6 +2215,66 @@ components:
       required:
         - devices
       type: object
+    LogFacetField:
+      properties:
+        key:
+          type: string
+        kind:
+          enum:
+            - promoted
+            - attribute
+          type: string
+        matching_logs:
+          format: int64
+          type: integer
+        values:
+          items:
+            $ref: "#/components/schemas/LogFacetValue"
+          type: array
+        values_truncated:
+          type: boolean
+      required:
+        - key
+        - kind
+        - matching_logs
+        - values
+        - values_truncated
+      type: object
+    LogFacetValue:
+      properties:
+        count:
+          format: int64
+          type: integer
+        value:
+          type: string
+      required:
+        - value
+        - count
+      type: object
+    LogFacetsResponse:
+      properties:
+        fields:
+          items:
+            $ref: "#/components/schemas/LogFacetField"
+          type: array
+        fields_truncated:
+          type: boolean
+        from:
+          format: date-time
+          type: string
+        matching_logs:
+          format: int64
+          type: integer
+        to:
+          format: date-time
+          type: string
+      required:
+        - from
+        - to
+        - matching_logs
+        - fields
+        - fields_truncated
+      type: object
     LogPage:
       properties:
         has_more:
@@ -6023,6 +6083,179 @@ paths:
                 $ref: "#/components/schemas/ErrorModel"
           description: Internal Server Error
       summary: Search structured logs
+      tags:
+        - Logs
+  /v1/logs/facets:
+    get:
+      description: Returns bounded, deterministically ordered promoted fields (service, environment, server_id, release) and discovered structured attributes with concrete value counts for logs matching the active time window and predicates.
+      operationId: queryLogFacets
+      parameters:
+        - description: Project ID or slug to filter by.
+          explode: false
+          in: query
+          name: project
+          schema:
+            description: Project ID or slug to filter by.
+            type: string
+        - description: Inclusive start timestamp (RFC 3339 with optional nanoseconds, or Unix epoch seconds). Defaults to 1 hour before 'to'.
+          explode: false
+          in: query
+          name: from
+          schema:
+            description: Inclusive start timestamp (RFC 3339 with optional nanoseconds, or Unix epoch seconds). Defaults to 1 hour before 'to'.
+            format: date-time
+            type: string
+        - description: Inclusive end timestamp (RFC 3339 with optional nanoseconds, or Unix epoch seconds). Defaults to now.
+          explode: false
+          in: query
+          name: to
+          schema:
+            description: Inclusive end timestamp (RFC 3339 with optional nanoseconds, or Unix epoch seconds). Defaults to now.
+            format: date-time
+            type: string
+        - description: FTS5 full-text search query across log bodies and attributes.
+          explode: false
+          in: query
+          name: q
+          schema:
+            description: FTS5 full-text search query across log bodies and attributes.
+            type: string
+        - description: Comma-separated log levels to match case-insensitively (e.g. warn,error).
+          explode: false
+          in: query
+          name: level
+          schema:
+            description: Comma-separated log levels to match case-insensitively (e.g. warn,error).
+            items:
+              type: string
+            type: array
+        - description: Filter by service name (supports full-value case-sensitive globs with * and ?, escaped via \*, \?, \\).
+          explode: false
+          in: query
+          name: service
+          schema:
+            description: Filter by service name (supports full-value case-sensitive globs with * and ?, escaped via \*, \?, \\).
+            type: string
+        - description: Filter by server identifier (supports full-value case-sensitive globs with * and ?, escaped via \*, \?, \\).
+          explode: false
+          in: query
+          name: server_id
+          schema:
+            description: Filter by server identifier (supports full-value case-sensitive globs with * and ?, escaped via \*, \?, \\).
+            type: string
+        - description: Filter by environment name (supports full-value case-sensitive globs; returns 400 if both env and environment are supplied with different values).
+          explode: false
+          in: query
+          name: env
+          schema:
+            description: Filter by environment name (supports full-value case-sensitive globs; returns 400 if both env and environment are supplied with different values).
+            type: string
+        - description: Alias for env (supports full-value case-sensitive globs; returns 400 if both env and environment are supplied with different values).
+          explode: false
+          in: query
+          name: environment
+          schema:
+            description: Alias for env (supports full-value case-sensitive globs; returns 400 if both env and environment are supplied with different values).
+            type: string
+        - description: Filter by release version string (supports full-value case-sensitive globs with * and ?, escaped via \*, \?, \\).
+          explode: false
+          in: query
+          name: release
+          schema:
+            description: Filter by release version string (supports full-value case-sensitive globs with * and ?, escaped via \*, \?, \\).
+            type: string
+        - description: Filter logs correlated with a specific trace ID (supports full-value case-sensitive globs with * and ?, escaped via \*, \?, \\).
+          explode: false
+          in: query
+          name: trace_id
+          schema:
+            description: Filter logs correlated with a specific trace ID (supports full-value case-sensitive globs with * and ?, escaped via \*, \?, \\).
+            type: string
+        - description: Repeated key=value structured attribute filter (splits on first =; supports full-value case-sensitive globs; legacy attr.* parameters return 400).
+          explode: true
+          in: query
+          name: attr
+          schema:
+            description: Repeated key=value structured attribute filter (splits on first =; supports full-value case-sensitive globs; legacy attr.* parameters return 400).
+            items:
+              type: string
+            type: array
+        - description: Repeated field=value negated filter for promoted dimensions (service, server_id, environment, release, trace_id) or attr.<key> attributes; supports full-value case-sensitive globs (* and ?, escaped via \*, \?, \\).
+          explode: true
+          in: query
+          name: not
+          schema:
+            description: Repeated field=value negated filter for promoted dimensions (service, server_id, environment, release, trace_id) or attr.<key> attributes; supports full-value case-sensitive globs (* and ?, escaped via \*, \?, \\).
+            items:
+              type: string
+            type: array
+        - description: Repeated field existence filter requiring promoted dimensions (service, server_id, environment, release, trace_id) or attr.<key> attributes to be present and non-empty.
+          explode: true
+          in: query
+          name: exists
+          schema:
+            description: Repeated field existence filter requiring promoted dimensions (service, server_id, environment, release, trace_id) or attr.<key> attributes to be present and non-empty.
+            items:
+              type: string
+            type: array
+        - description: Maximum facet fields to return (0 or omitted defaults to 32; maximum 100).
+          explode: false
+          in: query
+          name: field_limit
+          schema:
+            description: Maximum facet fields to return (0 or omitted defaults to 32; maximum 100).
+            format: int64
+            maximum: 100
+            minimum: 0
+            type: integer
+        - description: Maximum values per facet field to return (0 or omitted defaults to 20; maximum 100).
+          explode: false
+          in: query
+          name: value_limit
+          schema:
+            description: Maximum values per facet field to return (0 or omitted defaults to 20; maximum 100).
+            format: int64
+            maximum: 100
+            minimum: 0
+            type: integer
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LogFacetsResponse"
+          description: OK
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Bad Request
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unauthorized
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Forbidden
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Internal Server Error
+      summary: Discover contextual log facets
       tags:
         - Logs
   /v1/metrics/batch:

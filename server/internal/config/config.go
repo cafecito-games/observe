@@ -165,6 +165,15 @@ const (
 	// prove a response fits. This is a design margin, not a guarantee.
 	DefaultMaxQueryPoints = 150000
 
+	// DefaultMaxLogFacetScanRows bounds how many log rows a single contextual
+	// log-facet query may scan across partitions before failing closed.
+	DefaultMaxLogFacetScanRows = 100000
+
+	// DefaultMaxLogFacetDistinctValues bounds how many distinct (field, value)
+	// pairs a single contextual log-facet query may materialize while scanning
+	// before failing closed.
+	DefaultMaxLogFacetDistinctValues = 10000
+
 	apnsIdentifierLength       = 10
 	maxAPNsSigningKeyFileBytes = 64 << 10 // 64 KiB
 )
@@ -270,9 +279,11 @@ type StorageConfig struct {
 	// Query work budgets. A request that exceeds any of these is rejected rather
 	// than served, because the expensive scan and aggregation happen before a
 	// result limit could take effect.
-	MaxQueryWindow        time.Duration `yaml:"max_query_window"`
-	MaxQueryMatchedSeries int           `yaml:"max_query_matched_series"`
-	MaxQueryPoints        int           `yaml:"max_query_points"`
+	MaxQueryWindow            time.Duration `yaml:"max_query_window"`
+	MaxQueryMatchedSeries     int           `yaml:"max_query_matched_series"`
+	MaxQueryPoints            int           `yaml:"max_query_points"`
+	MaxLogFacetScanRows       int           `yaml:"max_log_facet_scan_rows"`
+	MaxLogFacetDistinctValues int           `yaml:"max_log_facet_distinct_values"`
 }
 
 // ArchiveConfig configures optional zstd archival to S3-compatible Linode Object Storage.
@@ -707,6 +718,12 @@ func (c *Config) applyDefaults(lookupEnv func(string) string) {
 	if c.Storage.MaxQueryPoints <= 0 {
 		c.Storage.MaxQueryPoints = DefaultMaxQueryPoints
 	}
+	if c.Storage.MaxLogFacetScanRows == 0 {
+		c.Storage.MaxLogFacetScanRows = DefaultMaxLogFacetScanRows
+	}
+	if c.Storage.MaxLogFacetDistinctValues == 0 {
+		c.Storage.MaxLogFacetDistinctValues = DefaultMaxLogFacetDistinctValues
+	}
 	if c.Storage.Archive.AccessKey == "" && c.Storage.Archive.AccessKeyEnv != "" {
 		c.Storage.Archive.AccessKey = strings.TrimSpace(lookupEnv(c.Storage.Archive.AccessKeyEnv))
 	}
@@ -936,6 +953,13 @@ func (c *Config) Validate() error {
 				errs = append(errs, fmt.Errorf("projects[%d] (%s): upload key must not equal any projects[].public_keys value", index, project.ID))
 			}
 		}
+	}
+
+	if c.Storage.MaxLogFacetScanRows < 0 {
+		errs = append(errs, errors.New("storage.max_log_facet_scan_rows cannot be negative"))
+	}
+	if c.Storage.MaxLogFacetDistinctValues < 0 {
+		errs = append(errs, errors.New("storage.max_log_facet_distinct_values cannot be negative"))
 	}
 
 	if c.Storage.Archive.Enabled {

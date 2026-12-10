@@ -19,6 +19,7 @@ import (
 	"github.com/cafecito-games/observe/server/internal/grafana"
 	"github.com/cafecito-games/observe/server/internal/logpredicate"
 	"github.com/cafecito-games/observe/server/internal/model"
+	"github.com/cafecito-games/observe/server/internal/storage"
 )
 
 const maxQueryPatchBodyBytes = 1 << 20 // 1 MiB
@@ -329,6 +330,51 @@ func parseLogQuery(values url.Values) (model.LogQuery, *logpredicate.CompiledSet
 	}
 
 	return query, compiled, nil
+}
+
+func parseLogFacetQuery(values url.Values) (model.LogFacetQuery, error) {
+	compiled, err := logpredicate.ParseURLValues(values)
+	if err != nil {
+		return model.LogFacetQuery{}, err
+	}
+
+	fromTime, toTime, err := parseQueryWindow(values.Get("from"), values.Get("to"))
+	if err != nil {
+		return model.LogFacetQuery{}, err
+	}
+
+	fieldLimit, err := parseOptionalNonNegativeInt(values.Get("field_limit"), "field_limit")
+	if err != nil {
+		return model.LogFacetQuery{}, err
+	}
+	if fieldLimit > storage.MaxLogFacetFieldLimit {
+		return model.LogFacetQuery{}, fmt.Errorf(
+			"invalid 'field_limit': %d exceeds maximum of %d",
+			fieldLimit, storage.MaxLogFacetFieldLimit,
+		)
+	}
+
+	valueLimit, err := parseOptionalNonNegativeInt(values.Get("value_limit"), "value_limit")
+	if err != nil {
+		return model.LogFacetQuery{}, err
+	}
+	if valueLimit > storage.MaxLogFacetValueLimit {
+		return model.LogFacetQuery{}, fmt.Errorf(
+			"invalid 'value_limit': %d exceeds maximum of %d",
+			valueLimit, storage.MaxLogFacetValueLimit,
+		)
+	}
+
+	return model.LogFacetQuery{
+		Project:    strings.TrimSpace(values.Get("project")),
+		From:       fromTime,
+		To:         toTime,
+		Search:     strings.TrimSpace(values.Get("q")),
+		Levels:     parseCSVParams(values["level"]),
+		Predicates: compiled.Predicates(),
+		FieldLimit: fieldLimit,
+		ValueLimit: valueLimit,
+	}, nil
 }
 
 func parseKeyValueFilters(rawValues []string, paramName string) (map[string]string, error) {

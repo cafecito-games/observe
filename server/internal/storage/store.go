@@ -239,6 +239,12 @@ func Open(cfg config.StorageConfig, projects []config.ProjectConfig) (*Store, er
 	if cfg.MaxQueryPoints <= 0 {
 		cfg.MaxQueryPoints = config.DefaultMaxQueryPoints
 	}
+	if cfg.MaxLogFacetScanRows <= 0 {
+		cfg.MaxLogFacetScanRows = config.DefaultMaxLogFacetScanRows
+	}
+	if cfg.MaxLogFacetDistinctValues <= 0 {
+		cfg.MaxLogFacetDistinctValues = config.DefaultMaxLogFacetDistinctValues
+	}
 
 	partitionsDir := filepath.Join(cfg.DataDir, "partitions")
 	attachmentsDir := filepath.Join(cfg.DataDir, "attachments")
