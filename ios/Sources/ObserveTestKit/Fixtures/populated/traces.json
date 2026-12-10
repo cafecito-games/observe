@@ -1,0 +1,22 @@
+{
+  "traces": [
+    {
+      "trace_id": "6f1c9d5dd52b69faa567a79c32e5b55c",
+      "project_id": "1",
+      "name": "world.tick",
+      "started_at": "2026-12-10T03:46:51.322366372Z",
+      "last_activity_at": "2026-12-10T03:46:51.331220767Z",
+      "duration_ms": 8.854395,
+      "services": [
+        "gameserver"
+      ],
+      "span_count": 1,
+      "transaction_count": 1,
+      "error_count": 0,
+      "environment": "production",
+      "release": "game-server@1.4.2"
+    }
+  ],
+  "has_more": false
+}
+

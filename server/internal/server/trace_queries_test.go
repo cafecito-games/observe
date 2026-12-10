@@ -1,0 +1,462 @@
+// Copyright (c) 2026 Cafecito Games LLC
+// SPDX-License-Identifier: MIT
+
+package server
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/cafecito-games/observe/server/internal/model"
+	"github.com/cafecito-games/observe/server/internal/storage"
+)
+
+func getTracesEndpoint(t *testing.T, handler http.Handler, path, token, rawQuery string) *httptest.ResponseRecorder {
+	t.Helper()
+	target := path
+	if rawQuery != "" {
+		target += "?" + rawQuery
+	}
+	req := httptest.NewRequest(http.MethodGet, target, nil)
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	return rec
+}
+
+func makeTraceTestTransaction(
+	eventID, traceID, spanID string,
+	endTime time.Time,
+	durationMs float64,
+	projectID, name, op, status, service, serverID, environment, release string,
+	tags map[string]string,
+	childSpans []map[string]any,
+) model.TransactionRecord {
+	startTime := endTime.Add(-time.Duration(durationMs * float64(time.Millisecond)))
+	payloadMap := map[string]any{
+		"event_id":        eventID,
+		"type":            "transaction",
+		"transaction":     name,
+		"start_timestamp": float64(startTime.UnixNano()) / 1e9,
+		"timestamp":       float64(endTime.UnixNano()) / 1e9,
+		"contexts": map[string]any{
+			"trace": map[string]any{
+				"trace_id": traceID,
+				"span_id":  spanID,
+				"op":       op,
+				"status":   status,
+			},
+		},
+		"tags":  tags,
+		"spans": childSpans,
+	}
+	rawPayload, _ := json.Marshal(payloadMap)
+	return model.TransactionRecord{
+		EventID:     eventID,
+		TraceID:     traceID,
+		SpanID:      spanID,
+		Timestamp:   endTime,
+		ProjectID:   projectID,
+		Name:        name,
+		Op:          op,
+		Status:      status,
+		DurationMs:  durationMs,
+		Service:     service,
+		ServerID:    serverID,
+		Environment: environment,
+		Release:     release,
+		SpanCount:   len(childSpans) + 1,
+		Tags:        tags,
+		RawPayload:  rawPayload,
+	}
+}
+
+func TestQueryTracesAndFacetsHTTP(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	base := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
+	fromParam := url.QueryEscape(base.Add(-time.Minute).Format(time.RFC3339))
+	toParam := url.QueryEscape(base.Add(2 * time.Minute).Format(time.RFC3339))
+
+	t.Run("auth 401 403 and device query grant 200", func(t *testing.T) {
+		t.Parallel()
+
+		cfg := newTestConfig(t)
+		cfg.Server.AdminToken = "traces-admin-token"
+		store, err := storage.Open(cfg.Storage, cfg.Projects)
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = store.Close() })
+
+		srv, err := New(cfg, store)
+		require.NoError(t, err)
+		handler := srv.queryHandler()
+
+		queryDevice := enrollDeviceWithGrants(t, store, "traces-query-device", []string{model.DeviceGrantQuery})
+		pushOnlyDevice := enrollDeviceWithGrants(t, store, "traces-push-device", []string{model.DeviceGrantAlertPush})
+
+		rawQuery := "from=" + fromParam + "&to=" + toParam
+		for _, endpoint := range []string{"/v1/traces", "/v1/traces/facets"} {
+			for _, token := range []string{"", "wrong-token", cfg.Server.AdminToken} {
+				rec := getTracesEndpoint(t, handler, endpoint, token, rawQuery)
+				assert.Equal(t, http.StatusUnauthorized, rec.Code, "endpoint=%s", endpoint)
+				assert.Equal(t, "Bearer", rec.Header().Get("WWW-Authenticate"))
+			}
+
+			forbiddenRec := getTracesEndpoint(t, handler, endpoint, pushOnlyDevice.Token, rawQuery)
+			assert.Equal(t, http.StatusForbidden, forbiddenRec.Code, "endpoint=%s", endpoint)
+			assert.Empty(t, forbiddenRec.Header().Get("WWW-Authenticate"))
+
+			okRec := getTracesEndpoint(t, handler, endpoint, queryDevice.Token, rawQuery)
+			assert.Equal(t, http.StatusOK, okRec.Code, "endpoint=%s body=%s", endpoint, okRec.Body.String())
+		}
+	})
+
+	t.Run("malformed inputs fail with 400 before calling storage", func(t *testing.T) {
+		t.Parallel()
+
+		cfg := newTestConfig(t)
+		store, err := storage.Open(cfg.Storage, cfg.Projects)
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = store.Close() })
+
+		srv, err := New(cfg, store)
+		require.NoError(t, err)
+
+		var traceCalls atomic.Int32
+		var facetCalls atomic.Int32
+		srv.queryTraceSummariesFunc = func(context.Context, model.TraceSummaryQuery) (*model.TracePage, error) {
+			traceCalls.Add(1)
+			return &model.TracePage{}, nil
+		}
+		srv.queryTraceFacetsFunc = func(context.Context, model.TraceFacetQuery) (*model.TraceFacetsResponse, error) {
+			facetCalls.Add(1)
+			return &model.TraceFacetsResponse{}, nil
+		}
+		handler := srv.queryHandler()
+
+		sharedBadCases := []struct {
+			name          string
+			rawQuery      string
+			errorContains string
+		}{
+			{name: "duplicate project", rawQuery: "project=a&project=b", errorContains: "duplicate"},
+			{name: "whitespace project", rawQuery: "project=%20%20", errorContains: "project"},
+			{name: "bad from", rawQuery: "from=not-a-time", errorContains: "from"},
+			{name: "bad to", rawQuery: "to=not-a-time", errorContains: "to"},
+			{name: "reversed window", rawQuery: "from=" + toParam + "&to=" + fromParam, errorContains: "from"},
+			{name: "duplicate q", rawQuery: "q=a&q=b", errorContains: "duplicate"},
+			{name: "empty service", rawQuery: "service=", errorContains: "service"},
+			{name: "whitespace service", rawQuery: "service=api&service=%20", errorContains: "service"},
+			{name: "empty op", rawQuery: "op=", errorContains: "op"},
+			{name: "duplicate env", rawQuery: "env=prod&env=prod", errorContains: "duplicate"},
+			{name: "empty env", rawQuery: "env=", errorContains: "env"},
+			{name: "duplicate environment", rawQuery: "environment=prod&environment=staging", errorContains: "duplicate"},
+			{name: "conflicting env and environment", rawQuery: "env=prod&environment=staging", errorContains: "conflicting"},
+			{name: "empty release", rawQuery: "release=", errorContains: "release"},
+			{name: "duplicate release", rawQuery: "release=1&release=2", errorContains: "duplicate"},
+			{name: "empty server_id", rawQuery: "server_id=", errorContains: "server_id"},
+			{name: "malformed errors_only", rawQuery: "errors_only=maybe", errorContains: "errors_only"},
+			{name: "empty errors_only", rawQuery: "errors_only=", errorContains: "errors_only"},
+			{name: "duplicate errors_only", rawQuery: "errors_only=true&errors_only=false", errorContains: "duplicate"},
+			{name: "negative min_ms", rawQuery: "min_ms=-1", errorContains: "min_ms"},
+			{name: "nan min_ms", rawQuery: "min_ms=NaN", errorContains: "min_ms"},
+			{name: "inf max_ms", rawQuery: "max_ms=Inf", errorContains: "max_ms"},
+			{name: "min_ms exceeds max_ms", rawQuery: "min_ms=500&max_ms=100", errorContains: "min_ms"},
+			{name: "malformed tag missing equals", rawQuery: "tag=region", errorContains: "tag"},
+			{name: "empty tag key", rawQuery: "tag==eu-west", errorContains: "tag"},
+			{name: "empty tag value", rawQuery: "tag=region=", errorContains: "tag"},
+			{name: "conflicting duplicate tag key", rawQuery: "tag=region=eu&tag=region=us", errorContains: "conflicting"},
+		}
+
+		for _, testCase := range sharedBadCases {
+			t.Run("traces/"+testCase.name, func(t *testing.T) {
+				rec := getTracesEndpoint(t, handler, "/v1/traces", cfg.Server.QueryToken, testCase.rawQuery)
+				assert.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
+				assert.Contains(t, rec.Body.String(), testCase.errorContains)
+				assert.NotContains(t, rec.Body.String(), `"traces":`)
+			})
+			t.Run("facets/"+testCase.name, func(t *testing.T) {
+				rec := getTracesEndpoint(t, handler, "/v1/traces/facets", cfg.Server.QueryToken, testCase.rawQuery)
+				assert.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
+				assert.Contains(t, rec.Body.String(), testCase.errorContains)
+				assert.NotContains(t, rec.Body.String(), `"fields":`)
+			})
+		}
+
+		traceOnlyBadCases := []struct {
+			name          string
+			rawQuery      string
+			errorContains string
+		}{
+			{name: "negative limit", rawQuery: "limit=-1", errorContains: "limit"},
+			{name: "non-int limit", rawQuery: "limit=abc", errorContains: "limit"},
+			{name: "over-max limit", rawQuery: "limit=201", errorContains: "limit"},
+			{name: "duplicate limit", rawQuery: "limit=10&limit=20", errorContains: "duplicate"},
+			{name: "empty cursor", rawQuery: "cursor=", errorContains: "cursor"},
+			{name: "malformed cursor", rawQuery: "cursor=not-valid-base64", errorContains: "cursor"},
+			{name: "raw timestamp cursor", rawQuery: "cursor=1700000000000000000", errorContains: "cursor"},
+			{name: "duplicate cursor", rawQuery: "cursor=a&cursor=b", errorContains: "duplicate"},
+		}
+		for _, testCase := range traceOnlyBadCases {
+			t.Run("traces/"+testCase.name, func(t *testing.T) {
+				rec := getTracesEndpoint(t, handler, "/v1/traces", cfg.Server.QueryToken, testCase.rawQuery)
+				assert.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
+				assert.Contains(t, rec.Body.String(), testCase.errorContains)
+				assert.NotContains(t, rec.Body.String(), `"traces":`)
+			})
+		}
+
+		facetOnlyBadCases := []struct {
+			name          string
+			rawQuery      string
+			errorContains string
+		}{
+			{name: "negative field_limit", rawQuery: "field_limit=-1", errorContains: "field_limit"},
+			{name: "over-max field_limit", rawQuery: "field_limit=101", errorContains: "field_limit"},
+			{name: "negative value_limit", rawQuery: "value_limit=-1", errorContains: "value_limit"},
+			{name: "over-max value_limit", rawQuery: "value_limit=101", errorContains: "value_limit"},
+			{name: "duplicate field_limit", rawQuery: "field_limit=5&field_limit=10", errorContains: "duplicate"},
+		}
+		for _, testCase := range facetOnlyBadCases {
+			t.Run("facets/"+testCase.name, func(t *testing.T) {
+				rec := getTracesEndpoint(t, handler, "/v1/traces/facets", cfg.Server.QueryToken, testCase.rawQuery)
+				assert.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
+				assert.Contains(t, rec.Body.String(), testCase.errorContains)
+				assert.NotContains(t, rec.Body.String(), `"fields":`)
+			})
+		}
+
+		assert.Equal(t, int32(0), traceCalls.Load(), "malformed trace requests must not invoke storage")
+		assert.Equal(t, int32(0), facetCalls.Load(), "malformed facet requests must not invoke storage")
+	})
+
+	t.Run("identical env and environment aliases succeed and normalize nil storage slices", func(t *testing.T) {
+		t.Parallel()
+
+		cfg := newTestConfig(t)
+		store, err := storage.Open(cfg.Storage, cfg.Projects)
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = store.Close() })
+
+		srv, err := New(cfg, store)
+		require.NoError(t, err)
+
+		var capturedTraceQuery model.TraceSummaryQuery
+		srv.queryTraceSummariesFunc = func(_ context.Context, query model.TraceSummaryQuery) (*model.TracePage, error) {
+			capturedTraceQuery = query
+			return &model.TracePage{
+				Traces: []model.TraceSummary{{
+					TraceID:          "11111111111111111111111111111111",
+					Name:             "POST /checkout",
+					StartedAt:        base,
+					LastActivityAt:   base.Add(time.Second),
+					DurationMs:       1000,
+					Services:         nil,
+					SpanCount:        1,
+					TransactionCount: 1,
+				}},
+			}, nil
+		}
+		var capturedFacetQuery model.TraceFacetQuery
+		srv.queryTraceFacetsFunc = func(_ context.Context, query model.TraceFacetQuery) (*model.TraceFacetsResponse, error) {
+			capturedFacetQuery = query
+			return &model.TraceFacetsResponse{
+				From:           base,
+				To:             base.Add(time.Minute),
+				MatchingTraces: 1,
+				Fields: []model.TraceFacetField{{
+					Key:            "service",
+					Kind:           model.TraceFacetFieldPromoted,
+					MatchingTraces: 1,
+					Values:         nil,
+				}},
+			}, nil
+		}
+		handler := srv.queryHandler()
+
+		rawQuery := "env=production&environment=production&service=b&service=a&service=b&op=http.server&tag=z=1&tag=a=2&tag=a=2&errors_only=true&min_ms=0&max_ms=100"
+		traceRec := getTracesEndpoint(t, handler, "/v1/traces", cfg.Server.QueryToken, rawQuery)
+		require.Equal(t, http.StatusOK, traceRec.Code, traceRec.Body.String())
+		assert.Contains(t, traceRec.Body.String(), `"services":[]`)
+		assert.Equal(t, "production", capturedTraceQuery.Environment)
+		assert.Equal(t, []string{"a", "b"}, capturedTraceQuery.Services)
+		assert.Equal(t, []string{"http.server"}, capturedTraceQuery.Ops)
+		assert.True(t, capturedTraceQuery.ErrorsOnly)
+		require.NotNil(t, capturedTraceQuery.MinDurationMs)
+		assert.InDelta(t, float64(0), *capturedTraceQuery.MinDurationMs, 1e-9)
+		require.NotNil(t, capturedTraceQuery.MaxDurationMs)
+		assert.InDelta(t, float64(100), *capturedTraceQuery.MaxDurationMs, 1e-9)
+		assert.Equal(t, []model.TraceTagFilter{{Key: "a", Value: "2"}, {Key: "z", Value: "1"}}, capturedTraceQuery.Tags)
+
+		facetRec := getTracesEndpoint(t, handler, "/v1/traces/facets", cfg.Server.QueryToken, rawQuery)
+		require.Equal(t, http.StatusOK, facetRec.Code, facetRec.Body.String())
+		assert.Contains(t, facetRec.Body.String(), `"values":[]`)
+		assert.Equal(t, "production", capturedFacetQuery.Environment)
+
+		// Also verify completely nil Traces and Fields normalize to [].
+		srv.queryTraceSummariesFunc = func(context.Context, model.TraceSummaryQuery) (*model.TracePage, error) {
+			return &model.TracePage{Traces: nil}, nil
+		}
+		srv.queryTraceFacetsFunc = func(context.Context, model.TraceFacetQuery) (*model.TraceFacetsResponse, error) {
+			return &model.TraceFacetsResponse{From: base, To: base, Fields: nil}, nil
+		}
+		emptyTraceRec := getTracesEndpoint(t, handler, "/v1/traces", cfg.Server.QueryToken, "")
+		require.Equal(t, http.StatusOK, emptyTraceRec.Code)
+		assert.Contains(t, emptyTraceRec.Body.String(), `"traces":[]`)
+
+		emptyFacetRec := getTracesEndpoint(t, handler, "/v1/traces/facets", cfg.Server.QueryToken, "")
+		require.Equal(t, http.StatusOK, emptyFacetRec.Code)
+		assert.Contains(t, emptyFacetRec.Body.String(), `"fields":[]`)
+	})
+
+	t.Run("storage budget, invalid query, and cancellation failures return no partial body", func(t *testing.T) {
+		t.Parallel()
+
+		cfg := newTestConfig(t)
+		store, err := storage.Open(cfg.Storage, cfg.Projects)
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = store.Close() })
+
+		srv, err := New(cfg, store)
+		require.NoError(t, err)
+
+		srv.queryTraceSummariesFunc = func(context.Context, model.TraceSummaryQuery) (*model.TracePage, error) {
+			return nil, fmt.Errorf("%w: trace scan budget exceeded", storage.ErrQueryBudgetExceeded)
+		}
+		srv.queryTraceFacetsFunc = func(context.Context, model.TraceFacetQuery) (*model.TraceFacetsResponse, error) {
+			return nil, fmt.Errorf("%w: trace facet distinct values budget exceeded", storage.ErrQueryBudgetExceeded)
+		}
+		handler := srv.queryHandler()
+
+		budgetTraceRec := getTracesEndpoint(t, handler, "/v1/traces", cfg.Server.QueryToken, "")
+		assert.Equal(t, http.StatusBadRequest, budgetTraceRec.Code)
+		assert.Contains(t, budgetTraceRec.Body.String(), "budget")
+		assert.NotContains(t, budgetTraceRec.Body.String(), `"traces":`)
+
+		budgetFacetRec := getTracesEndpoint(t, handler, "/v1/traces/facets", cfg.Server.QueryToken, "")
+		assert.Equal(t, http.StatusBadRequest, budgetFacetRec.Code)
+		assert.Contains(t, budgetFacetRec.Body.String(), "distinct values")
+		assert.NotContains(t, budgetFacetRec.Body.String(), `"fields":`)
+
+		srv.queryTraceSummariesFunc = func(context.Context, model.TraceSummaryQuery) (*model.TracePage, error) {
+			return nil, context.Canceled
+		}
+		cancelRec := getTracesEndpoint(t, handler, "/v1/traces", cfg.Server.QueryToken, "")
+		assert.NotEqual(t, http.StatusOK, cancelRec.Code)
+		assert.NotContains(t, cancelRec.Body.String(), `"traces":`)
+
+		srv.queryTraceFacetsFunc = func(context.Context, model.TraceFacetQuery) (*model.TraceFacetsResponse, error) {
+			return nil, errors.New("corrupt payload_zstd")
+		}
+		errRec := getTracesEndpoint(t, handler, "/v1/traces/facets", cfg.Server.QueryToken, "")
+		assert.Equal(t, http.StatusInternalServerError, errRec.Code)
+		assert.NotContains(t, errRec.Body.String(), `"fields":`)
+	})
+
+	t.Run("cross-partition summaries, cursor pagination, and contextual facets", func(t *testing.T) {
+		t.Parallel()
+
+		cfg := newTestConfig(t)
+		store, err := storage.Open(cfg.Storage, cfg.Projects)
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = store.Close() })
+
+		dayBoundary := time.Date(2026, 12, 9, 0, 0, 0, 0, time.UTC)
+		crossTraceID := "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+		okTraceID := "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+
+		// Cross-partition trace: root transaction on Dec 8 23:59:59, child transaction on Dec 9 00:00:01 with child-span error.
+		require.NoError(t, store.Ingest(ctx, &model.DecodedEnvelope{
+			ProjectID: "1",
+			Transactions: []model.TransactionRecord{
+				makeTraceTestTransaction(
+					"11111111111111111111111111111111", crossTraceID, "0000000000000001",
+					dayBoundary.Add(-time.Second), 500,
+					"1", "POST /checkout", "http.server", "ok",
+					"checkout-api", "node-1", "production", "2026.12.09",
+					map[string]string{"region": "eu-west", "tier": "edge"},
+					nil,
+				),
+				makeTraceTestTransaction(
+					"22222222222222222222222222222222", crossTraceID, "0000000000000002",
+					dayBoundary.Add(time.Second), 200,
+					"1", "stripe.charge", "http.client", "ok",
+					"payments-api", "node-2", "production", "2026.12.09",
+					map[string]string{"region": "eu-west"},
+					[]map[string]any{{
+						"span_id": "0000000000000003",
+						"op":      "db.query",
+						"status":  "internal_error",
+						"data":    map[string]any{"service.name": "postgres"},
+					}},
+				),
+				makeTraceTestTransaction(
+					"33333333333333333333333333333333", okTraceID, "0000000000000004",
+					dayBoundary.Add(-2*time.Second), 150,
+					"1", "GET /health", "http.server", "ok",
+					"gateway-api", "node-1", "staging", "2026.12.08",
+					map[string]string{"region": "us-east"},
+					nil,
+				),
+			},
+		}))
+		require.NoError(t, store.Flush(ctx))
+
+		srv, err := New(cfg, store)
+		require.NoError(t, err)
+		handler := srv.queryHandler()
+
+		winFrom := url.QueryEscape(dayBoundary.Add(-time.Minute).Format(time.RFC3339))
+		winTo := url.QueryEscape(dayBoundary.Add(time.Minute).Format(time.RFC3339))
+
+		// Page 1 with limit=1 returns newest trace (crossTraceID) and opaque cursor.
+		page1Rec := getTracesEndpoint(t, handler, "/v1/traces", cfg.Server.QueryToken, "project=game-server&from="+winFrom+"&to="+winTo+"&limit=1")
+		require.Equal(t, http.StatusOK, page1Rec.Code, page1Rec.Body.String())
+		var page1 model.TracePage
+		require.NoError(t, json.Unmarshal(page1Rec.Body.Bytes(), &page1))
+		require.Len(t, page1.Traces, 1)
+		assert.Equal(t, crossTraceID, page1.Traces[0].TraceID)
+		assert.Equal(t, "POST /checkout", page1.Traces[0].Name)
+		assert.Equal(t, 2, page1.Traces[0].TransactionCount)
+		assert.Equal(t, 1, page1.Traces[0].ErrorCount)
+		assert.Equal(t, []string{"checkout-api", "payments-api", "postgres"}, page1.Traces[0].Services)
+		assert.True(t, page1.HasMore)
+		assert.NotEmpty(t, page1.NextCursor)
+
+		// Page 2 with cursor returns second trace and has_more=false.
+		page2Rec := getTracesEndpoint(t, handler, "/v1/traces", cfg.Server.QueryToken, "project=game-server&from="+winFrom+"&to="+winTo+"&limit=1&cursor="+url.QueryEscape(page1.NextCursor))
+		require.Equal(t, http.StatusOK, page2Rec.Code, page2Rec.Body.String())
+		var page2 model.TracePage
+		require.NoError(t, json.Unmarshal(page2Rec.Body.Bytes(), &page2))
+		require.Len(t, page2.Traces, 1)
+		assert.Equal(t, okTraceID, page2.Traces[0].TraceID)
+		assert.False(t, page2.HasMore)
+		assert.Empty(t, page2.NextCursor)
+
+		// Contextual facets with errors_only=true narrow to crossTraceID only.
+		facetRec := getTracesEndpoint(t, handler, "/v1/traces/facets", cfg.Server.QueryToken, "project=game-server&from="+winFrom+"&to="+winTo+"&errors_only=true&field_limit=3&value_limit=1")
+		require.Equal(t, http.StatusOK, facetRec.Code, facetRec.Body.String())
+		var facets model.TraceFacetsResponse
+		require.NoError(t, json.Unmarshal(facetRec.Body.Bytes(), &facets))
+		assert.Equal(t, int64(1), facets.MatchingTraces)
+		assert.True(t, facets.FieldsTruncated)
+		require.Len(t, facets.Fields, 3)
+		assert.Equal(t, "service", facets.Fields[0].Key)
+		assert.True(t, facets.Fields[0].ValuesTruncated)
+		require.Len(t, facets.Fields[0].Values, 1)
+	})
+}

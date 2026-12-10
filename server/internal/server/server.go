@@ -117,6 +117,8 @@ type Server struct {
 	githubClock                 func() time.Time
 	queryMetricDistributionFunc func(context.Context, model.MetricDistributionQuery) (*model.MetricDistributionResult, error)
 	batchQueryMetricsFunc       func(context.Context, model.BatchMetricsRequest) (*model.BatchMetricsResult, error)
+	queryTraceSummariesFunc     func(context.Context, model.TraceSummaryQuery) (*model.TracePage, error)
+	queryTraceFacetsFunc        func(context.Context, model.TraceFacetQuery) (*model.TraceFacetsResponse, error)
 	githubRefreshMu             sync.Mutex
 	githubRefreshLocks          map[string]*sync.Mutex
 	githubFilingMu              sync.Mutex

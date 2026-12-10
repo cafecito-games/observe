@@ -1,0 +1,105 @@
+{
+  "from": "2026-12-10T03:31:53Z",
+  "to": "2026-12-10T03:51:53Z",
+  "matching_traces": 1,
+  "fields": [
+    {
+      "key": "service",
+      "kind": "promoted",
+      "matching_traces": 1,
+      "values": [
+        {
+          "value": "gameserver",
+          "count": 1
+        }
+      ],
+      "values_truncated": false
+    },
+    {
+      "key": "environment",
+      "kind": "promoted",
+      "matching_traces": 1,
+      "values": [
+        {
+          "value": "production",
+          "count": 1
+        }
+      ],
+      "values_truncated": false
+    },
+    {
+      "key": "operation",
+      "kind": "promoted",
+      "matching_traces": 1,
+      "values": [
+        {
+          "value": "game.tick",
+          "count": 1
+        }
+      ],
+      "values_truncated": false
+    },
+    {
+      "key": "release",
+      "kind": "promoted",
+      "matching_traces": 1,
+      "values": [
+        {
+          "value": "game-server@1.4.2",
+          "count": 1
+        }
+      ],
+      "values_truncated": false
+    },
+    {
+      "key": "server_id",
+      "kind": "promoted",
+      "matching_traces": 1,
+      "values": [
+        {
+          "value": "node-1",
+          "count": 1
+        }
+      ],
+      "values_truncated": false
+    },
+    {
+      "key": "outcome",
+      "kind": "promoted",
+      "matching_traces": 1,
+      "values": [
+        {
+          "value": "ok",
+          "count": 1
+        }
+      ],
+      "values_truncated": false
+    },
+    {
+      "key": "server_id",
+      "kind": "tag",
+      "matching_traces": 1,
+      "values": [
+        {
+          "value": "node-1",
+          "count": 1
+        }
+      ],
+      "values_truncated": false
+    },
+    {
+      "key": "service",
+      "kind": "tag",
+      "matching_traces": 1,
+      "values": [
+        {
+          "value": "gameserver",
+          "count": 1
+        }
+      ],
+      "values_truncated": false
+    }
+  ],
+  "fields_truncated": false
+}
+
