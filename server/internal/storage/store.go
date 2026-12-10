@@ -257,6 +257,9 @@ func Open(cfg config.StorageConfig, projects []config.ProjectConfig) (*Store, er
 	if cfg.MaxTraceMaterializedTraces <= 0 {
 		cfg.MaxTraceMaterializedTraces = config.DefaultMaxTraceMaterializedTraces
 	}
+	if cfg.MaxTraceFacetDistinctValues <= 0 {
+		cfg.MaxTraceFacetDistinctValues = config.DefaultMaxTraceFacetDistinctValues
+	}
 
 	partitionsDir := filepath.Join(cfg.DataDir, "partitions")
 	attachmentsDir := filepath.Join(cfg.DataDir, "attachments")

@@ -47,20 +47,19 @@ type facetFieldAccumulator struct {
 }
 
 type logFacetAggregator struct {
-	maxScanRows       int
-	maxDistinctValues int
-	scannedRows       int
-	distinctValues    int
-	matchingLogs      int64
-	promoted          [len(discoverablePromotedFacetFields)]facetFieldAccumulator
-	attributes        map[string]*facetFieldAccumulator
+	maxScanRows    int
+	scannedRows    int
+	distinctBudget facetDistinctBudget
+	matchingLogs   int64
+	promoted       [len(discoverablePromotedFacetFields)]facetFieldAccumulator
+	attributes     map[string]*facetFieldAccumulator
 }
 
 func newLogFacetAggregator(maxScanRows, maxDistinctValues int, predicates *logpredicate.CompiledSet) *logFacetAggregator {
 	agg := &logFacetAggregator{
-		maxScanRows:       maxScanRows,
-		maxDistinctValues: maxDistinctValues,
-		attributes:        make(map[string]*facetFieldAccumulator),
+		maxScanRows:    maxScanRows,
+		distinctBudget: newFacetDistinctBudget(maxDistinctValues, "log facet scan"),
+		attributes:     make(map[string]*facetFieldAccumulator),
 	}
 	for index, key := range discoverablePromotedFacetFields {
 		agg.promoted[index] = facetFieldAccumulator{
@@ -105,14 +104,7 @@ func (a *logFacetAggregator) chargeScannedRow() error {
 }
 
 func (a *logFacetAggregator) chargeDistinctValue() error {
-	if a.maxDistinctValues > 0 && a.distinctValues+1 > a.maxDistinctValues {
-		return fmt.Errorf(
-			"%w: log facet scan exceeded maximum of %d distinct values; narrow the time window or add filters",
-			ErrQueryBudgetExceeded, a.maxDistinctValues,
-		)
-	}
-	a.distinctValues++
-	return nil
+	return a.distinctBudget.charge()
 }
 
 func (a *logFacetAggregator) addPromotedValue(index int, value string) error {
@@ -272,26 +264,16 @@ func (a *logFacetAggregator) materialize(
 // QueryLogFacets discovers bounded, deterministically ordered promoted fields
 // and structured attributes with contextual value counts for logs matching query.
 func (s *Store) QueryLogFacets(ctx context.Context, query model.LogFacetQuery) (*model.LogFacetsResponse, error) {
-	fieldLimit := query.FieldLimit
-	if fieldLimit < 0 {
-		return nil, fmt.Errorf("%w: field_limit must be non-negative", ErrInvalidQuery)
-	}
-	if fieldLimit == 0 {
-		fieldLimit = DefaultLogFacetFieldLimit
-	}
-	if fieldLimit > MaxLogFacetFieldLimit {
-		return nil, fmt.Errorf("%w: field_limit %d exceeds maximum of %d", ErrInvalidQuery, fieldLimit, MaxLogFacetFieldLimit)
-	}
-
-	valueLimit := query.ValueLimit
-	if valueLimit < 0 {
-		return nil, fmt.Errorf("%w: value_limit must be non-negative", ErrInvalidQuery)
-	}
-	if valueLimit == 0 {
-		valueLimit = DefaultLogFacetValueLimit
-	}
-	if valueLimit > MaxLogFacetValueLimit {
-		return nil, fmt.Errorf("%w: value_limit %d exceeds maximum of %d", ErrInvalidQuery, valueLimit, MaxLogFacetValueLimit)
+	fieldLimit, valueLimit, err := normalizeFacetOutputLimits(
+		query.FieldLimit,
+		query.ValueLimit,
+		DefaultLogFacetFieldLimit,
+		MaxLogFacetFieldLimit,
+		DefaultLogFacetValueLimit,
+		MaxLogFacetValueLimit,
+	)
+	if err != nil {
+		return nil, err
 	}
 
 	now := s.currentTimeUTC()

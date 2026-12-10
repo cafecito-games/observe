@@ -5,11 +5,13 @@ package model
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"time"
 )
@@ -44,6 +46,65 @@ func ParseTraceTagFilter(raw string) (TraceTagFilter, error) {
 		Key:   trimmedKey,
 		Value: trimmedValue,
 	}, nil
+}
+
+// ParseTraceTagFilters parses and normalizes a list of repeated "key=value"
+// transaction tag predicates. Identical clauses deduplicate once, conflicting
+// duplicate keys fail with ErrInvalidQuery, and the result is sorted by key.
+func ParseTraceTagFilters(rawFilters []string) ([]TraceTagFilter, error) {
+	if len(rawFilters) == 0 {
+		return nil, nil
+	}
+	parsed := make([]TraceTagFilter, 0, len(rawFilters))
+	for _, raw := range rawFilters {
+		filter, err := ParseTraceTagFilter(raw)
+		if err != nil {
+			return nil, err
+		}
+		parsed = append(parsed, filter)
+	}
+	return NormalizeTraceTagFilters(parsed)
+}
+
+// NormalizeTraceTagFilters validates, deduplicates, and deterministically sorts
+// transaction tag predicates. Empty keys or values and conflicting duplicate
+// keys fail with ErrInvalidQuery.
+func NormalizeTraceTagFilters(tags []TraceTagFilter) ([]TraceTagFilter, error) {
+	if len(tags) == 0 {
+		return nil, nil
+	}
+	byKey := make(map[string]string, len(tags))
+	for _, tag := range tags {
+		key := strings.TrimSpace(tag.Key)
+		if key == "" {
+			return nil, fmt.Errorf("%w: tag filter key must not be empty", ErrInvalidQuery)
+		}
+		value := strings.TrimSpace(tag.Value)
+		if value == "" {
+			return nil, fmt.Errorf("%w: tag filter value for key %q must not be empty", ErrInvalidQuery, key)
+		}
+		if existing, exists := byKey[key]; exists {
+			if existing != value {
+				return nil, fmt.Errorf(
+					"%w: duplicate conflicting tag filter for key %q (%q vs %q)",
+					ErrInvalidQuery, key, existing, value,
+				)
+			}
+			continue
+		}
+		byKey[key] = value
+	}
+	normalized := make([]TraceTagFilter, 0, len(byKey))
+	for key, value := range byKey {
+		normalized = append(normalized, TraceTagFilter{
+			Key:   key,
+			Value: value,
+		})
+	}
+	slices.SortFunc(normalized, func(left, right TraceTagFilter) int {
+		return cmp.Compare(left.Key, right.Key)
+	})
+	return normalized, nil
 }
 
 // TraceSummary aggregates all retained transactions for a single distributed trace.
