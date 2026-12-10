@@ -226,6 +226,8 @@ struct LogTailStoreTests {
 
         await sleepGate1.open()
         await attempt2Channel.waitUntilConnected()
+        #expect(store.streamState == .connected)
+        #expect(!store.isReconnecting)
         attempt2Channel.finish()
         await LogTailTestSupport.waitUntil { store.streamState == .reconnecting(attempt: 2, nextRetryDelay: 2.0) }
         #expect(store.records.map(\.recordID) == [2, 1])

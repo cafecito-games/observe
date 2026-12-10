@@ -11,6 +11,7 @@ import SwiftUI
 public struct LogsView: View {
     private static let topAnchorID = "logs-live-top-anchor"
 
+    @Environment(\.scenePhase) private var scenePhase
     @Bindable private var store: LogTailStore
     private let context: ObserveShellContext
     private let title: String
@@ -69,11 +70,15 @@ public struct LogsView: View {
                 timeRangeMenu
             }
         }
-        .task {
-            store.start()
+        .onAppear {
+            store.handleScenePhaseChange(scenePhase)
+            store.onAppear()
         }
         .onDisappear {
-            store.stop()
+            store.onDisappear()
+        }
+        .onChange(of: scenePhase) { _, newPhase in
+            store.handleScenePhaseChange(newPhase)
         }
         .onChange(of: context.timeRange) { _, newRange in
             if !store.isScoped {
