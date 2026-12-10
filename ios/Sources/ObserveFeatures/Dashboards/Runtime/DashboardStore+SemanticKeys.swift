@@ -1,0 +1,190 @@
+// Copyright (c) 2026 Cafecito Games LLC
+// SPDX-License-Identifier: MIT
+
+import Foundation
+import ObserveKit
+
+extension DashboardStore {
+    /// Window-invariant semantic identity of a canonical request used to determine whether a
+    /// widget's last-good value remains valid across periodic refreshes vs control/revision changes.
+    internal enum SemanticRequestKey: Hashable, Sendable {
+        case metric(
+            project: String?,
+            name: String,
+            windowSignature: SemanticWindowSignature,
+            step: TimeInterval,
+            aggregations: [MetricAggregation],
+            whereFilters: [DashboardCanonicalFilter],
+            groupBy: [String],
+            top: Int?
+        )
+        case log(
+            project: String?,
+            windowSignature: SemanticWindowSignature,
+            search: String?,
+            levels: [LogLevel],
+            service: String?,
+            serverID: String?,
+            environment: String?,
+            release: String?,
+            traceID: String?,
+            attributes: [DashboardCanonicalFilter],
+            limit: Int?
+        )
+        case logStream(CanonicalLogStreamRequest)
+        case issues(CanonicalIssueRequest)
+        case alerts(CanonicalAlertRequest)
+        case transactions(
+            project: String?,
+            windowSignature: SemanticWindowSignature,
+            operation: String?,
+            name: String?,
+            service: String?,
+            minimumDurationMilliseconds: Double?,
+            limit: Int?
+        )
+        case sessions(
+            project: String?,
+            windowSignature: SemanticWindowSignature,
+            release: String?,
+            environment: String?
+        )
+    }
+
+    internal enum SemanticWindowSignature: Hashable, Sendable {
+        case relative(TimeInterval)
+        case absolute(from: Date, to: Date)
+    }
+
+    internal struct WidgetSemanticSignature: Hashable, Sendable {
+        let kind: DashboardWidgetKind
+        let primary: SemanticRequestKey
+        let previousWindow: SemanticRequestKey?
+        let alertFilter: DashboardAlertFilter?
+        let issueProjection: DashboardIssueProjection?
+        let logBucketStep: TimeInterval?
+    }
+
+    internal struct LastGoodWidgetRecord: Sendable {
+        let signature: WidgetSemanticSignature
+        let data: DashboardWidgetData
+        let lastSucceededAt: Date
+    }
+
+    internal func partitionStreamRequests(
+        in currentPlan: DashboardQueryPlan
+    ) -> (allowed: [CanonicalLogStreamRequest], excess: Set<CanonicalLogStreamRequest>) {
+        var orderedStreams: [CanonicalLogStreamRequest] = []
+        for key in currentPlan.streamRequests {
+            if case .logStream(let request) = key {
+                orderedStreams.append(request)
+            }
+        }
+        let allowed = Array(orderedStreams.prefix(DashboardStore.maxActiveLogStreams))
+        let excess = Set(orderedStreams.dropFirst(DashboardStore.maxActiveLogStreams))
+        return (allowed: allowed, excess: excess)
+    }
+
+    internal func makeWidgetSignature(
+        widgetPlan: DashboardWidgetPlan,
+        execution: DashboardWidgetExecution,
+        in currentPlan: DashboardQueryPlan
+    ) -> WidgetSemanticSignature {
+        WidgetSemanticSignature(
+            kind: widgetPlan.kind,
+            primary: semanticKey(for: execution.primaryRequest, in: currentPlan),
+            previousWindow: execution.previousWindowRequest.map {
+                semanticKey(for: $0, in: currentPlan)
+            },
+            alertFilter: execution.alertFilter,
+            issueProjection: execution.issueProjection,
+            logBucketStep: execution.logBucketStep
+        )
+    }
+
+    private func semanticKey(
+        for key: DashboardRequestKey,
+        in currentPlan: DashboardQueryPlan
+    ) -> SemanticRequestKey {
+        switch key {
+        case .metric(let request):
+            return .metric(
+                project: request.project,
+                name: request.name,
+                windowSignature: semanticWindow(for: request.window, in: currentPlan),
+                step: request.step,
+                aggregations: request.aggregations,
+                whereFilters: request.whereFilters,
+                groupBy: request.groupBy,
+                top: request.top
+            )
+        case .log(let request):
+            return .log(
+                project: request.project,
+                windowSignature: semanticWindow(for: request.window, in: currentPlan),
+                search: request.search,
+                levels: request.levels,
+                service: request.service,
+                serverID: request.serverID,
+                environment: request.environment,
+                release: request.release,
+                traceID: request.traceID,
+                attributes: request.attributes,
+                limit: request.limit
+            )
+        case .logStream(let request):
+            return .logStream(request)
+        case .issues(let request):
+            return .issues(request)
+        case .alerts(let request):
+            return .alerts(request)
+        case .transactions(let request):
+            return .transactions(
+                project: request.project,
+                windowSignature: semanticWindow(for: request.window, in: currentPlan),
+                operation: request.operation,
+                name: request.name,
+                service: request.service,
+                minimumDurationMilliseconds: request.minimumDurationMilliseconds,
+                limit: request.limit
+            )
+        case .sessions(let request):
+            return .sessions(
+                project: request.project,
+                windowSignature: semanticWindow(for: request.window, in: currentPlan),
+                release: request.release,
+                environment: request.environment
+            )
+        }
+    }
+
+    private func semanticWindow(
+        for window: DashboardAbsoluteWindow,
+        in currentPlan: DashboardQueryPlan
+    ) -> SemanticWindowSignature {
+        if case .absolute(let from, let to) = currentPlan.resolvedRange {
+            let matchesCurrent = window.from == from && window.to == to
+            let previous = DashboardAbsoluteWindow(from: from, to: to).previousWindow
+            let matchesPrevious = window.from == previous.from && window.to == previous.to
+            if matchesCurrent || matchesPrevious {
+                return .absolute(from: window.from, to: window.to)
+            }
+        }
+        return .relative(window.duration)
+    }
+
+    internal func pruneInactiveIssueSparklines() {
+        var activeGroupIDs: Set<String> = []
+        for runtimeState in widgetStates.values {
+            guard case .executable(let executionState) = runtimeState else {
+                continue
+            }
+            if case .loaded(.issues(let issues, _)) = executionState.loadState {
+                for issue in issues {
+                    activeGroupIDs.insert(issue.groupID)
+                }
+            }
+        }
+        issueSparklines = issueSparklines.filter { activeGroupIDs.contains($0.key) }
+    }
+}
