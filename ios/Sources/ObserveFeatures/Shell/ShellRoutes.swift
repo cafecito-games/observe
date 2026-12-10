@@ -50,9 +50,16 @@ public struct LogScope: Hashable, Sendable {
     }
 }
 
-/// Typed navigation destinations inside the **Now** tab stack.
-public enum NowRoute: Hashable, Sendable {
+/// Typed navigation destinations inside the **Dashboards** stack.
+public enum DashboardRoute: Hashable, Sendable {
+    case board(DashboardCatalogID)
     case alertDetail(ruleID: String, timeRange: TimeRange)
+}
+
+/// Unified selection identity for the regular-width iPad two-section sidebar (`DASHBOARDS` and `EXPLORE`).
+public enum ObserveSidebarSelection: Hashable, Sendable {
+    case dashboard(DashboardCatalogID)
+    case explore(ObserveTab)
 }
 
 /// Typed navigation destinations inside the **Issues** tab stack.

@@ -47,6 +47,9 @@ public struct ObserveRootView: View {
         modelContainer: ModelContainer? = nil,
         credentialStore: any CredentialStore = ObserveKeychainStore(),
         serviceSessionFactory: any ObserveServiceSessionFactory = LiveObserveServiceSessionFactory(),
+        localDashboardRepositoryProvider: @escaping @MainActor () throws -> any LocalDashboardRepository = {
+            try SwiftDataLocalDashboardRepository.openSharedPersistent()
+        },
         enrollmentClientFactory: any EnrollmentClientFactory = LiveEnrollmentClientFactory(),
         cameraAuthorizationProvider: any CameraAuthorizationProviding = SystemCameraAuthorizationProvider(),
         pushNotificationCenter: any PushNotificationCenterProviding = SystemPushNotificationCenterProvider(),
@@ -84,6 +87,7 @@ public struct ObserveRootView: View {
             let store = ObserveAppShellStore(
                 profileStore: profileStore,
                 serviceSessionFactory: serviceSessionFactory,
+                localDashboardRepositoryProvider: localDashboardRepositoryProvider,
                 enrollmentClientFactory: enrollmentClientFactory,
                 cameraAuthorizationProvider: cameraAuthorizationProvider,
                 pushNotificationCenter: pushNotificationCenter,

@@ -5,9 +5,11 @@ import SwiftUI
 
 /// Adaptive top-level navigation container mode selected from the horizontal size class.
 public enum ObserveShellLayoutMode: Sendable, Hashable {
-    /// Compact widths (iPhone, narrow iPad Slide Over): five-tab `TabView`, each with its own `NavigationStack`.
+    /// Compact widths (iPhone, narrow iPad Slide Over): five-tab `TabView` (Dashboards, Issues,
+    /// Logs, Metrics, Traces), each with its own `NavigationStack`.
     case compactTabs
-    /// Regular widths (iPad): `NavigationSplitView` sidebar listing the five tabs with the active stack in detail.
+    /// Regular widths (iPad): `NavigationSplitView` sidebar with `DASHBOARDS` catalog rows above
+    /// `EXPLORE` destinations (Issues, Logs, Metrics, Traces) and the active stack in detail.
     case regularSplitView
 
     /// Resolves the shell layout mode for the given horizontal size class (iPhone-first when unspecified).

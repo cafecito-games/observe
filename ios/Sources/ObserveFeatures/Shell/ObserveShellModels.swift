@@ -92,6 +92,7 @@ public struct ObserveShellContext {
     public let router: AppRouter
     public let activeServer: ServerProfileSnapshot
     public let services: ObserveServiceContainer
+    public let dashboardSession: DashboardSessionController
 
     public var timeRange: TimeRange {
         shellStore.selectedTimeRange

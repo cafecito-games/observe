@@ -14,8 +14,10 @@ public enum ObserveShellPreferencesKeys: Sendable {
 /// `UserDefaults` suite so state restores cleanly across launches and tests stay isolated.
 @MainActor
 public final class ObserveShellPreferencesStore {
-    public static let defaultTab: ObserveTab = .now
+    public static let defaultTab: ObserveTab = .dashboards
     public static let defaultTimeRange: TimeRange = .last1Hour
+    /// Legacy raw tab identifier persisted before the `Now` tab was folded into Dashboards.
+    public static let legacyNowTabRawValue = "now"
 
     private let userDefaults: UserDefaults
     private let encoder: JSONEncoder
@@ -27,12 +29,17 @@ public final class ObserveShellPreferencesStore {
         self.decoder = JSONDecoder()
     }
 
-    /// Loads the last-used tab from `UserDefaults`, falling back to ``defaultTab`` if unset or invalid.
+    /// Loads the last-used tab from `UserDefaults`, migrating legacy `"now"` to `.dashboards` and
+    /// falling back to ``defaultTab`` if unset or invalid. Safe to replay idempotently.
     public func loadLastSelectedTab() -> ObserveTab {
-        guard
-            let rawValue = userDefaults.string(forKey: ObserveShellPreferencesKeys.lastSelectedTab),
-            let tab = ObserveTab(rawValue: rawValue)
-        else {
+        guard let rawValue = userDefaults.string(forKey: ObserveShellPreferencesKeys.lastSelectedTab) else {
+            return Self.defaultTab
+        }
+        if rawValue == Self.legacyNowTabRawValue {
+            saveLastSelectedTab(.dashboards)
+            return .dashboards
+        }
+        guard let tab = ObserveTab(rawValue: rawValue) else {
             return Self.defaultTab
         }
         return tab

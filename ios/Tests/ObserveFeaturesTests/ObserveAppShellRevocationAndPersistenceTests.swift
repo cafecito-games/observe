@@ -139,7 +139,8 @@ struct ObserveShellRevocationPersistenceTests {
         )
 
         let firstLaunch = harness.makeShellStore()
-        #expect(firstLaunch.router.selectedTab == .now)
+        #expect(firstLaunch.router.selectedTab == .dashboards)
+        #expect(firstLaunch.router.selectedDashboardID == .builtInOnCall)
         #expect(firstLaunch.selectedTimeRange == .last1Hour)
 
         firstLaunch.router.selectedTab = .metrics
@@ -168,8 +169,18 @@ struct ObserveShellRevocationPersistenceTests {
         harness.userDefaults.set("not-a-tab", forKey: ObserveShellPreferencesKeys.lastSelectedTab)
         harness.userDefaults.set(Data([0xFF, 0x00]), forKey: ObserveShellPreferencesKeys.lastTimeRange)
         let corruptedLaunch = harness.makeShellStore()
-        #expect(corruptedLaunch.router.selectedTab == .now)
+        #expect(corruptedLaunch.router.selectedTab == .dashboards)
         #expect(corruptedLaunch.selectedTimeRange == .last1Hour)
+
+        // Legacy persisted "now" value migrates idempotently to ".dashboards".
+        harness.userDefaults.set("now", forKey: ObserveShellPreferencesKeys.lastSelectedTab)
+        let migratedLaunch = harness.makeShellStore()
+        #expect(migratedLaunch.router.selectedTab == .dashboards)
+        #expect(
+            harness.userDefaults.string(forKey: ObserveShellPreferencesKeys.lastSelectedTab) == "dashboards"
+        )
+        let replayedLaunch = harness.makeShellStore()
+        #expect(replayedLaunch.router.selectedTab == .dashboards)
     }
 
     @Test("Constructs main shell, server switcher, and all tab and route destination views on MainActor")
@@ -197,7 +208,8 @@ struct ObserveShellRevocationPersistenceTests {
         #expect(String(describing: type(of: shellView)) == "ObserveMainShellView")
         #expect(String(describing: type(of: switcherView)) == "ObserveServerSwitcherView")
 
-        _ = registry.makeNowRoot(context)
+        _ = registry.makeDashboardsCatalogRoot(context)
+        _ = registry.makeDashboardViewer(.builtInOnCall, context)
         _ = registry.makeAlertDetail("api.latency.p99", .last1Hour, context)
         _ = registry.makeIssuesRoot(context)
         _ = registry.makeIssueDetail("grp-1", .last6Hours, context)

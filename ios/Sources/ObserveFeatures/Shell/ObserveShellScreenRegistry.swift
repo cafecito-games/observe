@@ -6,13 +6,16 @@ import SwiftUI
 
 /// Modular plug-in registry mapping every tab root and typed route destination to a SwiftUI view.
 ///
-/// Defaults to the five dedicated placeholder screen files (`NowTabPlaceholderView`,
-/// `IssuesTabPlaceholderView`, `LogsTabPlaceholderView`, `MetricsTabPlaceholderView`,
-/// `TracesTabPlaceholderView`) so parallel feature PRs can replace each screen independently
-/// and tests or previews can inject custom views without modifying production shell code.
+/// Defaults to live dashboard catalog/viewer hosts alongside the four exploration screens
+/// (`IssuesTabPlaceholderView`, `LogsTabPlaceholderView`, `MetricsTabPlaceholderView`,
+/// `TracesTabPlaceholderView`) so feature modules, widget renderer registries, Glance mode hooks,
+/// tests, and previews can plug in independently without modifying production shell code.
 @MainActor
 public struct ObserveShellScreenRegistry {
-    public let makeNowRoot: @MainActor (ObserveShellContext) -> AnyView
+    public let dashboardRendererRegistry: DashboardWidgetRendererRegistry
+    public let onEnterGlance: (@MainActor (DashboardStore, ObserveShellContext) -> Void)?
+    public let makeDashboardsCatalogRoot: @MainActor (ObserveShellContext) -> AnyView
+    public let makeDashboardViewer: @MainActor (DashboardCatalogID, ObserveShellContext) -> AnyView
     public let makeAlertDetail: @MainActor (String, TimeRange, ObserveShellContext) -> AnyView
     public let makeIssuesRoot: @MainActor (ObserveShellContext) -> AnyView
     public let makeIssueDetail: @MainActor (String, TimeRange, ObserveShellContext) -> AnyView
@@ -24,7 +27,11 @@ public struct ObserveShellScreenRegistry {
     public let makeTraceDetail: @MainActor (String, TimeRange, ObserveShellContext) -> AnyView
 
     public init(
-        makeNowRoot: @escaping @MainActor (ObserveShellContext) -> AnyView = Self.defaultNowRoot,
+        dashboardRendererRegistry: DashboardWidgetRendererRegistry = .empty,
+        onEnterGlance: (@MainActor (DashboardStore, ObserveShellContext) -> Void)? = nil,
+        makeDashboardsCatalogRoot: @escaping @MainActor (ObserveShellContext) -> AnyView =
+            Self.defaultDashboardsCatalogRoot,
+        makeDashboardViewer: (@MainActor (DashboardCatalogID, ObserveShellContext) -> AnyView)? = nil,
         makeAlertDetail: @escaping @MainActor (String, TimeRange, ObserveShellContext) -> AnyView =
             Self.defaultAlertDetail,
         makeIssuesRoot: @escaping @MainActor (ObserveShellContext) -> AnyView = Self.defaultIssuesRoot,
@@ -39,7 +46,19 @@ public struct ObserveShellScreenRegistry {
         makeTraceDetail: @escaping @MainActor (String, TimeRange, ObserveShellContext) -> AnyView =
             Self.defaultTraceDetail
     ) {
-        self.makeNowRoot = makeNowRoot
+        self.dashboardRendererRegistry = dashboardRendererRegistry
+        self.onEnterGlance = onEnterGlance
+        self.makeDashboardsCatalogRoot = makeDashboardsCatalogRoot
+        self.makeDashboardViewer =
+            makeDashboardViewer
+            ?? { boardID, context in
+                Self.defaultDashboardViewer(
+                    boardID: boardID,
+                    context: context,
+                    rendererRegistry: dashboardRendererRegistry,
+                    onEnterGlance: onEnterGlance
+                )
+            }
         self.makeAlertDetail = makeAlertDetail
         self.makeIssuesRoot = makeIssuesRoot
         self.makeIssueDetail = makeIssueDetail
@@ -51,13 +70,37 @@ public struct ObserveShellScreenRegistry {
         self.makeTraceDetail = makeTraceDetail
     }
 
-    /// Default screen registry backed by the per-tab placeholder views.
+    /// Default screen registry wiring the dashboard catalog/viewer shell and exploration screens.
     public static var `default`: ObserveShellScreenRegistry {
         ObserveShellScreenRegistry()
     }
 
-    public static func defaultNowRoot(_ context: ObserveShellContext) -> AnyView {
-        AnyView(NowTabPlaceholderView(context: context))
+    public static func defaultDashboardsCatalogRoot(_ context: ObserveShellContext) -> AnyView {
+        AnyView(DashboardCatalogListView(context: context))
+    }
+
+    public static func defaultDashboardViewer(
+        boardID: DashboardCatalogID,
+        context: ObserveShellContext,
+        rendererRegistry: DashboardWidgetRendererRegistry = .empty,
+        onEnterGlance: (@MainActor (DashboardStore, ObserveShellContext) -> Void)? = nil
+    ) -> AnyView {
+        let glanceHandler: (@MainActor (DashboardStore) -> Void)?
+        if let onEnterGlance {
+            glanceHandler = { store in
+                onEnterGlance(store, context)
+            }
+        } else {
+            glanceHandler = nil
+        }
+        return AnyView(
+            DashboardBoardHostView(
+                boardID: boardID,
+                context: context,
+                rendererRegistry: rendererRegistry,
+                onEnterGlance: glanceHandler
+            )
+        )
     }
 
     public static func defaultAlertDetail(

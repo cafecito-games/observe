@@ -15,6 +15,7 @@ public final class ObserveAppShellStore {
     public internal(set) var enrolledProfiles: [ServerProfileSnapshot]
     public internal(set) var activeServer: ServerProfileSnapshot?
     public internal(set) var activeSession: ObserveServiceSession?
+    public internal(set) var dashboardSession: DashboardSessionController?
     public internal(set) var serverSessionToken: UUID
     public internal(set) var enrollmentPresentationID: UUID
     public internal(set) var pendingDeepLinkEnrollment: PendingEnrollmentDeepLink?
@@ -35,6 +36,8 @@ public final class ObserveAppShellStore {
     internal let profileStore: ServerProfileStore
     @ObservationIgnored
     internal let serviceSessionFactory: any ObserveServiceSessionFactory
+    @ObservationIgnored
+    internal let localDashboardRepositoryProvider: @MainActor () throws -> any LocalDashboardRepository
     @ObservationIgnored
     private let enrollmentClientFactory: any EnrollmentClientFactory
     @ObservationIgnored
@@ -57,6 +60,9 @@ public final class ObserveAppShellStore {
     public init(
         profileStore: ServerProfileStore,
         serviceSessionFactory: any ObserveServiceSessionFactory = LiveObserveServiceSessionFactory(),
+        localDashboardRepositoryProvider: @escaping @MainActor () throws -> any LocalDashboardRepository = {
+            try SwiftDataLocalDashboardRepository.openSharedPersistent()
+        },
         enrollmentClientFactory: any EnrollmentClientFactory = LiveEnrollmentClientFactory(),
         cameraAuthorizationProvider: any CameraAuthorizationProviding = SystemCameraAuthorizationProvider(),
         gitHubWebAuthSessionPerformer: any GitHubWebAuthSessionPerforming = SystemGitHubWebAuthSessionPerformer(),
@@ -78,6 +84,7 @@ public final class ObserveAppShellStore {
 
         self.profileStore = profileStore
         self.serviceSessionFactory = serviceSessionFactory
+        self.localDashboardRepositoryProvider = localDashboardRepositoryProvider
         self.enrollmentClientFactory = enrollmentClientFactory
         self.cameraAuthorizationProvider = cameraAuthorizationProvider
         self.gitHubWebAuthSessionPerformer = gitHubWebAuthSessionPerformer
@@ -89,6 +96,7 @@ public final class ObserveAppShellStore {
         self.enrolledProfiles = []
         self.activeServer = nil
         self.activeSession = nil
+        self.dashboardSession = nil
         self.serverSessionToken = UUID()
         self.enrollmentPresentationID = UUID()
         self.canCancelRootEnrollment = false
@@ -99,7 +107,7 @@ public final class ObserveAppShellStore {
         }
 
         // Resolve the launch route and any buffered cold-launch push notification synchronously
-        // so the very first render lands directly on Alert Detail with zero flash of Now.
+        // so the very first render lands directly on Alert Detail with zero flash of Dashboards.
         let launchNotification = pushBridge.consumeBufferedLaunchNotification()
         resolveInitialLaunchState(launchNotification: launchNotification)
         bindPushInfrastructure()
@@ -150,14 +158,15 @@ public final class ObserveAppShellStore {
 
     /// Builds the dependency context passed into each tab root and typed route destination.
     public func makeShellContext() -> ObserveShellContext? {
-        guard let activeServer, let services = activeServices else {
+        guard let activeServer, let services = activeServices, let dashboardSession else {
             return nil
         }
         return ObserveShellContext(
             shellStore: self,
             router: router,
             activeServer: activeServer,
-            services: services
+            services: services,
+            dashboardSession: dashboardSession
         )
     }
 
@@ -277,9 +286,12 @@ public final class ObserveAppShellStore {
 
     internal func transitionToEnrollment(notice: ObserveEnrollmentNotice?) async {
         let previousSession = activeSession
+        let previousDashboardSession = dashboardSession
 
+        previousDashboardSession?.dispose()
         activeServer = nil
         activeSession = nil
+        dashboardSession = nil
         pendingDeepLinkEnrollment = nil
         isPresentingAddServerSheet = false
         isPresentingGitHubSettings = false
@@ -293,95 +305,5 @@ public final class ObserveAppShellStore {
         if let previousSession {
             await previousSession.invalidate()
         }
-    }
-}
-
-extension ObserveAppShellStore {
-    internal func resolveInitialLaunchState(launchNotification: AlertPushNotification?) {
-        let snapshots = (try? profileStore.fetchSnapshots()) ?? []
-        enrolledProfiles = snapshots
-        updateCanCancelRootEnrollment()
-
-        let matchedProfile = launchNotification.flatMap { matchingProfile(for: $0, in: snapshots) }
-        guard let selected = matchedProfile ?? snapshots.first(where: { $0.isActive }) ?? snapshots.last else {
-            activeServer = nil
-            activeSession = nil
-            pendingEnrollmentNotification = launchNotification
-            rootRoute = .enrollment(notice: nil)
-            return
-        }
-
-        guard let credentials = try? profileStore.loadCredentials(forProfileID: selected.id) else {
-            activeServer = nil
-            activeSession = nil
-            pendingEnrollmentNotification = launchNotification
-            rootRoute = .enrollment(
-                notice: .credentialsMissing(
-                    serverName: selected.displayName,
-                    serverURL: selected.baseURL
-                )
-            )
-            return
-        }
-
-        var resolvedSelected = selected
-        if !selected.isActive {
-            try? profileStore.selectActiveProfile(id: selected.id)
-            if let refreshed = try? profileStore.fetchSnapshots() {
-                enrolledProfiles = refreshed
-                resolvedSelected = refreshed.first(where: { $0.id == selected.id }) ?? selected
-            }
-        }
-
-        let session = serviceSessionFactory.makeSession(for: resolvedSelected, credentials: credentials)
-        activeServer = resolvedSelected
-        activeSession = session
-        rootRoute = .mainShell(activeServerID: resolvedSelected.id)
-
-        if let launchNotification {
-            pendingAlertForceRefreshRuleID = launchNotification.ruleID
-            pushAlertRefreshRuleID = launchNotification.ruleID
-            if enrolledProfiles.count > 1 && matchedProfile == nil {
-                pendingColdLaunchDisambiguation = launchNotification
-            }
-            router.openAlertDetail(
-                ruleID: launchNotification.ruleID,
-                timeRange: launchNotification.timeRange,
-                replacingStack: true
-            )
-        }
-    }
-
-    internal func activateServerSession(
-        for profile: ServerProfileSnapshot,
-        credentials: ServerCredentials,
-        profiles: [ServerProfileSnapshot]
-    ) async {
-        let previousSession = activeSession
-        let newSession = serviceSessionFactory.makeSession(for: profile, credentials: credentials)
-
-        enrolledProfiles = profiles
-        activeServer = profile
-        activeSession = newSession
-        isPresentingGitHubSettings = false
-        filedGitHubLinksByGroupID = [:]
-        router.resetAllStacks()
-        serverSessionToken = UUID()
-        updateCanCancelRootEnrollment()
-        rootRoute = .mainShell(activeServerID: profile.id)
-
-        if let previousSession {
-            await previousSession.invalidate()
-        }
-    }
-
-    internal func isCurrentlyActiveMainShell(for serverID: String) -> Bool {
-        guard activeServer?.id == serverID, activeSession != nil else {
-            return false
-        }
-        if case .mainShell(let currentID) = rootRoute {
-            return currentID == serverID
-        }
-        return false
     }
 }

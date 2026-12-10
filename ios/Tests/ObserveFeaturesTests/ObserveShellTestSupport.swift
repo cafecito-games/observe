@@ -16,6 +16,7 @@ internal final class ShellTestHarness {
     let credentialStore: InMemoryCredentialStore
     let profileStore: ServerProfileStore
     let sessionFactory: RecordingServiceSessionFactory
+    let localDashboardRepository: InMemoryLocalDashboardRepository
     let userDefaults: UserDefaults
     private let suiteName: String
 
@@ -27,6 +28,7 @@ internal final class ShellTestHarness {
             credentialStore: credentialStore
         )
         self.sessionFactory = RecordingServiceSessionFactory()
+        self.localDashboardRepository = InMemoryLocalDashboardRepository()
         self.suiteName = "games.cafecito.platform.observe.tests.\(UUID().uuidString)"
         self.userDefaults = UserDefaults(suiteName: suiteName)!
     }
@@ -61,9 +63,11 @@ internal final class ShellTestHarness {
     }
 
     func makeShellStore() -> ObserveAppShellStore {
-        ObserveAppShellStore(
+        let repository = localDashboardRepository
+        return ObserveAppShellStore(
             profileStore: profileStore,
             serviceSessionFactory: sessionFactory,
+            localDashboardRepositoryProvider: { repository },
             enrollmentClientFactory: FakeEnrollmentClientFactory(service: FakeEnrollmentService.empty()),
             cameraAuthorizationProvider: EnrollmentStubCameraProvider(initialStatus: .denied),
             pushNotificationCenter: FakePushNotificationCenter(initialStatus: .notDetermined),

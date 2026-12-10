@@ -302,6 +302,7 @@ extension EnrollmentDeepLinkTests {
         ObserveAppShellStore(
             profileStore: harness.profileStore,
             serviceSessionFactory: harness.sessionFactory,
+            localDashboardRepositoryProvider: { harness.localDashboardRepository },
             enrollmentClientFactory: FakeEnrollmentClientFactory(service: enrollmentService),
             cameraAuthorizationProvider: cameraProvider,
             pushNotificationCenter: FakePushNotificationCenter(initialStatus: .notDetermined),

@@ -8,11 +8,13 @@ import Testing
 
 @Suite("AppRouter & Typed Navigation")
 struct AppRouterTests {
-    @Test("Five tabs match mockup order with distinct titles and SF Symbols")
+    @Test("Five compact tabs replace Now with Dashboards and expose four Explore destinations")
     func tabMetadataMatchesMockups() {
         let tabs = ObserveTab.allCases
-        #expect(tabs == [.now, .issues, .logs, .metrics, .traces])
-        #expect(tabs.map(\.title) == ["Now", "Issues", "Logs", "Metrics", "Traces"])
+        #expect(tabs == [.dashboards, .issues, .logs, .metrics, .traces])
+        #expect(tabs.map(\.title) == ["Dashboards", "Issues", "Logs", "Metrics", "Traces"])
+        #expect(ObserveTab.dashboards.systemImage == "rectangle.grid.2x2")
+        #expect(ObserveTab.exploreTabs == [.issues, .logs, .metrics, .traces])
 
         let symbols = tabs.map(\.systemImage)
         #expect(Set(symbols).count == tabs.count)
@@ -24,6 +26,9 @@ struct AppRouterTests {
     @MainActor
     func perTabStacksArePreservedAcrossTabSwitches() {
         let router = AppRouter()
+        #expect(router.selectedTab == .dashboards)
+        #expect(router.selectedDashboardID == .builtInOnCall)
+
         let logScope = LogScope(
             timeRange: .last1Hour,
             query: "timeout",
@@ -42,15 +47,15 @@ struct AppRouterTests {
         router.openTrace(traceID: "trace-abc", timeRange: .last15Minutes)
 
         // Switch tabs repeatedly without altering pushed paths.
-        router.selectedTab = .now
+        router.selectedTab = .dashboards
         router.selectedTab = .logs
         router.selectedTab = .issues
         router.selectedTab = .metrics
         router.selectedTab = .traces
-        router.selectedTab = .now
+        router.selectedTab = .dashboards
 
-        #expect(router.selectedTab == .now)
-        #expect(router.nowPath == [.alertDetail(ruleID: "api.latency.p99", timeRange: .last1Hour)])
+        #expect(router.selectedTab == .dashboards)
+        #expect(router.dashboardsPath == [.alertDetail(ruleID: "api.latency.p99", timeRange: .last1Hour)])
         #expect(router.issuesPath == [.issueDetail(groupID: "grp-1", timeRange: .last6Hours)])
         #expect(router.logsPath == [.scoped(logScope)])
         #expect(router.metricsPath == [.query(metricName: "api.latency", timeRange: .last24Hours)])
@@ -66,10 +71,21 @@ struct AppRouterTests {
     @MainActor
     func routeValueNavigationReachesAllDestinations() {
         let router = AppRouter()
+        let publishedBoard = DashboardCatalogID(source: .published, stableID: "checkout-health")
+
+        router.openDashboard(publishedBoard)
+        #expect(router.selectedTab == .dashboards)
+        #expect(router.selectedDashboardID == publishedBoard)
+        #expect(router.dashboardsPath == [.board(publishedBoard)])
 
         router.openAlertDetail(ruleID: "rule-42", timeRange: .last15Minutes)
-        #expect(router.selectedTab == .now)
-        #expect(router.nowPath == [.alertDetail(ruleID: "rule-42", timeRange: .last15Minutes)])
+        #expect(router.selectedTab == .dashboards)
+        #expect(
+            router.dashboardsPath == [
+                .board(publishedBoard),
+                .alertDetail(ruleID: "rule-42", timeRange: .last15Minutes),
+            ]
+        )
 
         router.openIssueDetail(groupID: "issue-99", timeRange: .last1Hour)
         #expect(router.selectedTab == .issues)
@@ -115,27 +131,29 @@ struct AppRouterTests {
 
         router.openAlertDetail(ruleID: "rule-1", timeRange: .last1Hour)
         router.openAlertDetail(ruleID: "rule-1", timeRange: .last1Hour)
-        #expect(router.nowPath.count == 1)
+        #expect(router.dashboardsPath.count == 1)
 
         router.openAlertDetail(ruleID: "rule-2", timeRange: .last1Hour)
-        #expect(router.nowPath.count == 2)
+        #expect(router.dashboardsPath.count == 2)
 
         router.openAlertDetail(ruleID: "rule-deep-link", timeRange: .last15Minutes, replacingStack: true)
-        #expect(router.nowPath == [.alertDetail(ruleID: "rule-deep-link", timeRange: .last15Minutes)])
+        #expect(router.dashboardsPath == [.alertDetail(ruleID: "rule-deep-link", timeRange: .last15Minutes)])
 
-        router.resetStack(for: .now)
-        #expect(router.nowPath.isEmpty)
+        router.resetStack(for: .dashboards)
+        #expect(router.dashboardsPath.isEmpty)
         #expect(!router.hasAnyPushedRoutes)
     }
 
-    @Test("resetAllStacks clears all five stacks at once and notifies tab selection changes")
+    @Test("resetAllStacks clears all five stacks, resets selected board to On call, and notifies tab changes")
     @MainActor
     func resetAllStacksAndSelectionNotification() {
         var observedTabs: [ObserveTab] = []
-        let router = AppRouter(selectedTab: .now) { tab in
+        let router = AppRouter(selectedTab: .dashboards) { tab in
             observedTabs.append(tab)
         }
 
+        let localBoard = DashboardCatalogID(source: .local, stableID: "local-board-1")
+        router.openDashboard(localBoard)
         router.openAlertDetail(ruleID: "r1", timeRange: .last1Hour)
         router.openIssueDetail(groupID: "g1", timeRange: .last1Hour)
         router.openScopedLogs(LogScope(timeRange: .last1Hour))
@@ -148,6 +166,7 @@ struct AppRouterTests {
 
         router.resetAllStacks()
         #expect(!router.hasAnyPushedRoutes)
+        #expect(router.selectedDashboardID == .builtInOnCall)
         for tab in ObserveTab.allCases {
             #expect(router.stackDepth(for: tab) == 0)
         }

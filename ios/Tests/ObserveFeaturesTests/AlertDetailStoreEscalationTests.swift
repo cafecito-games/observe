@@ -52,8 +52,8 @@ struct AlertDetailStoreEscalationTests {
         let pendingItem = try #require(nowStore.pendingRules.first)
         nowStore.selectRule(pendingItem)
 
-        guard case .alertDetail(let routedRuleID, let routedRange) = router.nowPath.last else {
-            Issue.record("Expected alertDetail route on Now path")
+        guard case .alertDetail(let routedRuleID, let routedRange) = router.dashboardsPath.last else {
+            Issue.record("Expected alertDetail route on Dashboards path")
             return
         }
 
