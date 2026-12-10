@@ -948,32 +948,73 @@ func (s *Store) writeDayItems(
 	}
 
 	if len(transactions) > 0 {
-		stmt, prepErr := tx.Prepare(`
-			INSERT OR REPLACE INTO transactions (
-				event_id, trace_id, span_id, ts_ns, project_id, name, op, status, duration_ms,
-				service, server_id, environment, release, span_count, tags_json, payload_zstd
-			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-		`)
-		if prepErr != nil {
-			return prepErr
+		type preparedTransaction struct {
+			record       model.TransactionRecord
+			endNS        int64
+			tagsJSON     string
+			compressed   []byte
+			contribution transactionContribution
 		}
+		prepared := make([]preparedTransaction, 0, len(transactions))
 		for _, txRec := range transactions {
+			endNS, tsErr := timeToSafeUnixNano(txRec.Timestamp)
+			if tsErr != nil {
+				return corruptTransactionError(day, txRec.EventID, "invalid timestamp: %v", tsErr)
+			}
+			rawPayload := txRec.RawPayload
+			if len(rawPayload) == 0 {
+				rawPayload = []byte("{}")
+			}
+			contribution, deriveErr := deriveTransactionContribution(transactionContributionInput{
+				PartitionDay: day,
+				EventID:      txRec.EventID,
+				EndNS:        endNS,
+				DurationMs:   txRec.DurationMs,
+				RootStatus:   txRec.Status,
+				RootService:  txRec.Service,
+				RawPayload:   rawPayload,
+			})
+			if deriveErr != nil {
+				return deriveErr
+			}
 			tagsJSON := "{}"
 			if len(txRec.Tags) > 0 {
 				if encoded, mErr := json.Marshal(txRec.Tags); mErr == nil {
 					tagsJSON = string(encoded)
 				}
 			}
-			compressed, cErr := compressPayload(txRec.RawPayload)
+			compressed, cErr := compressPayload(rawPayload)
 			if cErr != nil {
-				_ = stmt.Close()
 				return fmt.Errorf("compress transaction payload: %w", cErr)
 			}
+			prepared = append(prepared, preparedTransaction{
+				record:       txRec,
+				endNS:        endNS,
+				tagsJSON:     tagsJSON,
+				compressed:   compressed,
+				contribution: contribution,
+			})
+		}
+
+		stmt, prepErr := tx.Prepare(`
+			INSERT OR REPLACE INTO transactions (
+				event_id, trace_id, span_id, ts_ns, project_id, name, op, status, duration_ms,
+				service, server_id, environment, release, span_count, tags_json, payload_zstd,
+				summary_version, start_ns, error_count, services_json
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		`)
+		if prepErr != nil {
+			return prepErr
+		}
+		for _, item := range prepared {
+			txRec := item.record
 			if _, execErr := stmt.Exec(
-				txRec.EventID, txRec.TraceID, txRec.SpanID, txRec.Timestamp.UTC().UnixNano(),
+				txRec.EventID, txRec.TraceID, txRec.SpanID, item.endNS,
 				txRec.ProjectID, txRec.Name, txRec.Op, txRec.Status, txRec.DurationMs,
 				txRec.Service, txRec.ServerID, txRec.Environment, txRec.Release,
-				txRec.SpanCount, tagsJSON, compressed,
+				txRec.SpanCount, item.tagsJSON, item.compressed,
+				item.contribution.Version(), item.contribution.StartNS(),
+				item.contribution.ErrorCount(), item.contribution.ServicesJSON(),
 			); execErr != nil {
 				_ = stmt.Close()
 				return fmt.Errorf("insert transaction: %w", execErr)
