@@ -118,3 +118,69 @@ profiles:
 	assert.Empty(t, stdout)
 	assert.Contains(t, stderr, "invalid profile name")
 }
+
+func TestExplicitURLDoesNotInheritDefaultProfileToken(t *testing.T) {
+	t.Setenv(envObserveURL, "")
+	t.Setenv(envObserveToken, "")
+	t.Setenv(envObserveAdminToken, "")
+	t.Setenv(envObserveProfile, "")
+	t.Setenv(envObserveDIFUploadToken, "")
+
+	configPath := filepath.Join(t.TempDir(), "config.yaml")
+	t.Setenv(envObserveConfigFile, configPath)
+	require.NoError(t, writeConnectionConfig(configPath, connectionConfig{
+		DefaultProfile: "prod",
+		Profiles: map[string]connectionProfile{
+			"prod": {
+				URL:   "https://prod.observe.invalid",
+				Token: "prod-secret-query-token",
+			},
+			"staging": {
+				URL:   "https://staging.observe.invalid",
+				Token: "staging-secret-query-token",
+			},
+		},
+	}))
+
+	var (
+		lastAuthHeader string
+		requestCount   int
+	)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requestCount++
+		lastAuthHeader = r.Header.Get("Authorization")
+		if lastAuthHeader == "" {
+			w.WriteHeader(http.StatusUnauthorized)
+			_, _ = w.Write([]byte(`{"detail":"unauthorized"}`))
+			return
+		}
+		writeJSONResp(w, client.ServerStats{EnvelopesAccepted: 7})
+	}))
+	defer srv.Close()
+
+	// Passing --url without --profile must never silently attach default_profile.Token.
+	code, stdout, stderr := execCLI(t, "stats", "--url", srv.URL, "--json")
+	assert.Equal(t, exitCodeFailure, code)
+	assert.Empty(t, stdout)
+	assert.Contains(t, stderr, "401")
+	assert.Equal(t, 1, requestCount)
+	assert.Empty(t, lastAuthHeader, "explicit --url without --profile must not send default profile token")
+
+	// Passing OBSERVE_URL without --profile must likewise not attach default_profile.Token.
+	lastAuthHeader = "sentinel"
+	t.Setenv(envObserveURL, srv.URL)
+	code, stdout, stderr = execCLI(t, "stats", "--json")
+	assert.Equal(t, exitCodeFailure, code)
+	assert.Empty(t, stdout)
+	assert.Contains(t, stderr, "401")
+	assert.Equal(t, 2, requestCount)
+	assert.Empty(t, lastAuthHeader, "OBSERVE_URL without --profile must not send default profile token")
+
+	// Explicit --profile combined with --url still uses that named profile's token.
+	t.Setenv(envObserveURL, "")
+	code, stdout, stderr = execCLI(t, "stats", "--profile", "staging", "--url", srv.URL, "--json")
+	require.Equal(t, exitCodeOK, code, "stderr=%s", stderr)
+	assert.Empty(t, stderr)
+	assert.Contains(t, stdout, `"envelopes_accepted": 7`)
+	assert.Equal(t, "Bearer staging-secret-query-token", lastAuthHeader)
+}

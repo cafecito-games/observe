@@ -185,7 +185,7 @@ func (app *cliApp) applyConnectionProfile() error {
 	if app.profileChosen && strings.TrimSpace(app.profile) == "" {
 		return usageError("profile name must not be empty")
 	}
-	if app.urlOverride && app.tokenOverride && !app.profileChosen {
+	if !app.profileChosen && app.urlOverride {
 		return nil
 	}
 

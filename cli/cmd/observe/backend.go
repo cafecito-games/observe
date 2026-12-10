@@ -6,6 +6,7 @@ package main
 import (
 	"context"
 	"io"
+	"os"
 	"strings"
 	"time"
 
@@ -92,6 +93,13 @@ func (app *cliApp) openBackendWithOptions(allowAdminTokenFallback, requireAuth, 
 		queryToken = adminToken
 	}
 	if requireAuth && queryToken == "" {
+		if strings.TrimSpace(os.Getenv(envObserveDIFUploadToken)) != "" {
+			return nil, usageError(
+				"%s is upload-only (`observe difs upload`) and cannot authenticate query, list, or rebuild commands: pass --token, set %s, or select a --profile",
+				envObserveDIFUploadToken,
+				envObserveToken,
+			)
+		}
 		return nil, usageError("authentication token is required: pass --token, set %s, or run `observe configure`", envObserveToken)
 	}
 	if requireDIFUploadAuth && uploadToken == "" && adminToken == "" && queryToken == "" {
