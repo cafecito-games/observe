@@ -85,6 +85,8 @@ public final class LogTailStore {
     internal var facetDiscoveryTask: Task<Void, Never>?
     @ObservationIgnored
     internal var wildcardPreviewTask: Task<Void, Never>?
+    @ObservationIgnored
+    internal var lastRequestedFacetQuery: LogFacetQuery?
 
     public init(
         logService: any LogService,

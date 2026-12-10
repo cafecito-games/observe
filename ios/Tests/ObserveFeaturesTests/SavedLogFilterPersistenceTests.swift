@@ -72,6 +72,15 @@ struct SavedLogFilterPersistenceTests {
         #expect(restored.sortedLevels == [.warn, .error])
         #expect(restored.timeRange == .last6Hours)
         #expect(restored.canonicalPredicates == snapA.predicates)
+
+        // Duplicate fields in a directly constructed snapshot must fail closed on validation/encoding.
+        let duplicateSnapshot = SavedLogFilterSnapshot(predicates: [
+            .equals(.promoted(.service), "api"),
+            .isNot(.promoted(.service), "staging"),
+        ])
+        #expect(throws: SavedLogFilterStoreError.self) {
+            _ = try duplicateSnapshot.encodeCanonicalJSON()
+        }
     }
 
     @Test("Saves with default title, renames preserving createdAt, isolates per server, and deletes idempotently")

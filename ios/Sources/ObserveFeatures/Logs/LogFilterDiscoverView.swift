@@ -54,6 +54,9 @@ internal struct LogFilterDiscoverView: View {
                 Button("Cancel", action: onDismiss)
             }
         }
+        .onAppear {
+            store.loadFacetsIfNeeded(for: store.filter, excludingField: nil)
+        }
     }
 }
 

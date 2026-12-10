@@ -127,26 +127,46 @@ struct ObserveClientLogPredicatesAndFacetsTests {
         for predicate in invalidPredicates {
             #expect(predicate.validationError() != nil)
             let query = LogQuery(predicates: [predicate])
-            await #expect(throws: ObserveError.self) {
-                _ = try await client.fetchLogs(query, now: Self.fixedNow)
-            }
-            await #expect(throws: ObserveError.self) {
-                _ = try await client.fetchLogFacets(LogFacetQuery(logQuery: query), now: Self.fixedNow)
-            }
-            do {
-                for try await _ in client.tailLogs(query, now: Self.fixedNow) {}
-                Issue.record("Expected tailLogs to fail closed for \(predicate)")
-            } catch let error as ObserveError {
-                if case .badRequest = error {
-                    // Expected fail-closed validation rejection
-                } else {
-                    Issue.record("Expected .badRequest, got \(error)")
-                }
-            } catch {
-                Issue.record("Unexpected error: \(error)")
-            }
+            await assertRejectedBeforeTransport(query: query, client: client)
         }
+
+        // Duplicate explicit predicates and legacy-vs-explicit conflicts must fail closed instead of collapsing.
+        let duplicateExplicit = LogQuery(predicates: [
+            .equals(.promoted(.service), "api"),
+            .isNot(.promoted(.service), "staging"),
+        ])
+        #expect(duplicateExplicit.predicates.count == 2)
+        await assertRejectedBeforeTransport(query: duplicateExplicit, client: client)
+
+        let legacyConflict = LogQuery(
+            service: "api",
+            predicates: [.isNot(.promoted(.service), "staging")]
+        )
+        #expect(legacyConflict.predicates.count == 2)
+        await assertRejectedBeforeTransport(query: legacyConflict, client: client)
+
         #expect(transport.recordedRequests.isEmpty)
+    }
+
+    private func assertRejectedBeforeTransport(query: LogQuery, client: ObserveClient) async {
+        await #expect(throws: ObserveError.self) {
+            _ = try await client.fetchLogs(query, now: Self.fixedNow)
+        }
+        await #expect(throws: ObserveError.self) {
+            _ = try await client.fetchLogFacets(LogFacetQuery(logQuery: query), now: Self.fixedNow)
+        }
+        do {
+            for try await _ in client.tailLogs(query, now: Self.fixedNow) {}
+            Issue.record("Expected tailLogs to fail closed for \(query)")
+        } catch let error as ObserveError {
+            if case .badRequest = error {
+                // Expected fail-closed validation rejection
+            } else {
+                Issue.record("Expected .badRequest, got \(error)")
+            }
+        } catch {
+            Issue.record("Unexpected error: \(error)")
+        }
     }
 
     @Test("Facet response mapping rejects unknown field kinds, unrecognized promoted fields, and invalid counts")

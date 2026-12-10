@@ -101,6 +101,9 @@ internal struct LogFilterComposeView: View {
             }
         }
         .onAppear {
+            if initialPredicate != nil {
+                store.loadFacetsIfNeeded(for: store.filter, excludingField: field)
+            }
             if selectedOperator == .matches, !valueText.isEmpty {
                 triggerWildcardPreview(for: valueText)
             }

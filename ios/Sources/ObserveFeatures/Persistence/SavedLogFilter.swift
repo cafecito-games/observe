@@ -31,15 +31,10 @@ public struct SavedLogFilterSnapshot: Sendable, Hashable, Codable {
         let levelSet = Set(levels)
         self.levels = LogLevel.allCases.filter { levelSet.contains($0) }
         self.timeRange = timeRange
-
-        var byField: [LogPredicateField: LogPredicate] = [:]
-        for predicate in predicates {
-            if case .promoted(.traceID) = predicate.field {
-                continue
-            }
-            byField[predicate.field] = predicate
-        }
-        self.predicates = byField.values.sorted()
+        self.predicates =
+            predicates
+            .filter { $0.field != .promoted(.traceID) }
+            .sorted()
     }
 
     /// Produces a deterministic, sorted-key canonical JSON representation for durable storage.

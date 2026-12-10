@@ -28,6 +28,7 @@ extension LogTailStore {
             valueLimit: valueLimit,
             excludingField: excludingField
         )
+        lastRequestedFacetQuery = query
 
         facetDiscovery = LogFacetDiscoveryState(
             status: .loading,
@@ -41,6 +42,35 @@ extension LogTailStore {
             }
             await self.performFacetDiscovery(query: query, generation: generation)
         }
+    }
+
+    /// Loads contextual facets only when `filterOverride` + `excludingField` differs from the
+    /// active/resolved facet request (for example, entering Compose from Discover's Active Filters
+    /// list or returning from Compose back to Discover).
+    public func loadFacetsIfNeeded(
+        for filterOverride: LogFilterState? = nil,
+        excludingField: LogPredicateField? = nil,
+        fieldLimit: Int? = nil,
+        valueLimit: Int? = nil
+    ) {
+        let targetFilter = (filterOverride ?? filter).normalized()
+        let query = targetFilter.toFacetQuery(
+            fieldLimit: fieldLimit,
+            valueLimit: valueLimit,
+            excludingField: excludingField
+        )
+        let isSatisfied =
+            lastRequestedFacetQuery == query
+            && (facetDiscovery.status == .loading || facetDiscovery.status == .loaded)
+        guard !isSatisfied else {
+            return
+        }
+        loadFacets(
+            for: targetFilter,
+            excludingField: excludingField,
+            fieldLimit: fieldLimit,
+            valueLimit: valueLimit
+        )
     }
 
     /// Schedules a debounced server-backed wildcard preview (`GET /v1/logs/facets`) for `pattern`
@@ -114,6 +144,7 @@ extension LogTailStore {
         facetDiscoveryTask = nil
         wildcardPreviewTask?.cancel()
         wildcardPreviewTask = nil
+        lastRequestedFacetQuery = nil
 
         if facetDiscovery.status == .loading {
             facetDiscovery = LogFacetDiscoveryState(

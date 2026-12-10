@@ -190,6 +190,67 @@ struct LogTailStoreGuidedFiltersTests {
             #expect(store.facetDiscovery.status.unsupportedMessage != nil)
         }
     }
+
+    @Test("Editing an active predicate from Discover reloads facets excluding that field and restores on return")
+    func editingActiveFieldFromDiscoverReloadsUnconstrainedFacets() async {
+        let constrainedFacets = Self.makeFacets(
+            matchingLogs: 1,
+            serviceValues: [LogFacetValue(value: "api", count: 1)]
+        )
+        let unconstrainedFacets = Self.makeFacets(
+            matchingLogs: 3,
+            serviceValues: [
+                LogFacetValue(value: "api", count: 1),
+                LogFacetValue(value: "worker", count: 2),
+            ]
+        )
+
+        let fakeLogs = FakeLogService()
+        fakeLogs.setFacetsHandler { query in
+            query.logQuery.service == "api" ? constrainedFacets : unconstrainedFacets
+        }
+
+        let store = LogTailStore(
+            logService: fakeLogs,
+            initialFilter: LogFilterState(
+                timeRange: .last15Minutes,
+                predicates: [
+                    .equals(.promoted(.service), "api"),
+                    .equals(.promoted(.environment), "production"),
+                ]
+            ),
+            now: { Self.fixedNow }
+        )
+        defer { store.stop() }
+
+        // Discover loads with full active filter.
+        store.loadFacetsIfNeeded(for: store.filter, excludingField: nil)
+        await LogTailTestSupport.waitUntil { store.facetDiscovery.status == .loaded }
+        #expect(fakeLogs.fetchLogFacetsCallCount == 1)
+        #expect(store.facetDiscovery.facetField(for: .promoted(.service))?.values.map(\.value) == ["api"])
+
+        // Re-requesting same Discover query is a no-op.
+        store.loadFacetsIfNeeded(for: store.filter, excludingField: nil)
+        #expect(fakeLogs.fetchLogFacetsCallCount == 1)
+
+        // Opening Compose for active 'service' excludes 'service' so alternatives appear while keeping 'environment'.
+        store.loadFacetsIfNeeded(for: store.filter, excludingField: .promoted(.service))
+        await LogTailTestSupport.waitUntil {
+            store.facetDiscovery.status == .loaded
+                && store.facetDiscovery.facetField(for: .promoted(.service))?.values.count == 2
+        }
+        #expect(fakeLogs.fetchLogFacetsCallCount == 2)
+        #expect(fakeLogs.recordedFacetQueries.last?.logQuery.service == nil)
+        #expect(fakeLogs.recordedFacetQueries.last?.logQuery.environment == "production")
+
+        // Navigating back to Discover reloads with the full active filter again.
+        store.loadFacetsIfNeeded(for: store.filter, excludingField: nil)
+        await LogTailTestSupport.waitUntil {
+            store.facetDiscovery.status == .loaded
+                && store.facetDiscovery.facetField(for: .promoted(.service))?.values.count == 1
+        }
+        #expect(fakeLogs.fetchLogFacetsCallCount == 3)
+    }
 }
 
 @Suite("LogTailStore Wildcard Preview and Builder Validation")

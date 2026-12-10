@@ -129,14 +129,6 @@ internal struct LogFilterBuilderSheet: View {
         }
         .presentationDetents([.medium, .large])
         .presentationDragIndicator(.visible)
-        .onAppear {
-            switch entryMode {
-            case .discover:
-                store.loadFacets(for: store.filter, excludingField: nil)
-            case .edit(let predicate):
-                store.loadFacets(for: store.filter, excludingField: predicate.field)
-            }
-        }
         .onDisappear {
             store.cancelFacetDiscovery()
         }

@@ -280,33 +280,33 @@ public struct LogQuery: Sendable, Hashable {
         legacy: LegacyExactFields,
         explicitPredicates: [LogPredicate]
     ) -> [LogPredicate] {
-        var byField: [LogPredicateField: LogPredicate] = [:]
+        var normalized: [LogPredicate] = []
+        normalized.reserveCapacity(explicitPredicates.count + legacy.attributes.count + 5)
 
-        func insertLegacyPromoted(_ field: LogPromotedField, value: String?) {
+        func appendLegacyPromoted(_ field: LogPromotedField, value: String?) {
             guard let trimmed = value?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else {
                 return
             }
-            byField[.promoted(field)] = .equals(.promoted(field), trimmed)
+            normalized.append(.equals(.promoted(field), trimmed))
         }
 
-        insertLegacyPromoted(.service, value: legacy.service)
-        insertLegacyPromoted(.serverID, value: legacy.serverID)
-        insertLegacyPromoted(.environment, value: legacy.environment)
-        insertLegacyPromoted(.release, value: legacy.release)
-        insertLegacyPromoted(.traceID, value: legacy.traceID)
+        appendLegacyPromoted(.service, value: legacy.service)
+        appendLegacyPromoted(.serverID, value: legacy.serverID)
+        appendLegacyPromoted(.environment, value: legacy.environment)
+        appendLegacyPromoted(.release, value: legacy.release)
+        appendLegacyPromoted(.traceID, value: legacy.traceID)
 
         for key in legacy.attributes.keys.sorted() {
             let trimmedKey = key.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !trimmedKey.isEmpty, let value = legacy.attributes[key], !value.isEmpty else {
                 continue
             }
-            byField[.attribute(trimmedKey)] = .equals(.attribute(trimmedKey), value)
+            normalized.append(.equals(.attribute(trimmedKey), value))
         }
 
-        for predicate in explicitPredicates {
-            byField[predicate.field] = predicate
-        }
-
-        return byField.values.sorted()
+        // Preserve duplicate or conflicting fields across legacy and explicit predicates so
+        // LogQueryEncoder.encodeValidated fails closed instead of silently dropping clauses.
+        normalized.append(contentsOf: explicitPredicates)
+        return normalized.sorted()
     }
 }
