@@ -97,7 +97,7 @@ extension DashboardShellNavigationTests {
         router.openMetricsQuery(metricName: "billing.p99", timeRange: .last24Hours)
         await host.flushSwiftUI()
         #expect(router.selectedTab == .metrics)
-        #expect(router.metricsPath == [.query(metricName: "billing.p99", timeRange: .last24Hours)])
+        #expect(router.metricsPath == [.query(MetricScope(metricName: "billing.p99", timeRange: .last24Hours))])
         #expect(renderedEvents().contains("metric:billing.p99"))
 
         router.openTrace(traceID: "trace-505", timeRange: .last15Minutes)
@@ -123,7 +123,7 @@ extension DashboardShellNavigationTests {
         #expect(router.dashboardsPath == [.alertDetail(ruleID: "checkout/latency", timeRange: .last1Hour)])
         #expect(router.issuesPath == [.issueDetail(groupID: "grp-101", timeRange: .last6Hours)])
         #expect(router.logsPath == [.scoped(logScope)])
-        #expect(router.metricsPath == [.query(metricName: "billing.p99", timeRange: .last24Hours)])
+        #expect(router.metricsPath == [.query(MetricScope(metricName: "billing.p99", timeRange: .last24Hours))])
 
         // Switch back to Dashboards, then resize Regular -> Compact -> Regular with pushed alert route.
         router.applySidebarSelection(.dashboard(checkoutBoard))

@@ -167,12 +167,12 @@ internal enum MetricWidgetChromeFactory {
             status = nil
         }
 
-        let drilldownTarget = resolveDrilldownTarget(context: context, descriptor: descriptor)
+        let drilldownScope = resolveDrilldownScope(context: context, descriptor: descriptor)
         let onTap: (@MainActor () -> Void)?
         let accessibilityHint: String?
-        if let target = drilldownTarget, let openMetrics = context.navigation.openMetricsQuery {
-            let range = context.effectiveTimeRange
-            onTap = { openMetrics(target, range) }
+        if let scope = drilldownScope, let openMetrics = context.navigation.openMetricsQuery {
+            let target = scope.metricName ?? "metric"
+            onTap = { openMetrics(scope) }
             accessibilityHint = "Opens metric explorer for \(target)."
         } else {
             onTap = nil
@@ -189,17 +189,152 @@ internal enum MetricWidgetChromeFactory {
         )
     }
 
-    private static func resolveDrilldownTarget(
+    internal static func resolveDrilldownScope(
         context: DashboardWidgetRenderContext,
         descriptor: MetricWidgetChromeDescriptor
-    ) -> String? {
+    ) -> MetricScope? {
         guard !descriptor.isPlaceholder,
-            context.navigation.openMetricsQuery != nil,
-            let metricName = descriptor.metricName,
-            !metricName.isEmpty
+            context.navigation.openMetricsQuery != nil
         else {
             return nil
         }
-        return metricName
+
+        let namedQuery = resolvedNamedQuery(for: context)
+        let effectiveRange = DashboardTelemetryNavigation.effectiveTimeRange(for: context)
+        let stepOverride = explicitStepOverride(widget: context.widget, namedQuery: namedQuery)
+
+        if let widgetPlan = context.widgetPlan {
+            return plannedDrilldownScope(
+                widgetPlan: widgetPlan,
+                timeRange: effectiveRange,
+                stepOverride: stepOverride
+            )
+        }
+
+        return fallbackDrilldownScope(
+            context: context,
+            descriptor: descriptor,
+            namedQuery: namedQuery,
+            timeRange: effectiveRange,
+            stepOverride: stepOverride
+        )
+    }
+
+    private static func plannedDrilldownScope(
+        widgetPlan: DashboardWidgetPlan,
+        timeRange: TimeRange,
+        stepOverride: TimeInterval?
+    ) -> MetricScope? {
+        guard case .executable(let execution) = widgetPlan.state else {
+            return nil
+        }
+        switch execution.primaryRequest {
+        case .metric(let request):
+            guard let metricName = MetricWidgetResolvedConfig.nonEmptyTrimmed(request.name) else {
+                return nil
+            }
+            return MetricScope(
+                project: request.project,
+                metricName: metricName,
+                timeRange: timeRange,
+                aggregations: request.aggregations,
+                groupBy: request.groupBy,
+                whereFilters: DashboardCanonicalFilter.dictionary(from: request.whereFilters),
+                topK: request.top,
+                stepOverride: stepOverride
+            )
+        case .metricDistribution(let request):
+            guard let metricName = MetricWidgetResolvedConfig.nonEmptyTrimmed(request.name) else {
+                return nil
+            }
+            return MetricScope(
+                project: request.project,
+                metricName: metricName,
+                timeRange: timeRange,
+                aggregations: [],
+                groupBy: request.groupBy,
+                whereFilters: DashboardCanonicalFilter.dictionary(from: request.whereFilters),
+                topK: request.top,
+                stepOverride: stepOverride
+            )
+        case .log, .logStream, .metricBatch, .issues, .alerts, .transactions, .sessions:
+            return nil
+        }
+    }
+
+    private static func fallbackDrilldownScope(
+        context: DashboardWidgetRenderContext,
+        descriptor: MetricWidgetChromeDescriptor,
+        namedQuery: DashboardNamedQuery?,
+        timeRange: TimeRange,
+        stepOverride: TimeInterval?
+    ) -> MetricScope? {
+        guard MetricWidgetResolvedConfig.nonEmptyTrimmed(context.widget.formula) == nil,
+            context.widget.source != .logs,
+            namedQuery?.source != .logs,
+            let metricName = MetricWidgetResolvedConfig.nonEmptyTrimmed(descriptor.metricName)
+        else {
+            return nil
+        }
+
+        var mergedWhere = namedQuery?.whereFilters ?? [:]
+        for (key, value) in context.widget.whereFilters {
+            mergedWhere[key] = value
+        }
+
+        let project =
+            MetricWidgetResolvedConfig.nonEmptyTrimmed(context.widget.project)
+            ?? MetricWidgetResolvedConfig.nonEmptyTrimmed(namedQuery?.project)
+            ?? MetricWidgetResolvedConfig.nonEmptyTrimmed(context.document.project)
+        let groupBy =
+            context.widget.groupBy.isEmpty ? (namedQuery?.groupBy ?? []) : context.widget.groupBy
+        let aggregations = fallbackAggregations(widget: context.widget, namedQuery: namedQuery)
+
+        return MetricScope(
+            project: project,
+            metricName: metricName,
+            timeRange: timeRange,
+            aggregations: aggregations,
+            groupBy: groupBy,
+            whereFilters: mergedWhere,
+            topK: context.widget.top ?? namedQuery?.top,
+            stepOverride: stepOverride
+        )
+    }
+
+    private static func fallbackAggregations(
+        widget: DashboardWidget,
+        namedQuery: DashboardNamedQuery?
+    ) -> [MetricAggregation] {
+        switch widget.kind {
+        case .known(.quantileBand):
+            if !widget.aggregations.isEmpty {
+                return MetricWidgetResolvedConfig.canonicalPercentileOrder(widget.aggregations)
+            }
+            return MetricWidgetResolvedConfig.defaultQuantileBandAggregations
+        case .known(.histogram):
+            return []
+        default:
+            return [widget.aggregation ?? namedQuery?.aggregation ?? .avg]
+        }
+    }
+
+    private static func resolvedNamedQuery(
+        for context: DashboardWidgetRenderContext
+    ) -> DashboardNamedQuery? {
+        guard let queryName = MetricWidgetResolvedConfig.nonEmptyTrimmed(context.widget.query) else {
+            return nil
+        }
+        return context.document.queries[queryName]
+    }
+
+    private static func explicitStepOverride(
+        widget: DashboardWidget,
+        namedQuery: DashboardNamedQuery?
+    ) -> TimeInterval? {
+        let rawStep =
+            MetricWidgetResolvedConfig.nonEmptyTrimmed(widget.step)
+            ?? MetricWidgetResolvedConfig.nonEmptyTrimmed(namedQuery?.step)
+        return rawStep.flatMap(DashboardDurationParser.parsePositiveDuration)
     }
 }

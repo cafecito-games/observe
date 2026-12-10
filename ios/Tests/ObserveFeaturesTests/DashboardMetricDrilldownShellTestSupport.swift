@@ -35,18 +35,12 @@ internal struct HostedShellContainer {
 }
 
 @MainActor
-internal struct CapturedMetricQueryRequest: Hashable {
-    let metricName: String?
-    let timeRange: TimeRange
-}
-
-@MainActor
 internal final class CapturedMetricQueryNavigation {
-    private(set) var requests: [CapturedMetricQueryRequest] = []
+    private(set) var scopes: [MetricScope] = []
     private(set) var widgetTap: (@MainActor () -> Void)?
 
-    func record(metricName: String?, timeRange: TimeRange) {
-        requests.append(CapturedMetricQueryRequest(metricName: metricName, timeRange: timeRange))
+    func record(scope: MetricScope) {
+        scopes.append(scope)
     }
 
     func captureWidgetTap(_ tap: @escaping @MainActor () -> Void) {
@@ -84,12 +78,11 @@ internal enum DashboardMetricDrilldownShellTestSupport {
 
     static func makeMetricsQueryHandler(
         captured: CapturedMetricQueryNavigation
-    ) -> @MainActor (String?, TimeRange, ObserveShellContext) -> AnyView {
-        { metricName, timeRange, shellContext in
-            captured.record(metricName: metricName, timeRange: timeRange)
+    ) -> @MainActor (MetricScope, ObserveShellContext) -> AnyView {
+        { scope, shellContext in
+            captured.record(scope: scope)
             return ObserveShellScreenRegistry.defaultMetricsQuery(
-                metricName: metricName,
-                timeRange: timeRange,
+                scope: scope,
                 context: shellContext
             )
         }
@@ -111,7 +104,9 @@ internal enum DashboardMetricDrilldownShellTestSupport {
         return harness
     }
 
-    static func makeCheckoutBoardHarness() throws -> ShellTestHarness {
+    static func makeCheckoutBoardHarness(
+        onMetricsServiceCreated: (@Sendable (FakeMetricService) -> Void)? = nil
+    ) throws -> ShellTestHarness {
         let document = makeCheckoutDashboardDocument()
         let record = DashboardRecord(
             name: "checkout-health",
@@ -136,13 +131,19 @@ internal enum DashboardMetricDrilldownShellTestSupport {
             name: "api.latency_ms",
             type: .distribution,
             unit: "ms",
-            seriesCount: 1
+            seriesCount: 1,
+            attributes: [
+                "env": ["prod", "staging"],
+                "service": ["checkout-api", "billing-api"],
+                "route": ["/checkout", "/pay"],
+            ]
         )
         return try makeEnrolledHarness { _, fakes in
             fakes.dashboards.setListResponse(.success([summary]))
             fakes.dashboards.setRecordResponse(.success(record))
             fakes.metrics.setMetricQueryHandler { makeMetricResult(name: $0.name) }
             fakes.metrics.setMetricNamesResponse(.success([metricInfo]))
+            onMetricsServiceCreated?(fakes.metrics)
         }
     }
 
@@ -240,6 +241,9 @@ internal enum DashboardMetricDrilldownShellTestSupport {
             kind: .known(.stat),
             title: "API Latency p99",
             metric: "api.latency_ms",
+            whereFilters: ["env": "$env", "service": "checkout-api"],
+            groupBy: ["route"],
+            top: 5,
             aggregation: .p99
         )
         let collapsedWidget = DashboardWidget(

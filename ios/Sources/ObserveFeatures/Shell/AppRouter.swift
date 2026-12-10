@@ -150,14 +150,23 @@ public final class AppRouter {
     /// Navigates to an origin-preserving metric query screen on the **Dashboards** stack so a
     /// single Back action returns to the originating dashboard rather than the **Metrics** root.
     public func openDashboardMetricQuery(
+        _ scope: MetricScope,
+        replacingStack: Bool = false
+    ) {
+        let route = DashboardRoute.metricQuery(scope)
+        commitTransition(to: .dashboards) {
+            apply(route, to: &dashboardsPath, replacingStack: replacingStack)
+        }
+    }
+
+    /// Navigates to an origin-preserving metric query screen on the **Dashboards** stack.
+    public func openDashboardMetricQuery(
         metricName: String?,
         timeRange: TimeRange,
         replacingStack: Bool = false
     ) {
-        let route = DashboardRoute.metricQuery(metricName: metricName, timeRange: timeRange)
-        commitTransition(to: .dashboards) {
-            apply(route, to: &dashboardsPath, replacingStack: replacingStack)
-        }
+        let scope = MetricScope(metricName: metricName, timeRange: timeRange)
+        openDashboardMetricQuery(scope, replacingStack: replacingStack)
     }
 
     /// Navigates to an issue group detail screen on the **Issues** stack.
@@ -183,16 +192,27 @@ public final class AppRouter {
         }
     }
 
+    /// Navigates to a scoped metric query screen on the **Metrics** stack.
+    public func openMetricsQuery(
+        _ scope: MetricScope,
+        replacingStack: Bool = false
+    ) {
+        let route = MetricsRoute.query(scope)
+        commitTransition(to: .metrics) {
+            apply(route, to: &metricsPath, replacingStack: replacingStack)
+        }
+    }
+
     /// Navigates to a metric query screen on the **Metrics** stack.
     public func openMetricsQuery(
         metricName: String?,
         timeRange: TimeRange,
         replacingStack: Bool = false
     ) {
-        let route = MetricsRoute.query(metricName: metricName, timeRange: timeRange)
-        commitTransition(to: .metrics) {
-            apply(route, to: &metricsPath, replacingStack: replacingStack)
-        }
+        openMetricsQuery(
+            MetricScope(metricName: metricName, timeRange: timeRange),
+            replacingStack: replacingStack
+        )
     }
 
     /// Navigates to a trace waterfall detail screen on the **Traces** stack.
@@ -231,15 +251,15 @@ public final class AppRouter {
         }
     }
 
-    fileprivate func incrementResetGeneration() {
+    internal func incrementResetGeneration() {
         resetGeneration &+= 1
     }
 
-    fileprivate func markTabChangeTransition() {
+    internal func markTabChangeTransition() {
         lastTransitionChangedTab = true
     }
 
-    fileprivate func removeBoardRoutesFromDashboardsPath() {
+    internal func removeBoardRoutesFromDashboardsPath() {
         let stripped = dashboardsPath.filter { route in
             if case .board = route {
                 return false
@@ -264,130 +284,5 @@ public final class AppRouter {
         } else if path.last != route {
             path.append(route)
         }
-    }
-}
-
-extension AppRouter {
-    /// Maps dashboard selection and stack routes cleanly across compact and regular size classes so
-    /// neither layout duplicates board routes nor loses active drill-down state.
-    public func reconcileDashboardNavigation(
-        from previousMode: ObserveShellLayoutMode?,
-        to nextMode: ObserveShellLayoutMode
-    ) {
-        switch nextMode {
-        case .regularSplitView:
-            let resolvedBoardID = lastBoardID(in: dashboardsPath)
-            removeBoardRoutesFromDashboardsPath()
-            if let resolvedBoardID, selectedDashboardID != resolvedBoardID {
-                selectedDashboardID = resolvedBoardID
-            }
-        case .compactTabs:
-            guard previousMode == .regularSplitView else {
-                return
-            }
-            if case .board = dashboardsPath.first {
-                return
-            }
-            if !dashboardsPath.isEmpty {
-                dashboardsPath.insert(.board(selectedDashboardID), at: 0)
-            } else {
-                dashboardsPath = [.board(selectedDashboardID)]
-            }
-        }
-    }
-
-    /// Ensures ``selectedDashboardID`` and any pushed `.board` routes refer to entries present in a
-    /// loaded `catalogStore`, falling back to built-in *On call* if the selected board disappeared.
-    public func reconcileSelectedDashboard(against catalogStore: DashboardCatalogStore) {
-        guard catalogStore.catalogState.isLoaded else {
-            return
-        }
-        let filteredPath = dashboardsPath.filter { route in
-            if case .board(let boardID) = route {
-                return catalogStore.entry(for: boardID) != nil
-            }
-            return true
-        }
-        if filteredPath != dashboardsPath {
-            dashboardsPath = filteredPath
-        }
-        if catalogStore.entry(for: selectedDashboardID) == nil {
-            let fallbackBoardID =
-                catalogStore.builtInOnCallEntry?.id
-                ?? catalogStore.entries.first?.id
-                ?? .builtInOnCall
-            if selectedDashboardID != fallbackBoardID {
-                selectedDashboardID = fallbackBoardID
-            }
-        }
-    }
-
-    /// Pops every route from `tab`'s stack back to its root view.
-    public func resetStack(for tab: ObserveTab) {
-        switch tab {
-        case .dashboards:
-            if !dashboardsPath.isEmpty { dashboardsPath.removeAll() }
-        case .issues:
-            if !issuesPath.isEmpty { issuesPath.removeAll() }
-        case .logs:
-            if !logsPath.isEmpty { logsPath.removeAll() }
-        case .metrics:
-            if !metricsPath.isEmpty { metricsPath.removeAll() }
-        case .traces:
-            if !tracesPath.isEmpty { tracesPath.removeAll() }
-        }
-    }
-
-    /// Clears all five tab stacks and resets the active board selection to built-in *On call* so no
-    /// routes or board identities from a previous server or session remain active.
-    public func resetAllStacks() {
-        markTabChangeTransition()
-        if !dashboardsPath.isEmpty { dashboardsPath.removeAll() }
-        if !issuesPath.isEmpty { issuesPath.removeAll() }
-        if !logsPath.isEmpty { logsPath.removeAll() }
-        if !metricsPath.isEmpty { metricsPath.removeAll() }
-        if !tracesPath.isEmpty { tracesPath.removeAll() }
-        if selectedDashboardID != .builtInOnCall {
-            selectedDashboardID = .builtInOnCall
-        }
-        incrementResetGeneration()
-    }
-
-    /// Pops the top route from `tab`'s stack (or the currently selected tab when `tab` is `nil`),
-    /// returning `true` if a route was popped.
-    @discardableResult
-    public func popTopRoute(for tab: ObserveTab? = nil) -> Bool {
-        clearTabChangeAnimationFlag()
-        switch tab ?? selectedTab {
-        case .dashboards:
-            guard !dashboardsPath.isEmpty else { return false }
-            dashboardsPath.removeLast()
-            return true
-        case .issues:
-            guard !issuesPath.isEmpty else { return false }
-            issuesPath.removeLast()
-            return true
-        case .logs:
-            guard !logsPath.isEmpty else { return false }
-            logsPath.removeLast()
-            return true
-        case .metrics:
-            guard !metricsPath.isEmpty else { return false }
-            metricsPath.removeLast()
-            return true
-        case .traces:
-            guard !tracesPath.isEmpty else { return false }
-            tracesPath.removeLast()
-            return true
-        }
-    }
-
-    private func lastBoardID(in path: [DashboardRoute]) -> DashboardCatalogID? {
-        for route in path.reversed() {
-            if case .board(let boardID) = route {
-                return boardID
-            }
-        }
-        return nil
     }
 }

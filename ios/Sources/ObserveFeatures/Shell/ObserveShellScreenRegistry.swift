@@ -22,7 +22,7 @@ public struct ObserveShellScreenRegistry {
     public let makeLogsRoot: @MainActor (ObserveShellContext) -> AnyView
     public let makeScopedLogs: @MainActor (LogScope, ObserveShellContext) -> AnyView
     public let makeMetricsRoot: @MainActor (ObserveShellContext) -> AnyView
-    public let makeMetricsQuery: @MainActor (String?, TimeRange, ObserveShellContext) -> AnyView
+    public let makeMetricsQuery: @MainActor (MetricScope, ObserveShellContext) -> AnyView
     public let makeTracesRoot: @MainActor (ObserveShellContext) -> AnyView
     public let makeTraceDetail: @MainActor (String, TimeRange, ObserveShellContext) -> AnyView
 
@@ -40,7 +40,7 @@ public struct ObserveShellScreenRegistry {
         makeLogsRoot: @escaping @MainActor (ObserveShellContext) -> AnyView = Self.defaultLogsRoot,
         makeScopedLogs: @escaping @MainActor (LogScope, ObserveShellContext) -> AnyView = Self.defaultScopedLogs,
         makeMetricsRoot: @escaping @MainActor (ObserveShellContext) -> AnyView = Self.defaultMetricsRoot,
-        makeMetricsQuery: @escaping @MainActor (String?, TimeRange, ObserveShellContext) -> AnyView =
+        makeMetricsQuery: @escaping @MainActor (MetricScope, ObserveShellContext) -> AnyView =
             Self.defaultMetricsQuery,
         makeTracesRoot: @escaping @MainActor (ObserveShellContext) -> AnyView = Self.defaultTracesRoot,
         makeTraceDetail: @escaping @MainActor (String, TimeRange, ObserveShellContext) -> AnyView =
@@ -136,11 +136,10 @@ public struct ObserveShellScreenRegistry {
     }
 
     public static func defaultMetricsQuery(
-        metricName: String?,
-        timeRange: TimeRange,
+        scope: MetricScope,
         context: ObserveShellContext
     ) -> AnyView {
-        AnyView(MetricsQueryPlaceholderView(metricName: metricName, timeRange: timeRange, context: context))
+        AnyView(MetricsQueryPlaceholderView(scope: scope, context: context))
     }
 
     public static func defaultTracesRoot(_ context: ObserveShellContext) -> AnyView {

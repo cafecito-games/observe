@@ -50,11 +50,107 @@ public struct LogScope: Hashable, Sendable {
     }
 }
 
+/// Typed query scope handed to the Metrics explorer when drilling down from a dashboard widget.
+public struct MetricScope: Hashable, Sendable {
+    public let project: String?
+    public let metricName: String?
+    public let timeRange: TimeRange
+    public let aggregations: [MetricAggregation]
+    public let groupBy: [String]
+    public let whereFilters: [String: String]
+    public let topK: Int?
+    public let stepOverride: TimeInterval?
+
+    public init(
+        project: String? = nil,
+        metricName: String? = nil,
+        timeRange: TimeRange,
+        aggregations: [MetricAggregation] = [],
+        groupBy: [String] = [],
+        whereFilters: [String: String] = [:],
+        topK: Int? = nil,
+        stepOverride: TimeInterval? = nil
+    ) {
+        self.project = Self.normalizedOptionalString(project)
+        self.metricName = Self.normalizedOptionalString(metricName)
+        self.timeRange = timeRange
+        self.aggregations = Self.deduplicated(aggregations)
+        self.groupBy = Self.deduplicatedStrings(groupBy)
+        self.whereFilters = Self.normalizedWhereFilters(whereFilters)
+        self.topK = topK.flatMap { $0 > 0 ? $0 : nil }
+        if let stepOverride, stepOverride.isFinite, stepOverride > 0 {
+            self.stepOverride = max(stepOverride, TimeRange.minimumStep)
+        } else {
+            self.stepOverride = nil
+        }
+    }
+
+    /// Converts this navigation scope into a canonical ``MetricExplorerQuery`` for the Metrics explorer.
+    public func toExplorerQuery() -> MetricExplorerQuery {
+        MetricExplorerQuery(
+            project: project,
+            metricName: metricName ?? "",
+            aggregations: aggregations.isEmpty ? [.avg] : aggregations,
+            groupBy: groupBy,
+            whereFilters: whereFilters,
+            topK: topK,
+            timeRange: timeRange,
+            stepOverride: stepOverride
+        )
+    }
+
+    private static func normalizedOptionalString(_ value: String?) -> String? {
+        guard let trimmed = value?.trimmingCharacters(in: .whitespacesAndNewlines),
+            !trimmed.isEmpty
+        else {
+            return nil
+        }
+        return trimmed
+    }
+
+    private static func deduplicated(_ items: [MetricAggregation]) -> [MetricAggregation] {
+        var seen: Set<MetricAggregation> = []
+        var result: [MetricAggregation] = []
+        for item in items where seen.insert(item).inserted {
+            result.append(item)
+        }
+        return result
+    }
+
+    private static func deduplicatedStrings(_ items: [String]) -> [String] {
+        var seen: Set<String> = []
+        var result: [String] = []
+        for rawItem in items {
+            let trimmed = rawItem.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else {
+                continue
+            }
+            if seen.insert(trimmed).inserted {
+                result.append(trimmed)
+            }
+        }
+        return result
+    }
+
+    private static func normalizedWhereFilters(_ filters: [String: String]) -> [String: String] {
+        var normalized: [String: String] = [:]
+        for (rawKey, rawValue) in filters {
+            let key = rawKey.trimmingCharacters(in: .whitespacesAndNewlines)
+            let value = rawValue.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !key.isEmpty, !value.isEmpty else {
+                continue
+            }
+            normalized[key] = value
+        }
+        return normalized
+    }
+}
+
 /// Typed navigation destinations inside the **Dashboards** stack.
 public enum DashboardRoute: Hashable, Sendable {
     case board(DashboardCatalogID)
     case alertDetail(ruleID: String, timeRange: TimeRange)
-    case metricQuery(metricName: String?, timeRange: TimeRange)
+    case metricQuery(MetricScope)
 }
 
 /// Unified selection identity for the regular-width iPad two-section sidebar (`DASHBOARDS` and `EXPLORE`).
@@ -75,7 +171,7 @@ public enum LogsRoute: Hashable, Sendable {
 
 /// Typed navigation destinations inside the **Metrics** tab stack.
 public enum MetricsRoute: Hashable, Sendable {
-    case query(metricName: String?, timeRange: TimeRange)
+    case query(MetricScope)
 }
 
 /// Typed navigation destinations inside the **Traces** tab stack.
