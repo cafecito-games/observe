@@ -174,6 +174,14 @@ const (
 	// before failing closed.
 	DefaultMaxLogFacetDistinctValues = 10000
 
+	// DefaultMaxTraceScanRows bounds how many transaction rows a single trace
+	// summary or facet query may scan across partitions before failing closed.
+	DefaultMaxTraceScanRows = 100000
+
+	// DefaultMaxTraceMaterializedTraces bounds how many distinct trace IDs a
+	// single trace summary or facet query may materialize before failing closed.
+	DefaultMaxTraceMaterializedTraces = 10000
+
 	apnsIdentifierLength       = 10
 	maxAPNsSigningKeyFileBytes = 64 << 10 // 64 KiB
 )
@@ -279,11 +287,13 @@ type StorageConfig struct {
 	// Query work budgets. A request that exceeds any of these is rejected rather
 	// than served, because the expensive scan and aggregation happen before a
 	// result limit could take effect.
-	MaxQueryWindow            time.Duration `yaml:"max_query_window"`
-	MaxQueryMatchedSeries     int           `yaml:"max_query_matched_series"`
-	MaxQueryPoints            int           `yaml:"max_query_points"`
-	MaxLogFacetScanRows       int           `yaml:"max_log_facet_scan_rows"`
-	MaxLogFacetDistinctValues int           `yaml:"max_log_facet_distinct_values"`
+	MaxQueryWindow             time.Duration `yaml:"max_query_window"`
+	MaxQueryMatchedSeries      int           `yaml:"max_query_matched_series"`
+	MaxQueryPoints             int           `yaml:"max_query_points"`
+	MaxLogFacetScanRows        int           `yaml:"max_log_facet_scan_rows"`
+	MaxLogFacetDistinctValues  int           `yaml:"max_log_facet_distinct_values"`
+	MaxTraceScanRows           int           `yaml:"max_trace_scan_rows"`
+	MaxTraceMaterializedTraces int           `yaml:"max_trace_materialized_traces"`
 }
 
 // ArchiveConfig configures optional zstd archival to S3-compatible Linode Object Storage.
@@ -724,6 +734,12 @@ func (c *Config) applyDefaults(lookupEnv func(string) string) {
 	if c.Storage.MaxLogFacetDistinctValues == 0 {
 		c.Storage.MaxLogFacetDistinctValues = DefaultMaxLogFacetDistinctValues
 	}
+	if c.Storage.MaxTraceScanRows == 0 {
+		c.Storage.MaxTraceScanRows = DefaultMaxTraceScanRows
+	}
+	if c.Storage.MaxTraceMaterializedTraces == 0 {
+		c.Storage.MaxTraceMaterializedTraces = DefaultMaxTraceMaterializedTraces
+	}
 	if c.Storage.Archive.AccessKey == "" && c.Storage.Archive.AccessKeyEnv != "" {
 		c.Storage.Archive.AccessKey = strings.TrimSpace(lookupEnv(c.Storage.Archive.AccessKeyEnv))
 	}
@@ -960,6 +976,12 @@ func (c *Config) Validate() error {
 	}
 	if c.Storage.MaxLogFacetDistinctValues < 0 {
 		errs = append(errs, errors.New("storage.max_log_facet_distinct_values cannot be negative"))
+	}
+	if c.Storage.MaxTraceScanRows < 0 {
+		errs = append(errs, errors.New("storage.max_trace_scan_rows cannot be negative"))
+	}
+	if c.Storage.MaxTraceMaterializedTraces < 0 {
+		errs = append(errs, errors.New("storage.max_trace_materialized_traces cannot be negative"))
 	}
 
 	if c.Storage.Archive.Enabled {
