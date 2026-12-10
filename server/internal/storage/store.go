@@ -555,7 +555,7 @@ func (s *Store) getOrOpenWritePartition(day string) (*sql.DB, error) {
 	if err != nil {
 		return nil, err
 	}
-	if _, err := db.Exec(partitionSchemaSQL); err != nil {
+	if err := installPartitionSchema(db); err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("initialize partition schema for %q: %w", day, err)
 	}
@@ -609,6 +609,14 @@ func (s *Store) withReadPartitionHandle(day string, fn func(handle *readPartitio
 	for range 2 {
 		handle, err := s.getOrOpenReadPartition(day)
 		if err != nil {
+			if errors.Is(err, errPartitionNotReady) {
+				// A day whose partition is still being created, or was pruned
+				// while the query ran, contributes no rows. fn is not called,
+				// so a caller accumulating results keeps what it has and a
+				// caller scanning a single value keeps its zero value, which is
+				// what an empty day means for both.
+				return nil
+			}
 			return err
 		}
 		handle.mu.RLock()
@@ -638,12 +646,30 @@ func (s *Store) getOrOpenReadPartition(day string) (*readPartitionHandle, error)
 
 	path := s.partitionPath(day)
 	if _, err := os.Stat(path); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			// The partition was pruned between listing the days and opening
+			// this one, which is an empty day and not a query failure.
+			return nil, errPartitionNotReady
+		}
 		return nil, err
 	}
 
 	db, err := openReaderDB(path, false)
 	if err != nil {
 		return nil, err
+	}
+	// openWriterDB creates the partition file before its schema is installed,
+	// so the file existing does not mean it holds any tables. A reader that
+	// cached a handle here would also probe its schema capabilities against
+	// that empty database and keep the wrong answer for the handle's lifetime.
+	ready, err := partitionSchemaInstalled(db)
+	if err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	if !ready {
+		_ = db.Close()
+		return nil, errPartitionNotReady
 	}
 
 	s.partReadMu.Lock()
