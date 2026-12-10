@@ -1,0 +1,163 @@
+// Copyright (c) 2026 Cafecito Games LLC
+// SPDX-License-Identifier: MIT
+
+import Foundation
+import ObserveKit
+import Testing
+
+@testable import ObserveFeatures
+
+@Suite("Dashboard Widget Palette, Seeds & Tap-to-Add Placement")
+@MainActor
+struct DashboardPaletteAndSeedTests {
+    @Test("Palette catalog covers all 16 widget types matching Stage 3 viewer titles and icons")
+    func catalogCoversAll16TypesMatchingViewerVocabulary() {
+        let items = DashboardWidgetPaletteCatalog.allItems
+        #expect(items.count == 16)
+        #expect(Set(items.map(\.widgetType)) == Set(DashboardWidgetType.allCases))
+
+        for item in items {
+            #expect(!item.title.isEmpty)
+            #expect(!item.subtitle.isEmpty)
+            #expect(!item.systemImage.isEmpty)
+
+            let wireWidget = DashboardWidget(
+                position: DashboardWidgetPosition(sectionID: "s", rowIndex: 0, widgetIndex: 0),
+                kind: .known(item.widgetType)
+            )
+            #expect(DashboardWidgetDisplayTitle.resolve(for: wireWidget) == item.title)
+        }
+    }
+
+    @Test("Palette grouping and search filter across titles, wire types, and keywords")
+    func paletteGroupingAndSearch() {
+        let allSections = DashboardWidgetPaletteCatalog.groupedSections()
+        #expect(allSections.count == 3)
+        #expect(allSections.flatMap(\.items).count == 16)
+
+        let lineResults = DashboardWidgetPaletteCatalog.groupedSections(matching: "line chart")
+            .flatMap(\.items)
+        #expect(lineResults.contains { $0.widgetType == .timeseries })
+
+        let issueResults = DashboardWidgetPaletteCatalog.groupedSections(matching: "issue_list")
+            .flatMap(\.items)
+        #expect(issueResults.map(\.widgetType) == [.issueList])
+
+        let histogramResults = DashboardWidgetPaletteCatalog.groupedSections(matching: "HISTOGRAM")
+            .flatMap(\.items)
+        #expect(histogramResults.map(\.widgetType) == [.histogram])
+
+        let noMatches = DashboardWidgetPaletteCatalog.groupedSections(matching: "nonexistent-xyz")
+        #expect(noMatches.isEmpty)
+    }
+
+    @Test("All 16 minimal seeds compile cleanly and report accurate Needs Configuration state")
+    func all16SeedsCompileAndReportReadiness() throws {
+        let session = try DashboardEditSession.makeNewBoard(name: "seed-check", title: "Seed Check")
+        let expectedNeedsConfig: Set<DashboardWidgetType> = [
+            .stat, .meter, .timeseries, .quantileBand, .stackedArea, .bar, .heatmap, .histogram,
+        ]
+
+        for widgetType in DashboardWidgetType.allCases {
+            try session.select(.board)
+            let newID = try session.tapAddPaletteWidget(widgetType)
+            let widget = try #require(session.widget(id: newID))
+            let readiness = DashboardWidgetConfigurationReadiness.evaluate(widget)
+
+            if expectedNeedsConfig.contains(widgetType) {
+                #expect(readiness.needsConfiguration)
+                #expect(readiness.primaryReason != nil)
+            } else {
+                #expect(readiness == .ready)
+            }
+
+            if widgetType == .meter {
+                #expect(widget.of == DashboardWidgetSeedFactory.defaultMeterDenominator)
+            }
+            if widgetType == .stackedArea {
+                #expect(widget.aggregation == .sum)
+            }
+            if widgetType == .note {
+                #expect(widget.markdown == DashboardWidgetSeedFactory.defaultNoteMarkdown)
+            }
+        }
+
+        let compiled = try session.compile()
+        #expect(compiled.document.sections.first?.rows.count == 1 + DashboardWidgetType.allCases.count)
+
+        // Configuring a metric-backed widget transitions it to `.ready`.
+        let statID = try #require(
+            session.draft.sections.first?.rows.flatMap(\.widgets).first { $0.kind == .known(.stat) }?.id
+        )
+        try session.updateWidget(id: statID) { $0.setMetric("api.latency") }
+        let updatedStat = try #require(session.widget(id: statID))
+        #expect(DashboardWidgetConfigurationReadiness.evaluate(updatedStat) == .ready)
+    }
+
+    @Test("Tap-to-add inserts after selected widget with capacity or creates a medium row below when full")
+    func tapToAddWithSelectedWidget() throws {
+        let session = try DashboardEditSession.makeNewBoard(name: "tap-widget", title: "Tap Widget")
+        let firstWidgetID = try #require(session.draft.sections[0].rows[0].widgets.first?.id)
+        try session.select(.widget(firstWidgetID))
+
+        // Row has [12] -> capacity 11 -> inserts after selected widget with 3 cols ([9, 3]).
+        let addedID = try session.tapAddPaletteWidget(.stat)
+        #expect(session.selection == .widget(addedID))
+        let row0 = session.draft.sections[0].rows[0]
+        #expect(row0.widgets.count == 2)
+        #expect(row0.widgets[1].id == addedID)
+        #expect(row0.widgets.map(\.span) == [9, 3])
+
+        // Fill row0 up to 12 one-column widgets.
+        for _ in 0..<10 {
+            _ = try session.tapAddPaletteWidget(.note)
+        }
+        #expect(session.draft.sections[0].rows[0].widgets.count == 12)
+        #expect(session.draft.sections[0].rows[0].widgets.map(\.span) == Array(repeating: 1, count: 12))
+
+        // Row0 is now full -> tapping adds a new medium 12-column row immediately below row0.
+        let overflowID = try session.tapAddPaletteWidget(.alertStatus)
+        #expect(session.selection == .widget(overflowID))
+        #expect(session.draft.sections[0].rows.count == 2)
+        let row1 = session.draft.sections[0].rows[1]
+        #expect(row1.height == .medium)
+        #expect(row1.widgets.count == 1)
+        #expect(row1.widgets[0].id == overflowID)
+        #expect(row1.widgets[0].span == 12)
+    }
+
+    @Test("Tap-to-add respects selected row, selected section, and no-selection placement rules")
+    func tapToAddWithRowSectionAndBoardSelection() throws {
+        let session = try DashboardEditSession.makeNewBoard(name: "tap-containers", title: "Tap Containers")
+        let section0ID = session.draft.sections[0].id
+        let row0ID = session.draft.sections[0].rows[0].id
+        let (section1ID, _) = try session.createSectionWithInitialWidget(
+            sectionID: "second",
+            title: "Second",
+            initialWidgetType: .issueList
+        )
+
+        // Selected row with capacity -> appends to end of that row.
+        try session.select(.row(row0ID))
+        let rowAppendedID = try session.tapAddPaletteWidget(.timeseries)
+        #expect(session.draft.sections[0].rows[0].widgets.last?.id == rowAppendedID)
+        #expect(session.draft.sections[0].rows[0].widgets.map(\.span) == [9, 3])
+
+        // Selected section -> appends a new medium row to that section (not the last section).
+        try session.select(.section(section0ID))
+        let sectionRowWidgetID = try session.tapAddPaletteWidget(.logVolume)
+        #expect(session.draft.sections[0].rows.count == 2)
+        #expect(session.draft.sections[0].rows[1].height == .medium)
+        #expect(session.draft.sections[0].rows[1].widgets.first?.id == sectionRowWidgetID)
+        #expect(session.draft.sections[0].rows[1].widgets.first?.span == 12)
+
+        // No canvas selection (.board) -> appends a new medium row to the last section.
+        try session.select(.board)
+        let lastSectionWidgetID = try session.tapAddPaletteWidget(.transactions)
+        let lastSection = try #require(session.section(id: section1ID))
+        #expect(lastSection.rows.count == 2)
+        #expect(lastSection.rows[1].height == .medium)
+        #expect(lastSection.rows[1].widgets.first?.id == lastSectionWidgetID)
+        #expect(lastSection.rows[1].widgets.first?.span == 12)
+    }
+}
