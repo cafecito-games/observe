@@ -268,6 +268,54 @@ type transactionListOutput struct {
 	Body transactionListResponse
 }
 
+type queryTracesInput struct {
+	rawURLQuery
+	Project     string                   `query:"project" doc:"Project ID or slug to filter by."`
+	From        rawQueryParam[time.Time] `query:"from" format:"date-time" doc:"Inclusive start timestamp (RFC 3339 with optional nanoseconds, or Unix epoch seconds). Defaults to 1 hour before 'to'. A trace enters the candidate set when at least one retained transaction ends inside [from, to]."`
+	To          rawQueryParam[time.Time] `query:"to" format:"date-time" doc:"Inclusive end timestamp (RFC 3339 with optional nanoseconds, or Unix epoch seconds). Defaults to now."`
+	Q           string                   `query:"q" doc:"Case-insensitive substring match against transaction names in the trace. Use GET /v1/traces/{trace_id} for direct trace ID lookup."`
+	Service     []string                 `query:"service,explode" doc:"Repeated service filter (ORed across values; matches if any transaction or child span in the trace belongs to a listed service). Empty values return 400."`
+	Env         string                   `query:"env" doc:"Exact environment filter (returns 400 if both env and environment are supplied with different values)."`
+	Environment string                   `query:"environment" doc:"Alias for env (returns 400 if both env and environment are supplied with different values)."`
+	Release     string                   `query:"release" doc:"Exact release version filter."`
+	Op          []string                 `query:"op,explode" doc:"Repeated operation filter (ORed across values; matches if any transaction in the trace has a listed operation). Empty values return 400."`
+	ServerID    string                   `query:"server_id" doc:"Exact server identifier filter."`
+	ErrorsOnly  rawQueryParam[bool]      `query:"errors_only" doc:"When true, returns only traces where any retained transaction or child span has a non-empty, non-ok, non-unknown, non-unset status."`
+	MinMs       rawQueryParam[float64]   `query:"min_ms" minimum:"0" doc:"Minimum whole-trace duration in milliseconds (>= 0; must not exceed max_ms)."`
+	MaxMs       rawQueryParam[float64]   `query:"max_ms" minimum:"0" doc:"Maximum whole-trace duration in milliseconds (>= 0; must be >= min_ms)."`
+	Tag         []string                 `query:"tag,explode" doc:"Repeated key=value transaction tag filter (ANDed across distinct keys; empty keys/values or duplicate conflicting keys return 400)."`
+	Limit       rawQueryParam[int]       `query:"limit" minimum:"0" maximum:"200" doc:"Maximum trace summaries per page (0 or omitted defaults to 50; maximum 200)."`
+	Cursor      string                   `query:"cursor" doc:"Opaque keyset pagination cursor (next_cursor from a previous response). Clients must pass it verbatim without parsing."`
+}
+
+type queryTracesOutput struct {
+	Body *model.TracePage
+}
+
+type queryTraceFacetsInput struct {
+	rawURLQuery
+	Project     string                   `query:"project" doc:"Project ID or slug to filter by."`
+	From        rawQueryParam[time.Time] `query:"from" format:"date-time" doc:"Inclusive start timestamp (RFC 3339 with optional nanoseconds, or Unix epoch seconds). Defaults to 1 hour before 'to'."`
+	To          rawQueryParam[time.Time] `query:"to" format:"date-time" doc:"Inclusive end timestamp (RFC 3339 with optional nanoseconds, or Unix epoch seconds). Defaults to now."`
+	Q           string                   `query:"q" doc:"Case-insensitive substring match against transaction names in the trace."`
+	Service     []string                 `query:"service,explode" doc:"Repeated service filter (ORed across values; matches if any transaction or child span in the trace belongs to a listed service). Empty values return 400."`
+	Env         string                   `query:"env" doc:"Exact environment filter (returns 400 if both env and environment are supplied with different values)."`
+	Environment string                   `query:"environment" doc:"Alias for env (returns 400 if both env and environment are supplied with different values)."`
+	Release     string                   `query:"release" doc:"Exact release version filter."`
+	Op          []string                 `query:"op,explode" doc:"Repeated operation filter (ORed across values; matches if any transaction in the trace has a listed operation). Empty values return 400."`
+	ServerID    string                   `query:"server_id" doc:"Exact server identifier filter."`
+	ErrorsOnly  rawQueryParam[bool]      `query:"errors_only" doc:"When true, narrows facets to traces where any retained transaction or child span has an error status."`
+	MinMs       rawQueryParam[float64]   `query:"min_ms" minimum:"0" doc:"Minimum whole-trace duration in milliseconds (>= 0; must not exceed max_ms)."`
+	MaxMs       rawQueryParam[float64]   `query:"max_ms" minimum:"0" doc:"Maximum whole-trace duration in milliseconds (>= 0; must be >= min_ms)."`
+	Tag         []string                 `query:"tag,explode" doc:"Repeated key=value transaction tag filter (ANDed across distinct keys; empty keys/values or duplicate conflicting keys return 400)."`
+	FieldLimit  rawQueryParam[int]       `query:"field_limit" minimum:"0" maximum:"100" doc:"Maximum facet fields to return (0 or omitted defaults to 32; maximum 100)."`
+	ValueLimit  rawQueryParam[int]       `query:"value_limit" minimum:"0" maximum:"100" doc:"Maximum values per facet field to return (0 or omitted defaults to 20; maximum 100)."`
+}
+
+type queryTraceFacetsOutput struct {
+	Body *model.TraceFacetsResponse
+}
+
 type getTraceInput struct {
 	TraceID string `path:"trace_id" minLength:"1" doc:"Hexadecimal trace identifier."`
 }
@@ -527,12 +575,36 @@ func (s *Server) registerQueryHumaOperations(api huma.API) {
 		Method:             http.MethodGet,
 		Path:               "/v1/transactions",
 		Summary:            "Query performance transactions",
-		Description:        "Searches performance transactions across partitions ordered by timestamp descending.",
+		Description:        "Searches individual performance transaction events across partitions ordered by timestamp descending. For one aggregated summary per distributed trace with cursor pagination and full trace filters, use GET /v1/traces.",
 		Tags:               []string{"Traces"},
 		SkipValidateParams: true,
 		Middlewares:        queryAuth,
 		Errors:             []int{http.StatusBadRequest, http.StatusUnauthorized, http.StatusForbidden},
 	}, s.humaQueryTransactions)
+
+	huma.Register(api, huma.Operation{
+		OperationID:        "queryTraces",
+		Method:             http.MethodGet,
+		Path:               "/v1/traces",
+		Summary:            "Query aggregated trace summaries",
+		Description:        "Returns one deterministic summary per distributed trace_id across daily partitions, ordered by newest trace activity descending with opaque keyset pagination (next_cursor, has_more). Unlike GET /v1/transactions, which lists individual transaction events, GET /v1/traces groups all retained transactions for each matching trace_id across partitions, computes whole-trace duration (max(end) - min(start)), span/transaction/error counts, and sorted services. Repeated service and op filters are ORed within each field and match if any transaction (or child span for service) in the trace matches; different filter fields and repeated tag=key=value transaction tag clauses are ANDed.",
+		Tags:               []string{"Traces"},
+		SkipValidateParams: true,
+		Middlewares:        queryAuth,
+		Errors:             []int{http.StatusBadRequest, http.StatusUnauthorized, http.StatusForbidden},
+	}, s.humaQueryTraces)
+
+	huma.Register(api, huma.Operation{
+		OperationID:        "queryTraceFacets",
+		Method:             http.MethodGet,
+		Path:               "/v1/traces/facets",
+		Summary:            "Discover contextual trace facets",
+		Description:        "Returns bounded, deterministically ordered promoted trace fields (service, environment, operation, release, server_id, outcome) and discovered transaction tags (trace_id is never discoverable) with contextual per-trace value counts and explicit truncation flags for traces matching the active filters and time window. Each matching trace contributes at most once per facet value.",
+		Tags:               []string{"Traces"},
+		SkipValidateParams: true,
+		Middlewares:        queryAuth,
+		Errors:             []int{http.StatusBadRequest, http.StatusUnauthorized, http.StatusForbidden},
+	}, s.humaQueryTraceFacets)
 
 	huma.Register(api, huma.Operation{
 		OperationID:        "getTrace",
@@ -1139,6 +1211,76 @@ func (s *Server) humaQueryTransactions(ctx context.Context, input *queryTransact
 	return &transactionListOutput{
 		Body: transactionListResponse{Transactions: records},
 	}, nil
+}
+
+func (s *Server) humaQueryTraces(ctx context.Context, input *queryTracesInput) (*queryTracesOutput, error) {
+	if s == nil || (s.store == nil && s.queryTraceSummariesFunc == nil) {
+		return nil, huma.Error500InternalServerError("storage backend is unavailable")
+	}
+
+	query, err := parseTraceSummaryQuery(input.values)
+	if err != nil {
+		return nil, huma.Error400BadRequest(err.Error())
+	}
+
+	queryFn := s.queryTraceSummariesFunc
+	if queryFn == nil {
+		queryFn = s.store.QueryTraceSummaries
+	}
+	page, err := queryFn(ctx, query)
+	if err != nil {
+		if errors.Is(err, storage.ErrInvalidQuery) || errors.Is(err, storage.ErrQueryBudgetExceeded) {
+			return nil, huma.Error400BadRequest(err.Error())
+		}
+		return nil, huma.Error500InternalServerError(err.Error())
+	}
+	if page == nil {
+		return nil, huma.Error500InternalServerError("trace summary query returned nil page")
+	}
+	if page.Traces == nil {
+		page.Traces = []model.TraceSummary{}
+	}
+	for index := range page.Traces {
+		if page.Traces[index].Services == nil {
+			page.Traces[index].Services = []string{}
+		}
+	}
+	return &queryTracesOutput{Body: page}, nil
+}
+
+func (s *Server) humaQueryTraceFacets(ctx context.Context, input *queryTraceFacetsInput) (*queryTraceFacetsOutput, error) {
+	if s == nil || (s.store == nil && s.queryTraceFacetsFunc == nil) {
+		return nil, huma.Error500InternalServerError("storage backend is unavailable")
+	}
+
+	query, err := parseTraceFacetQuery(input.values)
+	if err != nil {
+		return nil, huma.Error400BadRequest(err.Error())
+	}
+
+	queryFn := s.queryTraceFacetsFunc
+	if queryFn == nil {
+		queryFn = s.store.QueryTraceFacets
+	}
+	result, err := queryFn(ctx, query)
+	if err != nil {
+		if errors.Is(err, storage.ErrInvalidQuery) || errors.Is(err, storage.ErrQueryBudgetExceeded) {
+			return nil, huma.Error400BadRequest(err.Error())
+		}
+		return nil, huma.Error500InternalServerError(err.Error())
+	}
+	if result == nil {
+		return nil, huma.Error500InternalServerError("trace facet query returned nil response")
+	}
+	if result.Fields == nil {
+		result.Fields = []model.TraceFacetField{}
+	}
+	for index := range result.Fields {
+		if result.Fields[index].Values == nil {
+			result.Fields[index].Values = []model.TraceFacetValue{}
+		}
+	}
+	return &queryTraceFacetsOutput{Body: result}, nil
 }
 
 func (s *Server) humaGetTrace(ctx context.Context, input *getTraceInput) (*getTraceOutput, error) {

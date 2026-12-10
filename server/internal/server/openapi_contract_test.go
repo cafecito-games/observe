@@ -995,7 +995,7 @@ func TestOpenAPISpecUpToDate(t *testing.T) {
 			}
 		}
 	}
-	assert.Len(t, operationIDs, 52, "expected all 52 Huma Query API operations in api/openapi.yaml")
+	assert.Len(t, operationIDs, 54, "expected all 54 Huma Query API operations in api/openapi.yaml")
 
 	verifyAllRefsResolve(t, parsedDocument, parsedDocument, "$")
 }
@@ -1723,6 +1723,67 @@ func TestOpenAPIContractLiveResponses(t *testing.T) {
 
 		assertJSONContract(t, "error-400-bad-min-ms", http.MethodGet, "/v1/transactions", populated.queryBaseURL, "/v1/transactions?min_ms=-1", populated.queryToken, nil, http.StatusBadRequest)
 		assertJSONContract(t, "error-401", http.MethodGet, "/v1/transactions", populated.queryBaseURL, "/v1/transactions", "", nil, http.StatusUnauthorized)
+	})
+
+	t.Run("GET /v1/traces", func(t *testing.T) {
+		tracesQuery := "/v1/traces?project=game-server" +
+			"&from=" + url.QueryEscape(populated.windowFromRFC3339) +
+			"&to=" + url.QueryEscape(populated.windowToRFC3339) +
+			"&service=gameserver&op=game.tick&env=production&server_id=node-1&min_ms=0&limit=10"
+		populatedBody := assertJSONContract(t, "populated", http.MethodGet, "/v1/traces", populated.queryBaseURL, tracesQuery, populated.queryToken, nil, http.StatusOK)
+		var tracePage model.TracePage
+		require.NoError(t, json.Unmarshal(populatedBody, &tracePage))
+		require.Len(t, tracePage.Traces, 1)
+		assert.Equal(t, populated.traceID, tracePage.Traces[0].TraceID)
+		assert.Positive(t, tracePage.Traces[0].SpanCount)
+		assert.Positive(t, tracePage.Traces[0].TransactionCount)
+
+		filteredEmptyBody := assertJSONContract(t, "empty-filter", http.MethodGet, "/v1/traces", populated.queryBaseURL, "/v1/traces?op=nonexistent.op", populated.queryToken, nil, http.StatusOK)
+		var filteredEmptyPage model.TracePage
+		require.NoError(t, json.Unmarshal(filteredEmptyBody, &filteredEmptyPage))
+		assert.NotNil(t, filteredEmptyPage.Traces)
+		assert.Empty(t, filteredEmptyPage.Traces)
+
+		emptyBody := assertJSONContract(t, "empty", http.MethodGet, "/v1/traces", emptyBaseURL, "/v1/traces?from="+url.QueryEscape(populated.windowFromNano)+"&to="+url.QueryEscape(populated.windowToNano), emptyToken, nil, http.StatusOK)
+		var emptyPage model.TracePage
+		require.NoError(t, json.Unmarshal(emptyBody, &emptyPage))
+		assert.NotNil(t, emptyPage.Traces)
+		assert.Empty(t, emptyPage.Traces)
+
+		assertJSONContract(t, "error-400-bad-cursor", http.MethodGet, "/v1/traces", populated.queryBaseURL, "/v1/traces?cursor=not-a-cursor", populated.queryToken, nil, http.StatusBadRequest)
+		assertJSONContract(t, "error-400-conflicting-env", http.MethodGet, "/v1/traces", populated.queryBaseURL, "/v1/traces?env=production&environment=staging", populated.queryToken, nil, http.StatusBadRequest)
+		assertJSONContract(t, "error-400-over-limit", http.MethodGet, "/v1/traces", populated.queryBaseURL, "/v1/traces?limit=201", populated.queryToken, nil, http.StatusBadRequest)
+		assertJSONContract(t, "error-401", http.MethodGet, "/v1/traces", populated.queryBaseURL, "/v1/traces", "", nil, http.StatusUnauthorized)
+	})
+
+	t.Run("GET /v1/traces/facets", func(t *testing.T) {
+		facetsQuery := "/v1/traces/facets?project=game-server" +
+			"&from=" + url.QueryEscape(populated.windowFromRFC3339) +
+			"&to=" + url.QueryEscape(populated.windowToRFC3339) +
+			"&field_limit=16&value_limit=10"
+		populatedBody := assertJSONContract(t, "populated", http.MethodGet, "/v1/traces/facets", populated.queryBaseURL, facetsQuery, populated.queryToken, nil, http.StatusOK)
+		var facetsResponse model.TraceFacetsResponse
+		require.NoError(t, json.Unmarshal(populatedBody, &facetsResponse))
+		assert.Positive(t, facetsResponse.MatchingTraces)
+		assert.NotEmpty(t, facetsResponse.Fields)
+
+		filteredEmptyBody := assertJSONContract(t, "empty-filter", http.MethodGet, "/v1/traces/facets", populated.queryBaseURL, "/v1/traces/facets?project=game-server&from="+url.QueryEscape(populated.windowFromRFC3339)+"&to="+url.QueryEscape(populated.windowToRFC3339)+"&tag=missing%3Dvalue", populated.queryToken, nil, http.StatusOK)
+		var filteredEmptyFacets model.TraceFacetsResponse
+		require.NoError(t, json.Unmarshal(filteredEmptyBody, &filteredEmptyFacets))
+		assert.Equal(t, int64(0), filteredEmptyFacets.MatchingTraces)
+		assert.NotNil(t, filteredEmptyFacets.Fields)
+		assert.Empty(t, filteredEmptyFacets.Fields)
+
+		emptyBody := assertJSONContract(t, "empty", http.MethodGet, "/v1/traces/facets", emptyBaseURL, "/v1/traces/facets?from="+url.QueryEscape(populated.windowFromNano)+"&to="+url.QueryEscape(populated.windowToNano), emptyToken, nil, http.StatusOK)
+		var emptyFacets model.TraceFacetsResponse
+		require.NoError(t, json.Unmarshal(emptyBody, &emptyFacets))
+		assert.Equal(t, int64(0), emptyFacets.MatchingTraces)
+		assert.NotNil(t, emptyFacets.Fields)
+		assert.Empty(t, emptyFacets.Fields)
+
+		assertJSONContract(t, "error-400-bad-field-limit", http.MethodGet, "/v1/traces/facets", populated.queryBaseURL, "/v1/traces/facets?field_limit=101", populated.queryToken, nil, http.StatusBadRequest)
+		assertJSONContract(t, "error-400-bad-tag", http.MethodGet, "/v1/traces/facets", populated.queryBaseURL, "/v1/traces/facets?tag=invalid", populated.queryToken, nil, http.StatusBadRequest)
+		assertJSONContract(t, "error-401", http.MethodGet, "/v1/traces/facets", populated.queryBaseURL, "/v1/traces/facets", "", nil, http.StatusUnauthorized)
 	})
 
 	t.Run("GET /v1/traces/{trace_id}", func(t *testing.T) {
@@ -2675,6 +2736,8 @@ func TestIOSContractFixturesMatchOpenAPI(t *testing.T) {
 		"sessions.json":                     {method: http.MethodGet, pathTemplate: "/v1/sessions", statusCode: http.StatusOK},
 		"stats.json":                        {method: http.MethodGet, pathTemplate: "/v1/stats", statusCode: http.StatusOK},
 		"trace.json":                        {method: http.MethodGet, pathTemplate: "/v1/traces/{trace_id}", statusCode: http.StatusOK},
+		"trace_facets.json":                 {method: http.MethodGet, pathTemplate: "/v1/traces/facets", statusCode: http.StatusOK},
+		"traces.json":                       {method: http.MethodGet, pathTemplate: "/v1/traces", statusCode: http.StatusOK},
 		"transactions.json":                 {method: http.MethodGet, pathTemplate: "/v1/transactions", statusCode: http.StatusOK},
 	}
 

@@ -535,6 +535,24 @@ alerts:
 			token: populatedToken,
 		},
 		{
+			fileName: "traces.json",
+			method:   http.MethodGet,
+			pathAndArgs: "/v1/traces?project=game-server" +
+				"&from=" + url.QueryEscape(windowFrom) +
+				"&to=" + url.QueryEscape(windowTo) +
+				"&limit=10",
+			token: populatedToken,
+		},
+		{
+			fileName: "trace_facets.json",
+			method:   http.MethodGet,
+			pathAndArgs: "/v1/traces/facets?project=game-server" +
+				"&from=" + url.QueryEscape(windowFrom) +
+				"&to=" + url.QueryEscape(windowTo) +
+				"&field_limit=16&value_limit=10",
+			token: populatedToken,
+		},
+		{
 			fileName:    "trace.json",
 			method:      http.MethodGet,
 			pathAndArgs: "/v1/traces/" + url.PathEscape(traceID),
@@ -719,6 +737,18 @@ alerts:
 		{fileName: "issues.json", pathAndArgs: "/v1/issues", token: emptyQueryToken},
 		{fileName: "feedback.json", pathAndArgs: "/v1/feedback", token: emptyQueryToken},
 		{fileName: "transactions.json", pathAndArgs: "/v1/transactions", token: emptyQueryToken},
+		{
+			fileName: "traces.json",
+			pathAndArgs: "/v1/traces?from=" + url.QueryEscape(windowFrom) +
+				"&to=" + url.QueryEscape(windowTo),
+			token: emptyQueryToken,
+		},
+		{
+			fileName: "trace_facets.json",
+			pathAndArgs: "/v1/traces/facets?from=" + url.QueryEscape(windowFrom) +
+				"&to=" + url.QueryEscape(windowTo),
+			token: emptyQueryToken,
+		},
 		{fileName: "trace.json", pathAndArgs: "/v1/traces/" + emptyTraceID, token: emptyQueryToken},
 		{fileName: "sessions.json", pathAndArgs: "/v1/sessions", token: emptyQueryToken},
 		{fileName: "alerts.json", pathAndArgs: "/v1/alerts", token: emptyQueryToken},

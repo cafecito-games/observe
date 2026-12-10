@@ -11,6 +11,7 @@ import (
 	"math"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -375,6 +376,315 @@ func parseLogFacetQuery(values url.Values) (model.LogFacetQuery, error) {
 		FieldLimit: fieldLimit,
 		ValueLimit: valueLimit,
 	}, nil
+}
+
+type parsedTraceFilters struct {
+	Project       string
+	From          time.Time
+	To            time.Time
+	Search        string
+	Services      []string
+	Environment   string
+	Release       string
+	Ops           []string
+	ServerID      string
+	ErrorsOnly    bool
+	MinDurationMs *float64
+	MaxDurationMs *float64
+	Tags          []model.TraceTagFilter
+}
+
+func parseTraceSummaryQuery(values url.Values) (model.TraceSummaryQuery, error) {
+	filters, err := parseTraceFilterParams(values)
+	if err != nil {
+		return model.TraceSummaryQuery{}, err
+	}
+
+	var limit int
+	rawLimit, limitSet, err := singleOptionalTraceParam(values, "limit", false)
+	if err != nil {
+		return model.TraceSummaryQuery{}, err
+	}
+	if limitSet {
+		limit, err = parseOptionalNonNegativeInt(rawLimit, "limit")
+		if err != nil {
+			return model.TraceSummaryQuery{}, err
+		}
+		if limit > storage.MaxTraceSummaryLimit {
+			return model.TraceSummaryQuery{}, fmt.Errorf(
+				"invalid 'limit': %d exceeds maximum of %d",
+				limit, storage.MaxTraceSummaryLimit,
+			)
+		}
+	}
+
+	rawCursor, cursorSet, err := singleOptionalTraceParam(values, "cursor", false)
+	if err != nil {
+		return model.TraceSummaryQuery{}, err
+	}
+	if cursorSet {
+		if _, cursorErr := model.DecodeTraceCursor(rawCursor); cursorErr != nil {
+			return model.TraceSummaryQuery{}, cursorErr
+		}
+	}
+
+	return model.TraceSummaryQuery{
+		Project:       filters.Project,
+		From:          filters.From,
+		To:            filters.To,
+		Search:        filters.Search,
+		Services:      filters.Services,
+		Environment:   filters.Environment,
+		Release:       filters.Release,
+		Ops:           filters.Ops,
+		ServerID:      filters.ServerID,
+		ErrorsOnly:    filters.ErrorsOnly,
+		MinDurationMs: filters.MinDurationMs,
+		MaxDurationMs: filters.MaxDurationMs,
+		Tags:          filters.Tags,
+		Limit:         limit,
+		Cursor:        rawCursor,
+	}, nil
+}
+
+func parseTraceFacetQuery(values url.Values) (model.TraceFacetQuery, error) {
+	filters, err := parseTraceFilterParams(values)
+	if err != nil {
+		return model.TraceFacetQuery{}, err
+	}
+
+	var fieldLimit int
+	rawFieldLimit, fieldLimitSet, err := singleOptionalTraceParam(values, "field_limit", false)
+	if err != nil {
+		return model.TraceFacetQuery{}, err
+	}
+	if fieldLimitSet {
+		fieldLimit, err = parseOptionalNonNegativeInt(rawFieldLimit, "field_limit")
+		if err != nil {
+			return model.TraceFacetQuery{}, err
+		}
+		if fieldLimit > storage.MaxTraceFacetFieldLimit {
+			return model.TraceFacetQuery{}, fmt.Errorf(
+				"invalid 'field_limit': %d exceeds maximum of %d",
+				fieldLimit, storage.MaxTraceFacetFieldLimit,
+			)
+		}
+	}
+
+	var valueLimit int
+	rawValueLimit, valueLimitSet, err := singleOptionalTraceParam(values, "value_limit", false)
+	if err != nil {
+		return model.TraceFacetQuery{}, err
+	}
+	if valueLimitSet {
+		valueLimit, err = parseOptionalNonNegativeInt(rawValueLimit, "value_limit")
+		if err != nil {
+			return model.TraceFacetQuery{}, err
+		}
+		if valueLimit > storage.MaxTraceFacetValueLimit {
+			return model.TraceFacetQuery{}, fmt.Errorf(
+				"invalid 'value_limit': %d exceeds maximum of %d",
+				valueLimit, storage.MaxTraceFacetValueLimit,
+			)
+		}
+	}
+
+	return model.TraceFacetQuery{
+		Project:       filters.Project,
+		From:          filters.From,
+		To:            filters.To,
+		Search:        filters.Search,
+		Services:      filters.Services,
+		Environment:   filters.Environment,
+		Release:       filters.Release,
+		Ops:           filters.Ops,
+		ServerID:      filters.ServerID,
+		ErrorsOnly:    filters.ErrorsOnly,
+		MinDurationMs: filters.MinDurationMs,
+		MaxDurationMs: filters.MaxDurationMs,
+		Tags:          filters.Tags,
+		FieldLimit:    fieldLimit,
+		ValueLimit:    valueLimit,
+	}, nil
+}
+
+func parseTraceFilterParams(values url.Values) (parsedTraceFilters, error) {
+	rawProject, projectSet, err := singleOptionalTraceParam(values, "project", true)
+	if err != nil {
+		return parsedTraceFilters{}, err
+	}
+	if projectSet && rawProject != "" && strings.TrimSpace(rawProject) == "" {
+		return parsedTraceFilters{}, fmt.Errorf("invalid 'project': must not be whitespace-only")
+	}
+
+	rawFrom, _, err := singleOptionalTraceParam(values, "from", true)
+	if err != nil {
+		return parsedTraceFilters{}, err
+	}
+	rawTo, _, err := singleOptionalTraceParam(values, "to", true)
+	if err != nil {
+		return parsedTraceFilters{}, err
+	}
+	fromTime, toTime, err := parseQueryWindow(rawFrom, rawTo)
+	if err != nil {
+		return parsedTraceFilters{}, err
+	}
+	if !fromTime.IsZero() && !toTime.IsZero() && toTime.Before(fromTime) {
+		return parsedTraceFilters{}, fmt.Errorf(
+			"invalid query window: 'from' (%s) must not be after 'to' (%s)",
+			fromTime.Format(time.RFC3339Nano),
+			toTime.Format(time.RFC3339Nano),
+		)
+	}
+
+	rawSearch, _, err := singleOptionalTraceParam(values, "q", true)
+	if err != nil {
+		return parsedTraceFilters{}, err
+	}
+
+	services, err := parseRepeatedTraceValues(values["service"], "service")
+	if err != nil {
+		return parsedTraceFilters{}, err
+	}
+	ops, err := parseRepeatedTraceValues(values["op"], "op")
+	if err != nil {
+		return parsedTraceFilters{}, err
+	}
+
+	rawEnv, envSet, err := singleOptionalTraceParam(values, "env", false)
+	if err != nil {
+		return parsedTraceFilters{}, err
+	}
+	rawEnvironment, environmentSet, err := singleOptionalTraceParam(values, "environment", false)
+	if err != nil {
+		return parsedTraceFilters{}, err
+	}
+	envVal := strings.TrimSpace(rawEnv)
+	environmentVal := strings.TrimSpace(rawEnvironment)
+	if envSet && environmentSet && envVal != environmentVal {
+		return parsedTraceFilters{}, fmt.Errorf(
+			"conflicting 'env' and 'environment' parameters: %q and %q",
+			envVal, environmentVal,
+		)
+	}
+	environment := envVal
+	if !envSet && environmentSet {
+		environment = environmentVal
+	}
+
+	rawRelease, _, err := singleOptionalTraceParam(values, "release", false)
+	if err != nil {
+		return parsedTraceFilters{}, err
+	}
+	rawServerID, _, err := singleOptionalTraceParam(values, "server_id", false)
+	if err != nil {
+		return parsedTraceFilters{}, err
+	}
+
+	var errorsOnly bool
+	rawErrorsOnly, errorsOnlySet, err := singleOptionalTraceParam(values, "errors_only", false)
+	if err != nil {
+		return parsedTraceFilters{}, err
+	}
+	if errorsOnlySet {
+		parsedBool, boolErr := strconv.ParseBool(strings.TrimSpace(rawErrorsOnly))
+		if boolErr != nil {
+			return parsedTraceFilters{}, fmt.Errorf("invalid 'errors_only': %q", strings.TrimSpace(rawErrorsOnly))
+		}
+		errorsOnly = parsedBool
+	}
+
+	minDurationMs, err := parseOptionalTraceDurationParam(values, "min_ms")
+	if err != nil {
+		return parsedTraceFilters{}, err
+	}
+	maxDurationMs, err := parseOptionalTraceDurationParam(values, "max_ms")
+	if err != nil {
+		return parsedTraceFilters{}, err
+	}
+	if minDurationMs != nil && maxDurationMs != nil && *minDurationMs > *maxDurationMs {
+		return parsedTraceFilters{}, fmt.Errorf(
+			"invalid duration range: 'min_ms' (%g) must not exceed 'max_ms' (%g)",
+			*minDurationMs, *maxDurationMs,
+		)
+	}
+
+	tags, err := model.ParseTraceTagFilters(values["tag"])
+	if err != nil {
+		return parsedTraceFilters{}, err
+	}
+
+	return parsedTraceFilters{
+		Project:       strings.TrimSpace(rawProject),
+		From:          fromTime,
+		To:            toTime,
+		Search:        strings.TrimSpace(rawSearch),
+		Services:      services,
+		Environment:   environment,
+		Release:       strings.TrimSpace(rawRelease),
+		Ops:           ops,
+		ServerID:      strings.TrimSpace(rawServerID),
+		ErrorsOnly:    errorsOnly,
+		MinDurationMs: minDurationMs,
+		MaxDurationMs: maxDurationMs,
+		Tags:          tags,
+	}, nil
+}
+
+func singleOptionalTraceParam(values url.Values, name string, allowEmpty bool) (string, bool, error) {
+	rawList, exists := values[name]
+	if !exists {
+		return "", false, nil
+	}
+	if len(rawList) > 1 {
+		return "", false, fmt.Errorf("duplicate '%s' query parameter is not allowed", name)
+	}
+	if len(rawList) == 0 {
+		if allowEmpty {
+			return "", true, nil
+		}
+		return "", false, fmt.Errorf("query parameter '%s' must not be empty", name)
+	}
+	if !allowEmpty && strings.TrimSpace(rawList[0]) == "" {
+		return "", false, fmt.Errorf("query parameter '%s' must not be empty", name)
+	}
+	return rawList[0], true, nil
+}
+
+func parseRepeatedTraceValues(rawValues []string, paramName string) ([]string, error) {
+	if len(rawValues) == 0 {
+		return nil, nil
+	}
+	seen := make(map[string]struct{}, len(rawValues))
+	normalized := make([]string, 0, len(rawValues))
+	for _, raw := range rawValues {
+		trimmed := strings.TrimSpace(raw)
+		if trimmed == "" {
+			return nil, fmt.Errorf("invalid '%s': filter value must not be empty", paramName)
+		}
+		if _, exists := seen[trimmed]; !exists {
+			seen[trimmed] = struct{}{}
+			normalized = append(normalized, trimmed)
+		}
+	}
+	slices.Sort(normalized)
+	return normalized, nil
+}
+
+func parseOptionalTraceDurationParam(values url.Values, paramName string) (*float64, error) {
+	raw, set, err := singleOptionalTraceParam(values, paramName, false)
+	if err != nil {
+		return nil, err
+	}
+	if !set {
+		return nil, nil
+	}
+	trimmed := strings.TrimSpace(raw)
+	value, parseErr := strconv.ParseFloat(trimmed, 64)
+	if parseErr != nil || math.IsNaN(value) || math.IsInf(value, 0) || value < 0 {
+		return nil, fmt.Errorf("invalid '%s': %q", paramName, trimmed)
+	}
+	return &value, nil
 }
 
 func parseKeyValueFilters(rawValues []string, paramName string) (map[string]string, error) {

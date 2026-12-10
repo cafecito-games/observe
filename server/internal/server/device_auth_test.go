@@ -278,6 +278,8 @@ func TestDeviceAuthMiddlewareGrantAndRouteMatrix(t *testing.T) {
 		{name: "attachment get", path: "/v1/events/" + eventID + "/attachments/crash.txt"},
 		{name: "feedback", path: "/v1/feedback"},
 		{name: "transactions", path: "/v1/transactions"},
+		{name: "traces", path: "/v1/traces"},
+		{name: "trace facets", path: "/v1/traces/facets"},
 		{name: "trace get", path: "/v1/traces/" + traceID},
 		{name: "sessions", path: "/v1/sessions"},
 		{name: "alerts", path: "/v1/alerts"},
