@@ -1,0 +1,378 @@
+// Copyright (c) 2026 Cafecito Games LLC
+// SPDX-License-Identifier: MIT
+
+import Foundation
+import ObserveKit
+import ObserveUI
+
+/// Pure, snapshot-testable presentation model for a loaded `stacked_area` dashboard widget.
+public struct StackedAreaWidgetPresentation: Sendable, Equatable {
+    public let series: [ObserveStackedAreaSeries]
+    public let unit: ObserveChartUnit
+    public let timeDomain: ClosedRange<Date>
+    public let threshold: ObserveChartThresholdRule?
+    public let aggregation: MetricAggregation
+    public let subtitle: String
+    public let accessibilitySummary: String
+}
+
+/// Pure presentation builder for `stacked_area` dashboard widgets.
+///
+/// Enforces additive aggregations (`sum`, `count`, `rate`), deterministic bottom-to-top stacking
+/// order by sorted series identity, and strict gap preservation without interpolating across
+/// missing buckets.
+public enum StackedAreaWidgetPresentationBuilder: Sendable {
+    private struct ExtractedStackInputs {
+        let inputs: [ObserveStackedAreaInputSeries]
+        let allTimestamps: Set<Date>
+        let sawNonFinite: Bool
+        let sawOtherValues: Bool
+    }
+
+    private struct FinalizeInput {
+        let widget: DashboardWidget
+        let stacked: [ObserveStackedAreaSeries]
+        let unit: ObserveChartUnit
+        let timeDomain: ClosedRange<Date>
+        let config: MetricWidgetResolvedConfig
+        let aggregation: MetricAggregation
+        let subtitle: String
+        let locale: Locale
+    }
+
+    public static func build(
+        widget: DashboardWidget,
+        document: DashboardDocument,
+        widgetPlan: DashboardWidgetPlan? = nil,
+        data: DashboardWidgetData?,
+        resolvedWindow: DashboardAbsoluteWindow? = nil,
+        locale: Locale = Locale(identifier: "en_US_POSIX")
+    ) -> MetricWidgetOutcome<StackedAreaWidgetPresentation> {
+        if let placeholder = MetricWidgetPlaceholderResolver.placeholderCopy(for: widget) {
+            return .serverSupportRequired(placeholder)
+        }
+
+        let config = MetricWidgetResolvedConfig.resolve(
+            widget: widget,
+            document: document,
+            widgetPlan: widgetPlan,
+            resolvedWindow: resolvedWindow
+        )
+
+        guard let data else {
+            return .empty(title: "No stacked data", subtitle: "No matching samples in this time range.")
+        }
+
+        switch data {
+        case .metric(let primary, _):
+            return buildFromMetric(widget: widget, config: config, primary: primary, locale: locale)
+        case .log(let primary, _, let bucketStep):
+            return buildFromLogs(
+                widget: widget,
+                config: config,
+                primary: primary,
+                bucketStep: bucketStep,
+                locale: locale
+            )
+        default:
+            return .dataError(
+                title: "Incompatible widget data",
+                message: "Stacked area widget expected metric or log data."
+            )
+        }
+    }
+
+    private static func buildFromMetric(
+        widget: DashboardWidget,
+        config: MetricWidgetResolvedConfig,
+        primary: MetricQueryResult,
+        locale: Locale
+    ) -> MetricWidgetOutcome<StackedAreaWidgetPresentation> {
+        let effectiveAgg = config.explicitAggregation ?? config.aggregation
+        guard MetricWidgetResolvedConfig.additiveAggregations.contains(effectiveAgg) else {
+            let reason =
+                "Stacked area requires an additive aggregation (sum, count, or rate), "
+                + "not '\(effectiveAgg.rawValue)'."
+            return .dataError(title: "Non-additive aggregation", message: reason)
+        }
+        guard !MetricWidgetDataExtractor.isResultEmpty(primary) else {
+            return .empty(title: "No stacked data", subtitle: "No matching samples in this time range.")
+        }
+
+        let extracted = extractInputs(primary: primary, config: config, aggregation: effectiveAgg, locale: locale)
+        guard !extracted.inputs.isEmpty else {
+            return failureOrEmpty(
+                sawNonFinite: extracted.sawNonFinite,
+                sawOtherValues: extracted.sawOtherValues,
+                aggregation: effectiveAgg
+            )
+        }
+
+        let stacked = ObserveStackedAreaGeometry.stack(
+            inputs: extracted.inputs,
+            allKnownTimestamps: Array(extracted.allTimestamps),
+            bucketStep: primary.step
+        )
+        let allDates = stacked.flatMap { $0.allPoints.map(\.timestamp) }
+        return finalizeLoaded(
+            FinalizeInput(
+                widget: widget,
+                stacked: stacked,
+                unit: config.chartUnit(from: primary, aggregations: [effectiveAgg]),
+                timeDomain: config.timeDomain(from: primary, fallbackDates: allDates),
+                config: config,
+                aggregation: effectiveAgg,
+                subtitle: MetricWidgetDataExtractor.metadataSubtitle(
+                    aggregation: effectiveAgg,
+                    groupBy: config.groupBy,
+                    top: config.top
+                ),
+                locale: locale
+            )
+        )
+    }
+
+    private static func extractInputs(
+        primary: MetricQueryResult,
+        config: MetricWidgetResolvedConfig,
+        aggregation: MetricAggregation,
+        locale: Locale
+    ) -> ExtractedStackInputs {
+        let ordered = MetricWidgetDataExtractor.orderedSeries(from: primary, groupBy: config.groupBy)
+        let formatterUnit = config.formatterUnit(from: primary, aggregation: aggregation)
+        var inputs: [ObserveStackedAreaInputSeries] = []
+        var allTimestamps: Set<Date> = []
+        var sawNonFinite = false
+        var sawOtherValues = false
+
+        for item in ordered {
+            let extracted = extractSingleInput(
+                item: item,
+                aggregation: aggregation,
+                formatterUnit: formatterUnit,
+                locale: locale
+            )
+            allTimestamps.formUnion(extracted.timestamps)
+            sawNonFinite = sawNonFinite || extracted.sawNonFinite
+            sawOtherValues = sawOtherValues || extracted.sawOtherValues
+            if let input = extracted.input {
+                inputs.append(input)
+            }
+        }
+        return ExtractedStackInputs(
+            inputs: inputs,
+            allTimestamps: allTimestamps,
+            sawNonFinite: sawNonFinite,
+            sawOtherValues: sawOtherValues
+        )
+    }
+}
+
+extension StackedAreaWidgetPresentationBuilder {
+    private struct SingleInputExtraction {
+        let input: ObserveStackedAreaInputSeries?
+        let timestamps: [Date]
+        let sawNonFinite: Bool
+        let sawOtherValues: Bool
+    }
+
+    private static func extractSingleInput(
+        item: MetricOrderedSeries,
+        aggregation: MetricAggregation,
+        formatterUnit: String?,
+        locale: Locale
+    ) -> SingleInputExtraction {
+        let scan = scanSeriesPoints(item.series, aggregation: aggregation)
+        let summary = resolveSummary(for: item.series, aggregation: aggregation)
+        let sawNonFinite = scan.sawNonFinite || summary.sawNonFinite
+        let sawOtherValues = scan.sawOtherValues || summary.sawMissing
+
+        guard !scan.valuesByTimestamp.isEmpty else {
+            return SingleInputExtraction(
+                input: nil,
+                timestamps: scan.timestamps,
+                sawNonFinite: sawNonFinite,
+                sawOtherValues: sawOtherValues
+            )
+        }
+        let formatted = summary.value.map {
+            MetricWidgetDataExtractor.formatMetricValue($0, unit: formatterUnit, locale: locale)
+        }
+        let input = ObserveStackedAreaInputSeries(
+            id: item.canonicalID,
+            name: item.displayLabel,
+            valuesByTimestamp: scan.valuesByTimestamp,
+            color: ObserveColors.chartSeries(at: item.paletteIndex),
+            strokePattern: item.strokePattern,
+            summaryValue: summary.value,
+            formattedSummaryValue: formatted
+        )
+        return SingleInputExtraction(
+            input: input,
+            timestamps: scan.timestamps,
+            sawNonFinite: sawNonFinite,
+            sawOtherValues: sawOtherValues
+        )
+    }
+
+    private struct PointScan {
+        let valuesByTimestamp: [Date: Double]
+        let timestamps: [Date]
+        let sawNonFinite: Bool
+        let sawOtherValues: Bool
+    }
+
+    private struct SummaryResolution {
+        let value: Double?
+        let sawNonFinite: Bool
+        let sawMissing: Bool
+    }
+
+    private static func scanSeriesPoints(_ series: MetricSeries, aggregation: MetricAggregation) -> PointScan {
+        var valuesByTimestamp: [Date: Double] = [:]
+        var timestamps: [Date] = []
+        var sawNonFinite = false
+        var sawOtherValues = !series.summary.isEmpty
+        for point in series.points {
+            timestamps.append(point.timestamp)
+            if !point.values.isEmpty {
+                sawOtherValues = true
+            }
+            if let raw = point.values[aggregation.rawValue] {
+                if raw.isFinite {
+                    valuesByTimestamp[point.timestamp] = raw
+                } else {
+                    sawNonFinite = true
+                }
+            }
+        }
+        return PointScan(
+            valuesByTimestamp: valuesByTimestamp,
+            timestamps: timestamps,
+            sawNonFinite: sawNonFinite,
+            sawOtherValues: sawOtherValues
+        )
+    }
+
+    private static func resolveSummary(
+        for series: MetricSeries,
+        aggregation: MetricAggregation
+    ) -> SummaryResolution {
+        switch MetricWidgetDataExtractor.summaryValue(for: series, aggregation: aggregation) {
+        case .value(let val):
+            return SummaryResolution(value: val, sawNonFinite: false, sawMissing: false)
+        case .nonFinite:
+            return SummaryResolution(value: nil, sawNonFinite: true, sawMissing: false)
+        case .missingAggregation:
+            return SummaryResolution(value: nil, sawNonFinite: false, sawMissing: true)
+        case .empty:
+            return SummaryResolution(value: nil, sawNonFinite: false, sawMissing: false)
+        }
+    }
+
+    private static func failureOrEmpty(
+        sawNonFinite: Bool,
+        sawOtherValues: Bool,
+        aggregation: MetricAggregation
+    ) -> MetricWidgetOutcome<StackedAreaWidgetPresentation> {
+        if sawNonFinite {
+            return .dataError(
+                title: "Invalid metric data",
+                message: "Metric response contained non-finite values for '\(aggregation.rawValue)'."
+            )
+        }
+        if sawOtherValues {
+            return .dataError(
+                title: "Missing aggregation",
+                message: "Metric response did not include requested aggregation '\(aggregation.rawValue)'."
+            )
+        }
+        return .empty(title: "No stacked data", subtitle: "No matching samples in this time range.")
+    }
+
+    private static func buildFromLogs(
+        widget: DashboardWidget,
+        config: MetricWidgetResolvedConfig,
+        primary: LogPage,
+        bucketStep: TimeInterval?,
+        locale: Locale
+    ) -> MetricWidgetOutcome<StackedAreaWidgetPresentation> {
+        let step = bucketStep.flatMap { ($0.isFinite && $0 > 0) ? $0 : nil } ?? 60
+        let groupKeys = config.groupBy.isEmpty ? ["level"] : config.groupBy
+        let bucketed = MetricWidgetDataExtractor.bucketedLogSeries(
+            from: primary,
+            groupBy: groupKeys,
+            bucketStep: step
+        )
+        guard !bucketed.isEmpty else {
+            return .empty(title: "No matching logs", subtitle: "No logs matched in this time range.")
+        }
+
+        let inputs: [ObserveStackedAreaInputSeries] = bucketed.enumerated().map { index, item in
+            let total = item.points.values.reduce(0, +)
+            return ObserveStackedAreaInputSeries(
+                id: item.label,
+                name: item.label,
+                valuesByTimestamp: item.points,
+                color: ObserveColors.chartSeries(at: index),
+                strokePattern: ObserveChartStrokePattern.pattern(at: index),
+                summaryValue: total,
+                formattedSummaryValue: MetricWidgetDataExtractor.formatMetricValue(
+                    total,
+                    unit: config.widgetUnit,
+                    locale: locale
+                )
+            )
+        }
+        let stacked = ObserveStackedAreaGeometry.stack(inputs: inputs, bucketStep: step)
+        let allDates = stacked.flatMap { $0.allPoints.map(\.timestamp) }
+        let chartUnit =
+            config.widgetUnit.map { MetricChartPresentationBuilder.resolveChartUnit(rawUnit: $0, aggregations: []) }
+            ?? .count
+
+        return finalizeLoaded(
+            FinalizeInput(
+                widget: widget,
+                stacked: stacked,
+                unit: chartUnit,
+                timeDomain: config.resolvedWindow.map { $0.from...$0.to }
+                    ?? ObserveChartGeometry.xDomain(dates: allDates),
+                config: config,
+                aggregation: .count,
+                subtitle: "logs",
+                locale: locale
+            )
+        )
+    }
+
+    private static func finalizeLoaded(
+        _ input: FinalizeInput
+    ) -> MetricWidgetOutcome<StackedAreaWidgetPresentation> {
+        let title = DashboardWidgetDisplayTitle.resolve(for: input.widget)
+        let summary = ObserveStackedAreaAccessibilityModel(
+            title: title,
+            series: input.stacked,
+            unit: input.unit,
+            xDomain: input.timeDomain,
+            yDomain: ObserveChartGeometry.yDomain(
+                values: input.stacked.flatMap { $0.allPoints.flatMap { [$0.yStart, $0.yEnd] } },
+                threshold: input.config.thresholdRule?.directionalThreshold,
+                baseline: .zero
+            ),
+            threshold: input.config.thresholdRule,
+            locale: input.locale
+        ).makeSummary()
+
+        return .loaded(
+            StackedAreaWidgetPresentation(
+                series: input.stacked,
+                unit: input.unit,
+                timeDomain: input.timeDomain,
+                threshold: input.config.thresholdRule,
+                aggregation: input.aggregation,
+                subtitle: input.subtitle,
+                accessibilitySummary: summary
+            )
+        )
+    }
+}

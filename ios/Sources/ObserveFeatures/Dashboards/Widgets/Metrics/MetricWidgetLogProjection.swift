@@ -1,0 +1,195 @@
+// Copyright (c) 2026 Cafecito Games LLC
+// SPDX-License-Identifier: MIT
+
+import Foundation
+import ObserveKit
+import ObserveUI
+import SwiftUI
+
+extension MetricWidgetDataExtractor {
+    /// Projects log records into deterministic grouped counts for log-backed `stat`/`meter`/`bar` widgets.
+    public static func logGroupCounts(
+        from page: LogPage,
+        groupBy: [String]
+    ) -> [(label: String, count: Double)] {
+        guard !page.logs.isEmpty else {
+            return []
+        }
+        let keys = groupBy.isEmpty ? ["service"] : groupBy
+        var counts: [String: Double] = [:]
+        for record in page.logs {
+            let groupLabel = logGroupLabel(for: record, groupBy: keys)
+            counts[groupLabel, default: 0] += 1
+        }
+        return counts.map { (label: $0.key, count: $0.value) }
+    }
+
+    /// Buckets log records into sorted timestamp counts for log-backed sparklines/timeseries/stacked_area.
+    public static func bucketedLogSeries(
+        from page: LogPage,
+        groupBy: [String],
+        bucketStep: TimeInterval
+    ) -> [(label: String, points: [Date: Double])] {
+        guard !page.logs.isEmpty else {
+            return []
+        }
+        let step = (bucketStep.isFinite && bucketStep > 0) ? bucketStep : 60
+        var seriesBuckets: [String: [Date: Double]] = [:]
+
+        for record in page.logs {
+            let label = groupBy.isEmpty ? "logs" : logGroupLabel(for: record, groupBy: groupBy)
+            let epoch = record.timestamp.timeIntervalSince1970
+            let bucketStart = Date(timeIntervalSince1970: floor(epoch / step) * step)
+            seriesBuckets[label, default: [:]][bucketStart, default: 0] += 1
+        }
+
+        return seriesBuckets.keys.sorted().map { label in
+            (label: label, points: seriesBuckets[label] ?? [:])
+        }
+    }
+
+    private static func logGroupLabel(for record: LogRecord, groupBy: [String]) -> String {
+        let values = groupBy.map { key -> String in
+            let raw: String
+            switch key {
+            case "service":
+                raw = record.service ?? "unknown"
+            case "level":
+                raw = record.level.rawValue
+            case "env", "environment":
+                raw = record.environment ?? "unknown"
+            case "release":
+                raw = record.release ?? "unknown"
+            case "server_id":
+                raw = record.serverID ?? "unknown"
+            default:
+                raw = stringValue(for: record.attributes[key]) ?? "unknown"
+            }
+            return groupBy.count == 1 ? raw : "\(key)=\(raw)"
+        }
+        return values.joined(separator: ", ")
+    }
+
+    private static func stringValue(for json: JSONValue?) -> String? {
+        guard let json else {
+            return nil
+        }
+        switch json {
+        case .string(let text):
+            return text
+        case .integer(let num):
+            return String(num)
+        case .double(let num):
+            return String(num)
+        case .bool(let flag):
+            return flag ? "true" : "false"
+        case .null, .array, .object:
+            return nil
+        }
+    }
+}
+
+/// Shared view host rendering ``MetricWidgetOutcome`` cases consistently across all metric widgets.
+@MainActor
+internal struct MetricWidgetOutcomeView<ContentModel: Sendable & Equatable, LoadedView: View>: View {
+    let outcome: MetricWidgetOutcome<ContentModel>
+    let emptySystemImage: String
+    @ViewBuilder let makeLoaded: (ContentModel) -> LoadedView
+
+    var body: some View {
+        switch outcome {
+        case .loaded(let model):
+            makeLoaded(model)
+        case .empty(let title, let subtitle):
+            DashboardWidgetEmptyView(
+                systemImage: emptySystemImage,
+                title: title,
+                subtitle: subtitle
+            )
+        case .dataError(let title, let message):
+            DashboardWidgetFailureView(
+                title: title,
+                message: message,
+                severity: .warning
+            )
+        case .serverSupportRequired(let copy):
+            DashboardWidgetPlaceholderView(
+                systemImage: copy.systemImage,
+                badgeText: copy.badgeText,
+                title: copy.title,
+                message: copy.message
+            )
+        }
+    }
+}
+
+/// Inputs describing card-chrome overrides for a resolved metric widget.
+internal struct MetricWidgetChromeDescriptor: Sendable {
+    let subtitle: String?
+    let severity: ObserveSeverity
+    let accessibilityValue: String
+    let metricName: String?
+    let isPlaceholder: Bool
+}
+
+/// Shared card chrome factory for metric widgets.
+@MainActor
+internal enum MetricWidgetChromeFactory {
+    static func make(
+        context: DashboardWidgetRenderContext,
+        descriptor: MetricWidgetChromeDescriptor
+    ) -> DashboardWidgetCardChrome {
+        let status: DashboardWidgetHeaderStatus?
+        switch descriptor.severity {
+        case .critical:
+            status = DashboardWidgetHeaderStatus(
+                label: "Critical",
+                systemImage: "exclamationmark.octagon.fill",
+                severity: .critical
+            )
+        case .warning:
+            status = DashboardWidgetHeaderStatus(
+                label: "Warning",
+                systemImage: "exclamationmark.triangle.fill",
+                severity: .warning
+            )
+        case .healthy, .neutral:
+            status = nil
+        }
+
+        let drilldownTarget = resolveDrilldownTarget(context: context, descriptor: descriptor)
+        let onTap: (@MainActor () -> Void)?
+        let accessibilityHint: String?
+        if let target = drilldownTarget, let openMetrics = context.navigation.openMetricsQuery {
+            let range = context.effectiveTimeRange
+            onTap = { openMetrics(target, range) }
+            accessibilityHint = "Opens metric explorer for \(target)."
+        } else {
+            onTap = nil
+            accessibilityHint = nil
+        }
+
+        return DashboardWidgetCardChrome(
+            subtitle: descriptor.subtitle,
+            severity: descriptor.severity,
+            headerStatus: status,
+            accessibilityValue: descriptor.accessibilityValue,
+            accessibilityHint: accessibilityHint,
+            onTap: onTap
+        )
+    }
+
+    private static func resolveDrilldownTarget(
+        context: DashboardWidgetRenderContext,
+        descriptor: MetricWidgetChromeDescriptor
+    ) -> String? {
+        guard !descriptor.isPlaceholder,
+            context.navigation.openMetricsQuery != nil,
+            let metricName = descriptor.metricName,
+            !metricName.isEmpty
+        else {
+            return nil
+        }
+        return metricName
+    }
+}
