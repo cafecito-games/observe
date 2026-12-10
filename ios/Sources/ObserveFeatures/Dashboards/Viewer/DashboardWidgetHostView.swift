@@ -42,6 +42,48 @@ internal struct DashboardWidgetHostView: View {
             return chromeProvider(renderContext)
         }()
 
+        let resolvedChrome = Self.resolveCardChrome(
+            presentation: presentation,
+            customChrome: customChrome
+        )
+
+        DashboardWidgetCardShell(
+            title: presentation.title,
+            subtitle: customChrome?.subtitle,
+            severity: customChrome?.severity ?? .neutral,
+            headerStatus: resolvedChrome.headerStatus,
+            staleRefreshError: resolvedChrome.staleRefreshError,
+            serverURL: serverURL,
+            accessibilityValueText: resolvedChrome.accessibilityValue,
+            accessibilityHintText: customChrome?.accessibilityHint,
+            onTap: customChrome?.onTap,
+            onRetryRefresh: presentation.canRetry
+                ? {
+                    Task {
+                        await store.retryWidget(at: slot.position)
+                    }
+                }
+                : nil,
+            onReenroll: onReenroll
+        ) {
+            bodyContent(
+                presentation: presentation,
+                registration: registration,
+                renderContext: renderContext
+            )
+        }
+    }
+
+    internal struct ResolvedCardChrome: Sendable, Equatable {
+        let staleRefreshError: ObserveError?
+        let headerStatus: DashboardWidgetHeaderStatus?
+        let accessibilityValue: String
+    }
+
+    internal static func resolveCardChrome(
+        presentation: DashboardWidgetCardPresentation,
+        customChrome: DashboardWidgetCardChrome?
+    ) -> ResolvedCardChrome {
         let staleRefreshError: ObserveError? = {
             if case .staleRefresh(_, let error) = presentation.phase {
                 return error
@@ -61,31 +103,11 @@ internal struct DashboardWidgetHostView: View {
             return customChrome?.accessibilityValue ?? presentation.accessibilityValue
         }()
 
-        DashboardWidgetCardShell(
-            title: presentation.title,
-            subtitle: customChrome?.subtitle,
-            severity: customChrome?.severity ?? .neutral,
-            headerStatus: effectiveHeaderStatus,
+        return ResolvedCardChrome(
             staleRefreshError: staleRefreshError,
-            serverURL: serverURL,
-            accessibilityValueText: effectiveAccessibilityValue,
-            accessibilityHintText: customChrome?.accessibilityHint,
-            onTap: customChrome?.onTap,
-            onRetryRefresh: presentation.canRetry
-                ? {
-                    Task {
-                        await store.retryWidget(at: slot.position)
-                    }
-                }
-                : nil,
-            onReenroll: onReenroll
-        ) {
-            bodyContent(
-                presentation: presentation,
-                registration: registration,
-                renderContext: renderContext
-            )
-        }
+            headerStatus: effectiveHeaderStatus,
+            accessibilityValue: effectiveAccessibilityValue
+        )
     }
 
     @ViewBuilder

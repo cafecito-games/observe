@@ -3,13 +3,14 @@
 
 import CoreGraphics
 import Foundation
-import ObserveFeatures
 import ObserveKit
 import ObserveTestKit
 import ObserveUI
 import SwiftUI
 import Testing
 import UIKit
+
+@testable import ObserveFeatures
 
 @Suite("DashboardViewer Widget States & Hosting")
 struct DashboardViewerWidgetStatesTests {
@@ -200,6 +201,48 @@ struct DashboardViewerWidgetStatesTests {
         #expect(rendererPresentation.phase == .loaded(data))
     }
 
+    @Test("Loaded and empty refreshing states omit transient Refreshing pill while preserving durable statuses")
+    @MainActor
+    func loadedRefreshingOmitsGenericPillAndPreservesDurableStatuses() {
+        let fixtures = RefreshCardFixtures.make()
+        #expect(fixtures.loadedRefreshing.phase == .loaded(fixtures.metricData))
+        #expect(fixtures.loadedRefreshing.isRefreshing && fixtures.loadedRefreshing.headerStatus == nil)
+        #expect(fixtures.loadedRefreshing.accessibilityValue == "Loaded, refreshing")
+
+        #expect(fixtures.emptyRefreshing.phase == .empty(fixtures.emptyData))
+        #expect(fixtures.emptyRefreshing.isRefreshing && fixtures.emptyRefreshing.headerStatus == nil)
+        #expect(fixtures.emptyRefreshing.accessibilityValue == "No data, refreshing")
+
+        #expect(fixtures.staleRetrying.isRefreshing && fixtures.staleRetrying.canRetry)
+        #expect(fixtures.staleRetrying.headerStatus?.label == "Stale")
+        #expect(fixtures.staleRetrying.headerStatus?.showsSpinner == true)
+
+        let warningStatus = DashboardWidgetHeaderStatus(
+            label: "Warning", systemImage: "exclamationmark.triangle.fill", severity: .warning
+        )
+        let warningChrome = DashboardWidgetCardChrome(
+            subtitle: "api.latency", severity: .warning, headerStatus: warningStatus, accessibilityValue: "42 ms"
+        )
+        let resolvedWarning = DashboardWidgetHostView.resolveCardChrome(
+            presentation: fixtures.loadedRefreshing, customChrome: warningChrome
+        )
+        #expect(resolvedWarning.headerStatus == warningStatus && resolvedWarning.accessibilityValue == "42 ms")
+
+        let healthyChrome = DashboardWidgetCardChrome(
+            subtitle: "api.latency", severity: .healthy, headerStatus: nil, accessibilityValue: "42 ms"
+        )
+        let resolvedHealthy = DashboardWidgetHostView.resolveCardChrome(
+            presentation: fixtures.loadedRefreshing, customChrome: healthyChrome
+        )
+        #expect(resolvedHealthy.headerStatus == nil && resolvedHealthy.accessibilityValue == "42 ms")
+
+        let resolvedStale = DashboardWidgetHostView.resolveCardChrome(
+            presentation: fixtures.staleRetrying, customChrome: warningChrome
+        )
+        #expect(resolvedStale.headerStatus?.label == "Stale")
+        #expect(resolvedStale.accessibilityValue.contains("Showing last loaded data"))
+    }
+
     @Test("Renderer registry composes independent families and viewer hosts cleanly on iPad and AX5 iPhone")
     @MainActor
     func rendererRegistryAndSwiftUIHosting() async {
@@ -243,9 +286,11 @@ struct DashboardViewerWidgetStatesTests {
         iPhoneHost.view.layoutIfNeeded()
         #expect(iPhoneHost.view.bounds.width == 390)
     }
+}
 
+extension DashboardViewerWidgetStatesTests {
     @MainActor
-    private func presentation(
+    fileprivate func presentation(
         _ widget: DashboardWidget,
         in store: DashboardStore
     ) -> DashboardWidgetCardPresentation {
@@ -256,13 +301,78 @@ struct DashboardViewerWidgetStatesTests {
         )
     }
 
-    private func verifyPlaceholder(
+    fileprivate func verifyPlaceholder(
         _ presentation: DashboardWidgetCardPresentation,
         expected: DashboardWidgetCardPhase
     ) {
-        #expect(presentation.phase == expected)
-        #expect(!presentation.canRetry)
+        #expect(presentation.phase == expected && !presentation.canRetry)
         #expect(presentation.placeholderCopy != nil)
         #expect(presentation.placeholderCopy?.message.contains("#200") == false)
+    }
+}
+
+private struct RefreshCardFixtures {
+    let metricData: DashboardWidgetData
+    let emptyData: DashboardWidgetData
+    let loadedRefreshing: DashboardWidgetCardPresentation
+    let emptyRefreshing: DashboardWidgetCardPresentation
+    let staleRetrying: DashboardWidgetCardPresentation
+
+    static func make() -> RefreshCardFixtures {
+        let now = DashboardRuntimeTestFixtures.baseNow
+        let widget = DashboardViewerTestSupport.statWidget(
+            section: "s1",
+            row: 0,
+            index: 0,
+            title: "p99 checkout",
+            metric: "api.latency"
+        )
+        let metricData = DashboardWidgetData.metric(
+            primary: DashboardRuntimeTestFixtures.makeMetricResult(name: "api.latency", value: 42, at: now),
+            previousWindow: nil
+        )
+        let emptyData = DashboardWidgetData.metric(
+            primary: MetricQueryResult(
+                name: "empty.metric",
+                from: now.addingTimeInterval(-3_600),
+                to: now,
+                step: 60,
+                series: []
+            ),
+            previousWindow: nil
+        )
+        return RefreshCardFixtures(
+            metricData: metricData,
+            emptyData: emptyData,
+            loadedRefreshing: makePresentation(widget: widget, data: metricData, refreshError: nil, hasRenderer: false),
+            emptyRefreshing: makePresentation(widget: widget, data: emptyData, refreshError: nil, hasRenderer: false),
+            staleRetrying: makePresentation(
+                widget: widget,
+                data: metricData,
+                refreshError: .unreachable(message: "Temporary disconnect"),
+                hasRenderer: true
+            )
+        )
+    }
+
+    private static func makePresentation(
+        widget: DashboardWidget,
+        data: DashboardWidgetData,
+        refreshError: ObserveError?,
+        hasRenderer: Bool
+    ) -> DashboardWidgetCardPresentation {
+        DashboardWidgetCardPresentation.make(
+            widget: widget,
+            runtimeState: .executable(
+                DashboardWidgetExecutionState(
+                    loadState: .loaded(data),
+                    isRefreshing: true,
+                    refreshError: refreshError,
+                    primaryRequest: .alerts(CanonicalAlertRequest()),
+                    lastSucceededAt: DashboardRuntimeTestFixtures.baseNow
+                )
+            ),
+            hasConcreteRenderer: hasRenderer
+        )
     }
 }

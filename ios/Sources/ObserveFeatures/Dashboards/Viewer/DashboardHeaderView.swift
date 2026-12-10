@@ -227,7 +227,7 @@ internal struct DashboardHeaderView: View {
         .buttonStyle(.plain)
         .keyboardShortcut("r", modifiers: .command)
         .accessibilityLabel("Refresh dashboard")
-        .accessibilityValue(presentation.isRefreshing ? "Refreshing" : "")
+        .accessibilityValue(presentation.refreshAccessibilityValue)
         .accessibilityHint("Reloads all visible dashboard widgets")
     }
 
