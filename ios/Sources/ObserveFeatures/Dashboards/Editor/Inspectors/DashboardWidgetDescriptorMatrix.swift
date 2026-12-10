@@ -1,0 +1,314 @@
+// Copyright (c) 2026 Cafecito Games LLC
+// SPDX-License-Identifier: MIT
+
+import Foundation
+import ObserveKit
+
+/// Canonical version-1 widget field identifiers used by the inspector descriptor matrix,
+/// transition disclosures, and server validation finding navigation.
+public enum DashboardWidgetField: String, Sendable, Hashable, CaseIterable {
+    case title
+    case span
+    case project
+    case range
+    case query
+    case formula
+    case source
+    case metric
+    case whereFilters = "where"
+    case groupBy = "group_by"
+    case top
+    case aggregation = "agg"
+    case aggregationOrder = "agg_order"
+    case aggregations = "aggs"
+    case step
+    case unit
+    case compare
+    case sparkline
+    case colourBy = "colour_by"
+    case threshold
+    case of
+    case ruleset
+    case states
+    case levels
+    case search = "q"
+    case status
+    case level
+    case orderBy = "order_by"
+    case service
+    case operation = "op"
+    case name
+    case minimumDurationMilliseconds = "min_ms"
+    case release
+    case environment = "env"
+    case limit
+    case markdown
+
+    private static let displayNames: [DashboardWidgetField: String] = [
+        .title: "Title", .span: "Width", .project: "Project", .range: "Time Range",
+        .query: "Named Query", .formula: "Formula", .source: "Data Source", .metric: "Metric",
+        .whereFilters: "Where Filters", .groupBy: "Group By", .top: "Top N",
+        .aggregation: "Aggregation", .aggregationOrder: "Aggregation Order",
+        .aggregations: "Quantiles", .step: "Bucket Step", .unit: "Unit",
+        .compare: "Compare", .sparkline: "Sparkline", .colourBy: "Colour Thresholds",
+        .threshold: "Chart Threshold", .of: "Budget / Target (of)",
+        .ruleset: "Alert Ruleset", .states: "Alert States", .levels: "Log Levels",
+        .search: "Search Query", .status: "Issue Status", .level: "Issue Level",
+        .orderBy: "Sort Order", .service: "Service", .operation: "Operation",
+        .name: "Transaction Name", .minimumDurationMilliseconds: "Minimum Duration (ms)",
+        .release: "Release", .environment: "Environment", .limit: "Limit", .markdown: "Markdown",
+    ]
+
+    public var displayName: String {
+        Self.displayNames[self] ?? rawValue
+    }
+}
+
+/// Mutually exclusive data-input mode exposed by data-backed widget inspectors.
+public enum DashboardWidgetInputMode: String, Sendable, Hashable, CaseIterable {
+    case none
+    case namedQuery = "named_query"
+    case formula
+    case inlineMetrics = "inline_metrics"
+    case inlineLogs = "inline_logs"
+
+    public var displayName: String {
+        switch self {
+        case .none: return "Built-in"
+        case .namedQuery: return "Named Query"
+        case .formula: return "Formula"
+        case .inlineMetrics: return "Inline Metric"
+        case .inlineLogs: return "Inline Logs"
+        }
+    }
+}
+
+/// Restricts which named queries are offered in the named-query picker for a widget type.
+public enum DashboardWidgetNamedQueryFilter: String, Sendable, Hashable {
+    case any
+    case metricsOnly = "metrics_only"
+    case logsOnly = "logs_only"
+
+    public func accepts(_ query: DashboardNamedQueryDraft) -> Bool {
+        let effectiveSource = query.source ?? .metrics
+        switch self {
+        case .any: return true
+        case .metricsOnly: return effectiveSource == .metrics
+        case .logsOnly: return effectiveSource == .logs
+        }
+    }
+}
+
+/// Restricts which aggregations are presented in the aggregation picker for a widget type.
+public enum DashboardWidgetAggregationPolicy: String, Sendable, Hashable {
+    case none
+    case anyCanonical = "any_canonical"
+    case additiveOnly = "additive_only"
+    case quantilesListOnly = "quantiles_list_only"
+
+    public var allowedSingleAggregations: [MetricAggregation] {
+        switch self {
+        case .none, .quantilesListOnly:
+            return []
+        case .anyCanonical:
+            return DashboardInspectorValidation.canonicalMetricAggregations
+        case .additiveOnly:
+            return DashboardInspectorValidation.additiveAggregations
+        }
+    }
+}
+
+/// Internal declarative descriptor for one recognized version-1 ``DashboardWidgetType``,
+/// mirroring `sdk/go/dashboard/validate_widget.go`.
+internal struct DashboardWidgetDescriptor: Sendable, Hashable {
+    let widgetType: DashboardWidgetType
+    let displayName: String
+    let systemImage: String
+    let requiresDataSource: Bool
+    let supportedInputModes: [DashboardWidgetInputMode]
+    let namedQueryFilter: DashboardWidgetNamedQueryFilter
+    let aggregationPolicy: DashboardWidgetAggregationPolicy
+    let supportsAggregationOrder: Bool
+    let scopeFields: Set<DashboardWidgetField>
+    let staticAndOperationalFields: Set<DashboardWidgetField>
+    let visualizationFields: Set<DashboardWidgetField>
+    let requiredFields: Set<DashboardWidgetField>
+    let supportsLogBucketStep: Bool
+
+    /// Returns every known field permitted for `mode` and optional referenced named-query source.
+    func allowedFields(
+        for mode: DashboardWidgetInputMode,
+        referencedQuerySource: DashboardQuerySource? = nil
+    ) -> Set<DashboardWidgetField> {
+        var allowed = scopeFields
+        allowed.formUnion(staticAndOperationalFields)
+        allowed.formUnion(visualizationFields)
+        guard supportedInputModes.contains(mode) else {
+            return allowed
+        }
+        addModeFields(mode, referencedQuerySource: referencedQuerySource, into: &allowed)
+        return allowed
+    }
+
+    /// Union of every known field permitted in ANY supported input mode for this widget type.
+    var allSupportedFields: Set<DashboardWidgetField> {
+        var union = scopeFields.union(staticAndOperationalFields).union(visualizationFields)
+        for mode in supportedInputModes {
+            union.formUnion(allowedFields(for: mode, referencedQuerySource: .metrics))
+            union.formUnion(allowedFields(for: mode, referencedQuerySource: .logs))
+        }
+        return union
+    }
+
+    private func addModeFields(
+        _ mode: DashboardWidgetInputMode,
+        referencedQuerySource: DashboardQuerySource?,
+        into allowed: inout Set<DashboardWidgetField>
+    ) {
+        switch mode {
+        case .none:
+            break
+        case .namedQuery:
+            allowed.insert(.query)
+            let resolvedSource = resolveNamedQuerySource(referencedQuerySource)
+            addFieldsForResolvedSource(resolvedSource, isInline: false, into: &allowed)
+        case .formula:
+            allowed.insert(.formula)
+            if aggregationPolicy == .anyCanonical { allowed.insert(.aggregation) }
+            if supportsAggregationOrder { allowed.insert(.aggregationOrder) }
+            allowed.insert(.step)
+            allowed.insert(.top)
+        case .inlineMetrics:
+            allowed.insert(.source)
+            allowed.insert(.metric)
+            addFieldsForResolvedSource(.metrics, isInline: true, into: &allowed)
+        case .inlineLogs:
+            allowed.insert(.source)
+            addFieldsForResolvedSource(.logs, isInline: true, into: &allowed)
+        }
+    }
+
+    private func resolveNamedQuerySource(
+        _ referencedQuerySource: DashboardQuerySource?
+    ) -> DashboardQuerySource {
+        if namedQueryFilter == .logsOnly { return .logs }
+        if namedQueryFilter == .metricsOnly { return .metrics }
+        return referencedQuerySource ?? .metrics
+    }
+
+    private func addFieldsForResolvedSource(
+        _ source: DashboardQuerySource,
+        isInline: Bool,
+        into allowed: inout Set<DashboardWidgetField>
+    ) {
+        switch source {
+        case .metrics:
+            allowed.insert(.whereFilters)
+            allowed.insert(.groupBy)
+            allowed.insert(.top)
+            if widgetType != .histogram { allowed.insert(.step) }
+            if aggregationPolicy == .anyCanonical || aggregationPolicy == .additiveOnly {
+                allowed.insert(.aggregation)
+            } else if aggregationPolicy == .quantilesListOnly {
+                allowed.insert(.aggregations)
+            }
+        case .logs:
+            allowed.insert(.whereFilters)
+            allowed.insert(.search)
+            allowed.insert(.levels)
+            allowed.insert(.limit)
+            if supportsLogBucketStep { allowed.insert(.step) }
+            if isInline { allowed.insert(.source) }
+        }
+    }
+}
+
+/// Authoritative internal Swift descriptor matrix covering all 16 version-1 widget types.
+internal enum DashboardWidgetDescriptorMatrix: Sendable {
+    static let allDescriptors: [DashboardWidgetDescriptor] =
+        metricDescriptors + operationalAndLogDescriptors
+
+    private static let descriptorByType: [DashboardWidgetType: DashboardWidgetDescriptor] = Dictionary(
+        uniqueKeysWithValues: allDescriptors.map { ($0.widgetType, $0) }
+    )
+
+    static func descriptor(for type: DashboardWidgetType) -> DashboardWidgetDescriptor {
+        guard let matched = descriptorByType[type] else {
+            return makeNoteDescriptor()
+        }
+        return matched
+    }
+
+    /// Creates the smallest editable configuration for a palette-created widget of `type`.
+    static func makeStarterWidget(
+        type: DashboardWidgetType,
+        span: Int? = nil
+    ) -> DashboardWidgetDraft {
+        if type == .note {
+            return DashboardWidgetDraft.makeKnown(
+                type: .note,
+                span: span,
+                markdown: DashboardEditSession.starterNoteMarkdown
+            )
+        }
+        return DashboardWidgetDraft.makeKnown(type: type, span: span)
+    }
+
+    /// Determines the active data-input mode represented by `widget`.
+    static func activeInputMode(for widget: DashboardWidgetDraft) -> DashboardWidgetInputMode {
+        guard let widgetType = widget.kind.knownType else { return .none }
+        let descriptor = self.descriptor(for: widgetType)
+        guard descriptor.supportedInputModes != [.none] else { return .none }
+        if let query = widget.query, !query.isEmpty { return .namedQuery }
+        if let formula = widget.formula, !formula.isEmpty { return .formula }
+        if widget.source == .logs { return .inlineLogs }
+        if widget.source == .metrics || (widget.metric?.isEmpty == false) { return .inlineMetrics }
+        return descriptor.supportedInputModes.first ?? .none
+    }
+
+    /// Reports whether `widget` is awaiting a query, formula, or inline source before preview.
+    static func needsDataSource(_ widget: DashboardWidgetDraft) -> Bool {
+        guard let widgetType = widget.kind.knownType else { return false }
+        let descriptor = self.descriptor(for: widgetType)
+        guard descriptor.requiresDataSource else { return false }
+        let hasQuery = !(widget.query?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+        let hasFormula = !(widget.formula?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+        let hasMetric = !(widget.metric?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+        let hasInlineLogs = widget.source == .logs && descriptor.supportedInputModes.contains(.inlineLogs)
+        return !(hasQuery || hasFormula || hasMetric || hasInlineLogs)
+    }
+
+    internal static func validateWidgetVariableRefs(
+        _ widget: DashboardWidgetDraft,
+        draft: DashboardDocumentDraft,
+        into diagnostics: inout [DashboardInspectorDiagnostic]
+    ) {
+        let declaredVariables = Set(draft.variables.map(\.name))
+        let varFields: [(String, String?)] = [
+            ("project", widget.project), ("service", widget.service),
+            ("release", widget.release), ("env", widget.environment),
+            ("op", widget.operation), ("name", widget.name),
+            ("q", widget.search), ("ruleset", widget.ruleset),
+        ]
+        for (field, value) in varFields {
+            if let value {
+                DashboardInspectorValidation.appendUndeclaredVariableDiagnostics(
+                    in: value,
+                    field: field,
+                    declaredVariables: declaredVariables,
+                    into: &diagnostics
+                )
+            }
+        }
+        for key in widget.whereFilters.keys.sorted() {
+            if let value = widget.whereFilters[key] {
+                DashboardInspectorValidation.appendUndeclaredVariableDiagnostics(
+                    in: value,
+                    field: "where.\(key)",
+                    declaredVariables: declaredVariables,
+                    into: &diagnostics
+                )
+            }
+        }
+    }
+}
