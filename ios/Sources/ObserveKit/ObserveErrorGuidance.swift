@@ -67,8 +67,13 @@ extension ObserveError {
         switch self {
         case .fingerprintMismatch(let expected, let actual):
             return Self.fingerprintMismatchGuidance(expected: expected, actual: actual, serverURL: serverURL)
-        case .unauthorized:
-            return Self.unauthorizedGuidance(serverURL: serverURL, context: context)
+        case .unauthorized(let statusCode, let message):
+            return Self.unauthorizedGuidance(
+                statusCode: statusCode,
+                message: message,
+                serverURL: serverURL,
+                context: context
+            )
         case .unreachable(let underlyingMessage):
             return Self.unreachableGuidance(
                 underlyingMessage: underlyingMessage,
@@ -222,6 +227,8 @@ extension ObserveError {
     }
 
     private static func unauthorizedGuidance(
+        statusCode: Int,
+        message: String?,
         serverURL: URL?,
         context: ObserveErrorContext
     ) -> ObserveErrorGuidance {
@@ -238,6 +245,20 @@ extension ObserveError {
             )
         case .authenticatedRequest:
             let hostClause = serverURL.map { " on \(ObserveServerURLValidator.hostDisplay(for: $0))" } ?? ""
+            if statusCode == 403 {
+                let detail = message?.trimmingCharacters(in: .whitespacesAndNewlines)
+                return ObserveErrorGuidance(
+                    kind: .validationFailure,
+                    title: "Permission required",
+                    message:
+                        "This device does not have permission for this action\(hostClause). "
+                        + "Re-enrol with updated grants if this capability was recently enabled.",
+                    detail: detail?.isEmpty == false ? detail : nil,
+                    primaryActionTitle: "Try again",
+                    requiresReenrollment: false,
+                    isRetryable: false
+                )
+            }
             return ObserveErrorGuidance(
                 kind: .reenrollmentRequired(.tokenUnauthorized),
                 title: "Device access revoked — re-enrol required",

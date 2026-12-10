@@ -87,11 +87,17 @@ public enum ObserveError: Error, Sendable, Hashable, LocalizedError {
     }
 
     /// Indicates whether the UI should stop retrying and prompt the user to re-enroll the device.
+    ///
+    /// Only TLS certificate pin mismatches and HTTP `401 Unauthorized` (invalid, expired, or
+    /// revoked tokens) indicate that the device's enrolment itself is broken. HTTP `403 Forbidden`
+    /// indicates a valid token that lacks a specific endpoint grant or permission, so it must not
+    /// wipe the enrolled profile or claim the device was revoked.
     public var requiresReenrollment: Bool {
         switch self {
-        case .fingerprintMismatch,
-            .unauthorized:
+        case .fingerprintMismatch:
             return true
+        case .unauthorized(let statusCode, _):
+            return statusCode == 401
         case .unreachable,
             .rateLimited,
             .badRequest,
@@ -106,6 +112,14 @@ public enum ObserveError: Error, Sendable, Hashable, LocalizedError {
             .transport:
             return false
         }
+    }
+
+    /// Indicates whether the server accepted authentication semantics or denied access with HTTP `403 Forbidden`.
+    public var isForbidden: Bool {
+        if case .unauthorized(let statusCode, _) = self {
+            return statusCode == 403
+        }
+        return false
     }
 
     /// Indicates whether the server rejected the request with HTTP `409 Conflict`.
@@ -139,8 +153,12 @@ public enum ObserveError: Error, Sendable, Hashable, LocalizedError {
             }
             return "Server certificate fingerprint mismatch (expected \(expected))."
         case .unauthorized(let statusCode, let message):
+            let label = statusCode == 403 ? "Forbidden" : "Unauthorized"
             if let message, !message.isEmpty {
-                return "Unauthorized (\(statusCode)): \(message)"
+                return "\(label) (\(statusCode)): \(message)"
+            }
+            if statusCode == 403 {
+                return "Forbidden (\(statusCode)): this device does not have permission for this action."
             }
             return "Unauthorized (\(statusCode)): token is invalid or revoked."
         case .rateLimited(let retryAfter, let message):

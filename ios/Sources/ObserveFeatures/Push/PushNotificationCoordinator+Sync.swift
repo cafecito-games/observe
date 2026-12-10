@@ -252,7 +252,7 @@ extension PushNotificationCoordinator {
             return (true, nil)
         } catch {
             let observeError = Self.normalizeError(error)
-            if case .unauthorized = observeError {
+            if observeError.requiresReenrollment {
                 stateStore.removeRecord(for: serverID)
                 stateStore.clearNeedsForcedReregistration(for: serverID)
             }
@@ -269,15 +269,14 @@ extension PushNotificationCoordinator {
 
     private func handlePushServiceError(_ error: any Error, serverID: String) {
         let observeError = Self.normalizeError(error)
-        switch observeError {
-        case .unauthorized,
-            .fingerprintMismatch:
+        if observeError.requiresReenrollment {
             onReenrollmentRequired?(serverID, observeError)
-        case .cancelled:
             return
-        default:
-            lastErrorMessage = observeError.localizedDescription
         }
+        if case .cancelled = observeError {
+            return
+        }
+        lastErrorMessage = observeError.localizedDescription
     }
 
     private static func normalizeError(_ error: any Error) -> ObserveError {

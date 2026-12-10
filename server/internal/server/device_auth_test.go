@@ -465,8 +465,6 @@ func TestDeviceAuthMiddlewareGrantAndRouteMatrix(t *testing.T) {
 			{method: http.MethodPost, path: "/v1/alerts/rule-1/test"},
 			{method: http.MethodGet, path: "/prom/api/v1/labels"},
 			{method: http.MethodGet, path: "/loki/api/v1/labels"},
-			{method: http.MethodGet, path: "/v1/does-not-exist"},
-			{method: http.MethodPost, path: "/v1/stats"},
 		}
 		for _, route := range rejectedWith401 {
 			response := doRequest(route.method, route.path, fullDevice.Token, "")
@@ -474,6 +472,17 @@ func TestDeviceAuthMiddlewareGrantAndRouteMatrix(t *testing.T) {
 			assert.Equal(t, "Bearer", response.Header.Get("WWW-Authenticate"))
 			_ = response.Body.Close()
 		}
+
+		// Valid device tokens hitting unknown paths or unsupported methods receive 404/405
+		// rather than 401 so clients do not misinterpret newer/absent routes as revoked tokens.
+		notFoundResp := doRequest(http.MethodGet, "/v1/does-not-exist", fullDevice.Token, "")
+		assert.Equal(t, http.StatusNotFound, notFoundResp.StatusCode)
+		_ = notFoundResp.Body.Close()
+
+		methodNotAllowedResp := doRequest(http.MethodPost, "/v1/stats", fullDevice.Token, "")
+		assert.Equal(t, http.StatusMethodNotAllowed, methodNotAllowedResp.StatusCode)
+		assert.Contains(t, methodNotAllowedResp.Header.Get("Allow"), http.MethodGet)
+		_ = methodNotAllowedResp.Body.Close()
 	})
 }
 
@@ -1119,5 +1128,58 @@ func TestDeviceAuthEmptyQueryTokenAndCacheInvalidationRace(t *testing.T) {
 		_, err = nilCache.lookup(context.Background(), "obs_dev_second")
 		require.ErrorIs(t, err, storage.ErrDeviceNotFound)
 		require.NoError(t, nilCache.touchIfNeeded(context.Background(), "dev_rotate_1"))
+	})
+}
+
+func TestUnmatchedRoutesAcceptDeviceTokensWithoutFalseUnauthorized(t *testing.T) {
+	t.Parallel()
+
+	cfg := newTestConfig(t)
+	cfg.Server.AdminToken = "secret-admin-token"
+	srv, store := startTestServer(t, cfg)
+	handler := srv.queryHandler()
+
+	queryDevice := enrollDeviceWithGrants(t, store, "iPhone Query", []string{model.DeviceGrantQuery})
+	pushOnlyDevice := enrollDeviceWithGrants(t, store, "iPhone Push Only", []string{model.DeviceGrantAlertPush})
+	revokedDevice := enrollDeviceWithGrants(t, store, "iPhone Revoked", []string{model.DeviceGrantQuery})
+	require.NoError(t, store.RevokeDevice(context.Background(), revokedDevice.Device.ID))
+	srv.invalidateDeviceAuthCache(revokedDevice.Device.ID)
+
+	t.Run("unknown path with valid device token returns 404 instead of 401", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, "/v1/future-endpoint", nil)
+		req.Header.Set("Authorization", "Bearer "+queryDevice.Token)
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		assert.Equal(t, http.StatusNotFound, rec.Code)
+	})
+
+	t.Run("unsupported method with valid device token returns 405 instead of 401", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodPost, "/v1/stats", nil)
+		req.Header.Set("Authorization", "Bearer "+queryDevice.Token)
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		assert.Equal(t, http.StatusMethodNotAllowed, rec.Code)
+		assert.Contains(t, rec.Header().Get("Allow"), http.MethodGet)
+	})
+
+	t.Run("unknown path with device lacking query grant returns 403", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, "/v1/future-endpoint", nil)
+		req.Header.Set("Authorization", "Bearer "+pushOnlyDevice.Token)
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		assert.Equal(t, http.StatusForbidden, rec.Code)
+	})
+
+	t.Run("unknown path without auth or with revoked device token returns 401", func(t *testing.T) {
+		for _, authHeader := range []string{"", "Bearer " + revokedDevice.Token} {
+			req := httptest.NewRequest(http.MethodGet, "/v1/future-endpoint", nil)
+			if authHeader != "" {
+				req.Header.Set("Authorization", authHeader)
+			}
+			rec := httptest.NewRecorder()
+			handler.ServeHTTP(rec, req)
+			assert.Equal(t, http.StatusUnauthorized, rec.Code)
+			assert.Equal(t, "Bearer", rec.Header().Get("WWW-Authenticate"))
+		}
 	})
 }

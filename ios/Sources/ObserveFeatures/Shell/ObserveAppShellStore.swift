@@ -56,6 +56,8 @@ public final class ObserveAppShellStore {
     internal var pendingColdLaunchDisambiguation: AlertPushNotification?
     @ObservationIgnored
     internal var notificationOpenGeneration: Int = 0
+    @ObservationIgnored
+    internal var activeRevocationProbeServerIDs: Set<String> = []
 
     public init(
         profileStore: ServerProfileStore,
@@ -282,28 +284,5 @@ public final class ObserveAppShellStore {
 
     internal func updateCanCancelRootEnrollment() {
         canCancelRootEnrollment = (firstViableProfile(in: enrolledProfiles) != nil)
-    }
-
-    internal func transitionToEnrollment(notice: ObserveEnrollmentNotice?) async {
-        let previousSession = activeSession
-        let previousDashboardSession = dashboardSession
-
-        previousDashboardSession?.dispose()
-        activeServer = nil
-        activeSession = nil
-        dashboardSession = nil
-        pendingDeepLinkEnrollment = nil
-        isPresentingAddServerSheet = false
-        isPresentingGitHubSettings = false
-        filedGitHubLinksByGroupID = [:]
-        router.resetAllStacks()
-        serverSessionToken = UUID()
-        enrollmentPresentationID = UUID()
-        updateCanCancelRootEnrollment()
-        rootRoute = .enrollment(notice: notice)
-
-        if let previousSession {
-            await previousSession.invalidate()
-        }
     }
 }
