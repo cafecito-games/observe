@@ -73,6 +73,37 @@ struct ObserveErrorGuidanceTests {
         #expect(laterRequestGuidance.kind == .reenrollmentRequired(.tokenUnauthorized))
         #expect(laterRequestGuidance.requiresReenrollment)
         #expect(laterRequestGuidance.message.localizedCaseInsensitiveContains("re-enrol"))
+        #expect(error.requiresReenrollment)
+        #expect(!error.isForbidden)
+    }
+
+    @Test("HTTP 403 Forbidden reports permission required without claiming device revocation")
+    func forbiddenGuidanceDoesNotClaimRevocation() {
+        let error = ObserveError.unauthorized(statusCode: 403, message: "forbidden: missing required device grant")
+
+        #expect(!error.requiresReenrollment)
+        #expect(!error.isRetryable)
+        #expect(error.isForbidden)
+        #expect(error.errorDescription == "Forbidden (403): forbidden: missing required device grant")
+
+        let guidance = error.presentationGuidance(
+            serverURL: Self.sampleServerURL,
+            context: .authenticatedRequest
+        )
+        #expect(guidance.kind == .validationFailure)
+        #expect(guidance.title == "Permission required")
+        #expect(!guidance.requiresReenrollment)
+        #expect(!guidance.isRetryable)
+        #expect(!guidance.title.localizedCaseInsensitiveContains("revoked"))
+        #expect(!guidance.message.localizedCaseInsensitiveContains("revoked"))
+        #expect(guidance.message.contains("observe.lhr:8081"))
+        #expect(guidance.detail == "forbidden: missing required device grant")
+
+        let defaultForbidden = ObserveError.unauthorized(statusCode: 403, message: nil)
+        #expect(
+            defaultForbidden.errorDescription
+                == "Forbidden (403): this device does not have permission for this action."
+        )
     }
 
     @Test("Unreachable server names the unreachable host and explains network or --advertise-url cause")

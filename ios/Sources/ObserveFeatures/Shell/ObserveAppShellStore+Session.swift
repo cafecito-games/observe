@@ -69,6 +69,29 @@ extension ObserveAppShellStore {
         }
     }
 
+    internal func transitionToEnrollment(notice: ObserveEnrollmentNotice?) async {
+        let previousSession = activeSession
+        let previousDashboardSession = dashboardSession
+
+        previousDashboardSession?.dispose()
+        activeServer = nil
+        activeSession = nil
+        dashboardSession = nil
+        pendingDeepLinkEnrollment = nil
+        isPresentingAddServerSheet = false
+        isPresentingGitHubSettings = false
+        filedGitHubLinksByGroupID = [:]
+        router.resetAllStacks()
+        serverSessionToken = UUID()
+        enrollmentPresentationID = UUID()
+        updateCanCancelRootEnrollment()
+        rootRoute = .enrollment(notice: notice)
+
+        if let previousSession {
+            await previousSession.invalidate()
+        }
+    }
+
     internal func makeDashboardSession(
         for profile: ServerProfileSnapshot,
         services: ObserveServiceContainer

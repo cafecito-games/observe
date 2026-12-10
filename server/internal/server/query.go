@@ -46,7 +46,7 @@ func (s *Server) queryHandler() http.Handler {
 	handleQuery("/prom/api/v1/", grafanaHandler)
 	handleQuery("/loki/api/v1/", grafanaHandler)
 
-	unmatchedHandler := s.bearerAuthMiddleware(mux)
+	unmatchedHandler := s.queryOrDeviceAuthMiddleware(model.DeviceGrantQuery, mux)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if _, pattern := mux.Handler(r); pattern != "" {
 			mux.ServeHTTP(w, r)

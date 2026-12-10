@@ -155,6 +155,9 @@ internal struct MetricAlertDraftSheet: View {
     }
 
     private func handleAuthorizationError(_ error: ObserveError) {
+        // HTTP 403 (missing alert_rules grant) has requiresReenrollment == false and stays inline;
+        // HTTP 401 and TLS pin mismatches forward to the shell, which verifies 401 against
+        // GET /v1/projects before revoking so older-server 401s preserve the profile.
         if error.requiresReenrollment {
             onReenrollmentRequired?(error)
         }
@@ -164,6 +167,9 @@ internal struct MetricAlertDraftSheet: View {
         switch error {
         case .unauthorized(let statusCode, _) where statusCode == 403:
             return "This device doesn't have permission to manage alerts. Re-enrol it with alert management enabled."
+        case .unauthorized(let statusCode, _) where statusCode == 401:
+            return "The server didn't accept this device for alert management. "
+                + "Upgrade your Observe server or re-enrol this device if its token was revoked."
         default:
             return error.presentationGuidance(context: .authenticatedRequest).message
         }
