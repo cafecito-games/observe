@@ -315,11 +315,6 @@ public struct DashboardWidgetCardPresentation: Sendable, Equatable {
             )
         }
 
-        let status: DashboardWidgetHeaderStatus? =
-            execution.isRefreshing
-            ? DashboardWidgetHeaderStatus(label: "Refreshing", severity: .neutral, showsSpinner: true)
-            : nil
-
         let isEmpty = !hasConcreteRenderer && data.isEmptyForShell
         let phase: DashboardWidgetCardPhase = isEmpty ? .empty(data) : .loaded(data)
         let baseLabel = isEmpty ? "No data" : "Loaded"
@@ -332,7 +327,7 @@ public struct DashboardWidgetCardPresentation: Sendable, Equatable {
             isRefreshing: execution.isRefreshing,
             lastSucceededAt: execution.lastSucceededAt,
             canRetry: false,
-            headerStatus: status,
+            headerStatus: nil,
             placeholderCopy: nil,
             accessibilityValue: accessibilityValue
         )

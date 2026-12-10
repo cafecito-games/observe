@@ -217,6 +217,10 @@ public struct DashboardHeaderPresentation: Sendable, Hashable {
         return "\(activeRangeLabel), board default"
     }
 
+    public var refreshAccessibilityValue: String {
+        isRefreshing ? "Refreshing" : ""
+    }
+
     @MainActor
     public static func make(
         store: DashboardStore,
