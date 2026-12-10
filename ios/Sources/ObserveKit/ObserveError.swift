@@ -39,6 +39,12 @@ public enum ObserveError: Error, Sendable, Hashable, LocalizedError {
     case badRequest(statusCode: Int = 400, message: String? = nil)
     /// The requested resource was not found (HTTP 404).
     case notFound(message: String? = nil)
+    /// Dashboard optimistic concurrency conflict (HTTP 409) with current server revision metadata.
+    case dashboardConflict(DashboardConflictMetadata)
+    /// Dashboard submission failed server-side validation (HTTP 422) with structured findings.
+    case dashboardValidationFailed(DashboardValidationFailure)
+    /// A mutating write timed out or lost connection after dispatch; callers must refetch to reconcile.
+    case indeterminateWriteOutcome(message: String)
     /// The server returned a 5xx failure response.
     case serverError(statusCode: Int, message: String? = nil)
     /// The request or retry backoff wait was cancelled.
@@ -69,6 +75,9 @@ public enum ObserveError: Error, Sendable, Hashable, LocalizedError {
             .unauthorized,
             .badRequest,
             .notFound,
+            .dashboardConflict,
+            .dashboardValidationFailed,
+            .indeterminateWriteOutcome,
             .cancelled,
             .decodingFailed,
             .mappingFailed,
@@ -87,6 +96,9 @@ public enum ObserveError: Error, Sendable, Hashable, LocalizedError {
             .rateLimited,
             .badRequest,
             .notFound,
+            .dashboardConflict,
+            .dashboardValidationFailed,
+            .indeterminateWriteOutcome,
             .serverError,
             .cancelled,
             .decodingFailed,
@@ -98,8 +110,21 @@ public enum ObserveError: Error, Sendable, Hashable, LocalizedError {
 
     /// Indicates whether the server rejected the request with HTTP `409 Conflict`.
     public var isConflict: Bool {
-        if case .badRequest(let statusCode, _) = self {
+        switch self {
+        case .dashboardConflict:
+            return true
+        case .badRequest(let statusCode, _):
             return statusCode == 409
+        default:
+            return false
+        }
+    }
+
+    /// Indicates whether a mutating write ended in an ambiguous transport failure that must be
+    /// reconciled by refetching server state before retrying.
+    public var isIndeterminateWriteOutcome: Bool {
+        if case .indeterminateWriteOutcome = self {
+            return true
         }
         return false
     }
@@ -134,6 +159,18 @@ public enum ObserveError: Error, Sendable, Hashable, LocalizedError {
                 return "Resource not found: \(message)"
             }
             return "Resource not found."
+        case .dashboardConflict(let metadata):
+            let detail = metadata.message?.isEmpty == false ? metadata.message! : "Conflict"
+            return "Dashboard conflict (current revision \(metadata.currentRevision)): \(detail)"
+        case .dashboardValidationFailed(let failure):
+            if !failure.findings.isEmpty {
+                let joined = failure.findings.map(\.formattedDescription).joined(separator: "; ")
+                return "Dashboard validation failed: \(joined)"
+            }
+            let detail = failure.message?.isEmpty == false ? failure.message! : "Unprocessable Entity"
+            return "Dashboard validation failed: \(detail)"
+        case .indeterminateWriteOutcome(let message):
+            return "Write outcome indeterminate — refresh from the server before retrying: \(message)"
         case .serverError(let statusCode, let message):
             if let message, !message.isEmpty {
                 return "Server error (\(statusCode)): \(message)"

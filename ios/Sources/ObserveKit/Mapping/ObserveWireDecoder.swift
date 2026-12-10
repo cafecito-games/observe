@@ -177,6 +177,40 @@ public enum ObserveWireDecoder: Sendable {
         try DashboardDecoder.decodeDocument(from: data, maxBytes: maxBytes)
     }
 
+    public static func decodeDashboardSubmissionOutcome(
+        from data: Data,
+        expectedName: String? = nil,
+        expectedDryRun: Bool? = nil,
+        maxBytes: Int = DashboardDecoder.defaultMaxResponseBytes
+    ) throws -> DashboardSubmissionOutcome {
+        try DashboardWriteDecoder.decodeSubmissionOutcome(
+            from: data,
+            expectedName: expectedName,
+            expectedDryRun: expectedDryRun,
+            maxBytes: maxBytes
+        )
+    }
+
+    public static func decodeDashboardDeleteConfirmation(
+        from data: Data,
+        expectedName: String? = nil,
+        maxBytes: Int = DashboardDecoder.defaultMaxResponseBytes
+    ) throws -> DashboardDeleteConfirmation {
+        try DashboardWriteDecoder.decodeDeleteConfirmation(
+            from: data,
+            expectedName: expectedName,
+            maxBytes: maxBytes
+        )
+    }
+
+    public static func decodeDashboardConflictMetadata(from data: Data) -> DashboardConflictMetadata {
+        DashboardWriteDecoder.decodeConflictMetadata(from: data)
+    }
+
+    public static func decodeDashboardValidationFailure(from data: Data) -> DashboardValidationFailure {
+        DashboardWriteDecoder.decodeValidationFailure(from: data)
+    }
+
     internal static func makeJSONDecoder() -> JSONDecoder {
         let decoder = JSONDecoder()
         let transcoder = ObserveDateTranscoder()

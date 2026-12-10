@@ -25,6 +25,7 @@ public actor ObserveClient {
     public nonisolated let retryPolicy: ObserveRetryPolicy
 
     internal let tokenStore: BearerTokenStore
+    internal let adminTokenStore: BearerTokenStore
     private let ownedURLSessionTransport: PinnedURLSessionTransport?
     internal let streamingTransport: any ObserveStreamingTransport
     private let pipelineTransport: ObservePipelineTransport
@@ -34,6 +35,11 @@ public actor ObserveClient {
     /// Returns whether a non-empty bearer token is currently configured.
     public var hasBearerToken: Bool {
         tokenStore.currentToken != nil
+    }
+
+    /// Returns whether a non-empty admin bearer token is currently configured.
+    public var hasAdminToken: Bool {
+        adminTokenStore.currentToken != nil
     }
 
     /// Creates a client backed by an owned ephemeral `URLSession`.
@@ -49,6 +55,7 @@ public actor ObserveClient {
     public init(
         baseURL: URL,
         bearerToken: String? = nil,
+        adminToken: String? = nil,
         pinnedFingerprint: CertificateFingerprint? = nil,
         retryPolicy: ObserveRetryPolicy = .default,
         requestTimeout: TimeInterval = 30,
@@ -61,6 +68,7 @@ public actor ObserveClient {
         self.init(
             baseURL: baseURL,
             bearerToken: bearerToken,
+            adminToken: adminToken,
             pinnedFingerprint: pinnedFingerprint,
             retryPolicy: retryPolicy,
             sessionConfiguration: configuration
@@ -74,6 +82,7 @@ public actor ObserveClient {
     public init(
         baseURL: URL,
         bearerToken: String? = nil,
+        adminToken: String? = nil,
         pinnedFingerprintString: String?,
         retryPolicy: ObserveRetryPolicy = .default,
         requestTimeout: TimeInterval = 30,
@@ -83,6 +92,7 @@ public actor ObserveClient {
         self.init(
             baseURL: baseURL,
             bearerToken: bearerToken,
+            adminToken: adminToken,
             pinnedFingerprint: parsedFingerprint,
             retryPolicy: retryPolicy,
             requestTimeout: requestTimeout,
@@ -93,6 +103,7 @@ public actor ObserveClient {
     internal init(
         baseURL: URL,
         bearerToken: String? = nil,
+        adminToken: String? = nil,
         pinnedFingerprint: CertificateFingerprint? = nil,
         retryPolicy: ObserveRetryPolicy = .default,
         sessionConfiguration: URLSessionConfiguration,
@@ -106,9 +117,11 @@ public actor ObserveClient {
             configuration: sessionConfiguration
         )
         let tokenStore = BearerTokenStore(initialToken: bearerToken)
+        let adminTokenStore = BearerTokenStore(initialToken: adminToken)
         let pipeline = ObservePipelineTransport(
             underlying: sessionTransport,
             tokenStore: tokenStore,
+            adminTokenStore: adminTokenStore,
             retryPolicy: retryPolicy,
             sleep: sleep,
             randomUnit: randomUnit,
@@ -119,6 +132,7 @@ public actor ObserveClient {
         self.pinnedFingerprint = pinnedFingerprint
         self.retryPolicy = retryPolicy
         self.tokenStore = tokenStore
+        self.adminTokenStore = adminTokenStore
         self.ownedURLSessionTransport = sessionTransport
         self.streamingTransport = sessionTransport
         self.pipelineTransport = pipeline
@@ -133,6 +147,7 @@ public actor ObserveClient {
     internal init(
         baseURL: URL,
         bearerToken: String? = nil,
+        adminToken: String? = nil,
         pinnedFingerprint: CertificateFingerprint? = nil,
         retryPolicy: ObserveRetryPolicy = .default,
         transport: any ClientTransport,
@@ -141,9 +156,11 @@ public actor ObserveClient {
         now: @escaping NowFunction = { Date() }
     ) {
         let tokenStore = BearerTokenStore(initialToken: bearerToken)
+        let adminTokenStore = BearerTokenStore(initialToken: adminToken)
         let pipeline = ObservePipelineTransport(
             underlying: transport,
             tokenStore: tokenStore,
+            adminTokenStore: adminTokenStore,
             retryPolicy: retryPolicy,
             sleep: sleep,
             randomUnit: randomUnit,
@@ -154,6 +171,7 @@ public actor ObserveClient {
         self.pinnedFingerprint = pinnedFingerprint
         self.retryPolicy = retryPolicy
         self.tokenStore = tokenStore
+        self.adminTokenStore = adminTokenStore
         self.ownedURLSessionTransport = nil
         self.streamingTransport = ClientTransportStreamAdapter(underlying: transport)
         self.pipelineTransport = pipeline
@@ -173,6 +191,16 @@ public actor ObserveClient {
     /// Removes the configured bearer token so subsequent requests are sent unauthenticated.
     public func clearBearerToken() {
         tokenStore.update(nil)
+    }
+
+    /// Updates the optional admin bearer token preferred for dashboard write operations.
+    public func updateAdminToken(_ token: String?) {
+        adminTokenStore.update(token)
+    }
+
+    /// Removes the configured admin bearer token so dashboard writes fall back to the query token.
+    public func clearAdminToken() {
+        adminTokenStore.update(nil)
     }
 
     /// Invalidates and cancels the owned `URLSession`, releasing its delegate immediately.

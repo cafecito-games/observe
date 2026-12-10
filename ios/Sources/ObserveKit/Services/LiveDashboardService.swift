@@ -52,8 +52,40 @@ public final class LiveDashboardService: DashboardService, Sendable {
         }
     }
 
+    public func dryRunDashboard(
+        name: String,
+        revision: Int64?,
+        document: Data
+    ) async throws -> DashboardSubmissionOutcome {
+        // Dry-run is side-effect free and must never invalidate cached summaries or records.
+        try await client.dryRunDashboard(name: name, revision: revision, document: document)
+    }
+
+    public func publishDashboard(
+        name: String,
+        revision: Int64?,
+        document: Data
+    ) async throws -> DashboardSubmissionOutcome {
+        let outcome = try await client.publishDashboard(name: name, revision: revision, document: document)
+        invalidateCachesAfterMutation(for: outcome.name)
+        return outcome
+    }
+
+    public func deleteDashboard(name: String) async throws -> DashboardDeleteConfirmation {
+        let confirmation = try await client.deleteDashboard(name: name)
+        invalidateCachesAfterMutation(for: confirmation.name)
+        return confirmation
+    }
+
     public func invalidateCache() async {
         dashboardListCache.invalidateAll()
         dashboardRecordCache.invalidateAll()
+    }
+
+    private func invalidateCachesAfterMutation(for name: String) {
+        dashboardListCache.invalidateAll()
+        dashboardRecordCache.invalidate { key in
+            key.name == name
+        }
     }
 }

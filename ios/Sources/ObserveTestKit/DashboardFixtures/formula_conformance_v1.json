@@ -1,0 +1,667 @@
+{
+  "version": 1,
+  "limits": {
+    "max_expression_bytes": 4096,
+    "max_nesting_depth": 64
+  },
+  "reserved_names": [
+    "abs",
+    "and",
+    "avg",
+    "ceil",
+    "clamp",
+    "coalesce",
+    "count",
+    "delta",
+    "deriv",
+    "exp",
+    "false",
+    "floor",
+    "if",
+    "increase",
+    "irate",
+    "last",
+    "ln",
+    "log",
+    "log10",
+    "log2",
+    "max",
+    "min",
+    "not",
+    "null",
+    "offset",
+    "or",
+    "pow",
+    "quantile",
+    "rate",
+    "round",
+    "sqrt",
+    "sum",
+    "time_shift",
+    "true"
+  ],
+  "accepted": [
+    {
+      "name": "single query identifier",
+      "input": "errors",
+      "canonical": "errors",
+      "folded": "errors",
+      "refs": ["errors"],
+      "has_division": false
+    },
+    {
+      "name": "integer literal",
+      "input": "100",
+      "canonical": "100",
+      "folded": "100",
+      "refs": [],
+      "has_division": false
+    },
+    {
+      "name": "decimal fraction",
+      "input": "0.05",
+      "canonical": "0.05",
+      "folded": "0.05",
+      "refs": [],
+      "has_division": false
+    },
+    {
+      "name": "leading decimal point",
+      "input": ".5",
+      "canonical": "0.5",
+      "folded": "0.5",
+      "refs": [],
+      "has_division": false
+    },
+    {
+      "name": "leading decimal point with exponent",
+      "input": ".5e2",
+      "canonical": "50",
+      "folded": "50",
+      "refs": [],
+      "has_division": false
+    },
+    {
+      "name": "positive exponent",
+      "input": "1e6",
+      "canonical": "1000000",
+      "folded": "1000000",
+      "refs": [],
+      "has_division": false
+    },
+    {
+      "name": "uppercase signed exponent",
+      "input": "1E+6",
+      "canonical": "1000000",
+      "folded": "1000000",
+      "refs": [],
+      "has_division": false
+    },
+    {
+      "name": "negative exponent",
+      "input": "1.5e-3",
+      "canonical": "0.0015",
+      "folded": "0.0015",
+      "refs": [],
+      "has_division": false
+    },
+    {
+      "name": "trailing zeroes canonicalized",
+      "input": "1.50",
+      "canonical": "1.5",
+      "folded": "1.5",
+      "refs": [],
+      "has_division": false
+    },
+    {
+      "name": "error rate formula",
+      "input": "errors / total * 100",
+      "canonical": "((errors / total) * 100)",
+      "folded": "((errors / total) * 100)",
+      "refs": ["errors", "total"],
+      "has_division": true
+    },
+    {
+      "name": "precedence add mul",
+      "input": "a + b * c",
+      "canonical": "(a + (b * c))",
+      "folded": "(a + (b * c))",
+      "refs": ["a", "b", "c"],
+      "has_division": false
+    },
+    {
+      "name": "precedence sub div",
+      "input": "a - b / c",
+      "canonical": "(a - (b / c))",
+      "folded": "(a - (b / c))",
+      "refs": ["a", "b", "c"],
+      "has_division": true
+    },
+    {
+      "name": "parentheses override precedence",
+      "input": "(a + b) * c",
+      "canonical": "((a + b) * c)",
+      "folded": "((a + b) * c)",
+      "refs": ["a", "b", "c"],
+      "has_division": false
+    },
+    {
+      "name": "left associative subtraction",
+      "input": "a - b - c",
+      "canonical": "((a - b) - c)",
+      "folded": "((a - b) - c)",
+      "refs": ["a", "b", "c"],
+      "has_division": false
+    },
+    {
+      "name": "left associative division",
+      "input": "a / b / c",
+      "canonical": "((a / b) / c)",
+      "folded": "((a / b) / c)",
+      "refs": ["a", "b", "c"],
+      "has_division": true
+    },
+    {
+      "name": "compact operators without spaces",
+      "input": "total-errors/total*100",
+      "canonical": "(total - ((errors / total) * 100))",
+      "folded": "(total - ((errors / total) * 100))",
+      "refs": ["total", "errors"],
+      "has_division": true
+    },
+    {
+      "name": "unary negation on identifier",
+      "input": "-errors + total",
+      "canonical": "((-errors) + total)",
+      "folded": "((-errors) + total)",
+      "refs": ["errors", "total"],
+      "has_division": false
+    },
+    {
+      "name": "unary negation on parenthesized expression",
+      "input": "-(a + b) * 2",
+      "canonical": "((-(a + b)) * 2)",
+      "folded": "((-(a + b)) * 2)",
+      "refs": ["a", "b"],
+      "has_division": false
+    },
+    {
+      "name": "unary negation on constant folded",
+      "input": "a * -1.5",
+      "canonical": "(a * (-1.5))",
+      "folded": "(a * -1.5)",
+      "refs": ["a"],
+      "has_division": false
+    },
+    {
+      "name": "constant subtree folded alongside query",
+      "input": "errors / total * (100 / 2)",
+      "canonical": "((errors / total) * (100 / 2))",
+      "folded": "((errors / total) * 50)",
+      "refs": ["errors", "total"],
+      "has_division": true
+    },
+    {
+      "name": "constant division folded removes division from constant side",
+      "input": "errors + (10 / 2)",
+      "canonical": "(errors + (10 / 2))",
+      "folded": "(errors + 5)",
+      "refs": ["errors"],
+      "has_division": true
+    },
+    {
+      "name": "underscores digits and uppercase identifiers",
+      "input": "_q1 + q_2 / Q3_total",
+      "canonical": "(_q1 + (q_2 / Q3_total))",
+      "folded": "(_q1 + (q_2 / Q3_total))",
+      "refs": ["_q1", "q_2", "Q3_total"],
+      "has_division": true
+    },
+    {
+      "name": "duplicate references deduplicated in appearance order",
+      "input": "(errors + retries) / (errors + successes)",
+      "canonical": "((errors + retries) / (errors + successes))",
+      "folded": "((errors + retries) / (errors + successes))",
+      "refs": ["errors", "retries", "successes"],
+      "has_division": true
+    },
+    {
+      "name": "ascii whitespace tabs and newlines",
+      "input": " \t errors \n / \r\n total ",
+      "canonical": "(errors / total)",
+      "folded": "(errors / total)",
+      "refs": ["errors", "total"],
+      "has_division": true
+    },
+    {
+      "name": "negative exponent underflow to zero",
+      "input": "1e-500",
+      "canonical": "0",
+      "folded": "0",
+      "refs": [],
+      "has_division": false
+    },
+    {
+      "name": "exact max nesting depth 64",
+      "input": "((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((a))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))",
+      "canonical": "a",
+      "folded": "a",
+      "refs": ["a"],
+      "has_division": false
+    }
+  ],
+  "rejected": [
+    {
+      "name": "empty string",
+      "input": "",
+      "stage": "parse",
+      "kind": "empty",
+      "position": -1,
+      "length": 0
+    },
+    {
+      "name": "whitespace only",
+      "input": "   \t\n\r  ",
+      "stage": "parse",
+      "kind": "empty",
+      "position": -1,
+      "length": 0
+    },
+    {
+      "name": "non-breaking space only treated as empty",
+      "input": "\u00a0",
+      "stage": "parse",
+      "kind": "empty",
+      "position": -1,
+      "length": 0
+    },
+    {
+      "name": "exceeds max nesting depth 65",
+      "input": "(((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((a)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))",
+      "stage": "parse",
+      "kind": "max_depth_exceeded",
+      "position": 64,
+      "length": 1
+    },
+    {
+      "name": "en dash confusable operator",
+      "input": "a \u2013 b",
+      "stage": "parse",
+      "kind": "confusable_character",
+      "position": 2,
+      "length": 1
+    },
+    {
+      "name": "em dash confusable operator",
+      "input": "a \u2014 b",
+      "stage": "parse",
+      "kind": "confusable_character",
+      "position": 2,
+      "length": 1
+    },
+    {
+      "name": "unicode minus sign",
+      "input": "a \u2212 b",
+      "stage": "parse",
+      "kind": "confusable_character",
+      "position": 2,
+      "length": 1
+    },
+    {
+      "name": "multiplication sign",
+      "input": "a \u00d7 b",
+      "stage": "parse",
+      "kind": "confusable_character",
+      "position": 2,
+      "length": 1
+    },
+    {
+      "name": "division sign",
+      "input": "a \u00f7 b",
+      "stage": "parse",
+      "kind": "confusable_character",
+      "position": 2,
+      "length": 1
+    },
+    {
+      "name": "fraction slash",
+      "input": "a \u2044 b",
+      "stage": "parse",
+      "kind": "confusable_character",
+      "position": 2,
+      "length": 1
+    },
+    {
+      "name": "non-breaking space between tokens",
+      "input": "a\u00a0+ b",
+      "stage": "parse",
+      "kind": "confusable_character",
+      "position": 1,
+      "length": 1
+    },
+    {
+      "name": "curly double quote",
+      "input": "a + \u201cb\u201d",
+      "stage": "parse",
+      "kind": "confusable_character",
+      "position": 4,
+      "length": 1
+    },
+    {
+      "name": "fullwidth parenthesis",
+      "input": "a + \uff08b\uff09",
+      "stage": "parse",
+      "kind": "confusable_character",
+      "position": 4,
+      "length": 1
+    },
+    {
+      "name": "non-ascii accented rune",
+      "input": "\u00e4 + b",
+      "stage": "parse",
+      "kind": "unexpected_character",
+      "position": 0,
+      "length": 1
+    },
+    {
+      "name": "variable dollar sign",
+      "input": "$errors / total",
+      "stage": "parse",
+      "kind": "unexpected_character",
+      "position": 0,
+      "length": 1
+    },
+    {
+      "name": "bare decimal point",
+      "input": ".",
+      "stage": "parse",
+      "kind": "unexpected_character",
+      "position": 0,
+      "length": 1
+    },
+    {
+      "name": "trailing decimal dot",
+      "input": "5.",
+      "stage": "parse",
+      "kind": "malformed_number",
+      "position": 0,
+      "length": 2
+    },
+    {
+      "name": "multiple decimal dots",
+      "input": "1.2.3",
+      "stage": "parse",
+      "kind": "malformed_number",
+      "position": 0,
+      "length": 5
+    },
+    {
+      "name": "digits followed by identifier",
+      "input": "123abc",
+      "stage": "parse",
+      "kind": "malformed_number",
+      "position": 0,
+      "length": 6
+    },
+    {
+      "name": "exponent without digits",
+      "input": "1e",
+      "stage": "parse",
+      "kind": "malformed_number",
+      "position": 0,
+      "length": 2
+    },
+    {
+      "name": "exponent sign without digits",
+      "input": "1e+",
+      "stage": "parse",
+      "kind": "malformed_number",
+      "position": 0,
+      "length": 3
+    },
+    {
+      "name": "exponent followed by letter",
+      "input": "1ex",
+      "stage": "parse",
+      "kind": "malformed_number",
+      "position": 0,
+      "length": 3
+    },
+    {
+      "name": "double exponent",
+      "input": "1e5e5",
+      "stage": "parse",
+      "kind": "malformed_number",
+      "position": 0,
+      "length": 5
+    },
+    {
+      "name": "numeric literal overflow",
+      "input": "1e500",
+      "stage": "parse",
+      "kind": "number_out_of_range",
+      "position": 0,
+      "length": 5
+    },
+    {
+      "name": "function call single arg",
+      "input": "sum(a)",
+      "stage": "parse",
+      "kind": "unsupported_function_call",
+      "position": 3,
+      "length": 1
+    },
+    {
+      "name": "function call multi arg",
+      "input": "max(a, b)",
+      "stage": "parse",
+      "kind": "unsupported_function_call",
+      "position": 3,
+      "length": 1
+    },
+    {
+      "name": "implicit multiplication before paren",
+      "input": "2(a + b)",
+      "stage": "parse",
+      "kind": "unsupported_function_call",
+      "position": 1,
+      "length": 1
+    },
+    {
+      "name": "empty parentheses",
+      "input": "()",
+      "stage": "parse",
+      "kind": "empty_parentheses",
+      "position": 0,
+      "length": 1
+    },
+    {
+      "name": "nested empty parentheses",
+      "input": "(a + ())",
+      "stage": "parse",
+      "kind": "empty_parentheses",
+      "position": 5,
+      "length": 1
+    },
+    {
+      "name": "unclosed parenthesis",
+      "input": "(a + b",
+      "stage": "parse",
+      "kind": "unclosed_parenthesis",
+      "position": 0,
+      "length": 1
+    },
+    {
+      "name": "unmatched closing parenthesis",
+      "input": "a + b)",
+      "stage": "parse",
+      "kind": "unexpected_token",
+      "position": 5,
+      "length": 1
+    },
+    {
+      "name": "trailing operator",
+      "input": "a +",
+      "stage": "parse",
+      "kind": "unexpected_end_of_input",
+      "position": 3,
+      "length": 0
+    },
+    {
+      "name": "standalone unary minus",
+      "input": "-",
+      "stage": "parse",
+      "kind": "unexpected_end_of_input",
+      "position": 1,
+      "length": 0
+    },
+    {
+      "name": "double unary minus",
+      "input": "--a",
+      "stage": "parse",
+      "kind": "unexpected_token",
+      "position": 1,
+      "length": 1
+    },
+    {
+      "name": "leading plus",
+      "input": "+a",
+      "stage": "parse",
+      "kind": "unexpected_token",
+      "position": 0,
+      "length": 1
+    },
+    {
+      "name": "adjacent binary operators",
+      "input": "a + * b",
+      "stage": "parse",
+      "kind": "unexpected_token",
+      "position": 4,
+      "length": 1
+    },
+    {
+      "name": "missing operator between identifiers",
+      "input": "a b",
+      "stage": "parse",
+      "kind": "unexpected_token",
+      "position": 2,
+      "length": 1
+    },
+    {
+      "name": "stray comma",
+      "input": "a, b",
+      "stage": "parse",
+      "kind": "unexpected_token",
+      "position": 1,
+      "length": 1
+    },
+    {
+      "name": "division by literal zero",
+      "input": "errors / 0",
+      "stage": "fold",
+      "kind": "division_by_zero",
+      "position": 7,
+      "length": 1
+    },
+    {
+      "name": "division by folded zero",
+      "input": "errors / (3 - 3)",
+      "stage": "fold",
+      "kind": "division_by_zero",
+      "position": 7,
+      "length": 1
+    },
+    {
+      "name": "division by negative zero",
+      "input": "errors / -0",
+      "stage": "fold",
+      "kind": "division_by_zero",
+      "position": 7,
+      "length": 1
+    },
+    {
+      "name": "constant overflow whole expression",
+      "input": "1e308 * 10",
+      "stage": "fold",
+      "kind": "constant_overflow",
+      "position": 0,
+      "length": 10
+    },
+    {
+      "name": "constant overflow nested subtree",
+      "input": "errors + (1e308 * 10)",
+      "stage": "fold",
+      "kind": "constant_overflow",
+      "position": 10,
+      "length": 10
+    }
+  ],
+  "classify_refs": [
+    {
+      "name": "partitions leaves formulas reserved and unknown in appearance order",
+      "input": "errors + error_rate + sum + missing + total + error_rate + Min + unknown",
+      "leaves": ["errors", "total"],
+      "formulas": ["error_rate"],
+      "expected_leaves": ["errors", "total"],
+      "expected_formulas": ["error_rate"],
+      "expected_issues": [
+        { "name": "sum", "kind": "reserved" },
+        { "name": "missing", "kind": "unknown" },
+        { "name": "Min", "kind": "reserved" },
+        { "name": "unknown", "kind": "unknown" }
+      ]
+    },
+    {
+      "name": "leaf shadows formula on namespace collision",
+      "input": "total + other",
+      "leaves": ["total"],
+      "formulas": ["total", "other"],
+      "expected_leaves": ["total"],
+      "expected_formulas": ["other"],
+      "expected_issues": []
+    }
+  ],
+  "graphs": [
+    {
+      "name": "diamond dependency topological order and leaf expansion",
+      "leaves": ["a", "b", "c", "d", "z"],
+      "formulas": {
+        "final": "left + right + z",
+        "left": "a + shared",
+        "right": "shared + b",
+        "shared": "c + d"
+      },
+      "expected_order": ["shared", "left", "right", "final"],
+      "expected_cycles": [],
+      "expected_cyclic": [],
+      "expected_leaves": {
+        "shared": ["c", "d"],
+        "left": ["a", "c", "d"],
+        "right": ["c", "d", "b"],
+        "final": ["a", "c", "d", "b", "z"]
+      },
+      "expected_issues": {}
+    },
+    {
+      "name": "cycles self-reference and cyclic dependents",
+      "leaves": ["a"],
+      "formulas": {
+        "entry": "beta + 1",
+        "beta": "gamma + 1",
+        "gamma": "beta + 1",
+        "self": "self + 1",
+        "normal": "a + 1"
+      },
+      "expected_order": ["normal"],
+      "expected_cycles": [
+        ["beta", "gamma", "beta"],
+        ["self", "self"]
+      ],
+      "expected_cyclic": ["beta", "entry", "gamma", "self"],
+      "expected_leaves": {
+        "normal": ["a"]
+      },
+      "expected_issues": {}
+    }
+  ]
+}

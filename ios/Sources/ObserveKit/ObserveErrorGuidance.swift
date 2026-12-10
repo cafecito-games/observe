@@ -103,6 +103,8 @@ extension ObserveError {
                 title: "Endpoint not found",
                 message: message ?? "The server does not expose this endpoint."
             )
+        case .dashboardConflict, .dashboardValidationFailed, .indeterminateWriteOutcome:
+            return dashboardWriteFailureGuidance()
         case .cancelled:
             return Self.simpleGuidance(
                 kind: .retryableFailure,
@@ -130,6 +132,46 @@ extension ObserveError {
                 title: "Connection failed",
                 message: "A network error interrupted the connection to the server.",
                 detail: errorDescription
+            )
+        }
+    }
+
+    private func dashboardWriteFailureGuidance() -> ObserveErrorGuidance {
+        switch self {
+        case .dashboardConflict(let metadata):
+            return Self.simpleGuidance(
+                kind: .validationFailure,
+                title: "Dashboard conflict",
+                message: "A newer revision (\(metadata.currentRevision)) exists on the server.",
+                detail: metadata.message
+            )
+        case .dashboardValidationFailed(let failure):
+            let detail =
+                failure.findings.isEmpty
+                ? failure.message
+                : failure.findings.map(\.formattedDescription).joined(separator: "\n")
+            return Self.simpleGuidance(
+                kind: .validationFailure,
+                title: "Dashboard validation failed",
+                message: failure.message ?? "The server rejected the dashboard document.",
+                detail: detail
+            )
+        case .indeterminateWriteOutcome(let message):
+            return ObserveErrorGuidance(
+                kind: .retryableFailure,
+                title: "Could not confirm update",
+                message: "The connection was interrupted after sending your request. "
+                    + "Refresh from the server to confirm whether your changes were saved before trying again.",
+                detail: message.isEmpty ? nil : message,
+                primaryActionTitle: "Refresh",
+                requiresReenrollment: false,
+                isRetryable: false
+            )
+        default:
+            return Self.simpleGuidance(
+                kind: .validationFailure,
+                title: "Dashboard update failed",
+                message: errorDescription ?? "The dashboard update failed."
             )
         }
     }

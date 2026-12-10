@@ -128,16 +128,62 @@ public protocol SystemService: CacheInvalidatingService {
     func fetchProjects() async throws -> [ProjectSummary]
 }
 
-/// Service interface for listing stored dashboard summaries and retrieving full lossless
-/// dashboard records (`GET /v1/dashboards`, `GET /v1/dashboards/{name}`).
+/// Service interface for listing stored dashboard summaries, retrieving full lossless
+/// dashboard records, and performing dry-run, publish, and delete operations
+/// (`GET /v1/dashboards`, `GET/PUT/DELETE /v1/dashboards/{name}`).
 public protocol DashboardService: CacheInvalidatingService {
     func listDashboards() async throws -> [DashboardSummary]
     func getDashboard(name: String, expectedRevision: Int64?) async throws -> DashboardRecord
+    func dryRunDashboard(
+        name: String,
+        revision: Int64?,
+        document: Data
+    ) async throws -> DashboardSubmissionOutcome
+    func publishDashboard(
+        name: String,
+        revision: Int64?,
+        document: Data
+    ) async throws -> DashboardSubmissionOutcome
+    func deleteDashboard(name: String) async throws -> DashboardDeleteConfirmation
 }
 
 extension DashboardService {
     public func getDashboard(name: String) async throws -> DashboardRecord {
         try await getDashboard(name: name, expectedRevision: nil)
+    }
+
+    public func dryRunDashboard(
+        name: String,
+        intent: DashboardSubmissionIntent,
+        document: Data
+    ) async throws -> DashboardSubmissionOutcome {
+        let revision = try ObserveClient.resolveSubmissionRevision(for: intent)
+        return try await dryRunDashboard(name: name, revision: revision, document: document)
+    }
+
+    public func publishDashboard(
+        name: String,
+        intent: DashboardSubmissionIntent,
+        document: Data
+    ) async throws -> DashboardSubmissionOutcome {
+        let revision = try ObserveClient.resolveSubmissionRevision(for: intent)
+        return try await publishDashboard(name: name, revision: revision, document: document)
+    }
+
+    public func dryRunDashboard(
+        name: String,
+        revision: Int64?,
+        document: DashboardDocument
+    ) async throws -> DashboardSubmissionOutcome {
+        try await dryRunDashboard(name: name, revision: revision, document: document.rawJSON)
+    }
+
+    public func publishDashboard(
+        name: String,
+        revision: Int64?,
+        document: DashboardDocument
+    ) async throws -> DashboardSubmissionOutcome {
+        try await publishDashboard(name: name, revision: revision, document: document.rawJSON)
     }
 }
 
