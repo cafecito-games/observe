@@ -158,6 +158,9 @@ func (f *fakeQueryBackend) QueryTransactions(context.Context, model.TransactionQ
 func (f *fakeQueryBackend) QueryTraceSummaries(context.Context, model.TraceSummaryQuery) (*model.TracePage, error) {
 	return nil, nil
 }
+func (f *fakeQueryBackend) QueryTraceFacets(context.Context, model.TraceFacetQuery) (*model.TraceFacetsResponse, error) {
+	return nil, nil
+}
 func (f *fakeQueryBackend) GetTrace(context.Context, string) (*model.TraceBundle, error) {
 	return nil, nil
 }

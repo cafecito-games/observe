@@ -41,7 +41,23 @@ type traceQueryOptions struct {
 	maxLegacyPayloadBytes int64
 }
 
-type normalizedTraceSummaryQuery struct {
+type traceFilterInput struct {
+	Project       string
+	From          time.Time
+	To            time.Time
+	Search        string
+	Services      []string
+	Environment   string
+	Release       string
+	Ops           []string
+	ServerID      string
+	ErrorsOnly    bool
+	MinDurationMs *float64
+	MaxDurationMs *float64
+	Tags          []model.TraceTagFilter
+}
+
+type normalizedTraceFilter struct {
 	projectID     string
 	from          time.Time
 	to            time.Time
@@ -59,9 +75,129 @@ type normalizedTraceSummaryQuery struct {
 	minDurationMs *float64
 	maxDurationMs *float64
 	tags          []model.TraceTagFilter
-	limit         int
-	hasCursor     bool
-	cursor        model.TraceCursor
+}
+
+type normalizedTraceSummaryQuery struct {
+	normalizedTraceFilter
+	limit     int
+	hasCursor bool
+	cursor    model.TraceCursor
+}
+
+func normalizeTraceFilter(
+	input traceFilterInput,
+	resolveProject func(string) string,
+	now time.Time,
+	maxWindow time.Duration,
+) (normalizedTraceFilter, error) {
+	if input.Project != "" && strings.TrimSpace(input.Project) == "" {
+		return normalizedTraceFilter{}, fmt.Errorf("%w: project must not be whitespace-only", ErrInvalidQuery)
+	}
+	projectID := ""
+	if resolveProject != nil {
+		projectID = resolveProject(input.Project)
+	} else {
+		projectID = strings.TrimSpace(input.Project)
+	}
+
+	services, serviceSet, err := normalizeTraceRepeatedFilter("service", input.Services)
+	if err != nil {
+		return normalizedTraceFilter{}, err
+	}
+	ops, opSet, err := normalizeTraceRepeatedFilter("op", input.Ops)
+	if err != nil {
+		return normalizedTraceFilter{}, err
+	}
+
+	environment, err := normalizeTraceOptionalExactFilter("env", input.Environment)
+	if err != nil {
+		return normalizedTraceFilter{}, err
+	}
+	release, err := normalizeTraceOptionalExactFilter("release", input.Release)
+	if err != nil {
+		return normalizedTraceFilter{}, err
+	}
+	serverID, err := normalizeTraceOptionalExactFilter("server_id", input.ServerID)
+	if err != nil {
+		return normalizedTraceFilter{}, err
+	}
+
+	var minDurationMs *float64
+	if input.MinDurationMs != nil {
+		value := *input.MinDurationMs
+		if math.IsNaN(value) || math.IsInf(value, 0) || value < 0 {
+			return normalizedTraceFilter{}, fmt.Errorf("%w: min_ms must be a finite non-negative number", ErrInvalidQuery)
+		}
+		minDurationMs = &value
+	}
+	var maxDurationMs *float64
+	if input.MaxDurationMs != nil {
+		value := *input.MaxDurationMs
+		if math.IsNaN(value) || math.IsInf(value, 0) || value < 0 {
+			return normalizedTraceFilter{}, fmt.Errorf("%w: max_ms must be a finite non-negative number", ErrInvalidQuery)
+		}
+		maxDurationMs = &value
+	}
+	if minDurationMs != nil && maxDurationMs != nil && *minDurationMs > *maxDurationMs {
+		return normalizedTraceFilter{}, fmt.Errorf(
+			"%w: min_ms (%g) exceeds max_ms (%g)",
+			ErrInvalidQuery, *minDurationMs, *maxDurationMs,
+		)
+	}
+
+	tags, err := model.NormalizeTraceTagFilters(input.Tags)
+	if err != nil {
+		return normalizedTraceFilter{}, err
+	}
+
+	to := input.To.UTC()
+	from := input.From.UTC()
+	if to.IsZero() {
+		to = now.UTC()
+	}
+	if from.IsZero() {
+		from = to.Add(-time.Hour)
+	}
+	if to.Before(from) {
+		return normalizedTraceFilter{}, fmt.Errorf(
+			"%w: query window is reversed (from=%s, to=%s)",
+			ErrInvalidQuery, from.Format(time.RFC3339Nano), to.Format(time.RFC3339Nano),
+		)
+	}
+	fromNS, err := timeToSafeUnixNano(from)
+	if err != nil {
+		return normalizedTraceFilter{}, fmt.Errorf("%w: invalid from timestamp: %v", ErrInvalidQuery, err)
+	}
+	toNS, err := timeToSafeUnixNano(to)
+	if err != nil {
+		return normalizedTraceFilter{}, fmt.Errorf("%w: invalid to timestamp: %v", ErrInvalidQuery, err)
+	}
+	if maxWindow > 0 && to.Sub(from) > maxWindow {
+		return normalizedTraceFilter{}, fmt.Errorf(
+			"%w: requested range %s exceeds the maximum query window of %s",
+			ErrQueryBudgetExceeded, to.Sub(from).Round(time.Second), maxWindow,
+		)
+	}
+
+	return normalizedTraceFilter{
+		projectID:     projectID,
+		from:          from,
+		to:            to,
+		fromNS:        fromNS,
+		toNS:          toNS,
+		searchLower:   strings.ToLower(strings.TrimSpace(input.Search)),
+		services:      services,
+		serviceSet:    serviceSet,
+		environment:   environment,
+		release:       release,
+		ops:           ops,
+		opSet:         opSet,
+		serverID:      serverID,
+		errorsOnly:    input.ErrorsOnly,
+		minDurationMs: minDurationMs,
+		maxDurationMs: maxDurationMs,
+		tags:          tags,
+	}, nil
 }
 
 func normalizeTraceSummaryQuery(
@@ -84,66 +220,6 @@ func normalizeTraceSummaryQuery(
 		)
 	}
 
-	if query.Project != "" && strings.TrimSpace(query.Project) == "" {
-		return normalizedTraceSummaryQuery{}, fmt.Errorf("%w: project must not be whitespace-only", ErrInvalidQuery)
-	}
-	projectID := ""
-	if resolveProject != nil {
-		projectID = resolveProject(query.Project)
-	} else {
-		projectID = strings.TrimSpace(query.Project)
-	}
-
-	services, serviceSet, err := normalizeTraceRepeatedFilter("service", query.Services)
-	if err != nil {
-		return normalizedTraceSummaryQuery{}, err
-	}
-	ops, opSet, err := normalizeTraceRepeatedFilter("op", query.Ops)
-	if err != nil {
-		return normalizedTraceSummaryQuery{}, err
-	}
-
-	environment, err := normalizeTraceOptionalExactFilter("env", query.Environment)
-	if err != nil {
-		return normalizedTraceSummaryQuery{}, err
-	}
-	release, err := normalizeTraceOptionalExactFilter("release", query.Release)
-	if err != nil {
-		return normalizedTraceSummaryQuery{}, err
-	}
-	serverID, err := normalizeTraceOptionalExactFilter("server_id", query.ServerID)
-	if err != nil {
-		return normalizedTraceSummaryQuery{}, err
-	}
-
-	var minDurationMs *float64
-	if query.MinDurationMs != nil {
-		value := *query.MinDurationMs
-		if math.IsNaN(value) || math.IsInf(value, 0) || value < 0 {
-			return normalizedTraceSummaryQuery{}, fmt.Errorf("%w: min_ms must be a finite non-negative number", ErrInvalidQuery)
-		}
-		minDurationMs = &value
-	}
-	var maxDurationMs *float64
-	if query.MaxDurationMs != nil {
-		value := *query.MaxDurationMs
-		if math.IsNaN(value) || math.IsInf(value, 0) || value < 0 {
-			return normalizedTraceSummaryQuery{}, fmt.Errorf("%w: max_ms must be a finite non-negative number", ErrInvalidQuery)
-		}
-		maxDurationMs = &value
-	}
-	if minDurationMs != nil && maxDurationMs != nil && *minDurationMs > *maxDurationMs {
-		return normalizedTraceSummaryQuery{}, fmt.Errorf(
-			"%w: min_ms (%g) exceeds max_ms (%g)",
-			ErrInvalidQuery, *minDurationMs, *maxDurationMs,
-		)
-	}
-
-	tags, err := normalizeTraceTagFilters(query.Tags)
-	if err != nil {
-		return normalizedTraceSummaryQuery{}, err
-	}
-
 	var (
 		hasCursor bool
 		cursor    model.TraceCursor
@@ -157,56 +233,30 @@ func normalizeTraceSummaryQuery(
 		cursor = decoded
 	}
 
-	to := query.To.UTC()
-	from := query.From.UTC()
-	if to.IsZero() {
-		to = now.UTC()
-	}
-	if from.IsZero() {
-		from = to.Add(-time.Hour)
-	}
-	if to.Before(from) {
-		return normalizedTraceSummaryQuery{}, fmt.Errorf(
-			"%w: query window is reversed (from=%s, to=%s)",
-			ErrInvalidQuery, from.Format(time.RFC3339Nano), to.Format(time.RFC3339Nano),
-		)
-	}
-	fromNS, err := timeToSafeUnixNano(from)
+	filter, err := normalizeTraceFilter(traceFilterInput{
+		Project:       query.Project,
+		From:          query.From,
+		To:            query.To,
+		Search:        query.Search,
+		Services:      query.Services,
+		Environment:   query.Environment,
+		Release:       query.Release,
+		Ops:           query.Ops,
+		ServerID:      query.ServerID,
+		ErrorsOnly:    query.ErrorsOnly,
+		MinDurationMs: query.MinDurationMs,
+		MaxDurationMs: query.MaxDurationMs,
+		Tags:          query.Tags,
+	}, resolveProject, now, maxWindow)
 	if err != nil {
-		return normalizedTraceSummaryQuery{}, fmt.Errorf("%w: invalid from timestamp: %v", ErrInvalidQuery, err)
-	}
-	toNS, err := timeToSafeUnixNano(to)
-	if err != nil {
-		return normalizedTraceSummaryQuery{}, fmt.Errorf("%w: invalid to timestamp: %v", ErrInvalidQuery, err)
-	}
-	if maxWindow > 0 && to.Sub(from) > maxWindow {
-		return normalizedTraceSummaryQuery{}, fmt.Errorf(
-			"%w: requested range %s exceeds the maximum query window of %s",
-			ErrQueryBudgetExceeded, to.Sub(from).Round(time.Second), maxWindow,
-		)
+		return normalizedTraceSummaryQuery{}, err
 	}
 
 	return normalizedTraceSummaryQuery{
-		projectID:     projectID,
-		from:          from,
-		to:            to,
-		fromNS:        fromNS,
-		toNS:          toNS,
-		searchLower:   strings.ToLower(strings.TrimSpace(query.Search)),
-		services:      services,
-		serviceSet:    serviceSet,
-		environment:   environment,
-		release:       release,
-		ops:           ops,
-		opSet:         opSet,
-		serverID:      serverID,
-		errorsOnly:    query.ErrorsOnly,
-		minDurationMs: minDurationMs,
-		maxDurationMs: maxDurationMs,
-		tags:          tags,
-		limit:         limit,
-		hasCursor:     hasCursor,
-		cursor:        cursor,
+		normalizedTraceFilter: filter,
+		limit:                 limit,
+		hasCursor:             hasCursor,
+		cursor:                cursor,
 	}, nil
 }
 
@@ -241,42 +291,10 @@ func normalizeTraceOptionalExactFilter(fieldName, raw string) (string, error) {
 	return trimmed, nil
 }
 
-func normalizeTraceTagFilters(tags []model.TraceTagFilter) ([]model.TraceTagFilter, error) {
-	if len(tags) == 0 {
-		return nil, nil
-	}
-	byKey := make(map[string]string, len(tags))
-	for _, tag := range tags {
-		key := strings.TrimSpace(tag.Key)
-		if key == "" {
-			return nil, fmt.Errorf("%w: tag filter key must not be empty", ErrInvalidQuery)
-		}
-		value := strings.TrimSpace(tag.Value)
-		if value == "" {
-			return nil, fmt.Errorf("%w: tag filter value for key %q must not be empty", ErrInvalidQuery, key)
-		}
-		if existing, exists := byKey[key]; exists {
-			if existing != value {
-				return nil, fmt.Errorf(
-					"%w: duplicate conflicting tag filter for key %q (%q vs %q)",
-					ErrInvalidQuery, key, existing, value,
-				)
-			}
-			continue
-		}
-		byKey[key] = value
-	}
-	normalized := make([]model.TraceTagFilter, 0, len(byKey))
-	for key, value := range byKey {
-		normalized = append(normalized, model.TraceTagFilter{
-			Key:   key,
-			Value: value,
-		})
-	}
-	slices.SortFunc(normalized, func(left, right model.TraceTagFilter) int {
-		return cmp.Compare(left.Key, right.Key)
-	})
-	return normalized, nil
+type traceRawTagsEntry struct {
+	partitionDay string
+	eventID      string
+	rawJSON      string
 }
 
 type traceContributionRow struct {
@@ -292,6 +310,8 @@ type traceContributionRow struct {
 	release      string
 	spanCount    int
 	tags         map[string]string
+	rawTagsJSON  string
+	hasRawTags   bool
 	contribution transactionContribution
 }
 
@@ -317,6 +337,7 @@ type traceAggregate struct {
 	serverIDs        map[string]struct{}
 	matchedSearch    bool
 	tagMatches       map[string]map[string]struct{}
+	rawTags          []traceRawTagsEntry
 }
 
 func newTraceAggregate(traceID string) *traceAggregate {
@@ -380,18 +401,44 @@ func (aggregate *traceAggregate) addRow(row traceContributionRow, searchLower st
 		aggregate.matchedSearch = true
 	}
 	if len(row.tags) > 0 {
-		if aggregate.tagMatches == nil {
-			aggregate.tagMatches = make(map[string]map[string]struct{}, len(row.tags))
-		}
-		for key, value := range row.tags {
-			values, exists := aggregate.tagMatches[key]
-			if !exists {
-				values = make(map[string]struct{}, 1)
-				aggregate.tagMatches[key] = values
-			}
-			values[value] = struct{}{}
-		}
+		aggregate.mergeTags(row.tags)
 	}
+	if row.hasRawTags {
+		aggregate.rawTags = append(aggregate.rawTags, traceRawTagsEntry{
+			partitionDay: row.partitionDay,
+			eventID:      row.eventID,
+			rawJSON:      row.rawTagsJSON,
+		})
+	}
+}
+
+func (aggregate *traceAggregate) mergeTags(tags map[string]string) {
+	if len(tags) == 0 {
+		return
+	}
+	if aggregate.tagMatches == nil {
+		aggregate.tagMatches = make(map[string]map[string]struct{}, len(tags))
+	}
+	for key, value := range tags {
+		values, exists := aggregate.tagMatches[key]
+		if !exists {
+			values = make(map[string]struct{}, 1)
+			aggregate.tagMatches[key] = values
+		}
+		values[value] = struct{}{}
+	}
+}
+
+func (aggregate *traceAggregate) resolveRawTags() error {
+	for _, entry := range aggregate.rawTags {
+		parsedTags, err := decodeStrictTransactionTagsJSON(entry.partitionDay, entry.eventID, entry.rawJSON)
+		if err != nil {
+			return err
+		}
+		aggregate.mergeTags(parsedTags)
+	}
+	aggregate.rawTags = nil
+	return nil
 }
 
 func (aggregate *traceAggregate) durationMs() float64 {
@@ -402,42 +449,42 @@ func (aggregate *traceAggregate) durationMs() float64 {
 	return float64(durationNS) / 1_000_000
 }
 
-func (aggregate *traceAggregate) matches(query normalizedTraceSummaryQuery) bool {
-	if query.searchLower != "" && !aggregate.matchedSearch {
+func (aggregate *traceAggregate) matches(filter normalizedTraceFilter) bool {
+	if filter.searchLower != "" && !aggregate.matchedSearch {
 		return false
 	}
-	if len(query.serviceSet) > 0 && !intersectsStringSet(aggregate.services, query.serviceSet) {
+	if len(filter.serviceSet) > 0 && !intersectsStringSet(aggregate.services, filter.serviceSet) {
 		return false
 	}
-	if len(query.opSet) > 0 && !intersectsStringSet(aggregate.ops, query.opSet) {
+	if len(filter.opSet) > 0 && !intersectsStringSet(aggregate.ops, filter.opSet) {
 		return false
 	}
-	if query.environment != "" {
-		if _, ok := aggregate.environments[query.environment]; !ok {
+	if filter.environment != "" {
+		if _, ok := aggregate.environments[filter.environment]; !ok {
 			return false
 		}
 	}
-	if query.release != "" {
-		if _, ok := aggregate.releases[query.release]; !ok {
+	if filter.release != "" {
+		if _, ok := aggregate.releases[filter.release]; !ok {
 			return false
 		}
 	}
-	if query.serverID != "" {
-		if _, ok := aggregate.serverIDs[query.serverID]; !ok {
+	if filter.serverID != "" {
+		if _, ok := aggregate.serverIDs[filter.serverID]; !ok {
 			return false
 		}
 	}
-	if query.errorsOnly && aggregate.errorCount == 0 {
+	if filter.errorsOnly && aggregate.errorCount == 0 {
 		return false
 	}
 	durationMs := aggregate.durationMs()
-	if query.minDurationMs != nil && durationMs < *query.minDurationMs {
+	if filter.minDurationMs != nil && durationMs < *filter.minDurationMs {
 		return false
 	}
-	if query.maxDurationMs != nil && durationMs > *query.maxDurationMs {
+	if filter.maxDurationMs != nil && durationMs > *filter.maxDurationMs {
 		return false
 	}
-	for _, tag := range query.tags {
+	for _, tag := range filter.tags {
 		values, exists := aggregate.tagMatches[tag.Key]
 		if !exists {
 			return false
@@ -494,10 +541,7 @@ func isAfterTraceCursor(lastActivityNS int64, traceID string, cursor model.Trace
 	return false
 }
 
-// QueryTraceSummaries returns one deterministic summary per retained distributed
-// trace matching query, ordered by (last_activity_ns DESC, trace_id ASC) with
-// opaque keyset cursor pagination.
-func (s *Store) QueryTraceSummaries(ctx context.Context, query model.TraceSummaryQuery) (*model.TracePage, error) {
+func (s *Store) defaultTraceQueryOptions() traceQueryOptions {
 	maxScanRows := s.cfg.MaxTraceScanRows
 	if maxScanRows <= 0 {
 		maxScanRows = config.DefaultMaxTraceScanRows
@@ -506,12 +550,19 @@ func (s *Store) QueryTraceSummaries(ctx context.Context, query model.TraceSummar
 	if maxMaterializedTraces <= 0 {
 		maxMaterializedTraces = config.DefaultMaxTraceMaterializedTraces
 	}
-	return s.queryTraceSummariesWithOptions(ctx, query, traceQueryOptions{
+	return traceQueryOptions{
 		maxScanRows:           maxScanRows,
 		maxMaterializedTraces: maxMaterializedTraces,
 		maxLegacyRows:         defaultMaxLegacyTraceDerivationRows,
 		maxLegacyPayloadBytes: defaultMaxLegacyTraceDerivationBytes,
-	})
+	}
+}
+
+// QueryTraceSummaries returns one deterministic summary per retained distributed
+// trace matching query, ordered by (last_activity_ns DESC, trace_id ASC) with
+// opaque keyset cursor pagination.
+func (s *Store) QueryTraceSummaries(ctx context.Context, query model.TraceSummaryQuery) (*model.TracePage, error) {
+	return s.queryTraceSummariesWithOptions(ctx, query, s.defaultTraceQueryOptions())
 }
 
 func (s *Store) queryTraceSummariesWithOptions(
@@ -541,7 +592,7 @@ func (s *Store) queryTraceSummariesWithOptions(
 		return emptyPage, nil
 	}
 
-	aggregates, err := s.loadTraceAggregates(ctx, normalized, candidateIDs, options, &scannedRows)
+	aggregates, err := s.loadTraceAggregates(ctx, normalized.normalizedTraceFilter, candidateIDs, options, false, &scannedRows)
 	if err != nil {
 		return nil, err
 	}
@@ -552,7 +603,7 @@ func (s *Store) queryTraceSummariesWithOptions(
 	}
 	matched := make([]rankedTrace, 0, min(len(aggregates), normalized.limit+1))
 	for _, aggregate := range aggregates {
-		if !aggregate.matches(normalized) {
+		if !aggregate.matches(normalized.normalizedTraceFilter) {
 			continue
 		}
 		if normalized.hasCursor && !isAfterTraceCursor(aggregate.lastActivityNS, aggregate.traceID, normalized.cursor) {
@@ -705,9 +756,10 @@ func (s *Store) discoverCandidateTraceIDs(
 
 func (s *Store) loadTraceAggregates(
 	ctx context.Context,
-	query normalizedTraceSummaryQuery,
+	filter normalizedTraceFilter,
 	candidateIDs []string,
 	options traceQueryOptions,
+	collectRawTags bool,
 	scannedRows *int,
 ) (map[string]*traceAggregate, error) {
 	allDays, err := s.listPartitionDays()
@@ -717,7 +769,7 @@ func (s *Store) loadTraceAggregates(
 
 	aggregates := make(map[string]*traceAggregate, len(candidateIDs))
 	legacyBudget := newLegacyTransactionDerivationBudget(options.maxLegacyRows, options.maxLegacyPayloadBytes)
-	needTags := len(query.tags) > 0
+	needTags := len(filter.tags) > 0
 
 	for _, day := range allDays {
 		if ctxErr := ctx.Err(); ctxErr != nil {
@@ -731,7 +783,7 @@ func (s *Store) loadTraceAggregates(
 				chunkEnd := min(chunkStart+traceBatchLoadChunkSize, len(candidateIDs))
 				chunk := candidateIDs[chunkStart:chunkEnd]
 
-				querySQL, args := buildTraceBatchSelectSQL(handle.hasTransactionSummaryCols, query.projectID, chunk)
+				querySQL, args := buildTraceBatchSelectSQL(handle.hasTransactionSummaryCols, filter.projectID, chunk)
 				rows, queryErr := handle.db.QueryContext(ctx, querySQL, args...)
 				if queryErr != nil {
 					return queryErr
@@ -741,8 +793,9 @@ func (s *Store) loadTraceAggregates(
 					ctx,
 					rows,
 					day,
-					query.searchLower,
+					filter.searchLower,
 					needTags,
+					collectRawTags,
 					options.maxScanRows,
 					scannedRows,
 					legacyBudget,
@@ -806,6 +859,7 @@ func scanTraceBatchRows(
 	partitionDay string,
 	searchLower string,
 	needTags bool,
+	collectRawTags bool,
 	maxScanRows int,
 	scannedRows *int,
 	legacyBudget *legacyTransactionDerivationBudget,
@@ -894,13 +948,20 @@ func scanTraceBatchRows(
 			return resolveErr
 		}
 
-		var parsedTags map[string]string
+		var (
+			parsedTags  map[string]string
+			rawTagsJSON string
+			hasRawTags  bool
+		)
 		if needTags {
 			var tagErr error
 			parsedTags, tagErr = decodeStrictTransactionTagsJSON(partitionDay, eventID, tagsJSON)
 			if tagErr != nil {
 				return tagErr
 			}
+		} else if collectRawTags && strings.TrimSpace(tagsJSON) != "{}" {
+			rawTagsJSON = tagsJSON
+			hasRawTags = true
 		}
 
 		aggregate, exists := aggregates[traceID]
@@ -921,6 +982,8 @@ func scanTraceBatchRows(
 			release:      release,
 			spanCount:    spanCount,
 			tags:         parsedTags,
+			rawTagsJSON:  rawTagsJSON,
+			hasRawTags:   hasRawTags,
 			contribution: contribution,
 		}, searchLower)
 	}

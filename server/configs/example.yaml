@@ -102,6 +102,11 @@ storage:
   # closed with a 400 query-budget error rather than returning partial counts.
   max_log_facet_scan_rows: 100000
   max_log_facet_distinct_values: 10000
+  # Bounds for trace summary and contextual trace facet queries. Exceeding any
+  # budget fails closed rather than returning partial pages or counts.
+  max_trace_scan_rows: 100000
+  max_trace_materialized_traces: 10000
+  max_trace_facet_distinct_values: 10000
   archive:
     enabled: false
     endpoint: https://us-ord-1.linodeobjects.com

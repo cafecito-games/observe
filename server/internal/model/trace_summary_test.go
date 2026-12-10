@@ -37,6 +37,29 @@ func TestParseTraceTagFilter(t *testing.T) {
 	}
 }
 
+func TestParseTraceTagFilters(t *testing.T) {
+	t.Parallel()
+
+	normalized, err := ParseTraceTagFilters([]string{
+		" tier = pro ",
+		"region=us-east-1",
+		"region=us-east-1",
+		"url=https://example.com?a=1&b=2",
+	})
+	require.NoError(t, err)
+	assert.Equal(t, []TraceTagFilter{
+		{Key: "region", Value: "us-east-1"},
+		{Key: "tier", Value: "pro"},
+		{Key: "url", Value: "https://example.com?a=1&b=2"},
+	}, normalized)
+
+	_, err = ParseTraceTagFilters([]string{"region=us-east-1", "region=eu-west-1"})
+	require.ErrorIs(t, err, ErrInvalidQuery)
+
+	_, err = ParseTraceTagFilters([]string{"region=us-east-1", "malformed"})
+	require.ErrorIs(t, err, ErrInvalidQuery)
+}
+
 func TestTraceCursorEncodeDecode(t *testing.T) {
 	t.Parallel()
 

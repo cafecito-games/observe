@@ -555,6 +555,7 @@ type QueryBackend interface {
 	QueryFeedback(ctx context.Context, query FeedbackQuery) ([]FeedbackRecord, error)
 	QueryTransactions(ctx context.Context, query TransactionQuery) ([]TransactionRecord, error)
 	QueryTraceSummaries(ctx context.Context, query TraceSummaryQuery) (*TracePage, error)
+	QueryTraceFacets(ctx context.Context, query TraceFacetQuery) (*TraceFacetsResponse, error)
 	GetTrace(ctx context.Context, traceID string) (*TraceBundle, error)
 	QuerySessions(ctx context.Context, query SessionQuery) ([]SessionRollup, error)
 	GetAlerts(ctx context.Context, historyLimit int) (*AlertsSnapshot, error)
