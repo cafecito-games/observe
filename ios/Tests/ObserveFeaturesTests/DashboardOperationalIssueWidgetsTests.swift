@@ -156,14 +156,14 @@ struct DashboardOperationalIssueWidgetsTests {
     func issueTapNavigationPreservesOtherTabStacks() {
         let router = AppRouter(selectedTab: .logs)
         router.logsPath = [.scoped(LogScope(timeRange: .last1Hour, query: "timeout"))]
-        router.nowPath = [.alertDetail(ruleID: "checkout/p99", timeRange: .last1Hour)]
+        router.dashboardsPath = [.alertDetail(ruleID: "checkout/p99", timeRange: .last1Hour)]
 
         let navigation = DashboardNavigationActions(router: router)
         navigation.openIssueDetail?("grp-123", .last24Hours)
 
         #expect(router.selectedTab == .issues)
         #expect(router.issuesPath == [.issueDetail(groupID: "grp-123", timeRange: .last24Hours)])
-        #expect(router.logsPath.count == 1 && router.nowPath.count == 1)
+        #expect(router.logsPath.count == 1 && router.dashboardsPath.count == 1)
     }
 
     private func makeSampleIssues() -> [IssueGroup] {

@@ -23,32 +23,24 @@ internal struct IssueFilterChipsBar: View {
     }
 
     var body: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: ObserveSpacing.sm) {
-                levelChip
-                serviceChip
-                timeRangeChip
+        ObserveFilterChipRail(
+            spacing: ObserveSpacing.sm,
+            horizontalInset: ObserveSpacing.xl,
+            bleedsToHorizontalEdges: false,
+            accessibilityLabel: "Issue filters"
+        ) {
+            levelChip
+            serviceChip
+            timeRangeChip
 
-                if hasActiveFilters {
-                    Button(action: onClearFilters) {
-                        Label("Clear", systemImage: "xmark")
-                            .labelStyle(.titleAndIcon)
-                            .font(ObserveTypography.caption)
-                            .foregroundStyle(ObserveColors.textSecondary)
-                            .padding(.horizontal, ObserveSpacing.md)
-                            .padding(.vertical, 6)
-                            .background(ObserveColors.surfaceRecessed)
-                            .overlay(
-                                Capsule()
-                                    .stroke(ObserveColors.borderSubtle, lineWidth: 1)
-                            )
-                            .clipShape(Capsule())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Clear all issue filters")
-                }
+            if hasActiveFilters {
+                ObserveFilterChip.clear(
+                    "Clear",
+                    style: .capsule,
+                    accessibilityLabel: "Clear all issue filters",
+                    action: onClearFilters
+                )
             }
-            .padding(.horizontal, ObserveSpacing.xl)
         }
     }
 
@@ -130,17 +122,11 @@ internal struct IssueFilterChipsBar: View {
     }
 
     private func chipPill(text: String, isActive: Bool) -> some View {
-        Text(text)
-            .font(isActive ? ObserveTypography.captionSemibold : ObserveTypography.caption)
-            .foregroundStyle(isActive ? ObserveColors.accentText : ObserveColors.textSecondary)
-            .padding(.horizontal, ObserveSpacing.md)
-            .padding(.vertical, 6)
-            .background(isActive ? ObserveColors.accentSurface : ObserveColors.surfaceCard)
-            .overlay(
-                Capsule()
-                    .stroke(isActive ? ObserveColors.accentBorder : ObserveColors.borderDefault, lineWidth: 1)
-            )
-            .clipShape(Capsule())
+        ObserveFilterChipLabel(
+            title: text,
+            tone: isActive ? .accent : .neutral,
+            isSelected: isActive
+        )
     }
 
     @ViewBuilder
