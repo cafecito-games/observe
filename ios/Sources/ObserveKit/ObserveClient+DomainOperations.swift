@@ -70,6 +70,26 @@ extension ObserveClient {
         return try performMapping { try DomainMapper.mapMetricQueryResult(dto) }
     }
 
+    /// Executes a batch metric and arithmetic formula evaluation request (`POST /v1/metrics/batch`).
+    public func fetchBatchMetrics(
+        _ request: BatchMetricsRequest,
+        now: Date = Date()
+    ) async throws -> BatchMetricsResult {
+        let wireBody = try DomainMapper.makeBatchMetricsRequestBody(request, now: now)
+        let dto = try await batchQueryMetrics(body: wireBody)
+        return try performMapping { try DomainMapper.mapBatchMetricsResult(dto) }
+    }
+
+    /// Queries merged adaptive DDSketch histogram distributions (`GET /v1/metrics/distribution`).
+    public func fetchMetricDistribution(
+        _ query: MetricDistributionQuery,
+        now: Date = Date()
+    ) async throws -> MetricDistributionResult {
+        let wireQuery = try DomainMapper.makeMetricDistributionQueryInput(query, now: now)
+        let dto = try await getMetricDistribution(query: wireQuery)
+        return try performMapping { try DomainMapper.mapMetricDistributionResult(dto) }
+    }
+
     /// Executes a single paginated log search (`GET /v1/logs`).
     public func fetchLogs(
         _ query: LogQuery = LogQuery(),

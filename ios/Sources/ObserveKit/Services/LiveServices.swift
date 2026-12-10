@@ -227,12 +227,15 @@ public final class LiveLogService: LogService, Sendable {
 }
 
 /// Live ``MetricService`` backed by ``ObserveClient`` with distinct configurable TTLs for
-/// metric name discovery and time-series queries, plus in-flight request coalescing.
+/// metric discovery, time-series, batch formula, and adaptive distribution queries, plus
+/// in-flight request coalescing.
 public final class LiveMetricService: MetricService, Sendable {
     private let client: ObserveClient
     private let clock: ObserveClock
     private let metricNamesCache: CoalescingTTLCache<String?, [MetricNameInfo]>
     private let metricQueryCache: CoalescingTTLCache<MetricQuery, MetricQueryResult>
+    private let batchMetricsCache: CoalescingTTLCache<BatchMetricsRequest, BatchMetricsResult>
+    private let metricDistributionCache: CoalescingTTLCache<MetricDistributionQuery, MetricDistributionResult>
 
     /// Configurable TTL (in seconds) for `GET /v1/metrics/names` discovery requests.
     public var metricNamesTTL: TimeInterval {
@@ -246,16 +249,32 @@ public final class LiveMetricService: MetricService, Sendable {
         set { metricQueryCache.ttl = newValue }
     }
 
+    /// Configurable TTL (in seconds) for `POST /v1/metrics/batch` batch metric and formula requests.
+    public var metricBatchTTL: TimeInterval {
+        get { batchMetricsCache.ttl }
+        set { batchMetricsCache.ttl = newValue }
+    }
+
+    /// Configurable TTL (in seconds) for `GET /v1/metrics/distribution` histogram distribution requests.
+    public var metricDistributionTTL: TimeInterval {
+        get { metricDistributionCache.ttl }
+        set { metricDistributionCache.ttl = newValue }
+    }
+
     public init(
         client: ObserveClient,
         metricNamesTTL: TimeInterval = ObserveServiceCacheConfiguration.default.metricNamesTTL,
         metricQueryTTL: TimeInterval = ObserveServiceCacheConfiguration.default.metricQueryTTL,
+        metricBatchTTL: TimeInterval = ObserveServiceCacheConfiguration.default.metricBatchTTL,
+        metricDistributionTTL: TimeInterval = ObserveServiceCacheConfiguration.default.metricDistributionTTL,
         now: @escaping ObserveClock = { Date() }
     ) {
         self.client = client
         self.clock = now
         self.metricNamesCache = CoalescingTTLCache(ttl: metricNamesTTL, now: now)
         self.metricQueryCache = CoalescingTTLCache(ttl: metricQueryTTL, now: now)
+        self.batchMetricsCache = CoalescingTTLCache(ttl: metricBatchTTL, now: now)
+        self.metricDistributionCache = CoalescingTTLCache(ttl: metricDistributionTTL, now: now)
     }
 
     public func fetchMetricNames(project: String?) async throws -> [MetricNameInfo] {
@@ -270,8 +289,22 @@ public final class LiveMetricService: MetricService, Sendable {
         }
     }
 
+    public func fetchBatchMetrics(_ request: BatchMetricsRequest) async throws -> BatchMetricsResult {
+        try await batchMetricsCache.value(for: request) {
+            try await self.client.fetchBatchMetrics(request, now: self.clock())
+        }
+    }
+
+    public func fetchMetricDistribution(_ query: MetricDistributionQuery) async throws -> MetricDistributionResult {
+        try await metricDistributionCache.value(for: query) {
+            try await self.client.fetchMetricDistribution(query, now: self.clock())
+        }
+    }
+
     public func invalidateCache() async {
         metricNamesCache.invalidateAll()
         metricQueryCache.invalidateAll()
+        batchMetricsCache.invalidateAll()
+        metricDistributionCache.invalidateAll()
     }
 }

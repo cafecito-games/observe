@@ -126,6 +126,46 @@ struct ContractFixturesTests {
         #expect(devices[0].id == claim.deviceID)
     }
 
+    @Test("Populated batch metrics and distribution contract fixtures decode cleanly")
+    func decodePopulatedBatchAndDistributionFixtures() throws {
+        let batchMetrics = try ObserveContractFixtures.populatedBatchMetricsResult()
+        #expect(batchMetrics.step == 60)
+        #expect(batchMetrics.formulas.count == 2)
+        #expect(batchMetrics.formula(named: "errors_per_player")?.output == .series)
+        #expect(batchMetrics.formula(named: "errors_per_player")?.series.first?.points.count == 1)
+        let scalarFormula = try #require(batchMetrics.formula(named: "error_ratio"))
+        #expect(scalarFormula.output == .scalar)
+        #expect(scalarFormula.previousFrom != nil)
+        #expect(scalarFormula.previousTo != nil)
+        #expect(scalarFormula.series.first?.value != nil)
+        #expect(scalarFormula.series.first?.previousValue == nil)
+        #expect(batchMetrics.queries?.count == 2)
+        #expect(batchMetrics.query(named: "errors")?.series.first?.points.first?.value == 1)
+        #expect(batchMetrics.query(named: "players")?.series.first?.points.first?.value == 142)
+
+        let groupedBatchMetrics = try ObserveContractFixtures.populatedGroupedBatchMetricsResult()
+        #expect(groupedBatchMetrics.queries == nil)
+        #expect(groupedBatchMetrics.formula(named: "system_share")?.series.count == 2)
+        #expect(groupedBatchMetrics.formula(named: "system_share")?.series[0].labels["system"] == "physics")
+
+        let distribution = try ObserveContractFixtures.populatedMetricDistributionResult()
+        #expect(distribution.name == "game.tick.duration_ms")
+        #expect(distribution.series.count == 1)
+        #expect(distribution.series[0].type == .distribution)
+        #expect(distribution.series[0].unit == "millisecond")
+        #expect(distribution.series[0].count == 100)
+        #expect(distribution.series[0].min == 0.5)
+        #expect(distribution.series[0].max == 50)
+        #expect(distribution.series[0].relativeAccuracy == 0.01)
+        #expect(!distribution.series[0].buckets.isEmpty)
+
+        let groupedDistribution = try ObserveContractFixtures.populatedGroupedMetricDistributionResult()
+        #expect(groupedDistribution.name == "game.tick.system_ms")
+        #expect(groupedDistribution.series.count == 2)
+        #expect(groupedDistribution.series[0].labels["system"] == "ai")
+        #expect(groupedDistribution.series[1].labels["system"] == "physics")
+    }
+
     @Test("Populated trace summary and trace facet contract fixtures decode cleanly")
     func decodePopulatedTraceSummariesAndFacets() throws {
         let traces = try ObserveContractFixtures.populatedTraces()
@@ -165,6 +205,16 @@ struct ContractFixturesTests {
         #expect(try ObserveContractFixtures.emptyProjects().isEmpty)
         #expect(try ObserveContractFixtures.emptyMetricNames().isEmpty)
         #expect(try ObserveContractFixtures.emptyMetricQueryResult().series.isEmpty)
+
+        let emptyBatch = try ObserveContractFixtures.emptyBatchMetricsResult()
+        #expect(emptyBatch.step == 60)
+        #expect(emptyBatch.formulas.count == 1)
+        #expect(emptyBatch.formulas[0].series.isEmpty)
+        #expect(emptyBatch.queries == nil)
+
+        let emptyDistribution = try ObserveContractFixtures.emptyMetricDistributionResult()
+        #expect(emptyDistribution.name == "game.tick.duration_ms")
+        #expect(emptyDistribution.series.isEmpty)
 
         let emptyLogs = try ObserveContractFixtures.emptyLogs()
         #expect(emptyLogs.logs.isEmpty)

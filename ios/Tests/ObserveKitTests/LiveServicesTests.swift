@@ -34,6 +34,8 @@ private let operationFixtureMap: [String: String] = [
     "queryLogs": "logs",
     "listMetricNames": "metric_names",
     "queryMetrics": "metrics_query",
+    "batchQueryMetrics": "metrics_batch",
+    "getMetricDistribution": "metrics_distribution",
     "getTrace": "trace",
     "queryTransactions": "transactions",
     "querySessions": "sessions",
@@ -83,6 +85,15 @@ private func exerciseEveryCachedService(_ container: ObserveServiceContainer) as
     _ = try await container.issues.fetchIssues()
     _ = try await container.logs.fetchLogs()
     _ = try await container.metrics.fetchMetricNames()
+    _ = try await container.metrics.fetchBatchMetrics(
+        BatchMetricsRequest(
+            queries: [BatchMetricQuery(name: "players", metric: "game.players")],
+            formulas: [BatchMetricFormula(name: "errors_per_player", expression: "players")]
+        )
+    )
+    _ = try await container.metrics.fetchMetricDistribution(
+        MetricDistributionQuery(name: "game.tick.duration_ms")
+    )
     _ = try await container.traces.fetchTrace(traceID: "trace-1")
     _ = try await container.traces.fetchTransactions()
     _ = try await container.sessions.fetchSessions()
@@ -256,13 +267,13 @@ struct LiveServicesTests {
         )
 
         try await exerciseEveryCachedService(container)
-        #expect(transport.attemptCount == 12)
+        #expect(transport.attemptCount == 14)
 
         try await exerciseEveryCachedService(container)
-        #expect(transport.attemptCount == 12)
+        #expect(transport.attemptCount == 14)
 
         await container.invalidateAllCaches()
         try await exerciseEveryCachedService(container)
-        #expect(transport.attemptCount == 24)
+        #expect(transport.attemptCount == 28)
     }
 }

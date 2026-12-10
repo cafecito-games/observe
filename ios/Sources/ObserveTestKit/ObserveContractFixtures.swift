@@ -129,6 +129,30 @@ public enum ObserveContractFixtures: Sendable {
         )
     }
 
+    public static func populatedBatchMetricsResult() throws -> BatchMetricsResult {
+        try ObserveWireDecoder.decodeBatchMetricsResult(
+            from: rawData(named: "metrics_batch", variant: .populated)
+        )
+    }
+
+    public static func populatedGroupedBatchMetricsResult() throws -> BatchMetricsResult {
+        try ObserveWireDecoder.decodeBatchMetricsResult(
+            from: rawData(named: "metrics_batch_grouped", variant: .populated)
+        )
+    }
+
+    public static func populatedMetricDistributionResult() throws -> MetricDistributionResult {
+        try ObserveWireDecoder.decodeMetricDistributionResult(
+            from: rawData(named: "metrics_distribution", variant: .populated)
+        )
+    }
+
+    public static func populatedGroupedMetricDistributionResult() throws -> MetricDistributionResult {
+        try ObserveWireDecoder.decodeMetricDistributionResult(
+            from: rawData(named: "metrics_distribution_grouped", variant: .populated)
+        )
+    }
+
     public static func populatedLogs() throws -> LogPage {
         try ObserveWireDecoder.decodeLogPage(from: rawData(named: "logs", variant: .populated))
     }
@@ -232,6 +256,16 @@ public enum ObserveContractFixtures: Sendable {
 
     public static func emptyMetricQueryResult() throws -> MetricQueryResult {
         try ObserveWireDecoder.decodeMetricQueryResult(from: rawData(named: "metrics_query", variant: .empty))
+    }
+
+    public static func emptyBatchMetricsResult() throws -> BatchMetricsResult {
+        try ObserveWireDecoder.decodeBatchMetricsResult(from: rawData(named: "metrics_batch", variant: .empty))
+    }
+
+    public static func emptyMetricDistributionResult() throws -> MetricDistributionResult {
+        try ObserveWireDecoder.decodeMetricDistributionResult(
+            from: rawData(named: "metrics_distribution", variant: .empty)
+        )
     }
 
     public static func emptyLogs() throws -> LogPage {

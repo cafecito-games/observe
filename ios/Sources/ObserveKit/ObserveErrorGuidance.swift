@@ -82,6 +82,8 @@ extension ObserveError {
             )
         case .rateLimited(let retryAfter, _):
             return Self.rateLimitedGuidance(retryAfter: retryAfter)
+        case .serverError(let statusCode, let message) where statusCode == 501:
+            return Self.unsupportedEndpointGuidance(message: message)
         case .serverError(let statusCode, let message):
             return ObserveErrorGuidance(
                 kind: .retryableFailure,
@@ -99,6 +101,8 @@ extension ObserveError {
 
     private func nonRetryableFailureGuidance() -> ObserveErrorGuidance {
         switch self {
+        case .badRequest(let statusCode, let message) where statusCode == 405:
+            return Self.unsupportedEndpointGuidance(message: message)
         case .badRequest(_, let message):
             let resolvedMessage = (message?.isEmpty == false) ? message! : "The server rejected the request."
             return Self.simpleGuidance(kind: .validationFailure, title: "Request rejected", message: resolvedMessage)
@@ -179,6 +183,16 @@ extension ObserveError {
                 message: errorDescription ?? "The dashboard update failed."
             )
         }
+    }
+
+    private static func unsupportedEndpointGuidance(message: String?) -> ObserveErrorGuidance {
+        let resolvedMessage =
+            (message?.isEmpty == false) ? message! : "The Observe server does not support this endpoint."
+        return simpleGuidance(
+            kind: .validationFailure,
+            title: "Endpoint not supported",
+            message: resolvedMessage
+        )
     }
 
     private static func simpleGuidance(

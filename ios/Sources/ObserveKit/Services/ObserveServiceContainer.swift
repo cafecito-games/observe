@@ -65,12 +65,7 @@ public struct ObserveServiceContainer: Sendable {
                 now: now
             ),
             logs: makeLiveLogService(client: client, cacheConfiguration: cacheConfiguration, now: now),
-            metrics: LiveMetricService(
-                client: client,
-                metricNamesTTL: cacheConfiguration.metricNamesTTL,
-                metricQueryTTL: cacheConfiguration.metricQueryTTL,
-                now: now
-            ),
+            metrics: makeLiveMetricService(client: client, cacheConfiguration: cacheConfiguration, now: now),
             traces: LiveTraceService(
                 client: client,
                 traceSummariesTTL: cacheConfiguration.traceSummariesTTL,
@@ -126,6 +121,21 @@ public struct ObserveServiceContainer: Sendable {
             client: client,
             logsTTL: cacheConfiguration.logsTTL,
             logFacetsTTL: cacheConfiguration.logFacetsTTL,
+            now: now
+        )
+    }
+
+    private static func makeLiveMetricService(
+        client: ObserveClient,
+        cacheConfiguration: ObserveServiceCacheConfiguration,
+        now: @escaping ObserveClock
+    ) -> LiveMetricService {
+        LiveMetricService(
+            client: client,
+            metricNamesTTL: cacheConfiguration.metricNamesTTL,
+            metricQueryTTL: cacheConfiguration.metricQueryTTL,
+            metricBatchTTL: cacheConfiguration.metricBatchTTL,
+            metricDistributionTTL: cacheConfiguration.metricDistributionTTL,
             now: now
         )
     }

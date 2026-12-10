@@ -21,6 +21,10 @@ public struct ObserveServiceCacheConfiguration: Sendable, Hashable {
     public var metricNamesTTL: TimeInterval
     /// TTL for `GET /v1/metrics/query` time-series queries.
     public var metricQueryTTL: TimeInterval
+    /// TTL for `POST /v1/metrics/batch` batch metric and formula queries.
+    public var metricBatchTTL: TimeInterval
+    /// TTL for `GET /v1/metrics/distribution` adaptive histogram queries.
+    public var metricDistributionTTL: TimeInterval
     /// TTL for `GET /v1/traces` aggregated trace summary pages.
     public var traceSummariesTTL: TimeInterval
     /// TTL for `GET /v1/traces/facets` contextual trace facet discovery queries.
@@ -57,6 +61,8 @@ public struct ObserveServiceCacheConfiguration: Sendable, Hashable {
         logFacetsTTL: 0,
         metricNamesTTL: 0,
         metricQueryTTL: 0,
+        metricBatchTTL: 0,
+        metricDistributionTTL: 0,
         traceSummariesTTL: 0,
         traceFacetsTTL: 0,
         traceTTL: 0,
@@ -79,6 +85,8 @@ public struct ObserveServiceCacheConfiguration: Sendable, Hashable {
         logFacetsTTL: TimeInterval = 15,
         metricNamesTTL: TimeInterval = 300,
         metricQueryTTL: TimeInterval = 30,
+        metricBatchTTL: TimeInterval = 30,
+        metricDistributionTTL: TimeInterval = 30,
         traceSummariesTTL: TimeInterval = 15,
         traceFacetsTTL: TimeInterval = 15,
         traceTTL: TimeInterval = 120,
@@ -99,6 +107,8 @@ public struct ObserveServiceCacheConfiguration: Sendable, Hashable {
         self.logFacetsTTL = logFacetsTTL
         self.metricNamesTTL = metricNamesTTL
         self.metricQueryTTL = metricQueryTTL
+        self.metricBatchTTL = metricBatchTTL
+        self.metricDistributionTTL = metricDistributionTTL
         self.traceSummariesTTL = traceSummariesTTL
         self.traceFacetsTTL = traceFacetsTTL
         self.traceTTL = traceTTL
