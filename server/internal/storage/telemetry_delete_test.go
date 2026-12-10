@@ -5,6 +5,7 @@ package storage
 
 import (
 	"context"
+	"database/sql"
 	"os"
 	"path/filepath"
 	"testing"
@@ -387,4 +388,260 @@ func TestDeleteIssueGroup(t *testing.T) {
 	kept, err := store.GetIssue(ctx, "grp-keep", 10)
 	require.NoError(t, err)
 	assert.Equal(t, int64(1), kept.Issue.EventCount)
+}
+
+func TestDeleteMetricsSubMinuteRebuilds1mRollup(t *testing.T) {
+	store := openTestStore(t, nil)
+	ctx := context.Background()
+
+	// Two 10s buckets in the same sealed minute (12:00:00 and 12:00:30).
+	day1 := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
+	day2 := time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC)
+
+	require.NoError(t, store.Ingest(ctx, &model.DecodedEnvelope{
+		ProjectID: "game-server",
+		SentAt:    day1,
+		Metrics: []model.MetricSample{
+			{Timestamp: day1, ProjectID: "game-server", Name: "submin.metric", Type: model.MetricTypeCounter, Value: 10, Environment: "prod"},
+			{Timestamp: day1.Add(30 * time.Second), ProjectID: "game-server", Name: "submin.metric", Type: model.MetricTypeCounter, Value: 90, Environment: "prod"},
+		},
+	}))
+	require.NoError(t, store.Flush(ctx))
+	require.NoError(t, store.RunMaintenance(ctx, day2, nil))
+
+	// Dry-run sub-minute delete of [12:00:20, 12:00:50]: deletes 10s bucket at 12:00:30,
+	// 1m bucket survives (rebuilt from 12:00:00), series survives.
+	dryRes, err := store.DeleteMetrics(ctx, model.MetricDeleteFilter{
+		Project:     "game-server",
+		Environment: "prod",
+		From:        day1.Add(20 * time.Second),
+		To:          day1.Add(50 * time.Second),
+		DryRun:      true,
+	})
+	require.NoError(t, err)
+	assert.Equal(t, int64(1), dryRes.Buckets10sDeleted)
+	assert.Equal(t, int64(0), dryRes.Buckets1mDeleted)
+	assert.Equal(t, 0, dryRes.SeriesPruned)
+	assert.Equal(t, 1, dryRes.PartitionsAffected)
+
+	// Actual sub-minute delete rebuilds the 1m rollup so >6h queries see sum=10, not 100.
+	res, err := store.DeleteMetrics(ctx, model.MetricDeleteFilter{
+		Project:     "game-server",
+		Environment: "prod",
+		From:        day1.Add(20 * time.Second),
+		To:          day1.Add(50 * time.Second),
+	})
+	require.NoError(t, err)
+	assert.Equal(t, int64(1), res.Buckets10sDeleted)
+	assert.Equal(t, int64(0), res.Buckets1mDeleted)
+	assert.Equal(t, 0, res.SeriesPruned)
+
+	// Query spanning >6h forces metric_buckets_1m selection.
+	longRange, err := store.QueryMetrics(ctx, model.MetricQuery{
+		Project:      "game-server",
+		Name:         "submin.metric",
+		From:         day1.Add(-4 * time.Hour),
+		To:           day1.Add(4 * time.Hour),
+		Step:         time.Minute,
+		Aggregations: []string{"sum", "count"},
+	})
+	require.NoError(t, err)
+	require.Len(t, longRange.Series, 1)
+	require.Len(t, longRange.Series[0].Points, 1)
+	assert.InDelta(t, 10.0, longRange.Series[0].Points[0].Values["sum"], 1e-9)
+	assert.InDelta(t, 1.0, longRange.Series[0].Points[0].Values["count"], 1e-9)
+
+	// Now delete the remaining 10s bucket at [12:00:00, 12:00:10] -> 1m bucket is deleted and series is pruned.
+	dryRest, err := store.DeleteMetrics(ctx, model.MetricDeleteFilter{
+		Project:     "game-server",
+		Environment: "prod",
+		From:        day1,
+		To:          day1.Add(10 * time.Second),
+		DryRun:      true,
+	})
+	require.NoError(t, err)
+	assert.Equal(t, int64(1), dryRest.Buckets10sDeleted)
+	assert.Equal(t, int64(1), dryRest.Buckets1mDeleted)
+	assert.Equal(t, 1, dryRest.SeriesPruned)
+
+	actualRest, err := store.DeleteMetrics(ctx, model.MetricDeleteFilter{
+		Project:     "game-server",
+		Environment: "prod",
+		From:        day1,
+		To:          day1.Add(10 * time.Second),
+	})
+	require.NoError(t, err)
+	assert.Equal(t, int64(1), actualRest.Buckets10sDeleted)
+	assert.Equal(t, int64(1), actualRest.Buckets1mDeleted)
+	assert.Equal(t, 1, actualRest.SeriesPruned)
+
+	names, err := store.ListMetricNames(ctx, "game-server")
+	require.NoError(t, err)
+	assert.Empty(t, names)
+}
+
+func TestDeleteEventsAndIssueCrossPartitionAttachments(t *testing.T) {
+	store := openTestStore(t, nil)
+	ctx := context.Background()
+
+	day1 := time.Date(2026, 12, 8, 23, 59, 55, 0, time.UTC)
+	day2 := time.Date(2026, 12, 9, 0, 0, 5, 0, time.UTC)
+
+	require.NoError(t, store.Ingest(ctx, &model.DecodedEnvelope{
+		ProjectID: "game-server",
+		SentAt:    day2,
+		Events: []model.EventRecord{
+			{EventID: "ev-midnight-1", GroupID: "grp-midnight-1", Timestamp: day1, ProjectID: "game-server", Level: "error", Environment: "f1-probe", Title: "Midnight 1"},
+			{EventID: "ev-midnight-2", GroupID: "grp-midnight-2", Timestamp: day1, ProjectID: "game-server", Level: "error", Environment: "production", Title: "Midnight 2"},
+		},
+		Attachments: []model.AttachmentInput{
+			{EventID: "ev-midnight-1", ProjectID: "game-server", Timestamp: day2, Filename: "a1.bin", Data: []byte("att1")},
+			{EventID: "ev-midnight-2", ProjectID: "game-server", Timestamp: day2, Filename: "a2.bin", Data: []byte("att2")},
+		},
+	}))
+	require.NoError(t, store.Flush(ctx))
+
+	att1, _, err := store.GetAttachment(ctx, "ev-midnight-1", "a1.bin")
+	require.NoError(t, err)
+	att1Path := filepath.Join(store.cfg.DataDir, filepath.FromSlash(att1.RelPath))
+
+	att2, _, err := store.GetAttachment(ctx, "ev-midnight-2", "a2.bin")
+	require.NoError(t, err)
+	att2Path := filepath.Join(store.cfg.DataDir, filepath.FromSlash(att2.RelPath))
+
+	// 1. DeleteEvents bounded strictly to day1 still finds and deletes attachment in day2.
+	dryEv, err := store.DeleteEvents(ctx, model.EventDeleteFilter{
+		Project:     "game-server",
+		Environment: "f1-probe",
+		From:        day1.Add(-time.Minute),
+		To:          day1.Add(time.Second),
+		DryRun:      true,
+	})
+	require.NoError(t, err)
+	assert.Equal(t, int64(1), dryEv.EventsDeleted)
+	assert.Equal(t, int64(1), dryEv.AttachmentsDeleted)
+	assert.Equal(t, 2, dryEv.PartitionsAffected)
+
+	delEv, err := store.DeleteEvents(ctx, model.EventDeleteFilter{
+		Project:     "game-server",
+		Environment: "f1-probe",
+		From:        day1.Add(-time.Minute),
+		To:          day1.Add(time.Second),
+	})
+	require.NoError(t, err)
+	assert.Equal(t, int64(1), delEv.EventsDeleted)
+	assert.Equal(t, int64(1), delEv.AttachmentsDeleted)
+	assert.Equal(t, 2, delEv.PartitionsAffected)
+	_, statErr := os.Stat(att1Path)
+	assert.True(t, os.IsNotExist(statErr))
+	_, _, err = store.GetAttachment(ctx, "ev-midnight-1", "a1.bin")
+	require.ErrorIs(t, err, ErrNotFound)
+
+	// 2. DeleteIssue also finds and deletes attachment in day2.
+	dryIss, err := store.DeleteIssue(ctx, "grp-midnight-2", model.IssueDeleteOptions{DryRun: true})
+	require.NoError(t, err)
+	assert.Equal(t, int64(1), dryIss.EventsDeleted)
+	assert.Equal(t, int64(1), dryIss.AttachmentsDeleted)
+	assert.Equal(t, 2, dryIss.PartitionsAffected)
+
+	delIss, err := store.DeleteIssue(ctx, "grp-midnight-2", model.IssueDeleteOptions{})
+	require.NoError(t, err)
+	assert.Equal(t, int64(1), delIss.EventsDeleted)
+	assert.Equal(t, int64(1), delIss.AttachmentsDeleted)
+	assert.Equal(t, 2, delIss.PartitionsAffected)
+	_, statErr = os.Stat(att2Path)
+	assert.True(t, os.IsNotExist(statErr))
+	_, _, err = store.GetAttachment(ctx, "ev-midnight-2", "a2.bin")
+	require.ErrorIs(t, err, ErrNotFound)
+}
+
+func TestDeleteEventsReconcilesLatestIssueDisplayMetadata(t *testing.T) {
+	store := openTestStore(t, nil)
+	ctx := context.Background()
+	base := time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC)
+
+	require.NoError(t, store.Ingest(ctx, &model.DecodedEnvelope{
+		ProjectID: "game-server",
+		SentAt:    base,
+		Events: []model.EventRecord{
+			{EventID: "ev-old", GroupID: "grp-meta", Timestamp: base, ProjectID: "game-server", Level: "warning", Service: "api", Environment: "production", Release: "v1.0.0", Title: "Old title"},
+			{EventID: "ev-new", GroupID: "grp-meta", Timestamp: base.Add(time.Minute), ProjectID: "game-server", Level: "fatal", Service: "worker", Environment: "f1-probe", Release: "v1.0.1", Title: "New title"},
+		},
+	}))
+	require.NoError(t, store.Flush(ctx))
+
+	_, err := store.DeleteEvents(ctx, model.EventDeleteFilter{
+		Project:     "game-server",
+		Environment: "f1-probe",
+	})
+	require.NoError(t, err)
+
+	detail, err := store.GetIssue(ctx, "grp-meta", 10)
+	require.NoError(t, err)
+	assert.Equal(t, int64(1), detail.Issue.EventCount)
+	assert.Equal(t, "ev-old", detail.Issue.LastEventID)
+	assert.Equal(t, "warning", detail.Issue.Level)
+	assert.Equal(t, "Old title", detail.Issue.Title)
+	assert.Equal(t, "api", detail.Issue.Service)
+	assert.Equal(t, "production", detail.Issue.LastEnv)
+	assert.Equal(t, "v1.0.0", detail.Issue.LastRelease)
+}
+
+func TestDeleteMetricsConcurrentIngestNeverOrphansBuckets(t *testing.T) {
+	store := openTestStore(t, nil)
+	ctx := context.Background()
+	base := time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC)
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for index := range 40 {
+			_ = store.Ingest(ctx, &model.DecodedEnvelope{
+				ProjectID: "game-server",
+				SentAt:    base.Add(time.Duration(index) * time.Second),
+				Metrics: []model.MetricSample{
+					{
+						Timestamp:   base.Add(time.Duration(index) * time.Second),
+						ProjectID:   "game-server",
+						Name:        "race.metric",
+						Type:        model.MetricTypeCounter,
+						Value:       1,
+						Environment: "f1-probe",
+					},
+				},
+			})
+		}
+	}()
+
+	for range 10 {
+		_, err := store.DeleteMetrics(ctx, model.MetricDeleteFilter{
+			Project: "game-server",
+			Name:    "race.metric",
+		})
+		require.NoError(t, err)
+	}
+	<-done
+	require.NoError(t, store.Flush(ctx))
+
+	// Every series_id remaining in metric_buckets_10s must exist in metric_series.
+	days, err := store.listPartitionDays()
+	require.NoError(t, err)
+	for _, day := range days {
+		err := store.withReadPartition(day, func(db *sql.DB) error {
+			rows, queryErr := db.QueryContext(ctx, `SELECT DISTINCT series_id FROM metric_buckets_10s`)
+			if queryErr != nil {
+				return queryErr
+			}
+			defer func() { _ = rows.Close() }()
+			for rows.Next() {
+				var id int64
+				require.NoError(t, rows.Scan(&id))
+				var exists int
+				require.NoError(t, store.metaReadDB.QueryRowContext(ctx, `SELECT COUNT(*) FROM metric_series WHERE series_id = ?`, id).Scan(&exists))
+				assert.Equal(t, 1, exists, "orphaned bucket series_id=%d missing from metric_series", id)
+			}
+			return rows.Err()
+		})
+		require.NoError(t, err)
+	}
 }

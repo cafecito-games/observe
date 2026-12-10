@@ -15,13 +15,15 @@ import (
 	"time"
 
 	"github.com/cafecito-games/observe/server/internal/model"
+	"github.com/cafecito-games/observe/server/internal/sketch"
 )
 
 const deleteSQLChunkSize = 500
 
 // DeleteMetrics deletes metric buckets matching filter within a single project,
-// and prunes matched series from metric_series (and in-memory caches) when they
-// have zero remaining points across all partitions.
+// rebuilds any partially-affected 1-minute rollups from surviving 10-second
+// buckets, and prunes matched series from metric_series (and in-memory caches)
+// when they have zero remaining points across all partitions.
 func (s *Store) DeleteMetrics(ctx context.Context, filter model.MetricDeleteFilter) (*model.MetricDeleteResult, error) {
 	if s.readOnly {
 		return nil, ErrReadOnly
@@ -43,10 +45,30 @@ func (s *Store) DeleteMetrics(ctx context.Context, filter model.MetricDeleteFilt
 	s.maintenanceMu.Lock()
 	defer s.maintenanceMu.Unlock()
 
-	if err := s.Flush(ctx); err != nil {
-		return nil, fmt.Errorf("flush before metric delete: %w", err)
+	if filter.DryRun {
+		if err := s.Flush(ctx); err != nil {
+			return nil, fmt.Errorf("flush before metric delete preview: %w", err)
+		}
+		return s.deleteMetricsLocked(ctx, projectID, name, environment, release, filter)
 	}
 
+	var result *model.MetricDeleteResult
+	err := s.runWithWriterBarrier(ctx, func() error {
+		var delErr error
+		result, delErr = s.deleteMetricsLocked(ctx, projectID, name, environment, release, filter)
+		return delErr
+	})
+	if err != nil {
+		return nil, err
+	}
+	return result, nil
+}
+
+func (s *Store) deleteMetricsLocked(
+	ctx context.Context,
+	projectID, name, environment, release string,
+	filter model.MetricDeleteFilter,
+) (*model.MetricDeleteResult, error) {
 	where := make(map[string]string, 2)
 	if environment != "" {
 		where["environment"] = environment
@@ -100,19 +122,27 @@ func (s *Store) DeleteMetrics(ctx context.Context, filter model.MetricDeleteFilt
 				return nil, ctx.Err()
 			}
 			var day10s, day1m int64
+			var dayTouched bool
 			partErr := s.withReadPartition(day, func(db *sql.DB) error {
 				var countErr error
 				day10s, countErr = countMetricBucketsInRange(ctx, db, "metric_buckets_10s", matchedIDs, hasFrom, fromSec, hasTo, toSec)
 				if countErr != nil {
 					return countErr
 				}
-				day1m, countErr = countMetricBucketsInRange(ctx, db, "metric_buckets_1m", matchedIDs, hasFrom, fromSec, hasTo, toSec)
+				if !hasFrom && !hasTo {
+					day1m, countErr = countMetricBucketsInRange(ctx, db, "metric_buckets_1m", matchedIDs, false, 0, false, 0)
+					dayTouched = day10s > 0 || day1m > 0
+					return countErr
+				}
+				var affected1m int64
+				day1m, affected1m, countErr = countDeleted1mRollupsInRange(ctx, db, matchedIDs, hasFrom, fromSec, hasTo, toSec)
+				dayTouched = day10s > 0 || affected1m > 0
 				return countErr
 			})
 			if partErr != nil {
 				return nil, fmt.Errorf("count metrics in partition %q: %w", day, partErr)
 			}
-			if day10s > 0 || day1m > 0 {
+			if dayTouched {
 				result.PartitionsAffected++
 				result.Buckets10sDeleted += day10s
 				result.Buckets1mDeleted += day1m
@@ -137,6 +167,7 @@ func (s *Store) DeleteMetrics(ctx context.Context, filter model.MetricDeleteFilt
 			return nil, ctx.Err()
 		}
 		var day10s, day1m int64
+		var dayTouched bool
 		partErr := s.withExistingWritePartition(ctx, day, sealedDays[day], func(db *sql.DB) error {
 			tx, txErr := db.BeginTx(ctx, nil)
 			if txErr != nil {
@@ -149,16 +180,26 @@ func (s *Store) DeleteMetrics(ctx context.Context, filter model.MetricDeleteFilt
 			if delErr != nil {
 				return delErr
 			}
-			day1m, delErr = deleteMetricBucketsInRange(ctx, tx, "metric_buckets_1m", matchedIDs, hasFrom, fromSec, hasTo, toSec)
-			if delErr != nil {
-				return delErr
+			if !hasFrom && !hasTo {
+				day1m, delErr = deleteMetricBucketsInRange(ctx, tx, "metric_buckets_1m", matchedIDs, false, 0, false, 0)
+				if delErr != nil {
+					return delErr
+				}
+				dayTouched = day10s > 0 || day1m > 0
+			} else {
+				var affected1m int64
+				day1m, affected1m, delErr = reconcile1mRollupsInRange(ctx, tx, matchedIDs, hasFrom, fromSec, hasTo, toSec)
+				if delErr != nil {
+					return delErr
+				}
+				dayTouched = day10s > 0 || affected1m > 0
 			}
 			return tx.Commit()
 		})
 		if partErr != nil {
 			return nil, fmt.Errorf("delete metrics in partition %q: %w", day, partErr)
 		}
-		if day10s > 0 || day1m > 0 {
+		if dayTouched {
 			result.PartitionsAffected++
 			result.Buckets10sDeleted += day10s
 			result.Buckets1mDeleted += day1m
@@ -207,10 +248,30 @@ func (s *Store) DeleteLogs(ctx context.Context, filter model.LogDeleteFilter) (*
 	s.maintenanceMu.Lock()
 	defer s.maintenanceMu.Unlock()
 
-	if err := s.Flush(ctx); err != nil {
-		return nil, fmt.Errorf("flush before log delete: %w", err)
+	if filter.DryRun {
+		if err := s.Flush(ctx); err != nil {
+			return nil, fmt.Errorf("flush before log delete preview: %w", err)
+		}
+		return s.deleteLogsLocked(ctx, projectID, environment, release, service, filter)
 	}
 
+	var result *model.LogDeleteResult
+	err := s.runWithWriterBarrier(ctx, func() error {
+		var delErr error
+		result, delErr = s.deleteLogsLocked(ctx, projectID, environment, release, service, filter)
+		return delErr
+	})
+	if err != nil {
+		return nil, err
+	}
+	return result, nil
+}
+
+func (s *Store) deleteLogsLocked(
+	ctx context.Context,
+	projectID, environment, release, service string,
+	filter model.LogDeleteFilter,
+) (*model.LogDeleteResult, error) {
 	days, err := s.partitionDaysInRange(filter.From, filter.To)
 	if err != nil {
 		return nil, err
@@ -282,8 +343,9 @@ func (s *Store) DeleteLogs(ctx context.Context, filter model.LogDeleteFilter) (*
 	return result, nil
 }
 
-// DeleteEvents deletes error events and their attachments matching filter within
-// a single project, and deletes or recomputes affected issue_groups in meta.db.
+// DeleteEvents deletes error events and their attachments (across all daily
+// partitions) matching filter within a single project, and deletes or
+// recomputes affected issue_groups in meta.db.
 func (s *Store) DeleteEvents(ctx context.Context, filter model.EventDeleteFilter) (*model.EventDeleteResult, error) {
 	if s.readOnly {
 		return nil, ErrReadOnly
@@ -305,10 +367,30 @@ func (s *Store) DeleteEvents(ctx context.Context, filter model.EventDeleteFilter
 	s.maintenanceMu.Lock()
 	defer s.maintenanceMu.Unlock()
 
-	if err := s.Flush(ctx); err != nil {
-		return nil, fmt.Errorf("flush before event delete: %w", err)
+	if filter.DryRun {
+		if err := s.Flush(ctx); err != nil {
+			return nil, fmt.Errorf("flush before event delete preview: %w", err)
+		}
+		return s.deleteEventsLocked(ctx, projectID, environment, release, service, filter)
 	}
 
+	var result *model.EventDeleteResult
+	err := s.runWithWriterBarrier(ctx, func() error {
+		var delErr error
+		result, delErr = s.deleteEventsLocked(ctx, projectID, environment, release, service, filter)
+		return delErr
+	})
+	if err != nil {
+		return nil, err
+	}
+	return result, nil
+}
+
+func (s *Store) deleteEventsLocked(
+	ctx context.Context,
+	projectID, environment, release, service string,
+	filter model.EventDeleteFilter,
+) (*model.EventDeleteResult, error) {
 	targetDays, err := s.partitionDaysInRange(filter.From, filter.To)
 	if err != nil {
 		return nil, err
@@ -325,18 +407,17 @@ func (s *Store) DeleteEvents(ctx context.Context, filter model.EventDeleteFilter
 	}
 
 	affectedGroups := make(map[string]struct{})
-	deletedEventIDs := make(map[string]struct{})
+	affectedPartitions := make(map[string]struct{})
+	var allEventIDs []string
 
 	if filter.DryRun {
+		deletedEventIDs := make(map[string]struct{})
 		selectSQL := "SELECT event_id, group_id FROM events WHERE " + whereClause
 		for _, day := range targetDays {
 			if ctx.Err() != nil {
 				return nil, ctx.Err()
 			}
-			var (
-				dayEvents      []string
-				dayAttachments int64
-			)
+			var dayEvents []string
 			partErr := s.withReadPartition(day, func(db *sql.DB) error {
 				rows, queryErr := db.QueryContext(ctx, selectSQL, args...)
 				if queryErr != nil {
@@ -354,25 +435,29 @@ func (s *Store) DeleteEvents(ctx context.Context, filter model.EventDeleteFilter
 						affectedGroups[groupID] = struct{}{}
 					}
 				}
-				if err := rows.Err(); err != nil {
-					return err
-				}
-				if len(dayEvents) == 0 {
-					return nil
-				}
-				var countErr error
-				dayAttachments, countErr = countAttachmentsForEvents(ctx, db, dayEvents)
-				return countErr
+				return rows.Err()
 			})
 			if partErr != nil {
 				return nil, fmt.Errorf("count events in partition %q: %w", day, partErr)
 			}
 			if len(dayEvents) > 0 {
-				result.PartitionsAffected++
+				affectedPartitions[day] = struct{}{}
+				allEventIDs = append(allEventIDs, dayEvents...)
 				result.EventsDeleted += int64(len(dayEvents))
-				result.AttachmentsDeleted += dayAttachments
 			}
 		}
+
+		if len(allEventIDs) > 0 {
+			attCount, attDays, attErr := s.countAttachmentsAcrossPartitions(ctx, allDays, allEventIDs)
+			if attErr != nil {
+				return nil, attErr
+			}
+			result.AttachmentsDeleted = attCount
+			for _, day := range attDays {
+				affectedPartitions[day] = struct{}{}
+			}
+		}
+		result.PartitionsAffected = len(affectedPartitions)
 
 		groupsDeleted, groupsUpdated, recErr := s.reconcileIssueGroups(ctx, projectID, affectedGroups, allDays, true, deletedEventIDs)
 		if recErr != nil {
@@ -389,11 +474,7 @@ func (s *Store) DeleteEvents(ctx context.Context, filter model.EventDeleteFilter
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
-		var (
-			dayEvents      []string
-			dayRelPaths    []string
-			dayAttachments int64
-		)
+		var dayEvents []string
 		partErr := s.withExistingWritePartition(ctx, day, sealedDays[day], func(db *sql.DB) error {
 			tx, txErr := db.BeginTx(ctx, nil)
 			if txErr != nil {
@@ -425,12 +506,6 @@ func (s *Store) DeleteEvents(ctx context.Context, filter model.EventDeleteFilter
 			if len(dayEvents) == 0 {
 				return nil
 			}
-
-			var attErr error
-			dayRelPaths, dayAttachments, attErr = deleteAttachmentsForEvents(ctx, tx, dayEvents)
-			if attErr != nil {
-				return attErr
-			}
 			if err := deleteEventsByID(ctx, tx, dayEvents); err != nil {
 				return err
 			}
@@ -440,12 +515,23 @@ func (s *Store) DeleteEvents(ctx context.Context, filter model.EventDeleteFilter
 			return nil, fmt.Errorf("delete events in partition %q: %w", day, partErr)
 		}
 		if len(dayEvents) > 0 {
-			s.removeAttachmentFiles(dayRelPaths)
-			result.PartitionsAffected++
+			affectedPartitions[day] = struct{}{}
+			allEventIDs = append(allEventIDs, dayEvents...)
 			result.EventsDeleted += int64(len(dayEvents))
-			result.AttachmentsDeleted += dayAttachments
 		}
 	}
+
+	if len(allEventIDs) > 0 {
+		attCount, attDays, attErr := s.deleteAttachmentsAcrossPartitions(ctx, allDays, sealedDays, allEventIDs)
+		if attErr != nil {
+			return nil, attErr
+		}
+		result.AttachmentsDeleted = attCount
+		for _, day := range attDays {
+			affectedPartitions[day] = struct{}{}
+		}
+	}
+	result.PartitionsAffected = len(affectedPartitions)
 
 	groupsDeleted, groupsUpdated, recErr := s.reconcileIssueGroups(ctx, projectID, affectedGroups, allDays, false, nil)
 	if recErr != nil {
@@ -478,10 +564,30 @@ func (s *Store) DeleteTraces(ctx context.Context, filter model.TraceDeleteFilter
 	s.maintenanceMu.Lock()
 	defer s.maintenanceMu.Unlock()
 
-	if err := s.Flush(ctx); err != nil {
-		return nil, fmt.Errorf("flush before trace delete: %w", err)
+	if filter.DryRun {
+		if err := s.Flush(ctx); err != nil {
+			return nil, fmt.Errorf("flush before trace delete preview: %w", err)
+		}
+		return s.deleteTracesLocked(ctx, projectID, environment, release, service, filter)
 	}
 
+	var result *model.TraceDeleteResult
+	err := s.runWithWriterBarrier(ctx, func() error {
+		var delErr error
+		result, delErr = s.deleteTracesLocked(ctx, projectID, environment, release, service, filter)
+		return delErr
+	})
+	if err != nil {
+		return nil, err
+	}
+	return result, nil
+}
+
+func (s *Store) deleteTracesLocked(
+	ctx context.Context,
+	projectID, environment, release, service string,
+	filter model.TraceDeleteFilter,
+) (*model.TraceDeleteResult, error) {
 	days, err := s.partitionDaysInRange(filter.From, filter.To)
 	if err != nil {
 		return nil, err
@@ -564,10 +670,30 @@ func (s *Store) DeleteIssue(ctx context.Context, groupID string, options model.I
 	s.maintenanceMu.Lock()
 	defer s.maintenanceMu.Unlock()
 
-	if err := s.Flush(ctx); err != nil {
-		return nil, fmt.Errorf("flush before issue delete: %w", err)
+	if options.DryRun {
+		if err := s.Flush(ctx); err != nil {
+			return nil, fmt.Errorf("flush before issue delete preview: %w", err)
+		}
+		return s.deleteIssueLocked(ctx, groupID, options)
 	}
 
+	var result *model.IssueDeleteResult
+	err := s.runWithWriterBarrier(ctx, func() error {
+		var delErr error
+		result, delErr = s.deleteIssueLocked(ctx, groupID, options)
+		return delErr
+	})
+	if err != nil {
+		return nil, err
+	}
+	return result, nil
+}
+
+func (s *Store) deleteIssueLocked(
+	ctx context.Context,
+	groupID string,
+	options model.IssueDeleteOptions,
+) (*model.IssueDeleteResult, error) {
 	var issueProjectID string
 	err := s.metaReadDB.QueryRowContext(ctx, `SELECT project_id FROM issue_groups WHERE group_id = ?`, groupID).Scan(&issueProjectID)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -593,15 +719,15 @@ func (s *Store) DeleteIssue(ctx context.Context, groupID string, options model.I
 		Deleted:   !options.DryRun,
 	}
 
+	affectedPartitions := make(map[string]struct{})
+	var allEventIDs []string
+
 	if options.DryRun {
 		for _, day := range allDays {
 			if ctx.Err() != nil {
 				return nil, ctx.Err()
 			}
-			var (
-				dayEvents      []string
-				dayAttachments int64
-			)
+			var dayEvents []string
 			partErr := s.withReadPartition(day, func(db *sql.DB) error {
 				rows, queryErr := db.QueryContext(ctx, `SELECT event_id FROM events WHERE group_id = ? AND project_id = ?`, groupID, issueProjectID)
 				if queryErr != nil {
@@ -615,25 +741,29 @@ func (s *Store) DeleteIssue(ctx context.Context, groupID string, options model.I
 					}
 					dayEvents = append(dayEvents, eventID)
 				}
-				if err := rows.Err(); err != nil {
-					return err
-				}
-				if len(dayEvents) == 0 {
-					return nil
-				}
-				var countErr error
-				dayAttachments, countErr = countAttachmentsForEvents(ctx, db, dayEvents)
-				return countErr
+				return rows.Err()
 			})
 			if partErr != nil {
 				return nil, fmt.Errorf("count issue events in partition %q: %w", day, partErr)
 			}
 			if len(dayEvents) > 0 {
-				result.PartitionsAffected++
+				affectedPartitions[day] = struct{}{}
+				allEventIDs = append(allEventIDs, dayEvents...)
 				result.EventsDeleted += int64(len(dayEvents))
-				result.AttachmentsDeleted += dayAttachments
 			}
 		}
+
+		if len(allEventIDs) > 0 {
+			attCount, attDays, attErr := s.countAttachmentsAcrossPartitions(ctx, allDays, allEventIDs)
+			if attErr != nil {
+				return nil, attErr
+			}
+			result.AttachmentsDeleted = attCount
+			for _, day := range attDays {
+				affectedPartitions[day] = struct{}{}
+			}
+		}
+		result.PartitionsAffected = len(affectedPartitions)
 		return result, nil
 	}
 
@@ -642,11 +772,7 @@ func (s *Store) DeleteIssue(ctx context.Context, groupID string, options model.I
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
-		var (
-			dayEvents      []string
-			dayRelPaths    []string
-			dayAttachments int64
-		)
+		var dayEvents []string
 		partErr := s.withExistingWritePartition(ctx, day, sealedDays[day], func(db *sql.DB) error {
 			tx, txErr := db.BeginTx(ctx, nil)
 			if txErr != nil {
@@ -675,11 +801,6 @@ func (s *Store) DeleteIssue(ctx context.Context, groupID string, options model.I
 			if len(dayEvents) == 0 {
 				return nil
 			}
-			var attErr error
-			dayRelPaths, dayAttachments, attErr = deleteAttachmentsForEvents(ctx, tx, dayEvents)
-			if attErr != nil {
-				return attErr
-			}
 			if err := deleteEventsByID(ctx, tx, dayEvents); err != nil {
 				return err
 			}
@@ -689,12 +810,23 @@ func (s *Store) DeleteIssue(ctx context.Context, groupID string, options model.I
 			return nil, fmt.Errorf("delete issue events in partition %q: %w", day, partErr)
 		}
 		if len(dayEvents) > 0 {
-			s.removeAttachmentFiles(dayRelPaths)
-			result.PartitionsAffected++
+			affectedPartitions[day] = struct{}{}
+			allEventIDs = append(allEventIDs, dayEvents...)
 			result.EventsDeleted += int64(len(dayEvents))
-			result.AttachmentsDeleted += dayAttachments
 		}
 	}
+
+	if len(allEventIDs) > 0 {
+		attCount, attDays, attErr := s.deleteAttachmentsAcrossPartitions(ctx, allDays, sealedDays, allEventIDs)
+		if attErr != nil {
+			return nil, attErr
+		}
+		result.AttachmentsDeleted = attCount
+		for _, day := range attDays {
+			affectedPartitions[day] = struct{}{}
+		}
+	}
+	result.PartitionsAffected = len(affectedPartitions)
 
 	if err := s.deleteIssueGroupRow(ctx, groupID, issueProjectID); err != nil {
 		return nil, err
@@ -806,6 +938,13 @@ func buildTelemetryDeleteWhere(projectID, environment, release, service string, 
 	return strings.Join(clauses, " AND "), args
 }
 
+func floorMinuteSec(ts int64) int64 {
+	if ts >= 0 {
+		return (ts / 60) * 60
+	}
+	return ((ts - 59) / 60) * 60
+}
+
 func metricBucketTimeClauses(hasFrom bool, fromSec int64, hasTo bool, toSec int64) (string, []any) {
 	var clauses []string
 	var args []any
@@ -889,10 +1028,233 @@ func deleteMetricBucketsInRange(
 	return total, nil
 }
 
+type rollup1mTarget struct {
+	seriesID int64
+	bucket1m int64
+}
+
+func listAffected1mTargets(
+	ctx context.Context,
+	queryer interface {
+		QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
+	},
+	seriesIDs []int64,
+	hasFrom bool,
+	fromSec int64,
+	hasTo bool,
+	toSec int64,
+) ([]rollup1mTarget, error) {
+	from1m := floorMinuteSec(fromSec)
+	to1m := floorMinuteSec(toSec)
+	timeSQL, timeArgs := metricBucketTimeClauses(hasFrom, from1m, hasTo, to1m)
+
+	var targets []rollup1mTarget
+	for start := 0; start < len(seriesIDs); start += deleteSQLChunkSize {
+		chunk := seriesIDs[start:min(start+deleteSQLChunkSize, len(seriesIDs))]
+		placeholders := sqlPlaceholders(len(chunk))
+		args := make([]any, 0, len(chunk)+len(timeArgs))
+		for _, id := range chunk {
+			args = append(args, id)
+		}
+		args = append(args, timeArgs...)
+
+		rows, err := queryer.QueryContext(
+			ctx,
+			"SELECT series_id, bucket_ts FROM metric_buckets_1m WHERE series_id IN ("+placeholders+")"+timeSQL,
+			args...,
+		)
+		if err != nil {
+			return nil, err
+		}
+		for rows.Next() {
+			var target rollup1mTarget
+			if scanErr := rows.Scan(&target.seriesID, &target.bucket1m); scanErr != nil {
+				_ = rows.Close()
+				return nil, scanErr
+			}
+			targets = append(targets, target)
+		}
+		if err := rows.Err(); err != nil {
+			_ = rows.Close()
+			return nil, err
+		}
+		_ = rows.Close()
+	}
+	return targets, nil
+}
+
+// countDeleted1mRollupsInRange projects how many existing 1-minute rollup rows
+// overlapping [fromSec, toSec] would have zero surviving 10-second buckets
+// after deletion (and returns total affected 1m rows as the second value).
+func countDeleted1mRollupsInRange(
+	ctx context.Context,
+	db *sql.DB,
+	seriesIDs []int64,
+	hasFrom bool,
+	fromSec int64,
+	hasTo bool,
+	toSec int64,
+) (int64, int64, error) {
+	targets, err := listAffected1mTargets(ctx, db, seriesIDs, hasFrom, fromSec, hasTo, toSec)
+	if err != nil {
+		return 0, 0, err
+	}
+	var deletedCount int64
+	for _, target := range targets {
+		args := []any{target.seriesID, target.bucket1m, target.bucket1m + 60}
+		query := "SELECT COUNT(*) FROM metric_buckets_10s WHERE series_id = ? AND bucket_ts >= ? AND bucket_ts < ?"
+		switch {
+		case hasFrom && hasTo:
+			query += " AND (bucket_ts < ? OR bucket_ts > ?)"
+			args = append(args, fromSec, toSec)
+		case hasFrom:
+			query += " AND bucket_ts < ?"
+			args = append(args, fromSec)
+		case hasTo:
+			query += " AND bucket_ts > ?"
+			args = append(args, toSec)
+		}
+		var surviving int64
+		if err := db.QueryRowContext(ctx, query, args...).Scan(&surviving); err != nil {
+			return 0, 0, err
+		}
+		if surviving == 0 {
+			deletedCount++
+		}
+	}
+	return deletedCount, int64(len(targets)), nil
+}
+
+// reconcile1mRollupsInRange rebuilds every existing 1-minute rollup row
+// overlapping [fromSec, toSec] from the surviving 10-second buckets in that
+// minute, deleting the 1-minute row whenever no 10-second buckets remain.
+func reconcile1mRollupsInRange(
+	ctx context.Context,
+	tx *sql.Tx,
+	seriesIDs []int64,
+	hasFrom bool,
+	fromSec int64,
+	hasTo bool,
+	toSec int64,
+) (int64, int64, error) {
+	targets, err := listAffected1mTargets(ctx, tx, seriesIDs, hasFrom, fromSec, hasTo, toSec)
+	if err != nil {
+		return 0, 0, err
+	}
+	var deletedCount int64
+	for _, target := range targets {
+		rows, err := tx.QueryContext(ctx, `
+			SELECT bucket_ts, count, sum, min, max, last, sketch
+			FROM metric_buckets_10s
+			WHERE series_id = ? AND bucket_ts >= ? AND bucket_ts < ?
+			ORDER BY bucket_ts ASC
+		`, target.seriesID, target.bucket1m, target.bucket1m+60)
+		if err != nil {
+			return 0, 0, err
+		}
+
+		var (
+			hasRows    bool
+			totalCount int64
+			totalSum   float64
+			minVal     float64
+			maxVal     float64
+			lastVal    float64
+			lastBucket int64
+			merged     *sketch.DDSketch
+		)
+		for rows.Next() {
+			var (
+				bucketTS   int64
+				count      int64
+				sumVal     float64
+				rowMin     float64
+				rowMax     float64
+				rowLast    float64
+				sketchBlob []byte
+			)
+			if scanErr := rows.Scan(&bucketTS, &count, &sumVal, &rowMin, &rowMax, &rowLast, &sketchBlob); scanErr != nil {
+				_ = rows.Close()
+				return 0, 0, scanErr
+			}
+			var rowSketch *sketch.DDSketch
+			if len(sketchBlob) > 0 {
+				decoded := sketch.New()
+				if unmarshalErr := decoded.UnmarshalBinary(sketchBlob); unmarshalErr == nil {
+					rowSketch = decoded
+				}
+			}
+			if !hasRows {
+				hasRows = true
+				totalCount = count
+				totalSum = sumVal
+				minVal = rowMin
+				maxVal = rowMax
+				lastVal = rowLast
+				lastBucket = bucketTS
+				merged = rowSketch
+				continue
+			}
+			totalCount += count
+			totalSum += sumVal
+			if rowMin < minVal {
+				minVal = rowMin
+			}
+			if rowMax > maxVal {
+				maxVal = rowMax
+			}
+			if bucketTS >= lastBucket {
+				lastVal = rowLast
+				lastBucket = bucketTS
+			}
+			if rowSketch != nil {
+				if merged == nil {
+					merged = rowSketch
+				} else {
+					merged.Merge(rowSketch)
+				}
+			}
+		}
+		if err := rows.Err(); err != nil {
+			_ = rows.Close()
+			return 0, 0, err
+		}
+		_ = rows.Close()
+
+		if !hasRows {
+			res, delErr := tx.ExecContext(ctx, `DELETE FROM metric_buckets_1m WHERE series_id = ? AND bucket_ts = ?`, target.seriesID, target.bucket1m)
+			if delErr != nil {
+				return 0, 0, delErr
+			}
+			if affected, affErr := res.RowsAffected(); affErr == nil {
+				deletedCount += affected
+			}
+			continue
+		}
+
+		var blob any
+		if merged != nil && merged.Count() > 0 {
+			encoded, marshalErr := merged.MarshalBinary()
+			if marshalErr != nil {
+				return 0, 0, marshalErr
+			}
+			blob = encoded
+		}
+		if _, upErr := tx.ExecContext(ctx, `
+			INSERT OR REPLACE INTO metric_buckets_1m (series_id, bucket_ts, count, sum, min, max, last, sketch)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+		`, target.seriesID, target.bucket1m, totalCount, totalSum, minVal, maxVal, lastVal, blob); upErr != nil {
+			return 0, 0, upErr
+		}
+	}
+	return deletedCount, int64(len(targets)), nil
+}
+
 // findSeriesWithSurvivingPoints scans all partitions and returns the subset of
 // candidateIDs that still have at least one bucket row. When excludeRange is true
-// (used for dry-run), rows falling inside [fromSec, toSec] are ignored so the
-// result predicts which series will survive after deletion.
+// (used for dry-run), rows falling inside [fromSec, toSec] (and 1m rollups
+// inside the overlapping minute span, which survive iff their 10s rows survive)
+// are ignored so the result predicts which series will survive after deletion.
 func (s *Store) findSeriesWithSurvivingPoints(
 	ctx context.Context,
 	allDays []string,
@@ -907,26 +1269,43 @@ func (s *Store) findSeriesWithSurvivingPoints(
 	if len(candidateIDs) == 0 {
 		return surviving, nil
 	}
-	// If dry-run deletes unbounded time range, no points can survive.
 	if excludeRange && !hasFrom && !hasTo {
 		return surviving, nil
 	}
 
 	remaining := slices.Clone(candidateIDs)
-	var excludeSQL string
-	var excludeArgs []any
+	var exclude10sSQL, exclude1mSQL string
+	var exclude10sArgs, exclude1mArgs []any
 	if excludeRange {
+		from1m := floorMinuteSec(fromSec)
+		to1m := floorMinuteSec(toSec)
 		switch {
 		case hasFrom && hasTo:
-			excludeSQL = " AND (bucket_ts < ? OR bucket_ts > ?)"
-			excludeArgs = []any{fromSec, toSec}
+			exclude10sSQL = " AND (bucket_ts < ? OR bucket_ts > ?)"
+			exclude10sArgs = []any{fromSec, toSec}
+			exclude1mSQL = " AND (bucket_ts < ? OR bucket_ts > ?)"
+			exclude1mArgs = []any{from1m, to1m}
 		case hasFrom:
-			excludeSQL = " AND bucket_ts < ?"
-			excludeArgs = []any{fromSec}
+			exclude10sSQL = " AND bucket_ts < ?"
+			exclude10sArgs = []any{fromSec}
+			exclude1mSQL = " AND bucket_ts < ?"
+			exclude1mArgs = []any{from1m}
 		case hasTo:
-			excludeSQL = " AND bucket_ts > ?"
-			excludeArgs = []any{toSec}
+			exclude10sSQL = " AND bucket_ts > ?"
+			exclude10sArgs = []any{toSec}
+			exclude1mSQL = " AND bucket_ts > ?"
+			exclude1mArgs = []any{to1m}
 		}
+	}
+
+	type tableCheck struct {
+		name string
+		sql  string
+		args []any
+	}
+	checks := []tableCheck{
+		{name: "metric_buckets_10s", sql: exclude10sSQL, args: exclude10sArgs},
+		{name: "metric_buckets_1m", sql: exclude1mSQL, args: exclude1mArgs},
 	}
 
 	for _, day := range allDays {
@@ -937,17 +1316,17 @@ func (s *Store) findSeriesWithSurvivingPoints(
 			break
 		}
 		partErr := s.withReadPartition(day, func(db *sql.DB) error {
-			for _, table := range []string{"metric_buckets_10s", "metric_buckets_1m"} {
+			for _, check := range checks {
 				for start := 0; start < len(remaining); start += deleteSQLChunkSize {
 					chunk := remaining[start:min(start+deleteSQLChunkSize, len(remaining))]
 					placeholders := sqlPlaceholders(len(chunk))
-					args := make([]any, 0, len(chunk)+len(excludeArgs))
+					args := make([]any, 0, len(chunk)+len(check.args))
 					for _, id := range chunk {
 						args = append(args, id)
 					}
-					args = append(args, excludeArgs...)
+					args = append(args, check.args...)
 
-					querySQL := "SELECT DISTINCT series_id FROM " + table + " WHERE series_id IN (" + placeholders + ")" + excludeSQL
+					querySQL := "SELECT DISTINCT series_id FROM " + check.name + " WHERE series_id IN (" + placeholders + ")" + check.sql
 					rows, err := db.QueryContext(ctx, querySQL, args...)
 					if err != nil {
 						return err
@@ -1132,6 +1511,75 @@ func (s *Store) evictSeriesCacheLocked(deletedIDs map[int64]struct{}) {
 	}
 }
 
+func (s *Store) countAttachmentsAcrossPartitions(ctx context.Context, allDays, eventIDs []string) (int64, []string, error) {
+	var total int64
+	var affectedDays []string
+	for _, day := range allDays {
+		if ctx.Err() != nil {
+			return 0, nil, ctx.Err()
+		}
+		var dayCount int64
+		partErr := s.withReadPartition(day, func(db *sql.DB) error {
+			var err error
+			dayCount, err = countAttachmentsForEvents(ctx, db, eventIDs)
+			return err
+		})
+		if partErr != nil {
+			return 0, nil, fmt.Errorf("count attachments in partition %q: %w", day, partErr)
+		}
+		if dayCount > 0 {
+			total += dayCount
+			affectedDays = append(affectedDays, day)
+		}
+	}
+	return total, affectedDays, nil
+}
+
+func (s *Store) deleteAttachmentsAcrossPartitions(
+	ctx context.Context,
+	allDays []string,
+	sealedDays map[string]bool,
+	eventIDs []string,
+) (int64, []string, error) {
+	var total int64
+	var affectedDays []string
+	for _, day := range allDays {
+		if ctx.Err() != nil {
+			return 0, nil, ctx.Err()
+		}
+		var (
+			dayRelPaths []string
+			dayDeleted  int64
+		)
+		partErr := s.withExistingWritePartition(ctx, day, sealedDays[day], func(db *sql.DB) error {
+			tx, txErr := db.BeginTx(ctx, nil)
+			if txErr != nil {
+				return txErr
+			}
+			defer func() { _ = tx.Rollback() }()
+
+			var delErr error
+			dayRelPaths, dayDeleted, delErr = deleteAttachmentsForEvents(ctx, tx, eventIDs)
+			if delErr != nil {
+				return delErr
+			}
+			if dayDeleted == 0 {
+				return nil
+			}
+			return tx.Commit()
+		})
+		if partErr != nil {
+			return 0, nil, fmt.Errorf("delete attachments in partition %q: %w", day, partErr)
+		}
+		if dayDeleted > 0 {
+			s.removeAttachmentFiles(dayRelPaths)
+			total += dayDeleted
+			affectedDays = append(affectedDays, day)
+		}
+	}
+	return total, affectedDays, nil
+}
+
 func countAttachmentsForEvents(ctx context.Context, db *sql.DB, eventIDs []string) (int64, error) {
 	var total int64
 	for start := 0; start < len(eventIDs); start += deleteSQLChunkSize {
@@ -1227,13 +1675,35 @@ func (s *Store) removeAttachmentFiles(relPaths []string) {
 	}
 }
 
+type latestFieldValue struct {
+	set     bool
+	tsNS    int64
+	eventID string
+	value   string
+}
+
+func (f *latestFieldValue) observe(tsNS int64, eventID, value string) {
+	if value == "" {
+		return
+	}
+	if !f.set || tsNS > f.tsNS || (tsNS == f.tsNS && eventID > f.eventID) {
+		f.set = true
+		f.tsNS = tsNS
+		f.eventID = eventID
+		f.value = value
+	}
+}
+
 type groupSummary struct {
 	count       int64
 	firstSeenNS int64
 	lastSeenNS  int64
 	lastEventID string
-	lastRelease string
-	lastEnv     string
+	level       latestFieldValue
+	title       latestFieldValue
+	service     latestFieldValue
+	lastRelease latestFieldValue
+	lastEnv     latestFieldValue
 }
 
 func (s *Store) reconcileIssueGroups(
@@ -1269,7 +1739,7 @@ func (s *Store) reconcileIssueGroups(
 					args = append(args, id)
 				}
 				rows, err := db.QueryContext(ctx, `
-					SELECT event_id, group_id, ts_ns, release, environment
+					SELECT event_id, group_id, ts_ns, level, title, service, release, environment
 					FROM events
 					WHERE project_id = ? AND group_id IN (`+placeholders+`)
 				`, args...)
@@ -1278,10 +1748,10 @@ func (s *Store) reconcileIssueGroups(
 				}
 				for rows.Next() {
 					var (
-						eventID, groupID, rel, env string
-						tsNS                       int64
+						eventID, groupID, level, title, service, rel, env string
+						tsNS                                              int64
 					)
-					if scanErr := rows.Scan(&eventID, &groupID, &tsNS, &rel, &env); scanErr != nil {
+					if scanErr := rows.Scan(&eventID, &groupID, &tsNS, &level, &title, &service, &rel, &env); scanErr != nil {
 						_ = rows.Close()
 						return scanErr
 					}
@@ -1290,26 +1760,28 @@ func (s *Store) reconcileIssueGroups(
 					}
 					sum, exists := summaries[groupID]
 					if !exists {
-						summaries[groupID] = &groupSummary{
+						sum = &groupSummary{
 							count:       1,
 							firstSeenNS: tsNS,
 							lastSeenNS:  tsNS,
 							lastEventID: eventID,
-							lastRelease: rel,
-							lastEnv:     env,
 						}
-						continue
+						summaries[groupID] = sum
+					} else {
+						sum.count++
+						if tsNS < sum.firstSeenNS {
+							sum.firstSeenNS = tsNS
+						}
+						if tsNS > sum.lastSeenNS || (tsNS == sum.lastSeenNS && eventID > sum.lastEventID) {
+							sum.lastSeenNS = tsNS
+							sum.lastEventID = eventID
+						}
 					}
-					sum.count++
-					if tsNS < sum.firstSeenNS {
-						sum.firstSeenNS = tsNS
-					}
-					if tsNS > sum.lastSeenNS || (tsNS == sum.lastSeenNS && eventID > sum.lastEventID) {
-						sum.lastSeenNS = tsNS
-						sum.lastEventID = eventID
-						sum.lastRelease = rel
-						sum.lastEnv = env
-					}
+					sum.level.observe(tsNS, eventID, level)
+					sum.title.observe(tsNS, eventID, title)
+					sum.service.observe(tsNS, eventID, service)
+					sum.lastRelease.observe(tsNS, eventID, rel)
+					sum.lastEnv.observe(tsNS, eventID, env)
 				}
 				if err := rows.Err(); err != nil {
 					_ = rows.Close()
@@ -1362,10 +1834,14 @@ func (s *Store) reconcileIssueGroups(
 		}
 		res, err := tx.ExecContext(ctx, `
 			UPDATE issue_groups
-			SET event_count = ?, first_seen_ns = ?, last_seen_ns = ?,
+			SET level = ?, title = ?, service = ?,
+			    event_count = ?, first_seen_ns = ?, last_seen_ns = ?,
 			    last_event_id = ?, last_release = ?, last_env = ?
 			WHERE group_id = ? AND project_id = ?
-		`, sum.count, sum.firstSeenNS, sum.lastSeenNS, sum.lastEventID, sum.lastRelease, sum.lastEnv, groupID, projectID)
+		`, sum.level.value, sum.title.value, sum.service.value,
+			sum.count, sum.firstSeenNS, sum.lastSeenNS,
+			sum.lastEventID, sum.lastRelease.value, sum.lastEnv.value,
+			groupID, projectID)
 		if err != nil {
 			return 0, 0, err
 		}
