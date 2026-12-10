@@ -15,15 +15,11 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/cafecito-games/observe/server/internal/logpredicate"
 	"github.com/cafecito-games/observe/server/internal/model"
 )
 
 const minLogCountStep = 10 * time.Second
-
-type logColumnFilter struct {
-	set   bool
-	value string
-}
 
 type logFilterSpec struct {
 	projectID   string
@@ -33,15 +29,43 @@ type logFilterSpec struct {
 	cursor      int64
 	search      string
 	levels      []string
-	service     logColumnFilter
-	serverID    logColumnFilter
-	environment logColumnFilter
-	release     logColumnFilter
-	traceID     logColumnFilter
-	attributes  map[string]string
+	predicates  *logpredicate.CompiledSet
 }
 
-func (s *Store) buildLogFilterFromLogQuery(query model.LogQuery) logFilterSpec {
+func (f logFilterSpec) requiresGoPostFilter() bool {
+	if f.predicates == nil {
+		return false
+	}
+	for _, pred := range f.predicates.Compiled() {
+		switch pred.SQLPrefilter().Kind {
+		case logpredicate.SQLPrefilterExact,
+			logpredicate.SQLPrefilterNotExact,
+			logpredicate.SQLPrefilterNonEmpty:
+			// Fully enforced by SQLite BINARY comparison on NOT NULL promoted columns.
+		default:
+			return true
+		}
+	}
+	return false
+}
+
+func (f logFilterSpec) requiresAttributes() bool {
+	if f.predicates == nil {
+		return false
+	}
+	for _, pred := range f.predicates.Compiled() {
+		if pred.Kind() == model.LogPredicateFieldAttribute {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *Store) buildLogFilterFromLogQuery(query model.LogQuery) (logFilterSpec, error) {
+	compiled, err := logpredicate.CompileLogQuery(query)
+	if err != nil {
+		return logFilterSpec{}, err
+	}
 	var levels []string
 	if len(query.Levels) > 0 {
 		levels = make([]string, 0, len(query.Levels))
@@ -50,19 +74,14 @@ func (s *Store) buildLogFilterFromLogQuery(query model.LogQuery) logFilterSpec {
 		}
 	}
 	return logFilterSpec{
-		projectID:   s.resolveProjectID(query.Project),
-		from:        query.From,
-		to:          query.To,
-		cursor:      query.Cursor,
-		search:      strings.TrimSpace(query.Search),
-		levels:      levels,
-		service:     logColumnFilter{set: query.Service != "", value: query.Service},
-		serverID:    logColumnFilter{set: query.ServerID != "", value: query.ServerID},
-		environment: logColumnFilter{set: query.Environment != "", value: query.Environment},
-		release:     logColumnFilter{set: query.Release != "", value: query.Release},
-		traceID:     logColumnFilter{set: query.TraceID != "", value: query.TraceID},
-		attributes:  query.Attributes,
-	}
+		projectID:  s.resolveProjectID(query.Project),
+		from:       query.From,
+		to:         query.To,
+		cursor:     query.Cursor,
+		search:     strings.TrimSpace(query.Search),
+		levels:     levels,
+		predicates: compiled,
+	}, nil
 }
 
 func (s *Store) buildLogFilterFromCountQuery(query model.LogCountQuery, from, to time.Time) (logFilterSpec, error) {
@@ -90,35 +109,71 @@ func (s *Store) buildLogFilterFromCountQuery(query model.LogCountQuery, from, to
 		filter.levels = levels
 	}
 
+	predicates := make([]model.LogPredicate, 0, len(query.Where)+len(query.Predicates))
 	if len(query.Where) > 0 {
-		attributes := make(map[string]string)
+		var (
+			hasEnv         bool
+			envValue       string
+			hasEnvironment bool
+			environmentVal string
+		)
 		for _, key := range slices.Sorted(maps.Keys(query.Where)) {
 			if err := validateLogFilterKey(key); err != nil {
 				return logFilterSpec{}, err
 			}
 			value := query.Where[key]
 			switch key {
-			case "service":
-				filter.service = logColumnFilter{set: true, value: value}
-			case "server_id":
-				filter.serverID = logColumnFilter{set: true, value: value}
-			case "env", "environment":
-				if filter.environment.set && filter.environment.value != value {
-					return logFilterSpec{}, fmt.Errorf("conflicting 'env' and 'environment' filters: %q and %q", filter.environment.value, value)
-				}
-				filter.environment = logColumnFilter{set: true, value: value}
-			case "release":
-				filter.release = logColumnFilter{set: true, value: value}
-			case "trace_id":
-				filter.traceID = logColumnFilter{set: true, value: value}
+			case "service", "server_id", "release", "trace_id":
+				predicates = append(predicates, model.LogPredicate{
+					Field:    key,
+					Kind:     model.LogPredicateFieldPromoted,
+					Operator: model.LogPredicateOperatorMatch,
+					Value:    value,
+				})
+			case "env":
+				hasEnv = true
+				envValue = value
+			case "environment":
+				hasEnvironment = true
+				environmentVal = value
 			default:
-				attributes[key] = value
+				if err := logpredicate.ValidateAttributeKey(key); err != nil {
+					return logFilterSpec{}, err
+				}
+				predicates = append(predicates, model.LogPredicate{
+					Field:    "attr." + key,
+					Kind:     model.LogPredicateFieldAttribute,
+					Operator: model.LogPredicateOperatorMatch,
+					Value:    value,
+				})
 			}
 		}
-		if len(attributes) > 0 {
-			filter.attributes = attributes
+		if hasEnv && hasEnvironment && envValue != environmentVal {
+			return logFilterSpec{}, fmt.Errorf("conflicting 'env' and 'environment' filters: %q and %q", envValue, environmentVal)
+		}
+		if hasEnv {
+			predicates = append(predicates, model.LogPredicate{
+				Field:    "environment",
+				Kind:     model.LogPredicateFieldPromoted,
+				Operator: model.LogPredicateOperatorMatch,
+				Value:    envValue,
+			})
+		} else if hasEnvironment {
+			predicates = append(predicates, model.LogPredicate{
+				Field:    "environment",
+				Kind:     model.LogPredicateFieldPromoted,
+				Operator: model.LogPredicateOperatorMatch,
+				Value:    environmentVal,
+			})
 		}
 	}
+
+	predicates = append(predicates, query.Predicates...)
+	compiled, err := logpredicate.Compile(predicates)
+	if err != nil {
+		return logFilterSpec{}, err
+	}
+	filter.predicates = compiled
 
 	return filter, nil
 }
@@ -188,25 +243,34 @@ func buildLogFilterSQL(filter logFilterSpec, ftsSearch string) (string, string, 
 		}
 		conditions = append(conditions, "LOWER(l.level) IN ("+strings.Join(placeholders, ",")+")")
 	}
-	if filter.service.set {
-		conditions = append(conditions, "l.service = ?")
-		args = append(args, filter.service.value)
-	}
-	if filter.serverID.set {
-		conditions = append(conditions, "l.server_id = ?")
-		args = append(args, filter.serverID.value)
-	}
-	if filter.environment.set {
-		conditions = append(conditions, "l.environment = ?")
-		args = append(args, filter.environment.value)
-	}
-	if filter.release.set {
-		conditions = append(conditions, "l.release = ?")
-		args = append(args, filter.release.value)
-	}
-	if filter.traceID.set {
-		conditions = append(conditions, "l.trace_id = ?")
-		args = append(args, filter.traceID.value)
+	if filter.predicates != nil {
+		for _, pred := range filter.predicates.Compiled() {
+			if pred.Kind() != model.LogPredicateFieldPromoted {
+				continue
+			}
+			column, ok := promotedLogColumnSQL(pred.Field())
+			if !ok {
+				continue
+			}
+			prefilter := pred.SQLPrefilter()
+			switch prefilter.Kind {
+			case logpredicate.SQLPrefilterExact:
+				conditions = append(conditions, column+" = ?")
+				args = append(args, prefilter.Value)
+			case logpredicate.SQLPrefilterNotExact:
+				conditions = append(conditions, column+" != ?")
+				args = append(args, prefilter.Value)
+			case logpredicate.SQLPrefilterPrefixRange:
+				conditions = append(conditions, column+" >= ?")
+				args = append(args, prefilter.Prefix)
+				if prefilter.UpperBound != "" {
+					conditions = append(conditions, column+" < ?")
+					args = append(args, prefilter.UpperBound)
+				}
+			case logpredicate.SQLPrefilterNonEmpty:
+				conditions = append(conditions, column+" != ''")
+			}
+		}
 	}
 
 	whereClause := ""
@@ -214,6 +278,23 @@ func buildLogFilterSQL(filter logFilterSpec, ftsSearch string) (string, string, 
 		whereClause = " WHERE " + strings.Join(conditions, " AND ")
 	}
 	return fromClause, whereClause, args
+}
+
+func promotedLogColumnSQL(field string) (string, bool) {
+	switch field {
+	case "service":
+		return "l.service", true
+	case "server_id":
+		return "l.server_id", true
+	case "environment":
+		return "l.environment", true
+	case "release":
+		return "l.release", true
+	case "trace_id":
+		return "l.trace_id", true
+	default:
+		return "", false
+	}
 }
 
 func queryLogsWithFTSFallback(
@@ -404,7 +485,7 @@ func (s *Store) queryLogCountsInPartition(
 ) (int64, error) {
 	var dayTotal int64
 	err := s.withReadPartition(day, func(db *sql.DB) error {
-		if len(filter.attributes) == 0 {
+		if !filter.requiresGoPostFilter() {
 			rows, queryErr := queryLogsWithFTSFallback(ctx, filter.search, func(ftsSearch string) (*sql.Rows, error) {
 				return runLogCountSQLQuery(ctx, db, filter, ftsSearch, stepNanos)
 			})
@@ -451,8 +532,9 @@ func (s *Store) queryLogCountsInPartition(
 			return rows.Err()
 		}
 
+		inspectAttrs := filter.requiresAttributes()
 		rows, queryErr := queryLogsWithFTSFallback(ctx, filter.search, func(ftsSearch string) (*sql.Rows, error) {
-			return runLogCountAttrScanQuery(ctx, db, filter, ftsSearch)
+			return runLogCountScanQuery(ctx, db, filter, ftsSearch)
 		})
 		if queryErr != nil {
 			return queryErr
@@ -469,17 +551,31 @@ func (s *Store) queryLogCountsInPartition(
 			}
 
 			var (
+				logID          int64
 				timestampNanos int64
+				record         model.LogRecord
 				attrsJSON      string
 			)
-			if scanErr := rows.Scan(&timestampNanos, &attrsJSON); scanErr != nil {
+			if scanErr := rows.Scan(
+				&logID,
+				&timestampNanos,
+				&record.Service,
+				&record.ServerID,
+				&record.Environment,
+				&record.Release,
+				&record.TraceID,
+				&attrsJSON,
+			); scanErr != nil {
 				return scanErr
 			}
-			attrs, parseErr := parseLogAttributesStrict(attrsJSON)
-			if parseErr != nil {
-				return parseErr
+			if inspectAttrs {
+				attrs, parseErr := parseLogAttributesStrict(attrsJSON)
+				if parseErr != nil {
+					return fmt.Errorf("log id %d: %w", logID, parseErr)
+				}
+				record.Attributes = attrs
 			}
-			if !matchesLogAttributes(attrs, filter.attributes) {
+			if !filter.predicates.MatchRecord(record) {
 				continue
 			}
 
@@ -520,13 +616,13 @@ func runLogCountSQLQuery(
 	return db.QueryContext(ctx, querySQL, args...)
 }
 
-func runLogCountAttrScanQuery(
+func runLogCountScanQuery(
 	ctx context.Context,
 	db *sql.DB,
 	filter logFilterSpec,
 	ftsSearch string,
 ) (*sql.Rows, error) {
 	fromClause, whereClause, filterArgs := buildLogFilterSQL(filter, ftsSearch)
-	querySQL := `SELECT l.ts_ns, l.attrs_json ` + fromClause + whereClause
+	querySQL := `SELECT l.id, l.ts_ns, l.service, l.server_id, l.environment, l.release, l.trace_id, l.attrs_json ` + fromClause + whereClause
 	return db.QueryContext(ctx, querySQL, filterArgs...)
 }

@@ -1195,15 +1195,20 @@ func TestHumaQueryReadOperationsEdgeCases(t *testing.T) {
 		require.Len(t, aliasPage.Logs, 1)
 		assert.Equal(t, "staging warning", aliasPage.Logs[0].Body)
 
-		// env takes precedence over environment.
-		logsPrecedenceRecorder := doHandlerRequest(handler, http.MethodGet,
+		// Matching env and environment deduplicate cleanly; conflicting values return 400.
+		logsMatchingEnvRecorder := doHandlerRequest(handler, http.MethodGet,
+			"/v1/logs?project=game-server&env=prod&environment=prod",
+			token, nil)
+		require.Equal(t, http.StatusOK, logsMatchingEnvRecorder.Code)
+		var matchingEnvPage model.LogPage
+		require.NoError(t, json.Unmarshal(logsMatchingEnvRecorder.Body.Bytes(), &matchingEnvPage))
+		require.Len(t, matchingEnvPage.Logs, 1)
+		assert.Equal(t, "prod error", matchingEnvPage.Logs[0].Body)
+
+		logsConflictEnvRecorder := doHandlerRequest(handler, http.MethodGet,
 			"/v1/logs?project=game-server&env=prod&environment=staging",
 			token, nil)
-		require.Equal(t, http.StatusOK, logsPrecedenceRecorder.Code)
-		var precedencePage model.LogPage
-		require.NoError(t, json.Unmarshal(logsPrecedenceRecorder.Body.Bytes(), &precedencePage))
-		require.Len(t, precedencePage.Logs, 1)
-		assert.Equal(t, "prod error", precedencePage.Logs[0].Body)
+		assertProblemResponse(t, logsConflictEnvRecorder, http.StatusBadRequest, "conflicting")
 
 		// Metrics query supports epoch timestamps, numeric step seconds, repeated agg and group_by.
 		metricsRecorder := doHandlerRequest(handler, http.MethodGet,

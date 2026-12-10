@@ -11,13 +11,13 @@ import (
 	"math"
 	"net/http"
 	"net/url"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/cafecito-games/observe/server/internal/config"
 	"github.com/cafecito-games/observe/server/internal/grafana"
+	"github.com/cafecito-games/observe/server/internal/logpredicate"
 	"github.com/cafecito-games/observe/server/internal/model"
 )
 
@@ -231,7 +231,7 @@ func (s *Server) bearerAuthMiddleware(next http.Handler) http.Handler {
 }
 
 func (s *Server) handleTailLogs(w http.ResponseWriter, r *http.Request) {
-	query, err := parseLogQuery(r.URL.Query())
+	query, compiled, err := parseLogQuery(r.URL.Query())
 	if err != nil {
 		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
@@ -279,7 +279,7 @@ func (s *Server) handleTailLogs(w http.ResponseWriter, r *http.Request) {
 			if !open {
 				return
 			}
-			if !matchesLogQuery(record, query, projectID) {
+			if !matchesLogQuery(record, query, compiled, projectID) {
 				continue
 			}
 			payload, marshalErr := json.Marshal(record)
@@ -294,64 +294,41 @@ func (s *Server) handleTailLogs(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func parseLogQuery(values url.Values) (model.LogQuery, error) {
-	env := strings.TrimSpace(values.Get("env"))
-	if env == "" {
-		env = strings.TrimSpace(values.Get("environment"))
+func parseLogQuery(values url.Values) (model.LogQuery, *logpredicate.CompiledSet, error) {
+	compiled, err := logpredicate.ParseURLValues(values)
+	if err != nil {
+		return model.LogQuery{}, nil, err
 	}
+
 	query := model.LogQuery{
-		Project:     strings.TrimSpace(values.Get("project")),
-		Search:      strings.TrimSpace(values.Get("q")),
-		Levels:      parseCSVParams(values["level"]),
-		Service:     strings.TrimSpace(values.Get("service")),
-		ServerID:    strings.TrimSpace(values.Get("server_id")),
-		Environment: env,
-		Release:     strings.TrimSpace(values.Get("release")),
-		TraceID:     strings.TrimSpace(values.Get("trace_id")),
+		Project:    strings.TrimSpace(values.Get("project")),
+		Search:     strings.TrimSpace(values.Get("q")),
+		Levels:     parseCSVParams(values["level"]),
+		Predicates: compiled.Predicates(),
 	}
 
 	fromTime, toTime, err := parseQueryWindow(values.Get("from"), values.Get("to"))
 	if err != nil {
-		return model.LogQuery{}, err
+		return model.LogQuery{}, nil, err
 	}
 	query.From = fromTime
 	query.To = toTime
 
 	limit, limitErr := parseOptionalNonNegativeInt(values.Get("limit"), "limit")
 	if limitErr != nil {
-		return model.LogQuery{}, limitErr
+		return model.LogQuery{}, nil, limitErr
 	}
 	query.Limit = limit
 
 	if rawCursor := strings.TrimSpace(values.Get("cursor")); rawCursor != "" {
 		cursor, cursorErr := strconv.ParseInt(rawCursor, 10, 64)
 		if cursorErr != nil || cursor < 0 {
-			return model.LogQuery{}, fmt.Errorf("invalid 'cursor': %q", rawCursor)
+			return model.LogQuery{}, nil, fmt.Errorf("invalid 'cursor': %q", rawCursor)
 		}
 		query.Cursor = cursor
 	}
 
-	attributes, err := parseLogAttributes(values)
-	if err != nil {
-		return model.LogQuery{}, err
-	}
-	query.Attributes = attributes
-	return query, nil
-}
-
-func parseLogAttributes(values url.Values) (map[string]string, error) {
-	var legacyKeys []string
-	for key := range values {
-		if strings.HasPrefix(key, "attr.") {
-			legacyKeys = append(legacyKeys, key)
-		}
-	}
-	if len(legacyKeys) > 0 {
-		slices.Sort(legacyKeys)
-		return nil, fmt.Errorf("unsupported legacy attribute parameter %q; use attr=key=value", legacyKeys[0])
-	}
-
-	return parseKeyValueFilters(values["attr"], "attr")
+	return query, compiled, nil
 }
 
 func parseKeyValueFilters(rawValues []string, paramName string) (map[string]string, error) {
@@ -371,7 +348,12 @@ func parseKeyValueFilters(rawValues []string, paramName string) (map[string]stri
 	return filters, nil
 }
 
-func matchesLogQuery(record model.LogRecord, query model.LogQuery, resolvedProjectID string) bool {
+func matchesLogQuery(
+	record model.LogRecord,
+	query model.LogQuery,
+	compiled *logpredicate.CompiledSet,
+	resolvedProjectID string,
+) bool {
 	if resolvedProjectID != "" && record.ProjectID != resolvedProjectID {
 		return false
 	}
@@ -393,26 +375,8 @@ func matchesLogQuery(record model.LogRecord, query model.LogQuery, resolvedProje
 			return false
 		}
 	}
-	if query.Service != "" && record.Service != query.Service {
+	if !compiled.MatchRecord(record) {
 		return false
-	}
-	if query.ServerID != "" && record.ServerID != query.ServerID {
-		return false
-	}
-	if query.Environment != "" && record.Environment != query.Environment {
-		return false
-	}
-	if query.Release != "" && record.Release != query.Release {
-		return false
-	}
-	if query.TraceID != "" && record.TraceID != query.TraceID {
-		return false
-	}
-	for attrKey, expected := range query.Attributes {
-		val, ok := record.Attributes[attrKey]
-		if !ok || formatAttrValue(val) != expected {
-			return false
-		}
 	}
 	if query.Search != "" {
 		needle := strings.ToLower(query.Search)
@@ -425,25 +389,6 @@ func matchesLogQuery(record model.LogRecord, query model.LogQuery, resolvedProje
 		}
 	}
 	return true
-}
-
-func formatAttrValue(val any) string {
-	switch typed := val.(type) {
-	case string:
-		return typed
-	case bool:
-		return strconv.FormatBool(typed)
-	case int:
-		return strconv.Itoa(typed)
-	case int64:
-		return strconv.FormatInt(typed, 10)
-	case float64:
-		return strconv.FormatFloat(typed, 'f', -1, 64)
-	case json.Number:
-		return typed.String()
-	default:
-		return fmt.Sprint(typed)
-	}
 }
 
 func parseCSVParams(rawValues []string) []string {

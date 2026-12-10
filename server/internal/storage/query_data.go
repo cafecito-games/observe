@@ -157,7 +157,7 @@ func dirSizeBytes(root string) int64 {
 	return total
 }
 
-// QueryLogs searches structured logs across daily partitions using FTS5, attribute filters, and cursor pagination.
+// QueryLogs searches structured logs across daily partitions using FTS5, canonical predicates, and cursor pagination.
 func (s *Store) QueryLogs(ctx context.Context, query model.LogQuery) (*model.LogPage, error) {
 	limit := query.Limit
 	if limit <= 0 {
@@ -167,7 +167,14 @@ func (s *Store) QueryLogs(ctx context.Context, query model.LogQuery) (*model.Log
 		limit = maxLogLimit
 	}
 
-	filter := s.buildLogFilterFromLogQuery(query)
+	filter, err := s.buildLogFilterFromLogQuery(query)
+	if err != nil {
+		return nil, err
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+
 	days, err := s.partitionDaysInRange(query.From, query.To)
 	if err != nil {
 		return nil, err
@@ -184,12 +191,18 @@ func (s *Store) QueryLogs(ctx context.Context, query model.LogQuery) (*model.Log
 	collected := make([]model.LogRecord, 0, min(need, 256))
 
 	for _, day := range days {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		if len(collected) >= need {
 			break
 		}
 		remaining := need - len(collected)
 		dayLogs, queryErr := s.queryLogsInPartition(ctx, day, filter, remaining)
 		if queryErr != nil {
+			if errors.Is(queryErr, context.Canceled) || errors.Is(queryErr, context.DeadlineExceeded) {
+				return nil, queryErr
+			}
 			return nil, fmt.Errorf("query logs partition %q: %w", day, queryErr)
 		}
 		collected = append(collected, dayLogs...)
@@ -206,6 +219,7 @@ func (s *Store) QueryLogs(ctx context.Context, query model.LogQuery) (*model.Log
 
 func (s *Store) queryLogsInPartition(ctx context.Context, day string, filter logFilterSpec, limit int) ([]model.LogRecord, error) {
 	var results []model.LogRecord
+	strictAttrs := filter.requiresAttributes()
 	err := s.withReadPartition(day, func(db *sql.DB) error {
 		rows, qErr := queryLogsWithFTSFallback(ctx, filter.search, func(ftsSearch string) (*sql.Rows, error) {
 			return runLogQuery(ctx, db, filter, ftsSearch, limit)
@@ -215,12 +229,19 @@ func (s *Store) queryLogsInPartition(ctx context.Context, day string, filter log
 		}
 		defer func() { _ = rows.Close() }()
 
+		scanned := 0
 		for rows.Next() {
-			rec, scanErr := scanLogRecord(rows)
+			scanned++
+			if scanned%queryCancellationCheckRows == 0 {
+				if ctxErr := ctx.Err(); ctxErr != nil {
+					return ctxErr
+				}
+			}
+			rec, scanErr := scanLogRecordWithAttrsMode(rows, strictAttrs)
 			if scanErr != nil {
 				return scanErr
 			}
-			if !matchesLogAttributes(rec.Attributes, filter.attributes) {
+			if !filter.predicates.MatchRecord(rec) {
 				continue
 			}
 			results = append(results, rec)
@@ -236,8 +257,8 @@ func (s *Store) queryLogsInPartition(ctx context.Context, day string, filter log
 func runLogQuery(ctx context.Context, db *sql.DB, filter logFilterSpec, ftsSearch string, limit int) (*sql.Rows, error) {
 	fromClause, whereClause, args := buildLogFilterSQL(filter, ftsSearch)
 	querySQL := `SELECT l.id, l.ts_ns, l.project_id, l.level, l.severity, l.service, l.server_id, l.environment, l.release, l.trace_id, l.span_id, l.body, l.attrs_json ` + fromClause + whereClause + ` ORDER BY l.ts_ns DESC, l.id DESC`
-	// When filtering by JSON attributes in Go, scan beyond limit so we don't truncate early.
-	if len(filter.attributes) == 0 {
+	// When any predicate requires Go post-filtering, scan beyond limit so we don't truncate early.
+	if !filter.requiresGoPostFilter() {
 		querySQL += " LIMIT ?"
 		args = append(args, limit)
 	}
@@ -259,6 +280,10 @@ func quoteFTS5Query(raw string) string {
 }
 
 func scanLogRecord(rows *sql.Rows) (model.LogRecord, error) {
+	return scanLogRecordWithAttrsMode(rows, false)
+}
+
+func scanLogRecordWithAttrsMode(rows *sql.Rows, strictAttrs bool) (model.LogRecord, error) {
 	var (
 		rec       model.LogRecord
 		tsNS      int64
@@ -272,26 +297,19 @@ func scanLogRecord(rows *sql.Rows) (model.LogRecord, error) {
 		return model.LogRecord{}, err
 	}
 	rec.Timestamp = time.Unix(0, tsNS).UTC()
-	if attrsJSON != "" && attrsJSON != "{}" {
+	if strictAttrs {
+		attrs, parseErr := parseLogAttributesStrict(attrsJSON)
+		if parseErr != nil {
+			return model.LogRecord{}, fmt.Errorf("log id %d: %w", rec.ID, parseErr)
+		}
+		rec.Attributes = attrs
+	} else if attrsJSON != "" && attrsJSON != "{}" {
 		var attrs map[string]any
 		if err := json.Unmarshal([]byte(attrsJSON), &attrs); err == nil {
 			rec.Attributes = attrs
 		}
 	}
 	return rec, nil
-}
-
-func matchesLogAttributes(attrs map[string]any, filters map[string]string) bool {
-	if len(filters) == 0 {
-		return true
-	}
-	for key, expected := range filters {
-		val, ok := attrs[key]
-		if !ok || stringifyAttrValue(val) != expected {
-			return false
-		}
-	}
-	return true
 }
 
 // ListIssues returns fingerprinted issue groups from meta.db matching the query filters.

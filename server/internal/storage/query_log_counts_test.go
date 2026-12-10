@@ -895,7 +895,7 @@ func TestQueryLogCountsFilterParityWithQueryLogs(t *testing.T) {
 		})
 	}
 
-	// Explicit empty value on an indexed column in where strictly matches empty column values and never broadens.
+	// Explicit empty value on an indexed column in where fails closed and never broadens.
 	emptyServiceRes, err := store.QueryLogCounts(ctx, model.LogCountQuery{
 		Project: "1",
 		From:    from,
@@ -903,11 +903,9 @@ func TestQueryLogCountsFilterParityWithQueryLogs(t *testing.T) {
 		Step:    10 * time.Second,
 		Where:   map[string]string{"service": ""},
 	})
-	require.NoError(t, err)
-	assert.Equal(t, int64(1), emptyServiceRes.Total)
-	assert.Equal(t, []model.LogCountPoint{
-		{Timestamp: base.Add(40 * time.Second), Count: 1},
-	}, emptyServiceRes.Points)
+	require.Error(t, err)
+	assert.Nil(t, emptyServiceRes)
+	assert.Contains(t, err.Error(), "requires a non-empty value")
 }
 
 func TestQueryLogCountsFTSFailureReturnsError(t *testing.T) {
