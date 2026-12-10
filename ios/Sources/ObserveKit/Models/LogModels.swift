@@ -175,20 +175,56 @@ public struct LogPage: Sendable, Hashable {
     }
 }
 
-/// Domain-level query specification for `GET /v1/logs`.
+/// Domain-level query specification for `GET /v1/logs`, `GET /v1/logs/facets`, and `GET /v1/logs/tail`.
+///
+/// Legacy exact dimension/attribute initializer parameters (`service`, `serverID`, `environment`,
+/// `release`, `traceID`, `attributes`) are normalized into canonical ``LogPredicate`` equality
+/// predicates so existing callers remain source-compatible while sharing one deterministic
+/// predicate representation.
 public struct LogQuery: Sendable, Hashable {
     public let project: String?
     public let timeRange: TimeRange?
     public let search: String?
     public let levels: [LogLevel]
-    public let service: String?
-    public let serverID: String?
-    public let environment: String?
-    public let release: String?
-    public let traceID: String?
-    public let attributes: [String: String]
+    public let predicates: [LogPredicate]
     public let limit: Int?
     public let cursor: Int64?
+
+    /// Exact literal `service` equality filter when present in ``predicates``.
+    public var service: String? {
+        exactValue(for: .promoted(.service))
+    }
+
+    /// Exact literal `server_id` equality filter when present in ``predicates``.
+    public var serverID: String? {
+        exactValue(for: .promoted(.serverID))
+    }
+
+    /// Exact literal `environment` equality filter when present in ``predicates``.
+    public var environment: String? {
+        exactValue(for: .promoted(.environment))
+    }
+
+    /// Exact literal `release` equality filter when present in ``predicates``.
+    public var release: String? {
+        exactValue(for: .promoted(.release))
+    }
+
+    /// Exact literal `trace_id` equality filter when present in ``predicates``.
+    public var traceID: String? {
+        exactValue(for: .promoted(.traceID))
+    }
+
+    /// Exact literal structured attribute equality filters extracted from ``predicates``.
+    public var attributes: [String: String] {
+        var result: [String: String] = [:]
+        for predicate in predicates {
+            if case .attribute(let key) = predicate.field, predicate.operator == .equals, let value = predicate.value {
+                result[key] = value
+            }
+        }
+        return result
+    }
 
     public init(
         project: String? = nil,
@@ -201,6 +237,7 @@ public struct LogQuery: Sendable, Hashable {
         release: String? = nil,
         traceID: String? = nil,
         attributes: [String: String] = [:],
+        predicates: [LogPredicate] = [],
         limit: Int? = nil,
         cursor: Int64? = nil
     ) {
@@ -208,13 +245,68 @@ public struct LogQuery: Sendable, Hashable {
         self.timeRange = timeRange
         self.search = search
         self.levels = levels
-        self.service = service
-        self.serverID = serverID
-        self.environment = environment
-        self.release = release
-        self.traceID = traceID
-        self.attributes = attributes
+        self.predicates = Self.normalizePredicates(
+            legacy: LegacyExactFields(
+                service: service,
+                serverID: serverID,
+                environment: environment,
+                release: release,
+                traceID: traceID,
+                attributes: attributes
+            ),
+            explicitPredicates: predicates
+        )
         self.limit = limit
         self.cursor = cursor
+    }
+
+    private struct LegacyExactFields {
+        let service: String?
+        let serverID: String?
+        let environment: String?
+        let release: String?
+        let traceID: String?
+        let attributes: [String: String]
+    }
+
+    private func exactValue(for field: LogPredicateField) -> String? {
+        guard let predicate = predicates.first(where: { $0.field == field }), predicate.operator == .equals else {
+            return nil
+        }
+        return predicate.value
+    }
+
+    private static func normalizePredicates(
+        legacy: LegacyExactFields,
+        explicitPredicates: [LogPredicate]
+    ) -> [LogPredicate] {
+        var normalized: [LogPredicate] = []
+        normalized.reserveCapacity(explicitPredicates.count + legacy.attributes.count + 5)
+
+        func appendLegacyPromoted(_ field: LogPromotedField, value: String?) {
+            guard let trimmed = value?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else {
+                return
+            }
+            normalized.append(.equals(.promoted(field), trimmed))
+        }
+
+        appendLegacyPromoted(.service, value: legacy.service)
+        appendLegacyPromoted(.serverID, value: legacy.serverID)
+        appendLegacyPromoted(.environment, value: legacy.environment)
+        appendLegacyPromoted(.release, value: legacy.release)
+        appendLegacyPromoted(.traceID, value: legacy.traceID)
+
+        for key in legacy.attributes.keys.sorted() {
+            let trimmedKey = key.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmedKey.isEmpty, let value = legacy.attributes[key], !value.isEmpty else {
+                continue
+            }
+            normalized.append(.equals(.attribute(trimmedKey), value))
+        }
+
+        // Preserve duplicate or conflicting fields across legacy and explicit predicates so
+        // LogQueryEncoder.encodeValidated fails closed instead of silently dropping clauses.
+        normalized.append(contentsOf: explicitPredicates)
+        return normalized.sorted()
     }
 }

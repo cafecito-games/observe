@@ -178,6 +178,7 @@ public final class LiveLogService: LogService, Sendable {
     private let client: ObserveClient
     private let clock: ObserveClock
     private let logsCache: CoalescingTTLCache<LogQuery, LogPage>
+    private let facetsCache: CoalescingTTLCache<LogFacetQuery, LogFacetsResult>
 
     /// Configurable TTL (in seconds) for `GET /v1/logs` queries.
     public var logsTTL: TimeInterval {
@@ -185,19 +186,33 @@ public final class LiveLogService: LogService, Sendable {
         set { logsCache.ttl = newValue }
     }
 
+    /// Configurable TTL (in seconds) for `GET /v1/logs/facets` discovery queries.
+    public var logFacetsTTL: TimeInterval {
+        get { facetsCache.ttl }
+        set { facetsCache.ttl = newValue }
+    }
+
     public init(
         client: ObserveClient,
         logsTTL: TimeInterval = ObserveServiceCacheConfiguration.default.logsTTL,
+        logFacetsTTL: TimeInterval = ObserveServiceCacheConfiguration.default.logFacetsTTL,
         now: @escaping ObserveClock = { Date() }
     ) {
         self.client = client
         self.clock = now
         self.logsCache = CoalescingTTLCache(ttl: logsTTL, now: now)
+        self.facetsCache = CoalescingTTLCache(ttl: logFacetsTTL, now: now)
     }
 
     public func fetchLogs(_ query: LogQuery) async throws -> LogPage {
         try await logsCache.value(for: query) {
             try await self.client.fetchLogs(query, now: self.clock())
+        }
+    }
+
+    public func fetchLogFacets(_ query: LogFacetQuery) async throws -> LogFacetsResult {
+        try await facetsCache.value(for: query) {
+            try await self.client.fetchLogFacets(query, now: self.clock())
         }
     }
 
@@ -207,6 +222,7 @@ public final class LiveLogService: LogService, Sendable {
 
     public func invalidateCache() async {
         logsCache.invalidateAll()
+        facetsCache.invalidateAll()
     }
 }
 

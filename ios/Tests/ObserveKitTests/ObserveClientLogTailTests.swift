@@ -211,7 +211,7 @@ struct ObserveClientLogTailTests {
         let paginatedItems = try queryItems(from: paginatedPath)
         let tailItems = try queryItems(from: tailPath)
 
-        let expectedAttrs = ["env=prod", "region=eu", "url=https://x?a=b&c=d+1"]
+        let expectedAttrs = ["env=prod", "region=eu", #"url=https://x\?a=b&c=d+1"#]
         #expect(paginatedItems.filter { $0.name == "attr" }.map(\.value) == expectedAttrs)
         #expect(tailItems.filter { $0.name == "attr" }.map(\.value) == expectedAttrs)
         #expect(paginatedItems.allSatisfy { !$0.name.hasPrefix("attr.") })

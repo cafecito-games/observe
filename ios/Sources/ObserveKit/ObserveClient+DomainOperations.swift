@@ -75,9 +75,19 @@ extension ObserveClient {
         _ query: LogQuery = LogQuery(),
         now: Date = Date()
     ) async throws -> LogPage {
-        let wireQuery = Self.makeWireLogQuery(query, now: now)
+        let wireQuery = try LogQueryEncoder.makeQueryLogsInput(query, now: now)
         let dto = try await queryLogs(query: wireQuery)
         return try performMapping { try DomainMapper.mapLogPage(dto) }
+    }
+
+    /// Discovers contextual promoted and attribute log facets (`GET /v1/logs/facets`).
+    public func fetchLogFacets(
+        _ query: LogFacetQuery = LogFacetQuery(),
+        now: Date = Date()
+    ) async throws -> LogFacetsResult {
+        let wireQuery = try LogQueryEncoder.makeQueryLogFacetsInput(query, now: now)
+        let dto = try await queryLogFacets(query: wireQuery)
+        return try performMapping { try DomainMapper.mapLogFacets(dto) }
     }
 
     /// Returns a lazy cursor-paginated sequence of domain ``LogPage`` values from `GET /v1/logs`.
@@ -85,7 +95,10 @@ extension ObserveClient {
         for query: LogQuery = LogQuery(),
         now: Date = Date()
     ) -> ObserveLogPageSequence {
-        ObserveLogPageSequence(client: self, query: Self.makeWireLogQuery(query, now: now))
+        ObserveLogPageSequence(
+            client: self,
+            query: LogQueryEncoder.makeQueryLogsInputUnchecked(query, now: now)
+        )
     }
 
     /// Returns a lazy cursor-paginated sequence of domain ``LogRecord`` values from `GET /v1/logs`.
@@ -93,7 +106,10 @@ extension ObserveClient {
         for query: LogQuery = LogQuery(),
         now: Date = Date()
     ) -> ObserveLogRecordSequence {
-        ObserveLogRecordSequence(client: self, query: Self.makeWireLogQuery(query, now: now))
+        ObserveLogRecordSequence(
+            client: self,
+            query: LogQueryEncoder.makeQueryLogsInputUnchecked(query, now: now)
+        )
     }
 
     /// Lists fingerprinted error issue groups (`GET /v1/issues`).
@@ -304,29 +320,6 @@ extension ObserveClient {
         } catch {
             throw ObserveError.classify(error)
         }
-    }
-
-    private static func makeWireLogQuery(
-        _ query: LogQuery,
-        now: Date
-    ) -> Operations.queryLogs.Input.Query {
-        let window = query.timeRange?.queryParameters(now: now)
-        let levels = query.levels.isEmpty ? nil : query.levels.map(\.rawValue)
-        return Operations.queryLogs.Input.Query(
-            project: query.project,
-            from: window?.from,
-            to: window?.to,
-            q: query.search,
-            level: levels,
-            service: query.service,
-            server_id: query.serverID,
-            env: query.environment,
-            release: query.release,
-            trace_id: query.traceID,
-            attr: encodeKeyValuePairs(query.attributes),
-            limit: query.limit.map(Int64.init),
-            cursor: query.cursor
-        )
     }
 
     private static func encodeKeyValuePairs(_ pairs: [String: String]) -> [String]? {

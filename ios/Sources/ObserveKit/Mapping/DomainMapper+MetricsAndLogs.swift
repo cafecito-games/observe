@@ -139,4 +139,86 @@ extension DomainMapper {
             hasMore: dto.has_more
         )
     }
+
+    internal static func mapLogFacetValue(_ dto: Components.Schemas.LogFacetValue) throws -> LogFacetValue {
+        guard !dto.value.isEmpty else {
+            throw MappingError(
+                typeName: "LogFacetValue",
+                field: "value",
+                reason: "facet value must not be empty"
+            )
+        }
+        let count = try requireNonNegative(dto.count, typeName: "LogFacetValue", field: "count")
+        return LogFacetValue(value: dto.value, count: count)
+    }
+
+    internal static func mapLogFacetField(_ dto: Components.Schemas.LogFacetField) throws -> LogFacetField {
+        let key = try requireNonEmpty(dto.key, typeName: "LogFacetField", field: "key")
+        let matchingLogs = try requireNonNegative(
+            dto.matching_logs,
+            typeName: "LogFacetField",
+            field: "matching_logs"
+        )
+        let field: LogPredicateField
+        switch dto.kind {
+        case .promoted:
+            guard let promoted = LogPromotedField(rawValue: key) else {
+                throw MappingError(
+                    typeName: "LogFacetField",
+                    field: "key",
+                    reason: "unrecognized promoted log facet field '\(key)'"
+                )
+            }
+            field = .promoted(promoted)
+        case .attribute:
+            if let keyError = LogGlob.validateAttributeKey(key) {
+                throw MappingError(
+                    typeName: "LogFacetField",
+                    field: "key",
+                    reason: keyError.localizedDescription
+                )
+            }
+            field = .attribute(key)
+        }
+        let values = try dto.values.map(mapLogFacetValue)
+        return LogFacetField(
+            field: field,
+            matchingLogs: matchingLogs,
+            values: values,
+            valuesTruncated: dto.values_truncated
+        )
+    }
+
+    internal static func mapLogFacets(_ dto: Components.Schemas.LogFacetsResponse) throws -> LogFacetsResult {
+        guard dto.to >= dto.from else {
+            throw MappingError(
+                typeName: "LogFacetsResponse",
+                field: "to",
+                reason: "end timestamp must not precede start timestamp"
+            )
+        }
+        let matchingLogs = try requireNonNegative(
+            dto.matching_logs,
+            typeName: "LogFacetsResponse",
+            field: "matching_logs"
+        )
+        let mappedFields = try dto.fields.map(mapLogFacetField)
+        var seenFieldIDs: Set<String> = []
+        for mappedField in mappedFields {
+            guard seenFieldIDs.insert(mappedField.id).inserted else {
+                throw MappingError(
+                    typeName: "LogFacetsResponse",
+                    field: "fields",
+                    reason: "duplicate facet field '\(mappedField.id)'"
+                )
+            }
+        }
+        return LogFacetsResult(
+            from: dto.from,
+            to: dto.to,
+            matchingLogs: matchingLogs,
+            fields: mappedFields,
+            fieldsTruncated: dto.fields_truncated
+        )
+    }
 }

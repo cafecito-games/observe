@@ -12,16 +12,29 @@ public struct LogsTabPlaceholderView: View {
 
     public init(context: ObserveShellContext) {
         self.context = context
+        let savedFilterStore = Self.makeDurableSavedFilterStore()
         self._store = State(
             initialValue: LogTailStore(
                 logService: context.services.logs,
                 initialFilter: LogFilterState(timeRange: context.timeRange),
                 isScoped: false,
+                serverID: context.activeServer.id,
+                savedFilterStore: savedFilterStore,
                 onReenrollmentRequired: { error in
                     context.handleReenrollmentRequired(for: error)
                 }
             )
         )
+    }
+
+    private static func makeDurableSavedFilterStore() -> any SavedLogFilterStoring {
+        do {
+            return try SwiftDataSavedLogFilterStore.openSharedPersistent()
+        } catch {
+            return FailingSavedLogFilterStore(
+                message: "Unable to open durable saved log filters store: \(error.localizedDescription)"
+            )
+        }
     }
 
     public var body: some View {

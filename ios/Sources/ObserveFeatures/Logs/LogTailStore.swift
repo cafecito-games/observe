@@ -17,11 +17,13 @@ public final class LogTailStore {
 
     public static let defaultMaxBufferCount = 1_000
     public static let defaultPageSize = 100
+    public static let defaultFacetPreviewDebounce: Duration = .milliseconds(250)
 
     public let isScoped: Bool
     public let maxBufferCount: Int
     public let pageSize: Int
     public let reconnectPolicy: LogTailReconnectPolicy
+    public let facetPreviewDebounce: Duration
 
     public internal(set) var loadState: Loadable<[LogRecord]> = .idle
     public internal(set) var entries: [LogEntry] = []
@@ -37,9 +39,17 @@ public final class LogTailStore {
     public internal(set) var lastUpdatedAt: Date?
     public internal(set) var isVisible: Bool = false
     public internal(set) var isAppActive: Bool = true
+    public internal(set) var facetDiscovery: LogFacetDiscoveryState = LogFacetDiscoveryState()
+    public internal(set) var wildcardPreview: LogWildcardPreviewState = LogWildcardPreviewState()
+    public internal(set) var activeServerID: String?
+    public internal(set) var savedFilterRecords: [SavedLogFilterRecord] = []
+    public internal(set) var savedFiltersPersistenceError: String?
+    public internal(set) var savedFilterStatusMessage: String?
 
     @ObservationIgnored
     internal let logService: any LogService
+    @ObservationIgnored
+    internal let savedFilterStore: (any SavedLogFilterStoring)?
     @ObservationIgnored
     internal let sleep: SleepClosure
     @ObservationIgnored
@@ -56,6 +66,10 @@ public final class LogTailStore {
     @ObservationIgnored
     internal var sessionGeneration: UInt64 = 0
     @ObservationIgnored
+    internal var facetGeneration: UInt64 = 0
+    @ObservationIgnored
+    internal var wildcardPreviewGeneration: UInt64 = 0
+    @ObservationIgnored
     internal var isStarted: Bool = false
     @ObservationIgnored
     internal var isLifecycleManaged: Bool = false
@@ -67,39 +81,56 @@ public final class LogTailStore {
     internal var loadMoreTask: Task<Void, Never>?
     @ObservationIgnored
     internal var tailTask: Task<Void, Never>?
+    @ObservationIgnored
+    internal var facetDiscoveryTask: Task<Void, Never>?
+    @ObservationIgnored
+    internal var wildcardPreviewTask: Task<Void, Never>?
+    @ObservationIgnored
+    internal var lastRequestedFacetQuery: LogFacetQuery?
 
     public init(
         logService: any LogService,
         initialFilter: LogFilterState = LogFilterState(),
         isScoped: Bool = false,
+        serverID: String? = nil,
+        savedFilterStore: (any SavedLogFilterStoring)? = nil,
         maxBufferCount: Int = LogTailStore.defaultMaxBufferCount,
         pageSize: Int = LogTailStore.defaultPageSize,
         reconnectPolicy: LogTailReconnectPolicy = .default,
+        facetPreviewDebounce: Duration = LogTailStore.defaultFacetPreviewDebounce,
         sleep: @escaping SleepClosure = { duration in try await Task.sleep(for: duration) },
         now: @escaping ClockClosure = { Date() },
         randomUnit: @escaping RandomUnitClosure = { Double.random(in: 0...1) },
         onReenrollmentRequired: (@MainActor (ObserveError) -> Void)? = nil
     ) {
         self.logService = logService
-        self.filter = initialFilter
+        self.filter = initialFilter.normalized()
         self.isScoped = isScoped
+        self.activeServerID = isScoped ? nil : serverID
+        self.savedFilterStore = isScoped ? nil : savedFilterStore
         self.maxBufferCount = max(1, maxBufferCount)
         self.pageSize = max(1, pageSize)
         self.reconnectPolicy = reconnectPolicy
+        self.facetPreviewDebounce = facetPreviewDebounce
         self.sleep = sleep
         self.now = now
         self.randomUnit = randomUnit
         self.onReenrollmentRequired = onReenrollmentRequired
+
+        if !isScoped, savedFilterStore != nil, serverID != nil {
+            loadSavedFilters()
+        }
     }
 
     /// Creates a scoped store initialized strictly from `scope` without reading or modifying any
-    /// tab-level log filter state.
+    /// tab-level log filter state. Scoped stores never enable saved-filter persistence or recall.
     public convenience init(
         logService: any LogService,
         scope: LogScope,
         maxBufferCount: Int = LogTailStore.defaultMaxBufferCount,
         pageSize: Int = LogTailStore.defaultPageSize,
         reconnectPolicy: LogTailReconnectPolicy = .default,
+        facetPreviewDebounce: Duration = LogTailStore.defaultFacetPreviewDebounce,
         sleep: @escaping SleepClosure = { duration in try await Task.sleep(for: duration) },
         now: @escaping ClockClosure = { Date() },
         randomUnit: @escaping RandomUnitClosure = { Double.random(in: 0...1) },
@@ -109,9 +140,12 @@ public final class LogTailStore {
             logService: logService,
             initialFilter: LogFilterState(scope: scope),
             isScoped: true,
+            serverID: nil,
+            savedFilterStore: nil,
             maxBufferCount: maxBufferCount,
             pageSize: pageSize,
             reconnectPolicy: reconnectPolicy,
+            facetPreviewDebounce: facetPreviewDebounce,
             sleep: sleep,
             now: now,
             randomUnit: randomUnit,
@@ -123,6 +157,8 @@ public final class LogTailStore {
         loadTask?.cancel()
         loadMoreTask?.cancel()
         tailTask?.cancel()
+        facetDiscoveryTask?.cancel()
+        wildcardPreviewTask?.cancel()
     }
 
     // MARK: - Derived State
@@ -183,6 +219,7 @@ public final class LogTailStore {
         loadTask = nil
         loadMoreTask = nil
         tailTask = nil
+        cancelFacetDiscovery()
 
         isLoadingMoreHistory = false
         nextCursor = nil
@@ -248,7 +285,9 @@ public final class LogTailStore {
         streamState = .connecting
         startTailLoop(query: filter.toLogQuery(), generation: generation)
     }
+}
 
+extension LogTailStore {
     // MARK: - Pause, Resume, Jump-to-Live, and Expansion
 
     /// Pauses appending incoming SSE records to the visible list without dropping the SSE connection.

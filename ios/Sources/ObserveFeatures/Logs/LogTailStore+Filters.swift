@@ -5,101 +5,115 @@ import Foundation
 import ObserveKit
 
 extension LogTailStore {
-    public func applyQueryText(_ queryText: String) {
-        let normalized = queryText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard normalized != filter.queryText else {
+    /// Atomically replaces the canonical filter state, cancelling any stale history, tail, and
+    /// facet work, incrementing session generation once, resetting pagination, and executing at
+    /// most one history reload and one tail restart.
+    public func applyFilterDraft(_ draft: LogFilterState) {
+        let normalized = draft.normalized()
+        guard normalized != filter else {
+            cancelFacetDiscovery()
             return
         }
-        filter.queryText = normalized
+        filter = normalized
         reload()
+    }
+
+    /// Atomically inserts or replaces a single canonical predicate and triggers one reload.
+    public func upsertPredicate(_ predicate: LogPredicate) {
+        applyFilterDraft(filter.upsertingPredicate(predicate))
+    }
+
+    /// Atomically removes any predicate targeting `field` and triggers one reload.
+    public func removePredicate(for field: LogPredicateField) {
+        applyFilterDraft(filter.removingPredicate(for: field))
+    }
+
+    public func applyQueryText(_ queryText: String) {
+        var draft = filter
+        draft.queryText = queryText.trimmingCharacters(in: .whitespacesAndNewlines)
+        applyFilterDraft(draft)
     }
 
     public func toggleLevel(_ level: LogLevel) {
-        if filter.selectedLevels.contains(level) {
-            filter.selectedLevels.remove(level)
+        var draft = filter
+        if draft.selectedLevels.contains(level) {
+            draft.selectedLevels.remove(level)
         } else {
-            filter.selectedLevels.insert(level)
+            draft.selectedLevels.insert(level)
         }
-        reload()
+        applyFilterDraft(draft)
     }
 
     public func setService(_ service: String) {
-        let normalized = service.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard normalized != filter.service else {
-            return
-        }
-        filter.service = normalized
-        reload()
+        var draft = filter
+        draft.service = service
+        applyFilterDraft(draft)
     }
 
     public func setEnvironment(_ environment: String) {
-        let normalized = environment.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard normalized != filter.environment else {
-            return
-        }
-        filter.environment = normalized
-        reload()
+        var draft = filter
+        draft.environment = environment
+        applyFilterDraft(draft)
     }
 
     public func setAttribute(key: String, value: String) {
         let trimmedKey = key.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmedKey.isEmpty, filter.attributes[trimmedKey] != value else {
+        guard !trimmedKey.isEmpty, !value.isEmpty else {
             return
         }
-        filter.attributes[trimmedKey] = value
-        reload()
+        upsertPredicate(.equals(.attribute(trimmedKey), value))
     }
 
     public func toggleAttribute(key: String, value: String) {
         let trimmedKey = key.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmedKey.isEmpty else {
+        guard !trimmedKey.isEmpty, !value.isEmpty else {
             return
         }
-        if filter.attributes[trimmedKey] == value {
-            filter.attributes.removeValue(forKey: trimmedKey)
+        let field = LogPredicateField.attribute(trimmedKey)
+        if filter.predicate(for: field) == .equals(field, value) {
+            removePredicate(for: field)
         } else {
-            filter.attributes[trimmedKey] = value
+            upsertPredicate(.equals(field, value))
         }
-        reload()
     }
 
     public func removeAttribute(key: String) {
-        guard filter.attributes.removeValue(forKey: key) != nil else {
+        let trimmedKey = key.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedKey.isEmpty else {
             return
         }
-        reload()
+        removePredicate(for: .attribute(trimmedKey))
     }
 
     public func clearTraceFilter() {
         guard filter.traceID != nil else {
             return
         }
-        filter.traceID = nil
-        reload()
+        var draft = filter
+        draft.traceID = nil
+        applyFilterDraft(draft)
     }
 
     public func clearIssueFilter() {
         guard filter.issueGroupID != nil else {
             return
         }
-        filter.issueGroupID = nil
-        reload()
+        var draft = filter
+        draft.issueGroupID = nil
+        applyFilterDraft(draft)
     }
 
     public func setTimeRange(_ timeRange: TimeRange) {
         guard timeRange != filter.timeRange else {
             return
         }
-        filter.timeRange = timeRange
-        reload()
+        var draft = filter
+        draft.timeRange = timeRange
+        applyFilterDraft(draft)
     }
 
     public func clearAllFilters() {
         let resetFilter = LogFilterState(timeRange: filter.timeRange)
-        guard resetFilter != filter else {
-            return
-        }
-        filter = resetFilter
-        reload()
+        applyFilterDraft(resetFilter)
     }
 }

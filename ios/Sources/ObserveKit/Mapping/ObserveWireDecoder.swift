@@ -58,6 +58,10 @@ public enum ObserveWireDecoder: Sendable {
         try decodeAndMap(data, as: Components.Schemas.LogPage.self, transform: DomainMapper.mapLogPage)
     }
 
+    public static func decodeLogFacets(from data: Data) throws -> LogFacetsResult {
+        try decodeAndMap(data, as: Components.Schemas.LogFacetsResponse.self, transform: DomainMapper.mapLogFacets)
+    }
+
     public static func decodeIssues(from data: Data) throws -> [IssueGroup] {
         try decodeAndMap(data, as: Components.Schemas.IssueListResponse.self, transform: DomainMapper.mapIssues)
     }

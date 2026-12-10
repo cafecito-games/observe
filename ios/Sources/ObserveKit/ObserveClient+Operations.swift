@@ -140,6 +140,30 @@ extension ObserveClient {
         }
     }
 
+    internal func queryLogFacets(
+        query: Operations.queryLogFacets.Input.Query = Operations.queryLogFacets.Input.Query()
+    ) async throws -> Components.Schemas.LogFacetsResponse {
+        try await perform {
+            let output = try await self.generatedClient.queryLogFacets(query: query)
+            switch output {
+            case .ok(let response):
+                return try response.body.json
+            case .badRequest(let response):
+                throw Self.problemError(statusCode: 400, problem: try? response.body.application_problem_plus_json)
+            case .unauthorized(let response):
+                throw Self.problemError(statusCode: 401, problem: try? response.body.application_problem_plus_json)
+            case .forbidden(let response):
+                throw Self.problemError(statusCode: 403, problem: try? response.body.application_problem_plus_json)
+            case .unprocessableContent(let response):
+                throw Self.problemError(statusCode: 422, problem: try? response.body.application_problem_plus_json)
+            case .internalServerError(let response):
+                throw Self.problemError(statusCode: 500, problem: try? response.body.application_problem_plus_json)
+            case .undocumented(let statusCode, _):
+                throw ObserveError.fromHTTPStatus(statusCode)
+            }
+        }
+    }
+
     internal nonisolated func logPages(
         query: Operations.queryLogs.Input.Query = Operations.queryLogs.Input.Query()
     ) -> LogPageSequence {

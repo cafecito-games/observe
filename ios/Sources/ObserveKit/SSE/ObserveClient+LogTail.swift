@@ -34,16 +34,28 @@ extension ObserveClient {
         now: Date = Date(),
         bufferLimit: Int = ObserveClient.defaultTailBufferLimit
     ) -> AsyncThrowingStream<LogRecord, any Error> {
-        let context = TailStreamRequestContext(
-            pathAndQuery: LogTailQueryEncoder.pathAndQuery(for: query, now: now),
-            baseURL: self.baseURL,
-            tokenStore: self.tokenStore,
-            streamingTransport: self.streamingTransport,
-            nowProvider: self.nowProvider
-        )
         let resolvedBufferLimit = max(1, bufferLimit)
+        let pathResult = Result {
+            try LogTailQueryEncoder.validatedPathAndQuery(for: query, now: now)
+        }
 
         return AsyncThrowingStream(bufferingPolicy: .bufferingNewest(resolvedBufferLimit)) { continuation in
+            let pathAndQuery: String
+            switch pathResult {
+            case .success(let validatedPath):
+                pathAndQuery = validatedPath
+            case .failure(let error):
+                continuation.finish(throwing: ObserveError.classify(error))
+                return
+            }
+
+            let context = TailStreamRequestContext(
+                pathAndQuery: pathAndQuery,
+                baseURL: self.baseURL,
+                tokenStore: self.tokenStore,
+                streamingTransport: self.streamingTransport,
+                nowProvider: self.nowProvider
+            )
             let streamTask = Task {
                 do {
                     try await Self.runLogTailStream(context: context, continuation: continuation)

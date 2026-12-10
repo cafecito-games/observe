@@ -34,9 +34,18 @@ public struct LogsView: View {
                 .padding(.horizontal, ObserveSpacing.xl)
                 .padding(.top, ObserveSpacing.sm)
 
-            LogFilterBarView(store: store)
-                .padding(.horizontal, ObserveSpacing.xl)
-                .padding(.top, ObserveSpacing.md)
+            LogFilterBarView(
+                store: store,
+                serverURL: context.activeServer.baseURL,
+                onReenroll: { error in context.handleReenrollmentRequired(for: error) },
+                onRecalledSavedFilter: {
+                    if !store.isScoped {
+                        context.setTimeRange(store.activeTimeRange)
+                    }
+                }
+            )
+            .padding(.horizontal, ObserveSpacing.xl)
+            .padding(.top, ObserveSpacing.md)
 
             LogStreamStatusBannerView(
                 store: store,
@@ -83,6 +92,11 @@ public struct LogsView: View {
         .onChange(of: context.timeRange) { _, newRange in
             if !store.isScoped {
                 store.setTimeRange(newRange)
+            }
+        }
+        .onChange(of: context.activeServer.id) { _, newServerID in
+            if !store.isScoped {
+                store.switchServer(serverID: newServerID)
             }
         }
     }
