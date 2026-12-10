@@ -34,6 +34,9 @@ public struct DashboardNavigationActions {
     }
 
     /// Convenience factory wiring every navigation hook directly into `AppRouter`.
+    ///
+    /// Metric widget drill-downs route through ``AppRouter/openDashboardMetricQuery`` so Back
+    /// returns to the originating dashboard rather than the standalone **Metrics** root.
     public init(
         router: AppRouter,
         openExternalURL: (@MainActor (URL) -> Void)? = nil
@@ -49,7 +52,7 @@ public struct DashboardNavigationActions {
                 router.openScopedLogs(scope)
             },
             openMetricsQuery: { metricName, timeRange in
-                router.openMetricsQuery(metricName: metricName, timeRange: timeRange)
+                router.openDashboardMetricQuery(metricName: metricName, timeRange: timeRange)
             },
             openTrace: { traceID, timeRange in
                 router.openTrace(traceID: traceID, timeRange: timeRange)

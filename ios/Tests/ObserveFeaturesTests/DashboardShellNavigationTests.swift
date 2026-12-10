@@ -295,3 +295,91 @@ struct DashboardShellNavigationTests {
         _ = registry.makeDashboardViewer(.builtInOnCall, context)
     }
 }
+
+extension DashboardShellNavigationTests {
+    @Test("Regular and compact metric drill-down returns to originating board and preserves viewer state")
+    @MainActor
+    func metricWidgetDrilldownReturnsToOriginatingBoardAndPreservesState() throws {
+        let harness = try ShellTestHarness()
+        defer { harness.cleanup() }
+        _ = try harness.enrollServer(
+            displayName: "prod",
+            url: ShellTestHarness.prodURL,
+            token: "obs_dev_prod_token_1111111111",
+            fingerprintHex: EnrollmentTestFixtures.prodFingerprintHex
+        )
+
+        let shellStore = harness.makeShellStore()
+        let context = try #require(shellStore.makeShellContext())
+        let router = context.router
+        let actions = DashboardNavigationActions(router: router)
+        let checkoutID = DashboardCatalogID(source: .published, stableID: "checkout-health")
+
+        router.reconcileDashboardNavigation(from: nil, to: .regularSplitView)
+        router.applySidebarSelection(.dashboard(checkoutID))
+        let boardStore = context.dashboardSession.boardStore(for: checkoutID)
+        boardStore.setRangeOverride(.last6Hours)
+        boardStore.setSelectedVariable("staging", for: "env")
+        boardStore.setSectionExpanded(false, for: "deep-dive")
+
+        // Regular drill-down with repeated tap deduplication.
+        actions.openMetricsQuery?("api.latency_ms", .last6Hours)
+        actions.openMetricsQuery?("api.latency_ms", .last6Hours)
+        #expect(router.selectedTab == .dashboards && router.selectedDashboardID == checkoutID)
+        #expect(router.dashboardsPath == [.metricQuery(metricName: "api.latency_ms", timeRange: .last6Hours)])
+        #expect(router.metricsPath.isEmpty)
+
+        // Regular -> Compact preserves board below metric query, and one Back returns to that board.
+        router.reconcileDashboardNavigation(from: .regularSplitView, to: .compactTabs)
+        router.reconcileDashboardNavigation(from: .regularSplitView, to: .compactTabs)
+        #expect(
+            router.dashboardsPath == [
+                .board(checkoutID),
+                .metricQuery(metricName: "api.latency_ms", timeRange: .last6Hours),
+            ]
+        )
+        router.dashboardsPath.removeLast()
+        #expect(router.dashboardsPath == [.board(checkoutID)] && router.selectedDashboardID == checkoutID)
+
+        // Compact drill-down -> Regular -> Back returns to checkout board with intact store state.
+        actions.openMetricsQuery?("api.latency_ms", .last6Hours)
+        actions.openMetricsQuery?("api.latency_ms", .last6Hours)
+        router.reconcileDashboardNavigation(from: .compactTabs, to: .regularSplitView)
+        #expect(router.dashboardsPath == [.metricQuery(metricName: "api.latency_ms", timeRange: .last6Hours)])
+        router.dashboardsPath.removeLast()
+        #expect(router.dashboardsPath.isEmpty && router.selectedDashboardID == checkoutID)
+        #expect(context.dashboardSession.boardStore(for: checkoutID) === boardStore)
+        #expect(boardStore.viewerState.rangeOverride == .last6Hours)
+        #expect(boardStore.viewerState.selectedVariables["env"] == "staging")
+        #expect(boardStore.viewerState.sectionExpansionOverrides["deep-dive"] == false)
+    }
+
+    @Test("Sidebar board switch, Metrics-tab query Back, and session reset keep origin routes isolated")
+    @MainActor
+    func metricDrilldownBoardSwitchMetricsTabAndResetBehavior() throws {
+        let router = AppRouter()
+        let actions = DashboardNavigationActions(router: router)
+        let checkoutID = DashboardCatalogID(source: .published, stableID: "checkout-health")
+        let infraID = DashboardCatalogID(source: .local, stableID: "local-infra")
+
+        router.applySidebarSelection(.dashboard(checkoutID))
+        actions.openMetricsQuery?("api.latency_ms", .last6Hours)
+        router.applySidebarSelection(.dashboard(infraID))
+        #expect(router.selectedDashboardID == infraID && router.dashboardsPath.isEmpty)
+
+        // Direct Metrics-tab navigation continues to use metricsPath and return to Metrics root on Back.
+        router.openMetricsQuery(metricName: "api.latency_ms", timeRange: .last6Hours)
+        #expect(router.selectedTab == .metrics)
+        #expect(router.metricsPath == [.query(metricName: "api.latency_ms", timeRange: .last6Hours)])
+        #expect(router.dashboardsPath.isEmpty)
+        router.metricsPath.removeLast()
+        #expect(router.selectedTab == .metrics && router.metricsPath.isEmpty)
+
+        // Server reset clears both dashboard-origin and standalone metrics routes.
+        actions.openMetricsQuery?("api.latency_ms", .last6Hours)
+        router.openMetricsQuery(metricName: "cpu.load", timeRange: .last1Hour)
+        router.resetAllStacks()
+        #expect(router.dashboardsPath.isEmpty && router.metricsPath.isEmpty)
+        #expect(router.selectedDashboardID == .builtInOnCall)
+    }
+}
