@@ -5,6 +5,7 @@ package promscrape
 
 import (
 	"context"
+	"errors"
 	"go/parser"
 	"go/token"
 	"net"
@@ -357,12 +358,6 @@ func TestExporterRestartResetAndRecoveryAfterDowntime(t *testing.T) {
 }
 
 func TestFailureModesPublishNothingAndLeaveTrackerUntouched(t *testing.T) {
-	// Allocate and immediately close a local port for deterministic connection refused.
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	require.NoError(t, err)
-	closedAddr := ln.Addr().String()
-	require.NoError(t, ln.Close())
-
 	// Server that hijacks and closes mid-body with mismatched Content-Length.
 	hijackTruncated := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		hj, ok := w.(http.Hijacker)
@@ -414,6 +409,15 @@ func TestFailureModesPublishNothingAndLeaveTrackerUntouched(t *testing.T) {
 		return s
 	}
 
+	errConnRefused := errors.New("connection refused")
+	connRefusedClient := &http.Client{
+		Transport: &http.Transport{
+			DialContext: func(_ context.Context, network, _ string) (net.Conn, error) {
+				return nil, &net.OpError{Op: "dial", Net: network, Err: errConnRefused}
+			},
+		},
+	}
+
 	dnsFailClient := &http.Client{
 		Transport: &http.Transport{
 			DialContext: func(_ context.Context, _, addr string) (net.Conn, error) {
@@ -445,8 +449,10 @@ func TestFailureModesPublishNothingAndLeaveTrackerUntouched(t *testing.T) {
 		wantErr      error
 	}{
 		{
-			name: "connection refused",
-			url:  "http://" + closedAddr + "/metrics",
+			name:    "connection refused",
+			url:     "http://127.0.0.1:1/metrics",
+			client:  connRefusedClient,
+			wantErr: errConnRefused,
 		},
 		{
 			name:   "DNS failure",
