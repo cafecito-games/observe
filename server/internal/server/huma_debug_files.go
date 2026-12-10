@@ -338,6 +338,13 @@ func requireDebugFileUploadProject(ctx context.Context, projectID string) error 
 	return huma.Error403Forbidden(fmt.Sprintf("debug file upload credential is not authorized for project %q", projectID))
 }
 
+func requireDebugFileUploadOwnership(ctx context.Context, projectID string) error {
+	if debugFileUploadProjectAllowed(ctx, projectID) {
+		return nil
+	}
+	return huma.Error403Forbidden("debug file upload credential is not authorized for this debug file")
+}
+
 func (s *Server) humaListDebugFiles(ctx context.Context, input *listDebugFilesInput) (*debugFileListOutput, error) {
 	if s == nil || s.difstore == nil {
 		return nil, huma.Error500InternalServerError("debug file store is unavailable")
@@ -461,7 +468,7 @@ func (s *Server) humaPresignPutDebugFile(ctx context.Context, input *presignDebu
 		}
 		return nil, huma.Error500InternalServerError(err.Error())
 	}
-	if err := requireDebugFileUploadProject(ctx, record.ProjectID); err != nil {
+	if err := requireDebugFileUploadOwnership(ctx, record.ProjectID); err != nil {
 		return nil, err
 	}
 	if s.archiver == nil {
@@ -497,7 +504,7 @@ func (s *Server) humaConfirmDebugFileArchive(ctx context.Context, input *confirm
 		}
 		return nil, huma.Error500InternalServerError(err.Error())
 	}
-	if err := requireDebugFileUploadProject(ctx, record.ProjectID); err != nil {
+	if err := requireDebugFileUploadOwnership(ctx, record.ProjectID); err != nil {
 		return nil, err
 	}
 	if s.archiver == nil {

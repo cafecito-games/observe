@@ -618,6 +618,100 @@ func TestDifsUploadUsesDedicatedTokenWithoutLeakingItToReads(t *testing.T) {
 	assert.Contains(t, stderr, envObserveDIFUploadToken)
 }
 
+func TestDifsListDoesNotFallbackToDefaultProfileOnExplicitURLAndExplainsUploadToken(t *testing.T) {
+	t.Setenv(envObserveURL, "")
+	t.Setenv(envObserveToken, "")
+	t.Setenv(envObserveAdminToken, "")
+	t.Setenv(envObserveProfile, "")
+	t.Setenv(envObserveDIFUploadToken, "")
+
+	const (
+		queryToken  = "profile-query-token"
+		uploadToken = "project-4-upload-key"
+	)
+
+	var requestCount atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requestCount.Add(1)
+		if r.Header.Get("Authorization") != "Bearer "+queryToken {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"debug_files": []client.DebugFile{
+				{DebugID: "6ba96d20-0bc8-3fb3-827e-0d3a0efbb23d", ProjectID: "3", ObjectName: "difprobe2", ObjectKind: "macho", Arch: "arm64"},
+				{DebugID: "f48275b0-d672-3ca8-81d9-70c5cb1da8de", ProjectID: "4", ObjectName: "difprobe", ObjectKind: "macho", Arch: "arm64"},
+			},
+		})
+	}))
+	defer srv.Close()
+
+	configPath := filepath.Join(t.TempDir(), "config.yaml")
+	t.Setenv(envObserveConfigFile, configPath)
+	require.NoError(t, writeConnectionConfig(configPath, connectionConfig{
+		DefaultProfile: "default",
+		Profiles: map[string]connectionProfile{
+			"default": {
+				URL:   srv.URL,
+				Token: queryToken,
+			},
+		},
+	}))
+
+	// Issue #300 reproducer: OBSERVE_DIF_UPLOAD_TOKEN + explicit --url with a saved default profile.
+	// Must fail locally with zero HTTP requests and explain that OBSERVE_DIF_UPLOAD_TOKEN is upload-only.
+	t.Setenv(envObserveDIFUploadToken, uploadToken)
+	code, stdout, stderr := execDifsCLI(t, "", nil,
+		"difs", "list",
+		"--url", srv.URL,
+	)
+	assert.Equal(t, exitCodeUsage, code)
+	assert.Empty(t, stdout)
+	assert.Contains(t, stderr, envObserveDIFUploadToken)
+	assert.Contains(t, stderr, "upload-only")
+	assert.Contains(t, stderr, envObserveToken)
+	assert.Zero(t, requestCount.Load(), "must not send any HTTP request when only OBSERVE_DIF_UPLOAD_TOKEN is set with explicit --url")
+
+	// Same guard applies to difs rebuild with explicit --url and OBSERVE_DIF_UPLOAD_TOKEN.
+	code, stdout, stderr = execDifsCLI(t, "", nil,
+		"difs", "rebuild",
+		"f48275b0-d672-3ca8-81d9-70c5cb1da8de",
+		"--url", srv.URL,
+	)
+	assert.Equal(t, exitCodeUsage, code)
+	assert.Empty(t, stdout)
+	assert.Contains(t, stderr, envObserveDIFUploadToken)
+	assert.Contains(t, stderr, "upload-only")
+	assert.Zero(t, requestCount.Load())
+
+	// Explicit --url without OBSERVE_DIF_UPLOAD_TOKEN still refuses without leaking default profile token.
+	t.Setenv(envObserveDIFUploadToken, "")
+	code, stdout, stderr = execDifsCLI(t, "", nil,
+		"difs", "list",
+		"--url", srv.URL,
+	)
+	assert.Equal(t, exitCodeUsage, code)
+	assert.Empty(t, stdout)
+	assert.Contains(t, stderr, envObserveToken)
+	assert.NotContains(t, stderr, envObserveDIFUploadToken)
+	assert.Zero(t, requestCount.Load())
+
+	// Without --url, a saved default profile still works for `observe difs list` even when
+	// OBSERVE_DIF_UPLOAD_TOKEN happens to be exported in the operator's shell environment.
+	t.Setenv(envObserveDIFUploadToken, uploadToken)
+	code, stdout, stderr = execDifsCLI(t, "", nil,
+		"difs", "list",
+		"--json",
+	)
+	require.Equal(t, exitCodeOK, code, "stderr=%s", stderr)
+	assert.Empty(t, stderr)
+	assert.Equal(t, int32(1), requestCount.Load())
+	var listed []client.DebugFile
+	require.NoError(t, json.Unmarshal([]byte(stdout), &listed))
+	require.Len(t, listed, 2)
+}
+
 func TestDifsUploadFailClosedMatrix(t *testing.T) {
 	const token = "difs-fail-closed-token"
 

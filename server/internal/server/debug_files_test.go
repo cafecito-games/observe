@@ -198,6 +198,10 @@ func TestDebugFileUploadRoutesAvailableOnIngestListener(t *testing.T) {
 			if auth.status == http.StatusNotImplemented {
 				assert.Contains(t, rec.Body.String(), "storage.archive.enabled", endpoint.path)
 			}
+			if auth.status == http.StatusForbidden {
+				assert.Contains(t, rec.Body.String(), "not authorized for this debug file", endpoint.path)
+				assert.NotContains(t, rec.Body.String(), `project "1"`, endpoint.path)
+			}
 		}
 	}
 
@@ -436,19 +440,47 @@ func TestDebugFileUploadKeysAreWriteOnlyAndProjectScoped(t *testing.T) {
 			}
 			handler.ServeHTTP(rec, req)
 			assert.Equal(t, auth.status, rec.Code, "%s with scoped credential", endpoint.path)
+			if auth.status == http.StatusForbidden {
+				assert.Contains(t, rec.Body.String(), "not authorized for this debug file", "%s must use generic ownership refusal", endpoint.path)
+				assert.NotContains(t, rec.Body.String(), `project "1"`, "%s must not leak owning project ID", endpoint.path)
+				assert.NotContains(t, rec.Body.String(), "game-client", "%s must not leak owning project slug", endpoint.path)
+			}
 		}
 	}
 
-	// Upload credentials do not grant reads, rebuild presigns, or administrative writes.
-	for _, request := range []*http.Request{
-		httptest.NewRequest(http.MethodGet, "/v1/debug-files", nil),
-		httptest.NewRequest(http.MethodPost, "/v1/debug-files/"+debugID+"/archive/presign-get", nil),
-		httptest.NewRequest(http.MethodGet, "/v1/devices", nil),
+	// Seed a second project's debug file so multi-project inventory exists on the server.
+	otherIDBytes := [16]byte{0xc1, 0xc2, 0xc3, 0xc4, 0xc5, 0xc6, 0xc7, 0xc8, 0xc9, 0xca, 0xcb, 0xcc, 0xcd, 0xce, 0xcf, 0xd0}
+	otherID, otherSymcache := buildTestSymcache(t, otherIDBytes)
+	otherParams := url.Values{
+		"project":         {"game-server"},
+		"object_name":     {"game-server.dSYM"},
+		"original_sha256": {"eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"},
+		"original_size":   {"4096"},
+	}
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, uploadSymcacheRequest(otherID, otherParams, bytes.NewReader(otherSymcache), adminToken))
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+
+	// Upload credentials do not grant reads (unfiltered or filtered by any project),
+	// rebuild presigns, or administrative writes.
+	for _, tc := range []struct {
+		request    *http.Request
+		wantStatus int
+	}{
+		{httptest.NewRequest(http.MethodGet, "/v1/debug-files", nil), http.StatusUnauthorized},
+		{httptest.NewRequest(http.MethodGet, "/v1/debug-files?project=1", nil), http.StatusUnauthorized},
+		{httptest.NewRequest(http.MethodGet, "/v1/debug-files?project=game-client", nil), http.StatusUnauthorized},
+		{httptest.NewRequest(http.MethodGet, "/v1/debug-files?project=2", nil), http.StatusUnauthorized},
+		{httptest.NewRequest(http.MethodGet, "/v1/debug-files?project=game-server", nil), http.StatusUnauthorized},
+		{httptest.NewRequest(http.MethodPost, "/v1/debug-files/"+debugID+"/archive/presign-get", nil), http.StatusUnauthorized},
+		{httptest.NewRequest(http.MethodGet, "/v1/devices", nil), http.StatusForbidden},
 	} {
-		request.Header.Set("Authorization", "Bearer "+clientUpload)
+		tc.request.Header.Set("Authorization", "Bearer "+clientUpload)
 		rec = httptest.NewRecorder()
-		handler.ServeHTTP(rec, request)
-		assert.Contains(t, []int{http.StatusUnauthorized, http.StatusForbidden}, rec.Code, request.URL.Path)
+		handler.ServeHTTP(rec, tc.request)
+		assert.Equal(t, tc.wantStatus, rec.Code, tc.request.URL.String())
+		assert.NotContains(t, rec.Body.String(), otherID, tc.request.URL.String())
+		assert.NotContains(t, rec.Body.String(), debugID, tc.request.URL.String())
 	}
 
 	// Existing debug IDs are authorized against their authoritative stored project,
