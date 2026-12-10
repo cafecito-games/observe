@@ -315,6 +315,15 @@ extension DashboardHistogramPresentationTests {
             0.14, from: ulpBoundaryBuckets, totalCount: 100, minValue: 0, maxValue: 20
         )
         #expect(abs((p14 ?? -1) - 10.0) < 1e-9)
+
+        let wideFollowingInterval = [
+            MetricDistributionBucket(lower: 0, upper: 0, count: 1),
+            MetricDistributionBucket(lower: 0, upper: 1e15, count: 1),
+        ]
+        let slightlyAbovePoint = HistogramWidgetPresentationBuilder.estimateQuantile(
+            0.50000000000025, from: wideFollowingInterval, totalCount: 2, minValue: 0, maxValue: 1e15
+        )
+        #expect(abs((slightlyAbovePoint ?? -1) - 500.0) < 1.0)
     }
 
     private func makeHistogramWidget(

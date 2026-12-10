@@ -199,7 +199,7 @@ extension HistogramWidgetPresentationBuilder {
         maxValue: Double
     ) -> Double {
         let normalized = decomposeDistributionBuckets(buckets)
-        let boundaryTolerance = max(1e-12, targetRank.ulp * 4)
+        let boundaryTolerance = targetRank.ulp * 4
         var sweep = QuantileSweepState(intervals: normalized.intervals)
 
         for index in normalized.coordinates.indices {
