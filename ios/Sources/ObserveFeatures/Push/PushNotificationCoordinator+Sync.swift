@@ -269,14 +269,13 @@ extension PushNotificationCoordinator {
 
     private func handlePushServiceError(_ error: any Error, serverID: String) {
         let observeError = Self.normalizeError(error)
-        if observeError.requiresReenrollment {
-            onReenrollmentRequired?(serverID, observeError)
-            return
-        }
         if case .cancelled = observeError {
             return
         }
         lastErrorMessage = observeError.localizedDescription
+        if observeError.requiresReenrollment {
+            onReenrollmentRequired?(serverID, observeError)
+        }
     }
 
     private static func normalizeError(_ error: any Error) -> ObserveError {

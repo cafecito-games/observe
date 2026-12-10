@@ -115,4 +115,65 @@ struct ObserveAppShellAuthVerificationTests {
         #expect(store.activeServer?.id == prodID)
         #expect(try harness.profileStore.loadCredentials(forProfileID: prodID) != nil)
     }
+
+    @Test("HTTP 403 on push registration records an error without revoking the enrolled server")
+    @MainActor
+    func forbiddenPushRegistrationDoesNotRevokeProfile() async throws {
+        let harness = try PushShellHarness(initialAuthorizationStatus: .authorized)
+        defer { harness.cleanup() }
+
+        let prodID = try harness.enrollServer(
+            displayName: "prod",
+            url: ShellTestHarness.prodURL,
+            token: "obs_dev_prod_token_1111111111",
+            fingerprintHex: EnrollmentTestFixtures.prodFingerprintHex
+        )
+
+        let store = harness.makeShellStore()
+        let prodSession = try #require(harness.sessionFactory.recordedSessions.last)
+        prodSession.fakes.push.setRegisterResponse(
+            .failure(.unauthorized(statusCode: 403, message: "forbidden: missing required device grant"))
+        )
+
+        await store.pushCoordinator.handleDeviceToken(Data([0xAA, 0xBB, 0xCC, 0xDD]))
+
+        #expect(store.rootRoute == .mainShell(activeServerID: prodID))
+        #expect(store.activeServer?.id == prodID)
+        #expect(!store.pushCoordinator.isRegisteredOnActiveServer)
+        #expect(store.pushCoordinator.lastErrorMessage?.localizedCaseInsensitiveContains("forbidden") == true)
+        #expect(prodSession.fakes.system.fetchProjectsCallCount == 0)
+    }
+
+    @Test("Spurious push 401 records registration diagnostic when baseline GET /v1/projects auth succeeds")
+    @MainActor
+    func spuriousPushUnauthorizedPreservesProfileAndRecordsDiagnostic() async throws {
+        let harness = try PushShellHarness(initialAuthorizationStatus: .authorized)
+        defer { harness.cleanup() }
+
+        let prodID = try harness.enrollServer(
+            displayName: "prod",
+            url: ShellTestHarness.prodURL,
+            token: "static-query-token",
+            fingerprintHex: EnrollmentTestFixtures.prodFingerprintHex
+        )
+
+        let store = harness.makeShellStore()
+        let prodSession = try #require(harness.sessionFactory.recordedSessions.last)
+        prodSession.fakes.push.setRegisterResponse(
+            .failure(.unauthorized(statusCode: 401, message: "device token required"))
+        )
+        prodSession.fakes.system.setProjectsResponse(.success([]))
+
+        await store.pushCoordinator.handleDeviceToken(Data([0x11, 0x22, 0x33, 0x44]))
+        await Task.yield()
+        await Task.yield()
+
+        #expect(store.rootRoute == .mainShell(activeServerID: prodID))
+        #expect(store.activeServer?.id == prodID)
+        #expect(!store.pushCoordinator.isRegisteredOnActiveServer)
+        #expect(
+            store.pushCoordinator.lastErrorMessage?.localizedCaseInsensitiveContains("device token required") == true
+        )
+        #expect(prodSession.fakes.system.fetchProjectsCallCount == 1)
+    }
 }
