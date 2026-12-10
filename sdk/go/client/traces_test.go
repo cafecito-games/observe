@@ -267,11 +267,20 @@ func TestClientQueryTracesFailClosedOnMalformedOrOverflowingResponses(t *testing
 		{name: "null json", body: `null`},
 		{name: "missing traces array", body: `{"has_more":false}`},
 		{name: "null traces array", body: `{"traces":null,"has_more":false}`},
+		{name: "missing has_more", body: `{"traces":[]}`},
+		{name: "null has_more", body: `{"traces":[],"has_more":null}`},
+		{name: "unknown top-level field", body: `{"traces":[],"has_more":false,"unexpected":true}`},
+		{name: "unknown nested summary field", body: `{"traces":[{"trace_id":"abc","name":"x","started_at":"2026-12-10T00:00:00Z","last_activity_at":"2026-12-10T00:00:01Z","duration_ms":1,"services":[],"span_count":1,"transaction_count":1,"error_count":0,"extra":1}],"has_more":false}`},
+		{name: "missing required summary name", body: `{"traces":[{"trace_id":"abc","started_at":"2026-12-10T00:00:00Z","last_activity_at":"2026-12-10T00:00:01Z","duration_ms":1,"services":[],"span_count":1,"transaction_count":1,"error_count":0}],"has_more":false}`},
+		{name: "missing required summary started_at", body: `{"traces":[{"trace_id":"abc","name":"x","last_activity_at":"2026-12-10T00:00:01Z","duration_ms":1,"services":[],"span_count":1,"transaction_count":1,"error_count":0}],"has_more":false}`},
+		{name: "missing required summary error_count", body: `{"traces":[{"trace_id":"abc","name":"x","started_at":"2026-12-10T00:00:00Z","last_activity_at":"2026-12-10T00:00:01Z","duration_ms":1,"services":[],"span_count":1,"transaction_count":1}],"has_more":false}`},
+		{name: "null summary element", body: `{"traces":[null],"has_more":false}`},
+		{name: "null service element", body: `{"traces":[{"trace_id":"abc","name":"x","started_at":"2026-12-10T00:00:00Z","last_activity_at":"2026-12-10T00:00:01Z","duration_ms":1,"services":[null],"span_count":1,"transaction_count":1,"error_count":0}],"has_more":false}`},
 		{name: "trailing tokens", body: `{"traces":[],"has_more":false}{}`},
 		{name: "has_more without next_cursor", body: `{"traces":[],"has_more":true}`},
-		{name: "null services array", body: `{"traces":[{"trace_id":"abc","name":"x","duration_ms":1,"services":null}],"has_more":false}`},
-		{name: "negative error count", body: `{"traces":[{"trace_id":"abc","name":"x","duration_ms":1,"services":[],"error_count":-1}],"has_more":false}`},
-		{name: "overflowing count", body: `{"traces":[{"trace_id":"abc","name":"x","duration_ms":1,"services":[],"span_count":99999999999999999999999}],"has_more":false}`},
+		{name: "null services array", body: `{"traces":[{"trace_id":"abc","name":"x","started_at":"2026-12-10T00:00:00Z","last_activity_at":"2026-12-10T00:00:01Z","duration_ms":1,"services":null,"span_count":1,"transaction_count":1,"error_count":0}],"has_more":false}`},
+		{name: "negative error count", body: `{"traces":[{"trace_id":"abc","name":"x","started_at":"2026-12-10T00:00:00Z","last_activity_at":"2026-12-10T00:00:01Z","duration_ms":1,"services":[],"span_count":1,"transaction_count":1,"error_count":-1}],"has_more":false}`},
+		{name: "overflowing count", body: `{"traces":[{"trace_id":"abc","name":"x","started_at":"2026-12-10T00:00:00Z","last_activity_at":"2026-12-10T00:00:01Z","duration_ms":1,"services":[],"span_count":99999999999999999999999,"transaction_count":1,"error_count":0}],"has_more":false}`},
 	}
 
 	for _, testCase := range badTracePayloads {
@@ -293,13 +302,19 @@ func TestClientQueryTracesFailClosedOnMalformedOrOverflowingResponses(t *testing
 		body string
 	}{
 		{name: "null json", body: `null`},
-		{name: "missing fields array", body: `{"matching_traces":0}`},
-		{name: "null fields array", body: `{"matching_traces":0,"fields":null}`},
-		{name: "negative matching_traces", body: `{"matching_traces":-1,"fields":[]}`},
-		{name: "unknown field kind", body: `{"matching_traces":1,"fields":[{"key":"service","kind":"invalid","matching_traces":1,"values":[]}]}`},
-		{name: "null values array", body: `{"matching_traces":1,"fields":[{"key":"service","kind":"promoted","matching_traces":1,"values":null}]}`},
-		{name: "negative value count", body: `{"matching_traces":1,"fields":[{"key":"service","kind":"promoted","matching_traces":1,"values":[{"value":"a","count":-1}]}]}`},
-		{name: "overflowing matching_traces", body: `{"matching_traces":999999999999999999999999,"fields":[]}`},
+		{name: "missing fields array", body: `{"from":"2026-12-10T00:00:00Z","to":"2026-12-10T01:00:00Z","matching_traces":0,"fields_truncated":false}`},
+		{name: "null fields array", body: `{"from":"2026-12-10T00:00:00Z","to":"2026-12-10T01:00:00Z","matching_traces":0,"fields":null,"fields_truncated":false}`},
+		{name: "missing required top-level scalars", body: `{"fields":[]}`},
+		{name: "missing fields_truncated", body: `{"from":"2026-12-10T00:00:00Z","to":"2026-12-10T01:00:00Z","matching_traces":0,"fields":[]}`},
+		{name: "unknown top-level field", body: `{"from":"2026-12-10T00:00:00Z","to":"2026-12-10T01:00:00Z","matching_traces":0,"fields":[],"fields_truncated":false,"unexpected":1}`},
+		{name: "unknown nested facet field", body: `{"from":"2026-12-10T00:00:00Z","to":"2026-12-10T01:00:00Z","matching_traces":1,"fields":[{"key":"service","kind":"promoted","matching_traces":1,"values":[],"values_truncated":false,"extra":1}],"fields_truncated":false}`},
+		{name: "missing values_truncated", body: `{"from":"2026-12-10T00:00:00Z","to":"2026-12-10T01:00:00Z","matching_traces":1,"fields":[{"key":"service","kind":"promoted","matching_traces":1,"values":[]}],"fields_truncated":false}`},
+		{name: "missing facet value count", body: `{"from":"2026-12-10T00:00:00Z","to":"2026-12-10T01:00:00Z","matching_traces":1,"fields":[{"key":"service","kind":"promoted","matching_traces":1,"values":[{"value":"a"}],"values_truncated":false}],"fields_truncated":false}`},
+		{name: "negative matching_traces", body: `{"from":"2026-12-10T00:00:00Z","to":"2026-12-10T01:00:00Z","matching_traces":-1,"fields":[],"fields_truncated":false}`},
+		{name: "unknown field kind", body: `{"from":"2026-12-10T00:00:00Z","to":"2026-12-10T01:00:00Z","matching_traces":1,"fields":[{"key":"service","kind":"invalid","matching_traces":1,"values":[],"values_truncated":false}],"fields_truncated":false}`},
+		{name: "null values array", body: `{"from":"2026-12-10T00:00:00Z","to":"2026-12-10T01:00:00Z","matching_traces":1,"fields":[{"key":"service","kind":"promoted","matching_traces":1,"values":null,"values_truncated":false}],"fields_truncated":false}`},
+		{name: "negative value count", body: `{"from":"2026-12-10T00:00:00Z","to":"2026-12-10T01:00:00Z","matching_traces":1,"fields":[{"key":"service","kind":"promoted","matching_traces":1,"values":[{"value":"a","count":-1}],"values_truncated":false}],"fields_truncated":false}`},
+		{name: "overflowing matching_traces", body: `{"from":"2026-12-10T00:00:00Z","to":"2026-12-10T01:00:00Z","matching_traces":999999999999999999999999,"fields":[],"fields_truncated":false}`},
 	}
 
 	for _, testCase := range badFacetPayloads {

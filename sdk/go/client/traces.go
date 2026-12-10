@@ -164,14 +164,15 @@ func (c *Client) QueryTraceSummaries(ctx context.Context, query TraceSummaryQuer
 	if err != nil {
 		return nil, err
 	}
-	var page TracePage
-	if err := decodeStrictJSONObject(body, "/v1/traces", &page); err != nil {
+	var wirePage wireTracePage
+	if err := decodeStrictJSONObject(body, "/v1/traces", &wirePage); err != nil {
 		return nil, err
 	}
-	if err := validateTracePage(&page); err != nil {
+	page, err := convertWireTracePage(&wirePage)
+	if err != nil {
 		return nil, fmt.Errorf("decode response /v1/traces: %w", err)
 	}
-	return &page, nil
+	return page, nil
 }
 
 // QueryTraceFacets discovers contextual promoted and transaction-tag trace
@@ -185,14 +186,15 @@ func (c *Client) QueryTraceFacets(ctx context.Context, query TraceFacetQuery) (*
 	if err != nil {
 		return nil, err
 	}
-	var response TraceFacetsResponse
-	if err := decodeStrictJSONObject(body, "/v1/traces/facets", &response); err != nil {
+	var wireResponse wireTraceFacetsResponse
+	if err := decodeStrictJSONObject(body, "/v1/traces/facets", &wireResponse); err != nil {
 		return nil, err
 	}
-	if err := validateTraceFacetsResponse(&response); err != nil {
+	response, err := convertWireTraceFacetsResponse(&wireResponse)
+	if err != nil {
 		return nil, fmt.Errorf("decode response /v1/traces/facets: %w", err)
 	}
-	return &response, nil
+	return response, nil
 }
 
 type traceFilterEncodeInput struct {
@@ -435,12 +437,55 @@ func normalizeClientTraceTags(tags []TraceTagFilter) ([]TraceTagFilter, error) {
 	return normalized, nil
 }
 
+type wireTraceSummary struct {
+	TraceID          *string    `json:"trace_id"`
+	ProjectID        string     `json:"project_id,omitempty"`
+	Name             *string    `json:"name"`
+	StartedAt        *time.Time `json:"started_at"`
+	LastActivityAt   *time.Time `json:"last_activity_at"`
+	DurationMs       *float64   `json:"duration_ms"`
+	Services         []*string  `json:"services"`
+	SpanCount        *int       `json:"span_count"`
+	TransactionCount *int       `json:"transaction_count"`
+	ErrorCount       *int       `json:"error_count"`
+	Environment      string     `json:"environment,omitempty"`
+	Release          string     `json:"release,omitempty"`
+}
+
+type wireTracePage struct {
+	Traces     []*wireTraceSummary `json:"traces"`
+	NextCursor string              `json:"next_cursor,omitempty"`
+	HasMore    *bool               `json:"has_more"`
+}
+
+type wireTraceFacetValue struct {
+	Value *string `json:"value"`
+	Count *int64  `json:"count"`
+}
+
+type wireTraceFacetField struct {
+	Key             *string                `json:"key"`
+	Kind            *TraceFacetFieldKind   `json:"kind"`
+	MatchingTraces  *int64                 `json:"matching_traces"`
+	Values          []*wireTraceFacetValue `json:"values"`
+	ValuesTruncated *bool                  `json:"values_truncated"`
+}
+
+type wireTraceFacetsResponse struct {
+	From            *time.Time             `json:"from"`
+	To              *time.Time             `json:"to"`
+	MatchingTraces  *int64                 `json:"matching_traces"`
+	Fields          []*wireTraceFacetField `json:"fields"`
+	FieldsTruncated *bool                  `json:"fields_truncated"`
+}
+
 func decodeStrictJSONObject(body []byte, path string, out any) error {
 	trimmed := bytes.TrimSpace(body)
 	if len(trimmed) == 0 || trimmed[0] != '{' {
 		return fmt.Errorf("decode response %s: expected JSON object", path)
 	}
 	decoder := json.NewDecoder(bytes.NewReader(trimmed))
+	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(out); err != nil {
 		return fmt.Errorf("decode response %s: %w", path, err)
 	}
@@ -451,61 +496,173 @@ func decodeStrictJSONObject(body []byte, path string, out any) error {
 	return nil
 }
 
-func validateTracePage(page *TracePage) error {
-	if page.Traces == nil {
-		return errors.New("missing required 'traces' array")
+func convertWireTracePage(wire *wireTracePage) (*TracePage, error) {
+	if wire.Traces == nil {
+		return nil, errors.New("missing required 'traces' array")
 	}
-	if page.HasMore && page.NextCursor == "" {
-		return errors.New("has_more is true but next_cursor is empty")
+	if wire.HasMore == nil {
+		return nil, errors.New("missing required 'has_more' field")
 	}
-	for index, summary := range page.Traces {
-		if summary.TraceID == "" {
-			return fmt.Errorf("trace[%d] missing trace_id", index)
-		}
-		if summary.Services == nil {
-			return fmt.Errorf("trace[%d] missing required 'services' array", index)
-		}
-		if math.IsNaN(summary.DurationMs) || math.IsInf(summary.DurationMs, 0) || summary.DurationMs < 0 {
-			return fmt.Errorf("trace[%d] has invalid duration_ms %g", index, summary.DurationMs)
-		}
-		if summary.SpanCount < 0 {
-			return fmt.Errorf("trace[%d] has negative span_count %d", index, summary.SpanCount)
-		}
-		if summary.TransactionCount < 0 {
-			return fmt.Errorf("trace[%d] has negative transaction_count %d", index, summary.TransactionCount)
-		}
-		if summary.ErrorCount < 0 {
-			return fmt.Errorf("trace[%d] has negative error_count %d", index, summary.ErrorCount)
-		}
+	if *wire.HasMore && wire.NextCursor == "" {
+		return nil, errors.New("has_more is true but next_cursor is empty")
 	}
-	return nil
+
+	traces := make([]TraceSummary, 0, len(wire.Traces))
+	for index, item := range wire.Traces {
+		if item == nil {
+			return nil, fmt.Errorf("traces[%d] must not be null", index)
+		}
+		if item.TraceID == nil || *item.TraceID == "" {
+			return nil, fmt.Errorf("traces[%d] missing required 'trace_id'", index)
+		}
+		if item.Name == nil {
+			return nil, fmt.Errorf("traces[%d] missing required 'name'", index)
+		}
+		if item.StartedAt == nil {
+			return nil, fmt.Errorf("traces[%d] missing required 'started_at'", index)
+		}
+		if item.LastActivityAt == nil {
+			return nil, fmt.Errorf("traces[%d] missing required 'last_activity_at'", index)
+		}
+		if item.DurationMs == nil {
+			return nil, fmt.Errorf("traces[%d] missing required 'duration_ms'", index)
+		}
+		if math.IsNaN(*item.DurationMs) || math.IsInf(*item.DurationMs, 0) || *item.DurationMs < 0 {
+			return nil, fmt.Errorf("traces[%d] has invalid duration_ms %g", index, *item.DurationMs)
+		}
+		if item.Services == nil {
+			return nil, fmt.Errorf("traces[%d] missing required 'services' array", index)
+		}
+		services := make([]string, 0, len(item.Services))
+		for serviceIndex, servicePtr := range item.Services {
+			if servicePtr == nil {
+				return nil, fmt.Errorf("traces[%d].services[%d] must not be null", index, serviceIndex)
+			}
+			services = append(services, *servicePtr)
+		}
+		if item.SpanCount == nil {
+			return nil, fmt.Errorf("traces[%d] missing required 'span_count'", index)
+		}
+		if *item.SpanCount < 0 {
+			return nil, fmt.Errorf("traces[%d] has negative span_count %d", index, *item.SpanCount)
+		}
+		if item.TransactionCount == nil {
+			return nil, fmt.Errorf("traces[%d] missing required 'transaction_count'", index)
+		}
+		if *item.TransactionCount < 0 {
+			return nil, fmt.Errorf("traces[%d] has negative transaction_count %d", index, *item.TransactionCount)
+		}
+		if item.ErrorCount == nil {
+			return nil, fmt.Errorf("traces[%d] missing required 'error_count'", index)
+		}
+		if *item.ErrorCount < 0 {
+			return nil, fmt.Errorf("traces[%d] has negative error_count %d", index, *item.ErrorCount)
+		}
+
+		traces = append(traces, TraceSummary{
+			TraceID:          *item.TraceID,
+			ProjectID:        item.ProjectID,
+			Name:             *item.Name,
+			StartedAt:        *item.StartedAt,
+			LastActivityAt:   *item.LastActivityAt,
+			DurationMs:       *item.DurationMs,
+			Services:         services,
+			SpanCount:        *item.SpanCount,
+			TransactionCount: *item.TransactionCount,
+			ErrorCount:       *item.ErrorCount,
+			Environment:      item.Environment,
+			Release:          item.Release,
+		})
+	}
+
+	return &TracePage{
+		Traces:     traces,
+		NextCursor: wire.NextCursor,
+		HasMore:    *wire.HasMore,
+	}, nil
 }
 
-func validateTraceFacetsResponse(response *TraceFacetsResponse) error {
-	if response.MatchingTraces < 0 {
-		return fmt.Errorf("negative matching_traces %d", response.MatchingTraces)
+func convertWireTraceFacetsResponse(wire *wireTraceFacetsResponse) (*TraceFacetsResponse, error) {
+	if wire.From == nil {
+		return nil, errors.New("missing required 'from' field")
 	}
-	if response.Fields == nil {
-		return errors.New("missing required 'fields' array")
+	if wire.To == nil {
+		return nil, errors.New("missing required 'to' field")
 	}
-	for fieldIndex, field := range response.Fields {
-		if field.Key == "" {
-			return fmt.Errorf("fields[%d] missing key", fieldIndex)
+	if wire.MatchingTraces == nil {
+		return nil, errors.New("missing required 'matching_traces' field")
+	}
+	if *wire.MatchingTraces < 0 {
+		return nil, fmt.Errorf("negative matching_traces %d", *wire.MatchingTraces)
+	}
+	if wire.Fields == nil {
+		return nil, errors.New("missing required 'fields' array")
+	}
+	if wire.FieldsTruncated == nil {
+		return nil, errors.New("missing required 'fields_truncated' field")
+	}
+
+	fields := make([]TraceFacetField, 0, len(wire.Fields))
+	for fieldIndex, field := range wire.Fields {
+		if field == nil {
+			return nil, fmt.Errorf("fields[%d] must not be null", fieldIndex)
 		}
-		if field.Kind != TraceFacetFieldPromoted && field.Kind != TraceFacetFieldTag {
-			return fmt.Errorf("fields[%d] has unknown kind %q", fieldIndex, field.Kind)
+		if field.Key == nil || *field.Key == "" {
+			return nil, fmt.Errorf("fields[%d] missing required 'key'", fieldIndex)
 		}
-		if field.MatchingTraces < 0 {
-			return fmt.Errorf("fields[%d] has negative matching_traces %d", fieldIndex, field.MatchingTraces)
+		if field.Kind == nil {
+			return nil, fmt.Errorf("fields[%d] missing required 'kind'", fieldIndex)
+		}
+		if *field.Kind != TraceFacetFieldPromoted && *field.Kind != TraceFacetFieldTag {
+			return nil, fmt.Errorf("fields[%d] has unknown kind %q", fieldIndex, *field.Kind)
+		}
+		if field.MatchingTraces == nil {
+			return nil, fmt.Errorf("fields[%d] missing required 'matching_traces'", fieldIndex)
+		}
+		if *field.MatchingTraces < 0 {
+			return nil, fmt.Errorf("fields[%d] has negative matching_traces %d", fieldIndex, *field.MatchingTraces)
 		}
 		if field.Values == nil {
-			return fmt.Errorf("fields[%d] missing required 'values' array", fieldIndex)
+			return nil, fmt.Errorf("fields[%d] missing required 'values' array", fieldIndex)
 		}
+		if field.ValuesTruncated == nil {
+			return nil, fmt.Errorf("fields[%d] missing required 'values_truncated'", fieldIndex)
+		}
+
+		values := make([]TraceFacetValue, 0, len(field.Values))
 		for valueIndex, value := range field.Values {
-			if value.Count < 0 {
-				return fmt.Errorf("fields[%d].values[%d] has negative count %d", fieldIndex, valueIndex, value.Count)
+			if value == nil {
+				return nil, fmt.Errorf("fields[%d].values[%d] must not be null", fieldIndex, valueIndex)
 			}
+			if value.Value == nil {
+				return nil, fmt.Errorf("fields[%d].values[%d] missing required 'value'", fieldIndex, valueIndex)
+			}
+			if value.Count == nil {
+				return nil, fmt.Errorf("fields[%d].values[%d] missing required 'count'", fieldIndex, valueIndex)
+			}
+			if *value.Count < 0 {
+				return nil, fmt.Errorf("fields[%d].values[%d] has negative count %d", fieldIndex, valueIndex, *value.Count)
+			}
+			values = append(values, TraceFacetValue{
+				Value: *value.Value,
+				Count: *value.Count,
+			})
 		}
+
+		fields = append(fields, TraceFacetField{
+			Key:             *field.Key,
+			Kind:            *field.Kind,
+			MatchingTraces:  *field.MatchingTraces,
+			Values:          values,
+			ValuesTruncated: *field.ValuesTruncated,
+		})
 	}
-	return nil
+
+	return &TraceFacetsResponse{
+		From:            *wire.From,
+		To:              *wire.To,
+		MatchingTraces:  *wire.MatchingTraces,
+		Fields:          fields,
+		FieldsTruncated: *wire.FieldsTruncated,
+	}, nil
 }
