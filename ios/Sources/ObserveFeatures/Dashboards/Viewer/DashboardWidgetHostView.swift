@@ -1,0 +1,235 @@
+// Copyright (c) 2026 Cafecito Games LLC
+// SPDX-License-Identifier: MIT
+
+import Foundation
+import ObserveKit
+import ObserveUI
+import SwiftUI
+
+/// Hosts one positioned dashboard widget inside ``DashboardWidgetCardShell``, resolving its
+/// independent runtime state and delegating loaded/static content to ``DashboardWidgetRendererRegistry``.
+@MainActor
+internal struct DashboardWidgetHostView: View {
+    @Environment(\.dashboardPresentationMode) private var presentationMode
+
+    let slot: DashboardResolvedWidgetSlot
+    let rowHeight: DashboardRowHeight
+    let widthMode: DashboardLayoutWidthMode
+    let document: DashboardDocument
+    let store: DashboardStore
+    let serverURL: URL?
+    let rendererRegistry: DashboardWidgetRendererRegistry
+    let navigation: DashboardNavigationActions
+    let onReenroll: ((ObserveError) -> Void)?
+
+    var body: some View {
+        let registration = rendererRegistry.registration(for: slot.widget.kind)
+        let presentation = DashboardWidgetCardPresentation.make(
+            widget: slot.widget,
+            runtimeState: store.widgetState(at: slot.position),
+            hasConcreteRenderer: registration != nil,
+            serverURL: serverURL
+        )
+
+        let renderContext = makeRenderContext(for: presentation)
+        let customChrome: DashboardWidgetCardChrome? = {
+            guard let registration,
+                let chromeProvider = registration.chrome,
+                let renderContext
+            else {
+                return nil
+            }
+            return chromeProvider(renderContext)
+        }()
+
+        let staleRefreshError: ObserveError? = {
+            if case .staleRefresh(_, let error) = presentation.phase {
+                return error
+            }
+            return nil
+        }()
+
+        let effectiveHeaderStatus: DashboardWidgetHeaderStatus? =
+            staleRefreshError != nil
+            ? presentation.headerStatus
+            : (customChrome?.headerStatus ?? presentation.headerStatus)
+
+        let effectiveAccessibilityValue: String = {
+            if staleRefreshError != nil, let customValue = customChrome?.accessibilityValue, !customValue.isEmpty {
+                return "\(customValue). \(presentation.accessibilityValue)"
+            }
+            return customChrome?.accessibilityValue ?? presentation.accessibilityValue
+        }()
+
+        DashboardWidgetCardShell(
+            title: presentation.title,
+            subtitle: customChrome?.subtitle,
+            severity: customChrome?.severity ?? .neutral,
+            headerStatus: effectiveHeaderStatus,
+            staleRefreshError: staleRefreshError,
+            serverURL: serverURL,
+            accessibilityValueText: effectiveAccessibilityValue,
+            accessibilityHintText: customChrome?.accessibilityHint,
+            onTap: customChrome?.onTap,
+            onRetryRefresh: presentation.canRetry
+                ? {
+                    Task {
+                        await store.retryWidget(at: slot.position)
+                    }
+                }
+                : nil,
+            onReenroll: onReenroll
+        ) {
+            bodyContent(
+                presentation: presentation,
+                registration: registration,
+                renderContext: renderContext
+            )
+        }
+    }
+
+    @ViewBuilder
+    private func bodyContent(
+        presentation: DashboardWidgetCardPresentation,
+        registration: DashboardWidgetRegistration?,
+        renderContext: DashboardWidgetRenderContext?
+    ) -> some View {
+        switch presentation.phase {
+        case .loading:
+            DashboardWidgetLoadingView(widgetTitle: presentation.title)
+
+        case .failed(let error):
+            DashboardWidgetFailureView(
+                error: error,
+                serverURL: serverURL,
+                context: .authenticatedRequest,
+                onRetry: {
+                    Task {
+                        await store.retryWidget(at: slot.position)
+                    }
+                },
+                onReenroll: {
+                    onReenroll?(error)
+                }
+            )
+
+        case .planningFailed(let planningError):
+            DashboardWidgetFailureView(
+                title: "Widget configuration error",
+                message: planningError.localizedDescription,
+                severity: .warning
+            )
+
+        case .serverSupportRequired,
+            .unknownWidget:
+            if let copy = presentation.placeholderCopy {
+                DashboardWidgetPlaceholderView(
+                    systemImage: copy.systemImage,
+                    badgeText: copy.badgeText,
+                    title: copy.title,
+                    message: copy.message
+                )
+            }
+
+        case .empty:
+            DashboardWidgetEmptyView()
+
+        case .loaded(let data),
+            .staleRefresh(let data, _):
+            if let registration, let renderContext {
+                registration.makeBody(renderContext)
+            } else {
+                unregisteredLoadedContent(data: data)
+            }
+
+        case .staticContent:
+            if let registration, let renderContext {
+                registration.makeBody(renderContext)
+            } else {
+                unregisteredStaticContent()
+            }
+        }
+    }
+
+    private func makeRenderContext(
+        for presentation: DashboardWidgetCardPresentation
+    ) -> DashboardWidgetRenderContext? {
+        let data: DashboardWidgetData?
+        switch presentation.phase {
+        case .loaded(let payload),
+            .empty(let payload),
+            .staleRefresh(let payload, _):
+            data = payload
+        case .staticContent:
+            data = nil
+        case .loading,
+            .failed,
+            .planningFailed,
+            .serverSupportRequired,
+            .unknownWidget:
+            return nil
+        }
+
+        let effectiveRange =
+            store.viewerState.rangeOverride
+            ?? store.plan?.resolvedRange
+            ?? DashboardDurationParser.parsePositiveDuration(document.range).map { TimeRange.relative($0) }
+            ?? .last1Hour
+
+        return DashboardWidgetRenderContext(
+            widget: slot.widget,
+            position: slot.position,
+            rowHeight: rowHeight,
+            columnSpan: slot.columnSpan,
+            widthMode: widthMode,
+            presentationMode: presentationMode,
+            document: document,
+            plan: store.plan,
+            widgetPlan: store.plan?.widgetPlan(at: slot.position),
+            data: data,
+            isRefreshing: presentation.isRefreshing,
+            lastSucceededAt: presentation.lastSucceededAt,
+            effectiveTimeRange: effectiveRange,
+            resolvedWindow: store.plan?.resolvedBoardWindow,
+            issueSparkline: { groupID in
+                store.issueSparkline(for: groupID)
+            },
+            navigation: navigation
+        )
+    }
+
+    private func unregisteredLoadedContent(data: DashboardWidgetData) -> some View {
+        VStack(alignment: .leading, spacing: ObserveSpacing.xs) {
+            Text(slot.widget.rawType.uppercased())
+                .font(ObserveTypography.microLabel)
+                .tracking(ObserveTypography.sectionHeaderTracking)
+                .foregroundStyle(ObserveColors.textTertiary)
+
+            Text(data.shellFallbackSummary)
+                .font(ObserveTypography.bodySecondary)
+                .foregroundStyle(ObserveColors.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+
+            Spacer(minLength: 0)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+
+    @ViewBuilder
+    private func unregisteredStaticContent() -> some View {
+        let trimmed = slot.widget.markdown?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if trimmed.isEmpty {
+            DashboardWidgetEmptyView(
+                systemImage: "doc.text",
+                title: "Empty note",
+                subtitle: "This note widget has no text."
+            )
+        } else {
+            Text(trimmed)
+                .font(ObserveTypography.body)
+                .foregroundStyle(ObserveColors.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        }
+    }
+}
