@@ -22,6 +22,19 @@ extension DashboardStore {
 
     // MARK: - Reconciliation & Lifecycle
 
+    /// Immediately cancels and removes any active SSE stream no longer allowed by `nextPlan`,
+    /// ensuring collapsed sections, variable changes, or revision swaps never leave obsolete
+    /// streams connected while asynchronous metric discovery is still in flight.
+    internal func cancelObsoleteStreamsImmediately(against nextPlan: DashboardQueryPlan) {
+        let partition = partitionStreamRequests(in: nextPlan)
+        let allowedSet = Set(partition.allowed)
+
+        for existingRequest in Array(activeStreamStates.keys) where !allowedSet.contains(existingRequest) {
+            activeStreamStates.removeValue(forKey: existingRequest)
+            taskBag.cancelStream(for: existingRequest)
+        }
+    }
+
     internal func reconcileStreams(
         for compiledPlan: DashboardQueryPlan,
         reconnectFailedOrStopped: Bool

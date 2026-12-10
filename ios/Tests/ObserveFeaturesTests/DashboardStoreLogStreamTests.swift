@@ -189,4 +189,54 @@ struct DashboardStoreLogStreamTests {
         #expect(store.activeLogStreamKeys.isEmpty)
         #expect(reenrollmentErrors == [pinError])
     }
+
+    @Test("Collapsing a log_stream section cancels its SSE subscription immediately even while metric discovery blocks")
+    func collapsingStreamSectionCancelsStreamBeforeSlowDiscoveryCompletes() async {
+        let services = FakeObserveServices()
+        let streamChannel = services.logs.enqueueTailChannel()
+        let discoveryGate = FakeSuspensionGate()
+        let discoveryCalls = LockedTestBox(0)
+        let sleeper = DashboardSleepController()
+
+        services.metrics.setMetricNamesHandler { project in
+            let call = discoveryCalls.withLock { count -> Int in
+                count += 1
+                return count
+            }
+            if call >= 2 {
+                try await discoveryGate.wait()
+            }
+            return [
+                MetricNameInfo(
+                    projectID: project ?? "game-prod",
+                    name: "api.latency",
+                    type: .distribution,
+                    seriesCount: 1,
+                    attributes: ["region": ["us-east"]]
+                )
+            ]
+        }
+        services.metrics.setMetricQueryHandler { DashboardRuntimeTestFixtures.makeMetricResult(name: $0.name) }
+
+        let posStream = DashboardStoreTestBoards.pos("s1", 0, 0)
+        let board = DashboardStoreTestBoards.streamWithDimensionDiscoveryBoard()
+        let store = await DashboardStoreTestBoards.makeStore(for: board, services: services, sleeper: sleeper)
+
+        store.onAppear()
+        await streamChannel.waitUntilConnected()
+        await store.waitForActiveRefresh()
+
+        // Collapse section s1 while the replan's metric discovery stalls on discoveryGate.
+        store.setSectionExpanded(false, for: "s1")
+        await discoveryGate.waitUntilArrivals(atLeast: 1)
+        await streamChannel.waitUntilTerminated()
+
+        #expect(streamChannel.isTerminated)
+        #expect(store.activeLogStreamKeys.isEmpty)
+        #expect(store.widgetState(at: posStream) == .collapsed)
+
+        discoveryGate.releaseAll()
+        await store.waitForActiveRefresh()
+        store.onDisappear()
+    }
 }

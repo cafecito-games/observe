@@ -295,11 +295,62 @@ extension DashboardStoreTestBoards {
             rows: [
                 [
                     DashboardWidget(
-                        position: pos("s1", 0, 0), kind: .known(.logStream), whereFilters: ["service": "a"], limit: 3),
+                        position: pos("s1", 0, 0),
+                        kind: .known(.logStream),
+                        whereFilters: ["service": "a"],
+                        limit: 3
+                    ),
                     DashboardWidget(
-                        position: pos("s1", 0, 1), kind: .known(.logStream), whereFilters: ["service": "b"],
-                        limit: 2_500),
+                        position: pos("s1", 0, 1),
+                        kind: .known(.logStream),
+                        whereFilters: ["service": "b"],
+                        limit: 2_500
+                    ),
                 ]
+            ]
+        )
+    }
+
+    static func streamWithDimensionDiscoveryBoard() -> DashboardDocument {
+        DashboardDocument(
+            dashboard: "stream-plus-discovery",
+            title: "Stream + Discovery",
+            project: "game-prod",
+            variables: [DashboardVariable(name: "region", from: .dimension, defaultValue: "us-east")],
+            sections: [
+                DashboardSection(
+                    id: "s1",
+                    title: "Stream Section",
+                    rows: [
+                        DashboardRow(
+                            height: .tall,
+                            widgets: [
+                                DashboardWidget(
+                                    position: pos("s1", 0, 0),
+                                    kind: .known(.logStream),
+                                    whereFilters: ["service": "api"]
+                                )
+                            ]
+                        )
+                    ]
+                ),
+                DashboardSection(
+                    id: "s2",
+                    title: "Metrics Section",
+                    rows: [
+                        DashboardRow(
+                            height: .compact,
+                            widgets: [
+                                DashboardWidget(
+                                    position: pos("s2", 0, 0),
+                                    kind: .known(.stat),
+                                    metric: "api.latency",
+                                    whereFilters: ["region": "$region"]
+                                )
+                            ]
+                        )
+                    ]
+                ),
             ]
         )
     }

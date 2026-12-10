@@ -42,13 +42,22 @@ extension DashboardStore {
     }
 
     internal func replanAndExecuteImmediately() {
-        guard activeDocument != nil else {
+        guard let document = activeDocument else {
             return
         }
         guard isExecutionActive else {
             recompileWithoutExecuting()
             return
         }
+
+        let preliminaryPlan = planCompiler(
+            document,
+            effectiveViewerState(for: document),
+            metricDiscovery,
+            clock()
+        )
+        cancelObsoleteStreamsImmediately(against: preliminaryPlan)
+        prepareStateForPlan(preliminaryPlan)
         startActiveSession(triggerImmediateRefresh: true, invalidateCaches: false)
     }
 
