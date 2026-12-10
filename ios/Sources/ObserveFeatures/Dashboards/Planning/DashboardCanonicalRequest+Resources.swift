@@ -177,7 +177,28 @@ public struct DashboardAlertFilter: Sendable, Hashable {
         return ruleID.hasPrefix("\(ruleset)/")
     }
 
-    /// Filters `snapshot.states` deterministically using ``ruleset``, ``states``, and ``limit``.
+    /// Deterministic operational ordering for alert states:
+    /// 1. Status: `firing` before `pending` before `ok`.
+    /// 2. Severity descending (`critical` > `warning` > `info`).
+    /// 3. `since` ascending (longest-standing alert first).
+    /// 4. Stable identifier (`id`) ascending.
+    public static func compareAlertStates(_ lhs: AlertState, _ rhs: AlertState) -> Bool {
+        let lhsRank = statusSortRank(lhs.status)
+        let rhsRank = statusSortRank(rhs.status)
+        if lhsRank != rhsRank {
+            return lhsRank < rhsRank
+        }
+        if lhs.severity != rhs.severity {
+            return lhs.severity > rhs.severity
+        }
+        if lhs.since != rhs.since {
+            return lhs.since < rhs.since
+        }
+        return lhs.id < rhs.id
+    }
+
+    /// Filters, deterministically sorts, and caps `snapshot.states` using ``ruleset``, ``states``,
+    /// and ``limit``.
     public func filterStates(from snapshot: AlertsSnapshot) -> [AlertState] {
         let allowedStates = Set(states)
         var filtered = snapshot.states.filter { alertState in
@@ -189,16 +210,27 @@ public struct DashboardAlertFilter: Sendable, Hashable {
             }
             return true
         }
+        filtered.sort(by: Self.compareAlertStates)
         if let limit {
             filtered = Array(filtered.prefix(limit))
         }
         return filtered
     }
 
+    private static func statusSortRank(_ status: AlertStatus) -> Int {
+        switch status {
+        case .firing:
+            return 0
+        case .pending:
+            return 1
+        case .ok:
+            return 2
+        }
+    }
+
     private static func canonicalStates(_ raw: [AlertStatus]) -> [AlertStatus] {
-        let order: [AlertStatus: Int] = [.firing: 0, .pending: 1, .ok: 2]
-        return Array(Set(raw)).sorted { lhs, rhs in
-            (order[lhs] ?? Int.max) < (order[rhs] ?? Int.max)
+        Array(Set(raw)).sorted { lhs, rhs in
+            statusSortRank(lhs) < statusSortRank(rhs)
         }
     }
 }
@@ -228,16 +260,13 @@ public struct DashboardIssueProjection: Sendable, Hashable {
         self.limit = limit.flatMap { $0 > 0 ? $0 : nil }
     }
 
-    /// Sorts `issues` deterministically according to ``orderBy`` and applies ``limit``.
+    /// Sorts `issues` deterministically according to ``orderBy`` with `groupID` tie-break and applies ``limit``.
     public func project(_ issues: [IssueGroup]) -> [IssueGroup] {
         let sorted = issues.sorted { lhs, rhs in
             switch orderBy {
             case .events:
                 if lhs.eventCount != rhs.eventCount {
                     return lhs.eventCount > rhs.eventCount
-                }
-                if lhs.lastSeen != rhs.lastSeen {
-                    return lhs.lastSeen > rhs.lastSeen
                 }
                 return lhs.groupID < rhs.groupID
             case .lastSeen:
@@ -247,10 +276,7 @@ public struct DashboardIssueProjection: Sendable, Hashable {
                 return lhs.groupID < rhs.groupID
             case .firstSeen:
                 if lhs.firstSeen != rhs.firstSeen {
-                    return lhs.firstSeen > rhs.firstSeen
-                }
-                if lhs.lastSeen != rhs.lastSeen {
-                    return lhs.lastSeen > rhs.lastSeen
+                    return lhs.firstSeen < rhs.firstSeen
                 }
                 return lhs.groupID < rhs.groupID
             }
