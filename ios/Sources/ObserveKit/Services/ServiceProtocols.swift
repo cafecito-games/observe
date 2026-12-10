@@ -93,17 +93,35 @@ extension MetricService {
     }
 }
 
-/// Service interface for correlated trace bundles, performance transactions, and event lookups
-/// (`GET /v1/traces/{trace_id}`, `GET /v1/transactions`, `GET /v1/events/{event_id}`).
+/// Service interface for aggregated trace summary lists, contextual trace facets, correlated trace
+/// bundles, performance transactions, and event lookups (`GET /v1/traces`, `GET /v1/traces/facets`,
+/// `GET /v1/traces/{trace_id}`, `GET /v1/transactions`, `GET /v1/events/{event_id}`).
 public protocol TraceService: CacheInvalidatingService {
+    func fetchTraces(_ query: TraceSummaryQuery) async throws -> TracePage
+    func fetchTraceFacets(_ query: TraceFacetQuery) async throws -> TraceFacetsResult
     func fetchTrace(traceID: String) async throws -> TraceBundle
     func fetchTransactions(_ query: TransactionQuery) async throws -> [TransactionRecord]
     func fetchEvent(eventID: String) async throws -> EventRecord
+    /// Discards cached trace summary pages and trace facets together without evicting cached
+    /// trace-detail bundles or immutable event records.
+    func invalidateTraceListCaches() async
 }
 
 extension TraceService {
+    public func fetchTraces() async throws -> TracePage {
+        try await fetchTraces(TraceSummaryQuery())
+    }
+
+    public func fetchTraceFacets() async throws -> TraceFacetsResult {
+        try await fetchTraceFacets(TraceFacetQuery())
+    }
+
     public func fetchTransactions() async throws -> [TransactionRecord] {
         try await fetchTransactions(TransactionQuery())
+    }
+
+    public func invalidateTraceListCaches() async {
+        await invalidateCache()
     }
 }
 

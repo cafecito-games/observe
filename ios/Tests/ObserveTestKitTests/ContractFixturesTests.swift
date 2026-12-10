@@ -126,6 +126,28 @@ struct ContractFixturesTests {
         #expect(devices[0].id == claim.deviceID)
     }
 
+    @Test("Populated trace summary and trace facet contract fixtures decode cleanly")
+    func decodePopulatedTraceSummariesAndFacets() throws {
+        let traces = try ObserveContractFixtures.populatedTraces()
+        #expect(traces.traces.count == 1)
+        #expect(!traces.hasMore)
+        #expect(traces.nextCursor == nil)
+        #expect(traces.traces[0].name == "world.tick")
+        #expect(traces.traces[0].services == ["gameserver"])
+        #expect(traces.traces[0].spanCount == 1)
+        #expect(traces.traces[0].transactionCount == 1)
+        #expect(traces.traces[0].errorCount == 0)
+
+        let traceFacets = try ObserveContractFixtures.populatedTraceFacets()
+        #expect(traceFacets.matchingTraces == 1)
+        #expect(!traceFacets.fieldsTruncated)
+        #expect(traceFacets.promotedField(.service)?.values.first?.value == "gameserver")
+        #expect(traceFacets.promotedField(.environment)?.values.first?.value == "production")
+        #expect(traceFacets.promotedField(.operation)?.values.first?.value == "game.tick")
+        #expect(traceFacets.promotedField(.outcome)?.values.first?.value == "ok")
+        #expect(traceFacets.tagField(key: "service")?.values.first?.value == "gameserver")
+    }
+
     @Test("Every committed empty fixture loads from Bundle.module and decodes cleanly without optionality bugs")
     func decodeAllEmptyFixtures() throws {
         for name in ObserveContractFixtures.emptyFixtureNames {
@@ -161,6 +183,16 @@ struct ContractFixturesTests {
         let emptyTrace = try ObserveContractFixtures.emptyTrace()
         #expect(emptyTrace.allSpans.isEmpty)
         #expect(emptyTrace.totalDuration == nil)
+
+        let emptyTraces = try ObserveContractFixtures.emptyTraces()
+        #expect(emptyTraces.traces.isEmpty)
+        #expect(!emptyTraces.hasMore)
+        #expect(emptyTraces.nextCursor == nil)
+
+        let emptyTraceFacets = try ObserveContractFixtures.emptyTraceFacets()
+        #expect(emptyTraceFacets.matchingTraces == 0)
+        #expect(emptyTraceFacets.fields.isEmpty)
+        #expect(!emptyTraceFacets.fieldsTruncated)
 
         #expect(try ObserveContractFixtures.emptySessions().isEmpty)
 

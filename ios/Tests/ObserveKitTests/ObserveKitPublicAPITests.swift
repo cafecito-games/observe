@@ -98,6 +98,25 @@ struct ObserveKitPublicAPITests {
         Self.requireSendable(LiveEnrollmentClientFactory.self)
     }
 
+    @Test("Trace summary, filter, facet, and pagination sequence models are public and Sendable")
+    func traceSummaryAndFacetModelsArePublicAndSendable() {
+        Self.requireSendable(TraceSummary.self)
+        Self.requireSendable(TraceTagPredicate.self)
+        Self.requireSendable(TraceSummaryFilter.self)
+        Self.requireSendable(TraceSummaryQuery.self)
+        Self.requireSendable(TracePage.self)
+        Self.requireSendable(TraceFacetFieldKind.self)
+        Self.requireSendable(TracePromotedFacetField.self)
+        Self.requireSendable(TraceFacetValue.self)
+        Self.requireSendable(TraceFacetField.self)
+        Self.requireSendable(TraceFacetsResult.self)
+        Self.requireSendable(TraceFacetQuery.self)
+        Self.requireSendable(TraceQueryValidationError.self)
+        Self.requireSendable(TraceCanonicalQueryParameters.self)
+        Self.requireSendable(ObserveTracePageSequence.self)
+        Self.requireSendable(ObserveTraceSummarySequence.self)
+    }
+
     @Test("GitHub integration and diagnostic bundle models are public and Sendable")
     func gitHubModelsArePublicAndSendable() {
         Self.requireSendable(LiveGitHubIntegrationService.self)
