@@ -37,214 +37,134 @@ internal struct LogFilterBarView: View {
     }
 
     private var searchField: some View {
-        HStack(spacing: ObserveSpacing.sm) {
-            Image(systemName: "magnifyingglass")
-                .font(.footnote.weight(.semibold))
-                .foregroundStyle(ObserveColors.textMuted)
-                .accessibilityHidden(true)
-
-            TextField(
-                "Search logs…",
-                text: $draftQuery
-            )
-            .font(ObserveTypography.code)
-            .foregroundStyle(ObserveColors.textPrimary)
-            .textInputAutocapitalization(.never)
-            .autocorrectionDisabled()
-            .submitLabel(.search)
-            .onSubmit {
+        ObserveTelemetrySearchField(
+            text: $draftQuery,
+            prompt: "Search logs…",
+            isMonospaced: true,
+            submitLabel: .search,
+            accessibilityLabel: "Search logs",
+            clearAccessibilityLabel: "Clear search",
+            onSubmit: {
                 store.applyQueryText(draftQuery)
+            },
+            onClear: {
+                store.applyQueryText("")
             }
-            .accessibilityLabel("Search logs")
-
-            if !draftQuery.isEmpty {
-                Button {
-                    draftQuery = ""
-                    store.applyQueryText("")
-                } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .font(.footnote)
-                        .foregroundStyle(ObserveColors.textMuted)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Clear search")
-            }
-        }
-        .padding(.horizontal, ObserveSpacing.md)
-        .padding(.vertical, ObserveSpacing.sm + 1)
-        .background(ObserveColors.surfaceCard)
-        .overlay(
-            RoundedRectangle(cornerRadius: ObserveRadius.md, style: .continuous)
-                .stroke(
-                    draftQuery.isEmpty ? ObserveColors.borderDefault : ObserveColors.accentBorder,
-                    lineWidth: 1
-                )
         )
-        .clipShape(RoundedRectangle(cornerRadius: ObserveRadius.md, style: .continuous))
     }
 
     private var filterChipsRow: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: ObserveSpacing.xs + 2) {
-                ForEach(Self.displayLevels, id: \.self) { level in
-                    levelChip(for: level)
-                }
+        ObserveFilterChipRail(
+            spacing: ObserveFilterMetrics.chipSpacing,
+            horizontalInset: ObserveSpacing.xl,
+            bleedsToHorizontalEdges: true,
+            accessibilityLabel: "Log filters"
+        ) {
+            ForEach(Self.displayLevels, id: \.self) { level in
+                levelChip(for: level)
+            }
 
-                if !store.filter.service.isEmpty {
-                    removableChip(label: "service=\(store.filter.service)") {
+            if !store.filter.service.isEmpty {
+                ObserveFilterChip.removable(
+                    "service=\(store.filter.service)",
+                    isMonospaced: true,
+                    removeAccessibilityLabel: "Remove filter service equals \(store.filter.service)",
+                    onRemove: {
                         store.setService("")
                     }
-                }
+                )
+            }
 
-                if !store.filter.environment.isEmpty {
-                    removableChip(label: "env=\(store.filter.environment)") {
+            if !store.filter.environment.isEmpty {
+                ObserveFilterChip.removable(
+                    "env=\(store.filter.environment)",
+                    isMonospaced: true,
+                    removeAccessibilityLabel: "Remove filter environment equals \(store.filter.environment)",
+                    onRemove: {
                         store.setEnvironment("")
                     }
-                }
+                )
+            }
 
-                if let traceID = store.filter.traceID {
-                    removableChip(label: "trace=\(LogRecordDisplayHelper.abbreviatedTraceID(traceID))") {
+            if let traceID = store.filter.traceID {
+                let abbreviated = LogRecordDisplayHelper.abbreviatedTraceID(traceID)
+                ObserveFilterChip.removable(
+                    "trace=\(abbreviated)",
+                    isMonospaced: true,
+                    removeAccessibilityLabel: "Remove filter trace equals \(abbreviated)",
+                    onRemove: {
                         store.clearTraceFilter()
                     }
-                }
+                )
+            }
 
-                if let issueGroupID = store.filter.issueGroupID {
-                    removableChip(label: "issue=\(issueGroupID)") {
+            if let issueGroupID = store.filter.issueGroupID {
+                ObserveFilterChip.removable(
+                    "issue=\(issueGroupID)",
+                    isMonospaced: true,
+                    removeAccessibilityLabel: "Remove filter issue equals \(issueGroupID)",
+                    onRemove: {
                         store.clearIssueFilter()
                     }
-                }
+                )
+            }
 
-                ForEach(store.filter.sortedAttributes, id: \.key) { pair in
-                    removableChip(label: "\(pair.key)=\(pair.value)") {
+            ForEach(store.filter.sortedAttributes, id: \.key) { pair in
+                ObserveFilterChip.removable(
+                    "\(pair.key)=\(pair.value)",
+                    isMonospaced: true,
+                    removeAccessibilityLabel: "Remove filter \(pair.key) equals \(pair.value)",
+                    onRemove: {
                         store.removeAttribute(key: pair.key)
                     }
+                )
+            }
+
+            ObserveFilterChip.addFilter(
+                "Filter",
+                accessibilityLabel: "Add service, environment, or attribute filter",
+                action: {
+                    isPresentingFilterEditor = true
                 }
+            )
 
-                addFilterChip
-
-                if store.filter.hasActiveFilters {
-                    Button("Clear") {
+            if store.filter.hasActiveFilters {
+                ObserveFilterChip.clear(
+                    "Clear",
+                    style: .inlineText,
+                    accessibilityLabel: "Clear all log filters",
+                    action: {
                         draftQuery = ""
                         store.clearAllFilters()
                     }
-                    .font(ObserveTypography.captionSemibold)
-                    .foregroundStyle(ObserveColors.accentText)
-                    .padding(.horizontal, ObserveSpacing.sm)
-                    .padding(.vertical, ObserveSpacing.xs + 1)
-                }
+                )
             }
-            .padding(.horizontal, ObserveSpacing.xl)
         }
-        .padding(.horizontal, -ObserveSpacing.xl)
     }
 
     private func levelChip(for level: LogLevel) -> some View {
-        let isSelected = store.filter.selectedLevels.contains(level)
-        let styling = levelChipStyle(for: level, isSelected: isSelected)
-
-        return Button {
-            store.toggleLevel(level)
-        } label: {
-            Text(level.rawValue)
-                .font(isSelected ? ObserveTypography.captionSemibold : ObserveTypography.caption)
-                .foregroundStyle(styling.foreground)
-                .padding(.horizontal, ObserveSpacing.sm + 2)
-                .padding(.vertical, ObserveSpacing.xs + 1)
-                .background(styling.background)
-                .overlay(
-                    Capsule()
-                        .stroke(styling.border, lineWidth: 1)
-                )
-                .clipShape(Capsule())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("\(level.rawValue) level filter")
-        .accessibilityAddTraits(isSelected ? .isSelected : [])
-    }
-
-    private func removableChip(label: String, onRemove: @escaping () -> Void) -> some View {
-        Button(action: onRemove) {
-            HStack(spacing: ObserveSpacing.xs) {
-                Text(label)
-                    .font(ObserveTypography.codeCompact)
-                    .foregroundStyle(ObserveColors.textSecondary)
-                Image(systemName: "xmark")
-                    .font(.system(size: 9, weight: .bold))
-                    .foregroundStyle(ObserveColors.textMuted)
+        ObserveFilterChip.toggle(
+            level.rawValue,
+            isSelected: store.filter.selectedLevels.contains(level),
+            selectedTone: selectedTone(for: level),
+            accessibilityLabel: "\(level.rawValue) level filter",
+            action: {
+                store.toggleLevel(level)
             }
-            .padding(.horizontal, ObserveSpacing.sm + 2)
-            .padding(.vertical, ObserveSpacing.xs + 1)
-            .background(ObserveColors.surfaceCard)
-            .overlay(
-                Capsule()
-                    .stroke(ObserveColors.borderStrong, lineWidth: 1)
-            )
-            .clipShape(Capsule())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("Remove filter \(label)")
+        )
     }
 
-    private var addFilterChip: some View {
-        Button {
-            isPresentingFilterEditor = true
-        } label: {
-            HStack(spacing: ObserveSpacing.xs) {
-                Image(systemName: "plus")
-                    .font(.system(size: 10, weight: .bold))
-                Text("Filter")
-                    .font(ObserveTypography.captionSemibold)
-            }
-            .foregroundStyle(ObserveColors.accentText)
-            .padding(.horizontal, ObserveSpacing.sm + 2)
-            .padding(.vertical, ObserveSpacing.xs + 1)
-            .background(ObserveColors.accentSurface)
-            .overlay(
-                Capsule()
-                    .stroke(ObserveColors.accentBorder, lineWidth: 1)
-            )
-            .clipShape(Capsule())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("Add service, environment, or attribute filter")
-    }
-
-    private struct ChipStyle {
-        let foreground: Color
-        let background: Color
-        let border: Color
-    }
-
-    private func levelChipStyle(for level: LogLevel, isSelected: Bool) -> ChipStyle {
-        guard isSelected else {
-            return ChipStyle(
-                foreground: ObserveColors.textMuted,
-                background: ObserveColors.surfaceCard,
-                border: ObserveColors.borderDefault
-            )
-        }
+    private func selectedTone(for level: LogLevel) -> ObserveFilterChipTone {
         switch level {
         case .fatal,
             .error:
-            return ChipStyle(
-                foreground: ObserveColors.severityCritical,
-                background: ObserveColors.severityCriticalSurface,
-                border: ObserveColors.severityCriticalBorder
-            )
+            return .severity(.critical)
         case .warn:
-            return ChipStyle(
-                foreground: ObserveColors.severityWarning,
-                background: ObserveColors.severityWarningSurface,
-                border: ObserveColors.severityWarningBorder
-            )
+            return .severity(.warning)
         case .info,
             .debug,
             .trace:
-            return ChipStyle(
-                foreground: ObserveColors.accentText,
-                background: ObserveColors.accentSurface,
-                border: ObserveColors.accentBorder
-            )
+            return .accent
         }
     }
 }
