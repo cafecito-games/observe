@@ -183,8 +183,18 @@ public struct DashboardAlertIndicator: Sendable, Hashable {
 
     /// Derives the board-level alert indicator from an active ``DashboardStore``, respecting the
     /// resolved ruleset scopes of the board's planned alert widgets.
+    ///
+    /// Returns ``DashboardAlertIndicatorState/unknown`` whenever alert evidence has failed or
+    /// encountered a refresh error, even if a stale last-good snapshot is retained on the store.
     @MainActor
     public static func derive(from store: DashboardStore) -> DashboardAlertIndicator {
+        let alertsKey = DashboardRequestKey.alerts(CanonicalAlertRequest())
+        guard let requestEntry = store.requestState(for: alertsKey) else {
+            return .unknown(reason: "Alert status unavailable")
+        }
+        if requestEntry.effectiveError != nil {
+            return .unknown(reason: "Alert status unavailable")
+        }
         guard let alertsState = store.alertsRequestState else {
             return .unknown(reason: "Alert status unavailable")
         }

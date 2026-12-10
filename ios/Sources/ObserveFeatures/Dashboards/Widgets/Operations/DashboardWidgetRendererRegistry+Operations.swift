@@ -67,8 +67,8 @@ extension DashboardWidgetRendererRegistry {
                         presentation: presentation,
                         effectiveTimeRange: context.effectiveTimeRange,
                         presentationMode: context.presentationMode,
-                        onSelectRule: { ruleID in
-                            context.navigation.openAlertDetail?(ruleID, context.effectiveTimeRange)
+                        onSelectRule: { alertInstanceID in
+                            context.navigation.openAlertDetail?(alertInstanceID, context.effectiveTimeRange)
                         }
                     )
                 } else {

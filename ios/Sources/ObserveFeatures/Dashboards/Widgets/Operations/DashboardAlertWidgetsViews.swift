@@ -204,7 +204,7 @@ public struct DashboardAlertListWidgetView: View {
 
     private func alertRowButton(_ row: DashboardAlertListRow) -> some View {
         Button {
-            onSelectRule(row.ruleID)
+            onSelectRule(row.id)
         } label: {
             alertRowBody(row)
         }

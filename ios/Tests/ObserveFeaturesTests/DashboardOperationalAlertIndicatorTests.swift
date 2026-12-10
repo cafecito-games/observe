@@ -98,6 +98,12 @@ struct DashboardOperationalAlertIndicatorTests {
         await store.refresh()
         #expect(DashboardAlertIndicator.derive(from: store).state == .healthy)
 
+        // A subsequent refresh failure must report `.unknown` rather than stale `.healthy`.
+        services.alerts.setResponse(.failure(.serverError(statusCode: 503, message: "Alerts unavailable")))
+        await store.refresh()
+        #expect(store.alertsRequestState?.isLoaded == true)
+        #expect(DashboardAlertIndicator.derive(from: store).state == .unknown)
+
         services.alerts.setResponse(
             .success(
                 AlertsSnapshot(

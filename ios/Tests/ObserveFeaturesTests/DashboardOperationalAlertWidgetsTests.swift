@@ -196,7 +196,45 @@ struct DashboardOperationalAlertWidgetsTests {
         #expect(router.issuesPath == [.issueDetail(groupID: "existing-issue", timeRange: .last24Hours)])
     }
 
-    private func makeOrderingSnapshot() -> AlertsSnapshot {
+    @Test("Grouped alert rows preserve composite ruleID:groupKey identity for Alert Detail resolution")
+    @MainActor
+    func groupedAlertRowIdentityResolvesExactInstance() {
+        let usState = makeAlert(
+            ruleID: "checkout/latency",
+            groupKey: "region=us-west",
+            status: .firing,
+            severity: .critical,
+            sinceOffset: -600
+        )
+        let euState = makeAlert(
+            ruleID: "checkout/latency",
+            groupKey: "region=eu-west",
+            status: .pending,
+            severity: .warning,
+            sinceOffset: -120
+        )
+        let snapshot = AlertsSnapshot(states: [usState, euState], history: [])
+        let presentation = DashboardAlertListPresentation.build(
+            snapshot: snapshot,
+            filter: DashboardAlertFilter(ruleset: "checkout"),
+            now: Self.baseNow
+        )
+
+        #expect(presentation.rows.map(\.id) == ["checkout/latency:region=us-west", "checkout/latency:region=eu-west"])
+        let secondaryRow = presentation.rows[1]
+        let resolved = AlertDetailCalculator.resolveRuleSnapshot(ruleID: secondaryRow.id, from: snapshot)
+        #expect(resolved?.state?.id == euState.id)
+        #expect(resolved?.state?.groupKey == "region=eu-west")
+
+        let router = AppRouter()
+        let navigation = DashboardNavigationActions(router: router)
+        navigation.openAlertDetail?(secondaryRow.id, .last6Hours)
+        #expect(router.nowPath == [.alertDetail(ruleID: "checkout/latency:region=eu-west", timeRange: .last6Hours)])
+    }
+}
+
+extension DashboardOperationalAlertWidgetsTests {
+    fileprivate func makeOrderingSnapshot() -> AlertsSnapshot {
         AlertsSnapshot(
             states: [
                 makeAlert(ruleID: "ops/ok-rule", status: .ok, severity: .critical, sinceOffset: -7_200),
@@ -224,7 +262,7 @@ struct DashboardOperationalAlertWidgetsTests {
         )
     }
 
-    private func makeDualAlertBoard() -> DashboardDocument {
+    fileprivate func makeDualAlertBoard() -> DashboardDocument {
         DashboardDocument(
             dashboard: "ops-alerts",
             title: "Ops Alerts",
@@ -256,7 +294,7 @@ struct DashboardOperationalAlertWidgetsTests {
         )
     }
 
-    private func makeAlert(
+    fileprivate func makeAlert(
         ruleID: String,
         groupKey: String? = nil,
         status: AlertStatus,
