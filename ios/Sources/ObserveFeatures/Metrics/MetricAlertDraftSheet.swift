@@ -155,12 +155,10 @@ internal struct MetricAlertDraftSheet: View {
     }
 
     private func handleAuthorizationError(_ error: ObserveError) {
-        // Older Observe servers (prior to #283) rejected device tokens on /v1/alerts/notifiers and
-        // /v1/alerts/rulesets/* with 401/403 even while the device token remained valid for query
-        // endpoints, and pre-#283 devices lack the alert_rules grant (403). Keep authorization
-        // failures inline in this modal sheet rather than wiping the enrolled server profile;
-        // TLS certificate pin mismatches still escalate immediately.
-        if case .fingerprintMismatch = error {
+        // HTTP 403 (missing alert_rules grant) has requiresReenrollment == false and stays inline;
+        // HTTP 401 and TLS pin mismatches forward to the shell, which verifies 401 against
+        // GET /v1/projects before revoking so older-server 401s preserve the profile.
+        if error.requiresReenrollment {
             onReenrollmentRequired?(error)
         }
     }
