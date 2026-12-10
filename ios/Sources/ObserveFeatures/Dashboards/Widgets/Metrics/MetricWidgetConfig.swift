@@ -5,23 +5,15 @@ import Foundation
 import ObserveKit
 import ObserveUI
 
-/// Standard server-support placeholder resolver for formula-backed widgets.
+/// Standard server-support placeholder resolver for metric widgets.
 ///
-/// Never evaluates formulas on-device, never issues substitute queries, and keeps copy
-/// product-facing without exposing internal issue numbers.
+/// Both formula-backed widgets and distribution histograms execute against dedicated endpoints
+/// and degrade to `.placeholder(.serverSupportRequired(...))` at runtime when a server responds
+/// with `404`, `405`, or `501`.
 public enum MetricWidgetPlaceholderResolver: Sendable {
     /// Returns explicit placeholder copy when `widget` requires unsupported server features, or `nil` otherwise.
-    public static func placeholderCopy(for widget: DashboardWidget) -> DashboardPlaceholderCopy? {
-        let trimmedFormula = widget.formula?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        if !trimmedFormula.isEmpty {
-            return DashboardPlaceholderCopy(
-                systemImage: "function",
-                badgeText: "SERVER SUPPORT",
-                title: "Needs server support",
-                message: "Formula-backed widgets require server formula evaluation before they can render."
-            )
-        }
-        return nil
+    public static func placeholderCopy(for _: DashboardWidget) -> DashboardPlaceholderCopy? {
+        nil
     }
 }
 
@@ -59,16 +51,30 @@ public struct MetricWidgetResolvedConfig: Sendable, Equatable {
         let namedQuery = Self.resolveNamedQuery(widget: widget, document: document)
         let plannedRequest = Self.resolvePlannedMetricRequest(widgetPlan: widgetPlan)
         let plannedDistributionRequest = Self.resolvePlannedDistributionRequest(widgetPlan: widgetPlan)
+        let plannedBatch = Self.resolvePlannedMetricBatch(widgetPlan: widgetPlan)
         let rawMetric =
             plannedRequest?.name
             ?? plannedDistributionRequest?.name
             ?? nonEmptyTrimmed(widget.metric)
             ?? nonEmptyTrimmed(namedQuery?.metric)
         let explicitAgg = widget.aggregation ?? namedQuery?.aggregation
-        let effectiveAgg = plannedRequest?.aggregations.first ?? explicitAgg ?? .avg
+        let effectiveAgg =
+            plannedRequest?.aggregations.first
+            ?? plannedBatch?.target?.effectiveAggregation
+            ?? explicitAgg
+            ?? .avg
         let quantiles = Self.resolveQuantiles(widget: widget, plannedRequest: plannedRequest)
-        let effectiveGroupBy = widget.groupBy.isEmpty ? (namedQuery?.groupBy ?? []) : widget.groupBy
-        let rawTop = widget.top ?? namedQuery?.top
+        let effectiveGroupBy: [String]
+        if !widget.groupBy.isEmpty {
+            effectiveGroupBy = widget.groupBy
+        } else if let formulaGroupBy = plannedBatch?.target?.groupedDimensions, !formulaGroupBy.isEmpty {
+            effectiveGroupBy = formulaGroupBy
+        } else if let namedGroupBy = namedQuery?.groupBy, !namedGroupBy.isEmpty {
+            effectiveGroupBy = namedGroupBy
+        } else {
+            effectiveGroupBy = Self.fallbackFormulaGroupBy(widget: widget, document: document)
+        }
+        let rawTop = widget.top ?? plannedBatch?.target?.top ?? namedQuery?.top
         let effectiveTop = rawTop.flatMap { $0 > 0 ? $0 : nil }
 
         return MetricWidgetResolvedConfig(
@@ -81,7 +87,10 @@ public struct MetricWidgetResolvedConfig: Sendable, Equatable {
             widgetUnit: nonEmptyTrimmed(widget.unit),
             thresholdRule: widget.threshold.flatMap(Self.convertThreshold),
             colourBy: widget.colourBy,
-            resolvedWindow: plannedRequest?.window ?? plannedDistributionRequest?.window ?? resolvedWindow
+            resolvedWindow: plannedRequest?.window
+                ?? plannedDistributionRequest?.window
+                ?? plannedBatch?.request.window
+                ?? resolvedWindow
         )
     }
 
@@ -213,17 +222,6 @@ public struct MetricWidgetResolvedConfig: Sendable, Equatable {
         return request
     }
 
-    private static func resolvePlannedDistributionRequest(
-        widgetPlan: DashboardWidgetPlan?
-    ) -> CanonicalMetricDistributionRequest? {
-        guard case .executable(let execution) = widgetPlan?.state,
-            case .metricDistribution(let request) = execution.primaryRequest
-        else {
-            return nil
-        }
-        return request
-    }
-
     private static func resolveQuantiles(
         widget: DashboardWidget,
         plannedRequest: CanonicalMetricRequest?
@@ -268,5 +266,82 @@ public struct MetricWidgetResolvedConfig: Sendable, Equatable {
             op = .equal
         }
         return ObserveChartThresholdRule(op: op, value: rule.value, label: rule.label, severity: .critical)
+    }
+}
+
+extension MetricWidgetResolvedConfig {
+    /// Resolves formatter unit string for a formula widget, preferring explicit widget unit.
+    public func formulaFormatterUnit(aggregation: MetricAggregation) -> String? {
+        if let widgetUnit {
+            return widgetUnit
+        }
+        if aggregation == .rate {
+            return "per_second"
+        }
+        return nil
+    }
+
+    /// Resolves ``ObserveChartUnit`` for a formula widget's chart axes and descriptors.
+    public func formulaChartUnit(aggregation: MetricAggregation) -> ObserveChartUnit {
+        if let widgetUnit {
+            return MetricChartPresentationBuilder.resolveChartUnit(rawUnit: widgetUnit, aggregations: [])
+        }
+        return MetricChartPresentationBuilder.resolveChartUnit(rawUnit: nil, aggregations: [aggregation])
+    }
+
+    /// Resolves the canonical time domain for a formula result and optional widget/board window.
+    public func timeDomain(
+        from formulaData: DashboardFormulaWidgetData,
+        fallbackDates: [Date] = []
+    ) -> ClosedRange<Date> {
+        if let resolvedWindow, resolvedWindow.to > resolvedWindow.from {
+            return resolvedWindow.from...resolvedWindow.to
+        }
+        if formulaData.to > formulaData.from {
+            return formulaData.from...formulaData.to
+        }
+        if let resolvedWindow {
+            return resolvedWindow.from...resolvedWindow.from.addingTimeInterval(max(formulaData.step, 60))
+        }
+        return ObserveChartGeometry.xDomain(dates: fallbackDates)
+    }
+
+    internal static func resolvePlannedDistributionRequest(
+        widgetPlan: DashboardWidgetPlan?
+    ) -> CanonicalMetricDistributionRequest? {
+        guard case .executable(let execution) = widgetPlan?.state,
+            case .metricDistribution(let request) = execution.primaryRequest
+        else {
+            return nil
+        }
+        return request
+    }
+
+    internal static func resolvePlannedMetricBatch(
+        widgetPlan: DashboardWidgetPlan?
+    ) -> (request: CanonicalMetricBatchRequest, target: DashboardFormulaTarget?)? {
+        guard case .executable(let execution) = widgetPlan?.state,
+            case .metricBatch(let request) = execution.primaryRequest
+        else {
+            return nil
+        }
+        return (request: request, target: execution.formulaTarget)
+    }
+
+    internal static func fallbackFormulaGroupBy(
+        widget: DashboardWidget,
+        document: DashboardDocument
+    ) -> [String] {
+        guard let rawFormula = nonEmptyTrimmed(widget.formula) else {
+            return []
+        }
+        let symbols = DashboardFormulaSymbols(document: document)
+        let analysis = DashboardFormulaLinter.analyze(rawFormula, symbols: symbols)
+        for leafName in analysis.resolvedLeafQueries {
+            if let groupBy = document.queries[leafName]?.groupBy, !groupBy.isEmpty {
+                return groupBy
+            }
+        }
+        return []
     }
 }

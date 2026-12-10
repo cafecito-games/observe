@@ -39,7 +39,11 @@ struct DashboardPlannerFailuresTests {
 
         let plan = DashboardQueryPlanner.compile(document: document, now: now)
         #expect(plan.requests.count == 1)
-        #expect(plan.widgetPlan(at: formulaStat.position)?.state == .placeholder(.serverSupportRequired(.formula)))
+        let formulaState = plan.widgetPlan(at: formulaStat.position)?.state
+        if case .failed(.invalidFormula) = formulaState {
+        } else {
+            Issue.record("Expected invalidFormula failure, got \(String(describing: formulaState))")
+        }
         let histName: String? =
             switch plan.widgetPlan(at: histogramWidget.position)?.state {
             case .executable(let exec):

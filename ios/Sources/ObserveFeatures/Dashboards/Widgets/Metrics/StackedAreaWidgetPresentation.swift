@@ -29,7 +29,7 @@ public enum StackedAreaWidgetPresentationBuilder: Sendable {
         let sawOtherValues: Bool
     }
 
-    private struct FinalizeInput {
+    internal struct FinalizeInput {
         let widget: DashboardWidget
         let stacked: [ObserveStackedAreaSeries]
         let unit: ObserveChartUnit
@@ -66,6 +66,8 @@ public enum StackedAreaWidgetPresentationBuilder: Sendable {
         switch data {
         case .metric(let primary, _):
             return buildFromMetric(widget: widget, config: config, primary: primary, locale: locale)
+        case .formula(let formulaData):
+            return buildFromFormula(widget: widget, config: config, formulaData: formulaData, locale: locale)
         case .log(let primary, _, let bucketStep):
             return buildFromLogs(
                 widget: widget,
@@ -77,7 +79,7 @@ public enum StackedAreaWidgetPresentationBuilder: Sendable {
         default:
             return .dataError(
                 title: "Incompatible widget data",
-                message: "Stacked area widget expected metric or log data."
+                message: "Stacked area widget expected metric, formula, or log data."
             )
         }
     }
@@ -270,7 +272,7 @@ extension StackedAreaWidgetPresentationBuilder {
         }
     }
 
-    private static func failureOrEmpty(
+    internal static func failureOrEmpty(
         sawNonFinite: Bool,
         sawOtherValues: Bool,
         aggregation: MetricAggregation
@@ -348,7 +350,7 @@ extension StackedAreaWidgetPresentationBuilder {
         )
     }
 
-    private static func finalizeLoaded(
+    internal static func finalizeLoaded(
         _ input: FinalizeInput
     ) -> MetricWidgetOutcome<StackedAreaWidgetPresentation> {
         let title = DashboardWidgetDisplayTitle.resolve(for: input.widget)

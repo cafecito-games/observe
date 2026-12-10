@@ -233,19 +233,24 @@ extension DashboardStore {
         let isRefreshingAny =
             (context.primaryEntry?.isRefreshing ?? false)
             || (context.previousEntry?.isRefreshing ?? false)
-        let combinedError = context.primaryEntry?.effectiveError ?? context.previousEntry?.effectiveError
+        var combinedError = context.primaryEntry?.effectiveError ?? context.previousEntry?.effectiveError
 
         if combinedError == nil {
-            if let assembled = assembleUnaryWidgetData(
+            switch assembleUnaryWidgetData(
                 execution: context.execution,
                 primaryPayload: context.primaryEntry?.payload,
                 previousPayload: context.previousEntry?.payload
             ) {
+            case .success(let assembled):
                 return finalizeLoadedUnaryWidget(
                     assembled,
                     context: context,
                     isRefreshingAny: isRefreshingAny
                 )
+            case .failure(let assemblyError):
+                combinedError = assemblyError
+            case nil:
+                break
             }
         }
 
@@ -307,41 +312,56 @@ extension DashboardStore {
         execution: DashboardWidgetExecution,
         primaryPayload: DashboardRequestPayload?,
         previousPayload: DashboardRequestPayload?
-    ) -> DashboardWidgetData? {
+    ) -> Result<DashboardWidgetData, ObserveError>? {
         guard let primaryPayload else {
             return nil
         }
         if execution.previousWindowRequest != nil && previousPayload == nil {
             return nil
         }
+        return assembleReadyUnaryPayload(
+            primaryPayload,
+            previousPayload: previousPayload,
+            execution: execution
+        )
+    }
 
+    private func assembleReadyUnaryPayload(
+        _ primaryPayload: DashboardRequestPayload,
+        previousPayload: DashboardRequestPayload?,
+        execution: DashboardWidgetExecution
+    ) -> Result<DashboardWidgetData, ObserveError>? {
         switch primaryPayload {
         case .metric(let result):
-            return assembleMetricWidgetData(primary: result, previousPayload: previousPayload)
+            return assembleMetricWidgetData(primary: result, previousPayload: previousPayload).map(Result.success)
         case .metricDistribution(let result):
-            return .metricDistribution(result)
+            return .success(.metricDistribution(result))
+        case .metricBatch(let result):
+            return assembleFormulaWidgetData(result: result, target: execution.formulaTarget)
         case .log(let page):
             return assembleLogWidgetData(
                 primary: page,
                 previousPayload: previousPayload,
                 bucketStep: execution.logBucketStep
-            )
+            ).map(Result.success)
         case .logStream(let snapshot):
-            return .logStream(snapshot)
+            return .success(.logStream(snapshot))
         case .issues(let groups):
             let projection = execution.issueProjection ?? DashboardIssueProjection()
-            return .issues(issues: projection.project(groups), projection: projection)
+            return .success(.issues(issues: projection.project(groups), projection: projection))
         case .alerts(let snapshot):
             let filter = execution.alertFilter ?? DashboardAlertFilter()
-            return .alerts(
-                snapshot: snapshot,
-                filteredStates: filter.filterStates(from: snapshot),
-                filter: filter
+            return .success(
+                .alerts(
+                    snapshot: snapshot,
+                    filteredStates: filter.filterStates(from: snapshot),
+                    filter: filter
+                )
             )
         case .transactions(let records):
-            return .transactions(records)
+            return .success(.transactions(records))
         case .sessions(let rollups):
-            return .sessions(rollups)
+            return .success(.sessions(rollups))
         }
     }
 

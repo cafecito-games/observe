@@ -15,53 +15,71 @@ import UIKit
 struct DashboardMetricRegistryTests {
     private typealias Fixtures = DashboardMetricWidgetTestSupport
 
-    @Test("Formula-backed widgets render Needs server support while histogram is live")
+    private struct FormulaCompatBoard {
+        let doc: DashboardDocument
+        let formulaWidgets: [DashboardWidget]
+        let histogram: DashboardWidget
+    }
+
+    @Test("Formula and histogram widgets compile to dedicated endpoints and degrade to Needs server support on 404")
     @MainActor
-    func formulaPlaceholdersAndLiveHistogram() async {
-        let formulaStat = Fixtures.makeWidget(type: .stat, title: "Error rate", formula: "errors / total * 100")
-        let formulaSeries = Fixtures.makeWidget(type: .timeseries, title: "Formula chart", formula: "a + b")
-        let formulaMeter = Fixtures.makeWidget(type: .meter, title: "Formula meter", formula: "a / b", of: 100)
-        let formulaBar = Fixtures.makeWidget(type: .bar, title: "Formula bar", formula: "a / b")
-        let formulaStacked = Fixtures.makeWidget(type: .stackedArea, title: "Formula stack", formula: "a + b")
-        let formulaHeatmap = Fixtures.makeWidget(type: .heatmap, title: "Formula heatmap", formula: "a + b")
-        let histogram = Fixtures.makeWidget(type: .histogram, title: "Latency dist", metric: "api.latency")
-
-        let doc = Fixtures.makeDocument(
-            widgets: [
-                formulaStat, formulaSeries, formulaMeter, formulaBar, formulaStacked, formulaHeatmap,
-            ]
-        )
-        let dummyData = DashboardWidgetData.metric(
-            primary: Fixtures.makeScalarResult(name: "ignored", agg: .avg, value: 99),
-            previousWindow: nil
-        )
-
-        Fixtures.verifyServerSupport(
-            StatWidgetPresentationBuilder.build(widget: formulaStat, document: doc, data: dummyData)
-        )
-        Fixtures.verifyServerSupport(
-            TimeSeriesWidgetPresentationBuilder.build(widget: formulaSeries, document: doc, data: dummyData)
-        )
-        Fixtures.verifyServerSupport(
-            MeterWidgetPresentationBuilder.build(widget: formulaMeter, document: doc, data: dummyData)
-        )
-        Fixtures.verifyServerSupport(
-            BarWidgetPresentationBuilder.build(widget: formulaBar, document: doc, data: dummyData)
-        )
-        Fixtures.verifyServerSupport(
-            StackedAreaWidgetPresentationBuilder.build(widget: formulaStacked, document: doc, data: dummyData)
-        )
-        Fixtures.verifyServerSupport(
-            HeatmapWidgetPresentationBuilder.build(widget: formulaHeatmap, document: doc, data: dummyData)
-        )
-        #expect(MetricWidgetPlaceholderResolver.placeholderCopy(for: histogram) == nil)
+    func formulaAndHistogramPlaceholdersAndZeroQueries() async {
+        let compat = makeFormulaAndHistogramCompatBoard()
+        for widget in compat.formulaWidgets {
+            #expect(MetricWidgetPlaceholderResolver.placeholderCopy(for: widget) == nil)
+        }
+        #expect(MetricWidgetPlaceholderResolver.placeholderCopy(for: compat.histogram) == nil)
 
         let services = FakeObserveServices()
+        services.metrics.setBatchMetricsHandler { _ in
+            throw ObserveError.notFound(message: "POST /v1/metrics/batch not found")
+        }
+        services.metrics.setMetricDistributionHandler { _ in
+            throw ObserveError.notFound(message: "GET /v1/metrics/distribution not found")
+        }
         let clock = DashboardTestClock(Fixtures.baseNow)
-        let store = await DashboardViewerTestSupport.makeStore(document: doc, services: services, clock: clock)
+        let store = await DashboardViewerTestSupport.makeStore(document: compat.doc, services: services, clock: clock)
         store.onAppear()
         await store.waitForActiveRefresh()
         #expect(services.metrics.recordedMetricQueries.isEmpty)
+        #expect(services.metrics.recordedBatchMetricsRequests.count == 1)
+        #expect(services.metrics.recordedMetricDistributionQueries.count == 1)
+        #expect(store.refreshError == nil)
+        for widget in compat.formulaWidgets {
+            #expect(store.widgetState(at: widget.position) == .placeholder(.serverSupportRequired(.formula)))
+        }
+        #expect(store.widgetState(at: compat.histogram.position) == .placeholder(.serverSupportRequired(.histogram)))
+    }
+
+    private func makeFormulaAndHistogramCompatBoard() -> FormulaCompatBoard {
+        let formulaWidgets = [
+            Fixtures.makeWidget(positionIndex: 0, type: .stat, title: "Error rate", formula: "errors / total * 100"),
+            Fixtures.makeWidget(positionIndex: 1, type: .timeseries, title: "Formula chart", formula: "a + b"),
+            Fixtures.makeWidget(positionIndex: 2, type: .meter, title: "Formula meter", formula: "a / b", of: 100),
+            Fixtures.makeWidget(positionIndex: 3, type: .bar, title: "Formula bar", formula: "a / b"),
+            Fixtures.makeWidget(positionIndex: 4, type: .stackedArea, title: "Formula stack", formula: "a + b"),
+            Fixtures.makeWidget(positionIndex: 5, type: .heatmap, title: "Formula heatmap", formula: "a + b"),
+        ]
+        let histogram = Fixtures.makeWidget(
+            positionIndex: 6, type: .histogram, title: "Latency dist", metric: "api.latency")
+        let doc = DashboardDocument(
+            dashboard: "metrics-test",
+            title: "Metrics Test",
+            queries: [
+                "errors": DashboardNamedQuery(source: .logs, levels: [.error]),
+                "total": DashboardNamedQuery(metric: "api.requests", aggregation: .sum),
+                "a": DashboardNamedQuery(metric: "api.a", aggregation: .sum),
+                "b": DashboardNamedQuery(metric: "api.b", aggregation: .sum),
+            ],
+            sections: [
+                DashboardSection(
+                    id: "main",
+                    title: "Main",
+                    rows: (formulaWidgets + [histogram]).map { DashboardRow(height: .medium, widgets: [$0]) }
+                )
+            ]
+        )
+        return FormulaCompatBoard(doc: doc, formulaWidgets: formulaWidgets, histogram: histogram)
     }
 
     @Test("DashboardWidgetRendererRegistry.metricWidgets registers all metric renderers and hosts cleanly")

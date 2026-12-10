@@ -59,12 +59,20 @@ public enum MeterWidgetPresentationBuilder: Sendable {
         switch data {
         case .metric(let primary, _):
             return buildFromMetric(config: config, primary: primary, target: target, locale: locale)
+        case .formula(let formulaData):
+            return buildFromFormula(
+                widget: widget,
+                config: config,
+                formulaData: formulaData,
+                target: target,
+                locale: locale
+            )
         case .log(let primary, _, _):
             return buildFromLogs(config: config, primary: primary, target: target, locale: locale)
         default:
             return .dataError(
                 title: "Incompatible widget data",
-                message: "Meter widget expected metric or log data."
+                message: "Meter widget expected metric, formula, or log data."
             )
         }
     }
@@ -106,6 +114,58 @@ public enum MeterWidgetPresentationBuilder: Sendable {
             return .dataError(
                 title: "Invalid metric data",
                 message: "Metric response contained non-finite values for '\(agg.rawValue)'."
+            )
+        }
+    }
+
+    private static func buildFromFormula(
+        widget: DashboardWidget,
+        config: MetricWidgetResolvedConfig,
+        formulaData: DashboardFormulaWidgetData,
+        target: Double,
+        locale: Locale
+    ) -> MetricWidgetOutcome<MeterWidgetPresentation> {
+        let defaultLabel = MetricWidgetFormulaAdapter.defaultSeriesLabel(
+            widget: widget,
+            formula: formulaData.primary
+        )
+        let extraction = MetricWidgetFormulaAdapter.combinedScalarValue(
+            from: formulaData.primary,
+            defaultLabel: defaultLabel,
+            aggregation: config.aggregation,
+            groupBy: config.groupBy,
+            windowSeconds: formulaData.windowDuration
+        )
+
+        switch extraction {
+        case .value(let currentValue):
+            let unit = config.formulaFormatterUnit(aggregation: config.aggregation)
+            let subtitle = MetricWidgetFormulaAdapter.scalarSubtitle(
+                aggregation: config.aggregation,
+                aggregationOrder: widget.aggregationOrder
+            )
+            return makeLoaded(
+                LoadedInput(
+                    value: currentValue,
+                    target: target,
+                    unit: unit,
+                    aggregation: config.aggregation,
+                    subtitle: subtitle,
+                    config: config,
+                    locale: locale
+                )
+            )
+        case .empty:
+            return .empty(title: "No meter data", subtitle: "No matching samples in this time range.")
+        case .missingAggregation(let agg):
+            return .dataError(
+                title: "Missing aggregation",
+                message: "Formula response did not include requested aggregation '\(agg.rawValue)'."
+            )
+        case .nonFinite(let agg):
+            return .dataError(
+                title: "Invalid formula data",
+                message: "Formula response contained non-finite values for '\(agg.rawValue)'."
             )
         }
     }

@@ -281,6 +281,10 @@ extension DashboardViewerTestSupport {
         let document = DashboardDocument(
             dashboard: "mixed-states",
             title: "Mixed states",
+            queries: [
+                "errors": DashboardNamedQuery(source: .logs, levels: [.error]),
+                "total": DashboardNamedQuery(metric: "ok.metric"),
+            ],
             sections: [
                 DashboardSection(
                     id: "s1",
@@ -341,6 +345,9 @@ extension DashboardViewerTestSupport {
         services.metrics.setMetricDistributionResponse(
             .failure(.notFound(message: "Unsupported endpoint"))
         )
+        services.metrics.setBatchMetricsHandler { _ in
+            throw ObserveError.notFound(message: "Batch metrics endpoint not supported")
+        }
         services.metrics.setMetricQueryHandler { request in
             switch request.name {
             case "empty.metric":

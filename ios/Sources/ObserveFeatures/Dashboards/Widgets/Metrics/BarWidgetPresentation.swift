@@ -21,13 +21,13 @@ public struct BarWidgetPresentation: Sendable, Equatable {
 /// Ranks bars by descending effective summary value with deterministic tie-breaking by
 /// `(displayLabel, canonicalID)`, applies `colour_by` severity thresholds, and respects `top`.
 public enum BarWidgetPresentationBuilder: Sendable {
-    private struct Candidate {
+    internal struct Candidate {
         let id: String
         let label: String
         let value: Double
     }
 
-    private struct CandidateExtraction {
+    internal struct CandidateExtraction {
         let candidates: [Candidate]
         let sawNonFinite: Bool
         let sawMissing: Bool
@@ -59,12 +59,14 @@ public enum BarWidgetPresentationBuilder: Sendable {
         switch data {
         case .metric(let primary, _):
             return buildFromMetric(widget: widget, config: config, primary: primary, locale: locale)
+        case .formula(let formulaData):
+            return buildFromFormula(widget: widget, config: config, formulaData: formulaData, locale: locale)
         case .log(let primary, _, _):
             return buildFromLogs(widget: widget, config: config, primary: primary, locale: locale)
         default:
             return .dataError(
                 title: "Incompatible widget data",
-                message: "Bar widget expected metric or log data."
+                message: "Bar widget expected metric, formula, or log data."
             )
         }
     }
@@ -141,7 +143,7 @@ public enum BarWidgetPresentationBuilder: Sendable {
         return CandidateExtraction(candidates: candidates, sawNonFinite: sawNonFinite, sawMissing: sawMissing)
     }
 
-    private static func rankCandidates(_ candidates: [Candidate]) -> [Candidate] {
+    internal static func rankCandidates(_ candidates: [Candidate]) -> [Candidate] {
         candidates.sorted { lhs, rhs in
             if lhs.value != rhs.value {
                 return lhs.value > rhs.value
@@ -153,7 +155,7 @@ public enum BarWidgetPresentationBuilder: Sendable {
         }
     }
 
-    private static func buildBarItems(
+    internal static func buildBarItems(
         ranked: [Candidate],
         config: MetricWidgetResolvedConfig,
         unit: String?,
@@ -180,7 +182,7 @@ public enum BarWidgetPresentationBuilder: Sendable {
         return (items, highestSeverity)
     }
 
-    private static func failureOrEmpty(
+    internal static func failureOrEmpty(
         sawNonFinite: Bool,
         sawMissing: Bool,
         aggregation: MetricAggregation

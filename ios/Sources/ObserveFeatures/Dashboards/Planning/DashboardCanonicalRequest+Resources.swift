@@ -131,6 +131,7 @@ public struct CanonicalSessionRequest: Sendable, Hashable {
 public enum DashboardRequestKey: Sendable, Hashable {
     case metric(CanonicalMetricRequest)
     case metricDistribution(CanonicalMetricDistributionRequest)
+    case metricBatch(CanonicalMetricBatchRequest)
     case log(CanonicalLogRequest)
     case logStream(CanonicalLogStreamRequest)
     case issues(CanonicalIssueRequest)
@@ -156,6 +157,8 @@ public enum DashboardRequestKey: Sendable, Hashable {
         switch self {
         case .metricDistribution:
             return .histogram
+        case .metricBatch:
+            return .formula
         case .metric, .log, .logStream, .issues, .alerts, .transactions, .sessions:
             return nil
         }

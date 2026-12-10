@@ -199,7 +199,7 @@ extension DashboardStore {
     ) {
         for key in keys {
             switch key {
-            case .metric, .metricDistribution:
+            case .metric, .metricDistribution, .metricBatch:
                 scope.metrics = true
             case .log:
                 scope.logs = true
@@ -241,7 +241,7 @@ extension DashboardStore {
 
     internal func invalidateCache(for key: DashboardRequestKey) async {
         switch key {
-        case .metric, .metricDistribution:
+        case .metric, .metricDistribution, .metricBatch:
             await services.metrics.invalidateCache()
         case .log:
             await services.logs.invalidateCache()
@@ -309,6 +309,8 @@ extension DashboardStore {
             return .metricDistribution(
                 try await services.metrics.fetchMetricDistribution(request.distributionQuery)
             )
+        case .metricBatch(let request):
+            return .metricBatch(try await services.metrics.fetchBatchMetrics(request.batchMetricsRequest))
         case .log(let request):
             return .log(try await services.logs.fetchLogs(request.logQuery))
         case .logStream:

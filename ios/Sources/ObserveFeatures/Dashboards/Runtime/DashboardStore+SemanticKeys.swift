@@ -26,6 +26,16 @@ extension DashboardStore {
             groupBy: [String],
             top: Int?
         )
+        case metricBatch(
+            windowSignature: SemanticWindowSignature,
+            step: TimeInterval,
+            queries: [CanonicalBatchMetricQuery],
+            formulas: [CanonicalBatchMetricFormula]
+        )
+        case formulaWidget(
+            windowSignature: SemanticWindowSignature,
+            identity: FormulaWidgetSemanticIdentity
+        )
         case log(
             project: String?,
             windowSignature: SemanticWindowSignature,
@@ -71,6 +81,7 @@ extension DashboardStore {
         let alertFilter: DashboardAlertFilter?
         let issueProjection: DashboardIssueProjection?
         let logBucketStep: TimeInterval?
+        let formulaTarget: DashboardFormulaTarget?
     }
 
     internal struct LastGoodWidgetRecord: Sendable {
@@ -98,16 +109,35 @@ extension DashboardStore {
         execution: DashboardWidgetExecution,
         in currentPlan: DashboardQueryPlan
     ) -> WidgetSemanticSignature {
-        WidgetSemanticSignature(
+        let resolved = resolvePrimarySignature(for: execution, in: currentPlan)
+        return WidgetSemanticSignature(
             kind: widgetPlan.kind,
-            primary: semanticKey(for: execution.primaryRequest, in: currentPlan),
+            primary: resolved.primaryKey,
             previousWindow: execution.previousWindowRequest.map {
                 semanticKey(for: $0, in: currentPlan)
             },
             alertFilter: execution.alertFilter,
             issueProjection: execution.issueProjection,
-            logBucketStep: execution.logBucketStep
+            logBucketStep: execution.logBucketStep,
+            formulaTarget: resolved.formulaTarget
         )
+    }
+
+    private func resolvePrimarySignature(
+        for execution: DashboardWidgetExecution,
+        in currentPlan: DashboardQueryPlan
+    ) -> (primaryKey: SemanticRequestKey, formulaTarget: DashboardFormulaTarget?) {
+        guard case .metricBatch(let batchRequest) = execution.primaryRequest,
+            let target = execution.formulaTarget,
+            let identity = target.semanticIdentity
+        else {
+            return (semanticKey(for: execution.primaryRequest, in: currentPlan), execution.formulaTarget)
+        }
+        let primaryKey = SemanticRequestKey.formulaWidget(
+            windowSignature: semanticWindow(for: batchRequest.window, in: currentPlan),
+            identity: identity
+        )
+        return (primaryKey, nil)
     }
 
     private func semanticKey(
@@ -116,27 +146,13 @@ extension DashboardStore {
     ) -> SemanticRequestKey {
         switch key {
         case .metric(let request):
-            return .metric(
-                project: request.project,
-                name: request.name,
-                windowSignature: semanticWindow(for: request.window, in: currentPlan),
-                step: request.step,
-                aggregations: request.aggregations,
-                whereFilters: request.whereFilters,
-                groupBy: request.groupBy,
-                top: request.top
-            )
+            return metricSemanticKey(request, in: currentPlan)
         case .metricDistribution(let request):
-            return .metricDistribution(
-                project: request.project,
-                name: request.name,
-                windowSignature: semanticWindow(for: request.window, in: currentPlan),
-                whereFilters: request.whereFilters,
-                groupBy: request.groupBy,
-                top: request.top
-            )
+            return metricDistributionSemanticKey(request, in: currentPlan)
+        case .metricBatch(let request):
+            return metricBatchSemanticKey(request, in: currentPlan)
         case .log(let request):
-            return semanticLogKey(for: request, in: currentPlan)
+            return logSemanticKey(request, in: currentPlan)
         case .logStream(let request):
             return .logStream(request)
         case .issues(let request):
@@ -163,8 +179,50 @@ extension DashboardStore {
         }
     }
 
-    private func semanticLogKey(
-        for request: CanonicalLogRequest,
+    private func metricSemanticKey(
+        _ request: CanonicalMetricRequest,
+        in currentPlan: DashboardQueryPlan
+    ) -> SemanticRequestKey {
+        .metric(
+            project: request.project,
+            name: request.name,
+            windowSignature: semanticWindow(for: request.window, in: currentPlan),
+            step: request.step,
+            aggregations: request.aggregations,
+            whereFilters: request.whereFilters,
+            groupBy: request.groupBy,
+            top: request.top
+        )
+    }
+
+    private func metricDistributionSemanticKey(
+        _ request: CanonicalMetricDistributionRequest,
+        in currentPlan: DashboardQueryPlan
+    ) -> SemanticRequestKey {
+        .metricDistribution(
+            project: request.project,
+            name: request.name,
+            windowSignature: semanticWindow(for: request.window, in: currentPlan),
+            whereFilters: request.whereFilters,
+            groupBy: request.groupBy,
+            top: request.top
+        )
+    }
+
+    private func metricBatchSemanticKey(
+        _ request: CanonicalMetricBatchRequest,
+        in currentPlan: DashboardQueryPlan
+    ) -> SemanticRequestKey {
+        .metricBatch(
+            windowSignature: semanticWindow(for: request.window, in: currentPlan),
+            step: request.step,
+            queries: request.queries,
+            formulas: request.formulas
+        )
+    }
+
+    private func logSemanticKey(
+        _ request: CanonicalLogRequest,
         in currentPlan: DashboardQueryPlan
     ) -> SemanticRequestKey {
         .log(
