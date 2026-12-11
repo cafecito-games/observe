@@ -37,9 +37,9 @@ const (
 )
 
 // DecodeEnvelope decompresses, frames, scrubs, and decodes a Sentry
-// HTTP envelope into a model.DecodedEnvelope, enforcing project.AllowedCategories
-// when configured. Event fingerprinting and symbolication happen downstream in
-// the enrichment stage.
+// HTTP envelope into a model.DecodedEnvelope using the current UTC clock,
+// enforcing project.AllowedCategories when configured. Event fingerprinting
+// and symbolication happen downstream in the enrichment stage.
 func DecodeEnvelope(
 	project config.ProjectConfig,
 	rawBody []byte,
@@ -48,11 +48,26 @@ func DecodeEnvelope(
 	maxAttachmentBytes int64,
 	limits EnvelopeLimits,
 ) (*model.DecodedEnvelope, error) {
+	return DecodeEnvelopeAt(project, rawBody, contentEncoding, maxEnvelopeBytes, maxAttachmentBytes, limits, time.Now().UTC())
+}
+
+// DecodeEnvelopeAt decompresses, frames, scrubs, and decodes a Sentry HTTP
+// envelope using now as the fallback timestamp when the envelope omits sent_at,
+// enforcing project.AllowedCategories when configured.
+func DecodeEnvelopeAt(
+	project config.ProjectConfig,
+	rawBody []byte,
+	contentEncoding string,
+	maxEnvelopeBytes int64,
+	maxAttachmentBytes int64,
+	limits EnvelopeLimits,
+	now time.Time,
+) (*model.DecodedEnvelope, error) {
 	allowed, err := project.AllowedCategorySet()
 	if err != nil {
 		return nil, err
 	}
-	return DecodeEnvelopeWithCategories(
+	return DecodeEnvelopeWithCategoriesAt(
 		project,
 		rawBody,
 		contentEncoding,
@@ -60,12 +75,13 @@ func DecodeEnvelope(
 		maxAttachmentBytes,
 		limits,
 		allowed,
+		now,
 	)
 }
 
 // DecodeEnvelopeWithCategories decompresses, frames, validates against allowed
 // canonical categories (when allowed is non-nil), scrubs, and decodes a Sentry
-// HTTP envelope into a model.DecodedEnvelope.
+// HTTP envelope into a model.DecodedEnvelope using the current UTC clock.
 //
 // Callers pass a nil allowed map for unrestricted legacy decoding, a non-nil
 // empty map for an explicit deny-all policy, or a non-nil map of canonical
@@ -78,6 +94,31 @@ func DecodeEnvelopeWithCategories(
 	maxAttachmentBytes int64,
 	limits EnvelopeLimits,
 	allowed map[string]struct{},
+) (*model.DecodedEnvelope, error) {
+	return DecodeEnvelopeWithCategoriesAt(
+		project,
+		rawBody,
+		contentEncoding,
+		maxEnvelopeBytes,
+		maxAttachmentBytes,
+		limits,
+		allowed,
+		time.Now().UTC(),
+	)
+}
+
+// DecodeEnvelopeWithCategoriesAt decompresses, frames, validates against allowed
+// canonical categories (when allowed is non-nil), scrubs, and decodes a Sentry
+// HTTP envelope using now as the fallback timestamp when the envelope omits sent_at.
+func DecodeEnvelopeWithCategoriesAt(
+	project config.ProjectConfig,
+	rawBody []byte,
+	contentEncoding string,
+	maxEnvelopeBytes int64,
+	maxAttachmentBytes int64,
+	limits EnvelopeLimits,
+	allowed map[string]struct{},
+	now time.Time,
 ) (*model.DecodedEnvelope, error) {
 	if maxEnvelopeBytes <= 0 {
 		maxEnvelopeBytes = config.DefaultMaxEnvelopeBytes
@@ -109,7 +150,11 @@ func DecodeEnvelopeWithCategories(
 		return nil, err
 	}
 
-	now := time.Now().UTC()
+	if now.IsZero() {
+		now = time.Now().UTC()
+	} else {
+		now = now.UTC()
+	}
 	sentAt := now
 	if parsedSentAt, ok := rawEnvelope.Header.SentAtTime(); ok {
 		sentAt = parsedSentAt
@@ -149,7 +194,7 @@ func DecodeEnvelopeWithCategories(
 		switch itemType {
 		case "trace_metric":
 			metrics, err := decodeTraceMetrics(project.ID, item.Payload, sentAt, envelopeTraceID, stripIP,
-				recordAllowance(decoded, limits))
+				project.MetricContract.IsStrict(), recordAllowance(decoded, limits))
 			if err != nil {
 				return nil, err
 			}
@@ -403,16 +448,37 @@ func streamBatchItems(payload []byte, what, member string, allowance int, visit 
 	return nil
 }
 
+type strictRawMetricItem struct {
+	Timestamp  json.RawMessage            `json:"timestamp"`
+	TraceID    string                     `json:"trace_id"`
+	SpanID     string                     `json:"span_id"`
+	Type       string                     `json:"type"`
+	Name       string                     `json:"name"`
+	Value      json.RawMessage            `json:"value"`
+	Unit       string                     `json:"unit"`
+	Attributes map[string]json.RawMessage `json:"attributes"`
+}
+
 func decodeTraceMetrics(
 	projectID string,
 	payload []byte,
 	fallbackTime time.Time,
 	envelopeTraceID string,
 	stripIP bool,
+	strictContract bool,
 	allowance int,
 ) ([]model.MetricSample, error) {
 	var samples []model.MetricSample
 	err := streamBatchItems(payload, "trace_metric", "items", allowance, func(decoder *json.Decoder) error {
+		if strictContract {
+			sample, err := decodeStrictTraceMetricItem(decoder, projectID, fallbackTime, envelopeTraceID, stripIP)
+			if err != nil {
+				return err
+			}
+			samples = append(samples, sample)
+			return nil
+		}
+
 		var item rawMetricItem
 		if err := decoder.Decode(&item); err != nil {
 			return fmt.Errorf("%w: trace_metric payload: %v", ErrInvalidEnvelope, err)
@@ -467,6 +533,232 @@ func decodeTraceMetrics(
 		return nil, err
 	}
 	return samples, nil
+}
+
+func decodeStrictTraceMetricItem(
+	decoder *json.Decoder,
+	projectID string,
+	fallbackTime time.Time,
+	envelopeTraceID string,
+	stripIP bool,
+) (model.MetricSample, error) {
+	var rawObj json.RawMessage
+	if err := decoder.Decode(&rawObj); err != nil {
+		return model.MetricSample{}, fmt.Errorf("%w: trace_metric payload: %v", ErrInvalidEnvelope, err)
+	}
+	trimmed := bytes.TrimSpace(rawObj)
+	if len(trimmed) == 0 || trimmed[0] != '{' {
+		return model.MetricSample{}, fmt.Errorf("%w: trace_metric item must be a JSON object", ErrMetricContractViolation)
+	}
+
+	var (
+		item         strictRawMetricItem
+		hasTimestamp bool
+		seenFields   = make(map[string]struct{}, 8)
+	)
+	itemDecoder := json.NewDecoder(bytes.NewReader(trimmed))
+	itemDecoder.UseNumber()
+
+	openDelim, err := itemDecoder.Token()
+	if err != nil {
+		return model.MetricSample{}, fmt.Errorf("%w: invalid trace_metric item", ErrMetricContractViolation)
+	}
+	if delim, ok := openDelim.(json.Delim); !ok || delim != '{' {
+		return model.MetricSample{}, fmt.Errorf("%w: trace_metric item must be a JSON object", ErrMetricContractViolation)
+	}
+
+	for itemDecoder.More() {
+		keyToken, err := itemDecoder.Token()
+		if err != nil {
+			return model.MetricSample{}, fmt.Errorf("%w: invalid field in trace_metric item", ErrMetricContractViolation)
+		}
+		key, ok := keyToken.(string)
+		if !ok {
+			return model.MetricSample{}, fmt.Errorf("%w: invalid field in trace_metric item", ErrMetricContractViolation)
+		}
+		if _, dup := seenFields[key]; dup {
+			return model.MetricSample{}, fmt.Errorf("%w: duplicate field in trace_metric item", ErrMetricContractViolation)
+		}
+		seenFields[key] = struct{}{}
+
+		switch key {
+		case "timestamp":
+			hasTimestamp = true
+			if err := itemDecoder.Decode(&item.Timestamp); err != nil {
+				return model.MetricSample{}, fmt.Errorf("%w: invalid metric timestamp", ErrMetricContractViolation)
+			}
+		case "trace_id":
+			if err := decodeStrictJSONString(itemDecoder, &item.TraceID); err != nil {
+				return model.MetricSample{}, err
+			}
+		case "span_id":
+			if err := decodeStrictJSONString(itemDecoder, &item.SpanID); err != nil {
+				return model.MetricSample{}, err
+			}
+		case "type":
+			if err := decodeStrictJSONString(itemDecoder, &item.Type); err != nil {
+				return model.MetricSample{}, err
+			}
+		case "name":
+			if err := decodeStrictJSONString(itemDecoder, &item.Name); err != nil {
+				return model.MetricSample{}, err
+			}
+		case "value":
+			if err := itemDecoder.Decode(&item.Value); err != nil {
+				return model.MetricSample{}, fmt.Errorf("%w: metric value must be a finite number", ErrMetricContractViolation)
+			}
+		case "unit":
+			if err := decodeStrictJSONString(itemDecoder, &item.Unit); err != nil {
+				return model.MetricSample{}, err
+			}
+		case "attributes":
+			if err := itemDecoder.Decode(&item.Attributes); err != nil {
+				return model.MetricSample{}, fmt.Errorf("%w: invalid attributes in trace_metric item", ErrMetricContractViolation)
+			}
+		default:
+			return model.MetricSample{}, fmt.Errorf("%w: unknown field in trace_metric item", ErrMetricContractViolation)
+		}
+	}
+	if _, err := itemDecoder.Token(); err != nil {
+		return model.MetricSample{}, fmt.Errorf("%w: invalid trace_metric item", ErrMetricContractViolation)
+	}
+
+	name := strings.TrimSpace(item.Name)
+	if name == "" {
+		return model.MetricSample{}, fmt.Errorf("%w: metric name is required", ErrMetricContractViolation)
+	}
+	metricType, ok := normalizeMetricType(item.Type)
+	if !ok {
+		return model.MetricSample{}, fmt.Errorf("%w: invalid metric type", ErrMetricContractViolation)
+	}
+
+	rawVal := bytes.TrimSpace(item.Value)
+	if len(rawVal) == 0 || !isJSONNumberLiteral(rawVal) {
+		return model.MetricSample{}, fmt.Errorf("%w: metric value must be a finite number", ErrMetricContractViolation)
+	}
+	value, err := strconv.ParseFloat(string(rawVal), 64)
+	if err != nil || math.IsNaN(value) || math.IsInf(value, 0) {
+		return model.MetricSample{}, fmt.Errorf("%w: metric value must be a finite number", ErrMetricContractViolation)
+	}
+
+	ts := fallbackTime
+	if hasTimestamp {
+		parsed, hasTS := parseStrictRawTimestamp(item.Timestamp)
+		if !hasTS {
+			return model.MetricSample{}, fmt.Errorf("%w: invalid metric timestamp", ErrMetricContractViolation)
+		}
+		ts = parsed
+	}
+
+	attrs := decodeTypedAttributes(item.Attributes)
+	if stripIP {
+		ScrubAttributes(attrs)
+	}
+
+	traceID := cleanHexID(item.TraceID)
+	if traceID == "" {
+		traceID = envelopeTraceID
+	}
+
+	return model.MetricSample{
+		Timestamp:   ts,
+		ProjectID:   projectID,
+		Name:        name,
+		Type:        metricType,
+		Value:       value,
+		Unit:        strings.TrimSpace(item.Unit),
+		Service:     firstStringAttr(attrs, "service", "service.name", "sentry.service"),
+		ServerID:    firstStringAttr(attrs, "server_id", "server.id"),
+		Environment: firstStringAttr(attrs, "environment", "sentry.environment"),
+		Release:     firstStringAttr(attrs, "release", "sentry.release"),
+		TraceID:     traceID,
+		SpanID:      cleanHexID(item.SpanID),
+		Attributes:  attrs,
+	}, nil
+}
+
+func decodeStrictJSONString(decoder *json.Decoder, dst *string) error {
+	var raw json.RawMessage
+	if err := decoder.Decode(&raw); err != nil {
+		return fmt.Errorf("%w: invalid field in trace_metric item", ErrMetricContractViolation)
+	}
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || trimmed[0] != '"' {
+		return fmt.Errorf("%w: invalid field in trace_metric item", ErrMetricContractViolation)
+	}
+	if err := json.Unmarshal(trimmed, dst); err != nil {
+		return fmt.Errorf("%w: invalid field in trace_metric item", ErrMetricContractViolation)
+	}
+	return nil
+}
+
+// maxStrictUnixSeconds is 9999-12-31T23:59:59Z, the upper bound of RFC 3339
+// 4-digit years and Observe's YYYY-MM-DD daily partition naming.
+const maxStrictUnixSeconds = 253402300799
+
+func parseStrictRawTimestamp(raw json.RawMessage) (time.Time, bool) {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 {
+		return time.Time{}, false
+	}
+	if trimmed[0] == '"' {
+		var str string
+		if err := json.Unmarshal(trimmed, &str); err != nil {
+			return time.Time{}, false
+		}
+		str = strings.TrimSpace(str)
+		if str == "" {
+			return time.Time{}, false
+		}
+		layouts := []string{
+			time.RFC3339Nano,
+			time.RFC3339,
+			"2006-01-02T15:04:05.999999999",
+			"2006-01-02T15:04:05",
+		}
+		for _, layout := range layouts {
+			if parsed, err := time.Parse(layout, str); err == nil {
+				utc := parsed.UTC()
+				if utc.IsZero() || utc.Year() < 1970 || utc.Year() > 9999 {
+					return time.Time{}, false
+				}
+				return utc, true
+			}
+		}
+		if floatVal, err := strconv.ParseFloat(str, 64); err == nil {
+			return parseStrictUnixFloat(floatVal)
+		}
+		return time.Time{}, false
+	}
+	if !isJSONNumberLiteral(trimmed) {
+		return time.Time{}, false
+	}
+	floatVal, err := strconv.ParseFloat(string(trimmed), 64)
+	if err != nil {
+		return time.Time{}, false
+	}
+	return parseStrictUnixFloat(floatVal)
+}
+
+func parseStrictUnixFloat(seconds float64) (time.Time, bool) {
+	if seconds <= 0 || math.IsNaN(seconds) || math.IsInf(seconds, 0) {
+		return time.Time{}, false
+	}
+	if seconds > 1e12 {
+		seconds /= 1000
+	}
+	if seconds > maxStrictUnixSeconds {
+		return time.Time{}, false
+	}
+	sec, frac := math.Modf(seconds)
+	if sec < 0 || sec > maxStrictUnixSeconds {
+		return time.Time{}, false
+	}
+	parsed := time.Unix(int64(sec), int64(math.Round(frac*1e9))).UTC()
+	if parsed.Year() < 1970 || parsed.Year() > 9999 {
+		return time.Time{}, false
+	}
+	return parsed, true
 }
 
 type rawLogItem struct {
