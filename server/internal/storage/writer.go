@@ -339,10 +339,19 @@ func (s *Store) foldEnvelope(env *model.DecodedEnvelope, batch *writeBatch, accu
 	if env.UnknownItems > 0 {
 		s.unknownItems.Add(int64(env.UnknownItems))
 	}
-	for _, report := range env.ClientReports {
-		if report.Quantity > 0 {
-			s.sdkDiscardedEvents.Add(report.Quantity)
+	if len(env.ClientReports) > 0 {
+		s.discardMu.Lock()
+		for _, report := range env.ClientReports {
+			if report.Quantity > 0 {
+				s.sdkDiscardedEvents.Add(report.Quantity)
+				s.sdkDiscards[sdkDiscardKey{
+					projectID: report.ProjectID,
+					reason:    report.Reason,
+					category:  report.Category,
+				}] += report.Quantity
+			}
 		}
+		s.discardMu.Unlock()
 	}
 
 	for _, sample := range env.Metrics {

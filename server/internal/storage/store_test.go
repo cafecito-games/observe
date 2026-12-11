@@ -4,6 +4,7 @@
 package storage
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"database/sql"
@@ -15,6 +16,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -25,6 +27,7 @@ import (
 	"github.com/cafecito-games/observe/server/internal/archive"
 	"github.com/cafecito-games/observe/server/internal/config"
 	"github.com/cafecito-games/observe/server/internal/model"
+	"github.com/cafecito-games/observe/server/internal/protocol"
 )
 
 func testProjects() []config.ProjectConfig {
@@ -538,8 +541,13 @@ func TestFeedbackTransactionsTracesSessionsAndMultiDay(t *testing.T) {
 			{ProjectID: "2", Timestamp: day1.Add(3 * time.Minute), Release: "1.0.0", Environment: "prod", Status: "crashed"},
 			{ProjectID: "2", Timestamp: day2, Release: "1.0.0", Environment: "prod", Status: "ok"},
 		},
-		ClientReports: []model.ClientReportDiscard{{ProjectID: "1", Reason: "queue_overflow", Category: "metric", Quantity: 7}},
-		UnknownItems:  2,
+		ClientReports: []model.ClientReportDiscard{
+			{ProjectID: "2", Reason: "sample_rate", Category: "transaction", Quantity: 2},
+			{ProjectID: "1", Reason: "queue_overflow", Category: "error", Quantity: 3},
+			{ProjectID: "2", Reason: "sample_rate", Category: "span", Quantity: 1},
+			{ProjectID: "1", Reason: "queue_overflow", Category: "error", Quantity: 1},
+		},
+		UnknownItems: 2,
 	}))
 	require.NoError(t, store.Flush(ctx))
 
@@ -586,6 +594,17 @@ func TestFeedbackTransactionsTracesSessionsAndMultiDay(t *testing.T) {
 	stats, err := store.Stats(ctx)
 	require.NoError(t, err)
 	assert.Equal(t, int64(7), stats.SDKDiscardedEvents)
+	expectedDiscards := []model.SDKDiscardCount{
+		{ProjectID: "1", Reason: "queue_overflow", Category: "error", Quantity: 4},
+		{ProjectID: "2", Reason: "sample_rate", Category: "span", Quantity: 1},
+		{ProjectID: "2", Reason: "sample_rate", Category: "transaction", Quantity: 2},
+	}
+	assert.Equal(t, expectedDiscards, stats.SDKDiscards)
+	var breakdownSum int64
+	for _, discard := range stats.SDKDiscards {
+		breakdownSum += discard.Quantity
+	}
+	assert.Equal(t, stats.SDKDiscardedEvents, breakdownSum)
 	assert.Equal(t, int64(2), stats.UnknownItems)
 	assert.Len(t, stats.Partitions, 2)
 }
@@ -981,4 +1000,58 @@ func TestGracefulCloseFlushesPendingMetricsAndLogs(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, metrics.Series, 1)
 	assert.InDelta(t, 42, metrics.Series[0].Summary["last"], 1e-9)
+}
+
+func TestStoreSDKDiscardCardinalityBounded(t *testing.T) {
+	store := openTestStore(t, nil)
+	ctx := context.Background()
+	project := testProjects()[0]
+
+	const (
+		totalPairs = 10000
+		batchSize  = 250
+	)
+	for offset := 0; offset < totalPairs; offset += batchSize {
+		var payload strings.Builder
+		payload.WriteString(`{"discarded_events":[`)
+		for index := range batchSize {
+			if index > 0 {
+				payload.WriteByte(',')
+			}
+			pairID := offset + index
+			fmt.Fprintf(&payload, `{"reason":"junk-reason-%d","category":"junk-category-%d","quantity":1}`, pairID, pairID)
+		}
+		payload.WriteString(`]}`)
+		body := payload.String()
+
+		var envelope bytes.Buffer
+		envelope.WriteString(`{"event_id":"a0b1c2d3e4f506172839405162738495"}` + "\n")
+		fmt.Fprintf(&envelope, `{"type":"client_report","length":%d}`+"\n", len(body))
+		envelope.WriteString(body)
+		envelope.WriteByte('\n')
+
+		decoded, err := protocol.DecodeEnvelope(
+			project,
+			envelope.Bytes(),
+			"identity",
+			config.DefaultMaxEnvelopeBytes,
+			config.DefaultMaxAttachmentBytes,
+			protocol.DefaultEnvelopeLimits(),
+		)
+		require.NoError(t, err)
+		require.NoError(t, store.Ingest(ctx, decoded))
+	}
+	require.NoError(t, store.Flush(ctx))
+
+	stats, err := store.Stats(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, int64(totalPairs), stats.SDKDiscardedEvents)
+	assert.Equal(t, []model.SDKDiscardCount{
+		{
+			ProjectID: project.ID,
+			Reason:    "other",
+			Category:  "other",
+			Quantity:  totalPairs,
+		},
+	}, stats.SDKDiscards)
 }

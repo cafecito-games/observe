@@ -136,14 +136,25 @@ func TestLiveQueryAPICommands(t *testing.T) {
 
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/stats":
-			writeJSONResp(w, client.ServerStats{
-				UptimeSeconds:     3600,
-				EnvelopesAccepted: 420,
-				MetricsIngested:   12000,
-				LogsIngested:      340,
-				EventsIngested:    12,
-				SeriesCount:       48,
-				TotalDiskBytes:    4 * 1024 * 1024,
+			writeJSONResp(w, cliServerStats{
+				UptimeSeconds:      3600,
+				EnvelopesAccepted:  420,
+				EnvelopesRejected:  15,
+				MetricsIngested:    12000,
+				LogsIngested:       340,
+				EventsIngested:     12,
+				SDKDiscardedEvents: 92935,
+				SDKDiscards: []cliSDKDiscardCount{
+					{ProjectID: "2", Reason: "sample_rate", Category: "span", Quantity: 45124},
+					{ProjectID: "2", Reason: "sample_rate", Category: "transaction", Quantity: 45124},
+					{ProjectID: "4", Reason: "ratelimit_backoff", Category: "error", Quantity: 2687},
+				},
+				IngestRejections: map[string]int64{
+					"rate_limited": 12,
+					"bad_auth":     3,
+				},
+				SeriesCount:    48,
+				TotalDiskBytes: 4 * 1024 * 1024,
 				Partitions: []client.PartitionInfo{
 					{Day: "2026-12-07", Path: "/data/partitions/2026-12-07.db", SizeBytes: 4 * 1024 * 1024},
 				},
@@ -479,13 +490,34 @@ func TestLiveQueryAPICommands(t *testing.T) {
 		code, stdout, stderr := execCLI(t, append(baseArgs, "stats", "--json")...)
 		require.Equal(t, exitCodeOK, code, "stderr=%s", stderr)
 		assert.Empty(t, stderr)
-		var stats client.ServerStats
+		var wireStats client.ServerStats
+		require.NoError(t, json.Unmarshal([]byte(stdout), &wireStats))
+		assert.Equal(t, int64(420), wireStats.EnvelopesAccepted)
+		assert.Equal(t, int64(92935), wireStats.SDKDiscardedEvents)
+
+		var stats cliServerStats
 		require.NoError(t, json.Unmarshal([]byte(stdout), &stats))
-		assert.Equal(t, int64(420), stats.EnvelopesAccepted)
+		assert.Equal(t, []cliSDKDiscardCount{
+			{ProjectID: "2", Reason: "sample_rate", Category: "span", Quantity: 45124},
+			{ProjectID: "2", Reason: "sample_rate", Category: "transaction", Quantity: 45124},
+			{ProjectID: "4", Reason: "ratelimit_backoff", Category: "error", Quantity: 2687},
+		}, stats.SDKDiscards)
+		assert.Equal(t, map[string]int64{"bad_auth": 3, "rate_limited": 12}, stats.IngestRejections)
 
 		code, stdout, stderr = execCLI(t, append(baseArgs, "stats")...)
 		require.Equal(t, exitCodeOK, code, "stderr=%s", stderr)
 		assert.Empty(t, stderr)
+		assert.Contains(t, stdout, "92935 (90248 sampled, 2687 lost)")
+		assert.Contains(t, stdout, "Ingest rejections")
+		assert.Contains(t, stdout, "bad_auth=3, rate_limited=12")
+		assert.Contains(t, stdout, "PROJECT")
+		assert.Contains(t, stdout, "REASON")
+		assert.Contains(t, stdout, "CATEGORY")
+		assert.Contains(t, stdout, "QUANTITY")
+		assert.Contains(t, stdout, "sample_rate")
+		assert.Contains(t, stdout, "ratelimit_backoff")
+		assert.Contains(t, stdout, "45124")
+		assert.Contains(t, stdout, "2687")
 		assert.Contains(t, stdout, "2026-12-07")
 	})
 

@@ -913,8 +913,8 @@ func decodeClientReport(projectID string, payload []byte, allowance int) ([]mode
 			}
 			discards = append(discards, model.ClientReportDiscard{
 				ProjectID: projectID,
-				Reason:    strings.TrimSpace(entry.Reason),
-				Category:  strings.TrimSpace(entry.Category),
+				Reason:    normalizeDiscardReason(entry.Reason),
+				Category:  normalizeDiscardCategory(entry.Category),
 				Quantity:  entry.Quantity,
 			})
 			return nil

@@ -2988,6 +2988,23 @@ components:
         - height
         - widgets
       type: object
+    SDKDiscardCount:
+      properties:
+        category:
+          type: string
+        project_id:
+          type: string
+        quantity:
+          format: int64
+          type: integer
+        reason:
+          type: string
+      required:
+        - project_id
+        - reason
+        - category
+        - quantity
+      type: object
     Section:
       properties:
         collapsed:
@@ -3060,6 +3077,10 @@ components:
         sdk_discarded_events:
           format: int64
           type: integer
+        sdk_discards:
+          items:
+            $ref: "#/components/schemas/SDKDiscardCount"
+          type: array
         series_count:
           format: int64
           type: integer

@@ -16,7 +16,7 @@
   "ingest_inflight_bytes": 0,
   "ingest_queued_bytes": 0,
   "series_count": 0,
-  "total_disk_bytes": 4096,
+  "total_disk_bytes": 329608,
   "partitions": []
 }
 

@@ -962,6 +962,14 @@ func seedPopulatedTelemetry(
 		return "", "", fmt.Errorf("post simple event envelope: %w", err)
 	}
 
+	clientReportEnvelope, err := buildClientReportEnvelope(seededNow)
+	if err != nil {
+		return "", "", err
+	}
+	if err := postEnvelope(ctx, httpClient, ingestBaseURL+"/api/2/envelope/", gameClientKey, clientReportEnvelope); err != nil {
+		return "", "", fmt.Errorf("post client report envelope: %w", err)
+	}
+
 	return traceID, gameEventID, nil
 }
 
@@ -976,7 +984,8 @@ func waitForPopulatedState(ctx context.Context, apiClient *client.Client) error 
 			stats.AttachmentsStored >= 3 &&
 			stats.FeedbackIngested >= 1 &&
 			stats.TransactionsStored >= 1 &&
-			stats.SessionsIngested >= 4 {
+			stats.SessionsIngested >= 4 &&
+			stats.SDKDiscardedEvents >= 4 {
 			alertsSnapshot, alertsErr := apiClient.GetAlerts(ctx, 10)
 			if alertsErr == nil && alertsSnapshot != nil && len(alertsSnapshot.States) >= 2 && len(alertsSnapshot.History) >= 1 {
 				return nil
@@ -1214,6 +1223,40 @@ func buildSimpleEventEnvelope(eventID, message string) ([]byte, error) {
 	}
 	itemHeaderJSON, err := json.Marshal(map[string]any{
 		"type":   "event",
+		"length": len(payloadJSON),
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	var buf bytes.Buffer
+	buf.Write(headerJSON)
+	buf.WriteByte('\n')
+	buf.Write(itemHeaderJSON)
+	buf.WriteByte('\n')
+	buf.Write(payloadJSON)
+	buf.WriteByte('\n')
+	return buf.Bytes(), nil
+}
+
+func buildClientReportEnvelope(ts time.Time) ([]byte, error) {
+	headerJSON, err := json.Marshal(map[string]any{"sent_at": ts.Format(time.RFC3339Nano)})
+	if err != nil {
+		return nil, err
+	}
+	payloadJSON, err := json.Marshal(map[string]any{
+		"timestamp": ts.Format(time.RFC3339Nano),
+		"discarded_events": []map[string]any{
+			{"reason": "sample_rate", "category": "transaction", "quantity": 1},
+			{"reason": "sample_rate", "category": "span", "quantity": 2},
+			{"reason": "ratelimit_backoff", "category": "error", "quantity": 1},
+		},
+	})
+	if err != nil {
+		return nil, err
+	}
+	itemHeaderJSON, err := json.Marshal(map[string]any{
+		"type":   "client_report",
 		"length": len(payloadJSON),
 	})
 	if err != nil {

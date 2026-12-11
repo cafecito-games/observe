@@ -222,8 +222,16 @@ type Store struct {
 	transactionsStored atomic.Int64
 	sessionsIngested   atomic.Int64
 	sdkDiscardedEvents atomic.Int64
+	discardMu          sync.Mutex
+	sdkDiscards        map[sdkDiscardKey]int64
 	unknownItems       atomic.Int64
 	droppedOnBackpress atomic.Int64
+}
+
+type sdkDiscardKey struct {
+	projectID string
+	reason    string
+	category  string
 }
 
 // Open initializes meta.db, daily partition directories, and the background batching writer goroutine.
@@ -335,6 +343,7 @@ func Open(cfg config.StorageConfig, projects []config.ProjectConfig) (*Store, er
 		stopCh:              make(chan struct{}),
 		writerDone:          make(chan struct{}),
 		subscribers:         make(map[int64]chan model.LogRecord),
+		sdkDiscards:         make(map[sdkDiscardKey]int64),
 	}
 	for _, project := range projects {
 		store.projectByID[project.ID] = project

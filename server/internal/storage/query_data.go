@@ -34,6 +34,31 @@ func (s *Store) Stats(ctx context.Context) (*model.ServerStats, error) {
 	seriesCount := s.totalSeriesCnt
 	s.seriesMu.RUnlock()
 
+	s.discardMu.Lock()
+	sdkDiscardedEvents := s.sdkDiscardedEvents.Load()
+	var sdkDiscards []model.SDKDiscardCount
+	if len(s.sdkDiscards) > 0 {
+		sdkDiscards = make([]model.SDKDiscardCount, 0, len(s.sdkDiscards))
+		for key, quantity := range s.sdkDiscards {
+			sdkDiscards = append(sdkDiscards, model.SDKDiscardCount{
+				ProjectID: key.projectID,
+				Reason:    key.reason,
+				Category:  key.category,
+				Quantity:  quantity,
+			})
+		}
+	}
+	s.discardMu.Unlock()
+	slices.SortFunc(sdkDiscards, func(a, b model.SDKDiscardCount) int {
+		if cmp := strings.Compare(a.ProjectID, b.ProjectID); cmp != 0 {
+			return cmp
+		}
+		if cmp := strings.Compare(a.Reason, b.Reason); cmp != 0 {
+			return cmp
+		}
+		return strings.Compare(a.Category, b.Category)
+	})
+
 	stats := &model.ServerStats{
 		UptimeSeconds:      int64(time.Since(s.startedAt).Seconds()),
 		EnvelopesAccepted:  s.envelopesAccepted.Load(),
@@ -45,7 +70,8 @@ func (s *Store) Stats(ctx context.Context) (*model.ServerStats, error) {
 		FeedbackIngested:   s.feedbackIngested.Load(),
 		TransactionsStored: s.transactionsStored.Load(),
 		SessionsIngested:   s.sessionsIngested.Load(),
-		SDKDiscardedEvents: s.sdkDiscardedEvents.Load(),
+		SDKDiscardedEvents: sdkDiscardedEvents,
+		SDKDiscards:        sdkDiscards,
 		UnknownItems:       s.unknownItems.Load(),
 		DroppedOnBackpress: s.droppedOnBackpress.Load(),
 		QueueDepth:         len(s.ingestCh),
