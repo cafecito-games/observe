@@ -4,10 +4,8 @@
 package config
 
 import (
-	"bytes"
 	"errors"
 	"fmt"
-	"io"
 	"time"
 
 	"gopkg.in/yaml.v3"
@@ -69,49 +67,11 @@ type ProjectSubjectQuotasConfig struct {
 	explicitlyConfigured bool
 }
 
-// UnmarshalYAML decodes a subject_quotas YAML mapping while preserving strict
-// unknown-field rejection and recording that the block was explicitly present
-// even when every configured field is zero or false.
-func (c *ProjectSubjectQuotasConfig) UnmarshalYAML(value *yaml.Node) error {
-	if value == nil {
-		return nil
-	}
-	if value.Kind == yaml.AliasNode && value.Alias != nil {
-		value = value.Alias
-	}
-	if value.Kind == yaml.ScalarNode && value.Tag == "!!null" {
-		*c = ProjectSubjectQuotasConfig{explicitlyConfigured: true}
-		return nil
-	}
-	if value.Kind != yaml.MappingNode || (value.Tag != "" && value.Tag != "!!map") {
-		return errors.New("subject_quotas must be a YAML mapping")
-	}
-	if len(value.Content) == 0 {
-		*c = ProjectSubjectQuotasConfig{explicitlyConfigured: true}
-		return nil
-	}
-
-	encoded, err := yaml.Marshal(value)
-	if err != nil {
-		return err
-	}
-	type rawProjectSubjectQuotasConfig ProjectSubjectQuotasConfig
-	var raw rawProjectSubjectQuotasConfig
-	decoder := yaml.NewDecoder(bytes.NewReader(encoded))
-	decoder.KnownFields(true)
-	if err := decoder.Decode(&raw); err != nil && !errors.Is(err, io.EOF) {
-		return err
-	}
-
-	*c = ProjectSubjectQuotasConfig(raw)
-	c.explicitlyConfigured = true
-	return nil
-}
-
 // markExplicitSubjectQuotasYAML marks projects whose YAML mapping explicitly
-// includes a subject_quotas key (including explicit null, which yaml.v3 skips
-// passing to UnmarshalYAML) so non-signed projects fail closed on any explicit
-// subject_quotas configuration.
+// includes a subject_quotas key (including zero-valued, empty, or null blocks
+// and keys introduced via YAML merges or aliases) so non-signed projects fail
+// closed while leaving standard yaml.v3 decoding (KnownFields, anchors, and
+// cross-mapping aliases) untouched.
 func markExplicitSubjectQuotasYAML(data []byte, cfg *Config) {
 	if cfg == nil {
 		return
@@ -124,7 +84,7 @@ func markExplicitSubjectQuotasYAML(data []byte, cfg *Config) {
 	if root == nil || root.Kind != yaml.MappingNode {
 		return
 	}
-	projectsNode := findSubjectQuotaYAMLValue(root, "projects")
+	projectsNode := findSubjectQuotaYAMLValue(root, "projects", make(map[*yaml.Node]bool))
 	if projectsNode == nil || projectsNode.Kind != yaml.SequenceNode {
 		return
 	}
@@ -136,39 +96,70 @@ func markExplicitSubjectQuotasYAML(data []byte, cfg *Config) {
 		if projNode == nil || projNode.Kind != yaml.MappingNode {
 			continue
 		}
-		if hasSubjectQuotaYAMLKey(projNode, "subject_quotas") {
+		if hasSubjectQuotaYAMLKey(projNode, "subject_quotas", make(map[*yaml.Node]bool)) {
 			cfg.Projects[index].SubjectQuotas.explicitlyConfigured = true
 		}
 	}
 }
 
 func derefSubjectQuotaYAMLNode(node *yaml.Node) *yaml.Node {
-	for depth := 0; depth < 16 && node != nil && node.Kind == yaml.AliasNode && node.Alias != nil; depth++ {
+	visited := make(map[*yaml.Node]bool)
+	for node != nil && node.Kind == yaml.AliasNode && node.Alias != nil {
+		if visited[node] {
+			return nil
+		}
+		visited[node] = true
 		node = node.Alias
 	}
 	return node
 }
 
-func findSubjectQuotaYAMLValue(mapping *yaml.Node, key string) *yaml.Node {
-	if mapping == nil || mapping.Kind != yaml.MappingNode {
+func findSubjectQuotaYAMLValue(mapping *yaml.Node, key string, visited map[*yaml.Node]bool) *yaml.Node {
+	if mapping == nil || mapping.Kind != yaml.MappingNode || visited[mapping] {
 		return nil
+	}
+	visited[mapping] = true
+
+	// Direct keys take precedence over merged keys per YAML merge semantics.
+	for idx := 0; idx+1 < len(mapping.Content); idx += 2 {
+		k := mapping.Content[idx]
+		if k.Kind == yaml.ScalarNode && k.Value == key && k.Tag != "!!merge" {
+			return derefSubjectQuotaYAMLNode(mapping.Content[idx+1])
+		}
 	}
 	for idx := 0; idx+1 < len(mapping.Content); idx += 2 {
 		k := mapping.Content[idx]
-		if k.Kind == yaml.ScalarNode && k.Value == key {
-			return derefSubjectQuotaYAMLNode(mapping.Content[idx+1])
+		if k.Kind == yaml.ScalarNode && k.Tag == "!!merge" && k.Value == "<<" {
+			merged := derefSubjectQuotaYAMLNode(mapping.Content[idx+1])
+			if merged == nil {
+				continue
+			}
+			if merged.Kind == yaml.MappingNode {
+				if val := findSubjectQuotaYAMLValue(merged, key, visited); val != nil {
+					return val
+				}
+			}
+			if merged.Kind == yaml.SequenceNode {
+				for _, item := range merged.Content {
+					if val := findSubjectQuotaYAMLValue(derefSubjectQuotaYAMLNode(item), key, visited); val != nil {
+						return val
+					}
+				}
+			}
 		}
 	}
 	return nil
 }
 
-func hasSubjectQuotaYAMLKey(mapping *yaml.Node, key string) bool {
-	if mapping == nil || mapping.Kind != yaml.MappingNode {
+func hasSubjectQuotaYAMLKey(mapping *yaml.Node, key string, visited map[*yaml.Node]bool) bool {
+	if mapping == nil || mapping.Kind != yaml.MappingNode || visited[mapping] {
 		return false
 	}
+	visited[mapping] = true
+
 	for idx := 0; idx+1 < len(mapping.Content); idx += 2 {
 		k := mapping.Content[idx]
-		if k.Kind == yaml.ScalarNode && k.Value == key {
+		if k.Kind == yaml.ScalarNode && k.Value == key && k.Tag != "!!merge" {
 			return true
 		}
 		if k.Kind == yaml.ScalarNode && k.Tag == "!!merge" && k.Value == "<<" {
@@ -176,12 +167,12 @@ func hasSubjectQuotaYAMLKey(mapping *yaml.Node, key string) bool {
 			if merged == nil {
 				continue
 			}
-			if merged.Kind == yaml.MappingNode && hasSubjectQuotaYAMLKey(merged, key) {
+			if merged.Kind == yaml.MappingNode && hasSubjectQuotaYAMLKey(merged, key, visited) {
 				return true
 			}
 			if merged.Kind == yaml.SequenceNode {
 				for _, item := range merged.Content {
-					if hasSubjectQuotaYAMLKey(derefSubjectQuotaYAMLNode(item), key) {
+					if hasSubjectQuotaYAMLKey(derefSubjectQuotaYAMLNode(item), key, visited) {
 						return true
 					}
 				}

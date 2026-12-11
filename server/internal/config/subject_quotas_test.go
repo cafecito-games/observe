@@ -318,6 +318,68 @@ projects:
 		require.NoError(t, err)
 		assert.False(t, policy.Enabled())
 	})
+
+	t.Run("root-level YAML merge with explicit null subject_quotas rejected on public project", func(t *testing.T) {
+		t.Parallel()
+		raw := `
+server:
+  query_token: test-query-token
+<<:
+  projects:
+    - id: "1"
+      slug: web
+      public_keys: ["pub-key-1"]
+      subject_quotas: null
+`
+		_, err := config.Parse([]byte(raw), func(string) string { return "" })
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), `subject_quotas requires ingest_policy.mode: "signed"`)
+	})
+
+	t.Run("cross-mapping YAML scalar anchors inside subject_quotas remain supported", func(t *testing.T) {
+		t.Parallel()
+		pub1, _, err := ed25519.GenerateKey(rand.Reader)
+		require.NoError(t, err)
+		pub2, _, err := ed25519.GenerateKey(rand.Reader)
+		require.NoError(t, err)
+
+		raw := fmt.Sprintf(`
+server:
+  query_token: test-query-token
+projects:
+  - id: "1"
+    slug: game-a
+    ingest_policy:
+      mode: signed
+      audience: observe-ingest
+      issuers:
+        - id: auth.example.com
+          keys:
+            - kid: k1
+              public_key: %s
+    subject_quotas:
+      requests_per_sec: &shared_rate 7
+  - id: "2"
+    slug: game-b
+    ingest_policy:
+      mode: signed
+      audience: observe-ingest
+      issuers:
+        - id: auth.example.com
+          keys:
+            - kid: k1
+              public_key: %s
+    subject_quotas:
+      requests_per_sec: *shared_rate
+`, base64.RawURLEncoding.EncodeToString(pub1), base64.RawURLEncoding.EncodeToString(pub2))
+
+		cfg, err := config.Parse([]byte(raw), func(string) string { return "" })
+		require.NoError(t, err)
+		policy, err := cfg.BuildSubjectQuotaPolicy()
+		require.NoError(t, err)
+		assert.Equal(t, 7, policy.Projects["1"].RequestsPerSec)
+		assert.Equal(t, 7, policy.Projects["2"].RequestsPerSec)
+	})
 }
 
 func TestSubjectQuotas_RejectsNegativeValues(t *testing.T) {
