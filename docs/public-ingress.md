@@ -346,9 +346,25 @@ and `/v1/debug-files/*`, enforces header/body/timeout/connection caps, and strip
 forwarding headers. Adapt TLS certificates and origin-authentication directives (such as
 `ssl_client_certificate` for Authenticated Origin Pulls) to your edge provider.
 
+> **Do not key per-IP limits on raw `$binary_remote_addr` behind a tunnel or CDN without
+> `real_ip` restoration:** When traffic arrives from a local tunnel daemon (`127.0.0.1`) or a small
+> set of CDN egress IPs, raw `$binary_remote_addr` collapses every independent client into one
+> bucket. Enforce per-client-IP rate limits at the **outermost edge WAF** (which sees the real
+> client IP directly) and apply a **total-origin connection cap** at the local proxy, or enable
+> `set_real_ip_from` + `real_ip_header` strictly for verified edge CIDRs / loopback tunnel before
+> applying per-client zones.
+
 ```nginx
-limit_conn_zone $binary_remote_addr zone=observe_conn:10m;
-limit_req_zone  $binary_remote_addr zone=observe_req:20m rate=10r/s;
+# Total-origin connection cap keyed on $server_name (stays below Observe's
+# max_ingest_connections: 256 while reserving slots for private trusted writes
+# in Topology B, without collapsing tunneled users into a single per-IP bucket).
+limit_conn_zone $server_name zone=observe_total_conn:1m;
+
+# Optional per-client zones: ONLY enable these if you either terminate clients
+# directly at this proxy OR configure trusted set_real_ip_from + real_ip_header
+# below so $binary_remote_addr reflects the verified end-client IP.
+# limit_conn_zone $binary_remote_addr zone=observe_client_conn:10m;
+# limit_req_zone  $binary_remote_addr zone=observe_client_req:20m rate=10r/s;
 
 upstream observe_public_ingest {
     server 127.0.0.1:8080;
@@ -364,6 +380,12 @@ server {
     # ssl_certificate ...;
     # ssl_certificate_key ...;
 
+    # If enforcing per-client limits here behind an authenticated CDN/tunnel,
+    # restore the real client IP ONLY from verified edge CIDRs or loopback tunnel:
+    # set_real_ip_from 127.0.0.1;
+    # real_ip_header CF-Connecting-IP;
+    # real_ip_recursive off;
+
     # Mirror Observe limits (at or below observe.yaml values) and bound request headers.
     client_max_body_size 2m;
     client_header_buffer_size 4k;
@@ -372,19 +394,25 @@ server {
     client_body_timeout 20s;
     keepalive_timeout 60s;
 
-    # Strip client-supplied forwarding headers for anonymous deployments.
-    proxy_set_header X-Forwarded-For "";
-    proxy_set_header Forwarded "";
-
     # Allow ONLY public projects "2" (web-app) and "3" (mobile-app) envelope ingestion & CORS.
     location ~ ^/api/(2|3)/envelope/?$ {
         limit_except POST OPTIONS { deny all; }
-        limit_conn observe_conn 20;
-        limit_req  zone=observe_req burst=40 nodelay;
+        limit_conn observe_total_conn 128;
+        # If set_real_ip_from is configured (or clients connect directly):
+        # limit_conn observe_client_conn 20;
+        # limit_req  zone=observe_client_req burst=40 nodelay;
 
         proxy_http_version 1.1;
+        # Keep ALL proxy_set_header directives in this location block: in Nginx,
+        # declaring any proxy_set_header in a location suppresses server-level
+        # proxy_set_header inheritance.
         proxy_set_header Connection "";
         proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For "";
+        proxy_set_header Forwarded "";
+        proxy_set_header X-Real-IP "";
+        proxy_set_header CF-Connecting-IP "";
+
         proxy_connect_timeout 5s;
         proxy_send_timeout 20s;
         proxy_read_timeout 20s;
@@ -760,9 +788,18 @@ Escalate only as far as needed to protect origin availability and trusted teleme
      process restart and breaks legitimate clients carrying the old key.
 4. **Level 4 — Disk exhaustion containment (`reason=disk_budget`):**
    - Check `observe stats --json` for `total_disk_bytes` and per-day `partitions` sizes.
-   - Confirm `storage.archive.require_before_delete` is not blocking early pruning during an S3
-     outage (if S3 is down and you prefer shedding old unarchived public data over prolonged ingest
-     outage, temporarily set `require_before_delete: false` and restart, or expand the volume).
+   - Check whether `storage.archive.require_before_delete` is blocking early pruning during an S3
+     outage:
+     - **On a dedicated public-only instance (`observe-public` in Topology A):** if S3 is down and
+       you accept permanently dropping unarchived public partitions to restore ingest, you may
+       temporarily set `require_before_delete: false` and restart, or expand the volume.
+     - **On a shared instance (Topology B):** **do not** disable `require_before_delete: true` if
+       unarchived trusted telemetry must be preserved—`require_before_delete` and daily SQLite
+       partitions are **instance-wide**, so disabling the guard allows disk-pressure pruning to
+       permanently delete unarchived partitions containing **both** trusted and public data.
+       Instead, shed public ingress at the edge immediately, expand the disk volume (and raise
+       `storage.max_disk_bytes` safely below physical capacity), or copy unarchived partition files
+       to safe backup storage before allowing pruning.
    - Remember `storage.max_disk_bytes` sheds **all** projects on the instance once triggered, and
      early pruning will never delete today's active partition. On a shared instance, stop the public
      flood at the edge first; if today's partition alone exceeded `max_disk_bytes`, expand the volume
@@ -811,5 +848,5 @@ are degraded or bypassed.
 | **Origin IP leak or direct-to-origin bypass** | Outbound tunnel (zero inbound ports) or firewall allowlist + proxy mTLS/origin-secret verification. | Firewall rules stay synced with edge egress CIDRs; origin IP is absent from DNS/certs. | — | Block all non-edge IPs at firewall immediately; re-IP the origin or switch to an outbound tunnel. |
 | **Unauthorized Query, Admin, live tail WS, or CI upload access** | Private `query_addr`, `query_tail_origin_patterns: []`, separate `query_token_env` / `admin_token_env` / `upload_keys_env`, edge blocks `/v1/*` and `/v1/debug-files/*`. | Private mesh is healthy; `query_auth: none` is never enabled off loopback; `admin_token_env` omitted where unused. | — | Revoke/rotate compromised token env var and restart; restrict access to SSH loopback forwarding until rotated. |
 | **Shared NAT false positives under edge rate limits** | Calibrated edge burst headroom + `X-Sentry-Rate-Limits` SDK backoff. | Legitimate mobile/office users share egress IPs; bursts are bounded by client SDK batching. | Signed per-subject and per-session quotas (`#362`, `#363`). | Raise edge per-IP burst, shift blocking to ASN/path/body rules, and adopt signed ingest once available. |
-| **S3 archive outage during disk pressure** | `archive.require_before_delete: false` on public-only instances (or monitored `observe.archive.sync{outcome="failed"}`). | Public anonymous telemetry is lower criticality than uptime if S3 is unreachable. | Per-project storage quotas (`#359`). | Shed public ingest at edge to halt growth; disable `require_before_delete` temporarily if local recovery outweighs cold archive completeness. |
+| **S3 archive outage during disk pressure** | `archive.require_before_delete: false` on dedicated public-only instances (`observe-public`), `true` on trusted/shared instances + alert on `observe.archive.sync{outcome="failed"}`. | Public anonymous telemetry on a dedicated instance is disposable if S3 is unreachable; shared partitions hold both trusted and public data. | Per-project storage quotas (`#359`). | Shed public ingest at edge immediately; on `observe-public` only, disabling `require_before_delete` is an option if uptime outweighs cold archive completeness; on a shared instance, keep `require_before_delete: true` and expand volume / back up partitions instead. |
 | **Monitoring blind spot during saturation** | External scrape of `GET /metrics` or `observe-scout` reporting into `observe-trusted`. | Alerting for `observe-public` does not depend solely on `observe-public` staying unsaturated. | Per-project saturation metrics (`#360`). | Poll `/v1/healthz` and `/v1/stats` over SSH/private mesh and inspect edge provider dashboards directly. |
