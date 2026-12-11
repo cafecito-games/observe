@@ -23,9 +23,10 @@ public enum TraceWaterfallBuilder: Sendable {
     public static func build(from bundle: TraceBundle) -> TraceWaterfall {
         let collected = collectDeduplicatedNodes(from: bundle)
         let title = resolveTitle(for: bundle)
+        let correlatedEvents = buildCorrelatedEvents(from: bundle.events)
 
         guard !collected.isEmpty else {
-            return emptyWaterfall(for: bundle, title: title)
+            return emptyWaterfall(for: bundle, title: title, correlatedEvents: correlatedEvents)
         }
 
         let nodesByID = Dictionary(uniqueKeysWithValues: collected.map { ($0.spanID, $0) })
@@ -63,7 +64,8 @@ public enum TraceWaterfallBuilder: Sendable {
             serviceLegend: serviceAssignment.legend,
             errorSpanCount: errorSpanCount,
             totalLogCount: bundle.logs.count,
-            totalEventCount: bundle.events.count,
+            totalEventCount: correlatedEvents.count,
+            correlatedEvents: correlatedEvents,
             defaultSelectedSpanID: rows.first(where: \.isError)?.spanID ?? rows.first?.spanID
         )
     }
@@ -113,22 +115,6 @@ public enum TraceWaterfallBuilder: Sendable {
     }
 
     // MARK: - Collection & Graph Traversal
-
-    private static func emptyWaterfall(for bundle: TraceBundle, title: String) -> TraceWaterfall {
-        TraceWaterfall(
-            traceID: bundle.traceID,
-            title: title,
-            startTimestamp: nil,
-            endTimestamp: nil,
-            totalDurationMilliseconds: 0,
-            rows: [],
-            serviceLegend: [],
-            errorSpanCount: 0,
-            totalLogCount: bundle.logs.count,
-            totalEventCount: bundle.events.count,
-            defaultSelectedSpanID: nil
-        )
-    }
 
     private static func collectDeduplicatedNodes(from bundle: TraceBundle) -> [RawSpanNode] {
         var nodesByID: [String: RawSpanNode] = [:]

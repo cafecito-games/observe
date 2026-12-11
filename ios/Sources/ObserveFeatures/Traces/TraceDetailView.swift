@@ -87,9 +87,24 @@ public struct TraceDetailView: View {
                 }
             )
         case .loaded(let waterfall):
-            if waterfall.hasSpans {
+            switch waterfall.displayMode {
+            case .waterfall:
                 loadedWaterfallView(waterfall: waterfall)
-            } else {
+            case .correlatedEventsOnly:
+                TraceCorrelatedEventsView(
+                    waterfall: waterfall,
+                    onSelectEvent: { event in
+                        store.openCorrelatedEvent(event, using: context.router)
+                    },
+                    onOpenLogs: {
+                        store.openTraceLogs(using: context.router)
+                    },
+                    onRefresh: {
+                        await store.refresh()
+                    }
+                )
+            case .logsOnlyEmptySpans,
+                .empty:
                 emptySpansView(waterfall: waterfall)
             }
         }
@@ -185,24 +200,15 @@ public struct TraceDetailView: View {
     }
 
     private func emptySpansView(waterfall: TraceWaterfall) -> some View {
-        let logNote: String
-        if waterfall.totalLogCount > 0 {
-            logNote = " \(waterfall.totalLogCount) correlated log(s) exist for this trace."
-        } else {
-            logNote = ""
-        }
+        let copy = TraceCorrelatedEventPresentation.emptyStateCopy(for: waterfall)
         return ObserveEmptyStateView(
-            systemImage: "list.bullet.indent",
-            title: "No spans recorded",
-            subtitle:
-                "Trace \(TraceWaterfallBuilder.abbreviatedTraceID(waterfall.traceID)) contains no "
-                + "transactions or spans to render in a waterfall.\(logNote)",
-            actionTitle: waterfall.totalLogCount > 0 ? "View trace logs" : "Refresh",
+            systemImage: copy.systemImage,
+            title: copy.title,
+            subtitle: copy.subtitle,
+            actionTitle: copy.actionTitle,
             onAction: {
                 if waterfall.totalLogCount > 0 {
-                    context.router.openScopedLogs(
-                        LogScope(timeRange: store.timeRange, traceID: waterfall.traceID)
-                    )
+                    store.openTraceLogs(using: context.router)
                 } else {
                     Task { await store.refresh() }
                 }

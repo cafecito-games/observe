@@ -86,6 +86,70 @@ extension TraceWaterfallBuilder {
         return grouped
     }
 
+    internal static func emptyWaterfall(
+        for bundle: TraceBundle,
+        title: String,
+        correlatedEvents: [TraceCorrelatedEvent]
+    ) -> TraceWaterfall {
+        TraceWaterfall(
+            traceID: bundle.traceID,
+            title: title,
+            startTimestamp: correlatedEvents.first?.timestamp,
+            endTimestamp: correlatedEvents.last?.timestamp,
+            totalDurationMilliseconds: 0,
+            rows: [],
+            serviceLegend: [],
+            errorSpanCount: 0,
+            totalLogCount: bundle.logs.count,
+            totalEventCount: correlatedEvents.count,
+            correlatedEvents: correlatedEvents,
+            defaultSelectedSpanID: nil
+        )
+    }
+
+    internal static func buildCorrelatedEvents(from events: [EventRecord]) -> [TraceCorrelatedEvent] {
+        var seenEventIDs: Set<String> = []
+        var result: [TraceCorrelatedEvent] = []
+        result.reserveCapacity(events.count)
+
+        for (index, event) in events.enumerated() {
+            let resolvedEventID = trimmedNonEmpty(event.eventID) ?? "event-\(index)"
+            guard seenEventIDs.insert(resolvedEventID).inserted else {
+                continue
+            }
+
+            let resolvedTitle =
+                trimmedNonEmpty(event.title)
+                ?? trimmedNonEmpty(event.exceptionValue)
+                ?? trimmedNonEmpty(event.exceptionType)
+                ?? "Untitled event"
+
+            result.append(
+                TraceCorrelatedEvent(
+                    eventID: resolvedEventID,
+                    groupID: trimmedNonEmpty(event.groupID) ?? "",
+                    timestamp: event.timestamp,
+                    level: event.level,
+                    title: resolvedTitle,
+                    service: trimmedNonEmpty(event.service),
+                    culprit: trimmedNonEmpty(event.culprit),
+                    environment: trimmedNonEmpty(event.environment),
+                    release: trimmedNonEmpty(event.release),
+                    spanID: extractEventSpanID(from: event)
+                )
+            )
+        }
+
+        result.sort { lhs, rhs in
+            if lhs.timestamp != rhs.timestamp {
+                return lhs.timestamp < rhs.timestamp
+            }
+            return lhs.eventID < rhs.eventID
+        }
+
+        return result
+    }
+
     internal static func indexEvents(_ events: [EventRecord]) -> EventIndex {
         let issueEvents = events.filter { trimmedNonEmpty($0.groupID) != nil }
         var bySpanID: [String: [EventRecord]] = [:]
