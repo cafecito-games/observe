@@ -520,11 +520,14 @@ jobs:
       - name: SwiftLint
         run: task ios:lint
 
+      - name: Select iOS simulator
+        run: echo "IOS_DESTINATION=$(./ios/scripts/simulator-destination.sh)" >> "$GITHUB_ENV"
+
       - name: Build iOS targets
         run: task ios:build
 
       - name: Run iOS Swift Testing suites
-        run: task ios:test
+        run: task ios:test:without-building
 
       - uses: actions/cache/save@v6
         if: always() && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.ios-spm-cache.outputs.cache-hit != 'true'

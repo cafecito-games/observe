@@ -16,8 +16,9 @@ Native iOS client for Observe (iPhone-first, iPad-adaptive), implemented as a Sw
 
 Run from the repository root on macOS (Xcode 16+ / Swift 6+, Task, SwiftLint, XcodeGen):
 
-- `task ios:build` — builds all four SwiftPM targets (and test targets) plus `ObserveApp` for `generic/platform=iOS Simulator`.
+- `task ios:build` — builds `ObserveApp`, then prepares all four SwiftPM test targets for one available iOS Simulator.
 - `task ios:test` — runs all four Swift Testing suites on an available iOS Simulator (override with `IOS_DESTINATION='platform=iOS Simulator,name=...'`).
+- `task ios:test:without-building` — runs suites already prepared by `task ios:build`; CI uses this to avoid compiling the package graph twice.
 - `task ios:lint` — runs `swiftlint lint --strict --config .swiftlint.yml`.
 - `task ios:format` — formats all Swift files in `ios/` using `swift format`.
 - `task ios:format:check` — verifies Swift formatting without modifying files.
