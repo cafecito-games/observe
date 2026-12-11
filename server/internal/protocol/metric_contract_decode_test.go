@@ -211,6 +211,38 @@ func TestDecodeEnvelopeAt_StrictMetricContractAcceptsValidItemsAndCountAlias(t *
 	assert.Equal(t, "ios", decoded.Metrics[0].Attributes["platform"])
 }
 
+func TestDecodeEnvelopeAt_StrictMetricContractExactUnixMilliTimestamp(t *testing.T) {
+	t.Parallel()
+
+	strictProject := config.ProjectConfig{
+		ID:         "1",
+		PublicKeys: []string{"key-1"},
+		MetricContract: &config.MetricContractConfig{
+			Metrics: []config.MetricRuleConfig{
+				{Name: "client.fps", Kind: config.MetricKindGauge},
+			},
+		},
+	}
+	wantTS := time.Date(2026, 6, 1, 12, 0, 0, 100_000_000, time.UTC) // 1780315200100 ms
+
+	env := buildRawTraceMetricEnvelope(
+		`{}`,
+		`{"items":[{"name":"client.fps","type":"gauge","value":60,"timestamp":1780315200100}]}`,
+	)
+	decoded, err := DecodeEnvelopeAt(
+		strictProject,
+		env,
+		"",
+		config.DefaultMaxEnvelopeBytes,
+		config.DefaultMaxAttachmentBytes,
+		DefaultEnvelopeLimits(),
+		wantTS.Add(time.Hour),
+	)
+	require.NoError(t, err)
+	require.Len(t, decoded.Metrics, 1)
+	assert.Equal(t, wantTS, decoded.Metrics[0].Timestamp)
+}
+
 func TestDecodeEnvelopeAt_LegacyProjectStillSkipsInvalidMetricItems(t *testing.T) {
 	t.Parallel()
 

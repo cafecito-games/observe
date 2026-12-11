@@ -725,15 +725,42 @@ func parseStrictRawTimestamp(raw json.RawMessage) (time.Time, bool) {
 				return utc, true
 			}
 		}
-		if floatVal, err := strconv.ParseFloat(str, 64); err == nil {
-			return parseStrictUnixFloat(floatVal)
+		if parsed, ok := parseStrictNumericTimestamp(str); ok {
+			return parsed, true
 		}
 		return time.Time{}, false
 	}
 	if !isJSONNumberLiteral(trimmed) {
 		return time.Time{}, false
 	}
-	floatVal, err := strconv.ParseFloat(string(trimmed), 64)
+	return parseStrictNumericTimestamp(string(trimmed))
+}
+
+func parseStrictNumericTimestamp(raw string) (time.Time, bool) {
+	if !strings.ContainsAny(raw, ".eE") {
+		if intVal, err := strconv.ParseInt(raw, 10, 64); err == nil {
+			if intVal <= 0 {
+				return time.Time{}, false
+			}
+			var parsed time.Time
+			if intVal > 1e12 {
+				if intVal/1000 > maxStrictUnixSeconds {
+					return time.Time{}, false
+				}
+				parsed = time.UnixMilli(intVal).UTC()
+			} else {
+				if intVal > maxStrictUnixSeconds {
+					return time.Time{}, false
+				}
+				parsed = time.Unix(intVal, 0).UTC()
+			}
+			if parsed.Year() < 1970 || parsed.Year() > 9999 {
+				return time.Time{}, false
+			}
+			return parsed, true
+		}
+	}
+	floatVal, err := strconv.ParseFloat(raw, 64)
 	if err != nil {
 		return time.Time{}, false
 	}
