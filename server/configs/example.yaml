@@ -232,6 +232,25 @@ projects:
     allowed_origins:
       - "https://example.com"
       - "https://www.example.com"
+    # Optional per-project queue budget held across both the HTTP ingest queue
+    # and the asynchronous SQLite writer queue until flush completes, preventing
+    # one public project from stalling unrelated trusted projects. Zero/omitted
+    # fields default to unlimited.
+    queue_budget:
+      max_queued_bytes: 16777216        # 16 MiB (must be <= storage.max_queued_bytes)
+      max_outstanding_envelopes: 256    # must be <= server.queue_size
+    # Optional per-project retained storage quota measured in logical retained
+    # bytes across daily SQLite partitions (logs, events, feedback,
+    # transactions, sessions, metric buckets) plus exact attachment payload
+    # bytes. Physical disk usage is higher than logical bytes due to SQLite
+    # B-tree pages, secondary indexes, FTS5 full-text indexes, active WAL/SHM
+    # files, free pages before compaction, and meta.db (typically 1.5x-3x).
+    # Leave headroom by keeping the sum of project storage quotas below ~50-65%
+    # of storage.max_disk_bytes; storage.max_disk_bytes remains the
+    # authoritative physical disk guard across all projects.
+    storage_quota:
+      max_retained_bytes: 21474836480     # 20 GiB logical retained cap
+      resume_retained_bytes: 20401094656  # defaults to 95% of max_retained_bytes
   - id: "4"
     slug: admin-api
     public_keys_env: [OBSERVE_KEY_ADMIN_API]

@@ -200,6 +200,9 @@ func (s *Store) deleteMetricsLocked(
 			return nil, fmt.Errorf("delete metrics in partition %q: %w", day, partErr)
 		}
 		if dayTouched {
+			if err := s.reconcilePartitionDaysOnWriter(context.WithoutCancel(ctx), []string{day}); err != nil {
+				return nil, err
+			}
 			result.PartitionsAffected++
 			result.Buckets10sDeleted += day10s
 			result.Buckets1mDeleted += day1m
@@ -336,6 +339,9 @@ func (s *Store) deleteLogsLocked(
 			return nil, fmt.Errorf("delete logs in partition %q: %w", day, partErr)
 		}
 		if deleted > 0 {
+			if err := s.reconcilePartitionDaysOnWriter(context.WithoutCancel(ctx), []string{day}); err != nil {
+				return nil, err
+			}
 			result.PartitionsAffected++
 			result.LogsDeleted += deleted
 		}
@@ -515,6 +521,9 @@ func (s *Store) deleteEventsLocked(
 			return nil, fmt.Errorf("delete events in partition %q: %w", day, partErr)
 		}
 		if len(dayEvents) > 0 {
+			if err := s.reconcilePartitionDaysOnWriter(context.WithoutCancel(ctx), []string{day}); err != nil {
+				return nil, err
+			}
 			affectedPartitions[day] = struct{}{}
 			allEventIDs = append(allEventIDs, dayEvents...)
 			result.EventsDeleted += int64(len(dayEvents))
@@ -649,6 +658,9 @@ func (s *Store) deleteTracesLocked(
 			return nil, fmt.Errorf("delete transactions in partition %q: %w", day, partErr)
 		}
 		if deleted > 0 {
+			if err := s.reconcilePartitionDaysOnWriter(context.WithoutCancel(ctx), []string{day}); err != nil {
+				return nil, err
+			}
 			result.PartitionsAffected++
 			result.TransactionsDeleted += deleted
 		}
@@ -810,6 +822,9 @@ func (s *Store) deleteIssueLocked(
 			return nil, fmt.Errorf("delete issue events in partition %q: %w", day, partErr)
 		}
 		if len(dayEvents) > 0 {
+			if err := s.reconcilePartitionDaysOnWriter(context.WithoutCancel(ctx), []string{day}); err != nil {
+				return nil, err
+			}
 			affectedPartitions[day] = struct{}{}
 			allEventIDs = append(allEventIDs, dayEvents...)
 			result.EventsDeleted += int64(len(dayEvents))
@@ -1573,6 +1588,9 @@ func (s *Store) deleteAttachmentsAcrossPartitions(
 		}
 		if dayDeleted > 0 {
 			s.removeAttachmentFiles(dayRelPaths)
+			if err := s.reconcilePartitionDaysOnWriter(context.WithoutCancel(ctx), []string{day}); err != nil {
+				return 0, nil, err
+			}
 			total += dayDeleted
 			affectedDays = append(affectedDays, day)
 		}

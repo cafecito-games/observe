@@ -114,6 +114,12 @@ func (s *Store) RunMaintenance(ctx context.Context, now time.Time, archiver arch
 		}
 	}
 
+	if s.IsProjectUsageUnavailable() {
+		if reconcileErr := s.reconcileProjectUsageLocked(ctx); reconcileErr != nil {
+			errs = append(errs, fmt.Errorf("reconcile project storage usage: %w", reconcileErr))
+		}
+	}
+
 	return errors.Join(errs...)
 }
 
@@ -338,13 +344,19 @@ func (s *Store) sealPartition(ctx context.Context, day string, now time.Time) er
 	_ = os.Remove(dbPath + "-shm")
 
 	s.metaWriteMu.Lock()
-	defer s.metaWriteMu.Unlock()
 	_, err = s.metaWriteDB.ExecContext(ctx, `
 		INSERT INTO archive_manifest (day, sealed_at)
 		VALUES (?, ?)
 		ON CONFLICT(day) DO UPDATE SET sealed_at = excluded.sealed_at
 	`, day, now.UTC().Unix())
-	return err
+	s.metaWriteMu.Unlock()
+	if err != nil {
+		return err
+	}
+	if reconcileErr := s.reconcilePartitionDayWithBarrier(ctx, day); reconcileErr != nil {
+		return fmt.Errorf("reconcile project usage after sealing %q: %w", day, reconcileErr)
+	}
+	return nil
 }
 
 // compactSealedPartition repacks a sealed partition, reclaiming the space that
@@ -664,5 +676,6 @@ func (s *Store) pruneDay(day string) error {
 	if err := os.RemoveAll(s.attachmentsDirForDay(day)); err != nil {
 		return err
 	}
+	s.removePartitionUsage(day)
 	return nil
 }

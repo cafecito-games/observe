@@ -466,6 +466,8 @@ type ProjectConfig struct {
 	RateLimits     RateLimitConfig            `yaml:"rate_limits"`
 	IngressLimits  ProjectIngressLimitsConfig `yaml:"ingress_limits"`
 	IngestPolicy   IngestPolicyConfig         `yaml:"ingest_policy"`
+	QueueBudget    ProjectQueueBudgetConfig   `yaml:"queue_budget"`
+	StorageQuota   ProjectStorageQuotaConfig  `yaml:"storage_quota"`
 
 	unresolvedUploadKeyEnvs []string
 }
@@ -925,6 +927,7 @@ func (c *Config) applyDefaults(lookupEnv func(string) string) {
 		}
 		project.UploadKeys = normalizedUploadKeys
 		applyIngestPolicyDefaults(&project.IngestPolicy, lookupEnv)
+		project.applyIsolationDefaults()
 	}
 	if !hasSystemSelfTelemetry && !hasReservedProjectCollision {
 		c.Projects = append(c.Projects, SystemSelfTelemetryProject())
@@ -1140,7 +1143,6 @@ func (c *Config) Validate() error {
 				errs = append(errs, fmt.Errorf("projects[%d] (%s): upload key must not equal any projects[].public_keys value", index, project.ID))
 			}
 		}
-
 		if !project.System {
 			errs = append(errs, ValidateIngestPolicy(
 				fmt.Sprintf("projects[%d] (%s)", index, project.ID),
@@ -1151,6 +1153,7 @@ func (c *Config) Validate() error {
 				uploadKeys,
 			)...)
 		}
+		errs = append(errs, c.validateProjectIsolation(index, *project)...)
 	}
 
 	if c.Storage.MaxDiskBytes < 0 {

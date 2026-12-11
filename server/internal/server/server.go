@@ -163,6 +163,7 @@ type Server struct {
 
 	budget                 *ingestBudget
 	diskBudget             *diskBudget
+	projectIsolation       *projectIsolationManager
 	selfMetrics            *selfmetrics.Registry
 	selfIngester           *selfmetrics.SelfIngester
 	queryRequestDurationMs *selfmetrics.LabeledDistribution
@@ -216,6 +217,11 @@ func New(cfg *config.Config, store *storage.Store, opts ...Option) (*Server, err
 		return nil, err
 	}
 
+	projectIsolation, err := newProjectIsolationManager(cfg, store, slog.Default())
+	if err != nil {
+		return nil, err
+	}
+
 	srv := &Server{
 		cfg:                       cfg,
 		store:                     store,
@@ -241,6 +247,7 @@ func New(cfg *config.Config, store *storage.Store, opts ...Option) (*Server, err
 		ingestWorkers:             defaultIngestWorkers,
 		budget:                    newIngestBudget(maxInflightBytes(cfg), maxProjectInflightBytes(cfg)),
 		diskBudget:                newDiskBudget(cfg.Storage.MaxDiskBytes, cfg.Storage.EffectiveResumeDiskBytes()),
+		projectIsolation:          projectIsolation,
 		selfMetrics:               selfmetrics.NewRegistry(),
 		queryRequestDurationMs:    selfmetrics.NewLabeledDistribution(nil),
 		queryRequests:             selfmetrics.NewLabeledCounter(),
@@ -251,6 +258,11 @@ func New(cfg *config.Config, store *storage.Store, opts ...Option) (*Server, err
 		if opt != nil {
 			opt(srv)
 		}
+	}
+	if srv.projectIsolation != nil {
+		srv.projectIsolation.logger = srv.logger
+		store.SetProjectUsageObserver(srv.projectIsolation.ObserveCommitted)
+		srv.refreshProjectStorageQuotas()
 	}
 
 	if srv.symbolicator == nil {
@@ -600,8 +612,9 @@ func (s *Server) serveHTTP(name string, srv *http.Server, listener net.Listener)
 // on its behalf. The reservation is released once storage has taken the
 // envelope, or when the queue is drained at shutdown.
 type queuedEnvelope struct {
-	envelope    *model.DecodedEnvelope
-	reservation *budgetReservation
+	envelope             *model.DecodedEnvelope
+	reservation          *budgetReservation
+	isolationReservation *projectIsolationReservation
 }
 
 func (s *Server) enqueueEnvelope(queued queuedEnvelope) bool {
@@ -630,8 +643,18 @@ func (s *Server) ingestWorkerLoop() {
 	defer s.workerWG.Done()
 	for queued := range s.ingestQueue {
 		s.symbolicator.EnrichEnvelope(context.Background(), queued.envelope)
-		if err := s.store.Ingest(context.Background(), queued.envelope); err != nil {
+		var callbacks storage.IngestCallbacks
+		if queued.isolationReservation != nil {
+			callbacks = storage.IngestCallbacks{
+				OnStorageRelease: queued.isolationReservation.releaseStorage,
+				OnComplete:       queued.isolationReservation.release,
+			}
+		}
+		if err := s.store.IngestWithCallbacks(context.Background(), queued.envelope, callbacks); err != nil {
 			s.logger.Error("failed to ingest envelope into storage", "project_id", queued.envelope.ProjectID, "error", err)
+			if callbacks.OnComplete != nil {
+				callbacks.OnComplete()
+			}
 		}
 		// Released on success and on failure alike: storage either owns the
 		// envelope now or has dropped it, and either way the ingest pipeline no
@@ -665,6 +688,7 @@ func (s *Server) maintenanceLoop(ctx context.Context) {
 				s.logger.Error("storage maintenance failed", "error", err)
 			}
 			s.refreshDiskBudget()
+			s.refreshProjectStorageQuotas()
 		}
 	}
 }

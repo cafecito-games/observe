@@ -251,6 +251,17 @@ func (s *Server) acceptDecodedEnvelope(
 		return false
 	}
 
+	isolationReservation, allowed := s.reserveProjectIsolation(w, project.ID, decoded, envelopeBytes)
+	if !allowed {
+		return false
+	}
+	releaseIsolation := true
+	defer func() {
+		if releaseIsolation {
+			isolationReservation.release()
+		}
+	}()
+
 	if decision := s.limiter.allow(project.ID, decoded, envelopeBytes); !decision.allowed {
 		s.droppedOnBackpressure.Add(1)
 		reason := rejectReasonRateLimit
@@ -268,7 +279,11 @@ func (s *Server) acceptDecodedEnvelope(
 		return false
 	}
 
-	if !s.enqueueEnvelope(queuedEnvelope{envelope: decoded, reservation: reservation}) {
+	if !s.enqueueEnvelope(queuedEnvelope{
+		envelope:             decoded,
+		reservation:          reservation,
+		isolationReservation: isolationReservation,
+	}) {
 		s.droppedOnBackpressure.Add(1)
 		s.rejectEnvelope(rejectReasonQueueFull)
 		w.Header().Set("Retry-After", strconv.Itoa(queueBackpressureRetrySeconds))
@@ -276,6 +291,7 @@ func (s *Server) acceptDecodedEnvelope(
 		writeJSONError(w, http.StatusTooManyRequests, "ingest queue full")
 		return false
 	}
+	releaseIsolation = false
 
 	if decoded.UnknownItems > 0 {
 		s.logger.Debug(

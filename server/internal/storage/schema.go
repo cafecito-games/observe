@@ -211,6 +211,11 @@ CREATE TABLE IF NOT EXISTS dashboards (
     updated_at TIMESTAMP NOT NULL,
     updated_by TEXT NOT NULL DEFAULT ''
 );
+
+CREATE TABLE IF NOT EXISTS project_quota_states (
+    project_id TEXT PRIMARY KEY,
+    shedding   INTEGER NOT NULL DEFAULT 0
+);
 `
 
 const partitionSchemaSQL = `
