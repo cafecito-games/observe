@@ -473,6 +473,7 @@ type ProjectConfig struct {
 	IngestPolicy      IngestPolicyConfig         `yaml:"ingest_policy"`
 	QueueBudget       ProjectQueueBudgetConfig   `yaml:"queue_budget"`
 	StorageQuota      ProjectStorageQuotaConfig  `yaml:"storage_quota"`
+	MetricContract    *MetricContractConfig      `yaml:"metric_contract"`
 
 	unresolvedUploadKeyEnvs []string
 }
@@ -962,6 +963,7 @@ func (c *Config) applyDefaults(lookupEnv func(string) string) {
 		project.UploadKeys = normalizedUploadKeys
 		applyIngestPolicyDefaults(&project.IngestPolicy, lookupEnv)
 		project.applyIsolationDefaults()
+		project.MetricContract.applyDefaults()
 	}
 	if !hasSystemSelfTelemetry && !hasReservedProjectCollision {
 		c.Projects = append(c.Projects, SystemSelfTelemetryProject())
@@ -1194,6 +1196,7 @@ func (c *Config) Validate() error {
 			errs = append(errs, fmt.Errorf("projects[%d] (%s): %w", index, project.ID, err))
 		}
 		errs = append(errs, c.validateProjectIsolation(index, *project)...)
+		errs = append(errs, project.MetricContract.validate(fmt.Sprintf("projects[%d] (%s)", index, project.ID), c.Storage.MaxSeriesPerProject)...)
 	}
 
 	if c.Storage.MaxDiskBytes < 0 {

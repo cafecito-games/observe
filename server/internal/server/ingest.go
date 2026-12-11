@@ -184,7 +184,8 @@ func (s *Server) handleIngestEnvelope(w http.ResponseWriter, r *http.Request) {
 	}
 
 	envelopeBytes := max(int64(len(rawBody)), int64(len(body)))
-	decoded, err := protocol.DecodeEnvelopeWithCategories(
+	ingestNow := s.metricContractNow()
+	decoded, err := protocol.DecodeEnvelopeWithCategoriesAt(
 		project,
 		body,
 		"",
@@ -192,6 +193,7 @@ func (s *Server) handleIngestEnvelope(w http.ResponseWriter, r *http.Request) {
 		s.maxAttachmentBytes(),
 		s.envelopeShapeLimits(),
 		s.categoryPolicies[project.ID],
+		ingestNow,
 	)
 	if err != nil {
 		s.writeIngestDecodeError(w, project.ID, r.URL.Path, envelopeBytes, err)
@@ -203,14 +205,26 @@ func (s *Server) handleIngestEnvelope(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if violation := s.metricContracts.validateSchema(project.ID, decoded.Metrics, ingestNow); violation != nil {
+		s.writeMetricContractRejection(w, project.ID, envelopeBytes, violation)
+		return
+	}
+
 	// Charged on the larger of wire and decompressed size, matching the
 	// reservation. Charging only the decompressed size would let a peer evade
 	// bytes_per_sec entirely: Go's zlib reader stops at the stream checksum
 	// without requiring the underlying bytes to be consumed, so a tiny valid
 	// stream followed by megabytes of trailing data decodes fine and would be
 	// billed for the tiny part.
-	if s.acceptDecodedEnvelope(w, project, identity, decoded, envelopeBytes, reservation) {
-		releaseReservation = false
+	if violation := s.metricContracts.admitSeries(project.ID, decoded.Metrics, func() bool {
+		if s.acceptDecodedEnvelope(w, project, identity, decoded, envelopeBytes, reservation) {
+			releaseReservation = false
+			return true
+		}
+		return false
+	}); violation != nil {
+		s.writeMetricContractRejection(w, project.ID, envelopeBytes, violation)
+		return
 	}
 }
 
@@ -342,6 +356,12 @@ func (s *Server) writeIngestDecodeError(w http.ResponseWriter, projectID, path s
 		// Never log client IP addresses on ingest requests.
 		s.logger.Debug("rejected sentry ingest payload due to category policy", "project_id", projectID, "path", path, "error", err)
 		writeJSONError(w, http.StatusForbidden, protocol.ErrCategoryDisallowed.Error())
+		return
+	}
+	if errors.Is(err, protocol.ErrMetricContractViolation) {
+		s.logger.Debug("rejected metric contract payload", "project_id", projectID, "path", path, "error", err)
+		s.recordIngestRejection(projectID, rejectReasonMetricContractViolation, rejectedBytes)
+		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	s.recordIngestRejection(projectID, rejectReasonDecodeFailed, rejectedBytes)

@@ -100,6 +100,16 @@ func WithSymbolicator(sym *symbolicate.Symbolicator) Option {
 	}
 }
 
+// WithMetricContractClock overrides the clock used for metric contract
+// timestamp skew validation and series-budget window rollovers.
+func WithMetricContractClock(clock func() time.Time) Option {
+	return func(s *Server) {
+		if clock != nil {
+			s.metricContractClock = clock
+		}
+	}
+}
+
 // Server wires Observe's split Ingest and Query HTTP servers and background loops.
 type Server struct {
 	cfg                         *config.Config
@@ -141,6 +151,7 @@ type Server struct {
 	maintenanceInterval  time.Duration
 	diskSampleInterval   time.Duration
 	diskClock            func() time.Time
+	metricContractClock  func() time.Time
 	sseKeepaliveInterval time.Duration
 	deviceAuthCacheTTL   time.Duration
 	deviceTouchInterval  time.Duration
@@ -166,6 +177,7 @@ type Server struct {
 	ingestTelemetry        *ingestTelemetry
 	diskBudget             *diskBudget
 	projectIsolation       *projectIsolationManager
+	metricContracts        *metricContractEnforcer
 	selfMetrics            *selfmetrics.Registry
 	selfIngester           *selfmetrics.SelfIngester
 	queryRequestDurationMs *selfmetrics.LabeledDistribution
@@ -283,6 +295,12 @@ func New(cfg *config.Config, store *storage.Store, opts ...Option) (*Server, err
 		store.SetProjectUsageObserver(srv.projectIsolation.ObserveCommitted)
 		srv.refreshProjectStorageQuotas()
 	}
+
+	metricContracts, err := newMetricContractEnforcer(cfg.Projects, cfg.Storage.MaxSeriesPerProject, srv.metricContractClock)
+	if err != nil {
+		return nil, err
+	}
+	srv.metricContracts = metricContracts
 
 	if srv.symbolicator == nil {
 		srv.symbolicator = symbolicate.New(srv.difstore, symbolicate.WithLogger(srv.logger))
@@ -716,6 +734,13 @@ func (s *Server) getShutdownCh() <-chan struct{} {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.shutdownCh
+}
+
+func (s *Server) metricContractNow() time.Time {
+	if s != nil && s.metricContracts != nil {
+		return s.metricContracts.now()
+	}
+	return time.Now().UTC()
 }
 
 func (s *Server) maxEnvelopeBytes() int64 {

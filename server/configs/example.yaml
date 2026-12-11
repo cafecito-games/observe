@@ -242,6 +242,41 @@ projects:
       source_bytes_burst: 1048576       # 1 MiB burst per source
       max_sources: 10000
       source_idle_ttl: 15m
+    # Optional per-project metric schema and series cardinality contract.
+    # Omit to keep legacy unvalidated metric ingestion. When configured:
+    # - strict defaults to true: undeclared metric names and malformed
+    #   trace_metric items (unknown JSON fields, empty names, unknown kinds,
+    #   non-finite values, unparseable timestamps) reject the entire batch
+    #   atomically with HTTP 400 (metric_contract_violation). Set strict: false
+    #   during initial rollout to validate declared metrics while letting
+    #   undeclared metrics pass through.
+    # - Tag maps are canonicalized independent of key order so equivalent tag
+    #   orderings share one series identity.
+    # - Per-metric max_series caps distinct series within fixed aligned
+    #   series_window intervals (default 24h) before persistent storage
+    #   allocation. When full, batches introducing new series are rejected
+    #   atomically with HTTP 429 (metric_series_quota) while existing series
+    #   remain accepted. storage.max_series_per_project remains the persistent
+    #   project-wide ceiling across all windows in meta.db.
+    metric_contract:
+      strict: true
+      max_past_age: 24h
+      max_future_skew: 5m
+      series_window: 24h
+      metrics:
+        - name: "client.fps"
+          kind: "distribution" # counter | gauge | distribution
+          min: 0
+          max: 1000
+          max_past_age: 1h
+          max_future_skew: 2m
+          max_tags: 8
+          max_tag_value_length: 64
+          allow_unknown_tags: false
+          allowed_tags:
+            platform: ["ios", "android", "web", "desktop"]
+            release: [] # empty slice permits any value up to max_tag_value_length
+          max_series: 500
   - id: "3"
     slug: web-app
     public_keys_env: [OBSERVE_KEY_WEB_APP]

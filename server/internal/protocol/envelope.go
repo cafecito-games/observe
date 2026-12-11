@@ -41,6 +41,12 @@ var (
 	// envelope's attachments exceeds the configured total, which the per
 	// attachment limit alone does not bound.
 	ErrAttachmentsTooLarge = errors.New("envelope attachments exceed maximum allowed total size")
+
+	// ErrMetricContractViolation is returned when a trace_metric item violates
+	// a project's strict metric contract during decoding (for example, an
+	// unknown JSON field, missing name, invalid kind, non-finite value, or
+	// malformed timestamp).
+	ErrMetricContractViolation = errors.New("metric contract violation")
 )
 
 // EnvelopeLimits bounds the shape of a decoded envelope. A zero field means the
