@@ -62,6 +62,7 @@ extension IssueDetailStore {
     /// Replaces the loaded issue detail after a `409 Conflict` duplicate refresh returns
     /// server-confirmed linked GitHub issues.
     public func applyRefreshedDetailFromConflict(_ refreshedDetail: IssueDetail) {
+        let previousTraceID = latestEventTraceID
         lastConfirmedIssue = refreshedDetail.issue
         let reconciledDetail: IssueDetail
         if let pendingStatus = pendingMutationTargetStatus {
@@ -81,6 +82,12 @@ extension IssueDetailStore {
         )
         if !refreshedDetail.issue.gitHubIssues.isEmpty {
             onGitHubLinksUpdated?(refreshedDetail.issue.gitHubIssues)
+        }
+        if latestEventTraceID != previousTraceID {
+            _ = startTraceCorrelationIfNeeded(
+                traceID: latestEventTraceID,
+                preserveExistingForSameTrace: false
+            )
         }
     }
 

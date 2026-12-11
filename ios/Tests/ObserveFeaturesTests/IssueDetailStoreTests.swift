@@ -23,6 +23,7 @@ struct IssueDetailStoreTests {
     func loadsContractFixtureDetail() async throws {
         let fixture = try ObserveContractFixtures.populatedIssueDetail()
         let fakeService = try FakeIssueService.populated()
+        let fakeTraceService = try FakeTraceService.populated()
         let now = fixture.issue.lastSeen.addingTimeInterval(15)
 
         let store = IssueDetailStore(
@@ -30,6 +31,7 @@ struct IssueDetailStoreTests {
             timeRange: .last6Hours,
             serverID: "srv-prod",
             issueService: fakeService,
+            traceService: fakeTraceService,
             serverURL: Self.serverURL,
             now: { now },
             calendar: Self.utcCalendar,
@@ -59,13 +61,15 @@ struct IssueDetailStoreTests {
     func traceLinksCarryActiveWindow() async throws {
         let fixture = try ObserveContractFixtures.populatedIssueDetail()
         let fakeService = try FakeIssueService.populated()
+        let fakeTraceService = try FakeTraceService.populated()
         let router = AppRouter(selectedTab: .issues)
 
         let store = IssueDetailStore(
             groupID: fixture.issue.groupID,
             timeRange: .last6Hours,
             serverID: "srv-prod",
-            issueService: fakeService
+            issueService: fakeService,
+            traceService: fakeTraceService
         )
         await store.load()
 
@@ -76,6 +80,8 @@ struct IssueDetailStoreTests {
         #expect(destination.logScope.traceID == "4b249cf4dce705a954ec4af56d2cf106")
         #expect(destination.logScope.timeRange == .last6Hours)
         #expect(destination.logScope.issueGroupID == fixture.issue.groupID)
+        #expect(destination.openTraceRow?.subtitle == "4b249cf4…2cf106 · 2 spans · 1 event")
+        #expect(destination.traceLogsRow?.subtitle == "2 logs · last 6h")
 
         store.openTrace(using: router)
         #expect(router.selectedTab == .traces)

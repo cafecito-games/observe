@@ -53,18 +53,23 @@ extension IssueDetailStore {
         IssueDetailPresentation.normalizedTraceID(for: latestEvent)
     }
 
-    /// `true` when ``latestEvent`` carries a non-empty trace ID that can be opened.
+    /// `true` when the latest event's trace resolved to at least one drill-down destination.
     public var hasTraceLinks: Bool {
-        latestEventTraceID != nil
+        traceLinkDestination != nil
     }
 
-    /// Typed drill-down destinations for the trace and logs-for-trace links, or `nil` when absent.
+    /// Typed drill-down destinations for the trace and logs-for-trace links, or `nil` when absent,
+    /// unresolved, empty, or unavailable.
     public var traceLinkDestination: IssueDetailTraceLinks? {
-        guard let traceID = latestEventTraceID else {
+        guard
+            let traceID = latestEventTraceID,
+            case .resolved(let summary) = traceCorrelation,
+            summary.traceID == traceID
+        else {
             return nil
         }
-        return IssueDetailTraceLinks(
-            traceID: traceID,
+        return IssueDetailPresentation.traceLinks(
+            from: summary,
             timeRange: timeRange,
             groupID: groupID
         )

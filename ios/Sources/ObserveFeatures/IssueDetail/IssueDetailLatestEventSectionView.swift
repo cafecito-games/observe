@@ -260,7 +260,8 @@ internal struct IssueDetailExceptionBlockView: View {
     }
 }
 
-/// Trace and trace-scoped log drill-down rows, rendered only when the latest event has a trace ID.
+/// Trace and trace-scoped log drill-down rows, rendered only for collections confirmed present
+/// in the latest event's trace bundle.
 @MainActor
 internal struct IssueDetailLinksOutSectionView: View {
     let traceLinks: IssueDetailTraceLinks
@@ -269,21 +270,27 @@ internal struct IssueDetailLinksOutSectionView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            linkRow(
-                title: "Open trace",
-                subtitle: shortenedTraceID(traceLinks.traceID),
-                action: onOpenTrace
-            )
+            if let openTraceRow = traceLinks.openTraceRow {
+                linkRow(
+                    title: openTraceRow.title,
+                    subtitle: openTraceRow.subtitle,
+                    action: onOpenTrace
+                )
+            }
 
-            Rectangle()
-                .fill(ObserveColors.borderSubtle)
-                .frame(height: 1)
+            if traceLinks.openTraceRow != nil, traceLinks.traceLogsRow != nil {
+                Rectangle()
+                    .fill(ObserveColors.borderSubtle)
+                    .frame(height: 1)
+            }
 
-            linkRow(
-                title: "Logs for this trace",
-                subtitle: IssuePresentation.timeRangeChipLabel(for: traceLinks.timeRange),
-                action: onOpenTraceLogs
-            )
+            if let traceLogsRow = traceLinks.traceLogsRow {
+                linkRow(
+                    title: traceLogsRow.title,
+                    subtitle: traceLogsRow.subtitle,
+                    action: onOpenTraceLogs
+                )
+            }
         }
         .padding(.top, ObserveSpacing.xs)
     }
@@ -303,7 +310,8 @@ internal struct IssueDetailLinksOutSectionView: View {
                     Text(subtitle)
                         .font(ObserveTypography.codeCompact)
                         .foregroundStyle(ObserveColors.textTertiary)
-                        .lineLimit(1)
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
 
@@ -318,12 +326,5 @@ internal struct IssueDetailLinksOutSectionView: View {
         .buttonStyle(.plain)
         .accessibilityElement(children: .combine)
         .accessibilityLabel("\(title), \(subtitle)")
-    }
-
-    private func shortenedTraceID(_ traceID: String) -> String {
-        guard traceID.count > 16 else {
-            return traceID
-        }
-        return "\(traceID.prefix(8))…\(traceID.suffix(6))"
     }
 }
