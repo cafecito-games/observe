@@ -53,6 +53,13 @@ const (
 	// validity extension.
 	MaxIngestClockSkew = 5 * time.Minute
 
+	// MaxIngestBearerTokenBytes bounds the wire length of an Authorization
+	// Bearer credential in signed and private ingest modes.
+	MaxIngestBearerTokenBytes = 4096
+
+	// MaxIngestKeyIDLength bounds the byte length of an issuer signing key ID ("kid").
+	MaxIngestKeyIDLength = 128
+
 	maxEd25519PublicKeyFileBytes = 64 << 10 // 64 KiB
 )
 
@@ -441,6 +448,8 @@ func validateSignedIngestPolicy(prefix string, policy *IngestPolicyConfig) []err
 			} else {
 				if hasWhitespaceOrControl(keyID) {
 					errs = append(errs, fmt.Errorf("%s.kid must not contain whitespace or control characters", keyPrefix))
+				} else if len(keyID) > MaxIngestKeyIDLength {
+					errs = append(errs, fmt.Errorf("%s.kid exceeds maximum length of %d bytes", keyPrefix, MaxIngestKeyIDLength))
 				}
 				if _, exists := seenKeyIDs[keyID]; exists {
 					errs = append(errs, fmt.Errorf("%s: duplicate kid %q", keyPrefix, keyID))
@@ -551,6 +560,10 @@ func validatePrivateIngestPolicy(
 		}
 		if hasWhitespaceOrControl(key) {
 			errs = append(errs, fmt.Errorf("%s: ingest_policy.private_keys entries must not contain whitespace or control characters", prefix))
+			continue
+		}
+		if len(key) > MaxIngestBearerTokenBytes {
+			errs = append(errs, fmt.Errorf("%s: ingest_policy.private_keys entries must not exceed %d bytes", prefix, MaxIngestBearerTokenBytes))
 			continue
 		}
 		if !slices.Contains(normalizedKeys, key) {

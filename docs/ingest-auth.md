@@ -150,15 +150,17 @@ import (
 )
 
 type IngestClaims struct {
-	Issuer    string   `json:"iss"`
-	Audience  string   `json:"aud"`
-	Subject   string   `json:"sub"`
-	ProjectID string   `json:"project_id"`
-	SessionID string   `json:"sid,omitempty"`
-	IssuedAt  int64    `json:"iat"`
-	NotBefore int64    `json:"nbf,omitempty"`
-	ExpiresAt int64    `json:"exp"`
-	Scopes    []string `json:"scopes,omitempty"`
+	Issuer    string    `json:"iss"`
+	Audience  string    `json:"aud"`
+	Subject   string    `json:"sub"`
+	ProjectID string    `json:"project_id"`
+	SessionID string    `json:"sid,omitempty"`
+	IssuedAt  int64     `json:"iat"`
+	NotBefore int64     `json:"nbf,omitempty"`
+	ExpiresAt int64     `json:"exp"`
+	// Scopes uses *[]string so nil omits the claim (unrestricted by token)
+	// while a pointer to an empty slice serializes as "scopes":[] (deny-all).
+	Scopes *[]string `json:"scopes,omitempty"`
 }
 
 func MintIngestToken(
@@ -189,6 +191,7 @@ func MintIngestToken(
 
 // Example usage:
 //   now := time.Now().UTC()
+//   scopes := []string{"trace_metric", "log", "feedback"}
 //   token, err := MintIngestToken(privateKey, "2026-q4", IngestClaims{
 //       Issuer:    "auth.example.com",
 //       Audience:  "observe-ingest",
@@ -197,7 +200,7 @@ func MintIngestToken(
 //       SessionID: sessionID,
 //       IssuedAt:  now.Unix(),
 //       ExpiresAt: now.Add(10 * time.Minute).Unix(),
-//       Scopes:    []string{"trace_metric", "log", "feedback"},
+//       Scopes:    &scopes,
 //   })
 ```
 

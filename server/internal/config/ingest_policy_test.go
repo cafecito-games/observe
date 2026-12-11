@@ -489,6 +489,37 @@ projects:
 			wantContain: "only one of public_key, public_key_env, or public_key_file",
 		},
 		{
+			name: "signed mode kid exceeds maximum length",
+			yamlData: `
+server:
+  query_token: q
+projects:
+  - id: "1"
+    ingest_policy:
+      mode: signed
+      audience: observe-ingest
+      issuers:
+        - id: auth
+          keys:
+            - kid: ` + strings.Repeat("k", MaxIngestKeyIDLength+1) + `
+              public_key: ` + validB64 + `
+`,
+			wantContain: "exceeds maximum length of 128 bytes",
+		},
+		{
+			name: "private mode key exceeds bearer wire limit",
+			yamlData: `
+server:
+  query_token: q
+projects:
+  - id: "1"
+    ingest_policy:
+      mode: private
+      private_keys: ["` + strings.Repeat("p", MaxIngestBearerTokenBytes+1) + `"]
+`,
+			wantContain: "must not exceed 4096 bytes",
+		},
+		{
 			name: "private mode missing keys",
 			yamlData: `
 server:
@@ -525,6 +556,30 @@ projects:
 			_, err := Parse([]byte(tc.yamlData), func(string) string { return "" })
 			require.Error(t, err)
 			assert.Contains(t, err.Error(), tc.wantContain)
+			assert.NotContains(t, err.Error(), strings.Repeat("p", 64), "private key material must never be echoed in errors")
 		})
 	}
+
+	t.Run("exact maximum kid and private key lengths are accepted", func(t *testing.T) {
+		yamlData := `
+server:
+  query_token: q
+projects:
+  - id: "1"
+    ingest_policy:
+      mode: signed
+      audience: observe-ingest
+      issuers:
+        - id: auth
+          keys:
+            - kid: ` + strings.Repeat("k", MaxIngestKeyIDLength) + `
+              public_key: ` + validB64 + `
+  - id: "2"
+    ingest_policy:
+      mode: private
+      private_keys: ["` + strings.Repeat("p", MaxIngestBearerTokenBytes) + `"]
+`
+		_, err := Parse([]byte(yamlData), nil)
+		require.NoError(t, err)
+	})
 }

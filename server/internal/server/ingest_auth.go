@@ -30,8 +30,8 @@ const (
 	// IngestTokenAlgorithm is the only accepted JWS "alg" header value.
 	IngestTokenAlgorithm = "EdDSA"
 
-	maxIngestBearerTokenBytes = 4096
-	maxIngestKeyIDLength      = 128
+	maxIngestBearerTokenBytes = config.MaxIngestBearerTokenBytes
+	maxIngestKeyIDLength      = config.MaxIngestKeyIDLength
 	maxIngestSubjectLength    = 256
 	maxIngestSessionIDLength  = 256
 
