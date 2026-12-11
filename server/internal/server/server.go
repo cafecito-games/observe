@@ -145,6 +145,8 @@ type Server struct {
 	deviceTouchInterval  time.Duration
 	deviceAuthClock      func() time.Time
 	deviceAuth           *deviceAuthCache
+	ingestAuthClock      func() time.Time
+	ingestAuth           *ingestAuthenticator
 	ingestWorkers        int
 
 	mu         sync.Mutex
@@ -259,6 +261,11 @@ func New(cfg *config.Config, store *storage.Store, opts ...Option) (*Server, err
 	if ingressPolicy.Enabled() || len(ingressPolicy.TrustedProxies) > 0 {
 		srv.ingressLimiter = newIngressLimiter(ingressPolicy, srv.ingressClock)
 	}
+	ingestAuth, err := newIngestAuthenticator(cfg, srv.ingestAuthClock)
+	if err != nil {
+		return nil, fmt.Errorf("configure ingest policy: %w", err)
+	}
+	srv.ingestAuth = ingestAuth
 	if srv.evaluator != nil {
 		srv.evaluator.BindNotifierDependencies(srv.store, srv.logger)
 	}

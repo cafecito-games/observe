@@ -253,7 +253,7 @@ func TestIngestAuthModesAndCORS(t *testing.T) {
 	assert.Equal(t, http.StatusNoContent, resp.StatusCode)
 	assert.Equal(t, "https://example.com", resp.Header.Get("Access-Control-Allow-Origin"))
 	assert.Equal(t, "POST, OPTIONS", resp.Header.Get("Access-Control-Allow-Methods"))
-	assert.Equal(t, "Content-Type, X-Sentry-Auth", resp.Header.Get("Access-Control-Allow-Headers"))
+	assert.Equal(t, "Content-Type, X-Sentry-Auth, Authorization", resp.Header.Get("Access-Control-Allow-Headers"))
 	assert.Equal(t, "86400", resp.Header.Get("Access-Control-Max-Age"))
 	_ = resp.Body.Close()
 

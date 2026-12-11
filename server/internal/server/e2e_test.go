@@ -284,7 +284,7 @@ func TestEndToEndFullStack(t *testing.T) {
 	assert.Equal(t, http.StatusNoContent, corsResp.StatusCode)
 	assert.Equal(t, "https://example.com", corsResp.Header.Get("Access-Control-Allow-Origin"))
 	assert.Equal(t, "POST, OPTIONS", corsResp.Header.Get("Access-Control-Allow-Methods"))
-	assert.Equal(t, "Content-Type, X-Sentry-Auth", corsResp.Header.Get("Access-Control-Allow-Headers"))
+	assert.Equal(t, "Content-Type, X-Sentry-Auth, Authorization", corsResp.Header.Get("Access-Control-Allow-Headers"))
 	assert.Equal(t, "86400", corsResp.Header.Get("Access-Control-Max-Age"))
 	_ = corsResp.Body.Close()
 

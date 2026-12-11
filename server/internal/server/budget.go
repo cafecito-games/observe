@@ -12,18 +12,19 @@ import (
 // They are exposed through ServerStats so an operator can tell a saturated
 // server apart from a misconfigured one.
 const (
-	rejectReasonGlobalBytes       = "global_inflight_bytes"
-	rejectReasonProjectBytes      = "project_inflight_bytes"
-	rejectReasonContentLength     = "content_length_too_large"
-	rejectReasonBodyTooLarge      = "body_too_large"
-	rejectReasonBodyTimeout       = "body_read_timeout"
-	rejectReasonRateLimit         = "rate_limit"
-	rejectReasonRateLimitOversize = "rate_limit_batch_oversize"
-	rejectReasonQueueFull         = "queue_full"
-	rejectReasonDiskBudget        = "disk_budget"
-	rejectReasonDecodeFailed      = "decode_failed"
-	rejectReasonUnauthorized      = "unauthorized"
-	rejectReasonUnknownProject    = "unknown_project"
+	rejectReasonGlobalBytes           = "global_inflight_bytes"
+	rejectReasonProjectBytes          = "project_inflight_bytes"
+	rejectReasonContentLength         = "content_length_too_large"
+	rejectReasonBodyTooLarge          = "body_too_large"
+	rejectReasonBodyTimeout           = "body_read_timeout"
+	rejectReasonRateLimit             = "rate_limit"
+	rejectReasonRateLimitOversize     = "rate_limit_batch_oversize"
+	rejectReasonQueueFull             = "queue_full"
+	rejectReasonDiskBudget            = "disk_budget"
+	rejectReasonDecodeFailed          = "decode_failed"
+	rejectReasonUnauthorized          = "unauthorized"
+	rejectReasonIngestPolicyForbidden = "ingest_policy_forbidden"
+	rejectReasonUnknownProject        = "unknown_project"
 )
 
 // ingestBudget admits envelope bytes rather than envelope counts. A

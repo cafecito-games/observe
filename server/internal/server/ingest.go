@@ -54,7 +54,7 @@ func (s *Server) handleIngestCORS(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Vary", "Origin")
 	w.Header().Set("Access-Control-Allow-Origin", allowedOrigin)
 	w.Header().Set("Access-Control-Allow-Methods", "POST, OPTIONS")
-	w.Header().Set("Access-Control-Allow-Headers", "Content-Type, X-Sentry-Auth")
+	w.Header().Set("Access-Control-Allow-Headers", "Content-Type, X-Sentry-Auth, Authorization")
 	w.Header().Set("Access-Control-Max-Age", "86400")
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -99,6 +99,18 @@ func (s *Server) handleIngestEnvelope(w http.ResponseWriter, r *http.Request) {
 	}
 	defer ingressAttempt.finish()
 
+	mode := project.EffectiveIngestMode()
+	var identity *VerifiedIngestIdentity
+	if mode != config.IngestPolicyModePublic {
+		var authErr *ingestAuthError
+		identity, authErr = s.ingestAuth.authenticateHeader(project, r)
+		if authErr != nil {
+			s.writeIngestAuthError(w, project.ID, mode, authErr)
+			return
+		}
+		r = r.WithContext(ContextWithIngestIdentity(r.Context(), identity))
+	}
+
 	// The reservation is claimed as the body is read, not after, and is held
 	// from here until storage has taken the envelope. Released on every
 	// rejection path below, and otherwise handed to the ingest worker alongside
@@ -136,28 +148,32 @@ func (s *Server) handleIngestEnvelope(w http.ResponseWriter, r *http.Request) {
 	body := rawBody
 	decompressed := false
 
-	publicKey := protocol.ExtractPublicKey(r, "")
-	if publicKey == "" {
-		// The DSN is only in the envelope header, so the payload must be
-		// decompressed before the request can be authenticated.
-		body, err = s.decompressForIngest(rawBody, contentEncoding, reservation, maxEnvelopeBytes)
-		if err != nil {
-			s.writeIngestDecodeError(w, project.ID, r.URL.Path, err)
+	if mode == config.IngestPolicyModePublic {
+		publicKey := protocol.ExtractPublicKey(r, "")
+		if publicKey == "" {
+			// The DSN is only in the envelope header, so the payload must be
+			// decompressed before the request can be authenticated.
+			body, err = s.decompressForIngest(rawBody, contentEncoding, reservation, maxEnvelopeBytes)
+			if err != nil {
+				s.writeIngestDecodeError(w, project.ID, r.URL.Path, err)
+				return
+			}
+			decompressed = true
+			publicKey = protocol.ExtractPublicKey(r, protocol.PeekEnvelopeDSN(body))
+		}
+
+		if !protocol.AuthenticateProject(project, publicKey) {
+			s.rejectEnvelope(rejectReasonUnauthorized)
+			writeJSONError(w, http.StatusUnauthorized, "invalid sentry dsn key")
 			return
 		}
-		decompressed = true
-		publicKey = protocol.ExtractPublicKey(r, protocol.PeekEnvelopeDSN(body))
+		identity = s.ingestAuth.publicIdentity(project)
+		r = r.WithContext(ContextWithIngestIdentity(r.Context(), identity))
 	}
 
-	if !protocol.AuthenticateProject(project, publicKey) {
-		s.rejectEnvelope(rejectReasonUnauthorized)
-		writeJSONError(w, http.StatusUnauthorized, "invalid sentry dsn key")
-		return
-	}
-
-	// When the DSN came from the X-Sentry-Auth header the request is already
-	// authenticated, so decompression is deferred until after the check above
-	// and an unauthenticated peer never pays for it.
+	// When authenticated via request headers (X-Sentry-Auth or Authorization),
+	// decompression is deferred until after authentication so an
+	// unauthenticated peer never pays for it.
 	if !decompressed {
 		body, err = s.decompressForIngest(rawBody, contentEncoding, reservation, maxEnvelopeBytes)
 		if err != nil {
@@ -179,6 +195,11 @@ func (s *Server) handleIngestEnvelope(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if scopeErr := identity.checkEnvelopeScopes(decoded); scopeErr != nil {
+		s.writeIngestAuthError(w, project.ID, mode, scopeErr)
+		return
+	}
+
 	// Charged on the larger of wire and decompressed size, matching the
 	// reservation. Charging only the decompressed size would let a peer evade
 	// bytes_per_sec entirely: Go's zlib reader stops at the stream checksum
@@ -186,7 +207,7 @@ func (s *Server) handleIngestEnvelope(w http.ResponseWriter, r *http.Request) {
 	// stream followed by megabytes of trailing data decodes fine and would be
 	// billed for the tiny part.
 	envelopeBytes := max(int64(len(rawBody)), int64(len(body)))
-	if s.acceptDecodedEnvelope(w, project, decoded, envelopeBytes, reservation) {
+	if s.acceptDecodedEnvelope(w, project, identity, decoded, envelopeBytes, reservation) {
 		releaseReservation = false
 	}
 }
@@ -216,6 +237,7 @@ func (s *Server) decompressForIngest(
 func (s *Server) acceptDecodedEnvelope(
 	w http.ResponseWriter,
 	project config.ProjectConfig,
+	_ *VerifiedIngestIdentity,
 	decoded *model.DecodedEnvelope,
 	envelopeBytes int64,
 	reservation *budgetReservation,
