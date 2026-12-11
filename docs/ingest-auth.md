@@ -71,7 +71,7 @@ Each key entry under `issuers[].keys[]` must specify **exactly one** of `public_
 
 ## Wire Contract
 
-This wire contract is authoritative for `observe-server`, Go SDK credential refresh, per-sender quotas, verified sender blocking, and attestation extensions.
+This wire contract is authoritative for `observe-server`, Go SDK credential refresh, per-sender quotas, verified sender blocking, and attestation extensions. For optional application attestation at the external token issuer boundary (Apple App Attest, Google Play Integrity, and portable fallback using this contract unchanged in v1 — not a built-in `observe-server` verifier), see [`docs/application-attestation-adr.md`](application-attestation-adr.md).
 
 ### HTTP transport & CORS
 
@@ -235,3 +235,10 @@ func MintIngestToken(
   2. Keep legacy `public_keys` temporarily in `observe.yaml` if you want one-line rollback, then add `ingest_policy: { mode: signed, ... }` (or `mode: private`). Observe stops accepting DSN credentials for that project immediately on restart.
   3. Monitor `unauthorized` and `ingest_policy_forbidden` rejection counters.
   4. Once verified, remove unused `public_keys` / `public_keys_env` from the `signed` or `private` project.
+
+---
+
+## Related Documentation
+
+- [`docs/public-ingress.md`](public-ingress.md) — public ingress topologies, DDoS/origin protection, budget sizing, and incident shedding runbooks.
+- [`docs/application-attestation-adr.md`](application-attestation-adr.md) — ADR evaluating optional external issuer-boundary application attestation (Apple App Attest, Google Play Integrity, portable fallback, and fail-closed decision matrix). Attestation verification is an external issuer pattern using this supported `#362` contract unchanged in v1; any future Observe wire-claim extension remains a deferred proposal.
