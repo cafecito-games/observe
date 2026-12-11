@@ -226,13 +226,14 @@ func (l *ingressLimiter) allowInstanceRequest() ingressDecision {
 // body reads, and active streaming source entries are held until the attempt
 // completes.
 type ingressAttempt struct {
-	limiter        *ingressLimiter
-	project        *projectIngressLimiter
-	sourceEntry    *quotaTableEntry
-	sourceKey      string
-	bytesCharged   int64
-	hasByteBudgets bool
-	finished       bool
+	limiter           *ingressLimiter
+	project           *projectIngressLimiter
+	sourceEntry       *quotaTableEntry
+	sourceKey         string
+	bytesCharged      int64
+	hasByteBudgets    bool
+	preDecodeRefunded bool
+	finished          bool
 }
 
 // beginRequest atomically checks and admits a request against all configured
@@ -432,6 +433,51 @@ func (a *ingressAttempt) finish() {
 	if a.project.sources != nil {
 		a.project.sources.moveToTailLocked(a.sourceEntry)
 	}
+}
+
+// refundPreDecode returns the pre-decode request and declared wire-byte tokens
+// charged during beginRequest. Used when an authenticated subject or session
+// quota refuses a request before body reads so an over-quota subject cannot
+// drain shared project or instance ingress capacity needed by other subjects.
+func (a *ingressAttempt) refundPreDecode() {
+	if a == nil || a.finished || a.preDecodeRefunded {
+		return
+	}
+	a.preDecodeRefunded = true
+	l := a.limiter
+	if l.hasInstance {
+		l.instanceMu.Lock()
+		defer l.instanceMu.Unlock()
+	}
+	if a.project != nil {
+		a.project.mu.Lock()
+		defer a.project.mu.Unlock()
+	}
+
+	now := l.now()
+	if l.instanceRequests != nil {
+		bucketRefundTokens(l.instanceRequests, 1, now)
+	}
+	if l.instanceBytes != nil && a.bytesCharged > 0 {
+		bucketRefundTokens(l.instanceBytes, a.bytesCharged, now)
+	}
+	if a.project != nil {
+		if a.project.requests != nil {
+			bucketRefundTokens(a.project.requests, 1, now)
+		}
+		if a.project.bytes != nil && a.bytesCharged > 0 {
+			bucketRefundTokens(a.project.bytes, a.bytesCharged, now)
+		}
+		if a.sourceEntry != nil {
+			if a.sourceEntry.requests != nil {
+				bucketRefundTokens(a.sourceEntry.requests, 1, now)
+			}
+			if a.sourceEntry.bytes != nil && a.bytesCharged > 0 {
+				bucketRefundTokens(a.sourceEntry.bytes, a.bytesCharged, now)
+			}
+		}
+	}
+	a.bytesCharged = 0
 }
 
 func (a *ingressAttempt) reserveWireBytes(want int64) int64 {

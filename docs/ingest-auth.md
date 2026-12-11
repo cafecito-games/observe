@@ -52,6 +52,27 @@ projects:
               public_key_env: OBSERVE_ISSUER_KEY_2026_Q3
             - kid: 2026-q4
               public_key_env: OBSERVE_ISSUER_KEY_2026_Q4
+    subject_quotas:
+      requests_per_sec: 10
+      requests_burst: 20
+      bytes_per_sec: 262144
+      bytes_burst: 524288
+      metrics_per_sec: 100
+      logs_per_sec: 50
+      events_per_min: 30
+      items_per_sec: 200
+      session_requests_per_sec: 5
+      session_requests_burst: 10
+      session_bytes_per_sec: 131072
+      session_bytes_burst: 262144
+      session_metrics_per_sec: 50
+      session_logs_per_sec: 25
+      session_events_per_min: 15
+      session_items_per_sec: 100
+      require_session: false
+      max_subjects: 10000
+      max_sessions: 10000
+      idle_ttl: 15m
 
   - id: "3"
     slug: web-app
@@ -126,11 +147,37 @@ The Ed25519 signature (`64` bytes) is verified with `ed25519.Verify` over the ex
 | Condition | Status | Headers | Rejection reason |
 | --- | --- | --- | --- |
 | Missing, malformed, ambiguous (multiple `Authorization` headers), oversized, expired, pre-`nbf`, future-`iat`, over-`max_token_ttl`, wrong `alg`/`typ`/`aud`, non-empty `crit`, unknown `iss`/`kid`, invalid signature, or wrong private key | `401 Unauthorized` | `WWW-Authenticate: Bearer` | `unauthorized` |
-| Valid signed token with wrong `project_id` or disallowed/invalid `scopes` | `403 Forbidden` | — | `ingest_policy_forbidden` |
+| Valid signed token with wrong `project_id`, disallowed/invalid `scopes`, or omitted `sid` when `subject_quotas.require_session: true` | `403 Forbidden` | — | `ingest_policy_forbidden` |
+| Per-subject quota exhausted or `max_subjects` tracking table full | `429 Too Many Requests` | `Retry-After`, `X-Sentry-Rate-Limits` | `subject_quota` |
+| Per-session quota exhausted or `max_sessions` tracking table full | `429 Too Many Requests` | `Retry-After`, `X-Sentry-Rate-Limits` | `session_quota` |
 
 ### Secret redaction
 
-Observe never writes raw `Authorization` headers, compact JWS tokens, signatures, private keys, or DSN keys into HTTP error responses or server logs. Error responses use static messages and debug logs record only bounded metadata (`project_id`, `policy_mode`, `reason`, `status`).
+Observe never writes raw `Authorization` headers, compact JWS tokens, signatures, private keys, DSN keys, `sub` values, or `sid` values into HTTP error responses or server logs. Error responses use static messages and debug logs record only bounded metadata (`project_id`, `policy_mode`, `reason`, `status`).
+
+---
+
+## Per-Subject and Per-Session Quotas (`projects[].subject_quotas`)
+
+Signed projects (`ingest_policy.mode: "signed"`) can configure optional bounded per-subject and per-session quotas so one abusive authenticated sender cannot starve other legitimate users sharing the same project. Configuring `subject_quotas` on a `public` or `private` project fails configuration validation closed.
+
+### Identity keying & continuity
+
+- **Subject key**: `(iss, project_id, sub)`. Independent of `kid`, `iat`, `exp`, and `sid`, so renewing a short-lived token, rotating signing keys, or opening multiple sessions continues charging the exact same subject buckets.
+- **Session key**: `(iss, project_id, sub, sid)`. Independent sessions under one subject receive independent session buckets while still sharing the subject's ceiling.
+- **Optional `sid` handling**: when `sid` is omitted and `require_session: false` (default), session buckets are skipped while subject buckets remain enforced. When `require_session: true`, tokens without `sid` are refused with `403 Forbidden` (`ingest_policy_forbidden`) before reading the request body.
+
+### Two-stage enforcement & interaction with shared limits
+
+1. **Stage 1 (pre-body-read & streaming wire bytes)**: runs immediately after signed header authentication and before body allocation, decompression, or decoding. Checks subject/session table capacity, request budgets (`requests_per_sec`, `session_requests_per_sec`), and wire-byte budgets (`bytes_per_sec`, `session_bytes_per_sec`). Declared `Content-Length` is charged once up front without double-charging; chunked/unknown-length bodies (`Content-Length: -1`) are metered incrementally as chunks arrive and abort early with `429`.
+2. **Stage 2 (post-decode record budgets)**: runs after envelope decoding alongside shared `projects[].rate_limits` (`metrics_per_sec`, `logs_per_sec`, `events_per_min`, `items_per_sec` and their `session_*` counterparts). Subject and session decoded budgets are checked before debiting shared `projects[].rate_limits` so an over-quota subject never drains shared project tokens needed by independent subjects; conversely, if shared `projects[].rate_limits` rejects a request, subject and session decoded buckets are not debited.
+3. **Authoritative shared ceilings**: `projects[].ingress_limits` (instance/project/source pre-decode caps) and `projects[].rate_limits` (project-wide decoded caps) remain authoritative across all senders.
+
+### Bounded state, defaults & multi-replica semantics
+
+- **Defaults**: per-second request and wire-byte bursts default to `10 * rate`; decoded per-second category budgets use a `10s` burst window (`events_per_min` uses a `1m` burst window); `max_subjects` defaults to `10000` (when any subject budget is set); `max_sessions` defaults to `10000` (when any session budget is set); `idle_ttl` defaults to `15m` (when any subject or session budget is set).
+- **Fail-closed table capacity**: tracked entries expire after `idle_ttl` of inactivity once they have no active streaming requests (`activeStreams == 0`). When a table is full of active or non-expired entries, Observe never evicts active entries; new unknown subjects or sessions are shed fail-closed with `429 Too Many Requests` (`subject_quota` or `session_quota`), `Retry-After` clamped to `[1, 60]`, and `X-Sentry-Rate-Limits`.
+- **Multi-replica semantics**: quotas and bounded tracking tables are enforced in-process per replica with zero cross-replica synchronization. Across `N` replicas behind a load balancer, effective cluster-wide per-subject and per-session allowances scale linearly with `N` unless sticky routing is configured.
 
 ---
 

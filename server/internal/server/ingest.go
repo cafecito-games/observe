@@ -111,19 +111,33 @@ func (s *Server) handleIngestEnvelope(w http.ResponseWriter, r *http.Request) {
 		r = r.WithContext(ContextWithIngestIdentity(r.Context(), identity))
 	}
 
+	subjectAttempt, subjectDecision := s.subjectQuotas.beginRequest(project.ID, identity, r.ContentLength)
+	if !subjectDecision.allowed {
+		if subjectDecision.authError == nil {
+			ingressAttempt.refundPreDecode()
+		}
+		s.writeSubjectQuotaRejection(w, project.ID, mode, knownContentLength(r.ContentLength), subjectDecision)
+		return
+	}
+	defer subjectAttempt.finish()
+
 	// The reservation is claimed as the body is read, not after, and is held
 	// from here until storage has taken the envelope. Released on every
 	// rejection path below, and otherwise handed to the ingest worker alongside
 	// the decoded envelope.
-	rawBody, bytesRead, reservation, reason, err := s.readReservedBody(ingressAttempt.wrapBody(r.Body), maxEnvelopeBytes, project.ID, r.ContentLength)
+	bodyReader := ingressAttempt.wrapBody(subjectAttempt.wrapBody(r.Body))
+	rawBody, bytesRead, reservation, reason, err := s.readReservedBody(bodyReader, maxEnvelopeBytes, project.ID, r.ContentLength)
 	if reason != "" {
 		s.writeBudgetRejection(w, project.ID, reason, max(bytesRead, knownContentLength(r.ContentLength)))
 		return
 	}
 	if err != nil {
 		rejectedBytes := max(bytesRead, knownContentLength(r.ContentLength))
+		var subjectErr *subjectQuotaLimitError
 		var ingressErr *ingressLimitError
 		switch {
+		case errors.As(err, &subjectErr):
+			s.writeSubjectQuotaRejection(w, project.ID, mode, max(rejectedBytes, subjectErr.bytesRead), subjectErr.decision)
 		case errors.As(err, &ingressErr):
 			s.writeIngressRejection(w, project.ID, max(rejectedBytes, ingressErr.bytesRead), ingressErr.decision)
 		case errors.Is(err, protocol.ErrEnvelopeTooLarge):
@@ -217,7 +231,7 @@ func (s *Server) handleIngestEnvelope(w http.ResponseWriter, r *http.Request) {
 	// stream followed by megabytes of trailing data decodes fine and would be
 	// billed for the tiny part.
 	if violation := s.metricContracts.admitSeries(project.ID, decoded.Metrics, func() bool {
-		if s.acceptDecodedEnvelope(w, project, identity, decoded, envelopeBytes, reservation) {
+		if s.acceptDecodedEnvelope(w, project, identity, subjectAttempt, decoded, envelopeBytes, reservation) {
 			releaseReservation = false
 			return true
 		}
@@ -256,7 +270,8 @@ func (s *Server) decompressForIngest(
 func (s *Server) acceptDecodedEnvelope(
 	w http.ResponseWriter,
 	project config.ProjectConfig,
-	_ *VerifiedIngestIdentity,
+	identity *VerifiedIngestIdentity,
+	subjectAttempt *subjectQuotaAttempt,
 	decoded *model.DecodedEnvelope,
 	envelopeBytes int64,
 	reservation *budgetReservation,
@@ -281,16 +296,29 @@ func (s *Server) acceptDecodedEnvelope(
 		}
 	}()
 
-	if decision := s.limiter.allow(project.ID, decoded, envelopeBytes); !decision.allowed {
+	subjectDecision, sharedDecision := s.subjectQuotas.allowDecoded(
+		project.ID,
+		identity,
+		subjectAttempt,
+		decoded,
+		func() rateLimitDecision {
+			return s.limiter.allow(project.ID, decoded, envelopeBytes)
+		},
+	)
+	if !subjectDecision.allowed {
+		s.writeSubjectQuotaRejection(w, project.ID, project.EffectiveIngestMode(), envelopeBytes, subjectDecision)
+		return false
+	}
+	if !sharedDecision.allowed {
 		s.droppedOnBackpressure.Add(1)
 		reason := rejectReasonRateLimit
-		if decision.batchOversize {
+		if sharedDecision.batchOversize {
 			reason = rejectReasonRateLimitOversize
 		}
 		s.recordIngestRejection(project.ID, reason, envelopeBytes)
-		w.Header().Set("Retry-After", strconv.Itoa(decision.retryAfter))
-		w.Header().Set("X-Sentry-Rate-Limits", decision.sentryHeader())
-		if decision.batchOversize {
+		w.Header().Set("Retry-After", strconv.Itoa(sharedDecision.retryAfter))
+		w.Header().Set("X-Sentry-Rate-Limits", sharedDecision.sentryHeader())
+		if sharedDecision.batchOversize {
 			writeJSONError(w, http.StatusRequestEntityTooLarge, "batch exceeds the project's rate limit burst capacity")
 			return false
 		}
