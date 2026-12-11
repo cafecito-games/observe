@@ -562,12 +562,13 @@ today on `main`**. It demonstrates:
 >
 > **Controls omitted from this anonymous-mode YAML:** `projects[].ingest_policy` (`#362`, supported;
 > see [`docs/ingest-auth.md`](ingest-auth.md)) is intentionally omitted so this example remains a
-> pure anonymous `public` deployment. Planned controls not yet shipped—`projects[].allowed_categories`
-> (`#358`), `projects[].metric_contract` (`#361`), per-subject quotas (`#363`), project pause/sender
-> blocks (`#365`), and quarantine (`#366`)—are rejected by `KnownFields(true)` until those issues
-> ship. (Optional pre-decode `server.ingest_ingress` / `projects[].ingress_limits` from `#357` and
-> per-project `projects[].queue_budget` / `projects[].storage_quota` from `#359` are supported on
-> `main` and can be layered onto this baseline.)
+> pure anonymous `public` deployment. Planned controls not yet shipped—`projects[].metric_contract`
+> (`#361`), per-subject quotas (`#363`), project pause/sender blocks (`#365`), and quarantine
+> (`#366`)—are rejected by `KnownFields(true)` until those issues ship. (Optional pre-decode
+> `server.ingest_ingress` / `projects[].ingress_limits` from `#357`, per-project
+> `projects[].allowed_categories` from `#358`, and per-project `projects[].queue_budget` /
+> `projects[].storage_quota` from `#359` are supported on `main` and can be layered onto this
+> baseline.)
 
 This block is validated automatically against `config.Parse` (`KnownFields(true)`) by
 `server/internal/config/public_ingress_doc_test.go`.
