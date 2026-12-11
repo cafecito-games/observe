@@ -52,13 +52,24 @@ func TestClientBearerAuthAndCoreEndpoints(t *testing.T) {
 
 	mux.HandleFunc("GET /v1/stats", requireAuth(func(w http.ResponseWriter, _ *http.Request) {
 		_ = json.NewEncoder(w).Encode(client.ServerStats{
-			UptimeSeconds:     3600,
-			EnvelopesAccepted: 1200,
-			MetricsIngested:   95000,
-			LogsIngested:      420,
-			QueueDepth:        7,
-			SeriesCount:       128,
-			TotalDiskBytes:    104857600,
+			UptimeSeconds:      3600,
+			EnvelopesAccepted:  1200,
+			MetricsIngested:    95000,
+			LogsIngested:       420,
+			SDKDiscardedEvents: 92935,
+			SDKDiscards: []client.SDKDiscardCount{
+				{ProjectID: "2", Reason: "sample_rate", Category: "span", Quantity: 45124},
+				{ProjectID: "2", Reason: "sample_rate", Category: "transaction", Quantity: 45124},
+				{ProjectID: "4", Reason: "ratelimit_backoff", Category: "error", Quantity: 2687},
+			},
+			QueueDepth:          7,
+			IngestInflightBytes: 1024,
+			IngestQueuedBytes:   2048,
+			IngestRejections: map[string]int64{
+				"rate_limited": 3,
+			},
+			SeriesCount:    128,
+			TotalDiskBytes: 104857600,
 			Partitions: []client.PartitionInfo{
 				{Day: "2026-12-07", SizeBytes: 104857600, Sealed: false, Archived: false},
 			},
@@ -284,6 +295,15 @@ func TestClientBearerAuthAndCoreEndpoints(t *testing.T) {
 	stats, err := c.Stats(ctx)
 	require.NoError(t, err)
 	assert.Equal(t, int64(3600), stats.UptimeSeconds)
+	assert.Equal(t, int64(92935), stats.SDKDiscardedEvents)
+	assert.Equal(t, []client.SDKDiscardCount{
+		{ProjectID: "2", Reason: "sample_rate", Category: "span", Quantity: 45124},
+		{ProjectID: "2", Reason: "sample_rate", Category: "transaction", Quantity: 45124},
+		{ProjectID: "4", Reason: "ratelimit_backoff", Category: "error", Quantity: 2687},
+	}, stats.SDKDiscards)
+	assert.Equal(t, int64(1024), stats.IngestInflightBytes)
+	assert.Equal(t, int64(2048), stats.IngestQueuedBytes)
+	assert.Equal(t, map[string]int64{"rate_limited": 3}, stats.IngestRejections)
 	assert.Len(t, stats.Partitions, 1)
 
 	projects, err := c.ListProjects(ctx)

@@ -490,25 +490,54 @@ type PartitionInfo struct {
 	Archived  bool   `json:"archived"`
 }
 
+// SDKDiscardCount is one SDK-reported discard bucket.
+type SDKDiscardCount struct {
+	ProjectID string `json:"project_id"`
+	Reason    string `json:"reason"`
+	Category  string `json:"category"`
+	Quantity  int64  `json:"quantity"`
+}
+
 // ServerStats exposes Observe self-observability telemetry.
 type ServerStats struct {
-	UptimeSeconds      int64           `json:"uptime_seconds"`
-	EnvelopesAccepted  int64           `json:"envelopes_accepted"`
-	EnvelopesRejected  int64           `json:"envelopes_rejected"`
-	MetricsIngested    int64           `json:"metrics_ingested"`
-	LogsIngested       int64           `json:"logs_ingested"`
-	EventsIngested     int64           `json:"events_ingested"`
-	AttachmentsStored  int64           `json:"attachments_stored"`
-	FeedbackIngested   int64           `json:"feedback_ingested"`
-	TransactionsStored int64           `json:"transactions_stored"`
-	SessionsIngested   int64           `json:"sessions_ingested"`
-	SDKDiscardedEvents int64           `json:"sdk_discarded_events"`
-	UnknownItems       int64           `json:"unknown_items"`
-	DroppedOnBackpress int64           `json:"dropped_on_backpressure"`
-	QueueDepth         int             `json:"queue_depth"`
-	SeriesCount        int             `json:"series_count"`
-	TotalDiskBytes     int64           `json:"total_disk_bytes"`
-	Partitions         []PartitionInfo `json:"partitions"`
+	UptimeSeconds      int64 `json:"uptime_seconds"`
+	EnvelopesAccepted  int64 `json:"envelopes_accepted"`
+	EnvelopesRejected  int64 `json:"envelopes_rejected"`
+	MetricsIngested    int64 `json:"metrics_ingested"`
+	LogsIngested       int64 `json:"logs_ingested"`
+	EventsIngested     int64 `json:"events_ingested"`
+	AttachmentsStored  int64 `json:"attachments_stored"`
+	FeedbackIngested   int64 `json:"feedback_ingested"`
+	TransactionsStored int64 `json:"transactions_stored"`
+	SessionsIngested   int64 `json:"sessions_ingested"`
+
+	// SDKDiscardedEvents is the category-blind sum of every client-report
+	// quantity. It double-counts a sampled-out transaction (once as
+	// "transaction", once as "span") and adds log_byte payload sizes to item
+	// counts, so it is a saturation signal only. Read SDKDiscards to tell
+	// deliberate client-side sampling apart from telemetry that was lost.
+	SDKDiscardedEvents int64 `json:"sdk_discarded_events"`
+
+	// SDKDiscards breaks those discards down by project, reason and category.
+	SDKDiscards []SDKDiscardCount `json:"sdk_discards,omitempty"`
+
+	UnknownItems       int64 `json:"unknown_items"`
+	DroppedOnBackpress int64 `json:"dropped_on_backpressure"`
+	QueueDepth         int   `json:"queue_depth"`
+
+	// IngestInflightBytes is the envelope payload currently reserved by the
+	// ingest admission budget, and IngestQueuedBytes the payload held by the
+	// storage writer queue. Together they are what bounds ingest memory.
+	IngestInflightBytes int64 `json:"ingest_inflight_bytes"`
+	IngestQueuedBytes   int64 `json:"ingest_queued_bytes"`
+
+	// IngestRejections counts rejected ingest requests by reason, so a
+	// saturated server can be told apart from a misconfigured one.
+	IngestRejections map[string]int64 `json:"ingest_rejections,omitempty"`
+
+	SeriesCount    int             `json:"series_count"`
+	TotalDiskBytes int64           `json:"total_disk_bytes"`
+	Partitions     []PartitionInfo `json:"partitions"`
 }
 
 // AlertRuleEntry defines a single alert rule in an alert rule set.

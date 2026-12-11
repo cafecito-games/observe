@@ -493,6 +493,14 @@ type PartitionInfo struct {
 	Archived  bool   `json:"archived"`
 }
 
+// SDKDiscardCount is one SDK-reported discard bucket.
+type SDKDiscardCount struct {
+	ProjectID string `json:"project_id"`
+	Reason    string `json:"reason"`
+	Category  string `json:"category"`
+	Quantity  int64  `json:"quantity"`
+}
+
 // ServerStats exposes Observe self-observability telemetry.
 type ServerStats struct {
 	UptimeSeconds      int64 `json:"uptime_seconds"`
@@ -505,7 +513,17 @@ type ServerStats struct {
 	FeedbackIngested   int64 `json:"feedback_ingested"`
 	TransactionsStored int64 `json:"transactions_stored"`
 	SessionsIngested   int64 `json:"sessions_ingested"`
+
+	// SDKDiscardedEvents is the category-blind sum of every client-report
+	// quantity. It double-counts a sampled-out transaction (once as
+	// "transaction", once as "span") and adds log_byte payload sizes to item
+	// counts, so it is a saturation signal only. Read SDKDiscards to tell
+	// deliberate client-side sampling apart from telemetry that was lost.
 	SDKDiscardedEvents int64 `json:"sdk_discarded_events"`
+
+	// SDKDiscards breaks those discards down by project, reason and category.
+	SDKDiscards []SDKDiscardCount `json:"sdk_discards,omitempty"`
+
 	UnknownItems       int64 `json:"unknown_items"`
 	DroppedOnBackpress int64 `json:"dropped_on_backpressure"`
 	QueueDepth         int   `json:"queue_depth"`
