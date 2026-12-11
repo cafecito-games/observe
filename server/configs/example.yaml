@@ -223,6 +223,31 @@ projects:
     #   max_subjects: 10000            # default 10000 when any subject budget is set
     #   max_sessions: 10000            # default 10000 when any session budget is set
     #   idle_ttl: 15m                  # default 15m when any subject or session budget is set
+    #
+    # Optional per-project incident controls (see docs/public-ingress.md and
+    # docs/ingest-auth.md). Enforced before reading request bodies with zero
+    # impact on Query API reads or sibling projects, and reversible without
+    # deleting data or rotating keys:
+    # - paused: suspends all ingest writes for this project (public, signed, or
+    #   private) with HTTP 503, Retry-After, and X-Sentry-Rate-Limits
+    #   (project_paused).
+    # - pause_until / pause_reason: require paused: true; pause_until is an
+    #   RFC3339 auto-resume timestamp (already-expired values remain valid on
+    #   restart), pause_reason is <= 128 bytes with no control characters.
+    # - blocked_subjects: requires ingest_policy.mode: signed; temporarily
+    #   blocks verified (issuer, subject) senders with HTTP 403 (sender_blocked)
+    #   until the required RFC3339 until timestamp. Issuer must match a
+    #   configured ingest_policy.issuers[].id; duplicate (issuer, subject) rules
+    #   fail closed at startup.
+    # incident_control:
+    #   paused: false
+    #   pause_until: "2026-12-12T00:00:00Z"
+    #   pause_reason: "incident-42"
+    #   blocked_subjects:
+    #     - issuer: auth.example.com
+    #       subject: "user-12345"
+    #       until: "2026-12-12T01:00:00Z"
+    #       reason: "client-loop"
     # Optional CI credential for debug-file publication only. It can upload a
     # symcache and issue/confirm the original-file presigned PUT for this
     # project, but cannot read telemetry or use any other write API. Repeat the
