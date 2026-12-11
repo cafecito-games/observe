@@ -24,6 +24,8 @@ import (
 	"github.com/cafecito-games/observe/sdk/go/client"
 	"github.com/cafecito-games/observe/symbolic"
 	"github.com/cafecito-games/observe/symbolic/dwarfbuild"
+	"github.com/cafecito-games/observe/symbolic/elfdwarf"
+	"github.com/cafecito-games/observe/symbolic/machodwarf"
 )
 
 const (
@@ -33,6 +35,7 @@ const (
 	difUploadStatusUploaded       = "uploaded"
 	difUploadStatusReplaced       = "replaced"
 	difUploadStatusAlreadyPresent = "already_present"
+	difUploadStatusSkipped        = "skipped"
 	difUploadStatusFailed         = "failed"
 
 	difArchiveStatusArchived        = "archived"
@@ -58,6 +61,7 @@ type difsUploadItemResult struct {
 	Archived       bool              `json:"archived"`
 	ArchiveStatus  string            `json:"archive_status,omitempty"`
 	ArchiveKey     string            `json:"archive_key,omitempty"`
+	Reason         string            `json:"reason,omitempty"`
 	Error          string            `json:"error,omitempty"`
 	DebugFile      *client.DebugFile `json:"debug_file,omitempty"`
 }
@@ -68,6 +72,7 @@ type difsUploadSummary struct {
 	Total          int                    `json:"total"`
 	Uploaded       int                    `json:"uploaded"`
 	AlreadyPresent int                    `json:"already_present"`
+	Skipped        int                    `json:"skipped"`
 	Failed         int                    `json:"failed"`
 	Results        []difsUploadItemResult `json:"results"`
 }
@@ -107,6 +112,7 @@ func (app *cliApp) newDifsUploadCommand() *cobra.Command {
 		project string
 		release string
 		jobs    int
+		strict  bool
 	)
 
 	cmd := &cobra.Command{
@@ -115,6 +121,8 @@ func (app *cliApp) newDifsUploadCommand() *cobra.Command {
 		Long: "Discovers Mach-O dSYM bundles, bare Mach-O/ELF binaries, paired .so + .so.debug files, or " +
 			"directories, builds inline-aware symcaches locally without mutating source files, uploads each " +
 			"symcache to Observe, and streams the original directly to object storage via a presigned PUT. " +
+			"Non-debug binaries discovered inside directories (such as stripped libraries lacking DWARF or " +
+			"build-id) are skipped unless --strict is set. " +
 			"In CI, point --url at the public Ingest listener and use a project-scoped --upload-token; " +
 			"--admin-token and --token remain compatibility fallbacks.",
 		Args: cobra.MinimumNArgs(1),
@@ -134,7 +142,8 @@ func (app *cliApp) newDifsUploadCommand() *cobra.Command {
 					return runtimeError(err)
 				}
 
-				results := app.uploadDiscoveredTargets(cmd, backend, targets, project, release, jobs)
+				explicitFiles := collectExplicitFilePaths(args)
+				results := app.uploadDiscoveredTargets(cmd, backend, targets, project, release, jobs, strict, explicitFiles)
 				if len(results) == 0 {
 					return runtimeError(&symbolic.NoObjectsFoundError{Paths: args})
 				}
@@ -151,6 +160,8 @@ func (app *cliApp) newDifsUploadCommand() *cobra.Command {
 						summary.Uploaded++
 					case difUploadStatusAlreadyPresent:
 						summary.AlreadyPresent++
+					case difUploadStatusSkipped:
+						summary.Skipped++
 					case difUploadStatusFailed:
 						summary.Failed++
 					}
@@ -173,6 +184,12 @@ func (app *cliApp) newDifsUploadCommand() *cobra.Command {
 						summary.Total,
 					))
 				}
+				if summary.Uploaded+summary.AlreadyPresent == 0 {
+					return runtimeError(fmt.Errorf(
+						"no usable debug files uploaded (%d skipped)",
+						summary.Skipped,
+					))
+				}
 				return nil
 			})
 		},
@@ -181,6 +198,7 @@ func (app *cliApp) newDifsUploadCommand() *cobra.Command {
 	cmd.Flags().StringVar(&project, "project", "", "Project ID or slug (required)")
 	cmd.Flags().StringVar(&release, "release", "", "Optional release version associated with uploaded debug files")
 	cmd.Flags().IntVar(&jobs, "jobs", defaultUploadJobs, "Number of debug objects to process concurrently")
+	cmd.Flags().BoolVar(&strict, "strict", false, "Treat non-debug binaries discovered in directories as upload failures")
 	cmd.Flags().StringVar(&app.debugFileUploadToken, "upload-token", "", "Project-scoped debug-file upload Bearer token (env: "+envObserveDIFUploadToken+"; falls back to --admin-token, then --token)")
 	return cmd
 }
@@ -192,6 +210,8 @@ func (app *cliApp) uploadDiscoveredTargets(
 	project string,
 	release string,
 	jobs int,
+	strict bool,
+	explicitFiles map[string]struct{},
 ) []difsUploadItemResult {
 	perTarget := make([][]difsUploadItemResult, len(targets))
 	stderrOut := cmd.ErrOrStderr()
@@ -205,7 +225,7 @@ func (app *cliApp) uploadDiscoveredTargets(
 	workerCount := min(jobs, len(targets))
 	if workerCount <= 1 {
 		for index, target := range targets {
-			perTarget[index] = app.uploadSingleTarget(cmd.Context(), backend, target, project, release, logProgress)
+			perTarget[index] = app.uploadSingleTarget(cmd.Context(), backend, target, project, release, strict, explicitFiles, logProgress)
 		}
 	} else {
 		indices := make(chan int, len(targets))
@@ -218,7 +238,7 @@ func (app *cliApp) uploadDiscoveredTargets(
 		for range workerCount {
 			waitGroup.Go(func() {
 				for index := range indices {
-					perTarget[index] = app.uploadSingleTarget(cmd.Context(), backend, targets[index], project, release, logProgress)
+					perTarget[index] = app.uploadSingleTarget(cmd.Context(), backend, targets[index], project, release, strict, explicitFiles, logProgress)
 				}
 			})
 		}
@@ -238,10 +258,23 @@ func (app *cliApp) uploadSingleTarget(
 	target symbolic.Target,
 	project string,
 	release string,
+	strict bool,
+	explicitFiles map[string]struct{},
 	logProgress func(format string, args ...any),
 ) []difsUploadItemResult {
 	objects, err := symbolic.OpenTarget(target, symbolic.DiscoverOptions{})
 	if err != nil {
+		if shouldSkipOpenError(target, err, strict, explicitFiles) {
+			reason := err.Error()
+			logProgress("  skipped: %s (%s)", target.Path, reason)
+			return []difsUploadItemResult{{
+				Path:       target.Path,
+				ObjectName: filepath.Base(target.Path),
+				ObjectKind: target.ObjectKind.String(),
+				Status:     difUploadStatusSkipped,
+				Reason:     reason,
+			}}
+		}
 		errMsg := fmt.Sprintf("open %s: %v", target.Path, err)
 		logProgress("  error: %s", errMsg)
 		return []difsUploadItemResult{{
@@ -259,6 +292,53 @@ func (app *cliApp) uploadSingleTarget(
 		results = append(results, app.uploadSingleObject(ctx, backend, object, project, release, logProgress))
 	}
 	return results
+}
+
+func collectExplicitFilePaths(args []string) map[string]struct{} {
+	explicit := make(map[string]struct{}, len(args))
+	for _, rawPath := range args {
+		clean := filepath.Clean(rawPath)
+		info, err := os.Stat(clean)
+		if err != nil || info.IsDir() {
+			continue
+		}
+		explicit[clean] = struct{}{}
+	}
+	return explicit
+}
+
+func shouldSkipOpenError(
+	target symbolic.Target,
+	err error,
+	strict bool,
+	explicitFiles map[string]struct{},
+) bool {
+	if strict {
+		return false
+	}
+	if target.Kind != symbolic.TargetKindELF && target.Kind != symbolic.TargetKindMachO {
+		return false
+	}
+	if _, isExplicit := explicitFiles[filepath.Clean(target.Path)]; isExplicit {
+		return false
+	}
+	return isNotDebugFileError(err)
+}
+
+func isNotDebugFileError(err error) bool {
+	if err == nil {
+		return false
+	}
+	var elfNoDWARF *elfdwarf.NoDWARFError
+	if errors.As(err, &elfNoDWARF) {
+		return elfNoDWARF.Cause == nil
+	}
+	var machoNoDWARF *machodwarf.NoDWARFError
+	if errors.As(err, &machoNoDWARF) {
+		return machoNoDWARF.Cause == nil
+	}
+	return errors.Is(err, elfdwarf.ErrMissingBuildID) ||
+		errors.Is(err, machodwarf.ErrMissingUUID)
 }
 
 func (app *cliApp) uploadSingleObject(
@@ -875,6 +955,10 @@ func writeDifsUploadTable(out io.Writer, summary difsUploadSummary) error {
 			symcacheLabel = formatBytesHuman(item.SymcacheBytes)
 		}
 		archiveLabel := nonEmptyOrDash(item.ArchiveStatus)
+		detail := item.Error
+		if detail == "" {
+			detail = item.Reason
+		}
 		rows = append(rows, []string{
 			nonEmptyOrDash(item.ObjectName),
 			nonEmptyOrDash(item.DebugID),
@@ -882,12 +966,12 @@ func writeDifsUploadTable(out io.Writer, summary difsUploadSummary) error {
 			item.Status,
 			symcacheLabel,
 			archiveLabel,
-			nonEmptyOrDash(item.Error),
+			nonEmptyOrDash(detail),
 		})
 	}
 	return writeTable(
 		out,
-		[]string{"OBJECT", "DEBUG_ID", "ARCH", "STATUS", "SYMCACHE", "ARCHIVE", "ERROR"},
+		[]string{"OBJECT", "DEBUG_ID", "ARCH", "STATUS", "SYMCACHE", "ARCHIVE", "DETAILS"},
 		rows,
 	)
 }
