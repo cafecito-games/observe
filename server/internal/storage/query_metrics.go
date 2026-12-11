@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/cafecito-games/observe/server/internal/config"
 	"github.com/cafecito-games/observe/server/internal/model"
 	"github.com/cafecito-games/observe/server/internal/sketch"
 )
@@ -683,6 +684,11 @@ func (s *Store) loadSeriesMeta(ctx context.Context, projectID, metricName string
 func seriesAttrValue(meta *seriesMeta, key string) (string, bool) {
 	switch key {
 	case "project", "project_id":
+		if meta.projectID == config.SelfTelemetryProjectID {
+			if val, ok := meta.attrs["project_id"]; ok && val != "" {
+				return val, true
+			}
+		}
 		return meta.projectID, meta.projectID != ""
 	case "service":
 		return meta.service, meta.service != ""

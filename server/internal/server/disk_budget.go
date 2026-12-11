@@ -68,6 +68,16 @@ func (d *diskBudget) isShedding() bool {
 	return d.shedding.Load()
 }
 
+// snapshot returns the configured disk budget state without performing disk I/O.
+func (d *diskBudget) snapshot() (enabled bool, lastBytes int64, maxBytes int64, shedding bool) {
+	if !d.enabled() {
+		return false, 0, 0, false
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return true, d.lastBytes.Load(), d.maxBytes, d.shedding.Load()
+}
+
 // observe records a disk usage measurement and updates the hysteresis state.
 // It returns the resulting shedding state and whether the state transitioned.
 func (d *diskBudget) observe(usedBytes int64) (shedding bool, changed bool) {

@@ -40,11 +40,11 @@ func TestExampleAlertsYAMLParsesAndMatchesDoc(t *testing.T) {
 	require.NoError(t, ruleSet.Validate([]string{"game-alerts", "infra-critical"}))
 
 	assert.Equal(t, "game-server", ruleSet.RuleSet)
-	assert.Len(t, ruleSet.Rules, 8)
+	assert.Len(t, ruleSet.Rules, 10)
 
 	seenTypes := make(map[string]bool, 4)
 	seenNotifiers := make(map[string]bool, 2)
-	seenSelfTelemetryIDs := make(map[string]bool, 4)
+	seenSelfTelemetryIDs := make(map[string]bool, 6)
 	for _, rule := range ruleSet.Rules {
 		seenTypes[rule.Type] = true
 		seenNotifiers[rule.Notify] = true
@@ -61,6 +61,8 @@ func TestExampleAlertsYAMLParsesAndMatchesDoc(t *testing.T) {
 	assert.True(t, seenSelfTelemetryIDs["observe-archive-sync-failed"], "example alerts.yaml must include an archive sync failure rule")
 	assert.True(t, seenSelfTelemetryIDs["observe-sdk-ratelimit-backoff"], "example alerts.yaml must include a ratelimit_backoff rule")
 	assert.True(t, seenSelfTelemetryIDs["observe-ingest-queue-high"], "example alerts.yaml must include a queue depth rule")
+	assert.True(t, seenSelfTelemetryIDs["observe-ingest-project-rejections"], "example alerts.yaml must include a per-project ingest rejection rule")
+	assert.True(t, seenSelfTelemetryIDs["observe-storage-disk-budget-shedding"], "example alerts.yaml must include a disk budget shedding rule")
 	assert.True(t, seenSelfTelemetryIDs["observe-alert-notifier-failed"], "example alerts.yaml must include a notifier failure rule")
 
 	docBytes, err := os.ReadFile(filepath.Join("..", "..", "..", "docs", "alerts.md"))

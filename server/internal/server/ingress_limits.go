@@ -19,17 +19,7 @@ import (
 	"github.com/cafecito-games/observe/server/internal/config"
 )
 
-const (
-	rejectReasonIngressInstanceRequests = "ingress_instance_requests"
-	rejectReasonIngressInstanceBytes    = "ingress_instance_bytes"
-	rejectReasonIngressProjectRequests  = "ingress_project_requests"
-	rejectReasonIngressProjectBytes     = "ingress_project_bytes"
-	rejectReasonIngressSourceRequests   = "ingress_source_requests"
-	rejectReasonIngressSourceBytes      = "ingress_source_bytes"
-	rejectReasonIngressSourceTableFull  = "ingress_source_table_full"
-
-	maxSourceTableFullRetrySeconds = 60
-)
+const maxSourceTableFullRetrySeconds = 60
 
 // ingressDecision describes the admission outcome for a pre-decode ingress
 // request or streaming wire-byte charge.
@@ -1169,9 +1159,9 @@ func WithIngressClock(clock func() time.Time) Option {
 	}
 }
 
-func (s *Server) writeIngressRejection(w http.ResponseWriter, decision ingressDecision) {
+func (s *Server) writeIngressRejection(w http.ResponseWriter, projectID string, rejectedBytes int64, decision ingressDecision) {
 	s.droppedOnBackpressure.Add(1)
-	s.rejectEnvelope(decision.reason)
+	s.recordIngestRejection(projectID, decision.reason, rejectedBytes)
 	retry := max(decision.retryAfter, 1)
 	w.Header().Set("Retry-After", strconv.Itoa(retry))
 	w.Header().Set("X-Sentry-Rate-Limits", decision.sentryHeader())

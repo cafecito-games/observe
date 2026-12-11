@@ -63,19 +63,19 @@ func (s *Server) handleIngestEnvelope(w http.ResponseWriter, r *http.Request) {
 	project, ok := s.cfg.FindProject(r.PathValue("project_id"))
 	if !ok {
 		if decision := s.ingressLimiter.allowInstanceRequest(); !decision.allowed {
-			s.writeIngressRejection(w, decision)
+			s.writeIngressRejection(w, "", knownContentLength(r.ContentLength), decision)
 			return
 		}
-		s.rejectEnvelope(rejectReasonUnknownProject)
+		s.recordIngestRejection("", rejectReasonUnknownProject, knownContentLength(r.ContentLength))
 		writeJSONError(w, http.StatusNotFound, "project not found")
 		return
 	}
 	if project.System {
 		if decision := s.ingressLimiter.allowInstanceRequest(); !decision.allowed {
-			s.writeIngressRejection(w, decision)
+			s.writeIngressRejection(w, project.ID, knownContentLength(r.ContentLength), decision)
 			return
 		}
-		s.rejectEnvelope(rejectReasonUnauthorized)
+		s.recordIngestRejection(project.ID, rejectReasonUnauthorized, knownContentLength(r.ContentLength))
 		writeJSONError(w, http.StatusUnauthorized, "invalid sentry dsn key")
 		return
 	}
@@ -87,14 +87,14 @@ func (s *Server) handleIngestEnvelope(w http.ResponseWriter, r *http.Request) {
 	// read at all, so an oversized upload costs neither bandwidth nor time.
 	// The streaming limit below still covers absent and dishonest lengths.
 	if r.ContentLength > maxEnvelopeBytes {
-		s.rejectEnvelope(rejectReasonContentLength)
+		s.recordIngestRejection(project.ID, rejectReasonContentLength, knownContentLength(r.ContentLength))
 		writeJSONError(w, http.StatusRequestEntityTooLarge, "envelope exceeds maximum allowed size")
 		return
 	}
 
 	ingressAttempt, ingressDecision := s.ingressLimiter.beginRequest(r, project.ID, r.ContentLength)
 	if !ingressDecision.allowed {
-		s.writeIngressRejection(w, ingressDecision)
+		s.writeIngressRejection(w, project.ID, knownContentLength(r.ContentLength), ingressDecision)
 		return
 	}
 	defer ingressAttempt.finish()
@@ -105,7 +105,7 @@ func (s *Server) handleIngestEnvelope(w http.ResponseWriter, r *http.Request) {
 		var authErr *ingestAuthError
 		identity, authErr = s.ingestAuth.authenticateHeader(project, r)
 		if authErr != nil {
-			s.writeIngestAuthError(w, project.ID, mode, authErr)
+			s.writeIngestAuthError(w, project.ID, mode, knownContentLength(r.ContentLength), authErr)
 			return
 		}
 		r = r.WithContext(ContextWithIngestIdentity(r.Context(), identity))
@@ -115,24 +115,25 @@ func (s *Server) handleIngestEnvelope(w http.ResponseWriter, r *http.Request) {
 	// from here until storage has taken the envelope. Released on every
 	// rejection path below, and otherwise handed to the ingest worker alongside
 	// the decoded envelope.
-	rawBody, reservation, reason, err := s.readReservedBody(ingressAttempt.wrapBody(r.Body), maxEnvelopeBytes, project.ID, r.ContentLength)
+	rawBody, bytesRead, reservation, reason, err := s.readReservedBody(ingressAttempt.wrapBody(r.Body), maxEnvelopeBytes, project.ID, r.ContentLength)
 	if reason != "" {
-		s.writeBudgetRejection(w)
+		s.writeBudgetRejection(w, project.ID, reason, max(bytesRead, knownContentLength(r.ContentLength)))
 		return
 	}
 	if err != nil {
+		rejectedBytes := max(bytesRead, knownContentLength(r.ContentLength))
 		var ingressErr *ingressLimitError
 		switch {
 		case errors.As(err, &ingressErr):
-			s.writeIngressRejection(w, ingressErr.decision)
+			s.writeIngressRejection(w, project.ID, rejectedBytes, ingressErr.decision)
 		case errors.Is(err, protocol.ErrEnvelopeTooLarge):
-			s.rejectEnvelope(rejectReasonBodyTooLarge)
+			s.recordIngestRejection(project.ID, rejectReasonBodyTooLarge, rejectedBytes)
 			writeJSONError(w, http.StatusRequestEntityTooLarge, "envelope exceeds maximum allowed size")
 		case isReadDeadlineExceeded(err):
-			s.rejectEnvelope(rejectReasonBodyTimeout)
+			s.recordIngestRejection(project.ID, rejectReasonBodyTimeout, rejectedBytes)
 			writeJSONError(w, http.StatusRequestTimeout, "timed out reading request body")
 		default:
-			s.rejectEnvelope(rejectReasonDecodeFailed)
+			s.recordIngestRejection(project.ID, rejectReasonDecodeFailed, rejectedBytes)
 			writeJSONError(w, http.StatusBadRequest, "failed to read request body")
 		}
 		return
@@ -155,7 +156,7 @@ func (s *Server) handleIngestEnvelope(w http.ResponseWriter, r *http.Request) {
 			// decompressed before the request can be authenticated.
 			body, err = s.decompressForIngest(rawBody, contentEncoding, reservation, maxEnvelopeBytes)
 			if err != nil {
-				s.writeIngestDecodeError(w, project.ID, r.URL.Path, err)
+				s.writeIngestDecodeError(w, project.ID, r.URL.Path, int64(len(rawBody)), err)
 				return
 			}
 			decompressed = true
@@ -163,7 +164,7 @@ func (s *Server) handleIngestEnvelope(w http.ResponseWriter, r *http.Request) {
 		}
 
 		if !protocol.AuthenticateProject(project, publicKey) {
-			s.rejectEnvelope(rejectReasonUnauthorized)
+			s.recordIngestRejection(project.ID, rejectReasonUnauthorized, max(int64(len(rawBody)), int64(len(body))))
 			writeJSONError(w, http.StatusUnauthorized, "invalid sentry dsn key")
 			return
 		}
@@ -177,11 +178,12 @@ func (s *Server) handleIngestEnvelope(w http.ResponseWriter, r *http.Request) {
 	if !decompressed {
 		body, err = s.decompressForIngest(rawBody, contentEncoding, reservation, maxEnvelopeBytes)
 		if err != nil {
-			s.writeIngestDecodeError(w, project.ID, r.URL.Path, err)
+			s.writeIngestDecodeError(w, project.ID, r.URL.Path, int64(len(rawBody)), err)
 			return
 		}
 	}
 
+	envelopeBytes := max(int64(len(rawBody)), int64(len(body)))
 	decoded, err := protocol.DecodeEnvelopeWithCategories(
 		project,
 		body,
@@ -192,12 +194,12 @@ func (s *Server) handleIngestEnvelope(w http.ResponseWriter, r *http.Request) {
 		s.categoryPolicies[project.ID],
 	)
 	if err != nil {
-		s.writeIngestDecodeError(w, project.ID, r.URL.Path, err)
+		s.writeIngestDecodeError(w, project.ID, r.URL.Path, envelopeBytes, err)
 		return
 	}
 
 	if scopeErr := identity.checkEnvelopeScopes(decoded); scopeErr != nil {
-		s.writeIngestAuthError(w, project.ID, mode, scopeErr)
+		s.writeIngestAuthError(w, project.ID, mode, envelopeBytes, scopeErr)
 		return
 	}
 
@@ -207,7 +209,6 @@ func (s *Server) handleIngestEnvelope(w http.ResponseWriter, r *http.Request) {
 	// without requiring the underlying bytes to be consumed, so a tiny valid
 	// stream followed by megabytes of trailing data decodes fine and would be
 	// billed for the tiny part.
-	envelopeBytes := max(int64(len(rawBody)), int64(len(body)))
 	if s.acceptDecodedEnvelope(w, project, identity, decoded, envelopeBytes, reservation) {
 		releaseReservation = false
 	}
@@ -227,7 +228,10 @@ func (s *Server) decompressForIngest(
 		return nil, err
 	}
 	if reason := reservation.grow(int64(len(decompressed))); reason != "" {
-		return nil, &budgetExceededError{reason: reason}
+		return nil, &budgetExceededError{
+			reason: reason,
+			bytes:  max(int64(len(rawBody)), int64(len(decompressed))),
+		}
 	}
 	return decompressed, nil
 }
@@ -245,7 +249,7 @@ func (s *Server) acceptDecodedEnvelope(
 ) bool {
 	if s.diskBudgetExceeded() {
 		s.droppedOnBackpressure.Add(1)
-		s.rejectEnvelope(rejectReasonDiskBudget)
+		s.recordIngestRejection(project.ID, rejectReasonDiskBudget, envelopeBytes)
 		w.Header().Set("Retry-After", strconv.Itoa(diskBackpressureRetrySeconds))
 		w.Header().Set("X-Sentry-Rate-Limits", strconv.Itoa(diskBackpressureRetrySeconds)+"::project")
 		writeJSONError(w, http.StatusTooManyRequests, "disk budget exhausted")
@@ -269,7 +273,7 @@ func (s *Server) acceptDecodedEnvelope(
 		if decision.batchOversize {
 			reason = rejectReasonRateLimitOversize
 		}
-		s.rejectEnvelope(reason)
+		s.recordIngestRejection(project.ID, reason, envelopeBytes)
 		w.Header().Set("Retry-After", strconv.Itoa(decision.retryAfter))
 		w.Header().Set("X-Sentry-Rate-Limits", decision.sentryHeader())
 		if decision.batchOversize {
@@ -286,7 +290,7 @@ func (s *Server) acceptDecodedEnvelope(
 		isolationReservation: isolationReservation,
 	}) {
 		s.droppedOnBackpressure.Add(1)
-		s.rejectEnvelope(rejectReasonQueueFull)
+		s.recordIngestRejection(project.ID, rejectReasonQueueFull, envelopeBytes)
 		w.Header().Set("Retry-After", strconv.Itoa(queueBackpressureRetrySeconds))
 		w.Header().Set("X-Sentry-Rate-Limits", strconv.Itoa(queueBackpressureRetrySeconds)+"::project")
 		writeJSONError(w, http.StatusTooManyRequests, "ingest queue full")
@@ -318,6 +322,7 @@ func (s *Server) acceptDecodedEnvelope(
 // rather than by a malformed payload, so the handler answers 429 instead of 400.
 type budgetExceededError struct {
 	reason string
+	bytes  int64
 }
 
 func (e *budgetExceededError) Error() string {
@@ -326,38 +331,31 @@ func (e *budgetExceededError) Error() string {
 
 // writeIngestDecodeError answers a decompression or decoding failure, keeping
 // budget exhaustion distinguishable from a client payload error.
-func (s *Server) writeIngestDecodeError(w http.ResponseWriter, projectID, path string, err error) {
+func (s *Server) writeIngestDecodeError(w http.ResponseWriter, projectID, path string, rejectedBytes int64, err error) {
 	var budgetErr *budgetExceededError
 	if errors.As(err, &budgetErr) {
-		s.writeBudgetRejection(w)
+		s.writeBudgetRejection(w, projectID, budgetErr.reason, max(budgetErr.bytes, rejectedBytes))
 		return
 	}
 	if errors.Is(err, protocol.ErrCategoryDisallowed) {
-		s.rejectEnvelope(rejectReasonCategoryDisallowed)
+		s.recordIngestRejection(projectID, rejectReasonCategoryDisallowed, rejectedBytes)
 		// Never log client IP addresses on ingest requests.
 		s.logger.Debug("rejected sentry ingest payload due to category policy", "project_id", projectID, "path", path, "error", err)
 		writeJSONError(w, http.StatusForbidden, protocol.ErrCategoryDisallowed.Error())
 		return
 	}
-	s.rejectEnvelope(rejectReasonDecodeFailed)
+	s.recordIngestRejection(projectID, rejectReasonDecodeFailed, rejectedBytes)
 	s.writeProtocolError(w, projectID, path, err)
 }
 
 // writeBudgetRejection answers a request that could not be admitted because an
-// ingest byte budget was exhausted. The reason has already been counted by the
-// budget itself, so only the envelope counters are updated here.
-func (s *Server) writeBudgetRejection(w http.ResponseWriter) {
+// ingest byte budget was exhausted.
+func (s *Server) writeBudgetRejection(w http.ResponseWriter, projectID, reason string, rejectedBytes int64) {
 	s.droppedOnBackpressure.Add(1)
-	s.store.RecordRejectedEnvelope()
+	s.recordIngestRejection(projectID, reason, rejectedBytes)
 	w.Header().Set("Retry-After", strconv.Itoa(queueBackpressureRetrySeconds))
 	w.Header().Set("X-Sentry-Rate-Limits", strconv.Itoa(queueBackpressureRetrySeconds)+"::project")
 	writeJSONError(w, http.StatusTooManyRequests, "ingest capacity exhausted")
-}
-
-// rejectEnvelope records a rejected envelope and the reason it was rejected.
-func (s *Server) rejectEnvelope(reason string) {
-	s.store.RecordRejectedEnvelope()
-	s.budget.recordRejection(reason)
 }
 
 func (s *Server) writeProtocolError(w http.ResponseWriter, projectID, path string, err error) {
@@ -418,10 +416,10 @@ func (s *Server) readReservedBody(
 	maxBytes int64,
 	projectID string,
 	declaredLength int64,
-) (rawBody []byte, reservation *budgetReservation, rejectReason string, err error) {
+) (rawBody []byte, bytesRead int64, reservation *budgetReservation, rejectReason string, err error) {
 	if body == nil {
 		reservation, rejectReason = s.budget.reserve(projectID, 0)
-		return nil, reservation, rejectReason, nil
+		return nil, 0, reservation, rejectReason, nil
 	}
 
 	// A declared length is reserved exactly, never rounded up. Config
@@ -440,7 +438,7 @@ func (s *Server) readReservedBody(
 
 	reservation, rejectReason = s.budget.reserve(projectID, initial)
 	if rejectReason != "" {
-		return nil, nil, rejectReason, nil
+		return nil, 0, nil, rejectReason, nil
 	}
 
 	reserved := initial
@@ -466,12 +464,12 @@ func (s *Server) readReservedBody(
 						break
 					}
 					reservation.release()
-					return nil, nil, "", readErr
+					return nil, int64(len(buf)), nil, "", readErr
 				}
 				emptyReads++
 				if emptyReads >= maxEmptyReads {
 					reservation.release()
-					return nil, nil, "", io.ErrNoProgress
+					return nil, int64(len(buf)), nil, "", io.ErrNoProgress
 				}
 				continue
 			}
@@ -480,12 +478,12 @@ func (s *Server) readReservedBody(
 			// had no declared length at all.
 			if reserved >= maxBytes {
 				reservation.release()
-				return nil, nil, "", protocol.ErrEnvelopeTooLarge
+				return nil, int64(len(buf)) + 1, nil, "", protocol.ErrEnvelopeTooLarge
 			}
 			want := min(reserved+ingestReadChunkBytes, maxBytes)
 			if rejectReason = reservation.grow(want); rejectReason != "" {
 				reservation.release()
-				return nil, nil, rejectReason, nil
+				return nil, int64(len(buf)) + 1, nil, rejectReason, nil
 			}
 			reserved = want
 
@@ -503,13 +501,13 @@ func (s *Server) readReservedBody(
 				break
 			}
 			reservation.release()
-			return nil, nil, "", readErr
+			return nil, int64(len(buf)), nil, "", readErr
 		}
 		if read == 0 {
 			emptyReads++
 			if emptyReads >= maxEmptyReads {
 				reservation.release()
-				return nil, nil, "", io.ErrNoProgress
+				return nil, int64(len(buf)), nil, "", io.ErrNoProgress
 			}
 			continue
 		}
@@ -520,9 +518,9 @@ func (s *Server) readReservedBody(
 	// reader that overfilled the buffer it was given.
 	if int64(len(buf)) > maxBytes {
 		reservation.release()
-		return nil, nil, "", protocol.ErrEnvelopeTooLarge
+		return nil, int64(len(buf)), nil, "", protocol.ErrEnvelopeTooLarge
 	}
-	return buf, reservation, "", nil
+	return buf, int64(len(buf)), reservation, "", nil
 }
 
 func applyCORSResponseHeaders(w http.ResponseWriter, r *http.Request, allowedOrigins []string) {

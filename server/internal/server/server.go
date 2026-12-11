@@ -163,6 +163,7 @@ type Server struct {
 	shutdownCh chan struct{}
 
 	budget                 *ingestBudget
+	ingestTelemetry        *ingestTelemetry
 	diskBudget             *diskBudget
 	projectIsolation       *projectIsolationManager
 	selfMetrics            *selfmetrics.Registry
@@ -234,6 +235,10 @@ func New(cfg *config.Config, store *storage.Store, opts ...Option) (*Server, err
 		}
 	}
 
+	telemetry := newIngestTelemetry(cfg.Projects)
+	budget := newIngestBudget(maxInflightBytes(cfg), maxProjectInflightBytes(cfg))
+	budget.telemetry = telemetry
+
 	srv := &Server{
 		cfg:                       cfg,
 		store:                     store,
@@ -258,7 +263,8 @@ func New(cfg *config.Config, store *storage.Store, opts ...Option) (*Server, err
 		deviceAuthCacheTTL:        defaultDeviceAuthCacheTTL,
 		deviceTouchInterval:       defaultDeviceTouchInterval,
 		ingestWorkers:             defaultIngestWorkers,
-		budget:                    newIngestBudget(maxInflightBytes(cfg), maxProjectInflightBytes(cfg)),
+		budget:                    budget,
+		ingestTelemetry:           telemetry,
 		diskBudget:                newDiskBudget(cfg.Storage.MaxDiskBytes, cfg.Storage.EffectiveResumeDiskBytes()),
 		projectIsolation:          projectIsolation,
 		selfMetrics:               selfmetrics.NewRegistry(),

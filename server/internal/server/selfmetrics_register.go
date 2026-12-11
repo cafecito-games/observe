@@ -17,41 +17,6 @@ type archiveMetricsProvider interface {
 	UploadedBytes() int64
 }
 
-var knownRejectionReasons = map[string]struct{}{
-	rejectReasonGlobalBytes:                         {},
-	rejectReasonProjectBytes:                        {},
-	rejectReasonContentLength:                       {},
-	rejectReasonBodyTooLarge:                        {},
-	rejectReasonBodyTimeout:                         {},
-	rejectReasonRateLimit:                           {},
-	rejectReasonRateLimitOversize:                   {},
-	rejectReasonQueueFull:                           {},
-	rejectReasonDiskBudget:                          {},
-	rejectReasonProjectQueueBytes:                   {},
-	rejectReasonProjectQueueEnvelopes:               {},
-	rejectReasonProjectStorageQuota:                 {},
-	rejectReasonProjectStorageAccountingUnavailable: {},
-	rejectReasonDecodeFailed:                        {},
-	rejectReasonCategoryDisallowed:                  {},
-	rejectReasonUnauthorized:                        {},
-	rejectReasonIngestPolicyForbidden:               {},
-	rejectReasonUnknownProject:                      {},
-	rejectReasonIngressInstanceRequests:             {},
-	rejectReasonIngressInstanceBytes:                {},
-	rejectReasonIngressProjectRequests:              {},
-	rejectReasonIngressProjectBytes:                 {},
-	rejectReasonIngressSourceRequests:               {},
-	rejectReasonIngressSourceBytes:                  {},
-	rejectReasonIngressSourceTableFull:              {},
-}
-
-func normalizeRejectionReason(reason string) string {
-	if _, ok := knownRejectionReasons[reason]; ok {
-		return reason
-	}
-	return "other"
-}
-
 func statusClassLabel(statusCode int) string {
 	switch {
 	case statusCode >= 200 && statusCode < 300:
@@ -176,7 +141,7 @@ func (s *Server) registerSelfMetrics() {
 		Help:              "Rejected ingest requests counted by rejection reason.",
 		AllowedAttributes: []string{"reason"},
 	}, func() []selfmetrics.Sample {
-		counts := s.budget.rejectionCounts()
+		counts := s.ingestTelemetry.rejectionCounts()
 		if len(counts) == 0 {
 			return nil
 		}
@@ -195,12 +160,40 @@ func (s *Server) registerSelfMetrics() {
 	})
 
 	reg.RegisterSpec(selfmetrics.Spec{
+		Name:              "observe.ingest.project_rejections",
+		Kind:              selfmetrics.KindCounter,
+		Help:              "Rejected ingest requests counted by configured project and rejection reason.",
+		AllowedAttributes: []string{"project_id", "reason"},
+	}, func() []selfmetrics.Sample {
+		return s.ingestTelemetry.projectRejectionSamples()
+	})
+
+	reg.RegisterSpec(selfmetrics.Spec{
+		Name:              "observe.ingest.rejected_bytes",
+		Kind:              selfmetrics.KindCounter,
+		Unit:              "byte",
+		Help:              "Known rejected ingest bytes counted by configured project and rejection reason.",
+		AllowedAttributes: []string{"project_id", "reason"},
+	}, func() []selfmetrics.Sample {
+		return s.ingestTelemetry.rejectedBytesSamples()
+	})
+
+	reg.RegisterSpec(selfmetrics.Spec{
 		Name: "observe.ingest.queue_depth",
 		Kind: selfmetrics.KindGauge,
 		Help: "Current number of envelopes queued across the ingest pipeline and storage writer.",
 	}, func() []selfmetrics.Sample {
 		depth := s.store.QueueDepth() + s.queueDepth()
 		return []selfmetrics.Sample{{Value: float64(depth)}}
+	})
+
+	reg.RegisterSpec(selfmetrics.Spec{
+		Name: "observe.ingest.queue_depth_utilization",
+		Kind: selfmetrics.KindGauge,
+		Help: "Ratio of queued ingest envelopes to the configured ingest queue capacity.",
+	}, func() []selfmetrics.Sample {
+		depth := int64(s.store.QueueDepth() + s.queueDepth())
+		return []selfmetrics.Sample{{Value: utilizationRatio(depth, int64(s.queueCapacity()))}}
 	})
 
 	reg.RegisterSpec(selfmetrics.Spec{
@@ -213,12 +206,76 @@ func (s *Server) registerSelfMetrics() {
 	})
 
 	reg.RegisterSpec(selfmetrics.Spec{
+		Name: "observe.ingest.inflight_utilization",
+		Kind: selfmetrics.KindGauge,
+		Help: "Ratio of currently reserved ingest in-flight bytes to the global in-flight byte limit.",
+	}, func() []selfmetrics.Sample {
+		return []selfmetrics.Sample{{Value: utilizationRatio(s.budget.inflightBytes(), s.budget.globalLimitBytes())}}
+	})
+
+	reg.RegisterSpec(selfmetrics.Spec{
+		Name:              "observe.ingest.project_inflight_bytes",
+		Kind:              selfmetrics.KindGauge,
+		Unit:              "byte",
+		Help:              "Envelope bytes currently reserved by the ingest admission budget per configured project.",
+		AllowedAttributes: []string{"project_id"},
+	}, func() []selfmetrics.Sample {
+		if s.cfg == nil || len(s.cfg.Projects) == 0 {
+			return nil
+		}
+		usedByProject := s.budget.projectInflightSnapshot()
+		samples := make([]selfmetrics.Sample, 0, len(s.cfg.Projects))
+		for _, project := range s.cfg.Projects {
+			if project.System || project.ID == "" {
+				continue
+			}
+			samples = append(samples, selfmetrics.Sample{
+				Attributes: map[string]string{"project_id": project.ID},
+				Value:      float64(usedByProject[project.ID]),
+			})
+		}
+		return samples
+	})
+
+	reg.RegisterSpec(selfmetrics.Spec{
+		Name:              "observe.ingest.project_inflight_utilization",
+		Kind:              selfmetrics.KindGauge,
+		Help:              "Ratio of currently reserved ingest in-flight bytes to the per-project in-flight byte limit.",
+		AllowedAttributes: []string{"project_id"},
+	}, func() []selfmetrics.Sample {
+		if s.cfg == nil || len(s.cfg.Projects) == 0 {
+			return nil
+		}
+		usedByProject := s.budget.projectInflightSnapshot()
+		projectLimit := s.budget.projectLimitBytes()
+		samples := make([]selfmetrics.Sample, 0, len(s.cfg.Projects))
+		for _, project := range s.cfg.Projects {
+			if project.System || project.ID == "" {
+				continue
+			}
+			samples = append(samples, selfmetrics.Sample{
+				Attributes: map[string]string{"project_id": project.ID},
+				Value:      utilizationRatio(usedByProject[project.ID], projectLimit),
+			})
+		}
+		return samples
+	})
+
+	reg.RegisterSpec(selfmetrics.Spec{
 		Name: "observe.ingest.queued_bytes",
 		Kind: selfmetrics.KindGauge,
 		Unit: "byte",
 		Help: "Decoded envelope bytes currently held by the storage writer queue.",
 	}, func() []selfmetrics.Sample {
 		return []selfmetrics.Sample{{Value: float64(s.store.QueuedBytes())}}
+	})
+
+	reg.RegisterSpec(selfmetrics.Spec{
+		Name: "observe.ingest.queued_bytes_utilization",
+		Kind: selfmetrics.KindGauge,
+		Help: "Ratio of decoded envelope bytes queued in storage to storage.max_queued_bytes.",
+	}, func() []selfmetrics.Sample {
+		return []selfmetrics.Sample{{Value: utilizationRatio(s.store.QueuedBytes(), s.maxQueuedBytes())}}
 	})
 
 	reg.RegisterSpec(selfmetrics.Spec{
@@ -272,6 +329,34 @@ func (s *Server) registerSelfMetrics() {
 			})
 		}
 		return samples
+	})
+
+	reg.RegisterSpec(selfmetrics.Spec{
+		Name: "observe.storage.disk_budget_utilization",
+		Kind: selfmetrics.KindGauge,
+		Help: "Ratio of sampled local storage disk usage to storage.max_disk_bytes.",
+	}, func() []selfmetrics.Sample {
+		enabled, lastBytes, maxBytes, _ := s.diskBudget.snapshot()
+		if !enabled {
+			return nil
+		}
+		return []selfmetrics.Sample{{Value: utilizationRatio(lastBytes, maxBytes)}}
+	})
+
+	reg.RegisterSpec(selfmetrics.Spec{
+		Name: "observe.storage.disk_budget_shedding",
+		Kind: selfmetrics.KindGauge,
+		Help: "Whether ingest is currently shedding traffic due to storage.max_disk_bytes (1 while shedding, 0 otherwise).",
+	}, func() []selfmetrics.Sample {
+		enabled, _, _, shedding := s.diskBudget.snapshot()
+		if !enabled {
+			return nil
+		}
+		value := 0.0
+		if shedding {
+			value = 1.0
+		}
+		return []selfmetrics.Sample{{Value: value}}
 	})
 
 	// Stage 5: Query API latency and request counts.

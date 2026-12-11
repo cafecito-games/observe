@@ -8,26 +8,6 @@ import (
 	"sync"
 )
 
-// Rejection reasons reported by the ingest byte budget and the ingest handler.
-// They are exposed through ServerStats so an operator can tell a saturated
-// server apart from a misconfigured one.
-const (
-	rejectReasonGlobalBytes           = "global_inflight_bytes"
-	rejectReasonProjectBytes          = "project_inflight_bytes"
-	rejectReasonContentLength         = "content_length_too_large"
-	rejectReasonBodyTooLarge          = "body_too_large"
-	rejectReasonBodyTimeout           = "body_read_timeout"
-	rejectReasonRateLimit             = "rate_limit"
-	rejectReasonRateLimitOversize     = "rate_limit_batch_oversize"
-	rejectReasonQueueFull             = "queue_full"
-	rejectReasonDiskBudget            = "disk_budget"
-	rejectReasonDecodeFailed          = "decode_failed"
-	rejectReasonCategoryDisallowed    = "category_disallowed"
-	rejectReasonUnauthorized          = "unauthorized"
-	rejectReasonIngestPolicyForbidden = "ingest_policy_forbidden"
-	rejectReasonUnknownProject        = "unknown_project"
-)
-
 // ingestBudget admits envelope bytes rather than envelope counts. A
 // count-bounded queue admits queue_size * max_envelope_bytes of resident payload
 // in the worst case, so admission is denominated in bytes and held from the
@@ -39,11 +19,11 @@ const (
 type ingestBudget struct {
 	globalLimit  int64
 	projectLimit int64
+	telemetry    *ingestTelemetry
 
 	mu          sync.Mutex
 	globalUsed  int64
 	projectUsed map[string]int64
-	rejections  map[string]int64
 }
 
 func newIngestBudget(globalLimit, projectLimit int64) *ingestBudget {
@@ -54,7 +34,6 @@ func newIngestBudget(globalLimit, projectLimit int64) *ingestBudget {
 		globalLimit:  globalLimit,
 		projectLimit: projectLimit,
 		projectUsed:  make(map[string]int64),
-		rejections:   make(map[string]int64),
 	}
 }
 
@@ -85,7 +64,6 @@ func (b *ingestBudget) reserve(projectID string, bytes int64) (*budgetReservatio
 	defer b.mu.Unlock()
 
 	if reason := b.admitLocked(projectID, bytes); reason != "" {
-		b.rejections[reason]++
 		return nil, reason
 	}
 	b.globalUsed += bytes
@@ -125,7 +103,6 @@ func (r *budgetReservation) grow(total int64) string {
 	defer budget.mu.Unlock()
 
 	if reason := budget.admitLocked(r.projectID, extra); reason != "" {
-		budget.rejections[reason]++
 		return reason
 	}
 	budget.globalUsed += extra
@@ -163,17 +140,6 @@ func (r *budgetReservation) release() {
 	}
 }
 
-// recordRejection counts a rejection that happened outside reserve, so that all
-// ingest rejection reasons are reported from one place.
-func (b *ingestBudget) recordRejection(reason string) {
-	if b == nil || reason == "" {
-		return
-	}
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	b.rejections[reason]++
-}
-
 // inflightBytes reports the currently reserved ingest bytes.
 func (b *ingestBudget) inflightBytes() int64 {
 	if b == nil {
@@ -184,15 +150,38 @@ func (b *ingestBudget) inflightBytes() int64 {
 	return b.globalUsed
 }
 
-// rejectionCounts returns a copy of the per-reason rejection counters.
-func (b *ingestBudget) rejectionCounts() map[string]int64 {
+// projectInflightSnapshot returns a lock-safe copy of currently reserved bytes
+// per project ID.
+func (b *ingestBudget) projectInflightSnapshot() map[string]int64 {
 	if b == nil {
 		return nil
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if len(b.rejections) == 0 {
+	if len(b.projectUsed) == 0 {
 		return nil
 	}
-	return maps.Clone(b.rejections)
+	return maps.Clone(b.projectUsed)
+}
+
+func (b *ingestBudget) globalLimitBytes() int64 {
+	if b == nil {
+		return 0
+	}
+	return b.globalLimit
+}
+
+func (b *ingestBudget) projectLimitBytes() int64 {
+	if b == nil {
+		return 0
+	}
+	return b.projectLimit
+}
+
+// rejectionCounts returns a copy of the global per-reason rejection counters.
+func (b *ingestBudget) rejectionCounts() map[string]int64 {
+	if b == nil || b.telemetry == nil {
+		return nil
+	}
+	return b.telemetry.rejectionCounts()
 }

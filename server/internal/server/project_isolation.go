@@ -14,15 +14,6 @@ import (
 	"github.com/cafecito-games/observe/server/internal/storage"
 )
 
-// Rejection reasons reported by per-project queue budget and retained storage
-// quota enforcement.
-const (
-	rejectReasonProjectQueueBytes                   = "project_queue_bytes"
-	rejectReasonProjectQueueEnvelopes               = "project_queue_envelopes"
-	rejectReasonProjectStorageQuota                 = "project_storage_quota"
-	rejectReasonProjectStorageAccountingUnavailable = "project_storage_accounting_unavailable"
-)
-
 type projectUsageProvider interface {
 	ProjectRetainedBytes(projectID string) (int64, error)
 }
@@ -434,7 +425,7 @@ func (s *Server) reserveProjectIsolation(
 	}
 
 	s.droppedOnBackpressure.Add(1)
-	s.rejectEnvelope(reason)
+	s.recordIngestRejection(projectID, reason, envelopeBytes)
 	writeProjectIsolationRejection(w, reason)
 	return nil, false
 }
