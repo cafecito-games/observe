@@ -28,7 +28,7 @@ import (
 	"github.com/cafecito-games/observe/server/internal/storage"
 )
 
-type signedProbeConfig struct {
+type signedIntegrationConfig struct {
 	IngestURL              string `json:"ingest_url"`
 	TokenURL               string `json:"token_url"`
 	ProjectID              string `json:"project_id"`
@@ -38,9 +38,10 @@ type signedProbeConfig struct {
 	FirstLogBody           string `json:"first_log_body"`
 	SecondLogBody          string `json:"second_log_body"`
 	MetricName             string `json:"metric_name"`
+	ReportPath             string `json:"report_path"`
 }
 
-type signedProbeReport struct {
+type signedIntegrationReport struct {
 	Enqueued     uint64 `json:"enqueued"`
 	Sent         uint64 `json:"sent"`
 	Retried      uint64 `json:"retried"`
@@ -165,11 +166,11 @@ func TestGoSDKSignedCredentialProviderEndToEnd(t *testing.T) {
 		}))
 		t.Cleanup(issuerSrv.Close)
 
-		probeCfg := signedProbeConfig{
+		testCfg := signedIntegrationConfig{
 			IngestURL:              "http://" + srv.IngestAddr(),
 			TokenURL:               issuerSrv.URL,
 			ProjectID:              projectID,
-			Service:                "signed-proactive-probe",
+			Service:                "signed-proactive-test",
 			RefreshLeewayMillis:    2500,
 			WaitBeforeSecondMillis: 1600,
 			FirstLogBody:           "signed batch 1 initial token",
@@ -177,7 +178,7 @@ func TestGoSDKSignedCredentialProviderEndToEnd(t *testing.T) {
 			MetricName:             "signed.proactive.deliveries",
 		}
 
-		report := runSignedProbe(t, probeCfg)
+		report := runSignedSDKTest(t, testCfg)
 		require.Zero(t, report.Failed)
 		require.Equal(t, uint64(4), report.Enqueued)
 		require.Equal(t, uint64(4), report.Sent)
@@ -185,7 +186,7 @@ func TestGoSDKSignedCredentialProviderEndToEnd(t *testing.T) {
 		require.Equal(t, int64(2), report.TokenFetches, "expected initial fetch plus one proactive renewal")
 		require.Equal(t, int64(2), issuedCount.Load())
 
-		verifySignedTelemetryStored(t, ctx, apiClient, projectSlug, started, probeCfg, 3)
+		verifySignedTelemetryStored(t, ctx, apiClient, projectSlug, started, testCfg, 3)
 	})
 
 	t.Run("401 forced refresh recovery on revoked signing key", func(t *testing.T) {
@@ -219,11 +220,11 @@ func TestGoSDKSignedCredentialProviderEndToEnd(t *testing.T) {
 		}))
 		t.Cleanup(issuerSrv.Close)
 
-		probeCfg := signedProbeConfig{
+		testCfg := signedIntegrationConfig{
 			IngestURL:              "http://" + srv.IngestAddr(),
 			TokenURL:               issuerSrv.URL,
 			ProjectID:              projectID,
-			Service:                "signed-recovery-probe",
+			Service:                "signed-recovery-test",
 			RefreshLeewayMillis:    30_000,
 			WaitBeforeSecondMillis: 0,
 			FirstLogBody:           "signed 401 recovery batch 1",
@@ -231,7 +232,7 @@ func TestGoSDKSignedCredentialProviderEndToEnd(t *testing.T) {
 			MetricName:             "signed.recovery.deliveries",
 		}
 
-		report := runSignedProbe(t, probeCfg)
+		report := runSignedSDKTest(t, testCfg)
 		require.Zero(t, report.Failed)
 		require.Equal(t, uint64(4), report.Enqueued)
 		require.Equal(t, uint64(4), report.Sent)
@@ -239,7 +240,7 @@ func TestGoSDKSignedCredentialProviderEndToEnd(t *testing.T) {
 		require.Equal(t, int64(2), report.TokenFetches, "expected revoked token fetch plus one forced refresh")
 		require.Equal(t, int64(2), issuedCount.Load())
 
-		verifySignedTelemetryStored(t, ctx, apiClient, projectSlug, started, probeCfg, 3)
+		verifySignedTelemetryStored(t, ctx, apiClient, projectSlug, started, testCfg, 3)
 	})
 }
 
@@ -249,17 +250,17 @@ func verifySignedTelemetryStored(
 	apiClient *client.Client,
 	projectSlug string,
 	started time.Time,
-	probeCfg signedProbeConfig,
+	testCfg signedIntegrationConfig,
 	expectedMetricSum float64,
 ) {
 	t.Helper()
 	window := func() (time.Time, time.Time) { return started, time.Now().UTC().Add(time.Minute) }
 
-	requireEventually(t, ctx, "signed logs for "+probeCfg.Service, func() error {
+	requireEventually(t, ctx, "signed logs for "+testCfg.Service, func() error {
 		from, to := window()
 		page, queryErr := apiClient.QueryLogs(ctx, client.LogQuery{
 			Project: projectSlug,
-			Service: probeCfg.Service,
+			Service: testCfg.Service,
 			From:    from,
 			To:      to,
 			Limit:   50,
@@ -270,9 +271,9 @@ func verifySignedTelemetryStored(
 		var sawFirst, sawSecond bool
 		for _, record := range page.Logs {
 			switch record.Body {
-			case probeCfg.FirstLogBody:
+			case testCfg.FirstLogBody:
 				sawFirst = true
-			case probeCfg.SecondLogBody:
+			case testCfg.SecondLogBody:
 				sawSecond = true
 			}
 		}
@@ -282,16 +283,16 @@ func verifySignedTelemetryStored(
 		return nil
 	})
 
-	requireEventually(t, ctx, "signed metric "+probeCfg.MetricName, func() error {
+	requireEventually(t, ctx, "signed metric "+testCfg.MetricName, func() error {
 		from, to := window()
 		result, queryErr := apiClient.QueryMetrics(ctx, client.MetricQuery{
 			Project:      projectSlug,
-			Name:         probeCfg.MetricName,
+			Name:         testCfg.MetricName,
 			From:         from,
 			To:           to,
 			Step:         10 * time.Second,
 			Aggregations: []string{"sum"},
-			Where:        map[string]string{"service": probeCfg.Service},
+			Where:        map[string]string{"service": testCfg.Service},
 		})
 		if queryErr != nil {
 			return queryErr
@@ -306,9 +307,10 @@ func verifySignedTelemetryStored(
 	})
 }
 
-func runSignedProbe(t *testing.T, cfg signedProbeConfig) signedProbeReport {
+func runSignedSDKTest(t *testing.T, cfg signedIntegrationConfig) signedIntegrationReport {
 	t.Helper()
 
+	cfg.ReportPath = filepath.Join(t.TempDir(), "signed-report.json")
 	encodedCfg, err := json.Marshal(cfg)
 	require.NoError(t, err)
 
@@ -318,24 +320,22 @@ func runSignedProbe(t *testing.T, cfg signedProbeConfig) signedProbeReport {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
 
-	command := exec.CommandContext(ctx, "go", "run", "./internal/signedprobe")
+	command := exec.CommandContext(ctx, "go", "test", "-count=1", "-run", "^TestSignedCredentialProviderLiveRoundTrip$", ".")
 	command.Dir = sdkDir
 	command.Env = append(os.Environ(),
 		"GOWORK=off",
 		"CGO_ENABLED=0",
-		"OBSERVE_SIGNED_PROBE_CONFIG="+string(encodedCfg),
+		"OBSERVE_SIGNED_INTEGRATION_CONFIG="+string(encodedCfg),
 	)
 
-	var stderr []byte
-	stdout, err := command.Output()
-	var exitErr *exec.ExitError
-	if errors.As(err, &exitErr) {
-		stderr = exitErr.Stderr
-	}
-	require.NoError(t, err, "signedprobe failed: %s", stderr)
+	output, err := command.CombinedOutput()
+	require.NoError(t, err, "sdk signed integration test failed:\n%s", output)
 
-	var report signedProbeReport
-	require.NoError(t, json.Unmarshal(stdout, &report), "signedprobe output: %s", stdout)
+	rawReport, err := os.ReadFile(cfg.ReportPath)
+	require.NoError(t, err, "read signed integration report (test output:\n%s)", output)
+
+	var report signedIntegrationReport
+	require.NoError(t, json.Unmarshal(rawReport, &report), "decode signed integration report: %s", rawReport)
 	return report
 }
 

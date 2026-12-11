@@ -1,26 +1,27 @@
 // Copyright (c) 2026 Cafecito Games LLC
 // SPDX-License-Identifier: MIT
 
-// Command signedprobe exercises the Go SDK's refreshable CredentialProvider
-// end to end against a live Observe server configured with ingest_policy.mode:
-// signed, built as a separate process from sdk/go with GOWORK=off.
-package main
+package observe_test
 
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"os"
 	"sync/atomic"
+	"testing"
 	"time"
+
+	"github.com/stretchr/testify/require"
 
 	observe "github.com/cafecito-games/observe/sdk/go"
 )
 
-type probeConfig struct {
+const signedIntegrationConfigEnv = "OBSERVE_SIGNED_INTEGRATION_CONFIG"
+
+type signedIntegrationConfig struct {
 	IngestURL              string `json:"ingest_url"`
 	TokenURL               string `json:"token_url"`
 	ProjectID              string `json:"project_id"`
@@ -30,14 +31,15 @@ type probeConfig struct {
 	FirstLogBody           string `json:"first_log_body"`
 	SecondLogBody          string `json:"second_log_body"`
 	MetricName             string `json:"metric_name"`
+	ReportPath             string `json:"report_path"`
 }
 
-type tokenResponse struct {
+type signedIntegrationTokenResponse struct {
 	Token     string    `json:"token"`
 	ExpiresAt time.Time `json:"expires_at"`
 }
 
-type probeReport struct {
+type signedIntegrationReport struct {
 	Enqueued     uint64 `json:"enqueued"`
 	Sent         uint64 `json:"sent"`
 	Retried      uint64 `json:"retried"`
@@ -45,22 +47,19 @@ type probeReport struct {
 	TokenFetches int64  `json:"token_fetches"`
 }
 
-func main() {
-	if err := run(); err != nil {
-		fmt.Fprintln(os.Stderr, "signedprobe:", err)
-		os.Exit(1)
-	}
-}
-
-func run() error {
-	rawConfig := os.Getenv("OBSERVE_SIGNED_PROBE_CONFIG")
+// TestSignedCredentialProviderLiveRoundTrip exercises the public SDK's
+// CredentialProvider against a live Observe server configured with
+// ingest_policy.mode: signed. It is skipped during normal unit test runs and
+// invoked by server/internal/sdkintegration via `task sdk:integration`.
+func TestSignedCredentialProviderLiveRoundTrip(t *testing.T) {
+	rawConfig := os.Getenv(signedIntegrationConfigEnv)
 	if rawConfig == "" {
-		return errors.New("OBSERVE_SIGNED_PROBE_CONFIG is required")
+		t.Skipf("set %s (or run `task sdk:integration`) to run the live signed credential test", signedIntegrationConfigEnv)
 	}
-	var cfg probeConfig
-	if err := json.Unmarshal([]byte(rawConfig), &cfg); err != nil {
-		return fmt.Errorf("decode probe config: %w", err)
-	}
+
+	var cfg signedIntegrationConfig
+	require.NoError(t, json.Unmarshal([]byte(rawConfig), &cfg))
+	require.NotEmpty(t, cfg.ReportPath)
 
 	httpClient := &http.Client{Timeout: 10 * time.Second}
 	var tokenFetches atomic.Int64
@@ -72,7 +71,7 @@ func run() error {
 		BatchSize:               2,
 		FlushInterval:           50 * time.Millisecond,
 		CredentialRefreshLeeway: time.Duration(cfg.RefreshLeewayMillis) * time.Millisecond,
-		OnError:                 func(err error) { fmt.Fprintln(os.Stderr, "signedprobe delivery failure:", err) },
+		OnError:                 func(deliveryErr error) { t.Logf("signed delivery failure: %v", deliveryErr) },
 		CredentialProvider: observe.CredentialProviderFunc(func(ctx context.Context) (observe.IngestCredential, error) {
 			tokenFetches.Add(1)
 			req, reqErr := http.NewRequestWithContext(ctx, http.MethodGet, cfg.TokenURL, nil)
@@ -93,7 +92,7 @@ func run() error {
 				return observe.IngestCredential{}, fmt.Errorf("token issuer returned HTTP %d: %s", resp.StatusCode, string(body))
 			}
 
-			var decoded tokenResponse
+			var decoded signedIntegrationTokenResponse
 			if unmarshalErr := json.Unmarshal(body, &decoded); unmarshalErr != nil {
 				return observe.IngestCredential{}, unmarshalErr
 			}
@@ -103,76 +102,61 @@ func run() error {
 			}, nil
 		}),
 	})
-	if err != nil {
-		return fmt.Errorf("new observe client: %w", err)
-	}
+	require.NoError(t, err)
 
 	ctx := context.Background()
 
-	if err := client.Log(ctx, observe.LogRecord{
+	require.NoError(t, client.Log(ctx, observe.LogRecord{
 		Level:      observe.LogInfo,
 		Body:       cfg.FirstLogBody,
 		Attributes: observe.Attributes{"phase": "initial"},
-	}); err != nil {
-		return fmt.Errorf("enqueue first log: %w", err)
-	}
-	if err := client.RecordMetric(ctx, observe.Metric{
+	}))
+	require.NoError(t, client.RecordMetric(ctx, observe.Metric{
 		Name:       cfg.MetricName,
 		Type:       observe.MetricCounter,
 		Value:      1,
 		Attributes: observe.Attributes{"phase": "initial"},
-	}); err != nil {
-		return fmt.Errorf("enqueue first metric: %w", err)
-	}
+	}))
 
 	flushCtx1, cancel1 := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel1()
-	if err := client.Flush(flushCtx1); err != nil {
-		return fmt.Errorf("first flush: %w", err)
-	}
+	require.NoError(t, client.Flush(flushCtx1))
 
 	if cfg.WaitBeforeSecondMillis > 0 {
 		time.Sleep(time.Duration(cfg.WaitBeforeSecondMillis) * time.Millisecond)
 	}
 
-	if err := client.Log(ctx, observe.LogRecord{
+	require.NoError(t, client.Log(ctx, observe.LogRecord{
 		Level:      observe.LogInfo,
 		Body:       cfg.SecondLogBody,
 		Attributes: observe.Attributes{"phase": "renewed"},
-	}); err != nil {
-		return fmt.Errorf("enqueue second log: %w", err)
-	}
-	if err := client.RecordMetric(ctx, observe.Metric{
+	}))
+	require.NoError(t, client.RecordMetric(ctx, observe.Metric{
 		Name:       cfg.MetricName,
 		Type:       observe.MetricCounter,
 		Value:      2,
 		Attributes: observe.Attributes{"phase": "renewed"},
-	}); err != nil {
-		return fmt.Errorf("enqueue second metric: %w", err)
-	}
+	}))
 
 	flushCtx2, cancel2 := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel2()
-	if err := client.Flush(flushCtx2); err != nil {
-		return fmt.Errorf("second flush: %w", err)
-	}
+	require.NoError(t, client.Flush(flushCtx2))
 
 	shutdownCtx, cancelShutdown := context.WithTimeout(ctx, 15*time.Second)
 	defer cancelShutdown()
-	if err := client.Shutdown(shutdownCtx); err != nil {
-		return fmt.Errorf("shutdown: %w", err)
-	}
+	require.NoError(t, client.Shutdown(shutdownCtx))
 
 	stats := client.Stats()
-	if stats.Failed != 0 || stats.Sent != stats.Enqueued {
-		return fmt.Errorf("incomplete delivery: %+v", stats)
-	}
+	require.Zero(t, stats.Failed)
+	require.Equal(t, stats.Enqueued, stats.Sent)
 
-	return json.NewEncoder(os.Stdout).Encode(probeReport{
+	encodedReport, err := json.Marshal(signedIntegrationReport{
 		Enqueued:     stats.Enqueued,
 		Sent:         stats.Sent,
 		Retried:      stats.Retried,
 		Failed:       stats.Failed,
 		TokenFetches: tokenFetches.Load(),
 	})
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(cfg.ReportPath, encodedReport, 0o600))
 }
