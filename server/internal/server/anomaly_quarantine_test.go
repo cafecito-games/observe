@@ -1265,3 +1265,125 @@ func TestAnomalyQuarantine_RateBaselineExpiresAcrossIdleGap(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, quarantined)
 }
+
+func TestAnomalyQuarantine_RateHistoryStrictlyBoundedByBaselineWindow(t *testing.T) {
+	t.Parallel()
+
+	minSamples := 20
+	clock := newAnomalyFakeClock(time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC))
+
+	mgr, err := newAnomalyQuarantineManager([]config.ProjectConfig{
+		{
+			ID: "2",
+			AnomalyQuarantine: &config.AnomalyQuarantineConfig{
+				Mode:               config.AnomalyQuarantineModeIsolate,
+				BaselineWindow:     10 * time.Second,
+				MinBaselineSamples: &minSamples,
+				RateRules: []config.AnomalyRateRuleConfig{
+					{
+						Category:        config.CategoryTraceMetric,
+						Window:          time.Second,
+						MaxMultiplier:   2.0,
+						MinAbsoluteRate: 1,
+					},
+				},
+			},
+		},
+	}, clock.Now)
+	require.NoError(t, err)
+
+	oneMetric := &model.DecodedEnvelope{
+		ProjectID: "2",
+		Metrics:   []model.MetricSample{{Name: "client.fps", Value: 60}},
+	}
+
+	// Admit 1 sample per second across 20 consecutive seconds. Only the last
+	// baseline_window (10s) of completed windows may survive, so len(completed)
+	// stays <= 10 (< min_baseline_samples=20) and never flags using stale history.
+	for range 20 {
+		eval, commit := mgr.evaluate("2", oneMetric, clock.Now())
+		assert.False(t, eval.matched)
+		assert.True(t, eval.insufficientBaseline)
+		require.NotNil(t, commit)
+		commit()
+		clock.Advance(time.Second)
+	}
+
+	spike := &model.DecodedEnvelope{
+		ProjectID: "2",
+		Metrics: []model.MetricSample{
+			{Name: "client.fps", Value: 60},
+			{Name: "client.fps", Value: 60},
+			{Name: "client.fps", Value: 60},
+		},
+	}
+	eval, _ := mgr.evaluate("2", spike, clock.Now())
+	assert.False(t, eval.matched, "expired observations older than baseline_window must not enable detection")
+	assert.True(t, eval.insufficientBaseline)
+	assert.LessOrEqual(t, len(mgr.projects["2"].rateRules[0].completed), 10)
+}
+
+func TestAnomalyQuarantine_ConcurrentRateWindowBoundaryPreservesAdmittedSample(t *testing.T) {
+	t.Parallel()
+
+	minSamples := 2
+	t0 := time.Date(2026, 12, 11, 12, 0, 5, 0, time.UTC)
+
+	mgr, err := newAnomalyQuarantineManager([]config.ProjectConfig{
+		{
+			ID: "2",
+			AnomalyQuarantine: &config.AnomalyQuarantineConfig{
+				Mode:               config.AnomalyQuarantineModeIsolate,
+				BaselineWindow:     10 * time.Second,
+				MinBaselineSamples: &minSamples,
+				RateRules: []config.AnomalyRateRuleConfig{
+					{
+						Category:        config.CategoryTraceMetric,
+						Window:          time.Second,
+						MaxMultiplier:   2.0,
+						MinAbsoluteRate: 1,
+					},
+				},
+			},
+		},
+	}, func() time.Time { return t0 })
+	require.NoError(t, err)
+
+	makeBatch := func(n int) *model.DecodedEnvelope {
+		samples := make([]model.MetricSample, n)
+		for index := range samples {
+			samples[index] = model.MetricSample{Name: "client.fps", Value: 60}
+		}
+		return &model.DecodedEnvelope{ProjectID: "2", Metrics: samples}
+	}
+
+	// Request A evaluates in window 5 (with 10 records) and pauses before downstream admission.
+	evalA, commitA := mgr.evaluate("2", makeBatch(10), t0)
+	require.False(t, evalA.matched)
+	require.NotNil(t, commitA)
+
+	// Request B evaluates and commits in window 6 (advancing activeWindowID from 5 -> 6).
+	evalB, commitB := mgr.evaluate("2", makeBatch(10), t0.Add(time.Second))
+	require.False(t, evalB.matched)
+	require.NotNil(t, commitB)
+	commitB()
+
+	// Request A now finishes downstream admission and commits its window-5 delta.
+	// Its 10 records must be credited to completed window 5, not silently dropped!
+	commitA()
+
+	rule := mgr.projects["2"].rateRules[0]
+	require.Len(t, rule.completed, 1)
+	assert.Equal(t, int64(10), rule.completed[0].count)
+	assert.Equal(t, int64(10), rule.completedSum)
+
+	// Also verify crediting an already-present completed window merges accurately.
+	evalA2, commitA2 := mgr.evaluate("2", makeBatch(5), t0)
+	require.False(t, evalA2.matched)
+	require.NotNil(t, commitA2)
+	commitA2()
+
+	require.Len(t, rule.completed, 1)
+	assert.Equal(t, int64(15), rule.completed[0].count)
+	assert.Equal(t, int64(15), rule.completedSum)
+}

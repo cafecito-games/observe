@@ -120,6 +120,14 @@ type compiledRateRule struct {
 	completedSum   int64
 }
 
+func (r *compiledRateRule) pruneCompleted(currentWindowID int64) {
+	cutoffWindowID := currentWindowID - r.retentionWindows
+	for len(r.completed) > 0 && (r.completed[0].windowID < cutoffWindowID || len(r.completed) > r.maxCompleted) {
+		r.completedSum -= r.completed[0].count
+		r.completed = r.completed[1:]
+	}
+}
+
 func (r *compiledRateRule) advanceWindow(currentWindowID int64) {
 	if !r.hasActive {
 		r.hasActive = true
@@ -139,12 +147,46 @@ func (r *compiledRateRule) advanceWindow(currentWindowID int64) {
 	}
 	r.activeWindowID = currentWindowID
 	r.activeCount = 0
+	r.pruneCompleted(currentWindowID)
+}
 
-	cutoffWindowID := currentWindowID - r.retentionWindows
-	for len(r.completed) > 0 && (r.completed[0].windowID < cutoffWindowID || len(r.completed) > r.maxCompleted) {
-		r.completedSum -= r.completed[0].count
-		r.completed = r.completed[1:]
+func (r *compiledRateRule) creditWindow(windowID, delta int64) {
+	if delta <= 0 {
+		return
 	}
+	r.advanceWindow(windowID)
+	if windowID == r.activeWindowID {
+		r.activeCount += delta
+		return
+	}
+	// A concurrent request already rolled activeWindowID forward past windowID.
+	// Credit windowID inside completed history as long as it is still within
+	// the configured baseline_window retention horizon.
+	if windowID < r.activeWindowID-r.retentionWindows {
+		return
+	}
+	for index := len(r.completed) - 1; index >= 0; index-- {
+		if r.completed[index].windowID == windowID {
+			r.completed[index].count += delta
+			r.completedSum += delta
+			return
+		}
+		if r.completed[index].windowID < windowID {
+			r.completed = slices.Insert(r.completed, index+1, completedRateWindow{
+				windowID: windowID,
+				count:    delta,
+			})
+			r.completedSum += delta
+			r.pruneCompleted(r.activeWindowID)
+			return
+		}
+	}
+	r.completed = slices.Insert(r.completed, 0, completedRateWindow{
+		windowID: windowID,
+		count:    delta,
+	})
+	r.completedSum += delta
+	r.pruneCompleted(r.activeWindowID)
 }
 
 type compiledDistributionRule struct {
@@ -236,9 +278,8 @@ func newAnomalyQuarantineManager(
 		rateRules := make([]*compiledRateRule, 0, len(cfg.RateRules))
 		for _, ruleCfg := range cfg.RateRules {
 			windowNs := max(ruleCfg.Window.Nanoseconds(), int64(time.Second))
-			windowCount := int64(baselineWindow / ruleCfg.Window)
-			retentionWindows := max(windowCount, int64(minSamples))
-			maxCompleted := max(int(min(retentionWindows, maxRateBaselineWindows)), minSamples)
+			retentionWindows := max(int64(baselineWindow/ruleCfg.Window), 1)
+			maxCompleted := int(min(retentionWindows, maxRateBaselineWindows))
 			rateRules = append(rateRules, &compiledRateRule{
 				category:         ruleCfg.Category,
 				window:           ruleCfg.Window,
@@ -468,10 +509,7 @@ func (m *anomalyQuarantineManager) evaluate(
 	commit := func() {
 		detector.mu.Lock()
 		for _, fold := range rateFolds {
-			fold.rule.advanceWindow(fold.windowID)
-			if fold.windowID == fold.rule.activeWindowID {
-				fold.rule.activeCount += fold.delta
-			}
+			fold.rule.creditWindow(fold.windowID, fold.delta)
 		}
 		for _, metricName := range detector.distributionOrder {
 			values := valuesByMetric[metricName]

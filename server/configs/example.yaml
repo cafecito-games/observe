@@ -351,7 +351,7 @@ projects:
     #   (quarantine_budget_exhausted) and never leak into normal rollups or alerts.
     anomaly_quarantine:
       mode: observe
-      baseline_window: 15m
+      baseline_window: 30m
       min_baseline_samples: 20
       max_quarantine_bytes: 16777216    # 16 MiB per-project scrubbed quarantine cap
       ttl: 24h
