@@ -443,9 +443,59 @@ func (a *ingressAttempt) finish() {
 	}
 }
 
-func (a *ingressAttempt) availableWireBytes() int64 {
-	if a == nil || !a.hasByteBudgets {
-		return math.MaxInt64
+func (a *ingressAttempt) reserveWireBytes(want int64) int64 {
+	if a == nil || !a.hasByteBudgets || want <= 0 {
+		return want
+	}
+	want = min(want, int64(ingestReadChunkBytes))
+
+	l := a.limiter
+	if l.hasInstance {
+		l.instanceMu.Lock()
+		defer l.instanceMu.Unlock()
+	}
+	if a.project != nil {
+		a.project.mu.Lock()
+		defer a.project.mu.Unlock()
+	}
+
+	now := l.now()
+	if a.sourceEntry != nil {
+		a.sourceEntry.lastSeen = now
+		if a.project != nil && a.project.sources != nil {
+			a.project.sources.moveToTailLocked(a.sourceEntry)
+		}
+	}
+
+	available := want
+	if l.instanceBytes != nil {
+		available = min(available, bucketAvailableTokens(l.instanceBytes, now))
+	}
+	if a.project != nil && a.project.bytes != nil {
+		available = min(available, bucketAvailableTokens(a.project.bytes, now))
+	}
+	if a.sourceEntry != nil && a.sourceEntry.bytes != nil {
+		available = min(available, bucketAvailableTokens(a.sourceEntry.bytes, now))
+	}
+	if available <= 0 {
+		return 0
+	}
+
+	if l.instanceBytes != nil {
+		l.instanceBytes.consume(available)
+	}
+	if a.project != nil && a.project.bytes != nil {
+		a.project.bytes.consume(available)
+	}
+	if a.sourceEntry != nil && a.sourceEntry.bytes != nil {
+		a.sourceEntry.bytes.consume(available)
+	}
+	return available
+}
+
+func (a *ingressAttempt) refundWireBytes(unused int64) {
+	if a == nil || !a.hasByteBudgets || unused <= 0 {
+		return
 	}
 	l := a.limiter
 	if l.hasInstance {
@@ -458,17 +508,15 @@ func (a *ingressAttempt) availableWireBytes() int64 {
 	}
 
 	now := l.now()
-	available := int64(math.MaxInt64)
 	if l.instanceBytes != nil {
-		available = min(available, bucketAvailableTokens(l.instanceBytes, now))
+		bucketRefundTokens(l.instanceBytes, unused, now)
 	}
 	if a.project != nil && a.project.bytes != nil {
-		available = min(available, bucketAvailableTokens(a.project.bytes, now))
+		bucketRefundTokens(a.project.bytes, unused, now)
 	}
 	if a.sourceEntry != nil && a.sourceEntry.bytes != nil {
-		available = min(available, bucketAvailableTokens(a.sourceEntry.bytes, now))
+		bucketRefundTokens(a.sourceEntry.bytes, unused, now)
 	}
-	return available
 }
 
 func (a *ingressAttempt) chargeWireBytes(delta int64) ingressDecision {
@@ -577,8 +625,11 @@ func (r *ingressMeteredReader) Read(p []byte) (int, error) {
 		return n, err
 	}
 
-	available := r.attempt.availableWireBytes()
-	if available <= 0 {
+	// Atomically reserve wire-byte tokens before calling r.body.Read so
+	// concurrent streaming readers cannot double-spend the same shared tokens.
+	// Any unused portion of the reservation is refunded immediately after Read.
+	granted := r.attempt.reserveWireBytes(int64(len(p)))
+	if granted <= 0 {
 		var probe [1]byte
 		n, err := r.body.Read(probe[:])
 		if n > 0 {
@@ -600,13 +651,11 @@ func (r *ingressMeteredReader) Read(p []byte) (int, error) {
 		return 0, err
 	}
 
-	limit := min(int64(len(p)), available)
-	n, err := r.body.Read(p[:limit])
+	n, err := r.body.Read(p[:granted])
+	if unused := granted - int64(n); unused > 0 {
+		r.attempt.refundWireBytes(unused)
+	}
 	if n > 0 {
-		if decision := r.attempt.chargeWireBytes(int64(n)); !decision.allowed {
-			r.limitErr = &ingressLimitError{decision: decision}
-			return 0, r.limitErr
-		}
 		r.bytesRead += int64(n)
 		r.bytesCharged += int64(n)
 	}
@@ -780,6 +829,14 @@ func bucketAvailableTokens(bucket *tokenBucket, now time.Time) int64 {
 	return int64(math.Floor(bucket.tokens))
 }
 
+func bucketRefundTokens(bucket *tokenBucket, unused int64, now time.Time) {
+	if unused <= 0 {
+		return
+	}
+	bucket.refill(now)
+	bucket.tokens = math.Min(bucket.capacity, bucket.tokens+float64(unused))
+}
+
 // ResolveIngressSource extracts the rate-limiting source address for request r.
 // It uses the direct TCP peer address (r.RemoteAddr) unless that peer is
 // explicitly matched by trustedProxies. Untrusted, malformed, or conflicting
@@ -939,15 +996,19 @@ func parseRFC7239ForElement(element string) (netip.Addr, bool) {
 		if !hasEq {
 			return netip.Addr{}, false
 		}
-		if !strings.EqualFold(strings.TrimSpace(key), "for") {
+		trimmedKey := strings.TrimSpace(key)
+		if !isRFC7230Token(trimmedKey) {
+			return netip.Addr{}, false
+		}
+		unquoted, valid := parseRFC7239ParamValue(strings.TrimSpace(rawVal))
+		if !valid {
+			return netip.Addr{}, false
+		}
+		if !strings.EqualFold(trimmedKey, "for") {
 			continue
 		}
 		if foundFor {
 			// Ambiguous duplicate for= parameter in the same element.
-			return netip.Addr{}, false
-		}
-		unquoted, valid := unquoteRFC7239Value(strings.TrimSpace(rawVal))
-		if !valid {
 			return netip.Addr{}, false
 		}
 		foundFor = true
@@ -957,6 +1018,40 @@ func parseRFC7239ForElement(element string) (netip.Addr, bool) {
 		return netip.Addr{}, false
 	}
 	return parseForwardedIP(forValue)
+}
+
+func parseRFC7239ParamValue(raw string) (string, bool) {
+	if raw == "" {
+		return "", false
+	}
+	if raw[0] == '"' {
+		return unquoteRFC7239Value(raw)
+	}
+	if !isRFC7230Token(raw) {
+		return "", false
+	}
+	return raw, true
+}
+
+func isRFC7230Token(value string) bool {
+	if value == "" {
+		return false
+	}
+	for index := 0; index < len(value); index++ {
+		ch := value[index]
+		isAlpha := (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z')
+		isDigit := ch >= '0' && ch <= '9'
+		if isAlpha || isDigit {
+			continue
+		}
+		switch ch {
+		case '!', '#', '$', '%', '&', '\'', '*', '+', '-', '.', '^', '_', '`', '|', '~':
+			continue
+		default:
+			return false
+		}
+	}
+	return true
 }
 
 func parseForwardedIP(raw string) (netip.Addr, bool) {

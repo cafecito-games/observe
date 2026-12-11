@@ -642,6 +642,33 @@ func TestResolveIngressSource_TrustedAndUntrustedProxyHeaders(t *testing.T) {
 			want: "10.0.0.2",
 		},
 		{
+			name:           "trusted proxy with malformed Forwarded empty parameter name fails closed to peer",
+			trustedProxies: trusted,
+			remoteAddr:     "10.0.0.2:44321",
+			headers: map[string][]string{
+				"Forwarded": {"for=198.51.100.12;=https"},
+			},
+			want: "10.0.0.2",
+		},
+		{
+			name:           "trusted proxy with malformed Forwarded empty parameter value fails closed to peer",
+			trustedProxies: trusted,
+			remoteAddr:     "10.0.0.2:44321",
+			headers: map[string][]string{
+				"Forwarded": {"for=198.51.100.12;proto="},
+			},
+			want: "10.0.0.2",
+		},
+		{
+			name:           "trusted proxy with malformed Forwarded non-token parameter fails closed to peer",
+			trustedProxies: trusted,
+			remoteAddr:     "10.0.0.2:44321",
+			headers: map[string][]string{
+				"Forwarded": {"for=198.51.100.12;proto=ht tp"},
+			},
+			want: "10.0.0.2",
+		},
+		{
 			name:           "trusted proxy with all-trusted X-Forwarded-For chain fails closed to peer",
 			trustedProxies: trusted,
 			remoteAddr:     "10.0.0.5:44321",
@@ -828,4 +855,50 @@ func TestIngressLimits_SourceTableFullRetryAfterClampedAndSelfMetricsReported(t 
 		assert.NotEqual(t, "other", sample.Attributes["reason"])
 	}
 	assert.True(t, found, "observe.ingest.rejections must expose ingress_source_table_full")
+}
+
+func TestIngressLimits_ConcurrentStreamingReadersDoNotExceedSharedByteBudget(t *testing.T) {
+	t.Parallel()
+
+	clock := newFakeIngressClock(time.Date(2026, 12, 11, 16, 0, 0, 0, time.UTC))
+	const sharedBudget int64 = 1024
+
+	cfg := newTestConfig(t)
+	cfg.Server.IngestIngress = config.IngestIngressConfig{
+		BytesPerSec: sharedBudget,
+		BytesBurst:  sharedBudget,
+	}
+	srv, _ := startTestServer(t, cfg, WithIngressClock(clock.Now))
+	handler := srv.ingestHandler()
+
+	const workers = 4
+	readers := make([]*countingBodyReader, workers)
+	payload := bytes.Repeat([]byte("X"), 32<<10)
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+
+	for index := range workers {
+		readers[index] = &countingBodyReader{payload: payload, chunkSize: 1024}
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			<-start
+			req := httptest.NewRequest(http.MethodPost, "/api/1/envelope/?sentry_key=key-primary", readers[i])
+			req.ContentLength = -1
+			req.RemoteAddr = "198.51.100." + strconv.Itoa(10+i) + ":4000"
+			rec := httptest.NewRecorder()
+			handler.ServeHTTP(rec, req)
+			assert.Equal(t, http.StatusTooManyRequests, rec.Code)
+		}(index)
+	}
+	close(start)
+	wg.Wait()
+
+	var totalRead int64
+	for _, reader := range readers {
+		totalRead += reader.bytesRead.Load()
+	}
+	assert.LessOrEqual(t, totalRead, sharedBudget+workers,
+		"concurrent streaming reads must reserve wire bytes atomically before reading so aggregate reads stay within budget plus one EOF probe per stream")
+	assert.Zero(t, srv.budget.inflightBytes())
 }
