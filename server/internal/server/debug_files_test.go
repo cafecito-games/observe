@@ -313,12 +313,45 @@ func TestDebugFilesAuthAndFailClosedTable(t *testing.T) {
 	assert.False(t, noopResp.Created)
 	assert.False(t, noopResp.Replaced)
 
-	// 8. Different original_sha256 for existing debug_id -> 409 conflict.
-	conflictParams := baseParams()
-	conflictParams.Set("original_sha256", sha2)
+	// 8. Different original_sha256 for existing debug_id with identical symcache -> 200 already_present.
+	diffSHAParams := baseParams()
+	diffSHAParams.Set("original_sha256", sha2)
 	rec = httptest.NewRecorder()
-	handler.ServeHTTP(rec, uploadSymcacheRequest(debugID, conflictParams, bytes.NewReader(symcacheBytes), token))
-	assert.Equal(t, http.StatusConflict, rec.Code)
+	handler.ServeHTTP(rec, uploadSymcacheRequest(debugID, diffSHAParams, bytes.NewReader(symcacheBytes), token))
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	var diffSHANoopResp uploadDebugFileSymcacheResponse
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &diffSHANoopResp))
+	assert.False(t, diffSHANoopResp.Created)
+	assert.False(t, diffSHANoopResp.Replaced)
+
+	// 8b. Different original_sha256 with differing symcache bytes -> 200 replaced.
+	writerV2 := symcache.NewWriter(debugIDBytes, symcache.ArchARM64, symcache.ObjectKindMachO)
+	fileIdxV2 := writerV2.AddFile("scene/main/node.cpp")
+	fnIdxV2 := writerV2.AddFunc(symcache.FuncInput{
+		Name:     "Node::_notification(int)",
+		Parent:   symcache.NoParent,
+		CallFile: symcache.NoFile,
+		CallLine: 0,
+	})
+	writerV2.AddRange(symcache.RangeInput{
+		StartAddr: 0x2000,
+		EndAddr:   0x2080,
+		LeafFunc:  fnIdxV2,
+		File:      fileIdxV2,
+		Line:      102,
+	})
+	var bufV2 bytes.Buffer
+	_, writeErr := writerV2.WriteTo(&bufV2)
+	require.NoError(t, writeErr)
+
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, uploadSymcacheRequest(debugID, diffSHAParams, bytes.NewReader(bufV2.Bytes()), token))
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	var replacedResp uploadDebugFileSymcacheResponse
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &replacedResp))
+	assert.False(t, replacedResp.Created)
+	assert.True(t, replacedResp.Replaced)
+	assert.Equal(t, sha2, replacedResp.DebugFile.OriginalSHA256)
 
 	// 9. Archive unconfigured: presign-put, confirm, and presign-get all fail 501 naming storage.archive.enabled.
 	for _, endpoint := range []struct {

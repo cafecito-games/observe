@@ -75,21 +75,24 @@ func TestDebugFileUpsertLookupListAndConfirm(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, record, *got)
 
-	// Idempotent re-upload with identical original_sha256 and version.
-	duplicate := record
-	duplicate.ProjectID = "2" // Different project uploading same Godot build shares row.
-	duplicate.UploadedAt = now.Add(time.Hour)
-	noop, err := store.UpsertDebugFile(ctx, duplicate)
+	// Re-upload at the same symcache_version with different original_sha256 replaces
+	// metadata in place while preserving project ownership.
+	sameVersionReplace := record
+	sameVersionReplace.ProjectID = "2" // Different project uploading same debug_id preserves owning project.
+	sameVersionReplace.OriginalSHA256 = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+	sameVersionReplace.OriginalSize = 2 * 1024 * 1024
+	sameVersionReplace.SymcacheBytes = 4200
+	sameVersionReplace.Release = "" // Empty release preserves existing release.
+	sameVersionReplace.UploadedAt = now.Add(time.Hour)
+	sameVerRes, err := store.UpsertDebugFile(ctx, sameVersionReplace)
 	require.NoError(t, err)
-	assert.Equal(t, DebugFileExisting, noop.Outcome)
-	assert.Equal(t, "1", noop.Record.ProjectID)
-	assert.Equal(t, now, noop.Record.UploadedAt)
-
-	// Conflicting re-upload with different original_sha256 fails with ErrDebugFileConflict.
-	conflict := record
-	conflict.OriginalSHA256 = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
-	_, err = store.UpsertDebugFile(ctx, conflict)
-	require.ErrorIs(t, err, ErrDebugFileConflict)
+	assert.Equal(t, DebugFileReplaced, sameVerRes.Outcome)
+	assert.Equal(t, "1", sameVerRes.Record.ProjectID)
+	assert.Equal(t, sameVersionReplace.OriginalSHA256, sameVerRes.Record.OriginalSHA256)
+	assert.Equal(t, sameVersionReplace.OriginalSize, sameVerRes.Record.OriginalSize)
+	assert.Equal(t, sameVersionReplace.SymcacheBytes, sameVerRes.Record.SymcacheBytes)
+	assert.Equal(t, "1.2.3", sameVerRes.Record.Release)
+	assert.Equal(t, now.Add(time.Hour), sameVerRes.Record.UploadedAt)
 
 	// Confirm archive key.
 	confirmed, err := store.ConfirmDebugFileArchive(ctx, record.DebugID, "prod/debug-files/"+record.DebugID)
@@ -100,8 +103,9 @@ func TestDebugFileUpsertLookupListAndConfirm(t *testing.T) {
 	_, err = store.ConfirmDebugFileArchive(ctx, "99999999-9999-9999-9999-999999999999", "prod/debug-files/missing")
 	require.ErrorIs(t, err, ErrNotFound)
 
-	// Newer symcache_version atomically replaces row and preserves archive_key.
+	// Newer symcache_version atomically replaces row, updates original_sha256, and preserves archive_key.
 	upgraded := record
+	upgraded.OriginalSHA256 = "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
 	upgraded.SymcacheVersion = 2
 	upgraded.SymcacheRelPath = "symcaches/11/11111111-2222-3333-4444-555555555555.v2.symc"
 	upgraded.SymcacheBytes = 5120
@@ -111,10 +115,13 @@ func TestDebugFileUpsertLookupListAndConfirm(t *testing.T) {
 	assert.Equal(t, DebugFileReplaced, replaced.Outcome)
 	assert.Equal(t, record.SymcacheRelPath, replaced.PreviousRelPath)
 	assert.Equal(t, 2, replaced.Record.SymcacheVersion)
+	assert.Equal(t, upgraded.OriginalSHA256, replaced.Record.OriginalSHA256)
 	assert.Equal(t, "prod/debug-files/"+record.DebugID, replaced.Record.ArchiveKey)
 
-	// Older symcache_version rejected once version 2 is stored.
-	_, err = store.UpsertDebugFile(ctx, record)
+	// Older symcache_version rejected once version 2 is stored (even with a different original_sha256).
+	downgrade := record
+	downgrade.OriginalSHA256 = "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+	_, err = store.UpsertDebugFile(ctx, downgrade)
 	require.ErrorIs(t, err, ErrDebugFileVersionConflict)
 
 	// ListDebugFiles filters by project slug, release, object_kind, and arch.

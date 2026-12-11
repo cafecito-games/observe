@@ -4,6 +4,7 @@
 package difstore
 
 import (
+	"bytes"
 	"context"
 	"encoding/hex"
 	"errors"
@@ -255,12 +256,6 @@ func (s *Store) Put(ctx context.Context, req PutRequest, body io.Reader) (*PutRe
 			if req.AllowedExistingProjectIDs != nil && !slices.Contains(req.AllowedExistingProjectIDs, existing.ProjectID) {
 				return ErrExistingProjectScope
 			}
-			if existing.OriginalSHA256 != req.OriginalSHA256 {
-				return fmt.Errorf(
-					"%w: debug_id %s already exists with a different original_sha256",
-					ErrConflict, headerDebugID,
-				)
-			}
 			if existing.SymcacheVersion > symcacheVersion {
 				return fmt.Errorf(
 					"%w: stored symcache version %d is newer than uploaded version %d; rebuild the symcache",
@@ -270,7 +265,11 @@ func (s *Store) Put(ctx context.Context, req PutRequest, body io.Reader) (*PutRe
 			if existing.SymcacheVersion == symcacheVersion {
 				existingPath, existingPathErr := s.resolveSymcachePath(existing.SymcacheRelPath)
 				if existingPathErr == nil {
-					if info, statErr := os.Stat(existingPath); statErr == nil && info.Mode().IsRegular() {
+					identical, eqErr := symcacheFilesEqual(existingPath, tmpPath, written)
+					if eqErr != nil {
+						return fmt.Errorf("compare existing symcache %q: %w", existing.SymcacheRelPath, eqErr)
+					}
+					if identical {
 						result = &PutResult{
 							DebugFile: *existing,
 							Created:   false,
@@ -284,6 +283,24 @@ func (s *Store) Put(ctx context.Context, req PutRequest, body io.Reader) (*PutRe
 
 		if mkdirErr := os.MkdirAll(filepath.Dir(destPath), 0o700); mkdirErr != nil {
 			return fmt.Errorf("create symcache shard dir: %w", mkdirErr)
+		}
+
+		// When overwriting an existing file at destPath (same-version content
+		// replacement), retain a hardlink backup in tmpDir so a failed DB upsert
+		// restores the prior symcache atomically.
+		var backupPath string
+		if info, statErr := os.Stat(destPath); statErr == nil && info.Mode().IsRegular() {
+			candidate := tmpPath + ".bak"
+			if linkErr := os.Link(destPath, candidate); linkErr == nil {
+				backupPath = candidate
+				defer func() {
+					if backupPath != "" {
+						_ = os.Remove(backupPath)
+					}
+				}()
+			} else if !errors.Is(linkErr, os.ErrNotExist) {
+				return fmt.Errorf("backup existing symcache file: %w", linkErr)
+			}
 		}
 
 		if renameErr := os.Rename(tmpPath, destPath); renameErr != nil {
@@ -309,8 +326,14 @@ func (s *Store) Put(ctx context.Context, req PutRequest, body io.Reader) (*PutRe
 
 		upsertRes, upsertErr := s.meta.UpsertDebugFile(ctx, record)
 		if upsertErr != nil {
-			// Roll back the committed file so failure leaves neither file nor row.
-			_ = os.Remove(destPath)
+			if backupPath != "" {
+				if restoreErr := os.Rename(backupPath, destPath); restoreErr == nil {
+					backupPath = ""
+				}
+			} else {
+				// Roll back the committed file so failure leaves neither file nor row.
+				_ = os.Remove(destPath)
+			}
 			if errors.Is(upsertErr, storage.ErrDebugFileConflict) {
 				return fmt.Errorf("%w: %v", ErrConflict, upsertErr)
 			}
@@ -478,6 +501,60 @@ func validatePutRequest(req PutRequest) error {
 		return fmt.Errorf("%w: original_sha256 must be a 64-character lowercase hex string", ErrInvalidRequest)
 	}
 	return nil
+}
+
+func symcacheFilesEqual(existingPath, stagedPath string, stagedSize int64) (bool, error) {
+	info, err := os.Stat(existingPath)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return false, nil
+		}
+		return false, err
+	}
+	if !info.Mode().IsRegular() || info.Size() != stagedSize {
+		return false, nil
+	}
+
+	existingFile, err := os.Open(existingPath)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return false, nil
+		}
+		return false, err
+	}
+	defer func() { _ = existingFile.Close() }()
+
+	stagedFile, err := os.Open(stagedPath)
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = stagedFile.Close() }()
+
+	const bufSize = 32 * 1024
+	existingBuf := make([]byte, bufSize)
+	stagedBuf := make([]byte, bufSize)
+	for {
+		n1, err1 := io.ReadFull(existingFile, existingBuf)
+		n2, err2 := io.ReadFull(stagedFile, stagedBuf)
+
+		eof1 := errors.Is(err1, io.EOF) || errors.Is(err1, io.ErrUnexpectedEOF)
+		eof2 := errors.Is(err2, io.EOF) || errors.Is(err2, io.ErrUnexpectedEOF)
+		if err1 != nil && !eof1 {
+			return false, err1
+		}
+		if err2 != nil && !eof2 {
+			return false, err2
+		}
+		if n1 != n2 || !bytes.Equal(existingBuf[:n1], stagedBuf[:n2]) {
+			return false, nil
+		}
+		if eof1 && eof2 {
+			return true, nil
+		}
+		if eof1 != eof2 {
+			return false, nil
+		}
+	}
 }
 
 func isValidLowercaseSHA256(value string) bool {
