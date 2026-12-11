@@ -200,6 +200,10 @@ const (
 	// built-in self-telemetry project.
 	SelfTelemetryProjectSlug = "observe"
 
+	// UnknownProjectLabel is the reserved fallback project_id label used by
+	// ingest self-telemetry when a request does not match a configured project.
+	UnknownProjectLabel = "unknown"
+
 	// DefaultSelfTelemetryInterval is the default self-ingest collection cadence.
 	// 60s bounds storage and archive volume while remaining fine-grained enough
 	// for alerting and dashboards.
@@ -1125,6 +1129,9 @@ func (c *Config) Validate() error {
 		if !project.System {
 			if trimmedID == SelfTelemetryProjectID {
 				errs = append(errs, fmt.Errorf("projects[%d]: id %q is reserved for Observe's built-in self-telemetry project", index, SelfTelemetryProjectID))
+			}
+			if trimmedID == UnknownProjectLabel {
+				errs = append(errs, fmt.Errorf("projects[%d]: id %q is reserved for Observe's unknown-project telemetry fallback", index, UnknownProjectLabel))
 			}
 			if strings.EqualFold(strings.TrimSpace(project.Slug), SelfTelemetryProjectSlug) {
 				errs = append(errs, fmt.Errorf("projects[%d]: slug %q is reserved for Observe's built-in self-telemetry project", index, SelfTelemetryProjectSlug))

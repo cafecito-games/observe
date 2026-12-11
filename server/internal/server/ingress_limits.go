@@ -48,7 +48,8 @@ func (d ingressDecision) message() string {
 // ingressLimitError is returned by ingressMeteredReader when streaming wire
 // bytes exhaust an active pre-decode byte budget.
 type ingressLimitError struct {
-	decision ingressDecision
+	decision  ingressDecision
+	bytesRead int64
 }
 
 func (e *ingressLimitError) Error() string {
@@ -624,7 +625,8 @@ func (r *ingressMeteredReader) Read(p []byte) (int, error) {
 		n, err := r.body.Read(probe[:])
 		if n > 0 {
 			if decision := r.attempt.chargeWireBytes(int64(n)); !decision.allowed {
-				r.limitErr = &ingressLimitError{decision: decision}
+				r.bytesRead += int64(n)
+				r.limitErr = &ingressLimitError{decision: decision, bytesRead: r.bytesRead}
 				return 0, r.limitErr
 			}
 			r.bytesRead += int64(n)

@@ -58,7 +58,7 @@ const (
 	rejectReasonQuarantineBudgetExhausted = "quarantine_budget_exhausted"
 
 	fallbackRejectionReason = "other"
-	fallbackProjectID       = "unknown"
+	fallbackProjectID       = config.UnknownProjectLabel
 )
 
 var knownRejectionReasons = map[string]struct{}{

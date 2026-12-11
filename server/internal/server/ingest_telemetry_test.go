@@ -833,3 +833,50 @@ func TestIngestTelemetry_DistinctProjectIDsPreserveExactConfiguredIDs(t *testing
 	assert.Contains(t, metricsText, `observe_ingest_project_rejections{project_id=" 1",reason="unauthorized"} 1`+"\n")
 	assert.Contains(t, metricsText, `observe_ingest_project_rejections{project_id="1",reason="unauthorized"} 1`+"\n")
 }
+
+func TestIngestTelemetry_ReservedUnknownProjectIDRejectedByConfig(t *testing.T) {
+	t.Parallel()
+
+	_, err := config.Parse([]byte(`
+server:
+  ingest_addr: "127.0.0.1:0"
+  query_addr: "127.0.0.1:0"
+  query_token: "test-query-token"
+projects:
+  - id: "unknown"
+    slug: collide
+    public_keys: ["abcdef0123456789abcdef0123456789"]
+`), func(string) string { return "" })
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), `id "unknown" is reserved`)
+}
+
+func TestIngestTelemetry_StreamingIngressRejectionCountsProbeByte(t *testing.T) {
+	t.Parallel()
+
+	now := time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC)
+	cfg := newTestConfig(t)
+	cfg.Server.IngestIngress = config.IngestIngressConfig{
+		BytesPerSec: 1,
+		BytesBurst:  10,
+	}
+	srv, _ := startTestServer(t, cfg, WithIngressClock(func() time.Time { return now }))
+
+	req := httptest.NewRequest(http.MethodPost, "/api/1/envelope/?sentry_key=key-primary", io.NopCloser(strings.NewReader("0123456789X")))
+	req.ContentLength = -1
+	rec := httptest.NewRecorder()
+	srv.ingestHandler().ServeHTTP(rec, req)
+	assert.Equal(t, http.StatusTooManyRequests, rec.Code)
+
+	_, stats := fetchRawServerStats(t, srv)
+	require.Len(t, stats.IngestProjectRejections, 1)
+	assert.Equal(t, model.ProjectRejectionCount{
+		ProjectID: "1",
+		Reason:    rejectReasonIngressInstanceBytes,
+		Count:     1,
+		Bytes:     11,
+	}, stats.IngestProjectRejections[0])
+
+	metricsText := scrapeMetricsText(t, srv, cfg.Server.QueryToken)
+	assert.Contains(t, metricsText, `observe_ingest_rejected_bytes{project_id="1",reason="ingress_instance_bytes"} 11`+"\n")
+}

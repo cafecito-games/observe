@@ -125,7 +125,7 @@ func (s *Server) handleIngestEnvelope(w http.ResponseWriter, r *http.Request) {
 		var ingressErr *ingressLimitError
 		switch {
 		case errors.As(err, &ingressErr):
-			s.writeIngressRejection(w, project.ID, rejectedBytes, ingressErr.decision)
+			s.writeIngressRejection(w, project.ID, max(rejectedBytes, ingressErr.bytesRead), ingressErr.decision)
 		case errors.Is(err, protocol.ErrEnvelopeTooLarge):
 			s.recordIngestRejection(project.ID, rejectReasonBodyTooLarge, rejectedBytes)
 			writeJSONError(w, http.StatusRequestEntityTooLarge, "envelope exceeds maximum allowed size")
