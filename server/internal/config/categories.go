@@ -6,8 +6,11 @@ package config
 import (
 	"errors"
 	"fmt"
+	"io"
 	"slices"
 	"strings"
+
+	"gopkg.in/yaml.v3"
 )
 
 // Canonical Sentry envelope categories supported by Observe.
@@ -118,4 +121,156 @@ func BuildAllowedCategorySet(categories *[]string) (map[string]struct{}, error) 
 		return nil, errors.Join(errs...)
 	}
 	return allowed, nil
+}
+
+// validateAllowedCategoriesYAML inspects the raw YAML AST for
+// projects[].allowed_categories before defaults/validation run.
+//
+// gopkg.in/yaml.v3 silently drops null elements when decoding a sequence into
+// []string (so [trace_metric, null] would quietly activate a partial policy)
+// and sets *[]string to nil on an explicitly blank or null value (making
+// `allowed_categories:` indistinguishable from an omitted field). Checking the
+// YAML nodes directly ensures every null or non-string entry fails closed.
+func validateAllowedCategoriesYAML(data []byte) error {
+	var doc yaml.Node
+	decoder := yaml.NewDecoder(strings.NewReader(string(data)))
+	if err := decoder.Decode(&doc); err != nil {
+		if errors.Is(err, io.EOF) {
+			return nil
+		}
+		return fmt.Errorf("parse config yaml: %w", err)
+	}
+
+	root := derefYAMLAlias(&doc)
+	if root == nil {
+		return nil
+	}
+	if root.Kind == yaml.DocumentNode {
+		if len(root.Content) == 0 {
+			return nil
+		}
+		root = derefYAMLAlias(root.Content[0])
+	}
+	if root == nil || root.Kind != yaml.MappingNode {
+		return nil
+	}
+
+	projectsNode, ok := lookupYAMLMappingValue(root, "projects", make(map[*yaml.Node]struct{}))
+	if !ok {
+		return nil
+	}
+	projectsNode = derefYAMLAlias(projectsNode)
+	if projectsNode == nil || projectsNode.Kind != yaml.SequenceNode {
+		return nil
+	}
+
+	validList := strings.Join(canonicalEnvelopeCategories, ", ")
+	var errs []error
+
+	for projectIndex, rawProject := range projectsNode.Content {
+		projectNode := derefYAMLAlias(rawProject)
+		if projectNode == nil || projectNode.Kind != yaml.MappingNode {
+			continue
+		}
+
+		categoriesNode, present := lookupYAMLMappingValue(projectNode, "allowed_categories", make(map[*yaml.Node]struct{}))
+		if !present {
+			continue
+		}
+		categoriesNode = derefYAMLAlias(categoriesNode)
+		if categoriesNode == nil || (categoriesNode.Kind == yaml.ScalarNode && categoriesNode.ShortTag() == "!!null") {
+			errs = append(errs, fmt.Errorf(
+				"projects[%d]: allowed_categories must be a list of canonical category names, not null (omit allowed_categories for legacy allow-all or use [] to deny all; valid: %s)",
+				projectIndex, validList,
+			))
+			continue
+		}
+		if categoriesNode.Kind != yaml.SequenceNode {
+			errs = append(errs, fmt.Errorf(
+				"projects[%d]: allowed_categories must be a list of canonical category names (valid: %s)",
+				projectIndex, validList,
+			))
+			continue
+		}
+
+		for itemIndex, rawItem := range categoriesNode.Content {
+			itemNode := derefYAMLAlias(rawItem)
+			if itemNode == nil || (itemNode.Kind == yaml.ScalarNode && itemNode.ShortTag() == "!!null") {
+				errs = append(errs, fmt.Errorf(
+					"projects[%d]: allowed_categories[%d]: category name must not be null (valid: %s)",
+					projectIndex, itemIndex, validList,
+				))
+				continue
+			}
+			if itemNode.Kind != yaml.ScalarNode || itemNode.ShortTag() != "!!str" {
+				errs = append(errs, fmt.Errorf(
+					"projects[%d]: allowed_categories[%d]: category name must be a string (valid: %s)",
+					projectIndex, itemIndex, validList,
+				))
+			}
+		}
+	}
+
+	return errors.Join(errs...)
+}
+
+func derefYAMLAlias(node *yaml.Node) *yaml.Node {
+	visited := make(map[*yaml.Node]struct{})
+	for node != nil && node.Kind == yaml.AliasNode {
+		if _, seen := visited[node]; seen {
+			return nil
+		}
+		visited[node] = struct{}{}
+		node = node.Alias
+	}
+	return node
+}
+
+// lookupYAMLMappingValue finds key in a YAML MappingNode, honoring explicit
+// keys before YAML merge keys (<<).
+func lookupYAMLMappingValue(mapping *yaml.Node, key string, visited map[*yaml.Node]struct{}) (*yaml.Node, bool) {
+	mapping = derefYAMLAlias(mapping)
+	if mapping == nil || mapping.Kind != yaml.MappingNode {
+		return nil, false
+	}
+	if _, seen := visited[mapping]; seen {
+		return nil, false
+	}
+	visited[mapping] = struct{}{}
+
+	var merges []*yaml.Node
+	for i := 0; i+1 < len(mapping.Content); i += 2 {
+		kNode := derefYAMLAlias(mapping.Content[i])
+		vNode := mapping.Content[i+1]
+		if kNode == nil || kNode.Kind != yaml.ScalarNode {
+			continue
+		}
+		if kNode.ShortTag() == "!!merge" {
+			merges = append(merges, vNode)
+			continue
+		}
+		if kNode.ShortTag() == "!!str" && kNode.Value == key {
+			return vNode, true
+		}
+	}
+
+	for _, mergeVal := range merges {
+		resolved := derefYAMLAlias(mergeVal)
+		if resolved == nil {
+			continue
+		}
+		switch resolved.Kind {
+		case yaml.MappingNode:
+			if found, ok := lookupYAMLMappingValue(resolved, key, visited); ok {
+				return found, true
+			}
+		case yaml.SequenceNode:
+			for _, elem := range resolved.Content {
+				if found, ok := lookupYAMLMappingValue(elem, key, visited); ok {
+					return found, true
+				}
+			}
+		}
+	}
+	return nil, false
 }

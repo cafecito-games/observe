@@ -228,6 +228,46 @@ func TestParse_AllowedCategoriesRejectsInvalidConfigs(t *testing.T) {
 			yamlFragment:   `allowed_categories: "trace_metric"`,
 			expectedSubstr: []string{"parse config yaml"},
 		},
+		{
+			name:           "explicit null rejected instead of falling back to legacy allow-all",
+			yamlFragment:   `allowed_categories: null`,
+			expectedSubstr: []string{"allowed_categories", "not null", "trace_metric"},
+		},
+		{
+			name:           "explicit tilde null rejected",
+			yamlFragment:   `allowed_categories: ~`,
+			expectedSubstr: []string{"allowed_categories", "not null"},
+		},
+		{
+			name:           "explicit blank field rejected",
+			yamlFragment:   `allowed_categories:`,
+			expectedSubstr: []string{"allowed_categories", "not null"},
+		},
+		{
+			name:           "null entry inside list rejected without activating partial policy",
+			yamlFragment:   `allowed_categories: [trace_metric, null]`,
+			expectedSubstr: []string{"allowed_categories[1]", "must not be null"},
+		},
+		{
+			name:           "tilde null entry inside list rejected",
+			yamlFragment:   `allowed_categories: [trace_metric, ~]`,
+			expectedSubstr: []string{"allowed_categories[1]", "must not be null"},
+		},
+		{
+			name:           "blank block sequence entry rejected",
+			yamlFragment:   "allowed_categories:\n      - trace_metric\n      -",
+			expectedSubstr: []string{"allowed_categories[1]", "must not be null"},
+		},
+		{
+			name:           "integer entry inside list rejected",
+			yamlFragment:   `allowed_categories: [trace_metric, 123]`,
+			expectedSubstr: []string{"allowed_categories[1]", "must be a string"},
+		},
+		{
+			name:           "boolean entry inside list rejected",
+			yamlFragment:   `allowed_categories: [trace_metric, true]`,
+			expectedSubstr: []string{"allowed_categories[1]", "must be a string"},
+		},
 	}
 
 	for _, testCase := range cases {
@@ -250,6 +290,79 @@ func TestParse_AllowedCategoriesRejectsInvalidConfigs(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestParse_AllowedCategoriesRejectsNullViaYAMLAnchorsAndMerges(t *testing.T) {
+	t.Parallel()
+
+	t.Run("null list element via YAML alias rejected", func(t *testing.T) {
+		t.Parallel()
+
+		cfg, err := Parse([]byte(`
+server:
+  query_token: test-token
+projects:
+  - id: "1"
+    slug: base
+    public_keys: ["k1"]
+    strip_ip: &null_val null
+  - id: "2"
+    slug: aliased
+    public_keys: ["k2"]
+    allowed_categories: [trace_metric, *null_val]
+`), nil)
+		require.Error(t, err)
+		assert.Nil(t, cfg)
+		assert.Contains(t, err.Error(), "projects[1]: allowed_categories[1]")
+		assert.Contains(t, err.Error(), "must not be null")
+	})
+
+	t.Run("null field via YAML merge key rejected", func(t *testing.T) {
+		t.Parallel()
+
+		cfg, err := Parse([]byte(`
+server:
+  query_token: test-token
+projects:
+  - &base
+    id: "1"
+    slug: base
+    public_keys: ["k1"]
+    allowed_categories: [trace_metric]
+  - <<: *base
+    id: "2"
+    slug: merged-null
+    allowed_categories: null
+`), nil)
+		require.Error(t, err)
+		assert.Nil(t, cfg)
+		assert.Contains(t, err.Error(), "projects[1]: allowed_categories")
+		assert.Contains(t, err.Error(), "not null")
+	})
+
+	t.Run("explicit valid allowed_categories overrides merged valid policy", func(t *testing.T) {
+		t.Parallel()
+
+		cfg, err := Parse([]byte(`
+server:
+  query_token: test-token
+projects:
+  - &base
+    id: "1"
+    slug: base
+    public_keys: ["k1"]
+    allowed_categories: [trace_metric]
+  - <<: *base
+    id: "2"
+    slug: merged-valid
+    allowed_categories: [log]
+`), nil)
+		require.NoError(t, err)
+		project, ok := cfg.FindProject("2")
+		require.True(t, ok)
+		assert.True(t, project.AllowsCategory(CategoryLog))
+		assert.False(t, project.AllowsCategory(CategoryTraceMetric))
+	})
 }
 
 func TestExampleConfigParsesCleanly(t *testing.T) {

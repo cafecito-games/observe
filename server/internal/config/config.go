@@ -769,6 +769,9 @@ func Parse(data []byte, lookupEnv func(string) string) (*Config, error) {
 	if err := decoder.Decode(&cfg); err != nil {
 		return nil, fmt.Errorf("parse config yaml: %w", err)
 	}
+	if err := validateAllowedCategoriesYAML(data); err != nil {
+		return nil, err
+	}
 
 	cfg.applyDefaults(lookupEnv)
 	if err := cfg.Validate(); err != nil {
