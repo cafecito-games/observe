@@ -471,6 +471,7 @@ type ProjectConfig struct {
 	RateLimits        RateLimitConfig            `yaml:"rate_limits"`
 	IngressLimits     ProjectIngressLimitsConfig `yaml:"ingress_limits"`
 	IngestPolicy      IngestPolicyConfig         `yaml:"ingest_policy"`
+	SubjectQuotas     ProjectSubjectQuotasConfig `yaml:"subject_quotas"`
 	QueueBudget       ProjectQueueBudgetConfig   `yaml:"queue_budget"`
 	StorageQuota      ProjectStorageQuotaConfig  `yaml:"storage_quota"`
 	MetricContract    *MetricContractConfig      `yaml:"metric_contract"`
@@ -1296,6 +1297,9 @@ func (c *Config) Validate() error {
 	}
 
 	if _, err := c.BuildIngressPolicy(); err != nil {
+		errs = append(errs, err)
+	}
+	if _, err := c.BuildSubjectQuotaPolicy(); err != nil {
 		errs = append(errs, err)
 	}
 

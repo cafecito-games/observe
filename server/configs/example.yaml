@@ -193,6 +193,36 @@ projects:
     #       keys:
     #         - kid: 2026-q4
     #           public_key_env: OBSERVE_ISSUER_KEY_2026_Q4
+    #
+    # Optional bounded per-subject and per-session ingestion quotas (requires
+    # ingest_policy.mode: "signed"). Subject buckets key on (iss, project_id, sub)
+    # and persist across token renewal, kid rotation, and multiple sessions;
+    # session buckets key on (iss, project_id, sub, sid). Over-quota subjects are
+    # shed with HTTP 429 (subject_quota / session_quota) before debiting shared
+    # projects[].rate_limits, while shared ingress_limits and rate_limits remain
+    # authoritative ceilings across all subjects. Quotas and bounded tables are
+    # enforced in-process per replica and scale linearly with replica count.
+    # subject_quotas:
+    #   requests_per_sec: 10           # optional; 0 = unlimited
+    #   requests_burst: 20             # optional; defaults to 10 * requests_per_sec
+    #   bytes_per_sec: 262144          # optional; 0 = unlimited (wire bytes/sec)
+    #   bytes_burst: 524288            # optional; defaults to 10 * bytes_per_sec
+    #   metrics_per_sec: 100           # optional; 0 = unlimited (10s burst)
+    #   logs_per_sec: 50               # optional; 0 = unlimited (10s burst)
+    #   events_per_min: 30             # optional; 0 = unlimited (1m burst)
+    #   items_per_sec: 200             # optional; 0 = unlimited (10s burst)
+    #   session_requests_per_sec: 5    # optional; 0 = unlimited (must be <= requests_per_sec)
+    #   session_requests_burst: 10     # optional; defaults to 10 * session_requests_per_sec
+    #   session_bytes_per_sec: 131072  # optional; 0 = unlimited (wire bytes/sec)
+    #   session_bytes_burst: 262144    # optional; defaults to 10 * session_bytes_per_sec
+    #   session_metrics_per_sec: 50    # optional; 0 = unlimited (10s burst)
+    #   session_logs_per_sec: 25       # optional; 0 = unlimited (10s burst)
+    #   session_events_per_min: 15     # optional; 0 = unlimited (1m burst)
+    #   session_items_per_sec: 100     # optional; 0 = unlimited (10s burst)
+    #   require_session: false         # when true, signed tokens without sid fail with 403
+    #   max_subjects: 10000            # default 10000 when any subject budget is set
+    #   max_sessions: 10000            # default 10000 when any session budget is set
+    #   idle_ttl: 15m                  # default 15m when any subject or session budget is set
     # Optional CI credential for debug-file publication only. It can upload a
     # symcache and issue/confirm the original-file presigned PUT for this
     # project, but cannot read telemetry or use any other write API. Repeat the

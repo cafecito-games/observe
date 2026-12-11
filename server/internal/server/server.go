@@ -125,6 +125,8 @@ type Server struct {
 	ingressLimiter              *ingressLimiter
 	ingressClock                func() time.Time
 	categoryPolicies            map[string]map[string]struct{}
+	subjectQuotas               *subjectQuotaLimiter
+	subjectQuotaClock           func() time.Time
 	claimLimiter                *ipRateLimiter
 	oauthLimiter                *ipRateLimiter
 	githubClient                *githubapp.Client
@@ -230,6 +232,10 @@ func New(cfg *config.Config, store *storage.Store, opts ...Option) (*Server, err
 	if err != nil {
 		return nil, err
 	}
+	subjectQuotaPolicy, err := cfg.BuildSubjectQuotaPolicy()
+	if err != nil {
+		return nil, err
+	}
 
 	projectIsolation, err := newProjectIsolationManager(cfg, store, slog.Default())
 	if err != nil {
@@ -309,6 +315,9 @@ func New(cfg *config.Config, store *storage.Store, opts ...Option) (*Server, err
 	srv.deviceAuth = newDeviceAuthCache(store, srv.deviceAuthCacheTTL, srv.deviceTouchInterval, srv.deviceAuthClock)
 	if ingressPolicy.Enabled() || len(ingressPolicy.TrustedProxies) > 0 {
 		srv.ingressLimiter = newIngressLimiter(ingressPolicy, srv.ingressClock)
+	}
+	if subjectQuotaPolicy.Enabled() {
+		srv.subjectQuotas = newSubjectQuotaLimiter(subjectQuotaPolicy, srv.subjectQuotaClock)
 	}
 	ingestAuth, err := newIngestAuthenticator(cfg, srv.ingestAuthClock)
 	if err != nil {
