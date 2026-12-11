@@ -112,6 +112,8 @@ type Server struct {
 	evaluator                   *alerts.Evaluator
 	archiver                    archive.Archiver
 	limiter                     *rateLimiter
+	ingressLimiter              *ingressLimiter
+	ingressClock                func() time.Time
 	claimLimiter                *ipRateLimiter
 	oauthLimiter                *ipRateLimiter
 	githubClient                *githubapp.Client
@@ -207,6 +209,10 @@ func New(cfg *config.Config, store *storage.Store, opts ...Option) (*Server, err
 	if (certFile == "") != (keyFile == "") {
 		return nil, errors.New("server.tls_cert_file and server.tls_key_file must both be set when configuring TLS")
 	}
+	ingressPolicy, err := cfg.BuildIngressPolicy()
+	if err != nil {
+		return nil, err
+	}
 
 	srv := &Server{
 		cfg:                       cfg,
@@ -250,6 +256,9 @@ func New(cfg *config.Config, store *storage.Store, opts ...Option) (*Server, err
 	}
 
 	srv.deviceAuth = newDeviceAuthCache(store, srv.deviceAuthCacheTTL, srv.deviceTouchInterval, srv.deviceAuthClock)
+	if ingressPolicy.Enabled() || len(ingressPolicy.TrustedProxies) > 0 {
+		srv.ingressLimiter = newIngressLimiter(ingressPolicy, srv.ingressClock)
+	}
 	if srv.evaluator != nil {
 		srv.evaluator.BindNotifierDependencies(srv.store, srv.logger)
 	}
