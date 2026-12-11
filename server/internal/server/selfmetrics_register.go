@@ -18,18 +18,25 @@ type archiveMetricsProvider interface {
 }
 
 var knownRejectionReasons = map[string]struct{}{
-	rejectReasonGlobalBytes:       {},
-	rejectReasonProjectBytes:      {},
-	rejectReasonContentLength:     {},
-	rejectReasonBodyTooLarge:      {},
-	rejectReasonBodyTimeout:       {},
-	rejectReasonRateLimit:         {},
-	rejectReasonRateLimitOversize: {},
-	rejectReasonQueueFull:         {},
-	rejectReasonDiskBudget:        {},
-	rejectReasonDecodeFailed:      {},
-	rejectReasonUnauthorized:      {},
-	rejectReasonUnknownProject:    {},
+	rejectReasonGlobalBytes:             {},
+	rejectReasonProjectBytes:            {},
+	rejectReasonContentLength:           {},
+	rejectReasonBodyTooLarge:            {},
+	rejectReasonBodyTimeout:             {},
+	rejectReasonRateLimit:               {},
+	rejectReasonRateLimitOversize:       {},
+	rejectReasonQueueFull:               {},
+	rejectReasonDiskBudget:              {},
+	rejectReasonDecodeFailed:            {},
+	rejectReasonUnauthorized:            {},
+	rejectReasonUnknownProject:          {},
+	rejectReasonIngressInstanceRequests: {},
+	rejectReasonIngressInstanceBytes:    {},
+	rejectReasonIngressProjectRequests:  {},
+	rejectReasonIngressProjectBytes:     {},
+	rejectReasonIngressSourceRequests:   {},
+	rejectReasonIngressSourceBytes:      {},
+	rejectReasonIngressSourceTableFull:  {},
 }
 
 func normalizeRejectionReason(reason string) string {

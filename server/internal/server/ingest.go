@@ -62,11 +62,19 @@ func (s *Server) handleIngestCORS(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleIngestEnvelope(w http.ResponseWriter, r *http.Request) {
 	project, ok := s.cfg.FindProject(r.PathValue("project_id"))
 	if !ok {
+		if decision := s.ingressLimiter.allowInstanceRequest(); !decision.allowed {
+			s.writeIngressRejection(w, decision)
+			return
+		}
 		s.rejectEnvelope(rejectReasonUnknownProject)
 		writeJSONError(w, http.StatusNotFound, "project not found")
 		return
 	}
 	if project.System {
+		if decision := s.ingressLimiter.allowInstanceRequest(); !decision.allowed {
+			s.writeIngressRejection(w, decision)
+			return
+		}
 		s.rejectEnvelope(rejectReasonUnauthorized)
 		writeJSONError(w, http.StatusUnauthorized, "invalid sentry dsn key")
 		return
@@ -84,17 +92,27 @@ func (s *Server) handleIngestEnvelope(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	ingressAttempt, ingressDecision := s.ingressLimiter.beginRequest(r, project.ID, r.ContentLength)
+	if !ingressDecision.allowed {
+		s.writeIngressRejection(w, ingressDecision)
+		return
+	}
+	defer ingressAttempt.finish()
+
 	// The reservation is claimed as the body is read, not after, and is held
 	// from here until storage has taken the envelope. Released on every
 	// rejection path below, and otherwise handed to the ingest worker alongside
 	// the decoded envelope.
-	rawBody, reservation, reason, err := s.readReservedBody(r.Body, maxEnvelopeBytes, project.ID, r.ContentLength)
+	rawBody, reservation, reason, err := s.readReservedBody(ingressAttempt.wrapBody(r.Body), maxEnvelopeBytes, project.ID, r.ContentLength)
 	if reason != "" {
 		s.writeBudgetRejection(w)
 		return
 	}
 	if err != nil {
+		var ingressErr *ingressLimitError
 		switch {
+		case errors.As(err, &ingressErr):
+			s.writeIngressRejection(w, ingressErr.decision)
 		case errors.Is(err, protocol.ErrEnvelopeTooLarge):
 			s.rejectEnvelope(rejectReasonBodyTooLarge)
 			writeJSONError(w, http.StatusRequestEntityTooLarge, "envelope exceeds maximum allowed size")

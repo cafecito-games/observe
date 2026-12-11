@@ -70,6 +70,36 @@ server:
   # max_request_body_duration, a body size limit at or below
   # max_envelope_bytes, and a per-connection limit.
 
+  # Optional pre-decode ingest request and wire-byte budgets, enforced BEFORE
+  # reading, decompressing, or decoding request bodies. Omit this block (and
+  # projects[].ingress_limits) to preserve legacy behavior where only
+  # post-decode rate_limits apply.
+  #
+  # Semantics & rollout:
+  # - Budgets and source tables are per-instance in-memory state. Across N
+  #   replicas behind a load balancer, effective cluster-wide limits scale
+  #   linearly with N and retries may land on a different replica unless sticky
+  #   routing is configured.
+  # - trusted_proxies lists reverse-proxy IPs or canonical CIDRs (never /0).
+  #   When omitted or when the TCP peer is not trusted, Forwarded and
+  #   X-Forwarded-For headers are ignored and the direct peer address is used.
+  #   Behind a trusted proxy, the rightmost untrusted hop is selected;
+  #   all-trusted, malformed, or conflicting forwarding headers fail closed to
+  #   the direct peer address. Strip untrusted forwarding headers at your edge
+  #   proxy.
+  # - Rollout: configure trusted_proxies first if behind a proxy, baseline
+  #   traffic via GET /v1/stats (ingest_rejections) and observe.ingest.rejections,
+  #   then enable generous instance/project budgets before tightening per-source
+  #   caps.
+  ingest_ingress:
+    requests_per_sec: 1000
+    requests_burst: 2000
+    bytes_per_sec: 20971520             # 20 MiB/s across all projects
+    bytes_burst: 41943040               # 40 MiB burst
+    # trusted_proxies:
+    #   - "127.0.0.1"
+    #   - "10.0.0.0/8"
+
 storage:
   data_dir: /var/lib/observe
   retention_days: 14
@@ -150,6 +180,31 @@ projects:
     # them.
     # upload_keys_env: [OBSERVE_UPLOAD_KEY_GAME_CLIENT]
     strip_ip: true
+    # Optional pre-decode request and wire-byte budgets for public clients,
+    # applied before reading, decompression, or decoding. Streaming reads are
+    # charged incrementally when Content-Length is omitted/chunked.
+    #
+    # Shared NAT / CGNAT note: per-source budgets key on client IP (or direct
+    # peer IP when trusted_proxies is unset). Many users behind a corporate NAT,
+    # campus, or mobile CGNAT share one source bucket — size source_* budgets
+    # for shared NAT concurrency rather than a single device.
+    #
+    # Bounded source state: at most max_sources active sources are tracked in
+    # memory per project. Entries expire after source_idle_ttl of inactivity.
+    # If the table fills with active sources, new unknown sources are shed with
+    # HTTP 429 (ingress_source_table_full) + Retry-After / X-Sentry-Rate-Limits
+    # rather than evicting tracked active sources.
+    ingress_limits:
+      requests_per_sec: 200
+      requests_burst: 400
+      bytes_per_sec: 4194304            # 4 MiB/s project wire cap
+      bytes_burst: 8388608              # 8 MiB burst
+      source_requests_per_sec: 10
+      source_requests_burst: 30
+      source_bytes_per_sec: 262144      # 256 KiB/s per source
+      source_bytes_burst: 1048576       # 1 MiB burst per source
+      max_sources: 10000
+      source_idle_ttl: 15m
   - id: "3"
     slug: web-app
     public_keys_env: [OBSERVE_KEY_WEB_APP]

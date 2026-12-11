@@ -332,6 +332,10 @@ type ServerConfig struct {
 	MaxEnvelopeJSONArrayElements int   `yaml:"max_envelope_json_array_elements"`
 	MaxEnvelopeJSONDepth         int   `yaml:"max_envelope_json_depth"`
 	MaxAttachmentsTotalBytes     int64 `yaml:"max_attachments_total_bytes"`
+
+	// IngestIngress configures optional instance-wide pre-decode request and
+	// wire-byte budgets along with trusted reverse-proxy CIDRs/IPs.
+	IngestIngress IngestIngressConfig `yaml:"ingest_ingress"`
 }
 
 // StorageConfig configures SQLite partitioning, retention, and optional S3 archival.
@@ -450,16 +454,17 @@ func (r RateLimitConfig) Configured() bool {
 
 // ProjectConfig defines one Sentry project accepted by Observe.
 type ProjectConfig struct {
-	ID             string          `yaml:"id"`
-	Slug           string          `yaml:"slug"`
-	System         bool            `yaml:"-"`
-	PublicKeys     []string        `yaml:"public_keys"`
-	PublicKeysEnv  []string        `yaml:"public_keys_env"`
-	UploadKeys     []string        `yaml:"upload_keys"`
-	UploadKeysEnv  []string        `yaml:"upload_keys_env"`
-	StripIP        *bool           `yaml:"strip_ip"`
-	AllowedOrigins []string        `yaml:"allowed_origins"`
-	RateLimits     RateLimitConfig `yaml:"rate_limits"`
+	ID             string                     `yaml:"id"`
+	Slug           string                     `yaml:"slug"`
+	System         bool                       `yaml:"-"`
+	PublicKeys     []string                   `yaml:"public_keys"`
+	PublicKeysEnv  []string                   `yaml:"public_keys_env"`
+	UploadKeys     []string                   `yaml:"upload_keys"`
+	UploadKeysEnv  []string                   `yaml:"upload_keys_env"`
+	StripIP        *bool                      `yaml:"strip_ip"`
+	AllowedOrigins []string                   `yaml:"allowed_origins"`
+	RateLimits     RateLimitConfig            `yaml:"rate_limits"`
+	IngressLimits  ProjectIngressLimitsConfig `yaml:"ingress_limits"`
 
 	unresolvedUploadKeyEnvs []string
 }
@@ -1223,6 +1228,10 @@ func (c *Config) Validate() error {
 	}
 
 	if err := ValidateAlertRules(c.Alerts.Rules, validNotifierNames, "", false); err != nil {
+		errs = append(errs, err)
+	}
+
+	if _, err := c.BuildIngressPolicy(); err != nil {
 		errs = append(errs, err)
 	}
 
