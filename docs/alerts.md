@@ -375,6 +375,39 @@ rules:
     repeat_interval: 30m
     notify_resolved: true
     notify: infra-critical
+
+  # 9. Observe self-telemetry: alert when ingest rejects traffic by project and reason.
+  - id: observe-ingest-project-rejections
+    type: metric_threshold
+    severity: warning
+    project: observe
+    metric: observe.ingest.project_rejections
+    agg: sum
+    window: 5m
+    group_by:
+      - project_id
+      - reason
+    op: ">"
+    threshold: 0
+    for: 5m
+    repeat_interval: 30m
+    notify_resolved: true
+    notify: infra-critical
+
+  # 10. Observe self-telemetry: alert when storage disk budget shedding activates.
+  - id: observe-storage-disk-budget-shedding
+    type: metric_threshold
+    severity: critical
+    project: observe
+    metric: observe.storage.disk_budget_shedding
+    agg: max
+    window: 5m
+    op: ">="
+    threshold: 1
+    for: 1m
+    repeat_interval: 30m
+    notify_resolved: true
+    notify: infra-critical
 ```
 <!-- example-alerts-yaml:end -->
 
@@ -422,7 +455,7 @@ observe alerts validate --file configs/alerts.example.yaml
 ```
 
 ```text
-Valid rule set "game-server" (8 rules) in configs/alerts.example.yaml
+Valid rule set "game-server" (10 rules) in configs/alerts.example.yaml
 ```
 
 #### Example: initial `--dry-run`
@@ -441,8 +474,10 @@ created  high-error-rate
 created  new-unhandled-exception
 created  observe-alert-notifier-failed
 created  observe-archive-sync-failed
+created  observe-ingest-project-rejections
 created  observe-ingest-queue-high
 created  observe-sdk-ratelimit-backoff
+created  observe-storage-disk-budget-shedding
 created  silent-node-1
 created  tick-overrun-p99
 ```

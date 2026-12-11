@@ -19,17 +19,7 @@ import (
 	"github.com/cafecito-games/observe/server/internal/config"
 )
 
-const (
-	rejectReasonIngressInstanceRequests = "ingress_instance_requests"
-	rejectReasonIngressInstanceBytes    = "ingress_instance_bytes"
-	rejectReasonIngressProjectRequests  = "ingress_project_requests"
-	rejectReasonIngressProjectBytes     = "ingress_project_bytes"
-	rejectReasonIngressSourceRequests   = "ingress_source_requests"
-	rejectReasonIngressSourceBytes      = "ingress_source_bytes"
-	rejectReasonIngressSourceTableFull  = "ingress_source_table_full"
-
-	maxSourceTableFullRetrySeconds = 60
-)
+const maxSourceTableFullRetrySeconds = 60
 
 // ingressDecision describes the admission outcome for a pre-decode ingress
 // request or streaming wire-byte charge.
@@ -58,7 +48,8 @@ func (d ingressDecision) message() string {
 // ingressLimitError is returned by ingressMeteredReader when streaming wire
 // bytes exhaust an active pre-decode byte budget.
 type ingressLimitError struct {
-	decision ingressDecision
+	decision  ingressDecision
+	bytesRead int64
 }
 
 func (e *ingressLimitError) Error() string {
@@ -634,7 +625,8 @@ func (r *ingressMeteredReader) Read(p []byte) (int, error) {
 		n, err := r.body.Read(probe[:])
 		if n > 0 {
 			if decision := r.attempt.chargeWireBytes(int64(n)); !decision.allowed {
-				r.limitErr = &ingressLimitError{decision: decision}
+				r.bytesRead += int64(n)
+				r.limitErr = &ingressLimitError{decision: decision, bytesRead: r.bytesRead}
 				return 0, r.limitErr
 			}
 			r.bytesRead += int64(n)
@@ -1169,9 +1161,9 @@ func WithIngressClock(clock func() time.Time) Option {
 	}
 }
 
-func (s *Server) writeIngressRejection(w http.ResponseWriter, decision ingressDecision) {
+func (s *Server) writeIngressRejection(w http.ResponseWriter, projectID string, rejectedBytes int64, decision ingressDecision) {
 	s.droppedOnBackpressure.Add(1)
-	s.rejectEnvelope(decision.reason)
+	s.recordIngestRejection(projectID, decision.reason, rejectedBytes)
 	retry := max(decision.retryAfter, 1)
 	w.Header().Set("Retry-After", strconv.Itoa(retry))
 	w.Header().Set("X-Sentry-Rate-Limits", decision.sentryHeader())

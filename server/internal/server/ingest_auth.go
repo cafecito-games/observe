@@ -648,11 +648,11 @@ func forbiddenIngestError(message, logReason string) *ingestAuthError {
 	}
 }
 
-func (s *Server) writeIngestAuthError(w http.ResponseWriter, projectID string, mode config.IngestPolicyMode, authErr *ingestAuthError) {
+func (s *Server) writeIngestAuthError(w http.ResponseWriter, projectID string, mode config.IngestPolicyMode, rejectedBytes int64, authErr *ingestAuthError) {
 	if authErr == nil {
 		return
 	}
-	s.rejectEnvelope(authErr.rejectReason)
+	s.recordIngestRejection(projectID, authErr.rejectReason, rejectedBytes)
 	// Never log credentials, headers, query parameters, or client IP addresses.
 	if s.logger != nil {
 		s.logger.Debug(

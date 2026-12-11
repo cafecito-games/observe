@@ -502,6 +502,25 @@ type SDKDiscardCount struct {
 	Quantity  int64  `json:"quantity"`
 }
 
+// ProjectRejectionCount breaks down rejected ingest requests by configured
+// project ID (or "unknown") and canonical rejection reason (or "other").
+type ProjectRejectionCount struct {
+	ProjectID string `json:"project_id"`
+	Reason    string `json:"reason"`
+	Count     int64  `json:"count"`
+	Bytes     int64  `json:"bytes,omitempty"`
+}
+
+// IngestSaturationStats reports normalized utilization ratios and active
+// shedding state for Observe's ingest and storage budgets.
+type IngestSaturationStats struct {
+	InflightUtilization    float64  `json:"inflight_utilization"`
+	QueuedBytesUtilization float64  `json:"queued_bytes_utilization"`
+	QueueDepthUtilization  float64  `json:"queue_depth_utilization"`
+	DiskBudgetUtilization  *float64 `json:"disk_budget_utilization,omitempty"`
+	DiskBudgetShedding     *bool    `json:"disk_budget_shedding,omitempty"`
+}
+
 // ServerStats exposes Observe self-observability telemetry.
 type ServerStats struct {
 	UptimeSeconds      int64 `json:"uptime_seconds"`
@@ -538,6 +557,15 @@ type ServerStats struct {
 	// IngestRejections counts rejected ingest requests by reason, so a
 	// saturated server can be told apart from a misconfigured one.
 	IngestRejections map[string]int64 `json:"ingest_rejections,omitempty"`
+
+	// IngestProjectRejections breaks rejected ingest requests down by
+	// configured project ID ("unknown" fallback) and canonical reason
+	// ("other" fallback), including known rejected bytes when available.
+	IngestProjectRejections []ProjectRejectionCount `json:"ingest_project_rejections,omitempty"`
+
+	// IngestSaturation reports normalized utilization ratios for ingest and
+	// storage budgets so operators can spot pressure before or during shedding.
+	IngestSaturation *IngestSaturationStats `json:"ingest_saturation,omitempty"`
 
 	SeriesCount    int             `json:"series_count"`
 	TotalDiskBytes int64           `json:"total_disk_bytes"`
