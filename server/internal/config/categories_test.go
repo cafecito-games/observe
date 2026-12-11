@@ -380,6 +380,20 @@ server:
 		assert.Nil(t, cfg)
 		assert.Contains(t, err.Error(), "projects[0]: allowed_categories")
 		assert.Contains(t, err.Error(), "not null")
+
+		cfg, err = Parse([]byte(`
+server:
+  query_token: test-token
+projects:
+  - id: "1"
+    slug: merge-tagged-null
+    public_keys: ["k1"]
+    !!merge allowed_categories: null
+`), nil)
+		require.Error(t, err)
+		assert.Nil(t, cfg)
+		assert.Contains(t, err.Error(), "projects[0]: allowed_categories")
+		assert.Contains(t, err.Error(), "not null")
 	})
 }
 

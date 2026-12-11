@@ -245,7 +245,7 @@ func lookupYAMLMappingValue(mapping *yaml.Node, key string, visited map[*yaml.No
 		if kNode == nil || kNode.Kind != yaml.ScalarNode {
 			continue
 		}
-		if kNode.ShortTag() == "!!merge" {
+		if kNode.Value == "<<" && kNode.ShortTag() == "!!merge" {
 			merges = append(merges, vNode)
 			continue
 		}
