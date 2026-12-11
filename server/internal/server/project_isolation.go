@@ -27,6 +27,11 @@ type projectUsageProvider interface {
 	ProjectRetainedBytes(projectID string) (int64, error)
 }
 
+type projectQuotaStateStore interface {
+	LoadProjectQuotaShedding() (map[string]bool, error)
+	SetProjectQuotaShedding(projectID string, shedding bool) error
+}
+
 type projectIsolationPolicy struct {
 	projectID               string
 	maxQueuedBytes          int64
@@ -68,15 +73,34 @@ type projectIsolationSnapshot struct {
 }
 
 // projectIsolationReservation holds an active claim against a single project's
-// queue budget and/or retained storage quota. Its release method is idempotent
-// and safe to invoke from any exit path (enqueue failure, failed storage write,
-// successful flush, or shutdown drain).
+// queue budget and/or retained storage quota. releaseStorage releases partial
+// storage claims as individual batches or metric days commit, while release is
+// idempotent and releases the queue claim plus any remaining storage claim on
+// every exit path (enqueue failure, failed write, flush completion, or
+// shutdown drain).
 type projectIsolationReservation struct {
 	state        *projectIsolationState
 	queueBytes   int64
 	envelopes    int
 	storageBytes int64
 	once         sync.Once
+}
+
+func (r *projectIsolationReservation) releaseStorage(bytes int64) {
+	if r == nil || r.state == nil || bytes <= 0 {
+		return
+	}
+	state := r.state
+	state.mu.Lock()
+	if r.storageBytes > 0 {
+		release := min(bytes, r.storageBytes)
+		r.storageBytes -= release
+		state.pendingStorageBytes -= release
+		if state.pendingStorageBytes < 0 {
+			state.pendingStorageBytes = 0
+		}
+	}
+	state.mu.Unlock()
 }
 
 func (r *projectIsolationReservation) release() {
@@ -94,9 +118,12 @@ func (r *projectIsolationReservation) release() {
 		if state.outstandingEnvelopes < 0 {
 			state.outstandingEnvelopes = 0
 		}
-		state.pendingStorageBytes -= r.storageBytes
-		if state.pendingStorageBytes < 0 {
-			state.pendingStorageBytes = 0
+		if r.storageBytes > 0 {
+			state.pendingStorageBytes -= r.storageBytes
+			r.storageBytes = 0
+			if state.pendingStorageBytes < 0 {
+				state.pendingStorageBytes = 0
+			}
 		}
 		state.mu.Unlock()
 	})
@@ -106,9 +133,10 @@ func (r *projectIsolationReservation) release() {
 // storage quotas using one validated policy per project. Unconfigured projects
 // are absent from projects and incur zero locking overhead.
 type projectIsolationManager struct {
-	projects map[string]*projectIsolationState
-	usage    projectUsageProvider
-	logger   *slog.Logger
+	projects   map[string]*projectIsolationState
+	usage      projectUsageProvider
+	stateStore projectQuotaStateStore
+	logger     *slog.Logger
 }
 
 func newProjectIsolationManager(
@@ -130,7 +158,16 @@ func newProjectIsolationManager(
 		logger = slog.Default()
 	}
 
+	var (
+		stateStore   projectQuotaStateStore
+		persistedMap map[string]bool
+	)
+	if candidate, ok := usage.(projectQuotaStateStore); ok {
+		stateStore = candidate
+	}
+
 	projects := make(map[string]*projectIsolationState)
+	hasAnyStorageQuota := false
 	for _, project := range cfg.Projects {
 		if project.System {
 			continue
@@ -145,13 +182,30 @@ func newProjectIsolationManager(
 		if !policy.configured() {
 			continue
 		}
+		if policy.hasStorageQuota() {
+			hasAnyStorageQuota = true
+		}
 		projects[project.ID] = &projectIsolationState{policy: policy}
 	}
 
+	if hasAnyStorageQuota && stateStore != nil {
+		loaded, err := stateStore.LoadProjectQuotaShedding()
+		if err != nil {
+			return nil, err
+		}
+		persistedMap = loaded
+		for projectID, state := range projects {
+			if state.policy.hasStorageQuota() && persistedMap[projectID] {
+				state.sheddingStorage = true
+			}
+		}
+	}
+
 	return &projectIsolationManager{
-		projects: projects,
-		usage:    usage,
-		logger:   logger,
+		projects:   projects,
+		usage:      usage,
+		stateStore: stateStore,
+		logger:     logger,
 	}, nil
 }
 
@@ -333,6 +387,15 @@ func (s *projectIsolationState) observeCommittedLocked(committedBytes int64) (sh
 }
 
 func (m *projectIsolationManager) logStorageTransition(policy projectIsolationPolicy, retainedBytes int64, shedding bool) {
+	if m.stateStore != nil {
+		if err := m.stateStore.SetProjectQuotaShedding(policy.projectID, shedding); err != nil && m.logger != nil {
+			m.logger.Warn("failed to persist project storage quota shedding state",
+				"project_id", policy.projectID,
+				"shedding", shedding,
+				"error", err,
+			)
+		}
+	}
 	if m.logger == nil {
 		return
 	}

@@ -816,3 +816,180 @@ func TestProjectIsolationLegacyUnconfiguredBehavior(t *testing.T) {
 	assert.Zero(t, srv.budget.rejectionCounts()[rejectReasonProjectStorageQuota])
 	assert.Zero(t, srv.budget.rejectionCounts()[rejectReasonProjectStorageAccountingUnavailable])
 }
+
+func buildMixedAttachmentAndMetricEnvelope(eventID string, ts time.Time, attachmentBytes int, metricName string) []byte {
+	var buf bytes.Buffer
+	headerJSON, _ := json.Marshal(map[string]any{
+		"event_id": eventID,
+		"sent_at":  ts.UTC().Format(time.RFC3339),
+	})
+	buf.Write(headerJSON)
+	buf.WriteByte('\n')
+
+	payload := bytes.Repeat([]byte("M"), attachmentBytes)
+	attHeaderJSON, _ := json.Marshal(map[string]any{
+		"type":     "attachment",
+		"length":   len(payload),
+		"filename": eventID + ".bin",
+	})
+	buf.Write(attHeaderJSON)
+	buf.WriteByte('\n')
+	buf.Write(payload)
+	buf.WriteByte('\n')
+
+	metricPayload, _ := json.Marshal(map[string]any{
+		"items": []map[string]any{{
+			"timestamp": float64(ts.UTC().Unix()),
+			"name":      metricName,
+			"type":      "counter",
+			"value":     1.0,
+		}},
+	})
+	metricHeaderJSON, _ := json.Marshal(map[string]any{
+		"type":       "trace_metric",
+		"item_count": 1,
+		"length":     len(metricPayload),
+	})
+	buf.Write(metricHeaderJSON)
+	buf.WriteByte('\n')
+	buf.Write(metricPayload)
+	buf.WriteByte('\n')
+	return buf.Bytes()
+}
+
+func TestProjectIsolationMixedEnvelopeReleasesBatchStorageWithoutDoubleCounting(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	cfg := newTestConfig(t, config.ProjectConfig{
+		ID:         "1",
+		Slug:       "public-web",
+		PublicKeys: []string{"key-1"},
+		QueueBudget: config.ProjectQueueBudgetConfig{
+			MaxQueuedBytes:          64 << 10,
+			MaxOutstandingEnvelopes: 4,
+		},
+		StorageQuota: config.ProjectStorageQuotaConfig{
+			MaxRetainedBytes:    10000,
+			ResumeRetainedBytes: 5000,
+		},
+	})
+	// Fast writeBatch flush commits the attachment well before the 2s metric flush period.
+	cfg.Storage.FlushInterval = 25 * time.Millisecond
+	srv, store := startTestServer(t, cfg)
+	handler := srv.ingestHandler()
+
+	now := time.Now().UTC()
+	rec := postProjectEnvelope(t, handler, "1", "key-1", buildMixedAttachmentAndMetricEnvelope("mixed-1", now, 6000, "web.mixed_counter"))
+	require.Equal(t, http.StatusOK, rec.Code)
+
+	// Wait until the 6000-byte attachment commits via writeBatch while the
+	// 64-byte counter metric is still pending in metric accumulators.
+	require.Eventually(t, func() bool {
+		committed, err := store.ProjectRetainedBytes("1")
+		if err != nil || committed < 6000 {
+			return false
+		}
+		snap, ok := srv.projectIsolation.snapshot("1")
+		return ok && snap.PendingStorageBytes < 6000
+	}, 2*time.Second, 15*time.Millisecond, "committed batch storage must be released from pendingStorageBytes before metric flush")
+
+	snap, ok := srv.projectIsolation.snapshot("1")
+	require.True(t, ok)
+	assert.LessOrEqual(t, snap.PendingStorageBytes, int64(64), "only the pending metric storage bytes should remain reserved")
+
+	// A 1000-byte attachment must be admitted (6000 committed + <=64 pending + 1000 <= 10000).
+	rec = postProjectEnvelope(t, handler, "1", "key-1", buildTimestampedAttachmentEnvelope("mixed-followup", now, 1000))
+	assert.Equal(t, http.StatusOK, rec.Code, "committed attachment bytes must not be double-counted against pending storage")
+
+	require.NoError(t, srv.Flush(ctx))
+	snap, _ = srv.projectIsolation.snapshot("1")
+	assert.Zero(t, snap.PendingStorageBytes)
+	assert.Zero(t, snap.OutstandingEnvelopes)
+	assert.Zero(t, snap.QueuedBytes)
+
+	committed, err := store.ProjectRetainedBytes("1")
+	require.NoError(t, err)
+	assert.Equal(t, int64(7064), committed)
+}
+
+func TestProjectIsolationRestartPreservesHysteresisInBand(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	dataDir := t.TempDir()
+	makeCfg := func() *config.Config {
+		cfg := newTestConfig(t, config.ProjectConfig{
+			ID:         "1",
+			Slug:       "public-web",
+			PublicKeys: []string{"key-1"},
+			StorageQuota: config.ProjectStorageQuotaConfig{
+				MaxRetainedBytes:    10000,
+				ResumeRetainedBytes: 5000,
+			},
+		})
+		cfg.Storage.DataDir = dataDir
+		return cfg
+	}
+
+	// Instance 1: exceed max_retained_bytes (10000), enter shedding, then delete
+	// logs so retained bytes land inside the hysteresis band [5000, 10000).
+	cfg1 := makeCfg()
+	store1, err := storage.Open(cfg1.Storage, cfg1.Projects)
+	require.NoError(t, err)
+	srv1, err := New(cfg1, store1)
+	require.NoError(t, err)
+	require.NoError(t, srv1.Start(ctx))
+
+	now := time.Now().UTC()
+	require.NoError(t, store1.Ingest(ctx, &model.DecodedEnvelope{
+		ProjectID: "1",
+		SentAt:    now,
+		Attachments: []model.AttachmentInput{{
+			EventID:   "keep-att",
+			ProjectID: "1",
+			Timestamp: now,
+			Filename:  "keep.bin",
+			Data:      bytes.Repeat([]byte("K"), 8000),
+		}},
+		Logs: []model.LogRecord{{
+			ProjectID: "1",
+			Timestamp: now,
+			Level:     "info",
+			Service:   "trim-me",
+			Body:      string(bytes.Repeat([]byte("X"), 2200)),
+		}},
+	}))
+	require.NoError(t, store1.Flush(ctx))
+
+	// Shedding is active at >= 10000 bytes.
+	rec := postProjectEnvelope(t, srv1.ingestHandler(), "1", "key-1", buildSimpleEventEnvelope("inband-before", "", "shed"))
+	require.Equal(t, http.StatusTooManyRequests, rec.Code)
+
+	// Delete logs -> usage drops to 8000 (inside [5000, 10000)). Must stay shedding.
+	_, err = store1.DeleteLogs(ctx, model.LogDeleteFilter{Project: "1", Service: "trim-me"})
+	require.NoError(t, err)
+	inBand, err := store1.ProjectRetainedBytes("1")
+	require.NoError(t, err)
+	require.Equal(t, int64(8000), inBand)
+
+	require.NoError(t, srv1.Shutdown(ctx))
+	require.NoError(t, store1.Close())
+
+	// Instance 2 after restart: hysteresis shedding MUST be preserved at 8000 bytes.
+	cfg2 := makeCfg()
+	store2, err := storage.Open(cfg2.Storage, cfg2.Projects)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = store2.Close() })
+	srv2, err := New(cfg2, store2)
+	require.NoError(t, err)
+	require.NoError(t, srv2.Start(ctx))
+	t.Cleanup(func() { _ = srv2.Shutdown(context.Background()) })
+
+	snap, ok := srv2.projectIsolation.snapshot("1")
+	require.True(t, ok)
+	assert.True(t, snap.SheddingStorage, "restart must preserve shedding state while usage remains >= resume_retained_bytes")
+
+	rec = postProjectEnvelope(t, srv2.ingestHandler(), "1", "key-1", buildTimestampedAttachmentEnvelope("inband-after-restart", now, 1000))
+	assert.Equal(t, http.StatusTooManyRequests, rec.Code, "project must remain shed after restart until retained usage drops below resume_retained_bytes")
+}

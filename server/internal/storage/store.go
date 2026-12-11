@@ -85,9 +85,9 @@ type ingestRequest struct {
 	// envelope into a write batch.
 	approxBytes int64
 
-	// onComplete, when non-nil, is invoked once the writer has attempted to
-	// persist this envelope (on commit, failure, or shutdown drain).
-	onComplete func()
+	// callbacks receives partial storage release notifications and final
+	// completion once the writer finishes persisting or draining the envelope.
+	callbacks IngestCallbacks
 }
 
 type flushRequest struct {

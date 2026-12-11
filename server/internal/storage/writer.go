@@ -79,6 +79,17 @@ func decompressPayload(compressed []byte) ([]byte, error) {
 	return decoder.DecodeAll(compressed, nil)
 }
 
+// IngestCallbacks receives lifecycle notifications for one enqueued envelope.
+// OnStorageRelease releases partial pending storage reservations as soon as a
+// write batch or metric day flushes, preventing mixed envelopes from
+// double-counting committed bytes while other parts remain pending. OnComplete
+// runs once every part of the envelope finishes persisting or draining to
+// release the queue reservation and any remaining storage reservation.
+type IngestCallbacks struct {
+	OnStorageRelease func(bytes int64)
+	OnComplete       func()
+}
+
 type envelopeCompletion struct {
 	remaining int
 	fn        func()
@@ -96,6 +107,19 @@ func (c *envelopeCompletion) done() {
 	}
 }
 
+type storagePartCompletion struct {
+	comp             *envelopeCompletion
+	onStorageRelease func(bytes int64)
+	storageBytes     int64
+}
+
+func (p storagePartCompletion) finish() {
+	if p.onStorageRelease != nil && p.storageBytes > 0 {
+		p.onStorageRelease(p.storageBytes)
+	}
+	p.comp.done()
+}
+
 type writeBatch struct {
 	logs         []model.LogRecord
 	events       []model.EventRecord
@@ -111,16 +135,16 @@ type writeBatch struct {
 	// while the batch still owns every byte of the last.
 	retainedBytes int64
 
-	completions []*envelopeCompletion
+	completions []storagePartCompletion
 }
 
 // completeAll notifies every envelope completion attached to this batch and
 // clears the slice. Called after flushWriteBatch completes (on commit or error)
 // so reservations never leak on failed writes.
 func (b *writeBatch) completeAll() {
-	for index, comp := range b.completions {
-		comp.done()
-		b.completions[index] = nil
+	for index, part := range b.completions {
+		part.finish()
+		b.completions[index] = storagePartCompletion{}
 	}
 	b.completions = b.completions[:0]
 }
@@ -149,7 +173,7 @@ func (b *writeBatch) reset() {
 // Ingest enqueues a decoded Sentry envelope for asynchronous batched persistence
 // and immediately fans out any log records to live tail subscribers.
 func (s *Store) Ingest(ctx context.Context, env *model.DecodedEnvelope) error {
-	return s.IngestWithCallback(ctx, env, nil)
+	return s.IngestWithCallbacks(ctx, env, IngestCallbacks{})
 }
 
 // IngestWithCallback enqueues a decoded Sentry envelope for asynchronous
@@ -158,9 +182,17 @@ func (s *Store) Ingest(ctx context.Context, env *model.DecodedEnvelope) error {
 // When IngestWithCallback returns a non-nil error, onComplete is not invoked
 // and remains the caller's responsibility.
 func (s *Store) IngestWithCallback(ctx context.Context, env *model.DecodedEnvelope, onComplete func()) error {
+	return s.IngestWithCallbacks(ctx, env, IngestCallbacks{OnComplete: onComplete})
+}
+
+// IngestWithCallbacks enqueues a decoded Sentry envelope for asynchronous
+// batched persistence with partial storage release and final completion hooks.
+// When IngestWithCallbacks returns a non-nil error, neither callback is invoked
+// and cleanup remains the caller's responsibility.
+func (s *Store) IngestWithCallbacks(ctx context.Context, env *model.DecodedEnvelope, callbacks IngestCallbacks) error {
 	if env == nil {
-		if onComplete != nil {
-			onComplete()
+		if callbacks.OnComplete != nil {
+			callbacks.OnComplete()
 		}
 		return nil
 	}
@@ -213,7 +245,7 @@ func (s *Store) IngestWithCallback(ctx context.Context, env *model.DecodedEnvelo
 	}
 
 	select {
-	case s.ingestCh <- ingestRequest{envelope: normalized, approxBytes: approxBytes, onComplete: onComplete}:
+	case s.ingestCh <- ingestRequest{envelope: normalized, approxBytes: approxBytes, callbacks: callbacks}:
 		if !normalized.SelfTelemetry {
 			s.envelopesAccepted.Add(1)
 		}
@@ -296,7 +328,7 @@ func (s *Store) writerLoop() {
 
 	batch := &writeBatch{}
 	accumulators := make(map[metricBucketKey]*metricAccumulator)
-	metricCompletionsByDay := make(map[string][]*envelopeCompletion)
+	metricCompletionsByDay := make(map[string][]storagePartCompletion)
 
 	batchTicker := time.NewTicker(s.cfg.FlushInterval)
 	defer batchTicker.Stop()
@@ -331,10 +363,10 @@ func (s *Store) writerLoop() {
 	}
 
 	completeAllRemainingMetrics := func() {
-		for day, comps := range metricCompletionsByDay {
-			for index, comp := range comps {
-				comp.done()
-				comps[index] = nil
+		for day, parts := range metricCompletionsByDay {
+			for index, part := range parts {
+				part.finish()
+				parts[index] = storagePartCompletion{}
 			}
 			delete(metricCompletionsByDay, day)
 		}
@@ -345,31 +377,48 @@ func (s *Store) writerLoop() {
 			// Nothing was folded, so nothing is retained and the charge is
 			// released immediately rather than waiting for a flush.
 			s.ingestGate.release(req.approxBytes)
-			if req.onComplete != nil {
-				req.onComplete()
+			if req.callbacks.OnComplete != nil {
+				req.callbacks.OnComplete()
 			}
 			return
 		}
 		batchItemsBefore := batch.itemCount()
-		metricDays := s.foldEnvelope(req.envelope, batch, accumulators)
+		metricBytesByDay, droppedMetricBytes := s.foldEnvelope(req.envelope, batch, accumulators)
 		batch.retainedBytes += req.approxBytes
 
-		if req.onComplete != nil {
+		if req.callbacks.OnComplete != nil || req.callbacks.OnStorageRelease != nil {
+			if req.callbacks.OnStorageRelease != nil && droppedMetricBytes > 0 {
+				req.callbacks.OnStorageRelease(droppedMetricBytes)
+			}
 			batchAdded := batch.itemCount() > batchItemsBefore
-			remaining := len(metricDays)
+			remaining := len(metricBytesByDay)
 			if batchAdded {
 				remaining++
 			}
 			if remaining == 0 {
-				req.onComplete()
+				if req.callbacks.OnComplete != nil {
+					req.callbacks.OnComplete()
+				}
 				return
 			}
-			comp := &envelopeCompletion{remaining: remaining, fn: req.onComplete}
+			comp := &envelopeCompletion{remaining: remaining, fn: req.callbacks.OnComplete}
 			if batchAdded {
-				batch.completions = append(batch.completions, comp)
+				var batchStorageBytes int64
+				if req.callbacks.OnStorageRelease != nil {
+					batchStorageBytes = EstimateEnvelopeBatchRetainedBytes(req.envelope)
+				}
+				batch.completions = append(batch.completions, storagePartCompletion{
+					comp:             comp,
+					onStorageRelease: req.callbacks.OnStorageRelease,
+					storageBytes:     batchStorageBytes,
+				})
 			}
-			for day := range metricDays {
-				metricCompletionsByDay[day] = append(metricCompletionsByDay[day], comp)
+			for day, dayBytes := range metricBytesByDay {
+				metricCompletionsByDay[day] = append(metricCompletionsByDay[day], storagePartCompletion{
+					comp:             comp,
+					onStorageRelease: req.callbacks.OnStorageRelease,
+					storageBytes:     dayBytes,
+				})
 			}
 		}
 	}
@@ -432,9 +481,12 @@ func (s *Store) writerLoop() {
 	}
 }
 
-func (s *Store) foldEnvelope(env *model.DecodedEnvelope, batch *writeBatch, accumulators map[metricBucketKey]*metricAccumulator) map[string]struct{} {
+func (s *Store) foldEnvelope(env *model.DecodedEnvelope, batch *writeBatch, accumulators map[metricBucketKey]*metricAccumulator) (map[string]int64, int64) {
 	defaultTS := fallbackTimestamp(env.SentAt)
-	var metricDays map[string]struct{}
+	var (
+		metricBytesByDay   map[string]int64
+		droppedMetricBytes int64
+	)
 
 	if env.UnknownItems > 0 {
 		s.unknownItems.Add(int64(env.UnknownItems))
@@ -466,6 +518,7 @@ func (s *Store) foldEnvelope(env *model.DecodedEnvelope, batch *writeBatch, accu
 		if sample.Type == "" {
 			sample.Type = model.MetricTypeGauge
 		}
+		sampleEstBytes := estimateMetricSampleRetainedBytes(sample)
 		// Over-budget series (above MaxSeriesPerProject) are skipped and counted
 		// in droppedOnBackpress rather than erroring; self-telemetry shares the
 		// standard per-project cap (50,000 by default) so an over-budget series
@@ -473,6 +526,7 @@ func (s *Store) foldEnvelope(env *model.DecodedEnvelope, batch *writeBatch, accu
 		seriesID, allowed, err := s.resolveOrCreateSeries(sample)
 		if err != nil || !allowed {
 			s.droppedOnBackpress.Add(1)
+			droppedMetricBytes += sampleEstBytes
 			continue
 		}
 		bucketTS := (sample.Timestamp.UTC().Unix() / 10) * 10
@@ -513,10 +567,10 @@ func (s *Store) foldEnvelope(env *model.DecodedEnvelope, batch *writeBatch, accu
 				acc.sketch.Add(sample.Value)
 			}
 		}
-		if metricDays == nil {
-			metricDays = make(map[string]struct{}, 1)
+		if metricBytesByDay == nil {
+			metricBytesByDay = make(map[string]int64, 1)
 		}
-		metricDays[acc.day] = struct{}{}
+		metricBytesByDay[acc.day] += sampleEstBytes
 		if !env.SelfTelemetry {
 			s.metricsIngested.Add(1)
 		}
@@ -599,7 +653,7 @@ func (s *Store) foldEnvelope(env *model.DecodedEnvelope, batch *writeBatch, accu
 		}
 		batch.sessions = append(batch.sessions, session)
 	}
-	return metricDays
+	return metricBytesByDay, droppedMetricBytes
 }
 
 func (s *Store) resolveOrCreateSeries(sample model.MetricSample) (int64, bool, error) {
@@ -767,13 +821,13 @@ func stringifyAttrValue(val any) string {
 
 func (s *Store) flushMetricAccumulators(
 	accumulators map[metricBucketKey]*metricAccumulator,
-	completionsByDay map[string][]*envelopeCompletion,
+	completionsByDay map[string][]storagePartCompletion,
 ) error {
 	if len(accumulators) == 0 {
-		for day, comps := range completionsByDay {
-			for index, comp := range comps {
-				comp.done()
-				comps[index] = nil
+		for day, parts := range completionsByDay {
+			for index, part := range parts {
+				part.finish()
+				parts[index] = storagePartCompletion{}
 			}
 			delete(completionsByDay, day)
 		}
@@ -922,10 +976,10 @@ func (s *Store) flushMetricAccumulators(
 		for _, item := range buckets {
 			delete(accumulators, item.key)
 		}
-		if comps, ok := completionsByDay[day]; ok {
-			for index, comp := range comps {
-				comp.done()
-				comps[index] = nil
+		if parts, ok := completionsByDay[day]; ok {
+			for index, part := range parts {
+				part.finish()
+				parts[index] = storagePartCompletion{}
 			}
 			delete(completionsByDay, day)
 		}

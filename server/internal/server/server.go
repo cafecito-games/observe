@@ -262,6 +262,7 @@ func New(cfg *config.Config, store *storage.Store, opts ...Option) (*Server, err
 	if srv.projectIsolation != nil {
 		srv.projectIsolation.logger = srv.logger
 		store.SetProjectUsageObserver(srv.projectIsolation.ObserveCommitted)
+		srv.refreshProjectStorageQuotas()
 	}
 
 	if srv.symbolicator == nil {
@@ -642,14 +643,17 @@ func (s *Server) ingestWorkerLoop() {
 	defer s.workerWG.Done()
 	for queued := range s.ingestQueue {
 		s.symbolicator.EnrichEnvelope(context.Background(), queued.envelope)
-		var onComplete func()
+		var callbacks storage.IngestCallbacks
 		if queued.isolationReservation != nil {
-			onComplete = queued.isolationReservation.release
+			callbacks = storage.IngestCallbacks{
+				OnStorageRelease: queued.isolationReservation.releaseStorage,
+				OnComplete:       queued.isolationReservation.release,
+			}
 		}
-		if err := s.store.IngestWithCallback(context.Background(), queued.envelope, onComplete); err != nil {
+		if err := s.store.IngestWithCallbacks(context.Background(), queued.envelope, callbacks); err != nil {
 			s.logger.Error("failed to ingest envelope into storage", "project_id", queued.envelope.ProjectID, "error", err)
-			if onComplete != nil {
-				onComplete()
+			if callbacks.OnComplete != nil {
+				callbacks.OnComplete()
 			}
 		}
 		// Released on success and on failure alike: storage either owns the

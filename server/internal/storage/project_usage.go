@@ -275,6 +275,20 @@ func EstimateEnvelopeRetainedBytes(env *model.DecodedEnvelope) int64 {
 	if env == nil {
 		return 0
 	}
+	total := EstimateEnvelopeBatchRetainedBytes(env)
+	for _, sample := range env.Metrics {
+		total += estimateMetricSampleRetainedBytes(sample)
+	}
+	return total
+}
+
+// EstimateEnvelopeBatchRetainedBytes returns the estimated retained logical
+// bytes for the non-metric items in env (logs, events, attachments, feedback,
+// transactions, and sessions) that flush via writeBatch.
+func EstimateEnvelopeBatchRetainedBytes(env *model.DecodedEnvelope) int64 {
+	if env == nil {
+		return 0
+	}
 	var total int64
 	for _, rec := range env.Logs {
 		attrsJSON := "{}"
@@ -325,11 +339,13 @@ func EstimateEnvelopeRetainedBytes(env *model.DecodedEnvelope) int64 {
 	for range env.Sessions {
 		total += sessionRollupRowFixedBytes
 	}
-	for _, sample := range env.Metrics {
-		total += metricBucketRowFixedBytes
-		if sample.Type == model.MetricTypeDistribution {
-			total += approxMetricSketchBytes
-		}
+	return total
+}
+
+func estimateMetricSampleRetainedBytes(sample model.MetricSample) int64 {
+	total := int64(metricBucketRowFixedBytes)
+	if sample.Type == model.MetricTypeDistribution {
+		total += approxMetricSketchBytes
 	}
 	return total
 }
@@ -394,6 +410,67 @@ func (s *Store) IsProjectUsageUnavailable() bool {
 		return true
 	}
 	return s.projectUsage.isUnavailable()
+}
+
+// LoadProjectQuotaShedding loads persisted per-project storage quota shedding
+// flags from meta.db so established hysteresis survives server restarts.
+func (s *Store) LoadProjectQuotaShedding() (map[string]bool, error) {
+	result := make(map[string]bool)
+	if s == nil || s.archiveMode || s.metaReadDB == nil {
+		return result, nil
+	}
+	rows, err := s.metaReadDB.Query(`SELECT project_id, shedding FROM project_quota_states WHERE shedding != 0`)
+	if err != nil {
+		return nil, fmt.Errorf("load project_quota_states: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var (
+			projectID string
+			shedding  int
+		)
+		if scanErr := rows.Scan(&projectID, &shedding); scanErr != nil {
+			return nil, fmt.Errorf("scan project_quota_states: %w", scanErr)
+		}
+		if projectID != "" && shedding != 0 {
+			result[projectID] = true
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate project_quota_states: %w", err)
+	}
+	return result, nil
+}
+
+// SetProjectQuotaShedding persists a project's storage quota shedding hysteresis
+// flag in meta.db so restarts preserve shedding state while usage remains at or
+// above resume_retained_bytes.
+func (s *Store) SetProjectQuotaShedding(projectID string, shedding bool) error {
+	if s == nil || s.archiveMode || s.readOnly || s.closed.Load() || s.metaWriteDB == nil {
+		return nil
+	}
+	resolved := s.resolveProjectID(projectID)
+	if resolved == "" {
+		return nil
+	}
+	flag := 0
+	if shedding {
+		flag = 1
+	}
+	s.metaWriteMu.Lock()
+	defer s.metaWriteMu.Unlock()
+	if s.closed.Load() {
+		return nil
+	}
+	_, err := s.metaWriteDB.Exec(`
+		INSERT INTO project_quota_states (project_id, shedding)
+		VALUES (?, ?)
+		ON CONFLICT(project_id) DO UPDATE SET shedding = excluded.shedding
+	`, resolved, flag)
+	if err != nil {
+		return fmt.Errorf("persist project_quota_states for %q: %w", resolved, err)
+	}
+	return nil
 }
 
 // ReconcileProjectUsage flushes pending writes and rebuilds per-project
