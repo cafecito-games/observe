@@ -12,13 +12,8 @@ case "${mode}" in
             Package.swift Sources Tests App/Sources
         ;;
     check)
-        failed=0
-        while IFS= read -r -d '' file; do
-            if ! swift format format --configuration .swift-format "${file}" | diff -u "${file}" -; then
-                failed=1
-            fi
-        done < <(find Package.swift Sources Tests App/Sources -type f -name '*.swift' -print0)
-        exit "${failed}"
+        swift format lint --strict --recursive --parallel --configuration .swift-format \
+            Package.swift Sources Tests App/Sources
         ;;
     *)
         printf 'usage: %s [format|check]\n' "$0" >&2

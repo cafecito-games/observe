@@ -683,12 +683,18 @@ tasks:
   # --- iOS (ios/) tasks (macOS only) ---
 
   ios:build:
-    desc: Build all four iOS SwiftPM targets and the ObserveApp Xcode target for iOS Simulator
+    desc: Build ObserveApp, then prepare all four SwiftPM test targets for one iOS Simulator
     dir: '{{.IOS_DIR}}'
     platforms: [darwin]
     cmds:
-      - xcodebuild build-for-testing -scheme Observe-Package -destination 'generic/platform=iOS Simulator' -derivedDataPath '{{.IOS_DERIVED_DATA}}' -skipPackagePluginValidation
-      - xcodebuild build -project App/ObserveApp.xcodeproj -scheme ObserveApp -destination 'generic/platform=iOS Simulator' -derivedDataPath '{{.IOS_DERIVED_DATA}}' -skipPackagePluginValidation
+      - |
+        DESTINATION="${IOS_DESTINATION:-$(./scripts/simulator-destination.sh)}"
+        xcodebuild build -project App/ObserveApp.xcodeproj -scheme ObserveApp \
+          -destination "${DESTINATION}" -derivedDataPath '{{.IOS_DERIVED_DATA}}' \
+          -skipPackagePluginValidation ONLY_ACTIVE_ARCH=YES COMPILER_INDEX_STORE_ENABLE=NO
+        xcodebuild build-for-testing -scheme Observe-Package -enableCodeCoverage NO \
+          -destination "${DESTINATION}" -derivedDataPath '{{.IOS_DERIVED_DATA}}' \
+          -skipPackagePluginValidation ONLY_ACTIVE_ARCH=YES COMPILER_INDEX_STORE_ENABLE=NO
 
   ios:test:
     desc: Run Swift Testing suites for all four iOS targets on an iOS Simulator
@@ -696,8 +702,21 @@ tasks:
     platforms: [darwin]
     cmds:
       - |
-        DESTINATION="$(./scripts/simulator-destination.sh)"
-        xcodebuild test -scheme Observe-Package -destination "${DESTINATION}" -derivedDataPath '{{.IOS_DERIVED_DATA}}' -skipPackagePluginValidation
+        DESTINATION="${IOS_DESTINATION:-$(./scripts/simulator-destination.sh)}"
+        xcodebuild test -scheme Observe-Package -enableCodeCoverage NO \
+          -destination "${DESTINATION}" -derivedDataPath '{{.IOS_DERIVED_DATA}}' \
+          -skipPackagePluginValidation ONLY_ACTIVE_ARCH=YES COMPILER_INDEX_STORE_ENABLE=NO
+
+  ios:test:without-building:
+    desc: Run the iOS Swift Testing suites prepared by ios:build without rebuilding
+    dir: '{{.IOS_DIR}}'
+    platforms: [darwin]
+    cmds:
+      - |
+        DESTINATION="${IOS_DESTINATION:-$(./scripts/simulator-destination.sh)}"
+        xcodebuild test-without-building -scheme Observe-Package -enableCodeCoverage NO \
+          -destination "${DESTINATION}" -derivedDataPath '{{.IOS_DERIVED_DATA}}' \
+          -skipPackagePluginValidation ONLY_ACTIVE_ARCH=YES COMPILER_INDEX_STORE_ENABLE=NO
 
   ios:lint:
     desc: Lint iOS Swift source files with SwiftLint
