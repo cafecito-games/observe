@@ -577,6 +577,10 @@ func TestFeedbackTransactionsTracesSessionsAndMultiDay(t *testing.T) {
 	assert.Len(t, trace.Logs, 1)
 	assert.Len(t, trace.Events, 1)
 
+	missingTrace, err := store.GetTrace(ctx, "00000000000000000000000000000000")
+	require.ErrorIs(t, err, ErrNotFound)
+	assert.Nil(t, missingTrace)
+
 	sessions, err := store.QuerySessions(ctx, model.SessionQuery{
 		Project: "game-client",
 		From:    day1.Add(-time.Hour),

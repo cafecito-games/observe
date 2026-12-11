@@ -611,11 +611,11 @@ func (s *Server) registerQueryHumaOperations(api huma.API) {
 		Method:             http.MethodGet,
 		Path:               "/v1/traces/{trace_id}",
 		Summary:            "Get correlated trace bundle",
-		Description:        "Correlates all transactions, structured logs, and error events sharing trace_id across partitions, ordered chronologically.",
+		Description:        "Correlates all transactions, structured logs, and error events sharing trace_id across partitions, ordered chronologically. Returns 404 when no retained partition holds any transaction, log, or event for trace_id.",
 		Tags:               []string{"Traces"},
 		SkipValidateParams: true,
 		Middlewares:        queryAuth,
-		Errors:             []int{http.StatusBadRequest, http.StatusUnauthorized, http.StatusForbidden},
+		Errors:             []int{http.StatusBadRequest, http.StatusUnauthorized, http.StatusForbidden, http.StatusNotFound},
 	}, s.humaGetTrace)
 
 	huma.Register(api, huma.Operation{
@@ -1296,7 +1296,13 @@ func (s *Server) humaGetTrace(ctx context.Context, input *getTraceInput) (*getTr
 
 	bundle, err := s.store.GetTrace(ctx, traceID)
 	if err != nil {
+		if errors.Is(err, storage.ErrNotFound) {
+			return nil, huma.Error404NotFound("trace not found")
+		}
 		return nil, huma.Error500InternalServerError(err.Error())
+	}
+	if bundle == nil || (len(bundle.Transactions) == 0 && len(bundle.Logs) == 0 && len(bundle.Events) == 0) {
+		return nil, huma.Error404NotFound("trace not found")
 	}
 	if bundle.Transactions == nil {
 		bundle.Transactions = []model.TransactionRecord{}

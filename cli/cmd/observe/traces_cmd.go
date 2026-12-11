@@ -5,7 +5,9 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"net/http"
 	"strconv"
 	"strings"
 	"time"
@@ -151,6 +153,14 @@ func (app *cliApp) newTracesGetCommand() *cobra.Command {
 			return app.withBackend(cmd, func(backend cliBackend) error {
 				bundle, err := backend.GetTrace(cmd.Context(), traceID)
 				if err != nil {
+					var apiErr *client.APIError
+					if errors.As(err, &apiErr) && apiErr.StatusCode == http.StatusNotFound {
+						return &cliError{
+							exitCode: exitCodeFailure,
+							message:  fmt.Sprintf("no such trace %q", traceID),
+							err:      err,
+						}
+					}
 					return runtimeError(err)
 				}
 				if app.jsonOutput {

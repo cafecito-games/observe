@@ -138,6 +138,44 @@ struct TracePaginationAndCacheTests {
         #expect(transport.recordedRequests.count == 8)
     }
 
+    @Test("GET /v1/traces/{trace_id} maps 404 problem responses to ObserveError.notFound without retry or cache")
+    func getTraceNotFoundMapsToObserveErrorNotFoundWithoutRetryOrCache() async {
+        let sleepRecorder = SleepRecorder()
+        let transport = StubClientTransport { _, _, operationID in
+            #expect(operationID == "getTrace")
+            var headers = HTTPFields()
+            headers[.contentType] = "application/problem+json"
+            let response = HTTPResponse(status: .notFound, headerFields: headers)
+            let body = HTTPBody(
+                Data(#"{"title":"Not Found","status":404,"detail":"trace not found"}"#.utf8)
+            )
+            return (response, body)
+        }
+        let client = ObserveClient(
+            baseURL: ObserveTestFixtures.baseURL,
+            bearerToken: "obs_dev_secret",
+            retryPolicy: ObserveRetryPolicy(maxRetries: 3, baseDelay: 0.25, maxDelay: 2.0, jitterFactor: 0),
+            transport: transport,
+            sleep: { duration in sleepRecorder.record(duration) }
+        )
+
+        let missingID = "00000000000000000000000000000000"
+        await #expect(throws: ObserveError.notFound(message: "trace not found")) {
+            _ = try await client.fetchTrace(traceID: missingID)
+        }
+        #expect(transport.attemptCount == 1)
+        #expect(sleepRecorder.recorded.isEmpty)
+
+        let service = LiveTraceService(client: client, traceTTL: 120)
+        await #expect(throws: ObserveError.notFound(message: "trace not found")) {
+            _ = try await service.fetchTrace(traceID: missingID)
+        }
+        await #expect(throws: ObserveError.notFound(message: "trace not found")) {
+            _ = try await service.fetchTrace(traceID: missingID)
+        }
+        #expect(transport.attemptCount == 3)
+    }
+
     private func makeClient(transport: any ClientTransport) -> ObserveClient {
         ObserveClient(
             baseURL: ObserveTestFixtures.baseURL,

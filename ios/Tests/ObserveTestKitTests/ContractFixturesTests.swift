@@ -230,10 +230,6 @@ struct ContractFixturesTests {
         #expect(try ObserveContractFixtures.emptyFeedback().isEmpty)
         #expect(try ObserveContractFixtures.emptyTransactions().isEmpty)
 
-        let emptyTrace = try ObserveContractFixtures.emptyTrace()
-        #expect(emptyTrace.allSpans.isEmpty)
-        #expect(emptyTrace.totalDuration == nil)
-
         let emptyTraces = try ObserveContractFixtures.emptyTraces()
         #expect(emptyTraces.traces.isEmpty)
         #expect(!emptyTraces.hasMore)

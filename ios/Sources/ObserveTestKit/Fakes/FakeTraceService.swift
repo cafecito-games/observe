@@ -64,13 +64,20 @@ public final class FakeTraceService: TraceService, Sendable {
         )
     }
 
-    /// Creates a fake preloaded with real server-captured empty trace summary, facet, detail,
-    /// and transaction fixtures.
+    /// Creates a fake preloaded with real server-captured empty trace summary, facet,
+    /// and transaction fixtures alongside an empty trace bundle.
     public static func empty(delay: FakeDelay = .none) throws -> FakeTraceService {
         FakeTraceService(
             tracesResponse: .success(try ObserveContractFixtures.emptyTraces()),
             traceFacetsResponse: .success(try ObserveContractFixtures.emptyTraceFacets()),
-            traceResponse: .success(try ObserveContractFixtures.emptyTrace()),
+            traceResponse: .success(
+                TraceBundle(
+                    traceID: "00000000000000000000000000000000",
+                    transactions: [],
+                    logs: [],
+                    events: []
+                )
+            ),
             transactionsResponse: .success(try ObserveContractFixtures.emptyTransactions()),
             eventResponse: .failure(.notFound(message: "Event not found.")),
             delay: delay

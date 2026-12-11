@@ -729,6 +729,21 @@ func TestLiveQueryAPICommands(t *testing.T) {
 		assert.Contains(t, stdout, "slow db query")
 		assert.Contains(t, stdout, "evt-1")
 
+		// Unknown trace ID exits non-zero with clear "no such trace" error and empty stdout
+		// in both human and --json modes.
+		missingTraceID := "00000000000000000000000000000000"
+		code, stdout, stderr = execCLI(t, append(baseArgs, "traces", "get", missingTraceID)...)
+		assert.Equal(t, exitCodeFailure, code)
+		assert.Empty(t, stdout)
+		assert.Contains(t, stderr, "no such trace")
+		assert.Contains(t, stderr, missingTraceID)
+
+		code, stdout, stderr = execCLI(t, append(baseArgs, "traces", "get", missingTraceID, "--json")...)
+		assert.Equal(t, exitCodeFailure, code)
+		assert.Empty(t, stdout)
+		assert.Contains(t, stderr, "no such trace")
+		assert.Contains(t, stderr, missingTraceID)
+
 		code, stdout, stderr = execCLI(t, append(baseArgs, "sessions", "list", "--since", "24h", "--json")...)
 		require.Equal(t, exitCodeOK, code, "stderr=%s", stderr)
 		assert.Empty(t, stderr)

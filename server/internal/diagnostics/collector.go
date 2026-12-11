@@ -192,6 +192,7 @@ func Build(ctx context.Context, source DataSource, groupID string, options Optio
 		primaryRawEvent,
 		primaryEvent,
 		traceID,
+		traceBundle != nil,
 		anchorTime,
 		attachmentEntries,
 		redactedAttachmentFilenames,
@@ -1336,6 +1337,7 @@ func buildFollowUpCommands(
 	primaryRawEvent *model.EventRecord,
 	primaryScrubbedEvent *model.DiagnosticEventSummary,
 	traceID string,
+	hasTrace bool,
 	anchorTime time.Time,
 	attachments []model.DiagnosticAttachmentEntry,
 	redactedAttachmentFilenames map[int]bool,
@@ -1349,7 +1351,7 @@ func buildFollowUpCommands(
 		commands = append(commands, formatPositionalCommand("observe events get", primaryRawEvent.EventID))
 	}
 
-	if traceID != "" {
+	if traceID != "" && hasTrace {
 		commands = append(commands,
 			formatPositionalCommand("observe traces get", traceID),
 			"observe logs query "+formatFlagArg("--trace", traceID),

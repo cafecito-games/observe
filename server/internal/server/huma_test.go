@@ -1101,7 +1101,6 @@ func TestHumaQueryReadOperationsEdgeCases(t *testing.T) {
 			{path: "/v1/transactions", keys: []string{"transactions"}},
 			{path: "/v1/traces", keys: []string{"traces"}},
 			{path: "/v1/traces/facets", keys: []string{"fields"}},
-			{path: "/v1/traces/00000000000000000000000000000000", keys: []string{"transactions", "logs", "events"}},
 			{path: "/v1/sessions", keys: []string{"sessions"}},
 			{path: "/v1/alerts", keys: []string{"states", "history"}},
 		}
@@ -1117,6 +1116,10 @@ func TestHumaQueryReadOperationsEdgeCases(t *testing.T) {
 				assert.Equal(t, "[]", strings.TrimSpace(string(rawValue)), "path=%s key=%s must be []", check.path, key)
 			}
 		}
+
+		// Unknown trace IDs return 404 rather than an all-empty bundle.
+		missingTraceRecorder := doHandlerRequest(handler, http.MethodGet, "/v1/traces/00000000000000000000000000000000", cfg.Server.QueryToken, nil)
+		assertProblemResponse(t, missingTraceRecorder, http.StatusNotFound, "trace not found")
 	})
 
 	t.Run("logs and metrics query parameters preserve aliases, epoch timestamps, repeated params, and 400 validation", func(t *testing.T) {

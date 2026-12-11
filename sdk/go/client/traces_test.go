@@ -343,3 +343,41 @@ func TestClientQueryTracesFailClosedOnMalformedOrOverflowingResponses(t *testing
 		require.ErrorIs(t, err, ErrResponseTooLarge)
 	})
 }
+
+func TestGetTraceNotFoundReturnsTypedError(t *testing.T) {
+	t.Parallel()
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/traces/00000000000000000000000000000000":
+			w.Header().Set("Content-Type", "application/problem+json")
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"title":"Not Found","status":404,"detail":"trace not found"}`))
+		case "/v1/traces/50000000000000000000000000000000":
+			w.Header().Set("Content-Type", "application/problem+json")
+			w.WriteHeader(http.StatusInternalServerError)
+			_, _ = w.Write([]byte(`{"title":"Internal Server Error","status":500,"detail":"db failure"}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	t.Cleanup(srv.Close)
+
+	c := New(srv.URL, "test-token", WithHTTPClient(srv.Client()))
+
+	bundle, err := c.GetTrace(context.Background(), "00000000000000000000000000000000")
+	require.Nil(t, bundle)
+	require.Error(t, err)
+	assert.ErrorIs(t, err, ErrNotFound)
+	assert.True(t, IsNotFound(err))
+
+	var apiErr *APIError
+	require.ErrorAs(t, err, &apiErr)
+	assert.Equal(t, http.StatusNotFound, apiErr.StatusCode)
+	assert.Equal(t, "trace not found", apiErr.Message)
+
+	_, serverErr := c.GetTrace(context.Background(), "50000000000000000000000000000000")
+	require.Error(t, serverErr)
+	assert.NotErrorIs(t, serverErr, ErrNotFound)
+	assert.False(t, IsNotFound(serverErr))
+}

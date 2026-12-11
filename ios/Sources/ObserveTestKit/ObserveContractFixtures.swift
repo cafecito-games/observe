@@ -74,7 +74,6 @@ public enum ObserveContractFixtures: Sendable {
         "readyz",
         "sessions",
         "stats",
-        "trace",
         "trace_facets",
         "traces",
         "transactions",
@@ -286,10 +285,6 @@ public enum ObserveContractFixtures: Sendable {
 
     public static func emptyTransactions() throws -> [TransactionRecord] {
         try ObserveWireDecoder.decodeTransactions(from: rawData(named: "transactions", variant: .empty))
-    }
-
-    public static func emptyTrace() throws -> TraceBundle {
-        try ObserveWireDecoder.decodeTraceBundle(from: rawData(named: "trace", variant: .empty))
     }
 
     public static func emptyTraces() throws -> TracePage {

@@ -115,6 +115,8 @@ extension ObserveClient {
                 throw Self.problemError(statusCode: 401, problem: try? response.body.application_problem_plus_json)
             case .forbidden(let response):
                 throw Self.problemError(statusCode: 403, problem: try? response.body.application_problem_plus_json)
+            case .notFound(let response):
+                throw Self.problemError(statusCode: 404, problem: try? response.body.application_problem_plus_json)
             case .unprocessableContent(let response):
                 throw Self.problemError(statusCode: 422, problem: try? response.body.application_problem_plus_json)
             case .internalServerError(let response):
