@@ -161,6 +161,8 @@ type Server struct {
 	deviceAuth           *deviceAuthCache
 	ingestAuthClock      func() time.Time
 	ingestAuth           *ingestAuthenticator
+	incidentControlClock func() time.Time
+	incidentControl      *incidentController
 	ingestWorkers        int
 
 	mu         sync.Mutex
@@ -324,6 +326,11 @@ func New(cfg *config.Config, store *storage.Store, opts ...Option) (*Server, err
 		return nil, fmt.Errorf("configure ingest policy: %w", err)
 	}
 	srv.ingestAuth = ingestAuth
+	incidentControl, err := newIncidentController(cfg, srv.incidentControlClock)
+	if err != nil {
+		return nil, fmt.Errorf("configure incident control: %w", err)
+	}
+	srv.incidentControl = incidentControl
 	if srv.evaluator != nil {
 		srv.evaluator.BindNotifierDependencies(srv.store, srv.logger)
 	}
@@ -501,6 +508,9 @@ func (s *Server) Start(ctx context.Context) error {
 			"query_addr", s.queryAddr,
 			"query_auth", config.QueryAuthNone,
 		)
+	}
+	if s.incidentControl != nil {
+		s.incidentControl.logStartupAudit(s.logger)
 	}
 
 	return nil

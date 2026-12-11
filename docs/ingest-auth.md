@@ -150,6 +150,8 @@ The Ed25519 signature (`64` bytes) is verified with `ed25519.Verify` over the ex
 | Valid signed token with wrong `project_id`, disallowed/invalid `scopes`, or omitted `sid` when `subject_quotas.require_session: true` | `403 Forbidden` | — | `ingest_policy_forbidden` |
 | Per-subject quota exhausted or `max_subjects` tracking table full | `429 Too Many Requests` | `Retry-After`, `X-Sentry-Rate-Limits` | `subject_quota` |
 | Per-session quota exhausted or `max_sessions` tracking table full | `429 Too Many Requests` | `Retry-After`, `X-Sentry-Rate-Limits` | `session_quota` |
+| Active project pause (`incident_control.paused: true`, evaluated before auth and body read) | `503 Service Unavailable` | `Retry-After`, `X-Sentry-Rate-Limits: <retry>::project` | `project_paused` |
+| Active temporary block on verified `(issuer, subject)` (`incident_control.blocked_subjects`, `signed` mode only, evaluated after auth and before body read) | `403 Forbidden` | — | `sender_blocked` |
 
 ### Secret redaction
 
@@ -282,6 +284,53 @@ func MintIngestToken(
   2. Keep legacy `public_keys` temporarily in `observe.yaml` if you want one-line rollback, then add `ingest_policy: { mode: signed, ... }` (or `mode: private`). Observe stops accepting DSN credentials for that project immediately on restart.
   3. Monitor `unauthorized` and `ingest_policy_forbidden` rejection counters.
   4. Once verified, remove unused `public_keys` / `public_keys_env` from the `signed` or `private` project.
+
+---
+
+## Incident Control (Project Pause & Temporary Verified-Sender Blocks)
+
+Operators can declaratively pause ingestion for a project or temporarily block specific authenticated `(issuer, subject)` senders via `projects[].incident_control` without deleting stored telemetry, rotating unrelated keys, disrupting sibling projects, or interrupting Query API reads:
+
+```yaml
+projects:
+  - id: "2"
+    slug: game-client
+    ingest_policy:
+      mode: signed
+      audience: observe-ingest
+      issuers:
+        - id: auth.example.com
+          keys:
+            - kid: 2026-q4
+              public_key_env: OBSERVE_ISSUER_KEY_2026_Q4
+    incident_control:
+      paused: false
+      # pause_until: "2026-12-12T00:00:00Z"  # optional RFC3339 auto-resume (requires paused: true)
+      # pause_reason: "incident-42"          # optional <= 128 bytes (requires paused: true)
+      blocked_subjects:
+        - issuer: auth.example.com           # required; must match ingest_policy.issuers[].id
+          subject: "user-12345"              # required; 1..256 bytes, no leading/trailing space or control chars
+          until: "2026-12-12T01:00:00Z"      # required RFC3339 expiry (blocks are always temporary)
+          reason: "client-loop"              # optional <= 128 bytes
+```
+
+### Activation, validation & runtime semantics
+
+- **Project pause (`paused: true`):** Applies to `public`, `signed`, and `private` projects. Evaluated immediately after pre-decode ingress checks (`server.ingest_ingress` / `projects[].ingress_limits`) and **before** authentication or reading the request body (`0` body bytes read). Returns `503 Service Unavailable`, `Retry-After` (`60` when indefinite, or clamped `[1, 300]` seconds until `pause_until`), `X-Sentry-Rate-Limits: <retry>::project`, and `{"error": "project ingestion is paused"}`.
+- **Verified sender blocks (`blocked_subjects`):** Allowed only when `ingest_policy.mode: signed`. Evaluated immediately after Ed25519 signature and claim verification (`VerifiedIngestIdentity`) and **before** reading the request body (`0` body bytes read). Matches strictly on verified `(identity.Issuer, identity.Subject)` while `now < until`, returning `403 Forbidden` and `{"error": "sender is temporarily blocked"}`. Forged, malformed, or expired tokens claiming a blocked subject still fail authentication first with `401 Unauthorized`.
+- **Fail-closed config validation:** Startup fails closed on `pause_until` or `pause_reason` without `paused: true`, malformed non-RFC3339 timestamps, `blocked_subjects` on non-`signed` projects, unknown `issuer` not declared in `ingest_policy.issuers[].id`, invalid `subject` (empty, `> 256` bytes, leading/trailing whitespace, or control chars), missing `until`, duplicate `(issuer, subject)` rules (even with different `until`), `pause_reason`/`reason` over `128` bytes or containing control characters, or any `incident_control` on the reserved system project.
+
+### Expiry, restarts & rollback
+
+- **Automatic expiry:** Once `now >= pause_until` or `now >= until`, normal admission and policy checks resume automatically without a restart.
+- **Clean restarts after expiry:** Already-expired valid RFC3339 timestamps are accepted at config load time and evaluate as inactive, so restarting `observe-server` after an incident window never fails startup.
+- **Rollback:** Set `paused: false` (clearing `pause_until`/`pause_reason`), remove the `blocked_subjects` entry, or remove `incident_control` and restart. Writes resume immediately with previously persisted telemetry intact and zero rotation of DSN, issuer, or private keys.
+
+### Audit logging & sanitized telemetry
+
+- On startup, `observe-server` emits a structured `WARN` audit log for each project with an active pause or active blocked sender (`INFO` if only expired rules remain) carrying `project_id`, `paused`, optional `pause_until`, optional `pause_reason`, `active_blocked_subjects`, and `expired_blocked_subjects`.
+- Raw `Subject` strings, bearer tokens, `Authorization` headers, DSN keys, and client IPs are **never** emitted in startup audit logs, runtime debug logs, HTTP error responses, `/metrics`, or `GET /v1/stats`.
+- Rejection counts and known rejected bytes are recorded once per refusal under `project_paused` and `sender_blocked` in `observe.ingest.rejections{reason}`, `observe.ingest.project_rejections{project_id,reason}`, `observe.ingest.rejected_bytes{project_id,reason}`, and `GET /v1/stats`.
 
 ---
 

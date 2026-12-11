@@ -458,23 +458,24 @@ func (r RateLimitConfig) Configured() bool {
 
 // ProjectConfig defines one Sentry project accepted by Observe.
 type ProjectConfig struct {
-	ID                string                     `yaml:"id"`
-	Slug              string                     `yaml:"slug"`
-	System            bool                       `yaml:"-"`
-	PublicKeys        []string                   `yaml:"public_keys"`
-	PublicKeysEnv     []string                   `yaml:"public_keys_env"`
-	UploadKeys        []string                   `yaml:"upload_keys"`
-	UploadKeysEnv     []string                   `yaml:"upload_keys_env"`
-	StripIP           *bool                      `yaml:"strip_ip"`
-	AllowedOrigins    []string                   `yaml:"allowed_origins"`
-	AllowedCategories *[]string                  `yaml:"allowed_categories"`
-	RateLimits        RateLimitConfig            `yaml:"rate_limits"`
-	IngressLimits     ProjectIngressLimitsConfig `yaml:"ingress_limits"`
-	IngestPolicy      IngestPolicyConfig         `yaml:"ingest_policy"`
-	SubjectQuotas     ProjectSubjectQuotasConfig `yaml:"subject_quotas"`
-	QueueBudget       ProjectQueueBudgetConfig   `yaml:"queue_budget"`
-	StorageQuota      ProjectStorageQuotaConfig  `yaml:"storage_quota"`
-	MetricContract    *MetricContractConfig      `yaml:"metric_contract"`
+	ID                string                       `yaml:"id"`
+	Slug              string                       `yaml:"slug"`
+	System            bool                         `yaml:"-"`
+	PublicKeys        []string                     `yaml:"public_keys"`
+	PublicKeysEnv     []string                     `yaml:"public_keys_env"`
+	UploadKeys        []string                     `yaml:"upload_keys"`
+	UploadKeysEnv     []string                     `yaml:"upload_keys_env"`
+	StripIP           *bool                        `yaml:"strip_ip"`
+	AllowedOrigins    []string                     `yaml:"allowed_origins"`
+	AllowedCategories *[]string                    `yaml:"allowed_categories"`
+	RateLimits        RateLimitConfig              `yaml:"rate_limits"`
+	IngressLimits     ProjectIngressLimitsConfig   `yaml:"ingress_limits"`
+	IngestPolicy      IngestPolicyConfig           `yaml:"ingest_policy"`
+	SubjectQuotas     ProjectSubjectQuotasConfig   `yaml:"subject_quotas"`
+	IncidentControl   ProjectIncidentControlConfig `yaml:"incident_control"`
+	QueueBudget       ProjectQueueBudgetConfig     `yaml:"queue_budget"`
+	StorageQuota      ProjectStorageQuotaConfig    `yaml:"storage_quota"`
+	MetricContract    *MetricContractConfig        `yaml:"metric_contract"`
 
 	unresolvedUploadKeyEnvs []string
 }
@@ -1194,6 +1195,10 @@ func (c *Config) Validate() error {
 				uploadKeys,
 			)...)
 		}
+		errs = append(errs, ValidateIncidentControl(
+			fmt.Sprintf("projects[%d] (%s)", index, project.ID),
+			project,
+		)...)
 		if err := ValidateAllowedCategories(project.AllowedCategories); err != nil {
 			errs = append(errs, fmt.Errorf("projects[%d] (%s): %w", index, project.ID, err))
 		}

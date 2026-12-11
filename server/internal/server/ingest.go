@@ -99,6 +99,11 @@ func (s *Server) handleIngestEnvelope(w http.ResponseWriter, r *http.Request) {
 	}
 	defer ingressAttempt.finish()
 
+	if pauseDecision, paused := s.incidentControl.checkProjectPaused(project.ID); paused {
+		s.writeProjectPausedRejection(w, project.ID, knownContentLength(r.ContentLength), pauseDecision)
+		return
+	}
+
 	mode := project.EffectiveIngestMode()
 	var identity *VerifiedIngestIdentity
 	if mode != config.IngestPolicyModePublic {
@@ -109,6 +114,11 @@ func (s *Server) handleIngestEnvelope(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		r = r.WithContext(ContextWithIngestIdentity(r.Context(), identity))
+
+		if s.incidentControl.isSenderBlocked(project.ID, identity) {
+			s.writeSenderBlockedRejection(w, project.ID, knownContentLength(r.ContentLength))
+			return
+		}
 	}
 
 	subjectAttempt, subjectDecision := s.subjectQuotas.beginRequest(project.ID, identity, r.ContentLength)
