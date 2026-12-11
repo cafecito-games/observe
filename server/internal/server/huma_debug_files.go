@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -21,7 +22,27 @@ import (
 	"github.com/cafecito-games/observe/server/internal/model"
 )
 
-const archiveUnconfiguredMessage = "debug file archival is not configured: enable storage.archive.enabled with endpoint, bucket, and credentials"
+const (
+	archiveUnconfiguredMessage              = "debug file archival is not configured: enable storage.archive.enabled with endpoint, bucket, and credentials"
+	debugFileConflictCodeConflict           = "conflict"
+	debugFileConflictCodeUnsupportedVersion = "unsupported_symcache_version"
+)
+
+type debugFileConflictProblem struct {
+	huma.ErrorModel
+	Code string `json:"code" enum:"conflict,unsupported_symcache_version" doc:"Machine-readable conflict discriminator distinguishing unsupported symcache format versions from other debug-file conflicts."`
+}
+
+func newDebugFileConflictProblem(code, detail string) *debugFileConflictProblem {
+	return &debugFileConflictProblem{
+		ErrorModel: huma.ErrorModel{
+			Title:  http.StatusText(http.StatusConflict),
+			Status: http.StatusConflict,
+			Detail: detail,
+		},
+		Code: code,
+	}
+}
 
 type streamRequestBody struct {
 	reader        io.Reader
@@ -186,6 +207,18 @@ func (s *Server) registerDebugFileUploadHumaOperations(api huma.API, uploadAuth 
 			http.StatusRequestEntityTooLarge,
 		},
 	}, s.humaUploadDebugFileSymcache)
+
+	if pathItem := api.OpenAPI().Paths["/v1/debug-files/{debug_id}/symcache"]; pathItem != nil && pathItem.Put != nil {
+		schemas := api.OpenAPI().Components.Schemas
+		pathItem.Put.Responses["409"] = &huma.Response{
+			Description: http.StatusText(http.StatusConflict),
+			Content: map[string]*huma.MediaType{
+				"application/problem+json": {
+					Schema: schemas.Schema(reflect.TypeFor[debugFileConflictProblem](), true, ""),
+				},
+			},
+		}
+	}
 
 	huma.Register(api, huma.Operation{
 		OperationID:        "presignPutDebugFile",
@@ -422,21 +455,7 @@ func (s *Server) humaUploadDebugFileSymcache(ctx context.Context, input *uploadD
 		AllowedExistingProjectIDs: allowedExistingProjects,
 	}, input.reader)
 	if err != nil {
-		switch {
-		case errors.Is(err, difstore.ErrPayloadTooLarge):
-			return nil, huma.Error413RequestEntityTooLarge(err.Error())
-		case errors.Is(err, difstore.ErrInvalidRequest),
-			errors.Is(err, difstore.ErrInvalidSymcache),
-			errors.Is(err, difstore.ErrDebugIDMismatch):
-			return nil, huma.Error400BadRequest(err.Error())
-		case errors.Is(err, difstore.ErrConflict),
-			errors.Is(err, difstore.ErrUnsupportedVersion):
-			return nil, huma.Error409Conflict(err.Error())
-		case errors.Is(err, difstore.ErrExistingProjectScope):
-			return nil, huma.Error403Forbidden("debug file upload credential is not authorized for this debug file")
-		default:
-			return nil, huma.Error500InternalServerError(err.Error())
-		}
+		return nil, mapDebugFilePutError(err)
 	}
 
 	return &uploadDebugFileSymcacheOutput{
@@ -446,6 +465,25 @@ func (s *Server) humaUploadDebugFileSymcache(ctx context.Context, input *uploadD
 			Replaced:  putRes.Replaced,
 		},
 	}, nil
+}
+
+func mapDebugFilePutError(err error) error {
+	switch {
+	case errors.Is(err, difstore.ErrPayloadTooLarge):
+		return huma.Error413RequestEntityTooLarge(err.Error())
+	case errors.Is(err, difstore.ErrInvalidRequest),
+		errors.Is(err, difstore.ErrInvalidSymcache),
+		errors.Is(err, difstore.ErrDebugIDMismatch):
+		return huma.Error400BadRequest(err.Error())
+	case errors.Is(err, difstore.ErrUnsupportedVersion):
+		return newDebugFileConflictProblem(debugFileConflictCodeUnsupportedVersion, err.Error())
+	case errors.Is(err, difstore.ErrConflict):
+		return newDebugFileConflictProblem(debugFileConflictCodeConflict, err.Error())
+	case errors.Is(err, difstore.ErrExistingProjectScope):
+		return huma.Error403Forbidden("debug file upload credential is not authorized for this debug file")
+	default:
+		return huma.Error500InternalServerError(err.Error())
+	}
 }
 
 func (s *Server) humaPresignPutDebugFile(ctx context.Context, input *presignDebugFileInput) (*presignDebugFileOutput, error) {

@@ -18,6 +18,16 @@ import (
 	"time"
 )
 
+const (
+	// DebugFileConflictCodeUnsupportedVersion is the machine-readable APIError.Code
+	// returned when a symcache upload uses a format version unsupported by the server.
+	DebugFileConflictCodeUnsupportedVersion = "unsupported_symcache_version"
+
+	// DebugFileConflictCodeConflict is the machine-readable APIError.Code returned
+	// when a symcache upload conflicts with an existing debug file.
+	DebugFileConflictCodeConflict = "conflict"
+)
+
 // DebugFile describes an indexed debug-file symcache stored by Observe.
 type DebugFile struct {
 	DebugID         string    `json:"debug_id"`

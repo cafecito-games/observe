@@ -2400,6 +2400,14 @@ func TestOpenAPIContractLiveResponses(t *testing.T) {
 		require.NoError(t, json.Unmarshal(uploadedBody, &uploaded))
 		assert.True(t, uploaded.Created)
 
+		// Unsupported symcache version returns 409 DebugFileConflictProblem with machine-readable code.
+		badVersionBytes := append([]byte(nil), symcacheBytes...)
+		badVersionBytes[8] = 99
+		_, versionConflictBody := assertJSONContractWithHeaders(t, "populated", http.MethodPut, "/v1/debug-files/{debug_id}/symcache", archiveBaseURL, uploadPath, archiveToken, "application/octet-stream", badVersionBytes, http.StatusConflict)
+		var versionConflict debugFileConflictProblem
+		require.NoError(t, json.Unmarshal(versionConflictBody, &versionConflict))
+		assert.Equal(t, debugFileConflictCodeUnsupportedVersion, versionConflict.Code)
+
 		putPresignBody := assertJSONContract(t, "populated", http.MethodPost, "/v1/debug-files/{debug_id}/archive/presign-put", archiveBaseURL, "/v1/debug-files/"+debugID+"/archive/presign-put", archiveToken, nil, http.StatusOK)
 		var putPresign presignDebugFileResponse
 		require.NoError(t, json.Unmarshal(putPresignBody, &putPresign))

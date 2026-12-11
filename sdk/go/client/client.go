@@ -116,8 +116,12 @@ func readBoundedResponse(resp *http.Response, maxBytes int64, what string) ([]by
 // APIError represents an HTTP error response returned by Observe's Query API.
 type APIError struct {
 	StatusCode int
-	Message    string
-	Body       string
+	// Code is the optional machine-readable error discriminator returned in
+	// structured problem+json error payloads (for example,
+	// DebugFileConflictCodeUnsupportedVersion).
+	Code    string
+	Message string
+	Body    string
 }
 
 // Error implements the error interface.
@@ -1164,6 +1168,7 @@ type apiErrorDetail struct {
 
 type apiErrorEnvelope struct {
 	Error   string           `json:"error"`
+	Code    string           `json:"code"`
 	Message string           `json:"message"`
 	Title   string           `json:"title"`
 	Detail  string           `json:"detail"`
@@ -1184,6 +1189,7 @@ func parseAPIError(statusCode int, raw []byte) *APIError {
 
 	var envelope apiErrorEnvelope
 	if err := json.Unmarshal(raw, &envelope); err == nil {
+		apiErr.Code = strings.TrimSpace(envelope.Code)
 		apiErr.Message = extractAPIErrorMessage(envelope)
 	}
 	if apiErr.Message == "" && trimmed != "" {

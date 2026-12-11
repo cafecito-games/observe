@@ -49,6 +49,12 @@ func execDifsCLI(t *testing.T, stdin string, configure func(*cliApp), args ...st
 	return code, outBuf.String(), errBuf.String()
 }
 
+type fakeUploadFailSpec struct {
+	code      int
+	errorCode string
+	message   string
+}
+
 type fakeDifsServer struct {
 	mu                  sync.Mutex
 	expectedToken       string
@@ -59,28 +65,25 @@ type fakeDifsServer struct {
 	lastListLimit       string
 	presignPutFailCode  int
 	presignGetFailCode  int
-	uploadFailByID      map[string]struct {
-		code    int
-		message string
-	}
-	uploadAttemptsByID map[string]int
-	presignPutCount    int
-	presignGetCount    int
-	storagePutCount    int
-	storageGetCount    int
-	confirmCount       int
-	files              map[string]client.DebugFile
-	symcaches          map[string][]byte
-	archivedOriginals  map[string][]byte
-	presignedSecret    string
-	storageServer      *httptest.Server
-	apiServer          *httptest.Server
-	storagePutFailCode int
-	storageGetFailCode int
-	closeStorageEarly  bool
-	resymCalls         int
-	resymRequests      []client.ResymbolicateEventsRequest
-	resymHandler       func(req client.ResymbolicateEventsRequest, callIndex int) (int, any)
+	uploadFailByID      map[string]fakeUploadFailSpec
+	uploadAttemptsByID  map[string]int
+	presignPutCount     int
+	presignGetCount     int
+	storagePutCount     int
+	storageGetCount     int
+	confirmCount        int
+	files               map[string]client.DebugFile
+	symcaches           map[string][]byte
+	archivedOriginals   map[string][]byte
+	presignedSecret     string
+	storageServer       *httptest.Server
+	apiServer           *httptest.Server
+	storagePutFailCode  int
+	storageGetFailCode  int
+	closeStorageEarly   bool
+	resymCalls          int
+	resymRequests       []client.ResymbolicateEventsRequest
+	resymHandler        func(req client.ResymbolicateEventsRequest, callIndex int) (int, any)
 }
 
 func newFakeDifsServer(t *testing.T, token string) *fakeDifsServer {
@@ -89,15 +92,12 @@ func newFakeDifsServer(t *testing.T, token string) *fakeDifsServer {
 		expectedToken:       token,
 		expectedUploadToken: token,
 		archiveConfigured:   true,
-		uploadFailByID: make(map[string]struct {
-			code    int
-			message string
-		}),
-		uploadAttemptsByID: make(map[string]int),
-		files:              make(map[string]client.DebugFile),
-		symcaches:          make(map[string][]byte),
-		archivedOriginals:  make(map[string][]byte),
-		presignedSecret:    "deadbeefcafebabe0123456789supersecret",
+		uploadFailByID:      make(map[string]fakeUploadFailSpec),
+		uploadAttemptsByID:  make(map[string]int),
+		files:               make(map[string]client.DebugFile),
+		symcaches:           make(map[string][]byte),
+		archivedOriginals:   make(map[string][]byte),
+		presignedSecret:     "deadbeefcafebabe0123456789supersecret",
 	}
 
 	fake.storageServer = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -223,7 +223,11 @@ func newFakeDifsServer(t *testing.T, token string) *fakeDifsServer {
 
 			if hasFail {
 				w.WriteHeader(failSpec.code)
-				_ = json.NewEncoder(w).Encode(map[string]any{"detail": failSpec.message})
+				payload := map[string]any{"detail": failSpec.message}
+				if failSpec.errorCode != "" {
+					payload["code"] = failSpec.errorCode
+				}
+				_ = json.NewEncoder(w).Encode(payload)
 				return
 			}
 
@@ -258,7 +262,10 @@ func newFakeDifsServer(t *testing.T, token string) *fakeDifsServer {
 				if existing.OriginalSHA256 != record.OriginalSHA256 {
 					fake.mu.Unlock()
 					w.WriteHeader(http.StatusConflict)
-					_ = json.NewEncoder(w).Encode(map[string]any{"detail": "debug_id already exists with different original_sha256"})
+					_ = json.NewEncoder(w).Encode(map[string]any{
+						"detail": "debug_id already exists with different original_sha256",
+						"code":   "conflict",
+					})
 					return
 				}
 				if existing.SymcacheVersion < record.SymcacheVersion {
@@ -847,10 +854,10 @@ func TestDifsUploadFailClosedMatrix(t *testing.T) {
 		debugID := objs[0].DebugID
 		_ = objs[0].Close()
 
-		fake.uploadFailByID[debugID] = struct {
-			code    int
-			message string
-		}{code: http.StatusBadRequest, message: "symcache header magic mismatch"}
+		fake.uploadFailByID[debugID] = fakeUploadFailSpec{
+			code:    http.StatusBadRequest,
+			message: "symcache header magic mismatch",
+		}
 
 		code, stdout, stderr := execDifsCLI(t, "", nil,
 			"--url", fake.apiServer.URL,
@@ -869,7 +876,7 @@ func TestDifsUploadFailClosedMatrix(t *testing.T) {
 		assert.Contains(t, summary.Results[0].Error, "symcache header magic mismatch")
 	})
 
-	t.Run("server 409 surfaces version conflict and instructs CLI upgrade with no retry", func(t *testing.T) {
+	t.Run("server 409 unsupported_symcache_version surfaces version conflict and instructs CLI upgrade with no retry", func(t *testing.T) {
 		fake := newFakeDifsServer(t, token)
 		goodELF := symbolicFixturePath(t, "elf", "libsample.so")
 		objs, err := symbolic.Discover(goodELF, symbolic.DiscoverOptions{})
@@ -877,10 +884,11 @@ func TestDifsUploadFailClosedMatrix(t *testing.T) {
 		debugID := objs[0].DebugID
 		_ = objs[0].Close()
 
-		fake.uploadFailByID[debugID] = struct {
-			code    int
-			message string
-		}{code: http.StatusConflict, message: "unsupported symcache format version 1 (server requires 2)"}
+		fake.uploadFailByID[debugID] = fakeUploadFailSpec{
+			code:      http.StatusConflict,
+			errorCode: symcacheConflictCodeUnsupportedVersion,
+			message:   "unsupported symcache format version 1 (server requires 2)",
+		}
 
 		code, stdout, stderr := execDifsCLI(t, "", nil,
 			"--url", fake.apiServer.URL,
@@ -898,6 +906,70 @@ func TestDifsUploadFailClosedMatrix(t *testing.T) {
 		var summary difsUploadSummary
 		require.NoError(t, json.Unmarshal([]byte(stdout), &summary))
 		assert.Contains(t, strings.ToLower(summary.Results[0].Error), "upgrade")
+	})
+
+	t.Run("server 409 non-version conflict reports conflict without CLI upgrade advice and no retry", func(t *testing.T) {
+		fake := newFakeDifsServer(t, token)
+		goodELF := symbolicFixturePath(t, "elf", "libsample.so")
+		objs, err := symbolic.Discover(goodELF, symbolic.DiscoverOptions{})
+		require.NoError(t, err)
+		debugID := objs[0].DebugID
+		_ = objs[0].Close()
+
+		fake.uploadFailByID[debugID] = fakeUploadFailSpec{
+			code:      http.StatusConflict,
+			errorCode: "conflict",
+			message:   "debug_id already exists with different metadata",
+		}
+
+		code, stdout, stderr := execDifsCLI(t, "", nil,
+			"--url", fake.apiServer.URL,
+			"--token", token,
+			"difs", "upload",
+			"--project", "uzir",
+			"--json",
+			goodELF,
+		)
+		assert.Equal(t, exitCodeFailure, code)
+		assert.Contains(t, stderr, "server conflict (409): debug_id already exists with different metadata")
+		assert.NotContains(t, strings.ToLower(stderr), "upgrade")
+		assert.Equal(t, 1, fake.uploadAttemptsByID[debugID], "409 must not be retried")
+
+		var summary difsUploadSummary
+		require.NoError(t, json.Unmarshal([]byte(stdout), &summary))
+		assert.Contains(t, summary.Results[0].Error, "server conflict (409)")
+		assert.NotContains(t, strings.ToLower(summary.Results[0].Error), "upgrade")
+	})
+
+	t.Run("server 409 without error code reports conflict without CLI upgrade advice", func(t *testing.T) {
+		fake := newFakeDifsServer(t, token)
+		goodELF := symbolicFixturePath(t, "elf", "libsample.so")
+		objs, err := symbolic.Discover(goodELF, symbolic.DiscoverOptions{})
+		require.NoError(t, err)
+		debugID := objs[0].DebugID
+		_ = objs[0].Close()
+
+		fake.uploadFailByID[debugID] = fakeUploadFailSpec{
+			code:    http.StatusConflict,
+			message: "legacy server conflict",
+		}
+
+		code, stdout, stderr := execDifsCLI(t, "", nil,
+			"--url", fake.apiServer.URL,
+			"--token", token,
+			"difs", "upload",
+			"--project", "uzir",
+			"--json",
+			goodELF,
+		)
+		assert.Equal(t, exitCodeFailure, code)
+		assert.Contains(t, stderr, "server conflict (409): legacy server conflict")
+		assert.NotContains(t, strings.ToLower(stderr), "upgrade")
+		assert.Equal(t, 1, fake.uploadAttemptsByID[debugID], "409 must not be retried")
+
+		var summary difsUploadSummary
+		require.NoError(t, json.Unmarshal([]byte(stdout), &summary))
+		assert.NotContains(t, strings.ToLower(summary.Results[0].Error), "upgrade")
 	})
 
 	t.Run("presigned PUT failure exits non-zero and explicitly notes symcache landed", func(t *testing.T) {
@@ -1353,4 +1425,114 @@ func TestHashAndSizeFileDoesNotMutate(t *testing.T) {
 	wantSum := sha256.Sum256(payload)
 	assert.Equal(t, hex.EncodeToString(wantSum[:]), gotHash)
 	assert.Equal(t, int64(len(payload)), gotSize)
+}
+
+func TestFormatSymcacheUploadError(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name        string
+		err         error
+		wantContain []string
+		wantExclude []string
+	}{
+		{
+			name: "409 unsupported_symcache_version includes CLI upgrade advice",
+			err: &client.APIError{
+				StatusCode: http.StatusConflict,
+				Message:    "unsupported symcache format version 2 (supported version is 1)",
+				Body:       `{"status":409,"title":"Conflict","detail":"unsupported symcache format version 2 (supported version is 1)","code":"unsupported_symcache_version"}`,
+			},
+			wantContain: []string{
+				"server version conflict (409):",
+				"unsupported symcache format version 2",
+				"upgrade the observe CLI to a compatible version",
+			},
+		},
+		{
+			name: "409 conflict code omits CLI upgrade advice",
+			err: &client.APIError{
+				StatusCode: http.StatusConflict,
+				Message:    "debug_id already exists with different metadata",
+				Body:       `{"status":409,"title":"Conflict","detail":"debug_id already exists with different metadata","code":"conflict"}`,
+			},
+			wantContain: []string{
+				"server conflict (409):",
+				"debug_id already exists with different metadata",
+			},
+			wantExclude: []string{"upgrade", "version conflict"},
+		},
+		{
+			name: "409 conflict code with version prose still omits CLI upgrade advice",
+			err: &client.APIError{
+				StatusCode: http.StatusConflict,
+				Message:    "conflict for release version 1.2.3",
+				Body:       `{"status":409,"title":"Conflict","detail":"conflict for release version 1.2.3","code":"conflict"}`,
+			},
+			wantContain: []string{
+				"server conflict (409):",
+				"conflict for release version 1.2.3",
+			},
+			wantExclude: []string{"upgrade", "version conflict"},
+		},
+		{
+			name: "409 legacy server JSON without code omits CLI upgrade advice",
+			err: &client.APIError{
+				StatusCode: http.StatusConflict,
+				Message:    "already exists",
+				Body:       `{"status":409,"title":"Conflict","detail":"already exists"}`,
+			},
+			wantContain: []string{"server conflict (409):", "already exists"},
+			wantExclude: []string{"upgrade", "version conflict"},
+		},
+		{
+			name: "409 non-JSON body omits CLI upgrade advice",
+			err: &client.APIError{
+				StatusCode: http.StatusConflict,
+				Message:    "plain text conflict",
+				Body:       "plain text conflict",
+			},
+			wantContain: []string{"server conflict (409):", "plain text conflict"},
+			wantExclude: []string{"upgrade", "version conflict"},
+		},
+		{
+			name: "409 unknown code omits CLI upgrade advice",
+			err: &client.APIError{
+				StatusCode: http.StatusConflict,
+				Message:    "future conflict",
+				Body:       `{"status":409,"detail":"future conflict","code":"some_future_conflict"}`,
+			},
+			wantContain: []string{"server conflict (409):", "future conflict"},
+			wantExclude: []string{"upgrade", "version conflict"},
+		},
+		{
+			name: "400 bad request",
+			err: &client.APIError{
+				StatusCode: http.StatusBadRequest,
+				Message:    "invalid symcache",
+			},
+			wantContain: []string{"server rejected symcache (400):", "invalid symcache"},
+		},
+		{
+			name: "403 forbidden",
+			err: &client.APIError{
+				StatusCode: http.StatusForbidden,
+				Message:    "not authorized",
+			},
+			wantContain: []string{"authentication rejected (403):", "not authorized"},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			got := formatSymcacheUploadError(tc.err)
+			for _, want := range tc.wantContain {
+				assert.Contains(t, got, want)
+			}
+			for _, exclude := range tc.wantExclude {
+				assert.NotContains(t, strings.ToLower(got), strings.ToLower(exclude))
+			}
+		})
+	}
 }

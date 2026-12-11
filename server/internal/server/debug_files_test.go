@@ -27,6 +27,7 @@ import (
 
 	"github.com/cafecito-games/observe/server/internal/archive"
 	"github.com/cafecito-games/observe/server/internal/config"
+	"github.com/cafecito-games/observe/server/internal/difstore"
 	"github.com/cafecito-games/observe/server/internal/model"
 	"github.com/cafecito-games/observe/server/internal/storage"
 	"github.com/cafecito-games/observe/symbolic/symcache"
@@ -269,6 +270,10 @@ func TestDebugFilesAuthAndFailClosedTable(t *testing.T) {
 	assert.Contains(t, rec.Body.String(), "6")
 	assert.Contains(t, rec.Body.String(), "1")
 	assert.Contains(t, rec.Body.String(), "rebuild")
+	var versionProblem debugFileConflictProblem
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &versionProblem))
+	assert.Equal(t, http.StatusConflict, versionProblem.Status)
+	assert.Equal(t, debugFileConflictCodeUnsupportedVersion, versionProblem.Code)
 
 	// 5. Upload exceeds configured max -> 413 before buffering whole body (both with Content-Length and chunked).
 	oversized := bytes.Repeat([]byte("X"), 4096)
@@ -391,6 +396,24 @@ func TestDebugFilesAuthAndFailClosedTable(t *testing.T) {
 	require.True(t, ok)
 	assert.Equal(t, "Node::_notification(int)", frames[0].Function)
 	require.NoError(t, opened.Close())
+}
+
+func TestMapDebugFilePutErrorConflictDiscriminators(t *testing.T) {
+	t.Parallel()
+
+	versionErr := mapDebugFilePutError(fmt.Errorf("%w: uploaded symcache version 9 is not supported", difstore.ErrUnsupportedVersion))
+	var versionProblem *debugFileConflictProblem
+	require.ErrorAs(t, versionErr, &versionProblem)
+	assert.Equal(t, http.StatusConflict, versionProblem.GetStatus())
+	assert.Equal(t, debugFileConflictCodeUnsupportedVersion, versionProblem.Code)
+	assert.Contains(t, versionProblem.Detail, "uploaded symcache version 9")
+
+	conflictErr := mapDebugFilePutError(fmt.Errorf("%w: existing debug_id conflict", difstore.ErrConflict))
+	var conflictProblem *debugFileConflictProblem
+	require.ErrorAs(t, conflictErr, &conflictProblem)
+	assert.Equal(t, http.StatusConflict, conflictProblem.GetStatus())
+	assert.Equal(t, debugFileConflictCodeConflict, conflictProblem.Code)
+	assert.Contains(t, conflictProblem.Detail, "existing debug_id conflict")
 }
 
 func TestDebugFileUploadKeysAreWriteOnlyAndProjectScoped(t *testing.T) {

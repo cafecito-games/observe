@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -162,6 +163,66 @@ func TestUploadDebugFileSymcacheValidation(t *testing.T) {
 
 	_, err = c.UploadDebugFileSymcache(context.Background(), valid, nil)
 	require.Error(t, err)
+}
+
+func TestUploadDebugFileSymcacheConflictCodes(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name     string
+		body     string
+		wantCode string
+		wantMsg  string
+	}{
+		{
+			name:     "unsupported symcache version code",
+			body:     `{"title":"Conflict","status":409,"detail":"unsupported symcache format version 2","code":"unsupported_symcache_version"}`,
+			wantCode: DebugFileConflictCodeUnsupportedVersion,
+			wantMsg:  "unsupported symcache format version 2",
+		},
+		{
+			name:     "generic conflict code",
+			body:     `{"title":"Conflict","status":409,"detail":"debug_id already exists with different metadata","code":"conflict"}`,
+			wantCode: DebugFileConflictCodeConflict,
+			wantMsg:  "debug_id already exists with different metadata",
+		},
+		{
+			name:     "legacy 409 without code",
+			body:     `{"title":"Conflict","status":409,"detail":"conflict from older server"}`,
+			wantCode: "",
+			wantMsg:  "conflict from older server",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "application/problem+json")
+				w.WriteHeader(http.StatusConflict)
+				_, _ = w.Write([]byte(tc.body))
+			}))
+			defer srv.Close()
+
+			c := New(srv.URL, "query-token")
+			_, err := c.UploadDebugFileSymcache(context.Background(), UploadDebugFileSymcacheRequest{
+				DebugID:        "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
+				Project:        "1",
+				ObjectName:     "uzir.dSYM",
+				OriginalSHA256: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+				OriginalSize:   10,
+			}, bytes.NewReader([]byte("symcache-bytes")))
+			require.Error(t, err)
+
+			var apiErr *APIError
+			require.True(t, errors.As(err, &apiErr))
+			assert.Equal(t, http.StatusConflict, apiErr.StatusCode)
+			assert.Equal(t, tc.wantCode, apiErr.Code)
+			assert.Equal(t, tc.wantMsg, apiErr.Message)
+			assert.Equal(t, tc.body, apiErr.Body)
+		})
+	}
 }
 
 func TestDebugFileUploadTokenPrecedence(t *testing.T) {
