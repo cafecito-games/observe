@@ -41,6 +41,15 @@ public struct IssueListQuery: Sendable, Hashable {
         self.hasMore = hasMore
     }
 
+    /// Trimmed project filter, or `nil` when unset or blank.
+    public var normalizedProject: String? {
+        guard let project else {
+            return nil
+        }
+        let trimmed = project.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
+    }
+
     /// Trimmed search query text, or `nil` when blank.
     public var normalizedSearch: String? {
         let trimmed = search.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -70,7 +79,7 @@ public struct IssueListQuery: Sendable, Hashable {
     /// beyond ``targetItemCount`` so pagination can detect remaining pages without an extra request.
     public func toIssueQuery() -> IssueQuery {
         IssueQuery(
-            project: project,
+            project: normalizedProject,
             status: status,
             level: level,
             service: normalizedService,

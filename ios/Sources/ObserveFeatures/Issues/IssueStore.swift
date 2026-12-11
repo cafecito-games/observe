@@ -23,6 +23,7 @@ public final class IssueStore: IssueStatusMutator {
     public internal(set) var undoBanner: IssueUndoBanner?
     public internal(set) var mutationErrorBanner: IssueMutationErrorBanner?
     public internal(set) var inFlightMutationGroupIDs: Set<String> = []
+    public internal(set) var timeRangeExclusion: IssueTimeRangeExclusion = .empty
 
     public let serverURL: URL?
 
@@ -101,6 +102,27 @@ public final class IssueStore: IssueStatusMutator {
     /// Loaded issue groups when ``state`` is `.loaded`, otherwise an empty array.
     public var issues: [IssueGroup] {
         state.value ?? []
+    }
+
+    /// Number of fetched issues excluded by the active ``TimeRange`` window.
+    public var excludedByTimeRangeCount: Int {
+        timeRangeExclusion.excludedCount
+    }
+
+    /// Whether additional issues beyond the fetched page may also fall outside the active window.
+    public var hasMoreExcludedByTimeRange: Bool {
+        timeRangeExclusion.hasMore
+    }
+
+    /// Structured empty-state presentation derived from the current query, pagination state, and
+    /// count of fetched issues excluded by the active time window.
+    public var emptyStatePresentation: IssueEmptyStatePresentation {
+        IssueEmptyStatePresentation.resolve(
+            query: query,
+            timeRangeExclusion: timeRangeExclusion,
+            isLoadingMore: isLoadingMore,
+            referenceDate: now()
+        )
     }
 
     /// Pushes ``IssuesRoute/issueDetail(groupID:timeRange:)`` carrying the store's active ``TimeRange``.
@@ -185,6 +207,7 @@ public final class IssueStore: IssueStatusMutator {
         let snapshotQuery = query
 
         if !preserveLoadedState {
+            resetTimeRangeExclusion()
             state = .loading
         }
 
@@ -207,16 +230,11 @@ public final class IssueStore: IssueStatusMutator {
 
     internal func applyFetchedPage(
         rawIssues: [IssueGroup],
+        evaluatedPage page: EvaluatedIssuePage,
         query fetchedQuery: IssueListQuery,
         hasMoreOverride: Bool? = nil,
         advanceOffset: Bool
     ) {
-        let page = EvaluatedIssuePage.evaluate(
-            rawIssues: rawIssues,
-            targetCount: fetchedQuery.targetItemCount,
-            timeRange: fetchedQuery.timeRange,
-            referenceDate: now()
-        )
         recordKnownServices(from: rawIssues)
         baselineGroupOrder = Dictionary(
             uniqueKeysWithValues: page.items.enumerated().map { ($0.element.groupID, $0.offset) }
@@ -225,7 +243,19 @@ public final class IssueStore: IssueStatusMutator {
             query.offset = fetchedQuery.offset
         }
         query.hasMore = hasMoreOverride ?? page.hasMore
+
+        let visibleExcluded = applyInFlightMutations(to: page.excludedByTimeRange)
+        timeRangeExclusion = IssueTimeRangeExclusion(
+            excludedCount: min(visibleExcluded.count, fetchedQuery.targetItemCount),
+            hasMore: !visibleExcluded.isEmpty && page.serverHasAdditionalRows,
+            newestExcludedDate: visibleExcluded.map(\.lastSeen).max()
+        )
+
         state = .loaded(applyInFlightMutations(to: page.items))
+    }
+
+    internal func resetTimeRangeExclusion() {
+        timeRangeExclusion = .empty
     }
 
     internal func handleListFetchError(_ error: any Error, generation: UInt64, isPagination: Bool) {
@@ -239,6 +269,7 @@ public final class IssueStore: IssueStatusMutator {
         if isPagination {
             paginationError = observeError
         } else {
+            resetTimeRangeExclusion()
             state = .failed(observeError)
         }
         if observeError.requiresReenrollment {
@@ -274,6 +305,8 @@ public final class IssueStore: IssueStatusMutator {
 internal struct EvaluatedIssuePage: Sendable {
     let items: [IssueGroup]
     let hasMore: Bool
+    let excludedByTimeRange: [IssueGroup]
+    let serverHasAdditionalRows: Bool
 
     static func evaluate(
         rawIssues: [IssueGroup],
@@ -284,12 +317,22 @@ internal struct EvaluatedIssuePage: Sendable {
         let deduplicated = deduplicatePreservingOrder(rawIssues)
         let window = timeRange.queryParameters(now: referenceDate)
 
-        let filtered = deduplicated.filter { issue in
+        var filtered: [IssueGroup] = []
+        var excluded: [IssueGroup] = []
+        filtered.reserveCapacity(deduplicated.count)
+
+        for issue in deduplicated {
+            let matches: Bool
             switch timeRange {
             case .relative:
-                return issue.lastSeen >= window.from
+                matches = issue.lastSeen >= window.from
             case .absolute:
-                return issue.lastSeen >= window.from && issue.lastSeen <= window.to
+                matches = issue.lastSeen >= window.from && issue.lastSeen <= window.to
+            }
+            if matches {
+                filtered.append(issue)
+            } else {
+                excluded.append(issue)
             }
         }
 
@@ -299,7 +342,12 @@ internal struct EvaluatedIssuePage: Sendable {
             targetCount: targetCount,
             windowFrom: window.from
         )
-        return EvaluatedIssuePage(items: Array(filtered.prefix(targetCount)), hasMore: hasMore)
+        return EvaluatedIssuePage(
+            items: Array(filtered.prefix(targetCount)),
+            hasMore: hasMore,
+            excludedByTimeRange: excluded,
+            serverHasAdditionalRows: rawIssues.count > targetCount
+        )
     }
 
     private static func computeHasMore(
