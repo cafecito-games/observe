@@ -79,18 +79,27 @@ func (s *Store) RunMaintenance(ctx context.Context, now time.Time, archiver arch
 			}
 			if pruneErr := s.pruneDay(day); pruneErr != nil {
 				errs = append(errs, fmt.Errorf("prune day %q: %w", day, pruneErr))
+			} else {
+				s.recordRetentionPruned("partition", 1)
 			}
 		}
 	}
 
-	if _, pruneErr := s.pruneExpiredCodesAt(ctx, now); pruneErr != nil {
+	if prunedCodes, pruneErr := s.pruneExpiredCodesAt(ctx, now); pruneErr != nil {
 		errs = append(errs, fmt.Errorf("prune expired enroll_codes: %w", pruneErr))
+	} else {
+		s.recordRetentionPruned("enroll_codes", prunedCodes)
 	}
-	if _, pruneErr := s.pruneExpiredGitHubOAuthStatesAt(ctx, now); pruneErr != nil {
+	if prunedStates, pruneErr := s.pruneExpiredGitHubOAuthStatesAt(ctx, now); pruneErr != nil {
 		errs = append(errs, fmt.Errorf("prune expired github_oauth_states: %w", pruneErr))
+	} else {
+		s.recordRetentionPruned("github_oauth_states", prunedStates)
 	}
-	if _, pruneErr := s.PruneDebugFiles(ctx, now); pruneErr != nil {
+	if report, pruneErr := s.PruneDebugFiles(ctx, now); pruneErr != nil {
 		errs = append(errs, fmt.Errorf("prune debug_files: %w", pruneErr))
+	} else {
+		debugPruned := int64(len(report.ExpiredPruned) + len(report.OrphanRowsRemoved) + len(report.OrphanFilesRemoved))
+		s.recordRetentionPruned("debug_files", debugPruned)
 	}
 
 	if s.cfg.MaxDiskBytes > 0 {
@@ -204,6 +213,7 @@ func (s *Store) pruneForDiskPressureLocked(
 			errs = append(errs, fmt.Errorf("prune day %q under disk pressure: %w", day, pruneErr))
 			continue
 		}
+		s.recordRetentionPruned("partition", 1)
 		pruned++
 		remainingDays--
 
@@ -237,8 +247,10 @@ func (s *Store) sealAndArchiveDay(
 	if archiver != nil {
 		if !status.partitionUploaded {
 			if upErr := archiver.UploadPartition(ctx, day, s.partitionPath(day)); upErr != nil {
+				s.archiveSyncFailed.Add(1)
 				errs = append(errs, fmt.Errorf("upload partition %q: %w", day, upErr))
 			} else {
+				s.archiveSyncOK.Add(1)
 				if markErr := s.markArchiveUploaded(ctx, day, true, false, now); markErr != nil {
 					errs = append(errs, markErr)
 				} else {
@@ -248,9 +260,15 @@ func (s *Store) sealAndArchiveDay(
 			}
 		}
 		if !status.attachmentsUploaded {
-			if upErr := archiver.UploadAttachments(ctx, day, s.attachmentsDirForDay(day)); upErr != nil {
+			attachDir := s.attachmentsDirForDay(day)
+			_, attachStatErr := os.Stat(attachDir)
+			if upErr := archiver.UploadAttachments(ctx, day, attachDir); upErr != nil {
+				s.archiveSyncFailed.Add(1)
 				errs = append(errs, fmt.Errorf("upload attachments %q: %w", day, upErr))
 			} else {
+				if attachStatErr == nil {
+					s.archiveSyncOK.Add(1)
+				}
 				if markErr := s.markArchiveUploaded(ctx, day, false, true, now); markErr != nil {
 					errs = append(errs, markErr)
 				} else {
@@ -264,6 +282,13 @@ func (s *Store) sealAndArchiveDay(
 }
 
 func (s *Store) sealPartition(ctx context.Context, day string, now time.Time) error {
+	start := time.Now()
+	defer func() {
+		if s.sealDurationMs != nil {
+			s.sealDurationMs.Observe(float64(time.Since(start)) / float64(time.Millisecond))
+		}
+	}()
+
 	// Close any cached read/write handles so WAL checkpoint and journal_mode switch succeed cleanly.
 	if err := s.closeReadPartition(day); err != nil {
 		return err

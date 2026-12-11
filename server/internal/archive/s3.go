@@ -20,9 +20,11 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/cafecito-games/observe/server/internal/config"
+	"github.com/cafecito-games/observe/server/internal/selfmetrics"
 )
 
 const (
@@ -92,6 +94,9 @@ type S3Archiver struct {
 	virtualHostStyle bool
 	httpClient       *http.Client
 	now              func() time.Time
+
+	compressDurationMs *selfmetrics.Distribution
+	uploadedBytes      atomic.Int64
 }
 
 // NewS3Archiver constructs an S3Archiver from ArchiveConfig.
@@ -123,14 +128,15 @@ func NewS3Archiver(cfg config.ArchiveConfig, opts ...S3Option) (*S3Archiver, err
 	}
 
 	archiver := &S3Archiver{
-		endpoint:   parsed,
-		region:     region,
-		bucket:     strings.Trim(cfg.Bucket, "/"),
-		prefix:     strings.Trim(cfg.Prefix, "/"),
-		accessKey:  cfg.AccessKey,
-		secretKey:  cfg.SecretKey,
-		httpClient: &http.Client{Timeout: 5 * time.Minute},
-		now:        func() time.Time { return time.Now().UTC() },
+		endpoint:           parsed,
+		region:             region,
+		bucket:             strings.Trim(cfg.Bucket, "/"),
+		prefix:             strings.Trim(cfg.Prefix, "/"),
+		accessKey:          cfg.AccessKey,
+		secretKey:          cfg.SecretKey,
+		httpClient:         &http.Client{Timeout: 5 * time.Minute},
+		now:                func() time.Time { return time.Now().UTC() },
+		compressDurationMs: selfmetrics.NewDistribution(nil),
 	}
 	for _, opt := range opts {
 		if opt != nil {
@@ -153,8 +159,12 @@ func (a *S3Archiver) UploadPartition(ctx context.Context, day, dbPath string) er
 	_ = tmpFile.Close()
 	defer func() { _ = os.Remove(tmpPath) }()
 
+	compressStart := time.Now()
 	if err := CompressFile(dbPath, tmpPath); err != nil {
 		return err
+	}
+	if a.compressDurationMs != nil {
+		a.compressDurationMs.Observe(float64(time.Since(compressStart)) / float64(time.Millisecond))
 	}
 
 	key := a.objectKey("partitions", day+".db.zst")
@@ -186,8 +196,12 @@ func (a *S3Archiver) UploadAttachments(ctx context.Context, day, attachDir strin
 	_ = tmpFile.Close()
 	defer func() { _ = os.Remove(tmpPath) }()
 
+	compressStart := time.Now()
 	if err := CompressDirTarZstd(attachDir, tmpPath); err != nil {
 		return err
+	}
+	if a.compressDurationMs != nil {
+		a.compressDurationMs.Observe(float64(time.Since(compressStart)) / float64(time.Millisecond))
 	}
 
 	key := a.objectKey("attachments", day+".tar.zst")
@@ -389,7 +403,26 @@ func (a *S3Archiver) putFile(ctx context.Context, key, filePath, contentType str
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
 		return fmt.Errorf("upload %q: unexpected status %d: %s", key, resp.StatusCode, strings.TrimSpace(string(body)))
 	}
+	a.uploadedBytes.Add(size)
 	return nil
+}
+
+// CompressDurationSnapshot returns a cumulative histogram snapshot of archive
+// zstd compression durations in milliseconds.
+func (a *S3Archiver) CompressDurationSnapshot() *selfmetrics.Histogram {
+	if a == nil || a.compressDurationMs == nil {
+		return nil
+	}
+	return a.compressDurationMs.Snapshot()
+}
+
+// UploadedBytes returns the cumulative number of compressed bytes successfully
+// uploaded to object storage by this archiver.
+func (a *S3Archiver) UploadedBytes() int64 {
+	if a == nil {
+		return 0
+	}
+	return a.uploadedBytes.Load()
 }
 
 func (a *S3Archiver) objectKey(parts ...string) string {

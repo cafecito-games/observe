@@ -28,6 +28,7 @@ import (
 	"github.com/cafecito-games/observe/server/internal/githubapp"
 	"github.com/cafecito-games/observe/server/internal/model"
 	"github.com/cafecito-games/observe/server/internal/protocol"
+	"github.com/cafecito-games/observe/server/internal/selfmetrics"
 	"github.com/cafecito-games/observe/server/internal/storage"
 	"github.com/cafecito-games/observe/server/internal/symbolicate"
 )
@@ -156,14 +157,18 @@ type Server struct {
 	bgCancel   context.CancelFunc
 	shutdownCh chan struct{}
 
-	budget                *ingestBudget
-	diskBudget            *diskBudget
-	ingestQueue           chan queuedEnvelope
-	drainMu               sync.Mutex
-	drainCond             *sync.Cond
-	pendingIngest         int
-	queueClosed           bool
-	droppedOnBackpressure atomic.Int64
+	budget                 *ingestBudget
+	diskBudget             *diskBudget
+	selfMetrics            *selfmetrics.Registry
+	selfIngester           *selfmetrics.SelfIngester
+	queryRequestDurationMs *selfmetrics.LabeledDistribution
+	queryRequests          *selfmetrics.LabeledCounter
+	ingestQueue            chan queuedEnvelope
+	drainMu                sync.Mutex
+	drainCond              *sync.Cond
+	pendingIngest          int
+	queueClosed            bool
+	droppedOnBackpressure  atomic.Int64
 
 	workerWG sync.WaitGroup
 	bgWG     sync.WaitGroup
@@ -228,6 +233,9 @@ func New(cfg *config.Config, store *storage.Store, opts ...Option) (*Server, err
 		ingestWorkers:             defaultIngestWorkers,
 		budget:                    newIngestBudget(maxInflightBytes(cfg), maxProjectInflightBytes(cfg)),
 		diskBudget:                newDiskBudget(cfg.Storage.MaxDiskBytes, cfg.Storage.EffectiveResumeDiskBytes()),
+		selfMetrics:               selfmetrics.NewRegistry(),
+		queryRequestDurationMs:    selfmetrics.NewLabeledDistribution(nil),
+		queryRequests:             selfmetrics.NewLabeledCounter(),
 	}
 	srv.drainCond = sync.NewCond(&srv.drainMu)
 
@@ -244,6 +252,15 @@ func New(cfg *config.Config, store *storage.Store, opts ...Option) (*Server, err
 	srv.deviceAuth = newDeviceAuthCache(store, srv.deviceAuthCacheTTL, srv.deviceTouchInterval, srv.deviceAuthClock)
 	if srv.evaluator != nil {
 		srv.evaluator.BindNotifierDependencies(srv.store, srv.logger)
+	}
+	srv.registerSelfMetrics()
+	if !store.IsArchiveMode() && cfg.SelfTelemetry.IsEnabled() {
+		srv.selfIngester = selfmetrics.NewSelfIngester(
+			srv.selfMetrics,
+			store,
+			cfg.SelfTelemetry.EffectiveInterval(),
+			selfmetrics.WithLogger(srv.logger),
+		)
 	}
 
 	if srv.queryTLSConfig == nil && certFile != "" && keyFile != "" {
@@ -374,6 +391,12 @@ func (s *Server) Start(ctx context.Context) error {
 	if s.diskBudget.enabled() {
 		s.bgWG.Add(1)
 		go s.diskBudgetLoop(bgCtx)
+	}
+
+	if s.selfIngester != nil {
+		s.bgWG.Go(func() {
+			s.selfIngester.Run(bgCtx)
+		})
 	}
 
 	// The body deadline is a read deadline on body-carrying methods only, so

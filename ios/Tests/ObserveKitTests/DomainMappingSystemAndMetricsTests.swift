@@ -101,6 +101,22 @@ struct DomainMappingSystemAndMetricsTests {
         let empty = try ObserveWireDecoder.decodeProjects(from: MappingTestAssertions.jsonData(#"{"projects":[]}"#))
         #expect(empty.isEmpty)
 
+        let withSystemJSON = """
+            {
+              "projects": [
+                {"id":"1","slug":"game-server","strip_ip":true,"github_configured":false},
+                {"id":"0","slug":"observe","system":true,"strip_ip":true,"github_configured":false}
+              ]
+            }
+            """
+        let withSystem = try ObserveWireDecoder.decodeProjects(
+            from: MappingTestAssertions.jsonData(withSystemJSON)
+        )
+        #expect(withSystem.count == 2)
+        #expect(!withSystem[0].system)
+        #expect(withSystem[1].system)
+        #expect(withSystem[1].slug == "observe")
+
         MappingTestAssertions.expectMappingFailure(type: "ProjectSummary", field: "slug") {
             try ObserveWireDecoder.decodeProjects(
                 from: MappingTestAssertions.jsonData(

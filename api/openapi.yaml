@@ -2852,6 +2852,9 @@ components:
           type: string
         strip_ip:
           type: boolean
+        system:
+          description: True for Observe's built-in system project.
+          type: boolean
       required:
         - id
         - slug

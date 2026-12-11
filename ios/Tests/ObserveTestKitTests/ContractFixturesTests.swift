@@ -113,9 +113,10 @@ struct ContractFixturesTests {
         #expect(!stats.partitions.isEmpty)
 
         let projects = try ObserveContractFixtures.populatedProjects()
-        #expect(projects.count == 2)
+        #expect(projects.count == 3)
         #expect(projects[0].allowedOrigins == ["https://example.com"])
         #expect(projects[1].allowedOrigins.isEmpty)
+        #expect(projects[2].slug == "observe" && projects[2].system)
 
         let claim = try ObserveContractFixtures.populatedEnrollmentClaim()
         #expect(claim.token.hasPrefix("obs_dev_"))

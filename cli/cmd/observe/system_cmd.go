@@ -256,37 +256,36 @@ func (app *cliApp) newProjectsCommand() *cobra.Command {
 		Short: "List configured Sentry projects",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			return app.withBackend(cmd, func(backend cliBackend) error {
-				projects, err := backend.ListProjects(cmd.Context())
-				if err != nil {
-					return runtimeError(err)
-				}
-				if app.jsonOutput {
-					return app.writeJSON(cmd, projects)
-				}
+			projects, err := app.fetchProjects(cmd.Context())
+			if err != nil {
+				return err
+			}
+			if app.jsonOutput {
+				return app.writeJSON(cmd, projects)
+			}
 
-				out := cmd.OutOrStdout()
-				if len(projects) == 0 {
-					_, _ = fmt.Fprintln(out, "No projects found.")
-					return nil
-				}
+			out := cmd.OutOrStdout()
+			if len(projects) == 0 {
+				_, _ = fmt.Fprintln(out, "No projects found.")
+				return nil
+			}
 
-				rows := make([][]string, 0, len(projects))
-				for _, project := range projects {
-					origins := "-"
-					if len(project.AllowedOrigins) > 0 {
-						origins = strings.Join(project.AllowedOrigins, ",")
-					}
-					rows = append(rows, []string{
-						project.ID,
-						project.Slug,
-						strconv.FormatBool(project.StripIP),
-						nonEmptyOrDash(project.GitHubRepo),
-						origins,
-					})
+			rows := make([][]string, 0, len(projects))
+			for _, project := range projects {
+				origins := "-"
+				if len(project.AllowedOrigins) > 0 {
+					origins = strings.Join(project.AllowedOrigins, ",")
 				}
-				return runtimeError(writeTable(out, []string{"ID", "SLUG", "STRIP_IP", "GITHUB_REPO", "ALLOWED_ORIGINS"}, rows))
-			})
+				rows = append(rows, []string{
+					project.ID,
+					project.Slug,
+					strconv.FormatBool(project.System),
+					strconv.FormatBool(project.StripIP),
+					nonEmptyOrDash(project.GitHubRepo),
+					origins,
+				})
+			}
+			return runtimeError(writeTable(out, []string{"ID", "SLUG", "SYSTEM", "STRIP_IP", "GITHUB_REPO", "ALLOWED_ORIGINS"}, rows))
 		},
 	}
 }

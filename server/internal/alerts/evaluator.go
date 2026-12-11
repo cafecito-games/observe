@@ -13,10 +13,12 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/cafecito-games/observe/server/internal/config"
 	"github.com/cafecito-games/observe/server/internal/model"
+	"github.com/cafecito-games/observe/server/internal/selfmetrics"
 )
 
 const (
@@ -74,6 +76,10 @@ type Evaluator struct {
 	loaded    bool
 	states    map[stateKey]model.AlertState
 	lastRules map[string]config.AlertRuleEntry
+
+	evalDurationMs *selfmetrics.LabeledDistribution
+	rulesEvaluated atomic.Int64
+	notifications  *selfmetrics.LabeledCounter
 }
 
 // NewEvaluator constructs an alert rule evaluator.
@@ -92,15 +98,21 @@ func NewEvaluator(
 		ruleSets = rs
 	}
 	eval := &Evaluator{
-		cfg:       cfg,
-		backend:   backend,
-		store:     store,
-		ruleSets:  ruleSets,
-		notifiers: notifiers,
-		clock:     func() time.Time { return time.Now().UTC() },
-		logger:    slog.Default(),
-		states:    make(map[stateKey]model.AlertState),
-		lastRules: make(map[string]config.AlertRuleEntry),
+		cfg:            cfg,
+		backend:        backend,
+		store:          store,
+		ruleSets:       ruleSets,
+		notifiers:      notifiers,
+		clock:          func() time.Time { return time.Now().UTC() },
+		logger:         slog.Default(),
+		states:         make(map[stateKey]model.AlertState),
+		lastRules:      make(map[string]config.AlertRuleEntry),
+		evalDurationMs: selfmetrics.NewLabeledDistribution(nil),
+		notifications:  selfmetrics.NewLabeledCounter(),
+	}
+	for _, name := range notifiers.Names() {
+		eval.notifications.Ensure(map[string]string{"notifier": name, "outcome": "sent"})
+		eval.notifications.Ensure(map[string]string{"notifier": name, "outcome": "failed"})
 	}
 	for _, opt := range opts {
 		if opt != nil {
@@ -248,6 +260,7 @@ func (e *Evaluator) TestRule(ctx context.Context, ruleID string) error {
 
 	notifier, destination, ok := e.notifiers.Resolve(rule.Notify)
 	if !ok {
+		e.recordNotification("unknown", false)
 		e.logger.Error("alert notification destination not found",
 			"rule_id", rule.ID,
 			"destination", rule.Notify,
@@ -278,7 +291,12 @@ func (e *Evaluator) TestRule(ctx context.Context, ruleID string) error {
 		WindowFrom:    now.Add(-window),
 		WindowTo:      now,
 	}
-	return notifier.Notify(ctx, event)
+	if err := notifier.Notify(ctx, event); err != nil {
+		e.recordNotification(destination, false)
+		return err
+	}
+	e.recordNotification(destination, true)
+	return nil
 }
 
 func (e *Evaluator) findRule(ctx context.Context, ruleID string) (config.AlertRuleEntry, bool, error) {
@@ -426,6 +444,7 @@ func (e *Evaluator) resolveRemovedRuleLocked(ctx context.Context, key stateKey, 
 	)
 	notifier, destination, ok := e.notifiers.Resolve(notifyTarget)
 	if !ok {
+		e.recordNotification("unknown", false)
 		notifyErr = fmt.Errorf("unknown notifier destination %q for rule %q", notifyTarget, key.ruleID)
 		notifyError = notifyErr.Error()
 		e.logger.Error("alert notification destination not found",
@@ -454,9 +473,11 @@ func (e *Evaluator) resolveRemovedRuleLocked(ctx context.Context, key stateKey, 
 			WindowTo:      now,
 		}
 		if err := notifier.Notify(ctx, notif); err != nil {
+			e.recordNotification(destination, false)
 			notifyErr = err
 			notifyError = err.Error()
 		} else {
+			e.recordNotification(destination, true)
 			notified = true
 		}
 	}
@@ -502,6 +523,17 @@ func (e *Evaluator) ensureLoadedLocked(ctx context.Context) error {
 }
 
 func (e *Evaluator) evaluateRuleLocked(ctx context.Context, rule config.AlertRuleEntry, now time.Time) error {
+	start := time.Now()
+	defer func() {
+		e.rulesEvaluated.Add(1)
+		if e.evalDurationMs != nil {
+			e.evalDurationMs.Observe(
+				map[string]string{"rule_type": normalizeRuleTypeLabel(rule.Type)},
+				float64(time.Since(start))/float64(time.Millisecond),
+			)
+		}
+	}()
+
 	switch rule.Type {
 	case "metric_threshold":
 		return e.evaluateMetricThresholdLocked(ctx, rule, now)
@@ -514,6 +546,66 @@ func (e *Evaluator) evaluateRuleLocked(ctx context.Context, rule config.AlertRul
 	default:
 		return fmt.Errorf("unsupported rule type %q", rule.Type)
 	}
+}
+
+func normalizeRuleTypeLabel(ruleType string) string {
+	switch ruleType {
+	case "metric_threshold", "log_rate", "new_issue", "absence":
+		return ruleType
+	default:
+		return "other"
+	}
+}
+
+func (e *Evaluator) recordNotification(destination string, sent bool) {
+	if e == nil || e.notifications == nil {
+		return
+	}
+	if destination == "" {
+		destination = "unknown"
+	}
+	outcome := "failed"
+	if sent {
+		outcome = "sent"
+	}
+	e.notifications.Inc(map[string]string{
+		"notifier": destination,
+		"outcome":  outcome,
+	})
+}
+
+// RegisterSelfMetrics registers alert evaluation and notification health
+// collectors on registry.
+func (e *Evaluator) RegisterSelfMetrics(registry *selfmetrics.Registry) {
+	if e == nil || registry == nil {
+		return
+	}
+	registry.RegisterSpec(selfmetrics.Spec{
+		Name:              "observe.alerts.evaluation_duration_ms",
+		Kind:              selfmetrics.KindDistribution,
+		Unit:              "millisecond",
+		Help:              "Duration of alert rule evaluations in milliseconds by rule type.",
+		AllowedAttributes: []string{"rule_type"},
+	}, func() []selfmetrics.Sample {
+		return e.evalDurationMs.Samples("observe.alerts.evaluation_duration_ms", "millisecond")
+	})
+
+	registry.RegisterSpec(selfmetrics.Spec{
+		Name: "observe.alerts.rules_evaluated",
+		Kind: selfmetrics.KindCounter,
+		Help: "Total alert rule evaluations executed.",
+	}, func() []selfmetrics.Sample {
+		return []selfmetrics.Sample{{Value: float64(e.rulesEvaluated.Load())}}
+	})
+
+	registry.RegisterSpec(selfmetrics.Spec{
+		Name:              "observe.alerts.notifications",
+		Kind:              selfmetrics.KindCounter,
+		Help:              "Alert notification delivery attempts by notifier destination and outcome.",
+		AllowedAttributes: []string{"notifier", "outcome"},
+	}, func() []selfmetrics.Sample {
+		return e.notifications.Samples("observe.alerts.notifications", "")
+	})
 }
 
 func (e *Evaluator) evaluateMetricThresholdLocked(ctx context.Context, rule config.AlertRuleEntry, now time.Time) error {
@@ -942,6 +1034,7 @@ func (e *Evaluator) applyEvaluationLocked(ctx context.Context, out evalOutcome) 
 	if shouldNotify {
 		notifier, destination, ok := e.notifiers.Resolve(out.rule.Notify)
 		if !ok {
+			e.recordNotification("unknown", false)
 			notifyErr = fmt.Errorf("unknown notifier destination %q for rule %q", out.rule.Notify, out.rule.ID)
 			notifyError = notifyErr.Error()
 			e.logger.Error("alert notification destination not found",
@@ -973,9 +1066,11 @@ func (e *Evaluator) applyEvaluationLocked(ctx context.Context, out evalOutcome) 
 				WindowTo:      out.windowTo,
 			}
 			if err := notifier.Notify(ctx, notif); err != nil {
+				e.recordNotification(destination, false)
 				notifyErr = err
 				notifyError = err.Error()
 			} else {
+				e.recordNotification(destination, true)
 				notified = true
 				next.LastNotified = out.now
 			}

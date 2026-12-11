@@ -94,7 +94,7 @@ struct FakeServicesTests {
         #expect(try await container.system.fetchHealth() == .ok)
         #expect(try await container.system.fetchReadiness() == .ready)
         #expect(try await container.system.fetchServerStats().metricsIngested > 0)
-        #expect(try await container.system.fetchProjects().count == 2)
+        #expect(try await container.system.fetchProjects().count == 3)
 
         let claim = try await container.enrollment.claimEnrollment(code: "enroll-123", displayName: "On-Call iPhone")
         #expect(claim.token.hasPrefix("obs_dev_"))

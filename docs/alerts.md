@@ -309,6 +309,72 @@ rules:
     for: 2m
     repeat_interval: 30m
     notify_resolved: true
+
+  # 5. Observe self-telemetry: alert when S3 archive sync fails.
+  - id: observe-archive-sync-failed
+    type: metric_threshold
+    severity: critical
+    project: observe
+    metric: observe.archive.sync
+    agg: sum
+    window: 15m
+    where:
+      outcome: failed
+    op: ">"
+    threshold: 0
+    for: 0s
+    repeat_interval: 1h
+    notify_resolved: true
+    notify: infra-critical
+
+  # 6. Observe self-telemetry: alert when SDKs drop telemetry under rate-limit backoff.
+  - id: observe-sdk-ratelimit-backoff
+    type: metric_threshold
+    severity: warning
+    project: observe
+    metric: observe.sdk.discarded
+    agg: sum
+    window: 5m
+    where:
+      reason: ratelimit_backoff
+    op: ">"
+    threshold: 0
+    for: 5m
+    repeat_interval: 30m
+    notify_resolved: true
+    notify: infra-critical
+
+  # 7. Observe self-telemetry: alert when the ingest queue stays saturated.
+  - id: observe-ingest-queue-high
+    type: metric_threshold
+    severity: critical
+    project: observe
+    metric: observe.ingest.queue_depth
+    agg: max
+    window: 5m
+    op: ">="
+    threshold: 1024
+    for: 5m
+    repeat_interval: 30m
+    notify_resolved: true
+    notify: infra-critical
+
+  # 8. Observe self-telemetry: alert when an alert notifier fails delivery.
+  - id: observe-alert-notifier-failed
+    type: metric_threshold
+    severity: critical
+    project: observe
+    metric: observe.alerts.notifications
+    agg: sum
+    window: 5m
+    where:
+      outcome: failed
+    op: ">"
+    threshold: 0
+    for: 0s
+    repeat_interval: 30m
+    notify_resolved: true
+    notify: infra-critical
 ```
 <!-- example-alerts-yaml:end -->
 
@@ -356,7 +422,7 @@ observe alerts validate --file configs/alerts.example.yaml
 ```
 
 ```text
-Valid rule set "game-server" (4 rules) in configs/alerts.example.yaml
+Valid rule set "game-server" (8 rules) in configs/alerts.example.yaml
 ```
 
 #### Example: initial `--dry-run`
@@ -373,6 +439,10 @@ Ruleset "game-server" (revision 1, dry run — no changes applied)
 ACTION   RULE
 created  high-error-rate
 created  new-unhandled-exception
+created  observe-alert-notifier-failed
+created  observe-archive-sync-failed
+created  observe-ingest-queue-high
+created  observe-sdk-ratelimit-backoff
 created  silent-node-1
 created  tick-overrun-p99
 ```
