@@ -7,10 +7,13 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"debug/elf"
 	"debug/macho"
 	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -27,6 +30,8 @@ import (
 
 	"github.com/cafecito-games/observe/sdk/go/client"
 	"github.com/cafecito-games/observe/symbolic"
+	"github.com/cafecito-games/observe/symbolic/elfdwarf"
+	"github.com/cafecito-games/observe/symbolic/machodwarf"
 	"github.com/cafecito-games/observe/symbolic/symcache"
 )
 
@@ -1341,6 +1346,298 @@ func TestDifsPresignedURLNeverLeaksToOutput(t *testing.T) {
 		assert.Equal(t, exitCodeFailure, code)
 		assertNoLeak(t, fake.presignedSecret, stdout, stderr)
 	})
+}
+
+func copyFileForTest(t *testing.T, src, dst string) {
+	t.Helper()
+	data, err := os.ReadFile(src)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(dst, data, 0o600))
+}
+
+func makeCorruptDWARFELF(t *testing.T, dst string) {
+	t.Helper()
+	src := symbolicFixturePath(t, "elf", "libsample.so")
+	raw, err := os.ReadFile(src)
+	require.NoError(t, err)
+
+	elfFile, err := elf.NewFile(bytes.NewReader(raw))
+	require.NoError(t, err)
+	defer func() { _ = elfFile.Close() }()
+
+	// Corrupt .debug_info so hasDWARFSections returns true (file claims to carry
+	// debug info) while elfFile.DWARF() fails to parse it.
+	sec := elfFile.Section(".debug_info")
+	require.NotNil(t, sec)
+	require.GreaterOrEqual(t, sec.Size, uint64(8))
+	start := sec.Offset
+	// Write an unsupported DWARF version (99) inside a plausible unit length.
+	binary.LittleEndian.PutUint32(raw[start:start+4], uint32(sec.Size-4))
+	binary.LittleEndian.PutUint16(raw[start+4:start+6], 99)
+
+	require.NoError(t, os.WriteFile(dst, raw, 0o600))
+}
+
+func TestDifsUploadSkipsNonDebugFilesInDirectory(t *testing.T) {
+	const token = "difs-skip-token"
+
+	t.Run("directory with stripped .so, no-build-id .so, and valid .so.debug pair succeeds", func(t *testing.T) {
+		fake := newFakeDifsServer(t, token)
+		dir := t.TempDir()
+		copyFileForTest(t, symbolicFixturePath(t, "elf", "matched", "libsample.so"), filepath.Join(dir, "libsample.so"))
+		copyFileForTest(t, symbolicFixturePath(t, "elf", "matched", "libsample.so.debug"), filepath.Join(dir, "libsample.so.debug"))
+		copyFileForTest(t, symbolicFixturePath(t, "elf", "stripped_alone.so"), filepath.Join(dir, "libgodot_android.so"))
+		copyFileForTest(t, symbolicFixturePath(t, "elf", "no_build_id.so"), filepath.Join(dir, "libgdmarkdown.so"))
+
+		code, stdout, stderr := execDifsCLI(t, "", nil,
+			"--url", fake.apiServer.URL,
+			"--token", token,
+			"difs", "upload",
+			"--project", "uzir-android",
+			"--release", "1.0.0",
+			"--json",
+			dir,
+		)
+		require.Equal(t, exitCodeOK, code, "stderr=%s stdout=%s", stderr, stdout)
+		assert.Contains(t, stderr, "skipped:")
+		assert.NotContains(t, stderr, "  error:")
+
+		var summary difsUploadSummary
+		require.NoError(t, json.Unmarshal([]byte(stdout), &summary))
+		assert.Equal(t, 3, summary.Total)
+		assert.Equal(t, 1, summary.Uploaded)
+		assert.Equal(t, 0, summary.AlreadyPresent)
+		assert.Equal(t, 2, summary.Skipped)
+		assert.Equal(t, 0, summary.Failed)
+		require.Len(t, summary.Results, 3)
+
+		byName := make(map[string]difsUploadItemResult, len(summary.Results))
+		for _, item := range summary.Results {
+			byName[item.ObjectName] = item
+		}
+		assert.Equal(t, difUploadStatusUploaded, byName["libsample.so"].Status)
+		assert.Equal(t, difUploadStatusSkipped, byName["libgodot_android.so"].Status)
+		assert.NotEmpty(t, byName["libgodot_android.so"].Reason)
+		assert.Empty(t, byName["libgodot_android.so"].Error)
+		assert.Equal(t, difUploadStatusSkipped, byName["libgdmarkdown.so"].Status)
+		assert.NotEmpty(t, byName["libgdmarkdown.so"].Reason)
+		assert.Empty(t, byName["libgdmarkdown.so"].Error)
+
+		// Re-running on the same directory exits 0 with already_present + skipped.
+		code, stdout, stderr = execDifsCLI(t, "", nil,
+			"--url", fake.apiServer.URL,
+			"--token", token,
+			"difs", "upload",
+			"--project", "uzir-android",
+			"--release", "1.0.0",
+			"--json",
+			dir,
+		)
+		require.Equal(t, exitCodeOK, code, "stderr=%s stdout=%s", stderr, stdout)
+		var retrySummary difsUploadSummary
+		require.NoError(t, json.Unmarshal([]byte(stdout), &retrySummary))
+		assert.Equal(t, 3, retrySummary.Total)
+		assert.Equal(t, 0, retrySummary.Uploaded)
+		assert.Equal(t, 1, retrySummary.AlreadyPresent)
+		assert.Equal(t, 2, retrySummary.Skipped)
+		assert.Equal(t, 0, retrySummary.Failed)
+
+		// Table output shows DETAILS column and skipped rows cleanly.
+		code, stdout, stderr = execDifsCLI(t, "", nil,
+			"--url", fake.apiServer.URL,
+			"--token", token,
+			"difs", "upload",
+			"--project", "uzir-android",
+			"--release", "1.0.0",
+			dir,
+		)
+		require.Equal(t, exitCodeOK, code, "stderr=%s stdout=%s", stderr, stdout)
+		assert.Contains(t, stdout, "DETAILS")
+		assert.Contains(t, stdout, "skipped")
+		assert.Contains(t, stdout, "libgodot_android.so")
+		assert.Contains(t, stdout, "libgdmarkdown.so")
+	})
+
+	t.Run("directory with stripped Mach-O and no-UUID Mach-O alongside dSYM succeeds", func(t *testing.T) {
+		fake := newFakeDifsServer(t, token)
+		dir := t.TempDir()
+		require.NoError(t, os.CopyFS(filepath.Join(dir, "SampleApp.dSYM"), os.DirFS(symbolicFixturePath(t, "mixed", "SampleApp.dSYM"))))
+		copyFileForTest(t, symbolicFixturePath(t, "macho", "no_dwarf.macho"), filepath.Join(dir, "stripped_app"))
+		copyFileForTest(t, symbolicFixturePath(t, "macho", "no_uuid.macho"), filepath.Join(dir, "no_uuid_app"))
+
+		code, stdout, stderr := execDifsCLI(t, "", nil,
+			"--url", fake.apiServer.URL,
+			"--token", token,
+			"difs", "upload",
+			"--project", "uzir-ios",
+			"--json",
+			dir,
+		)
+		require.Equal(t, exitCodeOK, code, "stderr=%s stdout=%s", stderr, stdout)
+
+		var summary difsUploadSummary
+		require.NoError(t, json.Unmarshal([]byte(stdout), &summary))
+		assert.Equal(t, 3, summary.Total)
+		assert.Equal(t, 1, summary.Uploaded)
+		assert.Equal(t, 2, summary.Skipped)
+		assert.Equal(t, 0, summary.Failed)
+	})
+
+	t.Run("directory where every discovered binary is skipped exits non-zero", func(t *testing.T) {
+		fake := newFakeDifsServer(t, token)
+		dir := t.TempDir()
+		copyFileForTest(t, symbolicFixturePath(t, "elf", "stripped_alone.so"), filepath.Join(dir, "libgodot_android.so"))
+		copyFileForTest(t, symbolicFixturePath(t, "elf", "no_build_id.so"), filepath.Join(dir, "libgdmarkdown.so"))
+
+		code, stdout, stderr := execDifsCLI(t, "", nil,
+			"--url", fake.apiServer.URL,
+			"--token", token,
+			"difs", "upload",
+			"--project", "uzir-android",
+			"--json",
+			dir,
+		)
+		assert.Equal(t, exitCodeFailure, code)
+		assert.Contains(t, stderr, "no usable debug files uploaded (2 skipped)")
+
+		var summary difsUploadSummary
+		require.NoError(t, json.Unmarshal([]byte(stdout), &summary))
+		assert.Equal(t, 2, summary.Total)
+		assert.Equal(t, 0, summary.Uploaded)
+		assert.Equal(t, 0, summary.AlreadyPresent)
+		assert.Equal(t, 2, summary.Skipped)
+		assert.Equal(t, 0, summary.Failed)
+	})
+
+	t.Run("--strict treats non-debug files in a directory as failures", func(t *testing.T) {
+		fake := newFakeDifsServer(t, token)
+		dir := t.TempDir()
+		copyFileForTest(t, symbolicFixturePath(t, "elf", "matched", "libsample.so"), filepath.Join(dir, "libsample.so"))
+		copyFileForTest(t, symbolicFixturePath(t, "elf", "matched", "libsample.so.debug"), filepath.Join(dir, "libsample.so.debug"))
+		copyFileForTest(t, symbolicFixturePath(t, "elf", "stripped_alone.so"), filepath.Join(dir, "libgodot_android.so"))
+		copyFileForTest(t, symbolicFixturePath(t, "elf", "no_build_id.so"), filepath.Join(dir, "libgdmarkdown.so"))
+
+		code, stdout, stderr := execDifsCLI(t, "", nil,
+			"--url", fake.apiServer.URL,
+			"--token", token,
+			"difs", "upload",
+			"--project", "uzir-android",
+			"--strict",
+			"--json",
+			dir,
+		)
+		assert.Equal(t, exitCodeFailure, code)
+		assert.Contains(t, stderr, "  error:")
+		assert.NotContains(t, stderr, "  skipped:")
+
+		var summary difsUploadSummary
+		require.NoError(t, json.Unmarshal([]byte(stdout), &summary))
+		assert.Equal(t, 3, summary.Total)
+		assert.Equal(t, 1, summary.Uploaded)
+		assert.Equal(t, 0, summary.Skipped)
+		assert.Equal(t, 2, summary.Failed)
+	})
+
+	t.Run("corrupt DWARF file in directory fails instead of skipping", func(t *testing.T) {
+		fake := newFakeDifsServer(t, token)
+		dir := t.TempDir()
+		copyFileForTest(t, symbolicFixturePath(t, "elf", "matched", "libsample.so"), filepath.Join(dir, "libsample.so"))
+		copyFileForTest(t, symbolicFixturePath(t, "elf", "matched", "libsample.so.debug"), filepath.Join(dir, "libsample.so.debug"))
+		makeCorruptDWARFELF(t, filepath.Join(dir, "corrupt_debug.so"))
+
+		code, stdout, stderr := execDifsCLI(t, "", nil,
+			"--url", fake.apiServer.URL,
+			"--token", token,
+			"difs", "upload",
+			"--project", "uzir-android",
+			"--json",
+			dir,
+		)
+		assert.Equal(t, exitCodeFailure, code, "stderr=%s stdout=%s", stderr, stdout)
+
+		var summary difsUploadSummary
+		require.NoError(t, json.Unmarshal([]byte(stdout), &summary))
+		assert.Equal(t, 2, summary.Total)
+		assert.Equal(t, 1, summary.Uploaded)
+		assert.Equal(t, 0, summary.Skipped)
+		assert.Equal(t, 1, summary.Failed)
+	})
+
+	t.Run("mismatched .so and .so.debug pair in directory fails instead of skipping", func(t *testing.T) {
+		fake := newFakeDifsServer(t, token)
+		dir := t.TempDir()
+		copyFileForTest(t, symbolicFixturePath(t, "elf", "mismatched", "libsample.so"), filepath.Join(dir, "libsample.so"))
+		copyFileForTest(t, symbolicFixturePath(t, "elf", "mismatched", "libsample.so.debug"), filepath.Join(dir, "libsample.so.debug"))
+
+		code, stdout, stderr := execDifsCLI(t, "", nil,
+			"--url", fake.apiServer.URL,
+			"--token", token,
+			"difs", "upload",
+			"--project", "uzir-android",
+			"--json",
+			dir,
+		)
+		assert.Equal(t, exitCodeFailure, code, "stderr=%s stdout=%s", stderr, stdout)
+
+		var summary difsUploadSummary
+		require.NoError(t, json.Unmarshal([]byte(stdout), &summary))
+		assert.Equal(t, 1, summary.Total)
+		assert.Equal(t, 0, summary.Uploaded)
+		assert.Equal(t, 0, summary.Skipped)
+		assert.Equal(t, 1, summary.Failed)
+	})
+
+	t.Run("explicit non-debug file argument fails instead of skipping", func(t *testing.T) {
+		fake := newFakeDifsServer(t, token)
+		stripped := symbolicFixturePath(t, "elf", "stripped_alone.so")
+
+		code, stdout, stderr := execDifsCLI(t, "", nil,
+			"--url", fake.apiServer.URL,
+			"--token", token,
+			"difs", "upload",
+			"--project", "uzir-android",
+			"--json",
+			stripped,
+		)
+		assert.Equal(t, exitCodeFailure, code, "stderr=%s stdout=%s", stderr, stdout)
+
+		var summary difsUploadSummary
+		require.NoError(t, json.Unmarshal([]byte(stdout), &summary))
+		assert.Equal(t, 1, summary.Total)
+		assert.Equal(t, 0, summary.Uploaded)
+		assert.Equal(t, 0, summary.Skipped)
+		assert.Equal(t, 1, summary.Failed)
+	})
+}
+
+func TestIsNotDebugFileError(t *testing.T) {
+	cases := []struct {
+		name string
+		err  error
+		want bool
+	}{
+		{name: "nil", err: nil, want: false},
+		{name: "elf no DWARF", err: &elfdwarf.NoDWARFError{Path: "lib.so"}, want: true},
+		{name: "wrapped elf no DWARF", err: fmt.Errorf("open: %w", &elfdwarf.NoDWARFError{Path: "lib.so"}), want: true},
+		{name: "elf corrupt DWARF", err: &elfdwarf.NoDWARFError{Path: "lib.so", Cause: errors.New("corrupt DWARF")}, want: false},
+		{name: "elf missing build ID", err: &elfdwarf.MissingBuildIDError{Path: "lib.so"}, want: true},
+		{name: "wrapped elf missing build ID", err: fmt.Errorf("open: %w", &elfdwarf.MissingBuildIDError{Path: "lib.so"}), want: true},
+		{name: "elf short build ID", err: &elfdwarf.ShortBuildIDError{Path: "lib.so", Length: 4}, want: false},
+		{name: "elf build ID mismatch", err: &elfdwarf.BuildIDMismatchError{ObjectPath: "a.so", DebugPath: "a.so.debug"}, want: false},
+		{name: "elf arch mismatch", err: &elfdwarf.ArchMismatchError{ObjectPath: "a.so", DebugPath: "a.so.debug"}, want: false},
+		{name: "macho no DWARF", err: &machodwarf.NoDWARFError{Path: "app"}, want: true},
+		{name: "macho corrupt DWARF", err: &machodwarf.NoDWARFError{Path: "app", Cause: errors.New("corrupt DWARF")}, want: false},
+		{name: "macho missing UUID", err: &machodwarf.MissingUUIDError{Path: "app"}, want: true},
+		{name: "macho empty bundle", err: &machodwarf.EmptyBundleError{Path: "App.dSYM"}, want: false},
+		{name: "unrecognized object", err: &symbolic.UnrecognizedObjectError{Path: "bad.bin"}, want: false},
+		{name: "io permission error", err: os.ErrPermission, want: false},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.want, isNotDebugFileError(tc.err))
+		})
+	}
 }
 
 func TestHashAndSizeFileDoesNotMutate(t *testing.T) {
