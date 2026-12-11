@@ -88,12 +88,12 @@ func ValidateIncidentControl(prefix string, project *ProjectConfig) []error {
 		if !control.Paused {
 			errs = append(errs, fmt.Errorf("%s: incident_control.pause_until requires incident_control.paused to be true", prefix))
 		}
-		parsed, err := time.Parse(time.RFC3339Nano, control.PauseUntil)
+		parsed, err := parseStrictRFC3339UTC(control.PauseUntil)
 		if err != nil {
 			errs = append(errs, fmt.Errorf("%s: incident_control.pause_until %q must be a valid RFC3339 timestamp", prefix, control.PauseUntil))
 		} else {
 			control.hasPauseUntil = true
-			control.parsedPauseUntil = parsed.UTC()
+			control.parsedPauseUntil = parsed
 		}
 	}
 
@@ -174,11 +174,11 @@ func ValidateIncidentControl(prefix string, project *ProjectConfig) []error {
 		if rule.Until == "" {
 			errs = append(errs, fmt.Errorf("%s.until is required", rulePrefix))
 		} else {
-			parsed, err := time.Parse(time.RFC3339Nano, rule.Until)
+			parsed, err := parseStrictRFC3339UTC(rule.Until)
 			if err != nil {
 				errs = append(errs, fmt.Errorf("%s.until %q must be a valid RFC3339 timestamp", rulePrefix, rule.Until))
 			} else {
-				rule.parsedUntil = parsed.UTC()
+				rule.parsedUntil = parsed
 			}
 		}
 
@@ -193,6 +193,49 @@ func ValidateIncidentControl(prefix string, project *ProjectConfig) []error {
 	}
 
 	return errs
+}
+
+func parseStrictRFC3339UTC(raw string) (time.Time, error) {
+	if err := validateRFC3339Offset(raw); err != nil {
+		return time.Time{}, err
+	}
+	parsed, err := time.Parse(time.RFC3339Nano, raw)
+	if err != nil {
+		return time.Time{}, err
+	}
+	return parsed.UTC(), nil
+}
+
+// validateRFC3339Offset enforces RFC 3339 section 5.6 timezone syntax strictly
+// ("Z" or [+-]HH:MM with 00 <= HH <= 23 and 00 <= MM <= 59) so Go's time.Parse
+// fallback parser cannot silently accept out-of-range offsets like +24:00 or +00:60.
+func validateRFC3339Offset(raw string) error {
+	if len(raw) < len("2006-01-02T15:04:05Z") || raw[10] != 'T' {
+		return fmt.Errorf("invalid RFC3339 timestamp %q", raw)
+	}
+	if raw[len(raw)-1] == 'Z' {
+		return nil
+	}
+	if len(raw) < len("2006-01-02T15:04:05+00:00") {
+		return fmt.Errorf("invalid RFC3339 timezone offset in %q", raw)
+	}
+	suffix := raw[len(raw)-6:]
+	if (suffix[0] != '+' && suffix[0] != '-') || suffix[3] != ':' {
+		return fmt.Errorf("invalid RFC3339 timezone offset in %q", raw)
+	}
+	hour, okHour := parseTwoDigits(suffix[1], suffix[2])
+	minute, okMinute := parseTwoDigits(suffix[4], suffix[5])
+	if !okHour || !okMinute || hour > 23 || minute > 59 {
+		return fmt.Errorf("out-of-range RFC3339 timezone offset in %q", raw)
+	}
+	return nil
+}
+
+func parseTwoDigits(tens, ones byte) (int, bool) {
+	if tens < '0' || tens > '9' || ones < '0' || ones > '9' {
+		return 0, false
+	}
+	return int(tens-'0')*10 + int(ones-'0'), true
 }
 
 func hasControlChars(value string) bool {

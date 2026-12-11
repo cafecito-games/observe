@@ -213,6 +213,48 @@ projects:
 			expectContains: "must be a valid RFC3339 timestamp",
 		},
 		{
+			name: "malformed pause_until out-of-range offset +24:00",
+			yaml: `
+server:
+  query_token: "test-query-token"
+projects:
+  - id: "1"
+    public_keys: ["pub-1"]
+    incident_control:
+      paused: true
+      pause_until: "2026-12-12T12:00:00+24:00"
+`,
+			expectContains: "must be a valid RFC3339 timestamp",
+		},
+		{
+			name: "malformed pause_until out-of-range offset -24:00",
+			yaml: `
+server:
+  query_token: "test-query-token"
+projects:
+  - id: "1"
+    public_keys: ["pub-1"]
+    incident_control:
+      paused: true
+      pause_until: "2026-12-12T12:00:00-24:00"
+`,
+			expectContains: "must be a valid RFC3339 timestamp",
+		},
+		{
+			name: "malformed pause_until out-of-range offset +00:60",
+			yaml: `
+server:
+  query_token: "test-query-token"
+projects:
+  - id: "1"
+    public_keys: ["pub-1"]
+    incident_control:
+      paused: true
+      pause_until: "2026-12-12T12:00:00+00:60"
+`,
+			expectContains: "must be a valid RFC3339 timestamp",
+		},
+		{
 			name: "oversized pause_reason",
 			yaml: `
 server:
@@ -400,6 +442,28 @@ projects:
           until: "2026-12-12 00:00:00"
 `,
 			expectContains: "blocked_subjects[0].until",
+		},
+		{
+			name: "malformed until out-of-range offset +24:00",
+			yaml: signedProjectPrefix + `
+    incident_control:
+      blocked_subjects:
+        - issuer: auth.example.com
+          subject: user-1
+          until: "2026-12-12T12:00:00+24:00"
+`,
+			expectContains: "must be a valid RFC3339 timestamp",
+		},
+		{
+			name: "malformed until out-of-range offset +00:60",
+			yaml: signedProjectPrefix + `
+    incident_control:
+      blocked_subjects:
+        - issuer: auth.example.com
+          subject: user-1
+          until: "2026-12-12T12:00:00+00:60"
+`,
+			expectContains: "must be a valid RFC3339 timestamp",
 		},
 		{
 			name: "duplicate issuer and subject with different until",
