@@ -552,3 +552,174 @@ func TestProjectUsageUnavailableOnCorruptPartitionAndRecoversOnReconcile(t *test
 	require.NoError(t, err)
 	assert.Equal(t, expectedBytes, recoveredBytes)
 }
+
+func TestProjectUsageFailedMetricFlushKeepsCompletionUntilRetryOrShutdown(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	dataDir := t.TempDir()
+	store := openTestUsageStore(t, dataDir, 14)
+
+	// Block partition creation for 2026-12-16 by creating a directory at the .db path.
+	retryDay := time.Date(2026, 12, 16, 12, 0, 0, 0, time.UTC)
+	blockedPath := filepath.Join(dataDir, "partitions", "2026-12-16.db")
+	require.NoError(t, os.MkdirAll(blockedPath, 0o700))
+
+	var retryCompleted atomic.Int32
+	require.NoError(t, store.IngestWithCallback(ctx, &model.DecodedEnvelope{
+		ProjectID: "1",
+		SentAt:    retryDay,
+		Metrics: []model.MetricSample{{
+			ProjectID: "1",
+			Timestamp: retryDay,
+			Name:      "web.retry_counter",
+			Type:      model.MetricTypeCounter,
+			Value:     1,
+		}},
+	}, func() {
+		retryCompleted.Add(1)
+	}))
+
+	// First flush fails: accumulator stays queued for retry so reservation MUST remain held.
+	require.Error(t, store.Flush(ctx))
+	assert.Zero(t, retryCompleted.Load(), "failed metric flush must keep reservation held while accumulator remains queued for retry")
+	retainedBeforeRetry, err := store.ProjectRetainedBytes("1")
+	require.NoError(t, err)
+	assert.Zero(t, retainedBeforeRetry)
+
+	// Unblock partition creation and flush again -> commit succeeds, usage increments, reservation releases.
+	require.NoError(t, os.Remove(blockedPath))
+	require.NoError(t, store.Flush(ctx))
+	assert.Equal(t, int32(1), retryCompleted.Load(), "reservation must release once retried metric flush commits")
+
+	retainedAfterRetry, err := store.ProjectRetainedBytes("1")
+	require.NoError(t, err)
+	assert.Equal(t, int64(metricBucketRowFixedBytes), retainedAfterRetry)
+	require.NoError(t, store.ReconcileProjectUsage(ctx))
+	reconciled, err := store.ProjectRetainedBytes("1")
+	require.NoError(t, err)
+	assert.Equal(t, retainedAfterRetry, reconciled)
+
+	// Block another day permanently until shutdown -> Close must still release the reservation cleanly.
+	shutdownDay := time.Date(2026, 12, 17, 12, 0, 0, 0, time.UTC)
+	blockedShutdownPath := filepath.Join(dataDir, "partitions", "2026-12-17.db")
+	require.NoError(t, os.MkdirAll(blockedShutdownPath, 0o700))
+
+	var shutdownCompleted atomic.Int32
+	require.NoError(t, store.IngestWithCallback(ctx, &model.DecodedEnvelope{
+		ProjectID: "1",
+		SentAt:    shutdownDay,
+		Metrics: []model.MetricSample{{
+			ProjectID: "1",
+			Timestamp: shutdownDay,
+			Name:      "web.shutdown_counter",
+			Type:      model.MetricTypeCounter,
+			Value:     1,
+		}},
+	}, func() {
+		shutdownCompleted.Add(1)
+	}))
+	require.Error(t, store.Flush(ctx))
+	assert.Zero(t, shutdownCompleted.Load())
+
+	require.NoError(t, store.Close())
+	assert.Equal(t, int32(1), shutdownCompleted.Load(), "shutdown drain must release remaining unretriable metric reservations")
+}
+
+func TestProjectUsagePartialDeletionReconcilesCommittedPartition(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	dataDir := t.TempDir()
+	store := openTestUsageStore(t, dataDir, 14)
+
+	olderDay := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+	newerDay := time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC)
+
+	require.NoError(t, store.Ingest(ctx, &model.DecodedEnvelope{
+		ProjectID: "1",
+		SentAt:    olderDay,
+		Logs: []model.LogRecord{{
+			ProjectID: "1",
+			Timestamp: olderDay,
+			Level:     "info",
+			Service:   "web",
+			Body:      string(bytes.Repeat([]byte("A"), 1000)),
+		}},
+	}))
+	require.NoError(t, store.Ingest(ctx, &model.DecodedEnvelope{
+		ProjectID: "1",
+		SentAt:    newerDay,
+		Logs: []model.LogRecord{{
+			ProjectID: "1",
+			Timestamp: newerDay,
+			Level:     "info",
+			Service:   "web",
+			Body:      string(bytes.Repeat([]byte("B"), 4000)),
+		}},
+	}))
+	require.NoError(t, store.Flush(ctx))
+	require.NoError(t, store.Close())
+
+	// Make olderDay corrupt after seeding newerDay, OR close write handle on
+	// olderDay and drop a corrupt third partition so DeleteLogs processes
+	// newerDay (newest-first), commits its deletion, and then fails on the older
+	// corrupt partition.
+	reopened := openTestUsageStore(t, dataDir, 14)
+	defer func() { _ = reopened.Close() }()
+
+	beforeBytes, err := reopened.ProjectRetainedBytes("1")
+	require.NoError(t, err)
+	require.Greater(t, beforeBytes, int64(5000))
+
+	// Corrupt 2026-12-09.db (older than 2026-12-11 and 2026-12-10) so DeleteLogs
+	// deletes 2026-12-11 and 2026-12-10 and then errors on 2026-12-09.
+	corruptOlderPath := filepath.Join(dataDir, "partitions", "2026-12-09.db")
+	require.NoError(t, os.WriteFile(corruptOlderPath, []byte("not sqlite"), 0o600))
+
+	_, delErr := reopened.DeleteLogs(ctx, model.LogDeleteFilter{Project: "1", Service: "web"})
+	require.Error(t, delErr)
+
+	// Committed deletions on 2026-12-11 and 2026-12-10 must ALREADY be reconciled!
+	afterPartialBytes, err := reopened.ProjectRetainedBytes("1")
+	require.NoError(t, err)
+	assert.Zero(t, afterPartialBytes, "committed partition deletions must reconcile immediately even when a later partition fails")
+}
+
+func TestProjectUsageUnattributableMetricBucketsFailClosed(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	dataDir := t.TempDir()
+	store := openTestUsageStore(t, dataDir, 14)
+
+	day := time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)
+	require.NoError(t, store.Ingest(ctx, &model.DecodedEnvelope{
+		ProjectID: "1",
+		SentAt:    day,
+		Metrics: []model.MetricSample{{
+			ProjectID: "1",
+			Timestamp: day,
+			Name:      "web.orphan_metric",
+			Type:      model.MetricTypeCounter,
+			Value:     7,
+		}},
+	}))
+	require.NoError(t, store.Flush(ctx))
+	require.NoError(t, store.Close())
+
+	// Delete metric_series from meta.db while leaving metric_buckets_10s in the
+	// partition, simulating missing series metadata on restart.
+	metaDB, err := openWriterDB(filepath.Join(dataDir, "meta.db"))
+	require.NoError(t, err)
+	_, err = metaDB.Exec(`DELETE FROM metric_series`)
+	require.NoError(t, err)
+	require.NoError(t, metaDB.Close())
+
+	reopened := openTestUsageStore(t, dataDir, 14)
+	defer func() { _ = reopened.Close() }()
+
+	assert.True(t, reopened.IsProjectUsageUnavailable(), "unattributable metric buckets must fail closed as unavailable rather than silently reporting 0")
+	_, err = reopened.ProjectRetainedBytes("1")
+	require.ErrorIs(t, err, ErrProjectUsageUnavailable)
+}

@@ -296,7 +296,7 @@ func (s *Store) writerLoop() {
 
 	batch := &writeBatch{}
 	accumulators := make(map[metricBucketKey]*metricAccumulator)
-	var metricCompletions []*envelopeCompletion
+	metricCompletionsByDay := make(map[string][]*envelopeCompletion)
 
 	batchTicker := time.NewTicker(s.cfg.FlushInterval)
 	defer batchTicker.Stop()
@@ -321,14 +321,23 @@ func (s *Store) writerLoop() {
 		return err
 	}
 
+	// flushMetrics flushes accumulated metric buckets per day and completes
+	// reservations ONLY for days whose commit succeeded and cleared their
+	// accumulators. Days that failed to commit retain their accumulators for
+	// retry and therefore keep their reservations held until a later commit
+	// succeeds or shutdown exits permanently.
 	flushMetrics := func() error {
-		err := s.flushMetricAccumulators(accumulators)
-		for index, comp := range metricCompletions {
-			comp.done()
-			metricCompletions[index] = nil
+		return s.flushMetricAccumulators(accumulators, metricCompletionsByDay)
+	}
+
+	completeAllRemainingMetrics := func() {
+		for day, comps := range metricCompletionsByDay {
+			for index, comp := range comps {
+				comp.done()
+				comps[index] = nil
+			}
+			delete(metricCompletionsByDay, day)
 		}
-		metricCompletions = metricCompletions[:0]
-		return err
 	}
 
 	consumeEnvelope := func(req ingestRequest) {
@@ -342,22 +351,25 @@ func (s *Store) writerLoop() {
 			return
 		}
 		batchItemsBefore := batch.itemCount()
-		metricsAdded := s.foldEnvelope(req.envelope, batch, accumulators)
+		metricDays := s.foldEnvelope(req.envelope, batch, accumulators)
 		batch.retainedBytes += req.approxBytes
 
 		if req.onComplete != nil {
 			batchAdded := batch.itemCount() > batchItemsBefore
-			switch {
-			case batchAdded && metricsAdded:
-				comp := &envelopeCompletion{remaining: 2, fn: req.onComplete}
-				batch.completions = append(batch.completions, comp)
-				metricCompletions = append(metricCompletions, comp)
-			case batchAdded:
-				batch.completions = append(batch.completions, &envelopeCompletion{remaining: 1, fn: req.onComplete})
-			case metricsAdded:
-				metricCompletions = append(metricCompletions, &envelopeCompletion{remaining: 1, fn: req.onComplete})
-			default:
+			remaining := len(metricDays)
+			if batchAdded {
+				remaining++
+			}
+			if remaining == 0 {
 				req.onComplete()
+				return
+			}
+			comp := &envelopeCompletion{remaining: remaining, fn: req.onComplete}
+			if batchAdded {
+				batch.completions = append(batch.completions, comp)
+			}
+			for day := range metricDays {
+				metricCompletionsByDay[day] = append(metricCompletionsByDay[day], comp)
 			}
 		}
 	}
@@ -387,7 +399,7 @@ func (s *Store) writerLoop() {
 			}
 
 		case <-metricTicker.C:
-			if len(accumulators) > 0 || len(metricCompletions) > 0 {
+			if len(accumulators) > 0 || len(metricCompletionsByDay) > 0 {
 				_ = flushMetrics()
 			}
 
@@ -414,14 +426,15 @@ func (s *Store) writerLoop() {
 			drainQueued()
 			_ = flushBatch()
 			_ = flushMetrics()
+			completeAllRemainingMetrics()
 			return
 		}
 	}
 }
 
-func (s *Store) foldEnvelope(env *model.DecodedEnvelope, batch *writeBatch, accumulators map[metricBucketKey]*metricAccumulator) bool {
+func (s *Store) foldEnvelope(env *model.DecodedEnvelope, batch *writeBatch, accumulators map[metricBucketKey]*metricAccumulator) map[string]struct{} {
 	defaultTS := fallbackTimestamp(env.SentAt)
-	metricsAdded := false
+	var metricDays map[string]struct{}
 
 	if env.UnknownItems > 0 {
 		s.unknownItems.Add(int64(env.UnknownItems))
@@ -500,7 +513,10 @@ func (s *Store) foldEnvelope(env *model.DecodedEnvelope, batch *writeBatch, accu
 				acc.sketch.Add(sample.Value)
 			}
 		}
-		metricsAdded = true
+		if metricDays == nil {
+			metricDays = make(map[string]struct{}, 1)
+		}
+		metricDays[acc.day] = struct{}{}
 		if !env.SelfTelemetry {
 			s.metricsIngested.Add(1)
 		}
@@ -583,7 +599,7 @@ func (s *Store) foldEnvelope(env *model.DecodedEnvelope, batch *writeBatch, accu
 		}
 		batch.sessions = append(batch.sessions, session)
 	}
-	return metricsAdded
+	return metricDays
 }
 
 func (s *Store) resolveOrCreateSeries(sample model.MetricSample) (int64, bool, error) {
@@ -749,8 +765,18 @@ func stringifyAttrValue(val any) string {
 	}
 }
 
-func (s *Store) flushMetricAccumulators(accumulators map[metricBucketKey]*metricAccumulator) error {
+func (s *Store) flushMetricAccumulators(
+	accumulators map[metricBucketKey]*metricAccumulator,
+	completionsByDay map[string][]*envelopeCompletion,
+) error {
 	if len(accumulators) == 0 {
+		for day, comps := range completionsByDay {
+			for index, comp := range comps {
+				comp.done()
+				comps[index] = nil
+			}
+			delete(completionsByDay, day)
+		}
 		return nil
 	}
 
@@ -895,6 +921,13 @@ func (s *Store) flushMetricAccumulators(accumulators map[metricBucketKey]*metric
 
 		for _, item := range buckets {
 			delete(accumulators, item.key)
+		}
+		if comps, ok := completionsByDay[day]; ok {
+			for index, comp := range comps {
+				comp.done()
+				comps[index] = nil
+			}
+			delete(completionsByDay, day)
 		}
 	}
 

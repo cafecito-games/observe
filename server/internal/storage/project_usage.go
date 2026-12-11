@@ -707,6 +707,10 @@ func (s *Store) computePartitionDayUsage(ctx context.Context, day string) (map[s
 					projectID, ok = snapshotSeries[seriesID]
 				}
 				if !ok || projectID == "" {
+					if rowCount > 0 {
+						_ = rows.Close()
+						return fmt.Errorf("attribute %s series_id %d in partition %q: unknown project", metricTable, seriesID, day)
+					}
 					continue
 				}
 				usage[projectID] += rowCount*metricBucketRowFixedBytes + sketchBytes

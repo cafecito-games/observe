@@ -162,7 +162,6 @@ func (s *Store) deleteMetricsLocked(
 	}
 
 	sealedDays := s.sealedDaysSet(ctx)
-	var touchedDays []string
 	for _, day := range targetDays {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
@@ -201,7 +200,9 @@ func (s *Store) deleteMetricsLocked(
 			return nil, fmt.Errorf("delete metrics in partition %q: %w", day, partErr)
 		}
 		if dayTouched {
-			touchedDays = append(touchedDays, day)
+			if err := s.reconcilePartitionDaysOnWriter(context.WithoutCancel(ctx), []string{day}); err != nil {
+				return nil, err
+			}
 			result.PartitionsAffected++
 			result.Buckets10sDeleted += day10s
 			result.Buckets1mDeleted += day1m
@@ -223,11 +224,6 @@ func (s *Store) deleteMetricsLocked(
 			return nil, err
 		}
 		result.SeriesPruned = len(toPrune)
-	}
-	if len(touchedDays) > 0 {
-		if err := s.reconcilePartitionDaysOnWriter(ctx, touchedDays); err != nil {
-			return nil, err
-		}
 	}
 	return result, nil
 }
@@ -313,7 +309,6 @@ func (s *Store) deleteLogsLocked(
 
 	sealedDays := s.sealedDaysSet(ctx)
 	deleteSQL := "DELETE FROM logs WHERE " + whereClause
-	var touchedDays []string
 	for _, day := range days {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
@@ -344,14 +339,11 @@ func (s *Store) deleteLogsLocked(
 			return nil, fmt.Errorf("delete logs in partition %q: %w", day, partErr)
 		}
 		if deleted > 0 {
-			touchedDays = append(touchedDays, day)
+			if err := s.reconcilePartitionDaysOnWriter(context.WithoutCancel(ctx), []string{day}); err != nil {
+				return nil, err
+			}
 			result.PartitionsAffected++
 			result.LogsDeleted += deleted
-		}
-	}
-	if len(touchedDays) > 0 {
-		if err := s.reconcilePartitionDaysOnWriter(ctx, touchedDays); err != nil {
-			return nil, err
 		}
 	}
 	return result, nil
@@ -529,6 +521,9 @@ func (s *Store) deleteEventsLocked(
 			return nil, fmt.Errorf("delete events in partition %q: %w", day, partErr)
 		}
 		if len(dayEvents) > 0 {
+			if err := s.reconcilePartitionDaysOnWriter(context.WithoutCancel(ctx), []string{day}); err != nil {
+				return nil, err
+			}
 			affectedPartitions[day] = struct{}{}
 			allEventIDs = append(allEventIDs, dayEvents...)
 			result.EventsDeleted += int64(len(dayEvents))
@@ -553,15 +548,6 @@ func (s *Store) deleteEventsLocked(
 	}
 	result.IssueGroupsDeleted = groupsDeleted
 	result.IssueGroupsUpdated = groupsUpdated
-	if len(affectedPartitions) > 0 {
-		reconcileDays := make([]string, 0, len(affectedPartitions))
-		for day := range affectedPartitions {
-			reconcileDays = append(reconcileDays, day)
-		}
-		if err := s.reconcilePartitionDaysOnWriter(ctx, reconcileDays); err != nil {
-			return nil, err
-		}
-	}
 	return result, nil
 }
 
@@ -645,7 +631,6 @@ func (s *Store) deleteTracesLocked(
 
 	sealedDays := s.sealedDaysSet(ctx)
 	deleteSQL := "DELETE FROM transactions WHERE " + whereClause
-	var touchedDays []string
 	for _, day := range days {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
@@ -673,14 +658,11 @@ func (s *Store) deleteTracesLocked(
 			return nil, fmt.Errorf("delete transactions in partition %q: %w", day, partErr)
 		}
 		if deleted > 0 {
-			touchedDays = append(touchedDays, day)
+			if err := s.reconcilePartitionDaysOnWriter(context.WithoutCancel(ctx), []string{day}); err != nil {
+				return nil, err
+			}
 			result.PartitionsAffected++
 			result.TransactionsDeleted += deleted
-		}
-	}
-	if len(touchedDays) > 0 {
-		if err := s.reconcilePartitionDaysOnWriter(ctx, touchedDays); err != nil {
-			return nil, err
 		}
 	}
 	return result, nil
@@ -840,6 +822,9 @@ func (s *Store) deleteIssueLocked(
 			return nil, fmt.Errorf("delete issue events in partition %q: %w", day, partErr)
 		}
 		if len(dayEvents) > 0 {
+			if err := s.reconcilePartitionDaysOnWriter(context.WithoutCancel(ctx), []string{day}); err != nil {
+				return nil, err
+			}
 			affectedPartitions[day] = struct{}{}
 			allEventIDs = append(allEventIDs, dayEvents...)
 			result.EventsDeleted += int64(len(dayEvents))
@@ -860,15 +845,6 @@ func (s *Store) deleteIssueLocked(
 
 	if err := s.deleteIssueGroupRow(ctx, groupID, issueProjectID); err != nil {
 		return nil, err
-	}
-	if len(affectedPartitions) > 0 {
-		reconcileDays := make([]string, 0, len(affectedPartitions))
-		for day := range affectedPartitions {
-			reconcileDays = append(reconcileDays, day)
-		}
-		if err := s.reconcilePartitionDaysOnWriter(ctx, reconcileDays); err != nil {
-			return nil, err
-		}
 	}
 	return result, nil
 }
@@ -1612,6 +1588,9 @@ func (s *Store) deleteAttachmentsAcrossPartitions(
 		}
 		if dayDeleted > 0 {
 			s.removeAttachmentFiles(dayRelPaths)
+			if err := s.reconcilePartitionDaysOnWriter(context.WithoutCancel(ctx), []string{day}); err != nil {
+				return 0, nil, err
+			}
 			total += dayDeleted
 			affectedDays = append(affectedDays, day)
 		}
