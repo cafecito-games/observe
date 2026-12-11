@@ -8,6 +8,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -903,6 +904,21 @@ func sanitizePresignedHTTPError(err error) error {
 	return err
 }
 
+const symcacheConflictCodeUnsupportedVersion = "unsupported_symcache_version"
+
+func apiErrorCode(apiErr *client.APIError) string {
+	if apiErr == nil || strings.TrimSpace(apiErr.Body) == "" {
+		return ""
+	}
+	var payload struct {
+		Code string `json:"code"`
+	}
+	if err := json.Unmarshal([]byte(apiErr.Body), &payload); err != nil {
+		return ""
+	}
+	return strings.TrimSpace(payload.Code)
+}
+
 func formatSymcacheUploadError(err error) string {
 	var apiErr *client.APIError
 	if !errors.As(err, &apiErr) {
@@ -916,7 +932,10 @@ func formatSymcacheUploadError(err error) string {
 	case http.StatusBadRequest:
 		return fmt.Sprintf("server rejected symcache (400): %s", reason)
 	case http.StatusConflict:
-		return fmt.Sprintf("server version conflict (409): %s — upgrade the observe CLI to a compatible version", reason)
+		if apiErrorCode(apiErr) == symcacheConflictCodeUnsupportedVersion {
+			return fmt.Sprintf("server version conflict (409): %s — upgrade the observe CLI to a compatible version", reason)
+		}
+		return fmt.Sprintf("server conflict (409): %s", reason)
 	case http.StatusUnauthorized, http.StatusForbidden:
 		return fmt.Sprintf("authentication rejected (%d): %s", apiErr.StatusCode, reason)
 	default:
