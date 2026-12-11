@@ -163,10 +163,9 @@ func (s *Store) ListDebugFiles(ctx context.Context, query model.DebugFileQuery) 
 	return results, nil
 }
 
-// UpsertDebugFile inserts a new debug_files row, returns an idempotent no-op when an
-// identical (debug_id, original_sha256, symcache_version) already exists, rejects a
-// colliding original_sha256 with ErrDebugFileConflict, or atomically replaces an older
-// symcache_version.
+// UpsertDebugFile inserts a new debug_files row, rejects a downgrade to an older
+// symcache_version with ErrDebugFileVersionConflict, or atomically replaces an
+// existing row whose symcache_version is less than or equal to the incoming record.
 func (s *Store) UpsertDebugFile(ctx context.Context, record model.DebugFile) (DebugFileUpsertResult, error) {
 	if s.readOnly {
 		return DebugFileUpsertResult{}, ErrReadOnly
@@ -221,10 +220,6 @@ func (s *Store) UpsertDebugFile(ctx context.Context, record model.DebugFile) (De
 		}, nil
 	}
 
-	if existing.OriginalSHA256 != record.OriginalSHA256 {
-		return DebugFileUpsertResult{}, fmt.Errorf("%w: debug_id %s", ErrDebugFileConflict, record.DebugID)
-	}
-
 	if existing.SymcacheVersion > record.SymcacheVersion {
 		return DebugFileUpsertResult{}, fmt.Errorf(
 			"%w: debug_id %s has version %d, upload has version %d",
@@ -232,18 +227,8 @@ func (s *Store) UpsertDebugFile(ctx context.Context, record model.DebugFile) (De
 		)
 	}
 
-	if existing.SymcacheVersion == record.SymcacheVersion {
-		if commitErr := tx.Commit(); commitErr != nil {
-			return DebugFileUpsertResult{}, fmt.Errorf("commit debug_file noop %q: %w", record.DebugID, commitErr)
-		}
-		return DebugFileUpsertResult{
-			Record:  existing,
-			Outcome: DebugFileExisting,
-		}, nil
-	}
-
-	// existing.SymcacheVersion < record.SymcacheVersion: atomically replace row while
-	// preserving provenance fields that are not superseded by a rebuild.
+	// existing.SymcacheVersion <= record.SymcacheVersion: atomically replace row while
+	// preserving project ownership and provenance fields that are not superseded.
 	archiveKey := record.ArchiveKey
 	if archiveKey == "" {
 		archiveKey = existing.ArchiveKey
@@ -264,6 +249,7 @@ func (s *Store) UpsertDebugFile(ctx context.Context, record model.DebugFile) (De
 	updated.ObjectName = record.ObjectName
 	updated.Release = release
 	updated.OriginalSize = record.OriginalSize
+	updated.OriginalSHA256 = record.OriginalSHA256
 	updated.SymcacheRelPath = record.SymcacheRelPath
 	updated.SymcacheBytes = record.SymcacheBytes
 	updated.SymcacheVersion = record.SymcacheVersion
@@ -273,12 +259,12 @@ func (s *Store) UpsertDebugFile(ctx context.Context, record model.DebugFile) (De
 	if _, updateErr := tx.ExecContext(ctx, `
 		UPDATE debug_files
 		SET code_id = ?, object_kind = ?, arch = ?, object_name = ?, release = ?,
-		    original_size = ?, symcache_rel_path = ?, symcache_bytes = ?,
+		    original_size = ?, original_sha256 = ?, symcache_rel_path = ?, symcache_bytes = ?,
 		    symcache_version = ?, archive_key = ?, uploaded_at_ns = ?
 		WHERE debug_id = ?
 	`,
 		updated.CodeID, updated.ObjectKind, updated.Arch, updated.ObjectName, updated.Release,
-		updated.OriginalSize, updated.SymcacheRelPath, updated.SymcacheBytes,
+		updated.OriginalSize, updated.OriginalSHA256, updated.SymcacheRelPath, updated.SymcacheBytes,
 		updated.SymcacheVersion, updated.ArchiveKey, updated.UploadedAt.UnixNano(),
 		updated.DebugID,
 	); updateErr != nil {

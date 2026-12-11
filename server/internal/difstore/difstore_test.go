@@ -24,12 +24,12 @@ import (
 	"github.com/cafecito-games/observe/symbolic/symcache"
 )
 
-func buildValidSymcacheBytes(t *testing.T, debugID [16]byte, arch symcache.Arch, kind symcache.ObjectKind) []byte {
+func buildValidSymcacheBytesWithFunc(t *testing.T, debugID [16]byte, arch symcache.Arch, kind symcache.ObjectKind, funcName string, line uint32) []byte {
 	t.Helper()
 	writer := symcache.NewWriter(debugID, arch, kind)
 	fileIdx := writer.AddFile("src/main.cpp")
 	fnIdx := writer.AddFunc(symcache.FuncInput{
-		Name:     "uzir::RunFrame()",
+		Name:     funcName,
 		Parent:   symcache.NoParent,
 		CallFile: symcache.NoFile,
 		CallLine: 0,
@@ -39,13 +39,18 @@ func buildValidSymcacheBytes(t *testing.T, debugID [16]byte, arch symcache.Arch,
 		EndAddr:   0x1040,
 		LeafFunc:  fnIdx,
 		File:      fileIdx,
-		Line:      42,
+		Line:      line,
 	})
 
 	var buf bytes.Buffer
 	_, err := writer.WriteTo(&buf)
 	require.NoError(t, err)
 	return buf.Bytes()
+}
+
+func buildValidSymcacheBytes(t *testing.T, debugID [16]byte, arch symcache.Arch, kind symcache.ObjectKind) []byte {
+	t.Helper()
+	return buildValidSymcacheBytesWithFunc(t, debugID, arch, kind, "uzir::RunFrame()", 42)
 }
 
 func openBackingStore(t *testing.T) *storage.Store {
@@ -144,15 +149,22 @@ func TestDifstorePutOpenIdempotentAndConflict(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, beforeInfo.ModTime(), afterInfo.ModTime())
 
-	// Conflict with different original_sha256 returns ErrConflict.
-	conflictReq := req
-	conflictReq.OriginalSHA256 = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
-	_, err = ds.Put(ctx, conflictReq, bytes.NewReader(payload))
-	require.ErrorIs(t, err, ErrConflict)
+	// Re-upload of byte-identical symcache with different original_sha256 is an
+	// idempotent no-op (already_present) and does not rewrite the file on disk.
+	diffSHAReq := req
+	diffSHAReq.OriginalSHA256 = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+	res3, err := ds.Put(ctx, diffSHAReq, bytes.NewReader(payload))
+	require.NoError(t, err)
+	assert.False(t, res3.Created)
+	assert.False(t, res3.Replaced)
+	assert.Equal(t, req.OriginalSHA256, res3.DebugFile.OriginalSHA256)
+	afterDiffSHAInfo, err := os.Stat(storedPath)
+	require.NoError(t, err)
+	assert.Equal(t, beforeInfo.ModTime(), afterDiffSHAInfo.ModTime())
 
 	// Existing-row project scope is enforced inside the same metadata lock as
 	// reuse/replacement, closing the race between an HTTP preflight and Put.
-	scopedReq := req
+	scopedReq := diffSHAReq
 	scopedReq.ProjectID = "2"
 	scopedReq.AllowedExistingProjectIDs = []string{"2"}
 	_, err = ds.Put(ctx, scopedReq, bytes.NewReader(payload))
@@ -164,6 +176,40 @@ func TestDifstorePutOpenIdempotentAndConflict(t *testing.T) {
 	assert.False(t, shared.Created)
 	assert.False(t, shared.Replaced)
 	assert.Equal(t, "1", shared.DebugFile.ProjectID)
+
+	// Re-upload with differing symcache content (same version) and different
+	// original_sha256 replaces the stored symcache and updates metadata.
+	updatedPayload := buildValidSymcacheBytesWithFunc(t, debugIDBytes, symcache.ArchARM64, symcache.ObjectKindMachO, "uzir::RunFrameV2()", 99)
+	replaceReq := req
+	replaceReq.OriginalSHA256 = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+	replaceReq.OriginalSize = 52 * 1024 * 1024
+	replaceReq.Release = "1.4.1"
+	resReplaced, err := ds.Put(ctx, replaceReq, bytes.NewReader(updatedPayload))
+	require.NoError(t, err)
+	assert.False(t, resReplaced.Created)
+	assert.True(t, resReplaced.Replaced)
+	assert.Equal(t, replaceReq.OriginalSHA256, resReplaced.DebugFile.OriginalSHA256)
+	assert.Equal(t, replaceReq.OriginalSize, resReplaced.DebugFile.OriginalSize)
+	assert.Equal(t, int64(len(updatedPayload)), resReplaced.DebugFile.SymcacheBytes)
+	assert.Equal(t, "1.4.1", resReplaced.DebugFile.Release)
+	assert.Equal(t, "1", resReplaced.DebugFile.ProjectID)
+
+	openedAfter, err := ds.Open(ctx, debugID)
+	require.NoError(t, err)
+	framesAfter, ok, err := openedAfter.Reader.Lookup(0x1010)
+	require.NoError(t, err)
+	require.True(t, ok)
+	require.Len(t, framesAfter, 1)
+	assert.Equal(t, "uzir::RunFrameV2()", framesAfter[0].Function)
+	assert.Equal(t, uint32(99), framesAfter[0].Line)
+	require.NoError(t, openedAfter.Close())
+
+	// Project scope is also enforced when attempting to replace differing symcache bytes.
+	scopedReplaceReq := replaceReq
+	scopedReplaceReq.ProjectID = "2"
+	scopedReplaceReq.AllowedExistingProjectIDs = []string{"2"}
+	_, err = ds.Put(ctx, scopedReplaceReq, bytes.NewReader(payload))
+	require.ErrorIs(t, err, ErrExistingProjectScope)
 }
 
 func TestDifstoreValidationErrorsAndSizeLimit(t *testing.T) {
@@ -386,4 +432,139 @@ func TestDifstoreConcurrentPutAndPrunePreservesCommittedFiles(t *testing.T) {
 		require.NoError(t, err, "committed symcache %s was lost during concurrent prune", debugID)
 		require.NoError(t, opened.Close())
 	}
+}
+
+func TestDifstoreVersionDowngradeRejectedRegardlessOfOriginalSHA256(t *testing.T) {
+	backing := openBackingStore(t)
+	ds := New(backing)
+	ctx := context.Background()
+
+	debugIDBytes := [16]byte{0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27, 0x28, 0x29, 0x2a, 0x2b, 0x2c, 0x2d, 0x2e, 0x2f, 0x30}
+	debugID := formatDebugID(debugIDBytes)
+	newerVersion := int(symcache.FormatVersion) + 1
+	newerRel := symcacheRelPath(debugID, newerVersion)
+	newerFull := filepath.Join(backing.DataDir(), filepath.FromSlash(newerRel))
+	require.NoError(t, os.MkdirAll(filepath.Dir(newerFull), 0o700))
+	require.NoError(t, os.WriteFile(newerFull, []byte("future-v2"), 0o600))
+	_, err := backing.UpsertDebugFile(ctx, model.DebugFile{
+		DebugID:         debugID,
+		ProjectID:       "1",
+		ObjectKind:      "macho",
+		Arch:            "arm64",
+		ObjectName:      "uzir.dSYM",
+		OriginalSize:    2048,
+		OriginalSHA256:  "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+		SymcacheRelPath: newerRel,
+		SymcacheBytes:   9,
+		SymcacheVersion: newerVersion,
+		UploadedAt:      time.Now().UTC(),
+	})
+	require.NoError(t, err)
+
+	payload := buildValidSymcacheBytes(t, debugIDBytes, symcache.ArchARM64, symcache.ObjectKindMachO)
+	_, err = ds.Put(ctx, PutRequest{
+		ProjectID:      "1",
+		DebugID:        debugID,
+		ObjectName:     "uzir.dSYM",
+		OriginalSize:   2048,
+		OriginalSHA256: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+	}, bytes.NewReader(payload))
+	require.ErrorIs(t, err, ErrUnsupportedVersion)
+}
+
+func TestDifstoreAtomicRollbackRestoresPreviousFileOnReplaceDBFailure(t *testing.T) {
+	backing := openBackingStore(t)
+	ds := New(backing)
+	ctx := context.Background()
+
+	debugIDBytes := [16]byte{0x31, 0x32, 0x33, 0x34, 0x35, 0x36, 0x37, 0x38, 0x39, 0x3a, 0x3b, 0x3c, 0x3d, 0x3e, 0x3f, 0x40}
+	debugID := formatDebugID(debugIDBytes)
+	initialPayload := buildValidSymcacheBytesWithFunc(t, debugIDBytes, symcache.ArchARM64, symcache.ObjectKindMachO, "uzir::Initial()", 10)
+	updatedPayload := buildValidSymcacheBytesWithFunc(t, debugIDBytes, symcache.ArchARM64, symcache.ObjectKindMachO, "uzir::Updated()", 20)
+
+	initialReq := PutRequest{
+		ProjectID:      "1",
+		DebugID:        debugID,
+		ObjectName:     "uzir.dSYM",
+		OriginalSize:   1024,
+		OriginalSHA256: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+	}
+	res, err := ds.Put(ctx, initialReq, bytes.NewReader(initialPayload))
+	require.NoError(t, err)
+	require.True(t, res.Created)
+
+	// Attempt a same-version content replacement when meta.UpsertDebugFile fails.
+	failingDS := New(&failingUpsertStore{
+		Store:   backing,
+		failErr: errors.New("simulated sqlite failure on replace"),
+	})
+	replaceReq := initialReq
+	replaceReq.OriginalSHA256 = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+	_, err = failingDS.Put(ctx, replaceReq, bytes.NewReader(updatedPayload))
+	require.Error(t, err)
+
+	// Both the DB row and the prior symcache file on disk must remain intact.
+	opened, err := ds.Open(ctx, debugID)
+	require.NoError(t, err)
+	assert.Equal(t, initialReq.OriginalSHA256, opened.Meta.OriginalSHA256)
+	frames, ok, err := opened.Reader.Lookup(0x1010)
+	require.NoError(t, err)
+	require.True(t, ok)
+	require.Len(t, frames, 1)
+	assert.Equal(t, "uzir::Initial()", frames[0].Function)
+	require.NoError(t, opened.Close())
+}
+
+func TestDifstoreConcurrentPutSameDebugIDWithDifferentOriginalSHA256(t *testing.T) {
+	backing := openBackingStore(t)
+	ds := New(backing)
+	ctx := context.Background()
+
+	debugIDBytes := [16]byte{0x41, 0x42, 0x43, 0x44, 0x45, 0x46, 0x47, 0x48, 0x49, 0x4a, 0x4b, 0x4c, 0x4d, 0x4e, 0x4f, 0x50}
+	debugID := formatDebugID(debugIDBytes)
+	payloadA := buildValidSymcacheBytesWithFunc(t, debugIDBytes, symcache.ArchARM64, symcache.ObjectKindMachO, "uzir::VariantA()", 11)
+	payloadB := buildValidSymcacheBytesWithFunc(t, debugIDBytes, symcache.ArchARM64, symcache.ObjectKindMachO, "uzir::VariantB()", 22)
+
+	shas := []string{
+		"1111111111111111111111111111111111111111111111111111111111111111",
+		"2222222222222222222222222222222222222222222222222222222222222222",
+		"3333333333333333333333333333333333333333333333333333333333333333",
+		"4444444444444444444444444444444444444444444444444444444444444444",
+	}
+
+	var wg sync.WaitGroup
+	errCh := make(chan error, 16)
+	for idx := range 16 {
+		payload := payloadA
+		if idx%2 == 1 {
+			payload = payloadB
+		}
+		sha := shas[idx%len(shas)]
+		wg.Go(func() {
+			_, putErr := ds.Put(ctx, PutRequest{
+				ProjectID:      "1",
+				DebugID:        debugID,
+				ObjectName:     "uzir.dSYM",
+				OriginalSize:   2048,
+				OriginalSHA256: sha,
+			}, bytes.NewReader(payload))
+			if putErr != nil {
+				errCh <- putErr
+			}
+		})
+	}
+	wg.Wait()
+	close(errCh)
+	for err := range errCh {
+		require.NoError(t, err)
+	}
+
+	opened, err := ds.Open(ctx, debugID)
+	require.NoError(t, err)
+	frames, ok, err := opened.Reader.Lookup(0x1010)
+	require.NoError(t, err)
+	require.True(t, ok)
+	require.Len(t, frames, 1)
+	assert.Contains(t, []string{"uzir::VariantA()", "uzir::VariantB()"}, frames[0].Function)
+	require.NoError(t, opened.Close())
 }
