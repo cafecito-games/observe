@@ -1456,3 +1456,53 @@ func TestAnomalyQuarantine_ConcurrentRateRequestsSerializeAgainstThreshold(t *te
 	assert.True(t, evalB.matched, "second concurrent batch (5+5=10 > 8) must be isolated")
 	assert.Equal(t, 1, admittedCount, "only one batch may reach downstream admission")
 }
+
+func TestAnomalyQuarantine_OutOfOrderTimestampDoesNotInflateNewerWindow(t *testing.T) {
+	t.Parallel()
+
+	minSamples := 2
+	t0 := time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC)
+
+	mgr, err := newAnomalyQuarantineManager([]config.ProjectConfig{
+		{
+			ID: "2",
+			AnomalyQuarantine: &config.AnomalyQuarantineConfig{
+				Mode:               config.AnomalyQuarantineModeIsolate,
+				BaselineWindow:     15 * time.Minute,
+				MinBaselineSamples: &minSamples,
+				RateRules: []config.AnomalyRateRuleConfig{
+					{
+						Category:        config.CategoryTraceMetric,
+						Window:          time.Minute,
+						MaxMultiplier:   2.0,
+						MinAbsoluteRate: 1,
+					},
+				},
+			},
+		},
+	}, func() time.Time { return t0 })
+	require.NoError(t, err)
+
+	makeBatch := func(n int) *model.DecodedEnvelope {
+		samples := make([]model.MetricSample, n)
+		for index := range samples {
+			samples[index] = model.MetricSample{Name: "client.fps", Value: 60}
+		}
+		return &model.DecodedEnvelope{ProjectID: "2", Metrics: samples}
+	}
+
+	// Establish baseline average = 4 across windows 12:00 and 12:01 (threshold = 8).
+	require.False(t, mgr.admit("2", makeBatch(4), t0, func() bool { return true }).matched)
+	require.False(t, mgr.admit("2", makeBatch(4), t0.Add(time.Minute), func() bool { return true }).matched)
+
+	// Window 12:03 advances first with 3 records.
+	require.False(t, mgr.admit("2", makeBatch(3), t0.Add(3*time.Minute), func() bool { return true }).matched)
+
+	// An older timestamp (12:02:59) arrives with 3 records: it must credit 12:02, NOT 12:03!
+	require.False(t, mgr.admit("2", makeBatch(3), t0.Add(2*time.Minute+59*time.Second), func() bool { return true }).matched)
+
+	// Another 3 records at 12:03:01 brings 12:03 to 6 (<= threshold), NOT 9!
+	eval := mgr.admit("2", makeBatch(3), t0.Add(3*time.Minute+time.Second), func() bool { return true })
+	assert.False(t, eval.matched, "older window 12:02 traffic must not inflate active window 12:03")
+	assert.Equal(t, int64(6), mgr.projects["2"].rateRules[0].activeCount)
+}

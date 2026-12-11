@@ -92,6 +92,7 @@ type anomalyMatch struct {
 type anomalyEvaluation struct {
 	configured           bool
 	mode                 string
+	detectedAt           time.Time
 	insufficientBaseline bool
 	matched              bool
 	match                anomalyMatch
@@ -151,7 +152,61 @@ func (r *compiledRateRule) advanceWindow(currentWindowID, nowNs int64) {
 		r.activeWindowID = currentWindowID
 		r.activeCount = 0
 	}
-	r.pruneCompleted(nowNs)
+	r.pruneCompleted(max(nowNs, r.activeWindowID*r.windowNs))
+}
+
+func (r *compiledRateRule) creditWindow(windowID, delta, nowNs int64) {
+	if delta <= 0 {
+		return
+	}
+	if windowID == r.activeWindowID {
+		r.activeCount += delta
+		return
+	}
+	// Out-of-order or backward clock timestamp: credit the matching completed
+	// window if still within baseline_window rather than inflating the newer
+	// active window's count.
+	referenceNs := max(nowNs, r.activeWindowID*r.windowNs)
+	if windowID*r.windowNs < referenceNs-r.baselineWindowNs {
+		return
+	}
+	for index := len(r.completed) - 1; index >= 0; index-- {
+		if r.completed[index].windowID == windowID {
+			r.completed[index].count += delta
+			r.completedSum += delta
+			return
+		}
+		if r.completed[index].windowID < windowID {
+			r.completed = slices.Insert(r.completed, index+1, completedRateWindow{
+				windowID: windowID,
+				count:    delta,
+			})
+			r.completedSum += delta
+			r.pruneCompleted(referenceNs)
+			return
+		}
+	}
+	r.completed = slices.Insert(r.completed, 0, completedRateWindow{
+		windowID: windowID,
+		count:    delta,
+	})
+	r.completedSum += delta
+	r.pruneCompleted(referenceNs)
+}
+
+func (r *compiledRateRule) windowCount(windowID int64) int64 {
+	if r.hasActive && windowID == r.activeWindowID {
+		return r.activeCount
+	}
+	for index := len(r.completed) - 1; index >= 0; index-- {
+		if r.completed[index].windowID == windowID {
+			return r.completed[index].count
+		}
+		if r.completed[index].windowID < windowID {
+			break
+		}
+	}
+	return 0
 }
 
 type compiledDistributionRule struct {
@@ -370,13 +425,6 @@ func (m *anomalyQuarantineManager) admit(
 		runDownstream()
 		return anomalyEvaluation{}
 	}
-	if now.IsZero() {
-		now = m.now()
-	} else {
-		now = now.UTC()
-	}
-	nowNs := now.UnixNano()
-
 	categoryCounts := envelopeCategoryCounts(decoded)
 	totalRecords := totalEnvelopeRecords(categoryCounts)
 
@@ -398,16 +446,28 @@ func (m *anomalyQuarantineManager) admit(
 
 	detector.mu.Lock()
 
+	// Sample the clock under the per-project mutex when no explicit timestamp is
+	// supplied so concurrent requests straddling a rate-window boundary evaluate
+	// and credit strictly in lock order.
+	if now.IsZero() {
+		now = m.now()
+	} else {
+		now = now.UTC()
+	}
+	nowNs := now.UnixNano()
+
 	result := anomalyEvaluation{
 		configured:         true,
 		mode:               detector.mode,
+		detectedAt:         now,
 		maxQuarantineBytes: detector.maxQuarantineBytes,
 		ttl:                detector.ttl,
 	}
 
 	type pendingRateFold struct {
-		rule  *compiledRateRule
-		delta int64
+		rule     *compiledRateRule
+		windowID int64
+		delta    int64
 	}
 	var rateFolds []pendingRateFold
 
@@ -428,12 +488,12 @@ func (m *anomalyQuarantineManager) admit(
 
 		if len(rule.completed) < detector.minBaselineSamples {
 			result.insufficientBaseline = true
-			rateFolds = append(rateFolds, pendingRateFold{rule: rule, delta: delta})
+			rateFolds = append(rateFolds, pendingRateFold{rule: rule, windowID: windowID, delta: delta})
 			continue
 		}
 
 		baselineAvg := float64(rule.completedSum) / float64(len(rule.completed))
-		projected := rule.activeCount + delta
+		projected := rule.windowCount(windowID) + delta
 		if projected >= int64(rule.minAbsoluteRate) && float64(projected) > baselineAvg*rule.maxMultiplier {
 			if !result.matched {
 				target := rule.category
@@ -452,7 +512,7 @@ func (m *anomalyQuarantineManager) admit(
 			}
 			continue
 		}
-		rateFolds = append(rateFolds, pendingRateFold{rule: rule, delta: delta})
+		rateFolds = append(rateFolds, pendingRateFold{rule: rule, windowID: windowID, delta: delta})
 	}
 
 	// Phase 2: evaluate all applicable distribution rules against pre-envelope baseline.
@@ -504,7 +564,7 @@ func (m *anomalyQuarantineManager) admit(
 	}
 	if admitted {
 		for _, fold := range rateFolds {
-			fold.rule.activeCount += fold.delta
+			fold.rule.creditWindow(fold.windowID, fold.delta, nowNs)
 		}
 		for _, metricName := range detector.distributionOrder {
 			values := valuesByMetric[metricName]
@@ -630,10 +690,13 @@ func (s *Server) admitWithAnomalyQuarantine(
 		}
 		return
 	}
-	now := s.anomalyQuarantineNow()
-	eval := s.anomalyQuarantine.admit(project.ID, decoded, now, downstreamAdmit)
+	eval := s.anomalyQuarantine.admit(project.ID, decoded, time.Time{}, downstreamAdmit)
 	if !eval.configured || !eval.matched || eval.mode != config.AnomalyQuarantineModeIsolate {
 		return
+	}
+	now := eval.detectedAt
+	if now.IsZero() {
+		now = s.anomalyQuarantineNow()
 	}
 
 	// Isolate mode: never write quarantine rows into meta.db while global disk
