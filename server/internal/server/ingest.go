@@ -235,7 +235,8 @@ func (s *Server) handleIngestEnvelope(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if s.handleAnomalyQuarantine(r.Context(), w, project, decoded, envelopeBytes) {
+	handled, commitAnomalyBaseline := s.handleAnomalyQuarantine(r.Context(), w, project, decoded, envelopeBytes)
+	if handled {
 		return
 	}
 
@@ -248,6 +249,9 @@ func (s *Server) handleIngestEnvelope(w http.ResponseWriter, r *http.Request) {
 	if violation := s.metricContracts.admitSeries(project.ID, decoded.Metrics, func() bool {
 		if s.acceptDecodedEnvelope(w, project, identity, subjectAttempt, decoded, envelopeBytes, reservation) {
 			releaseReservation = false
+			if commitAnomalyBaseline != nil {
+				commitAnomalyBaseline()
+			}
 			return true
 		}
 		return false

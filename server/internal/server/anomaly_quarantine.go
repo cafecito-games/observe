@@ -43,6 +43,9 @@ var credentialBearingKeys = map[string]struct{}{
 	"sentry_secret":       {},
 	"dsn":                 {},
 	"cookie":              {},
+	"cookies":             {},
+	"http_cookie":         {},
+	"http_authorization":  {},
 	"set-cookie":          {},
 	"password":            {},
 	"passwd":              {},
@@ -96,18 +99,24 @@ type anomalyEvaluation struct {
 	ttl                  time.Duration
 }
 
+type completedRateWindow struct {
+	windowID int64
+	count    int64
+}
+
 type compiledRateRule struct {
-	category        string
-	window          time.Duration
-	windowNs        int64
-	maxMultiplier   float64
-	minAbsoluteRate int
-	maxCompleted    int
+	category         string
+	window           time.Duration
+	windowNs         int64
+	maxMultiplier    float64
+	minAbsoluteRate  int
+	retentionWindows int64
+	maxCompleted     int
 
 	hasActive      bool
 	activeWindowID int64
 	activeCount    int64
-	completed      []int64
+	completed      []completedRateWindow
 	completedSum   int64
 }
 
@@ -122,15 +131,20 @@ func (r *compiledRateRule) advanceWindow(currentWindowID int64) {
 		return
 	}
 	if r.activeCount > 0 {
-		r.completed = append(r.completed, r.activeCount)
+		r.completed = append(r.completed, completedRateWindow{
+			windowID: r.activeWindowID,
+			count:    r.activeCount,
+		})
 		r.completedSum += r.activeCount
-		for len(r.completed) > r.maxCompleted {
-			r.completedSum -= r.completed[0]
-			r.completed = r.completed[1:]
-		}
 	}
 	r.activeWindowID = currentWindowID
 	r.activeCount = 0
+
+	cutoffWindowID := currentWindowID - r.retentionWindows
+	for len(r.completed) > 0 && (r.completed[0].windowID < cutoffWindowID || len(r.completed) > r.maxCompleted) {
+		r.completedSum -= r.completed[0].count
+		r.completed = r.completed[1:]
+	}
 }
 
 type compiledDistributionRule struct {
@@ -222,18 +236,17 @@ func newAnomalyQuarantineManager(
 		rateRules := make([]*compiledRateRule, 0, len(cfg.RateRules))
 		for _, ruleCfg := range cfg.RateRules {
 			windowNs := max(ruleCfg.Window.Nanoseconds(), int64(time.Second))
-			windowCount := int(baselineWindow / ruleCfg.Window)
-			maxCompleted := max(windowCount, minSamples)
-			if maxCompleted > maxRateBaselineWindows && minSamples < maxRateBaselineWindows {
-				maxCompleted = maxRateBaselineWindows
-			}
+			windowCount := int64(baselineWindow / ruleCfg.Window)
+			retentionWindows := max(windowCount, int64(minSamples))
+			maxCompleted := max(int(min(retentionWindows, maxRateBaselineWindows)), minSamples)
 			rateRules = append(rateRules, &compiledRateRule{
-				category:        ruleCfg.Category,
-				window:          ruleCfg.Window,
-				windowNs:        windowNs,
-				maxMultiplier:   ruleCfg.MaxMultiplier,
-				minAbsoluteRate: ruleCfg.MinAbsoluteRate,
-				maxCompleted:    maxCompleted,
+				category:         ruleCfg.Category,
+				window:           ruleCfg.Window,
+				windowNs:         windowNs,
+				maxMultiplier:    ruleCfg.MaxMultiplier,
+				minAbsoluteRate:  ruleCfg.MinAbsoluteRate,
+				retentionWindows: retentionWindows,
+				maxCompleted:     maxCompleted,
 			})
 		}
 
@@ -326,13 +339,13 @@ func (m *anomalyQuarantineManager) evaluate(
 	projectID string,
 	decoded *model.DecodedEnvelope,
 	now time.Time,
-) anomalyEvaluation {
+) (anomalyEvaluation, func()) {
 	if m == nil || decoded == nil {
-		return anomalyEvaluation{}
+		return anomalyEvaluation{}, nil
 	}
 	detector, ok := m.projects[projectID]
 	if !ok {
-		return anomalyEvaluation{}
+		return anomalyEvaluation{}, nil
 	}
 	if now.IsZero() {
 		now = m.now()
@@ -370,8 +383,9 @@ func (m *anomalyQuarantineManager) evaluate(
 	}
 
 	type pendingRateFold struct {
-		rule  *compiledRateRule
-		delta int64
+		rule     *compiledRateRule
+		windowID int64
+		delta    int64
 	}
 	var rateFolds []pendingRateFold
 
@@ -392,7 +406,7 @@ func (m *anomalyQuarantineManager) evaluate(
 
 		if len(rule.completed) < detector.minBaselineSamples {
 			result.insufficientBaseline = true
-			rateFolds = append(rateFolds, pendingRateFold{rule: rule, delta: delta})
+			rateFolds = append(rateFolds, pendingRateFold{rule: rule, windowID: windowID, delta: delta})
 			continue
 		}
 
@@ -416,7 +430,7 @@ func (m *anomalyQuarantineManager) evaluate(
 			}
 			continue
 		}
-		rateFolds = append(rateFolds, pendingRateFold{rule: rule, delta: delta})
+		rateFolds = append(rateFolds, pendingRateFold{rule: rule, windowID: windowID, delta: delta})
 	}
 
 	// Phase 2: evaluate all applicable distribution rules against pre-envelope baseline.
@@ -443,11 +457,21 @@ func (m *anomalyQuarantineManager) evaluate(
 		}
 	}
 
-	// Phase 3: fold into baseline ONLY when the envelope is not flagged anomalous
-	// (preventing baseline poisoning by suspect batches).
-	if !result.matched {
+	// Phase 3: return a deferred baseline commit callback ONLY for non-anomalous
+	// batches so downstream rejections (series quota, disk budget, rate limits,
+	// queue full) never establish or alter the baseline.
+	if result.matched {
+		return result, nil
+	}
+
+	insufficient := result.insufficientBaseline
+	commit := func() {
+		detector.mu.Lock()
 		for _, fold := range rateFolds {
-			fold.rule.activeCount += fold.delta
+			fold.rule.advanceWindow(fold.windowID)
+			if fold.windowID == fold.rule.activeWindowID {
+				fold.rule.activeCount += fold.delta
+			}
 		}
 		for _, metricName := range detector.distributionOrder {
 			values := valuesByMetric[metricName]
@@ -459,9 +483,13 @@ func (m *anomalyQuarantineManager) evaluate(
 				rule.fold(val)
 			}
 		}
-	}
+		detector.mu.Unlock()
 
-	return result
+		if insufficient {
+			m.recordOutcome(projectID, anomalyOutcomeInsufficientBaseline)
+		}
+	}
+	return result, commit
 }
 
 func checkDistributionSample(rule *compiledDistributionRule, stddev, value float64) (anomalyMatch, bool) {
@@ -550,35 +578,43 @@ func totalEnvelopeRecords(counts map[string]int) int {
 }
 
 // handleAnomalyQuarantine evaluates a decoded envelope against the project's
-// configured anomaly rules. It returns true when the request has been fully
-// handled (either quarantined with 202 or dropped with 429) and must NOT flow
-// into normal series admission, storage partitions, or alerts.
+// configured anomaly rules. It returns (true, nil) when the request has been
+// fully handled (either quarantined with 202 or dropped with 429) and must NOT
+// flow into normal series admission, storage partitions, or alerts. When
+// handled is false, commitBaseline (if non-nil) must be invoked ONLY after
+// downstream admission succeeds so rejected batches never establish or alter
+// baselines.
 func (s *Server) handleAnomalyQuarantine(
 	ctx context.Context,
 	w http.ResponseWriter,
 	project config.ProjectConfig,
 	decoded *model.DecodedEnvelope,
 	envelopeBytes int64,
-) bool {
+) (bool, func()) {
 	if s == nil || s.anomalyQuarantine == nil {
-		return false
+		return false, nil
 	}
 	now := s.anomalyQuarantineNow()
-	eval := s.anomalyQuarantine.evaluate(project.ID, decoded, now)
+	eval, commitBaseline := s.anomalyQuarantine.evaluate(project.ID, decoded, now)
 	if !eval.configured {
-		return false
+		return false, nil
 	}
 
 	if !eval.matched {
-		if eval.insufficientBaseline {
-			s.anomalyQuarantine.recordOutcome(project.ID, anomalyOutcomeInsufficientBaseline)
-		}
-		return false
+		return false, commitBaseline
 	}
 
 	if eval.mode == config.AnomalyQuarantineModeObserve {
 		s.anomalyQuarantine.recordOutcome(project.ID, anomalyOutcomeObserved)
-		return false
+		return false, nil
+	}
+
+	// Isolate mode: never write quarantine rows into meta.db while global disk
+	// shedding is active; fail closed by dropping the suspect batch without
+	// leaking into normal rollups or alerts.
+	if s.diskBudgetExceeded() {
+		s.dropQuarantinedEnvelope(w, project.ID, envelopeBytes, errors.New("global disk budget exhausted"))
+		return true, nil
 	}
 
 	// Isolate mode: atomically exclude the suspect envelope from normal
@@ -586,7 +622,7 @@ func (s *Server) handleAnomalyQuarantine(
 	payloadJSON, recordCount, err := buildScrubbedQuarantinePayload(decoded)
 	if err != nil {
 		s.dropQuarantinedEnvelope(w, project.ID, envelopeBytes, err)
-		return true
+		return true, nil
 	}
 
 	sample := model.QuarantineSample{
@@ -608,14 +644,14 @@ func (s *Server) handleAnomalyQuarantine(
 	}
 	if _, storeErr := storeFn(ctx, sample, eval.maxQuarantineBytes, now); storeErr != nil {
 		s.dropQuarantinedEnvelope(w, project.ID, envelopeBytes, storeErr)
-		return true
+		return true, nil
 	}
 
 	s.anomalyQuarantine.recordOutcome(project.ID, anomalyOutcomeQuarantined)
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusAccepted)
 	_, _ = w.Write([]byte("{\"status\":\"quarantined\"}\n"))
-	return true
+	return true, nil
 }
 
 func (s *Server) dropQuarantinedEnvelope(
@@ -905,9 +941,10 @@ func scrubQuarantineValue(value any) any {
 			if isSensitiveQuarantineKey(key) {
 				continue
 			}
-			if strings.EqualFold(strings.TrimSpace(key), "headers") {
+			trimmedKey := strings.TrimSpace(key)
+			if strings.EqualFold(trimmedKey, "headers") || strings.EqualFold(trimmedKey, "tags") {
 				if pairs, ok := nested.([]any); ok {
-					cleaned[key] = scrubQuarantineHeaderPairs(pairs)
+					cleaned[key] = scrubQuarantineKeyValuePairs(pairs)
 					continue
 				}
 			}
@@ -925,12 +962,12 @@ func scrubQuarantineValue(value any) any {
 	}
 }
 
-func scrubQuarantineHeaderPairs(pairs []any) []any {
+func scrubQuarantineKeyValuePairs(pairs []any) []any {
 	cleaned := make([]any, 0, len(pairs))
 	for _, entry := range pairs {
 		pair, ok := entry.([]any)
 		if ok && len(pair) >= 1 {
-			if headerName, isStr := pair[0].(string); isStr && isSensitiveQuarantineKey(headerName) {
+			if pairKey, isStr := pair[0].(string); isStr && isSensitiveQuarantineKey(pairKey) {
 				continue
 			}
 		}

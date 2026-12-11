@@ -115,17 +115,19 @@ func buildMultiItemSuspectEnvelope(
 		"timestamp": float64(ts.UTC().UnixNano()) / 1e9,
 		"level":     "error",
 		"message":   "suspect crash event",
-		"tags": map[string]string{
-			"service":    "game-client",
-			"ip_address": "198.51.100.99",
-			"token":      "secret-tag-token",
+		"tags": [][]string{
+			{"service", "game-client"},
+			{"ip_address", "198.51.100.99"},
+			{"token", "secret-tag-token"},
+			{"env", "prod"},
 		},
 		"user": map[string]any{
 			"id":         "player-42",
 			"ip_address": "203.0.113.42",
 		},
 		"request": map[string]any{
-			"url": "https://game.example.com/session",
+			"url":     "https://game.example.com/session",
+			"cookies": "sid=supersecret-raw-cookie",
 			"env": map[string]any{
 				"REMOTE_ADDR": "198.51.100.7",
 			},
@@ -671,6 +673,7 @@ func TestAnomalyQuarantine_ScrubbingAndAuthorizedInspection(t *testing.T) {
 		"198.51.100.99",
 		"top-secret-bearer-token",
 		"supersecret-cookie",
+		"supersecret-raw-cookie",
 		"super-secret-api-key",
 		"leaked-dsn-key",
 		"hunter2-secret",
@@ -1082,4 +1085,183 @@ func TestAnomalyQuarantine_RunsBeforeMetricSeriesAdmissionAndExposesPrometheusMe
 	assert.Contains(t, promText, `observe_ingest_anomalies_detected{outcome="insufficient_baseline",project_id="2"} 2`)
 	assert.Contains(t, promText, `observe_ingest_anomalies_detected{outcome="quarantined",project_id="2"} 1`)
 	assert.Contains(t, promText, `observe_ingest_quarantine_bytes{project_id="2"} `)
+}
+
+func TestAnomalyQuarantine_GlobalDiskSheddingBlocksQuarantineWrites(t *testing.T) {
+	t.Parallel()
+
+	const clientKey = "99999999999999999999999999999991"
+	minSamples := 2
+	maxRatio := 2.0
+	clock := newAnomalyFakeClock(time.Now().UTC().Truncate(time.Second))
+
+	srv, store, _, _ := startAnomalyTestServer(t, []config.ProjectConfig{
+		{
+			ID:         "2",
+			Slug:       "game-client",
+			PublicKeys: []string{clientKey},
+			AnomalyQuarantine: &config.AnomalyQuarantineConfig{
+				Mode:               config.AnomalyQuarantineModeIsolate,
+				MinBaselineSamples: &minSamples,
+				MaxQuarantineBytes: config.DefaultMaxQuarantineBytes,
+				TTL:                time.Hour,
+				DistributionRules: []config.AnomalyDistributionRuleConfig{
+					{
+						Metric:                 "client.fps",
+						MaxRatioToBaselineMean: &maxRatio,
+					},
+				},
+			},
+		},
+	}, nil, clock)
+
+	ingestURL := "http://" + srv.IngestAddr()
+
+	// Warm up baseline with normal 60 FPS samples.
+	for range 2 {
+		resp := postIngestEnvelope(t, ingestURL, "2", clientKey, buildMetricEnvelopeAt(clock.Now(), []map[string]any{
+			buildFPSMetricItem(clock.Now(), 60.0, nil),
+		}))
+		require.Equal(t, http.StatusOK, resp.StatusCode)
+		_ = resp.Body.Close()
+	}
+
+	// Activate global disk-budget shedding.
+	srv.diskBudget = newDiskBudget(1024, 512)
+	srv.diskBudget.observe(2048)
+	require.True(t, srv.diskBudgetExceeded())
+
+	// Suspect batch in isolate mode MUST be dropped with 429 and write ZERO rows to meta.db.
+	resp := postIngestEnvelope(t, ingestURL, "2", clientKey, buildMetricEnvelopeAt(clock.Now(), []map[string]any{
+		buildFPSMetricItem(clock.Now(), 500.0, nil),
+	}))
+	assert.Equal(t, http.StatusTooManyRequests, resp.StatusCode)
+	_ = resp.Body.Close()
+
+	assert.Zero(t, srv.budget.inflightBytes())
+	quarantined, err := store.ListQuarantineSamples(context.Background(), "2", 50, clock.Now())
+	require.NoError(t, err)
+	assert.Empty(t, quarantined, "global disk shedding must prevent quarantine writes to meta.db")
+}
+
+func TestAnomalyQuarantine_RejectedBatchDoesNotEstablishBaseline(t *testing.T) {
+	t.Parallel()
+
+	const clientKey = "99999999999999999999999999999992"
+	minSamples := 11
+	maxRatio := 2.0
+	clock := newAnomalyFakeClock(time.Now().UTC().Truncate(time.Second))
+
+	srv, store, _, _ := startAnomalyTestServer(t, []config.ProjectConfig{
+		{
+			ID:         "2",
+			Slug:       "game-client",
+			PublicKeys: []string{clientKey},
+			RateLimits: config.RateLimitConfig{
+				MetricsPerSec: 1, // 10s burst = 10 metrics; 11-metric batch rejected with 413
+			},
+			AnomalyQuarantine: &config.AnomalyQuarantineConfig{
+				Mode:               config.AnomalyQuarantineModeIsolate,
+				MinBaselineSamples: &minSamples,
+				MaxQuarantineBytes: config.DefaultMaxQuarantineBytes,
+				TTL:                time.Hour,
+				DistributionRules: []config.AnomalyDistributionRuleConfig{
+					{
+						Metric:                 "client.fps",
+						MaxRatioToBaselineMean: &maxRatio,
+					},
+				},
+			},
+		},
+	}, nil, clock)
+
+	ingestURL := "http://" + srv.IngestAddr()
+
+	// Oversize 11-sample batch of value 1.0 is rejected with 413 rate_limit_batch_oversize.
+	items := make([]map[string]any, 11)
+	for index := range items {
+		items[index] = buildFPSMetricItem(clock.Now(), 1.0, nil)
+	}
+	rejectedResp := postIngestEnvelope(t, ingestURL, "2", clientKey, buildMetricEnvelopeAt(clock.Now(), items))
+	assert.Equal(t, http.StatusRequestEntityTooLarge, rejectedResp.StatusCode)
+	_ = rejectedResp.Body.Close()
+
+	// Next single legitimate sample valued 60.0 must still see insufficient_baseline (200 OK),
+	// NOT a baseline poisoned by the rejected 11-sample batch!
+	legitResp := postIngestEnvelope(t, ingestURL, "2", clientKey, buildMetricEnvelopeAt(clock.Now(), []map[string]any{
+		buildFPSMetricItem(clock.Now(), 60.0, nil),
+	}))
+	assert.Equal(t, http.StatusOK, legitResp.StatusCode)
+	_ = legitResp.Body.Close()
+
+	quarantined, err := store.ListQuarantineSamples(context.Background(), "2", 50, clock.Now())
+	require.NoError(t, err)
+	assert.Empty(t, quarantined)
+
+	insufficientCount, ok := findSelfMetricValue(srv.SelfMetricsRegistry().Collect(), "observe.ingest.anomalies_detected", map[string]string{
+		"project_id": "2",
+		"outcome":    anomalyOutcomeInsufficientBaseline,
+	})
+	require.True(t, ok)
+	assert.InDelta(t, 1.0, insufficientCount, 1e-9)
+}
+
+func TestAnomalyQuarantine_RateBaselineExpiresAcrossIdleGap(t *testing.T) {
+	t.Parallel()
+
+	const clientKey = "99999999999999999999999999999993"
+	minSamples := 2
+	clock := newAnomalyFakeClock(time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC))
+
+	srv, store, _, _ := startAnomalyTestServer(t, []config.ProjectConfig{
+		{
+			ID:         "2",
+			Slug:       "game-client",
+			PublicKeys: []string{clientKey},
+			AnomalyQuarantine: &config.AnomalyQuarantineConfig{
+				Mode:               config.AnomalyQuarantineModeIsolate,
+				BaselineWindow:     10 * time.Second,
+				MinBaselineSamples: &minSamples,
+				MaxQuarantineBytes: config.DefaultMaxQuarantineBytes,
+				TTL:                time.Hour,
+				RateRules: []config.AnomalyRateRuleConfig{
+					{
+						Category:        config.CategoryTraceMetric,
+						Window:          time.Second,
+						MaxMultiplier:   2.0,
+						MinAbsoluteRate: 1,
+					},
+				},
+			},
+		},
+	}, nil, clock)
+
+	ingestURL := "http://" + srv.IngestAddr()
+
+	sendCount := func(n int) int {
+		items := make([]map[string]any, n)
+		for index := range n {
+			items[index] = buildFPSMetricItem(clock.Now(), 60.0, nil)
+		}
+		resp := postIngestEnvelope(t, ingestURL, "2", clientKey, buildMetricEnvelopeAt(clock.Now(), items))
+		code := resp.StatusCode
+		_ = resp.Body.Close()
+		return code
+	}
+
+	// Record 1 sample at t=0s and 1 sample at t=1s.
+	assert.Equal(t, http.StatusOK, sendCount(1))
+	clock.Advance(time.Second)
+	assert.Equal(t, http.StatusOK, sendCount(1))
+
+	// Remain idle for 1 hour (far past baseline_window=10s).
+	clock.Advance(time.Hour)
+
+	// Resuming with 3 samples must report insufficient_baseline (200 OK), not isolate
+	// based on stale 1-hour-old observations!
+	assert.Equal(t, http.StatusOK, sendCount(3))
+
+	quarantined, err := store.ListQuarantineSamples(context.Background(), "2", 50, clock.Now())
+	require.NoError(t, err)
+	assert.Empty(t, quarantined)
 }
