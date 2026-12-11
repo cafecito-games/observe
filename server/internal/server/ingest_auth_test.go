@@ -950,3 +950,66 @@ func TestServerNewFailsClosedOnInvalidIngestPolicy(t *testing.T) {
 	assert.Contains(t, err.Error(), "must not equal server.query_token")
 	assert.NotContains(t, err.Error(), "secret-query-token")
 }
+
+func TestIngestPolicyFailedAuthConsumesIngressRequestBudget(t *testing.T) {
+	t.Parallel()
+
+	now := time.Date(2026, 12, 11, 20, 0, 0, 0, time.UTC)
+	key := newTestSigningKeyPair(t, "k1")
+
+	cfg := newTestConfig(t,
+		config.ProjectConfig{
+			ID:   "1",
+			Slug: "signed-limited",
+			IngressLimits: config.ProjectIngressLimitsConfig{
+				RequestsPerSec: 1,
+				RequestsBurst:  1,
+			},
+			IngestPolicy: config.IngestPolicyConfig{
+				Mode:     config.IngestPolicyModeSigned,
+				Audience: "observe-ingest",
+				Issuers: []config.IngestIssuerConfig{
+					{ID: "auth", Keys: []config.IngestKeyConfig{{KeyID: key.kid, PublicKey: key.pubRawB}}},
+				},
+			},
+		},
+		config.ProjectConfig{
+			ID:   "2",
+			Slug: "private-limited",
+			IngressLimits: config.ProjectIngressLimitsConfig{
+				RequestsPerSec: 1,
+				RequestsBurst:  1,
+			},
+			IngestPolicy: config.IngestPolicyConfig{
+				Mode:        config.IngestPolicyModePrivate,
+				PrivateKeys: []string{"priv-limited-secret"},
+			},
+		},
+	)
+
+	srv, _ := startTestServer(
+		t,
+		cfg,
+		WithIngressClock(func() time.Time { return now }),
+		WithIngestAuthClock(func() time.Time { return now }),
+	)
+	handler := srv.ingestHandler()
+
+	for _, projectPath := range []string{"/api/1/envelope/", "/api/2/envelope/"} {
+		// First unauthenticated request consumes the 1-request burst and fails with 401 before reading body.
+		reader1 := &readTrackingReader{data: buildLogEnvelope("unauth-1")}
+		req1 := httptest.NewRequest(http.MethodPost, projectPath, reader1)
+		rec1 := httptest.NewRecorder()
+		handler.ServeHTTP(rec1, req1)
+		assert.Equal(t, http.StatusUnauthorized, rec1.Code)
+		assert.False(t, reader1.read)
+
+		// Second unauthenticated request at the same instant is shed with 429 by the ingress limiter.
+		reader2 := &readTrackingReader{data: buildLogEnvelope("unauth-2")}
+		req2 := httptest.NewRequest(http.MethodPost, projectPath, reader2)
+		rec2 := httptest.NewRecorder()
+		handler.ServeHTTP(rec2, req2)
+		assert.Equal(t, http.StatusTooManyRequests, rec2.Code)
+		assert.False(t, reader2.read)
+	}
+}

@@ -81,18 +81,6 @@ func (s *Server) handleIngestEnvelope(w http.ResponseWriter, r *http.Request) {
 	}
 	applyCORSResponseHeaders(w, r, project.AllowedOrigins)
 
-	mode := project.EffectiveIngestMode()
-	var identity *VerifiedIngestIdentity
-	if mode != config.IngestPolicyModePublic {
-		var authErr *ingestAuthError
-		identity, authErr = s.ingestAuth.authenticateHeader(project, r)
-		if authErr != nil {
-			s.writeIngestAuthError(w, project.ID, mode, authErr)
-			return
-		}
-		r = r.WithContext(ContextWithIngestIdentity(r.Context(), identity))
-	}
-
 	maxEnvelopeBytes := s.maxEnvelopeBytes()
 
 	// A declared Content-Length over the limit is refused before the body is
@@ -110,6 +98,18 @@ func (s *Server) handleIngestEnvelope(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer ingressAttempt.finish()
+
+	mode := project.EffectiveIngestMode()
+	var identity *VerifiedIngestIdentity
+	if mode != config.IngestPolicyModePublic {
+		var authErr *ingestAuthError
+		identity, authErr = s.ingestAuth.authenticateHeader(project, r)
+		if authErr != nil {
+			s.writeIngestAuthError(w, project.ID, mode, authErr)
+			return
+		}
+		r = r.WithContext(ContextWithIngestIdentity(r.Context(), identity))
+	}
 
 	// The reservation is claimed as the body is read, not after, and is held
 	// from here until storage has taken the envelope. Released on every

@@ -211,7 +211,7 @@ func MintIngestToken(
 1. Generate a new Ed25519 key pair with a new unique `kid` (e.g., `2026-q4`).
 2. Add the new public key under `projects[].ingest_policy.issuers[].keys[]` alongside the existing key (`2026-q3`) and reload/restart `observe-server`.
 3. Switch your issuer to sign newly minted tokens with `2026-q4`.
-4. Wait at least `max_token_ttl + clock_skew` for in-flight `2026-q3` tokens to expire.
+4. Wait at least `max_token_ttl + 2 * clock_skew` (accounting for both future-issuance skew and expiration skew) for in-flight `2026-q3` tokens to expire.
 5. Remove `2026-q3` from `observe.yaml` and reload/restart `observe-server`. Any remaining token referencing `2026-q3` is immediately refused with `401`.
 
 ---
