@@ -101,6 +101,11 @@ func (s *Store) RunMaintenance(ctx context.Context, now time.Time, archiver arch
 		debugPruned := int64(len(report.ExpiredPruned) + len(report.OrphanRowsRemoved) + len(report.OrphanFilesRemoved))
 		s.recordRetentionPruned("debug_files", debugPruned)
 	}
+	if prunedQuarantine, pruneErr := s.PruneExpiredQuarantineSamples(ctx, now); pruneErr != nil {
+		errs = append(errs, fmt.Errorf("prune expired quarantine_samples: %w", pruneErr))
+	} else {
+		s.recordRetentionPruned("quarantine_samples", prunedQuarantine)
+	}
 
 	if s.cfg.MaxDiskBytes > 0 {
 		usedBytes, usageErr := s.DiskUsageBytes()

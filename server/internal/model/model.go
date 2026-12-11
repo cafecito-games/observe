@@ -799,3 +799,27 @@ type EnrollStore interface {
 	ListActivePushTargets(ctx context.Context) ([]PushTarget, error)
 	PruneExpiredCodes(ctx context.Context) (int64, error)
 }
+
+const (
+	// QuarantineRuleKindRate identifies an anomaly triggered by a per-category or all-records rate rule.
+	QuarantineRuleKindRate = "rate"
+
+	// QuarantineRuleKindDistribution identifies an anomaly triggered by a per-metric distribution rule.
+	QuarantineRuleKindDistribution = "distribution"
+)
+
+// QuarantineSample represents one scrubbed, TTL-expiring suspect telemetry
+// batch isolated in meta.db for authorized operator inspection.
+type QuarantineSample struct {
+	ID            int64           `json:"id"`
+	ProjectID     string          `json:"project_id"`
+	DetectedAt    time.Time       `json:"detected_at"`
+	ExpiresAt     time.Time       `json:"expires_at"`
+	RuleKind      string          `json:"rule_kind" enum:"rate,distribution"`
+	RuleTarget    string          `json:"rule_target,omitempty"`
+	Reason        string          `json:"reason"`
+	RecordCount   int             `json:"record_count"`
+	EnvelopeBytes int64           `json:"envelope_bytes"`
+	SizeBytes     int64           `json:"size_bytes"`
+	Payload       json.RawMessage `json:"payload"`
+}

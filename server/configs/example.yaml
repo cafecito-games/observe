@@ -332,6 +332,40 @@ projects:
             platform: ["ios", "android", "web", "desktop"]
             release: [] # empty slice permits any value up to max_tag_value_length
           max_series: 500
+    # Optional per-project rule-based anomaly detection and bounded scrubbed
+    # quarantine storage. Omit to preserve legacy ingestion unchanged.
+    # - Roll out in mode: observe first to establish baselines and inspect
+    #   observe.ingest.anomalies_detected{project_id, outcome="observed"} before
+    #   switching to mode: isolate.
+    # - Baseline warm-up: until a rule accumulates min_baseline_samples normal
+    #   observations (completed windows for rate_rules; samples for
+    #   distribution_rules), traffic reports outcome="insufficient_baseline" and
+    #   is never flagged or quarantined. Once established, flagged batches do not
+    #   poison the baseline.
+    # - In mode: isolate, suspect envelopes return HTTP 202 ({"status":"quarantined"}),
+    #   are excluded atomically from normal partitions, metric_series, queries, and
+    #   alerts, and are stored scrubbed (no IPs, credentials, or raw attachment
+    #   bytes) in meta.db under max_quarantine_bytes and ttl for authorized
+    #   inspection via GET /v1/quarantine. If quarantine storage is full or
+    #   unavailable, suspect batches are dropped fail-closed with HTTP 429
+    #   (quarantine_budget_exhausted) and never leak into normal rollups or alerts.
+    anomaly_quarantine:
+      mode: observe
+      baseline_window: 30m
+      min_baseline_samples: 20
+      max_quarantine_bytes: 16777216    # 16 MiB per-project scrubbed quarantine cap
+      ttl: 24h
+      rate_rules:
+        - category: trace_metric
+          window: 1m
+          max_multiplier: 5.0
+          min_absolute_rate: 100
+      distribution_rules:
+        - metric: "client.fps"
+          max_z_score: 4.0
+          min_stddev: 1.0
+          max_ratio_to_baseline_mean: 3.0
+          min_ratio_to_baseline_mean: 0.2
   - id: "3"
     slug: web-app
     public_keys_env: [OBSERVE_KEY_WEB_APP]

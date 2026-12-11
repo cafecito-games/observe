@@ -185,6 +185,29 @@ NAME         REVISION  RULES  UPDATED               SOURCE
 game-server  1         4      2026-12-08T12:37:20Z  alice@workstation, git 7eeefd9
 ```
 
+### 6. Protecting alerts from anomalous public telemetry (`projects[].anomaly_quarantine`)
+
+When a public project configures `projects[].anomaly_quarantine` in `observe.yaml`, roll it out in
+two stages:
+
+1. Start in `mode: observe` to let baselines warm up (`min_baseline_samples`, default `20`;
+   observations before warm-up report `observe.ingest.anomalies_detected{outcome="insufficient_baseline"}`
+   and are never flagged) and monitor `observe.ingest.anomalies_detected{project_id, outcome="observed"}`.
+   In `observe` mode, flagged batches still write to normal partitions and fire normal alert rules.
+2. Switch to `mode: isolate` once thresholds are calibrated. Isolated suspect batches are excluded
+   atomically from daily partitions and `metric_series`, so `alerts.Evaluator` never sees them and
+   false threshold alerts cannot fire. Scrubbed summaries (without IPs, credentials, or raw
+   attachment bytes) are stored in `meta.db` under `max_quarantine_bytes` (default `16 MiB`) and
+   `ttl` (default `24h`) for authorized operator inspection via `GET /v1/quarantine` (requiring the
+   Query bearer token or a device token with the `query` grant). If quarantine storage fills or is
+   unavailable, suspect batches are dropped fail-closed with `429` (`quarantine_budget_exhausted`)
+   rather than leaking into normal rollups or alerts.
+
+You can alert on anomaly isolation pressure using Observe's built-in self-telemetry metrics on the
+reserved `observe` project: `observe.ingest.anomalies_detected` (grouped by `project_id`,
+`outcome`), `observe.ingest.quarantine_bytes` (by `project_id`), and
+`observe.ingest.project_rejections` (`reason: quarantine_budget_exhausted`).
+
 ---
 
 ## For rule authors

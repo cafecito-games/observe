@@ -241,16 +241,21 @@ func (s *Server) handleIngestEnvelope(w http.ResponseWriter, r *http.Request) {
 	// without requiring the underlying bytes to be consumed, so a tiny valid
 	// stream followed by megabytes of trailing data decodes fine and would be
 	// billed for the tiny part.
-	if violation := s.metricContracts.admitSeries(project.ID, decoded.Metrics, func() bool {
-		if s.acceptDecodedEnvelope(w, project, identity, subjectAttempt, decoded, envelopeBytes, reservation) {
-			releaseReservation = false
-			return true
+	s.admitWithAnomalyQuarantine(r.Context(), w, project, decoded, envelopeBytes, func() bool {
+		admitted := false
+		if violation := s.metricContracts.admitSeries(project.ID, decoded.Metrics, func() bool {
+			if s.acceptDecodedEnvelope(w, project, identity, subjectAttempt, decoded, envelopeBytes, reservation) {
+				releaseReservation = false
+				admitted = true
+				return true
+			}
+			return false
+		}); violation != nil {
+			s.writeMetricContractRejection(w, project.ID, envelopeBytes, violation)
+			return false
 		}
-		return false
-	}); violation != nil {
-		s.writeMetricContractRejection(w, project.ID, envelopeBytes, violation)
-		return
-	}
+		return admitted
+	})
 }
 
 // decompressForIngest decompresses a request body and raises the caller's byte

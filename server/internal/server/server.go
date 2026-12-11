@@ -110,6 +110,16 @@ func WithMetricContractClock(clock func() time.Time) Option {
 	}
 }
 
+// WithAnomalyQuarantineClock overrides the clock used for anomaly baseline
+// window rollovers, quarantine sample timestamps, and TTL expiration checks.
+func WithAnomalyQuarantineClock(clock func() time.Time) Option {
+	return func(s *Server) {
+		if clock != nil {
+			s.anomalyQuarantineClock = clock
+		}
+	}
+}
+
 // Server wires Observe's split Ingest and Query HTTP servers and background loops.
 type Server struct {
 	cfg                         *config.Config
@@ -135,6 +145,7 @@ type Server struct {
 	batchQueryMetricsFunc       func(context.Context, model.BatchMetricsRequest) (*model.BatchMetricsResult, error)
 	queryTraceSummariesFunc     func(context.Context, model.TraceSummaryQuery) (*model.TracePage, error)
 	queryTraceFacetsFunc        func(context.Context, model.TraceFacetQuery) (*model.TraceFacetsResponse, error)
+	storeQuarantineSampleFunc   func(context.Context, model.QuarantineSample, int64, time.Time) (model.QuarantineSample, error)
 	githubRefreshMu             sync.Mutex
 	githubRefreshLocks          map[string]*sync.Mutex
 	githubFilingMu              sync.Mutex
@@ -150,20 +161,21 @@ type Server struct {
 	configuredCertFingerprint   string
 	tlsCertFingerprint          string
 
-	maintenanceInterval  time.Duration
-	diskSampleInterval   time.Duration
-	diskClock            func() time.Time
-	metricContractClock  func() time.Time
-	sseKeepaliveInterval time.Duration
-	deviceAuthCacheTTL   time.Duration
-	deviceTouchInterval  time.Duration
-	deviceAuthClock      func() time.Time
-	deviceAuth           *deviceAuthCache
-	ingestAuthClock      func() time.Time
-	ingestAuth           *ingestAuthenticator
-	incidentControlClock func() time.Time
-	incidentControl      *incidentController
-	ingestWorkers        int
+	maintenanceInterval    time.Duration
+	diskSampleInterval     time.Duration
+	diskClock              func() time.Time
+	metricContractClock    func() time.Time
+	anomalyQuarantineClock func() time.Time
+	sseKeepaliveInterval   time.Duration
+	deviceAuthCacheTTL     time.Duration
+	deviceTouchInterval    time.Duration
+	deviceAuthClock        func() time.Time
+	deviceAuth             *deviceAuthCache
+	ingestAuthClock        func() time.Time
+	ingestAuth             *ingestAuthenticator
+	incidentControlClock   func() time.Time
+	incidentControl        *incidentController
+	ingestWorkers          int
 
 	mu         sync.Mutex
 	ruleSetMu  sync.Mutex
@@ -182,6 +194,7 @@ type Server struct {
 	diskBudget             *diskBudget
 	projectIsolation       *projectIsolationManager
 	metricContracts        *metricContractEnforcer
+	anomalyQuarantine      *anomalyQuarantineManager
 	selfMetrics            *selfmetrics.Registry
 	selfIngester           *selfmetrics.SelfIngester
 	queryRequestDurationMs *selfmetrics.LabeledDistribution
@@ -309,6 +322,12 @@ func New(cfg *config.Config, store *storage.Store, opts ...Option) (*Server, err
 		return nil, err
 	}
 	srv.metricContracts = metricContracts
+
+	anomalyQuarantine, err := newAnomalyQuarantineManager(cfg.Projects, srv.anomalyQuarantineClock)
+	if err != nil {
+		return nil, err
+	}
+	srv.anomalyQuarantine = anomalyQuarantine
 
 	if srv.symbolicator == nil {
 		srv.symbolicator = symbolicate.New(srv.difstore, symbolicate.WithLogger(srv.logger))
@@ -758,6 +777,16 @@ func (s *Server) getShutdownCh() <-chan struct{} {
 func (s *Server) metricContractNow() time.Time {
 	if s != nil && s.metricContracts != nil {
 		return s.metricContracts.now()
+	}
+	return time.Now().UTC()
+}
+
+func (s *Server) anomalyQuarantineNow() time.Time {
+	if s != nil && s.anomalyQuarantine != nil {
+		return s.anomalyQuarantine.now()
+	}
+	if s != nil && s.anomalyQuarantineClock != nil {
+		return s.anomalyQuarantineClock().UTC()
 	}
 	return time.Now().UTC()
 }
