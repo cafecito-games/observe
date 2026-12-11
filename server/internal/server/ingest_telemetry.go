@@ -8,7 +8,6 @@ import (
 	"maps"
 	"math"
 	"slices"
-	"strings"
 	"sync"
 
 	"github.com/cafecito-games/observe/server/internal/config"
@@ -125,15 +124,17 @@ type ingestTelemetry struct {
 func newIngestTelemetry(projects []config.ProjectConfig) *ingestTelemetry {
 	knownProjects := make(map[string]string, len(projects)*2)
 	for _, project := range projects {
-		canonicalID := strings.TrimSpace(project.ID)
-		if canonicalID == "" {
+		if project.ID == "" {
 			continue
 		}
-		knownProjects[canonicalID] = canonicalID
-		if slug := strings.TrimSpace(project.Slug); slug != "" {
-			if _, exists := knownProjects[slug]; !exists {
-				knownProjects[slug] = canonicalID
-			}
+		knownProjects[project.ID] = project.ID
+	}
+	for _, project := range projects {
+		if project.ID == "" || project.Slug == "" {
+			continue
+		}
+		if _, exists := knownProjects[project.Slug]; !exists {
+			knownProjects[project.Slug] = project.ID
 		}
 	}
 	return &ingestTelemetry{
@@ -145,14 +146,10 @@ func newIngestTelemetry(projects []config.ProjectConfig) *ingestTelemetry {
 }
 
 func (t *ingestTelemetry) normalizeProjectID(projectID string) string {
-	if t == nil {
+	if t == nil || projectID == "" {
 		return fallbackProjectID
 	}
-	trimmed := strings.TrimSpace(projectID)
-	if trimmed == "" {
-		return fallbackProjectID
-	}
-	if canonical, ok := t.knownProjects[trimmed]; ok {
+	if canonical, ok := t.knownProjects[projectID]; ok {
 		return canonical
 	}
 	return fallbackProjectID
@@ -328,14 +325,28 @@ func (s *Server) queueCapacity() int {
 	return config.DefaultQueueSize
 }
 
-func (s *Server) ingestSaturationStats(totalQueueDepth int, inflightBytes, queuedBytes int64) *model.IngestSaturationStats {
+func (s *Server) ingestQueueOccupancy() (depth int, capacity int) {
+	if s == nil {
+		return 0, 0
+	}
+	s.drainMu.Lock()
+	queue := s.ingestQueue
+	s.drainMu.Unlock()
+	if queue != nil {
+		return len(queue), cap(queue)
+	}
+	return 0, s.queueCapacity()
+}
+
+func (s *Server) ingestSaturationStats(inflightBytes, queuedBytes int64) *model.IngestSaturationStats {
 	if s == nil || s.store == nil || s.store.IsArchiveMode() {
 		return nil
 	}
+	queueDepth, queueCap := s.ingestQueueOccupancy()
 	saturation := &model.IngestSaturationStats{
 		InflightUtilization:    utilizationRatio(inflightBytes, s.budget.globalLimitBytes()),
 		QueuedBytesUtilization: utilizationRatio(queuedBytes, s.maxQueuedBytes()),
-		QueueDepthUtilization:  utilizationRatio(int64(totalQueueDepth), int64(s.queueCapacity())),
+		QueueDepthUtilization:  utilizationRatio(int64(queueDepth), int64(queueCap)),
 	}
 	if enabled, lastBytes, maxBytes, shedding := s.diskBudget.snapshot(); enabled {
 		diskUtilization := utilizationRatio(lastBytes, maxBytes)

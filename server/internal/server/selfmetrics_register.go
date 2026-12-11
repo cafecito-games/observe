@@ -190,10 +190,10 @@ func (s *Server) registerSelfMetrics() {
 	reg.RegisterSpec(selfmetrics.Spec{
 		Name: "observe.ingest.queue_depth_utilization",
 		Kind: selfmetrics.KindGauge,
-		Help: "Ratio of queued ingest envelopes to the configured ingest queue capacity.",
+		Help: "Ratio of buffered envelopes in the ingest queue to the configured ingest queue capacity.",
 	}, func() []selfmetrics.Sample {
-		depth := int64(s.store.QueueDepth() + s.queueDepth())
-		return []selfmetrics.Sample{{Value: utilizationRatio(depth, int64(s.queueCapacity()))}}
+		depth, capacity := s.ingestQueueOccupancy()
+		return []selfmetrics.Sample{{Value: utilizationRatio(int64(depth), int64(capacity))}}
 	})
 
 	reg.RegisterSpec(selfmetrics.Spec{

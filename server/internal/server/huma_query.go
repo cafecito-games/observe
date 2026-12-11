@@ -695,7 +695,7 @@ func (s *Server) humaStats(ctx context.Context, _ *struct{}) (*statsOutput, erro
 	stats.IngestInflightBytes = s.budget.inflightBytes()
 	stats.IngestRejections = s.ingestTelemetry.rejectionCounts()
 	stats.IngestProjectRejections = s.ingestTelemetry.projectRejectionCounts()
-	stats.IngestSaturation = s.ingestSaturationStats(stats.QueueDepth, stats.IngestInflightBytes, stats.IngestQueuedBytes)
+	stats.IngestSaturation = s.ingestSaturationStats(stats.IngestInflightBytes, stats.IngestQueuedBytes)
 	if stats.Partitions == nil {
 		stats.Partitions = []model.PartitionInfo{}
 	}

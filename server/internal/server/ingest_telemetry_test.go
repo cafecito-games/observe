@@ -762,3 +762,74 @@ func TestIngestTelemetry_LegacyBehaviorWhenDiskBudgetUnsetAndOverflowProtection(
 	assert.Equal(t, int64(2), counts[0].Count)
 	assert.Equal(t, int64(math.MaxInt64), counts[0].Bytes)
 }
+
+func TestIngestTelemetry_QueueDepthUtilizationTracksBufferedChannelOnly(t *testing.T) {
+	t.Parallel()
+
+	cfg := newTestConfig(t)
+	cfg.Server.QueueSize = 2
+	store, err := storage.Open(cfg.Storage, cfg.Projects)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = store.Close() })
+
+	srv, err := New(cfg, store)
+	require.NoError(t, err)
+
+	srv.ingestQueue = make(chan queuedEnvelope, 2)
+
+	// An envelope actively being processed by a worker (pendingIngest == 1) with
+	// an empty ingestQueue channel must not report the channel as saturated.
+	srv.pendingIngest = 1
+	assert.Contains(t, scrapeMetricsText(t, srv, cfg.Server.QueryToken), "observe_ingest_queue_depth_utilization 0\n")
+	_, statsEmptyChan := fetchRawServerStats(t, srv)
+	require.NotNil(t, statsEmptyChan.IngestSaturation)
+	assert.InDelta(t, 0.0, statsEmptyChan.IngestSaturation.QueueDepthUtilization, 1e-9)
+
+	// Buffering 1 of 2 slots reports 0.5 utilization.
+	srv.ingestQueue <- queuedEnvelope{envelope: &model.DecodedEnvelope{ProjectID: "1"}}
+	srv.pendingIngest = 2
+	assert.Contains(t, scrapeMetricsText(t, srv, cfg.Server.QueryToken), "observe_ingest_queue_depth_utilization 0.5\n")
+	_, statsHalf := fetchRawServerStats(t, srv)
+	require.NotNil(t, statsHalf.IngestSaturation)
+	assert.InDelta(t, 0.5, statsHalf.IngestSaturation.QueueDepthUtilization, 1e-9)
+
+	// Buffering 2 of 2 slots reports 1.0 utilization and rejects further envelopes.
+	srv.ingestQueue <- queuedEnvelope{envelope: &model.DecodedEnvelope{ProjectID: "1"}}
+	srv.pendingIngest = 3
+	assert.Contains(t, scrapeMetricsText(t, srv, cfg.Server.QueryToken), "observe_ingest_queue_depth_utilization 1\n")
+	_, statsFull := fetchRawServerStats(t, srv)
+	require.NotNil(t, statsFull.IngestSaturation)
+	assert.InDelta(t, 1.0, statsFull.IngestSaturation.QueueDepthUtilization, 1e-9)
+
+	rec := postEnvelope(t, srv.ingestHandler(), buildSimpleEventEnvelope("qfull-util", "", "queue full"))
+	assert.Equal(t, http.StatusTooManyRequests, rec.Code)
+}
+
+func TestIngestTelemetry_DistinctProjectIDsPreserveExactConfiguredIDs(t *testing.T) {
+	t.Parallel()
+
+	cfg := newTestConfig(t,
+		config.ProjectConfig{ID: "1", Slug: "alpha", PublicKeys: []string{"key-alpha"}},
+		config.ProjectConfig{ID: " 1", Slug: "beta", PublicKeys: []string{"key-beta"}},
+	)
+	srv, _ := startTestServer(t, cfg)
+
+	alphaReq := httptest.NewRequest(http.MethodPost, "/api/alpha/envelope/?sentry_key=wrong", strings.NewReader("{}"))
+	alphaRec := httptest.NewRecorder()
+	srv.ingestHandler().ServeHTTP(alphaRec, alphaReq)
+	assert.Equal(t, http.StatusUnauthorized, alphaRec.Code)
+
+	betaReq := httptest.NewRequest(http.MethodPost, "/api/beta/envelope/?sentry_key=wrong", strings.NewReader("{}"))
+	betaRec := httptest.NewRecorder()
+	srv.ingestHandler().ServeHTTP(betaRec, betaReq)
+	assert.Equal(t, http.StatusUnauthorized, betaRec.Code)
+
+	_, stats := fetchRawServerStats(t, srv)
+	require.Len(t, stats.IngestProjectRejections, 2)
+	assert.Equal(t, model.ProjectRejectionCount{ProjectID: " 1", Reason: rejectReasonUnauthorized, Count: 1, Bytes: 2}, stats.IngestProjectRejections[0])
+	assert.Equal(t, model.ProjectRejectionCount{ProjectID: "1", Reason: rejectReasonUnauthorized, Count: 1, Bytes: 2}, stats.IngestProjectRejections[1])
+
+	metricsText := scrapeMetricsText(t, srv, cfg.Server.QueryToken)
+	assert.Contains(t, metricsText, `observe_ingest_project_rejections{project_id=" 1",reason="unauthorized"} 1`+"\n")
+	assert.Contains(t, metricsText, `observe_ingest_project_rejections{project_id="1",reason="unauthorized"} 1`+"\n")
+}
