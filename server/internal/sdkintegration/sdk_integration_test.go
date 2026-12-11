@@ -481,6 +481,25 @@ func TestGoSDKProducesCorrelatedTelemetry(t *testing.T) {
 		// The metric written inside the same span carries the same trace ID.
 		require.Equal(t, report.TraceID, storedLog.TraceID)
 	})
+
+	t.Run("self-telemetry ingest counters move without counting self-ingest", func(t *testing.T) {
+		require.NoError(t, srv.TickSelfMetrics(ctx))
+		require.NoError(t, store.Flush(ctx))
+
+		from, to := window()
+		acceptedRes, queryErr := apiClient.QueryMetrics(ctx, client.MetricQuery{
+			Project:      "observe",
+			Name:         "observe.ingest.envelopes_accepted",
+			From:         from,
+			To:           to,
+			Step:         time.Minute,
+			Aggregations: []string{"sum"},
+		})
+		require.NoError(t, queryErr)
+		require.Len(t, acceptedRes.Series, 1)
+		assert.Greater(t, acceptedRes.Series[0].Summary["sum"], 0.0,
+			"expected observe.ingest.envelopes_accepted to move after real SDK ingest")
+	})
 }
 
 // runProbe builds and runs the SDK's producer process from its own module with

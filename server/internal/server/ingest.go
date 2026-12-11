@@ -66,6 +66,11 @@ func (s *Server) handleIngestEnvelope(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusNotFound, "project not found")
 		return
 	}
+	if project.System {
+		s.rejectEnvelope(rejectReasonUnauthorized)
+		writeJSONError(w, http.StatusUnauthorized, "invalid sentry dsn key")
+		return
+	}
 	applyCORSResponseHeaders(w, r, project.AllowedOrigins)
 
 	maxEnvelopeBytes := s.maxEnvelopeBytes()

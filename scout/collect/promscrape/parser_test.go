@@ -137,3 +137,40 @@ func TestParseFailClosedErrors(t *testing.T) {
 		})
 	}
 }
+
+func TestParse_ObserveSelfMetricsGoldenPayload(t *testing.T) {
+	// Representative Prometheus text 0.0.4 output emitted by Observe's /metrics
+	// exporter (counters, gauges, labeled counters, and histogram families).
+	const payload = `# HELP observe_archive_sync Archive upload attempts to object storage by outcome.
+# TYPE observe_archive_sync counter
+observe_archive_sync{outcome="failed"} 1
+observe_archive_sync{outcome="ok"} 3
+# HELP observe_ingest_envelopes_accepted Total external Sentry envelopes accepted for storage.
+# TYPE observe_ingest_envelopes_accepted counter
+observe_ingest_envelopes_accepted 42
+# HELP observe_ingest_items Total external telemetry items persisted by kind.
+# TYPE observe_ingest_items counter
+observe_ingest_items{kind="log"} 12
+observe_ingest_items{kind="metric"} 120
+# HELP observe_query_request_duration_ms Query API request duration in milliseconds by route template and status class.
+# TYPE observe_query_request_duration_ms histogram
+observe_query_request_duration_ms_bucket{endpoint="/v1/issues/{group_id}",status_class="2xx",le="1"} 1
+observe_query_request_duration_ms_bucket{endpoint="/v1/issues/{group_id}",status_class="2xx",le="10"} 4
+observe_query_request_duration_ms_bucket{endpoint="/v1/issues/{group_id}",status_class="2xx",le="+Inf"} 5
+observe_query_request_duration_ms_sum{endpoint="/v1/issues/{group_id}",status_class="2xx"} 28.5
+observe_query_request_duration_ms_count{endpoint="/v1/issues/{group_id}",status_class="2xx"} 5
+# HELP observe_storage_series Active metric series cached in meta.db.
+# TYPE observe_storage_series gauge
+observe_storage_series 17
+`
+
+	result, err := Parse([]byte(payload))
+	require.NoError(t, err)
+	assert.Zero(t, result.MalformedLines)
+	assert.Equal(t, TypeCounter, result.Types["observe_archive_sync"])
+	assert.Equal(t, TypeCounter, result.Types["observe_ingest_envelopes_accepted"])
+	assert.Equal(t, TypeCounter, result.Types["observe_ingest_items"])
+	assert.Equal(t, TypeHistogram, result.Types["observe_query_request_duration_ms"])
+	assert.Equal(t, TypeGauge, result.Types["observe_storage_series"])
+	assert.Len(t, result.Samples, 11)
+}

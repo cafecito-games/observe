@@ -192,6 +192,23 @@ const (
 	// storage.resume_disk_bytes is unset.
 	DefaultResumeDiskPercent = 95
 
+	// SelfTelemetryProjectID is the reserved project ID for Observe's built-in
+	// self-telemetry project.
+	SelfTelemetryProjectID = "0"
+
+	// SelfTelemetryProjectSlug is the reserved project slug for Observe's
+	// built-in self-telemetry project.
+	SelfTelemetryProjectSlug = "observe"
+
+	// DefaultSelfTelemetryInterval is the default self-ingest collection cadence.
+	// 60s bounds storage and archive volume while remaining fine-grained enough
+	// for alerting and dashboards.
+	DefaultSelfTelemetryInterval = 60 * time.Second
+
+	// MinSelfTelemetryInterval is the floor for self_telemetry.interval,
+	// matching the 10-second metric rollup bucket width in storage.
+	MinSelfTelemetryInterval = 10 * time.Second
+
 	apnsIdentifierLength       = 10
 	maxAPNsSigningKeyFileBytes = 64 << 10 // 64 KiB
 )
@@ -205,11 +222,59 @@ func IsValidNotifierName(name string) bool {
 
 // Config is the root configuration for Observe.
 type Config struct {
-	Server   ServerConfig    `yaml:"server"`
-	Storage  StorageConfig   `yaml:"storage"`
-	Projects []ProjectConfig `yaml:"projects"`
-	Alerts   AlertsConfig    `yaml:"alerts"`
-	GitHub   GitHubConfig    `yaml:"github"`
+	Server        ServerConfig        `yaml:"server"`
+	Storage       StorageConfig       `yaml:"storage"`
+	SelfTelemetry SelfTelemetryConfig `yaml:"self_telemetry"`
+	Projects      []ProjectConfig     `yaml:"projects"`
+	Alerts        AlertsConfig        `yaml:"alerts"`
+	GitHub        GitHubConfig        `yaml:"github"`
+}
+
+// SelfTelemetryConfig configures Observe's built-in self-telemetry pipeline.
+type SelfTelemetryConfig struct {
+	// Enabled controls whether the internal self-ingest ticker writes
+	// self-telemetry series into local storage under the reserved observe
+	// project (id "0"). Defaults to true when omitted; the reserved project
+	// exists either way.
+	Enabled *bool `yaml:"enabled"`
+
+	// Interval is the cadence at which self-telemetry samples are collected
+	// and written into local storage. Defaults to 60s and is clamped to a
+	// floor of 10s (the metric rollup bucket width).
+	Interval time.Duration `yaml:"interval"`
+}
+
+// IsEnabled reports whether internal self-telemetry ingestion is enabled.
+func (s SelfTelemetryConfig) IsEnabled() bool {
+	if s.Enabled == nil {
+		return true
+	}
+	return *s.Enabled
+}
+
+// EffectiveInterval returns the collection cadence defaulted to 60s and
+// clamped to at least MinSelfTelemetryInterval (10s).
+func (s SelfTelemetryConfig) EffectiveInterval() time.Duration {
+	interval := s.Interval
+	if interval <= 0 {
+		interval = DefaultSelfTelemetryInterval
+	}
+	if interval < MinSelfTelemetryInterval {
+		return MinSelfTelemetryInterval
+	}
+	return interval
+}
+
+// SystemSelfTelemetryProject returns the synthesized reserved system project
+// that holds Observe's own self-telemetry series.
+func SystemSelfTelemetryProject() ProjectConfig {
+	stripIP := true
+	return ProjectConfig{
+		ID:      SelfTelemetryProjectID,
+		Slug:    SelfTelemetryProjectSlug,
+		StripIP: &stripIP,
+		System:  true,
+	}
 }
 
 // ServerConfig configures the split Ingest and Query HTTP servers.
@@ -387,6 +452,7 @@ func (r RateLimitConfig) Configured() bool {
 type ProjectConfig struct {
 	ID             string          `yaml:"id"`
 	Slug           string          `yaml:"slug"`
+	System         bool            `yaml:"-"`
 	PublicKeys     []string        `yaml:"public_keys"`
 	PublicKeysEnv  []string        `yaml:"public_keys_env"`
 	UploadKeys     []string        `yaml:"upload_keys"`
@@ -799,10 +865,29 @@ func (c *Config) applyDefaults(lookupEnv func(string) string) {
 		c.Storage.Archive.SecretKey = strings.TrimSpace(lookupEnv(c.Storage.Archive.SecretKeyEnv))
 	}
 
+	if c.SelfTelemetry.Enabled == nil {
+		enabled := true
+		c.SelfTelemetry.Enabled = &enabled
+	}
+	if c.SelfTelemetry.Interval == 0 {
+		c.SelfTelemetry.Interval = DefaultSelfTelemetryInterval
+	}
+	if c.SelfTelemetry.Interval > 0 && c.SelfTelemetry.Interval < MinSelfTelemetryInterval {
+		c.SelfTelemetry.Interval = MinSelfTelemetryInterval
+	}
+
+	hasSystemSelfTelemetry := false
+	hasReservedProjectCollision := false
 	for index := range c.Projects {
 		project := &c.Projects[index]
 		if project.Slug == "" {
 			project.Slug = project.ID
+		}
+		if project.System {
+			hasSystemSelfTelemetry = true
+		} else if strings.TrimSpace(project.ID) == SelfTelemetryProjectID ||
+			strings.EqualFold(strings.TrimSpace(project.Slug), SelfTelemetryProjectSlug) {
+			hasReservedProjectCollision = true
 		}
 		for _, envName := range project.PublicKeysEnv {
 			if value := strings.TrimSpace(lookupEnv(envName)); value != "" {
@@ -833,6 +918,9 @@ func (c *Config) applyDefaults(lookupEnv func(string) string) {
 			}
 		}
 		project.UploadKeys = normalizedUploadKeys
+	}
+	if !hasSystemSelfTelemetry && !hasReservedProjectCollision {
+		c.Projects = append(c.Projects, SystemSelfTelemetryProject())
 	}
 
 	if c.Alerts.EvalInterval <= 0 {
@@ -961,7 +1049,17 @@ func (c *Config) Validate() error {
 		))
 	}
 
-	if len(c.Projects) == 0 {
+	if c.SelfTelemetry.Interval < 0 {
+		errs = append(errs, errors.New("self_telemetry.interval cannot be negative"))
+	}
+
+	userProjectCount := 0
+	for _, project := range c.Projects {
+		if !project.System {
+			userProjectCount++
+		}
+	}
+	if userProjectCount == 0 {
 		errs = append(errs, errors.New("at least one project must be configured"))
 	}
 
@@ -974,9 +1072,18 @@ func (c *Config) Validate() error {
 		}
 	}
 	for index, project := range c.Projects {
-		if strings.TrimSpace(project.ID) == "" {
+		trimmedID := strings.TrimSpace(project.ID)
+		if trimmedID == "" {
 			errs = append(errs, fmt.Errorf("projects[%d]: id is required", index))
 			continue
+		}
+		if !project.System {
+			if trimmedID == SelfTelemetryProjectID {
+				errs = append(errs, fmt.Errorf("projects[%d]: id %q is reserved for Observe's built-in self-telemetry project", index, SelfTelemetryProjectID))
+			}
+			if strings.EqualFold(strings.TrimSpace(project.Slug), SelfTelemetryProjectSlug) {
+				errs = append(errs, fmt.Errorf("projects[%d]: slug %q is reserved for Observe's built-in self-telemetry project", index, SelfTelemetryProjectSlug))
+			}
 		}
 		if _, exists := seenIDs[project.ID]; exists {
 			errs = append(errs, fmt.Errorf("projects[%d]: duplicate project id %q", index, project.ID))
@@ -988,7 +1095,7 @@ func (c *Config) Validate() error {
 		}
 		seenSlugs[project.Slug] = struct{}{}
 
-		if len(project.PublicKeys) == 0 {
+		if !project.System && len(project.PublicKeys) == 0 {
 			var envNames []string
 			for _, envName := range project.PublicKeysEnv {
 				if trimmed := strings.TrimSpace(envName); trimmed != "" {

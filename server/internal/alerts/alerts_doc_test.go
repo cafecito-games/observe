@@ -40,13 +40,17 @@ func TestExampleAlertsYAMLParsesAndMatchesDoc(t *testing.T) {
 	require.NoError(t, ruleSet.Validate([]string{"game-alerts", "infra-critical"}))
 
 	assert.Equal(t, "game-server", ruleSet.RuleSet)
-	assert.Len(t, ruleSet.Rules, 4)
+	assert.Len(t, ruleSet.Rules, 8)
 
 	seenTypes := make(map[string]bool, 4)
 	seenNotifiers := make(map[string]bool, 2)
+	seenSelfTelemetryIDs := make(map[string]bool, 4)
 	for _, rule := range ruleSet.Rules {
 		seenTypes[rule.Type] = true
 		seenNotifiers[rule.Notify] = true
+		if rule.Project == config.SelfTelemetryProjectSlug {
+			seenSelfTelemetryIDs[rule.ID] = true
+		}
 	}
 	assert.True(t, seenTypes["metric_threshold"], "example alerts.yaml must include a metric_threshold rule")
 	assert.True(t, seenTypes["log_rate"], "example alerts.yaml must include a log_rate rule")
@@ -54,6 +58,10 @@ func TestExampleAlertsYAMLParsesAndMatchesDoc(t *testing.T) {
 	assert.True(t, seenTypes["absence"], "example alerts.yaml must include an absence rule")
 	assert.True(t, seenNotifiers["game-alerts"], "example alerts.yaml must exercise the default notify destination")
 	assert.True(t, seenNotifiers["infra-critical"], "example alerts.yaml must exercise a per-rule notify override")
+	assert.True(t, seenSelfTelemetryIDs["observe-archive-sync-failed"], "example alerts.yaml must include an archive sync failure rule")
+	assert.True(t, seenSelfTelemetryIDs["observe-sdk-ratelimit-backoff"], "example alerts.yaml must include a ratelimit_backoff rule")
+	assert.True(t, seenSelfTelemetryIDs["observe-ingest-queue-high"], "example alerts.yaml must include a queue depth rule")
+	assert.True(t, seenSelfTelemetryIDs["observe-alert-notifier-failed"], "example alerts.yaml must include a notifier failure rule")
 
 	docBytes, err := os.ReadFile(filepath.Join("..", "..", "..", "docs", "alerts.md"))
 	require.NoError(t, err)

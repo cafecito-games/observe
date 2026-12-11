@@ -104,6 +104,7 @@ public struct ServerStats: Sendable, Hashable {
 public struct ProjectSummary: Sendable, Hashable, Identifiable {
     public let id: String
     public let slug: String
+    public let system: Bool
     public let stripIP: Bool
     public let allowedOrigins: [String]
     public let gitHubRepo: String?
@@ -112,6 +113,7 @@ public struct ProjectSummary: Sendable, Hashable, Identifiable {
     public init(
         id: String,
         slug: String,
+        system: Bool = false,
         stripIP: Bool,
         allowedOrigins: [String],
         gitHubRepo: String? = nil,
@@ -119,6 +121,7 @@ public struct ProjectSummary: Sendable, Hashable, Identifiable {
     ) {
         self.id = id
         self.slug = slug
+        self.system = system
         self.stripIP = stripIP
         self.allowedOrigins = allowedOrigins
         self.gitHubRepo = gitHubRepo

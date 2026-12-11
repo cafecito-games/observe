@@ -66,6 +66,7 @@ const (
 type ProjectSummary struct {
 	ID               string   `json:"id"`
 	Slug             string   `json:"slug"`
+	System           bool     `json:"system,omitempty" doc:"True for Observe's built-in system project."`
 	StripIP          bool     `json:"strip_ip"`
 	AllowedOrigins   []string `json:"allowed_origins,omitempty"`
 	GitHubRepo       string   `json:"github_repo,omitempty"`
@@ -548,6 +549,7 @@ type DecodedEnvelope struct {
 	ProjectID     string
 	EventID       string
 	SentAt        time.Time
+	SelfTelemetry bool
 	Metrics       []MetricSample
 	Logs          []LogRecord
 	Events        []EventRecord

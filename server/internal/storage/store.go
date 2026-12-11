@@ -20,6 +20,7 @@ import (
 	"github.com/cafecito-games/observe/server/internal/archive"
 	"github.com/cafecito-games/observe/server/internal/config"
 	"github.com/cafecito-games/observe/server/internal/model"
+	"github.com/cafecito-games/observe/server/internal/selfmetrics"
 )
 
 const (
@@ -226,6 +227,11 @@ type Store struct {
 	sdkDiscards        map[sdkDiscardKey]int64
 	unknownItems       atomic.Int64
 	droppedOnBackpress atomic.Int64
+
+	sealDurationMs    *selfmetrics.Distribution
+	archiveSyncOK     atomic.Int64
+	archiveSyncFailed atomic.Int64
+	retentionPruned   *selfmetrics.LabeledCounter
 }
 
 type sdkDiscardKey struct {
@@ -344,6 +350,8 @@ func Open(cfg config.StorageConfig, projects []config.ProjectConfig) (*Store, er
 		writerDone:          make(chan struct{}),
 		subscribers:         make(map[int64]chan model.LogRecord),
 		sdkDiscards:         make(map[sdkDiscardKey]int64),
+		sealDurationMs:      selfmetrics.NewDistribution(nil),
+		retentionPruned:     selfmetrics.NewLabeledCounter(),
 	}
 	for _, project := range projects {
 		store.projectByID[project.ID] = project
@@ -558,6 +566,7 @@ func (s *Store) ListProjects(ctx context.Context) ([]model.ProjectSummary, error
 		result = append(result, model.ProjectSummary{
 			ID:               project.ID,
 			Slug:             project.Slug,
+			System:           project.System,
 			StripIP:          project.ShouldStripIP(),
 			AllowedOrigins:   slices.Clone(project.AllowedOrigins),
 			GitHubRepo:       linkedRepo,
@@ -577,6 +586,9 @@ func (s *Store) resolveProjectID(idOrSlug string) string {
 	}
 	if project, ok := s.projectBySlug[trimmed]; ok {
 		return project.ID
+	}
+	if strings.EqualFold(trimmed, config.SelfTelemetryProjectSlug) {
+		return config.SelfTelemetryProjectID
 	}
 	return trimmed
 }

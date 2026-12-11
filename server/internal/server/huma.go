@@ -68,6 +68,9 @@ func newQueryHumaAPI(mux *http.ServeMux) huma.API {
 
 func (s *Server) newQueryHumaAPI(mux *http.ServeMux) huma.API {
 	api := newQueryHumaAPI(mux)
+	if s != nil && s.queryRequests != nil {
+		api.UseMiddleware(s.humaQueryMetricsMiddleware)
+	}
 	s.registerQueryHumaOperations(api)
 	return api
 }

@@ -132,6 +132,7 @@ func (s *Store) Ingest(ctx context.Context, env *model.DecodedEnvelope) error {
 		ProjectID:     projectID,
 		EventID:       env.EventID,
 		SentAt:        env.SentAt,
+		SelfTelemetry: env.SelfTelemetry,
 		Metrics:       slices.Clone(env.Metrics),
 		Logs:          slices.Clone(env.Logs),
 		Events:        slices.Clone(env.Events),
@@ -156,28 +157,40 @@ func (s *Store) Ingest(ctx context.Context, env *model.DecodedEnvelope) error {
 
 	// Acquire the envelope's share of the writer queue's byte budget before
 	// enqueueing it. The channel's item capacity alone does not bound how much
-	// payload the queue holds.
-	approxBytes := envelopeApproxBytes(normalized)
-	if err := s.ingestGate.acquire(ctx, s.stopCh, approxBytes); err != nil {
-		if !errors.Is(err, ErrReadOnly) {
-			s.droppedOnBackpress.Add(1)
+	// payload the queue holds. Internal self-telemetry is already trusted in
+	// memory and bypasses the external ingest byte budget.
+	var approxBytes int64
+	if !normalized.SelfTelemetry {
+		approxBytes = envelopeApproxBytes(normalized)
+		if err := s.ingestGate.acquire(ctx, s.stopCh, approxBytes); err != nil {
+			if !errors.Is(err, ErrReadOnly) {
+				s.droppedOnBackpress.Add(1)
+			}
+			return err
 		}
-		return err
 	}
 
 	select {
 	case s.ingestCh <- ingestRequest{envelope: normalized, approxBytes: approxBytes}:
-		s.envelopesAccepted.Add(1)
+		if !normalized.SelfTelemetry {
+			s.envelopesAccepted.Add(1)
+		}
 		for _, logRecord := range normalized.Logs {
 			s.publishLog(logRecord)
 		}
 		return nil
 	case <-s.stopCh:
-		s.ingestGate.release(approxBytes)
+		if approxBytes > 0 {
+			s.ingestGate.release(approxBytes)
+		}
 		return ErrReadOnly
 	case <-ctx.Done():
-		s.ingestGate.release(approxBytes)
-		s.droppedOnBackpress.Add(1)
+		if approxBytes > 0 {
+			s.ingestGate.release(approxBytes)
+		}
+		if !normalized.SelfTelemetry {
+			s.droppedOnBackpress.Add(1)
+		}
 		return ctx.Err()
 	}
 }
@@ -366,6 +379,10 @@ func (s *Store) foldEnvelope(env *model.DecodedEnvelope, batch *writeBatch, accu
 		if sample.Type == "" {
 			sample.Type = model.MetricTypeGauge
 		}
+		// Over-budget series (above MaxSeriesPerProject) are skipped and counted
+		// in droppedOnBackpress rather than erroring; self-telemetry shares the
+		// standard per-project cap (50,000 by default) so an over-budget series
+		// would be dropped silently rather than failing ingest.
 		seriesID, allowed, err := s.resolveOrCreateSeries(sample)
 		if err != nil || !allowed {
 			s.droppedOnBackpress.Add(1)
@@ -409,7 +426,9 @@ func (s *Store) foldEnvelope(env *model.DecodedEnvelope, batch *writeBatch, accu
 				acc.sketch.Add(sample.Value)
 			}
 		}
-		s.metricsIngested.Add(1)
+		if !env.SelfTelemetry {
+			s.metricsIngested.Add(1)
+		}
 	}
 
 	for _, record := range env.Logs {

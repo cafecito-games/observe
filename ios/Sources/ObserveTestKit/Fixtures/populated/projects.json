@@ -15,6 +15,13 @@
       "slug": "game-client",
       "strip_ip": true,
       "github_configured": false
+    },
+    {
+      "id": "0",
+      "slug": "observe",
+      "system": true,
+      "strip_ip": true,
+      "github_configured": false
     }
   ]
 }

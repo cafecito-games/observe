@@ -279,6 +279,24 @@ func TestAlertsSubmitEvaluateNotifyAndPrune(t *testing.T) {
 	assert.True(t, hasTransition(afterPrune.History, qualifiedFireID, client.AlertStatusOK, true),
 		"alert_history must record and retain resolved transition for %q", qualifiedFireID)
 
+	// 4b. Verify alert evaluation & notification self-telemetry moved and lands under project "observe".
+	require.NoError(t, ts.server.TickSelfMetrics(ctx))
+	require.NoError(t, ts.store.Flush(ctx))
+
+	selfNotifRes, err := ts.queryClient.QueryMetrics(ctx, client.MetricQuery{
+		Project:      "observe",
+		Name:         "observe.alerts.notifications",
+		From:         time.Now().UTC().Add(-5 * time.Minute),
+		To:           time.Now().UTC().Add(time.Minute),
+		Step:         time.Minute,
+		Aggregations: []string{"sum"},
+		Where:        map[string]string{"notifier": destInfraCritical, "outcome": "sent"},
+	})
+	require.NoError(t, err)
+	require.Len(t, selfNotifRes.Series, 1)
+	assert.GreaterOrEqual(t, selfNotifRes.Series[0].Summary["sum"], 2.0,
+		"expected observe.alerts.notifications{notifier=%s,outcome=sent} to reflect delivered alerts", destInfraCritical)
+
 	// 5. Negative cases through the real API and CLI.
 	t.Run("unknown destination rejected", func(t *testing.T) {
 		prune := true

@@ -1,0 +1,433 @@
+// Copyright (c) 2026 Cafecito Games LLC
+// SPDX-License-Identifier: MIT
+
+package server
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/cafecito-games/observe/server/internal/alerts"
+	"github.com/cafecito-games/observe/server/internal/archive"
+	"github.com/cafecito-games/observe/server/internal/config"
+	"github.com/cafecito-games/observe/server/internal/model"
+	"github.com/cafecito-games/observe/server/internal/selfmetrics"
+	"github.com/cafecito-games/observe/server/internal/storage"
+)
+
+func TestMetricsEndpoint_AuthAndFreshInstallOutput(t *testing.T) {
+	ctx := context.Background()
+	cfg, err := config.Parse([]byte(`
+server:
+  ingest_addr: "127.0.0.1:0"
+  query_addr: "127.0.0.1:0"
+  query_token: "metrics-secret-token"
+storage:
+  flush_interval: 20ms
+projects:
+  - id: "1"
+    slug: game-server
+    public_keys: ["abcdef0123456789abcdef0123456789"]
+`), func(string) string { return "" })
+	require.NoError(t, err)
+	cfg.Storage.DataDir = t.TempDir()
+
+	store, err := storage.Open(cfg.Storage, cfg.Projects)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = store.Close() })
+
+	srv, err := New(cfg, store)
+	require.NoError(t, err)
+	require.NoError(t, srv.Start(ctx))
+	t.Cleanup(func() {
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = srv.Shutdown(shutdownCtx)
+	})
+
+	metricsURL := "http://" + srv.QueryAddr() + "/metrics"
+
+	// Unauthenticated request is rejected with 401 + WWW-Authenticate: Bearer.
+	resp, err := http.Get(metricsURL)
+	require.NoError(t, err)
+	_ = resp.Body.Close()
+	assert.Equal(t, http.StatusUnauthorized, resp.StatusCode)
+	assert.Equal(t, "Bearer", resp.Header.Get("WWW-Authenticate"))
+
+	// Wrong bearer token is rejected with 401.
+	badReq, err := http.NewRequestWithContext(ctx, http.MethodGet, metricsURL, nil)
+	require.NoError(t, err)
+	badReq.Header.Set("Authorization", "Bearer wrong-token")
+	badResp, err := http.DefaultClient.Do(badReq)
+	require.NoError(t, err)
+	_ = badResp.Body.Close()
+	assert.Equal(t, http.StatusUnauthorized, badResp.StatusCode)
+
+	// Valid Query token returns 200 with Prometheus 0.0.4 exposition.
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, metricsURL, nil)
+	require.NoError(t, err)
+	req.Header.Set("Authorization", "Bearer metrics-secret-token")
+	okResp, err := http.DefaultClient.Do(req)
+	require.NoError(t, err)
+	bodyBytes, readErr := io.ReadAll(okResp.Body)
+	_ = okResp.Body.Close()
+	require.NoError(t, readErr)
+
+	assert.Equal(t, http.StatusOK, okResp.StatusCode)
+	assert.Equal(t, selfmetrics.PrometheusTextContentType, okResp.Header.Get("Content-Type"))
+
+	body := string(bodyBytes)
+	assert.Contains(t, body, "# TYPE observe_ingest_envelopes_accepted counter\n")
+	assert.Contains(t, body, "observe_ingest_envelopes_accepted 0\n")
+	assert.Contains(t, body, "# TYPE observe_archive_sync counter\n")
+	assert.Contains(t, body, `observe_archive_sync{outcome="failed"} 0`+"\n")
+	assert.Contains(t, body, `observe_archive_sync{outcome="ok"} 0`+"\n")
+	assert.True(t, strings.HasSuffix(body, "\n"))
+}
+
+func TestMetricsEndpoint_ArchiveOfflineModeReturns200Empty(t *testing.T) {
+	ctx := context.Background()
+
+	// Create a sealed partition to open in offline archive mode.
+	dataDir := t.TempDir()
+	liveStore, err := storage.Open(config.StorageConfig{
+		DataDir:       dataDir,
+		FlushInterval: 20 * time.Millisecond,
+	}, []config.ProjectConfig{{ID: "1", Slug: "game-server", PublicKeys: []string{"k1"}}})
+	require.NoError(t, err)
+
+	pastDay := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+	require.NoError(t, liveStore.Ingest(ctx, &model.DecodedEnvelope{
+		ProjectID: "1",
+		SentAt:    pastDay,
+		Metrics: []model.MetricSample{{
+			Timestamp: pastDay,
+			ProjectID: "1",
+			Name:      "game.players",
+			Type:      model.MetricTypeGauge,
+			Value:     5,
+		}},
+	}))
+	require.NoError(t, liveStore.Flush(ctx))
+	require.NoError(t, liveStore.RunMaintenance(ctx, pastDay.Add(24*time.Hour), nil))
+	require.NoError(t, liveStore.Close())
+
+	archivePath := filepath.Join(dataDir, "partitions", "2026-12-10.db")
+	archiveStore, err := storage.OpenArchive(archivePath)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = archiveStore.Close() })
+
+	cfg := &config.Config{
+		Server: config.ServerConfig{
+			IngestAddr: "127.0.0.1:0",
+			QueryAddr:  "127.0.0.1:0",
+			QueryToken: "archive-token",
+		},
+	}
+	srv, err := New(cfg, archiveStore)
+	require.NoError(t, err)
+	assert.Empty(t, srv.SelfMetricsRegistry().Collect())
+	assert.Nil(t, srv.selfIngester, "self-ingest ticker must not be initialized in archive mode")
+
+	require.NoError(t, srv.Start(ctx))
+	t.Cleanup(func() {
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = srv.Shutdown(shutdownCtx)
+	})
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+srv.QueryAddr()+"/metrics", nil)
+	require.NoError(t, err)
+	req.Header.Set("Authorization", "Bearer archive-token")
+	resp, err := http.DefaultClient.Do(req)
+	require.NoError(t, err)
+	bodyBytes, readErr := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	require.NoError(t, readErr)
+
+	assert.Equal(t, http.StatusOK, resp.StatusCode)
+	assert.Empty(t, string(bodyBytes))
+}
+
+func TestSelfTelemetry_QueryMiddlewareUsesRouteTemplateAndEndToEndQueryMetrics(t *testing.T) {
+	ctx := context.Background()
+	cfg, err := config.Parse([]byte(`
+server:
+  ingest_addr: "127.0.0.1:0"
+  query_addr: "127.0.0.1:0"
+  query_token: "query-token"
+storage:
+  flush_interval: 20ms
+projects:
+  - id: "1"
+    slug: game-server
+    public_keys: ["abcdef0123456789abcdef0123456789"]
+`), func(string) string { return "" })
+	require.NoError(t, err)
+	cfg.Storage.DataDir = t.TempDir()
+
+	store, err := storage.Open(cfg.Storage, cfg.Projects)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = store.Close() })
+
+	srv, err := New(cfg, store)
+	require.NoError(t, err)
+	require.NoError(t, srv.Start(ctx))
+	t.Cleanup(func() {
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = srv.Shutdown(shutdownCtx)
+	})
+
+	// 1. Trigger Query API calls: 2xx on /v1/stats and 4xx on /v1/issues/{group_id}
+	doQuery := func(path string) int {
+		req, reqErr := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+srv.QueryAddr()+path, nil)
+		require.NoError(t, reqErr)
+		req.Header.Set("Authorization", "Bearer query-token")
+		resp, doErr := http.DefaultClient.Do(req)
+		require.NoError(t, doErr)
+		_ = resp.Body.Close()
+		return resp.StatusCode
+	}
+	assert.Equal(t, http.StatusOK, doQuery("/v1/stats"))
+	assert.Equal(t, http.StatusNotFound, doQuery("/v1/issues/nonexistent-group-12345"))
+
+	// 2. Reject an unauthenticated ingest request to project "0" (system project cannot receive external ingest).
+	rejectReq, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://"+srv.IngestAddr()+"/api/0/envelope/", strings.NewReader("{}"))
+	require.NoError(t, err)
+	rejectResp, err := http.DefaultClient.Do(rejectReq)
+	require.NoError(t, err)
+	_ = rejectResp.Body.Close()
+	assert.Equal(t, http.StatusUnauthorized, rejectResp.StatusCode)
+
+	// 3. Scrape /metrics and assert route template (NOT raw group ID) is recorded.
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+srv.QueryAddr()+"/metrics", nil)
+	require.NoError(t, err)
+	req.Header.Set("Authorization", "Bearer query-token")
+	resp, err := http.DefaultClient.Do(req)
+	require.NoError(t, err)
+	bodyBytes, readErr := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	require.NoError(t, readErr)
+	body := string(bodyBytes)
+
+	assert.Contains(t, body, `observe_query_requests{endpoint="/v1/stats",status_class="2xx"} 1`)
+	assert.Contains(t, body, `observe_query_requests{endpoint="/v1/issues/{group_id}",status_class="4xx"} 1`)
+	assert.NotContains(t, body, "nonexistent-group-12345")
+	assert.Contains(t, body, `observe_query_request_duration_ms_count{endpoint="/v1/stats",status_class="2xx"} 1`)
+	assert.Contains(t, body, `observe_ingest_rejections{reason="unauthorized"} 1`)
+
+	// 4. Tick self-ingest, flush, and query the series through storage under project "observe".
+	require.NoError(t, srv.TickSelfMetrics(ctx))
+	require.NoError(t, store.Flush(ctx))
+
+	// Decision 3: self-ingest left external envelopes_accepted and metrics_ingested at 0.
+	stats, err := store.Stats(ctx)
+	require.NoError(t, err)
+	assert.Zero(t, stats.EnvelopesAccepted)
+	assert.Zero(t, stats.MetricsIngested)
+
+	now := time.Now().UTC()
+	res, err := store.QueryMetrics(ctx, model.MetricQuery{
+		Project:      "observe",
+		Name:         "observe.query.requests",
+		From:         now.Add(-5 * time.Minute),
+		To:           now.Add(time.Minute),
+		Step:         time.Minute,
+		Aggregations: []string{"sum"},
+		Where:        map[string]string{"endpoint": "/v1/issues/{group_id}", "status_class": "4xx"},
+	})
+	require.NoError(t, err)
+	require.Len(t, res.Series, 1)
+	assert.InDelta(t, 1.0, res.Series[0].Summary["sum"], 1e-9)
+}
+
+func TestSelfTelemetry_ArchiveSyncFailureAlertFires(t *testing.T) {
+	ctx := context.Background()
+
+	// Fake S3 server returning 403 InvalidAccessKeyId for wrong credentials.
+	s3Srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusForbidden)
+		_, _ = fmt.Fprintln(w, "InvalidAccessKeyId")
+	}))
+	t.Cleanup(s3Srv.Close)
+
+	archiver, err := archive.NewS3Archiver(config.ArchiveConfig{
+		Enabled:   true,
+		Endpoint:  s3Srv.URL,
+		Region:    "us-ord-1",
+		Bucket:    "observe-archive",
+		AccessKey: "bad-access-key",
+		SecretKey: "bad-secret-key",
+	})
+	require.NoError(t, err)
+
+	cfg, err := config.Parse([]byte(`
+server:
+  ingest_addr: "127.0.0.1:0"
+  query_addr: "127.0.0.1:0"
+  query_token: "query-token"
+storage:
+  flush_interval: 20ms
+projects:
+  - id: "1"
+    slug: game-server
+    public_keys: ["abcdef0123456789abcdef0123456789"]
+alerts:
+  notifier:
+    type: noop
+  rules:
+    - id: archive-sync-failed
+      type: metric_threshold
+      severity: critical
+      project: observe
+      metric: observe.archive.sync
+      agg: sum
+      window: 5m
+      where:
+        outcome: failed
+      op: ">"
+      threshold: 0
+      for: 0s
+`), func(string) string { return "" })
+	require.NoError(t, err)
+	cfg.Storage.DataDir = t.TempDir()
+
+	store, err := storage.Open(cfg.Storage, cfg.Projects)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = store.Close() })
+
+	notifiers, err := alerts.NewNotifierRegistry(cfg.Alerts)
+	require.NoError(t, err)
+	evaluator := alerts.NewEvaluator(cfg.Alerts, store, store, notifiers)
+
+	srv, err := New(cfg, store, WithArchiver(archiver), WithEvaluator(evaluator))
+	require.NoError(t, err)
+
+	// Seed a past day so maintenance attempts an S3 upload that fails with 403.
+	yesterday := time.Now().UTC().AddDate(0, 0, -1)
+	require.NoError(t, store.Ingest(ctx, &model.DecodedEnvelope{
+		ProjectID: "1",
+		SentAt:    yesterday,
+		Metrics: []model.MetricSample{{
+			Timestamp: yesterday,
+			ProjectID: "1",
+			Name:      "game.players",
+			Type:      model.MetricTypeGauge,
+			Value:     1,
+		}},
+	}))
+	require.NoError(t, store.Flush(ctx))
+
+	// Run maintenance: S3 upload fails -> observe.archive.sync{outcome="failed"} increments.
+	require.Error(t, store.RunMaintenance(ctx, time.Now().UTC(), archiver))
+
+	// Tick self-ingest and flush so the failed sync series lands under project "0".
+	require.NoError(t, srv.TickSelfMetrics(ctx))
+	require.NoError(t, store.Flush(ctx))
+
+	// Evaluate the alert rule on observe.archive.sync{outcome="failed"} > 0.
+	require.NoError(t, evaluator.EvaluateOnce(ctx))
+
+	snapshot, err := store.GetAlerts(ctx, 10)
+	require.NoError(t, err)
+	require.Len(t, snapshot.States, 1)
+	assert.Equal(t, "archive-sync-failed", snapshot.States[0].RuleID)
+	assert.Equal(t, model.AlertStatusFiring, snapshot.States[0].State)
+}
+
+func TestSelfTelemetry_SDKDiscardedBreakdownExposedAndQueryable(t *testing.T) {
+	ctx := context.Background()
+	cfg, err := config.Parse([]byte(`
+server:
+  ingest_addr: "127.0.0.1:0"
+  query_addr: "127.0.0.1:0"
+  query_token: "query-token"
+storage:
+  flush_interval: 20ms
+projects:
+  - id: "1"
+    slug: game-server
+    public_keys: ["abcdef0123456789abcdef0123456789"]
+`), func(string) string { return "" })
+	require.NoError(t, err)
+	cfg.Storage.DataDir = t.TempDir()
+
+	store, err := storage.Open(cfg.Storage, cfg.Projects)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = store.Close() })
+
+	srv, err := New(cfg, store)
+	require.NoError(t, err)
+	require.NoError(t, srv.Start(ctx))
+	t.Cleanup(func() {
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = srv.Shutdown(shutdownCtx)
+	})
+
+	// Post a real Sentry client_report envelope with ratelimit_backoff, sample_rate, and unknown dimensions.
+	payload := strings.Join([]string{
+		`{"sent_at":"2026-12-11T12:00:00Z"}`,
+		`{"type":"client_report"}`,
+		`{"timestamp":1797000000,"discarded_events":[{"reason":"ratelimit_backoff","category":"error","quantity":5},{"reason":"sample_rate","category":"transaction","quantity":20},{"reason":"custom_junk_reason","category":"custom_junk_cat","quantity":2}]}`,
+		"",
+	}, "\n")
+	ingestReq, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://"+srv.IngestAddr()+"/api/1/envelope/", strings.NewReader(payload))
+	require.NoError(t, err)
+	ingestReq.Header.Set("X-Sentry-Auth", "Sentry sentry_version=7, sentry_key=abcdef0123456789abcdef0123456789")
+	ingestResp, err := http.DefaultClient.Do(ingestReq)
+	require.NoError(t, err)
+	_ = ingestResp.Body.Close()
+	require.Equal(t, http.StatusOK, ingestResp.StatusCode)
+	require.NoError(t, srv.Flush(ctx))
+
+	// /metrics exposes observe_sdk_discarded with normalized dimensions matching #341.
+	metricsReq, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+srv.QueryAddr()+"/metrics", nil)
+	require.NoError(t, err)
+	metricsReq.Header.Set("Authorization", "Bearer query-token")
+	metricsResp, err := http.DefaultClient.Do(metricsReq)
+	require.NoError(t, err)
+	metricsBodyBytes, readErr := io.ReadAll(metricsResp.Body)
+	_ = metricsResp.Body.Close()
+	require.NoError(t, readErr)
+	metricsBody := string(metricsBodyBytes)
+
+	assert.Contains(t, metricsBody, `observe_sdk_discarded{category="error",project_id="1",reason="ratelimit_backoff"} 5`)
+	assert.Contains(t, metricsBody, `observe_sdk_discarded{category="transaction",project_id="1",reason="sample_rate"} 20`)
+	assert.Contains(t, metricsBody, `observe_sdk_discarded{category="other",project_id="1",reason="other"} 2`)
+
+	// Tick self-ingest and query observe.sdk.discarded filtered by reason=ratelimit_backoff under project "observe".
+	require.NoError(t, srv.TickSelfMetrics(ctx))
+	require.NoError(t, store.Flush(ctx))
+
+	now := time.Now().UTC()
+	res, err := store.QueryMetrics(ctx, model.MetricQuery{
+		Project:      "observe",
+		Name:         "observe.sdk.discarded",
+		From:         now.Add(-5 * time.Minute),
+		To:           now.Add(time.Minute),
+		Step:         time.Minute,
+		Aggregations: []string{"sum"},
+		Where:        map[string]string{"reason": "ratelimit_backoff"},
+	})
+	require.NoError(t, err)
+	require.Len(t, res.Series, 1)
+	assert.InDelta(t, 5.0, res.Series[0].Summary["sum"], 1e-9)
+
+	// Verify ServerStats parity: envelopes_accepted == 1 (only the external client_report envelope).
+	stats, err := store.Stats(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, int64(1), stats.EnvelopesAccepted)
+	assert.Equal(t, int64(0), stats.MetricsIngested)
+}

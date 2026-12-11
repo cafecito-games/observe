@@ -126,6 +126,15 @@ storage:
     secret_key_env: OBSERVE_ARCHIVE_SECRET_KEY
     require_before_delete: false
 
+self_telemetry:
+  # Periodically record Observe's own health metrics into the reserved system
+  # project (id "0", slug "observe") so they can be charted and alerted on.
+  # The reserved project exists regardless of enabled.
+  enabled: true
+  # Collection cadence; defaults to 60s and is clamped to a 10s floor
+  # (matching storage's 10-second metric rollup bucket).
+  interval: 60s
+
 projects:
   - id: "1"
     slug: game-server
