@@ -185,9 +185,9 @@ func (m *credentialManager) runFlight(flight *refreshFlight, flightCtx context.C
 			callErr = fmt.Errorf("%w: credential provider panicked", errInvalidCredential)
 		}
 
-		// Record any well-formed token returned by the provider—even when
-		// paired with an error or already expired—so it can never leak into
-		// returned errors or callbacks.
+		// Record any non-empty token returned by the provider—even when
+		// malformed, oversized, expired, or paired with an error—so it can
+		// never leak into returned errors or callbacks.
 		m.recordSecret(rawCred.Token)
 
 		now := m.now()
@@ -196,7 +196,7 @@ func (m *credentialManager) runFlight(flight *refreshFlight, flightCtx context.C
 			resultErr error
 		)
 		if callErr != nil {
-			resultErr = callErr
+			resultErr = scrubRawTokenFromError(callErr, rawCred.Token)
 		} else {
 			validated, resultErr = m.validateCredential(rawCred, now)
 		}
@@ -288,9 +288,16 @@ func (m *credentialManager) validateCredential(cred Credential, now time.Time) (
 }
 
 func (m *credentialManager) recordSecret(token string) {
-	if token == "" || len(token) > MaxBearerTokenBytes || hasInvalidTokenChars(token) {
+	if !hasVisibleSecretContent(token) || len(token) > maxErrorBodyBytes {
 		return
 	}
+	m.recordSecretEntry(token)
+	if trimmed := strings.TrimSpace(token); trimmed != token && hasVisibleSecretContent(trimmed) {
+		m.recordSecretEntry(trimmed)
+	}
+}
+
+func (m *credentialManager) recordSecretEntry(token string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
@@ -307,6 +314,27 @@ func (m *credentialManager) recordSecret(token string) {
 		return
 	}
 	m.recentTokens = append(m.recentTokens, token)
+}
+
+func scrubRawTokenFromError(err error, token string) error {
+	if err == nil || !hasVisibleSecretContent(token) {
+		return err
+	}
+	original := err.Error()
+	message := strings.ReplaceAll(original, token, "[redacted]")
+	if trimmed := strings.TrimSpace(token); trimmed != token && hasVisibleSecretContent(trimmed) {
+		message = strings.ReplaceAll(message, trimmed, "[redacted]")
+	}
+	if message == original {
+		return err
+	}
+	return newRedactedError(message, err)
+}
+
+func hasVisibleSecretContent(value string) bool {
+	return strings.ContainsFunc(value, func(character rune) bool {
+		return !unicode.IsSpace(character) && !unicode.IsControl(character)
+	})
 }
 
 func isFreshCredential(cred cachedCredential, now time.Time) bool {

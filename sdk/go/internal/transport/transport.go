@@ -154,8 +154,9 @@ func (t *Transport) Send(ctx context.Context, body []byte, categories []string) 
 		}
 		lastErr = result.err
 
-		if result.unauthorized && t.credentials != nil && !authRefreshed {
-			if attempt == t.config.MaxAttempts {
+		if result.unauthorized && t.credentials != nil {
+			if authRefreshed || attempt == t.config.MaxAttempts {
+				t.credentials.invalidateIfMatches(result.usedToken)
 				return t.redact(fmt.Errorf("%w: %w", ErrPermanent, lastErr))
 			}
 			authRefreshed = true
@@ -386,61 +387,68 @@ func (e *redactedError) Is(target error) bool {
 }
 
 // redactBearerTokens replaces any raw credential following a "Bearer " scheme
-// token (case-insensitive) with "[redacted]" so tokens embedded in upstream
-// errors or server responses never leak even before they enter the cache ring.
+// token (ASCII case-insensitive) with "[redacted]" so tokens embedded in
+// upstream errors or server responses never leak even before they enter the
+// cache ring. Scanning operates strictly on original-string byte offsets so
+// Unicode case-folding length changes can never cause out-of-bounds slicing.
 func redactBearerTokens(message string) string {
-	lower := strings.ToLower(message)
-	const scheme = "bearer "
-	if !strings.Contains(lower, scheme) {
+	const schemeLen = len("bearer ")
+	var builder strings.Builder
+	copied := 0
+
+	for index := 0; index < len(message); {
+		if hasASCIIBearerPrefix(message[index:]) && (index == 0 || !isBearerWordChar(message[index-1])) {
+			tokenStart := index + schemeLen
+			for tokenStart < len(message) && message[tokenStart] == ' ' {
+				tokenStart++
+			}
+			if strings.HasPrefix(message[tokenStart:], "[redacted]") {
+				index = tokenStart + len("[redacted]")
+				continue
+			}
+
+			tokenEnd := tokenStart
+			for tokenEnd < len(message) {
+				character, size := utf8.DecodeRuneInString(message[tokenEnd:])
+				if isBearerTokenDelimiter(character) {
+					break
+				}
+				tokenEnd += size
+			}
+			if tokenEnd > tokenStart {
+				if copied == 0 {
+					builder.Grow(len(message))
+				}
+				builder.WriteString(message[copied:tokenStart])
+				builder.WriteString("[redacted]")
+				copied = tokenEnd
+				index = tokenEnd
+				continue
+			}
+			index = tokenEnd
+			continue
+		}
+		_, size := utf8.DecodeRuneInString(message[index:])
+		index += size
+	}
+
+	if copied == 0 {
 		return message
 	}
-
-	var builder strings.Builder
-	builder.Grow(len(message))
-	cursor := 0
-	for cursor < len(message) {
-		offset := strings.Index(lower[cursor:], scheme)
-		if offset < 0 {
-			builder.WriteString(message[cursor:])
-			break
-		}
-		matchStart := cursor + offset
-		// Require a token boundary before "bearer " so words like "ringbearer "
-		// are left intact.
-		if matchStart > 0 && isBearerWordChar(message[matchStart-1]) {
-			builder.WriteString(message[cursor : matchStart+len(scheme)])
-			cursor = matchStart + len(scheme)
-			continue
-		}
-
-		tokenStart := matchStart + len(scheme)
-		for tokenStart < len(message) && message[tokenStart] == ' ' {
-			tokenStart++
-		}
-		builder.WriteString(message[cursor:tokenStart])
-
-		if strings.HasPrefix(message[tokenStart:], "[redacted]") {
-			builder.WriteString("[redacted]")
-			cursor = tokenStart + len("[redacted]")
-			continue
-		}
-
-		tokenEnd := tokenStart
-		for tokenEnd < len(message) {
-			character, size := utf8.DecodeRuneInString(message[tokenEnd:])
-			if isBearerTokenDelimiter(character) {
-				break
-			}
-			tokenEnd += size
-		}
-		if tokenEnd == tokenStart {
-			cursor = tokenEnd
-			continue
-		}
-		builder.WriteString("[redacted]")
-		cursor = tokenEnd
-	}
+	builder.WriteString(message[copied:])
 	return builder.String()
+}
+
+func hasASCIIBearerPrefix(value string) bool {
+	if len(value) < 7 || value[6] != ' ' {
+		return false
+	}
+	return (value[0] == 'b' || value[0] == 'B') &&
+		(value[1] == 'e' || value[1] == 'E') &&
+		(value[2] == 'a' || value[2] == 'A') &&
+		(value[3] == 'r' || value[3] == 'R') &&
+		(value[4] == 'e' || value[4] == 'E') &&
+		(value[5] == 'r' || value[5] == 'R')
 }
 
 func isBearerWordChar(ch byte) bool {

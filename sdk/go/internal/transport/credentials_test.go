@@ -853,6 +853,155 @@ func TestRedactBearerTokensHandlesDoubleRedactionAndWordBoundaries(t *testing.T)
 	assert.Equal(t, "Authorization: Bearer [redacted]", redactBearerTokens("Authorization: Bearer [redacted]"))
 	assert.Equal(t, "Authorization: bearer [redacted], next", redactBearerTokens("Authorization: bearer secret.jwt.sig, next"))
 	assert.Equal(t, "ringbearer frodo", redactBearerTokens("ringbearer frodo"))
+	// Unicode characters whose lowercasing changes byte length must never panic.
+	assert.Equal(t, "\u212a\u212a Bearer [redacted],", redactBearerTokens("\u212a\u212a Bearer x,"))
+	assert.Equal(t, "\u0130\u0130 bearer [redacted],", redactBearerTokens("\u0130\u0130 bearer secret.token,"))
+}
+
+func TestTransportTerminal401InvalidatesCachedNonExpiringCredential(t *testing.T) {
+	t.Parallel()
+
+	t.Run("MaxAttempts=1 invalidates rejected non-expiring token for next delivery", func(t *testing.T) {
+		t.Parallel()
+
+		tripper := roundTripFunc(func(request *http.Request) (*http.Response, error) {
+			if request.Header.Get("Authorization") == "Bearer rotated-key-b" {
+				return statusResponse(http.StatusOK, "{}", nil), nil
+			}
+			return statusResponse(http.StatusUnauthorized, "unauthorized", nil), nil
+		})
+
+		var providerCalls atomic.Int32
+		sender, _, _ := newTransport(t, tripper, func(config *Config) {
+			config.AuthHeaderName = ""
+			config.AuthHeaderValue = ""
+			config.Secrets = nil
+			config.MaxAttempts = 1
+			config.CredentialProvider = func(context.Context) (Credential, error) {
+				if providerCalls.Add(1) == 1 {
+					return Credential{Token: "rotated-key-a"}, nil
+				}
+				return Credential{Token: "rotated-key-b"}, nil
+			}
+		})
+
+		require.ErrorIs(t, sender.Send(context.Background(), []byte("batch-1"), nil), ErrPermanent)
+		require.NoError(t, sender.Send(context.Background(), []byte("batch-2"), nil))
+		assert.Equal(t, int32(2), providerCalls.Load())
+	})
+
+	t.Run("second 401 after forced refresh invalidates replacement non-expiring token", func(t *testing.T) {
+		t.Parallel()
+
+		tripper := roundTripFunc(func(request *http.Request) (*http.Response, error) {
+			if request.Header.Get("Authorization") == "Bearer key-c" {
+				return statusResponse(http.StatusOK, "{}", nil), nil
+			}
+			return statusResponse(http.StatusUnauthorized, "unauthorized", nil), nil
+		})
+
+		var providerCalls atomic.Int32
+		sender, _, _ := newTransport(t, tripper, func(config *Config) {
+			config.AuthHeaderName = ""
+			config.AuthHeaderValue = ""
+			config.Secrets = nil
+			config.MaxAttempts = 5
+			config.CredentialProvider = func(context.Context) (Credential, error) {
+				switch providerCalls.Add(1) {
+				case 1:
+					return Credential{Token: "key-a"}, nil
+				case 2:
+					return Credential{Token: "key-b"}, nil
+				default:
+					return Credential{Token: "key-c"}, nil
+				}
+			}
+		})
+
+		require.ErrorIs(t, sender.Send(context.Background(), []byte("batch-1"), nil), ErrPermanent)
+		require.NoError(t, sender.Send(context.Background(), []byte("batch-2"), nil))
+		assert.Equal(t, int32(3), providerCalls.Load())
+	})
+}
+
+func TestTransportRedactsUnicodeErrorBodiesAndMalformedProviderErrorTokens(t *testing.T) {
+	t.Parallel()
+
+	t.Run("unicode error body containing Bearer does not panic and is redacted", func(t *testing.T) {
+		t.Parallel()
+
+		tripper := roundTripFunc(func(*http.Request) (*http.Response, error) {
+			return statusResponse(http.StatusBadRequest, "\u212a\u212a Bearer leaked-unicode-secret,", nil), nil
+		})
+
+		sender, _, _ := newTransport(t, tripper, nil)
+		err := sender.Send(context.Background(), []byte("x"), nil)
+		require.ErrorIs(t, err, ErrPermanent)
+		assert.NotContains(t, err.Error(), "leaked-unicode-secret")
+		assert.Contains(t, err.Error(), "[redacted]")
+	})
+
+	t.Run("malformed and oversized tokens returned alongside provider errors are redacted", func(t *testing.T) {
+		t.Parallel()
+
+		oversized := strings.Repeat("k", maxErrorBodyBytes+512)
+		cases := []struct {
+			name   string
+			token  string
+			errMsg string
+			needle string
+		}{
+			{
+				name:   "token with space",
+				token:  "private-key-abc def",
+				errMsg: "issuer rejected private-key-abc def",
+				needle: "private-key-abc def",
+			},
+			{
+				name:   "token with surrounding whitespace and newline",
+				token:  "  secret-with-newline\n",
+				errMsg: "issuer rejected secret-with-newline",
+				needle: "secret-with-newline",
+			},
+			{
+				name:   "oversized token above error body cap",
+				token:  oversized,
+				errMsg: "issuer rejected " + oversized,
+				needle: oversized,
+			},
+		}
+
+		for _, testCase := range cases {
+			t.Run(testCase.name, func(t *testing.T) {
+				t.Parallel()
+
+				var httpCalls atomic.Int32
+				tripper := roundTripFunc(func(*http.Request) (*http.Response, error) {
+					httpCalls.Add(1)
+					return statusResponse(http.StatusOK, "{}", nil), nil
+				})
+
+				sender, _, _ := newTransport(t, tripper, func(config *Config) {
+					config.AuthHeaderName = ""
+					config.AuthHeaderValue = ""
+					config.Secrets = nil
+					config.MaxAttempts = 1
+					config.CredentialProvider = func(context.Context) (Credential, error) {
+						return Credential{Token: testCase.token}, errors.New(testCase.errMsg)
+					}
+				})
+
+				err := sender.Send(context.Background(), []byte("x"), nil)
+				require.Error(t, err)
+				assert.Zero(t, httpCalls.Load())
+				assert.NotContains(t, err.Error(), testCase.needle)
+				assert.Contains(t, err.Error(), "[redacted]")
+				for unwrapped := err; unwrapped != nil; unwrapped = errors.Unwrap(unwrapped) {
+					assert.NotContains(t, unwrapped.Error(), testCase.needle)
+				}
+			})
+		}
+	})
 }
 
 func TestTransportProviderTransientRecoveryAndCancellationAnd401RefreshFailure(t *testing.T) {
