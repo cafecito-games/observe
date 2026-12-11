@@ -107,7 +107,9 @@ token.
 | --- | --- | --- |
 | `Endpoint` | *required* | Absolute `http`/`https` URL of the ingest server, optionally with a reverse-proxy path prefix. Userinfo, query strings, and fragments are rejected. |
 | `ProjectID` | *required* | Observe project ID. Rejected if empty, `.`, `..`, or containing `/`, `\`, or a control character. |
-| `ProjectKey` | *required* | The project's public ingestion key. |
+| `ProjectKey` | *required unless `CredentialProvider` is set* | The project's public ingestion key for legacy `public`-mode projects. |
+| `CredentialProvider` | nil | Refreshable bearer credential provider (`Authorization: Bearer <token>`) for `signed` or `private` ingest projects. Setting both `ProjectKey` and `CredentialProvider` sends both headers for zero-downtime migration. |
+| `CredentialRefreshLeeway` | 30s (`DefaultCredentialRefreshLeeway`) when `CredentialProvider` is set | How far before `IngestCredential.ExpiresAt` a cached credential is proactively refreshed. Must be zero when `CredentialProvider` is nil. |
 | `Service`, `ServerID`, `Environment`, `Release` | empty | Common values attached to every record, in the fields Observe promotes to queryable columns. |
 | `HTTPClient` | private client over `http.DefaultTransport` | Cloned before use, with redirects disabled on the clone. Your client and transport are never mutated or closed. |
 | `QueueSize` | 1024 | Maximum accepted records awaiting delivery, counting the batch in flight. |
@@ -342,14 +344,11 @@ are serialized once and reused byte-for-byte across retries.
 > idempotency ledger. Treat counters as approximate across a delivery failure, and prefer gauges and
 > distributions where an exact count matters.
 
-## Key security
+## Key security and refreshable credentials
 
-- `ProjectKey` is redacted from every returned error, `OnError` argument, and `Stats` value, and the
-  authentication header is never included in an error message.
-- Redirects are never followed, including same-origin ones, so the key cannot be forwarded to
-  another origin. A 3xx is classified as a permanent failure.
-- Read the key from the environment or a secret manager; do not commit it. It only grants write
-  access to one project's ingest endpoint, but it is still a credential.
+- `ProjectKey` and every bearer token returned by `CredentialProvider` (both active and recently rotated or expired tokens) are redacted from every returned error, `OnError` argument, and `Stats` value, and authentication headers are never included in error messages.
+- Redirects are never followed, including same-origin ones, so neither `X-Sentry-Auth` nor `Authorization: Bearer` can be forwarded to another origin. A 3xx is classified as a permanent failure.
+- Read static keys from the environment or a secret manager; do not commit them.
 
 ```go
 client, err := observe.New(observe.Config{
@@ -358,6 +357,48 @@ client, err := observe.New(observe.Config{
 	ProjectKey: os.Getenv("OBSERVE_PROJECT_KEY"),
 })
 ```
+
+### Signed and private ingest projects (`CredentialProvider`)
+
+For Observe projects configured with `ingest_policy.mode: signed` or `ingest_policy.mode: private`
+(see [docs/ingest-auth.md](../../docs/ingest-auth.md)), supply a `CredentialProvider` (or adapt a
+function with `CredentialProviderFunc`) instead of embedding a static `ProjectKey`:
+
+```go
+client, err := observe.New(observe.Config{
+	Endpoint:  os.Getenv("OBSERVE_ENDPOINT"),
+	ProjectID: os.Getenv("OBSERVE_PROJECT_ID"),
+	CredentialProvider: observe.CredentialProviderFunc(func(ctx context.Context) (observe.IngestCredential, error) {
+		token, expiresAt, err := fetchShortLivedIngestToken(ctx)
+		if err != nil {
+			return observe.IngestCredential{}, err
+		}
+		return observe.IngestCredential{
+			Token:     token,
+			ExpiresAt: expiresAt,
+		}, nil
+	}),
+	CredentialRefreshLeeway: observe.DefaultCredentialRefreshLeeway, // 30s default
+})
+```
+
+- **Proactive refresh & coalescing:** Cached credentials are proactively refreshed
+  `CredentialRefreshLeeway` before `ExpiresAt`. Concurrent callers racing on an initial fetch,
+  expiry, or `401` invalidation share a single in-flight `Token(ctx)` call while honoring each
+  waiter's cancellation independently.
+- **Short-TTL & non-expiring credentials:** If a freshly minted credential's remaining lifetime is
+  within `CredentialRefreshLeeway`, the SDK uses it for the current attempt without looping and
+  refreshes at half its remaining lifetime. Leaving `ExpiresAt` zero caches a rotatable key until a
+  `401` response invalidates it.
+- **Fail-closed validation & refusal handling:** Empty, malformed (whitespace/control characters),
+  oversized (`> 4096` bytes), or already-expired tokens fail closed without sending an HTTP
+  request. On HTTP `401`, the SDK invalidates the rejected token and performs at most one forced
+  refresh-and-retry within `MaxAttempts` (failing fast if the provider returns the same token).
+  HTTP `403` never retries, and HTTP `429` preserves `Retry-After` and `X-Sentry-Rate-Limits`
+  backoff.
+- **Zero-downtime migration:** Setting both `ProjectKey` and `CredentialProvider` sends both
+  `X-Sentry-Auth` and `Authorization: Bearer <token>` so clients can roll out ahead of switching a
+  project from `public` to `signed` or `private`.
 
 ## Compatibility transport
 

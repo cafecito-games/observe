@@ -79,10 +79,12 @@ type Client struct {
 	flushPending bool
 	progress     chan struct{}
 
-	wake       chan struct{}
-	stop       chan struct{}
-	stopOnce   sync.Once
-	workerDone chan struct{}
+	wake         chan struct{}
+	stop         chan struct{}
+	stopOnce     sync.Once
+	workerDone   chan struct{}
+	workerCtx    context.Context
+	workerCancel context.CancelFunc
 }
 
 type queuedRecord struct {
@@ -115,28 +117,55 @@ func New(config Config) (*Client, error) {
 		return nil, err
 	}
 
+	workerCtx, workerCancel := context.WithCancel(context.Background())
+
 	client := &Client{
-		config:     resolved,
-		pending:    make([]queuedRecord, 0, min(resolved.batchSize, resolved.queueSize)),
-		progress:   make(chan struct{}),
-		wake:       make(chan struct{}, 1),
-		stop:       make(chan struct{}),
-		workerDone: make(chan struct{}),
+		config:       resolved,
+		pending:      make([]queuedRecord, 0, min(resolved.batchSize, resolved.queueSize)),
+		progress:     make(chan struct{}),
+		wake:         make(chan struct{}, 1),
+		stop:         make(chan struct{}),
+		workerDone:   make(chan struct{}),
+		workerCtx:    workerCtx,
+		workerCancel: workerCancel,
+	}
+
+	var authHeaderName, authHeaderValue string
+	var secrets []string
+	if resolved.projectKey != "" {
+		authHeaderName = wire.AuthHeaderName
+		authHeaderValue = wire.AuthHeader(resolved.projectKey, Version)
+		secrets = append(secrets, resolved.projectKey)
+	}
+
+	var credentialProvider transport.CredentialProvider
+	if resolved.credentialProvider != nil {
+		provider := resolved.credentialProvider
+		credentialProvider = func(ctx context.Context) (transport.Credential, error) {
+			credential, tokenErr := provider.Token(ctx)
+			return transport.Credential{
+				Token:     credential.Token,
+				ExpiresAt: credential.ExpiresAt,
+			}, tokenErr
+		}
 	}
 
 	client.transport = transport.New(transport.Config{
-		URL:             resolved.envelopeURL,
-		AuthHeaderName:  wire.AuthHeaderName,
-		AuthHeaderValue: wire.AuthHeader(resolved.projectKey, Version),
-		ContentType:     wire.EnvelopeContentType,
-		UserAgent:       wire.ClientIdentifier + "/" + Version,
-		HTTPClient:      resolved.httpClient,
-		RequestTimeout:  resolved.requestTimeout,
-		MaxAttempts:     resolved.maxAttempts,
-		Secrets:         []string{resolved.projectKey},
-		OnRetry:         func() { client.counters.retried.Add(1) },
-		Sleep:           resolved.sleep,
-		Random:          resolved.random,
+		URL:                     resolved.envelopeURL,
+		AuthHeaderName:          authHeaderName,
+		AuthHeaderValue:         authHeaderValue,
+		CredentialProvider:      credentialProvider,
+		CredentialRefreshLeeway: resolved.credentialRefreshLeeway,
+		ContentType:             wire.EnvelopeContentType,
+		UserAgent:               wire.ClientIdentifier + "/" + Version,
+		HTTPClient:              resolved.httpClient,
+		RequestTimeout:          resolved.requestTimeout,
+		MaxAttempts:             resolved.maxAttempts,
+		Secrets:                 secrets,
+		OnRetry:                 func() { client.counters.retried.Add(1) },
+		Sleep:                   resolved.sleep,
+		Random:                  resolved.random,
+		Clock:                   resolved.clock,
 	})
 
 	go client.run()
@@ -202,6 +231,7 @@ func (c *Client) signalWake() {
 // Flush or Shutdown asks for it.
 func (c *Client) run() {
 	defer close(c.workerDone)
+	defer c.workerCancel()
 
 	ticker := time.NewTicker(c.config.flushInterval)
 	defer ticker.Stop()
@@ -268,7 +298,7 @@ func (c *Client) deliver(batch []queuedRecord) {
 	// every retry of this delivery sends byte-identical content.
 	body, err := wire.EncodeEnvelope(c.now(), c.config.common, records)
 	if err == nil {
-		err = c.transport.Send(context.Background(), body, wire.Categories(records))
+		err = c.transport.Send(c.workerCtx, body, wire.Categories(records))
 	}
 
 	if err == nil {
@@ -416,7 +446,10 @@ func (c *Client) Shutdown(ctx context.Context) error {
 }
 
 func (c *Client) stopWorker() {
-	c.stopOnce.Do(func() { close(c.stop) })
+	c.stopOnce.Do(func() {
+		close(c.stop)
+		c.workerCancel()
+	})
 }
 
 func (c *Client) waitForWorker(ctx context.Context) error {

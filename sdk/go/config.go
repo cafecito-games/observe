@@ -30,8 +30,9 @@ const (
 	DefaultMaxAttempts    = 3
 )
 
-// Config configures a Client. Endpoint, ProjectID, and ProjectKey are
-// required; every other field has a documented default.
+// Config configures a Client. Endpoint, ProjectID, and at least one of
+// ProjectKey or CredentialProvider are required; every other field has a
+// documented default.
 type Config struct {
 	// Endpoint is the absolute http or https URL of the Observe ingest
 	// server, optionally including a reverse-proxy path prefix
@@ -45,10 +46,27 @@ type Config struct {
 	// or ".." segment.
 	ProjectID string
 
-	// ProjectKey is the project's configured public ingestion key. It is not
-	// the private Query API bearer token, and it never appears in an error,
-	// callback, or Stats value.
+	// ProjectKey is the project's configured public ingestion key for legacy
+	// public-mode projects. It is not the private Query API bearer token, and
+	// it never appears in an error, callback, or Stats value.
+	//
+	// At least one of ProjectKey or CredentialProvider must be set. When both
+	// are set, the SDK sends both X-Sentry-Auth and Authorization: Bearer
+	// headers to support zero-downtime migration from public to signed or
+	// private ingest policies.
 	ProjectKey string
+
+	// CredentialProvider supplies refreshable bearer credentials sent in
+	// Authorization: Bearer <token> for signed or private ingest projects.
+	// At least one of ProjectKey or CredentialProvider must be set.
+	CredentialProvider CredentialProvider
+
+	// CredentialRefreshLeeway controls how far before IngestCredential.ExpiresAt
+	// a cached credential is proactively refreshed. When CredentialProvider is
+	// set and CredentialRefreshLeeway is zero, it defaults to
+	// DefaultCredentialRefreshLeeway. Must not be negative, and must be zero
+	// when CredentialProvider is nil.
+	CredentialRefreshLeeway time.Duration
 
 	// Service, ServerID, Environment, and Release are the common values
 	// attached to every record, in the semantic fields the server promotes to
@@ -119,16 +137,18 @@ func (c Config) Validate() error {
 
 // resolvedConfig is the validated, defaulted form of a Config.
 type resolvedConfig struct {
-	envelopeURL    string
-	projectKey     string
-	common         wire.Common
-	httpClient     *http.Client
-	queueSize      int
-	batchSize      int
-	flushInterval  time.Duration
-	requestTimeout time.Duration
-	maxAttempts    int
-	onError        func(error)
+	envelopeURL             string
+	projectKey              string
+	credentialProvider      CredentialProvider
+	credentialRefreshLeeway time.Duration
+	common                  wire.Common
+	httpClient              *http.Client
+	queueSize               int
+	batchSize               int
+	flushInterval           time.Duration
+	requestTimeout          time.Duration
+	maxAttempts             int
+	onError                 func(error)
 
 	clock      func() time.Time
 	randReader io.Reader
@@ -148,6 +168,15 @@ func resolveConfig(config Config) (resolvedConfig, error) {
 		return resolvedConfig{}, invalidConfig("RequestTimeout must not be negative")
 	case config.MaxAttempts < 0:
 		return resolvedConfig{}, invalidConfig("MaxAttempts must not be negative")
+	case config.CredentialRefreshLeeway < 0:
+		return resolvedConfig{}, invalidConfig("CredentialRefreshLeeway must not be negative")
+	}
+
+	if fn, ok := config.CredentialProvider.(CredentialProviderFunc); ok && fn == nil {
+		return resolvedConfig{}, invalidConfig("CredentialProvider must not be a nil CredentialProviderFunc")
+	}
+	if config.CredentialProvider == nil && config.CredentialRefreshLeeway > 0 {
+		return resolvedConfig{}, invalidConfig("CredentialRefreshLeeway requires CredentialProvider")
 	}
 
 	envelopeURL, err := envelopeURL(config.Endpoint, config.ProjectID)
@@ -156,16 +185,23 @@ func resolveConfig(config Config) (resolvedConfig, error) {
 	}
 
 	projectKey := strings.TrimSpace(config.ProjectKey)
-	if projectKey == "" {
-		return resolvedConfig{}, invalidConfig("ProjectKey must not be empty")
+	if projectKey == "" && config.CredentialProvider == nil {
+		return resolvedConfig{}, invalidConfig("ProjectKey or CredentialProvider is required")
 	}
-	if strings.ContainsAny(projectKey, "\r\n") || containsControl(projectKey) {
+	if projectKey != "" && (strings.ContainsAny(projectKey, "\r\n") || containsControl(projectKey)) {
 		return resolvedConfig{}, invalidConfig("ProjectKey must not contain control characters")
 	}
 
+	var credentialRefreshLeeway time.Duration
+	if config.CredentialProvider != nil {
+		credentialRefreshLeeway = orDefaultDuration(config.CredentialRefreshLeeway, DefaultCredentialRefreshLeeway)
+	}
+
 	resolved := resolvedConfig{
-		envelopeURL: envelopeURL,
-		projectKey:  projectKey,
+		envelopeURL:             envelopeURL,
+		projectKey:              projectKey,
+		credentialProvider:      config.CredentialProvider,
+		credentialRefreshLeeway: credentialRefreshLeeway,
 		common: wire.Common{
 			Service:     strings.TrimSpace(config.Service),
 			ServerID:    strings.TrimSpace(config.ServerID),
