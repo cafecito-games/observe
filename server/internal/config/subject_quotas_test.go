@@ -336,6 +336,22 @@ server:
 		assert.Contains(t, err.Error(), `subject_quotas requires ingest_policy.mode: "signed"`)
 	})
 
+	t.Run("aliased YAML mapping keys for subject_quotas rejected on public project", func(t *testing.T) {
+		t.Parallel()
+		raw := `
+server:
+  query_token: &quota_key subject_quotas
+projects:
+  - id: "1"
+    slug: web
+    public_keys: ["pub-key-1"]
+    *quota_key: {}
+`
+		_, err := config.Parse([]byte(raw), func(string) string { return "" })
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), `subject_quotas requires ingest_policy.mode: "signed"`)
+	})
+
 	t.Run("cross-mapping YAML scalar anchors inside subject_quotas remain supported", func(t *testing.T) {
 		t.Parallel()
 		pub1, _, err := ed25519.GenerateKey(rand.Reader)

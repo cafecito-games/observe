@@ -122,14 +122,14 @@ func findSubjectQuotaYAMLValue(mapping *yaml.Node, key string, visited map[*yaml
 
 	// Direct keys take precedence over merged keys per YAML merge semantics.
 	for idx := 0; idx+1 < len(mapping.Content); idx += 2 {
-		k := mapping.Content[idx]
-		if k.Kind == yaml.ScalarNode && k.Value == key && k.Tag != "!!merge" {
+		k := derefSubjectQuotaYAMLNode(mapping.Content[idx])
+		if k != nil && k.Kind == yaml.ScalarNode && k.Value == key && k.Tag != "!!merge" {
 			return derefSubjectQuotaYAMLNode(mapping.Content[idx+1])
 		}
 	}
 	for idx := 0; idx+1 < len(mapping.Content); idx += 2 {
-		k := mapping.Content[idx]
-		if k.Kind == yaml.ScalarNode && k.Tag == "!!merge" && k.Value == "<<" {
+		k := derefSubjectQuotaYAMLNode(mapping.Content[idx])
+		if k != nil && k.Kind == yaml.ScalarNode && k.Tag == "!!merge" && k.Value == "<<" {
 			merged := derefSubjectQuotaYAMLNode(mapping.Content[idx+1])
 			if merged == nil {
 				continue
@@ -158,7 +158,10 @@ func hasSubjectQuotaYAMLKey(mapping *yaml.Node, key string, visited map[*yaml.No
 	visited[mapping] = true
 
 	for idx := 0; idx+1 < len(mapping.Content); idx += 2 {
-		k := mapping.Content[idx]
+		k := derefSubjectQuotaYAMLNode(mapping.Content[idx])
+		if k == nil {
+			continue
+		}
 		if k.Kind == yaml.ScalarNode && k.Value == key && k.Tag != "!!merge" {
 			return true
 		}
