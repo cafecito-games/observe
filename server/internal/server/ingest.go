@@ -116,6 +116,7 @@ func (s *Server) handleIngestEnvelope(w http.ResponseWriter, r *http.Request) {
 		r = r.WithContext(ContextWithIngestIdentity(r.Context(), identity))
 
 		if s.incidentControl.isSenderBlocked(project.ID, identity) {
+			ingressAttempt.refundPreDecode()
 			s.writeSenderBlockedRejection(w, project.ID, knownContentLength(r.ContentLength))
 			return
 		}

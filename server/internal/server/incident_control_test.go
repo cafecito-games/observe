@@ -813,6 +813,79 @@ func TestIncidentControlLegacyUnconfiguredAndProgrammaticValidation(t *testing.T
 		assert.Equal(t, int64(1), stats.IngestRejections[rejectReasonProjectPaused])
 		assert.Equal(t, int64(1), stats.IngestRejections[rejectReasonIngressProjectRequests])
 	})
+
+	t.Run("blocked verified sender refunds shared ingress capacity for unblocked senders and sibling projects", func(t *testing.T) {
+		t.Parallel()
+
+		dataDir := t.TempDir()
+		keyPairA := newTestSigningKeyPair(t, "k1")
+		keyPairB := newTestSigningKeyPair(t, "k2")
+
+		baseTime := time.Date(2026, 12, 12, 19, 0, 0, 0, time.UTC)
+		clock := newFakeClock(baseTime)
+
+		cfg := newMultiProjectIncidentConfig(t, dataDir, keyPairA, keyPairB)
+		cfg.Server.IngestIngress = config.IngestIngressConfig{
+			RequestsPerSec: 1,
+			RequestsBurst:  2,
+		}
+		cfg.Projects[2].SubjectQuotas = config.ProjectSubjectQuotasConfig{
+			RequestsPerSec: 1,
+			RequestsBurst:  1,
+		}
+		cfg.Projects[2].IncidentControl = config.ProjectIncidentControlConfig{
+			BlockedSubjects: []config.BlockedSubjectRule{
+				{
+					Issuer:  "auth.example.com",
+					Subject: "sub-blocked-burst",
+					Until:   baseTime.Add(10 * time.Minute).Format(time.RFC3339),
+				},
+			},
+		}
+
+		store, err := storage.Open(cfg.Storage, cfg.Projects)
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = store.Close() })
+
+		srv := startServerWithStore(t, cfg, store,
+			WithIngressClock(clock.Now),
+			WithIngestAuthClock(clock.Now),
+			WithSubjectQuotaClock(clock.Now),
+			WithIncidentControlClock(clock.Now),
+		)
+
+		tokenBlocked := mintValidSignedToken(t, keyPairA, "auth.example.com", "3", "sub-blocked-burst", clock.Now(), nil)
+		for range 2 {
+			payload := buildLogEnvelope("blocked-attempt")
+			countingBody := newReadCountingBody(payload)
+			req := httptest.NewRequest(http.MethodPost, "/api/3/envelope/", countingBody)
+			req.ContentLength = int64(len(payload))
+			req.Header.Set("Authorization", "Bearer "+tokenBlocked)
+			rec := httptest.NewRecorder()
+			srv.ingestHandler().ServeHTTP(rec, req)
+			assert.Equal(t, http.StatusForbidden, rec.Code)
+			assert.Equal(t, int64(0), countingBody.bytesRead.Load())
+		}
+
+		// Unblocked sender subB must still be admitted (200) without hitting 429 on shared instance ingress.
+		tokenUnblocked := mintValidSignedToken(t, keyPairA, "auth.example.com", "3", "sub-unblocked-ok", clock.Now(), nil)
+		reqB := httptest.NewRequest(http.MethodPost, "/api/3/envelope/", bytes.NewReader(buildLogEnvelope("unblocked-ok")))
+		reqB.Header.Set("Authorization", "Bearer "+tokenUnblocked)
+		recB := httptest.NewRecorder()
+		srv.ingestHandler().ServeHTTP(recB, reqB)
+		assert.Equal(t, http.StatusOK, recB.Code)
+
+		// Sibling Project 2 also still has its remaining instance token (200).
+		reqSibling := httptest.NewRequest(http.MethodPost, "/api/2/envelope/", bytes.NewReader(buildLogEnvelope("sibling-ok")))
+		reqSibling.Header.Set("X-Sentry-Auth", "Sentry sentry_key=pub-key-b")
+		recSibling := httptest.NewRecorder()
+		srv.ingestHandler().ServeHTTP(recSibling, reqSibling)
+		assert.Equal(t, http.StatusOK, recSibling.Code)
+
+		_, stats := fetchRawServerStats(t, srv)
+		assert.Equal(t, int64(2), stats.IngestRejections[rejectReasonSenderBlocked])
+		assert.Equal(t, int64(0), stats.IngestRejections[rejectReasonIngressInstanceRequests])
+	})
 }
 
 func mustMarshalJSON(t *testing.T, v any) string {
