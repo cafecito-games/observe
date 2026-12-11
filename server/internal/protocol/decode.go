@@ -37,8 +37,9 @@ const (
 )
 
 // DecodeEnvelope decompresses, frames, scrubs, and decodes a Sentry
-// HTTP envelope into a model.DecodedEnvelope.
-// Event fingerprinting and symbolication happen downstream in the enrichment stage.
+// HTTP envelope into a model.DecodedEnvelope, enforcing project.AllowedCategories
+// when configured. Event fingerprinting and symbolication happen downstream in
+// the enrichment stage.
 func DecodeEnvelope(
 	project config.ProjectConfig,
 	rawBody []byte,
@@ -47,6 +48,37 @@ func DecodeEnvelope(
 	maxAttachmentBytes int64,
 	limits EnvelopeLimits,
 ) (*model.DecodedEnvelope, error) {
+	allowed, err := project.AllowedCategorySet()
+	if err != nil {
+		return nil, err
+	}
+	return DecodeEnvelopeWithCategories(
+		project,
+		rawBody,
+		contentEncoding,
+		maxEnvelopeBytes,
+		maxAttachmentBytes,
+		limits,
+		allowed,
+	)
+}
+
+// DecodeEnvelopeWithCategories decompresses, frames, validates against allowed
+// canonical categories (when allowed is non-nil), scrubs, and decodes a Sentry
+// HTTP envelope into a model.DecodedEnvelope.
+//
+// Callers pass a nil allowed map for unrestricted legacy decoding, a non-nil
+// empty map for an explicit deny-all policy, or a non-nil map of canonical
+// category names (such as a project policy intersected with scoped token claims).
+func DecodeEnvelopeWithCategories(
+	project config.ProjectConfig,
+	rawBody []byte,
+	contentEncoding string,
+	maxEnvelopeBytes int64,
+	maxAttachmentBytes int64,
+	limits EnvelopeLimits,
+	allowed map[string]struct{},
+) (*model.DecodedEnvelope, error) {
 	if maxEnvelopeBytes <= 0 {
 		maxEnvelopeBytes = config.DefaultMaxEnvelopeBytes
 	}
@@ -54,6 +86,12 @@ func DecodeEnvelope(
 		maxAttachmentBytes = config.DefaultMaxAttachmentBytes
 	}
 	limits = limits.withDefaults()
+
+	if allowed != nil {
+		if err := validateAllowedCategoryMap(allowed); err != nil {
+			return nil, err
+		}
+	}
 
 	body, err := DecompressBody(rawBody, contentEncoding, maxEnvelopeBytes)
 	if err != nil {
@@ -64,6 +102,10 @@ func DecodeEnvelope(
 	// minimal item frames cannot be materialized before being refused.
 	rawEnvelope, err := ParseEnvelope(body, limits.MaxItems)
 	if err != nil {
+		return nil, err
+	}
+
+	if err := ValidateEnvelopeCategories(rawEnvelope, allowed, limits); err != nil {
 		return nil, err
 	}
 

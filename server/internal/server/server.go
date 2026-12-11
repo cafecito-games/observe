@@ -114,6 +114,7 @@ type Server struct {
 	limiter                     *rateLimiter
 	ingressLimiter              *ingressLimiter
 	ingressClock                func() time.Time
+	categoryPolicies            map[string]map[string]struct{}
 	claimLimiter                *ipRateLimiter
 	oauthLimiter                *ipRateLimiter
 	githubClient                *githubapp.Client
@@ -222,6 +223,17 @@ func New(cfg *config.Config, store *storage.Store, opts ...Option) (*Server, err
 		return nil, err
 	}
 
+	categoryPolicies := make(map[string]map[string]struct{}, len(cfg.Projects))
+	for index, project := range cfg.Projects {
+		allowed, policyErr := project.AllowedCategorySet()
+		if policyErr != nil {
+			return nil, fmt.Errorf("projects[%d] (%s): %w", index, project.ID, policyErr)
+		}
+		if allowed != nil {
+			categoryPolicies[project.ID] = allowed
+		}
+	}
+
 	srv := &Server{
 		cfg:                       cfg,
 		store:                     store,
@@ -230,6 +242,7 @@ func New(cfg *config.Config, store *storage.Store, opts ...Option) (*Server, err
 		difstore:                  difstore.New(store, difstore.WithMaxSymcacheBytes(cfg.Server.MaxSymcacheBytes)),
 		logger:                    slog.Default(),
 		limiter:                   newRateLimiter(cfg.Projects, nil),
+		categoryPolicies:          categoryPolicies,
 		claimLimiter:              newIPRateLimiter(defaultClaimRatePerSec, defaultClaimBurst, defaultMaxTrackedIPs, defaultIPIdleExpiry, nil),
 		oauthLimiter:              newIPRateLimiter(defaultClaimRatePerSec, defaultClaimBurst, defaultMaxTrackedIPs, defaultIPIdleExpiry, nil),
 		githubClient:              githubapp.NewClient(githubapp.WithAPIBaseURL(cfg.GitHub.EffectiveAPIBaseURL()), githubapp.WithWebBaseURL(cfg.GitHub.EffectiveWebBaseURL())),
