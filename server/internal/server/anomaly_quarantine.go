@@ -108,9 +108,9 @@ type compiledRateRule struct {
 	category         string
 	window           time.Duration
 	windowNs         int64
+	baselineWindowNs int64
 	maxMultiplier    float64
 	minAbsoluteRate  int
-	retentionWindows int64
 	maxCompleted     int
 
 	hasActive      bool
@@ -120,73 +120,38 @@ type compiledRateRule struct {
 	completedSum   int64
 }
 
-func (r *compiledRateRule) pruneCompleted(currentWindowID int64) {
-	cutoffWindowID := currentWindowID - r.retentionWindows
-	for len(r.completed) > 0 && (r.completed[0].windowID < cutoffWindowID || len(r.completed) > r.maxCompleted) {
+func (r *compiledRateRule) pruneCompleted(nowNs int64) {
+	cutoffNs := nowNs - r.baselineWindowNs
+	for len(r.completed) > 0 {
+		windowStartNs := r.completed[0].windowID * r.windowNs
+		if windowStartNs >= cutoffNs && len(r.completed) <= r.maxCompleted {
+			break
+		}
 		r.completedSum -= r.completed[0].count
 		r.completed = r.completed[1:]
 	}
 }
 
-func (r *compiledRateRule) advanceWindow(currentWindowID int64) {
+func (r *compiledRateRule) advanceWindow(currentWindowID, nowNs int64) {
 	if !r.hasActive {
 		r.hasActive = true
 		r.activeWindowID = currentWindowID
 		r.activeCount = 0
+		r.pruneCompleted(nowNs)
 		return
 	}
-	if currentWindowID <= r.activeWindowID {
-		return
-	}
-	if r.activeCount > 0 {
-		r.completed = append(r.completed, completedRateWindow{
-			windowID: r.activeWindowID,
-			count:    r.activeCount,
-		})
-		r.completedSum += r.activeCount
-	}
-	r.activeWindowID = currentWindowID
-	r.activeCount = 0
-	r.pruneCompleted(currentWindowID)
-}
-
-func (r *compiledRateRule) creditWindow(windowID, delta int64) {
-	if delta <= 0 {
-		return
-	}
-	r.advanceWindow(windowID)
-	if windowID == r.activeWindowID {
-		r.activeCount += delta
-		return
-	}
-	// A concurrent request already rolled activeWindowID forward past windowID.
-	// Credit windowID inside completed history as long as it is still within
-	// the configured baseline_window retention horizon.
-	if windowID < r.activeWindowID-r.retentionWindows {
-		return
-	}
-	for index := len(r.completed) - 1; index >= 0; index-- {
-		if r.completed[index].windowID == windowID {
-			r.completed[index].count += delta
-			r.completedSum += delta
-			return
-		}
-		if r.completed[index].windowID < windowID {
-			r.completed = slices.Insert(r.completed, index+1, completedRateWindow{
-				windowID: windowID,
-				count:    delta,
+	if currentWindowID > r.activeWindowID {
+		if r.activeCount > 0 {
+			r.completed = append(r.completed, completedRateWindow{
+				windowID: r.activeWindowID,
+				count:    r.activeCount,
 			})
-			r.completedSum += delta
-			r.pruneCompleted(r.activeWindowID)
-			return
+			r.completedSum += r.activeCount
 		}
+		r.activeWindowID = currentWindowID
+		r.activeCount = 0
 	}
-	r.completed = slices.Insert(r.completed, 0, completedRateWindow{
-		windowID: windowID,
-		count:    delta,
-	})
-	r.completedSum += delta
-	r.pruneCompleted(r.activeWindowID)
+	r.pruneCompleted(nowNs)
 }
 
 type compiledDistributionRule struct {
@@ -278,15 +243,14 @@ func newAnomalyQuarantineManager(
 		rateRules := make([]*compiledRateRule, 0, len(cfg.RateRules))
 		for _, ruleCfg := range cfg.RateRules {
 			windowNs := max(ruleCfg.Window.Nanoseconds(), int64(time.Second))
-			retentionWindows := max(int64(baselineWindow/ruleCfg.Window), 1)
-			maxCompleted := int(min(retentionWindows, maxRateBaselineWindows))
+			maxCompleted := int(min(max(int64(baselineWindow/ruleCfg.Window), 1), maxRateBaselineWindows))
 			rateRules = append(rateRules, &compiledRateRule{
 				category:         ruleCfg.Category,
 				window:           ruleCfg.Window,
 				windowNs:         windowNs,
+				baselineWindowNs: baselineWindow.Nanoseconds(),
 				maxMultiplier:    ruleCfg.MaxMultiplier,
 				minAbsoluteRate:  ruleCfg.MinAbsoluteRate,
-				retentionWindows: retentionWindows,
 				maxCompleted:     maxCompleted,
 			})
 		}
@@ -376,23 +340,42 @@ func (m *anomalyQuarantineManager) anomalySamples() []selfmetrics.Sample {
 	return samples
 }
 
-func (m *anomalyQuarantineManager) evaluate(
+// admit evaluates decoded against the project's configured anomaly rules under
+// the per-project detector mutex and, when the envelope is allowed through
+// (not flagged, or in observe mode), invokes downstreamAdmit while holding the
+// mutex so concurrent rate evaluations cannot race past the rate threshold and
+// rejected batches never establish or alter the baseline.
+//
+// In isolate mode when an anomaly is matched, downstreamAdmit is NOT invoked
+// and the detector mutex is released before returning so quarantine SQLite I/O
+// runs outside detector.mu.
+func (m *anomalyQuarantineManager) admit(
 	projectID string,
 	decoded *model.DecodedEnvelope,
 	now time.Time,
-) (anomalyEvaluation, func()) {
+	downstreamAdmit func() bool,
+) anomalyEvaluation {
+	runDownstream := func() {
+		if downstreamAdmit != nil {
+			downstreamAdmit()
+		}
+	}
+
 	if m == nil || decoded == nil {
-		return anomalyEvaluation{}, nil
+		runDownstream()
+		return anomalyEvaluation{}
 	}
 	detector, ok := m.projects[projectID]
 	if !ok {
-		return anomalyEvaluation{}, nil
+		runDownstream()
+		return anomalyEvaluation{}
 	}
 	if now.IsZero() {
 		now = m.now()
 	} else {
 		now = now.UTC()
 	}
+	nowNs := now.UnixNano()
 
 	categoryCounts := envelopeCategoryCounts(decoded)
 	totalRecords := totalEnvelopeRecords(categoryCounts)
@@ -414,7 +397,6 @@ func (m *anomalyQuarantineManager) evaluate(
 	}
 
 	detector.mu.Lock()
-	defer detector.mu.Unlock()
 
 	result := anomalyEvaluation{
 		configured:         true,
@@ -424,9 +406,8 @@ func (m *anomalyQuarantineManager) evaluate(
 	}
 
 	type pendingRateFold struct {
-		rule     *compiledRateRule
-		windowID int64
-		delta    int64
+		rule  *compiledRateRule
+		delta int64
 	}
 	var rateFolds []pendingRateFold
 
@@ -443,11 +424,11 @@ func (m *anomalyQuarantineManager) evaluate(
 		}
 
 		windowID := windowIDForTime(now, rule.windowNs)
-		rule.advanceWindow(windowID)
+		rule.advanceWindow(windowID, nowNs)
 
 		if len(rule.completed) < detector.minBaselineSamples {
 			result.insufficientBaseline = true
-			rateFolds = append(rateFolds, pendingRateFold{rule: rule, windowID: windowID, delta: delta})
+			rateFolds = append(rateFolds, pendingRateFold{rule: rule, delta: delta})
 			continue
 		}
 
@@ -471,7 +452,7 @@ func (m *anomalyQuarantineManager) evaluate(
 			}
 			continue
 		}
-		rateFolds = append(rateFolds, pendingRateFold{rule: rule, windowID: windowID, delta: delta})
+		rateFolds = append(rateFolds, pendingRateFold{rule: rule, delta: delta})
 	}
 
 	// Phase 2: evaluate all applicable distribution rules against pre-envelope baseline.
@@ -498,18 +479,32 @@ func (m *anomalyQuarantineManager) evaluate(
 		}
 	}
 
-	// Phase 3: return a deferred baseline commit callback ONLY for non-anomalous
-	// batches so downstream rejections (series quota, disk budget, rate limits,
-	// queue full) never establish or alter the baseline.
-	if result.matched {
-		return result, nil
+	// Flagged in isolate mode: release detector.mu immediately before quarantine
+	// SQLite storage I/O and never invoke downstream normal admission.
+	if result.matched && detector.mode == config.AnomalyQuarantineModeIsolate {
+		detector.mu.Unlock()
+		return result
 	}
 
-	insufficient := result.insufficientBaseline
-	commit := func() {
-		detector.mu.Lock()
+	// Flagged in observe mode: record telemetry and pass through to downstream
+	// admission without folding suspect samples into baseline.
+	if result.matched {
+		detector.mu.Unlock()
+		m.recordOutcome(projectID, anomalyOutcomeObserved)
+		runDownstream()
+		return result
+	}
+
+	// Not flagged: run downstream admission atomically under detector.mu so
+	// concurrent rate checks serialize cleanly and rejected batches never alter
+	// baseline state.
+	admitted := true
+	if downstreamAdmit != nil {
+		admitted = downstreamAdmit()
+	}
+	if admitted {
 		for _, fold := range rateFolds {
-			fold.rule.creditWindow(fold.windowID, fold.delta)
+			fold.rule.activeCount += fold.delta
 		}
 		for _, metricName := range detector.distributionOrder {
 			values := valuesByMetric[metricName]
@@ -521,13 +516,13 @@ func (m *anomalyQuarantineManager) evaluate(
 				rule.fold(val)
 			}
 		}
-		detector.mu.Unlock()
-
-		if insufficient {
-			m.recordOutcome(projectID, anomalyOutcomeInsufficientBaseline)
-		}
 	}
-	return result, commit
+	detector.mu.Unlock()
+
+	if admitted && result.insufficientBaseline {
+		m.recordOutcome(projectID, anomalyOutcomeInsufficientBaseline)
+	}
+	return result
 }
 
 func checkDistributionSample(rule *compiledDistributionRule, stddev, value float64) (anomalyMatch, bool) {
@@ -615,36 +610,30 @@ func totalEnvelopeRecords(counts map[string]int) int {
 	return total
 }
 
-// handleAnomalyQuarantine evaluates a decoded envelope against the project's
-// configured anomaly rules. It returns (true, nil) when the request has been
-// fully handled (either quarantined with 202 or dropped with 429) and must NOT
-// flow into normal series admission, storage partitions, or alerts. When
-// handled is false, commitBaseline (if non-nil) must be invoked ONLY after
-// downstream admission succeeds so rejected batches never establish or alter
-// baselines.
-func (s *Server) handleAnomalyQuarantine(
+// admitWithAnomalyQuarantine evaluates a decoded envelope against the project's
+// configured anomaly rules. For normal or observe-mode envelopes it invokes
+// downstreamAdmit atomically under the per-project detector mutex so concurrent
+// rate spikes cannot bypass thresholds and rejected batches never alter the
+// baseline. For isolated suspect envelopes it skips downstreamAdmit entirely
+// and stores a scrubbed summary in meta.db (202) or drops fail-closed (429).
+func (s *Server) admitWithAnomalyQuarantine(
 	ctx context.Context,
 	w http.ResponseWriter,
 	project config.ProjectConfig,
 	decoded *model.DecodedEnvelope,
 	envelopeBytes int64,
-) (bool, func()) {
+	downstreamAdmit func() bool,
+) {
 	if s == nil || s.anomalyQuarantine == nil {
-		return false, nil
+		if downstreamAdmit != nil {
+			downstreamAdmit()
+		}
+		return
 	}
 	now := s.anomalyQuarantineNow()
-	eval, commitBaseline := s.anomalyQuarantine.evaluate(project.ID, decoded, now)
-	if !eval.configured {
-		return false, nil
-	}
-
-	if !eval.matched {
-		return false, commitBaseline
-	}
-
-	if eval.mode == config.AnomalyQuarantineModeObserve {
-		s.anomalyQuarantine.recordOutcome(project.ID, anomalyOutcomeObserved)
-		return false, nil
+	eval := s.anomalyQuarantine.admit(project.ID, decoded, now, downstreamAdmit)
+	if !eval.configured || !eval.matched || eval.mode != config.AnomalyQuarantineModeIsolate {
+		return
 	}
 
 	// Isolate mode: never write quarantine rows into meta.db while global disk
@@ -652,7 +641,7 @@ func (s *Server) handleAnomalyQuarantine(
 	// leaking into normal rollups or alerts.
 	if s.diskBudgetExceeded() {
 		s.dropQuarantinedEnvelope(w, project.ID, envelopeBytes, errors.New("global disk budget exhausted"))
-		return true, nil
+		return
 	}
 
 	// Isolate mode: atomically exclude the suspect envelope from normal
@@ -660,7 +649,7 @@ func (s *Server) handleAnomalyQuarantine(
 	payloadJSON, recordCount, err := buildScrubbedQuarantinePayload(decoded)
 	if err != nil {
 		s.dropQuarantinedEnvelope(w, project.ID, envelopeBytes, err)
-		return true, nil
+		return
 	}
 
 	sample := model.QuarantineSample{
@@ -682,14 +671,13 @@ func (s *Server) handleAnomalyQuarantine(
 	}
 	if _, storeErr := storeFn(ctx, sample, eval.maxQuarantineBytes, now); storeErr != nil {
 		s.dropQuarantinedEnvelope(w, project.ID, envelopeBytes, storeErr)
-		return true, nil
+		return
 	}
 
 	s.anomalyQuarantine.recordOutcome(project.ID, anomalyOutcomeQuarantined)
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusAccepted)
 	_, _ = w.Write([]byte("{\"status\":\"quarantined\"}\n"))
-	return true, nil
 }
 
 func (s *Server) dropQuarantinedEnvelope(
@@ -807,6 +795,7 @@ func buildScrubbedQuarantinePayload(decoded *model.DecodedEnvelope) (json.RawMes
 		summary.Logs = make([]model.LogRecord, len(decoded.Logs))
 		for index, item := range decoded.Logs {
 			copied := item
+			copied.Body = scrubQuarantineJSONString(item.Body)
 			copied.Attributes = scrubQuarantineAttributes(item.Attributes)
 			summary.Logs[index] = copied
 		}
@@ -995,9 +984,26 @@ func scrubQuarantineValue(value any) any {
 			cleaned[index] = scrubQuarantineValue(element)
 		}
 		return cleaned
+	case string:
+		return scrubQuarantineJSONString(typed)
 	default:
 		return value
 	}
+}
+
+func scrubQuarantineJSONString(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if len(trimmed) < 2 || (trimmed[0] != '{' && trimmed[0] != '[') {
+		return raw
+	}
+	if !json.Valid([]byte(trimmed)) {
+		return raw
+	}
+	cleaned, err := scrubQuarantineRawJSON([]byte(trimmed))
+	if err != nil {
+		return raw
+	}
+	return string(cleaned)
 }
 
 func scrubQuarantineKeyValuePairs(pairs []any) []any {

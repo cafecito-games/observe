@@ -99,7 +99,11 @@ func buildMultiItemSuspectEnvelope(
 				"timestamp":       float64(ts.UTC().UnixNano()) / 1e9,
 				"level":           "error",
 				"severity_number": 17,
-				"body":            "suspect telemetry burst log",
+				"body": map[string]any{
+					"msg":        "suspect telemetry burst log",
+					"password":   "json-body-secret",
+					"ip_address": "203.0.113.88",
+				},
 				"attributes": map[string]any{
 					"service":       map[string]any{"type": "string", "value": "game-client"},
 					"x-sentry-auth": map[string]any{"type": "string", "value": "Sentry sentry_key=leaked-dsn-key"},
@@ -669,6 +673,7 @@ func TestAnomalyQuarantine_ScrubbingAndAuthorizedInspection(t *testing.T) {
 	// Verify zero leakage of IPs, credentials, DSN key, or raw attachment bytes.
 	for _, forbidden := range []string{
 		"203.0.113.42",
+		"203.0.113.88",
 		"198.51.100.7",
 		"198.51.100.99",
 		"top-secret-bearer-token",
@@ -677,6 +682,7 @@ func TestAnomalyQuarantine_ScrubbingAndAuthorizedInspection(t *testing.T) {
 		"super-secret-api-key",
 		"leaked-dsn-key",
 		"hunter2-secret",
+		"json-body-secret",
 		"secret-tag-token",
 		"RAW-BINARY-MINIDUMP-SECRET-BYTES",
 		clientKey,
@@ -1301,11 +1307,9 @@ func TestAnomalyQuarantine_RateHistoryStrictlyBoundedByBaselineWindow(t *testing
 	// baseline_window (10s) of completed windows may survive, so len(completed)
 	// stays <= 10 (< min_baseline_samples=20) and never flags using stale history.
 	for range 20 {
-		eval, commit := mgr.evaluate("2", oneMetric, clock.Now())
+		eval := mgr.admit("2", oneMetric, clock.Now(), func() bool { return true })
 		assert.False(t, eval.matched)
 		assert.True(t, eval.insufficientBaseline)
-		require.NotNil(t, commit)
-		commit()
 		clock.Advance(time.Second)
 	}
 
@@ -1317,17 +1321,17 @@ func TestAnomalyQuarantine_RateHistoryStrictlyBoundedByBaselineWindow(t *testing
 			{Name: "client.fps", Value: 60},
 		},
 	}
-	eval, _ := mgr.evaluate("2", spike, clock.Now())
+	eval := mgr.admit("2", spike, clock.Now(), func() bool { return true })
 	assert.False(t, eval.matched, "expired observations older than baseline_window must not enable detection")
 	assert.True(t, eval.insufficientBaseline)
 	assert.LessOrEqual(t, len(mgr.projects["2"].rateRules[0].completed), 10)
 }
 
-func TestAnomalyQuarantine_ConcurrentRateWindowBoundaryPreservesAdmittedSample(t *testing.T) {
+func TestAnomalyQuarantine_RateWindowLongerThanBaselineWindowExpiresCorrectly(t *testing.T) {
 	t.Parallel()
 
-	minSamples := 2
-	t0 := time.Date(2026, 12, 11, 12, 0, 5, 0, time.UTC)
+	minSamples := 1
+	start := time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC)
 
 	mgr, err := newAnomalyQuarantineManager([]config.ProjectConfig{
 		{
@@ -1339,7 +1343,54 @@ func TestAnomalyQuarantine_ConcurrentRateWindowBoundaryPreservesAdmittedSample(t
 				RateRules: []config.AnomalyRateRuleConfig{
 					{
 						Category:        config.CategoryTraceMetric,
-						Window:          time.Second,
+						Window:          time.Minute,
+						MaxMultiplier:   2.0,
+						MinAbsoluteRate: 1,
+					},
+				},
+			},
+		},
+	}, func() time.Time { return start })
+	require.NoError(t, err)
+
+	makeBatch := func(n int) *model.DecodedEnvelope {
+		samples := make([]model.MetricSample, n)
+		for index := range samples {
+			samples[index] = model.MetricSample{Name: "client.fps", Value: 60}
+		}
+		return &model.DecodedEnvelope{ProjectID: "2", Metrics: samples}
+	}
+
+	// Admit 1 record at 12:00:00.
+	eval1 := mgr.admit("2", makeBatch(1), start, func() bool { return true })
+	assert.False(t, eval1.matched)
+	assert.True(t, eval1.insufficientBaseline)
+
+	// Receive 3 records at 12:01:59: the 12:00:00 window is 119s old (>> baseline_window=10s)
+	// and must be expired, reporting insufficient_baseline rather than isolating.
+	eval2 := mgr.admit("2", makeBatch(3), start.Add(time.Minute+59*time.Second), func() bool { return true })
+	assert.False(t, eval2.matched)
+	assert.True(t, eval2.insufficientBaseline)
+	assert.Empty(t, mgr.projects["2"].rateRules[0].completed)
+}
+
+func TestAnomalyQuarantine_ConcurrentRateRequestsSerializeAgainstThreshold(t *testing.T) {
+	t.Parallel()
+
+	minSamples := 2
+	t0 := time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC)
+
+	mgr, err := newAnomalyQuarantineManager([]config.ProjectConfig{
+		{
+			ID: "2",
+			AnomalyQuarantine: &config.AnomalyQuarantineConfig{
+				Mode:               config.AnomalyQuarantineModeIsolate,
+				BaselineWindow:     15 * time.Minute,
+				MinBaselineSamples: &minSamples,
+				RateRules: []config.AnomalyRateRuleConfig{
+					{
+						Category:        config.CategoryTraceMetric,
+						Window:          time.Minute,
 						MaxMultiplier:   2.0,
 						MinAbsoluteRate: 1,
 					},
@@ -1357,33 +1408,51 @@ func TestAnomalyQuarantine_ConcurrentRateWindowBoundaryPreservesAdmittedSample(t
 		return &model.DecodedEnvelope{ProjectID: "2", Metrics: samples}
 	}
 
-	// Request A evaluates in window 5 (with 10 records) and pauses before downstream admission.
-	evalA, commitA := mgr.evaluate("2", makeBatch(10), t0)
-	require.False(t, evalA.matched)
-	require.NotNil(t, commitA)
+	// Establish baseline average = 4 across two completed 1m windows (threshold = 4 * 2 = 8).
+	require.False(t, mgr.admit("2", makeBatch(4), t0, func() bool { return true }).matched)
+	require.False(t, mgr.admit("2", makeBatch(4), t0.Add(time.Minute), func() bool { return true }).matched)
 
-	// Request B evaluates and commits in window 6 (advancing activeWindowID from 5 -> 6).
-	evalB, commitB := mgr.evaluate("2", makeBatch(10), t0.Add(time.Second))
-	require.False(t, evalB.matched)
-	require.NotNil(t, commitB)
-	commitB()
+	// Window 2: fire two concurrent 5-record batches (5 <= 8 individually, 10 > 8 combined).
+	// Request A enters downstreamAdmit and signals before finishing; Request B runs concurrently.
+	// Strictly one must be admitted and the other must be isolated (never both admitted!).
+	window2 := t0.Add(2 * time.Minute)
+	inDownstream := make(chan struct{})
+	releaseA := make(chan struct{})
 
-	// Request A now finishes downstream admission and commits its window-5 delta.
-	// Its 10 records must be credited to completed window 5, not silently dropped!
-	commitA()
+	var (
+		wg            sync.WaitGroup
+		evalA, evalB  anomalyEvaluation
+		admittedCount int
+		countMu       sync.Mutex
+	)
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		evalA = mgr.admit("2", makeBatch(5), window2, func() bool {
+			close(inDownstream)
+			<-releaseA
+			countMu.Lock()
+			admittedCount++
+			countMu.Unlock()
+			return true
+		})
+	}()
+	<-inDownstream
+	go func() {
+		defer wg.Done()
+		evalB = mgr.admit("2", makeBatch(5), window2, func() bool {
+			countMu.Lock()
+			admittedCount++
+			countMu.Unlock()
+			return true
+		})
+	}()
+	// Give B time to block on detector.mu, then release A.
+	time.Sleep(15 * time.Millisecond)
+	close(releaseA)
+	wg.Wait()
 
-	rule := mgr.projects["2"].rateRules[0]
-	require.Len(t, rule.completed, 1)
-	assert.Equal(t, int64(10), rule.completed[0].count)
-	assert.Equal(t, int64(10), rule.completedSum)
-
-	// Also verify crediting an already-present completed window merges accurately.
-	evalA2, commitA2 := mgr.evaluate("2", makeBatch(5), t0)
-	require.False(t, evalA2.matched)
-	require.NotNil(t, commitA2)
-	commitA2()
-
-	require.Len(t, rule.completed, 1)
-	assert.Equal(t, int64(15), rule.completed[0].count)
-	assert.Equal(t, int64(15), rule.completedSum)
+	assert.False(t, evalA.matched, "first batch (5 <= 8) must be admitted")
+	assert.True(t, evalB.matched, "second concurrent batch (5+5=10 > 8) must be isolated")
+	assert.Equal(t, 1, admittedCount, "only one batch may reach downstream admission")
 }

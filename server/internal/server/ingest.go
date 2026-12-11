@@ -235,30 +235,27 @@ func (s *Server) handleIngestEnvelope(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	handled, commitAnomalyBaseline := s.handleAnomalyQuarantine(r.Context(), w, project, decoded, envelopeBytes)
-	if handled {
-		return
-	}
-
 	// Charged on the larger of wire and decompressed size, matching the
 	// reservation. Charging only the decompressed size would let a peer evade
 	// bytes_per_sec entirely: Go's zlib reader stops at the stream checksum
 	// without requiring the underlying bytes to be consumed, so a tiny valid
 	// stream followed by megabytes of trailing data decodes fine and would be
 	// billed for the tiny part.
-	if violation := s.metricContracts.admitSeries(project.ID, decoded.Metrics, func() bool {
-		if s.acceptDecodedEnvelope(w, project, identity, subjectAttempt, decoded, envelopeBytes, reservation) {
-			releaseReservation = false
-			if commitAnomalyBaseline != nil {
-				commitAnomalyBaseline()
+	s.admitWithAnomalyQuarantine(r.Context(), w, project, decoded, envelopeBytes, func() bool {
+		admitted := false
+		if violation := s.metricContracts.admitSeries(project.ID, decoded.Metrics, func() bool {
+			if s.acceptDecodedEnvelope(w, project, identity, subjectAttempt, decoded, envelopeBytes, reservation) {
+				releaseReservation = false
+				admitted = true
+				return true
 			}
-			return true
+			return false
+		}); violation != nil {
+			s.writeMetricContractRejection(w, project.ID, envelopeBytes, violation)
+			return false
 		}
-		return false
-	}); violation != nil {
-		s.writeMetricContractRejection(w, project.ID, envelopeBytes, violation)
-		return
-	}
+		return admitted
+	})
 }
 
 // decompressForIngest decompresses a request body and raises the caller's byte
