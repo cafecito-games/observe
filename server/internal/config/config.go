@@ -780,6 +780,9 @@ func Parse(data []byte, lookupEnv func(string) string) (*Config, error) {
 		return nil, err
 	}
 	markExplicitSubjectQuotasYAML(data, &cfg)
+	if err := validateIncidentControlYAML(data); err != nil {
+		return nil, err
+	}
 
 	cfg.applyDefaults(lookupEnv)
 	if err := cfg.Validate(); err != nil {

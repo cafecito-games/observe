@@ -560,24 +560,15 @@ today on `main`**. It demonstrates:
 > `observe-public` (omitting `admin_token_env`) and `game-server` on `observe-trusted` with zero
 > public ingress.
 >
-<<<<<<< HEAD
 > **Controls omitted from this anonymous-mode YAML:** `projects[].ingest_policy` (`#362`, supported;
-> see [`docs/ingest-auth.md`](ingest-auth.md)) is intentionally omitted so this example remains a
-> pure anonymous `public` deployment. Planned controls not yet shipped—`projects[].metric_contract`
-> (`#361`), per-subject quotas (`#363`), project pause/sender blocks (`#365`), and quarantine
-> (`#366`)—are rejected by `KnownFields(true)` until those issues ship. (Optional pre-decode
-> `server.ingest_ingress` / `projects[].ingress_limits` from `#357`, per-project
+> see [`docs/ingest-auth.md`](ingest-auth.md)) and `projects[].incident_control` (`#365`, supported)
+> are intentionally omitted so this example remains a pure anonymous `public` baseline. Planned
+> controls not yet shipped—`projects[].metric_contract` (`#361`), per-subject quotas (`#363`), and
+> quarantine (`#366`)—are rejected by `KnownFields(true)` until those issues ship. (Optional
+> pre-decode `server.ingest_ingress` / `projects[].ingress_limits` from `#357`, per-project
 > `projects[].allowed_categories` from `#358`, and per-project `projects[].queue_budget` /
-> `projects[].storage_quota` from `#359` are supported on `main` and can be layered onto this
+> `projects[].storage_quota` from `#359` are also supported on `main` and can be layered onto this
 > baseline.)
-=======
-> **Optional/planned controls not included in this validated anonymous YAML:** `server.ingest_ingress`
-> and `projects[].ingress_limits` (`#357`), `projects[].allowed_categories` (`#358`),
-> `projects[].queue_budget` and `projects[].storage_quota` (`#359`), `projects[].ingest_policy`
-> (`#362`), and `projects[].incident_control` (`#365`) are omitted from this minimal anonymous
-> baseline; `projects[].metric_contract` (`#361`), per-subject quotas (`#363`), and quarantine
-> (`#366`) are **planned** and rejected by `KnownFields(true)` until those issues ship.
->>>>>>> e69c10f (feat(server): allow operators to pause projects and block verified senders)
 
 This block is validated automatically against `config.Parse` (`KnownFields(true)`) by
 `server/internal/config/public_ingress_doc_test.go`.

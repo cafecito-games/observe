@@ -4,10 +4,15 @@
 package config
 
 import (
+	"errors"
 	"fmt"
+	"io"
+	"regexp"
 	"strings"
 	"time"
 	"unicode"
+
+	"gopkg.in/yaml.v3"
 )
 
 const (
@@ -195,9 +200,23 @@ func ValidateIncidentControl(prefix string, project *ProjectConfig) []error {
 	return errs
 }
 
+var strictRFC3339Pattern = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})$`)
+
+// parseStrictRFC3339UTC enforces RFC 3339 section 5.6 syntax strictly
+// (uppercase T/Z, period-only fractional seconds up to nanoseconds, and
+// timezone offsets within 00..23 hours and 00..59 minutes) so Go's time.Parse
+// fallback parser cannot accept comma fractions or out-of-range offsets.
 func parseStrictRFC3339UTC(raw string) (time.Time, error) {
-	if err := validateRFC3339Offset(raw); err != nil {
-		return time.Time{}, err
+	if !strictRFC3339Pattern.MatchString(raw) {
+		return time.Time{}, fmt.Errorf("invalid RFC3339 timestamp %q", raw)
+	}
+	if raw[len(raw)-1] != 'Z' {
+		suffix := raw[len(raw)-6:]
+		hour := int(suffix[1]-'0')*10 + int(suffix[2]-'0')
+		minute := int(suffix[4]-'0')*10 + int(suffix[5]-'0')
+		if hour > 23 || minute > 59 {
+			return time.Time{}, fmt.Errorf("out-of-range RFC3339 timezone offset in %q", raw)
+		}
 	}
 	parsed, err := time.Parse(time.RFC3339Nano, raw)
 	if err != nil {
@@ -206,36 +225,76 @@ func parseStrictRFC3339UTC(raw string) (time.Time, error) {
 	return parsed.UTC(), nil
 }
 
-// validateRFC3339Offset enforces RFC 3339 section 5.6 timezone syntax strictly
-// ("Z" or [+-]HH:MM with 00 <= HH <= 23 and 00 <= MM <= 59) so Go's time.Parse
-// fallback parser cannot silently accept out-of-range offsets like +24:00 or +00:60.
-func validateRFC3339Offset(raw string) error {
-	if len(raw) < len("2006-01-02T15:04:05Z") || raw[10] != 'T' {
-		return fmt.Errorf("invalid RFC3339 timestamp %q", raw)
+// validateIncidentControlYAML inspects the raw YAML AST for
+// projects[].incident_control so explicitly empty or null pause_until values
+// (e.g. `pause_until: ""` or `pause_until: null`) fail closed rather than
+// silently degrading a time-bounded pause into an indefinite pause.
+func validateIncidentControlYAML(data []byte) error {
+	var doc yaml.Node
+	decoder := yaml.NewDecoder(strings.NewReader(string(data)))
+	if err := decoder.Decode(&doc); err != nil {
+		if errors.Is(err, io.EOF) {
+			return nil
+		}
+		return fmt.Errorf("parse config yaml: %w", err)
 	}
-	if raw[len(raw)-1] == 'Z' {
+
+	root := derefYAMLAlias(&doc)
+	if root == nil {
 		return nil
 	}
-	if len(raw) < len("2006-01-02T15:04:05+00:00") {
-		return fmt.Errorf("invalid RFC3339 timezone offset in %q", raw)
+	if root.Kind == yaml.DocumentNode {
+		if len(root.Content) == 0 {
+			return nil
+		}
+		root = derefYAMLAlias(root.Content[0])
 	}
-	suffix := raw[len(raw)-6:]
-	if (suffix[0] != '+' && suffix[0] != '-') || suffix[3] != ':' {
-		return fmt.Errorf("invalid RFC3339 timezone offset in %q", raw)
+	if root == nil || root.Kind != yaml.MappingNode {
+		return nil
 	}
-	hour, okHour := parseTwoDigits(suffix[1], suffix[2])
-	minute, okMinute := parseTwoDigits(suffix[4], suffix[5])
-	if !okHour || !okMinute || hour > 23 || minute > 59 {
-		return fmt.Errorf("out-of-range RFC3339 timezone offset in %q", raw)
-	}
-	return nil
-}
 
-func parseTwoDigits(tens, ones byte) (int, bool) {
-	if tens < '0' || tens > '9' || ones < '0' || ones > '9' {
-		return 0, false
+	projectsNode, ok := lookupYAMLMappingValue(root, "projects", make(map[*yaml.Node]struct{}))
+	if !ok {
+		return nil
 	}
-	return int(tens-'0')*10 + int(ones-'0'), true
+	projectsNode = derefYAMLAlias(projectsNode)
+	if projectsNode == nil || projectsNode.Kind != yaml.SequenceNode {
+		return nil
+	}
+
+	var errs []error
+	for projectIndex, rawProject := range projectsNode.Content {
+		projectNode := derefYAMLAlias(rawProject)
+		if projectNode == nil || projectNode.Kind != yaml.MappingNode {
+			continue
+		}
+
+		controlNode, present := lookupYAMLMappingValue(projectNode, "incident_control", make(map[*yaml.Node]struct{}))
+		if !present {
+			continue
+		}
+		controlNode = derefYAMLAlias(controlNode)
+		if controlNode == nil || controlNode.Kind != yaml.MappingNode {
+			continue
+		}
+
+		pauseUntilNode, hasPauseUntil := lookupYAMLMappingValue(controlNode, "pause_until", make(map[*yaml.Node]struct{}))
+		if !hasPauseUntil {
+			continue
+		}
+		pauseUntilNode = derefYAMLAlias(pauseUntilNode)
+		if pauseUntilNode == nil ||
+			pauseUntilNode.Kind != yaml.ScalarNode ||
+			pauseUntilNode.ShortTag() == "!!null" ||
+			pauseUntilNode.Value == "" {
+			errs = append(errs, fmt.Errorf(
+				"projects[%d]: incident_control.pause_until must be a non-empty valid RFC3339 timestamp when set (omit pause_until for an indefinite pause)",
+				projectIndex,
+			))
+		}
+	}
+
+	return errors.Join(errs...)
 }
 
 func hasControlChars(value string) bool {

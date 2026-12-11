@@ -255,6 +255,48 @@ projects:
 			expectContains: "must be a valid RFC3339 timestamp",
 		},
 		{
+			name: "malformed pause_until comma fractional seconds",
+			yaml: `
+server:
+  query_token: "test-query-token"
+projects:
+  - id: "1"
+    public_keys: ["pub-1"]
+    incident_control:
+      paused: true
+      pause_until: "2026-12-12T12:00:00,5Z"
+`,
+			expectContains: "must be a valid RFC3339 timestamp",
+		},
+		{
+			name: "explicitly empty pause_until fails closed",
+			yaml: `
+server:
+  query_token: "test-query-token"
+projects:
+  - id: "1"
+    public_keys: ["pub-1"]
+    incident_control:
+      paused: true
+      pause_until: ""
+`,
+			expectContains: "incident_control.pause_until must be a non-empty valid RFC3339 timestamp when set",
+		},
+		{
+			name: "explicitly null pause_until fails closed",
+			yaml: `
+server:
+  query_token: "test-query-token"
+projects:
+  - id: "1"
+    public_keys: ["pub-1"]
+    incident_control:
+      paused: true
+      pause_until: null
+`,
+			expectContains: "incident_control.pause_until must be a non-empty valid RFC3339 timestamp when set",
+		},
+		{
 			name: "oversized pause_reason",
 			yaml: `
 server:
@@ -462,6 +504,17 @@ projects:
         - issuer: auth.example.com
           subject: user-1
           until: "2026-12-12T12:00:00+00:60"
+`,
+			expectContains: "must be a valid RFC3339 timestamp",
+		},
+		{
+			name: "malformed until comma fractional seconds",
+			yaml: signedProjectPrefix + `
+    incident_control:
+      blocked_subjects:
+        - issuer: auth.example.com
+          subject: user-1
+          until: "2026-12-12T12:00:00,5Z"
 `,
 			expectContains: "must be a valid RFC3339 timestamp",
 		},
