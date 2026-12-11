@@ -179,6 +179,52 @@ func (s *Server) registerSelfMetrics() {
 	})
 
 	reg.RegisterSpec(selfmetrics.Spec{
+		Name:              "observe.ingest.anomalies_detected",
+		Kind:              selfmetrics.KindCounter,
+		Help:              "Ingest anomaly detection outcomes counted by configured project and outcome.",
+		AllowedAttributes: []string{"project_id", "outcome"},
+	}, func() []selfmetrics.Sample {
+		return s.anomalyQuarantine.anomalySamples()
+	})
+
+	reg.RegisterSpec(selfmetrics.Spec{
+		Name:              "observe.ingest.quarantine_bytes",
+		Kind:              selfmetrics.KindGauge,
+		Unit:              "byte",
+		Help:              "Non-expired quarantined telemetry payload bytes stored per project in meta.db.",
+		AllowedAttributes: []string{"project_id"},
+	}, func() []selfmetrics.Sample {
+		usedByProject, err := s.store.QuarantineUsedBytes(context.Background(), "", s.anomalyQuarantineNow())
+		if err != nil {
+			return nil
+		}
+		seen := make(map[string]struct{}, len(usedByProject))
+		var samples []selfmetrics.Sample
+		if s.cfg != nil {
+			for _, project := range s.cfg.Projects {
+				if project.System || project.ID == "" || project.AnomalyQuarantine == nil {
+					continue
+				}
+				seen[project.ID] = struct{}{}
+				samples = append(samples, selfmetrics.Sample{
+					Attributes: map[string]string{"project_id": project.ID},
+					Value:      float64(usedByProject[project.ID]),
+				})
+			}
+		}
+		for projectID, usedBytes := range usedByProject {
+			if _, recorded := seen[projectID]; recorded {
+				continue
+			}
+			samples = append(samples, selfmetrics.Sample{
+				Attributes: map[string]string{"project_id": projectID},
+				Value:      float64(usedBytes),
+			})
+		}
+		return samples
+	})
+
+	reg.RegisterSpec(selfmetrics.Spec{
 		Name: "observe.ingest.queue_depth",
 		Kind: selfmetrics.KindGauge,
 		Help: "Current number of envelopes queued across the ingest pipeline and storage writer.",

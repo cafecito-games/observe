@@ -649,6 +649,7 @@ func (s *Server) registerQueryHumaOperations(api huma.API) {
 	s.registerDebugFileHumaOperations(api)
 	s.registerResymbolicateHumaOperations(api)
 	s.registerTelemetryDeleteHumaOperations(api)
+	s.registerQuarantineHumaOperations(api, queryAuth)
 }
 
 func (s *Server) humaHealthz(_ context.Context, _ *struct{}) (*healthResponseOutput, error) {

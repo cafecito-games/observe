@@ -807,6 +807,19 @@ func startPopulatedContractServer(t *testing.T) populatedContractFixture {
 	digest := sha256.Sum256(minidumpBytes)
 	queryNow := time.Now().UTC()
 
+	_, err = store.StoreQuarantineSample(ctx, model.QuarantineSample{
+		ProjectID:     "2",
+		DetectedAt:    queryNow,
+		ExpiresAt:     queryNow.Add(time.Hour),
+		RuleKind:      model.QuarantineRuleKindDistribution,
+		RuleTarget:    "client.fps",
+		Reason:        `metric "client.fps" value 999 exceeds baseline mean 60 * max ratio 3`,
+		RecordCount:   1,
+		EnvelopeBytes: 256,
+		Payload:       json.RawMessage(`{"record_counts":{"trace_metric":1}}`),
+	}, config.DefaultMaxQuarantineBytes, queryNow)
+	require.NoError(t, err)
+
 	return populatedContractFixture{
 		queryBaseURL:         queryBaseURL,
 		queryToken:           queryToken,
@@ -995,7 +1008,7 @@ func TestOpenAPISpecUpToDate(t *testing.T) {
 			}
 		}
 	}
-	assert.Len(t, operationIDs, 59, "expected all 59 Huma Query API operations in api/openapi.yaml")
+	assert.Len(t, operationIDs, 60, "expected all 60 Huma Query API operations in api/openapi.yaml")
 
 	verifyAllRefsResolve(t, parsedDocument, parsedDocument, "$")
 }
@@ -2570,6 +2583,25 @@ func TestOpenAPIContractLiveResponses(t *testing.T) {
 		assertJSONContract(t, "empty", http.MethodDelete, "/v1/issues/{group_id}", emptyBaseURL, "/v1/issues/missing-group", emptyAdminToken, nil, http.StatusNotFound)
 		assertJSONContract(t, "error-401", http.MethodDelete, "/v1/issues/{group_id}", populated.queryBaseURL, "/v1/issues/"+populated.groupID, "", nil, http.StatusUnauthorized)
 		assertJSONContract(t, "error-403", http.MethodDelete, "/v1/issues/{group_id}", populated.queryBaseURL, "/v1/issues/"+populated.groupID, populated.queryToken, nil, http.StatusForbidden)
+	})
+
+	t.Run("GET /v1/quarantine", func(t *testing.T) {
+		populatedBody := assertJSONContract(t, "populated", http.MethodGet, "/v1/quarantine", populated.queryBaseURL, "/v1/quarantine?project=game-client&limit=10", populated.queryToken, nil, http.StatusOK)
+		var populatedResp quarantineListResponse
+		require.NoError(t, json.Unmarshal(populatedBody, &populatedResp))
+		require.Len(t, populatedResp.Samples, 1)
+		assert.Equal(t, "2", populatedResp.Samples[0].ProjectID)
+		assert.Positive(t, populatedResp.UsedBytesByProject["2"])
+
+		emptyBody := assertJSONContract(t, "empty", http.MethodGet, "/v1/quarantine", emptyBaseURL, "/v1/quarantine", emptyToken, nil, http.StatusOK)
+		var emptyResp quarantineListResponse
+		require.NoError(t, json.Unmarshal(emptyBody, &emptyResp))
+		assert.Empty(t, emptyResp.Samples)
+		assert.Empty(t, emptyResp.UsedBytesByProject)
+
+		assertJSONContract(t, "error-400", http.MethodGet, "/v1/quarantine", populated.queryBaseURL, "/v1/quarantine?limit=0", populated.queryToken, nil, http.StatusBadRequest)
+		assertJSONContract(t, "error-401", http.MethodGet, "/v1/quarantine", populated.queryBaseURL, "/v1/quarantine", "", nil, http.StatusUnauthorized)
+		assertJSONContract(t, "error-403", http.MethodGet, "/v1/quarantine", populated.queryBaseURL, "/v1/quarantine", populated.pushOnlyDeviceToken, nil, http.StatusForbidden)
 	})
 
 	t.Run("every documented OpenAPI operation was validated in both populated and empty shapes", func(t *testing.T) {

@@ -235,6 +235,10 @@ func (s *Server) handleIngestEnvelope(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if s.handleAnomalyQuarantine(r.Context(), w, project, decoded, envelopeBytes) {
+		return
+	}
+
 	// Charged on the larger of wire and decompressed size, matching the
 	// reservation. Charging only the decompressed size would let a peer evade
 	// bytes_per_sec entirely: Go's zlib reader stops at the stream checksum

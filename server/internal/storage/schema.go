@@ -216,6 +216,22 @@ CREATE TABLE IF NOT EXISTS project_quota_states (
     project_id TEXT PRIMARY KEY,
     shedding   INTEGER NOT NULL DEFAULT 0
 );
+
+CREATE TABLE IF NOT EXISTS quarantine_samples (
+    id             INTEGER PRIMARY KEY AUTOINCREMENT,
+    project_id     TEXT NOT NULL,
+    detected_ns    INTEGER NOT NULL,
+    expires_ns     INTEGER NOT NULL,
+    rule_kind      TEXT NOT NULL,
+    rule_target    TEXT NOT NULL DEFAULT '',
+    reason         TEXT NOT NULL,
+    record_count   INTEGER NOT NULL DEFAULT 0,
+    envelope_bytes INTEGER NOT NULL DEFAULT 0,
+    size_bytes     INTEGER NOT NULL,
+    payload_json   TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_quarantine_samples_project_detected ON quarantine_samples(project_id, detected_ns DESC, id DESC);
+CREATE INDEX IF NOT EXISTS idx_quarantine_samples_expires ON quarantine_samples(expires_ns);
 `
 
 const partitionSchemaSQL = `

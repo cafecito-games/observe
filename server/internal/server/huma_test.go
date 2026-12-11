@@ -647,6 +647,7 @@ func TestQueryOpenAPIMigratedOperations(t *testing.T) {
 		{method: http.MethodDelete, path: "/v1/events", operationID: "deleteEvents", tag: "Issues"},
 		{method: http.MethodDelete, path: "/v1/traces", operationID: "deleteTraces", tag: "Traces"},
 		{method: http.MethodDelete, path: "/v1/issues/{group_id}", operationID: "deleteIssue", tag: "Issues"},
+		{method: http.MethodGet, path: "/v1/quarantine", operationID: "listQuarantineSamples", tag: "System"},
 	}
 
 	operationForMethod := func(pathItem *huma.PathItem, method string) *huma.Operation {

@@ -476,6 +476,7 @@ type ProjectConfig struct {
 	QueueBudget       ProjectQueueBudgetConfig     `yaml:"queue_budget"`
 	StorageQuota      ProjectStorageQuotaConfig    `yaml:"storage_quota"`
 	MetricContract    *MetricContractConfig        `yaml:"metric_contract"`
+	AnomalyQuarantine *AnomalyQuarantineConfig     `yaml:"anomaly_quarantine"`
 
 	unresolvedUploadKeyEnvs []string
 }
@@ -970,6 +971,7 @@ func (c *Config) applyDefaults(lookupEnv func(string) string) {
 		applyIngestPolicyDefaults(&project.IngestPolicy, lookupEnv)
 		project.applyIsolationDefaults()
 		project.MetricContract.applyDefaults()
+		project.AnomalyQuarantine.applyDefaults()
 	}
 	if !hasSystemSelfTelemetry && !hasReservedProjectCollision {
 		c.Projects = append(c.Projects, SystemSelfTelemetryProject())
@@ -1207,6 +1209,11 @@ func (c *Config) Validate() error {
 		}
 		errs = append(errs, c.validateProjectIsolation(index, *project)...)
 		errs = append(errs, project.MetricContract.validate(fmt.Sprintf("projects[%d] (%s)", index, project.ID), c.Storage.MaxSeriesPerProject)...)
+		if project.System && project.AnomalyQuarantine != nil {
+			errs = append(errs, fmt.Errorf("projects[%d] (%s): anomaly_quarantine is not supported on the reserved system project", index, project.ID))
+		} else {
+			errs = append(errs, project.AnomalyQuarantine.validate(fmt.Sprintf("projects[%d] (%s)", index, project.ID))...)
+		}
 	}
 
 	if c.Storage.MaxDiskBytes < 0 {
