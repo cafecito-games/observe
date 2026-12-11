@@ -295,18 +295,15 @@ func (l *subjectQuotaLimiter) beginRequest(
 	now := l.now()
 
 	var precheckBytes, prechargeBytes int64
-	switch {
-	case contentLength > 0:
+	if contentLength > 0 {
 		precheckBytes = contentLength
 		prechargeBytes = contentLength
-	case contentLength < 0:
-		// For chunked/unknown-length requests, verify at least one byte of
-		// budget is available up front without consuming it so an already-dry
-		// byte bucket refuses immediately with zero body reads.
+	} else {
+		// For chunked/unknown or zero declared lengths (r.ContentLength <= 0),
+		// verify at least one byte of budget is available up front without
+		// consuming it so an already-dry byte bucket refuses immediately before
+		// consuming request tokens or reading the body.
 		precheckBytes = 1
-		prechargeBytes = 0
-	default:
-		precheckBytes = 0
 		prechargeBytes = 0
 	}
 
@@ -319,12 +316,23 @@ func (l *subjectQuotaLimiter) beginRequest(
 	)
 	recordFailure := func(reason string, retry int, isTableFull, isBytes bool) {
 		rejected = true
+		clampedRetry := max(retry, 1)
 		if primaryReason == "" {
 			primaryReason = reason
 			tableFull = isTableFull
 			byteExceeded = isBytes
+			maxRetry = clampedRetry
+			return
 		}
-		maxRetry = max(maxRetry, max(retry, 1))
+		if tableFull {
+			// Preserve the table-full Retry-After ceiling [1, 60] based on
+			// oldest idle expiry even if a secondary tier also failed.
+			if isTableFull {
+				maxRetry = max(maxRetry, clampedRetry)
+			}
+			return
+		}
+		maxRetry = max(maxRetry, clampedRetry)
 	}
 
 	var existingSubject *subjectQuotaEntry[subjectQuotaKey]
@@ -512,11 +520,18 @@ func (l *subjectQuotaLimiter) allowDecoded(
 	)
 	recordFailure := func(reason string, retry int, isTableFull bool, category string) {
 		rejected = true
+		clampedRetry := max(retry, 1)
 		if primaryReason == "" {
 			primaryReason = reason
 			tableFull = isTableFull
+			maxRetry = clampedRetry
+		} else if tableFull {
+			if isTableFull {
+				maxRetry = max(maxRetry, clampedRetry)
+			}
+		} else {
+			maxRetry = max(maxRetry, clampedRetry)
 		}
-		maxRetry = max(maxRetry, max(retry, 1))
 		if category != "" && !slices.Contains(categories, category) {
 			categories = append(categories, category)
 		}

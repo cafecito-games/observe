@@ -543,6 +543,45 @@ func TestSubjectQuotas_DeclaredWireBytesNoDoubleChargeAndChunkedStreamingAbort(t
 		assert.Equal(t, http.StatusTooManyRequests, recDry.Code)
 		assert.Zero(t, dryReader.readCalls.Load(), "chunked request against an already-dry byte bucket must refuse before reading body")
 	})
+
+	t.Run("zero Content-Length checks 1 byte upfront against dry byte bucket without consuming request token", func(t *testing.T) {
+		t.Parallel()
+		payload := buildLogEnvelope("drain-bytes")
+		exactLen := int64(len(payload))
+
+		env := newSignedQuotaTestEnv(t, config.ProjectSubjectQuotasConfig{
+			RequestsPerSec: 1,
+			RequestsBurst:  2,
+			BytesPerSec:    exactLen,
+			BytesBurst:     exactLen,
+		}, config.RateLimitConfig{}, config.ProjectIngressLimitsConfig{})
+
+		tokA := env.mintToken(t, env.issuer, env.key1, "user-a", "sid-a")
+
+		// First request consumes 1 request token (1 left) and the entire byte burst (0 left).
+		assert.Equal(t, http.StatusOK, env.postEnvelope(tokA, payload).Code)
+
+		// ContentLength == 0 against an already-dry byte bucket must refuse immediately
+		// with 429 before reading body and WITHOUT consuming the remaining request token.
+		zeroReader := &countingBodyReader{payload: []byte{}}
+		reqZero := httptest.NewRequest(http.MethodPost, "/api/1/envelope/", zeroReader)
+		reqZero.Header.Set("Authorization", "Bearer "+tokA)
+		reqZero.ContentLength = 0
+		recZero := httptest.NewRecorder()
+		env.handler.ServeHTTP(recZero, reqZero)
+
+		assert.Equal(t, http.StatusTooManyRequests, recZero.Code)
+		assert.Zero(t, zeroReader.readCalls.Load())
+		assert.Equal(t, int64(1), env.server.budget.rejectionCounts()[rejectReasonSubjectQuota])
+
+		// Verify the 2nd request token was NOT consumed by the rejected ContentLength == 0 request.
+		proj := env.server.subjectQuotas.projects["1"]
+		proj.mu.Lock()
+		subEntry := proj.subjects.entries[subjectQuotaKey{issuer: env.issuer, projectID: "1", subject: "user-a"}]
+		require.NotNil(t, subEntry)
+		assert.InDelta(t, 1.0, subEntry.requests.tokens, 0.001, "rejected zero-length request must not consume request tokens")
+		proj.mu.Unlock()
+	})
 }
 
 func TestSubjectQuotas_TableFullFailClosedAndFakeClockIdleExpiry(t *testing.T) {
@@ -673,10 +712,78 @@ func TestSubjectQuotas_TableFullFailClosedAndFakeClockIdleExpiry(t *testing.T) {
 		assert.Equal(t, http.StatusOK, env.postEnvelope(tokS3Fresh, buildLogEnvelope("s3-ok")).Code)
 		assert.Equal(t, 2, env.server.subjectQuotas.sessionTableLen("1"))
 	})
+
+	t.Run("table-full Retry-After stays clamped to 60s even when secondary session byte check also fails", func(t *testing.T) {
+		t.Parallel()
+		env := newSignedQuotaTestEnv(t, config.ProjectSubjectQuotasConfig{
+			RequestsPerSec:     1,
+			MaxSubjects:        1,
+			SessionBytesPerSec: 1,
+			SessionBytesBurst:  120,
+		}, config.RateLimitConfig{}, config.ProjectIngressLimitsConfig{})
+
+		tok1 := env.mintToken(t, env.issuer, env.key1, "sub-1", "sid-1")
+		smallPayload := buildLogEnvelope("ok")
+		require.LessOrEqual(t, len(smallPayload), 120)
+		assert.Equal(t, http.StatusOK, env.postEnvelope(tok1, smallPayload).Code)
+
+		// sub-2 with a 121+ byte body fails BOTH max_subjects table-full (60s) AND
+		// fresh session byte burst (120s). Table-full Retry-After must remain <= 60s.
+		tok2 := env.mintToken(t, env.issuer, env.key1, "sub-2", "sid-2")
+		bigPayload := buildLogEnvelope(strings.Repeat("x", 150))
+		require.Greater(t, len(bigPayload), 120)
+		rec := env.postEnvelope(tok2, bigPayload)
+
+		assert.Equal(t, http.StatusTooManyRequests, rec.Code)
+		assert.Equal(t, "60", rec.Header().Get("Retry-After"))
+		assert.Equal(t, "60::project", rec.Header().Get("X-Sentry-Rate-Limits"))
+		assert.Equal(t, int64(1), env.server.budget.rejectionCounts()[rejectReasonSubjectQuota])
+	})
 }
 
 func TestSubjectQuotas_SharedProjectRateLimitInteraction(t *testing.T) {
 	t.Parallel()
+
+	t.Run("over-quota subject does not drain shared project ingress_limits requests or bytes", func(t *testing.T) {
+		t.Parallel()
+		payload := buildLogEnvelope("ingress-isolation")
+		payloadLen := int64(len(payload))
+
+		env := newSignedQuotaTestEnv(t,
+			config.ProjectSubjectQuotasConfig{
+				RequestsPerSec: 1,
+				RequestsBurst:  1,
+				BytesPerSec:    payloadLen,
+				BytesBurst:     payloadLen,
+			},
+			config.RateLimitConfig{},
+			config.ProjectIngressLimitsConfig{
+				RequestsPerSec: 1,
+				RequestsBurst:  2,
+				BytesPerSec:    payloadLen,
+				BytesBurst:     payloadLen * 2,
+			},
+		)
+
+		tokA := env.mintToken(t, env.issuer, env.key1, "user-a", "sid-a")
+		tokB := env.mintToken(t, env.issuer, env.key1, "user-b", "sid-b")
+
+		// Subject A consumes 1 shared request token and payloadLen shared bytes (1 req & payloadLen left).
+		assert.Equal(t, http.StatusOK, env.postEnvelope(tokA, payload).Code)
+
+		// Subject A repeatedly hammers while over subject quota -> all shed with 429 subject_quota
+		// and must refund shared project ingress_limits tokens so Subject B is never starved.
+		for range 5 {
+			rec := env.postEnvelope(tokA, payload)
+			assert.Equal(t, http.StatusTooManyRequests, rec.Code)
+		}
+		assert.Equal(t, int64(5), env.server.budget.rejectionCounts()[rejectReasonSubjectQuota])
+		assert.Zero(t, env.server.budget.rejectionCounts()[rejectReasonIngressProjectRequests])
+		assert.Zero(t, env.server.budget.rejectionCounts()[rejectReasonIngressProjectBytes])
+
+		// Subject B still ingests freely using the remaining shared project ingress capacity.
+		assert.Equal(t, http.StatusOK, env.postEnvelope(tokB, payload).Code)
+	})
 
 	t.Run("over-quota subject does not drain shared project rate_limits", func(t *testing.T) {
 		t.Parallel()

@@ -271,6 +271,53 @@ projects:
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "built-in system project")
 	})
+
+	t.Run("explicit zero-valued or empty subject_quotas rejected on public and private modes", func(t *testing.T) {
+		t.Parallel()
+		blocks := []struct {
+			name  string
+			block string
+		}{
+			{"zero requests_per_sec", "      requests_per_sec: 0"},
+			{"false require_session", "      require_session: false"},
+			{"empty mapping", "    subject_quotas: {}"},
+			{"explicit null", "    subject_quotas: null"},
+		}
+		for _, tc := range blocks {
+			t.Run("public_"+tc.name, func(t *testing.T) {
+				t.Parallel()
+				quotaYAML := "    subject_quotas:\n" + tc.block + "\n"
+				if strings.HasPrefix(tc.block, "    subject_quotas:") {
+					quotaYAML = tc.block + "\n"
+				}
+				raw := "server:\n  query_token: test-query-token\nprojects:\n  - id: \"1\"\n    slug: web\n    public_keys: [\"pub-key-1\"]\n" + quotaYAML
+				_, err := config.Parse([]byte(raw), func(string) string { return "" })
+				require.Error(t, err)
+				assert.Contains(t, err.Error(), `subject_quotas requires ingest_policy.mode: "signed"`)
+			})
+			t.Run("private_"+tc.name, func(t *testing.T) {
+				t.Parallel()
+				quotaYAML := "    subject_quotas:\n" + tc.block + "\n"
+				if strings.HasPrefix(tc.block, "    subject_quotas:") {
+					quotaYAML = tc.block + "\n"
+				}
+				raw := "server:\n  query_token: test-query-token\nprojects:\n  - id: \"1\"\n    slug: backend\n    ingest_policy:\n      mode: private\n      private_keys: [\"priv-key-1\"]\n" + quotaYAML
+				_, err := config.Parse([]byte(raw), func(string) string { return "" })
+				require.Error(t, err)
+				assert.Contains(t, err.Error(), `subject_quotas requires ingest_policy.mode: "signed"`)
+			})
+		}
+	})
+
+	t.Run("explicit zero-valued subject_quotas accepted on signed mode with no active limiter", func(t *testing.T) {
+		t.Parallel()
+		raw := signedProjectBaseYAML(t, "requests_per_sec: 0\nrequire_session: false\n")
+		cfg, err := config.Parse([]byte(raw), func(string) string { return "" })
+		require.NoError(t, err)
+		policy, err := cfg.BuildSubjectQuotaPolicy()
+		require.NoError(t, err)
+		assert.False(t, policy.Enabled())
+	})
 }
 
 func TestSubjectQuotas_RejectsNegativeValues(t *testing.T) {

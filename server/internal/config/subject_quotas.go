@@ -4,9 +4,13 @@
 package config
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
+	"io"
 	"time"
+
+	"gopkg.in/yaml.v3"
 )
 
 const (
@@ -61,11 +65,136 @@ type ProjectSubjectQuotasConfig struct {
 	MaxSubjects int           `yaml:"max_subjects"`
 	MaxSessions int           `yaml:"max_sessions"`
 	IdleTTL     time.Duration `yaml:"idle_ttl"`
+
+	explicitlyConfigured bool
 }
 
-// HasAnySetting reports whether any field in subject_quotas is set to a non-zero value.
+// UnmarshalYAML decodes a subject_quotas YAML mapping while preserving strict
+// unknown-field rejection and recording that the block was explicitly present
+// even when every configured field is zero or false.
+func (c *ProjectSubjectQuotasConfig) UnmarshalYAML(value *yaml.Node) error {
+	if value == nil {
+		return nil
+	}
+	if value.Kind == yaml.AliasNode && value.Alias != nil {
+		value = value.Alias
+	}
+	if value.Kind == yaml.ScalarNode && value.Tag == "!!null" {
+		*c = ProjectSubjectQuotasConfig{explicitlyConfigured: true}
+		return nil
+	}
+	if value.Kind != yaml.MappingNode || (value.Tag != "" && value.Tag != "!!map") {
+		return errors.New("subject_quotas must be a YAML mapping")
+	}
+	if len(value.Content) == 0 {
+		*c = ProjectSubjectQuotasConfig{explicitlyConfigured: true}
+		return nil
+	}
+
+	encoded, err := yaml.Marshal(value)
+	if err != nil {
+		return err
+	}
+	type rawProjectSubjectQuotasConfig ProjectSubjectQuotasConfig
+	var raw rawProjectSubjectQuotasConfig
+	decoder := yaml.NewDecoder(bytes.NewReader(encoded))
+	decoder.KnownFields(true)
+	if err := decoder.Decode(&raw); err != nil && !errors.Is(err, io.EOF) {
+		return err
+	}
+
+	*c = ProjectSubjectQuotasConfig(raw)
+	c.explicitlyConfigured = true
+	return nil
+}
+
+// markExplicitSubjectQuotasYAML marks projects whose YAML mapping explicitly
+// includes a subject_quotas key (including explicit null, which yaml.v3 skips
+// passing to UnmarshalYAML) so non-signed projects fail closed on any explicit
+// subject_quotas configuration.
+func markExplicitSubjectQuotasYAML(data []byte, cfg *Config) {
+	if cfg == nil {
+		return
+	}
+	var doc yaml.Node
+	if err := yaml.Unmarshal(data, &doc); err != nil || doc.Kind != yaml.DocumentNode || len(doc.Content) == 0 {
+		return
+	}
+	root := derefSubjectQuotaYAMLNode(doc.Content[0])
+	if root == nil || root.Kind != yaml.MappingNode {
+		return
+	}
+	projectsNode := findSubjectQuotaYAMLValue(root, "projects")
+	if projectsNode == nil || projectsNode.Kind != yaml.SequenceNode {
+		return
+	}
+	for index, elem := range projectsNode.Content {
+		if index >= len(cfg.Projects) {
+			break
+		}
+		projNode := derefSubjectQuotaYAMLNode(elem)
+		if projNode == nil || projNode.Kind != yaml.MappingNode {
+			continue
+		}
+		if hasSubjectQuotaYAMLKey(projNode, "subject_quotas") {
+			cfg.Projects[index].SubjectQuotas.explicitlyConfigured = true
+		}
+	}
+}
+
+func derefSubjectQuotaYAMLNode(node *yaml.Node) *yaml.Node {
+	for depth := 0; depth < 16 && node != nil && node.Kind == yaml.AliasNode && node.Alias != nil; depth++ {
+		node = node.Alias
+	}
+	return node
+}
+
+func findSubjectQuotaYAMLValue(mapping *yaml.Node, key string) *yaml.Node {
+	if mapping == nil || mapping.Kind != yaml.MappingNode {
+		return nil
+	}
+	for idx := 0; idx+1 < len(mapping.Content); idx += 2 {
+		k := mapping.Content[idx]
+		if k.Kind == yaml.ScalarNode && k.Value == key {
+			return derefSubjectQuotaYAMLNode(mapping.Content[idx+1])
+		}
+	}
+	return nil
+}
+
+func hasSubjectQuotaYAMLKey(mapping *yaml.Node, key string) bool {
+	if mapping == nil || mapping.Kind != yaml.MappingNode {
+		return false
+	}
+	for idx := 0; idx+1 < len(mapping.Content); idx += 2 {
+		k := mapping.Content[idx]
+		if k.Kind == yaml.ScalarNode && k.Value == key {
+			return true
+		}
+		if k.Kind == yaml.ScalarNode && k.Tag == "!!merge" && k.Value == "<<" {
+			merged := derefSubjectQuotaYAMLNode(mapping.Content[idx+1])
+			if merged == nil {
+				continue
+			}
+			if merged.Kind == yaml.MappingNode && hasSubjectQuotaYAMLKey(merged, key) {
+				return true
+			}
+			if merged.Kind == yaml.SequenceNode {
+				for _, item := range merged.Content {
+					if hasSubjectQuotaYAMLKey(derefSubjectQuotaYAMLNode(item), key) {
+						return true
+					}
+				}
+			}
+		}
+	}
+	return false
+}
+
+// HasAnySetting reports whether subject_quotas was explicitly configured in
+// YAML or has any non-zero field set programmatically.
 func (c ProjectSubjectQuotasConfig) HasAnySetting() bool {
-	return c != (ProjectSubjectQuotasConfig{})
+	return c.explicitlyConfigured || c != (ProjectSubjectQuotasConfig{})
 }
 
 // SubjectPreDecodeConfigured reports whether any per-subject pre-decode budget is enabled.

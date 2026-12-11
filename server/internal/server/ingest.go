@@ -113,6 +113,9 @@ func (s *Server) handleIngestEnvelope(w http.ResponseWriter, r *http.Request) {
 
 	subjectAttempt, subjectDecision := s.subjectQuotas.beginRequest(project.ID, identity, r.ContentLength)
 	if !subjectDecision.allowed {
+		if subjectDecision.authError == nil {
+			ingressAttempt.refundPreDecode()
+		}
 		s.writeSubjectQuotaRejection(w, project.ID, mode, knownContentLength(r.ContentLength), subjectDecision)
 		return
 	}
