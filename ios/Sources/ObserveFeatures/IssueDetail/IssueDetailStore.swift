@@ -19,6 +19,7 @@ public final class IssueDetailStore {
 
     public internal(set) var state: Loadable<IssueDetail> = .idle
     public internal(set) var eventRateSeries: IssueEventRateSeries?
+    public internal(set) var traceCorrelation: IssueDetailTraceCorrelation = .none
     public internal(set) var isRefreshing: Bool = false
     public internal(set) var isMutatingStatus: Bool = false
     public internal(set) var undoBanner: IssueUndoBanner?
@@ -31,6 +32,8 @@ public final class IssueDetailStore {
 
     @ObservationIgnored
     internal let issueService: any IssueService
+    @ObservationIgnored
+    internal let traceService: (any TraceService)?
     @ObservationIgnored
     internal let githubService: (any GitHubIntegrationService)?
     @ObservationIgnored
@@ -59,9 +62,13 @@ public final class IssueDetailStore {
     @ObservationIgnored
     internal var loadGeneration: UInt64 = 0
     @ObservationIgnored
+    internal var traceLoadGeneration: UInt64 = 0
+    @ObservationIgnored
     internal var mutationRevision: UInt64 = 0
     @ObservationIgnored
-    internal var activeLoadTask: Task<Void, Never>?
+    internal var activeLoadTask: Task<Task<Void, Never>?, Never>?
+    @ObservationIgnored
+    internal var activeTraceTask: Task<Void, Never>?
     @ObservationIgnored
     internal var activeMutationTask: Task<SerializedMutationOutcome, Never>?
     @ObservationIgnored
@@ -78,6 +85,7 @@ public final class IssueDetailStore {
         timeRange: TimeRange,
         serverID: String,
         issueService: any IssueService,
+        traceService: (any TraceService)? = nil,
         githubService: (any GitHubIntegrationService)? = nil,
         systemService: (any SystemService)? = nil,
         authSessionPerformer: (any GitHubWebAuthSessionPerforming)? = nil,
@@ -97,6 +105,7 @@ public final class IssueDetailStore {
         self.serverID = serverID
         self.serverURL = serverURL
         self.issueService = issueService
+        self.traceService = traceService
         self.githubService = githubService
         self.systemService = systemService
         self.authSessionPerformer = authSessionPerformer
@@ -112,16 +121,26 @@ public final class IssueDetailStore {
 
         refreshBookmarkState()
     }
+}
 
+extension IssueDetailStore {
     // MARK: - Loading Lifecycle
 
     /// Loads issue details when ``state`` is `.idle` or was interrupted by view disappearance.
     public func loadIfNeeded() async {
         let hasOrphanedLoadingState = state.isLoading && activeLoadTask == nil
-        guard state.isIdle || hasOrphanedLoadingState else {
+        if state.isIdle || hasOrphanedLoadingState {
+            await load()
             return
         }
-        await load()
+        let hasOrphanedTraceLoading = traceCorrelation.isLoading && activeTraceTask == nil
+        if hasOrphanedTraceLoading, let traceID = latestEventTraceID {
+            let traceTask = startTraceCorrelationIfNeeded(
+                traceID: traceID,
+                preserveExistingForSameTrace: false
+            )
+            await traceTask?.value
+        }
     }
 
     /// Fetches `GET /v1/issues/{group_id}` and computes the 24-hour event-rate series.
@@ -129,10 +148,11 @@ public final class IssueDetailStore {
         await runLoad(preserveLoadedState: false)
     }
 
-    /// Invalidates the issue cache and reloads while keeping existing detail content visible.
+    /// Invalidates the issue and trace caches and reloads while keeping existing detail content visible.
     public func refresh() async {
         isRefreshing = true
         await issueService.invalidateCache()
+        await traceService?.invalidateCache()
         await runLoad(preserveLoadedState: state.isLoaded)
         isRefreshing = false
     }
@@ -142,11 +162,12 @@ public final class IssueDetailStore {
         await load()
     }
 
-    /// Cancels any in-flight detail fetch when the screen disappears.
+    /// Cancels any in-flight detail or trace fetch when the screen disappears.
     public func cancelPendingWork() {
         loadGeneration &+= 1
         activeLoadTask?.cancel()
         activeLoadTask = nil
+        cancelTraceCorrelationTask(resetState: false)
         isRefreshing = false
     }
 
@@ -161,6 +182,9 @@ public final class IssueDetailStore {
     private func runLoad(preserveLoadedState: Bool) async {
         activeLoadTask?.cancel()
         activeLoadTask = nil
+        if !preserveLoadedState {
+            cancelTraceCorrelationTask(resetState: true)
+        }
 
         loadGeneration &+= 1
         let generation = loadGeneration
@@ -170,29 +194,50 @@ public final class IssueDetailStore {
             state = .loading
         }
 
+        let task = makeDetailFetchTask(
+            preserveTraceCorrelation: preserveLoadedState,
+            generation: generation,
+            startedMutationRevision: startedMutationRevision
+        )
+        activeLoadTask = task
+        let startedTraceTask = await task.value
+        if generation == loadGeneration {
+            activeLoadTask = nil
+        }
+        if let startedTraceTask {
+            await startedTraceTask.value
+        }
+    }
+
+    private func makeDetailFetchTask(
+        preserveTraceCorrelation: Bool,
+        generation: UInt64,
+        startedMutationRevision: UInt64
+    ) -> Task<Task<Void, Never>?, Never> {
         let targetGroupID = groupID
         let limit = eventLimit
         let service = issueService
         let optionalGitHubService = githubService
 
-        let task = Task { [weak self] in
+        return Task<Task<Void, Never>?, Never> { [weak self] in
             do {
                 let fetched = try await service.fetchIssueDetail(groupID: targetGroupID, eventLimit: limit)
                 guard !Task.isCancelled else {
-                    return
+                    return nil
                 }
-                let fetchedGitHubStatus: ObserveGitHubStatus?
-                if let optionalGitHubService {
-                    fetchedGitHubStatus = try? await optionalGitHubService.fetchGitHubStatus()
-                } else {
-                    fetchedGitHubStatus = nil
-                }
+                let fetchedGitHubStatus =
+                    if let optionalGitHubService {
+                        try? await optionalGitHubService.fetchGitHubStatus()
+                    } else {
+                        nil as ObserveGitHubStatus?
+                    }
                 guard !Task.isCancelled else {
-                    return
+                    return nil
                 }
-                self?.applyLoadedDetail(
+                return self?.applyLoadedDetail(
                     fetched,
                     gitHubStatus: fetchedGitHubStatus,
+                    preserveTraceCorrelation: preserveTraceCorrelation,
                     generation: generation,
                     startedMutationRevision: startedMutationRevision
                 )
@@ -202,24 +247,20 @@ public final class IssueDetailStore {
                     generation: generation,
                     startedMutationRevision: startedMutationRevision
                 )
+                return nil
             }
-        }
-
-        activeLoadTask = task
-        await task.value
-        if generation == loadGeneration {
-            activeLoadTask = nil
         }
     }
 
     private func applyLoadedDetail(
         _ fetched: IssueDetail,
         gitHubStatus: ObserveGitHubStatus?,
+        preserveTraceCorrelation: Bool,
         generation: UInt64,
         startedMutationRevision: UInt64
-    ) {
+    ) -> Task<Void, Never>? {
         guard generation == loadGeneration, startedMutationRevision == mutationRevision else {
-            return
+            return nil
         }
 
         if let gitHubStatus {
@@ -244,6 +285,11 @@ public final class IssueDetailStore {
             calendar: calendar
         )
         refreshBookmarkState()
+
+        return startTraceCorrelationIfNeeded(
+            traceID: latestEventTraceID,
+            preserveExistingForSameTrace: preserveTraceCorrelation
+        )
     }
 
     private func handleLoadFailure(
@@ -258,6 +304,7 @@ public final class IssueDetailStore {
         guard observeError != .cancelled else {
             return
         }
+        cancelTraceCorrelationTask(resetState: true)
         state = .failed(observeError)
         if observeError.requiresReenrollment {
             onReenrollmentRequired?(observeError)
@@ -314,18 +361,18 @@ extension IssueDetailStore {
     // MARK: - Links Out
 
     /// Opens the latest event's trace on the Traces stack carrying this screen's ``timeRange``.
-    /// No-op when the latest event has no trace identifier.
+    /// No-op when the trace has not resolved to any spans or correlated events.
     public func openTrace(using router: AppRouter) {
-        guard let destination = traceLinkDestination else {
+        guard let destination = traceLinkDestination, destination.hasOpenTraceLink else {
             return
         }
         router.openTrace(traceID: destination.traceID, timeRange: destination.timeRange)
     }
 
     /// Opens trace-scoped logs on the Logs stack carrying this screen's ``timeRange``.
-    /// No-op when the latest event has no trace identifier.
+    /// No-op when the trace has not resolved to any correlated logs.
     public func openTraceLogs(using router: AppRouter) {
-        guard let destination = traceLinkDestination else {
+        guard let destination = traceLinkDestination, destination.hasTraceLogsLink else {
             return
         }
         router.openScopedLogs(destination.logScope)

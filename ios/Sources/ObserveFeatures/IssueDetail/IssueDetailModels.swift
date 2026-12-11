@@ -122,13 +122,122 @@ public struct IssueExceptionDisplayModel: Sendable, Hashable, Identifiable {
     }
 }
 
-/// Active drill-down targets derived from the latest event's trace identifier and issue time window.
+/// Counts summarizing the resolved contents of a trace linked from an issue's latest event.
+public struct IssueDetailTraceSummary: Sendable, Hashable {
+    public let traceID: String
+    public let spanCount: Int
+    public let transactionCount: Int
+    public let logCount: Int
+    public let eventCount: Int
+
+    public init(
+        traceID: String,
+        spanCount: Int,
+        transactionCount: Int,
+        logCount: Int,
+        eventCount: Int
+    ) {
+        self.traceID = traceID
+        self.spanCount = spanCount
+        self.transactionCount = transactionCount
+        self.logCount = logCount
+        self.eventCount = eventCount
+    }
+
+    public init(traceID: String, bundle: TraceBundle) {
+        let trimmedRequested = traceID.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedBundle = bundle.traceID.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.traceID = trimmedRequested.isEmpty ? trimmedBundle : trimmedRequested
+        self.spanCount = bundle.allSpans.count
+        self.transactionCount = bundle.transactions.count
+        self.logCount = bundle.logs.count
+        self.eventCount = bundle.events.count
+    }
+
+    /// `true` when the trace holds no transactions/spans, logs, or correlated events.
+    public var isEmpty: Bool {
+        transactionCount == 0 && spanCount == 0 && logCount == 0 && eventCount == 0
+    }
+
+    /// `true` when the trace has at least one span, transaction, or correlated event to open.
+    public var hasTraceContent: Bool {
+        spanCount > 0 || transactionCount > 0 || eventCount > 0
+    }
+
+    /// `true` when the trace has at least one correlated log record.
+    public var hasLogs: Bool {
+        logCount > 0
+    }
+}
+
+/// Resolution status for the latest event's correlated trace (`GET /v1/traces/{trace_id}`).
+public enum IssueDetailTraceCorrelation: Sendable, Hashable {
+    /// No trace correlation is active (unloaded, no trace ID on latest event, or no trace service).
+    case none
+    /// A trace lookup is currently in flight for the latest event's trace identifier.
+    case loading(traceID: String)
+    /// The trace resolved with at least one span/transaction, log, or correlated event.
+    case resolved(IssueDetailTraceSummary)
+    /// The trace was unknown (`404 Not Found`) or contained no spans, logs, or events.
+    case empty(traceID: String)
+    /// The trace lookup failed with a non-404 error; drill-downs stay hidden without failing the screen.
+    case unavailable(traceID: String)
+
+    public var isLoading: Bool {
+        if case .loading = self {
+            return true
+        }
+        return false
+    }
+
+    public var summary: IssueDetailTraceSummary? {
+        if case .resolved(let summary) = self {
+            return summary
+        }
+        return nil
+    }
+
+    public var resolvedTraceID: String? {
+        summary?.traceID
+    }
+}
+
+/// Presentation model for a single trace or trace-scoped log drill-down row.
+public struct IssueDetailTraceLinkRow: Sendable, Hashable {
+    public let title: String
+    public let subtitle: String
+
+    public init(title: String, subtitle: String) {
+        self.title = title
+        self.subtitle = subtitle
+    }
+}
+
+/// Active drill-down targets derived from the latest event's resolved trace correlation and issue time window.
 public struct IssueDetailTraceLinks: Sendable, Hashable {
     public let traceID: String
     public let timeRange: TimeRange
     public let logScope: LogScope
+    public let summary: IssueDetailTraceSummary
+    public let openTraceRow: IssueDetailTraceLinkRow?
+    public let traceLogsRow: IssueDetailTraceLinkRow?
 
-    public init(traceID: String, timeRange: TimeRange, groupID: String) {
+    public var hasOpenTraceLink: Bool {
+        openTraceRow != nil
+    }
+
+    public var hasTraceLogsLink: Bool {
+        traceLogsRow != nil
+    }
+
+    public init(
+        traceID: String,
+        timeRange: TimeRange,
+        groupID: String,
+        summary: IssueDetailTraceSummary,
+        openTraceRow: IssueDetailTraceLinkRow?,
+        traceLogsRow: IssueDetailTraceLinkRow?
+    ) {
         self.traceID = traceID
         self.timeRange = timeRange
         self.logScope = LogScope(
@@ -136,5 +245,8 @@ public struct IssueDetailTraceLinks: Sendable, Hashable {
             traceID: traceID,
             issueGroupID: groupID
         )
+        self.summary = summary
+        self.openTraceRow = openTraceRow
+        self.traceLogsRow = traceLogsRow
     }
 }

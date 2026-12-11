@@ -29,6 +29,7 @@ public struct IssueDetailView: View {
                 timeRange: timeRange,
                 serverID: context.activeServer.id,
                 issueService: context.services.issues,
+                traceService: context.services.traces,
                 githubService: context.services.github,
                 systemService: context.services.system,
                 authSessionPerformer: context.shellStore.gitHubWebAuthSessionPerformer,
