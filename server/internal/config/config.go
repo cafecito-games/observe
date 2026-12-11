@@ -1153,7 +1153,7 @@ func (c *Config) Validate() error {
 				uploadKeys,
 			)...)
 		}
-		errs = append(errs, c.validateProjectIsolation(index, project)...)
+		errs = append(errs, c.validateProjectIsolation(index, *project)...)
 	}
 
 	if c.Storage.MaxDiskBytes < 0 {
