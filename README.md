@@ -236,7 +236,10 @@ ingest endpoint can replace without touching the SDK's public API.
 
 Hardening comes standard: browser CORS preflight with per-project allowed origins, `?sentry_key=`
 auth, `gzip`/`deflate` with zip-bomb caps, per-project rate limits (`429` +
-`X-Sentry-Rate-Limits`), and IP scrubbing with `strip_ip: true`.
+`X-Sentry-Rate-Limits`), and IP scrubbing with `strip_ip: true`. For deployment topologies,
+upstream DDoS and origin protection, trusted-workload separation, budget sizing, and incident
+shedding/recovery runbooks (including what is supported today vs. planned under `#356`), see
+[`docs/public-ingress.md`](docs/public-ingress.md).
 
 ## Storage
 
@@ -666,6 +669,7 @@ runtime.
 - [SPEC.md](SPEC.md) — full architecture, protocol compatibility, storage schema, query API, alerting, and deployment specification.
 - [docs/scout.md](docs/scout.md) — `observe-scout` operator reference (installation, full config defaults, `host.scout.*` series, alerts, contracts, and troubleshooting).
 - [docs/alerts.md](docs/alerts.md) — alert rule submission guide for operators (named destinations, admin token, startup checks) and rule authors (`alerts.yaml`, pruning, CI).
+- [docs/public-ingress.md](docs/public-ingress.md) — protected public ingress, trusted telemetry separation, budget sizing, validated anonymous deployment config, and incident shedding/recovery guide.
 - [sdk/go/README.md](sdk/go/README.md) — first-party Go producer SDK documentation.
 - [scout/README.md](scout/README.md) — `observe-scout` Go module and package overview.
 
