@@ -7,6 +7,18 @@ import ObserveKit
 extension IssueStore {
     // MARK: - Filters & Debounced Search
 
+    /// Switches the active project scope (`nil` clears the project filter) and reloads.
+    public func selectProject(_ project: String?) async {
+        let trimmed = project?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let normalized = (trimmed?.isEmpty == false) ? trimmed : nil
+        guard query.normalizedProject != normalized || state.isIdle || state.isFailed else {
+            return
+        }
+        query.project = normalized
+        knownServices = query.normalizedService.map { [$0] } ?? []
+        await loadIssues()
+    }
+
     /// Switches the status segmented control (`unresolved`, `resolved`, `ignored`) and reloads.
     public func selectStatus(_ status: IssueStatus) async {
         guard query.status != status || state.isIdle || state.isFailed else {
@@ -191,6 +203,7 @@ extension IssueStore {
                 }
                 applyFetchedPage(
                     rawIssues: rawIssues,
+                    evaluatedPage: page,
                     query: currentQuery,
                     hasMoreOverride: page.hasMore && madeProgress,
                     advanceOffset: isPagination || currentQuery.offset != initialQuery.offset
