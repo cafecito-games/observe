@@ -29,6 +29,7 @@ var knownRejectionReasons = map[string]struct{}{
 	rejectReasonDiskBudget:              {},
 	rejectReasonDecodeFailed:            {},
 	rejectReasonUnauthorized:            {},
+	rejectReasonIngestPolicyForbidden:   {},
 	rejectReasonUnknownProject:          {},
 	rejectReasonIngressInstanceRequests: {},
 	rejectReasonIngressInstanceBytes:    {},

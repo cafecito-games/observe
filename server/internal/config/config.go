@@ -465,6 +465,7 @@ type ProjectConfig struct {
 	AllowedOrigins []string                   `yaml:"allowed_origins"`
 	RateLimits     RateLimitConfig            `yaml:"rate_limits"`
 	IngressLimits  ProjectIngressLimitsConfig `yaml:"ingress_limits"`
+	IngestPolicy   IngestPolicyConfig         `yaml:"ingest_policy"`
 
 	unresolvedUploadKeyEnvs []string
 }
@@ -923,6 +924,7 @@ func (c *Config) applyDefaults(lookupEnv func(string) string) {
 			}
 		}
 		project.UploadKeys = normalizedUploadKeys
+		applyIngestPolicyDefaults(&project.IngestPolicy, lookupEnv)
 	}
 	if !hasSystemSelfTelemetry && !hasReservedProjectCollision {
 		c.Projects = append(c.Projects, SystemSelfTelemetryProject())
@@ -1071,12 +1073,17 @@ func (c *Config) Validate() error {
 	seenIDs := make(map[string]struct{}, len(c.Projects))
 	seenSlugs := make(map[string]struct{}, len(c.Projects))
 	publicKeys := make(map[string]struct{})
+	uploadKeys := make(map[string]struct{})
 	for _, project := range c.Projects {
 		for _, key := range project.PublicKeys {
 			publicKeys[key] = struct{}{}
 		}
+		for _, key := range project.UploadKeys {
+			uploadKeys[key] = struct{}{}
+		}
 	}
-	for index, project := range c.Projects {
+	for index := range c.Projects {
+		project := &c.Projects[index]
 		trimmedID := strings.TrimSpace(project.ID)
 		if trimmedID == "" {
 			errs = append(errs, fmt.Errorf("projects[%d]: id is required", index))
@@ -1100,7 +1107,7 @@ func (c *Config) Validate() error {
 		}
 		seenSlugs[project.Slug] = struct{}{}
 
-		if !project.System && len(project.PublicKeys) == 0 {
+		if !project.System && project.EffectiveIngestMode() == IngestPolicyModePublic && len(project.PublicKeys) == 0 {
 			var envNames []string
 			for _, envName := range project.PublicKeysEnv {
 				if trimmed := strings.TrimSpace(envName); trimmed != "" {
@@ -1132,6 +1139,17 @@ func (c *Config) Validate() error {
 			if _, exists := publicKeys[key]; exists {
 				errs = append(errs, fmt.Errorf("projects[%d] (%s): upload key must not equal any projects[].public_keys value", index, project.ID))
 			}
+		}
+
+		if !project.System {
+			errs = append(errs, ValidateIngestPolicy(
+				fmt.Sprintf("projects[%d] (%s)", index, project.ID),
+				&project.IngestPolicy,
+				queryToken,
+				adminToken,
+				publicKeys,
+				uploadKeys,
+			)...)
 		}
 	}
 

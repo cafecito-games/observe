@@ -169,10 +169,30 @@ projects:
   - id: "1"
     slug: game-server
     public_keys_env: [OBSERVE_KEY_GAME_SERVER]
+    # Optional per-project ingest authentication policy (see docs/ingest-auth.md).
+    # Omitting ingest_policy defaults to "public" (legacy Sentry DSN keys).
+    # Use "private" for trusted backend services on a private network with keys
+    # strictly distinct from query_token, admin_token, public_keys, and upload_keys:
+    # ingest_policy:
+    #   mode: private
+    #   private_keys_env: [OBSERVE_PRIVATE_INGEST_KEY_GAME_SERVER]
     strip_ip: true
   - id: "2"
     slug: game-client
     public_keys_env: [OBSERVE_KEY_GAME_CLIENT]
+    # Use "signed" to require short-lived Ed25519 JWS credentials
+    # (Authorization: Bearer <token>, typ: observe-ingest+jwt) with no DSN fallback.
+    # public_keys becomes optional once mode is "signed" or "private":
+    # ingest_policy:
+    #   mode: signed
+    #   audience: observe-ingest
+    #   max_token_ttl: 15m
+    #   clock_skew: 30s
+    #   issuers:
+    #     - id: auth.example.com
+    #       keys:
+    #         - kid: 2026-q4
+    #           public_key_env: OBSERVE_ISSUER_KEY_2026_Q4
     # Optional CI credential for debug-file publication only. It can upload a
     # symcache and issue/confirm the original-file presigned PUT for this
     # project, but cannot read telemetry or use any other write API. Repeat the
