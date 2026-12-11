@@ -42,7 +42,7 @@ func buildTestEnvelope(eventID string, items ...testEnvelopeItem) []byte {
 	return buf.Bytes()
 }
 
-func postProjectEnvelope(handler http.Handler, projectRef, key string, body []byte) *httptest.ResponseRecorder {
+func postCategoryTestEnvelope(handler http.Handler, projectRef, key string, body []byte) *httptest.ResponseRecorder {
 	req := httptest.NewRequest(http.MethodPost, "/api/"+projectRef+"/envelope/?sentry_key="+key, bytes.NewReader(body))
 	rec := httptest.NewRecorder()
 	handler.ServeHTTP(rec, req)
@@ -144,17 +144,17 @@ func TestIngestCategoryPolicyMetricsOnlyAndMixedBatches(t *testing.T) {
 	}
 
 	// Mixed metric + log batch is rejected atomically; neither metric nor log is stored.
-	rec := postProjectEnvelope(handler, "1", "key-client", buildTestEnvelope("mix-1", metricItem, logItem))
+	rec := postCategoryTestEnvelope(handler, "1", "key-client", buildTestEnvelope("mix-1", metricItem, logItem))
 	assertForbiddenCategoryResponse(t, rec)
 	assert.Zero(t, srv.budget.inflightBytes())
 
 	// Mixed metric + attachment batch is rejected atomically; zero attachment files created.
-	rec = postProjectEnvelope(handler, "1", "key-client", buildTestEnvelope("mix-2", metricItem, attachmentItem))
+	rec = postCategoryTestEnvelope(handler, "1", "key-client", buildTestEnvelope("mix-2", metricItem, attachmentItem))
 	assertForbiddenCategoryResponse(t, rec)
 	assert.Zero(t, srv.budget.inflightBytes())
 
 	// Unknown item type is rejected with 403 under active policy.
-	rec = postProjectEnvelope(handler, "1", "key-client", buildTestEnvelope("unk-1", testEnvelopeItem{
+	rec = postCategoryTestEnvelope(handler, "1", "key-client", buildTestEnvelope("unk-1", testEnvelopeItem{
 		header:  map[string]any{"type": "replay_recording"},
 		payload: []byte(`{}`),
 	}))
@@ -162,7 +162,7 @@ func TestIngestCategoryPolicyMetricsOnlyAndMixedBatches(t *testing.T) {
 	assert.Zero(t, srv.budget.inflightBytes())
 
 	// Retry of the same disallowed request is re-evaluated statelessly with single accounting.
-	rec = postProjectEnvelope(handler, "1", "key-client", buildTestEnvelope("mix-1", metricItem, logItem))
+	rec = postCategoryTestEnvelope(handler, "1", "key-client", buildTestEnvelope("mix-1", metricItem, logItem))
 	assertForbiddenCategoryResponse(t, rec)
 	assert.Zero(t, srv.budget.inflightBytes())
 
@@ -176,10 +176,10 @@ func TestIngestCategoryPolicyMetricsOnlyAndMixedBatches(t *testing.T) {
 	assert.Equal(t, int64(4), store.EnvelopesRejected())
 
 	// Allowed metrics-only envelope succeeds by both project ID and project slug.
-	rec = postProjectEnvelope(handler, "1", "key-client", buildTestEnvelope("ok-1", metricItem))
+	rec = postCategoryTestEnvelope(handler, "1", "key-client", buildTestEnvelope("ok-1", metricItem))
 	assert.Equal(t, http.StatusOK, rec.Code)
 
-	rec = postProjectEnvelope(handler, "public-client", "key-client", buildTestEnvelope("ok-2", metricItem))
+	rec = postCategoryTestEnvelope(handler, "public-client", "key-client", buildTestEnvelope("ok-2", metricItem))
 	assert.Equal(t, http.StatusOK, rec.Code)
 
 	flushServerAndStore(t, srv, store)
@@ -213,7 +213,7 @@ func TestIngestCategoryPolicyExplicitEmptyDeniesAll(t *testing.T) {
 
 	// Empty (0-item) envelope is rejected with 403 under explicit [].
 	zeroItemEnv := []byte(`{"event_id":"00000000000000000000000000000001"}` + "\n")
-	rec := postProjectEnvelope(handler, "1", "key-empty", zeroItemEnv)
+	rec := postCategoryTestEnvelope(handler, "1", "key-empty", zeroItemEnv)
 	assertForbiddenCategoryResponse(t, rec)
 	assert.Zero(t, srv.budget.inflightBytes())
 
@@ -222,7 +222,7 @@ func TestIngestCategoryPolicyExplicitEmptyDeniesAll(t *testing.T) {
 		header:  map[string]any{"type": "trace_metric"},
 		payload: []byte(`{"items":[{"name":"client.fps","type":"gauge","value":60}]}`),
 	})
-	rec = postProjectEnvelope(handler, "1", "key-empty", metricEnv)
+	rec = postCategoryTestEnvelope(handler, "1", "key-empty", metricEnv)
 	assertForbiddenCategoryResponse(t, rec)
 	assert.Zero(t, srv.budget.inflightBytes())
 
@@ -273,12 +273,12 @@ func TestIngestCategoryPolicyDependentAttachmentsAndCleanup(t *testing.T) {
 	}
 
 	// Project 1 allows event but NOT attachment -> whole envelope refused, zero files on disk.
-	rec := postProjectEnvelope(handler, "1", "key-1", buildTestEnvelope("11111111111111111111111111111111", eventItem, attachmentItem))
+	rec := postCategoryTestEnvelope(handler, "1", "key-1", buildTestEnvelope("11111111111111111111111111111111", eventItem, attachmentItem))
 	assertForbiddenCategoryResponse(t, rec)
 	assert.Zero(t, srv.budget.inflightBytes())
 
 	// Project 2 allows attachment but NOT event -> attachment-first mixed batch refused, zero files on disk.
-	rec = postProjectEnvelope(handler, "2", "key-2", buildTestEnvelope("22222222222222222222222222222222", attachmentItem, eventItem))
+	rec = postCategoryTestEnvelope(handler, "2", "key-2", buildTestEnvelope("22222222222222222222222222222222", attachmentItem, eventItem))
 	assertForbiddenCategoryResponse(t, rec)
 	assert.Zero(t, srv.budget.inflightBytes())
 
@@ -288,7 +288,7 @@ func TestIngestCategoryPolicyDependentAttachmentsAndCleanup(t *testing.T) {
 	assert.Zero(t, countAttachmentFiles(t, cfg.Storage.DataDir))
 
 	// Project 3 explicitly allows both event and attachment -> persisted cleanly.
-	rec = postProjectEnvelope(handler, "3", "key-3", buildTestEnvelope("33333333333333333333333333333333", eventItem, attachmentItem))
+	rec = postCategoryTestEnvelope(handler, "3", "key-3", buildTestEnvelope("33333333333333333333333333333333", eventItem, attachmentItem))
 	assert.Equal(t, http.StatusOK, rec.Code)
 
 	flushServerAndStore(t, srv, store)
@@ -344,18 +344,18 @@ func TestIngestCategoryPolicyAliasesAndLegacyUnconfigured(t *testing.T) {
 	}
 
 	// Feedback-only accepts all three feedback wire shapes.
-	rec := postProjectEnvelope(handler, "1", "key-fb", buildTestEnvelope("fb00", feedbackItem, userReportItem, feedbackInEventItem))
+	rec := postCategoryTestEnvelope(handler, "1", "key-fb", buildTestEnvelope("fb00", feedbackItem, userReportItem, feedbackInEventItem))
 	assert.Equal(t, http.StatusOK, rec.Code)
 	flushServerAndStore(t, srv, store)
 	assert.Zero(t, srv.budget.inflightBytes())
 
 	// Feedback-only rejects a regular error event with 403.
-	rec = postProjectEnvelope(handler, "1", "key-fb", buildTestEnvelope("ev01", errorEventItem))
+	rec = postCategoryTestEnvelope(handler, "1", "key-fb", buildTestEnvelope("ev01", errorEventItem))
 	assertForbiddenCategoryResponse(t, rec)
 	assert.Zero(t, srv.budget.inflightBytes())
 
 	// Feedback-only fails closed with 400 (decode_failed) on malformed/non-object event JSON.
-	rec = postProjectEnvelope(handler, "1", "key-fb", buildTestEnvelope("bad-json", testEnvelopeItem{
+	rec = postCategoryTestEnvelope(handler, "1", "key-fb", buildTestEnvelope("bad-json", testEnvelopeItem{
 		header:  map[string]any{"type": "event"},
 		payload: []byte(`not-json`),
 	}))
@@ -364,14 +364,14 @@ func TestIngestCategoryPolicyAliasesAndLegacyUnconfigured(t *testing.T) {
 	assert.Zero(t, srv.budget.inflightBytes())
 
 	// Event-only accepts regular error events.
-	rec = postProjectEnvelope(handler, "2", "key-ev", buildTestEnvelope("ev01", errorEventItem))
+	rec = postCategoryTestEnvelope(handler, "2", "key-ev", buildTestEnvelope("ev01", errorEventItem))
 	assert.Equal(t, http.StatusOK, rec.Code)
 	flushServerAndStore(t, srv, store)
 	assert.Zero(t, srv.budget.inflightBytes())
 
 	// Event-only rejects user_report, feedback, and feedback-typed event (including mixed).
 	for _, item := range []testEnvelopeItem{feedbackItem, userReportItem, feedbackInEventItem} {
-		rec = postProjectEnvelope(handler, "2", "key-ev", buildTestEnvelope("deny-fb", errorEventItem, item))
+		rec = postCategoryTestEnvelope(handler, "2", "key-ev", buildTestEnvelope("deny-fb", errorEventItem, item))
 		assertForbiddenCategoryResponse(t, rec)
 		assert.Zero(t, srv.budget.inflightBytes())
 	}
@@ -381,7 +381,7 @@ func TestIngestCategoryPolicyAliasesAndLegacyUnconfigured(t *testing.T) {
 		header:  map[string]any{"type": "replay_recording"},
 		payload: []byte(`{}`),
 	})
-	rec = postProjectEnvelope(handler, "3", "key-legacy", legacyEnv)
+	rec = postCategoryTestEnvelope(handler, "3", "key-legacy", legacyEnv)
 	assert.Equal(t, http.StatusOK, rec.Code)
 
 	flushServerAndStore(t, srv, store)
