@@ -178,6 +178,9 @@ func (s *Store) ResymbolicateEvents(
 			if writeErr := s.applyResymbolicateUpdates(ctx, day, updates); writeErr != nil {
 				return result, writeErr
 			}
+			if reconcileErr := s.reconcilePartitionDayWithBarrier(ctx, day); reconcileErr != nil {
+				return result, reconcileErr
+			}
 		}
 	}
 

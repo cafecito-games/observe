@@ -84,6 +84,10 @@ type ingestRequest struct {
 	// gate; the writer releases exactly this many bytes once it has folded the
 	// envelope into a write batch.
 	approxBytes int64
+
+	// onComplete, when non-nil, is invoked once the writer has attempted to
+	// persist this envelope (on commit, failure, or shutdown drain).
+	onComplete func()
 }
 
 type flushRequest struct {
@@ -232,6 +236,8 @@ type Store struct {
 	archiveSyncOK     atomic.Int64
 	archiveSyncFailed atomic.Int64
 	retentionPruned   *selfmetrics.LabeledCounter
+
+	projectUsage *projectUsageTracker
 }
 
 type sdkDiscardKey struct {
@@ -352,6 +358,7 @@ func Open(cfg config.StorageConfig, projects []config.ProjectConfig) (*Store, er
 		sdkDiscards:         make(map[sdkDiscardKey]int64),
 		sealDurationMs:      selfmetrics.NewDistribution(nil),
 		retentionPruned:     selfmetrics.NewLabeledCounter(),
+		projectUsage:        newProjectUsageTracker(),
 	}
 	for _, project := range projects {
 		store.projectByID[project.ID] = project
@@ -365,6 +372,11 @@ func Open(cfg config.StorageConfig, projects []config.ProjectConfig) (*Store, er
 		_ = metaWriteDB.Close()
 		return nil, fmt.Errorf("preload metric_series cache: %w", err)
 	}
+
+	// Rebuild per-project retained byte totals across existing partitions before
+	// writerLoop starts. Failures mark accounting unavailable (fail closed for
+	// quota-enforced projects) rather than preventing store startup.
+	_ = store.initProjectUsage(context.Background())
 
 	go store.writerLoop()
 	return store, nil
@@ -425,6 +437,7 @@ func OpenArchive(path string) (*Store, error) {
 		projectBySlug: make(map[string]config.ProjectConfig),
 		readDBs:       map[string]*readPartitionHandle{day: handle},
 		subscribers:   make(map[int64]chan model.LogRecord),
+		projectUsage:  newProjectUsageTracker(),
 	}
 	return store, nil
 }

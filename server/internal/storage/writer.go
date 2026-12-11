@@ -79,6 +79,23 @@ func decompressPayload(compressed []byte) ([]byte, error) {
 	return decoder.DecodeAll(compressed, nil)
 }
 
+type envelopeCompletion struct {
+	remaining int
+	fn        func()
+}
+
+func (c *envelopeCompletion) done() {
+	if c == nil || c.fn == nil {
+		return
+	}
+	c.remaining--
+	if c.remaining <= 0 {
+		fn := c.fn
+		c.fn = nil
+		fn()
+	}
+}
+
 type writeBatch struct {
 	logs         []model.LogRecord
 	events       []model.EventRecord
@@ -93,6 +110,19 @@ type writeBatch struct {
 	// when folding returns: releasing early lets the queue admit more work
 	// while the batch still owns every byte of the last.
 	retainedBytes int64
+
+	completions []*envelopeCompletion
+}
+
+// completeAll notifies every envelope completion attached to this batch and
+// clears the slice. Called after flushWriteBatch completes (on commit or error)
+// so reservations never leak on failed writes.
+func (b *writeBatch) completeAll() {
+	for index, comp := range b.completions {
+		comp.done()
+		b.completions[index] = nil
+	}
+	b.completions = b.completions[:0]
 }
 
 // takeRetainedBytes returns the accumulated gate charge and clears it, so the
@@ -119,7 +149,19 @@ func (b *writeBatch) reset() {
 // Ingest enqueues a decoded Sentry envelope for asynchronous batched persistence
 // and immediately fans out any log records to live tail subscribers.
 func (s *Store) Ingest(ctx context.Context, env *model.DecodedEnvelope) error {
+	return s.IngestWithCallback(ctx, env, nil)
+}
+
+// IngestWithCallback enqueues a decoded Sentry envelope for asynchronous
+// batched persistence and invokes onComplete once the storage writer has
+// finished attempting to persist it (on commit, write error, or shutdown drain).
+// When IngestWithCallback returns a non-nil error, onComplete is not invoked
+// and remains the caller's responsibility.
+func (s *Store) IngestWithCallback(ctx context.Context, env *model.DecodedEnvelope, onComplete func()) error {
 	if env == nil {
+		if onComplete != nil {
+			onComplete()
+		}
 		return nil
 	}
 	if s.readOnly || s.closed.Load() {
@@ -171,7 +213,7 @@ func (s *Store) Ingest(ctx context.Context, env *model.DecodedEnvelope) error {
 	}
 
 	select {
-	case s.ingestCh <- ingestRequest{envelope: normalized, approxBytes: approxBytes}:
+	case s.ingestCh <- ingestRequest{envelope: normalized, approxBytes: approxBytes, onComplete: onComplete}:
 		if !normalized.SelfTelemetry {
 			s.envelopesAccepted.Add(1)
 		}
@@ -254,6 +296,7 @@ func (s *Store) writerLoop() {
 
 	batch := &writeBatch{}
 	accumulators := make(map[metricBucketKey]*metricAccumulator)
+	var metricCompletions []*envelopeCompletion
 
 	batchTicker := time.NewTicker(s.cfg.FlushInterval)
 	defer batchTicker.Stop()
@@ -267,14 +310,24 @@ func (s *Store) writerLoop() {
 	checkpointTicker := time.NewTicker(writeAheadCheckpointPeriod)
 	defer checkpointTicker.Stop()
 
-	// flushBatch releases the gate charge the batch was holding. It is called
-	// in place of flushWriteBatch everywhere in this loop so that no exit path,
-	// including shutdown, can drop the charge: flushWriteBatch always resets the
-	// batch, and when it returns early because the batch is empty there is
-	// nothing retained to account for either way.
+	// flushBatch releases the gate charge and per-project isolation
+	// reservations held by the batch. It is called in place of flushWriteBatch
+	// everywhere in this loop so that no exit path, including failed writes or
+	// shutdown, can leak a reservation.
 	flushBatch := func() error {
 		err := s.flushWriteBatch(batch)
 		s.ingestGate.release(batch.takeRetainedBytes())
+		batch.completeAll()
+		return err
+	}
+
+	flushMetrics := func() error {
+		err := s.flushMetricAccumulators(accumulators)
+		for index, comp := range metricCompletions {
+			comp.done()
+			metricCompletions[index] = nil
+		}
+		metricCompletions = metricCompletions[:0]
 		return err
 	}
 
@@ -283,10 +336,30 @@ func (s *Store) writerLoop() {
 			// Nothing was folded, so nothing is retained and the charge is
 			// released immediately rather than waiting for a flush.
 			s.ingestGate.release(req.approxBytes)
+			if req.onComplete != nil {
+				req.onComplete()
+			}
 			return
 		}
-		s.foldEnvelope(req.envelope, batch, accumulators)
+		batchItemsBefore := batch.itemCount()
+		metricsAdded := s.foldEnvelope(req.envelope, batch, accumulators)
 		batch.retainedBytes += req.approxBytes
+
+		if req.onComplete != nil {
+			batchAdded := batch.itemCount() > batchItemsBefore
+			switch {
+			case batchAdded && metricsAdded:
+				comp := &envelopeCompletion{remaining: 2, fn: req.onComplete}
+				batch.completions = append(batch.completions, comp)
+				metricCompletions = append(metricCompletions, comp)
+			case batchAdded:
+				batch.completions = append(batch.completions, &envelopeCompletion{remaining: 1, fn: req.onComplete})
+			case metricsAdded:
+				metricCompletions = append(metricCompletions, &envelopeCompletion{remaining: 1, fn: req.onComplete})
+			default:
+				req.onComplete()
+			}
+		}
 	}
 
 	drainQueued := func() {
@@ -309,13 +382,13 @@ func (s *Store) writerLoop() {
 			}
 
 		case <-batchTicker.C:
-			if batch.itemCount() > 0 || batch.retainedBytes > 0 {
+			if batch.itemCount() > 0 || batch.retainedBytes > 0 || len(batch.completions) > 0 {
 				_ = flushBatch()
 			}
 
 		case <-metricTicker.C:
-			if len(accumulators) > 0 {
-				_ = s.flushMetricAccumulators(accumulators)
+			if len(accumulators) > 0 || len(metricCompletions) > 0 {
+				_ = flushMetrics()
 			}
 
 		case <-checkpointTicker.C:
@@ -324,13 +397,13 @@ func (s *Store) writerLoop() {
 		case req := <-s.flushCh:
 			drainQueued()
 			errBatch := flushBatch()
-			errMetrics := s.flushMetricAccumulators(accumulators)
+			errMetrics := flushMetrics()
 			req.done <- errors.Join(errBatch, errMetrics)
 
 		case req := <-s.writerBarrierCh:
 			drainQueued()
 			errBatch := flushBatch()
-			errMetrics := s.flushMetricAccumulators(accumulators)
+			errMetrics := flushMetrics()
 			if flushErr := errors.Join(errBatch, errMetrics); flushErr != nil {
 				req.done <- flushErr
 			} else {
@@ -340,14 +413,15 @@ func (s *Store) writerLoop() {
 		case <-s.stopCh:
 			drainQueued()
 			_ = flushBatch()
-			_ = s.flushMetricAccumulators(accumulators)
+			_ = flushMetrics()
 			return
 		}
 	}
 }
 
-func (s *Store) foldEnvelope(env *model.DecodedEnvelope, batch *writeBatch, accumulators map[metricBucketKey]*metricAccumulator) {
+func (s *Store) foldEnvelope(env *model.DecodedEnvelope, batch *writeBatch, accumulators map[metricBucketKey]*metricAccumulator) bool {
 	defaultTS := fallbackTimestamp(env.SentAt)
+	metricsAdded := false
 
 	if env.UnknownItems > 0 {
 		s.unknownItems.Add(int64(env.UnknownItems))
@@ -426,6 +500,7 @@ func (s *Store) foldEnvelope(env *model.DecodedEnvelope, batch *writeBatch, accu
 				acc.sketch.Add(sample.Value)
 			}
 		}
+		metricsAdded = true
 		if !env.SelfTelemetry {
 			s.metricsIngested.Add(1)
 		}
@@ -508,6 +583,7 @@ func (s *Store) foldEnvelope(env *model.DecodedEnvelope, batch *writeBatch, accu
 		}
 		batch.sessions = append(batch.sessions, session)
 	}
+	return metricsAdded
 }
 
 func (s *Store) resolveOrCreateSeries(sample model.MetricSample) (int64, bool, error) {
@@ -726,6 +802,7 @@ func (s *Store) flushMetricAccumulators(accumulators map[metricBucketKey]*metric
 		}
 
 		var dayErr error
+		dayDeltas := make(map[string]int64)
 		for _, item := range buckets {
 			mergedCount := item.acc.count
 			mergedSum := item.acc.sum
@@ -745,7 +822,9 @@ func (s *Store) flushMetricAccumulators(accumulators map[metricBucketKey]*metric
 			scanErr := selectStmt.QueryRow(item.key.seriesID, item.key.bucketTS).Scan(
 				&existingCount, &existingSum, &existingMin, &existingMax, &existingLast, &existingBlob,
 			)
+			rowExisted := false
 			if scanErr == nil {
+				rowExisted = true
 				mergedCount += existingCount
 				mergedSum += existingSum
 				if existingMin < mergedMin {
@@ -770,7 +849,10 @@ func (s *Store) flushMetricAccumulators(accumulators map[metricBucketKey]*metric
 				break
 			}
 
-			var sketchBlob any
+			var (
+				sketchBlob   any
+				newSketchLen int64
+			)
 			if mergedSketch != nil && mergedSketch.Count() > 0 {
 				encoded, marshalErr := mergedSketch.MarshalBinary()
 				if marshalErr != nil {
@@ -778,6 +860,7 @@ func (s *Store) flushMetricAccumulators(accumulators map[metricBucketKey]*metric
 					break
 				}
 				sketchBlob = encoded
+				newSketchLen = int64(len(encoded))
 			}
 
 			if _, execErr := upsertStmt.Exec(
@@ -786,6 +869,14 @@ func (s *Store) flushMetricAccumulators(accumulators map[metricBucketKey]*metric
 			); execErr != nil {
 				dayErr = execErr
 				break
+			}
+
+			if projectID, ok := s.seriesProjectID(item.key.seriesID); ok && projectID != "" {
+				if rowExisted {
+					dayDeltas[projectID] += newSketchLen - int64(len(existingBlob))
+				} else {
+					dayDeltas[projectID] += metricBucketRowFixedBytes + newSketchLen
+				}
 			}
 		}
 
@@ -800,6 +891,7 @@ func (s *Store) flushMetricAccumulators(accumulators map[metricBucketKey]*metric
 			errs = append(errs, fmt.Errorf("commit metrics for %q: %w", day, err))
 			continue
 		}
+		s.applyPartitionUsageDelta(day, dayDeltas)
 
 		for _, item := range buckets {
 			delete(accumulators, item.key)
@@ -889,6 +981,8 @@ func (s *Store) writeDayItems(
 	}
 	defer func() { _ = tx.Rollback() }()
 
+	dayDeltas := make(map[string]int64)
+
 	if len(logs) > 0 {
 		stmt, prepErr := tx.Prepare(`
 			INSERT INTO logs (ts_ns, project_id, level, severity, service, server_id, environment, release, trace_id, span_id, body, attrs_json)
@@ -912,6 +1006,7 @@ func (s *Store) writeDayItems(
 				_ = stmt.Close()
 				return fmt.Errorf("insert log: %w", execErr)
 			}
+			dayDeltas[rec.ProjectID] += logRowRetainedBytes(rec.Body, attrsJSON)
 		}
 		_ = stmt.Close()
 	}
@@ -928,6 +1023,11 @@ func (s *Store) writeDayItems(
 			return prepErr
 		}
 		for _, ev := range events {
+			oldProj, oldBytes, existed, lookupErr := queryExistingEventRowBytes(tx, ev.EventID)
+			if lookupErr != nil {
+				_ = stmt.Close()
+				return fmt.Errorf("lookup existing event %q: %w", ev.EventID, lookupErr)
+			}
 			tagsJSON := "{}"
 			if len(ev.Tags) > 0 {
 				if encoded, mErr := json.Marshal(ev.Tags); mErr == nil {
@@ -957,6 +1057,10 @@ func (s *Store) writeDayItems(
 				_ = stmt.Close()
 				return fmt.Errorf("insert event: %w", execErr)
 			}
+			if existed {
+				dayDeltas[oldProj] -= oldBytes
+			}
+			dayDeltas[ev.ProjectID] += eventRowRetainedBytes(tagsJSON, compressed, resolvedFramesJSON)
 		}
 		_ = stmt.Close()
 	}
@@ -986,6 +1090,7 @@ func (s *Store) writeDayItems(
 				_ = stmt.Close()
 				return fmt.Errorf("insert attachment meta: %w", execErr)
 			}
+			dayDeltas[meta.ProjectID] += attachmentRowRetainedBytes(meta.SizeBytes)
 		}
 		_ = stmt.Close()
 	}
@@ -999,6 +1104,11 @@ func (s *Store) writeDayItems(
 			return prepErr
 		}
 		for _, fb := range feedback {
+			oldProj, oldBytes, existed, lookupErr := queryExistingFeedbackRowBytes(tx, fb.ID)
+			if lookupErr != nil {
+				_ = stmt.Close()
+				return fmt.Errorf("lookup existing feedback %q: %w", fb.ID, lookupErr)
+			}
 			payloadJSON := "{}"
 			if len(fb.Payload) > 0 {
 				payloadJSON = string(fb.Payload)
@@ -1010,6 +1120,10 @@ func (s *Store) writeDayItems(
 				_ = stmt.Close()
 				return fmt.Errorf("insert feedback: %w", execErr)
 			}
+			if existed {
+				dayDeltas[oldProj] -= oldBytes
+			}
+			dayDeltas[fb.ProjectID] += feedbackRowRetainedBytes(fb.Message, payloadJSON)
 		}
 		_ = stmt.Close()
 	}
@@ -1075,6 +1189,11 @@ func (s *Store) writeDayItems(
 		}
 		for _, item := range prepared {
 			txRec := item.record
+			oldProj, oldBytes, existed, lookupErr := queryExistingTransactionRowBytes(tx, txRec.EventID)
+			if lookupErr != nil {
+				_ = stmt.Close()
+				return fmt.Errorf("lookup existing transaction %q: %w", txRec.EventID, lookupErr)
+			}
 			if _, execErr := stmt.Exec(
 				txRec.EventID, txRec.TraceID, txRec.SpanID, item.endNS,
 				txRec.ProjectID, txRec.Name, txRec.Op, txRec.Status, txRec.DurationMs,
@@ -1086,6 +1205,10 @@ func (s *Store) writeDayItems(
 				_ = stmt.Close()
 				return fmt.Errorf("insert transaction: %w", execErr)
 			}
+			if existed {
+				dayDeltas[oldProj] -= oldBytes
+			}
+			dayDeltas[txRec.ProjectID] += transactionRowRetainedBytes(item.tagsJSON, item.compressed, item.contribution.ServicesJSON())
 		}
 		_ = stmt.Close()
 	}
@@ -1106,6 +1229,11 @@ func (s *Store) writeDayItems(
 		}
 		for _, sess := range sessions {
 			bucketHour := (sess.Timestamp.UTC().Unix() / 3600) * 3600
+			existed, lookupErr := sessionRollupExists(tx, sess.ProjectID, bucketHour, sess.Release, sess.Environment)
+			if lookupErr != nil {
+				_ = stmt.Close()
+				return fmt.Errorf("lookup existing session_rollup: %w", lookupErr)
+			}
 			var okCnt, errCnt, crashCnt, abnCnt int64
 			switch strings.ToLower(sess.Status) {
 			case "ok", "exited", "":
@@ -1126,6 +1254,9 @@ func (s *Store) writeDayItems(
 				_ = stmt.Close()
 				return fmt.Errorf("upsert session_rollup: %w", execErr)
 			}
+			if !existed {
+				dayDeltas[sess.ProjectID] += sessionRollupRowFixedBytes
+			}
 		}
 		_ = stmt.Close()
 	}
@@ -1133,6 +1264,7 @@ func (s *Store) writeDayItems(
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("commit partition tx %q: %w", day, err)
 	}
+	s.applyPartitionUsageDelta(day, dayDeltas)
 
 	s.logsIngested.Add(int64(len(logs)))
 	s.eventsIngested.Add(int64(len(events)))
