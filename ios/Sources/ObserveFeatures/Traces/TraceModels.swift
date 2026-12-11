@@ -71,6 +71,66 @@ public struct TraceSpanAttribute: Sendable, Hashable, Identifiable {
     }
 }
 
+/// High-level presentation mode for the Trace detail screen based on what telemetry arrived in the bundle.
+public enum TraceDetailDisplayMode: Sendable, Hashable {
+    /// At least one span or transaction row exists; render the waterfall with ruler, zoom bar, and legend.
+    case waterfall
+    /// No spans exist, but correlated events exist; render the events list without waterfall chrome.
+    case correlatedEventsOnly
+    /// No spans or correlated events exist, but correlated logs exist; offer direct drill-down to trace logs.
+    case logsOnlyEmptySpans
+    /// No spans, events, or logs exist for this trace in the queried window.
+    case empty
+}
+
+/// Single correlated error or message event belonging to a trace bundle, preserved even when
+/// the trace contains no spans or transactions so events-only traces remain inspectable.
+public struct TraceCorrelatedEvent: Sendable, Hashable, Identifiable {
+    public var id: String {
+        eventID
+    }
+
+    public let eventID: String
+    public let groupID: String
+    public let timestamp: Date
+    public let level: EventLevel
+    public let title: String
+    public let service: String?
+    public let culprit: String?
+    public let environment: String?
+    public let release: String?
+    public let spanID: String?
+
+    /// Whether this event references an issue group that can be opened in Issue detail.
+    public var canOpenIssue: Bool {
+        !groupID.isEmpty
+    }
+
+    public init(
+        eventID: String,
+        groupID: String,
+        timestamp: Date,
+        level: EventLevel,
+        title: String,
+        service: String? = nil,
+        culprit: String? = nil,
+        environment: String? = nil,
+        release: String? = nil,
+        spanID: String? = nil
+    ) {
+        self.eventID = eventID
+        self.groupID = groupID
+        self.timestamp = timestamp
+        self.level = level
+        self.title = title
+        self.service = service
+        self.culprit = culprit
+        self.environment = environment
+        self.release = release
+        self.spanID = spanID
+    }
+}
+
 /// Correlated issue destination derived from an error event attached to a span or its trace.
 public struct TraceRelatedIssue: Sendable, Hashable {
     public let groupID: String
@@ -200,11 +260,31 @@ public struct TraceWaterfall: Sendable, Hashable {
     public let errorSpanCount: Int
     public let totalLogCount: Int
     public let totalEventCount: Int
+    public let correlatedEvents: [TraceCorrelatedEvent]
     public let defaultSelectedSpanID: String?
 
     /// Whether this trace contains at least one span row to display.
     public var hasSpans: Bool {
         !rows.isEmpty
+    }
+
+    /// Whether this trace contains at least one correlated event to display.
+    public var hasCorrelatedEvents: Bool {
+        !correlatedEvents.isEmpty
+    }
+
+    /// Primary layout mode driven by the telemetry present in this trace bundle.
+    public var displayMode: TraceDetailDisplayMode {
+        if hasSpans {
+            return .waterfall
+        }
+        if !correlatedEvents.isEmpty {
+            return .correlatedEventsOnly
+        }
+        if totalLogCount > 0 {
+            return .logsOnlyEmptySpans
+        }
+        return .empty
     }
 
     /// Number of unique services participating in the span waterfall.
@@ -223,6 +303,7 @@ public struct TraceWaterfall: Sendable, Hashable {
         errorSpanCount: Int,
         totalLogCount: Int,
         totalEventCount: Int,
+        correlatedEvents: [TraceCorrelatedEvent] = [],
         defaultSelectedSpanID: String?
     ) {
         self.traceID = traceID
@@ -235,6 +316,7 @@ public struct TraceWaterfall: Sendable, Hashable {
         self.errorSpanCount = errorSpanCount
         self.totalLogCount = totalLogCount
         self.totalEventCount = totalEventCount
+        self.correlatedEvents = correlatedEvents
         self.defaultSelectedSpanID = defaultSelectedSpanID
     }
 

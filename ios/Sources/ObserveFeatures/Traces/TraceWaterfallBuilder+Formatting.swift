@@ -81,4 +81,38 @@ extension TraceWaterfallBuilder {
         }
         return ObserveDurationFormatter.format(milliseconds: clamped, locale: locale)
     }
+
+    /// Formats a correlated event timestamp with wall-clock time (`HH:mm:ss`) and relative recency
+    /// (for example, `"13:29:50 · 2m ago"` within 7 days, or `"Dec 8 · 13:29:50"` when 7+ days away).
+    public static func formatEventTimestamp(
+        _ date: Date,
+        relativeTo now: Date = Date(),
+        calendar: Calendar = Calendar(identifier: .gregorian),
+        timeZone: TimeZone = .current,
+        locale: Locale = Locale(identifier: "en_US_POSIX")
+    ) -> String {
+        var configuredCalendar = calendar
+        configuredCalendar.timeZone = timeZone
+
+        let timeFormatter = DateFormatter()
+        timeFormatter.calendar = configuredCalendar
+        timeFormatter.timeZone = timeZone
+        timeFormatter.locale = locale
+        timeFormatter.dateFormat = "HH:mm:ss"
+        let clockText = timeFormatter.string(from: date)
+
+        let relativeText = ObserveRelativeTimestampFormatter.format(
+            date,
+            relativeTo: now,
+            calendar: configuredCalendar,
+            timeZone: timeZone,
+            locale: locale
+        )
+
+        let elapsedDays = abs(now.timeIntervalSince(date)) / 86_400
+        if elapsedDays >= 7 {
+            return "\(relativeText) · \(clockText)"
+        }
+        return "\(clockText) · \(relativeText)"
+    }
 }

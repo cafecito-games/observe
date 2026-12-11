@@ -184,18 +184,37 @@ extension TraceStore {
         router.openIssueDetail(groupID: issue.groupID, timeRange: timeRange)
     }
 
+    /// Opens the Issue detail screen for a correlated trace event carrying ``timeRange``.
+    public func openCorrelatedEvent(_ event: TraceCorrelatedEvent, using router: AppRouter) {
+        guard event.canOpenIssue else {
+            return
+        }
+        router.openIssueDetail(groupID: event.groupID, timeRange: timeRange)
+    }
+
+    /// Opens Logs scoped to the entire trace carrying ``timeRange``.
+    public func openTraceLogs(using router: AppRouter) {
+        let resolvedTraceID = waterfall?.traceID ?? traceID
+        guard !resolvedTraceID.isEmpty else {
+            return
+        }
+        router.openScopedLogs(LogScope(timeRange: timeRange, traceID: resolvedTraceID))
+    }
+
     /// Builds user-facing failure guidance tailored for trace lookups (giving `.notFound` clear
     /// trace-specific copy and a retry action while delegating all other errors to ``ObserveError``).
     public func failureGuidance(for error: ObserveError) -> ObserveErrorGuidance {
         if case .notFound(let message) = error {
             let trimmedMessage = message?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let isGenericNotFound =
+                trimmedMessage.map { Self.genericNotFoundMessages.contains($0.lowercased()) } ?? true
             let resolvedMessage: String
-            if let trimmedMessage, !trimmedMessage.isEmpty {
+            if let trimmedMessage, !trimmedMessage.isEmpty, !isGenericNotFound {
                 resolvedMessage = trimmedMessage
             } else {
                 resolvedMessage =
                     "No trace matching '\(TraceWaterfallBuilder.abbreviatedTraceID(traceID))' "
-                    + "was found on this server."
+                    + "exists in the retained window on this server."
             }
             return ObserveErrorGuidance(
                 kind: .validationFailure,
@@ -211,6 +230,13 @@ extension TraceStore {
     }
 
     // MARK: - Private Helpers
+
+    private static let genericNotFoundMessages: Set<String> = [
+        "not found",
+        "trace not found",
+        "404 not found",
+        "404 page not found",
+    ]
 
     private var activeZoomAnchorMilliseconds: Double {
         if let selectedSpan {
