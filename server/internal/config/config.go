@@ -454,20 +454,21 @@ func (r RateLimitConfig) Configured() bool {
 
 // ProjectConfig defines one Sentry project accepted by Observe.
 type ProjectConfig struct {
-	ID             string                     `yaml:"id"`
-	Slug           string                     `yaml:"slug"`
-	System         bool                       `yaml:"-"`
-	PublicKeys     []string                   `yaml:"public_keys"`
-	PublicKeysEnv  []string                   `yaml:"public_keys_env"`
-	UploadKeys     []string                   `yaml:"upload_keys"`
-	UploadKeysEnv  []string                   `yaml:"upload_keys_env"`
-	StripIP        *bool                      `yaml:"strip_ip"`
-	AllowedOrigins []string                   `yaml:"allowed_origins"`
-	RateLimits     RateLimitConfig            `yaml:"rate_limits"`
-	IngressLimits  ProjectIngressLimitsConfig `yaml:"ingress_limits"`
-	IngestPolicy   IngestPolicyConfig         `yaml:"ingest_policy"`
-	QueueBudget    ProjectQueueBudgetConfig   `yaml:"queue_budget"`
-	StorageQuota   ProjectStorageQuotaConfig  `yaml:"storage_quota"`
+	ID                string                     `yaml:"id"`
+	Slug              string                     `yaml:"slug"`
+	System            bool                       `yaml:"-"`
+	PublicKeys        []string                   `yaml:"public_keys"`
+	PublicKeysEnv     []string                   `yaml:"public_keys_env"`
+	UploadKeys        []string                   `yaml:"upload_keys"`
+	UploadKeysEnv     []string                   `yaml:"upload_keys_env"`
+	StripIP           *bool                      `yaml:"strip_ip"`
+	AllowedOrigins    []string                   `yaml:"allowed_origins"`
+	AllowedCategories *[]string                  `yaml:"allowed_categories"`
+	RateLimits        RateLimitConfig            `yaml:"rate_limits"`
+	IngressLimits     ProjectIngressLimitsConfig `yaml:"ingress_limits"`
+	IngestPolicy      IngestPolicyConfig         `yaml:"ingest_policy"`
+	QueueBudget       ProjectQueueBudgetConfig   `yaml:"queue_budget"`
+	StorageQuota      ProjectStorageQuotaConfig  `yaml:"storage_quota"`
 
 	unresolvedUploadKeyEnvs []string
 }
@@ -478,6 +479,32 @@ func (p ProjectConfig) ShouldStripIP() bool {
 		return true
 	}
 	return *p.StripIP
+}
+
+// HasCategoryPolicy reports whether the project configures an explicit envelope
+// category allowlist (including an explicit empty deny-all list).
+func (p ProjectConfig) HasCategoryPolicy() bool {
+	return p.AllowedCategories != nil
+}
+
+// AllowsCategory reports whether the project permits the given canonical
+// envelope category. When AllowedCategories is omitted (nil), all categories
+// are allowed (legacy behavior).
+func (p ProjectConfig) AllowsCategory(category string) bool {
+	if p.AllowedCategories == nil {
+		return true
+	}
+	if !IsValidEnvelopeCategory(category) {
+		return false
+	}
+	return slices.Contains(*p.AllowedCategories, category)
+}
+
+// AllowedCategorySet validates and compiles the project's allowed_categories
+// setting into a lookup set. It returns (nil, nil) when no category policy is
+// configured, or a non-nil (possibly empty) set when a policy is active.
+func (p ProjectConfig) AllowedCategorySet() (map[string]struct{}, error) {
+	return BuildAllowedCategorySet(p.AllowedCategories)
 }
 
 // AlertsConfig configures rule evaluation and Discord notification via vox.
@@ -1152,6 +1179,9 @@ func (c *Config) Validate() error {
 				publicKeys,
 				uploadKeys,
 			)...)
+		}
+		if err := ValidateAllowedCategories(project.AllowedCategories); err != nil {
+			errs = append(errs, fmt.Errorf("projects[%d] (%s): %w", index, project.ID, err))
 		}
 		errs = append(errs, c.validateProjectIsolation(index, *project)...)
 	}

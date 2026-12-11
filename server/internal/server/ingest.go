@@ -182,13 +182,14 @@ func (s *Server) handleIngestEnvelope(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	decoded, err := protocol.DecodeEnvelope(
+	decoded, err := protocol.DecodeEnvelopeWithCategories(
 		project,
 		body,
 		"",
 		maxEnvelopeBytes,
 		s.maxAttachmentBytes(),
 		s.envelopeShapeLimits(),
+		s.categoryPolicies[project.ID],
 	)
 	if err != nil {
 		s.writeIngestDecodeError(w, project.ID, r.URL.Path, err)
@@ -329,6 +330,13 @@ func (s *Server) writeIngestDecodeError(w http.ResponseWriter, projectID, path s
 	var budgetErr *budgetExceededError
 	if errors.As(err, &budgetErr) {
 		s.writeBudgetRejection(w)
+		return
+	}
+	if errors.Is(err, protocol.ErrCategoryDisallowed) {
+		s.rejectEnvelope(rejectReasonCategoryDisallowed)
+		// Never log client IP addresses on ingest requests.
+		s.logger.Debug("rejected sentry ingest payload due to category policy", "project_id", projectID, "path", path, "error", err)
+		writeJSONError(w, http.StatusForbidden, protocol.ErrCategoryDisallowed.Error())
 		return
 	}
 	s.rejectEnvelope(rejectReasonDecodeFailed)

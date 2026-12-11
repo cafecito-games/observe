@@ -199,6 +199,23 @@ projects:
     # same key under multiple projects only when one CI principal owns all of
     # them.
     # upload_keys_env: [OBSERVE_UPLOAD_KEY_GAME_CLIENT]
+    # Optional per-project allowlist of canonical Sentry envelope categories.
+    # Valid exact lowercase values: trace_metric, log, event, attachment,
+    # feedback, transaction, session, client_report.
+    # - Omitted (default): legacy allow-all (unrecognized items are ignored).
+    # - Explicit empty list ([]): deny-all, rejecting every envelope (including
+    #   empty 0-item envelopes) with HTTP 403.
+    # - Wire aliases: legacy user_report items and Sentry v2 feedback events
+    #   (type: event with payload type: feedback) map to canonical feedback.
+    # - Dependent attachments: attachment is never implicitly allowed by event
+    #   or feedback; list attachment explicitly if clients upload attachments.
+    # - Enforcement is atomic: any envelope containing a disallowed or unknown
+    #   item is rejected with HTTP 403 (category_disallowed) before storage or
+    #   attachment persistence.
+    # Rollout: inspect observed item kinds on a project before restricting a
+    # public client project (for example, to metrics-only below).
+    # allowed_categories:
+    #   - trace_metric
     strip_ip: true
     # Optional pre-decode request and wire-byte budgets for public clients,
     # applied before reading, decompression, or decoding. Streaming reads are

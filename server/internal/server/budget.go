@@ -22,6 +22,7 @@ const (
 	rejectReasonQueueFull             = "queue_full"
 	rejectReasonDiskBudget            = "disk_budget"
 	rejectReasonDecodeFailed          = "decode_failed"
+	rejectReasonCategoryDisallowed    = "category_disallowed"
 	rejectReasonUnauthorized          = "unauthorized"
 	rejectReasonIngestPolicyForbidden = "ingest_policy_forbidden"
 	rejectReasonUnknownProject        = "unknown_project"
