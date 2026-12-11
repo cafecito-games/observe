@@ -988,3 +988,57 @@ func TestMetadataFieldScrubbing(t *testing.T) {
 		assert.NotContains(t, command, "[REDACTED]")
 	}
 }
+
+type missingTraceDataSource struct {
+	DataSource
+}
+
+func (s missingTraceDataSource) GetTrace(_ context.Context, _ string) (*model.TraceBundle, error) {
+	return nil, storage.ErrNotFound
+}
+
+func TestBuildHandlesTraceNotFoundGracefully(t *testing.T) {
+	t.Parallel()
+
+	store := openDiagnosticTestStore(t)
+	ctx := context.Background()
+	now := time.Date(2026, 7, 2, 12, 0, 0, 0, time.UTC)
+	traceID := "deadbeefdeadbeefdeadbeefdeadbeef"
+
+	require.NoError(t, store.Ingest(ctx, &model.DecodedEnvelope{
+		ProjectID: "1",
+		SentAt:    now,
+		Events: []model.EventRecord{{
+			EventID:        "evt-missing-trace",
+			GroupID:        "grp-missing-trace",
+			Timestamp:      now,
+			ProjectID:      "1",
+			Level:          "error",
+			Service:        "api",
+			Title:          "transient failure",
+			ExceptionType:  "RuntimeError",
+			ExceptionValue: "upstream gone",
+			TraceID:        traceID,
+			RawPayload:     json.RawMessage(`{"event_id":"evt-missing-trace"}`),
+		}},
+		Logs: []model.LogRecord{{
+			Timestamp: now.Add(-10 * time.Second),
+			ProjectID: "1",
+			Level:     "error",
+			Severity:  17,
+			Service:   "api",
+			Body:      "surrounding error log",
+		}},
+	}))
+	require.NoError(t, store.Flush(ctx))
+
+	bundle, err := Build(ctx, missingTraceDataSource{DataSource: store}, "grp-missing-trace", Options{})
+	require.NoError(t, err)
+	assert.Nil(t, bundle.Bundle.Trace)
+	require.Len(t, bundle.Bundle.CorrelatedLogs, 1)
+	assert.Equal(t, "surrounding error log", bundle.Bundle.CorrelatedLogs[0].Body)
+	for _, command := range bundle.Bundle.FollowUpCommands {
+		assert.NotContains(t, command, "observe traces get")
+		assert.NotContains(t, command, "--trace "+traceID)
+	}
+}

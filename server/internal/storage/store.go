@@ -32,7 +32,7 @@ const (
 )
 
 var (
-	// ErrNotFound is returned when a requested issue, event, or attachment does not exist.
+	// ErrNotFound is returned when a requested issue, event, attachment, or trace does not exist.
 	ErrNotFound = errors.New("not found")
 
 	// ErrReadOnly is returned when attempting to mutate an archive or closed store.

@@ -43,6 +43,9 @@ const (
 // configured limit.
 var ErrResponseTooLarge = errors.New("response exceeds the configured maximum size")
 
+// ErrNotFound matches HTTP 404 Not Found responses returned as *APIError.
+var ErrNotFound = errors.New("not found")
+
 var _ QueryBackend = (*Client)(nil)
 
 // Option configures a Client during construction.
@@ -123,6 +126,17 @@ func (e *APIError) Error() string {
 		return fmt.Sprintf("observe api error (status %d): %s", e.StatusCode, e.Message)
 	}
 	return fmt.Sprintf("observe api error (status %d): %s", e.StatusCode, http.StatusText(e.StatusCode))
+}
+
+// Is reports whether target matches this APIError (for example, ErrNotFound
+// for HTTP 404 responses).
+func (e *APIError) Is(target error) bool {
+	return e != nil && target == ErrNotFound && e.StatusCode == http.StatusNotFound
+}
+
+// IsNotFound reports whether err represents an HTTP 404 Not Found API response.
+func IsNotFound(err error) bool {
+	return errors.Is(err, ErrNotFound)
 }
 
 // Client talks to Observe's Query REST API and SSE live log tailing endpoint.
@@ -555,6 +569,8 @@ func (c *Client) QueryTransactions(ctx context.Context, query TransactionQuery) 
 }
 
 // GetTrace retrieves correlated transactions, logs, and events from GET /v1/traces/{trace_id}.
+// It returns an *APIError matching ErrNotFound (HTTP 404) when no retained partition holds
+// any transaction, log, or event for traceID.
 func (c *Client) GetTrace(ctx context.Context, traceID string) (*TraceBundle, error) {
 	path := "/v1/traces/" + url.PathEscape(traceID)
 	var bundle TraceBundle

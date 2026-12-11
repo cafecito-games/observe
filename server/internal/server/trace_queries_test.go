@@ -460,3 +460,128 @@ func TestQueryTracesAndFacetsHTTP(t *testing.T) {
 		require.Len(t, facets.Fields[0].Values, 1)
 	})
 }
+
+func TestGetTraceNotFoundAndPartialCollections(t *testing.T) {
+	t.Parallel()
+
+	cfg := newTestConfig(t)
+	store, err := storage.Open(cfg.Storage, cfg.Projects)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = store.Close() })
+
+	srv, err := New(cfg, store)
+	require.NoError(t, err)
+	handler := srv.queryHandler()
+
+	// Empty store: unknown trace ID returns 404 Problem JSON.
+	emptyRec := getTracesEndpoint(t, handler, "/v1/traces/00000000000000000000000000000000", cfg.Server.QueryToken, "")
+	assertTraceProblemResponse(t, emptyRec, http.StatusNotFound, "trace not found")
+
+	// Whitespace trace ID returns 400.
+	blankRec := getTracesEndpoint(t, handler, "/v1/traces/%20", cfg.Server.QueryToken, "")
+	assertTraceProblemResponse(t, blankRec, http.StatusBadRequest, "trace_id")
+
+	now := time.Now().UTC().Truncate(time.Second)
+	txOnlyTraceID := "11111111111111111111111111111111"
+	logOnlyTraceID := "22222222222222222222222222222222"
+	eventOnlyTraceID := "33333333333333333333333333333333"
+
+	require.NoError(t, store.Ingest(context.Background(), &model.DecodedEnvelope{
+		ProjectID: "1",
+		SentAt:    now,
+		Transactions: []model.TransactionRecord{
+			{
+				EventID:    "tx-only-1",
+				TraceID:    txOnlyTraceID,
+				SpanID:     "span-tx-only",
+				Timestamp:  now,
+				ProjectID:  "1",
+				Name:       "GET /health",
+				Op:         "http.server",
+				Status:     "ok",
+				DurationMs: 12.5,
+				Service:    "api",
+				RawPayload: json.RawMessage(`{"spans":[]}`),
+			},
+		},
+		Logs: []model.LogRecord{
+			{
+				Timestamp: now,
+				ProjectID: "1",
+				Level:     "info",
+				Severity:  9,
+				Service:   "worker",
+				TraceID:   logOnlyTraceID,
+				Body:      "background job started",
+			},
+		},
+		Events: []model.EventRecord{
+			{
+				EventID:    "evt-only-1",
+				GroupID:    "grp-only-1",
+				Timestamp:  now,
+				ProjectID:  "1",
+				Level:      "error",
+				Service:    "api",
+				Title:      "standalone error",
+				TraceID:    eventOnlyTraceID,
+				RawPayload: json.RawMessage(`{"event_id":"evt-only-1"}`),
+			},
+		},
+	}))
+	require.NoError(t, store.Flush(context.Background()))
+
+	// Populated store: unknown trace ID still returns 404.
+	missingRec := getTracesEndpoint(t, handler, "/v1/traces/ffffffffffffffffffffffffffffffff", cfg.Server.QueryToken, "")
+	assertTraceProblemResponse(t, missingRec, http.StatusNotFound, "trace not found")
+
+	// Transactions-only trace returns 200.
+	txRec := getTracesEndpoint(t, handler, "/v1/traces/"+txOnlyTraceID, cfg.Server.QueryToken, "")
+	require.Equal(t, http.StatusOK, txRec.Code, txRec.Body.String())
+	var txBundle model.TraceBundle
+	require.NoError(t, json.Unmarshal(txRec.Body.Bytes(), &txBundle))
+	assert.Equal(t, txOnlyTraceID, txBundle.TraceID)
+	assert.Len(t, txBundle.Transactions, 1)
+	assert.Empty(t, txBundle.Logs)
+	assert.Empty(t, txBundle.Events)
+
+	// Logs-only trace returns 200.
+	logRec := getTracesEndpoint(t, handler, "/v1/traces/"+logOnlyTraceID, cfg.Server.QueryToken, "")
+	require.Equal(t, http.StatusOK, logRec.Code, logRec.Body.String())
+	var logBundle model.TraceBundle
+	require.NoError(t, json.Unmarshal(logRec.Body.Bytes(), &logBundle))
+	assert.Equal(t, logOnlyTraceID, logBundle.TraceID)
+	assert.Empty(t, logBundle.Transactions)
+	assert.Len(t, logBundle.Logs, 1)
+	assert.Empty(t, logBundle.Events)
+
+	// Events-only trace returns 200 with empty transactions/logs serialized as [] (not null).
+	eventRec := getTracesEndpoint(t, handler, "/v1/traces/"+eventOnlyTraceID, cfg.Server.QueryToken, "")
+	require.Equal(t, http.StatusOK, eventRec.Code, eventRec.Body.String())
+	var rawEventBundle map[string]json.RawMessage
+	require.NoError(t, json.Unmarshal(eventRec.Body.Bytes(), &rawEventBundle))
+	assert.Equal(t, "[]", string(rawEventBundle["transactions"]))
+	assert.Equal(t, "[]", string(rawEventBundle["logs"]))
+	var eventBundle model.TraceBundle
+	require.NoError(t, json.Unmarshal(eventRec.Body.Bytes(), &eventBundle))
+	assert.Equal(t, eventOnlyTraceID, eventBundle.TraceID)
+	assert.Empty(t, eventBundle.Transactions)
+	assert.Empty(t, eventBundle.Logs)
+	assert.Len(t, eventBundle.Events, 1)
+}
+
+func assertTraceProblemResponse(t *testing.T, recorder *httptest.ResponseRecorder, expectedStatus int, expectedDetailSubstring string) {
+	t.Helper()
+	require.Equal(t, expectedStatus, recorder.Code, "body=%s", recorder.Body.String())
+	assert.Contains(t, recorder.Header().Get("Content-Type"), "application/problem+json")
+	var problem struct {
+		Status int    `json:"status"`
+		Title  string `json:"title"`
+		Detail string `json:"detail"`
+	}
+	require.NoError(t, json.Unmarshal(recorder.Body.Bytes(), &problem))
+	assert.Equal(t, expectedStatus, problem.Status)
+	if expectedDetailSubstring != "" {
+		assert.Contains(t, problem.Detail, expectedDetailSubstring)
+	}
+}

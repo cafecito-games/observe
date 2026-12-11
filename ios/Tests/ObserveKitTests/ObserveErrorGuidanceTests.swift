@@ -165,4 +165,47 @@ struct ObserveErrorGuidanceTests {
         #expect(ObserveError.serverError(statusCode: 500, message: "internal").isRetryable)
         #expect(ObserveError.serverError(statusCode: 503, message: "unavailable").isRetryable)
     }
+
+    @Test("HTTP 404 guidance distinguishes resource-not-found details from missing endpoints")
+    func notFoundGuidanceDistinguishesResourceFromEndpoint() {
+        let resourceDetails = [
+            "trace not found",
+            "issue not found",
+            "dashboard not found",
+            "Rule not found",
+        ]
+        for detail in resourceDetails {
+            let error = ObserveError.notFound(message: detail)
+            let guidance = error.presentationGuidance(
+                serverURL: Self.sampleServerURL,
+                context: .authenticatedRequest
+            )
+            #expect(guidance.kind == .validationFailure)
+            #expect(guidance.title == "Not found")
+            #expect(guidance.message == detail)
+            #expect(!guidance.isRetryable)
+            #expect(!guidance.requiresReenrollment)
+        }
+
+        let endpointDetails: [(String?, String)] = [
+            (nil, "The server does not expose this endpoint."),
+            ("   ", "The server does not expose this endpoint."),
+            ("not found", "not found"),
+            ("404 page not found", "404 page not found"),
+            ("Route not found", "Route not found"),
+            ("POST /v1/metrics/batch endpoint not found", "POST /v1/metrics/batch endpoint not found"),
+        ]
+        for (detail, expectedMessage) in endpointDetails {
+            let error = ObserveError.notFound(message: detail)
+            let guidance = error.presentationGuidance(
+                serverURL: Self.sampleServerURL,
+                context: .authenticatedRequest
+            )
+            #expect(guidance.kind == .validationFailure)
+            #expect(guidance.title == "Endpoint not found")
+            #expect(guidance.message == expectedMessage)
+            #expect(!guidance.isRetryable)
+            #expect(!guidance.requiresReenrollment)
+        }
+    }
 }

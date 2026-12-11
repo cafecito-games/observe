@@ -749,7 +749,6 @@ alerts:
 				"&to=" + url.QueryEscape(windowTo),
 			token: emptyQueryToken,
 		},
-		{fileName: "trace.json", pathAndArgs: "/v1/traces/" + emptyTraceID, token: emptyQueryToken},
 		{fileName: "sessions.json", pathAndArgs: "/v1/sessions", token: emptyQueryToken},
 		{fileName: "alerts.json", pathAndArgs: "/v1/alerts", token: emptyQueryToken},
 		{fileName: "devices.json", pathAndArgs: "/v1/devices", token: emptyAdminToken},
@@ -767,6 +766,11 @@ alerts:
 		if err := writeIndentedJSON(filepath.Join(outDir, item.fileName), raw); err != nil {
 			return err
 		}
+	}
+
+	// Verify by-ID trace lookup returns 404 on an empty server (matching issues and events).
+	if err := assertStatusCode(ctx, httpClient, http.MethodGet, queryBaseURL+"/v1/traces/"+emptyTraceID, emptyQueryToken, http.StatusNotFound); err != nil {
+		return fmt.Errorf("verify missing trace 404: %w", err)
 	}
 
 	// Capture an empty /v1/projects response from a live zero-project server instance
@@ -1051,6 +1055,37 @@ func fetchJSON(
 		return nil, fmt.Errorf("expected status 200, got %d: %s", resp.StatusCode, string(raw))
 	}
 	return raw, nil
+}
+
+func assertStatusCode(
+	ctx context.Context,
+	httpClient *http.Client,
+	method string,
+	targetURL string,
+	token string,
+	expectedStatus int,
+) error {
+	req, err := http.NewRequestWithContext(ctx, method, targetURL, nil)
+	if err != nil {
+		return err
+	}
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	resp, err := httpClient.Do(req)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = resp.Body.Close() }()
+
+	raw, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return err
+	}
+	if resp.StatusCode != expectedStatus {
+		return fmt.Errorf("expected status %d, got %d: %s", expectedStatus, resp.StatusCode, string(raw))
+	}
+	return nil
 }
 
 func writeIndentedJSON(path string, raw []byte) error {

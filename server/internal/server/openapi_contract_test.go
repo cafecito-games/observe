@@ -1794,20 +1794,8 @@ func TestOpenAPIContractLiveResponses(t *testing.T) {
 		assert.NotEmpty(t, bundle.Logs)
 		assert.NotEmpty(t, bundle.Events)
 
-		filteredEmptyBundleBody := assertJSONContract(t, "empty-filter", http.MethodGet, "/v1/traces/{trace_id}", populated.queryBaseURL, "/v1/traces/ffffffffffffffffffffffffffffffff", populated.queryToken, nil, http.StatusOK)
-		var filteredEmptyBundle model.TraceBundle
-		require.NoError(t, json.Unmarshal(filteredEmptyBundleBody, &filteredEmptyBundle))
-		assert.Empty(t, filteredEmptyBundle.Transactions)
-		assert.Empty(t, filteredEmptyBundle.Logs)
-		assert.Empty(t, filteredEmptyBundle.Events)
-
-		emptyBody := assertJSONContract(t, "empty", http.MethodGet, "/v1/traces/{trace_id}", emptyBaseURL, "/v1/traces/00000000000000000000000000000000", emptyToken, nil, http.StatusOK)
-		var emptyBundle model.TraceBundle
-		require.NoError(t, json.Unmarshal(emptyBody, &emptyBundle))
-		assert.Empty(t, emptyBundle.Transactions)
-		assert.Empty(t, emptyBundle.Logs)
-		assert.Empty(t, emptyBundle.Events)
-
+		assertJSONContract(t, "error-404", http.MethodGet, "/v1/traces/{trace_id}", populated.queryBaseURL, "/v1/traces/ffffffffffffffffffffffffffffffff", populated.queryToken, nil, http.StatusNotFound)
+		assertJSONContract(t, "empty", http.MethodGet, "/v1/traces/{trace_id}", emptyBaseURL, "/v1/traces/00000000000000000000000000000000", emptyToken, nil, http.StatusNotFound)
 		assertJSONContract(t, "error-401", http.MethodGet, "/v1/traces/{trace_id}", populated.queryBaseURL, "/v1/traces/"+url.PathEscape(populated.traceID), "", nil, http.StatusUnauthorized)
 	})
 

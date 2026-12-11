@@ -1134,6 +1134,10 @@ func (s *Store) GetTrace(ctx context.Context, traceID string) (*model.TraceBundl
 		}
 	}
 
+	if len(bundle.Transactions) == 0 && len(bundle.Logs) == 0 && len(bundle.Events) == 0 {
+		return nil, ErrNotFound
+	}
+
 	slices.SortFunc(bundle.Transactions, func(left, right model.TransactionRecord) int {
 		return left.Timestamp.Compare(right.Timestamp)
 	})

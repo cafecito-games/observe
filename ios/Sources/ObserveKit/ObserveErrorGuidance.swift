@@ -107,11 +107,7 @@ extension ObserveError {
             let resolvedMessage = (message?.isEmpty == false) ? message! : "The server rejected the request."
             return Self.simpleGuidance(kind: .validationFailure, title: "Request rejected", message: resolvedMessage)
         case .notFound(let message):
-            return Self.simpleGuidance(
-                kind: .validationFailure,
-                title: "Endpoint not found",
-                message: message ?? "The server does not expose this endpoint."
-            )
+            return Self.notFoundGuidance(message: message)
         case .dashboardConflict, .dashboardValidationFailed, .indeterminateWriteOutcome:
             return dashboardWriteFailureGuidance()
         case .cancelled:
@@ -183,6 +179,37 @@ extension ObserveError {
                 message: errorDescription ?? "The dashboard update failed."
             )
         }
+    }
+
+    private static func notFoundGuidance(message: String?) -> ObserveErrorGuidance {
+        let trimmed = message?.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let detail = trimmed, !detail.isEmpty else {
+            return simpleGuidance(
+                kind: .validationFailure,
+                title: "Endpoint not found",
+                message: "The server does not expose this endpoint."
+            )
+        }
+        let lowered = detail.lowercased()
+        let isEndpointNotFound =
+            lowered == "not found"
+            || lowered == "404 not found"
+            || lowered == "404 page not found"
+            || lowered == "page not found"
+            || lowered.contains("endpoint")
+            || lowered.contains("route")
+        if isEndpointNotFound {
+            return simpleGuidance(
+                kind: .validationFailure,
+                title: "Endpoint not found",
+                message: detail
+            )
+        }
+        return simpleGuidance(
+            kind: .validationFailure,
+            title: "Not found",
+            message: detail
+        )
     }
 
     private static func unsupportedEndpointGuidance(message: String?) -> ObserveErrorGuidance {
