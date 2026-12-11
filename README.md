@@ -239,7 +239,11 @@ auth, `gzip`/`deflate` with zip-bomb caps, per-project rate limits (`429` +
 `X-Sentry-Rate-Limits`), and IP scrubbing with `strip_ip: true`. For deployment topologies,
 upstream DDoS and origin protection, trusted-workload separation, budget sizing, and incident
 shedding/recovery runbooks (including what is supported today vs. planned under `#356`), see
-[`docs/public-ingress.md`](docs/public-ingress.md).
+[`docs/public-ingress.md`](docs/public-ingress.md). For supported `public`, `signed` (short-lived
+Ed25519 JWS), and `private` ingest authentication policies, see
+[`docs/ingest-auth.md`](docs/ingest-auth.md); for the ADR evaluating optional issuer-boundary
+application attestation (external issuer pattern, zero Observe wire changes in v1), see
+[`docs/application-attestation-adr.md`](docs/application-attestation-adr.md).
 
 ## Storage
 
@@ -670,6 +674,8 @@ runtime.
 - [docs/scout.md](docs/scout.md) — `observe-scout` operator reference (installation, full config defaults, `host.scout.*` series, alerts, contracts, and troubleshooting).
 - [docs/alerts.md](docs/alerts.md) — alert rule submission guide for operators (named destinations, admin token, startup checks) and rule authors (`alerts.yaml`, pruning, CI).
 - [docs/public-ingress.md](docs/public-ingress.md) — protected public ingress, trusted telemetry separation, budget sizing, validated anonymous deployment config, and incident shedding/recovery guide.
+- [docs/ingest-auth.md](docs/ingest-auth.md) — per-project `public`, `signed` (Ed25519 JWS), and `private` ingest authentication policies and wire contract.
+- [docs/application-attestation-adr.md](docs/application-attestation-adr.md) — ADR evaluating optional issuer-boundary application attestation (Apple App Attest, Google Play Integrity, portable fallback) for signed telemetry issuers.
 - [sdk/go/README.md](sdk/go/README.md) — first-party Go producer SDK documentation.
 - [scout/README.md](scout/README.md) — `observe-scout` Go module and package overview.
 

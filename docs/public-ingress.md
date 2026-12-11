@@ -41,7 +41,7 @@ what `observe-server` enforces on `main` today from planned Epic `#356` controls
 | Per-project metric series cap | **Supported** | `storage.max_series_per_project` (default 50,000); over-cap series are dropped and counted in `dropped_on_backpressure`. | Strict metric name/type/value/tag/series contracts (`projects[].metric_contract`) (`#361`). |
 | Self-telemetry & `/v1/stats` / `/metrics` | **Supported** | Reserved `observe` project (`id: "0"`), `GET /v1/stats`, and `GET /metrics` with `observe.ingest.rejections{reason=...}` (reason-only, not per-project). | Bounded per-project rejection and saturation metrics (`observe.ingest.project_rejections`, `rejected_bytes`, utilization gauges) (`#360`). |
 | Envelope category allowlists per project | **Planned** | All supported Sentry envelope item types are accepted for every project. | Per-project category restrictions (`projects[].allowed_categories`, `403` atomic refusal) (`#358`). |
-| Signed/private ingest policies & short-lived sender tokens | **Planned** | Public DSN keys only (`X-Sentry-Auth`, `?sentry_key=`, or envelope header `dsn`). | Public/signed/private ingest policies (`projects[].ingest_policy`, `#362`), per-subject/session quotas (`#363`), Go SDK refreshable provider (`#364`), optional app attestation evaluation (`#368`). |
+| Signed/private ingest policies & short-lived sender tokens | **Supported** (`#362`) / **Planned** (`#363`, `#364`) | Public, signed Ed25519 JWS, and private bearer ingest policies (`projects[].ingest_policy`, see [`docs/ingest-auth.md`](ingest-auth.md)); optional issuer-boundary application attestation is evaluated as an external issuer pattern in [`docs/application-attestation-adr.md`](application-attestation-adr.md) (not a built-in server verifier). | Per-subject/session quotas (`#363`), Go SDK refreshable provider (`#364`). |
 | In-server project pause & sender blocks | **Planned** | Requires edge-proxy shedding or removing/rotating the key and restarting `observe-server`. | Reversible project pause and expiring verified sender blocks (`#365`). |
 | Anomaly detection & suspect data quarantine | **Planned** | Not built in; isolate untrusted data in separate projects/instances. | Budgeted anomaly detection and suspect data quarantine (`#366`). |
 
@@ -560,12 +560,15 @@ today on `main`**. It demonstrates:
 > `observe-public` (omitting `admin_token_env`) and `game-server` on `observe-trusted` with zero
 > public ingress.
 >
-> **Planned controls not included in this validated YAML:** `server.ingest_ingress` and
-> `projects[].ingress_limits` (`#357`), `projects[].allowed_categories` (`#358`),
-> `projects[].queue_budget` and `projects[].storage_quota` (`#359`), `projects[].metric_contract`
-> (`#361`), `projects[].ingest_policy` (`#362`), per-subject quotas (`#363`), project pause/sender
-> blocks (`#365`), and quarantine (`#366`) are **planned** and rejected by `KnownFields(true)` until
-> those issues ship.
+> **Controls omitted from this anonymous-mode YAML:** `projects[].ingest_policy` (`#362`, supported;
+> see [`docs/ingest-auth.md`](ingest-auth.md)) is intentionally omitted so this example remains a
+> pure anonymous `public` deployment. Planned controls not yet shipped—`projects[].metric_contract`
+> (`#361`), per-subject quotas (`#363`), project pause/sender blocks (`#365`), and quarantine
+> (`#366`)—are rejected by `KnownFields(true)` until those issues ship. (Optional pre-decode
+> `server.ingest_ingress` / `projects[].ingress_limits` from `#357`, per-project
+> `projects[].allowed_categories` from `#358`, and per-project `projects[].queue_budget` /
+> `projects[].storage_quota` from `#359` are supported on `main` and can be layered onto this
+> baseline.)
 
 This block is validated automatically against `config.Parse` (`KnownFields(true)`) by
 `server/internal/config/public_ingress_doc_test.go`.
@@ -843,7 +846,7 @@ are degraded or bypassed.
 | **Slow-body trickle / connection or header exhaustion** | Proxy header caps, body timeout, and per-IP connection cap aligned at/below `max_request_body_duration` and `max_ingest_connections`. | Proxy closes slow clients before forwarding or buffering indefinitely; keepalive pool `< max_ingest_connections`. | Pre-decode streaming wire-byte budgets (`#357`). | Tighten proxy `client_body_timeout` (e.g. `10s`), header buffers, and per-IP `limit_conn`; drop offending ASNs at edge. |
 | **Zip-bomb or deeply nested JSON memory attack** | `max_envelope_bytes` (wire + decompressed), `max_envelope_json_nodes`, `max_envelope_json_object_members`, `max_envelope_json_depth`, `max_inflight_bytes`. | Proxy enforces `client_max_body_size <= max_envelope_bytes`; `max_envelope_json_nodes` sized for host RAM. | Pre-decode wire budgets (`#357`) and category allowlists (`#358`). | Lower `max_envelope_json_nodes` and `max_envelope_bytes` on the public instance and mirror at proxy. |
 | **High-cardinality metrics or disk-fill abuse** | `storage.max_series_per_project`, `bytes_per_sec`, `storage.max_disk_bytes` / `resume_disk_bytes` with 30s early pruning, `compact_on_seal: false`. | `max_disk_bytes` leaves 20–30% volume headroom; today's partition alone fits below `max_disk_bytes`. | Per-project storage quotas (`#359`), metric contracts (`#361`), quarantine (`#366`). | Shed public project at edge; verify `require_before_delete` isn't stalling pruning; expand disk or split public instance. |
-| **Forged or poisoned client measurements** | Separate trusted projects/instances; never drive billing, security, or authoritative SLOs from public projects. | Any client can lie about its own measurements—even with signed credentials (`#362`), auth proves sender identity, not truth. | Strict metric contracts (`#361`), anomaly detection & quarantine (`#366`), attestation evaluation (`#368`). | Exclude affected public project/release from dashboards and alerts; quarantine or delete poisoned time range via Admin API. |
+| **Forged or poisoned client measurements** | Separate trusted projects/instances; never drive billing, security, or authoritative SLOs from public projects. | Any client can lie about its own measurements—even with signed credentials (`#362`) or external issuer-boundary attestation ([`docs/application-attestation-adr.md`](application-attestation-adr.md)), auth proves sender/app evidence, not truth. | Strict metric contracts (`#361`), anomaly detection & quarantine (`#366`). | Exclude affected public project/release from dashboards and alerts; quarantine or delete poisoned time range via Admin API. |
 | **Noisy public project threatening trusted telemetry** | Separate `observe-public` and `observe-trusted` instances (Topology A); separate projects and private ingest path in Topology B. | Trusted services never route through the public edge and never share a DSN key with public clients. | Per-project queue and storage quotas (`#359`), per-project rejection metrics (`#360`), project pause (`#365`). | Immediately shed public route at edge; migrate public projects onto a dedicated `observe-public` instance. |
 | **Origin IP leak or direct-to-origin bypass** | Outbound tunnel (zero inbound ports) or firewall allowlist + proxy mTLS/origin-secret verification. | Firewall rules stay synced with edge egress CIDRs; origin IP is absent from DNS/certs. | — | Block all non-edge IPs at firewall immediately; re-IP the origin or switch to an outbound tunnel. |
 | **Unauthorized Query, Admin, live tail WS, or CI upload access** | Private `query_addr`, `query_tail_origin_patterns: []`, separate `query_token_env` / `admin_token_env` / `upload_keys_env`, edge blocks `/v1/*` and `/v1/debug-files/*`. | Private mesh is healthy; `query_auth: none` is never enabled off loopback; `admin_token_env` omitted where unused. | — | Revoke/rotate compromised token env var and restart; restrict access to SSH loopback forwarding until rotated. |
