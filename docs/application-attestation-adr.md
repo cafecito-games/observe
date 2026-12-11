@@ -170,19 +170,19 @@ If Observe ever needed to branch directly on attestation tier **inside a single 
 Apple's `DCAppAttestService` binds a hardware-backed ECDSA P-256 key in the Secure Enclave to a specific first-party app bundle:
 
 1. **Key generation & initial attestation (once per install / key lifecycle):**
-   - Client calls `generateKey` to create a non-exportable P-256 key (`key_id`), fetches a single-use server challenge nonce from the issuer, hashes it (`clientDataHash = SHA-256(challenge)`), and calls `attestKey(key_id, clientDataHash)`.
+   - Client calls `generateKey` to create a non-exportable P-256 key (`key_id`), fetches a single-use server challenge nonce from the issuer, hashes it (`clientDataHash = SHA-256(challenge)`), calls `attestKey(key_id, clientDataHash)`, and submits `(attestation_object, key_id, challenge)` alongside its authenticated session.
    - The device obtains a CBOR attestation object (`fmt: "apple-appattest"`) from Apple containing `attStmt.x5c` (leaf + intermediate certificate chain) and `authData`.
-   - The issuer verifies **offline** against a pinned **Apple App Attest Root CA**:
+   - The issuer atomically consumes `challenge`, computes `clientDataHash = SHA-256(challenge)`, and verifies **offline** against a pinned **Apple App Attest Root CA**:
      - Validates the `x5c` chain and validity window;
      - Computes `nonce = SHA-256(authData || clientDataHash)` and verifies it matches the leaf certificate's Apple nonce extension (OID `1.2.840.113635.100.8.2`);
      - Confirms `credentialId == SHA-256(uncompressed leaf public key)` and `key_id == base64(credentialId)`;
-     - Confirms `rpIdHash == SHA-256("<TeamID>.<BundleID>")`;
+     - Confirms `rpIdHash == SHA-256("<AppIDPrefix>.<BundleID>")` (the full App ID; `<AppIDPrefix>` is usually the Team ID, but can differ for legacy or transferred apps—configure the exact App ID prefix from Apple Developer rather than assuming it always equals the current Team ID);
      - Confirms `signCount == 0`;
      - Confirms the AAGUID equals production `"appattest\x00\x00\x00\x00\x00\x00\x00"` (16 bytes) and **rejects** development `"appattestdevelop"` in production environments.
    - On success, the issuer persists `(subject, key_id, public_key, sign_count = 0, app_id)`.
 2. **Per-mint assertions (every `#362` token refresh):**
-   - Client fetches a fresh single-use challenge from the issuer, builds `clientData` containing the challenge (and request binding such as target `project_id`), computes `clientDataHash = SHA-256(clientData)`, and calls `generateAssertion(key_id, clientDataHash)`.
-   - The issuer verifies **100% offline** (zero Apple network calls): parses CBOR `authenticatorData` and `signature`, verifies `rpIdHash`, checks strictly monotonic `signCount > storedCount`, verifies the ECDSA P-256 signature over `SHA-256(authenticatorData || clientDataHash)` using the stored `public_key`, atomically updates `storedCount = signCount`, and consumes the challenge nonce.
+   - Client fetches a fresh single-use challenge from the issuer, builds serialized `client_data` containing the challenge (and request binding such as target `project_id`), computes `clientDataHash = SHA-256(client_data)`, calls `generateAssertion(key_id, clientDataHash)`, and submits `(assertion, key_id, client_data)` alongside its authenticated session (because Apple's assertion CBOR carries only `authenticatorData` and `signature`, never `client_data`).
+   - The issuer extracts `challenge` from `client_data`, atomically consumes the nonce, and verifies **100% offline** (zero Apple network calls): parses CBOR `authenticatorData` and `signature`, verifies `rpIdHash == SHA-256("<AppIDPrefix>.<BundleID>")`, checks strictly monotonic `signCount > storedCount`, computes `clientDataHash = SHA-256(client_data)` over the exact submitted `client_data` bytes, verifies the ECDSA P-256 signature over `SHA-256(authenticatorData || clientDataHash)` using the stored `public_key`, and atomically updates `storedCount = signCount`.
 3. **Optional fraud-metric receipts:** Apple also exposes a server-to-server receipt refresh endpoint for anomaly/fraud risk signals. That endpoint is optional and introduces an Apple RPC dependency; most telemetry issuers do not need it on the minting path.
 
 ### 3.2 Google Play Integrity API (Android)
@@ -235,13 +235,15 @@ Rather than blocking those clients unconditionally or weakening attested project
       │     to challenge)                  │                                        │
       │                                    │                                        │
       │ 4. POST /telemetry-auth/token      │                                        │
-      │    (session + proof + key_id)      │                                        │
+      │    (session + proof + key_id +     │                                        │
+      │     client_data / challenge)       │                                        │
       ├───────────────────────────────────>│                                        │
-      │                                    │ Atomic single-use nonce consume        │
+      │                                    │ Extract challenge from request /       │
+      │                                    │ client_data; atomic single-use consume │
       │                                    │ Verify platform proof, app ID,         │
       │                                    │ freshness/monotonic counter            │
       │                                    │ Apply decision matrix (Section 6)      │
-      │ 5. { token (Ed25519 JWS), exp }    │ Sign #362 JWS (iss, aud, sub, sid,     │
+      │ 5. { token, project_id, exp }      │ Sign #362 JWS (iss, aud, sub, sid,     │
       │<───────────────────────────────────┤ project_id, iat, exp<=15m, scopes)     │
       │                                    │                                        │
       │ 6. POST /api/{project_id}/envelope/                                         │
@@ -259,7 +261,7 @@ Rather than blocking those clients unconditionally or weakening attested project
 
 1. **Entropy & lifetime:** Generate challenges using a CSPRNG with at least `128` bits of entropy (`16–32` random bytes, base64url-encoded). Cap challenge TTL at **`<= 60–120s`** (short enough to bound replay/relay windows, long enough for mobile network RTTs).
 2. **Server-side binding:** Store each pending challenge keyed by nonce and bound to `(subject, app_id/bundle_id, key_id, platform, policy_mode, issued_at, expires_at)`. Never accept a challenge generated for one account, app bundle, or key ID when presented by another.
-3. **Atomic single-use consumption:** Consume challenges with an atomic read-and-delete operation (for example, Redis `GETDEL` or a single SQL `DELETE ... RETURNING`) **before** or atomically with proof verification so concurrent replay attempts fail closed.
+3. **Explicit challenge / `client_data` transmission & atomic consumption:** `POST /telemetry-auth/token` MUST transmit the bound `client_data` (carrying `challenge` and request bindings for Apple App Attest assertions, because Apple's assertion object contains only `authenticatorData` and `signature`) or `challenge` (for initial `attestKey` and Google Play Integrity). The issuer extracts `challenge`, consumes it with an atomic read-and-delete operation (for example, Redis `GETDEL` or a single SQL `DELETE ... RETURNING`) **before** or atomically with proof verification so concurrent replay attempts fail closed, and computes `clientDataHash = SHA-256(client_data)` (App Attest) or the expected `requestHash`/`nonce` (Play Integrity) directly from the submitted payload.
 
 ### Replay & Freshness Checks
 
