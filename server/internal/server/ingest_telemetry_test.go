@@ -485,7 +485,7 @@ projects:
 		To:           now.Add(time.Minute),
 		Step:         time.Minute,
 		Aggregations: []string{"sum"},
-		Where:        map[string]string{"project_id": fallbackProjectID, "reason": rejectReasonUnknownProject},
+		Where:        map[string]string{"project": config.SelfTelemetryProjectID, "project_id": fallbackProjectID, "reason": rejectReasonUnknownProject},
 	})
 	require.NoError(t, err)
 	require.Len(t, res.Series, 1)
