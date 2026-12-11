@@ -363,6 +363,24 @@ projects:
 		assert.True(t, project.AllowsCategory(CategoryLog))
 		assert.False(t, project.AllowsCategory(CategoryTraceMetric))
 	})
+
+	t.Run("custom-tagged allowed_categories and projects keys still reject explicit null", func(t *testing.T) {
+		t.Parallel()
+
+		cfg, err := Parse([]byte(`
+server:
+  query_token: test-token
+!proj projects:
+  - id: "1"
+    slug: tagged-null
+    public_keys: ["k1"]
+    !policy allowed_categories: null
+`), nil)
+		require.Error(t, err)
+		assert.Nil(t, cfg)
+		assert.Contains(t, err.Error(), "projects[0]: allowed_categories")
+		assert.Contains(t, err.Error(), "not null")
+	})
 }
 
 func TestExampleConfigParsesCleanly(t *testing.T) {

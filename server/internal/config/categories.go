@@ -249,7 +249,8 @@ func lookupYAMLMappingValue(mapping *yaml.Node, key string, visited map[*yaml.No
 			merges = append(merges, vNode)
 			continue
 		}
-		if kNode.ShortTag() == "!!str" && kNode.Value == key {
+		var keyName string
+		if err := kNode.Decode(&keyName); err == nil && keyName == key {
 			return vNode, true
 		}
 	}
