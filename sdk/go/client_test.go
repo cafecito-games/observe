@@ -11,6 +11,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -739,4 +740,352 @@ func TestFailuresCoveringAWatermarkAreReported(t *testing.T) {
 	}
 	assert.NotContains(t, message, "entirely after the watermark",
 		"a failure outside the covered range was reported")
+}
+
+func TestDrainClearsVacatedQueueSlots(t *testing.T) {
+	t.Parallel()
+
+	arrived := make(chan int, 8)
+	release := make(chan struct{})
+	done := make(chan struct{})
+	var closeDone sync.Once
+	stopBlocking := func() { closeDone.Do(func() { close(done) }) }
+
+	rec := newRecorder(t)
+	rec.respond = func(w http.ResponseWriter, _ *http.Request, attempt int) {
+		arrived <- attempt
+		select {
+		case <-release:
+		case <-done:
+		}
+		w.WriteHeader(http.StatusOK)
+	}
+
+	client := newTestClient(t, rec, func(config *Config) {
+		config.QueueSize = 10
+		config.BatchSize = 2
+		config.FlushInterval = time.Hour
+	})
+	t.Cleanup(stopBlocking)
+
+	awaitAttempt := func(wantAttempt int) {
+		t.Helper()
+		select {
+		case gotAttempt := <-arrived:
+			require.Equal(t, wantAttempt, gotAttempt, "unexpected delivery attempt")
+		case <-time.After(5 * time.Second):
+			require.FailNowf(t, "timed out waiting for delivery attempt", "attempt %d", wantAttempt)
+		}
+	}
+
+	assertPendingState := func(wantInFlight int, wantSequences []uint64, minCapacity int) {
+		t.Helper()
+		client.mu.Lock()
+		defer client.mu.Unlock()
+
+		require.Equal(t, wantInFlight, client.inFlight, "inFlight")
+		require.Len(t, client.pending, len(wantSequences), "pending length")
+		require.GreaterOrEqual(t, cap(client.pending), minCapacity, "pending capacity")
+
+		for index, wantSequence := range wantSequences {
+			assert.Equal(t, wantSequence, client.pending[index].sequence, "pending[%d] sequence", index)
+			assert.NotZero(t, client.pending[index].record.Kind, "pending[%d] record kind", index)
+		}
+
+		backing := client.pending[:cap(client.pending)]
+		for index := len(client.pending); index < len(backing); index++ {
+			assert.Equal(t, queuedRecord{}, backing[index],
+				"vacated slot %d in pending backing array still holds a reference", index)
+		}
+	}
+
+	enqueueTransaction := func(name string) {
+		t.Helper()
+		_, span, err := client.StartSpan(context.Background(), SpanOptions{
+			Name:      name,
+			Operation: "test.op",
+		})
+		require.NoError(t, err, "StartSpan")
+		require.NoError(t, span.End(SpanStatusOK), "End")
+	}
+
+	// Complete full-batch drain: 2 records drained with BatchSize 2.
+	require.NoError(t, client.RecordMetric(context.Background(), Metric{
+		Name:  "queue.drain.metric",
+		Type:  MetricCounter,
+		Value: 1,
+	}), "RecordMetric")
+	require.NoError(t, client.Log(context.Background(), LogRecord{
+		Level: LogInfo,
+		Body:  "log-2",
+	}), "Log")
+	awaitAttempt(1)
+	assertPendingState(2, nil, 2)
+
+	// Queue 5 records while batch 1 is in flight so the next drain shifts
+	// 3 remaining records over 2 vacated slots (an overlapping copy).
+	_, err := client.CaptureError(context.Background(), errors.New("event-3"), EventOptions{})
+	require.NoError(t, err, "CaptureError(event-3)")
+	enqueueTransaction("transaction-4")
+	_, err = client.CaptureError(context.Background(), errors.New("event-5"), EventOptions{})
+	require.NoError(t, err, "CaptureError(event-5)")
+	enqueueTransaction("transaction-6")
+	require.NoError(t, client.Log(context.Background(), LogRecord{
+		Level: LogInfo,
+		Body:  "log-7",
+	}), "Log(log-7)")
+
+	client.mu.Lock()
+	peakCapacity := cap(client.pending)
+	client.mu.Unlock()
+	require.GreaterOrEqual(t, peakCapacity, 5, "pending backing array should hold the 5 queued records")
+
+	// Overlapping partial drain: 5 -> 3 remaining, clearing slots [3:5].
+	release <- struct{}{}
+	awaitAttempt(2)
+	assertPendingState(2, []uint64{5, 6, 7}, peakCapacity)
+
+	// Non-overlapping partial drain: 3 -> 1 remaining, clearing slots [1:3].
+	release <- struct{}{}
+	awaitAttempt(3)
+	assertPendingState(2, []uint64{7}, peakCapacity)
+
+	// Release batch 3, then Flush to force a complete drain of the final record.
+	release <- struct{}{}
+	flushResult := make(chan error, 1)
+	go func() {
+		flushResult <- flush(t, client)
+	}()
+	awaitAttempt(4)
+	assertPendingState(1, nil, peakCapacity)
+
+	release <- struct{}{}
+	require.NoError(t, <-flushResult, "Flush")
+	assertPendingState(0, nil, peakCapacity)
+
+	envelopes := rec.envelopes()
+	require.Len(t, envelopes, 4)
+
+	firstEnvelope := parseEnvelope(t, envelopes[0])
+	require.Len(t, firstEnvelope.itemsOfType(t, "trace_metric"), 1)
+	require.Len(t, firstEnvelope.itemsOfType(t, "log"), 1)
+
+	secondEnvelope := parseEnvelope(t, envelopes[1])
+	secondEvents := secondEnvelope.itemsOfType(t, "event")
+	require.Len(t, secondEvents, 1)
+	assert.Equal(t, "event-3", firstException(t, secondEvents[0])["value"])
+	secondTransactions := secondEnvelope.itemsOfType(t, "transaction")
+	require.Len(t, secondTransactions, 1)
+	assert.Equal(t, "transaction-4", secondTransactions[0]["transaction"])
+
+	thirdEnvelope := parseEnvelope(t, envelopes[2])
+	thirdEvents := thirdEnvelope.itemsOfType(t, "event")
+	require.Len(t, thirdEvents, 1)
+	assert.Equal(t, "event-5", firstException(t, thirdEvents[0])["value"])
+	thirdTransactions := thirdEnvelope.itemsOfType(t, "transaction")
+	require.Len(t, thirdTransactions, 1)
+	assert.Equal(t, "transaction-6", thirdTransactions[0]["transaction"])
+
+	fourthEnvelope := parseEnvelope(t, envelopes[3])
+	fourthLogs := fourthEnvelope.itemsOfType(t, "log")
+	require.Len(t, fourthLogs, 1)
+	assert.Equal(t, "log-7", fourthLogs[0]["body"])
+
+	stats := client.Stats()
+	assert.Equal(t, uint64(7), stats.Sent, "Sent")
+	assert.Zero(t, stats.Failed, "Failed")
+}
+
+func TestInFlightQueueLimitAndDeliveryOrderAcrossOverlappingDrains(t *testing.T) {
+	t.Parallel()
+
+	const (
+		queueSize = 7
+		batchSize = 2
+	)
+
+	arrived := make(chan int, 8)
+	release := make(chan struct{})
+	done := make(chan struct{})
+	var closeDone sync.Once
+	stopBlocking := func() { closeDone.Do(func() { close(done) }) }
+
+	rec := newRecorder(t)
+	rec.respond = func(w http.ResponseWriter, _ *http.Request, attempt int) {
+		arrived <- attempt
+		select {
+		case <-release:
+		case <-done:
+		}
+		w.WriteHeader(http.StatusOK)
+	}
+
+	client := newTestClient(t, rec, func(config *Config) {
+		config.QueueSize = queueSize
+		config.BatchSize = batchSize
+		config.FlushInterval = time.Hour
+	})
+	t.Cleanup(stopBlocking)
+
+	awaitAttempt := func(wantAttempt int) {
+		t.Helper()
+		select {
+		case gotAttempt := <-arrived:
+			require.Equal(t, wantAttempt, gotAttempt, "unexpected delivery attempt")
+		case <-time.After(5 * time.Second):
+			require.FailNowf(t, "timed out waiting for delivery attempt", "attempt %d", wantAttempt)
+		}
+	}
+
+	// Enqueue the first full batch and hold it in flight.
+	for index := range batchSize {
+		require.NoError(t, client.Log(context.Background(), LogRecord{
+			Level: LogInfo,
+			Body:  fmt.Sprintf("record-%d", index),
+		}), "Log")
+	}
+	awaitAttempt(1)
+
+	// Fill the remaining QueueSize-BatchSize slots while batch 1 is in flight.
+	for index := batchSize; index < queueSize; index++ {
+		require.NoError(t, client.Log(context.Background(), LogRecord{
+			Level: LogInfo,
+			Body:  fmt.Sprintf("record-%d", index),
+		}), "Log")
+	}
+	require.ErrorIs(t, client.Log(context.Background(), LogRecord{
+		Level: LogInfo,
+		Body:  "overflow-1",
+	}), ErrQueueFull)
+
+	// Release batch 1 so batch 2 drains with an overlapping shift (5 -> 3).
+	release <- struct{}{}
+	awaitAttempt(2)
+
+	// Exactly BatchSize slots are freed once batch 1 becomes terminal.
+	for index := queueSize; index < queueSize+batchSize; index++ {
+		require.NoError(t, client.Log(context.Background(), LogRecord{
+			Level: LogInfo,
+			Body:  fmt.Sprintf("record-%d", index),
+		}), "Log")
+	}
+	require.ErrorIs(t, client.Log(context.Background(), LogRecord{
+		Level: LogInfo,
+		Body:  "overflow-2",
+	}), ErrQueueFull)
+
+	// Unblock remaining deliveries and flush everything.
+	stopBlocking()
+	require.NoError(t, flush(t, client), "Flush")
+
+	var delivered []string
+	for _, body := range rec.envelopes() {
+		for _, entry := range parseEnvelope(t, body).itemsOfType(t, "log") {
+			text, _ := entry["body"].(string)
+			delivered = append(delivered, text)
+		}
+	}
+
+	want := make([]string, queueSize+batchSize)
+	for index := range want {
+		want[index] = fmt.Sprintf("record-%d", index)
+	}
+	assert.Equal(t, want, delivered, "records must be delivered in exact FIFO order")
+
+	stats := client.Stats()
+	assert.Equal(t, uint64(len(want)), stats.Sent, "Sent")
+	assert.Equal(t, uint64(2), stats.QueueFull, "QueueFull")
+	assert.Zero(t, stats.Failed, "Failed")
+
+	client.mu.Lock()
+	backing := client.pending[:cap(client.pending)]
+	for index := range backing {
+		assert.Equal(t, queuedRecord{}, backing[index],
+			"vacated slot %d should be zero after complete flush", index)
+	}
+	client.mu.Unlock()
+}
+
+func BenchmarkIdleRetainedHeapAfterBurst(b *testing.B) {
+	const (
+		burstSize    = 128
+		payloadBytes = 64 << 10
+		idleInterval = 15 * time.Millisecond
+	)
+
+	discardServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte("{}\n"))
+	}))
+	defer discardServer.Close()
+
+	client, err := New(Config{
+		Endpoint:      discardServer.URL,
+		ProjectID:     testProjectID,
+		ProjectKey:    testProjectKey,
+		Service:       "checkout",
+		QueueSize:     burstSize * 2,
+		BatchSize:     burstSize,
+		FlushInterval: 5 * time.Millisecond,
+		randReader:    &deterministicReader{},
+	})
+	if err != nil {
+		b.Fatalf("New: %v", err)
+	}
+	defer func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = client.Shutdown(ctx)
+	}()
+
+	// Warm up transport and worker state before recording the idle baseline.
+	if _, err := client.CaptureError(context.Background(), errors.New("warmup"), EventOptions{}); err != nil {
+		b.Fatalf("warmup CaptureError: %v", err)
+	}
+	warmCtx, warmCancel := context.WithTimeout(context.Background(), 5*time.Second)
+	if err := client.Flush(warmCtx); err != nil {
+		warmCancel()
+		b.Fatalf("warmup Flush: %v", err)
+	}
+	warmCancel()
+
+	measureHeap := func() uint64 {
+		runtime.GC()
+		runtime.GC()
+		var stats runtime.MemStats
+		runtime.ReadMemStats(&stats)
+		return stats.HeapAlloc
+	}
+
+	padding := strings.Repeat("x", payloadBytes)
+	baseline := measureHeap()
+
+	var totalRetained uint64
+	b.ResetTimer()
+	for iteration := 0; iteration < b.N; iteration++ {
+		for index := range burstSize {
+			message := fmt.Sprintf("%08d-%08d-%s", iteration, index, padding)
+			if _, err := client.CaptureError(context.Background(), errors.New(message), EventOptions{}); err != nil {
+				b.Fatalf("CaptureError: %v", err)
+			}
+		}
+
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		if err := client.Flush(ctx); err != nil {
+			cancel()
+			b.Fatalf("Flush: %v", err)
+		}
+		cancel()
+
+		time.Sleep(idleInterval)
+		after := measureHeap()
+		if after > baseline {
+			totalRetained += after - baseline
+		}
+	}
+	b.StopTimer()
+	runtime.KeepAlive(client)
+
+	b.ReportMetric(float64(totalRetained)/float64(b.N), "retained-B/op")
 }

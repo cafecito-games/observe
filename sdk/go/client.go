@@ -275,6 +275,7 @@ func (c *Client) drain(drainAll bool) {
 		batch := make([]queuedRecord, size)
 		copy(batch, c.pending[:size])
 		remaining := copy(c.pending, c.pending[size:])
+		clear(c.pending[remaining:])
 		c.pending = c.pending[:remaining]
 		c.inFlight += size
 		c.mu.Unlock()
