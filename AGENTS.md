@@ -2,15 +2,16 @@
 
 ## Project Structure and Module Organization
 
-Observe is a polyglot monorepo with five Go modules wired together via `go.work` (`./cli`, `./scout`, `./sdk/go`, `./server`, and `./symbolic`), plus an OpenAPI contract in `api/` and a native Swift 6 iOS client in `ios/`:
+Observe is a polyglot monorepo with six Go modules wired together via `go.work` (`./cli`, `./integrations/zapobserve`, `./scout`, `./sdk/go`, `./server`, and `./symbolic`), plus an OpenAPI contract in `api/` and a native Swift 6 iOS client in `ios/`:
 
-- `.github/scripts/` holds the release pipeline's shell steps (`create-release-tag.sh`, `resolve-release-metadata.sh`, `publish-sdk-tag.sh`), kept out of the workflow YAML so they can be shellchecked and run locally. The tag-pushing ones take `--dry-run`.
+- `.github/scripts/` holds the release pipeline's shell steps (`release-modules.sh`, `create-release-tag.sh`, `resolve-release-metadata.sh`, `publish-sdk-tag.sh`, and `test-module-release.sh`), kept out of the workflow YAML so they can be shellchecked and run locally. The tag-pushing ones take `--dry-run`.
 - `api/` holds the language-neutral OpenAPI 3.1 specification (`openapi.yaml`), generated from `server/cmd/openapi-gen` and consumed by `ios/` via symlink.
 - `sdk/go/` (`github.com/cafecito-games/observe/sdk/go`, tagged `sdk/go/vX.Y.Z`) is the first-party Go SDK with no third-party runtime dependencies (`testify` is test-only):
   - Root package (`package observe`) emits metrics, structured logs, errors, and traces (`slogobserve`, `observehttp`, `observetest`), confining the envelope wire format to its internal `wire` package.
   - `sdk/go/client/` (`package client`) is the self-sufficient HTTP and SSE client for Observe's Query and Admin REST APIs. It imports nothing from `server/internal/`.
   - `sdk/go/dashboard/` (`package dashboard`) is the single definition of the dashboard document: the schema and its Huma struct tags, fail-closed validation, lint warnings, the migration chain, the structural diff, and the formula parser (`formula/`). The server and the CLI both validate with it, so a board one accepts is a board the other accepts. Every field carries matching `yaml` and `json` tags, guarded by a reflection test, because a board is authored as YAML and transported as JSON.
   - `sdk/go/internal/tools/` (`package main`) is the single repository-local internal CLI for `sdk/go` integration probes (`integration`, `log`, `trace`, `delivery`), implemented with the Go standard library only so `sdk/go` retains zero third-party runtime dependencies.
+- `integrations/zapobserve/` (`github.com/cafecito-games/observe/integrations/zapobserve`, tagged `integrations/zapobserve/vX.Y.Z`) is the optional pure-Go `go.uber.org/zap` core (`WithClient`, `NewCore`, `Context`) that ships structured, trace-correlated Zap logs through `sdk/go` without adding Zap to `sdk/go`'s dependency graph.
 - `server/` (`github.com/cafecito-games/observe/server`) contains the Observe server binary (`observe-server`), OpenAPI generator, configs, and server internals (with no TUI, charts, or QR dependencies):
   - `server/cmd/observe-server/` contains the server CLI (`serve`, `archive`, `version`).
   - `server/cmd/openapi-gen/` generates and checks `api/openapi.yaml` from the Huma v2 Query API.
@@ -46,15 +47,15 @@ Observe is a polyglot monorepo with five Go modules wired together via `go.work`
 
 Use Go 1.26 or later, Task, golangci-lint v2, and shellcheck. Run these commands from the repository root.
 
-- `task ci` runs sqlc and OpenAPI drift checks, formatting checks, module tidiness, copyright header checks, vet, lint, shell lint, `govulncheck`, race tests, `CGO_ENABLED=0` builds, and the `GOWORK=off` release-order gate across `sdk/go`, `server`, `cli`, `scout`, and `symbolic`.
-- `task build` compiles all Go modules with `CGO_ENABLED=0` (`sdk:go:build`, `server:build`, `cli:build`, `scout:build`, `symbolic:build`).
+- `task ci` runs sqlc and OpenAPI drift checks, formatting checks, module tidiness, copyright header checks, vet, lint, shell lint, module release script fixture tests, `govulncheck`, race tests, `CGO_ENABLED=0` builds, and the `GOWORK=off` release-order gate across `sdk/go`, `integrations/zapobserve`, `server`, `cli`, `scout`, and `symbolic`.
+- `task build` compiles all Go modules with `CGO_ENABLED=0` (`sdk:go:build`, `integrations:zapobserve:build`, `server:build`, `cli:build`, `scout:build`, `symbolic:build`).
 - `task test` runs the full test suite without caching; `task test:race` runs with `-race`.
 - `task format` formats Go files and tidies module dependencies.
 - `task header:fix` adds missing MIT copyright headers (`Copyright (c) 2026 Cafecito Games LLC` / `SPDX-License-Identifier: MIT`).
 - `task lint:shell` runs shellcheck over every tracked `*.sh` file, including `.github/scripts/`.
 - `task sqlc` regenerates `server/internal/metadb` and `server/internal/partitiondb` from `server/sqlc.yaml` and the SQL files in `server/internal/storage/{schema,queries}`. Commit the generated code. `task sqlc:check` checks for drift.
 - `task openapi` regenerates `api/openapi.yaml`; `task openapi:check` verifies it matches the server handlers.
-- `task check:release-order` verifies `server/go.mod`, `cli/go.mod`, `scout/go.mod`, and `symbolic/go.mod` contain no `replace` directives and build cleanly with `GOWORK=off`.
+- `task check:release-order` verifies `integrations/zapobserve/go.mod`, `server/go.mod`, `cli/go.mod`, `scout/go.mod`, and `symbolic/go.mod` contain no `replace` directives and build cleanly with `GOWORK=off`.
 - `task sdk:integration`, `task scout:integration`, and `task alerts:integration` run the black-box round trips against a live server.
 - `task ios:build`, `task ios:test`, `task ios:lint`, `task ios:format`, `task ios:format:check`, and `task ios:project` operate on `ios/` on macOS using Xcode (`xcodebuild` with local `ios/.build/DerivedData`), SwiftLint, `swift format`, and XcodeGen. These are intentionally excluded from `task ci` so Go CI stays Linux-only.
 - `task ios:testflight` builds a signed Release IPA and uploads it to internal TestFlight through Fastlane and Infisical; `task ios:fastlane:dry-run` and `task ios:fastlane:test` check the Fastlane setup without Apple credentials, and the `task ios:match:*` targets manage signing assets.
@@ -64,9 +65,9 @@ Use Go 1.26 or later, Task, golangci-lint v2, and shellcheck. Run these commands
 Releases run through the `Release` GitHub Actions workflow (`workflow_dispatch` with a `patch`/`minor`/`major` increment, or a pushed `v*` tag). Never create release tags by hand: the workflow derives the next version, tags it, and publishes binaries, images, and the GitHub release in one pass.
 
 - `vX.Y.Z` is the umbrella release tag that drives GoReleaser (binaries, Docker images, Homebrew tap) and the GitHub release.
-- `sdk/go/vX.Y.Z` is the nested module tag the workflow pushes for the same commit, so `go get github.com/cafecito-games/observe/sdk/go@vX.Y.Z` resolves. It is the only module tag the workflow creates; `server`, `cli`, `scout`, and `symbolic` ship as binaries and are consumed internally through pseudo-versions.
-- The workflow's logic lives in `.github/scripts/`, not inline in `release.yml`. `create-release-tag.sh <increment> --dry-run` reports the version a dispatch would pick without tagging anything, and `publish-sdk-tag.sh <tag> <commit> --dry-run` reports the module tag it would push.
-- Module tags are immutable once `proxy.golang.org` and `sum.golang.org` have cached a version, so a version claimed by any release-shaped tag is never reissued: the workflow raises its version floor above every existing `v*` and `sdk/go/v*` tag that is not on the release commit, and skips a candidate whose tags already point elsewhere. A hand-made tag therefore permanently burns that version.
+- `sdk/go/vX.Y.Z` and `integrations/zapobserve/vX.Y.Z` are the nested module tags the workflow pushes for the same commit (from the shared module list in `.github/scripts/release-modules.sh`), so `go get github.com/cafecito-games/observe/sdk/go@vX.Y.Z` and `go get github.com/cafecito-games/observe/integrations/zapobserve@vX.Y.Z` resolve. `server`, `cli`, `scout`, and `symbolic` ship as binaries and are consumed internally through pseudo-versions.
+- The workflow's logic lives in `.github/scripts/`, not inline in `release.yml`. `create-release-tag.sh <increment> --dry-run` reports the version a dispatch would pick without tagging anything, and `publish-sdk-tag.sh <tag> <commit> --dry-run` reports all nested module tags it would push or reuse.
+- Module tags are immutable once `proxy.golang.org` and `sum.golang.org` have cached a version, so a version claimed by any release-shaped tag is never reissued: the workflow raises its version floor above every existing `v*`, `sdk/go/v*`, and `integrations/zapobserve/v*` tag that is not on the release commit, and skips a candidate whose tags already point elsewhere. A hand-made tag therefore permanently burns that version.
 
 ## SQL Queries
 

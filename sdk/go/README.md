@@ -15,7 +15,10 @@ through an Observe-native API.
   will not change your code.
 - **Bounded and observable.** Delivery is asynchronous with a bounded queue, explicit sentinel
   errors, and counters. Telemetry is never silently discarded.
-- **`log/slog` native.** The `slogobserve` subpackage is a complete `slog.Handler`.
+- **`log/slog` native.** The `slogobserve` subpackage is a complete `slog.Handler`. For Zap
+  applications, see the separate optional
+  [`integrations/zapobserve`](../../integrations/zapobserve) module so `sdk/go` keeps zero
+  third-party runtime dependencies.
 
 > **Query & Admin API client:** For reading telemetry back or managing alert rule sets and enrolled
 > devices from Go, import the self-sufficient `github.com/cafecito-games/observe/sdk/go/client`
@@ -207,6 +210,19 @@ logger := slog.New(slogobserve.NewTeeHandler(
 > fails or the queue is full, logging that failure back into Observe can trigger an infinite loop of
 > errors. Use a local-only logger such as `slog.New(slog.NewTextHandler(os.Stderr, nil))` for
 > `OnError`.
+
+### Structured logging with Zap
+
+Applications already using [`go.uber.org/zap`](https://pkg.go.dev/go.uber.org/zap) can attach the
+separate optional [`integrations/zapobserve`](../../integrations/zapobserve) module without adding
+Zap to `sdk/go`'s dependency graph:
+
+```sh
+go get github.com/cafecito-games/observe/integrations/zapobserve@vX.Y.Z
+```
+
+See [`integrations/zapobserve/README.md`](../../integrations/zapobserve/README.md) for usage,
+`zap.Config.Build` ordering, trace correlation (`zapobserve.Context`), and flush semantics.
 
 ## Errors
 

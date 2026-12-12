@@ -134,7 +134,7 @@ jobs:
           HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
 
   publish-sdk:
-    name: Publish Go SDK
+    name: Publish Go Modules
     needs: goreleaser
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -146,7 +146,7 @@ jobs:
           ref: ${{ needs.goreleaser.outputs.commit }}
           fetch-depth: 1
 
-      - name: Tag and push sdk/go module release
+      - name: Tag and push Go module releases
         env:
           RELEASE_TAG: ${{ needs.goreleaser.outputs.tag }}
           RELEASE_COMMIT: ${{ needs.goreleaser.outputs.commit }}
@@ -160,13 +160,16 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          source .github/scripts/release-modules.sh
 
-          url="https://proxy.golang.org/github.com/cafecito-games/observe/sdk/go/@v/${RELEASE_TAG}.info"
-          echo "Requesting ${url}"
-          curl --fail --silent --show-error --location --max-time 30 \
-            --retry 3 --retry-delay 5 \
-            "${url}"
-          echo ""
+          for module_path in "${RELEASE_MODULES[@]}"; do
+            url="https://proxy.golang.org/${RELEASE_MODULE_REPO}/${module_path}/@v/${RELEASE_TAG}.info"
+            echo "Requesting ${url}"
+            curl --fail --silent --show-error --location --max-time 30 \
+              --retry 3 --retry-delay 5 \
+              "${url}"
+            echo ""
+          done
 
   publish-ios-testflight:
     name: Publish iOS TestFlight

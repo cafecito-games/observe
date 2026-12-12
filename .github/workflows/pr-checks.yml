@@ -8,6 +8,7 @@ on:
       - "server/**"
       - "cli/**"
       - "sdk/go/**"
+      - "integrations/**"
       - "scout/**"
       - "symbolic/**"
       - "api/**"
@@ -95,7 +96,7 @@ jobs:
           while IFS= read -r file; do
             [[ -z "$file" ]] && continue
             case "$file" in
-              server/*|cli/*|sdk/go/*|scout/*|symbolic/*|api/*|ios/Sources/ObserveTestKit/Fixtures/*|go.work|go.work.sum|Taskfile.yml|.golangci.yml|.go-header.yml|.goreleaser.yaml|Dockerfile*|.github/workflows/pr-checks.yml|.github/workflows/release.yml|.github/scripts/*)
+              server/*|cli/*|sdk/go/*|integrations/*|scout/*|symbolic/*|api/*|ios/Sources/ObserveTestKit/Fixtures/*|go.work|go.work.sum|Taskfile.yml|.golangci.yml|.go-header.yml|.goreleaser.yaml|Dockerfile*|.github/workflows/pr-checks.yml|.github/workflows/release.yml|.github/scripts/*)
                 go_changed="true"
                 ;;
             esac
@@ -175,6 +176,7 @@ jobs:
         id: go-mod-download
         run: |
           (cd sdk/go && GOWORK=off go mod download)
+          (cd integrations/zapobserve && GOWORK=off go mod download)
           (cd server && go mod download)
           (cd cli && go mod download)
           (cd scout && GOWORK=off go mod download)
@@ -209,6 +211,10 @@ jobs:
       - name: Release-order gate (GOWORK=off)
         if: needs.changes.outputs.go == 'true'
         run: task check:release-order
+
+      - name: Module release script tests
+        if: needs.changes.outputs.go == 'true'
+        run: task test:release-scripts
 
       - uses: actions/cache/save@v6
         if: >-
