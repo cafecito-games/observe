@@ -602,3 +602,36 @@ func TestTracerConcurrentUse(t *testing.T) {
 	require.Len(t, transactions, 1)
 	assert.Len(t, transactions[0].Spans, workers*2)
 }
+
+func TestTracerOmittedEndOnEarlyReturnDoesNotStrandRoot(t *testing.T) {
+	t.Parallel()
+
+	server := observetest.NewServer(t)
+	client := server.Client(t)
+	tracer := pgxobserve.NewTracer(client, &pgxobserve.Options{
+		TraceConnect:  true,
+		TraceBatch:    true,
+		TraceCopyFrom: true,
+	})
+
+	ctx, root, err := client.StartSpan(context.Background(), observe.SpanOptions{Name: "early-return"})
+	require.NoError(t, err)
+
+	// Simulate pgx returning early without calling Trace*End (e.g. CopyFrom
+	// statement description failure or Exec deallocateInvalidatedCachedStatements).
+	_ = tracer.TraceQueryStart(ctx, nil, pgx.TraceQueryStartData{SQL: "INSERT INTO items VALUES ($1)"})
+	_ = tracer.TraceCopyFromStart(ctx, nil, pgx.TraceCopyFromStartData{
+		TableName:   pgx.Identifier{"missing_table"},
+		ColumnNames: []string{"id"},
+	})
+	_ = tracer.TraceConnectStart(ctx, pgx.TraceConnectStartData{})
+	_ = tracer.TraceBatchStart(ctx, nil, pgx.TraceBatchStartData{Batch: &pgx.Batch{}})
+
+	// Root must still finish cleanly without ErrOpenSpans.
+	require.NoError(t, root.End(observe.SpanStatusOK))
+	require.NoError(t, client.Flush(context.Background()))
+
+	transactions := server.Transactions()
+	require.Len(t, transactions, 1)
+	assert.Empty(t, transactions[0].Spans)
+}

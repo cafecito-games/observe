@@ -197,6 +197,16 @@ func TestClassifySQLRejectsInvalidOrConflictingDeclarations(t *testing.T) {
 			sql:       "-- name: First :one" + strings.Repeat(" ", maxSQLScanBytes+64),
 			operation: "QUERY",
 		},
+		{
+			name:      "conflicting declaration concealed past scan bound",
+			sql:       "-- name: First :one\n-- " + strings.Repeat("x", maxSQLScanBytes) + "\n-- name: Second :one\nSELECT 1",
+			operation: "QUERY",
+		},
+		{
+			name:      "leading comment block truncated before statement begins",
+			sql:       "-- name: First :one\n-- " + strings.Repeat("x", maxSQLScanBytes) + "\nSELECT 1",
+			operation: "QUERY",
+		},
 	}
 
 	for _, testCase := range cases {

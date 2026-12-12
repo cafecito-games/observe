@@ -133,7 +133,7 @@ func parseLeadingSQLCName(bounded string, truncated bool) (string, bool) {
 		return "", false
 	}
 
-	if hasConflictingSQLCDeclaration(rest) {
+	if hasConflictingSQLCDeclaration(rest, truncated) {
 		return "", false
 	}
 
@@ -142,15 +142,16 @@ func parseLeadingSQLCName(bounded string, truncated bool) (string, bool) {
 
 // hasConflictingSQLCDeclaration scans leading comments after the first line
 // and reports whether another "-- name:" declaration appears before the SQL
-// statement begins.
-func hasConflictingSQLCDeclaration(rest string) bool {
+// statement begins, or whether the bounded buffer was exhausted before the
+// leading comment block finished.
+func hasConflictingSQLCDeclaration(rest string, truncated bool) bool {
 	index := 0
 	for index < len(rest) {
 		for index < len(rest) && isASCIIWhitespace(rest[index]) {
 			index++
 		}
 		if index >= len(rest) {
-			return false
+			return truncated
 		}
 		if index+1 < len(rest) && rest[index] == '-' && rest[index+1] == '-' {
 			lineEnd := strings.IndexByte(rest[index:], '\n')
@@ -178,7 +179,7 @@ func hasConflictingSQLCDeclaration(rest string) bool {
 		}
 		return false
 	}
-	return false
+	return truncated
 }
 
 func isSQLCDeclarationLine(line string) bool {

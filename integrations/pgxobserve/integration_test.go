@@ -450,6 +450,51 @@ func TestIntegrationPostgreSQLFullLifecycle(t *testing.T) {
 		assert.Equal(t, 8, concurrentCount)
 	})
 
+	// 7. pgx early-return paths (CopyFrom description failure and Exec cached-statement
+	// invalidation followed by canceled Exec) must not strand open child spans.
+	t.Run("pgx early returns do not strand root span", func(t *testing.T) {
+		server.Reset()
+
+		directCfg, err := pgx.ParseConfig(dsn)
+		require.NoError(t, err)
+		directCfg.Tracer = tracer
+
+		conn, err := pgx.ConnectConfig(context.Background(), directCfg)
+		require.NoError(t, err)
+		defer func() { _ = conn.Close(context.Background()) }()
+
+		_, err = conn.Exec(context.Background(), "CREATE TEMP TABLE early_ret_items (id int PRIMARY KEY)")
+		require.NoError(t, err)
+		_, err = conn.Exec(context.Background(), "INSERT INTO early_ret_items (id) VALUES ($1)", 1)
+		require.NoError(t, err)
+		// Trigger unique violation outside a transaction to invalidate the cached statement.
+		_, err = conn.Exec(context.Background(), "INSERT INTO early_ret_items (id) VALUES ($1)", 1)
+		require.Error(t, err)
+
+		ctx, root, err := client.StartSpan(context.Background(), observe.SpanOptions{Name: "early-return-live"})
+		require.NoError(t, err)
+
+		// CopyFrom against nonexistent table fails during statement description before TraceCopyFromEnd.
+		_, err = conn.CopyFrom(
+			ctx,
+			pgx.Identifier{"nonexistent_pgxobserve_table"},
+			[]string{"id"},
+			pgx.CopyFromRows([][]any{{1}}),
+		)
+		require.Error(t, err)
+
+		// Exec with an already-canceled context hits deallocateInvalidatedCachedStatements before TraceQueryEnd.
+		canceledCtx, cancel := context.WithCancel(ctx)
+		cancel()
+		_, err = conn.Exec(canceledCtx, "SELECT 1")
+		require.Error(t, err)
+
+		// Root must end cleanly without ErrOpenSpans.
+		require.NoError(t, root.End(observe.SpanStatusOK))
+		require.NoError(t, client.Flush(context.Background()))
+		assert.Len(t, server.Transactions(), 1)
+	})
+
 	errMu.Lock()
 	assert.Empty(t, tracerErrors)
 	errMu.Unlock()

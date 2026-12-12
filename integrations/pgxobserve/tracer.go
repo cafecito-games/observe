@@ -63,6 +63,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -162,7 +163,19 @@ type operationKey struct {
 }
 
 type operationState struct {
-	span     *observe.Span
+	// span is populated eagerly for pool acquisition (where pgxpool guarantees
+	// defer TraceAcquireEnd and may dial a nested connection) and left nil for
+	// leaf operations (Query, Connect, Batch, CopyFrom) that materialize and
+	// end their SDK span in finishOperation so pgx early returns before
+	// Trace*End never strand open child spans on the caller's root.
+	span *observe.Span
+
+	parentCtx  context.Context
+	name       string
+	operation  string
+	startTime  time.Time
+	attributes observe.Attributes
+
 	finished atomic.Bool
 
 	mu       sync.Mutex
@@ -216,7 +229,7 @@ func (t *Tracer) TraceQueryStart(ctx context.Context, _ *pgx.Conn, data pgx.Trac
 	classified := classifySQL(data.SQL)
 	attributes := t.baseAttributes(classified.operation)
 	attributes[attrDBQuerySummary] = classified.summary
-	return t.startOperation(ctx, operationQuery, classified.summary, operationNameQuery, attributes)
+	return t.startDeferredOperation(ctx, operationQuery, classified.summary, operationNameQuery, attributes)
 }
 
 // TraceQueryEnd finishes the db.query child span started by TraceQueryStart.
@@ -264,7 +277,7 @@ func (t *Tracer) TraceConnectStart(ctx context.Context, _ pgx.TraceConnectStartD
 		return t.shadowIfPresent(ctx, operationConnect)
 	}
 	attributes := t.baseAttributes(dbOperationLabelConnect)
-	return t.startOperation(ctx, operationConnect, operationNameConnect, operationNameConnect, attributes)
+	return t.startDeferredOperation(ctx, operationConnect, operationNameConnect, operationNameConnect, attributes)
 }
 
 // TraceConnectEnd finishes the db.connect child span started by
@@ -291,7 +304,7 @@ func (t *Tracer) TraceBatchStart(ctx context.Context, _ *pgx.Conn, data pgx.Trac
 	}
 	attributes := t.baseAttributes(dbOperationLabelBatch)
 	attributes[attrDBBatchSize] = batchSize
-	return t.startOperation(ctx, operationBatch, operationNameBatch, operationNameBatch, attributes)
+	return t.startDeferredOperation(ctx, operationBatch, operationNameBatch, operationNameBatch, attributes)
 }
 
 // TraceBatchQuery records any per-item batch error on the active aggregate
@@ -332,7 +345,7 @@ func (t *Tracer) TraceCopyFromStart(ctx context.Context, _ *pgx.Conn, _ pgx.Trac
 		return t.shadowIfPresent(ctx, operationCopyFrom)
 	}
 	attributes := t.baseAttributes(dbOperationLabelCopy)
-	return t.startOperation(ctx, operationCopyFrom, operationNameCopy, operationNameCopy, attributes)
+	return t.startDeferredOperation(ctx, operationCopyFrom, operationNameCopy, operationNameCopy, attributes)
 }
 
 // TraceCopyFromEnd finishes the db.copy child span started by
@@ -390,6 +403,29 @@ func (t *Tracer) startOperation(
 	})
 }
 
+func (t *Tracer) startDeferredOperation(
+	ctx context.Context,
+	kind operationKind,
+	name string,
+	operation string,
+	attributes observe.Attributes,
+) context.Context {
+	if t.client == nil {
+		return t.shadowIfPresent(ctx, kind)
+	}
+	if _, hasParent := observe.SpanFromContext(ctx); !hasParent {
+		return t.shadowIfPresent(ctx, kind)
+	}
+
+	return context.WithValue(ctx, operationKey{tracer: t, kind: kind}, &operationState{
+		parentCtx:  ctx,
+		name:       name,
+		operation:  operation,
+		startTime:  time.Now().UTC(),
+		attributes: attributes,
+	})
+}
+
 func (t *Tracer) finishOperation(
 	ctx context.Context,
 	kind operationKind,
@@ -400,24 +436,53 @@ func (t *Tracer) finishOperation(
 		return
 	}
 	state, ok := ctx.Value(operationKey{tracer: t, kind: kind}).(*operationState)
-	if !ok || state == nil || state.span == nil {
+	if !ok || state == nil {
 		return
 	}
 	if !state.finished.CompareAndSwap(false, true) {
 		return
 	}
 
-	if returnedRows != nil {
-		t.setAttribute(state.span, attrDBReturnedRows, *returnedRows)
-	}
-
 	status, sqlState := classifyError(ctx, driverErr)
-	if sqlState != "" {
-		t.setAttribute(state.span, attrDBResponseStatus, sqlState)
+
+	if state.span != nil {
+		if returnedRows != nil {
+			t.setAttribute(state.span, attrDBReturnedRows, *returnedRows)
+		}
+		if sqlState != "" {
+			t.setAttribute(state.span, attrDBResponseStatus, sqlState)
+		}
+		if err := state.span.End(status); err != nil {
+			t.reportError(err)
+		}
+		return
 	}
 
-	if err := state.span.End(status); err != nil {
+	if t.client == nil || state.parentCtx == nil {
+		return
+	}
+	if returnedRows != nil {
+		state.attributes[attrDBReturnedRows] = *returnedRows
+	}
+	if sqlState != "" {
+		state.attributes[attrDBResponseStatus] = sqlState
+	}
+
+	_, span, err := t.client.StartSpan(state.parentCtx, observe.SpanOptions{
+		Name:       state.name,
+		Operation:  state.operation,
+		StartTime:  state.startTime,
+		Attributes: state.attributes,
+	})
+	if err != nil {
 		t.reportError(err)
+		return
+	}
+	if span == nil {
+		return
+	}
+	if endErr := span.End(status); endErr != nil {
+		t.reportError(endErr)
 	}
 }
 
