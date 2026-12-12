@@ -3,6 +3,7 @@
 
 import Foundation
 import ObserveKit
+import ObserveTestKit
 import Testing
 
 @Suite("Dashboard Formula Linter and Completions")
@@ -202,13 +203,20 @@ struct DashboardFormulaLinterTests {
 
     @Test("Debounced live analyzer supersedes rapid edits and cancels cleanly without network calls")
     func liveAnalyzerDebouncesAndCancelsCleanly() async {
-        let analyzer = DashboardFormulaLiveAnalyzer(debounceInterval: .milliseconds(30))
         let symbols = DashboardFormulaSymbols(queries: ["errors", "total"])
+
+        // The gate replaces the debounce timer so supersession is ordered by arrival, not elapsed time:
+        // both edits are parked inside their debounce wait before either is allowed to proceed.
+        let debounceGate = FakeSuspensionGate()
+        let analyzer = DashboardFormulaLiveAnalyzer(
+            debounceInterval: DashboardFormulaLiveAnalyzer.defaultDebounceInterval,
+            sleep: { _ in try await debounceGate.wait() }
+        )
 
         let supersededTask = Task {
             await analyzer.analyzeDebounced(expressionText: "errors /", symbols: symbols)
         }
-        try? await Task.sleep(for: .milliseconds(5))
+        await debounceGate.waitUntilArrivals(atLeast: 1)
         let latestTask = Task {
             await analyzer.analyzeDebounced(
                 expressionText: "errors / total * 100",
@@ -216,6 +224,8 @@ struct DashboardFormulaLinterTests {
                 completionPrefix: "tot"
             )
         }
+        await debounceGate.waitUntilArrivals(atLeast: 2)
+        debounceGate.open()
 
         let firstResult = await supersededTask.value
         let latestResult = await latestTask.value
@@ -226,11 +236,15 @@ struct DashboardFormulaLinterTests {
         #expect(latestResult?.completions.map(\.name) == ["total"])
 
         // Cancellation before debounce fires yields nil.
-        let slowAnalyzer = DashboardFormulaLiveAnalyzer(debounceInterval: .seconds(5))
+        let cancellationGate = FakeSuspensionGate()
+        let cancellationAnalyzer = DashboardFormulaLiveAnalyzer(
+            debounceInterval: DashboardFormulaLiveAnalyzer.defaultDebounceInterval,
+            sleep: { _ in try await cancellationGate.wait() }
+        )
         let cancelledTask = Task {
-            await slowAnalyzer.analyzeDebounced(expressionText: "errors", symbols: symbols)
+            await cancellationAnalyzer.analyzeDebounced(expressionText: "errors", symbols: symbols)
         }
-        try? await Task.sleep(for: .milliseconds(10))
+        await cancellationGate.waitUntilArrivals(atLeast: 1)
         cancelledTask.cancel()
         #expect(await cancelledTask.value == nil)
     }
