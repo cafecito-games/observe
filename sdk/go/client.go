@@ -75,6 +75,7 @@ type Client struct {
 	completed             uint64
 	failures              []failureRange
 	droppedFails          uint64
+	evictedFailureLowest  uint64
 	evictedFailureHighest uint64
 	evictedFailedRecords  uint64
 	closing               bool
@@ -327,6 +328,9 @@ func (c *Client) markTerminal(size int, lowest, highest uint64, failure error) {
 	if failure != nil {
 		if len(c.failures) >= retainedFailures {
 			evicted := c.failures[0]
+			if c.evictedFailureLowest == 0 || (evicted.lowest > 0 && evicted.lowest < c.evictedFailureLowest) {
+				c.evictedFailureLowest = evicted.lowest
+			}
 			if evicted.highest > c.evictedFailureHighest {
 				c.evictedFailureHighest = evicted.highest
 			}

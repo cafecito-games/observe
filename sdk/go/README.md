@@ -299,8 +299,8 @@ log.Printf("enqueued=%d sent=%d retried=%d queue_full=%d failed=%d",
   delivered or permanently failed, returning the failures covering that range. A context timeout
   returns the context's error and deletes no pending work; a later `Flush` can continue waiting.
 - `FlushWithResult` evaluates a defined half-open sequence range `(AfterSequence, Watermark]` and
-  returns a `FlushResult` with exact `Delivered`, `Failed`, and `Pending` counts alongside a
-  classified error. See [Range-scoped flush outcomes and recovery](#range-scoped-flush-outcomes-and-recovery)
+  returns a `FlushResult` with `Delivered`, `Failed`, and `Pending` counts alongside a classified
+  error. See [Range-scoped flush outcomes and recovery](#range-scoped-flush-outcomes-and-recovery)
   below.
 - `Shutdown` stops accepting telemetry, flushes what was accepted, and terminates the worker. It is
   safe to call concurrently and repeatedly. If its context expires it returns the context's error
@@ -342,7 +342,11 @@ evaluates the half-open sequence interval `(AfterSequence, Watermark]`:
     using `ErrFlushIncomplete` vs `ErrDeliveryFailed` (never bare `errors.Is(err, context.DeadlineExceeded)`).
   - If earlier records in the range permanently failed before the caller's context expired while
     later records remained pending, `err` wraps both `ErrFlushIncomplete` and `ErrDeliveryFailed`,
-    and `FlushResult` reports the exact `Delivered`, `Failed`, and `Pending` counts at return time.
+    and `FlushResult` reports `Delivered`, `Failed`, and `Pending` at return time (`Delivered +
+    Failed + Pending == Total()` unless the range splits a mixed evicted failure window, in which
+    case `HistoryTruncated` is true and records in the split evicted slice are excluded from
+    `Delivered` and `Failed` while `Pending` remains exact). Keep waiting on the same range until
+    `Pending == 0` before re-enqueuing.
 - **Recovery and bounded failure history:** After a permanent delivery failure, advance your cursor
   to `result.Watermark`, re-enqueue the failed batch on the same `Client`, and call
   `FlushWithResult(ctx, observe.FlushOptions{AfterSequence: cursor})`. A `nil` error confirms every
@@ -386,16 +390,19 @@ for {
 		waitWatermark = 0
 		return nil
 
-	case errors.Is(err, observe.ErrFlushIncomplete) && !errors.Is(err, observe.ErrDeliveryFailed):
+	case errors.Is(err, observe.ErrFlushIncomplete):
 		// Caller stopped waiting while result.Pending records are still queued
-		// or in flight. Keep waiting on the exact same range; do not re-enqueue.
+		// or in flight. Keep waiting on the exact same range until Pending
+		// reaches 0 before re-enqueuing, even if earlier records in the range
+		// already failed.
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
 		waitWatermark = result.Watermark
 
 	case errors.Is(err, observe.ErrDeliveryFailed):
-		// Delivery permanently failed for part or all of the range (or history
+		// Every record in (cursor, result.Watermark] is now terminal (Pending == 0),
+		// and delivery permanently failed for part or all of the range (or history
 		// was truncated). Move past the failed range, re-enqueue, and retry.
 		if ctx.Err() != nil {
 			return ctx.Err()

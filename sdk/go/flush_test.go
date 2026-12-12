@@ -531,6 +531,133 @@ func TestFlushWithResultTruncatedHistoryWhilePending(t *testing.T) {
 		Failed:        0,
 		Pending:       0,
 	}, finalResult)
+
+	// Dense evicted window sliced by a non-zero AfterSequence still reports
+	// exact counts because every sequence in [evictedLow, evictedHigh] failed.
+	slicedResult, slicedErr := client.FlushWithResult(ctx, FlushOptions{
+		AfterSequence: 3,
+		Watermark:     failedCount,
+	})
+	require.Error(t, slicedErr)
+	assert.ErrorIs(t, slicedErr, ErrDeliveryFailed)
+	assert.ErrorIs(t, slicedErr, ErrFailureHistoryTruncated)
+	assert.True(t, slicedResult.HistoryTruncated)
+	assert.Equal(t, FlushResult{
+		AfterSequence:    3,
+		Watermark:        failedCount,
+		Delivered:        0,
+		Failed:           failedCount - 3,
+		Pending:          0,
+		HistoryTruncated: true,
+	}, slicedResult)
+}
+
+func TestFlushWithResultNonZeroAfterSequenceEnclosingEvictedWindow(t *testing.T) {
+	t.Parallel()
+
+	const (
+		leadingDelivered = 3
+		failedAfterLead  = retainedFailures + 1
+	)
+
+	holdNext := atomic.Bool{}
+	blocked := make(chan struct{}, 1)
+	release := make(chan struct{})
+	done := make(chan struct{})
+	var closeDone sync.Once
+	t.Cleanup(func() { closeDone.Do(func() { close(done) }) })
+
+	rec := newRecorder(t)
+	rec.respond = func(w http.ResponseWriter, _ *http.Request, attempt int) {
+		if holdNext.Load() {
+			select {
+			case blocked <- struct{}{}:
+			default:
+			}
+			select {
+			case <-release:
+			case <-done:
+			}
+			w.WriteHeader(http.StatusOK)
+			return
+		}
+		if attempt <= leadingDelivered {
+			w.WriteHeader(http.StatusOK)
+			return
+		}
+		http.Error(w, "rejected", http.StatusBadRequest)
+	}
+
+	client := newTestClient(t, rec, func(config *Config) {
+		config.BatchSize = 1
+		config.QueueSize = 1024
+		config.FlushInterval = time.Hour
+	})
+
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+
+	// Deliver sequences 1..leadingDelivered, then permanently fail
+	// retainedFailures+1 single-record batches so sequence leadingDelivered+1
+	// is evicted (evictedFailureLowest == leadingDelivered+1).
+	for index := range leadingDelivered + failedAfterLead {
+		require.NoError(t, client.Log(ctx, LogRecord{
+			Level: LogInfo,
+			Body:  fmt.Sprintf("seq-%d", index+1),
+		}))
+	}
+	_, err := client.FlushWithResult(ctx, FlushOptions{})
+	require.ErrorIs(t, err, ErrFailureHistoryTruncated)
+
+	// Block the next record so a non-zero AfterSequence flush covering
+	// (leadingDelivered, leadingDelivered+failedAfterLead+1] encloses the
+	// evicted window while the final record remains pending.
+	holdNext.Store(true)
+	require.NoError(t, client.Log(ctx, LogRecord{Level: LogInfo, Body: "pending-tail"}))
+	select {
+	case <-blocked:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for pending tail batch")
+	}
+
+	shortCtx, shortCancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer shortCancel()
+	result, waitErr := client.FlushWithResult(shortCtx, FlushOptions{
+		AfterSequence: leadingDelivered,
+	})
+	require.Error(t, waitErr)
+	assert.ErrorIs(t, waitErr, ErrFlushIncomplete)
+	assert.ErrorIs(t, waitErr, context.DeadlineExceeded)
+	assert.ErrorIs(t, waitErr, ErrDeliveryFailed)
+	assert.ErrorIs(t, waitErr, ErrFailureHistoryTruncated)
+	assert.Equal(t, FlushResult{
+		AfterSequence:    leadingDelivered,
+		Watermark:        leadingDelivered + failedAfterLead + 1,
+		Delivered:        0,
+		Failed:           failedAfterLead,
+		Pending:          1,
+		HistoryTruncated: true,
+	}, result)
+	assert.Equal(t, result.Total(), result.Delivered+result.Failed+result.Pending)
+
+	// A prefix strictly before evictedFailureLowest is unaffected by eviction.
+	prefixResult, prefixErr := client.FlushWithResult(ctx, FlushOptions{
+		AfterSequence: 0,
+		Watermark:     leadingDelivered,
+	})
+	require.NoError(t, prefixErr)
+	assert.Equal(t, FlushResult{
+		AfterSequence:    0,
+		Watermark:        leadingDelivered,
+		Delivered:        leadingDelivered,
+		Failed:           0,
+		Pending:          0,
+		HistoryTruncated: false,
+	}, prefixResult)
+
+	close(release)
+	_, err = client.FlushWithResult(ctx, FlushOptions{AfterSequence: leadingDelivered + failedAfterLead})
+	require.NoError(t, err)
 }
 
 func TestFlushWithResultOverlappingFlushes(t *testing.T) {

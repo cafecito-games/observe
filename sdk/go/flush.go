@@ -70,11 +70,17 @@ type FlushResult struct {
 	// and only if the returned error wraps ErrFlushIncomplete.
 	Pending uint64
 
-	// HistoryTruncated reports whether bounded failure history eviction reached
-	// into the covered range, meaning evicted batch error details are no longer
-	// retained. When HistoryTruncated is true and the range begins or ends
-	// inside the evicted prefix, records in that evicted prefix are never
-	// counted as Delivered and FlushWithResult returns an error wrapping both
+	// HistoryTruncated reports whether bounded failure history eviction
+	// overlapped the covered range, meaning evicted batch error details are no
+	// longer retained.
+	//
+	// Delivered, Failed, and Pending sum to Total() whenever HistoryTruncated
+	// is false, whenever the range encloses the entire evicted failure window,
+	// or whenever every sequence in the evicted window failed. If the range
+	// splits an evicted window that contained both delivered and failed
+	// batches, records inside that split evicted slice are excluded from both
+	// Delivered and Failed (so Delivered is never overcounted), Pending remains
+	// exact, and FlushWithResult returns an error wrapping both
 	// ErrDeliveryFailed and ErrFailureHistoryTruncated.
 	HistoryTruncated bool
 }
@@ -138,7 +144,10 @@ func (c *Client) Sequence() uint64 {
 //   - If some records in the range permanently failed before ctx expired while
 //     later records in the range remained pending, the returned error wraps
 //     both ErrFlushIncomplete and ErrDeliveryFailed, and FlushResult reports
-//     the exact Delivered, Failed, and Pending counts at return time.
+//     the Delivered, Failed, and Pending counts at return time (see
+//     FlushResult.HistoryTruncated for ranges that split a mixed evicted
+//     failure window). Callers should keep waiting on the same range until
+//     Pending reaches 0 before re-enqueuing.
 //   - To confirm recovery after a historical failure on the same Client, pass
 //     the failed flush's Watermark as FlushOptions.AfterSequence for the retry
 //     batch; failures at or before AfterSequence do not affect the new range.
@@ -242,43 +251,68 @@ func (c *Client) flushOutcomeLocked(after, watermark uint64, waitErr error) (Flu
 
 	var deliveryErrors []error
 	if terminalEnd >= start {
-		historyTruncated := c.evictedFailureHighest >= start
+		evictedHigh := c.evictedFailureHighest
+		evictedLow := max(c.evictedFailureLowest, 1)
+		historyTruncated := evictedHigh > 0 && evictedHigh >= start && evictedLow <= terminalEnd
 		result.HistoryTruncated = historyTruncated
 
+		terminalCount := terminalEnd - start + 1
 		switch {
 		case !historyTruncated:
 			retainedFailed, retainedErrors := c.retainedFailuresInRangeLocked(start, terminalEnd)
-			terminalCount := terminalEnd - start + 1
 			retainedFailed = min(retainedFailed, terminalCount)
 			result.Failed = retainedFailed
 			result.Delivered = terminalCount - retainedFailed
 			deliveryErrors = retainedErrors
 
-		case start == 1 && terminalEnd >= c.evictedFailureHighest:
-			// Every evicted failed batch lies completely inside [1, terminalEnd],
-			// and every retained failed batch has lowest > evictedFailureHighest.
-			// Both Delivered and Failed counts remain exact even though evicted
+		case start <= evictedLow && terminalEnd >= evictedHigh:
+			// Every evicted failed batch lies completely inside [start, terminalEnd],
+			// and every retained failed batch has lowest > evictedHigh. Both
+			// Delivered and Failed counts remain exact even though evicted
 			// batch error details were dropped.
-			retainedFailed, retainedErrors := c.retainedFailuresInRangeLocked(c.evictedFailureHighest+1, terminalEnd)
-			totalFailed := min(c.evictedFailedRecords+retainedFailed, terminalEnd)
+			retainedFailed, retainedErrors := c.retainedFailuresInRangeLocked(evictedHigh+1, terminalEnd)
+			totalFailed := min(c.evictedFailedRecords+retainedFailed, terminalCount)
 			result.Failed = totalFailed
-			result.Delivered = terminalEnd - totalFailed
+			result.Delivered = terminalCount - totalFailed
+			deliveryErrors = append(deliveryErrors, retainedErrors...)
+			deliveryErrors = append(deliveryErrors, c.truncatedHistoryErrorLocked())
+
+		case c.evictedFailedRecords >= evictedHigh-evictedLow+1:
+			// Every sequence in [evictedLow, evictedHigh] failed permanently,
+			// so the evicted overlap count is exact even when [start, terminalEnd]
+			// splits the evicted window.
+			overlapLow := max(start, evictedLow)
+			overlapHigh := min(terminalEnd, evictedHigh)
+			evictedOverlapFailed := overlapHigh - overlapLow + 1
+			retainedFailed, retainedErrors := c.retainedFailuresInRangeLocked(evictedHigh+1, terminalEnd)
+			totalFailed := min(evictedOverlapFailed+retainedFailed, terminalCount)
+			result.Failed = totalFailed
+			result.Delivered = terminalCount - totalFailed
 			deliveryErrors = append(deliveryErrors, retainedErrors...)
 			deliveryErrors = append(deliveryErrors, c.truncatedHistoryErrorLocked())
 
 		default:
-			// Part or all of [start, terminalEnd] lies inside the evicted
-			// failure window, where per-batch sequence boundaries are no longer
-			// retained. Never count records in the evicted prefix as Delivered.
-			if terminalEnd > c.evictedFailureHighest {
-				knownStart := c.evictedFailureHighest + 1
-				knownCount := terminalEnd - c.evictedFailureHighest
+			// [start, terminalEnd] splits an evicted failure window that
+			// contained both delivered and failed batches, so per-batch
+			// sequence boundaries inside the split evicted slice are no longer
+			// retained. Count only confirmed outcomes outside the evicted
+			// window and never count unknown records as Delivered.
+			var delivered uint64
+			var failed uint64
+			if start < evictedLow {
+				delivered += evictedLow - start
+			}
+			if terminalEnd > evictedHigh {
+				knownStart := evictedHigh + 1
+				knownCount := terminalEnd - evictedHigh
 				retainedFailed, retainedErrors := c.retainedFailuresInRangeLocked(knownStart, terminalEnd)
 				retainedFailed = min(retainedFailed, knownCount)
-				result.Failed = retainedFailed
-				result.Delivered = knownCount - retainedFailed
+				failed += retainedFailed
+				delivered += knownCount - retainedFailed
 				deliveryErrors = append(deliveryErrors, retainedErrors...)
 			}
+			result.Delivered = delivered
+			result.Failed = failed
 			deliveryErrors = append(deliveryErrors, c.truncatedHistoryErrorLocked())
 		}
 	}

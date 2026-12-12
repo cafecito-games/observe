@@ -229,9 +229,10 @@ func ExampleClient_FlushWithResult() {
 			log.Printf("delivered=%d next_cursor=%d", result.Delivered, result.Watermark)
 			return
 
-		case errors.Is(err, observe.ErrFlushIncomplete) && !errors.Is(err, observe.ErrDeliveryFailed):
-			// Caller stopped waiting while records remain queued or in flight.
-			// Keep waiting on the same range instead of re-enqueuing.
+		case errors.Is(err, observe.ErrFlushIncomplete):
+			// Caller stopped waiting while result.Pending records remain queued
+			// or in flight. Keep waiting on the same range until Pending reaches
+			// 0 before re-enqueuing, even if earlier records already failed.
 			if ctx.Err() != nil {
 				log.Println("observe flush canceled:", ctx.Err())
 				return
@@ -239,7 +240,8 @@ func ExampleClient_FlushWithResult() {
 			waitWatermark = result.Watermark
 
 		case errors.Is(err, observe.ErrDeliveryFailed):
-			// At least one record in the range permanently failed (or failure
+			// Every record in (cursor, result.Watermark] is now terminal
+			// (Pending == 0) and at least one permanently failed (or failure
 			// history was truncated). Advance past the failed range, re-enqueue,
 			// and retry on the same client.
 			if ctx.Err() != nil {
