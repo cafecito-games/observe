@@ -439,6 +439,78 @@ func handleGetAccount(client *observe.Client) http.HandlerFunc {
 See the complete, tested example module in [`examples/go/chi`](../../examples/go/chi) (kept outside
 `sdk/go/go.mod` so the SDK retains zero third-party runtime dependencies).
 
+## Background workers (`observeworker`)
+
+Use `github.com/cafecito-games/observe/sdk/go/observeworker` to give each scheduled batch, queue
+delivery, or PostgreSQL `LISTEN`/`NOTIFY` handler its own finite trace (`operation: "worker.run"`).
+Wait on tickers, queues, or notification channels **outside** `observeworker.Run` so idle waits are
+not traced, and pass a static, low-cardinality job kind as the name (never an item ID):
+
+```go
+import "github.com/cafecito-games/observe/sdk/go/observeworker"
+
+// Scheduled batch: one Run per tick after the idle wait.
+for {
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-ticker.C:
+		err := observeworker.Run(ctx, client, "billing.invoice_sync", func(workCtx context.Context) error {
+			// Pass workCtx to logs, database queries (e.g. pgxobserve), and outbound HTTP calls.
+			// Close rows and join any child goroutines before returning.
+			return syncInvoices(workCtx)
+		})
+		if err != nil {
+			localLogger.Error("invoice sync failed", "err", err)
+		}
+	}
+}
+```
+
+```go
+// Notification handler: one Run per notification after WaitForNotification returns.
+for {
+	notification, err := conn.WaitForNotification(ctx)
+	if err != nil {
+		return err
+	}
+	err = observeworker.Run(ctx, client, "pg.notify.invoices", func(workCtx context.Context) error {
+		return handleNotification(workCtx, notification.Payload)
+	})
+	if err != nil {
+		localLogger.Error("notification handler failed", "err", err)
+	}
+}
+```
+
+- **Parenting and correlation:** Independent invocations produce distinct transactions; nested runs
+  or runs called under an existing span become child spans in that trace. `ctx` deadlines,
+  cancellation, values, and parentage are preserved, and `fn` runs synchronously exactly once even
+  if `StartSpan` fails (receiving the original `ctx`). A `nil` or no-op client passes through.
+- **Joining work and closing rows:** Every child span started under `workCtx` (such as database
+  queries or nested worker runs) must end before `fn` returns. Close `sql.Rows`/`pgx.Rows` and join
+  any goroutines using `workCtx` before returning; otherwise ending a root span returns
+  `observe.ErrOpenSpans` to `Options.OnError` and leaves the root open. `observeworker` never
+  force-closes unrelated spans, flushes per item, or shuts down the client.
+- **Status mapping and opt-in capture (`RunWithOptions`):** Returning `nil` marks the span `ok`.
+  Errors matching `context.Canceled` or `context.DeadlineExceeded` map to `cancelled` and
+  `deadline_exceeded`; other errors map to `internal_error`. Application errors are always returned
+  unchanged and are never passed to `OnError`.
+  - `CaptureErrors` (default `false`): when `true`, captures non-cancellation, non-deadline errors
+    once inside the active span via `CaptureError`. Because `CaptureError` records the error's
+    concrete type and `Error()` string, ensure returned errors do not embed secrets, credentials, or
+    sensitive user data when `CaptureErrors` is enabled.
+  - `CapturePanics` (default `false`): on panic, `observeworker` always marks the span
+    `internal_error`, ends it, and re-panics the identical value. When `CapturePanics` is `true`, it
+    also calls `CapturePanic` synchronously inside the active span before ending the span. **Choose
+    one panic reporting boundary:** if an outer goroutine wrapper (`observerecovery.Recover` or
+    `observerecovery.Go`) already captures panics, leave `CapturePanics` `false` here to avoid
+    duplicate panic events.
+  - `OnError`: receives only SDK failures (`StartSpan`, `CaptureError`, `CapturePanic`, `Span.End`,
+    including `ErrOpenSpans`). Panics inside `OnError` are recovered so diagnostic callback failures
+    never alter application results or mask re-panicked values. Do not route `OnError` into an
+    Observe-backed logger.
+
 ## Flush, shutdown, and stats
 
 ```go
