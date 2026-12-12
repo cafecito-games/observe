@@ -47,6 +47,7 @@ jobs:
       sdk_integration: ${{ steps.filter.outputs.sdk_integration }}
       scout_integration: ${{ steps.filter.outputs.scout_integration }}
       alerts_integration: ${{ steps.filter.outputs.alerts_integration }}
+      pgxobserve_integration: ${{ steps.filter.outputs.pgxobserve_integration }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -70,6 +71,7 @@ jobs:
               echo "sdk_integration=true"
               echo "scout_integration=true"
               echo "alerts_integration=true"
+              echo "pgxobserve_integration=true"
             } >> "$GITHUB_OUTPUT"
           }
 
@@ -94,6 +96,7 @@ jobs:
           sdk_integration_changed="false"
           scout_integration_changed="false"
           alerts_integration_changed="false"
+          pgxobserve_integration_changed="false"
           while IFS= read -r file; do
             [[ -z "$file" ]] && continue
             case "$file" in
@@ -126,6 +129,11 @@ jobs:
                 alerts_integration_changed="true"
                 ;;
             esac
+            case "$file" in
+              integrations/pgxobserve/*|sdk/go/*|go.work|go.work.sum|Taskfile.yml|.github/workflows/pr-checks.yml)
+                pgxobserve_integration_changed="true"
+                ;;
+            esac
           done <<< "$changed_files"
 
           {
@@ -135,6 +143,7 @@ jobs:
             echo "sdk_integration=${sdk_integration_changed}"
             echo "scout_integration=${scout_integration_changed}"
             echo "alerts_integration=${alerts_integration_changed}"
+            echo "pgxobserve_integration=${pgxobserve_integration_changed}"
           } >> "$GITHUB_OUTPUT"
 
   build-vet:
@@ -178,6 +187,7 @@ jobs:
         run: |
           (cd sdk/go && GOWORK=off go mod download)
           (cd integrations/zapobserve && GOWORK=off go mod download)
+          (cd integrations/pgxobserve && GOWORK=off go mod download)
           (cd server && go mod download)
           (cd cli && go mod download)
           (cd scout && GOWORK=off go mod download)
@@ -496,6 +506,45 @@ jobs:
         with:
           path: ~/.cache/go-build
           key: go-build-${{ runner.os }}-alerts-integration-${{ hashFiles('**/go.sum') }}-${{ github.sha }}
+
+  pgxobserve-integration:
+    name: pgxobserve Integration (PostgreSQL)
+    needs: [changes]
+    if: needs.changes.outputs.pgxobserve_integration == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: pgxtest
+          POSTGRES_PASSWORD: pgxtestpassword
+          POSTGRES_DB: pgxtest
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U pgxtest -d pgxtest"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: integrations/pgxobserve/go.mod
+          cache: false
+
+      - uses: actions/cache/restore@v6
+        with:
+          path: ~/go/pkg/mod
+          key: go-mod-${{ runner.os }}-${{ hashFiles('**/go.sum') }}
+          restore-keys: go-mod-${{ runner.os }}-
+
+      - name: Run pgxobserve PostgreSQL integration tests
+        env:
+          PGXOBSERVE_TEST_DSN: postgres://pgxtest:pgxtestpassword@127.0.0.1:5432/pgxtest?sslmode=disable
+        run: go test -race -count=1 -tags=integration ./integrations/pgxobserve/...
 
   release-snapshot:
     name: Release Snapshot

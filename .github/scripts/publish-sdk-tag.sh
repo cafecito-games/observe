@@ -4,8 +4,9 @@
 #
 # Tag and push all published nested Go modules for a release.
 #
-# Each module listed in release-modules.sh (sdk/go, integrations/zapobserve) is
-# tagged as <module>/vX.Y.Z at the validated umbrella release commit so
+# Each module listed in release-modules.sh (sdk/go, integrations/zapobserve,
+# integrations/pgxobserve) is tagged as <module>/vX.Y.Z at the validated
+# umbrella release commit so
 # `go get github.com/cafecito-games/observe/<module>@vX.Y.Z` resolves it.
 # Pushing nested module tags does not re-trigger the release workflow because
 # its on.push.tags only matches v*.

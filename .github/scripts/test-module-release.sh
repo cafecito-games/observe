@@ -197,11 +197,12 @@ test_replay_and_partial_publication() {
         git tag "sdk/go/v0.30.0" "${head_sha}"
         git push --quiet origin "refs/tags/sdk/go/v0.30.0"
 
-        # Partial publication: must reuse sdk/go and create integrations/zapobserve.
+        # Partial publication: must reuse sdk/go and create adapter tags.
         "${scripts_dir}/resolve-release-metadata.sh" "v0.30.0" >/dev/null
         "${scripts_dir}/publish-sdk-tag.sh" "v0.30.0" "${head_sha}" >/dev/null
         assert_eq "$(remote_tag_commit origin "sdk/go/v0.30.0")" "${head_sha}" "reused sdk/go"
         assert_eq "$(remote_tag_commit origin "integrations/zapobserve/v0.30.0")" "${head_sha}" "created zapobserve"
+        assert_eq "$(remote_tag_commit origin "integrations/pgxobserve/v0.30.0")" "${head_sha}" "created pgxobserve"
 
         # Same-commit replay: both exist at HEAD, must succeed idempotently.
         "${scripts_dir}/resolve-release-metadata.sh" "v0.30.0" >/dev/null
@@ -310,6 +311,7 @@ test_dry_run_ref_equality() {
         output="$("${scripts_dir}/publish-sdk-tag.sh" "v0.70.0" "${head_sha}" --dry-run)"
         grep -q "sdk/go/v0.70.0" <<<"${output}" || fail "dry-run missing sdk/go target"
         grep -q "integrations/zapobserve/v0.70.0" <<<"${output}" || fail "dry-run missing integrations/zapobserve target"
+        grep -q "integrations/pgxobserve/v0.70.0" <<<"${output}" || fail "dry-run missing integrations/pgxobserve target"
 
         after_local="$(git show-ref)"
         after_remote="$(git ls-remote origin)"
@@ -336,16 +338,18 @@ test_isolated_go_consumer() {
     git -C "${repo}" config user.email "test@example.com"
     git -C "${repo}" remote add origin "${bare}"
 
-    # Copy current sdk/go and integrations/zapobserve into the disposable repo,
-    # pinning zapobserve's sdk/go dependency to the fixture version.
+    # Copy current sdk/go and integration modules into the disposable repo,
+    # pinning each adapter's sdk/go dependency to the fixture version.
     mkdir -p "${repo}/sdk" "${repo}/integrations"
     cp -R "${repo_root}/sdk/go" "${repo}/sdk/go"
     cp -R "${repo_root}/integrations/zapobserve" "${repo}/integrations/zapobserve"
+    cp -R "${repo_root}/integrations/pgxobserve" "${repo}/integrations/pgxobserve"
     sed -i.bak "s|github.com/cafecito-games/observe/sdk/go v[^ ]*|github.com/cafecito-games/observe/sdk/go ${fixture_ver}|" \
-        "${repo}/integrations/zapobserve/go.mod"
-    rm -f "${repo}/integrations/zapobserve/go.mod.bak"
+        "${repo}/integrations/zapobserve/go.mod" \
+        "${repo}/integrations/pgxobserve/go.mod"
+    rm -f "${repo}/integrations/zapobserve/go.mod.bak" "${repo}/integrations/pgxobserve/go.mod.bak"
 
-    git -C "${repo}" add sdk/go integrations/zapobserve
+    git -C "${repo}" add sdk/go integrations/zapobserve integrations/pgxobserve
     git -C "${repo}" commit --quiet -m "fixture modules"
     git -C "${repo}" push --quiet origin HEAD:refs/heads/main
 
@@ -425,6 +429,7 @@ import (
 
 	"go.uber.org/zap"
 
+	"github.com/cafecito-games/observe/integrations/pgxobserve"
 	"github.com/cafecito-games/observe/integrations/zapobserve"
 	observe "github.com/cafecito-games/observe/sdk/go"
 )
@@ -433,6 +438,7 @@ func main() {
 	var client *observe.Client
 	logger := zap.New(zapobserve.NewCore(client, nil))
 	logger.With(zapobserve.Context(context.Background())).Info("ok")
+	_ = pgxobserve.NewTracer(client, nil)
 }
 EOF
 
@@ -450,7 +456,8 @@ EOF
         GOTOOLCHAIN=local GOWORK=off GOPRIVATE="none.invalid" GONOPROXY="none.invalid" GOSUMDB=off GOMODCACHE="${modcache}" GOPROXY="${goproxy_chain}" \
             "${go_bin}" get \
             "${RELEASE_MODULE_REPO}/sdk/go@${fixture_ver}" \
-            "${RELEASE_MODULE_REPO}/integrations/zapobserve@${fixture_ver}"
+            "${RELEASE_MODULE_REPO}/integrations/zapobserve@${fixture_ver}" \
+            "${RELEASE_MODULE_REPO}/integrations/pgxobserve@${fixture_ver}"
         GOTOOLCHAIN=local GOWORK=off GOPRIVATE="none.invalid" GONOPROXY="none.invalid" GOSUMDB=off GOMODCACHE="${modcache}" GOPROXY="${goproxy_chain}" \
             "${go_bin}" mod tidy
         GOTOOLCHAIN=local GOWORK=off GOPRIVATE="none.invalid" GONOPROXY="none.invalid" GOSUMDB=off GOMODCACHE="${modcache}" GOPROXY="${goproxy_chain}" \

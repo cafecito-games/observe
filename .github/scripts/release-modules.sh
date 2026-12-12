@@ -14,6 +14,7 @@ RELEASE_MODULE_REPO="github.com/cafecito-games/observe"
 RELEASE_MODULES=(
     "sdk/go"
     "integrations/zapobserve"
+    "integrations/pgxobserve"
 )
 
 RELEASE_SEMVER_REGEX='^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
