@@ -407,52 +407,41 @@ func TestPoolCollectorConcurrentAndRepeatedRun(t *testing.T) {
 }
 
 func TestPoolCollectorNilAndNoopClientInert(t *testing.T) {
-	t.Run("nil client", func(t *testing.T) {
-		var tickerCreated atomic.Bool
-		source := newScriptedSnapshots(poolStatSnapshot{totalConns: 3})
-		collector := newPoolCollectorWithSource(nil, source.Next, nil, func(time.Duration) poolTicker {
-			tickerCreated.Store(true)
-			return newFakePoolTicker()
+	cases := []struct {
+		name   string
+		client *observe.Client
+	}{
+		{name: "nil client", client: nil},
+		{name: "noop client", client: observe.NewNoop()},
+	}
+
+	for _, testCase := range cases {
+		t.Run(testCase.name, func(t *testing.T) {
+			var tickerCreated atomic.Bool
+			var errCount atomic.Int32
+			source := newScriptedSnapshots(poolStatSnapshot{totalConns: 3})
+			collector := newPoolCollectorWithSource(testCase.client, source.Next, &PoolOptions{
+				OnError: func(error) { errCount.Add(1) },
+			}, func(time.Duration) poolTicker {
+				tickerCreated.Store(true)
+				return newFakePoolTicker()
+			})
+
+			ctx, cancel := context.WithCancel(context.Background())
+			done := make(chan error, 1)
+			go func() {
+				done <- collector.Run(ctx)
+			}()
+
+			// Wait until collector has entered Run, then cancel.
+			require.Eventually(t, collector.running.Load, time.Second, time.Millisecond)
+			cancel()
+			require.ErrorIs(t, <-done, context.Canceled)
+			assert.False(t, tickerCreated.Load(), "%s must not allocate a ticker", testCase.name)
+			assert.Zero(t, source.Calls(), "%s must not poll pool stats", testCase.name)
+			assert.Zero(t, errCount.Load())
 		})
-
-		ctx, cancel := context.WithCancel(context.Background())
-		done := make(chan error, 1)
-		go func() {
-			done <- collector.Run(ctx)
-		}()
-
-		// Give goroutine time to park on ctx.Done().
-		time.Sleep(15 * time.Millisecond)
-		cancel()
-		require.ErrorIs(t, <-done, context.Canceled)
-		assert.False(t, tickerCreated.Load(), "nil client must not allocate a ticker")
-		assert.Zero(t, source.Calls(), "nil client must not poll pool stats")
-	})
-
-	t.Run("noop client", func(t *testing.T) {
-		source := newScriptedSnapshots(poolStatSnapshot{totalConns: 3}, poolStatSnapshot{totalConns: 3, acquireCount: 2})
-		ticker := newFakePoolTicker()
-		var errCount atomic.Int32
-		collector := newPoolCollectorWithSource(observe.NewNoop(), source.Next, &PoolOptions{
-			OnError: func(error) { errCount.Add(1) },
-		}, func(time.Duration) poolTicker {
-			return ticker
-		})
-
-		ctx, cancel := context.WithCancel(context.Background())
-		done := make(chan error, 1)
-		go func() {
-			done <- collector.Run(ctx)
-		}()
-
-		waitForRead(t, source)
-		ticker.Tick()
-		waitForRead(t, source)
-		cancel()
-		require.ErrorIs(t, <-done, context.Canceled)
-		assert.True(t, ticker.stopped.Load())
-		assert.Zero(t, errCount.Load())
-	})
+	}
 }
 
 func TestPoolCollectorQueuePressureReportsErrorAndAdvancesWithoutReplay(t *testing.T) {

@@ -97,11 +97,12 @@ type PoolCollector struct {
 // NewPoolCollector constructs a [PoolCollector] for pool.
 //
 // Passing nil options uses [DefaultPoolName] ("default") and
-// [DefaultPoolInterval] (15s). Passing a nil client returns a collector whose
-// [PoolCollector.Run] validates configuration and blocks until ctx is canceled
-// without emitting telemetry or polling the pool. Configuration is copied at
-// construction time; invalid configuration (such as a nil pool or negative
-// interval) is reported by [PoolCollector.Run] before allocating a timer.
+// [DefaultPoolInterval] (15s). Passing a nil or no-op client ([observe.NewNoop])
+// returns a collector whose [PoolCollector.Run] validates configuration and
+// blocks until ctx is canceled without emitting telemetry, allocating a ticker,
+// or polling the pool. Configuration is copied at construction time; invalid
+// configuration (such as a nil pool or negative interval) is reported by
+// [PoolCollector.Run] before allocating a timer.
 func NewPoolCollector(client *observe.Client, pool *pgxpool.Pool, options *PoolOptions) *PoolCollector {
 	var statSource func() poolStatSnapshot
 	if pool != nil {
@@ -165,7 +166,7 @@ func (c *PoolCollector) Run(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if c.client == nil {
+	if isNoopClient(c.client) {
 		<-ctx.Done()
 		return ctx.Err()
 	}
@@ -263,4 +264,15 @@ func snapshotFromPoolStat(stat *pgxpool.Stat) poolStatSnapshot {
 		canceledAcquireCount: stat.CanceledAcquireCount(),
 		emptyAcquireCount:    stat.EmptyAcquireCount(),
 	}
+}
+
+// isNoopClient reports whether client is nil or an SDK no-op client
+// ([observe.NewNoop]). A real client rejects an empty metric name before
+// touching its queue or stats, whereas nil and no-op clients return nil
+// immediately.
+func isNoopClient(client *observe.Client) bool {
+	if client == nil {
+		return true
+	}
+	return client.RecordMetric(context.Background(), observe.Metric{}) == nil
 }
