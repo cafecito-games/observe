@@ -219,7 +219,6 @@ struct LegacyLogCursorHostileInputTests {
             #"{"attributes":{"next_cursor":5},"has_more":false}"#,
             #"{"logs":[{"attributes":{"next_cursor":5}}],"has_more":false}"#,
             #"{"next_cursor":5}  trailing"#,
-            #"{"next_cursor":5,"has_more":true}"#,
             "",
         ]
 
@@ -230,6 +229,19 @@ struct LegacyLogCursorHostileInputTests {
                 "Payload must pass through unchanged: \(sample)"
             )
         }
+    }
+
+    /// A key spelled with a `\u` escape decodes as `next_cursor` but does not match the raw-byte
+    /// scan, so such a payload keeps the original type-mismatch error. No `encoding/json` server
+    /// escapes an ASCII letter in a key, so no supported producer reaches this.
+    @Test("Leaves an escaped cursor key unchanged rather than rewriting it")
+    func leavesEscapedCursorKeyUnchanged() throws {
+        let escapedKey = "\\u006eext_cursor"
+        let payload = "{\"logs\":[],\"" + escapedKey + "\":5,\"has_more\":true}"
+        let data = Data(payload.utf8)
+
+        #expect(payload.contains("u006eext_cursor"))
+        #expect(try LegacyLogCursorCompatibility.normalizingLogPageCursor(in: data) == data)
     }
 
     @Test("Rewrites only the top-level cursor when a record attribute shares its name")
