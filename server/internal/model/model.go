@@ -141,19 +141,19 @@ type MetricQueryResult struct {
 
 // LogRecord is a single decoded Sentry structured log record.
 type LogRecord struct {
-	ID          int64          `json:"id,omitempty"`
-	Timestamp   time.Time      `json:"timestamp"`
-	ProjectID   string         `json:"project_id"`
-	Level       string         `json:"level"`
-	Severity    int            `json:"severity"`
-	Service     string         `json:"service,omitempty"`
-	ServerID    string         `json:"server_id,omitempty"`
-	Environment string         `json:"environment,omitempty"`
-	Release     string         `json:"release,omitempty"`
-	TraceID     string         `json:"trace_id,omitempty"`
-	SpanID      string         `json:"span_id,omitempty"`
-	Body        string         `json:"body"`
-	Attributes  map[string]any `json:"attributes,omitempty"`
+	ID          int64          `json:"id,omitempty" doc:"Partition-local SQLite row ID (positive integer starting at 1 in each UTC daily partition). Present on persisted logs from GET /v1/logs and GET /v1/traces/{trace_id}; omitted on pre-persistence live logs from GET /v1/logs/tail. Combine with the UTC calendar date of timestamp ((utc_partition_day, id)) for a globally unique persisted log identity."`
+	Timestamp   time.Time      `json:"timestamp" doc:"Log timestamp in UTC serialized as RFC 3339 with up to nanosecond precision (RFC3339Nano), backed by int64 Unix nanoseconds (ts_ns) in storage."`
+	ProjectID   string         `json:"project_id" doc:"Resolved Observe project identifier."`
+	Level       string         `json:"level" doc:"Normalized log level string (trace, debug, info, warn, error, fatal)."`
+	Severity    int            `json:"severity" doc:"Numeric OpenTelemetry severity number."`
+	Service     string         `json:"service,omitempty" doc:"Promoted service dimension."`
+	ServerID    string         `json:"server_id,omitempty" doc:"Promoted host or server identifier."`
+	Environment string         `json:"environment,omitempty" doc:"Promoted deployment environment dimension."`
+	Release     string         `json:"release,omitempty" doc:"Promoted release identifier."`
+	TraceID     string         `json:"trace_id,omitempty" doc:"Correlated 32-character hexadecimal trace ID when present."`
+	SpanID      string         `json:"span_id,omitempty" doc:"Correlated 16-character hexadecimal span ID when present."`
+	Body        string         `json:"body" doc:"Log message body."`
+	Attributes  map[string]any `json:"attributes,omitempty" doc:"Structured key-value log attributes."`
 }
 
 // LogPredicateFieldKind identifies whether a log predicate targets a promoted
@@ -203,9 +203,9 @@ type LogQuery struct {
 
 // LogPage is a paginated log query result.
 type LogPage struct {
-	Logs       []LogRecord `json:"logs"`
-	NextCursor string      `json:"next_cursor,omitempty"`
-	HasMore    bool        `json:"has_more"`
+	Logs       []LogRecord `json:"logs" doc:"Matching persisted log records ordered deterministically by (ts_ns DESC, id DESC) across retained UTC daily partitions."`
+	NextCursor string      `json:"next_cursor,omitempty" doc:"Opaque URL-safe keyset pagination cursor for the next older page in (ts_ns DESC, id DESC) order. Present when has_more is true; omitted on the final page. Pass verbatim as the cursor query parameter."`
+	HasMore    bool        `json:"has_more" doc:"True when at least one older matching log record exists after the last record in logs within the query window."`
 }
 
 // LogFacetFieldKind identifies whether a discovered log facet field is a

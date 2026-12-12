@@ -296,8 +296,12 @@ log.Printf("enqueued=%d sent=%d retried=%d queue_full=%d failed=%d",
 ```
 
 - `Flush` establishes a sequence watermark and waits until every record accepted before the call is
-  delivered or permanently failed, returning the failures covering that range. A context timeout
-  returns the context's error and deletes no pending work; a later `Flush` can continue waiting.
+  delivered or permanently failed, returning the retained failures covering `<= watermark`. Because
+  failures are retained across the client's lifetime (up to `256` batches), a permanent failure on an
+  earlier batch will continue to be returned by subsequent `Flush` calls on the same `Client`; use
+  `FlushWithResult` with an advancing `AfterSequence` cursor when you need per-batch recovery on one
+  `Client`. A context timeout returns the context's error and deletes no pending work; a later
+  `Flush` can continue waiting.
 - `FlushWithResult` evaluates a defined half-open sequence range `(AfterSequence, Watermark]` and
   returns a `FlushResult` with `Delivered`, `Failed`, and `Pending` counts alongside a classified
   error. See [Range-scoped flush outcomes and recovery](#range-scoped-flush-outcomes-and-recovery)
@@ -460,9 +464,14 @@ are serialized once and reused byte-for-byte across retries.
   covering `Flush` reports it. Nothing is silently dropped.
 
 > **Delivery is at-least-once.** If a response is lost after the server has already accepted an
-> envelope, the retry can store the same telemetry twice: the ingest server offers no general
-> idempotency ledger. Treat counters as approximate across a delivery failure, and prefer gauges and
-> distributions where an exact count matters.
+> envelope (an ambiguous HTTP timeout), a retry or caller replay after `ErrDeliveryFailed` can store
+> the same telemetry twice: the ingest server offers no general idempotency ledger. Treat counters
+> as approximate across a delivery failure, prefer gauges and distributions where an exact count
+> matters, and never advance an external checkpoint until `Flush` or `FlushWithResult` confirms
+> delivery (`err == nil`). See
+> [`docs/logs.md`](../../docs/logs.md#delivery-retries-flush-guarantees-and-checkpointing) for a
+> full ambiguous-timeout walkthrough and for Query API log identity (`(utc_partition_day, id)`) and
+> opaque cursor pagination details.
 
 ## Key security and refreshable credentials
 

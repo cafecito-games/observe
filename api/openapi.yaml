@@ -2438,12 +2438,15 @@ components:
     LogPage:
       properties:
         has_more:
+          description: True when at least one older matching log record exists after the last record in logs within the query window.
           type: boolean
         logs:
+          description: Matching persisted log records ordered deterministically by (ts_ns DESC, id DESC) across retained UTC daily partitions.
           items:
             $ref: "#/components/schemas/LogRecord"
           type: array
         next_cursor:
+          description: Opaque URL-safe keyset pagination cursor for the next older page in (ts_ns DESC, id DESC) order. Present when has_more is true; omitted on the final page. Pass verbatim as the cursor query parameter.
           type: string
       required:
         - logs
@@ -2453,33 +2456,46 @@ components:
       properties:
         attributes:
           additionalProperties: {}
+          description: Structured key-value log attributes.
           type: object
         body:
+          description: Log message body.
           type: string
         environment:
+          description: Promoted deployment environment dimension.
           type: string
         id:
+          description: Partition-local SQLite row ID (positive integer starting at 1 in each UTC daily partition). Present on persisted logs from GET /v1/logs and GET /v1/traces/{trace_id}; omitted on pre-persistence live logs from GET /v1/logs/tail. Combine with the UTC calendar date of timestamp ((utc_partition_day, id)) for a globally unique persisted log identity.
           format: int64
           type: integer
         level:
+          description: Normalized log level string (trace, debug, info, warn, error, fatal).
           type: string
         project_id:
+          description: Resolved Observe project identifier.
           type: string
         release:
+          description: Promoted release identifier.
           type: string
         server_id:
+          description: Promoted host or server identifier.
           type: string
         service:
+          description: Promoted service dimension.
           type: string
         severity:
+          description: Numeric OpenTelemetry severity number.
           format: int64
           type: integer
         span_id:
+          description: Correlated 16-character hexadecimal span ID when present.
           type: string
         timestamp:
+          description: Log timestamp in UTC serialized as RFC 3339 with up to nanosecond precision (RFC3339Nano), backed by int64 Unix nanoseconds (ts_ns) in storage.
           format: date-time
           type: string
         trace_id:
+          description: Correlated 32-character hexadecimal trace ID when present.
           type: string
       required:
         - timestamp
@@ -3926,6 +3942,12 @@ info:
     ### Authentication
     Operations default to Bearer token authentication (`Authorization: Bearer <token>`), accepting the configured query token, admin token, project-scoped debug-file upload key, or scoped enrolled device token depending on the endpoint. Upload keys are write-only: they are accepted only by the symcache upload, original-file presigned PUT, and archive confirmation operations, and only for their configured projects. Unauthenticated operations (`/v1/healthz`, `/v1/readyz`, `POST /v1/enroll/claim`) override the default security requirement with an empty security array (`security: []`).
 
+    ### Logs: Identity, Ordering, Timestamps, and Cursors
+    - **Persisted vs. live log identity and UTC daily partitions:** Observe stores persisted logs in UTC Gregorian daily SQLite partitions (`YYYY-MM-DD.db`), where each partition assigns `logs.id` independently via `INTEGER PRIMARY KEY AUTOINCREMENT` starting at `1`. Numeric `id` values therefore repeat across consecutive UTC days. A persisted log's globally unique identity (returned by `GET /v1/logs` and `GET /v1/traces/{trace_id}`) is the composite `(utc_partition_day, id)`, where `utc_partition_day` is the `YYYY-MM-DD` date of `timestamp` in UTC (independent of client time zone). Live logs streamed from `GET /v1/logs/tail` (SSE) are broadcast on ingest enqueue before SQLite persistence and omit `id` (zero value); consumers must not assume a live log carries a persisted `id` or deduplicate ID-less live rows by timestamp and body alone.
+    - **Timestamp precision:** Persisted timestamps are stored as 64-bit signed Unix nanoseconds (`ts_ns`, UTC) and serialized in JSON as UTC RFC 3339 with up to nanosecond precision (`RFC3339Nano`, trailing fractional zeros omitted). Query parameters `from` and `to` accept RFC 3339 (with optional 1–9 fractional digits, converted to UTC) or numeric Unix epoch seconds; callers requiring exact nanosecond boundaries should pass RFC 3339 with nanoseconds rather than floating-point Unix epoch seconds (IEEE 754 `float64` loses sub-microsecond precision at modern epoch values).
+    - **Sort order, ties, and query boundaries:** `GET /v1/logs` traverses retained UTC daily partitions newest-first and orders rows deterministically by `(ts_ns DESC, id DESC)`. Both `from` and `to` are inclusive (`ts_ns >= from` and `ts_ns <= to`). Omitting `from` or `to` leaves that bound open; if `from > to` (or a cursor falls strictly before `from`), `GET /v1/logs` returns an empty page (`logs: []`, `has_more: false`). By contrast, `GET /v1/logs/facets` defaults `to` to now, `from` to 1 hour before `to`, and returns `400` when `from > to`.
+    - **Composite opaque cursors and legacy compatibility:** When `has_more` is `true`, `GET /v1/logs` returns a canonical URL-safe unpadded base64url-encoded JSON keyset cursor (`next_cursor`) encoding `(v: 1, t: <ts_ns>, id: <row_id>)` for the last returned record. Clients must treat `next_cursor` as an opaque string and pass it back verbatim as `cursor` with the same query filters and window; the server filters strictly after the cursor in `(ts_ns DESC, id DESC)` order (`ts_ns <= t AND (ts_ns < t OR id < id)`), paginating tied nanosecond timestamps and UTC midnight transitions without skips or duplicates. For backward compatibility, legacy non-negative decimal Unix nanosecond integer cursors are also accepted: `"0"` behaves as the first page (no cursor), and positive integers filter strictly `ts_ns < cursor` (which can skip rows sharing the boundary nanosecond). Malformed, non-canonical, unknown-field, or unsupported-version cursors fail closed with `400`.
+
     ### Traces vs. Transactions
     - `GET /v1/transactions` lists individual performance transaction events ordered by timestamp descending.
     - `GET /v1/traces` groups all retained transactions by `trace_id` across daily partitions, returning one deterministic whole-trace summary per distributed trace with opaque keyset pagination (`next_cursor`, `has_more`). Repeated `service` and `op` parameters are ORed within each field; distinct fields and repeated `tag=key=value` transaction tag clauses are ANDed; `q` matches transaction names (use `GET /v1/traces/{trace_id}` for direct trace ID lookup); `errors_only=true` matches traces where any transaction or child span has an error status.
@@ -3934,7 +3956,7 @@ info:
     ### Deliberate Exclusions
     - Sentry ingest (`:8080`, binary/NDJSON Sentry envelope protocol) runs on a separate listener outside this specification.
     - Grafana compatibility routes (`/prom/api/v1/*` and `/loki/api/v1/*`) remain standard `http.Handler` routes outside Huma so Prometheus and Loki wire contracts are preserved verbatim.
-    - `GET /v1/logs/tail` (`text/event-stream` Server-Sent Events) remains a standard `http.HandlerFunc` outside Huma. It enforces the exact same query filter and canonical predicate parameter contract as `GET /v1/logs` and `GET /v1/logs/facets`: `project`, `from`, `to`, `q`, `level`, promoted dimension filters (`service`, `server_id`, `env`/`environment`, `release`, `trace_id`), repeated `attr=key=value`, `not=field=value`, and `exists=field` with full-value case-sensitive globs (`*` and `?`, escaped via `\*`, `\?`, `\\`), failing closed with `400` on malformed, duplicate, or conflicting predicates before opening the SSE stream.
+    - `GET /v1/logs/tail` (`text/event-stream` Server-Sent Events) remains a standard `http.HandlerFunc` outside Huma. It enforces the exact same query filter and canonical predicate parameter contract as `GET /v1/logs` and `GET /v1/logs/facets`: `project`, `from`, `to`, `q`, `level`, promoted dimension filters (`service`, `server_id`, `env`/`environment`, `release`, `trace_id`), repeated `attr=key=value`, `not=field=value`, and `exists=field` with full-value case-sensitive globs (`*` and `?`, escaped via `\*`, `\?`, `\\`), failing closed with `400` on malformed, duplicate, or conflicting predicates (including malformed `cursor`) before opening the SSE stream. Each SSE `data:` event carries a JSON `LogRecord` broadcast on ingest enqueue before SQLite persistence, so `id` is omitted; `from` and `to` apply inclusively per live record (omitting `to` keeps the stream open-ended).
     - GitHub browser HTML and redirect routes (`GET /v1/integrations/github/manifest/form`, `GET /v1/integrations/github/manifest/callback`, `GET /v1/integrations/github/callback`) remain standard `http.HandlerFunc` routes outside Huma so HTML forms and OAuth redirects work natively in browsers.
   license:
     identifier: MIT
@@ -6665,7 +6687,7 @@ paths:
       tags:
         - Logs
     get:
-      description: Searches structured logs across daily SQLite partitions using FTS5 full-text search, level/dimension filters, wildcard-aware canonical predicates (attr, not, exists), and keyset cursor pagination.
+      description: Searches persisted structured logs across retained UTC daily SQLite partitions (newest-first) using FTS5 full-text search, level/dimension filters, wildcard-aware canonical predicates (attr, not, exists), inclusive [from, to] nanosecond bounds, and deterministic (ts_ns DESC, id DESC) ordering with composite opaque keyset pagination (next_cursor, has_more). Persisted log IDs are partition-local per UTC day, so unique log identity across days is (utc_partition_day, id).
       operationId: queryLogs
       parameters:
         - description: Project ID or slug to filter by.
@@ -6675,20 +6697,20 @@ paths:
           schema:
             description: Project ID or slug to filter by.
             type: string
-        - description: Inclusive start timestamp (RFC 3339 with optional nanoseconds, or Unix epoch seconds).
+        - description: Inclusive start timestamp (ts_ns >= from). Accepts RFC 3339 with up to nanosecond precision (recommended for exact nanosecond boundaries) or Unix epoch seconds. Omitted leaves the lower bound open.
           explode: false
           in: query
           name: from
           schema:
-            description: Inclusive start timestamp (RFC 3339 with optional nanoseconds, or Unix epoch seconds).
+            description: Inclusive start timestamp (ts_ns >= from). Accepts RFC 3339 with up to nanosecond precision (recommended for exact nanosecond boundaries) or Unix epoch seconds. Omitted leaves the lower bound open.
             format: date-time
             type: string
-        - description: Inclusive end timestamp (RFC 3339 with optional nanoseconds, or Unix epoch seconds).
+        - description: Inclusive end timestamp (ts_ns <= to). Accepts RFC 3339 with up to nanosecond precision (recommended for exact nanosecond boundaries) or Unix epoch seconds. Omitted leaves the upper bound open; if from > to, returns an empty page.
           explode: false
           in: query
           name: to
           schema:
-            description: Inclusive end timestamp (RFC 3339 with optional nanoseconds, or Unix epoch seconds).
+            description: Inclusive end timestamp (ts_ns <= to). Accepts RFC 3339 with up to nanosecond precision (recommended for exact nanosecond boundaries) or Unix epoch seconds. Omitted leaves the upper bound open; if from > to, returns an empty page.
             format: date-time
             type: string
         - description: FTS5 full-text search query across log bodies and attributes.
@@ -6785,12 +6807,12 @@ paths:
             format: int64
             minimum: 0
             type: integer
-        - description: Opaque keyset pagination cursor (next_cursor from a previous response). Clients must pass it verbatim without parsing. Legacy non-negative integer Unix nanosecond timestamps are also accepted for backward compatibility.
+        - description: Opaque keyset pagination cursor (next_cursor from a previous response) positioning strictly after (ts_ns DESC, id DESC) so tied nanosecond timestamps and UTC midnight boundaries paginate without skips or duplicates. Clients must pass it verbatim without parsing. Legacy non-negative decimal Unix nanosecond timestamps are also accepted ('0' = first page; positive values filter strictly ts_ns < cursor and may skip rows sharing the boundary nanosecond). Malformed or non-canonical values return 400.
           explode: false
           in: query
           name: cursor
           schema:
-            description: Opaque keyset pagination cursor (next_cursor from a previous response). Clients must pass it verbatim without parsing. Legacy non-negative integer Unix nanosecond timestamps are also accepted for backward compatibility.
+            description: Opaque keyset pagination cursor (next_cursor from a previous response) positioning strictly after (ts_ns DESC, id DESC) so tied nanosecond timestamps and UTC midnight boundaries paginate without skips or duplicates. Clients must pass it verbatim without parsing. Legacy non-negative decimal Unix nanosecond timestamps are also accepted ('0' = first page; positive values filter strictly ts_ns < cursor and may skip rows sharing the boundary nanosecond). Malformed or non-canonical values return 400.
             type: string
       responses:
         "200":
@@ -6844,20 +6866,20 @@ paths:
           schema:
             description: Project ID or slug to filter by.
             type: string
-        - description: Inclusive start timestamp (RFC 3339 with optional nanoseconds, or Unix epoch seconds). Defaults to 1 hour before 'to'.
+        - description: Inclusive start timestamp (ts_ns >= from; RFC 3339 with optional nanoseconds, or Unix epoch seconds). Defaults to 1 hour before 'to'; returns 400 if from > to.
           explode: false
           in: query
           name: from
           schema:
-            description: Inclusive start timestamp (RFC 3339 with optional nanoseconds, or Unix epoch seconds). Defaults to 1 hour before 'to'.
+            description: Inclusive start timestamp (ts_ns >= from; RFC 3339 with optional nanoseconds, or Unix epoch seconds). Defaults to 1 hour before 'to'; returns 400 if from > to.
             format: date-time
             type: string
-        - description: Inclusive end timestamp (RFC 3339 with optional nanoseconds, or Unix epoch seconds). Defaults to now.
+        - description: Inclusive end timestamp (ts_ns <= to; RFC 3339 with optional nanoseconds, or Unix epoch seconds). Defaults to now; returns 400 if from > to.
           explode: false
           in: query
           name: to
           schema:
-            description: Inclusive end timestamp (RFC 3339 with optional nanoseconds, or Unix epoch seconds). Defaults to now.
+            description: Inclusive end timestamp (ts_ns <= to; RFC 3339 with optional nanoseconds, or Unix epoch seconds). Defaults to now; returns 400 if from > to.
             format: date-time
             type: string
         - description: FTS5 full-text search query across log bodies and attributes.
@@ -8368,7 +8390,7 @@ paths:
         - Traces
   /v1/traces/{trace_id}:
     get:
-      description: Correlates all transactions, structured logs, and error events sharing trace_id across partitions, ordered chronologically. Returns 404 when no retained partition holds any transaction, log, or event for trace_id.
+      description: Correlates all transactions, persisted structured logs, and error events sharing trace_id across retained UTC daily partitions, ordered chronologically (ascending timestamp). Returned logs carry their partition-local SQLite id, so cross-day log identity is (utc_partition_day, id). Returns 404 when no retained partition holds any transaction, log, or event for trace_id.
       operationId: getTrace
       parameters:
         - description: Hexadecimal trace identifier.

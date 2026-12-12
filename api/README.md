@@ -14,3 +14,10 @@ task openapi:check  # Fail if api/openapi.yaml has drifted from the server handl
 ```
 
 The iOS client consumes this contract via symlink at `ios/Sources/ObserveKit/openapi.yaml`.
+
+## Consumer Guides
+
+- [`docs/logs.md`](../docs/logs.md) — persisted vs. live log identity (`(utc_partition_day, id)`),
+  UTC daily partitions, nanosecond timestamp precision, `(ts_ns DESC, id DESC)` ordering, composite
+  opaque cursors and legacy numeric compatibility, and producer/agent retry and checkpointing
+  guarantees.

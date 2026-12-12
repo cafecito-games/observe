@@ -120,8 +120,8 @@ type getMetricDistributionOutput struct {
 type queryLogsInput struct {
 	rawURLQuery
 	Project     string                   `query:"project" doc:"Project ID or slug to filter by."`
-	From        rawQueryParam[time.Time] `query:"from" format:"date-time" doc:"Inclusive start timestamp (RFC 3339 with optional nanoseconds, or Unix epoch seconds)."`
-	To          rawQueryParam[time.Time] `query:"to" format:"date-time" doc:"Inclusive end timestamp (RFC 3339 with optional nanoseconds, or Unix epoch seconds)."`
+	From        rawQueryParam[time.Time] `query:"from" format:"date-time" doc:"Inclusive start timestamp (ts_ns >= from). Accepts RFC 3339 with up to nanosecond precision (recommended for exact nanosecond boundaries) or Unix epoch seconds. Omitted leaves the lower bound open."`
+	To          rawQueryParam[time.Time] `query:"to" format:"date-time" doc:"Inclusive end timestamp (ts_ns <= to). Accepts RFC 3339 with up to nanosecond precision (recommended for exact nanosecond boundaries) or Unix epoch seconds. Omitted leaves the upper bound open; if from > to, returns an empty page."`
 	Q           string                   `query:"q" doc:"FTS5 full-text search query across log bodies and attributes."`
 	Level       []string                 `query:"level" doc:"Comma-separated log levels to match case-insensitively (e.g. warn,error)."`
 	Service     string                   `query:"service" doc:"Filter by service name (supports full-value case-sensitive globs with * and ?, escaped via \\*, \\?, \\\\)."`
@@ -134,7 +134,7 @@ type queryLogsInput struct {
 	Not         []string                 `query:"not,explode" doc:"Repeated field=value negated filter for promoted dimensions (service, server_id, environment, release, trace_id) or attr.<key> attributes; supports full-value case-sensitive globs (* and ?, escaped via \\*, \\?, \\\\)."`
 	Exists      []string                 `query:"exists,explode" doc:"Repeated field existence filter requiring promoted dimensions (service, server_id, environment, release, trace_id) or attr.<key> attributes to be present and non-empty."`
 	Limit       rawQueryParam[int]       `query:"limit" minimum:"0" doc:"Maximum log records per page (<= 0 defaults to 100, capped at 5000)."`
-	Cursor      string                   `query:"cursor" doc:"Opaque keyset pagination cursor (next_cursor from a previous response). Clients must pass it verbatim without parsing. Legacy non-negative integer Unix nanosecond timestamps are also accepted for backward compatibility."`
+	Cursor      string                   `query:"cursor" doc:"Opaque keyset pagination cursor (next_cursor from a previous response) positioning strictly after (ts_ns DESC, id DESC) so tied nanosecond timestamps and UTC midnight boundaries paginate without skips or duplicates. Clients must pass it verbatim without parsing. Legacy non-negative decimal Unix nanosecond timestamps are also accepted ('0' = first page; positive values filter strictly ts_ns < cursor and may skip rows sharing the boundary nanosecond). Malformed or non-canonical values return 400."`
 }
 
 type queryLogsOutput struct {
@@ -144,8 +144,8 @@ type queryLogsOutput struct {
 type queryLogFacetsInput struct {
 	rawURLQuery
 	Project     string                   `query:"project" doc:"Project ID or slug to filter by."`
-	From        rawQueryParam[time.Time] `query:"from" format:"date-time" doc:"Inclusive start timestamp (RFC 3339 with optional nanoseconds, or Unix epoch seconds). Defaults to 1 hour before 'to'."`
-	To          rawQueryParam[time.Time] `query:"to" format:"date-time" doc:"Inclusive end timestamp (RFC 3339 with optional nanoseconds, or Unix epoch seconds). Defaults to now."`
+	From        rawQueryParam[time.Time] `query:"from" format:"date-time" doc:"Inclusive start timestamp (ts_ns >= from; RFC 3339 with optional nanoseconds, or Unix epoch seconds). Defaults to 1 hour before 'to'; returns 400 if from > to."`
+	To          rawQueryParam[time.Time] `query:"to" format:"date-time" doc:"Inclusive end timestamp (ts_ns <= to; RFC 3339 with optional nanoseconds, or Unix epoch seconds). Defaults to now; returns 400 if from > to."`
 	Q           string                   `query:"q" doc:"FTS5 full-text search query across log bodies and attributes."`
 	Level       []string                 `query:"level" doc:"Comma-separated log levels to match case-insensitively (e.g. warn,error)."`
 	Service     string                   `query:"service" doc:"Filter by service name (supports full-value case-sensitive globs with * and ?, escaped via \\*, \\?, \\\\)."`
@@ -438,7 +438,7 @@ func (s *Server) registerQueryHumaOperations(api huma.API) {
 		Method:             http.MethodGet,
 		Path:               "/v1/logs",
 		Summary:            "Search structured logs",
-		Description:        "Searches structured logs across daily SQLite partitions using FTS5 full-text search, level/dimension filters, wildcard-aware canonical predicates (attr, not, exists), and keyset cursor pagination.",
+		Description:        "Searches persisted structured logs across retained UTC daily SQLite partitions (newest-first) using FTS5 full-text search, level/dimension filters, wildcard-aware canonical predicates (attr, not, exists), inclusive [from, to] nanosecond bounds, and deterministic (ts_ns DESC, id DESC) ordering with composite opaque keyset pagination (next_cursor, has_more). Persisted log IDs are partition-local per UTC day, so unique log identity across days is (utc_partition_day, id).",
 		Tags:               []string{"Logs"},
 		SkipValidateParams: true,
 		Middlewares:        queryAuth,
@@ -611,7 +611,7 @@ func (s *Server) registerQueryHumaOperations(api huma.API) {
 		Method:             http.MethodGet,
 		Path:               "/v1/traces/{trace_id}",
 		Summary:            "Get correlated trace bundle",
-		Description:        "Correlates all transactions, structured logs, and error events sharing trace_id across partitions, ordered chronologically. Returns 404 when no retained partition holds any transaction, log, or event for trace_id.",
+		Description:        "Correlates all transactions, persisted structured logs, and error events sharing trace_id across retained UTC daily partitions, ordered chronologically (ascending timestamp). Returned logs carry their partition-local SQLite id, so cross-day log identity is (utc_partition_day, id). Returns 404 when no retained partition holds any transaction, log, or event for trace_id.",
 		Tags:               []string{"Traces"},
 		SkipValidateParams: true,
 		Middlewares:        queryAuth,

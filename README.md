@@ -671,6 +671,7 @@ runtime.
 ## Documentation
 
 - [SPEC.md](SPEC.md) — full architecture, protocol compatibility, storage schema, query API, alerting, and deployment specification.
+- [docs/logs.md](docs/logs.md) — log identity (`(utc_partition_day, id)` vs. ID-less live tail), UTC daily partitions, nanosecond timestamp precision, composite opaque cursor pagination, and SDK/Scout retry and checkpoint guarantees.
 - [docs/scout.md](docs/scout.md) — `observe-scout` operator reference (installation, full config defaults, `host.scout.*` series, alerts, contracts, and troubleshooting).
 - [docs/alerts.md](docs/alerts.md) — alert rule submission guide for operators (named destinations, admin token, startup checks) and rule authors (`alerts.yaml`, pruning, CI).
 - [docs/public-ingress.md](docs/public-ingress.md) — protected public ingress, trusted telemetry separation, budget sizing, validated anonymous deployment config, and incident shedding/recovery guide.

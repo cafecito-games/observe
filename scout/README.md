@@ -56,8 +56,12 @@ Exit codes: `0` success, `1` runtime or validation failure, `2` usage or flag er
 
 Key behavioral contracts — documented authoritatively in [`docs/scout.md`](../docs/scout.md):
 
-- **At-least-once log delivery:** Checkpoints advance only after `sdk.Flush()` succeeds. See
-  [At-least-once delivery and duplicate window](../docs/scout.md#at-least-once-delivery-and-duplicate-window).
+- **At-least-once log delivery and recovery:** Checkpoints advance only after `sdk.Flush()`
+  succeeds, with explicit state transitions (`queued`, `flushing`, `retrying`,
+  `delivered_save_pending`, `closed`) distinguishing ambiguous flush wait timeouts from terminal
+  delivery failures that trigger `ResetClient` and batch replay. See
+  [At-least-once delivery and duplicate window](../docs/scout.md#at-least-once-delivery-and-duplicate-window)
+  and [`docs/logs.md`](../docs/logs.md).
 - **Metrics gap vs. logs pause:** Under backpressure, metrics drop while logs pause without
   advancing offsets. See
   [Metrics gap vs. logs pause](../docs/scout.md#metrics-gap-vs-logs-pause).
