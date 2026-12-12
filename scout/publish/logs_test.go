@@ -1470,3 +1470,781 @@ func TestLogPublisherNoGoroutineLeaksAfterShutdown(t *testing.T) {
 		return runtime.NumGoroutine() <= baseline+2
 	}, 2*time.Second, 20*time.Millisecond, "goroutine count did not return near baseline (%d)", baseline)
 }
+
+func readEnvelopeRequestBody(r *http.Request) ([]byte, error) {
+	var reader io.Reader = r.Body
+	if r.Header.Get("Content-Encoding") == "gzip" {
+		gz, err := gzip.NewReader(r.Body)
+		if err != nil {
+			return nil, err
+		}
+		defer func() { _ = gz.Close() }()
+		reader = gz
+	}
+	return io.ReadAll(reader)
+}
+
+func TestLogPublisherHTTPTimeoutRecoversWithRealSDK(t *testing.T) {
+	cpPath := filepath.Join(t.TempDir(), "offsets.json")
+	store, err := checkpoint.Open(cpPath, 64)
+	require.NoError(t, err)
+
+	serverDone := make(chan struct{})
+	var (
+		mu           sync.Mutex
+		requestCount int
+		envelopes    [][]byte
+	)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, readErr := readEnvelopeRequestBody(r)
+		if readErr != nil {
+			http.Error(w, readErr.Error(), http.StatusBadRequest)
+			return
+		}
+		mu.Lock()
+		requestCount++
+		attempt := requestCount
+		envelopes = append(envelopes, body)
+		mu.Unlock()
+
+		if attempt == 1 {
+			// Hold the first response until the SDK attempt times out so the
+			// server has received the batch while the SDK retains a failure
+			// wrapping context.DeadlineExceeded.
+			select {
+			case <-r.Context().Done():
+			case <-serverDone:
+			}
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	t.Cleanup(func() {
+		close(serverDone)
+		server.Close()
+	})
+
+	newSDKClient := func() (*observe.Client, error) {
+		return observe.New(observe.Config{
+			Endpoint:       server.URL,
+			ProjectID:      "2",
+			ProjectKey:     "test-key-123",
+			Service:        "api",
+			BatchSize:      1,
+			FlushInterval:  10 * time.Millisecond,
+			RequestTimeout: 25 * time.Millisecond,
+			MaxAttempts:    1,
+		})
+	}
+
+	var (
+		clientMu       sync.Mutex
+		activeClient   *observe.Client
+		resetCalls     int
+		sleepDurations []time.Duration
+	)
+	activeClient, err = newSDKClient()
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		clientMu.Lock()
+		c := activeClient
+		clientMu.Unlock()
+		if c != nil {
+			shutdownCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			defer cancel()
+			_ = c.Shutdown(shutdownCtx)
+		}
+	})
+
+	pub, err := publish.NewLogPublisher(publish.LogPublisherConfig{
+		Client:         activeClient,
+		Store:          store,
+		BatchSize:      1,
+		FlushTimeout:   5 * time.Second,
+		BackoffInitial: 10 * time.Millisecond,
+		BackoffMax:     40 * time.Millisecond,
+		WarnFunc:       func(string) {},
+		Sleep: func(ctx context.Context, d time.Duration) error {
+			mu.Lock()
+			sleepDurations = append(sleepDurations, d)
+			mu.Unlock()
+			select {
+			case <-time.After(d):
+				return nil
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		},
+		ResetClient: func(ctx context.Context) (publish.LogClient, error) {
+			next, createErr := newSDKClient()
+			if createErr != nil {
+				return nil, createErr
+			}
+			clientMu.Lock()
+			resetCalls++
+			prev := activeClient
+			activeClient = next
+			clientMu.Unlock()
+			if prev != nil {
+				shutdownCtx, cancel := context.WithTimeout(ctx, time.Second)
+				_ = prev.Shutdown(shutdownCtx)
+				cancel()
+			}
+			return next, nil
+		},
+	})
+	require.NoError(t, err)
+
+	id := testIdentity(200)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+
+	// Batch 1 hits the SDK HTTP timeout on attempt 1, resets the client once,
+	// backs off, replays on the replacement client, and checkpoints offset 100.
+	require.NoError(t, pub.Handle(ctx, makeRecord("app", "api", "first-batch-line", "info", id, 100)))
+
+	clientMu.Lock()
+	resetsAfterFirst := resetCalls
+	clientMu.Unlock()
+	mu.Lock()
+	reqsAfterFirst := requestCount
+	sleepsAfterFirst := append([]time.Duration(nil), sleepDurations...)
+	mu.Unlock()
+
+	assert.Equal(t, 1, resetsAfterFirst, "client should be reset once after retained SDK timeout")
+	assert.Equal(t, 2, reqsAfterFirst, "batch 1 should recover in two HTTP requests")
+	assert.Equal(t, []time.Duration{10 * time.Millisecond}, sleepsAfterFirst)
+	assert.Equal(t, int64(1), pub.Stats().FlushFailures)
+	assert.Equal(t, int64(1), pub.Stats().LogsShipped)
+
+	reopened, err := checkpoint.Open(cpPath, 64)
+	require.NoError(t, err)
+	offset, found := reopened.Offset(id)
+	require.True(t, found)
+	assert.Equal(t, int64(100), offset)
+
+	// Batch 2 delivers cleanly on the recovered client without another reset.
+	require.NoError(t, pub.Handle(ctx, makeRecord("app", "api", "second-batch-line", "info", id, 200)))
+
+	clientMu.Lock()
+	resetsAfterSecond := resetCalls
+	clientMu.Unlock()
+	mu.Lock()
+	reqsAfterSecond := requestCount
+	rawEnvelopes := append([][]byte(nil), envelopes...)
+	mu.Unlock()
+
+	assert.Equal(t, 1, resetsAfterSecond)
+	assert.Equal(t, 3, reqsAfterSecond)
+	assert.Equal(t, int64(1), pub.Stats().FlushFailures)
+	assert.Equal(t, int64(2), pub.Stats().LogsShipped)
+
+	reopened, err = checkpoint.Open(cpPath, 64)
+	require.NoError(t, err)
+	offset, found = reopened.Offset(id)
+	require.True(t, found)
+	assert.Equal(t, int64(200), offset)
+
+	logItems := parseLogsFromEnvelopes(t, rawEnvelopes)
+	bodies := make([]string, 0, len(logItems))
+	for _, item := range logItems {
+		if body, ok := item["body"].(string); ok {
+			bodies = append(bodies, body)
+		}
+	}
+	assert.Contains(t, bodies, "first-batch-line")
+	assert.Contains(t, bodies, "second-batch-line")
+
+	require.NoError(t, pub.Shutdown(ctx))
+}
+
+func TestLogPublisherAmbiguousFlushTimeoutNoResetLoopOrPrematureCheckpoint(t *testing.T) {
+	t.Run("slow response succeeds after expired flush waits without reset loop", func(t *testing.T) {
+		cpPath := filepath.Join(t.TempDir(), "offsets.json")
+		store, err := checkpoint.Open(cpPath, 64)
+		require.NoError(t, err)
+
+		releaseFirst := make(chan struct{})
+		var releaseOnce sync.Once
+		release := func() { releaseOnce.Do(func() { close(releaseFirst) }) }
+
+		var (
+			mu             sync.Mutex
+			requestCount   int
+			resetCalls     int
+			sleepDurations []time.Duration
+		)
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_, readErr := readEnvelopeRequestBody(r)
+			if readErr != nil {
+				http.Error(w, readErr.Error(), http.StatusBadRequest)
+				return
+			}
+			mu.Lock()
+			requestCount++
+			attempt := requestCount
+			mu.Unlock()
+			if attempt == 1 {
+				<-releaseFirst
+			}
+			w.WriteHeader(http.StatusOK)
+		}))
+		t.Cleanup(func() {
+			release()
+			server.Close()
+		})
+
+		sdkClient, err := observe.New(observe.Config{
+			Endpoint:       server.URL,
+			ProjectID:      "2",
+			ProjectKey:     "test-key-123",
+			Service:        "api",
+			BatchSize:      1,
+			FlushInterval:  10 * time.Millisecond,
+			RequestTimeout: 5 * time.Second,
+			MaxAttempts:    1,
+		})
+		require.NoError(t, err)
+		t.Cleanup(func() {
+			release()
+			shutdownCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			defer cancel()
+			_ = sdkClient.Shutdown(shutdownCtx)
+		})
+
+		pub, err := publish.NewLogPublisher(publish.LogPublisherConfig{
+			Client:         sdkClient,
+			Store:          store,
+			BatchSize:      1,
+			FlushTimeout:   20 * time.Millisecond,
+			BackoffInitial: 10 * time.Millisecond,
+			BackoffMax:     30 * time.Millisecond,
+			WarnFunc:       func(string) {},
+			Sleep: func(ctx context.Context, d time.Duration) error {
+				mu.Lock()
+				sleepDurations = append(sleepDurations, d)
+				mu.Unlock()
+				select {
+				case <-time.After(d):
+					return nil
+				case <-ctx.Done():
+					return ctx.Err()
+				}
+			},
+			ResetClient: func(context.Context) (publish.LogClient, error) {
+				mu.Lock()
+				resetCalls++
+				mu.Unlock()
+				return sdkClient, nil
+			},
+		})
+		require.NoError(t, err)
+
+		id := testIdentity(200)
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+
+		done := make(chan error, 1)
+		go func() {
+			done <- pub.Handle(ctx, makeRecord("app", "api", "slow-first-line", "info", id, 100))
+		}()
+
+		require.Eventually(t, func() bool {
+			return pub.Stats().FlushFailures >= 2
+		}, 2*time.Second, 5*time.Millisecond)
+
+		// While flush waits are timing out, no reset loop, no duplicate requests,
+		// and no premature checkpoint advancement may occur.
+		mu.Lock()
+		assert.Zero(t, resetCalls)
+		assert.Equal(t, 1, requestCount)
+		mu.Unlock()
+		assert.Zero(t, pub.Stats().LogsShipped)
+		_, statErr := os.Stat(cpPath)
+		assert.ErrorIs(t, statErr, os.ErrNotExist)
+
+		release()
+		require.NoError(t, <-done)
+
+		mu.Lock()
+		assert.Zero(t, resetCalls)
+		assert.Equal(t, 1, requestCount)
+		require.GreaterOrEqual(t, len(sleepDurations), 2)
+		assert.Equal(t, 10*time.Millisecond, sleepDurations[0])
+		assert.Equal(t, 20*time.Millisecond, sleepDurations[1])
+		for _, d := range sleepDurations {
+			assert.LessOrEqual(t, d, 30*time.Millisecond)
+		}
+		mu.Unlock()
+		assert.Equal(t, int64(1), pub.Stats().LogsShipped)
+
+		reopened, err := checkpoint.Open(cpPath, 64)
+		require.NoError(t, err)
+		offset, found := reopened.Offset(id)
+		require.True(t, found)
+		assert.Equal(t, int64(100), offset)
+
+		require.NoError(t, pub.Handle(ctx, makeRecord("app", "api", "second-line", "info", id, 200)))
+		reopened, err = checkpoint.Open(cpPath, 64)
+		require.NoError(t, err)
+		offset, found = reopened.Offset(id)
+		require.True(t, found)
+		assert.Equal(t, int64(200), offset)
+		require.NoError(t, pub.Shutdown(ctx))
+	})
+
+	t.Run("ambiguous flush waits followed by SDK timeout recover once", func(t *testing.T) {
+		cpPath := filepath.Join(t.TempDir(), "offsets.json")
+		store, err := checkpoint.Open(cpPath, 64)
+		require.NoError(t, err)
+
+		serverDone := make(chan struct{})
+		var (
+			mu           sync.Mutex
+			requestCount int
+		)
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_, readErr := readEnvelopeRequestBody(r)
+			if readErr != nil {
+				http.Error(w, readErr.Error(), http.StatusBadRequest)
+				return
+			}
+			mu.Lock()
+			requestCount++
+			attempt := requestCount
+			mu.Unlock()
+			if attempt == 1 {
+				select {
+				case <-r.Context().Done():
+				case <-serverDone:
+				}
+			}
+			w.WriteHeader(http.StatusOK)
+		}))
+		t.Cleanup(func() {
+			close(serverDone)
+			server.Close()
+		})
+
+		newSDKClient := func() (*observe.Client, error) {
+			return observe.New(observe.Config{
+				Endpoint:       server.URL,
+				ProjectID:      "2",
+				ProjectKey:     "test-key-123",
+				Service:        "api",
+				BatchSize:      1,
+				FlushInterval:  10 * time.Millisecond,
+				RequestTimeout: 120 * time.Millisecond,
+				MaxAttempts:    1,
+			})
+		}
+
+		var (
+			clientMu     sync.Mutex
+			activeClient *observe.Client
+			resetCalls   int
+		)
+		activeClient, err = newSDKClient()
+		require.NoError(t, err)
+		t.Cleanup(func() {
+			clientMu.Lock()
+			c := activeClient
+			clientMu.Unlock()
+			if c != nil {
+				shutdownCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+				defer cancel()
+				_ = c.Shutdown(shutdownCtx)
+			}
+		})
+
+		pub, err := publish.NewLogPublisher(publish.LogPublisherConfig{
+			Client:         activeClient,
+			Store:          store,
+			BatchSize:      1,
+			FlushTimeout:   20 * time.Millisecond,
+			BackoffInitial: 10 * time.Millisecond,
+			BackoffMax:     20 * time.Millisecond,
+			WarnFunc:       func(string) {},
+			ResetClient: func(ctx context.Context) (publish.LogClient, error) {
+				next, createErr := newSDKClient()
+				if createErr != nil {
+					return nil, createErr
+				}
+				clientMu.Lock()
+				resetCalls++
+				prev := activeClient
+				activeClient = next
+				clientMu.Unlock()
+				if prev != nil {
+					shutdownCtx, cancel := context.WithTimeout(ctx, time.Second)
+					_ = prev.Shutdown(shutdownCtx)
+					cancel()
+				}
+				return next, nil
+			},
+		})
+		require.NoError(t, err)
+
+		id := testIdentity(200)
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+
+		require.NoError(t, pub.Handle(ctx, makeRecord("app", "api", "eventually-timed-out", "info", id, 100)))
+
+		clientMu.Lock()
+		assert.Equal(t, 1, resetCalls, "should reset exactly once after SDK marks the timed-out attempt terminal")
+		clientMu.Unlock()
+		mu.Lock()
+		assert.Equal(t, 2, requestCount)
+		mu.Unlock()
+		assert.GreaterOrEqual(t, pub.Stats().FlushFailures, int64(2))
+		assert.Equal(t, int64(1), pub.Stats().LogsShipped)
+
+		require.NoError(t, pub.Handle(ctx, makeRecord("app", "api", "next-batch", "info", id, 200)))
+		reopened, err := checkpoint.Open(cpPath, 64)
+		require.NoError(t, err)
+		offset, found := reopened.Offset(id)
+		require.True(t, found)
+		assert.Equal(t, int64(200), offset)
+		require.NoError(t, pub.Shutdown(ctx))
+	})
+}
+
+func TestLogPublisherCancellationDuringFlushNoCheckpointOrReset(t *testing.T) {
+	t.Run("caller cancellation exits without checkpoint or reset and shutdown completes in-flight batch", func(t *testing.T) {
+		cpPath := filepath.Join(t.TempDir(), "offsets.json")
+		store, err := checkpoint.Open(cpPath, 64)
+		require.NoError(t, err)
+
+		requestStarted := make(chan struct{})
+		releaseServer := make(chan struct{})
+		var releaseOnce sync.Once
+		release := func() { releaseOnce.Do(func() { close(releaseServer) }) }
+
+		var (
+			mu           sync.Mutex
+			requestCount int
+			resetCalls   int
+		)
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_, readErr := readEnvelopeRequestBody(r)
+			if readErr != nil {
+				http.Error(w, readErr.Error(), http.StatusBadRequest)
+				return
+			}
+			mu.Lock()
+			requestCount++
+			attempt := requestCount
+			mu.Unlock()
+			if attempt == 1 {
+				close(requestStarted)
+				<-releaseServer
+			}
+			w.WriteHeader(http.StatusOK)
+		}))
+		t.Cleanup(func() {
+			release()
+			server.Close()
+		})
+
+		sdkClient, err := observe.New(observe.Config{
+			Endpoint:       server.URL,
+			ProjectID:      "2",
+			ProjectKey:     "test-key-123",
+			Service:        "api",
+			BatchSize:      1,
+			FlushInterval:  10 * time.Millisecond,
+			RequestTimeout: 5 * time.Second,
+			MaxAttempts:    1,
+		})
+		require.NoError(t, err)
+		t.Cleanup(func() {
+			release()
+			shutdownCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			defer cancel()
+			_ = sdkClient.Shutdown(shutdownCtx)
+		})
+
+		pub, err := publish.NewLogPublisher(publish.LogPublisherConfig{
+			Client:       sdkClient,
+			Store:        store,
+			BatchSize:    1,
+			FlushTimeout: 5 * time.Second,
+			WarnFunc:     func(string) {},
+			ResetClient: func(context.Context) (publish.LogClient, error) {
+				mu.Lock()
+				resetCalls++
+				mu.Unlock()
+				return sdkClient, nil
+			},
+		})
+		require.NoError(t, err)
+
+		id := testIdentity(100)
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan error, 1)
+		go func() {
+			done <- pub.Handle(ctx, makeRecord("app", "api", "canceled-inflight", "info", id, 100))
+		}()
+
+		<-requestStarted
+		cancel()
+
+		err = <-done
+		require.ErrorIs(t, err, context.Canceled)
+
+		mu.Lock()
+		assert.Zero(t, resetCalls)
+		assert.Equal(t, 1, requestCount)
+		mu.Unlock()
+		assert.Zero(t, pub.Stats().FlushFailures)
+		assert.Zero(t, pub.Stats().LogsShipped)
+		_, statErr := os.Stat(cpPath)
+		assert.ErrorIs(t, statErr, os.ErrNotExist)
+
+		// Unblock the in-flight request; Shutdown should finish waiting for it
+		// without duplicating the record or resetting the client.
+		release()
+		shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer shutdownCancel()
+		require.NoError(t, pub.Shutdown(shutdownCtx))
+
+		mu.Lock()
+		assert.Zero(t, resetCalls)
+		assert.Equal(t, 1, requestCount)
+		mu.Unlock()
+		assert.Equal(t, int64(1), pub.Stats().LogsShipped)
+
+		reopened, err := checkpoint.Open(cpPath, 64)
+		require.NoError(t, err)
+		offset, found := reopened.Offset(id)
+		require.True(t, found)
+		assert.Equal(t, int64(100), offset)
+	})
+
+	t.Run("caller deadline after ambiguous flush waits exits without checkpoint or reset loop", func(t *testing.T) {
+		cpPath := filepath.Join(t.TempDir(), "offsets.json")
+		store, err := checkpoint.Open(cpPath, 64)
+		require.NoError(t, err)
+
+		releaseServer := make(chan struct{})
+		var releaseOnce sync.Once
+		release := func() { releaseOnce.Do(func() { close(releaseServer) }) }
+
+		var (
+			mu           sync.Mutex
+			requestCount int
+			resetCalls   int
+		)
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_, readErr := readEnvelopeRequestBody(r)
+			if readErr != nil {
+				http.Error(w, readErr.Error(), http.StatusBadRequest)
+				return
+			}
+			mu.Lock()
+			requestCount++
+			mu.Unlock()
+			select {
+			case <-releaseServer:
+			case <-r.Context().Done():
+			}
+			w.WriteHeader(http.StatusOK)
+		}))
+		t.Cleanup(func() {
+			release()
+			server.Close()
+		})
+
+		sdkClient, err := observe.New(observe.Config{
+			Endpoint:       server.URL,
+			ProjectID:      "2",
+			ProjectKey:     "test-key-123",
+			Service:        "api",
+			BatchSize:      1,
+			FlushInterval:  10 * time.Millisecond,
+			RequestTimeout: 5 * time.Second,
+			MaxAttempts:    1,
+		})
+		require.NoError(t, err)
+		t.Cleanup(func() {
+			release()
+			shutdownCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			defer cancel()
+			_ = sdkClient.Shutdown(shutdownCtx)
+		})
+
+		pub, err := publish.NewLogPublisher(publish.LogPublisherConfig{
+			Client:         sdkClient,
+			Store:          store,
+			BatchSize:      1,
+			FlushTimeout:   15 * time.Millisecond,
+			BackoffInitial: 5 * time.Millisecond,
+			BackoffMax:     15 * time.Millisecond,
+			WarnFunc:       func(string) {},
+			ResetClient: func(context.Context) (publish.LogClient, error) {
+				mu.Lock()
+				resetCalls++
+				mu.Unlock()
+				return sdkClient, nil
+			},
+		})
+		require.NoError(t, err)
+
+		id := testIdentity(100)
+		ctx, cancel := context.WithTimeout(context.Background(), 120*time.Millisecond)
+		defer cancel()
+
+		err = pub.Handle(ctx, makeRecord("app", "api", "deadline-during-ambiguous-wait", "info", id, 100))
+		require.ErrorIs(t, err, context.DeadlineExceeded)
+
+		mu.Lock()
+		assert.Zero(t, resetCalls)
+		assert.Equal(t, 1, requestCount)
+		mu.Unlock()
+		assert.GreaterOrEqual(t, pub.Stats().FlushFailures, int64(2))
+		assert.Zero(t, pub.Stats().LogsShipped)
+		_, statErr := os.Stat(cpPath)
+		assert.ErrorIs(t, statErr, os.ErrNotExist)
+	})
+}
+
+func TestLogPublisherResetFailureRetriesWithBoundedBackoff(t *testing.T) {
+	cpPath := filepath.Join(t.TempDir(), "offsets.json")
+	store, err := checkpoint.Open(cpPath, 64)
+	require.NoError(t, err)
+
+	serverDone := make(chan struct{})
+	var (
+		mu             sync.Mutex
+		requestCount   int
+		sleepDurations []time.Duration
+	)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, readErr := readEnvelopeRequestBody(r)
+		if readErr != nil {
+			http.Error(w, readErr.Error(), http.StatusBadRequest)
+			return
+		}
+		mu.Lock()
+		requestCount++
+		attempt := requestCount
+		mu.Unlock()
+		if attempt == 1 {
+			select {
+			case <-r.Context().Done():
+			case <-serverDone:
+			}
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	t.Cleanup(func() {
+		close(serverDone)
+		server.Close()
+	})
+
+	newSDKClient := func() (*observe.Client, error) {
+		return observe.New(observe.Config{
+			Endpoint:       server.URL,
+			ProjectID:      "2",
+			ProjectKey:     "test-key-123",
+			Service:        "api",
+			BatchSize:      1,
+			FlushInterval:  10 * time.Millisecond,
+			RequestTimeout: 25 * time.Millisecond,
+			MaxAttempts:    1,
+		})
+	}
+
+	var (
+		clientMu     sync.Mutex
+		activeClient *observe.Client
+		resetCalls   int
+	)
+	activeClient, err = newSDKClient()
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		clientMu.Lock()
+		c := activeClient
+		clientMu.Unlock()
+		if c != nil {
+			shutdownCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			defer cancel()
+			_ = c.Shutdown(shutdownCtx)
+		}
+	})
+
+	pub, err := publish.NewLogPublisher(publish.LogPublisherConfig{
+		Client:         activeClient,
+		Store:          store,
+		BatchSize:      1,
+		FlushTimeout:   5 * time.Second,
+		BackoffInitial: 10 * time.Millisecond,
+		BackoffMax:     30 * time.Millisecond,
+		WarnFunc:       func(string) {},
+		Sleep: func(ctx context.Context, d time.Duration) error {
+			mu.Lock()
+			sleepDurations = append(sleepDurations, d)
+			mu.Unlock()
+			select {
+			case <-time.After(d):
+				return nil
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		},
+		ResetClient: func(ctx context.Context) (publish.LogClient, error) {
+			clientMu.Lock()
+			resetCalls++
+			call := resetCalls
+			clientMu.Unlock()
+			if call <= 3 {
+				_, statErr := os.Stat(cpPath)
+				assert.ErrorIs(t, statErr, os.ErrNotExist)
+				return nil, errors.New("temporary reset failure")
+			}
+			next, createErr := newSDKClient()
+			if createErr != nil {
+				return nil, createErr
+			}
+			clientMu.Lock()
+			prev := activeClient
+			activeClient = next
+			clientMu.Unlock()
+			if prev != nil {
+				shutdownCtx, cancel := context.WithTimeout(ctx, time.Second)
+				_ = prev.Shutdown(shutdownCtx)
+				cancel()
+			}
+			return next, nil
+		},
+	})
+	require.NoError(t, err)
+
+	id := testIdentity(200)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+
+	require.NoError(t, pub.Handle(ctx, makeRecord("app", "api", "recover-after-reset-error", "info", id, 100)))
+
+	clientMu.Lock()
+	assert.Equal(t, 4, resetCalls)
+	clientMu.Unlock()
+	mu.Lock()
+	assert.Equal(t, 2, requestCount, "should not re-enqueue onto tainted client while reset fails")
+	assert.Equal(t, []time.Duration{10 * time.Millisecond, 20 * time.Millisecond, 30 * time.Millisecond}, sleepDurations)
+	mu.Unlock()
+
+	reopened, err := checkpoint.Open(cpPath, 64)
+	require.NoError(t, err)
+	offset, found := reopened.Offset(id)
+	require.True(t, found)
+	assert.Equal(t, int64(100), offset)
+
+	require.NoError(t, pub.Handle(ctx, makeRecord("app", "api", "next-after-reset-error", "info", id, 200)))
+	reopened, err = checkpoint.Open(cpPath, 64)
+	require.NoError(t, err)
+	offset, found = reopened.Offset(id)
+	require.True(t, found)
+	assert.Equal(t, int64(200), offset)
+	require.NoError(t, pub.Shutdown(ctx))
+}
