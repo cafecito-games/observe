@@ -4,11 +4,13 @@
 // Package observehttp provides lightweight net/http instrumentation helpers
 // for the Observe Go SDK.
 //
+// NewTransport instruments outbound HTTP requests with timed http.client child
+// spans and explicit per-destination W3C traceparent propagation control.
 // WrapTransport injects W3C traceparent headers onto outbound HTTP requests
-// without mutating caller-owned requests. Middleware extracts inbound
-// traceparent headers, starts an http.server root span, records response
-// status and size, and updates the span name with a low-cardinality route
-// after the handler runs.
+// without creating spans or mutating caller-owned requests. Middleware extracts
+// inbound traceparent headers, starts an http.server root span, records
+// response status and size, and updates the span name with a low-cardinality
+// route after the handler runs.
 package observehttp
 
 import (
