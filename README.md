@@ -670,6 +670,7 @@ task alerts:integration  # live server alert rule submission, evaluation, notifi
 
 | Command | Platform & Prerequisites | Coverage |
 | --- | --- | --- |
+| `task contracts:check` | Linux or macOS (Go 1.26+, Task) | Bounded Go drift & contract suite (~5s): `openapi:check`, `sqlc:check`, live OpenAPI contract & iOS fixture validation, live-server midnight fixture drift, and storage/HTTP archive query parity with failure-focused test & reproduction reporting. |
 | `task sdk:integration` | Linux or macOS (Go 1.26+, Task) | Real `sdk/go` producer & client (`GOWORK=off`) against live `observe-server`: telemetry correlation, log predicates/facets, ambiguous HTTP timeout retries & `FlushWithResult` recovery, and UTC-midnight tied-timestamp opaque cursor pagination. |
 | `task scout:integration` | Linux or macOS (Go 1.26+, Task) | Real `observe-scout` binary (`GOWORK=off`) against live `observe-server`: collectors, log rotation/multiline, `SIGTERM`/`SIGKILL` restarts, outage recovery, and ambiguous-response recovery with persisted `offsets.json` across restart. |
 | `task server:test:race` | Linux or macOS (Go 1.26+, Task) | Server unit suites including sealed live vs restored `.db`/`.db.zst` archive query parity (storage & HTTP Query API) and live-server drift checks for the deterministic iOS midnight log fixtures. |
@@ -690,6 +691,8 @@ runtime.
 - [docs/public-ingress.md](docs/public-ingress.md) — protected public ingress, trusted telemetry separation, budget sizing, validated anonymous deployment config, and incident shedding/recovery guide.
 - [docs/ingest-auth.md](docs/ingest-auth.md) — per-project `public`, `signed` (Ed25519 JWS), and `private` ingest authentication policies and wire contract.
 - [docs/application-attestation-adr.md](docs/application-attestation-adr.md) — ADR evaluating optional issuer-boundary application attestation (Apple App Attest, Google Play Integrity, portable fallback) for signed telemetry issuers.
+- [docs/storage-benchmarks.md](docs/storage-benchmarks.md) — deterministic storage and ingestion benchmark suite, fixtures, repeatability baselines, and `storage-bench compare` CLI.
+- [docs/ci-performance-and-contracts.md](docs/ci-performance-and-contracts.md) — CI workflow triggers, bounded cross-module contract checks, failure reproduction reporting, scheduled benchmark runs, variance policy, and artifact locations.
 - [sdk/go/README.md](sdk/go/README.md) — first-party Go producer SDK documentation.
 - [scout/README.md](scout/README.md) — `observe-scout` Go module and package overview.
 

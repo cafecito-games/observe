@@ -48,6 +48,22 @@ func TestSubcommandHelpFlags(t *testing.T) {
 				"--out",
 				"--raw-out",
 				"--server-dir",
+				"compare",
+			},
+		},
+		{
+			name: "storage-bench compare",
+			args: []string{"storage-bench", "compare", "--help"},
+			wantFlags: []string{
+				"--baseline",
+				"--candidate",
+				"--out",
+				"--summary-out",
+				"--warn-threshold-pct",
+				"--noise-multiplier",
+				"--min-noise-floor-pct",
+				"--high-variance-cv-pct",
+				"--enforce",
 			},
 		},
 	}

@@ -203,6 +203,37 @@ tasks:
     cmds:
       - go run ./cmd/openapi-gen -check ../api/openapi.yaml
 
+  contracts:go:
+    desc: Run bounded Go contract, iOS midnight fixture drift, and archive parity tests
+    dir: '{{.SERVER_DIR}}'
+    cmds:
+      - >-
+        ../.github/scripts/run-contract-check.sh
+        --name "Go contract & archive parity tests"
+        --kind go-test
+        --go-dir server
+        --repro "task contracts:go"
+        -- go test -count=1 -run '^(TestOpenAPISpecUpToDate|TestOpenAPIContractLiveResponses|TestIOSContractFixturesMatchOpenAPI|TestHTTPQueryAPIArchiveParity|TestSealedLiveVsRestoredArchiveQueryParity|TestMidnightLogContractFixturesMatchLiveServer)$' ./internal/server ./internal/storage ./internal/tools
+
+  contracts:check:
+    desc: Run bounded Go drift checks (OpenAPI, sqlc) and cross-module contract/archive parity tests
+    cmds:
+      - >-
+        .github/scripts/run-contract-check.sh
+        --name "OpenAPI specification drift check"
+        --kind command
+        --repro "task openapi:check"
+        --fix "task openapi"
+        -- task openapi:check
+      - >-
+        .github/scripts/run-contract-check.sh
+        --name "Generated SQLite queries drift check"
+        --kind command
+        --repro "task sqlc:check"
+        --fix "task sqlc"
+        -- task sqlc:check
+      - task: contracts:go
+
   ci:
     desc: Run all CI checks locally
     cmds:
@@ -299,7 +330,14 @@ tasks:
     desc: Verify the Go SDK end to end against a live Observe server
     dir: '{{.SERVER_DIR}}'
     cmds:
-      - OBSERVE_SDK_INTEGRATION=1 go test -count=1 -timeout 600s ./internal/sdkintegration/...
+      - >-
+        OBSERVE_SDK_INTEGRATION=1 ../.github/scripts/run-contract-check.sh
+        --name "SDK integration (black box)"
+        --kind go-test
+        --go-dir server
+        --go-env OBSERVE_SDK_INTEGRATION=1
+        --repro "task sdk:integration"
+        -- go test -count=1 -timeout 600s ./internal/sdkintegration/...
 
   # --- Server (server/) tasks ---
 
@@ -344,6 +382,12 @@ tasks:
     dir: '{{.SERVER_DIR}}'
     cmds:
       - go run ./internal/tools storage-bench --profile full {{.CLI_ARGS}}
+
+  server:bench:storage:compare:
+    desc: Compare a storage benchmark JSON report against a documented baseline with variance reporting
+    dir: '{{.SERVER_DIR}}'
+    cmds:
+      - go run ./internal/tools storage-bench compare {{.CLI_ARGS}}
 
   server:vet:
     desc: Run go vet on server
@@ -600,13 +644,27 @@ tasks:
     desc: Verify observe-scout end to end against a live Observe server
     dir: '{{.SERVER_DIR}}'
     cmds:
-      - OBSERVE_SCOUT_INTEGRATION=1 go test -race -count=1 -timeout 600s ./internal/scoutintegration/...
+      - >-
+        OBSERVE_SCOUT_INTEGRATION=1 ../.github/scripts/run-contract-check.sh
+        --name "Scout integration (black box)"
+        --kind go-test
+        --go-dir server
+        --go-env OBSERVE_SCOUT_INTEGRATION=1
+        --repro "task scout:integration"
+        -- go test -race -count=1 -timeout 600s ./internal/scoutintegration/...
 
   alerts:integration:
     desc: Verify alert rule submission, evaluation, notification, and pruning end to end against a live Observe server
     dir: '{{.SERVER_DIR}}'
     cmds:
-      - OBSERVE_ALERTS_INTEGRATION=1 go test -race -count=1 -timeout 600s ./internal/alertsintegration/...
+      - >-
+        OBSERVE_ALERTS_INTEGRATION=1 ../.github/scripts/run-contract-check.sh
+        --name "Alerts integration (black box)"
+        --kind go-test
+        --go-dir server
+        --go-env OBSERVE_ALERTS_INTEGRATION=1
+        --repro "task alerts:integration"
+        -- go test -race -count=1 -timeout 600s ./internal/alertsintegration/...
 
   # --- Symbolic (symbolic/) tasks ---
 

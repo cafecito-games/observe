@@ -70,6 +70,7 @@ type envMetadata struct {
 	CPUModel    string `json:"cpu_model,omitempty"`
 	MemoryBytes uint64 `json:"memory_bytes,omitempty"`
 	Kernel      string `json:"kernel,omitempty"`
+	RunnerImage string `json:"runner_image,omitempty"`
 }
 
 type runConfigMetadata struct {
@@ -143,6 +144,8 @@ func newStorageBenchCommand(stdout, stderr io.Writer) *cobra.Command {
 	cmd.Flags().StringVar(&opts.outPath, "out", "", "Path to write machine-readable JSON benchmark report")
 	cmd.Flags().StringVar(&opts.rawOutPath, "raw-out", "", "Optional path to save raw go test benchmark output (benchstat compatible)")
 	cmd.Flags().StringVar(&opts.serverDir, "server-dir", ".", "Path to the server Go module directory")
+
+	cmd.AddCommand(newStorageBenchCompareCommand(stdout))
 
 	return cmd
 }
@@ -595,6 +598,13 @@ func collectEnvMetadata() envMetadata {
 			if parsed, parseErr := strconv.ParseUint(strings.TrimSpace(string(out)), 10, 64); parseErr == nil {
 				meta.MemoryBytes = parsed
 			}
+		}
+	}
+	if imageOS := strings.TrimSpace(os.Getenv("ImageOS")); imageOS != "" {
+		if imageVersion := strings.TrimSpace(os.Getenv("ImageVersion")); imageVersion != "" {
+			meta.RunnerImage = fmt.Sprintf("%s (%s)", imageOS, imageVersion)
+		} else {
+			meta.RunnerImage = imageOS
 		}
 	}
 	return meta
