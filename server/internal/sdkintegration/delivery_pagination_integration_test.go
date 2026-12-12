@@ -118,7 +118,13 @@ func TestGoSDKDeliveryRetryAndRecoveryEndToEnd(t *testing.T) {
 	assert.Equal(t, uint64(1), report.WaitResumedDelivered)
 
 	assert.Equal(t, int32(3), ambiguousRetryAttempts.Load(), "expected 2 attempts for ambiguous retry + 1 follow-up")
-	assert.Equal(t, int32(2), exhaustedRecoveryAttempts.Load(), "expected 1 timed-out attempt + 1 recovery replay batch")
+	// Two separately enqueued recovery records may be drained together in one
+	// batch of 2 or across two single-record batches depending on worker
+	// scheduling, so recovery takes 1 timed-out attempt plus 1 or 2 healthy
+	// attempts.
+	exhaustedAttempts := exhaustedRecoveryAttempts.Load()
+	assert.GreaterOrEqual(t, exhaustedAttempts, int32(2), "expected at least 1 timed-out attempt + 1 recovery attempt")
+	assert.LessOrEqual(t, exhaustedAttempts, int32(3), "expected at most 1 timed-out attempt + 2 single-record recovery attempts")
 	assert.Equal(t, int32(1), waitTimeoutAttempts.Load(), "expected single HTTP attempt for ErrFlushIncomplete resume")
 
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
