@@ -333,6 +333,18 @@ tasks:
     cmds:
       - go test -run '^$' -bench . -benchmem ./...
 
+  server:bench:storage:smoke:
+    desc: Run deterministic storage and ingestion smoke benchmarks with repeatability summary
+    dir: '{{.SERVER_DIR}}'
+    cmds:
+      - go run ./internal/tools/storagebench --profile smoke {{.CLI_ARGS}}
+
+  server:bench:storage:full:
+    desc: Run full-scale deterministic storage and ingestion benchmarks with repeatability summary
+    dir: '{{.SERVER_DIR}}'
+    cmds:
+      - go run ./internal/tools/storagebench --profile full {{.CLI_ARGS}}
+
   server:vet:
     desc: Run go vet on server
     dir: '{{.SERVER_DIR}}'
