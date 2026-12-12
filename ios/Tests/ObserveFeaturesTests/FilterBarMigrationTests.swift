@@ -24,6 +24,7 @@ struct FilterBarMigrationTests {
             logService: fakeLogs,
             initialFilter: LogFilterState(
                 timeRange: .last15Minutes,
+                project: "payments",
                 queryText: "timeout",
                 selectedLevels: [.error, .warn, .info],
                 service: "checkout-api",
@@ -42,7 +43,7 @@ struct FilterBarMigrationTests {
         ]
 
         for (scheme, dynamicTypeSize) in configs {
-            let bar = LogFilterBarView(store: store)
+            let bar = LogFilterBarView(store: store, system: FakeSystemService())
                 .padding(.horizontal, ObserveSpacing.xl)
                 .preferredColorScheme(scheme)
                 .environment(\.dynamicTypeSize, dynamicTypeSize)

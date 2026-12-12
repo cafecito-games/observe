@@ -139,12 +139,16 @@ struct MetricQueryStoreTests {
         await store.addGroupBy("region")
         await store.selectProject(first.projectID)
         #expect(store.availableAttributes == first.attributes)
+        #expect(store.selectedSeriesCount == first.seriesCount)
+        #expect(store.makeAlertRuleDraft()?.project == first.projectID)
         await store.selectProject(nil)
         await store.refresh()
         #expect(store.query.project == nil)
         #expect(store.query.groupBy == ["region"])
         #expect(store.availableAttributes["region"] == ["eu-west", "us-east", "us-west"])
         #expect(store.availableAttributes["host"] == ["server"])
+        #expect(store.selectedSeriesCount == first.seriesCount + second.seriesCount)
+        #expect(store.makeAlertRuleDraft() == nil)
         #expect(service.recordedMetricQueries.map(\.project) == [nil, "proj-2", "proj-2", "proj-1", nil, nil])
     }
 

@@ -293,7 +293,7 @@ extension MetricsView {
         if let unit = info.unit, !unit.isEmpty {
             parts.append(unit)
         }
-        parts.append("\(info.seriesCount) series")
+        parts.append("\(store.selectedSeriesCount) series")
         return parts.joined(separator: " · ")
     }
 
@@ -375,7 +375,7 @@ extension MetricsView {
             Button {
                 activeAlertDraft = store.makeAlertRuleDraft()
             } label: {
-                Text("Alert on this")
+                Text(store.needsAlertProject ? "Select project to alert" : "Alert on this")
                     .font(ObserveTypography.bodySemibold)
                     .foregroundStyle(ObserveColors.textOnAccent)
                     .frame(maxWidth: .infinity)
@@ -384,7 +384,7 @@ extension MetricsView {
                     .clipShape(RoundedRectangle(cornerRadius: ObserveRadius.md, style: .continuous))
             }
             .buttonStyle(.plain)
-            .disabled(!store.query.hasMetricName)
+            .disabled(!store.query.hasMetricName || store.needsAlertProject)
         }
         .padding(.horizontal, ObserveSpacing.xl)
         .padding(.vertical, ObserveSpacing.md)

@@ -264,20 +264,24 @@ extension MetricQueryStore {
         metricNames.value ?? []
     }
 
-    /// Discovery metadata for the currently selected metric, if present in ``allMetricNames``.
+    /// Only use discovery metadata belonging to the requested scope.
+    private var matchingMetrics: [MetricNameInfo] {
+        allMetricNames.filter { metric in
+            metric.name == query.metricName && (query.project == nil || metric.projectID == query.project)
+        }
+    }
+
     public var selectedMetricInfo: MetricNameInfo? {
-        guard query.hasMetricName else {
-            return nil
-        }
-        if let project = query.project {
-            let exact = allMetricNames.first {
-                $0.name == query.metricName && $0.projectID == project
-            }
-            if let exact {
-                return exact
-            }
-        }
-        return allMetricNames.first { $0.name == query.metricName }
+        matchingMetrics.first
+    }
+
+    public var selectedSeriesCount: Int {
+        matchingMetrics.reduce(0) { $0 + $1.seriesCount }
+    }
+
+    /// Alert rules require a single project. Never infer one from discovery order.
+    public var needsAlertProject: Bool {
+        query.project == nil && Set(matchingMetrics.map(\.projectID)).count != 1
     }
 
     /// Metric discovery entries filtered by ``metricSearchText`` against name, type, unit, and project.
@@ -322,11 +326,11 @@ extension MetricQueryStore {
         MetricAggregationPolicy.supportedAggregations(for: selectedMetricInfo?.type)
     }
 
-    /// Reported attributes map from the selected ``MetricNameInfo``.
+    /// Union of reported attribute values across the selected projects.
     public var availableAttributes: [String: [String]] {
         guard query.project == nil else { return selectedMetricInfo?.attributes ?? [:] }
         var merged: [String: Set<String>] = [:]
-        for metric in allMetricNames where metric.name == query.metricName {
+        for metric in matchingMetrics {
             for (key, values) in metric.attributes {
                 merged[key, default: []].formUnion(values)
             }
