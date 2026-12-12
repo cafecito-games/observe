@@ -60,6 +60,12 @@ public enum ObserveContractFixtures: Sendable {
         "transactions",
     ]
 
+    /// Committed fixture basenames under `Fixtures/populated/` that are maintained by hand because
+    /// they capture a wire form current servers no longer produce.
+    public static let legacyFixtureNames: [String] = [
+        "logs_paged_legacy_cursor"
+    ]
+
     /// Complete list of committed empty fixture basenames under `Fixtures/empty/`.
     public static let emptyFixtureNames: [String] = [
         "alerts",
@@ -161,6 +167,13 @@ public enum ObserveContractFixtures: Sendable {
 
     public static func populatedPagedLogs() throws -> LogPage {
         try ObserveWireDecoder.decodeLogPage(from: rawData(named: "logs_paged", variant: .populated))
+    }
+
+    /// Loads the v0.13.0 paged log response whose `next_cursor` is a Unix-nanosecond integer.
+    public static func populatedLegacyPagedLogs() throws -> LogPage {
+        try ObserveWireDecoder.decodeLogPage(
+            from: rawData(named: "logs_paged_legacy_cursor", variant: .populated)
+        )
     }
 
     public static func populatedLogFacets() throws -> LogFacetsResult {
