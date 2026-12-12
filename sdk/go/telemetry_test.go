@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"math"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -190,10 +191,219 @@ func TestCaptureErrorEncodesExceptionAndStack(t *testing.T) {
 		asMap, _ := frame.(map[string]any)
 		function, _ := asMap["function"].(string)
 		assert.NotContainsf(t, function, "captureStack", "an SDK capture frame leaked into the stack: %v", asMap)
+		assert.NotContainsf(t, function, "captureEvent", "an SDK capture frame leaked into the stack: %v", asMap)
 		assert.NotNilf(t, asMap["filename"], "frame %v has no filename", asMap)
 		assert.NotNilf(t, asMap["abs_path"], "frame %v has no abs_path", asMap)
 		assert.NotNilf(t, asMap["lineno"], "frame %v has no lineno", asMap)
 	}
+}
+
+func TestCapturePanicNilIsNoop(t *testing.T) {
+	t.Parallel()
+
+	rec := newRecorder(t)
+	client := newTestClient(t, rec, nil)
+
+	eventID, err := client.CapturePanic(context.Background(), nil, EventOptions{
+		Level: LogLevel("invalid"),
+		Tags:  map[string]string{"  ": "ignored"},
+	})
+	require.NoError(t, err)
+	assert.Empty(t, eventID)
+	assert.Zero(t, client.Stats().Enqueued, "nil recovered value must not enqueue anything")
+	assert.Zero(t, rec.count(), "nil recovered value must emit no HTTP")
+}
+
+func TestCapturePanicEncodesCategoryTypeAndPreservesPanicFrame(t *testing.T) {
+	t.Parallel()
+
+	rec := newRecorder(t)
+	client := newTestClient(t, rec, func(config *Config) {
+		config.FlushInterval = time.Hour
+	})
+
+	const secretText = "super-secret-panic-payload-991827"
+	var (
+		capturedID  EventID
+		captureErr  error
+		panicLine   int
+		triggerFunc = func() {
+			defer func() {
+				if recovered := recover(); recovered != nil {
+					capturedID, captureErr = client.CapturePanic(context.Background(), recovered, EventOptions{
+						Level:  LogFatal,
+						Tags:   map[string]string{"worker": "writer", "environment": "canary"},
+						UserID: "user-12",
+					})
+				}
+			}()
+			triggerTestPanic(&panicLine, secretText)
+		}
+	)
+
+	triggerFunc()
+	require.NoError(t, captureErr, "CapturePanic")
+	require.Lenf(t, capturedID, 32, "event ID %q is not 32 hex characters", capturedID)
+	assert.Equal(t, strings.ToLower(string(capturedID)), string(capturedID), "event ID must be lowercase")
+	// CapturePanic only enqueues; with FlushInterval=1h and batch size > 1,
+	// nothing has been sent before Flush.
+	assert.EqualValues(t, 1, client.Stats().Enqueued)
+	assert.Zero(t, rec.count(), "CapturePanic must only enqueue and never flush on its own")
+
+	require.NoError(t, flush(t, client), "Flush")
+	rawEnvelopes := rec.envelopes()
+	require.Len(t, rawEnvelopes, 1)
+	assert.NotContains(t, string(rawEnvelopes[0]), secretText, "panic value text must never leak into wire payload")
+
+	payload := parseEnvelope(t, rawEnvelopes[0]).itemsOfType(t, "event")[0]
+	assert.Equal(t, string(capturedID), payload["event_id"], "event_id")
+	assert.Equal(t, "fatal", payload["level"], "level")
+	assert.Equal(t, "canary", payload["environment"], "environment tag override")
+	assert.Equal(t, "v1.2.3", payload["release"], "configured release")
+
+	user, _ := payload["user"].(map[string]any)
+	assert.Equal(t, "user-12", user["id"], "user.id")
+	tags, _ := payload["tags"].(map[string]any)
+	assert.Equal(t, "writer", tags["worker"], "worker tag")
+
+	exception := firstException(t, payload)
+	assert.Equal(t, "panic", exception["type"], "stable panic category")
+	assert.Equal(t, "string", exception["value"], "concrete panic type")
+
+	frames := exceptionFrames(t, exception)
+	require.NotEmpty(t, frames, "no stack frames were captured")
+
+	foundPanicSite := false
+	for _, frame := range frames {
+		asMap, _ := frame.(map[string]any)
+		function, _ := asMap["function"].(string)
+		assert.NotContainsf(t, function, "captureStack", "SDK capture frame leaked: %v", asMap)
+		assert.NotContainsf(t, function, "captureEvent", "SDK capture frame leaked: %v", asMap)
+		assert.NotEqualf(t, "(*Client).CapturePanic", function, "SDK CapturePanic frame leaked: %v", asMap)
+		if strings.Contains(function, "triggerTestPanic") {
+			foundPanicSite = true
+			assert.EqualValues(t, panicLine, asMap["lineno"], "panicking frame line number")
+		}
+	}
+	assert.True(t, foundPanicSite, "captured stack must include panicking function triggerTestPanic")
+}
+
+func TestCapturePanicValueKindsWithoutLeakingText(t *testing.T) {
+	t.Parallel()
+
+	const secret = "top-secret-value-do-not-leak"
+
+	type nonComparablePanic struct {
+		items []string
+	}
+
+	var typedNilErr *customError
+
+	cases := []struct {
+		name      string
+		trigger   func()
+		wantValue string
+	}{
+		{
+			name:      "error value",
+			trigger:   func() { panic(&customError{message: secret}) },
+			wantValue: "*observe.customError",
+		},
+		{
+			name:      "string value",
+			trigger:   func() { panic(secret) },
+			wantValue: "string",
+		},
+		{
+			name:      "non-comparable slice",
+			trigger:   func() { panic([]string{secret}) },
+			wantValue: "[]string",
+		},
+		{
+			name:      "non-comparable struct",
+			trigger:   func() { panic(nonComparablePanic{items: []string{secret}}) },
+			wantValue: "observe.nonComparablePanic",
+		},
+		{
+			name:      "hostile stringer and error",
+			trigger:   func() { panic(hostilePanicValue{secret: secret}) },
+			wantValue: "observe.hostilePanicValue",
+		},
+		{
+			name:      "typed nil pointer",
+			trigger:   func() { panic(typedNilErr) },
+			wantValue: "*observe.customError",
+		},
+		{
+			name:      "panic(nil) under standard Go semantics",
+			trigger:   func() { panic(nil) },
+			wantValue: "*runtime.PanicNilError",
+		},
+	}
+
+	for _, testCase := range cases {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+
+			rec := newRecorder(t)
+			client := newTestClient(t, rec, nil)
+
+			var (
+				eventID EventID
+				err     error
+			)
+			func() {
+				defer func() {
+					eventID, err = client.CapturePanic(context.Background(), recover(), EventOptions{})
+				}()
+				testCase.trigger()
+			}()
+
+			require.NoError(t, err, "CapturePanic")
+			require.Len(t, eventID, 32)
+			require.NoError(t, flush(t, client), "Flush")
+
+			rawEnvelopes := rec.envelopes()
+			require.Len(t, rawEnvelopes, 1)
+			assert.NotContains(t, string(rawEnvelopes[0]), secret, "panic value text must never leak")
+
+			payload := parseEnvelope(t, rawEnvelopes[0]).itemsOfType(t, "event")[0]
+			assert.Equal(t, "error", payload["level"], "default level")
+			exception := firstException(t, payload)
+			assert.Equal(t, "panic", exception["type"], "stable panic category")
+			assert.Equal(t, testCase.wantValue, exception["value"], "concrete panic type")
+		})
+	}
+}
+
+func TestCapturePanicRejectsInvalidOptionsAndQueueErrors(t *testing.T) {
+	t.Parallel()
+
+	rec := newRecorder(t)
+	client := newTestClient(t, rec, nil)
+
+	eventID, err := client.CapturePanic(context.Background(), "boom", EventOptions{
+		Level: LogLevel("unknown"),
+	})
+	require.ErrorIs(t, err, ErrInvalidTelemetry)
+	assert.Empty(t, eventID)
+
+	eventID, err = client.CapturePanic(context.Background(), "boom", EventOptions{
+		Tags: map[string]string{"   ": "bad"},
+	})
+	require.ErrorIs(t, err, ErrInvalidTelemetry)
+	assert.Empty(t, eventID)
+
+	broken := newTestClient(t, rec, func(config *Config) { config.randReader = failingReader{} })
+	eventID, err = broken.CapturePanic(context.Background(), "boom", EventOptions{})
+	require.Error(t, err)
+	assert.Empty(t, eventID)
+	assert.Zero(t, broken.Stats().Enqueued)
+
+	require.NoError(t, client.Shutdown(context.Background()))
+	eventID, err = client.CapturePanic(context.Background(), "boom", EventOptions{})
+	require.ErrorIs(t, err, ErrClosed)
+	assert.Empty(t, eventID)
 }
 
 func TestIsApplicationFrame(t *testing.T) {
@@ -293,8 +503,53 @@ func TestCaptureErrorInheritsSpanCorrelation(t *testing.T) {
 	assert.Equal(t, span.TraceID(), traceContext(t, transaction)["trace_id"], "transaction trace_id")
 }
 
+func TestCapturePanicInheritsSpanCorrelation(t *testing.T) {
+	t.Parallel()
+
+	rec := newRecorder(t)
+	client := newTestClient(t, rec, nil)
+
+	ctx, span, err := client.StartSpan(context.Background(), SpanOptions{Name: "tick", Operation: "game.tick"})
+	require.NoError(t, err, "StartSpan")
+
+	var captureErr error
+	func() {
+		defer func() {
+			_, captureErr = client.CapturePanic(ctx, recover(), EventOptions{})
+		}()
+		panic("boom")
+	}()
+	require.NoError(t, captureErr, "CapturePanic")
+	require.NoError(t, span.End(SpanStatusInternalError), "End")
+	require.NoError(t, flush(t, client), "Flush")
+
+	envelope := parseEnvelope(t, rec.envelopes()[0])
+	eventPayload := envelope.itemsOfType(t, "event")[0]
+	trace := traceContext(t, eventPayload)
+	assert.Equal(t, span.TraceID(), trace["trace_id"], "panic event trace_id")
+	assert.Equal(t, span.SpanID(), trace["span_id"], "panic event span_id")
+}
+
+func triggerTestPanic(panicLine *int, value any) {
+	_, _, line, _ := runtime.Caller(0)
+	*panicLine = line + 2
+	panic(value)
+}
+
 type customError struct {
 	message string
 }
 
 func (e *customError) Error() string { return e.message }
+
+type hostilePanicValue struct {
+	secret string
+}
+
+func (h hostilePanicValue) String() string {
+	panic("String must not be called: " + h.secret)
+}
+
+func (h hostilePanicValue) Error() string {
+	panic("Error must not be called: " + h.secret)
+}
