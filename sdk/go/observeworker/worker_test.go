@@ -526,7 +526,7 @@ func TestRunWithOptions_SDKFailuresAndPanickingOnErrorDoNotSkipOrDuplicateWork(t
 	})
 
 	t.Run("queue full reports ErrQueueFull and preserves panic value even when OnError panics", func(t *testing.T) {
-		blocked := make(chan struct{})
+		blocked := make(chan struct{}, 1)
 		release := make(chan struct{})
 		blockingServer := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
 			select {
