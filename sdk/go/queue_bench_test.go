@@ -21,17 +21,19 @@ import (
 //   - Allocations are identical across both designs (1 alloc/op per dequeued
 //     batch: 896 B/op for batch=16, 4864 B/op for batch=100, 13568 B/op for
 //     batch=256), while circular backing capacity stays strictly <= queueSize.
-//   - Empty-backlog fast path (depth=0, batch=100): parity (~2500 ns/op,
-//     ~40M records/s).
-//   - Steady-state backlog (batch=100): circular stays flat at ~2.5-2.8 us/op
-//     (~36-39M records/s) across depth=1024..16384, whereas slice-shifting
-//     degrades linearly with depth (~3.0 us/op at 1024, ~4.2 us/op at 4096,
-//     ~11.0 us/op at 16384; up to ~9x slower at depth=1024, batch=16).
-//   - Burst fill and drain (batch=100): circular is ~1.9x faster at depth=4096
-//     and ~2.2x faster at depth=16384 with identical allocations.
-//   - Concurrent producers (1/4/16 producers, batch=100): parity to +11% at
-//     depth=1024 and ~1.6x-4.3x faster at depth=8192 because the queue lock is
-//     no longer held while shifting the remaining backlog.
+//   - Empty-backlog fast path (depth=0, batch=100): parity (~2.18 us/op,
+//     ~46M records/s).
+//   - Steady-state backlog (batch=100): circular stays flat at ~2.2-2.4 us/op
+//     (~41-46M records/s) across depth=1024..16384, whereas slice-shifting
+//     degrades linearly with depth (~2.6 us/op at 1024, ~3.8 us/op at 4096,
+//     ~10.3 us/op at 16384 — 4.2x slower; and 4.2x slower at depth=4096,
+//     batch=16).
+//   - Burst fill and drain (batch=100): circular is 1.06x faster at depth=1024,
+//     1.29x faster at depth=4096, and 2.35x faster at depth=16384 with
+//     identical allocations.
+//   - Concurrent producers (1/4/16 producers, batch=100): parity to +7% at
+//     depth=1024 and 1.18x-1.29x faster at depth=8192 because the lock is no
+//     longer held while shifting the remaining backlog.
 
 type benchmarkQueue interface {
 	enqueue(record wire.Record) (bool, error)
@@ -39,10 +41,36 @@ type benchmarkQueue interface {
 	release(count int)
 }
 
+// lockedBenchmarkQueue wraps a caller-synchronized queue implementation with a
+// mutex matching Client.mu so both variants benchmark under identical locking.
+type lockedBenchmarkQueue struct {
+	mu    sync.Mutex
+	inner benchmarkQueue
+}
+
+func (q *lockedBenchmarkQueue) enqueue(record wire.Record) (bool, error) {
+	q.mu.Lock()
+	ready, err := q.inner.enqueue(record)
+	q.mu.Unlock()
+	return ready, err
+}
+
+func (q *lockedBenchmarkQueue) dequeue(drainAll bool) []queuedRecord {
+	q.mu.Lock()
+	batch := q.inner.dequeue(drainAll)
+	q.mu.Unlock()
+	return batch
+}
+
+func (q *lockedBenchmarkQueue) release(count int) {
+	q.mu.Lock()
+	q.inner.release(count)
+	q.mu.Unlock()
+}
+
 // sliceRecordQueue preserves the slice-shifting implementation as a benchmark
 // baseline against the production circular recordQueue.
 type sliceRecordQueue struct {
-	mu           sync.Mutex
 	queueSize    int
 	batchSize    int
 	pending      []queuedRecord
@@ -70,9 +98,6 @@ func newSliceRecordQueue(queueSize, batchSize int) *sliceRecordQueue {
 }
 
 func (q *sliceRecordQueue) enqueue(record wire.Record) (bool, error) {
-	q.mu.Lock()
-	defer q.mu.Unlock()
-
 	if q.closing {
 		return false, ErrClosed
 	}
@@ -86,9 +111,6 @@ func (q *sliceRecordQueue) enqueue(record wire.Record) (bool, error) {
 }
 
 func (q *sliceRecordQueue) dequeue(drainAll bool) []queuedRecord {
-	q.mu.Lock()
-	defer q.mu.Unlock()
-
 	if !drainAll && len(q.pending) < q.batchSize {
 		return nil
 	}
@@ -111,12 +133,10 @@ func (q *sliceRecordQueue) release(count int) {
 	if count <= 0 {
 		return
 	}
-	q.mu.Lock()
 	q.inFlight -= count
 	if q.inFlight < 0 {
 		q.inFlight = 0
 	}
-	q.mu.Unlock()
 }
 
 func benchmarkSampleRecord() wire.Record {
@@ -138,14 +158,14 @@ var queueVariants = []queueVariant{
 	{
 		name: "slice",
 		make: func(queueSize, batchSize int) benchmarkQueue {
-			return newSliceRecordQueue(queueSize, batchSize)
+			return &lockedBenchmarkQueue{inner: newSliceRecordQueue(queueSize, batchSize)}
 		},
 	},
 	{
 		name: "circular",
 		make: func(queueSize, batchSize int) benchmarkQueue {
 			queue := newRecordQueue(queueSize, batchSize)
-			return &queue
+			return &lockedBenchmarkQueue{inner: &queue}
 		},
 	},
 }

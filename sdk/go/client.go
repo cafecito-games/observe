@@ -67,9 +67,9 @@ type Client struct {
 	transport *transport.Transport
 
 	counters counters
-	queue    recordQueue
 
 	mu                    sync.Mutex
+	queue                 recordQueue
 	completed             uint64
 	failures              []failureRange
 	droppedFails          uint64
@@ -186,7 +186,9 @@ func (c *Client) now() time.Time {
 // enqueue validates nothing: callers validate first. It assigns the record's
 // sequence and appends it to the bounded queue, or reports why it could not.
 func (c *Client) enqueue(record wire.Record) error {
+	c.mu.Lock()
 	readyForBatch, err := c.queue.enqueue(record)
+	c.mu.Unlock()
 	if err != nil {
 		if errors.Is(err, ErrQueueFull) {
 			c.counters.queueFull.Add(1)
@@ -221,7 +223,7 @@ func (c *Client) run() {
 	for {
 		select {
 		case <-c.wake:
-			c.drain(c.queue.flushRequested())
+			c.drain(c.flushRequested())
 		case <-ticker.C:
 			c.drain(true)
 		case <-c.stop:
@@ -231,12 +233,21 @@ func (c *Client) run() {
 	}
 }
 
+func (c *Client) flushRequested() bool {
+	c.mu.Lock()
+	requested := c.queue.flushRequested()
+	c.mu.Unlock()
+	return requested
+}
+
 // drain delivers queued records. When drainAll is false it stops as soon as
 // fewer than BatchSize records remain, leaving the partial batch for the next
 // interval tick.
 func (c *Client) drain(drainAll bool) {
 	for {
+		c.mu.Lock()
 		batch := c.queue.dequeue(drainAll)
+		c.mu.Unlock()
 		if len(batch) == 0 {
 			return
 		}
@@ -277,9 +288,8 @@ func (c *Client) deliver(batch []queuedRecord) {
 // markTerminal releases the batch's queue capacity, advances the completion
 // watermark, and records a failure for the range the batch covered.
 func (c *Client) markTerminal(size int, lowest, highest uint64, failure error) {
-	c.queue.release(size)
-
 	c.mu.Lock()
+	c.queue.release(size)
 	if highest > c.completed {
 		c.completed = highest
 	}
@@ -337,7 +347,10 @@ func (c *Client) Flush(ctx context.Context) error {
 	if c.isNoop() {
 		return nil
 	}
+	c.mu.Lock()
 	watermark := c.queue.requestFlush()
+	c.mu.Unlock()
+
 	c.signalWake()
 	return c.waitFor(ctx, watermark)
 }
@@ -395,7 +408,10 @@ func (c *Client) Shutdown(ctx context.Context) error {
 	if c.isNoop() {
 		return nil
 	}
+	c.mu.Lock()
 	watermark := c.queue.close()
+	c.mu.Unlock()
+
 	c.signalWake()
 	if err := c.waitFor(ctx, watermark); err != nil {
 		if ctx.Err() != nil {

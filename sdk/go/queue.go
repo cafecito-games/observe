@@ -4,8 +4,6 @@
 package observe
 
 import (
-	"sync"
-
 	"github.com/cafecito-games/observe/sdk/go/internal/wire"
 )
 
@@ -21,11 +19,14 @@ type queuedRecord struct {
 //
 // Pending records are stored in a growable circular buffer (initial capacity
 // min(batchSize, queueSize), growing up to queueSize) so dequeue work scales
-// with batchSize rather than remaining backlog depth under the queue lock.
+// with batchSize rather than remaining backlog depth under the client lock.
 // Vacated slots are cleared immediately on dequeue so drained records can be
 // garbage collected while the client is idle.
+//
+// Callers must synchronize concurrent access. Client guards its recordQueue
+// with Client.mu so releasing in-flight capacity and publishing the completion
+// watermark happen atomically.
 type recordQueue struct {
-	mu           sync.Mutex
 	queueSize    int
 	batchSize    int
 	slots        []queuedRecord
@@ -62,9 +63,6 @@ func newRecordQueue(queueSize, batchSize int) recordQueue {
 // the queue is open and within its configured capacity. It reports whether the
 // pending backlog has reached a full batch.
 func (q *recordQueue) enqueue(record wire.Record) (bool, error) {
-	q.mu.Lock()
-	defer q.mu.Unlock()
-
 	if q.closing {
 		return false, ErrClosed
 	}
@@ -77,7 +75,7 @@ func (q *recordQueue) enqueue(record wire.Record) (bool, error) {
 	}
 
 	if q.count == len(q.slots) {
-		q.growLocked()
+		q.grow()
 	}
 
 	q.nextSequence++
@@ -90,9 +88,9 @@ func (q *recordQueue) enqueue(record wire.Record) (bool, error) {
 	return q.count >= q.batchSize, nil
 }
 
-// growLocked doubles the circular buffer up to queueSize, linearizing active
-// entries from head into index 0 so FIFO order is preserved.
-func (q *recordQueue) growLocked() {
+// grow doubles the circular buffer up to queueSize, linearizing active entries
+// from head into index 0 so FIFO order is preserved.
+func (q *recordQueue) grow() {
 	nextCapacity := min(max(len(q.slots)*2, 1), q.queueSize)
 	next := make([]queuedRecord, nextCapacity)
 	if q.count > 0 {
@@ -112,9 +110,6 @@ func (q *recordQueue) growLocked() {
 // batchSize records are pending. Vacated slots are cleared so drained records
 // can be garbage collected while the client is idle.
 func (q *recordQueue) dequeue(drainAll bool) []queuedRecord {
-	q.mu.Lock()
-	defer q.mu.Unlock()
-
 	if !drainAll && q.count < q.batchSize {
 		return nil
 	}
@@ -152,48 +147,34 @@ func (q *recordQueue) release(count int) {
 	if count <= 0 {
 		return
 	}
-	q.mu.Lock()
 	q.inFlight -= count
 	if q.inFlight < 0 {
 		q.inFlight = 0
 	}
-	q.mu.Unlock()
 }
 
 // sequence returns the highest accepted record sequence number so far.
 func (q *recordQueue) sequence() uint64 {
-	q.mu.Lock()
-	sequence := q.nextSequence
-	q.mu.Unlock()
-	return sequence
+	return q.nextSequence
 }
 
 // requestFlush marks a partial-batch drain as requested and returns the
 // current accepted sequence watermark.
 func (q *recordQueue) requestFlush() uint64 {
-	q.mu.Lock()
 	q.flushPending = true
-	watermark := q.nextSequence
-	q.mu.Unlock()
-	return watermark
+	return q.nextSequence
 }
 
 // flushRequested reports whether a flush or shutdown requested draining
 // partial batches.
 func (q *recordQueue) flushRequested() bool {
-	q.mu.Lock()
-	requested := q.flushPending
-	q.mu.Unlock()
-	return requested
+	return q.flushPending
 }
 
 // close stops accepting new records, requests draining any remaining backlog,
 // and returns the final accepted sequence watermark.
 func (q *recordQueue) close() uint64 {
-	q.mu.Lock()
 	q.closing = true
 	q.flushPending = true
-	watermark := q.nextSequence
-	q.mu.Unlock()
-	return watermark
+	return q.nextSequence
 }

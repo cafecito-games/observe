@@ -105,7 +105,10 @@ func (c *Client) Sequence() uint64 {
 	if c.isNoop() {
 		return 0
 	}
-	return c.queue.sequence()
+	c.mu.Lock()
+	sequence := c.queue.sequence()
+	c.mu.Unlock()
+	return sequence
 }
 
 // FlushWithResult waits until every accepted record in the covered sequence
@@ -159,6 +162,7 @@ func (c *Client) FlushWithResult(ctx context.Context, options FlushOptions) (Flu
 		ctx = context.Background()
 	}
 
+	c.mu.Lock()
 	current := c.queue.sequence()
 	after := options.AfterSequence
 	watermark := options.Watermark
@@ -166,16 +170,17 @@ func (c *Client) FlushWithResult(ctx context.Context, options FlushOptions) (Flu
 		watermark = current
 	}
 	if watermark > current {
+		c.mu.Unlock()
 		return FlushResult{}, fmt.Errorf("%w: Watermark %d exceeds current watermark %d", ErrInvalidFlushRange, watermark, current)
 	}
 	if after > watermark {
+		c.mu.Unlock()
 		return FlushResult{}, fmt.Errorf("%w: AfterSequence %d exceeds watermark %d", ErrInvalidFlushRange, after, watermark)
 	}
 	if after == watermark {
+		c.mu.Unlock()
 		return FlushResult{AfterSequence: after, Watermark: watermark}, nil
 	}
-
-	c.mu.Lock()
 	if c.completed >= watermark {
 		result, err := c.flushOutcomeLocked(after, watermark, nil)
 		c.mu.Unlock()
@@ -186,9 +191,9 @@ func (c *Client) FlushWithResult(ctx context.Context, options FlushOptions) (Flu
 		c.mu.Unlock()
 		return result, err
 	}
+	c.queue.requestFlush()
 	c.mu.Unlock()
 
-	c.queue.requestFlush()
 	c.signalWake()
 
 	for {

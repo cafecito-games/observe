@@ -32,9 +32,6 @@ func testLogWireRecord(body string) wire.Record {
 func assertQueueInvariants(t *testing.T, queue *recordQueue, wantSequences []uint64, wantInFlight int) {
 	t.Helper()
 
-	queue.mu.Lock()
-	defer queue.mu.Unlock()
-
 	require.Equal(t, wantInFlight, queue.inFlight, "inFlight")
 	require.Equal(t, len(wantSequences), queue.count, "pending count")
 	require.LessOrEqual(t, len(queue.slots), queue.queueSize, "backing capacity must never exceed queueSize")
@@ -407,7 +404,7 @@ func TestClientConcurrentFlushFlushWithResultAndShutdownUnderWraparound(t *testi
 	assert.Zero(t, stats.Failed, "Failed")
 	assert.Equal(t, uint64(producerCount*recordsPerWorker), accepted.Load()+queueFull.Load()+closed.Load())
 
-	assertQueueInvariants(t, &client.queue, nil, 0)
+	assertClientQueueInvariants(t, client, nil, 0)
 
 	// Verify FlushWithResult over the full accepted range confirms all delivered.
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -509,5 +506,82 @@ func TestClientFIFOOrderAcrossWraparoundBatches(t *testing.T) {
 		want[index] = fmt.Sprintf("item-%02d", index)
 	}
 	assert.Equal(t, want, delivered)
-	assertQueueInvariants(t, &client.queue, nil, 0)
+	assertClientQueueInvariants(t, client, nil, 0)
+}
+
+func assertClientQueueInvariants(t *testing.T, client *Client, wantSequences []uint64, wantInFlight int) {
+	t.Helper()
+	client.mu.Lock()
+	defer client.mu.Unlock()
+	assertQueueInvariants(t, &client.queue, wantSequences, wantInFlight)
+}
+
+func TestClientFlushWithResultPendingNeverExceedsQueueSize(t *testing.T) {
+	t.Parallel()
+
+	const queueSize = 1
+
+	rec := newRecorder(t)
+	client := newTestClient(t, rec, func(config *Config) {
+		config.QueueSize = queueSize
+		config.BatchSize = 1
+		config.FlushInterval = time.Millisecond
+	})
+
+	canceledCtx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	done := make(chan struct{})
+	var producerWG sync.WaitGroup
+	producerWG.Go(func() {
+		for index := range 200 {
+			for {
+				err := client.Log(context.Background(), LogRecord{
+					Level: LogInfo,
+					Body:  fmt.Sprintf("item-%d", index),
+				})
+				if err == nil {
+					break
+				}
+				if errors.Is(err, ErrQueueFull) {
+					time.Sleep(50 * time.Microsecond)
+					continue
+				}
+				assert.NoError(t, err)
+				return
+			}
+		}
+		close(done)
+	})
+
+	// Repeatedly observe canceled-context FlushWithResult snapshots while the
+	// worker completes batches and the producer immediately refills QueueSize=1.
+	// Capacity release and completion publication must be atomic so Pending
+	// never exceeds QueueSize.
+	for {
+		result, err := client.FlushWithResult(canceledCtx, FlushOptions{})
+		if err != nil {
+			require.ErrorIs(t, err, ErrFlushIncomplete)
+		}
+		require.LessOrEqualf(t, result.Pending, uint64(queueSize),
+			"Pending=%d exceeded QueueSize=%d (watermark=%d delivered=%d)",
+			result.Pending, queueSize, result.Watermark, result.Delivered)
+		require.Equal(t, result.Total(), result.Delivered+result.Failed+result.Pending)
+
+		select {
+		case <-done:
+			producerWG.Wait()
+			require.NoError(t, flush(t, client))
+			// Immediately after Flush returns on a QueueSize=1 queue, capacity
+			// must already be released so the next enqueue succeeds.
+			require.NoError(t, client.Log(context.Background(), LogRecord{
+				Level: LogInfo,
+				Body:  "post-flush",
+			}))
+			require.NoError(t, flush(t, client))
+			assertClientQueueInvariants(t, client, nil, 0)
+			return
+		default:
+		}
+	}
 }

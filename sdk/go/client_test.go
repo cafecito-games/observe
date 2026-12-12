@@ -780,8 +780,8 @@ func TestDrainClearsVacatedQueueSlots(t *testing.T) {
 
 	assertPendingState := func(wantInFlight int, wantSequences []uint64, minCapacity int) {
 		t.Helper()
-		client.queue.mu.Lock()
-		defer client.queue.mu.Unlock()
+		client.mu.Lock()
+		defer client.mu.Unlock()
 
 		require.Equal(t, wantInFlight, client.queue.inFlight, "inFlight")
 		require.Equal(t, len(wantSequences), client.queue.count, "pending count")
@@ -842,9 +842,9 @@ func TestDrainClearsVacatedQueueSlots(t *testing.T) {
 		Body:  "log-7",
 	}), "Log(log-7)")
 
-	client.queue.mu.Lock()
+	client.mu.Lock()
 	peakCapacity := len(client.queue.slots)
-	client.queue.mu.Unlock()
+	client.mu.Unlock()
 	require.GreaterOrEqual(t, peakCapacity, 5, "pending backing array should hold the 5 queued records")
 
 	// Overlapping partial drain: 5 -> 3 remaining, clearing slots [3:5].
@@ -1004,12 +1004,12 @@ func TestInFlightQueueLimitAndDeliveryOrderAcrossOverlappingDrains(t *testing.T)
 	assert.Equal(t, uint64(2), stats.QueueFull, "QueueFull")
 	assert.Zero(t, stats.Failed, "Failed")
 
-	client.queue.mu.Lock()
+	client.mu.Lock()
 	for index := range client.queue.slots {
 		assert.Equal(t, queuedRecord{}, client.queue.slots[index],
 			"vacated slot %d should be zero after complete flush", index)
 	}
-	client.queue.mu.Unlock()
+	client.mu.Unlock()
 }
 
 func BenchmarkIdleRetainedHeapAfterBurst(b *testing.B) {
