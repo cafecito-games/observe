@@ -249,10 +249,6 @@ func (c *observeCore) Check(entry zapcore.Entry, checked *zapcore.CheckedEntry) 
 // on the Observe client. For DPanic, Panic, and Fatal entries it also attempts
 // a best-effort Sync before returning.
 func (c *observeCore) Write(entry zapcore.Entry, fields []zapcore.Field) error {
-	if !c.Enabled(entry.Level) {
-		return nil
-	}
-
 	capacity := len(c.base) + len(c.bound) + len(fields) + 4
 	attributes := make(observe.Attributes, capacity)
 

@@ -428,6 +428,21 @@ func TestDynamicLevelAndCombinedSampling(t *testing.T) {
 		require.Len(t, logs, 1)
 		assert.Equal(t, observe.LogDebug, logs[0].Level)
 		assert.Equal(t, "enabled now", logs[0].Message)
+
+		// Raising the dynamic level between Check and CheckedEntry.Write must not
+		// drop an already accepted entry.
+		checked := logger.Check(zapcore.InfoLevel, "accepted before threshold raise")
+		require.NotNil(t, checked)
+		atomicLevel.SetLevel(zapcore.ErrorLevel)
+		checked.Write(zap.String("phase", "post-check"))
+		flushClient(t, client)
+
+		require.Equal(t, 2, observed.Len())
+		assert.Equal(t, "accepted before threshold raise", observed.All()[1].Message)
+		logs = server.Logs()
+		require.Len(t, logs, 2)
+		assert.Equal(t, "accepted before threshold raise", logs[1].Message)
+		assert.Equal(t, "post-check", logs[1].Attributes["phase"])
 	})
 
 	t.Run("uniform sampling wraps combined core", func(t *testing.T) {
@@ -606,15 +621,20 @@ func TestDisabledLevelAndNilClient(t *testing.T) {
 		server := observetest.NewServer(t)
 		client := server.Client(t)
 		var callbackCalls atomic.Int32
+		siblingCore, observed := observer.New(zapcore.DebugLevel)
 		core := zapobserve.NewCore(client, &zapobserve.Options{
 			Level:   zapcore.ErrorLevel,
 			OnError: func(error) { callbackCalls.Add(1) },
 		})
 		assert.False(t, core.Enabled(zapcore.InfoLevel))
 		assert.Nil(t, core.Check(zapcore.Entry{Level: zapcore.InfoLevel, Message: ""}, nil))
-		// Even a direct Write with a disabled level and invalid empty message must no-op.
-		require.NoError(t, core.Write(zapcore.Entry{Level: zapcore.InfoLevel, Message: ""}, nil))
+
+		logger := zap.New(zapcore.NewTee(siblingCore, core))
+		logger.Info("only sibling receives info")
+		logger.Warn("")
 		flushClient(t, client)
+
+		assert.Equal(t, 2, observed.Len(), "sibling core must still receive entries below Observe threshold")
 		assert.Empty(t, server.Logs())
 		assert.Zero(t, callbackCalls.Load())
 	})
