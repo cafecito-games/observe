@@ -1,0 +1,161 @@
+# Copyright (c) 2026 Cafecito Games LLC
+# SPDX-License-Identifier: MIT
+
+name: Performance Benchmarks
+
+on:
+  schedule:
+    # Daily smoke run (Mon-Sat 06:00 UTC) for fast longitudinal variance tracking.
+    - cron: "0 6 * * 1-6"
+    # Weekly full-scale run (Sunday 06:00 UTC) for representative workload tracking.
+    - cron: "0 6 * * 0"
+  workflow_dispatch:
+    inputs:
+      profile:
+        description: "Storage benchmark profile to execute"
+        required: true
+        default: "smoke"
+        type: choice
+        options:
+          - smoke
+          - full
+      count:
+        description: "Repeat count override (empty uses profile default: 5 smoke, 3 full)"
+        required: false
+        default: ""
+        type: string
+      benchtime:
+        description: "Go -benchtime override (empty uses profile default: 300ms smoke, 1s full)"
+        required: false
+        default: ""
+        type: string
+      warn_threshold_pct:
+        description: "Warn-only regression threshold percentage (default: 20)"
+        required: false
+        default: "20"
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: performance-benchmarks-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  GOTOOLCHAIN: local
+
+jobs:
+  storage-benchmarks:
+    name: Storage Benchmarks & Baseline Comparison
+    # Pin an explicit versioned Ubuntu runner so kernel/OS changes do not
+    # silently shift measurements across scheduled runs.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: server/go.mod
+          cache: false
+
+      - uses: actions/cache/restore@v6
+        id: go-mod-cache
+        with:
+          path: ~/go/pkg/mod
+          key: go-mod-${{ runner.os }}-${{ hashFiles('**/go.sum') }}
+          restore-keys: go-mod-${{ runner.os }}-
+
+      - uses: go-task/setup-task@v2
+        with:
+          version: 3.x
+          repo-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Resolve benchmark configuration
+        id: config
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          SCHEDULE_CRON: ${{ github.event.schedule }}
+          INPUT_PROFILE: ${{ inputs.profile }}
+          INPUT_COUNT: ${{ inputs.count }}
+          INPUT_BENCHTIME: ${{ inputs.benchtime }}
+          INPUT_WARN_THRESHOLD: ${{ inputs.warn_threshold_pct }}
+        run: |
+          set -euo pipefail
+
+          if [[ "${EVENT_NAME}" == "workflow_dispatch" ]]; then
+            profile="${INPUT_PROFILE:-smoke}"
+          elif [[ "${SCHEDULE_CRON}" == "0 6 * * 0" ]]; then
+            profile="full"
+          else
+            profile="smoke"
+          fi
+
+          warn_threshold="${INPUT_WARN_THRESHOLD:-20}"
+          out_dir="${GITHUB_WORKSPACE}/artifacts/storage-benchmarks"
+          mkdir -p "${out_dir}"
+
+          {
+            echo "profile=${profile}"
+            echo "count=${INPUT_COUNT}"
+            echo "benchtime=${INPUT_BENCHTIME}"
+            echo "warn_threshold=${warn_threshold}"
+            echo "out_dir=${out_dir}"
+            echo "baseline_path=${GITHUB_WORKSPACE}/docs/benchmarks/storage-baseline-${profile}.json"
+            echo "candidate_path=${out_dir}/storage-bench-${profile}.json"
+            echo "raw_path=${out_dir}/storage-bench-${profile}.raw.txt"
+            echo "comparison_json=${out_dir}/storage-bench-comparison-${profile}.json"
+            echo "comparison_md=${out_dir}/storage-bench-comparison-${profile}.md"
+          } >> "${GITHUB_OUTPUT}"
+
+      - name: Run deterministic storage benchmarks
+        shell: bash
+        env:
+          BENCH_PROFILE: ${{ steps.config.outputs.profile }}
+          BENCH_COUNT: ${{ steps.config.outputs.count }}
+          BENCH_TIME: ${{ steps.config.outputs.benchtime }}
+          CANDIDATE_PATH: ${{ steps.config.outputs.candidate_path }}
+          RAW_PATH: ${{ steps.config.outputs.raw_path }}
+        run: |
+          set -euo pipefail
+
+          args=(--out "${CANDIDATE_PATH}" --raw-out "${RAW_PATH}")
+          if [[ -n "${BENCH_COUNT}" ]]; then
+            args+=(--count "${BENCH_COUNT}")
+          fi
+          if [[ -n "${BENCH_TIME}" ]]; then
+            args+=(--benchtime "${BENCH_TIME}")
+          fi
+
+          task "server:bench:storage:${BENCH_PROFILE}" -- "${args[@]}"
+
+      - name: Compare against documented baseline (warn-only with variance)
+        shell: bash
+        env:
+          BASELINE_PATH: ${{ steps.config.outputs.baseline_path }}
+          CANDIDATE_PATH: ${{ steps.config.outputs.candidate_path }}
+          COMPARISON_JSON: ${{ steps.config.outputs.comparison_json }}
+          COMPARISON_MD: ${{ steps.config.outputs.comparison_md }}
+          WARN_THRESHOLD: ${{ steps.config.outputs.warn_threshold }}
+        run: |
+          set -euo pipefail
+
+          task server:bench:storage:compare -- \
+            --baseline "${BASELINE_PATH}" \
+            --candidate "${CANDIDATE_PATH}" \
+            --out "${COMPARISON_JSON}" \
+            --summary-out "${COMPARISON_MD}" \
+            --warn-threshold-pct "${WARN_THRESHOLD}"
+
+          cat "${COMPARISON_MD}" >> "${GITHUB_STEP_SUMMARY}"
+
+      - name: Upload benchmark and comparison artifacts
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: storage-benchmarks-${{ steps.config.outputs.profile }}
+          path: ${{ steps.config.outputs.out_dir }}
+          retention-days: 90
+          if-no-files-found: warn

@@ -195,3 +195,23 @@ Full maintenance concurrency metrics: `Standard` observed `ingest-p99-ms=0.03 ms
 - **Newest-first `Limit` short-circuiting**: `Structured_30d` scans all 30 days in `smoke` (`0.59 ms -> 1.61 ms -> 15.42 ms`), whereas at `full` density (`2,000` logs/day) the 100-row limit is satisfied within ~6 partitions (`11.20 ms` for 7d vs `3.93 ms` for 30d, identical `17,807` allocs/op).
 - **Seal read-handle contention and compaction trade-off**: `sealPartition` switches past partitions from `WAL` to `DELETE` journal mode (`PRAGMA journal_mode = DELETE`), so concurrent readers targeting an unsealed past partition at the exact moment it seals can receive `SQLITE_BUSY`. `BenchmarkStorageSealAndRetentionUnderLoad` therefore directs concurrent live reads and writes to today's active partition while `RunMaintenance` seals and prunes past partitions, confirming live ingest enqueue p99 stays under `0.05 ms` and `CompactOnSeal` lowers retained disk amplification (`1.14x -> 1.06x` in `full`).
 - **Disk amplification vs. rollup/compression**: Fixed `meta.db` and WAL header overhead dominates tiny smoke batches (`12.66x` in smoke `LowRate`), dropping to `1.06x` under sustained unpaced ingest (`full`), `0.27x` for zstd-compressed large JSON payloads, and `0.18x` for 8,000-series high-cardinality metric buckets aggregated into DDSketches.
+
+---
+
+## Baseline Comparison and Scheduled CI Tracking
+
+Compare any JSON report produced by `storage-bench` against a committed baseline or previous CI artifact using the `storage-bench compare` subcommand:
+
+```bash
+# Run a candidate smoke benchmark and compare against the committed smoke baseline (warn-only)
+task server:bench:storage:smoke -- --out /tmp/storage-smoke.json
+task server:bench:storage:compare -- \
+  --baseline ../docs/benchmarks/storage-baseline-smoke.json \
+  --candidate /tmp/storage-smoke.json \
+  --out /tmp/storage-smoke-compare.json \
+  --summary-out /tmp/storage-smoke-compare.md
+```
+
+The comparator reports `ns/op` deltas alongside baseline/candidate CV%, a combined variance noise floor (`max(10%, 2 * sqrt(base_cv^2 + cand_cv^2))`), environment/fixture comparability notices, and hardware-independent allocation/disk deltas (`B/op`, `allocs/op`, `disk-amp`). It defaults to warn-only (`--enforce=false`) so variance is tracked before enforcing hard timing gates.
+
+Scheduled and manual runs execute on pinned `ubuntu-24.04` runners via [`.github/workflows/performance-benchmarks.yml`](../.github/workflows/performance-benchmarks.yml) and retain machine-readable artifacts for 90 days. See [CI Performance Tracking and Cross-Module Contract Checks](ci-performance-and-contracts.md) for triggers, artifact download commands, and variance policy details.
