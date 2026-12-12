@@ -473,10 +473,10 @@ go get github.com/cafecito-games/observe/sdk/go@latest
 | **Module** | `github.com/cafecito-games/observe/sdk/go`, package `observe` |
 | **Dependencies** | None at runtime; `testify` is a test-only dependency |
 | **Produces** | Counters, gauges, distributions, structured logs, captured errors with stacks, and manual spans |
-| **Integrates** | `log/slog` through `sdk/go/slogobserve`, and W3C `traceparent` propagation |
+| **Integrates** | `log/slog` through `sdk/go/slogobserve`, optional Zap core via [`integrations/zapobserve`](integrations/zapobserve), and W3C `traceparent` propagation |
 | **Delivery** | Asynchronous, bounded queue, batched envelopes, retry with jitter, explicit sentinel errors and counters |
 | **Guarantee** | At-least-once: a lost response can duplicate telemetry, which the SDK documents rather than hides |
-| **Releases** | Tagged `sdk/go/vX.Y.Z` alongside each release (`go get github.com/cafecito-games/observe/sdk/go@vX.Y.Z`) |
+| **Releases** | Tagged `sdk/go/vX.Y.Z` and `integrations/zapobserve/vX.Y.Z` alongside each release (`go get github.com/cafecito-games/observe/sdk/go@vX.Y.Z`, `go get github.com/cafecito-games/observe/integrations/zapobserve@vX.Y.Z`) |
 
 Full API, configuration, operational semantics, and key-handling guidance:
 [`sdk/go/README.md`](sdk/go/README.md).

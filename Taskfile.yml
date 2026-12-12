@@ -4,6 +4,7 @@ vars:
   GOHEADER_VERSION: v0.5.0
   GOVULNCHECK_VERSION: v1.10.0
   SDK_DIR: sdk/go
+  ZAPOBSERVE_DIR: integrations/zapobserve
   SERVER_DIR: server
   CLI_DIR: cli
   SCOUT_DIR: scout
@@ -24,6 +25,7 @@ tasks:
     desc: Build all Go modules (CGO disabled)
     cmds:
       - task: sdk:go:build
+      - task: integrations:zapobserve:build
       - task: server:build
       - task: cli:build
       - task: scout:build
@@ -33,6 +35,7 @@ tasks:
     desc: Run unit tests across all Go modules
     cmds:
       - task: sdk:go:test
+      - task: integrations:zapobserve:test
       - task: server:test
       - task: cli:test
       - task: scout:test
@@ -42,6 +45,7 @@ tasks:
     desc: Run unit tests with verbose output across all Go modules
     cmds:
       - task: sdk:go:test:verbose
+      - task: integrations:zapobserve:test:verbose
       - task: server:test:verbose
       - task: cli:test:verbose
       - task: scout:test:verbose
@@ -51,6 +55,7 @@ tasks:
     desc: Run unit tests with the race detector across all Go modules
     cmds:
       - task: sdk:go:test:race
+      - task: integrations:zapobserve:test:race
       - task: server:test:race
       - task: cli:test:race
       - task: scout:test:race
@@ -60,6 +65,7 @@ tasks:
     desc: Run benchmarks across all Go modules
     cmds:
       - task: sdk:go:bench
+      - task: integrations:zapobserve:bench
       - task: server:bench
       - task: cli:bench
       - task: scout:bench
@@ -69,6 +75,7 @@ tasks:
     desc: Run go vet across all Go modules
     cmds:
       - task: sdk:go:vet
+      - task: integrations:zapobserve:vet
       - task: server:vet
       - task: cli:vet
       - task: scout:vet
@@ -78,6 +85,7 @@ tasks:
     desc: Run govulncheck across all Go modules and fail on reachable vulnerabilities
     cmds:
       - task: sdk:go:vulncheck
+      - task: integrations:zapobserve:vulncheck
       - task: server:vulncheck
       - task: cli:vulncheck
       - task: scout:vulncheck
@@ -86,12 +94,13 @@ tasks:
   header:check:
     desc: Verify MIT copyright headers on all Go files using denis-tingaikin/go-header
     cmds:
-      - find server/cmd server/internal cli/cmd cli/internal sdk/go scout symbolic -name '*.go' -print0 | xargs -0 go run github.com/denis-tingaikin/go-header/cmd/go-header@{{.GOHEADER_VERSION}}
+      - find server/cmd server/internal cli/cmd cli/internal sdk/go integrations/zapobserve scout symbolic -name '*.go' -print0 | xargs -0 go run github.com/denis-tingaikin/go-header/cmd/go-header@{{.GOHEADER_VERSION}}
 
   header:fix:
     desc: Add or update MIT copyright headers on Go files via goheader auto-fix
     cmds:
       - task: sdk:go:header:fix
+      - task: integrations:zapobserve:header:fix
       - task: server:header:fix
       - task: cli:header:fix
       - task: scout:header:fix
@@ -101,6 +110,7 @@ tasks:
     desc: Run golangci-lint across all Go modules
     cmds:
       - task: sdk:go:lint
+      - task: integrations:zapobserve:lint
       - task: server:lint
       - task: cli:lint
       - task: scout:lint
@@ -120,6 +130,7 @@ tasks:
     desc: Format Go source files and tidy go.mod across all Go modules
     cmds:
       - task: sdk:go:format
+      - task: integrations:zapobserve:format
       - task: server:format
       - task: cli:format
       - task: scout:format
@@ -154,6 +165,7 @@ tasks:
     desc: Verify all Go source files are formatted across all Go modules
     cmds:
       - task: sdk:go:format:check
+      - task: integrations:zapobserve:format:check
       - task: server:format:check
       - task: cli:format:check
       - task: scout:format:check
@@ -163,6 +175,7 @@ tasks:
     desc: Verify go.mod and go.sum are tidy across all Go modules
     cmds:
       - task: sdk:go:tidy:check
+      - task: integrations:zapobserve:tidy:check
       - task: server:tidy:check
       - task: cli:tidy:check
       - task: scout:tidy:check
@@ -171,10 +184,16 @@ tasks:
   check:release-order:
     desc: Verify modules have no replace directives and build cleanly with GOWORK=off
     cmds:
+      - task: integrations:zapobserve:check:release-order
       - task: server:check:release-order
       - task: cli:check:release-order
       - task: scout:check:release-order
       - task: symbolic:check:release-order
+
+  test:release-scripts:
+    desc: Run disposable-remote fixture tests for module release scripts
+    cmds:
+      - bash .github/scripts/test-module-release.sh
 
   sqlc:
     desc: Regenerate SQLite query packages
@@ -245,6 +264,7 @@ tasks:
       - task: vet
       - task: lint
       - task: lint:shell
+      - task: test:release-scripts
       - task: vulncheck
       - task: test:race
       - task: build
@@ -338,6 +358,101 @@ tasks:
         --go-env OBSERVE_SDK_INTEGRATION=1
         --repro "task sdk:integration"
         -- go test -count=1 -timeout 600s ./internal/sdkintegration/...
+
+  # --- Zap integration (integrations/zapobserve) tasks ---
+
+  integrations:zapobserve:build:
+    desc: Build the zapobserve integration module (CGO disabled, workspace off)
+    dir: '{{.ZAPOBSERVE_DIR}}'
+    cmds:
+      - GOWORK=off CGO_ENABLED=0 go build ./...
+
+  integrations:zapobserve:test:
+    desc: Run the zapobserve integration module's unit tests
+    dir: '{{.ZAPOBSERVE_DIR}}'
+    cmds:
+      - GOWORK=off go test -count=1 ./...
+
+  integrations:zapobserve:test:verbose:
+    desc: Run the zapobserve integration module's unit tests with verbose output
+    dir: '{{.ZAPOBSERVE_DIR}}'
+    cmds:
+      - GOWORK=off go test -v -count=1 ./...
+
+  integrations:zapobserve:test:race:
+    desc: Run the zapobserve integration module's unit tests with the race detector
+    dir: '{{.ZAPOBSERVE_DIR}}'
+    cmds:
+      - GOWORK=off go test -race -count=1 ./...
+
+  integrations:zapobserve:bench:
+    desc: Run benchmarks in integrations/zapobserve
+    dir: '{{.ZAPOBSERVE_DIR}}'
+    cmds:
+      - GOWORK=off go test -run '^$' -bench . -benchmem ./...
+
+  integrations:zapobserve:vet:
+    desc: Run go vet on integrations/zapobserve
+    dir: '{{.ZAPOBSERVE_DIR}}'
+    cmds:
+      - GOWORK=off go vet ./...
+
+  integrations:zapobserve:vulncheck:
+    desc: Run govulncheck on integrations/zapobserve
+    dir: '{{.ZAPOBSERVE_DIR}}'
+    cmds:
+      - GOWORK=off go run golang.org/x/vuln/cmd/govulncheck@{{.GOVULNCHECK_VERSION}} ./...
+
+  integrations:zapobserve:header:fix:
+    desc: Auto-fix MIT copyright headers in integrations/zapobserve
+    dir: '{{.ZAPOBSERVE_DIR}}'
+    cmds:
+      - GOWORK=off golangci-lint run --config ../../.golangci.yml --enable-only=goheader --fix ./...
+
+  integrations:zapobserve:lint:
+    desc: Run golangci-lint on integrations/zapobserve
+    dir: '{{.ZAPOBSERVE_DIR}}'
+    cmds:
+      - GOWORK=off golangci-lint run --config ../../.golangci.yml ./...
+
+  integrations:zapobserve:format:
+    desc: Format Go source files and tidy go.mod in integrations/zapobserve
+    dir: '{{.ZAPOBSERVE_DIR}}'
+    cmds:
+      - golangci-lint fmt --config ../../.golangci.yml
+      - GOWORK=off go mod tidy
+
+  integrations:zapobserve:format:check:
+    desc: Verify Go source files are formatted in integrations/zapobserve
+    dir: '{{.ZAPOBSERVE_DIR}}'
+    cmds:
+      - golangci-lint fmt --config ../../.golangci.yml --diff
+
+  integrations:zapobserve:tidy:check:
+    desc: Verify integrations/zapobserve/go.mod and go.sum are tidy, and print its module graph
+    dir: '{{.ZAPOBSERVE_DIR}}'
+    cmds:
+      - GOWORK=off go mod tidy -diff
+      - GOWORK=off go list -m all
+
+  integrations:zapobserve:check:no-replace:
+    desc: Reject any replace directive in integrations/zapobserve/go.mod
+    dir: '{{.ZAPOBSERVE_DIR}}'
+    cmds:
+      - |
+        if grep -qE '^[[:space:]]*replace([[:space:]]|\()' go.mod; then
+          echo "ERROR: integrations/zapobserve/go.mod must not contain replace directives (breaks go install)" >&2
+          exit 1
+        fi
+
+  integrations:zapobserve:check:release-order:
+    desc: Verify integrations/zapobserve builds and tests cleanly with GOWORK=off and no replace directives
+    dir: '{{.ZAPOBSERVE_DIR}}'
+    deps:
+      - integrations:zapobserve:check:no-replace
+    cmds:
+      - GOWORK=off go build ./...
+      - GOWORK=off go test -count=1 ./...
 
   # --- Server (server/) tasks ---
 
