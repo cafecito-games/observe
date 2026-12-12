@@ -169,12 +169,12 @@ public struct LogRecord: Sendable, Hashable, Identifiable {
 /// A single keyset-paginated page of structured logs returned by `GET /v1/logs`.
 public struct LogPage: Sendable, Hashable {
     public let logs: [LogRecord]
-    public let nextCursor: Int64?
+    public let nextCursor: String?
     public let hasMore: Bool
 
     public init(
         logs: [LogRecord],
-        nextCursor: Int64? = nil,
+        nextCursor: String? = nil,
         hasMore: Bool
     ) {
         self.logs = logs
@@ -196,7 +196,7 @@ public struct LogQuery: Sendable, Hashable {
     public let levels: [LogLevel]
     public let predicates: [LogPredicate]
     public let limit: Int?
-    public let cursor: Int64?
+    public let cursor: String?
 
     /// Exact literal `service` equality filter when present in ``predicates``.
     public var service: String? {
@@ -247,7 +247,7 @@ public struct LogQuery: Sendable, Hashable {
         attributes: [String: String] = [:],
         predicates: [LogPredicate] = [],
         limit: Int? = nil,
-        cursor: Int64? = nil
+        cursor: String? = nil
     ) {
         self.project = project
         self.timeRange = timeRange

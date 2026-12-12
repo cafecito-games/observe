@@ -7,9 +7,11 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -684,4 +686,114 @@ func TestQueryLogsAndTailLogsCanonicalPredicateParity(t *testing.T) {
 			assert.Equal(t, parityCase.expectedBodies, sseBodies)
 		})
 	}
+}
+
+func TestQueryLogsHTTPPaginationTiedTimestampsAndLegacyCursor(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	cfg := newTestConfig(t)
+	srv, store := startTestServer(t, cfg)
+	tiedTS := time.Date(2026, 12, 8, 0, 0, 0, 0, time.UTC)
+	prevDayTS := tiedTS.Add(-time.Nanosecond)
+
+	require.NoError(t, store.Ingest(ctx, &model.DecodedEnvelope{
+		ProjectID: "1",
+		Logs: []model.LogRecord{
+			{Timestamp: prevDayTS, Level: "error", Severity: 17, Service: "api", Body: "prev-day-1"},
+			{Timestamp: prevDayTS, Level: "error", Severity: 17, Service: "api", Body: "prev-day-2"},
+			{Timestamp: tiedTS, Level: "error", Severity: 17, Service: "api", Body: "mid-1"},
+			{Timestamp: tiedTS, Level: "error", Severity: 17, Service: "api", Body: "mid-2"},
+			{Timestamp: tiedTS, Level: "error", Severity: 17, Service: "api", Body: "mid-3"},
+		},
+	}))
+	require.NoError(t, store.Flush(ctx))
+
+	queryBase := "http://" + srv.QueryAddr()
+	httpClient := &http.Client{Timeout: 5 * time.Second}
+	fetchPage := func(rawQuery string) (int, []byte) {
+		t.Helper()
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, queryBase+"/v1/logs?"+rawQuery, nil)
+		require.NoError(t, err)
+		req.Header.Set("Authorization", "Bearer "+cfg.Server.QueryToken)
+		resp, err := httpClient.Do(req)
+		require.NoError(t, err)
+		defer func() { _ = resp.Body.Close() }()
+		body, readErr := io.ReadAll(resp.Body)
+		require.NoError(t, readErr)
+		return resp.StatusCode, body
+	}
+
+	window := "project=game-server&from=" + url.QueryEscape(prevDayTS.Add(-time.Second).Format(time.RFC3339Nano)) +
+		"&to=" + url.QueryEscape(tiedTS.Add(time.Second).Format(time.RFC3339Nano))
+
+	for _, limit := range []int{1, 2} {
+		t.Run(fmt.Sprintf("opaque_cursor_limit_%d", limit), func(t *testing.T) {
+			var (
+				cursor string
+				bodies []string
+			)
+			for range 10 {
+				rawQuery := fmt.Sprintf("%s&limit=%d", window, limit)
+				if cursor != "" {
+					rawQuery += "&cursor=" + url.QueryEscape(cursor)
+				}
+				statusCode, body := fetchPage(rawQuery)
+				require.Equal(t, http.StatusOK, statusCode, "body=%s", string(body))
+
+				var page model.LogPage
+				require.NoError(t, json.Unmarshal(body, &page))
+				for _, rec := range page.Logs {
+					bodies = append(bodies, rec.Body)
+				}
+				if !page.HasMore {
+					assert.Empty(t, page.NextCursor)
+					break
+				}
+				require.NotEmpty(t, page.NextCursor)
+				assert.NotEqual(t, cursor, page.NextCursor)
+				cursor = page.NextCursor
+			}
+			assert.Equal(t, []string{"mid-3", "mid-2", "mid-1", "prev-day-2", "prev-day-1"}, bodies)
+		})
+	}
+
+	t.Run("legacy numeric cursor filters strictly older timestamps", func(t *testing.T) {
+		statusCode, body := fetchPage(window + "&limit=10&cursor=" + strconv.FormatInt(tiedTS.UnixNano(), 10))
+		require.Equal(t, http.StatusOK, statusCode, "body=%s", string(body))
+		var page model.LogPage
+		require.NoError(t, json.Unmarshal(body, &page))
+		require.Len(t, page.Logs, 2)
+		assert.Equal(t, []string{"prev-day-2", "prev-day-1"}, []string{page.Logs[0].Body, page.Logs[1].Body})
+		assert.False(t, page.HasMore)
+		assert.Empty(t, page.NextCursor)
+
+		// Legacy cursor=0 returns the first page.
+		statusCode, body = fetchPage(window + "&limit=2&cursor=0")
+		require.Equal(t, http.StatusOK, statusCode, "body=%s", string(body))
+		var firstPage model.LogPage
+		require.NoError(t, json.Unmarshal(body, &firstPage))
+		require.Len(t, firstPage.Logs, 2)
+		assert.Equal(t, []string{"mid-3", "mid-2"}, []string{firstPage.Logs[0].Body, firstPage.Logs[1].Body})
+		assert.True(t, firstPage.HasMore)
+		assert.NotEmpty(t, firstPage.NextCursor)
+	})
+
+	t.Run("malformed cursors return 400 problem details", func(t *testing.T) {
+		for _, rawQuery := range []string{
+			window + "&cursor=",
+			window + "&cursor=%20",
+			window + "&cursor=not-a-cursor",
+			window + "&cursor=-1",
+			window + "&cursor=eyJ2IjoyLCJ0IjoxMDAsImlkIjoxfQ",
+			window + "&cursor=a&cursor=b",
+		} {
+			statusCode, body := fetchPage(rawQuery)
+			assert.Equal(t, http.StatusBadRequest, statusCode, "query=%s body=%s", rawQuery, string(body))
+			var problem huma.ErrorModel
+			require.NoError(t, json.Unmarshal(body, &problem))
+			assert.Equal(t, http.StatusBadRequest, problem.Status)
+			assert.Contains(t, problem.Detail, "cursor")
+		}
+	})
 }

@@ -46,7 +46,7 @@ func (app *cliApp) newLogsQueryCommand() *cobra.Command {
 		fromRaw     string
 		toRaw       string
 		limit       int
-		cursor      int64
+		cursor      string
 	)
 
 	cmd := &cobra.Command{
@@ -62,67 +62,63 @@ func (app *cliApp) newLogsQueryCommand() *cobra.Command {
 				return usageError("--limit must be non-negative")
 			}
 
-			return app.withBackend(cmd, func(backend cliBackend) error {
-				from, to, rangeErr := resolveTimeRange(time.Now().UTC(), timeRangeOptions{
-					sinceRaw:     sinceRaw,
-					sinceChanged: cmd.Flags().Changed("since"),
-					fromRaw:      fromRaw,
-					toRaw:        toRaw,
-					defaultSince: time.Hour,
-					offline:      backend.Offline(),
-					archiveDay:   backend.ArchiveDay(),
-				})
-				if rangeErr != nil {
-					return rangeErr
-				}
-
-				query := client.LogQuery{
-					Project:     project,
-					From:        from,
-					To:          to,
-					Search:      search,
-					Levels:      parseCSVFlags(levelFlags),
-					Service:     service,
-					ServerID:    serverID,
-					Environment: environment,
-					Release:     release,
-					TraceID:     traceID,
-					Attributes:  attrs,
-					Limit:       limit,
-					Cursor:      cursor,
-				}
-				page, queryErr := backend.QueryLogs(cmd.Context(), query)
-				if queryErr != nil {
-					return runtimeError(queryErr)
-				}
-				if app.jsonOutput {
-					return app.writeJSON(cmd, page)
-				}
-
-				out := cmd.OutOrStdout()
-				if page == nil || len(page.Logs) == 0 {
-					_, _ = fmt.Fprintln(out, "No logs found.")
-					return nil
-				}
-
-				rows := make([][]string, 0, len(page.Logs))
-				for _, record := range page.Logs {
-					source := formatLogSource(record)
-					rows = append(rows, []string{
-						formatTimeShort(record.Timestamp),
-						strings.ToUpper(record.Level),
-						source,
-						formatLogBodyWithAttrs(record),
-					})
-				}
-				if err := writeTable(out, []string{"TIMESTAMP", "LEVEL", "SOURCE", "MESSAGE"}, rows); err != nil {
-					return runtimeError(err)
-				}
-				if page.HasMore && page.NextCursor > 0 {
-					_, _ = fmt.Fprintf(out, "\nNext cursor: %d\n", page.NextCursor)
-				}
-				return nil
+			from, to, rangeErr := resolveTimeRange(time.Now().UTC(), timeRangeOptions{
+				sinceRaw:     sinceRaw,
+				sinceChanged: cmd.Flags().Changed("since"),
+				fromRaw:      fromRaw,
+				toRaw:        toRaw,
+				defaultSince: time.Hour,
 			})
+			if rangeErr != nil {
+				return rangeErr
+			}
+
+			query := cliLogQuery{
+				Project:     project,
+				From:        from,
+				To:          to,
+				Search:      search,
+				Levels:      parseCSVFlags(levelFlags),
+				Service:     service,
+				ServerID:    serverID,
+				Environment: environment,
+				Release:     release,
+				TraceID:     traceID,
+				Attributes:  attrs,
+				Limit:       limit,
+				Cursor:      cursor,
+			}
+			page, queryErr := app.queryLogsPage(cmd.Context(), query)
+			if queryErr != nil {
+				return queryErr
+			}
+			if app.jsonOutput {
+				return app.writeJSON(cmd, page)
+			}
+
+			out := cmd.OutOrStdout()
+			if page == nil || len(page.Logs) == 0 {
+				_, _ = fmt.Fprintln(out, "No logs found.")
+				return nil
+			}
+
+			rows := make([][]string, 0, len(page.Logs))
+			for _, record := range page.Logs {
+				source := formatLogSource(record)
+				rows = append(rows, []string{
+					formatTimeShort(record.Timestamp),
+					strings.ToUpper(record.Level),
+					source,
+					formatLogBodyWithAttrs(record),
+				})
+			}
+			if err := writeTable(out, []string{"TIMESTAMP", "LEVEL", "SOURCE", "MESSAGE"}, rows); err != nil {
+				return runtimeError(err)
+			}
+			if page.HasMore && page.NextCursor != "" {
+				_, _ = fmt.Fprintf(out, "\nNext cursor: %s\n", page.NextCursor)
+			}
+			return nil
 		},
 	}
 
@@ -139,7 +135,7 @@ func (app *cliApp) newLogsQueryCommand() *cobra.Command {
 	cmd.Flags().StringVar(&fromRaw, "from", "", "Window start timestamp (RFC3339 or YYYY-MM-DD)")
 	cmd.Flags().StringVar(&toRaw, "to", "", "Window end timestamp (RFC3339 or YYYY-MM-DD)")
 	cmd.Flags().IntVar(&limit, "limit", 100, "Maximum number of log records to return")
-	cmd.Flags().Int64Var(&cursor, "cursor", 0, "Pagination cursor from a previous query")
+	cmd.Flags().StringVar(&cursor, "cursor", "", "Pagination cursor from a previous query")
 	return cmd
 }
 

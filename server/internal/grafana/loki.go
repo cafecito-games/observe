@@ -649,7 +649,7 @@ func (h *handler) fetchMatchingLogs(
 			}
 			matched = append(matched, rec)
 		}
-		if !page.HasMore || page.NextCursor == 0 || page.NextCursor == query.Cursor {
+		if !page.HasMore || page.NextCursor == "" || page.NextCursor == query.Cursor {
 			break
 		}
 		query.Cursor = page.NextCursor

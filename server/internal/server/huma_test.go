@@ -829,7 +829,8 @@ func TestQueryOpenAPIMigratedOperations(t *testing.T) {
 	assert.Contains(t, logsParameters, "env")
 	assert.Contains(t, logsParameters, "environment")
 	assert.Equal(t, "integer", logsParameters["limit"].Schema.Type)
-	assert.Equal(t, "int64", logsParameters["cursor"].Schema.Format)
+	assert.Equal(t, "string", logsParameters["cursor"].Schema.Type)
+	assert.Empty(t, logsParameters["cursor"].Schema.Format)
 
 	patchIssueOperation := spec.Paths["/v1/issues/{group_id}"].Patch
 	require.NotNil(t, patchIssueOperation)
@@ -1240,8 +1241,12 @@ func TestHumaQueryReadOperationsEdgeCases(t *testing.T) {
 			detailContains string
 		}{
 			{path: "/v1/logs?limit=abc", detailContains: "limit"},
+			{path: "/v1/logs?cursor=", detailContains: "cursor"},
+			{path: "/v1/logs?cursor=%20", detailContains: "cursor"},
 			{path: "/v1/logs?cursor=abc", detailContains: "cursor"},
 			{path: "/v1/logs?cursor=-1", detailContains: "cursor"},
+			{path: "/v1/logs?cursor=a&cursor=b", detailContains: "cursor"},
+			{path: "/v1/logs?cursor=eyJ2IjoyLCJ0IjoxMDAsImlkIjoxfQ", detailContains: "cursor"},
 			{path: "/v1/logs?attr.env=prod", detailContains: "attr=key=value"},
 			{path: "/v1/metrics/query", detailContains: "name"},
 			{path: "/v1/metrics/query?name=tick.duration_ms&from=bad", detailContains: "from"},

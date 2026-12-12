@@ -60,7 +60,7 @@ public final class LogTailStore {
     internal let onReenrollmentRequired: (@MainActor (ObserveError) -> Void)?
 
     @ObservationIgnored
-    internal var nextCursor: Int64?
+    internal var nextCursor: String?
     @ObservationIgnored
     internal var nextArrivalSequence: UInt64 = 0
     @ObservationIgnored

@@ -49,8 +49,9 @@ struct ObserveClientDomainOperationsTests {
 
     @Test("Paginates domain LogPage and LogRecord sequences without exposing DTOs")
     func paginatesDomainLogs() async throws {
+        let opaqueCursor = "eyJ2IjoxLCJ0IjoxNzk2NzQzNTE0MjAyODg4MDAwLCJpZCI6Mn0"
         let transport = StubClientTransport { request, _, _ in
-            if request.path?.contains("cursor=500") == true {
+            if request.path?.contains("cursor=\(opaqueCursor)") == true {
                 return jsonResponse(status: 200, json: DomainClientPayloads.logsPage2JSON)
             }
             return jsonResponse(status: 200, json: DomainClientPayloads.logsPage1JSON)
@@ -71,6 +72,28 @@ struct ObserveClientDomainOperationsTests {
         }
         #expect(bodies == ["first-page", "second-page"])
         #expect(levels == [.error, .warn])
+    }
+
+    @Test("Rejects blank log cursor before transport")
+    func rejectsBlankLogCursorBeforeTransport() async {
+        let transport = StubClientTransport { _, _, _ in
+            Issue.record("Transport should not be invoked for blank cursor")
+            return jsonResponse(status: 500, json: "{}")
+        }
+        let client = Self.makeClient(transport: transport)
+        do {
+            _ = try await client.fetchLogs(LogQuery(cursor: "   "), now: Self.fixedNow)
+            Issue.record("Expected badRequest error for blank cursor")
+        } catch let error as ObserveError {
+            guard case .badRequest(let statusCode, _) = error else {
+                Issue.record("Expected badRequest, got \(error)")
+                return
+            }
+            #expect(statusCode == 400)
+        } catch {
+            Issue.record("Unexpected error: \(error)")
+        }
+        #expect(transport.attemptCount == 0)
     }
 
     @Test("Downloads attachment preserving bytes, Content-Type, filename, SHA-256, and attachment type")
@@ -187,7 +210,7 @@ private enum DomainClientPayloads {
               "body": "first-page"
             }
           ],
-          "next_cursor": 500,
+          "next_cursor": "eyJ2IjoxLCJ0IjoxNzk2NzQzNTE0MjAyODg4MDAwLCJpZCI6Mn0",
           "has_more": true
         }
         """

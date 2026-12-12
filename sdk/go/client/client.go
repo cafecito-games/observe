@@ -829,8 +829,8 @@ func encodeLogQuery(query LogQuery) (url.Values, error) {
 	if query.Limit > 0 {
 		params.Set("limit", strconv.Itoa(query.Limit))
 	}
-	if query.Cursor > 0 {
-		params.Set("cursor", strconv.FormatInt(query.Cursor, 10))
+	if query.Cursor != "" {
+		params.Set("cursor", query.Cursor)
 	}
 	return params, nil
 }

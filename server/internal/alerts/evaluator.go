@@ -771,7 +771,7 @@ func (e *Evaluator) evaluateLogRateLocked(ctx context.Context, rule config.Alert
 			break
 		}
 		total += int64(len(page.Logs))
-		if !page.HasMore || page.NextCursor == 0 || page.NextCursor == query.Cursor {
+		if !page.HasMore || page.NextCursor == "" || page.NextCursor == query.Cursor {
 			break
 		}
 		query.Cursor = page.NextCursor

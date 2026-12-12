@@ -6,6 +6,7 @@ package main
 import (
 	"context"
 	"io"
+	"net/http"
 	"os"
 	"strings"
 	"time"
@@ -48,6 +49,33 @@ type cliBackend interface {
 
 type clientBackend struct {
 	*client.Client
+	baseURL    string
+	token      string
+	httpClient *http.Client
+}
+
+func (b *clientBackend) QueryLogs(ctx context.Context, query client.LogQuery) (*client.LogPage, error) {
+	page, err := doCLILogQuery(ctx, b.httpClient, b.baseURL, b.token, cliLogQuery{
+		Project:     query.Project,
+		From:        query.From,
+		To:          query.To,
+		Search:      query.Search,
+		Levels:      query.Levels,
+		Service:     query.Service,
+		ServerID:    query.ServerID,
+		Environment: query.Environment,
+		Release:     query.Release,
+		TraceID:     query.TraceID,
+		Attributes:  query.Attributes,
+		Limit:       query.Limit,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &client.LogPage{
+		Logs:    page.Logs,
+		HasMore: page.HasMore,
+	}, nil
 }
 
 func (b *clientBackend) Offline() bool      { return false }
@@ -117,6 +145,9 @@ func (app *cliApp) openBackendWithOptions(allowAdminTokenFallback, requireAuth, 
 		app.logger.Debug("connecting to observe query api", "url", targetURL)
 	}
 	return &clientBackend{
-		Client: client.New(targetURL, queryToken, opts...),
+		Client:     client.New(targetURL, queryToken, opts...),
+		baseURL:    strings.TrimRight(targetURL, "/"),
+		token:      queryToken,
+		httpClient: app.httpClient,
 	}, nil
 }

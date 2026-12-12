@@ -146,7 +146,7 @@ internal enum AlertDetailTestFixtures {
                 body: "upstream timeout \(index + 1)"
             )
         }
-        return LogPage(logs: records, nextCursor: hasMore ? Int64(count) : nil, hasMore: hasMore)
+        return LogPage(logs: records, nextCursor: hasMore ? "cur-page-\(count)" : nil, hasMore: hasMore)
     }
 
     static func makeCorrelatedIssues(now: Date = fixtureNow) -> [IssueGroup] {

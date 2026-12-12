@@ -4,8 +4,11 @@
 package client
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
+	"strconv"
 	"time"
 )
 
@@ -178,14 +181,65 @@ type LogQuery struct {
 	Attributes  map[string]string `json:"attributes,omitempty"`
 	Predicates  []LogPredicate    `json:"predicates,omitempty"`
 	Limit       int               `json:"limit,omitempty"`
-	Cursor      int64             `json:"cursor,omitempty"`
+	Cursor      string            `json:"cursor,omitempty"`
 }
 
 // LogPage is a paginated log query result.
 type LogPage struct {
 	Logs       []LogRecord `json:"logs"`
-	NextCursor int64       `json:"next_cursor,omitempty"`
+	NextCursor string      `json:"next_cursor,omitempty"`
 	HasMore    bool        `json:"has_more"`
+}
+
+// UnmarshalJSON decodes a paginated log response, accepting both canonical
+// opaque string cursors and legacy non-negative integer nanosecond cursors
+// returned by older servers.
+func (p *LogPage) UnmarshalJSON(data []byte) error {
+	type wireLogPage struct {
+		Logs       []LogRecord     `json:"logs"`
+		NextCursor json.RawMessage `json:"next_cursor,omitempty"`
+		HasMore    bool            `json:"has_more"`
+	}
+	var wire wireLogPage
+	if err := json.Unmarshal(data, &wire); err != nil {
+		return err
+	}
+	nextCursor, err := decodeWireLogCursor(wire.NextCursor)
+	if err != nil {
+		return err
+	}
+	p.Logs = wire.Logs
+	p.NextCursor = nextCursor
+	p.HasMore = wire.HasMore
+	return nil
+}
+
+func decodeWireLogCursor(raw json.RawMessage) (string, error) {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		return "", nil
+	}
+	if trimmed[0] == '"' {
+		var cursor string
+		if err := json.Unmarshal(trimmed, &cursor); err != nil {
+			return "", fmt.Errorf("observe client: invalid log next_cursor: %w", err)
+		}
+		return cursor, nil
+	}
+	dec := json.NewDecoder(bytes.NewReader(trimmed))
+	dec.UseNumber()
+	var num json.Number
+	if err := dec.Decode(&num); err != nil {
+		return "", fmt.Errorf("observe client: invalid log next_cursor: expected string or non-negative integer")
+	}
+	parsed, err := strconv.ParseInt(num.String(), 10, 64)
+	if err != nil || parsed < 0 {
+		return "", fmt.Errorf("observe client: invalid numeric log next_cursor %q", num.String())
+	}
+	if parsed == 0 {
+		return "", nil
+	}
+	return strconv.FormatInt(parsed, 10), nil
 }
 
 // LogFacetFieldKind identifies whether a discovered log facet field is a

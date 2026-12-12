@@ -198,13 +198,13 @@ type LogQuery struct {
 	Attributes  map[string]string `json:"attributes,omitempty"`
 	Predicates  []LogPredicate    `json:"predicates,omitempty"`
 	Limit       int               `json:"limit,omitempty"`
-	Cursor      int64             `json:"cursor,omitempty"`
+	Cursor      string            `json:"cursor,omitempty"`
 }
 
 // LogPage is a paginated log query result.
 type LogPage struct {
 	Logs       []LogRecord `json:"logs"`
-	NextCursor int64       `json:"next_cursor,omitempty"`
+	NextCursor string      `json:"next_cursor,omitempty"`
 	HasMore    bool        `json:"has_more"`
 }
 

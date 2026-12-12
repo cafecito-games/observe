@@ -329,7 +329,7 @@ func TestQueryLogsCrossPartitionPaginationUnderPostFiltering(t *testing.T) {
 			// Request pages of size 4: expect 4, 4, 1 (crossing partition boundaries).
 			const pageLimit = 4
 			var (
-				cursor    int64
+				cursor    string
 				collected []string
 				pageSizes []int
 			)
@@ -348,11 +348,18 @@ func TestQueryLogsCrossPartitionPaginationUnderPostFiltering(t *testing.T) {
 					collected = append(collected, rec.Body)
 				}
 				if !page.HasMore {
-					assert.Zero(t, page.NextCursor)
+					assert.Empty(t, page.NextCursor)
 					break
 				}
 				require.Len(t, page.Logs, pageLimit, "non-final page must fill to limit under post-filtering")
-				assert.Equal(t, page.Logs[len(page.Logs)-1].Timestamp.UTC().UnixNano(), page.NextCursor)
+				lastRec := page.Logs[len(page.Logs)-1]
+				expectedCursor, encodeErr := model.EncodeLogCursor(model.LogCursor{
+					Version:     model.LogCursorVersionCurrent,
+					TimestampNS: lastRec.Timestamp.UTC().UnixNano(),
+					ID:          lastRec.ID,
+				})
+				require.NoError(t, encodeErr)
+				assert.Equal(t, expectedCursor, page.NextCursor)
 				cursor = page.NextCursor
 			}
 

@@ -13,13 +13,18 @@ package scoutintegration
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
+	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -30,6 +35,7 @@ import (
 
 	"github.com/cafecito-games/observe/sdk/go/client"
 	"github.com/cafecito-games/observe/server/internal/config"
+	"github.com/cafecito-games/observe/server/internal/model"
 	"github.com/cafecito-games/observe/server/internal/server"
 	"github.com/cafecito-games/observe/server/internal/storage"
 )
@@ -420,19 +426,56 @@ func reserveLocalAddr(t *testing.T) string {
 	return addr
 }
 
-// queryAllLogs fetches all stored logs matching query across pages.
-func queryAllLogs(ctx context.Context, apiClient *client.Client, query client.LogQuery) ([]client.LogRecord, error) {
+// queryAllLogs fetches all stored logs matching query across pages via GET /v1/logs.
+func queryAllLogs(ctx context.Context, ts *testServer, query model.LogQuery) ([]model.LogRecord, error) {
 	if query.Limit <= 0 {
 		query.Limit = 200
 	}
-	var all []client.LogRecord
+	httpClient := &http.Client{Timeout: 10 * time.Second}
+	queryURL := "http://" + ts.server.QueryAddr() + "/v1/logs"
+	var all []model.LogRecord
 	for {
-		page, err := apiClient.QueryLogs(ctx, query)
+		params := url.Values{}
+		if query.Project != "" {
+			params.Set("project", query.Project)
+		}
+		if query.Service != "" {
+			params.Set("service", query.Service)
+		}
+		if !query.From.IsZero() {
+			params.Set("from", query.From.UTC().Format(time.RFC3339Nano))
+		}
+		if !query.To.IsZero() {
+			params.Set("to", query.To.UTC().Format(time.RFC3339Nano))
+		}
+		params.Set("limit", strconv.Itoa(query.Limit))
+		if query.Cursor != "" {
+			params.Set("cursor", query.Cursor)
+		}
+
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, queryURL+"?"+params.Encode(), nil)
 		if err != nil {
 			return nil, err
 		}
+		req.Header.Set("Authorization", "Bearer "+testQueryToken)
+		resp, err := httpClient.Do(req)
+		if err != nil {
+			return nil, err
+		}
+		body, readErr := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		if readErr != nil {
+			return nil, readErr
+		}
+		if resp.StatusCode != http.StatusOK {
+			return nil, fmt.Errorf("GET /v1/logs returned %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
+		}
+		var page model.LogPage
+		if err := json.Unmarshal(body, &page); err != nil {
+			return nil, err
+		}
 		all = append(all, page.Logs...)
-		if !page.HasMore || page.NextCursor == 0 {
+		if !page.HasMore || page.NextCursor == "" {
 			break
 		}
 		query.Cursor = page.NextCursor

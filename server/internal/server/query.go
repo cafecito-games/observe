@@ -323,12 +323,15 @@ func parseLogQuery(values url.Values) (model.LogQuery, *logpredicate.CompiledSet
 	}
 	query.Limit = limit
 
-	if rawCursor := strings.TrimSpace(values.Get("cursor")); rawCursor != "" {
-		cursor, cursorErr := strconv.ParseInt(rawCursor, 10, 64)
-		if cursorErr != nil || cursor < 0 {
-			return model.LogQuery{}, nil, fmt.Errorf("invalid 'cursor': %q", rawCursor)
+	rawCursor, cursorSet, cursorParamErr := singleOptionalTraceParam(values, "cursor", false)
+	if cursorParamErr != nil {
+		return model.LogQuery{}, nil, cursorParamErr
+	}
+	if cursorSet {
+		if _, cursorErr := model.DecodeLogCursor(rawCursor); cursorErr != nil {
+			return model.LogQuery{}, nil, fmt.Errorf("invalid 'cursor': %w", cursorErr)
 		}
-		query.Cursor = cursor
+		query.Cursor = rawCursor
 	}
 
 	return query, compiled, nil

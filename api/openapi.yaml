@@ -2444,8 +2444,7 @@ components:
             $ref: "#/components/schemas/LogRecord"
           type: array
         next_cursor:
-          format: int64
-          type: integer
+          type: string
       required:
         - logs
         - has_more
@@ -6786,15 +6785,13 @@ paths:
             format: int64
             minimum: 0
             type: integer
-        - description: Pagination cursor (next_cursor Unix nanoseconds from a previous response); returns records strictly older than cursor.
+        - description: Opaque keyset pagination cursor (next_cursor from a previous response). Clients must pass it verbatim without parsing. Legacy non-negative integer Unix nanosecond timestamps are also accepted for backward compatibility.
           explode: false
           in: query
           name: cursor
           schema:
-            description: Pagination cursor (next_cursor Unix nanoseconds from a previous response); returns records strictly older than cursor.
-            format: int64
-            minimum: 0
-            type: integer
+            description: Opaque keyset pagination cursor (next_cursor from a previous response). Clients must pass it verbatim without parsing. Legacy non-negative integer Unix nanosecond timestamps are also accepted for backward compatibility.
+            type: string
       responses:
         "200":
           content:

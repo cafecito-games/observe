@@ -149,7 +149,7 @@ struct LogPersistedIdentityTimeZoneTests {
             body: "before-utc-midnight"
         )
         let fakeLogs = FakeLogService()
-        fakeLogs.enqueueResponse(.success(LogPage(logs: [dayTwo], nextCursor: 1, hasMore: true)))
+        fakeLogs.enqueueResponse(.success(LogPage(logs: [dayTwo], nextCursor: "cur-page-2", hasMore: true)))
         fakeLogs.enqueueResponse(.success(LogPage(logs: [dayOne], nextCursor: nil, hasMore: false)))
         let tailChannel = fakeLogs.enqueueTailChannel()
         let store = LogTailStore(

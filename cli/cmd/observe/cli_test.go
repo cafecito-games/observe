@@ -238,7 +238,7 @@ func TestLiveQueryAPICommands(t *testing.T) {
 			assert.Equal(t, []string{"system=combat", "url=https://x?a=b"}, r.URL.Query()["attr"])
 			assert.False(t, r.URL.Query().Has("attr.system"))
 			assert.False(t, r.URL.Query().Has("attr.url"))
-			writeJSONResp(w, client.LogPage{
+			writeJSONResp(w, cliLogPage{
 				Logs: []client.LogRecord{
 					{
 						ID:        101,
@@ -254,7 +254,7 @@ func TestLiveQueryAPICommands(t *testing.T) {
 						},
 					},
 				},
-				NextCursor: 101,
+				NextCursor: "eyJ2IjoxLCJ0IjoxNzAwMDAwMDAwMDAwMDAwMDAwLCJpZCI6MTAxfQ",
 				HasMore:    true,
 			})
 
@@ -609,10 +609,25 @@ func TestLiveQueryAPICommands(t *testing.T) {
 		)...)
 		require.Equal(t, exitCodeOK, code, "stderr=%s", stderr)
 		assert.Empty(t, stderr)
-		var page client.LogPage
+		var page cliLogPage
 		require.NoError(t, json.Unmarshal([]byte(stdout), &page))
 		require.Len(t, page.Logs, 1)
 		assert.Equal(t, "slow tick detected", page.Logs[0].Body)
+		assert.Equal(t, "eyJ2IjoxLCJ0IjoxNzAwMDAwMDAwMDAwMDAwMDAwLCJpZCI6MTAxfQ", page.NextCursor)
+		assert.True(t, page.HasMore)
+
+		// Human-readable output prints opaque cursor verbatim.
+		code, stdout, stderr = execCLI(t, append(baseArgs,
+			"logs", "query",
+			"--project", "game-server",
+			"--level", "warn,error",
+			"--attr", "system=combat",
+			"--attr", "url=https://x?a=b",
+			"--cursor", "eyJ2IjoxLCJ0IjoxNzAwMDAwMDAwMDAwMDAwMDAwLCJpZCI6MTAxfQ",
+		)...)
+		require.Equal(t, exitCodeOK, code, "stderr=%s", stderr)
+		assert.Empty(t, stderr)
+		assert.Contains(t, stdout, "Next cursor: eyJ2IjoxLCJ0IjoxNzAwMDAwMDAwMDAwMDAwMDAwLCJpZCI6MTAxfQ")
 
 		// SSE live tail in NDJSON mode
 		code, stdout, stderr = execCLI(t, append(baseArgs, "logs", "tail", "--project", "game-server", "--attr", "system=combat", "--attr", "url=https://x?a=b", "--json")...)

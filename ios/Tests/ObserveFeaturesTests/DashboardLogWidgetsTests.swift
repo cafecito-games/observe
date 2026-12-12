@@ -160,7 +160,7 @@ struct DashboardLogVolumeWidgetTests {
         ]
 
         let hasMore = DashboardLogVolumeBuilder.build(
-            page: LogPage(logs: records, nextCursor: 99, hasMore: true),
+            page: LogPage(logs: records, nextCursor: "cur-page-2", hasMore: true),
             timeRange: .last15Minutes,
             requestedLimit: 100,
             now: LogWidgetTestFactory.referenceNow
