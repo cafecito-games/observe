@@ -98,8 +98,8 @@ struct LogTailStoreBatchingTests {
         await channel.waitUntilConnected()
         await LogTailTestSupport.waitUntil { store.entries.count == 20 }
 
-        let keptID = try #require(store.entries.first { $0.record.recordID == 15 }?.id)
-        let evictedID = try #require(store.entries.first { $0.record.recordID == 1 }?.id)
+        let keptID = try #require(store.entries.first { $0.record.recordID == 16 }?.id)
+        let evictedID = try #require(store.entries.first { $0.record.recordID == 15 }?.id)
         store.toggleExpanded(recordID: keptID)
         store.toggleExpanded(recordID: evictedID)
 
@@ -217,6 +217,46 @@ struct LogTailStoreBatchingTests {
 
         #expect(store.entries.map(\.record.recordID) == [50, 49, 48, 47, 46])
         #expect(store.pendingLiveBatchCount == 0)
+    }
+
+    @Test("Compaction during a burst preserves persisted-ID replacement even when revised timestamp is older")
+    func compactionPreservesPersistedReplacementWithRevisedTimestamp() async throws {
+        let fakeLogs = FakeLogService(
+            response: .success(
+                LogPage(
+                    logs: [LogTailTestSupport.makeRecord(id: 1, offsetSeconds: 30, body: "v1-t30")],
+                    nextCursor: nil,
+                    hasMore: false
+                )
+            )
+        )
+        let channel = fakeLogs.enqueueTailChannel()
+        let batchGate = ControllableBatchGate()
+
+        let store = Self.makeBatchedStore(fakeLogs: fakeLogs, maxBufferCount: 1, batchGate: batchGate)
+        defer { store.stop() }
+
+        store.start()
+        await channel.waitUntilConnected()
+        await LogTailTestSupport.waitUntil { store.entries.count == 1 }
+
+        let row1ID = try #require(store.entries.first?.id)
+        store.toggleExpanded(recordID: row1ID)
+
+        channel.yield(LogTailTestSupport.makeRecord(id: 1, offsetSeconds: 10, body: "v2-t10"))
+        channel.yield(LogTailTestSupport.makeRecord(id: 2, offsetSeconds: 20, body: "row2-t20"))
+        await batchGate.waitUntilSleeps(atLeast: 1)
+        await LogTailTestSupport.waitUntil { store.nextArrivalSequence == 3 }
+
+        #expect(store.livePublishCount == 0)
+        #expect(store.entries.map(\.record.body) == ["v1-t30"])
+
+        await batchGate.releaseNext()
+        await LogTailTestSupport.waitUntil { store.livePublishCount == 1 }
+
+        #expect(store.entries.map(\.record.recordID) == [2])
+        #expect(store.entries.map(\.record.body) == ["row2-t20"])
+        #expect(!store.isExpanded(recordID: row1ID))
     }
 
     @Test("Reduces UI publish count on a 1,000-entry populated store under bursty SSE traffic")

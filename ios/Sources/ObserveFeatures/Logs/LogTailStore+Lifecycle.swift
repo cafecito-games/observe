@@ -16,7 +16,7 @@ extension LogTailStore {
         loadTask = nil
         loadMoreTask = nil
         tailTask = nil
-        discardPendingLiveBatch()
+        discardPendingLiveBatch(restoreBuffers: false)
         cancelFacetDiscovery()
 
         isLoadingMoreHistory = false

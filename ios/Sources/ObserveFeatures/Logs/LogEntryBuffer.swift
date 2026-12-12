@@ -64,11 +64,20 @@ internal struct LogEntryBuffer: Sendable {
         return mergeBatch(incoming)
     }
 
-    /// Compacts a staging batch down to the newest `maxCount` deduplicated entries.
-    internal static func compact(_ entries: [LogEntry], maxCount: Int) -> [LogEntry] {
-        var buffer = LogEntryBuffer(maxCount: maxCount)
-        _ = buffer.merge(entries)
-        return buffer.entries
+    /// Returns `true` when `entryID` is currently retained in the buffer in O(1) time.
+    internal func contains(entryID: String) -> Bool {
+        if idlessIDs.contains(entryID) {
+            return true
+        }
+        guard let colonIndex = entryID.lastIndex(of: ":") else {
+            return false
+        }
+        let dayPart = String(entryID[..<colonIndex])
+        let idPart = entryID[entryID.index(after: colonIndex)...]
+        guard let recordID = Int64(idPart) else {
+            return false
+        }
+        return persistedIDs.contains(PersistedLogRecordID(utcPartitionDay: dayPart, recordID: recordID))
     }
 }
 

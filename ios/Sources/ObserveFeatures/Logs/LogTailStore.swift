@@ -80,7 +80,11 @@ public final class LogTailStore {
     @ObservationIgnored
     internal var liveBatchFlushToken: UInt64 = 0
     @ObservationIgnored
-    internal private(set) var livePublishCount: Int = 0
+    internal var livePublishCount: Int = 0
+    @ObservationIgnored
+    internal var hasUnpublishedLiveChanges: Bool = false
+    @ObservationIgnored
+    internal var hasUnpublishedPausedChanges: Bool = false
     @ObservationIgnored
     internal var facetGeneration: UInt64 = 0
     @ObservationIgnored

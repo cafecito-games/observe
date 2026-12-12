@@ -68,11 +68,13 @@ extension LogTailStore {
             }
 
             let incomingEntries = makeEntries(from: page.logs)
+            let hadCompactedLiveChanges = hasUnpublishedLiveChanges
             let result = entryBuffer.merge(incomingEntries)
             nextCursor = page.nextCursor
             hasMoreHistory = page.hasMore && page.nextCursor != nil && entryBuffer.count < maxBufferCount
-            if result.didChange {
-                applyVisibleBufferChanges(evictedIDs: result.evictedIDs)
+            if result.didChange || hadCompactedLiveChanges {
+                hasUnpublishedLiveChanges = false
+                applyVisibleBufferChanges(evictedIDs: hadCompactedLiveChanges ? nil : result.evictedIDs)
             }
         } catch {
             guard generation == sessionGeneration, !Task.isCancelled else {
@@ -189,137 +191,6 @@ extension LogTailStore {
             retryAfter: retryAfter,
             randomUnit: randomUnit
         )
-    }
-
-    private var pendingBatchCompactionThreshold: Int {
-        max(2, maxBufferCount * 2)
-    }
-
-    private func ingestLiveRecord(_ record: LogRecord, generation: UInt64) {
-        let entry = makeEntry(from: record)
-        if isPaused {
-            pendingPausedEntries.append(entry)
-            if pendingPausedEntries.count >= pendingBatchCompactionThreshold {
-                pendingPausedEntries = LogEntryBuffer.compact(pendingPausedEntries, maxCount: maxBufferCount)
-            }
-        } else {
-            pendingLiveEntries.append(entry)
-            if pendingLiveEntries.count >= pendingBatchCompactionThreshold {
-                pendingLiveEntries = LogEntryBuffer.compact(pendingLiveEntries, maxCount: maxBufferCount)
-            }
-        }
-
-        if liveBatchInterval <= .zero {
-            flushPendingLiveBatch(generation: generation)
-        } else {
-            scheduleLiveBatchFlush(generation: generation)
-        }
-    }
-
-    private func scheduleLiveBatchFlush(generation: UInt64) {
-        guard liveBatchFlushTask == nil else {
-            return
-        }
-        liveBatchFlushToken &+= 1
-        let token = liveBatchFlushToken
-        let delay = liveBatchInterval
-        let sleepClosure = liveBatchSleep
-
-        liveBatchFlushTask = Task { [weak self] in
-            do {
-                try await sleepClosure(delay)
-            } catch {
-                return
-            }
-            guard let self,
-                !Task.isCancelled,
-                self.liveBatchFlushToken == token,
-                self.sessionGeneration == generation
-            else {
-                return
-            }
-            self.liveBatchFlushTask = nil
-            self.flushPendingLiveBatch(generation: generation)
-        }
-    }
-
-    internal func cancelLiveBatchFlushTask() {
-        liveBatchFlushToken &+= 1
-        liveBatchFlushTask?.cancel()
-        liveBatchFlushTask = nil
-    }
-
-    internal func discardPendingLiveBatch() {
-        cancelLiveBatchFlushTask()
-        pendingLiveEntries.removeAll()
-        pendingPausedEntries.removeAll()
-    }
-
-    internal func flushPendingLiveBatch(generation: UInt64) {
-        guard generation == sessionGeneration else {
-            return
-        }
-        if !pendingLiveEntries.isEmpty {
-            let batch = pendingLiveEntries
-            pendingLiveEntries.removeAll(keepingCapacity: true)
-            let result = entryBuffer.merge(batch)
-            if result.didChange {
-                lastUpdatedAt = now()
-                livePublishCount += 1
-                applyVisibleBufferChanges(evictedIDs: result.evictedIDs)
-            }
-        }
-        if !pendingPausedEntries.isEmpty {
-            let batch = pendingPausedEntries
-            pendingPausedEntries.removeAll(keepingCapacity: true)
-            let result = pausedEntryBuffer.merge(batch)
-            if result.didChange {
-                lastUpdatedAt = now()
-                pendingBufferedEntries = pausedEntryBuffer.entries
-            }
-        }
-    }
-
-    internal func flushPendingBufferedRecords() {
-        cancelLiveBatchFlushTask()
-        if !pendingPausedEntries.isEmpty {
-            let batch = pendingPausedEntries
-            pendingPausedEntries.removeAll()
-            _ = pausedEntryBuffer.merge(batch)
-        }
-        guard !pausedEntryBuffer.isEmpty else {
-            if !pendingBufferedEntries.isEmpty {
-                pendingBufferedEntries.removeAll()
-            }
-            return
-        }
-        let pending = pausedEntryBuffer.entries
-        pausedEntryBuffer.removeAll()
-        pendingBufferedEntries.removeAll()
-        let result = entryBuffer.merge(pending)
-        if result.didChange {
-            lastUpdatedAt = now()
-            applyVisibleBufferChanges(evictedIDs: result.evictedIDs)
-        }
-    }
-
-    internal func applyVisibleBufferChanges(evictedIDs: [String]) {
-        entries = entryBuffer.entries
-        if !expandedRecordIDs.isEmpty && !evictedIDs.isEmpty {
-            for evictedID in evictedIDs {
-                expandedRecordIDs.remove(evictedID)
-            }
-        }
-        loadState = .loaded(records)
-    }
-
-    private func makeEntry(from record: LogRecord) -> LogEntry {
-        nextArrivalSequence &+= 1
-        return LogEntry.make(record: record, arrivalSequence: nextArrivalSequence)
-    }
-
-    private func makeEntries(from records: [LogRecord]) -> [LogEntry] {
-        records.map { makeEntry(from: $0) }
     }
 
     /// Merges incoming entries with existing entries, deduplicating persisted records by their
