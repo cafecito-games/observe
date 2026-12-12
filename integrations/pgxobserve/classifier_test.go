@@ -213,6 +213,11 @@ func TestClassifySQLRejectsInvalidOrConflictingDeclarations(t *testing.T) {
 			operation: "QUERY",
 		},
 		{
+			name:      "conflicting declaration after standalone cr",
+			sql:       "-- name: First :one\n-- generated comment\r-- name: Second :one\nSELECT 1",
+			operation: "SELECT",
+		},
+		{
 			name:      "block comment opener split across scan boundary",
 			sql:       "-- name: First :one\n" + strings.Repeat(" ", maxSQLScanBytes-len("-- name: First :one\n")-1) + "/* note */\n-- name: Second :one\nSELECT 1",
 			operation: "QUERY",
@@ -240,6 +245,7 @@ func TestClassifySQLLeadingOperationsAndFallbacks(t *testing.T) {
 		{name: "lowercase select", sql: "select 1", want: "SELECT"},
 		{name: "leading whitespace and tabs", sql: " \t\n\r INSERT INTO t VALUES (1)", want: "INSERT"},
 		{name: "leading line comments", sql: "-- note\n-- second\nDELETE FROM t", want: "DELETE"},
+		{name: "leading cr line comment", sql: "-- note\rSELECT 1", want: "SELECT"},
 		{name: "nested block comments", sql: "/* outer /* inner */ still outer */ UPDATE t SET x = 1", want: "UPDATE"},
 		{name: "begin", sql: "BEGIN", want: "BEGIN"},
 		{name: "begin isolation", sql: "begin isolation level serializable", want: "BEGIN"},

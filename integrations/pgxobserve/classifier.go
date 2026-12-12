@@ -111,11 +111,21 @@ func classifySQL(sqlText string) sqlClassification {
 // and a known sqlc command, and rejects any statement with a conflicting
 // "-- name:" declaration in the leading comment block.
 func parseLeadingSQLCName(bounded string, truncated bool) (string, bool) {
-	firstLine, rest, hasNewline := strings.Cut(bounded, "\n")
-	if !hasNewline && truncated {
-		return "", false
+	lineEnd := strings.IndexAny(bounded, "\r\n")
+	var firstLine, rest string
+	if lineEnd < 0 {
+		if truncated {
+			return "", false
+		}
+		firstLine = bounded
+	} else {
+		firstLine = bounded[:lineEnd]
+		next := lineEnd + 1
+		if bounded[lineEnd] == '\r' && next < len(bounded) && bounded[next] == '\n' {
+			next++
+		}
+		rest = bounded[next:]
 	}
-	firstLine = strings.TrimSuffix(firstLine, "\r")
 
 	if !strings.HasPrefix(firstLine, sqlcNamePrefix) {
 		return "", false
@@ -154,7 +164,7 @@ func hasConflictingSQLCDeclaration(rest string, truncated bool) bool {
 			return truncated
 		}
 		if index+1 < len(rest) && rest[index] == '-' && rest[index+1] == '-' {
-			lineEnd := strings.IndexByte(rest[index:], '\n')
+			lineEnd := strings.IndexAny(rest[index:], "\r\n")
 			var line string
 			if lineEnd < 0 {
 				line = rest[index:]
@@ -163,7 +173,6 @@ func hasConflictingSQLCDeclaration(rest string, truncated bool) bool {
 				line = rest[index : index+lineEnd]
 				index += lineEnd + 1
 			}
-			line = strings.TrimSuffix(line, "\r")
 			if isSQLCDeclarationLine(line) {
 				return true
 			}
@@ -227,7 +236,7 @@ func classifyLeadingOperation(bounded string) string {
 			return defaultQueryOperation
 		}
 		if index+1 < len(bounded) && bounded[index] == '-' && bounded[index+1] == '-' {
-			newline := strings.IndexByte(bounded[index:], '\n')
+			newline := strings.IndexAny(bounded[index:], "\r\n")
 			if newline < 0 {
 				return defaultQueryOperation
 			}
