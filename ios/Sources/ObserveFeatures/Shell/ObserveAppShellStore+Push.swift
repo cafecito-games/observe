@@ -309,9 +309,10 @@ extension ObserveAppShellStore {
     /// the baseline `GET /v1/projects` authentication probe each handler performs before deciding
     /// whether a profile is genuinely revoked.
     ///
-    /// Push registration failures surface through a synchronous callback, so the shell handles them
-    /// on a detached handler rather than inline. Callers that need to observe the outcome of that
-    /// handling await this method instead of relying on how many scheduler turns it takes.
+    /// Push registration failures surface through a synchronous callback, so the shell cannot await
+    /// the handler inline and instead runs it in an unstructured main-actor task. Callers that need
+    /// to observe the outcome await this method rather than relying on how many scheduler turns it
+    /// takes.
     internal func awaitPendingReenrollmentHandling() async {
         while true {
             let pending = reenrollmentTaskBag.drain()
