@@ -623,24 +623,43 @@ func TestQueryLogsAndTailLogsCanonicalPredicateParity(t *testing.T) {
 		},
 	}
 
-	for _, parityCase := range parityCases {
-		t.Run(parityCase.name, func(t *testing.T) {
-			// 1. Historical GET /v1/logs
-			req, err := http.NewRequestWithContext(ctx, http.MethodGet, queryBase+"/v1/logs?"+parityCase.rawQuery, nil)
-			require.NoError(t, err)
-			req.Header.Set("Authorization", "Bearer "+cfg.Server.QueryToken)
-			resp, err := httpClient.Do(req)
-			require.NoError(t, err)
-			defer func() { _ = resp.Body.Close() }()
-			require.Equal(t, http.StatusOK, resp.StatusCode)
+	type historyResult struct {
+		statusCode int
+		bodies     []string
+	}
+	// Run all historical GET /v1/logs queries before any live SSE replays so
+	// asynchronous storage flushes from earlier live ingests cannot persist
+	// duplicate rows before later historical queries execute.
+	historyResults := make([]historyResult, len(parityCases))
+	for caseIdx, parityCase := range parityCases {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, queryBase+"/v1/logs?"+parityCase.rawQuery, nil)
+		require.NoError(t, err, "case=%s", parityCase.name)
+		req.Header.Set("Authorization", "Bearer "+cfg.Server.QueryToken)
+		resp, err := httpClient.Do(req)
+		require.NoError(t, err, "case=%s", parityCase.name)
 
-			var page model.LogPage
-			require.NoError(t, json.NewDecoder(resp.Body).Decode(&page))
-			historyBodies := make([]string, 0, len(page.Logs))
-			for _, rec := range page.Logs {
-				historyBodies = append(historyBodies, rec.Body)
-			}
-			assert.Equal(t, parityCase.expectedBodies, historyBodies)
+		var page model.LogPage
+		decodeErr := json.NewDecoder(resp.Body).Decode(&page)
+		_ = resp.Body.Close()
+		if resp.StatusCode == http.StatusOK {
+			require.NoError(t, decodeErr, "case=%s", parityCase.name)
+		}
+
+		historyBodies := make([]string, 0, len(page.Logs))
+		for _, rec := range page.Logs {
+			historyBodies = append(historyBodies, rec.Body)
+		}
+		historyResults[caseIdx] = historyResult{
+			statusCode: resp.StatusCode,
+			bodies:     historyBodies,
+		}
+	}
+
+	for caseIdx, parityCase := range parityCases {
+		t.Run(parityCase.name, func(t *testing.T) {
+			// 1. Historical GET /v1/logs (captured before any live SSE replays)
+			require.Equal(t, http.StatusOK, historyResults[caseIdx].statusCode)
+			assert.Equal(t, parityCase.expectedBodies, historyResults[caseIdx].bodies)
 
 			// 2. Live SSE GET /v1/logs/tail with the exact same query string
 			sseCtx, cancelSSE := context.WithTimeout(ctx, 5*time.Second)
@@ -684,6 +703,11 @@ func TestQueryLogsAndTailLogsCanonicalPredicateParity(t *testing.T) {
 				}
 			}
 			assert.Equal(t, parityCase.expectedBodies, sseBodies)
+			assert.Equal(t, historyResults[caseIdx].bodies, sseBodies)
+
+			// Explicitly flush each live replay so subsequent subtests are
+			// deterministically proven independent of async writer timing.
+			require.NoError(t, store.Flush(ctx))
 		})
 	}
 }
