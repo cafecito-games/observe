@@ -439,6 +439,21 @@ func handleGetAccount(client *observe.Client) http.HandlerFunc {
 See the complete, tested example module in [`examples/go/chi`](../../examples/go/chi) (kept outside
 `sdk/go/go.mod` so the SDK retains zero third-party runtime dependencies).
 
+### PostgreSQL tracing with `pgx/v5`
+
+Applications using [`github.com/jackc/pgx/v5`](https://pkg.go.dev/github.com/jackc/pgx/v5) can
+attach the separate optional [`integrations/pgxobserve`](../../integrations/pgxobserve) module to
+record PostgreSQL queries, pool acquisition, connection dialing, batches, and copy operations as
+child spans with automatic `sqlc` query naming and no raw SQL payloads:
+
+```sh
+go get github.com/cafecito-games/observe/integrations/pgxobserve@vX.Y.Z
+```
+
+See [`integrations/pgxobserve/README.md`](../../integrations/pgxobserve/README.md) for pool and
+direct connection setup, `multitracer.New` composition, and explicit row/`BatchResults` lifecycle
+rules.
+
 ## Background workers (`observeworker`)
 
 Use `github.com/cafecito-games/observe/sdk/go/observeworker` to give each scheduled batch, queue

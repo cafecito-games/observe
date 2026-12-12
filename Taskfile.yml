@@ -5,6 +5,7 @@ vars:
   GOVULNCHECK_VERSION: v1.10.0
   SDK_DIR: sdk/go
   ZAPOBSERVE_DIR: integrations/zapobserve
+  PGXOBSERVE_DIR: integrations/pgxobserve
   SERVER_DIR: server
   CLI_DIR: cli
   SCOUT_DIR: scout
@@ -27,6 +28,7 @@ tasks:
     cmds:
       - task: sdk:go:build
       - task: integrations:zapobserve:build
+      - task: integrations:pgxobserve:build
       - task: server:build
       - task: cli:build
       - task: scout:build
@@ -38,6 +40,7 @@ tasks:
     cmds:
       - task: sdk:go:test
       - task: integrations:zapobserve:test
+      - task: integrations:pgxobserve:test
       - task: server:test
       - task: cli:test
       - task: scout:test
@@ -49,6 +52,7 @@ tasks:
     cmds:
       - task: sdk:go:test:verbose
       - task: integrations:zapobserve:test:verbose
+      - task: integrations:pgxobserve:test:verbose
       - task: server:test:verbose
       - task: cli:test:verbose
       - task: scout:test:verbose
@@ -60,6 +64,7 @@ tasks:
     cmds:
       - task: sdk:go:test:race
       - task: integrations:zapobserve:test:race
+      - task: integrations:pgxobserve:test:race
       - task: server:test:race
       - task: cli:test:race
       - task: scout:test:race
@@ -71,6 +76,7 @@ tasks:
     cmds:
       - task: sdk:go:bench
       - task: integrations:zapobserve:bench
+      - task: integrations:pgxobserve:bench
       - task: server:bench
       - task: cli:bench
       - task: scout:bench
@@ -81,6 +87,7 @@ tasks:
     cmds:
       - task: sdk:go:vet
       - task: integrations:zapobserve:vet
+      - task: integrations:pgxobserve:vet
       - task: server:vet
       - task: cli:vet
       - task: scout:vet
@@ -92,6 +99,7 @@ tasks:
     cmds:
       - task: sdk:go:vulncheck
       - task: integrations:zapobserve:vulncheck
+      - task: integrations:pgxobserve:vulncheck
       - task: server:vulncheck
       - task: cli:vulncheck
       - task: scout:vulncheck
@@ -101,13 +109,14 @@ tasks:
   header:check:
     desc: Verify MIT copyright headers on all Go files using denis-tingaikin/go-header
     cmds:
-      - find server/cmd server/internal cli/cmd cli/internal sdk/go integrations/zapobserve scout symbolic examples/go/chi -name '*.go' -print0 | xargs -0 go run github.com/denis-tingaikin/go-header/cmd/go-header@{{.GOHEADER_VERSION}}
+      - find server/cmd server/internal cli/cmd cli/internal sdk/go integrations/zapobserve integrations/pgxobserve scout symbolic examples/go/chi -name '*.go' -print0 | xargs -0 go run github.com/denis-tingaikin/go-header/cmd/go-header@{{.GOHEADER_VERSION}}
 
   header:fix:
     desc: Add or update MIT copyright headers on Go files via goheader auto-fix
     cmds:
       - task: sdk:go:header:fix
       - task: integrations:zapobserve:header:fix
+      - task: integrations:pgxobserve:header:fix
       - task: server:header:fix
       - task: cli:header:fix
       - task: scout:header:fix
@@ -119,6 +128,7 @@ tasks:
     cmds:
       - task: sdk:go:lint
       - task: integrations:zapobserve:lint
+      - task: integrations:pgxobserve:lint
       - task: server:lint
       - task: cli:lint
       - task: scout:lint
@@ -140,6 +150,7 @@ tasks:
     cmds:
       - task: sdk:go:format
       - task: integrations:zapobserve:format
+      - task: integrations:pgxobserve:format
       - task: server:format
       - task: cli:format
       - task: scout:format
@@ -176,6 +187,7 @@ tasks:
     cmds:
       - task: sdk:go:format:check
       - task: integrations:zapobserve:format:check
+      - task: integrations:pgxobserve:format:check
       - task: server:format:check
       - task: cli:format:check
       - task: scout:format:check
@@ -187,6 +199,7 @@ tasks:
     cmds:
       - task: sdk:go:tidy:check
       - task: integrations:zapobserve:tidy:check
+      - task: integrations:pgxobserve:tidy:check
       - task: server:tidy:check
       - task: cli:tidy:check
       - task: scout:tidy:check
@@ -197,6 +210,7 @@ tasks:
     desc: Verify modules have no replace directives and build cleanly with GOWORK=off
     cmds:
       - task: integrations:zapobserve:check:release-order
+      - task: integrations:pgxobserve:check:release-order
       - task: server:check:release-order
       - task: cli:check:release-order
       - task: scout:check:release-order
@@ -463,6 +477,101 @@ tasks:
     dir: '{{.ZAPOBSERVE_DIR}}'
     deps:
       - integrations:zapobserve:check:no-replace
+    cmds:
+      - GOWORK=off go build ./...
+      - GOWORK=off go test -count=1 ./...
+
+  # --- pgx v5 integration (integrations/pgxobserve) tasks ---
+
+  integrations:pgxobserve:build:
+    desc: Build the pgxobserve integration module (CGO disabled, workspace off)
+    dir: '{{.PGXOBSERVE_DIR}}'
+    cmds:
+      - GOWORK=off CGO_ENABLED=0 go build ./...
+
+  integrations:pgxobserve:test:
+    desc: Run the pgxobserve integration module's unit tests
+    dir: '{{.PGXOBSERVE_DIR}}'
+    cmds:
+      - GOWORK=off go test -count=1 ./...
+
+  integrations:pgxobserve:test:verbose:
+    desc: Run the pgxobserve integration module's unit tests with verbose output
+    dir: '{{.PGXOBSERVE_DIR}}'
+    cmds:
+      - GOWORK=off go test -v -count=1 ./...
+
+  integrations:pgxobserve:test:race:
+    desc: Run the pgxobserve integration module's unit tests with the race detector
+    dir: '{{.PGXOBSERVE_DIR}}'
+    cmds:
+      - GOWORK=off go test -race -count=1 ./...
+
+  integrations:pgxobserve:bench:
+    desc: Run benchmarks in integrations/pgxobserve
+    dir: '{{.PGXOBSERVE_DIR}}'
+    cmds:
+      - GOWORK=off go test -run '^$' -bench . -benchmem ./...
+
+  integrations:pgxobserve:vet:
+    desc: Run go vet on integrations/pgxobserve
+    dir: '{{.PGXOBSERVE_DIR}}'
+    cmds:
+      - GOWORK=off go vet ./...
+
+  integrations:pgxobserve:vulncheck:
+    desc: Run govulncheck on integrations/pgxobserve
+    dir: '{{.PGXOBSERVE_DIR}}'
+    cmds:
+      - GOWORK=off go run golang.org/x/vuln/cmd/govulncheck@{{.GOVULNCHECK_VERSION}} ./...
+
+  integrations:pgxobserve:header:fix:
+    desc: Auto-fix MIT copyright headers in integrations/pgxobserve
+    dir: '{{.PGXOBSERVE_DIR}}'
+    cmds:
+      - GOWORK=off golangci-lint run --config ../../.golangci.yml --enable-only=goheader --fix ./...
+
+  integrations:pgxobserve:lint:
+    desc: Run golangci-lint on integrations/pgxobserve
+    dir: '{{.PGXOBSERVE_DIR}}'
+    cmds:
+      - GOWORK=off golangci-lint run --config ../../.golangci.yml ./...
+
+  integrations:pgxobserve:format:
+    desc: Format Go source files and tidy go.mod in integrations/pgxobserve
+    dir: '{{.PGXOBSERVE_DIR}}'
+    cmds:
+      - golangci-lint fmt --config ../../.golangci.yml
+      - GOWORK=off go mod tidy
+
+  integrations:pgxobserve:format:check:
+    desc: Verify Go source files are formatted in integrations/pgxobserve
+    dir: '{{.PGXOBSERVE_DIR}}'
+    cmds:
+      - golangci-lint fmt --config ../../.golangci.yml --diff
+
+  integrations:pgxobserve:tidy:check:
+    desc: Verify integrations/pgxobserve/go.mod and go.sum are tidy, and print its module graph
+    dir: '{{.PGXOBSERVE_DIR}}'
+    cmds:
+      - GOWORK=off go mod tidy -diff
+      - GOWORK=off go list -m all
+
+  integrations:pgxobserve:check:no-replace:
+    desc: Reject any replace directive in integrations/pgxobserve/go.mod
+    dir: '{{.PGXOBSERVE_DIR}}'
+    cmds:
+      - |
+        if grep -qE '^[[:space:]]*replace([[:space:]]|\()' go.mod; then
+          echo "ERROR: integrations/pgxobserve/go.mod must not contain replace directives (breaks go install)" >&2
+          exit 1
+        fi
+
+  integrations:pgxobserve:check:release-order:
+    desc: Verify integrations/pgxobserve builds and tests cleanly with GOWORK=off and no replace directives
+    dir: '{{.PGXOBSERVE_DIR}}'
+    deps:
+      - integrations:pgxobserve:check:no-replace
     cmds:
       - GOWORK=off go build ./...
       - GOWORK=off go test -count=1 ./...
