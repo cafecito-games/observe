@@ -9,6 +9,7 @@ vars:
   CLI_DIR: cli
   SCOUT_DIR: scout
   SYMBOLIC_DIR: symbolic
+  EXAMPLES_CHI_DIR: examples/go/chi
   IOS_DIR: ios
   IOS_DERIVED_DATA: .build/DerivedData
   TOFU_DIR: deploy/tofu
@@ -30,6 +31,7 @@ tasks:
       - task: cli:build
       - task: scout:build
       - task: symbolic:build
+      - task: examples:go:chi:build
 
   test:
     desc: Run unit tests across all Go modules
@@ -40,6 +42,7 @@ tasks:
       - task: cli:test
       - task: scout:test
       - task: symbolic:test
+      - task: examples:go:chi:test
 
   test:verbose:
     desc: Run unit tests with verbose output across all Go modules
@@ -50,6 +53,7 @@ tasks:
       - task: cli:test:verbose
       - task: scout:test:verbose
       - task: symbolic:test:verbose
+      - task: examples:go:chi:test:verbose
 
   test:race:
     desc: Run unit tests with the race detector across all Go modules
@@ -60,6 +64,7 @@ tasks:
       - task: cli:test:race
       - task: scout:test:race
       - task: symbolic:test:race
+      - task: examples:go:chi:test:race
 
   bench:
     desc: Run benchmarks across all Go modules
@@ -80,6 +85,7 @@ tasks:
       - task: cli:vet
       - task: scout:vet
       - task: symbolic:vet
+      - task: examples:go:chi:vet
 
   vulncheck:
     desc: Run govulncheck across all Go modules and fail on reachable vulnerabilities
@@ -90,11 +96,12 @@ tasks:
       - task: cli:vulncheck
       - task: scout:vulncheck
       - task: symbolic:vulncheck
+      - task: examples:go:chi:vulncheck
 
   header:check:
     desc: Verify MIT copyright headers on all Go files using denis-tingaikin/go-header
     cmds:
-      - find server/cmd server/internal cli/cmd cli/internal sdk/go integrations/zapobserve scout symbolic -name '*.go' -print0 | xargs -0 go run github.com/denis-tingaikin/go-header/cmd/go-header@{{.GOHEADER_VERSION}}
+      - find server/cmd server/internal cli/cmd cli/internal sdk/go integrations/zapobserve scout symbolic examples/go/chi -name '*.go' -print0 | xargs -0 go run github.com/denis-tingaikin/go-header/cmd/go-header@{{.GOHEADER_VERSION}}
 
   header:fix:
     desc: Add or update MIT copyright headers on Go files via goheader auto-fix
@@ -105,6 +112,7 @@ tasks:
       - task: cli:header:fix
       - task: scout:header:fix
       - task: symbolic:header:fix
+      - task: examples:go:chi:header:fix
 
   lint:
     desc: Run golangci-lint across all Go modules
@@ -115,6 +123,7 @@ tasks:
       - task: cli:lint
       - task: scout:lint
       - task: symbolic:lint
+      - task: examples:go:chi:lint
 
   lint:shell:
     desc: Run shellcheck across the repository's shell scripts
@@ -135,6 +144,7 @@ tasks:
       - task: cli:format
       - task: scout:format
       - task: symbolic:format
+      - task: examples:go:chi:format
 
   tofu:format:
     desc: Format the OpenTofu deployment modules and stacks
@@ -170,6 +180,7 @@ tasks:
       - task: cli:format:check
       - task: scout:format:check
       - task: symbolic:format:check
+      - task: examples:go:chi:format:check
 
   tidy:check:
     desc: Verify go.mod and go.sum are tidy across all Go modules
@@ -180,6 +191,7 @@ tasks:
       - task: cli:tidy:check
       - task: scout:tidy:check
       - task: symbolic:tidy:check
+      - task: examples:go:chi:tidy:check
 
   check:release-order:
     desc: Verify modules have no replace directives and build cleanly with GOWORK=off
@@ -189,6 +201,7 @@ tasks:
       - task: cli:check:release-order
       - task: scout:check:release-order
       - task: symbolic:check:release-order
+      - task: examples:go:chi:check:release-order
 
   test:release-scripts:
     desc: Run disposable-remote fixture tests for module release scripts
@@ -874,6 +887,107 @@ tasks:
       - symbolic:check:no-replace
     cmds:
       - GOWORK=off go build ./...
+      - GOWORK=off go test -count=1 ./...
+
+  # --- Chi example (examples/go/chi) tasks ---
+
+  examples:go:chi:build:
+    desc: Build the Chi example module (CGO disabled, workspace off)
+    dir: '{{.EXAMPLES_CHI_DIR}}'
+    cmds:
+      - GOWORK=off CGO_ENABLED=0 go build -o /dev/null ./...
+
+  examples:go:chi:test:
+    desc: Run the Chi example tests against the local sdk/go checkout via a temporary go.work
+    cmds:
+      - |
+        workspace=$(mktemp -d)
+        trap 'rm -rf "$workspace"' EXIT
+        repo=$PWD
+        (cd "$workspace" && go work init "$repo/{{.SDK_DIR}}" "$repo/{{.EXAMPLES_CHI_DIR}}")
+        (cd "$repo/{{.EXAMPLES_CHI_DIR}}" && GOWORK="$workspace/go.work" go test -count=1 ./...)
+
+  examples:go:chi:test:verbose:
+    desc: Run the Chi example tests with verbose output against the local sdk/go checkout
+    cmds:
+      - |
+        workspace=$(mktemp -d)
+        trap 'rm -rf "$workspace"' EXIT
+        repo=$PWD
+        (cd "$workspace" && go work init "$repo/{{.SDK_DIR}}" "$repo/{{.EXAMPLES_CHI_DIR}}")
+        (cd "$repo/{{.EXAMPLES_CHI_DIR}}" && GOWORK="$workspace/go.work" go test -v -count=1 ./...)
+
+  examples:go:chi:test:race:
+    desc: Run the Chi example tests with the race detector against the local sdk/go checkout
+    cmds:
+      - |
+        workspace=$(mktemp -d)
+        trap 'rm -rf "$workspace"' EXIT
+        repo=$PWD
+        (cd "$workspace" && go work init "$repo/{{.SDK_DIR}}" "$repo/{{.EXAMPLES_CHI_DIR}}")
+        (cd "$repo/{{.EXAMPLES_CHI_DIR}}" && GOWORK="$workspace/go.work" go test -race -count=1 ./...)
+
+  examples:go:chi:vet:
+    desc: Run go vet on the Chi example module
+    dir: '{{.EXAMPLES_CHI_DIR}}'
+    cmds:
+      - GOWORK=off go vet ./...
+
+  examples:go:chi:vulncheck:
+    desc: Run govulncheck on the Chi example module
+    dir: '{{.EXAMPLES_CHI_DIR}}'
+    cmds:
+      - GOWORK=off go run golang.org/x/vuln/cmd/govulncheck@{{.GOVULNCHECK_VERSION}} ./...
+
+  examples:go:chi:header:fix:
+    desc: Auto-fix MIT copyright headers in examples/go/chi
+    dir: '{{.EXAMPLES_CHI_DIR}}'
+    cmds:
+      - GOWORK=off golangci-lint run --config ../../../.golangci.yml --enable-only=goheader --fix ./...
+
+  examples:go:chi:lint:
+    desc: Run golangci-lint on the Chi example module
+    dir: '{{.EXAMPLES_CHI_DIR}}'
+    cmds:
+      - GOWORK=off golangci-lint run --config ../../../.golangci.yml ./...
+
+  examples:go:chi:format:
+    desc: Format Go source files and tidy go.mod in examples/go/chi
+    dir: '{{.EXAMPLES_CHI_DIR}}'
+    cmds:
+      - golangci-lint fmt --config ../../../.golangci.yml
+      - GOWORK=off go mod tidy
+
+  examples:go:chi:format:check:
+    desc: Verify Go source files are formatted in examples/go/chi
+    dir: '{{.EXAMPLES_CHI_DIR}}'
+    cmds:
+      - golangci-lint fmt --config ../../../.golangci.yml --diff
+
+  examples:go:chi:tidy:check:
+    desc: Verify examples/go/chi/go.mod and go.sum are tidy, and print its module graph
+    dir: '{{.EXAMPLES_CHI_DIR}}'
+    cmds:
+      - GOWORK=off go mod tidy -diff
+      - GOWORK=off go list -m all
+
+  examples:go:chi:check:no-replace:
+    desc: Reject any replace directive in examples/go/chi/go.mod
+    dir: '{{.EXAMPLES_CHI_DIR}}'
+    cmds:
+      - |
+        if grep -qE '^[[:space:]]*replace([[:space:]]|\()' go.mod; then
+          echo "ERROR: examples/go/chi/go.mod must not contain replace directives" >&2
+          exit 1
+        fi
+
+  examples:go:chi:check:release-order:
+    desc: Verify examples/go/chi builds and tests cleanly with GOWORK=off and no replace directives
+    dir: '{{.EXAMPLES_CHI_DIR}}'
+    deps:
+      - examples:go:chi:check:no-replace
+    cmds:
+      - GOWORK=off go build -o /dev/null ./...
       - GOWORK=off go test -count=1 ./...
 
   # --- iOS (ios/) tasks (macOS only) ---
