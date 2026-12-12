@@ -161,6 +161,7 @@ extension LogTailStore {
 
         isPaused = false
         isScrolledAwayFromLive = false
+        pausedEntryBuffer.removeAll()
         pendingBufferedEntries.removeAll()
         expandedRecordIDs.removeAll()
         nextCursor = nil

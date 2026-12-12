@@ -97,6 +97,40 @@ public enum LogVolumeHistogramBuilder: Sendable {
         now: Date = Date(),
         bucketCount: Int = defaultBucketCount
     ) -> LogVolumeSummary {
+        build(
+            items: records,
+            timestamp: \.timestamp,
+            level: \.level,
+            timeRange: timeRange,
+            now: now,
+            bucketCount: bucketCount
+        )
+    }
+
+    internal static func build(
+        entries: [LogEntry],
+        timeRange: TimeRange,
+        now: Date = Date(),
+        bucketCount: Int = defaultBucketCount
+    ) -> LogVolumeSummary {
+        build(
+            items: entries,
+            timestamp: \.record.timestamp,
+            level: \.record.level,
+            timeRange: timeRange,
+            now: now,
+            bucketCount: bucketCount
+        )
+    }
+
+    private static func build<Items: Collection>(
+        items: Items,
+        timestamp: (Items.Element) -> Date,
+        level: (Items.Element) -> LogLevel,
+        timeRange: TimeRange,
+        now: Date,
+        bucketCount: Int
+    ) -> LogVolumeSummary {
         let resolvedBucketCount = max(1, bucketCount)
         let queryParams = timeRange.queryParameters(now: now)
         let windowStart = queryParams.from
@@ -107,15 +141,15 @@ public enum LogVolumeHistogramBuilder: Sendable {
         var accumulators = Array(repeating: BucketAccumulator(), count: resolvedBucketCount)
         var inWindowCount = 0
 
-        for record in records {
-            let offset = record.timestamp.timeIntervalSince(windowStart)
+        for item in items {
+            let offset = timestamp(item).timeIntervalSince(windowStart)
             guard offset >= 0, offset <= totalSpan else {
                 continue
             }
             inWindowCount += 1
             let rawIndex = Int(floor(offset / bucketDuration))
             let bucketIndex = min(max(0, rawIndex), resolvedBucketCount - 1)
-            accumulators[bucketIndex].add(record.level)
+            accumulators[bucketIndex].add(level(item))
         }
 
         let buckets: [ObserveChartHistogramBucket] = (0..<resolvedBucketCount).map { index in
@@ -131,24 +165,29 @@ public enum LogVolumeHistogramBuilder: Sendable {
             )
         }
 
-        let recentRate = computeRecentRate(records: records, now: windowEnd)
+        let recentRate = computeRecentRate(items: items, timestamp: timestamp, now: windowEnd)
         return LogVolumeSummary(
             buckets: buckets,
             windowStart: windowStart,
             windowEnd: windowEnd,
-            totalCount: records.isEmpty ? 0 : max(inWindowCount, records.count),
+            totalCount: items.isEmpty ? 0 : max(inWindowCount, items.count),
             recentRatePerSecond: recentRate
         )
     }
 
-    private static func computeRecentRate(records: [LogRecord], now: Date) -> Double? {
-        guard !records.isEmpty else {
+    private static func computeRecentRate<Items: Collection>(
+        items: Items,
+        timestamp: (Items.Element) -> Date,
+        now: Date
+    ) -> Double? {
+        guard !items.isEmpty else {
             return nil
         }
         let recentWindowSeconds: TimeInterval = 10
         let cutoff = now.addingTimeInterval(-recentWindowSeconds)
-        let recentCount = records.count { record in
-            record.timestamp >= cutoff && record.timestamp <= now
+        let recentCount = items.count { item in
+            let itemTimestamp = timestamp(item)
+            return itemTimestamp >= cutoff && itemTimestamp <= now
         }
         guard recentCount > 0 else {
             return nil

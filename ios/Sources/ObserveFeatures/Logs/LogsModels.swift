@@ -15,27 +15,57 @@ import ObserveKit
 public struct LogEntry: Sendable, Hashable, Identifiable {
     public let id: String
     public let record: LogRecord
-    internal let arrivalSequence: UInt64
-
     /// Shared persisted identity for server-persisted records, or `nil` for ID-less live rows.
-    public var persistedID: PersistedLogRecordID? {
-        record.persistedID
-    }
+    ///
+    /// Cached once at construction so repeated merge, sort, and deduplication passes avoid
+    /// recomputing UTC calendar partition days.
+    public let persistedID: PersistedLogRecordID?
+    internal let arrivalSequence: UInt64
 
     public init(id: String, record: LogRecord, arrivalSequence: UInt64 = 0) {
         self.id = id
         self.record = record
+        self.persistedID = record.persistedID
+        self.arrivalSequence = arrivalSequence
+    }
+
+    private init(
+        id: String,
+        record: LogRecord,
+        persistedID: PersistedLogRecordID?,
+        arrivalSequence: UInt64
+    ) {
+        self.id = id
+        self.record = record
+        self.persistedID = persistedID
         self.arrivalSequence = arrivalSequence
     }
 
     internal static func make(record: LogRecord, arrivalSequence: UInt64) -> LogEntry {
-        let entryID: String
-        if let persistedID = record.persistedID {
-            entryID = persistedID.description
-        } else {
-            entryID = "live:\(arrivalSequence)"
+        let persistedID = record.persistedID
+        let entryID = persistedID?.description ?? "live:\(arrivalSequence)"
+        return LogEntry(
+            id: entryID,
+            record: record,
+            persistedID: persistedID,
+            arrivalSequence: arrivalSequence
+        )
+    }
+
+    /// Strict newest-first ordering shared across paginated, streamed, and batched merges.
+    internal static func isOrderedBefore(_ lhs: LogEntry, _ rhs: LogEntry) -> Bool {
+        if lhs.record.timestamp != rhs.record.timestamp {
+            return lhs.record.timestamp > rhs.record.timestamp
         }
-        return LogEntry(id: entryID, record: record, arrivalSequence: arrivalSequence)
+        switch (lhs.persistedID, rhs.persistedID) {
+        case (let leftID?, let rightID?) where leftID != rightID:
+            return leftID > rightID
+        default:
+            if lhs.arrivalSequence != rhs.arrivalSequence {
+                return lhs.arrivalSequence > rhs.arrivalSequence
+            }
+            return lhs.id > rhs.id
+        }
     }
 
     /// Merges incoming entries with existing entries, deduplicating persisted records by their
@@ -71,20 +101,7 @@ public struct LogEntry: Sendable, Hashable, Identifiable {
         sorted.append(contentsOf: persistedByID.values)
         sorted.append(contentsOf: idlessByEntryID.values)
 
-        sorted.sort { lhs, rhs in
-            if lhs.record.timestamp != rhs.record.timestamp {
-                return lhs.record.timestamp > rhs.record.timestamp
-            }
-            switch (lhs.persistedID, rhs.persistedID) {
-            case (let leftID?, let rightID?) where leftID != rightID:
-                return leftID > rightID
-            default:
-                if lhs.arrivalSequence != rhs.arrivalSequence {
-                    return lhs.arrivalSequence > rhs.arrivalSequence
-                }
-                return lhs.id > rhs.id
-            }
-        }
+        sorted.sort(by: isOrderedBefore)
 
         let evicted = sorted.count > clampedLimit
         if evicted {
