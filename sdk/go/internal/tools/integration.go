@@ -1,14 +1,6 @@
 // Copyright (c) 2026 Cafecito Games LLC
 // SPDX-License-Identifier: MIT
 
-// Command integrationprobe is the producer half of the SDK's black-box
-// compatibility test. It emits one correlated set of telemetry through the
-// public SDK API against a live Observe server and prints what it sent as JSON
-// on stdout, so that a verifier in another module can read the same records
-// back through the Query API.
-//
-// It is deliberately a separate process in the SDK's own module: the test it
-// serves must not link the SDK against the server's internal packages.
 package main
 
 import (
@@ -16,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"time"
@@ -24,16 +17,17 @@ import (
 	"github.com/cafecito-games/observe/sdk/go/slogobserve"
 )
 
-// probeError is the error type the probe captures, so the verifier can assert
-// on an exact exception type.
+// probeError is the error type the integration probe captures, so the verifier
+// can assert on an exact exception type.
 type probeError struct {
 	message string
 }
 
 func (e *probeError) Error() string { return e.message }
 
-// report is the probe's stdout contract with its verifier.
-type report struct {
+// integrationProbeReport is the integration subcommand's stdout contract with
+// its verifier.
+type integrationProbeReport struct {
 	TraceID         string `json:"trace_id"`
 	RootSpanID      string `json:"root_span_id"`
 	ChildSpanID     string `json:"child_span_id"`
@@ -52,14 +46,12 @@ type report struct {
 	Failed          uint64 `json:"failed"`
 }
 
-func main() {
-	if err := run(); err != nil {
-		fmt.Fprintln(os.Stderr, "integrationprobe:", err)
-		os.Exit(1)
+func runIntegrationCommand(args []string, stdout, stderr io.Writer) error {
+	help, err := parseSubcommandNoFlags("integration", args, stdout)
+	if err != nil || help {
+		return err
 	}
-}
 
-func run() error {
 	const (
 		service     = "sdk-probe"
 		serverID    = "probe-node-1"
@@ -81,7 +73,7 @@ func run() error {
 		ServerID:    serverID,
 		Environment: environment,
 		Release:     release,
-		OnError:     func(err error) { fmt.Fprintln(os.Stderr, "integrationprobe delivery failure:", err) },
+		OnError:     func(err error) { _, _ = fmt.Fprintln(stderr, "tools integration delivery failure:", err) },
 	})
 	if err != nil {
 		return err
@@ -163,7 +155,7 @@ func run() error {
 		return fmt.Errorf("producer call after Shutdown returned %v, want ErrClosed", err)
 	}
 
-	return json.NewEncoder(os.Stdout).Encode(report{
+	return json.NewEncoder(stdout).Encode(integrationProbeReport{
 		TraceID:         root.TraceID(),
 		RootSpanID:      root.SpanID(),
 		ChildSpanID:     child.SpanID(),

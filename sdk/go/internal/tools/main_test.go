@@ -1,0 +1,89 @@
+// Copyright (c) 2026 Cafecito Games LLC
+// SPDX-License-Identifier: MIT
+
+package main
+
+import (
+	"bytes"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+)
+
+func TestRootHelpListsSubcommands(t *testing.T) {
+	t.Parallel()
+
+	for _, args := range [][]string{{"--help"}, {"-h"}, {"help"}} {
+		var stdout, stderr bytes.Buffer
+		code := runToolsCLI(args, &stdout, &stderr)
+		assert.Equal(t, exitCodeOK, code, "args=%v", args)
+		assert.Empty(t, stderr.String())
+		for _, cmdName := range []string{"integration", "log", "trace", "delivery"} {
+			assert.Contains(t, stdout.String(), cmdName)
+		}
+	}
+}
+
+func TestSubcommandHelp(t *testing.T) {
+	t.Parallel()
+
+	for _, cmdName := range []string{"integration", "log", "trace", "delivery"} {
+		for _, args := range [][]string{{cmdName, "--help"}, {"help", cmdName}} {
+			var stdout, stderr bytes.Buffer
+			code := runToolsCLI(args, &stdout, &stderr)
+			assert.Equal(t, exitCodeOK, code, "args=%v", args)
+			assert.Empty(t, stderr.String())
+			assert.Contains(t, stdout.String(), "Usage: tools "+cmdName)
+		}
+	}
+}
+
+func TestUsageErrors(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name    string
+		args    []string
+		wantErr string
+	}{
+		{name: "missing subcommand", args: nil, wantErr: "Usage: tools"},
+		{name: "unknown subcommand", args: []string{"nope"}, wantErr: `unknown command "nope"`},
+		{name: "unknown help subcommand", args: []string{"help", "nope"}, wantErr: `unknown command "nope"`},
+		{name: "unknown root flag", args: []string{"--bogus"}, wantErr: "flag provided but not defined"},
+		{name: "unknown subcommand flag", args: []string{"log", "--bogus"}, wantErr: "flag provided but not defined"},
+		{name: "unexpected positional arg", args: []string{"trace", "extra"}, wantErr: "unexpected arguments"},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			var stdout, stderr bytes.Buffer
+			code := runToolsCLI(tc.args, &stdout, &stderr)
+			assert.Equal(t, exitCodeUsage, code)
+			assert.Empty(t, stdout.String())
+			assert.Contains(t, stderr.String(), tc.wantErr)
+		})
+	}
+}
+
+func TestMissingEnvConfigReturnsFailure(t *testing.T) {
+	t.Setenv("OBSERVE_LOG_PROBE_CONFIG", "")
+	t.Setenv("OBSERVE_TRACE_PROBE_CONFIG", "")
+	t.Setenv("OBSERVE_DELIVERY_PROBE_CONFIG", "")
+
+	for _, tc := range []struct {
+		cmd     string
+		wantErr string
+	}{
+		{cmd: "log", wantErr: "OBSERVE_LOG_PROBE_CONFIG is required"},
+		{cmd: "trace", wantErr: "OBSERVE_TRACE_PROBE_CONFIG is required"},
+		{cmd: "delivery", wantErr: "OBSERVE_DELIVERY_PROBE_CONFIG is required"},
+	} {
+		var stdout, stderr bytes.Buffer
+		code := runToolsCLI([]string{tc.cmd}, &stdout, &stderr)
+		assert.Equal(t, exitCodeFailure, code, "cmd=%s", tc.cmd)
+		assert.Empty(t, stdout.String())
+		assert.Contains(t, stderr.String(), tc.wantErr)
+	}
+}

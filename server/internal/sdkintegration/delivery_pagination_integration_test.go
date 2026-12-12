@@ -109,7 +109,7 @@ func TestGoSDKDeliveryRetryAndRecoveryEndToEnd(t *testing.T) {
 	})
 
 	var report deliveryRetryReport
-	require.NoError(t, json.Unmarshal(stdout, &report), "deliveryprobe retry output: %s", string(stdout))
+	require.NoError(t, json.Unmarshal(stdout, &report), "sdk tools delivery retry output: %s", string(stdout))
 	assert.Equal(t, uint64(2), report.InternalRetryDelivered)
 	assert.Equal(t, uint64(0), report.InternalRetryFailed)
 	assert.Equal(t, uint64(1), report.ExhaustedFailed)
@@ -373,7 +373,7 @@ func runDeliveryProbe(t *testing.T, probeCfg deliveryProbeConfig) []byte {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
 
-	command := exec.CommandContext(ctx, "go", "run", "./internal/deliveryprobe")
+	command := exec.CommandContext(ctx, "go", "run", "./internal/tools", "delivery")
 	command.Dir = sdkDir
 	command.Env = append(os.Environ(),
 		"GOWORK=off",
@@ -387,7 +387,7 @@ func runDeliveryProbe(t *testing.T, probeCfg deliveryProbeConfig) []byte {
 	if errors.As(err, &exitErr) {
 		stderr = exitErr.Stderr
 	}
-	require.NoError(t, err, "deliveryprobe (%s) failed:\nstdout: %s\nstderr: %s", probeCfg.Mode, stdout, stderr)
+	require.NoError(t, err, "sdk tools delivery (%s) failed:\nstdout: %s\nstderr: %s", probeCfg.Mode, stdout, stderr)
 	return stdout
 }
 

@@ -9,7 +9,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"flag"
 	"fmt"
 	"io"
 	"math"
@@ -22,6 +21,8 @@ import (
 	"strings"
 	"text/tabwriter"
 	"time"
+
+	"github.com/spf13/cobra"
 )
 
 const (
@@ -31,7 +32,7 @@ const (
 	fixturesLinePrefix  = "OBSERVE_BENCH_FIXTURES="
 )
 
-type runOptions struct {
+type storageBenchOptions struct {
 	profile      string
 	count        int
 	benchtime    string
@@ -121,30 +122,32 @@ type parsedBenchLine struct {
 	run   benchmarkRun
 }
 
-func main() {
-	opts := parseFlags()
-	if err := execute(opts, os.Stdout, os.Stderr); err != nil {
-		fmt.Fprintf(os.Stderr, "storagebench: %v\n", err)
-		os.Exit(1)
+func newStorageBenchCommand(stdout, stderr io.Writer) *cobra.Command {
+	var opts storageBenchOptions
+
+	cmd := &cobra.Command{
+		Use:   "storage-bench",
+		Short: "Run deterministic storage and ingestion benchmarks with repeatability summaries",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			return executeStorageBench(cmd.Context(), opts, stdout, stderr)
+		},
 	}
+
+	cmd.Flags().StringVar(&opts.profile, "profile", "smoke", "Benchmark profile: smoke or full")
+	cmd.Flags().IntVar(&opts.count, "count", 0, "Repeat count for repeatability statistics (default: 5 for smoke, 3 for full)")
+	cmd.Flags().StringVar(&opts.benchtime, "benchtime", "", "Go -benchtime duration or iteration count (default: 300ms for smoke, 1s for full)")
+	cmd.Flags().IntVar(&opts.warmup, "warmup", -1, "Warmup iterations before timing (-1 uses profile default)")
+	cmd.Flags().StringVar(&opts.benchPattern, "bench", defaultBenchPattern, "Regular expression passed to go test -bench")
+	cmd.Flags().StringVar(&opts.timeout, "timeout", "", "Go test timeout (default: 15m for smoke, 45m for full)")
+	cmd.Flags().StringVar(&opts.outPath, "out", "", "Path to write machine-readable JSON benchmark report")
+	cmd.Flags().StringVar(&opts.rawOutPath, "raw-out", "", "Optional path to save raw go test benchmark output (benchstat compatible)")
+	cmd.Flags().StringVar(&opts.serverDir, "server-dir", ".", "Path to the server Go module directory")
+
+	return cmd
 }
 
-func parseFlags() runOptions {
-	var opts runOptions
-	flag.StringVar(&opts.profile, "profile", "smoke", "Benchmark profile: smoke or full")
-	flag.IntVar(&opts.count, "count", 0, "Repeat count for repeatability statistics (default: 5 for smoke, 3 for full)")
-	flag.StringVar(&opts.benchtime, "benchtime", "", "Go -benchtime duration or iteration count (default: 300ms for smoke, 1s for full)")
-	flag.IntVar(&opts.warmup, "warmup", -1, "Warmup iterations before timing (-1 uses profile default)")
-	flag.StringVar(&opts.benchPattern, "bench", defaultBenchPattern, "Regular expression passed to go test -bench")
-	flag.StringVar(&opts.timeout, "timeout", "", "Go test timeout (default: 15m for smoke, 45m for full)")
-	flag.StringVar(&opts.outPath, "out", "", "Path to write machine-readable JSON benchmark report")
-	flag.StringVar(&opts.rawOutPath, "raw-out", "", "Optional path to save raw go test benchmark output (benchstat compatible)")
-	flag.StringVar(&opts.serverDir, "server-dir", ".", "Path to the server Go module directory")
-	flag.Parse()
-	return opts
-}
-
-func resolveDefaults(opts runOptions) (runOptions, error) {
+func resolveDefaults(opts storageBenchOptions) (storageBenchOptions, error) {
 	opts.profile = strings.TrimSpace(strings.ToLower(opts.profile))
 	switch opts.profile {
 	case "smoke":
@@ -206,7 +209,10 @@ func resolveServerDir(requested string) (string, error) {
 	return "", fmt.Errorf("could not locate server module directory from %q", requested)
 }
 
-func execute(rawOpts runOptions, stdout, stderr io.Writer) error {
+func executeStorageBench(baseCtx context.Context, rawOpts storageBenchOptions, stdout, stderr io.Writer) error {
+	if baseCtx == nil {
+		baseCtx = context.Background()
+	}
 	opts, err := resolveDefaults(rawOpts)
 	if err != nil {
 		return err
@@ -216,7 +222,7 @@ func execute(rawOpts runOptions, stdout, stderr io.Writer) error {
 	if err != nil {
 		return fmt.Errorf("parse --timeout %q: %w", opts.timeout, err)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), timeoutDur+time.Minute)
+	ctx, cancel := context.WithTimeout(baseCtx, timeoutDur+time.Minute)
 	defer cancel()
 
 	fixturesJSON, err := collectFixturesSpec(ctx, opts)
@@ -302,7 +308,7 @@ func execute(rawOpts runOptions, stdout, stderr io.Writer) error {
 	return nil
 }
 
-func collectFixturesSpec(ctx context.Context, opts runOptions) (json.RawMessage, error) {
+func collectFixturesSpec(ctx context.Context, opts storageBenchOptions) (json.RawMessage, error) {
 	cmd := exec.CommandContext(
 		ctx,
 		"go", "test",

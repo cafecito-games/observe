@@ -1,8 +1,6 @@
 // Copyright (c) 2026 Cafecito Games LLC
 // SPDX-License-Identifier: MIT
 
-// Command logprobe exercises sdk/go/client's log predicate, SSE tail, and
-// contextual log facet APIs against a live Observe server with GOWORK=off.
 package main
 
 import (
@@ -10,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"slices"
@@ -19,7 +18,7 @@ import (
 	"github.com/cafecito-games/observe/sdk/go/client"
 )
 
-type probeConfig struct {
+type logProbeConfig struct {
 	QueryURL            string    `json:"query_url"`
 	RowBudgetQueryURL   string    `json:"row_budget_query_url"`
 	CardBudgetQueryURL  string    `json:"card_budget_query_url"`
@@ -33,19 +32,17 @@ type probeConfig struct {
 	To                  time.Time `json:"to"`
 }
 
-func main() {
-	if err := run(); err != nil {
-		fmt.Fprintf(os.Stderr, "logprobe failed: %v\n", err)
-		os.Exit(1)
+func runLogCommand(args []string, stdout, _ io.Writer) error {
+	help, err := parseSubcommandNoFlags("log", args, stdout)
+	if err != nil || help {
+		return err
 	}
-}
 
-func run() error {
 	rawConfig := os.Getenv("OBSERVE_LOG_PROBE_CONFIG")
 	if rawConfig == "" {
 		return errors.New("OBSERVE_LOG_PROBE_CONFIG is required")
 	}
-	var cfg probeConfig
+	var cfg logProbeConfig
 	if err := json.Unmarshal([]byte(rawConfig), &cfg); err != nil {
 		return fmt.Errorf("decode probe config: %w", err)
 	}
@@ -55,35 +52,35 @@ func run() error {
 
 	api := client.New(cfg.QueryURL, cfg.QueryToken)
 
-	if err := checkBackwardCompatibleExact(ctx, api, cfg); err != nil {
+	if err := checkLogBackwardCompatibleExact(ctx, api, cfg); err != nil {
 		return fmt.Errorf("backward-compatible exact queries: %w", err)
 	}
-	if err := checkWildcardsAndEscapes(ctx, api, cfg); err != nil {
+	if err := checkLogWildcardsAndEscapes(ctx, api, cfg); err != nil {
 		return fmt.Errorf("wildcards and escapes: %w", err)
 	}
-	if err := checkNotAndExistsPredicates(ctx, api, cfg); err != nil {
+	if err := checkLogNotAndExistsPredicates(ctx, api, cfg); err != nil {
 		return fmt.Errorf("not and exists predicates: %w", err)
 	}
-	if err := checkMalformedAndAuthErrors(ctx, api, cfg); err != nil {
+	if err := checkLogMalformedAndAuthErrors(ctx, api, cfg); err != nil {
 		return fmt.Errorf("malformed and auth errors: %w", err)
 	}
-	if err := checkKeysetPaginationUnderPostFiltering(ctx, api, cfg); err != nil {
+	if err := checkLogKeysetPaginationUnderPostFiltering(ctx, api, cfg); err != nil {
 		return fmt.Errorf("keyset pagination under post-filtering: %w", err)
 	}
-	if err := checkHistoryAndSSEParity(ctx, api, cfg); err != nil {
+	if err := checkLogHistoryAndSSEParity(ctx, api, cfg); err != nil {
 		return fmt.Errorf("history vs SSE parity: %w", err)
 	}
-	if err := checkContextualLogFacets(ctx, api, cfg); err != nil {
+	if err := checkLogContextualFacets(ctx, api, cfg); err != nil {
 		return fmt.Errorf("contextual log facets: %w", err)
 	}
-	if err := checkFacetBudgetsAndCancellation(ctx, cfg); err != nil {
+	if err := checkLogFacetBudgetsAndCancellation(ctx, cfg); err != nil {
 		return fmt.Errorf("facet budgets and cancellation: %w", err)
 	}
 
 	return nil
 }
 
-func checkBackwardCompatibleExact(ctx context.Context, api *client.Client, cfg probeConfig) error {
+func checkLogBackwardCompatibleExact(ctx context.Context, api *client.Client, cfg logProbeConfig) error {
 	page, err := api.QueryLogs(ctx, client.LogQuery{
 		Project:     cfg.ProjectSlug,
 		From:        cfg.From,
@@ -105,7 +102,7 @@ func checkBackwardCompatibleExact(ctx context.Context, api *client.Client, cfg p
 	return nil
 }
 
-func checkWildcardsAndEscapes(ctx context.Context, api *client.Client, cfg probeConfig) error {
+func checkLogWildcardsAndEscapes(ctx context.Context, api *client.Client, cfg logProbeConfig) error {
 	// Full-value wildcard: uzir-* matches uzir-api and uzir-world, not my-uzir-api or billing-api.
 	wildcardPage, err := api.QueryLogs(ctx, client.LogQuery{
 		Project: cfg.ProjectSlug,
@@ -195,7 +192,7 @@ func checkWildcardsAndEscapes(ctx context.Context, api *client.Client, cfg probe
 	return nil
 }
 
-func checkNotAndExistsPredicates(ctx context.Context, api *client.Client, cfg probeConfig) error {
+func checkLogNotAndExistsPredicates(ctx context.Context, api *client.Client, cfg logProbeConfig) error {
 	// Combine promoted wildcard match, promoted not_match, attribute not_match, and attribute exists.
 	page, err := api.QueryLogs(ctx, client.LogQuery{
 		Project: cfg.ProjectSlug,
@@ -238,7 +235,7 @@ func checkNotAndExistsPredicates(ctx context.Context, api *client.Client, cfg pr
 	return nil
 }
 
-func checkMalformedAndAuthErrors(ctx context.Context, api *client.Client, cfg probeConfig) error {
+func checkLogMalformedAndAuthErrors(ctx context.Context, api *client.Client, cfg logProbeConfig) error {
 	// Malformed glob patterns return 400 from QueryLogs, TailLogs, and QueryLogFacets.
 	for _, badPattern := range []string{`bad\`, `\x`} {
 		_, err := api.QueryLogs(ctx, client.LogQuery{
@@ -312,7 +309,7 @@ func checkMalformedAndAuthErrors(ctx context.Context, api *client.Client, cfg pr
 	return nil
 }
 
-func checkKeysetPaginationUnderPostFiltering(ctx context.Context, api *client.Client, cfg probeConfig) error {
+func checkLogKeysetPaginationUnderPostFiltering(ctx context.Context, api *client.Client, cfg logProbeConfig) error {
 	// 5 matching pagination logs interleaved with 5 non-matching logs.
 	// Requesting limit=2 must yield pages of 2, 2, 1 with no skips or duplicates.
 	var collectedBodies []string
@@ -361,7 +358,7 @@ func checkKeysetPaginationUnderPostFiltering(ctx context.Context, api *client.Cl
 	return nil
 }
 
-func checkHistoryAndSSEParity(ctx context.Context, api *client.Client, cfg probeConfig) error {
+func checkLogHistoryAndSSEParity(ctx context.Context, api *client.Client, cfg logProbeConfig) error {
 	parityQuery := client.LogQuery{
 		Project: cfg.ProjectSlug,
 		Predicates: []client.LogPredicate{
@@ -442,7 +439,7 @@ func checkHistoryAndSSEParity(ctx context.Context, api *client.Client, cfg probe
 	return nil
 }
 
-func checkContextualLogFacets(ctx context.Context, api *client.Client, cfg probeConfig) error {
+func checkLogContextualFacets(ctx context.Context, api *client.Client, cfg logProbeConfig) error {
 	broad, err := api.QueryLogFacets(ctx, client.LogFacetQuery{
 		Project: cfg.ProjectSlug,
 		From:    cfg.From,
@@ -504,7 +501,7 @@ func checkContextualLogFacets(ctx context.Context, api *client.Client, cfg probe
 	return nil
 }
 
-func checkFacetBudgetsAndCancellation(ctx context.Context, cfg probeConfig) error {
+func checkLogFacetBudgetsAndCancellation(ctx context.Context, cfg logProbeConfig) error {
 	rowBudgetClient := client.New(cfg.RowBudgetQueryURL, cfg.QueryToken)
 	_, err := rowBudgetClient.QueryLogFacets(ctx, client.LogFacetQuery{
 		Project: cfg.ProjectSlug,

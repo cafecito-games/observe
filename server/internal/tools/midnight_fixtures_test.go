@@ -26,7 +26,7 @@ func TestMidnightLogContractFixturesMatchLiveServer(t *testing.T) {
 
 	_, thisFile, _, ok := runtime.Caller(0)
 	require.True(t, ok, "resolve test file path")
-	repoRoot := filepath.Dir(filepath.Dir(filepath.Dir(filepath.Dir(filepath.Dir(thisFile)))))
+	repoRoot := filepath.Dir(filepath.Dir(filepath.Dir(filepath.Dir(thisFile))))
 	committedDir := filepath.Join(repoRoot, "ios", "Sources", "ObserveTestKit", "Fixtures", "populated")
 
 	for _, name := range []string{
@@ -39,7 +39,7 @@ func TestMidnightLogContractFixturesMatchLiveServer(t *testing.T) {
 		committed, err := os.ReadFile(filepath.Join(committedDir, name))
 		require.NoError(t, err, "read committed %s", name)
 		assert.Equal(t, string(committed), string(generated),
-			"fixture %s drifted from live observe-server output; refresh with `go run ./internal/tools/captureiosfixtures --only-midnight --out ../ios/Sources/ObserveTestKit/Fixtures`",
+			"fixture %s drifted from live observe-server output; refresh with `go run ./internal/tools capture-ios-fixtures --only-midnight --out ../ios/Sources/ObserveTestKit/Fixtures`",
 			name)
 	}
 }

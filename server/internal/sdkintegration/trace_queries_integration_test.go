@@ -233,7 +233,7 @@ func TestGoSDKTraceSummariesAndFacetsEndToEnd(t *testing.T) {
 		}
 	})
 
-	t.Run("sdk client traceprobe", func(t *testing.T) {
+	t.Run("sdk client trace probe", func(t *testing.T) {
 		runTraceProbe(t, traceProbeConfig{
 			QueryURL:            "http://" + mainSrv.QueryAddr(),
 			EmptyQueryURL:       "http://" + emptySrv.QueryAddr(),
@@ -265,7 +265,7 @@ func runTraceProbe(t *testing.T, probeCfg traceProbeConfig) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
 
-	command := exec.CommandContext(ctx, "go", "run", "./internal/traceprobe")
+	command := exec.CommandContext(ctx, "go", "run", "./internal/tools", "trace")
 	command.Dir = sdkDir
 	command.Env = append(os.Environ(),
 		"GOWORK=off",
@@ -279,5 +279,5 @@ func runTraceProbe(t *testing.T, probeCfg traceProbeConfig) {
 	if errors.As(err, &exitErr) {
 		stderr = exitErr.Stderr
 	}
-	require.NoError(t, err, "traceprobe failed:\nstdout: %s\nstderr: %s", stdout, stderr)
+	require.NoError(t, err, "sdk tools trace failed:\nstdout: %s\nstderr: %s", stdout, stderr)
 }

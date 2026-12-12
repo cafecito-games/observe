@@ -1,8 +1,6 @@
 // Copyright (c) 2026 Cafecito Games LLC
 // SPDX-License-Identifier: MIT
 
-// Command traceprobe exercises sdk/go/client's aggregated trace summary and
-// contextual trace facet APIs against live Observe servers with GOWORK=off.
 package main
 
 import (
@@ -10,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"slices"
@@ -35,14 +34,12 @@ type traceProbeConfig struct {
 	To                  time.Time `json:"to"`
 }
 
-func main() {
-	if err := run(); err != nil {
-		fmt.Fprintf(os.Stderr, "traceprobe failed: %v\n", err)
-		os.Exit(1)
+func runTraceCommand(args []string, stdout, _ io.Writer) error {
+	help, err := parseSubcommandNoFlags("trace", args, stdout)
+	if err != nil || help {
+		return err
 	}
-}
 
-func run() error {
 	rawConfig := os.Getenv("OBSERVE_TRACE_PROBE_CONFIG")
 	if rawConfig == "" {
 		return errors.New("OBSERVE_TRACE_PROBE_CONFIG is required")
@@ -57,34 +54,34 @@ func run() error {
 
 	api := client.New(cfg.QueryURL, cfg.QueryToken)
 
-	if err := checkPopulatedAndCrossPartition(ctx, api, cfg); err != nil {
+	if err := checkTracePopulatedAndCrossPartition(ctx, api, cfg); err != nil {
 		return fmt.Errorf("populated and cross-partition: %w", err)
 	}
-	if err := checkPagination(ctx, api, cfg); err != nil {
+	if err := checkTracePagination(ctx, api, cfg); err != nil {
 		return fmt.Errorf("pagination: %w", err)
 	}
-	if err := checkFilters(ctx, api, cfg); err != nil {
+	if err := checkTraceFilters(ctx, api, cfg); err != nil {
 		return fmt.Errorf("filters: %w", err)
 	}
-	if err := checkFacetsAndTruncation(ctx, api, cfg); err != nil {
+	if err := checkTraceFacetsAndTruncation(ctx, api, cfg); err != nil {
 		return fmt.Errorf("facets and truncation: %w", err)
 	}
-	if err := checkEmptyResponses(ctx, api, cfg); err != nil {
+	if err := checkTraceEmptyResponses(ctx, api, cfg); err != nil {
 		return fmt.Errorf("empty responses: %w", err)
 	}
-	if err := checkAuthAndMalformed(ctx, api, cfg); err != nil {
+	if err := checkTraceAuthAndMalformed(ctx, api, cfg); err != nil {
 		return fmt.Errorf("auth and malformed: %w", err)
 	}
-	if err := checkBudgetsAndCancellation(ctx, cfg); err != nil {
+	if err := checkTraceBudgetsAndCancellation(ctx, cfg); err != nil {
 		return fmt.Errorf("budgets and cancellation: %w", err)
 	}
-	if err := checkExistingTransactionsAndGetTraceCompatibility(ctx, api, cfg); err != nil {
+	if err := checkTraceExistingTransactionsAndGetTraceCompatibility(ctx, api, cfg); err != nil {
 		return fmt.Errorf("existing compatibility: %w", err)
 	}
 	return nil
 }
 
-func checkPopulatedAndCrossPartition(ctx context.Context, api *client.Client, cfg traceProbeConfig) error {
+func checkTracePopulatedAndCrossPartition(ctx context.Context, api *client.Client, cfg traceProbeConfig) error {
 	page, err := api.QueryTraceSummaries(ctx, client.TraceSummaryQuery{
 		Project: cfg.ProjectSlug,
 		From:    cfg.From,
@@ -124,7 +121,7 @@ func checkPopulatedAndCrossPartition(ctx context.Context, api *client.Client, cf
 	return nil
 }
 
-func checkPagination(ctx context.Context, api *client.Client, cfg traceProbeConfig) error {
+func checkTracePagination(ctx context.Context, api *client.Client, cfg traceProbeConfig) error {
 	var collected []string
 	var cursor string
 	for pageNum := 1; pageNum <= 5; pageNum++ {
@@ -161,7 +158,7 @@ func checkPagination(ctx context.Context, api *client.Client, cfg traceProbeConf
 	return nil
 }
 
-func checkFilters(ctx context.Context, api *client.Client, cfg traceProbeConfig) error {
+func checkTraceFilters(ctx context.Context, api *client.Client, cfg traceProbeConfig) error {
 	// Repeated service OR filter + errors_only + tag + duration bounds.
 	page, err := api.QueryTraceSummaries(ctx, client.TraceSummaryQuery{
 		Project:       cfg.ProjectSlug,
@@ -190,7 +187,7 @@ func checkFilters(ctx context.Context, api *client.Client, cfg traceProbeConfig)
 	return nil
 }
 
-func checkFacetsAndTruncation(ctx context.Context, api *client.Client, cfg traceProbeConfig) error {
+func checkTraceFacetsAndTruncation(ctx context.Context, api *client.Client, cfg traceProbeConfig) error {
 	facets, err := api.QueryTraceFacets(ctx, client.TraceFacetQuery{
 		Project:    cfg.ProjectSlug,
 		From:       cfg.From,
@@ -220,7 +217,7 @@ func checkFacetsAndTruncation(ctx context.Context, api *client.Client, cfg trace
 	return nil
 }
 
-func checkEmptyResponses(ctx context.Context, api *client.Client, cfg traceProbeConfig) error {
+func checkTraceEmptyResponses(ctx context.Context, api *client.Client, cfg traceProbeConfig) error {
 	filteredPage, err := api.QueryTraceSummaries(ctx, client.TraceSummaryQuery{
 		Project: cfg.ProjectSlug,
 		From:    cfg.From,
@@ -259,7 +256,7 @@ func checkEmptyResponses(ctx context.Context, api *client.Client, cfg traceProbe
 	return nil
 }
 
-func checkAuthAndMalformed(ctx context.Context, api *client.Client, cfg traceProbeConfig) error {
+func checkTraceAuthAndMalformed(ctx context.Context, api *client.Client, cfg traceProbeConfig) error {
 	// 401 unauthorized.
 	unauth := client.New(cfg.QueryURL, "wrong-token")
 	for _, call := range []func() error{
@@ -320,7 +317,7 @@ func checkAuthAndMalformed(ctx context.Context, api *client.Client, cfg tracePro
 	return nil
 }
 
-func checkBudgetsAndCancellation(ctx context.Context, cfg traceProbeConfig) error {
+func checkTraceBudgetsAndCancellation(ctx context.Context, cfg traceProbeConfig) error {
 	rowBudgetAPI := client.New(cfg.RowBudgetQueryURL, cfg.QueryToken)
 	var apiErr *client.APIError
 	if _, err := rowBudgetAPI.QueryTraceSummaries(ctx, client.TraceSummaryQuery{From: cfg.From, To: cfg.To}); !errors.As(err, &apiErr) || apiErr.StatusCode != http.StatusBadRequest {
@@ -342,7 +339,7 @@ func checkBudgetsAndCancellation(ctx context.Context, cfg traceProbeConfig) erro
 	return nil
 }
 
-func checkExistingTransactionsAndGetTraceCompatibility(ctx context.Context, api *client.Client, cfg traceProbeConfig) error {
+func checkTraceExistingTransactionsAndGetTraceCompatibility(ctx context.Context, api *client.Client, cfg traceProbeConfig) error {
 	transactions, err := api.QueryTransactions(ctx, client.TransactionQuery{
 		Project: cfg.ProjectSlug,
 		From:    cfg.From,
