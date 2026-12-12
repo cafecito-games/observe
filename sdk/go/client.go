@@ -67,19 +67,15 @@ type Client struct {
 	transport *transport.Transport
 
 	counters counters
+	queue    recordQueue
 
 	mu                    sync.Mutex
-	pending               []queuedRecord
-	inFlight              int
-	nextSequence          uint64
 	completed             uint64
 	failures              []failureRange
 	droppedFails          uint64
 	evictedFailureLowest  uint64
 	evictedFailureHighest uint64
 	evictedFailedRecords  uint64
-	closing               bool
-	flushPending          bool
 	progress              chan struct{}
 
 	wake         chan struct{}
@@ -88,11 +84,6 @@ type Client struct {
 	workerDone   chan struct{}
 	workerCtx    context.Context
 	workerCancel context.CancelFunc
-}
-
-type queuedRecord struct {
-	sequence uint64
-	record   wire.Record
 }
 
 // failureRange records a permanently failed batch so that any Flush whose
@@ -124,7 +115,7 @@ func New(config Config) (*Client, error) {
 
 	client := &Client{
 		config:       resolved,
-		pending:      make([]queuedRecord, 0, min(resolved.batchSize, resolved.queueSize)),
+		queue:        newRecordQueue(resolved.queueSize, resolved.batchSize),
 		progress:     make(chan struct{}),
 		wake:         make(chan struct{}, 1),
 		stop:         make(chan struct{}),
@@ -195,25 +186,13 @@ func (c *Client) now() time.Time {
 // enqueue validates nothing: callers validate first. It assigns the record's
 // sequence and appends it to the bounded queue, or reports why it could not.
 func (c *Client) enqueue(record wire.Record) error {
-	c.mu.Lock()
-	if c.closing {
-		c.mu.Unlock()
-		return ErrClosed
+	readyForBatch, err := c.queue.enqueue(record)
+	if err != nil {
+		if errors.Is(err, ErrQueueFull) {
+			c.counters.queueFull.Add(1)
+		}
+		return err
 	}
-	// QueueSize bounds every accepted record that is not yet terminal, so a
-	// batch the worker is still delivering continues to occupy its share. The
-	// alternative frees capacity the moment delivery starts, which lets the
-	// number of accepted, undelivered records exceed the configured bound.
-	if len(c.pending)+c.inFlight >= c.config.queueSize {
-		c.mu.Unlock()
-		c.counters.queueFull.Add(1)
-		return ErrQueueFull
-	}
-
-	c.nextSequence++
-	c.pending = append(c.pending, queuedRecord{sequence: c.nextSequence, record: record})
-	readyForBatch := len(c.pending) >= c.config.batchSize
-	c.mu.Unlock()
 
 	c.counters.enqueued.Add(1)
 	if readyForBatch {
@@ -242,7 +221,7 @@ func (c *Client) run() {
 	for {
 		select {
 		case <-c.wake:
-			c.drain(c.flushRequested())
+			c.drain(c.queue.flushRequested())
 		case <-ticker.C:
 			c.drain(true)
 		case <-c.stop:
@@ -252,37 +231,15 @@ func (c *Client) run() {
 	}
 }
 
-func (c *Client) flushRequested() bool {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.flushPending
-}
-
 // drain delivers queued records. When drainAll is false it stops as soon as
 // fewer than BatchSize records remain, leaving the partial batch for the next
 // interval tick.
 func (c *Client) drain(drainAll bool) {
 	for {
-		c.mu.Lock()
-		if !drainAll && len(c.pending) < c.config.batchSize {
-			c.mu.Unlock()
+		batch := c.queue.dequeue(drainAll)
+		if len(batch) == 0 {
 			return
 		}
-		if len(c.pending) == 0 {
-			c.flushPending = false
-			c.mu.Unlock()
-			return
-		}
-
-		size := min(len(c.pending), c.config.batchSize)
-		batch := make([]queuedRecord, size)
-		copy(batch, c.pending[:size])
-		remaining := copy(c.pending, c.pending[size:])
-		clear(c.pending[remaining:])
-		c.pending = c.pending[:remaining]
-		c.inFlight += size
-		c.mu.Unlock()
-
 		c.deliver(batch)
 	}
 }
@@ -320,8 +277,9 @@ func (c *Client) deliver(batch []queuedRecord) {
 // markTerminal releases the batch's queue capacity, advances the completion
 // watermark, and records a failure for the range the batch covered.
 func (c *Client) markTerminal(size int, lowest, highest uint64, failure error) {
+	c.queue.release(size)
+
 	c.mu.Lock()
-	c.inFlight -= size
 	if highest > c.completed {
 		c.completed = highest
 	}
@@ -379,11 +337,7 @@ func (c *Client) Flush(ctx context.Context) error {
 	if c.isNoop() {
 		return nil
 	}
-	c.mu.Lock()
-	watermark := c.nextSequence
-	c.flushPending = true
-	c.mu.Unlock()
-
+	watermark := c.queue.requestFlush()
 	c.signalWake()
 	return c.waitFor(ctx, watermark)
 }
@@ -441,12 +395,7 @@ func (c *Client) Shutdown(ctx context.Context) error {
 	if c.isNoop() {
 		return nil
 	}
-	c.mu.Lock()
-	c.closing = true
-	c.flushPending = true
-	watermark := c.nextSequence
-	c.mu.Unlock()
-
+	watermark := c.queue.close()
 	c.signalWake()
 	if err := c.waitFor(ctx, watermark); err != nil {
 		if ctx.Err() != nil {
