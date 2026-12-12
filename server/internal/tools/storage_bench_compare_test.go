@@ -303,4 +303,21 @@ func TestExecuteCompareWarnOnlyVsEnforceAndCommittedBaseline(t *testing.T) {
 		"storage-bench", "compare", "--baseline", baseFile, "--candidate", fullFile, "--enforce",
 	}, &bytes.Buffer{}, &mismatchStderr))
 	assert.Contains(t, mismatchStderr.String(), "mismatched workloads")
+
+	// Resource regressions above warn_threshold_pct must not be suppressed by
+	// the timing noise multiplier even when candidate B/op CV is elevated.
+	noisyBytesCand := makeSyntheticReport("smoke", env, []benchmarkEntry{
+		makeBenchEntry("BenchmarkRegress", 10_000_000, 1.0, 125_000, 1_000, 1.0),
+	})
+	noisyBytesCand.Benchmarks[0].Summary.BytesPerOp.CVPercent = 15.0
+	noisyBytesFile := filepath.Join(tempDir, "noisy-bytes.json")
+	noisyBytesRaw, err := json.Marshal(noisyBytesCand)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(noisyBytesFile, noisyBytesRaw, 0o644))
+
+	var noisyBytesStderr bytes.Buffer
+	assert.Equal(t, 1, runToolsCLI(context.Background(), []string{
+		"storage-bench", "compare", "--baseline", baseFile, "--candidate", noisyBytesFile, "--enforce",
+	}, &bytes.Buffer{}, &noisyBytesStderr))
+	assert.Contains(t, noisyBytesStderr.String(), "detected 1 benchmark regression")
 }

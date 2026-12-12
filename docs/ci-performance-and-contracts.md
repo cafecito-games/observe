@@ -38,7 +38,7 @@ When a check fails, the wrapper:
 1. Streams full command output without hiding logs, then prints a high-visibility failure banner to `stderr`.
 2. Extracts the exact failing leaf test(s) and package(s) (`--- FAIL: <Test>/<Subtest>` for Go tests, filtering out redundant parent test names when a child subtest failed; `Test "..." failed` / `Test Case '...' failed` for Swift Testing / XCTest).
 3. Synthesizes exact, copy-pasteable local reproduction commands:
-   - Targeted single-test Go command (including module directory, required environment variables, regex-escaped `-run '^Parent$/^Subtest$'`, and normalized package path).
+   - Targeted top-level Go test command (including module directory, required environment variables, `-race` when the suite uses the race detector, regex-escaped `-run '^TestFunction$'`, and normalized package path so stateful sibling subtests and slash-containing subtest names always reproduce faithfully).
    - Full Taskfile reproduction command (e.g., `task contracts:go`, `task sdk:integration`, `task ios:test`).
    - Remediation command for drift checks (`task openapi` or `task sqlc`).
 4. Emits a GitHub Actions `::error::` workflow annotation when `GITHUB_ACTIONS=true`.
@@ -52,7 +52,7 @@ CONTRACT CHECK FAILED: Go contract & archive parity tests (exit 1, 2s)
 Affected test(s):
   - TestSealedLiveVsRestoredArchiveQueryParity/CompressedZstdArchive (./internal/storage)
 Targeted local reproduction:
-  cd server && go test -v -count=1 -run '^TestSealedLiveVsRestoredArchiveQueryParity$/^CompressedZstdArchive$' ./internal/storage
+  cd server && go test -v -count=1 -run '^TestSealedLiveVsRestoredArchiveQueryParity$' ./internal/storage
 Full local reproduction:
   task contracts:go
 ======================================================================

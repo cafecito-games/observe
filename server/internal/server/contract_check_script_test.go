@@ -57,11 +57,11 @@ FAIL	github.com/cafecito-games/observe/server/internal/storage	0.150s
 		err := cmd.Run()
 		require.Error(t, err)
 
-		// Stderr surfaces leaf subtest without duplicating parent test, plus targeted and full repro commands.
+		// Stderr surfaces leaf subtest without duplicating parent test, plus top-level targeted and full repro commands.
 		assert.Contains(t, stderr.String(), "CONTRACT CHECK FAILED: Bounded Go contract checks")
 		assert.Contains(t, stderr.String(), "TestSealedLiveVsRestoredArchiveQueryParity/CompressedZstdArchive (./internal/storage)")
 		assert.NotContains(t, stderr.String(), "- TestSealedLiveVsRestoredArchiveQueryParity (./internal/storage)")
-		assert.Contains(t, stderr.String(), "cd server && OBSERVE_SDK_INTEGRATION=1 go test -v -count=1 -run '^TestSealedLiveVsRestoredArchiveQueryParity$/^CompressedZstdArchive$' ./internal/storage")
+		assert.Contains(t, stderr.String(), "cd server && OBSERVE_SDK_INTEGRATION=1 go test -v -count=1 -run '^TestSealedLiveVsRestoredArchiveQueryParity$' ./internal/storage")
 		assert.Contains(t, stderr.String(), "task contracts:go")
 
 		// GitHub Actions error annotation appears on stdout.
@@ -74,8 +74,36 @@ FAIL	github.com/cafecito-games/observe/server/internal/storage	0.150s
 		summary := string(summaryBytes)
 		assert.Contains(t, summary, "### Contract Check Failed: Bounded Go contract checks")
 		assert.Contains(t, summary, "TestSealedLiveVsRestoredArchiveQueryParity/CompressedZstdArchive (./internal/storage)")
-		assert.Contains(t, summary, "cd server && OBSERVE_SDK_INTEGRATION=1 go test -v -count=1 -run '^TestSealedLiveVsRestoredArchiveQueryParity$/^CompressedZstdArchive$' ./internal/storage")
+		assert.Contains(t, summary, "cd server && OBSERVE_SDK_INTEGRATION=1 go test -v -count=1 -run '^TestSealedLiveVsRestoredArchiveQueryParity$' ./internal/storage")
 		assert.Contains(t, summary, "task contracts:go")
+	})
+
+	t.Run("slash-containing stateful subtest reproduces via top-level test function", func(t *testing.T) {
+		t.Parallel()
+
+		summaryPath := filepath.Join(t.TempDir(), "summary.md")
+		mockGoOutput := `=== RUN   TestOpenAPIContractLiveResponses
+=== RUN   TestOpenAPIContractLiveResponses/GET_/v1/alerts/rulesets
+    openapi_contract_test.go:2038: expected 3 rules, got 2
+--- FAIL: TestOpenAPIContractLiveResponses/GET_/v1/alerts/rulesets (0.01s)
+--- FAIL: TestOpenAPIContractLiveResponses (0.25s)
+FAIL	github.com/cafecito-games/observe/server/internal/server	0.300s
+`
+		cmd := exec.Command("bash", scriptPath,
+			"--name", "Go contract & archive parity tests",
+			"--kind", "go-test",
+			"--go-dir", "server",
+			"--repro", "task contracts:go",
+			"--summary-file", summaryPath,
+			"--", "bash", "-c", "printf '%s' \"$MOCK_OUT\"; exit 1",
+		)
+		cmd.Env = append(os.Environ(), "MOCK_OUT="+mockGoOutput)
+		var stderr bytes.Buffer
+		cmd.Stderr = &stderr
+
+		require.Error(t, cmd.Run())
+		assert.Contains(t, stderr.String(), "TestOpenAPIContractLiveResponses/GET_/v1/alerts/rulesets (./internal/server)")
+		assert.Contains(t, stderr.String(), "cd server && go test -v -count=1 -run '^TestOpenAPIContractLiveResponses$' ./internal/server")
 	})
 
 	t.Run("swift-test failure surfaces failing Swift test name and task ios:test", func(t *testing.T) {

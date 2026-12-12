@@ -144,24 +144,13 @@ escape_go_test_regex() {
 
 build_go_run_pattern() {
     local test_name="$1"
-    local pattern=""
-    local segment=""
+    # Anchor on the top-level Go test function so stateful sibling subtests
+    # (e.g. PUT -> GET contract sequences) and subtest names containing '/'
+    # (e.g. HTTP path subtests) always reproduce faithfully.
+    local top_test="${test_name%%/*}"
     local escaped=""
-    local old_ifs="${IFS}"
-    IFS='/'
-    set -f
-    # Split subtest hierarchy so each segment is anchored cleanly for go test -run.
-    for segment in ${test_name}; do
-        escaped="$(escape_go_test_regex "${segment}")"
-        if [[ -n "${pattern}" ]]; then
-            pattern="${pattern}/^${escaped}$"
-        else
-            pattern="^${escaped}$"
-        fi
-    done
-    set +f
-    IFS="${old_ifs}"
-    printf '%s' "${pattern}"
+    escaped="$(escape_go_test_regex "${top_test}")"
+    printf '^%s$' "${escaped}"
 }
 
 normalize_go_pkg() {
@@ -310,6 +299,19 @@ fi
 affected_tests=()
 targeted_repros=()
 
+append_unique_repro() {
+    local candidate="$1"
+    local existing=""
+    if [[ "${#targeted_repros[@]}" -gt 0 ]]; then
+        for existing in "${targeted_repros[@]}"; do
+            if [[ "${existing}" == "${candidate}" ]]; then
+                return
+            fi
+        done
+    fi
+    targeted_repros+=("${candidate}")
+}
+
 if [[ "${check_kind}" == "go-test" ]]; then
     go_test_cmd="go test"
     if [[ -n "${go_flags}" ]]; then
@@ -327,7 +329,7 @@ if [[ "${check_kind}" == "go-test" ]]; then
             if [[ -n "${go_env}" ]]; then
                 cmd_prefix="${cmd_prefix}${go_env} "
             fi
-            targeted_repros+=("${cmd_prefix}${go_test_cmd} -v -count=1 ${norm_pkg}")
+            append_unique_repro "${cmd_prefix}${go_test_cmd} -v -count=1 ${norm_pkg}"
         else
             affected_tests+=("${failed_test} (${norm_pkg})")
             run_pattern="$(build_go_run_pattern "${failed_test}")"
@@ -338,7 +340,7 @@ if [[ "${check_kind}" == "go-test" ]]; then
             if [[ -n "${go_env}" ]]; then
                 cmd_prefix="${cmd_prefix}${go_env} "
             fi
-            targeted_repros+=("${cmd_prefix}${go_test_cmd} -v -count=1 -run '${run_pattern}' ${norm_pkg}")
+            append_unique_repro "${cmd_prefix}${go_test_cmd} -v -count=1 -run '${run_pattern}' ${norm_pkg}"
         fi
     done < <(extract_go_failures)
 elif [[ "${check_kind}" == "swift-test" ]]; then

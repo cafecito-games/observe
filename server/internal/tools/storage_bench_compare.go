@@ -468,27 +468,23 @@ func compareBenchmarkEntry(base, cand benchmarkEntry, thresholds comparisonThres
 	hasRegression := false
 
 	// Deterministic resource regressions (B/op, allocs/op, disk-amp) are
-	// meaningful even across heterogeneous hardware because the workload is seeded.
-	if comp.BytesPerOp != nil {
-		limit := max(thresholds.WarnThresholdPct, comp.BytesPerOp.NoiseFloorPct)
-		if comp.BytesPerOp.DeltaPct > limit {
-			hasRegression = true
-			reasons = append(reasons, fmt.Sprintf("B/op +%0.1f%% exceeds +%0.1f%% threshold", comp.BytesPerOp.DeltaPct, limit))
-		}
+	// evaluated directly against warn_threshold_pct even across heterogeneous
+	// hardware because the workload is seeded (the timing noise multiplier is
+	// not applied to resource metrics).
+	if comp.BytesPerOp != nil && comp.BytesPerOp.DeltaPct > thresholds.WarnThresholdPct {
+		hasRegression = true
+		reasons = append(reasons, fmt.Sprintf("B/op +%0.1f%% exceeds +%0.1f%% threshold",
+			comp.BytesPerOp.DeltaPct, thresholds.WarnThresholdPct))
 	}
-	if comp.AllocsPerOp != nil {
-		limit := max(thresholds.WarnThresholdPct, comp.AllocsPerOp.NoiseFloorPct)
-		if comp.AllocsPerOp.DeltaPct > limit {
-			hasRegression = true
-			reasons = append(reasons, fmt.Sprintf("allocs/op +%0.1f%% exceeds +%0.1f%% threshold", comp.AllocsPerOp.DeltaPct, limit))
-		}
+	if comp.AllocsPerOp != nil && comp.AllocsPerOp.DeltaPct > thresholds.WarnThresholdPct {
+		hasRegression = true
+		reasons = append(reasons, fmt.Sprintf("allocs/op +%0.1f%% exceeds +%0.1f%% threshold",
+			comp.AllocsPerOp.DeltaPct, thresholds.WarnThresholdPct))
 	}
-	if comp.DiskAmp != nil {
-		limit := max(thresholds.WarnThresholdPct, comp.DiskAmp.NoiseFloorPct)
-		if comp.DiskAmp.DeltaPct > limit {
-			hasRegression = true
-			reasons = append(reasons, fmt.Sprintf("disk-amp +%0.1f%% exceeds +%0.1f%% threshold", comp.DiskAmp.DeltaPct, limit))
-		}
+	if comp.DiskAmp != nil && comp.DiskAmp.DeltaPct > thresholds.WarnThresholdPct {
+		hasRegression = true
+		reasons = append(reasons, fmt.Sprintf("disk-amp +%0.1f%% exceeds +%0.1f%% threshold",
+			comp.DiskAmp.DeltaPct, thresholds.WarnThresholdPct))
 	}
 
 	// Timing regressions are evaluated against max(warnThreshold, noiseFloor)
@@ -526,9 +522,9 @@ func compareMetricStats(base, cand metricStats, thresholds comparisonThresholds,
 		deltaPct = ((cand.Median - base.Median) / math.Abs(base.Median)) * 100.0
 	}
 	combinedCV := math.Hypot(base.CVPercent, cand.CVPercent)
-	noiseFloor := combinedCV * thresholds.NoiseMultiplier
+	var noiseFloor float64
 	if isTiming {
-		noiseFloor = max(thresholds.MinNoiseFloorPct, noiseFloor)
+		noiseFloor = max(thresholds.MinNoiseFloorPct, combinedCV*thresholds.NoiseMultiplier)
 	}
 	highVariance := base.CVPercent >= thresholds.HighVarianceCVPct || cand.CVPercent >= thresholds.HighVarianceCVPct
 
