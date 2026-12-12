@@ -97,3 +97,13 @@ func TestSplitBenchmarkProcs(t *testing.T) {
 	assert.Equal(t, "BenchmarkStorageLogSearch/FTS_30d", name)
 	assert.Equal(t, 1, procs)
 }
+
+func TestComputeMetricStatsNegativeMean(t *testing.T) {
+	t.Parallel()
+
+	stats := computeMetricStats([]float64{-57.12, 1.673, 1.796})
+	assert.Equal(t, 3, stats.Count)
+	assert.InDelta(t, -17.8837, stats.Mean, 0.001)
+	assert.InDelta(t, 33.9797, stats.StdDev, 0.001)
+	assert.InDelta(t, 190.0, stats.CVPercent, 0.2)
+}

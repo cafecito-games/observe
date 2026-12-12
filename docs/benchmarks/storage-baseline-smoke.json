@@ -1,9 +1,9 @@
 {
   "schema_version": "1",
-  "generated_at": "2026-12-12T09:24:46Z",
+  "generated_at": "2026-12-12T09:37:57Z",
   "profile": "smoke",
   "git": {
-    "commit": "685d7bad168fac670d65b824f961ecf9b7b3bc82",
+    "commit": "d2125ffe30b4e1fd3e0304abce0d4691cec531eb",
     "dirty": true
   },
   "environment": {
@@ -57,70 +57,70 @@
     "large_attachment_bytes": 262144,
     "large_payload_batch_count": 4
   },
-  "duration_seconds": 91.595,
+  "duration_seconds": 109.166,
   "benchmarks": [
     {
       "name": "BenchmarkQueryMetricsGroupedQuantiles",
       "procs": 16,
       "runs": [
         {
-          "iterations": 7,
-          "ns_per_op": 58338413,
-          "bytes_per_op": 3084653,
-          "allocs_per_op": 105114
+          "iterations": 20,
+          "ns_per_op": 18546753,
+          "bytes_per_op": 3085143,
+          "allocs_per_op": 105068
         },
         {
-          "iterations": 8,
-          "ns_per_op": 59066606,
-          "bytes_per_op": 3083608,
-          "allocs_per_op": 105105
+          "iterations": 24,
+          "ns_per_op": 14622026,
+          "bytes_per_op": 3083805,
+          "allocs_per_op": 105062
         },
         {
-          "iterations": 10,
-          "ns_per_op": 61564033,
-          "bytes_per_op": 3084780,
-          "allocs_per_op": 105092
+          "iterations": 26,
+          "ns_per_op": 15460233,
+          "bytes_per_op": 3084056,
+          "allocs_per_op": 105061
         },
         {
-          "iterations": 16,
-          "ns_per_op": 23592262,
-          "bytes_per_op": 3085435,
-          "allocs_per_op": 105074
+          "iterations": 25,
+          "ns_per_op": 14624831,
+          "bytes_per_op": 3084526,
+          "allocs_per_op": 105062
         },
         {
-          "iterations": 22,
-          "ns_per_op": 14482048,
-          "bytes_per_op": 3084718,
-          "allocs_per_op": 105065
+          "iterations": 25,
+          "ns_per_op": 14737976,
+          "bytes_per_op": 3084105,
+          "allocs_per_op": 105062
         }
       ],
       "summary": {
         "ns_per_op": {
           "count": 5,
-          "median": 58338413,
-          "mean": 43408672.4,
-          "min": 14482048,
-          "max": 61564033,
-          "stddev": 22511801.7817,
-          "cv_percent": 51.86
+          "median": 14737976,
+          "mean": 15598363.8,
+          "min": 14622026,
+          "max": 18546753,
+          "stddev": 1684736.4609,
+          "cv_percent": 10.8
         },
         "bytes_per_op": {
           "count": 5,
-          "median": 3084718,
-          "mean": 3084638.8,
-          "min": 3083608,
-          "max": 3085435,
-          "stddev": 656.2954,
+          "median": 3084105,
+          "mean": 3084327,
+          "min": 3083805,
+          "max": 3085143,
+          "stddev": 524.5632,
           "cv_percent": 0.02
         },
         "allocs_per_op": {
           "count": 5,
-          "median": 105092,
-          "mean": 105090,
-          "min": 105065,
-          "max": 105114,
-          "stddev": 20.5305,
-          "cv_percent": 0.02
+          "median": 105062,
+          "mean": 105063,
+          "min": 105061,
+          "max": 105068,
+          "stddev": 2.8284,
+          "cv_percent": 0
         }
       }
     },
@@ -129,63 +129,63 @@
       "procs": 16,
       "runs": [
         {
-          "iterations": 30,
-          "ns_per_op": 11863698,
-          "bytes_per_op": 2007580,
-          "allocs_per_op": 100896
+          "iterations": 31,
+          "ns_per_op": 13443527,
+          "bytes_per_op": 2008621,
+          "allocs_per_op": 100897
         },
         {
-          "iterations": 32,
-          "ns_per_op": 11780163,
-          "bytes_per_op": 2006830,
-          "allocs_per_op": 100895
+          "iterations": 15,
+          "ns_per_op": 48881175,
+          "bytes_per_op": 2007510,
+          "allocs_per_op": 100913
         },
         {
-          "iterations": 32,
-          "ns_per_op": 11388833,
-          "bytes_per_op": 2007180,
-          "allocs_per_op": 100895
+          "iterations": 9,
+          "ns_per_op": 47499372,
+          "bytes_per_op": 2008659,
+          "allocs_per_op": 100936
         },
         {
-          "iterations": 30,
-          "ns_per_op": 11518808,
-          "bytes_per_op": 2006982,
-          "allocs_per_op": 100896
+          "iterations": 13,
+          "ns_per_op": 40850593,
+          "bytes_per_op": 2006294,
+          "allocs_per_op": 100917
         },
         {
-          "iterations": 30,
-          "ns_per_op": 11355277,
-          "bytes_per_op": 2006228,
-          "allocs_per_op": 100895
+          "iterations": 13,
+          "ns_per_op": 44742299,
+          "bytes_per_op": 2003840,
+          "allocs_per_op": 100915
         }
       ],
       "summary": {
         "ns_per_op": {
           "count": 5,
-          "median": 11518808,
-          "mean": 11581355.8,
-          "min": 11355277,
-          "max": 11863698,
-          "stddev": 229853.3773,
-          "cv_percent": 1.98
+          "median": 44742299,
+          "mean": 39083393.2,
+          "min": 13443527,
+          "max": 48881175,
+          "stddev": 14657542.2232,
+          "cv_percent": 37.5
         },
         "bytes_per_op": {
           "count": 5,
-          "median": 2006982,
-          "mean": 2006960,
-          "min": 2006228,
-          "max": 2007580,
-          "stddev": 496.4897,
-          "cv_percent": 0.02
+          "median": 2007510,
+          "mean": 2006984.8,
+          "min": 2003840,
+          "max": 2008659,
+          "stddev": 2007.6667,
+          "cv_percent": 0.1
         },
         "allocs_per_op": {
           "count": 5,
-          "median": 100895,
-          "mean": 100895.4,
-          "min": 100895,
-          "max": 100896,
-          "stddev": 0.5477,
-          "cv_percent": 0
+          "median": 100915,
+          "mean": 100915.6,
+          "min": 100897,
+          "max": 100936,
+          "stddev": 13.8852,
+          "cv_percent": 0.01
         }
       }
     },
@@ -195,119 +195,119 @@
       "runs": [
         {
           "iterations": 2,
-          "ns_per_op": 202693274,
-          "bytes_per_op": 879388,
-          "allocs_per_op": 17427,
-          "mb_per_sec": 0.44,
+          "ns_per_op": 250430380,
+          "bytes_per_op": 880532,
+          "allocs_per_op": 17472,
+          "mb_per_sec": 0.36,
           "metrics": {
             "disk-MB": 2.609,
             "disk-amp": 12.66,
-            "p50-ms/op": 3.074,
-            "p95-ms/op": 4.116,
-            "p99-ms/op": 4.116,
-            "peak-heap-MB": 29.61,
-            "records/s": 1233
+            "p50-ms/op": 12.23,
+            "p95-ms/op": 16.35,
+            "p99-ms/op": 16.35,
+            "peak-heap-MB": 29.67,
+            "records/s": 998.3
           }
         },
         {
           "iterations": 2,
-          "ns_per_op": 203349160,
-          "bytes_per_op": 874548,
-          "allocs_per_op": 17421,
-          "mb_per_sec": 0.44,
+          "ns_per_op": 250552316,
+          "bytes_per_op": 873764,
+          "allocs_per_op": 17469,
+          "mb_per_sec": 0.36,
           "metrics": {
             "disk-MB": 2.609,
             "disk-amp": 12.66,
-            "p50-ms/op": 3.214,
-            "p95-ms/op": 4.016,
-            "p99-ms/op": 4.016,
-            "peak-heap-MB": 29.79,
-            "records/s": 1229
+            "p50-ms/op": 10.82,
+            "p95-ms/op": 17.01,
+            "p99-ms/op": 17.01,
+            "peak-heap-MB": 29.88,
+            "records/s": 997.8
           }
         },
         {
           "iterations": 2,
-          "ns_per_op": 203018781,
-          "bytes_per_op": 873548,
-          "allocs_per_op": 17417,
-          "mb_per_sec": 0.44,
+          "ns_per_op": 251940537,
+          "bytes_per_op": 873340,
+          "allocs_per_op": 17418,
+          "mb_per_sec": 0.36,
           "metrics": {
             "disk-MB": 2.609,
             "disk-amp": 12.66,
-            "p50-ms/op": 2.832,
-            "p95-ms/op": 3.797,
-            "p99-ms/op": 3.797,
-            "peak-heap-MB": 29.63,
-            "records/s": 1231
+            "p50-ms/op": 9.584,
+            "p95-ms/op": 15.28,
+            "p99-ms/op": 15.28,
+            "peak-heap-MB": 29.47,
+            "records/s": 992.3
           }
         },
         {
           "iterations": 2,
-          "ns_per_op": 202413142,
-          "bytes_per_op": 873636,
-          "allocs_per_op": 17421,
-          "mb_per_sec": 0.44,
+          "ns_per_op": 252074896,
+          "bytes_per_op": 872524,
+          "allocs_per_op": 17449,
+          "mb_per_sec": 0.36,
           "metrics": {
             "disk-MB": 2.609,
             "disk-amp": 12.66,
-            "p50-ms/op": 2.996,
-            "p95-ms/op": 4.033,
-            "p99-ms/op": 4.033,
-            "peak-heap-MB": 29.6,
-            "records/s": 1235
+            "p50-ms/op": 7.367,
+            "p95-ms/op": 14.64,
+            "p99-ms/op": 14.64,
+            "peak-heap-MB": 29.76,
+            "records/s": 991.8
           }
         },
         {
           "iterations": 2,
-          "ns_per_op": 202719650,
-          "bytes_per_op": 871492,
-          "allocs_per_op": 17416,
-          "mb_per_sec": 0.44,
+          "ns_per_op": 250648372,
+          "bytes_per_op": 875196,
+          "allocs_per_op": 17464,
+          "mb_per_sec": 0.36,
           "metrics": {
             "disk-MB": 2.609,
             "disk-amp": 12.66,
-            "p50-ms/op": 2.736,
-            "p95-ms/op": 3.582,
-            "p99-ms/op": 3.582,
-            "peak-heap-MB": 29.62,
-            "records/s": 1233
+            "p50-ms/op": 8.764,
+            "p95-ms/op": 19.65,
+            "p99-ms/op": 19.65,
+            "peak-heap-MB": 29.67,
+            "records/s": 997.4
           }
         }
       ],
       "summary": {
         "ns_per_op": {
           "count": 5,
-          "median": 202719650,
-          "mean": 202838801.4,
-          "min": 202413142,
-          "max": 203349160,
-          "stddev": 356868.2397,
-          "cv_percent": 0.18
+          "median": 250648372,
+          "mean": 251129300.2,
+          "min": 250430380,
+          "max": 252074896,
+          "stddev": 806992.6749,
+          "cv_percent": 0.32
         },
         "bytes_per_op": {
           "count": 5,
-          "median": 873636,
-          "mean": 874522.4,
-          "min": 871492,
-          "max": 879388,
-          "stddev": 2940.7993,
-          "cv_percent": 0.34
+          "median": 873764,
+          "mean": 875071.2,
+          "min": 872524,
+          "max": 880532,
+          "stddev": 3202.7318,
+          "cv_percent": 0.37
         },
         "allocs_per_op": {
           "count": 5,
-          "median": 17421,
-          "mean": 17420.4,
-          "min": 17416,
-          "max": 17427,
-          "stddev": 4.3359,
-          "cv_percent": 0.02
+          "median": 17464,
+          "mean": 17454.4,
+          "min": 17418,
+          "max": 17472,
+          "stddev": 22.1878,
+          "cv_percent": 0.13
         },
         "mb_per_sec": {
           "count": 5,
-          "median": 0.44,
-          "mean": 0.44,
-          "min": 0.44,
-          "max": 0.44,
+          "median": 0.36,
+          "mean": 0.36,
+          "min": 0.36,
+          "max": 0.36,
           "stddev": 0,
           "cv_percent": 0
         },
@@ -332,48 +332,48 @@
           },
           "p50-ms/op": {
             "count": 5,
-            "median": 2.996,
-            "mean": 2.9704,
-            "min": 2.736,
-            "max": 3.214,
-            "stddev": 0.1903,
-            "cv_percent": 6.41
+            "median": 9.584,
+            "mean": 9.753,
+            "min": 7.367,
+            "max": 12.23,
+            "stddev": 1.8691,
+            "cv_percent": 19.16
           },
           "p95-ms/op": {
             "count": 5,
-            "median": 4.016,
-            "mean": 3.9088,
-            "min": 3.582,
-            "max": 4.116,
-            "stddev": 0.2175,
-            "cv_percent": 5.56
+            "median": 16.35,
+            "mean": 16.586,
+            "min": 14.64,
+            "max": 19.65,
+            "stddev": 1.944,
+            "cv_percent": 11.72
           },
           "p99-ms/op": {
             "count": 5,
-            "median": 4.016,
-            "mean": 3.9088,
-            "min": 3.582,
-            "max": 4.116,
-            "stddev": 0.2175,
-            "cv_percent": 5.56
+            "median": 16.35,
+            "mean": 16.586,
+            "min": 14.64,
+            "max": 19.65,
+            "stddev": 1.944,
+            "cv_percent": 11.72
           },
           "peak-heap-MB": {
             "count": 5,
-            "median": 29.62,
-            "mean": 29.65,
-            "min": 29.6,
-            "max": 29.79,
-            "stddev": 0.0791,
-            "cv_percent": 0.27
+            "median": 29.67,
+            "mean": 29.69,
+            "min": 29.47,
+            "max": 29.88,
+            "stddev": 0.1502,
+            "cv_percent": 0.51
           },
           "records/s": {
             "count": 5,
-            "median": 1233,
-            "mean": 1232.2,
-            "min": 1229,
-            "max": 1235,
-            "stddev": 2.2804,
-            "cv_percent": 0.19
+            "median": 997.4,
+            "mean": 995.52,
+            "min": 991.8,
+            "max": 998.3,
+            "stddev": 3.1886,
+            "cv_percent": 0.32
           }
         }
       }
@@ -384,185 +384,185 @@
       "runs": [
         {
           "iterations": 2,
-          "ns_per_op": 243895338,
-          "bytes_per_op": 3948540,
-          "allocs_per_op": 77646,
-          "mb_per_sec": 1.85,
+          "ns_per_op": 259994394,
+          "bytes_per_op": 3951836,
+          "allocs_per_op": 77819,
+          "mb_per_sec": 1.73,
           "metrics": {
-            "disk-MB": 4.99,
-            "disk-amp": 5.582,
-            "p50-ms/op": 4.467,
-            "p95-ms/op": 6.578,
-            "p99-ms/op": 6.578,
-            "peak-heap-MB": 36.25,
-            "records/s": 5125
+            "disk-MB": 4.998,
+            "disk-amp": 5.591,
+            "p50-ms/op": 15.69,
+            "p95-ms/op": 24.93,
+            "p99-ms/op": 24.93,
+            "peak-heap-MB": 36.38,
+            "records/s": 4808
           }
         },
         {
           "iterations": 2,
-          "ns_per_op": 243133882,
-          "bytes_per_op": 3948604,
-          "allocs_per_op": 77649,
-          "mb_per_sec": 1.85,
+          "ns_per_op": 258874304,
+          "bytes_per_op": 3952132,
+          "allocs_per_op": 77780,
+          "mb_per_sec": 1.74,
           "metrics": {
             "disk-MB": 4.99,
             "disk-amp": 5.582,
-            "p50-ms/op": 4.622,
-            "p95-ms/op": 6.443,
-            "p99-ms/op": 6.443,
-            "peak-heap-MB": 36.43,
-            "records/s": 5141
+            "p50-ms/op": 19.33,
+            "p95-ms/op": 28.16,
+            "p99-ms/op": 28.16,
+            "peak-heap-MB": 36.41,
+            "records/s": 4829
           }
         },
         {
           "iterations": 2,
-          "ns_per_op": 243398231,
-          "bytes_per_op": 3948684,
-          "allocs_per_op": 77647,
-          "mb_per_sec": 1.85,
+          "ns_per_op": 253510210,
+          "bytes_per_op": 3952436,
+          "allocs_per_op": 77843,
+          "mb_per_sec": 1.78,
           "metrics": {
             "disk-MB": 4.99,
             "disk-amp": 5.582,
-            "p50-ms/op": 5.026,
-            "p95-ms/op": 7.781,
-            "p99-ms/op": 7.781,
-            "peak-heap-MB": 36.43,
-            "records/s": 5136
+            "p50-ms/op": 18.04,
+            "p95-ms/op": 27.19,
+            "p99-ms/op": 27.19,
+            "peak-heap-MB": 36.3,
+            "records/s": 4931
           }
         },
         {
           "iterations": 2,
-          "ns_per_op": 242350152,
-          "bytes_per_op": 3948388,
-          "allocs_per_op": 77643,
-          "mb_per_sec": 1.86,
+          "ns_per_op": 259250785,
+          "bytes_per_op": 3951268,
+          "allocs_per_op": 77763,
+          "mb_per_sec": 1.74,
           "metrics": {
-            "disk-MB": 4.99,
-            "disk-amp": 5.582,
-            "p50-ms/op": 4.584,
-            "p95-ms/op": 6.231,
-            "p99-ms/op": 6.231,
-            "peak-heap-MB": 36.43,
-            "records/s": 5158
+            "disk-MB": 4.986,
+            "disk-amp": 5.578,
+            "p50-ms/op": 18.08,
+            "p95-ms/op": 33.53,
+            "p99-ms/op": 33.53,
+            "peak-heap-MB": 36.46,
+            "records/s": 4822
           }
         },
         {
           "iterations": 2,
-          "ns_per_op": 242679445,
-          "bytes_per_op": 3948332,
-          "allocs_per_op": 77647,
-          "mb_per_sec": 1.86,
+          "ns_per_op": 253950390,
+          "bytes_per_op": 3950100,
+          "allocs_per_op": 77690,
+          "mb_per_sec": 1.77,
           "metrics": {
             "disk-MB": 4.99,
             "disk-amp": 5.582,
-            "p50-ms/op": 4.456,
-            "p95-ms/op": 5.564,
-            "p99-ms/op": 5.564,
-            "peak-heap-MB": 36.4,
-            "records/s": 5151
+            "p50-ms/op": 14.49,
+            "p95-ms/op": 19.52,
+            "p99-ms/op": 19.52,
+            "peak-heap-MB": 36.63,
+            "records/s": 4922
           }
         }
       ],
       "summary": {
         "ns_per_op": {
           "count": 5,
-          "median": 243133882,
-          "mean": 243091409.6,
-          "min": 242350152,
-          "max": 243895338,
-          "stddev": 604446.4016,
-          "cv_percent": 0.25
+          "median": 258874304,
+          "mean": 257116016.6,
+          "min": 253510210,
+          "max": 259994394,
+          "stddev": 3120773.1481,
+          "cv_percent": 1.21
         },
         "bytes_per_op": {
           "count": 5,
-          "median": 3948540,
-          "mean": 3948509.6,
-          "min": 3948332,
-          "max": 3948684,
-          "stddev": 147.1217,
-          "cv_percent": 0
+          "median": 3951836,
+          "mean": 3951554.4,
+          "min": 3950100,
+          "max": 3952436,
+          "stddev": 920.2504,
+          "cv_percent": 0.02
         },
         "allocs_per_op": {
           "count": 5,
-          "median": 77647,
-          "mean": 77646.4,
-          "min": 77643,
-          "max": 77649,
-          "stddev": 2.1909,
-          "cv_percent": 0
+          "median": 77780,
+          "mean": 77779,
+          "min": 77690,
+          "max": 77843,
+          "stddev": 58.894,
+          "cv_percent": 0.08
         },
         "mb_per_sec": {
           "count": 5,
-          "median": 1.85,
-          "mean": 1.854,
-          "min": 1.85,
-          "max": 1.86,
-          "stddev": 0.0055,
-          "cv_percent": 0.3
+          "median": 1.74,
+          "mean": 1.752,
+          "min": 1.73,
+          "max": 1.78,
+          "stddev": 0.0217,
+          "cv_percent": 1.24
         },
         "metrics": {
           "disk-MB": {
             "count": 5,
             "median": 4.99,
-            "mean": 4.99,
-            "min": 4.99,
-            "max": 4.99,
-            "stddev": 0,
-            "cv_percent": 0
+            "mean": 4.9908,
+            "min": 4.986,
+            "max": 4.998,
+            "stddev": 0.0044,
+            "cv_percent": 0.09
           },
           "disk-amp": {
             "count": 5,
             "median": 5.582,
-            "mean": 5.582,
-            "min": 5.582,
-            "max": 5.582,
-            "stddev": 0,
-            "cv_percent": 0
+            "mean": 5.583,
+            "min": 5.578,
+            "max": 5.591,
+            "stddev": 0.0048,
+            "cv_percent": 0.09
           },
           "p50-ms/op": {
             "count": 5,
-            "median": 4.584,
-            "mean": 4.631,
-            "min": 4.456,
-            "max": 5.026,
-            "stddev": 0.2323,
-            "cv_percent": 5.02
+            "median": 18.04,
+            "mean": 17.126,
+            "min": 14.49,
+            "max": 19.33,
+            "stddev": 1.9757,
+            "cv_percent": 11.54
           },
           "p95-ms/op": {
             "count": 5,
-            "median": 6.443,
-            "mean": 6.5194,
-            "min": 5.564,
-            "max": 7.781,
-            "stddev": 0.8057,
-            "cv_percent": 12.36
+            "median": 27.19,
+            "mean": 26.666,
+            "min": 19.52,
+            "max": 33.53,
+            "stddev": 5.0917,
+            "cv_percent": 19.09
           },
           "p99-ms/op": {
             "count": 5,
-            "median": 6.443,
-            "mean": 6.5194,
-            "min": 5.564,
-            "max": 7.781,
-            "stddev": 0.8057,
-            "cv_percent": 12.36
+            "median": 27.19,
+            "mean": 26.666,
+            "min": 19.52,
+            "max": 33.53,
+            "stddev": 5.0917,
+            "cv_percent": 19.09
           },
           "peak-heap-MB": {
             "count": 5,
-            "median": 36.43,
-            "mean": 36.388,
-            "min": 36.25,
-            "max": 36.43,
-            "stddev": 0.0782,
-            "cv_percent": 0.21
+            "median": 36.41,
+            "mean": 36.436,
+            "min": 36.3,
+            "max": 36.63,
+            "stddev": 0.123,
+            "cv_percent": 0.34
           },
           "records/s": {
             "count": 5,
-            "median": 5141,
-            "mean": 5142.2,
-            "min": 5125,
-            "max": 5158,
-            "stddev": 12.8725,
-            "cv_percent": 0.25
+            "median": 4829,
+            "mean": 4862.4,
+            "min": 4808,
+            "max": 4931,
+            "stddev": 59.0872,
+            "cv_percent": 1.22
           }
         }
       }
@@ -572,186 +572,186 @@
       "procs": 16,
       "runs": [
         {
-          "iterations": 9,
-          "ns_per_op": 40908810,
-          "bytes_per_op": 5241227,
-          "allocs_per_op": 102007,
-          "mb_per_sec": 17.63,
+          "iterations": 2,
+          "ns_per_op": 159373353,
+          "bytes_per_op": 5314904,
+          "allocs_per_op": 102444,
+          "mb_per_sec": 4.52,
           "metrics": {
-            "disk-MB": 13.34,
-            "disk-amp": 2.144,
-            "p50-ms/op": 9.407,
-            "p95-ms/op": 20.92,
-            "p99-ms/op": 26.2,
-            "peak-heap-MB": 49.6,
-            "records/s": 48893
+            "disk-MB": 4.388,
+            "disk-amp": 3.113,
+            "p50-ms/op": 37.8,
+            "p95-ms/op": 45.61,
+            "p99-ms/op": 45.61,
+            "peak-heap-MB": 39.56,
+            "records/s": 12550
           }
         },
         {
-          "iterations": 10,
-          "ns_per_op": 39634422,
-          "bytes_per_op": 5237218,
-          "allocs_per_op": 102002,
-          "mb_per_sec": 18.19,
+          "iterations": 2,
+          "ns_per_op": 161879616,
+          "bytes_per_op": 5315032,
+          "allocs_per_op": 102418,
+          "mb_per_sec": 4.45,
           "metrics": {
-            "disk-MB": 13.37,
-            "disk-amp": 1.935,
-            "p50-ms/op": 9.242,
-            "p95-ms/op": 13.82,
-            "p99-ms/op": 21.67,
-            "peak-heap-MB": 54.89,
-            "records/s": 50465
+            "disk-MB": 4.392,
+            "disk-amp": 3.116,
+            "p50-ms/op": 41.97,
+            "p95-ms/op": 45.03,
+            "p99-ms/op": 45.03,
+            "peak-heap-MB": 39.76,
+            "records/s": 12355
           }
         },
         {
-          "iterations": 8,
-          "ns_per_op": 42738779,
-          "bytes_per_op": 5243687,
-          "allocs_per_op": 102023,
-          "mb_per_sec": 16.87,
+          "iterations": 2,
+          "ns_per_op": 174333171,
+          "bytes_per_op": 5314440,
+          "allocs_per_op": 102401,
+          "mb_per_sec": 4.14,
           "metrics": {
-            "disk-MB": 13.28,
-            "disk-amp": 2.399,
-            "p50-ms/op": 9.59,
-            "p95-ms/op": 21.22,
-            "p99-ms/op": 22.41,
-            "peak-heap-MB": 54.87,
-            "records/s": 46799
+            "disk-MB": 4.392,
+            "disk-amp": 3.116,
+            "p50-ms/op": 43.33,
+            "p95-ms/op": 47.33,
+            "p99-ms/op": 47.33,
+            "peak-heap-MB": 39.55,
+            "records/s": 11473
           }
         },
         {
-          "iterations": 9,
-          "ns_per_op": 42041732,
-          "bytes_per_op": 5240931,
-          "allocs_per_op": 102013,
-          "mb_per_sec": 17.15,
+          "iterations": 3,
+          "ns_per_op": 115294265,
+          "bytes_per_op": 5283112,
+          "allocs_per_op": 102306,
+          "mb_per_sec": 6.25,
           "metrics": {
-            "disk-MB": 13.34,
-            "disk-amp": 2.144,
-            "p50-ms/op": 9.723,
-            "p95-ms/op": 20.16,
-            "p99-ms/op": 21.34,
-            "peak-heap-MB": 49.91,
-            "records/s": 47575
+            "disk-MB": 6.176,
+            "disk-amp": 2.945,
+            "p50-ms/op": 24.55,
+            "p95-ms/op": 41.24,
+            "p99-ms/op": 41.24,
+            "peak-heap-MB": 45,
+            "records/s": 17348
           }
         },
         {
-          "iterations": 8,
-          "ns_per_op": 41601410,
-          "bytes_per_op": 5242171,
-          "allocs_per_op": 102027,
-          "mb_per_sec": 17.33,
+          "iterations": 2,
+          "ns_per_op": 165841041,
+          "bytes_per_op": 5314560,
+          "allocs_per_op": 102426,
+          "mb_per_sec": 4.35,
           "metrics": {
-            "disk-MB": 13.31,
-            "disk-amp": 2.404,
-            "p50-ms/op": 9.392,
-            "p95-ms/op": 21.53,
-            "p99-ms/op": 23.42,
-            "peak-heap-MB": 54.88,
-            "records/s": 48079
+            "disk-MB": 4.392,
+            "disk-amp": 3.116,
+            "p50-ms/op": 41.81,
+            "p95-ms/op": 51.57,
+            "p99-ms/op": 51.57,
+            "peak-heap-MB": 39.8,
+            "records/s": 12060
           }
         }
       ],
       "summary": {
         "ns_per_op": {
           "count": 5,
-          "median": 41601410,
-          "mean": 41385030.6,
-          "min": 39634422,
-          "max": 42738779,
-          "stddev": 1183440.7499,
-          "cv_percent": 2.86
+          "median": 161879616,
+          "mean": 155344289.2,
+          "min": 115294265,
+          "max": 174333171,
+          "stddev": 23096037.1074,
+          "cv_percent": 14.87
         },
         "bytes_per_op": {
           "count": 5,
-          "median": 5241227,
-          "mean": 5241046.8,
-          "min": 5237218,
-          "max": 5243687,
-          "stddev": 2394.7898,
-          "cv_percent": 0.05
+          "median": 5314560,
+          "mean": 5308409.6,
+          "min": 5283112,
+          "max": 5315032,
+          "stddev": 14143.8602,
+          "cv_percent": 0.27
         },
         "allocs_per_op": {
           "count": 5,
-          "median": 102013,
-          "mean": 102014.4,
-          "min": 102002,
-          "max": 102027,
-          "stddev": 10.5262,
-          "cv_percent": 0.01
+          "median": 102418,
+          "mean": 102399,
+          "min": 102306,
+          "max": 102444,
+          "stddev": 54.2402,
+          "cv_percent": 0.05
         },
         "mb_per_sec": {
           "count": 5,
-          "median": 17.33,
-          "mean": 17.434,
-          "min": 16.87,
-          "max": 18.19,
-          "stddev": 0.5049,
-          "cv_percent": 2.9
+          "median": 4.45,
+          "mean": 4.742,
+          "min": 4.14,
+          "max": 6.25,
+          "stddev": 0.8551,
+          "cv_percent": 18.03
         },
         "metrics": {
           "disk-MB": {
             "count": 5,
-            "median": 13.34,
-            "mean": 13.328,
-            "min": 13.28,
-            "max": 13.37,
-            "stddev": 0.0342,
-            "cv_percent": 0.26
+            "median": 4.392,
+            "mean": 4.748,
+            "min": 4.388,
+            "max": 6.176,
+            "stddev": 0.7983,
+            "cv_percent": 16.81
           },
           "disk-amp": {
             "count": 5,
-            "median": 2.144,
-            "mean": 2.2052,
-            "min": 1.935,
-            "max": 2.404,
-            "stddev": 0.1985,
-            "cv_percent": 9
+            "median": 3.116,
+            "mean": 3.0812,
+            "min": 2.945,
+            "max": 3.116,
+            "stddev": 0.0761,
+            "cv_percent": 2.47
           },
           "p50-ms/op": {
             "count": 5,
-            "median": 9.407,
-            "mean": 9.4708,
-            "min": 9.242,
-            "max": 9.723,
-            "stddev": 0.1874,
-            "cv_percent": 1.98
+            "median": 41.81,
+            "mean": 37.892,
+            "min": 24.55,
+            "max": 43.33,
+            "stddev": 7.739,
+            "cv_percent": 20.42
           },
           "p95-ms/op": {
             "count": 5,
-            "median": 20.92,
-            "mean": 19.53,
-            "min": 13.82,
-            "max": 21.53,
-            "stddev": 3.2322,
-            "cv_percent": 16.55
+            "median": 45.61,
+            "mean": 46.156,
+            "min": 41.24,
+            "max": 51.57,
+            "stddev": 3.7558,
+            "cv_percent": 8.14
           },
           "p99-ms/op": {
             "count": 5,
-            "median": 22.41,
-            "mean": 23.008,
-            "min": 21.34,
-            "max": 26.2,
-            "stddev": 1.955,
-            "cv_percent": 8.5
+            "median": 45.61,
+            "mean": 46.156,
+            "min": 41.24,
+            "max": 51.57,
+            "stddev": 3.7558,
+            "cv_percent": 8.14
           },
           "peak-heap-MB": {
             "count": 5,
-            "median": 54.87,
-            "mean": 52.83,
-            "min": 49.6,
-            "max": 54.89,
-            "stddev": 2.8092,
-            "cv_percent": 5.32
+            "median": 39.76,
+            "mean": 40.734,
+            "min": 39.55,
+            "max": 45,
+            "stddev": 2.3875,
+            "cv_percent": 5.86
           },
           "records/s": {
             "count": 5,
-            "median": 48079,
-            "mean": 48362.2,
-            "min": 46799,
-            "max": 50465,
-            "stddev": 1400.6246,
-            "cv_percent": 2.9
+            "median": 12355,
+            "mean": 13157.2,
+            "min": 11473,
+            "max": 17348,
+            "stddev": 2377.7825,
+            "cv_percent": 18.07
           }
         }
       }
@@ -761,172 +761,172 @@
       "procs": 16,
       "runs": [
         {
-          "iterations": 8,
-          "ns_per_op": 50606828,
-          "bytes_per_op": 9984877,
-          "allocs_per_op": 213561,
+          "iterations": 2,
+          "ns_per_op": 162300566,
+          "bytes_per_op": 9894400,
+          "allocs_per_op": 213511,
           "metrics": {
-            "disk-MB": 3.377,
-            "disk-amp": 0.9669,
-            "p50-ms/op": 2.111,
-            "p95-ms/op": 19.89,
-            "p99-ms/op": 21.67,
-            "peak-heap-MB": 49.59,
-            "queries/s": 632.3
+            "disk-MB": 3.38,
+            "disk-amp": 0.9681,
+            "p50-ms/op": 7.748,
+            "p95-ms/op": 55.68,
+            "p99-ms/op": 63.94,
+            "peak-heap-MB": 48.52,
+            "queries/s": 197.2
           }
         },
         {
-          "iterations": 6,
-          "ns_per_op": 52040015,
-          "bytes_per_op": 10020861,
-          "allocs_per_op": 213608,
+          "iterations": 2,
+          "ns_per_op": 162064869,
+          "bytes_per_op": 9890392,
+          "allocs_per_op": 213451,
           "metrics": {
-            "disk-MB": 3.377,
-            "disk-amp": 0.9669,
-            "p50-ms/op": 2.102,
-            "p95-ms/op": 20.12,
-            "p99-ms/op": 23.35,
-            "peak-heap-MB": 48.09,
-            "queries/s": 614.9
+            "disk-MB": 3.38,
+            "disk-amp": 0.9681,
+            "p50-ms/op": 6.164,
+            "p95-ms/op": 57.72,
+            "p99-ms/op": 71.55,
+            "peak-heap-MB": 48.55,
+            "queries/s": 197.5
           }
         },
         {
-          "iterations": 8,
-          "ns_per_op": 41846446,
-          "bytes_per_op": 9985812,
-          "allocs_per_op": 213557,
+          "iterations": 2,
+          "ns_per_op": 187864030,
+          "bytes_per_op": 9883224,
+          "allocs_per_op": 213454,
           "metrics": {
-            "disk-MB": 3.377,
-            "disk-amp": 0.9669,
-            "p50-ms/op": 1.669,
-            "p95-ms/op": 16.02,
-            "p99-ms/op": 18.14,
-            "peak-heap-MB": 49.02,
-            "queries/s": 764.7
+            "disk-MB": 3.38,
+            "disk-amp": 0.9681,
+            "p50-ms/op": 8.492,
+            "p95-ms/op": 63.4,
+            "p99-ms/op": 78.09,
+            "peak-heap-MB": 48.57,
+            "queries/s": 170.3
           }
         },
         {
-          "iterations": 7,
-          "ns_per_op": 45512542,
-          "bytes_per_op": 10059834,
-          "allocs_per_op": 215164,
+          "iterations": 2,
+          "ns_per_op": 182407265,
+          "bytes_per_op": 9887984,
+          "allocs_per_op": 213479,
           "metrics": {
-            "disk-MB": 3.377,
-            "disk-amp": 0.9669,
-            "p50-ms/op": 1.957,
-            "p95-ms/op": 17.13,
-            "p99-ms/op": 19.79,
-            "peak-heap-MB": 53.73,
-            "queries/s": 703.1
+            "disk-MB": 3.38,
+            "disk-amp": 0.9681,
+            "p50-ms/op": 12.02,
+            "p95-ms/op": 67.73,
+            "p99-ms/op": 106.3,
+            "peak-heap-MB": 48.16,
+            "queries/s": 175.4
           }
         },
         {
-          "iterations": 6,
-          "ns_per_op": 68921045,
-          "bytes_per_op": 10027422,
-          "allocs_per_op": 213598,
+          "iterations": 2,
+          "ns_per_op": 176130540,
+          "bytes_per_op": 9878436,
+          "allocs_per_op": 213451,
           "metrics": {
-            "disk-MB": 3.377,
-            "disk-amp": 0.9669,
-            "p50-ms/op": 2.048,
-            "p95-ms/op": 23.97,
-            "p99-ms/op": 31.43,
-            "peak-heap-MB": 48.41,
-            "queries/s": 464.3
+            "disk-MB": 3.38,
+            "disk-amp": 0.9681,
+            "p50-ms/op": 7.804,
+            "p95-ms/op": 60.97,
+            "p99-ms/op": 68.86,
+            "peak-heap-MB": 48.35,
+            "queries/s": 181.7
           }
         }
       ],
       "summary": {
         "ns_per_op": {
           "count": 5,
-          "median": 50606828,
-          "mean": 51785375.2,
-          "min": 41846446,
-          "max": 68921045,
-          "stddev": 10406917.7044,
-          "cv_percent": 20.1
+          "median": 176130540,
+          "mean": 174153454,
+          "min": 162064869,
+          "max": 187864030,
+          "stddev": 11690156.1214,
+          "cv_percent": 6.71
         },
         "bytes_per_op": {
           "count": 5,
-          "median": 10020861,
-          "mean": 10015761.2,
-          "min": 9984877,
-          "max": 10059834,
-          "stddev": 31445.1201,
-          "cv_percent": 0.31
+          "median": 9887984,
+          "mean": 9886887.2,
+          "min": 9878436,
+          "max": 9894400,
+          "stddev": 6220.3411,
+          "cv_percent": 0.06
         },
         "allocs_per_op": {
           "count": 5,
-          "median": 213598,
-          "mean": 213897.6,
-          "min": 213557,
-          "max": 215164,
-          "stddev": 708.2911,
-          "cv_percent": 0.33
+          "median": 213454,
+          "mean": 213469.2,
+          "min": 213451,
+          "max": 213511,
+          "stddev": 26.1572,
+          "cv_percent": 0.01
         },
         "metrics": {
           "disk-MB": {
             "count": 5,
-            "median": 3.377,
-            "mean": 3.377,
-            "min": 3.377,
-            "max": 3.377,
+            "median": 3.38,
+            "mean": 3.38,
+            "min": 3.38,
+            "max": 3.38,
             "stddev": 0,
             "cv_percent": 0
           },
           "disk-amp": {
             "count": 5,
-            "median": 0.9669,
-            "mean": 0.9669,
-            "min": 0.9669,
-            "max": 0.9669,
+            "median": 0.9681,
+            "mean": 0.9681,
+            "min": 0.9681,
+            "max": 0.9681,
             "stddev": 0,
             "cv_percent": 0
           },
           "p50-ms/op": {
             "count": 5,
-            "median": 2.048,
-            "mean": 1.9774,
-            "min": 1.669,
-            "max": 2.111,
-            "stddev": 0.183,
-            "cv_percent": 9.25
+            "median": 7.804,
+            "mean": 8.4456,
+            "min": 6.164,
+            "max": 12.02,
+            "stddev": 2.1727,
+            "cv_percent": 25.73
           },
           "p95-ms/op": {
             "count": 5,
-            "median": 19.89,
-            "mean": 19.426,
-            "min": 16.02,
-            "max": 23.97,
-            "stddev": 3.091,
-            "cv_percent": 15.91
+            "median": 60.97,
+            "mean": 61.1,
+            "min": 55.68,
+            "max": 67.73,
+            "stddev": 4.7451,
+            "cv_percent": 7.77
           },
           "p99-ms/op": {
             "count": 5,
-            "median": 21.67,
-            "mean": 22.876,
-            "min": 18.14,
-            "max": 31.43,
-            "stddev": 5.1673,
-            "cv_percent": 22.59
+            "median": 71.55,
+            "mean": 77.748,
+            "min": 63.94,
+            "max": 106.3,
+            "stddev": 16.7586,
+            "cv_percent": 21.56
           },
           "peak-heap-MB": {
             "count": 5,
-            "median": 49.02,
-            "mean": 49.768,
-            "min": 48.09,
-            "max": 53.73,
-            "stddev": 2.2885,
-            "cv_percent": 4.6
+            "median": 48.52,
+            "mean": 48.43,
+            "min": 48.16,
+            "max": 48.57,
+            "stddev": 0.1742,
+            "cv_percent": 0.36
           },
           "queries/s": {
             "count": 5,
-            "median": 632.3,
-            "mean": 635.86,
-            "min": 464.3,
-            "max": 764.7,
-            "stddev": 112.9223,
-            "cv_percent": 17.76
+            "median": 181.7,
+            "mean": 184.42,
+            "min": 170.3,
+            "max": 197.5,
+            "stddev": 12.4755,
+            "cv_percent": 6.76
           }
         }
       }
@@ -936,172 +936,172 @@
       "procs": 16,
       "runs": [
         {
-          "iterations": 7,
-          "ns_per_op": 54622111,
-          "bytes_per_op": 12321961,
-          "allocs_per_op": 253237,
+          "iterations": 3,
+          "ns_per_op": 193345279,
+          "bytes_per_op": 12872712,
+          "allocs_per_op": 259620,
           "metrics": {
-            "disk-MB": 3.377,
-            "disk-amp": 0.9669,
-            "p50-ms/op": 2.268,
-            "p95-ms/op": 21.13,
-            "p99-ms/op": 23.39,
-            "peak-heap-MB": 43.95,
-            "queries/s": 585.8
+            "disk-MB": 3.38,
+            "disk-amp": 0.9681,
+            "p50-ms/op": 11.25,
+            "p95-ms/op": 70.66,
+            "p99-ms/op": 80.78,
+            "peak-heap-MB": 47.65,
+            "queries/s": 165.5
           }
         },
         {
-          "iterations": 8,
-          "ns_per_op": 47741240,
-          "bytes_per_op": 12426442,
-          "allocs_per_op": 261788,
+          "iterations": 2,
+          "ns_per_op": 152569540,
+          "bytes_per_op": 13529964,
+          "allocs_per_op": 285319,
           "metrics": {
-            "disk-MB": 3.377,
-            "disk-amp": 0.9669,
-            "p50-ms/op": 1.72,
-            "p95-ms/op": 17.87,
-            "p99-ms/op": 21.4,
-            "peak-heap-MB": 53.81,
-            "queries/s": 670.3
+            "disk-MB": 3.38,
+            "disk-amp": 0.9681,
+            "p50-ms/op": 7.603,
+            "p95-ms/op": 63.36,
+            "p99-ms/op": 87.02,
+            "peak-heap-MB": 44.04,
+            "queries/s": 209.7
           }
         },
         {
-          "iterations": 8,
-          "ns_per_op": 47077580,
-          "bytes_per_op": 12420919,
-          "allocs_per_op": 261752,
+          "iterations": 2,
+          "ns_per_op": 231320648,
+          "bytes_per_op": 13807296,
+          "allocs_per_op": 288272,
           "metrics": {
-            "disk-MB": 3.377,
-            "disk-amp": 0.9669,
-            "p50-ms/op": 1.726,
-            "p95-ms/op": 17.91,
-            "p99-ms/op": 20.1,
-            "peak-heap-MB": 43.67,
-            "queries/s": 679.7
+            "disk-MB": 3.38,
+            "disk-amp": 0.9681,
+            "p50-ms/op": 11.99,
+            "p95-ms/op": 78.62,
+            "p99-ms/op": 99.63,
+            "peak-heap-MB": 44.14,
+            "queries/s": 138.3
           }
         },
         {
-          "iterations": 7,
-          "ns_per_op": 60487082,
-          "bytes_per_op": 12565372,
-          "allocs_per_op": 264336,
+          "iterations": 2,
+          "ns_per_op": 223749965,
+          "bytes_per_op": 13794032,
+          "allocs_per_op": 288077,
           "metrics": {
-            "disk-MB": 3.377,
-            "disk-amp": 0.9669,
-            "p50-ms/op": 2.339,
-            "p95-ms/op": 21.84,
-            "p99-ms/op": 30.22,
-            "peak-heap-MB": 45.55,
-            "queries/s": 529
+            "disk-MB": 3.38,
+            "disk-amp": 0.9681,
+            "p50-ms/op": 12.06,
+            "p95-ms/op": 83.75,
+            "p99-ms/op": 111.1,
+            "peak-heap-MB": 43.88,
+            "queries/s": 143
           }
         },
         {
-          "iterations": 7,
-          "ns_per_op": 95594894,
-          "bytes_per_op": 12837589,
-          "allocs_per_op": 269071,
+          "iterations": 2,
+          "ns_per_op": 222504742,
+          "bytes_per_op": 13813160,
+          "allocs_per_op": 288135,
           "metrics": {
-            "disk-MB": 3.377,
-            "disk-amp": 0.9669,
-            "p50-ms/op": 2.957,
-            "p95-ms/op": 33.28,
-            "p99-ms/op": 57.55,
-            "peak-heap-MB": 47.09,
-            "queries/s": 334.7
+            "disk-MB": 3.38,
+            "disk-amp": 0.9681,
+            "p50-ms/op": 12.14,
+            "p95-ms/op": 80.64,
+            "p99-ms/op": 91.48,
+            "peak-heap-MB": 44.34,
+            "queries/s": 143.8
           }
         }
       ],
       "summary": {
         "ns_per_op": {
           "count": 5,
-          "median": 54622111,
-          "mean": 61104581.4,
-          "min": 47077580,
-          "max": 95594894,
-          "stddev": 20045704.3584,
-          "cv_percent": 32.81
+          "median": 222504742,
+          "mean": 204698034.8,
+          "min": 152569540,
+          "max": 231320648,
+          "stddev": 32538759.3249,
+          "cv_percent": 15.9
         },
         "bytes_per_op": {
           "count": 5,
-          "median": 12426442,
-          "mean": 12514456.6,
-          "min": 12321961,
-          "max": 12837589,
-          "stddev": 200348.0311,
-          "cv_percent": 1.6
+          "median": 13794032,
+          "mean": 13563432.8,
+          "min": 12872712,
+          "max": 13813160,
+          "stddev": 404111.4666,
+          "cv_percent": 2.98
         },
         "allocs_per_op": {
           "count": 5,
-          "median": 261788,
-          "mean": 262036.8,
-          "min": 253237,
-          "max": 269071,
-          "stddev": 5752.0819,
-          "cv_percent": 2.2
+          "median": 288077,
+          "mean": 281884.6,
+          "min": 259620,
+          "max": 288272,
+          "stddev": 12507.1951,
+          "cv_percent": 4.44
         },
         "metrics": {
           "disk-MB": {
             "count": 5,
-            "median": 3.377,
-            "mean": 3.377,
-            "min": 3.377,
-            "max": 3.377,
+            "median": 3.38,
+            "mean": 3.38,
+            "min": 3.38,
+            "max": 3.38,
             "stddev": 0,
             "cv_percent": 0
           },
           "disk-amp": {
             "count": 5,
-            "median": 0.9669,
-            "mean": 0.9669,
-            "min": 0.9669,
-            "max": 0.9669,
+            "median": 0.9681,
+            "mean": 0.9681,
+            "min": 0.9681,
+            "max": 0.9681,
             "stddev": 0,
             "cv_percent": 0
           },
           "p50-ms/op": {
             "count": 5,
-            "median": 2.268,
-            "mean": 2.202,
-            "min": 1.72,
-            "max": 2.957,
-            "stddev": 0.5128,
-            "cv_percent": 23.29
+            "median": 11.99,
+            "mean": 11.0086,
+            "min": 7.603,
+            "max": 12.14,
+            "stddev": 1.9368,
+            "cv_percent": 17.59
           },
           "p95-ms/op": {
             "count": 5,
-            "median": 21.13,
-            "mean": 22.406,
-            "min": 17.87,
-            "max": 33.28,
-            "stddev": 6.3439,
-            "cv_percent": 28.31
+            "median": 78.62,
+            "mean": 75.406,
+            "min": 63.36,
+            "max": 83.75,
+            "stddev": 8.2912,
+            "cv_percent": 11
           },
           "p99-ms/op": {
             "count": 5,
-            "median": 23.39,
-            "mean": 30.532,
-            "min": 20.1,
-            "max": 57.55,
-            "stddev": 15.5989,
-            "cv_percent": 51.09
+            "median": 91.48,
+            "mean": 94.002,
+            "min": 80.78,
+            "max": 111.1,
+            "stddev": 11.768,
+            "cv_percent": 12.52
           },
           "peak-heap-MB": {
             "count": 5,
-            "median": 45.55,
-            "mean": 46.814,
-            "min": 43.67,
-            "max": 53.81,
-            "stddev": 4.1444,
-            "cv_percent": 8.85
+            "median": 44.14,
+            "mean": 44.81,
+            "min": 43.88,
+            "max": 47.65,
+            "stddev": 1.5963,
+            "cv_percent": 3.56
           },
           "queries/s": {
             "count": 5,
-            "median": 585.8,
-            "mean": 559.9,
-            "min": 334.7,
-            "max": 679.7,
-            "stddev": 140.4287,
-            "cv_percent": 25.08
+            "median": 143.8,
+            "mean": 160.06,
+            "min": 138.3,
+            "max": 209.7,
+            "stddev": 29.676,
+            "cv_percent": 18.54
           }
         }
       }
@@ -1111,99 +1111,99 @@
       "procs": 16,
       "runs": [
         {
-          "iterations": 25,
-          "ns_per_op": 14491166,
-          "bytes_per_op": 36989,
+          "iterations": 12,
+          "ns_per_op": 33228021,
+          "bytes_per_op": 38131,
           "allocs_per_op": 319,
           "metrics": {
             "disk-MB": 7.736,
             "disk-amp": 3.597,
-            "p50-ms/op": 13.18,
-            "p95-ms/op": 21.88,
-            "p99-ms/op": 22.43,
-            "peak-heap-MB": 29.51,
-            "queries/s": 69.01
+            "p50-ms/op": 31.3,
+            "p95-ms/op": 45.02,
+            "p99-ms/op": 45.02,
+            "peak-heap-MB": 29.21,
+            "queries/s": 30.1
           }
         },
         {
-          "iterations": 28,
-          "ns_per_op": 11760193,
-          "bytes_per_op": 36651,
+          "iterations": 12,
+          "ns_per_op": 30770257,
+          "bytes_per_op": 37446,
           "allocs_per_op": 319,
           "metrics": {
             "disk-MB": 7.736,
             "disk-amp": 3.597,
-            "p50-ms/op": 11.68,
-            "p95-ms/op": 12.27,
-            "p99-ms/op": 13.49,
-            "peak-heap-MB": 29.56,
-            "queries/s": 85.03
+            "p50-ms/op": 28.53,
+            "p95-ms/op": 47.53,
+            "p99-ms/op": 47.53,
+            "peak-heap-MB": 29.25,
+            "queries/s": 32.5
           }
         },
         {
-          "iterations": 30,
-          "ns_per_op": 11826162,
-          "bytes_per_op": 36919,
+          "iterations": 7,
+          "ns_per_op": 45830655,
+          "bytes_per_op": 39248,
           "allocs_per_op": 319,
           "metrics": {
             "disk-MB": 7.736,
             "disk-amp": 3.597,
-            "p50-ms/op": 11.71,
-            "p95-ms/op": 12.72,
-            "p99-ms/op": 12.96,
-            "peak-heap-MB": 29.62,
-            "queries/s": 84.56
+            "p50-ms/op": 47.79,
+            "p95-ms/op": 58.43,
+            "p99-ms/op": 58.43,
+            "peak-heap-MB": 29.17,
+            "queries/s": 21.82
           }
         },
         {
-          "iterations": 27,
-          "ns_per_op": 12061474,
-          "bytes_per_op": 36958,
+          "iterations": 10,
+          "ns_per_op": 31507246,
+          "bytes_per_op": 38444,
           "allocs_per_op": 319,
           "metrics": {
             "disk-MB": 7.736,
             "disk-amp": 3.597,
-            "p50-ms/op": 11.96,
-            "p95-ms/op": 12.67,
-            "p99-ms/op": 12.68,
-            "peak-heap-MB": 29.57,
-            "queries/s": 82.91
+            "p50-ms/op": 29.22,
+            "p95-ms/op": 41.53,
+            "p99-ms/op": 41.53,
+            "peak-heap-MB": 29.27,
+            "queries/s": 31.74
           }
         },
         {
-          "iterations": 28,
-          "ns_per_op": 11919240,
-          "bytes_per_op": 36944,
+          "iterations": 9,
+          "ns_per_op": 40461690,
+          "bytes_per_op": 38652,
           "allocs_per_op": 319,
           "metrics": {
             "disk-MB": 7.736,
             "disk-amp": 3.597,
-            "p50-ms/op": 11.78,
-            "p95-ms/op": 12.87,
-            "p99-ms/op": 14.43,
-            "peak-heap-MB": 29.57,
-            "queries/s": 83.9
+            "p50-ms/op": 34.11,
+            "p95-ms/op": 58.29,
+            "p99-ms/op": 58.29,
+            "peak-heap-MB": 29.18,
+            "queries/s": 24.71
           }
         }
       ],
       "summary": {
         "ns_per_op": {
           "count": 5,
-          "median": 11919240,
-          "mean": 12411647,
-          "min": 11760193,
-          "max": 14491166,
-          "stddev": 1167975.8189,
-          "cv_percent": 9.41
+          "median": 33228021,
+          "mean": 36359573.8,
+          "min": 30770257,
+          "max": 45830655,
+          "stddev": 6540659.4989,
+          "cv_percent": 17.99
         },
         "bytes_per_op": {
           "count": 5,
-          "median": 36944,
-          "mean": 36892.2,
-          "min": 36651,
-          "max": 36989,
-          "stddev": 137.1849,
-          "cv_percent": 0.37
+          "median": 38444,
+          "mean": 38384.2,
+          "min": 37446,
+          "max": 39248,
+          "stddev": 664.4119,
+          "cv_percent": 1.73
         },
         "allocs_per_op": {
           "count": 5,
@@ -1235,48 +1235,48 @@
           },
           "p50-ms/op": {
             "count": 5,
-            "median": 11.78,
-            "mean": 12.062,
-            "min": 11.68,
-            "max": 13.18,
-            "stddev": 0.6344,
-            "cv_percent": 5.26
+            "median": 31.3,
+            "mean": 34.19,
+            "min": 28.53,
+            "max": 47.79,
+            "stddev": 7.9066,
+            "cv_percent": 23.13
           },
           "p95-ms/op": {
             "count": 5,
-            "median": 12.72,
-            "mean": 14.482,
-            "min": 12.27,
-            "max": 21.88,
-            "stddev": 4.1416,
-            "cv_percent": 28.6
+            "median": 47.53,
+            "mean": 50.16,
+            "min": 41.53,
+            "max": 58.43,
+            "stddev": 7.783,
+            "cv_percent": 15.52
           },
           "p99-ms/op": {
             "count": 5,
-            "median": 13.49,
-            "mean": 15.198,
-            "min": 12.68,
-            "max": 22.43,
-            "stddev": 4.0975,
-            "cv_percent": 26.96
+            "median": 47.53,
+            "mean": 50.16,
+            "min": 41.53,
+            "max": 58.43,
+            "stddev": 7.783,
+            "cv_percent": 15.52
           },
           "peak-heap-MB": {
             "count": 5,
-            "median": 29.57,
-            "mean": 29.566,
-            "min": 29.51,
-            "max": 29.62,
-            "stddev": 0.0391,
-            "cv_percent": 0.13
+            "median": 29.21,
+            "mean": 29.216,
+            "min": 29.17,
+            "max": 29.27,
+            "stddev": 0.0434,
+            "cv_percent": 0.15
           },
           "queries/s": {
             "count": 5,
-            "median": 83.9,
-            "mean": 81.082,
-            "min": 69.01,
-            "max": 85.03,
-            "stddev": 6.7952,
-            "cv_percent": 8.38
+            "median": 30.1,
+            "mean": 28.174,
+            "min": 21.82,
+            "max": 32.5,
+            "stddev": 4.6774,
+            "cv_percent": 16.6
           }
         }
       }
@@ -1286,99 +1286,99 @@
       "procs": 16,
       "runs": [
         {
-          "iterations": 2089,
-          "ns_per_op": 180707,
-          "bytes_per_op": 56099,
+          "iterations": 628,
+          "ns_per_op": 662976,
+          "bytes_per_op": 56200,
           "allocs_per_op": 836,
           "metrics": {
             "disk-MB": 7.736,
             "disk-amp": 3.597,
-            "p50-ms/op": 0.1732,
-            "p95-ms/op": 0.2179,
-            "p99-ms/op": 0.3099,
-            "peak-heap-MB": 40.39,
-            "queries/s": 5534
+            "p50-ms/op": 0.524,
+            "p95-ms/op": 1.143,
+            "p99-ms/op": 3.781,
+            "peak-heap-MB": 52.79,
+            "queries/s": 1508
           }
         },
         {
-          "iterations": 1916,
-          "ns_per_op": 178923,
-          "bytes_per_op": 56098,
+          "iterations": 566,
+          "ns_per_op": 586992,
+          "bytes_per_op": 56155,
           "allocs_per_op": 836,
           "metrics": {
             "disk-MB": 7.736,
             "disk-amp": 3.597,
-            "p50-ms/op": 0.1741,
-            "p95-ms/op": 0.2073,
-            "p99-ms/op": 0.2431,
-            "peak-heap-MB": 31.51,
-            "queries/s": 5589
+            "p50-ms/op": 0.4807,
+            "p95-ms/op": 0.8651,
+            "p99-ms/op": 3.778,
+            "peak-heap-MB": 53.64,
+            "queries/s": 1704
           }
         },
         {
-          "iterations": 1947,
-          "ns_per_op": 173040,
-          "bytes_per_op": 56097,
+          "iterations": 711,
+          "ns_per_op": 592039,
+          "bytes_per_op": 56136,
           "allocs_per_op": 836,
           "metrics": {
             "disk-MB": 7.736,
             "disk-amp": 3.597,
-            "p50-ms/op": 0.1688,
-            "p95-ms/op": 0.19,
-            "p99-ms/op": 0.2523,
-            "peak-heap-MB": 32.74,
-            "queries/s": 5779
+            "p50-ms/op": 0.4697,
+            "p95-ms/op": 0.9932,
+            "p99-ms/op": 3.781,
+            "peak-heap-MB": 53.34,
+            "queries/s": 1689
           }
         },
         {
-          "iterations": 1912,
-          "ns_per_op": 176423,
-          "bytes_per_op": 56093,
+          "iterations": 759,
+          "ns_per_op": 567837,
+          "bytes_per_op": 56143,
           "allocs_per_op": 836,
           "metrics": {
             "disk-MB": 7.736,
             "disk-amp": 3.597,
-            "p50-ms/op": 0.1707,
-            "p95-ms/op": 0.2062,
-            "p99-ms/op": 0.2314,
-            "peak-heap-MB": 31.08,
-            "queries/s": 5668
+            "p50-ms/op": 0.4825,
+            "p95-ms/op": 0.9147,
+            "p99-ms/op": 3.661,
+            "peak-heap-MB": 52.49,
+            "queries/s": 1761
           }
         },
         {
-          "iterations": 2098,
-          "ns_per_op": 286469,
-          "bytes_per_op": 56099,
+          "iterations": 986,
+          "ns_per_op": 391025,
+          "bytes_per_op": 56112,
           "allocs_per_op": 836,
           "metrics": {
             "disk-MB": 7.736,
             "disk-amp": 3.597,
-            "p50-ms/op": 0.2438,
-            "p95-ms/op": 0.4961,
-            "p99-ms/op": 0.7001,
-            "peak-heap-MB": 39.98,
-            "queries/s": 3491
+            "p50-ms/op": 0.3981,
+            "p95-ms/op": 0.519,
+            "p99-ms/op": 0.6188,
+            "peak-heap-MB": 53.7,
+            "queries/s": 2557
           }
         }
       ],
       "summary": {
         "ns_per_op": {
           "count": 5,
-          "median": 178923,
-          "mean": 199112.4,
-          "min": 173040,
-          "max": 286469,
-          "stddev": 48918.6189,
-          "cv_percent": 24.57
+          "median": 586992,
+          "mean": 560173.8,
+          "min": 391025,
+          "max": 662976,
+          "stddev": 101208.8686,
+          "cv_percent": 18.07
         },
         "bytes_per_op": {
           "count": 5,
-          "median": 56098,
-          "mean": 56097.2,
-          "min": 56093,
-          "max": 56099,
-          "stddev": 2.49,
-          "cv_percent": 0
+          "median": 56143,
+          "mean": 56149.2,
+          "min": 56112,
+          "max": 56200,
+          "stddev": 32.4453,
+          "cv_percent": 0.06
         },
         "allocs_per_op": {
           "count": 5,
@@ -1410,48 +1410,48 @@
           },
           "p50-ms/op": {
             "count": 5,
-            "median": 0.1732,
-            "mean": 0.1861,
-            "min": 0.1688,
-            "max": 0.2438,
-            "stddev": 0.0323,
-            "cv_percent": 17.36
+            "median": 0.4807,
+            "mean": 0.471,
+            "min": 0.3981,
+            "max": 0.524,
+            "stddev": 0.0457,
+            "cv_percent": 9.7
           },
           "p95-ms/op": {
             "count": 5,
-            "median": 0.2073,
-            "mean": 0.2635,
-            "min": 0.19,
-            "max": 0.4961,
-            "stddev": 0.1304,
-            "cv_percent": 49.49
+            "median": 0.9147,
+            "mean": 0.887,
+            "min": 0.519,
+            "max": 1.143,
+            "stddev": 0.231,
+            "cv_percent": 26.05
           },
           "p99-ms/op": {
             "count": 5,
-            "median": 0.2523,
-            "mean": 0.3474,
-            "min": 0.2314,
-            "max": 0.7001,
-            "stddev": 0.1995,
-            "cv_percent": 57.43
+            "median": 3.778,
+            "mean": 3.124,
+            "min": 0.6188,
+            "max": 3.781,
+            "stddev": 1.4014,
+            "cv_percent": 44.86
           },
           "peak-heap-MB": {
             "count": 5,
-            "median": 32.74,
-            "mean": 35.14,
-            "min": 31.08,
-            "max": 40.39,
-            "stddev": 4.6478,
-            "cv_percent": 13.23
+            "median": 53.34,
+            "mean": 53.192,
+            "min": 52.49,
+            "max": 53.7,
+            "stddev": 0.5327,
+            "cv_percent": 1
           },
           "queries/s": {
             "count": 5,
-            "median": 5589,
-            "mean": 5212.2,
-            "min": 3491,
-            "max": 5779,
-            "stddev": 966.5763,
-            "cv_percent": 18.54
+            "median": 1704,
+            "mean": 1843.8,
+            "min": 1508,
+            "max": 2557,
+            "stddev": 409.8106,
+            "cv_percent": 22.23
           }
         }
       }
@@ -1461,99 +1461,99 @@
       "procs": 16,
       "runs": [
         {
-          "iterations": 25,
-          "ns_per_op": 14323576,
-          "bytes_per_op": 102293,
+          "iterations": 18,
+          "ns_per_op": 19775825,
+          "bytes_per_op": 103369,
           "allocs_per_op": 1734,
           "metrics": {
             "disk-MB": 7.736,
             "disk-amp": 3.597,
-            "p50-ms/op": 13.82,
-            "p95-ms/op": 16.66,
-            "p99-ms/op": 20.84,
-            "peak-heap-MB": 30.48,
-            "queries/s": 69.82
+            "p50-ms/op": 18.79,
+            "p95-ms/op": 30.77,
+            "p99-ms/op": 30.77,
+            "peak-heap-MB": 30.09,
+            "queries/s": 50.57
           }
         },
         {
-          "iterations": 28,
-          "ns_per_op": 12204601,
-          "bytes_per_op": 102248,
+          "iterations": 18,
+          "ns_per_op": 27458092,
+          "bytes_per_op": 102913,
           "allocs_per_op": 1734,
           "metrics": {
             "disk-MB": 7.736,
             "disk-amp": 3.597,
-            "p50-ms/op": 12.09,
-            "p95-ms/op": 12.87,
-            "p99-ms/op": 13.12,
-            "peak-heap-MB": 30.72,
-            "queries/s": 81.94
+            "p50-ms/op": 28.3,
+            "p95-ms/op": 31.18,
+            "p99-ms/op": 31.18,
+            "peak-heap-MB": 30.01,
+            "queries/s": 36.42
           }
         },
         {
-          "iterations": 28,
-          "ns_per_op": 12435110,
-          "bytes_per_op": 102248,
+          "iterations": 12,
+          "ns_per_op": 27452575,
+          "bytes_per_op": 103434,
           "allocs_per_op": 1734,
           "metrics": {
             "disk-MB": 7.736,
             "disk-amp": 3.597,
-            "p50-ms/op": 12.24,
-            "p95-ms/op": 13.67,
-            "p99-ms/op": 13.86,
-            "peak-heap-MB": 30.72,
-            "queries/s": 80.42
+            "p50-ms/op": 27.39,
+            "p95-ms/op": 30.58,
+            "p99-ms/op": 30.58,
+            "peak-heap-MB": 29.57,
+            "queries/s": 36.43
           }
         },
         {
-          "iterations": 26,
-          "ns_per_op": 12020778,
-          "bytes_per_op": 102299,
+          "iterations": 14,
+          "ns_per_op": 27776443,
+          "bytes_per_op": 103797,
           "allocs_per_op": 1734,
           "metrics": {
             "disk-MB": 7.736,
             "disk-amp": 3.597,
-            "p50-ms/op": 11.99,
-            "p95-ms/op": 12.3,
-            "p99-ms/op": 12.42,
-            "peak-heap-MB": 30.56,
-            "queries/s": 83.19
+            "p50-ms/op": 27.56,
+            "p95-ms/op": 33.58,
+            "p99-ms/op": 33.58,
+            "peak-heap-MB": 29.81,
+            "queries/s": 36
           }
         },
         {
-          "iterations": 28,
-          "ns_per_op": 12429628,
-          "bytes_per_op": 102248,
+          "iterations": 21,
+          "ns_per_op": 15880776,
+          "bytes_per_op": 102373,
           "allocs_per_op": 1734,
           "metrics": {
             "disk-MB": 7.736,
             "disk-amp": 3.597,
-            "p50-ms/op": 12.05,
-            "p95-ms/op": 14.42,
-            "p99-ms/op": 15.55,
-            "peak-heap-MB": 30.72,
-            "queries/s": 80.45
+            "p50-ms/op": 15.6,
+            "p95-ms/op": 17.05,
+            "p99-ms/op": 17.36,
+            "peak-heap-MB": 30.17,
+            "queries/s": 62.97
           }
         }
       ],
       "summary": {
         "ns_per_op": {
           "count": 5,
-          "median": 12429628,
-          "mean": 12682738.6,
-          "min": 12020778,
-          "max": 14323576,
-          "stddev": 933346.0871,
-          "cv_percent": 7.36
+          "median": 27452575,
+          "mean": 23668742.2,
+          "min": 15880776,
+          "max": 27776443,
+          "stddev": 5508107.4401,
+          "cv_percent": 23.27
         },
         "bytes_per_op": {
           "count": 5,
-          "median": 102248,
-          "mean": 102267.2,
-          "min": 102248,
-          "max": 102299,
-          "stddev": 26.3761,
-          "cv_percent": 0.03
+          "median": 103369,
+          "mean": 103177.2,
+          "min": 102373,
+          "max": 103797,
+          "stddev": 548.5036,
+          "cv_percent": 0.53
         },
         "allocs_per_op": {
           "count": 5,
@@ -1585,48 +1585,48 @@
           },
           "p50-ms/op": {
             "count": 5,
-            "median": 12.09,
-            "mean": 12.438,
-            "min": 11.99,
-            "max": 13.82,
-            "stddev": 0.7781,
-            "cv_percent": 6.26
+            "median": 27.39,
+            "mean": 23.528,
+            "min": 15.6,
+            "max": 28.3,
+            "stddev": 5.9001,
+            "cv_percent": 25.08
           },
           "p95-ms/op": {
             "count": 5,
-            "median": 13.67,
-            "mean": 13.984,
-            "min": 12.3,
-            "max": 16.66,
-            "stddev": 1.6975,
-            "cv_percent": 12.14
+            "median": 30.77,
+            "mean": 28.632,
+            "min": 17.05,
+            "max": 33.58,
+            "stddev": 6.5857,
+            "cv_percent": 23
           },
           "p99-ms/op": {
             "count": 5,
-            "median": 13.86,
-            "mean": 15.158,
-            "min": 12.42,
-            "max": 20.84,
-            "stddev": 3.3828,
-            "cv_percent": 22.32
+            "median": 30.77,
+            "mean": 28.694,
+            "min": 17.36,
+            "max": 33.58,
+            "stddev": 6.4494,
+            "cv_percent": 22.48
           },
           "peak-heap-MB": {
             "count": 5,
-            "median": 30.72,
-            "mean": 30.64,
-            "min": 30.48,
-            "max": 30.72,
-            "stddev": 0.1131,
-            "cv_percent": 0.37
+            "median": 30.01,
+            "mean": 29.93,
+            "min": 29.57,
+            "max": 30.17,
+            "stddev": 0.2417,
+            "cv_percent": 0.81
           },
           "queries/s": {
             "count": 5,
-            "median": 80.45,
-            "mean": 79.164,
-            "min": 69.82,
-            "max": 83.19,
-            "stddev": 5.3492,
-            "cv_percent": 6.76
+            "median": 36.43,
+            "mean": 44.478,
+            "min": 36,
+            "max": 62.97,
+            "stddev": 12.0483,
+            "cv_percent": 27.09
           }
         }
       }
@@ -1636,99 +1636,99 @@
       "procs": 16,
       "runs": [
         {
-          "iterations": 334,
-          "ns_per_op": 1034172,
-          "bytes_per_op": 226380,
-          "allocs_per_op": 5068,
-          "metrics": {
-            "disk-MB": 7.736,
-            "disk-amp": 3.597,
-            "p50-ms/op": 0.9943,
-            "p95-ms/op": 1.121,
-            "p99-ms/op": 1.516,
-            "peak-heap-MB": 51.17,
-            "queries/s": 967
-          }
-        },
-        {
-          "iterations": 340,
-          "ns_per_op": 1186920,
-          "bytes_per_op": 226480,
-          "allocs_per_op": 5068,
-          "metrics": {
-            "disk-MB": 7.736,
-            "disk-amp": 3.597,
-            "p50-ms/op": 1.099,
-            "p95-ms/op": 1.712,
-            "p99-ms/op": 2.284,
-            "peak-heap-MB": 52.98,
-            "queries/s": 842.5
-          }
-        },
-        {
-          "iterations": 279,
-          "ns_per_op": 1499311,
-          "bytes_per_op": 226489,
-          "allocs_per_op": 5068,
-          "metrics": {
-            "disk-MB": 7.736,
-            "disk-amp": 3.597,
-            "p50-ms/op": 1.141,
-            "p95-ms/op": 3.511,
-            "p99-ms/op": 4.218,
-            "peak-heap-MB": 39.33,
-            "queries/s": 667
-          }
-        },
-        {
-          "iterations": 286,
-          "ns_per_op": 1216875,
+          "iterations": 194,
+          "ns_per_op": 1655240,
           "bytes_per_op": 226425,
           "allocs_per_op": 5068,
           "metrics": {
             "disk-MB": 7.736,
             "disk-amp": 3.597,
-            "p50-ms/op": 1.163,
-            "p95-ms/op": 1.56,
-            "p99-ms/op": 2.424,
-            "peak-heap-MB": 40.51,
-            "queries/s": 821.8
+            "p50-ms/op": 1.607,
+            "p95-ms/op": 2.052,
+            "p99-ms/op": 2.733,
+            "peak-heap-MB": 52.82,
+            "queries/s": 604.1
           }
         },
         {
-          "iterations": 344,
-          "ns_per_op": 1041844,
-          "bytes_per_op": 226443,
+          "iterations": 217,
+          "ns_per_op": 1792157,
+          "bytes_per_op": 226408,
           "allocs_per_op": 5068,
           "metrics": {
             "disk-MB": 7.736,
             "disk-amp": 3.597,
-            "p50-ms/op": 1.012,
-            "p95-ms/op": 1.135,
-            "p99-ms/op": 1.556,
-            "peak-heap-MB": 29.5,
-            "queries/s": 959.8
+            "p50-ms/op": 1.708,
+            "p95-ms/op": 2.438,
+            "p99-ms/op": 3.324,
+            "peak-heap-MB": 52.83,
+            "queries/s": 558
+          }
+        },
+        {
+          "iterations": 243,
+          "ns_per_op": 1488060,
+          "bytes_per_op": 226452,
+          "allocs_per_op": 5068,
+          "metrics": {
+            "disk-MB": 7.736,
+            "disk-amp": 3.597,
+            "p50-ms/op": 1.434,
+            "p95-ms/op": 1.835,
+            "p99-ms/op": 2.094,
+            "peak-heap-MB": 52.83,
+            "queries/s": 672
+          }
+        },
+        {
+          "iterations": 228,
+          "ns_per_op": 1606936,
+          "bytes_per_op": 226442,
+          "allocs_per_op": 5068,
+          "metrics": {
+            "disk-MB": 7.736,
+            "disk-amp": 3.597,
+            "p50-ms/op": 1.526,
+            "p95-ms/op": 2.322,
+            "p99-ms/op": 2.862,
+            "peak-heap-MB": 53.16,
+            "queries/s": 622.3
+          }
+        },
+        {
+          "iterations": 271,
+          "ns_per_op": 1267377,
+          "bytes_per_op": 226434,
+          "allocs_per_op": 5068,
+          "metrics": {
+            "disk-MB": 7.736,
+            "disk-amp": 3.597,
+            "p50-ms/op": 1.205,
+            "p95-ms/op": 1.857,
+            "p99-ms/op": 2.191,
+            "peak-heap-MB": 52.83,
+            "queries/s": 789
           }
         }
       ],
       "summary": {
         "ns_per_op": {
           "count": 5,
-          "median": 1186920,
-          "mean": 1195824.4,
-          "min": 1034172,
-          "max": 1499311,
-          "stddev": 188724.6635,
-          "cv_percent": 15.78
+          "median": 1606936,
+          "mean": 1561954,
+          "min": 1267377,
+          "max": 1792157,
+          "stddev": 197455.6985,
+          "cv_percent": 12.64
         },
         "bytes_per_op": {
           "count": 5,
-          "median": 226443,
-          "mean": 226443.4,
-          "min": 226380,
-          "max": 226489,
-          "stddev": 44.0942,
-          "cv_percent": 0.02
+          "median": 226434,
+          "mean": 226432.2,
+          "min": 226408,
+          "max": 226452,
+          "stddev": 16.7988,
+          "cv_percent": 0.01
         },
         "allocs_per_op": {
           "count": 5,
@@ -1760,48 +1760,48 @@
           },
           "p50-ms/op": {
             "count": 5,
-            "median": 1.099,
-            "mean": 1.0819,
-            "min": 0.9943,
-            "max": 1.163,
-            "stddev": 0.0757,
-            "cv_percent": 7
+            "median": 1.526,
+            "mean": 1.496,
+            "min": 1.205,
+            "max": 1.708,
+            "stddev": 0.1915,
+            "cv_percent": 12.8
           },
           "p95-ms/op": {
             "count": 5,
-            "median": 1.56,
-            "mean": 1.8078,
-            "min": 1.121,
-            "max": 3.511,
-            "stddev": 0.9869,
-            "cv_percent": 54.59
+            "median": 2.052,
+            "mean": 2.1008,
+            "min": 1.835,
+            "max": 2.438,
+            "stddev": 0.2716,
+            "cv_percent": 12.93
           },
           "p99-ms/op": {
             "count": 5,
-            "median": 2.284,
-            "mean": 2.3996,
-            "min": 1.516,
-            "max": 4.218,
-            "stddev": 1.0969,
-            "cv_percent": 45.71
+            "median": 2.733,
+            "mean": 2.6408,
+            "min": 2.094,
+            "max": 3.324,
+            "stddev": 0.5063,
+            "cv_percent": 19.17
           },
           "peak-heap-MB": {
             "count": 5,
-            "median": 40.51,
-            "mean": 42.698,
-            "min": 29.5,
-            "max": 52.98,
-            "stddev": 9.5892,
-            "cv_percent": 22.46
+            "median": 52.83,
+            "mean": 52.894,
+            "min": 52.82,
+            "max": 53.16,
+            "stddev": 0.1488,
+            "cv_percent": 0.28
           },
           "queries/s": {
             "count": 5,
-            "median": 842.5,
-            "mean": 851.62,
-            "min": 667,
-            "max": 967,
-            "stddev": 122.5484,
-            "cv_percent": 14.39
+            "median": 622.3,
+            "mean": 649.08,
+            "min": 558,
+            "max": 789,
+            "stddev": 88.231,
+            "cv_percent": 13.59
           }
         }
       }
@@ -1811,108 +1811,108 @@
       "procs": 16,
       "runs": [
         {
-          "iterations": 13,
-          "ns_per_op": 27194477,
-          "bytes_per_op": 812942,
-          "allocs_per_op": 22429,
+          "iterations": 10,
+          "ns_per_op": 33786917,
+          "bytes_per_op": 812292,
+          "allocs_per_op": 22427,
           "metrics": {
             "disk-MB": 7.736,
             "disk-amp": 3.597,
-            "p50-ms/op": 26.93,
-            "p95-ms/op": 30.29,
-            "p99-ms/op": 30.29,
-            "peak-heap-MB": 38.03,
-            "queries/s": 36.77
+            "p50-ms/op": 33.85,
+            "p95-ms/op": 35.2,
+            "p99-ms/op": 35.2,
+            "peak-heap-MB": 35.52,
+            "queries/s": 29.6
+          }
+        },
+        {
+          "iterations": 9,
+          "ns_per_op": 33401000,
+          "bytes_per_op": 814761,
+          "allocs_per_op": 22432,
+          "metrics": {
+            "disk-MB": 7.736,
+            "disk-amp": 3.597,
+            "p50-ms/op": 33.38,
+            "p95-ms/op": 34.68,
+            "p99-ms/op": 34.68,
+            "peak-heap-MB": 35.05,
+            "queries/s": 29.94
+          }
+        },
+        {
+          "iterations": 10,
+          "ns_per_op": 35002754,
+          "bytes_per_op": 812278,
+          "allocs_per_op": 22427,
+          "metrics": {
+            "disk-MB": 7.736,
+            "disk-amp": 3.597,
+            "p50-ms/op": 33.37,
+            "p95-ms/op": 40.53,
+            "p99-ms/op": 40.53,
+            "peak-heap-MB": 35.64,
+            "queries/s": 28.57
           }
         },
         {
           "iterations": 12,
-          "ns_per_op": 26851986,
-          "bytes_per_op": 812891,
-          "allocs_per_op": 22428,
+          "ns_per_op": 26133430,
+          "bytes_per_op": 811418,
+          "allocs_per_op": 22427,
           "metrics": {
             "disk-MB": 7.736,
             "disk-amp": 3.597,
-            "p50-ms/op": 26.63,
-            "p95-ms/op": 28.73,
-            "p99-ms/op": 28.73,
+            "p50-ms/op": 26.1,
+            "p95-ms/op": 26.47,
+            "p99-ms/op": 26.47,
+            "peak-heap-MB": 37.1,
+            "queries/s": 38.27
+          }
+        },
+        {
+          "iterations": 12,
+          "ns_per_op": 26863600,
+          "bytes_per_op": 814783,
+          "allocs_per_op": 22445,
+          "metrics": {
+            "disk-MB": 7.736,
+            "disk-amp": 3.597,
+            "p50-ms/op": 26.94,
+            "p95-ms/op": 28.17,
+            "p99-ms/op": 28.17,
             "peak-heap-MB": 37.25,
-            "queries/s": 37.24
-          }
-        },
-        {
-          "iterations": 12,
-          "ns_per_op": 27234482,
-          "bytes_per_op": 812828,
-          "allocs_per_op": 22427,
-          "metrics": {
-            "disk-MB": 7.736,
-            "disk-amp": 3.597,
-            "p50-ms/op": 26.99,
-            "p95-ms/op": 30.13,
-            "p99-ms/op": 30.13,
-            "peak-heap-MB": 37.24,
-            "queries/s": 36.72
-          }
-        },
-        {
-          "iterations": 12,
-          "ns_per_op": 27481069,
-          "bytes_per_op": 813235,
-          "allocs_per_op": 22431,
-          "metrics": {
-            "disk-MB": 7.736,
-            "disk-amp": 3.597,
-            "p50-ms/op": 27.3,
-            "p95-ms/op": 28.67,
-            "p99-ms/op": 28.67,
-            "peak-heap-MB": 37.28,
-            "queries/s": 36.39
-          }
-        },
-        {
-          "iterations": 13,
-          "ns_per_op": 27019328,
-          "bytes_per_op": 812772,
-          "allocs_per_op": 22427,
-          "metrics": {
-            "disk-MB": 7.736,
-            "disk-amp": 3.597,
-            "p50-ms/op": 26.92,
-            "p95-ms/op": 28.41,
-            "p99-ms/op": 28.41,
-            "peak-heap-MB": 38.04,
-            "queries/s": 37.01
+            "queries/s": 37.23
           }
         }
       ],
       "summary": {
         "ns_per_op": {
           "count": 5,
-          "median": 27194477,
-          "mean": 27156268.4,
-          "min": 26851986,
-          "max": 27481069,
-          "stddev": 236861.3235,
-          "cv_percent": 0.87
+          "median": 33401000,
+          "mean": 31037540.2,
+          "min": 26133430,
+          "max": 35002754,
+          "stddev": 4193447.5417,
+          "cv_percent": 13.51
         },
         "bytes_per_op": {
           "count": 5,
-          "median": 812891,
-          "mean": 812933.6,
-          "min": 812772,
-          "max": 813235,
-          "stddev": 180.2728,
-          "cv_percent": 0.02
+          "median": 812292,
+          "mean": 813106.4,
+          "min": 811418,
+          "max": 814783,
+          "stddev": 1561.1596,
+          "cv_percent": 0.19
         },
         "allocs_per_op": {
           "count": 5,
-          "median": 22428,
-          "mean": 22428.4,
+          "median": 22427,
+          "mean": 22431.6,
           "min": 22427,
-          "max": 22431,
-          "stddev": 1.6733,
-          "cv_percent": 0.01
+          "max": 22445,
+          "stddev": 7.7974,
+          "cv_percent": 0.03
         },
         "metrics": {
           "disk-MB": {
@@ -1935,48 +1935,48 @@
           },
           "p50-ms/op": {
             "count": 5,
-            "median": 26.93,
-            "mean": 26.954,
-            "min": 26.63,
-            "max": 27.3,
-            "stddev": 0.2386,
-            "cv_percent": 0.89
+            "median": 33.37,
+            "mean": 30.728,
+            "min": 26.1,
+            "max": 33.85,
+            "stddev": 3.8577,
+            "cv_percent": 12.55
           },
           "p95-ms/op": {
             "count": 5,
-            "median": 28.73,
-            "mean": 29.246,
-            "min": 28.41,
-            "max": 30.29,
-            "stddev": 0.89,
-            "cv_percent": 3.04
+            "median": 34.68,
+            "mean": 33.01,
+            "min": 26.47,
+            "max": 40.53,
+            "stddev": 5.7082,
+            "cv_percent": 17.29
           },
           "p99-ms/op": {
             "count": 5,
-            "median": 28.73,
-            "mean": 29.246,
-            "min": 28.41,
-            "max": 30.29,
-            "stddev": 0.89,
-            "cv_percent": 3.04
+            "median": 34.68,
+            "mean": 33.01,
+            "min": 26.47,
+            "max": 40.53,
+            "stddev": 5.7082,
+            "cv_percent": 17.29
           },
           "peak-heap-MB": {
             "count": 5,
-            "median": 37.28,
-            "mean": 37.568,
-            "min": 37.24,
-            "max": 38.04,
-            "stddev": 0.4266,
-            "cv_percent": 1.14
+            "median": 35.64,
+            "mean": 36.112,
+            "min": 35.05,
+            "max": 37.25,
+            "stddev": 0.9965,
+            "cv_percent": 2.76
           },
           "queries/s": {
             "count": 5,
-            "median": 36.77,
-            "mean": 36.826,
-            "min": 36.39,
-            "max": 37.24,
-            "stddev": 0.32,
-            "cv_percent": 0.87
+            "median": 29.94,
+            "mean": 32.722,
+            "min": 28.57,
+            "max": 38.27,
+            "stddev": 4.6322,
+            "cv_percent": 14.16
           }
         }
       }
@@ -1987,107 +1987,107 @@
       "runs": [
         {
           "iterations": 22,
-          "ns_per_op": 15591590,
-          "bytes_per_op": 1268872,
-          "allocs_per_op": 34902,
+          "ns_per_op": 14926721,
+          "bytes_per_op": 1268458,
+          "allocs_per_op": 34905,
           "metrics": {
             "disk-MB": 7.736,
             "disk-amp": 3.597,
-            "p50-ms/op": 15.51,
-            "p95-ms/op": 16.36,
-            "p99-ms/op": 16.71,
-            "peak-heap-MB": 30.61,
-            "queries/s": 64.14
+            "p50-ms/op": 14.85,
+            "p95-ms/op": 15.7,
+            "p99-ms/op": 15.79,
+            "peak-heap-MB": 49.05,
+            "queries/s": 66.99
+          }
+        },
+        {
+          "iterations": 25,
+          "ns_per_op": 15415229,
+          "bytes_per_op": 1268520,
+          "allocs_per_op": 34907,
+          "metrics": {
+            "disk-MB": 7.736,
+            "disk-amp": 3.597,
+            "p50-ms/op": 15.45,
+            "p95-ms/op": 16.66,
+            "p99-ms/op": 17.42,
+            "peak-heap-MB": 48.93,
+            "queries/s": 64.87
           }
         },
         {
           "iterations": 22,
-          "ns_per_op": 15308682,
-          "bytes_per_op": 1267916,
-          "allocs_per_op": 34900,
+          "ns_per_op": 15298013,
+          "bytes_per_op": 1267861,
+          "allocs_per_op": 34903,
           "metrics": {
             "disk-MB": 7.736,
             "disk-amp": 3.597,
-            "p50-ms/op": 15.3,
-            "p95-ms/op": 15.99,
-            "p99-ms/op": 16.5,
-            "peak-heap-MB": 30.41,
-            "queries/s": 65.32
+            "p50-ms/op": 15.36,
+            "p95-ms/op": 16.17,
+            "p99-ms/op": 16.48,
+            "peak-heap-MB": 48.77,
+            "queries/s": 65.37
           }
         },
         {
-          "iterations": 22,
-          "ns_per_op": 17019255,
-          "bytes_per_op": 1267819,
-          "allocs_per_op": 34899,
+          "iterations": 24,
+          "ns_per_op": 16101778,
+          "bytes_per_op": 1268189,
+          "allocs_per_op": 34907,
           "metrics": {
             "disk-MB": 7.736,
             "disk-amp": 3.597,
-            "p50-ms/op": 15.16,
-            "p95-ms/op": 24.71,
-            "p99-ms/op": 25.46,
-            "peak-heap-MB": 30.37,
-            "queries/s": 58.76
+            "p50-ms/op": 16.48,
+            "p95-ms/op": 18.21,
+            "p99-ms/op": 18.46,
+            "peak-heap-MB": 48.95,
+            "queries/s": 62.11
           }
         },
         {
-          "iterations": 21,
-          "ns_per_op": 16774014,
-          "bytes_per_op": 1268289,
-          "allocs_per_op": 34900,
+          "iterations": 19,
+          "ns_per_op": 17417135,
+          "bytes_per_op": 1268625,
+          "allocs_per_op": 34904,
           "metrics": {
             "disk-MB": 7.736,
             "disk-amp": 3.597,
-            "p50-ms/op": 16.31,
-            "p95-ms/op": 18.51,
-            "p99-ms/op": 23.46,
-            "peak-heap-MB": 29.73,
-            "queries/s": 59.62
-          }
-        },
-        {
-          "iterations": 22,
-          "ns_per_op": 15798406,
-          "bytes_per_op": 1268110,
-          "allocs_per_op": 34898,
-          "metrics": {
-            "disk-MB": 7.736,
-            "disk-amp": 3.597,
-            "p50-ms/op": 15.94,
-            "p95-ms/op": 17.78,
-            "p99-ms/op": 17.83,
-            "peak-heap-MB": 30.37,
-            "queries/s": 63.3
+            "p50-ms/op": 17.35,
+            "p95-ms/op": 19.03,
+            "p99-ms/op": 19.03,
+            "peak-heap-MB": 51.52,
+            "queries/s": 57.41
           }
         }
       ],
       "summary": {
         "ns_per_op": {
           "count": 5,
-          "median": 15798406,
-          "mean": 16098389.4,
-          "min": 15308682,
-          "max": 17019255,
-          "stddev": 754144.4661,
-          "cv_percent": 4.68
+          "median": 15415229,
+          "mean": 15831775.2,
+          "min": 14926721,
+          "max": 17417135,
+          "stddev": 982827.9523,
+          "cv_percent": 6.21
         },
         "bytes_per_op": {
           "count": 5,
-          "median": 1268110,
-          "mean": 1268201.2,
-          "min": 1267819,
-          "max": 1268872,
-          "stddev": 416.3577,
-          "cv_percent": 0.03
+          "median": 1268458,
+          "mean": 1268330.6,
+          "min": 1267861,
+          "max": 1268625,
+          "stddev": 307.9567,
+          "cv_percent": 0.02
         },
         "allocs_per_op": {
           "count": 5,
-          "median": 34900,
-          "mean": 34899.8,
-          "min": 34898,
-          "max": 34902,
-          "stddev": 1.4832,
-          "cv_percent": 0
+          "median": 34905,
+          "mean": 34905.2,
+          "min": 34903,
+          "max": 34907,
+          "stddev": 1.7889,
+          "cv_percent": 0.01
         },
         "metrics": {
           "disk-MB": {
@@ -2110,48 +2110,48 @@
           },
           "p50-ms/op": {
             "count": 5,
-            "median": 15.51,
-            "mean": 15.644,
-            "min": 15.16,
-            "max": 16.31,
-            "stddev": 0.4748,
-            "cv_percent": 3.03
+            "median": 15.45,
+            "mean": 15.898,
+            "min": 14.85,
+            "max": 17.35,
+            "stddev": 1.0044,
+            "cv_percent": 6.32
           },
           "p95-ms/op": {
             "count": 5,
-            "median": 17.78,
-            "mean": 18.67,
-            "min": 15.99,
-            "max": 24.71,
-            "stddev": 3.5291,
-            "cv_percent": 18.9
+            "median": 16.66,
+            "mean": 17.154,
+            "min": 15.7,
+            "max": 19.03,
+            "stddev": 1.4108,
+            "cv_percent": 8.22
           },
           "p99-ms/op": {
             "count": 5,
-            "median": 17.83,
-            "mean": 19.992,
-            "min": 16.5,
-            "max": 25.46,
-            "stddev": 4.1703,
-            "cv_percent": 20.86
+            "median": 17.42,
+            "mean": 17.436,
+            "min": 15.79,
+            "max": 19.03,
+            "stddev": 1.3428,
+            "cv_percent": 7.7
           },
           "peak-heap-MB": {
             "count": 5,
-            "median": 30.37,
-            "mean": 30.298,
-            "min": 29.73,
-            "max": 30.61,
-            "stddev": 0.3327,
-            "cv_percent": 1.1
+            "median": 48.95,
+            "mean": 49.444,
+            "min": 48.77,
+            "max": 51.52,
+            "stddev": 1.1649,
+            "cv_percent": 2.36
           },
           "queries/s": {
             "count": 5,
-            "median": 63.3,
-            "mean": 62.228,
-            "min": 58.76,
-            "max": 65.32,
-            "stddev": 2.8807,
-            "cv_percent": 4.63
+            "median": 64.87,
+            "mean": 63.35,
+            "min": 57.41,
+            "max": 66.99,
+            "stddev": 3.757,
+            "cv_percent": 5.93
           }
         }
       }
@@ -2162,185 +2162,185 @@
       "runs": [
         {
           "iterations": 2,
-          "ns_per_op": 200556301,
-          "bytes_per_op": 60148920,
-          "allocs_per_op": 1159050,
-          "mb_per_sec": 38.12,
+          "ns_per_op": 175723617,
+          "bytes_per_op": 60147960,
+          "allocs_per_op": 1159040,
+          "mb_per_sec": 43.51,
           "metrics": {
             "disk-MB": 14.98,
-            "disk-amp": 2.055,
-            "p50-ms/op": 10.2,
-            "p95-ms/op": 86.17,
-            "p99-ms/op": 91.28,
-            "peak-heap-MB": 83.73,
-            "samples/s": 119670
+            "disk-amp": 2.054,
+            "p50-ms/op": 9.4,
+            "p95-ms/op": 72.2,
+            "p99-ms/op": 72.98,
+            "peak-heap-MB": 82.38,
+            "samples/s": 136582
           }
         },
         {
           "iterations": 2,
-          "ns_per_op": 173945212,
-          "bytes_per_op": 60149440,
-          "allocs_per_op": 1159057,
-          "mb_per_sec": 43.96,
+          "ns_per_op": 160448153,
+          "bytes_per_op": 60149792,
+          "allocs_per_op": 1159067,
+          "mb_per_sec": 47.65,
           "metrics": {
             "disk-MB": 15,
-            "disk-amp": 2.058,
-            "p50-ms/op": 9.216,
-            "p95-ms/op": 69.3,
-            "p99-ms/op": 77.26,
-            "peak-heap-MB": 80.51,
-            "samples/s": 137978
+            "disk-amp": 2.056,
+            "p50-ms/op": 8.261,
+            "p95-ms/op": 65.93,
+            "p99-ms/op": 70.62,
+            "peak-heap-MB": 80.02,
+            "samples/s": 149584
           }
         },
         {
           "iterations": 2,
-          "ns_per_op": 169816084,
-          "bytes_per_op": 60148544,
-          "allocs_per_op": 1159051,
-          "mb_per_sec": 45.02,
+          "ns_per_op": 159671890,
+          "bytes_per_op": 60149400,
+          "allocs_per_op": 1159066,
+          "mb_per_sec": 47.89,
           "metrics": {
-            "disk-MB": 15.01,
-            "disk-amp": 2.059,
-            "p50-ms/op": 8.78,
-            "p95-ms/op": 69.69,
-            "p99-ms/op": 72.74,
-            "peak-heap-MB": 79.98,
-            "samples/s": 141332
+            "disk-MB": 14.98,
+            "disk-amp": 2.054,
+            "p50-ms/op": 8.307,
+            "p95-ms/op": 65.97,
+            "p99-ms/op": 67.04,
+            "peak-heap-MB": 79.67,
+            "samples/s": 150312
           }
         },
         {
           "iterations": 2,
-          "ns_per_op": 167809532,
-          "bytes_per_op": 60149728,
-          "allocs_per_op": 1159073,
-          "mb_per_sec": 45.56,
+          "ns_per_op": 158377378,
+          "bytes_per_op": 60150024,
+          "allocs_per_op": 1159064,
+          "mb_per_sec": 48.28,
           "metrics": {
-            "disk-MB": 14.94,
-            "disk-amp": 2.049,
-            "p50-ms/op": 9.227,
-            "p95-ms/op": 68.09,
-            "p99-ms/op": 68.71,
-            "peak-heap-MB": 80.47,
-            "samples/s": 143023
+            "disk-MB": 15.03,
+            "disk-amp": 2.061,
+            "p50-ms/op": 8.121,
+            "p95-ms/op": 66.66,
+            "p99-ms/op": 67.12,
+            "peak-heap-MB": 79.61,
+            "samples/s": 151541
           }
         },
         {
           "iterations": 2,
-          "ns_per_op": 169302490,
-          "bytes_per_op": 60149580,
-          "allocs_per_op": 1159059,
-          "mb_per_sec": 45.16,
+          "ns_per_op": 155298543,
+          "bytes_per_op": 60148832,
+          "allocs_per_op": 1159050,
+          "mb_per_sec": 49.23,
           "metrics": {
-            "disk-MB": 15,
-            "disk-amp": 2.058,
-            "p50-ms/op": 9.068,
-            "p95-ms/op": 66.08,
-            "p99-ms/op": 71.02,
-            "peak-heap-MB": 80.2,
-            "samples/s": 141762
+            "disk-MB": 14.98,
+            "disk-amp": 2.054,
+            "p50-ms/op": 8.068,
+            "p95-ms/op": 64.75,
+            "p99-ms/op": 65.26,
+            "peak-heap-MB": 79.85,
+            "samples/s": 154545
           }
         }
       ],
       "summary": {
         "ns_per_op": {
           "count": 5,
-          "median": 169816084,
-          "mean": 176285923.8,
-          "min": 167809532,
-          "max": 200556301,
-          "stddev": 13756875.8607,
-          "cv_percent": 7.8
+          "median": 159671890,
+          "mean": 161903916.2,
+          "min": 155298543,
+          "max": 175723617,
+          "stddev": 7971084.3748,
+          "cv_percent": 4.92
         },
         "bytes_per_op": {
           "count": 5,
-          "median": 60149440,
-          "mean": 60149242.4,
-          "min": 60148544,
-          "max": 60149728,
-          "stddev": 495.1089,
+          "median": 60149400,
+          "mean": 60149201.6,
+          "min": 60147960,
+          "max": 60150024,
+          "stddev": 828.0174,
           "cv_percent": 0
         },
         "allocs_per_op": {
           "count": 5,
-          "median": 1159057,
-          "mean": 1159058,
-          "min": 1159050,
-          "max": 1159073,
-          "stddev": 9.2195,
+          "median": 1159064,
+          "mean": 1159057.4,
+          "min": 1159040,
+          "max": 1159067,
+          "stddev": 11.908,
           "cv_percent": 0
         },
         "mb_per_sec": {
           "count": 5,
-          "median": 45.02,
-          "mean": 43.564,
-          "min": 38.12,
-          "max": 45.56,
-          "stddev": 3.1002,
-          "cv_percent": 7.12
+          "median": 47.89,
+          "mean": 47.312,
+          "min": 43.51,
+          "max": 49.23,
+          "stddev": 2.209,
+          "cv_percent": 4.67
         },
         "metrics": {
           "disk-MB": {
             "count": 5,
-            "median": 15,
-            "mean": 14.986,
-            "min": 14.94,
-            "max": 15.01,
-            "stddev": 0.0279,
-            "cv_percent": 0.19
+            "median": 14.98,
+            "mean": 14.994,
+            "min": 14.98,
+            "max": 15.03,
+            "stddev": 0.0219,
+            "cv_percent": 0.15
           },
           "disk-amp": {
             "count": 5,
-            "median": 2.058,
+            "median": 2.054,
             "mean": 2.0558,
-            "min": 2.049,
-            "max": 2.059,
-            "stddev": 0.0041,
-            "cv_percent": 0.2
+            "min": 2.054,
+            "max": 2.061,
+            "stddev": 0.003,
+            "cv_percent": 0.15
           },
           "p50-ms/op": {
             "count": 5,
-            "median": 9.216,
-            "mean": 9.2982,
-            "min": 8.78,
-            "max": 10.2,
-            "stddev": 0.5354,
-            "cv_percent": 5.76
+            "median": 8.261,
+            "mean": 8.4314,
+            "min": 8.068,
+            "max": 9.4,
+            "stddev": 0.5503,
+            "cv_percent": 6.53
           },
           "p95-ms/op": {
             "count": 5,
-            "median": 69.3,
-            "mean": 71.866,
-            "min": 66.08,
-            "max": 86.17,
-            "stddev": 8.1188,
-            "cv_percent": 11.3
+            "median": 65.97,
+            "mean": 67.102,
+            "min": 64.75,
+            "max": 72.2,
+            "stddev": 2.9314,
+            "cv_percent": 4.37
           },
           "p99-ms/op": {
             "count": 5,
-            "median": 72.74,
-            "mean": 76.202,
-            "min": 68.71,
-            "max": 91.28,
-            "stddev": 8.9921,
-            "cv_percent": 11.8
+            "median": 67.12,
+            "mean": 68.604,
+            "min": 65.26,
+            "max": 72.98,
+            "stddev": 3.1243,
+            "cv_percent": 4.55
           },
           "peak-heap-MB": {
             "count": 5,
-            "median": 80.47,
-            "mean": 80.978,
-            "min": 79.98,
-            "max": 83.73,
-            "stddev": 1.5534,
-            "cv_percent": 1.92
+            "median": 79.85,
+            "mean": 80.306,
+            "min": 79.61,
+            "max": 82.38,
+            "stddev": 1.1705,
+            "cv_percent": 1.46
           },
           "samples/s": {
             "count": 5,
-            "median": 141332,
-            "mean": 136753,
-            "min": 119670,
-            "max": 143023,
-            "stddev": 9730.1045,
-            "cv_percent": 7.12
+            "median": 150312,
+            "mean": 148512.8,
+            "min": 136582,
+            "max": 154545,
+            "stddev": 6933.3616,
+            "cv_percent": 4.67
           }
         }
       }
@@ -2350,104 +2350,104 @@
       "procs": 16,
       "runs": [
         {
+          "iterations": 19,
+          "ns_per_op": 17860761,
+          "bytes_per_op": 4922560,
+          "allocs_per_op": 174952,
+          "metrics": {
+            "disk-MB": 14.98,
+            "disk-amp": 2.054,
+            "p50-ms/op": 17.46,
+            "p95-ms/op": 19.27,
+            "p99-ms/op": 19.27,
+            "peak-heap-MB": 41.8,
+            "queries/s": 55.99
+          }
+        },
+        {
           "iterations": 18,
-          "ns_per_op": 18747778,
+          "ns_per_op": 18474208,
           "bytes_per_op": 4922736,
           "allocs_per_op": 174953,
           "metrics": {
-            "disk-MB": 14.92,
-            "disk-amp": 2.047,
-            "p50-ms/op": 18.35,
-            "p95-ms/op": 20.62,
-            "p99-ms/op": 20.62,
-            "peak-heap-MB": 37.48,
-            "queries/s": 53.34
+            "disk-MB": 14.98,
+            "disk-amp": 2.054,
+            "p50-ms/op": 17.81,
+            "p95-ms/op": 20.46,
+            "p99-ms/op": 20.46,
+            "peak-heap-MB": 37.44,
+            "queries/s": 54.13
+          }
+        },
+        {
+          "iterations": 19,
+          "ns_per_op": 18581811,
+          "bytes_per_op": 4922560,
+          "allocs_per_op": 174952,
+          "metrics": {
+            "disk-MB": 14.98,
+            "disk-amp": 2.054,
+            "p50-ms/op": 18.33,
+            "p95-ms/op": 20.52,
+            "p99-ms/op": 20.52,
+            "peak-heap-MB": 42.02,
+            "queries/s": 53.82
           }
         },
         {
           "iterations": 18,
-          "ns_per_op": 18445582,
-          "bytes_per_op": 4922863,
+          "ns_per_op": 22545410,
+          "bytes_per_op": 4922864,
           "allocs_per_op": 174953,
           "metrics": {
-            "disk-MB": 14.92,
-            "disk-amp": 2.047,
-            "p50-ms/op": 18.05,
-            "p95-ms/op": 19.91,
-            "p99-ms/op": 19.91,
-            "peak-heap-MB": 37.41,
-            "queries/s": 54.21
+            "disk-MB": 14.98,
+            "disk-amp": 2.054,
+            "p50-ms/op": 21.83,
+            "p95-ms/op": 31.2,
+            "p99-ms/op": 31.2,
+            "peak-heap-MB": 37.16,
+            "queries/s": 44.36
           }
         },
         {
-          "iterations": 18,
-          "ns_per_op": 19161934,
-          "bytes_per_op": 4922154,
-          "allocs_per_op": 174952,
+          "iterations": 9,
+          "ns_per_op": 38322649,
+          "bytes_per_op": 4923901,
+          "allocs_per_op": 174953,
           "metrics": {
-            "disk-MB": 14.92,
-            "disk-amp": 2.047,
-            "p50-ms/op": 18.46,
-            "p95-ms/op": 21.81,
-            "p99-ms/op": 21.81,
-            "peak-heap-MB": 37.47,
-            "queries/s": 52.19
-          }
-        },
-        {
-          "iterations": 19,
-          "ns_per_op": 18538660,
-          "bytes_per_op": 4922559,
-          "allocs_per_op": 174952,
-          "metrics": {
-            "disk-MB": 14.92,
-            "disk-amp": 2.047,
-            "p50-ms/op": 18.48,
-            "p95-ms/op": 19.96,
-            "p99-ms/op": 19.96,
-            "peak-heap-MB": 42.02,
-            "queries/s": 53.94
-          }
-        },
-        {
-          "iterations": 19,
-          "ns_per_op": 18002937,
-          "bytes_per_op": 4922008,
-          "allocs_per_op": 174952,
-          "metrics": {
-            "disk-MB": 14.92,
-            "disk-amp": 2.047,
-            "p50-ms/op": 17.43,
-            "p95-ms/op": 19.69,
-            "p99-ms/op": 19.69,
-            "peak-heap-MB": 41.77,
-            "queries/s": 55.55
+            "disk-MB": 14.98,
+            "disk-amp": 2.054,
+            "p50-ms/op": 34.43,
+            "p95-ms/op": 64.43,
+            "p99-ms/op": 64.43,
+            "peak-heap-MB": 47.58,
+            "queries/s": 26.09
           }
         }
       ],
       "summary": {
         "ns_per_op": {
           "count": 5,
-          "median": 18538660,
-          "mean": 18579378.2,
-          "min": 18002937,
-          "max": 19161934,
-          "stddev": 424138.4222,
-          "cv_percent": 2.28
+          "median": 18581811,
+          "mean": 23156967.8,
+          "min": 17860761,
+          "max": 38322649,
+          "stddev": 8678738.3121,
+          "cv_percent": 37.48
         },
         "bytes_per_op": {
           "count": 5,
-          "median": 4922559,
-          "mean": 4922464,
-          "min": 4922008,
-          "max": 4922863,
-          "stddev": 369.5423,
+          "median": 4922736,
+          "mean": 4922924.2,
+          "min": 4922560,
+          "max": 4923901,
+          "stddev": 560.9066,
           "cv_percent": 0.01
         },
         "allocs_per_op": {
           "count": 5,
-          "median": 174952,
-          "mean": 174952.4,
+          "median": 174953,
+          "mean": 174952.6,
           "min": 174952,
           "max": 174953,
           "stddev": 0.5477,
@@ -2456,66 +2456,66 @@
         "metrics": {
           "disk-MB": {
             "count": 5,
-            "median": 14.92,
-            "mean": 14.92,
-            "min": 14.92,
-            "max": 14.92,
+            "median": 14.98,
+            "mean": 14.98,
+            "min": 14.98,
+            "max": 14.98,
             "stddev": 0,
             "cv_percent": 0
           },
           "disk-amp": {
             "count": 5,
-            "median": 2.047,
-            "mean": 2.047,
-            "min": 2.047,
-            "max": 2.047,
+            "median": 2.054,
+            "mean": 2.054,
+            "min": 2.054,
+            "max": 2.054,
             "stddev": 0,
             "cv_percent": 0
           },
           "p50-ms/op": {
             "count": 5,
-            "median": 18.35,
-            "mean": 18.154,
-            "min": 17.43,
-            "max": 18.48,
-            "stddev": 0.4397,
-            "cv_percent": 2.42
+            "median": 18.33,
+            "mean": 21.972,
+            "min": 17.46,
+            "max": 34.43,
+            "stddev": 7.1792,
+            "cv_percent": 32.67
           },
           "p95-ms/op": {
             "count": 5,
-            "median": 19.96,
-            "mean": 20.398,
-            "min": 19.69,
-            "max": 21.81,
-            "stddev": 0.8623,
-            "cv_percent": 4.23
+            "median": 20.52,
+            "mean": 31.176,
+            "min": 19.27,
+            "max": 64.43,
+            "stddev": 19.2091,
+            "cv_percent": 61.62
           },
           "p99-ms/op": {
             "count": 5,
-            "median": 19.96,
-            "mean": 20.398,
-            "min": 19.69,
-            "max": 21.81,
-            "stddev": 0.8623,
-            "cv_percent": 4.23
+            "median": 20.52,
+            "mean": 31.176,
+            "min": 19.27,
+            "max": 64.43,
+            "stddev": 19.2091,
+            "cv_percent": 61.62
           },
           "peak-heap-MB": {
             "count": 5,
-            "median": 37.48,
-            "mean": 39.23,
-            "min": 37.41,
-            "max": 42.02,
-            "stddev": 2.4346,
-            "cv_percent": 6.21
+            "median": 41.8,
+            "mean": 41.2,
+            "min": 37.16,
+            "max": 47.58,
+            "stddev": 4.2484,
+            "cv_percent": 10.31
           },
           "queries/s": {
             "count": 5,
-            "median": 53.94,
-            "mean": 53.846,
-            "min": 52.19,
-            "max": 55.55,
-            "stddev": 1.2292,
-            "cv_percent": 2.28
+            "median": 53.82,
+            "mean": 46.878,
+            "min": 26.09,
+            "max": 55.99,
+            "stddev": 12.4729,
+            "cv_percent": 26.61
           }
         }
       }
@@ -2525,99 +2525,99 @@
       "procs": 16,
       "runs": [
         {
-          "iterations": 88,
-          "ns_per_op": 4111443,
-          "bytes_per_op": 973220,
+          "iterations": 49,
+          "ns_per_op": 6499536,
+          "bytes_per_op": 972973,
           "allocs_per_op": 44177,
           "metrics": {
-            "disk-MB": 14.92,
-            "disk-amp": 2.047,
-            "p50-ms/op": 3.943,
-            "p95-ms/op": 4.913,
-            "p99-ms/op": 5.104,
-            "peak-heap-MB": 34.7,
-            "queries/s": 243.2
+            "disk-MB": 14.98,
+            "disk-amp": 2.054,
+            "p50-ms/op": 6.4,
+            "p95-ms/op": 8.396,
+            "p99-ms/op": 8.69,
+            "peak-heap-MB": 50.11,
+            "queries/s": 153.9
           }
         },
         {
-          "iterations": 81,
-          "ns_per_op": 4063712,
-          "bytes_per_op": 973115,
+          "iterations": 60,
+          "ns_per_op": 5484080,
+          "bytes_per_op": 973734,
           "allocs_per_op": 44177,
           "metrics": {
-            "disk-MB": 14.92,
-            "disk-amp": 2.047,
-            "p50-ms/op": 3.938,
-            "p95-ms/op": 4.379,
-            "p99-ms/op": 5.207,
-            "peak-heap-MB": 53.73,
-            "queries/s": 246.1
+            "disk-MB": 14.98,
+            "disk-amp": 2.054,
+            "p50-ms/op": 5.347,
+            "p95-ms/op": 6.749,
+            "p99-ms/op": 8.498,
+            "peak-heap-MB": 50.39,
+            "queries/s": 182.3
           }
         },
         {
-          "iterations": 80,
-          "ns_per_op": 4161205,
-          "bytes_per_op": 972999,
+          "iterations": 62,
+          "ns_per_op": 5418101,
+          "bytes_per_op": 973260,
           "allocs_per_op": 44177,
           "metrics": {
-            "disk-MB": 14.92,
-            "disk-amp": 2.047,
-            "p50-ms/op": 3.985,
-            "p95-ms/op": 4.805,
-            "p99-ms/op": 5.735,
-            "peak-heap-MB": 52.74,
-            "queries/s": 240.3
+            "disk-MB": 14.98,
+            "disk-amp": 2.054,
+            "p50-ms/op": 5.361,
+            "p95-ms/op": 7.21,
+            "p99-ms/op": 7.949,
+            "peak-heap-MB": 49.73,
+            "queries/s": 184.6
           }
         },
         {
-          "iterations": 78,
-          "ns_per_op": 4175624,
-          "bytes_per_op": 973125,
+          "iterations": 67,
+          "ns_per_op": 5247929,
+          "bytes_per_op": 973480,
           "allocs_per_op": 44177,
           "metrics": {
-            "disk-MB": 14.92,
-            "disk-amp": 2.047,
-            "p50-ms/op": 4.071,
-            "p95-ms/op": 4.876,
-            "p99-ms/op": 5.226,
-            "peak-heap-MB": 50.91,
-            "queries/s": 239.5
+            "disk-MB": 14.98,
+            "disk-amp": 2.054,
+            "p50-ms/op": 4.82,
+            "p95-ms/op": 7.798,
+            "p99-ms/op": 12.27,
+            "peak-heap-MB": 50.08,
+            "queries/s": 190.6
           }
         },
         {
-          "iterations": 80,
-          "ns_per_op": 4312068,
-          "bytes_per_op": 973122,
+          "iterations": 67,
+          "ns_per_op": 4683132,
+          "bytes_per_op": 973211,
           "allocs_per_op": 44177,
           "metrics": {
-            "disk-MB": 14.92,
-            "disk-amp": 2.047,
-            "p50-ms/op": 4.241,
-            "p95-ms/op": 5.372,
-            "p99-ms/op": 6.989,
-            "peak-heap-MB": 52.77,
-            "queries/s": 231.9
+            "disk-MB": 14.98,
+            "disk-amp": 2.054,
+            "p50-ms/op": 4.491,
+            "p95-ms/op": 5.731,
+            "p99-ms/op": 6.334,
+            "peak-heap-MB": 49.73,
+            "queries/s": 213.5
           }
         }
       ],
       "summary": {
         "ns_per_op": {
           "count": 5,
-          "median": 4161205,
-          "mean": 4164810.4,
-          "min": 4063712,
-          "max": 4312068,
-          "stddev": 93385.8922,
-          "cv_percent": 2.24
+          "median": 5418101,
+          "mean": 5466555.6,
+          "min": 4683132,
+          "max": 6499536,
+          "stddev": 657885.5499,
+          "cv_percent": 12.03
         },
         "bytes_per_op": {
           "count": 5,
-          "median": 973122,
-          "mean": 973116.2,
-          "min": 972999,
-          "max": 973220,
-          "stddev": 78.4583,
-          "cv_percent": 0.01
+          "median": 973260,
+          "mean": 973331.6,
+          "min": 972973,
+          "max": 973734,
+          "stddev": 288.1897,
+          "cv_percent": 0.03
         },
         "allocs_per_op": {
           "count": 5,
@@ -2631,66 +2631,66 @@
         "metrics": {
           "disk-MB": {
             "count": 5,
-            "median": 14.92,
-            "mean": 14.92,
-            "min": 14.92,
-            "max": 14.92,
+            "median": 14.98,
+            "mean": 14.98,
+            "min": 14.98,
+            "max": 14.98,
             "stddev": 0,
             "cv_percent": 0
           },
           "disk-amp": {
             "count": 5,
-            "median": 2.047,
-            "mean": 2.047,
-            "min": 2.047,
-            "max": 2.047,
+            "median": 2.054,
+            "mean": 2.054,
+            "min": 2.054,
+            "max": 2.054,
             "stddev": 0,
             "cv_percent": 0
           },
           "p50-ms/op": {
             "count": 5,
-            "median": 3.985,
-            "mean": 4.0356,
-            "min": 3.938,
-            "max": 4.241,
-            "stddev": 0.1266,
-            "cv_percent": 3.14
+            "median": 5.347,
+            "mean": 5.2838,
+            "min": 4.491,
+            "max": 6.4,
+            "stddev": 0.7245,
+            "cv_percent": 13.71
           },
           "p95-ms/op": {
             "count": 5,
-            "median": 4.876,
-            "mean": 4.869,
-            "min": 4.379,
-            "max": 5.372,
-            "stddev": 0.3533,
-            "cv_percent": 7.26
+            "median": 7.21,
+            "mean": 7.1768,
+            "min": 5.731,
+            "max": 8.396,
+            "stddev": 1.0182,
+            "cv_percent": 14.19
           },
           "p99-ms/op": {
             "count": 5,
-            "median": 5.226,
-            "mean": 5.6522,
-            "min": 5.104,
-            "max": 6.989,
-            "stddev": 0.7865,
-            "cv_percent": 13.91
+            "median": 8.498,
+            "mean": 8.7482,
+            "min": 6.334,
+            "max": 12.27,
+            "stddev": 2.1758,
+            "cv_percent": 24.87
           },
           "peak-heap-MB": {
             "count": 5,
-            "median": 52.74,
-            "mean": 48.97,
-            "min": 34.7,
-            "max": 53.73,
-            "stddev": 8.0422,
-            "cv_percent": 16.42
+            "median": 50.08,
+            "mean": 50.008,
+            "min": 49.73,
+            "max": 50.39,
+            "stddev": 0.2811,
+            "cv_percent": 0.56
           },
           "queries/s": {
             "count": 5,
-            "median": 240.3,
-            "mean": 240.2,
-            "min": 231.9,
-            "max": 246.1,
-            "stddev": 5.3198,
-            "cv_percent": 2.21
+            "median": 184.6,
+            "mean": 184.98,
+            "min": 153.9,
+            "max": 213.5,
+            "stddev": 21.3206,
+            "cv_percent": 11.53
           }
         }
       }
@@ -2700,90 +2700,90 @@
       "procs": 16,
       "runs": [
         {
-          "iterations": 1099,
-          "ns_per_op": 307731,
+          "iterations": 1027,
+          "ns_per_op": 317575,
           "bytes_per_op": 144048,
           "allocs_per_op": 57,
           "metrics": {
-            "disk-MB": 14.92,
-            "disk-amp": 2.047,
-            "p50-ms/op": 0.2941,
-            "p95-ms/op": 0.3437,
-            "p99-ms/op": 0.6215,
-            "peak-heap-MB": 50.2,
-            "queries/s": 3250
+            "disk-MB": 14.98,
+            "disk-amp": 2.054,
+            "p50-ms/op": 0.299,
+            "p95-ms/op": 0.363,
+            "p99-ms/op": 0.7272,
+            "peak-heap-MB": 55.23,
+            "queries/s": 3149
           }
         },
         {
-          "iterations": 1105,
-          "ns_per_op": 307145,
+          "iterations": 998,
+          "ns_per_op": 317266,
           "bytes_per_op": 144048,
           "allocs_per_op": 57,
           "metrics": {
-            "disk-MB": 14.92,
-            "disk-amp": 2.047,
-            "p50-ms/op": 0.294,
-            "p95-ms/op": 0.3464,
-            "p99-ms/op": 0.5265,
-            "peak-heap-MB": 51.46,
-            "queries/s": 3256
+            "disk-MB": 14.98,
+            "disk-amp": 2.054,
+            "p50-ms/op": 0.2967,
+            "p95-ms/op": 0.3668,
+            "p99-ms/op": 0.753,
+            "peak-heap-MB": 55.35,
+            "queries/s": 3152
           }
         },
         {
-          "iterations": 1106,
-          "ns_per_op": 309694,
+          "iterations": 1071,
+          "ns_per_op": 309440,
           "bytes_per_op": 144048,
           "allocs_per_op": 57,
           "metrics": {
-            "disk-MB": 14.92,
-            "disk-amp": 2.047,
-            "p50-ms/op": 0.2932,
-            "p95-ms/op": 0.3444,
-            "p99-ms/op": 0.7176,
-            "peak-heap-MB": 51.2,
-            "queries/s": 3229
-          }
-        },
-        {
-          "iterations": 1106,
-          "ns_per_op": 306642,
-          "bytes_per_op": 144048,
-          "allocs_per_op": 57,
-          "metrics": {
-            "disk-MB": 14.92,
-            "disk-amp": 2.047,
-            "p50-ms/op": 0.2935,
-            "p95-ms/op": 0.3407,
-            "p99-ms/op": 0.6474,
-            "peak-heap-MB": 50.99,
-            "queries/s": 3261
-          }
-        },
-        {
-          "iterations": 1082,
-          "ns_per_op": 303700,
-          "bytes_per_op": 144048,
-          "allocs_per_op": 57,
-          "metrics": {
-            "disk-MB": 14.92,
-            "disk-amp": 2.047,
+            "disk-MB": 14.98,
+            "disk-amp": 2.054,
             "p50-ms/op": 0.2929,
-            "p95-ms/op": 0.3406,
-            "p99-ms/op": 0.3887,
-            "peak-heap-MB": 47.82,
-            "queries/s": 3293
+            "p95-ms/op": 0.3437,
+            "p99-ms/op": 0.7433,
+            "peak-heap-MB": 55.23,
+            "queries/s": 3232
+          }
+        },
+        {
+          "iterations": 1074,
+          "ns_per_op": 309128,
+          "bytes_per_op": 144048,
+          "allocs_per_op": 57,
+          "metrics": {
+            "disk-MB": 14.98,
+            "disk-amp": 2.054,
+            "p50-ms/op": 0.2945,
+            "p95-ms/op": 0.3468,
+            "p99-ms/op": 0.6529,
+            "peak-heap-MB": 55.39,
+            "queries/s": 3235
+          }
+        },
+        {
+          "iterations": 1044,
+          "ns_per_op": 307362,
+          "bytes_per_op": 144048,
+          "allocs_per_op": 57,
+          "metrics": {
+            "disk-MB": 14.98,
+            "disk-amp": 2.054,
+            "p50-ms/op": 0.2927,
+            "p95-ms/op": 0.3436,
+            "p99-ms/op": 0.6796,
+            "peak-heap-MB": 55.5,
+            "queries/s": 3253
           }
         }
       ],
       "summary": {
         "ns_per_op": {
           "count": 5,
-          "median": 307145,
-          "mean": 306982.4,
-          "min": 303700,
-          "max": 309694,
-          "stddev": 2169.6565,
-          "cv_percent": 0.71
+          "median": 309440,
+          "mean": 312154.2,
+          "min": 307362,
+          "max": 317575,
+          "stddev": 4873.5388,
+          "cv_percent": 1.56
         },
         "bytes_per_op": {
           "count": 5,
@@ -2806,66 +2806,66 @@
         "metrics": {
           "disk-MB": {
             "count": 5,
-            "median": 14.92,
-            "mean": 14.92,
-            "min": 14.92,
-            "max": 14.92,
+            "median": 14.98,
+            "mean": 14.98,
+            "min": 14.98,
+            "max": 14.98,
             "stddev": 0,
             "cv_percent": 0
           },
           "disk-amp": {
             "count": 5,
-            "median": 2.047,
-            "mean": 2.047,
-            "min": 2.047,
-            "max": 2.047,
+            "median": 2.054,
+            "mean": 2.054,
+            "min": 2.054,
+            "max": 2.054,
             "stddev": 0,
             "cv_percent": 0
           },
           "p50-ms/op": {
             "count": 5,
-            "median": 0.2935,
-            "mean": 0.2935,
-            "min": 0.2929,
-            "max": 0.2941,
-            "stddev": 0.0005,
-            "cv_percent": 0.17
+            "median": 0.2945,
+            "mean": 0.2952,
+            "min": 0.2927,
+            "max": 0.299,
+            "stddev": 0.0027,
+            "cv_percent": 0.91
           },
           "p95-ms/op": {
             "count": 5,
-            "median": 0.3437,
-            "mean": 0.3432,
-            "min": 0.3406,
-            "max": 0.3464,
-            "stddev": 0.0025,
-            "cv_percent": 0.73
+            "median": 0.3468,
+            "mean": 0.3528,
+            "min": 0.3436,
+            "max": 0.3668,
+            "stddev": 0.0112,
+            "cv_percent": 3.18
           },
           "p99-ms/op": {
             "count": 5,
-            "median": 0.6215,
-            "mean": 0.5803,
-            "min": 0.3887,
-            "max": 0.7176,
-            "stddev": 0.1271,
-            "cv_percent": 21.91
+            "median": 0.7272,
+            "mean": 0.7112,
+            "min": 0.6529,
+            "max": 0.753,
+            "stddev": 0.0431,
+            "cv_percent": 6.06
           },
           "peak-heap-MB": {
             "count": 5,
-            "median": 50.99,
-            "mean": 50.334,
-            "min": 47.82,
-            "max": 51.46,
-            "stddev": 1.4821,
-            "cv_percent": 2.94
+            "median": 55.35,
+            "mean": 55.34,
+            "min": 55.23,
+            "max": 55.5,
+            "stddev": 0.1145,
+            "cv_percent": 0.21
           },
           "queries/s": {
             "count": 5,
-            "median": 3256,
-            "mean": 3257.8,
-            "min": 3229,
-            "max": 3293,
-            "stddev": 23.1452,
-            "cv_percent": 0.71
+            "median": 3232,
+            "mean": 3204.2,
+            "min": 3149,
+            "max": 3253,
+            "stddev": 49.686,
+            "cv_percent": 1.55
           }
         }
       }
@@ -2876,213 +2876,213 @@
       "runs": [
         {
           "iterations": 3,
-          "ns_per_op": 105894133,
-          "bytes_per_op": 13316090,
-          "allocs_per_op": 437505,
+          "ns_per_op": 103007145,
+          "bytes_per_op": 13045842,
+          "allocs_per_op": 418841,
           "metrics": {
-            "disk-MB": 4.502,
-            "disk-amp": 2.396,
-            "disk-reclaimed-pct": -41.68,
-            "ingest-p99-ms": 0.01714,
-            "ops/s": 9.443,
-            "p50-ms/op": 107.7,
-            "p95-ms/op": 108.4,
-            "p99-ms/op": 108.4,
-            "peak-heap-MB": 54.96,
-            "query-p99-ms": 17.62
+            "disk-MB": 4.522,
+            "disk-amp": 3.469,
+            "disk-reclaimed-pct": -42.13,
+            "ingest-p99-ms": 0.01653,
+            "ops/s": 9.708,
+            "p50-ms/op": 103.1,
+            "p95-ms/op": 105.1,
+            "p99-ms/op": 105.1,
+            "peak-heap-MB": 53.6,
+            "query-p99-ms": 17.28
+          }
+        },
+        {
+          "iterations": 4,
+          "ns_per_op": 100519324,
+          "bytes_per_op": 12961238,
+          "allocs_per_op": 415530,
+          "metrics": {
+            "disk-MB": 4.475,
+            "disk-amp": 3.456,
+            "disk-reclaimed-pct": -40.82,
+            "ingest-p99-ms": 0.01738,
+            "ops/s": 9.948,
+            "p50-ms/op": 98.77,
+            "p95-ms/op": 104.3,
+            "p99-ms/op": 104.3,
+            "peak-heap-MB": 56.09,
+            "query-p99-ms": 15.87
           }
         },
         {
           "iterations": 3,
-          "ns_per_op": 105240119,
-          "bytes_per_op": 13569688,
-          "allocs_per_op": 448454,
+          "ns_per_op": 106254597,
+          "bytes_per_op": 13890032,
+          "allocs_per_op": 447510,
           "metrics": {
-            "disk-MB": 4.498,
-            "disk-amp": 2.394,
-            "disk-reclaimed-pct": -41.56,
-            "ingest-p99-ms": 0.01354,
-            "ops/s": 9.502,
-            "p50-ms/op": 105.4,
-            "p95-ms/op": 107.8,
-            "p99-ms/op": 107.8,
-            "peak-heap-MB": 54.21,
-            "query-p99-ms": 15.47
+            "disk-MB": 4.683,
+            "disk-amp": 3.545,
+            "disk-reclaimed-pct": -47.19,
+            "ingest-p99-ms": 0.01745,
+            "ops/s": 9.411,
+            "p50-ms/op": 105.3,
+            "p95-ms/op": 110.4,
+            "p99-ms/op": 110.4,
+            "peak-heap-MB": 55.7,
+            "query-p99-ms": 16.73
           }
         },
         {
           "iterations": 3,
-          "ns_per_op": 105370971,
-          "bytes_per_op": 13370794,
-          "allocs_per_op": 438898,
+          "ns_per_op": 107685341,
+          "bytes_per_op": 14543981,
+          "allocs_per_op": 468596,
           "metrics": {
             "disk-MB": 4.494,
-            "disk-amp": 2.392,
-            "disk-reclaimed-pct": -41.26,
-            "ingest-p99-ms": 0.01857,
-            "ops/s": 9.49,
-            "p50-ms/op": 104.3,
-            "p95-ms/op": 108.5,
-            "p99-ms/op": 108.5,
-            "peak-heap-MB": 54.14,
-            "query-p99-ms": 15.04
+            "disk-amp": 3.448,
+            "disk-reclaimed-pct": -41.09,
+            "ingest-p99-ms": 0.01354,
+            "ops/s": 9.286,
+            "p50-ms/op": 109.1,
+            "p95-ms/op": 110.5,
+            "p99-ms/op": 110.5,
+            "peak-heap-MB": 56.91,
+            "query-p99-ms": 14.92
           }
         },
         {
           "iterations": 3,
-          "ns_per_op": 108711131,
-          "bytes_per_op": 13753114,
-          "allocs_per_op": 451781,
+          "ns_per_op": 102121112,
+          "bytes_per_op": 13391688,
+          "allocs_per_op": 431077,
           "metrics": {
-            "disk-MB": 4.648,
-            "disk-amp": 2.474,
-            "disk-reclaimed-pct": -46.08,
-            "ingest-p99-ms": 0.02102,
-            "ops/s": 9.199,
-            "p50-ms/op": 105.9,
-            "p95-ms/op": 121,
-            "p99-ms/op": 121,
-            "peak-heap-MB": 56.05,
-            "query-p99-ms": 17.1
-          }
-        },
-        {
-          "iterations": 3,
-          "ns_per_op": 105827988,
-          "bytes_per_op": 13449781,
-          "allocs_per_op": 442701,
-          "metrics": {
-            "disk-MB": 4.526,
-            "disk-amp": 2.409,
-            "disk-reclaimed-pct": -42.25,
-            "ingest-p99-ms": 0.03334,
-            "ops/s": 9.449,
-            "p50-ms/op": 105.2,
-            "p95-ms/op": 112.8,
-            "p99-ms/op": 112.8,
-            "peak-heap-MB": 52.65,
-            "query-p99-ms": 15.25
+            "disk-MB": 4.518,
+            "disk-amp": 3.466,
+            "disk-reclaimed-pct": -42.71,
+            "ingest-p99-ms": 0.03111,
+            "ops/s": 9.792,
+            "p50-ms/op": 101.1,
+            "p95-ms/op": 104.2,
+            "p99-ms/op": 104.2,
+            "peak-heap-MB": 53.3,
+            "query-p99-ms": 15.74
           }
         }
       ],
       "summary": {
         "ns_per_op": {
           "count": 5,
-          "median": 105827988,
-          "mean": 106208868.4,
-          "min": 105240119,
-          "max": 108711131,
-          "stddev": 1427059.3736,
-          "cv_percent": 1.34
+          "median": 103007145,
+          "mean": 103917503.8,
+          "min": 100519324,
+          "max": 107685341,
+          "stddev": 2969090.9547,
+          "cv_percent": 2.86
         },
         "bytes_per_op": {
           "count": 5,
-          "median": 13449781,
-          "mean": 13491893.4,
-          "min": 13316090,
-          "max": 13753114,
-          "stddev": 174380.0132,
-          "cv_percent": 1.29
+          "median": 13391688,
+          "mean": 13566556.2,
+          "min": 12961238,
+          "max": 14543981,
+          "stddev": 657291.4349,
+          "cv_percent": 4.84
         },
         "allocs_per_op": {
           "count": 5,
-          "median": 442701,
-          "mean": 443867.8,
-          "min": 437505,
-          "max": 451781,
-          "stddev": 6127.7549,
-          "cv_percent": 1.38
+          "median": 431077,
+          "mean": 436310.8,
+          "min": 415530,
+          "max": 468596,
+          "stddev": 21978.31,
+          "cv_percent": 5.04
         },
         "metrics": {
           "disk-MB": {
             "count": 5,
-            "median": 4.502,
-            "mean": 4.5336,
-            "min": 4.494,
-            "max": 4.648,
-            "stddev": 0.0652,
-            "cv_percent": 1.44
+            "median": 4.518,
+            "mean": 4.5384,
+            "min": 4.475,
+            "max": 4.683,
+            "stddev": 0.083,
+            "cv_percent": 1.83
           },
           "disk-amp": {
             "count": 5,
-            "median": 2.396,
-            "mean": 2.413,
-            "min": 2.392,
-            "max": 2.474,
-            "stddev": 0.0347,
-            "cv_percent": 1.44
+            "median": 3.466,
+            "mean": 3.4768,
+            "min": 3.448,
+            "max": 3.545,
+            "stddev": 0.039,
+            "cv_percent": 1.12
           },
           "disk-reclaimed-pct": {
             "count": 5,
-            "median": -41.68,
-            "mean": -42.566,
-            "min": -46.08,
-            "max": -41.26,
-            "stddev": 1.9969,
-            "cv_percent": 0
+            "median": -42.13,
+            "mean": -42.788,
+            "min": -47.19,
+            "max": -40.82,
+            "stddev": 2.5774,
+            "cv_percent": 6.02
           },
           "ingest-p99-ms": {
             "count": 5,
-            "median": 0.0186,
-            "mean": 0.0207,
+            "median": 0.0174,
+            "mean": 0.0192,
             "min": 0.0135,
-            "max": 0.0333,
-            "stddev": 0.0076,
-            "cv_percent": 36.46
+            "max": 0.0311,
+            "stddev": 0.0068,
+            "cv_percent": 35.64
           },
           "ops/s": {
             "count": 5,
-            "median": 9.449,
-            "mean": 9.4166,
-            "min": 9.199,
-            "max": 9.502,
-            "stddev": 0.1243,
-            "cv_percent": 1.32
+            "median": 9.708,
+            "mean": 9.629,
+            "min": 9.286,
+            "max": 9.948,
+            "stddev": 0.2737,
+            "cv_percent": 2.84
           },
           "p50-ms/op": {
             "count": 5,
-            "median": 105.4,
-            "mean": 105.7,
-            "min": 104.3,
-            "max": 107.7,
-            "stddev": 1.259,
-            "cv_percent": 1.19
+            "median": 103.1,
+            "mean": 103.474,
+            "min": 98.77,
+            "max": 109.1,
+            "stddev": 3.9651,
+            "cv_percent": 3.83
           },
           "p95-ms/op": {
             "count": 5,
-            "median": 108.5,
-            "mean": 111.7,
-            "min": 107.8,
-            "max": 121,
-            "stddev": 5.5687,
-            "cv_percent": 4.99
+            "median": 105.1,
+            "mean": 106.9,
+            "min": 104.2,
+            "max": 110.5,
+            "stddev": 3.2596,
+            "cv_percent": 3.05
           },
           "p99-ms/op": {
             "count": 5,
-            "median": 108.5,
-            "mean": 111.7,
-            "min": 107.8,
-            "max": 121,
-            "stddev": 5.5687,
-            "cv_percent": 4.99
+            "median": 105.1,
+            "mean": 106.9,
+            "min": 104.2,
+            "max": 110.5,
+            "stddev": 3.2596,
+            "cv_percent": 3.05
           },
           "peak-heap-MB": {
             "count": 5,
-            "median": 54.21,
-            "mean": 54.402,
-            "min": 52.65,
-            "max": 56.05,
-            "stddev": 1.2452,
-            "cv_percent": 2.29
+            "median": 55.7,
+            "mean": 55.12,
+            "min": 53.3,
+            "max": 56.91,
+            "stddev": 1.5894,
+            "cv_percent": 2.88
           },
           "query-p99-ms": {
             "count": 5,
-            "median": 15.47,
-            "mean": 16.096,
-            "min": 15.04,
-            "max": 17.62,
-            "stddev": 1.1783,
-            "cv_percent": 7.32
+            "median": 15.87,
+            "mean": 16.108,
+            "min": 14.92,
+            "max": 17.28,
+            "stddev": 0.917,
+            "cv_percent": 5.69
           }
         }
       }
@@ -3093,213 +3093,213 @@
       "runs": [
         {
           "iterations": 3,
-          "ns_per_op": 131620235,
-          "bytes_per_op": 15171261,
-          "allocs_per_op": 498118,
+          "ns_per_op": 114691789,
+          "bytes_per_op": 14908600,
+          "allocs_per_op": 483363,
           "metrics": {
-            "disk-MB": 4.722,
-            "disk-amp": 2.514,
-            "disk-reclaimed-pct": -48.98,
-            "ingest-p99-ms": 0.01478,
-            "ops/s": 7.598,
-            "p50-ms/op": 131.2,
-            "p95-ms/op": 137.1,
-            "p99-ms/op": 137.1,
-            "peak-heap-MB": 60.3,
+            "disk-MB": 4.663,
+            "disk-amp": 3.507,
+            "disk-reclaimed-pct": -46.94,
+            "ingest-p99-ms": 0.01239,
+            "ops/s": 8.719,
+            "p50-ms/op": 114.5,
+            "p95-ms/op": 116.4,
+            "p99-ms/op": 116.4,
+            "peak-heap-MB": 59.2,
+            "query-p99-ms": 15.68
+          }
+        },
+        {
+          "iterations": 3,
+          "ns_per_op": 117136025,
+          "bytes_per_op": 14625360,
+          "allocs_per_op": 471892,
+          "metrics": {
+            "disk-MB": 4.636,
+            "disk-amp": 3.509,
+            "disk-reclaimed-pct": -45.89,
+            "ingest-p99-ms": 0.01782,
+            "ops/s": 8.537,
+            "p50-ms/op": 116.9,
+            "p95-ms/op": 121.2,
+            "p99-ms/op": 121.2,
+            "peak-heap-MB": 56.5,
+            "query-p99-ms": 15.94
+          }
+        },
+        {
+          "iterations": 3,
+          "ns_per_op": 116924237,
+          "bytes_per_op": 14546384,
+          "allocs_per_op": 465684,
+          "metrics": {
+            "disk-MB": 4.514,
+            "disk-amp": 3.394,
+            "disk-reclaimed-pct": -41.89,
+            "ingest-p99-ms": 0.01399,
+            "ops/s": 8.553,
+            "p50-ms/op": 117.5,
+            "p95-ms/op": 122.2,
+            "p99-ms/op": 122.2,
+            "peak-heap-MB": 56.11,
             "query-p99-ms": 16.16
           }
         },
         {
           "iterations": 3,
-          "ns_per_op": 117120099,
-          "bytes_per_op": 13893477,
-          "allocs_per_op": 455687,
-          "metrics": {
-            "disk-MB": 4.632,
-            "disk-amp": 2.466,
-            "disk-reclaimed-pct": -45.95,
-            "ingest-p99-ms": 0.01481,
-            "ops/s": 8.538,
-            "p50-ms/op": 117.1,
-            "p95-ms/op": 118.6,
-            "p99-ms/op": 118.6,
-            "peak-heap-MB": 55.11,
-            "query-p99-ms": 16.97
-          }
-        },
-        {
-          "iterations": 3,
-          "ns_per_op": 117985796,
-          "bytes_per_op": 14375861,
-          "allocs_per_op": 473292,
-          "metrics": {
-            "disk-MB": 4.502,
-            "disk-amp": 2.397,
-            "disk-reclaimed-pct": -41.69,
-            "ingest-p99-ms": 0.0156,
-            "ops/s": 8.476,
-            "p50-ms/op": 117.8,
-            "p95-ms/op": 120.5,
-            "p99-ms/op": 120.5,
-            "peak-heap-MB": 56.66,
-            "query-p99-ms": 15.15
-          }
-        },
-        {
-          "iterations": 3,
-          "ns_per_op": 116870912,
-          "bytes_per_op": 14271477,
-          "allocs_per_op": 469081,
+          "ns_per_op": 117660385,
+          "bytes_per_op": 14806570,
+          "allocs_per_op": 473960,
           "metrics": {
             "disk-MB": 4.663,
-            "disk-amp": 2.482,
-            "disk-reclaimed-pct": -46.94,
-            "ingest-p99-ms": 0.019,
-            "ops/s": 8.556,
-            "p50-ms/op": 116.7,
-            "p95-ms/op": 118.6,
-            "p99-ms/op": 118.6,
-            "peak-heap-MB": 55.73,
-            "query-p99-ms": 16.6
+            "disk-amp": 3.53,
+            "disk-reclaimed-pct": -46.04,
+            "ingest-p99-ms": 0.01125,
+            "ops/s": 8.499,
+            "p50-ms/op": 117.3,
+            "p95-ms/op": 122.4,
+            "p99-ms/op": 122.4,
+            "peak-heap-MB": 58.02,
+            "query-p99-ms": 16.99
           }
         },
         {
           "iterations": 3,
-          "ns_per_op": 155067344,
-          "bytes_per_op": 14720341,
-          "allocs_per_op": 473339,
+          "ns_per_op": 123064277,
+          "bytes_per_op": 15978232,
+          "allocs_per_op": 520026,
           "metrics": {
-            "disk-MB": 4.742,
-            "disk-amp": 2.524,
-            "disk-reclaimed-pct": -49.23,
-            "ingest-p99-ms": 0.01799,
-            "ops/s": 6.449,
-            "p50-ms/op": 143.4,
-            "p95-ms/op": 180.1,
-            "p99-ms/op": 180.1,
-            "peak-heap-MB": 57.78,
-            "query-p99-ms": 28.27
+            "disk-MB": 4.644,
+            "disk-amp": 3.515,
+            "disk-reclaimed-pct": -45.78,
+            "ingest-p99-ms": 0.01301,
+            "ops/s": 8.126,
+            "p50-ms/op": 114.2,
+            "p95-ms/op": 142.9,
+            "p99-ms/op": 142.9,
+            "peak-heap-MB": 61.55,
+            "query-p99-ms": 14.19
           }
         }
       ],
       "summary": {
         "ns_per_op": {
           "count": 5,
-          "median": 117985796,
-          "mean": 127732877.2,
-          "min": 116870912,
-          "max": 155067344,
-          "stddev": 16491691.5972,
-          "cv_percent": 12.91
+          "median": 117136025,
+          "mean": 117895342.6,
+          "min": 114691789,
+          "max": 123064277,
+          "stddev": 3104651.8677,
+          "cv_percent": 2.63
         },
         "bytes_per_op": {
           "count": 5,
-          "median": 14375861,
-          "mean": 14486483.4,
-          "min": 13893477,
-          "max": 15171261,
-          "stddev": 483148.8892,
-          "cv_percent": 3.34
+          "median": 14806570,
+          "mean": 14973029.2,
+          "min": 14546384,
+          "max": 15978232,
+          "stddev": 579912.1605,
+          "cv_percent": 3.87
         },
         "allocs_per_op": {
           "count": 5,
-          "median": 473292,
-          "mean": 473903.4,
-          "min": 455687,
-          "max": 498118,
-          "stddev": 15347.0843,
-          "cv_percent": 3.24
+          "median": 473960,
+          "mean": 482985,
+          "min": 465684,
+          "max": 520026,
+          "stddev": 21656.4565,
+          "cv_percent": 4.48
         },
         "metrics": {
           "disk-MB": {
             "count": 5,
-            "median": 4.663,
-            "mean": 4.6522,
-            "min": 4.502,
-            "max": 4.742,
-            "stddev": 0.0949,
-            "cv_percent": 2.04
+            "median": 4.644,
+            "mean": 4.624,
+            "min": 4.514,
+            "max": 4.663,
+            "stddev": 0.0626,
+            "cv_percent": 1.35
           },
           "disk-amp": {
             "count": 5,
-            "median": 2.482,
-            "mean": 2.4766,
-            "min": 2.397,
-            "max": 2.524,
-            "stddev": 0.0503,
-            "cv_percent": 2.03
+            "median": 3.509,
+            "mean": 3.491,
+            "min": 3.394,
+            "max": 3.53,
+            "stddev": 0.055,
+            "cv_percent": 1.57
           },
           "disk-reclaimed-pct": {
             "count": 5,
-            "median": -46.94,
-            "mean": -46.558,
-            "min": -49.23,
-            "max": -41.69,
-            "stddev": 3.0504,
-            "cv_percent": 0
+            "median": -45.89,
+            "mean": -45.308,
+            "min": -46.94,
+            "max": -41.89,
+            "stddev": 1.9649,
+            "cv_percent": 4.34
           },
           "ingest-p99-ms": {
             "count": 5,
-            "median": 0.0156,
-            "mean": 0.0164,
-            "min": 0.0148,
-            "max": 0.019,
-            "stddev": 0.0019,
-            "cv_percent": 11.81
+            "median": 0.013,
+            "mean": 0.0137,
+            "min": 0.0113,
+            "max": 0.0178,
+            "stddev": 0.0025,
+            "cv_percent": 18.35
           },
           "ops/s": {
             "count": 5,
-            "median": 8.476,
-            "mean": 7.9234,
-            "min": 6.449,
-            "max": 8.556,
-            "stddev": 0.9169,
-            "cv_percent": 11.57
+            "median": 8.537,
+            "mean": 8.4868,
+            "min": 8.126,
+            "max": 8.719,
+            "stddev": 0.2186,
+            "cv_percent": 2.58
           },
           "p50-ms/op": {
             "count": 5,
-            "median": 117.8,
-            "mean": 125.24,
-            "min": 116.7,
-            "max": 143.4,
-            "stddev": 11.8306,
-            "cv_percent": 9.45
+            "median": 116.9,
+            "mean": 116.08,
+            "min": 114.2,
+            "max": 117.5,
+            "stddev": 1.5975,
+            "cv_percent": 1.38
           },
           "p95-ms/op": {
             "count": 5,
-            "median": 120.5,
-            "mean": 134.98,
-            "min": 118.6,
-            "max": 180.1,
-            "stddev": 26.3941,
-            "cv_percent": 19.55
+            "median": 122.2,
+            "mean": 125.02,
+            "min": 116.4,
+            "max": 142.9,
+            "stddev": 10.2884,
+            "cv_percent": 8.23
           },
           "p99-ms/op": {
             "count": 5,
-            "median": 120.5,
-            "mean": 134.98,
-            "min": 118.6,
-            "max": 180.1,
-            "stddev": 26.3941,
-            "cv_percent": 19.55
+            "median": 122.2,
+            "mean": 125.02,
+            "min": 116.4,
+            "max": 142.9,
+            "stddev": 10.2884,
+            "cv_percent": 8.23
           },
           "peak-heap-MB": {
             "count": 5,
-            "median": 56.66,
-            "mean": 57.116,
-            "min": 55.11,
-            "max": 60.3,
-            "stddev": 2.0452,
-            "cv_percent": 3.58
+            "median": 58.02,
+            "mean": 58.276,
+            "min": 56.11,
+            "max": 61.55,
+            "stddev": 2.207,
+            "cv_percent": 3.79
           },
           "query-p99-ms": {
             "count": 5,
-            "median": 16.6,
-            "mean": 18.63,
-            "min": 15.15,
-            "max": 28.27,
-            "stddev": 5.4318,
-            "cv_percent": 29.16
+            "median": 15.94,
+            "mean": 15.792,
+            "min": 14.19,
+            "max": 16.99,
+            "stddev": 1.0212,
+            "cv_percent": 6.47
           }
         }
       }
@@ -3309,122 +3309,122 @@
       "procs": 16,
       "runs": [
         {
-          "iterations": 22,
-          "ns_per_op": 15992543,
-          "bytes_per_op": 4690412,
+          "iterations": 24,
+          "ns_per_op": 14422105,
+          "bytes_per_op": 4664518,
           "allocs_per_op": 70494,
-          "mb_per_sec": 49.35,
+          "mb_per_sec": 54.72,
           "metrics": {
             "disk-MB": 0.8719,
             "disk-amp": 1.158,
-            "envelopes/s": 250.2,
-            "p50-ms/op": 2.322,
-            "p95-ms/op": 9.411,
-            "p99-ms/op": 15.47,
-            "peak-heap-MB": 60.81
-          }
-        },
-        {
-          "iterations": 25,
-          "ns_per_op": 15139202,
-          "bytes_per_op": 4658689,
-          "allocs_per_op": 70486,
-          "mb_per_sec": 52.13,
-          "metrics": {
-            "disk-MB": 0.8719,
-            "disk-amp": 1.158,
-            "envelopes/s": 264.3,
-            "p50-ms/op": 2.165,
-            "p95-ms/op": 9.138,
-            "p99-ms/op": 9.469,
-            "peak-heap-MB": 69.84
-          }
-        },
-        {
-          "iterations": 25,
-          "ns_per_op": 15052334,
-          "bytes_per_op": 4658944,
-          "allocs_per_op": 70489,
-          "mb_per_sec": 52.43,
-          "metrics": {
-            "disk-MB": 0.8719,
-            "disk-amp": 1.158,
-            "envelopes/s": 265.8,
-            "p50-ms/op": 2.15,
-            "p95-ms/op": 8.908,
-            "p99-ms/op": 10.41,
-            "peak-heap-MB": 65.17
+            "envelopes/s": 277.4,
+            "p50-ms/op": 2.096,
+            "p95-ms/op": 8.529,
+            "p99-ms/op": 9.878,
+            "peak-heap-MB": 59.91
           }
         },
         {
           "iterations": 24,
-          "ns_per_op": 15285018,
-          "bytes_per_op": 4658905,
-          "allocs_per_op": 70488,
-          "mb_per_sec": 51.63,
+          "ns_per_op": 14992083,
+          "bytes_per_op": 4658857,
+          "allocs_per_op": 70487,
+          "mb_per_sec": 52.64,
           "metrics": {
             "disk-MB": 0.8719,
             "disk-amp": 1.158,
-            "envelopes/s": 261.7,
-            "p50-ms/op": 2.24,
-            "p95-ms/op": 9.291,
-            "p99-ms/op": 10.84,
-            "peak-heap-MB": 69.79
+            "envelopes/s": 266.9,
+            "p50-ms/op": 2.194,
+            "p95-ms/op": 8.98,
+            "p99-ms/op": 10.4,
+            "peak-heap-MB": 70.12
           }
         },
         {
-          "iterations": 21,
-          "ns_per_op": 14720868,
-          "bytes_per_op": 4658853,
-          "allocs_per_op": 70488,
-          "mb_per_sec": 53.61,
+          "iterations": 25,
+          "ns_per_op": 14675906,
+          "bytes_per_op": 4659046,
+          "allocs_per_op": 70489,
+          "mb_per_sec": 53.78,
           "metrics": {
             "disk-MB": 0.8719,
             "disk-amp": 1.158,
-            "envelopes/s": 271.8,
-            "p50-ms/op": 2.116,
-            "p95-ms/op": 8.809,
-            "p99-ms/op": 9.294,
-            "peak-heap-MB": 69.82
+            "envelopes/s": 272.6,
+            "p50-ms/op": 2.09,
+            "p95-ms/op": 8.527,
+            "p99-ms/op": 9.051,
+            "peak-heap-MB": 69.99
+          }
+        },
+        {
+          "iterations": 24,
+          "ns_per_op": 14932884,
+          "bytes_per_op": 4658896,
+          "allocs_per_op": 70488,
+          "mb_per_sec": 52.85,
+          "metrics": {
+            "disk-MB": 0.8719,
+            "disk-amp": 1.158,
+            "envelopes/s": 267.9,
+            "p50-ms/op": 2.021,
+            "p95-ms/op": 8.444,
+            "p99-ms/op": 21.22,
+            "peak-heap-MB": 70.1
+          }
+        },
+        {
+          "iterations": 25,
+          "ns_per_op": 14339457,
+          "bytes_per_op": 4658902,
+          "allocs_per_op": 70488,
+          "mb_per_sec": 55.04,
+          "metrics": {
+            "disk-MB": 0.8719,
+            "disk-amp": 1.158,
+            "envelopes/s": 279,
+            "p50-ms/op": 2.02,
+            "p95-ms/op": 8.445,
+            "p99-ms/op": 8.833,
+            "peak-heap-MB": 69.98
           }
         }
       ],
       "summary": {
         "ns_per_op": {
           "count": 5,
-          "median": 15139202,
-          "mean": 15237993,
-          "min": 14720868,
-          "max": 15992543,
-          "stddev": 469894.7341,
-          "cv_percent": 3.08
+          "median": 14675906,
+          "mean": 14672487,
+          "min": 14339457,
+          "max": 14992083,
+          "stddev": 293069.9649,
+          "cv_percent": 2
         },
         "bytes_per_op": {
           "count": 5,
-          "median": 4658905,
-          "mean": 4665160.6,
-          "min": 4658689,
-          "max": 4690412,
-          "stddev": 14116.2962,
-          "cv_percent": 0.3
+          "median": 4658902,
+          "mean": 4660043.8,
+          "min": 4658857,
+          "max": 4664518,
+          "stddev": 2502.1849,
+          "cv_percent": 0.05
         },
         "allocs_per_op": {
           "count": 5,
           "median": 70488,
-          "mean": 70489,
-          "min": 70486,
+          "mean": 70489.2,
+          "min": 70487,
           "max": 70494,
-          "stddev": 3,
+          "stddev": 2.7749,
           "cv_percent": 0
         },
         "mb_per_sec": {
           "count": 5,
-          "median": 52.13,
-          "mean": 51.83,
-          "min": 49.35,
-          "max": 53.61,
-          "stddev": 1.566,
-          "cv_percent": 3.02
+          "median": 53.78,
+          "mean": 53.806,
+          "min": 52.64,
+          "max": 55.04,
+          "stddev": 1.0761,
+          "cv_percent": 2
         },
         "metrics": {
           "disk-MB": {
@@ -3447,48 +3447,48 @@
           },
           "envelopes/s": {
             "count": 5,
-            "median": 264.3,
-            "mean": 262.76,
-            "min": 250.2,
-            "max": 271.8,
-            "stddev": 7.9406,
-            "cv_percent": 3.02
+            "median": 272.6,
+            "mean": 272.76,
+            "min": 266.9,
+            "max": 279,
+            "stddev": 5.4418,
+            "cv_percent": 2
           },
           "p50-ms/op": {
             "count": 5,
-            "median": 2.165,
-            "mean": 2.1986,
-            "min": 2.116,
-            "max": 2.322,
-            "stddev": 0.0825,
-            "cv_percent": 3.75
+            "median": 2.09,
+            "mean": 2.0842,
+            "min": 2.02,
+            "max": 2.194,
+            "stddev": 0.0713,
+            "cv_percent": 3.42
           },
           "p95-ms/op": {
             "count": 5,
-            "median": 9.138,
-            "mean": 9.1114,
-            "min": 8.809,
-            "max": 9.411,
-            "stddev": 0.2528,
-            "cv_percent": 2.77
+            "median": 8.527,
+            "mean": 8.585,
+            "min": 8.444,
+            "max": 8.98,
+            "stddev": 0.2247,
+            "cv_percent": 2.62
           },
           "p99-ms/op": {
             "count": 5,
-            "median": 10.41,
-            "mean": 11.0966,
-            "min": 9.294,
-            "max": 15.47,
-            "stddev": 2.528,
-            "cv_percent": 22.78
+            "median": 9.878,
+            "mean": 11.8764,
+            "min": 8.833,
+            "max": 21.22,
+            "stddev": 5.2612,
+            "cv_percent": 44.3
           },
           "peak-heap-MB": {
             "count": 5,
-            "median": 69.79,
-            "mean": 67.086,
-            "min": 60.81,
-            "max": 69.84,
-            "stddev": 4.0444,
-            "cv_percent": 6.03
+            "median": 69.99,
+            "mean": 68.02,
+            "min": 59.91,
+            "max": 70.12,
+            "stddev": 4.5341,
+            "cv_percent": 6.67
           }
         }
       }
@@ -3498,122 +3498,122 @@
       "procs": 16,
       "runs": [
         {
-          "iterations": 45,
-          "ns_per_op": 8595320,
-          "bytes_per_op": 77164,
-          "allocs_per_op": 1624,
-          "mb_per_sec": 122.16,
+          "iterations": 43,
+          "ns_per_op": 8623165,
+          "bytes_per_op": 77263,
+          "allocs_per_op": 1625,
+          "mb_per_sec": 121.77,
           "metrics": {
             "disk-MB": 1.719,
             "disk-amp": 1.716,
-            "envelopes/s": 465.5,
-            "p50-ms/op": 0.4996,
-            "p95-ms/op": 7.057,
-            "p99-ms/op": 11.34,
-            "peak-heap-MB": 41.45
+            "envelopes/s": 464,
+            "p50-ms/op": 0.4944,
+            "p95-ms/op": 7.026,
+            "p99-ms/op": 11.16,
+            "peak-heap-MB": 45.09
           }
         },
         {
           "iterations": 39,
-          "ns_per_op": 8335976,
-          "bytes_per_op": 77239,
+          "ns_per_op": 8349263,
+          "bytes_per_op": 77209,
           "allocs_per_op": 1624,
-          "mb_per_sec": 125.96,
+          "mb_per_sec": 125.76,
           "metrics": {
             "disk-MB": 1.719,
             "disk-amp": 1.716,
-            "envelopes/s": 480,
-            "p50-ms/op": 0.5071,
-            "p95-ms/op": 7.009,
-            "p99-ms/op": 7.145,
-            "peak-heap-MB": 45.92
+            "envelopes/s": 479.2,
+            "p50-ms/op": 0.5035,
+            "p95-ms/op": 6.9,
+            "p99-ms/op": 7.309,
+            "peak-heap-MB": 45.8
           }
         },
         {
-          "iterations": 43,
-          "ns_per_op": 8649256,
-          "bytes_per_op": 77263,
+          "iterations": 45,
+          "ns_per_op": 8702251,
+          "bytes_per_op": 77215,
           "allocs_per_op": 1624,
-          "mb_per_sec": 121.4,
+          "mb_per_sec": 120.66,
           "metrics": {
             "disk-MB": 1.719,
             "disk-amp": 1.716,
-            "envelopes/s": 462.6,
-            "p50-ms/op": 0.505,
-            "p95-ms/op": 7.353,
-            "p99-ms/op": 9.378,
-            "peak-heap-MB": 46.82
+            "envelopes/s": 459.8,
+            "p50-ms/op": 0.5043,
+            "p95-ms/op": 7.351,
+            "p99-ms/op": 10.89,
+            "peak-heap-MB": 47.14
           }
         },
         {
-          "iterations": 43,
-          "ns_per_op": 8979417,
-          "bytes_per_op": 77181,
-          "allocs_per_op": 1624,
-          "mb_per_sec": 116.94,
+          "iterations": 45,
+          "ns_per_op": 8101052,
+          "bytes_per_op": 77276,
+          "allocs_per_op": 1625,
+          "mb_per_sec": 129.61,
           "metrics": {
             "disk-MB": 1.719,
             "disk-amp": 1.716,
-            "envelopes/s": 445.6,
-            "p50-ms/op": 0.5127,
-            "p95-ms/op": 7.352,
-            "p99-ms/op": 10.65,
-            "peak-heap-MB": 46.89
+            "envelopes/s": 493.9,
+            "p50-ms/op": 0.5047,
+            "p95-ms/op": 6.645,
+            "p99-ms/op": 7.804,
+            "peak-heap-MB": 47.12
           }
         },
         {
-          "iterations": 36,
-          "ns_per_op": 8816345,
-          "bytes_per_op": 77178,
+          "iterations": 45,
+          "ns_per_op": 8482446,
+          "bytes_per_op": 77170,
           "allocs_per_op": 1624,
-          "mb_per_sec": 119.1,
+          "mb_per_sec": 123.79,
           "metrics": {
             "disk-MB": 1.719,
             "disk-amp": 1.716,
-            "envelopes/s": 453.8,
-            "p50-ms/op": 0.5207,
-            "p95-ms/op": 7.564,
-            "p99-ms/op": 9.76,
-            "peak-heap-MB": 45.32
+            "envelopes/s": 471.7,
+            "p50-ms/op": 0.4964,
+            "p95-ms/op": 6.911,
+            "p99-ms/op": 8.939,
+            "peak-heap-MB": 47.13
           }
         }
       ],
       "summary": {
         "ns_per_op": {
           "count": 5,
-          "median": 8649256,
-          "mean": 8675262.8,
-          "min": 8335976,
-          "max": 8979417,
-          "stddev": 242175.9186,
-          "cv_percent": 2.79
+          "median": 8482446,
+          "mean": 8451635.4,
+          "min": 8101052,
+          "max": 8702251,
+          "stddev": 237996.1682,
+          "cv_percent": 2.82
         },
         "bytes_per_op": {
           "count": 5,
-          "median": 77181,
-          "mean": 77205,
-          "min": 77164,
-          "max": 77263,
-          "stddev": 43.3186,
+          "median": 77215,
+          "mean": 77226.6,
+          "min": 77170,
+          "max": 77276,
+          "stddev": 43.05,
           "cv_percent": 0.06
         },
         "allocs_per_op": {
           "count": 5,
           "median": 1624,
-          "mean": 1624,
+          "mean": 1624.4,
           "min": 1624,
-          "max": 1624,
-          "stddev": 0,
-          "cv_percent": 0
+          "max": 1625,
+          "stddev": 0.5477,
+          "cv_percent": 0.03
         },
         "mb_per_sec": {
           "count": 5,
-          "median": 121.4,
-          "mean": 121.112,
-          "min": 116.94,
-          "max": 125.96,
-          "stddev": 3.3963,
-          "cv_percent": 2.8
+          "median": 123.79,
+          "mean": 124.318,
+          "min": 120.66,
+          "max": 129.61,
+          "stddev": 3.5439,
+          "cv_percent": 2.85
         },
         "metrics": {
           "disk-MB": {
@@ -3636,48 +3636,48 @@
           },
           "envelopes/s": {
             "count": 5,
-            "median": 462.6,
-            "mean": 461.5,
-            "min": 445.6,
-            "max": 480,
-            "stddev": 12.9572,
-            "cv_percent": 2.81
+            "median": 471.7,
+            "mean": 473.72,
+            "min": 459.8,
+            "max": 493.9,
+            "stddev": 13.5054,
+            "cv_percent": 2.85
           },
           "p50-ms/op": {
             "count": 5,
-            "median": 0.5071,
-            "mean": 0.509,
-            "min": 0.4996,
-            "max": 0.5207,
-            "stddev": 0.008,
-            "cv_percent": 1.58
+            "median": 0.5035,
+            "mean": 0.5007,
+            "min": 0.4944,
+            "max": 0.5047,
+            "stddev": 0.0049,
+            "cv_percent": 0.97
           },
           "p95-ms/op": {
             "count": 5,
-            "median": 7.352,
-            "mean": 7.267,
-            "min": 7.009,
-            "max": 7.564,
-            "stddev": 0.231,
-            "cv_percent": 3.18
+            "median": 6.911,
+            "mean": 6.9666,
+            "min": 6.645,
+            "max": 7.351,
+            "stddev": 0.256,
+            "cv_percent": 3.68
           },
           "p99-ms/op": {
             "count": 5,
-            "median": 9.76,
-            "mean": 9.6546,
-            "min": 7.145,
-            "max": 11.34,
-            "stddev": 1.5982,
-            "cv_percent": 16.55
+            "median": 8.939,
+            "mean": 9.2204,
+            "min": 7.309,
+            "max": 11.16,
+            "stddev": 1.7527,
+            "cv_percent": 19.01
           },
           "peak-heap-MB": {
             "count": 5,
-            "median": 45.92,
-            "mean": 45.28,
-            "min": 41.45,
-            "max": 46.89,
-            "stddev": 2.2385,
-            "cv_percent": 4.94
+            "median": 47.12,
+            "mean": 46.456,
+            "min": 45.09,
+            "max": 47.14,
+            "stddev": 0.9565,
+            "cv_percent": 2.06
           }
         }
       }
@@ -3687,104 +3687,104 @@
       "procs": 16,
       "runs": [
         {
-          "iterations": 2136,
-          "ns_per_op": 160816,
-          "bytes_per_op": 367157,
+          "iterations": 2223,
+          "ns_per_op": 165868,
+          "bytes_per_op": 367172,
           "allocs_per_op": 277,
-          "mb_per_sec": 2036.83,
+          "mb_per_sec": 1974.81,
           "metrics": {
             "disk-MB": 2.041,
             "disk-amp": 1.164,
-            "ops/s": 6218,
-            "p50-ms/op": 0.145,
-            "p95-ms/op": 0.2398,
-            "p99-ms/op": 0.4748,
-            "peak-heap-MB": 55.35
+            "ops/s": 6029,
+            "p50-ms/op": 0.1446,
+            "p95-ms/op": 0.3269,
+            "p99-ms/op": 0.5146,
+            "peak-heap-MB": 60.62
           }
         },
         {
-          "iterations": 2152,
-          "ns_per_op": 161263,
-          "bytes_per_op": 367173,
+          "iterations": 2073,
+          "ns_per_op": 162351,
+          "bytes_per_op": 367244,
           "allocs_per_op": 277,
-          "mb_per_sec": 2031.18,
+          "mb_per_sec": 2017.59,
           "metrics": {
             "disk-MB": 2.041,
             "disk-amp": 1.164,
-            "ops/s": 6201,
-            "p50-ms/op": 0.1416,
-            "p95-ms/op": 0.323,
-            "p99-ms/op": 0.4847,
-            "peak-heap-MB": 58.24
-          }
-        },
-        {
-          "iterations": 1958,
-          "ns_per_op": 171656,
-          "bytes_per_op": 367152,
-          "allocs_per_op": 277,
-          "mb_per_sec": 1908.21,
-          "metrics": {
-            "disk-MB": 2.041,
-            "disk-amp": 1.164,
-            "ops/s": 5826,
-            "p50-ms/op": 0.1502,
-            "p95-ms/op": 0.3105,
-            "p99-ms/op": 0.479,
-            "peak-heap-MB": 48.6
-          }
-        },
-        {
-          "iterations": 2188,
-          "ns_per_op": 172201,
-          "bytes_per_op": 367181,
-          "allocs_per_op": 277,
-          "mb_per_sec": 1902.16,
-          "metrics": {
-            "disk-MB": 2.041,
-            "disk-amp": 1.164,
-            "ops/s": 5807,
-            "p50-ms/op": 0.151,
-            "p95-ms/op": 0.2824,
-            "p99-ms/op": 0.5195,
-            "peak-heap-MB": 42.67
+            "ops/s": 6159,
+            "p50-ms/op": 0.1439,
+            "p95-ms/op": 0.2691,
+            "p99-ms/op": 0.5405,
+            "peak-heap-MB": 60.43
           }
         },
         {
           "iterations": 2190,
-          "ns_per_op": 172936,
-          "bytes_per_op": 367170,
+          "ns_per_op": 167664,
+          "bytes_per_op": 367149,
           "allocs_per_op": 277,
-          "mb_per_sec": 1894.07,
+          "mb_per_sec": 1953.66,
           "metrics": {
             "disk-MB": 2.041,
             "disk-amp": 1.164,
-            "ops/s": 5782,
-            "p50-ms/op": 0.1525,
-            "p95-ms/op": 0.3118,
-            "p99-ms/op": 0.5674,
-            "peak-heap-MB": 43.48
+            "ops/s": 5964,
+            "p50-ms/op": 0.1451,
+            "p95-ms/op": 0.3334,
+            "p99-ms/op": 0.5525,
+            "peak-heap-MB": 60.43
+          }
+        },
+        {
+          "iterations": 2157,
+          "ns_per_op": 161065,
+          "bytes_per_op": 367157,
+          "allocs_per_op": 277,
+          "mb_per_sec": 2033.71,
+          "metrics": {
+            "disk-MB": 2.041,
+            "disk-amp": 1.164,
+            "ops/s": 6209,
+            "p50-ms/op": 0.1437,
+            "p95-ms/op": 0.24,
+            "p99-ms/op": 0.5294,
+            "peak-heap-MB": 60.45
+          }
+        },
+        {
+          "iterations": 2124,
+          "ns_per_op": 162786,
+          "bytes_per_op": 367153,
+          "allocs_per_op": 277,
+          "mb_per_sec": 2012.2,
+          "metrics": {
+            "disk-MB": 2.041,
+            "disk-amp": 1.164,
+            "ops/s": 6143,
+            "p50-ms/op": 0.1434,
+            "p95-ms/op": 0.2763,
+            "p99-ms/op": 0.5963,
+            "peak-heap-MB": 60.4
           }
         }
       ],
       "summary": {
         "ns_per_op": {
           "count": 5,
-          "median": 171656,
-          "mean": 167774.4,
-          "min": 160816,
-          "max": 172936,
-          "stddev": 6166.8748,
-          "cv_percent": 3.68
+          "median": 162786,
+          "mean": 163946.8,
+          "min": 161065,
+          "max": 167664,
+          "stddev": 2725.2243,
+          "cv_percent": 1.66
         },
         "bytes_per_op": {
           "count": 5,
-          "median": 367170,
-          "mean": 367166.6,
-          "min": 367152,
-          "max": 367181,
-          "stddev": 11.887,
-          "cv_percent": 0
+          "median": 367157,
+          "mean": 367175,
+          "min": 367149,
+          "max": 367244,
+          "stddev": 39.5411,
+          "cv_percent": 0.01
         },
         "allocs_per_op": {
           "count": 5,
@@ -3797,12 +3797,12 @@
         },
         "mb_per_sec": {
           "count": 5,
-          "median": 1908.21,
-          "mean": 1954.49,
-          "min": 1894.07,
-          "max": 2036.83,
-          "stddev": 72.7875,
-          "cv_percent": 3.72
+          "median": 2012.2,
+          "mean": 1998.394,
+          "min": 1953.66,
+          "max": 2033.71,
+          "stddev": 33.029,
+          "cv_percent": 1.65
         },
         "metrics": {
           "disk-MB": {
@@ -3825,48 +3825,48 @@
           },
           "ops/s": {
             "count": 5,
-            "median": 5826,
-            "mean": 5966.8,
-            "min": 5782,
-            "max": 6218,
-            "stddev": 222.1839,
-            "cv_percent": 3.72
+            "median": 6143,
+            "mean": 6100.8,
+            "min": 5964,
+            "max": 6209,
+            "stddev": 100.9267,
+            "cv_percent": 1.65
           },
           "p50-ms/op": {
             "count": 5,
-            "median": 0.1502,
-            "mean": 0.1481,
-            "min": 0.1416,
-            "max": 0.1525,
-            "stddev": 0.0046,
-            "cv_percent": 3.1
+            "median": 0.1439,
+            "mean": 0.1441,
+            "min": 0.1434,
+            "max": 0.1451,
+            "stddev": 0.0007,
+            "cv_percent": 0.48
           },
           "p95-ms/op": {
             "count": 5,
-            "median": 0.3105,
-            "mean": 0.2935,
-            "min": 0.2398,
-            "max": 0.323,
-            "stddev": 0.0335,
-            "cv_percent": 11.43
+            "median": 0.2763,
+            "mean": 0.2891,
+            "min": 0.24,
+            "max": 0.3334,
+            "stddev": 0.0399,
+            "cv_percent": 13.8
           },
           "p99-ms/op": {
             "count": 5,
-            "median": 0.4847,
-            "mean": 0.5051,
-            "min": 0.4748,
-            "max": 0.5674,
-            "stddev": 0.0391,
-            "cv_percent": 7.73
+            "median": 0.5405,
+            "mean": 0.5467,
+            "min": 0.5146,
+            "max": 0.5963,
+            "stddev": 0.0311,
+            "cv_percent": 5.68
           },
           "peak-heap-MB": {
             "count": 5,
-            "median": 48.6,
-            "mean": 49.668,
-            "min": 42.67,
-            "max": 58.24,
-            "stddev": 6.9672,
-            "cv_percent": 14.03
+            "median": 60.43,
+            "mean": 60.466,
+            "min": 60.4,
+            "max": 60.62,
+            "stddev": 0.0879,
+            "cv_percent": 0.15
           }
         }
       }

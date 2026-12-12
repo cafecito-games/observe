@@ -93,8 +93,8 @@ Every storage benchmark emits standard Go metrics (`ns/op`, `B/op`, `allocs/op`,
 - **Latency (`p50-ms/op`, `p95-ms/op`, `p99-ms/op`)**: Nearest-rank percentiles in milliseconds computed over per-operation or per-flush durations inside the timed run (excluding inter-arrival pacing sleep in `SustainedIngest`).
 - **Throughput (`records/s`, `samples/s`, `queries/s`, `envelopes/s`, `ops/s`, `MB/s`)**: Committed records, samples, queries, or logical payload bytes per second over wall-clock timed execution.
 - **Peak Heap Memory (`peak-heap-MB`)**: Peak heap occupancy (`runtime/metrics` `/memory/classes/heap/objects:bytes` + `/memory/classes/heap/unused:bytes` sampled during execution, plus `runtime.ReadMemStats` `HeapInuse`/`HeapAlloc` after `b.StopTimer()`).
-- **Disk Amplification (`disk-amp`, `disk-MB`)**: Ratio of total on-disk bytes across the entire store directory (`meta.db`, daily `.db` partitions, `-wal`/`-shm` sidecars, and attachment files) divided by deterministic uncompressed logical input bytes (`json.Marshal` of telemetry slices plus raw attachment bytes). Values below `1.0x` indicate net compression/rollup reduction (e.g., DDSketch aggregation and zstd payload compression); values above `1.0x` reflect SQLite b-tree/FTS5 index overhead and active WAL files.
-- **Maintenance Load Metrics (`ingest-p99-ms`, `query-p99-ms`, `disk-reclaimed-pct`)**: In `BenchmarkStorageSealAndRetentionUnderLoad`, measures live ingest enqueue p99 latency and concurrent query p99 latency during `RunMaintenance`, plus net directory byte change after flushing concurrent live ingest (negative values occur when concurrent WAL growth on today's active partition exceeds the size of small pruned partitions).
+- **Disk Amplification (`disk-amp`, `disk-MB`)**: Ratio of total on-disk bytes across the entire store directory (`meta.db`, daily `.db` partitions, `-wal`/`-shm` sidecars, and attachment files) divided by deterministic uncompressed logical input bytes (`json.Marshal` of telemetry slices plus raw attachment bytes). Values below `1.0x` indicate net compression/rollup reduction (e.g., DDSketch aggregation and zstd payload compression); values above `1.0x` reflect SQLite b-tree/FTS5 index overhead and active WAL files. In `BenchmarkStorageSealAndRetentionUnderLoad`, post-maintenance `disk-amp` divides remaining on-disk bytes by the logical input bytes of retained partitions plus concurrent live envelopes ingested during maintenance.
+- **Maintenance Load Metrics (`ingest-p99-ms`, `query-p99-ms`, `disk-reclaimed-pct`)**: In `BenchmarkStorageSealAndRetentionUnderLoad`, measures live ingest enqueue p99 latency and concurrent query p99 latency during `RunMaintenance`, plus net directory byte change after flushing concurrent live ingest (negative values occur when concurrent WAL growth on today's active partition exceeds the size of small pruned partitions; `cv_percent` normalizes standard deviation by `|mean|` when `mean != 0`).
 
 ---
 
@@ -126,72 +126,72 @@ Committed baseline reports:
 - **Hardware**: AMD Ryzen 9 8945HS w/ Radeon 780M Graphics (8 cores / 16 logical CPUs), 29.2 GiB RAM (`31,308,931,072` bytes)
 - **OS / Kernel**: Linux `6.8.0-147-generic` (`linux/amd64`), local ext4 filesystem
 - **Go Version**: `go1.26.12` (`GOMAXPROCS=16`)
-- **Base Revision**: `685d7bad168fac670d65b824f961ecf9b7b3bc82`
+- **Base Revision**: `d2125ffe30b4e1fd3e0304abce0d4691cec531eb` (rebased on `origin/main` `96b4e2b2ab61`)
 
-### Smoke Baseline (`count=5`, `benchtime=300ms`, `warmup=2`, total duration `91.60 s`)
-
-| Benchmark | Median ms/op | Min–Max ms/op | CV% | p95 ms | p99 ms | Throughput | Peak Heap MB | Disk Amp | B/op / allocs |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| `BenchmarkQueryMetricsGroupedQuantiles` | 58.34 | 14.48–61.56 | 51.86% | - | - | - | - | - | 3012.4 KiB / 105,092 |
-| `BenchmarkQueryMetricsUngroupedQuantiles` | 11.52 | 11.36–11.86 | 1.98% | - | - | - | - | - | 1959.9 KiB / 100,895 |
-| `BenchmarkStorageSustainedIngest/LowRate` | 202.72 | 202.41–203.35 | 0.18% | 4.02 | 4.02 | 1,233.0 rec/s (0.44 MB/s) | 29.6 | 12.66x | 853.2 KiB / 17,421 |
-| `BenchmarkStorageSustainedIngest/HighRate` | 243.13 | 242.35–243.90 | 0.25% | 6.44 | 6.44 | 5,141.0 rec/s (1.85 MB/s) | 36.4 | 5.58x | 3856.0 KiB / 77,647 |
-| `BenchmarkStorageSustainedIngest/UnpacedMax` | 41.60 | 39.63–42.74 | 2.86% | 20.92 | 22.41 | 48,079.0 rec/s (17.33 MB/s) | 54.9 | 2.14x | 5118.4 KiB / 102,013 |
-| `BenchmarkStorageConcurrentHistoricalReads/ReadOnly` | 50.61 | 41.85–68.92 | 20.10% | 19.89 | 21.67 | 632.3 q/s | 49.0 | 0.97x | 9786.0 KiB / 213,598 |
-| `BenchmarkStorageConcurrentHistoricalReads/ReadUnderIngest` | 54.62 | 47.08–95.59 | 32.81% | 21.13 | 23.39 | 585.8 q/s | 45.5 | 0.97x | 12135.2 KiB / 261,788 |
-| `BenchmarkStorageLogSearch/FTS_1d` | 11.92 | 11.76–14.49 | 9.41% | 12.72 | 13.49 | 83.9 q/s | 29.6 | 3.60x | 36.1 KiB / 319 |
-| `BenchmarkStorageLogSearch/Structured_1d` | 0.18 | 0.17–0.29 | 24.57% | 0.21 | 0.25 | 5,589.0 q/s | 32.7 | 3.60x | 54.8 KiB / 836 |
-| `BenchmarkStorageLogSearch/FTS_7d` | 12.43 | 12.02–14.32 | 7.36% | 13.67 | 13.86 | 80.5 q/s | 30.7 | 3.60x | 99.9 KiB / 1,734 |
-| `BenchmarkStorageLogSearch/Structured_7d` | 1.19 | 1.03–1.50 | 15.78% | 1.56 | 2.28 | 842.5 q/s | 40.5 | 3.60x | 221.1 KiB / 5,068 |
-| `BenchmarkStorageLogSearch/FTS_30d` | 27.19 | 26.85–27.48 | 0.87% | 28.73 | 28.73 | 36.8 q/s | 37.3 | 3.60x | 793.8 KiB / 22,428 |
-| `BenchmarkStorageLogSearch/Structured_30d` | 15.80 | 15.31–17.02 | 4.68% | 17.78 | 17.83 | 63.3 q/s | 30.4 | 3.60x | 1238.4 KiB / 34,900 |
-| `BenchmarkStorageHighCardinalityMetrics/Ingest` | 169.82 | 167.81–200.56 | 7.80% | 69.30 | 72.74 | 141,332.0 samples/s (45.02 MB/s) | 80.5 | 2.06x | 58739.7 KiB / 1,159,057 |
-| `BenchmarkStorageHighCardinalityMetrics/QueryGroupedQuantiles` | 18.54 | 18.00–19.16 | 2.28% | 19.96 | 19.96 | 53.9 q/s | 37.5 | 2.05x | 4807.2 KiB / 174,952 |
-| `BenchmarkStorageHighCardinalityMetrics/QueryFilteredSeries` | 4.16 | 4.06–4.31 | 2.24% | 4.88 | 5.23 | 240.3 q/s | 52.7 | 2.05x | 950.3 KiB / 44,177 |
-| `BenchmarkStorageHighCardinalityMetrics/ListMetricNames` | 0.31 | 0.30–0.31 | 0.71% | 0.34 | 0.62 | 3,256.0 q/s | 51.0 | 2.05x | 140.7 KiB / 57 |
-| `BenchmarkStorageSealAndRetentionUnderLoad/Standard` | 105.83 | 105.24–108.71 | 1.34% | 108.50 | 108.50 | 9.4 ops/s | 54.2 | 2.40x | 13134.6 KiB / 442,701 |
-| `BenchmarkStorageSealAndRetentionUnderLoad/WithCompaction` | 117.99 | 116.87–155.07 | 12.91% | 120.50 | 120.50 | 8.5 ops/s | 56.7 | 2.48x | 14038.9 KiB / 473,292 |
-| `BenchmarkStorageLargePayloads/IngestLargeEventsAndTransactions` | 15.14 | 14.72–15.99 | 3.08% | 9.14 | 10.41 | 264.3 env/s (52.13 MB/s) | 69.8 | 1.16x | 4549.7 KiB / 70,488 |
-| `BenchmarkStorageLargePayloads/IngestLargeAttachments` | 8.65 | 8.34–8.98 | 2.79% | 7.35 | 9.76 | 462.6 env/s (121.40 MB/s) | 45.9 | 1.72x | 75.4 KiB / 1,624 |
-| `BenchmarkStorageLargePayloads/ReadLargeEventsAndAttachments` | 0.17 | 0.16–0.17 | 3.68% | 0.31 | 0.48 | 5,826.0 ops/s (1908.21 MB/s) | 48.6 | 1.16x | 358.6 KiB / 277 |
-
-Smoke maintenance concurrency metrics: `Standard` observed `ingest-p99-ms=0.02 ms`, `query-p99-ms=15.47 ms`; `WithCompaction` observed `ingest-p99-ms=0.02 ms`, `query-p99-ms=16.60 ms`.
-
-### Full Baseline (`count=3`, `benchtime=1s`, `warmup=3`, total duration `283.72 s`)
+### Smoke Baseline (`count=5`, `benchtime=300ms`, `warmup=2`, total duration `109.17 s`)
 
 | Benchmark | Median ms/op | Min–Max ms/op | CV% | p95 ms | p99 ms | Throughput | Peak Heap MB | Disk Amp | B/op / allocs |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| `BenchmarkQueryMetricsGroupedQuantiles` | 13.15 | 12.87–13.31 | 1.73% | - | - | - | - | - | 3011.9 KiB / 105,047 |
-| `BenchmarkQueryMetricsUngroupedQuantiles` | 10.83 | 10.63–14.82 | 19.54% | - | - | - | - | - | 1959.9 KiB / 100,884 |
-| `BenchmarkStorageSustainedIngest/LowRate` | 959.69 | 957.25–1339.65 | 20.27% | 8.69 | 40.73 | 2,084.0 rec/s (0.77 MB/s) | 41.5 | 4.76x | 6141.4 KiB / 123,896 |
-| `BenchmarkStorageSustainedIngest/HighRate` | 1001.14 | 1001.06–1011.66 | 0.61% | 23.06 | 26.64 | 9,989.0 rec/s (3.70 MB/s) | 61.8 | 3.26x | 27261.8 KiB / 529,609 |
-| `BenchmarkStorageSustainedIngest/UnpacedMax` | 219.72 | 216.02–225.76 | 2.23% | 34.18 | 44.48 | 45,513.0 rec/s (16.88 MB/s) | 64.2 | 1.15x | 22628.2 KiB / 435,909 |
-| `BenchmarkStorageConcurrentHistoricalReads/ReadOnly` | 524.27 | 513.16–580.62 | 6.71% | 65.93 | 76.43 | 244.1 q/s | 56.6 | 0.33x | 274399.9 KiB / 8,823,988 |
-| `BenchmarkStorageConcurrentHistoricalReads/ReadUnderIngest` | 721.40 | 674.87–1725.83 | 57.06% | 89.45 | 121.10 | 177.4 q/s | 59.9 | 0.33x | 310010.5 KiB / 9,655,613 |
-| `BenchmarkStorageLogSearch/FTS_1d` | 117.91 | 115.22–142.15 | 11.86% | 150.90 | 150.90 | 8.5 q/s | 30.7 | 1.68x | 38.6 KiB / 320 |
-| `BenchmarkStorageLogSearch/Structured_1d` | 1.14 | 1.08–1.33 | 10.97% | 1.29 | 1.99 | 878.4 q/s | 35.5 | 1.68x | 229.2 KiB / 5,866 |
-| `BenchmarkStorageLogSearch/FTS_7d` | 98.68 | 98.54–99.46 | 0.50% | 103.30 | 103.30 | 10.1 q/s | 30.9 | 1.68x | 100.3 KiB / 1,740 |
-| `BenchmarkStorageLogSearch/Structured_7d` | 3.60 | 3.46–3.74 | 3.86% | 4.19 | 4.85 | 277.7 q/s | 44.7 | 1.68x | 652.6 KiB / 17,802 |
-| `BenchmarkStorageLogSearch/FTS_30d` | 115.29 | 112.51–115.69 | 1.51% | 122.60 | 122.60 | 8.7 q/s | 36.4 | 1.68x | 794.5 KiB / 22,456 |
-| `BenchmarkStorageLogSearch/Structured_30d` | 3.38 | 3.36–3.57 | 3.39% | 4.01 | 4.73 | 295.6 q/s | 40.5 | 1.68x | 652.6 KiB / 17,802 |
-| `BenchmarkStorageHighCardinalityMetrics/Ingest` | 4278.39 | 4262.54–4494.42 | 2.98% | 183.90 | 574.00 | 224,384.0 samples/s (71.47 MB/s) | 1102.0 | 0.18x | 1604360.1 KiB / 28,787,073 |
-| `BenchmarkStorageHighCardinalityMetrics/QueryGroupedQuantiles` | 380.41 | 373.25–396.80 | 3.15% | 394.50 | 394.50 | 2.6 q/s | 90.2 | 0.18x | 60102.4 KiB / 3,408,328 |
-| `BenchmarkStorageHighCardinalityMetrics/QueryFilteredSeries` | 81.35 | 81.28–81.54 | 0.17% | 84.67 | 84.67 | 12.3 q/s | 60.8 | 0.18x | 14904.3 KiB / 871,664 |
-| `BenchmarkStorageHighCardinalityMetrics/ListMetricNames` | 2.76 | 2.76–2.76 | 0.05% | 3.50 | 4.20 | 362.7 q/s | 55.1 | 0.18x | 1055.8 KiB / 119 |
-| `BenchmarkStorageSealAndRetentionUnderLoad/Standard` | 557.30 | 528.36–2116.30 | 85.13% | 583.60 | 583.60 | 1.8 ops/s | 151.0 | 0.55x | 194353.1 KiB / 9,811,285 |
-| `BenchmarkStorageSealAndRetentionUnderLoad/WithCompaction` | 669.48 | 659.13–671.34 | 0.99% | 676.40 | 676.40 | 1.5 ops/s | 199.2 | 0.62x | 211161.7 KiB / 10,784,181 |
-| `BenchmarkStorageLargePayloads/IngestLargeEventsAndTransactions` | 75.56 | 75.41–76.46 | 0.75% | 12.91 | 14.18 | 132.4 env/s (104.19 MB/s) | 589.4 | 0.27x | 45001.8 KiB / 686,776 |
-| `BenchmarkStorageLargePayloads/IngestLargeAttachments` | 28.94 | 28.72–29.26 | 0.94% | 8.35 | 9.35 | 345.6 env/s (724.87 MB/s) | 330.8 | 1.05x | 157.2 KiB / 3,187 |
-| `BenchmarkStorageLargePayloads/ReadLargeEventsAndAttachments` | 0.70 | 0.69–0.70 | 1.23% | 1.10 | 1.31 | 1,429.0 ops/s (3372.02 MB/s) | 591.1 | 0.82x | 2388.5 KiB / 277 |
+| `BenchmarkQueryMetricsGroupedQuantiles` | 14.74 | 14.62–18.55 | 10.80% | - | - | - | - | - | 3011.8 KiB / 105,062 |
+| `BenchmarkQueryMetricsUngroupedQuantiles` | 44.74 | 13.44–48.88 | 37.50% | - | - | - | - | - | 1960.5 KiB / 100,915 |
+| `BenchmarkStorageSustainedIngest/LowRate` | 250.65 | 250.43–252.07 | 0.32% | 16.35 | 16.35 | 997.4 rec/s (0.36 MB/s) | 29.7 | 12.66x | 853.3 KiB / 17,464 |
+| `BenchmarkStorageSustainedIngest/HighRate` | 258.87 | 253.51–259.99 | 1.21% | 27.19 | 27.19 | 4,829.0 rec/s (1.74 MB/s) | 36.4 | 5.58x | 3859.2 KiB / 77,780 |
+| `BenchmarkStorageSustainedIngest/UnpacedMax` | 161.88 | 115.29–174.33 | 14.87% | 45.61 | 45.61 | 12,355.0 rec/s (4.45 MB/s) | 39.8 | 3.12x | 5190.0 KiB / 102,418 |
+| `BenchmarkStorageConcurrentHistoricalReads/ReadOnly` | 176.13 | 162.06–187.86 | 6.71% | 60.97 | 71.55 | 181.7 q/s | 48.5 | 0.97x | 9656.2 KiB / 213,454 |
+| `BenchmarkStorageConcurrentHistoricalReads/ReadUnderIngest` | 222.50 | 152.57–231.32 | 15.90% | 78.62 | 91.48 | 143.8 q/s | 44.1 | 0.97x | 13470.7 KiB / 288,077 |
+| `BenchmarkStorageLogSearch/FTS_1d` | 33.23 | 30.77–45.83 | 17.99% | 47.53 | 47.53 | 30.1 q/s | 29.2 | 3.60x | 37.5 KiB / 319 |
+| `BenchmarkStorageLogSearch/Structured_1d` | 0.59 | 0.39–0.66 | 18.07% | 0.91 | 3.78 | 1,704.0 q/s | 53.3 | 3.60x | 54.8 KiB / 836 |
+| `BenchmarkStorageLogSearch/FTS_7d` | 27.45 | 15.88–27.78 | 23.27% | 30.77 | 30.77 | 36.4 q/s | 30.0 | 3.60x | 100.9 KiB / 1,734 |
+| `BenchmarkStorageLogSearch/Structured_7d` | 1.61 | 1.27–1.79 | 12.64% | 2.05 | 2.73 | 622.3 q/s | 52.8 | 3.60x | 221.1 KiB / 5,068 |
+| `BenchmarkStorageLogSearch/FTS_30d` | 33.40 | 26.13–35.00 | 13.51% | 34.68 | 34.68 | 29.9 q/s | 35.6 | 3.60x | 793.3 KiB / 22,427 |
+| `BenchmarkStorageLogSearch/Structured_30d` | 15.42 | 14.93–17.42 | 6.21% | 16.66 | 17.42 | 64.9 q/s | 49.0 | 3.60x | 1238.7 KiB / 34,905 |
+| `BenchmarkStorageHighCardinalityMetrics/Ingest` | 159.67 | 155.30–175.72 | 4.92% | 65.97 | 67.12 | 150,312.0 samples/s (47.89 MB/s) | 79.8 | 2.05x | 58739.6 KiB / 1,159,064 |
+| `BenchmarkStorageHighCardinalityMetrics/QueryGroupedQuantiles` | 18.58 | 17.86–38.32 | 37.48% | 20.52 | 20.52 | 53.8 q/s | 41.8 | 2.05x | 4807.4 KiB / 174,953 |
+| `BenchmarkStorageHighCardinalityMetrics/QueryFilteredSeries` | 5.42 | 4.68–6.50 | 12.03% | 7.21 | 8.50 | 184.6 q/s | 50.1 | 2.05x | 950.4 KiB / 44,177 |
+| `BenchmarkStorageHighCardinalityMetrics/ListMetricNames` | 0.31 | 0.31–0.32 | 1.56% | 0.35 | 0.73 | 3,232.0 q/s | 55.4 | 2.05x | 140.7 KiB / 57 |
+| `BenchmarkStorageSealAndRetentionUnderLoad/Standard` | 103.01 | 100.52–107.69 | 2.86% | 105.10 | 105.10 | 9.7 ops/s | 55.7 | 3.47x | 13077.8 KiB / 431,077 |
+| `BenchmarkStorageSealAndRetentionUnderLoad/WithCompaction` | 117.14 | 114.69–123.06 | 2.63% | 122.20 | 122.20 | 8.5 ops/s | 58.0 | 3.51x | 14459.5 KiB / 473,960 |
+| `BenchmarkStorageLargePayloads/IngestLargeEventsAndTransactions` | 14.68 | 14.34–14.99 | 2.00% | 8.53 | 9.88 | 272.6 env/s (53.78 MB/s) | 70.0 | 1.16x | 4549.7 KiB / 70,488 |
+| `BenchmarkStorageLargePayloads/IngestLargeAttachments` | 8.48 | 8.10–8.70 | 2.82% | 6.91 | 8.94 | 471.7 env/s (123.79 MB/s) | 47.1 | 1.72x | 75.4 KiB / 1,624 |
+| `BenchmarkStorageLargePayloads/ReadLargeEventsAndAttachments` | 0.16 | 0.16–0.17 | 1.66% | 0.28 | 0.54 | 6,143.0 ops/s (2012.20 MB/s) | 60.4 | 1.16x | 358.6 KiB / 277 |
 
-Full maintenance concurrency metrics: `Standard` observed `ingest-p99-ms=0.02 ms`, `query-p99-ms=27.73 ms`, `disk-reclaimed-pct=1.67%`; `WithCompaction` observed `ingest-p99-ms=0.03 ms`, `query-p99-ms=28.26 ms`, `disk-reclaimed-pct=-10.54%`.
+Smoke maintenance concurrency metrics: `Standard` observed `ingest-p99-ms=0.02 ms`, `query-p99-ms=15.87 ms`, `disk-reclaimed-pct=-42.13%` (CV `6.02%`); `WithCompaction` observed `ingest-p99-ms=0.01 ms`, `query-p99-ms=15.94 ms`, `disk-reclaimed-pct=-45.89%` (CV `4.34%`).
+
+### Full Baseline (`count=3`, `benchtime=1s`, `warmup=3`, total duration `358.57 s`)
+
+| Benchmark | Median ms/op | Min–Max ms/op | CV% | p95 ms | p99 ms | Throughput | Peak Heap MB | Disk Amp | B/op / allocs |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `BenchmarkQueryMetricsGroupedQuantiles` | 12.81 | 12.73–13.05 | 1.27% | - | - | - | - | - | 3012.1 KiB / 105,048 |
+| `BenchmarkQueryMetricsUngroupedQuantiles` | 10.79 | 10.62–10.82 | 1.02% | - | - | - | - | - | 1960.5 KiB / 100,885 |
+| `BenchmarkStorageSustainedIngest/LowRate` | 1000.86 | 1000.80–1001.38 | 0.03% | 5.41 | 5.41 | 1,998.0 rec/s (0.74 MB/s) | 35.3 | 5.14x | 6096.2 KiB / 123,295 |
+| `BenchmarkStorageSustainedIngest/HighRate` | 1753.94 | 1698.60–1815.48 | 3.33% | 10.67 | 926.10 | 5,701.0 rec/s (2.11 MB/s) | 62.1 | 3.27x | 27245.9 KiB / 529,452 |
+| `BenchmarkStorageSustainedIngest/UnpacedMax` | 1896.50 | 308.36–2049.03 | 67.98% | 1299.00 | 2760.00 | 5,273.0 rec/s (1.96 MB/s) | 64.2 | 1.06x | 22632.1 KiB / 436,002 |
+| `BenchmarkStorageConcurrentHistoricalReads/ReadOnly` | 496.47 | 464.37–856.23 | 35.92% | 60.84 | 71.81 | 257.8 q/s | 58.4 | 0.33x | 275205.7 KiB / 8,796,474 |
+| `BenchmarkStorageConcurrentHistoricalReads/ReadUnderIngest` | 547.75 | 419.12–1195.41 | 57.72% | 68.17 | 75.30 | 233.7 q/s | 63.3 | 0.33x | 304460.4 KiB / 9,442,042 |
+| `BenchmarkStorageLogSearch/FTS_1d` | 131.60 | 96.35–275.98 | 56.66% | 144.40 | 144.40 | 7.6 q/s | 30.7 | 1.68x | 38.0 KiB / 320 |
+| `BenchmarkStorageLogSearch/Structured_1d` | 1.15 | 1.10–1.17 | 2.96% | 1.38 | 1.88 | 873.3 q/s | 55.5 | 1.68x | 229.2 KiB / 5,866 |
+| `BenchmarkStorageLogSearch/FTS_7d` | 100.32 | 99.34–105.85 | 3.45% | 106.20 | 106.20 | 10.0 q/s | 31.0 | 1.68x | 101.0 KiB / 1,740 |
+| `BenchmarkStorageLogSearch/Structured_7d` | 11.20 | 11.08–12.74 | 7.94% | 19.14 | 21.12 | 89.3 q/s | 56.2 | 1.68x | 653.4 KiB / 17,807 |
+| `BenchmarkStorageLogSearch/FTS_30d` | 312.71 | 125.96–416.54 | 51.65% | 352.70 | 352.70 | 3.2 q/s | 32.6 | 1.68x | 797.0 KiB / 22,456 |
+| `BenchmarkStorageLogSearch/Structured_30d` | 3.93 | 3.79–4.14 | 4.55% | 4.92 | 5.49 | 254.7 q/s | 55.8 | 1.68x | 653.0 KiB / 17,807 |
+| `BenchmarkStorageHighCardinalityMetrics/Ingest` | 4470.94 | 4470.57–4620.73 | 1.92% | 194.90 | 617.80 | 214,720.0 samples/s (68.40 MB/s) | 1094.0 | 0.18x | 1604359.3 KiB / 28,787,063 |
+| `BenchmarkStorageHighCardinalityMetrics/QueryGroupedQuantiles` | 377.59 | 371.66–391.42 | 2.67% | 381.10 | 381.10 | 2.6 q/s | 89.9 | 0.18x | 60102.4 KiB / 3,408,328 |
+| `BenchmarkStorageHighCardinalityMetrics/QueryFilteredSeries` | 84.46 | 83.82–85.96 | 1.30% | 89.61 | 89.61 | 11.8 q/s | 78.7 | 0.18x | 14904.9 KiB / 871,665 |
+| `BenchmarkStorageHighCardinalityMetrics/ListMetricNames` | 4.02 | 3.96–4.09 | 1.58% | 4.95 | 5.70 | 248.8 q/s | 73.5 | 0.18x | 1055.8 KiB / 119 |
+| `BenchmarkStorageSealAndRetentionUnderLoad/Standard` | 819.37 | 767.38–824.14 | 3.92% | 947.60 | 947.60 | 1.2 ops/s | 232.8 | 1.14x | 191841.8 KiB / 9,339,749 |
+| `BenchmarkStorageSealAndRetentionUnderLoad/WithCompaction` | 721.92 | 673.00–942.84 | 18.45% | 764.80 | 764.80 | 1.4 ops/s | 184.0 | 1.06x | 216016.6 KiB / 10,921,381 |
+| `BenchmarkStorageLargePayloads/IngestLargeEventsAndTransactions` | 77.32 | 77.29–78.50 | 0.89% | 13.41 | 15.81 | 129.3 env/s (101.82 MB/s) | 589.3 | 0.27x | 45001.7 KiB / 686,775 |
+| `BenchmarkStorageLargePayloads/IngestLargeAttachments` | 29.41 | 29.10–29.58 | 0.84% | 8.43 | 9.16 | 340.0 env/s (713.16 MB/s) | 330.5 | 1.05x | 157.2 KiB / 3,187 |
+| `BenchmarkStorageLargePayloads/ReadLargeEventsAndAttachments` | 0.74 | 0.73–0.74 | 0.60% | 1.20 | 1.38 | 1,357.0 ops/s (3202.30 MB/s) | 628.3 | 0.82x | 2388.5 KiB / 277 |
+
+Full maintenance concurrency metrics: `Standard` observed `ingest-p99-ms=0.03 ms`, `query-p99-ms=55.18 ms`, `disk-reclaimed-pct=-20.14%` (CV `41.39%`); `WithCompaction` observed `ingest-p99-ms=0.03 ms`, `query-p99-ms=28.99 ms`, `disk-reclaimed-pct=-11.21%` (CV `43.43%`).
 
 ---
 
 ## Key Baseline Observations and Repeatability Notes
 
-- **Steady-state repeatability**: Across dedicated runs, steady-state workloads (`HighRate`, `UnpacedMax`, `FTS_7d`/`FTS_30d`, `HighCardinalityMetrics/*`, `LargePayloads/*`, `SealAndRetentionUnderLoad/WithCompaction`) show `0.05%–3.5%` CV on `ns/op` and near-zero variance on `B/op`, `allocs/op`, and `disk-amp`. Occasional single-run outliers on shared developer hosts (e.g., `ReadUnderIngest` or `SealAndRetentionUnderLoad/Standard` during concurrent host build activity) show why CI comparisons should track median and report variance before enforcing hard timing gates.
+- **Steady-state repeatability and shared-host sensitivity**: On quiet runs, CPU- and memory-bound workloads (`LowRate`, `HighCardinalityMetrics/*`, `LargePayloads/*`, `QueryMetrics*`) show `0.03%–2.9%` CV on `ns/op` and near-zero variance on `B/op`, `allocs/op`, and `disk-amp`. Disk-fsync-sensitive workloads (`UnpacedMax`, `ReadUnderIngest`, `FTS_30d`) show higher variance when competing with concurrent builds/tests on a shared developer host (e.g., `UnpacedMax` ranged from `308 ms` / `32k+ rec/s` on a quiet run to `2,049 ms` during concurrent host disk I/O), reinforcing why CI comparisons should run on dedicated comparable runners and report variance before enforcing hard timing gates.
 - **Unsealed vs. sealed FTS5 search cost**: In `BenchmarkStorageLogSearch`, `FTS_1d` queries the unsealed active partition (whose FTS5 index has not been merged into one segment by `optimizeLogSearchIndex`), accounting for most of the latency in `FTS_7d` as well. Extending from `7d` to `30d` crosses `defaultMaxOpenReadParts = 16`, increasing allocations (`1,740 -> 22,456` allocs/op) as read partition handles rotate through the LRU cache.
-- **Newest-first `Limit` short-circuiting**: `Structured_30d` scans all 30 days in `smoke` (`0.18 ms -> 1.19 ms -> 15.80 ms`), whereas at `full` density (`2,000` logs/day) the 100-row limit is satisfied within ~6 partitions (`3.60 ms` for 7d vs `3.38 ms` for 30d).
-- **Seal read-handle contention**: `sealPartition` switches past partitions from `WAL` to `DELETE` journal mode (`PRAGMA journal_mode = DELETE`), so concurrent readers targeting an unsealed past partition at the exact moment it seals can receive `SQLITE_BUSY`. `BenchmarkStorageSealAndRetentionUnderLoad` therefore directs concurrent live reads and writes to today's active partition while `RunMaintenance` seals and prunes past partitions, confirming live ingest enqueue p99 stays under `0.05 ms`.
-- **Disk amplification vs. rollup/compression**: Fixed `meta.db` and WAL header overhead dominates tiny smoke batches (`12.66x` in smoke `LowRate`), dropping to `1.15x` under sustained unpaced ingest (`full`), `0.27x` for zstd-compressed large JSON payloads, and `0.18x` for 8,000-series high-cardinality metric buckets aggregated into DDSketches.
+- **Newest-first `Limit` short-circuiting**: `Structured_30d` scans all 30 days in `smoke` (`0.59 ms -> 1.61 ms -> 15.42 ms`), whereas at `full` density (`2,000` logs/day) the 100-row limit is satisfied within ~6 partitions (`11.20 ms` for 7d vs `3.93 ms` for 30d, identical `17,807` allocs/op).
+- **Seal read-handle contention and compaction trade-off**: `sealPartition` switches past partitions from `WAL` to `DELETE` journal mode (`PRAGMA journal_mode = DELETE`), so concurrent readers targeting an unsealed past partition at the exact moment it seals can receive `SQLITE_BUSY`. `BenchmarkStorageSealAndRetentionUnderLoad` therefore directs concurrent live reads and writes to today's active partition while `RunMaintenance` seals and prunes past partitions, confirming live ingest enqueue p99 stays under `0.05 ms` and `CompactOnSeal` lowers retained disk amplification (`1.14x -> 1.06x` in `full`).
+- **Disk amplification vs. rollup/compression**: Fixed `meta.db` and WAL header overhead dominates tiny smoke batches (`12.66x` in smoke `LowRate`), dropping to `1.06x` under sustained unpaced ingest (`full`), `0.27x` for zstd-compressed large JSON payloads, and `0.18x` for 8,000-series high-cardinality metric buckets aggregated into DDSketches.

@@ -339,6 +339,12 @@ func (t *peakMemoryTracker) sample() {
 	}
 }
 
+func (t *peakMemoryTracker) samplePeriodic(iter, stride int) {
+	if stride <= 1 || iter%stride == 0 {
+		t.sample()
+	}
+}
+
 func (t *peakMemoryTracker) finishAndReport(b *testing.B) {
 	b.Helper()
 	t.sample()

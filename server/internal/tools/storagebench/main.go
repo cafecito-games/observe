@@ -533,8 +533,8 @@ func computeMetricStats(values []float64) metricStats {
 	}
 
 	var cvPct float64
-	if mean > 0 {
-		cvPct = (stddev / mean) * 100.0
+	if mean != 0 {
+		cvPct = (stddev / math.Abs(mean)) * 100.0
 	}
 
 	return metricStats{

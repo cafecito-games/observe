@@ -95,13 +95,11 @@ func BenchmarkStorageSustainedIngest(b *testing.B) {
 				rawBytesPerIter += rawBytes
 			}
 
-			// Open one active store and run warmup writes so partition DDL,
-			// series cache, and zstd codecs are warm before timing begins.
+			// Open one active store and run configured warmup writes before timing.
 			ctx := context.Background()
 			store, dataDir := openBenchStore(b, 14, false, time.Hour)
 			var totalRawBytes int64
-			warmupCount := max(1, spec.WarmupIterations)
-			for index := range warmupCount {
+			for index := range spec.WarmupIterations {
 				warmEnv := cloneEnvelopeWithIterIDs(envelopes[index%len(envelopes)], 0, index)
 				if err := store.Ingest(ctx, warmEnv); err != nil {
 					b.Fatalf("warmup ingest: %v", err)
@@ -112,13 +110,19 @@ func BenchmarkStorageSustainedIngest(b *testing.B) {
 				}
 				totalRawBytes += rawBytes
 			}
-			if err := store.Flush(ctx); err != nil {
-				b.Fatalf("warmup flush: %v", err)
+			if spec.WarmupIterations > 0 {
+				if err := store.Flush(ctx); err != nil {
+					b.Fatalf("warmup flush: %v", err)
+				}
 			}
 
 			var pacingInterval time.Duration
 			if tc.paced && tc.targetRateRecSec > 0 {
 				pacingInterval = time.Duration(float64(spec.SustainedEnvelopeRecords) / float64(tc.targetRateRecSec) * float64(time.Second))
+			}
+			var pacedWindow time.Duration
+			if tc.paced && pacingInterval > 0 {
+				pacedWindow = time.Duration(envelopeCount) * pacingInterval
 			}
 
 			memTracker := newPeakMemoryTracker()
@@ -159,6 +163,12 @@ func BenchmarkStorageSustainedIngest(b *testing.B) {
 						batchWork += time.Since(flushStart)
 						latencies = append(latencies, batchWork)
 						batchWork = 0
+					}
+				}
+
+				if tc.paced && pacedWindow > 0 {
+					if remaining := time.Until(iterStart.Add(pacedWindow)); remaining > 0 {
+						time.Sleep(remaining)
 					}
 				}
 
@@ -669,7 +679,7 @@ func BenchmarkStorageLogSearch(b *testing.B) {
 		b.ResetTimer()
 		wallStart := time.Now()
 
-		for range b.N {
+		for iter := range b.N {
 			opStart := time.Now()
 			page, queryErr := store.QueryLogs(ctx, query)
 			if queryErr != nil {
@@ -679,6 +689,7 @@ func BenchmarkStorageLogSearch(b *testing.B) {
 				b.Fatal("QueryLogs returned no matches")
 			}
 			latencies = append(latencies, time.Since(opStart))
+			memTracker.samplePeriodic(iter, 16)
 		}
 
 		wallElapsed := time.Since(wallStart)
@@ -770,11 +781,13 @@ func BenchmarkStorageHighCardinalityMetrics(b *testing.B) {
 	b.Run("Ingest", func(b *testing.B) {
 		if spec.WarmupIterations > 0 {
 			warmStore, _ := openBenchStore(b, 14, false, time.Hour)
-			if err := warmStore.Ingest(ctx, bucketEnvelopes[0]); err != nil {
-				b.Fatalf("warmup high-card ingest: %v", err)
-			}
-			if err := warmStore.Flush(ctx); err != nil {
-				b.Fatalf("warmup high-card flush: %v", err)
+			for warmupIdx := range spec.WarmupIterations {
+				if err := warmStore.Ingest(ctx, bucketEnvelopes[warmupIdx%len(bucketEnvelopes)]); err != nil {
+					b.Fatalf("warmup high-card ingest: %v", err)
+				}
+				if err := warmStore.Flush(ctx); err != nil {
+					b.Fatalf("warmup high-card flush: %v", err)
+				}
 			}
 			_ = warmStore.Close()
 		}
@@ -860,12 +873,13 @@ func BenchmarkStorageHighCardinalityMetrics(b *testing.B) {
 		b.ResetTimer()
 		wallStart := time.Now()
 
-		for range b.N {
+		for iter := range b.N {
 			opStart := time.Now()
 			if err := fn(); err != nil {
 				b.Fatalf("high-card query: %v", err)
 			}
 			latencies = append(latencies, time.Since(opStart))
+			memTracker.samplePeriodic(iter, 16)
 		}
 
 		wallElapsed := time.Since(wallStart)
@@ -939,11 +953,12 @@ func BenchmarkStorageHighCardinalityMetrics(b *testing.B) {
 }
 
 type sealFixtureTemplate struct {
-	dayEnvelopes   [][]*model.DecodedEnvelope
-	totalRawBytes  int64
-	maintenanceNow time.Time
-	queryFrom      time.Time
-	queryTo        time.Time
+	dayEnvelopes     [][]*model.DecodedEnvelope
+	totalRawBytes    int64
+	retainedRawBytes int64
+	maintenanceNow   time.Time
+	queryFrom        time.Time
+	queryTo          time.Time
 }
 
 func buildSealFixtureTemplate(b *testing.B, spec benchProfileSpec) sealFixtureTemplate {
@@ -955,10 +970,12 @@ func buildSealFixtureTemplate(b *testing.B, spec benchProfileSpec) sealFixtureTe
 
 	dayEnvelopes := make([][]*model.DecodedEnvelope, totalDays)
 	var totalRawBytes int64
+	var retainedRawBytes int64
 
 	for dayOffset := range totalDays {
 		dayBase := firstDay.AddDate(0, 0, dayOffset)
 		envelopes := make([]*model.DecodedEnvelope, 0, spec.SealMetricBucketsPerDay+1)
+		var dayRawBytes int64
 
 		logs := make([]model.LogRecord, 0, spec.SealLogsPerDay)
 		for logIdx := range spec.SealLogsPerDay {
@@ -989,7 +1006,7 @@ func buildSealFixtureTemplate(b *testing.B, spec benchProfileSpec) sealFixtureTe
 		if err != nil {
 			b.Fatalf("measure seal log envelope: %v", err)
 		}
-		totalRawBytes += rawBytes
+		dayRawBytes += rawBytes
 		envelopes = append(envelopes, logEnv)
 
 		for bucket := range spec.SealMetricBucketsPerDay {
@@ -1019,19 +1036,24 @@ func buildSealFixtureTemplate(b *testing.B, spec benchProfileSpec) sealFixtureTe
 			if err != nil {
 				b.Fatalf("measure seal metric envelope: %v", err)
 			}
-			totalRawBytes += metricRaw
+			dayRawBytes += metricRaw
 			envelopes = append(envelopes, metricEnv)
 		}
 
+		totalRawBytes += dayRawBytes
+		if dayOffset >= spec.SealExpiredPastDays {
+			retainedRawBytes += dayRawBytes
+		}
 		dayEnvelopes[dayOffset] = envelopes
 	}
 
 	return sealFixtureTemplate{
-		dayEnvelopes:   dayEnvelopes,
-		totalRawBytes:  totalRawBytes,
-		maintenanceNow: benchReferenceTime,
-		queryFrom:      benchReferenceTime.Truncate(24 * time.Hour),
-		queryTo:        benchReferenceTime.Add(2 * time.Hour),
+		dayEnvelopes:     dayEnvelopes,
+		totalRawBytes:    totalRawBytes,
+		retainedRawBytes: retainedRawBytes,
+		maintenanceNow:   benchReferenceTime,
+		queryFrom:        benchReferenceTime.Truncate(24 * time.Hour),
+		queryTo:          benchReferenceTime.Add(2 * time.Hour),
 	}
 }
 
@@ -1061,7 +1083,7 @@ func BenchmarkStorageSealAndRetentionUnderLoad(b *testing.B) {
 			return store, dataDir
 		}
 
-		if spec.WarmupIterations > 0 {
+		for range spec.WarmupIterations {
 			warmStore, _ := populateStore(b)
 			if err := warmStore.RunMaintenance(ctx, template.maintenanceNow, nil); err != nil {
 				b.Fatalf("warmup maintenance: %v", err)
@@ -1073,7 +1095,7 @@ func BenchmarkStorageSealAndRetentionUnderLoad(b *testing.B) {
 		maintLatencies := make([]time.Duration, 0, b.N)
 		ingestLatencies := make([]time.Duration, 0, b.N*32)
 		queryLatencies := make([]time.Duration, 0, b.N*32)
-		var lastDiskBefore, lastDiskAfter int64
+		var lastDiskBefore, lastDiskAfter, lastLiveRawBytes int64
 		var totalWall time.Duration
 
 		b.ReportAllocs()
@@ -1090,6 +1112,7 @@ func BenchmarkStorageSealAndRetentionUnderLoad(b *testing.B) {
 			loadCtx, cancelLoad := context.WithCancel(ctx)
 			var loadWG sync.WaitGroup
 			var localIngestLatencies []time.Duration
+			var localLiveRawBytes int64
 			localQueryLatencies := make([][]time.Duration, 2)
 			var loadErr atomic.Value
 
@@ -1107,6 +1130,11 @@ func BenchmarkStorageSealAndRetentionUnderLoad(b *testing.B) {
 						return
 					case <-ticker.C:
 						env := buildMixedTelemetryEnvelope(rng, template.maintenanceNow.Add(time.Duration(seq%3600)*time.Second), seq, 25)
+						envRawBytes, rawErr := measureEnvelopeRawBytes(env)
+						if rawErr != nil {
+							loadErr.Store(rawErr)
+							return
+						}
 						seq++
 						opStart := time.Now()
 						if ingestErr := store.Ingest(loadCtx, env); ingestErr != nil {
@@ -1116,6 +1144,7 @@ func BenchmarkStorageSealAndRetentionUnderLoad(b *testing.B) {
 							return
 						}
 						localIngestLatencies = append(localIngestLatencies, time.Since(opStart))
+						localLiveRawBytes += envRawBytes
 					}
 				}
 			}(iter)
@@ -1203,6 +1232,7 @@ func BenchmarkStorageSealAndRetentionUnderLoad(b *testing.B) {
 			}
 			lastDiskBefore = diskBefore
 			lastDiskAfter = diskAfter
+			lastLiveRawBytes = localLiveRawBytes
 			memTracker.sample()
 
 			if err := store.Close(); err != nil {
@@ -1226,7 +1256,7 @@ func BenchmarkStorageSealAndRetentionUnderLoad(b *testing.B) {
 			reclaimedPct := (float64(lastDiskBefore-lastDiskAfter) / float64(lastDiskBefore)) * 100.0
 			b.ReportMetric(reclaimedPct, "disk-reclaimed-pct")
 		}
-		reportDiskAmplification(b, lastDiskAfter, template.totalRawBytes)
+		reportDiskAmplification(b, lastDiskAfter, template.retainedRawBytes+lastLiveRawBytes)
 		memTracker.finishAndReport(b)
 	}
 
@@ -1356,11 +1386,13 @@ func BenchmarkStorageLargePayloads(b *testing.B) {
 	b.Run("IngestLargeEventsAndTransactions", func(b *testing.B) {
 		if spec.WarmupIterations > 0 {
 			warmStore, _ := openBenchStore(b, 14, false, time.Hour)
-			if err := warmStore.Ingest(ctx, jsonEnvelopes[0]); err != nil {
-				b.Fatalf("warmup large json ingest: %v", err)
-			}
-			if err := warmStore.Flush(ctx); err != nil {
-				b.Fatalf("warmup large json flush: %v", err)
+			for warmupIdx := range spec.WarmupIterations {
+				if err := warmStore.Ingest(ctx, jsonEnvelopes[warmupIdx%len(jsonEnvelopes)]); err != nil {
+					b.Fatalf("warmup large json ingest: %v", err)
+				}
+				if err := warmStore.Flush(ctx); err != nil {
+					b.Fatalf("warmup large json flush: %v", err)
+				}
 			}
 			_ = warmStore.Close()
 		}
@@ -1417,11 +1449,13 @@ func BenchmarkStorageLargePayloads(b *testing.B) {
 	b.Run("IngestLargeAttachments", func(b *testing.B) {
 		if spec.WarmupIterations > 0 {
 			warmStore, _ := openBenchStore(b, 14, false, time.Hour)
-			if err := warmStore.Ingest(ctx, attachmentEnvelopes[0]); err != nil {
-				b.Fatalf("warmup large attachment ingest: %v", err)
-			}
-			if err := warmStore.Flush(ctx); err != nil {
-				b.Fatalf("warmup large attachment flush: %v", err)
+			for warmupIdx := range spec.WarmupIterations {
+				if err := warmStore.Ingest(ctx, attachmentEnvelopes[warmupIdx%len(attachmentEnvelopes)]); err != nil {
+					b.Fatalf("warmup large attachment ingest: %v", err)
+				}
+				if err := warmStore.Flush(ctx); err != nil {
+					b.Fatalf("warmup large attachment flush: %v", err)
+				}
 			}
 			_ = warmStore.Close()
 		}
@@ -1511,13 +1545,11 @@ func BenchmarkStorageLargePayloads(b *testing.B) {
 			return int64(len(ev.RawPayload) + len(data)), nil
 		}
 
-		var bytesPerPair int64
-		for warmupIdx := range max(1, spec.WarmupIterations) {
-			readBytes, readErr := readOnePair(warmupIdx)
-			if readErr != nil {
+		bytesPerPair := int64(len(jsonEnvelopes[0].Events[0].RawPayload) + len(attachmentEnvelopes[0].Attachments[0].Data))
+		for warmupIdx := range spec.WarmupIterations {
+			if _, readErr := readOnePair(warmupIdx); readErr != nil {
 				b.Fatalf("warmup large payload read: %v", readErr)
 			}
-			bytesPerPair = readBytes
 		}
 
 		memTracker := newPeakMemoryTracker()
@@ -1534,6 +1566,7 @@ func BenchmarkStorageLargePayloads(b *testing.B) {
 				b.Fatalf("read large payload pair: %v", readErr)
 			}
 			latencies = append(latencies, time.Since(opStart))
+			memTracker.samplePeriodic(iter, 16)
 		}
 
 		wallElapsed := time.Since(wallStart)
