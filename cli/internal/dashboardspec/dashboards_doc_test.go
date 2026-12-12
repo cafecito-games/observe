@@ -136,3 +136,22 @@ func TestExampleDashboardsYAMLParsesAndMatchesDoc(t *testing.T) {
 		assert.Contains(t, docText, fmt.Sprintf("`%s`", widgetType), "docs/dashboards.md must document widget type %q", widgetType)
 	}
 }
+
+func TestPostgreSQLExampleDashboardParsesAndProjects(t *testing.T) {
+	examplePath := filepath.Join("..", "..", "..", "server", "configs", "dashboards.postgresql.example.yaml")
+
+	board, err := dashboardspec.ParseFile(examplePath)
+	require.NoError(t, err, "server/configs/dashboards.postgresql.example.yaml must parse and validate cleanly")
+
+	compiled, err := dashboardspec.CompileJSON(board)
+	require.NoError(t, err)
+
+	projected, err := dashboardspec.ProjectJSONToYAML(compiled)
+	require.NoError(t, err)
+
+	reparsed, err := dashboardspec.ParseYAML("projected.yaml", projected)
+	require.NoError(t, err, "canonical YAML projection of dashboards.postgresql.example.yaml must re-validate cleanly")
+	assert.Equal(t, board, reparsed)
+	assert.Equal(t, "postgresql-pool", board.Dashboard)
+	assert.Empty(t, board.Lint())
+}

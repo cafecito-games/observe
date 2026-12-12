@@ -102,8 +102,10 @@ const (
 // explicit boolean values.
 type Options struct {
 	// PoolName is an optional static label attached as
-	// db.client.connection.pool.name on recorded spans. Whitespace is trimmed
-	// and empty values are omitted.
+	// db.client.connection.pool.name on recorded spans (whitespace is trimmed
+	// and empty values are omitted on spans). When RecordMetrics is true,
+	// PoolName is also emitted as the "pool" metric dimension, defaulting to
+	// [DefaultPoolName] ("default") when empty.
 	PoolName string
 
 	// TraceAcquire records db.pool.acquire spans for pgxpool.Acquire calls.
@@ -120,6 +122,17 @@ type Options struct {
 	// TraceCopyFrom records db.copy spans for pgx.CopyFrom calls.
 	TraceCopyFrom bool
 
+	// RecordMetrics enables metric recording for pool acquisition and query
+	// hooks (db.pool.acquire.duration, db.query.duration, db.query.errors,
+	// db.query.slow), independent of active parent spans and TraceAcquire.
+	RecordMetrics bool
+
+	// SlowQueryThreshold is the minimum query duration at or above which
+	// db.query.slow is incremented when RecordMetrics is true. Positive values
+	// override [DefaultSlowQueryThreshold] (250ms); zero and negative values
+	// use the default.
+	SlowQueryThreshold time.Duration
+
 	// OnError, when non-nil, receives instrumentation errors returned by the
 	// Observe SDK without altering pgx driver behavior or errors. It may be
 	// called concurrently from any goroutine executing database operations.
@@ -132,13 +145,17 @@ type Options struct {
 //
 // A Tracer is safe for concurrent use across pools and connections.
 type Tracer struct {
-	client        *observe.Client
-	poolName      string
-	traceAcquire  bool
-	traceConnect  bool
-	traceBatch    bool
-	traceCopyFrom bool
-	onError       func(error)
+	client             *observe.Client
+	poolName           string
+	metricPoolName     string
+	traceAcquire       bool
+	traceConnect       bool
+	traceBatch         bool
+	traceCopyFrom      bool
+	recordMetrics      bool
+	slowQueryThreshold time.Duration
+	onError            func(error)
+	now                func() time.Time
 }
 
 var (
@@ -172,11 +189,13 @@ type operationState struct {
 	// Trace*End never strand open child spans on the caller's root.
 	span *observe.Span
 
-	parentCtx  context.Context
-	name       string
-	operation  string
-	startTime  time.Time
-	attributes observe.Attributes
+	parentCtx      context.Context
+	name           string
+	operation      string
+	queryOperation string
+	startTime      time.Time
+	attributes     observe.Attributes
+	recordMetrics  bool
 
 	finished atomic.Bool
 
@@ -208,33 +227,60 @@ func (s *operationState) firstBatchError() error {
 // tracing only. Configuration is copied at construction time.
 func NewTracer(client *observe.Client, options *Options) *Tracer {
 	tracer := &Tracer{
-		client:       client,
-		traceAcquire: true,
+		client:             client,
+		metricPoolName:     DefaultPoolName,
+		traceAcquire:       true,
+		slowQueryThreshold: DefaultSlowQueryThreshold,
 	}
 	if options != nil {
 		tracer.poolName = strings.TrimSpace(options.PoolName)
+		tracer.metricPoolName = normalizePoolName(options.PoolName)
 		tracer.traceAcquire = options.TraceAcquire
 		tracer.traceConnect = options.TraceConnect
 		tracer.traceBatch = options.TraceBatch
 		tracer.traceCopyFrom = options.TraceCopyFrom
+		tracer.recordMetrics = options.RecordMetrics
+		if options.SlowQueryThreshold > 0 {
+			tracer.slowQueryThreshold = options.SlowQueryThreshold
+		}
 		tracer.onError = options.OnError
 	}
 	return tracer
 }
 
 // TraceQueryStart starts a db.query child span when ctx carries an active
-// Observe span.
+// Observe span, and starts query timing when Options.RecordMetrics is enabled.
 func (t *Tracer) TraceQueryStart(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryStartData) context.Context {
-	if t == nil {
+	if t == nil || ctx == nil {
 		return ctx
 	}
+	if t.client == nil {
+		return t.shadowIfPresent(ctx, operationQuery)
+	}
+	_, hasParent := observe.SpanFromContext(ctx)
+	if !hasParent && !t.recordMetrics {
+		return t.shadowIfPresent(ctx, operationQuery)
+	}
+
 	classified := classifySQL(data.SQL)
-	attributes := t.baseAttributes(classified.operation)
-	attributes[attrDBQuerySummary] = classified.summary
-	return t.startDeferredOperation(ctx, operationQuery, classified.summary, operationNameQuery, attributes)
+	state := &operationState{
+		startTime:      t.nowTime(),
+		queryOperation: classified.operation,
+		recordMetrics:  t.recordMetrics,
+	}
+	if hasParent {
+		attributes := t.baseAttributes(classified.operation)
+		attributes[attrDBQuerySummary] = classified.summary
+		state.parentCtx = ctx
+		state.name = classified.summary
+		state.operation = operationNameQuery
+		state.attributes = attributes
+	}
+	return context.WithValue(ctx, operationKey{tracer: t, kind: operationQuery}, state)
 }
 
-// TraceQueryEnd finishes the db.query child span started by TraceQueryStart.
+// TraceQueryEnd finishes the db.query child span started by TraceQueryStart and
+// emits query metrics when Options.RecordMetrics is enabled.
 func (t *Tracer) TraceQueryEnd(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryEndData) {
 	if t == nil {
 		return
@@ -248,16 +294,47 @@ func (t *Tracer) TraceQueryEnd(ctx context.Context, _ *pgx.Conn, data pgx.TraceQ
 }
 
 // TraceAcquireStart starts a db.pool.acquire child span when acquisition
-// tracing is enabled and ctx carries an active Observe span.
+// tracing is enabled and ctx carries an active Observe span, and starts
+// acquisition timing when Options.RecordMetrics is enabled.
 func (t *Tracer) TraceAcquireStart(ctx context.Context, _ *pgxpool.Pool, _ pgxpool.TraceAcquireStartData) context.Context {
-	if t == nil {
+	if t == nil || ctx == nil {
 		return ctx
 	}
-	if !t.traceAcquire {
+	if t.client == nil {
 		return t.shadowIfPresent(ctx, operationAcquire)
 	}
-	attributes := t.baseAttributes(dbOperationLabelAcquire)
-	return t.startOperation(ctx, operationAcquire, operationNameAcquire, operationNameAcquire, attributes)
+	if !t.traceAcquire && !t.recordMetrics {
+		return t.shadowIfPresent(ctx, operationAcquire)
+	}
+
+	startTime := t.nowTime()
+	if t.traceAcquire {
+		if _, hasParent := observe.SpanFromContext(ctx); hasParent {
+			attributes := t.baseAttributes(dbOperationLabelAcquire)
+			spanCtx, span, err := t.client.StartSpan(ctx, observe.SpanOptions{
+				Name:       operationNameAcquire,
+				Operation:  operationNameAcquire,
+				Attributes: attributes,
+			})
+			if err != nil {
+				t.reportError(err)
+			} else if span != nil {
+				return context.WithValue(spanCtx, operationKey{tracer: t, kind: operationAcquire}, &operationState{
+					span:          span,
+					startTime:     startTime,
+					recordMetrics: t.recordMetrics,
+				})
+			}
+		}
+	}
+
+	if t.recordMetrics {
+		return context.WithValue(ctx, operationKey{tracer: t, kind: operationAcquire}, &operationState{
+			startTime:     startTime,
+			recordMetrics: true,
+		})
+	}
+	return t.shadowIfPresent(ctx, operationAcquire)
 }
 
 // TraceAcquireEnd finishes the db.pool.acquire child span started by
@@ -373,38 +450,6 @@ func (t *Tracer) baseAttributes(operation string) observe.Attributes {
 	return attributes
 }
 
-func (t *Tracer) startOperation(
-	ctx context.Context,
-	kind operationKind,
-	name string,
-	operation string,
-	attributes observe.Attributes,
-) context.Context {
-	if t.client == nil {
-		return t.shadowIfPresent(ctx, kind)
-	}
-	if _, hasParent := observe.SpanFromContext(ctx); !hasParent {
-		return t.shadowIfPresent(ctx, kind)
-	}
-
-	spanCtx, span, err := t.client.StartSpan(ctx, observe.SpanOptions{
-		Name:       name,
-		Operation:  operation,
-		Attributes: attributes,
-	})
-	if err != nil {
-		t.reportError(err)
-		return t.shadowIfPresent(ctx, kind)
-	}
-	if span == nil {
-		return t.shadowIfPresent(ctx, kind)
-	}
-
-	return context.WithValue(spanCtx, operationKey{tracer: t, kind: kind}, &operationState{
-		span: span,
-	})
-}
-
 func (t *Tracer) startDeferredOperation(
 	ctx context.Context,
 	kind operationKind,
@@ -423,7 +468,7 @@ func (t *Tracer) startDeferredOperation(
 		parentCtx:  ctx,
 		name:       name,
 		operation:  operation,
-		startTime:  time.Now().UTC(),
+		startTime:  t.nowTime(),
 		attributes: attributes,
 	})
 }
@@ -445,9 +490,13 @@ func (t *Tracer) finishOperation(
 		return
 	}
 
-	status, sqlState := classifyError(ctx, driverErr)
+	var elapsed time.Duration
+	if state.recordMetrics {
+		elapsed = t.since(state.startTime)
+	}
 
 	if state.span != nil {
+		status, sqlState := classifyError(ctx, driverErr)
 		if returnedRows != nil {
 			t.setAttribute(state.span, attrDBReturnedRows, *returnedRows)
 		}
@@ -457,35 +506,96 @@ func (t *Tracer) finishOperation(
 		if err := state.span.End(status); err != nil {
 			t.reportError(err)
 		}
-		return
+	} else if t.client != nil && state.parentCtx != nil {
+		status, sqlState := classifyError(ctx, driverErr)
+		if returnedRows != nil {
+			state.attributes[attrDBReturnedRows] = *returnedRows
+		}
+		if sqlState != "" {
+			state.attributes[attrDBResponseStatus] = sqlState
+		}
+
+		_, span, err := t.client.StartSpan(state.parentCtx, observe.SpanOptions{
+			Name:       state.name,
+			Operation:  state.operation,
+			StartTime:  state.startTime.UTC(),
+			Attributes: state.attributes,
+		})
+		if err != nil {
+			t.reportError(err)
+		} else if span != nil {
+			if endErr := span.End(status); endErr != nil {
+				t.reportError(endErr)
+			}
+		}
 	}
 
-	if t.client == nil || state.parentCtx == nil {
-		return
+	if state.recordMetrics && t.client != nil {
+		t.recordOperationMetrics(ctx, kind, state.queryOperation, elapsed, driverErr)
 	}
-	if returnedRows != nil {
-		state.attributes[attrDBReturnedRows] = *returnedRows
-	}
-	if sqlState != "" {
-		state.attributes[attrDBResponseStatus] = sqlState
-	}
+}
 
-	_, span, err := t.client.StartSpan(state.parentCtx, observe.SpanOptions{
-		Name:       state.name,
-		Operation:  state.operation,
-		StartTime:  state.startTime,
-		Attributes: state.attributes,
-	})
-	if err != nil {
-		t.reportError(err)
-		return
+func (t *Tracer) recordOperationMetrics(
+	ctx context.Context,
+	kind operationKind,
+	queryOperation string,
+	elapsed time.Duration,
+	driverErr error,
+) {
+	switch kind {
+	case operationAcquire:
+		if err := t.client.RecordDuration(ctx, MetricDBPoolAcquireDuration, elapsed, t.poolMetricAttributes()); err != nil {
+			t.reportError(err)
+		}
+	case operationQuery:
+		attributes := t.queryMetricAttributes(queryOperation)
+		if err := t.client.RecordDuration(ctx, MetricDBQueryDuration, elapsed, attributes); err != nil {
+			t.reportError(err)
+		}
+		if driverErr != nil {
+			if err := t.client.RecordCounter(ctx, MetricDBQueryErrors, 1, attributes); err != nil {
+				t.reportError(err)
+			}
+		}
+		if elapsed >= t.slowQueryThreshold {
+			if err := t.client.RecordCounter(ctx, MetricDBQuerySlow, 1, attributes); err != nil {
+				t.reportError(err)
+			}
+		}
 	}
-	if span == nil {
-		return
+}
+
+func (t *Tracer) poolMetricAttributes() observe.Attributes {
+	return observe.Attributes{
+		MetricLabelPool: t.metricPoolName,
 	}
-	if endErr := span.End(status); endErr != nil {
-		t.reportError(endErr)
+}
+
+func (t *Tracer) queryMetricAttributes(operation string) observe.Attributes {
+	return observe.Attributes{
+		MetricLabelPool:      t.metricPoolName,
+		MetricLabelOperation: operation,
 	}
+}
+
+func (t *Tracer) nowTime() time.Time {
+	if t.now != nil {
+		return t.now()
+	}
+	return time.Now()
+}
+
+func (t *Tracer) since(start time.Time) time.Duration {
+	var elapsed time.Duration
+	if t.now != nil {
+		elapsed = t.now().Sub(start)
+	} else {
+		elapsed = time.Since(start)
+	}
+	if elapsed < 0 {
+		return 0
+	}
+	return elapsed
 }
 
 func (t *Tracer) shadowIfPresent(ctx context.Context, kind operationKind) context.Context {
