@@ -8,6 +8,19 @@ import Testing
 
 @Suite("Contract Fixtures Decoding")
 struct ContractFixturesTests {
+    @Test("Committed legacy fixtures load and decode through the backward-compatibility path")
+    func decodeLegacyFixtures() throws {
+        for name in ObserveContractFixtures.legacyFixtureNames {
+            let data = try ObserveContractFixtures.rawData(named: name, variant: .legacy)
+            #expect(!data.isEmpty, "Legacy fixture '\(name)' must be non-empty JSON")
+        }
+
+        let legacyPagedLogs = try ObserveContractFixtures.legacyPagedLogs()
+        #expect(legacyPagedLogs.nextCursor == "1796743514202888000")
+        #expect(legacyPagedLogs.hasMore)
+        #expect(legacyPagedLogs.logs.count == 1)
+    }
+
     @Test("All committed populated fixture files load and decode alerts, issues, events, and logs")
     func decodePopulatedTriageAndLogFixtures() throws {
         for name in ObserveContractFixtures.populatedFixtureNames {

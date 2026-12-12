@@ -2816,7 +2816,16 @@ func TestIOSContractFixturesMatchOpenAPI(t *testing.T) {
 		if walkErr != nil {
 			return walkErr
 		}
-		if entry.IsDir() || filepath.Ext(entry.Name()) != ".json" {
+		if entry.IsDir() {
+			// Fixtures/legacy holds superseded wire forms kept so the iOS client's
+			// backward-compatibility paths stay covered. They deliberately do not match the
+			// current contract, so validating them here would always fail.
+			if entry.Name() == "legacy" {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if filepath.Ext(entry.Name()) != ".json" {
 			return nil
 		}
 

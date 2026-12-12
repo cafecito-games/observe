@@ -71,7 +71,12 @@ public enum ObserveWireDecoder: Sendable {
     }
 
     public static func decodeLogPage(from data: Data) throws -> LogPage {
-        try decodeAndMap(data, as: Components.Schemas.LogPage.self, transform: DomainMapper.mapLogPage)
+        try decodeAndMap(
+            data,
+            as: Components.Schemas.LogPage.self,
+            normalize: LegacyLogCursorCompatibility.normalizingLogPageCursor,
+            transform: DomainMapper.mapLogPage
+        )
     }
 
     public static func decodeLogFacets(from data: Data) throws -> LogFacetsResult {
@@ -265,10 +270,11 @@ public enum ObserveWireDecoder: Sendable {
     private static func decodeAndMap<DTO: Decodable, Domain>(
         _ data: Data,
         as dtoType: DTO.Type,
+        normalize: (Data) throws -> Data = { $0 },
         transform: (DTO) throws -> Domain
     ) throws -> Domain {
         do {
-            let dto = try makeJSONDecoder().decode(dtoType, from: data)
+            let dto = try makeJSONDecoder().decode(dtoType, from: normalize(data))
             return try transform(dto)
         } catch {
             throw ObserveError.classify(error)

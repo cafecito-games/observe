@@ -8,6 +8,9 @@ import ObserveKit
 public enum ContractFixtureVariant: String, Sendable, CaseIterable {
     case populated
     case empty
+    /// Superseded wire forms kept so backward-compatibility paths stay covered. Fixtures here
+    /// deliberately do not match the current `api/openapi.yaml`, so they are not contract-validated.
+    case legacy
 }
 
 /// Error raised when a bundled contract fixture file cannot be located in `ObserveTestKit`.
@@ -58,6 +61,12 @@ public enum ObserveContractFixtures: Sendable {
         "trace_facets",
         "traces",
         "transactions",
+    ]
+
+    /// Committed fixture basenames under `Fixtures/legacy/`, maintained by hand because they
+    /// capture a wire form current servers no longer produce.
+    public static let legacyFixtureNames: [String] = [
+        "logs_paged"
     ]
 
     /// Complete list of committed empty fixture basenames under `Fixtures/empty/`.
@@ -161,6 +170,11 @@ public enum ObserveContractFixtures: Sendable {
 
     public static func populatedPagedLogs() throws -> LogPage {
         try ObserveWireDecoder.decodeLogPage(from: rawData(named: "logs_paged", variant: .populated))
+    }
+
+    /// Loads the v0.13.0 paged log response whose `next_cursor` is a Unix-nanosecond integer.
+    public static func legacyPagedLogs() throws -> LogPage {
+        try ObserveWireDecoder.decodeLogPage(from: rawData(named: "logs_paged", variant: .legacy))
     }
 
     public static func populatedLogFacets() throws -> LogFacetsResult {
