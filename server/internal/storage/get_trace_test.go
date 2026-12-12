@@ -910,3 +910,40 @@ func TestGetTracePrunedDayReturnsNotFoundWhenNoOtherDayMatches(t *testing.T) {
 	require.ErrorIs(t, err, ErrNotFound)
 	assert.Nil(t, bundle)
 }
+
+func TestPartitionHasSymbolicationColumnsFailsClosedOnSQLError(t *testing.T) {
+	t.Parallel()
+
+	directory := t.TempDir()
+
+	// Modern partition reports true with nil error.
+	modernDB, err := openWriterDB(filepath.Join(directory, "modern.db"))
+	require.NoError(t, err)
+	require.NoError(t, installPartitionSchema(modernDB))
+	hasColumns, err := partitionHasSymbolicationColumns(modernDB)
+	require.NoError(t, err)
+	assert.True(t, hasColumns)
+
+	// Closed connection must return an error rather than silently returning false.
+	require.NoError(t, modernDB.Close())
+	hasColumns, err = partitionHasSymbolicationColumns(modernDB)
+	require.Error(t, err)
+	assert.False(t, hasColumns)
+
+	// Partition without an events table reports false with nil error.
+	noEventsDB, err := openWriterDB(filepath.Join(directory, "no-events.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = noEventsDB.Close() })
+	_, err = noEventsDB.Exec(`CREATE TABLE logs (id INTEGER PRIMARY KEY)`)
+	require.NoError(t, err)
+	hasColumns, err = partitionHasSymbolicationColumns(noEventsDB)
+	require.NoError(t, err)
+	assert.False(t, hasColumns)
+
+	// OpenArchive fails closed on a corrupt archive instead of caching a false capability.
+	corruptPath := filepath.Join(directory, "2026-12-08.db")
+	require.NoError(t, os.WriteFile(corruptPath, []byte("not a sqlite database"), 0o600))
+	archiveStore, err := OpenArchive(corruptPath)
+	require.Error(t, err)
+	assert.Nil(t, archiveStore)
+}

@@ -603,12 +603,12 @@ func transactionTableColumns(db *sql.DB) (map[string]bool, error) {
 	return tableColumns(db, "transactions")
 }
 
-func partitionHasSymbolicationColumns(db *sql.DB) bool {
+func partitionHasSymbolicationColumns(db *sql.DB) (bool, error) {
 	cols, err := eventTableColumns(db)
 	if err != nil {
-		return false
+		return false, fmt.Errorf("probe events symbolication columns: %w", err)
 	}
-	return cols["symbolication_status"] && cols["resolved_frames_json"]
+	return cols["symbolication_status"] && cols["resolved_frames_json"], nil
 }
 
 func partitionHasTransactionSummaryColumns(db *sql.DB) bool {
