@@ -312,7 +312,7 @@ extension ObserveAppShellStore {
     /// Push registration failures surface through a synchronous callback, so the shell handles them
     /// on a detached handler rather than inline. Callers that need to observe the outcome of that
     /// handling await this method instead of relying on how many scheduler turns it takes.
-    public func awaitPendingReenrollmentHandling() async {
+    internal func awaitPendingReenrollmentHandling() async {
         while true {
             let pending = reenrollmentTaskBag.drain()
             if pending.isEmpty {

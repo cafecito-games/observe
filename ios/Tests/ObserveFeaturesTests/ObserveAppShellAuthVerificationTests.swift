@@ -2,10 +2,11 @@
 // SPDX-License-Identifier: MIT
 
 import Foundation
-import ObserveFeatures
 import ObserveKit
 import ObserveTestKit
 import Testing
+
+@testable import ObserveFeatures
 
 @Suite("App Shell Store — Auth Verification & Forbidden Isolation")
 struct ObserveAppShellAuthVerificationTests {
