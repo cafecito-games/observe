@@ -45,12 +45,13 @@ Observe is a polyglot monorepo with five Go modules wired together via `go.work`
 
 Use Go 1.26 or later, Task, golangci-lint v2, and shellcheck. Run these commands from the repository root.
 
-- `task ci` runs OpenAPI drift checks, formatting checks, module tidiness, copyright header checks, vet, lint, shell lint, `govulncheck`, race tests, `CGO_ENABLED=0` builds, and the `GOWORK=off` release-order gate across `sdk/go`, `server`, `cli`, `scout`, and `symbolic`.
+- `task ci` runs sqlc and OpenAPI drift checks, formatting checks, module tidiness, copyright header checks, vet, lint, shell lint, `govulncheck`, race tests, `CGO_ENABLED=0` builds, and the `GOWORK=off` release-order gate across `sdk/go`, `server`, `cli`, `scout`, and `symbolic`.
 - `task build` compiles all Go modules with `CGO_ENABLED=0` (`sdk:go:build`, `server:build`, `cli:build`, `scout:build`, `symbolic:build`).
 - `task test` runs the full test suite without caching; `task test:race` runs with `-race`.
 - `task format` formats Go files and tidies module dependencies.
 - `task header:fix` adds missing MIT copyright headers (`Copyright (c) 2026 Cafecito Games LLC` / `SPDX-License-Identifier: MIT`).
 - `task lint:shell` runs shellcheck over every tracked `*.sh` file, including `.github/scripts/`.
+- `task sqlc` regenerates `server/internal/metadb` and `server/internal/partitiondb` from `server/sqlc.yaml` and the SQL files in `server/internal/storage/{schema,queries}`. Commit the generated code. `task sqlc:check` checks for drift.
 - `task openapi` regenerates `api/openapi.yaml`; `task openapi:check` verifies it matches the server handlers.
 - `task check:release-order` verifies `server/go.mod`, `cli/go.mod`, `scout/go.mod`, and `symbolic/go.mod` contain no `replace` directives and build cleanly with `GOWORK=off`.
 - `task sdk:integration`, `task scout:integration`, and `task alerts:integration` run the black-box round trips against a live server.
@@ -65,6 +66,14 @@ Releases run through the `Release` GitHub Actions workflow (`workflow_dispatch` 
 - `sdk/go/vX.Y.Z` is the nested module tag the workflow pushes for the same commit, so `go get github.com/cafecito-games/observe/sdk/go@vX.Y.Z` resolves. It is the only module tag the workflow creates; `server`, `cli`, `scout`, and `symbolic` ship as binaries and are consumed internally through pseudo-versions.
 - The workflow's logic lives in `.github/scripts/`, not inline in `release.yml`. `create-release-tag.sh <increment> --dry-run` reports the version a dispatch would pick without tagging anything, and `publish-sdk-tag.sh <tag> <commit> --dry-run` reports the module tag it would push.
 - Module tags are immutable once `proxy.golang.org` and `sum.golang.org` have cached a version, so a version claimed by any release-shaped tag is never reissued: the workflow raises its version floor above every existing `v*` and `sdk/go/v*` tag that is not on the release commit, and skips a candidate whose tags already point elsewhere. A hand-made tag therefore permanently burns that version.
+
+## SQL Queries
+
+For new or refactored server queries, choose the tool based on whether the SQL structure changes at runtime.
+
+- **Use sqlc when only values change.** Write named queries in `.sql` files and generate typed Go methods against the appropriate schema (`meta.db` or daily partition). Examples include fetching an alert rule set by name and updating a device by ID. A variable-length `IN` list alone can usually use `sqlc.slice`. Prefer generated methods. Use sqlc’s exported statements directly for transaction-scoped prepared batches or streaming reads that must enforce scan budgets. Edit the SQL source and regenerate the Go code.
+- **Use Squirrel (`github.com/Masterminds/squirrel`) when the structure changes.** Examples include issue searches with optional filters and log queries with conditional joins. Build the whole statement with Squirrel, including the fixed projection and base table. Keep each predicate with its arguments and pass the SQL and arguments from `ToSql()` to `database/sql` after checking the error. Avoid concatenating clauses or maintaining parallel condition and argument slices by hand.
+- **For both tools**, bind data values as parameters. Map runtime choices of tables, columns, and sort directions to an explicit allowlist of SQL fragments defined in code. Keep partition selection, historical schema compatibility, and domain conversions in Go.
 
 ## Coding Style and Naming
 

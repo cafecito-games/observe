@@ -12,7 +12,9 @@ import (
 	"maps"
 	"sync"
 
+	"github.com/cafecito-games/observe/server/internal/metadb"
 	"github.com/cafecito-games/observe/server/internal/model"
+	"github.com/cafecito-games/observe/server/internal/partitiondb"
 )
 
 const (
@@ -419,26 +421,16 @@ func (s *Store) LoadProjectQuotaShedding() (map[string]bool, error) {
 	if s == nil || s.archiveMode || s.metaReadDB == nil {
 		return result, nil
 	}
-	rows, err := s.metaReadDB.Query(`SELECT project_id, shedding FROM project_quota_states WHERE shedding != 0`)
+	rows, err := metadb.New(s.metaReadDB).LoadProjectQuotaShedding(context.Background())
 	if err != nil {
 		return nil, fmt.Errorf("load project_quota_states: %w", err)
 	}
-	defer func() { _ = rows.Close() }()
-	for rows.Next() {
-		var (
-			projectID string
-			shedding  int
-		)
-		if scanErr := rows.Scan(&projectID, &shedding); scanErr != nil {
-			return nil, fmt.Errorf("scan project_quota_states: %w", scanErr)
-		}
-		if projectID != "" && shedding != 0 {
-			result[projectID] = true
+	for _, row := range rows {
+		if row.ProjectID != "" && row.Shedding != 0 {
+			result[row.ProjectID] = true
 		}
 	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("iterate project_quota_states: %w", err)
-	}
+
 	return result, nil
 }
 
@@ -462,11 +454,7 @@ func (s *Store) SetProjectQuotaShedding(projectID string, shedding bool) error {
 	if s.closed.Load() {
 		return nil
 	}
-	_, err := s.metaWriteDB.Exec(`
-		INSERT INTO project_quota_states (project_id, shedding)
-		VALUES (?, ?)
-		ON CONFLICT(project_id) DO UPDATE SET shedding = excluded.shedding
-	`, resolved, flag)
+	_, err := metadb.New(s.metaWriteDB).SetProjectQuotaShedding(context.Background(), metadb.SetProjectQuotaSheddingParams{ProjectID: resolved, Shedding: int64(flag)})
 	if err != nil {
 		return fmt.Errorf("persist project_quota_states for %q: %w", resolved, err)
 	}
@@ -621,40 +609,15 @@ func (s *Store) computePartitionDayUsage(ctx context.Context, day string) (map[s
 		}
 
 		if tables["logs"] {
-			if err := accumulateProjectBytesQuery(ctx, handle.db, usage, `
-				SELECT project_id, COALESCE(SUM(
-					LENGTH(CAST(body AS BLOB)) +
-					LENGTH(CAST(attrs_json AS BLOB)) +
-					128
-				), 0)
-				FROM logs
-				GROUP BY project_id
-			`); err != nil {
+			if err := accumulateProjectBytesQuery(ctx, handle.db, usage, partitiondb.LogUsage); err != nil {
 				return fmt.Errorf("sum logs usage: %w", err)
 			}
 		}
 
 		if tables["events"] {
-			eventsQuery := `
-				SELECT project_id, COALESCE(SUM(
-					LENGTH(payload_zstd) +
-					LENGTH(CAST(tags_json AS BLOB)) +
-					LENGTH(CAST(resolved_frames_json AS BLOB)) +
-					256
-				), 0)
-				FROM events
-				GROUP BY project_id
-			`
+			eventsQuery := partitiondb.EventUsage
 			if !handle.hasSymbolicationCols {
-				eventsQuery = `
-					SELECT project_id, COALESCE(SUM(
-						LENGTH(payload_zstd) +
-						LENGTH(CAST(tags_json AS BLOB)) +
-						256
-					), 0)
-					FROM events
-					GROUP BY project_id
-				`
+				eventsQuery = partitiondb.LegacyEventUsage
 			}
 			if err := accumulateProjectBytesQuery(ctx, handle.db, usage, eventsQuery); err != nil {
 				return fmt.Errorf("sum events usage: %w", err)
@@ -662,50 +625,21 @@ func (s *Store) computePartitionDayUsage(ctx context.Context, day string) (map[s
 		}
 
 		if tables["attachments"] {
-			if err := accumulateProjectBytesQuery(ctx, handle.db, usage, `
-				SELECT project_id, COALESCE(SUM(size_bytes), 0)
-				FROM attachments
-				GROUP BY project_id
-			`); err != nil {
+			if err := accumulateProjectBytesQuery(ctx, handle.db, usage, partitiondb.AttachmentUsage); err != nil {
 				return fmt.Errorf("sum attachments usage: %w", err)
 			}
 		}
 
 		if tables["feedback"] {
-			if err := accumulateProjectBytesQuery(ctx, handle.db, usage, `
-				SELECT project_id, COALESCE(SUM(
-					LENGTH(CAST(payload_json AS BLOB)) +
-					LENGTH(CAST(message AS BLOB)) +
-					128
-				), 0)
-				FROM feedback
-				GROUP BY project_id
-			`); err != nil {
+			if err := accumulateProjectBytesQuery(ctx, handle.db, usage, partitiondb.FeedbackUsage); err != nil {
 				return fmt.Errorf("sum feedback usage: %w", err)
 			}
 		}
 
 		if tables["transactions"] {
-			txQuery := `
-				SELECT project_id, COALESCE(SUM(
-					LENGTH(payload_zstd) +
-					LENGTH(CAST(tags_json AS BLOB)) +
-					LENGTH(CAST(services_json AS BLOB)) +
-					256
-				), 0)
-				FROM transactions
-				GROUP BY project_id
-			`
+			txQuery := partitiondb.TransactionUsage
 			if !handle.hasTransactionSummaryCols {
-				txQuery = `
-					SELECT project_id, COALESCE(SUM(
-						LENGTH(payload_zstd) +
-						LENGTH(CAST(tags_json AS BLOB)) +
-						256
-					), 0)
-					FROM transactions
-					GROUP BY project_id
-				`
+				txQuery = partitiondb.LegacyTransactionUsage
 			}
 			if err := accumulateProjectBytesQuery(ctx, handle.db, usage, txQuery); err != nil {
 				return fmt.Errorf("sum transactions usage: %w", err)
@@ -713,11 +647,7 @@ func (s *Store) computePartitionDayUsage(ctx context.Context, day string) (map[s
 		}
 
 		if tables["session_rollups"] {
-			if err := accumulateProjectBytesQuery(ctx, handle.db, usage, `
-				SELECT project_id, COUNT(*) * 128
-				FROM session_rollups
-				GROUP BY project_id
-			`); err != nil {
+			if err := accumulateProjectBytesQuery(ctx, handle.db, usage, partitiondb.SessionUsage); err != nil {
 				return fmt.Errorf("sum session_rollups usage: %w", err)
 			}
 		}
@@ -731,7 +661,7 @@ func (s *Store) computePartitionDayUsage(ctx context.Context, day string) (map[s
 			if !tables["metric_series"] {
 				return partSeries, nil
 			}
-			rows, err := handle.db.QueryContext(ctx, `SELECT series_id, project_id FROM metric_series`)
+			rows, err := handle.db.QueryContext(ctx, partitiondb.SeriesProjects)
 			if err != nil {
 				return nil, err
 			}
@@ -756,9 +686,9 @@ func (s *Store) computePartitionDayUsage(ctx context.Context, day string) (map[s
 			var querySQL string
 			switch metricTable {
 			case "metric_buckets_10s":
-				querySQL = `SELECT series_id, COUNT(*), COALESCE(SUM(COALESCE(LENGTH(sketch), 0)), 0) FROM metric_buckets_10s GROUP BY series_id`
+				querySQL = partitiondb.TenSecondUsage
 			case "metric_buckets_1m":
-				querySQL = `SELECT series_id, COUNT(*), COALESCE(SUM(COALESCE(LENGTH(sketch), 0)), 0) FROM metric_buckets_1m GROUP BY series_id`
+				querySQL = partitiondb.MinuteUsage
 			}
 			rows, err := handle.db.QueryContext(ctx, querySQL)
 			if err != nil {
@@ -853,64 +783,45 @@ func accumulateProjectBytesQuery(ctx context.Context, db *sql.DB, usage map[stri
 // queryExistingEventRowBytes returns the owning project ID and retained byte
 // count for an existing events row inside tx, or ok=false when absent.
 func queryExistingEventRowBytes(tx *sql.Tx, eventID string) (projectID string, sizeBytes int64, ok bool, err error) {
-	err = tx.QueryRow(`
-		SELECT project_id,
-			LENGTH(payload_zstd) +
-			LENGTH(CAST(tags_json AS BLOB)) +
-			LENGTH(CAST(resolved_frames_json AS BLOB)) +
-			256
-		FROM events WHERE event_id = ?
-	`, eventID).Scan(&projectID, &sizeBytes)
+	row, err := partitiondb.New(tx).EventRowBytes(context.Background(), eventID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", 0, false, nil
 	}
 	if err != nil {
 		return "", 0, false, err
 	}
-	return projectID, sizeBytes, true, nil
+	return row.ProjectID, row.SizeBytes, true, nil
 }
 
 func queryExistingFeedbackRowBytes(tx *sql.Tx, feedbackID string) (projectID string, sizeBytes int64, ok bool, err error) {
-	err = tx.QueryRow(`
-		SELECT project_id,
-			LENGTH(CAST(payload_json AS BLOB)) +
-			LENGTH(CAST(message AS BLOB)) +
-			128
-		FROM feedback WHERE id = ?
-	`, feedbackID).Scan(&projectID, &sizeBytes)
+	row, err := partitiondb.New(tx).FeedbackRowBytes(context.Background(), feedbackID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", 0, false, nil
 	}
 	if err != nil {
 		return "", 0, false, err
 	}
-	return projectID, sizeBytes, true, nil
+	return row.ProjectID, row.SizeBytes, true, nil
 }
 
 func queryExistingTransactionRowBytes(tx *sql.Tx, eventID string) (projectID string, sizeBytes int64, ok bool, err error) {
-	err = tx.QueryRow(`
-		SELECT project_id,
-			LENGTH(payload_zstd) +
-			LENGTH(CAST(tags_json AS BLOB)) +
-			LENGTH(CAST(services_json AS BLOB)) +
-			256
-		FROM transactions WHERE event_id = ?
-	`, eventID).Scan(&projectID, &sizeBytes)
+	row, err := partitiondb.New(tx).TransactionRowBytes(context.Background(), eventID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", 0, false, nil
 	}
 	if err != nil {
 		return "", 0, false, err
 	}
-	return projectID, sizeBytes, true, nil
+	return row.ProjectID, row.SizeBytes, true, nil
 }
 
 func sessionRollupExists(tx *sql.Tx, projectID string, bucketHour int64, release, environment string) (bool, error) {
-	var present int
-	err := tx.QueryRow(`
-		SELECT 1 FROM session_rollups
-		WHERE project_id = ? AND bucket_hour = ? AND release = ? AND environment = ?
-	`, projectID, bucketHour, release, environment).Scan(&present)
+	_, err := partitiondb.New(tx).SessionRollupExists(context.Background(), partitiondb.SessionRollupExistsParams{
+		ProjectID:   projectID,
+		BucketHour:  bucketHour,
+		Release:     release,
+		Environment: environment,
+	})
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}

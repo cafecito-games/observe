@@ -1,0 +1,1 @@
+ALTER TABLE transactions ADD COLUMN start_ns INTEGER NOT NULL DEFAULT 0;

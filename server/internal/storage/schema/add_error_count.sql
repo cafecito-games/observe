@@ -1,0 +1,1 @@
+ALTER TABLE transactions ADD COLUMN error_count INTEGER NOT NULL DEFAULT 0;

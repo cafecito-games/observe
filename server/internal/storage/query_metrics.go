@@ -13,8 +13,11 @@ import (
 	"strings"
 	"time"
 
+	sq "github.com/Masterminds/squirrel"
+
 	"github.com/cafecito-games/observe/server/internal/config"
 	"github.com/cafecito-games/observe/server/internal/model"
+	"github.com/cafecito-games/observe/server/internal/partitiondb"
 	"github.com/cafecito-games/observe/server/internal/sketch"
 )
 
@@ -297,7 +300,7 @@ func (s *Store) queryMetrics(ctx context.Context, query model.MetricQuery, opts 
 	maxPoints := s.cfg.MaxQueryPoints
 	materializedPoints := 0
 
-	seriesIDs, inClause := buildSeriesIDClause(matched)
+	seriesIDs := matchedSeriesIDs(matched)
 
 	// One scratch sketch decodes every stored row of the scan. mergeInto clones
 	// it the first time a bucket needs a sketch and merges into the bucket's own
@@ -312,29 +315,25 @@ func (s *Store) queryMetrics(ctx context.Context, query model.MetricQuery, opts 
 			}
 
 			queryToSec := toSec
-			upperBoundOp := "<="
+
 			if opts.ExclusiveTo {
 				bucketSec := int64(10)
 				if table == "metric_buckets_1m" {
 					bucketSec = 60
 				}
 				queryToSec = (to.Unix() / bucketSec) * bucketSec
-				upperBoundOp = "<"
 			}
 
-			args := make([]any, 0, len(seriesIDs)+2)
-			args = append(args, seriesIDs...)
-			args = append(args, queryFromSec, queryToSec)
-
-			// #nosec G201 -- table name and comparison operator are strictly selected from hardcoded constants.
-			querySQL := fmt.Sprintf(`
-				SELECT series_id, bucket_ts, count, sum, min, max, last, sketch
-				FROM %s
-				WHERE series_id IN (%s) AND bucket_ts >= ? AND bucket_ts %s ?
-				ORDER BY bucket_ts ASC
-			`, table, inClause, upperBoundOp)
-
-			rows, queryErr := db.QueryContext(ctx, querySQL, args...)
+			b := sq.Select("series_id, bucket_ts, count, sum, min, max, last, sketch").
+				From(table).
+				Where(sq.Eq{"series_id": seriesIDs}).
+				Where("bucket_ts >= ?", queryFromSec)
+			if opts.ExclusiveTo {
+				b = b.Where("bucket_ts < ?", queryToSec)
+			} else {
+				b = b.Where("bucket_ts <= ?", queryToSec)
+			}
+			rows, queryErr := queryRows(ctx, db, b.OrderBy("bucket_ts ASC"))
 			if queryErr != nil {
 				return queryErr
 			}
@@ -591,14 +590,12 @@ func buildSeriesGroupings(matched []*seriesMeta, groupBy []string) map[int64]ser
 	return groupings
 }
 
-func buildSeriesIDClause(matched []*seriesMeta) ([]any, string) {
-	seriesIDs := make([]any, 0, len(matched))
-	placeholders := make([]string, 0, len(matched))
-	for _, meta := range matched {
-		seriesIDs = append(seriesIDs, meta.id)
-		placeholders = append(placeholders, "?")
+func matchedSeriesIDs(matched []*seriesMeta) []int64 {
+	ids := make([]int64, len(matched))
+	for i, meta := range matched {
+		ids[i] = meta.id
 	}
-	return seriesIDs, strings.Join(placeholders, ",")
+	return ids
 }
 
 func selectMetricBucketTable(ctx context.Context, db *sql.DB, from time.Time, prefer1m bool) (string, int64, error) {
@@ -606,8 +603,8 @@ func selectMetricBucketTable(ctx context.Context, db *sql.DB, from time.Time, pr
 	if !prefer1m {
 		return "metric_buckets_10s", fromSec, nil
 	}
-	var has1m int
-	checkErr := db.QueryRowContext(ctx, `SELECT 1 FROM metric_buckets_1m LIMIT 1`).Scan(&has1m)
+	_, checkErr := partitiondb.New(db).HasMinuteBuckets(ctx)
+
 	if checkErr == nil {
 		return "metric_buckets_1m", (from.Unix() / 60) * 60, nil
 	}
@@ -622,24 +619,16 @@ func selectMetricBucketTable(ctx context.Context, db *sql.DB, from time.Time, pr
 
 func (s *Store) loadSeriesMeta(ctx context.Context, projectID, metricName string) ([]*seriesMeta, error) {
 	querySeries := func(db *sql.DB) ([]*seriesMeta, error) {
-		var (
-			conds []string
-			args  []any
-		)
+		b := sq.Select(`series_id, project_id, name, metric_type, unit, service, server_id, environment, release, attrs_canonical`).
+			From("metric_series")
+
 		if projectID != "" {
-			conds = append(conds, "project_id = ?")
-			args = append(args, projectID)
+			b = b.Where("project_id = ?", projectID)
 		}
 		if metricName != "" {
-			conds = append(conds, "name = ?")
-			args = append(args, metricName)
+			b = b.Where("name = ?", metricName)
 		}
-		querySQL := `SELECT series_id, project_id, name, metric_type, unit, service, server_id, environment, release, attrs_canonical FROM metric_series`
-		if len(conds) > 0 {
-			querySQL += " WHERE " + strings.Join(conds, " AND ")
-		}
-
-		rows, err := db.QueryContext(ctx, querySQL, args...)
+		rows, err := queryRows(ctx, db, b)
 		if err != nil {
 			return nil, err
 		}

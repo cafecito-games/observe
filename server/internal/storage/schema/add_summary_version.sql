@@ -1,0 +1,1 @@
+ALTER TABLE transactions ADD COLUMN summary_version INTEGER NOT NULL DEFAULT 0;

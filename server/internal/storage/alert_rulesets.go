@@ -9,18 +9,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"strings"
 	"time"
 
 	"github.com/cafecito-games/observe/server/internal/config"
+	"github.com/cafecito-games/observe/server/internal/metadb"
 	"github.com/cafecito-games/observe/server/internal/model"
 )
 
 const deleteAlertStatesChunkSize = 500
-
-type sqlExecer interface {
-	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
-}
 
 // ListAlertRuleSets returns all persisted alert rule sets from meta.db ordered by name.
 func (s *Store) ListAlertRuleSets(ctx context.Context) ([]model.AlertRuleSet, error) {
@@ -28,25 +24,20 @@ func (s *Store) ListAlertRuleSets(ctx context.Context) ([]model.AlertRuleSet, er
 		return []model.AlertRuleSet{}, nil
 	}
 
-	rows, err := s.metaReadDB.QueryContext(ctx, `
-		SELECT name, revision, updated_ts, source, rules_json
-		FROM alert_rulesets
-		ORDER BY name ASC
-	`)
+	rows, err := metadb.New(s.metaReadDB).ListAlertRuleSets(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("list alert_rulesets: %w", err)
 	}
-	defer func() { _ = rows.Close() }()
 
 	ruleSets := []model.AlertRuleSet{}
-	for rows.Next() {
-		item, err := scanAlertRuleSet(rows)
+	for _, row := range rows {
+		item, err := decodeAlertRuleSet(row)
 		if err != nil {
 			return nil, err
 		}
 		ruleSets = append(ruleSets, item)
 	}
-	return ruleSets, rows.Err()
+	return ruleSets, nil
 }
 
 // GetAlertRuleSet returns a single persisted alert rule set by name from meta.db.
@@ -55,20 +46,15 @@ func (s *Store) GetAlertRuleSet(ctx context.Context, name string) (model.AlertRu
 		return model.AlertRuleSet{}, false, nil
 	}
 
-	row := s.metaReadDB.QueryRowContext(ctx, `
-		SELECT name, revision, updated_ts, source, rules_json
-		FROM alert_rulesets
-		WHERE name = ?
-	`, name)
-
-	item, err := scanAlertRuleSet(row)
+	row, err := metadb.New(s.metaReadDB).GetAlertRuleSet(ctx, name)
 	if errors.Is(err, sql.ErrNoRows) {
 		return model.AlertRuleSet{}, false, nil
 	}
 	if err != nil {
 		return model.AlertRuleSet{}, false, fmt.Errorf("get alert_ruleset %q: %w", name, err)
 	}
-	return item, true, nil
+	item, err := decodeAlertRuleSet(row)
+	return item, err == nil, err
 }
 
 // PutAlertRuleSet atomically inserts or replaces a named alert rule set in meta.db.
@@ -92,15 +78,12 @@ func (s *Store) PutAlertRuleSet(ctx context.Context, set model.AlertRuleSet) err
 	s.metaWriteMu.Lock()
 	defer s.metaWriteMu.Unlock()
 
-	_, err = s.metaWriteDB.ExecContext(ctx, `
-		INSERT INTO alert_rulesets (name, revision, updated_ts, source, rules_json)
-		VALUES (?, 1, ?, ?, ?)
-		ON CONFLICT(name) DO UPDATE SET
-			revision   = alert_rulesets.revision + 1,
-			updated_ts = excluded.updated_ts,
-			source     = excluded.source,
-			rules_json = excluded.rules_json
-	`, set.Name, updatedTS, set.Source, string(rulesJSON))
+	_, err = metadb.New(s.metaWriteDB).PutAlertRuleSet(ctx, metadb.PutAlertRuleSetParams{
+		Name:      set.Name,
+		UpdatedTs: updatedTS,
+		Source:    set.Source,
+		RulesJson: string(rulesJSON),
+	})
 	if err != nil {
 		return fmt.Errorf("put alert_ruleset %q: %w", set.Name, err)
 	}
@@ -117,7 +100,7 @@ func (s *Store) DeleteAlertRuleSet(ctx context.Context, name string) error {
 	s.metaWriteMu.Lock()
 	defer s.metaWriteMu.Unlock()
 
-	_, err := s.metaWriteDB.ExecContext(ctx, `DELETE FROM alert_rulesets WHERE name = ?`, name)
+	_, err := metadb.New(s.metaWriteDB).DeleteAlertRuleSet(ctx, name)
 	if err != nil {
 		return fmt.Errorf("delete alert_ruleset %q: %w", name, err)
 	}
@@ -159,32 +142,16 @@ func (s *Store) DeleteAlertStates(ctx context.Context, ruleIDs []string) error {
 	return nil
 }
 
-func execDeleteAlertStatesChunk(ctx context.Context, execer sqlExecer, chunk []string) error {
-	placeholders := strings.Repeat("?,", len(chunk)-1) + "?"
-	args := make([]any, len(chunk))
-	for index, ruleID := range chunk {
-		args[index] = ruleID
-	}
-	query := "DELETE FROM alert_states WHERE rule_id IN (" + placeholders + ")"
-	if _, err := execer.ExecContext(ctx, query, args...); err != nil {
+func execDeleteAlertStatesChunk(ctx context.Context, execer metadb.DBTX, chunk []string) error {
+	if err := metadb.New(execer).DeleteAlertStates(ctx, chunk); err != nil {
 		return fmt.Errorf("delete alert_states: %w", err)
 	}
 	return nil
 }
 
-type rowScanner interface {
-	Scan(dest ...any) error
-}
-
-func scanAlertRuleSet(scanner rowScanner) (model.AlertRuleSet, error) {
-	var (
-		item      model.AlertRuleSet
-		updatedTS int64
-		rulesJSON string
-	)
-	if err := scanner.Scan(&item.Name, &item.Revision, &updatedTS, &item.Source, &rulesJSON); err != nil {
-		return model.AlertRuleSet{}, err
-	}
+func decodeAlertRuleSet(row metadb.AlertRuleset) (model.AlertRuleSet, error) {
+	item := model.AlertRuleSet{Name: row.Name, Revision: row.Revision, Source: row.Source}
+	updatedTS, rulesJSON := row.UpdatedTs, row.RulesJson
 	if updatedTS > 0 {
 		item.UpdatedAt = time.Unix(updatedTS, 0).UTC()
 	}

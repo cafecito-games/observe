@@ -163,6 +163,10 @@ jobs:
         if: needs.changes.outputs.go == 'true'
         run: task openapi:check
 
+      - name: Check generated SQLite queries
+        if: needs.changes.outputs.go == 'true'
+        run: task sqlc:check
+
       - name: Release-order gate (GOWORK=off)
         if: needs.changes.outputs.go == 'true'
         run: task check:release-order

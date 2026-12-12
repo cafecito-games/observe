@@ -19,6 +19,7 @@ import (
 
 	"github.com/cafecito-games/observe/server/internal/archive"
 	"github.com/cafecito-games/observe/server/internal/config"
+	"github.com/cafecito-games/observe/server/internal/metadb"
 	"github.com/cafecito-games/observe/server/internal/model"
 	"github.com/cafecito-games/observe/server/internal/selfmetrics"
 )
@@ -881,11 +882,7 @@ func (s *Store) partitionDaysInRange(from, to time.Time) ([]string, error) {
 // write-path identity cache keyed by attribute hash, and the query-path
 // metadata cache read by every metric query.
 func (s *Store) preloadSeriesCache() error {
-	rows, err := s.metaReadDB.Query(`
-		SELECT series_id, project_id, name, metric_type, unit,
-		       service, server_id, environment, release, attrs_canonical, attrs_hash
-		FROM metric_series
-		ORDER BY series_id`)
+	rows, err := s.metaReadDB.Query(metadb.PreloadSeriesCache)
 	if err != nil {
 		return err
 	}

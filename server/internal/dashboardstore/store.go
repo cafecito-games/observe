@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/cafecito-games/observe/sdk/go/dashboard"
+	"github.com/cafecito-games/observe/server/internal/metadb"
 )
 
 var (
@@ -172,49 +173,31 @@ func (s *Store) List(ctx context.Context) ([]Summary, error) {
 		return nil, ErrUnavailable
 	}
 
-	rows, err := readDB.QueryContext(ctx, `
-		SELECT name, document, revision, updated_at, updated_by
-		FROM dashboards
-		ORDER BY name ASC
-	`)
+	rows, err := metadb.New(readDB).ListDashboards(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("list dashboards: %w", err)
 	}
-	defer func() { _ = rows.Close() }()
-
-	summaries := []Summary{}
-	for rows.Next() {
-		var (
-			name       string
-			docJSON    string
-			revision   int64
-			rawUpdated any
-			updatedBy  string
-		)
-		if scanErr := rows.Scan(&name, &docJSON, &revision, &rawUpdated, &updatedBy); scanErr != nil {
-			return nil, fmt.Errorf("scan dashboard summary: %w", scanErr)
-		}
-		updatedAt, parseErr := parseSQLiteTimestamp(rawUpdated)
+	summaries := make([]Summary, 0, len(rows))
+	for _, row := range rows {
+		updatedAt, parseErr := parseSQLiteTimestamp(row.UpdatedAt)
 		if parseErr != nil {
-			return nil, fmt.Errorf("parse dashboard %q updated_at: %w", name, parseErr)
+			return nil, fmt.Errorf("parse dashboard %q updated_at: %w", row.Name, parseErr)
 		}
 		var board dashboard.Dashboard
-		if unmarshalErr := json.Unmarshal([]byte(docJSON), &board); unmarshalErr != nil {
-			return nil, fmt.Errorf("unmarshal dashboard %q document: %w", name, unmarshalErr)
+		if unmarshalErr := json.Unmarshal([]byte(row.Document), &board); unmarshalErr != nil {
+			return nil, fmt.Errorf("unmarshal dashboard %q document: %w", row.Name, unmarshalErr)
 		}
 		summaries = append(summaries, Summary{
-			Name:        name,
+			Name:        row.Name,
 			Title:       board.Title,
 			Project:     board.Project,
-			Revision:    revision,
+			Revision:    row.Revision,
 			UpdatedAt:   updatedAt,
-			UpdatedBy:   updatedBy,
+			UpdatedBy:   row.UpdatedBy,
 			WidgetCount: board.WidgetCount(),
 		})
 	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("iterate dashboards: %w", err)
-	}
+
 	return summaries, nil
 }
 
@@ -311,10 +294,13 @@ func (s *Store) PutRaw(ctx context.Context, name string, rawDocument []byte, opt
 		}
 
 		if !found {
-			if _, execErr := tx.ExecContext(ctx, `
-				INSERT INTO dashboards (name, document, revision, created_at, updated_at, updated_by)
-				VALUES (?, ?, 1, ?, ?, ?)
-			`, name, string(canonicalJSON), nowStr, nowStr, updatedBy); execErr != nil {
+			if _, execErr := metadb.New(tx).InsertDashboard(ctx, metadb.InsertDashboardParams{
+				Name:      name,
+				Document:  string(canonicalJSON),
+				CreatedAt: nowStr,
+				UpdatedAt: nowStr,
+				UpdatedBy: updatedBy,
+			}); execErr != nil {
 				return fmt.Errorf("insert dashboard %q: %w", name, execErr)
 			}
 			result = PutResult{
@@ -330,11 +316,14 @@ func (s *Store) PutRaw(ctx context.Context, name string, rawDocument []byte, opt
 		}
 
 		nextRevision := existing.Revision + 1
-		execResult, execErr := tx.ExecContext(ctx, `
-			UPDATE dashboards
-			SET document = ?, revision = ?, updated_at = ?, updated_by = ?
-			WHERE name = ? AND revision = ?
-		`, string(canonicalJSON), nextRevision, nowStr, updatedBy, name, existing.Revision)
+		execResult, execErr := metadb.New(tx).UpdateDashboard(ctx, metadb.UpdateDashboardParams{
+			Document:   string(canonicalJSON),
+			Revision:   nextRevision,
+			UpdatedAt:  nowStr,
+			UpdatedBy:  updatedBy,
+			Name:       name,
+			Revision_2: existing.Revision,
+		})
 		if execErr != nil {
 			return fmt.Errorf("update dashboard %q: %w", name, execErr)
 		}
@@ -382,7 +371,7 @@ func (s *Store) Delete(ctx context.Context, name string) error {
 	}
 
 	return s.db.WithMetaWriteTx(ctx, func(tx *sql.Tx) error {
-		execResult, err := tx.ExecContext(ctx, `DELETE FROM dashboards WHERE name = ?`, name)
+		execResult, err := metadb.New(tx).DeleteDashboard(ctx, name)
 		if err != nil {
 			return fmt.Errorf("delete dashboard %q: %w", name, err)
 		}
@@ -527,41 +516,28 @@ func (s *Store) readDB() *sql.DB {
 	return s.db.MetaReadDB()
 }
 
-type rowQuerier interface {
-	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
-}
-
-func queryRecord(ctx context.Context, querier rowQuerier, name string) (Record, bool, error) {
-	var (
-		record     Record
-		docJSON    string
-		rawCreated any
-		rawUpdated any
-	)
-	err := querier.QueryRowContext(ctx, `
-		SELECT name, document, revision, created_at, updated_at, updated_by
-		FROM dashboards
-		WHERE name = ?
-	`, name).Scan(&record.Name, &docJSON, &record.Revision, &rawCreated, &rawUpdated, &record.UpdatedBy)
+func queryRecord(ctx context.Context, querier metadb.DBTX, name string) (Record, bool, error) {
+	row, err := metadb.New(querier).GetDashboard(ctx, name)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Record{}, false, nil
 	}
 	if err != nil {
 		return Record{}, false, fmt.Errorf("get dashboard %q: %w", name, err)
 	}
-
-	createdAt, err := parseSQLiteTimestamp(rawCreated)
+	record := Record{Name: row.Name, Revision: row.Revision, UpdatedBy: row.UpdatedBy}
+	createdAt, err := parseSQLiteTimestamp(row.CreatedAt)
 	if err != nil {
 		return Record{}, false, fmt.Errorf("parse dashboard %q created_at: %w", name, err)
 	}
-	updatedAt, err := parseSQLiteTimestamp(rawUpdated)
+	updatedAt, err := parseSQLiteTimestamp(row.UpdatedAt)
 	if err != nil {
 		return Record{}, false, fmt.Errorf("parse dashboard %q updated_at: %w", name, err)
 	}
-	if err := json.Unmarshal([]byte(docJSON), &record.Document); err != nil {
+	if err := json.Unmarshal([]byte(row.Document), &record.Document); err != nil {
 		return Record{}, false, fmt.Errorf("unmarshal dashboard %q document: %w", name, err)
 	}
 	record.CreatedAt = createdAt
+
 	record.UpdatedAt = updatedAt
 	return record, true, nil
 }

@@ -14,7 +14,11 @@ import (
 	"strings"
 	"time"
 
+	sq "github.com/Masterminds/squirrel"
+
+	"github.com/cafecito-games/observe/server/internal/metadb"
 	"github.com/cafecito-games/observe/server/internal/model"
+	"github.com/cafecito-games/observe/server/internal/partitiondb"
 	"github.com/cafecito-games/observe/server/internal/sketch"
 )
 
@@ -280,14 +284,17 @@ func (s *Store) deleteLogsLocked(
 		return nil, err
 	}
 
-	whereClause, args := buildTelemetryDeleteWhere(projectID, environment, release, service, filter.From, filter.To)
+	predicate := buildTelemetryDeleteWhere(projectID, environment, release, service, filter.From, filter.To)
 	result := &model.LogDeleteResult{
 		DryRun:    filter.DryRun,
 		ProjectID: projectID,
 	}
 
 	if filter.DryRun {
-		querySQL := "SELECT COUNT(*) FROM logs WHERE " + whereClause
+		querySQL, args, err := sq.Select("COUNT(*)").From("logs").Where(predicate).ToSql()
+		if err != nil {
+			return nil, err
+		}
 		for _, day := range days {
 			if ctx.Err() != nil {
 				return nil, ctx.Err()
@@ -308,7 +315,10 @@ func (s *Store) deleteLogsLocked(
 	}
 
 	sealedDays := s.sealedDaysSet(ctx)
-	deleteSQL := "DELETE FROM logs WHERE " + whereClause
+	deleteSQL, args, err := sq.Delete("logs").Where(predicate).ToSql()
+	if err != nil {
+		return nil, err
+	}
 	for _, day := range days {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
@@ -406,7 +416,7 @@ func (s *Store) deleteEventsLocked(
 		return nil, err
 	}
 
-	whereClause, args := buildTelemetryDeleteWhere(projectID, environment, release, service, filter.From, filter.To)
+	predicate := buildTelemetryDeleteWhere(projectID, environment, release, service, filter.From, filter.To)
 	result := &model.EventDeleteResult{
 		DryRun:    filter.DryRun,
 		ProjectID: projectID,
@@ -418,7 +428,10 @@ func (s *Store) deleteEventsLocked(
 
 	if filter.DryRun {
 		deletedEventIDs := make(map[string]struct{})
-		selectSQL := "SELECT event_id, group_id FROM events WHERE " + whereClause
+		selectSQL, args, err := sq.Select("event_id, group_id").From("events").Where(predicate).ToSql()
+		if err != nil {
+			return nil, err
+		}
 		for _, day := range targetDays {
 			if ctx.Err() != nil {
 				return nil, ctx.Err()
@@ -475,7 +488,10 @@ func (s *Store) deleteEventsLocked(
 	}
 
 	sealedDays := s.sealedDaysSet(ctx)
-	selectSQL := "SELECT event_id, group_id FROM events WHERE " + whereClause
+	selectSQL, args, err := sq.Select("event_id, group_id").From("events").Where(predicate).ToSql()
+	if err != nil {
+		return nil, err
+	}
 	for _, day := range targetDays {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
@@ -602,14 +618,17 @@ func (s *Store) deleteTracesLocked(
 		return nil, err
 	}
 
-	whereClause, args := buildTelemetryDeleteWhere(projectID, environment, release, service, filter.From, filter.To)
+	predicate := buildTelemetryDeleteWhere(projectID, environment, release, service, filter.From, filter.To)
 	result := &model.TraceDeleteResult{
 		DryRun:    filter.DryRun,
 		ProjectID: projectID,
 	}
 
 	if filter.DryRun {
-		querySQL := "SELECT COUNT(*) FROM transactions WHERE " + whereClause
+		querySQL, args, err := sq.Select("COUNT(*)").From("transactions").Where(predicate).ToSql()
+		if err != nil {
+			return nil, err
+		}
 		for _, day := range days {
 			if ctx.Err() != nil {
 				return nil, ctx.Err()
@@ -630,7 +649,10 @@ func (s *Store) deleteTracesLocked(
 	}
 
 	sealedDays := s.sealedDaysSet(ctx)
-	deleteSQL := "DELETE FROM transactions WHERE " + whereClause
+	deleteSQL, args, err := sq.Delete("transactions").Where(predicate).ToSql()
+	if err != nil {
+		return nil, err
+	}
 	for _, day := range days {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
@@ -706,8 +728,7 @@ func (s *Store) deleteIssueLocked(
 	groupID string,
 	options model.IssueDeleteOptions,
 ) (*model.IssueDeleteResult, error) {
-	var issueProjectID string
-	err := s.metaReadDB.QueryRowContext(ctx, `SELECT project_id FROM issue_groups WHERE group_id = ?`, groupID).Scan(&issueProjectID)
+	issueProjectID, err := metadb.New(s.metaReadDB).IssueProject(ctx, groupID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -741,19 +762,9 @@ func (s *Store) deleteIssueLocked(
 			}
 			var dayEvents []string
 			partErr := s.withReadPartition(day, func(db *sql.DB) error {
-				rows, queryErr := db.QueryContext(ctx, `SELECT event_id FROM events WHERE group_id = ? AND project_id = ?`, groupID, issueProjectID)
-				if queryErr != nil {
-					return queryErr
-				}
-				defer func() { _ = rows.Close() }()
-				for rows.Next() {
-					var eventID string
-					if scanErr := rows.Scan(&eventID); scanErr != nil {
-						return scanErr
-					}
-					dayEvents = append(dayEvents, eventID)
-				}
-				return rows.Err()
+				var queryErr error
+				dayEvents, queryErr = partitiondb.New(db).IssueEventIDs(ctx, partitiondb.IssueEventIDsParams{GroupID: groupID, ProjectID: issueProjectID})
+				return queryErr
 			})
 			if partErr != nil {
 				return nil, fmt.Errorf("count issue events in partition %q: %w", day, partErr)
@@ -792,23 +803,11 @@ func (s *Store) deleteIssueLocked(
 			}
 			defer func() { _ = tx.Rollback() }()
 
-			rows, queryErr := tx.QueryContext(ctx, `SELECT event_id FROM events WHERE group_id = ? AND project_id = ?`, groupID, issueProjectID)
+			var queryErr error
+			dayEvents, queryErr = partitiondb.New(tx).IssueEventIDs(ctx, partitiondb.IssueEventIDsParams{GroupID: groupID, ProjectID: issueProjectID})
 			if queryErr != nil {
 				return queryErr
 			}
-			for rows.Next() {
-				var eventID string
-				if scanErr := rows.Scan(&eventID); scanErr != nil {
-					_ = rows.Close()
-					return scanErr
-				}
-				dayEvents = append(dayEvents, eventID)
-			}
-			if err := rows.Err(); err != nil {
-				_ = rows.Close()
-				return err
-			}
-			_ = rows.Close()
 
 			if len(dayEvents) == 0 {
 				return nil
@@ -918,39 +917,30 @@ func ensureLogsDeleteTrigger(ctx context.Context, tx *sql.Tx) error {
 	if present == 0 {
 		return nil
 	}
-	_, err := tx.ExecContext(ctx, `
-		CREATE TRIGGER IF NOT EXISTS logs_ad AFTER DELETE ON logs BEGIN
-			INSERT INTO logs_fts(logs_fts, rowid, body, attrs_json) VALUES('delete', old.id, old.body, old.attrs_json);
-		END;
-	`)
+	_, err := tx.ExecContext(ctx, logsDeleteTriggerSQL)
+
 	return err
 }
 
-func buildTelemetryDeleteWhere(projectID, environment, release, service string, from, to time.Time) (string, []any) {
-	clauses := []string{"project_id = ?"}
-	args := []any{projectID}
+func buildTelemetryDeleteWhere(projectID, environment, release, service string, from, to time.Time) sq.And {
+	b := sq.And{sq.Eq{"project_id": projectID}}
 
 	if environment != "" {
-		clauses = append(clauses, "environment = ?")
-		args = append(args, environment)
+		b = append(b, sq.Expr("environment = ?", environment))
 	}
 	if release != "" {
-		clauses = append(clauses, "release = ?")
-		args = append(args, release)
+		b = append(b, sq.Expr("release = ?", release))
 	}
 	if service != "" {
-		clauses = append(clauses, "service = ?")
-		args = append(args, service)
+		b = append(b, sq.Expr("service = ?", service))
 	}
 	if !from.IsZero() {
-		clauses = append(clauses, "ts_ns >= ?")
-		args = append(args, from.UTC().UnixNano())
+		b = append(b, sq.Expr("ts_ns >= ?", from.UTC().UnixNano()))
 	}
 	if !to.IsZero() {
-		clauses = append(clauses, "ts_ns <= ?")
-		args = append(args, to.UTC().UnixNano())
+		b = append(b, sq.Expr("ts_ns <= ?", to.UTC().UnixNano()))
 	}
-	return strings.Join(clauses, " AND "), args
+	return b
 }
 
 func floorMinuteSec(ts int64) int64 {
@@ -960,21 +950,27 @@ func floorMinuteSec(ts int64) int64 {
 	return ((ts - 59) / 60) * 60
 }
 
-func metricBucketTimeClauses(hasFrom bool, fromSec int64, hasTo bool, toSec int64) (string, []any) {
-	var clauses []string
-	var args []any
+func outsideBucketRange(hasFrom bool, fromSec int64, hasTo bool, toSec int64) sq.Or {
+	var outside sq.Or
 	if hasFrom {
-		clauses = append(clauses, "bucket_ts >= ?")
-		args = append(args, fromSec)
+		outside = append(outside, sq.Lt{"bucket_ts": fromSec})
 	}
 	if hasTo {
-		clauses = append(clauses, "bucket_ts <= ?")
-		args = append(args, toSec)
+		outside = append(outside, sq.Gt{"bucket_ts": toSec})
 	}
-	if len(clauses) == 0 {
-		return "", nil
+	return outside
+}
+
+func metricBucketTimeClauses(hasFrom bool, fromSec int64, hasTo bool, toSec int64) sq.And {
+	var b sq.And
+
+	if hasFrom {
+		b = append(b, sq.Expr("bucket_ts >= ?", fromSec))
 	}
-	return " AND " + strings.Join(clauses, " AND "), args
+	if hasTo {
+		b = append(b, sq.Expr("bucket_ts <= ?", toSec))
+	}
+	return b
 }
 
 func countMetricBucketsInRange(
@@ -987,19 +983,16 @@ func countMetricBucketsInRange(
 	hasTo bool,
 	toSec int64,
 ) (int64, error) {
-	timeSQL, timeArgs := metricBucketTimeClauses(hasFrom, fromSec, hasTo, toSec)
+	bounds := metricBucketTimeClauses(hasFrom, fromSec, hasTo, toSec)
 	var total int64
 	for start := 0; start < len(seriesIDs); start += deleteSQLChunkSize {
 		chunk := seriesIDs[start:min(start+deleteSQLChunkSize, len(seriesIDs))]
-		placeholders := sqlPlaceholders(len(chunk))
-		args := make([]any, 0, len(chunk)+len(timeArgs))
-		for _, id := range chunk {
-			args = append(args, id)
-		}
-		args = append(args, timeArgs...)
-
 		var count int64
-		querySQL := "SELECT COUNT(*) FROM " + table + " WHERE series_id IN (" + placeholders + ")" + timeSQL
+		querySQL, args, err := sq.Select("COUNT(*)").From(table).Where(sq.Eq{"series_id": chunk}).Where(bounds).ToSql()
+		if err != nil {
+			return 0, err
+		}
+
 		if err := db.QueryRowContext(ctx, querySQL, args...).Scan(&count); err != nil {
 			return 0, err
 		}
@@ -1018,18 +1011,15 @@ func deleteMetricBucketsInRange(
 	hasTo bool,
 	toSec int64,
 ) (int64, error) {
-	timeSQL, timeArgs := metricBucketTimeClauses(hasFrom, fromSec, hasTo, toSec)
+	bounds := metricBucketTimeClauses(hasFrom, fromSec, hasTo, toSec)
 	var total int64
 	for start := 0; start < len(seriesIDs); start += deleteSQLChunkSize {
 		chunk := seriesIDs[start:min(start+deleteSQLChunkSize, len(seriesIDs))]
-		placeholders := sqlPlaceholders(len(chunk))
-		args := make([]any, 0, len(chunk)+len(timeArgs))
-		for _, id := range chunk {
-			args = append(args, id)
+		deleteSQL, args, err := sq.Delete(table).Where(sq.Eq{"series_id": chunk}).Where(bounds).ToSql()
+		if err != nil {
+			return 0, err
 		}
-		args = append(args, timeArgs...)
 
-		deleteSQL := "DELETE FROM " + table + " WHERE series_id IN (" + placeholders + ")" + timeSQL
 		res, err := tx.ExecContext(ctx, deleteSQL, args...)
 		if err != nil {
 			return 0, err
@@ -1050,9 +1040,7 @@ type rollup1mTarget struct {
 
 func listAffected1mTargets(
 	ctx context.Context,
-	queryer interface {
-		QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
-	},
+	queryer rowQueryer,
 	seriesIDs []int64,
 	hasFrom bool,
 	fromSec int64,
@@ -1061,23 +1049,15 @@ func listAffected1mTargets(
 ) ([]rollup1mTarget, error) {
 	from1m := floorMinuteSec(fromSec)
 	to1m := floorMinuteSec(toSec)
-	timeSQL, timeArgs := metricBucketTimeClauses(hasFrom, from1m, hasTo, to1m)
+	bounds := metricBucketTimeClauses(hasFrom, from1m, hasTo, to1m)
 
 	var targets []rollup1mTarget
 	for start := 0; start < len(seriesIDs); start += deleteSQLChunkSize {
 		chunk := seriesIDs[start:min(start+deleteSQLChunkSize, len(seriesIDs))]
-		placeholders := sqlPlaceholders(len(chunk))
-		args := make([]any, 0, len(chunk)+len(timeArgs))
-		for _, id := range chunk {
-			args = append(args, id)
-		}
-		args = append(args, timeArgs...)
-
-		rows, err := queryer.QueryContext(
-			ctx,
-			"SELECT series_id, bucket_ts FROM metric_buckets_1m WHERE series_id IN ("+placeholders+")"+timeSQL,
-			args...,
-		)
+		rows, err := queryRows(ctx, queryer, sq.Select("series_id, bucket_ts").
+			From("metric_buckets_1m").
+			Where(sq.Eq{"series_id": chunk}).
+			Where(bounds))
 		if err != nil {
 			return nil, err
 		}
@@ -1116,19 +1096,17 @@ func countDeleted1mRollupsInRange(
 	}
 	var deletedCount int64
 	for _, target := range targets {
-		args := []any{target.seriesID, target.bucket1m, target.bucket1m + 60}
-		query := "SELECT COUNT(*) FROM metric_buckets_10s WHERE series_id = ? AND bucket_ts >= ? AND bucket_ts < ?"
-		switch {
-		case hasFrom && hasTo:
-			query += " AND (bucket_ts < ? OR bucket_ts > ?)"
-			args = append(args, fromSec, toSec)
-		case hasFrom:
-			query += " AND bucket_ts < ?"
-			args = append(args, fromSec)
-		case hasTo:
-			query += " AND bucket_ts > ?"
-			args = append(args, toSec)
+		b := sq.Select("COUNT(*)").
+			From("metric_buckets_10s").
+			Where("series_id = ? AND bucket_ts >= ? AND bucket_ts < ?", target.seriesID, target.bucket1m, target.bucket1m+60)
+		if hasFrom || hasTo {
+			b = b.Where(outsideBucketRange(hasFrom, fromSec, hasTo, toSec))
 		}
+		query, args, err := b.ToSql()
+		if err != nil {
+			return 0, 0, err
+		}
+
 		var surviving int64
 		if err := db.QueryRowContext(ctx, query, args...).Scan(&surviving); err != nil {
 			return 0, 0, err
@@ -1158,12 +1136,7 @@ func reconcile1mRollupsInRange(
 	}
 	var deletedCount int64
 	for _, target := range targets {
-		rows, err := tx.QueryContext(ctx, `
-			SELECT bucket_ts, count, sum, min, max, last, sketch
-			FROM metric_buckets_10s
-			WHERE series_id = ? AND bucket_ts >= ? AND bucket_ts < ?
-			ORDER BY bucket_ts ASC
-		`, target.seriesID, target.bucket1m, target.bucket1m+60)
+		rows, err := tx.QueryContext(ctx, partitiondb.SurvivingBuckets, target.seriesID, target.bucket1m, target.bucket1m+60)
 		if err != nil {
 			return 0, 0, err
 		}
@@ -1237,7 +1210,10 @@ func reconcile1mRollupsInRange(
 		_ = rows.Close()
 
 		if !hasRows {
-			res, delErr := tx.ExecContext(ctx, `DELETE FROM metric_buckets_1m WHERE series_id = ? AND bucket_ts = ?`, target.seriesID, target.bucket1m)
+			res, delErr := partitiondb.New(tx).DeleteMinuteBucket(ctx, partitiondb.DeleteMinuteBucketParams{
+				SeriesID: target.seriesID,
+				BucketTs: target.bucket1m,
+			})
 			if delErr != nil {
 				return 0, 0, delErr
 			}
@@ -1247,7 +1223,7 @@ func reconcile1mRollupsInRange(
 			continue
 		}
 
-		var blob any
+		var blob []byte
 		if merged != nil && merged.Count() > 0 {
 			encoded, marshalErr := merged.MarshalBinary()
 			if marshalErr != nil {
@@ -1255,10 +1231,16 @@ func reconcile1mRollupsInRange(
 			}
 			blob = encoded
 		}
-		if _, upErr := tx.ExecContext(ctx, `
-			INSERT OR REPLACE INTO metric_buckets_1m (series_id, bucket_ts, count, sum, min, max, last, sketch)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-		`, target.seriesID, target.bucket1m, totalCount, totalSum, minVal, maxVal, lastVal, blob); upErr != nil {
+		if _, upErr := partitiondb.New(tx).WriteMinuteBucket(ctx, partitiondb.WriteMinuteBucketParams{
+			SeriesID: target.seriesID,
+			BucketTs: target.bucket1m,
+			Count:    totalCount,
+			Sum:      totalSum,
+			Min:      minVal,
+			Max:      maxVal,
+			Last:     lastVal,
+			Sketch:   blob,
+		}); upErr != nil {
 			return 0, 0, upErr
 		}
 	}
@@ -1289,38 +1271,13 @@ func (s *Store) findSeriesWithSurvivingPoints(
 	}
 
 	remaining := slices.Clone(candidateIDs)
-	var exclude10sSQL, exclude1mSQL string
-	var exclude10sArgs, exclude1mArgs []any
+	checks := []sq.SelectBuilder{
+		sq.Select("DISTINCT series_id").From("metric_buckets_10s"),
+		sq.Select("DISTINCT series_id").From("metric_buckets_1m"),
+	}
 	if excludeRange {
-		from1m := floorMinuteSec(fromSec)
-		to1m := floorMinuteSec(toSec)
-		switch {
-		case hasFrom && hasTo:
-			exclude10sSQL = " AND (bucket_ts < ? OR bucket_ts > ?)"
-			exclude10sArgs = []any{fromSec, toSec}
-			exclude1mSQL = " AND (bucket_ts < ? OR bucket_ts > ?)"
-			exclude1mArgs = []any{from1m, to1m}
-		case hasFrom:
-			exclude10sSQL = " AND bucket_ts < ?"
-			exclude10sArgs = []any{fromSec}
-			exclude1mSQL = " AND bucket_ts < ?"
-			exclude1mArgs = []any{from1m}
-		case hasTo:
-			exclude10sSQL = " AND bucket_ts > ?"
-			exclude10sArgs = []any{toSec}
-			exclude1mSQL = " AND bucket_ts > ?"
-			exclude1mArgs = []any{to1m}
-		}
-	}
-
-	type tableCheck struct {
-		name string
-		sql  string
-		args []any
-	}
-	checks := []tableCheck{
-		{name: "metric_buckets_10s", sql: exclude10sSQL, args: exclude10sArgs},
-		{name: "metric_buckets_1m", sql: exclude1mSQL, args: exclude1mArgs},
+		checks[0] = checks[0].Where(outsideBucketRange(hasFrom, fromSec, hasTo, toSec))
+		checks[1] = checks[1].Where(outsideBucketRange(hasFrom, floorMinuteSec(fromSec), hasTo, floorMinuteSec(toSec)))
 	}
 
 	for _, day := range allDays {
@@ -1334,15 +1291,7 @@ func (s *Store) findSeriesWithSurvivingPoints(
 			for _, check := range checks {
 				for start := 0; start < len(remaining); start += deleteSQLChunkSize {
 					chunk := remaining[start:min(start+deleteSQLChunkSize, len(remaining))]
-					placeholders := sqlPlaceholders(len(chunk))
-					args := make([]any, 0, len(chunk)+len(check.args))
-					for _, id := range chunk {
-						args = append(args, id)
-					}
-					args = append(args, check.args...)
-
-					querySQL := "SELECT DISTINCT series_id FROM " + check.name + " WHERE series_id IN (" + placeholders + ")" + check.sql
-					rows, err := db.QueryContext(ctx, querySQL, args...)
+					rows, err := queryRows(ctx, db, check.Where(sq.Eq{"series_id": chunk}))
 					if err != nil {
 						return err
 					}
@@ -1395,12 +1344,7 @@ func (s *Store) pruneSeriesMetadata(ctx context.Context, seriesIDs []int64, allD
 
 		for start := 0; start < len(seriesIDs); start += deleteSQLChunkSize {
 			chunk := seriesIDs[start:min(start+deleteSQLChunkSize, len(seriesIDs))]
-			placeholders := sqlPlaceholders(len(chunk))
-			args := make([]any, 0, len(chunk))
-			for _, id := range chunk {
-				args = append(args, id)
-			}
-			if _, execErr := tx.ExecContext(ctx, "DELETE FROM metric_series WHERE series_id IN ("+placeholders+")", args...); execErr != nil {
+			if execErr := metadb.New(tx).DeleteMetricSeries(ctx, chunk); execErr != nil {
 				return execErr
 			}
 		}
@@ -1439,12 +1383,7 @@ func (s *Store) pruneSeriesMetadata(ctx context.Context, seriesIDs []int64, allD
 			defer func() { _ = tx.Rollback() }()
 			for start := 0; start < len(seriesIDs); start += deleteSQLChunkSize {
 				chunk := seriesIDs[start:min(start+deleteSQLChunkSize, len(seriesIDs))]
-				placeholders := sqlPlaceholders(len(chunk))
-				args := make([]any, 0, len(chunk))
-				for _, id := range chunk {
-					args = append(args, id)
-				}
-				if _, execErr := tx.ExecContext(ctx, "DELETE FROM metric_series WHERE series_id IN ("+placeholders+")", args...); execErr != nil {
+				if execErr := partitiondb.New(tx).DeleteMetricSeries(ctx, chunk); execErr != nil {
 					return execErr
 				}
 			}
@@ -1602,13 +1541,8 @@ func countAttachmentsForEvents(ctx context.Context, db *sql.DB, eventIDs []strin
 	var total int64
 	for start := 0; start < len(eventIDs); start += deleteSQLChunkSize {
 		chunk := eventIDs[start:min(start+deleteSQLChunkSize, len(eventIDs))]
-		placeholders := sqlPlaceholders(len(chunk))
-		args := make([]any, 0, len(chunk))
-		for _, id := range chunk {
-			args = append(args, id)
-		}
-		var count int64
-		if err := db.QueryRowContext(ctx, "SELECT COUNT(*) FROM attachments WHERE event_id IN ("+placeholders+")", args...).Scan(&count); err != nil {
+		count, err := partitiondb.New(db).CountAttachments(ctx, chunk)
+		if err != nil {
 			return 0, err
 		}
 		total += count
@@ -1621,39 +1555,20 @@ func deleteAttachmentsForEvents(ctx context.Context, tx *sql.Tx, eventIDs []stri
 	var total int64
 	for start := 0; start < len(eventIDs); start += deleteSQLChunkSize {
 		chunk := eventIDs[start:min(start+deleteSQLChunkSize, len(eventIDs))]
-		placeholders := sqlPlaceholders(len(chunk))
-		args := make([]any, 0, len(chunk))
-		for _, id := range chunk {
-			args = append(args, id)
-		}
-		rows, err := tx.QueryContext(ctx, "SELECT rel_path FROM attachments WHERE event_id IN ("+placeholders+")", args...)
+		paths, err := partitiondb.New(tx).AttachmentPaths(ctx, chunk)
 		if err != nil {
 			return nil, 0, err
 		}
-		for rows.Next() {
-			var relPath string
-			if scanErr := rows.Scan(&relPath); scanErr != nil {
-				_ = rows.Close()
-				return nil, 0, scanErr
-			}
+		for _, relPath := range paths {
 			if relPath != "" {
 				relPaths = append(relPaths, relPath)
 			}
 		}
-		if err := rows.Err(); err != nil {
-			_ = rows.Close()
+		affected, err := partitiondb.New(tx).DeleteAttachments(ctx, chunk)
+		if err != nil {
 			return nil, 0, err
 		}
-		_ = rows.Close()
 
-		res, err := tx.ExecContext(ctx, "DELETE FROM attachments WHERE event_id IN ("+placeholders+")", args...)
-		if err != nil {
-			return nil, 0, err
-		}
-		affected, err := res.RowsAffected()
-		if err != nil {
-			return nil, 0, err
-		}
 		total += affected
 	}
 	return relPaths, total, nil
@@ -1662,12 +1577,7 @@ func deleteAttachmentsForEvents(ctx context.Context, tx *sql.Tx, eventIDs []stri
 func deleteEventsByID(ctx context.Context, tx *sql.Tx, eventIDs []string) error {
 	for start := 0; start < len(eventIDs); start += deleteSQLChunkSize {
 		chunk := eventIDs[start:min(start+deleteSQLChunkSize, len(eventIDs))]
-		placeholders := sqlPlaceholders(len(chunk))
-		args := make([]any, 0, len(chunk))
-		for _, id := range chunk {
-			args = append(args, id)
-		}
-		if _, err := tx.ExecContext(ctx, "DELETE FROM events WHERE event_id IN ("+placeholders+")", args...); err != nil {
+		if err := partitiondb.New(tx).DeleteEvents(ctx, chunk); err != nil {
 			return err
 		}
 	}
@@ -1750,17 +1660,9 @@ func (s *Store) reconcileIssueGroups(
 		partErr := s.withReadPartition(day, func(db *sql.DB) error {
 			for start := 0; start < len(groupIDs); start += deleteSQLChunkSize {
 				chunk := groupIDs[start:min(start+deleteSQLChunkSize, len(groupIDs))]
-				placeholders := sqlPlaceholders(len(chunk))
-				args := make([]any, 0, len(chunk)+1)
-				args = append(args, projectID)
-				for _, id := range chunk {
-					args = append(args, id)
-				}
-				rows, err := db.QueryContext(ctx, `
-					SELECT event_id, group_id, ts_ns, level, title, service, release, environment
-					FROM events
-					WHERE project_id = ? AND group_id IN (`+placeholders+`)
-				`, args...)
+				rows, err := queryRows(ctx, db, sq.Select("event_id, group_id, ts_ns, level, title, service, release, environment").
+					From("events").
+					Where(sq.Eq{"project_id": projectID, "group_id": chunk}))
 				if err != nil {
 					return err
 				}
@@ -1838,10 +1740,13 @@ func (s *Store) reconcileIssueGroups(
 	for _, groupID := range groupIDs {
 		sum, exists := summaries[groupID]
 		if !exists {
-			if _, err := tx.ExecContext(ctx, `DELETE FROM issue_github_links WHERE group_id = ?`, groupID); err != nil {
+			if _, err := metadb.New(tx).DeleteIssueLinks(ctx, groupID); err != nil {
 				return 0, 0, err
 			}
-			res, err := tx.ExecContext(ctx, `DELETE FROM issue_groups WHERE group_id = ? AND project_id = ?`, groupID, projectID)
+			res, err := metadb.New(tx).DeleteIssueGroup(ctx, metadb.DeleteIssueGroupParams{
+				GroupID:   groupID,
+				ProjectID: projectID,
+			})
 			if err != nil {
 				return 0, 0, err
 			}
@@ -1850,16 +1755,19 @@ func (s *Store) reconcileIssueGroups(
 			}
 			continue
 		}
-		res, err := tx.ExecContext(ctx, `
-			UPDATE issue_groups
-			SET level = ?, title = ?, service = ?,
-			    event_count = ?, first_seen_ns = ?, last_seen_ns = ?,
-			    last_event_id = ?, last_release = ?, last_env = ?
-			WHERE group_id = ? AND project_id = ?
-		`, sum.level.value, sum.title.value, sum.service.value,
-			sum.count, sum.firstSeenNS, sum.lastSeenNS,
-			sum.lastEventID, sum.lastRelease.value, sum.lastEnv.value,
-			groupID, projectID)
+		res, err := metadb.New(tx).RefreshIssueGroup(ctx, metadb.RefreshIssueGroupParams{
+			Level:       sum.level.value,
+			Title:       sum.title.value,
+			Service:     sum.service.value,
+			EventCount:  sum.count,
+			FirstSeenNs: sum.firstSeenNS,
+			LastSeenNs:  sum.lastSeenNS,
+			LastEventID: sum.lastEventID,
+			LastRelease: sum.lastRelease.value,
+			LastEnv:     sum.lastEnv.value,
+			GroupID:     groupID,
+			ProjectID:   projectID,
+		})
 		if err != nil {
 			return 0, 0, err
 		}
@@ -1883,18 +1791,14 @@ func (s *Store) deleteIssueGroupRow(ctx context.Context, groupID, projectID stri
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	if _, err := tx.ExecContext(ctx, `DELETE FROM issue_github_links WHERE group_id = ?`, groupID); err != nil {
+	if _, err := metadb.New(tx).DeleteIssueLinks(ctx, groupID); err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM issue_groups WHERE group_id = ? AND project_id = ?`, groupID, projectID); err != nil {
+	if _, err := metadb.New(tx).DeleteIssueGroup(ctx, metadb.DeleteIssueGroupParams{
+		GroupID:   groupID,
+		ProjectID: projectID,
+	}); err != nil {
 		return err
 	}
 	return tx.Commit()
-}
-
-func sqlPlaceholders(count int) string {
-	if count <= 0 {
-		return ""
-	}
-	return strings.TrimSuffix(strings.Repeat("?,", count), ",")
 }

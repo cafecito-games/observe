@@ -15,6 +15,8 @@ import (
 	"time"
 	"unicode"
 
+	sq "github.com/Masterminds/squirrel"
+
 	"github.com/cafecito-games/observe/server/internal/logpredicate"
 	"github.com/cafecito-games/observe/server/internal/model"
 )
@@ -203,45 +205,31 @@ func validateLogFilterKey(key string) error {
 	return nil
 }
 
-func buildLogFilterSQL(filter logFilterSpec, ftsSearch string) (string, string, []any) {
-	var (
-		conditions []string
-		args       []any
-	)
+func logSelect(filter logFilterSpec, ftsSearch string) sq.SelectBuilder {
+	b := sq.Select().From("logs l")
 
-	fromClause := "FROM logs l"
 	if ftsSearch != "" {
-		fromClause = "FROM logs l JOIN logs_fts ON logs_fts.rowid = l.id"
-		conditions = append(conditions, "logs_fts MATCH ?")
-		args = append(args, ftsSearch)
+		b = b.Join("logs_fts ON logs_fts.rowid = l.id")
+		b = b.Where("logs_fts MATCH ?", ftsSearch)
 	}
 	if filter.projectID != "" {
-		conditions = append(conditions, "l.project_id = ?")
-		args = append(args, filter.projectID)
+		b = b.Where("l.project_id = ?", filter.projectID)
 	}
 	if !filter.from.IsZero() {
-		conditions = append(conditions, "l.ts_ns >= ?")
-		args = append(args, filter.from.UTC().UnixNano())
+		b = b.Where("l.ts_ns >= ?", filter.from.UTC().UnixNano())
 	}
 	if !filter.to.IsZero() {
 		if filter.exclusiveTo {
-			conditions = append(conditions, "l.ts_ns < ?")
+			b = b.Where("l.ts_ns < ?", filter.to.UTC().UnixNano())
 		} else {
-			conditions = append(conditions, "l.ts_ns <= ?")
+			b = b.Where("l.ts_ns <= ?", filter.to.UTC().UnixNano())
 		}
-		args = append(args, filter.to.UTC().UnixNano())
 	}
 	if filter.cursor > 0 {
-		conditions = append(conditions, "l.ts_ns < ?")
-		args = append(args, filter.cursor)
+		b = b.Where("l.ts_ns < ?", filter.cursor)
 	}
 	if len(filter.levels) > 0 {
-		placeholders := make([]string, 0, len(filter.levels))
-		for _, level := range filter.levels {
-			placeholders = append(placeholders, "?")
-			args = append(args, level)
-		}
-		conditions = append(conditions, "LOWER(l.level) IN ("+strings.Join(placeholders, ",")+")")
+		b = b.Where(sq.Eq{"LOWER(l.level)": filter.levels})
 	}
 	if filter.predicates != nil {
 		for _, pred := range filter.predicates.Compiled() {
@@ -255,29 +243,21 @@ func buildLogFilterSQL(filter logFilterSpec, ftsSearch string) (string, string, 
 			prefilter := pred.SQLPrefilter()
 			switch prefilter.Kind {
 			case logpredicate.SQLPrefilterExact:
-				conditions = append(conditions, column+" = ?")
-				args = append(args, prefilter.Value)
+				b = b.Where(sq.Eq{column: prefilter.Value})
 			case logpredicate.SQLPrefilterNotExact:
-				conditions = append(conditions, column+" != ?")
-				args = append(args, prefilter.Value)
+				b = b.Where(sq.NotEq{column: prefilter.Value})
 			case logpredicate.SQLPrefilterPrefixRange:
-				conditions = append(conditions, column+" >= ?")
-				args = append(args, prefilter.Prefix)
+				b = b.Where(sq.GtOrEq{column: prefilter.Prefix})
 				if prefilter.UpperBound != "" {
-					conditions = append(conditions, column+" < ?")
-					args = append(args, prefilter.UpperBound)
+					b = b.Where(sq.Lt{column: prefilter.UpperBound})
 				}
 			case logpredicate.SQLPrefilterNonEmpty:
-				conditions = append(conditions, column+" != ''")
+				b = b.Where(sq.NotEq{column: ""})
 			}
 		}
 	}
 
-	whereClause := ""
-	if len(conditions) > 0 {
-		whereClause = " WHERE " + strings.Join(conditions, " AND ")
-	}
-	return fromClause, whereClause, args
+	return b
 }
 
 func promotedLogColumnSQL(field string) (string, bool) {
@@ -608,12 +588,10 @@ func runLogCountSQLQuery(
 	ftsSearch string,
 	stepNanos int64,
 ) (*sql.Rows, error) {
-	fromClause, whereClause, filterArgs := buildLogFilterSQL(filter, ftsSearch)
-	args := make([]any, 0, 2+len(filterArgs))
-	args = append(args, stepNanos, stepNanos)
-	args = append(args, filterArgs...)
-	querySQL := `SELECT (l.ts_ns / ?) * ? AS bucket_ns, COUNT(*) ` + fromClause + whereClause + ` GROUP BY bucket_ns`
-	return db.QueryContext(ctx, querySQL, args...)
+	return queryRows(ctx, db, logSelect(filter, ftsSearch).
+		Column("(l.ts_ns / ?) * ? AS bucket_ns", stepNanos, stepNanos).
+		Column("COUNT(*)").
+		GroupBy("bucket_ns"))
 }
 
 func runLogCountScanQuery(
@@ -622,7 +600,6 @@ func runLogCountScanQuery(
 	filter logFilterSpec,
 	ftsSearch string,
 ) (*sql.Rows, error) {
-	fromClause, whereClause, filterArgs := buildLogFilterSQL(filter, ftsSearch)
-	querySQL := `SELECT l.id, l.ts_ns, l.service, l.server_id, l.environment, l.release, l.trace_id, l.attrs_json ` + fromClause + whereClause
-	return db.QueryContext(ctx, querySQL, filterArgs...)
+	return queryRows(ctx, db, logSelect(filter, ftsSearch).
+		Columns("l.id, l.ts_ns, l.service, l.server_id, l.environment, l.release, l.trace_id, l.attrs_json"))
 }

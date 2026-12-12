@@ -15,7 +15,11 @@ import (
 	"strings"
 	"time"
 
+	sq "github.com/Masterminds/squirrel"
+
+	"github.com/cafecito-games/observe/server/internal/metadb"
 	"github.com/cafecito-games/observe/server/internal/model"
+	"github.com/cafecito-games/observe/server/internal/partitiondb"
 )
 
 const (
@@ -76,13 +80,7 @@ func (s *Store) GetDebugFile(ctx context.Context, debugID string) (*model.DebugF
 	if s.metaReadDB == nil {
 		return nil, ErrNotFound
 	}
-	row, err := scanDebugFileRow(s.metaReadDB.QueryRowContext(ctx, `
-		SELECT debug_id, project_id, code_id, object_kind, arch, object_name, release,
-		       original_size, original_sha256, symcache_rel_path, symcache_bytes,
-		       symcache_version, archive_key, uploaded_at_ns
-		FROM debug_files
-		WHERE debug_id = ?
-	`, debugID))
+	row, err := getDebugFile(ctx, s.metaReadDB, debugID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -106,44 +104,28 @@ func (s *Store) ListDebugFiles(ctx context.Context, query model.DebugFileQuery) 
 		limit = maxDebugFileListLimit
 	}
 
-	var conditions []string
-	var args []any
+	b := sq.Select(`debug_id, project_id, code_id, object_kind, arch, object_name, release,
+		       original_size, original_sha256, symcache_rel_path, symcache_bytes,
+		       symcache_version, archive_key, uploaded_at_ns`).From("debug_files")
 
 	if trimmedDebugID := strings.ToLower(strings.TrimSpace(query.DebugID)); trimmedDebugID != "" {
-		conditions = append(conditions, "debug_id = ?")
-		args = append(args, trimmedDebugID)
+		b = b.Where("debug_id = ?", trimmedDebugID)
 	}
 	if trimmedProject := strings.TrimSpace(query.Project); trimmedProject != "" {
 		projectID := s.resolveProjectID(trimmedProject)
-		conditions = append(conditions, "project_id = ?")
-		args = append(args, projectID)
+		b = b.Where("project_id = ?", projectID)
 	}
 	if trimmedRelease := strings.TrimSpace(query.Release); trimmedRelease != "" {
-		conditions = append(conditions, "release = ?")
-		args = append(args, trimmedRelease)
+		b = b.Where("release = ?", trimmedRelease)
 	}
 	if trimmedKind := strings.TrimSpace(query.ObjectKind); trimmedKind != "" {
-		conditions = append(conditions, "object_kind = ?")
-		args = append(args, trimmedKind)
+		b = b.Where("object_kind = ?", trimmedKind)
 	}
 	if trimmedArch := strings.TrimSpace(query.Arch); trimmedArch != "" {
-		conditions = append(conditions, "arch = ?")
-		args = append(args, trimmedArch)
+		b = b.Where("arch = ?", trimmedArch)
 	}
 
-	sqlQuery := `
-		SELECT debug_id, project_id, code_id, object_kind, arch, object_name, release,
-		       original_size, original_sha256, symcache_rel_path, symcache_bytes,
-		       symcache_version, archive_key, uploaded_at_ns
-		FROM debug_files
-	`
-	if len(conditions) > 0 {
-		sqlQuery += " WHERE " + strings.Join(conditions, " AND ")
-	}
-	sqlQuery += " ORDER BY uploaded_at_ns DESC, debug_id ASC LIMIT ?"
-	args = append(args, limit)
-
-	rows, err := s.metaReadDB.QueryContext(ctx, sqlQuery, args...)
+	rows, err := queryRows(ctx, s.metaReadDB, b.OrderBy("uploaded_at_ns DESC, debug_id ASC").Suffix("LIMIT ?", limit))
 	if err != nil {
 		return nil, fmt.Errorf("list debug_files: %w", err)
 	}
@@ -185,30 +167,27 @@ func (s *Store) UpsertDebugFile(ctx context.Context, record model.DebugFile) (De
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	existing, err := scanDebugFileRow(tx.QueryRowContext(ctx, `
-		SELECT debug_id, project_id, code_id, object_kind, arch, object_name, release,
-		       original_size, original_sha256, symcache_rel_path, symcache_bytes,
-		       symcache_version, archive_key, uploaded_at_ns
-		FROM debug_files
-		WHERE debug_id = ?
-	`, record.DebugID))
+	existing, err := getDebugFile(ctx, tx, record.DebugID)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return DebugFileUpsertResult{}, fmt.Errorf("lookup existing debug_file %q: %w", record.DebugID, err)
 	}
-
 	if errors.Is(err, sql.ErrNoRows) {
-		if _, insertErr := tx.ExecContext(ctx, `
-			INSERT INTO debug_files (
-				debug_id, project_id, code_id, object_kind, arch, object_name, release,
-				original_size, original_sha256, symcache_rel_path, symcache_bytes,
-				symcache_version, archive_key, uploaded_at_ns
-			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-		`,
-			record.DebugID, record.ProjectID, record.CodeID, record.ObjectKind, record.Arch,
-			record.ObjectName, record.Release, record.OriginalSize, record.OriginalSHA256,
-			record.SymcacheRelPath, record.SymcacheBytes, record.SymcacheVersion,
-			record.ArchiveKey, record.UploadedAt.UnixNano(),
-		); insertErr != nil {
+		if _, insertErr := metadb.New(tx).InsertDebugFile(ctx, metadb.InsertDebugFileParams{
+			DebugID:         record.DebugID,
+			ProjectID:       record.ProjectID,
+			CodeID:          record.CodeID,
+			ObjectKind:      record.ObjectKind,
+			Arch:            record.Arch,
+			ObjectName:      record.ObjectName,
+			Release:         record.Release,
+			OriginalSize:    record.OriginalSize,
+			OriginalSha256:  record.OriginalSHA256,
+			SymcacheRelPath: record.SymcacheRelPath,
+			SymcacheBytes:   record.SymcacheBytes,
+			SymcacheVersion: int64(record.SymcacheVersion),
+			ArchiveKey:      record.ArchiveKey,
+			UploadedAtNs:    record.UploadedAt.UnixNano(),
+		}); insertErr != nil {
 			return DebugFileUpsertResult{}, fmt.Errorf("insert debug_file %q: %w", record.DebugID, insertErr)
 		}
 		if commitErr := tx.Commit(); commitErr != nil {
@@ -256,18 +235,21 @@ func (s *Store) UpsertDebugFile(ctx context.Context, record model.DebugFile) (De
 	updated.ArchiveKey = archiveKey
 	updated.UploadedAt = record.UploadedAt
 
-	if _, updateErr := tx.ExecContext(ctx, `
-		UPDATE debug_files
-		SET code_id = ?, object_kind = ?, arch = ?, object_name = ?, release = ?,
-		    original_size = ?, original_sha256 = ?, symcache_rel_path = ?, symcache_bytes = ?,
-		    symcache_version = ?, archive_key = ?, uploaded_at_ns = ?
-		WHERE debug_id = ?
-	`,
-		updated.CodeID, updated.ObjectKind, updated.Arch, updated.ObjectName, updated.Release,
-		updated.OriginalSize, updated.OriginalSHA256, updated.SymcacheRelPath, updated.SymcacheBytes,
-		updated.SymcacheVersion, updated.ArchiveKey, updated.UploadedAt.UnixNano(),
-		updated.DebugID,
-	); updateErr != nil {
+	if _, updateErr := metadb.New(tx).UpdateDebugFile(ctx, metadb.UpdateDebugFileParams{
+		CodeID:          updated.CodeID,
+		ObjectKind:      updated.ObjectKind,
+		Arch:            updated.Arch,
+		ObjectName:      updated.ObjectName,
+		Release:         updated.Release,
+		OriginalSize:    updated.OriginalSize,
+		OriginalSha256:  updated.OriginalSHA256,
+		SymcacheRelPath: updated.SymcacheRelPath,
+		SymcacheBytes:   updated.SymcacheBytes,
+		SymcacheVersion: int64(updated.SymcacheVersion),
+		ArchiveKey:      updated.ArchiveKey,
+		UploadedAtNs:    updated.UploadedAt.UnixNano(),
+		DebugID:         updated.DebugID,
+	}); updateErr != nil {
 		return DebugFileUpsertResult{}, fmt.Errorf("replace debug_file %q: %w", record.DebugID, updateErr)
 	}
 	if commitErr := tx.Commit(); commitErr != nil {
@@ -289,11 +271,10 @@ func (s *Store) ConfirmDebugFileArchive(ctx context.Context, debugID, archiveKey
 	s.metaWriteMu.Lock()
 	defer s.metaWriteMu.Unlock()
 
-	result, err := s.metaWriteDB.ExecContext(ctx, `
-		UPDATE debug_files
-		SET archive_key = ?
-		WHERE debug_id = ?
-	`, archiveKey, debugID)
+	result, err := metadb.New(s.metaWriteDB).ConfirmDebugFileArchive(ctx, metadb.ConfirmDebugFileArchiveParams{
+		ArchiveKey: archiveKey,
+		DebugID:    debugID,
+	})
 	if err != nil {
 		return nil, fmt.Errorf("confirm archive_key for debug_file %q: %w", debugID, err)
 	}
@@ -305,13 +286,7 @@ func (s *Store) ConfirmDebugFileArchive(ctx context.Context, debugID, archiveKey
 		return nil, ErrNotFound
 	}
 
-	row, err := scanDebugFileRow(s.metaWriteDB.QueryRowContext(ctx, `
-		SELECT debug_id, project_id, code_id, object_kind, arch, object_name, release,
-		       original_size, original_sha256, symcache_rel_path, symcache_bytes,
-		       symcache_version, archive_key, uploaded_at_ns
-		FROM debug_files
-		WHERE debug_id = ?
-	`, debugID))
+	row, err := getDebugFile(ctx, s.metaWriteDB, debugID)
 	if err != nil {
 		return nil, fmt.Errorf("reload confirmed debug_file %q: %w", debugID, err)
 	}
@@ -326,7 +301,7 @@ func (s *Store) DeleteDebugFile(ctx context.Context, debugID string) error {
 	s.metaWriteMu.Lock()
 	defer s.metaWriteMu.Unlock()
 
-	_, err := s.metaWriteDB.ExecContext(ctx, `DELETE FROM debug_files WHERE debug_id = ?`, debugID)
+	_, err := metadb.New(s.metaWriteDB).DeleteDebugFile(ctx, debugID)
 	if err != nil {
 		return fmt.Errorf("delete debug_file %q: %w", debugID, err)
 	}
@@ -346,19 +321,14 @@ func (s *Store) RetainedEventReleases(ctx context.Context) (map[string]struct{},
 			return nil, ctx.Err()
 		}
 		partErr := s.withReadPartition(day, func(db *sql.DB) error {
-			rows, queryErr := db.QueryContext(ctx, `SELECT DISTINCT release FROM events WHERE release != ''`)
+			rows, queryErr := partitiondb.New(db).RetainedEventReleases(ctx)
 			if queryErr != nil {
 				return queryErr
 			}
-			defer func() { _ = rows.Close() }()
-			for rows.Next() {
-				var release string
-				if scanErr := rows.Scan(&release); scanErr != nil {
-					return scanErr
-				}
+			for _, release := range rows {
 				releases[release] = struct{}{}
 			}
-			return rows.Err()
+			return nil
 		})
 		if partErr != nil {
 			return nil, fmt.Errorf("query retained event releases in partition %q: %w", day, partErr)
@@ -508,29 +478,15 @@ func (s *Store) listAllDebugFiles(ctx context.Context) ([]model.DebugFile, error
 	if s.metaReadDB == nil {
 		return nil, nil
 	}
-	rows, err := s.metaReadDB.QueryContext(ctx, `
-		SELECT debug_id, project_id, code_id, object_kind, arch, object_name, release,
-		       original_size, original_sha256, symcache_rel_path, symcache_bytes,
-		       symcache_version, archive_key, uploaded_at_ns
-		FROM debug_files
-		ORDER BY debug_id ASC
-	`)
+	rows, err := metadb.New(s.metaReadDB).ListAllDebugFiles(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("list all debug_files: %w", err)
 	}
-	defer func() { _ = rows.Close() }()
-
 	var results []model.DebugFile
-	for rows.Next() {
-		record, scanErr := scanDebugFileRow(rows)
-		if scanErr != nil {
-			return nil, fmt.Errorf("scan debug_file: %w", scanErr)
-		}
-		results = append(results, record)
+	for _, row := range rows {
+		results = append(results, debugFileFromRow(row))
 	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("iterate all debug_files: %w", err)
-	}
+
 	return results, nil
 }
 
@@ -553,20 +509,30 @@ func (s *Store) currentTimeUTC() time.Time {
 	return time.Now().UTC()
 }
 
-func scanDebugFileRow(scanner rowScanner) (model.DebugFile, error) {
-	var (
-		record       model.DebugFile
-		uploadedAtNS int64
-	)
-	err := scanner.Scan(
-		&record.DebugID, &record.ProjectID, &record.CodeID, &record.ObjectKind,
-		&record.Arch, &record.ObjectName, &record.Release, &record.OriginalSize,
-		&record.OriginalSHA256, &record.SymcacheRelPath, &record.SymcacheBytes,
-		&record.SymcacheVersion, &record.ArchiveKey, &uploadedAtNS,
-	)
+func getDebugFile(ctx context.Context, db metadb.DBTX, id string) (model.DebugFile, error) {
+	row, err := metadb.New(db).GetDebugFile(ctx, id)
 	if err != nil {
 		return model.DebugFile{}, err
 	}
-	record.UploadedAt = time.Unix(0, uploadedAtNS).UTC()
-	return record, nil
+	return debugFileFromRow(row), nil
+}
+
+func debugFileFromRow(row metadb.DebugFile) model.DebugFile {
+	return model.DebugFile{
+		DebugID: row.DebugID, ProjectID: row.ProjectID, CodeID: row.CodeID, ObjectKind: row.ObjectKind,
+		Arch: row.Arch, ObjectName: row.ObjectName, Release: row.Release, OriginalSize: row.OriginalSize,
+		OriginalSHA256: row.OriginalSha256, SymcacheRelPath: row.SymcacheRelPath, SymcacheBytes: row.SymcacheBytes,
+		SymcacheVersion: int(row.SymcacheVersion), ArchiveKey: row.ArchiveKey, UploadedAt: time.Unix(0, row.UploadedAtNs).UTC(),
+	}
+}
+
+func scanDebugFileRow(scanner *sql.Rows) (model.DebugFile, error) {
+	var row metadb.DebugFile
+	if err := scanner.Scan(&row.DebugID, &row.ProjectID, &row.CodeID, &row.ObjectKind,
+		&row.Arch, &row.ObjectName, &row.Release, &row.OriginalSize,
+		&row.OriginalSha256, &row.SymcacheRelPath, &row.SymcacheBytes,
+		&row.SymcacheVersion, &row.ArchiveKey, &row.UploadedAtNs); err != nil {
+		return model.DebugFile{}, err
+	}
+	return debugFileFromRow(row), nil
 }

@@ -21,7 +21,9 @@ import (
 
 	"github.com/klauspost/compress/zstd"
 
+	"github.com/cafecito-games/observe/server/internal/metadb"
 	"github.com/cafecito-games/observe/server/internal/model"
+	"github.com/cafecito-games/observe/server/internal/partitiondb"
 	"github.com/cafecito-games/observe/server/internal/sketch"
 )
 
@@ -694,12 +696,12 @@ func (s *Store) resolveOrCreateSeries(sample model.MetricSample) (int64, bool, e
 	s.metaWriteMu.Lock()
 	defer s.metaWriteMu.Unlock()
 
-	var seriesID int64
-	err := s.metaWriteDB.QueryRow(`
-		SELECT series_id FROM metric_series
-		WHERE project_id = ? AND name = ? AND metric_type = ? AND unit = ? AND attrs_hash = ?`,
-		sample.ProjectID, sample.Name, string(sample.Type), sample.Unit, attrsHash[:],
-	).Scan(&seriesID)
+	queries := metadb.New(s.metaWriteDB)
+	seriesID, err := queries.FindSeries(context.Background(), metadb.FindSeriesParams{
+		ProjectID: sample.ProjectID, Name: sample.Name, MetricType: string(sample.Type),
+		Unit: sample.Unit, AttrsHash: attrsHash[:],
+	})
+
 	if err == nil {
 		s.seriesCache[key] = seriesID
 		s.registerSeriesMetaLocked(newSeriesMeta(sample, seriesID, attrsCanonical, attrsFiltered))
@@ -709,15 +711,11 @@ func (s *Store) resolveOrCreateSeries(sample model.MetricSample) (int64, bool, e
 		return 0, false, err
 	}
 
-	res, err := s.metaWriteDB.Exec(`
-		INSERT INTO metric_series (
-			project_id, name, metric_type, unit, service, server_id, environment, release,
-			attrs_canonical, attrs_hash, first_seen_ts, last_seen_ts
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		sample.ProjectID, sample.Name, string(sample.Type), sample.Unit,
-		sample.Service, sample.ServerID, sample.Environment, sample.Release,
-		attrsCanonical, attrsHash[:], nowSec, nowSec,
-	)
+	res, err := queries.InsertSeries(context.Background(), metadb.InsertSeriesParams{
+		ProjectID: sample.ProjectID, Name: sample.Name, MetricType: string(sample.Type), Unit: sample.Unit,
+		Service: sample.Service, ServerID: sample.ServerID, Environment: sample.Environment, Release: sample.Release,
+		AttrsCanonical: attrsCanonical, AttrsHash: attrsHash[:], FirstSeenTs: nowSec, LastSeenTs: nowSec,
+	})
 	if err != nil {
 		return 0, false, fmt.Errorf("insert metric_series: %w", err)
 	}
@@ -857,23 +855,13 @@ func (s *Store) flushMetricAccumulators(
 			continue
 		}
 
-		selectStmt, err := tx.Prepare(`SELECT count, sum, min, max, last, sketch FROM metric_buckets_10s WHERE series_id = ? AND bucket_ts = ?`)
+		selectStmt, err := tx.Prepare(partitiondb.GetTenSecondBucket)
 		if err != nil {
 			_ = tx.Rollback()
 			errs = append(errs, err)
 			continue
 		}
-		upsertStmt, err := tx.Prepare(`
-			INSERT INTO metric_buckets_10s (series_id, bucket_ts, count, sum, min, max, last, sketch)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-			ON CONFLICT(series_id, bucket_ts) DO UPDATE SET
-				count  = excluded.count,
-				sum    = excluded.sum,
-				min    = excluded.min,
-				max    = excluded.max,
-				last   = excluded.last,
-				sketch = excluded.sketch
-		`)
+		upsertStmt, err := tx.Prepare(partitiondb.WriteTenSecondBucket)
 		if err != nil {
 			_ = selectStmt.Close()
 			_ = tx.Rollback()
@@ -1071,10 +1059,7 @@ func (s *Store) writeDayItems(
 	dayDeltas := make(map[string]int64)
 
 	if len(logs) > 0 {
-		stmt, prepErr := tx.Prepare(`
-			INSERT INTO logs (ts_ns, project_id, level, severity, service, server_id, environment, release, trace_id, span_id, body, attrs_json)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-		`)
+		stmt, prepErr := tx.Prepare(partitiondb.InsertLog)
 		if prepErr != nil {
 			return prepErr
 		}
@@ -1099,13 +1084,7 @@ func (s *Store) writeDayItems(
 	}
 
 	if len(events) > 0 {
-		stmt, prepErr := tx.Prepare(`
-			INSERT OR REPLACE INTO events (
-				event_id, group_id, ts_ns, project_id, level, service, server_id, environment, release,
-				title, exception_type, exception_value, trace_id, tags_json, payload_zstd,
-				symbolication_status, resolved_frames_json
-			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-		`)
+		stmt, prepErr := tx.Prepare(partitiondb.WriteEvent)
 		if prepErr != nil {
 			return prepErr
 		}
@@ -1153,10 +1132,7 @@ func (s *Store) writeDayItems(
 	}
 
 	if len(attachments) > 0 {
-		stmt, prepErr := tx.Prepare(`
-			INSERT INTO attachments (event_id, project_id, ts_ns, filename, content_type, attachment_type, size_bytes, sha256, rel_path)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-		`)
+		stmt, prepErr := tx.Prepare(partitiondb.InsertAttachment)
 		if prepErr != nil {
 			return prepErr
 		}
@@ -1183,10 +1159,7 @@ func (s *Store) writeDayItems(
 	}
 
 	if len(feedback) > 0 {
-		stmt, prepErr := tx.Prepare(`
-			INSERT OR REPLACE INTO feedback (id, associated_event_id, project_id, ts_ns, name, message, release, environment, payload_json)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-		`)
+		stmt, prepErr := tx.Prepare(partitiondb.WriteFeedback)
 		if prepErr != nil {
 			return prepErr
 		}
@@ -1264,13 +1237,7 @@ func (s *Store) writeDayItems(
 			})
 		}
 
-		stmt, prepErr := tx.Prepare(`
-			INSERT OR REPLACE INTO transactions (
-				event_id, trace_id, span_id, ts_ns, project_id, name, op, status, duration_ms,
-				service, server_id, environment, release, span_count, tags_json, payload_zstd,
-				summary_version, start_ns, error_count, services_json
-			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-		`)
+		stmt, prepErr := tx.Prepare(partitiondb.WriteTransaction)
 		if prepErr != nil {
 			return prepErr
 		}
@@ -1301,16 +1268,7 @@ func (s *Store) writeDayItems(
 	}
 
 	if len(sessions) > 0 {
-		stmt, prepErr := tx.Prepare(`
-			INSERT INTO session_rollups (project_id, bucket_hour, release, environment, total, ok, errored, crashed, abnormal)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-			ON CONFLICT(project_id, bucket_hour, release, environment) DO UPDATE SET
-				total    = total + excluded.total,
-				ok       = ok + excluded.ok,
-				errored  = errored + excluded.errored,
-				crashed  = crashed + excluded.crashed,
-				abnormal = abnormal + excluded.abnormal
-		`)
+		stmt, prepErr := tx.Prepare(partitiondb.IncrementSessionRollup)
 		if prepErr != nil {
 			return prepErr
 		}
@@ -1439,41 +1397,19 @@ func (s *Store) upsertIssueGroups(events []model.EventRecord) error {
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	selectStmt, err := tx.Prepare(`
-		SELECT status, first_seen_ns, last_seen_ns, event_count, last_event_id, last_release, last_env, level, title, culprit, service
-		FROM issue_groups WHERE group_id = ?
-	`)
+	selectStmt, err := tx.Prepare(metadb.IssueGroupState)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = selectStmt.Close() }()
 
-	insertStmt, err := tx.Prepare(`
-		INSERT INTO issue_groups (
-			group_id, project_id, status, level, title, culprit, service,
-			first_seen_ns, last_seen_ns, event_count, last_event_id, last_release, last_env
-		) VALUES (?, ?, 'unresolved', ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)
-	`)
+	insertStmt, err := tx.Prepare(metadb.InsertIssueGroup)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = insertStmt.Close() }()
 
-	updateStmt, err := tx.Prepare(`
-		UPDATE issue_groups SET
-			status        = ?,
-			level         = ?,
-			title         = ?,
-			culprit       = ?,
-			service       = ?,
-			first_seen_ns = ?,
-			last_seen_ns  = ?,
-			event_count   = ?,
-			last_event_id = ?,
-			last_release  = ?,
-			last_env      = ?
-		WHERE group_id = ?
-	`)
+	updateStmt, err := tx.Prepare(metadb.UpdateIssueGroup)
 	if err != nil {
 		return err
 	}

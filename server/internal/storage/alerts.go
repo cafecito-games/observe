@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/cafecito-games/observe/server/internal/metadb"
 	"github.com/cafecito-games/observe/server/internal/model"
 )
 
@@ -18,49 +19,34 @@ func (s *Store) LoadAlertStates(ctx context.Context) ([]model.AlertState, error)
 		return []model.AlertState{}, nil
 	}
 
-	rows, err := s.metaReadDB.QueryContext(ctx, `
-		SELECT rule_id, group_key, state, severity, since_ts, last_eval_ts, last_notified_ts, last_value, last_message
-		FROM alert_states
-		ORDER BY rule_id ASC, group_key ASC
-	`)
+	rows, err := metadb.New(s.metaReadDB).LoadAlertStates(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("load alert_states: %w", err)
 	}
-	defer func() { _ = rows.Close() }()
+	states := make([]model.AlertState, 0, len(rows))
+	for _, row := range rows {
+		item := model.AlertState{
+			RuleID: row.RuleID, GroupKey: row.GroupKey, State: model.AlertStatus(row.State),
+			Severity: row.Severity, LastMessage: row.LastMessage,
+		}
 
-	states := []model.AlertState{}
-	for rows.Next() {
-		var (
-			item           model.AlertState
-			stateStr       string
-			sinceTS        int64
-			lastEvalTS     int64
-			lastNotifiedTS int64
-			lastValue      sql.NullFloat64
-		)
-		if err := rows.Scan(
-			&item.RuleID, &item.GroupKey, &stateStr, &item.Severity,
-			&sinceTS, &lastEvalTS, &lastNotifiedTS, &lastValue, &item.LastMessage,
-		); err != nil {
-			return nil, fmt.Errorf("scan alert_state: %w", err)
+		if row.SinceTs > 0 {
+			item.Since = time.Unix(row.SinceTs, 0).UTC()
 		}
-		item.State = model.AlertStatus(stateStr)
-		if sinceTS > 0 {
-			item.Since = time.Unix(sinceTS, 0).UTC()
+		if row.LastEvalTs > 0 {
+			item.LastEval = time.Unix(row.LastEvalTs, 0).UTC()
 		}
-		if lastEvalTS > 0 {
-			item.LastEval = time.Unix(lastEvalTS, 0).UTC()
+		if row.LastNotifiedTs > 0 {
+			item.LastNotified = time.Unix(row.LastNotifiedTs, 0).UTC()
 		}
-		if lastNotifiedTS > 0 {
-			item.LastNotified = time.Unix(lastNotifiedTS, 0).UTC()
-		}
-		if lastValue.Valid {
-			val := lastValue.Float64
+		if row.LastValue.Valid {
+			val := row.LastValue.Float64
 			item.LastValue = &val
 		}
+
 		states = append(states, item)
 	}
-	return states, rows.Err()
+	return states, nil
 }
 
 // SaveAlertState upserts the live evaluation state for a (rule_id, group_key) pair in meta.db.
@@ -73,7 +59,7 @@ func (s *Store) SaveAlertState(ctx context.Context, state model.AlertState) erro
 		sinceTS        int64
 		lastEvalTS     int64
 		lastNotifiedTS int64
-		lastValue      any
+		lastValue      sql.NullFloat64
 	)
 	if !state.Since.IsZero() {
 		sinceTS = state.Since.UTC().Unix()
@@ -85,25 +71,23 @@ func (s *Store) SaveAlertState(ctx context.Context, state model.AlertState) erro
 		lastNotifiedTS = state.LastNotified.UTC().Unix()
 	}
 	if state.LastValue != nil {
-		lastValue = *state.LastValue
+		lastValue = sql.NullFloat64{Float64: *state.LastValue, Valid: true}
 	}
 
 	s.metaWriteMu.Lock()
 	defer s.metaWriteMu.Unlock()
 
-	_, err := s.metaWriteDB.ExecContext(ctx, `
-		INSERT INTO alert_states (rule_id, group_key, state, severity, since_ts, last_eval_ts, last_notified_ts, last_value, last_message)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-		ON CONFLICT(rule_id, group_key) DO UPDATE SET
-			state            = excluded.state,
-			severity         = excluded.severity,
-			since_ts         = excluded.since_ts,
-			last_eval_ts     = excluded.last_eval_ts,
-			last_notified_ts = excluded.last_notified_ts,
-			last_value       = excluded.last_value,
-			last_message     = excluded.last_message
-	`, state.RuleID, state.GroupKey, string(state.State), state.Severity,
-		sinceTS, lastEvalTS, lastNotifiedTS, lastValue, state.LastMessage)
+	_, err := metadb.New(s.metaWriteDB).SaveAlertState(ctx, metadb.SaveAlertStateParams{
+		RuleID:         state.RuleID,
+		GroupKey:       state.GroupKey,
+		State:          string(state.State),
+		Severity:       state.Severity,
+		SinceTs:        sinceTS,
+		LastEvalTs:     lastEvalTS,
+		LastNotifiedTs: lastNotifiedTS,
+		LastValue:      lastValue,
+		LastMessage:    state.LastMessage,
+	})
 	if err != nil {
 		return fmt.Errorf("save alert_state %q: %w", state.RuleID, err)
 	}
@@ -120,11 +104,11 @@ func (s *Store) AppendAlertTransition(ctx context.Context, transition model.Aler
 	if transition.TransitionAt.IsZero() {
 		transitionTS = time.Now().UTC().Unix()
 	}
-	var value any
+	var value sql.NullFloat64
 	if transition.Value != nil {
-		value = *transition.Value
+		value = sql.NullFloat64{Float64: *transition.Value, Valid: true}
 	}
-	notified := 0
+	var notified int64
 	if transition.Notified {
 		notified = 1
 	}
@@ -132,12 +116,17 @@ func (s *Store) AppendAlertTransition(ctx context.Context, transition model.Aler
 	s.metaWriteMu.Lock()
 	defer s.metaWriteMu.Unlock()
 
-	_, err := s.metaWriteDB.ExecContext(ctx, `
-		INSERT INTO alert_history (rule_id, group_key, transition_ts, from_state, to_state, value, summary, notified, notify_error)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-	`, transition.RuleID, transition.GroupKey, transitionTS,
-		string(transition.FromState), string(transition.ToState),
-		value, transition.Summary, notified, transition.NotifyError)
+	_, err := metadb.New(s.metaWriteDB).AppendAlertTransition(ctx, metadb.AppendAlertTransitionParams{
+		RuleID:       transition.RuleID,
+		GroupKey:     transition.GroupKey,
+		TransitionTs: transitionTS,
+		FromState:    string(transition.FromState),
+		ToState:      string(transition.ToState),
+		Value:        value,
+		Summary:      transition.Summary,
+		Notified:     notified,
+		NotifyError:  transition.NotifyError,
+	})
 	if err != nil {
 		return fmt.Errorf("append alert_history %q: %w", transition.RuleID, err)
 	}
@@ -153,44 +142,26 @@ func (s *Store) ListAlertHistory(ctx context.Context, limit int) ([]model.AlertT
 		limit = 50
 	}
 
-	rows, err := s.metaReadDB.QueryContext(ctx, `
-		SELECT id, rule_id, group_key, transition_ts, from_state, to_state, value, summary, notified, notify_error
-		FROM alert_history
-		ORDER BY transition_ts DESC, id DESC
-		LIMIT ?
-	`, limit)
+	rows, err := metadb.New(s.metaReadDB).ListAlertHistory(ctx, int64(limit))
 	if err != nil {
 		return nil, fmt.Errorf("list alert_history: %w", err)
 	}
-	defer func() { _ = rows.Close() }()
-
-	history := []model.AlertTransition{}
-	for rows.Next() {
-		var (
-			item         model.AlertTransition
-			transitionTS int64
-			fromState    string
-			toState      string
-			val          sql.NullFloat64
-			notified     int
-		)
-		if err := rows.Scan(
-			&item.ID, &item.RuleID, &item.GroupKey, &transitionTS,
-			&fromState, &toState, &val, &item.Summary, &notified, &item.NotifyError,
-		); err != nil {
-			return nil, fmt.Errorf("scan alert_history: %w", err)
+	history := make([]model.AlertTransition, 0, len(rows))
+	for _, row := range rows {
+		item := model.AlertTransition{
+			ID: row.ID, RuleID: row.RuleID, GroupKey: row.GroupKey,
+			TransitionAt: time.Unix(row.TransitionTs, 0).UTC(),
+			FromState:    model.AlertStatus(row.FromState), ToState: model.AlertStatus(row.ToState),
+			Summary: row.Summary, Notified: row.Notified != 0, NotifyError: row.NotifyError,
 		}
-		item.TransitionAt = time.Unix(transitionTS, 0).UTC()
-		item.FromState = model.AlertStatus(fromState)
-		item.ToState = model.AlertStatus(toState)
-		if val.Valid {
-			v := val.Float64
+		if row.Value.Valid {
+			v := row.Value.Float64
 			item.Value = &v
 		}
-		item.Notified = notified != 0
+
 		history = append(history, item)
 	}
-	return history, rows.Err()
+	return history, nil
 }
 
 // GetAlerts returns a combined snapshot of current alert rule states and recent history.
