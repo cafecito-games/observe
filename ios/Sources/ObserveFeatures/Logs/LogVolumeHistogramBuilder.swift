@@ -91,6 +91,12 @@ public enum LogVolumeHistogramBuilder: Sendable {
         }
     }
 
+    private struct HistogramWindow {
+        let timeRange: TimeRange
+        let now: Date
+        let bucketCount: Int
+    }
+
     public static func build(
         records: [LogRecord],
         timeRange: TimeRange,
@@ -101,9 +107,7 @@ public enum LogVolumeHistogramBuilder: Sendable {
             items: records,
             timestamp: \.timestamp,
             level: \.level,
-            timeRange: timeRange,
-            now: now,
-            bucketCount: bucketCount
+            window: HistogramWindow(timeRange: timeRange, now: now, bucketCount: bucketCount)
         )
     }
 
@@ -117,9 +121,7 @@ public enum LogVolumeHistogramBuilder: Sendable {
             items: entries,
             timestamp: \.record.timestamp,
             level: \.record.level,
-            timeRange: timeRange,
-            now: now,
-            bucketCount: bucketCount
+            window: HistogramWindow(timeRange: timeRange, now: now, bucketCount: bucketCount)
         )
     }
 
@@ -127,12 +129,10 @@ public enum LogVolumeHistogramBuilder: Sendable {
         items: Items,
         timestamp: (Items.Element) -> Date,
         level: (Items.Element) -> LogLevel,
-        timeRange: TimeRange,
-        now: Date,
-        bucketCount: Int
+        window: HistogramWindow
     ) -> LogVolumeSummary {
-        let resolvedBucketCount = max(1, bucketCount)
-        let queryParams = timeRange.queryParameters(now: now)
+        let resolvedBucketCount = max(1, window.bucketCount)
+        let queryParams = window.timeRange.queryParameters(now: window.now)
         let windowStart = queryParams.from
         let windowEnd = max(queryParams.to, windowStart.addingTimeInterval(1))
         let totalSpan = windowEnd.timeIntervalSince(windowStart)
