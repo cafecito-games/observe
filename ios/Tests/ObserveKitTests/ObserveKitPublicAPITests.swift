@@ -40,6 +40,7 @@ struct ObserveKitPublicAPITests {
         Self.requireSendable(MetricDistributionSeries.self)
         Self.requireSendable(MetricDistributionResult.self)
         Self.requireSendable(LogLevel.self)
+        Self.requireSendable(PersistedLogRecordID.self)
         Self.requireSendable(LogRecord.self)
         Self.requireSendable(LogPage.self)
         Self.requireSendable(LogQuery.self)

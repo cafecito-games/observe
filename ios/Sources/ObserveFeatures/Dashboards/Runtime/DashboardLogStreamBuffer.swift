@@ -7,9 +7,10 @@ import ObserveKit
 /// Bounded newest-first log stream buffer matching ``LogTailStore`` deduplication and eviction
 /// semantics without embedding ``LogTailStore``.
 ///
-/// Records carrying a server-assigned ``LogRecord/recordID`` deduplicate by numeric ID across
-/// reconnects and overlaps, while ID-less pre-persistence live SSE records retain distinct
-/// monotonic store-local identities so concurrent identical messages are never collapsed.
+/// Records carrying a server-assigned ``LogRecord/persistedID`` deduplicate by their composite
+/// `(utcPartitionDay, recordID)` identity across reconnects and overlaps, while ID-less
+/// pre-persistence live SSE records retain distinct monotonic store-local identities so concurrent
+/// identical messages are never collapsed.
 internal struct DashboardLogStreamBuffer: Sendable {
     internal let maxCount: Int
     internal private(set) var entries: [LogEntry] = []
@@ -41,50 +42,6 @@ internal struct DashboardLogStreamBuffer: Sendable {
         incoming: [LogEntry],
         maxCount: Int
     ) -> (entries: [LogEntry], evicted: Bool) {
-        let clampedLimit = max(1, maxCount)
-        var persistedByServerID: [Int64: LogEntry] = [:]
-        var idlessByEntryID: [String: LogEntry] = [:]
-        persistedByServerID.reserveCapacity(existing.count + incoming.count)
-
-        for entry in existing {
-            if let serverID = entry.record.recordID {
-                persistedByServerID[serverID] = entry
-            } else {
-                idlessByEntryID[entry.id] = entry
-            }
-        }
-        for entry in incoming {
-            if let serverID = entry.record.recordID {
-                persistedByServerID[serverID] = entry
-            } else {
-                idlessByEntryID[entry.id] = entry
-            }
-        }
-
-        var sorted: [LogEntry] = []
-        sorted.reserveCapacity(persistedByServerID.count + idlessByEntryID.count)
-        sorted.append(contentsOf: persistedByServerID.values)
-        sorted.append(contentsOf: idlessByEntryID.values)
-
-        sorted.sort { lhs, rhs in
-            if lhs.record.timestamp != rhs.record.timestamp {
-                return lhs.record.timestamp > rhs.record.timestamp
-            }
-            switch (lhs.record.recordID, rhs.record.recordID) {
-            case (let leftID?, let rightID?) where leftID != rightID:
-                return leftID > rightID
-            default:
-                if lhs.arrivalSequence != rhs.arrivalSequence {
-                    return lhs.arrivalSequence > rhs.arrivalSequence
-                }
-                return lhs.id > rhs.id
-            }
-        }
-
-        let evicted = sorted.count > clampedLimit
-        if evicted {
-            sorted.removeLast(sorted.count - clampedLimit)
-        }
-        return (entries: sorted, evicted: evicted)
+        LogEntry.mergeAndBound(existing: existing, incoming: incoming, maxCount: maxCount)
     }
 }

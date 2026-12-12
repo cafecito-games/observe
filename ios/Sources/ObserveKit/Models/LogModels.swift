@@ -104,12 +104,20 @@ public enum LogLevel: String, Sendable, Hashable, CaseIterable, Comparable, Coda
 
 /// A single structured log record returned by `GET /v1/logs`, `GET /v1/logs/tail`, or `GET /v1/traces/{trace_id}`.
 public struct LogRecord: Sendable, Hashable, Identifiable {
-    /// Server-assigned SQLite row identifier when present.
+    /// Server-assigned SQLite row identifier within its UTC daily partition when present.
     public let recordID: Int64?
 
+    /// Shared persisted identity pairing UTC partition day and row ID when ``recordID`` is present.
+    public var persistedID: PersistedLogRecordID? {
+        guard let recordID else {
+            return nil
+        }
+        return PersistedLogRecordID(timestamp: timestamp, recordID: recordID)
+    }
+
     public var id: String {
-        if let recordID {
-            return String(recordID)
+        if let persistedID {
+            return persistedID.description
         }
         return "\(projectID)|\(timestamp.timeIntervalSinceReferenceDate)|\(level.rawValue)|\(spanID ?? "")|\(body)"
     }
