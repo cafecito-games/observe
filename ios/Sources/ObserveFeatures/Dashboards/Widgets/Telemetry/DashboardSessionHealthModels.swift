@@ -26,7 +26,7 @@ public struct DashboardSessionHealthFilter: Sendable, Hashable {
     }
 
     /// Returns `true` when `rollup` satisfies every active project, release, environment, and
-    /// UTC-hour-aligned time-window constraint matching `server/internal/storage/query_data.go`.
+    /// UTC-hour-aligned time-window constraint matching `server/internal/storage/query_sessions.go`.
     public func matches(_ rollup: SessionRollup) -> Bool {
         if let project, rollup.projectID != project {
             return false
