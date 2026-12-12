@@ -238,9 +238,10 @@ extension LogEntryBuffer {
             if !hasExisting && !hasIncoming {
                 break
             }
-            if hasIncoming
+            let pickIncoming =
+                hasIncoming
                 && (!hasExisting || LogEntry.isOrderedBefore(incoming[incomingIndex], entries[existingIndex]))
-            {
+            if pickIncoming {
                 let chosen = incoming[incomingIndex]
                 merged.append(chosen)
                 recordIdentity(chosen)
