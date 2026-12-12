@@ -9,7 +9,7 @@ import Testing
 
 @Suite("LogTailStore Persisted Identity in Non-UTC Device Time Zones", .serialized)
 @MainActor
-struct LogTailStorePersistedIdentityTimeZoneTests {
+struct LogPersistedIdentityTimeZoneTests {
     @Test("Keeps midnight-spanning equal IDs distinct and independently expandable in non-UTC device time zones")
     func retainsAndExpandsRowsIndependentlyInNonUTCDeviceTimeZones() async throws {
         // In both America/Los_Angeles (UTC-8) and Asia/Tokyo (UTC+9), 2026-12-08T23:59:59Z and
