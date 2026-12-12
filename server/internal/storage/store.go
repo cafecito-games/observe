@@ -759,18 +759,21 @@ func (s *Store) getOrOpenReadPartition(day string) (*readPartitionHandle, error)
 		return nil, errPartitionNotReady
 	}
 
-	hasSymbolicationCols, err := partitionHasSymbolicationColumns(db)
-	if err != nil {
-		_ = db.Close()
-		return nil, fmt.Errorf("inspect partition %q events schema: %w", day, err)
-	}
-
 	s.partReadMu.Lock()
 	if existing, ok := s.readDBs[day]; ok {
 		existing.lastUsed = s.lruCounter.Add(1)
 		s.partReadMu.Unlock()
 		_ = db.Close()
 		return existing, nil
+	}
+
+	// Probe while holding partReadMu so capability detection and cache insertion
+	// are serialized against closeReadPartition invalidation during migration.
+	hasSymbolicationCols, err := partitionHasSymbolicationColumns(db)
+	if err != nil {
+		s.partReadMu.Unlock()
+		_ = db.Close()
+		return nil, fmt.Errorf("inspect partition %q events schema: %w", day, err)
 	}
 
 	handle := &readPartitionHandle{
