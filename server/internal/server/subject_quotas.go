@@ -865,6 +865,7 @@ type subjectMeteredReader struct {
 	attempt      *subjectQuotaAttempt
 	bytesRead    int64
 	bytesCharged int64
+	readWindow   int64
 	eofSeen      bool
 	limitErr     *subjectQuotaLimitError
 }
@@ -892,7 +893,11 @@ func (r *subjectMeteredReader) Read(p []byte) (int, error) {
 		return n, err
 	}
 
-	granted := r.attempt.reserveWireBytes(int64(len(p)))
+	var granted int64
+	if len(p) > 1 {
+		want := nextStreamReadWindow(r.readWindow, int64(len(p)))
+		granted = r.attempt.reserveWireBytes(want)
+	}
 	if granted <= 0 {
 		var probe [1]byte
 		n, err := r.body.Read(probe[:])
@@ -920,6 +925,7 @@ func (r *subjectMeteredReader) Read(p []byte) (int, error) {
 	if unused := granted - int64(n); unused > 0 {
 		r.attempt.refundWireBytes(unused)
 	}
+	r.readWindow = advanceStreamReadWindow(r.readWindow, granted, int64(n))
 	if n > 0 {
 		r.bytesRead += int64(n)
 		r.bytesCharged += int64(n)
