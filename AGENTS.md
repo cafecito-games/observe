@@ -10,6 +10,7 @@ Observe is a polyglot monorepo with five Go modules wired together via `go.work`
   - Root package (`package observe`) emits metrics, structured logs, errors, and traces (`slogobserve`, `observehttp`, `observetest`), confining the envelope wire format to its internal `wire` package.
   - `sdk/go/client/` (`package client`) is the self-sufficient HTTP and SSE client for Observe's Query and Admin REST APIs. It imports nothing from `server/internal/`.
   - `sdk/go/dashboard/` (`package dashboard`) is the single definition of the dashboard document: the schema and its Huma struct tags, fail-closed validation, lint warnings, the migration chain, the structural diff, and the formula parser (`formula/`). The server and the CLI both validate with it, so a board one accepts is a board the other accepts. Every field carries matching `yaml` and `json` tags, guarded by a reflection test, because a board is authored as YAML and transported as JSON.
+  - `sdk/go/internal/tools/` (`package main`) is the single repository-local internal CLI for `sdk/go` integration probes (`integration`, `log`, `trace`, `delivery`), implemented with the Go standard library only so `sdk/go` retains zero third-party runtime dependencies.
 - `server/` (`github.com/cafecito-games/observe/server`) contains the Observe server binary (`observe-server`), OpenAPI generator, configs, and server internals (with no TUI, charts, or QR dependencies):
   - `server/cmd/observe-server/` contains the server CLI (`serve`, `archive`, `version`).
   - `server/cmd/openapi-gen/` generates and checks `api/openapi.yaml` from the Huma v2 Query API.
@@ -27,7 +28,7 @@ Observe is a polyglot monorepo with five Go modules wired together via `go.work`
   - `server/internal/symbolicate/` resolves native stack frames against stored symcaches under per-event time budgets, with an in-process cache.
   - `server/internal/diagnostics/` assembles scrubbed, size-budgeted issue diagnostic bundles and their deterministic Markdown reports.
   - `server/internal/githubapp/` implements the GitHub App manifest flow, installation JWTs, and issue filing.
-  - `server/internal/tools/` holds repository-local developer tools (such as iOS contract fixture capture) kept out of the shipped binary.
+  - `server/internal/tools/` (`package main`) is the single repository-local developer CLI for `server/` (`capture-ios-fixtures`, `storage-bench`), kept out of the shipped binary.
   - `server/internal/server/` wires the split Ingest (`:8080`) and Query (`:8081`) HTTP servers, rate limiting, CORS, and graceful shutdown.
   - `server/internal/sdkintegration/`, `server/internal/scoutintegration/`, and `server/internal/alertsintegration/` hold black-box end-to-end integration suites against a live server (`task sdk:integration`, `task scout:integration`, `task alerts:integration`).
 - `cli/` (`github.com/cafecito-games/observe/cli`) contains the thin `observe` CLI and interactive Bubble Tea TUI (`observe tui` / `observe top`), talking to `observe-server` strictly over HTTP/SSE via `sdk/go/client` (no SQLite or Huma dependencies):

@@ -1,10 +1,6 @@
 // Copyright (c) 2026 Cafecito Games LLC
 // SPDX-License-Identifier: MIT
 
-// Command deliveryprobe is the real-SDK half of Observe's cross-module delivery
-// retry and log pagination integration suites. It runs in the sdk/go module
-// with GOWORK=off so it exercises the current public observe producer and
-// sdk/go/client packages directly against a live Observe server.
 package main
 
 import (
@@ -12,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"slices"
@@ -22,7 +19,7 @@ import (
 	"github.com/cafecito-games/observe/sdk/go/client"
 )
 
-type probeConfig struct {
+type deliveryProbeConfig struct {
 	Mode string `json:"mode"`
 
 	// Retry mode configuration.
@@ -47,7 +44,7 @@ type probeConfig struct {
 	Day2UTC                  string    `json:"day2_utc,omitempty"`
 }
 
-type retryReport struct {
+type deliveryRetryReport struct {
 	InternalRetryDelivered uint64 `json:"internal_retry_delivered"`
 	InternalRetryFailed    uint64 `json:"internal_retry_failed"`
 	ExhaustedFailed        uint64 `json:"exhausted_failed"`
@@ -56,42 +53,40 @@ type retryReport struct {
 	WaitResumedDelivered   uint64 `json:"wait_resumed_delivered"`
 }
 
-func main() {
-	if err := run(); err != nil {
-		fmt.Fprintf(os.Stderr, "deliveryprobe: %v\n", err)
-		os.Exit(1)
+func runDeliveryCommand(args []string, stdout, _ io.Writer) error {
+	help, err := parseSubcommandNoFlags("delivery", args, stdout)
+	if err != nil || help {
+		return err
 	}
-}
 
-func run() error {
 	raw := os.Getenv("OBSERVE_DELIVERY_PROBE_CONFIG")
 	if raw == "" {
 		return errors.New("OBSERVE_DELIVERY_PROBE_CONFIG is required")
 	}
-	var cfg probeConfig
+	var cfg deliveryProbeConfig
 	if err := json.Unmarshal([]byte(raw), &cfg); err != nil {
 		return fmt.Errorf("decode probe config: %w", err)
 	}
 
 	switch cfg.Mode {
 	case "retry":
-		report, err := runRetryScenarios(cfg)
+		report, err := runDeliveryRetryScenarios(cfg)
 		if err != nil {
 			return err
 		}
-		return json.NewEncoder(os.Stdout).Encode(report)
+		return json.NewEncoder(stdout).Encode(report)
 	case "pagination":
-		return runPaginationScenarios(cfg)
+		return runDeliveryPaginationScenarios(cfg)
 	default:
 		return fmt.Errorf("unsupported mode %q", cfg.Mode)
 	}
 }
 
-func runRetryScenarios(cfg probeConfig) (retryReport, error) {
+func runDeliveryRetryScenarios(cfg deliveryProbeConfig) (deliveryRetryReport, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 
-	var report retryReport
+	var report deliveryRetryReport
 
 	// Scenario 1: Ambiguous HTTP timeout after server acceptance with internal
 	// SDK retry (MaxAttempts: 2). The SDK retries the serialized envelope
@@ -275,7 +270,7 @@ func runRetryScenarios(cfg probeConfig) (retryReport, error) {
 	return report, nil
 }
 
-func runPaginationScenarios(cfg probeConfig) error {
+func runDeliveryPaginationScenarios(cfg deliveryProbeConfig) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 

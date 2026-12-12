@@ -337,13 +337,13 @@ tasks:
     desc: Run deterministic storage and ingestion smoke benchmarks with repeatability summary
     dir: '{{.SERVER_DIR}}'
     cmds:
-      - go run ./internal/tools/storagebench --profile smoke {{.CLI_ARGS}}
+      - go run ./internal/tools storage-bench --profile smoke {{.CLI_ARGS}}
 
   server:bench:storage:full:
     desc: Run full-scale deterministic storage and ingestion benchmarks with repeatability summary
     dir: '{{.SERVER_DIR}}'
     cmds:
-      - go run ./internal/tools/storagebench --profile full {{.CLI_ARGS}}
+      - go run ./internal/tools storage-bench --profile full {{.CLI_ARGS}}
 
   server:vet:
     desc: Run go vet on server
@@ -819,4 +819,4 @@ tasks:
     desc: Capture real populated and empty JSON contract fixtures from a live observe-server
     dir: '{{.SERVER_DIR}}'
     cmds:
-      - go run -trimpath ./internal/tools/captureiosfixtures --out ../ios/Sources/ObserveTestKit/Fixtures
+      - go run -trimpath ./internal/tools capture-ios-fixtures --out ../ios/Sources/ObserveTestKit/Fixtures

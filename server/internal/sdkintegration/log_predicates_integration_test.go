@@ -195,7 +195,7 @@ func TestGoSDKLogPredicatesAndFacetsEndToEnd(t *testing.T) {
 	}))
 	require.NoError(t, mainStore.Flush(ctx))
 
-	// Trigger endpoint used by logprobe after connecting to GET /v1/logs/tail.
+	// Trigger endpoint used by `sdk/go/internal/tools log` after connecting to GET /v1/logs/tail.
 	triggerSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
 			w.WriteHeader(http.StatusMethodNotAllowed)
@@ -395,7 +395,7 @@ func runLogProbe(t *testing.T, probeCfg logProbeConfig) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
 
-	command := exec.CommandContext(ctx, "go", "run", "./internal/logprobe")
+	command := exec.CommandContext(ctx, "go", "run", "./internal/tools", "log")
 	command.Dir = sdkDir
 	command.Env = append(os.Environ(),
 		"GOWORK=off",
@@ -409,5 +409,5 @@ func runLogProbe(t *testing.T, probeCfg logProbeConfig) {
 	if errors.As(err, &exitErr) {
 		stderr = exitErr.Stderr
 	}
-	require.NoError(t, err, "logprobe failed:\nstdout: %s\nstderr: %s", stdout, stderr)
+	require.NoError(t, err, "sdk tools log failed:\nstdout: %s\nstderr: %s", stdout, stderr)
 }

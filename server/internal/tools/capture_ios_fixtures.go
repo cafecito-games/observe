@@ -8,7 +8,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"flag"
 	"fmt"
 	"io"
 	"net"
@@ -23,6 +22,7 @@ import (
 	"github.com/getsentry/sentry-go"
 	"github.com/getsentry/sentry-go/attribute"
 	sentryzap "github.com/getsentry/sentry-go/zap"
+	"github.com/spf13/cobra"
 	"go.uber.org/zap"
 	"go.uber.org/zap/zapcore"
 
@@ -47,21 +47,34 @@ const (
 	defaultFixtureDir = "ios/Sources/ObserveTestKit/Fixtures"
 )
 
-func main() {
-	outDir := flag.String("out", defaultFixtureDir, "Directory where populated and empty JSON fixtures are written")
-	onlyMidnight := flag.Bool("only-midnight", false, "Capture only the deterministic UTC-midnight cross-partition log fixtures")
-	flag.Parse()
+func newCaptureIOSFixturesCommand(stdout io.Writer) *cobra.Command {
+	var (
+		outDir       string
+		onlyMidnight bool
+	)
 
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-	defer cancel()
+	cmd := &cobra.Command{
+		Use:   "capture-ios-fixtures",
+		Short: "Capture populated, cross-midnight, and empty JSON contract fixtures from a live observe-server",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			baseCtx := cmd.Context()
+			if baseCtx == nil {
+				baseCtx = context.Background()
+			}
+			ctx, cancel := context.WithTimeout(baseCtx, 2*time.Minute)
+			defer cancel()
 
-	if err := run(ctx, *outDir, *onlyMidnight); err != nil {
-		fmt.Fprintf(os.Stderr, "capture-ios-fixtures: %v\n", err)
-		os.Exit(1)
+			return runCaptureIOSFixtures(ctx, outDir, onlyMidnight, stdout)
+		},
 	}
+
+	cmd.Flags().StringVar(&outDir, "out", defaultFixtureDir, "Directory where populated and empty JSON fixtures are written")
+	cmd.Flags().BoolVar(&onlyMidnight, "only-midnight", false, "Capture only the deterministic UTC-midnight cross-partition log fixtures")
+	return cmd
 }
 
-func run(ctx context.Context, outDir string, onlyMidnight bool) error {
+func runCaptureIOSFixtures(ctx context.Context, outDir string, onlyMidnight bool, stdout io.Writer) error {
 	workDir, err := os.MkdirTemp("", "observe-ios-fixtures-*")
 	if err != nil {
 		return fmt.Errorf("create temp workspace: %w", err)
@@ -78,7 +91,7 @@ func run(ctx context.Context, outDir string, onlyMidnight bool) error {
 		if err := captureMidnightLogFixtures(ctx, httpClient, filepath.Join(workDir, "midnight-data"), populatedDir); err != nil {
 			return fmt.Errorf("capture midnight log fixtures: %w", err)
 		}
-		fmt.Printf("Captured live observe serve midnight log fixtures into %s\n", populatedDir)
+		_, _ = fmt.Fprintf(stdout, "Captured live observe serve midnight log fixtures into %s\n", populatedDir)
 		return nil
 	}
 
@@ -99,7 +112,7 @@ func run(ctx context.Context, outDir string, onlyMidnight bool) error {
 		return fmt.Errorf("capture empty fixtures: %w", err)
 	}
 
-	fmt.Printf("Captured live observe serve contract fixtures into %s\n", outDir)
+	_, _ = fmt.Fprintf(stdout, "Captured live observe serve contract fixtures into %s\n", outDir)
 	return nil
 }
 

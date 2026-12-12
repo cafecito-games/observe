@@ -1,6 +1,6 @@
 # Storage and Ingestion Performance Benchmarks
 
-This document describes Observe's repeatable storage and ingestion benchmark suite (`server/internal/storage/`), the machine-readable runner (`server/internal/tools/storagebench`), fixture definitions, and baseline repeatability measurements.
+This document describes Observe's repeatable storage and ingestion benchmark suite (`server/internal/storage/`), the machine-readable runner (`go run ./internal/tools storage-bench`), fixture definitions, and baseline repeatability measurements.
 
 The suite builds on `server/internal/storage/query_metrics_bench_test.go` and covers six storage workloads using deterministic, seeded fixtures and fixed UTC timestamps so measurements remain comparable across indexing, query, and storage engine changes:
 
@@ -31,7 +31,7 @@ Save both machine-readable JSON and `benchstat`-compatible raw Go benchmark text
 
 ```bash
 cd server
-go run ./internal/tools/storagebench \
+go run ./internal/tools storage-bench \
   --profile smoke \
   --count 5 \
   --benchtime 300ms \
@@ -48,7 +48,7 @@ OBSERVE_BENCH_PROFILE=smoke OBSERVE_BENCH_WARMUP=2 \
   go test -run '^$' -bench '^BenchmarkStorageLogSearch' -benchmem -count 5 -benchtime 300ms ./internal/storage
 ```
 
-### Runner Flags (`server/internal/tools/storagebench`)
+### Runner Flags (`go run ./internal/tools storage-bench`)
 
 | Flag | Default (`smoke`) | Default (`full`) | Description |
 | --- | --- | --- | --- |

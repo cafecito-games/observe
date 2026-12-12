@@ -40,7 +40,7 @@ import (
 // hermetic while `task sdk:integration` runs the full producer round trip.
 const integrationEnvVar = "OBSERVE_SDK_INTEGRATION"
 
-// probeReport mirrors the JSON contract the SDK's integrationprobe prints.
+// probeReport mirrors the JSON contract printed by `sdk/go/internal/tools integration`.
 type probeReport struct {
 	TraceID         string `json:"trace_id"`
 	RootSpanID      string `json:"root_span_id"`
@@ -513,7 +513,7 @@ func runProbe(t *testing.T, ingestURL, projectID, projectKey string) probeReport
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
 
-	command := exec.CommandContext(ctx, "go", "run", "./internal/integrationprobe")
+	command := exec.CommandContext(ctx, "go", "run", "./internal/tools", "integration")
 	command.Dir = sdkDir
 	command.Env = append(os.Environ(),
 		"GOWORK=off",
