@@ -55,7 +55,7 @@ public struct LogsView: View {
             .padding(.horizontal, ObserveSpacing.xl)
             .padding(.top, ObserveSpacing.sm)
 
-            if !store.records.isEmpty {
+            if !store.entries.isEmpty {
                 ObserveChart.histogram(
                     buckets: summary.buckets,
                     unit: .count,
@@ -154,7 +154,7 @@ public struct LogsView: View {
             .loading:
             ObserveLoadingView(title: "Loading logs…")
 
-        case .failed(let error) where store.records.isEmpty:
+        case .failed(let error) where store.entries.isEmpty:
             ObserveFailureView(
                 error: error,
                 serverURL: context.activeServer.baseURL,
@@ -164,7 +164,7 @@ public struct LogsView: View {
 
         case .loaded,
             .failed:
-            if store.records.isEmpty {
+            if store.entries.isEmpty {
                 ObserveEmptyStateView(
                     systemImage: "text.alignleft",
                     title: store.filter.hasActiveFilters ? "No matching logs" : "No logs in this window",

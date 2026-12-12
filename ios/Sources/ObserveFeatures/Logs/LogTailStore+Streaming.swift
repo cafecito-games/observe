@@ -24,10 +24,10 @@ extension LogTailStore {
             }
 
             let incomingEntries = makeEntries(from: page.logs)
-            let merged = Self.mergeAndBound(existing: [], incoming: incomingEntries, maxCount: maxBufferCount)
-            entries = merged
+            entryBuffer.replaceAll(with: incomingEntries)
+            entries = entryBuffer.entries
             nextCursor = page.nextCursor
-            hasMoreHistory = page.hasMore && page.nextCursor != nil && merged.count < maxBufferCount
+            hasMoreHistory = page.hasMore && page.nextCursor != nil && entryBuffer.count < maxBufferCount
             lastUpdatedAt = now()
             loadState = .loaded(records)
 
@@ -68,12 +68,14 @@ extension LogTailStore {
             }
 
             let incomingEntries = makeEntries(from: page.logs)
-            let merged = Self.mergeAndBound(existing: entries, incoming: incomingEntries, maxCount: maxBufferCount)
-            entries = merged
-            pruneExpandedIDs()
+            let hadCompactedLiveChanges = hasUnpublishedLiveChanges
+            let result = entryBuffer.merge(incomingEntries)
             nextCursor = page.nextCursor
-            hasMoreHistory = page.hasMore && page.nextCursor != nil && merged.count < maxBufferCount
-            loadState = .loaded(records)
+            hasMoreHistory = page.hasMore && page.nextCursor != nil && entryBuffer.count < maxBufferCount
+            if result.didChange || hadCompactedLiveChanges {
+                hasUnpublishedLiveChanges = false
+                applyVisibleBufferChanges(evictedIDs: hadCompactedLiveChanges ? nil : result.evictedIDs)
+            }
         } catch {
             guard generation == sessionGeneration, !Task.isCancelled else {
                 return
@@ -151,7 +153,7 @@ extension LogTailStore {
                     reconnectAttempt = 0
                     streamState = .connected
                 }
-                ingestLiveRecord(record)
+                ingestLiveRecord(record, generation: generation)
             }
         } catch {
             guard generation == sessionGeneration, !Task.isCancelled else {
@@ -161,12 +163,16 @@ extension LogTailStore {
             if classified == .cancelled {
                 return .cancelled
             }
+            cancelLiveBatchFlushTask()
+            flushPendingLiveBatch(generation: generation)
             return classified.isRetryable ? .transientDisconnect(classified) : .terminalFailure(classified)
         }
 
         guard generation == sessionGeneration, !Task.isCancelled else {
             return .cancelled
         }
+        cancelLiveBatchFlushTask()
+        flushPendingLiveBatch(generation: generation)
         return .transientDisconnect(nil)
     }
 
@@ -185,59 +191,6 @@ extension LogTailStore {
             retryAfter: retryAfter,
             randomUnit: randomUnit
         )
-    }
-
-    private func ingestLiveRecord(_ record: LogRecord) {
-        lastUpdatedAt = now()
-        let entry = makeEntry(from: record)
-        if isPaused {
-            pendingBufferedEntries = Self.mergeAndBound(
-                existing: pendingBufferedEntries,
-                incoming: [entry],
-                maxCount: maxBufferCount
-            )
-            return
-        }
-
-        entries = Self.mergeAndBound(
-            existing: entries,
-            incoming: [entry],
-            maxCount: maxBufferCount
-        )
-        pruneExpandedIDs()
-        loadState = .loaded(records)
-    }
-
-    internal func flushPendingBufferedRecords() {
-        guard !pendingBufferedEntries.isEmpty else {
-            return
-        }
-        let pending = pendingBufferedEntries
-        pendingBufferedEntries.removeAll()
-        entries = Self.mergeAndBound(
-            existing: entries,
-            incoming: pending,
-            maxCount: maxBufferCount
-        )
-        pruneExpandedIDs()
-        loadState = .loaded(records)
-    }
-
-    internal func pruneExpandedIDs() {
-        guard !expandedRecordIDs.isEmpty else {
-            return
-        }
-        let activeIDs = Set(entries.map(\.id))
-        expandedRecordIDs.formIntersection(activeIDs)
-    }
-
-    private func makeEntry(from record: LogRecord) -> LogEntry {
-        nextArrivalSequence &+= 1
-        return LogEntry.make(record: record, arrivalSequence: nextArrivalSequence)
-    }
-
-    private func makeEntries(from records: [LogRecord]) -> [LogEntry] {
-        records.map { makeEntry(from: $0) }
     }
 
     /// Merges incoming entries with existing entries, deduplicating persisted records by their

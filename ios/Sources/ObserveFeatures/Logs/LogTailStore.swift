@@ -18,12 +18,14 @@ public final class LogTailStore {
     public static let defaultMaxBufferCount = 1_000
     public static let defaultPageSize = 100
     public static let defaultFacetPreviewDebounce: Duration = .milliseconds(250)
+    public static let defaultLiveBatchInterval: Duration = .milliseconds(50)
 
     public let isScoped: Bool
     public let maxBufferCount: Int
     public let pageSize: Int
     public let reconnectPolicy: LogTailReconnectPolicy
     public let facetPreviewDebounce: Duration
+    public let liveBatchInterval: Duration
 
     public internal(set) var loadState: Loadable<[LogRecord]> = .idle
     public internal(set) var entries: [LogEntry] = []
@@ -53,6 +55,8 @@ public final class LogTailStore {
     @ObservationIgnored
     internal let sleep: SleepClosure
     @ObservationIgnored
+    internal let liveBatchSleep: SleepClosure
+    @ObservationIgnored
     internal let now: ClockClosure
     @ObservationIgnored
     internal let randomUnit: RandomUnitClosure
@@ -60,11 +64,27 @@ public final class LogTailStore {
     internal let onReenrollmentRequired: (@MainActor (ObserveError) -> Void)?
 
     @ObservationIgnored
+    internal var entryBuffer: LogEntryBuffer
+    @ObservationIgnored
+    internal var pausedEntryBuffer: LogEntryBuffer
+    @ObservationIgnored
+    internal var pendingLiveEntries: [LogEntry] = []
+    @ObservationIgnored
+    internal var pendingPausedEntries: [LogEntry] = []
+    @ObservationIgnored
     internal var nextCursor: String?
     @ObservationIgnored
     internal var nextArrivalSequence: UInt64 = 0
     @ObservationIgnored
     internal var sessionGeneration: UInt64 = 0
+    @ObservationIgnored
+    internal var liveBatchFlushToken: UInt64 = 0
+    @ObservationIgnored
+    internal var livePublishCount: Int = 0
+    @ObservationIgnored
+    internal var hasUnpublishedLiveChanges: Bool = false
+    @ObservationIgnored
+    internal var hasUnpublishedPausedChanges: Bool = false
     @ObservationIgnored
     internal var facetGeneration: UInt64 = 0
     @ObservationIgnored
@@ -82,6 +102,8 @@ public final class LogTailStore {
     @ObservationIgnored
     internal var tailTask: Task<Void, Never>?
     @ObservationIgnored
+    internal var liveBatchFlushTask: Task<Void, Never>?
+    @ObservationIgnored
     internal var facetDiscoveryTask: Task<Void, Never>?
     @ObservationIgnored
     internal var wildcardPreviewTask: Task<Void, Never>?
@@ -98,24 +120,31 @@ public final class LogTailStore {
         pageSize: Int = LogTailStore.defaultPageSize,
         reconnectPolicy: LogTailReconnectPolicy = .default,
         facetPreviewDebounce: Duration = LogTailStore.defaultFacetPreviewDebounce,
+        liveBatchInterval: Duration = LogTailStore.defaultLiveBatchInterval,
         sleep: @escaping SleepClosure = { duration in try await Task.sleep(for: duration) },
+        liveBatchSleep: @escaping SleepClosure = { duration in try await Task.sleep(for: duration) },
         now: @escaping ClockClosure = { Date() },
         randomUnit: @escaping RandomUnitClosure = { Double.random(in: 0...1) },
         onReenrollmentRequired: (@MainActor (ObserveError) -> Void)? = nil
     ) {
+        let clampedBufferCount = max(1, maxBufferCount)
         self.logService = logService
         self.filter = initialFilter.normalized()
         self.isScoped = isScoped
         self.activeServerID = isScoped ? nil : serverID
         self.savedFilterStore = isScoped ? nil : savedFilterStore
-        self.maxBufferCount = max(1, maxBufferCount)
+        self.maxBufferCount = clampedBufferCount
         self.pageSize = max(1, pageSize)
         self.reconnectPolicy = reconnectPolicy
         self.facetPreviewDebounce = facetPreviewDebounce
+        self.liveBatchInterval = liveBatchInterval
         self.sleep = sleep
+        self.liveBatchSleep = liveBatchSleep
         self.now = now
         self.randomUnit = randomUnit
         self.onReenrollmentRequired = onReenrollmentRequired
+        self.entryBuffer = LogEntryBuffer(maxCount: clampedBufferCount)
+        self.pausedEntryBuffer = LogEntryBuffer(maxCount: clampedBufferCount)
 
         if !isScoped, savedFilterStore != nil, serverID != nil {
             loadSavedFilters()
@@ -131,7 +160,9 @@ public final class LogTailStore {
         pageSize: Int = LogTailStore.defaultPageSize,
         reconnectPolicy: LogTailReconnectPolicy = .default,
         facetPreviewDebounce: Duration = LogTailStore.defaultFacetPreviewDebounce,
+        liveBatchInterval: Duration = LogTailStore.defaultLiveBatchInterval,
         sleep: @escaping SleepClosure = { duration in try await Task.sleep(for: duration) },
+        liveBatchSleep: @escaping SleepClosure = { duration in try await Task.sleep(for: duration) },
         now: @escaping ClockClosure = { Date() },
         randomUnit: @escaping RandomUnitClosure = { Double.random(in: 0...1) },
         onReenrollmentRequired: (@MainActor (ObserveError) -> Void)? = nil
@@ -146,7 +177,9 @@ public final class LogTailStore {
             pageSize: pageSize,
             reconnectPolicy: reconnectPolicy,
             facetPreviewDebounce: facetPreviewDebounce,
+            liveBatchInterval: liveBatchInterval,
             sleep: sleep,
+            liveBatchSleep: liveBatchSleep,
             now: now,
             randomUnit: randomUnit,
             onReenrollmentRequired: onReenrollmentRequired
@@ -157,10 +190,13 @@ public final class LogTailStore {
         loadTask?.cancel()
         loadMoreTask?.cancel()
         tailTask?.cancel()
+        liveBatchFlushTask?.cancel()
         facetDiscoveryTask?.cancel()
         wildcardPreviewTask?.cancel()
     }
+}
 
+extension LogTailStore {
     // MARK: - Derived State
 
     /// Visible buffered log records in newest-first display order.
@@ -183,6 +219,11 @@ public final class LogTailStore {
         pendingBufferedEntries.count
     }
 
+    /// Count of live SSE records currently staged in the short-window coalescing batch.
+    internal var pendingLiveBatchCount: Int {
+        pendingLiveEntries.count + pendingPausedEntries.count
+    }
+
     /// `true` when the SSE tail is waiting to reconnect after a transient drop.
     public var isReconnecting: Bool {
         if case .reconnecting = streamState {
@@ -199,99 +240,21 @@ public final class LogTailStore {
     /// Severity-colored volume histogram derived from the currently visible records.
     public var volumeSummary: LogVolumeSummary {
         LogVolumeHistogramBuilder.build(
-            records: records,
+            entries: entries,
             timeRange: filter.timeRange,
             now: lastUpdatedAt ?? now()
         )
     }
 
-    // MARK: - Lifecycle
-
-    /// Re-queries paginated history and restarts the live SSE tail with the active filter state.
-    public func reload() {
-        isStarted = true
-        sessionGeneration &+= 1
-        let generation = sessionGeneration
-
-        loadTask?.cancel()
-        loadMoreTask?.cancel()
-        tailTask?.cancel()
-        loadTask = nil
-        loadMoreTask = nil
-        tailTask = nil
-        cancelFacetDiscovery()
-
-        isLoadingMoreHistory = false
-        nextCursor = nil
-        hasMoreHistory = false
-        entries.removeAll()
-        pendingBufferedEntries.removeAll()
-        expandedRecordIDs.removeAll()
-        loadState = .loading
-
-        let shouldStartTail = filter.supportsLiveTail(now: now())
-        let mayStartTail = shouldStartTail && permitsLiveTailExecution
-        isTailSuspendedForLifecycle = shouldStartTail && !mayStartTail
-        streamState = mayStartTail ? .connecting : .stopped
-
-        let historyQuery = filter.toLogQuery(limit: pageSize)
-        let tailQuery = filter.toLogQuery()
-
-        loadTask = Task { [weak self] in
-            guard let self else {
-                return
-            }
-            await self.performInitialLoad(
-                historyQuery: historyQuery,
-                tailQuery: tailQuery,
-                shouldStartTail: shouldStartTail,
-                generation: generation
-            )
-        }
-    }
-
-    /// Loads the next page of older historical records using keyset pagination.
-    public func loadOlderPage() {
-        guard hasMoreHistory, !isLoadingMoreHistory, let cursor = nextCursor else {
-            return
-        }
-        let generation = sessionGeneration
-        isLoadingMoreHistory = true
-        let pageQuery = filter.toLogQuery(limit: pageSize, cursor: cursor)
-
-        loadMoreTask?.cancel()
-        loadMoreTask = Task { [weak self] in
-            guard let self else {
-                return
-            }
-            await self.performLoadMore(query: pageQuery, generation: generation)
-        }
-    }
-
-    /// Immediately cancels any pending backoff wait and reconnects the SSE tail while preserving rows.
-    public func reconnectNow() {
-        guard filter.supportsLiveTail(now: now()) else {
-            return
-        }
-        guard permitsLiveTailExecution else {
-            isTailSuspendedForLifecycle = true
-            streamState = .stopped
-            return
-        }
-        let generation = sessionGeneration
-        tailTask?.cancel()
-        tailTask = nil
-        isTailSuspendedForLifecycle = false
-        streamState = .connecting
-        startTailLoop(query: filter.toLogQuery(), generation: generation)
-    }
-}
-
-extension LogTailStore {
     // MARK: - Pause, Resume, Jump-to-Live, and Expansion
 
     /// Pauses appending incoming SSE records to the visible list without dropping the SSE connection.
     public func pause() {
+        guard !isPaused else {
+            return
+        }
+        cancelLiveBatchFlushTask()
+        flushPendingLiveBatch(generation: sessionGeneration)
         isPaused = true
     }
 
@@ -325,6 +288,9 @@ extension LogTailStore {
         if isPaused {
             isPaused = false
             flushPendingBufferedRecords()
+        } else {
+            cancelLiveBatchFlushTask()
+            flushPendingLiveBatch(generation: sessionGeneration)
         }
         isScrolledAwayFromLive = false
         scrollToLiveToken &+= 1
