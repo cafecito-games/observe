@@ -108,14 +108,33 @@ func TestNoopAndNilClientMethods(t *testing.T) {
 			assert.NoError(t, err)
 			assert.Empty(t, nilEventID)
 
-			// Flush and Shutdown succeed even with nil or canceled contexts and when repeated.
+			// Flush, FlushWithResult, Sequence, and Shutdown succeed even with
+			// nil or canceled contexts, invalid flush options, and when repeated.
+			assert.Zero(t, client.Sequence())
 			assert.NoError(t, client.Flush(baseCtx))
 			assert.NoError(t, client.Flush(canceledCtx))
 			assert.NoError(t, client.Flush(nilCtx))
 
+			result, err := client.FlushWithResult(baseCtx, observe.FlushOptions{})
+			assert.NoError(t, err)
+			assert.Equal(t, observe.FlushResult{}, result)
+
+			result, err = client.FlushWithResult(canceledCtx, observe.FlushOptions{AfterSequence: 5, Watermark: 2})
+			assert.NoError(t, err)
+			assert.Equal(t, observe.FlushResult{}, result)
+
+			result, err = client.FlushWithResult(nilCtx, observe.FlushOptions{AfterSequence: 10})
+			assert.NoError(t, err)
+			assert.Equal(t, observe.FlushResult{}, result)
+
 			assert.NoError(t, client.Shutdown(baseCtx))
 			assert.NoError(t, client.Shutdown(canceledCtx))
 			assert.NoError(t, client.Shutdown(nilCtx))
+
+			result, err = client.FlushWithResult(baseCtx, observe.FlushOptions{})
+			assert.NoError(t, err)
+			assert.Equal(t, observe.FlushResult{}, result)
+			assert.Zero(t, client.Sequence())
 
 			// Producer calls after Shutdown remain no-ops rather than returning ErrClosed.
 			assert.NoError(t, client.RecordMetric(baseCtx, observe.Metric{
@@ -194,7 +213,11 @@ func TestNoopClientConcurrent(t *testing.T) {
 					assert.Empty(t, eventID)
 
 					assert.NoError(t, span.End(observe.SpanStatusOK))
+					assert.Zero(t, target.Sequence())
 					assert.NoError(t, target.Flush(ctx))
+					flushResult, flushErr := target.FlushWithResult(ctx, observe.FlushOptions{})
+					assert.NoError(t, flushErr)
+					assert.Equal(t, observe.FlushResult{}, flushResult)
 					assert.Equal(t, observe.Stats{}, target.Stats())
 				}
 				assert.NoError(t, target.Shutdown(ctx))

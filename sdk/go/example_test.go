@@ -187,6 +187,79 @@ func ExampleClient_Flush() {
 		stats.Enqueued, stats.Sent, stats.Retried, stats.QueueFull, stats.Failed)
 }
 
+// ExampleClient_FlushWithResult distinguishes caller wait expiry from permanent
+// delivery failure and confirms recovery after a historical failure without
+// recreating the client.
+func ExampleClient_FlushWithResult() {
+	client, ctx := exampleClient()
+
+	cursor := client.Sequence()
+	records := []observe.LogRecord{
+		{Level: observe.LogInfo, Body: "batch line 1"},
+		{Level: observe.LogInfo, Body: "batch line 2"},
+	}
+
+	enqueue := func() error {
+		for _, record := range records {
+			if err := client.Log(ctx, record); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+
+	if err := enqueue(); err != nil {
+		log.Println("observe enqueue:", err)
+		return
+	}
+
+	var waitWatermark uint64
+	for {
+		flushCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+		result, err := client.FlushWithResult(flushCtx, observe.FlushOptions{
+			AfterSequence: cursor,
+			Watermark:     waitWatermark,
+		})
+		cancel()
+
+		switch {
+		case err == nil:
+			// Every record in (cursor, result.Watermark] was confirmed delivered.
+			// Pass result.Watermark as AfterSequence for the next batch.
+			log.Printf("delivered=%d next_cursor=%d", result.Delivered, result.Watermark)
+			return
+
+		case errors.Is(err, observe.ErrFlushIncomplete) && !errors.Is(err, observe.ErrDeliveryFailed):
+			// Caller stopped waiting while records remain queued or in flight.
+			// Keep waiting on the same range instead of re-enqueuing.
+			if ctx.Err() != nil {
+				log.Println("observe flush canceled:", ctx.Err())
+				return
+			}
+			waitWatermark = result.Watermark
+
+		case errors.Is(err, observe.ErrDeliveryFailed):
+			// At least one record in the range permanently failed (or failure
+			// history was truncated). Advance past the failed range, re-enqueue,
+			// and retry on the same client.
+			if ctx.Err() != nil {
+				log.Println("observe flush canceled:", ctx.Err())
+				return
+			}
+			cursor = result.Watermark
+			waitWatermark = 0
+			if err := enqueue(); err != nil {
+				log.Println("observe re-enqueue:", err)
+				return
+			}
+
+		default:
+			log.Println("observe flush:", err)
+			return
+		}
+	}
+}
+
 // ExampleNewHandler routes an application's log/slog output to Observe.
 func ExampleNewHandler() {
 	client, ctx := exampleClient()
