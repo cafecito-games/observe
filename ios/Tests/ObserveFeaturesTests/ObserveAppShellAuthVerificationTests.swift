@@ -2,10 +2,11 @@
 // SPDX-License-Identifier: MIT
 
 import Foundation
-import ObserveFeatures
 import ObserveKit
 import ObserveTestKit
 import Testing
+
+@testable import ObserveFeatures
 
 @Suite("App Shell Store — Auth Verification & Forbidden Isolation")
 struct ObserveAppShellAuthVerificationTests {
@@ -165,8 +166,7 @@ struct ObserveAppShellAuthVerificationTests {
         prodSession.fakes.system.setProjectsResponse(.success([]))
 
         await store.pushCoordinator.handleDeviceToken(Data([0x11, 0x22, 0x33, 0x44]))
-        await Task.yield()
-        await Task.yield()
+        await store.awaitPendingReenrollmentHandling()
 
         #expect(store.rootRoute == .mainShell(activeServerID: prodID))
         #expect(store.activeServer?.id == prodID)
