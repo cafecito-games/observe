@@ -456,7 +456,6 @@ func runLogFacetScanQuery(
 	filter logFilterSpec,
 	ftsSearch string,
 ) (*sql.Rows, error) {
-	fromClause, whereClause, filterArgs := buildLogFilterSQL(filter, ftsSearch)
-	querySQL := `SELECT l.id, l.service, l.server_id, l.environment, l.release, l.trace_id, l.attrs_json ` + fromClause + whereClause
-	return db.QueryContext(ctx, querySQL, filterArgs...)
+	return queryRows(ctx, db, logSelect(filter, ftsSearch).
+		Columns("l.id, l.service, l.server_id, l.environment, l.release, l.trace_id, l.attrs_json"))
 }

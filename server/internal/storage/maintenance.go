@@ -13,6 +13,8 @@ import (
 	"time"
 
 	"github.com/cafecito-games/observe/server/internal/archive"
+	"github.com/cafecito-games/observe/server/internal/metadb"
+	"github.com/cafecito-games/observe/server/internal/partitiondb"
 	"github.com/cafecito-games/observe/server/internal/sketch"
 )
 
@@ -353,11 +355,10 @@ func (s *Store) sealPartition(ctx context.Context, day string, now time.Time) er
 	_ = os.Remove(dbPath + "-shm")
 
 	s.metaWriteMu.Lock()
-	_, err = s.metaWriteDB.ExecContext(ctx, `
-		INSERT INTO archive_manifest (day, sealed_at)
-		VALUES (?, ?)
-		ON CONFLICT(day) DO UPDATE SET sealed_at = excluded.sealed_at
-	`, day, now.UTC().Unix())
+	_, err = metadb.New(s.metaWriteDB).SealPartition(ctx, metadb.SealPartitionParams{
+		Day:      day,
+		SealedAt: now.UTC().Unix(),
+	})
 	s.metaWriteMu.Unlock()
 	if err != nil {
 		return err
@@ -456,11 +457,7 @@ func rollup10sTo1m(ctx context.Context, db *sql.DB) error {
 		sketch     *sketch.DDSketch
 	}
 
-	rows, err := db.QueryContext(ctx, `
-		SELECT series_id, bucket_ts, count, sum, min, max, last, sketch
-		FROM metric_buckets_10s
-		ORDER BY bucket_ts ASC
-	`)
+	rows, err := db.QueryContext(ctx, partitiondb.RollupBuckets)
 	if err != nil {
 		return err
 	}
@@ -537,10 +534,7 @@ func rollup10sTo1m(ctx context.Context, db *sql.DB) error {
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	stmt, err := tx.PrepareContext(ctx, `
-		INSERT OR REPLACE INTO metric_buckets_1m (series_id, bucket_ts, count, sum, min, max, last, sketch)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-	`)
+	stmt, err := tx.PrepareContext(ctx, partitiondb.WriteMinuteBucket)
 	if err != nil {
 		return err
 	}
@@ -571,24 +565,10 @@ func (s *Store) snapshotSeriesIntoPartition(ctx context.Context, partDB *sql.DB)
 	if s.metaReadDB == nil {
 		return nil
 	}
-	rows, err := partDB.QueryContext(ctx, `SELECT DISTINCT series_id FROM metric_buckets_10s UNION SELECT DISTINCT series_id FROM metric_buckets_1m`)
+	seriesIDs, err := partitiondb.New(partDB).SnapshotSeriesIDs(ctx)
 	if err != nil {
 		return err
 	}
-	var seriesIDs []int64
-	for rows.Next() {
-		var id int64
-		if scanErr := rows.Scan(&id); scanErr != nil {
-			_ = rows.Close()
-			return scanErr
-		}
-		seriesIDs = append(seriesIDs, id)
-	}
-	if rowsErr := rows.Err(); rowsErr != nil {
-		_ = rows.Close()
-		return rowsErr
-	}
-	_ = rows.Close()
 
 	if len(seriesIDs) == 0 {
 		return nil
@@ -604,31 +584,14 @@ func (s *Store) snapshotSeriesIntoPartition(ctx context.Context, partDB *sql.DB)
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	insertStmt, err := tx.PrepareContext(ctx, `
-		INSERT OR REPLACE INTO metric_series (
-			series_id, project_id, name, metric_type, unit, service, server_id, environment, release,
-			attrs_canonical, attrs_hash, first_seen_ts, last_seen_ts
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-	`)
+	insertStmt, err := tx.PrepareContext(ctx, partitiondb.WriteSeriesSnapshot)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = insertStmt.Close() }()
 
 	for _, id := range seriesIDs {
-		var (
-			projectID, name, metricType, unit, service, serverID, env, rel, attrsCanonical string
-			attrsHash                                                                      []byte
-			firstSeenTS, lastSeenTS                                                        int64
-		)
-		scanErr := s.metaReadDB.QueryRowContext(ctx, `
-			SELECT project_id, name, metric_type, unit, service, server_id, environment, release,
-			       attrs_canonical, attrs_hash, first_seen_ts, last_seen_ts
-			FROM metric_series WHERE series_id = ?
-		`, id).Scan(
-			&projectID, &name, &metricType, &unit, &service, &serverID, &env, &rel,
-			&attrsCanonical, &attrsHash, &firstSeenTS, &lastSeenTS,
-		)
+		row, scanErr := metadb.New(s.metaReadDB).SeriesDetails(ctx, id)
 		if errors.Is(scanErr, sql.ErrNoRows) {
 			continue
 		}
@@ -636,8 +599,8 @@ func (s *Store) snapshotSeriesIntoPartition(ctx context.Context, partDB *sql.DB)
 			return scanErr
 		}
 		if _, execErr := insertStmt.ExecContext(
-			ctx, id, projectID, name, metricType, unit, service, serverID, env, rel,
-			attrsCanonical, attrsHash, firstSeenTS, lastSeenTS,
+			ctx, id, row.ProjectID, row.Name, row.MetricType, row.Unit, row.Service, row.ServerID, row.Environment, row.Release,
+			row.AttrsCanonical, row.AttrsHash, row.FirstSeenTs, row.LastSeenTs,
 		); execErr != nil {
 			return execErr
 		}
@@ -650,19 +613,14 @@ func (s *Store) markArchiveUploaded(ctx context.Context, day string, partDone, a
 	defer s.metaWriteMu.Unlock()
 
 	if partDone {
-		_, err := s.metaWriteDB.ExecContext(ctx, `
-			INSERT INTO archive_manifest (day, partition_uploaded, uploaded_at)
-			VALUES (?, 1, ?)
-			ON CONFLICT(day) DO UPDATE SET partition_uploaded = 1, uploaded_at = excluded.uploaded_at
-		`, day, now.UTC().Unix())
+		_, err := metadb.New(s.metaWriteDB).MarkPartitionUploaded(ctx, metadb.MarkPartitionUploadedParams{
+			Day:        day,
+			UploadedAt: now.UTC().Unix(),
+		})
 		return err
 	}
 	if attachDone {
-		_, err := s.metaWriteDB.ExecContext(ctx, `
-			INSERT INTO archive_manifest (day, attachments_uploaded)
-			VALUES (?, 1)
-			ON CONFLICT(day) DO UPDATE SET attachments_uploaded = 1
-		`, day)
+		_, err := metadb.New(s.metaWriteDB).MarkAttachmentsUploaded(ctx, day)
 		return err
 	}
 	return nil

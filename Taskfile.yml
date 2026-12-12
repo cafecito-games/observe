@@ -176,6 +176,16 @@ tasks:
       - task: scout:check:release-order
       - task: symbolic:check:release-order
 
+  sqlc:
+    desc: Regenerate SQLite query packages
+    cmds:
+      - bash server/generate-sql.sh
+
+  sqlc:check:
+    desc: Verify generated SQLite query packages
+    cmds:
+      - bash server/generate-sql.sh --check
+
   openapi:
     desc: Regenerate api/openapi.yaml from the Huma v2 Query API
     dir: '{{.SERVER_DIR}}'
@@ -196,6 +206,7 @@ tasks:
   ci:
     desc: Run all CI checks locally
     cmds:
+      - task: sqlc:check
       - task: openapi:check
       - task: format:check
       - task: tidy:check

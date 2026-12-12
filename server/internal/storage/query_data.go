@@ -16,7 +16,11 @@ import (
 	"strings"
 	"time"
 
+	sq "github.com/Masterminds/squirrel"
+
+	"github.com/cafecito-games/observe/server/internal/metadb"
 	"github.com/cafecito-games/observe/server/internal/model"
+	"github.com/cafecito-games/observe/server/internal/partitiondb"
 )
 
 const (
@@ -182,28 +186,17 @@ func (s *Store) loadArchiveManifest(ctx context.Context) map[string]manifestStat
 	if s.metaReadDB == nil {
 		return result
 	}
-	rows, err := s.metaReadDB.QueryContext(ctx, `SELECT day, sealed_at, partition_uploaded, attachments_uploaded FROM archive_manifest`)
+	rows, err := metadb.New(s.metaReadDB).LoadArchiveManifest(ctx)
 	if err != nil {
 		return result
 	}
-	defer func() { _ = rows.Close() }()
-
-	for rows.Next() {
-		var (
-			day          string
-			sealedAt     int64
-			partUploaded int
-			attUploaded  int
-		)
-		if scanErr := rows.Scan(&day, &sealedAt, &partUploaded, &attUploaded); scanErr == nil {
-			result[day] = manifestStatus{
-				sealed:              sealedAt > 0,
-				archived:            partUploaded != 0,
-				partitionUploaded:   partUploaded != 0,
-				attachmentsUploaded: attUploaded != 0,
-			}
+	for _, row := range rows {
+		result[row.Day] = manifestStatus{
+			sealed: row.SealedAt > 0, archived: row.PartitionUploaded != 0,
+			partitionUploaded: row.PartitionUploaded != 0, attachmentsUploaded: row.AttachmentsUploaded != 0,
 		}
 	}
+
 	return result
 }
 
@@ -319,15 +312,16 @@ func (s *Store) queryLogsInPartition(ctx context.Context, day string, filter log
 }
 
 func runLogQuery(ctx context.Context, db *sql.DB, filter logFilterSpec, ftsSearch string, limit int) (*sql.Rows, error) {
-	fromClause, whereClause, args := buildLogFilterSQL(filter, ftsSearch)
-	querySQL := `SELECT l.id, l.ts_ns, l.project_id, l.level, l.severity, l.service, l.server_id, l.environment, l.release, l.trace_id, l.span_id, l.body, l.attrs_json ` + fromClause + whereClause + ` ORDER BY l.ts_ns DESC, l.id DESC`
+	b := logSelect(filter, ftsSearch).
+		Columns("l.id, l.ts_ns, l.project_id, l.level, l.severity, l.service, l.server_id, l.environment, l.release, l.trace_id, l.span_id, l.body, l.attrs_json").
+		OrderBy("l.ts_ns DESC, l.id DESC")
+
 	// When any predicate requires Go post-filtering, scan beyond limit so we don't truncate early.
 	if !filter.requiresGoPostFilter() {
-		querySQL += " LIMIT ?"
-		args = append(args, limit)
+		b = b.Suffix("LIMIT ?", limit)
 	}
 
-	return db.QueryContext(ctx, querySQL, args...)
+	return queryRows(ctx, db, b)
 }
 
 func quoteFTS5Query(raw string) string {
@@ -388,39 +382,26 @@ func (s *Store) ListIssues(ctx context.Context, query model.IssueQuery) ([]model
 	}
 	projectID := s.resolveProjectID(query.Project)
 
-	var (
-		conds []string
-		args  []any
-	)
+	b := sq.Select(`group_id, project_id, status, level, title, culprit, service, first_seen_ns, last_seen_ns, event_count, last_event_id, last_release, last_env`).
+		From("issue_groups")
+
 	if projectID != "" {
-		conds = append(conds, "project_id = ?")
-		args = append(args, projectID)
+		b = b.Where("project_id = ?", projectID)
 	}
 	if query.Status != "" {
-		conds = append(conds, "status = ?")
-		args = append(args, string(query.Status))
+		b = b.Where("status = ?", string(query.Status))
 	}
 	if query.Level != "" {
-		conds = append(conds, "LOWER(level) = LOWER(?)")
-		args = append(args, query.Level)
+		b = b.Where("LOWER(level) = LOWER(?)", query.Level)
 	}
 	if query.Service != "" {
-		conds = append(conds, "service = ?")
-		args = append(args, query.Service)
+		b = b.Where("service = ?", query.Service)
 	}
 	if search := strings.TrimSpace(query.Search); search != "" {
-		conds = append(conds, "(INSTR(LOWER(title), LOWER(?)) > 0 OR INSTR(LOWER(culprit), LOWER(?)) > 0 OR group_id = ?)")
-		args = append(args, search, search, search)
+		b = b.Where("(INSTR(LOWER(title), LOWER(?)) > 0 OR INSTR(LOWER(culprit), LOWER(?)) > 0 OR group_id = ?)", search, search, search)
 	}
 
-	querySQL := `SELECT group_id, project_id, status, level, title, culprit, service, first_seen_ns, last_seen_ns, event_count, last_event_id, last_release, last_env FROM issue_groups`
-	if len(conds) > 0 {
-		querySQL += " WHERE " + strings.Join(conds, " AND ")
-	}
-	querySQL += " ORDER BY last_seen_ns DESC LIMIT ?"
-	args = append(args, limit)
-
-	rows, err := s.metaReadDB.QueryContext(ctx, querySQL, args...)
+	rows, err := queryRows(ctx, s.metaReadDB, b.OrderBy("last_seen_ns DESC").Suffix("LIMIT ?", limit))
 	if err != nil {
 		return nil, fmt.Errorf("list issue_groups: %w", err)
 	}
@@ -464,10 +445,7 @@ func (s *Store) GetIssue(ctx context.Context, groupID string, eventLimit int) (*
 		eventLimit = defaultIssueEventLimit
 	}
 
-	row := s.metaReadDB.QueryRowContext(ctx, `
-		SELECT group_id, project_id, status, level, title, culprit, service, first_seen_ns, last_seen_ns, event_count, last_event_id, last_release, last_env
-		FROM issue_groups WHERE group_id = ?
-	`, groupID)
+	row := s.metaReadDB.QueryRowContext(ctx, metadb.GetIssue, groupID)
 	issue, err := scanIssueGroupRow(row)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
@@ -496,11 +474,7 @@ func (s *Store) GetIssue(ctx context.Context, groupID string, eventLimit int) (*
 		}
 		remaining := eventLimit - len(events)
 		partErr := s.withReadPartitionHandle(day, func(handle *readPartitionHandle) error {
-			rows, qErr := handle.db.QueryContext(ctx, eventSelectSQL(handle.hasSymbolicationCols)+`
-				WHERE group_id = ?
-				ORDER BY ts_ns DESC
-				LIMIT ?
-			`, groupID, remaining)
+			rows, qErr := queryRows(ctx, handle.db, eventSelect(handle.hasSymbolicationCols).Where("group_id = ?", groupID).OrderBy("ts_ns DESC").Suffix("LIMIT ?", remaining))
 			if qErr != nil {
 				return qErr
 			}
@@ -556,27 +530,17 @@ func (s *Store) QueryIssueHourlyCounts(ctx context.Context, groupID string, from
 
 	for _, day := range days {
 		partErr := s.withReadPartition(day, func(db *sql.DB) error {
-			var (
-				conditions []string
-				args       []any
-			)
-			conditions = append(conditions, "group_id = ?")
-			args = append(args, trimmedGroupID)
+			b := sq.Select().Column("(ts_ns / ?) * 3600 AS bucket_sec", nanosPerHour).Column("COUNT(*)").From("events")
+
+			b = b.Where("group_id = ?", trimmedGroupID)
 			if !from.IsZero() {
-				conditions = append(conditions, "ts_ns >= ?")
-				args = append(args, from.UTC().UnixNano())
+				b = b.Where("ts_ns >= ?", from.UTC().UnixNano())
 			}
 			if !to.IsZero() {
-				conditions = append(conditions, "ts_ns <= ?")
-				args = append(args, to.UTC().UnixNano())
+				b = b.Where("ts_ns <= ?", to.UTC().UnixNano())
 			}
 
-			querySQL := fmt.Sprintf(
-				`SELECT (ts_ns / %d) * 3600 AS bucket_sec, COUNT(*) FROM events WHERE %s GROUP BY bucket_sec`,
-				nanosPerHour,
-				strings.Join(conditions, " AND "),
-			)
-			rows, queryErr := db.QueryContext(ctx, querySQL, args...)
+			rows, queryErr := queryRows(ctx, db, b.GroupBy("bucket_sec"))
 			if queryErr != nil {
 				return queryErr
 			}
@@ -640,12 +604,6 @@ func (s *Store) QueryFeedbackByEventIDs(ctx context.Context, projectID string, e
 		return nil, err
 	}
 
-	placeholders := make([]string, len(uniqueEventIDs))
-	for index := range uniqueEventIDs {
-		placeholders[index] = "?"
-	}
-	inClause := "associated_event_id IN (" + strings.Join(placeholders, ",") + ")"
-
 	results := make([]model.FeedbackRecord, 0, min(limit, len(uniqueEventIDs)))
 	for _, day := range days {
 		if len(results) >= limit {
@@ -653,24 +611,12 @@ func (s *Store) QueryFeedbackByEventIDs(ctx context.Context, projectID string, e
 		}
 		remaining := limit - len(results)
 		partErr := s.withReadPartition(day, func(db *sql.DB) error {
-			var (
-				conditions []string
-				args       []any
-			)
-			if resolvedProjectID != "" {
-				conditions = append(conditions, "project_id = ?")
-				args = append(args, resolvedProjectID)
-			}
-			conditions = append(conditions, inClause)
-			for _, eventID := range uniqueEventIDs {
-				args = append(args, eventID)
-			}
-			args = append(args, remaining)
+			b := feedbackSelect().Where(sq.Eq{"associated_event_id": uniqueEventIDs})
 
-			querySQL := `SELECT id, associated_event_id, project_id, ts_ns, name, message, release, environment, payload_json FROM feedback WHERE ` +
-				strings.Join(conditions, " AND ") +
-				` ORDER BY ts_ns DESC LIMIT ?`
-			rows, queryErr := db.QueryContext(ctx, querySQL, args...)
+			if resolvedProjectID != "" {
+				b = b.Where("project_id = ?", resolvedProjectID)
+			}
+			rows, queryErr := queryRows(ctx, db, b.OrderBy("ts_ns DESC").Suffix("LIMIT ?", remaining))
 			if queryErr != nil {
 				return queryErr
 			}
@@ -725,7 +671,10 @@ func (s *Store) UpdateIssueStatus(ctx context.Context, groupID string, status mo
 	}
 
 	s.metaWriteMu.Lock()
-	res, err := s.metaWriteDB.ExecContext(ctx, `UPDATE issue_groups SET status = ? WHERE group_id = ?`, string(status), groupID)
+	res, err := metadb.New(s.metaWriteDB).UpdateIssueStatus(ctx, metadb.UpdateIssueStatusParams{
+		Status:  string(status),
+		GroupID: groupID,
+	})
 	s.metaWriteMu.Unlock()
 	if err != nil {
 		return nil, fmt.Errorf("update issue status %q: %w", groupID, err)
@@ -738,10 +687,7 @@ func (s *Store) UpdateIssueStatus(ctx context.Context, groupID string, status mo
 		return nil, ErrNotFound
 	}
 
-	row := s.metaReadDB.QueryRowContext(ctx, `
-		SELECT group_id, project_id, status, level, title, culprit, service, first_seen_ns, last_seen_ns, event_count, last_event_id, last_release, last_env
-		FROM issue_groups WHERE group_id = ?
-	`, groupID)
+	row := s.metaReadDB.QueryRowContext(ctx, metadb.GetIssue, groupID)
 	issue, err := scanIssueGroupRow(row)
 	if err != nil {
 		return nil, err
@@ -766,10 +712,7 @@ func (s *Store) GetEvent(ctx context.Context, eventID string) (*model.EventRecor
 	for _, day := range days {
 		var found *model.EventRecord
 		partErr := s.withReadPartitionHandle(day, func(handle *readPartitionHandle) error {
-			rows, qErr := handle.db.QueryContext(ctx, eventSelectSQL(handle.hasSymbolicationCols)+`
-				WHERE event_id = ?
-				LIMIT 1
-			`, eventID)
+			rows, qErr := queryRows(ctx, handle.db, eventSelect(handle.hasSymbolicationCols).Where("event_id = ?", eventID).Limit(1))
 			if qErr != nil {
 				return qErr
 			}
@@ -817,13 +760,7 @@ func (s *Store) GetAttachment(ctx context.Context, eventID, filename string) (*m
 				row  model.AttachmentMeta
 				tsNS int64
 			)
-			scanErr := db.QueryRowContext(ctx, `
-				SELECT id, event_id, project_id, ts_ns, filename, content_type, attachment_type, size_bytes, sha256, rel_path
-				FROM attachments
-				WHERE event_id = ? AND filename = ?
-				ORDER BY id DESC
-				LIMIT 1
-			`, eventID, filename).Scan(
+			scanErr := db.QueryRowContext(ctx, partitiondb.GetAttachment, eventID, filename).Scan(
 				&row.ID, &row.EventID, &row.ProjectID, &tsNS, &row.Filename,
 				&row.ContentType, &row.AttachmentType, &row.SizeBytes, &row.SHA256, &row.RelPath,
 			)
@@ -886,35 +823,22 @@ func (s *Store) QueryFeedback(ctx context.Context, query model.FeedbackQuery) ([
 		}
 		remaining := limit - len(results)
 		partErr := s.withReadPartition(day, func(db *sql.DB) error {
-			var (
-				conds []string
-				args  []any
-			)
+			b := feedbackSelect()
+
 			if projectID != "" {
-				conds = append(conds, "project_id = ?")
-				args = append(args, projectID)
+				b = b.Where("project_id = ?", projectID)
 			}
 			if !query.From.IsZero() {
-				conds = append(conds, "ts_ns >= ?")
-				args = append(args, query.From.UTC().UnixNano())
+				b = b.Where("ts_ns >= ?", query.From.UTC().UnixNano())
 			}
 			if !query.To.IsZero() {
-				conds = append(conds, "ts_ns <= ?")
-				args = append(args, query.To.UTC().UnixNano())
+				b = b.Where("ts_ns <= ?", query.To.UTC().UnixNano())
 			}
 			if search := strings.TrimSpace(query.Search); search != "" {
-				conds = append(conds, "(INSTR(LOWER(message), LOWER(?)) > 0 OR INSTR(LOWER(name), LOWER(?)) > 0)")
-				args = append(args, search, search)
+				b = b.Where("(INSTR(LOWER(message), LOWER(?)) > 0 OR INSTR(LOWER(name), LOWER(?)) > 0)", search, search)
 			}
 
-			querySQL := `SELECT id, associated_event_id, project_id, ts_ns, name, message, release, environment, payload_json FROM feedback`
-			if len(conds) > 0 {
-				querySQL += " WHERE " + strings.Join(conds, " AND ")
-			}
-			querySQL += " ORDER BY ts_ns DESC LIMIT ?"
-			args = append(args, remaining)
-
-			rows, qErr := db.QueryContext(ctx, querySQL, args...)
+			rows, qErr := queryRows(ctx, db, b.OrderBy("ts_ns DESC").Suffix("LIMIT ?", remaining))
 			if qErr != nil {
 				return qErr
 			}
@@ -966,55 +890,35 @@ func (s *Store) QueryTransactions(ctx context.Context, query model.TransactionQu
 		}
 		remaining := limit - len(results)
 		partErr := s.withReadPartition(day, func(db *sql.DB) error {
-			var (
-				conds []string
-				args  []any
-			)
+			b := sq.Select(`event_id, trace_id, span_id, ts_ns, project_id, name, op, status, duration_ms,
+				       service, server_id, environment, release, span_count, tags_json, payload_zstd`).From("transactions")
+
 			if projectID != "" {
-				conds = append(conds, "project_id = ?")
-				args = append(args, projectID)
+				b = b.Where("project_id = ?", projectID)
 			}
 			if !query.From.IsZero() {
-				conds = append(conds, "ts_ns >= ?")
-				args = append(args, query.From.UTC().UnixNano())
+				b = b.Where("ts_ns >= ?", query.From.UTC().UnixNano())
 			}
 			if !query.To.IsZero() {
-				conds = append(conds, "ts_ns <= ?")
-				args = append(args, query.To.UTC().UnixNano())
+				b = b.Where("ts_ns <= ?", query.To.UTC().UnixNano())
 			}
 			if query.Op != "" {
-				conds = append(conds, "op = ?")
-				args = append(args, query.Op)
+				b = b.Where("op = ?", query.Op)
 			}
 			if query.Name != "" {
-				conds = append(conds, "INSTR(LOWER(name), LOWER(?)) > 0")
-				args = append(args, query.Name)
+				b = b.Where("INSTR(LOWER(name), LOWER(?)) > 0", query.Name)
 			}
 			if query.Service != "" {
-				conds = append(conds, "service = ?")
-				args = append(args, query.Service)
+				b = b.Where("service = ?", query.Service)
 			}
 			if query.ServerID != "" {
-				conds = append(conds, "server_id = ?")
-				args = append(args, query.ServerID)
+				b = b.Where("server_id = ?", query.ServerID)
 			}
 			if query.MinDurationMs > 0 {
-				conds = append(conds, "duration_ms >= ?")
-				args = append(args, query.MinDurationMs)
+				b = b.Where("duration_ms >= ?", query.MinDurationMs)
 			}
 
-			querySQL := `
-				SELECT event_id, trace_id, span_id, ts_ns, project_id, name, op, status, duration_ms,
-				       service, server_id, environment, release, span_count, tags_json, payload_zstd
-				FROM transactions
-			`
-			if len(conds) > 0 {
-				querySQL += " WHERE " + strings.Join(conds, " AND ")
-			}
-			querySQL += " ORDER BY ts_ns DESC LIMIT ?"
-			args = append(args, remaining)
-
-			rows, qErr := db.QueryContext(ctx, querySQL, args...)
+			rows, qErr := queryRows(ctx, db, b.OrderBy("ts_ns DESC").Suffix("LIMIT ?", remaining))
 			if qErr != nil {
 				return qErr
 			}
@@ -1037,26 +941,15 @@ func (s *Store) QueryTransactions(ctx context.Context, query model.TransactionQu
 }
 
 const (
-	traceTransactionsSelectSQL = `
-		SELECT event_id, trace_id, span_id, ts_ns, project_id, name, op, status, duration_ms,
-		       service, server_id, environment, release, span_count, tags_json, payload_zstd
-		FROM transactions
-		WHERE trace_id = ?
-		ORDER BY ts_ns ASC
-	`
-	traceLogsSelectSQL = `
-		SELECT id, ts_ns, project_id, level, severity, service, server_id, environment, release, trace_id, span_id, body, attrs_json
-		FROM logs
-		WHERE trace_id = ? AND trace_id != ''
-		ORDER BY ts_ns ASC
-	`
+	traceTransactionsSelectSQL = partitiondb.TraceTransactions
+	traceLogsSelectSQL         = partitiondb.TraceLogs
 )
 
 func traceEventsSelectSQL(hasSymbolicationColumns bool) string {
-	return eventSelectSQL(hasSymbolicationColumns) + `
-		WHERE trace_id = ? AND trace_id != ''
-		ORDER BY ts_ns ASC
-	`
+	if hasSymbolicationColumns {
+		return partitiondb.TraceEvents
+	}
+	return partitiondb.TraceLegacyEvents
 }
 
 // GetTrace correlates all transactions, logs, and events sharing traceID across partitions.
@@ -1193,37 +1086,26 @@ func (s *Store) QuerySessions(ctx context.Context, query model.SessionQuery) ([]
 
 	for _, day := range days {
 		partErr := s.withReadPartition(day, func(db *sql.DB) error {
-			var (
-				conds []string
-				args  []any
-			)
+			b := sq.Select(`project_id, bucket_hour, release, environment, total, ok, errored, crashed, abnormal`).
+				From("session_rollups")
+
 			if projectID != "" {
-				conds = append(conds, "project_id = ?")
-				args = append(args, projectID)
+				b = b.Where("project_id = ?", projectID)
 			}
 			if !query.From.IsZero() {
-				conds = append(conds, "bucket_hour >= ?")
-				args = append(args, (query.From.UTC().Unix()/3600)*3600)
+				b = b.Where("bucket_hour >= ?", (query.From.UTC().Unix()/3600)*3600)
 			}
 			if !query.To.IsZero() {
-				conds = append(conds, "bucket_hour <= ?")
-				args = append(args, query.To.UTC().Unix())
+				b = b.Where("bucket_hour <= ?", query.To.UTC().Unix())
 			}
 			if query.Release != "" {
-				conds = append(conds, "release = ?")
-				args = append(args, query.Release)
+				b = b.Where("release = ?", query.Release)
 			}
 			if query.Environment != "" {
-				conds = append(conds, "environment = ?")
-				args = append(args, query.Environment)
+				b = b.Where("environment = ?", query.Environment)
 			}
 
-			querySQL := `SELECT project_id, bucket_hour, release, environment, total, ok, errored, crashed, abnormal FROM session_rollups`
-			if len(conds) > 0 {
-				querySQL += " WHERE " + strings.Join(conds, " AND ")
-			}
-
-			rows, qErr := db.QueryContext(ctx, querySQL, args...)
+			rows, qErr := queryRows(ctx, db, b)
 			if qErr != nil {
 				return qErr
 			}
@@ -1341,17 +1223,18 @@ func marshalResolvedFrames(exceptions []model.ExceptionInfo, threads []model.Thr
 	return string(encoded), nil
 }
 
-func eventSelectSQL(hasSymbolicationCols bool) string {
+func feedbackSelect() sq.SelectBuilder {
+	return sq.Select("id, associated_event_id, project_id, ts_ns, name, message, release, environment, payload_json").
+		From("feedback")
+}
+
+func eventSelect(hasSymbolicationCols bool) sq.SelectBuilder {
+	b := sq.Select("event_id, group_id, ts_ns, project_id, level, service, server_id, environment, release, title, exception_type, exception_value, trace_id, tags_json, payload_zstd").
+		From("events")
 	if hasSymbolicationCols {
-		return `SELECT event_id, group_id, ts_ns, project_id, level, service, server_id, environment, release,
-			       title, exception_type, exception_value, trace_id, tags_json, payload_zstd,
-			       symbolication_status, resolved_frames_json
-			FROM events`
+		return b.Columns("symbolication_status", "resolved_frames_json")
 	}
-	return `SELECT event_id, group_id, ts_ns, project_id, level, service, server_id, environment, release,
-		       title, exception_type, exception_value, trace_id, tags_json, payload_zstd,
-		       'not_applicable', ''
-		FROM events`
+	return b.Columns("'not_applicable'", "''")
 }
 
 func scanEventRecord(rows *sql.Rows) (model.EventRecord, error) {
@@ -1399,12 +1282,7 @@ func scanEventRecord(rows *sql.Rows) (model.EventRecord, error) {
 }
 
 func loadEventAttachments(ctx context.Context, db *sql.DB, eventID string) ([]model.AttachmentMeta, error) {
-	rows, err := db.QueryContext(ctx, `
-		SELECT id, event_id, project_id, ts_ns, filename, content_type, attachment_type, size_bytes, sha256, rel_path
-		FROM attachments
-		WHERE event_id = ?
-		ORDER BY id ASC
-	`, eventID)
+	rows, err := db.QueryContext(ctx, partitiondb.EventAttachments, eventID)
 	if err != nil {
 		return nil, err
 	}

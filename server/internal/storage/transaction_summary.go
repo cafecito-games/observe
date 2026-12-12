@@ -525,17 +525,6 @@ func decompressLegacyPayload(
 	return buffer.Bytes(), nil
 }
 
-func transactionSummarySelectSQL(hasSummaryCols bool) string {
-	if hasSummaryCols {
-		return `SELECT event_id, ts_ns, duration_ms, status, service,
-			       summary_version, start_ns, error_count, services_json, payload_zstd
-			FROM transactions`
-	}
-	return `SELECT event_id, ts_ns, duration_ms, status, service,
-		       0, 0, 0, '[]', payload_zstd
-		FROM transactions`
-}
-
 func scanStoredTransactionSummaryRow(rows *sql.Rows, partitionDay string) (storedTransactionSummaryRow, error) {
 	row := storedTransactionSummaryRow{
 		PartitionDay: partitionDay,

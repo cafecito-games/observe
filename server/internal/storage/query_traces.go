@@ -16,6 +16,8 @@ import (
 	"strings"
 	"time"
 
+	sq "github.com/Masterminds/squirrel"
+
 	"github.com/cafecito-games/observe/server/internal/config"
 	"github.com/cafecito-games/observe/server/internal/model"
 )
@@ -688,19 +690,20 @@ func (s *Store) discoverCandidateTraceIDs(
 			return nil, ctxErr
 		}
 		partErr := s.withReadPartition(day, func(db *sql.DB) error {
-			conds := []string{"trace_id != ''", "ts_ns >= ?", "ts_ns <= ?"}
-			args := []any{query.fromNS, query.toNS}
+			b := sq.Select("trace_id").
+				From("transactions").
+				Where("trace_id != ''").
+				Where("ts_ns >= ?", query.fromNS).
+				Where("ts_ns <= ?", query.toNS)
+
 			if query.projectID != "" {
-				conds = append(conds, "project_id = ?")
-				args = append(args, query.projectID)
+				b = b.Where("project_id = ?", query.projectID)
 			}
 			if query.hasCursor {
-				conds = append(conds, "(ts_ns < ? OR (ts_ns = ? AND trace_id > ?))")
-				args = append(args, query.cursor.LastActivityNS, query.cursor.LastActivityNS, query.cursor.TraceID)
+				b = b.Where("(ts_ns < ? OR (ts_ns = ? AND trace_id > ?))", query.cursor.LastActivityNS, query.cursor.LastActivityNS, query.cursor.TraceID)
 			}
 
-			querySQL := "SELECT trace_id FROM transactions WHERE " + strings.Join(conds, " AND ")
-			rows, queryErr := db.QueryContext(ctx, querySQL, args...)
+			rows, queryErr := queryRows(ctx, db, b)
 			if queryErr != nil {
 				return queryErr
 			}
@@ -783,8 +786,7 @@ func (s *Store) loadTraceAggregates(
 				chunkEnd := min(chunkStart+traceBatchLoadChunkSize, len(candidateIDs))
 				chunk := candidateIDs[chunkStart:chunkEnd]
 
-				querySQL, args := buildTraceBatchSelectSQL(handle.hasTransactionSummaryCols, filter.projectID, chunk)
-				rows, queryErr := handle.db.QueryContext(ctx, querySQL, args...)
+				rows, queryErr := queryRows(ctx, handle.db, traceBatchSelect(handle.hasTransactionSummaryCols, filter.projectID, chunk))
 				if queryErr != nil {
 					return queryErr
 				}
@@ -823,10 +825,7 @@ func (s *Store) loadTraceAggregates(
 	return aggregates, nil
 }
 
-func buildTraceBatchSelectSQL(hasSummaryCols bool, projectID string, traceIDs []string) (string, []any) {
-	placeholders := strings.Repeat("?,", len(traceIDs))
-	placeholders = placeholders[:len(placeholders)-1]
-
+func traceBatchSelect(hasSummaryCols bool, projectID string, traceIDs []string) sq.SelectBuilder {
 	var selectCols string
 	if hasSummaryCols {
 		selectCols = `event_id, trace_id, ts_ns, project_id, name, op, status, duration_ms,
@@ -839,18 +838,11 @@ func buildTraceBatchSelectSQL(hasSummaryCols bool, projectID string, traceIDs []
 		              0, 0, 0, '[]', payload_zstd`
 	}
 
-	args := make([]any, 0, len(traceIDs)+1)
-	for _, traceID := range traceIDs {
-		args = append(args, traceID)
-	}
-
-	whereClause := " WHERE trace_id IN (" + placeholders + ")"
+	b := sq.Select(selectCols).From("transactions").Where(sq.Eq{"trace_id": traceIDs})
 	if projectID != "" {
-		whereClause += " AND project_id = ?"
-		args = append(args, projectID)
+		b = b.Where("project_id = ?", projectID)
 	}
-
-	return "SELECT " + selectCols + " FROM transactions" + whereClause, args
+	return b
 }
 
 func scanTraceBatchRows(

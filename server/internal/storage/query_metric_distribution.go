@@ -14,6 +14,8 @@ import (
 	"strings"
 	"time"
 
+	sq "github.com/Masterminds/squirrel"
+
 	"github.com/cafecito-games/observe/server/internal/model"
 	"github.com/cafecito-games/observe/server/internal/sketch"
 )
@@ -102,7 +104,7 @@ func (s *Store) QueryMetricDistribution(
 	toSec := to.Unix()
 	prefer1m := to.Sub(from) > sixHours
 	maxPoints := s.cfg.MaxQueryPoints
-	seriesIDs, inClause := buildSeriesIDClause(matched)
+	seriesIDs := matchedSeriesIDs(matched)
 
 	// Group identity is resolved once per matched series rather than once per
 	// scanned bucket row, and one scratch sketch decodes every row; a group
@@ -132,19 +134,12 @@ func (s *Store) QueryMetricDistribution(
 				return tableErr
 			}
 
-			args := make([]any, 0, len(seriesIDs)+2)
-			args = append(args, seriesIDs...)
-			args = append(args, queryFromSec, toSec)
-
-			// #nosec G201 -- table name is strictly selected from two hardcoded constants.
-			querySQL := fmt.Sprintf(`
-				SELECT series_id, bucket_ts, count, sketch
-				FROM %s
-				WHERE series_id IN (%s) AND bucket_ts >= ? AND bucket_ts <= ?
-				ORDER BY bucket_ts ASC, series_id ASC
-			`, table, inClause)
-
-			rows, queryErr := db.QueryContext(ctx, querySQL, args...)
+			b := sq.Select("series_id, bucket_ts, count, sketch").
+				From(table).
+				Where(sq.Eq{"series_id": seriesIDs}).
+				Where("bucket_ts >= ?", queryFromSec).
+				Where("bucket_ts <= ?", toSec)
+			rows, queryErr := queryRows(ctx, db, b.OrderBy("bucket_ts ASC, series_id ASC"))
 			if queryErr != nil {
 				return queryErr
 			}

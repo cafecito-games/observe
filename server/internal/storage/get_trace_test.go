@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	sq "github.com/Masterminds/squirrel"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -50,7 +51,9 @@ func (uploader *recordingArchiveUploader) PresignGetDebugFile(_ context.Context,
 func explainQueryPlan(t *testing.T, database *sql.DB, querySQL string, args ...any) []string {
 	t.Helper()
 
-	rows, err := database.Query("EXPLAIN QUERY PLAN "+querySQL, args...)
+	statement, values, err := sq.Expr("EXPLAIN QUERY PLAN ?", sq.Expr(querySQL, args...)).ToSql()
+	require.NoError(t, err)
+	rows, err := database.Query(statement, values...)
 	require.NoError(t, err)
 	defer func() { _ = rows.Close() }()
 

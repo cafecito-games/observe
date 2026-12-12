@@ -3,6 +3,7 @@ module github.com/cafecito-games/observe/server
 go 1.26.12
 
 require (
+	github.com/Masterminds/squirrel v1.5.4
 	github.com/cafecito-games/observe/sdk/go v0.7.1-0.20261209203934-e7d7510a8360
 	github.com/cafecito-games/observe/symbolic v0.0.0-20261209035112-3587380a012d
 	github.com/cafecito-games/vox v0.4.0
@@ -28,6 +29,8 @@ require (
 	github.com/google/uuid v1.6.0 // indirect
 	github.com/ianlancetaylor/demangle v0.0.0-20261130012334-e0087895d102 // indirect
 	github.com/inconshreveable/mousetrap v1.1.0 // indirect
+	github.com/lann/builder v0.0.0-20180802200727-47ae307949d0 // indirect
+	github.com/lann/ps v0.0.0-20150810152359-62de8c46ede0 // indirect
 	github.com/mattn/go-isatty v0.0.24 // indirect
 	github.com/ncruces/go-strftime v1.1.0 // indirect
 	github.com/remyoudompheng/bigfft v0.0.0-20230129092748-24d4a6f8daec // indirect

@@ -25,12 +25,12 @@ const (
 	// explicit one.
 	writeAheadRestartBytes = 64 << 20
 
-	// writeAheadRestartBusyTimeoutMillis bounds how long a restart waits for a
+	// writeAheadRestartBusyTimeoutSQL bounds how long a restart waits for a
 	// gap between readers before giving up. The checkpoint shares the
 	// partition's single writer connection with the batch flushes, so a wait is
 	// also a pause in ingest, and the connection's usual 5 s busy_timeout would
 	// be far too long to spend on work the next tick can retry.
-	writeAheadRestartBusyTimeoutMillis = 750
+	writeAheadRestartBusyTimeoutSQL = `PRAGMA busy_timeout = 750`
 )
 
 // errWriteAheadBusy reports that a restart found no gap between readers before
@@ -86,7 +86,7 @@ func (s *Store) checkpointOversizedWriteAheadLogs(ctx context.Context) {
 }
 
 // restartWriteAheadLog copies the write-ahead log into the database and
-// truncates it, waiting at most writeAheadRestartBusyTimeoutMillis for a gap
+// truncates it, waiting at most 750 milliseconds for a gap
 // between readers.
 //
 // The busy timeout is lowered on a pinned connection and restored before it is
@@ -108,7 +108,7 @@ func restartWriteAheadLog(ctx context.Context, db *sql.DB) error {
 		_ = conn.Close()
 	}()
 
-	if _, err := conn.ExecContext(ctx, fmt.Sprintf(`PRAGMA busy_timeout = %d`, writeAheadRestartBusyTimeoutMillis)); err != nil {
+	if _, err := conn.ExecContext(ctx, writeAheadRestartBusyTimeoutSQL); err != nil {
 		return fmt.Errorf("lower busy_timeout: %w", err)
 	}
 

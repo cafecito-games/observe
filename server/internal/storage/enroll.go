@@ -20,6 +20,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/cafecito-games/observe/server/internal/metadb"
 	"github.com/cafecito-games/observe/server/internal/model"
 )
 
@@ -100,10 +101,13 @@ func (s *Store) CreateCode(ctx context.Context, label string, grants []string, t
 	s.metaWriteMu.Lock()
 	defer s.metaWriteMu.Unlock()
 
-	if _, err := s.metaWriteDB.ExecContext(ctx, `
-		INSERT INTO enroll_codes (code_hash, label, created_at, expires_at, claimed_at, grants)
-		VALUES (?, ?, ?, ?, NULL, ?)
-	`, codeHash, trimmedLabel, nowNano, expiresAtNano, grantsJSON); err != nil {
+	if _, err := metadb.New(s.metaWriteDB).CreateCode(ctx, metadb.CreateCodeParams{
+		CodeHash:  codeHash,
+		Label:     trimmedLabel,
+		CreatedAt: nowNano,
+		ExpiresAt: expiresAtNano,
+		Grants:    grantsJSON,
+	}); err != nil {
 		return model.EnrollCode{}, fmt.Errorf("insert enroll_code: %w", err)
 	}
 
@@ -154,11 +158,11 @@ func (s *Store) ClaimCode(ctx context.Context, code, displayName string) (model.
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	result, err := tx.ExecContext(ctx, `
-		UPDATE enroll_codes
-		SET claimed_at = ?
-		WHERE code_hash = ? AND claimed_at IS NULL AND expires_at > ?
-	`, nowNano, codeHash, nowNano)
+	result, err := metadb.New(tx).ClaimCode(ctx, metadb.ClaimCodeParams{
+		ClaimedAt: sql.NullInt64{Int64: nowNano, Valid: true},
+		CodeHash:  codeHash,
+		ExpiresAt: nowNano,
+	})
 	if err != nil {
 		return model.ClaimedDevice{}, fmt.Errorf("claim enroll_code: %w", err)
 	}
@@ -170,12 +174,8 @@ func (s *Store) ClaimCode(ctx context.Context, code, displayName string) (model.
 		return model.ClaimedDevice{}, classifyUnclaimedCodeError(ctx, tx, codeHash, nowNano)
 	}
 
-	var grantsJSON string
-	if err := tx.QueryRowContext(ctx, `
-		SELECT grants
-		FROM enroll_codes
-		WHERE code_hash = ?
-	`, codeHash).Scan(&grantsJSON); err != nil {
+	grantsJSON, err := metadb.New(tx).CodeGrants(ctx, codeHash)
+	if err != nil {
 		return model.ClaimedDevice{}, fmt.Errorf("load claimed enroll_code grants: %w", err)
 	}
 	grants, err := unmarshalEnrollGrants(grantsJSON)
@@ -183,10 +183,13 @@ func (s *Store) ClaimCode(ctx context.Context, code, displayName string) (model.
 		return model.ClaimedDevice{}, fmt.Errorf("unmarshal enroll_code grants: %w", err)
 	}
 
-	if _, err := tx.ExecContext(ctx, `
-		INSERT INTO devices (id, display_name, token_hash, grants, created_at, last_seen_at, revoked_at, push_token, push_environment)
-		VALUES (?, ?, ?, ?, ?, NULL, NULL, NULL, NULL)
-	`, deviceID, trimmedName, tokenHash, grantsJSON, nowNano); err != nil {
+	if _, err := metadb.New(tx).CreateDevice(ctx, metadb.CreateDeviceParams{
+		ID:          deviceID,
+		DisplayName: trimmedName,
+		TokenHash:   tokenHash,
+		Grants:      grantsJSON,
+		CreatedAt:   nowNano,
+	}); err != nil {
 		return model.ClaimedDevice{}, fmt.Errorf("insert device %q: %w", deviceID, err)
 	}
 
@@ -211,44 +214,19 @@ func (s *Store) ListDevices(ctx context.Context) ([]model.Device, error) {
 		return []model.Device{}, nil
 	}
 
-	rows, err := s.metaReadDB.QueryContext(ctx, `
-		SELECT id, display_name, grants, created_at, last_seen_at, revoked_at, push_token, push_environment
-		FROM devices
-		ORDER BY created_at DESC, id ASC
-	`)
+	rows, err := metadb.New(s.metaReadDB).ListDevices(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("list devices: %w", err)
 	}
-	defer func() { _ = rows.Close() }()
-
-	devices := []model.Device{}
-	for rows.Next() {
-		var (
-			id              string
-			displayName     string
-			grantsJSON      string
-			createdAtNano   int64
-			lastSeenNano    sql.NullInt64
-			revokedAtNano   sql.NullInt64
-			pushToken       sql.NullString
-			pushEnvironment sql.NullString
-		)
-		if err := rows.Scan(
-			&id, &displayName, &grantsJSON,
-			&createdAtNano, &lastSeenNano, &revokedAtNano, &pushToken, &pushEnvironment,
-		); err != nil {
-			return nil, fmt.Errorf("scan device: %w", err)
-		}
-		device, err := buildDeviceFromColumns(
-			id, displayName, grantsJSON, createdAtNano,
-			lastSeenNano, revokedAtNano, pushToken, pushEnvironment,
-		)
+	devices := make([]model.Device, 0, len(rows))
+	for _, row := range rows {
+		device, err := buildDeviceFromColumns(row.ID, row.DisplayName, row.Grants, row.CreatedAt, row.LastSeenAt, row.RevokedAt, row.PushToken, row.PushEnvironment)
 		if err != nil {
 			return nil, err
 		}
 		devices = append(devices, device)
 	}
-	return devices, rows.Err()
+	return devices, nil
 }
 
 // RevokeDevice marks an enrolled device as revoked in meta.db.
@@ -267,11 +245,10 @@ func (s *Store) RevokeDevice(ctx context.Context, deviceID string) error {
 	s.metaWriteMu.Lock()
 	defer s.metaWriteMu.Unlock()
 
-	result, err := s.metaWriteDB.ExecContext(ctx, `
-		UPDATE devices
-		SET revoked_at = COALESCE(revoked_at, ?)
-		WHERE id = ?
-	`, nowNano, trimmedID)
+	result, err := metadb.New(s.metaWriteDB).RevokeDevice(ctx, metadb.RevokeDeviceParams{
+		RevokedAt: sql.NullInt64{Int64: nowNano, Valid: true},
+		ID:        trimmedID,
+	})
 	if err != nil {
 		return fmt.Errorf("revoke device %q: %w", trimmedID, err)
 	}
@@ -300,11 +277,10 @@ func (s *Store) TouchDevice(ctx context.Context, deviceID string) error {
 	s.metaWriteMu.Lock()
 	defer s.metaWriteMu.Unlock()
 
-	result, err := s.metaWriteDB.ExecContext(ctx, `
-		UPDATE devices
-		SET last_seen_at = ?
-		WHERE id = ? AND revoked_at IS NULL
-	`, nowNano, trimmedID)
+	result, err := metadb.New(s.metaWriteDB).TouchDevice(ctx, metadb.TouchDeviceParams{
+		LastSeenAt: sql.NullInt64{Int64: nowNano, Valid: true},
+		ID:         trimmedID,
+	})
 	if err != nil {
 		return fmt.Errorf("touch device %q: %w", trimmedID, err)
 	}
@@ -330,43 +306,21 @@ func (s *Store) LookupDeviceByToken(ctx context.Context, token string) (model.De
 
 	expectedHash := hashEnrollSecret(token)
 
-	var (
-		id              string
-		displayName     string
-		storedHash      string
-		grantsJSON      string
-		createdAtNano   int64
-		lastSeenNano    sql.NullInt64
-		revokedAtNano   sql.NullInt64
-		pushToken       sql.NullString
-		pushEnvironment sql.NullString
-	)
-	err := s.metaReadDB.QueryRowContext(ctx, `
-		SELECT id, display_name, token_hash, grants, created_at, last_seen_at, revoked_at, push_token, push_environment
-		FROM devices
-		WHERE token_hash = ? AND revoked_at IS NULL
-		LIMIT 1
-	`, expectedHash).Scan(
-		&id, &displayName, &storedHash, &grantsJSON,
-		&createdAtNano, &lastSeenNano, &revokedAtNano, &pushToken, &pushEnvironment,
-	)
+	row, err := metadb.New(s.metaReadDB).LookupDeviceByToken(ctx, expectedHash)
 	if errors.Is(err, sql.ErrNoRows) {
 		return model.Device{}, ErrDeviceNotFound
 	}
 	if err != nil {
 		return model.Device{}, fmt.Errorf("lookup device by token: %w", err)
 	}
-	if len(storedHash) != len(expectedHash) || subtle.ConstantTimeCompare([]byte(storedHash), []byte(expectedHash)) != 1 {
+	if len(row.TokenHash) != len(expectedHash) || subtle.ConstantTimeCompare([]byte(row.TokenHash), []byte(expectedHash)) != 1 {
 		return model.Device{}, ErrDeviceNotFound
 	}
-	if revokedAtNano.Valid {
+	if row.RevokedAt.Valid {
 		return model.Device{}, ErrDeviceNotFound
 	}
 
-	return buildDeviceFromColumns(
-		id, displayName, grantsJSON, createdAtNano,
-		lastSeenNano, revokedAtNano, pushToken, pushEnvironment,
-	)
+	return buildDeviceFromColumns(row.ID, row.DisplayName, row.Grants, row.CreatedAt, row.LastSeenAt, row.RevokedAt, row.PushToken, row.PushEnvironment)
 }
 
 // SetDevicePushToken registers or updates the APNs push token and environment for an active
@@ -392,11 +346,11 @@ func (s *Store) SetDevicePushToken(ctx context.Context, deviceID, pushToken, env
 	s.metaWriteMu.Lock()
 	defer s.metaWriteMu.Unlock()
 
-	result, err := s.metaWriteDB.ExecContext(ctx, `
-		UPDATE devices
-		SET push_token = ?, push_environment = ?
-		WHERE id = ? AND revoked_at IS NULL
-	`, pushToken, environment, trimmedID)
+	result, err := metadb.New(s.metaWriteDB).SetDevicePushToken(ctx, metadb.SetDevicePushTokenParams{
+		PushToken:       sql.NullString{String: pushToken, Valid: true},
+		PushEnvironment: sql.NullString{String: environment, Valid: true},
+		ID:              trimmedID,
+	})
 	if err != nil {
 		return fmt.Errorf("set device %q push token: %w", trimmedID, err)
 	}
@@ -425,11 +379,7 @@ func (s *Store) ClearDevicePushToken(ctx context.Context, deviceID string) error
 	s.metaWriteMu.Lock()
 	defer s.metaWriteMu.Unlock()
 
-	result, err := s.metaWriteDB.ExecContext(ctx, `
-		UPDATE devices
-		SET push_token = NULL, push_environment = NULL
-		WHERE id = ?
-	`, trimmedID)
+	result, err := metadb.New(s.metaWriteDB).ClearDevicePushToken(ctx, trimmedID)
 	if err != nil {
 		return fmt.Errorf("clear device %q push token: %w", trimmedID, err)
 	}
@@ -458,11 +408,11 @@ func (s *Store) ClearDevicePushTokenIfMatch(ctx context.Context, deviceID, pushT
 	s.metaWriteMu.Lock()
 	defer s.metaWriteMu.Unlock()
 
-	if _, err := s.metaWriteDB.ExecContext(ctx, `
-		UPDATE devices
-		SET push_token = NULL, push_environment = NULL
-		WHERE id = ? AND push_token = ? AND push_environment = ?
-	`, trimmedID, pushToken, environment); err != nil {
+	if _, err := metadb.New(s.metaWriteDB).ClearDevicePushTokenIfMatch(ctx, metadb.ClearDevicePushTokenIfMatchParams{
+		ID:              trimmedID,
+		PushToken:       sql.NullString{String: pushToken, Valid: true},
+		PushEnvironment: sql.NullString{String: environment, Valid: true},
+	}); err != nil {
 		return fmt.Errorf("clear matching device %q push token: %w", trimmedID, err)
 	}
 	return nil
@@ -475,29 +425,22 @@ func (s *Store) ListActivePushTargets(ctx context.Context) ([]model.PushTarget, 
 		return []model.PushTarget{}, nil
 	}
 
-	rows, err := s.metaReadDB.QueryContext(ctx, `
-		SELECT id, push_token, push_environment
-		FROM devices
-		WHERE revoked_at IS NULL
-			AND push_token IS NOT NULL
-			AND push_token != ''
-			AND push_environment IN (?, ?)
-		ORDER BY created_at DESC, id ASC
-	`, model.PushEnvironmentSandbox, model.PushEnvironmentProduction)
+	rows, err := metadb.New(s.metaReadDB).ListActivePushTargets(ctx, metadb.ListActivePushTargetsParams{
+		Sandbox:    sql.NullString{String: model.PushEnvironmentSandbox, Valid: true},
+		Production: sql.NullString{String: model.PushEnvironmentProduction, Valid: true},
+	})
 	if err != nil {
 		return nil, fmt.Errorf("list active push targets: %w", err)
 	}
-	defer func() { _ = rows.Close() }()
-
-	targets := []model.PushTarget{}
-	for rows.Next() {
-		var target model.PushTarget
-		if err := rows.Scan(&target.DeviceID, &target.PushToken, &target.PushEnvironment); err != nil {
-			return nil, fmt.Errorf("scan active push target: %w", err)
-		}
-		targets = append(targets, target)
+	targets := make([]model.PushTarget, 0, len(rows))
+	for _, row := range rows {
+		targets = append(targets, model.PushTarget{
+			DeviceID:        row.ID,
+			PushToken:       row.PushToken.String,
+			PushEnvironment: row.PushEnvironment.String,
+		})
 	}
-	return targets, rows.Err()
+	return targets, nil
 }
 
 func validatePushToken(pushToken string) error {
@@ -532,10 +475,7 @@ func (s *Store) pruneExpiredCodesAt(ctx context.Context, now time.Time) (int64, 
 	s.metaWriteMu.Lock()
 	defer s.metaWriteMu.Unlock()
 
-	result, err := s.metaWriteDB.ExecContext(ctx, `
-		DELETE FROM enroll_codes
-		WHERE expires_at <= ? OR claimed_at IS NOT NULL
-	`, nowNano)
+	result, err := metadb.New(s.metaWriteDB).PruneExpiredCodes(ctx, nowNano)
 	if err != nil {
 		return 0, fmt.Errorf("prune expired enroll_codes: %w", err)
 	}
@@ -557,27 +497,20 @@ func (s *Store) currentTime() time.Time {
 }
 
 func classifyUnclaimedCodeError(ctx context.Context, tx *sql.Tx, codeHash string, nowNano int64) error {
-	var (
-		expiresAtNano int64
-		claimedAtNano sql.NullInt64
-	)
-	err := tx.QueryRowContext(ctx, `
-		SELECT expires_at, claimed_at
-		FROM enroll_codes
-		WHERE code_hash = ?
-	`, codeHash).Scan(&expiresAtNano, &claimedAtNano)
+	row, err := metadb.New(tx).CodeStatus(ctx, codeHash)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ErrEnrollCodeNotFound
 	}
 	if err != nil {
 		return fmt.Errorf("inspect enroll_code status: %w", err)
 	}
-	if claimedAtNano.Valid {
+	if row.ClaimedAt.Valid {
 		return ErrEnrollCodeClaimed
 	}
-	if expiresAtNano <= nowNano {
+	if row.ExpiresAt <= nowNano {
 		return ErrEnrollCodeExpired
 	}
+
 	return errors.New("claim enroll_code: unexpected zero rows affected")
 }
 

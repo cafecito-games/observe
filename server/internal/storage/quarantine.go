@@ -6,13 +6,13 @@ package storage
 import (
 	"bytes"
 	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
 	"time"
 
+	"github.com/cafecito-games/observe/server/internal/metadb"
 	"github.com/cafecito-games/observe/server/internal/model"
 )
 
@@ -83,21 +83,17 @@ func (s *Store) StoreQuarantineSample(
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	deleteResult, err := tx.ExecContext(ctx, `
-		DELETE FROM quarantine_samples
-		WHERE project_id = ? AND expires_ns <= ?
-	`, projectID, nowNs)
+	deleteResult, err := metadb.New(tx).ExpireProjectSamples(ctx, metadb.ExpireProjectSamplesParams{
+		ProjectID: projectID,
+		ExpiresNs: nowNs,
+	})
 	if err != nil {
 		return model.QuarantineSample{}, fmt.Errorf("prune expired quarantine samples before insert: %w", err)
 	}
 	deletedExpired, _ := deleteResult.RowsAffected()
 
-	var usedBytes int64
-	if err := tx.QueryRowContext(ctx, `
-		SELECT COALESCE(SUM(size_bytes), 0)
-		FROM quarantine_samples
-		WHERE project_id = ?
-	`, projectID).Scan(&usedBytes); err != nil {
+	usedBytes, err := metadb.New(tx).ProjectSampleBytes(ctx, projectID)
+	if err != nil {
 		return model.QuarantineSample{}, fmt.Errorf("sum quarantine bytes for project %q: %w", projectID, err)
 	}
 
@@ -108,23 +104,18 @@ func (s *Store) StoreQuarantineSample(
 		return model.QuarantineSample{}, ErrQuarantineBudgetExhausted
 	}
 
-	insertResult, err := tx.ExecContext(ctx, `
-		INSERT INTO quarantine_samples (
-			project_id, detected_ns, expires_ns, rule_kind, rule_target,
-			reason, record_count, envelope_bytes, size_bytes, payload_json
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-	`,
-		projectID,
-		detectedNs,
-		expiresNs,
-		strings.TrimSpace(sample.RuleKind),
-		strings.TrimSpace(sample.RuleTarget),
-		strings.TrimSpace(sample.Reason),
-		sample.RecordCount,
-		sample.EnvelopeBytes,
-		sizeBytes,
-		string(payload),
-	)
+	insertResult, err := metadb.New(tx).StoreQuarantineSample(ctx, metadb.StoreQuarantineSampleParams{
+		ProjectID:     projectID,
+		DetectedNs:    detectedNs,
+		ExpiresNs:     expiresNs,
+		RuleKind:      strings.TrimSpace(sample.RuleKind),
+		RuleTarget:    strings.TrimSpace(sample.RuleTarget),
+		Reason:        strings.TrimSpace(sample.Reason),
+		RecordCount:   int64(sample.RecordCount),
+		EnvelopeBytes: sample.EnvelopeBytes,
+		SizeBytes:     sizeBytes,
+		PayloadJson:   string(payload),
+	})
 	if err != nil {
 		return model.QuarantineSample{}, fmt.Errorf("insert quarantine sample: %w", err)
 	}
@@ -178,64 +169,32 @@ func (s *Store) ListQuarantineSamples(
 	nowNs := now.UnixNano()
 
 	var (
-		rows *sql.Rows
+		rows []metadb.QuarantineSample
 		err  error
 	)
 	if projectID != "" {
-		rows, err = s.metaReadDB.QueryContext(ctx, `
-			SELECT id, project_id, detected_ns, expires_ns, rule_kind, rule_target,
-			       reason, record_count, envelope_bytes, size_bytes, payload_json
-			FROM quarantine_samples
-			WHERE project_id = ? AND expires_ns > ?
-			ORDER BY detected_ns DESC, id DESC
-			LIMIT ?
-		`, projectID, nowNs, limit)
+		rows, err = metadb.New(s.metaReadDB).ListProjectQuarantineSamples(ctx, metadb.ListProjectQuarantineSamplesParams{
+			ProjectID: projectID,
+			ExpiresNs: nowNs,
+			Limit:     int64(limit),
+		})
 	} else {
-		rows, err = s.metaReadDB.QueryContext(ctx, `
-			SELECT id, project_id, detected_ns, expires_ns, rule_kind, rule_target,
-			       reason, record_count, envelope_bytes, size_bytes, payload_json
-			FROM quarantine_samples
-			WHERE expires_ns > ?
-			ORDER BY detected_ns DESC, id DESC
-			LIMIT ?
-		`, nowNs, limit)
+		rows, err = metadb.New(s.metaReadDB).ListQuarantineSamples(ctx, metadb.ListQuarantineSamplesParams{ExpiresNs: nowNs, Limit: int64(limit)})
 	}
 	if err != nil {
 		return nil, fmt.Errorf("list quarantine samples: %w", err)
 	}
-	defer func() { _ = rows.Close() }()
+	samples := make([]model.QuarantineSample, 0, len(rows))
+	for _, row := range rows {
+		samples = append(samples, model.QuarantineSample{
+			ID: row.ID, ProjectID: row.ProjectID,
+			DetectedAt: time.Unix(0, row.DetectedNs).UTC(), ExpiresAt: time.Unix(0, row.ExpiresNs).UTC(),
+			RuleKind: row.RuleKind, RuleTarget: row.RuleTarget, Reason: row.Reason,
+			RecordCount: int(row.RecordCount), EnvelopeBytes: row.EnvelopeBytes, SizeBytes: row.SizeBytes,
+			Payload: json.RawMessage(row.PayloadJson),
+		})
+	}
 
-	samples := []model.QuarantineSample{}
-	for rows.Next() {
-		var (
-			item        model.QuarantineSample
-			detectedNs  int64
-			expiresNs   int64
-			payloadJSON string
-		)
-		if scanErr := rows.Scan(
-			&item.ID,
-			&item.ProjectID,
-			&detectedNs,
-			&expiresNs,
-			&item.RuleKind,
-			&item.RuleTarget,
-			&item.Reason,
-			&item.RecordCount,
-			&item.EnvelopeBytes,
-			&item.SizeBytes,
-			&payloadJSON,
-		); scanErr != nil {
-			return nil, fmt.Errorf("scan quarantine sample: %w", scanErr)
-		}
-		item.DetectedAt = time.Unix(0, detectedNs).UTC()
-		item.ExpiresAt = time.Unix(0, expiresNs).UTC()
-		item.Payload = json.RawMessage(payloadJSON)
-		samples = append(samples, item)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("iterate quarantine samples: %w", err)
-	}
 	return samples, nil
 }
 
@@ -260,44 +219,26 @@ func (s *Store) QuarantineUsedBytes(
 	projectID := s.resolveProjectID(project)
 	nowNs := now.UnixNano()
 
-	var (
-		rows *sql.Rows
-		err  error
-	)
-	if projectID != "" {
-		rows, err = s.metaReadDB.QueryContext(ctx, `
-			SELECT project_id, COALESCE(SUM(size_bytes), 0)
-			FROM quarantine_samples
-			WHERE project_id = ? AND expires_ns > ?
-			GROUP BY project_id
-		`, projectID, nowNs)
-	} else {
-		rows, err = s.metaReadDB.QueryContext(ctx, `
-			SELECT project_id, COALESCE(SUM(size_bytes), 0)
-			FROM quarantine_samples
-			WHERE expires_ns > ?
-			GROUP BY project_id
-		`, nowNs)
-	}
-	if err != nil {
-		return nil, fmt.Errorf("query quarantine used bytes: %w", err)
-	}
-	defer func() { _ = rows.Close() }()
-
 	usedByProject := map[string]int64{}
-	for rows.Next() {
-		var (
-			rowProjectID string
-			totalBytes   int64
-		)
-		if scanErr := rows.Scan(&rowProjectID, &totalBytes); scanErr != nil {
-			return nil, fmt.Errorf("scan quarantine used bytes: %w", scanErr)
+	queries := metadb.New(s.metaReadDB)
+	if projectID != "" {
+		rows, err := queries.FilteredQuarantineUsedBytes(ctx, metadb.FilteredQuarantineUsedBytesParams{ProjectID: projectID, ExpiresNs: nowNs})
+		if err != nil {
+			return nil, fmt.Errorf("query quarantine used bytes: %w", err)
 		}
-		usedByProject[rowProjectID] = totalBytes
+		for _, row := range rows {
+			usedByProject[row.ProjectID] = row.UsedBytes
+		}
+	} else {
+		rows, err := queries.QuarantineUsedBytes(ctx, nowNs)
+		if err != nil {
+			return nil, fmt.Errorf("query quarantine used bytes: %w", err)
+		}
+		for _, row := range rows {
+			usedByProject[row.ProjectID] = row.UsedBytes
+		}
 	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("iterate quarantine used bytes: %w", err)
-	}
+
 	return usedByProject, nil
 }
 
@@ -316,10 +257,7 @@ func (s *Store) PruneExpiredQuarantineSamples(ctx context.Context, now time.Time
 	s.metaWriteMu.Lock()
 	defer s.metaWriteMu.Unlock()
 
-	result, err := s.metaWriteDB.ExecContext(ctx, `
-		DELETE FROM quarantine_samples
-		WHERE expires_ns <= ?
-	`, now.UnixNano())
+	result, err := metadb.New(s.metaWriteDB).PruneExpiredQuarantineSamples(ctx, now.UnixNano())
 	if err != nil {
 		return 0, fmt.Errorf("delete expired quarantine samples: %w", err)
 	}

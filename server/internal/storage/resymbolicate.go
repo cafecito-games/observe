@@ -13,7 +13,11 @@ import (
 	"strings"
 	"time"
 
+	sq "github.com/Masterminds/squirrel"
+
+	"github.com/cafecito-games/observe/server/internal/metadb"
 	"github.com/cafecito-games/observe/server/internal/model"
+	"github.com/cafecito-games/observe/server/internal/partitiondb"
 )
 
 // DefaultResymbolicateStatuses is the set of event symbolication statuses repaired
@@ -238,35 +242,16 @@ func (s *Store) loadResymbolicateCandidates(
 			return nil
 		}
 
-		placeholders := make([]string, len(statuses))
-		args := make([]any, 0, len(statuses)+2)
-		for index, status := range statuses {
-			placeholders[index] = "?"
-			args = append(args, string(status))
-		}
+		b := eventSelect(true).Where(sq.Eq{"symbolication_status": statuses})
 
-		conditions := []string{
-			"symbolication_status IN (" + strings.Join(placeholders, ", ") + ")",
-		}
 		if projectID != "" {
-			conditions = append(conditions, "project_id = ?")
-			args = append(args, projectID)
+			b = b.Where("project_id = ?", projectID)
 		}
 		if release != "" {
-			conditions = append(conditions, "release = ?")
-			args = append(args, release)
+			b = b.Where("release = ?", release)
 		}
 
-		querySQL := `
-			SELECT event_id, group_id, ts_ns, project_id, level, service, server_id, environment, release,
-			       title, exception_type, exception_value, trace_id, tags_json, payload_zstd,
-			       symbolication_status, resolved_frames_json
-			FROM events
-			WHERE ` + strings.Join(conditions, " AND ") + `
-			ORDER BY ts_ns ASC, event_id ASC
-		`
-
-		rows, queryErr := handle.db.QueryContext(ctx, querySQL, args...)
+		rows, queryErr := queryRows(ctx, handle.db, b.OrderBy("ts_ns ASC, event_id ASC"))
 		if queryErr != nil {
 			return fmt.Errorf("query resymbolicate candidates in %q: %w", day, queryErr)
 		}
@@ -332,11 +317,7 @@ func (s *Store) applyResymbolicateUpdates(ctx context.Context, day string, updat
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	stmt, err := tx.PrepareContext(ctx, `
-		UPDATE events
-		SET symbolication_status = ?, resolved_frames_json = ?, group_id = ?
-		WHERE event_id = ?
-	`)
+	stmt, err := tx.PrepareContext(ctx, partitiondb.UpdateSymbolication)
 	if err != nil {
 		return fmt.Errorf("prepare resymbolicate update for %q: %w", day, err)
 	}
@@ -375,12 +356,7 @@ func (s *Store) previewAbandonedGroups(ctx context.Context, moves []resymbolicat
 
 	abandoned := make([]string, 0)
 	for groupID := range sourceGroups {
-		var currentCount int64
-		err := s.metaReadDB.QueryRowContext(
-			ctx,
-			`SELECT event_count FROM issue_groups WHERE group_id = ?`,
-			groupID,
-		).Scan(&currentCount)
+		currentCount, err := metadb.New(s.metaReadDB).IssueEventCount(ctx, groupID)
 		if errors.Is(err, sql.ErrNoRows) {
 			continue
 		}
@@ -415,12 +391,7 @@ func (s *Store) reconcileMovedIssueGroups(ctx context.Context, moves []resymboli
 	defer func() { _ = tx.Rollback() }()
 
 	for oldGroupID, outCount := range movedOut {
-		var currentCount int64
-		scanErr := tx.QueryRowContext(
-			ctx,
-			`SELECT event_count FROM issue_groups WHERE group_id = ?`,
-			oldGroupID,
-		).Scan(&currentCount)
+		currentCount, scanErr := metadb.New(tx).IssueEventCount(ctx, oldGroupID)
 		if errors.Is(scanErr, sql.ErrNoRows) {
 			continue
 		}
@@ -429,50 +400,27 @@ func (s *Store) reconcileMovedIssueGroups(ctx context.Context, moves []resymboli
 		}
 
 		nextCount := max(currentCount-outCount, 0)
-		if _, execErr := tx.ExecContext(
-			ctx,
-			`UPDATE issue_groups SET event_count = ? WHERE group_id = ?`,
-			nextCount, oldGroupID,
-		); execErr != nil {
+		if _, execErr := metadb.New(tx).SetEventCount(ctx, metadb.SetEventCountParams{
+			EventCount: nextCount,
+			GroupID:    oldGroupID,
+		}); execErr != nil {
 			return nil, fmt.Errorf("decrement issue_group %q: %w", oldGroupID, execErr)
 		}
 	}
 
-	selectStmt, err := tx.PrepareContext(ctx, `
-		SELECT status, first_seen_ns, last_seen_ns, event_count, last_event_id, last_release, last_env, level, title, culprit, service
-		FROM issue_groups WHERE group_id = ?
-	`)
+	selectStmt, err := tx.PrepareContext(ctx, metadb.IssueGroupState)
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = selectStmt.Close() }()
 
-	insertStmt, err := tx.PrepareContext(ctx, `
-		INSERT INTO issue_groups (
-			group_id, project_id, status, level, title, culprit, service,
-			first_seen_ns, last_seen_ns, event_count, last_event_id, last_release, last_env
-		) VALUES (?, ?, 'unresolved', ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)
-	`)
+	insertStmt, err := tx.PrepareContext(ctx, metadb.InsertIssueGroup)
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = insertStmt.Close() }()
 
-	updateStmt, err := tx.PrepareContext(ctx, `
-		UPDATE issue_groups SET
-			status        = ?,
-			level         = ?,
-			title         = ?,
-			culprit       = ?,
-			service       = ?,
-			first_seen_ns = ?,
-			last_seen_ns  = ?,
-			event_count   = ?,
-			last_event_id = ?,
-			last_release  = ?,
-			last_env      = ?
-		WHERE group_id = ?
-	`)
+	updateStmt, err := tx.PrepareContext(ctx, metadb.UpdateIssueGroup)
 	if err != nil {
 		return nil, err
 	}
@@ -553,12 +501,7 @@ func (s *Store) reconcileMovedIssueGroups(ctx context.Context, moves []resymboli
 
 	abandoned := make([]string, 0)
 	for oldGroupID := range movedOut {
-		var finalCount int64
-		scanErr := tx.QueryRowContext(
-			ctx,
-			`SELECT event_count FROM issue_groups WHERE group_id = ?`,
-			oldGroupID,
-		).Scan(&finalCount)
+		finalCount, scanErr := metadb.New(tx).IssueEventCount(ctx, oldGroupID)
 		if errors.Is(scanErr, sql.ErrNoRows) {
 			continue
 		}

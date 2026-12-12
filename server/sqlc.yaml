@@ -1,0 +1,31 @@
+version: "2"
+sql:
+  - engine: sqlite
+    schema: internal/storage/schema/meta.sql
+    queries: internal/storage/queries/meta
+    gen:
+      go:
+        package: metadb
+        # SQLite can return timestamps as time.Time, text, or Unix seconds.
+        # Preserve the driver value for dashboardstore.parseSQLiteTimestamp.
+        overrides:
+          - column: dashboards.created_at
+            go_type: {type: any}
+          - column: dashboards.updated_at
+            go_type: {type: any}
+        out: internal/metadb
+        emit_exported_queries: true
+        omit_unused_structs: true
+  - engine: sqlite
+    schema:
+      - internal/storage/schema/partition.sql
+      - internal/storage/schema/event_trace.sql
+      - internal/storage/schema/logs_delete_trigger.sql
+      - internal/storage/schema/snapshot.sql
+    queries: internal/storage/queries/partition
+    gen:
+      go:
+        package: partitiondb
+        out: internal/partitiondb
+        emit_exported_queries: true
+        omit_unused_structs: true

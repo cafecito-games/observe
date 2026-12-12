@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	sq "github.com/Masterminds/squirrel"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -21,6 +22,14 @@ import (
 	"github.com/cafecito-games/observe/server/internal/config"
 	"github.com/cafecito-games/observe/server/internal/model"
 )
+
+func transactionSummarySelect(hasSummaryCols bool) sq.SelectBuilder {
+	b := sq.Select("event_id, ts_ns, duration_ms, status, service").From("transactions")
+	if hasSummaryCols {
+		return b.Columns("summary_version, start_ns, error_count, services_json, payload_zstd")
+	}
+	return b.Columns("0, 0, 0, '[]', payload_zstd")
+}
 
 func TestIsErrorTransactionStatusClassifier(t *testing.T) {
 	t.Parallel()
@@ -268,11 +277,7 @@ func TestTransactionWriterRoundTripAndIdempotentReplay(t *testing.T) {
 		var got storedTransactionSummaryRow
 		err := store.withReadPartitionHandle(day, func(handle *readPartitionHandle) error {
 			require.True(t, handle.hasTransactionSummaryCols)
-			rows, qErr := handle.db.QueryContext(
-				ctx,
-				transactionSummarySelectSQL(handle.hasTransactionSummaryCols)+` WHERE event_id = ?`,
-				record.EventID,
-			)
+			rows, qErr := queryRows(ctx, handle.db, transactionSummarySelect(handle.hasTransactionSummaryCols).Where("event_id = ?", record.EventID))
 			if qErr != nil {
 				return qErr
 			}
@@ -406,11 +411,7 @@ func TestLegacyPartitionTransactionsMigrationReopenAndEquivalence(t *testing.T) 
 	var archivedLegacyContribution transactionContribution
 	err = archivedStore.withReadPartitionHandle(day, func(handle *readPartitionHandle) error {
 		assert.False(t, handle.hasTransactionSummaryCols)
-		rows, qErr := handle.db.QueryContext(
-			ctx,
-			transactionSummarySelectSQL(handle.hasTransactionSummaryCols)+` WHERE event_id = ?`,
-			"legacy-tx-1",
-		)
+		rows, qErr := queryRows(ctx, handle.db, transactionSummarySelect(handle.hasTransactionSummaryCols).Where("event_id = ?", "legacy-tx-1"))
 		if qErr != nil {
 			return qErr
 		}
@@ -480,10 +481,7 @@ func TestLegacyPartitionTransactionsMigrationReopenAndEquivalence(t *testing.T) 
 	)
 	err = store.withReadPartitionHandle(day, func(handle *readPartitionHandle) error {
 		require.True(t, handle.hasTransactionSummaryCols, "cached reader handle must refresh after write migration")
-		rows, qErr := handle.db.QueryContext(
-			ctx,
-			transactionSummarySelectSQL(handle.hasTransactionSummaryCols)+` ORDER BY event_id ASC`,
-		)
+		rows, qErr := queryRows(ctx, handle.db, transactionSummarySelect(handle.hasTransactionSummaryCols).OrderBy("event_id ASC"))
 		if qErr != nil {
 			return qErr
 		}

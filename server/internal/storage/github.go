@@ -21,6 +21,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/cafecito-games/observe/server/internal/metadb"
 	"github.com/cafecito-games/observe/server/internal/model"
 )
 
@@ -69,22 +70,7 @@ func (s *Store) GetGitHubAppConfig(ctx context.Context) (model.GitHubAppConfig, 
 		return model.GitHubAppConfig{}, false, nil
 	}
 
-	var (
-		cfg             model.GitHubAppConfig
-		encClientSecret string
-		encPrivateKey   string
-		createdAtNano   int64
-		updatedAtNano   int64
-	)
-	err := s.metaReadDB.QueryRowContext(ctx, `
-		SELECT app_id, slug, name, client_id, client_secret, private_key_pem, html_url, created_at, updated_at
-		FROM github_app_config
-		WHERE singleton_id = 1
-	`).Scan(
-		&cfg.AppID, &cfg.Slug, &cfg.Name, &cfg.ClientID,
-		&encClientSecret, &encPrivateKey, &cfg.HTMLURL,
-		&createdAtNano, &updatedAtNano,
-	)
+	row, err := metadb.New(s.metaReadDB).GetGitHubAppConfig(ctx)
 	if errors.Is(err, sql.ErrNoRows) {
 		return model.GitHubAppConfig{}, false, nil
 	}
@@ -92,19 +78,22 @@ func (s *Store) GetGitHubAppConfig(ctx context.Context) (model.GitHubAppConfig, 
 		return model.GitHubAppConfig{}, false, fmt.Errorf("get github_app_config: %w", err)
 	}
 
-	clientSecret, err := s.decryptGitHubSecret(encClientSecret)
+	clientSecret, err := s.decryptGitHubSecret(row.ClientSecret)
 	if err != nil {
 		return model.GitHubAppConfig{}, false, fmt.Errorf("decrypt github client_secret: %w", err)
 	}
-	privateKeyPEM, err := s.decryptGitHubSecret(encPrivateKey)
+	privateKeyPEM, err := s.decryptGitHubSecret(row.PrivateKeyPem)
 	if err != nil {
 		return model.GitHubAppConfig{}, false, fmt.Errorf("decrypt github private_key_pem: %w", err)
 	}
 
+	cfg := model.GitHubAppConfig{AppID: row.AppID, Slug: row.Slug, Name: row.Name, ClientID: row.ClientID, HTMLURL: row.HtmlUrl}
 	cfg.ClientSecret = clientSecret
+
 	cfg.PrivateKeyPEM = privateKeyPEM
-	cfg.CreatedAt = time.Unix(0, createdAtNano).UTC()
-	cfg.UpdatedAt = time.Unix(0, updatedAtNano).UTC()
+	cfg.CreatedAt = time.Unix(0, row.CreatedAt).UTC()
+	cfg.UpdatedAt = time.Unix(0, row.UpdatedAt).UTC()
+
 	return cfg, true, nil
 }
 
@@ -146,16 +135,9 @@ func (s *Store) SaveGitHubAppConfig(ctx context.Context, cfg model.GitHubAppConf
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	var (
-		previousAppID    int64
-		previousClientID string
-		hadPreviousApp   bool
-	)
-	prevErr := tx.QueryRowContext(ctx, `
-		SELECT app_id, client_id
-		FROM github_app_config
-		WHERE singleton_id = 1
-	`).Scan(&previousAppID, &previousClientID)
+	var hadPreviousApp bool
+	previous, prevErr := metadb.New(tx).GitHubAppIdentity(ctx)
+
 	switch {
 	case prevErr == nil:
 		hadPreviousApp = true
@@ -164,34 +146,21 @@ func (s *Store) SaveGitHubAppConfig(ctx context.Context, cfg model.GitHubAppConf
 		return fmt.Errorf("inspect existing github_app_config: %w", prevErr)
 	}
 
-	if _, err := tx.ExecContext(ctx, `
-		INSERT INTO github_app_config (
-			singleton_id, app_id, slug, name, client_id, client_secret, private_key_pem, html_url, created_at, updated_at
-		) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-		ON CONFLICT(singleton_id) DO UPDATE SET
-			app_id = excluded.app_id,
-			slug = excluded.slug,
-			name = excluded.name,
-			client_id = excluded.client_id,
-			client_secret = excluded.client_secret,
-			private_key_pem = excluded.private_key_pem,
-			html_url = excluded.html_url,
-			updated_at = excluded.updated_at
-	`,
-		cfg.AppID,
-		trimmedSlug,
-		name,
-		trimmedClientID,
-		encSecret,
-		encKey,
-		strings.TrimSpace(cfg.HTMLURL),
-		nowNano,
-		nowNano,
-	); err != nil {
+	if _, err := metadb.New(tx).SaveGitHubAppConfig(ctx, metadb.SaveGitHubAppConfigParams{
+		AppID:         cfg.AppID,
+		Slug:          trimmedSlug,
+		Name:          name,
+		ClientID:      trimmedClientID,
+		ClientSecret:  encSecret,
+		PrivateKeyPem: encKey,
+		HtmlUrl:       strings.TrimSpace(cfg.HTMLURL),
+		CreatedAt:     nowNano,
+		UpdatedAt:     nowNano,
+	}); err != nil {
 		return fmt.Errorf("save github_app_config: %w", err)
 	}
 
-	if hadPreviousApp && (previousAppID != cfg.AppID || previousClientID != trimmedClientID) {
+	if hadPreviousApp && (previous.AppID != cfg.AppID || previous.ClientID != trimmedClientID) {
 		if err := reconcileGitHubAppIdentityTx(ctx, tx, cfg.AppID, trimmedClientID); err != nil {
 			return err
 		}
@@ -234,23 +203,20 @@ func (s *Store) ReconcileGitHubAppIdentity(ctx context.Context, appID int64, cli
 }
 
 func reconcileGitHubAppIdentityTx(ctx context.Context, tx *sql.Tx, appID int64, clientID string) error {
-	if _, err := tx.ExecContext(ctx, `
-		DELETE FROM github_connections
-		WHERE app_id != ? OR client_id != ?
-	`, appID, clientID); err != nil {
+	if _, err := metadb.New(tx).DeleteOtherConnections(ctx, metadb.DeleteOtherConnectionsParams{
+		AppID:    appID,
+		ClientID: clientID,
+	}); err != nil {
 		return fmt.Errorf("invalidate stale github_connections: %w", err)
 	}
-	if _, err := tx.ExecContext(ctx, `
-		DELETE FROM github_oauth_states
-		WHERE kind = ? AND (app_id != ? OR client_id != ?)
-	`, model.GitHubStateKindOAuth, appID, clientID); err != nil {
+	if _, err := metadb.New(tx).DeleteOtherOAuthStates(ctx, metadb.DeleteOtherOAuthStatesParams{
+		Kind:     model.GitHubStateKindOAuth,
+		AppID:    appID,
+		ClientID: clientID,
+	}); err != nil {
 		return fmt.Errorf("invalidate stale github_oauth_states: %w", err)
 	}
-	if _, err := tx.ExecContext(ctx, `
-		UPDATE project_github_links
-		SET installation_id = 0, app_id = 0
-		WHERE installation_id != 0 AND app_id != ?
-	`, appID); err != nil {
+	if _, err := metadb.New(tx).ResetInstallations(ctx, appID); err != nil {
 		return fmt.Errorf("clear stale project_github_links installation_id: %w", err)
 	}
 	return nil
@@ -264,7 +230,7 @@ func (s *Store) DeleteGitHubAppConfig(ctx context.Context) error {
 	s.metaWriteMu.Lock()
 	defer s.metaWriteMu.Unlock()
 
-	if _, err := s.metaWriteDB.ExecContext(ctx, `DELETE FROM github_app_config WHERE singleton_id = 1`); err != nil {
+	if _, err := metadb.New(s.metaWriteDB).DeleteGitHubAppConfig(ctx); err != nil {
 		return fmt.Errorf("delete github_app_config: %w", err)
 	}
 	return nil
@@ -313,24 +279,20 @@ func (s *Store) CreateGitHubOAuthState(ctx context.Context, req model.GitHubOAut
 	s.metaWriteMu.Lock()
 	defer s.metaWriteMu.Unlock()
 
-	if _, err := s.metaWriteDB.ExecContext(ctx, `
-		INSERT INTO github_oauth_states (
-			state_hash, kind, actor_key, app_id, client_id, return_uri, code_verifier, mode, app_name, organization, created_at, expires_at, consumed_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)
-	`,
-		stateHash,
-		kind,
-		actorKey,
-		req.AppID,
-		strings.TrimSpace(req.ClientID),
-		strings.TrimSpace(req.ReturnURI),
-		encVerifier,
-		strings.TrimSpace(req.Mode),
-		strings.TrimSpace(req.AppName),
-		strings.TrimSpace(req.Organization),
-		nowNano,
-		expiresAtNano,
-	); err != nil {
+	if _, err := metadb.New(s.metaWriteDB).CreateGitHubOAuthState(ctx, metadb.CreateGitHubOAuthStateParams{
+		StateHash:    stateHash,
+		Kind:         kind,
+		ActorKey:     actorKey,
+		AppID:        req.AppID,
+		ClientID:     strings.TrimSpace(req.ClientID),
+		ReturnUri:    strings.TrimSpace(req.ReturnURI),
+		CodeVerifier: encVerifier,
+		Mode:         strings.TrimSpace(req.Mode),
+		AppName:      strings.TrimSpace(req.AppName),
+		Organization: strings.TrimSpace(req.Organization),
+		CreatedAt:    nowNano,
+		ExpiresAt:    expiresAtNano,
+	}); err != nil {
 		return model.GitHubOAuthStateIssued{}, fmt.Errorf("insert github_oauth_state: %w", err)
 	}
 
@@ -353,47 +315,24 @@ func (s *Store) LookupGitHubOAuthState(ctx context.Context, state, expectedKind 
 	stateHash := hashEnrollSecret(state)
 	nowNano := s.currentTime().UnixNano()
 
-	var (
-		record         model.GitHubOAuthState
-		encVerifier    string
-		createdAtNano  int64
-		expiresAtNano  int64
-		consumedAtNano sql.NullInt64
-	)
-	err := s.metaReadDB.QueryRowContext(ctx, `
-		SELECT kind, actor_key, app_id, client_id, return_uri, code_verifier, mode, app_name, organization, created_at, expires_at, consumed_at
-		FROM github_oauth_states
-		WHERE state_hash = ?
-	`, stateHash).Scan(
-		&record.Kind, &record.ActorKey, &record.AppID, &record.ClientID, &record.ReturnURI, &encVerifier,
-		&record.Mode, &record.AppName, &record.Organization, &createdAtNano, &expiresAtNano, &consumedAtNano,
-	)
+	row, err := metadb.New(s.metaReadDB).LookupGitHubOAuthState(ctx, stateHash)
 	if errors.Is(err, sql.ErrNoRows) {
 		return model.GitHubOAuthState{}, ErrGitHubStateNotFound
 	}
 	if err != nil {
 		return model.GitHubOAuthState{}, fmt.Errorf("lookup github_oauth_state: %w", err)
 	}
-	if expectedKind != "" && record.Kind != expectedKind {
+	if expectedKind != "" && row.Kind != expectedKind {
 		return model.GitHubOAuthState{}, ErrGitHubStateNotFound
 	}
-	if consumedAtNano.Valid {
+	if row.ConsumedAt.Valid {
 		return model.GitHubOAuthState{}, ErrGitHubStateConsumed
 	}
-	if expiresAtNano <= nowNano {
+	if row.ExpiresAt <= nowNano {
 		return model.GitHubOAuthState{}, ErrGitHubStateExpired
 	}
 
-	if encVerifier != "" {
-		verifier, decErr := s.decryptGitHubSecret(encVerifier)
-		if decErr != nil {
-			return model.GitHubOAuthState{}, fmt.Errorf("decrypt github code_verifier: %w", decErr)
-		}
-		record.CodeVerifier = verifier
-	}
-	record.CreatedAt = time.Unix(0, createdAtNano).UTC()
-	record.ExpiresAt = time.Unix(0, expiresAtNano).UTC()
-	return record, nil
+	return s.decodeOAuthState(row)
 }
 
 // ConsumeGitHubOAuthState atomically marks a single-use state token as consumed in one SQLite
@@ -419,11 +358,12 @@ func (s *Store) ConsumeGitHubOAuthState(ctx context.Context, state, expectedKind
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	result, err := tx.ExecContext(ctx, `
-		UPDATE github_oauth_states
-		SET consumed_at = ?
-		WHERE state_hash = ? AND kind = ? AND consumed_at IS NULL AND expires_at > ?
-	`, nowNano, stateHash, expectedKind, nowNano)
+	result, err := metadb.New(tx).ConsumeGitHubOAuthState(ctx, metadb.ConsumeGitHubOAuthStateParams{
+		ConsumedAt: sql.NullInt64{Int64: nowNano, Valid: true},
+		StateHash:  stateHash,
+		Kind:       expectedKind,
+		ExpiresAt:  nowNano,
+	})
 	if err != nil {
 		return model.GitHubOAuthState{}, fmt.Errorf("consume github_oauth_state: %w", err)
 	}
@@ -435,20 +375,8 @@ func (s *Store) ConsumeGitHubOAuthState(ctx context.Context, state, expectedKind
 		return model.GitHubOAuthState{}, classifyGitHubStateError(ctx, tx, stateHash, expectedKind, nowNano)
 	}
 
-	var (
-		record        model.GitHubOAuthState
-		encVerifier   string
-		createdAtNano int64
-		expiresAtNano int64
-	)
-	if err := tx.QueryRowContext(ctx, `
-		SELECT kind, actor_key, app_id, client_id, return_uri, code_verifier, mode, app_name, organization, created_at, expires_at
-		FROM github_oauth_states
-		WHERE state_hash = ?
-	`, stateHash).Scan(
-		&record.Kind, &record.ActorKey, &record.AppID, &record.ClientID, &record.ReturnURI, &encVerifier,
-		&record.Mode, &record.AppName, &record.Organization, &createdAtNano, &expiresAtNano,
-	); err != nil {
+	row, err := metadb.New(tx).LookupGitHubOAuthState(ctx, stateHash)
+	if err != nil {
 		return model.GitHubOAuthState{}, fmt.Errorf("load consumed github_oauth_state: %w", err)
 	}
 
@@ -456,46 +384,55 @@ func (s *Store) ConsumeGitHubOAuthState(ctx context.Context, state, expectedKind
 		return model.GitHubOAuthState{}, fmt.Errorf("commit consume github_oauth_state tx: %w", err)
 	}
 
-	if encVerifier != "" {
-		verifier, decErr := s.decryptGitHubSecret(encVerifier)
-		if decErr != nil {
-			return model.GitHubOAuthState{}, fmt.Errorf("decrypt github code_verifier: %w", decErr)
+	record, err := s.decodeOAuthState(row)
+	if err != nil {
+		return model.GitHubOAuthState{}, err
+	}
+	record.ConsumedAt = &now
+	return record, nil
+}
+
+func (s *Store) decodeOAuthState(row metadb.LookupGitHubOAuthStateRow) (model.GitHubOAuthState, error) {
+	record := model.GitHubOAuthState{
+		Kind:         row.Kind,
+		ActorKey:     row.ActorKey,
+		AppID:        row.AppID,
+		ClientID:     row.ClientID,
+		ReturnURI:    row.ReturnUri,
+		Mode:         row.Mode,
+		AppName:      row.AppName,
+		Organization: row.Organization,
+		CreatedAt:    time.Unix(0, row.CreatedAt).UTC(),
+		ExpiresAt:    time.Unix(0, row.ExpiresAt).UTC(),
+	}
+	if row.CodeVerifier != "" {
+		verifier, err := s.decryptGitHubSecret(row.CodeVerifier)
+		if err != nil {
+			return model.GitHubOAuthState{}, fmt.Errorf("decrypt github code_verifier: %w", err)
 		}
 		record.CodeVerifier = verifier
 	}
-	record.CreatedAt = time.Unix(0, createdAtNano).UTC()
-	record.ExpiresAt = time.Unix(0, expiresAtNano).UTC()
-	consumedAt := now
-	record.ConsumedAt = &consumedAt
 	return record, nil
 }
 
 func classifyGitHubStateError(ctx context.Context, tx *sql.Tx, stateHash, expectedKind string, nowNano int64) error {
-	var (
-		kind           string
-		expiresAtNano  int64
-		consumedAtNano sql.NullInt64
-	)
-	err := tx.QueryRowContext(ctx, `
-		SELECT kind, expires_at, consumed_at
-		FROM github_oauth_states
-		WHERE state_hash = ?
-	`, stateHash).Scan(&kind, &expiresAtNano, &consumedAtNano)
+	row, err := metadb.New(tx).GitHubStateStatus(ctx, stateHash)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ErrGitHubStateNotFound
 	}
 	if err != nil {
 		return fmt.Errorf("inspect github_oauth_state: %w", err)
 	}
-	if expectedKind != "" && kind != expectedKind {
+	if expectedKind != "" && row.Kind != expectedKind {
 		return ErrGitHubStateNotFound
 	}
-	if consumedAtNano.Valid {
+	if row.ConsumedAt.Valid {
 		return ErrGitHubStateConsumed
 	}
-	if expiresAtNano <= nowNano {
+	if row.ExpiresAt <= nowNano {
 		return ErrGitHubStateExpired
 	}
+
 	return errors.New("consume github_oauth_state: unexpected zero rows affected")
 }
 
@@ -516,10 +453,7 @@ func (s *Store) pruneExpiredGitHubOAuthStatesAt(ctx context.Context, now time.Ti
 	s.metaWriteMu.Lock()
 	defer s.metaWriteMu.Unlock()
 
-	result, err := s.metaWriteDB.ExecContext(ctx, `
-		DELETE FROM github_oauth_states
-		WHERE expires_at <= ? OR consumed_at IS NOT NULL
-	`, nowNano)
+	result, err := metadb.New(s.metaWriteDB).PruneExpiredGitHubOAuthStates(ctx, nowNano)
 	if err != nil {
 		return 0, fmt.Errorf("prune expired github_oauth_states: %w", err)
 	}
@@ -540,58 +474,47 @@ func (s *Store) GetGitHubConnection(ctx context.Context, actorKey string) (model
 		return model.GitHubConnection{}, false, nil
 	}
 
-	var (
-		conn            model.GitHubConnection
-		encAccessToken  string
-		accessExpires   sql.NullInt64
-		encRefreshToken string
-		refreshExpires  sql.NullInt64
-		createdAtNano   int64
-		updatedAtNano   int64
-	)
-	err := s.metaReadDB.QueryRowContext(ctx, `
-		SELECT actor_key, app_id, client_id, user_id, user_login, installation_id, account_login, account_type,
-		       access_token, access_token_expires_at, refresh_token, refresh_token_expires_at,
-		       created_at, updated_at
-		FROM github_connections
-		WHERE actor_key = ?
-	`, trimmedActor).Scan(
-		&conn.ActorKey, &conn.AppID, &conn.ClientID, &conn.UserID, &conn.UserLogin, &conn.InstallationID,
-		&conn.AccountLogin, &conn.AccountType,
-		&encAccessToken, &accessExpires, &encRefreshToken, &refreshExpires,
-		&createdAtNano, &updatedAtNano,
-	)
+	row, err := metadb.New(s.metaReadDB).GetGitHubConnection(ctx, trimmedActor)
 	if errors.Is(err, sql.ErrNoRows) {
 		return model.GitHubConnection{}, false, nil
 	}
 	if err != nil {
 		return model.GitHubConnection{}, false, fmt.Errorf("get github_connection %q: %w", trimmedActor, err)
 	}
-
-	if encAccessToken != "" {
-		accessToken, decErr := s.decryptGitHubSecret(encAccessToken)
+	conn := model.GitHubConnection{
+		ActorKey:       row.ActorKey,
+		AppID:          row.AppID,
+		ClientID:       row.ClientID,
+		UserID:         row.UserID,
+		UserLogin:      row.UserLogin,
+		InstallationID: row.InstallationID,
+		AccountLogin:   row.AccountLogin,
+		AccountType:    row.AccountType,
+	}
+	if row.AccessToken != "" {
+		accessToken, decErr := s.decryptGitHubSecret(row.AccessToken)
 		if decErr != nil {
 			return model.GitHubConnection{}, false, fmt.Errorf("decrypt github access_token: %w", decErr)
 		}
 		conn.AccessToken = accessToken
 	}
-	if encRefreshToken != "" {
-		refreshToken, decErr := s.decryptGitHubSecret(encRefreshToken)
+	if row.RefreshToken != "" {
+		refreshToken, decErr := s.decryptGitHubSecret(row.RefreshToken)
 		if decErr != nil {
 			return model.GitHubConnection{}, false, fmt.Errorf("decrypt github refresh_token: %w", decErr)
 		}
 		conn.RefreshToken = refreshToken
 	}
-	if accessExpires.Valid {
-		ts := time.Unix(0, accessExpires.Int64).UTC()
+	if row.AccessTokenExpiresAt.Valid {
+		ts := time.Unix(0, row.AccessTokenExpiresAt.Int64).UTC()
 		conn.AccessTokenExpiresAt = &ts
 	}
-	if refreshExpires.Valid {
-		ts := time.Unix(0, refreshExpires.Int64).UTC()
+	if row.RefreshTokenExpiresAt.Valid {
+		ts := time.Unix(0, row.RefreshTokenExpiresAt.Int64).UTC()
 		conn.RefreshTokenExpiresAt = &ts
 	}
-	conn.CreatedAt = time.Unix(0, createdAtNano).UTC()
-	conn.UpdatedAt = time.Unix(0, updatedAtNano).UTC()
+	conn.CreatedAt = time.Unix(0, row.CreatedAt).UTC()
+	conn.UpdatedAt = time.Unix(0, row.UpdatedAt).UTC()
 	return conn, true, nil
 }
 
@@ -623,54 +546,35 @@ func (s *Store) SaveGitHubConnection(ctx context.Context, conn model.GitHubConne
 		}
 	}
 
-	var accessExpires any
+	var accessExpires sql.NullInt64
 	if conn.AccessTokenExpiresAt != nil && !conn.AccessTokenExpiresAt.IsZero() {
-		accessExpires = conn.AccessTokenExpiresAt.UTC().UnixNano()
+		accessExpires = sql.NullInt64{Int64: conn.AccessTokenExpiresAt.UTC().UnixNano(), Valid: true}
 	}
-	var refreshExpires any
+	var refreshExpires sql.NullInt64
 	if conn.RefreshTokenExpiresAt != nil && !conn.RefreshTokenExpiresAt.IsZero() {
-		refreshExpires = conn.RefreshTokenExpiresAt.UTC().UnixNano()
+		refreshExpires = sql.NullInt64{Int64: conn.RefreshTokenExpiresAt.UTC().UnixNano(), Valid: true}
 	}
 	nowNano := s.currentTime().UnixNano()
 
 	s.metaWriteMu.Lock()
 	defer s.metaWriteMu.Unlock()
 
-	if _, err := s.metaWriteDB.ExecContext(ctx, `
-		INSERT INTO github_connections (
-			actor_key, app_id, client_id, user_id, user_login, installation_id, account_login, account_type,
-			access_token, access_token_expires_at, refresh_token, refresh_token_expires_at,
-			created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-		ON CONFLICT(actor_key) DO UPDATE SET
-			app_id = excluded.app_id,
-			client_id = excluded.client_id,
-			user_id = excluded.user_id,
-			user_login = excluded.user_login,
-			installation_id = excluded.installation_id,
-			account_login = excluded.account_login,
-			account_type = excluded.account_type,
-			access_token = excluded.access_token,
-			access_token_expires_at = excluded.access_token_expires_at,
-			refresh_token = excluded.refresh_token,
-			refresh_token_expires_at = excluded.refresh_token_expires_at,
-			updated_at = excluded.updated_at
-	`,
-		actorKey,
-		conn.AppID,
-		strings.TrimSpace(conn.ClientID),
-		conn.UserID,
-		strings.TrimSpace(conn.UserLogin),
-		conn.InstallationID,
-		strings.TrimSpace(conn.AccountLogin),
-		strings.TrimSpace(conn.AccountType),
-		encAccess,
-		accessExpires,
-		encRefresh,
-		refreshExpires,
-		nowNano,
-		nowNano,
-	); err != nil {
+	if _, err := metadb.New(s.metaWriteDB).SaveGitHubConnection(ctx, metadb.SaveGitHubConnectionParams{
+		ActorKey:              actorKey,
+		AppID:                 conn.AppID,
+		ClientID:              strings.TrimSpace(conn.ClientID),
+		UserID:                conn.UserID,
+		UserLogin:             strings.TrimSpace(conn.UserLogin),
+		InstallationID:        conn.InstallationID,
+		AccountLogin:          strings.TrimSpace(conn.AccountLogin),
+		AccountType:           strings.TrimSpace(conn.AccountType),
+		AccessToken:           encAccess,
+		AccessTokenExpiresAt:  accessExpires,
+		RefreshToken:          encRefresh,
+		RefreshTokenExpiresAt: refreshExpires,
+		CreatedAt:             nowNano,
+		UpdatedAt:             nowNano,
+	}); err != nil {
 		return fmt.Errorf("save github_connection %q: %w", actorKey, err)
 	}
 	return nil
@@ -706,37 +610,29 @@ func (s *Store) UpdateGitHubConnectionTokens(ctx context.Context, conn model.Git
 		}
 	}
 
-	var accessExpires any
+	var accessExpires sql.NullInt64
 	if conn.AccessTokenExpiresAt != nil && !conn.AccessTokenExpiresAt.IsZero() {
-		accessExpires = conn.AccessTokenExpiresAt.UTC().UnixNano()
+		accessExpires = sql.NullInt64{Int64: conn.AccessTokenExpiresAt.UTC().UnixNano(), Valid: true}
 	}
-	var refreshExpires any
+	var refreshExpires sql.NullInt64
 	if conn.RefreshTokenExpiresAt != nil && !conn.RefreshTokenExpiresAt.IsZero() {
-		refreshExpires = conn.RefreshTokenExpiresAt.UTC().UnixNano()
+		refreshExpires = sql.NullInt64{Int64: conn.RefreshTokenExpiresAt.UTC().UnixNano(), Valid: true}
 	}
 	nowNano := s.currentTime().UnixNano()
 
 	s.metaWriteMu.Lock()
 	defer s.metaWriteMu.Unlock()
 
-	result, err := s.metaWriteDB.ExecContext(ctx, `
-		UPDATE github_connections
-		SET access_token = ?,
-		    access_token_expires_at = ?,
-		    refresh_token = ?,
-		    refresh_token_expires_at = ?,
-		    updated_at = ?
-		WHERE actor_key = ? AND app_id = ? AND client_id = ?
-	`,
-		encAccess,
-		accessExpires,
-		encRefresh,
-		refreshExpires,
-		nowNano,
-		actorKey,
-		conn.AppID,
-		strings.TrimSpace(conn.ClientID),
-	)
+	result, err := metadb.New(s.metaWriteDB).UpdateGitHubConnectionTokens(ctx, metadb.UpdateGitHubConnectionTokensParams{
+		AccessToken:           encAccess,
+		AccessTokenExpiresAt:  accessExpires,
+		RefreshToken:          encRefresh,
+		RefreshTokenExpiresAt: refreshExpires,
+		UpdatedAt:             nowNano,
+		ActorKey:              actorKey,
+		AppID:                 conn.AppID,
+		ClientID:              strings.TrimSpace(conn.ClientID),
+	})
 	if err != nil {
 		return false, fmt.Errorf("update github_connection tokens %q: %w", actorKey, err)
 	}
@@ -767,9 +663,7 @@ func (s *Store) DeleteGitHubConnection(ctx context.Context, actorKey string) (bo
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	result, err := tx.ExecContext(ctx, `
-		DELETE FROM github_connections WHERE actor_key = ?
-	`, trimmedActor)
+	result, err := metadb.New(tx).DeleteGitHubConnection(ctx, trimmedActor)
 	if err != nil {
 		return false, fmt.Errorf("delete github_connection %q: %w", trimmedActor, err)
 	}
@@ -777,9 +671,10 @@ func (s *Store) DeleteGitHubConnection(ctx context.Context, actorKey string) (bo
 	if err != nil {
 		return false, fmt.Errorf("delete github_connection %q rows affected: %w", trimmedActor, err)
 	}
-	if _, err := tx.ExecContext(ctx, `
-		DELETE FROM github_oauth_states WHERE kind = ? AND actor_key = ?
-	`, model.GitHubStateKindOAuth, trimmedActor); err != nil {
+	if _, err := metadb.New(tx).DeleteActorStates(ctx, metadb.DeleteActorStatesParams{
+		Kind:     model.GitHubStateKindOAuth,
+		ActorKey: trimmedActor,
+	}); err != nil {
 		return false, fmt.Errorf("delete pending github_oauth_states for %q: %w", trimmedActor, err)
 	}
 	if err := tx.Commit(); err != nil {
@@ -798,20 +693,7 @@ func (s *Store) GetProjectGitHubLink(ctx context.Context, projectID string) (mod
 		return model.ProjectGitHubLink{}, false, nil
 	}
 
-	var (
-		link          model.ProjectGitHubLink
-		labelsJSON    string
-		assigneesJSON string
-		updatedAtNano int64
-	)
-	err := s.metaReadDB.QueryRowContext(ctx, `
-		SELECT project_id, repo_full_name, app_id, installation_id, default_labels_json, default_assignees_json, updated_at
-		FROM project_github_links
-		WHERE project_id = ?
-	`, canonicalProjectID).Scan(
-		&link.ProjectID, &link.Repo, &link.AppID, &link.InstallationID,
-		&labelsJSON, &assigneesJSON, &updatedAtNano,
-	)
+	row, err := metadb.New(s.metaReadDB).GetProjectGitHubLink(ctx, canonicalProjectID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return model.ProjectGitHubLink{}, false, nil
 	}
@@ -819,18 +701,29 @@ func (s *Store) GetProjectGitHubLink(ctx context.Context, projectID string) (mod
 		return model.ProjectGitHubLink{}, false, fmt.Errorf("get project_github_link %q: %w", canonicalProjectID, err)
 	}
 
-	labels, err := unmarshalStringSliceJSON(labelsJSON)
-	if err != nil {
-		return model.ProjectGitHubLink{}, false, fmt.Errorf("unmarshal default_labels for project %q: %w", canonicalProjectID, err)
+	link, err := projectLinkFromRow(row)
+	return link, err == nil, err
+}
+
+func projectLinkFromRow(row metadb.ProjectGithubLink) (model.ProjectGitHubLink, error) {
+	link := model.ProjectGitHubLink{
+		ProjectID:      row.ProjectID,
+		Repo:           row.RepoFullName,
+		AppID:          row.AppID,
+		InstallationID: row.InstallationID,
+		UpdatedAt:      time.Unix(0, row.UpdatedAt).UTC(),
 	}
-	assignees, err := unmarshalStringSliceJSON(assigneesJSON)
+	labels, err := unmarshalStringSliceJSON(row.DefaultLabelsJson)
 	if err != nil {
-		return model.ProjectGitHubLink{}, false, fmt.Errorf("unmarshal default_assignees for project %q: %w", canonicalProjectID, err)
+		return model.ProjectGitHubLink{}, fmt.Errorf("unmarshal default_labels for project %q: %w", row.ProjectID, err)
+	}
+	assignees, err := unmarshalStringSliceJSON(row.DefaultAssigneesJson)
+	if err != nil {
+		return model.ProjectGitHubLink{}, fmt.Errorf("unmarshal default_assignees for project %q: %w", row.ProjectID, err)
 	}
 	link.DefaultLabels = labels
 	link.DefaultAssignees = assignees
-	link.UpdatedAt = time.Unix(0, updatedAtNano).UTC()
-	return link, true, nil
+	return link, nil
 }
 
 // ListProjectGitHubLinks returns all stored project-to-GitHub repository links ordered by project_id.
@@ -839,44 +732,19 @@ func (s *Store) ListProjectGitHubLinks(ctx context.Context) ([]model.ProjectGitH
 		return []model.ProjectGitHubLink{}, nil
 	}
 
-	rows, err := s.metaReadDB.QueryContext(ctx, `
-		SELECT project_id, repo_full_name, app_id, installation_id, default_labels_json, default_assignees_json, updated_at
-		FROM project_github_links
-		ORDER BY project_id ASC
-	`)
+	rows, err := metadb.New(s.metaReadDB).ListProjectGitHubLinks(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("list project_github_links: %w", err)
 	}
-	defer func() { _ = rows.Close() }()
-
-	links := []model.ProjectGitHubLink{}
-	for rows.Next() {
-		var (
-			link          model.ProjectGitHubLink
-			labelsJSON    string
-			assigneesJSON string
-			updatedAtNano int64
-		)
-		if scanErr := rows.Scan(
-			&link.ProjectID, &link.Repo, &link.AppID, &link.InstallationID,
-			&labelsJSON, &assigneesJSON, &updatedAtNano,
-		); scanErr != nil {
-			return nil, fmt.Errorf("scan project_github_link: %w", scanErr)
-		}
-		labels, err := unmarshalStringSliceJSON(labelsJSON)
+	links := make([]model.ProjectGitHubLink, 0, len(rows))
+	for _, row := range rows {
+		link, err := projectLinkFromRow(row)
 		if err != nil {
-			return nil, fmt.Errorf("unmarshal default_labels for project %q: %w", link.ProjectID, err)
+			return nil, err
 		}
-		assignees, err := unmarshalStringSliceJSON(assigneesJSON)
-		if err != nil {
-			return nil, fmt.Errorf("unmarshal default_assignees for project %q: %w", link.ProjectID, err)
-		}
-		link.DefaultLabels = labels
-		link.DefaultAssignees = assignees
-		link.UpdatedAt = time.Unix(0, updatedAtNano).UTC()
 		links = append(links, link)
 	}
-	return links, rows.Err()
+	return links, nil
 }
 
 // PutProjectGitHubLink upserts the GitHub repository link for a project in meta.db.
@@ -917,18 +785,15 @@ func (s *Store) PutProjectGitHubLink(ctx context.Context, link model.ProjectGitH
 	s.metaWriteMu.Lock()
 	defer s.metaWriteMu.Unlock()
 
-	if _, err := s.metaWriteDB.ExecContext(ctx, `
-		INSERT INTO project_github_links (
-			project_id, repo_full_name, app_id, installation_id, default_labels_json, default_assignees_json, updated_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?)
-		ON CONFLICT(project_id) DO UPDATE SET
-			repo_full_name = excluded.repo_full_name,
-			app_id = excluded.app_id,
-			installation_id = excluded.installation_id,
-			default_labels_json = excluded.default_labels_json,
-			default_assignees_json = excluded.default_assignees_json,
-			updated_at = excluded.updated_at
-	`, canonicalProjectID, repo, link.AppID, link.InstallationID, string(labelsJSON), string(assigneesJSON), nowNano); err != nil {
+	if _, err := metadb.New(s.metaWriteDB).PutProjectGitHubLink(ctx, metadb.PutProjectGitHubLinkParams{
+		ProjectID:            canonicalProjectID,
+		RepoFullName:         repo,
+		AppID:                link.AppID,
+		InstallationID:       link.InstallationID,
+		DefaultLabelsJson:    string(labelsJSON),
+		DefaultAssigneesJson: string(assigneesJSON),
+		UpdatedAt:            nowNano,
+	}); err != nil {
 		return model.ProjectGitHubLink{}, fmt.Errorf("put project_github_link %q: %w", canonicalProjectID, err)
 	}
 
@@ -956,9 +821,7 @@ func (s *Store) DeleteProjectGitHubLink(ctx context.Context, projectID string) (
 	s.metaWriteMu.Lock()
 	defer s.metaWriteMu.Unlock()
 
-	result, err := s.metaWriteDB.ExecContext(ctx, `
-		DELETE FROM project_github_links WHERE project_id = ?
-	`, canonicalProjectID)
+	result, err := metadb.New(s.metaWriteDB).DeleteProjectGitHubLink(ctx, canonicalProjectID)
 	if err != nil {
 		return false, fmt.Errorf("delete project_github_link %q: %w", canonicalProjectID, err)
 	}
@@ -1015,8 +878,7 @@ func (s *Store) CreateIssueGitHubLink(
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	var exists int
-	if err := tx.QueryRowContext(ctx, `SELECT 1 FROM issue_groups WHERE group_id = ?`, groupID).Scan(&exists); err != nil {
+	if _, err := metadb.New(tx).IssueExists(ctx, groupID); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return model.IssueGitHubLink{}, ErrNotFound
 		}
@@ -1033,11 +895,15 @@ func (s *Store) CreateIssueGitHubLink(
 		}
 	}
 
-	result, err := tx.ExecContext(ctx, `
-		INSERT INTO issue_github_links (
-			group_id, repo, issue_number, html_url, title, created_by_login, created_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?)
-	`, groupID, repo, link.IssueNumber, htmlURL, title, createdByLogin, createdAtNano)
+	result, err := metadb.New(tx).CreateIssueGitHubLink(ctx, metadb.CreateIssueGitHubLinkParams{
+		GroupID:        groupID,
+		Repo:           repo,
+		IssueNumber:    link.IssueNumber,
+		HtmlUrl:        htmlURL,
+		Title:          title,
+		CreatedByLogin: createdByLogin,
+		CreatedAt:      createdAtNano,
+	})
 	if err != nil {
 		return model.IssueGitHubLink{}, fmt.Errorf("insert issue_github_link for %q: %w", groupID, err)
 	}
@@ -1063,34 +929,14 @@ func (s *Store) CreateIssueGitHubLink(
 }
 
 func scanFirstIssueGitHubLinkTx(ctx context.Context, tx *sql.Tx, groupID string) (model.IssueGitHubLink, bool, error) {
-	var (
-		existing      model.IssueGitHubLink
-		createdAtNano int64
-	)
-	err := tx.QueryRowContext(ctx, `
-		SELECT id, group_id, repo, issue_number, html_url, title, created_by_login, created_at
-		FROM issue_github_links
-		WHERE group_id = ?
-		ORDER BY created_at ASC, id ASC
-		LIMIT 1
-	`, groupID).Scan(
-		&existing.ID,
-		&existing.GroupID,
-		&existing.Repo,
-		&existing.IssueNumber,
-		&existing.HTMLURL,
-		&existing.Title,
-		&existing.CreatedByLogin,
-		&createdAtNano,
-	)
+	row, err := metadb.New(tx).FirstIssueGitHubLink(ctx, groupID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return model.IssueGitHubLink{}, false, nil
 	}
 	if err != nil {
 		return model.IssueGitHubLink{}, false, fmt.Errorf("check existing issue_github_link for %q: %w", groupID, err)
 	}
-	existing.CreatedAt = time.Unix(0, createdAtNano).UTC()
-	return existing, true, nil
+	return issueLinkFromRow(row), true, nil
 }
 
 // ListIssueGitHubLinks returns all persisted GitHub issue links for groupID ordered chronologically.
@@ -1103,26 +949,15 @@ func (s *Store) ListIssueGitHubLinks(ctx context.Context, groupID string) ([]mod
 		return []model.IssueGitHubLink{}, nil
 	}
 
-	rows, err := s.metaReadDB.QueryContext(ctx, `
-		SELECT id, group_id, repo, issue_number, html_url, title, created_by_login, created_at
-		FROM issue_github_links
-		WHERE group_id = ?
-		ORDER BY created_at ASC, id ASC
-	`, trimmedGroupID)
+	rows, err := metadb.New(s.metaReadDB).ListIssueGitHubLinks(ctx, trimmedGroupID)
 	if err != nil {
 		return nil, fmt.Errorf("list issue_github_links for %q: %w", trimmedGroupID, err)
 	}
-	defer func() { _ = rows.Close() }()
-
-	links := []model.IssueGitHubLink{}
-	for rows.Next() {
-		link, scanErr := scanIssueGitHubLink(rows)
-		if scanErr != nil {
-			return nil, scanErr
-		}
-		links = append(links, link)
+	links := make([]model.IssueGitHubLink, 0, len(rows))
+	for _, row := range rows {
+		links = append(links, issueLinkFromRow(row))
 	}
-	return links, rows.Err()
+	return links, nil
 }
 
 // ListIssueGitHubLinksByGroupIDs batch-loads persisted GitHub issue links for a set of issue group IDs,
@@ -1155,59 +990,16 @@ func (s *Store) ListIssueGitHubLinksByGroupIDs(ctx context.Context, groupIDs []s
 		end := min(start+batchSize, len(uniqueIDs))
 		batch := uniqueIDs[start:end]
 
-		placeholders := make([]string, len(batch))
-		args := make([]any, len(batch))
-		for index, id := range batch {
-			placeholders[index] = "?"
-			args[index] = id
-		}
-
-		querySQL := `SELECT id, group_id, repo, issue_number, html_url, title, created_by_login, created_at
-			FROM issue_github_links
-			WHERE group_id IN (` + strings.Join(placeholders, ",") + `)
-			ORDER BY group_id ASC, created_at ASC, id ASC`
-		rows, err := s.metaReadDB.QueryContext(ctx, querySQL, args...)
+		links, err := metadb.New(s.metaReadDB).BatchIssueLinks(ctx, batch)
 		if err != nil {
 			return nil, fmt.Errorf("batch list issue_github_links: %w", err)
 		}
-		for rows.Next() {
-			link, scanErr := scanIssueGitHubLink(rows)
-			if scanErr != nil {
-				_ = rows.Close()
-				return nil, scanErr
-			}
+		for _, row := range links {
+			link := issueLinkFromRow(row)
 			result[link.GroupID] = append(result[link.GroupID], link)
-		}
-		if rowsErr := rows.Err(); rowsErr != nil {
-			_ = rows.Close()
-			return nil, rowsErr
-		}
-		if closeErr := rows.Close(); closeErr != nil {
-			return nil, closeErr
 		}
 	}
 	return result, nil
-}
-
-func scanIssueGitHubLink(rows *sql.Rows) (model.IssueGitHubLink, error) {
-	var (
-		link          model.IssueGitHubLink
-		createdAtNano int64
-	)
-	if err := rows.Scan(
-		&link.ID,
-		&link.GroupID,
-		&link.Repo,
-		&link.IssueNumber,
-		&link.HTMLURL,
-		&link.Title,
-		&link.CreatedByLogin,
-		&createdAtNano,
-	); err != nil {
-		return model.IssueGitHubLink{}, fmt.Errorf("scan issue_github_link: %w", err)
-	}
-	link.CreatedAt = time.Unix(0, createdAtNano).UTC()
-	return link, nil
 }
 
 func unmarshalStringSliceJSON(raw string) ([]string, error) {
@@ -1338,4 +1130,17 @@ func (s *Store) decryptGitHubSecret(encoded string) (string, error) {
 		return "", errors.New("failed to authenticate encrypted github secret")
 	}
 	return string(plaintext), nil
+}
+
+func issueLinkFromRow(r metadb.IssueGithubLink) model.IssueGitHubLink {
+	return model.IssueGitHubLink{
+		ID:             r.ID,
+		GroupID:        r.GroupID,
+		Repo:           r.Repo,
+		IssueNumber:    r.IssueNumber,
+		HTMLURL:        r.HtmlUrl,
+		Title:          r.Title,
+		CreatedByLogin: r.CreatedByLogin,
+		CreatedAt:      time.Unix(0, r.CreatedAt).UTC(),
+	}
 }
