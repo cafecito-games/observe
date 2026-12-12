@@ -69,6 +69,7 @@ private enum LogWidgetTestFactory {
         let document = DashboardDocument(
             dashboard: "ops-logs",
             title: "Ops logs",
+            project: "payments",
             range: "1h",
             variables: [
                 DashboardVariable(name: "svc", values: ["checkout-api"], defaultValue: "checkout-api"),
@@ -244,6 +245,7 @@ struct DashboardLogVolumeWidgetTests {
         chrome.onTap?()
 
         let scope = try #require(capturedScopes.first)
+        #expect(scope.project == "payments")
         #expect(scope.timeRange == .relative(1_800))
         #expect(scope.query == "timeout prod")
         #expect(scope.levels == [.error, .fatal])
@@ -377,6 +379,7 @@ struct DashboardLogStreamWidgetTests {
         )
 
         let scope = DashboardTelemetryNavigation.logScope(for: context)
+        #expect(scope.project == "payments")
         #expect(scope.timeRange == .last1Hour)
         #expect(scope.query == "stripe")
         #expect(scope.levels == [.warn, .error])

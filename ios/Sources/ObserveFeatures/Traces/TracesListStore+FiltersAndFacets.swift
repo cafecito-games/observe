@@ -85,6 +85,13 @@ extension TracesListStore {
         await commitFilterSnapshot(cleared)
     }
 
+    public func selectProject(_ project: String?) async {
+        var updated = filter
+        updated.project = project
+        updated.queryText = searchText
+        await commitFilterSnapshot(updated)
+    }
+
     /// Toggles `errorsOnly` atomically.
     public func toggleErrorsOnly() async {
         var updated = filter
@@ -220,7 +227,7 @@ extension TracesListStore {
             isStale: facets.lastResult != nil
         )
 
-        let query = executionFilter().toFacetQuery(project: project)
+        let query = executionFilter().toFacetQuery()
         let service = traceService
 
         let task = Task { [weak self] in

@@ -19,7 +19,7 @@ extension TracesListStore {
         }
 
         let generation = resultsGeneration
-        let query = executionFilter().toSummaryQuery(project: project, limit: limit, cursor: cursor)
+        let query = executionFilter().toSummaryQuery(limit: limit, cursor: cursor)
         let service = traceService
         paginationState = .loadingMore
 
@@ -139,7 +139,6 @@ extension TracesListStore {
         generation: UInt64
     ) -> Task<Void, Never> {
         let query = executionFilter(using: executionWindow).toSummaryQuery(
-            project: project,
             limit: limit,
             cursor: nil
         )
@@ -165,7 +164,7 @@ extension TracesListStore {
         executionWindow: TimeRange,
         generation: UInt64
     ) -> Task<Void, Never> {
-        let query = executionFilter(using: executionWindow).toFacetQuery(project: project)
+        let query = executionFilter(using: executionWindow).toFacetQuery()
         let service = traceService
         return Task { [weak self] in
             do {

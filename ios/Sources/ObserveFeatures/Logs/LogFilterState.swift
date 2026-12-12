@@ -7,6 +7,7 @@ import ObserveKit
 /// Canonical filter state applied identically to paginated `GET /v1/logs` reads, contextual
 /// `GET /v1/logs/facets` discovery, and live `GET /v1/logs/tail` SSE subscriptions.
 public struct LogFilterState: Sendable, Hashable {
+    public var project: String?
     public var queryText: String
     public var selectedLevels: Set<LogLevel>
     public var predicates: [LogPredicate] {
@@ -70,6 +71,7 @@ public struct LogFilterState: Sendable, Hashable {
     /// Canonical initializer accepting ordered ``LogPredicate`` entries directly.
     public init(
         timeRange: TimeRange = .last15Minutes,
+        project: String? = nil,
         queryText: String = "",
         selectedLevels: Set<LogLevel> = [],
         predicates: [LogPredicate],
@@ -77,6 +79,7 @@ public struct LogFilterState: Sendable, Hashable {
         issueGroupID: String? = nil
     ) {
         self.timeRange = timeRange
+        self.project = Self.trimmedNonEmpty(project)
         self.queryText = queryText
         self.selectedLevels = selectedLevels
         self.predicates = Self.canonicalizePredicates(predicates)
@@ -88,6 +91,7 @@ public struct LogFilterState: Sendable, Hashable {
     /// fields into canonical equality predicates.
     public init(
         timeRange: TimeRange = .last15Minutes,
+        project: String? = nil,
         queryText: String = "",
         selectedLevels: Set<LogLevel> = [],
         service: String = "",
@@ -113,6 +117,7 @@ public struct LogFilterState: Sendable, Hashable {
 
         self.init(
             timeRange: timeRange,
+            project: project,
             queryText: queryText,
             selectedLevels: selectedLevels,
             predicates: initialPredicates,
@@ -126,6 +131,7 @@ public struct LogFilterState: Sendable, Hashable {
     public init(scope: LogScope) {
         self.init(
             timeRange: scope.timeRange,
+            project: scope.project,
             queryText: scope.query ?? "",
             selectedLevels: Set(scope.levels),
             service: scope.service ?? "",
@@ -141,6 +147,7 @@ public struct LogFilterState: Sendable, Hashable {
     public init(savedSnapshot: SavedLogFilterSnapshot) {
         self.init(
             timeRange: savedSnapshot.timeRange,
+            project: savedSnapshot.project,
             queryText: savedSnapshot.queryText,
             selectedLevels: Set(savedSnapshot.levels),
             predicates: savedSnapshot.predicates,
@@ -170,9 +177,10 @@ public struct LogFilterState: Sendable, Hashable {
         }
     }
 
-    /// `true` when any search text, level, predicate, trace, or issue filter is active.
+    /// `true` when any project, search text, level, predicate, trace, or issue filter is active.
     public var hasActiveFilters: Bool {
-        Self.trimmedNonEmpty(queryText) != nil
+        project != nil
+            || Self.trimmedNonEmpty(queryText) != nil
             || !selectedLevels.isEmpty
             || !predicates.isEmpty
             || Self.trimmedNonEmpty(traceID) != nil
@@ -224,6 +232,7 @@ extension LogFilterState {
     public func normalized() -> LogFilterState {
         LogFilterState(
             timeRange: timeRange,
+            project: project,
             queryText: queryText.trimmingCharacters(in: .whitespacesAndNewlines),
             selectedLevels: selectedLevels,
             predicates: predicates,
@@ -233,9 +242,10 @@ extension LogFilterState {
     }
 
     /// Extracts a durable ``SavedLogFilterSnapshot`` containing ONLY reusable filter fields
-    /// (query text, levels, time range, and canonical predicates without `trace_id` or `issueGroupID`).
+    /// (project, query text, levels, time range, and canonical predicates without `trace_id` or `issueGroupID`).
     public func toSavedSnapshot() -> SavedLogFilterSnapshot {
         SavedLogFilterSnapshot(
+            project: project,
             queryText: queryText,
             levels: sortedLevels,
             timeRange: timeRange,
@@ -252,6 +262,7 @@ extension LogFilterState {
         }
 
         return LogQuery(
+            project: Self.trimmedNonEmpty(project),
             timeRange: timeRange,
             search: Self.trimmedNonEmpty(queryText),
             levels: sortedLevels,

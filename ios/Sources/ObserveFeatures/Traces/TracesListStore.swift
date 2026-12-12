@@ -28,7 +28,6 @@ public final class TracesListStore {
 
     public internal(set) var serverID: String?
     public internal(set) var serverURL: URL?
-    public let project: String?
     public let limit: Int
 
     public internal(set) var filter: TraceFilterState
@@ -95,9 +94,8 @@ public final class TracesListStore {
         self.traceService = traceService
         self.serverID = serverID
         self.serverURL = serverURL
-        self.project = project
         self.limit = min(max(1, limit), TraceQueryEncoder.maxPageLimit)
-        self.filter = TraceFilterState(timeRange: timeRange)
+        self.filter = TraceFilterState(timeRange: timeRange, project: project)
         self.searchText = ""
         self.searchDebounceDuration = searchDebounceDuration
         self.sleep = sleep

@@ -14,6 +14,7 @@ import SwiftUI
 internal struct TraceFilterEditorSheet: View {
     @Environment(\.dismiss) internal var dismiss
 
+    private let system: any SystemService
     @Bindable internal var store: TracesListStore
     @State internal var draft: TraceFilterState
     @State internal var minDurationText: String
@@ -22,7 +23,8 @@ internal struct TraceFilterEditorSheet: View {
     @State internal var maxDurationParseError: String?
     @State internal var serverValidationError: String?
 
-    internal init(store: TracesListStore) {
+    internal init(store: TracesListStore, system: any SystemService) {
+        self.system = system
         self.store = store
         var initial = store.filter
         initial.queryText = store.searchText.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -68,6 +70,8 @@ internal struct TraceFilterEditorSheet: View {
     internal var body: some View {
         NavigationStack {
             Form {
+                ProjectFilterChip(project: draft.project, system: system) { draft.project = $0 }
+
                 TraceFacetInlineStatusSection(
                     facetState: store.facets,
                     valuesTruncated: store.facets.isFieldsTruncated,

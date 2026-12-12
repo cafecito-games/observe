@@ -64,7 +64,7 @@ public struct TracesTabView: View {
             }
         }
         .sheet(isPresented: $isPresentingFilterSheet) {
-            TraceFilterEditorSheet(store: store)
+            TraceFilterEditorSheet(store: store, system: context.services.system)
         }
         .sheet(isPresented: $isPresentingDirectLookupSheet) {
             TraceDirectLookupSheet(store: store, router: context.router)
@@ -171,6 +171,10 @@ public struct TracesTabView: View {
             bleedsToHorizontalEdges: true,
             accessibilityLabel: "Trace filters"
         ) {
+            ProjectFilterChip(project: store.filter.project, system: context.services.system) { project in
+                Task { await store.selectProject(project) }
+            }
+
             ForEach(activeChips) { chip in
                 ObserveFilterChip.removable(
                     chip.title,

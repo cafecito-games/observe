@@ -163,6 +163,14 @@ public struct MetricsView: View {
 
                 metricSelectorButton
 
+                ProjectFilterChip(
+                    project: store.query.project,
+                    system: context.services.system,
+                    discoveredIDs: store.allMetricNames.map(\.projectID)
+                ) { project in
+                    Task { await store.selectProject(project) }
+                }
+
                 MetricQueryBuilderCard(
                     query: store.query,
                     supportedAggregations: store.supportedAggregations,
@@ -171,24 +179,16 @@ public struct MetricsView: View {
                     onToggleAggregation: { aggregation in
                         Task { await store.toggleAggregation(aggregation) }
                     },
-                    onAddGroupBy: { key in
-                        Task { await store.addGroupBy(key) }
-                    },
-                    onRemoveGroupBy: { key in
-                        Task { await store.removeGroupBy(key) }
-                    },
+                    onAddGroupBy: { key in Task { await store.addGroupBy(key) } },
+                    onRemoveGroupBy: { key in Task { await store.removeGroupBy(key) } },
                     onOpenWhereEditor: {
                         isPresentingWhereEditor = true
                     },
                     onRemoveWhereFilter: { key in
                         Task { await store.removeWhereFilter(forKey: key) }
                     },
-                    onSelectTopK: { topK in
-                        Task { await store.setTopK(topK) }
-                    },
-                    onSelectStep: { step in
-                        Task { await store.setStepOverride(step) }
-                    },
+                    onSelectTopK: { topK in Task { await store.setTopK(topK) } },
+                    onSelectStep: { step in Task { await store.setStepOverride(step) } },
                     onSelectTimeRange: { timeRange in
                         if syncsWithShellTimeRange {
                             context.setTimeRange(timeRange)

@@ -11,6 +11,7 @@ import SwiftUI
 @MainActor
 internal struct LogFilterBarView: View {
     @Bindable private var store: LogTailStore
+    private let system: any SystemService
     private let serverURL: URL?
     private let onReenroll: (ObserveError) -> Void
     private let onRecalledSavedFilter: () -> Void
@@ -24,11 +25,13 @@ internal struct LogFilterBarView: View {
 
     internal init(
         store: LogTailStore,
+        system: any SystemService,
         serverURL: URL? = nil,
         onReenroll: @escaping (ObserveError) -> Void = { _ in },
         onRecalledSavedFilter: @escaping () -> Void = {}
     ) {
         self.store = store
+        self.system = system
         self.serverURL = serverURL
         self.onReenroll = onReenroll
         self.onRecalledSavedFilter = onRecalledSavedFilter
@@ -89,6 +92,12 @@ internal struct LogFilterBarView: View {
             bleedsToHorizontalEdges: true,
             accessibilityLabel: "Log filters"
         ) {
+            ProjectFilterChip(project: store.filter.project, system: system) { project in
+                var draft = store.filter
+                draft.project = project
+                store.applyFilterDraft(draft)
+            }
+
             ForEach(Self.displayLevels, id: \.self) { level in
                 levelChip(for: level)
             }

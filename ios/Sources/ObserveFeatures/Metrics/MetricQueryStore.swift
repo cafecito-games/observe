@@ -221,19 +221,17 @@ public final class MetricQueryStore {
     ) {
         if query.hasMetricName {
             if let matched = selectedMetricInfo {
-                if query.project == nil {
-                    query.project = matched.projectID
-                }
                 query = query.reconciled(for: matched.type)
             }
             return
         }
 
-        guard autoSelectIfEmpty, let first = metrics.first else {
+        guard autoSelectIfEmpty,
+            let first = metrics.first(where: { query.project == nil || $0.projectID == query.project })
+        else {
             return
         }
         query.metricName = first.name
-        query.project = first.projectID
         query.aggregations = [MetricAggregationPolicy.defaultAggregation(for: first.type)]
     }
 
@@ -326,7 +324,14 @@ extension MetricQueryStore {
 
     /// Reported attributes map from the selected ``MetricNameInfo``.
     public var availableAttributes: [String: [String]] {
-        selectedMetricInfo?.attributes ?? [:]
+        guard query.project == nil else { return selectedMetricInfo?.attributes ?? [:] }
+        var merged: [String: Set<String>] = [:]
+        for metric in allMetricNames where metric.name == query.metricName {
+            for (key, values) in metric.attributes {
+                merged[key, default: []].formUnion(values)
+            }
+        }
+        return merged.mapValues { $0.sorted() }
     }
 
     /// Sorted reported attribute keys available for filtering.

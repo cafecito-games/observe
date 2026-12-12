@@ -5,6 +5,14 @@ import Foundation
 import ObserveKit
 
 extension MetricQueryStore {
+    /// Change only the project, retaining the current grouping and predicates.
+    public func selectProject(_ project: String?) async {
+        guard query.project != project else { return }
+        query.project = project
+        query = query.reconciled(for: selectedMetricInfo?.type)
+        await executeCurrentQuery()
+    }
+
     /// Selects a discovered metric, reconciling aggregations against its ``MetricType`` and
     /// pruning group-by / where attributes not reported for the new metric.
     public func selectMetric(_ metric: MetricNameInfo) async {

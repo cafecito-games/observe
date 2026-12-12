@@ -7,6 +7,7 @@ import ObserveKit
 /// Typed filter scope handed to the Logs stack when drilling down from an alert, issue, or trace.
 public struct LogScope: Hashable, Sendable {
     public let timeRange: TimeRange
+    public let project: String?
     public let query: String?
     public let levels: [LogLevel]
     public let service: String?
@@ -17,6 +18,7 @@ public struct LogScope: Hashable, Sendable {
 
     public init(
         timeRange: TimeRange,
+        project: String? = nil,
         query: String? = nil,
         levels: [LogLevel] = [],
         service: String? = nil,
@@ -26,6 +28,7 @@ public struct LogScope: Hashable, Sendable {
         issueGroupID: String? = nil
     ) {
         self.timeRange = timeRange
+        self.project = project
         self.query = query
         self.levels = levels
         self.service = service
@@ -38,6 +41,7 @@ public struct LogScope: Hashable, Sendable {
     /// Converts this navigation scope into an Observe Query API ``LogQuery``.
     public func toLogQuery(limit: Int? = nil) -> LogQuery {
         LogQuery(
+            project: project,
             timeRange: timeRange,
             search: query,
             levels: levels,
