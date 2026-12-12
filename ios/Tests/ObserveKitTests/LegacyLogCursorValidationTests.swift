@@ -136,7 +136,7 @@ struct LegacyLogCursorValidationTests {
     @Test("Both committed paged log fixtures decode to their own continuation token")
     func bothPagedFixturesDecode() throws {
         let modern = try ObserveContractFixtures.populatedPagedLogs()
-        let legacy = try ObserveContractFixtures.populatedLegacyPagedLogs()
+        let legacy = try ObserveContractFixtures.legacyPagedLogs()
 
         #expect(modern.nextCursor == LegacyLogCursorTestSupport.opaqueCursor)
         #expect(legacy.nextCursor == LegacyLogCursorTestSupport.legacyCursor)
