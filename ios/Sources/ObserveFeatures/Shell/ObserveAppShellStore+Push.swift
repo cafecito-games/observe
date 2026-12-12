@@ -295,11 +295,33 @@ extension ObserveAppShellStore {
                 guard let self else {
                     return
                 }
-                Task {
-                    await self.handleReenrollmentRequired(for: serverID, error: error)
+                let taskIdentifier = UUID()
+                let task = Task { @MainActor [weak self] in
+                    await self?.handleReenrollmentRequired(for: serverID, error: error)
+                    self?.reenrollmentTaskBag.remove(id: taskIdentifier)
                 }
+                self.reenrollmentTaskBag.insert(task, id: taskIdentifier)
             }
         )
+    }
+
+    /// Awaits every re-enrollment handler the push coordinator dispatched asynchronously, including
+    /// the baseline `GET /v1/projects` authentication probe each handler performs before deciding
+    /// whether a profile is genuinely revoked.
+    ///
+    /// Push registration failures surface through a synchronous callback, so the shell handles them
+    /// on a detached handler rather than inline. Callers that need to observe the outcome of that
+    /// handling await this method instead of relying on how many scheduler turns it takes.
+    public func awaitPendingReenrollmentHandling() async {
+        while true {
+            let pending = reenrollmentTaskBag.drain()
+            if pending.isEmpty {
+                return
+            }
+            for task in pending {
+                await task.value
+            }
+        }
     }
 
     private func attachPushBridge() {

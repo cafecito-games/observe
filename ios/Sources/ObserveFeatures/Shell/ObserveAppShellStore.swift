@@ -58,6 +58,8 @@ public final class ObserveAppShellStore {
     internal var notificationOpenGeneration: Int = 0
     @ObservationIgnored
     internal var activeRevocationProbeServerIDs: Set<String> = []
+    @ObservationIgnored
+    internal let reenrollmentTaskBag = ReenrollmentTaskBag()
 
     public init(
         profileStore: ServerProfileStore,
