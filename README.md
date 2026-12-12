@@ -657,12 +657,25 @@ Linux host agent at `scout/`. Every target above covers all three, running each 
 available:
 
 ```sh
-task sdk:build task sdk:test:race task sdk:vet task sdk:lint task sdk:tidy:check
-task sdk:integration     # black-box round trip: live server, SDK producer process, Query API readback
+task sdk:go:build task sdk:go:test:race task sdk:go:vet task sdk:go:lint task sdk:go:tidy:check
+task sdk:integration     # black-box round trip: live server, real SDK producer/client probes (GOWORK=off), retries, and midnight pagination
 
 task scout:build task scout:test:race task scout:vet task scout:lint task scout:tidy:check
-task scout:integration   # black-box round trip: live server, observe-scout process, Query API readback
+task scout:integration   # black-box round trip: live server, real observe-scout binary (GOWORK=off), restarts, and checkpoint recovery
+
+task alerts:integration  # live server alert rule submission, evaluation, notification, and pruning
 ```
+
+#### Cross-Module Integration, Archive Parity & Contract Fixtures
+
+| Command | Platform & Prerequisites | Coverage |
+| --- | --- | --- |
+| `task sdk:integration` | Linux or macOS (Go 1.26+, Task) | Real `sdk/go` producer & client (`GOWORK=off`) against live `observe-server`: telemetry correlation, log predicates/facets, ambiguous HTTP timeout retries & `FlushWithResult` recovery, and UTC-midnight tied-timestamp opaque cursor pagination. |
+| `task scout:integration` | Linux or macOS (Go 1.26+, Task) | Real `observe-scout` binary (`GOWORK=off`) against live `observe-server`: collectors, log rotation/multiline, `SIGTERM`/`SIGKILL` restarts, outage recovery, and ambiguous-response recovery with persisted `offsets.json` across restart. |
+| `task server:test:race` | Linux or macOS (Go 1.26+, Task) | Server unit suites including sealed live vs restored `.db`/`.db.zst` archive query parity (storage & HTTP Query API) and live-server drift checks for the deterministic iOS midnight log fixtures. |
+| `task ios:fixtures` | Linux or macOS (Go 1.26+, Task) | Starts a live `observe-server` and captures populated, cross-midnight (`logs_midnight*.json`), and empty JSON contract fixtures into `ios/Sources/ObserveTestKit/Fixtures/`. Pass `--only-midnight` to `server/internal/tools/captureiosfixtures` to refresh only the deterministic midnight fixtures. |
+| `task ios:test` | **macOS only** (Xcode 16+ / Swift 6+, iOS Simulator, Task) | Runs all four Swift Testing suites, including `ObserveContractFixtures` decoding, cross-midnight partition-local ID preservation, opaque cursor continuation, and log merging/deduplication. |
+| `task ios:lint` / `task ios:format:check` | **macOS only** (`ios:lint` requires SwiftLint; `ios/scripts/format-swift.sh check` also runs on Linux with `swift-format`) | Enforces `ios/.swiftlint.yml` (`--strict`) and `ios/.swift-format`. |
 
 Contributions follow [AGENTS.md](AGENTS.md): tabs, MixedCaps, no uncommon abbreviations, documented
 exported symbols in `pkg/`, `sdk/go`, and `scout/`, an MIT header on every Go file, and pure Go at

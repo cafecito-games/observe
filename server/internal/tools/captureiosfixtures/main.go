@@ -28,6 +28,7 @@ import (
 
 	"github.com/cafecito-games/observe/sdk/go/client"
 	"github.com/cafecito-games/observe/server/internal/config"
+	"github.com/cafecito-games/observe/server/internal/model"
 	"github.com/cafecito-games/observe/server/internal/server"
 	"github.com/cafecito-games/observe/server/internal/storage"
 )
@@ -48,34 +49,45 @@ const (
 
 func main() {
 	outDir := flag.String("out", defaultFixtureDir, "Directory where populated and empty JSON fixtures are written")
+	onlyMidnight := flag.Bool("only-midnight", false, "Capture only the deterministic UTC-midnight cross-partition log fixtures")
 	flag.Parse()
 
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 
-	if err := run(ctx, *outDir); err != nil {
+	if err := run(ctx, *outDir, *onlyMidnight); err != nil {
 		fmt.Fprintf(os.Stderr, "capture-ios-fixtures: %v\n", err)
 		os.Exit(1)
 	}
 }
 
-func run(ctx context.Context, outDir string) error {
+func run(ctx context.Context, outDir string, onlyMidnight bool) error {
 	workDir, err := os.MkdirTemp("", "observe-ios-fixtures-*")
 	if err != nil {
 		return fmt.Errorf("create temp workspace: %w", err)
 	}
 	defer func() { _ = os.RemoveAll(workDir) }()
 
+	populatedDir := filepath.Join(outDir, "populated")
+	if err := os.MkdirAll(populatedDir, 0o755); err != nil {
+		return fmt.Errorf("create populated fixture dir: %w", err)
+	}
+
+	if onlyMidnight {
+		httpClient := &http.Client{Timeout: 10 * time.Second}
+		if err := captureMidnightLogFixtures(ctx, httpClient, filepath.Join(workDir, "midnight-data"), populatedDir); err != nil {
+			return fmt.Errorf("capture midnight log fixtures: %w", err)
+		}
+		fmt.Printf("Captured live observe serve midnight log fixtures into %s\n", populatedDir)
+		return nil
+	}
+
 	binaryPath := filepath.Join(workDir, "observe")
 	if err := buildObserveBinary(ctx, binaryPath); err != nil {
 		return err
 	}
 
-	populatedDir := filepath.Join(outDir, "populated")
 	emptyDir := filepath.Join(outDir, "empty")
-	if err := os.MkdirAll(populatedDir, 0o755); err != nil {
-		return fmt.Errorf("create populated fixture dir: %w", err)
-	}
 	if err := os.MkdirAll(emptyDir, 0o755); err != nil {
 		return fmt.Errorf("create empty fixture dir: %w", err)
 	}
@@ -612,6 +624,10 @@ alerts:
 		return err
 	}
 
+	if err := captureMidnightLogFixtures(ctx, httpClient, filepath.Join(workDir, "midnight-data"), outDir); err != nil {
+		return err
+	}
+
 	return nil
 }
 
@@ -825,6 +841,157 @@ func captureEmptyProjectsFixture(ctx context.Context, httpClient *http.Client, d
 		return fmt.Errorf("projects.json (GET /v1/projects): %w", err)
 	}
 	return writeIndentedJSON(outputPath, raw)
+}
+
+// captureMidnightLogFixtures starts a live Observe server with deterministic
+// logs spanning consecutive UTC daily partitions (2026-12-08 and 2026-12-09) so
+// both partitions assign row id=1, and captures both a single cross-midnight
+// response and a two-page opaque-cursor continuation sequence.
+func captureMidnightLogFixtures(ctx context.Context, httpClient *http.Client, dataDir, outDir string) error {
+	cfg := &config.Config{
+		Server: config.ServerConfig{
+			IngestAddr:         "127.0.0.1:0",
+			QueryAddr:          "127.0.0.1:0",
+			QueryToken:         populatedToken,
+			MaxEnvelopeBytes:   config.DefaultMaxEnvelopeBytes,
+			MaxAttachmentBytes: config.DefaultMaxAttachmentBytes,
+			QueueSize:          64,
+		},
+		Storage: config.StorageConfig{
+			DataDir:             dataDir,
+			RetentionDays:       14,
+			MaxSeriesPerProject: 1000,
+			FlushInterval:       25 * time.Millisecond,
+		},
+		Projects: []config.ProjectConfig{{
+			ID:         "1",
+			Slug:       "game-server",
+			PublicKeys: []string{gameServerKey},
+		}},
+	}
+
+	store, err := storage.Open(cfg.Storage, cfg.Projects)
+	if err != nil {
+		return fmt.Errorf("open midnight fixture storage: %w", err)
+	}
+	defer func() { _ = store.Close() }()
+
+	srv, err := server.New(cfg, store)
+	if err != nil {
+		return fmt.Errorf("initialize midnight fixture server: %w", err)
+	}
+	if err := srv.Start(ctx); err != nil {
+		return fmt.Errorf("start midnight fixture server: %w", err)
+	}
+	defer func() {
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = srv.Shutdown(shutdownCtx)
+	}()
+
+	day1End := time.Date(2026, 12, 8, 23, 59, 59, 0, time.UTC)
+	day2Midnight := time.Date(2026, 12, 9, 0, 0, 0, 0, time.UTC)
+
+	seedLogs := []model.LogRecord{
+		{
+			Timestamp:   day1End,
+			ProjectID:   "1",
+			Level:       "warn",
+			Severity:    13,
+			Service:     "gameserver",
+			ServerID:    "node-1",
+			Environment: "production",
+			Release:     "game-server@1.4.2",
+			Body:        "midnight boundary day 1 row 1",
+			Attributes: map[string]any{
+				"env":           "prod",
+				"partition_day": "2026-12-08",
+				"seq":           1,
+			},
+		},
+		{
+			Timestamp:   day2Midnight,
+			ProjectID:   "1",
+			Level:       "error",
+			Severity:    17,
+			Service:     "gameserver",
+			ServerID:    "node-1",
+			Environment: "production",
+			Release:     "game-server@1.4.2",
+			Body:        "midnight boundary day 2 row 1",
+			Attributes: map[string]any{
+				"env":           "prod",
+				"partition_day": "2026-12-09",
+				"seq":           1,
+			},
+		},
+		{
+			Timestamp:   day2Midnight,
+			ProjectID:   "1",
+			Level:       "error",
+			Severity:    17,
+			Service:     "gameserver",
+			ServerID:    "node-1",
+			Environment: "production",
+			Release:     "game-server@1.4.2",
+			Body:        "midnight boundary day 2 row 2",
+			Attributes: map[string]any{
+				"env":           "prod",
+				"partition_day": "2026-12-09",
+				"seq":           2,
+			},
+		},
+	}
+
+	if err := store.Ingest(ctx, &model.DecodedEnvelope{
+		ProjectID: "1",
+		Logs:      seedLogs,
+	}); err != nil {
+		return fmt.Errorf("ingest midnight fixture logs: %w", err)
+	}
+	if err := store.Flush(ctx); err != nil {
+		return fmt.Errorf("flush midnight fixture logs: %w", err)
+	}
+
+	baseURL := "http://" + srv.QueryAddr()
+	fromParam := url.QueryEscape(day1End.Add(-time.Minute).Format(time.RFC3339))
+	toParam := url.QueryEscape(day2Midnight.Add(time.Minute).Format(time.RFC3339))
+	commonQuery := "/v1/logs?project=game-server&from=" + fromParam + "&to=" + toParam
+
+	allRaw, err := fetchJSON(ctx, httpClient, http.MethodGet, baseURL+commonQuery+"&limit=10", populatedToken, nil)
+	if err != nil {
+		return fmt.Errorf("logs_midnight.json: %w", err)
+	}
+	if err := writeIndentedJSON(filepath.Join(outDir, "logs_midnight.json"), allRaw); err != nil {
+		return err
+	}
+
+	page1Raw, err := fetchJSON(ctx, httpClient, http.MethodGet, baseURL+commonQuery+"&limit=2", populatedToken, nil)
+	if err != nil {
+		return fmt.Errorf("logs_midnight_page_1.json: %w", err)
+	}
+	if err := writeIndentedJSON(filepath.Join(outDir, "logs_midnight_page_1.json"), page1Raw); err != nil {
+		return err
+	}
+
+	var page1 model.LogPage
+	if err := json.Unmarshal(page1Raw, &page1); err != nil {
+		return fmt.Errorf("decode logs_midnight_page_1.json: %w", err)
+	}
+	if !page1.HasMore || page1.NextCursor == "" {
+		return fmt.Errorf("logs_midnight_page_1.json expected has_more=true and opaque next_cursor, got has_more=%v next_cursor=%q", page1.HasMore, page1.NextCursor)
+	}
+
+	page2URL := baseURL + commonQuery + "&limit=2&cursor=" + url.QueryEscape(page1.NextCursor)
+	page2Raw, err := fetchJSON(ctx, httpClient, http.MethodGet, page2URL, populatedToken, nil)
+	if err != nil {
+		return fmt.Errorf("logs_midnight_page_2.json: %w", err)
+	}
+	if err := writeIndentedJSON(filepath.Join(outDir, "logs_midnight_page_2.json"), page2Raw); err != nil {
+		return err
+	}
+
+	return nil
 }
 
 func seedPopulatedTelemetry(
