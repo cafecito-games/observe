@@ -105,10 +105,11 @@ type LogPublisherConfig struct {
 	// unflushed records on shutdown). Defaults to writing to os.Stderr.
 	WarnFunc func(string)
 
-	// ResetClient is an optional callback invoked after a non-context Flush
-	// failure so callers backed by a real *observe.Client can replace a client
-	// instance whose retained failure list would otherwise cause all future
-	// Flush calls to return the historical error.
+	// ResetClient is an optional callback invoked after a terminal Flush
+	// delivery failure (while neither the caller context nor the flush wait
+	// context has expired) so callers backed by a real *observe.Client can
+	// replace a client instance whose retained failure list would otherwise
+	// cause all future Flush calls to return the historical error.
 	ResetClient func(ctx context.Context) (LogClient, error)
 
 	// Sleep is an optional backoff sleep hook for deterministic tests.
@@ -148,6 +149,7 @@ type LogPublisher struct {
 
 	batch               []pendingLogRecord
 	batchNeedsReenqueue bool
+	clientNeedsReset    bool
 	dirtySave           bool
 	closed              bool
 	shutdownDone        bool
@@ -254,6 +256,18 @@ func (p *LogPublisher) Handle(ctx context.Context, record tail.Record) error {
 		return observe.ErrClosed
 	}
 
+	if p.clientNeedsReset {
+		if err := p.tryResetClientLocked(ctx); err != nil {
+			return err
+		}
+	}
+	if p.batchNeedsReenqueue {
+		if err := p.reenqueueBatchLocked(ctx); err != nil {
+			return err
+		}
+		p.batchNeedsReenqueue = false
+	}
+
 	sdkRecord := toSDKLogRecord(record)
 	accepted, err := p.enqueueWithBackoffLocked(ctx, record, sdkRecord)
 	if err != nil {
@@ -324,16 +338,35 @@ func (p *LogPublisher) Flush(ctx context.Context) error {
 		return nil
 	}
 
+	if p.clientNeedsReset {
+		if err := p.tryResetClientLocked(ctx); err != nil {
+			return err
+		}
+	}
+
 	if p.batchNeedsReenqueue {
 		if err := p.reenqueueBatchLocked(ctx); err != nil {
 			return err
 		}
 		p.batchNeedsReenqueue = false
+		if len(p.batch) == 0 {
+			return nil
+		}
 	}
 
-	if err := p.client.Flush(ctx); err != nil {
+	err := p.client.Flush(ctx)
+	ctxErr := ctx.Err()
+	if err != nil {
 		p.flushFailures.Add(1)
-		p.batchNeedsReenqueue = true
+		if !isContextWaitError(ctxErr, err) {
+			p.batchNeedsReenqueue = true
+			if p.resetClient != nil {
+				p.clientNeedsReset = true
+			}
+			if ctxErr == nil {
+				_ = p.tryResetClientLocked(ctx)
+			}
+		}
 		return err
 	}
 
@@ -363,6 +396,18 @@ func (p *LogPublisher) Shutdown(ctx context.Context) error {
 		return nil
 	}
 
+	if p.clientNeedsReset {
+		if err := p.tryResetClientLocked(ctx); err != nil {
+			unflushed := len(p.batch)
+			p.unflushedOnShutdown.Add(int64(unflushed))
+			p.warn(fmt.Sprintf("shutdown: %d log record(s) left unflushed and uncheckpointed (will replay on next start): %v", unflushed, err))
+			if p.dirtySave {
+				p.trySaveCheckpointsLocked()
+			}
+			return err
+		}
+	}
+
 	if p.batchNeedsReenqueue {
 		if err := p.reenqueueBatchLocked(ctx); err != nil {
 			unflushed := len(p.batch)
@@ -374,6 +419,12 @@ func (p *LogPublisher) Shutdown(ctx context.Context) error {
 			return err
 		}
 		p.batchNeedsReenqueue = false
+		if len(p.batch) == 0 {
+			if p.dirtySave {
+				p.trySaveCheckpointsLocked()
+			}
+			return nil
+		}
 	}
 
 	if err := p.client.Flush(ctx); err != nil {
@@ -496,6 +547,23 @@ func (p *LogPublisher) flushBatchWithRetryLocked(ctx context.Context) error {
 			return ctxErr
 		}
 
+		if p.clientNeedsReset {
+			if resetErr := p.tryResetClientLocked(ctx); resetErr != nil {
+				if ctxErr := ctx.Err(); ctxErr != nil {
+					return ctxErr
+				}
+				if monitor == nil {
+					monitor = p.newPauseRotationMonitor(nil)
+				}
+				if sleepErr := p.sleep(ctx, backoff); sleepErr != nil {
+					return sleepErr
+				}
+				monitor.check(p)
+				backoff = nextBackoff(backoff, p.backoffMax)
+				continue
+			}
+		}
+
 		if p.batchNeedsReenqueue {
 			if err := p.reenqueueBatchLocked(ctx); err != nil {
 				return err
@@ -508,6 +576,7 @@ func (p *LogPublisher) flushBatchWithRetryLocked(ctx context.Context) error {
 
 		flushCtx, cancel := context.WithTimeout(ctx, p.flushTimeout)
 		err := p.client.Flush(flushCtx)
+		flushCtxErr := flushCtx.Err()
 		cancel()
 
 		if err == nil {
@@ -518,24 +587,32 @@ func (p *LogPublisher) flushBatchWithRetryLocked(ctx context.Context) error {
 		// If the caller's context was canceled (e.g. SIGTERM), exit immediately
 		// without advancing any checkpoint so Shutdown can handle the remaining
 		// batch within the shutdown budget.
-		if ctx.Err() != nil {
-			if !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
+		if callerErr := ctx.Err(); callerErr != nil {
+			if !isContextWaitError(callerErr, err) && !isContextWaitError(flushCtxErr, err) {
 				p.batchNeedsReenqueue = true
+				if p.resetClient != nil {
+					p.clientNeedsReset = true
+				}
 			}
-			return ctx.Err()
+			return callerErr
 		}
 
 		p.flushFailures.Add(1)
-		p.batchNeedsReenqueue = true
-		p.warn(fmt.Sprintf("log flush failed for batch of %d record(s) (checkpoint not advanced; retrying in %s): %v", len(p.batch), backoff, err))
-
-		if p.resetClient != nil && !errors.Is(err, context.DeadlineExceeded) && !errors.Is(err, context.Canceled) {
-			newClient, resetErr := p.resetClient(ctx)
-			if resetErr != nil {
-				p.warn(fmt.Sprintf("failed to reset log client after flush failure: %v", resetErr))
-			} else if newClient != nil {
-				p.client = newClient
+		if isContextWaitError(flushCtxErr, err) {
+			p.warn(fmt.Sprintf("log flush timed out for batch of %d record(s) (checkpoint not advanced; retrying in %s): %v", len(p.batch), backoff, err))
+		} else {
+			p.batchNeedsReenqueue = true
+			if p.resetClient != nil {
+				p.clientNeedsReset = true
 			}
+			p.warn(fmt.Sprintf("log flush failed for batch of %d record(s) (checkpoint not advanced; retrying in %s): %v", len(p.batch), backoff, err))
+			if resetErr := p.tryResetClientLocked(ctx); resetErr != nil && ctx.Err() != nil {
+				return ctx.Err()
+			}
+		}
+
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return ctxErr
 		}
 
 		if monitor == nil {
@@ -550,6 +627,32 @@ func (p *LogPublisher) flushBatchWithRetryLocked(ctx context.Context) error {
 
 		backoff = nextBackoff(backoff, p.backoffMax)
 	}
+}
+
+func (p *LogPublisher) tryResetClientLocked(ctx context.Context) error {
+	if !p.clientNeedsReset || p.resetClient == nil {
+		return nil
+	}
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return ctxErr
+	}
+	newClient, resetErr := p.resetClient(ctx)
+	if resetErr != nil {
+		p.warn(fmt.Sprintf("failed to reset log client after flush failure: %v", resetErr))
+		return resetErr
+	}
+	if newClient != nil {
+		p.client = newClient
+	}
+	p.clientNeedsReset = false
+	return nil
+}
+
+// isContextWaitError reports whether err reflects waitCtx cancellation or
+// deadline expiry rather than a terminal delivery failure returned while
+// waitCtx was still healthy. waitCtxErr must be read before calling cancel.
+func isContextWaitError(waitCtxErr, err error) bool {
+	return waitCtxErr != nil && errors.Is(err, waitCtxErr)
 }
 
 func (p *LogPublisher) commitFlushedBatchLocked() {
@@ -572,6 +675,7 @@ func (p *LogPublisher) commitFlushedBatchLocked() {
 	clear(p.batch)
 	p.batch = p.batch[:0]
 	p.batchNeedsReenqueue = false
+	p.clientNeedsReset = false
 
 	if p.store != nil {
 		p.trySaveCheckpointsLocked()
