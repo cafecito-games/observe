@@ -4,6 +4,7 @@
 package storage
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -234,6 +235,8 @@ CREATE INDEX IF NOT EXISTS idx_quarantine_samples_project_detected ON quarantine
 CREATE INDEX IF NOT EXISTS idx_quarantine_samples_expires ON quarantine_samples(expires_ns);
 `
 
+const eventTraceIndexSQL = `CREATE INDEX IF NOT EXISTS idx_events_trace ON events(trace_id) WHERE trace_id != '';`
+
 const partitionSchemaSQL = `
 CREATE TABLE IF NOT EXISTS metric_buckets_10s (
     series_id   INTEGER NOT NULL,
@@ -315,6 +318,7 @@ CREATE TABLE IF NOT EXISTS events (
 );
 CREATE INDEX IF NOT EXISTS idx_events_group ON events(group_id, ts_ns DESC);
 CREATE INDEX IF NOT EXISTS idx_events_proj ON events(project_id, ts_ns DESC);
+` + eventTraceIndexSQL + `
 
 CREATE TABLE IF NOT EXISTS attachments (
     id              INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -599,12 +603,12 @@ func transactionTableColumns(db *sql.DB) (map[string]bool, error) {
 	return tableColumns(db, "transactions")
 }
 
-func partitionHasSymbolicationColumns(db *sql.DB) bool {
+func partitionHasSymbolicationColumns(db *sql.DB) (bool, error) {
 	cols, err := eventTableColumns(db)
 	if err != nil {
-		return false
+		return false, fmt.Errorf("probe events symbolication columns: %w", err)
 	}
-	return cols["symbolication_status"] && cols["resolved_frames_json"]
+	return cols["symbolication_status"] && cols["resolved_frames_json"], nil
 }
 
 func partitionHasTransactionSummaryColumns(db *sql.DB) bool {
@@ -640,6 +644,18 @@ func ensureEventSymbolicationColumns(db *sql.DB) (bool, error) {
 		return false, fmt.Errorf("create symbolication status index: %w", execErr)
 	}
 	return migrated, nil
+}
+
+// ensureEventTraceIndex installs the partial trace index on events using the
+// same DDL as partitionSchemaSQL. New and reopened partitions receive it during
+// transactional schema installation, and unsealed pre-upgrade partitions receive
+// it on direct first seal. Already sealed legacy partitions are not eagerly
+// rewritten and continue to scan events until pruned or reopened for a write.
+func ensureEventTraceIndex(ctx context.Context, db *sql.DB) error {
+	if _, err := db.ExecContext(ctx, eventTraceIndexSQL); err != nil {
+		return fmt.Errorf("create event trace index: %w", err)
+	}
+	return nil
 }
 
 // ensureTransactionSummaryColumns additively migrates the transactions table on

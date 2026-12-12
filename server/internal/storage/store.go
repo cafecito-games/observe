@@ -416,12 +416,21 @@ func OpenArchive(path string) (*Store, error) {
 		return nil, fmt.Errorf("open archive sqlite %q: %w", path, err)
 	}
 
+	hasSymbolicationCols, err := partitionHasSymbolicationColumns(readDB)
+	if err != nil {
+		_ = readDB.Close()
+		if tempCleanup != "" {
+			_ = os.Remove(tempCleanup)
+		}
+		return nil, fmt.Errorf("inspect archive sqlite %q: %w", path, err)
+	}
+
 	day := inferArchiveDay(path)
 	handle := &readPartitionHandle{
 		day:                       day,
 		path:                      dbPath,
 		db:                        readDB,
-		hasSymbolicationCols:      partitionHasSymbolicationColumns(readDB),
+		hasSymbolicationCols:      hasSymbolicationCols,
 		hasTransactionSummaryCols: partitionHasTransactionSummaryColumns(readDB),
 		lastUsed:                  1,
 	}
@@ -701,9 +710,10 @@ func (s *Store) withReadPartitionHandle(day string, fn func(handle *readPartitio
 			handle.mu.RUnlock()
 			continue
 		}
-		err = fn(handle)
-		handle.mu.RUnlock()
-		return err
+		return func() error {
+			defer handle.mu.RUnlock()
+			return fn(handle)
+		}()
 	}
 	return fmt.Errorf("partition %q closed during query", day)
 }
@@ -757,11 +767,20 @@ func (s *Store) getOrOpenReadPartition(day string) (*readPartitionHandle, error)
 		return existing, nil
 	}
 
+	// Probe while holding partReadMu so capability detection and cache insertion
+	// are serialized against closeReadPartition invalidation during migration.
+	hasSymbolicationCols, err := partitionHasSymbolicationColumns(db)
+	if err != nil {
+		s.partReadMu.Unlock()
+		_ = db.Close()
+		return nil, fmt.Errorf("inspect partition %q events schema: %w", day, err)
+	}
+
 	handle := &readPartitionHandle{
 		day:                       day,
 		path:                      path,
 		db:                        db,
-		hasSymbolicationCols:      partitionHasSymbolicationColumns(db),
+		hasSymbolicationCols:      hasSymbolicationCols,
 		hasTransactionSummaryCols: partitionHasTransactionSummaryColumns(db),
 		lastUsed:                  s.lruCounter.Add(1),
 	}
