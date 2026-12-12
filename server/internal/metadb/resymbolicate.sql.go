@@ -15,9 +15,16 @@ import (
 
 const InsertIssueGroup = `-- name: InsertIssueGroup :execresult
 INSERT INTO issue_groups (
-    group_id, project_id, status, level, title, culprit, service,
-    first_seen_ns, last_seen_ns, event_count, last_event_id, last_release, last_env
-) VALUES (?, ?, 'unresolved', ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)
+    group_id, project_id, status, level,
+    title, culprit, service, first_seen_ns,
+    last_seen_ns, event_count, last_event_id, last_release,
+    last_env
+) VALUES (
+    ?1, ?2, 'unresolved', ?3,
+    ?4, ?5, ?6, ?7,
+    ?8, 1, ?9, ?10,
+    ?11
+)
 `
 
 type InsertIssueGroupParams struct {

@@ -42,8 +42,13 @@ func (q *Queries) GetDashboard(ctx context.Context, name string) (Dashboard, err
 }
 
 const InsertDashboard = `-- name: InsertDashboard :execresult
-INSERT INTO dashboards (name, document, revision, created_at, updated_at, updated_by)
-VALUES (?, ?, 1, ?, ?, ?)
+INSERT INTO dashboards (
+    name, document, revision, created_at, updated_at,
+    updated_by
+) VALUES (
+    ?1, ?2, 1, ?3, ?4,
+    ?5
+)
 `
 
 type InsertDashboardParams struct {

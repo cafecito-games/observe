@@ -4,8 +4,13 @@ FROM dashboards
 ORDER BY name ASC;
 
 -- name: InsertDashboard :execresult
-INSERT INTO dashboards (name, document, revision, created_at, updated_at, updated_by)
-VALUES (?, ?, 1, ?, ?, ?);
+INSERT INTO dashboards (
+    name, document, revision, created_at, updated_at,
+    updated_by
+) VALUES (
+    sqlc.arg('name'), sqlc.arg('document'), 1, sqlc.arg('created_at'), sqlc.arg('updated_at'),
+    sqlc.arg('updated_by')
+);
 
 -- name: UpdateDashboard :execresult
 UPDATE dashboards

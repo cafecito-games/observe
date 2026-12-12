@@ -42,7 +42,7 @@ func (q *Queries) LoadProjectQuotaShedding(ctx context.Context) ([]ProjectQuotaS
 
 const SetProjectQuotaShedding = `-- name: SetProjectQuotaShedding :execresult
 INSERT INTO project_quota_states (project_id, shedding)
-VALUES (?, ?)
+VALUES (?1, ?2)
 ON CONFLICT(project_id) DO UPDATE SET shedding = excluded.shedding
 `
 

@@ -10,8 +10,14 @@ WHERE singleton_id = 1;
 
 -- name: SaveGitHubAppConfig :execresult
 INSERT INTO github_app_config (
-    singleton_id, app_id, slug, name, client_id, client_secret, private_key_pem, html_url, created_at, updated_at
-) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    singleton_id, app_id, slug, name, client_id,
+    client_secret, private_key_pem, html_url,
+    created_at, updated_at
+) VALUES (
+    1, sqlc.arg('app_id'), sqlc.arg('slug'), sqlc.arg('name'), sqlc.arg('client_id'),
+    sqlc.arg('client_secret'), sqlc.arg('private_key_pem'), sqlc.arg('html_url'),
+    sqlc.arg('created_at'), sqlc.arg('updated_at')
+)
 ON CONFLICT(singleton_id) DO UPDATE SET
     app_id = excluded.app_id,
     slug = excluded.slug,
@@ -40,8 +46,16 @@ DELETE FROM github_app_config WHERE singleton_id = 1;
 
 -- name: CreateGitHubOAuthState :execresult
 INSERT INTO github_oauth_states (
-    state_hash, kind, actor_key, app_id, client_id, return_uri, code_verifier, mode, app_name, organization, created_at, expires_at, consumed_at
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL);
+    state_hash, kind, actor_key, app_id,
+    client_id, return_uri, code_verifier, mode,
+    app_name, organization, created_at,
+    expires_at, consumed_at
+) VALUES (
+    sqlc.arg('state_hash'), sqlc.arg('kind'), sqlc.arg('actor_key'), sqlc.arg('app_id'),
+    sqlc.arg('client_id'), sqlc.arg('return_uri'), sqlc.arg('code_verifier'), sqlc.arg('mode'),
+    sqlc.arg('app_name'), sqlc.arg('organization'), sqlc.arg('created_at'),
+    sqlc.arg('expires_at'), NULL
+);
 
 -- name: LookupGitHubOAuthState :one
 SELECT kind, actor_key, app_id, client_id, return_uri, code_verifier, mode, app_name, organization, created_at, expires_at, consumed_at
@@ -71,10 +85,18 @@ WHERE actor_key = ?;
 
 -- name: SaveGitHubConnection :execresult
 INSERT INTO github_connections (
-    actor_key, app_id, client_id, user_id, user_login, installation_id, account_login, account_type,
-    access_token, access_token_expires_at, refresh_token, refresh_token_expires_at,
-    created_at, updated_at
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    actor_key, app_id, client_id, user_id,
+    user_login, installation_id, account_login,
+    account_type, access_token, access_token_expires_at,
+    refresh_token, refresh_token_expires_at, created_at,
+    updated_at
+) VALUES (
+    sqlc.arg('actor_key'), sqlc.arg('app_id'), sqlc.arg('client_id'), sqlc.arg('user_id'),
+    sqlc.arg('user_login'), sqlc.arg('installation_id'), sqlc.arg('account_login'),
+    sqlc.arg('account_type'), sqlc.arg('access_token'), sqlc.arg('access_token_expires_at'),
+    sqlc.arg('refresh_token'), sqlc.arg('refresh_token_expires_at'), sqlc.arg('created_at'),
+    sqlc.arg('updated_at')
+)
 ON CONFLICT(actor_key) DO UPDATE SET
     app_id = excluded.app_id,
     client_id = excluded.client_id,
@@ -116,8 +138,14 @@ ORDER BY project_id ASC;
 
 -- name: PutProjectGitHubLink :execresult
 INSERT INTO project_github_links (
-    project_id, repo_full_name, app_id, installation_id, default_labels_json, default_assignees_json, updated_at
-) VALUES (?, ?, ?, ?, ?, ?, ?)
+    project_id, repo_full_name, app_id,
+    installation_id, default_labels_json,
+    default_assignees_json, updated_at
+) VALUES (
+    sqlc.arg('project_id'), sqlc.arg('repo_full_name'), sqlc.arg('app_id'),
+    sqlc.arg('installation_id'), sqlc.arg('default_labels_json'),
+    sqlc.arg('default_assignees_json'), sqlc.arg('updated_at')
+)
 ON CONFLICT(project_id) DO UPDATE SET
     repo_full_name = excluded.repo_full_name,
     app_id = excluded.app_id,
@@ -134,8 +162,12 @@ SELECT 1 FROM issue_groups WHERE group_id = ?;
 
 -- name: CreateIssueGitHubLink :execresult
 INSERT INTO issue_github_links (
-    group_id, repo, issue_number, html_url, title, created_by_login, created_at
-) VALUES (?, ?, ?, ?, ?, ?, ?);
+    group_id, repo, issue_number, html_url,
+    title, created_by_login, created_at
+) VALUES (
+    sqlc.arg('group_id'), sqlc.arg('repo'), sqlc.arg('issue_number'), sqlc.arg('html_url'),
+    sqlc.arg('title'), sqlc.arg('created_by_login'), sqlc.arg('created_at')
+);
 
 -- name: FirstIssueGitHubLink :one
 SELECT id, group_id, repo, issue_number, html_url, title, created_by_login, created_at

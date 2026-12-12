@@ -68,10 +68,16 @@ func (q *Queries) GetDebugFile(ctx context.Context, debugID string) (DebugFile, 
 
 const InsertDebugFile = `-- name: InsertDebugFile :execresult
 INSERT INTO debug_files (
-    debug_id, project_id, code_id, object_kind, arch, object_name, release,
-    original_size, original_sha256, symcache_rel_path, symcache_bytes,
+    debug_id, project_id, code_id, object_kind,
+    arch, object_name, release, original_size,
+    original_sha256, symcache_rel_path, symcache_bytes,
     symcache_version, archive_key, uploaded_at_ns
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+) VALUES (
+    ?1, ?2, ?3, ?4,
+    ?5, ?6, ?7, ?8,
+    ?9, ?10, ?11,
+    ?12, ?13, ?14
+)
 `
 
 type InsertDebugFileParams struct {

@@ -46,8 +46,15 @@ func (q *Queries) GetTenSecondBucket(ctx context.Context, arg GetTenSecondBucket
 }
 
 const IncrementSessionRollup = `-- name: IncrementSessionRollup :execresult
-INSERT INTO session_rollups (project_id, bucket_hour, release, environment, total, ok, errored, crashed, abnormal)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+INSERT INTO session_rollups (
+    project_id, bucket_hour, release,
+    environment, total, ok, errored,
+    crashed, abnormal
+) VALUES (
+    ?1, ?2, ?3,
+    ?4, ?5, ?6, ?7,
+    ?8, ?9
+)
 ON CONFLICT(project_id, bucket_hour, release, environment) DO UPDATE SET
     total    = total + excluded.total,
     ok       = ok + excluded.ok,
@@ -83,8 +90,15 @@ func (q *Queries) IncrementSessionRollup(ctx context.Context, arg IncrementSessi
 }
 
 const InsertAttachment = `-- name: InsertAttachment :execresult
-INSERT INTO attachments (event_id, project_id, ts_ns, filename, content_type, attachment_type, size_bytes, sha256, rel_path)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+INSERT INTO attachments (
+    event_id, project_id, ts_ns, filename,
+    content_type, attachment_type, size_bytes,
+    sha256, rel_path
+) VALUES (
+    ?1, ?2, ?3, ?4,
+    ?5, ?6, ?7,
+    ?8, ?9
+)
 `
 
 type InsertAttachmentParams struct {
@@ -114,8 +128,15 @@ func (q *Queries) InsertAttachment(ctx context.Context, arg InsertAttachmentPara
 }
 
 const InsertLog = `-- name: InsertLog :execresult
-INSERT INTO logs (ts_ns, project_id, level, severity, service, server_id, environment, release, trace_id, span_id, body, attrs_json)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+INSERT INTO logs (
+    ts_ns, project_id, level, severity,
+    service, server_id, environment, release,
+    trace_id, span_id, body, attrs_json
+) VALUES (
+    ?1, ?2, ?3, ?4,
+    ?5, ?6, ?7, ?8,
+    ?9, ?10, ?11, ?12
+)
 `
 
 type InsertLogParams struct {
@@ -152,10 +173,20 @@ func (q *Queries) InsertLog(ctx context.Context, arg InsertLogParams) (sql.Resul
 
 const WriteEvent = `-- name: WriteEvent :execresult
 INSERT OR REPLACE INTO events (
-    event_id, group_id, ts_ns, project_id, level, service, server_id, environment, release,
-    title, exception_type, exception_value, trace_id, tags_json, payload_zstd,
-    symbolication_status, resolved_frames_json
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    event_id, group_id, ts_ns, project_id,
+    level, service, server_id, environment,
+    release, title, exception_type,
+    exception_value, trace_id, tags_json,
+    payload_zstd, symbolication_status,
+    resolved_frames_json
+) VALUES (
+    ?1, ?2, ?3, ?4,
+    ?5, ?6, ?7, ?8,
+    ?9, ?10, ?11,
+    ?12, ?13, ?14,
+    ?15, ?16,
+    ?17
+)
 `
 
 type WriteEventParams struct {
@@ -201,8 +232,15 @@ func (q *Queries) WriteEvent(ctx context.Context, arg WriteEventParams) (sql.Res
 }
 
 const WriteFeedback = `-- name: WriteFeedback :execresult
-INSERT OR REPLACE INTO feedback (id, associated_event_id, project_id, ts_ns, name, message, release, environment, payload_json)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+INSERT OR REPLACE INTO feedback (
+    id, associated_event_id, project_id, ts_ns,
+    name, message, release, environment,
+    payload_json
+) VALUES (
+    ?1, ?2, ?3, ?4,
+    ?5, ?6, ?7, ?8,
+    ?9
+)
 `
 
 type WriteFeedbackParams struct {
@@ -232,8 +270,13 @@ func (q *Queries) WriteFeedback(ctx context.Context, arg WriteFeedbackParams) (s
 }
 
 const WriteTenSecondBucket = `-- name: WriteTenSecondBucket :execresult
-INSERT INTO metric_buckets_10s (series_id, bucket_ts, count, sum, min, max, last, sketch)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+INSERT INTO metric_buckets_10s (
+    series_id, bucket_ts, count, sum,
+    min, max, last, sketch
+) VALUES (
+    ?1, ?2, ?3, ?4,
+    ?5, ?6, ?7, ?8
+)
 ON CONFLICT(series_id, bucket_ts) DO UPDATE SET
     count  = excluded.count,
     sum    = excluded.sum,
@@ -269,10 +312,20 @@ func (q *Queries) WriteTenSecondBucket(ctx context.Context, arg WriteTenSecondBu
 
 const WriteTransaction = `-- name: WriteTransaction :execresult
 INSERT OR REPLACE INTO transactions (
-    event_id, trace_id, span_id, ts_ns, project_id, name, op, status, duration_ms,
-    service, server_id, environment, release, span_count, tags_json, payload_zstd,
-    summary_version, start_ns, error_count, services_json
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    event_id, trace_id, span_id, ts_ns,
+    project_id, name, op, status,
+    duration_ms, service, server_id,
+    environment, release, span_count, tags_json,
+    payload_zstd, summary_version, start_ns,
+    error_count, services_json
+) VALUES (
+    ?1, ?2, ?3, ?4,
+    ?5, ?6, ?7, ?8,
+    ?9, ?10, ?11,
+    ?12, ?13, ?14, ?15,
+    ?16, ?17, ?18,
+    ?19, ?20
+)
 `
 
 type WriteTransactionParams struct {

@@ -9,9 +9,16 @@ WHERE project_id = ?;
 
 -- name: StoreQuarantineSample :execresult
 INSERT INTO quarantine_samples (
-    project_id, detected_ns, expires_ns, rule_kind, rule_target,
-    reason, record_count, envelope_bytes, size_bytes, payload_json
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+    project_id, detected_ns, expires_ns,
+    rule_kind, rule_target, reason,
+    record_count, envelope_bytes, size_bytes,
+    payload_json
+) VALUES (
+    sqlc.arg('project_id'), sqlc.arg('detected_ns'), sqlc.arg('expires_ns'),
+    sqlc.arg('rule_kind'), sqlc.arg('rule_target'), sqlc.arg('reason'),
+    sqlc.arg('record_count'), sqlc.arg('envelope_bytes'), sqlc.arg('size_bytes'),
+    sqlc.arg('payload_json')
+);
 
 -- name: ListProjectQuarantineSamples :many
 SELECT id, project_id, detected_ns, expires_ns, rule_kind, rule_target,

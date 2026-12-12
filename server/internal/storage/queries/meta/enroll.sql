@@ -1,6 +1,11 @@
 -- name: CreateCode :execresult
-INSERT INTO enroll_codes (code_hash, label, created_at, expires_at, claimed_at, grants)
-VALUES (?, ?, ?, ?, NULL, ?);
+INSERT INTO enroll_codes (
+    code_hash, label, created_at, expires_at,
+    claimed_at, grants
+) VALUES (
+    sqlc.arg('code_hash'), sqlc.arg('label'), sqlc.arg('created_at'), sqlc.arg('expires_at'),
+    NULL, sqlc.arg('grants')
+);
 
 -- name: ClaimCode :execresult
 UPDATE enroll_codes
@@ -13,8 +18,13 @@ FROM enroll_codes
 WHERE code_hash = ?;
 
 -- name: CreateDevice :execresult
-INSERT INTO devices (id, display_name, token_hash, grants, created_at, last_seen_at, revoked_at, push_token, push_environment)
-VALUES (?, ?, ?, ?, ?, NULL, NULL, NULL, NULL);
+INSERT INTO devices (
+    id, display_name, token_hash, grants,
+    created_at, last_seen_at, revoked_at, push_token, push_environment
+) VALUES (
+    sqlc.arg('id'), sqlc.arg('display_name'), sqlc.arg('token_hash'), sqlc.arg('grants'),
+    sqlc.arg('created_at'), NULL, NULL, NULL, NULL
+);
 
 -- name: ListDevices :many
 SELECT id, display_name, grants, created_at, last_seen_at, revoked_at, push_token, push_environment

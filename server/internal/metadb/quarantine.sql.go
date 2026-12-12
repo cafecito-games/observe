@@ -225,9 +225,16 @@ func (q *Queries) QuarantineUsedBytes(ctx context.Context, expiresNs int64) ([]Q
 
 const StoreQuarantineSample = `-- name: StoreQuarantineSample :execresult
 INSERT INTO quarantine_samples (
-    project_id, detected_ns, expires_ns, rule_kind, rule_target,
-    reason, record_count, envelope_bytes, size_bytes, payload_json
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    project_id, detected_ns, expires_ns,
+    rule_kind, rule_target, reason,
+    record_count, envelope_bytes, size_bytes,
+    payload_json
+) VALUES (
+    ?1, ?2, ?3,
+    ?4, ?5, ?6,
+    ?7, ?8, ?9,
+    ?10
+)
 `
 
 type StoreQuarantineSampleParams struct {

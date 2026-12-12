@@ -14,8 +14,15 @@ import (
 )
 
 const AppendAlertTransition = `-- name: AppendAlertTransition :execresult
-INSERT INTO alert_history (rule_id, group_key, transition_ts, from_state, to_state, value, summary, notified, notify_error)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+INSERT INTO alert_history (
+    rule_id, group_key, transition_ts,
+    from_state, to_state, value, summary,
+    notified, notify_error
+) VALUES (
+    ?1, ?2, ?3,
+    ?4, ?5, ?6, ?7,
+    ?8, ?9
+)
 `
 
 type AppendAlertTransitionParams struct {
@@ -125,8 +132,15 @@ func (q *Queries) LoadAlertStates(ctx context.Context) ([]AlertState, error) {
 }
 
 const SaveAlertState = `-- name: SaveAlertState :execresult
-INSERT INTO alert_states (rule_id, group_key, state, severity, since_ts, last_eval_ts, last_notified_ts, last_value, last_message)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+INSERT INTO alert_states (
+    rule_id, group_key, state, severity,
+    since_ts, last_eval_ts, last_notified_ts,
+    last_value, last_message
+) VALUES (
+    ?1, ?2, ?3, ?4,
+    ?5, ?6, ?7,
+    ?8, ?9
+)
 ON CONFLICT(rule_id, group_key) DO UPDATE SET
     state            = excluded.state,
     severity         = excluded.severity,

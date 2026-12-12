@@ -9,8 +9,11 @@ FROM alert_rulesets
 WHERE name = ?;
 
 -- name: PutAlertRuleSet :execresult
-INSERT INTO alert_rulesets (name, revision, updated_ts, source, rules_json)
-VALUES (?, 1, ?, ?, ?)
+INSERT INTO alert_rulesets (
+    name, revision, updated_ts, source, rules_json
+) VALUES (
+    sqlc.arg('name'), 1, sqlc.arg('updated_ts'), sqlc.arg('source'), sqlc.arg('rules_json')
+)
 ON CONFLICT(name) DO UPDATE SET
     revision   = alert_rulesets.revision + 1,
     updated_ts = excluded.updated_ts,

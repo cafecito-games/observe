@@ -41,9 +41,16 @@ func (q *Queries) FindSeries(ctx context.Context, arg FindSeriesParams) (int64, 
 
 const InsertSeries = `-- name: InsertSeries :execresult
 INSERT INTO metric_series (
-    project_id, name, metric_type, unit, service, server_id, environment, release,
-    attrs_canonical, attrs_hash, first_seen_ts, last_seen_ts
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    project_id, name, metric_type, unit,
+    service, server_id, environment, release,
+    attrs_canonical, attrs_hash, first_seen_ts,
+    last_seen_ts
+) VALUES (
+    ?1, ?2, ?3, ?4,
+    ?5, ?6, ?7, ?8,
+    ?9, ?10, ?11,
+    ?12
+)
 `
 
 type InsertSeriesParams struct {

@@ -15,7 +15,7 @@ import (
 
 const MarkAttachmentsUploaded = `-- name: MarkAttachmentsUploaded :execresult
 INSERT INTO archive_manifest (day, attachments_uploaded)
-VALUES (?, 1)
+VALUES (?1, 1)
 ON CONFLICT(day) DO UPDATE SET attachments_uploaded = 1
 `
 
@@ -25,7 +25,7 @@ func (q *Queries) MarkAttachmentsUploaded(ctx context.Context, day string) (sql.
 
 const MarkPartitionUploaded = `-- name: MarkPartitionUploaded :execresult
 INSERT INTO archive_manifest (day, partition_uploaded, uploaded_at)
-VALUES (?, 1, ?)
+VALUES (?1, 1, ?2)
 ON CONFLICT(day) DO UPDATE SET partition_uploaded = 1, uploaded_at = excluded.uploaded_at
 `
 
@@ -40,7 +40,7 @@ func (q *Queries) MarkPartitionUploaded(ctx context.Context, arg MarkPartitionUp
 
 const SealPartition = `-- name: SealPartition :execresult
 INSERT INTO archive_manifest (day, sealed_at)
-VALUES (?, ?)
+VALUES (?1, ?2)
 ON CONFLICT(day) DO UPDATE SET sealed_at = excluded.sealed_at
 `
 

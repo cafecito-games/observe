@@ -96,8 +96,11 @@ func (q *Queries) ListAlertRuleSets(ctx context.Context) ([]AlertRuleset, error)
 }
 
 const PutAlertRuleSet = `-- name: PutAlertRuleSet :execresult
-INSERT INTO alert_rulesets (name, revision, updated_ts, source, rules_json)
-VALUES (?, 1, ?, ?, ?)
+INSERT INTO alert_rulesets (
+    name, revision, updated_ts, source, rules_json
+) VALUES (
+    ?1, 1, ?2, ?3, ?4
+)
 ON CONFLICT(name) DO UPDATE SET
     revision   = alert_rulesets.revision + 1,
     updated_ts = excluded.updated_ts,

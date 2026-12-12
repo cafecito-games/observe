@@ -79,8 +79,13 @@ func (q *Queries) SnapshotSeriesIDs(ctx context.Context) ([]int64, error) {
 }
 
 const WriteMinuteBucket = `-- name: WriteMinuteBucket :execresult
-INSERT OR REPLACE INTO metric_buckets_1m (series_id, bucket_ts, count, sum, min, max, last, sketch)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+INSERT OR REPLACE INTO metric_buckets_1m (
+    series_id, bucket_ts, count, sum,
+    min, max, last, sketch
+) VALUES (
+    ?1, ?2, ?3, ?4,
+    ?5, ?6, ?7, ?8
+)
 `
 
 type WriteMinuteBucketParams struct {
@@ -109,9 +114,16 @@ func (q *Queries) WriteMinuteBucket(ctx context.Context, arg WriteMinuteBucketPa
 
 const WriteSeriesSnapshot = `-- name: WriteSeriesSnapshot :execresult
 INSERT OR REPLACE INTO metric_series (
-    series_id, project_id, name, metric_type, unit, service, server_id, environment, release,
-    attrs_canonical, attrs_hash, first_seen_ts, last_seen_ts
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    series_id, project_id, name, metric_type,
+    unit, service, server_id, environment,
+    release, attrs_canonical, attrs_hash,
+    first_seen_ts, last_seen_ts
+) VALUES (
+    ?1, ?2, ?3, ?4,
+    ?5, ?6, ?7, ?8,
+    ?9, ?10, ?11,
+    ?12, ?13
+)
 `
 
 type WriteSeriesSnapshotParams struct {

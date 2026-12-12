@@ -87,8 +87,13 @@ func (q *Queries) CodeStatus(ctx context.Context, codeHash string) (CodeStatusRo
 }
 
 const CreateCode = `-- name: CreateCode :execresult
-INSERT INTO enroll_codes (code_hash, label, created_at, expires_at, claimed_at, grants)
-VALUES (?, ?, ?, ?, NULL, ?)
+INSERT INTO enroll_codes (
+    code_hash, label, created_at, expires_at,
+    claimed_at, grants
+) VALUES (
+    ?1, ?2, ?3, ?4,
+    NULL, ?5
+)
 `
 
 type CreateCodeParams struct {
@@ -110,8 +115,13 @@ func (q *Queries) CreateCode(ctx context.Context, arg CreateCodeParams) (sql.Res
 }
 
 const CreateDevice = `-- name: CreateDevice :execresult
-INSERT INTO devices (id, display_name, token_hash, grants, created_at, last_seen_at, revoked_at, push_token, push_environment)
-VALUES (?, ?, ?, ?, ?, NULL, NULL, NULL, NULL)
+INSERT INTO devices (
+    id, display_name, token_hash, grants,
+    created_at, last_seen_at, revoked_at, push_token, push_environment
+) VALUES (
+    ?1, ?2, ?3, ?4,
+    ?5, NULL, NULL, NULL, NULL
+)
 `
 
 type CreateDeviceParams struct {

@@ -87,8 +87,16 @@ func (q *Queries) ConsumeGitHubOAuthState(ctx context.Context, arg ConsumeGitHub
 
 const CreateGitHubOAuthState = `-- name: CreateGitHubOAuthState :execresult
 INSERT INTO github_oauth_states (
-    state_hash, kind, actor_key, app_id, client_id, return_uri, code_verifier, mode, app_name, organization, created_at, expires_at, consumed_at
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)
+    state_hash, kind, actor_key, app_id,
+    client_id, return_uri, code_verifier, mode,
+    app_name, organization, created_at,
+    expires_at, consumed_at
+) VALUES (
+    ?1, ?2, ?3, ?4,
+    ?5, ?6, ?7, ?8,
+    ?9, ?10, ?11,
+    ?12, NULL
+)
 `
 
 type CreateGitHubOAuthStateParams struct {
@@ -125,8 +133,12 @@ func (q *Queries) CreateGitHubOAuthState(ctx context.Context, arg CreateGitHubOA
 
 const CreateIssueGitHubLink = `-- name: CreateIssueGitHubLink :execresult
 INSERT INTO issue_github_links (
-    group_id, repo, issue_number, html_url, title, created_by_login, created_at
-) VALUES (?, ?, ?, ?, ?, ?, ?)
+    group_id, repo, issue_number, html_url,
+    title, created_by_login, created_at
+) VALUES (
+    ?1, ?2, ?3, ?4,
+    ?5, ?6, ?7
+)
 `
 
 type CreateIssueGitHubLinkParams struct {
@@ -503,8 +515,14 @@ func (q *Queries) PruneExpiredGitHubOAuthStates(ctx context.Context, expiresAt i
 
 const PutProjectGitHubLink = `-- name: PutProjectGitHubLink :execresult
 INSERT INTO project_github_links (
-    project_id, repo_full_name, app_id, installation_id, default_labels_json, default_assignees_json, updated_at
-) VALUES (?, ?, ?, ?, ?, ?, ?)
+    project_id, repo_full_name, app_id,
+    installation_id, default_labels_json,
+    default_assignees_json, updated_at
+) VALUES (
+    ?1, ?2, ?3,
+    ?4, ?5,
+    ?6, ?7
+)
 ON CONFLICT(project_id) DO UPDATE SET
     repo_full_name = excluded.repo_full_name,
     app_id = excluded.app_id,
@@ -548,8 +566,14 @@ func (q *Queries) ResetInstallations(ctx context.Context, appID int64) (sql.Resu
 
 const SaveGitHubAppConfig = `-- name: SaveGitHubAppConfig :execresult
 INSERT INTO github_app_config (
-    singleton_id, app_id, slug, name, client_id, client_secret, private_key_pem, html_url, created_at, updated_at
-) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    singleton_id, app_id, slug, name, client_id,
+    client_secret, private_key_pem, html_url,
+    created_at, updated_at
+) VALUES (
+    1, ?1, ?2, ?3, ?4,
+    ?5, ?6, ?7,
+    ?8, ?9
+)
 ON CONFLICT(singleton_id) DO UPDATE SET
     app_id = excluded.app_id,
     slug = excluded.slug,
@@ -589,10 +613,18 @@ func (q *Queries) SaveGitHubAppConfig(ctx context.Context, arg SaveGitHubAppConf
 
 const SaveGitHubConnection = `-- name: SaveGitHubConnection :execresult
 INSERT INTO github_connections (
-    actor_key, app_id, client_id, user_id, user_login, installation_id, account_login, account_type,
-    access_token, access_token_expires_at, refresh_token, refresh_token_expires_at,
-    created_at, updated_at
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    actor_key, app_id, client_id, user_id,
+    user_login, installation_id, account_login,
+    account_type, access_token, access_token_expires_at,
+    refresh_token, refresh_token_expires_at, created_at,
+    updated_at
+) VALUES (
+    ?1, ?2, ?3, ?4,
+    ?5, ?6, ?7,
+    ?8, ?9, ?10,
+    ?11, ?12, ?13,
+    ?14
+)
 ON CONFLICT(actor_key) DO UPDATE SET
     app_id = excluded.app_id,
     client_id = excluded.client_id,
