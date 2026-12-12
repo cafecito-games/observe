@@ -298,6 +298,94 @@ func handler(w http.ResponseWriter, r *http.Request) {
 }
 ```
 
+### HTTP server middleware with Chi v5
+
+For [`github.com/go-chi/chi/v5`](https://pkg.go.dev/github.com/go-chi/chi/v5) routers, wire
+`observehttp.Middleware` inside the Chi router before registering handlers and supply a
+`RouteNamer` that reads `chi.RouteContext(request.Context()).RoutePattern()` after dispatch:
+
+```go
+import (
+	"net/http"
+	"strings"
+
+	"github.com/go-chi/chi/v5"
+	"github.com/go-chi/chi/v5/middleware"
+
+	observe "github.com/cafecito-games/observe/sdk/go"
+	"github.com/cafecito-games/observe/sdk/go/observehttp"
+)
+
+func chiRouteNamer(request *http.Request) string {
+	routeContext := chi.RouteContext(request.Context())
+	if routeContext == nil {
+		return ""
+	}
+	return strings.TrimSpace(routeContext.RoutePattern())
+}
+
+func newRouter(client *observe.Client) http.Handler {
+	router := chi.NewRouter()
+
+	router.Use(observehttp.Middleware(client, &observehttp.MiddlewareOptions{
+		RouteNamer: chiRouteNamer,
+		Skip: func(request *http.Request) bool {
+			return request.URL.Path == "/healthz"
+		},
+	}))
+	router.Use(middleware.Recoverer)
+
+	router.Get("/healthz", func(writer http.ResponseWriter, _ *http.Request) {
+		writer.WriteHeader(http.StatusOK)
+		_, _ = writer.Write([]byte("ok"))
+	})
+
+	router.Get("/accounts/{id}", handleGetAccount(client))
+	router.Mount("/api/v1/accounts", newAccountsRouter(client))
+
+	return router
+}
+
+func handleGetAccount(client *observe.Client) http.HandlerFunc {
+	return func(writer http.ResponseWriter, request *http.Request) {
+		_, childSpan, err := client.StartSpan(request.Context(), observe.SpanOptions{
+			Name:      "accounts.load",
+			Operation: "db.query",
+		})
+		if err == nil {
+			_ = childSpan.SetAttribute("db.system", "sqlite")
+			_ = childSpan.End(observe.SpanStatusOK)
+		}
+
+		writer.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		writer.WriteHeader(http.StatusOK)
+		_, _ = writer.Write([]byte("account ok"))
+	}
+}
+```
+
+- **Route template and span name:** Return the Chi route template alone (for example
+  `"/accounts/{id}"` or `"/api/v1/accounts/{id}"`) so `http.route` stays a low-cardinality template
+  while `http.request.method` records the HTTP verb. Note that `MiddlewareOptions.RouteNamer`
+  currently sets **both** `http.route` and the span (transaction) name when it returns a non-empty
+  string.
+- **Unmatched routes and missing context:** Always return `""` when `chi.RouteContext` is nil or
+  `RoutePattern()` is empty — never fall back to `request.URL.Path`. When `RouteNamer` returns `""`,
+  `observehttp.Middleware` falls back to the HTTP method alone and omits `http.route`, keeping raw
+  paths and query strings out of traces. Top-level 404/405 requests use the method-only fallback;
+  unmatched requests inside a `Mount` resolve to the mount's low-cardinality wildcard template
+  (such as `"/api/v1/accounts/*"`).
+- **Recovery middleware placement:** Register `middleware.Recoverer` **after**
+  `observehttp.Middleware` so recovered panics write HTTP `500` through the middleware's wrapped
+  `http.ResponseWriter`, recording `http.response.status_code = 500`, `SpanStatusInternalError`,
+  and the matched `http.route` without crashing the server.
+- **Child spans and `Skip`:** Handlers receive the active server span on `request.Context()`, so
+  `client.StartSpan(request.Context(), ...)` attaches child spans to the request trace. Use `Skip`
+  to bypass tracing for health checks such as `/healthz`.
+
+See the complete, tested example module in [`examples/go/chi`](../../examples/go/chi) (kept outside
+`sdk/go/go.mod` so the SDK retains zero third-party runtime dependencies).
+
 ## Flush, shutdown, and stats
 
 ```go
