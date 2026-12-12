@@ -266,7 +266,8 @@ extension MetricQueryStore {
 
     /// Only use discovery metadata belonging to the requested scope.
     private var matchingMetrics: [MetricNameInfo] {
-        allMetricNames.filter { metric in
+        guard query.hasMetricName else { return [] }
+        return allMetricNames.filter { metric in
             metric.name == query.metricName && (query.project == nil || metric.projectID == query.project)
         }
     }
@@ -281,7 +282,7 @@ extension MetricQueryStore {
 
     /// Alert rules require a single project. Never infer one from discovery order.
     public var needsAlertProject: Bool {
-        query.project == nil && Set(matchingMetrics.map(\.projectID)).count != 1
+        query.hasMetricName && query.project == nil && Set(matchingMetrics.map(\.projectID)).count != 1
     }
 
     /// Metric discovery entries filtered by ``metricSearchText`` against name, type, unit, and project.
