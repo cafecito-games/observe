@@ -10,7 +10,7 @@ import Testing
 struct ContractFixturesTests {
     @Test("All committed populated fixture files load and decode alerts, issues, events, and logs")
     func decodePopulatedTriageAndLogFixtures() throws {
-        for name in ObserveContractFixtures.populatedFixtureNames {
+        for name in ObserveContractFixtures.populatedFixtureNames + ObserveContractFixtures.legacyFixtureNames {
             let data = try ObserveContractFixtures.rawData(named: name, variant: .populated)
             #expect(!data.isEmpty, "Populated fixture '\(name)' must be non-empty JSON")
         }
@@ -35,6 +35,10 @@ struct ContractFixturesTests {
         #expect(!issueDetail.events.isEmpty)
         #expect(!issueDetail.events[0].exceptions.isEmpty)
         #expect(!issueDetail.events[0].stackFrames.isEmpty)
+
+        let legacyPagedLogs = try ObserveContractFixtures.populatedLegacyPagedLogs()
+        #expect(legacyPagedLogs.nextCursor == "1796743514202888000")
+        #expect(legacyPagedLogs.hasMore)
 
         let patchedIssue = try ObserveContractFixtures.populatedPatchedIssue()
         #expect(patchedIssue.status == .resolved)

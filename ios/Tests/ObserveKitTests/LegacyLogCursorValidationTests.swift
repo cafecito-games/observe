@@ -172,3 +172,87 @@ struct LegacyLogCursorValidationTests {
         }
     }
 }
+
+@Suite("Legacy Numeric Log Cursor Hostile Input")
+struct LegacyLogCursorHostileInputTests {
+    @Test("Rejects numeric cursor spellings no int64 serializer emits")
+    func rejectsNonCanonicalNumericSpellings() throws {
+        for literal in ["-0", "+5", "007", "0123", "00"] {
+            let data = Data(LegacyLogCursorTestSupport.logPageJSON(cursorLiteral: literal).utf8)
+            #expect(throws: DecodingError.self) {
+                _ = try LegacyLogCursorCompatibility.normalizingLogPageCursor(in: data)
+            }
+        }
+    }
+
+    @Test("Rejects a non-UTF-8 cursor token")
+    func rejectsNonUTF8CursorToken() throws {
+        var data = Data(#"{"logs":[],"next_cursor":1"#.utf8)
+        data.append(0xFF)
+        data.append(contentsOf: Array(#","has_more":true}"#.utf8))
+
+        #expect(throws: DecodingError.self) {
+            _ = try LegacyLogCursorCompatibility.normalizingLogPageCursor(in: data)
+        }
+    }
+
+    @Test("Validates every top-level cursor occurrence rather than only the last")
+    func validatesEveryDuplicateCursorOccurrence() throws {
+        let allValid = Data(#"{"logs":[],"next_cursor":17,"next_cursor":18,"has_more":true}"#.utf8)
+        let normalized = try LegacyLogCursorCompatibility.normalizingLogPageCursor(in: allValid)
+        #expect(String(bytes: normalized, encoding: .utf8)?.contains(#""next_cursor":"18""#) == true)
+
+        let firstInvalid = Data(#"{"logs":[],"next_cursor":-1,"next_cursor":18,"has_more":true}"#.utf8)
+        #expect(throws: DecodingError.self) {
+            _ = try LegacyLogCursorCompatibility.normalizingLogPageCursor(in: firstInvalid)
+        }
+    }
+
+    @Test("Bails out unchanged on truncated, unterminated, and adversarial payloads")
+    func bailsOutUnchangedOnMalformedPayloads() throws {
+        let samples = [
+            #"{"logs":[],"next_cursor""#,
+            #"{"logs":[],"next_cursor":"#,
+            #"{"logs":[{"body":"unterminated next_cursor"#,
+            #"{"body":"trailing escape \"#,
+            #"{"body":"brace } and quote \" inside","has_more":false}"#,
+            #"{"attributes":{"next_cursor":5},"has_more":false}"#,
+            #"{"logs":[{"attributes":{"next_cursor":5}}],"has_more":false}"#,
+            #"{"next_cursor":5}  trailing"#,
+            #"{"next_cursor":5,"has_more":true}"#,
+            "",
+        ]
+
+        for sample in samples {
+            let data = Data(sample.utf8)
+            #expect(
+                try LegacyLogCursorCompatibility.normalizingLogPageCursor(in: data) == data,
+                "Payload must pass through unchanged: \(sample)"
+            )
+        }
+    }
+
+    @Test("Rewrites only the top-level cursor when a record attribute shares its name")
+    func rewritesOnlyTheTopLevelCursor() throws {
+        let data = Data(LegacyLogCursorTestSupport.nestedCursorAttributeJSON.utf8)
+        let normalized = try LegacyLogCursorCompatibility.normalizingLogPageCursor(in: data)
+        let text = try #require(String(bytes: normalized, encoding: .utf8))
+
+        #expect(text.contains(#""next_cursor": "1796743514202888000""#))
+        #expect(text.contains(#""next_cursor": 1796743514202887000"#))
+        #expect(text.contains(#""tick": 9002"#))
+    }
+
+    @Test("Terminates without trapping on deeply nested and oversized tokens")
+    func terminatesOnPathologicalPayloads() throws {
+        let deepPrefix = String(repeating: "[", count: 20_000)
+        let deep = Data(#"{"logs":"#.utf8) + Data(deepPrefix.utf8)
+        #expect(try LegacyLogCursorCompatibility.normalizingLogPageCursor(in: deep) == deep)
+
+        let hugeDigits = String(repeating: "9", count: 50_000)
+        let oversized = Data(LegacyLogCursorTestSupport.logPageJSON(cursorLiteral: hugeDigits).utf8)
+        #expect(throws: DecodingError.self) {
+            _ = try LegacyLogCursorCompatibility.normalizingLogPageCursor(in: oversized)
+        }
+    }
+}

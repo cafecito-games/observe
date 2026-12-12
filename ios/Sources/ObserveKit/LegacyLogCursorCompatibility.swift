@@ -32,8 +32,8 @@ internal enum LegacyLogCursorCompatibility {
     /// (in which case the real decoder produces the authoritative error).
     ///
     /// - Throws: ``DecodingError/dataCorrupted(_:)`` naming `next_cursor` when the member holds a
-    ///   negative, fractional, exponent-form, or out-of-range number, or a boolean, array, or
-    ///   object.
+    ///   negative, fractional, exponent-form, leading-zero, or out-of-range number, or a boolean,
+    ///   array, or object.
     internal static func normalizingLogPageCursor(in data: Data) throws -> Data {
         guard data.range(of: quotedCursorField) != nil else {
             return data
@@ -79,6 +79,7 @@ internal enum LegacyLogCursorCompatibility {
         guard
             !token.isEmpty,
             token.allSatisfy({ $0.isASCII && $0.isNumber }),
+            token == "0" || !token.hasPrefix("0"),
             let nanoseconds = Int64(token)
         else {
             throw malformedCursorError(token: token)
@@ -325,8 +326,8 @@ internal struct LegacyLogCursorTransport: ClientTransport, Sendable {
         // here imposes no response ceiling the client did not already have.
         let data = try await Data(collecting: responseBody, upTo: .max)
         let normalized = try LegacyLogCursorCompatibility.normalizingLogPageCursor(in: data)
-        guard normalized.count != data.count else {
-            return (response, HTTPBody(normalized))
+        guard normalized != data else {
+            return (response, HTTPBody(data))
         }
         var rewritten = response
         if rewritten.headerFields[.contentLength] != nil {
