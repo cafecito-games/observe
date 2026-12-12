@@ -457,9 +457,11 @@ are serialized once and reused byte-for-byte across retries.
 - **Backoff:** exponential with jitter, capped at 30 seconds. A delay the server advertises is
   honored **in full and uncapped** — a valid `Retry-After`, and on a 429 the longest applicable
   `X-Sentry-Rate-Limits` delay — because retrying inside the window the server named would spend
-  every remaining attempt on certain rejections. Each wait is cancelled by the caller's `Flush` or
-  `Shutdown` context, so a long advertised delay cannot outlast a shutdown deadline. Malformed
-  delay headers fall back to exponential backoff and are never treated as success.
+  every remaining attempt on certain rejections. Canceling a `Flush`, `FlushWithResult`, or
+  `Shutdown` context ends the caller's wait immediately without canceling the background delivery
+  worker or discarding pending retries, so a long advertised delay cannot block a caller past its
+  own deadline. Malformed delay headers fall back to exponential backoff and are never treated as
+  success.
 - **Exhaustion:** the batch is marked failed, `OnError` is called, `Stats().Failed` rises, and the
   covering `Flush` reports it. Nothing is silently dropped.
 

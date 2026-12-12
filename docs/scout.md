@@ -267,7 +267,10 @@ is lost after the server persisted the envelope and retries exhaust `RequestTime
 replay (or next restart from the last committed checkpoint) replays at most one batch (up to
 `logs.batch_size` records or `logs.flush_interval` worth of lines, whichever flushed the batch).
 Expect occasional duplicate log lines across ambiguous timeouts and hard crashes; this is
-intentional and matches Filebeat and Vector's durability tradeoff, avoiding silent data loss. See
+intentional and matches Filebeat and Vector's durability tradeoff, avoiding silent agent-side data
+loss (note that Observe's ingest HTTP `200` acknowledges in-memory ingest queue acceptance rather
+than an fsync'd SQLite commit, so an abrupt server crash before the writer drains its queue can
+still drop queued envelopes). See
 [`docs/logs.md`](logs.md#example-3-ambiguous-timeout-with-possible-duplicate-delivery-and-safe-checkpointing)
 for a step-by-step walkthrough of ambiguous timeouts, replay duplicates, and persisted log identity.
 

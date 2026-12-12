@@ -322,9 +322,10 @@ API reference. Key guarantees:
 - **Retry policy:** Each envelope is serialized once and reused byte-for-byte across up to
   `MaxAttempts` (default `3`) attempts, each bounded by `RequestTimeout` (default `10s`). Retries
   cover HTTP `408`, `425`, `429`, `5xx`, and transient network/timeout errors with exponential
-  backoff + jitter (honoring `Retry-After` and `X-Sentry-Rate-Limits` in full, canceled by
-  `Flush`/`Shutdown` context). Non-retryable `3xx`/`4xx` and permanent network errors fail on the
-  first attempt.
+  backoff + jitter, honoring `Retry-After` and `X-Sentry-Rate-Limits` delays in full. Canceling a
+  `Flush`, `FlushWithResult`, or `Shutdown` context ends only the caller's wait immediately—it does
+  **not** cancel the background delivery worker's backoff sleep or discard pending records.
+  Non-retryable `3xx`/`4xx` and permanent network errors fail on the first attempt.
 - **`Client.Flush(ctx)`:** Captures the current accepted sequence watermark, waits until the worker
   reaches that watermark, and returns any retained historical failure covering `<= watermark`.
   Because `Client` retains up to `256` failed batches for `Flush`, a permanent failure on an older
@@ -463,6 +464,11 @@ record timestamps (because Scout and `sdk/go` preserve each record's `Timestamp`
 
 - Both copies are distinct persisted rows under `(utc_partition_day, id)` and paginate cleanly via
   `(ts_ns DESC, id DESC)` opaque cursors even when their nanosecond timestamps match.
-- At-least-once delivery guarantees zero silent log loss across network timeouts and hard crashes;
-  downstream consumers and log-rate alerts should expect occasional duplicates across delivery
-  failures.
+- On the producer and agent side, at-least-once delivery avoids silent log loss across network
+  timeouts, transient outages, and producer/agent crashes before checkpoint save; downstream
+  consumers and log-rate alerts should expect occasional duplicates across delivery failures.
+- **Server ingest queue boundary:** Note that `POST /api/{project_id}/envelope/` returns HTTP `200`
+  as soon as the server enqueues the decoded envelope in memory, before the background storage
+  writer commits it to SQLite. Graceful server shutdown drains the queue, but an abrupt server
+  crash (`SIGKILL` or power loss) before the writer flushes to SQLite can still lose in-memory
+  queued envelopes even after a producer received HTTP `200` and advanced its checkpoint.
