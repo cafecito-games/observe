@@ -44,6 +44,134 @@ const (
 	DefaultLogBackoffMax = 30 * time.Second
 )
 
+// LogPublisherState represents the lifecycle and durability state of a
+// LogPublisher.
+//
+// All transitions are serialized by opSem and executed through centralized
+// transition helpers:
+//
+//	queued ──(enqueue backpressure)──► retrying ──(enqueued)──► queued
+//	  │                                   ▲  │                     │
+//	  │ (batch full / flush / shutdown)   │  │ (recovered &        │ (ctx canceled
+//	  ▼                                   │  │  ready to flush)    │  with clean batch)
+//	flushing ──(wait timeout or terminal ─┘  ▼                     │
+//	  │         delivery failure)         flushing                 │
+//	  │ (client.Flush == nil: commit offsets, clear batch)         │
+//	  ├──(store == nil or Save == nil)──► queued                   │
+//	  └──(Save failed)──► delivered_save_pending ──(Save == nil)───┘
+//	                             │       ▲
+//	                             │       └──(Save failed: save-only retry,
+//	                             │           never re-enqueues delivered batch)
+//	                             │ (new record queued)
+//	                             ▼
+//	                           queued (dirtySave retained until next Save)
+//
+//	any non-closed state ──(Shutdown finishes)──► closed
+//
+// Durability invariants:
+//   - Offsets are recorded in checkpoint.Store only after LogClient.Flush
+//     returns nil, never while queued, flushing, or retrying.
+//   - Delivered batches are cleared before checkpoint.Store.Save runs, so a
+//     delivered_save_pending retry calls Save without re-enqueuing or
+//     re-flushing delivered records.
+//   - Ambiguous flush wait errors (caller or flush wait context canceled or
+//     deadline exceeded) keep the batch enqueued in the active client without
+//     resetting the client or duplicating records.
+//   - Terminal delivery failures (non-wait errors returned while the wait
+//     context is healthy) mark the client for reset when ResetClient is
+//     configured and rewind the re-enqueue cursor to 0 for at-least-once replay.
+//   - Partial re-enqueue advances the re-enqueue cursor per accepted record and
+//     removes dropped invalid records so retries resume at the first remaining
+//     un-enqueued record without duplicating accepted items.
+//   - closed is terminal: Handle and Flush return observe.ErrClosed, periodic
+//     flushes are no-ops, and Shutdown is idempotent.
+type LogPublisherState int32
+
+const (
+	// LogPublisherStateQueued indicates the publisher is open with zero or more
+	// records enqueued in the active client and no delivery retry pending.
+	LogPublisherStateQueued LogPublisherState = iota
+
+	// LogPublisherStateFlushing indicates a LogClient.Flush call is in flight
+	// for the buffered batch.
+	LogPublisherStateFlushing
+
+	// LogPublisherStateRetrying indicates the publisher is backing off or
+	// recovering from enqueue backpressure, a flush timeout, or a terminal
+	// delivery failure (client reset and/or batch re-enqueue pending).
+	LogPublisherStateRetrying
+
+	// LogPublisherStateDeliveredSavePending indicates the last batch was
+	// durably flushed and cleared, its offsets were recorded in memory, and
+	// checkpoint.Store.Save must be retried without re-enqueuing records.
+	LogPublisherStateDeliveredSavePending
+
+	// LogPublisherStateClosed indicates Shutdown has completed and the
+	// publisher no longer accepts records or flushes.
+	LogPublisherStateClosed
+)
+
+// String returns the canonical snake_case name of s.
+func (s LogPublisherState) String() string {
+	switch s {
+	case LogPublisherStateQueued:
+		return "queued"
+	case LogPublisherStateFlushing:
+		return "flushing"
+	case LogPublisherStateRetrying:
+		return "retrying"
+	case LogPublisherStateDeliveredSavePending:
+		return "delivered_save_pending"
+	case LogPublisherStateClosed:
+		return "closed"
+	default:
+		return fmt.Sprintf("unknown(%d)", int(s))
+	}
+}
+
+func isValidLogPublisherTransition(from, to LogPublisherState) bool {
+	if from == to {
+		return true
+	}
+	switch from {
+	case LogPublisherStateQueued:
+		return to == LogPublisherStateFlushing ||
+			to == LogPublisherStateRetrying ||
+			to == LogPublisherStateClosed
+	case LogPublisherStateFlushing:
+		return to == LogPublisherStateQueued ||
+			to == LogPublisherStateRetrying ||
+			to == LogPublisherStateDeliveredSavePending ||
+			to == LogPublisherStateClosed
+	case LogPublisherStateRetrying:
+		return to == LogPublisherStateQueued ||
+			to == LogPublisherStateFlushing ||
+			to == LogPublisherStateDeliveredSavePending ||
+			to == LogPublisherStateClosed
+	case LogPublisherStateDeliveredSavePending:
+		return to == LogPublisherStateQueued ||
+			to == LogPublisherStateRetrying ||
+			to == LogPublisherStateClosed
+	case LogPublisherStateClosed:
+		return false
+	default:
+		return false
+	}
+}
+
+type flushFailureKind int
+
+const (
+	// flushFailureWait indicates Flush returned because the caller or flush wait
+	// context expired while delivery remained ambiguous.
+	flushFailureWait flushFailureKind = iota
+
+	// flushFailureTerminal indicates Flush returned a terminal delivery failure
+	// while the wait context was healthy (or a non-wait error racing with
+	// cancellation).
+	flushFailureTerminal
+)
+
 // LogClient is the subset of *observe.Client used by LogPublisher to enqueue
 // and durably flush log records. *observe.Client satisfies this interface
 // directly.
@@ -147,12 +275,21 @@ type LogPublisher struct {
 	// context cancellation.
 	opSem chan struct{}
 
-	batch               []pendingLogRecord
-	batchNeedsReenqueue bool
-	clientNeedsReset    bool
-	dirtySave           bool
-	closed              bool
-	shutdownDone        bool
+	// state stores the current LogPublisherState atomically so callers can
+	// inspect it without contending for opSem. Only transitionLocked writes it.
+	state atomic.Int32
+
+	// Delivery and durability state owned exclusively while holding opSem.
+	// Invariants:
+	//   - 0 <= reenqueueFrom <= len(batch)
+	//   - batch[:reenqueueFrom] are already enqueued in client
+	//   - batch[reenqueueFrom:] still need to be enqueued before Flush
+	batch            []pendingLogRecord
+	reenqueueFrom    int
+	clientNeedsReset bool
+	flushRetryNeeded bool
+	dirtySave        bool
+	closed           bool
 
 	logsShipped          atomic.Int64
 	linesDropped         atomic.Int64
@@ -243,6 +380,11 @@ func NewLogPublisher(cfg LogPublisherConfig) (*LogPublisher, error) {
 	}, nil
 }
 
+// State returns the current lifecycle and durability state of the publisher.
+func (p *LogPublisher) State() LogPublisherState {
+	return LogPublisherState(p.state.Load())
+}
+
 // Handle implements tail.Handler. It enqueues record into the Observe SDK
 // client, pausing with bounded exponential backoff on ErrQueueFull, and flushes
 // and checkpoints once the configured BatchSize is reached.
@@ -256,16 +398,8 @@ func (p *LogPublisher) Handle(ctx context.Context, record tail.Record) error {
 		return observe.ErrClosed
 	}
 
-	if p.clientNeedsReset {
-		if err := p.tryResetClientLocked(ctx); err != nil {
-			return err
-		}
-	}
-	if p.batchNeedsReenqueue {
-		if err := p.reenqueueBatchLocked(ctx); err != nil {
-			return err
-		}
-		p.batchNeedsReenqueue = false
+	if err := p.prepareBatchLocked(ctx); err != nil {
+		return err
 	}
 
 	sdkRecord := toSDKLogRecord(record)
@@ -278,10 +412,7 @@ func (p *LogPublisher) Handle(ctx context.Context, record tail.Record) error {
 		return nil
 	}
 
-	p.batch = append(p.batch, pendingLogRecord{
-		tailRecord: record,
-		sdkRecord:  sdkRecord,
-	})
+	p.appendEnqueuedRecordLocked(record, sdkRecord)
 
 	if len(p.batch) >= p.batchSize {
 		return p.flushBatchWithRetryLocked(ctx)
@@ -319,53 +450,45 @@ func (p *LogPublisher) flushPeriodic(ctx context.Context) {
 		return
 	}
 	if p.dirtySave {
-		p.trySaveCheckpointsLocked()
+		p.retryCheckpointSaveLocked()
 	}
 }
 
 // Flush performs a single flush attempt for any buffered records and
-// checkpoints them only if LogClient.Flush returns nil.
+// checkpoints them only if LogClient.Flush returns nil. When no records are
+// buffered and a prior checkpoint save failed, Flush performs a save-only retry
+// without re-enqueuing delivered records.
 func (p *LogPublisher) Flush(ctx context.Context) error {
 	if err := p.acquire(ctx); err != nil {
 		return err
 	}
 	defer p.release()
 
+	if p.closed {
+		return observe.ErrClosed
+	}
+
 	if len(p.batch) == 0 {
 		if p.dirtySave {
-			p.trySaveCheckpointsLocked()
+			p.retryCheckpointSaveLocked()
 		}
 		return nil
 	}
 
-	if p.clientNeedsReset {
-		if err := p.tryResetClientLocked(ctx); err != nil {
-			return err
-		}
+	if err := p.prepareBatchLocked(ctx); err != nil {
+		return err
+	}
+	if len(p.batch) == 0 {
+		return nil
 	}
 
-	if p.batchNeedsReenqueue {
-		if err := p.reenqueueBatchLocked(ctx); err != nil {
-			return err
-		}
-		p.batchNeedsReenqueue = false
-		if len(p.batch) == 0 {
-			return nil
-		}
-	}
-
-	err := p.client.Flush(ctx)
-	ctxErr := ctx.Err()
+	waitCtxErr, err := p.attemptFlushLocked(ctx)
 	if err != nil {
 		p.flushFailures.Add(1)
-		if !isContextWaitError(ctxErr, err) {
-			p.batchNeedsReenqueue = true
-			if p.resetClient != nil {
-				p.clientNeedsReset = true
-			}
-			if ctxErr == nil {
-				_ = p.tryResetClientLocked(ctx)
-			}
+		kind := classifyFlushFailure(ctx.Err(), waitCtxErr, err)
+		p.recordFlushFailureLocked(kind)
+		if kind == flushFailureTerminal && ctx.Err() == nil {
+			_ = p.tryResetClientLocked(ctx)
 		}
 		return err
 	}
@@ -383,11 +506,10 @@ func (p *LogPublisher) Shutdown(ctx context.Context) error {
 	}
 	defer p.release()
 
-	if p.shutdownDone {
+	if p.closed {
 		return nil
 	}
-	p.closed = true
-	p.shutdownDone = true
+	defer p.finishShutdownLocked()
 
 	if len(p.batch) == 0 {
 		if p.dirtySave {
@@ -396,45 +518,17 @@ func (p *LogPublisher) Shutdown(ctx context.Context) error {
 		return nil
 	}
 
-	if p.clientNeedsReset {
-		if err := p.tryResetClientLocked(ctx); err != nil {
-			unflushed := len(p.batch)
-			p.unflushedOnShutdown.Add(int64(unflushed))
-			p.warn(fmt.Sprintf("shutdown: %d log record(s) left unflushed and uncheckpointed (will replay on next start): %v", unflushed, err))
-			if p.dirtySave {
-				p.trySaveCheckpointsLocked()
-			}
-			return err
-		}
+	if err := p.prepareBatchLocked(ctx); err != nil {
+		p.recordShutdownUnflushedLocked(err)
+		return err
+	}
+	if len(p.batch) == 0 {
+		return nil
 	}
 
-	if p.batchNeedsReenqueue {
-		if err := p.reenqueueBatchLocked(ctx); err != nil {
-			unflushed := len(p.batch)
-			p.unflushedOnShutdown.Add(int64(unflushed))
-			p.warn(fmt.Sprintf("shutdown: %d log record(s) left unflushed and uncheckpointed (will replay on next start): %v", unflushed, err))
-			if p.dirtySave {
-				p.trySaveCheckpointsLocked()
-			}
-			return err
-		}
-		p.batchNeedsReenqueue = false
-		if len(p.batch) == 0 {
-			if p.dirtySave {
-				p.trySaveCheckpointsLocked()
-			}
-			return nil
-		}
-	}
-
-	if err := p.client.Flush(ctx); err != nil {
+	if _, err := p.attemptFlushLocked(ctx); err != nil {
 		p.flushFailures.Add(1)
-		unflushed := len(p.batch)
-		p.unflushedOnShutdown.Add(int64(unflushed))
-		p.warn(fmt.Sprintf("shutdown: %d log record(s) left unflushed and uncheckpointed (will replay on next start): %v", unflushed, err))
-		if p.dirtySave {
-			p.trySaveCheckpointsLocked()
-		}
+		p.recordShutdownUnflushedLocked(err)
 		return err
 	}
 
@@ -468,6 +562,108 @@ func (p *LogPublisher) release() {
 	<-p.opSem
 }
 
+func (p *LogPublisher) stateLocked() LogPublisherState {
+	return LogPublisherState(p.state.Load())
+}
+
+func (p *LogPublisher) needsReenqueueLocked() bool {
+	return len(p.batch) > 0 && p.reenqueueFrom < len(p.batch)
+}
+
+func (p *LogPublisher) hasPendingRetryLocked() bool {
+	return p.clientNeedsReset || p.needsReenqueueLocked() || p.flushRetryNeeded
+}
+
+func (p *LogPublisher) restingStateLocked() LogPublisherState {
+	if p.closed {
+		return LogPublisherStateClosed
+	}
+	if p.hasPendingRetryLocked() {
+		return LogPublisherStateRetrying
+	}
+	if len(p.batch) == 0 && p.dirtySave {
+		return LogPublisherStateDeliveredSavePending
+	}
+	return LogPublisherStateQueued
+}
+
+func (p *LogPublisher) transitionLocked(next LogPublisherState) {
+	current := p.stateLocked()
+	if current == next {
+		return
+	}
+	if !isValidLogPublisherTransition(current, next) {
+		panic(fmt.Sprintf("publish: invalid log publisher state transition: %s -> %s", current, next))
+	}
+	p.state.Store(int32(next))
+}
+
+func (p *LogPublisher) clearRetryFlagsLocked() {
+	p.reenqueueFrom = len(p.batch)
+	p.clientNeedsReset = false
+	p.flushRetryNeeded = false
+}
+
+func (p *LogPublisher) appendEnqueuedRecordLocked(record tail.Record, sdkRecord observe.LogRecord) {
+	p.batch = append(p.batch, pendingLogRecord{
+		tailRecord: record,
+		sdkRecord:  sdkRecord,
+	})
+	p.reenqueueFrom = len(p.batch)
+	p.transitionLocked(p.restingStateLocked())
+}
+
+func (p *LogPublisher) attemptFlushLocked(waitCtx context.Context) (waitCtxErr, err error) {
+	p.transitionLocked(LogPublisherStateFlushing)
+	err = p.client.Flush(waitCtx)
+	waitCtxErr = waitCtx.Err()
+	return waitCtxErr, err
+}
+
+func (p *LogPublisher) recordFlushFailureLocked(kind flushFailureKind) {
+	p.flushRetryNeeded = true
+	if kind == flushFailureTerminal {
+		p.reenqueueFrom = 0
+		if p.resetClient != nil {
+			p.clientNeedsReset = true
+		}
+	}
+	p.transitionLocked(LogPublisherStateRetrying)
+}
+
+func (p *LogPublisher) prepareBatchLocked(ctx context.Context) error {
+	if p.clientNeedsReset {
+		if err := p.tryResetClientLocked(ctx); err != nil {
+			return err
+		}
+	}
+	if p.needsReenqueueLocked() {
+		if err := p.reenqueueBatchLocked(ctx); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (p *LogPublisher) retryCheckpointSaveLocked() {
+	p.trySaveCheckpointsLocked()
+	p.transitionLocked(p.restingStateLocked())
+}
+
+func (p *LogPublisher) recordShutdownUnflushedLocked(err error) {
+	unflushed := len(p.batch)
+	p.unflushedOnShutdown.Add(int64(unflushed))
+	p.warn(fmt.Sprintf("shutdown: %d log record(s) left unflushed and uncheckpointed (will replay on next start): %v", unflushed, err))
+	if p.dirtySave {
+		p.trySaveCheckpointsLocked()
+	}
+}
+
+func (p *LogPublisher) finishShutdownLocked() {
+	p.closed = true
+	p.transitionLocked(LogPublisherStateClosed)
+}
+
 func (p *LogPublisher) enqueueWithBackoffLocked(
 	ctx context.Context,
 	record tail.Record,
@@ -478,6 +674,7 @@ func (p *LogPublisher) enqueueWithBackoffLocked(
 
 	for {
 		if ctxErr := ctx.Err(); ctxErr != nil {
+			p.transitionLocked(p.restingStateLocked())
 			return false, ctxErr
 		}
 
@@ -489,13 +686,16 @@ func (p *LogPublisher) enqueueWithBackoffLocked(
 		if errors.Is(err, observe.ErrInvalidTelemetry) {
 			p.linesDropped.Add(1)
 			p.warn(fmt.Sprintf("source %q dropped invalid log record at offset %d: %v", record.Source, record.Offset, err))
+			p.transitionLocked(p.restingStateLocked())
 			return false, nil
 		}
 
 		if errors.Is(err, observe.ErrClosed) {
+			p.transitionLocked(p.restingStateLocked())
 			return false, observe.ErrClosed
 		}
 
+		p.transitionLocked(LogPublisherStateRetrying)
 		if monitor == nil {
 			monitor = p.newPauseRotationMonitor(&record)
 		}
@@ -505,6 +705,7 @@ func (p *LogPublisher) enqueueWithBackoffLocked(
 		}
 
 		if sleepErr := p.sleep(ctx, backoff); sleepErr != nil {
+			p.transitionLocked(p.restingStateLocked())
 			return false, sleepErr
 		}
 
@@ -515,26 +716,41 @@ func (p *LogPublisher) enqueueWithBackoffLocked(
 }
 
 func (p *LogPublisher) reenqueueBatchLocked(ctx context.Context) error {
-	kept := make([]pendingLogRecord, 0, len(p.batch))
-	for _, item := range p.batch {
+	for p.reenqueueFrom < len(p.batch) {
+		item := p.batch[p.reenqueueFrom]
 		accepted, err := p.enqueueWithBackoffLocked(ctx, item.tailRecord, item.sdkRecord)
 		if err != nil {
-			// Preserve all items in p.batch so Shutdown or a later retry can
-			// account for every unflushed record without losing any.
+			// Leave p.reenqueueFrom at the first record not yet enqueued into
+			// the active client so later retries resume from here without
+			// re-enqueuing already accepted records or losing unflushed items.
 			return err
 		}
 		if accepted {
-			kept = append(kept, item)
+			p.reenqueueFrom++
+			continue
 		}
+		// Record failed SDK validation and was dropped; compact it out of the
+		// pending batch so retries do not double-drop it and Shutdown counts
+		// only valid unflushed records.
+		copy(p.batch[p.reenqueueFrom:], p.batch[p.reenqueueFrom+1:])
+		p.batch[len(p.batch)-1] = pendingLogRecord{}
+		p.batch = p.batch[:len(p.batch)-1]
 	}
-	p.batch = kept
+
+	if len(p.batch) == 0 {
+		p.clearRetryFlagsLocked()
+		if p.dirtySave {
+			p.trySaveCheckpointsLocked()
+		}
+		p.transitionLocked(p.restingStateLocked())
+	}
 	return nil
 }
 
 func (p *LogPublisher) flushBatchWithRetryLocked(ctx context.Context) error {
 	if len(p.batch) == 0 {
 		if p.dirtySave {
-			p.trySaveCheckpointsLocked()
+			p.retryCheckpointSaveLocked()
 		}
 		return nil
 	}
@@ -564,19 +780,17 @@ func (p *LogPublisher) flushBatchWithRetryLocked(ctx context.Context) error {
 			}
 		}
 
-		if p.batchNeedsReenqueue {
+		if p.needsReenqueueLocked() {
 			if err := p.reenqueueBatchLocked(ctx); err != nil {
 				return err
 			}
-			p.batchNeedsReenqueue = false
 			if len(p.batch) == 0 {
 				return nil
 			}
 		}
 
 		flushCtx, cancel := context.WithTimeout(ctx, p.flushTimeout)
-		err := p.client.Flush(flushCtx)
-		flushCtxErr := flushCtx.Err()
+		flushCtxErr, err := p.attemptFlushLocked(flushCtx)
 		cancel()
 
 		if err == nil {
@@ -584,27 +798,21 @@ func (p *LogPublisher) flushBatchWithRetryLocked(ctx context.Context) error {
 			return nil
 		}
 
+		callerErr := ctx.Err()
+		kind := classifyFlushFailure(callerErr, flushCtxErr, err)
+		p.recordFlushFailureLocked(kind)
+
 		// If the caller's context was canceled (e.g. SIGTERM), exit immediately
 		// without advancing any checkpoint so Shutdown can handle the remaining
 		// batch within the shutdown budget.
-		if callerErr := ctx.Err(); callerErr != nil {
-			if !isContextWaitError(callerErr, err) && !isContextWaitError(flushCtxErr, err) {
-				p.batchNeedsReenqueue = true
-				if p.resetClient != nil {
-					p.clientNeedsReset = true
-				}
-			}
+		if callerErr != nil {
 			return callerErr
 		}
 
 		p.flushFailures.Add(1)
-		if isContextWaitError(flushCtxErr, err) {
+		if kind == flushFailureWait {
 			p.warn(fmt.Sprintf("log flush timed out for batch of %d record(s) (checkpoint not advanced; retrying in %s): %v", len(p.batch), backoff, err))
 		} else {
-			p.batchNeedsReenqueue = true
-			if p.resetClient != nil {
-				p.clientNeedsReset = true
-			}
 			p.warn(fmt.Sprintf("log flush failed for batch of %d record(s) (checkpoint not advanced; retrying in %s): %v", len(p.batch), backoff, err))
 			if resetErr := p.tryResetClientLocked(ctx); resetErr != nil && ctx.Err() != nil {
 				return ctx.Err()
@@ -645,7 +853,15 @@ func (p *LogPublisher) tryResetClientLocked(ctx context.Context) error {
 		p.client = newClient
 	}
 	p.clientNeedsReset = false
+	p.reenqueueFrom = 0
 	return nil
+}
+
+func classifyFlushFailure(callerErr, waitCtxErr, err error) flushFailureKind {
+	if isContextWaitError(callerErr, err) || isContextWaitError(waitCtxErr, err) {
+		return flushFailureWait
+	}
+	return flushFailureTerminal
 }
 
 // isContextWaitError reports whether err reflects waitCtx cancellation or
@@ -674,12 +890,12 @@ func (p *LogPublisher) commitFlushedBatchLocked() {
 
 	clear(p.batch)
 	p.batch = p.batch[:0]
-	p.batchNeedsReenqueue = false
-	p.clientNeedsReset = false
+	p.clearRetryFlagsLocked()
 
 	if p.store != nil {
 		p.trySaveCheckpointsLocked()
 	}
+	p.transitionLocked(p.restingStateLocked())
 }
 
 func (p *LogPublisher) trySaveCheckpointsLocked() {
