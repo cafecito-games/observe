@@ -319,7 +319,7 @@ func checkKeysetPaginationUnderPostFiltering(ctx context.Context, api *client.Cl
 	var pageSizes []int
 	seenIDs := make(map[int64]bool)
 
-	var cursor int64
+	var cursor string
 	for pageNum := range 10 {
 		page, err := api.QueryLogs(ctx, client.LogQuery{
 			Project: cfg.ProjectSlug,
@@ -346,8 +346,8 @@ func checkKeysetPaginationUnderPostFiltering(ctx context.Context, api *client.Cl
 		if !page.HasMore {
 			break
 		}
-		if page.NextCursor <= 0 {
-			return fmt.Errorf("page %d reported HasMore=true without positive NextCursor", pageNum)
+		if page.NextCursor == "" {
+			return fmt.Errorf("page %d reported HasMore=true without non-empty NextCursor", pageNum)
 		}
 		cursor = page.NextCursor
 	}

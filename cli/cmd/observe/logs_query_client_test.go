@@ -1,0 +1,86 @@
+// Copyright (c) 2026 Cafecito Games LLC
+// SPDX-License-Identifier: MIT
+
+package main
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+func TestLogsQueryOpaqueAndLegacyCursorContinuation(t *testing.T) {
+	t.Parallel()
+
+	const (
+		opaqueToken  = "eyJ2IjoxLCJ0IjoxNzk2NzQzNTE0MjAyODg4MDAwLCJpZCI6Mn0"
+		legacyCursor = "1796743514202888000"
+	)
+
+	var seenCursors []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, http.MethodGet, r.Method)
+		assert.Equal(t, "/v1/logs", r.URL.Path)
+
+		cursor := r.URL.Query().Get("cursor")
+		seenCursors = append(seenCursors, cursor)
+
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.URL.Query().Get("q") == "legacy" && cursor == "":
+			_, _ = w.Write([]byte(`{"logs":[{"id":2,"timestamp":"2026-12-08T15:25:14.202888Z","project_id":"1","level":"info","severity":9,"body":"legacy-page-1"}],"next_cursor":1796743514202888000,"has_more":true}`))
+		case r.URL.Query().Get("q") == "legacy" && cursor == legacyCursor:
+			_, _ = w.Write([]byte(`{"logs":[{"id":1,"timestamp":"2026-12-08T15:25:13.000000Z","project_id":"1","level":"info","severity":9,"body":"legacy-page-2"}],"has_more":false}`))
+		case cursor == "":
+			_, _ = w.Write([]byte(`{"logs":[{"id":2,"timestamp":"2026-12-08T15:25:14.202888Z","project_id":"1","level":"error","severity":17,"body":"opaque-page-1"}],"next_cursor":"` + opaqueToken + `","has_more":true}`))
+		case cursor == opaqueToken:
+			_, _ = w.Write([]byte(`{"logs":[{"id":1,"timestamp":"2026-12-08T15:25:14.202888Z","project_id":"1","level":"error","severity":17,"body":"opaque-page-2"}],"has_more":false}`))
+		default:
+			w.Header().Set("Content-Type", "application/problem+json")
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte(`{"status":400,"title":"Bad Request","detail":"invalid 'cursor': malformed log cursor"}`))
+		}
+	}))
+	defer srv.Close()
+
+	baseArgs := []string{"--url", srv.URL, "--token", "test-token"}
+
+	// Opaque page 1 -> page 2.
+	code, stdout, stderr := execCLI(t, append(baseArgs, "logs", "query", "--limit", "1", "--json")...)
+	require.Equal(t, exitCodeOK, code, "stderr=%s", stderr)
+	var page1 cliLogPage
+	require.NoError(t, json.Unmarshal([]byte(stdout), &page1))
+	assert.True(t, page1.HasMore)
+	assert.Equal(t, opaqueToken, page1.NextCursor)
+
+	code, stdout, stderr = execCLI(t, append(baseArgs, "logs", "query", "--limit", "1", "--cursor", page1.NextCursor)...)
+	require.Equal(t, exitCodeOK, code, "stderr=%s", stderr)
+	assert.Contains(t, stdout, "opaque-page-2")
+	assert.NotContains(t, stdout, "Next cursor:")
+
+	// Legacy numeric server response -> CLI continuation.
+	code, stdout, stderr = execCLI(t, append(baseArgs, "logs", "query", "--q", "legacy", "--limit", "1")...)
+	require.Equal(t, exitCodeOK, code, "stderr=%s", stderr)
+	assert.Contains(t, stdout, "legacy-page-1")
+	assert.Contains(t, stdout, "Next cursor: "+legacyCursor)
+
+	code, stdout, stderr = execCLI(t, append(baseArgs, "logs", "query", "--q", "legacy", "--limit", "1", "--cursor", legacyCursor, "--json")...)
+	require.Equal(t, exitCodeOK, code, "stderr=%s", stderr)
+	var legacyPage2 cliLogPage
+	require.NoError(t, json.Unmarshal([]byte(stdout), &legacyPage2))
+	assert.False(t, legacyPage2.HasMore)
+	assert.Empty(t, legacyPage2.NextCursor)
+	require.Len(t, legacyPage2.Logs, 1)
+	assert.Equal(t, "legacy-page-2", legacyPage2.Logs[0].Body)
+
+	// Malformed cursor surfaces server 400 error.
+	code, _, stderr = execCLI(t, append(baseArgs, "logs", "query", "--cursor", "bad-token")...)
+	assert.NotEqual(t, exitCodeOK, code)
+	assert.Contains(t, stderr, "cursor")
+
+	assert.Equal(t, []string{"", opaqueToken, "", legacyCursor, "bad-token"}, seenCursors)
+}

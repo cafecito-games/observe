@@ -28,7 +28,8 @@ type logFilterSpec struct {
 	from        time.Time
 	to          time.Time
 	exclusiveTo bool
-	cursor      int64
+	hasCursor   bool
+	cursor      model.LogCursor
 	search      string
 	levels      []string
 	predicates  *logpredicate.CompiledSet
@@ -64,6 +65,20 @@ func (f logFilterSpec) requiresAttributes() bool {
 }
 
 func (s *Store) buildLogFilterFromLogQuery(query model.LogQuery) (logFilterSpec, error) {
+	var (
+		hasCursor bool
+		cursor    model.LogCursor
+	)
+	if query.Cursor != "" {
+		decoded, cursorErr := model.DecodeLogCursor(query.Cursor)
+		if cursorErr != nil {
+			return logFilterSpec{}, cursorErr
+		}
+		if !decoded.Legacy || decoded.TimestampNS > 0 {
+			hasCursor = true
+			cursor = decoded
+		}
+	}
 	compiled, err := logpredicate.CompileLogQuery(query)
 	if err != nil {
 		return logFilterSpec{}, err
@@ -79,7 +94,8 @@ func (s *Store) buildLogFilterFromLogQuery(query model.LogQuery) (logFilterSpec,
 		projectID:  s.resolveProjectID(query.Project),
 		from:       query.From,
 		to:         query.To,
-		cursor:     query.Cursor,
+		hasCursor:  hasCursor,
+		cursor:     cursor,
 		search:     strings.TrimSpace(query.Search),
 		levels:     levels,
 		predicates: compiled,
@@ -225,8 +241,17 @@ func logSelect(filter logFilterSpec, ftsSearch string) sq.SelectBuilder {
 			b = b.Where("l.ts_ns <= ?", filter.to.UTC().UnixNano())
 		}
 	}
-	if filter.cursor > 0 {
-		b = b.Where("l.ts_ns < ?", filter.cursor)
+	if filter.hasCursor {
+		if filter.cursor.Legacy {
+			b = b.Where("l.ts_ns < ?", filter.cursor.TimestampNS)
+		} else {
+			b = b.Where(
+				"l.ts_ns <= ? AND (l.ts_ns < ? OR l.id < ?)",
+				filter.cursor.TimestampNS,
+				filter.cursor.TimestampNS,
+				filter.cursor.ID,
+			)
+		}
 	}
 	if len(filter.levels) > 0 {
 		b = b.Where(sq.Eq{"LOWER(l.level)": filter.levels})

@@ -170,7 +170,7 @@ struct DashboardMetricRegistryTests {
             service: "api",
             body: "boom"
         )
-        let truncated = LogPage(logs: [log], nextCursor: 100, hasMore: true)
+        let truncated = LogPage(logs: [log], nextCursor: "cur-page-2", hasMore: true)
         let complete = LogPage(logs: [log], nextCursor: nil, hasMore: false)
         let statWidget = Fixtures.makeWidget(type: .stat, compare: .previousWindow)
         let meterWidget = Fixtures.makeWidget(type: .meter, of: 10)

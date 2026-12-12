@@ -19,13 +19,17 @@ internal struct LogPageSequence: AsyncSequence, Sendable {
     internal struct AsyncIterator: AsyncIteratorProtocol {
         private let client: ObserveClient
         private var nextQuery: Operations.queryLogs.Input.Query
-        private var lastCursor: Int64?
+        private var seenCursors: Set<String>
         private var isFinished = false
 
         internal init(client: ObserveClient, query: Operations.queryLogs.Input.Query) {
             self.client = client
             self.nextQuery = query
-            self.lastCursor = query.cursor
+            if let initialCursor = Self.nonEmptyCursor(query.cursor) {
+                self.seenCursors = [initialCursor]
+            } else {
+                self.seenCursors = []
+            }
         }
 
         internal mutating func next() async throws -> Components.Schemas.LogPage? {
@@ -41,9 +45,12 @@ internal struct LogPageSequence: AsyncSequence, Sendable {
                 let page = try await client.queryLogs(query: nextQuery)
                 if !page.has_more {
                     isFinished = true
-                } else if let nextCursor = page.next_cursor, nextCursor != lastCursor {
-                    lastCursor = nextCursor
-                    nextQuery.cursor = nextCursor
+                } else if let nextCursor = Self.nonEmptyCursor(page.next_cursor) {
+                    if seenCursors.insert(nextCursor).inserted {
+                        nextQuery.cursor = nextCursor
+                    } else {
+                        isFinished = true
+                    }
                 } else {
                     isFinished = true
                 }
@@ -52,6 +59,13 @@ internal struct LogPageSequence: AsyncSequence, Sendable {
                 isFinished = true
                 throw ObserveError.classify(error)
             }
+        }
+
+        private static func nonEmptyCursor(_ raw: String?) -> String? {
+            guard let raw, !raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                return nil
+            }
+            return raw
         }
     }
 

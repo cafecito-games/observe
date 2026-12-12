@@ -1463,10 +1463,13 @@ func TestOpenAPIContractLiveResponses(t *testing.T) {
 		require.NoError(t, json.Unmarshal(pagedBody, &firstPage))
 		require.Len(t, firstPage.Logs, 1)
 		assert.True(t, firstPage.HasMore)
-		assert.Positive(t, firstPage.NextCursor)
+		assert.NotEmpty(t, firstPage.NextCursor)
 
-		cursorQuery := fmt.Sprintf("%s&limit=1&cursor=%d", logsQuery, firstPage.NextCursor)
+		cursorQuery := fmt.Sprintf("%s&limit=1&cursor=%s", logsQuery, url.QueryEscape(firstPage.NextCursor))
 		assertJSONContract(t, "populated", http.MethodGet, "/v1/logs", populated.queryBaseURL, cursorQuery, populated.queryToken, nil, http.StatusOK)
+
+		legacyCursorQuery := fmt.Sprintf("%s&limit=1&cursor=%d", logsQuery, firstPage.Logs[0].Timestamp.UTC().UnixNano())
+		assertJSONContract(t, "populated-legacy-cursor", http.MethodGet, "/v1/logs", populated.queryBaseURL, legacyCursorQuery, populated.queryToken, nil, http.StatusOK)
 
 		filteredEmptyLogsBody := assertJSONContract(t, "empty-filter", http.MethodGet, "/v1/logs", populated.queryBaseURL, "/v1/logs?project=game-server&attr=env%3Dmissing", populated.queryToken, nil, http.StatusOK)
 		var filteredEmptyPage model.LogPage

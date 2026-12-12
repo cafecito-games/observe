@@ -105,7 +105,7 @@ public enum LogTailQueryEncoder: Sendable {
             items.append(URLQueryItem(name: "limit", value: String(limit)))
         }
         if let cursor = encoded.cursor {
-            items.append(URLQueryItem(name: "cursor", value: String(cursor)))
+            items.append(URLQueryItem(name: "cursor", value: cursor))
         }
     }
 

@@ -244,7 +244,7 @@ extension LogFilterState {
     }
 
     /// Converts this filter state into an Observe Query API ``LogQuery``.
-    public func toLogQuery(limit: Int? = nil, cursor: Int64? = nil) -> LogQuery {
+    public func toLogQuery(limit: Int? = nil, cursor: String? = nil) -> LogQuery {
         var effectivePredicates = predicates
         let hasTracePredicate = effectivePredicates.contains(where: { $0.field == .promoted(.traceID) })
         if let normalizedTraceID = Self.trimmedNonEmpty(traceID), !hasTracePredicate {

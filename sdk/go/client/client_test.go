@@ -147,7 +147,7 @@ func TestClientBearerAuthAndCoreEndpoints(t *testing.T) {
 		assert.False(t, q.Has("attr.subsystem"))
 		assert.False(t, q.Has("attr.url"))
 		assert.Equal(t, "50", q.Get("limit"))
-		assert.Equal(t, "99", q.Get("cursor"))
+		assert.Equal(t, "eyJ2IjoxLCJ0IjoxNzAwMDAwMDAwMDAwMDAwMDAwLCJpZCI6OTl9", q.Get("cursor"))
 
 		_ = json.NewEncoder(w).Encode(client.LogPage{
 			Logs: []client.LogRecord{
@@ -160,7 +160,7 @@ func TestClientBearerAuthAndCoreEndpoints(t *testing.T) {
 					TraceID:   "trace-123",
 				},
 			},
-			NextCursor: 100,
+			NextCursor: "eyJ2IjoxLCJ0IjoxNzAwMDAwMDAwMDAwMDAwMDAwLCJpZCI6MTAwfQ",
 			HasMore:    true,
 		})
 	}))
@@ -344,10 +344,11 @@ func TestClientBearerAuthAndCoreEndpoints(t *testing.T) {
 		TraceID:     "trace-123",
 		Attributes:  map[string]string{"subsystem": "combat", "url": "https://x?a=b"},
 		Limit:       50,
-		Cursor:      99,
+		Cursor:      "eyJ2IjoxLCJ0IjoxNzAwMDAwMDAwMDAwMDAwMDAwLCJpZCI6OTl9",
 	})
 	require.NoError(t, err)
 	assert.True(t, logPage.HasMore)
+	assert.Equal(t, "eyJ2IjoxLCJ0IjoxNzAwMDAwMDAwMDAwMDAwMDAwLCJpZCI6MTAwfQ", logPage.NextCursor)
 	require.Len(t, logPage.Logs, 1)
 	assert.Equal(t, "slow tick detected", logPage.Logs[0].Body)
 
@@ -1261,4 +1262,73 @@ func TestClientIgnoresUnknownAdditiveResponseFields(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "grp-1", bundle.Bundle.Issue.GroupID)
 	assert.Equal(t, "nil pointer dereference", bundle.SuggestedTitle)
+}
+
+func TestLogPageCursorCompatibility(t *testing.T) {
+	t.Parallel()
+
+	t.Run("decodes opaque string, legacy int64, zero, and null cursors", func(t *testing.T) {
+		var opaquePage client.LogPage
+		require.NoError(t, json.Unmarshal([]byte(`{"logs":[],"next_cursor":"eyJ2IjoxLCJ0IjoxNzk2NzQzNTE0MjAyODg4MDAwLCJpZCI6Mn0","has_more":true}`), &opaquePage))
+		assert.Equal(t, "eyJ2IjoxLCJ0IjoxNzk2NzQzNTE0MjAyODg4MDAwLCJpZCI6Mn0", opaquePage.NextCursor)
+		assert.True(t, opaquePage.HasMore)
+
+		var legacyPage client.LogPage
+		require.NoError(t, json.Unmarshal([]byte(`{"logs":[],"next_cursor":1796743514202888000,"has_more":true}`), &legacyPage))
+		assert.Equal(t, "1796743514202888000", legacyPage.NextCursor)
+		assert.True(t, legacyPage.HasMore)
+
+		var zeroPage client.LogPage
+		require.NoError(t, json.Unmarshal([]byte(`{"logs":[],"next_cursor":0,"has_more":false}`), &zeroPage))
+		assert.Empty(t, zeroPage.NextCursor)
+
+		var nullPage client.LogPage
+		require.NoError(t, json.Unmarshal([]byte(`{"logs":[],"next_cursor":null,"has_more":false}`), &nullPage))
+		assert.Empty(t, nullPage.NextCursor)
+	})
+
+	t.Run("rejects negative, fractional, and non-scalar next_cursor", func(t *testing.T) {
+		for _, payload := range []string{
+			`{"logs":[],"next_cursor":-1,"has_more":true}`,
+			`{"logs":[],"next_cursor":12.5,"has_more":true}`,
+			`{"logs":[],"next_cursor":true,"has_more":true}`,
+			`{"logs":[],"next_cursor":{},"has_more":true}`,
+			`{"logs":[],"next_cursor":[],"has_more":true}`,
+		} {
+			var page client.LogPage
+			err := json.Unmarshal([]byte(payload), &page)
+			require.Error(t, err, "payload=%s", payload)
+		}
+	})
+
+	t.Run("paginates against legacy numeric server", func(t *testing.T) {
+		var seenCursors []string
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			cursor := r.URL.Query().Get("cursor")
+			seenCursors = append(seenCursors, cursor)
+			w.Header().Set("Content-Type", "application/json")
+			if cursor == "" {
+				_, _ = w.Write([]byte(`{"logs":[{"id":2,"timestamp":"2026-12-08T15:25:14.202888Z","project_id":"1","level":"error","severity":17,"body":"first"}],"next_cursor":1796743514202888000,"has_more":true}`))
+				return
+			}
+			_, _ = w.Write([]byte(`{"logs":[{"id":1,"timestamp":"2026-12-08T15:25:13.000000Z","project_id":"1","level":"info","severity":9,"body":"second"}],"has_more":false}`))
+		}))
+		defer srv.Close()
+
+		apiClient := client.New(srv.URL, "query-token", client.WithHTTPClient(srv.Client()))
+		ctx := context.Background()
+
+		page1, err := apiClient.QueryLogs(ctx, client.LogQuery{Limit: 1})
+		require.NoError(t, err)
+		assert.True(t, page1.HasMore)
+		assert.Equal(t, "1796743514202888000", page1.NextCursor)
+
+		page2, err := apiClient.QueryLogs(ctx, client.LogQuery{Limit: 1, Cursor: page1.NextCursor})
+		require.NoError(t, err)
+		assert.False(t, page2.HasMore)
+		assert.Empty(t, page2.NextCursor)
+		require.Len(t, page2.Logs, 1)
+		assert.Equal(t, "second", page2.Logs[0].Body)
+		assert.Equal(t, []string{"", "1796743514202888000"}, seenCursors)
+	})
 }

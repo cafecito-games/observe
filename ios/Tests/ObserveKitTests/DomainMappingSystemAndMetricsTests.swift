@@ -188,7 +188,7 @@ struct DomainMappingSystemAndMetricsTests {
             from: MappingTestAssertions.jsonData(SystemMetricsFixtures.logPageJSON)
         )
         #expect(page.hasMore)
-        #expect(page.nextCursor == 987_654_321)
+        #expect(page.nextCursor == "eyJ2IjoxLCJ0IjoxNzk2NzQzNTE0MjAyODg4MDAwLCJpZCI6MTAxfQ")
         #expect(page.logs.count == 3)
         #expect(page.logs[0].recordID == 101)
         #expect(page.logs[0].level == .warn)
@@ -208,9 +208,14 @@ struct DomainMappingSystemAndMetricsTests {
         #expect(emptyPage.logs.isEmpty)
         #expect(emptyPage.nextCursor == nil)
         #expect(!emptyPage.hasMore)
+        let blankCursorPage = try ObserveWireDecoder.decodeLogPage(
+            from: MappingTestAssertions.jsonData(#"{"logs":[],"next_cursor":"   ","has_more":false}"#)
+        )
+        #expect(blankCursorPage.nextCursor == nil)
+        #expect(!blankCursorPage.hasMore)
     }
 
-    @Test("Rejects invalid LogRecord levels, negative severities, and negative cursors")
+    @Test("Rejects invalid LogRecord levels, negative severities, and missing or blank cursors when has_more is true")
     func rejectsInvalidLogs() {
         MappingTestAssertions.expectMappingFailure(type: "LogRecord", field: "level") {
             try ObserveWireDecoder.decodeLogRecord(
@@ -224,7 +229,12 @@ struct DomainMappingSystemAndMetricsTests {
         }
         MappingTestAssertions.expectMappingFailure(type: "LogPage", field: "next_cursor") {
             try ObserveWireDecoder.decodeLogPage(
-                from: MappingTestAssertions.jsonData(#"{"logs":[],"next_cursor":-10,"has_more":false}"#)
+                from: MappingTestAssertions.jsonData(#"{"logs":[],"has_more":true}"#)
+            )
+        }
+        MappingTestAssertions.expectMappingFailure(type: "LogPage", field: "next_cursor") {
+            try ObserveWireDecoder.decodeLogPage(
+                from: MappingTestAssertions.jsonData(#"{"logs":[],"next_cursor":"   ","has_more":true}"#)
             )
         }
     }
@@ -360,7 +370,7 @@ private enum SystemMetricsFixtures {
               "level": "", "severity": 0, "body": "zero value level defaults to info"
             }
           ],
-          "next_cursor": 987654321,
+          "next_cursor": "eyJ2IjoxLCJ0IjoxNzk2NzQzNTE0MjAyODg4MDAwLCJpZCI6MTAxfQ",
           "has_more": true
         }
         """

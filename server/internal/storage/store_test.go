@@ -315,7 +315,7 @@ func TestLogsFTS5PaginationAttributesAndPubSub(t *testing.T) {
 	require.Len(t, page1.Logs, 1)
 	assert.True(t, page1.HasMore)
 	assert.Contains(t, page1.Logs[0].Body, "timeout")
-	assert.NotZero(t, page1.NextCursor)
+	assert.NotEmpty(t, page1.NextCursor)
 
 	// Cursor second page.
 	page2, err := store.QueryLogs(ctx, model.LogQuery{

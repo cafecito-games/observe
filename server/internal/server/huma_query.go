@@ -134,7 +134,7 @@ type queryLogsInput struct {
 	Not         []string                 `query:"not,explode" doc:"Repeated field=value negated filter for promoted dimensions (service, server_id, environment, release, trace_id) or attr.<key> attributes; supports full-value case-sensitive globs (* and ?, escaped via \\*, \\?, \\\\)."`
 	Exists      []string                 `query:"exists,explode" doc:"Repeated field existence filter requiring promoted dimensions (service, server_id, environment, release, trace_id) or attr.<key> attributes to be present and non-empty."`
 	Limit       rawQueryParam[int]       `query:"limit" minimum:"0" doc:"Maximum log records per page (<= 0 defaults to 100, capped at 5000)."`
-	Cursor      rawQueryParam[int64]     `query:"cursor" minimum:"0" doc:"Pagination cursor (next_cursor Unix nanoseconds from a previous response); returns records strictly older than cursor."`
+	Cursor      string                   `query:"cursor" doc:"Opaque keyset pagination cursor (next_cursor from a previous response). Clients must pass it verbatim without parsing. Legacy non-negative integer Unix nanosecond timestamps are also accepted for backward compatibility."`
 }
 
 type queryLogsOutput struct {
@@ -958,7 +958,7 @@ func (s *Server) humaQueryLogs(ctx context.Context, input *queryLogsInput) (*que
 
 	page, err := s.store.QueryLogs(ctx, query)
 	if err != nil {
-		if errors.Is(err, logpredicate.ErrInvalidPredicate) {
+		if errors.Is(err, storage.ErrInvalidQuery) || errors.Is(err, logpredicate.ErrInvalidPredicate) {
 			return nil, huma.Error400BadRequest(err.Error())
 		}
 		return nil, huma.Error500InternalServerError(err.Error())

@@ -135,9 +135,35 @@ extension DomainMapper {
     internal static func mapLogPage(_ dto: Components.Schemas.LogPage) throws -> LogPage {
         LogPage(
             logs: try dto.logs.map(mapLogRecord),
-            nextCursor: try optionalPositiveID(dto.next_cursor, typeName: "LogPage", field: "next_cursor"),
+            nextCursor: try mapOpaqueLogCursor(dto.next_cursor, hasMore: dto.has_more),
             hasMore: dto.has_more
         )
+    }
+
+    private static func mapOpaqueLogCursor(_ rawCursor: String?, hasMore: Bool) throws -> String? {
+        guard let rawCursor else {
+            if hasMore {
+                throw MappingError(
+                    typeName: "LogPage",
+                    field: "next_cursor",
+                    reason: "has_more is true but next_cursor is missing"
+                )
+            }
+            return nil
+        }
+
+        let trimmed = rawCursor.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            if hasMore {
+                throw MappingError(
+                    typeName: "LogPage",
+                    field: "next_cursor",
+                    reason: "has_more is true but next_cursor is empty"
+                )
+            }
+            return nil
+        }
+        return rawCursor
     }
 
     internal static func mapLogFacetValue(_ dto: Components.Schemas.LogFacetValue) throws -> LogFacetValue {

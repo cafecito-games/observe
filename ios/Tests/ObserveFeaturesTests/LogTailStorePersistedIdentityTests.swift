@@ -96,7 +96,7 @@ struct LogTailStorePersistedIdentityTests {
             body: "page-2-day-1"
         )
         let fakeLogs = FakeLogService()
-        fakeLogs.enqueueResponse(.success(LogPage(logs: [pageOneRecord], nextCursor: 1, hasMore: true)))
+        fakeLogs.enqueueResponse(.success(LogPage(logs: [pageOneRecord], nextCursor: "cur-page-2", hasMore: true)))
         fakeLogs.enqueueResponse(.success(LogPage(logs: [pageTwoRecord], nextCursor: nil, hasMore: false)))
         let tailChannel = fakeLogs.enqueueTailChannel()
         let store = LogTailStore(
@@ -145,7 +145,9 @@ struct LogTailStorePersistedIdentityTests {
         )
 
         let fakeLogs = FakeLogService()
-        fakeLogs.enqueueResponse(.success(LogPage(logs: [original, samePageCopy], nextCursor: 7, hasMore: true)))
+        fakeLogs.enqueueResponse(
+            .success(LogPage(logs: [original, samePageCopy], nextCursor: "cur-page-2", hasMore: true))
+        )
         fakeLogs.enqueueResponse(.success(LogPage(logs: [pageTwoCopy], nextCursor: nil, hasMore: false)))
         let tailChannel = fakeLogs.enqueueTailChannel()
         let store = LogTailStore(logService: fakeLogs, maxBufferCount: 10, now: { timestamp.addingTimeInterval(30) })

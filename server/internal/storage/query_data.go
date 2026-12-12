@@ -232,13 +232,24 @@ func (s *Store) QueryLogs(ctx context.Context, query model.LogQuery) (*model.Log
 		return nil, err
 	}
 
-	days, err := s.partitionDaysInRange(query.From, query.To)
-	if err != nil {
-		return nil, err
+	effectiveTo := query.To
+	if filter.hasCursor {
+		cursorTime := time.Unix(0, filter.cursor.TimestampNS).UTC()
+		if effectiveTo.IsZero() || cursorTime.Before(effectiveTo) {
+			effectiveTo = cursorTime
+		}
 	}
 
 	page := &model.LogPage{
 		Logs: []model.LogRecord{},
+	}
+	if !query.From.IsZero() && !effectiveTo.IsZero() && effectiveTo.Before(query.From.UTC()) {
+		return page, nil
+	}
+
+	days, err := s.partitionDaysInRange(query.From, effectiveTo)
+	if err != nil {
+		return nil, err
 	}
 	if len(days) == 0 {
 		return page, nil
@@ -268,7 +279,16 @@ func (s *Store) QueryLogs(ctx context.Context, query model.LogQuery) (*model.Log
 	if len(collected) > limit {
 		page.HasMore = true
 		collected = collected[:limit]
-		page.NextCursor = collected[len(collected)-1].Timestamp.UTC().UnixNano()
+		last := collected[len(collected)-1]
+		nextCursor, encodeErr := model.EncodeLogCursor(model.LogCursor{
+			Version:     model.LogCursorVersionCurrent,
+			TimestampNS: last.Timestamp.UTC().UnixNano(),
+			ID:          last.ID,
+		})
+		if encodeErr != nil {
+			return nil, fmt.Errorf("encode log cursor: %w", encodeErr)
+		}
+		page.NextCursor = nextCursor
 	}
 	page.Logs = collected
 	return page, nil

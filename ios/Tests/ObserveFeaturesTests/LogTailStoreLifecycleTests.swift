@@ -23,7 +23,7 @@ struct LogTailStoreLifecycleTests {
     func resumesQuietTailAfterForegroundWithoutResettingSession() async throws {
         let initial = [LogTailTestSupport.makeRecord(id: 1, offsetSeconds: 10, body: "initial-row")]
         let fakeLogs = FakeLogService(
-            response: .success(LogPage(logs: initial, nextCursor: 1, hasMore: true))
+            response: .success(LogPage(logs: initial, nextCursor: "cur-page-2", hasMore: true))
         )
         let initialChannel = fakeLogs.enqueueTailChannel()
         let foregroundChannel = fakeLogs.enqueueTailChannel()

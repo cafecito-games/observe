@@ -326,13 +326,13 @@ func TestEvaluatorLogRateNewIssueAbsenceAndRestart(t *testing.T) {
 			}, nil
 		},
 		logResult: func(query model.LogQuery) (*model.LogPage, error) {
-			if query.Cursor == 0 {
+			if query.Cursor == "" {
 				firstBatch := min(logCount, 10)
 				logs := make([]model.LogRecord, firstBatch)
 				hasMore := logCount > firstBatch
-				nextCursor := int64(0)
+				nextCursor := ""
 				if hasMore {
-					nextCursor = 10
+					nextCursor = "page-2"
 				}
 				return &model.LogPage{Logs: logs, HasMore: hasMore, NextCursor: nextCursor}, nil
 			}

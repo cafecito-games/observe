@@ -21,7 +21,7 @@ public struct LogCanonicalQueryParameters: Sendable, Hashable {
     public let negated: [String]
     public let exists: [String]
     public let limit: Int?
-    public let cursor: Int64?
+    public let cursor: String?
 
     public init(
         project: String? = nil,
@@ -38,7 +38,7 @@ public struct LogCanonicalQueryParameters: Sendable, Hashable {
         negated: [String] = [],
         exists: [String] = [],
         limit: Int? = nil,
-        cursor: Int64? = nil
+        cursor: String? = nil
     ) {
         self.project = project
         self.from = from
@@ -75,6 +75,12 @@ public enum LogQueryEncoder: Sendable {
             throw ObserveError.badRequest(
                 statusCode: 400,
                 message: validationError.localizedDescription
+            )
+        }
+        if let cursor = query.cursor, cursor.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            throw ObserveError.badRequest(
+                statusCode: 400,
+                message: "Pagination cursor must not be empty when provided."
             )
         }
         return encode(
@@ -140,7 +146,7 @@ public enum LogQueryEncoder: Sendable {
             negated: encodedPredicates.negated,
             exists: encodedPredicates.exists,
             limit: query.limit.flatMap { $0 > 0 ? $0 : nil },
-            cursor: query.cursor.flatMap { $0 > 0 ? $0 : nil }
+            cursor: nonEmptyCursor(query.cursor)
         )
     }
 
@@ -289,5 +295,12 @@ public enum LogQueryEncoder: Sendable {
             return nil
         }
         return trimmed
+    }
+
+    private static func nonEmptyCursor(_ raw: String?) -> String? {
+        guard let raw, !raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            return nil
+        }
+        return raw
     }
 }

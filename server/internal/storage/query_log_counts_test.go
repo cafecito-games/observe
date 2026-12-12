@@ -26,7 +26,7 @@ func exhaustiveQueryLogs(t *testing.T, store *Store, query model.LogQuery) []mod
 	t.Helper()
 	ctx := context.Background()
 	query.Limit = 500
-	query.Cursor = 0
+	query.Cursor = ""
 
 	var all []model.LogRecord
 	for {
@@ -36,7 +36,7 @@ func exhaustiveQueryLogs(t *testing.T, store *Store, query model.LogQuery) []mod
 		if !page.HasMore {
 			break
 		}
-		require.NotZero(t, page.NextCursor)
+		require.NotEmpty(t, page.NextCursor)
 		require.NotEqual(t, query.Cursor, page.NextCursor)
 		query.Cursor = page.NextCursor
 	}
@@ -1436,7 +1436,12 @@ func TestQueryLogsOrderingAndPaginationRegression(t *testing.T) {
 	assert.True(t, page1.HasMore)
 	assert.Equal(t, "msg-8 db-shard:02", page1.Logs[0].Body)
 	assert.Equal(t, "msg-6 db-shard:02", page1.Logs[1].Body)
-	assert.Equal(t, base.Add(6*time.Second).UnixNano(), page1.NextCursor)
+	decodedCursor, err := model.DecodeLogCursor(page1.NextCursor)
+	require.NoError(t, err)
+	assert.False(t, decodedCursor.Legacy)
+	assert.Equal(t, model.LogCursorVersionCurrent, decodedCursor.Version)
+	assert.Equal(t, base.Add(6*time.Second).UnixNano(), decodedCursor.TimestampNS)
+	assert.Equal(t, page1.Logs[1].ID, decodedCursor.ID)
 
 	page2, err := store.QueryLogs(ctx, model.LogQuery{
 		Project:    "game-server",

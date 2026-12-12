@@ -713,7 +713,7 @@ logs:
 
 	requireEventually(t, ctx, 20*time.Second, "initial JSON logs", func() error {
 		from, to := window()
-		records, err := queryAllLogs(ctx, ts.client, client.LogQuery{
+		records, err := queryAllLogs(ctx, ts, model.LogQuery{
 			Project: testProjectSlug,
 			Service: "app-svc",
 			From:    from,
@@ -741,7 +741,7 @@ logs:
 	wantRotated := []string{line1, line2, line3, beforeRotate, afterRotate1, afterRotate2}
 	requireEventually(t, ctx, 20*time.Second, "rotated logs", func() error {
 		from, to := window()
-		records, err := queryAllLogs(ctx, ts.client, client.LogQuery{
+		records, err := queryAllLogs(ctx, ts, model.LogQuery{
 			Project: testProjectSlug,
 			Service: "app-svc",
 			From:    from,
@@ -763,10 +763,10 @@ logs:
 	appendFile(t, appLogPath, afterTruncate+"\n")
 
 	wantAllApp := append(wantRotated, afterTruncate)
-	var finalAppLogs []client.LogRecord
+	var finalAppLogs []model.LogRecord
 	requireEventually(t, ctx, 20*time.Second, "truncated log", func() error {
 		from, to := window()
-		records, err := queryAllLogs(ctx, ts.client, client.LogQuery{
+		records, err := queryAllLogs(ctx, ts, model.LogQuery{
 			Project: testProjectSlug,
 			Service: "app-svc",
 			From:    from,
@@ -811,10 +811,10 @@ logs:
 		"",
 	}, "\n"))
 
-	var mlLogs []client.LogRecord
+	var mlLogs []model.LogRecord
 	requireEventually(t, ctx, 20*time.Second, "multiline logs", func() error {
 		from, to := window()
-		records, err := queryAllLogs(ctx, ts.client, client.LogQuery{
+		records, err := queryAllLogs(ctx, ts, model.LogQuery{
 			Project: testProjectSlug,
 			Service: "multiline-svc",
 			From:    from,
@@ -900,7 +900,7 @@ logs:
 
 	requireEventually(t, ctx, 20*time.Second, "sigterm phase 1 logs", func() error {
 		from, to := window()
-		records, err := queryAllLogs(ctx, ts.client, client.LogQuery{
+		records, err := queryAllLogs(ctx, ts, model.LogQuery{
 			Project: testProjectSlug,
 			Service: "sigterm-svc",
 			From:    from,
@@ -929,10 +929,10 @@ logs:
 	scout2 := startScout(t, binaryPath, cfgPath, "HOST_PROC="+proc.dir)
 	allExpected := append(phase1Lines, phase2Lines...)
 
-	var finalRecords []client.LogRecord
+	var finalRecords []model.LogRecord
 	requireEventually(t, ctx, 20*time.Second, "sigterm phase 2 logs", func() error {
 		from, to := window()
-		records, err := queryAllLogs(ctx, ts.client, client.LogQuery{
+		records, err := queryAllLogs(ctx, ts, model.LogQuery{
 			Project: testProjectSlug,
 			Service: "sigterm-svc",
 			From:    from,
@@ -958,7 +958,7 @@ logs:
 
 	// Re-query after clean shutdown to ensure no extra duplicates arrived.
 	from, to := window()
-	finalRecords, err := queryAllLogs(ctx, ts.client, client.LogQuery{
+	finalRecords, err := queryAllLogs(ctx, ts, model.LogQuery{
 		Project: testProjectSlug,
 		Service: "sigterm-svc",
 		From:    from,
@@ -1031,7 +1031,7 @@ logs:
 
 	requireEventually(t, ctx, 20*time.Second, "sigkill phase 1 checkpointed", func() error {
 		from, to := window()
-		records, err := queryAllLogs(ctx, ts.client, client.LogQuery{
+		records, err := queryAllLogs(ctx, ts, model.LogQuery{
 			Project: testProjectSlug,
 			Service: "sigkill-svc",
 			From:    from,
@@ -1073,7 +1073,7 @@ logs:
 	scout2 := startScout(t, binaryPath, cfgPath, "HOST_PROC="+proc.dir)
 	requireEventually(t, ctx, 20*time.Second, "sigkill recovery logs", func() error {
 		from, to := window()
-		records, err := queryAllLogs(ctx, ts.client, client.LogQuery{
+		records, err := queryAllLogs(ctx, ts, model.LogQuery{
 			Project: testProjectSlug,
 			Service: "sigkill-svc",
 			From:    from,
@@ -1097,7 +1097,7 @@ logs:
 	scout2.stopSIGTERM(t)
 
 	from, to := window()
-	finalRecords, err := queryAllLogs(ctx, ts.client, client.LogQuery{
+	finalRecords, err := queryAllLogs(ctx, ts, model.LogQuery{
 		Project: testProjectSlug,
 		Service: "sigkill-svc",
 		From:    from,
@@ -1453,7 +1453,7 @@ logs:
 
 	requireEventually(t, ctx, 25*time.Second, "outage recovery logs", func() error {
 		from, to := window()
-		records, err := queryAllLogs(ctx, ts.client, client.LogQuery{
+		records, err := queryAllLogs(ctx, ts, model.LogQuery{
 			Project: testProjectSlug,
 			Service: "outage-svc",
 			From:    from,

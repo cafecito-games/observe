@@ -46,8 +46,8 @@ struct ObserveClientPaginationTests {
             #expect(path.contains("limit=2"))
         }
         #expect(!recordedPaths[0].contains("cursor="))
-        #expect(recordedPaths[1].contains("cursor=2000"))
-        #expect(recordedPaths[2].contains("cursor=1000"))
+        #expect(recordedPaths[1].contains("cursor=cur-page-2"))
+        #expect(recordedPaths[2].contains("cursor=cur-page-3"))
 
         var streamedBodies: [String] = []
         for try await record in client.logRecords(query: query) {
@@ -82,7 +82,7 @@ struct ObserveClientPaginationTests {
     func cancellingMidPaginationStopsFetching() async {
         let page2Started = AsyncSignal()
         let transport = StubClientTransport { request, _, _ in
-            if request.path?.contains("cursor=2000") == true {
+            if request.path?.contains("cursor=cur-page-2") == true {
                 await page2Started.signal()
                 try await Task.sleep(for: .seconds(60))
             }
@@ -121,7 +121,7 @@ struct ObserveClientPaginationTests {
     @Test("Log pagination terminates iterator cleanly after a mid-stream error")
     func logPaginationTerminatesAfterError() async {
         let transport = StubClientTransport { request, _, _ in
-            if request.path?.contains("cursor=2000") == true {
+            if request.path?.contains("cursor=cur-page-2") == true {
                 return jsonResponse(status: 401, json: #"{"error":"token revoked"}"#)
             }
             return jsonResponse(status: 200, json: Self.page1JSON)
@@ -188,9 +188,9 @@ struct ObserveClientPaginationTests {
             switch cursor {
             case nil:
                 return jsonResponse(status: 200, json: Self.page1JSON)
-            case "2000":
+            case "cur-page-2":
                 return jsonResponse(status: 200, json: Self.page2EmptyJSON)
-            case "1000":
+            case "cur-page-3":
                 return jsonResponse(status: 200, json: Self.page3JSON)
             default:
                 Issue.record("Unexpected cursor \(cursor ?? "nil")")
@@ -219,7 +219,7 @@ struct ObserveClientPaginationTests {
               "body": "page-1-b"
             }
           ],
-          "next_cursor": 2000,
+          "next_cursor": "cur-page-2",
           "has_more": true
         }
         """
@@ -227,7 +227,7 @@ struct ObserveClientPaginationTests {
     private static let page2EmptyJSON = """
         {
           "logs": [],
-          "next_cursor": 1000,
+          "next_cursor": "cur-page-3",
           "has_more": true
         }
         """
@@ -259,7 +259,7 @@ struct ObserveClientPaginationTests {
               "body": "stuck"
             }
           ],
-          "next_cursor": 500,
+          "next_cursor": "cur-stuck",
           "has_more": true
         }
         """
