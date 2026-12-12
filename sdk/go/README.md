@@ -298,10 +298,126 @@ log.Printf("enqueued=%d sent=%d retried=%d queue_full=%d failed=%d",
 - `Flush` establishes a sequence watermark and waits until every record accepted before the call is
   delivered or permanently failed, returning the failures covering that range. A context timeout
   returns the context's error and deletes no pending work; a later `Flush` can continue waiting.
+- `FlushWithResult` evaluates a defined half-open sequence range `(AfterSequence, Watermark]` and
+  returns a `FlushResult` with `Delivered`, `Failed`, and `Pending` counts alongside a classified
+  error. See [Range-scoped flush outcomes and recovery](#range-scoped-flush-outcomes-and-recovery)
+  below.
 - `Shutdown` stops accepting telemetry, flushes what was accepted, and terminates the worker. It is
   safe to call concurrently and repeatedly. If its context expires it returns the context's error
   without discarding work or reporting completion, and a later `Shutdown` can finish the job.
 - Producer calls after `Shutdown` return `ErrClosed`.
+
+### Range-scoped flush outcomes and recovery
+
+Each record accepted into the delivery queue receives a monotonically increasing 1-based sequence
+number (`Client.Sequence()` returns the highest accepted sequence so far). `FlushWithResult`
+evaluates the half-open sequence interval `(AfterSequence, Watermark]`:
+
+- **Range boundaries:** Passing `FlushOptions{}` covers `(0, currentWatermark]` (every record
+  accepted before the call). Passing `AfterSequence` from a prior `FlushResult.Watermark` or
+  `Client.Sequence()` covers only records accepted after that point, so older historical failures
+  outside the range do not poison subsequent flushes. Passing a prior `FlushResult.Watermark` in
+  `FlushOptions.Watermark` fixes the upper bound so a caller can resume waiting on the exact same
+  range after `ErrFlushIncomplete` even while concurrent producers enqueue later records. When
+  `AfterSequence == Watermark`, the range is empty and `FlushWithResult` returns immediately with
+  zero counts and a `nil` error. Passing an `AfterSequence` or `Watermark` past the client's
+  current sequence (or a non-zero `Watermark < AfterSequence`) fails closed with
+  `ErrInvalidFlushRange`.
+- **Concurrent callers and watermark-spanning batches:** `FlushWithResult` does not mutate any
+  shared client cursor. Concurrent callers observe the objective delivery outcomes of their own
+  `(AfterSequence, Watermark]` ranges independently without consuming or erasing each other's
+  failures. When a single delivered or failed batch spans `AfterSequence` or `Watermark`, only the
+  records falling inside `(AfterSequence, Watermark]` are counted.
+- **Error classification and timeouts:**
+  - `err == nil` guarantees every record in `(AfterSequence, Watermark]` was confirmed delivered
+    (`Pending == 0`, `Failed == 0`, `!HistoryTruncated`).
+  - `errors.Is(err, observe.ErrFlushIncomplete)` is true if and only if the caller's context
+    expired or was canceled while `result.Pending > 0` (the error also wraps `ctx.Err()`).
+    Pending records are kept in the queue; callers should keep waiting on the same
+    `(AfterSequence, Watermark]` range rather than re-enqueuing.
+  - `errors.Is(err, observe.ErrDeliveryFailed)` is true when one or more records in the range
+    permanently failed delivery (`result.Failed > 0`) or bounded failure history eviction reached
+    into the range (`result.HistoryTruncated`, which also wraps `observe.ErrFailureHistoryTruncated`).
+    Always distinguish caller wait expiry from an exhausted HTTP attempt under `RequestTimeout`
+    using `ErrFlushIncomplete` vs `ErrDeliveryFailed` (never bare `errors.Is(err, context.DeadlineExceeded)`).
+  - If earlier records in the range permanently failed before the caller's context expired while
+    later records remained pending, `err` wraps both `ErrFlushIncomplete` and `ErrDeliveryFailed`,
+    and `FlushResult` reports `Delivered`, `Failed`, and `Pending` at return time (`Delivered +
+    Failed + Pending == Total()` unless the range splits a mixed evicted failure window, in which
+    case `HistoryTruncated` is true and records in the split evicted slice are excluded from
+    `Delivered` and `Failed` while `Pending` remains exact). Keep waiting on the same range until
+    `Pending == 0` before re-enqueuing.
+- **Recovery and bounded failure history:** After a permanent delivery failure, advance your cursor
+  to `result.Watermark`, re-enqueue the failed batch on the same `Client`, and call
+  `FlushWithResult(ctx, observe.FlushOptions{AfterSequence: cursor})`. A `nil` error confirms every
+  record in the retry range was delivered, even if earlier failures overflowed the client's bounded
+  retained failure buffer (`256` batches).
+
+```go
+cursor := client.Sequence()
+batch := []observe.LogRecord{
+	{Level: observe.LogInfo, Body: "checkpointed line 1"},
+	{Level: observe.LogInfo, Body: "checkpointed line 2"},
+}
+
+enqueue := func() error {
+	for _, record := range batch {
+		if err := client.Log(ctx, record); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+if err := enqueue(); err != nil {
+	return err
+}
+
+var waitWatermark uint64
+for {
+	flushCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	result, err := client.FlushWithResult(flushCtx, observe.FlushOptions{
+		AfterSequence: cursor,
+		Watermark:     waitWatermark,
+	})
+	cancel()
+
+	switch {
+	case err == nil:
+		// All records in (cursor, result.Watermark] were confirmed delivered.
+		// Safe to advance any external checkpoint and move the cursor forward.
+		cursor = result.Watermark
+		waitWatermark = 0
+		return nil
+
+	case errors.Is(err, observe.ErrFlushIncomplete):
+		// Caller stopped waiting while result.Pending records are still queued
+		// or in flight. Keep waiting on the exact same range until Pending
+		// reaches 0 before re-enqueuing, even if earlier records in the range
+		// already failed.
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		waitWatermark = result.Watermark
+
+	case errors.Is(err, observe.ErrDeliveryFailed):
+		// Every record in (cursor, result.Watermark] is now terminal (Pending == 0),
+		// and delivery permanently failed for part or all of the range (or history
+		// was truncated). Move past the failed range, re-enqueue, and retry.
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		cursor = result.Watermark
+		waitWatermark = 0
+		if err := enqueue(); err != nil {
+			return err
+		}
+
+	default:
+		return err
+	}
+}
+```
 
 ### Sentinel errors
 
@@ -317,6 +433,10 @@ Classify every error with `errors.Is`:
 | `ErrInvalidTraceparent` | `ExtractHTTP` rejected the inbound header; the context is unchanged. |
 | `ErrSpanEnded` | A span was ended twice with different statuses, or mutated after ending. |
 | `ErrOpenSpans` | A root span was ended while a child was still open. The root stays open. |
+| `ErrFlushIncomplete` | `FlushWithResult` stopped waiting because the caller's context expired or was canceled while `Pending > 0`. Wraps `ctx.Err()`. |
+| `ErrDeliveryFailed` | `FlushWithResult` observed permanent delivery failures (`Failed > 0`) or truncated failure history in the covered range. |
+| `ErrFailureHistoryTruncated` | Bounded failure history eviction reached into the range covered by `FlushWithResult` (returned together with `ErrDeliveryFailed`). |
+| `ErrInvalidFlushRange` | `FlushWithResult` was given an `AfterSequence` or `Watermark` outside the client's accepted sequence range, or a non-zero `Watermark < AfterSequence`. |
 
 ## Delivery, retry, and duplicates
 

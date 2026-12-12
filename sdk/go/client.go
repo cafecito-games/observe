@@ -68,16 +68,19 @@ type Client struct {
 
 	counters counters
 
-	mu           sync.Mutex
-	pending      []queuedRecord
-	inFlight     int
-	nextSequence uint64
-	completed    uint64
-	failures     []failureRange
-	droppedFails uint64
-	closing      bool
-	flushPending bool
-	progress     chan struct{}
+	mu                    sync.Mutex
+	pending               []queuedRecord
+	inFlight              int
+	nextSequence          uint64
+	completed             uint64
+	failures              []failureRange
+	droppedFails          uint64
+	evictedFailureLowest  uint64
+	evictedFailureHighest uint64
+	evictedFailedRecords  uint64
+	closing               bool
+	flushPending          bool
+	progress              chan struct{}
 
 	wake         chan struct{}
 	stop         chan struct{}
@@ -324,6 +327,16 @@ func (c *Client) markTerminal(size int, lowest, highest uint64, failure error) {
 	}
 	if failure != nil {
 		if len(c.failures) >= retainedFailures {
+			evicted := c.failures[0]
+			if c.evictedFailureLowest == 0 || (evicted.lowest > 0 && evicted.lowest < c.evictedFailureLowest) {
+				c.evictedFailureLowest = evicted.lowest
+			}
+			if evicted.highest > c.evictedFailureHighest {
+				c.evictedFailureHighest = evicted.highest
+			}
+			if evicted.highest >= evicted.lowest {
+				c.evictedFailedRecords += evicted.highest - evicted.lowest + 1
+			}
 			c.failures = append(c.failures[:0], c.failures[1:]...)
 			c.droppedFails++
 		}
@@ -358,6 +371,10 @@ func (c *Client) reportError(err error) {
 //
 // A context timeout or cancellation returns the context's error and deletes no
 // pending work; a later Flush may continue waiting for the same records.
+//
+// Callers that need per-range delivery counts, unambiguous classification
+// between caller wait expiry and permanent delivery failure, or recovery
+// detection after a historical failure should use FlushWithResult.
 func (c *Client) Flush(ctx context.Context) error {
 	if c.isNoop() {
 		return nil

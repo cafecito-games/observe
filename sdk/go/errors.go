@@ -9,8 +9,8 @@ import (
 )
 
 // The sentinel errors the SDK returns. Every error from a producer call,
-// Flush, Shutdown, or a tracing helper can be classified with errors.Is
-// against one of these.
+// Flush, FlushWithResult, Shutdown, or a tracing helper can be classified with
+// errors.Is against one of these.
 var (
 	// ErrQueueFull is returned when the delivery queue is at capacity. The
 	// record was not accepted and nothing already queued was evicted.
@@ -43,6 +43,30 @@ var (
 	// ErrOpenSpans is returned when a root span is ended while one or more of
 	// its children are still open. The root stays open.
 	ErrOpenSpans = errors.New("observe: root span still has open child spans")
+
+	// ErrFlushIncomplete is returned by FlushWithResult when the caller's
+	// context is canceled or its deadline expires while one or more records in
+	// the covered range are still queued or in flight (FlushResult.Pending > 0).
+	// The returned error also wraps the caller's context error. Pending records
+	// are not discarded; a later flush can continue waiting for them.
+	ErrFlushIncomplete = errors.New("observe: flush incomplete")
+
+	// ErrDeliveryFailed is returned by FlushWithResult when one or more records
+	// in the covered range permanently failed delivery (FlushResult.Failed > 0),
+	// or when bounded failure history eviction reached into the covered range
+	// (FlushResult.HistoryTruncated is true).
+	ErrDeliveryFailed = errors.New("observe: delivery failed")
+
+	// ErrFailureHistoryTruncated is returned by FlushWithResult together with
+	// ErrDeliveryFailed when bounded failure history eviction reached into the
+	// covered range (FlushResult.HistoryTruncated is true), so evicted batch
+	// error details are no longer retained.
+	ErrFailureHistoryTruncated = errors.New("observe: failure history truncated")
+
+	// ErrInvalidFlushRange is returned by FlushWithResult when FlushOptions
+	// specifies an AfterSequence or Watermark outside the client's accepted
+	// sequence range, or a non-zero Watermark smaller than AfterSequence.
+	ErrInvalidFlushRange = errors.New("observe: invalid flush range")
 )
 
 // invalidTelemetry builds an ErrInvalidTelemetry-wrapping error.
