@@ -29,7 +29,7 @@ Run from the repository root on macOS (Xcode 16+ / Swift 6+, Task, SwiftLint, Xc
 - `task ios:match:readonly` — syncs the App Store certificate and provisioning profile read-only via Infisical.
 - `task ios:match:refresh` — force-regenerates the App Store provisioning profile (`readonly:false force:true`) after an App ID capability change.
 - `task ios:testflight` — builds a signed Release `.ipa` and uploads **Observe GuardTower** (`games.cafecito.platform.observe`) to **internal TestFlight** via Infisical.
-- `task ios:fixtures` — starts a live `observe serve`, seeds known telemetry, and captures populated and empty JSON contract fixtures into `ios/Sources/ObserveTestKit/Fixtures/`.
+- `task ios:fixtures` — **Linux or macOS (Go 1.26+, no Xcode required)**: starts a live `observe-server`, seeds known telemetry, and captures populated, deterministic cross-midnight (`logs_midnight*.json`), and empty JSON contract fixtures into `ios/Sources/ObserveTestKit/Fixtures/`. To refresh only the deterministic UTC-midnight fixtures without touching existing populated fixtures, run `go run -trimpath ./internal/tools/captureiosfixtures --only-midnight --out ../ios/Sources/ObserveTestKit/Fixtures` from `server/`. Drift against the live server is checked by `go test ./internal/tools/captureiosfixtures/...` (`task server:test:race`).
 
 All `xcodebuild` commands and Fastlane archive/IPA outputs write to `ios/.build/` (`ios/.build/DerivedData` and `ios/.build/fastlane`, both gitignored) instead of `~/Library/Developer/Xcode/DerivedData`, keeping worktrees self-contained.
 

@@ -66,6 +66,10 @@ func TestScoutEndToEnd(t *testing.T) {
 	t.Run("outage_recovery", func(t *testing.T) {
 		testOutageRecovery(t, binaryPath)
 	})
+
+	t.Run("ambiguous_recovery_and_restart", func(t *testing.T) {
+		testAmbiguousRecoveryAndRestart(t, binaryPath)
+	})
 }
 
 func testDefaultCollectorsAndBudget(t *testing.T, binaryPath string) {
