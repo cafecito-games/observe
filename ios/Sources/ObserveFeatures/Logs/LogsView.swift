@@ -36,6 +36,7 @@ public struct LogsView: View {
 
             LogFilterBarView(
                 store: store,
+                system: context.services.system,
                 serverURL: context.activeServer.baseURL,
                 onReenroll: { error in context.handleReenrollmentRequired(for: error) },
                 onRecalledSavedFilter: {

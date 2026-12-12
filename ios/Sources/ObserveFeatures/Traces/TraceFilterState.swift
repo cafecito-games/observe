@@ -8,10 +8,11 @@ import ObserveKit
 ///
 /// Pagination cursor is intentionally excluded because it is transient execution state owned by
 /// ``TracesListStore``. All network queries for `GET /v1/traces` and `GET /v1/traces/facets` are
-/// derived exclusively from this snapshot via ``toSummaryQuery(project:limit:cursor:)`` and
-/// ``toFacetQuery(project:fieldLimit:valueLimit:)``.
+/// derived exclusively from this snapshot via ``toSummaryQuery(limit:cursor:)`` and
+/// ``toFacetQuery(fieldLimit:valueLimit:)``.
 public struct TraceFilterState: Sendable, Hashable {
     public var timeRange: TimeRange
+    public var project: String?
     public var queryText: String
     public var errorsOnly: Bool
     public var minimumDurationMilliseconds: Double?
@@ -25,6 +26,7 @@ public struct TraceFilterState: Sendable, Hashable {
 
     public init(
         timeRange: TimeRange = .last1Hour,
+        project: String? = nil,
         queryText: String = "",
         errorsOnly: Bool = false,
         minimumDurationMilliseconds: Double? = nil,
@@ -37,6 +39,7 @@ public struct TraceFilterState: Sendable, Hashable {
         tags: [TraceTagPredicate] = []
     ) {
         self.timeRange = timeRange
+        self.project = Self.optionalTrimmed(project)
         self.queryText = queryText
         self.errorsOnly = errorsOnly
         self.minimumDurationMilliseconds = minimumDurationMilliseconds
@@ -61,7 +64,8 @@ public struct TraceFilterState: Sendable, Hashable {
 
     /// Whether any chip or sheet filter other than search text and ``timeRange`` is active.
     public var hasActiveNonSearchFilters: Bool {
-        errorsOnly
+        project != nil
+            || errorsOnly
             || minimumDurationMilliseconds != nil
             || maximumDurationMilliseconds != nil
             || !services.isEmpty
@@ -83,7 +87,7 @@ public struct TraceFilterState: Sendable, Hashable {
 
     /// Total active filter clauses excluding search text and global time range.
     public var activeNonSearchFilterCount: Int {
-        var count = 0
+        var count = project == nil ? 0 : 1
         if errorsOnly { count += 1 }
         if minimumDurationMilliseconds != nil || maximumDurationMilliseconds != nil { count += 1 }
         count += services.count
@@ -98,6 +102,7 @@ public struct TraceFilterState: Sendable, Hashable {
     public func normalized() -> TraceFilterState {
         TraceFilterState(
             timeRange: timeRange,
+            project: project,
             queryText: queryText.trimmingCharacters(in: .whitespacesAndNewlines),
             errorsOnly: errorsOnly,
             minimumDurationMilliseconds: minimumDurationMilliseconds,
@@ -141,10 +146,10 @@ public struct TraceFilterState: Sendable, Hashable {
     }
 
     /// Converts this snapshot into the canonical ObserveKit ``TraceSummaryFilter``.
-    public func toSummaryFilter(project: String? = nil) -> TraceSummaryFilter {
+    public func toSummaryFilter() -> TraceSummaryFilter {
         let canonical = normalized()
         return TraceSummaryFilter(
-            project: project,
+            project: canonical.project,
             timeRange: canonical.timeRange,
             queryText: canonical.trimmedQueryText,
             services: canonical.services,
@@ -161,12 +166,11 @@ public struct TraceFilterState: Sendable, Hashable {
 
     /// Converts this snapshot into a canonical ``TraceSummaryQuery`` for `GET /v1/traces`.
     public func toSummaryQuery(
-        project: String? = nil,
         limit: Int? = nil,
         cursor: String? = nil
     ) -> TraceSummaryQuery {
         TraceSummaryQuery(
-            filter: toSummaryFilter(project: project),
+            filter: toSummaryFilter(),
             limit: limit,
             cursor: cursor
         )
@@ -174,12 +178,11 @@ public struct TraceFilterState: Sendable, Hashable {
 
     /// Converts this snapshot into a canonical ``TraceFacetQuery`` for `GET /v1/traces/facets`.
     public func toFacetQuery(
-        project: String? = nil,
         fieldLimit: Int? = nil,
         valueLimit: Int? = nil
     ) -> TraceFacetQuery {
         TraceFacetQuery(
-            filter: toSummaryFilter(project: project),
+            filter: toSummaryFilter(),
             fieldLimit: fieldLimit,
             valueLimit: valueLimit
         )

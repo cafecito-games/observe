@@ -81,7 +81,8 @@ extension MetricQueryStore {
     /// Composes an editable ``MetricAlertRuleDraft`` directly from the store's canonical
     /// ``query`` without issuing any network call.
     public func makeAlertRuleDraft() -> MetricAlertRuleDraft? {
-        MetricAlertRuleDraft.compose(
+        guard !needsAlertProject else { return nil }
+        return MetricAlertRuleDraft.compose(
             from: query,
             metricInfo: selectedMetricInfo,
             result: queryResult.value,

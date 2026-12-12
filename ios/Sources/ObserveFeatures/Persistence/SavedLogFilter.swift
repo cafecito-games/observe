@@ -7,13 +7,14 @@ import SwiftData
 
 /// Versioned, canonical value-type snapshot of a reusable root Logs filter.
 ///
-/// Persists ONLY query text, severity levels, time range, and canonical promoted/attribute
+/// Persists ONLY project, query text, severity levels, time range, and canonical promoted/attribute
 /// predicates (excluding `trace_id`, `issueGroupID`, pagination cursor, pause/scroll/expansion
 /// state, live stream state, cached facets, and log results).
 public struct SavedLogFilterSnapshot: Sendable, Hashable, Codable {
     public static let currentSchemaVersion = 1
 
     public let schemaVersion: Int
+    public let project: String?
     public let queryText: String
     public let levels: [LogLevel]
     public let timeRange: TimeRange
@@ -21,12 +22,14 @@ public struct SavedLogFilterSnapshot: Sendable, Hashable, Codable {
 
     public init(
         schemaVersion: Int = SavedLogFilterSnapshot.currentSchemaVersion,
+        project: String? = nil,
         queryText: String = "",
         levels: [LogLevel] = [],
         timeRange: TimeRange = .last15Minutes,
         predicates: [LogPredicate] = []
     ) {
         self.schemaVersion = schemaVersion
+        self.project = project
         self.queryText = queryText.trimmingCharacters(in: .whitespacesAndNewlines)
         let levelSet = Set(levels)
         self.levels = LogLevel.allCases.filter { levelSet.contains($0) }
@@ -78,6 +81,7 @@ public struct SavedLogFilterSnapshot: Sendable, Hashable, Codable {
     /// title blank.
     public var defaultTitle: String {
         var parts: [String] = []
+        if let project { parts.append("Project: \(project)") }
         if !levels.isEmpty {
             parts.append(levels.map(\.rawValue).joined(separator: ", "))
         }
@@ -103,6 +107,7 @@ public struct SavedLogFilterSnapshot: Sendable, Hashable, Codable {
     /// Full filter summary formatted using production filter syntax for saved-filter rows and previews.
     public var summaryLine: String {
         var segments: [String] = []
+        if let project { segments.append("Project: \(project)") }
         if !queryText.isEmpty {
             segments.append("\"\(queryText)\"")
         }
@@ -152,6 +157,7 @@ public struct SavedLogFilterSnapshot: Sendable, Hashable, Codable {
 
     private enum CodingKeys: String, CodingKey {
         case schemaVersion = "schema_version"
+        case project
         case queryText = "query_text"
         case levels
         case timeRange = "time_range"
@@ -161,6 +167,7 @@ public struct SavedLogFilterSnapshot: Sendable, Hashable, Codable {
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         let schemaVersion = try container.decode(Int.self, forKey: .schemaVersion)
+        let project = try container.decodeIfPresent(String.self, forKey: .project)
         let queryText = try container.decode(String.self, forKey: .queryText)
         let levels = try container.decode([LogLevel].self, forKey: .levels)
         let timeRange = try container.decode(TimeRange.self, forKey: .timeRange)
@@ -186,6 +193,7 @@ public struct SavedLogFilterSnapshot: Sendable, Hashable, Codable {
         }
 
         self.schemaVersion = schemaVersion
+        self.project = project
         self.queryText = queryText.trimmingCharacters(in: .whitespacesAndNewlines)
         let levelSet = Set(levels)
         self.levels = LogLevel.allCases.filter { levelSet.contains($0) }

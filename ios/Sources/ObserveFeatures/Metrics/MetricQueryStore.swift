@@ -221,19 +221,17 @@ public final class MetricQueryStore {
     ) {
         if query.hasMetricName {
             if let matched = selectedMetricInfo {
-                if query.project == nil {
-                    query.project = matched.projectID
-                }
                 query = query.reconciled(for: matched.type)
             }
             return
         }
 
-        guard autoSelectIfEmpty, let first = metrics.first else {
+        guard autoSelectIfEmpty,
+            let first = metrics.first(where: { query.project == nil || $0.projectID == query.project })
+        else {
             return
         }
         query.metricName = first.name
-        query.project = first.projectID
         query.aggregations = [MetricAggregationPolicy.defaultAggregation(for: first.type)]
     }
 
@@ -266,20 +264,25 @@ extension MetricQueryStore {
         metricNames.value ?? []
     }
 
-    /// Discovery metadata for the currently selected metric, if present in ``allMetricNames``.
+    /// Only use discovery metadata belonging to the requested scope.
+    private var matchingMetrics: [MetricNameInfo] {
+        guard query.hasMetricName else { return [] }
+        return allMetricNames.filter { metric in
+            metric.name == query.metricName && (query.project == nil || metric.projectID == query.project)
+        }
+    }
+
     public var selectedMetricInfo: MetricNameInfo? {
-        guard query.hasMetricName else {
-            return nil
-        }
-        if let project = query.project {
-            let exact = allMetricNames.first {
-                $0.name == query.metricName && $0.projectID == project
-            }
-            if let exact {
-                return exact
-            }
-        }
-        return allMetricNames.first { $0.name == query.metricName }
+        matchingMetrics.first
+    }
+
+    public var selectedSeriesCount: Int {
+        matchingMetrics.reduce(0) { $0 + $1.seriesCount }
+    }
+
+    /// Alert rules require a single project. Never infer one from discovery order.
+    public var needsAlertProject: Bool {
+        query.hasMetricName && query.project == nil && Set(matchingMetrics.map(\.projectID)).count != 1
     }
 
     /// Metric discovery entries filtered by ``metricSearchText`` against name, type, unit, and project.
@@ -324,9 +327,16 @@ extension MetricQueryStore {
         MetricAggregationPolicy.supportedAggregations(for: selectedMetricInfo?.type)
     }
 
-    /// Reported attributes map from the selected ``MetricNameInfo``.
+    /// Union of reported attribute values across the selected projects.
     public var availableAttributes: [String: [String]] {
-        selectedMetricInfo?.attributes ?? [:]
+        guard query.project == nil else { return selectedMetricInfo?.attributes ?? [:] }
+        var merged: [String: Set<String>] = [:]
+        for metric in matchingMetrics {
+            for (key, values) in metric.attributes {
+                merged[key, default: []].formUnion(values)
+            }
+        }
+        return merged.mapValues { $0.sorted() }
     }
 
     /// Sorted reported attribute keys available for filtering.

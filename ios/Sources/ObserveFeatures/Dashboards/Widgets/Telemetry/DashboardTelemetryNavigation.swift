@@ -112,6 +112,7 @@ public enum DashboardTelemetryNavigation: Sendable {
         case .log(let request):
             return LogScope(
                 timeRange: effectiveRange,
+                project: request.project,
                 query: request.search,
                 levels: request.levels,
                 service: request.service,
@@ -122,6 +123,7 @@ public enum DashboardTelemetryNavigation: Sendable {
         case .logStream(let request):
             return LogScope(
                 timeRange: effectiveRange,
+                project: request.project,
                 query: request.search,
                 levels: request.levels,
                 service: request.service,
@@ -149,6 +151,9 @@ public enum DashboardTelemetryNavigation: Sendable {
 
         return LogScope(
             timeRange: effectiveRange,
+            project: normalizedOptional(context.widget.project)
+                ?? normalizedOptional(namedQuery?.project)
+                ?? normalizedOptional(context.document.project),
             query: search,
             levels: levels,
             service: split.service,

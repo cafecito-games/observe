@@ -119,6 +119,39 @@ private enum MetricStoreTestFixtures {
 
 @Suite("MetricQueryStore Discovery, Query Builder, Cancellation & Errors")
 struct MetricQueryStoreTests {
+    @Test("All projects survives discovery, explicit project changes, and refresh")
+    @MainActor
+    func projectSelection() async {
+        let first = MetricStoreTestFixtures.playersGauge
+        let second = MetricNameInfo(
+            projectID: "proj-2", name: first.name, type: first.type, seriesCount: 1,
+            attributes: ["region": ["us-east", "us-west"], "host": ["server"]]
+        )
+        let service = FakeMetricService(
+            metricNamesResponse: .success([first, second]),
+            metricQueryResponse: .success(MetricStoreTestFixtures.makeResult())
+        )
+        let store = MetricQueryStore(metricService: service)
+        await store.loadIfNeeded()
+        #expect(store.query.project == nil)
+        await store.selectMetric(second)
+        #expect(store.query.project == second.projectID)
+        await store.addGroupBy("region")
+        await store.selectProject(first.projectID)
+        #expect(store.availableAttributes == first.attributes)
+        #expect(store.selectedSeriesCount == first.seriesCount)
+        #expect(store.makeAlertRuleDraft()?.project == first.projectID)
+        await store.selectProject(nil)
+        await store.refresh()
+        #expect(store.query.project == nil)
+        #expect(store.query.groupBy == ["region"])
+        #expect(store.availableAttributes["region"] == ["eu-west", "us-east", "us-west"])
+        #expect(store.availableAttributes["host"] == ["server"])
+        #expect(store.selectedSeriesCount == first.seriesCount + second.seriesCount)
+        #expect(store.makeAlertRuleDraft() == nil)
+        #expect(service.recordedMetricQueries.map(\.project) == [nil, "proj-2", "proj-2", "proj-1", nil, nil])
+    }
+
     @Test("Loads metric names, computes summary, searches by name/type/unit, and auto-selects first metric")
     @MainActor
     func loadsAndSearchesMetricNames() async {

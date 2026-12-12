@@ -163,6 +163,14 @@ public struct MetricsView: View {
 
                 metricSelectorButton
 
+                ProjectFilterChip(
+                    project: store.query.project,
+                    system: context.services.system,
+                    discoveredIDs: store.allMetricNames.map(\.projectID)
+                ) { project in
+                    Task { await store.selectProject(project) }
+                }
+
                 MetricQueryBuilderCard(
                     query: store.query,
                     supportedAggregations: store.supportedAggregations,
@@ -171,24 +179,16 @@ public struct MetricsView: View {
                     onToggleAggregation: { aggregation in
                         Task { await store.toggleAggregation(aggregation) }
                     },
-                    onAddGroupBy: { key in
-                        Task { await store.addGroupBy(key) }
-                    },
-                    onRemoveGroupBy: { key in
-                        Task { await store.removeGroupBy(key) }
-                    },
+                    onAddGroupBy: { key in Task { await store.addGroupBy(key) } },
+                    onRemoveGroupBy: { key in Task { await store.removeGroupBy(key) } },
                     onOpenWhereEditor: {
                         isPresentingWhereEditor = true
                     },
                     onRemoveWhereFilter: { key in
                         Task { await store.removeWhereFilter(forKey: key) }
                     },
-                    onSelectTopK: { topK in
-                        Task { await store.setTopK(topK) }
-                    },
-                    onSelectStep: { step in
-                        Task { await store.setStepOverride(step) }
-                    },
+                    onSelectTopK: { topK in Task { await store.setTopK(topK) } },
+                    onSelectStep: { step in Task { await store.setStepOverride(step) } },
                     onSelectTimeRange: { timeRange in
                         if syncsWithShellTimeRange {
                             context.setTimeRange(timeRange)
@@ -293,7 +293,7 @@ extension MetricsView {
         if let unit = info.unit, !unit.isEmpty {
             parts.append(unit)
         }
-        parts.append("\(info.seriesCount) series")
+        parts.append("\(store.selectedSeriesCount) series")
         return parts.joined(separator: " · ")
     }
 
@@ -375,7 +375,7 @@ extension MetricsView {
             Button {
                 activeAlertDraft = store.makeAlertRuleDraft()
             } label: {
-                Text("Alert on this")
+                Text(store.needsAlertProject ? "Select project to alert" : "Alert on this")
                     .font(ObserveTypography.bodySemibold)
                     .foregroundStyle(ObserveColors.textOnAccent)
                     .frame(maxWidth: .infinity)
@@ -384,7 +384,7 @@ extension MetricsView {
                     .clipShape(RoundedRectangle(cornerRadius: ObserveRadius.md, style: .continuous))
             }
             .buttonStyle(.plain)
-            .disabled(!store.query.hasMetricName)
+            .disabled(!store.query.hasMetricName || store.needsAlertProject)
         }
         .padding(.horizontal, ObserveSpacing.xl)
         .padding(.vertical, ObserveSpacing.md)

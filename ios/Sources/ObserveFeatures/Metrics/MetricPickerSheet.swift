@@ -61,7 +61,7 @@ internal struct MetricPickerSheet: View {
     private func metricRow(_ metric: MetricNameInfo) -> some View {
         let isSelected =
             store.query.metricName == metric.name
-            && (store.query.project == nil || store.query.project == metric.projectID)
+            && store.query.project == metric.projectID
 
         return HStack(spacing: ObserveSpacing.md) {
             VStack(alignment: .leading, spacing: ObserveSpacing.xs) {
@@ -69,6 +69,10 @@ internal struct MetricPickerSheet: View {
                     .font(ObserveTypography.code)
                     .foregroundStyle(ObserveColors.textPrimary)
                     .lineLimit(1)
+
+                Text("Project: \(metric.projectID)")
+                    .font(ObserveTypography.caption)
+                    .foregroundStyle(ObserveColors.textSecondary)
 
                 HStack(spacing: ObserveSpacing.xs) {
                     typeBadge(metric.type)
