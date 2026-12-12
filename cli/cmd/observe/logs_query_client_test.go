@@ -4,6 +4,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -11,6 +12,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/cafecito-games/observe/sdk/go/client"
 )
 
 func TestLogsQueryOpaqueAndLegacyCursorContinuation(t *testing.T) {
@@ -83,4 +86,36 @@ func TestLogsQueryOpaqueAndLegacyCursorContinuation(t *testing.T) {
 	assert.Contains(t, stderr, "cursor")
 
 	assert.Equal(t, []string{"", opaqueToken, "", legacyCursor, "bad-token"}, seenCursors)
+}
+
+func TestClientBackendQueryLogsHandlesOpaqueStringCursor(t *testing.T) {
+	t.Parallel()
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, http.MethodGet, r.Method)
+		assert.Equal(t, "/v1/logs", r.URL.Path)
+		assert.Equal(t, "Bearer test-token", r.Header.Get("Authorization"))
+		assert.Equal(t, "6", r.URL.Query().Get("limit"))
+		assert.Equal(t, "warn,error", r.URL.Query().Get("level"))
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"logs":[{"id":10,"timestamp":"2026-12-08T15:25:14.202888Z","project_id":"1","level":"warn","severity":13,"body":"tui-row"}],"next_cursor":"eyJ2IjoxLCJ0IjoxNzk2NzQzNTE0MjAyODg4MDAwLCJpZCI6MTB9","has_more":true}`))
+	}))
+	defer srv.Close()
+
+	app := &cliApp{
+		url:        srv.URL,
+		token:      "test-token",
+		httpClient: srv.Client(),
+	}
+	backend, err := app.openBackend(false)
+	require.NoError(t, err)
+
+	page, err := backend.QueryLogs(context.Background(), client.LogQuery{
+		Levels: []string{"warn", "error"},
+		Limit:  6,
+	})
+	require.NoError(t, err)
+	require.Len(t, page.Logs, 1)
+	assert.Equal(t, "tui-row", page.Logs[0].Body)
+	assert.True(t, page.HasMore)
 }

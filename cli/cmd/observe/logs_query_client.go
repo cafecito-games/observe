@@ -158,44 +158,57 @@ func (app *cliApp) queryLogsPage(ctx context.Context, query cliLogQuery) (*cliLo
 		app.logger.Debug("connecting to observe query api", "url", targetURL)
 	}
 
-	endpoint := targetURL + "/v1/logs"
+	page, err := doCLILogQuery(ctx, app.httpClient, targetURL, strings.TrimSpace(app.token), query)
+	if err != nil {
+		return nil, runtimeError(err)
+	}
+	return page, nil
+}
+
+func doCLILogQuery(
+	ctx context.Context,
+	httpClient *http.Client,
+	baseURL string,
+	token string,
+	query cliLogQuery,
+) (*cliLogPage, error) {
+	endpoint := strings.TrimRight(baseURL, "/") + "/v1/logs"
 	if params := encodeCLILogQuery(query); len(params) > 0 {
 		endpoint += "?" + params.Encode()
 	}
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
-		return nil, runtimeError(fmt.Errorf("build logs query request: %w", err))
+		return nil, fmt.Errorf("build logs query request: %w", err)
 	}
 	req.Header.Set("Accept", "application/json")
-	if token := strings.TrimSpace(app.token); token != "" {
+	if token != "" {
 		req.Header.Set("Authorization", "Bearer "+token)
 	}
 
-	httpClient := app.httpClient
 	if httpClient == nil {
 		httpClient = &http.Client{Timeout: 30 * time.Second}
 	}
 	resp, err := httpClient.Do(req)
 	if err != nil {
-		return nil, runtimeError(fmt.Errorf("request GET /v1/logs: %w", err))
+		return nil, fmt.Errorf("request GET /v1/logs: %w", err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 
 	body, err := io.ReadAll(io.LimitReader(resp.Body, client.DefaultMaxResponseBytes+1))
 	if err != nil {
-		return nil, runtimeError(fmt.Errorf("read GET /v1/logs response: %w", err))
+		return nil, fmt.Errorf("read GET /v1/logs response: %w", err)
 	}
 	if int64(len(body)) > client.DefaultMaxResponseBytes {
-		return nil, runtimeError(fmt.Errorf("GET /v1/logs response exceeds %d bytes", client.DefaultMaxResponseBytes))
+		return nil, fmt.Errorf("GET /v1/logs response exceeds %d bytes", client.DefaultMaxResponseBytes)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, runtimeError(decodeCLIAPIError(resp.StatusCode, body))
+		return nil, decodeCLIAPIError(resp.StatusCode, body)
 	}
 
 	var page cliLogPage
 	if err := json.Unmarshal(body, &page); err != nil {
-		return nil, runtimeError(fmt.Errorf("decode GET /v1/logs response: %w", err))
+		return nil, fmt.Errorf("decode GET /v1/logs response: %w", err)
 	}
 	if page.Logs == nil {
 		page.Logs = []client.LogRecord{}
