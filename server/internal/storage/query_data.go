@@ -1036,8 +1036,38 @@ func (s *Store) QueryTransactions(ctx context.Context, query model.TransactionQu
 	return results, nil
 }
 
+const (
+	traceTransactionsSelectSQL = `
+		SELECT event_id, trace_id, span_id, ts_ns, project_id, name, op, status, duration_ms,
+		       service, server_id, environment, release, span_count, tags_json, payload_zstd
+		FROM transactions
+		WHERE trace_id = ?
+		ORDER BY ts_ns ASC
+	`
+	traceLogsSelectSQL = `
+		SELECT id, ts_ns, project_id, level, severity, service, server_id, environment, release, trace_id, span_id, body, attrs_json
+		FROM logs
+		WHERE trace_id = ? AND trace_id != ''
+		ORDER BY ts_ns ASC
+	`
+)
+
+func traceEventsSelectSQL(hasSymbolicationColumns bool) string {
+	return eventSelectSQL(hasSymbolicationColumns) + `
+		WHERE trace_id = ? AND trace_id != ''
+		ORDER BY ts_ns ASC
+	`
+}
+
 // GetTrace correlates all transactions, logs, and events sharing traceID across partitions.
 func (s *Store) GetTrace(ctx context.Context, traceID string) (*model.TraceBundle, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if traceID == "" {
+		return nil, ErrNotFound
+	}
+
 	days, err := s.listPartitionDays()
 	if err != nil {
 		return nil, err
@@ -1051,13 +1081,12 @@ func (s *Store) GetTrace(ctx context.Context, traceID string) (*model.TraceBundl
 	}
 
 	for _, day := range days {
-		partErr := s.withReadPartition(day, func(db *sql.DB) error {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		partErr := s.withReadPartitionHandle(day, func(handle *readPartitionHandle) error {
 			// Transactions.
-			txRows, qErr := db.QueryContext(ctx, `
-				SELECT event_id, trace_id, span_id, ts_ns, project_id, name, op, status, duration_ms,
-				       service, server_id, environment, release, span_count, tags_json, payload_zstd
-				FROM transactions WHERE trace_id = ? ORDER BY ts_ns ASC
-			`, traceID)
+			txRows, qErr := handle.db.QueryContext(ctx, traceTransactionsSelectSQL, traceID)
 			if qErr != nil {
 				return qErr
 			}
@@ -1076,10 +1105,7 @@ func (s *Store) GetTrace(ctx context.Context, traceID string) (*model.TraceBundl
 			_ = txRows.Close()
 
 			// Logs.
-			logRows, qErr := db.QueryContext(ctx, `
-				SELECT id, ts_ns, project_id, level, severity, service, server_id, environment, release, trace_id, span_id, body, attrs_json
-				FROM logs WHERE trace_id = ? ORDER BY ts_ns ASC
-			`, traceID)
+			logRows, qErr := handle.db.QueryContext(ctx, traceLogsSelectSQL, traceID)
 			if qErr != nil {
 				return qErr
 			}
@@ -1098,9 +1124,7 @@ func (s *Store) GetTrace(ctx context.Context, traceID string) (*model.TraceBundl
 			_ = logRows.Close()
 
 			// Events.
-			evRows, qErr := db.QueryContext(ctx, eventSelectSQL(partitionHasSymbolicationColumns(db))+`
-				WHERE trace_id = ? ORDER BY ts_ns ASC
-			`, traceID)
+			evRows, qErr := handle.db.QueryContext(ctx, traceEventsSelectSQL(handle.hasSymbolicationCols), traceID)
 			if qErr != nil {
 				return qErr
 			}
@@ -1120,7 +1144,7 @@ func (s *Store) GetTrace(ctx context.Context, traceID string) (*model.TraceBundl
 			_ = evRows.Close()
 
 			for index := range dayEvents {
-				atts, attErr := loadEventAttachments(ctx, db, dayEvents[index].EventID)
+				atts, attErr := loadEventAttachments(ctx, handle.db, dayEvents[index].EventID)
 				if attErr != nil {
 					return attErr
 				}
