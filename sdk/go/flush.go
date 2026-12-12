@@ -106,7 +106,7 @@ func (c *Client) Sequence() uint64 {
 		return 0
 	}
 	c.mu.Lock()
-	sequence := c.nextSequence
+	sequence := c.queue.sequence()
 	c.mu.Unlock()
 	return sequence
 }
@@ -163,7 +163,7 @@ func (c *Client) FlushWithResult(ctx context.Context, options FlushOptions) (Flu
 	}
 
 	c.mu.Lock()
-	current := c.nextSequence
+	current := c.queue.sequence()
 	after := options.AfterSequence
 	watermark := options.Watermark
 	if watermark == 0 {
@@ -191,7 +191,7 @@ func (c *Client) FlushWithResult(ctx context.Context, options FlushOptions) (Flu
 		c.mu.Unlock()
 		return result, err
 	}
-	c.flushPending = true
+	c.queue.requestFlush()
 	c.mu.Unlock()
 
 	c.signalWake()

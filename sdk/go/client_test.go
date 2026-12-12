@@ -783,19 +783,26 @@ func TestDrainClearsVacatedQueueSlots(t *testing.T) {
 		client.mu.Lock()
 		defer client.mu.Unlock()
 
-		require.Equal(t, wantInFlight, client.inFlight, "inFlight")
-		require.Len(t, client.pending, len(wantSequences), "pending length")
-		require.GreaterOrEqual(t, cap(client.pending), minCapacity, "pending capacity")
+		require.Equal(t, wantInFlight, client.queue.inFlight, "inFlight")
+		require.Equal(t, len(wantSequences), client.queue.count, "pending count")
+		require.GreaterOrEqual(t, len(client.queue.slots), minCapacity, "queue slot capacity")
 
+		slotCount := len(client.queue.slots)
 		for index, wantSequence := range wantSequences {
-			assert.Equal(t, wantSequence, client.pending[index].sequence, "pending[%d] sequence", index)
-			assert.NotZero(t, client.pending[index].record.Kind, "pending[%d] record kind", index)
+			slotIndex := (client.queue.head + index) % slotCount
+			assert.Equal(t, wantSequence, client.queue.slots[slotIndex].sequence, "pending[%d] sequence", index)
+			assert.NotZero(t, client.queue.slots[slotIndex].record.Kind, "pending[%d] record kind", index)
 		}
 
-		backing := client.pending[:cap(client.pending)]
-		for index := len(client.pending); index < len(backing); index++ {
-			assert.Equal(t, queuedRecord{}, backing[index],
-				"vacated slot %d in pending backing array still holds a reference", index)
+		for slotIndex := range slotCount {
+			offset := slotIndex - client.queue.head
+			if offset < 0 {
+				offset += slotCount
+			}
+			if offset >= client.queue.count {
+				assert.Equal(t, queuedRecord{}, client.queue.slots[slotIndex],
+					"vacated slot %d in queue backing array still holds a reference", slotIndex)
+			}
 		}
 	}
 
@@ -836,7 +843,7 @@ func TestDrainClearsVacatedQueueSlots(t *testing.T) {
 	}), "Log(log-7)")
 
 	client.mu.Lock()
-	peakCapacity := cap(client.pending)
+	peakCapacity := len(client.queue.slots)
 	client.mu.Unlock()
 	require.GreaterOrEqual(t, peakCapacity, 5, "pending backing array should hold the 5 queued records")
 
@@ -998,9 +1005,8 @@ func TestInFlightQueueLimitAndDeliveryOrderAcrossOverlappingDrains(t *testing.T)
 	assert.Zero(t, stats.Failed, "Failed")
 
 	client.mu.Lock()
-	backing := client.pending[:cap(client.pending)]
-	for index := range backing {
-		assert.Equal(t, queuedRecord{}, backing[index],
+	for index := range client.queue.slots {
+		assert.Equal(t, queuedRecord{}, client.queue.slots[index],
 			"vacated slot %d should be zero after complete flush", index)
 	}
 	client.mu.Unlock()

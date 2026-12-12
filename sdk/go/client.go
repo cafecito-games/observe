@@ -69,17 +69,13 @@ type Client struct {
 	counters counters
 
 	mu                    sync.Mutex
-	pending               []queuedRecord
-	inFlight              int
-	nextSequence          uint64
+	queue                 recordQueue
 	completed             uint64
 	failures              []failureRange
 	droppedFails          uint64
 	evictedFailureLowest  uint64
 	evictedFailureHighest uint64
 	evictedFailedRecords  uint64
-	closing               bool
-	flushPending          bool
 	progress              chan struct{}
 
 	wake         chan struct{}
@@ -88,11 +84,6 @@ type Client struct {
 	workerDone   chan struct{}
 	workerCtx    context.Context
 	workerCancel context.CancelFunc
-}
-
-type queuedRecord struct {
-	sequence uint64
-	record   wire.Record
 }
 
 // failureRange records a permanently failed batch so that any Flush whose
@@ -124,7 +115,7 @@ func New(config Config) (*Client, error) {
 
 	client := &Client{
 		config:       resolved,
-		pending:      make([]queuedRecord, 0, min(resolved.batchSize, resolved.queueSize)),
+		queue:        newRecordQueue(resolved.queueSize, resolved.batchSize),
 		progress:     make(chan struct{}),
 		wake:         make(chan struct{}, 1),
 		stop:         make(chan struct{}),
@@ -196,24 +187,14 @@ func (c *Client) now() time.Time {
 // sequence and appends it to the bounded queue, or reports why it could not.
 func (c *Client) enqueue(record wire.Record) error {
 	c.mu.Lock()
-	if c.closing {
-		c.mu.Unlock()
-		return ErrClosed
-	}
-	// QueueSize bounds every accepted record that is not yet terminal, so a
-	// batch the worker is still delivering continues to occupy its share. The
-	// alternative frees capacity the moment delivery starts, which lets the
-	// number of accepted, undelivered records exceed the configured bound.
-	if len(c.pending)+c.inFlight >= c.config.queueSize {
-		c.mu.Unlock()
-		c.counters.queueFull.Add(1)
-		return ErrQueueFull
-	}
-
-	c.nextSequence++
-	c.pending = append(c.pending, queuedRecord{sequence: c.nextSequence, record: record})
-	readyForBatch := len(c.pending) >= c.config.batchSize
+	readyForBatch, err := c.queue.enqueue(record)
 	c.mu.Unlock()
+	if err != nil {
+		if errors.Is(err, ErrQueueFull) {
+			c.counters.queueFull.Add(1)
+		}
+		return err
+	}
 
 	c.counters.enqueued.Add(1)
 	if readyForBatch {
@@ -254,8 +235,9 @@ func (c *Client) run() {
 
 func (c *Client) flushRequested() bool {
 	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.flushPending
+	requested := c.queue.flushRequested()
+	c.mu.Unlock()
+	return requested
 }
 
 // drain delivers queued records. When drainAll is false it stops as soon as
@@ -264,25 +246,11 @@ func (c *Client) flushRequested() bool {
 func (c *Client) drain(drainAll bool) {
 	for {
 		c.mu.Lock()
-		if !drainAll && len(c.pending) < c.config.batchSize {
-			c.mu.Unlock()
-			return
-		}
-		if len(c.pending) == 0 {
-			c.flushPending = false
-			c.mu.Unlock()
-			return
-		}
-
-		size := min(len(c.pending), c.config.batchSize)
-		batch := make([]queuedRecord, size)
-		copy(batch, c.pending[:size])
-		remaining := copy(c.pending, c.pending[size:])
-		clear(c.pending[remaining:])
-		c.pending = c.pending[:remaining]
-		c.inFlight += size
+		batch := c.queue.dequeue(drainAll)
 		c.mu.Unlock()
-
+		if len(batch) == 0 {
+			return
+		}
 		c.deliver(batch)
 	}
 }
@@ -321,7 +289,7 @@ func (c *Client) deliver(batch []queuedRecord) {
 // watermark, and records a failure for the range the batch covered.
 func (c *Client) markTerminal(size int, lowest, highest uint64, failure error) {
 	c.mu.Lock()
-	c.inFlight -= size
+	c.queue.release(size)
 	if highest > c.completed {
 		c.completed = highest
 	}
@@ -380,8 +348,7 @@ func (c *Client) Flush(ctx context.Context) error {
 		return nil
 	}
 	c.mu.Lock()
-	watermark := c.nextSequence
-	c.flushPending = true
+	watermark := c.queue.requestFlush()
 	c.mu.Unlock()
 
 	c.signalWake()
@@ -442,9 +409,7 @@ func (c *Client) Shutdown(ctx context.Context) error {
 		return nil
 	}
 	c.mu.Lock()
-	c.closing = true
-	c.flushPending = true
-	watermark := c.nextSequence
+	watermark := c.queue.close()
 	c.mu.Unlock()
 
 	c.signalWake()
