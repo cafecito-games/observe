@@ -240,57 +240,16 @@ extension LogTailStore {
         records.map { makeEntry(from: $0) }
     }
 
-    /// Merges incoming entries with existing entries, deduplicating only records with a server-assigned
-    /// ``LogRecord/recordID`` while preserving all distinct ID-less live entries, maintaining newest-first
-    /// order, and evicting the oldest entries beyond `maxCount`.
+    /// Merges incoming entries with existing entries, deduplicating persisted records by their
+    /// shared ``PersistedLogRecordID`` (`(utcPartitionDay, recordID)`) while preserving all
+    /// distinct ID-less live entries, maintaining newest-first order, and evicting the oldest
+    /// entries beyond `maxCount`.
     internal static func mergeAndBound(
         existing: [LogEntry],
         incoming: [LogEntry],
         maxCount: Int
     ) -> [LogEntry] {
-        var persistedByServerID: [Int64: LogEntry] = [:]
-        var idlessByEntryID: [String: LogEntry] = [:]
-        persistedByServerID.reserveCapacity(existing.count + incoming.count)
-
-        for entry in existing {
-            if let serverID = entry.record.recordID {
-                persistedByServerID[serverID] = entry
-            } else {
-                idlessByEntryID[entry.id] = entry
-            }
-        }
-        for entry in incoming {
-            if let serverID = entry.record.recordID {
-                persistedByServerID[serverID] = entry
-            } else {
-                idlessByEntryID[entry.id] = entry
-            }
-        }
-
-        var sorted: [LogEntry] = []
-        sorted.reserveCapacity(persistedByServerID.count + idlessByEntryID.count)
-        sorted.append(contentsOf: persistedByServerID.values)
-        sorted.append(contentsOf: idlessByEntryID.values)
-
-        sorted.sort { lhs, rhs in
-            if lhs.record.timestamp != rhs.record.timestamp {
-                return lhs.record.timestamp > rhs.record.timestamp
-            }
-            switch (lhs.record.recordID, rhs.record.recordID) {
-            case (let leftID?, let rightID?) where leftID != rightID:
-                return leftID > rightID
-            default:
-                if lhs.arrivalSequence != rhs.arrivalSequence {
-                    return lhs.arrivalSequence > rhs.arrivalSequence
-                }
-                return lhs.id > rhs.id
-            }
-        }
-
-        if sorted.count > maxCount {
-            sorted.removeLast(sorted.count - maxCount)
-        }
-        return sorted
+        LogEntry.mergeAndBound(existing: existing, incoming: incoming, maxCount: maxCount).entries
     }
 
     internal static func classifyError(_ error: any Error) -> ObserveError {

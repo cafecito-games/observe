@@ -4,16 +4,23 @@
 import Foundation
 import ObserveKit
 
-/// Buffered log row owned by ``LogTailStore`` with guaranteed-unique row identity.
+/// Buffered log row owned by ``LogTailStore`` and ``DashboardLogStreamBuffer`` with
+/// guaranteed-unique row identity.
 ///
-/// Server-persisted records with a non-nil ``LogRecord/recordID`` share their numeric row ID for
-/// deduplication across paginated and streamed overlaps, whereas pre-persistence ID-less live SSE
-/// records receive a unique monotonic store-local identity so distinct rows sharing a timestamp
-/// and body are never collapsed.
+/// Server-persisted records with a non-nil ``LogRecord/persistedID`` share their composite
+/// ``PersistedLogRecordID`` (`(utcPartitionDay, recordID)`) for deduplication, rendering, and
+/// expansion state across paginated and streamed overlaps, whereas pre-persistence ID-less live
+/// SSE records receive a unique monotonic store-local identity so distinct rows sharing a
+/// timestamp and body are never collapsed.
 public struct LogEntry: Sendable, Hashable, Identifiable {
     public let id: String
     public let record: LogRecord
     internal let arrivalSequence: UInt64
+
+    /// Shared persisted identity for server-persisted records, or `nil` for ID-less live rows.
+    public var persistedID: PersistedLogRecordID? {
+        record.persistedID
+    }
 
     public init(id: String, record: LogRecord, arrivalSequence: UInt64 = 0) {
         self.id = id
@@ -23,12 +30,67 @@ public struct LogEntry: Sendable, Hashable, Identifiable {
 
     internal static func make(record: LogRecord, arrivalSequence: UInt64) -> LogEntry {
         let entryID: String
-        if let recordID = record.recordID {
-            entryID = String(recordID)
+        if let persistedID = record.persistedID {
+            entryID = persistedID.description
         } else {
             entryID = "live:\(arrivalSequence)"
         }
         return LogEntry(id: entryID, record: record, arrivalSequence: arrivalSequence)
+    }
+
+    /// Merges incoming entries with existing entries, deduplicating persisted records by their
+    /// shared ``PersistedLogRecordID`` while preserving all distinct ID-less live entries,
+    /// maintaining newest-first order, and evicting the oldest entries beyond `maxCount`.
+    internal static func mergeAndBound(
+        existing: [LogEntry],
+        incoming: [LogEntry],
+        maxCount: Int
+    ) -> (entries: [LogEntry], evicted: Bool) {
+        let clampedLimit = max(1, maxCount)
+        var persistedByID: [PersistedLogRecordID: LogEntry] = [:]
+        var idlessByEntryID: [String: LogEntry] = [:]
+        persistedByID.reserveCapacity(existing.count + incoming.count)
+
+        for entry in existing {
+            if let persistedID = entry.persistedID {
+                persistedByID[persistedID] = entry
+            } else {
+                idlessByEntryID[entry.id] = entry
+            }
+        }
+        for entry in incoming {
+            if let persistedID = entry.persistedID {
+                persistedByID[persistedID] = entry
+            } else {
+                idlessByEntryID[entry.id] = entry
+            }
+        }
+
+        var sorted: [LogEntry] = []
+        sorted.reserveCapacity(persistedByID.count + idlessByEntryID.count)
+        sorted.append(contentsOf: persistedByID.values)
+        sorted.append(contentsOf: idlessByEntryID.values)
+
+        sorted.sort { lhs, rhs in
+            if lhs.record.timestamp != rhs.record.timestamp {
+                return lhs.record.timestamp > rhs.record.timestamp
+            }
+            switch (lhs.persistedID, rhs.persistedID) {
+            case (let leftID?, let rightID?) where leftID != rightID:
+                return leftID > rightID
+            default:
+                if lhs.arrivalSequence != rhs.arrivalSequence {
+                    return lhs.arrivalSequence > rhs.arrivalSequence
+                }
+                return lhs.id > rhs.id
+            }
+        }
+
+        let evicted = sorted.count > clampedLimit
+        if evicted {
+            sorted.removeLast(sorted.count - clampedLimit)
+        }
+        return (entries: sorted, evicted: evicted)
     }
 }
 

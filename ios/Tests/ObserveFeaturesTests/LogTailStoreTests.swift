@@ -92,7 +92,7 @@ internal actor AsyncTestGate {
 @MainActor
 struct LogTailStoreTests {
     @Test("Loads initial page, streams live records, and evicts oldest entries when buffer is full")
-    func enforcesBoundedBufferAndEvictsOldest() async {
+    func enforcesBoundedBufferAndEvictsOldest() async throws {
         let initialRecords = [
             LogTailTestSupport.makeRecord(id: 3, offsetSeconds: 30, body: "initial-3"),
             LogTailTestSupport.makeRecord(id: 2, offsetSeconds: 20, body: "initial-2"),
@@ -114,8 +114,9 @@ struct LogTailStoreTests {
         await tailChannel.waitUntilConnected()
         await LogTailTestSupport.waitUntil { store.records.count == 3 }
 
-        store.toggleExpanded(recordID: "1")
-        #expect(store.isExpanded(recordID: "1"))
+        let row1ID = try #require(store.entries.first { $0.record.recordID == 1 }?.id)
+        store.toggleExpanded(recordID: row1ID)
+        #expect(store.isExpanded(recordID: row1ID))
 
         tailChannel.yield(LogTailTestSupport.makeRecord(id: 3, offsetSeconds: 30, body: "initial-3"))
         tailChannel.yield(LogTailTestSupport.makeRecord(id: 4, offsetSeconds: 40, body: "live-4"))
@@ -125,7 +126,7 @@ struct LogTailStoreTests {
         await LogTailTestSupport.waitUntil { store.records.first?.recordID == 6 }
 
         #expect(store.records.map(\.recordID) == [6, 5, 4, 3])
-        #expect(!store.isExpanded(recordID: "1"))
+        #expect(!store.isExpanded(recordID: row1ID))
         #expect(store.streamState == .connected)
     }
 

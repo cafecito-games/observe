@@ -20,7 +20,7 @@ struct LogTailStoreLifecycleTests {
     )
 
     @Test("Background and foreground resume one quiet tail while preserving live session state")
-    func resumesQuietTailAfterForegroundWithoutResettingSession() async {
+    func resumesQuietTailAfterForegroundWithoutResettingSession() async throws {
         let initial = [LogTailTestSupport.makeRecord(id: 1, offsetSeconds: 10, body: "initial-row")]
         let fakeLogs = FakeLogService(
             response: .success(LogPage(logs: initial, nextCursor: 1, hasMore: true))
@@ -39,7 +39,8 @@ struct LogTailStoreLifecycleTests {
         await initialChannel.waitUntilConnected()
         await LogTailTestSupport.waitUntil { store.records.map(\.recordID) == [1] }
 
-        store.toggleExpanded(recordID: "1")
+        let row1ID = try #require(store.entries.first { $0.record.recordID == 1 }?.id)
+        store.toggleExpanded(recordID: row1ID)
         store.pause()
         initialChannel.yield(LogTailTestSupport.makeRecord(id: 2, offsetSeconds: 20, body: "while-paused"))
         await LogTailTestSupport.waitUntil { store.pendingBufferedCount == 1 }
@@ -54,7 +55,7 @@ struct LogTailStoreLifecycleTests {
         #expect(store.pendingBufferedRecords.map(\.recordID) == [2])
         #expect(store.filter == Self.initialFilter)
         #expect(store.isPaused)
-        #expect(store.isExpanded(recordID: "1"))
+        #expect(store.isExpanded(recordID: row1ID))
         #expect(store.hasMoreHistory)
 
         store.handleScenePhaseChange(.active)
@@ -66,7 +67,7 @@ struct LogTailStoreLifecycleTests {
         #expect(store.records.map(\.recordID) == [1])
         #expect(store.pendingBufferedRecords.map(\.recordID) == [2])
         #expect(store.isPaused)
-        #expect(store.isExpanded(recordID: "1"))
+        #expect(store.isExpanded(recordID: row1ID))
 
         store.handleScenePhaseChange(.active)
         store.onAppear()
