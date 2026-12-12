@@ -241,13 +241,38 @@ once as the authoritative contract and cross-referenced from other docs.
 Log delivery is **at-least-once**. `observe-scout` persists file offsets to `logs.checkpoint_path`
 (via atomic temp-file write + rename) **only after `sdk.Flush()` succeeds** — never on enqueue.
 
+**State machine and recovery guarantees:** `scout/publish.LogPublisher` tracks delivery durability
+through explicit serialized states (`queued`, `flushing`, `retrying`, `delivered_save_pending`, and
+terminal `closed`):
+
+- **Ambiguous flush wait timeout vs. terminal delivery failure:** Each flush attempt is bounded by
+  `publish.DefaultLogFlushTimeout` (`30s`). If the wait timeout or caller context expires while
+  delivery is still ambiguous, `observe-scout` leaves the checkpoint untouched and keeps the batch
+  in the active SDK client without resetting the client or duplicating records, then retries
+  `Flush()` with exponential backoff (`logs.backoff_initial` to `logs.backoff_max`). If `Flush()`
+  returns a terminal delivery error while the wait context is healthy (for example, the SDK
+  exhausted `MaxAttempts` under `RequestTimeout` or HTTP `5xx`), `observe-scout` leaves the
+  checkpoint untouched, replaces the underlying SDK client via `ResetClient` (so retained
+  historical SDK failures cannot poison subsequent flushes), and replays the uncheckpointed batch
+  from the start. Partial re-enqueue tracks the per-record progress cursor so mid-replay
+  backpressure (`ErrQueueFull`) never duplicates already-accepted records.
+- **Checkpoint save retry (`delivered_save_pending`):** Once `sdk.Flush()` returns `nil`, the
+  delivered batch is cleared *before* `checkpoint.Store.Save()` writes `offsets.json`. If the disk
+  write fails transiently, the publisher enters `delivered_save_pending` and retries `Save()` alone
+  without re-enqueuing or re-flushing already-delivered logs.
+
 **Duplicate window:** If `observe-scout` crashes, is `SIGKILL`ed, or loses power after the Observe
-server accepts a batch but before the checkpoint rename completes on disk (or if an HTTP response
-is lost after the server persisted the envelope), the next restart resumes from the last committed
-checkpoint and replays at most one batch (up to `logs.batch_size` records or `logs.flush_interval`
-worth of lines, whichever flushed the batch). Expect occasional duplicate log lines across hard
-crashes; this is intentional and matches Filebeat and Vector's durability tradeoff, avoiding silent
-data loss.
+server accepts a batch but before the checkpoint rename completes on disk — or if an HTTP response
+is lost after the server persisted the envelope and retries exhaust `RequestTimeout` — the recovery
+replay (or next restart from the last committed checkpoint) replays at most one batch (up to
+`logs.batch_size` records or `logs.flush_interval` worth of lines, whichever flushed the batch).
+Expect occasional duplicate log lines across ambiguous timeouts and hard crashes; this is
+intentional and matches Filebeat and Vector's durability tradeoff, avoiding silent agent-side data
+loss (note that Observe's ingest HTTP `200` acknowledges in-memory ingest queue acceptance rather
+than an fsync'd SQLite commit, so an abrupt server crash before the writer drains its queue can
+still drop queued envelopes). See
+[`docs/logs.md`](logs.md#example-3-ambiguous-timeout-with-possible-duplicate-delivery-and-safe-checkpointing)
+for a step-by-step walkthrough of ambiguous timeouts, replay duplicates, and persisted log identity.
 
 Partial lines at EOF are never shipped — lines are only framed and emitted on newline (`\n`).
 File identity is keyed on the hash of the first `logs.fingerprint_bytes` plus file size (not inode

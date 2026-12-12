@@ -102,7 +102,13 @@ type MetricQueryResult struct {
 	Series []MetricSeriesResult `json:"series"`
 }
 
-// LogRecord is a single structured log record returned by the Query API.
+// LogRecord is a single structured log record returned by the Query API
+// (GET /v1/logs, GET /v1/logs/tail, or GET /v1/traces/{trace_id}).
+//
+// For persisted records, ID is a positive partition-local SQLite row ID
+// starting at 1 in each UTC daily partition, so unique cross-day identity is
+// (Timestamp.UTC().Format("2006-01-02"), ID). Live records from TailLogs are
+// broadcast on ingest enqueue before SQLite persistence and have ID == 0.
 type LogRecord struct {
 	ID          int64          `json:"id,omitempty"`
 	Timestamp   time.Time      `json:"timestamp"`
@@ -160,7 +166,12 @@ type LogPredicate struct {
 	Value    string                `json:"value,omitempty"`
 }
 
-// LogQuery filters structured logs across partitions.
+// LogQuery filters structured logs across retained UTC daily partitions.
+//
+// From and To are inclusive nanosecond bounds (encoded as UTC RFC3339Nano).
+// Cursor accepts an opaque LogPage.NextCursor token verbatim (or a legacy
+// non-negative decimal Unix nanosecond timestamp) to continue pagination in
+// deterministic (ts_ns DESC, id DESC) order.
 //
 // Legacy scalar/map fields (Service, ServerID, Environment, Release, TraceID,
 // Attributes) are preserved as backward-compatible positive match conveniences
@@ -184,7 +195,10 @@ type LogQuery struct {
 	Cursor      string            `json:"cursor,omitempty"`
 }
 
-// LogPage is a paginated log query result.
+// LogPage is a paginated log query result ordered deterministically by
+// (ts_ns DESC, id DESC). When HasMore is true, pass NextCursor verbatim as
+// LogQuery.Cursor with the same filters and window to fetch the next older
+// page.
 type LogPage struct {
 	Logs       []LogRecord `json:"logs"`
 	NextCursor string      `json:"next_cursor,omitempty"`
