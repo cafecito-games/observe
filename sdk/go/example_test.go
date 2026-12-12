@@ -97,6 +97,37 @@ func ExampleClient_CaptureError() {
 	log.Println("stored as", eventID)
 }
 
+// ExampleClient_CapturePanic reports a panic inside an existing recovery block
+// without changing how the caller propagates or handles the panic.
+func ExampleClient_CapturePanic() {
+	client, ctx := exampleClient()
+
+	runWithExistingRecovery := func() {
+		defer func() {
+			if recovered := recover(); recovered != nil {
+				eventID, err := client.CapturePanic(ctx, recovered, observe.EventOptions{
+					Tags: map[string]string{"component": "job-runner"},
+				})
+				if err != nil {
+					log.Println("observe panic capture:", err)
+				} else if eventID != "" {
+					flushCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+					defer cancel()
+					if flushErr := client.Flush(flushCtx); flushErr != nil {
+						log.Println("observe panic flush:", flushErr)
+					}
+				}
+				// Re-panic preserves the original panic value and stack.
+				panic(recovered)
+			}
+		}()
+
+		// Work that may panic.
+	}
+
+	runWithExistingRecovery()
+}
+
 // ExampleClient_StartSpan traces one unit of work with a child span.
 func ExampleClient_StartSpan() {
 	client, ctx := exampleClient()

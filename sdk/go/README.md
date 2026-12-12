@@ -239,6 +239,59 @@ type and its message as the value, and returns the 32-character lowercase hexade
 Query API stores it under (`observe issues`, `observe events get <id>`). A nil error is rejected
 synchronously and returns an empty ID; a non-empty ID means the event was accepted into the queue.
 
+### Panic capture and goroutine recovery
+
+For callers that already own `recover()`, `(*Client).CapturePanic` enqueues a panic event with a
+stable `"panic"` exception category and the recovered value's concrete Go type without serializing
+the panic value or calling `Error()`/`String()` on user objects. Call it synchronously inside the
+deferred recovery function so the panicking application frame is preserved in the stack. A `nil`
+recovered value is a no-op; `CapturePanic` only enqueues and never flushes on its own.
+
+```go
+defer func() {
+	if recovered := recover(); recovered != nil {
+		if eventID, err := client.CapturePanic(ctx, recovered, observe.EventOptions{
+			Tags: map[string]string{"component": "job-runner"},
+		}); err == nil && eventID != "" {
+			flushCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			defer cancel()
+			_ = client.Flush(flushCtx)
+		}
+		panic(recovered)
+	}
+}()
+```
+
+For background goroutines, timers, and scheduled loops outside HTTP recovery, import
+`github.com/cafecito-games/observe/sdk/go/observerecovery`:
+
+```go
+import "github.com/cafecito-games/observe/sdk/go/observerecovery"
+
+// Noncritical background writer: explicitly suppress propagation so a panic is
+// captured, flushed, and terminates only this goroutine without restarting it.
+observerecovery.Go(ctx, client, observerecovery.Options{
+	Name:         "noncritical-metrics-writer",
+	Suppress:     true,
+	FlushTimeout: 2 * time.Second,
+	OnError:      func(err error) { localLogger.Error("observe recovery failed", "err", err) },
+}, func(workerCtx context.Context) {
+	runWriter(workerCtx)
+})
+```
+
+- `observerecovery.Recover(ctx, client, opts)` must be called directly in a `defer` statement
+  (`defer observerecovery.Recover(ctx, client, opts)`). On normal returns it neither captures nor
+  flushes.
+- By default (`Suppress: false`), `Recover` and `Go` re-panic the exact original recovered value
+  after reporting and bounded flushing (even when telemetry fails). An unhandled re-panic on a
+  goroutine terminates the Go process.
+- `FlushTimeout` defaults to `2s` (`observerecovery.DefaultFlushTimeout`) using a fresh bounded
+  background context so delivery still proceeds when the caller's `ctx` is already canceled; a
+  negative duration skips flushing. `Recover` never calls `client.Shutdown`.
+- Avoid nesting multiple reporting boundaries along the same propagation path: each propagating
+  `Recover` (or manual `CapturePanic`) reports independently and can emit duplicate events.
+
 ## Tracing and HTTP propagation
 
 ```go

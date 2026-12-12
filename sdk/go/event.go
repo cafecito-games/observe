@@ -6,6 +6,7 @@ package observe
 import (
 	"context"
 	"fmt"
+	"reflect"
 	"runtime"
 	"strings"
 	"time"
@@ -15,6 +16,10 @@ import (
 
 // maxStackFrames bounds how deep a captured stack may be.
 const maxStackFrames = 64
+
+// panicExceptionCategory is the stable exception type recorded for recovered
+// panics so issue grouping never depends on user panic value text.
+const panicExceptionCategory = "panic"
 
 // sdkPackagePrefix is this module's package path. Frames inside it are not
 // application frames.
@@ -56,6 +61,44 @@ func (c *Client) CaptureError(ctx context.Context, cause error, options EventOpt
 		return "", invalidTelemetry("CaptureError requires a non-nil error")
 	}
 
+	return c.captureEvent(ctx, exceptionType(cause), cause.Error(), options, 3)
+}
+
+// CapturePanic validates and enqueues one error event for an already recovered
+// panic value, returning the event ID the Query API will store it under.
+//
+// A nil recovered value is a no-op and returns an empty EventID and nil error
+// without touching the delivery queue. Under standard Go semantics (Go 1.21+),
+// panic(nil) produces a non-nil *runtime.PanicNilError from recover(), which
+// CapturePanic records like any other recovered value.
+//
+// CapturePanic records a stable panic category ("panic") and the recovered
+// value's concrete Go type without serializing the value or calling Error or
+// String on user objects, so panic value text never leaks and hostile
+// Stringer/error implementations or non-comparable values cannot fail capture.
+//
+// Call CapturePanic synchronously inside a deferred recovery function to
+// preserve the panicking application frame in the captured stack. If ctx
+// carries an active SDK span, the event inherits its trace and span IDs.
+//
+// CapturePanic only enqueues the event; callers that need bounded delivery
+// before re-panicking or exiting should call Flush separately or use package
+// observerecovery.
+func (c *Client) CapturePanic(ctx context.Context, recovered any, options EventOptions) (EventID, error) {
+	if c.isNoop() || recovered == nil {
+		return "", nil
+	}
+
+	return c.captureEvent(ctx, panicExceptionCategory, panicType(recovered), options, 3)
+}
+
+func (c *Client) captureEvent(
+	ctx context.Context,
+	exceptionName string,
+	exceptionValue string,
+	options EventOptions,
+	skip int,
+) (EventID, error) {
 	level := options.Level
 	if level == "" {
 		level = LogError
@@ -81,9 +124,9 @@ func (c *Client) CaptureError(ctx context.Context, cause error, options EventOpt
 			EventID:        eventID,
 			Timestamp:      c.timestampOrNow(options.Timestamp),
 			Level:          string(level),
-			ExceptionType:  exceptionType(cause),
-			ExceptionValue: cause.Error(),
-			Frames:         captureStack(2),
+			ExceptionType:  exceptionName,
+			ExceptionValue: exceptionValue,
+			Frames:         captureStack(skip),
 			Tags:           tags,
 			UserID:         options.UserID,
 			TraceID:        traceID,
@@ -101,6 +144,12 @@ func (c *Client) CaptureError(ctx context.Context, cause error, options EventOpt
 // Observe's issue grouping expects.
 func exceptionType(cause error) string {
 	return fmt.Sprintf("%T", cause)
+}
+
+// panicType renders a recovered panic value's concrete Go type without
+// invoking Error, String, or equality checks on the value.
+func panicType(recovered any) string {
+	return reflect.TypeOf(recovered).String()
 }
 
 // captureStack collects the caller's stack in the bottom-to-top frame order

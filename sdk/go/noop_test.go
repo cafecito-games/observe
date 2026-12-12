@@ -108,6 +108,19 @@ func TestNoopAndNilClientMethods(t *testing.T) {
 			assert.NoError(t, err)
 			assert.Empty(t, nilEventID)
 
+			// CapturePanic returns empty EventID and nil error for non-nil and nil values.
+			panicEventID, err := client.CapturePanic(baseCtx, "boom", observe.EventOptions{
+				Level: observe.LogFatal,
+			})
+			assert.NoError(t, err)
+			assert.Empty(t, panicEventID)
+
+			nilPanicEventID, err := client.CapturePanic(nilCtx, nil, observe.EventOptions{
+				Level: observe.LogLevel("invalid"),
+			})
+			assert.NoError(t, err)
+			assert.Empty(t, nilPanicEventID)
+
 			// Flush, FlushWithResult, Sequence, and Shutdown succeed even with
 			// nil or canceled contexts, invalid flush options, and when repeated.
 			assert.Zero(t, client.Sequence())
@@ -147,6 +160,8 @@ func TestNoopAndNilClientMethods(t *testing.T) {
 				Body:  "after shutdown",
 			}))
 			_, err = client.CaptureError(baseCtx, errors.New("after shutdown"), observe.EventOptions{})
+			assert.NoError(t, err)
+			_, err = client.CapturePanic(baseCtx, "after shutdown", observe.EventOptions{})
 			assert.NoError(t, err)
 
 			// Stats always returns zero values.
@@ -211,6 +226,10 @@ func TestNoopClientConcurrent(t *testing.T) {
 					eventID, err := target.CaptureError(spanCtx, errors.New("transient"), observe.EventOptions{})
 					assert.NoError(t, err)
 					assert.Empty(t, eventID)
+
+					panicID, err := target.CapturePanic(spanCtx, "transient panic", observe.EventOptions{})
+					assert.NoError(t, err)
+					assert.Empty(t, panicID)
 
 					assert.NoError(t, span.End(observe.SpanStatusOK))
 					assert.Zero(t, target.Sequence())
