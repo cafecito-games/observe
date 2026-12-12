@@ -207,6 +207,16 @@ func TestClassifySQLRejectsInvalidOrConflictingDeclarations(t *testing.T) {
 			sql:       "-- name: First :one\n-- " + strings.Repeat("x", maxSQLScanBytes) + "\nSELECT 1",
 			operation: "QUERY",
 		},
+		{
+			name:      "line comment opener split across scan boundary",
+			sql:       "-- name: First :one\n" + strings.Repeat(" ", maxSQLScanBytes-len("-- name: First :one\n")-1) + "-- name: Second :one\nSELECT 1",
+			operation: "QUERY",
+		},
+		{
+			name:      "block comment opener split across scan boundary",
+			sql:       "-- name: First :one\n" + strings.Repeat(" ", maxSQLScanBytes-len("-- name: First :one\n")-1) + "/* note */\n-- name: Second :one\nSELECT 1",
+			operation: "QUERY",
+		},
 	}
 
 	for _, testCase := range cases {

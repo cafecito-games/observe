@@ -98,7 +98,8 @@ construction time. Passing a `nil` `*observe.Client` returns a safe no-op tracer
 - **Client duration includes row consumption:** `pgx` invokes `TraceQueryEnd` when rows are
   exhausted or closed, not when the first packet arrives.
 - **Close `pgx.Rows` before ending the parent span:** Always call `rows.Close()` (including on early
-  exit) before ending the parent Observe span; otherwise `root.End` returns `observe.ErrOpenSpans`.
+  exit) before ending the parent Observe span; closing rows after the parent root has already ended
+  reports `observe.ErrSpanEnded` via `Options.OnError` and drops that query span.
 - **`QueryRow` requires `Scan`:** `pgx` does not invoke `TraceQueryEnd` for `QueryRow` until `Scan`
   is called on the returned `pgx.Row`.
 - **Close `pgx.BatchResults` before ending the parent span:** `pgx` invokes `TraceBatchEnd` when

@@ -177,6 +177,9 @@ func hasConflictingSQLCDeclaration(rest string, truncated bool) bool {
 			index = next
 			continue
 		}
+		if truncated && index+1 == len(rest) && (rest[index] == '-' || rest[index] == '/') {
+			return true
+		}
 		return false
 	}
 	return truncated

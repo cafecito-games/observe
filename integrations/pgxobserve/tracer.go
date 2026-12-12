@@ -45,8 +45,10 @@
 //   - Always close [pgx.BatchResults] (via results.Close) before ending the
 //     parent span.
 //
-// Failing to finish a pgx operation before calling End on an Observe root span
-// causes [observe.Span.End] to return [observe.ErrOpenSpans].
+// Finishing a pgx operation after calling End on the Observe parent root span
+// reports [observe.ErrSpanEnded] via Options.OnError instead of recording the
+// child span on that transaction, and never calling Close or Scan leaves the
+// operation unrecorded.
 //
 // # SQL Template Trust Model
 //
