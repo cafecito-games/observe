@@ -213,9 +213,9 @@ struct LegacyLogCursorHostileInputTests {
         let samples = [
             #"{"logs":[],"next_cursor""#,
             #"{"logs":[],"next_cursor":"#,
-            #"{"logs":[{"body":"unterminated next_cursor"#,
-            #"{"body":"trailing escape \"#,
-            #"{"body":"brace } and quote \" inside","has_more":false}"#,
+            #"{"next_cursor":5,"logs":[{"body":"unterminated"#,
+            #"{"next_cursor":5,"body":"trailing escape \"#,
+            #"{"next_cursor":5,"logs":[{"body":"unclosed array"}"#,
             #"{"attributes":{"next_cursor":5},"has_more":false}"#,
             #"{"logs":[{"attributes":{"next_cursor":5}}],"has_more":false}"#,
             #"{"next_cursor":5}  trailing"#,
@@ -240,8 +240,20 @@ struct LegacyLogCursorHostileInputTests {
         let payload = "{\"logs\":[],\"" + escapedKey + "\":5,\"has_more\":true}"
         let data = Data(payload.utf8)
 
-        #expect(payload.contains("u006eext_cursor"))
+        #expect(payload.contains("\\u006eext_cursor"))
         #expect(try LegacyLogCursorCompatibility.normalizingLogPageCursor(in: data) == data)
+    }
+
+    @Test("Rewrites the cursor while preserving sibling strings holding braces and escaped quotes")
+    func preservesAdversarialSiblingStrings() throws {
+        let sibling = #"brace } and { and quote \" and colon : inside"#
+        let payload = #"{"logs":[{"body":"\#(sibling)"}],"next_cursor":5,"has_more":true}"#
+        let normalized = try LegacyLogCursorCompatibility.normalizingLogPageCursor(in: Data(payload.utf8))
+        let text = try #require(String(bytes: normalized, encoding: .utf8))
+
+        #expect(text.contains(#""next_cursor":"5""#))
+        #expect(text.contains(sibling))
+        #expect(!text.contains(#""next_cursor":5"#))
     }
 
     @Test("Rewrites only the top-level cursor when a record attribute shares its name")
@@ -258,7 +270,7 @@ struct LegacyLogCursorHostileInputTests {
     @Test("Terminates without trapping on deeply nested and oversized tokens")
     func terminatesOnPathologicalPayloads() throws {
         let deepPrefix = String(repeating: "[", count: 20_000)
-        let deep = Data(#"{"logs":"#.utf8) + Data(deepPrefix.utf8)
+        let deep = Data(#"{"next_cursor":5,"logs":"#.utf8) + Data(deepPrefix.utf8)
         #expect(try LegacyLogCursorCompatibility.normalizingLogPageCursor(in: deep) == deep)
 
         let hugeDigits = String(repeating: "9", count: 50_000)
