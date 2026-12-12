@@ -1,0 +1,230 @@
+# Example PostgreSQL dashboard for Observe (integrations/pgxobserve).
+#
+# Producer split:
+#   - pgxobserve.PoolCollector supplies pool snapshot gauges and acquire count deltas:
+#       db.pool.connections.{total,idle,acquired,max,constructing}
+#       db.pool.acquire, db.pool.acquire.empty, db.pool.acquire.canceled
+#   - pgxobserve.Tracer (with RecordMetrics: true) supplies duration distributions
+#     and query error/slow counters:
+#       db.pool.acquire.duration, db.query.duration, db.query.errors, db.query.slow
+#
+# Attach pgxobserve.NewTracer with RecordMetrics: true and start one
+# pgxobserve.NewPoolCollector per pgxpool.Pool using the same PoolName label.
+#
+# Copy this file into your service repository, edit `project` (and `variables`
+# defaults if needed), then validate and apply it with:
+#
+#   observe dashboards validate --file server/configs/dashboards.postgresql.example.yaml
+#   observe dashboards apply    --file server/configs/dashboards.postgresql.example.yaml --dry-run
+#   observe dashboards apply    --file server/configs/dashboards.postgresql.example.yaml
+#
+# Full documentation: docs/dashboards.md and integrations/pgxobserve/README.md
+
+version: 1
+dashboard: postgresql-pool
+title: PostgreSQL pool and query health
+project: postgres-api
+range: 1h
+refresh: 15s
+
+variables:
+  - name: pool
+    from: dimension
+    default: default
+
+queries:
+  pool_acquired:
+    metric: db.pool.connections.acquired
+    where: {pool: $pool}
+  pool_max:
+    metric: db.pool.connections.max
+    where: {pool: $pool}
+  pool_total:
+    metric: db.pool.connections.total
+    where: {pool: $pool}
+  pool_idle:
+    metric: db.pool.connections.idle
+    where: {pool: $pool}
+  pool_constructing:
+    metric: db.pool.connections.constructing
+    where: {pool: $pool}
+  pool_acquire:
+    metric: db.pool.acquire
+    where: {pool: $pool}
+  pool_acquire_empty:
+    metric: db.pool.acquire.empty
+    where: {pool: $pool}
+  pool_acquire_canceled:
+    metric: db.pool.acquire.canceled
+    where: {pool: $pool}
+  pool_acquire_duration:
+    metric: db.pool.acquire.duration
+    where: {pool: $pool}
+  query_duration:
+    metric: db.query.duration
+    where: {pool: $pool}
+  query_duration_by_op:
+    metric: db.query.duration
+    where: {pool: $pool}
+    group_by: [operation]
+  query_errors:
+    metric: db.query.errors
+    where: {pool: $pool}
+  query_errors_by_op:
+    metric: db.query.errors
+    where: {pool: $pool}
+    group_by: [operation]
+  query_slow:
+    metric: db.query.slow
+    where: {pool: $pool}
+  query_slow_by_op:
+    metric: db.query.slow
+    where: {pool: $pool}
+    group_by: [operation]
+
+sections:
+  - id: pool-connections
+    title: Pool connections
+    rows:
+      - height: compact
+        widgets:
+          - type: stat
+            title: Acquired connections
+            query: pool_acquired
+            agg: last
+            sparkline: true
+          - type: stat
+            title: Max connections
+            query: pool_max
+            agg: last
+          - type: stat
+            title: Total connections
+            query: pool_total
+            agg: last
+          - type: stat
+            title: Idle connections
+            query: pool_idle
+            agg: last
+      - height: medium
+        widgets:
+          - type: timeseries
+            title: Acquired connections
+            query: pool_acquired
+            agg: last
+          - type: timeseries
+            title: Max connections
+            query: pool_max
+            agg: last
+          - type: timeseries
+            title: Constructing connections
+            query: pool_constructing
+            agg: last
+      - height: medium
+        widgets:
+          - type: timeseries
+            title: Total connections
+            query: pool_total
+            agg: last
+          - type: timeseries
+            title: Idle connections
+            query: pool_idle
+            agg: last
+
+  - id: acquisition-pressure
+    title: Acquisition pressure
+    rows:
+      - height: compact
+        widgets:
+          - type: stat
+            title: Successful acquires
+            query: pool_acquire
+            agg: sum
+            compare: previous_window
+          - type: stat
+            title: Empty pool acquires
+            query: pool_acquire_empty
+            agg: sum
+            compare: previous_window
+          - type: stat
+            title: Canceled acquires
+            query: pool_acquire_canceled
+            agg: sum
+            compare: previous_window
+      - height: medium
+        widgets:
+          - type: timeseries
+            title: Successful acquires
+            query: pool_acquire
+            agg: sum
+          - type: timeseries
+            title: Empty pool acquires
+            query: pool_acquire_empty
+            agg: sum
+          - type: timeseries
+            title: Canceled acquires
+            query: pool_acquire_canceled
+            agg: sum
+
+  - id: latency
+    title: Wait vs query latency
+    rows:
+      - height: tall
+        widgets:
+          - type: quantile_band
+            title: Pool acquire wait
+            query: pool_acquire_duration
+            aggs: [p50, p95, p99]
+            unit: ms
+          - type: quantile_band
+            title: Query latency
+            query: query_duration
+            aggs: [p50, p95, p99]
+            unit: ms
+      - height: medium
+        widgets:
+          - type: timeseries
+            title: Query p95 by operation
+            query: query_duration_by_op
+            agg: p95
+            unit: ms
+          - type: timeseries
+            title: Query p99 by operation
+            query: query_duration_by_op
+            agg: p99
+            unit: ms
+
+  - id: errors-and-slow
+    title: Errors and slow queries
+    rows:
+      - height: compact
+        widgets:
+          - type: stat
+            title: Query errors
+            query: query_errors
+            agg: sum
+            compare: previous_window
+          - type: stat
+            title: Slow queries
+            query: query_slow
+            agg: sum
+            compare: previous_window
+      - height: medium
+        widgets:
+          - type: timeseries
+            title: Query errors by operation
+            query: query_errors_by_op
+            agg: sum
+          - type: timeseries
+            title: Slow queries by operation
+            query: query_slow_by_op
+            agg: sum
+      - height: compact
+        widgets:
+          - type: note
+            span: 12
+            title: Producer setup
+            markdown: |
+              **Collector** (`pgxobserve.NewPoolCollector`) emits connection gauges and acquire count deltas.
+              **Tracer** (`pgxobserve.NewTracer` with `RecordMetrics: true`) emits acquire wait and query
+              latency distributions plus error and slow query counts. Configure matching `PoolName` labels
+              on both so `$pool` correlates every panel.

@@ -7,7 +7,10 @@ model, applied from CI, or composed on an iPad.
 For architectural rationale and design alternatives, see the
 [Dashboards design document](superpowers/specs/2026-12-09-ipad-dashboards-design.md). For an
 annotated starter file you can copy and edit, see
-[`server/configs/dashboards.example.yaml`](../server/configs/dashboards.example.yaml).
+[`server/configs/dashboards.example.yaml`](../server/configs/dashboards.example.yaml). For a
+ready-to-use PostgreSQL pool and query health board paired with `integrations/pgxobserve`, see
+[`server/configs/dashboards.postgresql.example.yaml`](../server/configs/dashboards.postgresql.example.yaml)
+and [PostgreSQL example dashboard](#postgresql-example-dashboard).
 
 > **Published vs. local boards:** A board applied with `observe dashboards apply` (or explicitly
 > published from an iPad) is stored on the server in `meta.db` and is visible to **every** enrolled
@@ -739,3 +742,33 @@ observe dashboards delete checkout-health [--yes]
   and re-applies to an identical stored document.
 - `delete <name>` permanently deletes the published board from the server (deletion does not take a
   revision). Interactive TTY confirmation on stderr is required unless `--yes` (`-y`) is passed.
+
+---
+
+## PostgreSQL example dashboard
+
+[`server/configs/dashboards.postgresql.example.yaml`](../server/configs/dashboards.postgresql.example.yaml)
+is a starter dashboard for applications using [`integrations/pgxobserve`](../integrations/pgxobserve/README.md).
+It covers connection headroom (`acquired` vs `max`, `total`, `idle`, `constructing`), acquisition
+pressure (`acquire`, `empty`, `canceled`), wait vs query latency percentiles (`p50`/`p95`/`p99`),
+and error/slow query counts, filtered by the `$pool` dimension variable.
+
+Two producers populate the board and must be configured with matching `PoolName` labels (defaulting
+to `"default"`):
+
+- **`pgxobserve.NewPoolCollector`** supplies `pgxpool.Stat` snapshots: the five
+  `db.pool.connections.*` gauges and the `db.pool.acquire`, `db.pool.acquire.empty`, and
+  `db.pool.acquire.canceled` counter deltas. Start one collector per `pgxpool.Pool` in your own
+  goroutine.
+- **`pgxobserve.NewTracer` with `RecordMetrics: true`** supplies per-operation duration
+  distributions (`db.pool.acquire.duration`, `db.query.duration`) and query counters
+  (`db.query.errors`, `db.query.slow`) independent of active spans and `TraceAcquire`.
+
+Copy the example file into your service repository, adjust `project` (and `variables` if desired),
+then validate and apply it:
+
+```sh
+observe dashboards validate --file server/configs/dashboards.postgresql.example.yaml
+observe dashboards apply    --file server/configs/dashboards.postgresql.example.yaml --dry-run
+observe dashboards apply    --file server/configs/dashboards.postgresql.example.yaml
+```

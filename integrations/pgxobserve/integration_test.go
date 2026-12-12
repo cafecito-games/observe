@@ -512,3 +512,137 @@ func assertNoSecretsInTransactions(t *testing.T, txns []observetest.RecordedTran
 		assert.NotContains(t, serialized, secret)
 	}
 }
+
+func TestIntegrationPoolCollectorAndHookMetrics(t *testing.T) {
+	dsn := requireTestDSN(t)
+	server := observetest.NewServer(t)
+	client := server.Client(t)
+
+	var errMu sync.Mutex
+	var collectorErrors []error
+	recordErr := func(err error) {
+		errMu.Lock()
+		collectorErrors = append(collectorErrors, err)
+		errMu.Unlock()
+	}
+
+	poolCfg, err := pgxpool.ParseConfig(dsn)
+	require.NoError(t, err)
+	poolCfg.MaxConns = 1
+	poolCfg.MinConns = 0
+	poolCfg.ConnConfig.Tracer = pgxobserve.NewTracer(client, &pgxobserve.Options{
+		PoolName:           "contention",
+		TraceAcquire:       false,
+		RecordMetrics:      true,
+		SlowQueryThreshold: 40 * time.Millisecond,
+		OnError:            recordErr,
+	})
+
+	pool, err := pgxpool.NewWithConfig(context.Background(), poolCfg)
+	require.NoError(t, err)
+	defer pool.Close()
+
+	// Warm up one connection so the pool is reachable before starting the collector.
+	require.NoError(t, pool.Ping(context.Background()))
+	require.NoError(t, client.Flush(context.Background()))
+	server.Reset()
+
+	collector := pgxobserve.NewPoolCollector(client, pool, &pgxobserve.PoolOptions{
+		PoolName: "contention",
+		Interval: 25 * time.Millisecond,
+		OnError:  recordErr,
+	})
+
+	collectorCtx, stopCollector := context.WithCancel(context.Background())
+	collectorDone := make(chan error, 1)
+	go func() {
+		collectorDone <- collector.Run(collectorCtx)
+	}()
+
+	// Hold the single connection to force both empty-pool contention and canceled acquire.
+	heldConn, err := pool.Acquire(context.Background())
+	require.NoError(t, err)
+
+	// 1. Force a canceled acquire while the only connection is held.
+	cancelCtx, cancelWait := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	_, err = pool.Acquire(cancelCtx)
+	cancelWait()
+	require.Error(t, err)
+
+	// 2. Force an empty-pool wait that succeeds once heldConn is released.
+	waiterDone := make(chan error, 1)
+	go func() {
+		conn, acquireErr := pool.Acquire(context.Background())
+		if acquireErr != nil {
+			waiterDone <- acquireErr
+			return
+		}
+		var one int
+		queryErr := conn.QueryRow(context.Background(), "-- name: FastPing :one\nSELECT 1").Scan(&one)
+		conn.Release()
+		waiterDone <- queryErr
+	}()
+
+	time.Sleep(40 * time.Millisecond)
+	heldConn.Release()
+	require.NoError(t, <-waiterDone)
+
+	// 3. Run a slow query (>= 40ms) without any parent span.
+	_, err = pool.Exec(context.Background(), "-- name: SlowSleep :exec\nSELECT pg_sleep(0.06)")
+	require.NoError(t, err)
+
+	// 4. Run a failing query without any parent span.
+	_, err = pool.Exec(context.Background(), "SELECT 1 / 0")
+	require.Error(t, err)
+
+	// Allow at least one collector tick after all operations complete.
+	time.Sleep(80 * time.Millisecond)
+	stopCollector()
+	require.ErrorIs(t, <-collectorDone, context.Canceled)
+	require.NoError(t, client.Flush(context.Background()))
+
+	assert.Empty(t, server.Transactions(), "unparented queries and pool collector must not create root transactions")
+
+	seenNames := make(map[string]int)
+	var acquireSum, canceledSum, emptySum, errorSum, slowSum float64
+	for _, metric := range server.Metrics() {
+		seenNames[metric.Name]++
+		assert.Equal(t, "contention", metric.Attributes[pgxobserve.MetricLabelPool], "metric %s pool label", metric.Name)
+		assert.NotContains(t, metric.Attributes, "db.query.summary")
+
+		switch metric.Name {
+		case pgxobserve.MetricDBPoolAcquire:
+			acquireSum += metric.Value
+		case pgxobserve.MetricDBPoolAcquireCanceled:
+			canceledSum += metric.Value
+		case pgxobserve.MetricDBPoolAcquireEmpty:
+			emptySum += metric.Value
+		case pgxobserve.MetricDBPoolAcquireDuration:
+			assert.Equal(t, observe.UnitMillisecond, metric.Unit)
+			assert.Equal(t, observe.Attributes{pgxobserve.MetricLabelPool: "contention"}, metric.Attributes)
+		case pgxobserve.MetricDBQueryDuration:
+			assert.Equal(t, observe.UnitMillisecond, metric.Unit)
+			assert.Equal(t, "SELECT", metric.Attributes[pgxobserve.MetricLabelOperation])
+			assert.Len(t, metric.Attributes, 2)
+		case pgxobserve.MetricDBQueryErrors:
+			errorSum += metric.Value
+			assert.Equal(t, "SELECT", metric.Attributes[pgxobserve.MetricLabelOperation])
+		case pgxobserve.MetricDBQuerySlow:
+			slowSum += metric.Value
+			assert.Equal(t, "SELECT", metric.Attributes[pgxobserve.MetricLabelOperation])
+		}
+	}
+
+	for _, descriptor := range pgxobserve.MetricInventory() {
+		assert.Greater(t, seenNames[descriptor.Name], 0, "expected metric %s to be emitted", descriptor.Name)
+	}
+	assert.GreaterOrEqual(t, acquireSum, 1.0)
+	assert.GreaterOrEqual(t, canceledSum, 1.0)
+	assert.GreaterOrEqual(t, emptySum, 1.0)
+	assert.GreaterOrEqual(t, errorSum, 1.0)
+	assert.GreaterOrEqual(t, slowSum, 1.0)
+
+	errMu.Lock()
+	assert.Empty(t, collectorErrors)
+	errMu.Unlock()
+}

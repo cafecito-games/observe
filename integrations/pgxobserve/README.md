@@ -3,10 +3,12 @@
 [![Go Reference](https://pkg.go.dev/badge/github.com/cafecito-games/observe/integrations/pgxobserve.svg)](https://pkg.go.dev/github.com/cafecito-games/observe/integrations/pgxobserve)
 
 An optional, pure-Go [`github.com/jackc/pgx/v5`](https://pkg.go.dev/github.com/jackc/pgx/v5) tracer
-for the [Observe Go SDK](../../sdk/go). Applications using `pgx/v5` (with `sqlc` or handwritten SQL)
-can observe pool acquisition, queries, connection dialing, batches, and `CopyFrom` operations as
-timed child spans under the caller's active Observe span — with stable query names, no raw SQL
-payloads, and without adding `pgx` to `sdk/go`'s dependency graph.
+and pool metrics collector for the [Observe Go SDK](../../sdk/go). Applications using `pgx/v5`
+(with `sqlc` or handwritten SQL) can observe pool acquisition, queries, connection dialing, batches,
+and `CopyFrom` operations as timed child spans under the caller's active Observe span — and emit
+continuous pool gauges, acquire counts, latency distributions, and error/slow query counters even
+outside sampled requests — with stable query names, bounded metric labels, no raw SQL payloads, and
+without adding `pgx` to `sdk/go`'s dependency graph.
 
 ## Install
 
@@ -22,23 +24,42 @@ go get github.com/cafecito-games/observe/integrations/pgxobserve@latest
 
 ## Quickstart
 
-### Connection pool (`pgxpool`)
+### Connection pool (`pgxpool`) with metrics
 
-Attach the tracer to `cfg.ConnConfig.Tracer` before calling `pgxpool.NewWithConfig`:
+Attach the tracer with `RecordMetrics: true` before calling `pgxpool.NewWithConfig`, and start one
+`PoolCollector` per pool with the **same `PoolName`** label:
 
 ```go
 cfg, err := pgxpool.ParseConfig(os.Getenv("DATABASE_URL"))
 if err != nil {
 	return err
 }
-cfg.ConnConfig.Tracer = pgxobserve.NewTracer(client, nil)
+cfg.ConnConfig.Tracer = pgxobserve.NewTracer(client, &pgxobserve.Options{
+	PoolName:           "primary",
+	TraceAcquire:       true,
+	RecordMetrics:      true,
+	SlowQueryThreshold: 250 * time.Millisecond,
+})
 
 pool, err := pgxpool.NewWithConfig(ctx, cfg)
 if err != nil {
 	return err
 }
 defer pool.Close()
+
+collector := pgxobserve.NewPoolCollector(client, pool, &pgxobserve.PoolOptions{
+	PoolName: "primary",
+	Interval: 15 * time.Second,
+})
+go func() {
+	if runErr := collector.Run(ctx); runErr != nil && !errors.Is(runErr, context.Canceled) {
+		log.Printf("pgx pool collector stopped: %v", runErr)
+	}
+}()
 ```
+
+The caller owns the goroutine, `ctx`, `pool`, and `client`. Canceling `ctx` stops the collector
+ticker promptly and returns `ctx.Err()` without closing or reconfiguring `pool` or `client`.
 
 ### Direct connection (`pgx.ConnectConfig`)
 
@@ -80,12 +101,22 @@ cfg.ConnConfig.Tracer = multitracer.New(
 | Option | Nil `*Options` default | Meaning |
 | --- | --- | --- |
 | Query tracing | Always enabled | Records `db.query` spans for `Query`, `QueryRow`, and `Exec`. |
-| `PoolName` | `""` (omitted) | Optional static label emitted as `db.client.connection.pool.name`. |
+| `PoolName` | `""` (omitted on spans; `"default"` on metrics) | Optional static label emitted as `db.client.connection.pool.name` on spans and `pool` on metrics. |
 | `TraceAcquire` | `true` | Records `db.pool.acquire` spans for `pgxpool.Acquire`. |
 | `TraceConnect` | `false` | Records `db.connect` spans for `pgx.Connect` / `pgx.ConnectConfig`. |
 | `TraceBatch` | `false` | Records one aggregate `db.batch` span with `db.batch.size` (no fabricated per-item durations). |
 | `TraceCopyFrom` | `false` | Records `db.copy` spans for `pgx.CopyFrom`. |
+| `RecordMetrics` | `false` | Emits `db.pool.acquire.duration`, `db.query.duration`, `db.query.errors`, and `db.query.slow` independent of active spans and `TraceAcquire`. |
+| `SlowQueryThreshold` | `250ms` | Minimum query duration (`>=`) that increments `db.query.slow` when `RecordMetrics` is `true`. Positive values override `250ms`. |
 | `OnError` | `nil` | Receives Observe SDK instrumentation errors without altering `pgx` driver errors. |
+
+### `PoolOptions` defaults
+
+| Option | Nil `*PoolOptions` default | Meaning |
+| --- | --- | --- |
+| `PoolName` | `"default"` | Static `pool` dimension attached to every emitted pool metric. |
+| `Interval` | `15s` | Polling cadence between `pgxpool.Pool.Stat()` snapshots. Negative values fail `Run` with `ErrInvalidInterval` before allocating a timer. |
+| `OnError` | `nil` | Receives Observe SDK enqueue errors without stopping collection or replaying past deltas. |
 
 When a non-nil `*Options` is passed, its explicit boolean values are used as-is and copied at
 construction time. Passing a `nil` `*observe.Client` returns a safe no-op tracer.
@@ -137,6 +168,37 @@ SQL comments or statement text.
 Context cancellation maps to `observe.SpanStatusCanceled`, context deadlines map to
 `observe.SpanStatusDeadlineExceeded`, and all other driver failures map to
 `observe.SpanStatusInternalError`.
+
+## Metrics and PostgreSQL dashboard
+
+Metrics are emitted by two complementary producers with bounded dimensions only (`pool` on all
+series, plus `operation` — allowlisted SQL keyword or `QUERY` — on query series only; never query
+names, SQL text, arguments, DSNs, IDs, or error messages):
+
+| Metric | Producer | Type / Unit | Dimensions |
+| --- | --- | --- | --- |
+| `db.pool.connections.{total,idle,acquired,max,constructing}` | `PoolCollector` (`pgxpool.Stat` snapshots) | Gauge | `pool` |
+| `db.pool.acquire`, `db.pool.acquire.canceled`, `db.pool.acquire.empty` | `PoolCollector` (`pgxpool.Stat` count deltas) | Counter | `pool` |
+| `db.pool.acquire.duration` | `Tracer` (`RecordMetrics: true`) | Distribution (`millisecond`) | `pool` |
+| `db.query.duration` | `Tracer` (`RecordMetrics: true`) | Distribution (`millisecond`) | `pool`, `operation` |
+| `db.query.errors`, `db.query.slow` | `Tracer` (`RecordMetrics: true`) | Counter | `pool`, `operation` |
+
+- **No active trace required:** Hook metrics (`RecordMetrics: true`) measure elapsed time with Go's
+  monotonic clock and emit samples even when `ctx` has no active parent span, without creating
+  orphan root transactions.
+- **No synthesized durations:** `PoolCollector` never synthesizes `db.pool.acquire.duration` from
+  cumulative `pgxpool.Stat` averages; attach `Tracer` with `RecordMetrics: true` for distributions.
+- **Starter dashboard:** Validate and apply the shipped PostgreSQL dashboard in
+  [`server/configs/dashboards.postgresql.example.yaml`](../../server/configs/dashboards.postgresql.example.yaml):
+
+```sh
+observe dashboards validate --file server/configs/dashboards.postgresql.example.yaml
+observe dashboards apply    --file server/configs/dashboards.postgresql.example.yaml --dry-run
+observe dashboards apply    --file server/configs/dashboards.postgresql.example.yaml
+```
+
+See [`docs/dashboards.md`](../../docs/dashboards.md#postgresql-example-dashboard) for dashboard
+schema and CLI details.
 
 ## Testing
 
