@@ -635,6 +635,7 @@ type ingressMeteredReader struct {
 	attempt      *ingressAttempt
 	bytesRead    int64
 	bytesCharged int64
+	readWindow   int64
 	eofSeen      bool
 	limitErr     *ingressLimitError
 }
@@ -664,8 +665,17 @@ func (r *ingressMeteredReader) Read(p []byte) (int, error) {
 
 	// Atomically reserve wire-byte tokens before calling r.body.Read so
 	// concurrent streaming readers cannot double-spend the same shared tokens.
-	// Any unused portion of the reservation is refunded immediately after Read.
-	granted := r.attempt.reserveWireBytes(int64(len(p)))
+	// Start with a modest window that ramps up on full reads so small or
+	// stalled chunked requests do not temporarily lock a full 64 KiB chunk out
+	// of shared byte buckets; any unused portion is refunded immediately after
+	// Read. Skip pre-reservation on 1-byte reads (such as readReservedBody's
+	// post-body EOF probe) so a finished declared-length request does not
+	// momentarily subtract a byte from shared buckets just to observe io.EOF.
+	var granted int64
+	if len(p) > 1 {
+		want := nextStreamReadWindow(r.readWindow, int64(len(p)))
+		granted = r.attempt.reserveWireBytes(want)
+	}
 	if granted <= 0 {
 		var probe [1]byte
 		n, err := r.body.Read(probe[:])
@@ -693,6 +703,7 @@ func (r *ingressMeteredReader) Read(p []byte) (int, error) {
 	if unused := granted - int64(n); unused > 0 {
 		r.attempt.refundWireBytes(unused)
 	}
+	r.readWindow = advanceStreamReadWindow(r.readWindow, granted, int64(n))
 	if n > 0 {
 		r.bytesRead += int64(n)
 		r.bytesCharged += int64(n)
@@ -844,6 +855,26 @@ func (l *ingressLimiter) sourceTableLen(projectID string) int {
 		return 0
 	}
 	return project.sources.countLocked()
+}
+
+func (l *ingressLimiter) activeStreamCount(projectID string) int {
+	if l == nil {
+		return 0
+	}
+	project := l.projects[projectID]
+	if project == nil {
+		return 0
+	}
+	project.mu.Lock()
+	defer project.mu.Unlock()
+	if project.sources == nil {
+		return 0
+	}
+	total := 0
+	for _, entry := range project.sources.entries {
+		total += entry.activeStreams
+	}
+	return total
 }
 
 func checkFreshBucket(cost int64, ratePerSec, capacity float64) (bool, int) {

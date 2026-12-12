@@ -459,65 +459,212 @@ func TestIngressLimits_ActiveStreamIsNotEvictedOnIdleTTL(t *testing.T) {
 func TestIngressLimits_ConcurrentRequestsStayWithinBudget(t *testing.T) {
 	t.Parallel()
 
-	clock := newFakeIngressClock(time.Date(2026, 12, 11, 16, 0, 0, 0, time.UTC))
 	body := buildSimpleEventEnvelope("conc", "", "concurrent payload")
-	bodyLen := int64(len(body))
-	const maxAllowed = 10
-
-	cfg := newTestConfig(t)
-	cfg.Server.IngestIngress = config.IngestIngressConfig{
-		RequestsPerSec: 100,
-		RequestsBurst:  maxAllowed,
-		BytesPerSec:    bodyLen * 100,
-		BytesBurst:     bodyLen * maxAllowed,
-	}
-	cfg.Projects[0].IngressLimits = config.ProjectIngressLimitsConfig{
-		SourceRequestsPerSec: 100,
-		SourceRequestsBurst:  maxAllowed,
-		SourceBytesPerSec:    bodyLen * 100,
-		SourceBytesBurst:     bodyLen * maxAllowed,
-		MaxSources:           64,
-		SourceIdleTTL:        time.Minute,
-	}
-	srv, _ := startTestServer(t, cfg, WithIngressClock(clock.Now))
-	handler := srv.ingestHandler()
-
-	const totalRequests = 40
-	var (
-		wg       sync.WaitGroup
-		accepted atomic.Int64
-		rejected atomic.Int64
+	bodyLength := int64(len(body))
+	const (
+		maxAllowed    = 10
+		totalRequests = 40
 	)
-	for index := range totalRequests {
-		wg.Add(1)
-		go func(i int) {
-			defer wg.Done()
-			req := httptest.NewRequest(http.MethodPost, "/api/1/envelope/?sentry_key=key-primary", bytes.NewReader(body))
-			req.RemoteAddr = "198.51.100.99:4000"
-			if i%2 == 0 {
+
+	t.Run("declared content lengths admit exact burst", func(t *testing.T) {
+		t.Parallel()
+
+		clock := newFakeIngressClock(time.Date(2026, 12, 11, 16, 0, 0, 0, time.UTC))
+		cfg := newTestConfig(t)
+		cfg.Server.IngestIngress = config.IngestIngressConfig{
+			RequestsPerSec: 100,
+			RequestsBurst:  maxAllowed,
+			BytesPerSec:    bodyLength * 100,
+			BytesBurst:     bodyLength * maxAllowed,
+		}
+		cfg.Projects[0].IngressLimits = config.ProjectIngressLimitsConfig{
+			SourceRequestsPerSec: 100,
+			SourceRequestsBurst:  maxAllowed,
+			SourceBytesPerSec:    bodyLength * 100,
+			SourceBytesBurst:     bodyLength * maxAllowed,
+			MaxSources:           64,
+			SourceIdleTTL:        time.Minute,
+		}
+		srv, store := startTestServer(t, cfg, WithIngressClock(clock.Now))
+		handler := srv.ingestHandler()
+
+		start := make(chan struct{})
+		var (
+			wg       sync.WaitGroup
+			accepted atomic.Int64
+			rejected atomic.Int64
+		)
+		for range totalRequests {
+			wg.Go(func() {
+				<-start
+				req := httptest.NewRequest(http.MethodPost, "/api/1/envelope/?sentry_key=key-primary", bytes.NewReader(body))
+				req.RemoteAddr = "198.51.100.99:4000"
+				rec := httptest.NewRecorder()
+				handler.ServeHTTP(rec, req)
+				switch rec.Code {
+				case http.StatusOK:
+					accepted.Add(1)
+				case http.StatusTooManyRequests:
+					rejected.Add(1)
+				default:
+					t.Errorf("unexpected status code %d", rec.Code)
+				}
+			})
+		}
+		close(start)
+		wg.Wait()
+
+		assert.Equal(t, int64(maxAllowed), accepted.Load())
+		assert.Equal(t, int64(totalRequests-maxAllowed), rejected.Load())
+
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		require.NoError(t, srv.Flush(ctx))
+		require.NoError(t, store.Flush(ctx))
+		assert.Equal(t, int64(maxAllowed), store.EnvelopesAccepted())
+		assert.Zero(t, srv.budget.inflightBytes())
+		assert.Zero(t, srv.ingressLimiter.activeStreamCount("1"))
+	})
+
+	t.Run("mixed declared and chunked requests stay within budget", func(t *testing.T) {
+		t.Parallel()
+
+		clock := newFakeIngressClock(time.Date(2026, 12, 11, 16, 0, 0, 0, time.UTC))
+		cfg := newTestConfig(t)
+		cfg.Server.IngestIngress = config.IngestIngressConfig{
+			RequestsPerSec: 100,
+			RequestsBurst:  maxAllowed,
+			BytesPerSec:    bodyLength * 100,
+			BytesBurst:     bodyLength * maxAllowed,
+		}
+		cfg.Projects[0].IngressLimits = config.ProjectIngressLimitsConfig{
+			SourceRequestsPerSec: 100,
+			SourceRequestsBurst:  maxAllowed,
+			SourceBytesPerSec:    bodyLength * 100,
+			SourceBytesBurst:     bodyLength * maxAllowed,
+			MaxSources:           64,
+			SourceIdleTTL:        time.Minute,
+		}
+		srv, store := startTestServer(t, cfg, WithIngressClock(clock.Now))
+		handler := srv.ingestHandler()
+
+		start := make(chan struct{})
+		var (
+			wg       sync.WaitGroup
+			accepted atomic.Int64
+			rejected atomic.Int64
+		)
+		for index := range totalRequests {
+			requestIndex := index
+			wg.Go(func() {
+				<-start
+				req := httptest.NewRequest(http.MethodPost, "/api/1/envelope/?sentry_key=key-primary", bytes.NewReader(body))
+				req.RemoteAddr = "198.51.100.99:4000"
+				if requestIndex%2 == 0 {
+					req.ContentLength = -1
+				}
+				rec := httptest.NewRecorder()
+				handler.ServeHTTP(rec, req)
+				switch rec.Code {
+				case http.StatusOK:
+					accepted.Add(1)
+				case http.StatusTooManyRequests:
+					rejected.Add(1)
+				default:
+					t.Errorf("unexpected status code %d", rec.Code)
+				}
+			})
+		}
+		close(start)
+		wg.Wait()
+
+		// Unknown-length (chunked) requests must reserve speculative wire bytes
+		// before calling r.Body.Read so concurrent streaming readers cannot
+		// exceed the shared byte budget. Against a zero-slack byte burst
+		// (bodyLength * maxAllowed), an in-flight streaming reservation may
+		// temporarily shed concurrent requests before unused bytes are
+		// refunded, so admissions stay strictly bounded in [1, maxAllowed].
+		assert.Positive(t, accepted.Load())
+		assert.LessOrEqual(t, accepted.Load(), int64(maxAllowed))
+		assert.Equal(t, int64(totalRequests), accepted.Load()+rejected.Load())
+		assert.GreaterOrEqual(t, rejected.Load(), int64(totalRequests-maxAllowed))
+
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		require.NoError(t, srv.Flush(ctx))
+		require.NoError(t, store.Flush(ctx))
+		assert.Equal(t, accepted.Load(), store.EnvelopesAccepted())
+		assert.Zero(t, srv.budget.inflightBytes())
+		assert.Zero(t, srv.ingressLimiter.activeStreamCount("1"))
+	})
+
+	t.Run("concurrent chunked requests fit within modest burst headroom", func(t *testing.T) {
+		t.Parallel()
+
+		// Each active chunked request reserves at most
+		// ingestInitialStreamReadBytes (4 KiB) per read on small payloads, so
+		// 10 concurrent small chunked requests fit comfortably inside a burst
+		// smaller than a single 64 KiB ingestReadChunkBytes buffer.
+		bytesBurst := int64(maxAllowed) * (int64(ingestInitialStreamReadBytes) + bodyLength)
+		require.Less(t, bytesBurst, int64(ingestReadChunkBytes))
+
+		clock := newFakeIngressClock(time.Date(2026, 12, 11, 16, 0, 0, 0, time.UTC))
+		cfg := newTestConfig(t)
+		cfg.Server.IngestIngress = config.IngestIngressConfig{
+			RequestsPerSec: 100,
+			RequestsBurst:  maxAllowed,
+			BytesPerSec:    bytesBurst,
+			BytesBurst:     bytesBurst,
+		}
+		cfg.Projects[0].IngressLimits = config.ProjectIngressLimitsConfig{
+			SourceRequestsPerSec: 100,
+			SourceRequestsBurst:  maxAllowed,
+			SourceBytesPerSec:    bytesBurst,
+			SourceBytesBurst:     bytesBurst,
+			MaxSources:           64,
+			SourceIdleTTL:        time.Minute,
+		}
+		srv, store := startTestServer(t, cfg, WithIngressClock(clock.Now))
+		handler := srv.ingestHandler()
+
+		start := make(chan struct{})
+		var (
+			wg       sync.WaitGroup
+			accepted atomic.Int64
+			rejected atomic.Int64
+		)
+		for range totalRequests {
+			wg.Go(func() {
+				<-start
+				req := httptest.NewRequest(http.MethodPost, "/api/1/envelope/?sentry_key=key-primary", bytes.NewReader(body))
+				req.RemoteAddr = "198.51.100.99:4000"
 				req.ContentLength = -1
-			}
-			rec := httptest.NewRecorder()
-			handler.ServeHTTP(rec, req)
-			switch rec.Code {
-			case http.StatusOK:
-				accepted.Add(1)
-			case http.StatusTooManyRequests:
-				rejected.Add(1)
-			default:
-				t.Errorf("unexpected status code %d", rec.Code)
-			}
-		}(index)
-	}
-	wg.Wait()
+				rec := httptest.NewRecorder()
+				handler.ServeHTTP(rec, req)
+				switch rec.Code {
+				case http.StatusOK:
+					accepted.Add(1)
+				case http.StatusTooManyRequests:
+					rejected.Add(1)
+				default:
+					t.Errorf("unexpected status code %d", rec.Code)
+				}
+			})
+		}
+		close(start)
+		wg.Wait()
 
-	assert.Equal(t, int64(maxAllowed), accepted.Load())
-	assert.Equal(t, int64(totalRequests-maxAllowed), rejected.Load())
+		assert.Equal(t, int64(maxAllowed), accepted.Load())
+		assert.Equal(t, int64(totalRequests-maxAllowed), rejected.Load())
 
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	require.NoError(t, srv.Flush(ctx))
-	assert.Zero(t, srv.budget.inflightBytes())
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		require.NoError(t, srv.Flush(ctx))
+		require.NoError(t, store.Flush(ctx))
+		assert.Equal(t, int64(maxAllowed), store.EnvelopesAccepted())
+		assert.Zero(t, srv.budget.inflightBytes())
+		assert.Zero(t, srv.ingressLimiter.activeStreamCount("1"))
+	})
 }
 
 func TestResolveIngressSource_TrustedAndUntrustedProxyHeaders(t *testing.T) {
@@ -900,5 +1047,41 @@ func TestIngressLimits_ConcurrentStreamingReadersDoNotExceedSharedByteBudget(t *
 	}
 	assert.LessOrEqual(t, totalRead, sharedBudget+workers,
 		"concurrent streaming reads must reserve wire bytes atomically before reading so aggregate reads stay within budget plus one EOF probe per stream")
+	assert.Zero(t, srv.budget.inflightBytes())
+}
+
+func TestIngressLimits_StreamingReadWindowRampsUpForLargeChunkedBodies(t *testing.T) {
+	t.Parallel()
+
+	clock := newFakeIngressClock(time.Date(2026, 12, 11, 16, 0, 0, 0, time.UTC))
+	largePayload := buildAttachmentEnvelope("chunked-large-ramp", 1, 200<<10)
+	payloadLength := int64(len(largePayload))
+
+	cfg := newTestConfig(t)
+	cfg.Server.IngestIngress = config.IngestIngressConfig{
+		BytesPerSec: payloadLength,
+		BytesBurst:  payloadLength,
+	}
+	srv, store := startTestServer(t, cfg, WithIngressClock(clock.Now))
+	handler := srv.ingestHandler()
+
+	reader := &countingBodyReader{payload: largePayload}
+	req := httptest.NewRequest(http.MethodPost, "/api/1/envelope/?sentry_key=key-primary", reader)
+	req.ContentLength = -1
+	req.RemoteAddr = "198.51.100.88:5000"
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+
+	require.Equal(t, http.StatusOK, rec.Code)
+	assert.Equal(t, payloadLength, reader.bytesRead.Load())
+	// Progressive ramp (4 -> 8 -> 16 -> 32 -> 64 KiB) completes a ~200 KiB body
+	// in far fewer reads than a fixed 4 KiB window would require.
+	assert.Less(t, reader.readCalls.Load(), int64(15))
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	require.NoError(t, srv.Flush(ctx))
+	require.NoError(t, store.Flush(ctx))
+	assert.Equal(t, int64(1), store.EnvelopesAccepted())
 	assert.Zero(t, srv.budget.inflightBytes())
 }

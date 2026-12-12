@@ -460,6 +460,30 @@ func readBoundedBody(body io.Reader, maxBytes int64) ([]byte, error) {
 // ahead of the admission budget.
 const ingestReadChunkBytes = 64 << 10
 
+// ingestInitialStreamReadBytes bounds the initial speculative wire-byte
+// reservation for unknown-length (chunked) bodies so a small or stalled stream
+// does not lock a full 64 KiB read chunk out of shared byte buckets. Active
+// large streams ramp exponentially up to ingestReadChunkBytes as full reads
+// arrive.
+const ingestInitialStreamReadBytes = 4 << 10
+
+func nextStreamReadWindow(currentWindow, requested int64) int64 {
+	if currentWindow <= 0 {
+		currentWindow = ingestInitialStreamReadBytes
+	}
+	return min(requested, currentWindow, int64(ingestReadChunkBytes))
+}
+
+func advanceStreamReadWindow(currentWindow, granted, bytesRead int64) int64 {
+	if currentWindow <= 0 {
+		currentWindow = ingestInitialStreamReadBytes
+	}
+	if bytesRead == granted && granted == currentWindow && currentWindow < int64(ingestReadChunkBytes) {
+		return min(currentWindow*2, int64(ingestReadChunkBytes))
+	}
+	return currentWindow
+}
+
 // readReservedBody reads a request body while holding a byte reservation that
 // grows to cover it, and returns that reservation to the caller.
 //

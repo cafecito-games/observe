@@ -961,6 +961,139 @@ func TestSubjectQuotas_ConcurrencyRaceSafetyAndZeroLeaks(t *testing.T) {
 	assert.Zero(t, sessStreams, "no session activeStreams refcounts may leak")
 }
 
+func TestSubjectQuotas_ConcurrentChunkedRequestsFitWithinModestBurstHeadroom(t *testing.T) {
+	t.Parallel()
+
+	payload := buildSimpleEventEnvelope("sub-conc", "", "subject concurrent chunked")
+	payloadLength := int64(len(payload))
+	const (
+		maxAllowed    = 10
+		totalRequests = 40
+	)
+	bytesBurst := int64(maxAllowed) * (int64(ingestInitialStreamReadBytes) + payloadLength)
+	require.Less(t, bytesBurst, int64(ingestReadChunkBytes))
+
+	env := newSignedQuotaTestEnv(t,
+		config.ProjectSubjectQuotasConfig{
+			RequestsPerSec:        100,
+			RequestsBurst:         maxAllowed,
+			BytesPerSec:           bytesBurst,
+			BytesBurst:            bytesBurst,
+			SessionRequestsPerSec: 100,
+			SessionRequestsBurst:  maxAllowed,
+			SessionBytesPerSec:    bytesBurst,
+			SessionBytesBurst:     bytesBurst,
+			MaxSubjects:           16,
+			MaxSessions:           16,
+			IdleTTL:               time.Minute,
+		},
+		config.RateLimitConfig{},
+		config.ProjectIngressLimitsConfig{},
+	)
+	token := env.mintToken(t, env.issuer, env.key1, "sub-concurrent", "sid-concurrent")
+
+	start := make(chan struct{})
+	var (
+		wg       sync.WaitGroup
+		accepted atomic.Int64
+		rejected atomic.Int64
+	)
+	for range totalRequests {
+		wg.Go(func() {
+			<-start
+			req := httptest.NewRequest(http.MethodPost, "/api/1/envelope/", bytes.NewReader(payload))
+			req.ContentLength = -1
+			req.Header.Set("Authorization", "Bearer "+token)
+			rec := httptest.NewRecorder()
+			env.handler.ServeHTTP(rec, req)
+			switch rec.Code {
+			case http.StatusOK:
+				accepted.Add(1)
+			case http.StatusTooManyRequests:
+				rejected.Add(1)
+			default:
+				t.Errorf("unexpected status code %d: %s", rec.Code, rec.Body.String())
+			}
+		})
+	}
+	close(start)
+	wg.Wait()
+
+	assert.Equal(t, int64(maxAllowed), accepted.Load())
+	assert.Equal(t, int64(totalRequests-maxAllowed), rejected.Load())
+	require.NoError(t, env.server.Flush(context.Background()))
+	assert.Zero(t, env.server.budget.inflightBytes())
+	subjectStreams, sessionStreams := env.server.subjectQuotas.activeStreamCounts("1")
+	assert.Zero(t, subjectStreams)
+	assert.Zero(t, sessionStreams)
+}
+
+func TestSubjectQuotas_ConcurrentDeclaredLengthsAdmitExactBurst(t *testing.T) {
+	t.Parallel()
+
+	payload := buildSimpleEventEnvelope("sub-exact", "", "subject concurrent declared")
+	payloadLength := int64(len(payload))
+	const (
+		maxAllowed    = 10
+		totalRequests = 40
+	)
+	exactBurst := payloadLength * maxAllowed
+
+	env := newSignedQuotaTestEnv(t,
+		config.ProjectSubjectQuotasConfig{
+			RequestsPerSec:        100,
+			RequestsBurst:         maxAllowed,
+			BytesPerSec:           exactBurst,
+			BytesBurst:            exactBurst,
+			SessionRequestsPerSec: 100,
+			SessionRequestsBurst:  maxAllowed,
+			SessionBytesPerSec:    exactBurst,
+			SessionBytesBurst:     exactBurst,
+			MaxSubjects:           16,
+			MaxSessions:           16,
+			IdleTTL:               time.Minute,
+		},
+		config.RateLimitConfig{},
+		config.ProjectIngressLimitsConfig{},
+	)
+	token := env.mintToken(t, env.issuer, env.key1, "sub-exact", "sid-exact")
+
+	start := make(chan struct{})
+	var (
+		wg       sync.WaitGroup
+		accepted atomic.Int64
+		rejected atomic.Int64
+	)
+	for range totalRequests {
+		wg.Go(func() {
+			<-start
+			req := httptest.NewRequest(http.MethodPost, "/api/1/envelope/", bytes.NewReader(payload))
+			req.ContentLength = payloadLength
+			req.Header.Set("Authorization", "Bearer "+token)
+			rec := httptest.NewRecorder()
+			env.handler.ServeHTTP(rec, req)
+			switch rec.Code {
+			case http.StatusOK:
+				accepted.Add(1)
+			case http.StatusTooManyRequests:
+				rejected.Add(1)
+			default:
+				t.Errorf("unexpected status code %d: %s", rec.Code, rec.Body.String())
+			}
+		})
+	}
+	close(start)
+	wg.Wait()
+
+	assert.Equal(t, int64(maxAllowed), accepted.Load())
+	assert.Equal(t, int64(totalRequests-maxAllowed), rejected.Load())
+	require.NoError(t, env.server.Flush(context.Background()))
+	assert.Zero(t, env.server.budget.inflightBytes())
+	subjectStreams, sessionStreams := env.server.subjectQuotas.activeStreamCounts("1")
+	assert.Zero(t, subjectStreams)
+	assert.Zero(t, sessionStreams)
+}
+
 func TestSubjectQuotas_SelfMetricsRegistrationPrivacyAndLegacyUnconfigured(t *testing.T) {
 	t.Parallel()
 
