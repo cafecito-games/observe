@@ -272,9 +272,46 @@ extension DashboardCanonicalCompiler {
         (draft.minimumDurationMilliseconds, draft.release, draft.environment, draft.limit) = (
             widget.minimumDurationMilliseconds, widget.release, widget.environment, widget.limit
         )
+        draft.columns = buildTableColumns(widget.columns, rawWidget: rawWidget)
+        draft.sort = buildTableSort(widget.sort, rawWidget: rawWidget)
         draft.markdown = widget.markdown
         draft.mermaid = widget.mermaid
         draft.bindings = buildDiagramBindings(widget.bindings, rawWidget: rawWidget)
+    }
+
+    private static func buildTableColumns(
+        _ columns: [DashboardTableColumn],
+        rawWidget: [String: JSONValue]
+    ) -> [DashboardTableColumnDraft] {
+        let rawColumns = rawWidget["columns"]?.arrayValue ?? []
+        return columns.enumerated().map { index, column in
+            let rawColumn = (index < rawColumns.count ? rawColumns[index].objectValue : nil) ?? [:]
+            return DashboardTableColumnDraft(
+                columnID: column.id,
+                label: column.label,
+                query: column.query,
+                formula: column.formula,
+                aggregation: column.aggregation,
+                aggregationOrder: column.aggregationOrder,
+                unit: column.unit,
+                sparkline: column.sparkline,
+                colourBy: buildColourThresholds(column.colourBy, rawWidget: rawColumn),
+                rawObject: rawColumn
+            )
+        }
+    }
+
+    private static func buildTableSort(
+        _ sort: DashboardTableSort?,
+        rawWidget: [String: JSONValue]
+    ) -> DashboardTableSortDraft? {
+        sort.map {
+            DashboardTableSortDraft(
+                column: $0.column,
+                direction: $0.direction,
+                rawObject: rawWidget["sort"]?.objectValue ?? [:]
+            )
+        }
     }
 
     private static func buildColourThresholds(

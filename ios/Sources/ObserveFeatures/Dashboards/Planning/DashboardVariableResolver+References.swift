@@ -157,6 +157,10 @@ extension DashboardVariableResolver {
             collectDiagramMetricReferences(widget: widget, document: document, record: record)
             return
         }
+        if !widget.columns.isEmpty {
+            collectTableColumnMetricReferences(widget: widget, document: document, record: record)
+            return
+        }
 
         if let queryName = normalizeOptionalRawString(widget.query) {
             recordNamedMetricQuery(
@@ -203,6 +207,32 @@ extension DashboardVariableResolver {
                     record: record
                 )
             } else if let formulaText = normalizeOptionalRawString(binding.formula) {
+                for queryName in extractReferencedFormulaQueries(expression: formulaText, document: document) {
+                    recordNamedMetricQuery(
+                        queryName: queryName,
+                        widgetProject: widget.project,
+                        document: document,
+                        record: record
+                    )
+                }
+            }
+        }
+    }
+
+    private static func collectTableColumnMetricReferences(
+        widget: DashboardWidget,
+        document: DashboardDocument,
+        record: (String, String?) -> Void
+    ) {
+        for column in widget.columns {
+            if let queryName = normalizeOptionalRawString(column.query) {
+                recordNamedMetricQuery(
+                    queryName: queryName,
+                    widgetProject: widget.project,
+                    document: document,
+                    record: record
+                )
+            } else if let formulaText = normalizeOptionalRawString(column.formula) {
                 for queryName in extractReferencedFormulaQueries(expression: formulaText, document: document) {
                     recordNamedMetricQuery(
                         queryName: queryName,

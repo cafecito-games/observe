@@ -115,6 +115,14 @@ public enum DashboardWidgetConfigurationReadiness: Sendable, Hashable {
         if widgetType == .diagram, !hasNonEmptyText(widget.mermaid) {
             missing.append("Add Mermaid diagram source.")
         }
+        if widgetType == .table {
+            let hasConfiguredColumn = widget.columns.contains { column in
+                hasNonEmptyText(column.query) || hasNonEmptyText(column.formula)
+            }
+            if !hasConfiguredColumn {
+                missing.append("Add at least one metric or formula column.")
+            }
+        }
         return missing
     }
 

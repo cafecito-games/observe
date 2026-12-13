@@ -165,7 +165,7 @@ extension DashboardQueryPlanner {
         )
     }
 
-    private static func resolveAndValidateFormulaGraph(
+    internal static func resolveAndValidateFormulaGraph(
         expressionText: String,
         context: BoardContext
     ) throws(DashboardPlanningError) -> ResolvedFormulaGraph {
@@ -304,9 +304,15 @@ extension DashboardQueryPlanner {
         return allLogs ? .count : .sum
     }
 
-    private static func buildSingleWidgetBatchPlan(
+    internal struct AssembledFormulaBatch {
+        let request: CanonicalMetricBatchRequest
+        let primaryName: String
+        let sparklineName: String?
+    }
+
+    internal static func assembleFormulaBatch(
         _ input: SingleWidgetBatchInput
-    ) throws(DashboardPlanningError) -> DashboardWidgetPlanState {
+    ) throws(DashboardPlanningError) -> AssembledFormulaBatch {
         var usedNames = Set(input.leaves.queries.map(\.name))
         var formulas = input.graph.helperFormulas.map { helper -> CanonicalBatchMetricFormula in
             usedNames.insert(helper.name)
@@ -335,10 +341,17 @@ extension DashboardQueryPlanner {
             queries: input.leaves.queries,
             formulas: formulas
         )
+        return AssembledFormulaBatch(request: batchRequest, primaryName: primaryName, sparklineName: sparklineName)
+    }
+
+    private static func buildSingleWidgetBatchPlan(
+        _ input: SingleWidgetBatchInput
+    ) throws(DashboardPlanningError) -> DashboardWidgetPlanState {
+        let assembled = try assembleFormulaBatch(input)
         return makeFormulaExecutionPlan(
-            batchRequest: batchRequest,
-            primaryName: primaryName,
-            sparklineName: sparklineName,
+            batchRequest: assembled.request,
+            primaryName: assembled.primaryName,
+            sparklineName: assembled.sparklineName,
             input: input
         )
     }

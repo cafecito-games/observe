@@ -18,18 +18,10 @@ extension DashboardWidgetDescriptorMatrix {
         var diagnostics: [DashboardInspectorDiagnostic] = []
 
         validateWidgetDataSource(
-            widget,
-            descriptor: descriptor,
-            draft: draft,
-            referenceIndex: referenceIndex,
-            into: &diagnostics
+            widget, descriptor: descriptor, draft: draft, referenceIndex: referenceIndex, into: &diagnostics
         )
         validateWidgetTypeRules(
-            widget,
-            descriptor: descriptor,
-            draft: draft,
-            referenceIndex: referenceIndex,
-            into: &diagnostics
+            widget, descriptor: descriptor, draft: draft, referenceIndex: referenceIndex, into: &diagnostics
         )
         validateWidgetNumericAndDurationFields(widget, into: &diagnostics)
         validateWidgetVariableRefs(widget, draft: draft, into: &diagnostics)
@@ -46,6 +38,9 @@ extension DashboardWidgetDescriptorMatrix {
         into diagnostics: inout [DashboardInspectorDiagnostic]
     ) {
         if needsDataSource(widget) {
+            if descriptor.widgetType == .table {
+                return
+            }
             diagnostics.append(
                 DashboardInspectorDiagnostic(
                     field: "query",
@@ -57,12 +52,7 @@ extension DashboardWidgetDescriptorMatrix {
 
         validateSourceExclusivity(widget, into: &diagnostics)
         validateNamedQueryReference(widget, descriptor: descriptor, draft: draft, into: &diagnostics)
-        validateFormulaField(
-            widget,
-            descriptor: descriptor,
-            referenceIndex: referenceIndex,
-            into: &diagnostics
-        )
+        validateFormulaField(widget, descriptor: descriptor, referenceIndex: referenceIndex, into: &diagnostics)
         validateInlineSourceConsistency(widget, into: &diagnostics)
     }
 
@@ -238,6 +228,8 @@ extension DashboardWidgetDescriptorMatrix {
             validateBoxPlotRules(widget, into: &diagnostics)
         case .stateTimeline:
             validateStateMapRules(widget, into: &diagnostics)
+        case .table:
+            validateTableRules(widget, draft: draft, referenceIndex: referenceIndex, into: &diagnostics)
         default:
             break
         }
@@ -283,6 +275,12 @@ extension DashboardWidgetDescriptorMatrix {
             validateBarFieldsDisallowed(widget, into: &diagnostics)
         }
         validateStatTargetAndComparisonRules(widget, descriptor: descriptor, into: &diagnostics)
+        if !widget.columns.isEmpty && descriptor.widgetType != .table {
+            diagnostics.append(.init(field: "columns", message: "Columns are only supported on table widgets."))
+        }
+        if widget.sort != nil && descriptor.widgetType != .table {
+            diagnostics.append(.init(field: "sort", message: "Sort is only supported on table widgets."))
+        }
         if widget.aggregationOrder != nil {
             validateAggregationOrder(widget, descriptor: descriptor, into: &diagnostics)
         }

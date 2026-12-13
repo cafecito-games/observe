@@ -7,9 +7,9 @@ import ObserveUI
 import SwiftUI
 
 extension DashboardWidgetRendererRegistry {
-    /// Registers concrete renderers for all twelve metric dashboard widget types (`stat`, `meter`,
+    /// Registers concrete renderers for all thirteen metric dashboard widget types (`stat`, `meter`,
     /// `timeseries`, `quantile_band`, `stacked_area`, `bar`, `pie`, `heatmap`, `status_grid`, `histogram`,
-    /// `box_plot`, `state_timeline`).
+    /// `box_plot`, `state_timeline`, `table`).
     public static func metricWidgets() -> DashboardWidgetRendererRegistry {
         var registry = DashboardWidgetRendererRegistry()
         registry.register(.stat, registration: makeStatRegistration())
@@ -24,6 +24,7 @@ extension DashboardWidgetRendererRegistry {
         registry.register(.histogram, registration: makeHistogramRegistration())
         registry.register(.boxPlot, registration: makeBoxPlotRegistration())
         registry.register(.stateTimeline, registration: makeStateTimelineRegistration())
+        registry.register(.table, registration: makeTableRegistration())
         return registry
     }
 

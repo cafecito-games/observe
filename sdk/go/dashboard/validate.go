@@ -373,7 +373,7 @@ func (d Dashboard) validateWithMaxVersion(maxVersion int) error {
 
 				var formulaQueryRefs []string
 				if hasFormula {
-					if len(widget.GroupBy) > 0 {
+					if len(widget.GroupBy) > 0 && widget.Type != WidgetTypeTable {
 						addWidgetError("group_by", "group_by is not valid on a formula widget; group the queries the formula references")
 					}
 					formulaQueryRefs = validateWidgetFormula(

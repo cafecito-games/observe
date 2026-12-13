@@ -38,6 +38,10 @@ public enum DashboardDecoder: Sendable {
         "warn_above", "critical_above", "warn_below", "critical_below",
     ]
     internal static let stateMappingKnownKeys: Set<String> = ["label", "tone", "value", "min", "max"]
+    internal static let tableColumnKnownKeys: Set<String> = [
+        "id", "label", "query", "formula", "agg", "agg_order", "unit", "sparkline", "colour_by",
+    ]
+    internal static let tableSortKnownKeys: Set<String> = ["column", "direction"]
     internal static let unsupportedWidgetHeaderKeys: Set<String> = ["type", "title", "span"]
 
     internal static let widgetKnownKeys: Set<String> = [
@@ -49,8 +53,8 @@ public enum DashboardDecoder: Sendable {
         "orientation", "bar_mode", "category_by", "series_by", "state_map",
         "freshness", "status_sort", "tile_values",
         "ruleset", "states", "levels", "q", "status", "level", "order_by",
-        "service", "op", "name", "min_ms", "release", "env", "limit", "markdown",
-        "mermaid", "bindings",
+        "service", "op", "name", "min_ms", "release", "env", "limit",
+        "columns", "sort", "markdown", "mermaid", "bindings",
     ]
 
     /// Losslessly decodes a stored ``DashboardRecord`` from raw `GET /v1/dashboards/{name}` bytes.

@@ -10,6 +10,7 @@ extension DashboardWidgetDescriptorMatrix {
         makeQuantileBandDescriptor(), makeStackedAreaDescriptor(), makeBarDescriptor(),
         makePieDescriptor(), makeHeatmapDescriptor(), makeStatusGridDescriptor(),
         makeHistogramDescriptor(), makeBoxPlotDescriptor(), makeStateTimelineDescriptor(),
+        makeTableDescriptor(),
     ]
 
     internal static let operationalAndLogDescriptors: [DashboardWidgetDescriptor] = [
@@ -201,6 +202,16 @@ extension DashboardWidgetDescriptorMatrix {
             visualizationFields: [.unit],
             requiredFields: [],
             supportsLogBucketStep: false
+        )
+    }
+
+    private static func makeTableDescriptor() -> DashboardWidgetDescriptor {
+        DashboardWidgetDescriptor(
+            widgetType: .table, displayName: "Table", systemImage: "tablecells",
+            requiresDataSource: true, supportedInputModes: [.none], namedQueryFilter: .metricsOnly,
+            aggregationPolicy: .none, supportsAggregationOrder: false, scopeFields: metricScope,
+            staticAndOperationalFields: [.limit], visualizationFields: [.step, .whereFilters, .columns, .sort],
+            requiredFields: [.columns], supportsLogBucketStep: false
         )
     }
 

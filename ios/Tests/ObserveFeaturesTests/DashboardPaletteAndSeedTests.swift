@@ -79,7 +79,7 @@ struct DashboardPaletteAndSeedTests {
         let session = try DashboardEditSession.makeNewBoard(name: "seed-check", title: "Seed Check")
         let expectedNeedsConfig: Set<DashboardWidgetType> = [
             .stat, .meter, .timeseries, .quantileBand, .stackedArea, .bar, .pie, .heatmap, .statusGrid, .histogram,
-            .boxPlot, .stateTimeline, .serviceGraph,
+            .boxPlot, .stateTimeline, .serviceGraph, .table,
         ]
 
         for widgetType in DashboardWidgetType.allCases {

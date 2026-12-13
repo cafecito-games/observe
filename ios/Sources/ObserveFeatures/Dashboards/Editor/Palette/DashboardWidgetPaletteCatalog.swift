@@ -86,9 +86,9 @@ public struct DashboardWidgetPaletteSection: Sendable, Hashable, Identifiable {
     }
 }
 
-/// Authoritative catalog of all 20 addable version-1 dashboard widget types.
+/// Authoritative catalog of all 23 addable version-1 dashboard widget types.
 public enum DashboardWidgetPaletteCatalog: Sendable {
-    /// Complete ordered list of all 20 supported dashboard widget types.
+    /// Complete ordered list of all 23 supported dashboard widget types.
     public static let allItems: [DashboardWidgetPaletteItem] =
         summaryItems + chartItems + operationalItems
 
@@ -237,9 +237,7 @@ public enum DashboardWidgetPaletteCatalog: Sendable {
             subtitle: "Discrete operational states and outages across time",
             systemImage: "rectangle.split.3x1.fill",
             group: .chartsAndDistributions,
-            keywords: [
-                "state", "timeline", "availability", "uptime", "outage", "status", "slo", "health", "probe",
-            ],
+            keywords: ["state", "timeline", "availability", "uptime", "outage", "status", "slo", "health", "probe"],
             requiresQueryConfiguration: true,
             isFeatured: false
         ),
@@ -251,6 +249,16 @@ public enum DashboardWidgetPaletteCatalog: Sendable {
             group: .chartsAndDistributions,
             keywords: ["mermaid", "flowchart", "diagram", "topology", "graph", "architecture", "sequence", "state"],
             requiresQueryConfiguration: false,
+            isFeatured: true
+        ),
+        DashboardWidgetPaletteItem(
+            widgetType: .table,
+            title: "Table",
+            subtitle: "Sortable multi-column metric & formula comparison",
+            systemImage: "tablecells",
+            group: .chartsAndDistributions,
+            keywords: ["table", "columns", "sort", "sparkline", "service", "comparison", "metric", "formula"],
+            requiresQueryConfiguration: true,
             isFeatured: true
         ),
     ]
@@ -325,16 +333,8 @@ extension DashboardWidgetPaletteCatalog {
             systemImage: "doc.text",
             group: .operationalAndStreams,
             keywords: [
-                "markdown",
-                "text",
-                "runbook",
-                "documentation",
-                "annotation",
-                "checklist",
-                "table",
-                "triage",
-                "notes",
-                "blockquote",
+                "markdown", "text", "runbook", "documentation", "annotation",
+                "checklist", "table", "triage", "notes", "blockquote",
             ],
             requiresQueryConfiguration: false,
             isFeatured: true

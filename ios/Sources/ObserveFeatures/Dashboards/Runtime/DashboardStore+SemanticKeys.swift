@@ -89,6 +89,7 @@ extension DashboardStore {
         let issueProjection: DashboardIssueProjection?
         let logBucketStep: TimeInterval?
         let formulaTarget: DashboardFormulaTarget?
+        let tablePlan: TablePlanSemanticSignature?
     }
 
     internal struct LastGoodWidgetRecord: Sendable {
@@ -144,6 +145,9 @@ extension DashboardStore {
             primaryWindow: primaryWindow,
             in: currentPlan
         )
+        let tableSignature = execution.tablePlan.map { tablePlan in
+            makeTablePlanSignature(tablePlan, in: currentPlan)
+        }
         return WidgetSemanticSignature(
             kind: widgetPlan.kind,
             primary: resolved.primaryKey,
@@ -152,7 +156,8 @@ extension DashboardStore {
             alertFilter: execution.alertFilter,
             issueProjection: execution.issueProjection,
             logBucketStep: execution.logBucketStep,
-            formulaTarget: resolved.formulaTarget
+            formulaTarget: resolved.formulaTarget,
+            tablePlan: tableSignature
         )
     }
 

@@ -143,6 +143,8 @@ public struct DashboardWidgetExecution: Sendable, Hashable {
     public let formulaTarget: DashboardFormulaTarget?
     /// Ordered live telemetry bindings for `diagram` widgets (empty for all other widget types).
     public let diagramBindings: [DashboardDiagramBindingExecution]
+    /// Multi-column table execution plan for `table` widgets.
+    public let tablePlan: DashboardTableExecutionPlan?
 
     /// Effective local sort order for `issue_list` widgets, if applicable.
     public var issueOrderBy: DashboardIssueOrderBy? {
@@ -157,6 +159,15 @@ public struct DashboardWidgetExecution: Sendable, Hashable {
             ordered.reserveCapacity(diagramBindings.count)
             for binding in diagramBindings where seen.insert(binding.primaryRequest).inserted {
                 ordered.append(binding.primaryRequest)
+            }
+            return ordered
+        }
+        if let tablePlan {
+            var seen: Set<DashboardRequestKey> = []
+            var ordered: [DashboardRequestKey] = []
+            ordered.reserveCapacity(tablePlan.columns.count)
+            for column in tablePlan.columns where seen.insert(column.requestKey).inserted {
+                ordered.append(column.requestKey)
             }
             return ordered
         }
@@ -175,7 +186,8 @@ public struct DashboardWidgetExecution: Sendable, Hashable {
         issueProjection: DashboardIssueProjection? = nil,
         logBucketStep: TimeInterval? = nil,
         formulaTarget: DashboardFormulaTarget? = nil,
-        diagramBindings: [DashboardDiagramBindingExecution] = []
+        diagramBindings: [DashboardDiagramBindingExecution] = [],
+        tablePlan: DashboardTableExecutionPlan? = nil
     ) {
         self.primaryRequest = primaryRequest
         self.previousWindowRequest = previousWindowRequest
@@ -186,6 +198,7 @@ public struct DashboardWidgetExecution: Sendable, Hashable {
         self.logBucketStep = logBucketStep
         self.formulaTarget = formulaTarget
         self.diagramBindings = diagramBindings
+        self.tablePlan = tablePlan
     }
 }
 

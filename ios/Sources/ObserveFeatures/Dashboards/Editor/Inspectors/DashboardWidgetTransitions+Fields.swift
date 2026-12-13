@@ -233,7 +233,9 @@ internal enum DashboardWidgetFieldCodec: Sendable {
         FieldBinding(field: .statusSort, isPopulated: { $0.statusSort != nil }, clear: { $0.setStatusSort(nil) }),
         FieldBinding(field: .tileValues, isPopulated: { $0.tileValues }, clear: { $0.setTileValues(false) }),
     ]
+}
 
+extension DashboardWidgetFieldCodec {
     private static let operationalAndNoteBindings: [FieldBinding] = [
         FieldBinding(field: .ruleset, isPopulated: { $0.ruleset != nil }, clear: { $0.setRuleset(nil) }),
         FieldBinding(field: .states, isPopulated: { !$0.states.isEmpty }, clear: { $0.setStates([]) }),
@@ -257,6 +259,12 @@ internal enum DashboardWidgetFieldCodec: Sendable {
             clear: { $0.setEnvironment(nil) }
         ),
         FieldBinding(field: .limit, isPopulated: { $0.limit != nil }, clear: { _ = try? $0.setLimit(nil) }),
+        FieldBinding(
+            field: .columns,
+            isPopulated: { !$0.columns.isEmpty },
+            clear: { _ = try? $0.setColumns([]) }
+        ),
+        FieldBinding(field: .sort, isPopulated: { $0.sort != nil }, clear: { _ = try? $0.setSort(nil) }),
         FieldBinding(field: .markdown, isPopulated: { $0.markdown != nil }, clear: { $0.setMarkdown(nil) }),
         FieldBinding(field: .mermaid, isPopulated: { $0.mermaid != nil }, clear: { $0.setMermaid(nil) }),
         FieldBinding(

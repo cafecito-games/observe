@@ -48,6 +48,9 @@ const (
 
 	// MinStatusGridFreshness is the minimum allowed freshness window, matching Observe's 10-second metric rollup granularity.
 	MinStatusGridFreshness = 10 * time.Second
+
+	// DefaultTableRowLimit caps rendered rows in a table widget when limit is omitted (0).
+	DefaultTableRowLimit = 50
 )
 
 var (
@@ -86,6 +89,11 @@ func IsValidAggregation(agg string) bool {
 
 // IsValidSectionID reports whether id matches ^[a-z0-9][a-z0-9_-]{0,63}$.
 func IsValidSectionID(id string) bool {
+	return namePattern.MatchString(id)
+}
+
+// IsValidColumnID reports whether id matches ^[a-z0-9][a-z0-9_-]{0,63}$.
+func IsValidColumnID(id string) bool {
 	return namePattern.MatchString(id)
 }
 
@@ -512,6 +520,52 @@ func (m *HistogramMode) UnmarshalText(text []byte) error {
 	return nil
 }
 
+// TableSortDirection enumerates sort directions for table widgets.
+type TableSortDirection string
+
+const (
+	// TableSortAsc sorts table rows in ascending order.
+	TableSortAsc TableSortDirection = "asc"
+	// TableSortDesc sorts table rows in descending order.
+	TableSortDesc TableSortDirection = "desc"
+	// DefaultTableSortDirection is used when sort.direction is omitted.
+	DefaultTableSortDirection = TableSortDesc
+)
+
+// IsValidTableSortDirection reports whether direction is asc or desc.
+func IsValidTableSortDirection(direction TableSortDirection) bool {
+	return direction == TableSortAsc || direction == TableSortDesc
+}
+
+// UnmarshalText decodes an explicitly present sort.direction scalar while rejecting
+// an empty string so direction: "" is never silently treated as omitted.
+func (d *TableSortDirection) UnmarshalText(text []byte) error {
+	if len(text) == 0 {
+		return fmt.Errorf("sort.direction must not be empty (must be %q or %q)", TableSortAsc, TableSortDesc)
+	}
+	*d = TableSortDirection(text)
+	return nil
+}
+
+// UnmarshalJSON decodes an explicitly present sort.direction JSON value while
+// rejecting null and empty strings so direction: null or "" is never silently
+// treated as omitted.
+func (d *TableSortDirection) UnmarshalJSON(data []byte) error {
+	trimmed := bytes.TrimSpace(data)
+	if bytes.Equal(trimmed, []byte("null")) {
+		return fmt.Errorf("sort.direction must be a string (%q or %q), not null", TableSortAsc, TableSortDesc)
+	}
+	var raw string
+	if err := json.Unmarshal(trimmed, &raw); err != nil {
+		return err
+	}
+	if raw == "" {
+		return fmt.Errorf("sort.direction must not be empty (must be %q or %q)", TableSortAsc, TableSortDesc)
+	}
+	*d = TableSortDirection(raw)
+	return nil
+}
+
 // StateTone enumerates semantic visual tones for state_timeline intervals.
 type StateTone string
 
@@ -847,6 +901,7 @@ const (
 	WidgetTypeTransactions  WidgetType = "transactions"
 	WidgetTypeServiceGraph  WidgetType = "service_graph"
 	WidgetTypeDiagram       WidgetType = "diagram"
+	WidgetTypeTable         WidgetType = "table"
 	WidgetTypeNote          WidgetType = "note"
 )
 
@@ -872,6 +927,7 @@ var allWidgetTypes = []WidgetType{
 	WidgetTypeTransactions,
 	WidgetTypeServiceGraph,
 	WidgetTypeDiagram,
+	WidgetTypeTable,
 	WidgetTypeNote,
 }
 
@@ -1045,9 +1101,52 @@ func rejectInvalidDiagramBindingJSONFields(data []byte) error {
 	return nil
 }
 
+// TableColumn defines one ordered metric or formula column inside a table widget.
+type TableColumn struct {
+	ID        string            `yaml:"id" json:"id" minLength:"1" maxLength:"64" pattern:"^[a-z0-9][a-z0-9_-]{0,63}$" doc:"Unique column identifier within the table widget, referenced by sort.column."`
+	Label     string            `yaml:"label,omitempty" json:"label,omitempty" doc:"Optional display heading for the column (defaults to id when omitted)."`
+	Query     string            `yaml:"query,omitempty" json:"query,omitempty" doc:"Name of a declared metric entry in dashboard queries (mutually exclusive with formula)."`
+	Formula   string            `yaml:"formula,omitempty" json:"formula,omitempty" doc:"Named formula or inline arithmetic expression over declared queries (mutually exclusive with query)."`
+	Agg       string            `yaml:"agg,omitempty" json:"agg,omitempty" enum:"avg,sum,min,max,last,count,rate,p50,p90,p95,p99" doc:"Optional metric aggregation override for this column."`
+	AggOrder  AggOrder          `yaml:"agg_order,omitempty" json:"agg_order,omitempty" enum:"before,after" doc:"For a formula column, whether agg runs on each operand before the formula (default) or on the formula result after it."`
+	Unit      string            `yaml:"unit,omitempty" json:"unit,omitempty" doc:"Optional display unit label (e.g. ms, %, req/s)."`
+	Sparkline bool              `yaml:"sparkline,omitempty" json:"sparkline,omitempty" doc:"Whether to render a compact trend sparkline alongside each cell value in this column."`
+	ColourBy  *ColourThresholds `yaml:"colour_by,omitempty" json:"colour_by,omitempty" doc:"Optional severity threshold colouring rules for cells in this column."`
+}
+
+// EffectiveAggOrder returns the column's aggregation order, defaulting to DefaultAggOrder.
+func (c TableColumn) EffectiveAggOrder() AggOrder {
+	if c.AggOrder == "" {
+		return DefaultAggOrder
+	}
+	return c.AggOrder
+}
+
+// EffectiveLabel returns trimmed Label when non-empty, otherwise ID.
+func (c TableColumn) EffectiveLabel() string {
+	if trimmed := strings.TrimSpace(c.Label); trimmed != "" {
+		return trimmed
+	}
+	return c.ID
+}
+
+// TableSort configures the default sort column and direction for a table widget.
+type TableSort struct {
+	Column    string             `yaml:"column" json:"column" minLength:"1" maxLength:"64" pattern:"^[a-z0-9][a-z0-9_-]{0,63}$" doc:"Column ID from widget.columns used as the initial sort key."`
+	Direction TableSortDirection `yaml:"direction,omitempty" json:"direction,omitempty" enum:"asc,desc" doc:"Initial sort direction (desc by default, or asc)."`
+}
+
+// EffectiveDirection returns Direction when set, otherwise DefaultTableSortDirection (desc).
+func (s TableSort) EffectiveDirection() TableSortDirection {
+	if s.Direction == "" {
+		return DefaultTableSortDirection
+	}
+	return s.Direction
+}
+
 // Widget describes a single visualization or informational tile inside a Row.
 type Widget struct {
-	Type  WidgetType `yaml:"type" json:"type" enum:"stat,meter,alert_status,session_health,timeseries,quantile_band,stacked_area,log_volume,bar,pie,heatmap,status_grid,histogram,box_plot,state_timeline,issue_list,alert_list,log_stream,transactions,service_graph,diagram,note" doc:"Widget visualization type."`
+	Type  WidgetType `yaml:"type" json:"type" enum:"stat,meter,alert_status,session_health,timeseries,quantile_band,stacked_area,log_volume,bar,pie,heatmap,status_grid,histogram,box_plot,state_timeline,issue_list,alert_list,log_stream,transactions,service_graph,diagram,table,note" doc:"Widget visualization type."`
 	Title string     `yaml:"title,omitempty" json:"title,omitempty" doc:"Optional display title shown in the widget header."`
 	Span  *int       `yaml:"span,omitempty" json:"span,omitempty" minimum:"1" maximum:"12" doc:"Optional column width out of 12; omitted widgets share remaining row columns evenly."`
 
@@ -1108,6 +1207,9 @@ type Widget struct {
 	Release string       `yaml:"release,omitempty" json:"release,omitempty" doc:"Release version filter for session_health widgets."`
 	Env     string       `yaml:"env,omitempty" json:"env,omitempty" doc:"Environment filter for session_health widgets."`
 	Limit   int          `yaml:"limit,omitempty" json:"limit,omitempty" minimum:"0" doc:"Maximum items returned by list or stream widgets or directed edges for service_graph (default 50, maximum 200)."`
+
+	Columns []TableColumn `yaml:"columns,omitempty" json:"columns,omitempty" doc:"Ordered metric or formula columns for table widgets."`
+	Sort    *TableSort    `yaml:"sort,omitempty" json:"sort,omitempty" doc:"Optional default sort column and direction for table widgets."`
 
 	Markdown string           `yaml:"markdown,omitempty" json:"markdown,omitempty" doc:"Static Markdown content for note widgets."`
 	Mermaid  string           `yaml:"mermaid,omitempty" json:"mermaid,omitempty" doc:"Inline Mermaid diagram source for diagram widgets."`
@@ -1173,6 +1275,12 @@ func rejectInvalidWidgetJSONFields(data []byte) error {
 				return errors.New("mermaid must be a string, not null")
 			case strings.EqualFold(key, "bindings"):
 				return errors.New("bindings must be an array, not null")
+			case strings.EqualFold(key, "columns"):
+				return errors.New("columns must be an array, not null")
+			case strings.EqualFold(key, "sort"):
+				return errors.New("sort must be an object, not null")
+			case strings.EqualFold(key, "limit"):
+				return errors.New("limit must be an integer, not null")
 			}
 		}
 		if strings.EqualFold(key, "compare_offset") {

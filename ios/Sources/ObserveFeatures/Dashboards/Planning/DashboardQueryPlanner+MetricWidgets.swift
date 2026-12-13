@@ -64,13 +64,12 @@ extension DashboardQueryPlanner {
             return try compileDistributionWidget(widget, widgetType: widgetType, context: context)
         case .diagram:
             return try compileDiagramWidget(widget, context: context)
+        case .table:
+            return try compileTableWidget(widget, context: context)
         case .logVolume, .logStream, .alertStatus, .alertList, .issueList, .transactions, .serviceGraph, .sessionHealth,
             .note:
             return try compileNonMetricWidget(
-                widget,
-                widgetType: widgetType,
-                context: context,
-                visibleLogStreamCount: &visibleLogStreamCount
+                widget, widgetType: widgetType, context: context, visibleLogStreamCount: &visibleLogStreamCount
             )
         }
     }

@@ -14,6 +14,17 @@ extension DashboardWidgetData {
             return result.series.isEmpty || result.series.allSatisfy { $0.buckets.isEmpty || $0.count < 1 }
         case .formula(let formulaData):
             return MetricWidgetFormulaAdapter.isResultEmpty(formulaData.primary)
+        case .metricTable(_, let columns):
+            return columns.allSatisfy { column in
+                switch column.payload {
+                case .metric(let result):
+                    return result.series.allSatisfy { $0.points.isEmpty && $0.summary.isEmpty }
+                case .formula(let formulaData):
+                    return MetricWidgetFormulaAdapter.isResultEmpty(formulaData.primary)
+                case .loading, .failed, .serverSupportRequired:
+                    return false
+                }
+            }
         case .log(let primary, _, _):
             return primary.logs.isEmpty
         case .logStream(let snapshot):
@@ -42,6 +53,9 @@ extension DashboardWidgetData {
             return "\(result.series.count) distribution series loaded"
         case .formula(let formulaData):
             return "\(formulaData.primary.series.count) formula series loaded"
+        case .metricTable(_, let columns):
+            let count = columns.count
+            return "\(count) table \(count == 1 ? "column" : "columns") loaded"
         case .log(let primary, _, _):
             let count = primary.logs.count
             return "\(count) log \(count == 1 ? "record" : "records") loaded"

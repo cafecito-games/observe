@@ -61,6 +61,8 @@ public enum DashboardWidgetField: String, Sendable, Hashable, CaseIterable {
     case release
     case environment = "env"
     case limit
+    case columns
+    case sort
     case markdown
     case mermaid
     case bindings
@@ -86,7 +88,8 @@ public enum DashboardWidgetField: String, Sendable, Hashable, CaseIterable {
         .search: "Search Query", .status: "Issue Status", .level: "Issue Level",
         .orderBy: "Sort Order", .service: "Service", .operation: "Operation",
         .name: "Transaction Name", .minimumDurationMilliseconds: "Minimum Duration (ms)",
-        .release: "Release", .environment: "Environment", .limit: "Limit", .markdown: "Markdown",
+        .release: "Release", .environment: "Environment", .limit: "Limit",
+        .columns: "Columns", .sort: "Default Sort", .markdown: "Markdown",
         .mermaid: "Mermaid Source", .bindings: "Bindings",
     ]
 
@@ -265,7 +268,7 @@ internal struct DashboardWidgetDescriptor: Sendable, Hashable {
     }
 }
 
-/// Authoritative internal Swift descriptor matrix covering all 22 version-1 widget types.
+/// Authoritative internal Swift descriptor matrix covering all 23 version-1 widget types.
 internal enum DashboardWidgetDescriptorMatrix: Sendable {
     static let allDescriptors: [DashboardWidgetDescriptor] =
         metricDescriptors + operationalAndLogDescriptors
@@ -288,16 +291,11 @@ internal enum DashboardWidgetDescriptorMatrix: Sendable {
     ) -> DashboardWidgetDraft {
         if type == .note {
             return DashboardWidgetDraft.makeKnown(
-                type: .note,
-                span: span,
-                markdown: DashboardEditSession.starterNoteMarkdown
-            )
+                type: .note, span: span, markdown: DashboardEditSession.starterNoteMarkdown)
         }
         if type == .diagram {
             return DashboardWidgetDraft.makeKnown(
-                type: .diagram,
-                span: span,
-                mermaid: DashboardWidgetSeedFactory.defaultDiagramMermaid
+                type: .diagram, span: span, mermaid: DashboardWidgetSeedFactory.defaultDiagramMermaid
             )
         }
         return DashboardWidgetDraft.makeKnown(type: type, span: span)
@@ -358,6 +356,9 @@ internal enum DashboardWidgetDescriptorMatrix: Sendable {
     /// Reports whether `widget` is awaiting a query, formula, or inline source before preview.
     static func needsDataSource(_ widget: DashboardWidgetDraft) -> Bool {
         guard let widgetType = widget.kind.knownType else { return false }
+        if widgetType == .table {
+            return widget.columns.isEmpty
+        }
         let descriptor = self.descriptor(for: widgetType)
         guard descriptor.requiresDataSource else { return false }
         let modes = supportedInputModes(for: widget)

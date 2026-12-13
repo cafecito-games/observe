@@ -174,6 +174,7 @@ extension DashboardWidget {
         (self.minimumDurationMilliseconds, self.release, self.environment, self.limit) = (
             filters.minimumDurationMilliseconds, filters.release, filters.environment, filters.limit
         )
+        (self.columns, self.sort) = (filters.columns, filters.sort)
         (self.markdown, self.mermaid, self.bindings, self.unknownFields) = (
             filters.markdown, filters.mermaid, filters.bindings, fields.unknownFields
         )

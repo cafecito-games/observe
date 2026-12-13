@@ -84,6 +84,7 @@ extension DashboardStore {
         }
 
         if documentChanged {
+            tableSortOverrides.removeAll()
             if isExecutionActive {
                 if previousDocument == nil {
                     startActiveSession(triggerImmediateRefresh: true, invalidateCaches: false)

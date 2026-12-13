@@ -91,6 +91,8 @@ public struct DashboardWidgetRenderContext {
     public let effectiveTimeRange: TimeRange
     public let resolvedWindow: DashboardAbsoluteWindow?
     public let issueSparkline: @MainActor (String) -> IssueSparklineState?
+    public let tableSortOverride: TableSortState?
+    public let onChangeTableSort: (@MainActor (TableSortState?) -> Void)?
     public let navigation: DashboardNavigationActions
     public let now: @Sendable () -> Date
 
@@ -111,6 +113,8 @@ public struct DashboardWidgetRenderContext {
         effectiveTimeRange: TimeRange,
         resolvedWindow: DashboardAbsoluteWindow?,
         issueSparkline: @escaping @MainActor (String) -> IssueSparklineState?,
+        tableSortOverride: TableSortState? = nil,
+        onChangeTableSort: (@MainActor (TableSortState?) -> Void)? = nil,
         navigation: DashboardNavigationActions,
         now: @escaping @Sendable () -> Date = { Date() }
     ) {
@@ -130,6 +134,8 @@ public struct DashboardWidgetRenderContext {
         self.effectiveTimeRange = effectiveTimeRange
         self.resolvedWindow = resolvedWindow
         self.issueSparkline = issueSparkline
+        self.tableSortOverride = tableSortOverride
+        self.onChangeTableSort = onChangeTableSort
         self.navigation = navigation
         self.now = now
     }

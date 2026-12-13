@@ -35,7 +35,7 @@ extension DashboardQueryPlanner {
         case .note:
             return try compileNoteWidget(widget)
         case .stat, .meter, .timeseries, .quantileBand, .stackedArea, .bar, .pie, .heatmap, .statusGrid, .histogram,
-            .boxPlot, .stateTimeline, .diagram:
+            .boxPlot, .stateTimeline, .diagram, .table:
             throw .invalidWidgetConfiguration(reason: "unexpected metric widget dispatch")
         }
     }
@@ -299,7 +299,15 @@ extension DashboardQueryPlanner {
     private static func validateServiceGraphDisallowedOptions(
         _ widget: DashboardWidget
     ) throws(DashboardPlanningError) {
-        let disallowedOptions: [(String, Bool)] = [
+        let disallowedOptions =
+            serviceGraphDisallowedMetricOptions(widget) + serviceGraphDisallowedOperationalOptions(widget)
+        for (field, isSet) in disallowedOptions where isSet {
+            throw .invalidWidgetConfiguration(reason: "service_graph does not accept \(field)")
+        }
+    }
+
+    private static func serviceGraphDisallowedMetricOptions(_ widget: DashboardWidget) -> [(String, Bool)] {
+        [
             ("where", !widget.whereFilters.isEmpty),
             ("group_by", !widget.groupBy.isEmpty),
             ("top", (widget.top ?? 0) != 0),
@@ -324,6 +332,11 @@ extension DashboardQueryPlanner {
             ("pie_style", widget.pieStyle != nil),
             ("show_total", widget.showTotal),
             ("labels", widget.pieLabels != nil),
+        ]
+    }
+
+    private static func serviceGraphDisallowedOperationalOptions(_ widget: DashboardWidget) -> [(String, Bool)] {
+        [
             ("state_map", !widget.stateMap.isEmpty),
             ("freshness", !(widget.freshness?.isEmpty ?? true)),
             ("status_sort", widget.statusSort != nil),
@@ -341,13 +354,12 @@ extension DashboardQueryPlanner {
             ("min_ms", widget.minimumDurationMilliseconds != nil),
             ("release", !(widget.release?.isEmpty ?? true)),
             ("env", !(widget.environment?.isEmpty ?? true)),
+            ("columns", !widget.columns.isEmpty),
+            ("sort", widget.sort != nil),
             ("markdown", !(widget.markdown?.isEmpty ?? true)),
             ("mermaid", !(widget.mermaid?.isEmpty ?? true)),
             ("bindings", !widget.bindings.isEmpty),
         ]
-        for (field, isSet) in disallowedOptions where isSet {
-            throw .invalidWidgetConfiguration(reason: "service_graph does not accept \(field)")
-        }
     }
 
     private static func compileSessionHealthWidget(

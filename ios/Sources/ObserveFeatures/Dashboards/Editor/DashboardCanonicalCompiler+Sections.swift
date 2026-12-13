@@ -258,6 +258,33 @@ extension DashboardCanonicalCompiler {
         if !widget.stateMap.isEmpty {
             object["state_map"] = .array(try compileValidatedStateMap(widget))
         }
+        if !widget.columns.isEmpty {
+            object["columns"] = .array(try compileValidatedTableColumns(widget))
+        }
+        if let sort = widget.sort {
+            let compiled = sort.compiledJSONObject()
+            try DashboardEditValidation.validateFiniteNumbers(
+                in: .object(compiled),
+                entity: .widget(id: widget.id, rawType: widget.rawType, field: "sort"),
+                path: "sort"
+            )
+            object["sort"] = .object(compiled)
+        }
+    }
+
+    private static func compileValidatedTableColumns(_ widget: DashboardWidgetDraft) throws -> [JSONValue] {
+        var compiledColumns: [JSONValue] = []
+        compiledColumns.reserveCapacity(widget.columns.count)
+        for (index, column) in widget.columns.enumerated() {
+            let compiled = column.compiledJSONObject()
+            try DashboardEditValidation.validateFiniteNumbers(
+                in: .object(compiled),
+                entity: .widget(id: widget.id, rawType: widget.rawType, field: "columns[\(index)]"),
+                path: "columns[\(index)]"
+            )
+            compiledColumns.append(.object(compiled))
+        }
+        return compiledColumns
     }
 
     private static func compileValidatedStateMap(_ widget: DashboardWidgetDraft) throws -> [JSONValue] {

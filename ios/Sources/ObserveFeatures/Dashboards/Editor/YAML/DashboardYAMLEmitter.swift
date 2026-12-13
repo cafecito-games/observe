@@ -23,6 +23,8 @@ internal enum DashboardYAMLEmitter: Sendable {
         case thresholdRule
         case diagramBinding
         case stateMapping
+        case tableColumn
+        case tableSort
         case generic
 
         func childContext(forKey key: String) -> MappingContext {
@@ -33,10 +35,12 @@ internal enum DashboardYAMLEmitter: Sendable {
                 return .namedQueriesMap
             case (.namedQueriesMap, _):
                 return .namedQuery
-            case (.widget, "colour_by"):
+            case (.widget, "colour_by"), (.tableColumn, "colour_by"):
                 return .colourThresholds
             case (.widget, "threshold"):
                 return .thresholdRule
+            case (.widget, "sort"):
+                return .tableSort
             default:
                 return .generic
             }
@@ -56,6 +60,8 @@ internal enum DashboardYAMLEmitter: Sendable {
                 return .diagramBinding
             case (.widget, "state_map"):
                 return .stateMapping
+            case (.widget, "columns"):
+                return .tableColumn
             default:
                 return .generic
             }
@@ -91,8 +97,8 @@ internal enum DashboardYAMLEmitter: Sendable {
                     "orientation", "bar_mode", "category_by", "series_by", "state_map",
                     "freshness", "status_sort", "tile_values",
                     "ruleset", "states", "levels", "q", "status", "level", "order_by",
-                    "service", "op", "name", "min_ms", "release", "env", "limit", "markdown",
-                    "mermaid", "bindings",
+                    "service", "op", "name", "min_ms", "release", "env", "limit",
+                    "columns", "sort", "markdown", "mermaid", "bindings",
                 ]
             case .colourThresholds:
                 return ["warn_above", "critical_above", "warn_below", "critical_below"]
@@ -105,6 +111,12 @@ internal enum DashboardYAMLEmitter: Sendable {
                 ]
             case .stateMapping:
                 return ["label", "tone", "value", "min", "max"]
+            case .tableColumn:
+                return [
+                    "id", "label", "query", "formula", "agg", "agg_order", "unit", "sparkline", "colour_by",
+                ]
+            case .tableSort:
+                return ["column", "direction"]
             case .namedQueriesMap, .generic:
                 return []
             }

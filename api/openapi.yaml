@@ -3645,6 +3645,73 @@ components:
         - label
         - tone
       type: object
+    TableColumn:
+      properties:
+        agg:
+          description: Optional metric aggregation override for this column.
+          enum:
+            - avg
+            - sum
+            - min
+            - max
+            - last
+            - count
+            - rate
+            - p50
+            - p90
+            - p95
+            - p99
+          type: string
+        agg_order:
+          description: For a formula column, whether agg runs on each operand before the formula (default) or on the formula result after it.
+          enum:
+            - before
+            - after
+          type: string
+        colour_by:
+          $ref: "#/components/schemas/ColourThresholds"
+          description: Optional severity threshold colouring rules for cells in this column.
+        formula:
+          description: Named formula or inline arithmetic expression over declared queries (mutually exclusive with query).
+          type: string
+        id:
+          description: Unique column identifier within the table widget, referenced by sort.column.
+          maxLength: 64
+          minLength: 1
+          pattern: ^[a-z0-9][a-z0-9_-]{0,63}$
+          type: string
+        label:
+          description: Optional display heading for the column (defaults to id when omitted).
+          type: string
+        query:
+          description: Name of a declared metric entry in dashboard queries (mutually exclusive with formula).
+          type: string
+        sparkline:
+          description: Whether to render a compact trend sparkline alongside each cell value in this column.
+          type: boolean
+        unit:
+          description: Optional display unit label (e.g. ms, %, req/s).
+          type: string
+      required:
+        - id
+      type: object
+    TableSort:
+      properties:
+        column:
+          description: Column ID from widget.columns used as the initial sort key.
+          maxLength: 64
+          minLength: 1
+          pattern: ^[a-z0-9][a-z0-9_-]{0,63}$
+          type: string
+        direction:
+          description: Initial sort direction (desc by default, or asc).
+          enum:
+            - asc
+            - desc
+          type: string
+      required:
+        - column
+      type: object
     TestAlertResponse:
       properties:
         rule_id:
@@ -4063,6 +4130,11 @@ components:
         colour_by:
           $ref: "#/components/schemas/ColourThresholds"
           description: Threshold colouring rules for stat, meter, and bar widgets.
+        columns:
+          description: Ordered metric or formula columns for table widgets.
+          items:
+            $ref: "#/components/schemas/TableColumn"
+          type: array
         compare:
           description: "Historical comparison period: previous_window for stat or timeseries, or a positive Go duration offset (e.g. 1h, 24h, 168h) for timeseries."
           examples:
@@ -4201,6 +4273,9 @@ components:
         show_total:
           description: "Whether a donut pie widget displays the window total in the center cutout (requires pie_style: donut; defaults to false)."
           type: boolean
+        sort:
+          $ref: "#/components/schemas/TableSort"
+          description: Optional default sort column and direction for table widgets.
         source:
           description: Inline query source when not referencing a named query or formula.
           enum:
@@ -4304,6 +4379,7 @@ components:
             - transactions
             - service_graph
             - diagram
+            - table
             - note
           type: string
         unit:

@@ -566,6 +566,7 @@ than ignored.
 | `transactions` | `queryTransactions` | *(none beyond `type`)* | Slowest transactions with p99, throughput, error rate |
 | `service_graph` | `queryServiceGraph` | `project` (may be inherited) | Directed calls from retained trace spans |
 | `diagram` | none (static) or `queryMetrics`/`queryLogs`/`POST /v1/metrics/batch` per binding | `mermaid` | Local Mermaid `flowchart`, `architecture-beta`, `sequenceDiagram`, or `stateDiagram-v2` with optional live metric/formula `bindings` |
+| `table` | `queryMetrics` and Stage 2 `POST /v1/metrics/batch` | `columns` (non-empty) | Sortable multi-column metric/formula table joined by shared `group_by`, optional `sort`, `limit` (default 50), per-column `sparkline` and `colour_by` |
 | `note` | none (static) | `markdown` | Static Markdown runbook/explanation tile |
 
 ### Per-widget reference
@@ -1048,7 +1049,81 @@ accept `project` and `range` (inheriting the board's `project` and `range` when 
       - `unit` *(optional)* — display unit label (e.g. `ms`, `%`, `req/s`).
       - `warn_above`, `critical_above`, `warn_below`, `critical_below` *(optional)* — finite
         severity thresholds (`critical_above >= warn_above`, `critical_below <= warn_below`).
-21. **`note`** — *Source: none (static Markdown)*
+21. **`table`** — *Source: `queryMetrics` and Stage 2 `POST /v1/metrics/batch`*
+    - **Required:** `columns` (at least one ordered metric or formula column).
+    - **Accepted:** `title`, `span`, `project`, `range`, `step`, `where`, `limit` (post-sort row cap;
+      defaults to `50` when omitted), `sort` (`column` matching a declared column `id` and optional
+      `direction`: `desc` default or `asc`), and `columns`.
+    - **Column fields:** `id` (required, unique, matches `^[a-z0-9][a-z0-9_-]{0,63}$`), `label`
+      (optional heading, defaults to `id`), exactly one of `query` (declared grouped metric query
+      without `top`) or `formula` (named formula or inline expression referencing at least one
+      grouped metric query without `top`), plus optional `agg`, `agg_order` (`before` default |
+      `after`, formula columns only), `unit`, `sparkline` (`bool`), and `colour_by`.
+    - **Shared group key:** Every column must resolve to the exact same `group_by` dimension set
+      (order-independent, so `[service, region]` and `[region, service]` join cleanly). Rows are
+      outer-joined on the full group tuple, sorted numerically (with missing/errored cells sorted
+      below finite numbers and deterministic tie-breaking), and capped post-sort by `limit`.
+    - **Rejected:** Widget-level `query`, `formula`, `metric`, `source`, `group_by`, `top`, `agg`,
+      `unit`, `sparkline`, `colour_by`, `compare`, `compare_offset`, `compare_display`,
+      `trend_polarity`, `target`, `threshold`, `of`, `state_map`, `freshness`, `status_sort`,
+      `tile_values`, `mermaid`, `bindings`; empty `columns`, duplicate or invalid column IDs,
+      log-backed columns, `top > 0` on column queries, ungrouped or mismatched `group_by` sets,
+      invalid `sort.column` / `sort.direction`, or `columns`/`sort` on non-`table` widgets.
+
+    ```yaml
+    queries:
+      rps_by_svc:
+        metric: http.requests
+        agg: rate
+        group_by: [service, region]
+      errors_by_svc:
+        metric: http.errors
+        agg: rate
+        group_by: [service, region]
+      p99_by_svc:
+        metric: http.duration
+        agg: p99
+        group_by: [region, service]
+    formulas:
+      error_rate: "(errors_by_svc / rps_by_svc) * 100"
+    sections:
+      - id: services
+        title: Services
+        rows:
+          - height: tall
+            widgets:
+              - type: table
+                title: Service health
+                span: 12
+                limit: 25
+                sort:
+                  column: error_rate
+                  direction: desc
+                columns:
+                  - id: rps
+                    label: RPS
+                    query: rps_by_svc
+                    unit: req/s
+                    sparkline: true
+                  - id: error_rate
+                    label: Error rate
+                    formula: error_rate
+                    agg: sum
+                    agg_order: before
+                    unit: "%"
+                    colour_by:
+                      warn_above: 1
+                      critical_above: 5
+                  - id: p99
+                    label: p99
+                    query: p99_by_svc
+                    unit: ms
+                    sparkline: true
+                    colour_by:
+                      warn_above: 250
+                      critical_above: 500
+    ```
+22. **`note`** — *Source: none (static Markdown)*
     - **Required:** `markdown` (non-whitespace).
     - **Accepted:** `title`, `span`.
     - **Rejected:** `query`, `formula`, `metric`, `source`.
