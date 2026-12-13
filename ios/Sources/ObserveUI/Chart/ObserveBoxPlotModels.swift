@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 import Foundation
+import ObserveKit
 import SwiftUI
 
 /// Single grouped distribution rendered as one horizontal box-and-whisker row in ``ObserveBoxPlotChart``.
@@ -170,6 +171,62 @@ public enum ObserveBoxPlotGeometry: Sendable {
         let clampedLower = max(domain.lowerBound, min(group.p50 - halfWidth, domain.upperBound - minimumWidth))
         let clampedUpper = min(domain.upperBound, clampedLower + minimumWidth)
         return clampedUpper > clampedLower ? clampedLower...clampedUpper : domain
+    }
+
+    /// Formats the dedicated non-truncating sample-count caption rendered beneath each group label.
+    public static func sampleCountCaption(for group: ObserveBoxPlotGroup) -> String {
+        let sampleWord = group.sampleCount == 1 ? "sample" : "samples"
+        return "\(group.formattedSampleCount) \(sampleWord)"
+    }
+
+    /// Estimates wrapped line count for a group label within `maxWidth` so multi-dimensional labels
+    /// expand row height instead of colliding with adjacent groups.
+    public static func estimatedLabelLineCount(
+        for label: String,
+        maxWidth: CGFloat,
+        isAccessibilitySize: Bool
+    ) -> Int {
+        let trimmed = label.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, maxWidth > 0 else {
+            return 1
+        }
+        let approxCharWidth: CGFloat = isAccessibilitySize ? 10.5 : 6.8
+        let charsPerLine = max(Int(floor(maxWidth / approxCharWidth)), 6)
+        return max(1, Int(ceil(Double(trimmed.count) / Double(charsPerLine))))
+    }
+
+    /// Resolves per-group row height accommodating wrapped multi-dimensional labels and the
+    /// dedicated sample-count caption across compact, regular, and Dynamic Type accessibility sizes.
+    public static func perGroupRowHeight(
+        for groups: [ObserveBoxPlotGroup],
+        rowHeight: DashboardRowHeight,
+        labelMaxWidth: CGFloat,
+        isAccessibilitySize: Bool
+    ) -> CGFloat {
+        let baseRowHeight: CGFloat
+        switch rowHeight {
+        case .compact:
+            baseRowHeight = isAccessibilitySize ? 54 : 36
+        case .medium:
+            baseRowHeight = isAccessibilitySize ? 64 : 44
+        case .tall:
+            baseRowHeight = isAccessibilitySize ? 72 : 52
+        }
+        let maxLines =
+            groups
+            .map {
+                estimatedLabelLineCount(
+                    for: $0.label,
+                    maxWidth: labelMaxWidth,
+                    isAccessibilitySize: isAccessibilitySize
+                )
+            }
+            .max() ?? 1
+        let labelLineHeight: CGFloat = isAccessibilitySize ? 22 : 14
+        let countCaptionHeight: CGFloat = isAccessibilitySize ? 20 : 13
+        let verticalPadding: CGFloat = rowHeight == .compact ? 8 : 12
+        let requiredStackHeight = CGFloat(maxLines) * labelLineHeight + countCaptionHeight + verticalPadding
+        return max(baseRowHeight, requiredStackHeight)
     }
 
     private static func degenerateHalfSpan(around value: Double) -> Double {

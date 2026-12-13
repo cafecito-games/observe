@@ -159,6 +159,77 @@ struct ObserveBoxPlotChartTests {
         #expect(axHost.view.bounds.width == 390)
     }
 
+    @Test("Multi-dimensional group labels preserve separate sample counts and expand row height across layouts")
+    @MainActor
+    func multiDimensionalLabelsPreserveSampleCountAndExpandHeight() {
+        let shortModel = makeSingleGroupModel(id: "v1", label: "v1", value: 12, formatted: "12 ms", count: 1)
+        let longModel = makeMultiDimensionalLabelModel()
+        let longGroup = longModel.groups[0]
+        let secondGroup = longModel.groups[1]
+
+        #expect(ObserveBoxPlotGeometry.sampleCountCaption(for: longGroup) == "1,250 samples")
+        #expect(ObserveBoxPlotGeometry.sampleCountCaption(for: secondGroup) == "1 sample")
+
+        let shortRow = ObserveBoxPlotGeometry.perGroupRowHeight(
+            for: shortModel.groups, rowHeight: .medium, labelMaxWidth: 156, isAccessibilitySize: false
+        )
+        let longRegularRow = ObserveBoxPlotGeometry.perGroupRowHeight(
+            for: [longGroup], rowHeight: .medium, labelMaxWidth: 156, isAccessibilitySize: false
+        )
+        let longCompactRow = ObserveBoxPlotGeometry.perGroupRowHeight(
+            for: [longGroup], rowHeight: .medium, labelMaxWidth: 112, isAccessibilitySize: false
+        )
+        let longAXRow = ObserveBoxPlotGeometry.perGroupRowHeight(
+            for: [longGroup], rowHeight: .medium, labelMaxWidth: 116, isAccessibilitySize: true
+        )
+        #expect(longRegularRow > shortRow && longCompactRow > longRegularRow && longAXRow > longCompactRow)
+
+        let longRegularChart = ObserveBoxPlotChart(model: longModel, rowHeight: .medium, isCompactWidth: false)
+        let longCompactChart = ObserveBoxPlotChart(model: longModel, rowHeight: .medium, isCompactWidth: true)
+        let longRegularHeight = longRegularChart.resolvedChartHeight(for: .large)
+        let longCompactHeight = longCompactChart.resolvedChartHeight(for: .large)
+        let longAXHeight = longCompactChart.resolvedChartHeight(for: .accessibility5)
+        #expect(longCompactHeight > longRegularHeight && longAXHeight > longCompactHeight)
+
+        let compactHost = UIHostingController(rootView: longCompactChart)
+        compactHost.view.frame = CGRect(x: 0, y: 0, width: 390, height: longCompactHeight + 48)
+        compactHost.view.layoutIfNeeded()
+        #expect(compactHost.view.bounds.width == 390)
+
+        let regularHost = UIHostingController(rootView: longRegularChart)
+        regularHost.view.frame = CGRect(x: 0, y: 0, width: 1_024, height: longRegularHeight + 48)
+        regularHost.view.layoutIfNeeded()
+        #expect(regularHost.view.bounds.width == 1_024)
+
+        let axHost = UIHostingController(rootView: longCompactChart.environment(\.dynamicTypeSize, .accessibility5))
+        axHost.view.frame = CGRect(x: 0, y: 0, width: 390, height: longAXHeight + 64)
+        axHost.view.layoutIfNeeded()
+        #expect(axHost.view.bounds.width == 390)
+    }
+}
+
+extension ObserveBoxPlotChartTests {
+    private func makeMultiDimensionalLabelModel() -> ObserveBoxPlotModel {
+        let longLabel = "service=checkout-api, release=2026.12.12"
+        let longGroup = ObserveBoxPlotGroup(
+            id: longLabel, label: longLabel, sampleCount: 1_250, formattedSampleCount: "1,250",
+            minValue: 1, p25: 12, p50: 28, p75: 64, maxValue: 500,
+            formattedMin: "1 ms", formattedP25: "12 ms", formattedP50: "28 ms",
+            formattedP75: "64 ms", formattedMax: "500 ms"
+        )
+        let secondGroup = makeCollapsedGroup(
+            id: "service=payments-api, release=2026.12.12", value: 5, formatted: "5 ms", count: 1
+        )
+        return ObserveBoxPlotModel(
+            groups: [longGroup, secondGroup],
+            unit: .milliseconds,
+            valueDomain: 1...500,
+            totalSampleCount: 1_251,
+            formattedTotalSampleCount: "1,251",
+            approximationLabel: "Approx. quartiles (DDSketch ±1%)"
+        )
+    }
+
     private func makeMultiGroupSkewedModel() -> ObserveBoxPlotModel {
         ObserveBoxPlotModel(
             groups: [

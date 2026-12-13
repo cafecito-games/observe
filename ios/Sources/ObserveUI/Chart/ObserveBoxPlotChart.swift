@@ -130,26 +130,23 @@ extension ObserveBoxPlotChart {
         boxHeight * 0.65
     }
 
-    private var labelMaxWidth: CGFloat {
+    public func labelMaxWidth(for dynamicTypeSize: DynamicTypeSize) -> CGFloat {
         if dynamicTypeSize.isAccessibilitySize {
             return isCompactWidth ? 116 : 148
         }
-        return isCompactWidth ? 108 : 156
+        return isCompactWidth ? 112 : 156
     }
 
-    private var resolvedChartHeight: CGFloat {
+    public func resolvedChartHeight(for dynamicTypeSize: DynamicTypeSize) -> CGFloat {
         if let chartHeight {
             return chartHeight
         }
-        let perGroupHeight: CGFloat
-        switch rowHeight {
-        case .compact:
-            perGroupHeight = dynamicTypeSize.isAccessibilitySize ? 34 : 26
-        case .medium:
-            perGroupHeight = dynamicTypeSize.isAccessibilitySize ? 44 : 34
-        case .tall:
-            perGroupHeight = dynamicTypeSize.isAccessibilitySize ? 52 : 42
-        }
+        let perGroupHeight = ObserveBoxPlotGeometry.perGroupRowHeight(
+            for: model.groups,
+            rowHeight: rowHeight,
+            labelMaxWidth: labelMaxWidth(for: dynamicTypeSize),
+            isAccessibilitySize: dynamicTypeSize.isAccessibilitySize
+        )
         let axisChromeHeight: CGFloat = showAxes ? (dynamicTypeSize.isAccessibilitySize ? 34 : 26) : 8
         let minimumHeight: CGFloat
         switch rowHeight {
@@ -162,6 +159,14 @@ extension ObserveBoxPlotChart {
         }
         let computed = CGFloat(max(model.groups.count, 1)) * perGroupHeight + axisChromeHeight
         return max(minimumHeight, computed)
+    }
+
+    private var labelMaxWidth: CGFloat {
+        labelMaxWidth(for: dynamicTypeSize)
+    }
+
+    private var resolvedChartHeight: CGFloat {
+        resolvedChartHeight(for: dynamicTypeSize)
     }
 
     @ChartContentBuilder
@@ -270,16 +275,27 @@ extension ObserveBoxPlotChart {
         AxisMarks(position: .leading, values: groupOrder) { value in
             if let groupID = value.as(String.self), let group = groupLookup[groupID] {
                 AxisValueLabel {
-                    Text("\(group.label) (\(group.formattedSampleCount))")
-                        .font(ObserveTypography.codeCompact)
-                        .foregroundStyle(ObserveColors.textSecondary)
-                        .lineLimit(isCompactWidth || dynamicTypeSize.isAccessibilitySize ? 2 : 1)
-                        .truncationMode(.tail)
-                        .multilineTextAlignment(.trailing)
-                        .frame(maxWidth: labelMaxWidth, alignment: .trailing)
+                    groupAxisLabel(for: group)
                 }
             }
         }
+    }
+
+    private func groupAxisLabel(for group: ObserveBoxPlotGroup) -> some View {
+        VStack(alignment: .trailing, spacing: 1) {
+            Text(group.label)
+                .font(ObserveTypography.codeCompact)
+                .foregroundStyle(ObserveColors.textSecondary)
+                .multilineTextAlignment(.trailing)
+                .fixedSize(horizontal: false, vertical: true)
+
+            Text(ObserveBoxPlotGeometry.sampleCountCaption(for: group))
+                .font(ObserveTypography.microLabel.monospacedDigit())
+                .foregroundStyle(ObserveColors.textTertiary)
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: true)
+        }
+        .frame(maxWidth: labelMaxWidth, alignment: .trailing)
     }
 
     private var approximationFooter: some View {
