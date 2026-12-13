@@ -114,73 +114,81 @@ public enum HistogramWidgetPresentationBuilder: Sendable {
         result: MetricDistributionResult,
         locale: Locale
     ) -> MetricWidgetOutcome<HistogramWidgetPresentation> {
-        let nonEmptySeries = result.series.filter { !$0.buckets.isEmpty && $0.count >= 1 }
-        guard !nonEmptySeries.isEmpty else {
+        guard !result.series.isEmpty else {
             return .empty(title: "No distribution data", subtitle: "No matching samples in this time range.")
         }
-        guard allSeriesValid(nonEmptySeries) else {
+        if let validationError = validateSeries(result.series) {
             return .dataError(
                 title: "Invalid distribution data",
-                message: "Distribution response contained non-finite or invalid bucket bounds."
+                message: validationError
             )
         }
 
-        let ranked = rankSeries(nonEmptySeries, metricName: result.name, groupBy: config.groupBy, top: config.top)
+        let ranked = rankSeries(result.series, metricName: result.name, groupBy: config.groupBy, top: config.top)
         let chartUnit = resolveChartUnit(config: config, series: ranked.map(\.series))
         let globalMin = ranked.map(\.series.min).min() ?? 0
         let globalMax = ranked.map(\.series.max).max() ?? globalMin
-        let totalSamples = ranked.reduce(Int64(0)) { $0 + $1.series.count }
-        let rawBuckets = ranked.flatMap(\.series.buckets)
-
+        guard let totalSamples = sumCounts(ranked.map(\.series.count)) else {
+            return .dataError(
+                title: "Invalid distribution data",
+                message: "Distribution sample counts overflow Int64."
+            )
+        }
         let context = HistogramRebinContext(
             globalMin: globalMin,
             globalMax: globalMax,
             unit: chartUnit,
             locale: locale
         )
-        let displaySeries = buildDisplaySeries(ranked: ranked, context: context)
+        let presentation = assemblePresentation(
+            widget: widget,
+            config: config,
+            ranked: ranked,
+            totalSamples: totalSamples,
+            context: context
+        )
+        return .loaded(presentation)
+    }
+
+    private static func assemblePresentation(
+        widget: DashboardWidget,
+        config: MetricWidgetResolvedConfig,
+        ranked: [RankedSeries],
+        totalSamples: Int64,
+        context: HistogramRebinContext
+    ) -> HistogramWidgetPresentation {
+        let displayMode: ObserveDistributionHistogramDisplayMode =
+            widget.effectiveHistogramMode == .cdf ? .cdf : .bars
+        let rawBuckets = ranked.flatMap(\.series.buckets)
+        let displaySeries =
+            displayMode == .cdf
+            ? buildCDFSeries(ranked: ranked, context: context)
+            : buildDisplaySeries(ranked: ranked, context: context)
         let summary = buildSummary(rawBuckets: rawBuckets, totalCount: totalSamples, context: context)
         let chartModel = ObserveDistributionHistogramModel(
             series: displaySeries,
-            unit: chartUnit,
-            valueDomain: globalMin...globalMax,
+            unit: context.unit,
+            valueDomain: context.globalMin...context.globalMax,
             summary: summary,
-            threshold: config.thresholdRule
+            threshold: config.thresholdRule,
+            displayMode: displayMode
         )
-
         let title = DashboardWidgetDisplayTitle.resolve(for: widget)
         let accessibilitySummary = ObserveHistogramAccessibilityModel(
             title: title,
             histogram: chartModel,
-            locale: locale
+            locale: context.locale
         ).makeSummary()
 
-        return .loaded(
-            HistogramWidgetPresentation(
-                chartModel: chartModel,
-                unit: chartUnit,
-                totalSampleCount: totalSamples,
-                rawBucketCount: rawBuckets.count,
-                displayBinCount: chartModel.totalBinCount,
-                subtitle: metadataSubtitle(groupBy: config.groupBy, top: config.top),
-                accessibilitySummary: accessibilitySummary
-            )
+        return HistogramWidgetPresentation(
+            chartModel: chartModel,
+            unit: context.unit,
+            totalSampleCount: totalSamples,
+            rawBucketCount: rawBuckets.count,
+            displayBinCount: chartModel.totalBinCount,
+            subtitle: metadataSubtitle(displayMode: displayMode, groupBy: config.groupBy, top: config.top),
+            accessibilitySummary: accessibilitySummary
         )
-    }
-
-    private static func allSeriesValid(_ series: [MetricDistributionSeries]) -> Bool {
-        for item in series {
-            guard item.min.isFinite, item.max.isFinite, item.min <= item.max, item.count >= 1 else {
-                return false
-            }
-            for bucket in item.buckets {
-                guard bucket.lower.isFinite, bucket.upper.isFinite, bucket.lower <= bucket.upper, bucket.count >= 1
-                else {
-                    return false
-                }
-            }
-        }
-        return true
     }
 
     private static func rankSeries(
@@ -241,8 +249,12 @@ public enum HistogramWidgetPresentationBuilder: Sendable {
         return MetricChartPresentationBuilder.resolveChartUnit(rawUnit: seriesUnit, aggregations: [])
     }
 
-    private static func metadataSubtitle(groupBy: [String], top: Int?) -> String {
-        var parts = ["distribution"]
+    private static func metadataSubtitle(
+        displayMode: ObserveDistributionHistogramDisplayMode,
+        groupBy: [String],
+        top: Int?
+    ) -> String {
+        var parts = [displayMode == .cdf ? "cumulative distribution" : "distribution"]
         if !groupBy.isEmpty {
             parts.append("by \(groupBy.joined(separator: ", "))")
         }
@@ -250,5 +262,75 @@ public enum HistogramWidgetPresentationBuilder: Sendable {
             parts.append("top \(top)")
         }
         return parts.joined(separator: " · ")
+    }
+}
+
+extension HistogramWidgetPresentationBuilder {
+    internal static func validateSeries(_ series: [MetricDistributionSeries]) -> String? {
+        for item in series {
+            guard item.min.isFinite, item.max.isFinite, item.min <= item.max else {
+                return "Distribution response contained non-finite or inverted min/max bounds."
+            }
+            guard item.count >= 1 else {
+                return "Distribution series count must be positive."
+            }
+            guard !item.buckets.isEmpty else {
+                return "Distribution series must contain at least one bucket."
+            }
+            let bucketError = validateBuckets(
+                item.buckets,
+                seriesMin: item.min,
+                seriesMax: item.max,
+                expectedCount: item.count
+            )
+            if let bucketError {
+                return bucketError
+            }
+        }
+        return nil
+    }
+
+    internal static func validateBuckets(
+        _ buckets: [MetricDistributionBucket],
+        seriesMin: Double,
+        seriesMax: Double,
+        expectedCount: Int64
+    ) -> String? {
+        var bucketCountSum: Int64 = 0
+        var previousUpper: Double?
+        for bucket in buckets {
+            guard bucket.lower.isFinite, bucket.upper.isFinite, bucket.lower <= bucket.upper else {
+                return "Distribution response contained non-finite or inverted bucket bounds."
+            }
+            guard bucket.count >= 1 else {
+                return "Distribution bucket count must be positive."
+            }
+            guard bucket.lower >= seriesMin, bucket.upper <= seriesMax else {
+                return "Distribution bucket bounds must lie within series [min, max]."
+            }
+            if let previousUpper, previousUpper > bucket.lower {
+                return "Distribution buckets must be ascending and non-overlapping."
+            }
+            let (nextSum, overflow) = bucketCountSum.addingReportingOverflow(bucket.count)
+            guard !overflow else {
+                return "Distribution bucket counts overflow Int64."
+            }
+            bucketCountSum = nextSum
+            previousUpper = bucket.upper
+        }
+        guard bucketCountSum == expectedCount else {
+            return "Distribution bucket counts do not sum to series count."
+        }
+        return nil
+    }
+
+    internal static func sumCounts(_ counts: [Int64]) -> Int64? {
+        var total: Int64 = 0
+        for count in counts {
+            let (next, overflow) = total.addingReportingOverflow(count)
+            guard !overflow else { return nil }
+            total = next
+        }
+        return total
     }
 }

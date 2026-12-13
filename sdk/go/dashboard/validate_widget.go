@@ -56,6 +56,14 @@ func validateWidgetCommonOptions(widget Widget, addWidgetError func(field, messa
 			addWidgetError("stack_mode", "stack_mode is only supported on stacked_area widgets")
 		}
 	}
+	if widget.HistogramMode != "" {
+		switch {
+		case !IsValidHistogramMode(widget.HistogramMode):
+			addWidgetError("histogram_mode", fmt.Sprintf("unsupported histogram_mode %q (must be %q or %q)", widget.HistogramMode, HistogramModeBars, HistogramModeCDF))
+		case widget.Type != WidgetTypeHistogram:
+			addWidgetError("histogram_mode", "histogram_mode is only supported on histogram widgets")
+		}
+	}
 	if widget.Compare != "" && widget.Compare != ComparePreviousWindow {
 		addWidgetError("compare", fmt.Sprintf("unsupported compare mode %q (must be %q)", widget.Compare, ComparePreviousWindow))
 	}

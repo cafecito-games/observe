@@ -5,6 +5,7 @@ package server
 
 import (
 	"encoding/json"
+	"os"
 	"reflect"
 	"testing"
 
@@ -65,6 +66,12 @@ func TestDashboardHumaSchemaGeneration(t *testing.T) {
 		pieLabelsProp := widgetSchema.Properties["pie_labels"]
 		require.NotNil(t, pieLabelsProp, "pie_labels must reach the contract")
 		assert.Equal(t, []any{"percent", "value", "both", "none"}, pieLabelsProp.Enum)
+	}
+
+	if os.Getenv("GOWORK") != "off" {
+		histogramModeProp := widgetSchema.Properties["histogram_mode"]
+		require.NotNil(t, histogramModeProp, "histogram_mode must reach the contract")
+		assert.Equal(t, []any{"bars", "cdf"}, histogramModeProp.Enum)
 	}
 
 	rowSchema := schemas["Row"]

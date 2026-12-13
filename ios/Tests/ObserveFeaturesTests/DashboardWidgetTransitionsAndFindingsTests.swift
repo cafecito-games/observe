@@ -70,6 +70,31 @@ struct DashboardWidgetTransitionTests {
         #expect(updated.whereFilters.isEmpty)
     }
 
+    @Test("Switching away from histogram discloses and clears histogram_mode cleanly")
+    func switchingAwayFromHistogramClearsHistogramMode() throws {
+        let session = try DashboardEditSession.makeNewBoard(name: "hist-switch", title: "Hist Switch")
+        let rowID = session.draft.sections[0].rows[0].id
+        let starterID = session.draft.sections[0].rows[0].widgets[0].id
+        try session.setRowSpans(rowID: rowID, spans: [starterID: nil])
+
+        let histogramID = try session.insertWidget(DashboardWidgetDraft.makeKnown(type: .histogram), intoRow: rowID)
+        try session.updateWidget(id: histogramID) { mutation in
+            mutation.setSource(.metrics)
+            mutation.setMetric("http.latency_ms")
+            mutation.setHistogramMode(.cdf)
+        }
+
+        let plan = try #require(session.planWidgetTypeSwitch(widgetID: histogramID, to: .timeseries))
+        #expect(plan.requiresConfirmation)
+        #expect(plan.knownFieldsToRemove.contains(.histogramMode))
+
+        try session.switchWidgetType(id: histogramID, to: .timeseries)
+        let transitioned = try #require(session.widget(id: histogramID))
+        #expect(transitioned.kind == .known(.timeseries))
+        #expect(transitioned.histogramMode == nil)
+        #expect(transitioned.rawObject["histogram_mode"] == nil)
+    }
+
     @Test("Unsupported widget inspector exposes read-only summary and never coerces to a known type")
     func unsupportedWidgetSummaryAndRejection() throws {
         let session = try DashboardEditSession(rawJSON: Self.unsupportedWidgetJSON, origin: .newBoard)

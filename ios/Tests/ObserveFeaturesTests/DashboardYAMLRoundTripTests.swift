@@ -201,3 +201,56 @@ struct DashboardYAMLRoundTripTests {
                     limit: 50
         """
 }
+
+extension DashboardYAMLRoundTripTests {
+    @Test("YAML <-> draft <-> canonical JSON round-trips histogram_mode: cdf and toggles bars <-> cdf losslessly")
+    @MainActor
+    func histogramModeYAMLDraftCanonicalRoundTrip() throws {
+        let cdfYAML = """
+            version: 1
+            dashboard: latency-cdf
+            title: Latency CDF
+            sections:
+              - id: latency
+                title: Latency
+                rows:
+                  - height: medium
+                    widgets:
+                      - type: histogram
+                        title: Request duration CDF
+                        metric: http.request.duration_ms
+                        group_by:
+                          - service
+                        unit: ms
+                        histogram_mode: cdf
+            """
+
+        let canonicalJSON = try DashboardYAMLCodec.parseToCanonicalJSON(cdfYAML)
+        let session = try DashboardEditSession(rawJSON: canonicalJSON, origin: .newBoard)
+        let widget = try #require(session.draft.sections.first?.rows.first?.widgets.first)
+        #expect(widget.histogramMode == .cdf)
+        #expect(widget.effectiveHistogramMode == .cdf)
+
+        let emittedYAML = try DashboardYAMLCodec.emitYAML(
+            fromJSONData: session.lastCompiledSnapshot.canonicalJSON
+        )
+        #expect(emittedYAML.contains("histogram_mode: cdf"))
+        let reparsedJSON = try DashboardYAMLCodec.parseToCanonicalJSON(emittedYAML)
+        #expect(reparsedJSON == canonicalJSON)
+
+        try session.updateWidget(id: widget.id) { $0.setHistogramMode(.bars) }
+        #expect(session.widget(id: widget.id)?.histogramMode == .bars)
+        let barsYAML = try DashboardYAMLCodec.emitYAML(
+            fromJSONData: session.lastCompiledSnapshot.canonicalJSON
+        )
+        #expect(barsYAML.contains("histogram_mode: bars"))
+
+        try session.updateWidget(id: widget.id) { $0.setHistogramMode(nil) }
+        #expect(session.widget(id: widget.id)?.histogramMode == nil)
+        #expect(session.widget(id: widget.id)?.effectiveHistogramMode == .bars)
+        let omittedYAML = try DashboardYAMLCodec.emitYAML(
+            fromJSONData: session.lastCompiledSnapshot.canonicalJSON
+        )
+        #expect(!omittedYAML.contains("histogram_mode"))
+    }
+}

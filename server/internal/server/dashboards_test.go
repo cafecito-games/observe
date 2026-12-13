@@ -12,6 +12,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"sync"
 	"testing"
 
@@ -643,4 +644,62 @@ func TestDashboardAuthAndAnonymousMode(t *testing.T) {
 		require.NoError(t, json.Unmarshal(putRec.Body.Bytes(), &putResp))
 		assert.Equal(t, "anonymous", putResp.UpdatedBy)
 	})
+}
+
+func TestDashboardHistogramModePublishAndValidation(t *testing.T) {
+	if os.Getenv("GOWORK") == "off" {
+		t.Skip("requires workspace sdk/go/dashboard")
+	}
+
+	cfg := newTestConfig(t)
+	srv, _ := startTestServer(t, cfg)
+	handler := srv.queryHandler()
+
+	cdfDoc := `{
+		"version": 1,
+		"dashboard": "latency-cdf",
+		"title": "Latency CDF",
+		"sections": [{
+			"id": "overview",
+			"title": "Overview",
+			"rows": [{
+				"height": "medium",
+				"widgets": [{
+					"type": "histogram",
+					"title": "Latency CDF",
+					"metric": "http.request.duration_ms",
+					"histogram_mode": "cdf",
+					"unit": "ms"
+				}]
+			}]
+		}]
+	}`
+
+	putRec := doDashboardHTTP(t, handler, http.MethodPut, "/v1/dashboards/latency-cdf", cfg.Server.QueryToken, "application/json", makeDashboardEnvelope(t, nil, cdfDoc))
+	require.Equal(t, http.StatusOK, putRec.Code, putRec.Body.String())
+
+	getRec := doDashboardHTTP(t, handler, http.MethodGet, "/v1/dashboards/latency-cdf", cfg.Server.QueryToken, "", nil)
+	require.Equal(t, http.StatusOK, getRec.Code, getRec.Body.String())
+	assert.Contains(t, getRec.Body.String(), `"histogram_mode":"cdf"`)
+
+	invalidDoc := `{
+		"version": 1,
+		"dashboard": "bad-hist",
+		"title": "Bad Hist",
+		"sections": [{
+			"id": "overview",
+			"title": "Overview",
+			"rows": [{
+				"height": "medium",
+				"widgets": [{
+					"type": "stat",
+					"metric": "http.requests",
+					"histogram_mode": "cdf"
+				}]
+			}]
+		}]
+	}`
+	badRec := doDashboardHTTP(t, handler, http.MethodPut, "/v1/dashboards/bad-hist", cfg.Server.QueryToken, "application/json", makeDashboardEnvelope(t, nil, invalidDoc))
+	assert.Equal(t, http.StatusUnprocessableEntity, badRec.Code, badRec.Body.String())
+	assert.Contains(t, badRec.Body.String(), "histogram_mode")
 }

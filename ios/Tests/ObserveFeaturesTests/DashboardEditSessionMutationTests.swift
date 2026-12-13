@@ -222,4 +222,38 @@ struct DashboardEditSessionMutationTests {
         #expect(!session.isDirty)
         #expect(session.changedItemCount == 0)
     }
+
+    @Test("Histogram mode mutation toggles bars <-> cdf, clears to nil, and updates canonical JSON")
+    func histogramModeMutationAndCanonicalJSON() throws {
+        let session = try DashboardEditSession.makeNewBoard(name: "hist-mut", title: "Histogram Mutations")
+        let rowID = session.draft.sections[0].rows[0].id
+        let starterID = session.draft.sections[0].rows[0].widgets[0].id
+        try session.setRowSpans(rowID: rowID, spans: [starterID: nil])
+
+        let histogramID = try session.insertWidget(DashboardWidgetDraft.makeKnown(type: .histogram), intoRow: rowID)
+        #expect(session.widget(id: histogramID)?.histogramMode == nil)
+        #expect(session.widget(id: histogramID)?.effectiveHistogramMode == .bars)
+
+        try session.updateWidget(id: histogramID) { mutation in
+            mutation.setSource(.metrics)
+            mutation.setMetric("http.latency_ms")
+            mutation.setHistogramMode(.cdf)
+        }
+        #expect(session.widget(id: histogramID)?.histogramMode == .cdf)
+        #expect(session.widget(id: histogramID)?.rawObject["histogram_mode"] == .string("cdf"))
+        let canonicalText = try #require(String(bytes: session.lastCompiledSnapshot.canonicalJSON, encoding: .utf8))
+        #expect(canonicalText.contains(#""histogram_mode":"cdf""#))
+
+        try session.updateWidget(id: histogramID) { $0.setHistogramMode(.bars) }
+        #expect(session.widget(id: histogramID)?.histogramMode == .bars)
+        #expect(session.widget(id: histogramID)?.rawObject["histogram_mode"] == .string("bars"))
+
+        try session.updateWidget(id: histogramID) { $0.setHistogramMode(nil) }
+        #expect(session.widget(id: histogramID)?.histogramMode == nil)
+        #expect(session.widget(id: histogramID)?.effectiveHistogramMode == .bars)
+        #expect(session.widget(id: histogramID)?.rawObject["histogram_mode"] == nil)
+
+        session.discard()
+        #expect(!session.isDirty)
+    }
 }

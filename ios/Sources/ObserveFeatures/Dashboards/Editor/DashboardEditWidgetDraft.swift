@@ -59,6 +59,7 @@ public struct DashboardWidgetDraft: Sendable, Hashable, Identifiable {
     public internal(set) var step: String?
     public internal(set) var unit: String?
     public internal(set) var stackMode: DashboardStackMode?
+    public internal(set) var histogramMode: DashboardHistogramMode?
     public internal(set) var compare: DashboardCompareMode?
     public internal(set) var sparkline: Bool
     public internal(set) var colourBy: DashboardColourThresholdsDraft?
@@ -113,6 +114,7 @@ public struct DashboardWidgetDraft: Sendable, Hashable, Identifiable {
         step: String? = nil,
         unit: String? = nil,
         stackMode: DashboardStackMode? = nil,
+        histogramMode: DashboardHistogramMode? = nil,
         compare: DashboardCompareMode? = nil,
         sparkline: Bool = false,
         colourBy: DashboardColourThresholdsDraft? = nil,
@@ -163,6 +165,7 @@ public struct DashboardWidgetDraft: Sendable, Hashable, Identifiable {
         self.step = step
         self.unit = unit
         self.stackMode = stackMode
+        self.histogramMode = histogramMode
         self.compare = compare
         self.sparkline = sparkline
         self.colourBy = colourBy
@@ -230,6 +233,10 @@ extension DashboardWidgetDraft {
 
     public var effectiveBarMode: DashboardBarMode {
         barMode ?? .ranked
+    }
+
+    public var effectiveHistogramMode: DashboardHistogramMode {
+        histogramMode ?? .bars
     }
 
     public var unknownFields: [String: JSONValue] {
@@ -303,6 +310,7 @@ extension DashboardWidgetDraft {
         step = source.step
         unit = source.unit
         stackMode = source.stackMode
+        histogramMode = source.histogramMode
         compare = source.compare
         sparkline = source.sparkline
         colourBy = source.colourBy

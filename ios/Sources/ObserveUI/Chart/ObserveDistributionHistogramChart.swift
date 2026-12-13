@@ -10,7 +10,8 @@ import SwiftUI
 /// value ticks, summary statistics, multi-series legends, and `AXChartDescriptor` VoiceOver support.
 @MainActor
 public struct ObserveDistributionHistogramChart: View {
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.dynamicTypeSize) internal var dynamicTypeSize
+    @State internal var selectedXValue: Double?
 
     public let model: ObserveDistributionHistogramModel
     public let showAxes: Bool
@@ -80,27 +81,33 @@ public struct ObserveDistributionHistogramChart: View {
     ) -> some View {
         let xDomain = resolvedXDomain
         let yDomain = resolvedYDomain
-        let bars = ObserveDistributionHistogramGeometry.stackedBars(for: model)
 
-        return Chart {
-            barMarks(bars)
-            referenceMarks(in: xDomain)
+        return Group {
+            if model.displayMode == .cdf {
+                cdfChart(xTicks: xTicks, xDomain: xDomain, yDomain: yDomain, accessibleModel: accessibleModel)
+            } else {
+                let bars = ObserveDistributionHistogramGeometry.stackedBars(for: model)
+                Chart {
+                    barMarks(bars)
+                    referenceMarks(in: xDomain)
+                }
+                .chartXScale(domain: xDomain)
+                .chartYScale(domain: yDomain)
+                .chartLegend(.hidden)
+                .chartXAxis(showAxes ? .visible : .hidden)
+                .chartYAxis(showAxes ? .visible : .hidden)
+                .chartXAxis { xAxisContent(ticks: xTicks) }
+                .chartYAxis { yAxisContent }
+                .chartPlotStyle { plotArea in
+                    plotArea.clipped()
+                }
+                .frame(height: chartHeight)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(accessibilityTitle)
+                .accessibilityValue(accessibleModel.makeSummary())
+                .accessibilityChartDescriptor(ObserveHistogramAXBridge(model: accessibleModel))
+            }
         }
-        .chartXScale(domain: xDomain)
-        .chartYScale(domain: yDomain)
-        .chartLegend(.hidden)
-        .chartXAxis(showAxes ? .visible : .hidden)
-        .chartYAxis(showAxes ? .visible : .hidden)
-        .chartXAxis { xAxisContent(ticks: xTicks) }
-        .chartYAxis { yAxisContent }
-        .chartPlotStyle { plotArea in
-            plotArea.clipped()
-        }
-        .frame(height: chartHeight)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(accessibilityTitle)
-        .accessibilityValue(accessibleModel.makeSummary())
-        .accessibilityChartDescriptor(ObserveHistogramAXBridge(model: accessibleModel))
     }
 }
 
@@ -128,7 +135,7 @@ extension ObserveDistributionHistogramChart {
     }
 
     @AxisContentBuilder
-    private func xAxisContent(ticks: [Double]) -> some AxisContent {
+    internal func xAxisContent(ticks: [Double]) -> some AxisContent {
         AxisMarks(values: ticks) { value in
             if let numericValue = value.as(Double.self) {
                 AxisValueLabel {
@@ -157,7 +164,7 @@ extension ObserveDistributionHistogramChart {
     }
 
     @ChartContentBuilder
-    private func referenceMarks(in xDomain: ClosedRange<Double>) -> some ChartContent {
+    internal func referenceMarks(in xDomain: ClosedRange<Double>) -> some ChartContent {
         let span = max(xDomain.upperBound - xDomain.lowerBound, 0)
         let thresholdValue = model.threshold?.value
 

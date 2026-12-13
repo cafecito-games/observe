@@ -222,6 +222,7 @@ extension DashboardCanonicalJSON {
         setString("step", widget.step, in: &object)
         setString("unit", widget.unit, in: &object)
         setString("stack_mode", widget.stackMode?.rawValue, in: &object)
+        setString("histogram_mode", widget.histogramMode?.rawValue, in: &object)
         setString("compare", widget.compare?.rawValue, in: &object)
         if widget.sparkline {
             object["sparkline"] = .bool(true)

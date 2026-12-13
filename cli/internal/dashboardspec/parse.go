@@ -532,6 +532,15 @@ func findNullWidgetStackModes(file string, rootMapping *yaml.Node) ParseErrors {
 						Message: `stack_mode must be a string ("absolute" or "percent"), not null`,
 					})
 				}
+				histKeyNode, histValueNode, hasHistogramMode := resolveMappingEntry(widgetMapping, "histogram_mode", make(map[*yaml.Node]bool))
+				if hasHistogramMode && histValueNode != nil && histValueNode.Kind == yaml.ScalarNode && histValueNode.Tag == "!!null" {
+					errs = append(errs, ParseError{
+						File:    file,
+						Line:    max(histKeyNode.Line, 1),
+						Column:  max(histKeyNode.Column, 1),
+						Message: `histogram_mode must be a string ("bars" or "cdf"), not null`,
+					})
+				}
 			}
 		}
 	}

@@ -264,6 +264,18 @@ extension DashboardWidgetDescriptorMatrix {
             validateStackMode(widget, descriptor: descriptor, into: &diagnostics)
         }
         validatePieOptionConstraints(widget, descriptor: descriptor, into: &diagnostics)
+        validateHistogramMode(widget, descriptor: descriptor, into: &diagnostics)
+    }
+
+    private static func validateHistogramMode(
+        _ widget: DashboardWidgetDraft,
+        descriptor: DashboardWidgetDescriptor,
+        into diagnostics: inout [DashboardInspectorDiagnostic]
+    ) {
+        if widget.histogramMode != nil, descriptor.widgetType != .histogram {
+            let message = "histogram_mode is only supported on histogram widgets."
+            diagnostics.append(DashboardInspectorDiagnostic(field: "histogram_mode", message: message))
+        }
     }
 
     private static func validateMeterDenominator(

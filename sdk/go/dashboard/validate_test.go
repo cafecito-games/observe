@@ -953,6 +953,92 @@ func TestValidationFindingsCanNameTheFileTheyCameFrom(t *testing.T) {
 	assert.Equal(t, "boards/checkout.yaml: unit: set a unit", warning.String())
 }
 
+func TestValidateHistogramMode(t *testing.T) {
+	t.Run("valid histogram modes", func(t *testing.T) {
+		for _, mode := range []HistogramMode{"", HistogramModeBars, HistogramModeCDF} {
+			board := validBaseDashboard()
+			board.Sections[0].Rows[0].Widgets[0] = Widget{
+				Type:          WidgetTypeHistogram,
+				Metric:        "http.request.duration_ms",
+				HistogramMode: mode,
+				Unit:          "ms",
+				Threshold:     &ThresholdRule{Op: ">", Value: 50, Label: "SLO"},
+			}
+			require.NoError(t, board.Validate(), "expected histogram_mode=%q to be valid", mode)
+		}
+	})
+
+	t.Run("invalid histogram_mode values rejected", func(t *testing.T) {
+		for _, invalid := range []HistogramMode{"density", "CDF", "cumulative"} {
+			board := validBaseDashboard()
+			board.Sections[0].Rows[0].Widgets[0] = Widget{
+				Type:          WidgetTypeHistogram,
+				Metric:        "http.request.duration_ms",
+				HistogramMode: invalid,
+			}
+			err := board.Validate()
+			assertValidationErrors(t, err, []expectedValidationError{
+				{
+					sectionID:   "overview",
+					rowIndex:    new(0),
+					widgetIndex: new(0),
+					field:       "histogram_mode",
+					contains:    "unsupported histogram_mode",
+				},
+			})
+		}
+	})
+
+	t.Run("histogram_mode rejected on non-histogram widgets", func(t *testing.T) {
+		nonHistograms := []Widget{
+			{Type: WidgetTypeStat, Metric: "http.requests", HistogramMode: HistogramModeCDF},
+			{Type: WidgetTypeTimeseries, Metric: "http.requests", HistogramMode: HistogramModeBars},
+			{Type: WidgetTypeBar, Metric: "http.requests", HistogramMode: HistogramModeCDF},
+			{Type: WidgetTypeNote, Markdown: "runbook", HistogramMode: HistogramModeCDF},
+		}
+		for _, widget := range nonHistograms {
+			board := validBaseDashboard()
+			board.Sections[0].Rows[0].Widgets[0] = widget
+			err := board.Validate()
+			assertValidationErrors(t, err, []expectedValidationError{
+				{
+					sectionID:   "overview",
+					rowIndex:    new(0),
+					widgetIndex: new(0),
+					field:       "histogram_mode",
+					contains:    "histogram_mode is only supported on histogram widgets",
+				},
+			})
+		}
+	})
+
+	t.Run("ComputeDiff records WidgetsChanged when histogram_mode changes", func(t *testing.T) {
+		before := validBaseDashboard()
+		before.Sections[0].Rows[0].Widgets[0] = Widget{
+			Type:   WidgetTypeHistogram,
+			Title:  "Latency",
+			Metric: "http.request.duration_ms",
+		}
+		after := validBaseDashboard()
+		after.Sections[0].Rows[0].Widgets[0] = Widget{
+			Type:          WidgetTypeHistogram,
+			Title:         "Latency",
+			Metric:        "http.request.duration_ms",
+			HistogramMode: HistogramModeCDF,
+		}
+
+		diff := ComputeDiff(&before, after)
+		require.Len(t, diff.WidgetsChanged, 1)
+		assert.Equal(t, WidgetChange{
+			Section: "overview",
+			Row:     0,
+			Widget:  0,
+			Type:    WidgetTypeHistogram,
+			Title:   "Latency",
+		}, diff.WidgetsChanged[0])
+	})
+}
+
 func TestValidationErrorsWithFileAttachesToEveryFinding(t *testing.T) {
 	board := validBaseDashboard()
 	board.Title = ""

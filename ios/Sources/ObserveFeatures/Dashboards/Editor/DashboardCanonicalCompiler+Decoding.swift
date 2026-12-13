@@ -247,6 +247,7 @@ extension DashboardCanonicalCompiler {
         draft.step = widget.step
         draft.unit = widget.unit
         draft.stackMode = widget.stackMode
+        draft.histogramMode = widget.histogramMode
         draft.compare = widget.compare
         draft.sparkline = widget.sparkline
         draft.colourBy = buildColourThresholds(widget.colourBy, rawWidget: rawWidget)

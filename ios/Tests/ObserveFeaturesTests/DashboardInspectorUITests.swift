@@ -196,4 +196,30 @@ struct DashboardInspectorUITests {
             ) == .commit(42.5)
         )
     }
+
+    @Test("Histogram inspector renders Display Mode segmented control for bars and cdf at standard and AX sizes")
+    func histogramInspectorRendersDisplayModeControl() throws {
+        let session = try DashboardEditSession.makeNewBoard(name: "ui-hist-cdf", title: "Histogram CDF")
+        let sectionID = session.draft.sections[0].id
+        let starter = DashboardWidgetDescriptorMatrix.makeStarterWidget(type: .histogram)
+        _ = try session.addRow(inSection: sectionID, height: .medium, widget: starter)
+        try session.updateWidget(id: starter.id) { mutation in
+            mutation.setSource(.metrics)
+            mutation.setMetric("http.request.duration_ms")
+            mutation.setHistogramMode(.cdf)
+        }
+
+        let view = DashboardWidgetInspectorView(
+            session: session,
+            widgetID: starter.id,
+            focusedTarget: .widgetField(id: starter.id, field: .histogramMode),
+            serverDiagnostics: [],
+            onResizeWidget: { _ in }
+        )
+
+        let standardSize = renderHostedView(view, sizeCategory: .large)
+        let axSize = renderHostedView(view, sizeCategory: .accessibilityExtraExtraExtraLarge)
+        #expect(standardSize.height > 0)
+        #expect(axSize.height >= standardSize.height)
+    }
 }

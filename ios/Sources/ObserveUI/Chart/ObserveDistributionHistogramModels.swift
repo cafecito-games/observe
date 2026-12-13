@@ -4,6 +4,12 @@
 import Foundation
 import SwiftUI
 
+/// Display mode for ``ObserveDistributionHistogramChart``.
+public enum ObserveDistributionHistogramDisplayMode: String, Sendable, Hashable, CaseIterable {
+    case bars
+    case cdf
+}
+
 /// Single value-range bucket displayed in an ``ObserveDistributionHistogramChart``.
 public struct ObserveDistributionHistogramBin: Sendable, Hashable, Identifiable {
     public let id: String
@@ -12,6 +18,10 @@ public struct ObserveDistributionHistogramBin: Sendable, Hashable, Identifiable 
     public let count: Int64
     public let formattedRange: String
     public let formattedCount: String
+    public let cumulativeCount: Int64
+    public let cumulativePercent: Double
+    public let formattedCumulativeCount: String
+    public let formattedCumulativePercent: String
 
     public init(
         id: String,
@@ -19,14 +29,27 @@ public struct ObserveDistributionHistogramBin: Sendable, Hashable, Identifiable 
         upper: Double,
         count: Int64,
         formattedRange: String,
-        formattedCount: String
+        formattedCount: String,
+        cumulativeCount: Int64? = nil,
+        cumulativePercent: Double = 0,
+        formattedCumulativeCount: String? = nil,
+        formattedCumulativePercent: String? = nil
     ) {
+        let resolvedCumulativeCount = cumulativeCount ?? count
         self.id = id
         self.lower = lower
         self.upper = upper
         self.count = count
         self.formattedRange = formattedRange
         self.formattedCount = formattedCount
+        self.cumulativeCount = resolvedCumulativeCount
+        self.cumulativePercent = cumulativePercent
+        self.formattedCumulativeCount =
+            formattedCumulativeCount
+            ?? ObserveDistributionHistogramGeometry.formatSampleCount(resolvedCumulativeCount)
+        self.formattedCumulativePercent =
+            formattedCumulativePercent
+            ?? ObserveDistributionHistogramGeometry.formatCumulativePercent(cumulativePercent)
     }
 
     /// Arithmetic midpoint of `[lower, upper]`.
@@ -38,6 +61,15 @@ public struct ObserveDistributionHistogramBin: Sendable, Hashable, Identifiable 
     public var accessibilitySummary: String {
         let sampleWord = count == 1 ? "sample" : "samples"
         return "\(formattedRange): \(formattedCount) \(sampleWord)"
+    }
+
+    /// Spoken VoiceOver description for this bin in cumulative distribution (CDF) mode.
+    public var cdfAccessibilitySummary: String {
+        let upperLabel = formattedRange.components(separatedBy: " – ").last ?? formattedRange
+        let sampleWord = count == 1 ? "sample" : "samples"
+        let cumulativeWord = cumulativeCount == 1 ? "sample" : "samples"
+        return "Up to \(upperLabel) (bin \(formattedRange)): \(formattedCount) \(sampleWord), "
+            + "\(formattedCumulativeCount) cumulative \(cumulativeWord) (\(formattedCumulativePercent))"
     }
 }
 
@@ -121,19 +153,22 @@ public struct ObserveDistributionHistogramModel: Sendable, Hashable {
     public let valueDomain: ClosedRange<Double>
     public let summary: ObserveDistributionHistogramSummary
     public let threshold: ObserveChartThresholdRule?
+    public let displayMode: ObserveDistributionHistogramDisplayMode
 
     public init(
         series: [ObserveDistributionHistogramSeries],
         unit: ObserveChartUnit,
         valueDomain: ClosedRange<Double>,
         summary: ObserveDistributionHistogramSummary,
-        threshold: ObserveChartThresholdRule? = nil
+        threshold: ObserveChartThresholdRule? = nil,
+        displayMode: ObserveDistributionHistogramDisplayMode = .bars
     ) {
         self.series = series
         self.unit = unit
         self.valueDomain = valueDomain
         self.summary = summary
         self.threshold = threshold
+        self.displayMode = displayMode
     }
 
     /// Total number of displayed bars across all series.
@@ -279,8 +314,11 @@ public enum ObserveDistributionHistogramGeometry: Sendable {
         return segments
     }
 
-    /// Computes a zero-based Y-axis domain covering the tallest stacked bar with headroom.
+    /// Computes the Y-axis domain (`0...100` in CDF mode, or zero-based sample count headroom in bars mode).
     public static func yDomain(for model: ObserveDistributionHistogramModel) -> ClosedRange<Double> {
+        if model.displayMode == .cdf {
+            return 0.0...100.0
+        }
         let maxHeight = stackedBars(for: model).map(\.yEnd).max() ?? 0
         guard maxHeight.isFinite, maxHeight > 0 else {
             return 0...1
