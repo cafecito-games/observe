@@ -306,6 +306,8 @@ type Widget struct {
 	GroupBy []string          `yaml:"group_by,omitempty" json:"group_by,omitempty" doc:"Inline dimensions to group series by."`
 	Top     int               `yaml:"top,omitempty" json:"top,omitempty" minimum:"0" doc:"Inline top-N series limit for grouped queries."`
 
+	HeatmapMode string `yaml:"heatmap_mode,omitempty" json:"heatmap_mode,omitempty" enum:"group,distribution" doc:"Heatmap rows show groups by default, or shared value intervals in distribution mode. Distribution requires a step divisible by 10s."`
+
 	Agg       string            `yaml:"agg,omitempty" json:"agg,omitempty" enum:"avg,sum,min,max,last,count,rate,p50,p90,p95,p99" doc:"Metric aggregation function."`
 	AggOrder  AggOrder          `yaml:"agg_order,omitempty" json:"agg_order,omitempty" enum:"before,after" doc:"For a stat or meter widget with a formula, whether agg runs on each operand before the formula (default) or on the formula result after it."`
 	Aggs      []string          `yaml:"aggs,omitempty" json:"aggs,omitempty" doc:"Multiple quantile aggregations for quantile_band widgets (defaults to p50, p90, p99)."`

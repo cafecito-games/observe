@@ -21,6 +21,15 @@ type MetricDistributionQuery struct {
 	Where   map[string]string `json:"where,omitempty"`
 	GroupBy []string          `json:"group_by,omitempty"`
 	Top     int               `json:"top,omitempty"`
+	Step    time.Duration     `json:"step,omitempty"`
+}
+
+// MetricDistributionSlice represents an aligned time interval. Missing
+// intervals have count zero and omit counts, unlike observed zero-valued bins.
+type MetricDistributionSlice struct {
+	Start  time.Time `json:"start"`
+	Count  int64     `json:"count"`
+	Counts []int64   `json:"counts,omitempty"`
 }
 
 // MetricDistributionBucket is one adaptive approximate numeric interval
@@ -34,6 +43,7 @@ type MetricDistributionBucket struct {
 // MetricDistributionSeries is one grouped adaptive histogram returned by
 // GetMetricDistribution.
 type MetricDistributionSeries struct {
+	Slices           []MetricDistributionSlice  `json:"slices,omitempty"`
 	Type             MetricType                 `json:"type"`
 	Unit             string                     `json:"unit,omitempty"`
 	Labels           map[string]string          `json:"labels,omitempty"`
@@ -47,10 +57,12 @@ type MetricDistributionSeries struct {
 // MetricDistributionResult is the response envelope for
 // GET /v1/metrics/distribution.
 type MetricDistributionResult struct {
-	Name   string                     `json:"name"`
-	From   time.Time                  `json:"from"`
-	To     time.Time                  `json:"to"`
-	Series []MetricDistributionSeries `json:"series"`
+	StepSeconds int64                      `json:"step_seconds,omitempty"`
+	Boundaries  []float64                  `json:"boundaries,omitempty"`
+	Name        string                     `json:"name"`
+	From        time.Time                  `json:"from"`
+	To          time.Time                  `json:"to"`
+	Series      []MetricDistributionSeries `json:"series"`
 }
 
 // MetricDistributionBackend defines the metric distribution read method
@@ -63,7 +75,9 @@ type MetricDistributionBackend interface {
 var _ MetricDistributionBackend = (*Client)(nil)
 
 // GetMetricDistribution retrieves grouped adaptive histogram bins for a metric
-// over an inclusive time window from GET /v1/metrics/distribution.
+// over an inclusive time window from GET /v1/metrics/distribution. Set Step to
+// a positive multiple of ten seconds to also request a shared histogram grid.
+// StepSeconds remains zero when a legacy server ignores Step.
 func (c *Client) GetMetricDistribution(
 	ctx context.Context,
 	query MetricDistributionQuery,
@@ -89,6 +103,9 @@ func (c *Client) GetMetricDistribution(
 	}
 	if len(query.GroupBy) > 0 {
 		params.Set("group_by", strings.Join(query.GroupBy, ","))
+	}
+	if query.Step != 0 {
+		params.Set("step", query.Step.String())
 	}
 	if query.Top != 0 {
 		params.Set("top", strconv.Itoa(query.Top))

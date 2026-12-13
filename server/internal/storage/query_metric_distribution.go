@@ -75,11 +75,17 @@ func (s *Store) QueryMetricDistribution(
 		return nil, ctxErr
 	}
 
+	grid, err := newDistributionGrid(from, to, query.Step, s.cfg.MaxQueryPoints)
+	if err != nil {
+		return nil, err
+	}
+
 	result := &model.MetricDistributionResult{
-		Name:   metricName,
-		From:   from,
-		To:     to,
-		Series: []model.MetricDistributionSeries{},
+		StepSeconds: int64(query.Step / time.Second),
+		Name:        metricName,
+		From:        from,
+		To:          to,
+		Series:      []model.MetricDistributionSeries{},
 	}
 
 	matched, seriesByID, err := s.matchMetricSeries(ctx, query.Project, metricName, query.Where)
@@ -102,8 +108,11 @@ func (s *Store) QueryMetricDistribution(
 	slices.Reverse(days)
 
 	toSec := to.Unix()
-	prefer1m := to.Sub(from) > sixHours
+	prefer1m := to.Sub(from) > sixHours && query.Step%time.Minute == 0
 	maxPoints := s.cfg.MaxQueryPoints
+	if grid != nil {
+		maxPoints = grid.limit
+	}
 	seriesIDs := matchedSeriesIDs(matched)
 
 	// Group identity is resolved once per matched series rather than once per
@@ -134,12 +143,26 @@ func (s *Store) QueryMetricDistribution(
 				return tableErr
 			}
 
+			if grid != nil {
+				resolution := int64(10)
+				if table == "metric_buckets_1m" {
+					resolution = 60
+				}
+				queryFromSec = distributionSliceStart(from.Unix(), resolution)
+			}
 			b := sq.Select("series_id, bucket_ts, count, sketch").
 				From(table).
 				Where(sq.Eq{"series_id": seriesIDs}).
 				Where("bucket_ts >= ?", queryFromSec).
 				Where("bucket_ts <= ?", toSec)
-			rows, queryErr := queryRows(ctx, db, b.OrderBy("bucket_ts ASC, series_id ASC"))
+			if grid != nil {
+				// Stream in primary-key order so enforcing the scan limit does not
+				// require SQLite to sort the entire matching range first.
+				b = b.OrderBy("series_id ASC, bucket_ts ASC").Limit(uint64(grid.rowsLeft + 1))
+			} else {
+				b = b.OrderBy("bucket_ts ASC, series_id ASC")
+			}
+			rows, queryErr := queryRows(ctx, db, b)
 			if queryErr != nil {
 				return queryErr
 			}
@@ -230,6 +253,11 @@ func (s *Store) QueryMetricDistribution(
 					return fmt.Errorf("metric distribution group %q: sample count overflow", groupKey)
 				}
 				group.expectedCount += count
+				if grid != nil {
+					if err := grid.add(groupKey, bucketTS, decoded, len(sketchBlob)); err != nil {
+						return err
+					}
+				}
 				if group.sketch == nil {
 					// The scratch sketch is reused by the next row, so the
 					// group takes a copy rather than a reference.
@@ -352,8 +380,14 @@ func (s *Store) QueryMetricDistribution(
 	}
 
 	result.Series = make([]model.MetricDistributionSeries, 0, len(ranked))
-	for _, item := range ranked {
+	for i, item := range ranked {
 		result.Series = append(result.Series, item.res)
+		groupKeys[i] = item.key
+	}
+	if grid != nil {
+		if err := grid.project(ctx, result, projectedPoints, groupKeys[:len(ranked)]); err != nil {
+			return nil, err
+		}
 	}
 	return result, nil
 }

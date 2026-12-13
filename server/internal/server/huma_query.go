@@ -104,6 +104,7 @@ type queryMetricsOutput struct {
 
 type getMetricDistributionInput struct {
 	rawURLQuery
+	Step    string                   `query:"step" example:"1m" doc:"Optional positive Go duration divisible by 10s. Also returns Unix-aligned time slices on a shared value axis. The inclusive end may start a new slice."`
 	Project string                   `query:"project" doc:"Project ID or slug to filter by."`
 	Name    string                   `query:"name" required:"true" minLength:"1" doc:"Exact metric name to query (required)."`
 	From    rawQueryParam[time.Time] `query:"from" format:"date-time" doc:"Inclusive start timestamp (RFC 3339 with optional nanoseconds, or Unix epoch seconds)."`
@@ -854,7 +855,20 @@ func (s *Server) humaGetMetricDistribution(
 		return nil, huma.Error400BadRequest(topErr.Error())
 	}
 
+	var step time.Duration
+	if input.Step != "" || input.values.Has("step") {
+		for _, key := range []string{"project", "from", "to", "name", "top"} {
+			if values := input.values[key]; len(values) > 1 || (len(values) == 1 && strings.TrimSpace(values[0]) == "") {
+				return nil, huma.Error400BadRequest(fmt.Sprintf("expected a single non-empty '%s' parameter", key))
+			}
+		}
+		step, err = time.ParseDuration(input.Step)
+		if err != nil || step <= 0 || step%(10*time.Second) != 0 || len(input.values["step"]) > 1 {
+			return nil, huma.Error400BadRequest("step must be a positive duration divisible by 10s")
+		}
+	}
 	query := model.MetricDistributionQuery{
+		Step:    step,
 		Project: strings.TrimSpace(input.Project),
 		Name:    metricName,
 		From:    fromTime,

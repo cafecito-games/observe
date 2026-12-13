@@ -11,6 +11,9 @@ import (
 )
 
 func validateWidgetCommonOptions(widget Widget, addWidgetError func(field, message string)) {
+	if widget.HeatmapMode != "" && (widget.Type != WidgetTypeHeatmap || (widget.HeatmapMode != "group" && widget.HeatmapMode != "distribution")) {
+		addWidgetError("heatmap_mode", "heatmap_mode must be group or distribution and only applies to heatmaps")
+	}
 	if widget.Agg != "" && !IsValidAggregation(widget.Agg) {
 		addWidgetError("agg", fmt.Sprintf("unsupported aggregation %q", widget.Agg))
 	}
@@ -173,6 +176,9 @@ func validateWidgetByType(
 		}
 
 	case WidgetTypeHeatmap:
+		if widget.HeatmapMode == "distribution" {
+			validateDistributionHeatmap(widget, referencedQuery, addWidgetError)
+		}
 		if !hasAnyDataSource {
 			addWidgetError("query", "heatmap widget requires query, formula, or inline metric")
 		}
