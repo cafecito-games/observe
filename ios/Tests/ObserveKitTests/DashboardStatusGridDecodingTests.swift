@@ -185,6 +185,6 @@ struct DashboardStatusGridDecodingTests {
                 .flatMap { $0.document.sections.flatMap(\.rows).flatMap(\.widgets) }
                 .compactMap(\.kind.knownType)
         )
-        #expect(combinedTypes == Set(DashboardWidgetType.allCases).subtracting([.diagram]))
+        #expect(combinedTypes == Set(DashboardWidgetType.allCases).subtracting([.treemap, .diagram]))
     }
 }

@@ -223,7 +223,7 @@ extension DashboardStore {
     ) {
         switch widgetType {
         case .stat, .meter, .timeseries, .quantileBand, .stackedArea, .bar, .pie, .heatmap, .statusGrid, .histogram,
-            .boxPlot, .stateTimeline, .table:
+            .boxPlot, .stateTimeline, .treemap, .table:
             scope.metrics = true
         case .logVolume:
             scope.logs = true

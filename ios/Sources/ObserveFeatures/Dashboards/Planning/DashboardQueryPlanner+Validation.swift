@@ -38,6 +38,7 @@ extension DashboardQueryPlanner {
         try validateAggregationOrderOption(widget, widgetType: widgetType)
         try validateStackModeOption(widget, widgetType: widgetType)
         try validatePieOptions(widget, widgetType: widgetType)
+        try validateTreemapOptions(widget, widgetType: widgetType)
         try validateStateMap(widget.stateMap, widgetType: widgetType)
         try validateStatusGridOptions(widget, widgetType: widgetType)
         try validateCompareOption(widget, widgetType: widgetType)

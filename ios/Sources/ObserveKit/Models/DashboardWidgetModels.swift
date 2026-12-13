@@ -43,6 +43,7 @@ public enum DashboardWidgetType: String, Sendable, Hashable, CaseIterable, Codab
     case histogram
     case boxPlot = "box_plot"
     case stateTimeline = "state_timeline"
+    case treemap
     case issueList = "issue_list"
     case alertList = "alert_list"
     case logStream = "log_stream"
@@ -229,6 +230,8 @@ public struct DashboardWidget: Sendable, Hashable, Identifiable {
     public let pieStyle: DashboardPieStyle?
     public let showTotal: Bool
     public let pieLabels: DashboardPieLabels?
+    public let treemapLabels: DashboardTreemapLabels?
+    public let treemapColour: DashboardTreemapColourMode?
     public let orientation: DashboardBarOrientation?
     public let barMode: DashboardBarMode?
     public let categoryBy: String?
@@ -301,6 +304,8 @@ public struct DashboardWidget: Sendable, Hashable, Identifiable {
         pieStyle: DashboardPieStyle? = nil,
         showTotal: Bool = false,
         pieLabels: DashboardPieLabels? = nil,
+        treemapLabels: DashboardTreemapLabels? = nil,
+        treemapColour: DashboardTreemapColourMode? = nil,
         orientation: DashboardBarOrientation? = nil,
         barMode: DashboardBarMode? = nil,
         categoryBy: String? = nil,
@@ -344,6 +349,7 @@ public struct DashboardWidget: Sendable, Hashable, Identifiable {
         (self.colourBy, self.threshold, self.annotations) = (colourBy, threshold, annotations)
         (self.of, self.style, self.stateMap) = (of, style, stateMap)
         (self.pieStyle, self.showTotal, self.pieLabels) = (pieStyle, showTotal, pieLabels)
+        (self.treemapLabels, self.treemapColour) = (treemapLabels, treemapColour)
         (self.orientation, self.barMode, self.categoryBy, self.seriesBy) = (orientation, barMode, categoryBy, seriesBy)
         (self.freshness, self.statusSort, self.tileValues) = (freshness, statusSort, tileValues)
         (self.ruleset, self.states, self.levels, self.search) = (ruleset, states, levels, search)

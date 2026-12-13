@@ -162,6 +162,7 @@ extension DashboardWidget {
         (self.pieStyle, self.showTotal, self.pieLabels) = (
             visualization.pieStyle, visualization.showTotal, visualization.pieLabels
         )
+        (self.treemapLabels, self.treemapColour) = (visualization.treemapLabels, visualization.treemapColour)
         (self.orientation, self.barMode, self.categoryBy, self.seriesBy) = (
             visualization.orientation, visualization.barMode, visualization.categoryBy, visualization.seriesBy
         )

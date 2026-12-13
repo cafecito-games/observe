@@ -247,14 +247,15 @@ extension DashboardCanonicalCompiler {
         (draft.compare, draft.compareOffset, draft.compareDisplay, draft.trendPolarity) = (
             widget.compare, widget.compareOffset, widget.compareDisplay, widget.trendPolarity
         )
-        (draft.target, draft.sparkline) = (widget.target, widget.sparkline)
+        (draft.target, draft.sparkline, draft.of, draft.style) = (
+            widget.target, widget.sparkline, widget.of, widget.style
+        )
         draft.colourBy = buildColourThresholds(widget.colourBy, rawWidget: rawWidget)
         draft.threshold = buildThresholdRule(widget.threshold, rawWidget: rawWidget)
         draft.annotations = buildAnnotations(widget.annotations, rawWidget: rawWidget)
-        (draft.of, draft.style, draft.pieStyle, draft.showTotal) = (
-            widget.of, widget.style, widget.pieStyle, widget.showTotal
-        )
-        (draft.pieLabels, draft.orientation, draft.barMode) = (widget.pieLabels, widget.orientation, widget.barMode)
+        (draft.pieStyle, draft.showTotal, draft.pieLabels) = (widget.pieStyle, widget.showTotal, widget.pieLabels)
+        (draft.treemapLabels, draft.treemapColour) = (widget.treemapLabels, widget.treemapColour)
+        (draft.orientation, draft.barMode) = (widget.orientation, widget.barMode)
         (draft.categoryBy, draft.seriesBy) = (widget.categoryBy, widget.seriesBy)
         draft.stateMap = buildStateMap(widget.stateMap, rawWidget: rawWidget)
         (draft.freshness, draft.statusSort, draft.tileValues) = (widget.freshness, widget.statusSort, widget.tileValues)

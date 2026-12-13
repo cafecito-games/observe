@@ -113,7 +113,24 @@ extension DashboardWidgetDescriptorMatrixTests {
             type: .stateTimeline, requiresDataSource: true, supportsFormula: true, supportsInlineLogs: false,
             supportsAggOrder: false, expectedAggregationPolicy: .anyCanonical, expectedNamedQueryFilter: .metricsOnly,
             mustAllowInDefaultMode: [.title, .span, .query, .aggregation, .stateMap, .unit],
-            mustForbidEverywhere: [.levels, .search, .of, .aggregationOrder, .aggregations, .markdown]
+            mustForbidEverywhere: [
+                .levels, .search, .of, .aggregationOrder, .aggregations, .markdown, .treemapLabels, .treemapColour,
+            ]
+        ),
+        MatrixExpectation(
+            type: .treemap, requiresDataSource: true, supportsFormula: true, supportsInlineLogs: true,
+            supportsAggOrder: false, expectedAggregationPolicy: .additiveOnly, expectedNamedQueryFilter: .any,
+            mustAllowInDefaultMode: [
+                .title, .span, .query, .groupBy, .top, .aggregation, .unit, .treemapLabels, .treemapColour,
+            ],
+            mustForbidEverywhere: [
+                .of, .style, .pieStyle, .showTotal, .pieLabels,
+                .orientation, .barMode, .categoryBy, .seriesBy,
+                .aggregationOrder, .aggregations, .stackMode, .compare, .compareOffset, .compareDisplay,
+                .trendPolarity, .target, .sparkline, .colourBy, .threshold, .annotations,
+                .stateMap, .freshness, .statusSort, .tileValues, .columns, .sort,
+                .markdown, .mermaid, .bindings,
+            ]
         ),
         MatrixExpectation(
             type: .table, requiresDataSource: true, supportsFormula: false, supportsInlineLogs: false,
@@ -125,8 +142,8 @@ extension DashboardWidgetDescriptorMatrixTests {
             mustForbidEverywhere: [
                 .query, .formula, .metric, .source, .groupBy, .top, .aggregation, .aggregationOrder,
                 .aggregations, .unit, .sparkline, .colourBy, .compare, .compareOffset, .compareDisplay,
-                .trendPolarity, .target, .threshold, .of, .style, .stateMap, .freshness, .statusSort,
-                .tileValues, .mermaid, .bindings, .markdown,
+                .trendPolarity, .target, .threshold, .of, .style, .treemapLabels, .treemapColour,
+                .stateMap, .freshness, .statusSort, .tileValues, .mermaid, .bindings, .markdown,
             ]
         ),
     ]

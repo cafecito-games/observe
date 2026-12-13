@@ -193,6 +193,10 @@ func ParseYAMLUnvalidated(file string, data []byte) (dashboard.Dashboard, error)
 		return dashboard.Dashboard{}, invalidAnnotationErrs
 	}
 
+	if invalidTreemapErrs := findInvalidWidgetTreemapFields(file, rootMapping); len(invalidTreemapErrs) > 0 {
+		return dashboard.Dashboard{}, invalidTreemapErrs
+	}
+
 	var board dashboard.Dashboard
 	structDecoder := yaml.NewDecoder(bytes.NewReader(data))
 	structDecoder.KnownFields(true)
@@ -1143,6 +1147,66 @@ func annotationNodePosition(keyNode, valueNode *yaml.Node) (int, int) {
 	}
 	return line, column
 }
+
+func findInvalidWidgetTreemapFields(file string, rootMapping *yaml.Node) ParseErrors {
+	_, sectionsNode, found := resolveMappingEntry(rootMapping, "sections", make(map[*yaml.Node]bool))
+	if !found || sectionsNode == nil || sectionsNode.Kind != yaml.SequenceNode {
+		return nil
+	}
+
+	treemapFields := []string{"treemap_labels", "treemap_colour"}
+
+	var errs ParseErrors
+	for sectionIndex, sectionNode := range sectionsNode.Content {
+		resolvedSection := resolveYAMLAlias(sectionNode)
+		sectionLabel := fmt.Sprintf("#%d", sectionIndex)
+		if _, idNode, hasID := resolveMappingEntry(resolvedSection, "id", make(map[*yaml.Node]bool)); hasID && idNode != nil && idNode.Kind == yaml.ScalarNode && strings.TrimSpace(idNode.Value) != "" {
+			sectionLabel = fmt.Sprintf("%q", idNode.Value)
+		}
+		_, rowsNode, hasRows := resolveMappingEntry(resolvedSection, "rows", make(map[*yaml.Node]bool))
+		if !hasRows || rowsNode == nil || rowsNode.Kind != yaml.SequenceNode {
+			continue
+		}
+		for rowIndex, rowNode := range rowsNode.Content {
+			_, widgetsNode, hasWidgets := resolveMappingEntry(resolveYAMLAlias(rowNode), "widgets", make(map[*yaml.Node]bool))
+			if !hasWidgets || widgetsNode == nil || widgetsNode.Kind != yaml.SequenceNode {
+				continue
+			}
+			for widgetIndex, widgetNode := range widgetsNode.Content {
+				widgetMapping := resolveYAMLAlias(widgetNode)
+				if widgetMapping == nil || widgetMapping.Kind != yaml.MappingNode {
+					continue
+				}
+				for _, field := range treemapFields {
+					keyNode, valueNode, exists := resolveMappingEntry(widgetMapping, field, make(map[*yaml.Node]bool))
+					if !exists || valueNode == nil || valueNode.Kind != yaml.ScalarNode {
+						continue
+					}
+					widgetPath := fmt.Sprintf("section %s row %d widget %d (%s)", sectionLabel, rowIndex, widgetIndex, field)
+					if valueNode.ShortTag() == "!!null" {
+						errs = append(errs, ParseError{
+							File:    file,
+							Line:    max(valueNode.Line, max(keyNode.Line, 1)),
+							Column:  max(valueNode.Column, max(keyNode.Column, 1)),
+							Message: fmt.Sprintf("%s: %s must be a non-empty string, not null", widgetPath, field),
+						})
+						continue
+					}
+					if valueNode.ShortTag() == "!!str" && strings.TrimSpace(valueNode.Value) == "" {
+						errs = append(errs, ParseError{
+							File:    file,
+							Line:    max(valueNode.Line, max(keyNode.Line, 1)),
+							Column:  max(valueNode.Column, max(keyNode.Column, 1)),
+							Message: fmt.Sprintf("%s: %s must not be empty", widgetPath, field),
+						})
+					}
+				}
+			}
+		}
+	}
+	return errs
+}
+
 func resolveMappingEntry(mapping *yaml.Node, key string, visited map[*yaml.Node]bool) (*yaml.Node, *yaml.Node, bool) {
 	mapping = resolveYAMLAlias(mapping)
 	if mapping == nil || mapping.Kind != yaml.MappingNode || visited[mapping] {

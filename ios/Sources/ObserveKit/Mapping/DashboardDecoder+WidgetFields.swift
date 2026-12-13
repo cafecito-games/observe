@@ -41,6 +41,8 @@ extension DashboardDecoder {
         let pieStyle: DashboardPieStyle?
         let showTotal: Bool
         let pieLabels: DashboardPieLabels?
+        let treemapLabels: DashboardTreemapLabels?
+        let treemapColour: DashboardTreemapColourMode?
         let orientation: DashboardBarOrientation?
         let barMode: DashboardBarMode?
         let categoryBy: String?
@@ -116,6 +118,11 @@ extension DashboardDecoder {
         let tileValues: Bool
     }
 
+    private struct DecodedTreemapVisualization {
+        let labels: DashboardTreemapLabels?
+        let colour: DashboardTreemapColourMode?
+    }
+
     internal static func decodeWidgetVisualization(
         _ object: [String: JSONValue],
         path: String
@@ -127,6 +134,7 @@ extension DashboardDecoder {
         let bar = try decodeBarVisualization(object, path: path)
         let statusGrid = try decodeStatusGridVisualization(object, path: path)
         let statComparison = try decodeStatComparisonVisualization(object, path: path)
+        let treemap = try decodeTreemapVisualization(object, path: path)
         return DecodedWidgetVisualization(
             heatmapMode: try optionalStrictEnum(in: object, key: "heatmap_mode", path: joinPath(path, "heatmap_mode")),
             aggregation: try optionalEnum(in: object, key: "agg", path: joinPath(path, "agg")),
@@ -156,6 +164,7 @@ extension DashboardDecoder {
                 in: object, key: "show_total", defaultValue: false, path: joinPath(path, "show_total")
             ),
             pieLabels: try optionalStrictEnum(in: object, key: "pie_labels", path: joinPath(path, "pie_labels")),
+            treemapLabels: treemap.labels, treemapColour: treemap.colour,
             orientation: bar.orientation, barMode: bar.barMode, categoryBy: bar.categoryBy, seriesBy: bar.seriesBy,
             stateMap: try decodeStateMap(in: object, path: joinPath(path, "state_map")),
             freshness: statusGrid.freshness, statusSort: statusGrid.statusSort, tileValues: statusGrid.tileValues
@@ -182,6 +191,24 @@ extension DashboardDecoder {
                 key: "tile_values",
                 defaultValue: false,
                 path: joinPath(path, "tile_values")
+            )
+        )
+    }
+
+    private static func decodeTreemapVisualization(
+        _ object: [String: JSONValue],
+        path: String
+    ) throws -> DecodedTreemapVisualization {
+        DecodedTreemapVisualization(
+            labels: try optionalStrictEnum(
+                in: object,
+                key: "treemap_labels",
+                path: joinPath(path, "treemap_labels")
+            ),
+            colour: try optionalStrictEnum(
+                in: object,
+                key: "treemap_colour",
+                path: joinPath(path, "treemap_colour")
             )
         )
     }

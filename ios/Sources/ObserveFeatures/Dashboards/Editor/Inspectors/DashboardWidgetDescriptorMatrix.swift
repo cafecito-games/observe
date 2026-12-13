@@ -40,6 +40,8 @@ public enum DashboardWidgetField: String, Sendable, Hashable, CaseIterable {
     case pieStyle = "pie_style"
     case showTotal = "show_total"
     case pieLabels = "pie_labels"
+    case treemapLabels = "treemap_labels"
+    case treemapColour = "treemap_colour"
     case orientation
     case barMode = "bar_mode"
     case categoryBy = "category_by"
@@ -81,17 +83,14 @@ public enum DashboardWidgetField: String, Sendable, Hashable, CaseIterable {
         .target: "Goal Target", .sparkline: "Sparkline", .colourBy: "Colour Thresholds",
         .threshold: "Chart Threshold", .annotations: "Annotations", .of: "Budget / Target (of)", .style: "Style",
         .pieStyle: "Pie Style", .showTotal: "Show Center Total", .pieLabels: "Slice Labels",
-        .orientation: "Orientation", .barMode: "Bar Mode",
-        .categoryBy: "Category Key", .seriesBy: "Series Key",
-        .stateMap: "State Mappings",
+        .treemapLabels: "Treemap Labels", .treemapColour: "Treemap Colour", .orientation: "Orientation",
+        .barMode: "Bar Mode", .categoryBy: "Category Key", .seriesBy: "Series Key", .stateMap: "State Mappings",
         .freshness: "Freshness Window", .statusSort: "Tile Sort Order", .tileValues: "Show Tile Values",
-        .ruleset: "Alert Ruleset", .states: "Alert States", .levels: "Log Levels",
-        .search: "Search Query", .status: "Issue Status", .level: "Issue Level",
-        .orderBy: "Sort Order", .service: "Service", .operation: "Operation",
-        .name: "Transaction Name", .minimumDurationMilliseconds: "Minimum Duration (ms)",
-        .release: "Release", .environment: "Environment", .limit: "Limit",
-        .columns: "Columns", .sort: "Default Sort", .markdown: "Markdown",
-        .mermaid: "Mermaid Source", .bindings: "Bindings",
+        .ruleset: "Alert Ruleset", .states: "Alert States", .levels: "Log Levels", .search: "Search Query",
+        .status: "Issue Status", .level: "Issue Level", .orderBy: "Sort Order", .service: "Service",
+        .operation: "Operation", .name: "Transaction Name", .minimumDurationMilliseconds: "Minimum Duration (ms)",
+        .release: "Release", .environment: "Environment", .limit: "Limit", .columns: "Columns",
+        .sort: "Default Sort", .markdown: "Markdown", .mermaid: "Mermaid Source", .bindings: "Bindings",
     ]
 
     public var displayName: String {
@@ -259,7 +258,7 @@ internal struct DashboardWidgetDescriptor: Sendable, Hashable {
             allowed.insert(.search)
             allowed.insert(.levels)
             allowed.insert(.limit)
-            if widgetType == .bar {
+            if widgetType == .bar || widgetType == .treemap {
                 allowed.insert(.groupBy)
                 allowed.insert(.top)
             }

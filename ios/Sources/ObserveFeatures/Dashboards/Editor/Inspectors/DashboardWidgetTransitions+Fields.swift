@@ -210,6 +210,16 @@ internal enum DashboardWidgetFieldCodec: Sendable {
         FieldBinding(field: .showTotal, isPopulated: { $0.showTotal }, clear: { $0.setShowTotal(false) }),
         FieldBinding(field: .pieLabels, isPopulated: { $0.pieLabels != nil }, clear: { $0.setPieLabels(nil) }),
         FieldBinding(
+            field: .treemapLabels,
+            isPopulated: { $0.treemapLabels != nil },
+            clear: { $0.setTreemapLabels(nil) }
+        ),
+        FieldBinding(
+            field: .treemapColour,
+            isPopulated: { $0.treemapColour != nil },
+            clear: { $0.setTreemapColour(nil) }
+        ),
+        FieldBinding(
             field: .orientation,
             isPopulated: { $0.orientation != nil },
             clear: { $0.setOrientation(nil) }

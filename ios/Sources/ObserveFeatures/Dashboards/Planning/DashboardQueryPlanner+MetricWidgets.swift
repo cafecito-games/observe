@@ -56,7 +56,7 @@ extension DashboardQueryPlanner {
         switch widgetType {
         case .heatmap where widget.effectiveHeatmapMode == .distribution:
             return try compileDistributionHeatmapWidget(widget, context: context)
-        case .stat, .meter, .timeseries, .stackedArea, .bar, .pie, .heatmap, .statusGrid, .stateTimeline:
+        case .stat, .meter, .timeseries, .stackedArea, .bar, .pie, .treemap, .heatmap, .statusGrid, .stateTimeline:
             return try compileMetricOrLogWidget(widget, widgetType: widgetType, context: context)
         case .quantileBand:
             return try compileQuantileBandWidget(widget, context: context)
@@ -286,7 +286,7 @@ extension DashboardQueryPlanner {
             return [effectiveAgg ?? .last]
         }
         let isStackedBar = widgetType == .bar && widget.effectiveBarMode.isStacked
-        guard widgetType == .stackedArea || widgetType == .pie || isStackedBar else {
+        guard widgetType == .stackedArea || widgetType == .pie || widgetType == .treemap || isStackedBar else {
             return [effectiveAgg ?? .avg]
         }
         let subject = isStackedBar ? "\(widget.effectiveBarMode.rawValue) bar" : widgetType.rawValue
@@ -364,6 +364,14 @@ extension DashboardQueryPlanner {
                 effectiveGroupBy: resolvedGroupBy,
                 isFormula: false
             )
+        }
+        if input.widgetType == .treemap {
+            try validateTreemapMetricGroupingAndTop(
+                widget: input.widget,
+                namedQuery: input.namedQuery,
+                resolvedGroupBy: resolvedGroupBy
+            )
+            return (resolvedGroupBy, nil)
         }
         let wireTop = try resolveMetricWireTop(for: input)
         return (resolvedGroupBy, isMultiSeriesBar ? nil : wireTop)

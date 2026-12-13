@@ -1,0 +1,36 @@
+version: 1
+dashboard: host-disk-usage
+title: Host disk usage
+project: infra
+range: 1h
+refresh: 30s
+queries:
+  disk_used:
+    metric: host.disk.used_bytes
+    group_by:
+      - host
+      - directory
+    agg: sum
+sections:
+  - id: storage
+    title: Storage
+    rows:
+      - height: tall
+        widgets:
+          - type: treemap
+            title: Disk usage by host and directory
+            span: 8
+            query: disk_used
+            top: 5
+            unit: bytes
+            treemap_labels: both
+            treemap_colour: parent
+          - type: treemap
+            title: Usage by mount
+            span: 4
+            metric: host.disk.used_bytes
+            group_by:
+              - mount
+            agg: sum
+            treemap_labels: value
+            treemap_colour: leaf

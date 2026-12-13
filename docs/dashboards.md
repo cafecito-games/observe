@@ -494,8 +494,9 @@ other, never both. A reference cycle is rejected by name, naming the path it fou
 - **Constant division by zero is rejected.** `errors / 0` and `errors / (3 - 3)` can never produce a
   value in any bucket, so they fail validation rather than leaving a board to render an empty chart
   forever. A constant subexpression that overflows to a non-finite value is rejected the same way.
-- **Allowed widget types:** `stat`, `meter`, `timeseries`, `stacked_area` and `pie` (referenced
-  metric queries with an `agg` must use additive `sum`, `count`, or `rate`), `bar`, `heatmap`,
+- **Allowed widget types:** `stat`, `meter`, `timeseries`, `stacked_area`, `pie`, and `treemap`
+  (referenced metric queries with an `agg` must use additive `sum`, `count`, or `rate`, and
+  `treemap` formula leaves must declare `group_by` in identical hierarchy order), `bar`, `heatmap`,
   `status_grid` (at least one referenced leaf query must declare `group_by`), and `state_timeline`.
   Formulas are rejected on `quantile_band`, `histogram`, `box_plot`, `log_volume`, `log_stream`,
   `alert_status`, `alert_list`, `issue_list`, `transactions`, `service_graph`, `session_health`,
@@ -538,7 +539,7 @@ every bucket, so there is no order to choose.
 
 ## Widget types
 
-Observe supports the following 22 widget types. Any `type` outside this list is rejected fail-closed rather
+Observe supports the following 24 widget types. Any `type` outside this list is rejected fail-closed rather
 than ignored.
 
 ### Summary table
@@ -560,6 +561,7 @@ than ignored.
 | `histogram` | `GET /v1/metrics/distribution` | metric `query` or inline `metric` | DDSketch distribution buckets; `histogram_mode`: `bars` (default) or `cdf` (rejects `formula` and `logs`) |
 | `box_plot` | `GET /v1/metrics/distribution` | metric `query` or inline `metric` | Approximate quartiles with observed min/max whiskers per group |
 | `state_timeline` | `queryMetrics` (or Stage 2 `POST /v1/metrics/batch`) | metric `query`, `formula`, or inline `metric`; `state_map` | Discrete labeled state bands across time with merged transitions, gap preservation, and exact/range mapping |
+| `treemap` | `queryMetrics` (or `queryLogs` / Stage 2 batch) | `query`, `formula`, or inline `metric`/`source`; `group_by`; additive `agg` for metrics | Hierarchical squarified treemap ordered by `group_by` with per-parent `top` + `Other` (`treemap_labels`, `treemap_colour`) |
 | `issue_list` | `listIssues` | *(none beyond `type`)* | Ranked error groups with sparklines |
 | `alert_list` | `getAlerts` | *(none beyond `type`)* | Firing/pending/ok rules with observed values |
 | `log_stream` | `queryLogs` (SSE live tail) | *(none beyond `type`)* | Live tail; **at most 2 per dashboard** |
@@ -976,7 +978,12 @@ accept `project` and `range` (inheriting the board's `project` and `range` when 
           value: 50
           label: SLO 50ms
       ```
-14. **`state_timeline`** — *Source: `queryMetrics` (or Stage 2 `POST /v1/metrics/batch`)*
+14. **`box_plot`** — *Source: `GET /v1/metrics/distribution`*
+    - **Required:** a metric `query` or inline `metric`.
+    - **Accepted:** `title`, `span`, `project`, `range`, `where`, `group_by`, `top`, `unit`.
+    - **Rejected:** `formula`, `agg`, `aggs`, `agg_order`, `step`, `source: logs`, `levels`, `q`,
+      or a named query declaring `agg`, `step`, or `source: logs`.
+15. **`state_timeline`** — *Source: `queryMetrics` (or Stage 2 `POST /v1/metrics/batch`)*
     - **Required:** a metric `query`, `formula`, or inline `metric`, **and** a non-empty `state_map`
       of disjoint state mappings.
     - **Accepted:** `title`, `span`, `project`, `range`, `where`, `group_by`, `top`, `agg` (defaults
@@ -1035,31 +1042,49 @@ accept `project` and `range` (inheriting the board's `project` and `range` when 
           label: Down
           tone: critical
     ```
-15. **`issue_list`** — *Source: `listIssues`*
+16. **`treemap`** — *Source: `queryMetrics` (or `queryLogs` / Stage 2 `POST /v1/metrics/batch`)*
+    - **Required:** one of `query`, `formula`, or inline `metric`/`source`; at least one `group_by`
+      dimension (declared on the widget, inherited from the referenced metric named query, or
+      declared in identical order across grouped formula leaves) ordered outermost parent first,
+      leaf last; and an additive `agg` (`sum`, `count`, or `rate`) on the widget or referenced
+      named query when metric-backed (non-formula).
+    - **Accepted:** `title`, `span`, `project`, `range`, `where`, `group_by`, `top` (`0`/omitted
+      renders all positive nodes; `> 0` keeps the top `N` children per parent and rolls remaining
+      positive siblings under that parent into a trailing per-parent `Other` tile without changing
+      parent totals), `agg` (`sum`, `count`, or `rate`), `step`, `unit`, `treemap_labels` (`both`
+      default, `value`, `percent`, `name`, or `none`), `treemap_colour` (`parent` default, or
+      `leaf`), plus `levels`/`q`/`limit` when log-backed (`source: logs` or a log named query, with
+      `group_by` declared on the widget).
+    - **Rejected:** missing `group_by`, duplicate or empty `group_by` entries, formula leaves with
+      mismatched `group_by` order, percentile (`p50`, `p90`, `p95`, `p99`) or non-additive (`avg`,
+      `min`, `max`, `last`) aggregations on the widget, referenced query, or formula leaves,
+      missing metric `agg`, referencing a named query with `top > 0`, invalid `treemap_labels` or
+      `treemap_colour`, and `treemap_labels`/`treemap_colour` on non-`treemap` widgets.
+17. **`issue_list`** — *Source: `listIssues`*
     - **Required:** none beyond `type`.
     - **Accepted:** `title`, `span`, `project`, `range`, `status` (`unresolved`, `resolved`,
       `ignored`), `level`, `service`, `q`, `order_by` (`events`, `last_seen`, `first_seen`),
       `limit`.
     - **Rejected:** `query`, `formula`, `metric`, `source`.
-16. **`alert_list`** — *Source: `getAlerts`*
+18. **`alert_list`** — *Source: `getAlerts`*
     - **Required:** none beyond `type`.
     - **Accepted:** `title`, `span`, `project`, `ruleset`, `states` (`firing`, `pending`, `ok`),
       `limit`.
     - **Rejected:** `query`, `formula`, `metric`, `source`.
-17. **`log_stream`** — *Source: `queryLogs` (SSE live tail)*
+19. **`log_stream`** — *Source: `queryLogs` (SSE live tail)*
     - **Required:** none beyond `type`.
     - **Accepted:** `title`, `span`, `project`, `query` (must have `source: logs`), `source: logs`,
       `levels`, `q`, `where`, `limit`.
     - **Rejected:** `formula`, `metric`, `source: metrics`, or a metric `query`.
     - **Limit:** At most **2** `log_stream` widgets across the entire dashboard.
-18. **`transactions`** — *Source: `queryTransactions`*
+20. **`transactions`** — *Source: `queryTransactions`*
     - **Required:** none beyond `type`.
     - **Accepted:** `title`, `span`, `project`, `range`, `service`, `op`, `name`, `min_ms`, `limit`.
     - **Rejected:** `query`, `formula`, `metric`, `source`.
-19. **`service_graph`** — *Source: `queryServiceGraph`*
+21. **`service_graph`** — *Source: `queryServiceGraph`*
     - Supply `project` on the widget or dashboard. Use `range` to override the board window.
     - Accepts `title`, `span` and `limit` (up to 200 edges). Metric, log and formula options are rejected.
-20. **`diagram`** — *Source: none when static, or per-binding `queryMetrics` / `queryLogs` / `POST /v1/metrics/batch`*
+22. **`diagram`** — *Source: none when static, or per-binding `queryMetrics` / `queryLogs` / `POST /v1/metrics/batch`*
     - **Required:** `mermaid` (non-empty inline Mermaid diagram source).
     - **Accepted:** `title`, `span`, `project`, `range`, `where`, `step`, `mermaid`, and optional
       `bindings` (up to `64` bindings per widget and `4` per target).
@@ -1067,9 +1092,10 @@ accept `project` and `range` (inheriting the board's `project` and `range` when 
       `colour_by` (set per-binding `warn_above`/`critical_above`/`warn_below`/`critical_below`),
       `agg`, `agg_order`, `aggs`, `group_by`, `top`, `compare`, `sparkline`, `threshold`, `of`,
       `style`, `stack_mode`, `orientation`, `bar_mode`, `category_by`, `series_by`, `histogram_mode`,
-      `pie_style`, `show_total`, `pie_labels`, `state_map`, `heatmap_mode`, `freshness`,
-      `status_sort`, `tile_values`, `markdown`, `ruleset`, `states`, `levels`, `q`, `status`,
-      `level`, `order_by`, `service`, `op`, `name`, `min_ms`, `release`, `env`, `limit`.
+      `pie_style`, `show_total`, `pie_labels`, `treemap_labels`, `treemap_colour`, `state_map`,
+      `heatmap_mode`, `freshness`, `status_sort`, `tile_values`, `markdown`, `ruleset`, `states`,
+      `levels`, `q`, `status`, `level`, `order_by`, `service`, `op`, `name`, `min_ms`, `release`,
+      `env`, `limit`.
     - **Supported syntaxes:**
       - `flowchart` / `graph` (`LR`, `RL`, `TD`, `TB`, `BT`): nodes with all standard Mermaid shapes,
         subgraphs, and explicit edge IDs (`orders@-->`) for binding edges.
@@ -1118,7 +1144,7 @@ accept `project` and `range` (inheriting the board's `project` and `range` when 
       - `unit` *(optional)* — display unit label (e.g. `ms`, `%`, `req/s`).
       - `warn_above`, `critical_above`, `warn_below`, `critical_below` *(optional)* — finite
         severity thresholds (`critical_above >= warn_above`, `critical_below <= warn_below`).
-21. **`table`** — *Source: `queryMetrics` and Stage 2 `POST /v1/metrics/batch`*
+23. **`table`** — *Source: `queryMetrics` and Stage 2 `POST /v1/metrics/batch`*
     - **Required:** `columns` (at least one ordered metric or formula column).
     - **Accepted:** `title`, `span`, `project`, `range`, `step`, `where`, `limit` (post-sort row cap;
       defaults to `50` when omitted), `sort` (`column` matching a declared column `id` and optional
@@ -1134,10 +1160,11 @@ accept `project` and `range` (inheriting the board's `project` and `range` when 
       below finite numbers and deterministic tie-breaking), and capped post-sort by `limit`.
     - **Rejected:** Widget-level `query`, `formula`, `metric`, `source`, `group_by`, `top`, `agg`,
       `unit`, `sparkline`, `colour_by`, `compare`, `compare_offset`, `compare_display`,
-      `trend_polarity`, `target`, `threshold`, `of`, `state_map`, `freshness`, `status_sort`,
-      `tile_values`, `mermaid`, `bindings`; empty `columns`, duplicate or invalid column IDs,
-      log-backed columns, `top > 0` on column queries, ungrouped or mismatched `group_by` sets,
-      invalid `sort.column` / `sort.direction`, or `columns`/`sort` on non-`table` widgets.
+      `trend_polarity`, `target`, `threshold`, `of`, `treemap_labels`, `treemap_colour`,
+      `state_map`, `freshness`, `status_sort`, `tile_values`, `mermaid`, `bindings`; empty
+      `columns`, duplicate or invalid column IDs, log-backed columns, `top > 0` on column queries,
+      ungrouped or mismatched `group_by` sets, invalid `sort.column` / `sort.direction`, or
+      `columns`/`sort` on non-`table` widgets.
 
     ```yaml
     queries:
@@ -1192,7 +1219,7 @@ accept `project` and `range` (inheriting the board's `project` and `range` when 
                       warn_above: 250
                       critical_above: 500
     ```
-22. **`note`** — *Source: none (static Markdown)*
+24. **`note`** — *Source: none (static Markdown)*
     - **Required:** `markdown` (non-whitespace).
     - **Accepted:** `title`, `span`.
     - **Rejected:** `query`, `formula`, `metric`, `source`.
@@ -1300,6 +1327,48 @@ An empty window returns `series: []`. Zero is a valid quartile. Older servers om
 fields. If any are missing or violate `min ≤ p25 ≤ p50 ≤ p75 ≤ max`, show the box as unavailable.
 [Response fixtures](../sdk/go/client/testdata/box_plot/) cover grouped data, an empty window and
 a rejected request.
+
+### Hierarchical treemaps
+
+A `treemap` renders additive resource usage (`sum`, `count`, or `rate`, or grouped log counts) as a
+squarified hierarchy whose nesting levels follow the authored `group_by` order (outermost parent
+first, leaf dimension last). Each parent's outer rectangle area is strictly proportional to the sum
+of its descendants, and identical leaf names under different parents (such as `host-a / /var/log`
+and `host-b / /var/log`) remain distinct nodes. Set `top` on the widget (never on the referenced
+named query) to bound each parent to its top `N` children while rolling remaining positive siblings
+under that parent into a trailing per-parent `Other` tile without altering parent totals.
+
+```yaml
+version: 1
+dashboard: host-disk-usage
+title: Host disk usage
+project: infra
+range: 1h
+queries:
+  disk_used_by_host_dir:
+    metric: host.disk.used_bytes
+    agg: sum
+    group_by: [host, directory]
+sections:
+  - id: storage
+    title: Storage
+    rows:
+      - height: tall
+        widgets:
+          - type: treemap
+            title: Disk usage by host and directory
+            query: disk_used_by_host_dir
+            top: 5
+            treemap_labels: both
+            treemap_colour: parent
+            unit: bytes
+```
+
+Formula-backed treemaps are supported when every grouped leaf query declares `group_by` in the same
+hierarchy order and uses additive aggregations (`sum`, `count`, or `rate`). Log-backed treemaps
+(`source: logs` or a log named query, with `group_by` declared on the widget because named log
+queries do not accept `group_by`) count records per hierarchical path and fail closed if the log
+page is truncated (`has_more: true`).
 
 ### Service dependencies from traces
 
@@ -1756,12 +1825,15 @@ Validation runs fail-closed both locally (`observe dashboards validate`) and on 
 
 - **At most two `log_stream` widgets per dashboard.** Each `log_stream` holds an open SSE
   connection; a third `log_stream` anywhere on the board is rejected at validation.
-- **`stacked_area` and `pie` forbid percentiles and non-additive aggregations.** Only `sum`,
-  `count`, and `rate` are additive; `p50`, `p90`, `p95`, `p99`, `avg`, `min`, `max`, and `last` are
-  rejected on the widget, referenced query, or formula leaf. On `pie`, `show_total: true` requires
-  `pie_style: donut`, and a referenced named query cannot set `top > 0` (set `top` on the `pie`
-  widget instead so `Other` preserves the complete denominator).
-- **Strict widget-type enumeration.** Any `type` outside the 19 types listed above is rejected
+- **`stacked_area`, `pie`, and `treemap` forbid percentiles and non-additive aggregations.** Only
+  `sum`, `count`, and `rate` are additive; `p50`, `p90`, `p95`, `p99`, `avg`, `min`, `max`, and
+  `last` are rejected on the widget, referenced query, or formula leaf. On `pie`, `show_total: true`
+  requires `pie_style: donut`, and a referenced named query cannot set `top > 0` (set `top` on the
+  `pie` widget instead so `Other` preserves the complete denominator). On `treemap`, at least one
+  `group_by` dimension is required (with identical dimension order across grouped formula leaves),
+  and a referenced named query cannot set `top > 0` (set `top` on the `treemap` widget instead so
+  parent totals and per-parent `Other` rollups use the complete hierarchy).
+- **Strict widget-type enumeration.** Any `type` outside the 21 types listed above is rejected
   rather than silently skipped.
 - **Strict YAML and JSON decoding.** Unknown keys, duplicate mapping keys, non-mapping roots, and
   multi-document YAML (`---`) fail validation with file, line, and column diagnostics.

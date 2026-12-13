@@ -244,25 +244,19 @@ extension DashboardWidgetDescriptorMatrix {
         into diagnostics: inout [DashboardInspectorDiagnostic]
     ) {
         switch descriptor.widgetType {
+        case .treemap:
+            validateTreemapWidgetRules(widget, draft: draft, referenceIndex: referenceIndex, into: &diagnostics)
         case .serviceGraph:
             validateServiceGraphWidget(widget, descriptor: descriptor, draft: draft, into: &diagnostics)
         case .diagram:
             validateDiagramWidget(widget, draft: draft, referenceIndex: referenceIndex, into: &diagnostics)
         case .note:
-            validateNoteMarkdown(widget, into: &diagnostics)
+            if widget.markdown?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true {
+                let message = "Note widget requires non-empty Markdown."
+                diagnostics.append(DashboardInspectorDiagnostic(field: "markdown", message: message))
+            }
         default:
             break
-        }
-    }
-
-    private static func validateNoteMarkdown(
-        _ widget: DashboardWidgetDraft,
-        into diagnostics: inout [DashboardInspectorDiagnostic]
-    ) {
-        if widget.markdown?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true {
-            diagnostics.append(
-                DashboardInspectorDiagnostic(field: "markdown", message: "Note widget requires non-empty Markdown.")
-            )
         }
     }
 
@@ -289,6 +283,7 @@ extension DashboardWidgetDescriptorMatrix {
             validateStackMode(widget, descriptor: descriptor, into: &diagnostics)
         }
         validatePieOptionConstraints(widget, descriptor: descriptor, into: &diagnostics)
+        validateTreemapOptionConstraints(widget, descriptor: descriptor, into: &diagnostics)
         validateHistogramMode(widget, descriptor: descriptor, into: &diagnostics)
         if !widget.stateMap.isEmpty && descriptor.widgetType != .stateTimeline {
             let diagnostic = DashboardInspectorDiagnostic(

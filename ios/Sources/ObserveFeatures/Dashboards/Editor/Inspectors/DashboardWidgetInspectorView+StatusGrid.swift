@@ -11,6 +11,9 @@ extension DashboardWidgetInspectorView {
         switch widget.kind.knownType {
         case .pie:
             return "Keep the top N slices; remaining positive slices roll into Other so shares total 100%."
+        case .treemap:
+            return "Keep the top N children per parent; remaining positive siblings roll into a per-parent "
+                + "Other tile without altering parent totals."
         case .statusGrid:
             return "Optional client-side cap on displayed tiles; displays a partial-coverage banner when capped."
         default:

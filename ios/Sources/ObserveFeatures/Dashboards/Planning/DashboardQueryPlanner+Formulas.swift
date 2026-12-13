@@ -104,20 +104,20 @@ extension DashboardQueryPlanner {
         effectiveAggregation: MetricAggregation,
         options: (resolvedTop: Int?, compareMode: DashboardCompareMode?)
     ) -> FormulaOutputSemanticSpec {
-        let primaryOutput: BatchMetricOutput =
-            (widgetType == .stat || widgetType == .meter || widgetType == .bar || widgetType == .pie)
-            ? .scalar
-            : .series
+        let isScalar = [.stat, .meter, .bar, .pie, .treemap].contains(widgetType)
+        let primaryOutput: BatchMetricOutput = isScalar ? .scalar : .series
+        let isStackedBar = widgetType == .bar && widget.effectiveBarMode.isStacked
         let passEffectiveAggregation =
-            widgetType == .stackedArea || widgetType == .pie || widgetType == .stateTimeline
-            || (widgetType == .bar && widget.effectiveBarMode.isStacked)
-        let isMultiSeriesBar = widgetType == .bar && widget.effectiveBarMode.isMultiSeries
+            [.stackedArea, .pie, .treemap, .stateTimeline].contains(widgetType) || isStackedBar
+        let omitsWireTop =
+            [.pie, .treemap, .statusGrid].contains(widgetType)
+            || (widgetType == .bar && widget.effectiveBarMode.isMultiSeries)
         return FormulaOutputSemanticSpec(
             expression: expression,
             output: primaryOutput,
             aggregation: passEffectiveAggregation ? effectiveAggregation : widget.aggregation,
-            aggregationOrder: primaryOutput == .scalar ? widget.aggregationOrder : nil,
-            top: (widgetType == .pie || widgetType == .statusGrid || isMultiSeriesBar) ? nil : options.resolvedTop,
+            aggregationOrder: isScalar ? widget.aggregationOrder : nil,
+            top: omitsWireTop ? nil : options.resolvedTop,
             compare: options.compareMode
         )
     }
@@ -282,7 +282,7 @@ extension DashboardQueryPlanner {
             return widget.aggregation ?? .last
         }
         let isStackedBar = widgetType == .bar && widget.effectiveBarMode.isStacked
-        guard widgetType == .stackedArea || widgetType == .pie || isStackedBar else {
+        guard widgetType == .stackedArea || widgetType == .pie || widgetType == .treemap || isStackedBar else {
             return widget.aggregation ?? .avg
         }
         let subject = isStackedBar ? "\(widget.effectiveBarMode.rawValue) bar" : widgetType.rawValue

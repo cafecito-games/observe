@@ -30,7 +30,7 @@ struct DashboardEditSessionRoundTripTests {
                 .compactMap { $0.kind.knownType }
         )
         let expectedLegacyTypes = Set(DashboardWidgetType.allCases).subtracting([
-            .pie, .statusGrid, .diagram, .stateTimeline,
+            .pie, .statusGrid, .diagram, .stateTimeline, .treemap,
         ])
         #expect(presentTypes == expectedLegacyTypes)
 

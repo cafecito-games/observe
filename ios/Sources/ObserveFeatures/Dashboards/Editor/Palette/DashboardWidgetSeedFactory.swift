@@ -12,7 +12,7 @@ public enum DashboardWidgetConfigurationReadiness: Sendable, Hashable {
     case unsupported(rawType: String)
 
     private static let anyDataSourceTypes: Set<DashboardWidgetType> = [
-        .stat, .meter, .timeseries, .bar, .pie, .heatmap, .statusGrid, .stackedArea, .stateTimeline,
+        .stat, .meter, .timeseries, .bar, .pie, .treemap, .heatmap, .statusGrid, .stackedArea, .stateTimeline,
     ]
     private static let metricOnlySourceTypes: Set<DashboardWidgetType> = [
         .quantileBand, .histogram, .boxPlot,
@@ -103,6 +103,9 @@ public enum DashboardWidgetConfigurationReadiness: Sendable, Hashable {
         if widgetType == .meter, (widget.of ?? 0) <= 0 {
             missing.append("Set a positive target denominator.")
         }
+        if widgetType == .treemap, !hasQuery, !hasFormula, widget.groupBy.isEmpty {
+            missing.append("Add at least one group_by dimension to define hierarchy levels.")
+        }
         if widgetType == .serviceGraph, !hasNonEmptyText(widget.project), !hasNonEmptyText(boardProject) {
             missing.append("Set a project on this widget or board.")
         }
@@ -178,7 +181,7 @@ public enum DashboardWidgetSeedFactory: Sendable {
         case .meter:
             denominator = defaultMeterDenominator
             rawObject["of"] = .double(defaultMeterDenominator)
-        case .stackedArea, .pie:
+        case .stackedArea, .pie, .treemap:
             aggregation = .sum
             rawObject["agg"] = .string(MetricAggregation.sum.rawValue)
         case .stateTimeline:

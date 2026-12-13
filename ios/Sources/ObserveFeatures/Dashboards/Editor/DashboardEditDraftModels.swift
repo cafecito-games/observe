@@ -40,6 +40,7 @@ internal enum DashboardEditKnownKeys {
         "agg", "agg_order", "aggs", "step", "unit", "stack_mode", "histogram_mode",
         "compare", "compare_offset", "compare_display", "trend_polarity", "target", "sparkline",
         "colour_by", "threshold", "annotations", "of", "style", "pie_style", "show_total", "pie_labels",
+        "treemap_labels", "treemap_colour",
         "orientation", "bar_mode", "category_by", "series_by", "state_map",
         "freshness", "status_sort", "tile_values",
         "ruleset", "states", "levels", "q", "status", "level", "order_by",

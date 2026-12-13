@@ -4354,6 +4354,21 @@ components:
           format: int64
           minimum: 0
           type: integer
+        treemap_colour:
+          description: "Categorical colouring mode for treemap widgets: parent hue family (parent, default) or per-leaf label (leaf)."
+          enum:
+            - parent
+            - leaf
+          type: string
+        treemap_labels:
+          description: Tile label display mode for treemap widgets (both by default, value, percent, name, or none).
+          enum:
+            - both
+            - value
+            - percent
+            - name
+            - none
+          type: string
         trend_polarity:
           description: Whether an increase or decrease is favorable for stat comparisons (omitted is neutral; independent of colour_by severity).
           enum:
@@ -4378,6 +4393,7 @@ components:
             - histogram
             - box_plot
             - state_timeline
+            - treemap
             - issue_list
             - alert_list
             - log_stream

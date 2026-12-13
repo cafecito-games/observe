@@ -35,7 +35,7 @@ extension DashboardQueryPlanner {
         case .note:
             return try compileNoteWidget(widget)
         case .stat, .meter, .timeseries, .quantileBand, .stackedArea, .bar, .pie, .heatmap, .statusGrid, .histogram,
-            .boxPlot, .stateTimeline, .diagram, .table:
+            .boxPlot, .stateTimeline, .treemap, .diagram, .table:
             throw .invalidWidgetConfiguration(reason: "unexpected metric widget dispatch")
         }
     }
@@ -334,6 +334,8 @@ extension DashboardQueryPlanner {
 
     private static func serviceGraphDisallowedOperationalOptions(_ widget: DashboardWidget) -> [(String, Bool)] {
         [
+            ("treemap_labels", widget.treemapLabels != nil),
+            ("treemap_colour", widget.treemapColour != nil),
             ("state_map", !widget.stateMap.isEmpty),
             ("freshness", !(widget.freshness?.isEmpty ?? true)),
             ("status_sort", widget.statusSort != nil),

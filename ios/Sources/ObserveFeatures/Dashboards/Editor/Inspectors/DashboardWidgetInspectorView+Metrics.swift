@@ -11,7 +11,8 @@ extension DashboardWidgetInspectorView {
         .heatmapMode, .aggregation, .aggregationOrder, .aggregations, .step, .groupBy, .top,
         .whereFilters, .unit, .stackMode, .histogramMode, .target, .compare, .compareOffset, .compareDisplay,
         .trendPolarity, .sparkline, .colourBy, .threshold, .annotations, .of, .style,
-        .pieStyle, .showTotal, .pieLabels, .orientation, .barMode, .categoryBy, .seriesBy, .stateMap,
+        .pieStyle, .showTotal, .pieLabels, .treemapLabels, .treemapColour,
+        .orientation, .barMode, .categoryBy, .seriesBy, .stateMap,
         .freshness, .statusSort, .tileValues,
     ]
 
@@ -101,23 +102,11 @@ extension DashboardWidgetInspectorView {
             }
         }
         if allowedFields.contains(.groupBy) {
-            DashboardInspectorFieldRow(
-                label: "Group By",
-                isHighlighted: isFocused(.groupBy),
-                diagnostics: diagnostics(for: .groupBy, in: allDiagnostics)
-            ) {
-                DashboardInspectorTokenListControl(
-                    label: "Group By",
-                    addPlaceholder: "Add dimension",
-                    items: widget.groupBy
-                ) { updated in
-                    mutateWidget { $0.setGroupBy(updated) }
-                }
-            }
+            groupByControl(widget: widget, allDiagnostics: allDiagnostics)
         }
         if allowedFields.contains(.top) {
             DashboardInspectorFieldRow(
-                label: "Top N Series",
+                label: widget.kind.knownType == .treemap ? "Top N (per parent)" : "Top N Series",
                 hint: topHint(for: widget),
                 isHighlighted: isFocused(.top),
                 diagnostics: diagnostics(for: .top, in: allDiagnostics)
@@ -176,6 +165,11 @@ extension DashboardWidgetInspectorView {
             allDiagnostics: allDiagnostics
         )
         pieDisplayControls(
+            widget: widget,
+            allowedFields: allowedFields,
+            allDiagnostics: allDiagnostics
+        )
+        treemapDisplayControls(
             widget: widget,
             allowedFields: allowedFields,
             allDiagnostics: allDiagnostics
