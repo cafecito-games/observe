@@ -99,9 +99,132 @@ struct StateDiagramRenderingDrillDownTests {
         #expect(logScope.environment == "prod")
         #expect(logScope.timeRange == .relative(1_800))
     }
+
+    @Test("Nested bound child state wins hit testing over enclosing bound composite container")
+    func nestedChildStateWinsHitTestingOverEnclosingComposite() throws {
+        let source = "stateDiagram-v2\n  state Running {\n    Active\n  }\n"
+        let document = try DashboardMermaidParser.parse(source)
+        let layout = StateDiagramLayoutEngine.layout(try #require(document.state))
+        let window = DashboardAbsoluteWindow(from: Self.baseNow.addingTimeInterval(-1_800), to: Self.baseNow)
+        let metricReq = makeSampleMetricRequest(window: window)
+        let readings = [
+            DashboardDiagramBindingReading(
+                bindingIndex: 0,
+                target: "Running",
+                queryName: "running_players",
+                unit: "players",
+                status: .value(
+                    12, formatted: "12 players", severity: .neutral, isStale: false, lastSucceededAt: Self.baseNow),
+                primaryRequest: .metric(metricReq),
+                aggregation: .last
+            ),
+            DashboardDiagramBindingReading(
+                bindingIndex: 1,
+                target: "Active",
+                queryName: "active_players",
+                unit: "players",
+                status: .value(
+                    5, formatted: "5 players", severity: .healthy, isStale: false, lastSucceededAt: Self.baseNow),
+                primaryRequest: .metric(metricReq),
+                aggregation: .last
+            ),
+        ]
+        let overlay = DashboardDiagramOverlayModel.build(document: document, readings: readings)
+        let running = try #require(layout.states.first { $0.id == "Running" })
+        let active = try #require(layout.states.first { $0.id == "Active" })
+
+        let runningHitRect = StateDiagramCanvasView.interactiveHitRect(for: running)
+        #expect(!runningHitRect.intersects(active.frame))
+        #expect(
+            StateDiagramCanvasView.hitTestTargetID(
+                at: CGPoint(x: active.frame.midX, y: active.frame.midY),
+                in: layout,
+                overlay: overlay
+            ) == "Active"
+        )
+        #expect(
+            StateDiagramCanvasView.hitTestTargetID(
+                at: CGPoint(x: runningHitRect.midX, y: runningHitRect.midY),
+                in: layout,
+                overlay: overlay
+            ) == "Running"
+        )
+    }
+
+    @Test(
+        "Parallel transitions bound to long stale readings stay within non-overlapping bounds with full VoiceOver text")
+    func parallelTransitionStalePillsStayWithinReservedBounds() throws {
+        let source = "stateDiagram-v2\n  Lobby --> Matchmaking: queue\n  Lobby --> Matchmaking: retry\n"
+        let document = try DashboardMermaidParser.parse(source)
+        let layout = StateDiagramLayoutEngine.layout(try #require(document.state))
+        let window = DashboardAbsoluteWindow(from: Self.baseNow.addingTimeInterval(-1_800), to: Self.baseNow)
+        let overlay = DashboardDiagramOverlayModel.build(
+            document: document,
+            readings: makeParallelStaleReadings(window: window)
+        )
+
+        let queueTransition = try #require(layout.transitions.first { $0.selector == "Lobby->Matchmaking:queue" })
+        let retryTransition = try #require(layout.transitions.first { $0.selector == "Lobby->Matchmaking:retry" })
+        let queueBounds = StateDiagramCanvasView.transitionBadgeBounds(for: queueTransition)
+        let retryBounds = StateDiagramCanvasView.transitionBadgeBounds(for: retryTransition)
+        #expect(!queueBounds.intersects(retryBounds))
+
+        let queueOverlay = try #require(overlay.overlaysByTarget["Lobby->Matchmaking:queue"])
+        let retryOverlay = try #require(overlay.overlaysByTarget["Lobby->Matchmaking:retry"])
+        #expect(
+            queueOverlay.accessibleStatusText
+                == "Lobby to Matchmaking (queue): Enqueued Stale (42 players/s, Warning, as of 10:00:00 UTC)"
+        )
+        #expect(
+            retryOverlay.accessibleStatusText
+                == "Lobby to Matchmaking (retry): Retried Stale (12 players/s, as of 10:00:00 UTC)"
+        )
+
+        let canvas = StateDiagramCanvasView(layout: layout, overlay: overlay, isInteractive: true)
+            .frame(width: layout.canvasSize.width, height: layout.canvasSize.height)
+        #expect(ImageRenderer(content: canvas).cgImage != nil)
+    }
 }
 
 extension StateDiagramRenderingDrillDownTests {
+    private func makeParallelStaleReadings(window: DashboardAbsoluteWindow) -> [DashboardDiagramBindingReading] {
+        let metricReq = makeSampleMetricRequest(window: window)
+        return [
+            DashboardDiagramBindingReading(
+                bindingIndex: 0,
+                target: "Lobby->Matchmaking:queue",
+                label: "Enqueued",
+                queryName: "queue_rate",
+                unit: "players/s",
+                status: .value(
+                    42,
+                    formatted: "42 players/s",
+                    severity: .warning,
+                    isStale: true,
+                    lastSucceededAt: Self.baseNow
+                ),
+                primaryRequest: .metric(metricReq),
+                aggregation: .rate
+            ),
+            DashboardDiagramBindingReading(
+                bindingIndex: 1,
+                target: "Lobby->Matchmaking:retry",
+                label: "Retried",
+                queryName: "retry_rate",
+                unit: "players/s",
+                status: .value(
+                    12,
+                    formatted: "12 players/s",
+                    severity: .neutral,
+                    isStale: true,
+                    lastSucceededAt: Self.baseNow
+                ),
+                primaryRequest: .metric(metricReq),
+                aggregation: .rate
+            ),
+        ]
+    }
+
     private func makeSampleReadings(window: DashboardAbsoluteWindow) -> [DashboardDiagramBindingReading] {
         let metricReq = makeSampleMetricRequest(window: window)
         let logReq = makeSampleLogRequest(window: window)

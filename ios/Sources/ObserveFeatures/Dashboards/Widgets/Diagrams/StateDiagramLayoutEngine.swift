@@ -107,6 +107,68 @@ public enum StateDiagramLayoutEngine: Sendable {
         }
     }
 
+    /// Computes a deterministic layout strictly from `model`.
+    public static func layout(_ model: DashboardMermaidStateModel) -> StateDiagramLayout {
+        let rootDirection = StateDiagramLayoutDirection(rawDirection: model.direction)
+        guard !model.states.isEmpty else {
+            return makeEmptyLayout(direction: rootDirection, model: model)
+        }
+
+        let index = HierarchyIndex(model: model)
+        let rootScope = layoutContainerScope(scopeID: "", direction: rootDirection, depth: 0, index: index)
+        var seenStateIDs: Set<String> = []
+        let sortedStates = rootScope.states
+            .sorted { lhs, rhs in
+                if lhs.depth != rhs.depth {
+                    return lhs.depth < rhs.depth
+                }
+                return (index.declarationOrder[lhs.id] ?? 0) < (index.declarationOrder[rhs.id] ?? 0)
+            }
+            .filter { seenStateIDs.insert($0.id).inserted }
+        let stateFramesByID = Dictionary(
+            sortedStates.map { ($0.id, $0.frame) },
+            uniquingKeysWith: { first, _ in first }
+        )
+        let transitions = routeTransitions(
+            model: model,
+            index: index,
+            stateFrames: stateFramesByID,
+            rootDirection: rootDirection
+        )
+        let notes = placeNotes(model: model, index: index, states: sortedStates, transitions: transitions)
+        return fitCanvasToLayout(
+            LayoutCanvasInput(
+                direction: rootDirection,
+                states: sortedStates,
+                regions: rootScope.regions,
+                dividers: rootScope.dividers,
+                transitions: transitions,
+                notes: notes,
+                accTitle: model.accTitle,
+                accDescr: model.accDescr
+            )
+        )
+    }
+
+    private static func makeEmptyLayout(
+        direction: StateDiagramLayoutDirection,
+        model: DashboardMermaidStateModel
+    ) -> StateDiagramLayout {
+        StateDiagramLayout(
+            direction: direction,
+            canvasSize: CGSize(width: 240, height: 140),
+            states: [],
+            regions: [],
+            regionDividers: [],
+            transitions: [],
+            notes: [],
+            accTitle: model.accTitle,
+            accDescr: model.accDescr
+        )
+    }
+}
+
+extension StateDiagramLayoutEngine {
     internal struct HierarchyIndex {
         let model: DashboardMermaidStateModel
         let stateByID: [String: DashboardMermaidStateNode]
@@ -127,8 +189,20 @@ public enum StateDiagramLayoutEngine: Sendable {
             }
             var regionLookup: [String: DashboardMermaidStateRegion] = [:]
             var regionsForParent: [String: [DashboardMermaidStateRegion]] = [:]
+            var regionIndexInParent: [String: Int] = [:]
             for region in model.regions {
+                if let existing = regionLookup[region.id] {
+                    if existing.direction.isEmpty && !region.direction.isEmpty {
+                        regionLookup[region.id] = region
+                        if let existingSlot = regionIndexInParent[region.id] {
+                            regionsForParent[existing.parentID]?[existingSlot] = region
+                        }
+                    }
+                    continue
+                }
                 regionLookup[region.id] = region
+                let nextSlot = regionsForParent[region.parentID]?.count ?? 0
+                regionIndexInParent[region.id] = nextSlot
                 regionsForParent[region.parentID, default: []].append(region)
             }
             self.stateByID = stateLookup
@@ -184,6 +258,53 @@ public enum StateDiagramLayoutEngine: Sendable {
             return nil
         }
 
+        /// Walks up the enclosing region and composite parent chain from `containerID` until the
+        /// nearest explicit direction override is found, falling back to `rootDirection`.
+        func effectiveDirection(
+            forContainerID containerID: String,
+            rootDirection: StateDiagramLayoutDirection
+        ) -> StateDiagramLayoutDirection {
+            var current = containerID
+            var visited: Set<String> = []
+            while !current.isEmpty, visited.insert(current).inserted {
+                if let region = regionByID[current] {
+                    if !region.direction.isEmpty {
+                        return StateDiagramLayoutDirection(rawDirection: region.direction)
+                    }
+                    current = region.parentID
+                    continue
+                }
+                if let state = stateByID[current] {
+                    if !state.direction.isEmpty {
+                        return StateDiagramLayoutDirection(rawDirection: state.direction)
+                    }
+                    current = state.parentID
+                    continue
+                }
+                break
+            }
+            return rootDirection
+        }
+
+        /// Returns the lowest common enclosing container ID shared by `firstStateID` and
+        /// `secondStateID`, or `""` when only the root scope is shared.
+        func lowestCommonContainerID(between firstStateID: String, and secondStateID: String) -> String {
+            var firstChain: Set<String> = []
+            var cursor = parentContainerID(of: firstStateID)
+            while !cursor.isEmpty, firstChain.insert(cursor).inserted {
+                cursor = parentContainerID(of: cursor)
+            }
+            var secondCursor = parentContainerID(of: secondStateID)
+            var visitedSecond: Set<String> = []
+            while !secondCursor.isEmpty, visitedSecond.insert(secondCursor).inserted {
+                if firstChain.contains(secondCursor) {
+                    return secondCursor
+                }
+                secondCursor = parentContainerID(of: secondCursor)
+            }
+            return ""
+        }
+
         private func parentContainerID(of containerOrStateID: String) -> String {
             if let state = stateByID[containerOrStateID] {
                 return state.parentID
@@ -193,59 +314,5 @@ public enum StateDiagramLayoutEngine: Sendable {
             }
             return ""
         }
-    }
-
-    /// Computes a deterministic layout strictly from `model`.
-    public static func layout(_ model: DashboardMermaidStateModel) -> StateDiagramLayout {
-        let rootDirection = StateDiagramLayoutDirection(rawDirection: model.direction)
-        guard !model.states.isEmpty else {
-            return makeEmptyLayout(direction: rootDirection, model: model)
-        }
-
-        let index = HierarchyIndex(model: model)
-        let rootScope = layoutContainerScope(scopeID: "", direction: rootDirection, depth: 0, index: index)
-        let sortedStates = rootScope.states.sorted { lhs, rhs in
-            if lhs.depth != rhs.depth {
-                return lhs.depth < rhs.depth
-            }
-            return (index.declarationOrder[lhs.id] ?? 0) < (index.declarationOrder[rhs.id] ?? 0)
-        }
-        let stateFramesByID = Dictionary(uniqueKeysWithValues: sortedStates.map { ($0.id, $0.frame) })
-        let transitions = routeTransitions(
-            model: model,
-            index: index,
-            stateFrames: stateFramesByID,
-            rootDirection: rootDirection
-        )
-        let notes = placeNotes(model: model, states: sortedStates, transitions: transitions)
-        return fitCanvasToLayout(
-            LayoutCanvasInput(
-                direction: rootDirection,
-                states: sortedStates,
-                regions: rootScope.regions,
-                dividers: rootScope.dividers,
-                transitions: transitions,
-                notes: notes,
-                accTitle: model.accTitle,
-                accDescr: model.accDescr
-            )
-        )
-    }
-
-    private static func makeEmptyLayout(
-        direction: StateDiagramLayoutDirection,
-        model: DashboardMermaidStateModel
-    ) -> StateDiagramLayout {
-        StateDiagramLayout(
-            direction: direction,
-            canvasSize: CGSize(width: 240, height: 140),
-            states: [],
-            regions: [],
-            regionDividers: [],
-            transitions: [],
-            notes: [],
-            accTitle: model.accTitle,
-            accDescr: model.accDescr
-        )
     }
 }

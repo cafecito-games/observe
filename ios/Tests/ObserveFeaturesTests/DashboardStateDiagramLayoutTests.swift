@@ -170,6 +170,88 @@ struct DashboardStateDiagramLayoutTests {
             }
         }
     }
+
+    @Test("Repeated concurrent composite declarations deduplicate regions without crashing")
+    func repeatedConcurrentCompositeDeclarationsDeduplicateRegions() throws {
+        let source = """
+            stateDiagram-v2
+              state Active {
+                A
+                --
+                B
+              }
+              state Active {
+                C
+                --
+                D
+              }
+            """
+        let model = try #require(try DashboardMermaidParser.parse(source).state)
+        let layout = StateDiagramLayoutEngine.layout(model)
+
+        let stateIDs = layout.states.map(\.id)
+        #expect(Set(stateIDs).count == stateIDs.count)
+        #expect(layout.regions.count == 2)
+
+        let active = try #require(layout.states.first { $0.id == "Active" })
+        for childID in ["A", "B", "C", "D"] {
+            let child = try #require(layout.states.first { $0.id == childID })
+            #expect(active.frame.contains(child.frame), "Expected \(childID) inside Active composite")
+        }
+    }
+
+    @Test("Nested transitions inherit enclosing composite direction overrides for horizontal port routing")
+    func nestedTransitionsInheritCompositeDirectionOverride() throws {
+        let source = """
+            stateDiagram-v2
+              state Outer {
+                direction LR
+                state Inner {
+                  A --> B: next
+                }
+              }
+            """
+        let model = try #require(try DashboardMermaidParser.parse(source).state)
+        let layout = StateDiagramLayoutEngine.layout(model)
+
+        let stateA = try #require(layout.states.first { $0.id == "A" })
+        let stateB = try #require(layout.states.first { $0.id == "B" })
+        #expect(stateB.frame.minX > stateA.frame.maxX)
+
+        let transition = try #require(layout.transitions.first { $0.selector == "A->B:next" })
+        let start = try #require(transition.points.first)
+        let end = try #require(transition.points.last)
+        #expect(abs(start.x - stateA.frame.maxX) < 0.01)
+        #expect(abs(start.y - stateA.frame.midY) < 0.01)
+        #expect(abs(end.x - stateB.frame.minX) < 0.01)
+        #expect(abs(end.y - stateB.frame.midY) < 0.01)
+    }
+
+    @Test("Attached note on nested state stays adjacent to target state rather than floating")
+    func attachedNoteOnNestedStatePositionsAdjacentToTarget() throws {
+        let source = """
+            stateDiagram-v2
+              state Running {
+                Active
+              }
+              note right of Active : processing
+            """
+        let model = try #require(try DashboardMermaidParser.parse(source).state)
+        let layout = StateDiagramLayoutEngine.layout(model)
+
+        let running = try #require(layout.states.first { $0.id == "Running" })
+        let active = try #require(layout.states.first { $0.id == "Active" })
+        let note = try #require(layout.notes.first)
+        #expect(!note.floating)
+        #expect(note.target == "Active")
+        #expect(note.frame.minX > active.frame.maxX)
+        #expect(!note.frame.intersects(active.frame))
+        #expect(!note.frame.intersects(running.frame))
+        #expect(abs(note.frame.midY - active.frame.midY) < 1.0)
+        #expect(note.connectorStart != nil)
+        let connectorEnd = try #require(note.connectorEnd)
+        #expect(abs(connectorEnd.x - active.frame.maxX) < 0.01)
+    }
 }
 
 extension DashboardStateDiagramLayoutTests {

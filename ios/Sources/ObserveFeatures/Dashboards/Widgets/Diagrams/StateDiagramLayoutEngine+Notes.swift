@@ -6,8 +6,16 @@ import Foundation
 import ObserveKit
 
 extension StateDiagramLayoutEngine {
+    private struct AttachedNotePlacementContext {
+        let note: DashboardMermaidStateNote
+        let index: Int
+        let targetFrame: CGRect
+        let anchorBounds: CGRect
+    }
+
     internal static func placeNotes(
         model: DashboardMermaidStateModel,
+        index: HierarchyIndex,
         states: [StateNodeLayout],
         transitions: [StateTransitionLayout]
     ) -> [StateNoteLayout] {
@@ -25,10 +33,19 @@ extension StateDiagramLayoutEngine {
                 floatingEntries.append((noteIndex, note))
                 continue
             }
-            let attached = placeAttachedNote(
-                note: note,
-                index: noteIndex,
+            let anchorBounds = enclosingAnchorBounds(
+                for: note.target,
                 targetFrame: targetFrame,
+                index: index,
+                stateFramesByID: stateFramesByID
+            )
+            let attached = placeAttachedNote(
+                AttachedNotePlacementContext(
+                    note: note,
+                    index: noteIndex,
+                    targetFrame: targetFrame,
+                    anchorBounds: anchorBounds
+                ),
                 occupiedRects: &occupiedRects
             )
             placedNotes.append(attached)
@@ -36,6 +53,21 @@ extension StateDiagramLayoutEngine {
 
         placedNotes.append(contentsOf: placeFloatingNotes(floatingEntries, occupiedRects: occupiedRects))
         return placedNotes
+    }
+
+    private static func enclosingAnchorBounds(
+        for targetID: String,
+        targetFrame: CGRect,
+        index: HierarchyIndex,
+        stateFramesByID: [String: CGRect]
+    ) -> CGRect {
+        var bounds = targetFrame
+        for ancestorID in index.ancestorStateIDs(of: targetID) {
+            if let ancestorFrame = stateFramesByID[ancestorID] {
+                bounds = bounds.union(ancestorFrame)
+            }
+        }
+        return bounds
     }
 
     private static func buildInitialNoteObstacles(
@@ -55,16 +87,15 @@ extension StateDiagramLayoutEngine {
     }
 
     private static func placeAttachedNote(
-        note: DashboardMermaidStateNote,
-        index: Int,
-        targetFrame: CGRect,
+        _ context: AttachedNotePlacementContext,
         occupiedRects: inout [CGRect]
     ) -> StateNoteLayout {
-        let size = measureNoteSize(text: note.text)
-        let isLeft = note.side.lowercased() == "left"
+        let size = measureNoteSize(text: context.note.text)
+        let isLeft = context.note.side.lowercased() == "left"
         let placedFrame = findCollisionFreeAttachedNoteFrame(
             size: size,
-            targetFrame: targetFrame,
+            targetFrame: context.targetFrame,
+            anchorBounds: context.anchorBounds,
             isLeft: isLeft,
             occupiedRects: occupiedRects
         )
@@ -75,14 +106,14 @@ extension StateDiagramLayoutEngine {
             y: placedFrame.midY
         )
         let connectorEnd = CGPoint(
-            x: isLeft ? targetFrame.minX : targetFrame.maxX,
-            y: min(max(placedFrame.midY, targetFrame.minY + 10), targetFrame.maxY - 10)
+            x: isLeft ? context.targetFrame.minX : context.targetFrame.maxX,
+            y: min(max(placedFrame.midY, context.targetFrame.minY + 10), context.targetFrame.maxY - 10)
         )
         return StateNoteLayout(
-            id: "note-\(index)-\(note.target)",
-            target: note.target,
-            side: note.side,
-            text: note.text,
+            id: "note-\(context.index)-\(context.note.target)",
+            target: context.note.target,
+            side: context.note.side,
+            text: context.note.text,
             floating: false,
             frame: placedFrame,
             connectorStart: connectorStart,
@@ -126,10 +157,11 @@ extension StateDiagramLayoutEngine {
     private static func findCollisionFreeAttachedNoteFrame(
         size: CGSize,
         targetFrame: CGRect,
+        anchorBounds: CGRect,
         isLeft: Bool,
         occupiedRects: [CGRect]
     ) -> CGRect {
-        let baseX = isLeft ? targetFrame.minX - noteGap - size.width : targetFrame.maxX + noteGap
+        let baseX = isLeft ? anchorBounds.minX - noteGap - size.width : anchorBounds.maxX + noteGap
         let baseY = targetFrame.midY - size.height / 2
 
         let outwardDirection: CGFloat = isLeft ? -1 : 1

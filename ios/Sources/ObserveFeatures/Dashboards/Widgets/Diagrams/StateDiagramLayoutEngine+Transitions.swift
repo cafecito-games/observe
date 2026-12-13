@@ -99,26 +99,11 @@ extension StateDiagramLayoutEngine {
         index: HierarchyIndex,
         rootDirection: StateDiagramLayoutDirection
     ) -> StateDiagramLayoutDirection {
-        guard let fromNode = index.stateByID[transition.from],
-            let toNode = index.stateByID[transition.to],
-            fromNode.parentID == toNode.parentID,
-            !fromNode.parentID.isEmpty
-        else {
+        let commonContainer = index.lowestCommonContainerID(between: transition.from, and: transition.to)
+        guard !commonContainer.isEmpty else {
             return rootDirection
         }
-        if let region = index.regionByID[fromNode.parentID], !region.direction.isEmpty {
-            return StateDiagramLayoutDirection(rawDirection: region.direction)
-        }
-        if let composite = index.stateByID[fromNode.parentID], !composite.direction.isEmpty {
-            return StateDiagramLayoutDirection(rawDirection: composite.direction)
-        }
-        if let region = index.regionByID[fromNode.parentID] {
-            let parentDirection = index.stateByID[region.parentID]?.direction ?? ""
-            if !parentDirection.isEmpty {
-                return StateDiagramLayoutDirection(rawDirection: parentDirection)
-            }
-        }
-        return rootDirection
+        return index.effectiveDirection(forContainerID: commonContainer, rootDirection: rootDirection)
     }
 
     private static func routeSingleTransition(

@@ -61,7 +61,7 @@ public struct StateDiagramCanvasView: View {
     // MARK: - Composite State Headers
 
     private var compositeHeaderLayer: some View {
-        ForEach(layout.states.filter { $0.kind == .composite }) { state in
+        ForEach(Self.orderedCompositeStates(in: layout)) { state in
             let targetOverlay = overlay.overlaysByTarget[state.id]
             compositeHeaderView(state: state, targetOverlay: targetOverlay)
         }
@@ -72,6 +72,7 @@ public struct StateDiagramCanvasView: View {
         state: StateNodeLayout,
         targetOverlay: DashboardDiagramTargetOverlay?
     ) -> some View {
+        let hitRect = Self.interactiveHitRect(for: state)
         let headerContent = HStack(spacing: ObserveSpacing.xs) {
             VStack(alignment: .leading, spacing: 1) {
                 Text(state.title)
@@ -91,8 +92,8 @@ public struct StateDiagramCanvasView: View {
             }
         }
         .padding(.horizontal, 12)
-        .frame(width: state.frame.width, height: state.headerHeight)
-        .position(x: state.frame.midX, y: state.frame.minY + state.headerHeight / 2)
+        .frame(width: hitRect.width, height: hitRect.height)
+        .contentShape(Rectangle())
 
         if let targetOverlay, isInteractive, let onSelectTarget {
             Button {
@@ -101,10 +102,12 @@ public struct StateDiagramCanvasView: View {
                 headerContent
             }
             .buttonStyle(.plain)
+            .position(x: hitRect.midX, y: hitRect.midY)
             .accessibilityLabel(targetOverlay.accessibleStatusText)
             .accessibilityHint("Opens scoped telemetry for \(targetOverlay.displayLabel).")
         } else {
             headerContent
+                .position(x: hitRect.midX, y: hitRect.midY)
                 .accessibilityLabel(targetOverlay?.accessibleStatusText ?? state.title)
         }
     }
@@ -112,7 +115,7 @@ public struct StateDiagramCanvasView: View {
     // MARK: - Plain State Content & Live Metric Pills
 
     private var plainStateContentLayer: some View {
-        ForEach(layout.states.filter { $0.kind == .plain }) { state in
+        ForEach(Self.orderedPlainStates(in: layout)) { state in
             let targetOverlay = overlay.overlaysByTarget[state.id]
             plainStateOverlayView(state: state, targetOverlay: targetOverlay)
         }
@@ -153,7 +156,7 @@ public struct StateDiagramCanvasView: View {
         .padding(.horizontal, 8)
         .padding(.vertical, 4)
         .frame(width: state.frame.width, height: state.frame.height)
-        .position(x: state.frame.midX, y: state.frame.midY)
+        .contentShape(Rectangle())
 
         if let targetOverlay, isInteractive, let onSelectTarget {
             Button {
@@ -162,10 +165,12 @@ public struct StateDiagramCanvasView: View {
                 content
             }
             .buttonStyle(.plain)
+            .position(x: state.frame.midX, y: state.frame.midY)
             .accessibilityLabel(targetOverlay.accessibleStatusText)
             .accessibilityHint("Opens scoped telemetry for \(targetOverlay.displayLabel).")
         } else {
             content
+                .position(x: state.frame.midX, y: state.frame.midY)
                 .accessibilityLabel(targetOverlay?.accessibleStatusText ?? state.title)
         }
     }
@@ -186,10 +191,12 @@ public struct StateDiagramCanvasView: View {
         transition: StateTransitionLayout,
         targetOverlay: DashboardDiagramTargetOverlay?
     ) -> some View {
+        let badgeBounds = Self.transitionBadgeBounds(for: transition)
         if let targetOverlay {
             let badgeText = Self.transitionBadgeText(labelText: transition.labelText, overlay: targetOverlay)
             let pill = metricOverlayPill(text: badgeText, targetOverlay: targetOverlay)
-                .position(transition.labelCenter)
+                .frame(maxWidth: badgeBounds.width, maxHeight: badgeBounds.height)
+                .contentShape(Capsule())
 
             if isInteractive, let onSelectTarget {
                 Button {
@@ -198,10 +205,12 @@ public struct StateDiagramCanvasView: View {
                     pill
                 }
                 .buttonStyle(.plain)
+                .position(transition.labelCenter)
                 .accessibilityLabel(targetOverlay.accessibleStatusText)
                 .accessibilityHint("Opens scoped telemetry for \(targetOverlay.displayLabel).")
             } else {
                 pill
+                    .position(transition.labelCenter)
                     .accessibilityLabel(targetOverlay.accessibleStatusText)
             }
         } else if let labelText = transition.labelText {
@@ -209,10 +218,12 @@ public struct StateDiagramCanvasView: View {
                 .font(ObserveTypography.microLabel)
                 .foregroundStyle(ObserveColors.textSecondary)
                 .lineLimit(1)
+                .truncationMode(.tail)
                 .padding(.horizontal, 6)
                 .padding(.vertical, 2)
                 .background(ObserveColors.surfaceCard.opacity(0.94), in: Capsule())
                 .overlay(Capsule().stroke(ObserveColors.borderSubtle, lineWidth: 1))
+                .frame(maxWidth: badgeBounds.width, maxHeight: badgeBounds.height)
                 .position(transition.labelCenter)
                 .accessibilityLabel(
                     "\(transition.fromDisplay) to \(transition.toDisplay) (\(labelText))"
@@ -251,6 +262,7 @@ public struct StateDiagramCanvasView: View {
                 .font(ObserveTypography.codeCompact)
                 .monospacedDigit()
                 .lineLimit(1)
+                .truncationMode(.tail)
         }
         .foregroundStyle(pillForegroundColor(for: targetOverlay))
         .padding(.horizontal, 6)
@@ -259,5 +271,70 @@ public struct StateDiagramCanvasView: View {
         .overlay(
             Capsule().stroke(pillBorderColor(for: targetOverlay), lineWidth: 1)
         )
+    }
+}
+
+extension StateDiagramCanvasView {
+    /// Returns composite states ordered outermost-to-innermost (ascending `depth`) for back-to-front
+    /// SwiftUI layer rendering so inner composites and nested child states win hit testing.
+    public static func orderedCompositeStates(in layout: StateDiagramLayout) -> [StateNodeLayout] {
+        layout.states
+            .filter { $0.kind == .composite }
+            .sorted { $0.depth < $1.depth }
+    }
+
+    /// Returns plain states ordered by ascending `depth` so deeper nested states render on top.
+    public static func orderedPlainStates(in layout: StateDiagramLayout) -> [StateNodeLayout] {
+        layout.states
+            .filter { $0.kind == .plain }
+            .sorted { $0.depth < $1.depth }
+    }
+
+    /// Returns the interactive hit rectangle for `state`: strictly the header band for composites
+    /// (so composite frames never swallow taps on nested child states) and the full frame for plain states.
+    public static func interactiveHitRect(for state: StateNodeLayout) -> CGRect {
+        if state.kind == .composite {
+            return CGRect(
+                x: state.frame.minX,
+                y: state.frame.minY,
+                width: state.frame.width,
+                height: state.headerHeight
+            )
+        }
+        return state.frame
+    }
+
+    /// Returns the reserved bounding rectangle allocated for a transition's label or live pill.
+    public static func transitionBadgeBounds(for transition: StateTransitionLayout) -> CGRect {
+        StateDiagramLayoutEngine.estimatedTransitionLabelRect(
+            center: transition.labelCenter,
+            labelText: transition.labelText
+        )
+    }
+
+    /// Resolves which bound target receives a tap at `point` following the exact front-to-back
+    /// interactive layer precedence: transition badges, then plain states, then composite headers.
+    public static func hitTestTargetID(
+        at point: CGPoint,
+        in layout: StateDiagramLayout,
+        overlay: DashboardDiagramOverlayModel
+    ) -> String? {
+        for transition in layout.transitions.reversed() where overlay.overlaysByTarget[transition.selector] != nil {
+            if transitionBadgeBounds(for: transition).contains(point) {
+                return transition.selector
+            }
+        }
+        for state in orderedPlainStates(in: layout).reversed() where overlay.overlaysByTarget[state.id] != nil {
+            if interactiveHitRect(for: state).contains(point) {
+                return state.id
+            }
+        }
+        for composite in orderedCompositeStates(in: layout).reversed()
+        where overlay.overlaysByTarget[composite.id] != nil {
+            if interactiveHitRect(for: composite).contains(point) {
+                return composite.id
+            }
+        }
+        return nil
     }
 }
