@@ -354,7 +354,8 @@ extension DashboardQueryPlanner {
                 comparisonOffsetSeconds: nil,
                 effectiveAggregation: column.aggregation ?? .avg,
                 resolvedTop: nil,
-                comparisonOffset: nil
+                comparisonOffset: nil,
+                annotations: []
             )
         )
     }

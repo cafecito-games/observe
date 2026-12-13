@@ -46,17 +46,7 @@ extension DashboardQueryPlanner {
         namedQuery: DashboardNamedQuery?,
         context: BoardContext
     ) throws(DashboardPlanningError) -> DashboardWidgetPlanState {
-        if let namedQuery {
-            try validateNamedLogQuery(namedQuery)
-        }
-        if widgetType == .bar && widget.effectiveBarMode.isMultiSeries {
-            let resolvedGroupBy = try validateGroupBy(widget.groupBy)
-            try validateMultiSeriesBarDimensions(
-                widget,
-                effectiveGroupBy: resolvedGroupBy,
-                isFormula: false
-            )
-        }
+        try validateLogExecutionInputs(widget: widget, widgetType: widgetType, namedQuery: namedQuery)
 
         let resolvedProject = try resolveEffectiveProject(widget: widget, namedQuery: namedQuery, context: context)
         let window = try resolveEffectiveWindow(widget: widget, namedQuery: namedQuery, context: context)
@@ -85,12 +75,18 @@ extension DashboardQueryPlanner {
             attributes: splitFilters.attributes,
             limit: normalizedLimit
         )
+        let annotations = try compileAnnotations(
+            for: widget, widgetType: widgetType, window: window, context: context
+        )
         return try buildLogWidgetPlanState(
-            primary: primary,
-            widget: widget,
-            widgetType: widgetType,
-            window: window,
-            bucketStep: bucketStep
+            LogWidgetPlanInput(
+                primary: primary,
+                widget: widget,
+                widgetType: widgetType,
+                window: window,
+                bucketStep: bucketStep,
+                annotations: annotations
+            )
         )
     }
 
@@ -327,6 +323,7 @@ extension DashboardQueryPlanner {
             ("sparkline", widget.sparkline),
             ("colour_by", widget.colourBy != nil),
             ("threshold", widget.threshold != nil),
+            ("annotations", !widget.annotations.isEmpty),
             ("of", widget.of != nil),
             ("style", widget.style != nil),
             ("pie_style", widget.pieStyle != nil),

@@ -135,6 +135,7 @@ extension DashboardInspectorReferenceIndex {
                 ownerLabel: "Widget \(label)"
             )
             indexTableUnknownFields(widget, label: label)
+            indexWidgetAnnotationUnknownFields(widget, label: label)
             indexWidgetVariableFields(widget, label: label)
             indexWidgetDataSourceRefs(widget, label: label)
         }
@@ -181,6 +182,7 @@ extension DashboardInspectorReferenceIndex {
                 )
                 queryRefs[queryName, default: []].append(occurrence)
             }
+            indexWidgetAnnotationQueryRefs(widget, label: label)
             if let formulaText = widget.formula, !formulaText.isEmpty {
                 let entity = DashboardEditEntityRef.widget(
                     id: widget.id,
@@ -261,17 +263,17 @@ extension DashboardInspectorReferenceIndex {
                 DashboardUnknownObjectWarning(entity: entity, description: message)
             )
         }
-
-        private func widgetDisplayLabel(_ widget: DashboardWidgetDraft) -> String {
-            if let title = widget.title, !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                return "'\(title)'"
-            }
-            return "(\(widget.rawType))"
-        }
     }
 }
 
 extension DashboardInspectorReferenceIndex.IndexAccumulator {
+    fileprivate func widgetDisplayLabel(_ widget: DashboardWidgetDraft) -> String {
+        if let title = widget.title, !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return "'\(title)'"
+        }
+        return "(\(widget.rawType))"
+    }
+
     internal mutating func indexDiagramBindingRefs(_ widget: DashboardWidgetDraft, label: String) {
         for (bindingIndex, binding) in widget.bindings.enumerated() {
             let prefix = "bindings[\(bindingIndex)]"

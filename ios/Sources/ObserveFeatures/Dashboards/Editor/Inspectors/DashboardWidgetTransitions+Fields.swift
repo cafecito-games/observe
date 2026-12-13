@@ -199,6 +199,11 @@ internal enum DashboardWidgetFieldCodec: Sendable {
             isPopulated: { $0.threshold != nil },
             clear: { _ = try? $0.setThreshold(nil) }
         ),
+        FieldBinding(
+            field: .annotations,
+            isPopulated: { !$0.annotations.isEmpty },
+            clear: { _ = try? $0.setAnnotations([]) }
+        ),
         FieldBinding(field: .of, isPopulated: { $0.of != nil }, clear: { _ = try? $0.setOf(nil) }),
         FieldBinding(field: .style, isPopulated: { $0.style != nil }, clear: { $0.setStyle(nil) }),
         FieldBinding(field: .pieStyle, isPopulated: { $0.pieStyle != nil }, clear: { $0.setPieStyle(nil) }),

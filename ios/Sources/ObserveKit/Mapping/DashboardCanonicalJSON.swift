@@ -237,6 +237,9 @@ extension DashboardCanonicalJSON {
         if let threshold = widget.threshold {
             object["threshold"] = jsonValue(for: threshold)
         }
+        if !widget.annotations.isEmpty {
+            object["annotations"] = .array(widget.annotations.map(jsonValue(for:)))
+        }
         setFiniteDouble("of", widget.of, in: &object)
         setString("style", widget.style?.rawValue, in: &object)
         setString("pie_style", widget.pieStyle?.rawValue, in: &object)
@@ -338,6 +341,16 @@ extension DashboardCanonicalJSON {
         setFiniteDouble("critical_above", binding.criticalAbove, in: &object)
         setFiniteDouble("warn_below", binding.warnBelow, in: &object)
         setFiniteDouble("critical_below", binding.criticalBelow, in: &object)
+        return .object(object)
+    }
+
+    private static func jsonValue(for annotation: DashboardWidgetAnnotation) -> JSONValue {
+        var object = annotation.unknownFields
+        object["query"] = .string(annotation.query)
+        object["kind"] = .string(annotation.kind.rawValue)
+        setString("label", annotation.label, in: &object)
+        setString("label_field", annotation.labelField, in: &object)
+        setInt("limit", annotation.limit, in: &object)
         return .object(object)
     }
 

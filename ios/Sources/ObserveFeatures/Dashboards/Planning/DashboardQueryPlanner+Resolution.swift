@@ -232,6 +232,27 @@ extension DashboardQueryPlanner {
         context: BoardContext
     ) throws(DashboardPlanningError) -> SplitLogFilters {
         let filters = try resolveMergedWhereFilters(widget: widget, namedQuery: namedQuery, context: context)
+        return try splitLogWhereFilters(filters)
+    }
+
+    internal static func resolveNamedQueryLogWhereFilters(
+        _ namedQuery: DashboardNamedQuery,
+        context: BoardContext
+    ) throws(DashboardPlanningError) -> SplitLogFilters {
+        var resolved: [DashboardCanonicalFilter] = []
+        resolved.reserveCapacity(namedQuery.whereFilters.count)
+        for key in namedQuery.whereFilters.keys.sorted() {
+            try validateFilterKey(key)
+            let rawValue = namedQuery.whereFilters[key] ?? ""
+            let substituted = try substituteRequiredString(rawValue, context: context)
+            resolved.append(DashboardCanonicalFilter(key: key, value: substituted))
+        }
+        return try splitLogWhereFilters(resolved)
+    }
+
+    private static func splitLogWhereFilters(
+        _ filters: [DashboardCanonicalFilter]
+    ) throws(DashboardPlanningError) -> SplitLogFilters {
         var service: String?
         var serverID: String?
         var environment: String?

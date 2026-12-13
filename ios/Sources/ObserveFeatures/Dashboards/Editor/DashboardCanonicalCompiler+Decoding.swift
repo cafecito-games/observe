@@ -250,6 +250,7 @@ extension DashboardCanonicalCompiler {
         (draft.target, draft.sparkline) = (widget.target, widget.sparkline)
         draft.colourBy = buildColourThresholds(widget.colourBy, rawWidget: rawWidget)
         draft.threshold = buildThresholdRule(widget.threshold, rawWidget: rawWidget)
+        draft.annotations = buildAnnotations(widget.annotations, rawWidget: rawWidget)
         (draft.of, draft.style, draft.pieStyle, draft.showTotal) = (
             widget.of, widget.style, widget.pieStyle, widget.showTotal
         )
@@ -384,7 +385,6 @@ extension DashboardCanonicalCompiler {
             )
         }
     }
-
     private static func explicitNonEmptyString(
         in object: [String: JSONValue],
         key: String

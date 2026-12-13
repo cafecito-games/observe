@@ -189,6 +189,10 @@ func ParseYAMLUnvalidated(file string, data []byte) (dashboard.Dashboard, error)
 		return dashboard.Dashboard{}, nullTableErrs
 	}
 
+	if invalidAnnotationErrs := findInvalidWidgetAnnotationFields(file, rootMapping); len(invalidAnnotationErrs) > 0 {
+		return dashboard.Dashboard{}, invalidAnnotationErrs
+	}
+
 	var board dashboard.Dashboard
 	structDecoder := yaml.NewDecoder(bytes.NewReader(data))
 	structDecoder.KnownFields(true)
@@ -1052,6 +1056,93 @@ func findNullTableAndLimitFields(file string, rootMapping *yaml.Node) ParseError
 	return errs
 }
 
+func findInvalidWidgetAnnotationFields(file string, rootMapping *yaml.Node) ParseErrors {
+	_, sectionsNode, found := resolveMappingEntry(rootMapping, "sections", make(map[*yaml.Node]bool))
+	if !found || sectionsNode == nil || sectionsNode.Kind != yaml.SequenceNode {
+		return nil
+	}
+
+	var errs ParseErrors
+	for sectionIndex, sectionNode := range sectionsNode.Content {
+		_, rowsNode, hasRows := resolveMappingEntry(resolveYAMLAlias(sectionNode), "rows", make(map[*yaml.Node]bool))
+		if !hasRows || rowsNode == nil || rowsNode.Kind != yaml.SequenceNode {
+			continue
+		}
+		for rowIndex, rowNode := range rowsNode.Content {
+			_, widgetsNode, hasWidgets := resolveMappingEntry(resolveYAMLAlias(rowNode), "widgets", make(map[*yaml.Node]bool))
+			if !hasWidgets || widgetsNode == nil || widgetsNode.Kind != yaml.SequenceNode {
+				continue
+			}
+			for widgetIndex, widgetNode := range widgetsNode.Content {
+				widgetMapping := resolveYAMLAlias(widgetNode)
+				if widgetMapping == nil || widgetMapping.Kind != yaml.MappingNode {
+					continue
+				}
+				annotationsKeyNode, annotationsNode, hasAnnotations := resolveMappingEntry(widgetMapping, "annotations", make(map[*yaml.Node]bool))
+				if !hasAnnotations {
+					continue
+				}
+				if annotationsNode != nil && annotationsNode.Kind == yaml.ScalarNode && annotationsNode.ShortTag() == "!!null" {
+					line, column := annotationNodePosition(annotationsKeyNode, annotationsNode)
+					errs = append(errs, ParseError{
+						File:    file,
+						Line:    line,
+						Column:  column,
+						Message: fmt.Sprintf("sections[%d].rows[%d].widgets[%d].annotations must be a list, not null", sectionIndex, rowIndex, widgetIndex),
+					})
+					continue
+				}
+				if annotationsNode == nil || annotationsNode.Kind != yaml.SequenceNode {
+					continue
+				}
+				for annotationIndex, annotationNode := range annotationsNode.Content {
+					annotationMapping := resolveYAMLAlias(annotationNode)
+					if annotationMapping == nil || annotationMapping.Kind != yaml.MappingNode {
+						continue
+					}
+					keyNode, valueNode, hasKind := resolveMappingEntry(annotationMapping, "kind", make(map[*yaml.Node]bool))
+					if hasKind && valueNode != nil && valueNode.Kind == yaml.ScalarNode && valueNode.ShortTag() == "!!null" {
+						line, column := annotationNodePosition(keyNode, valueNode)
+						errs = append(errs, ParseError{
+							File:    file,
+							Line:    line,
+							Column:  column,
+							Message: `annotation kind must be a string ("deployment" or "incident"), not null`,
+						})
+					}
+					limitKeyNode, limitValueNode, hasLimit := resolveMappingEntry(annotationMapping, "limit", make(map[*yaml.Node]bool))
+					if hasLimit && (limitValueNode == nil || limitValueNode.Kind != yaml.ScalarNode || limitValueNode.ShortTag() != "!!int") {
+						line, column := annotationNodePosition(limitKeyNode, limitValueNode)
+						widgetPath := fmt.Sprintf("sections[%d].rows[%d].widgets[%d].annotations[%d].limit", sectionIndex, rowIndex, widgetIndex, annotationIndex)
+						errs = append(errs, ParseError{
+							File:    file,
+							Line:    line,
+							Column:  column,
+							Message: fmt.Sprintf("%s must be an integer", widgetPath),
+						})
+					}
+				}
+			}
+		}
+	}
+	return errs
+}
+
+func annotationNodePosition(keyNode, valueNode *yaml.Node) (int, int) {
+	line := 1
+	column := 1
+	if keyNode != nil && keyNode.Line > 0 {
+		line = keyNode.Line
+		column = max(keyNode.Column, 1)
+	}
+	if valueNode != nil && valueNode.Line > 0 {
+		line = valueNode.Line
+		if valueNode.Column > 0 {
+			column = valueNode.Column
+		}
+	}
+	return line, column
+}
 func resolveMappingEntry(mapping *yaml.Node, key string, visited map[*yaml.Node]bool) (*yaml.Node, *yaml.Node, bool) {
 	mapping = resolveYAMLAlias(mapping)
 	if mapping == nil || mapping.Kind != yaml.MappingNode || visited[mapping] {

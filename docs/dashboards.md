@@ -549,7 +549,7 @@ than ignored.
 | `meter` | `queryMetrics` (or `queryLogs` / Stage 2 batch) | `query`, `formula`, or inline `metric`/`source`; `of` | Budget/target meter: linear bar (default) or `style: radial` gauge (`of` must be `> 0`) |
 | `alert_status` | `getAlerts` | *(none beyond `type`)* | Firing / pending / ok alert counts |
 | `session_health` | `querySessions` | *(none beyond `type`)* | Crash-free sessions and users by release |
-| `timeseries` | `queryMetrics` (or `queryLogs` / Stage 2 batch) | `query`, `formula`, or inline `metric`/`source` | Multi-series line chart with optional `compare` baseline overlay and `threshold` |
+| `timeseries` | `queryMetrics` (or `queryLogs` / Stage 2 batch) | `query`, `formula`, or inline `metric`/`source` | Multi-series line chart with optional `compare` baseline overlay, `threshold`, and `annotations` (up to 4 log-backed deployment/incident overlays) |
 | `quantile_band` | `queryMetrics` | metric `query` or inline `metric` | Shaded percentile band (`aggs`, default `[p50, p90, p99]`) |
 | `stacked_area` | `queryMetrics` (or `queryLogs` / Stage 2 batch) | `query`, `formula`, or inline `metric`/`source`; additive `agg` for metrics | Only `sum`, `count`, `rate` allowed; optional `stack_mode: percent` for 100% shares |
 | `log_volume` | `queryLogs` | *(none beyond `type`)* | Stacked log counts by severity level |
@@ -644,7 +644,8 @@ accept `project` and `range` (inheriting the board's `project` and `range` when 
    - **Required:** one of `query`, `formula`, or inline `metric`/`source`.
    - **Accepted:** `title`, `span`, `project`, `range`, `where`, `group_by`, `top`, `agg`, `step`,
      `unit`, `compare` (`previous_window` or a positive Go duration offset such as `1h`, `24h`,
-     `168h`), `threshold`, plus `levels`/`q` when using inline `source: logs`.
+     `168h`), `threshold`, `annotations` (up to 4 bounded event overlays sourced from declared
+     `source: logs` named queries), plus `levels`/`q` when using inline `source: logs`.
    - **Historical baseline overlays (`compare`):** fetches a shifted comparison window
      (`[from - offset, to - offset]`) with identical filters and `step`, pairs each current series
      with its historical counterpart by canonical label set, shifts baseline timestamps by `+offset`
@@ -652,9 +653,30 @@ accept `project` and `range` (inheriting the board's `project` and `range` when 
      windows (`previous_window`), preserves baseline gaps without bridging, retains original
      historical timestamps in tooltips and VoiceOver descriptors, and degrades gracefully to current
      lines with a warning when baseline data fails or is unavailable.
+   - **Event annotations (`annotations`):** overlay vertical `deployment` and `incident` markers
+     onto the widget's time axis using existing `GET /v1/logs` queries without adding new server
+     endpoints. Each `WidgetAnnotation` entry accepts:
+     - `query` *(required)*: name of a declared `source: logs` named query in `queries` (formulas,
+       metric queries, undeclared names, and duplicate `query` references within the same widget
+       are rejected fail-closed).
+     - `kind` *(required)*: `deployment` or `incident` (controls marker icon, colour accent, line
+       dash style, and VoiceOver label).
+     - `label` *(optional)*: custom legend/status label (defaults to `Deployments` or `Incidents`;
+       blank values and control/BiDi characters are rejected).
+     - `label_field` *(optional)*: log field used for each marker's text — one of `body`,
+       `release`, `service`, `environment`, `server_id`, or `attr.<key>`. When omitted, deployments
+       fall back through `release` → `attr.version` → `attr.release` → `attr.title` → `body` and
+       incidents fall back through `attr.title` → `attr.incident_id` → `attr.summary` → `body`.
+     - `limit` *(optional)*: maximum log events fetched per refresh (`0` or omitted defaults to
+       `50`; maximum `200`).
+   - **Recommended structured log event fields:** emit deployment logs with `release`,
+     `attr.event_type=deployment`, and optional `attr.version`; emit incident logs with
+     `level=error`, `attr.event_type=incident`, `attr.incident_id`, and `attr.title`.
    - **Rejected:** invalid, zero, negative, whitespace-padded, or non-Go-unit durations (such as
-     `7d` or `1w`) in `compare`; explicit duration offsets on `stat`; or `compare` on any widget
-     type other than `stat` and `timeseries`.
+     `7d` or `1w`) in `compare`; explicit duration offsets on `stat`; `compare` on any widget type
+     other than `stat` and `timeseries`; `annotations` on any non-`timeseries` widget, more than
+     `4` annotation sources per widget, missing/unknown `kind`, non-log or duplicate `query`,
+     invalid `label_field`, blank/control-character `label`, or `limit` outside `0..200`.
    - **Historical overlay example:**
 
      ```yaml
@@ -671,6 +693,53 @@ accept `project` and `range` (inheriting the board's `project` and `range` when 
        group_by: [service]
        unit: req/s
        compare: 168h
+     ```
+   - **Annotated time series example:**
+
+     ```yaml
+     version: 1
+     dashboard: api-latency-annotated
+     title: API Latency with Deployments and Incidents
+     project: prod
+     queries:
+       latency_p99:
+         source: metrics
+         metric: http.server.duration
+         agg: p99
+       deployments:
+         source: logs
+         where:
+           event_type: deployment
+       incidents:
+         source: logs
+         levels: [error]
+         where:
+           event_type: incident
+     sections:
+       - id: latency
+         title: Latency
+         rows:
+           - height: medium
+             widgets:
+               - type: timeseries
+                 title: API p99 Latency
+                 query: latency_p99
+                 unit: ms
+                 threshold:
+                   op: ">"
+                   value: 250
+                   label: SLO
+                 annotations:
+                   - query: deployments
+                     kind: deployment
+                     label: Deployments
+                     label_field: release
+                     limit: 50
+                   - query: incidents
+                     kind: incident
+                     label: Incidents
+                     label_field: attr.title
+                     limit: 50
      ```
 6. **`quantile_band`** — *Source: `queryMetrics`*
    - **Required:** a metric `query` or inline `metric`.

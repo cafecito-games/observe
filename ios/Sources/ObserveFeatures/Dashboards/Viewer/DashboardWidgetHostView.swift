@@ -209,6 +209,7 @@ internal struct DashboardWidgetHostView: View {
             plan: store.plan,
             widgetPlan: store.plan?.widgetPlan(at: slot.position),
             data: data,
+            annotationResults: store.widgetState(at: slot.position)?.executionState?.annotationResults ?? [],
             isRefreshing: presentation.isRefreshing,
             baselineError: presentation.baselineError,
             lastSucceededAt: presentation.lastSucceededAt,

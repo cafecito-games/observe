@@ -241,19 +241,13 @@ extension DashboardCanonicalCompiler {
             )
             object["threshold"] = .object(threshold.rawObject)
         }
+        if !widget.annotations.isEmpty {
+            object["annotations"] = .array(try compileValidatedAnnotations(widget))
+        } else {
+            object.removeValue(forKey: "annotations")
+        }
         if !widget.bindings.isEmpty {
-            var compiledBindings: [JSONValue] = []
-            compiledBindings.reserveCapacity(widget.bindings.count)
-            for (index, binding) in widget.bindings.enumerated() {
-                let bindingObject = binding.synchronizedRawObject()
-                try DashboardEditValidation.validateFiniteNumbers(
-                    in: .object(bindingObject),
-                    entity: .widget(id: widget.id, rawType: widget.rawType, field: "bindings[\(index)]"),
-                    path: "bindings[\(index)]"
-                )
-                compiledBindings.append(.object(bindingObject))
-            }
-            object["bindings"] = .array(compiledBindings)
+            object["bindings"] = .array(try compileValidatedDiagramBindings(widget))
         }
         if !widget.stateMap.isEmpty {
             object["state_map"] = .array(try compileValidatedStateMap(widget))
@@ -270,6 +264,46 @@ extension DashboardCanonicalCompiler {
             )
             object["sort"] = .object(compiled)
         }
+    }
+
+    private static func compileValidatedDiagramBindings(_ widget: DashboardWidgetDraft) throws -> [JSONValue] {
+        var compiledBindings: [JSONValue] = []
+        compiledBindings.reserveCapacity(widget.bindings.count)
+        for (index, binding) in widget.bindings.enumerated() {
+            let bindingObject = binding.synchronizedRawObject()
+            try DashboardEditValidation.validateFiniteNumbers(
+                in: .object(bindingObject),
+                entity: .widget(id: widget.id, rawType: widget.rawType, field: "bindings[\(index)]"),
+                path: "bindings[\(index)]"
+            )
+            compiledBindings.append(.object(bindingObject))
+        }
+        return compiledBindings
+    }
+
+    private static func compileValidatedAnnotations(_ widget: DashboardWidgetDraft) throws -> [JSONValue] {
+        var compiledAnnotations: [JSONValue] = []
+        compiledAnnotations.reserveCapacity(widget.annotations.count)
+        for (index, annotation) in widget.annotations.enumerated() {
+            if let limit = annotation.limit, !(0...DashboardWidgetAnnotation.maxLimit).contains(limit) {
+                throw DashboardEditError.invalidFieldValue(
+                    entity: .widget(
+                        id: widget.id,
+                        rawType: widget.rawType,
+                        field: "annotations[\(index)].limit"
+                    ),
+                    reason:
+                        "must be between 0 and \(DashboardWidgetAnnotation.maxLimit) (got \(limit))."
+                )
+            }
+            try DashboardEditValidation.validateFiniteNumbers(
+                in: .object(annotation.rawObject),
+                entity: .widget(id: widget.id, rawType: widget.rawType, field: "annotations[\(index)]"),
+                path: "annotations[\(index)]"
+            )
+            compiledAnnotations.append(.object(annotation.rawObject))
+        }
+        return compiledAnnotations
     }
 
     private static func compileValidatedTableColumns(_ widget: DashboardWidgetDraft) throws -> [JSONValue] {

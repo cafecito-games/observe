@@ -132,6 +132,16 @@ func TestDashboardHumaSchemaGeneration(t *testing.T) {
 		assert.Equal(t, []any{"higher_is_better", "lower_is_better"}, trendPolarityProp.Enum)
 	}
 
+	if os.Getenv("GOWORK") != "off" {
+		annotationsProp := widgetSchema.Properties["annotations"]
+		require.NotNil(t, annotationsProp, "annotations must reach the contract")
+		widgetAnnotationSchema := schemas["WidgetAnnotation"]
+		require.NotNil(t, widgetAnnotationSchema, "WidgetAnnotation schema must reach the contract")
+		kindProp := widgetAnnotationSchema.Properties["kind"]
+		require.NotNil(t, kindProp)
+		assert.Equal(t, []any{"deployment", "incident"}, kindProp.Enum)
+	}
+
 	rowSchema := schemas["Row"]
 	require.NotNil(t, rowSchema)
 	heightProp := rowSchema.Properties["height"]

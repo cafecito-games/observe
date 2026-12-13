@@ -223,6 +223,7 @@ public struct DashboardWidget: Sendable, Hashable, Identifiable {
     public let sparkline: Bool
     public let colourBy: DashboardColourThresholds?
     public let threshold: DashboardThresholdRule?
+    public let annotations: [DashboardWidgetAnnotation]
     public let of: Double?
     public let style: DashboardMeterStyle?
     public let pieStyle: DashboardPieStyle?
@@ -294,6 +295,7 @@ public struct DashboardWidget: Sendable, Hashable, Identifiable {
         sparkline: Bool = false,
         colourBy: DashboardColourThresholds? = nil,
         threshold: DashboardThresholdRule? = nil,
+        annotations: [DashboardWidgetAnnotation] = [],
         of: Double? = nil,
         style: DashboardMeterStyle? = nil,
         pieStyle: DashboardPieStyle? = nil,
@@ -339,7 +341,7 @@ public struct DashboardWidget: Sendable, Hashable, Identifiable {
         (self.compareOffset, self.compareDisplay, self.trendPolarity, self.target) = (
             compareOffset, compareDisplay, trendPolarity, target
         )
-        (self.colourBy, self.threshold) = (colourBy, threshold)
+        (self.colourBy, self.threshold, self.annotations) = (colourBy, threshold, annotations)
         (self.of, self.style, self.stateMap) = (of, style, stateMap)
         (self.pieStyle, self.showTotal, self.pieLabels) = (pieStyle, showTotal, pieLabels)
         (self.orientation, self.barMode, self.categoryBy, self.seriesBy) = (orientation, barMode, categoryBy, seriesBy)

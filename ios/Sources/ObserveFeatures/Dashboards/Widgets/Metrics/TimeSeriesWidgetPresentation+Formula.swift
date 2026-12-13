@@ -61,9 +61,102 @@ extension TimeSeriesWidgetPresentationBuilder {
                 unit: chartUnit,
                 timeDomain: timeDomain,
                 config: context.config,
+                annotationContext: context.annotationContext,
                 aggregation: context.config.aggregation,
-                subtitle: subtitle,
-                locale: context.locale
+                subtitle: subtitle
+            )
+        )
+    }
+
+    internal static func buildFromLogs(
+        context: BuildContext,
+        primary: LogPage,
+        previousWindow: LogPage?,
+        bucketStep: TimeInterval?
+    ) -> MetricWidgetOutcome<TimeSeriesWidgetPresentation> {
+        if let truncatedMessage = MetricWidgetDataExtractor.truncatedLogPageMessage(for: primary) {
+            return .dataError(title: "Incomplete log window", message: truncatedMessage)
+        }
+        let step = bucketStep.flatMap { ($0.isFinite && $0 > 0) ? $0 : nil } ?? 60
+        let bucketed = MetricWidgetDataExtractor.bucketedLogSeries(
+            from: primary,
+            groupBy: context.config.groupBy,
+            bucketStep: step
+        )
+        guard !bucketed.isEmpty else {
+            return .empty(title: "No matching logs", subtitle: "No logs matched in this time range.")
+        }
+
+        let builtSeries = bucketed.enumerated().map { index, item in
+            let logInput = LogSeriesInput(
+                index: index, label: item.label, points: item.points,
+                step: step, config: context.config, locale: context.locale
+            )
+            return makeLogSeries(logInput)
+        }
+        let allDates = builtSeries.flatMap { $0.allPoints.map(\.timestamp) }
+        let effectiveWindow = plannedLogWindow(from: context.widgetPlan) ?? context.config.resolvedWindow
+        let timeDomain = effectiveWindow.map { $0.from...$0.to } ?? ObserveChartGeometry.xDomain(dates: allDates)
+        let baseline = buildLogBaseline(
+            context: context, currentSeries: builtSeries, previousWindow: previousWindow,
+            bucketStep: step, timeDomain: timeDomain
+        )
+        let chartUnit =
+            context.config.widgetUnit.map {
+                MetricChartPresentationBuilder.resolveChartUnit(rawUnit: $0, aggregations: [])
+            } ?? .count
+        return finalizeLoaded(
+            FinalizeInput(
+                widget: context.widget, series: builtSeries, baseline: baseline, bucketStep: step, unit: chartUnit,
+                timeDomain: timeDomain, config: context.config, annotationContext: context.annotationContext,
+                aggregation: .count, subtitle: "logs"
+            )
+        )
+    }
+
+    private static func plannedLogWindow(from widgetPlan: DashboardWidgetPlan?) -> DashboardAbsoluteWindow? {
+        guard case .executable(let execution) = widgetPlan?.state,
+            case .log(let logRequest) = execution.primaryRequest
+        else {
+            return nil
+        }
+        return logRequest.window
+    }
+
+    private static func makeLogSeries(_ input: LogSeriesInput) -> ObserveSegmentedChartSeries {
+        let maxGap = input.step * 1.5
+        let sorted = input.points.sorted { $0.key < $1.key }
+        var segments: [ObserveChartLineSegment] = []
+        var active: [ObserveChartPoint] = []
+
+        for (timestamp, count) in sorted {
+            let gapExceeded = MetricWidgetDataExtractor.exceedsGap(
+                current: timestamp,
+                previous: active.last?.timestamp,
+                maxGap: maxGap
+            )
+            if gapExceeded {
+                segments.append(ObserveChartLineSegment(id: "\(input.label)-seg-\(segments.count)", points: active))
+                active.removeAll(keepingCapacity: true)
+            }
+            active.append(ObserveChartPoint(timestamp: timestamp, value: count))
+        }
+        if !active.isEmpty {
+            segments.append(ObserveChartLineSegment(id: "\(input.label)-seg-\(segments.count)", points: active))
+        }
+
+        let total = input.points.values.reduce(0, +)
+        return ObserveSegmentedChartSeries(
+            id: input.label,
+            name: input.label,
+            segments: segments,
+            color: ObserveColors.chartSeries(at: input.index),
+            strokePattern: ObserveChartStrokePattern.pattern(at: input.index),
+            summaryValue: total,
+            formattedSummaryValue: MetricWidgetDataExtractor.formatMetricValue(
+                total,
+                unit: input.config.widgetUnit,
+                locale: input.locale
             )
         )
     }

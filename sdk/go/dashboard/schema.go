@@ -51,6 +51,15 @@ const (
 
 	// DefaultTableRowLimit caps rendered rows in a table widget when limit is omitted (0).
 	DefaultTableRowLimit = 50
+
+	// MaxAnnotationsPerWidget caps event annotation sources attached to one timeseries widget.
+	MaxAnnotationsPerWidget = 4
+
+	// DefaultAnnotationLimit is the default maximum log events fetched per annotation query.
+	DefaultAnnotationLimit = 50
+
+	// MaxAnnotationLimit is the hard upper bound for WidgetAnnotation.Limit.
+	MaxAnnotationLimit = 200
 )
 
 var (
@@ -687,6 +696,44 @@ func rejectNullStateMappingJSONFields(data []byte) error {
 	return nil
 }
 
+// AnnotationKind enumerates supported event marker categories on timeseries widgets.
+type AnnotationKind string
+
+// Supported event marker categories for timeseries annotations.
+const (
+	AnnotationKindDeployment AnnotationKind = "deployment"
+	AnnotationKindIncident   AnnotationKind = "incident"
+)
+
+// IsValidAnnotationKind reports whether kind is a supported timeseries annotation kind.
+func IsValidAnnotationKind(kind AnnotationKind) bool {
+	return kind == AnnotationKindDeployment || kind == AnnotationKindIncident
+}
+
+// UnmarshalText decodes an explicitly present annotation kind scalar while rejecting
+// an empty string so kind: "" is never silently treated as omitted.
+func (k *AnnotationKind) UnmarshalText(text []byte) error {
+	if len(text) == 0 {
+		return fmt.Errorf("annotation kind must not be empty (must be %q or %q)", AnnotationKindDeployment, AnnotationKindIncident)
+	}
+	*k = AnnotationKind(text)
+	return nil
+}
+
+// UnmarshalJSON decodes an explicitly present annotation kind JSON value while
+// rejecting null and empty strings so kind: null or "" is never silently treated as omitted.
+func (k *AnnotationKind) UnmarshalJSON(data []byte) error {
+	trimmed := bytes.TrimSpace(data)
+	if bytes.Equal(trimmed, []byte("null")) {
+		return fmt.Errorf("annotation kind must be a string (%q or %q), not null", AnnotationKindDeployment, AnnotationKindIncident)
+	}
+	var raw string
+	if err := json.Unmarshal(trimmed, &raw); err != nil {
+		return err
+	}
+	return k.UnmarshalText([]byte(raw))
+}
+
 // VariableSource enumerates dynamic discovery sources for template variables.
 type VariableSource string
 
@@ -1144,6 +1191,83 @@ func (s TableSort) EffectiveDirection() TableSortDirection {
 	return s.Direction
 }
 
+// WidgetAnnotation overlays deployment or incident event markers from a named
+// log query onto a timeseries widget's time axis.
+type WidgetAnnotation struct {
+	Query      string         `yaml:"query" json:"query" minLength:"1" doc:"Name of a declared log query in dashboard queries (must have source: logs)."`
+	Kind       AnnotationKind `yaml:"kind" json:"kind" enum:"deployment,incident" doc:"Event category controlling marker icon, colour accent, and accessibility label."`
+	Label      string         `yaml:"label,omitempty" json:"label,omitempty" doc:"Optional category label shown in legend/status chrome (defaults to Deployments or Incidents)."`
+	LabelField string         `yaml:"label_field,omitempty" json:"label_field,omitempty" doc:"Optional log field for each marker's text: body, release, service, environment, server_id, or attr.<key>."`
+	Limit      int            `yaml:"limit,omitempty" json:"limit,omitempty" minimum:"0" maximum:"200" doc:"Maximum log events fetched per refresh for this annotation source (0 or omitted defaults to 50; maximum 200)."`
+}
+
+// EffectiveLimit returns the bounded event fetch limit, defaulting to DefaultAnnotationLimit.
+func (a WidgetAnnotation) EffectiveLimit() int {
+	if a.Limit <= 0 {
+		return DefaultAnnotationLimit
+	}
+	return a.Limit
+}
+
+// UnmarshalJSON decodes a WidgetAnnotation from JSON, preserving strict
+// unknown-field rejection and rejecting explicit null values on annotation fields.
+func (a *WidgetAnnotation) UnmarshalJSON(data []byte) error {
+	trimmed := bytes.TrimSpace(data)
+	if bytes.Equal(trimmed, []byte("null")) {
+		return errors.New("annotation must be an object, not null")
+	}
+	if err := rejectInvalidWidgetAnnotationJSONFields(trimmed); err != nil {
+		return err
+	}
+	type widgetAnnotationAlias WidgetAnnotation
+	var decoded widgetAnnotationAlias
+	decoder := json.NewDecoder(bytes.NewReader(trimmed))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&decoded); err != nil {
+		return err
+	}
+	*a = WidgetAnnotation(decoded)
+	return nil
+}
+
+func rejectInvalidWidgetAnnotationJSONFields(data []byte) error {
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	token, err := decoder.Token()
+	if err != nil {
+		return err
+	}
+	if delim, ok := token.(json.Delim); !ok || delim != '{' {
+		return nil
+	}
+	for decoder.More() {
+		keyToken, keyErr := decoder.Token()
+		if keyErr != nil {
+			return keyErr
+		}
+		key, ok := keyToken.(string)
+		if !ok {
+			return nil
+		}
+		var rawValue json.RawMessage
+		if valErr := decoder.Decode(&rawValue); valErr != nil {
+			return valErr
+		}
+		trimmedValue := bytes.TrimSpace(rawValue)
+		if !bytes.Equal(trimmedValue, []byte("null")) {
+			continue
+		}
+		switch strings.ToLower(key) {
+		case "limit":
+			return errors.New("annotation limit must be an integer, not null")
+		case "kind":
+			return fmt.Errorf("annotation kind must be a string (%q or %q), not null", AnnotationKindDeployment, AnnotationKindIncident)
+		case "query", "label", "label_field":
+			return fmt.Errorf("annotation %s must be a string, not null", strings.ToLower(key))
+		}
+	}
+	return nil
+}
+
 // Widget describes a single visualization or informational tile inside a Row.
 type Widget struct {
 	Type  WidgetType `yaml:"type" json:"type" enum:"stat,meter,alert_status,session_health,timeseries,quantile_band,stacked_area,log_volume,bar,pie,heatmap,status_grid,histogram,box_plot,state_timeline,issue_list,alert_list,log_stream,transactions,service_graph,diagram,table,note" doc:"Widget visualization type."`
@@ -1163,34 +1287,35 @@ type Widget struct {
 
 	HeatmapMode string `yaml:"heatmap_mode,omitempty" json:"heatmap_mode,omitempty" enum:"group,distribution" doc:"Heatmap rows show groups by default, or shared value intervals in distribution mode. Distribution requires a step divisible by 10s."`
 
-	Agg            string            `yaml:"agg,omitempty" json:"agg,omitempty" enum:"avg,sum,min,max,last,count,rate,p50,p90,p95,p99" doc:"Metric aggregation function."`
-	AggOrder       AggOrder          `yaml:"agg_order,omitempty" json:"agg_order,omitempty" enum:"before,after" doc:"For a stat or meter widget with a formula, whether agg runs on each operand before the formula (default) or on the formula result after it."`
-	Aggs           []string          `yaml:"aggs,omitempty" json:"aggs,omitempty" doc:"Multiple quantile aggregations for quantile_band widgets (defaults to p50, p90, p99)."`
-	Step           string            `yaml:"step,omitempty" json:"step,omitempty" example:"1m" doc:"Bucket aggregation step as a positive duration string."`
-	Unit           string            `yaml:"unit,omitempty" json:"unit,omitempty" doc:"Display unit label (e.g. ms, %, req/s)."`
-	StackMode      StackMode         `yaml:"stack_mode,omitempty" json:"stack_mode,omitempty" enum:"absolute,percent" doc:"Stacking mode for stacked_area widgets: absolute (default) or percent (100% normalized shares)."`
-	HistogramMode  HistogramMode     `yaml:"histogram_mode,omitempty" json:"histogram_mode,omitempty" enum:"bars,cdf" doc:"Display mode for histogram widgets: frequency bars (bars, default) or cumulative distribution curve (cdf)."`
-	Compare        CompareMode       `yaml:"compare,omitempty" json:"compare,omitempty" example:"previous_window" doc:"Historical comparison period: previous_window for stat or timeseries, or a positive Go duration offset (e.g. 1h, 24h, 168h) for timeseries."`
-	CompareOffset  string            `yaml:"compare_offset,omitempty" json:"compare_offset,omitempty" example:"24h" doc:"Positive Go duration historical offset for stat comparison (mutually exclusive with compare)."`
-	CompareDisplay CompareDisplay    `yaml:"compare_display,omitempty" json:"compare_display,omitempty" enum:"both,absolute,relative" doc:"Change display format for stat comparisons: both (default), absolute, or relative."`
-	TrendPolarity  TrendPolarity     `yaml:"trend_polarity,omitempty" json:"trend_polarity,omitempty" enum:"higher_is_better,lower_is_better" doc:"Whether an increase or decrease is favorable for stat comparisons (omitted is neutral; independent of colour_by severity)."`
-	Target         *float64          `yaml:"target,omitempty" json:"target,omitempty" doc:"Optional positive finite goal value for stat target progress display."`
-	Sparkline      bool              `yaml:"sparkline,omitempty" json:"sparkline,omitempty" doc:"Whether to render a trend sparkline inside a stat widget."`
-	ColourBy       *ColourThresholds `yaml:"colour_by,omitempty" json:"colour_by,omitempty" doc:"Threshold colouring rules for stat, meter, and bar widgets."`
-	Threshold      *ThresholdRule    `yaml:"threshold,omitempty" json:"threshold,omitempty" doc:"Optional horizontal reference threshold line on charts."`
-	Of             *float64          `yaml:"of,omitempty" json:"of,omitempty" doc:"Budget or target denominator for meter widgets (must be positive)."`
-	Style          MeterStyle        `yaml:"style,omitempty" json:"style,omitempty" enum:"linear,radial" doc:"Visual presentation style for meter widgets (linear by default, or radial)."`
-	Orientation    BarOrientation    `yaml:"orientation,omitempty" json:"orientation,omitempty" enum:"horizontal,vertical" doc:"Bar direction for bar widgets: horizontal (default) or vertical."`
-	BarMode        BarMode           `yaml:"bar_mode,omitempty" json:"bar_mode,omitempty" enum:"ranked,grouped,stacked,stacked_percent" doc:"Layout mode for bar widgets: ranked (default), grouped, stacked, or stacked_percent."`
-	CategoryBy     string            `yaml:"category_by,omitempty" json:"category_by,omitempty" doc:"Dimension key defining categories along the category axis for grouped, stacked, or stacked_percent bar widgets."`
-	SeriesBy       string            `yaml:"series_by,omitempty" json:"series_by,omitempty" doc:"Dimension key defining series (legend entries and grouped bars or stack segments) for grouped, stacked, or stacked_percent bar widgets."`
-	PieStyle       PieStyle          `yaml:"pie_style,omitempty" json:"pie_style,omitempty" enum:"pie,donut" doc:"Pie chart variant: solid pie (default) or hollow donut ring."`
-	ShowTotal      bool              `yaml:"show_total,omitempty" json:"show_total,omitempty" doc:"Whether a donut pie widget displays the window total in the center cutout (requires pie_style: donut; defaults to false)."`
-	PieLabels      PieLabels         `yaml:"pie_labels,omitempty" json:"pie_labels,omitempty" enum:"percent,value,both,none" doc:"Slice label display mode for pie widgets (percent by default, value, both, or none)."`
-	StateMap       []StateMapping    `yaml:"state_map,omitempty" json:"state_map,omitempty" doc:"Disjoint exact-value or half-open [min, max) state mappings for state_timeline widgets."`
-	Freshness      string            `yaml:"freshness,omitempty" json:"freshness,omitempty" example:"5m" doc:"Maximum sample age for a status_grid group to be evaluated as fresh (positive duration >= 10s and <= effective range; defaults to 5m). Older or missing samples classify as unknown."`
-	StatusSort     StatusGridSort    `yaml:"status_sort,omitempty" json:"status_sort,omitempty" enum:"name,severity" doc:"Tile ordering for status_grid widgets: name (stable alphabetical default) or severity (failed, degraded, unknown, healthy)."`
-	TileValues     bool              `yaml:"tile_values,omitempty" json:"tile_values,omitempty" doc:"Whether each status_grid tile displays the formatted latest sample value alongside status text and icon (defaults to false)."`
+	Agg            string             `yaml:"agg,omitempty" json:"agg,omitempty" enum:"avg,sum,min,max,last,count,rate,p50,p90,p95,p99" doc:"Metric aggregation function."`
+	AggOrder       AggOrder           `yaml:"agg_order,omitempty" json:"agg_order,omitempty" enum:"before,after" doc:"For a stat or meter widget with a formula, whether agg runs on each operand before the formula (default) or on the formula result after it."`
+	Aggs           []string           `yaml:"aggs,omitempty" json:"aggs,omitempty" doc:"Multiple quantile aggregations for quantile_band widgets (defaults to p50, p90, p99)."`
+	Step           string             `yaml:"step,omitempty" json:"step,omitempty" example:"1m" doc:"Bucket aggregation step as a positive duration string."`
+	Unit           string             `yaml:"unit,omitempty" json:"unit,omitempty" doc:"Display unit label (e.g. ms, %, req/s)."`
+	StackMode      StackMode          `yaml:"stack_mode,omitempty" json:"stack_mode,omitempty" enum:"absolute,percent" doc:"Stacking mode for stacked_area widgets: absolute (default) or percent (100% normalized shares)."`
+	HistogramMode  HistogramMode      `yaml:"histogram_mode,omitempty" json:"histogram_mode,omitempty" enum:"bars,cdf" doc:"Display mode for histogram widgets: frequency bars (bars, default) or cumulative distribution curve (cdf)."`
+	Compare        CompareMode        `yaml:"compare,omitempty" json:"compare,omitempty" example:"previous_window" doc:"Historical comparison period: previous_window for stat or timeseries, or a positive Go duration offset (e.g. 1h, 24h, 168h) for timeseries."`
+	CompareOffset  string             `yaml:"compare_offset,omitempty" json:"compare_offset,omitempty" example:"24h" doc:"Positive Go duration historical offset for stat comparison (mutually exclusive with compare)."`
+	CompareDisplay CompareDisplay     `yaml:"compare_display,omitempty" json:"compare_display,omitempty" enum:"both,absolute,relative" doc:"Change display format for stat comparisons: both (default), absolute, or relative."`
+	TrendPolarity  TrendPolarity      `yaml:"trend_polarity,omitempty" json:"trend_polarity,omitempty" enum:"higher_is_better,lower_is_better" doc:"Whether an increase or decrease is favorable for stat comparisons (omitted is neutral; independent of colour_by severity)."`
+	Target         *float64           `yaml:"target,omitempty" json:"target,omitempty" doc:"Optional positive finite goal value for stat target progress display."`
+	Sparkline      bool               `yaml:"sparkline,omitempty" json:"sparkline,omitempty" doc:"Whether to render a trend sparkline inside a stat widget."`
+	ColourBy       *ColourThresholds  `yaml:"colour_by,omitempty" json:"colour_by,omitempty" doc:"Threshold colouring rules for stat, meter, and bar widgets."`
+	Threshold      *ThresholdRule     `yaml:"threshold,omitempty" json:"threshold,omitempty" doc:"Optional horizontal reference threshold line on charts."`
+	Annotations    []WidgetAnnotation `yaml:"annotations,omitempty" json:"annotations,omitempty" doc:"Optional bounded event annotation overlays sourced from named log queries on timeseries widgets."`
+	Of             *float64           `yaml:"of,omitempty" json:"of,omitempty" doc:"Budget or target denominator for meter widgets (must be positive)."`
+	Style          MeterStyle         `yaml:"style,omitempty" json:"style,omitempty" enum:"linear,radial" doc:"Visual presentation style for meter widgets (linear by default, or radial)."`
+	Orientation    BarOrientation     `yaml:"orientation,omitempty" json:"orientation,omitempty" enum:"horizontal,vertical" doc:"Bar direction for bar widgets: horizontal (default) or vertical."`
+	BarMode        BarMode            `yaml:"bar_mode,omitempty" json:"bar_mode,omitempty" enum:"ranked,grouped,stacked,stacked_percent" doc:"Layout mode for bar widgets: ranked (default), grouped, stacked, or stacked_percent."`
+	CategoryBy     string             `yaml:"category_by,omitempty" json:"category_by,omitempty" doc:"Dimension key defining categories along the category axis for grouped, stacked, or stacked_percent bar widgets."`
+	SeriesBy       string             `yaml:"series_by,omitempty" json:"series_by,omitempty" doc:"Dimension key defining series (legend entries and grouped bars or stack segments) for grouped, stacked, or stacked_percent bar widgets."`
+	PieStyle       PieStyle           `yaml:"pie_style,omitempty" json:"pie_style,omitempty" enum:"pie,donut" doc:"Pie chart variant: solid pie (default) or hollow donut ring."`
+	ShowTotal      bool               `yaml:"show_total,omitempty" json:"show_total,omitempty" doc:"Whether a donut pie widget displays the window total in the center cutout (requires pie_style: donut; defaults to false)."`
+	PieLabels      PieLabels          `yaml:"pie_labels,omitempty" json:"pie_labels,omitempty" enum:"percent,value,both,none" doc:"Slice label display mode for pie widgets (percent by default, value, both, or none)."`
+	StateMap       []StateMapping     `yaml:"state_map,omitempty" json:"state_map,omitempty" doc:"Disjoint exact-value or half-open [min, max) state mappings for state_timeline widgets."`
+	Freshness      string             `yaml:"freshness,omitempty" json:"freshness,omitempty" example:"5m" doc:"Maximum sample age for a status_grid group to be evaluated as fresh (positive duration >= 10s and <= effective range; defaults to 5m). Older or missing samples classify as unknown."`
+	StatusSort     StatusGridSort     `yaml:"status_sort,omitempty" json:"status_sort,omitempty" enum:"name,severity" doc:"Tile ordering for status_grid widgets: name (stable alphabetical default) or severity (failed, degraded, unknown, healthy)."`
+	TileValues     bool               `yaml:"tile_values,omitempty" json:"tile_values,omitempty" doc:"Whether each status_grid tile displays the formatted latest sample value alongside status text and icon (defaults to false)."`
 
 	RuleSet string   `yaml:"ruleset,omitempty" json:"ruleset,omitempty" doc:"Optional alert rule set filter for alert_status and alert_list widgets."`
 	States  []string `yaml:"states,omitempty" json:"states,omitempty" doc:"Alert states to include in alert_list widgets (firing, pending, ok)."`
@@ -1265,6 +1390,8 @@ func rejectInvalidWidgetJSONFields(data []byte) error {
 		isNull := bytes.Equal(trimmedValue, []byte("null"))
 		if isNull {
 			switch {
+			case strings.EqualFold(key, "annotations"):
+				return errors.New("annotations must be an array, not null")
 			case strings.EqualFold(key, "show_total"):
 				return errors.New("show_total must be a boolean, not null")
 			case strings.EqualFold(key, "tile_values"):

@@ -35,6 +35,7 @@ extension DashboardDecoder {
         let sparkline: Bool
         let colourBy: DashboardColourThresholds?
         let threshold: DashboardThresholdRule?
+        let annotations: [DashboardWidgetAnnotation]
         let of: Double?
         let style: DashboardMeterStyle?
         let pieStyle: DashboardPieStyle?
@@ -147,6 +148,7 @@ extension DashboardDecoder {
             ),
             colourBy: try decodeColourThresholds(in: object, path: joinPath(path, "colour_by")),
             threshold: try decodeThresholdRule(in: object, path: joinPath(path, "threshold")),
+            annotations: try decodeWidgetAnnotations(in: object, path: joinPath(path, "annotations")),
             of: denominator,
             style: try optionalStrictEnum(in: object, key: "style", path: joinPath(path, "style")),
             pieStyle: try optionalStrictEnum(in: object, key: "pie_style", path: joinPath(path, "pie_style")),

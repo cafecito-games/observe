@@ -24,6 +24,7 @@ extension DashboardWidgetDescriptorMatrix {
             widget, descriptor: descriptor, draft: draft, referenceIndex: referenceIndex, into: &diagnostics
         )
         validateWidgetNumericAndDurationFields(widget, into: &diagnostics)
+        validateWidgetAnnotations(widget, in: draft, into: &diagnostics)
         validateWidgetVariableRefs(widget, draft: draft, into: &diagnostics)
         return diagnostics
     }

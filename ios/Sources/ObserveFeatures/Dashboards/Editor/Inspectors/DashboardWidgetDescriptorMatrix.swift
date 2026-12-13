@@ -34,6 +34,7 @@ public enum DashboardWidgetField: String, Sendable, Hashable, CaseIterable {
     case sparkline
     case colourBy = "colour_by"
     case threshold
+    case annotations
     case of
     case style
     case pieStyle = "pie_style"
@@ -78,7 +79,7 @@ public enum DashboardWidgetField: String, Sendable, Hashable, CaseIterable {
         .compare: "Compare", .compareOffset: "Comparison Offset",
         .compareDisplay: "Change Display", .trendPolarity: "Favorable Direction",
         .target: "Goal Target", .sparkline: "Sparkline", .colourBy: "Colour Thresholds",
-        .threshold: "Chart Threshold", .of: "Budget / Target (of)", .style: "Style",
+        .threshold: "Chart Threshold", .annotations: "Annotations", .of: "Budget / Target (of)", .style: "Style",
         .pieStyle: "Pie Style", .showTotal: "Show Center Total", .pieLabels: "Slice Labels",
         .orientation: "Orientation", .barMode: "Bar Mode",
         .categoryBy: "Category Key", .seriesBy: "Series Key",

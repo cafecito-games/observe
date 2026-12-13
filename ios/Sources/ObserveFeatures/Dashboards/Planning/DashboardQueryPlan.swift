@@ -123,6 +123,40 @@ public enum DashboardPlanningError: Error, LocalizedError, Sendable, Hashable {
     }
 }
 
+/// Compiled annotation log query attached to a `timeseries` widget execution.
+public struct DashboardAnnotationExecution: Sendable, Hashable {
+    public let queryName: String
+    public let kind: DashboardAnnotationKind
+    public let label: String?
+    public let labelField: String?
+    public let request: CanonicalLogRequest
+
+    /// Display category label for legend and unavailable status pills.
+    public var displayCategoryLabel: String {
+        if let label {
+            let trimmed = label.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty {
+                return trimmed
+            }
+        }
+        return kind.defaultCategoryLabel
+    }
+
+    public init(
+        queryName: String,
+        kind: DashboardAnnotationKind,
+        label: String? = nil,
+        labelField: String? = nil,
+        request: CanonicalLogRequest
+    ) {
+        self.queryName = queryName
+        self.kind = kind
+        self.label = label
+        self.labelField = labelField
+        self.request = request
+    }
+}
+
 /// Execution dependencies and local projection parameters for an executable widget.
 public struct DashboardWidgetExecution: Sendable, Hashable {
     /// Primary canonical request key that feeds this widget.
@@ -145,6 +179,8 @@ public struct DashboardWidgetExecution: Sendable, Hashable {
     public let diagramBindings: [DashboardDiagramBindingExecution]
     /// Multi-column table execution plan for `table` widgets.
     public let tablePlan: DashboardTableExecutionPlan?
+    /// Optional bounded event annotation overlays attached to `timeseries` widgets.
+    public let annotations: [DashboardAnnotationExecution]
 
     /// Effective local sort order for `issue_list` widgets, if applicable.
     public var issueOrderBy: DashboardIssueOrderBy? {
@@ -171,10 +207,17 @@ public struct DashboardWidgetExecution: Sendable, Hashable {
             }
             return ordered
         }
+        var keys: [DashboardRequestKey] = [primaryRequest]
         if let previousWindowRequest, previousWindowRequest != primaryRequest {
-            return [primaryRequest, previousWindowRequest]
+            keys.append(previousWindowRequest)
         }
-        return [primaryRequest]
+        for annotation in annotations {
+            let key = DashboardRequestKey.log(annotation.request)
+            if !keys.contains(key) {
+                keys.append(key)
+            }
+        }
+        return keys
     }
 
     public init(
@@ -187,7 +230,8 @@ public struct DashboardWidgetExecution: Sendable, Hashable {
         logBucketStep: TimeInterval? = nil,
         formulaTarget: DashboardFormulaTarget? = nil,
         diagramBindings: [DashboardDiagramBindingExecution] = [],
-        tablePlan: DashboardTableExecutionPlan? = nil
+        tablePlan: DashboardTableExecutionPlan? = nil,
+        annotations: [DashboardAnnotationExecution] = []
     ) {
         self.primaryRequest = primaryRequest
         self.previousWindowRequest = previousWindowRequest
@@ -199,6 +243,7 @@ public struct DashboardWidgetExecution: Sendable, Hashable {
         self.formulaTarget = formulaTarget
         self.diagramBindings = diagramBindings
         self.tablePlan = tablePlan
+        self.annotations = annotations
     }
 }
 

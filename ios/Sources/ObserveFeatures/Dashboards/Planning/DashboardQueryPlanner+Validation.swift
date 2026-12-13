@@ -47,6 +47,7 @@ extension DashboardQueryPlanner {
         if let threshold = widget.threshold, !threshold.value.isFinite {
             throw .invalidNumericField(field: "threshold.value", reason: "threshold value must be a finite number")
         }
+        try validateAnnotationOptionShape(widget, widgetType: widgetType)
         _ = try validateGroupBy(widget.groupBy)
     }
 

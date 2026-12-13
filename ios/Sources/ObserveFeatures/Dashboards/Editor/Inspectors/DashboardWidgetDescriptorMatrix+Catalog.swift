@@ -73,7 +73,7 @@ extension DashboardWidgetDescriptorMatrix {
             supportsAggregationOrder: false,
             scopeFields: metricScope,
             staticAndOperationalFields: [],
-            visualizationFields: [.unit, .compare, .threshold],
+            visualizationFields: [.unit, .compare, .threshold, .annotations],
             requiredFields: [],
             supportsLogBucketStep: true
         )
