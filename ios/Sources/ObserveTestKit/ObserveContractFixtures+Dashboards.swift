@@ -21,6 +21,8 @@ extension ObserveContractFixtures {
         "record_stacked_area_percent",
         "record_unknown_fields",
         "record_unknown_widget",
+        "valid_diagram_state_bound.golden",
+        "valid_diagram_state_static.golden",
     ]
 
     /// Shared Go/iOS `box_plot` contract fixture mappings kept byte-identical to

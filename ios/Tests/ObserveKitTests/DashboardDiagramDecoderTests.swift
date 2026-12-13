@@ -132,4 +132,38 @@ struct DashboardDiagramDecoderTests {
             }
         }
     }
+
+    @Test("Losslessly decodes and re-encodes static and bound state diagram golden fixtures")
+    func decodesAndReencodesStateDiagramGoldenFixtures() throws {
+        for baseName in ["valid_diagram_state_static.golden", "valid_diagram_state_bound.golden"] {
+            let rawData = try ObserveContractFixtures.rawDashboardData(named: baseName)
+            let document = try DashboardDecoder.decodeDocument(from: rawData)
+            let widget = try #require(document.sections.first?.rows.first?.widgets.first)
+            #expect(widget.kind == .known(.diagram))
+            #expect(widget.mermaid?.contains("stateDiagram-v2\n") == true)
+
+            if baseName == "valid_diagram_state_static.golden" {
+                #expect(widget.bindings.isEmpty)
+            } else {
+                #expect(widget.bindings.count == 7)
+                #expect(widget.bindings[0].target == "Matchmaking")
+                #expect(widget.bindings[0].query == "matchmaking_players")
+                #expect(widget.bindings[0].unit == "players")
+                #expect(widget.bindings[0].warnAbove == 100)
+                #expect(widget.bindings[0].criticalAbove == 250)
+                #expect(widget.bindings[1].target == "Lobby->Matchmaking:queue")
+                #expect(widget.bindings[2].target == "Lobby->Matchmaking:retry")
+                #expect(widget.bindings[2].formula == "retry_ratio")
+                #expect(widget.bindings[3].target == "Matchmaking->Playing:matched")
+                #expect(widget.bindings[4].target == "Playing")
+                #expect(widget.bindings[5].target == "InGame")
+                #expect(widget.bindings[6].target == "Playing->Lobby:return")
+            }
+
+            let redecoded = try DashboardDecoder.decodeDocument(from: document.rawJSON)
+            #expect(redecoded == document)
+            let redecodedWidget = try #require(redecoded.sections.first?.rows.first?.widgets.first)
+            #expect(redecodedWidget.mermaid == widget.mermaid)
+        }
+    }
 }

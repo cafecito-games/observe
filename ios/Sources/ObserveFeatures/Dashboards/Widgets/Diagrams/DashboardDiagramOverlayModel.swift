@@ -329,11 +329,27 @@ extension DashboardDiagramOverlayModel {
                 return participant.label.isEmpty ? participant.id : participant.label
             }
         }
-        if let state = document.state {
-            if let node = state.states.first(where: { $0.id == targetID }) {
-                return node.descriptions.first ?? node.id
-            }
+        if let state = document.state, let label = resolveStateDisplayLabel(for: targetID, in: state) {
+            return label
         }
         return targetID
+    }
+
+    private static func resolveStateDisplayLabel(
+        for targetID: String,
+        in state: DashboardMermaidStateModel
+    ) -> String? {
+        if let node = state.states.first(where: { $0.id == targetID }) {
+            let description = node.descriptions.first?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            return description.isEmpty ? node.id : description
+        }
+        if let transition = state.transitions.first(where: { $0.selector == targetID }) {
+            let trimmedLabel = transition.label.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmedLabel.isEmpty {
+                return "\(transition.fromDisplay) to \(transition.toDisplay) (\(trimmedLabel))"
+            }
+            return "\(transition.fromDisplay) to \(transition.toDisplay)"
+        }
+        return nil
     }
 }

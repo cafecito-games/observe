@@ -126,3 +126,132 @@ sections:
 		}
 	})
 }
+
+func TestDiagramStateYAML(t *testing.T) {
+	if os.Getenv("GOWORK") == "off" {
+		t.Skip("requires workspace sdk/go/dashboard")
+	}
+
+	testdataDir := filepath.Join("..", "..", "..", "sdk", "go", "dashboard", "testdata")
+	for _, baseName := range []string{"valid_diagram_state_static", "valid_diagram_state_bound"} {
+		t.Run(baseName, func(t *testing.T) {
+			yamlPath := filepath.Join(testdataDir, baseName+".yaml")
+			goldenPath := filepath.Join(testdataDir, baseName+".golden.json")
+
+			board, err := ParseFile(yamlPath)
+			require.NoError(t, err)
+			assert.Empty(t, board.Lint())
+
+			compiled, err := CompileJSONIndent(board)
+			require.NoError(t, err)
+			golden, err := os.ReadFile(goldenPath)
+			require.NoError(t, err)
+			assert.Equal(t, string(golden), string(compiled))
+
+			projected, err := ProjectJSONToYAML(compiled)
+			require.NoError(t, err)
+			reparsed, err := ParseYAML("projected.yaml", projected)
+			require.NoError(t, err)
+			assert.Equal(t, board, reparsed)
+		})
+	}
+
+	t.Run("docs matchmaking YAML examples parse and project cleanly", func(t *testing.T) {
+		const docsBoundExample = `version: 1
+dashboard: matchmaking-state-live
+title: Player matchmaking live
+project: game-matchmaker
+range: 1h
+queries:
+  matchmaking_players:
+    metric: matchmaker.queue.players
+    agg: last
+  matchmaking_matched_rate:
+    metric: matchmaker.matches.started
+    agg: rate
+sections:
+  - id: lifecycle
+    title: Player matchmaking lifecycle
+    rows:
+      - height: tall
+        widgets:
+          - type: diagram
+            title: Player matchmaking flow
+            mermaid: |
+              stateDiagram-v2
+                [*] --> Lobby
+                Lobby --> Matchmaking: queue
+                Matchmaking --> Playing: matched
+                Playing --> Lobby: return
+                Lobby --> [*]
+            bindings:
+              - target: Matchmaking
+                query: matchmaking_players
+                unit: players
+                warn_above: 100
+              - target: Matchmaking->Playing:matched
+                query: matchmaking_matched_rate
+                unit: matches/s
+`
+		board, err := ParseYAML("docs_state.yaml", []byte(docsBoundExample))
+		require.NoError(t, err)
+		assert.Empty(t, board.Lint())
+	})
+
+	t.Run("rejects ambiguous parallel transition and structural target", func(t *testing.T) {
+		const ambiguousYAML = `version: 1
+dashboard: ambiguous-state
+title: Ambiguous State
+queries:
+  queue_rate:
+    metric: matchmaker.queue.enqueued
+    agg: rate
+sections:
+  - id: overview
+    title: Overview
+    rows:
+      - height: tall
+        widgets:
+          - type: diagram
+            mermaid: |
+              stateDiagram-v2
+                Lobby --> Matchmaking: queue
+                Lobby --> Matchmaking: queue
+            bindings:
+              - target: Lobby->Matchmaking:queue
+                query: queue_rate
+`
+		_, err := ParseYAML("ambiguous.yaml", []byte(ambiguousYAML))
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "bindings[0].target")
+		assert.Contains(t, err.Error(), "ambiguous transitions")
+
+		const structuralYAML = `version: 1
+dashboard: structural-state
+title: Structural State
+queries:
+  players:
+    metric: matchmaker.queue.players
+    agg: last
+sections:
+  - id: overview
+    title: Overview
+    rows:
+      - height: tall
+        widgets:
+          - type: diagram
+            mermaid: |
+              stateDiagram-v2
+                state fork_node <<fork>>
+                [*] --> fork_node
+                fork_node --> Lobby
+            bindings:
+              - target: fork_node
+                query: players
+`
+		_, err = ParseYAML("structural.yaml", []byte(structuralYAML))
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "bindings[0].target")
+		assert.Contains(t, err.Error(), "structural state diagram element")
+	})
+}

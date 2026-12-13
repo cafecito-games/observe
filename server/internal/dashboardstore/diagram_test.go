@@ -63,3 +63,55 @@ func TestDiagramPublicationPreservesPriorRevisionOnFailure(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, int64(1), stored.Revision)
 }
+
+func TestStateDiagramPublicationPreservesPriorRevisionOnFailure(t *testing.T) {
+	if os.Getenv("GOWORK") == "off" {
+		t.Skip("requires workspace dashboard SDK")
+	}
+
+	store := NewStore(newTestMetaDB(t))
+	goldenPath := filepath.Join("..", "..", "..", "sdk", "go", "dashboard", "testdata", "valid_diagram_state_bound.golden.json")
+	validDoc, err := os.ReadFile(goldenPath)
+	require.NoError(t, err)
+
+	dryResult, err := store.PutRaw(t.Context(), "matchmaking-state-live", validDoc, PutOptions{
+		DryRun:    true,
+		UpdatedBy: "admin",
+	})
+	require.NoError(t, err)
+	assert.Equal(t, int64(1), dryResult.Revision)
+
+	storedResult, err := store.PutRaw(t.Context(), "matchmaking-state-live", validDoc, PutOptions{
+		UpdatedBy: "admin",
+	})
+	require.NoError(t, err)
+	assert.Equal(t, int64(1), storedResult.Revision)
+
+	const ambiguousDoc = `{
+		"version": 1,
+		"dashboard": "matchmaking-state-live",
+		"title": "Player matchmaking live",
+		"queries": {"matchmaking_queue_rate": {"metric": "matchmaker.queue.enqueued", "agg": "rate"}},
+		"sections": [{
+			"id": "lifecycle",
+			"title": "Player matchmaking lifecycle",
+			"rows": [{
+				"height": "tall",
+				"widgets": [{
+					"type": "diagram",
+					"mermaid": "stateDiagram-v2\n  Lobby --> Matchmaking: queue\n  Lobby --> Matchmaking: queue\n",
+					"bindings": [{"target": "Lobby->Matchmaking:queue", "query": "matchmaking_queue_rate"}]
+				}]
+			}]
+		}]
+	}`
+	_, err = store.PutRaw(t.Context(), "matchmaking-state-live", []byte(ambiguousDoc), PutOptions{
+		ExpectedRevision: int64Ptr(1),
+		UpdatedBy:        "admin",
+	})
+	require.Error(t, err)
+
+	stored, err := store.Get(t.Context(), "matchmaking-state-live")
+	require.NoError(t, err)
+	assert.Equal(t, int64(1), stored.Revision)
+}

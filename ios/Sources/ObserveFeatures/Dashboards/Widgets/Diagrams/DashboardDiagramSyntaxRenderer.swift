@@ -50,7 +50,8 @@ public struct DashboardDiagramSyntaxRendererRegistry {
     /// Default syntax renderer registry wired into `DashboardDiagramWidgetView`.
     public static let `default` = DashboardDiagramSyntaxRendererRegistry(
         renderers: [
-            FlowchartDiagramSyntaxRenderer()
+            FlowchartDiagramSyntaxRenderer(),
+            StateDiagramSyntaxRenderer(),
         ]
     )
 }

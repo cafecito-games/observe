@@ -12,26 +12,26 @@ extension DashboardWidgetInspectorView {
         widget: DashboardWidgetDraft,
         allDiagnostics: [DashboardInspectorDiagnostic]
     ) -> some View {
-        let parsedTargets = resolveDiagramTargets(for: widget.mermaid)
+        let targetInventory = resolveDiagramTargetInventory(for: widget.mermaid)
         DashboardInspectorSectionCard(title: "Mermaid Diagram") {
             mermaidSourceEditor(widget: widget, allDiagnostics: allDiagnostics)
             diagramBindingsEditor(
                 widget: widget,
-                availableTargets: parsedTargets,
+                targetInventory: targetInventory,
                 allDiagnostics: allDiagnostics
             )
         }
     }
 
-    private func resolveDiagramTargets(for rawSource: String?) -> [DashboardMermaidTarget] {
+    private func resolveDiagramTargetInventory(for rawSource: String?) -> DashboardMermaidTargetInventory {
         guard let source = rawSource,
             !source.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
             let parsed = try? DashboardMermaidParser.parse(source),
             DashboardDiagramSyntaxSupport.isEnabled(parsed.syntax)
         else {
-            return []
+            return DashboardMermaidTargetInventory()
         }
-        return parsed.targets.bindable
+        return parsed.targets
     }
 
     @ViewBuilder
@@ -41,7 +41,8 @@ extension DashboardWidgetInspectorView {
     ) -> some View {
         DashboardInspectorFieldRow(
             label: "Mermaid Source",
-            hint: "Use flowchart LR/TD syntax. Name edges with id@--> to bind metrics stably.",
+            hint: "Use flowchart LR/TD or stateDiagram-v2 syntax. Name flowchart edges with id@--> "
+                + "or give parallel state transitions distinct labels to bind metrics stably.",
             isHighlighted: isFocused(.mermaid),
             diagnostics: diagnostics(for: .mermaid, in: allDiagnostics)
         ) {
@@ -67,27 +68,31 @@ extension DashboardWidgetInspectorView {
     @ViewBuilder
     private func diagramBindingsEditor(
         widget: DashboardWidgetDraft,
-        availableTargets: [DashboardMermaidTarget],
+        targetInventory: DashboardMermaidTargetInventory,
         allDiagnostics: [DashboardInspectorDiagnostic]
     ) -> some View {
         DashboardInspectorFieldRow(
             label: "Live Bindings",
-            hint: "Attach declared queries or formulas to flowchart nodes or explicit-ID edges.",
+            hint: "Attach declared queries or formulas to diagram nodes, states, edges, or unique transitions.",
             isHighlighted: isFocused(.bindings),
             diagnostics: diagnostics(for: .bindings, in: allDiagnostics)
         ) {
             VStack(alignment: .leading, spacing: ObserveSpacing.sm) {
+                if !targetInventory.ambiguous.isEmpty {
+                    ambiguousTargetsAdvisory(targetInventory.ambiguous)
+                }
+
                 ForEach(Array(widget.bindings.enumerated()), id: \.element.id) { index, binding in
                     diagramBindingRow(
                         widget: widget,
                         binding: binding,
                         index: index,
-                        availableTargets: availableTargets
+                        targetInventory: targetInventory
                     )
                 }
 
                 Button {
-                    addDiagramBinding(to: widget, availableTargets: availableTargets)
+                    addDiagramBinding(to: widget, availableTargets: targetInventory.bindable)
                 } label: {
                     Label("Add Binding", systemImage: "plus.circle")
                         .font(ObserveTypography.bodySemibold)
@@ -97,6 +102,28 @@ extension DashboardWidgetInspectorView {
                 .accessibilityLabel("Add diagram binding")
             }
         }
+    }
+
+    private func ambiguousTargetsAdvisory(
+        _ ambiguousTargets: [DashboardMermaidAmbiguousTarget]
+    ) -> some View {
+        let selectors = ambiguousTargets.map(\.id).joined(separator: ", ")
+        return HStack(alignment: .top, spacing: ObserveSpacing.xs) {
+            Image(systemName: "info.circle.fill")
+                .foregroundStyle(ObserveColors.severityWarning)
+            Text(
+                "Duplicate selectors are unavailable for binding: \(selectors). "
+                    + "Give each parallel transition a distinct label to bind it."
+            )
+            .font(ObserveTypography.caption)
+            .foregroundStyle(ObserveColors.textSecondary)
+        }
+        .padding(ObserveSpacing.xs)
+        .background(ObserveColors.severityWarningSurface, in: RoundedRectangle(cornerRadius: ObserveRadius.sm))
+        .overlay(
+            RoundedRectangle(cornerRadius: ObserveRadius.sm)
+                .stroke(ObserveColors.severityWarningBorder, lineWidth: 1)
+        )
     }
 
     internal func addDiagramBinding(

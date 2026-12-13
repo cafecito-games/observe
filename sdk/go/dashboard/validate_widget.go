@@ -17,6 +17,7 @@ import (
 // their renderers ship.
 var enabledDiagramSyntaxes = map[mermaid.Syntax]bool{
 	mermaid.SyntaxFlowchart: true,
+	mermaid.SyntaxState:     true,
 }
 
 type diagramBindingKey struct {
@@ -821,11 +822,7 @@ func validateDiagramWidget(
 			addWidgetError(prefix+".target", "binding target is required")
 		} else {
 			if parsedDiagram != nil && syntaxEnabled {
-				if ambiguous, isAmbiguous := parsedDiagram.Targets.IsAmbiguous(binding.Target); isAmbiguous {
-					addWidgetError(prefix+".target", fmt.Sprintf("binding target %q is ambiguous in diagram", ambiguous.ID))
-				} else if _, exists := parsedDiagram.Targets.Lookup(binding.Target); !exists {
-					addWidgetError(prefix+".target", fmt.Sprintf("binding target %q does not match any bindable element in diagram", binding.Target))
-				}
+				validateDiagramBindingTarget(parsedDiagram, binding.Target, prefix+".target", addWidgetError)
 			}
 			targetCounts[binding.Target]++
 			if targetCounts[binding.Target] > MaxDiagramBindingsPerTarget {
@@ -904,6 +901,66 @@ func validateDiagramWidget(
 		)
 	}
 }
+func validateDiagramBindingTarget(
+	parsedDiagram *mermaid.Document,
+	target string,
+	field string,
+	addWidgetError func(field, message string),
+) {
+	if ambiguous, isAmbiguous := parsedDiagram.Targets.IsAmbiguous(target); isAmbiguous {
+		if parsedDiagram.Syntax == mermaid.SyntaxState {
+			addWidgetError(
+				field,
+				fmt.Sprintf("target %q matches %d ambiguous transitions; give each parallel transition a distinct label", target, len(ambiguous.Spans)),
+			)
+		} else {
+			addWidgetError(field, fmt.Sprintf("binding target %q is ambiguous in diagram", ambiguous.ID))
+		}
+		return
+	}
+	if _, exists := parsedDiagram.Targets.Lookup(target); exists {
+		return
+	}
+	if parsedDiagram.Syntax == mermaid.SyntaxState {
+		if isStructuralStateDiagramTarget(target, parsedDiagram.State) {
+			addWidgetError(field, fmt.Sprintf("target %q is a structural state diagram element and cannot be bound", target))
+		} else {
+			addWidgetError(field, fmt.Sprintf("target %q does not match any bindable state or transition in diagram", target))
+		}
+		return
+	}
+	addWidgetError(field, fmt.Sprintf("binding target %q does not match any bindable element in diagram", target))
+}
+
+func isStructuralStateDiagramTarget(target string, model *mermaid.StateModel) bool {
+	if target == "[*]" {
+		return true
+	}
+	if model == nil {
+		return false
+	}
+	for _, state := range model.States {
+		if state.ID != target {
+			continue
+		}
+		switch state.Kind {
+		case mermaid.StateKindStart, mermaid.StateKindEnd, mermaid.StateKindFork, mermaid.StateKindJoin, mermaid.StateKindChoice:
+			return true
+		}
+	}
+	for _, region := range model.Regions {
+		if region.ID == target {
+			return true
+		}
+	}
+	for _, note := range model.Notes {
+		if note.Floating && note.Target == target {
+			return true
+		}
+	}
+	return false
+}
+
 func isPercentileAggregation(agg string) bool {
 	switch agg {
 	case "p50", "p90", "p95", "p99":

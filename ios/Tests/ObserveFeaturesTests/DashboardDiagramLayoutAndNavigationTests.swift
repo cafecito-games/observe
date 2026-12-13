@@ -247,10 +247,10 @@ struct DashboardDiagramLayoutAndNavigationTests {
         )
     }
 
-    @Test("Syntax renderer registry registers flowchart and supports plugging in additional syntaxes")
+    @Test("Syntax renderer registry registers flowchart and state and supports plugging in additional syntaxes")
     func syntaxRendererRegistrySupportsExtensibility() {
         var registry = DashboardDiagramSyntaxRendererRegistry.default
-        #expect(registry.registeredSyntaxes == [.flowchart])
+        #expect(registry.registeredSyntaxes == [.flowchart, .state])
         #expect(DashboardWidgetRendererRegistry.allWidgets().hasRenderer(for: .diagram))
 
         struct StubArchitectureRenderer: DashboardDiagramSyntaxRenderer {

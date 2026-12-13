@@ -98,3 +98,87 @@ func TestDiagramPublication(t *testing.T) {
 	assert.Equal(t, int64(1), record.Revision)
 	assert.Equal(t, dashboard.WidgetType("diagram"), record.Document.Sections[0].Rows[0].Widgets[0].Type)
 }
+
+func TestStateDiagramPublication(t *testing.T) {
+	if os.Getenv("GOWORK") == "off" {
+		t.Skip("requires workspace sdk/go/dashboard")
+	}
+
+	cfg := newTestConfig(t)
+	cfg.Server.AdminToken = "dash-admin-token"
+	srv, _ := startTestServer(t, cfg)
+	handler := srv.queryHandler()
+
+	const path = "/v1/dashboards/matchmaking-state"
+	const validDocument = `{
+		"version": 1,
+		"dashboard": "matchmaking-state",
+		"title": "Player matchmaking flow",
+		"project": "game-matchmaker",
+		"queries": {
+			"matchmaking_players": {"metric": "matchmaker.queue.players", "agg": "last"},
+			"matchmaking_matched_rate": {"metric": "matchmaker.matches.started", "agg": "rate"}
+		},
+		"sections": [{
+			"id": "lifecycle",
+			"title": "Lifecycle",
+			"rows": [{
+				"height": "tall",
+				"widgets": [{
+					"type": "diagram",
+					"title": "Player matchmaking flow",
+					"mermaid": "stateDiagram-v2\n  [*] --> Lobby\n  Lobby --> Matchmaking: queue\n  Matchmaking --> Playing: matched\n  Playing --> Lobby: return\n  Lobby --> [*]\n",
+					"bindings": [
+						{"target": "Matchmaking", "query": "matchmaking_players", "unit": "players", "warn_above": 100},
+						{"target": "Matchmaking->Playing:matched", "query": "matchmaking_matched_rate", "unit": "matches/s"}
+					]
+				}]
+			}]
+		}]
+	}`
+
+	put := func(suffix string, revision *int64, doc string) (int, string) {
+		t.Helper()
+		rec := doDashboardHTTP(t, handler, http.MethodPut, path+suffix, cfg.Server.AdminToken, "", makeDashboardEnvelope(t, revision, doc))
+		return rec.Code, rec.Body.String()
+	}
+
+	for _, suffix := range []string{"?dry_run=true", ""} {
+		code, body := put(suffix, nil, validDocument)
+		require.Equal(t, http.StatusOK, code, body)
+	}
+
+	// Failed validation (422) on ambiguous transition must preserve prior revision 1.
+	const ambiguousTransitionDocument = `{
+		"version": 1,
+		"dashboard": "matchmaking-state",
+		"title": "Player matchmaking flow",
+		"project": "game-matchmaker",
+		"queries": {
+			"matchmaking_players": {"metric": "matchmaker.queue.players", "agg": "last"}
+		},
+		"sections": [{
+			"id": "lifecycle",
+			"title": "Lifecycle",
+			"rows": [{
+				"height": "tall",
+				"widgets": [{
+					"type": "diagram",
+					"mermaid": "stateDiagram-v2\n  Lobby --> Matchmaking: queue\n  Lobby --> Matchmaking: queue\n",
+					"bindings": [{"target": "Lobby->Matchmaking:queue", "query": "matchmaking_players"}]
+				}]
+			}]
+		}]
+	}`
+	code, body := put("", new(int64(1)), ambiguousTransitionDocument)
+	require.Equal(t, http.StatusUnprocessableEntity, code, body)
+	assert.Contains(t, body, "bindings[0].target")
+	assert.Contains(t, body, "ambiguous transitions")
+
+	rec := doDashboardHTTP(t, handler, http.MethodGet, path, cfg.Server.QueryToken, "", nil)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	var record dashboardRecord
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &record))
+	assert.Equal(t, int64(1), record.Revision)
+	assert.Equal(t, dashboard.WidgetType("diagram"), record.Document.Sections[0].Rows[0].Widgets[0].Type)
+}

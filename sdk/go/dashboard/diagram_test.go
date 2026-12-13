@@ -275,11 +275,6 @@ func TestDiagramWidgetInvalidCases(t *testing.T) {
 				source: "sequenceDiagram\n  participant A\n  A->>B: ping\n",
 				want:   "sequence",
 			},
-			{
-				name:   "state",
-				source: "stateDiagram-v2\n  [*] --> Active\n",
-				want:   "state",
-			},
 		}
 		for _, testCase := range syntaxes {
 			t.Run(testCase.name, func(t *testing.T) {
