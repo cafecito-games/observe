@@ -10,6 +10,7 @@ extension ObserveContractFixtures {
         "formula_conformance_v1",
         "list_empty",
         "list_populated",
+        "mermaid_conformance_v1",
         "record_complete_v1",
         "record_identity_mismatch",
         "record_malformed_known_field",
@@ -20,6 +21,11 @@ extension ObserveContractFixtures {
     /// Loads raw JSON bytes for the shared Go/Swift dashboard formula conformance corpus.
     public static func rawFormulaConformanceData() throws -> Data {
         try rawDashboardData(named: "formula_conformance_v1")
+    }
+
+    /// Loads raw JSON bytes for the shared Go/Swift dashboard Mermaid conformance corpus.
+    public static func rawMermaidConformanceData() throws -> Data {
+        try rawDashboardData(named: "mermaid_conformance_v1")
     }
 
     /// Loads raw JSON bytes for a committed dashboard fixture under `DashboardFixtures/`.
