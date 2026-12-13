@@ -127,8 +127,12 @@ public enum DashboardPlanningError: Error, LocalizedError, Sendable, Hashable {
 public struct DashboardWidgetExecution: Sendable, Hashable {
     /// Primary canonical request key that feeds this widget.
     public let primaryRequest: DashboardRequestKey
-    /// Optional previous-window canonical request key for `compare: previous_window`.
+    /// Optional previous-window or shifted historical canonical request key for `compare`.
     public let previousWindowRequest: DashboardRequestKey?
+    /// Resolved backward shift in seconds for historical baseline overlays on `timeseries` widgets.
+    public let comparisonOffset: TimeInterval?
+    /// When `true`, baseline fetch failures degrade to primary-only data with a warning rather than failing the widget.
+    public let allowsBaselineDegradation: Bool
     /// Optional local alert projection filter (`alert_status` and `alert_list`).
     public let alertFilter: DashboardAlertFilter?
     /// Optional local sort and post-sort limit projection for `issue_list` widgets.
@@ -165,6 +169,8 @@ public struct DashboardWidgetExecution: Sendable, Hashable {
     public init(
         primaryRequest: DashboardRequestKey,
         previousWindowRequest: DashboardRequestKey? = nil,
+        comparisonOffset: TimeInterval? = nil,
+        allowsBaselineDegradation: Bool = false,
         alertFilter: DashboardAlertFilter? = nil,
         issueProjection: DashboardIssueProjection? = nil,
         logBucketStep: TimeInterval? = nil,
@@ -173,6 +179,8 @@ public struct DashboardWidgetExecution: Sendable, Hashable {
     ) {
         self.primaryRequest = primaryRequest
         self.previousWindowRequest = previousWindowRequest
+        self.comparisonOffset = comparisonOffset
+        self.allowsBaselineDegradation = allowsBaselineDegradation
         self.alertFilter = alertFilter
         self.issueProjection = issueProjection
         self.logBucketStep = logBucketStep

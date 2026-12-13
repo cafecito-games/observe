@@ -25,27 +25,56 @@ public struct TimeSeriesWidgetView: View {
 
     public var body: some View {
         MetricWidgetOutcomeView(outcome: outcome, emptySystemImage: "chart.xyaxis.line") { model in
-            ObserveSegmentedTimeSeriesChart(
-                series: model.series,
-                unit: model.unit,
-                timeRange: model.timeDomain,
-                threshold: model.threshold,
-                showAxes: true,
-                legendStyle: model.series.count > 1 ? .compact : .hidden,
-                accessibilityTitle: title,
-                height: chartHeight
-            )
+            VStack(alignment: .leading, spacing: ObserveSpacing.xxs) {
+                if let warning = model.baselineWarning {
+                    baselineWarningStrip(warning)
+                }
+
+                ObserveSegmentedTimeSeriesChart(
+                    series: model.series,
+                    baselineSeries: model.baselineSeries,
+                    comparisonLabel: model.comparisonLabel,
+                    baselineWarning: model.baselineWarning,
+                    bucketStep: model.bucketStep,
+                    unit: model.unit,
+                    timeRange: model.timeDomain,
+                    threshold: model.threshold,
+                    showAxes: true,
+                    legendStyle: (model.series.count > 1 || !model.baselineSeries.isEmpty) ? .compact : .hidden,
+                    accessibilityTitle: title,
+                    height: effectiveChartHeight(hasWarning: model.baselineWarning != nil)
+                )
+            }
         }
     }
 
-    private var chartHeight: CGFloat {
+    private func baselineWarningStrip(_ warning: String) -> some View {
+        HStack(spacing: ObserveSpacing.xs) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .font(ObserveTypography.microLabel)
+                .foregroundStyle(ObserveSeverity.warning.color)
+            Text(warning)
+                .font(ObserveTypography.codeCompact)
+                .foregroundStyle(Color.observeTextSecondary)
+                .lineLimit(1)
+                .truncationMode(.tail)
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    private func effectiveChartHeight(hasWarning: Bool) -> CGFloat {
+        let baseHeight: CGFloat
         switch rowHeight {
         case .compact:
-            return 96
+            baseHeight = 96
         case .medium:
-            return 148
+            baseHeight = 148
         case .tall:
-            return 220
+            baseHeight = 220
         }
+        guard hasWarning else {
+            return baseHeight
+        }
+        return max(baseHeight - 20, 72)
     }
 }

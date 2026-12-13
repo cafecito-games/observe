@@ -526,6 +526,10 @@ var strictWidgetFieldRules = []strictWidgetFieldRule{
 		nullMessage: `stack_mode must be a string ("absolute" or "percent"), not null`,
 	},
 	{
+		key:         "compare",
+		nullMessage: `compare must be a string ("previous_window" or a positive duration such as "24h" or "168h"), not null`,
+	},
+	{
 		key:         "compare_display",
 		nullMessage: `unsupported compare_display null (must be "both", "absolute", or "relative")`,
 	},

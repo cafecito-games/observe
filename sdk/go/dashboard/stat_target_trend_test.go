@@ -509,9 +509,9 @@ func TestValidateStatTargetAndTrendRejections(t *testing.T) {
 			},
 		},
 		{
-			name: "compare rejected on timeseries widget",
+			name: "compare rejected on bar widget",
 			widget: Widget{
-				Type:    WidgetTypeTimeseries,
+				Type:    WidgetTypeBar,
 				Metric:  "api.latency",
 				Compare: ComparePreviousWindow,
 			},
@@ -521,7 +521,7 @@ func TestValidateStatTargetAndTrendRejections(t *testing.T) {
 					rowIndex:    new(0),
 					widgetIndex: new(0),
 					field:       "compare",
-					contains:    "compare is only supported on stat widgets",
+					contains:    "compare is only supported on stat and timeseries widgets",
 				},
 			},
 		},
@@ -592,7 +592,7 @@ func TestValidateStatTargetAndTrendRejections(t *testing.T) {
 					rowIndex:    new(0),
 					widgetIndex: new(0),
 					field:       "compare",
-					contains:    "compare is only supported on stat widgets",
+					contains:    "compare is only supported on stat and timeseries widgets",
 				},
 				{
 					sectionID:   "overview",
@@ -629,7 +629,7 @@ func TestValidateStatTargetAndTrendRejections(t *testing.T) {
 					rowIndex:    new(0),
 					widgetIndex: new(0),
 					field:       "compare",
-					contains:    "compare is only supported on stat widgets",
+					contains:    "compare is only supported on stat and timeseries widgets",
 				},
 			},
 		},

@@ -59,6 +59,56 @@ extension DashboardStore {
         )
     }
 
+    internal func assembleDegradableFormulaWidgetData(
+        result: BatchMetricsResult,
+        previousPayload: DashboardRequestPayload?,
+        target: DashboardFormulaTarget?
+    ) -> Result<(data: DashboardWidgetData, baselineError: ObserveError?), ObserveError> {
+        guard let target else {
+            return .failure(
+                .mappingFailed(
+                    type: "DashboardWidgetData",
+                    field: "formulaTarget",
+                    reason: "Missing formula target metadata for batch metric widget."
+                )
+            )
+        }
+        guard let primaryFormula = result.formula(named: target.primaryFormulaName) else {
+            return .failure(
+                .mappingFailed(
+                    type: "BatchMetricsResult",
+                    field: "formulas",
+                    reason: "Batch metric response did not include formula '\(target.primaryFormulaName)'."
+                )
+            )
+        }
+        let sparklineFormula: BatchFormulaResult?
+        switch resolveSparklineFormula(in: result, name: target.sparklineFormulaName) {
+        case .success(let resolvedSparkline):
+            sparklineFormula = resolvedSparkline
+        case .failure(let error):
+            return .failure(error)
+        }
+        let baselineOutcome = resolveBaselineFormulaPayload(previousPayload, target: target)
+        return .success(
+            (
+                data: .formula(
+                    DashboardFormulaWidgetData(
+                        from: result.from,
+                        to: result.to,
+                        step: result.step,
+                        primary: primaryFormula,
+                        sparkline: sparklineFormula,
+                        baseline: baselineOutcome.formula,
+                        baselineFrom: baselineOutcome.from,
+                        baselineTo: baselineOutcome.to
+                    )
+                ),
+                baselineError: baselineOutcome.error
+            )
+        )
+    }
+
     private func resolveSparklineFormula(
         in result: BatchMetricsResult,
         name: String?
@@ -102,5 +152,44 @@ extension DashboardStore {
             )
         }
         return .success(resolvedBaseline)
+    }
+
+    private struct BaselineFormulaOutcome {
+        let formula: BatchFormulaResult?
+        let from: Date?
+        let to: Date?
+        let error: ObserveError?
+    }
+
+    private func resolveBaselineFormulaPayload(
+        _ previousPayload: DashboardRequestPayload?,
+        target: DashboardFormulaTarget
+    ) -> BaselineFormulaOutcome {
+        guard let previousPayload else {
+            return BaselineFormulaOutcome(formula: nil, from: nil, to: nil, error: nil)
+        }
+        guard case .metricBatch(let baselineBatch) = previousPayload else {
+            let mismatch = ObserveError.mappingFailed(
+                type: "DashboardWidgetData",
+                field: "previousWindow",
+                reason: "Unexpected baseline payload type for formula time series."
+            )
+            return BaselineFormulaOutcome(formula: nil, from: nil, to: nil, error: mismatch)
+        }
+        let expectedBaselineName = target.baselineFormulaName ?? target.primaryFormulaName
+        guard let resolvedBaseline = baselineBatch.formula(named: expectedBaselineName) else {
+            let missing = ObserveError.mappingFailed(
+                type: "BatchMetricsResult",
+                field: "formulas",
+                reason: "Baseline batch response did not include formula '\(expectedBaselineName)'."
+            )
+            return BaselineFormulaOutcome(formula: nil, from: nil, to: nil, error: missing)
+        }
+        return BaselineFormulaOutcome(
+            formula: resolvedBaseline,
+            from: baselineBatch.from,
+            to: baselineBatch.to,
+            error: nil
+        )
     }
 }

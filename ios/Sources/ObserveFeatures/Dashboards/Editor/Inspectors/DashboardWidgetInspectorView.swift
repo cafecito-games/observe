@@ -27,6 +27,9 @@ public struct DashboardWidgetInspectorView: View {
     @State internal var stepError: String?
     @State internal var freshnessDraft: String = ""
     @State internal var freshnessError: String?
+    @State internal var comparePickerOption: TimeseriesComparePickerOption = .off
+    @State internal var timeseriesCompareDraft: String = ""
+    @State internal var timeseriesCompareError: String?
     @State internal var compareOffsetDraft: String = ""
     @State internal var compareOffsetError: String?
     @State internal var pendingTypeSwitch: DashboardWidgetTypeSwitchPlan?
@@ -319,6 +322,10 @@ extension DashboardWidgetInspectorView {
         freshnessError = nil
         compareOffsetDraft = widget.compareOffset ?? ""
         compareOffsetError = nil
+        let resolvedCompare = TimeseriesComparePickerOption.resolve(from: widget.compare)
+        comparePickerOption = resolvedCompare.option
+        timeseriesCompareDraft = resolvedCompare.customText
+        timeseriesCompareError = nil
     }
 
     internal struct InspectorSectionContext {

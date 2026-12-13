@@ -212,6 +212,9 @@ public struct DashboardFormulaWidgetData: Sendable, Equatable {
     public let primary: BatchFormulaResult
     public let sparkline: BatchFormulaResult?
     public let comparisonBaseline: BatchFormulaResult?
+    public let baseline: BatchFormulaResult?
+    public let baselineFrom: Date?
+    public let baselineTo: Date?
 
     /// Window span in seconds (`to - from`), matching `batchmetrics` rate reduction semantics.
     public var windowDuration: TimeInterval {
@@ -224,7 +227,10 @@ public struct DashboardFormulaWidgetData: Sendable, Equatable {
         step: TimeInterval,
         primary: BatchFormulaResult,
         sparkline: BatchFormulaResult? = nil,
-        comparisonBaseline: BatchFormulaResult? = nil
+        comparisonBaseline: BatchFormulaResult? = nil,
+        baseline: BatchFormulaResult? = nil,
+        baselineFrom: Date? = nil,
+        baselineTo: Date? = nil
     ) {
         self.from = from
         self.to = to
@@ -232,6 +238,9 @@ public struct DashboardFormulaWidgetData: Sendable, Equatable {
         self.primary = primary
         self.sparkline = sparkline
         self.comparisonBaseline = comparisonBaseline
+        self.baseline = baseline
+        self.baselineFrom = baselineFrom
+        self.baselineTo = baselineTo
     }
 }
 
@@ -255,6 +264,7 @@ public struct DashboardWidgetExecutionState: Sendable, Equatable {
     public let loadState: Loadable<DashboardWidgetData>
     public let isRefreshing: Bool
     public let refreshError: ObserveError?
+    public let baselineError: ObserveError?
     public let primaryRequest: DashboardRequestKey
     public let previousWindowRequest: DashboardRequestKey?
     public let lastSucceededAt: Date?
@@ -287,6 +297,7 @@ public struct DashboardWidgetExecutionState: Sendable, Equatable {
         loadState: Loadable<DashboardWidgetData>,
         isRefreshing: Bool = false,
         refreshError: ObserveError? = nil,
+        baselineError: ObserveError? = nil,
         primaryRequest: DashboardRequestKey,
         previousWindowRequest: DashboardRequestKey? = nil,
         lastSucceededAt: Date? = nil
@@ -294,6 +305,7 @@ public struct DashboardWidgetExecutionState: Sendable, Equatable {
         self.loadState = loadState
         self.isRefreshing = isRefreshing
         self.refreshError = refreshError
+        self.baselineError = baselineError
         self.primaryRequest = primaryRequest
         self.previousWindowRequest = previousWindowRequest
         self.lastSucceededAt = lastSucceededAt

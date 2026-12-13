@@ -2,17 +2,16 @@
 // SPDX-License-Identifier: MIT
 
 import Foundation
-import ObserveKit
 
 /// Strict parser for positive Go `time.ParseDuration` strings used by dashboard
-/// `range`, `refresh`, `step`, and `compare_offset` fields.
+/// `range`, `refresh`, `step`, `compare`, and `compare_offset` fields.
 public enum DashboardDurationParser: Sendable {
     private static let tenSecondsNanoseconds: Int64 = 10 * 1_000_000_000
 
     /// Parses a strictly positive, finite Go duration string into exact nanoseconds.
     ///
-    /// Accepts compound forms such as `"1h30m"`, `"500ms"`, `"1.5m"`, and `"10s"`.
-    /// Rejects zero, negative values, whitespace, unknown units (such as `"d"`), and overflow.
+    /// Accepts compound forms such as `"1h30m"`, `"500ms"`, `"1.5m"`, `"10s"`, `"24h"`, and `"168h"`.
+    /// Rejects zero, negative values, whitespace, unknown units (such as `"d"` or `"w"`), and overflow.
     public static func parsePositiveDurationNanoseconds(_ raw: String) -> Int64? {
         TimeRange.parsePositiveGoDurationNanoseconds(raw)
     }

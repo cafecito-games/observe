@@ -22,7 +22,7 @@ func validateDistributionHeatmap(w Widget, query parsedQueryMeta, addError func(
 		key string
 		set bool
 	}{
-		{"formula", w.Formula != ""}, {"agg", w.Agg != ""}, {"compare", w.Compare != ""},
+		{"formula", w.Formula != ""}, {"agg", w.Agg != ""},
 		{"sparkline", w.Sparkline}, {"colour_by", w.ColourBy != nil}, {"threshold", w.Threshold != nil},
 		{"of", w.Of != nil}, {"ruleset", w.RuleSet != ""}, {"states", len(w.States) > 0},
 		{"levels", len(w.Levels) > 0}, {"q", w.Search != ""}, {"status", w.Status != ""},

@@ -37,9 +37,9 @@ extension DashboardWidgetDescriptorMatrixTests {
         MatrixExpectation(
             type: .timeseries, requiresDataSource: true, supportsFormula: true, supportsInlineLogs: true,
             supportsAggOrder: false, expectedAggregationPolicy: .anyCanonical, expectedNamedQueryFilter: .any,
-            mustAllowInDefaultMode: [.title, .span, .query, .unit, .threshold, .step],
+            mustAllowInDefaultMode: [.title, .span, .query, .unit, .compare, .threshold, .step],
             mustForbidEverywhere: [
-                .of, .style, .aggregationOrder, .aggregations, .stackMode, .compare, .sparkline, .colourBy, .markdown,
+                .of, .style, .aggregationOrder, .aggregations, .stackMode, .sparkline, .colourBy, .markdown,
             ]
         ),
         MatrixExpectation(

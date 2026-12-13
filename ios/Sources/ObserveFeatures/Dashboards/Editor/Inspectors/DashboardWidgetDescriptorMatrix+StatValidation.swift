@@ -21,11 +21,6 @@ extension DashboardWidgetDescriptorMatrix {
         isStat: Bool,
         into diagnostics: inout [DashboardInspectorDiagnostic]
     ) {
-        if widget.compare != nil && !isStat {
-            diagnostics.append(
-                DashboardInspectorDiagnostic(field: "compare", message: "Compare is only supported on stat widgets.")
-            )
-        }
         guard let rawOffset = widget.compareOffset else {
             return
         }

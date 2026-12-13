@@ -24,9 +24,6 @@ extension DashboardQueryPlanner {
         _ widget: DashboardWidget,
         widgetType: DashboardWidgetType
     ) throws(DashboardPlanningError) {
-        if widget.compare != nil && widgetType != .stat {
-            throw .invalidWidgetConfiguration(reason: "compare is only supported on stat widgets")
-        }
         guard let rawOffset = widget.compareOffset else {
             return
         }

@@ -84,6 +84,7 @@ extension DashboardStore {
         let kind: DashboardWidgetKind
         let primary: SemanticRequestKey
         let previousWindow: SemanticRequestKey?
+        let comparisonOffset: TimeInterval?
         let alertFilter: DashboardAlertFilter?
         let issueProjection: DashboardIssueProjection?
         let logBucketStep: TimeInterval?
@@ -138,12 +139,16 @@ extension DashboardStore {
     ) -> WidgetSemanticSignature {
         let primaryWindow = requestWindow(for: execution.primaryRequest)
         let resolved = resolvePrimarySignature(for: execution, in: currentPlan)
+        let previousKey = resolvePreviousSignature(
+            for: execution,
+            primaryWindow: primaryWindow,
+            in: currentPlan
+        )
         return WidgetSemanticSignature(
             kind: widgetPlan.kind,
             primary: resolved.primaryKey,
-            previousWindow: execution.previousWindowRequest.map {
-                semanticKey(for: $0, primaryWindow: primaryWindow, in: currentPlan)
-            },
+            previousWindow: previousKey,
+            comparisonOffset: execution.comparisonOffset,
             alertFilter: execution.alertFilter,
             issueProjection: execution.issueProjection,
             logBucketStep: execution.logBucketStep,
@@ -170,6 +175,30 @@ extension DashboardStore {
         case .logStream, .issues, .alerts:
             return nil
         }
+    }
+
+    private func resolvePreviousSignature(
+        for execution: DashboardWidgetExecution,
+        primaryWindow: DashboardAbsoluteWindow?,
+        in currentPlan: DashboardQueryPlan
+    ) -> SemanticRequestKey? {
+        guard let previousRequest = execution.previousWindowRequest else {
+            return nil
+        }
+        guard case .metricBatch(let baselineBatch) = previousRequest,
+            let target = execution.formulaTarget,
+            let identity = target.semanticIdentity
+        else {
+            return semanticKey(for: previousRequest, primaryWindow: primaryWindow, in: currentPlan)
+        }
+        return .formulaWidget(
+            windowSignature: semanticWindow(
+                for: baselineBatch.window,
+                primaryWindow: primaryWindow,
+                in: currentPlan
+            ),
+            identity: identity
+        )
     }
 
     private func resolvePrimarySignature(

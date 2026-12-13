@@ -135,7 +135,7 @@ extension DashboardDecoder {
             histogramMode: try optionalStrictEnum(
                 in: object, key: "histogram_mode", path: joinPath(path, "histogram_mode")
             ),
-            compare: try optionalEnum(in: object, key: "compare", path: joinPath(path, "compare")),
+            compare: try optionalStrictEnum(in: object, key: "compare", path: joinPath(path, "compare")),
             compareOffset: statComparison.compareOffset,
             compareDisplay: statComparison.compareDisplay,
             trendPolarity: statComparison.trendPolarity,

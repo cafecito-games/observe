@@ -337,12 +337,31 @@ extension DashboardQueryPlanner {
             project: resolvedProject, name: input.metricName, window: window, step: effectiveStep,
             aggregations: input.aggregations, whereFilters: resolvedWhere, groupBy: resolvedGroupBy, top: wireTop
         )
+        return try finalizeMetricPlanState(primary: primary, input: input, window: window)
+    }
+
+    private static func finalizeMetricPlanState(
+        primary: CanonicalMetricRequest,
+        input: MetricExecutionInput,
+        window: DashboardAbsoluteWindow
+    ) throws(DashboardPlanningError) -> DashboardWidgetPlanState {
+        if input.widgetType == .timeseries {
+            let offsetSeconds = try resolveTimeseriesComparisonOffset(compare: input.widget.compare, window: window)
+            let previousKey = offsetSeconds.map { DashboardRequestKey.metric(primary.shiftedBack(by: $0)) }
+            return .executable(
+                DashboardWidgetExecution(
+                    primaryRequest: .metric(primary),
+                    previousWindowRequest: previousKey,
+                    comparisonOffset: offsetSeconds,
+                    allowsBaselineDegradation: offsetSeconds != nil
+                )
+            )
+        }
         let previousKey = try resolveMetricComparisonRequest(
             primary: primary,
             input: input,
             window: window
         )
-
         return .executable(
             DashboardWidgetExecution(primaryRequest: .metric(primary), previousWindowRequest: previousKey)
         )

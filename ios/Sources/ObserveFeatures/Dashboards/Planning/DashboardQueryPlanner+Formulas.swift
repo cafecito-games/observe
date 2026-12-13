@@ -30,6 +30,7 @@ extension DashboardQueryPlanner {
         let comparisonOffsetSeconds: TimeInterval?
         let effectiveAggregation: MetricAggregation
         let resolvedTop: Int?
+        let comparisonOffset: TimeInterval?
     }
 
     internal static func compileFormulaWidget(
@@ -81,11 +82,21 @@ extension DashboardQueryPlanner {
             widget: widget, widgetType: widgetType, expression: graph.targetExpression, resolvedTop: resolvedTop
         )
 
+        let comparisonOffset: TimeInterval? =
+            widgetType == .timeseries
+            ? try resolveTimeseriesComparisonOffset(compare: widget.compare, window: leaves.window)
+            : nil
+
         return try buildSingleWidgetBatchPlan(
             SingleWidgetBatchInput(
-                graph: graph, leaves: leaves, primarySpec: primarySpec, sparklineSpec: sparklineSpec,
+                graph: graph,
+                leaves: leaves,
+                primarySpec: primarySpec,
+                sparklineSpec: sparklineSpec,
                 comparisonOffsetSeconds: comparison.offsetSeconds,
-                effectiveAggregation: effectiveAggregation, resolvedTop: resolvedTop
+                effectiveAggregation: effectiveAggregation,
+                resolvedTop: resolvedTop,
+                comparisonOffset: comparisonOffset
             )
         )
     }
@@ -330,6 +341,20 @@ extension DashboardQueryPlanner {
             queries: input.leaves.queries,
             formulas: formulas
         )
+        return makeFormulaExecutionPlan(
+            batchRequest: batchRequest,
+            primaryName: primaryName,
+            sparklineName: sparklineName,
+            input: input
+        )
+    }
+
+    private static func makeFormulaExecutionPlan(
+        batchRequest: CanonicalMetricBatchRequest,
+        primaryName: String,
+        sparklineName: String?,
+        input: SingleWidgetBatchInput
+    ) -> DashboardWidgetPlanState {
         let shiftedComparison = makeShiftedFormulaComparisonRequest(input: input, primaryName: primaryName)
         let semanticIdentity = FormulaWidgetSemanticIdentity(
             leafQueries: input.leaves.queries,
@@ -338,10 +363,14 @@ extension DashboardQueryPlanner {
             sparklineSpec: input.sparklineSpec,
             step: input.leaves.step
         )
+        let timeseriesPreviousRequest = input.comparisonOffset.map {
+            DashboardRequestKey.metricBatch(batchRequest.shiftedBack(by: $0))
+        }
         let target = DashboardFormulaTarget(
             primaryFormulaName: primaryName,
             sparklineFormulaName: sparklineName,
             comparisonFormulaName: shiftedComparison?.formulaName,
+            baselineFormulaName: input.comparisonOffset != nil ? primaryName : nil,
             effectiveAggregation: input.effectiveAggregation,
             groupedDimensions: input.leaves.groupedDimensions,
             top: input.resolvedTop,
@@ -350,7 +379,9 @@ extension DashboardQueryPlanner {
         return .executable(
             DashboardWidgetExecution(
                 primaryRequest: .metricBatch(batchRequest),
-                previousWindowRequest: shiftedComparison?.request,
+                previousWindowRequest: shiftedComparison?.request ?? timeseriesPreviousRequest,
+                comparisonOffset: input.comparisonOffset,
+                allowsBaselineDegradation: input.comparisonOffset != nil,
                 formulaTarget: target
             )
         )

@@ -59,6 +59,18 @@ public struct DashboardAbsoluteWindow: Sendable, Hashable {
         )
     }
 
+    /// Returns an equal-duration window shifted backward by `offset` seconds.
+    /// When `offset == duration`, returns ``previousWindow`` directly so adjacent windows deduplicate identically.
+    public func shiftedBack(by offset: TimeInterval) -> DashboardAbsoluteWindow {
+        if offset == duration {
+            return previousWindow
+        }
+        return DashboardAbsoluteWindow(
+            from: from.addingTimeInterval(-offset),
+            to: to.addingTimeInterval(-offset)
+        )
+    }
+
     public init(from: Date, to: Date) {
         self.from = from
         self.to = to
@@ -112,10 +124,15 @@ public struct CanonicalMetricRequest: Sendable, Hashable {
 
     /// Returns a request with identical parameters over the immediately preceding equal-duration window.
     public var previousWindowRequest: CanonicalMetricRequest {
+        shiftedBack(by: window.duration)
+    }
+
+    /// Returns a request with identical parameters over a window shifted backward by `offset` seconds.
+    public func shiftedBack(by offset: TimeInterval) -> CanonicalMetricRequest {
         CanonicalMetricRequest(
             project: project,
             name: name,
-            window: window.previousWindow,
+            window: window.shiftedBack(by: offset),
             step: step,
             aggregations: aggregations,
             whereFilters: whereFilters,
@@ -209,9 +226,14 @@ public struct CanonicalLogRequest: Sendable, Hashable {
 
     /// Returns a request with identical parameters over the immediately preceding equal-duration window.
     public var previousWindowRequest: CanonicalLogRequest {
+        shiftedBack(by: window.duration)
+    }
+
+    /// Returns a request with identical parameters over a window shifted backward by `offset` seconds.
+    public func shiftedBack(by offset: TimeInterval) -> CanonicalLogRequest {
         CanonicalLogRequest(
             project: project,
-            window: window.previousWindow,
+            window: window.shiftedBack(by: offset),
             search: search,
             levels: levels,
             service: service,

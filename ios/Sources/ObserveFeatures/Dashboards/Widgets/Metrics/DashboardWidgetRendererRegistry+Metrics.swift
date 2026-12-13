@@ -93,7 +93,8 @@ extension DashboardWidgetRendererRegistry {
                     document: context.document,
                     widgetPlan: context.widgetPlan,
                     data: context.data,
-                    resolvedWindow: context.resolvedWindow
+                    resolvedWindow: context.resolvedWindow,
+                    baselineError: context.baselineError
                 )
             },
             projection: LoadedChromeProjection(

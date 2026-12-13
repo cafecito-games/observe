@@ -84,11 +84,23 @@ func validateWidgetCommonOptions(widget Widget, addWidgetError func(field, messa
 		}
 	}
 	if widget.Compare != "" {
-		switch {
-		case widget.Compare != ComparePreviousWindow:
-			addWidgetError("compare", fmt.Sprintf("unsupported compare mode %q (must be %q)", widget.Compare, ComparePreviousWindow))
-		case widget.Type != WidgetTypeStat:
-			addWidgetError("compare", "compare is only supported on stat widgets")
+		switch widget.Type {
+		case WidgetTypeStat:
+			if widget.Compare != ComparePreviousWindow {
+				addWidgetError("compare", fmt.Sprintf("unsupported compare mode %q for stat widget (must be %q)", widget.Compare, ComparePreviousWindow))
+			}
+		case WidgetTypeTimeseries:
+			if _, _, err := ParseCompareOffset(widget.Compare); err != nil {
+				addWidgetError("compare", fmt.Sprintf("unsupported compare mode %q (must be %q or a positive duration such as \"24h\" or \"168h\")", widget.Compare, ComparePreviousWindow))
+			}
+		default:
+			if widget.Type == "" || !IsValidWidgetType(widget.Type) {
+				if _, _, err := ParseCompareOffset(widget.Compare); err != nil {
+					addWidgetError("compare", fmt.Sprintf("unsupported compare mode %q (must be %q or a positive duration such as \"24h\" or \"168h\")", widget.Compare, ComparePreviousWindow))
+				}
+			} else {
+				addWidgetError("compare", fmt.Sprintf("compare is only supported on stat and timeseries widgets, not %s", widget.Type))
+			}
 		}
 	}
 	if widget.CompareOffset != "" {
@@ -602,7 +614,7 @@ func validateWidgetByType(
 			addWidgetError("limit", "service_graph returns at most 200 edges")
 		}
 		// Only layout, project, range and limit apply to the aggregate graph.
-		// aggs, agg_order, style, compare, compare_offset, compare_display,
+		// aggs, agg_order, stack_mode, style, compare, compare_offset, compare_display,
 		// trend_polarity, and target are already rejected by the common checks.
 		for _, option := range []struct {
 			field string

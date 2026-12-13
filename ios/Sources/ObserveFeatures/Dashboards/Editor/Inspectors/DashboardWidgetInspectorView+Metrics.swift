@@ -43,6 +43,7 @@ extension DashboardWidgetInspectorView {
             )
             displayAndThresholdControls(
                 widget: widget,
+                descriptor: descriptor,
                 allowedFields: allowedFields,
                 allDiagnostics: allDiagnostics
             )
@@ -135,11 +136,13 @@ extension DashboardWidgetInspectorView {
     @ViewBuilder
     private func displayAndThresholdControls(
         widget: DashboardWidgetDraft,
+        descriptor: DashboardWidgetDescriptor,
         allowedFields: Set<DashboardWidgetField>,
         allDiagnostics: [DashboardInspectorDiagnostic]
     ) -> some View {
         displayToggleControls(
             widget: widget,
+            descriptor: descriptor,
             allowedFields: allowedFields,
             allDiagnostics: allDiagnostics
         )
@@ -153,6 +156,7 @@ extension DashboardWidgetInspectorView {
     @ViewBuilder
     private func displayToggleControls(
         widget: DashboardWidgetDraft,
+        descriptor: DashboardWidgetDescriptor,
         allowedFields: Set<DashboardWidgetField>,
         allDiagnostics: [DashboardInspectorDiagnostic]
     ) -> some View {
@@ -167,6 +171,7 @@ extension DashboardWidgetInspectorView {
         }
         compareAndSparklineControls(
             widget: widget,
+            descriptor: descriptor,
             allowedFields: allowedFields,
             allDiagnostics: allDiagnostics
         )
@@ -185,13 +190,18 @@ extension DashboardWidgetInspectorView {
     @ViewBuilder
     private func compareAndSparklineControls(
         widget: DashboardWidgetDraft,
+        descriptor: DashboardWidgetDescriptor,
         allowedFields: Set<DashboardWidgetField>,
         allDiagnostics: [DashboardInspectorDiagnostic]
     ) -> some View {
         if allowedFields.contains(.target) {
             statGoalTargetControl(widget: widget, allDiagnostics: allDiagnostics)
         }
-        if allowedFields.contains(.compare) || allowedFields.contains(.compareOffset) {
+        if descriptor.widgetType == .timeseries {
+            if allowedFields.contains(.compare) {
+                timeseriesCompareControl(widget: widget, allDiagnostics: allDiagnostics)
+            }
+        } else if allowedFields.contains(.compare) || allowedFields.contains(.compareOffset) {
             statComparisonControls(
                 widget: widget,
                 allowedFields: allowedFields,

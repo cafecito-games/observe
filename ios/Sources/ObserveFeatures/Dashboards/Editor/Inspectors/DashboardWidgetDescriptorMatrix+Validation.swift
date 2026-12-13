@@ -299,6 +299,9 @@ extension DashboardWidgetDescriptorMatrix {
             diagnostics.append(diagnostic)
         }
         validateStatusGridOptionConstraints(widget, descriptor: descriptor, into: &diagnostics)
+        if widget.compare != nil {
+            validateCompare(widget, descriptor: descriptor, into: &diagnostics)
+        }
     }
 
     private static func validateHistogramMode(
@@ -309,6 +312,42 @@ extension DashboardWidgetDescriptorMatrix {
         if widget.histogramMode != nil, descriptor.widgetType != .histogram {
             let message = "histogram_mode is only supported on histogram widgets."
             diagnostics.append(DashboardInspectorDiagnostic(field: "histogram_mode", message: message))
+        }
+    }
+
+    private static func validateCompare(
+        _ widget: DashboardWidgetDraft,
+        descriptor: DashboardWidgetDescriptor,
+        into diagnostics: inout [DashboardInspectorDiagnostic]
+    ) {
+        guard let compare = widget.compare else { return }
+        switch descriptor.widgetType {
+        case .stat:
+            if compare != .previousWindow {
+                diagnostics.append(
+                    DashboardInspectorDiagnostic(
+                        field: "compare",
+                        message: "Stat widgets only support compare: previous_window."
+                    )
+                )
+            }
+        case .timeseries:
+            if case .offset(let raw) = compare, DashboardDurationParser.parsePositiveDuration(raw) == nil {
+                diagnostics.append(
+                    DashboardInspectorDiagnostic(
+                        field: "compare",
+                        message:
+                            "Compare offset '\(raw)' must be a positive Go duration (for example, 1h, 24h, or 168h)."
+                    )
+                )
+            }
+        default:
+            diagnostics.append(
+                DashboardInspectorDiagnostic(
+                    field: "compare",
+                    message: "Compare is only supported on stat and timeseries widgets."
+                )
+            )
         }
     }
 

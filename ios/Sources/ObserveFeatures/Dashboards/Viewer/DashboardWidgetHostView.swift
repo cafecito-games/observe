@@ -210,6 +210,7 @@ internal struct DashboardWidgetHostView: View {
             widgetPlan: store.plan?.widgetPlan(at: slot.position),
             data: data,
             isRefreshing: presentation.isRefreshing,
+            baselineError: presentation.baselineError,
             lastSucceededAt: presentation.lastSucceededAt,
             effectiveTimeRange: effectiveRange,
             resolvedWindow: store.plan?.resolvedBoardWindow,

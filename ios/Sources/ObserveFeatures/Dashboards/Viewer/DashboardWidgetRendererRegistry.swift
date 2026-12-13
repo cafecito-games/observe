@@ -86,6 +86,7 @@ public struct DashboardWidgetRenderContext {
     public let widgetPlan: DashboardWidgetPlan?
     public let data: DashboardWidgetData?
     public let isRefreshing: Bool
+    public let baselineError: ObserveError?
     public let lastSucceededAt: Date?
     public let effectiveTimeRange: TimeRange
     public let resolvedWindow: DashboardAbsoluteWindow?
@@ -105,6 +106,7 @@ public struct DashboardWidgetRenderContext {
         widgetPlan: DashboardWidgetPlan?,
         data: DashboardWidgetData?,
         isRefreshing: Bool,
+        baselineError: ObserveError? = nil,
         lastSucceededAt: Date?,
         effectiveTimeRange: TimeRange,
         resolvedWindow: DashboardAbsoluteWindow?,
@@ -123,6 +125,7 @@ public struct DashboardWidgetRenderContext {
         self.widgetPlan = widgetPlan
         self.data = data
         self.isRefreshing = isRefreshing
+        self.baselineError = baselineError
         self.lastSucceededAt = lastSucceededAt
         self.effectiveTimeRange = effectiveTimeRange
         self.resolvedWindow = resolvedWindow

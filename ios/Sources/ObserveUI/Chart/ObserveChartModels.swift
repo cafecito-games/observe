@@ -8,10 +8,13 @@ import SwiftUI
 public struct ObserveChartPoint: Sendable, Hashable {
     public let timestamp: Date
     public let value: Double
+    /// Original unshifted historical timestamp when this sample belongs to a shifted baseline overlay.
+    public let originalTimestamp: Date?
 
-    public init(timestamp: Date, value: Double) {
+    public init(timestamp: Date, value: Double, originalTimestamp: Date? = nil) {
         self.timestamp = timestamp
         self.value = value
+        self.originalTimestamp = originalTimestamp
     }
 }
 

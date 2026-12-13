@@ -90,6 +90,9 @@ internal enum DashboardWidgetFieldCodec: Sendable {
                 mutation.setSource(nil)
             }
         }
+        if targetDescriptor.widgetType == .stat, let compare = mutation.widget.compare, compare != .previousWindow {
+            mutation.setCompare(nil)
+        }
         seedRequiredTargetDefaults(in: &mutation, targetType: targetDescriptor.widgetType)
     }
 

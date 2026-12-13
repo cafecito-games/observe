@@ -93,6 +93,7 @@ public struct DashboardWidgetCardPresentation: Sendable, Equatable {
     public let title: String
     public let phase: DashboardWidgetCardPhase
     public let isRefreshing: Bool
+    public let baselineError: ObserveError?
     public let lastSucceededAt: Date?
     public let canRetry: Bool
     public let headerStatus: DashboardWidgetHeaderStatus?
@@ -152,6 +153,7 @@ public struct DashboardWidgetCardPresentation: Sendable, Equatable {
             title: title,
             phase: phase,
             isRefreshing: isRefreshing,
+            baselineError: nil,
             lastSucceededAt: nil,
             canRetry: false,
             headerStatus: nil,
@@ -200,6 +202,7 @@ public struct DashboardWidgetCardPresentation: Sendable, Equatable {
             title: title,
             phase: phase,
             isRefreshing: false,
+            baselineError: nil,
             lastSucceededAt: nil,
             canRetry: false,
             headerStatus: nil,
@@ -237,6 +240,7 @@ public struct DashboardWidgetCardPresentation: Sendable, Equatable {
                 title: title,
                 phase: .failed(error),
                 isRefreshing: false,
+                baselineError: nil,
                 lastSucceededAt: execution.lastSucceededAt,
                 canRetry: failure.offersRetry,
                 headerStatus: nil,
@@ -280,6 +284,7 @@ public struct DashboardWidgetCardPresentation: Sendable, Equatable {
                 title: title,
                 phase: .staleRefresh(data: data, error: refreshError),
                 isRefreshing: execution.isRefreshing,
+                baselineError: execution.baselineError,
                 lastSucceededAt: execution.lastSucceededAt,
                 canRetry: failure.offersRetry,
                 headerStatus: status,
@@ -298,6 +303,7 @@ public struct DashboardWidgetCardPresentation: Sendable, Equatable {
             title: title,
             phase: phase,
             isRefreshing: execution.isRefreshing,
+            baselineError: execution.baselineError,
             lastSucceededAt: execution.lastSucceededAt,
             canRetry: false,
             headerStatus: nil,
