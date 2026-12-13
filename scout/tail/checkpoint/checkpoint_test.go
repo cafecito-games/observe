@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"go/parser"
 	"go/token"
+	"io"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -229,6 +230,128 @@ func TestSamePrefixReplacementDoesNotSkipRecords(t *testing.T) {
 	require.NoError(t, err)
 	_, foundMiddleDiff := reloaded2.OffsetForFile(path, idRepl9K)
 	assert.False(t, foundMiddleDiff, "replacement differing between prefix and offset must not inherit offset")
+}
+
+func TestSamePrefixSameSizeReplacementRejectedWithAnchor(t *testing.T) {
+	dir := t.TempDir()
+	checkpointPath := filepath.Join(dir, "offsets.json")
+	prefix := makeContent("fixed-header", testFingerprintBytes)
+
+	path := filepath.Join(dir, "app.log")
+	gen1Content := append(bytes.Clone(prefix), []byte("gen1-payload\n")...)
+	gen2Content := append(bytes.Clone(prefix), []byte("gen2-payload\n")...)
+	require.Equal(t, len(gen1Content), len(gen2Content))
+
+	writeFile(t, path, gen1Content)
+	idGen1, ok, err := Identify(path, testFingerprintBytes)
+	require.NoError(t, err)
+	require.True(t, ok)
+
+	store, err := Open(checkpointPath, testFingerprintBytes)
+	require.NoError(t, err)
+	store.RecordForFile(path, idGen1, int64(len(gen1Content)))
+	require.NoError(t, store.Save())
+
+	// Replace with a same-prefix, exact-same-size file whose bytes after the
+	// fingerprint window differ.
+	require.NoError(t, os.Remove(path))
+	writeFile(t, path, gen2Content)
+	idGen2, ok, err := Identify(path, testFingerprintBytes)
+	require.NoError(t, err)
+	require.True(t, ok)
+	require.Equal(t, idGen1, idGen2)
+
+	reloaded, err := Open(checkpointPath, testFingerprintBytes)
+	require.NoError(t, err)
+
+	_, found := reloaded.OffsetForFile(path, idGen2)
+	assert.False(t, found, "same-prefix same-size replacement must fail anchor verification")
+
+	// Positive control: restoring gen1 bytes matches the stored anchor hash.
+	writeFile(t, path, gen1Content)
+	offset, foundOriginal := reloaded.OffsetForFile(path, idGen1)
+	require.True(t, foundOriginal)
+	assert.Equal(t, int64(len(gen1Content)), offset)
+}
+
+func TestOffsetForOpenFileVerifiesDescriptorAfterPathRotation(t *testing.T) {
+	dir := t.TempDir()
+	checkpointPath := filepath.Join(dir, "offsets.json")
+	prefix := makeContent("open-descriptor-header", testFingerprintBytes)
+
+	path := filepath.Join(dir, "app.log")
+	rotatedPath := filepath.Join(dir, "app.log.1")
+	gen1Content := append(bytes.Clone(prefix), []byte("gen1-payload\n")...)
+	gen2Content := append(bytes.Clone(prefix), []byte("gen2-payload\n")...)
+	require.Equal(t, len(gen1Content), len(gen2Content))
+
+	writeFile(t, path, gen1Content)
+	idGen1, ok, err := Identify(path, testFingerprintBytes)
+	require.NoError(t, err)
+	require.True(t, ok)
+
+	store, err := Open(checkpointPath, testFingerprintBytes)
+	require.NoError(t, err)
+	store.RecordForFile(path, idGen1, int64(len(gen1Content)))
+	require.NoError(t, store.Save())
+
+	reloaded, err := Open(checkpointPath, testFingerprintBytes)
+	require.NoError(t, err)
+
+	// Open generation 1, then rotate path to generation 2 (same prefix and
+	// exact same size, different payload) before verifying the checkpoint.
+	gen1Handle, err := os.Open(path)
+	require.NoError(t, err)
+	defer func() {
+		require.NoError(t, gen1Handle.Close())
+	}()
+
+	require.NoError(t, os.Rename(path, rotatedPath))
+	writeFile(t, path, gen2Content)
+
+	// Path-based lookup sees generation 2 at path and rejects the stale anchor.
+	_, foundByPath := reloaded.OffsetForFile(path, idGen1)
+	assert.False(t, foundByPath)
+
+	// Descriptor-based lookup verifies generation 1's already-open handle
+	// without reopening path and without mutating its seek offset.
+	offset, foundByHandle := reloaded.OffsetForOpenFile(gen1Handle, idGen1)
+	require.True(t, foundByHandle)
+	assert.Equal(t, int64(len(gen1Content)), offset)
+
+	seekPosition, err := gen1Handle.Seek(0, io.SeekCurrent)
+	require.NoError(t, err)
+	assert.Equal(t, int64(0), seekPosition, "OffsetForOpenFile must not mutate the open file seek cursor")
+
+	// Reverse direction: open generation 2, replace path with a new inode
+	// containing generation 1, and verify generation 2's handle still fails closed.
+	gen2Handle, err := os.Open(path)
+	require.NoError(t, err)
+	defer func() {
+		require.NoError(t, gen2Handle.Close())
+	}()
+	require.NoError(t, os.Remove(path))
+	writeFile(t, path, gen1Content)
+
+	_, foundGen2 := reloaded.OffsetForOpenFile(gen2Handle, idGen1)
+	assert.False(t, foundGen2, "generation 2 open handle must not inherit generation 1 checkpoint even when path reverts")
+
+	// Growing-file resume also verifies against the open handle after path
+	// disappears.
+	appendFile(t, rotatedPath, []byte("gen1-extra-line\n"))
+	grownHandle, err := os.Open(rotatedPath)
+	require.NoError(t, err)
+	defer func() {
+		require.NoError(t, grownHandle.Close())
+	}()
+	grownID, ok, err := Identify(rotatedPath, testFingerprintBytes)
+	require.NoError(t, err)
+	require.True(t, ok)
+	require.NoError(t, os.Remove(rotatedPath))
+
+	grownOffset, foundGrown := reloaded.OffsetForOpenFile(grownHandle, grownID)
+	require.True(t, foundGrown)
+	assert.Equal(t, int64(len(gen1Content)), grownOffset)
 }
 
 func TestGrowingFileResumesWithVerifiedAnchorAcrossRestart(t *testing.T) {

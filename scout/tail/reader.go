@@ -21,6 +21,8 @@ import (
 
 const readChunkSize = 32 * 1024
 
+var errFileTooShort = errors.New("tail: file shorter than fingerprint window")
+
 type compiledSource struct {
 	name            string
 	paths           []string
@@ -63,8 +65,8 @@ type fileReader struct {
 func newFileReader(
 	source compiledSource,
 	path string,
-	initialID checkpoint.Identity,
 	watcher *Watcher,
+	resumeFromStore bool,
 ) (*fileReader, error) {
 	chunkSize := max(min(readChunkSize, watcher.maxLineBytes), 256)
 
@@ -87,16 +89,61 @@ func newFileReader(
 		multiline:             newMultilineAssembler(source.startPattern, watcher.multilineMaxBytes),
 	}
 
-	if err := reader.openHandle(initialID, true); err != nil {
+	if err := reader.openHandle(resumeFromStore); err != nil {
 		return nil, err
 	}
 	return reader, nil
 }
 
-func (r *fileReader) openHandle(id checkpoint.Identity, resumeFromStore bool) error {
+func identifyOpenFile(file *os.File, fingerprintBytes int) (checkpoint.Identity, bool, error) {
+	info, err := file.Stat()
+	if err != nil {
+		return checkpoint.Identity{}, false, err
+	}
+	if !info.Mode().IsRegular() {
+		return checkpoint.Identity{}, false, fmt.Errorf("tail: %q is not a regular file", file.Name())
+	}
+
+	size := info.Size()
+	if size < int64(fingerprintBytes) {
+		return checkpoint.Identity{}, false, nil
+	}
+
+	hasher := sha256.New()
+	copied, err := io.CopyN(hasher, file, int64(fingerprintBytes))
+	if err != nil {
+		if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+			return checkpoint.Identity{}, false, nil
+		}
+		return checkpoint.Identity{}, false, err
+	}
+	if copied < int64(fingerprintBytes) {
+		return checkpoint.Identity{}, false, nil
+	}
+	if _, err := file.Seek(0, io.SeekStart); err != nil {
+		return checkpoint.Identity{}, false, err
+	}
+
+	return checkpoint.Identity{
+		Fingerprint: hex.EncodeToString(hasher.Sum(nil)),
+		Size:        size,
+	}, true, nil
+}
+
+func (r *fileReader) openHandle(resumeFromStore bool) error {
 	file, err := os.Open(r.path)
 	if err != nil {
 		return err
+	}
+
+	id, ok, idErr := identifyOpenFile(file, r.fingerprintBytes)
+	if idErr != nil {
+		_ = file.Close()
+		return idErr
+	}
+	if !ok {
+		_ = file.Close()
+		return errFileTooShort
 	}
 
 	startOffset := int64(0)
@@ -105,7 +152,11 @@ func (r *fileReader) openHandle(id checkpoint.Identity, resumeFromStore bool) er
 			stored int64
 			found  bool
 		)
-		if verifiedStore, ok := r.store.(interface {
+		if openFileStore, ok := r.store.(interface {
+			OffsetForOpenFile(file *os.File, id checkpoint.Identity) (int64, bool)
+		}); ok {
+			stored, found = openFileStore.OffsetForOpenFile(file, id)
+		} else if verifiedStore, ok := r.store.(interface {
 			OffsetForFile(path string, id checkpoint.Identity) (int64, bool)
 		}); ok {
 			stored, found = verifiedStore.OffsetForFile(r.path, id)
@@ -153,12 +204,12 @@ func (r *fileReader) closeHandle() {
 	}
 }
 
-func (r *fileReader) run(ctx context.Context) {
+func (r *fileReader) run(ctx context.Context) (resetOnReopen bool) {
 	defer r.closeHandle()
 
 	// Perform an immediate initial read before waiting on pollInterval.
 	if err := r.drainCurrentHandle(ctx); err != nil {
-		return
+		return false
 	}
 
 	pollTicker := time.NewTicker(r.pollInterval)
@@ -197,18 +248,18 @@ func (r *fileReader) run(ctx context.Context) {
 	for {
 		select {
 		case <-ctx.Done():
-			return
+			return false
 		case <-flushCh:
 			flushCh = nil
 			if event := r.multiline.Flush(); event != nil {
 				if err := r.emitEvent(ctx, event); err != nil {
-					return
+					return false
 				}
 			}
 		case <-pollTicker.C:
-			done, err := r.poll(ctx)
+			done, reset, err := r.poll(ctx)
 			if err != nil || done {
-				return
+				return reset
 			}
 			resetFlushTimer()
 		}
@@ -217,23 +268,28 @@ func (r *fileReader) run(ctx context.Context) {
 
 // poll checks path identity via checkpoint.Identify to detect rotation,
 // truncation, deletion, or growth, then reads any new complete lines.
-func (r *fileReader) poll(ctx context.Context) (done bool, err error) {
+// resetOnReopen reports whether the next reader opened for r.path should start
+// at offset 0 instead of consulting the checkpoint store (for example after a
+// live rotation or truncation).
+func (r *fileReader) poll(ctx context.Context) (done bool, resetOnReopen bool, err error) {
 	pathID, ok, idErr := checkpoint.Identify(r.path, r.fingerprintBytes)
 	if idErr != nil {
+		notExist := errors.Is(idErr, os.ErrNotExist)
 		// Drain the already-open handle before exiting so no trailing lines
 		// written before deletion or replacement are lost.
 		if drainErr := r.drainAndFlushEOF(ctx); drainErr != nil {
-			return true, drainErr
+			return true, notExist, drainErr
 		}
-		if !errors.Is(idErr, os.ErrNotExist) {
-			if errors.Is(idErr, os.ErrPermission) {
-				r.onUnreadable()
-			} else {
-				r.onReadError()
-			}
-			r.warn(fmt.Sprintf("source %q file %q unavailable: %v", r.source.name, r.path, idErr))
+		if notExist {
+			return true, true, nil
 		}
-		return true, nil
+		if errors.Is(idErr, os.ErrPermission) {
+			r.onUnreadable()
+		} else {
+			r.onReadError()
+		}
+		r.warn(fmt.Sprintf("source %q file %q unavailable: %v", r.source.name, r.path, idErr))
+		return true, false, nil
 	}
 
 	handleInfo, handleStatErr := r.file.Stat()
@@ -244,15 +300,15 @@ func (r *fileReader) poll(ctx context.Context) (done bool, err error) {
 		// truncation of our open handle from rotation to a brand-new small file.
 		if handleTruncated {
 			if flushErr := r.flushPendingMultiline(ctx); flushErr != nil {
-				return true, flushErr
+				return true, true, flushErr
 			}
 			r.warn(fmt.Sprintf("source %q file %q truncated (offset %d > size %d); resetting to 0", r.source.name, r.path, r.readOffset, handleInfo.Size()))
-			return true, nil
+			return true, true, nil
 		}
 		if drainErr := r.drainAndFlushEOF(ctx); drainErr != nil {
-			return true, drainErr
+			return true, true, drainErr
 		}
-		return true, nil
+		return true, true, nil
 	}
 
 	// Detect rotation when the content fingerprint changes, when the open file
@@ -269,44 +325,54 @@ func (r *fileReader) poll(ctx context.Context) (done bool, err error) {
 	if pathID.Fingerprint != r.identity.Fingerprint || samePrefixRotated {
 		if handleTruncated {
 			if flushErr := r.flushPendingMultiline(ctx); flushErr != nil {
-				return true, flushErr
+				return true, true, flushErr
 			}
 			r.warn(fmt.Sprintf("source %q file %q truncated (offset %d > size %d); resetting to 0", r.source.name, r.path, r.readOffset, handleInfo.Size()))
 		} else {
 			// Rotation: always drain the old handle to EOF before switching.
 			if drainErr := r.drainAndFlushEOF(ctx); drainErr != nil {
-				return true, drainErr
+				return true, true, drainErr
 			}
 		}
 
 		r.closeHandle()
-		if openErr := r.openHandle(pathID, false); openErr != nil {
+		if openErr := r.openHandle(false); openErr != nil {
+			if errors.Is(openErr, os.ErrNotExist) || errors.Is(openErr, errFileTooShort) {
+				return true, true, nil
+			}
 			if errors.Is(openErr, os.ErrPermission) {
 				r.onUnreadable()
-			} else if !errors.Is(openErr, os.ErrNotExist) {
+			} else {
 				r.onReadError()
 			}
 			r.warn(fmt.Sprintf("source %q failed to open rotated file %q: %v", r.source.name, r.path, openErr))
-			return true, openErr
+			return true, true, openErr
 		}
 		if drainErr := r.drainCurrentHandle(ctx); drainErr != nil {
-			return true, drainErr
+			return true, false, drainErr
 		}
-		return false, nil
+		return false, false, nil
 	}
 
 	// Same fingerprint, and file shrunk below our read offset: in-place truncation.
 	if pathID.Truncated(r.readOffset) || handleTruncated {
 		if flushErr := r.flushPendingMultiline(ctx); flushErr != nil {
-			return true, flushErr
+			return true, true, flushErr
 		}
-		r.warn(fmt.Sprintf("source %q file %q truncated (offset %d > size %d); resetting to 0", r.source.name, r.path, r.readOffset, pathID.Size))
+		truncatedSize := pathID.Size
+		if handleTruncated && handleInfo.Size() < truncatedSize {
+			truncatedSize = handleInfo.Size()
+		}
+		r.warn(fmt.Sprintf("source %q file %q truncated (offset %d > size %d); resetting to 0", r.source.name, r.path, r.readOffset, truncatedSize))
 		if _, seekErr := r.file.Seek(0, io.SeekStart); seekErr != nil {
 			r.onReadError()
 			r.warn(fmt.Sprintf("source %q failed to seek truncated file %q to 0: %v", r.source.name, r.path, seekErr))
-			return true, seekErr
+			return true, true, seekErr
 		}
-		r.identity = pathID
+		r.identity = checkpoint.Identity{
+			Fingerprint: pathID.Fingerprint,
+			Size:        truncatedSize,
+		}
 		r.readOffset = 0
 		r.prefixHasher.Reset()
 		r.partial = r.partial[:0]
@@ -316,17 +382,17 @@ func (r *fileReader) poll(ctx context.Context) (done bool, err error) {
 		r.lastMultilineAt = time.Time{}
 
 		if drainErr := r.drainCurrentHandle(ctx); drainErr != nil {
-			return true, drainErr
+			return true, false, drainErr
 		}
-		return false, nil
+		return false, false, nil
 	}
 
 	// Same file, unchanged or appended. Update identity size before reading.
 	r.identity = pathID
 	if drainErr := r.drainCurrentHandle(ctx); drainErr != nil {
-		return true, drainErr
+		return true, false, drainErr
 	}
-	return false, nil
+	return false, false, nil
 }
 
 func (r *fileReader) flushPendingMultiline(ctx context.Context) error {

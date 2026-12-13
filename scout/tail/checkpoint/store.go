@@ -307,13 +307,47 @@ func (s *FileStore) Offset(id Identity) (int64, bool) {
 
 // OffsetForFile returns the stored byte offset for id at path.
 //
-// An exact (Fingerprint, Size) match is always checked first. If the file grew
-// while scout was stopped (id.Size > stored size), OffsetForFile checks stored
-// entries with the same Fingerprint that carry a full-prefix content anchor
-// hash covering [0, offset), verifying every byte that would be skipped before
-// resuming. Any replacement file that differs anywhere in [0, offset) fails
-// the anchor check and returns (0, false) so no records are silently skipped.
+// An exact (Fingerprint, Size) match is always checked first; when that entry
+// carries a full-prefix content anchor hash, OffsetForFile verifies bytes
+// [0, offset) before resuming so a same-prefix, same-size replacement file
+// never inherits a stale checkpoint. If the file grew while scout was stopped
+// (id.Size > stored size), OffsetForFile checks stored entries with the same
+// Fingerprint that carry a full-prefix content anchor hash covering
+// [0, offset), verifying every byte that would be skipped before resuming. Any
+// replacement file that differs anywhere in [0, offset) fails the anchor check
+// and returns (0, false) so no records are silently skipped.
 func (s *FileStore) OffsetForFile(path string, id Identity) (int64, bool) {
+	if id.Fingerprint == "" || id.Size < 0 {
+		return 0, false
+	}
+
+	if strings.TrimSpace(path) == "" {
+		return s.OffsetForOpenFile(nil, id)
+	}
+
+	file, err := os.Open(path)
+	if err != nil {
+		return s.OffsetForOpenFile(nil, id)
+	}
+	defer func() {
+		_ = file.Close()
+	}()
+	return s.OffsetForOpenFile(file, id)
+}
+
+// OffsetForOpenFile returns the stored byte offset for id verified directly
+// against an already-open file descriptor without reopening its pathname or
+// mutating its seek offset.
+//
+// An exact (Fingerprint, Size) match is always checked first; when that entry
+// carries a full-prefix content anchor hash, OffsetForOpenFile verifies bytes
+// [0, offset) on file before resuming so a same-prefix, same-size replacement
+// file never inherits a stale checkpoint and a concurrent rotation of the
+// pathname cannot cause a false mismatch or replay. If the file grew while
+// scout was stopped (id.Size > stored size), OffsetForOpenFile checks stored
+// entries with the same Fingerprint that carry a full-prefix content anchor
+// hash covering [0, offset).
+func (s *FileStore) OffsetForOpenFile(file *os.File, id Identity) (int64, bool) {
 	if id.Fingerprint == "" || id.Size < 0 {
 		return 0, false
 	}
@@ -321,7 +355,17 @@ func (s *FileStore) OffsetForFile(path string, id Identity) (int64, bool) {
 	s.mu.RLock()
 	if entry, ok := s.entries[entryKey{fingerprint: id.Fingerprint, size: id.Size}]; ok {
 		s.mu.RUnlock()
-		return entry.offset, true
+		if entry.anchorHash == "" {
+			return entry.offset, true
+		}
+		if entry.offset <= 0 || file == nil {
+			return 0, false
+		}
+		hash, ok := computeAnchorHashFromOpenFile(file, id.Fingerprint, entry.offset, s.fingerprintBytes)
+		if ok && hash == entry.anchorHash {
+			return entry.offset, true
+		}
+		return 0, false
 	}
 
 	var candidates []entryState
@@ -336,7 +380,7 @@ func (s *FileStore) OffsetForFile(path string, id Identity) (int64, bool) {
 	}
 	s.mu.RUnlock()
 
-	if len(candidates) == 0 || strings.TrimSpace(path) == "" {
+	if len(candidates) == 0 || file == nil {
 		return 0, false
 	}
 
@@ -346,7 +390,7 @@ func (s *FileStore) OffsetForFile(path string, id Identity) (int64, bool) {
 	})
 
 	for _, candidate := range candidates {
-		hash, ok := computeAnchorHash(path, id.Fingerprint, candidate.offset, s.fingerprintBytes)
+		hash, ok := computeAnchorHashFromOpenFile(file, id.Fingerprint, candidate.offset, s.fingerprintBytes)
 		if ok && hash == candidate.anchorHash {
 			return candidate.offset, true
 		}
@@ -433,6 +477,18 @@ func computeAnchorHash(path, expectedFingerprint string, offset int64, fingerpri
 		_ = file.Close()
 	}()
 
+	return computeAnchorHashFromOpenFile(file, expectedFingerprint, offset, fingerprintBytes)
+}
+
+// computeAnchorHashFromOpenFile verifies in a single sequential pass via
+// ReadAt (preserving file's seek offset) that file is a regular file whose
+// opening fingerprintBytes hash to expectedFingerprint, and returns the SHA-256
+// hex digest of every byte in [0, offset).
+func computeAnchorHashFromOpenFile(file *os.File, expectedFingerprint string, offset int64, fingerprintBytes int) (string, bool) {
+	if file == nil || offset <= 0 || fingerprintBytes <= 0 || expectedFingerprint == "" {
+		return "", false
+	}
+
 	info, err := file.Stat()
 	if err != nil || !info.Mode().IsRegular() {
 		return "", false
@@ -442,17 +498,18 @@ func computeAnchorHash(path, expectedFingerprint string, offset int64, fingerpri
 		return "", false
 	}
 
+	section := io.NewSectionReader(file, 0, max(fpLen, offset))
 	prefixHasher := sha256.New()
 	anchorHasher := sha256.New()
 	both := io.MultiWriter(prefixHasher, anchorHasher)
 
 	sharedLen := min(fpLen, offset)
-	if copied, err := io.CopyN(both, file, sharedLen); err != nil || copied != sharedLen {
+	if copied, err := io.CopyN(both, section, sharedLen); err != nil || copied != sharedLen {
 		return "", false
 	}
 	if fpLen > offset {
 		rem := fpLen - offset
-		if copied, err := io.CopyN(prefixHasher, file, rem); err != nil || copied != rem {
+		if copied, err := io.CopyN(prefixHasher, section, rem); err != nil || copied != rem {
 			return "", false
 		}
 	}
@@ -461,7 +518,7 @@ func computeAnchorHash(path, expectedFingerprint string, offset int64, fingerpri
 	}
 	if offset > fpLen {
 		rem := offset - fpLen
-		if copied, err := io.CopyN(anchorHasher, file, rem); err != nil || copied != rem {
+		if copied, err := io.CopyN(anchorHasher, section, rem); err != nil || copied != rem {
 			return "", false
 		}
 	}

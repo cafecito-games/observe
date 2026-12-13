@@ -20,6 +20,8 @@ import (
 	"github.com/cafecito-games/observe/scout/tail/checkpoint"
 )
 
+const maxFreshOnReopenEntries = 4096
+
 type readerKey struct {
 	source string
 	path   string
@@ -40,9 +42,11 @@ type Watcher struct {
 	handler               Handler
 	warn                  func(string)
 
-	mu            sync.Mutex
-	activeReaders map[readerKey]struct{}
-	wg            sync.WaitGroup
+	mu                  sync.Mutex
+	activeReaders       map[readerKey]struct{}
+	freshOnReopen       map[readerKey]uint64
+	freshReopenSequence uint64
+	wg                  sync.WaitGroup
 
 	statsMu                 sync.RWMutex
 	sourcesMatched          map[string]int
@@ -195,6 +199,7 @@ func NewWatcher(cfg WatcherConfig, handler Handler) (*Watcher, error) {
 		handler:                 handler,
 		warn:                    warnFn,
 		activeReaders:           make(map[readerKey]struct{}),
+		freshOnReopen:           make(map[readerKey]uint64),
 		sourcesMatched:          sourcesMatched,
 		zeroMatchScans:          zeroMatchScans,
 		unreadableFilesBySource: unreadableFilesBySource,
@@ -273,7 +278,7 @@ func (w *Watcher) scan(ctx context.Context) {
 				continue
 			}
 
-			id, ok, err := checkpoint.Identify(path, w.fingerprintBytes)
+			_, ok, err := checkpoint.Identify(path, w.fingerprintBytes)
 			if err != nil {
 				if errors.Is(err, os.ErrNotExist) {
 					continue
@@ -294,7 +299,7 @@ func (w *Watcher) scan(ctx context.Context) {
 				continue
 			}
 
-			if openErr := w.startReader(ctx, source, path, id); errors.Is(openErr, os.ErrPermission) {
+			if openErr := w.startReader(ctx, source, path); errors.Is(openErr, os.ErrPermission) {
 				scanUnreadable++
 				unreadableBySource[source.name]++
 			}
@@ -318,7 +323,7 @@ func (w *Watcher) hasActiveReader(key readerKey) bool {
 	return exists
 }
 
-func (w *Watcher) startReader(ctx context.Context, source compiledSource, path string, initialID checkpoint.Identity) error {
+func (w *Watcher) startReader(ctx context.Context, source compiledSource, path string) error {
 	key := readerKey{source: source.name, path: path}
 
 	w.mu.Lock()
@@ -326,33 +331,65 @@ func (w *Watcher) startReader(ctx context.Context, source compiledSource, path s
 		w.mu.Unlock()
 		return nil
 	}
-	reader, err := newFileReader(source, path, initialID, w)
+	_, startFresh := w.freshOnReopen[key]
+	reader, err := newFileReader(source, path, w, !startFresh)
 	if err != nil {
 		w.mu.Unlock()
 		if errors.Is(err, os.ErrPermission) {
 			w.incUnreadableFiles()
 			w.warn(fmt.Sprintf("source %q unreadable file %q: %v", source.name, path, err))
-		} else if !errors.Is(err, os.ErrNotExist) {
+		} else if !errors.Is(err, os.ErrNotExist) && !errors.Is(err, errFileTooShort) {
 			w.incReadErrors()
 			w.warn(fmt.Sprintf("source %q failed to open %q: %v", source.name, path, err))
 		}
 		return err
 	}
 
+	delete(w.freshOnReopen, key)
 	w.activeReaders[key] = struct{}{}
 	w.wg.Add(1)
 	w.mu.Unlock()
 
 	go func() {
+		resetOnReopen := false
 		defer func() {
 			w.mu.Lock()
 			delete(w.activeReaders, key)
+			if resetOnReopen {
+				w.markFreshOnReopenLocked(key)
+			}
 			w.mu.Unlock()
 			w.wg.Done()
 		}()
-		reader.run(ctx)
+		resetOnReopen = reader.run(ctx)
 	}()
 	return nil
+}
+
+func (w *Watcher) markFreshOnReopenLocked(key readerKey) {
+	if w.store == nil {
+		return
+	}
+	w.freshReopenSequence++
+	w.freshOnReopen[key] = w.freshReopenSequence
+	if len(w.freshOnReopen) <= maxFreshOnReopenEntries {
+		return
+	}
+	var (
+		oldestKey      readerKey
+		oldestSequence uint64
+		hasOldest      bool
+	)
+	for candidateKey, sequence := range w.freshOnReopen {
+		if !hasOldest || sequence < oldestSequence {
+			oldestKey = candidateKey
+			oldestSequence = sequence
+			hasOldest = true
+		}
+	}
+	if hasOldest {
+		delete(w.freshOnReopen, oldestKey)
+	}
 }
 
 // Stats returns a point-in-time snapshot of Watcher observability counters.
