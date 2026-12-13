@@ -2611,6 +2611,18 @@ components:
           description: Minimum observed sample value across the merged sketch.
           format: double
           type: number
+        p25:
+          description: Approximate 25th percentile of the merged DDSketch, bounded by the observed min and max. Older servers omit this field.
+          format: double
+          type: number
+        p50:
+          description: Approximate median of the merged DDSketch, bounded by the observed min and max. Older servers omit this field.
+          format: double
+          type: number
+        p75:
+          description: Approximate 75th percentile of the merged DDSketch, bounded by the observed min and max. Older servers omit this field.
+          format: double
+          type: number
         relative_accuracy:
           description: DDSketch relative accuracy parameter governing adaptive bin widths.
           format: double
@@ -3915,6 +3927,7 @@ components:
             - bar
             - heatmap
             - histogram
+            - box_plot
             - issue_list
             - alert_list
             - log_stream
@@ -7204,7 +7217,7 @@ paths:
         - Metrics
   /v1/metrics/distribution:
     get:
-      description: "Merges persisted DDSketch blobs across the requested inclusive time window per label group and returns adaptive approximate histogram bins. Bounds are ordered and approximate; empty distributions return series: []."
+      description: "Merges persisted DDSketch blobs across the requested inclusive time window per label group and returns approximate p25, p50 and p75 quartiles alongside adaptive histogram bins. Empty distributions return series: []."
       operationId: getMetricDistribution
       parameters:
         - description: Project ID or slug to filter by.

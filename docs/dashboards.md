@@ -125,7 +125,7 @@ sections:
     rows:
       - height: compact             # required; compact | medium | tall (no default)
         widgets:                    # 3 widgets without span divide 12 columns evenly (4 + 4 + 4)
-          - type: stat              # required; one of the 16 widget types
+          - type: stat              # required; one of the widget types
             title: p99 checkout     # optional; widget header title (default: none)
             query: checkout_latency # named query from `queries` (mutually exclusive with formula / inline metric)
             agg: p99                # avg | sum | min | max | last | count | rate | p50 | p90 | p95 | p99
@@ -284,7 +284,7 @@ permitted by its `type` (see [Widget types](#widget-types)).
 
 | Field | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
-| `type` | `string` | Yes | — | One of the 16 supported widget types. Unknown types are rejected. |
+| `type` | `string` | Yes | — | One of the supported widget types. Unknown types are rejected. |
 | `title` | `string` | No | none | Optional header title displayed on the widget tile. |
 | `span` | `int` | No | even split | Column width out of 12 (`1`–`12`). See [Layout model](#layout-model-read-this-first). |
 | `project` | `string` | No | board `project` | Project override. Supports `$variable` interpolation. |
@@ -486,7 +486,7 @@ other, never both. A reference cycle is rejected by name, naming the path it fou
   forever. A constant subexpression that overflows to a non-finite value is rejected the same way.
 - **Allowed widget types:** `stat`, `meter`, `timeseries`, `stacked_area` (referenced metric queries
   with an `agg` must use additive `sum`, `count`, or `rate`), `bar`, and `heatmap`. Formulas are
-  rejected on `quantile_band`, `histogram`, `log_volume`, `log_stream`, `alert_status`,
+  rejected on `quantile_band`, `histogram`, `box_plot`, `log_volume`, `log_stream`, `alert_status`,
   `alert_list`, `issue_list`, `transactions`, `session_health`, and `note`.
 
 ### Aggregation order
@@ -526,7 +526,7 @@ every bucket, so there is no order to choose.
 
 ## Widget types
 
-Observe defines **16** widget types. Any `type` outside this list is rejected fail-closed rather
+Observe supports the following widget types. Any `type` outside this list is rejected fail-closed rather
 than ignored.
 
 ### Summary table
@@ -544,6 +544,7 @@ than ignored.
 | `bar` | `queryMetrics` (or `queryLogs` / Stage 2 batch) | `query`, `formula`, or inline `metric`/`source` | Horizontal top-`k` bar chart |
 | `heatmap` | `queryMetrics` (or Stage 2 batch) | metric `query`, `formula`, or inline `metric` | Group × time heat cells (rejects `logs`) |
 | `histogram` | `GET /v1/metrics/distribution` (**Stage 2**) | metric `query` or inline `metric` | DDSketch distribution buckets (rejects `formula` and `logs`) |
+| `box_plot` | `GET /v1/metrics/distribution` | metric `query` or inline `metric` | Approximate quartiles with observed min/max whiskers per group |
 | `issue_list` | `listIssues` | *(none beyond `type`)* | Ranked error groups with sparklines |
 | `alert_list` | `getAlerts` | *(none beyond `type`)* | Firing/pending/ok rules with observed values |
 | `log_stream` | `queryLogs` (SSE live tail) | *(none beyond `type`)* | Live tail; **at most 2 per dashboard** |
@@ -552,7 +553,7 @@ than ignored.
 
 ### Per-widget reference
 
-All 16 types accept the common layout fields `title` and `span`. All telemetry-backed types also
+All types accept the common layout fields `title` and `span`. All telemetry-backed types also
 accept `project` and `range` (inheriting the board's `project` and `range` when omitted).
 
 1. **`stat`** — *Source: `queryMetrics` (or `queryLogs` / Stage 2 `POST /v1/metrics/batch`)*
@@ -639,6 +640,49 @@ accept `project` and `range` (inheriting the board's `project` and `range` when 
     - **Accepted:** `title`, `span`.
     - **Rejected:** `query`, `formula`, `metric`, `source`.
 
+### Box plots by release
+
+A `box_plot` compares distributions over one window. Use an inline `metric` or a named metric
+`query` as in this example. Both accept `where`, `group_by` and `top`. Omit `agg` and `step` on
+both the query and the widget. The validator also rejects `aggs`, `agg_order`, formulas, log
+sources, `levels` and `q`.
+
+```yaml
+version: 1
+dashboard: release-latency
+title: Release latency
+project: game-server
+range: 1h
+queries:
+  latency:
+    metric: api.latency
+    where: {env: prod}
+    group_by: [release]
+    top: 5
+sections:
+  - id: summary
+    title: Summary
+    rows:
+      - height: medium
+        widgets:
+          - type: box_plot
+            title: Latency by release
+            query: latency
+            unit: ms
+```
+
+`GET /v1/metrics/distribution` accepts the metric `name`, `project`, inclusive `from` and `to`
+timestamps, repeated `where=key=value` filters, `group_by` and `top` (ranked by sample count).
+Each group in `series` includes approximate `p25`, `p50` and `p75` from its merged DDSketch across
+all matching partitions. The box spans p25 to p75 with a median line at p50. Whiskers extend
+to the observed `min` and `max`, including outliers. A single sample collapses the box to that
+value. Histograms continue to use the same `buckets`, `count`, `unit` and `relative_accuracy`.
+
+An empty window returns `series: []`. Zero is a valid quartile. Older servers omit the quartile
+fields. If any are missing or violate `min ≤ p25 ≤ p50 ≤ p75 ≤ max`, show the box as unavailable.
+[Response fixtures](../sdk/go/client/testdata/box_plot/) cover grouped data, an empty window and
+a rejected request.
+
 ---
 
 ## Validation constraints to know up front
@@ -650,7 +694,7 @@ Validation runs fail-closed both locally (`observe dashboards validate`) and on 
   connection; a third `log_stream` anywhere on the board is rejected at validation.
 - **`stacked_area` forbids percentiles and non-additive aggregations.** Only `sum`, `count`, and
   `rate` may be stacked; `p50`, `p90`, `p95`, `p99`, `avg`, `min`, `max`, and `last` are rejected.
-- **Strict widget-type enumeration.** Any `type` outside the 16 types listed above is rejected
+- **Strict widget-type enumeration.** Any `type` outside the types listed above is rejected
   rather than silently skipped.
 - **Strict YAML and JSON decoding.** Unknown keys, duplicate mapping keys, non-mapping roots, and
   multi-document YAML (`---`) fail validation with file, line, and column diagnostics.

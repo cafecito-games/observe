@@ -44,7 +44,7 @@ func TestDashboardHumaSchemaGeneration(t *testing.T) {
 	require.NotNil(t, widgetSchema)
 	typeProp := widgetSchema.Properties["type"]
 	require.NotNil(t, typeProp)
-	require.Len(t, typeProp.Enum, 16)
+	require.Len(t, typeProp.Enum, len(dashboard.AllWidgetTypes()))
 	for _, widgetType := range dashboard.AllWidgetTypes() {
 		assert.Contains(t, typeProp.Enum, string(widgetType))
 	}

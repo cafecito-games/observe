@@ -162,10 +162,10 @@ const (
 	IssueOrderByFirstSeen IssueOrderBy = "first_seen"
 )
 
-// WidgetType enumerates the 16 supported dashboard widget types.
+// WidgetType enumerates the supported dashboard widget types.
 type WidgetType string
 
-// The 16 widget types a dashboard row may contain.
+// The widget types a dashboard row may contain.
 const (
 	WidgetTypeStat          WidgetType = "stat"
 	WidgetTypeMeter         WidgetType = "meter"
@@ -178,6 +178,7 @@ const (
 	WidgetTypeBar           WidgetType = "bar"
 	WidgetTypeHeatmap       WidgetType = "heatmap"
 	WidgetTypeHistogram     WidgetType = "histogram"
+	WidgetTypeBoxPlot       WidgetType = "box_plot"
 	WidgetTypeIssueList     WidgetType = "issue_list"
 	WidgetTypeAlertList     WidgetType = "alert_list"
 	WidgetTypeLogStream     WidgetType = "log_stream"
@@ -197,6 +198,7 @@ var allWidgetTypes = []WidgetType{
 	WidgetTypeBar,
 	WidgetTypeHeatmap,
 	WidgetTypeHistogram,
+	WidgetTypeBoxPlot,
 	WidgetTypeIssueList,
 	WidgetTypeAlertList,
 	WidgetTypeLogStream,
@@ -204,12 +206,12 @@ var allWidgetTypes = []WidgetType{
 	WidgetTypeNote,
 }
 
-// AllWidgetTypes returns a copy of the canonical 16 widget types.
+// AllWidgetTypes returns a copy of the canonical widget types.
 func AllWidgetTypes() []WidgetType {
 	return slices.Clone(allWidgetTypes)
 }
 
-// IsValidWidgetType reports whether widgetType is one of the 16 supported widget types.
+// IsValidWidgetType reports whether widgetType is one of the supported widget types.
 func IsValidWidgetType(widgetType WidgetType) bool {
 	return slices.Contains(allWidgetTypes, widgetType)
 }
@@ -291,7 +293,7 @@ type ThresholdRule struct {
 
 // Widget describes a single visualization or informational tile inside a Row.
 type Widget struct {
-	Type  WidgetType `yaml:"type" json:"type" enum:"stat,meter,alert_status,session_health,timeseries,quantile_band,stacked_area,log_volume,bar,heatmap,histogram,issue_list,alert_list,log_stream,transactions,note" doc:"Widget visualization type."`
+	Type  WidgetType `yaml:"type" json:"type" enum:"stat,meter,alert_status,session_health,timeseries,quantile_band,stacked_area,log_volume,bar,heatmap,histogram,box_plot,issue_list,alert_list,log_stream,transactions,note" doc:"Widget visualization type."`
 	Title string     `yaml:"title,omitempty" json:"title,omitempty" doc:"Optional display title shown in the widget header."`
 	Span  *int       `yaml:"span,omitempty" json:"span,omitempty" minimum:"1" maximum:"12" doc:"Optional column width out of 12; omitted widgets share remaining row columns evenly."`
 

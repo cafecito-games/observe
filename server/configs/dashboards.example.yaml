@@ -62,7 +62,7 @@ sections:
     rows:
       - height: compact             # required; compact | medium | tall (no default)
         widgets:                    # 3 widgets without span divide 12 columns evenly (4 + 4 + 4)
-          - type: stat              # required; one of the 16 widget types
+          - type: stat              # required; one of the widget types
             title: p99 checkout     # optional; widget header title (default: none)
             query: checkout_latency # named query from `queries` (mutually exclusive with formula / inline metric)
             agg: p99                # avg | sum | min | max | last | count | rate | p50 | p90 | p95 | p99

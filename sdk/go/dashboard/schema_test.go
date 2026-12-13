@@ -13,7 +13,6 @@ import (
 
 func TestAllWidgetTypes(t *testing.T) {
 	types := AllWidgetTypes()
-	require.Len(t, types, 16)
 
 	expected := []WidgetType{
 		WidgetTypeStat,
@@ -27,6 +26,7 @@ func TestAllWidgetTypes(t *testing.T) {
 		WidgetTypeBar,
 		WidgetTypeHeatmap,
 		WidgetTypeHistogram,
+		WidgetTypeBoxPlot,
 		WidgetTypeIssueList,
 		WidgetTypeAlertList,
 		WidgetTypeLogStream,

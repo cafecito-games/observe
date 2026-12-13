@@ -32,7 +32,8 @@ type MetricDistributionBucket struct {
 }
 
 // MetricDistributionSeries is one grouped adaptive histogram returned by
-// GetMetricDistribution.
+// GetMetricDistribution. P25, P50, and P75 are approximate quartiles of the
+// merged sketch. Older servers omit them (nil), distinct from observed zeros.
 type MetricDistributionSeries struct {
 	Type             MetricType                 `json:"type"`
 	Unit             string                     `json:"unit,omitempty"`
@@ -40,6 +41,9 @@ type MetricDistributionSeries struct {
 	Count            int64                      `json:"count"`
 	Min              float64                    `json:"min"`
 	Max              float64                    `json:"max"`
+	P25              *float64                   `json:"p25,omitempty"`
+	P50              *float64                   `json:"p50,omitempty"`
+	P75              *float64                   `json:"p75,omitempty"`
 	RelativeAccuracy float64                    `json:"relative_accuracy"`
 	Buckets          []MetricDistributionBucket `json:"buckets"`
 }
