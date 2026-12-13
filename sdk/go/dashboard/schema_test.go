@@ -26,6 +26,7 @@ func TestAllWidgetTypes(t *testing.T) {
 		WidgetTypeStackedArea,
 		WidgetTypeLogVolume,
 		WidgetTypeBar,
+		WidgetTypePie,
 		WidgetTypeHeatmap,
 		WidgetTypeHistogram,
 		WidgetTypeBoxPlot,

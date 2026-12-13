@@ -12,6 +12,7 @@ extension DashboardWidgetDescriptorMatrix {
         makeQuantileBandDescriptor(),
         makeStackedAreaDescriptor(),
         makeBarDescriptor(),
+        makePieDescriptor(),
         makeHeatmapDescriptor(),
         makeHistogramDescriptor(),
         makeBoxPlotDescriptor(),
@@ -136,6 +137,24 @@ extension DashboardWidgetDescriptorMatrix {
             scopeFields: metricScope,
             staticAndOperationalFields: [],
             visualizationFields: [.unit, .colourBy],
+            requiredFields: [],
+            supportsLogBucketStep: false
+        )
+    }
+
+    private static func makePieDescriptor() -> DashboardWidgetDescriptor {
+        DashboardWidgetDescriptor(
+            widgetType: .pie,
+            displayName: "Pie Chart",
+            systemImage: "chart.pie",
+            requiresDataSource: true,
+            supportedInputModes: allDataModes,
+            namedQueryFilter: .any,
+            aggregationPolicy: .additiveOnly,
+            supportsAggregationOrder: false,
+            scopeFields: metricScope,
+            staticAndOperationalFields: [],
+            visualizationFields: [.unit, .pieStyle, .showTotal, .pieLabels],
             requiredFields: [],
             supportsLogBucketStep: false
         )

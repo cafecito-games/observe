@@ -222,7 +222,7 @@ extension DashboardStore {
         into scope: inout CacheInvalidationScope
     ) {
         switch widgetType {
-        case .stat, .meter, .timeseries, .quantileBand, .stackedArea, .bar, .heatmap, .histogram, .boxPlot:
+        case .stat, .meter, .timeseries, .quantileBand, .stackedArea, .bar, .pie, .heatmap, .histogram, .boxPlot:
             scope.metrics = true
         case .logVolume:
             scope.logs = true

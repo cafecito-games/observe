@@ -20,6 +20,7 @@ extension DashboardQueryPlanner {
         }
         try validateAggregationOrderOption(widget, widgetType: widgetType)
         try validateStackModeOption(widget, widgetType: widgetType)
+        try validatePieOptions(widget, widgetType: widgetType)
         if let colourBy = widget.colourBy {
             try validateColourThresholds(colourBy)
         }
@@ -79,6 +80,34 @@ extension DashboardQueryPlanner {
                     reason: "threshold value must be between 0 and 100 when stack_mode is percent"
                 )
             }
+        }
+    }
+
+    private static func validatePieOptions(
+        _ widget: DashboardWidget,
+        widgetType: DashboardWidgetType
+    ) throws(DashboardPlanningError) {
+        if widgetType == .pie, let aggregation = widget.aggregation {
+            let additiveAggregations: Set<MetricAggregation> = [.sum, .count, .rate]
+            if !additiveAggregations.contains(aggregation) {
+                throw .invalidAggregation(
+                    reason: "pie does not allow non-additive aggregation '\(aggregation.rawValue)'"
+                )
+            }
+        }
+        if widget.pieStyle != nil && widgetType != .pie {
+            throw .invalidWidgetConfiguration(reason: "pie_style is only supported on pie widgets")
+        }
+        if widget.showTotal {
+            if widgetType != .pie {
+                throw .invalidWidgetConfiguration(reason: "show_total is only supported on pie widgets")
+            }
+            if widget.effectivePieStyle != .donut {
+                throw .invalidWidgetConfiguration(reason: "show_total requires pie_style: donut")
+            }
+        }
+        if widget.pieLabels != nil && widgetType != .pie {
+            throw .invalidWidgetConfiguration(reason: "pie_labels is only supported on pie widgets")
         }
     }
 

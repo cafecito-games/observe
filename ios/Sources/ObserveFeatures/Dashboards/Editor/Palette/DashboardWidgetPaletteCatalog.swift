@@ -187,6 +187,16 @@ public enum DashboardWidgetPaletteCatalog: Sendable {
             isFeatured: true
         ),
         DashboardWidgetPaletteItem(
+            widgetType: .pie,
+            title: "Pie chart",
+            subtitle: "Proportional shares of grouped additive totals",
+            systemImage: "chart.pie",
+            group: .chartsAndDistributions,
+            keywords: ["pie", "donut", "ring", "share", "shares", "proportion", "percentage", "breakdown"],
+            requiresQueryConfiguration: true,
+            isFeatured: false
+        ),
+        DashboardWidgetPaletteItem(
             widgetType: .heatmap,
             title: "Heatmap",
             subtitle: "Metric intensity buckets across time",

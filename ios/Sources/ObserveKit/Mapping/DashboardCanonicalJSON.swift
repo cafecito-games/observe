@@ -233,6 +233,11 @@ extension DashboardCanonicalJSON {
         }
         setFiniteDouble("of", widget.of, in: &object)
         setString("style", widget.style?.rawValue, in: &object)
+        setString("pie_style", widget.pieStyle?.rawValue, in: &object)
+        if widget.showTotal {
+            object["show_total"] = .bool(true)
+        }
+        setString("pie_labels", widget.pieLabels?.rawValue, in: &object)
     }
 
     private static func encodeWidgetFilterFields(

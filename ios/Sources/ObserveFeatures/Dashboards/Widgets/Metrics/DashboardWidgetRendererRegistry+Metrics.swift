@@ -7,8 +7,8 @@ import ObserveUI
 import SwiftUI
 
 extension DashboardWidgetRendererRegistry {
-    /// Registers concrete renderers for all nine metric dashboard widget types (`stat`, `meter`,
-    /// `timeseries`, `quantile_band`, `stacked_area`, `bar`, `heatmap`, `histogram`, `box_plot`).
+    /// Registers concrete renderers for all ten metric dashboard widget types (`stat`, `meter`,
+    /// `timeseries`, `quantile_band`, `stacked_area`, `bar`, `pie`, `heatmap`, `histogram`, `box_plot`).
     public static func metricWidgets() -> DashboardWidgetRendererRegistry {
         var registry = DashboardWidgetRendererRegistry()
         registry.register(.stat, registration: makeStatRegistration())
@@ -17,6 +17,7 @@ extension DashboardWidgetRendererRegistry {
         registry.register(.quantileBand, registration: makeQuantileBandRegistration())
         registry.register(.stackedArea, registration: makeStackedAreaRegistration())
         registry.register(.bar, registration: makeBarRegistration())
+        registry.register(.pie, registration: makePieRegistration())
         registry.register(.heatmap, registration: makeHeatmapRegistration())
         registry.register(.histogram, registration: makeHistogramRegistration())
         registry.register(.boxPlot, registration: makeBoxPlotRegistration())
@@ -176,6 +177,31 @@ extension DashboardWidgetRendererRegistry {
             ),
             makeView: { context, outcome in
                 BarWidgetView(
+                    title: DashboardWidgetDisplayTitle.resolve(for: context.widget),
+                    outcome: outcome
+                )
+            }
+        )
+    }
+
+    private static func makePieRegistration() -> DashboardWidgetRegistration {
+        makeMetricRegistration(
+            build: { context in
+                PieWidgetPresentationBuilder.build(
+                    widget: context.widget,
+                    document: context.document,
+                    widgetPlan: context.widgetPlan,
+                    data: context.data,
+                    resolvedWindow: context.resolvedWindow
+                )
+            },
+            projection: LoadedChromeProjection(
+                subtitle: \.subtitle,
+                severity: { _ in .neutral },
+                accessibility: \.accessibilitySummary
+            ),
+            makeView: { context, outcome in
+                PieWidgetView(
                     title: DashboardWidgetDisplayTitle.resolve(for: context.widget),
                     outcome: outcome
                 )

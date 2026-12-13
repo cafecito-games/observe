@@ -17,6 +17,7 @@ extension DashboardQueryPlanner {
 
     internal struct MetricExecutionInput {
         let widget: DashboardWidget
+        let widgetType: DashboardWidgetType
         let namedQuery: DashboardNamedQuery?
         let metricName: String
         let aggregations: [MetricAggregation]
@@ -54,7 +55,7 @@ extension DashboardQueryPlanner {
         try validateCommonWidgetOptions(widget, widgetType: widgetType)
 
         switch widgetType {
-        case .stat, .meter, .timeseries, .stackedArea, .bar, .heatmap:
+        case .stat, .meter, .timeseries, .stackedArea, .bar, .pie, .heatmap:
             return try compileMetricOrLogWidget(widget, widgetType: widgetType, context: context)
         case .quantileBand:
             return try compileQuantileBandWidget(widget, context: context)
@@ -133,6 +134,7 @@ extension DashboardQueryPlanner {
 
         let input = MetricExecutionInput(
             widget: widget,
+            widgetType: .quantileBand,
             namedQuery: source.namedQuery,
             metricName: metricName,
             aggregations: aggregations,
@@ -264,6 +266,7 @@ extension DashboardQueryPlanner {
         let includePreviousWindow = widgetType == .stat && widget.compare == .previousWindow
         let input = MetricExecutionInput(
             widget: widget,
+            widgetType: widgetType,
             namedQuery: source.namedQuery,
             metricName: metricName,
             aggregations: aggregations,
@@ -278,17 +281,17 @@ extension DashboardQueryPlanner {
         namedQuery: DashboardNamedQuery?
     ) throws(DashboardPlanningError) -> [MetricAggregation] {
         let effectiveAgg = widget.aggregation ?? namedQuery?.aggregation
-        guard widgetType == .stackedArea else {
+        guard widgetType == .stackedArea || widgetType == .pie else {
             return [effectiveAgg ?? .avg]
         }
         guard let effectiveAgg else {
             throw .invalidAggregation(
-                reason: "stacked_area requires an additive aggregation (sum, count, or rate)"
+                reason: "\(widgetType.rawValue) requires an additive aggregation (sum, count, or rate)"
             )
         }
         guard Self.additiveAggregations.contains(effectiveAgg) else {
             throw .invalidAggregation(
-                reason: "stacked_area does not allow non-additive aggregation '\(effectiveAgg.rawValue)'"
+                reason: "\(widgetType.rawValue) does not allow non-additive aggregation '\(effectiveAgg.rawValue)'"
             )
         }
         return [effectiveAgg]
@@ -325,7 +328,7 @@ extension DashboardQueryPlanner {
         )
         let rawGroupBy = input.widget.groupBy.isEmpty ? (input.namedQuery?.groupBy ?? []) : input.widget.groupBy
         let resolvedGroupBy = try validateGroupBy(rawGroupBy)
-        let resolvedTop = try resolveTop(widgetTop: input.widget.top, namedQueryTop: input.namedQuery?.top)
+        let wireTop = try resolveMetricWireTop(for: input)
 
         let primary = CanonicalMetricRequest(
             project: resolvedProject,
@@ -335,7 +338,7 @@ extension DashboardQueryPlanner {
             aggregations: input.aggregations,
             whereFilters: resolvedWhere,
             groupBy: resolvedGroupBy,
-            top: resolvedTop
+            top: wireTop
         )
         let previousKey: DashboardRequestKey? =
             input.includePreviousWindow ? .metric(primary.previousWindowRequest) : nil
@@ -346,5 +349,24 @@ extension DashboardQueryPlanner {
                 previousWindowRequest: previousKey
             )
         )
+    }
+
+    private static func resolveMetricWireTop(
+        for input: MetricExecutionInput
+    ) throws(DashboardPlanningError) -> Int? {
+        guard input.widgetType == .pie else {
+            return try resolveTop(widgetTop: input.widget.top, namedQueryTop: input.namedQuery?.top)
+        }
+        if let namedQueryTop = input.namedQuery?.top, namedQueryTop > 0 {
+            let queryName = input.widget.query ?? ""
+            throw .invalidWidgetConfiguration(
+                reason:
+                    "pie widget references query '\(queryName)' which sets top; "
+                    + "omit top on the query and set top on the pie widget instead so shares use the complete total"
+            )
+        }
+        _ = try resolveTop(widgetTop: input.widget.top, namedQueryTop: input.namedQuery?.top)
+        // Pie charts always fetch all groups on the wire so client-side top-N + Other uses the complete total.
+        return nil
     }
 }

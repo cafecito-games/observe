@@ -99,6 +99,30 @@ func validateWidgetCommonOptions(widget Widget, addWidgetError func(field, messa
 	if widget.OrderBy != "" && !isValidIssueOrderBy(widget.OrderBy) {
 		addWidgetError("order_by", fmt.Sprintf("invalid order_by %q (must be events, last_seen, or first_seen)", widget.OrderBy))
 	}
+	if widget.PieStyle != "" {
+		switch {
+		case !IsValidPieStyle(widget.PieStyle):
+			addWidgetError("pie_style", fmt.Sprintf("unsupported pie_style %q (must be %q or %q)", widget.PieStyle, PieStylePie, PieStyleDonut))
+		case widget.Type != WidgetTypePie:
+			addWidgetError("pie_style", "pie_style is only supported on pie widgets")
+		}
+	}
+	if widget.ShowTotal {
+		switch {
+		case widget.Type != WidgetTypePie:
+			addWidgetError("show_total", "show_total is only supported on pie widgets")
+		case widget.EffectivePieStyle() != PieStyleDonut:
+			addWidgetError("show_total", "show_total requires pie_style: donut")
+		}
+	}
+	if widget.PieLabels != "" {
+		switch {
+		case !IsValidPieLabels(widget.PieLabels):
+			addWidgetError("pie_labels", fmt.Sprintf("unsupported pie_labels %q (must be %q, %q, %q, or %q)", widget.PieLabels, PieLabelsPercent, PieLabelsValue, PieLabelsBoth, PieLabelsNone))
+		case widget.Type != WidgetTypePie:
+			addWidgetError("pie_labels", "pie_labels is only supported on pie widgets")
+		}
+	}
 }
 
 func validateColourBy(colour ColourThresholds, addWidgetError func(field, message string)) {
@@ -189,6 +213,45 @@ func validateWidgetByType(
 	case WidgetTypeBar:
 		if !hasAnyDataSource {
 			addWidgetError("query", "bar widget requires query, formula, or inline metric/source")
+		}
+
+	case WidgetTypePie:
+		if !hasAnyDataSource {
+			addWidgetError("query", "pie widget requires query, formula, or inline metric/source")
+		}
+		effectiveAgg := widget.Agg
+		if effectiveAgg == "" && referencedQueryDeclared {
+			effectiveAgg = referencedQuery.agg
+		}
+		if effectiveAgg != "" {
+			if IsValidAggregation(effectiveAgg) && !isAdditiveAggregation(effectiveAgg) {
+				if isPercentileAggregation(effectiveAgg) {
+					addWidgetError("agg", fmt.Sprintf("pie does not allow percentile aggregation %q; only sum, count, and rate are additive", effectiveAgg))
+				} else {
+					addWidgetError("agg", fmt.Sprintf("pie does not allow non-additive aggregation %q; only sum, count, and rate are additive", effectiveAgg))
+				}
+			}
+		} else {
+			isMetricBacked := hasInlineMetric || (referencedQueryDeclared && referencedQuery.source == QuerySourceMetrics)
+			if isMetricBacked && !hasFormula {
+				addWidgetError("agg", "pie requires an additive aggregation (sum, count, or rate)")
+			}
+		}
+		if hasFormula {
+			for _, ref := range formulaQueryRefs {
+				meta, exists := queryMeta[ref]
+				if !exists || meta.agg == "" || !IsValidAggregation(meta.agg) || isAdditiveAggregation(meta.agg) {
+					continue
+				}
+				if isPercentileAggregation(meta.agg) {
+					addWidgetError("formula", fmt.Sprintf("pie formula references query %q with percentile aggregation %q; only sum, count, and rate are additive", ref, meta.agg))
+				} else {
+					addWidgetError("formula", fmt.Sprintf("pie formula references query %q with non-additive aggregation %q; only sum, count, and rate are additive", ref, meta.agg))
+				}
+			}
+		}
+		if hasQuery && referencedQueryDeclared && referencedQuery.top > 0 {
+			addWidgetError("query", fmt.Sprintf("pie widget references query %q which sets top; omit top on the query and set top on the pie widget instead so shares use the complete total", widget.Query))
 		}
 
 	case WidgetTypeHeatmap:

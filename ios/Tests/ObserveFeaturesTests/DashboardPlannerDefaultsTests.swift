@@ -159,7 +159,8 @@ struct DashboardPlannerDefaultsTests {
             now: DashboardPlannerTestFixtures.referenceNow
         )
 
-        #expect(Set(plan.allWidgets.compactMap(\.kind.knownType)) == Set(DashboardWidgetType.allCases))
+        let expectedLegacyTypes = Set(DashboardWidgetType.allCases).subtracting([.pie])
+        #expect(Set(plan.allWidgets.compactMap(\.kind.knownType)) == expectedLegacyTypes)
         for widget in plan.allWidgets {
             switch widget.kind.knownType {
             case .meter:

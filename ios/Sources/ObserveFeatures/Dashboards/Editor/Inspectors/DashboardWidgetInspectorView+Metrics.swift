@@ -10,6 +10,7 @@ extension DashboardWidgetInspectorView {
     private static let metricChartFields: Set<DashboardWidgetField> = [
         .aggregation, .aggregationOrder, .aggregations, .step, .groupBy, .top,
         .whereFilters, .unit, .stackMode, .compare, .sparkline, .colourBy, .threshold, .of, .style,
+        .pieStyle, .showTotal, .pieLabels,
     ]
 
     internal func hasAnyMetricOrChartControl(in allowedFields: Set<DashboardWidgetField>) -> Bool {
@@ -108,6 +109,9 @@ extension DashboardWidgetInspectorView {
         if allowedFields.contains(.top) {
             DashboardInspectorFieldRow(
                 label: "Top N Series",
+                hint: widget.kind.knownType == .pie
+                    ? "Keep the top N slices; remaining positive slices roll into Other so shares total 100%."
+                    : nil,
                 isHighlighted: isFocused(.top),
                 diagnostics: diagnostics(for: .top, in: allDiagnostics)
             ) {
@@ -202,6 +206,11 @@ extension DashboardWidgetInspectorView {
                 .font(ObserveTypography.body)
             }
         }
+        pieDisplayControls(
+            widget: widget,
+            allowedFields: allowedFields,
+            allDiagnostics: allDiagnostics
+        )
     }
 
     @ViewBuilder
@@ -293,7 +302,7 @@ extension DashboardWidgetInspectorView {
         return DashboardInspectorFieldRow(
             label: "Aggregation",
             hint: descriptor.aggregationPolicy == .additiveOnly
-                ? "Stacked area allows additive aggregations only (sum, count, rate)."
+                ? "\(descriptor.displayName) allows additive aggregations only (sum, count, rate)."
                 : nil,
             isHighlighted: isFocused(.aggregation),
             diagnostics: diagnostics(for: .aggregation, in: allDiagnostics)

@@ -55,17 +55,19 @@ extension DashboardQueryPlanner {
         )
         let resolvedTop = try resolveTop(widgetTop: widget.top, namedQueryTop: nil)
         let primaryOutput: BatchMetricOutput =
-            (widgetType == .stat || widgetType == .meter || widgetType == .bar) ? .scalar : .series
+            (widgetType == .stat || widgetType == .meter || widgetType == .bar || widgetType == .pie)
+            ? .scalar
+            : .series
         let includeCompare = widgetType == .stat && widget.compare == .previousWindow
 
         let formulaAggregation: MetricAggregation? =
-            widgetType == .stackedArea ? effectiveAggregation : widget.aggregation
+            (widgetType == .stackedArea || widgetType == .pie) ? effectiveAggregation : widget.aggregation
         let primarySpec = FormulaOutputSemanticSpec(
             expression: graph.targetExpression,
             output: primaryOutput,
             aggregation: formulaAggregation,
             aggregationOrder: primaryOutput == .scalar ? widget.aggregationOrder : nil,
-            top: resolvedTop,
+            top: widgetType == .pie ? nil : resolvedTop,
             compare: includeCompare ? .previousWindow : nil
         )
         let sparklineSpec = makeSparklineSpec(
@@ -217,13 +219,13 @@ extension DashboardQueryPlanner {
         leafNames: [String],
         context: BoardContext
     ) throws(DashboardPlanningError) -> MetricAggregation {
-        guard widgetType == .stackedArea else {
+        guard widgetType == .stackedArea || widgetType == .pie else {
             return widget.aggregation ?? .avg
         }
         if let explicit = widget.aggregation {
             guard Self.formulaAdditiveAggregations.contains(explicit) else {
                 throw .invalidAggregation(
-                    reason: "stacked_area does not allow non-additive aggregation '\(explicit.rawValue)'"
+                    reason: "\(widgetType.rawValue) does not allow non-additive aggregation '\(explicit.rawValue)'"
                 )
             }
             return explicit

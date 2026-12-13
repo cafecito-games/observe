@@ -59,7 +59,8 @@ struct DashboardDecoderTests {
             section.rows.flatMap(\.widgets)
         }
         let decodedTypes = Set(allWidgets.compactMap(\.kind.knownType))
-        #expect(decodedTypes == Set(DashboardWidgetType.allCases))
+        let expectedLegacyTypes = Set(DashboardWidgetType.allCases).subtracting([.pie])
+        #expect(decodedTypes == expectedLegacyTypes)
 
         let firstStat = document.sections[0].rows[0].widgets[0]
         #expect(firstStat.position == DashboardWidgetPosition(sectionID: "overview", rowIndex: 0, widgetIndex: 0))
