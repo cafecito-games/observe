@@ -821,7 +821,6 @@ func (w Widget) EffectivePieLabels() PieLabels {
 	return w.PieLabels
 }
 
-<<<<<<< HEAD
 // EffectiveBarOrientation returns the widget's bar orientation,
 // defaulting to DefaultBarOrientation when omitted.
 func (w Widget) EffectiveBarOrientation() BarOrientation {
@@ -838,7 +837,8 @@ func (w Widget) EffectiveBarMode() BarMode {
 		return DefaultBarMode
 	}
 	return w.BarMode
-=======
+}
+
 // EffectiveHistogramMode returns the widget's histogram display mode, defaulting
 // to DefaultHistogramMode when omitted.
 func (w Widget) EffectiveHistogramMode() HistogramMode {
@@ -846,7 +846,6 @@ func (w Widget) EffectiveHistogramMode() HistogramMode {
 		return DefaultHistogramMode
 	}
 	return w.HistogramMode
->>>>>>> 30554ce (feat(dashboards): add cumulative distribution (CDF) view for histogram widgets (#462))
 }
 
 // EffectiveRange returns the parsed dashboard range duration, defaulting to DefaultRange when omitted.

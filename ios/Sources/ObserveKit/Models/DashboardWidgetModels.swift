@@ -100,12 +100,6 @@ public enum DashboardHeatmapMode: String, Sendable, Hashable, CaseIterable, Coda
     case distribution
 }
 
-/// Selects how a `histogram` widget renders distribution buckets.
-public enum DashboardHistogramMode: String, Sendable, Hashable, CaseIterable, Codable {
-    case bars
-    case cdf
-}
-
 /// Supported comparison periods for stat widgets.
 public enum DashboardCompareMode: String, Sendable, Hashable, CaseIterable, Codable {
     case previousWindow = "previous_window"
@@ -291,11 +285,6 @@ public struct DashboardWidget: Sendable, Hashable, Identifiable {
     /// Effective bar layout mode, defaulting to `.ranked` when omitted.
     public var effectiveBarMode: DashboardBarMode {
         barMode ?? .ranked
-    }
-
-    /// Effective histogram display mode, defaulting to `.bars` when omitted.
-    public var effectiveHistogramMode: DashboardHistogramMode {
-        histogramMode ?? .bars
     }
 
     /// Wire type string for this widget.
