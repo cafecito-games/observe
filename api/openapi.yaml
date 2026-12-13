@@ -3955,6 +3955,17 @@ components:
           items:
             type: string
           type: array
+        bar_mode:
+          description: "Layout mode for bar widgets: ranked (default), grouped, stacked, or stacked_percent."
+          enum:
+            - ranked
+            - grouped
+            - stacked
+            - stacked_percent
+          type: string
+        category_by:
+          description: Dimension key defining categories along the category axis for grouped, stacked, or stacked_percent bar widgets.
+          type: string
         colour_by:
           $ref: "#/components/schemas/ColourThresholds"
           description: Threshold colouring rules for stat, meter, and bar widgets.
@@ -4021,6 +4032,12 @@ components:
             - last_seen
             - first_seen
           type: string
+        orientation:
+          description: "Bar direction for bar widgets: horizontal (default) or vertical."
+          enum:
+            - horizontal
+            - vertical
+          type: string
         pie_labels:
           description: Slice label display mode for pie widgets (percent by default, value, both, or none).
           enum:
@@ -4054,6 +4071,9 @@ components:
           type: string
         ruleset:
           description: Optional alert rule set filter for alert_status and alert_list widgets.
+          type: string
+        series_by:
+          description: Dimension key defining series (legend entries and grouped bars or stack segments) for grouped, stacked, or stacked_percent bar widgets.
           type: string
         service:
           description: Service filter for issue_list and transactions widgets.

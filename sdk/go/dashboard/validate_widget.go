@@ -78,6 +78,43 @@ func validateWidgetCommonOptions(widget Widget, addWidgetError func(field, messa
 			addWidgetError("style", "style is only supported on meter widgets")
 		}
 	}
+	if widget.Orientation != "" {
+		switch {
+		case !IsValidBarOrientation(widget.Orientation):
+			addWidgetError("orientation", fmt.Sprintf("unsupported orientation %q (must be %q or %q)", widget.Orientation, BarOrientationHorizontal, BarOrientationVertical))
+		case widget.Type != WidgetTypeBar:
+			addWidgetError("orientation", "orientation is only supported on bar widgets")
+		}
+	}
+	if widget.BarMode != "" {
+		switch {
+		case !IsValidBarMode(widget.BarMode):
+			addWidgetError("bar_mode", fmt.Sprintf("unsupported bar_mode %q (must be %q, %q, %q, or %q)", widget.BarMode, BarModeRanked, BarModeGrouped, BarModeStacked, BarModeStackedPercent))
+		case widget.Type != WidgetTypeBar:
+			addWidgetError("bar_mode", "bar_mode is only supported on bar widgets")
+		}
+	}
+	barModeValidOrOmitted := widget.BarMode == "" || IsValidBarMode(widget.BarMode)
+	if widget.CategoryBy != "" {
+		switch {
+		case widget.Type != WidgetTypeBar:
+			addWidgetError("category_by", "category_by is only supported on bar widgets")
+		case strings.TrimSpace(widget.CategoryBy) == "":
+			addWidgetError("category_by", "category_by must not be empty")
+		case barModeValidOrOmitted && !widget.EffectiveBarMode().IsMultiSeries():
+			addWidgetError("category_by", "category_by is only supported when bar_mode is grouped, stacked, or stacked_percent")
+		}
+	}
+	if widget.SeriesBy != "" {
+		switch {
+		case widget.Type != WidgetTypeBar:
+			addWidgetError("series_by", "series_by is only supported on bar widgets")
+		case strings.TrimSpace(widget.SeriesBy) == "":
+			addWidgetError("series_by", "series_by must not be empty")
+		case barModeValidOrOmitted && !widget.EffectiveBarMode().IsMultiSeries():
+			addWidgetError("series_by", "series_by is only supported when bar_mode is grouped, stacked, or stacked_percent")
+		}
+	}
 	if widget.MinMs != nil {
 		if math.IsNaN(*widget.MinMs) || math.IsInf(*widget.MinMs, 0) || *widget.MinMs < 0 {
 			addWidgetError("min_ms", "min_ms must be a finite non-negative number")
@@ -211,9 +248,18 @@ func validateWidgetByType(
 		}
 
 	case WidgetTypeBar:
-		if !hasAnyDataSource {
-			addWidgetError("query", "bar widget requires query, formula, or inline metric/source")
-		}
+		validateBarWidget(
+			widget,
+			hasAnyDataSource,
+			hasQuery,
+			hasFormula,
+			hasInlineMetric,
+			referencedQuery,
+			referencedQueryDeclared,
+			formulaQueryRefs,
+			queryMeta,
+			addWidgetError,
+		)
 
 	case WidgetTypePie:
 		if !hasAnyDataSource {
@@ -448,6 +494,187 @@ func validateWidgetByType(
 		rejectMetricSources(string(WidgetTypeNote))
 		if strings.TrimSpace(widget.Markdown) == "" {
 			addWidgetError("markdown", "note widget requires non-empty markdown")
+		}
+	}
+}
+
+func validateBarWidget(
+	widget Widget,
+	hasAnyDataSource bool,
+	hasQuery bool,
+	hasFormula bool,
+	hasInlineMetric bool,
+	referencedQuery parsedQueryMeta,
+	referencedQueryDeclared bool,
+	formulaQueryRefs []string,
+	queryMeta map[string]parsedQueryMeta,
+	addWidgetError func(field, message string),
+) {
+	if !hasAnyDataSource {
+		addWidgetError("query", "bar widget requires query, formula, or inline metric/source")
+	}
+
+	mode := widget.EffectiveBarMode()
+	if !mode.IsMultiSeries() {
+		return
+	}
+
+	if widget.ColourBy != nil {
+		addWidgetError("colour_by", "colour_by is only supported for ranked bar widgets; grouped and stacked bars colour by series")
+	}
+
+	categoryKey := ""
+	if strings.TrimSpace(widget.CategoryBy) != "" {
+		categoryKey = widget.CategoryBy
+	}
+	seriesKey := ""
+	if strings.TrimSpace(widget.SeriesBy) != "" {
+		seriesKey = widget.SeriesBy
+	}
+
+	if !hasFormula {
+		if categoryKey != "" && seriesKey == "" && widget.SeriesBy == "" {
+			addWidgetError("series_by", "series_by is required when category_by is set")
+		}
+		if categoryKey == "" && widget.CategoryBy == "" && seriesKey != "" {
+			addWidgetError("category_by", "category_by is required when series_by is set")
+		}
+	}
+	if categoryKey != "" && seriesKey != "" && categoryKey == seriesKey {
+		addWidgetError("series_by", "series_by must differ from category_by")
+	}
+
+	if hasFormula {
+		if categoryKey == "" && widget.CategoryBy == "" {
+			addWidgetError("category_by", fmt.Sprintf("formula-backed %s bar requires explicit category_by and series_by", mode))
+		}
+		if seriesKey == "" && widget.SeriesBy == "" {
+			addWidgetError("series_by", fmt.Sprintf("formula-backed %s bar requires explicit category_by and series_by", mode))
+		}
+		validateFormulaBarDimensions(mode, categoryKey, seriesKey, formulaQueryRefs, queryMeta, addWidgetError)
+	} else if hasAnyDataSource && (!hasQuery || referencedQueryDeclared) {
+		effectiveGroupBy := widget.GroupBy
+		if len(effectiveGroupBy) == 0 && referencedQueryDeclared {
+			effectiveGroupBy = referencedQuery.groupBy
+		}
+		if len(effectiveGroupBy) != 2 {
+			addWidgetError(
+				"group_by",
+				fmt.Sprintf("%s bar requires exactly two group_by dimensions (category and series) to avoid ambiguous series keys; got %d", mode, len(effectiveGroupBy)),
+			)
+		} else {
+			if categoryKey != "" && !slices.Contains(effectiveGroupBy, categoryKey) {
+				addWidgetError("category_by", fmt.Sprintf("category_by %q must be one of group_by (%s)", categoryKey, strings.Join(effectiveGroupBy, ", ")))
+			}
+			if seriesKey != "" && !slices.Contains(effectiveGroupBy, seriesKey) {
+				addWidgetError("series_by", fmt.Sprintf("series_by %q must be one of group_by (%s)", seriesKey, strings.Join(effectiveGroupBy, ", ")))
+			}
+		}
+	}
+
+	if mode.IsStacked() {
+		validateStackedBarAggregations(
+			widget,
+			mode,
+			hasFormula,
+			hasInlineMetric,
+			referencedQuery,
+			referencedQueryDeclared,
+			formulaQueryRefs,
+			queryMeta,
+			addWidgetError,
+		)
+	}
+}
+
+func validateFormulaBarDimensions(
+	mode BarMode,
+	categoryKey string,
+	seriesKey string,
+	formulaQueryRefs []string,
+	queryMeta map[string]parsedQueryMeta,
+	addWidgetError func(field, message string),
+) {
+	if len(formulaQueryRefs) == 0 {
+		return
+	}
+	var (
+		effectiveGroupBy []string
+		firstKey         string
+		firstFound       bool
+	)
+	for _, reference := range formulaQueryRefs {
+		meta, exists := queryMeta[reference]
+		if !exists || len(meta.groupBy) == 0 {
+			continue
+		}
+		key := strings.Join(slices.Compact(slices.Sorted(slices.Values(meta.groupBy))), "\x00")
+		if !firstFound {
+			firstKey = key
+			firstFound = true
+			effectiveGroupBy = meta.groupBy
+			continue
+		}
+		if key != firstKey {
+			// Grouping conflict is already reported on the formula expression.
+			return
+		}
+	}
+	if len(effectiveGroupBy) != 2 {
+		addWidgetError(
+			"formula",
+			fmt.Sprintf("%s bar requires exactly two group_by dimensions on referenced queries to avoid ambiguous series keys; got %d", mode, len(effectiveGroupBy)),
+		)
+		return
+	}
+	if categoryKey != "" && !slices.Contains(effectiveGroupBy, categoryKey) {
+		addWidgetError("category_by", fmt.Sprintf("category_by %q must be one of the formula's group_by dimensions (%s)", categoryKey, strings.Join(effectiveGroupBy, ", ")))
+	}
+	if seriesKey != "" && !slices.Contains(effectiveGroupBy, seriesKey) {
+		addWidgetError("series_by", fmt.Sprintf("series_by %q must be one of the formula's group_by dimensions (%s)", seriesKey, strings.Join(effectiveGroupBy, ", ")))
+	}
+}
+
+func validateStackedBarAggregations(
+	widget Widget,
+	mode BarMode,
+	hasFormula bool,
+	hasInlineMetric bool,
+	referencedQuery parsedQueryMeta,
+	referencedQueryDeclared bool,
+	formulaQueryRefs []string,
+	queryMeta map[string]parsedQueryMeta,
+	addWidgetError func(field, message string),
+) {
+	effectiveAgg := widget.Agg
+	if effectiveAgg == "" && referencedQueryDeclared {
+		effectiveAgg = referencedQuery.agg
+	}
+	if effectiveAgg != "" {
+		if IsValidAggregation(effectiveAgg) && !isAdditiveAggregation(effectiveAgg) {
+			if isPercentileAggregation(effectiveAgg) {
+				addWidgetError("agg", fmt.Sprintf("%s bar does not allow percentile aggregation %q; only sum, count, and rate are additive", mode, effectiveAgg))
+			} else {
+				addWidgetError("agg", fmt.Sprintf("%s bar does not allow non-additive aggregation %q; only sum, count, and rate are additive", mode, effectiveAgg))
+			}
+		}
+	} else {
+		isMetricBacked := hasInlineMetric || (referencedQueryDeclared && referencedQuery.source == QuerySourceMetrics)
+		if isMetricBacked && !hasFormula {
+			addWidgetError("agg", fmt.Sprintf("%s bar requires an additive aggregation (sum, count, or rate)", mode))
+		}
+	}
+	if hasFormula {
+		for _, reference := range formulaQueryRefs {
+			meta, exists := queryMeta[reference]
+			if !exists || meta.agg == "" || !IsValidAggregation(meta.agg) || isAdditiveAggregation(meta.agg) {
+				continue
+			}
+			if isPercentileAggregation(meta.agg) {
+				addWidgetError("formula", fmt.Sprintf("%s bar formula references query %q with percentile aggregation %q; only sum, count, and rate are additive", mode, reference, meta.agg))
+			} else {
+				addWidgetError("formula", fmt.Sprintf("%s bar formula references query %q with non-additive aggregation %q; only sum, count, and rate are additive", mode, reference, meta.agg))
+			}
 		}
 	}
 }

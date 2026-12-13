@@ -11,6 +11,7 @@ extension DashboardWidgetInspectorView {
         .heatmapMode, .aggregation, .aggregationOrder, .aggregations, .step, .groupBy, .top,
         .whereFilters, .unit, .stackMode, .compare, .sparkline, .colourBy, .threshold, .of, .style,
         .pieStyle, .showTotal, .pieLabels,
+        .orientation, .barMode, .categoryBy, .seriesBy,
     ]
 
     internal func hasAnyMetricOrChartControl(in allowedFields: Set<DashboardWidgetField>) -> Bool {
@@ -62,6 +63,9 @@ extension DashboardWidgetInspectorView {
         }
         if allowedFields.contains(.style) {
             meterStyleControl(widget: widget, allDiagnostics: allDiagnostics)
+        }
+        if allowedFields.contains(.orientation) || allowedFields.contains(.barMode) {
+            barLayoutControls(widget: widget, allowedFields: allowedFields, allDiagnostics: allDiagnostics)
         }
         if allowedFields.contains(.aggregation) {
             singleAggregationControl(widget: widget, descriptor: descriptor, allDiagnostics: allDiagnostics)
@@ -205,17 +209,7 @@ extension DashboardWidgetInspectorView {
         allDiagnostics: [DashboardInspectorDiagnostic]
     ) -> some View {
         if allowedFields.contains(.colourBy) {
-            DashboardInspectorFieldRow(
-                label: "Colour Thresholds",
-                isHighlighted: isFocused(.colourBy),
-                diagnostics: diagnostics(for: .colourBy, in: allDiagnostics)
-            ) {
-                DashboardInspectorColourThresholdsEditor(
-                    thresholds: widget.colourBy,
-                    onUpdate: { updated in mutateWidget { try $0.setColourBy(updated) } },
-                    onValidationStateChanged: { setUncommittedError($0, for: "colour_by") }
-                )
-            }
+            colourThresholdsControl(widget: widget, allDiagnostics: allDiagnostics)
         }
         if allowedFields.contains(.threshold) {
             DashboardInspectorFieldRow(
@@ -283,12 +277,10 @@ extension DashboardWidgetInspectorView {
         descriptor: DashboardWidgetDescriptor,
         allDiagnostics: [DashboardInspectorDiagnostic]
     ) -> some View {
-        let choices = descriptor.aggregationPolicy.allowedSingleAggregations
+        let choices = effectiveAggregationChoices(for: widget, descriptor: descriptor)
         return DashboardInspectorFieldRow(
             label: "Aggregation",
-            hint: descriptor.aggregationPolicy == .additiveOnly
-                ? "\(descriptor.displayName) allows additive aggregations only (sum, count, rate)."
-                : nil,
+            hint: effectiveAggregationHint(for: widget, descriptor: descriptor),
             isHighlighted: isFocused(.aggregation),
             diagnostics: diagnostics(for: .aggregation, in: allDiagnostics)
         ) {

@@ -137,7 +137,7 @@ extension DashboardWidgetDescriptorMatrix {
             supportsAggregationOrder: false,
             scopeFields: metricScope,
             staticAndOperationalFields: [],
-            visualizationFields: [.unit, .colourBy],
+            visualizationFields: [.unit, .colourBy, .orientation, .barMode, .categoryBy, .seriesBy],
             requiredFields: [],
             supportsLogBucketStep: false
         )

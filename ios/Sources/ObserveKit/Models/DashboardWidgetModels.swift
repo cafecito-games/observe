@@ -221,6 +221,10 @@ public struct DashboardWidget: Sendable, Hashable, Identifiable {
     public let pieStyle: DashboardPieStyle?
     public let showTotal: Bool
     public let pieLabels: DashboardPieLabels?
+    public let orientation: DashboardBarOrientation?
+    public let barMode: DashboardBarMode?
+    public let categoryBy: String?
+    public let seriesBy: String?
 
     public let ruleset: String?
     public let states: [AlertStatus]
@@ -272,6 +276,16 @@ public struct DashboardWidget: Sendable, Hashable, Identifiable {
         heatmapMode ?? .group
     }
 
+    /// Effective bar orientation, defaulting to `.horizontal` when omitted.
+    public var effectiveBarOrientation: DashboardBarOrientation {
+        orientation ?? .horizontal
+    }
+
+    /// Effective bar layout mode, defaulting to `.ranked` when omitted.
+    public var effectiveBarMode: DashboardBarMode {
+        barMode ?? .ranked
+    }
+
     /// Wire type string for this widget.
     public var rawType: String {
         kind.rawType
@@ -307,6 +321,10 @@ public struct DashboardWidget: Sendable, Hashable, Identifiable {
         pieStyle: DashboardPieStyle? = nil,
         showTotal: Bool = false,
         pieLabels: DashboardPieLabels? = nil,
+        orientation: DashboardBarOrientation? = nil,
+        barMode: DashboardBarMode? = nil,
+        categoryBy: String? = nil,
+        seriesBy: String? = nil,
         ruleset: String? = nil,
         states: [AlertStatus] = [],
         levels: [LogLevel] = [],
@@ -353,6 +371,10 @@ public struct DashboardWidget: Sendable, Hashable, Identifiable {
         self.pieStyle = pieStyle
         self.showTotal = showTotal
         self.pieLabels = pieLabels
+        self.orientation = orientation
+        self.barMode = barMode
+        self.categoryBy = categoryBy
+        self.seriesBy = seriesBy
         self.ruleset = ruleset
         self.states = states
         self.levels = levels

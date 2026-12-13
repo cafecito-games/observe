@@ -40,6 +40,10 @@ public struct MetricWidgetResolvedConfig: Sendable, Equatable {
     public let widgetUnit: String?
     public let thresholdRule: ObserveChartThresholdRule?
     public let colourBy: DashboardColourThresholds?
+    public let barOrientation: ObserveBarOrientation
+    public let barMode: ObserveBarLayoutMode
+    public let categoryBy: String?
+    public let seriesBy: String?
     public let resolvedWindow: DashboardAbsoluteWindow?
 
     public static func resolve(
@@ -76,6 +80,7 @@ public struct MetricWidgetResolvedConfig: Sendable, Equatable {
         }
         let rawTop = widget.top ?? plannedBatch?.target?.top ?? namedQuery?.top
         let effectiveTop = rawTop.flatMap { $0 > 0 ? $0 : nil }
+        let barOptions = Self.resolveBarOptions(widget: widget, effectiveGroupBy: effectiveGroupBy)
 
         return MetricWidgetResolvedConfig(
             metricName: rawMetric,
@@ -87,6 +92,10 @@ public struct MetricWidgetResolvedConfig: Sendable, Equatable {
             widgetUnit: nonEmptyTrimmed(widget.unit),
             thresholdRule: widget.threshold.flatMap(Self.convertThreshold),
             colourBy: widget.colourBy,
+            barOrientation: barOptions.orientation,
+            barMode: barOptions.mode,
+            categoryBy: barOptions.categoryBy,
+            seriesBy: barOptions.seriesBy,
             resolvedWindow: plannedRequest?.window
                 ?? plannedDistributionRequest?.window
                 ?? plannedBatch?.request.window

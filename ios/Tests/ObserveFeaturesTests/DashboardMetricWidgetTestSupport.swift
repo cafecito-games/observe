@@ -28,7 +28,11 @@ enum DashboardMetricWidgetTestSupport {
         colourBy: DashboardColourThresholds? = nil,
         threshold: DashboardThresholdRule? = nil,
         of: Double? = nil,
-        style: DashboardMeterStyle? = nil
+        style: DashboardMeterStyle? = nil,
+        orientation: DashboardBarOrientation? = nil,
+        barMode: DashboardBarMode? = nil,
+        categoryBy: String? = nil,
+        seriesBy: String? = nil
     ) -> DashboardWidget {
         DashboardWidget(
             position: DashboardWidgetPosition(sectionID: "main", rowIndex: positionIndex, widgetIndex: 0),
@@ -48,7 +52,11 @@ enum DashboardMetricWidgetTestSupport {
             colourBy: colourBy,
             threshold: threshold,
             of: of,
-            style: style
+            style: style,
+            orientation: orientation,
+            barMode: barMode,
+            categoryBy: categoryBy,
+            seriesBy: seriesBy
         )
     }
 

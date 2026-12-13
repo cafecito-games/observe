@@ -34,6 +34,45 @@ extension MetricWidgetDataExtractor {
         return counts.map { (label: $0.key, count: $0.value) }
     }
 
+    /// Single `(category, series, count)` bucket returned by ``logCategorySeriesCounts(from:categoryBy:seriesBy:)``.
+    public struct LogCategorySeriesCount: Sendable, Equatable {
+        public let categoryKey: String
+        public let seriesKey: String
+        public let count: Double
+    }
+
+    /// Outcome of projecting log records into `(category, series, count)` counts for multi-series bars.
+    public enum LogCategorySeriesProjection: Sendable, Equatable {
+        case counts([LogCategorySeriesCount])
+        case missingDimension(key: String)
+    }
+
+    /// Projects log records into deterministic `(category, series, count)` counts for multi-series
+    /// log-backed `bar` widgets, failing closed when any record lacks `categoryBy` or `seriesBy`.
+    public static func logCategorySeriesCounts(
+        from page: LogPage,
+        categoryBy: String,
+        seriesBy: String
+    ) -> LogCategorySeriesProjection {
+        guard !page.logs.isEmpty else { return .counts([]) }
+        struct Pair: Hashable { let category, series: String }
+        var counts: [Pair: Double] = [:]
+        for record in page.logs {
+            guard let categoryValue = strictLogDimensionValue(for: record, key: categoryBy) else {
+                return .missingDimension(key: categoryBy)
+            }
+            guard let seriesValue = strictLogDimensionValue(for: record, key: seriesBy) else {
+                return .missingDimension(key: seriesBy)
+            }
+            counts[Pair(category: categoryValue, series: seriesValue), default: 0] += 1
+        }
+        let sorted =
+            counts
+            .map { LogCategorySeriesCount(categoryKey: $0.key.category, seriesKey: $0.key.series, count: $0.value) }
+            .sorted { $0.categoryKey != $1.categoryKey ? $0.categoryKey < $1.categoryKey : $0.seriesKey < $1.seriesKey }
+        return .counts(sorted)
+    }
+
     /// Buckets log records into sorted timestamp counts for log-backed sparklines/timeseries/stacked_area.
     public static func bucketedLogSeries(
         from page: LogPage,
@@ -60,24 +99,36 @@ extension MetricWidgetDataExtractor {
 
     private static func logGroupLabel(for record: LogRecord, groupBy: [String]) -> String {
         let values = groupBy.map { key -> String in
-            let raw: String
-            switch key {
-            case "service":
-                raw = record.service ?? "unknown"
-            case "level":
-                raw = record.level.rawValue
-            case "env", "environment":
-                raw = record.environment ?? "unknown"
-            case "release":
-                raw = record.release ?? "unknown"
-            case "server_id":
-                raw = record.serverID ?? "unknown"
-            default:
-                raw = stringValue(for: record.attributes[key]) ?? "unknown"
-            }
+            let raw = logDimensionValue(for: record, key: key)
             return groupBy.count == 1 ? raw : "\(key)=\(raw)"
         }
         return values.joined(separator: ", ")
+    }
+
+    private static func logDimensionValue(for record: LogRecord, key: String) -> String {
+        strictLogDimensionValue(for: record, key: key) ?? "unknown"
+    }
+
+    private static func strictLogDimensionValue(for record: LogRecord, key: String) -> String? {
+        let raw: String?
+        switch key {
+        case "service":
+            raw = record.service
+        case "level":
+            raw = record.level.rawValue
+        case "env", "environment":
+            raw = record.environment
+        case "release":
+            raw = record.release
+        case "server_id":
+            raw = record.serverID
+        default:
+            raw = stringValue(for: record.attributes[key])
+        }
+        guard let raw, !raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            return nil
+        }
+        return raw
     }
 
     private static func stringValue(for json: JSONValue?) -> String? {

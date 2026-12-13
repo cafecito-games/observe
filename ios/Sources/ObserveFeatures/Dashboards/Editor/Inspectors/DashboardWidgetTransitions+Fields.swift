@@ -64,53 +64,7 @@ internal enum DashboardWidgetFieldCodec: Sendable {
         targetType: DashboardWidgetType,
         rawObject: [String: JSONValue]
     ) -> DashboardWidgetDraft {
-        DashboardWidgetDraft(
-            id: existing.id,
-            kind: .known(targetType),
-            title: existing.title,
-            span: existing.span,
-            project: existing.project,
-            range: existing.range,
-            query: existing.query,
-            formula: existing.formula,
-            source: existing.source,
-            metric: existing.metric,
-            whereFilters: existing.whereFilters,
-            groupBy: existing.groupBy,
-            top: existing.top,
-            heatmapMode: existing.heatmapMode,
-            aggregation: existing.aggregation,
-            aggregationOrder: existing.aggregationOrder,
-            aggregations: existing.aggregations,
-            step: existing.step,
-            unit: existing.unit,
-            stackMode: existing.stackMode,
-            compare: existing.compare,
-            sparkline: existing.sparkline,
-            colourBy: existing.colourBy,
-            threshold: existing.threshold,
-            of: existing.of,
-            style: existing.style,
-            pieStyle: existing.pieStyle,
-            showTotal: existing.showTotal,
-            pieLabels: existing.pieLabels,
-            ruleset: existing.ruleset,
-            states: existing.states,
-            levels: existing.levels,
-            search: existing.search,
-            status: existing.status,
-            level: existing.level,
-            orderBy: existing.orderBy,
-            service: existing.service,
-            operation: existing.operation,
-            name: existing.name,
-            minimumDurationMilliseconds: existing.minimumDurationMilliseconds,
-            release: existing.release,
-            environment: existing.environment,
-            limit: existing.limit,
-            markdown: existing.markdown,
-            rawObject: rawObject
-        )
+        existing.copyWith(id: existing.id, kind: .known(targetType), rawObject: rawObject)
     }
 
     private static func sanitizeTargetSemantics(
@@ -203,6 +157,26 @@ internal enum DashboardWidgetFieldCodec: Sendable {
         FieldBinding(field: .pieStyle, isPopulated: { $0.pieStyle != nil }, clear: { $0.setPieStyle(nil) }),
         FieldBinding(field: .showTotal, isPopulated: { $0.showTotal }, clear: { $0.setShowTotal(false) }),
         FieldBinding(field: .pieLabels, isPopulated: { $0.pieLabels != nil }, clear: { $0.setPieLabels(nil) }),
+        FieldBinding(
+            field: .orientation,
+            isPopulated: { $0.orientation != nil },
+            clear: { $0.setOrientation(nil) }
+        ),
+        FieldBinding(
+            field: .barMode,
+            isPopulated: { $0.barMode != nil },
+            clear: { $0.setBarMode(nil) }
+        ),
+        FieldBinding(
+            field: .categoryBy,
+            isPopulated: { $0.categoryBy != nil },
+            clear: { $0.setCategoryBy(nil) }
+        ),
+        FieldBinding(
+            field: .seriesBy,
+            isPopulated: { $0.seriesBy != nil },
+            clear: { $0.setSeriesBy(nil) }
+        ),
     ]
 
     private static let operationalAndNoteBindings: [FieldBinding] = [

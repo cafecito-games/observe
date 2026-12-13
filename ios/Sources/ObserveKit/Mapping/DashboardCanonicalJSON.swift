@@ -239,6 +239,10 @@ extension DashboardCanonicalJSON {
             object["show_total"] = .bool(true)
         }
         setString("pie_labels", widget.pieLabels?.rawValue, in: &object)
+        setString("orientation", widget.orientation?.rawValue, in: &object)
+        setString("bar_mode", widget.barMode?.rawValue, in: &object)
+        setString("category_by", widget.categoryBy, in: &object)
+        setString("series_by", widget.seriesBy, in: &object)
     }
 
     private static func encodeWidgetFilterFields(

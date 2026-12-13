@@ -21,6 +21,7 @@ extension DashboardQueryPlanner {
         if widget.style != nil && widgetType != .meter {
             throw .invalidWidgetConfiguration(reason: "style is only supported on meter widgets")
         }
+        try validateBarWidgetOptions(widget, widgetType: widgetType)
         try validateAggregationOrderOption(widget, widgetType: widgetType)
         try validateStackModeOption(widget, widgetType: widgetType)
         try validatePieOptions(widget, widgetType: widgetType)
@@ -47,6 +48,115 @@ extension DashboardQueryPlanner {
         }
         if let minMs = widget.minimumDurationMilliseconds, !minMs.isFinite || minMs < 0 {
             throw .invalidNumericField(field: "min_ms", reason: "min_ms must be a finite non-negative number")
+        }
+    }
+
+    internal static func validateBarWidgetOptions(
+        _ widget: DashboardWidget,
+        widgetType: DashboardWidgetType
+    ) throws(DashboardPlanningError) {
+        guard widgetType == .bar else {
+            try validateDisallowedBarOptions(widget)
+            return
+        }
+        if let categoryBy = widget.categoryBy, isBlankString(categoryBy) {
+            throw .invalidWidgetConfiguration(reason: "category_by must not be empty")
+        }
+        if let seriesBy = widget.seriesBy, isBlankString(seriesBy) {
+            throw .invalidWidgetConfiguration(reason: "series_by must not be empty")
+        }
+        if widget.effectiveBarMode.isMultiSeries {
+            try validateMultiSeriesBarOptions(widget)
+        } else {
+            try validateRankedBarOptions(widget)
+        }
+    }
+
+    private static func validateDisallowedBarOptions(
+        _ widget: DashboardWidget
+    ) throws(DashboardPlanningError) {
+        if widget.orientation != nil {
+            throw .invalidWidgetConfiguration(reason: "orientation is only supported on bar widgets")
+        }
+        if widget.barMode != nil {
+            throw .invalidWidgetConfiguration(reason: "bar_mode is only supported on bar widgets")
+        }
+        if widget.categoryBy != nil {
+            throw .invalidWidgetConfiguration(reason: "category_by is only supported on bar widgets")
+        }
+        if widget.seriesBy != nil {
+            throw .invalidWidgetConfiguration(reason: "series_by is only supported on bar widgets")
+        }
+    }
+
+    private static func validateRankedBarOptions(
+        _ widget: DashboardWidget
+    ) throws(DashboardPlanningError) {
+        if widget.categoryBy != nil {
+            throw .invalidWidgetConfiguration(
+                reason: "category_by is only supported when bar_mode is grouped, stacked, or stacked_percent"
+            )
+        }
+        if widget.seriesBy != nil {
+            throw .invalidWidgetConfiguration(
+                reason: "series_by is only supported when bar_mode is grouped, stacked, or stacked_percent"
+            )
+        }
+    }
+
+    private static func validateMultiSeriesBarOptions(
+        _ widget: DashboardWidget
+    ) throws(DashboardPlanningError) {
+        if widget.colourBy != nil {
+            throw .invalidWidgetConfiguration(
+                reason: "colour_by is only supported for ranked bar widgets; grouped and stacked bars colour by series"
+            )
+        }
+        if widget.categoryBy != nil && widget.seriesBy == nil {
+            throw .invalidWidgetConfiguration(reason: "series_by is required when category_by is set")
+        }
+        if widget.categoryBy == nil && widget.seriesBy != nil {
+            throw .invalidWidgetConfiguration(reason: "category_by is required when series_by is set")
+        }
+        if let categoryBy = widget.categoryBy, let seriesBy = widget.seriesBy, categoryBy == seriesBy {
+            throw .invalidWidgetConfiguration(reason: "series_by must differ from category_by")
+        }
+    }
+
+    private static func isBlankString(_ value: String) -> Bool {
+        value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    internal static func validateMultiSeriesBarDimensions(
+        _ widget: DashboardWidget,
+        effectiveGroupBy: [String],
+        isFormula: Bool
+    ) throws(DashboardPlanningError) {
+        let mode = widget.effectiveBarMode
+        guard mode.isMultiSeries else {
+            return
+        }
+        if isFormula, widget.categoryBy == nil || widget.seriesBy == nil {
+            throw .invalidWidgetConfiguration(
+                reason: "formula-backed \(mode.rawValue) bar requires explicit category_by and series_by"
+            )
+        }
+        guard effectiveGroupBy.count == 2 else {
+            throw .invalidGroupBy(
+                reason: "\(mode.rawValue) bar requires exactly two group_by dimensions "
+                    + "to avoid ambiguous series keys; got \(effectiveGroupBy.count)"
+            )
+        }
+        if let categoryBy = widget.categoryBy, !effectiveGroupBy.contains(categoryBy) {
+            throw .invalidWidgetConfiguration(
+                reason:
+                    "category_by '\(categoryBy)' must be one of group_by (\(effectiveGroupBy.joined(separator: ", ")))"
+            )
+        }
+        if let seriesBy = widget.seriesBy, !effectiveGroupBy.contains(seriesBy) {
+            throw .invalidWidgetConfiguration(
+                reason: "series_by '\(seriesBy)' must be one of group_by (\(effectiveGroupBy.joined(separator: ", ")))"
+            )
         }
     }
 

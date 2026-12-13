@@ -545,7 +545,7 @@ than ignored.
 | `quantile_band` | `queryMetrics` | metric `query` or inline `metric` | Shaded percentile band (`aggs`, default `[p50, p90, p99]`) |
 | `stacked_area` | `queryMetrics` (or `queryLogs` / Stage 2 batch) | `query`, `formula`, or inline `metric`/`source`; additive `agg` for metrics | Only `sum`, `count`, `rate` allowed; optional `stack_mode: percent` for 100% shares |
 | `log_volume` | `queryLogs` | *(none beyond `type`)* | Stacked log counts by severity level |
-| `bar` | `queryMetrics` (or `queryLogs` / Stage 2 batch) | `query`, `formula`, or inline `metric`/`source` | Horizontal top-`k` bar chart |
+| `bar` | `queryMetrics` (or `queryLogs` / Stage 2 batch) | `query`, `formula`, or inline `metric`/`source`; additive `agg` for stacked metrics | Horizontal or vertical ranked top-`k`, grouped, stacked, or 100% stacked bar chart |
 | `pie` | `queryMetrics` (or `queryLogs` / Stage 2 batch) | `query`, `formula`, or inline `metric`/`source`; additive `agg` for metrics | Pie or donut proportional share chart with top-`N` + `Other` rollup (`pie_style`, `show_total`, `pie_labels`) |
 | `heatmap` | `queryMetrics` or `GET /v1/metrics/distribution` | metric `query` or inline `metric`, also `formula` in group mode | Group × time by default. Use `heatmap_mode: distribution` with `step` for value × time. |
 | `histogram` | `GET /v1/metrics/distribution` (**Stage 2**) | metric `query` or inline `metric` | DDSketch distribution buckets (rejects `formula` and `logs`) |
@@ -644,9 +644,68 @@ accept `project` and `range` (inheriting the board's `project` and `range` when 
      `source: logs`, `levels`, `q`, `where`, `step`.
    - **Rejected:** `formula`, `metric`, `source: metrics`, or a metric `query`.
 9. **`bar`** — *Source: `queryMetrics` (or `queryLogs` / Stage 2 `POST /v1/metrics/batch`)*
-   - **Required:** one of `query`, `formula`, or inline `metric`/`source`.
+   - **Required:** one of `query`, `formula`, or inline `metric`/`source`. Multi-series modes
+     (`bar_mode: grouped`, `stacked`, or `stacked_percent`) require exactly two `group_by`
+     dimensions (category and series); formula-backed multi-series bars also require explicit
+     `category_by` and `series_by`. Stacked metric bars (`stacked` and `stacked_percent`, without
+     `formula`) require an additive `agg` (`sum`, `count`, or `rate`) on either the widget or the
+     referenced named query.
    - **Accepted:** `title`, `span`, `project`, `range`, `where`, `group_by`, `top`, `agg`, `step`,
-     `unit`, `colour_by`, plus `levels`/`q` when using inline `source: logs`.
+     `unit`, `orientation` (`horizontal` default | `vertical`), `bar_mode` (`ranked` default |
+     `grouped` | `stacked` | `stacked_percent`), `category_by`, `series_by`, `colour_by` (`ranked`
+     mode only), plus `levels`/`q` when using inline `source: logs`.
+   - **Semantics:**
+     - Omitting `orientation` and `bar_mode` preserves legacy horizontal ranked top-`k` bars with
+       optional `colour_by` thresholds.
+     - For inline or named-query multi-series bars with two `group_by` dimensions, omitting both
+       `category_by` and `series_by` defaults to `category_by = group_by[0]` and
+       `series_by = group_by[1]`.
+     - Series and legend entries are ordered lexicographically ascending by series key for stable
+       colours and stack layers; categories rank descending by total (`stacked`/`stacked_percent`)
+       or peak value (`grouped`), with `top` limiting ranked categories rather than truncating
+       series inside a category.
+     - Stacked modes (`stacked` and `stacked_percent`) reject negative runtime values (`< 0`). In
+       `stacked_percent`, a category whose total is `0` has no percentages (no filled segments are
+       drawn and no division by zero occurs).
+   - **Rejected:** unsupported `orientation` or `bar_mode` values, bar options on non-`bar`
+     widgets, `category_by`/`series_by` on `ranked` bars, setting only one of
+     `category_by`/`series_by` or setting them equal, `len(group_by) != 2` on multi-series bars,
+     `colour_by` on `grouped`/`stacked`/`stacked_percent` bars, and percentile (`p50`, `p90`,
+     `p95`, `p99`) or non-additive (`avg`, `min`, `max`, `last`) aggregations on `stacked` or
+     `stacked_percent` bars (including referenced named queries and formula leaves).
+   - **Multi-series examples:**
+
+     ```yaml
+     - type: bar
+       title: p99 latency by service and region
+       metric: http.latency
+       group_by: [service, region]
+       agg: p99
+       orientation: vertical
+       bar_mode: grouped
+       top: 6
+       unit: ms
+
+     - type: bar
+       title: Request volume by status class
+       metric: http.requests
+       group_by: [service, status_class]
+       agg: sum
+       orientation: vertical
+       bar_mode: stacked
+       category_by: service
+       series_by: status_class
+
+     - type: bar
+       title: Status share by service
+       metric: http.requests
+       group_by: [service, status_class]
+       agg: sum
+       orientation: horizontal
+       bar_mode: stacked_percent
+       category_by: service
+       series_by: status_class
+     ```
 10. **`pie`** — *Source: `queryMetrics` (or `queryLogs` / Stage 2 `POST /v1/metrics/batch`)*
     - **Required:** one of `query`, `formula`, or inline `metric`/`source`. When backed by a metric
       query or inline metric (without `formula`), an additive `agg` (`sum`, `count`, or `rate`) is

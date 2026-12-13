@@ -34,6 +34,10 @@ public enum DashboardWidgetField: String, Sendable, Hashable, CaseIterable {
     case pieStyle = "pie_style"
     case showTotal = "show_total"
     case pieLabels = "pie_labels"
+    case orientation
+    case barMode = "bar_mode"
+    case categoryBy = "category_by"
+    case seriesBy = "series_by"
     case ruleset
     case states
     case levels
@@ -60,6 +64,8 @@ public enum DashboardWidgetField: String, Sendable, Hashable, CaseIterable {
         .compare: "Compare", .sparkline: "Sparkline", .colourBy: "Colour Thresholds",
         .threshold: "Chart Threshold", .of: "Budget / Target (of)", .style: "Style",
         .pieStyle: "Pie Style", .showTotal: "Show Center Total", .pieLabels: "Slice Labels",
+        .orientation: "Orientation", .barMode: "Bar Mode",
+        .categoryBy: "Category Key", .seriesBy: "Series Key",
         .ruleset: "Alert Ruleset", .states: "Alert States", .levels: "Log Levels",
         .search: "Search Query", .status: "Issue Status", .level: "Issue Level",
         .orderBy: "Sort Order", .service: "Service", .operation: "Operation",
@@ -232,6 +238,10 @@ internal struct DashboardWidgetDescriptor: Sendable, Hashable {
             allowed.insert(.search)
             allowed.insert(.levels)
             allowed.insert(.limit)
+            if widgetType == .bar {
+                allowed.insert(.groupBy)
+                allowed.insert(.top)
+            }
             if supportsLogBucketStep { allowed.insert(.step) }
             if isInline { allowed.insert(.source) }
         }
