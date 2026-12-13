@@ -324,6 +324,33 @@ func validateWidgetByType(
 	case WidgetTypeTransactions:
 		rejectMetricSources(string(WidgetTypeTransactions))
 
+	case WidgetTypeServiceGraph:
+		rejectMetricSources(string(WidgetTypeServiceGraph))
+		if widget.Limit > 200 {
+			addWidgetError("limit", "service_graph returns at most 200 edges")
+		}
+		// Only layout, project, range and limit apply to the aggregate graph.
+		// aggs and agg_order are already rejected by the common checks.
+		for _, option := range []struct {
+			field string
+			set   bool
+		}{
+			{"metric", widget.Metric != "" && !hasInlineMetric},
+			{"where", len(widget.Where) > 0}, {"group_by", len(widget.GroupBy) > 0},
+			{"top", widget.Top != 0}, {"agg", widget.Agg != ""}, {"step", widget.Step != ""},
+			{"unit", widget.Unit != ""}, {"compare", widget.Compare != ""}, {"sparkline", widget.Sparkline},
+			{"colour_by", widget.ColourBy != nil}, {"threshold", widget.Threshold != nil}, {"of", widget.Of != nil},
+			{"ruleset", widget.RuleSet != ""}, {"states", len(widget.States) > 0}, {"levels", len(widget.Levels) > 0},
+			{"q", widget.Search != ""}, {"status", widget.Status != ""}, {"level", widget.Level != ""},
+			{"order_by", widget.OrderBy != ""}, {"service", widget.Service != ""}, {"op", widget.Op != ""},
+			{"name", widget.Name != ""}, {"min_ms", widget.MinMs != nil}, {"release", widget.Release != ""},
+			{"env", widget.Env != ""}, {"markdown", widget.Markdown != ""},
+		} {
+			if option.set {
+				addWidgetError(option.field, "service_graph does not accept "+option.field)
+			}
+		}
+
 	case WidgetTypeSessionHealth:
 		rejectMetricSources(string(WidgetTypeSessionHealth))
 

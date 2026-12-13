@@ -487,7 +487,7 @@ other, never both. A reference cycle is rejected by name, naming the path it fou
 - **Allowed widget types:** `stat`, `meter`, `timeseries`, `stacked_area` (referenced metric queries
   with an `agg` must use additive `sum`, `count`, or `rate`), `bar`, and `heatmap`. Formulas are
   rejected on `quantile_band`, `histogram`, `box_plot`, `log_volume`, `log_stream`, `alert_status`,
-  `alert_list`, `issue_list`, `transactions`, `session_health`, and `note`.
+  `alert_list`, `issue_list`, `transactions`, `service_graph`, `session_health`, and `note`.
 
 ### Aggregation order
 
@@ -549,6 +549,7 @@ than ignored.
 | `alert_list` | `getAlerts` | *(none beyond `type`)* | Firing/pending/ok rules with observed values |
 | `log_stream` | `queryLogs` (SSE live tail) | *(none beyond `type`)* | Live tail; **at most 2 per dashboard** |
 | `transactions` | `queryTransactions` | *(none beyond `type`)* | Slowest transactions with p99, throughput, error rate |
+| `service_graph` | `queryServiceGraph` | `project` (may be inherited) | Directed calls from retained trace spans |
 | `note` | none (static) | `markdown` | Static Markdown runbook/explanation tile |
 
 ### Per-widget reference
@@ -635,7 +636,10 @@ accept `project` and `range` (inheriting the board's `project` and `range` when 
     - **Required:** none beyond `type`.
     - **Accepted:** `title`, `span`, `project`, `range`, `service`, `op`, `name`, `min_ms`, `limit`.
     - **Rejected:** `query`, `formula`, `metric`, `source`.
-16. **`note`** — *Source: none (static Markdown)*
+16. **`service_graph`** — *Source: `queryServiceGraph`*
+    - Supply `project` on the widget or dashboard. Use `range` to override the board window.
+    - Accepts `title`, `span` and `limit` (up to 200 edges). Metric, log and formula options are rejected.
+17. **`note`** — *Source: none (static Markdown)*
     - **Required:** `markdown` (non-whitespace).
     - **Accepted:** `title`, `span`.
     - **Rejected:** `query`, `formula`, `metric`, `source`.
@@ -682,6 +686,53 @@ An empty window returns `series: []`. Zero is a valid quartile. Older servers om
 fields. If any are missing or violate `min ≤ p25 ≤ p50 ≤ p75 ≤ max`, show the box as unavailable.
 [Response fixtures](../sdk/go/client/testdata/box_plot/) cover grouped data, an empty window and
 a rejected request.
+
+### Service dependencies from traces
+
+Use this widget in a row to show which services call one another.
+
+```yaml
+- type: service_graph
+  title: Checkout dependencies
+  project: game-server
+  range: 30m
+  limit: 20
+```
+
+Send one authenticated `GET /v1/traces/service-graph?project=game-server&limit=20`.
+A query token or device with the query grant can read one configured project by ID or slug.
+`from` and `to` accept RFC 3339 or Unix seconds. The default window is the hour ending
+now. The window must be positive and within `storage.max_query_window`. Both endpoints
+are inclusive. A child contributes once when its **start** falls inside the window, even
+if the containing transaction ends later or the parent lives in an earlier UTC partition.
+
+The server resolves explicit `parent_span_id` links within the same project and trace,
+including links between transaction roots and nested spans. Equal span identities with
+matching parent, service, timing and status count once. Conflicting identities are
+ambiguous and excluded. The `coverage` object reports duplicates, invalid or ambiguous
+spans, orphans, ambiguous parents, missing services and same-service calls. Roots
+without a parent provide context only.
+
+- `source` is the parent service and `target` is the child service. `calls_per_second`
+  divides observed `calls` by the full window in seconds. `sampling_unknown: true`
+  means there is no reliable sampling rate to extrapolate total traffic.
+- After trimming and lowercasing, `ok` means success. Empty, `unknown` and `unset`
+  statuses increment `unknown_outcomes`. Every other status counts as an error.
+  `error_fraction` divides `errors` by calls with known outcomes and is absent if none
+  are known. `p95_ms` uses nearest rank over nonnegative child durations in milliseconds.
+  Missing or reversed end times increment `missing_durations`. Without any valid duration
+  the percentile is absent.
+- The default `limit` (also zero) is 50 directed edges. The maximum is 200. Results sort
+  by decreasing call count, then source and target. Each edge includes up to three
+  distinct `examples` sorted by trace ID. Use their `project_id` and `trace_id` with the
+  response window for drill-down.
+- The scan honors `max_trace_scan_rows` and `max_trace_materialized_traces`, with hard
+  caps of 100,000 spans including roots and 32 MiB of decoded transaction payloads.
+  When `truncated` is true, inspect `coverage.scan_truncated` for partial statistics,
+  `coverage.edges_truncated` for omitted edges and per-edge `examples_truncated` for
+  omitted traces. Narrow the window when the scan budget runs out.
+
+[Success, empty and error fixtures](../sdk/go/client/testdata/service_graph) cover the wire format.
 
 ---
 

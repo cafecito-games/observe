@@ -183,6 +183,7 @@ const (
 	WidgetTypeAlertList     WidgetType = "alert_list"
 	WidgetTypeLogStream     WidgetType = "log_stream"
 	WidgetTypeTransactions  WidgetType = "transactions"
+	WidgetTypeServiceGraph  WidgetType = "service_graph"
 	WidgetTypeNote          WidgetType = "note"
 )
 
@@ -203,6 +204,7 @@ var allWidgetTypes = []WidgetType{
 	WidgetTypeAlertList,
 	WidgetTypeLogStream,
 	WidgetTypeTransactions,
+	WidgetTypeServiceGraph,
 	WidgetTypeNote,
 }
 
@@ -293,7 +295,7 @@ type ThresholdRule struct {
 
 // Widget describes a single visualization or informational tile inside a Row.
 type Widget struct {
-	Type  WidgetType `yaml:"type" json:"type" enum:"stat,meter,alert_status,session_health,timeseries,quantile_band,stacked_area,log_volume,bar,heatmap,histogram,box_plot,issue_list,alert_list,log_stream,transactions,note" doc:"Widget visualization type."`
+	Type  WidgetType `yaml:"type" json:"type" enum:"stat,meter,alert_status,session_health,timeseries,quantile_band,stacked_area,log_volume,bar,heatmap,histogram,box_plot,issue_list,alert_list,log_stream,transactions,service_graph,note" doc:"Widget visualization type."`
 	Title string     `yaml:"title,omitempty" json:"title,omitempty" doc:"Optional display title shown in the widget header."`
 	Span  *int       `yaml:"span,omitempty" json:"span,omitempty" minimum:"1" maximum:"12" doc:"Optional column width out of 12; omitted widgets share remaining row columns evenly."`
 
@@ -333,7 +335,7 @@ type Widget struct {
 	MinMs   *float64     `yaml:"min_ms,omitempty" json:"min_ms,omitempty" minimum:"0" doc:"Minimum transaction duration in milliseconds for transactions widgets."`
 	Release string       `yaml:"release,omitempty" json:"release,omitempty" doc:"Release version filter for session_health widgets."`
 	Env     string       `yaml:"env,omitempty" json:"env,omitempty" doc:"Environment filter for session_health widgets."`
-	Limit   int          `yaml:"limit,omitempty" json:"limit,omitempty" minimum:"0" doc:"Maximum items returned by list or stream widgets."`
+	Limit   int          `yaml:"limit,omitempty" json:"limit,omitempty" minimum:"0" doc:"Maximum items returned by list or stream widgets or directed edges for service_graph (default 50, maximum 200)."`
 
 	Markdown string `yaml:"markdown,omitempty" json:"markdown,omitempty" doc:"Static Markdown content for note widgets."`
 }

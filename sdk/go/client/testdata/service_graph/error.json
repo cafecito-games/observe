@@ -1,0 +1,5 @@
+{
+  "title": "Bad Request",
+  "status": 400,
+  "detail": "invalid query: limit must be between 0 and 200"
+}

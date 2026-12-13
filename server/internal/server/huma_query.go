@@ -292,6 +292,18 @@ type queryTracesOutput struct {
 	Body *model.TracePage
 }
 
+type queryServiceGraphInput struct {
+	rawURLQuery
+	Project string                   `query:"project" required:"true" minLength:"1" doc:"Configured project ID or slug."`
+	From    rawQueryParam[time.Time] `query:"from" format:"date-time" doc:"Inclusive child start time (RFC 3339 or Unix seconds), default one hour before to."`
+	To      rawQueryParam[time.Time] `query:"to" format:"date-time" doc:"Inclusive upper bound on child start time, strictly after from. Defaults to now."`
+	Limit   rawQueryParam[int]       `query:"limit" minimum:"0" maximum:"200" doc:"Maximum directed edges. Zero or omitted defaults to 50."`
+}
+
+type queryServiceGraphOutput struct {
+	Body *model.ServiceGraph
+}
+
 type queryTraceFacetsInput struct {
 	rawURLQuery
 	Project     string                   `query:"project" doc:"Project ID or slug to filter by."`
@@ -596,6 +608,18 @@ func (s *Server) registerQueryHumaOperations(api huma.API) {
 		Middlewares:        queryAuth,
 		Errors:             []int{http.StatusBadRequest, http.StatusUnauthorized, http.StatusForbidden},
 	}, s.humaQueryTraces)
+
+	huma.Register(api, huma.Operation{
+		OperationID:        "queryServiceGraph",
+		Method:             http.MethodGet,
+		Path:               "/v1/traces/service-graph",
+		Summary:            "Aggregate directed service dependencies",
+		Description:        "Groups retained direct parent and child span pairs by service in one project. Reports observed calls, rates, outcomes, p95 child duration, representative traces and coverage. Unknown outcomes do not enter the error fraction. Inspect truncated and coverage before interpreting sparse results.",
+		Tags:               []string{"Traces"},
+		SkipValidateParams: true,
+		Middlewares:        queryAuth,
+		Errors:             []int{http.StatusBadRequest, http.StatusUnauthorized, http.StatusForbidden},
+	}, s.humaQueryServiceGraph)
 
 	huma.Register(api, huma.Operation{
 		OperationID:        "queryTraceFacets",
@@ -1257,6 +1281,38 @@ func (s *Server) humaQueryTraces(ctx context.Context, input *queryTracesInput) (
 		}
 	}
 	return &queryTracesOutput{Body: page}, nil
+}
+
+func (s *Server) humaQueryServiceGraph(ctx context.Context, input *queryServiceGraphInput) (*queryServiceGraphOutput, error) {
+	if s == nil || s.store == nil {
+		return nil, huma.Error500InternalServerError("storage backend is unavailable")
+	}
+	for key := range input.values {
+		switch key {
+		case "project", "from", "to", "limit":
+			if _, _, err := singleOptionalTraceParam(input.values, key, false); err != nil {
+				return nil, huma.Error400BadRequest(err.Error())
+			}
+		default:
+			return nil, huma.Error400BadRequest("unsupported service graph parameter: " + key)
+		}
+	}
+	from, to, err := parseQueryWindow(input.values.Get("from"), input.values.Get("to"))
+	if err != nil {
+		return nil, huma.Error400BadRequest(err.Error())
+	}
+	limit, err := parseOptionalNonNegativeInt(input.values.Get("limit"), "limit")
+	if err != nil {
+		return nil, huma.Error400BadRequest(err.Error())
+	}
+	graph, err := s.store.QueryServiceGraph(ctx, model.ServiceGraphQuery{Project: input.values.Get("project"), From: from, To: to, Limit: limit})
+	if err != nil {
+		if errors.Is(err, storage.ErrInvalidQuery) || errors.Is(err, storage.ErrQueryBudgetExceeded) {
+			return nil, huma.Error400BadRequest(err.Error())
+		}
+		return nil, huma.Error500InternalServerError("service graph query failed")
+	}
+	return &queryServiceGraphOutput{Body: graph}, nil
 }
 
 func (s *Server) humaQueryTraceFacets(ctx context.Context, input *queryTraceFacetsInput) (*queryTraceFacetsOutput, error) {
