@@ -307,12 +307,6 @@ extension ObserveClient {
         ObserveTraceSummarySequence(client: self, query: query, now: now)
     }
 
-    /// Fetches a correlated trace bundle containing transactions, logs, and events (`GET /v1/traces/{trace_id}`).
-    public func fetchTrace(traceID: String) async throws -> TraceBundle {
-        let dto = try await getTrace(traceID: traceID)
-        return try performMapping { try DomainMapper.mapTraceBundle(dto) }
-    }
-
     /// Queries hourly release-health session rollups (`GET /v1/sessions`).
     public func fetchSessions(
         _ query: SessionQuery = SessionQuery(),

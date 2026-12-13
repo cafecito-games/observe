@@ -168,7 +168,7 @@ extension DomainMapper {
 
     // MARK: - Transaction & Span Payload Helpers
 
-    private static func requireNonNegativeFiniteDuration(_ rawMilliseconds: Double) throws -> Double {
+    internal static func requireNonNegativeFiniteDuration(_ rawMilliseconds: Double) throws -> Double {
         let durationMilliseconds = try requireFinite(
             rawMilliseconds,
             typeName: "TransactionRecord",
@@ -184,7 +184,7 @@ extension DomainMapper {
         return durationMilliseconds
     }
 
-    private static func resolveTransactionStartTimestamp(
+    internal static func resolveTransactionStartTimestamp(
         payload: [String: JSONValue],
         endTimestamp: Date,
         durationMilliseconds: Double
@@ -199,7 +199,7 @@ extension DomainMapper {
         return endTimestamp.addingTimeInterval(-(durationMilliseconds / 1_000))
     }
 
-    private static func extractParentSpanID(from payload: [String: JSONValue]) -> String? {
+    internal static func extractParentSpanID(from payload: [String: JSONValue]) -> String? {
         guard
             let contexts = payload["contexts"]?.objectValue,
             let traceContext = contexts["trace"]?.objectValue
@@ -209,7 +209,7 @@ extension DomainMapper {
         return optionalNonEmpty(traceContext["parent_span_id"]?.stringValue)
     }
 
-    private static func extractSpans(
+    internal static func extractSpans(
         from payload: [String: JSONValue],
         defaultTraceID: String,
         defaultService: String?
@@ -244,15 +244,14 @@ extension DomainMapper {
         guard let spanObject = entry.objectValue else {
             throw MappingError(typeName: "TraceSpan", field: "payload.spans[\(index)]", reason: "expected span object")
         }
-        let fieldPrefix = "payload.spans[\(index)]"
         let spanID = try requireNonEmpty(
             spanObject["span_id"]?.stringValue,
             typeName: "TraceSpan",
-            field: "\(fieldPrefix).span_id"
+            field: "payload.spans[\(index)].span_id"
         )
         let (startTimestamp, endTimestamp) = try extractSpanTimestamps(
             from: spanObject,
-            fieldPrefix: fieldPrefix
+            index: index
         )
         let attributes = mergeSpanAttributes(from: spanObject)
         let spanService =
@@ -277,19 +276,19 @@ extension DomainMapper {
 
     private static func extractSpanTimestamps(
         from spanObject: [String: JSONValue],
-        fieldPrefix: String
+        index: Int
     ) throws -> (Date, Date) {
         guard let rawStart = spanObject["start_timestamp"], rawStart != .null else {
             throw MappingError(
                 typeName: "TraceSpan",
-                field: "\(fieldPrefix).start_timestamp",
+                field: "payload.spans[\(index)].start_timestamp",
                 reason: "required span start_timestamp is missing"
             )
         }
         let startTimestamp = try parseJSONTimestamp(
             rawStart,
             typeName: "TraceSpan",
-            field: "\(fieldPrefix).start_timestamp"
+            field: "payload.spans[\(index)].start_timestamp"
         )
         guard let rawEnd = spanObject["timestamp"], rawEnd != .null else {
             return (startTimestamp, startTimestamp)
@@ -297,12 +296,12 @@ extension DomainMapper {
         let endTimestamp = try parseJSONTimestamp(
             rawEnd,
             typeName: "TraceSpan",
-            field: "\(fieldPrefix).timestamp"
+            field: "payload.spans[\(index)].timestamp"
         )
         guard endTimestamp >= startTimestamp else {
             throw MappingError(
                 typeName: "TraceSpan",
-                field: "\(fieldPrefix).timestamp",
+                field: "payload.spans[\(index)].timestamp",
                 reason: "span timestamp must not precede start_timestamp"
             )
         }

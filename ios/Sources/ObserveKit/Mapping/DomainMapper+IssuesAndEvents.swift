@@ -169,7 +169,7 @@ extension DomainMapper {
 
     // MARK: - Sentry Exception Payload Extractor
 
-    private static func extractExceptions(from payload: [String: JSONValue]) throws -> [EventException] {
+    internal static func extractExceptions(from payload: [String: JSONValue]) throws -> [EventException] {
         guard let rawException = payload["exception"], rawException != .null else {
             return []
         }

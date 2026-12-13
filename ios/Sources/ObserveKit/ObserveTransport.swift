@@ -41,7 +41,9 @@ internal final class PinnedURLSessionTransport: ClientTransport, Sendable {
         self.streamingSession = streamingSession
         self.delegate = delegate
         self.pinnedFingerprint = pinnedFingerprint
-        self.underlying = URLSessionTransport(configuration: URLSessionTransport.Configuration(session: session))
+        let transportConfiguration = URLSessionTransport.Configuration(
+            session: session, httpBodyProcessingMode: .buffered)
+        self.underlying = URLSessionTransport(configuration: transportConfiguration)
     }
 
     deinit {

@@ -10,14 +10,14 @@ internal enum DomainMapper {
     internal static func requireNonEmpty(
         _ value: String?,
         typeName: String,
-        field: String
+        field: @autoclosure () -> String
     ) throws -> String {
         guard let raw = value else {
-            throw MappingError(typeName: typeName, field: field, reason: "required field is missing")
+            throw MappingError(typeName: typeName, field: field(), reason: "required field is missing")
         }
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
-            throw MappingError(typeName: typeName, field: field, reason: "required field must not be empty")
+            throw MappingError(typeName: typeName, field: field(), reason: "required field must not be empty")
         }
         return trimmed
     }
@@ -33,10 +33,10 @@ internal enum DomainMapper {
     internal static func requireNonNegative(
         _ value: Int64,
         typeName: String,
-        field: String
+        field: @autoclosure () -> String
     ) throws -> Int64 {
         guard value >= 0 else {
-            throw MappingError(typeName: typeName, field: field, reason: "must be non-negative (got \(value))")
+            throw MappingError(typeName: typeName, field: field(), reason: "must be non-negative (got \(value))")
         }
         return value
     }
@@ -44,10 +44,10 @@ internal enum DomainMapper {
     internal static func requireNonNegativeInt(
         _ value: Int64,
         typeName: String,
-        field: String
+        field: @autoclosure () -> String
     ) throws -> Int {
         guard value >= 0, let converted = Int(exactly: value) else {
-            throw MappingError(typeName: typeName, field: field, reason: "must be non-negative (got \(value))")
+            throw MappingError(typeName: typeName, field: field(), reason: "must be non-negative (got \(value))")
         }
         return converted
     }
@@ -55,10 +55,10 @@ internal enum DomainMapper {
     internal static func requirePositive(
         _ value: Int64,
         typeName: String,
-        field: String
+        field: @autoclosure () -> String
     ) throws -> Int64 {
         guard value > 0 else {
-            throw MappingError(typeName: typeName, field: field, reason: "must be positive (got \(value))")
+            throw MappingError(typeName: typeName, field: field(), reason: "must be positive (got \(value))")
         }
         return value
     }
@@ -66,7 +66,7 @@ internal enum DomainMapper {
     internal static func optionalPositiveID(
         _ value: Int64?,
         typeName: String,
-        field: String
+        field: @autoclosure () -> String
     ) throws -> Int64? {
         guard let value else {
             return nil
@@ -75,7 +75,7 @@ internal enum DomainMapper {
             return nil
         }
         guard value > 0 else {
-            throw MappingError(typeName: typeName, field: field, reason: "must be non-negative (got \(value))")
+            throw MappingError(typeName: typeName, field: field(), reason: "must be non-negative (got \(value))")
         }
         return value
     }
@@ -83,10 +83,10 @@ internal enum DomainMapper {
     internal static func requireFinite(
         _ value: Double,
         typeName: String,
-        field: String
+        field: @autoclosure () -> String
     ) throws -> Double {
         guard value.isFinite else {
-            throw MappingError(typeName: typeName, field: field, reason: "must be a finite number")
+            throw MappingError(typeName: typeName, field: field(), reason: "must be a finite number")
         }
         return value
     }
@@ -94,39 +94,42 @@ internal enum DomainMapper {
     internal static func optionalFinite(
         _ value: Double?,
         typeName: String,
-        field: String
+        field: @autoclosure () -> String
     ) throws -> Double? {
         guard let value else {
             return nil
         }
-        return try requireFinite(value, typeName: typeName, field: field)
+        return try requireFinite(value, typeName: typeName, field: field())
     }
 
     internal static func parseJSONTimestamp(
         _ value: JSONValue,
         typeName: String,
-        field: String
+        field: @autoclosure () -> String
     ) throws -> Date {
         switch value {
         case .string(let rawString):
+            if let parsed = ObserveDateTranscoder.parseRFC3339(rawString) {
+                return parsed
+            }
             let transcoder = ObserveDateTranscoder()
             do {
                 return try transcoder.decode(rawString)
             } catch {
                 throw MappingError(
                     typeName: typeName,
-                    field: field,
+                    field: field(),
                     reason: "invalid RFC 3339 timestamp '\(rawString)'"
                 )
             }
         case .double(let numericValue):
-            return try decodeEpochSeconds(numericValue, typeName: typeName, field: field)
+            return try decodeEpochSeconds(numericValue, typeName: typeName, field: field())
         case .integer(let integerValue):
-            return try decodeEpochSeconds(Double(integerValue), typeName: typeName, field: field)
+            return try decodeEpochSeconds(Double(integerValue), typeName: typeName, field: field())
         default:
             throw MappingError(
                 typeName: typeName,
-                field: field,
+                field: field(),
                 reason: "expected RFC 3339 string or Unix epoch number"
             )
         }
@@ -135,12 +138,12 @@ internal enum DomainMapper {
     private static func decodeEpochSeconds(
         _ rawSeconds: Double,
         typeName: String,
-        field: String
+        field: @autoclosure () -> String
     ) throws -> Date {
         guard rawSeconds.isFinite, rawSeconds > 0 else {
             throw MappingError(
                 typeName: typeName,
-                field: field,
+                field: field(),
                 reason: "invalid Unix timestamp '\(rawSeconds)'"
             )
         }

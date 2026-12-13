@@ -28,7 +28,8 @@ public actor ObserveClient {
     internal let adminTokenStore: BearerTokenStore
     private let ownedURLSessionTransport: PinnedURLSessionTransport?
     internal let streamingTransport: any ObserveStreamingTransport
-    private let pipelineTransport: ObservePipelineTransport
+    internal nonisolated let pipelineTransport: ObservePipelineTransport
+    internal nonisolated let traceBundleDecoder: @Sendable (Data) throws -> TraceBundle
     internal let nowProvider: NowFunction
     internal let generatedClient: Client
 
@@ -136,6 +137,7 @@ public actor ObserveClient {
         self.ownedURLSessionTransport = sessionTransport
         self.streamingTransport = sessionTransport
         self.pipelineTransport = pipeline
+        self.traceBundleDecoder = TraceBundleDecoder.decode(from:)
         self.nowProvider = now
         self.generatedClient = Client(
             serverURL: baseURL,
@@ -153,7 +155,8 @@ public actor ObserveClient {
         transport: any ClientTransport,
         sleep: @escaping SleepFunction = { duration in try await Task.sleep(for: duration) },
         randomUnit: @escaping RandomUnitFunction = { Double.random(in: 0...1) },
-        now: @escaping NowFunction = { Date() }
+        now: @escaping NowFunction = { Date() },
+        decodeTraceBundle: @escaping @Sendable (Data) throws -> TraceBundle = TraceBundleDecoder.decode(from:)
     ) {
         let tokenStore = BearerTokenStore(initialToken: bearerToken)
         let adminTokenStore = BearerTokenStore(initialToken: adminToken)
@@ -175,6 +178,7 @@ public actor ObserveClient {
         self.ownedURLSessionTransport = nil
         self.streamingTransport = ClientTransportStreamAdapter(underlying: transport)
         self.pipelineTransport = pipeline
+        self.traceBundleDecoder = decodeTraceBundle
         self.nowProvider = now
         self.generatedClient = Client(
             serverURL: baseURL,
@@ -225,6 +229,19 @@ public actor ObserveClient {
     }
 
     internal func perform<T: Sendable>(
+        _ operation: @Sendable () async throws -> T
+    ) async throws -> T {
+        if Task.isCancelled {
+            throw ObserveError.cancelled
+        }
+        do {
+            return try await operation()
+        } catch {
+            throw ObserveError.classify(error)
+        }
+    }
+
+    internal nonisolated func performNonisolated<T: Sendable>(
         _ operation: @Sendable () async throws -> T
     ) async throws -> T {
         if Task.isCancelled {
