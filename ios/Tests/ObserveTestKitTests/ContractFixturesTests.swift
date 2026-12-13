@@ -277,7 +277,9 @@ struct ContractFixturesTests {
 
         #expect(try ObserveContractFixtures.emptyEnrolledDevices().isEmpty)
     }
+}
 
+extension ContractFixturesTests {
     @Test("Loading a missing fixture throws ContractFixtureError.missingResource")
     func missingFixtureThrowsTypedError() {
         #expect(throws: ContractFixtureError.missingResource(name: "does_not_exist", variant: .populated)) {
