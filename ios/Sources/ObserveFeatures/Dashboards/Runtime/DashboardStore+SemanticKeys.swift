@@ -84,6 +84,7 @@ extension DashboardStore {
         let kind: DashboardWidgetKind
         let primary: SemanticRequestKey
         let previousWindow: SemanticRequestKey?
+        let pairedSecondary: SemanticRequestKey?
         let alertFilter: DashboardAlertFilter?
         let issueProjection: DashboardIssueProjection?
         let logBucketStep: TimeInterval?
@@ -141,6 +142,9 @@ extension DashboardStore {
             kind: widgetPlan.kind,
             primary: resolved.primaryKey,
             previousWindow: execution.previousWindowRequest.map {
+                semanticKey(for: $0, in: currentPlan)
+            },
+            pairedSecondary: execution.pairedSecondaryRequest.map {
                 semanticKey(for: $0, in: currentPlan)
             },
             alertFilter: execution.alertFilter,

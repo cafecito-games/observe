@@ -65,6 +65,8 @@ extension DashboardQueryPlanner {
             return try compileDistributionWidget(widget, widgetType: widgetType, context: context)
         case .diagram:
             return try compileDiagramWidget(widget, context: context)
+        case .scatter:
+            return try compileScatterWidget(widget, context: context)
         case .logVolume, .logStream, .alertStatus, .alertList, .issueList, .transactions, .serviceGraph, .sessionHealth,
             .note:
             return try compileNonMetricWidget(

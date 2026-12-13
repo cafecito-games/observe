@@ -42,6 +42,12 @@ const (
 
 	// MaxDiagramBindingsPerTarget caps telemetry bindings attached to one diagram target.
 	MaxDiagramBindingsPerTarget = 4
+
+	// DefaultScatterMaxPoints is the default cap on plotted paired points for scatter widgets.
+	DefaultScatterMaxPoints = 500
+
+	// MaxScatterPoints is the upper bound accepted for scatter max_points.
+	MaxScatterPoints = 5000
 )
 
 var (
@@ -657,6 +663,7 @@ const (
 	WidgetTypeHistogram     WidgetType = "histogram"
 	WidgetTypeBoxPlot       WidgetType = "box_plot"
 	WidgetTypeStateTimeline WidgetType = "state_timeline"
+	WidgetTypeScatter       WidgetType = "scatter"
 	WidgetTypeIssueList     WidgetType = "issue_list"
 	WidgetTypeAlertList     WidgetType = "alert_list"
 	WidgetTypeLogStream     WidgetType = "log_stream"
@@ -681,6 +688,7 @@ var allWidgetTypes = []WidgetType{
 	WidgetTypeHistogram,
 	WidgetTypeBoxPlot,
 	WidgetTypeStateTimeline,
+	WidgetTypeScatter,
 	WidgetTypeIssueList,
 	WidgetTypeAlertList,
 	WidgetTypeLogStream,
@@ -862,7 +870,7 @@ func rejectInvalidDiagramBindingJSONFields(data []byte) error {
 
 // Widget describes a single visualization or informational tile inside a Row.
 type Widget struct {
-	Type  WidgetType `yaml:"type" json:"type" enum:"stat,meter,alert_status,session_health,timeseries,quantile_band,stacked_area,log_volume,bar,pie,heatmap,histogram,box_plot,state_timeline,issue_list,alert_list,log_stream,transactions,service_graph,diagram,note" doc:"Widget visualization type."`
+	Type  WidgetType `yaml:"type" json:"type" enum:"stat,meter,alert_status,session_health,timeseries,quantile_band,stacked_area,log_volume,bar,pie,heatmap,histogram,box_plot,state_timeline,scatter,issue_list,alert_list,log_stream,transactions,service_graph,diagram,note" doc:"Widget visualization type."`
 	Title string     `yaml:"title,omitempty" json:"title,omitempty" doc:"Optional display title shown in the widget header."`
 	Span  *int       `yaml:"span,omitempty" json:"span,omitempty" minimum:"1" maximum:"12" doc:"Optional column width out of 12; omitted widgets share remaining row columns evenly."`
 
@@ -900,6 +908,13 @@ type Widget struct {
 	ShowTotal     bool              `yaml:"show_total,omitempty" json:"show_total,omitempty" doc:"Whether a donut pie widget displays the window total in the center cutout (requires pie_style: donut; defaults to false)."`
 	PieLabels     PieLabels         `yaml:"pie_labels,omitempty" json:"pie_labels,omitempty" enum:"percent,value,both,none" doc:"Slice label display mode for pie widgets (percent by default, value, both, or none)."`
 	StateMap      []StateMapping    `yaml:"state_map,omitempty" json:"state_map,omitempty" doc:"Disjoint exact-value or half-open [min, max) state mappings for state_timeline widgets."`
+	XQuery        string            `yaml:"x_query,omitempty" json:"x_query,omitempty" doc:"Name of a declared metric query in dashboard queries plotted on the X axis of a scatter widget."`
+	YQuery        string            `yaml:"y_query,omitempty" json:"y_query,omitempty" doc:"Name of a declared metric query in dashboard queries plotted on the Y axis of a scatter widget."`
+	XLabel        string            `yaml:"x_label,omitempty" json:"x_label,omitempty" doc:"Optional X-axis title override for scatter widgets (defaults to the X query metric name)."`
+	YLabel        string            `yaml:"y_label,omitempty" json:"y_label,omitempty" doc:"Optional Y-axis title override for scatter widgets (defaults to the Y query metric name)."`
+	XUnit         string            `yaml:"x_unit,omitempty" json:"x_unit,omitempty" doc:"Optional X-axis display unit override for scatter widgets (e.g. bytes, KB, req/s)."`
+	YUnit         string            `yaml:"y_unit,omitempty" json:"y_unit,omitempty" doc:"Optional Y-axis display unit override for scatter widgets (e.g. ms, %)."`
+	MaxPoints     *int              `yaml:"max_points,omitempty" json:"max_points,omitempty" minimum:"1" maximum:"5000" doc:"Optional deterministic cap on plotted paired points for scatter widgets (1-5000, defaults to 500)."`
 
 	RuleSet string   `yaml:"ruleset,omitempty" json:"ruleset,omitempty" doc:"Optional alert rule set filter for alert_status and alert_list widgets."`
 	States  []string `yaml:"states,omitempty" json:"states,omitempty" doc:"Alert states to include in alert_list widgets (firing, pending, ok)."`
@@ -977,7 +992,10 @@ func rejectInvalidWidgetJSONFields(data []byte) error {
 				return errors.New("bindings must be an array, not null")
 			}
 		}
-		if strings.EqualFold(key, "category_by") || strings.EqualFold(key, "series_by") {
+		if strings.EqualFold(key, "category_by") || strings.EqualFold(key, "series_by") ||
+			strings.EqualFold(key, "x_query") || strings.EqualFold(key, "y_query") ||
+			strings.EqualFold(key, "x_label") || strings.EqualFold(key, "y_label") ||
+			strings.EqualFold(key, "x_unit") || strings.EqualFold(key, "y_unit") {
 			fieldName := strings.ToLower(key)
 			if bytes.Equal(trimmedValue, []byte("null")) {
 				return fmt.Errorf("%s must be a non-empty string, not null", fieldName)
@@ -989,6 +1007,9 @@ func rejectInvalidWidgetJSONFields(data []byte) error {
 		}
 		if strings.EqualFold(key, "state_map") && bytes.Equal(trimmedValue, []byte("null")) {
 			return errors.New("state_map must be an array, not null")
+		}
+		if strings.EqualFold(key, "max_points") && bytes.Equal(trimmedValue, []byte("null")) {
+			return fmt.Errorf("max_points must be an integer between 1 and %d, not null", MaxScatterPoints)
 		}
 	}
 	return nil
@@ -1075,6 +1096,15 @@ func (w Widget) EffectiveHistogramMode() HistogramMode {
 		return DefaultHistogramMode
 	}
 	return w.HistogramMode
+}
+
+// EffectiveMaxPoints returns the widget's configured max_points, defaulting to
+// DefaultScatterMaxPoints when omitted.
+func (w Widget) EffectiveMaxPoints() int {
+	if w.MaxPoints == nil {
+		return DefaultScatterMaxPoints
+	}
+	return *w.MaxPoints
 }
 
 // EffectiveRange returns the parsed dashboard range duration, defaulting to DefaultRange when omitted.

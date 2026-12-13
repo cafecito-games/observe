@@ -129,6 +129,8 @@ public struct DashboardWidgetExecution: Sendable, Hashable {
     public let primaryRequest: DashboardRequestKey
     /// Optional previous-window canonical request key for `compare: previous_window`.
     public let previousWindowRequest: DashboardRequestKey?
+    /// Optional paired secondary canonical request key for `scatter` widgets (`y_query`).
+    public let pairedSecondaryRequest: DashboardRequestKey?
     /// Optional local alert projection filter (`alert_status` and `alert_list`).
     public let alertFilter: DashboardAlertFilter?
     /// Optional local sort and post-sort limit projection for `issue_list` widgets.
@@ -156,15 +158,20 @@ public struct DashboardWidgetExecution: Sendable, Hashable {
             }
             return ordered
         }
-        if let previousWindowRequest, previousWindowRequest != primaryRequest {
-            return [primaryRequest, previousWindowRequest]
+        var keys = [primaryRequest]
+        if let previousWindowRequest, !keys.contains(previousWindowRequest) {
+            keys.append(previousWindowRequest)
         }
-        return [primaryRequest]
+        if let pairedSecondaryRequest, !keys.contains(pairedSecondaryRequest) {
+            keys.append(pairedSecondaryRequest)
+        }
+        return keys
     }
 
     public init(
         primaryRequest: DashboardRequestKey,
         previousWindowRequest: DashboardRequestKey? = nil,
+        pairedSecondaryRequest: DashboardRequestKey? = nil,
         alertFilter: DashboardAlertFilter? = nil,
         issueProjection: DashboardIssueProjection? = nil,
         logBucketStep: TimeInterval? = nil,
@@ -173,6 +180,7 @@ public struct DashboardWidgetExecution: Sendable, Hashable {
     ) {
         self.primaryRequest = primaryRequest
         self.previousWindowRequest = previousWindowRequest
+        self.pairedSecondaryRequest = pairedSecondaryRequest
         self.alertFilter = alertFilter
         self.issueProjection = issueProjection
         self.logBucketStep = logBucketStep

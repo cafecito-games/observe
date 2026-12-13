@@ -11,6 +11,7 @@ extension DashboardStore {
         let execution: DashboardWidgetExecution
         let primaryEntry: DashboardRequestEntryState?
         let previousEntry: DashboardRequestEntryState?
+        let secondaryEntry: DashboardRequestEntryState?
         let matchingLastGood: LastGoodWidgetRecord?
     }
 
@@ -193,6 +194,7 @@ extension DashboardStore {
             execution: execution,
             primaryEntry: primaryEntry,
             previousEntry: execution.previousWindowRequest.flatMap { requestStates[$0] },
+            secondaryEntry: execution.pairedSecondaryRequest.flatMap { requestStates[$0] },
             matchingLastGood: matchingLastGood
         )
         return computeUnaryWidgetState(context)
@@ -237,20 +239,21 @@ extension DashboardStore {
         let isRefreshingAny =
             (context.primaryEntry?.isRefreshing ?? false)
             || (context.previousEntry?.isRefreshing ?? false)
-        var combinedError = context.primaryEntry?.effectiveError ?? context.previousEntry?.effectiveError
+            || (context.secondaryEntry?.isRefreshing ?? false)
+        var combinedError =
+            context.primaryEntry?.effectiveError
+            ?? context.previousEntry?.effectiveError
+            ?? context.secondaryEntry?.effectiveError
 
         if combinedError == nil {
             switch assembleUnaryWidgetData(
                 execution: context.execution,
                 primaryPayload: context.primaryEntry?.payload,
-                previousPayload: context.previousEntry?.payload
+                previousPayload: context.previousEntry?.payload,
+                secondaryPayload: context.secondaryEntry?.payload
             ) {
             case .success(let assembled):
-                return finalizeLoadedUnaryWidget(
-                    assembled,
-                    context: context,
-                    isRefreshingAny: isRefreshingAny
-                )
+                return finalizeLoadedUnaryWidget(assembled, context: context, isRefreshingAny: isRefreshingAny)
             case .failure(let assemblyError):
                 combinedError = assemblyError
             case nil:
@@ -269,14 +272,8 @@ extension DashboardStore {
             )
         }
 
-        let fallbackState: Loadable<DashboardWidgetData>
-        if isRefreshingAny {
-            fallbackState = .loading
-        } else if let failure = combinedError {
-            fallbackState = .failed(failure)
-        } else {
-            fallbackState = .idle
-        }
+        let fallbackState: Loadable<DashboardWidgetData> =
+            isRefreshingAny ? .loading : (combinedError.map(Loadable.failed) ?? .idle)
         return DashboardWidgetExecutionState(
             loadState: fallbackState,
             isRefreshing: isRefreshingAny,
@@ -292,6 +289,7 @@ extension DashboardStore {
     ) -> DashboardWidgetExecutionState {
         let succeededAt =
             context.primaryEntry?.lastSucceededAt
+            ?? context.secondaryEntry?.lastSucceededAt
             ?? context.previousEntry?.lastSucceededAt
             ?? context.matchingLastGood?.lastSucceededAt
             ?? clock()
@@ -310,91 +308,5 @@ extension DashboardStore {
             previousWindowRequest: context.execution.previousWindowRequest,
             lastSucceededAt: succeededAt
         )
-    }
-
-    private func assembleUnaryWidgetData(
-        execution: DashboardWidgetExecution,
-        primaryPayload: DashboardRequestPayload?,
-        previousPayload: DashboardRequestPayload?
-    ) -> Result<DashboardWidgetData, ObserveError>? {
-        guard let primaryPayload else {
-            return nil
-        }
-        if execution.previousWindowRequest != nil && previousPayload == nil {
-            return nil
-        }
-        return assembleReadyUnaryPayload(
-            primaryPayload,
-            previousPayload: previousPayload,
-            execution: execution
-        )
-    }
-
-    private func assembleReadyUnaryPayload(
-        _ primaryPayload: DashboardRequestPayload,
-        previousPayload: DashboardRequestPayload?,
-        execution: DashboardWidgetExecution
-    ) -> Result<DashboardWidgetData, ObserveError>? {
-        switch primaryPayload {
-        case .metric(let result):
-            return assembleMetricWidgetData(primary: result, previousPayload: previousPayload).map(Result.success)
-        case .metricDistribution(let result):
-            return .success(.metricDistribution(result))
-        case .metricBatch(let result):
-            return assembleFormulaWidgetData(result: result, target: execution.formulaTarget)
-        case .log(let page):
-            return assembleLogWidgetData(
-                primary: page,
-                previousPayload: previousPayload,
-                bucketStep: execution.logBucketStep
-            ).map(Result.success)
-        case .logStream(let snapshot):
-            return .success(.logStream(snapshot))
-        case .issues(let groups):
-            let projection = execution.issueProjection ?? DashboardIssueProjection()
-            return .success(.issues(issues: projection.project(groups), projection: projection))
-        case .alerts(let snapshot):
-            let filter = execution.alertFilter ?? DashboardAlertFilter()
-            return .success(
-                .alerts(
-                    snapshot: snapshot,
-                    filteredStates: filter.filterStates(from: snapshot),
-                    filter: filter
-                )
-            )
-        case .transactions(let records):
-            return .success(.transactions(records))
-        case .serviceGraph(let graph):
-            return .success(.serviceGraph(graph))
-        case .sessions(let rollups):
-            return .success(.sessions(rollups))
-        }
-    }
-
-    private func assembleMetricWidgetData(
-        primary: MetricQueryResult,
-        previousPayload: DashboardRequestPayload?
-    ) -> DashboardWidgetData? {
-        guard let previousPayload else {
-            return .metric(primary: primary, previousWindow: nil)
-        }
-        guard case .metric(let previousResult) = previousPayload else {
-            return nil
-        }
-        return .metric(primary: primary, previousWindow: previousResult)
-    }
-
-    private func assembleLogWidgetData(
-        primary: LogPage,
-        previousPayload: DashboardRequestPayload?,
-        bucketStep: TimeInterval?
-    ) -> DashboardWidgetData? {
-        guard let previousPayload else {
-            return .log(primary: primary, previousWindow: nil, bucketStep: bucketStep)
-        }
-        guard case .log(let previousPage) = previousPayload else {
-            return nil
-        }
-        return .log(primary: primary, previousWindow: previousPage, bucketStep: bucketStep)
     }
 }

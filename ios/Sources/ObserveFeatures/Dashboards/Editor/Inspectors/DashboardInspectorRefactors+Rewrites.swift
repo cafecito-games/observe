@@ -364,8 +364,10 @@ extension DashboardEditSession {
         rewriteWidgetQueryField: Bool
     ) throws -> DashboardWidgetDraft {
         var mutation = DashboardKnownWidgetMutation(draft: widget)
-        if rewriteWidgetQueryField, widget.query == oldName {
-            mutation.setQuery(newName)
+        if rewriteWidgetQueryField {
+            if widget.query == oldName { mutation.setQuery(newName) }
+            if widget.xQuery == oldName { mutation.setXQuery(newName) }
+            if widget.yQuery == oldName { mutation.setYQuery(newName) }
         }
         if let formulaText = widget.formula, !formulaText.isEmpty {
             let rewritten = try DashboardFormulaTokenRewriter.renameIdentifier(

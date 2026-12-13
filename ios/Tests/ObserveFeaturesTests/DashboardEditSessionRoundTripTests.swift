@@ -29,7 +29,9 @@ struct DashboardEditSessionRoundTripTests {
                 .flatMap(\.widgets)
                 .compactMap { $0.kind.knownType }
         )
-        let expectedLegacyTypes = Set(DashboardWidgetType.allCases).subtracting([.pie, .diagram, .stateTimeline])
+        let expectedLegacyTypes = Set(DashboardWidgetType.allCases).subtracting([
+            .pie, .diagram, .stateTimeline, .scatter,
+        ])
         #expect(presentTypes == expectedLegacyTypes)
 
         let compiled = try session.compile()

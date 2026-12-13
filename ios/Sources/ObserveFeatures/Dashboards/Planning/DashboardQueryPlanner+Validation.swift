@@ -32,6 +32,7 @@ extension DashboardQueryPlanner {
         try validateStackModeOption(widget, widgetType: widgetType)
         try validatePieOptions(widget, widgetType: widgetType)
         try validateStateMap(widget.stateMap, widgetType: widgetType)
+        try validateScatterWidgetOptions(widget, widgetType: widgetType)
         if let colourBy = widget.colourBy {
             try validateColourThresholds(colourBy)
         }

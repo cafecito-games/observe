@@ -246,6 +246,11 @@ extension DashboardEditSession {
                 mutation.setFormula(nil)
                 mutation.setMetric(nil)
                 mutation.setSource(.logs)
+            case .pairedQueries:
+                mutation.setQuery(nil)
+                mutation.setFormula(nil)
+                mutation.setSource(nil)
+                mutation.setMetric(nil)
             }
         }
     }

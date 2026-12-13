@@ -262,6 +262,13 @@ extension DashboardCanonicalCompiler {
         draft.categoryBy = widget.categoryBy
         draft.seriesBy = widget.seriesBy
         draft.stateMap = buildStateMap(widget.stateMap, rawWidget: rawWidget)
+        draft.xQuery = widget.xQuery
+        draft.yQuery = widget.yQuery
+        draft.xLabel = widget.xLabel
+        draft.yLabel = widget.yLabel
+        draft.xUnit = widget.xUnit
+        draft.yUnit = widget.yUnit
+        draft.maxPoints = widget.maxPoints
     }
 
     private static func populateFilterFields(

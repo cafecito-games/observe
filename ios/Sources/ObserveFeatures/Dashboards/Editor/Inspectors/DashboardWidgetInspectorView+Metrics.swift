@@ -12,6 +12,7 @@ extension DashboardWidgetInspectorView {
         .whereFilters, .unit, .stackMode, .histogramMode, .compare, .sparkline, .colourBy, .threshold, .of, .style,
         .pieStyle, .showTotal, .pieLabels,
         .orientation, .barMode, .categoryBy, .seriesBy, .stateMap,
+        .xLabel, .yLabel, .xUnit, .yUnit, .maxPoints,
     ]
 
     internal func hasAnyMetricOrChartControl(in allowedFields: Set<DashboardWidgetField>) -> Bool {
@@ -198,11 +199,8 @@ extension DashboardWidgetInspectorView {
                 .font(ObserveTypography.body)
             }
         }
-        pieDisplayControls(
-            widget: widget,
-            allowedFields: allowedFields,
-            allDiagnostics: allDiagnostics
-        )
+        pieDisplayControls(widget: widget, allowedFields: allowedFields, allDiagnostics: allDiagnostics)
+        scatterDisplayControls(widget: widget, allowedFields: allowedFields, allDiagnostics: allDiagnostics)
     }
 
     @ViewBuilder

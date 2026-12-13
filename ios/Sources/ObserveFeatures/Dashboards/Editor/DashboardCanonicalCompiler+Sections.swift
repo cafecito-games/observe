@@ -183,6 +183,12 @@ extension DashboardCanonicalCompiler {
                 reason: "must be non-negative (got \(limit))."
             )
         }
+        if let maxPoints = widget.maxPoints, !(1...DashboardWidget.maxScatterPoints).contains(maxPoints) {
+            throw DashboardEditError.invalidFieldValue(
+                entity: .widget(id: widget.id, rawType: widget.rawType, field: "max_points"),
+                reason: "must be between 1 and \(DashboardWidget.maxScatterPoints) (got \(maxPoints))."
+            )
+        }
         if let denominator = widget.of {
             _ = try DashboardEditValidation.requireFiniteDouble(
                 denominator,

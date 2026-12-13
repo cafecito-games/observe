@@ -58,13 +58,10 @@ public enum DashboardWidgetConfigurationReadiness: Sendable, Hashable {
 
         var missing: [String] = []
         if widgetType == .heatmap && widget.effectiveHeatmapMode == .distribution {
-            if !hasQuery && !hasMetric {
-                missing.append("Select a metric or metric query.")
-            }
-            if !hasQuery && !hasNonEmptyText(widget.step) {
-                missing.append("Set a bucket step divisible by 10s.")
-            }
-            return missing
+            return missingDistributionHeatmapReasons(for: widget, hasQuery: hasQuery, hasMetric: hasMetric)
+        }
+        if widgetType == .scatter {
+            return missingScatterReasons(for: widget)
         }
         if anyDataSourceTypes.contains(widgetType), !hasAnySource {
             let prompt =
@@ -90,6 +87,32 @@ public enum DashboardWidgetConfigurationReadiness: Sendable, Hashable {
         }
         if widgetType == .diagram, !hasNonEmptyText(widget.mermaid) {
             missing.append("Add Mermaid diagram source.")
+        }
+        return missing
+    }
+
+    private static func missingDistributionHeatmapReasons(
+        for widget: DashboardWidgetDraft,
+        hasQuery: Bool,
+        hasMetric: Bool
+    ) -> [String] {
+        var missing: [String] = []
+        if !hasQuery && !hasMetric {
+            missing.append("Select a metric or metric query.")
+        }
+        if !hasQuery && !hasNonEmptyText(widget.step) {
+            missing.append("Set a bucket step divisible by 10s.")
+        }
+        return missing
+    }
+
+    private static func missingScatterReasons(for widget: DashboardWidgetDraft) -> [String] {
+        var missing: [String] = []
+        if !hasNonEmptyText(widget.xQuery) {
+            missing.append("Select an X-axis metric query.")
+        }
+        if !hasNonEmptyText(widget.yQuery) {
+            missing.append("Select a Y-axis metric query.")
         }
         return missing
     }

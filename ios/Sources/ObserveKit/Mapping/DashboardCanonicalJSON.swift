@@ -245,6 +245,13 @@ extension DashboardCanonicalJSON {
         setString("category_by", widget.categoryBy, in: &object)
         setString("series_by", widget.seriesBy, in: &object)
         setArray("state_map", widget.stateMap.map(jsonValue(for:)), in: &object)
+        setString("x_query", widget.xQuery, in: &object)
+        setString("y_query", widget.yQuery, in: &object)
+        setString("x_label", widget.xLabel, in: &object)
+        setString("y_label", widget.yLabel, in: &object)
+        setString("x_unit", widget.xUnit, in: &object)
+        setString("y_unit", widget.yUnit, in: &object)
+        setInt("max_points", widget.maxPoints, in: &object)
     }
 
     private static func encodeWidgetFilterFields(

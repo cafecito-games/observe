@@ -194,6 +194,7 @@ func validateWidgetCommonOptions(widget Widget, addWidgetError func(field, messa
 	if widget.StateMap != nil && widget.Type != WidgetTypeStateTimeline {
 		addWidgetError("state_map", "state_map is only supported on state_timeline widgets")
 	}
+	validateScatterCommonOptions(widget, addWidgetError)
 }
 
 func validateColourBy(colour ColourThresholds, addWidgetError func(field, message string)) {
@@ -479,6 +480,19 @@ func validateWidgetByType(
 			addWidgetError("query", fmt.Sprintf("state_timeline widget requires a metric query, but %q has source logs", widget.Query))
 		}
 		validateStateMap(widget.StateMap, addWidgetError)
+
+	case WidgetTypeScatter:
+		validateScatterWidget(
+			widget,
+			hasQuery,
+			hasFormula,
+			hasInlineMetric,
+			hasInlineSource,
+			queryMeta,
+			declaredFormulas,
+			formulaContext,
+			addWidgetError,
+		)
 
 	case WidgetTypeLogVolume:
 		if hasFormula {

@@ -40,6 +40,13 @@ public enum DashboardWidgetField: String, Sendable, Hashable, CaseIterable {
     case categoryBy = "category_by"
     case seriesBy = "series_by"
     case stateMap = "state_map"
+    case xQuery = "x_query"
+    case yQuery = "y_query"
+    case xLabel = "x_label"
+    case yLabel = "y_label"
+    case xUnit = "x_unit"
+    case yUnit = "y_unit"
+    case maxPoints = "max_points"
     case ruleset
     case states
     case levels
@@ -72,6 +79,10 @@ public enum DashboardWidgetField: String, Sendable, Hashable, CaseIterable {
         .orientation: "Orientation", .barMode: "Bar Mode",
         .categoryBy: "Category Key", .seriesBy: "Series Key",
         .stateMap: "State Mappings",
+        .xQuery: "X Query", .yQuery: "Y Query",
+        .xLabel: "X Axis Label", .yLabel: "Y Axis Label",
+        .xUnit: "X Axis Unit", .yUnit: "Y Axis Unit",
+        .maxPoints: "Max Points",
         .ruleset: "Alert Ruleset", .states: "Alert States", .levels: "Log Levels",
         .search: "Search Query", .status: "Issue Status", .level: "Issue Level",
         .orderBy: "Sort Order", .service: "Service", .operation: "Operation",
@@ -92,6 +103,7 @@ public enum DashboardWidgetInputMode: String, Sendable, Hashable, CaseIterable {
     case formula
     case inlineMetrics = "inline_metrics"
     case inlineLogs = "inline_logs"
+    case pairedQueries = "paired_queries"
 
     public var displayName: String {
         switch self {
@@ -100,6 +112,7 @@ public enum DashboardWidgetInputMode: String, Sendable, Hashable, CaseIterable {
         case .formula: return "Formula"
         case .inlineMetrics: return "Inline Metric"
         case .inlineLogs: return "Inline Logs"
+        case .pairedQueries: return "Paired Queries"
         }
     }
 }
@@ -213,6 +226,11 @@ internal struct DashboardWidgetDescriptor: Sendable, Hashable {
         case .inlineLogs:
             allowed.insert(.source)
             addFieldsForResolvedSource(.logs, isInline: true, into: &allowed)
+        case .pairedQueries:
+            allowed.insert(.xQuery)
+            allowed.insert(.yQuery)
+            allowed.insert(.whereFilters)
+            allowed.insert(.step)
         }
     }
 
@@ -321,7 +339,7 @@ internal enum DashboardWidgetDescriptorMatrix: Sendable {
             case .inlineMetrics:
                 allowed.insert(.source)
                 allowed.insert(.metric)
-            case .none, .formula, .inlineLogs:
+            case .none, .formula, .inlineLogs, .pairedQueries:
                 break
             }
             return allowed
@@ -334,6 +352,7 @@ internal enum DashboardWidgetDescriptorMatrix: Sendable {
         guard let widgetType = widget.kind.knownType else { return .none }
         let modes = supportedInputModes(for: widget)
         guard modes != [.none] else { return .none }
+        if modes.contains(.pairedQueries) { return .pairedQueries }
         if let query = widget.query, !query.isEmpty { return .namedQuery }
         if let formula = widget.formula, !formula.isEmpty {
             return modes.contains(.formula) ? .formula : (modes.first ?? .none)
@@ -350,45 +369,16 @@ internal enum DashboardWidgetDescriptorMatrix: Sendable {
         guard let widgetType = widget.kind.knownType else { return false }
         let descriptor = self.descriptor(for: widgetType)
         guard descriptor.requiresDataSource else { return false }
+        if widgetType == .scatter {
+            let hasXQuery = !(widget.xQuery?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+            let hasYQuery = !(widget.yQuery?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+            return !(hasXQuery && hasYQuery)
+        }
         let modes = supportedInputModes(for: widget)
         let hasQuery = !(widget.query?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
         let hasFormula = !(widget.formula?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
         let hasMetric = !(widget.metric?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
         let hasInlineLogs = widget.source == .logs && modes.contains(.inlineLogs)
         return !(hasQuery || hasFormula || hasMetric || hasInlineLogs)
-    }
-
-    internal static func validateWidgetVariableRefs(
-        _ widget: DashboardWidgetDraft,
-        draft: DashboardDocumentDraft,
-        into diagnostics: inout [DashboardInspectorDiagnostic]
-    ) {
-        let declaredVariables = Set(draft.variables.map(\.name))
-        let varFields: [(String, String?)] = [
-            ("project", widget.project), ("service", widget.service),
-            ("release", widget.release), ("env", widget.environment),
-            ("op", widget.operation), ("name", widget.name),
-            ("q", widget.search), ("ruleset", widget.ruleset),
-        ]
-        for (field, value) in varFields {
-            if let value {
-                DashboardInspectorValidation.appendUndeclaredVariableDiagnostics(
-                    in: value,
-                    field: field,
-                    declaredVariables: declaredVariables,
-                    into: &diagnostics
-                )
-            }
-        }
-        for key in widget.whereFilters.keys.sorted() {
-            if let value = widget.whereFilters[key] {
-                DashboardInspectorValidation.appendUndeclaredVariableDiagnostics(
-                    in: value,
-                    field: "where.\(key)",
-                    declaredVariables: declaredVariables,
-                    into: &diagnostics
-                )
-            }
-        }
     }
 }

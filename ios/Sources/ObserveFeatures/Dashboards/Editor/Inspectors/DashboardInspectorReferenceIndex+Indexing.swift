@@ -140,14 +140,9 @@ extension DashboardInspectorReferenceIndex {
 
         private mutating func indexWidgetVariableFields(_ widget: DashboardWidgetDraft, label: String) {
             let fields: [(String, String?)] = [
-                ("project", widget.project),
-                ("service", widget.service),
-                ("release", widget.release),
-                ("env", widget.environment),
-                ("op", widget.operation),
-                ("name", widget.name),
-                ("q", widget.search),
-                ("ruleset", widget.ruleset),
+                ("project", widget.project), ("service", widget.service), ("release", widget.release),
+                ("env", widget.environment), ("op", widget.operation), ("name", widget.name),
+                ("q", widget.search), ("ruleset", widget.ruleset),
             ]
             for (field, rawValue) in fields {
                 if let rawValue {
@@ -172,13 +167,20 @@ extension DashboardInspectorReferenceIndex {
         }
 
         private mutating func indexWidgetDataSourceRefs(_ widget: DashboardWidgetDraft, label: String) {
-            if let queryName = widget.query, !queryName.isEmpty {
-                let occurrence = DashboardReferenceOccurrence(
-                    entity: .widget(id: widget.id, rawType: widget.rawType, field: "query"),
-                    displayTitle: "Widget \(label)",
-                    field: "query"
-                )
-                queryRefs[queryName, default: []].append(occurrence)
+            let queryFields: [(String, String?)] = [
+                ("query", widget.query),
+                ("x_query", widget.xQuery),
+                ("y_query", widget.yQuery),
+            ]
+            for (field, rawName) in queryFields {
+                if let queryName = rawName, !queryName.isEmpty {
+                    let occurrence = DashboardReferenceOccurrence(
+                        entity: .widget(id: widget.id, rawType: widget.rawType, field: field),
+                        displayTitle: "Widget \(label)",
+                        field: field
+                    )
+                    queryRefs[queryName, default: []].append(occurrence)
+                }
             }
             if let formulaText = widget.formula, !formulaText.isEmpty {
                 let entity = DashboardEditEntityRef.widget(

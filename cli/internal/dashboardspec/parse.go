@@ -181,6 +181,10 @@ func ParseYAMLUnvalidated(file string, data []byte) (dashboard.Dashboard, error)
 		return dashboard.Dashboard{}, nullStateMapErrs
 	}
 
+	if invalidScatterErrs := findInvalidWidgetScatterFields(file, rootMapping); len(invalidScatterErrs) > 0 {
+		return dashboard.Dashboard{}, invalidScatterErrs
+	}
+
 	var board dashboard.Dashboard
 	structDecoder := yaml.NewDecoder(bytes.NewReader(data))
 	structDecoder.KnownFields(true)
@@ -833,6 +837,94 @@ func findNullWidgetStateMapFields(file string, rootMapping *yaml.Node) ParseErro
 								Message: field.message,
 							})
 						}
+					}
+				}
+			}
+		}
+	}
+	return errs
+}
+
+func findInvalidWidgetScatterFields(file string, rootMapping *yaml.Node) ParseErrors {
+	_, sectionsNode, found := resolveMappingEntry(rootMapping, "sections", make(map[*yaml.Node]bool))
+	if !found || sectionsNode == nil || sectionsNode.Kind != yaml.SequenceNode {
+		return nil
+	}
+
+	scatterStringFields := []string{"x_query", "y_query", "x_label", "y_label", "x_unit", "y_unit"}
+
+	var errs ParseErrors
+	for _, sectionNode := range sectionsNode.Content {
+		sectionMapping := resolveYAMLAlias(sectionNode)
+		sectionID := ""
+		if _, idNode, hasID := resolveMappingEntry(sectionMapping, "id", make(map[*yaml.Node]bool)); hasID && idNode != nil && idNode.Kind == yaml.ScalarNode {
+			sectionID = idNode.Value
+		}
+		_, rowsNode, hasRows := resolveMappingEntry(sectionMapping, "rows", make(map[*yaml.Node]bool))
+		if !hasRows || rowsNode == nil || rowsNode.Kind != yaml.SequenceNode {
+			continue
+		}
+		for rowIndex, rowNode := range rowsNode.Content {
+			_, widgetsNode, hasWidgets := resolveMappingEntry(resolveYAMLAlias(rowNode), "widgets", make(map[*yaml.Node]bool))
+			if !hasWidgets || widgetsNode == nil || widgetsNode.Kind != yaml.SequenceNode {
+				continue
+			}
+			for widgetIndex, widgetNode := range widgetsNode.Content {
+				widgetMapping := resolveYAMLAlias(widgetNode)
+				if widgetMapping == nil || widgetMapping.Kind != yaml.MappingNode {
+					continue
+				}
+				for _, field := range scatterStringFields {
+					keyNode, valueNode, exists := resolveMappingEntry(widgetMapping, field, make(map[*yaml.Node]bool))
+					if !exists || valueNode == nil || valueNode.Kind != yaml.ScalarNode {
+						continue
+					}
+					if valueNode.ShortTag() == "!!null" {
+						errs = append(errs, ParseError{
+							File:   file,
+							Line:   max(valueNode.Line, max(keyNode.Line, 1)),
+							Column: max(valueNode.Column, max(keyNode.Column, 1)),
+							Message: fmt.Sprintf(
+								"section %q row %d widget %d (%s): %s must be a non-empty string, not null",
+								sectionID, rowIndex, widgetIndex, field, field,
+							),
+						})
+						continue
+					}
+					if valueNode.ShortTag() == "!!str" && strings.TrimSpace(valueNode.Value) == "" {
+						errs = append(errs, ParseError{
+							File:   file,
+							Line:   max(valueNode.Line, max(keyNode.Line, 1)),
+							Column: max(valueNode.Column, max(keyNode.Column, 1)),
+							Message: fmt.Sprintf(
+								"section %q row %d widget %d (%s): %s must not be empty",
+								sectionID, rowIndex, widgetIndex, field, field,
+							),
+						})
+					}
+				}
+				maxKeyNode, maxValueNode, hasMaxPoints := resolveMappingEntry(widgetMapping, "max_points", make(map[*yaml.Node]bool))
+				if hasMaxPoints && maxValueNode != nil && maxValueNode.Kind == yaml.ScalarNode {
+					if maxValueNode.ShortTag() == "!!null" {
+						errs = append(errs, ParseError{
+							File:   file,
+							Line:   max(maxValueNode.Line, max(maxKeyNode.Line, 1)),
+							Column: max(maxValueNode.Column, max(maxKeyNode.Column, 1)),
+							Message: fmt.Sprintf(
+								"section %q row %d widget %d (max_points): max_points must be an integer between 1 and 5000, not null",
+								sectionID, rowIndex, widgetIndex,
+							),
+						})
+					} else if maxValueNode.ShortTag() == "!!float" {
+						errs = append(errs, ParseError{
+							File:   file,
+							Line:   max(maxValueNode.Line, max(maxKeyNode.Line, 1)),
+							Column: max(maxValueNode.Column, max(maxKeyNode.Column, 1)),
+							Message: fmt.Sprintf(
+								"section %q row %d widget %d (max_points): max_points must be an integer between 1 and 5000",
+								sectionID, rowIndex, widgetIndex,
+							),
+						})
 					}
 				}
 			}

@@ -7,9 +7,9 @@ import ObserveUI
 import SwiftUI
 
 extension DashboardWidgetRendererRegistry {
-    /// Registers concrete renderers for all eleven metric dashboard widget types (`stat`, `meter`,
+    /// Registers concrete renderers for all twelve metric dashboard widget types (`stat`, `meter`,
     /// `timeseries`, `quantile_band`, `stacked_area`, `bar`, `pie`, `heatmap`, `histogram`,
-    /// `box_plot`, `state_timeline`).
+    /// `box_plot`, `state_timeline`, `scatter`).
     public static func metricWidgets() -> DashboardWidgetRendererRegistry {
         var registry = DashboardWidgetRendererRegistry()
         registry.register(.stat, registration: makeStatRegistration())
@@ -23,10 +23,11 @@ extension DashboardWidgetRendererRegistry {
         registry.register(.histogram, registration: makeHistogramRegistration())
         registry.register(.boxPlot, registration: makeBoxPlotRegistration())
         registry.register(.stateTimeline, registration: makeStateTimelineRegistration())
+        registry.register(.scatter, registration: makeScatterRegistration())
         return registry
     }
 
-    private struct LoadedChromeProjection<Model> {
+    internal struct LoadedChromeProjection<Model> {
         let subtitle: (Model) -> String
         let severity: (Model) -> ObserveSeverity
         let accessibility: (Model) -> String
@@ -318,7 +319,7 @@ extension DashboardWidgetRendererRegistry {
         )
     }
 
-    private static func makeMetricRegistration<Model: Sendable & Equatable, Content: View>(
+    internal static func makeMetricRegistration<Model: Sendable & Equatable, Content: View>(
         build: @escaping @MainActor (DashboardWidgetRenderContext) -> MetricWidgetOutcome<Model>,
         projection: LoadedChromeProjection<Model>,
         @ViewBuilder makeView:

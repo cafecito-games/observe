@@ -4107,6 +4107,12 @@ components:
         markdown:
           description: Static Markdown content for note widgets.
           type: string
+        max_points:
+          description: Optional deterministic cap on plotted paired points for scatter widgets (1-5000, defaults to 500).
+          format: int64
+          maximum: 5000
+          minimum: 1
+          type: integer
         mermaid:
           description: Inline Mermaid diagram source for diagram widgets.
           type: string
@@ -4261,6 +4267,7 @@ components:
             - histogram
             - box_plot
             - state_timeline
+            - scatter
             - issue_list
             - alert_list
             - log_stream
@@ -4277,6 +4284,24 @@ components:
             type: string
           description: Inline dimension or attribute key-value filters (supports $variable interpolation).
           type: object
+        x_label:
+          description: Optional X-axis title override for scatter widgets (defaults to the X query metric name).
+          type: string
+        x_query:
+          description: Name of a declared metric query in dashboard queries plotted on the X axis of a scatter widget.
+          type: string
+        x_unit:
+          description: Optional X-axis display unit override for scatter widgets (e.g. bytes, KB, req/s).
+          type: string
+        y_label:
+          description: Optional Y-axis title override for scatter widgets (defaults to the Y query metric name).
+          type: string
+        y_query:
+          description: Name of a declared metric query in dashboard queries plotted on the Y axis of a scatter widget.
+          type: string
+        y_unit:
+          description: Optional Y-axis display unit override for scatter widgets (e.g. ms, %).
+          type: string
       required:
         - type
       type: object

@@ -244,6 +244,16 @@ public enum DashboardWidgetPaletteCatalog: Sendable {
             isFeatured: false
         ),
         DashboardWidgetPaletteItem(
+            widgetType: .scatter,
+            title: "Scatter plot",
+            subtitle: "Compare two paired metric queries as X/Y points",
+            systemImage: "chart.dots.scatter",
+            group: .chartsAndDistributions,
+            keywords: ["scatter", "correlation", "xy", "paired", "points", "plot"],
+            requiresQueryConfiguration: true,
+            isFeatured: false
+        ),
+        DashboardWidgetPaletteItem(
             widgetType: .diagram,
             title: "Diagram",
             subtitle: "Mermaid flowchart with optional live metrics",

@@ -36,11 +36,9 @@ extension DashboardDecoder {
         let pieStyle: DashboardPieStyle?
         let showTotal: Bool
         let pieLabels: DashboardPieLabels?
-        let orientation: DashboardBarOrientation?
-        let barMode: DashboardBarMode?
-        let categoryBy: String?
-        let seriesBy: String?
+        let bar: DecodedBarVisualization
         let stateMap: [DashboardStateMapping]
+        let scatter: DecodedScatterVisualization
     }
 
     internal struct DecodedWidgetFilters {
@@ -93,11 +91,21 @@ extension DashboardDecoder {
         )
     }
 
-    private struct DecodedBarVisualization {
+    internal struct DecodedBarVisualization {
         let orientation: DashboardBarOrientation?
         let barMode: DashboardBarMode?
         let categoryBy: String?
         let seriesBy: String?
+    }
+
+    internal struct DecodedScatterVisualization {
+        let xQuery: String?
+        let yQuery: String?
+        let xLabel: String?
+        let yLabel: String?
+        let xUnit: String?
+        let yUnit: String?
+        let maxPoints: Int?
     }
 
     internal static func decodeWidgetVisualization(
@@ -109,6 +117,7 @@ extension DashboardDecoder {
             throw decodingFailure(path: joinPath(path, "of"), reason: "must be a positive finite number")
         }
         let bar = try decodeBarVisualization(object, path: path)
+        let scatter = try decodeScatterVisualization(object, path: path)
         return DecodedWidgetVisualization(
             heatmapMode: try optionalStrictEnum(
                 in: object,
@@ -145,11 +154,53 @@ extension DashboardDecoder {
                 path: joinPath(path, "show_total")
             ),
             pieLabels: try optionalStrictEnum(in: object, key: "pie_labels", path: joinPath(path, "pie_labels")),
-            orientation: bar.orientation,
-            barMode: bar.barMode,
-            categoryBy: bar.categoryBy,
-            seriesBy: bar.seriesBy,
-            stateMap: try decodeStateMap(in: object, path: joinPath(path, "state_map"))
+            bar: bar,
+            stateMap: try decodeStateMap(in: object, path: joinPath(path, "state_map")),
+            scatter: scatter
+        )
+    }
+
+    private static func decodeScatterVisualization(
+        _ object: [String: JSONValue],
+        path: String
+    ) throws -> DecodedScatterVisualization {
+        DecodedScatterVisualization(
+            xQuery: try decodeStrictOptionalNonEmptyString(
+                in: object,
+                key: "x_query",
+                path: joinPath(path, "x_query")
+            ),
+            yQuery: try decodeStrictOptionalNonEmptyString(
+                in: object,
+                key: "y_query",
+                path: joinPath(path, "y_query")
+            ),
+            xLabel: try decodeStrictOptionalNonEmptyString(
+                in: object,
+                key: "x_label",
+                path: joinPath(path, "x_label")
+            ),
+            yLabel: try decodeStrictOptionalNonEmptyString(
+                in: object,
+                key: "y_label",
+                path: joinPath(path, "y_label")
+            ),
+            xUnit: try decodeStrictOptionalNonEmptyString(
+                in: object,
+                key: "x_unit",
+                path: joinPath(path, "x_unit")
+            ),
+            yUnit: try decodeStrictOptionalNonEmptyString(
+                in: object,
+                key: "y_unit",
+                path: joinPath(path, "y_unit")
+            ),
+            maxPoints: try decodeStrictOptionalBoundedInt(
+                in: object,
+                key: "max_points",
+                range: 1...DashboardWidget.maxScatterPoints,
+                path: joinPath(path, "max_points")
+            )
         )
     }
 
@@ -222,6 +273,30 @@ extension DashboardDecoder {
             throw decodingFailure(path: path, reason: "must not be empty")
         }
         return stringValue
+    }
+
+    private static func decodeStrictOptionalBoundedInt(
+        in object: [String: JSONValue],
+        key: String,
+        range: ClosedRange<Int>,
+        path: String
+    ) throws -> Int? {
+        guard let rawValue = object[key] else {
+            return nil
+        }
+        guard case .integer(let integerValue) = rawValue, let converted = Int(exactly: integerValue) else {
+            throw decodingFailure(
+                path: path,
+                reason: "expected integer between \(range.lowerBound) and \(range.upperBound)"
+            )
+        }
+        guard range.contains(converted) else {
+            throw decodingFailure(
+                path: path,
+                reason: "must be between \(range.lowerBound) and \(range.upperBound) (got \(converted))"
+            )
+        }
+        return converted
     }
 
     private static func decodeColourThresholds(

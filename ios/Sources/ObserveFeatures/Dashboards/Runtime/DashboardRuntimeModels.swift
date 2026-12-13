@@ -235,6 +235,7 @@ public struct DashboardFormulaWidgetData: Sendable, Equatable {
 /// Strongly-typed projected data consumed by an executable dashboard widget renderer.
 public enum DashboardWidgetData: Sendable, Equatable {
     case metric(primary: MetricQueryResult, previousWindow: MetricQueryResult?)
+    case metricPair(x: MetricQueryResult, y: MetricQueryResult)
     case metricDistribution(MetricDistributionResult)
     case formula(DashboardFormulaWidgetData)
     case log(primary: LogPage, previousWindow: LogPage?, bucketStep: TimeInterval?)

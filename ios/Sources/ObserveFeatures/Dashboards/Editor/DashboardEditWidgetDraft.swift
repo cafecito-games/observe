@@ -74,6 +74,13 @@ public struct DashboardWidgetDraft: Sendable, Hashable, Identifiable {
     public internal(set) var categoryBy: String?
     public internal(set) var seriesBy: String?
     public internal(set) var stateMap: [DashboardStateMappingDraft]
+    public internal(set) var xQuery: String?
+    public internal(set) var yQuery: String?
+    public internal(set) var xLabel: String?
+    public internal(set) var yLabel: String?
+    public internal(set) var xUnit: String?
+    public internal(set) var yUnit: String?
+    public internal(set) var maxPoints: Int?
 
     public internal(set) var ruleset: String?
     public internal(set) var states: [AlertStatus]
@@ -132,6 +139,13 @@ public struct DashboardWidgetDraft: Sendable, Hashable, Identifiable {
         categoryBy: String? = nil,
         seriesBy: String? = nil,
         stateMap: [DashboardStateMappingDraft] = [],
+        xQuery: String? = nil,
+        yQuery: String? = nil,
+        xLabel: String? = nil,
+        yLabel: String? = nil,
+        xUnit: String? = nil,
+        yUnit: String? = nil,
+        maxPoints: Int? = nil,
         ruleset: String? = nil,
         states: [AlertStatus] = [],
         levels: [LogLevel] = [],
@@ -151,34 +165,21 @@ public struct DashboardWidgetDraft: Sendable, Hashable, Identifiable {
         bindings: [DashboardDiagramBindingDraft] = [],
         rawObject: [String: JSONValue]
     ) {
-        self.id = id
-        self.kind = kind
-        self.title = title
-        self.span = span
-        self.project = project
-        self.range = range
-        self.query = query
-        self.formula = formula
-        self.source = source
-        self.metric = metric
-        self.whereFilters = whereFilters
-        self.groupBy = groupBy
-        self.top = top
-        self.heatmapMode = heatmapMode
-        self.aggregation = aggregation
-        self.aggregationOrder = aggregationOrder
-        self.aggregations = aggregations
-        self.step = step
-        self.unit = unit
-        self.stackMode = stackMode
-        self.histogramMode = histogramMode
-        self.compare = compare
-        self.sparkline = sparkline
-        self.colourBy = colourBy
-        self.threshold = threshold
-        (self.of, self.style, self.stateMap) = (of, style, stateMap)
+        (self.id, self.kind, self.title, self.span) = (id, kind, title, span)
+        (self.project, self.range, self.query, self.formula) = (project, range, query, formula)
+        (self.source, self.metric, self.whereFilters, self.groupBy) = (source, metric, whereFilters, groupBy)
+        (self.top, self.heatmapMode, self.aggregation, self.aggregationOrder) = (
+            top, heatmapMode, aggregation, aggregationOrder
+        )
+        (self.aggregations, self.step, self.unit, self.stackMode) = (aggregations, step, unit, stackMode)
+        (self.histogramMode, self.compare, self.sparkline, self.colourBy) = (
+            histogramMode, compare, sparkline, colourBy
+        )
+        (self.threshold, self.of, self.style, self.stateMap) = (threshold, of, style, stateMap)
         (self.pieStyle, self.showTotal, self.pieLabels) = (pieStyle, showTotal, pieLabels)
         (self.orientation, self.barMode, self.categoryBy, self.seriesBy) = (orientation, barMode, categoryBy, seriesBy)
+        (self.xQuery, self.yQuery, self.xLabel, self.yLabel) = (xQuery, yQuery, xLabel, yLabel)
+        (self.xUnit, self.yUnit, self.maxPoints) = (xUnit, yUnit, maxPoints)
         (self.ruleset, self.states, self.levels, self.search) = (ruleset, states, levels, search)
         (self.status, self.level, self.orderBy) = (status, level, orderBy)
         (self.service, self.operation, self.name) = (service, operation, name)
@@ -228,6 +229,9 @@ extension DashboardWidgetDraft {
 
     public var effectiveHistogramMode: DashboardHistogramMode {
         histogramMode ?? .bars
+    }
+    public var effectiveMaxPoints: Int {
+        maxPoints ?? DashboardWidget.defaultScatterMaxPoints
     }
     public var unknownFields: [String: JSONValue] {
         switch kind {
@@ -325,6 +329,13 @@ extension DashboardWidgetDraft {
         categoryBy = source.categoryBy
         seriesBy = source.seriesBy
         stateMap = source.stateMap
+        xQuery = source.xQuery
+        yQuery = source.yQuery
+        xLabel = source.xLabel
+        yLabel = source.yLabel
+        xUnit = source.xUnit
+        yUnit = source.yUnit
+        maxPoints = source.maxPoints
     }
 
     private mutating func copyFilterFields(from source: DashboardWidgetDraft) {

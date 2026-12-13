@@ -530,7 +530,7 @@ every bucket, so there is no order to choose.
 
 ## Widget types
 
-Observe supports the following 20 widget types. Any `type` outside this list is rejected fail-closed rather
+Observe supports the following 22 widget types. Any `type` outside this list is rejected fail-closed rather
 than ignored.
 
 ### Summary table
@@ -551,6 +551,7 @@ than ignored.
 | `histogram` | `GET /v1/metrics/distribution` | metric `query` or inline `metric` | DDSketch distribution buckets; `histogram_mode`: `bars` (default) or `cdf` (rejects `formula` and `logs`) |
 | `box_plot` | `GET /v1/metrics/distribution` | metric `query` or inline `metric` | Approximate quartiles with observed min/max whiskers per group |
 | `state_timeline` | `queryMetrics` (or Stage 2 `POST /v1/metrics/batch`) | metric `query`, `formula`, or inline `metric`; `state_map` | Discrete labeled state bands across time with merged transitions, gap preservation, and exact/range mapping |
+| `scatter` | `queryMetrics` (paired X/Y queries) | `x_query` and `y_query` (named metric queries) | Paired `(timestamp, group)` X/Y scatter plot with independent axis units and `max_points` cap (`1–5000`, default `500`) |
 | `issue_list` | `listIssues` | *(none beyond `type`)* | Ranked error groups with sparklines |
 | `alert_list` | `getAlerts` | *(none beyond `type`)* | Firing/pending/ok rules with observed values |
 | `log_stream` | `queryLogs` (SSE live tail) | *(none beyond `type`)* | Live tail; **at most 2 per dashboard** |
@@ -867,31 +868,83 @@ accept `project` and `range` (inheriting the board's `project` and `range` when 
           label: Down
           tone: critical
     ```
-14. **`issue_list`** — *Source: `listIssues`*
+14. **`scatter`** — *Source: paired `queryMetrics` (`x_query` and `y_query`)*
+    - **Required:** `x_query` and `y_query`, both referencing declared `metrics` entries in top-level
+      `queries:` with matching effective `step`, matching effective `range` (window), identical
+      `group_by` dimension sets (order-insensitive, no ungrouped-to-grouped broadcasting), and no
+      `top` set on either query.
+    - **Accepted:** `title`, `span`, `project`, `range`, `step`, `where` (merged on top of each
+      referenced query's `where`; supports `$variable`), `x_label`, `y_label`, `x_unit`, `y_unit`,
+      and `max_points` (`1–5000`, defaults to `500`).
+    - **Pairing & capping semantics:** Pairs points strictly by exact `(bucket timestamp, full group
+      key)` tuple. Unpaired X-only or Y-only buckets are excluded (never index-paired or zero-filled)
+      and reported explicitly alongside any deterministic `max_points` cap (which retains the newest
+      matched pairs, tie-broken canonically by group key). Ambiguous duplicate tuples, mismatched
+      response steps/windows, or non-finite values fail closed.
+    - **Rejected:** `query`, `formula`, `metric`, `source`, `agg`, `group_by`, `top`, `unit`,
+      `compare`, `sparkline`, `colour_by`, `threshold`, `of`, `q`, `levels`, `limit`, `state_map`,
+      `mermaid`, `bindings`, formulas or log queries in `x_query`/`y_query`, `top > 0` on either
+      referenced query, mismatched step/window/groupings, `max_points` outside `1–5000`, or
+      scatter-only fields on any other widget type.
+    - **Scatter example:**
+
+      ```yaml
+      version: 1
+      dashboard: payload-vs-latency
+      title: Request size vs latency
+      project: checkout-api
+      range: 1h
+      queries:
+        request_size:
+          metric: http.request.size_bytes
+          agg: avg
+          group_by: [service]
+        request_latency:
+          metric: http.server.duration_ms
+          agg: p99
+          group_by: [service]
+      sections:
+        - id: correlation
+          title: Payload and latency
+          rows:
+            - height: tall
+              widgets:
+                - type: scatter
+                  title: Request size vs p99 latency
+                  x_query: request_size
+                  y_query: request_latency
+                  x_label: Request size
+                  y_label: p99 latency
+                  x_unit: bytes
+                  y_unit: ms
+                  step: 1m
+                  max_points: 500
+      ```
+15. **`issue_list`** — *Source: `listIssues`*
     - **Required:** none beyond `type`.
     - **Accepted:** `title`, `span`, `project`, `range`, `status` (`unresolved`, `resolved`,
       `ignored`), `level`, `service`, `q`, `order_by` (`events`, `last_seen`, `first_seen`),
       `limit`.
     - **Rejected:** `query`, `formula`, `metric`, `source`.
-15. **`alert_list`** — *Source: `getAlerts`*
+16. **`alert_list`** — *Source: `getAlerts`*
     - **Required:** none beyond `type`.
     - **Accepted:** `title`, `span`, `project`, `ruleset`, `states` (`firing`, `pending`, `ok`),
       `limit`.
     - **Rejected:** `query`, `formula`, `metric`, `source`.
-16. **`log_stream`** — *Source: `queryLogs` (SSE live tail)*
+17. **`log_stream`** — *Source: `queryLogs` (SSE live tail)*
     - **Required:** none beyond `type`.
     - **Accepted:** `title`, `span`, `project`, `query` (must have `source: logs`), `source: logs`,
       `levels`, `q`, `where`, `limit`.
     - **Rejected:** `formula`, `metric`, `source: metrics`, or a metric `query`.
     - **Limit:** At most **2** `log_stream` widgets across the entire dashboard.
-17. **`transactions`** — *Source: `queryTransactions`*
+18. **`transactions`** — *Source: `queryTransactions`*
     - **Required:** none beyond `type`.
     - **Accepted:** `title`, `span`, `project`, `range`, `service`, `op`, `name`, `min_ms`, `limit`.
     - **Rejected:** `query`, `formula`, `metric`, `source`.
-18. **`service_graph`** — *Source: `queryServiceGraph`*
+19. **`service_graph`** — *Source: `queryServiceGraph`*
     - Supply `project` on the widget or dashboard. Use `range` to override the board window.
     - Accepts `title`, `span` and `limit` (up to 200 edges). Metric, log and formula options are rejected.
-19. **`diagram`** — *Source: none when static, or per-binding `queryMetrics` / `queryLogs` / `POST /v1/metrics/batch`*
+20. **`diagram`** — *Source: none when static, or per-binding `queryMetrics` / `queryLogs` / `POST /v1/metrics/batch`*
     - **Required:** `mermaid` (non-empty inline Mermaid diagram source).
     - **Accepted:** `title`, `span`, `project`, `range`, `where`, `step`, `mermaid`, and optional
       `bindings` (up to `64` bindings per widget and `4` per target).
@@ -899,7 +952,8 @@ accept `project` and `range` (inheriting the board's `project` and `range` when 
       `colour_by` (set per-binding `warn_above`/`critical_above`/`warn_below`/`critical_below`),
       `agg`, `agg_order`, `aggs`, `group_by`, `top`, `compare`, `sparkline`, `threshold`, `of`,
       `style`, `stack_mode`, `orientation`, `bar_mode`, `category_by`, `series_by`, `histogram_mode`,
-      `pie_style`, `show_total`, `pie_labels`, `state_map`, `heatmap_mode`, `markdown`,
+      `pie_style`, `show_total`, `pie_labels`, `state_map`, `x_query`, `y_query`, `x_label`,
+      `y_label`, `x_unit`, `y_unit`, `max_points`, `heatmap_mode`, `markdown`,
       `ruleset`, `states`, `levels`, `q`, `status`, `level`, `order_by`, `service`, `op`, `name`,
       `min_ms`, `release`, `env`, `limit`.
     - **Supported syntax:** `flowchart` / `graph` (`LR`, `RL`, `TD`, `TB`, `BT`), nodes with all
@@ -921,7 +975,7 @@ accept `project` and `range` (inheriting the board's `project` and `range` when 
       - `unit` *(optional)* — display unit label (e.g. `ms`, `%`, `req/s`).
       - `warn_above`, `critical_above`, `warn_below`, `critical_below` *(optional)* — finite
         severity thresholds (`critical_above >= warn_above`, `critical_below <= warn_below`).
-20. **`note`** — *Source: none (static Markdown)*
+21. **`note`** — *Source: none (static Markdown)*
     - **Required:** `markdown` (non-whitespace).
     - **Accepted:** `title`, `span`.
     - **Rejected:** `query`, `formula`, `metric`, `source`.

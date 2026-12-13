@@ -45,6 +45,9 @@ extension DashboardWidgetDescriptorMatrix {
         referenceIndex: DashboardInspectorReferenceIndex,
         into diagnostics: inout [DashboardInspectorDiagnostic]
     ) {
+        if descriptor.widgetType == .scatter {
+            return
+        }
         if needsDataSource(widget) {
             diagnostics.append(
                 DashboardInspectorDiagnostic(
@@ -200,7 +203,7 @@ extension DashboardWidgetDescriptorMatrix {
         into diagnostics: inout [DashboardInspectorDiagnostic]
     ) {
         switch descriptor.widgetType {
-        case .meter, .quantileBand, .stackedArea, .pie, .bar, .boxPlot, .stateTimeline:
+        case .meter, .quantileBand, .stackedArea, .pie, .bar, .boxPlot, .stateTimeline, .scatter:
             validateMetricWidgetTypeRules(
                 widget,
                 descriptor: descriptor,
@@ -260,6 +263,8 @@ extension DashboardWidgetDescriptorMatrix {
             validateBoxPlotRules(widget, into: &diagnostics)
         case .stateTimeline:
             validateStateMapRules(widget, into: &diagnostics)
+        case .scatter:
+            validateScatterWidgetRules(widget, draft: draft, into: &diagnostics)
         default:
             break
         }
@@ -289,6 +294,7 @@ extension DashboardWidgetDescriptorMatrix {
             )
             diagnostics.append(diagnostic)
         }
+        validateScatterOptionConstraints(widget, descriptor: descriptor, into: &diagnostics)
     }
 
     private static func validateHistogramMode(

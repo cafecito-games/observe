@@ -42,6 +42,7 @@ public enum DashboardWidgetType: String, Sendable, Hashable, CaseIterable, Codab
     case histogram
     case boxPlot = "box_plot"
     case stateTimeline = "state_timeline"
+    case scatter
     case issueList = "issue_list"
     case alertList = "alert_list"
     case logStream = "log_stream"
@@ -76,110 +77,6 @@ public enum DashboardWidgetKind: Sendable, Hashable {
     }
 }
 
-/// Selects whether a scalar formula widget aggregates each operand before evaluating the formula
-/// (`.before`, default) or evaluates the formula per bucket before aggregating (`.after`).
-public enum DashboardAggregationOrder: String, Sendable, Hashable, CaseIterable, Codable {
-    case before
-    case after
-}
-
-/// Visual presentation style for `meter` widgets (`.linear` by default, or `.radial`).
-public enum DashboardMeterStyle: String, Sendable, Hashable, CaseIterable, Codable {
-    case linear
-    case radial
-}
-
-/// Selects whether a `stacked_area` widget stacks raw additive values (`.absolute`, default)
-/// or normalizes each positive-total bucket to 100% shares (`.percent`).
-public enum DashboardStackMode: String, Sendable, Hashable, CaseIterable, Codable {
-    case absolute
-    case percent
-}
-
-/// Supported visualization modes for `heatmap` dashboard widgets.
-public enum DashboardHeatmapMode: String, Sendable, Hashable, CaseIterable, Codable {
-    case group
-    case distribution
-}
-
-/// Supported comparison periods for stat widgets.
-public enum DashboardCompareMode: String, Sendable, Hashable, CaseIterable, Codable {
-    case previousWindow = "previous_window"
-}
-
-/// Selects whether a `pie` widget renders as a solid pie (`.pie`, default) or a hollow donut ring (`.donut`).
-public enum DashboardPieStyle: String, Sendable, Hashable, CaseIterable, Codable {
-    case pie
-    case donut
-}
-
-/// Selects how slice labels are displayed on a `pie` widget.
-public enum DashboardPieLabels: String, Sendable, Hashable, CaseIterable, Codable {
-    case percent
-    case value
-    case both
-    case none
-}
-
-/// Supported issue sort orders for `issue_list` widgets.
-public enum DashboardIssueOrderBy: String, Sendable, Hashable, CaseIterable, Codable {
-    case events
-    case lastSeen = "last_seen"
-    case firstSeen = "first_seen"
-}
-
-/// Comparison operator for horizontal reference lines on time-series charts.
-public enum DashboardThresholdOperator: String, Sendable, Hashable, CaseIterable, Codable {
-    case greaterThan = ">"
-    case greaterThanOrEqual = ">="
-    case lessThan = "<"
-    case lessThanOrEqual = "<="
-    case equal = "=="
-}
-
-/// Severity-based colouring thresholds for stat, meter, and bar widgets.
-public struct DashboardColourThresholds: Sendable, Hashable {
-    public let warnAbove: Double?
-    public let criticalAbove: Double?
-    public let warnBelow: Double?
-    public let criticalBelow: Double?
-    public let unknownFields: [String: JSONValue]
-
-    public init(
-        warnAbove: Double? = nil,
-        criticalAbove: Double? = nil,
-        warnBelow: Double? = nil,
-        criticalBelow: Double? = nil,
-        unknownFields: [String: JSONValue] = [:]
-    ) {
-        self.warnAbove = warnAbove
-        self.criticalAbove = criticalAbove
-        self.warnBelow = warnBelow
-        self.criticalBelow = criticalBelow
-        self.unknownFields = unknownFields
-    }
-}
-
-/// Horizontal reference threshold line rendered on time-series chart widgets.
-public struct DashboardThresholdRule: Sendable, Hashable {
-    public let op: DashboardThresholdOperator
-    public let value: Double
-    public let label: String?
-    public let unknownFields: [String: JSONValue]
-
-    public init(
-        op: DashboardThresholdOperator,
-        value: Double,
-        label: String? = nil,
-        unknownFields: [String: JSONValue] = [:]
-    ) {
-        self.op = op
-        self.value = value
-        self.label = label
-        self.unknownFields = unknownFields
-    }
-}
-
 /// Single visualization or informational tile inside a ``DashboardRow``.
 ///
 /// Known version-1 fields are strongly typed for rendering while any unrecognized keys on known
@@ -187,6 +84,11 @@ public struct DashboardThresholdRule: Sendable, Hashable {
 /// ``DashboardWidgetKind/unsupported(type:rawObject:)`` with readable ``title``, ``span``,
 /// and positional ``position`` preserved.
 public struct DashboardWidget: Sendable, Hashable, Identifiable {
+    /// Default deterministic cap on plotted paired points for `scatter` widgets.
+    public static let defaultScatterMaxPoints = 500
+    /// Upper bound accepted for `scatter` widget `max_points`.
+    public static let maxScatterPoints = 5_000
+
     public var id: DashboardWidgetPosition {
         position
     }
@@ -229,6 +131,13 @@ public struct DashboardWidget: Sendable, Hashable, Identifiable {
     public let categoryBy: String?
     public let seriesBy: String?
     public let stateMap: [DashboardStateMapping]
+    public let xQuery: String?
+    public let yQuery: String?
+    public let xLabel: String?
+    public let yLabel: String?
+    public let xUnit: String?
+    public let yUnit: String?
+    public let maxPoints: Int?
 
     public let ruleset: String?
     public let states: [AlertStatus]
@@ -293,6 +202,13 @@ public struct DashboardWidget: Sendable, Hashable, Identifiable {
         categoryBy: String? = nil,
         seriesBy: String? = nil,
         stateMap: [DashboardStateMapping] = [],
+        xQuery: String? = nil,
+        yQuery: String? = nil,
+        xLabel: String? = nil,
+        yLabel: String? = nil,
+        xUnit: String? = nil,
+        yUnit: String? = nil,
+        maxPoints: Int? = nil,
         ruleset: String? = nil,
         states: [AlertStatus] = [],
         levels: [LogLevel] = [],
@@ -312,34 +228,21 @@ public struct DashboardWidget: Sendable, Hashable, Identifiable {
         bindings: [DashboardDiagramBinding] = [],
         unknownFields: [String: JSONValue] = [:]
     ) {
-        self.position = position
-        self.kind = kind
-        self.title = title
-        self.span = span
-        self.project = project
-        self.range = range
-        self.query = query
-        self.formula = formula
-        self.source = source
-        self.metric = metric
-        self.whereFilters = whereFilters
-        self.groupBy = groupBy
-        self.top = top
-        self.heatmapMode = heatmapMode
-        self.aggregation = aggregation
-        self.aggregationOrder = aggregationOrder
-        self.aggregations = aggregations
-        self.step = step
-        self.unit = unit
-        self.stackMode = stackMode
-        self.histogramMode = histogramMode
-        self.compare = compare
-        self.sparkline = sparkline
-        self.colourBy = colourBy
-        self.threshold = threshold
-        (self.of, self.style, self.stateMap) = (of, style, stateMap)
+        (self.position, self.kind, self.title, self.span) = (position, kind, title, span)
+        (self.project, self.range, self.query, self.formula) = (project, range, query, formula)
+        (self.source, self.metric, self.whereFilters, self.groupBy) = (source, metric, whereFilters, groupBy)
+        (self.top, self.heatmapMode, self.aggregation, self.aggregationOrder) = (
+            top, heatmapMode, aggregation, aggregationOrder
+        )
+        (self.aggregations, self.step, self.unit, self.stackMode) = (aggregations, step, unit, stackMode)
+        (self.histogramMode, self.compare, self.sparkline, self.colourBy) = (
+            histogramMode, compare, sparkline, colourBy
+        )
+        (self.threshold, self.of, self.style, self.stateMap) = (threshold, of, style, stateMap)
         (self.pieStyle, self.showTotal, self.pieLabels) = (pieStyle, showTotal, pieLabels)
         (self.orientation, self.barMode, self.categoryBy, self.seriesBy) = (orientation, barMode, categoryBy, seriesBy)
+        (self.xQuery, self.yQuery, self.xLabel, self.yLabel) = (xQuery, yQuery, xLabel, yLabel)
+        (self.xUnit, self.yUnit, self.maxPoints) = (xUnit, yUnit, maxPoints)
         (self.ruleset, self.states, self.levels, self.search) = (ruleset, states, levels, search)
         (self.status, self.level, self.orderBy) = (status, level, orderBy)
         (self.service, self.operation, self.name) = (service, operation, name)

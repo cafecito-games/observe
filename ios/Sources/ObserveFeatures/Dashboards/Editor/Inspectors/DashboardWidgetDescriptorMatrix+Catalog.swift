@@ -17,6 +17,7 @@ extension DashboardWidgetDescriptorMatrix {
         makeHistogramDescriptor(),
         makeBoxPlotDescriptor(),
         makeStateTimelineDescriptor(),
+        makeScatterDescriptor(),
     ]
 
     internal static let operationalAndLogDescriptors: [DashboardWidgetDescriptor] = [
