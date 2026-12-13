@@ -694,6 +694,26 @@ accept `project` and `range` (inheriting the board's `project` and `range` when 
     - **Required:** `markdown` (non-whitespace).
     - **Accepted:** `title`, `span`.
     - **Rejected:** `query`, `formula`, `metric`, `source`.
+    - **Supported Markdown syntax (iOS viewer & editor preview):** Headings (`#`–`######`),
+      paragraphs, emphasis (`*`, `**`, `***`, `_`, `__`), strikethrough (`~~`), inline code and
+      fenced code blocks (` ``` ` and `~~~`), block quotes (`> `), GitHub-Flavored Markdown pipe
+      tables (`| ... |` with column alignment), nested unordered/ordered lists, read-only task lists
+      (`- [ ]`, `- [x]`, `- [X]`), thematic breaks (`---`, `***`, `___`), and validated `https://`
+      links.
+    - **Read-only task lists:** Task checkboxes render visually and accessibly for triage checklists
+      and runbooks, and are strictly read-only — tapping a checkbox never mutates the dashboard
+      document or local draft.
+    - **Display limits & overflow:** Rendering is bounded to `16,384` source characters, `80`
+      top-level blocks, and `40` lines per fenced code block; oversized notes display a visible
+      truncation notice (`Note truncated for display.`) while preserving the full raw `markdown`
+      source across editing, YAML projection, and publishing. Wide tables and long code blocks
+      scroll horizontally inside the widget tile.
+    - **Security restrictions:** Only `https://` links with a non-empty host and no embedded
+      credentials or control characters are clickable; `http://`, `javascript:`, `data:`, `file:`,
+      `observe:`, `mailto:`, `tel:`, protocol-relative, and relative URLs are neutralized to plain
+      text and discarded on activation. Raw HTML tags, dangerous containers (`<script>`, `<style>`,
+      `<iframe>`, `<object>`, `<embed>`, `<svg>`), HTML comments, and Markdown/HTML images are
+      stripped before rendering — `note` widgets perform zero network requests.
 
 ### Box plots by release
 

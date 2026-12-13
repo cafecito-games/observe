@@ -3,26 +3,41 @@
 
 import Foundation
 
-private struct NoteParsedLink: Sendable {
-    let rawLabel: String
-    let destination: String
-    let nextIndex: String.Index
+internal enum NoteReferenceLinkTarget: Sendable, Hashable {
+    case safe(URL)
+    case unsafe
 }
 
-private struct NoteInlineStepResult {
+internal struct NoteInlineStepResult {
     let emittedInline: DashboardNoteInline?
     let plainAppend: String?
     let nextIndex: String.Index
 }
 
+private struct NoteDelimitedSpanSpec {
+    let delimiter: String
+    let requireWordBoundary: Bool
+    let referenceLinks: [String: NoteReferenceLinkTarget]
+    let depth: Int
+}
+
+private struct NoteEmphasisCandidate {
+    let delimiter: String
+    let requireWordBoundary: Bool
+    let wrap: (String) -> DashboardNoteInline
+}
+
 extension DashboardNoteMarkdownParser {
-    internal static func parseInlines(_ text: String) -> [DashboardNoteInline] {
+    internal static func parseInlines(
+        _ text: String,
+        referenceLinks: [String: NoteReferenceLinkTarget] = [:]
+    ) -> [DashboardNoteInline] {
         var result: [DashboardNoteInline] = []
         var plainBuffer = ""
         var index = text.startIndex
 
         while index < text.endIndex {
-            if let step = parseSpecialInline(in: text, at: index) {
+            if let step = parseSpecialInline(in: text, at: index, referenceLinks: referenceLinks) {
                 if let inline = step.emittedInline {
                     flushPlainBuffer(&plainBuffer, into: &result)
                     result.append(inline)
@@ -53,21 +68,26 @@ extension DashboardNoteMarkdownParser {
         buffer = ""
     }
 
-    private static func parseSpecialInline(in text: String, at index: String.Index) -> NoteInlineStepResult? {
-        let character = text[index]
-        switch character {
+    private static func parseSpecialInline(
+        in text: String,
+        at index: String.Index,
+        referenceLinks: [String: NoteReferenceLinkTarget]
+    ) -> NoteInlineStepResult? {
+        switch text[index] {
         case "\\":
             return parseBackslashEscape(in: text, at: index)
         case "`":
             return parseInlineCode(in: text, at: index)
         case "!":
-            return skipEmbeddedImage(in: text, at: index)
+            return skipEmbeddedImage(in: text, at: index, referenceLinks: referenceLinks)
         case "<":
-            return skipRawHTMLTag(in: text, at: index)
+            return parseAutolinkOrSkipHTML(in: text, at: index)
         case "[":
-            return parseSafeLink(in: text, at: index)
+            return parseSafeLink(in: text, at: index, referenceLinks: referenceLinks)
         case "*", "_":
-            return parseEmphasisStep(in: text, at: index)
+            return parseEmphasisStep(in: text, at: index, referenceLinks: referenceLinks)
+        case "~":
+            return parseStrikethroughStep(in: text, at: index, referenceLinks: referenceLinks)
         default:
             return nil
         }
@@ -86,59 +106,73 @@ extension DashboardNoteMarkdownParser {
     }
 
     private static func parseInlineCode(in text: String, at index: String.Index) -> NoteInlineStepResult? {
-        let afterOpen = text.index(after: index)
-        guard let closing = text[afterOpen...].firstIndex(of: "`") else {
+        var tickCount = 0
+        var cursor = index
+        while cursor < text.endIndex, text[cursor] == "`" {
+            tickCount += 1
+            cursor = text.index(after: cursor)
+        }
+        guard let closingRange = findMatchingBacktickFence(in: text, from: cursor, tickCount: tickCount) else {
             return nil
         }
-        let codeText = String(text[afterOpen..<closing])
+        var codeText = String(text[cursor..<closingRange.lowerBound])
+        let shouldStripPadding =
+            tickCount > 1
+            && codeText.hasPrefix(" ")
+            && codeText.hasSuffix(" ")
+            && codeText.contains { $0 != " " }
+        if shouldStripPadding {
+            codeText.removeFirst()
+            codeText.removeLast()
+        }
         let inline: DashboardNoteInline? = codeText.isEmpty ? nil : .code(codeText)
         return NoteInlineStepResult(
             emittedInline: inline,
             plainAppend: nil,
-            nextIndex: text.index(after: closing)
+            nextIndex: closingRange.upperBound
         )
     }
 
-    private static func skipEmbeddedImage(in text: String, at index: String.Index) -> NoteInlineStepResult? {
-        let next = text.index(after: index)
-        guard next < text.endIndex, text[next] == "[" else {
-            return nil
+    private static func findMatchingBacktickFence(
+        in text: String,
+        from start: String.Index,
+        tickCount: Int
+    ) -> Range<String.Index>? {
+        var cursor = start
+        while cursor < text.endIndex {
+            if text[cursor] == "`" {
+                let runStart = cursor
+                var count = 0
+                while cursor < text.endIndex, text[cursor] == "`" {
+                    count += 1
+                    cursor = text.index(after: cursor)
+                }
+                if count == tickCount {
+                    return runStart..<cursor
+                }
+                continue
+            }
+            cursor = text.index(after: cursor)
         }
-        guard let imageEnd = skipMarkdownImage(in: text, from: index) else {
-            return nil
-        }
-        return NoteInlineStepResult(emittedInline: nil, plainAppend: nil, nextIndex: imageEnd)
+        return nil
     }
 
-    private static func skipRawHTMLTag(in text: String, at index: String.Index) -> NoteInlineStepResult? {
-        guard let tagEnd = findHTMLTagEnd(in: text, from: index) else {
-            return nil
-        }
-        return NoteInlineStepResult(emittedInline: nil, plainAppend: nil, nextIndex: tagEnd)
-    }
+    internal static let maxInlineNestingDepth = 8
 
-    private static func parseSafeLink(in text: String, at index: String.Index) -> NoteInlineStepResult? {
-        guard let parsed = parseMarkdownLink(in: text, from: index) else {
-            return nil
-        }
-        let sanitizedLabel = stripInlineMarkupToPlainText(parsed.rawLabel)
-        let safeURL = DashboardNoteURLValidator.validatedExternalURL(from: parsed.destination)
-        if !sanitizedLabel.isEmpty, let safeURL {
-            return NoteInlineStepResult(
-                emittedInline: .link(label: sanitizedLabel, url: safeURL),
-                plainAppend: nil,
-                nextIndex: parsed.nextIndex
+    internal static func parseEmphasisStep(
+        in text: String,
+        at index: String.Index,
+        referenceLinks: [String: NoteReferenceLinkTarget],
+        depth: Int = 0
+    ) -> NoteInlineStepResult? {
+        guard depth < maxInlineNestingDepth,
+            let formatted = parseEmphasisSpan(
+                in: text,
+                from: index,
+                referenceLinks: referenceLinks,
+                depth: depth
             )
-        }
-        return NoteInlineStepResult(
-            emittedInline: nil,
-            plainAppend: sanitizedLabel.isEmpty ? nil : sanitizedLabel,
-            nextIndex: parsed.nextIndex
-        )
-    }
-
-    private static func parseEmphasisStep(in text: String, at index: String.Index) -> NoteInlineStepResult? {
-        guard let formatted = parseEmphasisSpan(in: text, from: index) else {
+        else {
             return nil
         }
         return NoteInlineStepResult(
@@ -148,76 +182,55 @@ extension DashboardNoteMarkdownParser {
         )
     }
 
-    private static func skipMarkdownImage(in text: String, from start: String.Index) -> String.Index? {
-        let openBracket = text.index(after: start)
-        guard let closeBracket = findMatchingBracket(in: text, openIndex: openBracket) else {
+    internal static func parseStrikethroughStep(
+        in text: String,
+        at index: String.Index,
+        referenceLinks: [String: NoteReferenceLinkTarget],
+        depth: Int = 0
+    ) -> NoteInlineStepResult? {
+        guard depth < maxInlineNestingDepth else {
             return nil
         }
-        let afterBracket = text.index(after: closeBracket)
-        guard afterBracket < text.endIndex else {
+        let spec = NoteDelimitedSpanSpec(
+            delimiter: "~~",
+            requireWordBoundary: false,
+            referenceLinks: referenceLinks,
+            depth: depth
+        )
+        guard text[index...].hasPrefix("~~"),
+            let span = extractDelimitedSpan(in: text, from: index, spec: spec)
+        else {
             return nil
         }
-        if text[afterBracket] == "(" {
-            return findMatchingParenthesis(in: text, openIndex: afterBracket).map { text.index(after: $0) }
-        }
-        if text[afterBracket] == "[" {
-            return findMatchingBracket(in: text, openIndex: afterBracket).map { text.index(after: $0) }
-        }
-        return nil
-    }
-
-    private static func parseMarkdownLink(in text: String, from start: String.Index) -> NoteParsedLink? {
-        guard let closeBracket = findMatchingBracket(in: text, openIndex: start) else {
-            return nil
-        }
-        let afterBracket = text.index(after: closeBracket)
-        guard afterBracket < text.endIndex, text[afterBracket] == "(" else {
-            return nil
-        }
-        guard let closeParen = findMatchingParenthesis(in: text, openIndex: afterBracket) else {
-            return nil
-        }
-
-        let rawLabel = String(text[text.index(after: start)..<closeBracket])
-        let rawTarget = String(text[text.index(after: afterBracket)..<closeParen])
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        return NoteParsedLink(
-            rawLabel: rawLabel,
-            destination: extractLinkDestination(from: rawTarget),
-            nextIndex: text.index(after: closeParen)
+        return NoteInlineStepResult(
+            emittedInline: span.content.map { .strikethrough($0) },
+            plainAppend: nil,
+            nextIndex: span.nextIndex
         )
     }
 
-    private static func extractLinkDestination(from rawTarget: String) -> String {
-        if rawTarget.hasPrefix("<"), let closing = rawTarget.firstIndex(of: ">") {
-            return String(rawTarget[rawTarget.index(after: rawTarget.startIndex)..<closing])
-        }
-        var target = rawTarget
-        if let quoteStart = target.range(of: " \"") ?? target.range(of: " '") {
-            target = String(target[..<quoteStart.lowerBound])
-        }
-        return target.trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-
-    private static func parseEmphasisSpan(
+    internal static func parseEmphasisSpan(
         in text: String,
-        from start: String.Index
-    ) -> (inline: DashboardNoteInline, nextIndex: String.Index)? {
+        from start: String.Index,
+        referenceLinks: [String: NoteReferenceLinkTarget],
+        depth: Int = 0
+    ) -> (inline: DashboardNoteInline?, nextIndex: String.Index)? {
+        let candidates = [
+            NoteEmphasisCandidate(delimiter: "***", requireWordBoundary: false) { .strongEmphasis($0) },
+            NoteEmphasisCandidate(delimiter: "**", requireWordBoundary: false) { .strong($0) },
+            NoteEmphasisCandidate(delimiter: "__", requireWordBoundary: true) { .strong($0) },
+            NoteEmphasisCandidate(delimiter: "*", requireWordBoundary: false) { .emphasis($0) },
+            NoteEmphasisCandidate(delimiter: "_", requireWordBoundary: true) { .emphasis($0) },
+        ]
         let slice = text[start...]
-        if slice.hasPrefix("***") {
-            return matchEmphasis(in: text, from: start, delimiter: "***") { .strongEmphasis($0) }
-        }
-        if slice.hasPrefix("**") {
-            return matchEmphasis(in: text, from: start, delimiter: "**") { .strong($0) }
-        }
-        if slice.hasPrefix("__") {
-            return matchBoundaryEmphasis(in: text, from: start, delimiter: "__") { .strong($0) }
-        }
-        if slice.hasPrefix("*") {
-            return matchEmphasis(in: text, from: start, delimiter: "*") { .emphasis($0) }
-        }
-        if slice.hasPrefix("_") {
-            return matchBoundaryEmphasis(in: text, from: start, delimiter: "_") { .emphasis($0) }
+        for candidate in candidates where slice.hasPrefix(candidate.delimiter) {
+            let spec = NoteDelimitedSpanSpec(
+                delimiter: candidate.delimiter,
+                requireWordBoundary: candidate.requireWordBoundary,
+                referenceLinks: referenceLinks,
+                depth: depth
+            )
+            return matchEmphasis(in: text, from: start, spec: spec, wrap: candidate.wrap)
         }
         return nil
     }
@@ -225,54 +238,69 @@ extension DashboardNoteMarkdownParser {
     private static func matchEmphasis(
         in text: String,
         from start: String.Index,
-        delimiter: String,
+        spec: NoteDelimitedSpanSpec,
         wrap: (String) -> DashboardNoteInline
-    ) -> (inline: DashboardNoteInline, nextIndex: String.Index)? {
-        guard let span = extractDelimitedSpan(in: text, from: start, delimiter: delimiter) else {
+    ) -> (inline: DashboardNoteInline?, nextIndex: String.Index)? {
+        if spec.requireWordBoundary && !isWordBoundaryBefore(start, in: text) {
             return nil
         }
-        return (wrap(span.content), span.nextIndex)
-    }
-
-    private static func matchBoundaryEmphasis(
-        in text: String,
-        from start: String.Index,
-        delimiter: String,
-        wrap: (String) -> DashboardNoteInline
-    ) -> (inline: DashboardNoteInline, nextIndex: String.Index)? {
-        guard isWordBoundaryBefore(start, in: text) else {
+        guard let span = extractDelimitedSpan(in: text, from: start, spec: spec) else {
             return nil
         }
-        guard let span = extractDelimitedSpan(in: text, from: start, delimiter: delimiter) else {
-            return nil
-        }
-        guard isWordBoundaryAfter(span.nextIndex, in: text) else {
-            return nil
-        }
-        return (wrap(span.content), span.nextIndex)
+        return (span.content.map(wrap), span.nextIndex)
     }
 
     private static func extractDelimitedSpan(
         in text: String,
         from start: String.Index,
-        delimiter: String
-    ) -> (content: String, nextIndex: String.Index)? {
-        let contentStart = text.index(start, offsetBy: delimiter.count)
+        spec: NoteDelimitedSpanSpec
+    ) -> (content: String?, nextIndex: String.Index)? {
+        let contentStart = text.index(start, offsetBy: spec.delimiter.count)
         guard contentStart < text.endIndex, !text[contentStart].isWhitespace else {
             return nil
         }
-        guard let closingRange = text.range(of: delimiter, range: contentStart..<text.endIndex) else {
+        guard let closingRange = findClosingDelimiter(in: text, from: contentStart, spec: spec) else {
             return nil
         }
         let rawContent = String(text[contentStart..<closingRange.lowerBound])
-        guard !rawContent.isEmpty, let lastChar = rawContent.last, !lastChar.isWhitespace else {
+        guard !rawContent.isEmpty, let lastCharacter = rawContent.last, !lastCharacter.isWhitespace else {
             return nil
         }
-        let cleanContent = stripHTMLTags(from: rawContent)
-        guard !cleanContent.isEmpty else {
-            return nil
+        let cleanContent = stripInlineMarkupToPlainText(
+            rawContent,
+            referenceLinks: spec.referenceLinks,
+            depth: spec.depth + 1
+        )
+        return (cleanContent.isEmpty ? nil : cleanContent, closingRange.upperBound)
+    }
+
+    private static func findClosingDelimiter(
+        in text: String,
+        from start: String.Index,
+        spec: NoteDelimitedSpanSpec
+    ) -> Range<String.Index>? {
+        var cursor = start
+        while cursor < text.endIndex {
+            if text[cursor] == "\\" {
+                let next = text.index(after: cursor)
+                cursor = next < text.endIndex ? text.index(after: next) : next
+                continue
+            }
+            if text[cursor] == "!" {
+                if let step = skipEmbeddedImage(in: text, at: cursor, referenceLinks: spec.referenceLinks) {
+                    cursor = step.nextIndex
+                    continue
+                }
+            }
+            if text[cursor...].hasPrefix(spec.delimiter) {
+                let upperBound = text.index(cursor, offsetBy: spec.delimiter.count)
+                if !spec.requireWordBoundary || isWordBoundaryAfter(upperBound, in: text) {
+                    return cursor..<upperBound
+                }
+            }
+            cursor = text.index(after: cursor)
         }
-        return (cleanContent, closingRange.upperBound)
+        return nil
     }
 
     private static func isWordBoundaryBefore(_ index: String.Index, in text: String) -> Bool {
@@ -289,57 +317,6 @@ extension DashboardNoteMarkdownParser {
         }
         let next = text[index]
         return !next.isLetter && !next.isNumber
-    }
-
-    private static func findMatchingBracket(in text: String, openIndex: String.Index) -> String.Index? {
-        findMatchingDelimiter(in: text, openIndex: openIndex, open: "[", close: "]")
-    }
-
-    private static func findMatchingParenthesis(in text: String, openIndex: String.Index) -> String.Index? {
-        findMatchingDelimiter(in: text, openIndex: openIndex, open: "(", close: ")")
-    }
-
-    private static func findMatchingDelimiter(
-        in text: String,
-        openIndex: String.Index,
-        open: Character,
-        close: Character
-    ) -> String.Index? {
-        var depth = 0
-        var cursor = openIndex
-        while cursor < text.endIndex {
-            let char = text[cursor]
-            if char == "\\" {
-                let next = text.index(after: cursor)
-                cursor = next < text.endIndex ? text.index(after: next) : next
-                continue
-            }
-            if char == open {
-                depth += 1
-            } else if char == close {
-                depth -= 1
-                if depth == 0 {
-                    return cursor
-                }
-            }
-            cursor = text.index(after: cursor)
-        }
-        return nil
-    }
-
-    private static func stripInlineMarkupToPlainText(_ raw: String) -> String {
-        let strippedHTML = stripHTMLTags(from: raw)
-        var result = ""
-        var index = strippedHTML.startIndex
-        while index < strippedHTML.endIndex {
-            if strippedHTML[index] == "!", let step = skipEmbeddedImage(in: strippedHTML, at: index) {
-                index = step.nextIndex
-                continue
-            }
-            result.append(strippedHTML[index])
-            index = strippedHTML.index(after: index)
-        }
-        return result.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     private static func trimBoundaryWhitespace(_ inlines: [DashboardNoteInline]) -> [DashboardNoteInline] {
@@ -366,5 +343,56 @@ extension DashboardNoteMarkdownParser {
             }
         }
         return items
+    }
+
+    internal static func stripInlineMarkupToPlainText(
+        _ raw: String,
+        referenceLinks: [String: NoteReferenceLinkTarget],
+        depth: Int = 0
+    ) -> String {
+        var result = ""
+        var index = raw.startIndex
+        while index < raw.endIndex {
+            if let step = stripInlineMarkupStep(in: raw, at: index, referenceLinks: referenceLinks, depth: depth) {
+                if let plain = step.plainAppend {
+                    result.append(plain)
+                } else if let inline = step.emittedInline {
+                    result.append(inline.plainText)
+                }
+                index = step.nextIndex
+                continue
+            }
+            result.append(raw[index])
+            index = raw.index(after: index)
+        }
+        return result.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private static func stripInlineMarkupStep(
+        in raw: String,
+        at index: String.Index,
+        referenceLinks: [String: NoteReferenceLinkTarget],
+        depth: Int
+    ) -> NoteInlineStepResult? {
+        switch raw[index] {
+        case "\\":
+            let next = raw.index(after: index)
+            guard next < raw.endIndex else { return nil }
+            return NoteInlineStepResult(
+                emittedInline: nil,
+                plainAppend: String(raw[next]),
+                nextIndex: raw.index(after: next)
+            )
+        case "!":
+            return skipEmbeddedImage(in: raw, at: index, referenceLinks: referenceLinks)
+        case "<":
+            return parseAutolinkOrSkipHTML(in: raw, at: index)
+        case "*", "_":
+            return parseEmphasisStep(in: raw, at: index, referenceLinks: referenceLinks, depth: depth)
+        case "~":
+            return parseStrikethroughStep(in: raw, at: index, referenceLinks: referenceLinks, depth: depth)
+        default:
+            return nil
+        }
     }
 }

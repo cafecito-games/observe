@@ -57,7 +57,8 @@ extension DashboardWidgetInspectorView {
         if allowedFields.contains(.markdown) {
             DashboardInspectorFieldRow(
                 label: "Markdown",
-                hint: "Required non-empty Markdown copy.",
+                hint: "Supports Markdown headings, tables, block quotes, nested/task lists, "
+                    + "code fences, and https:// links.",
                 isHighlighted: isFocused(.markdown),
                 diagnostics: diagnostics(for: .markdown, in: allDiagnostics)
             ) {
@@ -68,6 +69,8 @@ extension DashboardWidgetInspectorView {
                     )
                 )
                 .font(ObserveTypography.code)
+                .autocorrectionDisabled()
+                .textInputAutocapitalization(.never)
                 .frame(minHeight: 110)
                 .padding(ObserveSpacing.xs)
                 .background(

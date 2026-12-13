@@ -252,10 +252,21 @@ public enum DashboardWidgetPaletteCatalog: Sendable {
         DashboardWidgetPaletteItem(
             widgetType: .note,
             title: "Note",
-            subtitle: "Static Markdown runbook or annotation",
+            subtitle: "Markdown runbook, table, or checklist",
             systemImage: "doc.text",
             group: .operationalAndStreams,
-            keywords: ["markdown", "text", "runbook", "documentation", "annotation"],
+            keywords: [
+                "markdown",
+                "text",
+                "runbook",
+                "documentation",
+                "annotation",
+                "checklist",
+                "table",
+                "triage",
+                "notes",
+                "blockquote",
+            ],
             requiresQueryConfiguration: false,
             isFeatured: true
         ),

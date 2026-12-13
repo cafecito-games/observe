@@ -143,12 +143,19 @@ public struct DashboardEditDefaultWidgetPreviewView: View {
                     .foregroundStyle(ObserveColors.textTertiary)
             }
 
-            let trimmedMarkdown = widget.markdown?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            if !trimmedMarkdown.isEmpty {
-                Text(trimmedMarkdown)
-                    .font(ObserveTypography.bodySecondary)
-                    .foregroundStyle(ObserveColors.textSecondary)
-                    .lineLimit(4)
+            if widget.kind == .known(.note) {
+                let document = DashboardNoteMarkdownParser.parse(widget.markdown)
+                if document.isEmpty {
+                    Text("Empty note")
+                        .font(ObserveTypography.bodySecondary)
+                        .foregroundStyle(ObserveColors.textTertiary)
+                        .lineLimit(2)
+                } else {
+                    Text(document.accessibilitySummary)
+                        .font(ObserveTypography.bodySecondary)
+                        .foregroundStyle(ObserveColors.textSecondary)
+                        .lineLimit(4)
+                }
             } else if let query = widget.query {
                 Text("query: \(query)")
                     .font(ObserveTypography.code)
