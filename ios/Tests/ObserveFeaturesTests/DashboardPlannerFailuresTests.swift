@@ -343,7 +343,8 @@ extension DashboardPlannerFailuresTests {
                     position: pos0, kind: .known(.timeseries), metric: "http.requests",
                     aggregation: .rate, stackMode: .percent
                 ),
-                expectedError: .invalidWidgetConfiguration(reason: "stack_mode is only supported on stacked_area widgets")
+                expectedError: .invalidWidgetConfiguration(
+                    reason: "stack_mode is only supported on stacked_area widgets")
             ),
             .init(
                 label: "stack_mode on bar",
@@ -351,7 +352,8 @@ extension DashboardPlannerFailuresTests {
                     position: pos0, kind: .known(.bar), metric: "http.requests",
                     aggregation: .sum, stackMode: .percent
                 ),
-                expectedError: .invalidWidgetConfiguration(reason: "stack_mode is only supported on stacked_area widgets")
+                expectedError: .invalidWidgetConfiguration(
+                    reason: "stack_mode is only supported on stacked_area widgets")
             ),
             .init(
                 label: "stack_mode percent threshold below 0",
@@ -360,7 +362,8 @@ extension DashboardPlannerFailuresTests {
                     stackMode: .percent, threshold: DashboardThresholdRule(op: .greaterThanOrEqual, value: -1)
                 ),
                 expectedError: .invalidNumericField(
-                    field: "threshold.value", reason: "threshold value must be between 0 and 100 when stack_mode is percent"
+                    field: "threshold.value",
+                    reason: "threshold value must be between 0 and 100 when stack_mode is percent"
                 )
             ),
             .init(
@@ -370,7 +373,8 @@ extension DashboardPlannerFailuresTests {
                     stackMode: .percent, threshold: DashboardThresholdRule(op: .lessThanOrEqual, value: 101)
                 ),
                 expectedError: .invalidNumericField(
-                    field: "threshold.value", reason: "threshold value must be between 0 and 100 when stack_mode is percent"
+                    field: "threshold.value",
+                    reason: "threshold value must be between 0 and 100 when stack_mode is percent"
                 )
             ),
         ]

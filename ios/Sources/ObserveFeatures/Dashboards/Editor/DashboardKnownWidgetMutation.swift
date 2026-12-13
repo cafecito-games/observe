@@ -177,12 +177,6 @@ extension DashboardKnownWidgetMutation {
         patchOptionalString(value, keyPath: \.unit, key: "unit")
     }
 
-    public mutating func setStackMode(_ value: DashboardStackMode?) {
-        guard value != draft.stackMode else { return }
-        draft.stackMode = value
-        patchEnum(value, key: "stack_mode")
-    }
-
     public mutating func setCompare(_ value: DashboardCompareMode?) {
         guard value != draft.compare else { return }
         draft.compare = value

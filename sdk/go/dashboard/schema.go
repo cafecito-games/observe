@@ -190,6 +190,7 @@ func (m *StackMode) UnmarshalText(text []byte) error {
 	*m = StackMode(text)
 	return nil
 }
+
 // VariableSource enumerates dynamic discovery sources for template variables.
 type VariableSource string
 
