@@ -25,6 +25,7 @@ internal enum DashboardYAMLEmitter: Sendable {
         case stateMapping
         case tableColumn
         case tableSort
+        case widgetAnnotation
         case generic
 
         func childContext(forKey key: String) -> MappingContext {
@@ -62,6 +63,8 @@ internal enum DashboardYAMLEmitter: Sendable {
                 return .stateMapping
             case (.widget, "columns"):
                 return .tableColumn
+            case (.widget, "annotations"):
+                return .widgetAnnotation
             default:
                 return .generic
             }
@@ -93,7 +96,7 @@ internal enum DashboardYAMLEmitter: Sendable {
                     "query", "formula", "source", "metric", "where", "group_by", "top", "heatmap_mode",
                     "agg", "agg_order", "aggs", "step", "unit", "stack_mode", "histogram_mode",
                     "compare", "compare_offset", "compare_display", "trend_polarity", "target", "sparkline",
-                    "colour_by", "threshold", "of", "style", "pie_style", "show_total", "pie_labels",
+                    "colour_by", "threshold", "annotations", "of", "style", "pie_style", "show_total", "pie_labels",
                     "orientation", "bar_mode", "category_by", "series_by", "state_map",
                     "freshness", "status_sort", "tile_values",
                     "ruleset", "states", "levels", "q", "status", "level", "order_by",
@@ -117,6 +120,8 @@ internal enum DashboardYAMLEmitter: Sendable {
                 ]
             case .tableSort:
                 return ["column", "direction"]
+            case .widgetAnnotation:
+                return ["query", "kind", "label", "label_field", "limit"]
             case .namedQueriesMap, .generic:
                 return []
             }

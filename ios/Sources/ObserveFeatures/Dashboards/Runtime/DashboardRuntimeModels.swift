@@ -305,6 +305,7 @@ public struct DashboardWidgetExecutionState: Sendable, Equatable {
     public let primaryRequest: DashboardRequestKey
     public let previousWindowRequest: DashboardRequestKey?
     public let lastSucceededAt: Date?
+    public let annotationResults: [DashboardAnnotationRuntimeResult]
 
     public var value: DashboardWidgetData? {
         loadState.value
@@ -337,7 +338,8 @@ public struct DashboardWidgetExecutionState: Sendable, Equatable {
         baselineError: ObserveError? = nil,
         primaryRequest: DashboardRequestKey,
         previousWindowRequest: DashboardRequestKey? = nil,
-        lastSucceededAt: Date? = nil
+        lastSucceededAt: Date? = nil,
+        annotationResults: [DashboardAnnotationRuntimeResult] = []
     ) {
         self.loadState = loadState
         self.isRefreshing = isRefreshing
@@ -346,6 +348,7 @@ public struct DashboardWidgetExecutionState: Sendable, Equatable {
         self.primaryRequest = primaryRequest
         self.previousWindowRequest = previousWindowRequest
         self.lastSucceededAt = lastSucceededAt
+        self.annotationResults = annotationResults
     }
 }
 

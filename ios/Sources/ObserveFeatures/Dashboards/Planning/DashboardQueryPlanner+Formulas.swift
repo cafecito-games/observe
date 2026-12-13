@@ -31,6 +31,7 @@ extension DashboardQueryPlanner {
         let effectiveAggregation: MetricAggregation
         let resolvedTop: Int?
         let comparisonOffset: TimeInterval?
+        let annotations: [DashboardAnnotationExecution]
     }
 
     internal static func compileFormulaWidget(
@@ -68,14 +69,15 @@ extension DashboardQueryPlanner {
         let comparisonOffset: TimeInterval? =
             widgetType == .timeseries
             ? try resolveTimeseriesComparisonOffset(compare: widget.compare, window: leaves.window) : nil
-
-        return try buildSingleWidgetBatchPlan(
-            SingleWidgetBatchInput(
-                graph: graph, leaves: leaves, primarySpec: primarySpec, sparklineSpec: sparklineSpec,
-                comparisonOffsetSeconds: comparison.offsetSeconds, effectiveAggregation: effectiveAggregation,
-                resolvedTop: resolvedTop, comparisonOffset: comparisonOffset
-            )
+        let annotations = try compileAnnotations(
+            for: widget, widgetType: widgetType, window: leaves.window, context: context
         )
+        let batchInput = SingleWidgetBatchInput(
+            graph: graph, leaves: leaves, primarySpec: primarySpec, sparklineSpec: sparklineSpec,
+            comparisonOffsetSeconds: comparison.offsetSeconds, effectiveAggregation: effectiveAggregation,
+            resolvedTop: resolvedTop, comparisonOffset: comparisonOffset, annotations: annotations
+        )
+        return try buildSingleWidgetBatchPlan(batchInput)
     }
 
     private static func resolveValidatedFormulaLeaves(

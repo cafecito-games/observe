@@ -4111,6 +4111,11 @@ components:
           items:
             type: string
           type: array
+        annotations:
+          description: Optional bounded event annotation overlays sourced from named log queries on timeseries widgets.
+          items:
+            $ref: "#/components/schemas/WidgetAnnotation"
+          type: array
         bar_mode:
           description: "Layout mode for bar widgets: ranked (default), grouped, stacked, or stacked_percent."
           enum:
@@ -4392,6 +4397,34 @@ components:
           type: object
       required:
         - type
+      type: object
+    WidgetAnnotation:
+      properties:
+        kind:
+          description: Event category controlling marker icon, colour accent, and accessibility label.
+          enum:
+            - deployment
+            - incident
+          type: string
+        label:
+          description: Optional category label shown in legend/status chrome (defaults to Deployments or Incidents).
+          type: string
+        label_field:
+          description: "Optional log field for each marker's text: body, release, service, environment, server_id, or attr.<key>."
+          type: string
+        limit:
+          description: Maximum log events fetched per refresh for this annotation source (0 or omitted defaults to 50; maximum 200).
+          format: int64
+          maximum: 200
+          minimum: 0
+          type: integer
+        query:
+          description: "Name of a declared log query in dashboard queries (must have source: logs)."
+          minLength: 1
+          type: string
+      required:
+        - query
+        - kind
       type: object
   securitySchemes:
     bearerAuth:

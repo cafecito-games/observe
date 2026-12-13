@@ -68,6 +68,7 @@ public struct DashboardWidgetDraft: Sendable, Hashable, Identifiable {
     public internal(set) var sparkline: Bool
     public internal(set) var colourBy: DashboardColourThresholdsDraft?
     public internal(set) var threshold: DashboardThresholdRuleDraft?
+    public internal(set) var annotations: [DashboardWidgetAnnotationDraft]
     public internal(set) var of: Double?
     public internal(set) var style: DashboardMeterStyle?
     public internal(set) var pieStyle: DashboardPieStyle?
@@ -135,6 +136,7 @@ public struct DashboardWidgetDraft: Sendable, Hashable, Identifiable {
         sparkline: Bool = false,
         colourBy: DashboardColourThresholdsDraft? = nil,
         threshold: DashboardThresholdRuleDraft? = nil,
+        annotations: [DashboardWidgetAnnotationDraft] = [],
         of: Double? = nil,
         style: DashboardMeterStyle? = nil,
         pieStyle: DashboardPieStyle? = nil,
@@ -180,7 +182,7 @@ public struct DashboardWidgetDraft: Sendable, Hashable, Identifiable {
         (self.compareOffset, self.compareDisplay, self.trendPolarity, self.target) = (
             compareOffset, compareDisplay, trendPolarity, target
         )
-        (self.colourBy, self.threshold) = (colourBy, threshold)
+        (self.colourBy, self.threshold, self.annotations) = (colourBy, threshold, annotations)
         (self.of, self.style, self.stateMap) = (of, style, stateMap)
         (self.pieStyle, self.showTotal, self.pieLabels) = (pieStyle, showTotal, pieLabels)
         (self.orientation, self.barMode, self.categoryBy, self.seriesBy) = (orientation, barMode, categoryBy, seriesBy)
@@ -294,6 +296,7 @@ extension DashboardWidgetDraft {
         var copy = copyWith(id: newID, kind: kind, rawObject: rawObject)
         copy.bindings = bindings.map { $0.duplicateWithFreshIdentity() }
         copy.columns = columns.map { $0.duplicateWithFreshIdentity() }
+        copy.annotations = annotations.map { $0.duplicateWithFreshIdentity() }
         return copy
     }
 
@@ -322,6 +325,7 @@ extension DashboardWidgetDraft {
             source.compare, source.compareOffset, source.compareDisplay, source.trendPolarity
         )
         (target, sparkline, colourBy, threshold) = (source.target, source.sparkline, source.colourBy, source.threshold)
+        annotations = source.annotations
         (of, style, pieStyle, showTotal) = (source.of, source.style, source.pieStyle, source.showTotal)
         (pieLabels, orientation, barMode) = (source.pieLabels, source.orientation, source.barMode)
         (categoryBy, seriesBy, stateMap) = (source.categoryBy, source.seriesBy, source.stateMap)

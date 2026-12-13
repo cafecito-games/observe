@@ -307,10 +307,24 @@ extension DashboardQueryPlanner {
         input: MetricExecutionInput,
         context: BoardContext
     ) throws(DashboardPlanningError) -> DashboardWidgetPlanState {
+        let primary = try resolveCanonicalMetricRequest(input: input, context: context)
+        let annotations = try compileAnnotations(
+            for: input.widget,
+            widgetType: input.widgetType,
+            window: primary.window,
+            context: context
+        )
+        return try finalizeMetricPlanState(
+            primary: primary, input: input, window: primary.window, annotations: annotations)
+    }
+
+    private static func resolveCanonicalMetricRequest(
+        input: MetricExecutionInput,
+        context: BoardContext
+    ) throws(DashboardPlanningError) -> CanonicalMetricRequest {
         if let namedQuery = input.namedQuery {
             try validateNamedMetricQuery(namedQuery)
         }
-
         let resolvedProject = try resolveEffectiveProject(
             widget: input.widget,
             namedQuery: input.namedQuery,
@@ -332,39 +346,12 @@ extension DashboardQueryPlanner {
             input: input, window: window, step: baseStep, resolvedGroupBy: resolvedGroupBy
         )
 
-        let primary = CanonicalMetricRequest(
+        return CanonicalMetricRequest(
             project: resolvedProject, name: input.metricName, window: window, step: effectiveStep,
             aggregations: input.aggregations, whereFilters: resolvedWhere, groupBy: resolvedGroupBy, top: wireTop
         )
-        return try finalizeMetricPlanState(primary: primary, input: input, window: window)
     }
 
-    private static func finalizeMetricPlanState(
-        primary: CanonicalMetricRequest,
-        input: MetricExecutionInput,
-        window: DashboardAbsoluteWindow
-    ) throws(DashboardPlanningError) -> DashboardWidgetPlanState {
-        if input.widgetType == .timeseries {
-            let offsetSeconds = try resolveTimeseriesComparisonOffset(compare: input.widget.compare, window: window)
-            let previousKey = offsetSeconds.map { DashboardRequestKey.metric(primary.shiftedBack(by: $0)) }
-            return .executable(
-                DashboardWidgetExecution(
-                    primaryRequest: .metric(primary),
-                    previousWindowRequest: previousKey,
-                    comparisonOffset: offsetSeconds,
-                    allowsBaselineDegradation: offsetSeconds != nil
-                )
-            )
-        }
-        let previousKey = try resolveMetricComparisonRequest(
-            primary: primary,
-            input: input,
-            window: window
-        )
-        return .executable(
-            DashboardWidgetExecution(primaryRequest: .metric(primary), previousWindowRequest: previousKey)
-        )
-    }
     private static func resolveMetricGroupingAndTop(
         for input: MetricExecutionInput
     ) throws(DashboardPlanningError) -> (groupBy: [String], wireTop: Int?) {
@@ -380,20 +367,5 @@ extension DashboardQueryPlanner {
         }
         let wireTop = try resolveMetricWireTop(for: input)
         return (resolvedGroupBy, isMultiSeriesBar ? nil : wireTop)
-    }
-
-    private static func resolveMetricComparisonRequest(
-        primary: CanonicalMetricRequest,
-        input: MetricExecutionInput,
-        window: DashboardAbsoluteWindow
-    ) throws(DashboardPlanningError) -> DashboardRequestKey? {
-        switch try resolveStatComparisonWindowPlan(for: input.widget, widgetType: input.widgetType, window: window) {
-        case .none:
-            return nil
-        case .previousWindow:
-            return .metric(primary.previousWindowRequest)
-        case .shifted(let offsetSeconds):
-            return .metric(primary.shiftedRequest(by: -offsetSeconds))
-        }
     }
 }

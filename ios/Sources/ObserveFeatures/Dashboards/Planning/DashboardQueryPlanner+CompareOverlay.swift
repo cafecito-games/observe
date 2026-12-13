@@ -62,37 +62,105 @@ extension DashboardQueryPlanner {
         return offsetSeconds
     }
 
-    internal static func buildLogWidgetPlanState(
-        primary: CanonicalLogRequest,
-        widget: DashboardWidget,
-        widgetType: DashboardWidgetType,
+    internal static func finalizeMetricPlanState(
+        primary: CanonicalMetricRequest,
+        input: MetricExecutionInput,
         window: DashboardAbsoluteWindow,
-        bucketStep: TimeInterval?
+        annotations: [DashboardAnnotationExecution] = []
     ) throws(DashboardPlanningError) -> DashboardWidgetPlanState {
-        if widgetType == .timeseries {
-            let offsetSeconds = try resolveTimeseriesComparisonOffset(compare: widget.compare, window: window)
-            let previousKey = offsetSeconds.map { DashboardRequestKey.log(primary.shiftedBack(by: $0)) }
+        if input.widgetType == .timeseries {
+            let offsetSeconds = try resolveTimeseriesComparisonOffset(compare: input.widget.compare, window: window)
+            let previousKey = offsetSeconds.map { DashboardRequestKey.metric(primary.shiftedBack(by: $0)) }
             return .executable(
                 DashboardWidgetExecution(
-                    primaryRequest: .log(primary),
+                    primaryRequest: .metric(primary),
                     previousWindowRequest: previousKey,
                     comparisonOffset: offsetSeconds,
                     allowsBaselineDegradation: offsetSeconds != nil,
-                    logBucketStep: bucketStep
+                    annotations: annotations
+                )
+            )
+        }
+        let previousKey = try resolveMetricComparisonRequest(primary: primary, input: input, window: window)
+        return .executable(
+            DashboardWidgetExecution(
+                primaryRequest: .metric(primary),
+                previousWindowRequest: previousKey,
+                annotations: annotations
+            )
+        )
+    }
+
+    internal static func resolveMetricComparisonRequest(
+        primary: CanonicalMetricRequest,
+        input: MetricExecutionInput,
+        window: DashboardAbsoluteWindow
+    ) throws(DashboardPlanningError) -> DashboardRequestKey? {
+        switch try resolveStatComparisonWindowPlan(for: input.widget, widgetType: input.widgetType, window: window) {
+        case .none:
+            return nil
+        case .previousWindow:
+            return .metric(primary.previousWindowRequest)
+        case .shifted(let offsetSeconds):
+            return .metric(primary.shiftedRequest(by: -offsetSeconds))
+        }
+    }
+
+    internal static func validateLogExecutionInputs(
+        widget: DashboardWidget,
+        widgetType: DashboardWidgetType,
+        namedQuery: DashboardNamedQuery?
+    ) throws(DashboardPlanningError) {
+        if let namedQuery {
+            try validateNamedLogQuery(namedQuery)
+        }
+        if widgetType == .bar && widget.effectiveBarMode.isMultiSeries {
+            let resolvedGroupBy = try validateGroupBy(widget.groupBy)
+            try validateMultiSeriesBarDimensions(widget, effectiveGroupBy: resolvedGroupBy, isFormula: false)
+        }
+    }
+
+    internal struct LogWidgetPlanInput {
+        let primary: CanonicalLogRequest
+        let widget: DashboardWidget
+        let widgetType: DashboardWidgetType
+        let window: DashboardAbsoluteWindow
+        let bucketStep: TimeInterval?
+        let annotations: [DashboardAnnotationExecution]
+    }
+
+    internal static func buildLogWidgetPlanState(
+        _ input: LogWidgetPlanInput
+    ) throws(DashboardPlanningError) -> DashboardWidgetPlanState {
+        if input.widgetType == .timeseries {
+            let offsetSeconds = try resolveTimeseriesComparisonOffset(
+                compare: input.widget.compare,
+                window: input.window
+            )
+            let previousKey = offsetSeconds.map { DashboardRequestKey.log(input.primary.shiftedBack(by: $0)) }
+            return .executable(
+                DashboardWidgetExecution(
+                    primaryRequest: .log(input.primary),
+                    previousWindowRequest: previousKey,
+                    comparisonOffset: offsetSeconds,
+                    allowsBaselineDegradation: offsetSeconds != nil,
+                    logBucketStep: input.bucketStep,
+                    annotations: input.annotations
                 )
             )
         }
         let previousKey = try resolveLogComparisonRequest(
-            primary: primary,
-            widget: widget,
-            widgetType: widgetType,
-            window: window
+            primary: input.primary,
+            widget: input.widget,
+            widgetType: input.widgetType,
+            window: input.window
         )
         return .executable(
             DashboardWidgetExecution(
-                primaryRequest: .log(primary),
+                primaryRequest: .log(input.primary),
                 previousWindowRequest: previousKey,
-                logBucketStep: bucketStep
+                logBucketStep: input.bucketStep,
+                annotations: input.annotations
             )
         )
     }
@@ -130,7 +198,8 @@ extension DashboardQueryPlanner {
                 previousWindowRequest: shiftedComparison?.request ?? timeseriesPreviousRequest,
                 comparisonOffset: input.comparisonOffset,
                 allowsBaselineDegradation: input.comparisonOffset != nil,
-                formulaTarget: target
+                formulaTarget: target,
+                annotations: input.annotations
             )
         )
     }
@@ -171,7 +240,8 @@ extension DashboardQueryPlanner {
                     alertFilter: entry.execution.alertFilter,
                     issueProjection: entry.execution.issueProjection,
                     logBucketStep: entry.execution.logBucketStep,
-                    formulaTarget: updatedTarget
+                    formulaTarget: updatedTarget,
+                    annotations: entry.execution.annotations
                 )
                 updatedPlansByPosition[entry.widgetPlan.position] = DashboardWidgetPlan(
                     position: entry.widgetPlan.position,

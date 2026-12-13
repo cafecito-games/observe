@@ -410,6 +410,7 @@ func (d Dashboard) validateWithMaxVersion(maxVersion int) error {
 					formulaContext,
 					addWidgetError,
 				)
+				validateWidgetAnnotations(widget, queryMeta, d.Formulas, addWidgetError)
 			}
 		}
 	}

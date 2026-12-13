@@ -155,7 +155,9 @@ extension DashboardWidget {
         (self.compareOffset, self.compareDisplay, self.trendPolarity, self.target) = (
             visualization.compareOffset, visualization.compareDisplay, visualization.trendPolarity, visualization.target
         )
-        (self.colourBy, self.threshold) = (visualization.colourBy, visualization.threshold)
+        (self.colourBy, self.threshold, self.annotations) = (
+            visualization.colourBy, visualization.threshold, visualization.annotations
+        )
         (self.of, self.style, self.stateMap) = (visualization.of, visualization.style, visualization.stateMap)
         (self.pieStyle, self.showTotal, self.pieLabels) = (
             visualization.pieStyle, visualization.showTotal, visualization.pieLabels

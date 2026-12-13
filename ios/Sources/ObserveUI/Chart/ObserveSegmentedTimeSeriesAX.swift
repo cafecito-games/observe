@@ -16,6 +16,8 @@ public struct ObserveSegmentedChartAXModel: Sendable {
     public let xDomain: ClosedRange<Date>
     public let yDomain: ClosedRange<Double>
     public let threshold: ObserveChartThresholdRule?
+    public let annotations: [ObserveChartAnnotationCluster]
+    public let unavailableAnnotationLabels: [String]
     public let timeZone: TimeZone
     public let locale: Locale
 
@@ -29,6 +31,8 @@ public struct ObserveSegmentedChartAXModel: Sendable {
         xDomain: ClosedRange<Date>,
         yDomain: ClosedRange<Double>,
         threshold: ObserveChartThresholdRule? = nil,
+        annotations: [ObserveChartAnnotationCluster] = [],
+        unavailableAnnotationLabels: [String] = [],
         timeZone: TimeZone = .current,
         locale: Locale = Locale(identifier: "en_US_POSIX")
     ) {
@@ -41,38 +45,46 @@ public struct ObserveSegmentedChartAXModel: Sendable {
         self.xDomain = xDomain
         self.yDomain = yDomain
         self.threshold = threshold
+        self.annotations = annotations
+        self.unavailableAnnotationLabels = unavailableAnnotationLabels
         self.timeZone = timeZone
         self.locale = locale
     }
 
-    /// Builds a spoken VoiceOver summary of every series, optional baseline comparison, and threshold status.
+    /// Builds a spoken VoiceOver summary of series, optional baseline comparison, threshold, and annotations.
     public func makeSummary() -> String {
         let nonEmpty = series.filter { !$0.allPoints.isEmpty }
-        guard !nonEmpty.isEmpty else {
-            return "\(title), no data available."
-        }
-        var parts: [String]
-        if nonEmpty.count == 1, let single = nonEmpty.first {
-            parts = makeSingleSeriesParts(single)
+        let baseSummary: String
+        if nonEmpty.isEmpty {
+            baseSummary = "\(title), no data available."
         } else {
-            let names = nonEmpty.map(\.name).joined(separator: ", ")
-            parts = ["\(nonEmpty.count) series: \(names)"]
-            if let threshold {
-                let thresholdText = formatValue(threshold.value)
-                parts.append("threshold \(threshold.op.accessibilityDescription) \(thresholdText)")
+            var parts: [String]
+            if nonEmpty.count == 1, let single = nonEmpty.first {
+                parts = makeSingleSeriesParts(single)
+            } else {
+                let names = nonEmpty.map(\.name).joined(separator: ", ")
+                parts = ["\(nonEmpty.count) series: \(names)"]
+                if let threshold {
+                    let thresholdText = formatValue(threshold.value)
+                    parts.append("threshold \(threshold.op.accessibilityDescription) \(thresholdText)")
+                }
             }
-        }
-        if let effectiveComparison = comparisonLabel ?? baselineSeries.first?.comparisonLabel {
-            if !baselineSeries.isEmpty {
-                parts.append("compared to \(effectiveComparison) dashed baseline")
-            } else if baselineWarning == nil {
-                parts.append("comparison \(effectiveComparison)")
+            if let effectiveComparison = comparisonLabel ?? baselineSeries.first?.comparisonLabel {
+                if !baselineSeries.isEmpty {
+                    parts.append("compared to \(effectiveComparison) dashed baseline")
+                } else if baselineWarning == nil {
+                    parts.append("comparison \(effectiveComparison)")
+                }
             }
+            if let baselineWarning, !baselineWarning.isEmpty {
+                parts.append(baselineWarning)
+            }
+            baseSummary = parts.joined(separator: ", ") + "."
         }
-        if let baselineWarning, !baselineWarning.isEmpty {
-            parts.append(baselineWarning)
+        guard let annotationSuffix = makeAnnotationSummarySuffix() else {
+            return baseSummary
         }
-        return parts.joined(separator: ", ") + "."
+        return "\(baseSummary) \(annotationSuffix)"
     }
 
     /// Generates an `AXChartDescriptor` exposing axes, current and baseline series, and threshold rule.
@@ -140,6 +152,9 @@ public struct ObserveSegmentedChartAXModel: Sendable {
                 AXDataSeriesDescriptor(name: thresholdTitle, isContinuous: true, dataPoints: thresholdPoints)
             )
         }
+        if let annotationDescriptor = makeAnnotationSeriesDescriptor(origin: origin, duration: duration) {
+            descriptors.append(annotationDescriptor)
+        }
         return descriptors
     }
 
@@ -202,6 +217,50 @@ public struct ObserveSegmentedChartAXModel: Sendable {
             }
         }
         return descriptors
+    }
+
+    private func makeAnnotationSeriesDescriptor(
+        origin: Date,
+        duration: TimeInterval
+    ) -> AXDataSeriesDescriptor? {
+        guard !annotations.isEmpty else {
+            return nil
+        }
+        let annotationPoints = annotations.map { cluster in
+            let offset = max(0, min(duration, cluster.anchorTimestamp.timeIntervalSince(origin)))
+            let description = cluster.accessibilityDescription(
+                in: xDomain,
+                timeZone: timeZone,
+                locale: locale
+            )
+            return AXDataPoint(x: offset, y: yDomain.upperBound, label: description)
+        }
+        return AXDataSeriesDescriptor(name: "Annotations", isContinuous: false, dataPoints: annotationPoints)
+    }
+
+    private func makeAnnotationSummarySuffix() -> String? {
+        var clauses: [String] = []
+        let deploymentTotal = annotations.reduce(0) { $0 + $1.deploymentCount }
+        let incidentTotal = annotations.reduce(0) { $0 + $1.incidentCount }
+
+        var countParts: [String] = []
+        if deploymentTotal > 0 {
+            countParts.append(deploymentTotal == 1 ? "1 deployment" : "\(deploymentTotal) deployments")
+        }
+        if incidentTotal > 0 {
+            countParts.append(incidentTotal == 1 ? "1 incident" : "\(incidentTotal) incidents")
+        }
+        if !countParts.isEmpty {
+            clauses.append("Annotations: \(countParts.joined(separator: ", "))")
+        }
+        if !unavailableAnnotationLabels.isEmpty {
+            let unavailableText = unavailableAnnotationLabels.map { "\($0) unavailable" }.joined(separator: ", ")
+            clauses.append(unavailableText)
+        }
+        guard !clauses.isEmpty else {
+            return nil
+        }
+        return clauses.joined(separator: "; ") + "."
     }
 
     private func formatValue(_ value: Double) -> String {

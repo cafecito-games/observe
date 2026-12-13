@@ -149,6 +149,7 @@ public struct LogFilterState: Sendable, Hashable {
             }
             initialPredicates.append(.equals(.attribute(trimmedKey), value))
         }
+
         self.init(
             timeRange: scope.timeRange,
             project: scope.project,

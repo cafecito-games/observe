@@ -259,7 +259,8 @@ extension DashboardQueryPlanner {
             alertFilter: entry.execution.alertFilter,
             issueProjection: entry.execution.issueProjection,
             logBucketStep: entry.execution.logBucketStep,
-            formulaTarget: target
+            formulaTarget: target,
+            annotations: entry.execution.annotations
         )
         return DashboardWidgetPlan(
             position: entry.widgetPlan.position, kind: entry.widgetPlan.kind, state: .executable(updatedExecution)

@@ -8,6 +8,7 @@ import (
 	"math"
 	"slices"
 	"strings"
+	"unicode"
 
 	"github.com/cafecito-games/observe/sdk/go/dashboard/mermaid"
 )
@@ -1316,4 +1317,102 @@ func validateTableWidget(
 			addWidgetError("sort.direction", fmt.Sprintf("unsupported sort direction %q (must be %q or %q)", widget.Sort.Direction, TableSortAsc, TableSortDesc))
 		}
 	}
+}
+
+func validateWidgetAnnotations(
+	widget Widget,
+	queryMeta map[string]parsedQueryMeta,
+	formulas map[string]string,
+	addWidgetError func(field, message string),
+) {
+	if len(widget.Annotations) == 0 {
+		return
+	}
+	if widget.Type != WidgetTypeTimeseries {
+		addWidgetError("annotations", "annotations is only supported on timeseries widgets")
+		return
+	}
+	if len(widget.Annotations) > MaxAnnotationsPerWidget {
+		addWidgetError("annotations", fmt.Sprintf("annotations cannot exceed %d sources per widget", MaxAnnotationsPerWidget))
+	}
+
+	seenQueries := make(map[string]struct{}, len(widget.Annotations))
+	for index, annotation := range widget.Annotations {
+		prefix := fmt.Sprintf("annotations[%d]", index)
+
+		trimmedQuery := strings.TrimSpace(annotation.Query)
+		if trimmedQuery == "" {
+			addWidgetError(prefix+".query", "annotation query is required")
+		} else {
+			meta, isDeclaredQuery := queryMeta[annotation.Query]
+			_, isFormula := formulas[annotation.Query]
+			switch {
+			case !isDeclaredQuery && isFormula:
+				addWidgetError(prefix+".query", fmt.Sprintf("%q is a formula, not a log query", annotation.Query))
+			case !isDeclaredQuery:
+				addWidgetError(prefix+".query", fmt.Sprintf("references undeclared query %q", annotation.Query))
+			case meta.source != QuerySourceLogs:
+				addWidgetError(prefix+".query", fmt.Sprintf("annotation query %q must have source logs", annotation.Query))
+			default:
+				if _, duplicate := seenQueries[annotation.Query]; duplicate {
+					addWidgetError(prefix+".query", fmt.Sprintf("duplicate annotation query %q", annotation.Query))
+				}
+				seenQueries[annotation.Query] = struct{}{}
+			}
+		}
+
+		switch {
+		case annotation.Kind == "":
+			addWidgetError(prefix+".kind", "annotation kind is required (must be deployment or incident)")
+		case !IsValidAnnotationKind(annotation.Kind):
+			addWidgetError(prefix+".kind", fmt.Sprintf("unsupported annotation kind %q (must be deployment or incident)", annotation.Kind))
+		}
+
+		if annotation.Label != "" && (strings.TrimSpace(annotation.Label) == "" || containsControlOrBiDiRune(annotation.Label)) {
+			addWidgetError(prefix+".label", "annotation label must not be blank or contain control characters")
+		}
+
+		if annotation.LabelField != "" && !isValidAnnotationLabelField(annotation.LabelField) {
+			addWidgetError(
+				prefix+".label_field",
+				fmt.Sprintf("invalid label_field %q (must be body, release, service, environment, server_id, or attr.<key>)", annotation.LabelField),
+			)
+		}
+
+		if annotation.Limit < 0 {
+			addWidgetError(prefix+".limit", "limit must be non-negative")
+		} else if annotation.Limit > MaxAnnotationLimit {
+			addWidgetError(prefix+".limit", fmt.Sprintf("limit %d exceeds maximum of %d", annotation.Limit, MaxAnnotationLimit))
+		}
+	}
+}
+
+func isValidAnnotationLabelField(labelField string) bool {
+	switch labelField {
+	case "body", "release", "service", "environment", "server_id":
+		return true
+	}
+	attributeKey, hasPrefix := strings.CutPrefix(labelField, "attr.")
+	if !hasPrefix || attributeKey == "" {
+		return false
+	}
+	if strings.TrimSpace(attributeKey) != attributeKey {
+		return false
+	}
+	return !containsControlOrBiDiRune(attributeKey)
+}
+
+func containsControlOrBiDiRune(value string) bool {
+	for _, runeValue := range value {
+		if unicode.IsControl(runeValue) || isBiDiControlRune(runeValue) {
+			return true
+		}
+	}
+	return false
+}
+
+func isBiDiControlRune(runeValue rune) bool {
+	return (runeValue >= 0x202A && runeValue <= 0x202E) ||
+		(runeValue >= 0x2066 && runeValue <= 0x2069) ||
+		(runeValue >= 0x200E && runeValue <= 0x200F)
 }

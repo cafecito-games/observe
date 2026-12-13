@@ -12,6 +12,7 @@ extension DashboardStore {
         let primaryEntry: DashboardRequestEntryState?
         let previousEntry: DashboardRequestEntryState?
         let matchingLastGood: LastGoodWidgetRecord?
+        let annotationResults: [DashboardAnnotationRuntimeResult]
     }
 
     // MARK: - Plan State Initialization & Projection
@@ -193,7 +194,8 @@ extension DashboardStore {
             execution: execution,
             primaryEntry: primaryEntry,
             previousEntry: execution.previousWindowRequest.flatMap { requestStates[$0] },
-            matchingLastGood: matchingLastGood
+            matchingLastGood: matchingLastGood,
+            annotationResults: projectAnnotationResults(for: execution)
         )
         return computeUnaryWidgetState(context)
     }
@@ -285,7 +287,8 @@ extension DashboardStore {
                 baselineError: nil,
                 primaryRequest: context.execution.primaryRequest,
                 previousWindowRequest: context.execution.previousWindowRequest,
-                lastSucceededAt: lastGood.lastSucceededAt
+                lastSucceededAt: lastGood.lastSucceededAt,
+                annotationResults: context.annotationResults
             )
         }
 
@@ -298,10 +301,10 @@ extension DashboardStore {
             fallbackState = .idle
         }
         return DashboardWidgetExecutionState(
-            loadState: fallbackState,
-            isRefreshing: isRefreshingAny,
+            loadState: fallbackState, isRefreshing: isRefreshingAny,
             primaryRequest: context.execution.primaryRequest,
-            previousWindowRequest: context.execution.previousWindowRequest
+            previousWindowRequest: context.execution.previousWindowRequest,
+            annotationResults: context.annotationResults
         )
     }
 
@@ -331,7 +334,8 @@ extension DashboardStore {
             baselineError: baselineError,
             primaryRequest: context.execution.primaryRequest,
             previousWindowRequest: context.execution.previousWindowRequest,
-            lastSucceededAt: succeededAt
+            lastSucceededAt: succeededAt,
+            annotationResults: context.annotationResults
         )
     }
 
@@ -384,8 +388,7 @@ extension DashboardStore {
         case .alerts(let snapshot):
             let filter = execution.alertFilter ?? DashboardAlertFilter()
             return .success(
-                .alerts(snapshot: snapshot, filteredStates: filter.filterStates(from: snapshot), filter: filter)
-            )
+                .alerts(snapshot: snapshot, filteredStates: filter.filterStates(from: snapshot), filter: filter))
         case .transactions(let records):
             return .success(.transactions(records))
         case .serviceGraph(let graph):

@@ -94,6 +94,8 @@ extension DashboardWidgetRendererRegistry {
                     document: context.document,
                     widgetPlan: context.widgetPlan,
                     data: context.data,
+                    annotationResults: context.annotationResults,
+                    isCompactLayout: context.rowHeight == .compact || context.widthMode == .compact,
                     resolvedWindow: context.resolvedWindow,
                     baselineError: context.baselineError
                 )
@@ -107,7 +109,10 @@ extension DashboardWidgetRendererRegistry {
                 TimeSeriesWidgetView(
                     title: DashboardWidgetDisplayTitle.resolve(for: context.widget),
                     rowHeight: context.rowHeight,
-                    outcome: outcome
+                    widthMode: context.widthMode,
+                    presentationMode: context.presentationMode,
+                    outcome: outcome,
+                    onOpenScopedLogs: context.navigation.openScopedLogs
                 )
             }
         )

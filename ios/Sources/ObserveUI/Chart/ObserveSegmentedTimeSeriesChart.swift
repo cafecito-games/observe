@@ -19,6 +19,11 @@ public struct ObserveSegmentedTimeSeriesChart: View {
     public let unit: ObserveChartUnit
     public let explicitTimeRange: ClosedRange<Date>?
     public let threshold: ObserveChartThresholdRule?
+    public let annotations: [ObserveChartAnnotationCluster]
+    public let unavailableAnnotationLabels: [String]
+    public let isAnnotationTruncated: Bool
+    public let isCompactLayout: Bool
+    public let onSelectAnnotationCluster: (@MainActor (ObserveChartAnnotationCluster) -> Void)?
     public let showAxes: Bool
     public let legendStyle: ObserveChartLegendStyle
     public let accessibilityTitle: String
@@ -35,6 +40,11 @@ public struct ObserveSegmentedTimeSeriesChart: View {
         unit: ObserveChartUnit = .count,
         timeRange: ClosedRange<Date>? = nil,
         threshold: ObserveChartThresholdRule? = nil,
+        annotations: [ObserveChartAnnotationCluster] = [],
+        unavailableAnnotationLabels: [String] = [],
+        isAnnotationTruncated: Bool = false,
+        isCompactLayout: Bool = false,
+        onSelectAnnotationCluster: (@MainActor (ObserveChartAnnotationCluster) -> Void)? = nil,
         showAxes: Bool = true,
         legendStyle: ObserveChartLegendStyle? = nil,
         accessibilityTitle: String = "Time series",
@@ -48,6 +58,11 @@ public struct ObserveSegmentedTimeSeriesChart: View {
         self.unit = unit
         self.explicitTimeRange = timeRange
         self.threshold = threshold
+        self.annotations = annotations
+        self.unavailableAnnotationLabels = unavailableAnnotationLabels
+        self.isAnnotationTruncated = isAnnotationTruncated
+        self.isCompactLayout = isCompactLayout
+        self.onSelectAnnotationCluster = onSelectAnnotationCluster
         self.showAxes = showAxes
         self.legendStyle = legendStyle ?? ((series.count > 1 || !baselineSeries.isEmpty) ? .compact : .hidden)
         self.accessibilityTitle = accessibilityTitle
@@ -110,6 +125,8 @@ public struct ObserveSegmentedTimeSeriesChart: View {
             xDomain: resolvedXDomain,
             yDomain: resolvedYDomain,
             threshold: threshold,
+            annotations: annotations,
+            unavailableAnnotationLabels: unavailableAnnotationLabels,
             timeZone: timeZone,
             locale: locale
         )
@@ -147,6 +164,9 @@ public struct ObserveSegmentedTimeSeriesChart: View {
                 }
                 ForEach(Array(series.enumerated()), id: \.element.id) { index, item in
                     seriesMarks(series: item, index: index)
+                }
+                ForEach(annotations) { cluster in
+                    annotationRuleMark(cluster: cluster, xDomain: xDomain)
                 }
                 if let threshold, threshold.value.isFinite {
                     thresholdRuleMark(threshold: threshold)
@@ -195,6 +215,10 @@ public struct ObserveSegmentedTimeSeriesChart: View {
             .accessibilityLabel(accessibilityTitle)
             .accessibilityValue(model.makeSummary())
             .accessibilityChartDescriptor(ObserveSegmentedChartAXBridge(model: model))
+
+            if hasAnnotationFooter {
+                annotationFooterView(xDomain: xDomain)
+            }
 
             if legendStyle != .hidden, !series.isEmpty {
                 legendView

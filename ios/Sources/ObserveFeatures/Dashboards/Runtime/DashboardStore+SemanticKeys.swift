@@ -90,6 +90,7 @@ extension DashboardStore {
         let logBucketStep: TimeInterval?
         let formulaTarget: DashboardFormulaTarget?
         let tablePlan: TablePlanSemanticSignature?
+        let annotations: [SemanticRequestKey]
     }
 
     internal struct LastGoodWidgetRecord: Sendable {
@@ -157,7 +158,10 @@ extension DashboardStore {
             issueProjection: execution.issueProjection,
             logBucketStep: execution.logBucketStep,
             formulaTarget: resolved.formulaTarget,
-            tablePlan: tableSignature
+            tablePlan: tableSignature,
+            annotations: execution.annotations.map {
+                semanticKey(for: .log($0.request), in: currentPlan)
+            }
         )
     }
 

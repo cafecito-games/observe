@@ -10,7 +10,7 @@ extension DashboardWidgetInspectorView {
     private static let metricChartFields: Set<DashboardWidgetField> = [
         .heatmapMode, .aggregation, .aggregationOrder, .aggregations, .step, .groupBy, .top,
         .whereFilters, .unit, .stackMode, .histogramMode, .target, .compare, .compareOffset, .compareDisplay,
-        .trendPolarity, .sparkline, .colourBy, .threshold, .of, .style,
+        .trendPolarity, .sparkline, .colourBy, .threshold, .annotations, .of, .style,
         .pieStyle, .showTotal, .pieLabels, .orientation, .barMode, .categoryBy, .seriesBy, .stateMap,
         .freshness, .statusSort, .tileValues,
     ]
@@ -262,6 +262,9 @@ extension DashboardWidgetInspectorView {
                     onValidationStateChanged: { setUncommittedError($0, for: "state_map") }
                 )
             }
+        }
+        if allowedFields.contains(.annotations) {
+            annotationsControl(widget: widget, allDiagnostics: allDiagnostics)
         }
     }
 

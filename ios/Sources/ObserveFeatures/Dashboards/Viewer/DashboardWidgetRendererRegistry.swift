@@ -85,6 +85,7 @@ public struct DashboardWidgetRenderContext {
     public let plan: DashboardQueryPlan?
     public let widgetPlan: DashboardWidgetPlan?
     public let data: DashboardWidgetData?
+    public let annotationResults: [DashboardAnnotationRuntimeResult]
     public let isRefreshing: Bool
     public let baselineError: ObserveError?
     public let lastSucceededAt: Date?
@@ -107,6 +108,7 @@ public struct DashboardWidgetRenderContext {
         plan: DashboardQueryPlan?,
         widgetPlan: DashboardWidgetPlan?,
         data: DashboardWidgetData?,
+        annotationResults: [DashboardAnnotationRuntimeResult] = [],
         isRefreshing: Bool,
         baselineError: ObserveError? = nil,
         lastSucceededAt: Date?,
@@ -128,6 +130,7 @@ public struct DashboardWidgetRenderContext {
         self.plan = plan
         self.widgetPlan = widgetPlan
         self.data = data
+        self.annotationResults = annotationResults
         self.isRefreshing = isRefreshing
         self.baselineError = baselineError
         self.lastSucceededAt = lastSucceededAt

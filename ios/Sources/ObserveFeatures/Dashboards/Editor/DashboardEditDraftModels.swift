@@ -32,13 +32,14 @@ internal enum DashboardEditKnownKeys {
         "id", "label", "query", "formula", "agg", "agg_order", "unit", "sparkline", "colour_by",
     ]
     static let tableSort: Set<String> = ["column", "direction"]
+    static let widgetAnnotation: Set<String> = ["query", "kind", "label", "label_field", "limit"]
     static let unsupportedWidgetHeader: Set<String> = ["type", "title", "span"]
     static let widget: Set<String> = [
         "type", "title", "span", "project", "range",
         "query", "formula", "source", "metric", "where", "group_by", "top", "heatmap_mode",
         "agg", "agg_order", "aggs", "step", "unit", "stack_mode", "histogram_mode",
         "compare", "compare_offset", "compare_display", "trend_polarity", "target", "sparkline",
-        "colour_by", "threshold", "of", "style", "pie_style", "show_total", "pie_labels",
+        "colour_by", "threshold", "annotations", "of", "style", "pie_style", "show_total", "pie_labels",
         "orientation", "bar_mode", "category_by", "series_by", "state_map",
         "freshness", "status_sort", "tile_values",
         "ruleset", "states", "levels", "q", "status", "level", "order_by",
