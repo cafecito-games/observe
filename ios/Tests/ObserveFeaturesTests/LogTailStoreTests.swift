@@ -49,22 +49,6 @@ internal enum LogTailTestSupport {
     }
 }
 
-internal final class LockedDelayRecorder: Sendable {
-    private let lock = NSLock()
-    private nonisolated(unsafe) var storage: [Duration] = []
-
-    func record(_ duration: Duration) -> Int {
-        lock.withLock {
-            storage.append(duration)
-            return storage.count
-        }
-    }
-
-    var delays: [Duration] {
-        lock.withLock { storage }
-    }
-}
-
 internal actor AsyncTestGate {
     private var isOpen = false
     private var waiters: [CheckedContinuation<Void, Never>] = []
@@ -195,20 +179,13 @@ struct LogTailStoreTests {
         let attempt2Channel = fakeLogs.enqueueTailChannel()
         let attempt3Channel = fakeLogs.enqueueTailChannel()
 
-        let recordedDelays = LockedDelayRecorder()
-        let sleepGate1 = AsyncTestGate()
-        let sleepGate2 = AsyncTestGate()
+        let sleeper = LogTailSleepController()
 
         let store = LogTailStore(
             logService: fakeLogs,
             reconnectPolicy: LogTailReconnectPolicy(baseDelay: 1.0, maxDelay: 8.0, jitterFactor: 0.0),
             sleep: { duration in
-                let callIndex = recordedDelays.record(duration)
-                if callIndex == 1 {
-                    await sleepGate1.wait()
-                } else if callIndex == 2 {
-                    await sleepGate2.wait()
-                }
+                try await sleeper.sleep(duration)
             },
             now: { LogTailTestSupport.baseTimestamp.addingTimeInterval(100) },
             randomUnit: { 0.5 }
@@ -221,26 +198,28 @@ struct LogTailStoreTests {
         await LogTailTestSupport.waitUntil { store.records.map(\.recordID) == [2, 1] }
 
         attempt1Channel.fail(ObserveError.unreachable(message: "connection lost"))
-        await LogTailTestSupport.waitUntil { store.streamState == .reconnecting(attempt: 1, nextRetryDelay: 1.0) }
+        await sleeper.waitUntilSleeps(atLeast: 1)
+        #expect(store.streamState == .reconnecting(attempt: 1, nextRetryDelay: 1.0))
         #expect(store.records.map(\.recordID) == [2, 1])
         #expect(store.isReconnecting)
 
-        await sleepGate1.open()
+        sleeper.releaseNext()
         await attempt2Channel.waitUntilConnected()
         #expect(store.streamState == .connected)
         #expect(!store.isReconnecting)
         attempt2Channel.finish()
-        await LogTailTestSupport.waitUntil { store.streamState == .reconnecting(attempt: 2, nextRetryDelay: 2.0) }
+        await sleeper.waitUntilSleeps(atLeast: 2)
+        #expect(store.streamState == .reconnecting(attempt: 2, nextRetryDelay: 2.0))
         #expect(store.records.map(\.recordID) == [2, 1])
 
-        await sleepGate2.open()
+        sleeper.releaseNext()
         await attempt3Channel.waitUntilConnected()
         attempt3Channel.yield(LogTailTestSupport.makeRecord(id: 3, offsetSeconds: 30, body: "after-reconnect"))
         await LogTailTestSupport.waitUntil { store.records.map(\.recordID) == [3, 2, 1] }
 
         #expect(store.streamState == .connected)
         #expect(!store.isReconnecting)
-        #expect(recordedDelays.delays == [.seconds(1.0), .seconds(2.0)])
+        #expect(sleeper.durations == [.seconds(1.0), .seconds(2.0)])
     }
 
     @Test("Non-retryable errors fail immediately without reconnecting and trigger re-enrollment when required")
@@ -262,12 +241,12 @@ struct LogTailStoreTests {
                 )
             )
             let channel = fakeLogs.enqueueTailChannel()
-            let recordedDelays = LockedDelayRecorder()
+            let sleeper = LogTailSleepController()
             var reenrollmentErrors: [ObserveError] = []
 
             let store = LogTailStore(
                 logService: fakeLogs,
-                sleep: { duration in _ = recordedDelays.record(duration) },
+                sleep: { duration in try await sleeper.sleep(duration) },
                 now: { LogTailTestSupport.baseTimestamp.addingTimeInterval(60) },
                 onReenrollmentRequired: { error in reenrollmentErrors.append(error) }
             )
@@ -281,7 +260,7 @@ struct LogTailStoreTests {
             await LogTailTestSupport.waitUntil { store.streamState == .failed(terminalError) }
 
             #expect(fakeLogs.tailLogsCallCount == 1)
-            #expect(recordedDelays.delays.isEmpty)
+            #expect(sleeper.durations.isEmpty)
             #expect(store.records.map(\.recordID) == [1])
             #expect(reenrollmentErrors == (expectsReenrollment ? [terminalError] : []))
         }

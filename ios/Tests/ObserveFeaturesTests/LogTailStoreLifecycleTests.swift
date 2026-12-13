@@ -30,6 +30,7 @@ struct LogTailStoreLifecycleTests {
         let store = LogTailStore(
             logService: fakeLogs,
             initialFilter: Self.initialFilter,
+            liveBatchInterval: .zero,
             now: { LogTailTestSupport.baseTimestamp.addingTimeInterval(100) }
         )
         defer { store.onDisappear() }
@@ -82,19 +83,12 @@ struct LogTailStoreLifecycleTests {
         let fakeLogs = FakeLogService()
         let initialChannel = fakeLogs.enqueueTailChannel()
         let foregroundChannel = fakeLogs.enqueueTailChannel()
-        let recordedDelays = LockedDelayRecorder()
-        let recordedCancellations = LockedDelayRecorder()
+        let sleeper = LogTailSleepController()
         let store = LogTailStore(
             logService: fakeLogs,
             reconnectPolicy: LogTailReconnectPolicy(baseDelay: 60, maxDelay: 60, jitterFactor: 0),
             sleep: { duration in
-                _ = recordedDelays.record(duration)
-                do {
-                    try await Task.sleep(for: duration)
-                } catch {
-                    _ = recordedCancellations.record(duration)
-                    throw error
-                }
+                try await sleeper.sleep(duration)
             },
             randomUnit: { 0.5 }
         )
@@ -104,13 +98,15 @@ struct LogTailStoreLifecycleTests {
         store.onAppear()
         await initialChannel.waitUntilConnected()
         initialChannel.fail(ObserveError.unreachable(message: "connection lost"))
-        await LogTailTestSupport.waitUntil { !recordedDelays.delays.isEmpty }
+        await sleeper.waitUntilSleeps(atLeast: 1)
+
+        #expect(store.streamState == .reconnecting(attempt: 1, nextRetryDelay: 60))
 
         store.handleScenePhaseChange(.background)
-        await LogTailTestSupport.waitUntil { !recordedCancellations.delays.isEmpty }
+        await sleeper.waitUntilCancellations(atLeast: 1)
 
-        #expect(recordedDelays.delays == [.seconds(60)])
-        #expect(recordedCancellations.delays == [.seconds(60)])
+        #expect(sleeper.durations == [.seconds(60)])
+        #expect(sleeper.cancelledDurations == [.seconds(60)])
         #expect(fakeLogs.tailLogsCallCount == 1)
         #expect(store.streamState == .stopped)
 
