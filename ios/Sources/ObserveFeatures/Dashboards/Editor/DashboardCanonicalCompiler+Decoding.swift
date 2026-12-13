@@ -232,6 +232,7 @@ extension DashboardCanonicalCompiler {
             whereFilters: widget.whereFilters,
             groupBy: widget.groupBy,
             top: widget.top,
+            heatmapMode: widget.heatmapMode,
             aggregation: widget.aggregation,
             aggregationOrder: widget.aggregationOrder,
             aggregations: widget.aggregations,

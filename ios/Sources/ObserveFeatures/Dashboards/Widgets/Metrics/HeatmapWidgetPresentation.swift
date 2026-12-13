@@ -5,12 +5,48 @@ import Foundation
 import ObserveKit
 import ObserveUI
 
+/// Mode-specific visualization payload for a loaded `heatmap` dashboard widget.
+public enum HeatmapWidgetContent: Sendable, Equatable {
+    case group(ObserveHeatmapModel, aggregation: MetricAggregation)
+    case distribution(ObserveDistributionHeatmapModel)
+}
+
 /// Pure, snapshot-testable presentation model for a loaded `heatmap` dashboard widget.
 public struct HeatmapWidgetPresentation: Sendable, Equatable {
-    public let heatmap: ObserveHeatmapModel
-    public let aggregation: MetricAggregation
+    public let content: HeatmapWidgetContent
     public let subtitle: String
     public let accessibilitySummary: String
+
+    public var groupHeatmap: ObserveHeatmapModel? {
+        if case .group(let model, _) = content {
+            return model
+        }
+        return nil
+    }
+
+    public var distributionHeatmap: ObserveDistributionHeatmapModel? {
+        if case .distribution(let model) = content {
+            return model
+        }
+        return nil
+    }
+
+    public var aggregation: MetricAggregation? {
+        if case .group(_, let aggregation) = content {
+            return aggregation
+        }
+        return nil
+    }
+
+    public init(
+        content: HeatmapWidgetContent,
+        subtitle: String,
+        accessibilitySummary: String
+    ) {
+        self.content = content
+        self.subtitle = subtitle
+        self.accessibilitySummary = accessibilitySummary
+    }
 }
 
 /// Pure presentation builder for grouped series × time `heatmap` dashboard widgets.
@@ -71,9 +107,34 @@ public enum HeatmapWidgetPresentationBuilder: Sendable {
             widgetPlan: widgetPlan,
             resolvedWindow: resolvedWindow
         )
+        if widget.effectiveHeatmapMode == .distribution {
+            return buildDistribution(
+                widget: widget,
+                config: config,
+                widgetPlan: widgetPlan,
+                data: data,
+                locale: locale
+            )
+        }
         guard let data else {
             return .empty(title: "No heatmap data", subtitle: "No matching samples in this time range.")
         }
+        return buildGroupOutcome(
+            widget: widget,
+            config: config,
+            data: data,
+            maxCells: maxCells,
+            locale: locale
+        )
+    }
+
+    private static func buildGroupOutcome(
+        widget: DashboardWidget,
+        config: MetricWidgetResolvedConfig,
+        data: DashboardWidgetData,
+        maxCells: Int,
+        locale: Locale
+    ) -> MetricWidgetOutcome<HeatmapWidgetPresentation> {
         switch data {
         case .metric(let primary, _):
             guard !MetricWidgetDataExtractor.isResultEmpty(primary) else {
@@ -233,8 +294,7 @@ extension HeatmapWidgetPresentationBuilder {
 
         return .loaded(
             HeatmapWidgetPresentation(
-                heatmap: heatmap,
-                aggregation: config.aggregation,
+                content: .group(heatmap, aggregation: config.aggregation),
                 subtitle: MetricWidgetDataExtractor.metadataSubtitle(
                     aggregation: config.aggregation,
                     groupBy: config.groupBy,

@@ -178,6 +178,15 @@ struct ContractFixturesTests {
         #expect(groupedDistribution.series.count == 2)
         #expect(groupedDistribution.series[0].labels["system"] == "ai")
         #expect(groupedDistribution.series[1].labels["system"] == "physics")
+
+        let slicedDistribution = try ObserveContractFixtures.populatedSlicedMetricDistributionResult()
+        #expect(slicedDistribution.name == "latency")
+        #expect(slicedDistribution.stepSeconds == 10)
+        #expect(slicedDistribution.boundaries?.count == 33)
+        #expect(slicedDistribution.series.count == 1)
+        #expect(slicedDistribution.series[0].slices?.count == 2)
+        #expect(slicedDistribution.series[0].slices?[0].count == 2)
+        #expect(slicedDistribution.series[0].slices?[1].isMissing == true)
     }
 
     @Test("Populated trace summary and trace facet contract fixtures decode cleanly")
@@ -229,6 +238,12 @@ struct ContractFixturesTests {
         let emptyDistribution = try ObserveContractFixtures.emptyMetricDistributionResult()
         #expect(emptyDistribution.name == "game.tick.duration_ms")
         #expect(emptyDistribution.series.isEmpty)
+
+        let emptySlicedDistribution = try ObserveContractFixtures.emptySlicedMetricDistributionResult()
+        #expect(emptySlicedDistribution.name == "latency")
+        #expect(emptySlicedDistribution.stepSeconds == 10)
+        #expect(emptySlicedDistribution.boundaries == nil)
+        #expect(emptySlicedDistribution.series.isEmpty)
 
         let emptyLogs = try ObserveContractFixtures.emptyLogs()
         #expect(emptyLogs.logs.isEmpty)

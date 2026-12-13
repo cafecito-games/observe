@@ -310,4 +310,72 @@ extension DashboardDecoderTests {
         #expect(redecoded.sections == document.sections)
         #expect(try ObserveWireDecoder.decodeDashboardDocument(from: document.rawJSON) == document)
     }
+
+    @Test("Decodes heatmap_mode distribution and group, and preserves omission on legacy heatmaps")
+    func decodesHeatmapModeAndPreservesLegacyOmission() throws {
+        let json = """
+            {
+              "version": 1,
+              "dashboard": "latency-heatmaps",
+              "title": "Latency Heatmaps",
+              "sections": [{
+                "id": "main",
+                "title": "Main",
+                "rows": [{
+                  "height": "medium",
+                  "widgets": [
+                    {"type": "heatmap", "metric": "http.duration", "heatmap_mode": "distribution", "step": "1m"},
+                    {"type": "heatmap", "metric": "http.duration", "heatmap_mode": "group"},
+                    {"type": "heatmap", "metric": "http.duration"}
+                  ]
+                }]
+              }]
+            }
+            """
+        let document = try ObserveWireDecoder.decodeDashboardDocument(from: Data(json.utf8))
+        let widgets = document.sections[0].rows[0].widgets
+        #expect(widgets[0].heatmapMode == .distribution && widgets[0].effectiveHeatmapMode == .distribution)
+        #expect(widgets[0].unknownFields.isEmpty)
+        #expect(widgets[1].heatmapMode == .group && widgets[1].effectiveHeatmapMode == .group)
+        #expect(widgets[2].heatmapMode == nil && widgets[2].effectiveHeatmapMode == .group)
+
+        let legacyDocument = makeSingleHeatmapDocument(name: "legacy", heatmapMode: nil, step: nil)
+        let legacyText = try #require(String(bytes: legacyDocument.rawJSON, encoding: .utf8))
+        #expect(!legacyText.contains("heatmap_mode"))
+
+        let distDocument = makeSingleHeatmapDocument(name: "dist", heatmapMode: .distribution, step: "1m")
+        let roundTripped = try ObserveWireDecoder.decodeDashboardDocument(from: distDocument.rawJSON)
+        #expect(roundTripped.sections[0].rows[0].widgets[0].heatmapMode == .distribution)
+    }
+
+    private func makeSingleHeatmapDocument(
+        name: String,
+        heatmapMode: DashboardHeatmapMode?,
+        step: String?
+    ) -> DashboardDocument {
+        DashboardDocument(
+            dashboard: name,
+            title: name,
+            sections: [
+                DashboardSection(
+                    id: "main",
+                    title: "Main",
+                    rows: [
+                        DashboardRow(
+                            height: .medium,
+                            widgets: [
+                                DashboardWidget(
+                                    position: DashboardWidgetPosition(sectionID: "main", rowIndex: 0, widgetIndex: 0),
+                                    kind: .known(.heatmap),
+                                    metric: "http.duration",
+                                    heatmapMode: heatmapMode,
+                                    step: step
+                                )
+                            ]
+                        )
+                    ]
+                )
+            ]
+        )
+    }
 }

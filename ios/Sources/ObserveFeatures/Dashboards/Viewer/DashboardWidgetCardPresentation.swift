@@ -204,27 +204,8 @@ public struct DashboardWidgetCardPresentation: Sendable, Equatable {
         reason: DashboardPlaceholderReason
     ) -> (DashboardWidgetCardPhase, DashboardPlaceholderCopy) {
         switch reason {
-        case .serverSupportRequired(.formula):
-            return (
-                .serverSupportRequired(.formula),
-                DashboardPlaceholderCopy(
-                    systemImage: "function",
-                    badgeText: "SERVER SUPPORT",
-                    title: "Needs server support",
-                    message: "Formula-backed widgets require server formula evaluation before they can render."
-                )
-            )
-        case .serverSupportRequired(.histogram):
-            let isBoxPlot = widget.kind == .known(.boxPlot)
-            let copy = DashboardPlaceholderCopy(
-                systemImage: isBoxPlot ? "slider.horizontal.below.rectangle" : "chart.bar.xaxis",
-                badgeText: "SERVER SUPPORT",
-                title: "Needs server support",
-                message: isBoxPlot
-                    ? "Box plots require server distribution quartile support before they can render."
-                    : "Distribution histograms require server bucket distribution support before they can render."
-            )
-            return (.serverSupportRequired(.histogram), copy)
+        case .serverSupportRequired(let feature):
+            return (.serverSupportRequired(feature), serverSupportPlaceholderCopy(for: feature, widget: widget))
         case .unsupportedWidgetType(let rawType):
             let trimmed = rawType.trimmingCharacters(in: .whitespacesAndNewlines)
             let safeType = trimmed.isEmpty ? "unknown" : trimmed
@@ -238,6 +219,38 @@ public struct DashboardWidgetCardPresentation: Sendable, Equatable {
                 )
             )
         }
+    }
+
+    private static func serverSupportPlaceholderCopy(
+        for feature: DashboardServerSupportFeature,
+        widget: DashboardWidget
+    ) -> DashboardPlaceholderCopy {
+        let spec: (image: String, message: String) =
+            switch feature {
+            case .formula:
+                ("function", "Formula-backed widgets require server formula evaluation before they can render.")
+            case .histogram:
+                widget.kind == .known(.boxPlot)
+                    ? (
+                        "slider.horizontal.below.rectangle",
+                        "Box plots require server distribution quartile support before they can render."
+                    )
+                    : (
+                        "chart.bar.xaxis",
+                        "Distribution histograms require server bucket distribution support before they can render."
+                    )
+            case .distributionHeatmap:
+                (
+                    "square.grid.3x3.fill",
+                    "Time-sliced distribution heatmaps require a newer Observe server with sliced distribution support."
+                )
+            }
+        return DashboardPlaceholderCopy(
+            systemImage: spec.image,
+            badgeText: "SERVER SUPPORT",
+            title: "Needs server support",
+            message: spec.message
+        )
     }
 
     private static func makeExecutable(

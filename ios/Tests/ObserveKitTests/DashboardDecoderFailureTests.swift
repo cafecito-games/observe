@@ -25,6 +25,30 @@ struct DashboardDecoderFailureTests {
         }
     }
 
+    @Test("Rejects invalid heatmap_mode values with explicit field path")
+    func rejectsInvalidHeatmapModeWithFieldPath() {
+        let invalidWidgets: [String] = [
+            #"{"type": "heatmap", "heatmap_mode": "density"}"#,
+            #"{"type": "heatmap", "heatmap_mode": 42}"#,
+            #"{"type": "heatmap", "heatmap_mode": ""}"#,
+            #"{"type": "heatmap", "heatmap_mode": "   "}"#,
+            #"{"type": "heatmap", "heatmap_mode": " distribution "}"#,
+            #"{"type": "heatmap", "heatmap_mode": "group "}"#,
+            #"{"type": "heatmap", "heatmap_mode": null}"#,
+        ]
+        for widgetJSON in invalidWidgets {
+            let payload = wrapSingleWidget(widgetJSON)
+            do {
+                _ = try ObserveWireDecoder.decodeDashboardDocument(from: Data(payload.utf8))
+                Issue.record("Expected decodingFailed for invalid heatmap_mode: \(widgetJSON)")
+            } catch ObserveError.decodingFailed(let message) {
+                #expect(message.contains("heatmap_mode"))
+            } catch {
+                Issue.record("Unexpected error: \(error)")
+            }
+        }
+    }
+
     @Test("Rejects surrounding whitespace on record name, document dashboard, section id, and variable name")
     func rejectsWhitespacePaddedIdentifiers() {
         let whitespaceRecords: [String] = [

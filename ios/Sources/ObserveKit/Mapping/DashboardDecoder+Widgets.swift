@@ -19,6 +19,7 @@ extension DashboardDecoder {
     }
 
     private struct DecodedWidgetVisualization {
+        let heatmapMode: DashboardHeatmapMode?
         let aggregation: MetricAggregation?
         let aggregationOrder: DashboardAggregationOrder?
         let aggregations: [MetricAggregation]
@@ -178,6 +179,7 @@ extension DashboardDecoder {
             whereFilters: headerAndQuery.whereFilters,
             groupBy: headerAndQuery.groupBy,
             top: headerAndQuery.top,
+            heatmapMode: visualization.heatmapMode,
             aggregation: visualization.aggregation,
             aggregationOrder: visualization.aggregationOrder,
             aggregations: visualization.aggregations,
@@ -251,6 +253,11 @@ extension DashboardDecoder {
             throw decodingFailure(path: joinPath(path, "of"), reason: "must be a positive finite number")
         }
         return DecodedWidgetVisualization(
+            heatmapMode: try optionalStrictEnum(
+                in: object,
+                key: "heatmap_mode",
+                path: joinPath(path, "heatmap_mode")
+            ),
             aggregation: try optionalEnum(in: object, key: "agg", path: joinPath(path, "agg")),
             aggregationOrder: try optionalEnum(in: object, key: "agg_order", path: joinPath(path, "agg_order")),
             aggregations: try optionalEnumArray(in: object, key: "aggs", path: joinPath(path, "aggs")),

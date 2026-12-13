@@ -58,6 +58,7 @@ public struct DashboardResolvedVariable: Sendable, Hashable, Identifiable {
 public enum DashboardServerSupportFeature: String, Sendable, Hashable, CaseIterable {
     case formula
     case histogram
+    case distributionHeatmap
 }
 
 /// Explicit non-error placeholder reason emitted for unsupported widget types or Stage 2 features.

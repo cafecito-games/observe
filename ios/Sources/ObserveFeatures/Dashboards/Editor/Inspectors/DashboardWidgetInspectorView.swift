@@ -27,6 +27,7 @@ public struct DashboardWidgetInspectorView: View {
     @State internal var stepError: String?
     @State internal var pendingTypeSwitch: DashboardWidgetTypeSwitchPlan?
     @State internal var pendingModeSwitch: DashboardWidgetInputModeSwitchPlan?
+    @State internal var pendingHeatmapModeSwitch: DashboardHeatmapModeSwitchPlan?
     @State internal var uncommittedFieldErrors: [String: String] = [:]
 
     public init(
@@ -59,6 +60,9 @@ public struct DashboardWidgetInspectorView: View {
                 .onChange(of: widget.rawType) { _, _ in
                     syncDurationDrafts(for: widget)
                 }
+                .onChange(of: widget.heatmapMode) { _, _ in
+                    syncDurationDrafts(for: widget)
+                }
                 .confirmationDialog(
                     "Switch Widget Type?",
                     isPresented: Binding(
@@ -88,6 +92,21 @@ public struct DashboardWidgetInspectorView: View {
                         Text("Switching to \(plan.toMode.displayName) will clear: \(labels).")
                     }
                 }
+                .confirmationDialog(
+                    "Switch to Distribution Heatmap?",
+                    isPresented: Binding(
+                        get: { pendingHeatmapModeSwitch != nil },
+                        set: { if !$0 { pendingHeatmapModeSwitch = nil } }
+                    ),
+                    titleVisibility: .visible
+                ) {
+                    heatmapModeSwitchDialogButtons
+                } message: {
+                    if let plan = pendingHeatmapModeSwitch {
+                        let labels = plan.fieldsToClear.map(\.displayName).joined(separator: ", ")
+                        Text("Switching to Distribution mode will clear: \(labels).")
+                    }
+                }
         }
     }
 
@@ -98,8 +117,9 @@ public struct DashboardWidgetInspectorView: View {
         let descriptor = DashboardWidgetDescriptorMatrix.descriptor(for: widgetType)
         let referenceIndex = session.makeReferenceIndex()
         let inputMode = DashboardWidgetDescriptorMatrix.activeInputMode(for: widget)
-        let allowedFields = descriptor.allowedFields(
-            for: inputMode,
+        let allowedFields = DashboardWidgetDescriptorMatrix.allowedFields(
+            for: widget,
+            inputMode: inputMode,
             referencedQuerySource: resolvedNamedQuerySource(for: widget)
         )
         let localDiagnostics = DashboardWidgetDescriptorMatrix.validateWidget(
@@ -108,8 +128,28 @@ public struct DashboardWidgetInspectorView: View {
             referenceIndex: referenceIndex
         )
         let allDiagnostics = serverDiagnostics + localDiagnostics
+        return inspectorSections(
+            widget: widget,
+            descriptor: descriptor,
+            inputMode: inputMode,
+            allowedFields: allowedFields,
+            referenceIndex: referenceIndex,
+            allDiagnostics: allDiagnostics
+        )
+    }
+}
 
-        return VStack(alignment: .leading, spacing: ObserveSpacing.md) {
+extension DashboardWidgetInspectorView {
+    // swiftlint:disable:next function_parameter_count
+    private func inspectorSections(
+        widget: DashboardWidgetDraft,
+        descriptor: DashboardWidgetDescriptor,
+        inputMode: DashboardWidgetInputMode,
+        allowedFields: Set<DashboardWidgetField>,
+        referenceIndex: DashboardInspectorReferenceIndex,
+        allDiagnostics: [DashboardInspectorDiagnostic]
+    ) -> some View {
+        VStack(alignment: .leading, spacing: ObserveSpacing.md) {
             if DashboardWidgetDescriptorMatrix.needsDataSource(widget) {
                 needsDataSourceBanner(for: descriptor)
             }
@@ -149,7 +189,7 @@ public struct DashboardWidgetInspectorView: View {
     }
 
     @ViewBuilder
-    private var typeSwitchDialogButtons: some View {
+    internal var typeSwitchDialogButtons: some View {
         if let plan = pendingTypeSwitch {
             Button("Switch Widget Type", role: .destructive) {
                 try? session.switchWidgetType(
@@ -176,7 +216,7 @@ public struct DashboardWidgetInspectorView: View {
     }
 
     @ViewBuilder
-    private var modeSwitchDialogButtons: some View {
+    internal var modeSwitchDialogButtons: some View {
         if let plan = pendingModeSwitch {
             Button("Switch and Clear Populated Fields", role: .destructive) {
                 try? session.applyWidgetInputModeSwitch(id: plan.widgetID, to: plan.toMode)
@@ -184,6 +224,21 @@ public struct DashboardWidgetInspectorView: View {
                 onSessionMutated?()
             }
             Button("Cancel", role: .cancel) { pendingModeSwitch = nil }
+        }
+    }
+
+    @ViewBuilder
+    internal var heatmapModeSwitchDialogButtons: some View {
+        if let plan = pendingHeatmapModeSwitch {
+            Button("Switch to Distribution and Clear", role: .destructive) {
+                try? session.applyHeatmapModeSwitch(id: plan.widgetID, to: plan.toMode)
+                pendingHeatmapModeSwitch = nil
+                if let updated = session.widget(id: widgetID) {
+                    syncDurationDrafts(for: updated)
+                }
+                onSessionMutated?()
+            }
+            Button("Cancel", role: .cancel) { pendingHeatmapModeSwitch = nil }
         }
     }
 
@@ -250,7 +305,22 @@ public struct DashboardWidgetInspectorView: View {
         }
     }
 
-    private func typeSwitchDisclosureMessage(for plan: DashboardWidgetTypeSwitchPlan) -> String {
+    internal func requestHeatmapModeSwitch(to targetMode: DashboardHeatmapMode) {
+        guard let plan = session.planHeatmapModeSwitch(widgetID: widgetID, to: targetMode) else {
+            return
+        }
+        if plan.requiresConfirmation {
+            pendingHeatmapModeSwitch = plan
+        } else {
+            try? session.applyHeatmapModeSwitch(id: widgetID, to: targetMode)
+            if let updated = session.widget(id: widgetID) {
+                syncDurationDrafts(for: updated)
+            }
+            onSessionMutated?()
+        }
+    }
+
+    internal func typeSwitchDisclosureMessage(for plan: DashboardWidgetTypeSwitchPlan) -> String {
         var parts: [String] = []
         if !plan.knownFieldsToRemove.isEmpty {
             let names = plan.knownFieldsToRemove.map(\.displayName).joined(separator: ", ")
@@ -266,7 +336,7 @@ public struct DashboardWidgetInspectorView: View {
         return parts.joined(separator: " ")
     }
 
-    private func resolvedNamedQuerySource(for widget: DashboardWidgetDraft) -> DashboardQuerySource? {
+    internal func resolvedNamedQuerySource(for widget: DashboardWidgetDraft) -> DashboardQuerySource? {
         guard let queryName = widget.query,
             let namedQuery = session.draft.queries.first(where: { $0.name == queryName })
         else {

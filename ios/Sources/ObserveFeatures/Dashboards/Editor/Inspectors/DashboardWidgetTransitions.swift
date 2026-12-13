@@ -68,6 +68,33 @@ public struct DashboardWidgetInputModeSwitchPlan: Sendable, Hashable {
     }
 }
 
+/// Planned heatmap mode switch (`group` <-> `distribution`) disclosing populated fields to clear.
+public struct DashboardHeatmapModeSwitchPlan: Sendable, Hashable {
+    public let widgetID: UUID
+    public let fromMode: DashboardHeatmapMode
+    public let toMode: DashboardHeatmapMode
+    public let fieldsToClear: [DashboardWidgetField]
+    public let clearsNamedQueryWithAgg: Bool
+
+    public var requiresConfirmation: Bool {
+        !fieldsToClear.isEmpty
+    }
+
+    public init(
+        widgetID: UUID,
+        fromMode: DashboardHeatmapMode,
+        toMode: DashboardHeatmapMode,
+        fieldsToClear: [DashboardWidgetField],
+        clearsNamedQueryWithAgg: Bool = false
+    ) {
+        self.widgetID = widgetID
+        self.fromMode = fromMode
+        self.toMode = toMode
+        self.fieldsToClear = fieldsToClear
+        self.clearsNamedQueryWithAgg = clearsNamedQueryWithAgg
+    }
+}
+
 extension DashboardEditSession {
     // MARK: - Widget Type Switch Planning & Atomic Execution
 
@@ -148,16 +175,16 @@ extension DashboardEditSession {
         to targetMode: DashboardWidgetInputMode
     ) -> DashboardWidgetInputModeSwitchPlan? {
         guard let widget = widget(id: widgetID),
-            let widgetType = widget.kind.knownType
+            widget.kind.knownType != nil
         else {
             return nil
         }
-        let descriptor = DashboardWidgetDescriptorMatrix.descriptor(for: widgetType)
-        guard descriptor.supportedInputModes.contains(targetMode) else { return nil }
+        let supportedModes = DashboardWidgetDescriptorMatrix.supportedInputModes(for: widget)
+        guard supportedModes.contains(targetMode) else { return nil }
         let currentMode = DashboardWidgetDescriptorMatrix.activeInputMode(for: widget)
         guard currentMode != targetMode else { return nil }
 
-        let targetAllowed = descriptor.allowedFields(for: targetMode)
+        let targetAllowed = DashboardWidgetDescriptorMatrix.allowedFields(for: widget, inputMode: targetMode)
         let populated = DashboardWidgetFieldCodec.populatedKnownFields(in: widget)
         let fieldsToClear = populated.filter { field in
             if !targetAllowed.contains(field) { return true }
@@ -187,15 +214,15 @@ extension DashboardEditSession {
                 entity: .widget(id: widgetID, rawType: "unknown", field: "source")
             )
         }
-        let descriptor = DashboardWidgetDescriptorMatrix.descriptor(for: widgetType)
-        guard descriptor.supportedInputModes.contains(targetMode) else {
+        let supportedModes = DashboardWidgetDescriptorMatrix.supportedInputModes(for: existing)
+        guard supportedModes.contains(targetMode) else {
             throw DashboardEditError.invalidFieldValue(
                 entity: .widget(id: widgetID, rawType: existing.rawType, field: "source"),
                 reason: "input mode '\(targetMode.rawValue)' is not supported by \(widgetType.rawValue)."
             )
         }
 
-        let targetAllowed = descriptor.allowedFields(for: targetMode)
+        let targetAllowed = DashboardWidgetDescriptorMatrix.allowedFields(for: existing, inputMode: targetMode)
         try updateWidget(id: widgetID) { mutation in
             DashboardWidgetFieldCodec.clearDisallowedFields(in: &mutation, keeping: targetAllowed)
             switch targetMode {
@@ -243,5 +270,113 @@ extension DashboardEditSession {
             return !targetDescriptor.supportedInputModes.contains(mode)
         }
         return false
+    }
+
+    // MARK: - Heatmap Mode Switch Planning & Atomic Execution
+
+    /// Computes populated fields that would be cleared when switching a heatmap widget between
+    /// `.group` and `.distribution` modes. Returns `nil` for non-heatmaps or no-op switches.
+    public func planHeatmapModeSwitch(
+        widgetID: UUID,
+        to targetMode: DashboardHeatmapMode
+    ) -> DashboardHeatmapModeSwitchPlan? {
+        guard let widget = widget(id: widgetID),
+            widget.kind.knownType == .heatmap
+        else {
+            return nil
+        }
+        let currentMode = widget.effectiveHeatmapMode
+        guard currentMode != targetMode else {
+            return nil
+        }
+        if targetMode == .group {
+            return DashboardHeatmapModeSwitchPlan(
+                widgetID: widgetID,
+                fromMode: currentMode,
+                toMode: .group,
+                fieldsToClear: []
+            )
+        }
+
+        let distributionAllowed: Set<DashboardWidgetField> = [
+            .title, .span, .project, .range, .heatmapMode,
+            .query, .source, .metric, .whereFilters, .groupBy, .top, .step, .unit,
+        ]
+        let populated = DashboardWidgetFieldCodec.populatedKnownFields(in: widget)
+        var clearsQueryWithAgg = false
+        var fieldsToClear: [DashboardWidgetField] = []
+        for field in populated {
+            if !distributionAllowed.contains(field) {
+                fieldsToClear.append(field)
+            } else if field == .query, let queryName = widget.query {
+                let hasAgg = draft.queries.first(where: { $0.name == queryName })?.aggregation != nil
+                if hasAgg {
+                    clearsQueryWithAgg = true
+                    fieldsToClear.append(.query)
+                }
+            }
+        }
+        return DashboardHeatmapModeSwitchPlan(
+            widgetID: widgetID,
+            fromMode: currentMode,
+            toMode: .distribution,
+            fieldsToClear: fieldsToClear,
+            clearsNamedQueryWithAgg: clearsQueryWithAgg
+        )
+    }
+
+    /// Atomically switches a heatmap widget's mode in one edit-session transaction.
+    ///
+    /// Switching to `.distribution` clears incompatible fields and seeds `step = "1m"` when neither
+    /// the widget nor its retained named query already defines a `step`. Switching to `.group`
+    /// sets `heatmapMode = nil` (canonical omission) while preserving shared metric/query fields.
+    public func applyHeatmapModeSwitch(
+        id widgetID: UUID,
+        to targetMode: DashboardHeatmapMode
+    ) throws {
+        guard let existing = widget(id: widgetID),
+            existing.kind.knownType == .heatmap
+        else {
+            throw DashboardEditError.entityNotFound(
+                entity: .widget(id: widgetID, rawType: "unknown", field: "heatmap_mode")
+            )
+        }
+        guard existing.effectiveHeatmapMode != targetMode else {
+            return
+        }
+
+        if targetMode == .group {
+            try updateWidget(id: widgetID) { mutation in
+                mutation.setHeatmapMode(nil)
+            }
+            return
+        }
+
+        let distributionAllowed: Set<DashboardWidgetField> = [
+            .title, .span, .project, .range, .heatmapMode,
+            .query, .source, .metric, .whereFilters, .groupBy, .top, .step, .unit,
+        ]
+        let queries = draft.queries
+        try updateWidget(id: widgetID) { mutation in
+            mutation.setHeatmapMode(.distribution)
+            DashboardWidgetFieldCodec.clearDisallowedFields(in: &mutation, keeping: distributionAllowed)
+            var retainedQuery: DashboardNamedQueryDraft?
+            if let queryName = mutation.widget.query {
+                if let namedQuery = queries.first(where: { $0.name == queryName }) {
+                    if namedQuery.aggregation != nil {
+                        mutation.setQuery(nil)
+                    } else {
+                        retainedQuery = namedQuery
+                    }
+                }
+            }
+            let hasWidgetStep =
+                !(mutation.widget.step?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+            let hasQueryStep =
+                !(retainedQuery?.step?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+            if !hasWidgetStep && !hasQueryStep {
+                mutation.setStep("1m")
+            }
+        }
     }
 }

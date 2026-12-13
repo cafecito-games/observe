@@ -195,12 +195,12 @@ struct DashboardFormulaWidgetsPresentationTests {
             data: Self.makeHeatmapFormulaData(),
             locale: Fixtures.posix
         )
-        guard case .loaded(let heatModel) = heatOutcome else {
+        guard case .loaded(let heatModel) = heatOutcome, let groupHeatmap = heatModel.groupHeatmap else {
             Issue.record("Expected loaded heatmap, got \(heatOutcome)")
             return
         }
-        #expect(heatModel.heatmap.rows == ["/checkout"] && heatModel.heatmap.cells.count == 2)
-        #expect(heatModel.heatmap.formattedMinValue == "4%" && heatModel.heatmap.formattedMaxValue == "12%")
+        #expect(groupHeatmap.rows == ["/checkout"] && groupHeatmap.cells.count == 2)
+        #expect(groupHeatmap.formattedMinValue == "4%" && groupHeatmap.formattedMaxValue == "12%")
         #expect(heatModel.accessibilitySummary.contains("Error heat"))
     }
 

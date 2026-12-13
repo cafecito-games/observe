@@ -9,6 +9,9 @@ extension DashboardQueryPlanner {
         _ widget: DashboardWidget,
         widgetType: DashboardWidgetType
     ) throws(DashboardPlanningError) {
+        if widget.heatmapMode != nil && widgetType != .heatmap {
+            throw .invalidWidgetConfiguration(reason: "heatmap_mode only applies to heatmap widgets")
+        }
         try validateOptionalDurationField(widget.range, field: "range")
         try validateOptionalDurationField(widget.step, field: "step")
         if !widget.aggregations.isEmpty && widgetType != .quantileBand {

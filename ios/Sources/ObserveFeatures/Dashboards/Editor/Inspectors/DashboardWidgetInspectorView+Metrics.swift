@@ -8,7 +8,7 @@ import SwiftUI
 
 extension DashboardWidgetInspectorView {
     private static let metricChartFields: Set<DashboardWidgetField> = [
-        .aggregation, .aggregationOrder, .aggregations, .step, .groupBy, .top,
+        .heatmapMode, .aggregation, .aggregationOrder, .aggregations, .step, .groupBy, .top,
         .whereFilters, .unit, .stackMode, .compare, .sparkline, .colourBy, .threshold, .of, .style,
         .pieStyle, .showTotal, .pieLabels,
     ]
@@ -54,6 +54,9 @@ extension DashboardWidgetInspectorView {
         allowedFields: Set<DashboardWidgetField>,
         allDiagnostics: [DashboardInspectorDiagnostic]
     ) -> some View {
+        if allowedFields.contains(.heatmapMode) {
+            heatmapModeControl(widget: widget, allDiagnostics: allDiagnostics)
+        }
         if allowedFields.contains(.of) {
             meterDenominatorControl(widget: widget, allDiagnostics: allDiagnostics)
         }
@@ -78,7 +81,7 @@ extension DashboardWidgetInspectorView {
         allDiagnostics: [DashboardInspectorDiagnostic]
     ) -> some View {
         if allowedFields.contains(.step) {
-            stepField(allDiagnostics: allDiagnostics)
+            stepField(widget: widget, allDiagnostics: allDiagnostics)
         }
         if allowedFields.contains(.whereFilters) {
             DashboardInspectorFieldRow(
@@ -123,24 +126,6 @@ extension DashboardWidgetInspectorView {
                     onValidationStateChanged: { setUncommittedError($0, for: "top") }
                 )
             }
-        }
-    }
-
-    private func stepField(allDiagnostics: [DashboardInspectorDiagnostic]) -> some View {
-        DashboardInspectorFieldRow(
-            label: "Bucket Step",
-            hint: "Positive duration (for example, 1m).",
-            isHighlighted: isFocused(.step),
-            diagnostics: diagnostics(for: .step, in: allDiagnostics)
-                + (stepError.map { [DashboardInspectorDiagnostic(field: "step", message: $0)] } ?? [])
-        ) {
-            TextField("Auto step", text: $stepDraft)
-                .textFieldStyle(.roundedBorder)
-                .font(ObserveTypography.code)
-                .autocorrectionDisabled()
-                .textInputAutocapitalization(.never)
-                .accessibilityLabel("Bucket step")
-                .onChange(of: stepDraft) { _, newValue in commitStep(newValue) }
         }
     }
 

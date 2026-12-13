@@ -18,6 +18,7 @@ public enum DashboardWidgetField: String, Sendable, Hashable, CaseIterable {
     case whereFilters = "where"
     case groupBy = "group_by"
     case top
+    case heatmapMode = "heatmap_mode"
     case aggregation = "agg"
     case aggregationOrder = "agg_order"
     case aggregations = "aggs"
@@ -53,6 +54,7 @@ public enum DashboardWidgetField: String, Sendable, Hashable, CaseIterable {
         .title: "Title", .span: "Width", .project: "Project", .range: "Time Range",
         .query: "Named Query", .formula: "Formula", .source: "Data Source", .metric: "Metric",
         .whereFilters: "Where Filters", .groupBy: "Group By", .top: "Top N",
+        .heatmapMode: "Heatmap Mode",
         .aggregation: "Aggregation", .aggregationOrder: "Aggregation Order",
         .aggregations: "Quantiles", .step: "Bucket Step", .unit: "Unit", .stackMode: "Stack Mode",
         .compare: "Compare", .sparkline: "Sparkline", .colourBy: "Colour Thresholds",
@@ -267,16 +269,56 @@ internal enum DashboardWidgetDescriptorMatrix: Sendable {
         return DashboardWidgetDraft.makeKnown(type: type, span: span)
     }
 
+    /// Supported data-input modes for `widget`, honoring `heatmap_mode: distribution`.
+    static func supportedInputModes(for widget: DashboardWidgetDraft) -> [DashboardWidgetInputMode] {
+        guard let widgetType = widget.kind.knownType else { return [.none] }
+        if widgetType == .heatmap && widget.effectiveHeatmapMode == .distribution {
+            return [.namedQuery, .inlineMetrics]
+        }
+        return descriptor(for: widgetType).supportedInputModes
+    }
+
+    /// Mode-aware allowed known fields for `widget`, omitting group-only options on distribution heatmaps.
+    static func allowedFields(
+        for widget: DashboardWidgetDraft,
+        inputMode: DashboardWidgetInputMode,
+        referencedQuerySource: DashboardQuerySource? = nil
+    ) -> Set<DashboardWidgetField> {
+        guard let widgetType = widget.kind.knownType else { return [] }
+        let descriptor = self.descriptor(for: widgetType)
+        if widgetType == .heatmap && widget.effectiveHeatmapMode == .distribution {
+            var allowed: Set<DashboardWidgetField> = [
+                .title, .span, .project, .range, .heatmapMode,
+                .whereFilters, .groupBy, .top, .step, .unit,
+            ]
+            switch inputMode {
+            case .namedQuery:
+                allowed.insert(.query)
+            case .inlineMetrics:
+                allowed.insert(.source)
+                allowed.insert(.metric)
+            case .none, .formula, .inlineLogs:
+                break
+            }
+            return allowed
+        }
+        return descriptor.allowedFields(for: inputMode, referencedQuerySource: referencedQuerySource)
+    }
+
     /// Determines the active data-input mode represented by `widget`.
     static func activeInputMode(for widget: DashboardWidgetDraft) -> DashboardWidgetInputMode {
         guard let widgetType = widget.kind.knownType else { return .none }
-        let descriptor = self.descriptor(for: widgetType)
-        guard descriptor.supportedInputModes != [.none] else { return .none }
+        let modes = supportedInputModes(for: widget)
+        guard modes != [.none] else { return .none }
         if let query = widget.query, !query.isEmpty { return .namedQuery }
-        if let formula = widget.formula, !formula.isEmpty { return .formula }
-        if widget.source == .logs { return .inlineLogs }
+        if let formula = widget.formula, !formula.isEmpty {
+            return modes.contains(.formula) ? .formula : (modes.first ?? .none)
+        }
+        if widget.source == .logs {
+            return modes.contains(.inlineLogs) ? .inlineLogs : (modes.first ?? .none)
+        }
         if widget.source == .metrics || (widget.metric?.isEmpty == false) { return .inlineMetrics }
-        return descriptor.supportedInputModes.first ?? .none
+        return modes.first ?? .none
     }
 
     /// Reports whether `widget` is awaiting a query, formula, or inline source before preview.
@@ -284,10 +326,11 @@ internal enum DashboardWidgetDescriptorMatrix: Sendable {
         guard let widgetType = widget.kind.knownType else { return false }
         let descriptor = self.descriptor(for: widgetType)
         guard descriptor.requiresDataSource else { return false }
+        let modes = supportedInputModes(for: widget)
         let hasQuery = !(widget.query?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
         let hasFormula = !(widget.formula?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
         let hasMetric = !(widget.metric?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
-        let hasInlineLogs = widget.source == .logs && descriptor.supportedInputModes.contains(.inlineLogs)
+        let hasInlineLogs = widget.source == .logs && modes.contains(.inlineLogs)
         return !(hasQuery || hasFormula || hasMetric || hasInlineLogs)
     }
 

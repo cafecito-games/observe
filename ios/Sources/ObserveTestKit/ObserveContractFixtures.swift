@@ -51,6 +51,7 @@ public enum ObserveContractFixtures: Sendable {
         "metrics_batch_grouped",
         "metrics_distribution",
         "metrics_distribution_grouped",
+        "metrics_distribution_slices",
         "metrics_query",
         "metrics_query_grouped",
         "projects",
@@ -81,6 +82,7 @@ public enum ObserveContractFixtures: Sendable {
         "metric_names",
         "metrics_batch",
         "metrics_distribution",
+        "metrics_distribution_slices",
         "metrics_query",
         "projects",
         "readyz",
@@ -332,6 +334,20 @@ public enum ObserveContractFixtures: Sendable {
             contentType: "application/octet-stream",
             sha256: nil,
             attachmentType: nil
+        )
+    }
+}
+
+extension ObserveContractFixtures {
+    public static func populatedSlicedMetricDistributionResult() throws -> MetricDistributionResult {
+        try ObserveWireDecoder.decodeMetricDistributionResult(
+            from: rawData(named: "metrics_distribution_slices", variant: .populated)
+        )
+    }
+
+    public static func emptySlicedMetricDistributionResult() throws -> MetricDistributionResult {
+        try ObserveWireDecoder.decodeMetricDistributionResult(
+            from: rawData(named: "metrics_distribution_slices", variant: .empty)
         )
     }
 }

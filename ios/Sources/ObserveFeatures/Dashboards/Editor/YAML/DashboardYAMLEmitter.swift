@@ -78,7 +78,7 @@ internal enum DashboardYAMLEmitter: Sendable {
             case .widget:
                 return [
                     "type", "title", "span", "project", "range",
-                    "query", "formula", "source", "metric", "where", "group_by", "top",
+                    "query", "formula", "source", "metric", "where", "group_by", "top", "heatmap_mode",
                     "agg", "agg_order", "aggs", "step", "unit", "stack_mode", "compare", "sparkline",
                     "colour_by", "threshold", "of", "style", "pie_style", "show_total", "pie_labels",
                     "ruleset", "states", "levels", "q", "status", "level", "order_by",

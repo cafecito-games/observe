@@ -2827,6 +2827,7 @@ func TestIOSContractFixturesMatchOpenAPI(t *testing.T) {
 		"metrics_batch_grouped.json":        {method: http.MethodPost, pathTemplate: "/v1/metrics/batch", statusCode: http.StatusOK},
 		"metrics_distribution.json":         {method: http.MethodGet, pathTemplate: "/v1/metrics/distribution", statusCode: http.StatusOK},
 		"metrics_distribution_grouped.json": {method: http.MethodGet, pathTemplate: "/v1/metrics/distribution", statusCode: http.StatusOK},
+		"metrics_distribution_slices.json":  {method: http.MethodGet, pathTemplate: "/v1/metrics/distribution", statusCode: http.StatusOK},
 		"metrics_query.json":                {method: http.MethodGet, pathTemplate: "/v1/metrics/query", statusCode: http.StatusOK},
 		"metrics_query_grouped.json":        {method: http.MethodGet, pathTemplate: "/v1/metrics/query", statusCode: http.StatusOK},
 		"projects.json":                     {method: http.MethodGet, pathTemplate: "/v1/projects", statusCode: http.StatusOK},
