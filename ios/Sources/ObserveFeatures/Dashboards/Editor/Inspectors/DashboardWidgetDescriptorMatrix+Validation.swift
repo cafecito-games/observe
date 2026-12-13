@@ -221,6 +221,8 @@ extension DashboardWidgetDescriptorMatrix {
                 into: &diagnostics
             )
             validatePieReferencedQueryTop(widget, draft: draft, into: &diagnostics)
+        case .bar:
+            validateBarWidgetRules(widget, draft: draft, referenceIndex: referenceIndex, into: &diagnostics)
         case .boxPlot:
             validateBoxPlotRules(widget, into: &diagnostics)
         case .note:
@@ -249,6 +251,9 @@ extension DashboardWidgetDescriptorMatrix {
             let diagnostic = DashboardInspectorDiagnostic(
                 field: "style", message: "Style is only supported on meter widgets.")
             diagnostics.append(diagnostic)
+        }
+        if descriptor.widgetType != .bar {
+            validateBarFieldsDisallowed(widget, into: &diagnostics)
         }
         if widget.aggregationOrder != nil {
             validateAggregationOrder(widget, descriptor: descriptor, into: &diagnostics)

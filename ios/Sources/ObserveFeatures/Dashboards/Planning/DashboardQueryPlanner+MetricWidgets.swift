@@ -283,17 +283,19 @@ extension DashboardQueryPlanner {
         namedQuery: DashboardNamedQuery?
     ) throws(DashboardPlanningError) -> [MetricAggregation] {
         let effectiveAgg = widget.aggregation ?? namedQuery?.aggregation
-        guard widgetType == .stackedArea || widgetType == .pie else {
+        let isStackedBar = widgetType == .bar && widget.effectiveBarMode.isStacked
+        guard widgetType == .stackedArea || widgetType == .pie || isStackedBar else {
             return [effectiveAgg ?? .avg]
         }
+        let subject = isStackedBar ? "\(widget.effectiveBarMode.rawValue) bar" : widgetType.rawValue
         guard let effectiveAgg else {
             throw .invalidAggregation(
-                reason: "\(widgetType.rawValue) requires an additive aggregation (sum, count, or rate)"
+                reason: "\(subject) requires an additive aggregation (sum, count, or rate)"
             )
         }
         guard Self.additiveAggregations.contains(effectiveAgg) else {
             throw .invalidAggregation(
-                reason: "\(widgetType.rawValue) does not allow non-additive aggregation '\(effectiveAgg.rawValue)'"
+                reason: "\(subject) does not allow non-additive aggregation '\(effectiveAgg.rawValue)'"
             )
         }
         return [effectiveAgg]
@@ -328,9 +330,7 @@ extension DashboardQueryPlanner {
             namedQuery: input.namedQuery,
             context: context
         )
-        let rawGroupBy = input.widget.groupBy.isEmpty ? (input.namedQuery?.groupBy ?? []) : input.widget.groupBy
-        let resolvedGroupBy = try validateGroupBy(rawGroupBy)
-        let wireTop = try resolveMetricWireTop(for: input)
+        let (resolvedGroupBy, wireTop) = try resolveMetricGroupingAndTop(for: input)
 
         let primary = CanonicalMetricRequest(
             project: resolvedProject,
@@ -353,22 +353,32 @@ extension DashboardQueryPlanner {
         )
     }
 
-    private static func resolveMetricWireTop(
+    private static func resolveMetricGroupingAndTop(
         for input: MetricExecutionInput
-    ) throws(DashboardPlanningError) -> Int? {
-        guard input.widgetType == .pie else {
-            return try resolveTop(widgetTop: input.widget.top, namedQueryTop: input.namedQuery?.top)
-        }
-        if let namedQueryTop = input.namedQuery?.top, namedQueryTop > 0 {
-            let queryName = input.widget.query ?? ""
-            throw .invalidWidgetConfiguration(
-                reason:
-                    "pie widget references query '\(queryName)' which sets top; "
-                    + "omit top on the query and set top on the pie widget instead so shares use the complete total"
+    ) throws(DashboardPlanningError) -> (groupBy: [String], wireTop: Int?) {
+        let rawGroupBy = input.widget.groupBy.isEmpty ? (input.namedQuery?.groupBy ?? []) : input.widget.groupBy
+        let resolvedGroupBy = try validateGroupBy(rawGroupBy)
+        let isMultiSeriesBar = input.widgetType == .bar && input.widget.effectiveBarMode.isMultiSeries
+        if isMultiSeriesBar {
+            try validateMultiSeriesBarDimensions(
+                input.widget,
+                effectiveGroupBy: resolvedGroupBy,
+                isFormula: false
             )
         }
-        _ = try resolveTop(widgetTop: input.widget.top, namedQueryTop: input.namedQuery?.top)
-        // Pie charts always fetch all groups on the wire so client-side top-N + Other uses the complete total.
-        return nil
+        if input.widgetType == .pie {
+            if let namedQueryTop = input.namedQuery?.top, namedQueryTop > 0 {
+                let queryName = input.widget.query ?? ""
+                throw .invalidWidgetConfiguration(
+                    reason:
+                        "pie widget references query '\(queryName)' which sets top; "
+                        + "omit top on the query and set top on the pie widget instead so shares use the complete total"
+                )
+            }
+            _ = try resolveTop(widgetTop: input.widget.top, namedQueryTop: input.namedQuery?.top)
+            return (resolvedGroupBy, nil)
+        }
+        let resolvedTop = try resolveTop(widgetTop: input.widget.top, namedQueryTop: input.namedQuery?.top)
+        return (resolvedGroupBy, isMultiSeriesBar ? nil : resolvedTop)
     }
 }

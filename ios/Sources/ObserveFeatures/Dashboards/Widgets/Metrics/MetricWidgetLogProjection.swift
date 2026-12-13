@@ -34,6 +34,44 @@ extension MetricWidgetDataExtractor {
         return counts.map { (label: $0.key, count: $0.value) }
     }
 
+    /// Single `(category, series, count)` bucket returned by ``logCategorySeriesCounts(from:categoryBy:seriesBy:)``.
+    public struct LogCategorySeriesCount: Sendable, Equatable {
+        public let categoryKey: String
+        public let seriesKey: String
+        public let count: Double
+    }
+
+    /// Projects log records into deterministic `(category, series, count)` counts for multi-series
+    /// log-backed `bar` widgets.
+    public static func logCategorySeriesCounts(
+        from page: LogPage,
+        categoryBy: String,
+        seriesBy: String
+    ) -> [LogCategorySeriesCount] {
+        guard !page.logs.isEmpty else {
+            return []
+        }
+        struct Pair: Hashable {
+            let category: String
+            let series: String
+        }
+        var counts: [Pair: Double] = [:]
+        for record in page.logs {
+            let categoryValue = logDimensionValue(for: record, key: categoryBy)
+            let seriesValue = logDimensionValue(for: record, key: seriesBy)
+            counts[Pair(category: categoryValue, series: seriesValue), default: 0] += 1
+        }
+        return
+            counts
+            .map { LogCategorySeriesCount(categoryKey: $0.key.category, seriesKey: $0.key.series, count: $0.value) }
+            .sorted { lhs, rhs in
+                if lhs.categoryKey != rhs.categoryKey {
+                    return lhs.categoryKey < rhs.categoryKey
+                }
+                return lhs.seriesKey < rhs.seriesKey
+            }
+    }
+
     /// Buckets log records into sorted timestamp counts for log-backed sparklines/timeseries/stacked_area.
     public static func bucketedLogSeries(
         from page: LogPage,
@@ -60,24 +98,30 @@ extension MetricWidgetDataExtractor {
 
     private static func logGroupLabel(for record: LogRecord, groupBy: [String]) -> String {
         let values = groupBy.map { key -> String in
-            let raw: String
-            switch key {
-            case "service":
-                raw = record.service ?? "unknown"
-            case "level":
-                raw = record.level.rawValue
-            case "env", "environment":
-                raw = record.environment ?? "unknown"
-            case "release":
-                raw = record.release ?? "unknown"
-            case "server_id":
-                raw = record.serverID ?? "unknown"
-            default:
-                raw = stringValue(for: record.attributes[key]) ?? "unknown"
-            }
+            let raw = logDimensionValue(for: record, key: key)
             return groupBy.count == 1 ? raw : "\(key)=\(raw)"
         }
         return values.joined(separator: ", ")
+    }
+
+    private static func logDimensionValue(for record: LogRecord, key: String) -> String {
+        let raw: String
+        switch key {
+        case "service":
+            raw = record.service ?? "unknown"
+        case "level":
+            raw = record.level.rawValue
+        case "env", "environment":
+            raw = record.environment ?? "unknown"
+        case "release":
+            raw = record.release ?? "unknown"
+        case "server_id":
+            raw = record.serverID ?? "unknown"
+        default:
+            raw = stringValue(for: record.attributes[key]) ?? "unknown"
+        }
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? "unknown" : raw
     }
 
     private static func stringValue(for json: JSONValue?) -> String? {

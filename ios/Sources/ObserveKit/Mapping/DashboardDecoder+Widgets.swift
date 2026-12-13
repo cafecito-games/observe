@@ -4,55 +4,11 @@
 import Foundation
 
 extension DashboardDecoder {
-    private struct DecodedWidgetHeaderAndQuery {
-        let title: String?
-        let span: Int?
-        let project: String?
-        let range: String?
-        let query: String?
-        let formula: String?
-        let source: DashboardQuerySource?
-        let metric: String?
-        let whereFilters: [String: String]
-        let groupBy: [String]
-        let top: Int?
-    }
-
-    private struct DecodedWidgetVisualization {
-        let heatmapMode: DashboardHeatmapMode?
-        let aggregation: MetricAggregation?
-        let aggregationOrder: DashboardAggregationOrder?
-        let aggregations: [MetricAggregation]
-        let step: String?
-        let unit: String?
-        let stackMode: DashboardStackMode?
-        let compare: DashboardCompareMode?
-        let sparkline: Bool
-        let colourBy: DashboardColourThresholds?
-        let threshold: DashboardThresholdRule?
-        let of: Double?
-        let style: DashboardMeterStyle?
-        let pieStyle: DashboardPieStyle?
-        let showTotal: Bool
-        let pieLabels: DashboardPieLabels?
-    }
-
-    private struct DecodedWidgetFilters {
-        let ruleset: String?
-        let states: [AlertStatus]
-        let levels: [LogLevel]
-        let search: String?
-        let status: IssueStatus?
-        let level: EventLevel?
-        let orderBy: DashboardIssueOrderBy?
-        let service: String?
-        let operation: String?
-        let name: String?
-        let minimumDurationMilliseconds: Double?
-        let release: String?
-        let environment: String?
-        let limit: Int?
-        let markdown: String?
+    internal struct DecodedKnownWidgetFields {
+        let headerAndQuery: DecodedWidgetHeaderAndQuery
+        let visualization: DecodedWidgetVisualization
+        let filters: DecodedWidgetFilters
+        let unknownFields: [String: JSONValue]
     }
 
     internal static func decodeRows(
@@ -161,225 +117,70 @@ extension DashboardDecoder {
         position: DashboardWidgetPosition,
         path: String
     ) throws -> DashboardWidget {
-        let headerAndQuery = try decodeWidgetHeaderAndQuery(object, path: path)
-        let visualization = try decodeWidgetVisualization(object, path: path)
-        let filters = try decodeWidgetFilters(object, path: path)
-
-        return DashboardWidget(
-            position: position,
-            kind: .known(widgetType),
-            title: headerAndQuery.title,
-            span: headerAndQuery.span,
-            project: headerAndQuery.project,
-            range: headerAndQuery.range,
-            query: headerAndQuery.query,
-            formula: headerAndQuery.formula,
-            source: headerAndQuery.source,
-            metric: headerAndQuery.metric,
-            whereFilters: headerAndQuery.whereFilters,
-            groupBy: headerAndQuery.groupBy,
-            top: headerAndQuery.top,
-            heatmapMode: visualization.heatmapMode,
-            aggregation: visualization.aggregation,
-            aggregationOrder: visualization.aggregationOrder,
-            aggregations: visualization.aggregations,
-            step: visualization.step,
-            unit: visualization.unit,
-            stackMode: visualization.stackMode,
-            compare: visualization.compare,
-            sparkline: visualization.sparkline,
-            colourBy: visualization.colourBy,
-            threshold: visualization.threshold,
-            of: visualization.of,
-            style: visualization.style,
-            pieStyle: visualization.pieStyle,
-            showTotal: visualization.showTotal,
-            pieLabels: visualization.pieLabels,
-            ruleset: filters.ruleset,
-            states: filters.states,
-            levels: filters.levels,
-            search: filters.search,
-            status: filters.status,
-            level: filters.level,
-            orderBy: filters.orderBy,
-            service: filters.service,
-            operation: filters.operation,
-            name: filters.name,
-            minimumDurationMilliseconds: filters.minimumDurationMilliseconds,
-            release: filters.release,
-            environment: filters.environment,
-            limit: filters.limit,
-            markdown: filters.markdown,
+        let fields = DecodedKnownWidgetFields(
+            headerAndQuery: try decodeWidgetHeaderAndQuery(object, path: path),
+            visualization: try decodeWidgetVisualization(object, path: path),
+            filters: try decodeWidgetFilters(object, path: path),
             unknownFields: extractUnknownFields(from: object, knownKeys: widgetKnownKeys)
         )
+        return DashboardWidget(position: position, widgetType: widgetType, fields: fields)
     }
+}
 
-    private static func decodeWidgetHeaderAndQuery(
-        _ object: [String: JSONValue],
-        path: String
-    ) throws -> DecodedWidgetHeaderAndQuery {
-        let span = try optionalBoundedInt(
-            in: object,
-            key: "span",
-            range: 1...DashboardDocument.rowColumns,
-            path: joinPath(path, "span")
-        )
-        return DecodedWidgetHeaderAndQuery(
-            title: try optionalNonEmptyString(in: object, key: "title", path: joinPath(path, "title")),
-            span: span,
-            project: try optionalNonEmptyString(in: object, key: "project", path: joinPath(path, "project")),
-            range: try optionalNonEmptyString(in: object, key: "range", path: joinPath(path, "range")),
-            query: try optionalNonEmptyString(in: object, key: "query", path: joinPath(path, "query")),
-            formula: try optionalNonEmptyString(in: object, key: "formula", path: joinPath(path, "formula")),
-            source: try optionalEnum(in: object, key: "source", path: joinPath(path, "source")),
-            metric: try optionalNonEmptyString(in: object, key: "metric", path: joinPath(path, "metric")),
-            whereFilters: try optionalStringDictionary(
-                in: object,
-                key: "where",
-                requireNonEmptyKeys: false,
-                path: joinPath(path, "where")
-            ),
-            groupBy: try optionalStringArray(in: object, key: "group_by", path: joinPath(path, "group_by")),
-            top: try optionalNonNegativeInt(in: object, key: "top", path: joinPath(path, "top"))
-        )
-    }
-
-    private static func decodeWidgetVisualization(
-        _ object: [String: JSONValue],
-        path: String
-    ) throws -> DecodedWidgetVisualization {
-        let denominator = try optionalFiniteDouble(in: object, key: "of", path: joinPath(path, "of"))
-        if let denominator, denominator <= 0 {
-            throw decodingFailure(path: joinPath(path, "of"), reason: "must be a positive finite number")
-        }
-        return DecodedWidgetVisualization(
-            heatmapMode: try optionalStrictEnum(
-                in: object,
-                key: "heatmap_mode",
-                path: joinPath(path, "heatmap_mode")
-            ),
-            aggregation: try optionalEnum(in: object, key: "agg", path: joinPath(path, "agg")),
-            aggregationOrder: try optionalEnum(in: object, key: "agg_order", path: joinPath(path, "agg_order")),
-            aggregations: try optionalEnumArray(in: object, key: "aggs", path: joinPath(path, "aggs")),
-            step: try optionalNonEmptyString(in: object, key: "step", path: joinPath(path, "step")),
-            unit: try optionalNonEmptyString(in: object, key: "unit", path: joinPath(path, "unit")),
-            stackMode: try optionalStrictEnum(in: object, key: "stack_mode", path: joinPath(path, "stack_mode")),
-            compare: try optionalEnum(in: object, key: "compare", path: joinPath(path, "compare")),
-            sparkline: try optionalBool(
-                in: object,
-                key: "sparkline",
-                defaultValue: false,
-                path: joinPath(path, "sparkline")
-            ),
-            colourBy: try decodeColourThresholds(in: object, path: joinPath(path, "colour_by")),
-            threshold: try decodeThresholdRule(in: object, path: joinPath(path, "threshold")),
-            of: denominator,
-            style: try optionalStrictEnum(in: object, key: "style", path: joinPath(path, "style")),
-            pieStyle: try optionalStrictEnum(in: object, key: "pie_style", path: joinPath(path, "pie_style")),
-            showTotal: try optionalStrictBool(
-                in: object,
-                key: "show_total",
-                defaultValue: false,
-                path: joinPath(path, "show_total")
-            ),
-            pieLabels: try optionalStrictEnum(in: object, key: "pie_labels", path: joinPath(path, "pie_labels"))
-        )
-    }
-
-    private static func decodeWidgetFilters(
-        _ object: [String: JSONValue],
-        path: String
-    ) throws -> DecodedWidgetFilters {
-        let minDuration = try optionalFiniteDouble(in: object, key: "min_ms", path: joinPath(path, "min_ms"))
-        if let minDuration, minDuration < 0 {
-            throw decodingFailure(path: joinPath(path, "min_ms"), reason: "must be a non-negative finite number")
-        }
-        let issueLevel = try optionalEventLevel(in: object, key: "level", path: joinPath(path, "level"))
-        return DecodedWidgetFilters(
-            ruleset: try optionalNonEmptyString(in: object, key: "ruleset", path: joinPath(path, "ruleset")),
-            states: try optionalEnumArray(in: object, key: "states", path: joinPath(path, "states")),
-            levels: try optionalLogLevels(in: object, key: "levels", path: joinPath(path, "levels")),
-            search: try optionalNonEmptyString(in: object, key: "q", path: joinPath(path, "q")),
-            status: try optionalEnum(in: object, key: "status", path: joinPath(path, "status")),
-            level: issueLevel,
-            orderBy: try optionalEnum(in: object, key: "order_by", path: joinPath(path, "order_by")),
-            service: try optionalNonEmptyString(in: object, key: "service", path: joinPath(path, "service")),
-            operation: try optionalNonEmptyString(in: object, key: "op", path: joinPath(path, "op")),
-            name: try optionalNonEmptyString(in: object, key: "name", path: joinPath(path, "name")),
-            minimumDurationMilliseconds: minDuration,
-            release: try optionalNonEmptyString(in: object, key: "release", path: joinPath(path, "release")),
-            environment: try optionalNonEmptyString(in: object, key: "env", path: joinPath(path, "env")),
-            limit: try optionalNonNegativeInt(in: object, key: "limit", path: joinPath(path, "limit")),
-            markdown: try optionalVerbatimString(in: object, key: "markdown", path: joinPath(path, "markdown"))
-        )
-    }
-
-    private static func decodeColourThresholds(
-        in object: [String: JSONValue],
-        path: String
-    ) throws -> DashboardColourThresholds? {
-        guard let rawValue = object["colour_by"], rawValue != .null else {
-            return nil
-        }
-        guard case .object(let colourObject) = rawValue else {
-            throw decodingFailure(path: path, reason: "expected JSON object")
-        }
-        return DashboardColourThresholds(
-            warnAbove: try optionalFiniteDouble(
-                in: colourObject, key: "warn_above", path: joinPath(path, "warn_above")),
-            criticalAbove: try optionalFiniteDouble(
-                in: colourObject,
-                key: "critical_above",
-                path: joinPath(path, "critical_above")
-            ),
-            warnBelow: try optionalFiniteDouble(
-                in: colourObject, key: "warn_below", path: joinPath(path, "warn_below")),
-            criticalBelow: try optionalFiniteDouble(
-                in: colourObject,
-                key: "critical_below",
-                path: joinPath(path, "critical_below")
-            ),
-            unknownFields: extractUnknownFields(from: colourObject, knownKeys: colourThresholdsKnownKeys)
-        )
-    }
-
-    private static func decodeThresholdRule(
-        in object: [String: JSONValue],
-        path: String
-    ) throws -> DashboardThresholdRule? {
-        guard let rawValue = object["threshold"], rawValue != .null else {
-            return nil
-        }
-        guard case .object(let thresholdObject) = rawValue else {
-            throw decodingFailure(path: path, reason: "expected JSON object")
-        }
-        let op: DashboardThresholdOperator = try requireEnum(
-            in: thresholdObject,
-            key: "op",
-            path: joinPath(path, "op")
-        )
-        let value = try requireFiniteDouble(in: thresholdObject, key: "value", path: joinPath(path, "value"))
-        let label = try optionalNonEmptyString(in: thresholdObject, key: "label", path: joinPath(path, "label"))
-        return DashboardThresholdRule(
-            op: op,
-            value: value,
-            label: label,
-            unknownFields: extractUnknownFields(from: thresholdObject, knownKeys: thresholdRuleKnownKeys)
-        )
-    }
-
-    private static func optionalStrictBool(
-        in object: [String: JSONValue],
-        key: String,
-        defaultValue: Bool,
-        path: String
-    ) throws -> Bool {
-        guard let rawValue = object[key] else {
-            return defaultValue
-        }
-        guard case .bool(let boolValue) = rawValue else {
-            throw decodingFailure(path: path, reason: "expected boolean")
-        }
-        return boolValue
+extension DashboardWidget {
+    internal init(
+        position: DashboardWidgetPosition,
+        widgetType: DashboardWidgetType,
+        fields: DashboardDecoder.DecodedKnownWidgetFields
+    ) {
+        self.position = position
+        self.kind = .known(widgetType)
+        self.title = fields.headerAndQuery.title
+        self.span = fields.headerAndQuery.span
+        self.project = fields.headerAndQuery.project
+        self.range = fields.headerAndQuery.range
+        self.query = fields.headerAndQuery.query
+        self.formula = fields.headerAndQuery.formula
+        self.source = fields.headerAndQuery.source
+        self.metric = fields.headerAndQuery.metric
+        self.whereFilters = fields.headerAndQuery.whereFilters
+        self.groupBy = fields.headerAndQuery.groupBy
+        self.top = fields.headerAndQuery.top
+        self.heatmapMode = fields.visualization.heatmapMode
+        self.aggregation = fields.visualization.aggregation
+        self.aggregationOrder = fields.visualization.aggregationOrder
+        self.aggregations = fields.visualization.aggregations
+        self.step = fields.visualization.step
+        self.unit = fields.visualization.unit
+        self.stackMode = fields.visualization.stackMode
+        self.compare = fields.visualization.compare
+        self.sparkline = fields.visualization.sparkline
+        self.colourBy = fields.visualization.colourBy
+        self.threshold = fields.visualization.threshold
+        self.of = fields.visualization.of
+        self.style = fields.visualization.style
+        self.pieStyle = fields.visualization.pieStyle
+        self.showTotal = fields.visualization.showTotal
+        self.pieLabels = fields.visualization.pieLabels
+        self.orientation = fields.visualization.orientation
+        self.barMode = fields.visualization.barMode
+        self.categoryBy = fields.visualization.categoryBy
+        self.seriesBy = fields.visualization.seriesBy
+        self.ruleset = fields.filters.ruleset
+        self.states = fields.filters.states
+        self.levels = fields.filters.levels
+        self.search = fields.filters.search
+        self.status = fields.filters.status
+        self.level = fields.filters.level
+        self.orderBy = fields.filters.orderBy
+        self.service = fields.filters.service
+        self.operation = fields.filters.operation
+        self.name = fields.filters.name
+        self.minimumDurationMilliseconds = fields.filters.minimumDurationMilliseconds
+        self.release = fields.filters.release
+        self.environment = fields.filters.environment
+        self.limit = fields.filters.limit
+        self.markdown = fields.filters.markdown
+        self.unknownFields = fields.unknownFields
     }
 }

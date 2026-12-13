@@ -292,6 +292,118 @@ func (l *PieLabels) UnmarshalText(text []byte) error {
 	return nil
 }
 
+// BarOrientation selects the bar axis direction for bar widgets.
+type BarOrientation string
+
+const (
+	// BarOrientationHorizontal draws horizontal bars (default when omitted).
+	BarOrientationHorizontal BarOrientation = "horizontal"
+	// BarOrientationVertical draws vertical column bars.
+	BarOrientationVertical BarOrientation = "vertical"
+	// DefaultBarOrientation is assumed when a bar widget omits orientation.
+	DefaultBarOrientation = BarOrientationHorizontal
+)
+
+// IsValidBarOrientation reports whether orientation is a supported bar orientation.
+func IsValidBarOrientation(orientation BarOrientation) bool {
+	return orientation == BarOrientationHorizontal || orientation == BarOrientationVertical
+}
+
+// UnmarshalText decodes a bar orientation from text and YAML scalars, rejecting an
+// explicitly present empty string while letting non-empty values flow to Validate.
+func (o *BarOrientation) UnmarshalText(text []byte) error {
+	if len(text) == 0 {
+		return fmt.Errorf("unsupported orientation %q (must be %q or %q)", "", BarOrientationHorizontal, BarOrientationVertical)
+	}
+	*o = BarOrientation(text)
+	return nil
+}
+
+// UnmarshalJSON decodes a bar orientation from a JSON string, rejecting null and
+// explicitly present empty strings while letting non-empty values flow to Validate.
+func (o *BarOrientation) UnmarshalJSON(data []byte) error {
+	if bytes.Equal(bytes.TrimSpace(data), []byte("null")) {
+		return fmt.Errorf("unsupported orientation null (must be %q or %q)", BarOrientationHorizontal, BarOrientationVertical)
+	}
+	var raw string
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	return o.UnmarshalText([]byte(raw))
+}
+
+// BarMode selects how a bar widget arranges series across categories.
+type BarMode string
+
+const (
+	// BarModeRanked renders single-series ranked bars (default when omitted).
+	BarModeRanked BarMode = "ranked"
+	// BarModeGrouped renders side-by-side bars per category for each series.
+	BarModeGrouped BarMode = "grouped"
+	// BarModeStacked renders additive stacked bars totaling series values per category.
+	BarModeStacked BarMode = "stacked"
+	// BarModeStackedPercent renders 100% normalized stacked bars showing additive shares per category.
+	BarModeStackedPercent BarMode = "stacked_percent"
+	// DefaultBarMode is assumed when a bar widget omits bar_mode.
+	DefaultBarMode = BarModeRanked
+)
+
+// IsValidBarMode reports whether mode is a supported bar layout mode.
+func IsValidBarMode(mode BarMode) bool {
+	switch mode {
+	case BarModeRanked, BarModeGrouped, BarModeStacked, BarModeStackedPercent:
+		return true
+	default:
+		return false
+	}
+}
+
+// IsMultiSeries reports whether mode compares multiple series per category.
+func (m BarMode) IsMultiSeries() bool {
+	return m == BarModeGrouped || m == BarModeStacked || m == BarModeStackedPercent
+}
+
+// IsStacked reports whether mode stacks series values additively.
+func (m BarMode) IsStacked() bool {
+	return m == BarModeStacked || m == BarModeStackedPercent
+}
+
+// UnmarshalText decodes a bar layout mode from text and YAML scalars, rejecting an
+// explicitly present empty string while letting non-empty values flow to Validate.
+func (m *BarMode) UnmarshalText(text []byte) error {
+	if len(text) == 0 {
+		return fmt.Errorf(
+			"unsupported bar_mode %q (must be %q, %q, %q, or %q)",
+			"",
+			BarModeRanked,
+			BarModeGrouped,
+			BarModeStacked,
+			BarModeStackedPercent,
+		)
+	}
+	*m = BarMode(text)
+	return nil
+}
+
+// UnmarshalJSON decodes a bar layout mode from a JSON string, rejecting null and
+// explicitly present empty strings while letting non-empty values flow to Validate.
+func (m *BarMode) UnmarshalJSON(data []byte) error {
+	if bytes.Equal(bytes.TrimSpace(data), []byte("null")) {
+		return fmt.Errorf(
+			"unsupported bar_mode null (must be %q, %q, %q, or %q)",
+			BarModeRanked,
+			BarModeGrouped,
+			BarModeStacked,
+			BarModeStackedPercent,
+		)
+	}
+	var raw string
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	return m.UnmarshalText([]byte(raw))
+}
+
 // VariableSource enumerates dynamic discovery sources for template variables.
 type VariableSource string
 
@@ -504,21 +616,25 @@ type Widget struct {
 
 	HeatmapMode string `yaml:"heatmap_mode,omitempty" json:"heatmap_mode,omitempty" enum:"group,distribution" doc:"Heatmap rows show groups by default, or shared value intervals in distribution mode. Distribution requires a step divisible by 10s."`
 
-	Agg       string            `yaml:"agg,omitempty" json:"agg,omitempty" enum:"avg,sum,min,max,last,count,rate,p50,p90,p95,p99" doc:"Metric aggregation function."`
-	AggOrder  AggOrder          `yaml:"agg_order,omitempty" json:"agg_order,omitempty" enum:"before,after" doc:"For a stat or meter widget with a formula, whether agg runs on each operand before the formula (default) or on the formula result after it."`
-	Aggs      []string          `yaml:"aggs,omitempty" json:"aggs,omitempty" doc:"Multiple quantile aggregations for quantile_band widgets (defaults to p50, p90, p99)."`
-	Step      string            `yaml:"step,omitempty" json:"step,omitempty" example:"1m" doc:"Bucket aggregation step as a positive duration string."`
-	Unit      string            `yaml:"unit,omitempty" json:"unit,omitempty" doc:"Display unit label (e.g. ms, %, req/s)."`
-	StackMode StackMode         `yaml:"stack_mode,omitempty" json:"stack_mode,omitempty" enum:"absolute,percent" doc:"Stacking mode for stacked_area widgets: absolute (default) or percent (100% normalized shares)."`
-	Compare   CompareMode       `yaml:"compare,omitempty" json:"compare,omitempty" enum:"previous_window" doc:"Delta comparison mode for stat widgets."`
-	Sparkline bool              `yaml:"sparkline,omitempty" json:"sparkline,omitempty" doc:"Whether to render a trend sparkline inside a stat widget."`
-	ColourBy  *ColourThresholds `yaml:"colour_by,omitempty" json:"colour_by,omitempty" doc:"Threshold colouring rules for stat, meter, and bar widgets."`
-	Threshold *ThresholdRule    `yaml:"threshold,omitempty" json:"threshold,omitempty" doc:"Optional horizontal reference threshold line on charts."`
-	Of        *float64          `yaml:"of,omitempty" json:"of,omitempty" doc:"Budget or target denominator for meter widgets (must be positive)."`
-	Style     MeterStyle        `yaml:"style,omitempty" json:"style,omitempty" enum:"linear,radial" doc:"Visual presentation style for meter widgets (linear by default, or radial)."`
-	PieStyle  PieStyle          `yaml:"pie_style,omitempty" json:"pie_style,omitempty" enum:"pie,donut" doc:"Pie chart variant: solid pie (default) or hollow donut ring."`
-	ShowTotal bool              `yaml:"show_total,omitempty" json:"show_total,omitempty" doc:"Whether a donut pie widget displays the window total in the center cutout (requires pie_style: donut; defaults to false)."`
-	PieLabels PieLabels         `yaml:"pie_labels,omitempty" json:"pie_labels,omitempty" enum:"percent,value,both,none" doc:"Slice label display mode for pie widgets (percent by default, value, both, or none)."`
+	Agg         string            `yaml:"agg,omitempty" json:"agg,omitempty" enum:"avg,sum,min,max,last,count,rate,p50,p90,p95,p99" doc:"Metric aggregation function."`
+	AggOrder    AggOrder          `yaml:"agg_order,omitempty" json:"agg_order,omitempty" enum:"before,after" doc:"For a stat or meter widget with a formula, whether agg runs on each operand before the formula (default) or on the formula result after it."`
+	Aggs        []string          `yaml:"aggs,omitempty" json:"aggs,omitempty" doc:"Multiple quantile aggregations for quantile_band widgets (defaults to p50, p90, p99)."`
+	Step        string            `yaml:"step,omitempty" json:"step,omitempty" example:"1m" doc:"Bucket aggregation step as a positive duration string."`
+	Unit        string            `yaml:"unit,omitempty" json:"unit,omitempty" doc:"Display unit label (e.g. ms, %, req/s)."`
+	StackMode   StackMode         `yaml:"stack_mode,omitempty" json:"stack_mode,omitempty" enum:"absolute,percent" doc:"Stacking mode for stacked_area widgets: absolute (default) or percent (100% normalized shares)."`
+	Compare     CompareMode       `yaml:"compare,omitempty" json:"compare,omitempty" enum:"previous_window" doc:"Delta comparison mode for stat widgets."`
+	Sparkline   bool              `yaml:"sparkline,omitempty" json:"sparkline,omitempty" doc:"Whether to render a trend sparkline inside a stat widget."`
+	ColourBy    *ColourThresholds `yaml:"colour_by,omitempty" json:"colour_by,omitempty" doc:"Threshold colouring rules for stat, meter, and bar widgets."`
+	Threshold   *ThresholdRule    `yaml:"threshold,omitempty" json:"threshold,omitempty" doc:"Optional horizontal reference threshold line on charts."`
+	Of          *float64          `yaml:"of,omitempty" json:"of,omitempty" doc:"Budget or target denominator for meter widgets (must be positive)."`
+	Style       MeterStyle        `yaml:"style,omitempty" json:"style,omitempty" enum:"linear,radial" doc:"Visual presentation style for meter widgets (linear by default, or radial)."`
+	Orientation BarOrientation    `yaml:"orientation,omitempty" json:"orientation,omitempty" enum:"horizontal,vertical" doc:"Bar direction for bar widgets: horizontal (default) or vertical."`
+	BarMode     BarMode           `yaml:"bar_mode,omitempty" json:"bar_mode,omitempty" enum:"ranked,grouped,stacked,stacked_percent" doc:"Layout mode for bar widgets: ranked (default), grouped, stacked, or stacked_percent."`
+	CategoryBy  string            `yaml:"category_by,omitempty" json:"category_by,omitempty" doc:"Dimension key defining categories along the category axis for grouped, stacked, or stacked_percent bar widgets."`
+	SeriesBy    string            `yaml:"series_by,omitempty" json:"series_by,omitempty" doc:"Dimension key defining series (legend entries and grouped bars or stack segments) for grouped, stacked, or stacked_percent bar widgets."`
+	PieStyle    PieStyle          `yaml:"pie_style,omitempty" json:"pie_style,omitempty" enum:"pie,donut" doc:"Pie chart variant: solid pie (default) or hollow donut ring."`
+	ShowTotal   bool              `yaml:"show_total,omitempty" json:"show_total,omitempty" doc:"Whether a donut pie widget displays the window total in the center cutout (requires pie_style: donut; defaults to false)."`
+	PieLabels   PieLabels         `yaml:"pie_labels,omitempty" json:"pie_labels,omitempty" enum:"percent,value,both,none" doc:"Slice label display mode for pie widgets (percent by default, value, both, or none)."`
 
 	RuleSet string   `yaml:"ruleset,omitempty" json:"ruleset,omitempty" doc:"Optional alert rule set filter for alert_status and alert_list widgets."`
 	States  []string `yaml:"states,omitempty" json:"states,omitempty" doc:"Alert states to include in alert_list widgets (firing, pending, ok)."`
@@ -643,6 +759,24 @@ func (w Widget) EffectivePieLabels() PieLabels {
 		return DefaultPieLabels
 	}
 	return w.PieLabels
+}
+
+// EffectiveBarOrientation returns the widget's bar orientation,
+// defaulting to DefaultBarOrientation when omitted.
+func (w Widget) EffectiveBarOrientation() BarOrientation {
+	if w.Orientation == "" {
+		return DefaultBarOrientation
+	}
+	return w.Orientation
+}
+
+// EffectiveBarMode returns the widget's bar layout mode,
+// defaulting to DefaultBarMode when omitted.
+func (w Widget) EffectiveBarMode() BarMode {
+	if w.BarMode == "" {
+		return DefaultBarMode
+	}
+	return w.BarMode
 }
 
 // EffectiveRange returns the parsed dashboard range duration, defaulting to DefaultRange when omitted.

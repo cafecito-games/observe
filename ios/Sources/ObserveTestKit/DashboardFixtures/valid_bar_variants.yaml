@@ -1,0 +1,56 @@
+version: 1
+dashboard: bar-variants
+title: Bar Chart Variants
+project: api
+range: 1h
+refresh: 30s
+sections:
+  - id: categorical
+    title: Categorical Comparisons
+    rows:
+      - height: medium
+        widgets:
+          - type: bar
+            title: Latency by service
+            metric: http.latency
+            group_by: [service]
+            agg: p99
+            orientation: vertical
+            bar_mode: ranked
+            top: 6
+            unit: ms
+            colour_by:
+              warn_above: 200
+              critical_above: 500
+          - type: bar
+            title: p99 latency by service and region
+            metric: http.latency
+            group_by: [service, region]
+            agg: p99
+            orientation: vertical
+            bar_mode: grouped
+            category_by: service
+            series_by: region
+            top: 6
+            unit: ms
+      - height: medium
+        widgets:
+          - type: bar
+            title: Request volume by status class
+            metric: http.requests
+            group_by: [service, status_class]
+            agg: sum
+            orientation: vertical
+            bar_mode: stacked
+            category_by: service
+            series_by: status_class
+            unit: req
+          - type: bar
+            title: Status share by service
+            metric: http.requests
+            group_by: [service, status_class]
+            agg: sum
+            orientation: horizontal
+            bar_mode: stacked_percent
+            category_by: service
+            series_by: status_class

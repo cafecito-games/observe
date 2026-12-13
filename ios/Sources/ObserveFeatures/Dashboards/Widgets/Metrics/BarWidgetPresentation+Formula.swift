@@ -8,10 +8,20 @@ import ObserveUI
 extension BarWidgetPresentationBuilder {
     internal static func buildFromFormula(
         widget: DashboardWidget,
+        document: DashboardDocument,
         config: MetricWidgetResolvedConfig,
         formulaData: DashboardFormulaWidgetData,
         locale: Locale
     ) -> MetricWidgetOutcome<BarWidgetPresentation> {
+        if config.barMode.isMultiSeries {
+            return buildMultiSeriesFromFormula(
+                widget: widget,
+                document: document,
+                config: config,
+                formulaData: formulaData,
+                locale: locale
+            )
+        }
         guard !MetricWidgetFormulaAdapter.isResultEmpty(formulaData.primary) else {
             return .empty(title: "No bar data", subtitle: "No matching samples in this time range.")
         }
@@ -28,28 +38,20 @@ extension BarWidgetPresentationBuilder {
         let ranked = rankCandidates(extracted.candidates)
         let formatterUnit = config.formulaFormatterUnit(aggregation: config.aggregation)
         let chartUnit = config.formulaChartUnit(aggregation: config.aggregation)
-        let built = buildBarItems(ranked: ranked, config: config, unit: formatterUnit, locale: locale)
-        let title = DashboardWidgetDisplayTitle.resolve(for: widget)
-        let summary = ObserveHorizontalBarAccessibilityModel(
-            title: title,
-            items: built.items,
-            unit: chartUnit,
-            locale: locale
-        ).makeSummary()
-
-        return .loaded(
-            BarWidgetPresentation(
-                items: built.items,
-                unit: chartUnit,
+        return makeRankedPresentation(
+            RankedPresentationInput(
+                widget: widget,
+                config: config,
+                ranked: ranked,
+                formatterUnit: formatterUnit,
+                chartUnit: chartUnit,
                 aggregation: config.aggregation,
-                totalSeriesCount: ranked.count,
-                severity: config.colourBy == nil ? .neutral : built.highestSeverity,
                 subtitle: MetricWidgetDataExtractor.metadataSubtitle(
                     aggregation: config.aggregation,
                     groupBy: config.groupBy,
                     top: config.top
                 ),
-                accessibilitySummary: summary
+                locale: locale
             )
         )
     }

@@ -224,7 +224,10 @@ extension DashboardWidgetDescriptorMatrixTests {
             type: .stat, requiresDataSource: true, supportsFormula: true, supportsInlineLogs: true,
             supportsAggOrder: true, expectedAggregationPolicy: .anyCanonical, expectedNamedQueryFilter: .any,
             mustAllowInDefaultMode: [.title, .span, .project, .range, .query, .unit, .compare, .sparkline, .colourBy],
-            mustForbidEverywhere: [.of, .style, .aggregations, .threshold, .markdown, .ruleset, .states, .status]
+            mustForbidEverywhere: [
+                .of, .style, .orientation, .barMode, .categoryBy, .seriesBy,
+                .aggregations, .threshold, .markdown, .ruleset, .states, .status,
+            ]
         ),
         MatrixExpectation(
             type: .meter, requiresDataSource: true, supportsFormula: true, supportsInlineLogs: true,
@@ -256,7 +259,9 @@ extension DashboardWidgetDescriptorMatrixTests {
         MatrixExpectation(
             type: .bar, requiresDataSource: true, supportsFormula: true, supportsInlineLogs: true,
             supportsAggOrder: false, expectedAggregationPolicy: .anyCanonical, expectedNamedQueryFilter: .any,
-            mustAllowInDefaultMode: [.title, .span, .query, .unit, .colourBy],
+            mustAllowInDefaultMode: [
+                .title, .span, .query, .unit, .colourBy, .orientation, .barMode, .categoryBy, .seriesBy,
+            ],
             mustForbidEverywhere: [
                 .of, .style, .aggregationOrder, .aggregations, .stackMode, .threshold,
                 .pieStyle, .showTotal, .pieLabels, .markdown,
@@ -269,7 +274,8 @@ extension DashboardWidgetDescriptorMatrixTests {
                 .title, .span, .query, .aggregation, .unit, .pieStyle, .showTotal, .pieLabels,
             ],
             mustForbidEverywhere: [
-                .of, .style, .aggregationOrder, .aggregations, .stackMode, .compare, .sparkline,
+                .of, .style, .orientation, .barMode, .categoryBy, .seriesBy,
+                .aggregationOrder, .aggregations, .stackMode, .compare, .sparkline,
                 .colourBy, .threshold, .markdown,
             ]
         ),

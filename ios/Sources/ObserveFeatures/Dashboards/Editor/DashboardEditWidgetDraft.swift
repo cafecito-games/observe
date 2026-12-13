@@ -68,6 +68,10 @@ public struct DashboardWidgetDraft: Sendable, Hashable, Identifiable {
     public internal(set) var pieStyle: DashboardPieStyle?
     public internal(set) var showTotal: Bool
     public internal(set) var pieLabels: DashboardPieLabels?
+    public internal(set) var orientation: DashboardBarOrientation?
+    public internal(set) var barMode: DashboardBarMode?
+    public internal(set) var categoryBy: String?
+    public internal(set) var seriesBy: String?
 
     public internal(set) var ruleset: String?
     public internal(set) var states: [AlertStatus]
@@ -87,121 +91,6 @@ public struct DashboardWidgetDraft: Sendable, Hashable, Identifiable {
 
     public internal(set) var markdown: String?
     public internal(set) var rawObject: [String: JSONValue]
-
-    public var rawType: String { kind.rawType }
-    public var isConfigurable: Bool { kind.isConfigurable }
-    public var isUnsupported: Bool { !kind.isConfigurable }
-
-    public var effectiveAggregationOrder: DashboardAggregationOrder {
-        aggregationOrder ?? .before
-    }
-
-    public var effectiveMeterStyle: DashboardMeterStyle {
-        style ?? .linear
-    }
-
-    public var effectiveStackMode: DashboardStackMode {
-        stackMode ?? .absolute
-    }
-
-    public var effectivePieStyle: DashboardPieStyle {
-        pieStyle ?? .pie
-    }
-
-    public var effectivePieLabels: DashboardPieLabels {
-        pieLabels ?? .percent
-    }
-
-    public var effectiveHeatmapMode: DashboardHeatmapMode {
-        heatmapMode ?? .group
-    }
-
-    public var unknownFields: [String: JSONValue] {
-        switch kind {
-        case .known:
-            return DashboardEditKnownKeys.extractUnknown(
-                from: rawObject,
-                knownKeys: DashboardEditKnownKeys.widget
-            )
-        case .unsupported:
-            return DashboardEditKnownKeys.extractUnknown(
-                from: rawObject,
-                knownKeys: DashboardEditKnownKeys.unsupportedWidgetHeader
-            )
-        }
-    }
-
-    public static func makeKnown(
-        id: UUID = UUID(),
-        type: DashboardWidgetType,
-        title: String? = nil,
-        span: Int? = nil,
-        markdown: String? = nil
-    ) -> DashboardWidgetDraft {
-        var object: [String: JSONValue] = ["type": .string(type.rawValue)]
-        let normalizedTitle = DashboardEditValidation.normalizeOptionalString(title)
-        if let normalizedTitle { object["title"] = .string(normalizedTitle) }
-        if let span { object["span"] = .integer(Int64(span)) }
-        if let markdown, !markdown.isEmpty { object["markdown"] = .string(markdown) }
-        return DashboardWidgetDraft(
-            id: id,
-            kind: .known(type),
-            title: normalizedTitle,
-            span: span,
-            markdown: markdown,
-            rawObject: object
-        )
-    }
-
-    public func duplicateWithFreshIdentity(newID: UUID = UUID()) -> DashboardWidgetDraft {
-        DashboardWidgetDraft(
-            id: newID,
-            kind: kind,
-            title: title,
-            span: span,
-            project: project,
-            range: range,
-            query: query,
-            formula: formula,
-            source: source,
-            metric: metric,
-            whereFilters: whereFilters,
-            groupBy: groupBy,
-            top: top,
-            heatmapMode: heatmapMode,
-            aggregation: aggregation,
-            aggregationOrder: aggregationOrder,
-            aggregations: aggregations,
-            step: step,
-            unit: unit,
-            stackMode: stackMode,
-            compare: compare,
-            sparkline: sparkline,
-            colourBy: colourBy,
-            threshold: threshold,
-            of: of,
-            style: style,
-            pieStyle: pieStyle,
-            showTotal: showTotal,
-            pieLabels: pieLabels,
-            ruleset: ruleset,
-            states: states,
-            levels: levels,
-            search: search,
-            status: status,
-            level: level,
-            orderBy: orderBy,
-            service: service,
-            operation: operation,
-            name: name,
-            minimumDurationMilliseconds: minimumDurationMilliseconds,
-            release: release,
-            environment: environment,
-            limit: limit,
-            markdown: markdown,
-            rawObject: rawObject
-        )
-    }
 
     public init(
         id: UUID = UUID(),
@@ -233,6 +122,10 @@ public struct DashboardWidgetDraft: Sendable, Hashable, Identifiable {
         pieStyle: DashboardPieStyle? = nil,
         showTotal: Bool = false,
         pieLabels: DashboardPieLabels? = nil,
+        orientation: DashboardBarOrientation? = nil,
+        barMode: DashboardBarMode? = nil,
+        categoryBy: String? = nil,
+        seriesBy: String? = nil,
         ruleset: String? = nil,
         states: [AlertStatus] = [],
         levels: [LogLevel] = [],
@@ -279,6 +172,10 @@ public struct DashboardWidgetDraft: Sendable, Hashable, Identifiable {
         self.pieStyle = pieStyle
         self.showTotal = showTotal
         self.pieLabels = pieLabels
+        self.orientation = orientation
+        self.barMode = barMode
+        self.categoryBy = categoryBy
+        self.seriesBy = seriesBy
         self.ruleset = ruleset
         self.states = states
         self.levels = levels
@@ -295,5 +192,139 @@ public struct DashboardWidgetDraft: Sendable, Hashable, Identifiable {
         self.limit = limit
         self.markdown = markdown
         self.rawObject = rawObject
+    }
+}
+
+extension DashboardWidgetDraft {
+    public var rawType: String { kind.rawType }
+    public var isConfigurable: Bool { kind.isConfigurable }
+    public var isUnsupported: Bool { !kind.isConfigurable }
+
+    public var effectiveAggregationOrder: DashboardAggregationOrder {
+        aggregationOrder ?? .before
+    }
+
+    public var effectiveMeterStyle: DashboardMeterStyle {
+        style ?? .linear
+    }
+
+    public var effectiveStackMode: DashboardStackMode {
+        stackMode ?? .absolute
+    }
+
+    public var effectivePieStyle: DashboardPieStyle {
+        pieStyle ?? .pie
+    }
+
+    public var effectivePieLabels: DashboardPieLabels {
+        pieLabels ?? .percent
+    }
+
+    public var effectiveHeatmapMode: DashboardHeatmapMode {
+        heatmapMode ?? .group
+    }
+
+    public var effectiveBarOrientation: DashboardBarOrientation {
+        orientation ?? .horizontal
+    }
+
+    public var effectiveBarMode: DashboardBarMode {
+        barMode ?? .ranked
+    }
+
+    public var unknownFields: [String: JSONValue] {
+        switch kind {
+        case .known:
+            return DashboardEditKnownKeys.extractUnknown(
+                from: rawObject,
+                knownKeys: DashboardEditKnownKeys.widget
+            )
+        case .unsupported:
+            return DashboardEditKnownKeys.extractUnknown(
+                from: rawObject,
+                knownKeys: DashboardEditKnownKeys.unsupportedWidgetHeader
+            )
+        }
+    }
+
+    public static func makeKnown(
+        id: UUID = UUID(),
+        type: DashboardWidgetType,
+        title: String? = nil,
+        span: Int? = nil,
+        markdown: String? = nil
+    ) -> DashboardWidgetDraft {
+        var object: [String: JSONValue] = ["type": .string(type.rawValue)]
+        let normalizedTitle = DashboardEditValidation.normalizeOptionalString(title)
+        if let normalizedTitle { object["title"] = .string(normalizedTitle) }
+        if let span { object["span"] = .integer(Int64(span)) }
+        if let markdown, !markdown.isEmpty { object["markdown"] = .string(markdown) }
+        return DashboardWidgetDraft(
+            id: id,
+            kind: .known(type),
+            title: normalizedTitle,
+            span: span,
+            markdown: markdown,
+            rawObject: object
+        )
+    }
+
+    public func duplicateWithFreshIdentity(newID: UUID = UUID()) -> DashboardWidgetDraft {
+        var copy = DashboardWidgetDraft(id: newID, kind: kind, rawObject: rawObject)
+        copy.copyQueryAndVisualizationFields(from: self)
+        copy.copyFilterFields(from: self)
+        return copy
+    }
+
+    private mutating func copyQueryAndVisualizationFields(from source: DashboardWidgetDraft) {
+        title = source.title
+        span = source.span
+        project = source.project
+        range = source.range
+        query = source.query
+        formula = source.formula
+        self.source = source.source
+        metric = source.metric
+        whereFilters = source.whereFilters
+        groupBy = source.groupBy
+        top = source.top
+        heatmapMode = source.heatmapMode
+        aggregation = source.aggregation
+        aggregationOrder = source.aggregationOrder
+        aggregations = source.aggregations
+        step = source.step
+        unit = source.unit
+        stackMode = source.stackMode
+        compare = source.compare
+        sparkline = source.sparkline
+        colourBy = source.colourBy
+        threshold = source.threshold
+        of = source.of
+        style = source.style
+        pieStyle = source.pieStyle
+        showTotal = source.showTotal
+        pieLabels = source.pieLabels
+        orientation = source.orientation
+        barMode = source.barMode
+        categoryBy = source.categoryBy
+        seriesBy = source.seriesBy
+    }
+
+    private mutating func copyFilterFields(from source: DashboardWidgetDraft) {
+        ruleset = source.ruleset
+        states = source.states
+        levels = source.levels
+        search = source.search
+        status = source.status
+        level = source.level
+        orderBy = source.orderBy
+        service = source.service
+        operation = source.operation
+        name = source.name
+        minimumDurationMilliseconds = source.minimumDurationMilliseconds
+        release = source.release
+        environment = source.environment
+        limit = source.limit
+        markdown = source.markdown
     }
 }

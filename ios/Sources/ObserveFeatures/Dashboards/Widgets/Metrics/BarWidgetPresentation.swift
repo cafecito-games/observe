@@ -7,19 +7,26 @@ import ObserveUI
 
 /// Pure, snapshot-testable presentation model for a loaded `bar` dashboard widget.
 public struct BarWidgetPresentation: Sendable, Equatable {
+    public let orientation: ObserveBarOrientation
+    public let mode: ObserveBarLayoutMode
     public let items: [ObserveHorizontalBarItem]
+    public let categories: [ObserveBarCategory]
+    public let series: [ObserveBarSeriesEntry]
+    public let categoryKey: String?
+    public let seriesKey: String?
     public let unit: ObserveChartUnit
     public let aggregation: MetricAggregation
     public let totalSeriesCount: Int
+    public let totalCategoryCount: Int
     public let severity: ObserveSeverity
     public let subtitle: String
     public let accessibilitySummary: String
 }
 
-/// Pure presentation builder for ranked horizontal `bar` dashboard widgets.
+/// Pure presentation builder for ranked, grouped, stacked, and 100% stacked `bar` dashboard widgets.
 ///
-/// Ranks bars by descending effective summary value with deterministic tie-breaking by
-/// `(displayLabel, canonicalID)`, applies `colour_by` severity thresholds, and respects `top`.
+/// Supports both horizontal and vertical orientations, deterministic legend and category ordering,
+/// additive & non-negative validation for stacks, zero-total percentage handling, and `top` slicing.
 public enum BarWidgetPresentationBuilder: Sendable {
     internal struct Candidate {
         let id: String
@@ -60,7 +67,13 @@ public enum BarWidgetPresentationBuilder: Sendable {
         case .metric(let primary, _):
             return buildFromMetric(widget: widget, config: config, primary: primary, locale: locale)
         case .formula(let formulaData):
-            return buildFromFormula(widget: widget, config: config, formulaData: formulaData, locale: locale)
+            return buildFromFormula(
+                widget: widget,
+                document: document,
+                config: config,
+                formulaData: formulaData,
+                locale: locale
+            )
         case .log(let primary, _, _):
             return buildFromLogs(widget: widget, config: config, primary: primary, locale: locale)
         default:
@@ -77,6 +90,14 @@ public enum BarWidgetPresentationBuilder: Sendable {
         primary: MetricQueryResult,
         locale: Locale
     ) -> MetricWidgetOutcome<BarWidgetPresentation> {
+        if config.barMode.isMultiSeries {
+            return buildMultiSeriesFromMetric(
+                widget: widget,
+                config: config,
+                primary: primary,
+                locale: locale
+            )
+        }
         guard !MetricWidgetDataExtractor.isResultEmpty(primary) else {
             return .empty(title: "No bar data", subtitle: "No matching samples in this time range.")
         }
@@ -93,30 +114,33 @@ public enum BarWidgetPresentationBuilder: Sendable {
         let ranked = rankCandidates(extracted.candidates)
         let formatterUnit = config.formatterUnit(from: primary, aggregation: config.aggregation)
         let chartUnit = config.chartUnit(from: primary, aggregations: [config.aggregation])
-        let built = buildBarItems(ranked: ranked, config: config, unit: formatterUnit, locale: locale)
-        let title = DashboardWidgetDisplayTitle.resolve(for: widget)
-        let summary = ObserveHorizontalBarAccessibilityModel(
-            title: title,
-            items: built.items,
-            unit: chartUnit,
-            locale: locale
-        ).makeSummary()
-
-        return .loaded(
-            BarWidgetPresentation(
-                items: built.items,
-                unit: chartUnit,
+        return makeRankedPresentation(
+            RankedPresentationInput(
+                widget: widget,
+                config: config,
+                ranked: ranked,
+                formatterUnit: formatterUnit,
+                chartUnit: chartUnit,
                 aggregation: config.aggregation,
-                totalSeriesCount: ranked.count,
-                severity: config.colourBy == nil ? .neutral : built.highestSeverity,
                 subtitle: MetricWidgetDataExtractor.metadataSubtitle(
                     aggregation: config.aggregation,
                     groupBy: config.groupBy,
                     top: config.top
                 ),
-                accessibilitySummary: summary
+                locale: locale
             )
         )
+    }
+
+    internal struct RankedPresentationInput {
+        let widget: DashboardWidget
+        let config: MetricWidgetResolvedConfig
+        let ranked: [Candidate]
+        let formatterUnit: String?
+        let chartUnit: ObserveChartUnit
+        let aggregation: MetricAggregation
+        let subtitle: String
+        let locale: Locale
     }
 
     private static func extractCandidates(
@@ -208,6 +232,14 @@ public enum BarWidgetPresentationBuilder: Sendable {
         primary: LogPage,
         locale: Locale
     ) -> MetricWidgetOutcome<BarWidgetPresentation> {
+        if config.barMode.isMultiSeries {
+            return buildMultiSeriesFromLogs(
+                widget: widget,
+                config: config,
+                primary: primary,
+                locale: locale
+            )
+        }
         if let truncatedMessage = MetricWidgetDataExtractor.truncatedLogPageMessage(for: primary) {
             return .dataError(title: "Incomplete log window", message: truncatedMessage)
         }
@@ -218,28 +250,103 @@ public enum BarWidgetPresentationBuilder: Sendable {
 
         let candidates = grouped.map { Candidate(id: $0.label, label: $0.label, value: $0.count) }
         let ranked = rankCandidates(candidates)
-        let built = buildBarItems(ranked: ranked, config: config, unit: config.widgetUnit, locale: locale)
         let chartUnit =
             config.widgetUnit.map { MetricChartPresentationBuilder.resolveChartUnit(rawUnit: $0, aggregations: []) }
             ?? .count
-        let title = DashboardWidgetDisplayTitle.resolve(for: widget)
-        let summary = ObserveHorizontalBarAccessibilityModel(
+        return makeRankedPresentation(
+            RankedPresentationInput(
+                widget: widget,
+                config: config,
+                ranked: ranked,
+                formatterUnit: config.widgetUnit,
+                chartUnit: chartUnit,
+                aggregation: .count,
+                subtitle: "logs",
+                locale: locale
+            )
+        )
+    }
+}
+
+extension BarWidgetPresentationBuilder {
+    internal static func makeRankedPresentation(
+        _ input: RankedPresentationInput
+    ) -> MetricWidgetOutcome<BarWidgetPresentation> {
+        let built = buildBarItems(
+            ranked: input.ranked,
+            config: input.config,
+            unit: input.formatterUnit,
+            locale: input.locale
+        )
+        let title = DashboardWidgetDisplayTitle.resolve(for: input.widget)
+        let categories = built.items.map { item in
+            ObserveCategoricalBarGeometry.buildCategory(
+                id: item.id,
+                label: item.label,
+                mode: .ranked,
+                entries: [
+                    ObserveCategoricalBarGeometry.RawEntry(
+                        seriesID: item.id,
+                        seriesLabel: item.label,
+                        paletteIndex: 0,
+                        value: item.value,
+                        formattedValue: item.formattedValue,
+                        severity: item.severity
+                    )
+                ],
+                formattedTotal: item.formattedValue,
+                locale: input.locale
+            )
+        }
+        let summary = rankedAccessibilitySummary(
             title: title,
             items: built.items,
-            unit: chartUnit,
-            locale: locale
-        ).makeSummary()
-
+            categories: categories,
+            input: input
+        )
         return .loaded(
             BarWidgetPresentation(
+                orientation: input.config.barOrientation,
+                mode: .ranked,
                 items: built.items,
-                unit: chartUnit,
-                aggregation: .count,
-                totalSeriesCount: ranked.count,
-                severity: config.colourBy == nil ? .neutral : built.highestSeverity,
-                subtitle: "logs",
+                categories: categories,
+                series: [],
+                categoryKey: input.config.groupBy.first,
+                seriesKey: nil,
+                unit: input.chartUnit,
+                aggregation: input.aggregation,
+                totalSeriesCount: input.ranked.count,
+                totalCategoryCount: input.ranked.count,
+                severity: input.config.colourBy == nil ? .neutral : built.highestSeverity,
+                subtitle: input.subtitle,
                 accessibilitySummary: summary
             )
         )
+    }
+
+    private static func rankedAccessibilitySummary(
+        title: String,
+        items: [ObserveHorizontalBarItem],
+        categories: [ObserveBarCategory],
+        input: RankedPresentationInput
+    ) -> String {
+        if input.config.barOrientation == .horizontal {
+            return ObserveHorizontalBarAccessibilityModel(
+                title: title,
+                items: items,
+                unit: input.chartUnit,
+                locale: input.locale
+            ).makeSummary()
+        }
+        return ObserveCategoricalBarAccessibilityModel(
+            title: title,
+            orientation: .vertical,
+            mode: .ranked,
+            categories: categories,
+            series: [],
+            unit: input.chartUnit,
+            categoryAxisTitle: input.config.groupBy.first ?? "Series",
+            locale: input.locale
+        ).makeSummary()
     }
 }

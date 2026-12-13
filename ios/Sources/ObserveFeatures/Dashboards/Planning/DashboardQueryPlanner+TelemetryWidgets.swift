@@ -46,6 +46,14 @@ extension DashboardQueryPlanner {
         if let namedQuery {
             try validateNamedLogQuery(namedQuery)
         }
+        if widgetType == .bar && widget.effectiveBarMode.isMultiSeries {
+            let resolvedGroupBy = try validateGroupBy(widget.groupBy)
+            try validateMultiSeriesBarDimensions(
+                widget,
+                effectiveGroupBy: resolvedGroupBy,
+                isFormula: false
+            )
+        }
 
         let resolvedProject = try resolveEffectiveProject(widget: widget, namedQuery: namedQuery, context: context)
         let window = try resolveEffectiveWindow(widget: widget, namedQuery: namedQuery, context: context)

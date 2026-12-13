@@ -112,7 +112,11 @@ extension DashboardQueryPlanner {
 
         switch namedQuery.source ?? .metrics {
         case .metrics:
-            return try buildMetricFormulaLeaf(descriptor, widgetType: context.widgetType)
+            return try buildMetricFormulaLeaf(
+                descriptor,
+                widget: context.widget,
+                widgetType: context.widgetType
+            )
         case .logs:
             return try buildLogFormulaLeaf(descriptor, boardContext: context.boardContext)
         }
@@ -120,6 +124,7 @@ extension DashboardQueryPlanner {
 
     private static func buildMetricFormulaLeaf(
         _ descriptor: LeafDescriptor,
+        widget: DashboardWidget,
         widgetType: DashboardWidgetType
     ) throws(DashboardPlanningError) -> ResolvedSingleLeaf {
         let namedQuery = descriptor.namedQuery
@@ -128,10 +133,12 @@ extension DashboardQueryPlanner {
             throw .invalidDataSource(reason: "named metric query '\(descriptor.name)' is missing a metric name")
         }
         let sortedGroupBy = try validateGroupBy(namedQuery.groupBy)
-        if widgetType == .stackedArea || widgetType == .pie, let leafAgg = namedQuery.aggregation {
+        let isStackedBar = widgetType == .bar && widget.effectiveBarMode.isStacked
+        if widgetType == .stackedArea || widgetType == .pie || isStackedBar, let leafAgg = namedQuery.aggregation {
+            let subject = isStackedBar ? "\(widget.effectiveBarMode.rawValue) bar" : widgetType.rawValue
             guard Self.formulaAdditiveAggregations.contains(leafAgg) else {
                 throw .invalidAggregation(
-                    reason: "\(widgetType.rawValue) formula references query '\(descriptor.name)' with non-additive "
+                    reason: "\(subject) formula references query '\(descriptor.name)' with non-additive "
                         + "aggregation '\(leafAgg.rawValue)'"
                 )
             }

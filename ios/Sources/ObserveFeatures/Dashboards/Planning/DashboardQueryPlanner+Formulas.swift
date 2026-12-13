@@ -47,6 +47,14 @@ extension DashboardQueryPlanner {
             widgetType: widgetType,
             context: context
         )
+        let isMultiSeriesBar = widgetType == .bar && widget.effectiveBarMode.isMultiSeries
+        if isMultiSeriesBar {
+            try validateMultiSeriesBarDimensions(
+                widget,
+                effectiveGroupBy: leaves.groupedDimensions,
+                isFormula: true
+            )
+        }
         let effectiveAggregation = try resolveFormulaEffectiveAggregation(
             widget: widget,
             widgetType: widgetType,
@@ -54,21 +62,12 @@ extension DashboardQueryPlanner {
             context: context
         )
         let resolvedTop = try resolveTop(widgetTop: widget.top, namedQueryTop: nil)
-        let primaryOutput: BatchMetricOutput =
-            (widgetType == .stat || widgetType == .meter || widgetType == .bar || widgetType == .pie)
-            ? .scalar
-            : .series
-        let includeCompare = widgetType == .stat && widget.compare == .previousWindow
-
-        let formulaAggregation: MetricAggregation? =
-            (widgetType == .stackedArea || widgetType == .pie) ? effectiveAggregation : widget.aggregation
-        let primarySpec = FormulaOutputSemanticSpec(
+        let primarySpec = makePrimaryFormulaSpec(
+            widget: widget,
+            widgetType: widgetType,
             expression: graph.targetExpression,
-            output: primaryOutput,
-            aggregation: formulaAggregation,
-            aggregationOrder: primaryOutput == .scalar ? widget.aggregationOrder : nil,
-            top: widgetType == .pie ? nil : resolvedTop,
-            compare: includeCompare ? .previousWindow : nil
+            effectiveAggregation: effectiveAggregation,
+            resolvedTop: resolvedTop
         )
         let sparklineSpec = makeSparklineSpec(
             widget: widget,
@@ -86,6 +85,32 @@ extension DashboardQueryPlanner {
                 effectiveAggregation: effectiveAggregation,
                 resolvedTop: resolvedTop
             )
+        )
+    }
+
+    private static func makePrimaryFormulaSpec(
+        widget: DashboardWidget,
+        widgetType: DashboardWidgetType,
+        expression: String,
+        effectiveAggregation: MetricAggregation,
+        resolvedTop: Int?
+    ) -> FormulaOutputSemanticSpec {
+        let primaryOutput: BatchMetricOutput =
+            (widgetType == .stat || widgetType == .meter || widgetType == .bar || widgetType == .pie)
+            ? .scalar
+            : .series
+        let includeCompare = widgetType == .stat && widget.compare == .previousWindow
+        let requiresAdditive =
+            widgetType == .stackedArea || widgetType == .pie
+            || (widgetType == .bar && widget.effectiveBarMode.isStacked)
+        let isMultiSeriesBar = widgetType == .bar && widget.effectiveBarMode.isMultiSeries
+        return FormulaOutputSemanticSpec(
+            expression: expression,
+            output: primaryOutput,
+            aggregation: requiresAdditive ? effectiveAggregation : widget.aggregation,
+            aggregationOrder: primaryOutput == .scalar ? widget.aggregationOrder : nil,
+            top: (widgetType == .pie || isMultiSeriesBar) ? nil : resolvedTop,
+            compare: includeCompare ? .previousWindow : nil
         )
     }
 
@@ -219,13 +244,15 @@ extension DashboardQueryPlanner {
         leafNames: [String],
         context: BoardContext
     ) throws(DashboardPlanningError) -> MetricAggregation {
-        guard widgetType == .stackedArea || widgetType == .pie else {
+        let isStackedBar = widgetType == .bar && widget.effectiveBarMode.isStacked
+        guard widgetType == .stackedArea || widgetType == .pie || isStackedBar else {
             return widget.aggregation ?? .avg
         }
+        let subject = isStackedBar ? "\(widget.effectiveBarMode.rawValue) bar" : widgetType.rawValue
         if let explicit = widget.aggregation {
             guard Self.formulaAdditiveAggregations.contains(explicit) else {
                 throw .invalidAggregation(
-                    reason: "\(widgetType.rawValue) does not allow non-additive aggregation '\(explicit.rawValue)'"
+                    reason: "\(subject) does not allow non-additive aggregation '\(explicit.rawValue)'"
                 )
             }
             return explicit

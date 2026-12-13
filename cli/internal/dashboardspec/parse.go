@@ -157,8 +157,8 @@ func ParseYAMLUnvalidated(file string, data []byte) (dashboard.Dashboard, error)
 		return dashboard.Dashboard{}, dupErrs
 	}
 
-	if nullStyleErrs := findExplicitNullWidgetStyles(file, rootMapping); len(nullStyleErrs) > 0 {
-		return dashboard.Dashboard{}, nullStyleErrs
+	if nullEnumErrs := findExplicitNullWidgetEnumFields(file, rootMapping); len(nullEnumErrs) > 0 {
+		return dashboard.Dashboard{}, nullEnumErrs
 	}
 
 	if nullErrs := findNullWidgetStackModes(file, rootMapping); len(nullErrs) > 0 {
@@ -438,7 +438,27 @@ func findDuplicateMappingKeys(file string, node *yaml.Node) ParseErrors {
 	return errs
 }
 
-func findExplicitNullWidgetStyles(file string, rootMapping *yaml.Node) ParseErrors {
+type explicitNullWidgetEnumRule struct {
+	key     string
+	message string
+}
+
+var explicitNullWidgetEnumRules = []explicitNullWidgetEnumRule{
+	{
+		key:     "style",
+		message: `unsupported meter style null (must be "linear" or "radial")`,
+	},
+	{
+		key:     "orientation",
+		message: `unsupported orientation null (must be "horizontal" or "vertical")`,
+	},
+	{
+		key:     "bar_mode",
+		message: `unsupported bar_mode null (must be "ranked", "grouped", "stacked", or "stacked_percent")`,
+	},
+}
+
+func findExplicitNullWidgetEnumFields(file string, rootMapping *yaml.Node) ParseErrors {
 	sectionsNode := mappingValue(rootMapping, "sections")
 	if sectionsNode == nil || sectionsNode.Kind != yaml.SequenceNode {
 		return nil
@@ -455,18 +475,21 @@ func findExplicitNullWidgetStyles(file string, rootMapping *yaml.Node) ParseErro
 				continue
 			}
 			for _, widgetNode := range widgetsNode.Content {
-				keyNode, valueNode := mappingEntry(resolveYAMLAlias(widgetNode), "style")
-				if keyNode == nil || valueNode == nil {
-					continue
-				}
-				resolvedValue := resolveYAMLAlias(valueNode)
-				if resolvedValue != nil && resolvedValue.Kind == yaml.ScalarNode && resolvedValue.ShortTag() == "!!null" {
-					errs = append(errs, ParseError{
-						File:    file,
-						Line:    max(keyNode.Line, 1),
-						Column:  max(keyNode.Column, 1),
-						Message: `unsupported meter style null (must be "linear" or "radial")`,
-					})
+				resolvedWidget := resolveYAMLAlias(widgetNode)
+				for _, rule := range explicitNullWidgetEnumRules {
+					keyNode, valueNode := mappingEntry(resolvedWidget, rule.key)
+					if keyNode == nil || valueNode == nil {
+						continue
+					}
+					resolvedValue := resolveYAMLAlias(valueNode)
+					if resolvedValue != nil && resolvedValue.Kind == yaml.ScalarNode && resolvedValue.ShortTag() == "!!null" {
+						errs = append(errs, ParseError{
+							File:    file,
+							Line:    max(keyNode.Line, 1),
+							Column:  max(keyNode.Column, 1),
+							Message: rule.message,
+						})
+					}
 				}
 			}
 		}
@@ -612,16 +635,46 @@ func mappingValue(mapping *yaml.Node, key string) *yaml.Node {
 }
 
 func mappingEntry(mapping *yaml.Node, key string) (*yaml.Node, *yaml.Node) {
-	if mapping == nil || mapping.Kind != yaml.MappingNode {
+	return mappingEntryWithDepth(mapping, key, 0)
+}
+
+func mappingEntryWithDepth(mapping *yaml.Node, key string, depth int) (*yaml.Node, *yaml.Node) {
+	if mapping == nil || mapping.Kind != yaml.MappingNode || depth > 16 {
 		return nil, nil
 	}
 	for index := 0; index+1 < len(mapping.Content); index += 2 {
 		keyNode := mapping.Content[index]
-		if keyNode.Kind == yaml.ScalarNode && keyNode.Value == key {
+		if keyNode.Kind == yaml.ScalarNode && !isYAMLMergeKey(keyNode) && keyNode.Value == key {
 			return keyNode, mapping.Content[index+1]
 		}
 	}
+	for index := 0; index+1 < len(mapping.Content); index += 2 {
+		keyNode := mapping.Content[index]
+		if !isYAMLMergeKey(keyNode) {
+			continue
+		}
+		mergedValue := resolveYAMLAlias(mapping.Content[index+1])
+		if mergedValue == nil {
+			continue
+		}
+		switch mergedValue.Kind {
+		case yaml.MappingNode:
+			if foundKey, foundValue := mappingEntryWithDepth(mergedValue, key, depth+1); foundKey != nil {
+				return foundKey, foundValue
+			}
+		case yaml.SequenceNode:
+			for _, item := range mergedValue.Content {
+				if foundKey, foundValue := mappingEntryWithDepth(resolveYAMLAlias(item), key, depth+1); foundKey != nil {
+					return foundKey, foundValue
+				}
+			}
+		}
+	}
 	return nil, nil
+}
+
+func isYAMLMergeKey(node *yaml.Node) bool {
+	return node != nil && node.Kind == yaml.ScalarNode && node.ShortTag() == "!!merge"
 }
 
 func nodePosition(node *yaml.Node, data []byte) (int, int) {
