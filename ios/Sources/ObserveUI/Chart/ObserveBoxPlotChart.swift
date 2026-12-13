@@ -145,9 +145,12 @@ extension ObserveBoxPlotChart {
             for: model.groups,
             rowHeight: rowHeight,
             labelMaxWidth: labelMaxWidth(for: dynamicTypeSize),
-            isAccessibilitySize: dynamicTypeSize.isAccessibilitySize
+            dynamicTypeSize: dynamicTypeSize
         )
-        let axisChromeHeight: CGFloat = showAxes ? (dynamicTypeSize.isAccessibilitySize ? 34 : 26) : 8
+        let axisChromeHeight = ObserveBoxPlotGeometry.axisChromeHeight(
+            showAxes: showAxes,
+            dynamicTypeSize: dynamicTypeSize
+        )
         let minimumHeight: CGFloat
         switch rowHeight {
         case .compact:
@@ -282,7 +285,7 @@ extension ObserveBoxPlotChart {
     }
 
     private func groupAxisLabel(for group: ObserveBoxPlotGroup) -> some View {
-        VStack(alignment: .trailing, spacing: 1) {
+        VStack(alignment: .trailing, spacing: ObserveBoxPlotGeometry.groupLabelStackSpacing) {
             Text(group.label)
                 .font(ObserveTypography.codeCompact)
                 .foregroundStyle(ObserveColors.textSecondary)
@@ -292,8 +295,8 @@ extension ObserveBoxPlotChart {
             Text(ObserveBoxPlotGeometry.sampleCountCaption(for: group))
                 .font(ObserveTypography.microLabel.monospacedDigit())
                 .foregroundStyle(ObserveColors.textTertiary)
-                .lineLimit(1)
-                .fixedSize(horizontal: true, vertical: true)
+                .multilineTextAlignment(.trailing)
+                .fixedSize(horizontal: false, vertical: true)
         }
         .frame(maxWidth: labelMaxWidth, alignment: .trailing)
     }

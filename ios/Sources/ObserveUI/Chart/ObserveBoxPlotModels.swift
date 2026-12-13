@@ -4,6 +4,7 @@
 import Foundation
 import ObserveKit
 import SwiftUI
+import UIKit
 
 /// Single grouped distribution rendered as one horizontal box-and-whisker row in ``ObserveBoxPlotChart``.
 public struct ObserveBoxPlotGroup: Sendable, Hashable, Identifiable {
@@ -108,6 +109,8 @@ public struct ObserveBoxPlotModel: Sendable, Hashable {
 public enum ObserveBoxPlotGeometry: Sendable {
     private static let domainPaddingFraction = 0.04
     private static let minimumBoxWidthFraction = 0.018
+    /// Vertical spacing between a group label and its dedicated sample-count caption line.
+    public static let groupLabelStackSpacing: CGFloat = 2
 
     /// Returns `true` when all plotted groups collapse to a single value (`lower == upper`).
     public static func isDegenerate(_ model: ObserveBoxPlotModel) -> Bool {
@@ -179,20 +182,56 @@ public enum ObserveBoxPlotGeometry: Sendable {
         return "\(group.formattedSampleCount) \(sampleWord)"
     }
 
-    /// Estimates wrapped line count for a group label within `maxWidth` so multi-dimensional labels
-    /// expand row height instead of colliding with adjacent groups.
-    public static func estimatedLabelLineCount(
-        for label: String,
-        maxWidth: CGFloat,
-        isAccessibilitySize: Bool
-    ) -> Int {
-        let trimmed = label.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, maxWidth > 0 else {
-            return 1
+    /// Measures the exact wrapped vertical height of a group's label and sample-count caption stack
+    /// using the scaled UIKit fonts matching ``ObserveTypography/codeCompact`` and
+    /// ``ObserveTypography/microLabel`` for `dynamicTypeSize`.
+    public static func measuredGroupLabelStackHeight(
+        for group: ObserveBoxPlotGroup,
+        labelMaxWidth: CGFloat,
+        dynamicTypeSize: DynamicTypeSize
+    ) -> CGFloat {
+        let traits = UITraitCollection(preferredContentSizeCategory: UIContentSizeCategory(dynamicTypeSize))
+        let labelFont = resolvedLabelFont(compatibleWith: traits)
+        let captionFont = resolvedCaptionFont(compatibleWith: traits)
+        let constrainedSize = CGSize(width: max(labelMaxWidth, 1), height: .greatestFiniteMagnitude)
+        let options: NSStringDrawingOptions = [.usesLineFragmentOrigin, .usesFontLeading]
+
+        let labelRect = NSAttributedString(
+            string: group.label,
+            attributes: [.font: labelFont]
+        ).boundingRect(with: constrainedSize, options: options, context: nil)
+        let captionRect = NSAttributedString(
+            string: sampleCountCaption(for: group),
+            attributes: [.font: captionFont]
+        ).boundingRect(with: constrainedSize, options: options, context: nil)
+
+        let labelHeight = ceil(max(labelRect.height, labelFont.lineHeight))
+        let captionHeight = ceil(max(captionRect.height, captionFont.lineHeight))
+        return labelHeight + groupLabelStackSpacing + captionHeight
+    }
+
+    /// Resolves vertical padding added around the measured label stack for one group row.
+    public static func rowVerticalPadding(
+        for rowHeight: DashboardRowHeight,
+        dynamicTypeSize: DynamicTypeSize
+    ) -> CGFloat {
+        if dynamicTypeSize.isAccessibilitySize {
+            return rowHeight == .compact ? 10 : 14
         }
-        let approxCharWidth: CGFloat = isAccessibilitySize ? 10.5 : 6.8
-        let charsPerLine = max(Int(floor(maxWidth / approxCharWidth)), 6)
-        return max(1, Int(ceil(Double(trimmed.count) / Double(charsPerLine))))
+        return rowHeight == .compact ? 8 : 12
+    }
+
+    /// Resolves the X-axis tick chrome height scaled for `dynamicTypeSize`.
+    public static func axisChromeHeight(
+        showAxes: Bool,
+        dynamicTypeSize: DynamicTypeSize
+    ) -> CGFloat {
+        guard showAxes else {
+            return 8
+        }
+        let traits = UITraitCollection(preferredContentSizeCategory: UIContentSizeCategory(dynamicTypeSize))
+        let tickFont = resolvedLabelFont(compatibleWith: traits)
+        return ceil(tickFont.lineHeight) + ObserveSpacing.md
     }
 
     /// Resolves per-group row height accommodating wrapped multi-dimensional labels and the
@@ -201,32 +240,52 @@ public enum ObserveBoxPlotGeometry: Sendable {
         for groups: [ObserveBoxPlotGroup],
         rowHeight: DashboardRowHeight,
         labelMaxWidth: CGFloat,
-        isAccessibilitySize: Bool
+        dynamicTypeSize: DynamicTypeSize
     ) -> CGFloat {
         let baseRowHeight: CGFloat
         switch rowHeight {
         case .compact:
-            baseRowHeight = isAccessibilitySize ? 54 : 36
+            baseRowHeight = dynamicTypeSize.isAccessibilitySize ? 54 : 36
         case .medium:
-            baseRowHeight = isAccessibilitySize ? 64 : 44
+            baseRowHeight = dynamicTypeSize.isAccessibilitySize ? 64 : 44
         case .tall:
-            baseRowHeight = isAccessibilitySize ? 72 : 52
+            baseRowHeight = dynamicTypeSize.isAccessibilitySize ? 72 : 52
         }
-        let maxLines =
+        let padding = rowVerticalPadding(for: rowHeight, dynamicTypeSize: dynamicTypeSize)
+        let maxStackHeight =
             groups
             .map {
-                estimatedLabelLineCount(
-                    for: $0.label,
-                    maxWidth: labelMaxWidth,
-                    isAccessibilitySize: isAccessibilitySize
+                measuredGroupLabelStackHeight(
+                    for: $0,
+                    labelMaxWidth: labelMaxWidth,
+                    dynamicTypeSize: dynamicTypeSize
                 )
             }
-            .max() ?? 1
-        let labelLineHeight: CGFloat = isAccessibilitySize ? 22 : 14
-        let countCaptionHeight: CGFloat = isAccessibilitySize ? 20 : 13
-        let verticalPadding: CGFloat = rowHeight == .compact ? 8 : 12
-        let requiredStackHeight = CGFloat(maxLines) * labelLineHeight + countCaptionHeight + verticalPadding
-        return max(baseRowHeight, requiredStackHeight)
+            .max() ?? 0
+        return max(baseRowHeight, maxStackHeight + padding)
+    }
+
+    private static func resolvedLabelFont(compatibleWith traits: UITraitCollection) -> UIFont {
+        let descriptor = UIFontDescriptor.preferredFontDescriptor(
+            withTextStyle: .caption2,
+            compatibleWith: traits
+        )
+        if let monospaced = descriptor.withDesign(.monospaced) {
+            return UIFont(descriptor: monospaced, size: 0)
+        }
+        let fallback = UIFont.preferredFont(forTextStyle: .caption2, compatibleWith: traits)
+        return UIFont.monospacedSystemFont(ofSize: fallback.pointSize, weight: .regular)
+    }
+
+    private static func resolvedCaptionFont(compatibleWith traits: UITraitCollection) -> UIFont {
+        let baseDescriptor = UIFontDescriptor.preferredFontDescriptor(
+            withTextStyle: .caption2,
+            compatibleWith: traits
+        )
+        let semiboldDescriptor = baseDescriptor.addingAttributes([
+            .traits: [UIFontDescriptor.TraitKey.weight: UIFont.Weight.semibold]
+        ])
+        return UIFont(descriptor: semiboldDescriptor, size: 0)
     }
 
     private static func degenerateHalfSpan(around value: Double) -> Double {

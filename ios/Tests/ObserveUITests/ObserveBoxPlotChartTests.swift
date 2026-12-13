@@ -171,18 +171,26 @@ struct ObserveBoxPlotChartTests {
         #expect(ObserveBoxPlotGeometry.sampleCountCaption(for: secondGroup) == "1 sample")
 
         let shortRow = ObserveBoxPlotGeometry.perGroupRowHeight(
-            for: shortModel.groups, rowHeight: .medium, labelMaxWidth: 156, isAccessibilitySize: false
+            for: shortModel.groups, rowHeight: .medium, labelMaxWidth: 156, dynamicTypeSize: .large
         )
         let longRegularRow = ObserveBoxPlotGeometry.perGroupRowHeight(
-            for: [longGroup], rowHeight: .medium, labelMaxWidth: 156, isAccessibilitySize: false
+            for: [longGroup], rowHeight: .medium, labelMaxWidth: 156, dynamicTypeSize: .large
         )
         let longCompactRow = ObserveBoxPlotGeometry.perGroupRowHeight(
-            for: [longGroup], rowHeight: .medium, labelMaxWidth: 112, isAccessibilitySize: false
+            for: [longGroup], rowHeight: .medium, labelMaxWidth: 112, dynamicTypeSize: .large
         )
-        let longAXRow = ObserveBoxPlotGeometry.perGroupRowHeight(
-            for: [longGroup], rowHeight: .medium, labelMaxWidth: 116, isAccessibilitySize: true
+        let longAX5Row = ObserveBoxPlotGeometry.perGroupRowHeight(
+            for: [longGroup], rowHeight: .medium, labelMaxWidth: 116, dynamicTypeSize: .accessibility5
         )
-        #expect(longRegularRow > shortRow && longCompactRow > longRegularRow && longAXRow > longCompactRow)
+        let independentAX5Stack = independentMeasuredStackHeight(
+            label: longGroup.label,
+            caption: ObserveBoxPlotGeometry.sampleCountCaption(for: longGroup),
+            maxWidth: 116,
+            dynamicTypeSize: .accessibility5
+        )
+        #expect(longRegularRow > shortRow && longCompactRow > longRegularRow && longAX5Row > longCompactRow)
+        #expect(longAX5Row >= independentAX5Stack)
+        #expect(independentAX5Stack > 200)
 
         let longRegularChart = ObserveBoxPlotChart(model: longModel, rowHeight: .medium, isCompactWidth: false)
         let longCompactChart = ObserveBoxPlotChart(model: longModel, rowHeight: .medium, isCompactWidth: true)
@@ -190,6 +198,7 @@ struct ObserveBoxPlotChartTests {
         let longCompactHeight = longCompactChart.resolvedChartHeight(for: .large)
         let longAXHeight = longCompactChart.resolvedChartHeight(for: .accessibility5)
         #expect(longCompactHeight > longRegularHeight && longAXHeight > longCompactHeight)
+        #expect(longAXHeight >= CGFloat(longModel.groups.count) * longAX5Row)
 
         let compactHost = UIHostingController(rootView: longCompactChart)
         compactHost.view.frame = CGRect(x: 0, y: 0, width: 390, height: longCompactHeight + 48)
@@ -209,6 +218,26 @@ struct ObserveBoxPlotChartTests {
 }
 
 extension ObserveBoxPlotChartTests {
+    private func independentMeasuredStackHeight(
+        label: String,
+        caption: String,
+        maxWidth: CGFloat,
+        dynamicTypeSize: DynamicTypeSize
+    ) -> CGFloat {
+        let traits = UITraitCollection(preferredContentSizeCategory: UIContentSizeCategory(dynamicTypeSize))
+        let baseFont = UIFont.preferredFont(forTextStyle: .caption2, compatibleWith: traits)
+        let labelFont = UIFont.monospacedSystemFont(ofSize: baseFont.pointSize, weight: .regular)
+        let captionFont = UIFont.systemFont(ofSize: baseFont.pointSize, weight: .semibold)
+        let constraint = CGSize(width: maxWidth, height: .greatestFiniteMagnitude)
+        let options: NSStringDrawingOptions = [.usesLineFragmentOrigin, .usesFontLeading]
+
+        let labelRect = NSAttributedString(string: label, attributes: [.font: labelFont])
+            .boundingRect(with: constraint, options: options, context: nil)
+        let captionRect = NSAttributedString(string: caption, attributes: [.font: captionFont])
+            .boundingRect(with: constraint, options: options, context: nil)
+        return ceil(labelRect.height) + ObserveBoxPlotGeometry.groupLabelStackSpacing + ceil(captionRect.height)
+    }
+
     private func makeMultiDimensionalLabelModel() -> ObserveBoxPlotModel {
         let longLabel = "service=checkout-api, release=2026.12.12"
         let longGroup = ObserveBoxPlotGroup(
