@@ -32,7 +32,7 @@ extension DashboardQueryPlanner {
             return try compileSessionHealthWidget(widget, context: context)
         case .note:
             return try compileNoteWidget(widget)
-        case .stat, .meter, .timeseries, .quantileBand, .stackedArea, .bar, .heatmap, .histogram:
+        case .stat, .meter, .timeseries, .quantileBand, .stackedArea, .bar, .heatmap, .histogram, .boxPlot:
             throw .invalidWidgetConfiguration(reason: "unexpected metric widget dispatch")
         }
     }

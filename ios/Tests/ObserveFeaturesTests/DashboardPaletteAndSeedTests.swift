@@ -10,10 +10,10 @@ import Testing
 @Suite("Dashboard Widget Palette, Seeds & Tap-to-Add Placement")
 @MainActor
 struct DashboardPaletteAndSeedTests {
-    @Test("Palette catalog covers all 16 widget types matching Stage 3 viewer titles and icons")
-    func catalogCoversAll16TypesMatchingViewerVocabulary() {
+    @Test("Palette catalog covers all 17 widget types matching viewer titles and icons")
+    func catalogCoversAll17TypesMatchingViewerVocabulary() {
         let items = DashboardWidgetPaletteCatalog.allItems
-        #expect(items.count == 16)
+        #expect(items.count == 17)
         #expect(Set(items.map(\.widgetType)) == Set(DashboardWidgetType.allCases))
 
         for item in items {
@@ -33,7 +33,7 @@ struct DashboardPaletteAndSeedTests {
     func paletteGroupingAndSearch() {
         let allSections = DashboardWidgetPaletteCatalog.groupedSections()
         #expect(allSections.count == 3)
-        #expect(allSections.flatMap(\.items).count == 16)
+        #expect(allSections.flatMap(\.items).count == 17)
 
         let lineResults = DashboardWidgetPaletteCatalog.groupedSections(matching: "line chart")
             .flatMap(\.items)
@@ -54,15 +54,23 @@ struct DashboardPaletteAndSeedTests {
         }
         #expect(DashboardWidgetPaletteCatalog.item(for: .note).title == "Note")
 
+        let boxPlotTypeResults = DashboardWidgetPaletteCatalog.groupedSections(matching: "box_plot")
+            .flatMap(\.items)
+        #expect(boxPlotTypeResults.map(\.widgetType) == [.boxPlot])
+
+        let quartilesResults = DashboardWidgetPaletteCatalog.groupedSections(matching: "quartiles")
+            .flatMap(\.items)
+        #expect(quartilesResults.map(\.widgetType) == [.boxPlot])
+
         let noMatches = DashboardWidgetPaletteCatalog.groupedSections(matching: "nonexistent-xyz")
         #expect(noMatches.isEmpty)
     }
 
-    @Test("All 16 minimal seeds compile cleanly and report accurate Needs Configuration state")
-    func all16SeedsCompileAndReportReadiness() throws {
+    @Test("All 17 minimal seeds compile cleanly and report accurate Needs Configuration state")
+    func all17SeedsCompileAndReportReadiness() throws {
         let session = try DashboardEditSession.makeNewBoard(name: "seed-check", title: "Seed Check")
         let expectedNeedsConfig: Set<DashboardWidgetType> = [
-            .stat, .meter, .timeseries, .quantileBand, .stackedArea, .bar, .heatmap, .histogram,
+            .stat, .meter, .timeseries, .quantileBand, .stackedArea, .bar, .heatmap, .histogram, .boxPlot,
         ]
 
         for widgetType in DashboardWidgetType.allCases {

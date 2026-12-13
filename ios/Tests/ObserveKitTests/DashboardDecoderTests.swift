@@ -47,11 +47,11 @@ struct DashboardDecoderTests {
         #expect(document.sections.count == 2)
         #expect(!document.sections[0].collapsed)
         #expect(document.sections[1].collapsed)
-        #expect(document.widgetCount == 16)
+        #expect(document.widgetCount == 17)
     }
 
-    @Test("Decodes all 16 widget types, positional identities, thresholds, and canonical raw JSON")
-    func decodesAllSixteenWidgetTypesAndPositions() throws {
+    @Test("Decodes all 17 widget types, positional identities, thresholds, and canonical raw JSON")
+    func decodesAllSeventeenWidgetTypesAndPositions() throws {
         let record = try ObserveContractFixtures.populatedDashboardRecord()
         let document = record.document
 
@@ -85,6 +85,11 @@ struct DashboardDecoderTests {
 
         let quantileBand = document.sections[0].rows[1].widgets[1]
         #expect(quantileBand.aggregations == [.p50, .p90, .p99])
+
+        let boxPlot = document.sections[1].rows[1].widgets[2]
+        #expect(boxPlot.position == DashboardWidgetPosition(sectionID: "deep-dive", rowIndex: 1, widgetIndex: 2))
+        #expect(boxPlot.kind == .known(.boxPlot) && boxPlot.metric == "api.latency" && boxPlot.unit == "ms")
+        #expect(boxPlot.whereFilters == ["env": "$env"] && boxPlot.groupBy == ["release"] && boxPlot.top == 5)
 
         let issueList = document.sections[1].rows[2].widgets[0]
         #expect(issueList.status == .unresolved)
@@ -232,7 +237,7 @@ struct DashboardDecoderTests {
         #expect(summaries[0].project == "checkout-api")
         #expect(summaries[0].revision == 3)
         #expect(summaries[0].updatedBy == "cli-admin")
-        #expect(summaries[0].widgetCount == 16)
+        #expect(summaries[0].widgetCount == 17)
         #expect(summaries[1].name == "minimal-board")
         #expect(summaries[1].project == nil)
         #expect(summaries[1].updatedBy.isEmpty)

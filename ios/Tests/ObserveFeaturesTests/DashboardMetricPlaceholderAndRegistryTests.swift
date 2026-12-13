@@ -87,7 +87,7 @@ struct DashboardMetricRegistryTests {
     func metricWidgetsRegistryAndSwiftUIHosting() async {
         let registry = DashboardWidgetRendererRegistry.metricWidgets()
         let expected: Set<DashboardWidgetType> = [
-            .stat, .meter, .timeseries, .quantileBand, .stackedArea, .bar, .heatmap, .histogram,
+            .stat, .meter, .timeseries, .quantileBand, .stackedArea, .bar, .heatmap, .histogram, .boxPlot,
         ]
         #expect(registry.registeredTypes == expected)
 
@@ -249,20 +249,13 @@ extension DashboardMetricRegistryTests {
                     aggregation: .sum
                 ),
                 Fixtures.makeWidget(
-                    positionIndex: 5,
-                    type: .bar,
-                    title: "Top",
-                    metric: "api.latency",
-                    aggregation: .p99
+                    positionIndex: 5, type: .bar, title: "Top", metric: "api.latency", aggregation: .p99
                 ),
                 Fixtures.makeWidget(
-                    positionIndex: 6,
-                    type: .heatmap,
-                    title: "Heat",
-                    metric: "api.latency",
-                    aggregation: .p99
+                    positionIndex: 6, type: .heatmap, title: "Heat", metric: "api.latency", aggregation: .p99
                 ),
                 Fixtures.makeWidget(positionIndex: 7, type: .histogram, title: "Dist", metric: "api.latency"),
+                Fixtures.makeWidget(positionIndex: 8, type: .boxPlot, title: "Spread", metric: "api.latency"),
             ]
         )
     }
@@ -325,7 +318,10 @@ extension DashboardMetricRegistryTests {
                         MetricDistributionBucket(lower: 10, upper: 100, count: 15),
                         MetricDistributionBucket(lower: 100, upper: 250, count: 10),
                         MetricDistributionBucket(lower: 250, upper: 410, count: 5),
-                    ]
+                    ],
+                    p25: 55,
+                    p50: 100,
+                    p75: 210
                 )
             ]
         )

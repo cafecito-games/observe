@@ -8,7 +8,7 @@ import Testing
 @testable import ObserveFeatures
 
 @MainActor
-@Suite("Dashboard 16-Widget Descriptor Matrix (#244)")
+@Suite("Dashboard 17-Widget Descriptor Matrix")
 struct DashboardWidgetDescriptorMatrixTests {
     private struct MatrixExpectation {
         let type: DashboardWidgetType
@@ -22,16 +22,16 @@ struct DashboardWidgetDescriptorMatrixTests {
         let mustForbidEverywhere: [DashboardWidgetField]
     }
 
-    @Test("All 16 widget types have descriptors mirroring sdk/go/dashboard/validate_widget.go")
-    func allSixteenDescriptorsMatchGoValidationMatrix() {
-        #expect(DashboardWidgetDescriptorMatrix.allDescriptors.count == 16)
+    @Test("All 17 widget types have descriptors mirroring sdk/go/dashboard/validate_widget.go")
+    func allSeventeenDescriptorsMatchGoValidationMatrix() {
+        #expect(DashboardWidgetDescriptorMatrix.allDescriptors.count == 17)
         #expect(
             Set(DashboardWidgetDescriptorMatrix.allDescriptors.map(\.widgetType))
                 == Set(DashboardWidgetType.allCases)
         )
 
         let expectations = Self.metricExpectations + Self.operationalExpectations
-        #expect(expectations.count == 16)
+        #expect(expectations.count == 17)
         for expectation in expectations {
             verifyExpectation(expectation)
         }
@@ -270,6 +270,13 @@ extension DashboardWidgetDescriptorMatrixTests {
             supportsAggOrder: false, expectedAggregationPolicy: .none, expectedNamedQueryFilter: .metricsOnly,
             mustAllowInDefaultMode: [.title, .span, .query, .unit],
             mustForbidEverywhere: [.formula, .aggregation, .aggregationOrder, .aggregations, .levels, .search]
+        ),
+        MatrixExpectation(
+            type: .boxPlot, requiresDataSource: true, supportsFormula: false, supportsInlineLogs: false,
+            supportsAggOrder: false, expectedAggregationPolicy: .none,
+            expectedNamedQueryFilter: .metricsWithoutAggOrStep,
+            mustAllowInDefaultMode: [.title, .span, .query, .whereFilters, .groupBy, .top, .unit],
+            mustForbidEverywhere: [.formula, .aggregation, .aggregationOrder, .aggregations, .step, .levels, .search]
         ),
     ]
 

@@ -61,6 +61,9 @@ public struct MetricDistributionSeries: Sendable, Hashable, Identifiable {
     public let max: Double
     public let relativeAccuracy: Double
     public let buckets: [MetricDistributionBucket]
+    public let p25: Double?
+    public let p50: Double?
+    public let p75: Double?
 
     public init(
         type: MetricType,
@@ -70,7 +73,10 @@ public struct MetricDistributionSeries: Sendable, Hashable, Identifiable {
         min: Double,
         max: Double,
         relativeAccuracy: Double,
-        buckets: [MetricDistributionBucket]
+        buckets: [MetricDistributionBucket],
+        p25: Double? = nil,
+        p50: Double? = nil,
+        p75: Double? = nil
     ) {
         self.type = type
         self.unit = unit
@@ -80,6 +86,26 @@ public struct MetricDistributionSeries: Sendable, Hashable, Identifiable {
         self.max = max
         self.relativeAccuracy = relativeAccuracy
         self.buckets = buckets
+        self.p25 = p25
+        self.p50 = p50
+        self.p75 = p75
+    }
+
+    /// Returns `true` when at least one server-computed quartile (`p25`, `p50`, or `p75`) is present.
+    public var hasAnyQuartile: Bool {
+        p25 != nil || p50 != nil || p75 != nil
+    }
+
+    /// Returns `true` iff `min`, `max`, and all three quartiles are finite and satisfy
+    /// `min <= p25 <= p50 <= p75 <= max`.
+    public var hasValidMonotoneQuartiles: Bool {
+        guard min.isFinite, max.isFinite, min <= max,
+            let p25, let p50, let p75,
+            p25.isFinite, p50.isFinite, p75.isFinite
+        else {
+            return false
+        }
+        return min <= p25 && p25 <= p50 && p50 <= p75 && p75 <= max
     }
 }
 

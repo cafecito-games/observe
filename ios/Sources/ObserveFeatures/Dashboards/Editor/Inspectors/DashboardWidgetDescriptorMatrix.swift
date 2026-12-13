@@ -89,14 +89,21 @@ public enum DashboardWidgetInputMode: String, Sendable, Hashable, CaseIterable {
 public enum DashboardWidgetNamedQueryFilter: String, Sendable, Hashable {
     case any
     case metricsOnly = "metrics_only"
+    case metricsWithoutAggOrStep = "metrics_without_agg_or_step"
     case logsOnly = "logs_only"
 
     public func accepts(_ query: DashboardNamedQueryDraft) -> Bool {
         let effectiveSource = query.source ?? .metrics
         switch self {
-        case .any: return true
-        case .metricsOnly: return effectiveSource == .metrics
-        case .logsOnly: return effectiveSource == .logs
+        case .any:
+            return true
+        case .metricsOnly:
+            return effectiveSource == .metrics
+        case .metricsWithoutAggOrStep:
+            let hasStep = !(query.step?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+            return effectiveSource == .metrics && query.aggregation == nil && !hasStep
+        case .logsOnly:
+            return effectiveSource == .logs
         }
     }
 }
@@ -194,7 +201,7 @@ internal struct DashboardWidgetDescriptor: Sendable, Hashable {
         _ referencedQuerySource: DashboardQuerySource?
     ) -> DashboardQuerySource {
         if namedQueryFilter == .logsOnly { return .logs }
-        if namedQueryFilter == .metricsOnly { return .metrics }
+        if namedQueryFilter == .metricsOnly || namedQueryFilter == .metricsWithoutAggOrStep { return .metrics }
         return referencedQuerySource ?? .metrics
     }
 
@@ -208,7 +215,7 @@ internal struct DashboardWidgetDescriptor: Sendable, Hashable {
             allowed.insert(.whereFilters)
             allowed.insert(.groupBy)
             allowed.insert(.top)
-            if widgetType != .histogram { allowed.insert(.step) }
+            if widgetType != .histogram && widgetType != .boxPlot { allowed.insert(.step) }
             if aggregationPolicy == .anyCanonical || aggregationPolicy == .additiveOnly {
                 allowed.insert(.aggregation)
             } else if aggregationPolicy == .quantilesListOnly {
@@ -225,7 +232,7 @@ internal struct DashboardWidgetDescriptor: Sendable, Hashable {
     }
 }
 
-/// Authoritative internal Swift descriptor matrix covering all 16 version-1 widget types.
+/// Authoritative internal Swift descriptor matrix covering all 17 version-1 widget types.
 internal enum DashboardWidgetDescriptorMatrix: Sendable {
     static let allDescriptors: [DashboardWidgetDescriptor] =
         metricDescriptors + operationalAndLogDescriptors

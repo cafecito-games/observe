@@ -7,8 +7,8 @@ import ObserveUI
 import SwiftUI
 
 extension DashboardWidgetRendererRegistry {
-    /// Registers concrete renderers for all eight metric dashboard widget types (`stat`, `meter`,
-    /// `timeseries`, `quantile_band`, `stacked_area`, `bar`, `heatmap`, `histogram`).
+    /// Registers concrete renderers for all nine metric dashboard widget types (`stat`, `meter`,
+    /// `timeseries`, `quantile_band`, `stacked_area`, `bar`, `heatmap`, `histogram`, `box_plot`).
     public static func metricWidgets() -> DashboardWidgetRendererRegistry {
         var registry = DashboardWidgetRendererRegistry()
         registry.register(.stat, registration: makeStatRegistration())
@@ -19,6 +19,7 @@ extension DashboardWidgetRendererRegistry {
         registry.register(.bar, registration: makeBarRegistration())
         registry.register(.heatmap, registration: makeHeatmapRegistration())
         registry.register(.histogram, registration: makeHistogramRegistration())
+        registry.register(.boxPlot, registration: makeBoxPlotRegistration())
         return registry
     }
 
@@ -227,6 +228,33 @@ extension DashboardWidgetRendererRegistry {
                 HistogramWidgetView(
                     title: DashboardWidgetDisplayTitle.resolve(for: context.widget),
                     rowHeight: context.rowHeight,
+                    outcome: outcome
+                )
+            }
+        )
+    }
+
+    private static func makeBoxPlotRegistration() -> DashboardWidgetRegistration {
+        makeMetricRegistration(
+            build: { context in
+                BoxPlotWidgetPresentationBuilder.build(
+                    widget: context.widget,
+                    document: context.document,
+                    widgetPlan: context.widgetPlan,
+                    data: context.data,
+                    resolvedWindow: context.resolvedWindow
+                )
+            },
+            projection: LoadedChromeProjection(
+                subtitle: \.subtitle,
+                severity: { _ in .neutral },
+                accessibility: \.accessibilitySummary
+            ),
+            makeView: { context, outcome in
+                BoxPlotWidgetView(
+                    title: DashboardWidgetDisplayTitle.resolve(for: context.widget),
+                    rowHeight: context.rowHeight,
+                    isCompactWidth: context.widthMode == .compact,
                     outcome: outcome
                 )
             }

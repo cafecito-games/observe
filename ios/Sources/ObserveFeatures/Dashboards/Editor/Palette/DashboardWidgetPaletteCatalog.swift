@@ -86,9 +86,9 @@ public struct DashboardWidgetPaletteSection: Sendable, Hashable, Identifiable {
     }
 }
 
-/// Authoritative catalog of all 16 addable version-1 dashboard widget types.
+/// Authoritative catalog of all 17 addable version-1 dashboard widget types.
 public enum DashboardWidgetPaletteCatalog: Sendable {
-    /// Complete ordered list of all 16 supported dashboard widget types.
+    /// Complete ordered list of all 17 supported dashboard widget types.
     public static let allItems: [DashboardWidgetPaletteItem] =
         summaryItems + chartItems + operationalItems
 
@@ -206,6 +206,18 @@ public enum DashboardWidgetPaletteCatalog: Sendable {
             requiresQueryConfiguration: true,
             isFeatured: true
         ),
+        DashboardWidgetPaletteItem(
+            widgetType: .boxPlot,
+            title: "Box plot",
+            subtitle: "Compare grouped distribution quartiles and spread",
+            systemImage: "slider.horizontal.below.rectangle",
+            group: .chartsAndDistributions,
+            keywords: [
+                "box plot", "boxplot", "quartiles", "p25", "p50", "p75", "whisker", "spread", "distribution", "iqr",
+            ],
+            requiresQueryConfiguration: true,
+            isFeatured: false
+        ),
     ]
 
     private static let operationalItems: [DashboardWidgetPaletteItem] = [
@@ -272,7 +284,7 @@ public enum DashboardWidgetPaletteCatalog: Sendable {
         ),
     ]
 
-    /// Featured items surfaced in collapsed palette mode before expanding all 16 types.
+    /// Featured items surfaced in collapsed palette mode before expanding all 17 types.
     public static var featuredItems: [DashboardWidgetPaletteItem] {
         allItems.filter(\.isFeatured)
     }

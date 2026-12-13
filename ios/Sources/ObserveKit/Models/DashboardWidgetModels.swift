@@ -39,6 +39,7 @@ public enum DashboardWidgetType: String, Sendable, Hashable, CaseIterable, Codab
     case bar
     case heatmap
     case histogram
+    case boxPlot = "box_plot"
     case issueList = "issue_list"
     case alertList = "alert_list"
     case logStream = "log_stream"
