@@ -81,9 +81,11 @@ extension ObserveGeoMapBoundaryCatalog {
 
         for rawRegion in rawScope.regions {
             let code = rawRegion.code.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !code.isEmpty, code == code.uppercased() else {
+            guard rawRegion.code == code, isValidCanonicalCode(code, for: scope) else {
                 throw ObserveGeoMapCatalogError.invalidRegionGeometry(
-                    scope: scopeName, code: rawRegion.code, reason: "code must be non-empty uppercase canonical string"
+                    scope: scopeName,
+                    code: rawRegion.code,
+                    reason: "code must match canonical \(rawScope.codeStandard) format"
                 )
             }
             guard seenCodes.insert(code).inserted else {
@@ -98,6 +100,19 @@ extension ObserveGeoMapBoundaryCatalog {
             codeStandard: rawScope.codeStandard,
             regions: validatedRegions
         )
+    }
+
+    private static func isValidCanonicalCode(_ code: String, for scope: DashboardGeoMapScope) -> Bool {
+        let bytes = Array(code.utf8)
+        let isUpperASCII: (UInt8) -> Bool = { $0 >= 65 && $0 <= 90 }
+        switch scope {
+        case .world, .europe:
+            return bytes.count == 2 && isUpperASCII(bytes[0]) && isUpperASCII(bytes[1])
+        case .usStates:
+            return bytes.count == 5
+                && bytes[0] == 85 && bytes[1] == 83 && bytes[2] == 45
+                && isUpperASCII(bytes[3]) && isUpperASCII(bytes[4])
+        }
     }
 
     private static func validateRegion(

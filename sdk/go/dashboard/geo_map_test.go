@@ -109,7 +109,7 @@ func TestGeoMapValidBoardsAndRoundTrip(t *testing.T) {
 			},
 		},
 		{
-			name: "metric formula with europe scope and broadcast scalar denominator",
+			name: "metric formula with europe scope and matching single-dimension leaves",
 			board: Dashboard{
 				Version:   1,
 				Dashboard: "geo-europe-formula",
@@ -304,7 +304,16 @@ func TestGeoMapValidationRejections(t *testing.T) {
 				Formula: "ungrouped * 100",
 			},
 			expectedField: "formula",
-			expectedMsg:   "exactly one group_by dimension",
+			expectedMsg:   "requires exactly one group_by dimension",
+		},
+		{
+			name: "formula mixing grouped leaf and ungrouped broadcast leaf",
+			widget: Widget{
+				Type:    WidgetTypeGeoMap,
+				Formula: "country_latency / ungrouped",
+			},
+			expectedField: "formula",
+			expectedMsg:   `geo_map formula leaf query "ungrouped" requires exactly one group_by dimension; got 0`,
 		},
 		{
 			name: "multi-dimension group_by on formula",
@@ -313,7 +322,7 @@ func TestGeoMapValidationRejections(t *testing.T) {
 				Formula: "two_dims * 100",
 			},
 			expectedField: "formula",
-			expectedMsg:   "exactly one group_by dimension",
+			expectedMsg:   "requires exactly one group_by dimension",
 		},
 		{
 			name: "invalid map_scope",

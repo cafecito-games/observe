@@ -126,7 +126,7 @@ extension DashboardQueryPlanner {
             try validateMultiSeriesBarDimensions(widget, effectiveGroupBy: leaves.groupedDimensions, isFormula: true)
         }
         if widgetType == .geoMap {
-            try validateGeoMapGrouping(widget: widget, effectiveGroupBy: leaves.groupedDimensions, isFormula: true)
+            try validateGeoMapFormulaLeaves(widget: widget, leaves: leaves)
         }
         guard widgetType == .statusGrid else { return leaves }
         if leaves.groupedDimensions.isEmpty {

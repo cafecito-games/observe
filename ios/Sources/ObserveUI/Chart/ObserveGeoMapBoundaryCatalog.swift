@@ -138,6 +138,8 @@ public struct ObserveGeoMapScopeCatalog: Sendable, Hashable {
     public let codeStandard: String
     public let regions: [ObserveGeoMapBoundaryRegion]
     public let regionsByCode: [String: ObserveGeoMapBoundaryRegion]
+    /// Regions sorted in canonical back-to-front drawing order.
+    public let regionsInDrawingOrder: [ObserveGeoMapBoundaryRegion]
 
     public var normalizedHeight: Double {
         1.0 / aspectRatio
@@ -154,14 +156,27 @@ public struct ObserveGeoMapScopeCatalog: Sendable, Hashable {
         self.codeStandard = codeStandard
         self.regions = regions
         self.regionsByCode = Dictionary(uniqueKeysWithValues: regions.map { ($0.code, $0) })
+        self.regionsInDrawingOrder = regions.sorted(by: Self.drawingOrderCompare)
     }
 
     public func region(forCode code: String) -> ObserveGeoMapBoundaryRegion? {
         regionsByCode[code]
     }
 
-    /// Resolves a normalized viewport tap point to the matching region, preferring exact polygon
-    /// containment and falling back to nearest small-region centroid within a modest touch radius.
+    /// Orders regions back-to-front for drawing so smaller/enclosed polygons (such as enclaves or
+    /// island city-states) render cleanly on top of larger overlapping regions.
+    public static func drawingOrderCompare(
+        _ lhs: ObserveGeoMapBoundaryRegion,
+        _ rhs: ObserveGeoMapBoundaryRegion
+    ) -> Bool {
+        let lhsArea = (lhs.bounds.maxX - lhs.bounds.minX) * (lhs.bounds.maxY - lhs.bounds.minY)
+        let rhsArea = (rhs.bounds.maxX - rhs.bounds.minX) * (rhs.bounds.maxY - rhs.bounds.minY)
+        return lhsArea != rhsArea ? lhsArea > rhsArea : lhs.code < rhs.code
+    }
+
+    /// Resolves a normalized viewport tap point to the matching region, matching visual z-order
+    /// (reverse drawing order so topmost painted mapped polygon wins) and falling back to nearest
+    /// small-region centroid within a modest touch radius.
     public func hitTest(
         normalizedPoint point: ObserveGeoMapPoint,
         preferredCodes: Set<String> = [],
@@ -171,16 +186,12 @@ public struct ObserveGeoMapScopeCatalog: Sendable, Hashable {
             return nil
         }
 
-        let exactMatches = regions.filter { $0.contains(normalizedPoint: point) }
+        let exactMatches = regionsInDrawingOrder.filter { $0.contains(normalizedPoint: point) }
         if !exactMatches.isEmpty {
-            if let preferred = exactMatches.first(where: { preferredCodes.contains($0.code) }) {
-                return preferred
+            if let topmostPreferred = exactMatches.last(where: { preferredCodes.contains($0.code) }) {
+                return topmostPreferred
             }
-            return exactMatches.min { lhs, rhs in
-                let lhsArea = (lhs.bounds.maxX - lhs.bounds.minX) * (lhs.bounds.maxY - lhs.bounds.minY)
-                let rhsArea = (rhs.bounds.maxX - rhs.bounds.minX) * (rhs.bounds.maxY - rhs.bounds.minY)
-                return lhsArea != rhsArea ? lhsArea < rhsArea : lhs.code < rhs.code
-            }
+            return exactMatches.last
         }
 
         let maxSquaredDistance = fallbackRadius * fallbackRadius

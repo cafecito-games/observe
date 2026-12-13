@@ -118,11 +118,12 @@ internal struct ObserveGeoMapCanvasView: View {
             : Color.white.opacity(0.65)
         let noDataFill = ObserveColors.surfaceRecessed
 
-        // Draw unmapped (no-data) regions first, then mapped regions, then selected highlight on top.
+        // Draw unmapped (no-data) regions back-to-front, then mapped regions back-to-front,
+        // then selected highlight on top so enclaves and small territories stay visible and selectable.
         var selectedRegion: ObserveGeoMapBoundaryRegion?
         var mappedBoundaries: [(ObserveGeoMapBoundaryRegion, ObserveGeoMapMappedRegion)] = []
 
-        for region in model.scopeCatalog.regions {
+        for region in model.scopeCatalog.regionsInDrawingOrder {
             if region.code == selectedCode {
                 selectedRegion = region
             }

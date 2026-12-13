@@ -106,54 +106,55 @@ extension DashboardWidgetDescriptorMatrix {
         guard !analysis.resolvedLeafQueries.isEmpty else { return }
 
         guard
-            let groupedDimensions = resolveFormulaLeafGroupBy(
+            let groupedDimension = resolveGeoMapFormulaLeafDimension(
                 leafNames: analysis.resolvedLeafQueries,
                 draft: draft,
                 into: &diagnostics
             )
         else { return }
 
-        if groupedDimensions.count != 1 {
-            diagnostics.append(
-                DashboardInspectorDiagnostic(
-                    field: "formula",
-                    message:
-                        "geo_map requires exactly one group_by dimension on referenced queries; "
-                        + "got \(groupedDimensions.count)."
-                )
-            )
-        } else {
-            validateGeoMapRegionDimensionMatch(widget, expectedDimension: groupedDimensions[0], into: &diagnostics)
-        }
+        validateGeoMapRegionDimensionMatch(widget, expectedDimension: groupedDimension, into: &diagnostics)
     }
 
-    private static func resolveFormulaLeafGroupBy(
+    private static func resolveGeoMapFormulaLeafDimension(
         leafNames: [String],
         draft: DashboardDocumentDraft,
         into diagnostics: inout [DashboardInspectorDiagnostic]
-    ) -> [String]? {
-        var groupedDimensions: [String] = []
-        var firstKey: String?
+    ) -> String? {
+        var firstDimension: String?
+        var hasInvalidLeaf = false
         for leafName in leafNames {
             guard let leaf = draft.queries.first(where: { $0.name == leafName }) else { continue }
             if leaf.source == .logs {
+                hasInvalidLeaf = true
                 diagnostics.append(
                     DashboardInspectorDiagnostic(
                         field: "formula",
                         message: "geo_map formula references log query '\(leafName)'; geo_map requires metric queries."
                     )
                 )
+                continue
             }
-            if leaf.groupBy.isEmpty { continue }
-            let key = Array(Set(leaf.groupBy)).sorted().joined(separator: "\u{0}")
-            if firstKey == nil {
-                firstKey = key
-                groupedDimensions = leaf.groupBy
-            } else if firstKey != key {
+            if leaf.groupBy.count != 1 {
+                hasInvalidLeaf = true
+                diagnostics.append(
+                    DashboardInspectorDiagnostic(
+                        field: "formula",
+                        message:
+                            "geo_map formula leaf query '\(leafName)' requires exactly one group_by dimension; "
+                            + "got \(leaf.groupBy.count)."
+                    )
+                )
+                continue
+            }
+            let dimension = leaf.groupBy[0]
+            if firstDimension == nil {
+                firstDimension = dimension
+            } else if firstDimension != dimension {
                 return nil
             }
         }
-        return groupedDimensions
+        return hasInvalidLeaf ? nil : firstDimension
     }
 
     private static func validateGeoMapRegionDimensionMatch(

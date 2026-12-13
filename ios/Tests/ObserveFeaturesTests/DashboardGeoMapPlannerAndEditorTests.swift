@@ -52,6 +52,7 @@ struct DashboardGeoMapPlannerAndEditorTests {
         let queries: [String: DashboardNamedQuery] = [
             "log_q": DashboardNamedQuery(source: .logs, groupBy: ["country"]),
             "metric_q": DashboardNamedQuery(metric: "http.requests", groupBy: ["country"]),
+            "ungrouped_q": DashboardNamedQuery(metric: "http.requests", groupBy: []),
             "top_q": DashboardNamedQuery(metric: "http.requests", groupBy: ["country"], top: 5),
         ]
 
@@ -126,6 +127,25 @@ struct DashboardGeoMapPlannerAndEditorTests {
         #expect(try DashboardYAMLCodec.parseToCanonicalJSON(reemittedYAML) == expectedJSON)
     }
 
+    @Test("Inspector local validation rejects geo_map formula mixing grouped and ungrouped leaf queries")
+    func inspectorRejectsFormulaWithUngroupedLeafQuery() throws {
+        let session = try DashboardEditSession.makeNewBoard(name: "geo-formula-check", title: "Geo Formula")
+        try session.addNamedQuery(name: "errors") { mutation in
+            mutation.setMetric("http.errors")
+            mutation.setGroupBy(["country"])
+            mutation.setAggregation(.sum)
+        }
+        try session.addNamedQuery(name: "requests") { mutation in
+            mutation.setMetric("http.requests")
+            mutation.setAggregation(.sum)
+        }
+        let widgetID = try session.tapAddPaletteWidget(.geoMap)
+        try session.updateWidget(id: widgetID) { $0.setFormula("errors / requests") }
+        let widget = try #require(session.widget(id: widgetID))
+        let diagnostics = validate(widget, in: session)
+        #expect(diagnostics.contains { $0.field == "formula" && $0.message.contains("requests") })
+    }
+
     private func configureValidUSStatesGeoMap(in session: DashboardEditSession, widgetID: UUID) throws {
         try session.updateWidget(id: widgetID) { mutation in
             mutation.setMetric("http.server.duration")
@@ -195,6 +215,7 @@ struct DashboardGeoMapPlannerAndEditorTests {
             DashboardWidget(position: pos, kind: .known(.geoMap), source: .logs, groupBy: ["country"]),
             DashboardWidget(position: pos, kind: .known(.geoMap), query: "log_q"),
             DashboardWidget(position: pos, kind: .known(.geoMap), formula: "metric_q / log_q"),
+            DashboardWidget(position: pos, kind: .known(.geoMap), formula: "metric_q / ungrouped_q"),
             DashboardWidget(position: pos, kind: .known(.geoMap), metric: "http.requests"),
             DashboardWidget(
                 position: pos, kind: .known(.geoMap), metric: "http.requests", groupBy: ["country", "svc"]),

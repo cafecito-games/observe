@@ -74,20 +74,26 @@ public struct ObserveGeoMapChart: View {
             }
         }
         .onChange(of: model.mappedRegionCodes) { _, _ in
-            reconcileSelection()
+            selectedRegionCode = Self.reconciledSelection(currentSelection: selectedRegionCode, for: model)
         }
         .onChange(of: model.scope) { _, _ in
             selectedRegionCode = nil
         }
     }
 
-    private func reconcileSelection() {
-        guard let code = selectedRegionCode else { return }
-        let missingBoundary = model.scopeCatalog.region(forCode: code) == nil
-        let disappearedFromMapped = model.mappedRegionsByCode[code] == nil && !model.mappedRegions.isEmpty
-        if missingBoundary || disappearedFromMapped {
-            selectedRegionCode = nil
+    /// Reconciles an existing selection after a data refresh, clearing any selection whose region
+    /// is no longer present in the scope catalog or no longer has mapped data in `model`.
+    public static func reconciledSelection(
+        currentSelection: String?,
+        for model: ObserveGeoMapModel
+    ) -> String? {
+        guard let code = currentSelection else { return nil }
+        guard model.scopeCatalog.region(forCode: code) != nil,
+            model.mappedRegionsByCode[code] != nil
+        else {
+            return nil
         }
+        return code
     }
 
     private var mapColumn: some View {

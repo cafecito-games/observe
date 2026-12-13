@@ -26,6 +26,24 @@ extension DashboardQueryPlanner {
         try validateGeoMapConflictingOptions(widget)
     }
 
+    internal static func validateGeoMapFormulaLeaves(
+        widget: DashboardWidget,
+        leaves: ResolvedFormulaLeaves
+    ) throws(DashboardPlanningError) {
+        guard !leaves.queries.isEmpty else {
+            throw .invalidFormula(
+                reason: "geo_map requires exactly one group_by dimension on referenced queries; got 0")
+        }
+        for leaf in leaves.queries where leaf.groupBy.count != 1 {
+            throw .invalidFormula(
+                reason:
+                    "geo_map formula leaf query '\(leaf.name)' requires exactly one group_by dimension; "
+                    + "got \(leaf.groupBy.count)"
+            )
+        }
+        try validateGeoMapGrouping(widget: widget, effectiveGroupBy: leaves.groupedDimensions, isFormula: true)
+    }
+
     internal static func validateGeoMapGrouping(
         widget: DashboardWidget,
         effectiveGroupBy: [String],

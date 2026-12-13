@@ -5,7 +5,6 @@ package dashboard
 
 import (
 	"fmt"
-	"slices"
 	"strings"
 )
 
@@ -116,13 +115,27 @@ func validateFormulaGeoMapDimensions(
 		effectiveGroupBy []string
 		firstKey         string
 		firstFound       bool
+		hasInvalidLeaf   bool
+		hasResolvedLeaf  bool
 	)
 	for _, reference := range formulaQueryRefs {
 		meta, exists := queryMeta[reference]
-		if !exists || len(meta.groupBy) == 0 {
+		if !exists {
 			continue
 		}
-		key := strings.Join(slices.Compact(slices.Sorted(slices.Values(meta.groupBy))), "\x00")
+		hasResolvedLeaf = true
+		if meta.source == QuerySourceLogs {
+			continue
+		}
+		if len(meta.groupBy) != 1 {
+			hasInvalidLeaf = true
+			addWidgetError(
+				"formula",
+				fmt.Sprintf("geo_map formula leaf query %q requires exactly one group_by dimension; got %d", reference, len(meta.groupBy)),
+			)
+			continue
+		}
+		key := meta.groupBy[0]
 		if !firstFound {
 			firstKey = key
 			firstFound = true
@@ -133,6 +146,9 @@ func validateFormulaGeoMapDimensions(
 			// Grouping conflict is already reported on the formula expression.
 			return
 		}
+	}
+	if !hasResolvedLeaf || hasInvalidLeaf {
+		return
 	}
 	if len(effectiveGroupBy) != 1 {
 		addWidgetError("formula", fmt.Sprintf("geo_map requires exactly one group_by dimension on referenced queries; got %d", len(effectiveGroupBy)))
