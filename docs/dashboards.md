@@ -548,7 +548,7 @@ than ignored.
 | `bar` | `queryMetrics` (or `queryLogs` / Stage 2 batch) | `query`, `formula`, or inline `metric`/`source`; additive `agg` for stacked metrics | Horizontal or vertical ranked top-`k`, grouped, stacked, or 100% stacked bar chart |
 | `pie` | `queryMetrics` (or `queryLogs` / Stage 2 batch) | `query`, `formula`, or inline `metric`/`source`; additive `agg` for metrics | Pie or donut proportional share chart with top-`N` + `Other` rollup (`pie_style`, `show_total`, `pie_labels`) |
 | `heatmap` | `queryMetrics` or `GET /v1/metrics/distribution` | metric `query` or inline `metric`, also `formula` in group mode | Group × time by default. Use `heatmap_mode: distribution` with `step` for value × time. |
-| `histogram` | `GET /v1/metrics/distribution` (**Stage 2**) | metric `query` or inline `metric` | DDSketch distribution buckets (rejects `formula` and `logs`) |
+| `histogram` | `GET /v1/metrics/distribution` | metric `query` or inline `metric` | DDSketch distribution buckets; `histogram_mode`: `bars` (default) or `cdf` (rejects `formula` and `logs`) |
 | `box_plot` | `GET /v1/metrics/distribution` | metric `query` or inline `metric` | Approximate quartiles with observed min/max whiskers per group |
 | `issue_list` | `listIssues` | *(none beyond `type`)* | Ranked error groups with sparklines |
 | `alert_list` | `getAlerts` | *(none beyond `type`)* | Firing/pending/ok rules with observed values |
@@ -779,12 +779,33 @@ accept `project` and `range` (inheriting the board's `project` and `range` when 
       the step or reduce groups for a large grid. Narrow filters or shorten the range
       for scan limits. Response examples live in
       [the client fixtures](../sdk/go/client/testdata/distribution_slices).
-12. **`histogram`** — *Source: `GET /v1/metrics/distribution` (**Stage 2**)*
+12. **`histogram`** — *Source: `GET /v1/metrics/distribution`*
     - **Required:** a metric `query` or inline `metric`.
-    - **Accepted:** `title`, `span`, `project`, `range`, `where`, `unit`.
+    - **Accepted:** `title`, `span`, `project`, `range`, `where`, `group_by`, `top`, `unit`,
+      `histogram_mode` (`bars` default, or `cdf`), `threshold`.
     - **Rejected:** `formula`, `source: logs`, or a `query` with `source: logs`.
-    - **Note:** Validated and stored in Stage 1; distribution bucket rendering requires the Stage 2
-      `GET /v1/metrics/distribution` endpoint.
+    - **Display modes (`histogram_mode`):**
+      - `bars` *(default when omitted)* — renders stacked frequency bars across distribution buckets.
+      - `cdf` — plots an independent monotonic `0%–100%` cumulative distribution curve per group
+        directly from the ordered server DDSketch buckets without stacking across groups. At each
+        bucket `[lower, upper]`, the cumulative count and cumulative share represent the approximate
+        fraction of samples with value `<= upper` (right-endpoint inclusive over discrete DDSketch
+        bins whose width is bounded by the response's `relative_accuracy`; exact unbinned raw
+        percentiles are not interpolated). Zero-density gaps between non-contiguous buckets remain
+        flat plateaus, and single-value distributions (`min == max`) plot `100%` at that value.
+    - **CDF example:**
+      ```yaml
+      - type: histogram
+        title: Checkout latency CDF
+        metric: checkout.duration_ms
+        group_by: [region]
+        histogram_mode: cdf
+        unit: ms
+        threshold:
+          op: ">"
+          value: 50
+          label: SLO 50ms
+      ```
 13. **`issue_list`** — *Source: `listIssues`*
     - **Required:** none beyond `type`.
     - **Accepted:** `title`, `span`, `project`, `range`, `status` (`unresolved`, `resolved`,

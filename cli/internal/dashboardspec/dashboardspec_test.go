@@ -415,3 +415,169 @@ func TestSharedUnknownFieldsYAMLJSONSemanticEquivalence(t *testing.T) {
 	require.NoError(t, err)
 	assert.JSONEq(t, string(wantJSONBytes), string(reparsedJSON))
 }
+
+func TestHistogramModeYAMLRoundTripAndRejections(t *testing.T) {
+	if os.Getenv("GOWORK") == "off" {
+		t.Skip("requires workspace sdk/go/dashboard")
+	}
+
+	validCDF := `version: 1
+dashboard: latency-cdf
+title: Latency CDF
+project: checkout-api
+sections:
+  - id: latency
+    title: Latency
+    rows:
+      - height: medium
+        widgets:
+          - type: histogram
+            title: Request duration CDF
+            metric: http.request.duration_ms
+            histogram_mode: cdf
+            unit: ms
+            threshold:
+              op: ">"
+              value: 50
+              label: SLO 50ms
+`
+	board, err := ParseYAML("latency-cdf.yaml", []byte(validCDF))
+	require.NoError(t, err)
+
+	compiledJSON, err := CompileJSON(board)
+	require.NoError(t, err)
+	assert.Contains(t, string(compiledJSON), `"histogram_mode":"cdf"`)
+
+	projectedYAML, err := ProjectJSONToYAML(compiledJSON)
+	require.NoError(t, err)
+	assert.Contains(t, string(projectedYAML), "histogram_mode: cdf")
+
+	reparsed, err := ParseYAML("projected.yaml", projectedYAML)
+	require.NoError(t, err)
+	reparsedJSON, err := CompileJSON(reparsed)
+	require.NoError(t, err)
+	assert.JSONEq(t, string(compiledJSON), string(reparsedJSON))
+	assert.True(t, bytes.Equal(compiledJSON, reparsedJSON), "canonical JSON must be byte-identical after YAML round-trip")
+
+	invalidCases := []struct {
+		name      string
+		yaml      string
+		errSubstr string
+	}{
+		{
+			name: "invalid enum value",
+			yaml: `version: 1
+dashboard: bad-mode
+title: Bad Mode
+sections:
+  - id: s1
+    title: S1
+    rows:
+      - height: medium
+        widgets:
+          - type: histogram
+            metric: http.latency_ms
+            histogram_mode: invalid
+`,
+			errSubstr: "histogram_mode",
+		},
+		{
+			name: "non-string histogram_mode value",
+			yaml: `version: 1
+dashboard: bad-type
+title: Bad Type
+sections:
+  - id: s1
+    title: S1
+    rows:
+      - height: medium
+        widgets:
+          - type: histogram
+            metric: http.latency_ms
+            histogram_mode: 123
+`,
+			errSubstr: "histogram_mode",
+		},
+		{
+			name: "histogram_mode on stat widget",
+			yaml: `version: 1
+dashboard: wrong-widget
+title: Wrong Widget
+sections:
+  - id: s1
+    title: S1
+    rows:
+      - height: medium
+        widgets:
+          - type: stat
+            metric: http.requests
+            histogram_mode: cdf
+`,
+			errSubstr: "histogram_mode is only supported on histogram widgets",
+		},
+		{
+			name: "explicit null histogram_mode",
+			yaml: `version: 1
+dashboard: null-mode
+title: Null Mode
+sections:
+  - id: latency
+    title: Latency
+    rows:
+      - height: medium
+        widgets:
+          - type: note
+            markdown: ok
+          - type: histogram
+            metric: http.latency_ms
+            histogram_mode: null
+`,
+			errSubstr: `explicit null histogram_mode.yaml: line 14, column 13: section "latency" row 0 widget 1 (histogram_mode): histogram_mode must be a string ("bars" or "cdf"), not null`,
+		},
+		{
+			name: "explicit null histogram_mode via YAML merge key",
+			yaml: `version: 1
+dashboard: merge-null-mode
+title: Merge Null Mode
+queries:
+  defaults: &hist_defaults
+    metric: http.latency_ms
+    histogram_mode: null
+sections:
+  - id: latency
+    title: Latency
+    rows:
+      - height: medium
+        widgets:
+          - type: histogram
+            <<: *hist_defaults
+`,
+			errSubstr: `section "latency" row 0 widget 0 (histogram_mode): histogram_mode must be a string ("bars" or "cdf"), not null`,
+		},
+		{
+			name: "empty string histogram_mode",
+			yaml: `version: 1
+dashboard: empty-mode
+title: Empty Mode
+sections:
+  - id: s1
+    title: S1
+    rows:
+      - height: medium
+        widgets:
+          - type: histogram
+            metric: http.latency_ms
+            histogram_mode: ""
+`,
+			errSubstr: "histogram_mode",
+		},
+	}
+
+	for _, testCase := range invalidCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			_, parseErr := ParseYAML(testCase.name+".yaml", []byte(testCase.yaml))
+			require.Error(t, parseErr)
+			assert.Contains(t, parseErr.Error(), testCase.errSubstr)
+		})
+	}
+}

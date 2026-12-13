@@ -26,6 +26,7 @@ extension DashboardDecoder {
         let step: String?
         let unit: String?
         let stackMode: DashboardStackMode?
+        let histogramMode: DashboardHistogramMode?
         let compare: DashboardCompareMode?
         let sparkline: Bool
         let colourBy: DashboardColourThresholds?
@@ -117,6 +118,11 @@ extension DashboardDecoder {
             step: try optionalNonEmptyString(in: object, key: "step", path: joinPath(path, "step")),
             unit: try optionalNonEmptyString(in: object, key: "unit", path: joinPath(path, "unit")),
             stackMode: try optionalStrictEnum(in: object, key: "stack_mode", path: joinPath(path, "stack_mode")),
+            histogramMode: try optionalStrictEnum(
+                in: object,
+                key: "histogram_mode",
+                path: joinPath(path, "histogram_mode")
+            ),
             compare: try optionalEnum(in: object, key: "compare", path: joinPath(path, "compare")),
             sparkline: try optionalBool(
                 in: object,

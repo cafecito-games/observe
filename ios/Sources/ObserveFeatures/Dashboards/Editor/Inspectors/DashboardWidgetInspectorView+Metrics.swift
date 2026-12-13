@@ -9,7 +9,7 @@ import SwiftUI
 extension DashboardWidgetInspectorView {
     private static let metricChartFields: Set<DashboardWidgetField> = [
         .heatmapMode, .aggregation, .aggregationOrder, .aggregations, .step, .groupBy, .top,
-        .whereFilters, .unit, .stackMode, .compare, .sparkline, .colourBy, .threshold, .of, .style,
+        .whereFilters, .unit, .stackMode, .histogramMode, .compare, .sparkline, .colourBy, .threshold, .of, .style,
         .pieStyle, .showTotal, .pieLabels,
         .orientation, .barMode, .categoryBy, .seriesBy,
     ]
@@ -162,6 +162,9 @@ extension DashboardWidgetInspectorView {
         }
         if allowedFields.contains(.stackMode) {
             stackModeControl(widget: widget, allDiagnostics: allDiagnostics)
+        }
+        if allowedFields.contains(.histogramMode) {
+            histogramModeControl(widget: widget, allDiagnostics: allDiagnostics)
         }
         if allowedFields.contains(.compare) {
             DashboardInspectorFieldRow(

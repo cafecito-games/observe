@@ -153,6 +153,7 @@ extension DashboardWidget {
         self.step = fields.visualization.step
         self.unit = fields.visualization.unit
         self.stackMode = fields.visualization.stackMode
+        self.histogramMode = fields.visualization.histogramMode
         self.compare = fields.visualization.compare
         self.sparkline = fields.visualization.sparkline
         self.colourBy = fields.visualization.colourBy

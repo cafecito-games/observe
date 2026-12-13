@@ -25,6 +25,7 @@ public enum DashboardWidgetField: String, Sendable, Hashable, CaseIterable {
     case step
     case unit
     case stackMode = "stack_mode"
+    case histogramMode = "histogram_mode"
     case compare
     case sparkline
     case colourBy = "colour_by"
@@ -60,7 +61,8 @@ public enum DashboardWidgetField: String, Sendable, Hashable, CaseIterable {
         .whereFilters: "Where Filters", .groupBy: "Group By", .top: "Top N",
         .heatmapMode: "Heatmap Mode",
         .aggregation: "Aggregation", .aggregationOrder: "Aggregation Order",
-        .aggregations: "Quantiles", .step: "Bucket Step", .unit: "Unit", .stackMode: "Stack Mode",
+        .aggregations: "Quantiles", .step: "Bucket Step", .unit: "Unit",
+        .stackMode: "Stack Mode", .histogramMode: "Display Mode",
         .compare: "Compare", .sparkline: "Sparkline", .colourBy: "Colour Thresholds",
         .threshold: "Chart Threshold", .of: "Budget / Target (of)", .style: "Style",
         .pieStyle: "Pie Style", .showTotal: "Show Center Total", .pieLabels: "Slice Labels",

@@ -3991,6 +3991,12 @@ components:
             - group
             - distribution
           type: string
+        histogram_mode:
+          description: "Display mode for histogram widgets: frequency bars (bars, default) or cumulative distribution curve (cdf)."
+          enum:
+            - bars
+            - cdf
+          type: string
         level:
           description: Issue severity level filter for issue_list widgets.
           type: string

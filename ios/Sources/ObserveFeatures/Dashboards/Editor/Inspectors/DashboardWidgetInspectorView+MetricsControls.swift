@@ -62,4 +62,29 @@ extension DashboardWidgetInspectorView {
             .accessibilityLabel("Stack mode")
         }
     }
+
+    internal func histogramModeControl(
+        widget: DashboardWidgetDraft,
+        allDiagnostics: [DashboardInspectorDiagnostic]
+    ) -> some View {
+        DashboardInspectorFieldRow(
+            label: "Display Mode",
+            hint: "Render frequency bars (default) or a 0%–100% cumulative distribution curve.",
+            isHighlighted: isFocused(.histogramMode),
+            diagnostics: diagnostics(for: .histogramMode, in: allDiagnostics)
+        ) {
+            Picker(
+                "Display Mode",
+                selection: Binding(
+                    get: { widget.effectiveHistogramMode },
+                    set: { newMode in mutateWidget { $0.setHistogramMode(newMode) } }
+                )
+            ) {
+                Text("Bars").tag(DashboardHistogramMode.bars)
+                Text("Cumulative (CDF)").tag(DashboardHistogramMode.cdf)
+            }
+            .pickerStyle(.segmented)
+            .accessibilityLabel("Histogram display mode")
+        }
+    }
 }

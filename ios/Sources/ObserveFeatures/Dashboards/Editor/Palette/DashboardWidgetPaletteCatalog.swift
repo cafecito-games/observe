@@ -215,7 +215,7 @@ public enum DashboardWidgetPaletteCatalog: Sendable {
             subtitle: "Value distribution histogram buckets",
             systemImage: "chart.bar.doc.horizontal",
             group: .chartsAndDistributions,
-            keywords: ["histogram", "buckets", "spread", "distribution"],
+            keywords: ["histogram", "buckets", "spread", "distribution", "cdf", "cumulative"],
             requiresQueryConfiguration: true,
             isFeatured: true
         ),

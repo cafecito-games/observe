@@ -140,6 +140,11 @@ internal enum DashboardWidgetFieldCodec: Sendable {
         FieldBinding(field: .step, isPopulated: { $0.step != nil }, clear: { $0.setStep(nil) }),
         FieldBinding(field: .unit, isPopulated: { $0.unit != nil }, clear: { $0.setUnit(nil) }),
         FieldBinding(field: .stackMode, isPopulated: { $0.stackMode != nil }, clear: { $0.setStackMode(nil) }),
+        FieldBinding(
+            field: .histogramMode,
+            isPopulated: { $0.histogramMode != nil },
+            clear: { $0.setHistogramMode(nil) }
+        ),
         FieldBinding(field: .compare, isPopulated: { $0.compare != nil }, clear: { $0.setCompare(nil) }),
         FieldBinding(field: .sparkline, isPopulated: { $0.sparkline }, clear: { $0.setSparkline(false) }),
         FieldBinding(

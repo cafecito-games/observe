@@ -216,6 +216,39 @@ struct DashboardWidgetDescriptorMatrixTests {
         #expect(DashboardInspectorValidation.parseFiniteDouble("inf") == nil)
         #expect(DashboardInspectorValidation.parseFiniteDouble("42.5") == 42.5)
     }
+
+    @Test("histogram_mode is allowed exclusively on histogram widgets and rejected on all other widget types")
+    func histogramModeAllowedOnlyOnHistogramWidgets() throws {
+        for widgetType in DashboardWidgetType.allCases {
+            let descriptor = DashboardWidgetDescriptorMatrix.descriptor(for: widgetType)
+            if widgetType == .histogram {
+                #expect(descriptor.allSupportedFields.contains(.histogramMode))
+            } else {
+                #expect(
+                    !descriptor.allSupportedFields.contains(.histogramMode),
+                    "\(widgetType.rawValue) must forbid histogram_mode"
+                )
+            }
+        }
+
+        let session = try DashboardEditSession.makeNewBoard(name: "hist-val", title: "Hist Val")
+        let rowID = session.draft.sections[0].rows[0].id
+        let starterID = session.draft.sections[0].rows[0].widgets[0].id
+        try session.setRowSpans(rowID: rowID, spans: [starterID: nil])
+
+        let statID = try session.insertWidget(DashboardWidgetDraft.makeKnown(type: .stat), intoRow: rowID)
+        try session.updateWidget(id: statID) { mutation in
+            mutation.setSource(.metrics)
+            mutation.setMetric("http.requests")
+            mutation.setHistogramMode(.cdf)
+        }
+        let statDiagnostics = DashboardWidgetDescriptorMatrix.validateWidget(
+            try #require(session.widget(id: statID)),
+            in: session.draft,
+            referenceIndex: session.makeReferenceIndex()
+        )
+        #expect(statDiagnostics.contains { $0.field == "histogram_mode" })
+    }
 }
 
 extension DashboardWidgetDescriptorMatrixTests {
@@ -288,7 +321,7 @@ extension DashboardWidgetDescriptorMatrixTests {
         MatrixExpectation(
             type: .histogram, requiresDataSource: true, supportsFormula: false, supportsInlineLogs: false,
             supportsAggOrder: false, expectedAggregationPolicy: .none, expectedNamedQueryFilter: .metricsOnly,
-            mustAllowInDefaultMode: [.title, .span, .query, .unit],
+            mustAllowInDefaultMode: [.title, .span, .query, .unit, .histogramMode],
             mustForbidEverywhere: [.formula, .aggregation, .aggregationOrder, .aggregations, .levels, .search]
         ),
         MatrixExpectation(

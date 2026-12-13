@@ -212,6 +212,7 @@ public struct DashboardWidget: Sendable, Hashable, Identifiable {
     public let step: String?
     public let unit: String?
     public let stackMode: DashboardStackMode?
+    public let histogramMode: DashboardHistogramMode?
     public let compare: DashboardCompareMode?
     public let sparkline: Bool
     public let colourBy: DashboardColourThresholds?
@@ -312,6 +313,7 @@ public struct DashboardWidget: Sendable, Hashable, Identifiable {
         step: String? = nil,
         unit: String? = nil,
         stackMode: DashboardStackMode? = nil,
+        histogramMode: DashboardHistogramMode? = nil,
         compare: DashboardCompareMode? = nil,
         sparkline: Bool = false,
         colourBy: DashboardColourThresholds? = nil,
@@ -362,6 +364,7 @@ public struct DashboardWidget: Sendable, Hashable, Identifiable {
         self.step = step
         self.unit = unit
         self.stackMode = stackMode
+        self.histogramMode = histogramMode
         self.compare = compare
         self.sparkline = sparkline
         self.colourBy = colourBy

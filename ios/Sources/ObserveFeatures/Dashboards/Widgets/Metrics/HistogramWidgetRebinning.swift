@@ -45,6 +45,60 @@ extension HistogramWidgetPresentationBuilder {
         }
     }
 
+    /// Builds per-group cumulative distribution series directly from ordered server distribution
+    /// buckets without rebinning or stacking across groups.
+    internal static func buildCDFSeries(
+        ranked: [RankedSeries],
+        context: HistogramRebinContext
+    ) -> [ObserveDistributionHistogramSeries] {
+        ranked.map { item in
+            let bucketCount = item.series.buckets.count
+            let totalCount = item.series.count
+            var cumulativeCount: Int64 = 0
+            let bins = item.series.buckets.enumerated().map { index, bucket in
+                cumulativeCount += bucket.count
+                let cumulativePercent: Double =
+                    index == bucketCount - 1
+                    ? 100.0
+                    : min(max((Double(cumulativeCount) / Double(totalCount)) * 100.0, 0.0), 100.0)
+                return ObserveDistributionHistogramBin(
+                    id: "\(item.series.id)-\(index)",
+                    lower: bucket.lower,
+                    upper: bucket.upper,
+                    count: bucket.count,
+                    formattedRange: ObserveDistributionHistogramGeometry.formatValueRange(
+                        lower: bucket.lower,
+                        upper: bucket.upper,
+                        unit: context.unit,
+                        locale: context.locale
+                    ),
+                    formattedCount: ObserveDistributionHistogramGeometry.formatSampleCount(
+                        bucket.count,
+                        locale: context.locale
+                    ),
+                    cumulativeCount: cumulativeCount,
+                    cumulativePercent: cumulativePercent,
+                    formattedCumulativeCount: ObserveDistributionHistogramGeometry.formatSampleCount(
+                        cumulativeCount,
+                        locale: context.locale
+                    ),
+                    formattedCumulativePercent: ObserveDistributionHistogramGeometry.formatCumulativePercent(
+                        cumulativePercent,
+                        locale: context.locale
+                    )
+                )
+            }
+            return ObserveDistributionHistogramSeries(
+                id: item.series.id,
+                name: item.displayLabel,
+                totalCount: item.series.count,
+                minValue: item.series.min,
+                maxValue: item.series.max,
+                bins: bins
+            )
+        }
+    }
+
     internal static func buildSummary(
         rawBuckets: [MetricDistributionBucket],
         totalCount: Int64,

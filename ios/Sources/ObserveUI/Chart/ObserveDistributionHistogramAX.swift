@@ -31,7 +31,10 @@ public struct ObserveHistogramAccessibilityModel: Sendable {
         let sampleWord = summary.totalCount == 1 ? "sample" : "samples"
         let binCount = histogram.totalBinCount
         let binWord = binCount == 1 ? "bin" : "bins"
-        var parts = ["\(title), \(summary.formattedTotalCount) \(sampleWord) across \(binCount) \(binWord)"]
+        let modePrefix = histogram.displayMode == .cdf ? "cumulative distribution, " : ""
+        let header =
+            "\(title), \(modePrefix)\(summary.formattedTotalCount) \(sampleWord) across \(binCount) \(binWord)"
+        var parts = [header]
 
         if histogram.series.count > 1 {
             parts.append("\(histogram.series.count) groups")
@@ -47,13 +50,12 @@ public struct ObserveHistogramAccessibilityModel: Sendable {
         return parts.joined(separator: ", ") + "."
     }
 
-    /// Generates an `AXChartDescriptor` exposing numeric value bins and sample counts to Audio Graphs.
+    /// Generates an `AXChartDescriptor` exposing numeric value bins and sample counts (or CDF shares) to Audio Graphs.
     public func makeChartDescriptor() -> AXChartDescriptor {
         let capturedUnit = histogram.unit
         let capturedLocale = locale
         let xDomain = ObserveDistributionHistogramGeometry.xDomain(for: histogram)
         let yDomain = ObserveDistributionHistogramGeometry.yDomain(for: histogram)
-
         let xAxisTitle = capturedUnit.unitLabel.isEmpty ? "Value" : "Value (\(capturedUnit.unitLabel))"
         let xAxis = AXNumericDataAxisDescriptor(
             title: xAxisTitle,
@@ -62,8 +64,33 @@ public struct ObserveHistogramAccessibilityModel: Sendable {
         ) { value in
             ObserveChartValueFormatter.formatValue(value, unit: capturedUnit, locale: capturedLocale)
         }
+        let yAxis = makeYAxisDescriptor(yDomain: yDomain, locale: capturedLocale)
+        let seriesDescriptors = makeSeriesDescriptors()
 
-        let yAxis = AXNumericDataAxisDescriptor(
+        return AXChartDescriptor(
+            title: title,
+            summary: makeSummary(),
+            xAxis: xAxis,
+            yAxis: yAxis,
+            additionalAxes: [],
+            series: seriesDescriptors
+        )
+    }
+
+    private func makeYAxisDescriptor(
+        yDomain: ClosedRange<Double>,
+        locale capturedLocale: Locale
+    ) -> AXNumericDataAxisDescriptor {
+        if histogram.displayMode == .cdf {
+            return AXNumericDataAxisDescriptor(
+                title: "Cumulative share (%)",
+                range: yDomain,
+                gridlinePositions: []
+            ) { value in
+                ObserveDistributionHistogramGeometry.formatCumulativePercent(value, locale: capturedLocale)
+            }
+        }
+        return AXNumericDataAxisDescriptor(
             title: "Samples",
             range: yDomain,
             gridlinePositions: []
@@ -75,26 +102,32 @@ public struct ObserveHistogramAccessibilityModel: Sendable {
             )
             return "\(countText) \(rounded == 1 ? "sample" : "samples")"
         }
+    }
 
-        let seriesDescriptors = histogram.series.map { item in
+    private func makeSeriesDescriptors() -> [AXDataSeriesDescriptor] {
+        let isCDF = histogram.displayMode == .cdf
+        let isContinuousCDF = isCDF && !ObserveDistributionHistogramGeometry.isDegenerate(histogram)
+        return histogram.series.map { item in
             let dataPoints = item.bins.map { bin in
-                AXDataPoint(
+                if isCDF {
+                    return AXDataPoint(
+                        x: bin.upper,
+                        y: bin.cumulativePercent,
+                        label: bin.cdfAccessibilitySummary
+                    )
+                }
+                return AXDataPoint(
                     x: bin.midpoint,
                     y: Double(bin.count),
                     label: bin.accessibilitySummary
                 )
             }
-            return AXDataSeriesDescriptor(name: item.name, isContinuous: false, dataPoints: dataPoints)
+            return AXDataSeriesDescriptor(
+                name: item.name,
+                isContinuous: isContinuousCDF,
+                dataPoints: dataPoints
+            )
         }
-
-        return AXChartDescriptor(
-            title: title,
-            summary: makeSummary(),
-            xAxis: xAxis,
-            yAxis: yAxis,
-            additionalAxes: [],
-            series: seriesDescriptors
-        )
     }
 }
 

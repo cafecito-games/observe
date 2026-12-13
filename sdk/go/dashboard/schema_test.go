@@ -425,3 +425,63 @@ func TestStackModeComputeDiffDetectsToggle(t *testing.T) {
 	toggleBackDiff := ComputeDiff(&next, explicitAbsolute)
 	require.Len(t, toggleBackDiff.WidgetsChanged, 1)
 }
+
+func TestHistogramModeValidationAndDefaults(t *testing.T) {
+	assert.True(t, IsValidHistogramMode(HistogramModeBars))
+	assert.True(t, IsValidHistogramMode(HistogramModeCDF))
+	assert.False(t, IsValidHistogramMode(""))
+	assert.False(t, IsValidHistogramMode("density"))
+	assert.False(t, IsValidHistogramMode("CDF"))
+
+	omitted := Widget{Type: WidgetTypeHistogram, Metric: "http.latency_ms"}
+	assert.Equal(t, DefaultHistogramMode, omitted.EffectiveHistogramMode())
+	assert.Equal(t, HistogramModeBars, omitted.EffectiveHistogramMode())
+
+	explicitBars := Widget{Type: WidgetTypeHistogram, Metric: "http.latency_ms", HistogramMode: HistogramModeBars}
+	assert.Equal(t, HistogramModeBars, explicitBars.EffectiveHistogramMode())
+
+	explicitCDF := Widget{Type: WidgetTypeHistogram, Metric: "http.latency_ms", HistogramMode: HistogramModeCDF}
+	assert.Equal(t, HistogramModeCDF, explicitCDF.EffectiveHistogramMode())
+}
+
+func TestHistogramModeMalformedJSONTypesRejected(t *testing.T) {
+	malformedPayloads := []struct {
+		name string
+		raw  string
+	}{
+		{
+			name: "null histogram_mode on histogram",
+			raw:  `{"type":"histogram","metric":"http.latency_ms","histogram_mode":null}`,
+		},
+		{
+			name: "null histogram_mode on stat",
+			raw:  `{"type":"stat","metric":"http.requests","histogram_mode":null}`,
+		},
+		{
+			name: "empty histogram_mode on histogram",
+			raw:  `{"type":"histogram","metric":"http.latency_ms","histogram_mode":""}`,
+		},
+		{
+			name: "empty histogram_mode on stat",
+			raw:  `{"type":"stat","metric":"http.requests","histogram_mode":""}`,
+		},
+		{
+			name: "boolean histogram_mode",
+			raw:  `{"type":"histogram","metric":"http.latency_ms","histogram_mode":true}`,
+		},
+		{
+			name: "integer histogram_mode",
+			raw:  `{"type":"histogram","metric":"http.latency_ms","histogram_mode":123}`,
+		},
+	}
+
+	for _, testCase := range malformedPayloads {
+		t.Run(testCase.name, func(t *testing.T) {
+			var decoded Widget
+			decoder := json.NewDecoder(bytes.NewBufferString(testCase.raw))
+			decoder.DisallowUnknownFields()
+			err := decoder.Decode(&decoded)
+			require.Error(t, err)
+		})
+	}
+}

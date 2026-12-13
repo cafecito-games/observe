@@ -191,7 +191,7 @@ extension DashboardWidgetDescriptorMatrix {
             supportsAggregationOrder: false,
             scopeFields: metricScope,
             staticAndOperationalFields: [],
-            visualizationFields: [.unit],
+            visualizationFields: [.unit, .histogramMode],
             requiredFields: [],
             supportsLogBucketStep: false
         )
