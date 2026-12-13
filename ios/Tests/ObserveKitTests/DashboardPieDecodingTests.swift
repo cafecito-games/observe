@@ -52,7 +52,7 @@ struct DashboardPieDecodingTests {
         )
         #expect(
             legacyTypes.union(pieTypes).union(treemapTypes)
-                == Set(DashboardWidgetType.allCases).subtracting([.statusGrid, .diagram, .stateTimeline])
+                == Set(DashboardWidgetType.allCases).subtracting([.statusGrid, .diagram, .stateTimeline, .scatter])
         )
     }
 

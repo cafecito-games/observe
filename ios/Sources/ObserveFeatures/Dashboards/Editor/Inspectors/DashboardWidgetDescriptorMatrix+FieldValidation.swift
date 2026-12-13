@@ -96,4 +96,38 @@ extension DashboardWidgetDescriptorMatrix {
             )
         }
     }
+
+    internal static func validateWidgetVariableRefs(
+        _ widget: DashboardWidgetDraft,
+        draft: DashboardDocumentDraft,
+        into diagnostics: inout [DashboardInspectorDiagnostic]
+    ) {
+        let declaredVariables = Set(draft.variables.map(\.name))
+        let varFields: [(String, String?)] = [
+            ("project", widget.project), ("service", widget.service),
+            ("release", widget.release), ("env", widget.environment),
+            ("op", widget.operation), ("name", widget.name),
+            ("q", widget.search), ("ruleset", widget.ruleset),
+        ]
+        for (field, value) in varFields {
+            if let value {
+                DashboardInspectorValidation.appendUndeclaredVariableDiagnostics(
+                    in: value,
+                    field: field,
+                    declaredVariables: declaredVariables,
+                    into: &diagnostics
+                )
+            }
+        }
+        for key in widget.whereFilters.keys.sorted() {
+            if let value = widget.whereFilters[key] {
+                DashboardInspectorValidation.appendUndeclaredVariableDiagnostics(
+                    in: value,
+                    field: "where.\(key)",
+                    declaredVariables: declaredVariables,
+                    into: &diagnostics
+                )
+            }
+        }
+    }
 }

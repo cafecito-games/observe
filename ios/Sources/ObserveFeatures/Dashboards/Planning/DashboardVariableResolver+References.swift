@@ -162,6 +162,26 @@ extension DashboardVariableResolver {
             return
         }
 
+        if widget.kind == .known(.scatter) {
+            if let xQueryName = normalizeOptionalRawString(widget.xQuery) {
+                recordNamedMetricQuery(
+                    queryName: xQueryName,
+                    widgetProject: widget.project,
+                    document: document,
+                    record: record
+                )
+            }
+            if let yQueryName = normalizeOptionalRawString(widget.yQuery) {
+                recordNamedMetricQuery(
+                    queryName: yQueryName,
+                    widgetProject: widget.project,
+                    document: document,
+                    record: record
+                )
+            }
+            return
+        }
+
         if let queryName = normalizeOptionalRawString(widget.query) {
             recordNamedMetricQuery(
                 queryName: queryName,

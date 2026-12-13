@@ -10,7 +10,7 @@ extension DashboardWidgetDescriptorMatrix {
         makeQuantileBandDescriptor(), makeStackedAreaDescriptor(), makeBarDescriptor(),
         makePieDescriptor(), makeHeatmapDescriptor(), makeStatusGridDescriptor(),
         makeHistogramDescriptor(), makeBoxPlotDescriptor(), makeStateTimelineDescriptor(),
-        makeTreemapDescriptor(), makeTableDescriptor(),
+        makeTreemapDescriptor(), makeScatterDescriptor(), makeTableDescriptor(),
     ]
 
     internal static let operationalAndLogDescriptors: [DashboardWidgetDescriptor] = [

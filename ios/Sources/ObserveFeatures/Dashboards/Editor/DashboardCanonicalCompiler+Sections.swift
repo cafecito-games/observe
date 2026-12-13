@@ -185,6 +185,12 @@ extension DashboardCanonicalCompiler {
         }
         try validatePositiveFiniteWidgetField(widget.of, field: "of", widget: widget)
         try validatePositiveFiniteWidgetField(widget.target, field: "target", widget: widget)
+        if let maxPoints = widget.maxPoints, !(1...DashboardWidget.maxScatterPoints).contains(maxPoints) {
+            throw DashboardEditError.invalidFieldValue(
+                entity: .widget(id: widget.id, rawType: widget.rawType, field: "max_points"),
+                reason: "must be between 1 and \(DashboardWidget.maxScatterPoints) (got \(maxPoints))."
+            )
+        }
         if let minDuration = widget.minimumDurationMilliseconds {
             _ = try DashboardEditValidation.requireFiniteDouble(
                 minDuration,

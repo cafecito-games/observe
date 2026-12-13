@@ -38,6 +38,9 @@ extension DashboardWidgetDescriptorMatrix {
         referenceIndex: DashboardInspectorReferenceIndex,
         into diagnostics: inout [DashboardInspectorDiagnostic]
     ) {
+        if descriptor.widgetType == .scatter {
+            return
+        }
         if needsDataSource(widget) {
             if descriptor.widgetType == .table {
                 return
@@ -229,6 +232,8 @@ extension DashboardWidgetDescriptorMatrix {
             validateBoxPlotRules(widget, into: &diagnostics)
         case .stateTimeline:
             validateStateMapRules(widget, into: &diagnostics)
+        case .scatter:
+            validateScatterWidgetRules(widget, draft: draft, into: &diagnostics)
         case .table:
             validateTableRules(widget, draft: draft, referenceIndex: referenceIndex, into: &diagnostics)
         default:
@@ -293,6 +298,7 @@ extension DashboardWidgetDescriptorMatrix {
             diagnostics.append(diagnostic)
         }
         validateStatusGridOptionConstraints(widget, descriptor: descriptor, into: &diagnostics)
+        validateScatterOptionConstraints(widget, descriptor: descriptor, into: &diagnostics)
         if widget.compare != nil {
             validateCompare(widget, descriptor: descriptor, into: &diagnostics)
         }

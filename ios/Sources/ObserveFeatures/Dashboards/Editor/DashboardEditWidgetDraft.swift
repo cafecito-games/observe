@@ -84,6 +84,13 @@ public struct DashboardWidgetDraft: Sendable, Hashable, Identifiable {
     public internal(set) var freshness: String?
     public internal(set) var statusSort: DashboardStatusGridSort?
     public internal(set) var tileValues: Bool
+    public internal(set) var xQuery: String?
+    public internal(set) var yQuery: String?
+    public internal(set) var xLabel: String?
+    public internal(set) var yLabel: String?
+    public internal(set) var xUnit: String?
+    public internal(set) var yUnit: String?
+    public internal(set) var maxPoints: Int?
 
     public internal(set) var ruleset: String?
     public internal(set) var states: [AlertStatus]
@@ -154,6 +161,13 @@ public struct DashboardWidgetDraft: Sendable, Hashable, Identifiable {
         freshness: String? = nil,
         statusSort: DashboardStatusGridSort? = nil,
         tileValues: Bool = false,
+        xQuery: String? = nil,
+        yQuery: String? = nil,
+        xLabel: String? = nil,
+        yLabel: String? = nil,
+        xUnit: String? = nil,
+        yUnit: String? = nil,
+        maxPoints: Int? = nil,
         ruleset: String? = nil,
         states: [AlertStatus] = [],
         levels: [LogLevel] = [],
@@ -192,6 +206,8 @@ public struct DashboardWidgetDraft: Sendable, Hashable, Identifiable {
         (self.treemapLabels, self.treemapColour) = (treemapLabels, treemapColour)
         (self.orientation, self.barMode, self.categoryBy, self.seriesBy) = (orientation, barMode, categoryBy, seriesBy)
         (self.freshness, self.statusSort, self.tileValues) = (freshness, statusSort, tileValues)
+        (self.xQuery, self.yQuery, self.xLabel, self.yLabel) = (xQuery, yQuery, xLabel, yLabel)
+        (self.xUnit, self.yUnit, self.maxPoints) = (xUnit, yUnit, maxPoints)
         (self.ruleset, self.states, self.levels, self.search) = (ruleset, states, levels, search)
         (self.status, self.level, self.orderBy) = (status, level, orderBy)
         (self.service, self.operation, self.name) = (service, operation, name)
@@ -255,11 +271,13 @@ extension DashboardWidgetDraft {
     public var effectiveHistogramMode: DashboardHistogramMode {
         histogramMode ?? .bars
     }
-
     public var effectiveCompareDisplay: DashboardCompareDisplay {
         compareDisplay ?? .both
     }
 
+    public var effectiveMaxPoints: Int {
+        maxPoints ?? DashboardWidget.defaultScatterMaxPoints
+    }
     public var unknownFields: [String: JSONValue] {
         switch kind {
         case .known:
@@ -347,6 +365,8 @@ extension DashboardWidgetDraft {
         (stateMap, freshness, statusSort, tileValues) = (
             source.stateMap, source.freshness, source.statusSort, source.tileValues
         )
+        (xQuery, yQuery, xLabel, yLabel) = (source.xQuery, source.yQuery, source.xLabel, source.yLabel)
+        (xUnit, yUnit, maxPoints) = (source.xUnit, source.yUnit, source.maxPoints)
     }
 
     private mutating func copyFilterFields(from source: DashboardWidgetDraft) {

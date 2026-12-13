@@ -248,6 +248,8 @@ extension DashboardWidgetInspectorView {
             Text("Inline log filters are configured in the Filters & Options section below.")
                 .font(ObserveTypography.caption)
                 .foregroundStyle(ObserveColors.textSecondary)
+        case .pairedQueries:
+            scatterPairedQueryPickers(widget: widget, allDiagnostics: allDiagnostics)
         }
     }
 

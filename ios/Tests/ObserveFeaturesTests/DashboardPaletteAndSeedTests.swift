@@ -14,6 +14,7 @@ struct DashboardPaletteAndSeedTests {
     func catalogCoversAllWidgetTypesMatchingViewerVocabulary() {
         let items = DashboardWidgetPaletteCatalog.allItems
         #expect(items.count == DashboardWidgetType.allCases.count)
+        #expect(DashboardWidgetType.allCases.count == 22)
         #expect(Set(items.map(\.widgetType)) == Set(DashboardWidgetType.allCases))
 
         for item in items {
@@ -70,6 +71,10 @@ struct DashboardPaletteAndSeedTests {
             .flatMap(\.items)
         #expect(statusGridResults.map(\.widgetType) == [.statusGrid])
 
+        let scatterResults = DashboardWidgetPaletteCatalog.groupedSections(matching: "scatter")
+            .flatMap(\.items)
+        #expect(scatterResults.map(\.widgetType) == [.scatter])
+
         let noMatches = DashboardWidgetPaletteCatalog.groupedSections(matching: "nonexistent-xyz")
         #expect(noMatches.isEmpty)
     }
@@ -79,7 +84,7 @@ struct DashboardPaletteAndSeedTests {
         let session = try DashboardEditSession.makeNewBoard(name: "seed-check", title: "Seed Check")
         let expectedNeedsConfig: Set<DashboardWidgetType> = [
             .stat, .meter, .timeseries, .quantileBand, .stackedArea, .bar, .pie, .heatmap, .statusGrid, .histogram,
-            .boxPlot, .stateTimeline, .treemap, .serviceGraph, .table,
+            .boxPlot, .stateTimeline, .treemap, .scatter, .serviceGraph, .table,
         ]
 
         for widgetType in DashboardWidgetType.allCases {

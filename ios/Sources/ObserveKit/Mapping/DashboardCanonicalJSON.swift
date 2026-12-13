@@ -259,6 +259,13 @@ extension DashboardCanonicalJSON {
         if widget.tileValues {
             object["tile_values"] = .bool(true)
         }
+        setString("x_query", widget.xQuery, in: &object)
+        setString("y_query", widget.yQuery, in: &object)
+        setString("x_label", widget.xLabel, in: &object)
+        setString("y_label", widget.yLabel, in: &object)
+        setString("x_unit", widget.xUnit, in: &object)
+        setString("y_unit", widget.yUnit, in: &object)
+        setInt("max_points", widget.maxPoints, in: &object)
     }
 
     private static func encodeWidgetFilterFields(

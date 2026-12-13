@@ -164,7 +164,15 @@ extension DashboardWidget {
         )
         (self.treemapLabels, self.treemapColour) = (visualization.treemapLabels, visualization.treemapColour)
         (self.orientation, self.barMode, self.categoryBy, self.seriesBy) = (
-            visualization.orientation, visualization.barMode, visualization.categoryBy, visualization.seriesBy
+            visualization.bar.orientation, visualization.bar.barMode,
+            visualization.bar.categoryBy, visualization.bar.seriesBy
+        )
+        (self.xQuery, self.yQuery, self.xLabel, self.yLabel) = (
+            visualization.scatter.xQuery, visualization.scatter.yQuery,
+            visualization.scatter.xLabel, visualization.scatter.yLabel
+        )
+        (self.xUnit, self.yUnit, self.maxPoints) = (
+            visualization.scatter.xUnit, visualization.scatter.yUnit, visualization.scatter.maxPoints
         )
         (self.freshness, self.statusSort, self.tileValues) = (
             visualization.freshness, visualization.statusSort, visualization.tileValues

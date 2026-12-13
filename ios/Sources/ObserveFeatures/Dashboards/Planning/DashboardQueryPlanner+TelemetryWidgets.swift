@@ -35,7 +35,7 @@ extension DashboardQueryPlanner {
         case .note:
             return try compileNoteWidget(widget)
         case .stat, .meter, .timeseries, .quantileBand, .stackedArea, .bar, .pie, .heatmap, .statusGrid, .histogram,
-            .boxPlot, .stateTimeline, .treemap, .diagram, .table:
+            .boxPlot, .stateTimeline, .treemap, .scatter, .diagram, .table:
             throw .invalidWidgetConfiguration(reason: "unexpected metric widget dispatch")
         }
     }
@@ -340,6 +340,13 @@ extension DashboardQueryPlanner {
             ("freshness", !(widget.freshness?.isEmpty ?? true)),
             ("status_sort", widget.statusSort != nil),
             ("tile_values", widget.tileValues),
+            ("x_query", !(widget.xQuery?.isEmpty ?? true)),
+            ("y_query", !(widget.yQuery?.isEmpty ?? true)),
+            ("x_label", !(widget.xLabel?.isEmpty ?? true)),
+            ("y_label", !(widget.yLabel?.isEmpty ?? true)),
+            ("x_unit", !(widget.xUnit?.isEmpty ?? true)),
+            ("y_unit", !(widget.yUnit?.isEmpty ?? true)),
+            ("max_points", widget.maxPoints != nil),
             ("ruleset", !(widget.ruleset?.isEmpty ?? true)),
             ("states", !widget.states.isEmpty),
             ("levels", !widget.levels.isEmpty),

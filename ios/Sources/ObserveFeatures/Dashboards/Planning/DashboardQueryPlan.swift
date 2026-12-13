@@ -167,6 +167,8 @@ public struct DashboardWidgetExecution: Sendable, Hashable {
     public let comparisonOffset: TimeInterval?
     /// When `true`, baseline fetch failures degrade to primary-only data with a warning rather than failing the widget.
     public let allowsBaselineDegradation: Bool
+    /// Optional paired secondary canonical request key for `scatter` widgets (`y_query`).
+    public let pairedSecondaryRequest: DashboardRequestKey?
     /// Optional local alert projection filter (`alert_status` and `alert_list`).
     public let alertFilter: DashboardAlertFilter?
     /// Optional local sort and post-sort limit projection for `issue_list` widgets.
@@ -208,8 +210,11 @@ public struct DashboardWidgetExecution: Sendable, Hashable {
             return ordered
         }
         var keys: [DashboardRequestKey] = [primaryRequest]
-        if let previousWindowRequest, previousWindowRequest != primaryRequest {
+        if let previousWindowRequest, !keys.contains(previousWindowRequest) {
             keys.append(previousWindowRequest)
+        }
+        if let pairedSecondaryRequest, !keys.contains(pairedSecondaryRequest) {
+            keys.append(pairedSecondaryRequest)
         }
         for annotation in annotations {
             let key = DashboardRequestKey.log(annotation.request)
@@ -225,6 +230,7 @@ public struct DashboardWidgetExecution: Sendable, Hashable {
         previousWindowRequest: DashboardRequestKey? = nil,
         comparisonOffset: TimeInterval? = nil,
         allowsBaselineDegradation: Bool = false,
+        pairedSecondaryRequest: DashboardRequestKey? = nil,
         alertFilter: DashboardAlertFilter? = nil,
         issueProjection: DashboardIssueProjection? = nil,
         logBucketStep: TimeInterval? = nil,
@@ -237,6 +243,7 @@ public struct DashboardWidgetExecution: Sendable, Hashable {
         self.previousWindowRequest = previousWindowRequest
         self.comparisonOffset = comparisonOffset
         self.allowsBaselineDegradation = allowsBaselineDegradation
+        self.pairedSecondaryRequest = pairedSecondaryRequest
         self.alertFilter = alertFilter
         self.issueProjection = issueProjection
         self.logBucketStep = logBucketStep

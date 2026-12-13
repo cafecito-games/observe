@@ -146,6 +146,18 @@ extension DashboardWidgetDescriptorMatrixTests {
                 .stateMap, .freshness, .statusSort, .tileValues, .mermaid, .bindings, .markdown,
             ]
         ),
+        MatrixExpectation(
+            type: .scatter, requiresDataSource: true, supportsFormula: false, supportsInlineLogs: false,
+            supportsAggOrder: false, expectedAggregationPolicy: .none, expectedNamedQueryFilter: .metricsOnly,
+            mustAllowInDefaultMode: [
+                .title, .span, .project, .range, .step, .whereFilters,
+                .xQuery, .yQuery, .xLabel, .yLabel, .xUnit, .yUnit, .maxPoints,
+            ],
+            mustForbidEverywhere: [
+                .query, .formula, .metric, .source, .aggregation, .groupBy, .top, .unit,
+                .compare, .sparkline, .colourBy, .threshold, .of, .search, .levels, .limit,
+            ]
+        ),
     ]
 
     internal static let operationalExpectations: [MatrixExpectation] = [

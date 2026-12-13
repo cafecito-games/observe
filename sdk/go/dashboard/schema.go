@@ -60,6 +60,12 @@ const (
 
 	// MaxAnnotationLimit is the hard upper bound for WidgetAnnotation.Limit.
 	MaxAnnotationLimit = 200
+
+	// DefaultScatterMaxPoints is the default cap on plotted paired points for scatter widgets.
+	DefaultScatterMaxPoints = 500
+
+	// MaxScatterPoints is the upper bound accepted for scatter max_points.
+	MaxScatterPoints = 5000
 )
 
 var (
@@ -1036,6 +1042,7 @@ const (
 	WidgetTypeBoxPlot       WidgetType = "box_plot"
 	WidgetTypeStateTimeline WidgetType = "state_timeline"
 	WidgetTypeTreemap       WidgetType = "treemap"
+	WidgetTypeScatter       WidgetType = "scatter"
 	WidgetTypeIssueList     WidgetType = "issue_list"
 	WidgetTypeAlertList     WidgetType = "alert_list"
 	WidgetTypeLogStream     WidgetType = "log_stream"
@@ -1063,6 +1070,7 @@ var allWidgetTypes = []WidgetType{
 	WidgetTypeBoxPlot,
 	WidgetTypeStateTimeline,
 	WidgetTypeTreemap,
+	WidgetTypeScatter,
 	WidgetTypeIssueList,
 	WidgetTypeAlertList,
 	WidgetTypeLogStream,
@@ -1365,7 +1373,7 @@ func rejectInvalidWidgetAnnotationJSONFields(data []byte) error {
 
 // Widget describes a single visualization or informational tile inside a Row.
 type Widget struct {
-	Type  WidgetType `yaml:"type" json:"type" enum:"stat,meter,alert_status,session_health,timeseries,quantile_band,stacked_area,log_volume,bar,pie,heatmap,status_grid,histogram,box_plot,state_timeline,treemap,issue_list,alert_list,log_stream,transactions,service_graph,diagram,table,note" doc:"Widget visualization type."`
+	Type  WidgetType `yaml:"type" json:"type" enum:"stat,meter,alert_status,session_health,timeseries,quantile_band,stacked_area,log_volume,bar,pie,heatmap,status_grid,histogram,box_plot,state_timeline,treemap,scatter,issue_list,alert_list,log_stream,transactions,service_graph,diagram,table,note" doc:"Widget visualization type."`
 	Title string     `yaml:"title,omitempty" json:"title,omitempty" doc:"Optional display title shown in the widget header."`
 	Span  *int       `yaml:"span,omitempty" json:"span,omitempty" minimum:"1" maximum:"12" doc:"Optional column width out of 12; omitted widgets share remaining row columns evenly."`
 
@@ -1413,6 +1421,13 @@ type Widget struct {
 	Freshness      string             `yaml:"freshness,omitempty" json:"freshness,omitempty" example:"5m" doc:"Maximum sample age for a status_grid group to be evaluated as fresh (positive duration >= 10s and <= effective range; defaults to 5m). Older or missing samples classify as unknown."`
 	StatusSort     StatusGridSort     `yaml:"status_sort,omitempty" json:"status_sort,omitempty" enum:"name,severity" doc:"Tile ordering for status_grid widgets: name (stable alphabetical default) or severity (failed, degraded, unknown, healthy)."`
 	TileValues     bool               `yaml:"tile_values,omitempty" json:"tile_values,omitempty" doc:"Whether each status_grid tile displays the formatted latest sample value alongside status text and icon (defaults to false)."`
+	XQuery         string             `yaml:"x_query,omitempty" json:"x_query,omitempty" doc:"Name of a declared metric query in dashboard queries plotted on the X axis of a scatter widget."`
+	YQuery         string             `yaml:"y_query,omitempty" json:"y_query,omitempty" doc:"Name of a declared metric query in dashboard queries plotted on the Y axis of a scatter widget."`
+	XLabel         string             `yaml:"x_label,omitempty" json:"x_label,omitempty" doc:"Optional X-axis title override for scatter widgets (defaults to the X query metric name)."`
+	YLabel         string             `yaml:"y_label,omitempty" json:"y_label,omitempty" doc:"Optional Y-axis title override for scatter widgets (defaults to the Y query metric name)."`
+	XUnit          string             `yaml:"x_unit,omitempty" json:"x_unit,omitempty" doc:"Optional X-axis display unit override for scatter widgets (e.g. bytes, KB, req/s)."`
+	YUnit          string             `yaml:"y_unit,omitempty" json:"y_unit,omitempty" doc:"Optional Y-axis display unit override for scatter widgets (e.g. ms, %)."`
+	MaxPoints      *int               `yaml:"max_points,omitempty" json:"max_points,omitempty" minimum:"1" maximum:"5000" doc:"Optional deterministic cap on plotted paired points for scatter widgets (1-5000, defaults to 500)."`
 
 	RuleSet string   `yaml:"ruleset,omitempty" json:"ruleset,omitempty" doc:"Optional alert rule set filter for alert_status and alert_list widgets."`
 	States  []string `yaml:"states,omitempty" json:"states,omitempty" doc:"Alert states to include in alert_list widgets (firing, pending, ok)."`
@@ -1516,7 +1531,11 @@ func rejectInvalidWidgetJSONFields(data []byte) error {
 				return fmt.Errorf("compare_offset must be a positive duration string, not %q", rawOffset)
 			}
 		}
-		if strings.EqualFold(key, "category_by") || strings.EqualFold(key, "series_by") || strings.EqualFold(key, "freshness") {
+		if strings.EqualFold(key, "category_by") || strings.EqualFold(key, "series_by") ||
+			strings.EqualFold(key, "freshness") ||
+			strings.EqualFold(key, "x_query") || strings.EqualFold(key, "y_query") ||
+			strings.EqualFold(key, "x_label") || strings.EqualFold(key, "y_label") ||
+			strings.EqualFold(key, "x_unit") || strings.EqualFold(key, "y_unit") {
 			fieldName := strings.ToLower(key)
 			if isNull {
 				return fmt.Errorf("%s must be a non-empty string, not null", fieldName)
@@ -1528,6 +1547,9 @@ func rejectInvalidWidgetJSONFields(data []byte) error {
 		}
 		if strings.EqualFold(key, "state_map") && isNull {
 			return errors.New("state_map must be an array, not null")
+		}
+		if strings.EqualFold(key, "max_points") && bytes.Equal(trimmedValue, []byte("null")) {
+			return fmt.Errorf("max_points must be an integer between 1 and %d, not null", MaxScatterPoints)
 		}
 	}
 	return nil
@@ -1650,6 +1672,15 @@ func (w Widget) EffectiveTreemapColour() TreemapColourMode {
 		return DefaultTreemapColour
 	}
 	return w.TreemapColour
+}
+
+// EffectiveMaxPoints returns the widget's configured max_points, defaulting to
+// DefaultScatterMaxPoints when omitted.
+func (w Widget) EffectiveMaxPoints() int {
+	if w.MaxPoints == nil {
+		return DefaultScatterMaxPoints
+	}
+	return *w.MaxPoints
 }
 
 // EffectiveRange returns the parsed dashboard range duration, defaulting to DefaultRange when omitted.

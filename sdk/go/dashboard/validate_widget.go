@@ -291,6 +291,7 @@ func validateWidgetCommonOptions(widget Widget, addWidgetError func(field, messa
 			addWidgetError("treemap_colour", "treemap_colour is only supported on treemap widgets")
 		}
 	}
+	validateScatterCommonOptions(widget, addWidgetError)
 }
 
 func validateColourBy(colour ColourThresholds, addWidgetError func(field, message string)) {
@@ -603,6 +604,19 @@ func validateWidgetByType(
 			referencedQueryDeclared,
 			formulaQueryRefs,
 			queryMeta,
+			addWidgetError,
+		)
+
+	case WidgetTypeScatter:
+		validateScatterWidget(
+			widget,
+			hasQuery,
+			hasFormula,
+			hasInlineMetric,
+			hasInlineSource,
+			queryMeta,
+			declaredFormulas,
+			formulaContext,
 			addWidgetError,
 		)
 

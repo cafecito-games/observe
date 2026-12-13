@@ -247,6 +247,17 @@ internal enum DashboardWidgetFieldCodec: Sendable {
         FieldBinding(field: .freshness, isPopulated: { $0.freshness != nil }, clear: { $0.setFreshness(nil) }),
         FieldBinding(field: .statusSort, isPopulated: { $0.statusSort != nil }, clear: { $0.setStatusSort(nil) }),
         FieldBinding(field: .tileValues, isPopulated: { $0.tileValues }, clear: { $0.setTileValues(false) }),
+        FieldBinding(field: .xQuery, isPopulated: { $0.xQuery != nil }, clear: { $0.setXQuery(nil) }),
+        FieldBinding(field: .yQuery, isPopulated: { $0.yQuery != nil }, clear: { $0.setYQuery(nil) }),
+        FieldBinding(field: .xLabel, isPopulated: { $0.xLabel != nil }, clear: { $0.setXLabel(nil) }),
+        FieldBinding(field: .yLabel, isPopulated: { $0.yLabel != nil }, clear: { $0.setYLabel(nil) }),
+        FieldBinding(field: .xUnit, isPopulated: { $0.xUnit != nil }, clear: { $0.setXUnit(nil) }),
+        FieldBinding(field: .yUnit, isPopulated: { $0.yUnit != nil }, clear: { $0.setYUnit(nil) }),
+        FieldBinding(
+            field: .maxPoints,
+            isPopulated: { $0.maxPoints != nil },
+            clear: { _ = try? $0.setMaxPoints(nil) }
+        ),
     ]
 }
 

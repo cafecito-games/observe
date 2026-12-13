@@ -10,6 +10,8 @@ extension DashboardWidgetData {
         switch self {
         case .metric(let primary, _):
             return primary.series.allSatisfy { $0.points.isEmpty && $0.summary.isEmpty }
+        case .metricPair(let x, let y):
+            return x.series.allSatisfy { $0.points.isEmpty } || y.series.allSatisfy { $0.points.isEmpty }
         case .metricDistribution(let result):
             return result.series.isEmpty || result.series.allSatisfy { $0.buckets.isEmpty || $0.count < 1 }
         case .formula(let formulaData):
@@ -49,6 +51,8 @@ extension DashboardWidgetData {
         switch self {
         case .metric(let primary, _):
             return "\(primary.series.count) metric series loaded"
+        case .metricPair(let x, let y):
+            return "\(x.series.count) X and \(y.series.count) Y metric series loaded"
         case .metricDistribution(let result):
             return "\(result.series.count) distribution series loaded"
         case .formula(let formulaData):
