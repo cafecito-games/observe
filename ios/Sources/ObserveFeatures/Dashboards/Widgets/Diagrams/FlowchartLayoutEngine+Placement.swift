@@ -200,4 +200,103 @@ extension FlowchartLayoutEngine {
         )
         return NormalizedPlacement(nodes: shiftedNodes, subgraphs: shiftedSubgraphs, canvasSize: canvasSize)
     }
+
+    internal static func fitCanvasToRoutedEdges(
+        nodes: [FlowchartNodeLayout],
+        subgraphs: [FlowchartSubgraphLayout],
+        edges: [FlowchartEdgeLayout],
+        canvasSize: CGSize
+    ) -> RoutedLayoutResult {
+        guard let bounds = combinedBounds(nodes: nodes, subgraphs: subgraphs, edges: edges) else {
+            return RoutedLayoutResult(nodes: nodes, subgraphs: subgraphs, edges: edges, canvasSize: canvasSize)
+        }
+        let shift = CGPoint(x: max(0, outerMargin - bounds.minX), y: max(0, outerMargin - bounds.minY))
+        return shiftRoutedLayout(
+            nodes: nodes,
+            subgraphs: subgraphs,
+            edges: edges,
+            shift: shift,
+            canvasSize: CGSize(
+                width: max(canvasSize.width, bounds.maxX + shift.x + outerMargin),
+                height: max(canvasSize.height, bounds.maxY + shift.y + outerMargin)
+            )
+        )
+    }
+
+    private static func combinedBounds(
+        nodes: [FlowchartNodeLayout],
+        subgraphs: [FlowchartSubgraphLayout],
+        edges: [FlowchartEdgeLayout]
+    ) -> CGRect? {
+        var bounds: CGRect?
+        func include(_ rect: CGRect) {
+            bounds = bounds?.union(rect) ?? rect
+        }
+        for node in nodes { include(node.frame) }
+        for subgraph in subgraphs { include(subgraph.frame) }
+        for edge in edges where edge.stroke != "invisible" {
+            for point in edge.points {
+                include(CGRect(x: point.x - 4, y: point.y - 4, width: 8, height: 8))
+            }
+            if edge.labelText != nil || edge.userDefinedID {
+                include(
+                    estimatedEdgeLabelRect(
+                        center: edge.labelCenter,
+                        labelText: edge.labelText,
+                        hasExplicitID: edge.userDefinedID
+                    )
+                )
+            }
+        }
+        return bounds
+    }
+
+    private static func shiftRoutedLayout(
+        nodes: [FlowchartNodeLayout],
+        subgraphs: [FlowchartSubgraphLayout],
+        edges: [FlowchartEdgeLayout],
+        shift: CGPoint,
+        canvasSize: CGSize
+    ) -> RoutedLayoutResult {
+        let shiftedNodes = nodes.map { node in
+            FlowchartNodeLayout(
+                id: node.id,
+                label: node.label,
+                shape: node.shape,
+                frame: node.frame.offsetBy(dx: shift.x, dy: shift.y),
+                layer: node.layer,
+                order: node.order,
+                subgraphID: node.subgraphID
+            )
+        }
+        let shiftedSubgraphs = subgraphs.map { subgraph in
+            FlowchartSubgraphLayout(
+                id: subgraph.id,
+                title: subgraph.title,
+                parentID: subgraph.parentID,
+                frame: subgraph.frame.offsetBy(dx: shift.x, dy: shift.y),
+                depth: subgraph.depth
+            )
+        }
+        let shiftedEdges = edges.map { edge in
+            FlowchartEdgeLayout(
+                id: edge.id,
+                userDefinedID: edge.userDefinedID,
+                from: edge.from,
+                to: edge.to,
+                stroke: edge.stroke,
+                arrowType: edge.arrowType,
+                labelText: edge.labelText,
+                points: edge.points.map { CGPoint(x: $0.x + shift.x, y: $0.y + shift.y) },
+                labelCenter: CGPoint(x: edge.labelCenter.x + shift.x, y: edge.labelCenter.y + shift.y),
+                isBackEdge: edge.isBackEdge
+            )
+        }
+        return RoutedLayoutResult(
+            nodes: shiftedNodes,
+            subgraphs: shiftedSubgraphs,
+            edges: shiftedEdges,
+            canvasSize: canvasSize
+        )
+    }
 }

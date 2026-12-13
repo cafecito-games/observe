@@ -137,105 +137,6 @@ extension FlowchartLayoutEngine {
         }
     }
 
-    internal static func fitCanvasToRoutedEdges(
-        nodes: [FlowchartNodeLayout],
-        subgraphs: [FlowchartSubgraphLayout],
-        edges: [FlowchartEdgeLayout],
-        canvasSize: CGSize
-    ) -> RoutedLayoutResult {
-        guard let bounds = combinedBounds(nodes: nodes, subgraphs: subgraphs, edges: edges) else {
-            return RoutedLayoutResult(nodes: nodes, subgraphs: subgraphs, edges: edges, canvasSize: canvasSize)
-        }
-        let shift = CGPoint(x: max(0, outerMargin - bounds.minX), y: max(0, outerMargin - bounds.minY))
-        return shiftRoutedLayout(
-            nodes: nodes,
-            subgraphs: subgraphs,
-            edges: edges,
-            shift: shift,
-            canvasSize: CGSize(
-                width: max(canvasSize.width, bounds.maxX + shift.x + outerMargin),
-                height: max(canvasSize.height, bounds.maxY + shift.y + outerMargin)
-            )
-        )
-    }
-
-    private static func combinedBounds(
-        nodes: [FlowchartNodeLayout],
-        subgraphs: [FlowchartSubgraphLayout],
-        edges: [FlowchartEdgeLayout]
-    ) -> CGRect? {
-        var bounds: CGRect?
-        func include(_ rect: CGRect) {
-            bounds = bounds?.union(rect) ?? rect
-        }
-        for node in nodes { include(node.frame) }
-        for subgraph in subgraphs { include(subgraph.frame) }
-        for edge in edges where edge.stroke != "invisible" {
-            for point in edge.points {
-                include(CGRect(x: point.x - 4, y: point.y - 4, width: 8, height: 8))
-            }
-            if edge.labelText != nil || edge.userDefinedID {
-                include(
-                    estimatedEdgeLabelRect(
-                        center: edge.labelCenter,
-                        labelText: edge.labelText,
-                        hasExplicitID: edge.userDefinedID
-                    )
-                )
-            }
-        }
-        return bounds
-    }
-
-    private static func shiftRoutedLayout(
-        nodes: [FlowchartNodeLayout],
-        subgraphs: [FlowchartSubgraphLayout],
-        edges: [FlowchartEdgeLayout],
-        shift: CGPoint,
-        canvasSize: CGSize
-    ) -> RoutedLayoutResult {
-        let shiftedNodes = nodes.map { node in
-            FlowchartNodeLayout(
-                id: node.id,
-                label: node.label,
-                shape: node.shape,
-                frame: node.frame.offsetBy(dx: shift.x, dy: shift.y),
-                layer: node.layer,
-                order: node.order,
-                subgraphID: node.subgraphID
-            )
-        }
-        let shiftedSubgraphs = subgraphs.map { subgraph in
-            FlowchartSubgraphLayout(
-                id: subgraph.id,
-                title: subgraph.title,
-                parentID: subgraph.parentID,
-                frame: subgraph.frame.offsetBy(dx: shift.x, dy: shift.y),
-                depth: subgraph.depth
-            )
-        }
-        let shiftedEdges = edges.map { edge in
-            FlowchartEdgeLayout(
-                id: edge.id,
-                userDefinedID: edge.userDefinedID,
-                from: edge.from,
-                to: edge.to,
-                stroke: edge.stroke,
-                arrowType: edge.arrowType,
-                labelText: edge.labelText,
-                points: edge.points.map { CGPoint(x: $0.x + shift.x, y: $0.y + shift.y) },
-                labelCenter: CGPoint(x: edge.labelCenter.x + shift.x, y: edge.labelCenter.y + shift.y),
-                isBackEdge: edge.isBackEdge
-            )
-        }
-        return RoutedLayoutResult(
-            nodes: shiftedNodes,
-            subgraphs: shiftedSubgraphs,
-            edges: shiftedEdges,
-            canvasSize: canvasSize
-        )
-    }
-
     private static func computeEdgePoints(
         _ context: EdgeRoutingContext,
         obstacles: EdgeObstacles
@@ -251,14 +152,18 @@ extension FlowchartLayoutEngine {
 
         let (start, end) = edgeEndpoints(for: context)
         let baseOffset: CGFloat = context.parallelOffset * 28 + (context.isBackEdge ? 38 : 0)
-        let candidateMultipliers: [CGFloat] = [0, 1, -1, 2, -2, 3, -3, 4, -4, 5, -5, 6, -6]
-        let stepSize: CGFloat = 52
+        let offsets = candidateOffsets(
+            start: start,
+            end: end,
+            baseOffset: baseOffset,
+            context: context,
+            obstacles: obstacles
+        )
 
         var bestResult = quadraticCurve(start: start, end: end, offset: baseOffset, direction: context.direction)
         var bestPenalty = CGFloat.greatestFiniteMagnitude
 
-        for multiplier in candidateMultipliers {
-            let offset = baseOffset + multiplier * stepSize
+        for offset in offsets {
             let candidate = quadraticCurve(start: start, end: end, offset: offset, direction: context.direction)
             let penalty = routingPenalty(for: candidate, context: context, obstacles: obstacles)
             if penalty == 0 {
@@ -270,6 +175,40 @@ extension FlowchartLayoutEngine {
             }
         }
         return bestResult
+    }
+
+    private static func candidateOffsets(
+        start: CGPoint,
+        end: CGPoint,
+        baseOffset: CGFloat,
+        context: EdgeRoutingContext,
+        obstacles: EdgeObstacles
+    ) -> [CGFloat] {
+        let stepSize: CGFloat = 52
+        let labelRect = estimatedEdgeLabelRect(
+            center: .zero,
+            labelText: context.labelText,
+            hasExplicitID: context.edge.userDefinedID
+        )
+        let halfSpan = (context.direction.isHorizontal ? labelRect.height : labelRect.width) / 2 + 12
+        let chordMid = context.direction.isHorizontal ? (start.y + end.y) / 2 : (start.x + end.x) / 2
+        var maxDisplacement: CGFloat = 0
+        for rect in obstacles.intermediateNodeRects + obstacles.placedLabelRects {
+            let minCoord = context.direction.isHorizontal ? rect.minY : rect.minX
+            let maxCoord = context.direction.isHorizontal ? rect.maxY : rect.maxX
+            maxDisplacement = max(maxDisplacement, max(maxCoord - chordMid, chordMid - minCoord) + halfSpan)
+        }
+        // Bezier midpoint displaces by 0.5 * offset and quarter points by 0.375 * offset.
+        let requiredOffset = ceil(maxDisplacement / 0.375) + abs(baseOffset) + stepSize
+        let maxSteps = max(6, min(200, Int(ceil(requiredOffset / stepSize))))
+        var offsets: [CGFloat] = [baseOffset]
+        offsets.reserveCapacity(1 + maxSteps * 2)
+        for step in 1...maxSteps {
+            let delta = CGFloat(step) * stepSize
+            offsets.append(baseOffset + delta)
+            offsets.append(baseOffset - delta)
+        }
+        return offsets
     }
 
     private static func edgeEndpoints(for context: EdgeRoutingContext) -> (CGPoint, CGPoint) {

@@ -60,6 +60,40 @@ struct DashboardDiagramLayoutEdgeCasesTests {
         }
     }
 
+    @Test("Wide TD intermediate node and long bypass edge label dynamically search beyond fixed offsets")
+    func wideTDIntermediateNodeBypassEdgeLabelClearsObstacle() throws {
+        let source = """
+            flowchart TD
+              A[Gateway] --> B[Payment processing service]
+              B --> C[Ledger]
+              A bypass@-->|Synchronous fallback request| C
+            """
+        let parsed = try DashboardMermaidParser.parse(source)
+        let flowchart = try #require(parsed.flowchart)
+        let layout = FlowchartLayoutEngine.layout(flowchart)
+
+        let nodeA = try #require(layout.nodes.first { $0.id == "A" })
+        let nodeB = try #require(layout.nodes.first { $0.id == "B" })
+        let nodeC = try #require(layout.nodes.first { $0.id == "C" })
+        let bypassEdge = try #require(layout.edges.first { $0.id == "bypass" })
+        #expect(bypassEdge.userDefinedID)
+
+        let bypassLabelRect = FlowchartLayoutEngine.estimatedEdgeLabelRect(
+            center: bypassEdge.labelCenter,
+            labelText: bypassEdge.labelText,
+            hasExplicitID: bypassEdge.userDefinedID
+        )
+        #expect(!bypassLabelRect.intersects(nodeB.frame))
+        #expect(!bypassLabelRect.intersects(nodeA.frame))
+        #expect(!bypassLabelRect.intersects(nodeC.frame))
+
+        let canvasRect = CGRect(origin: .zero, size: layout.canvasSize)
+        #expect(canvasRect.contains(bypassLabelRect))
+        for point in bypassEdge.points {
+            #expect(canvasRect.contains(point))
+        }
+    }
+
     @Test("Automatic viewport fit scales large 12-node LR chains cleanly inside compact 320pt preview")
     func automaticFitDoesNotClipLargeFlowchartInCompactViewport() throws {
         let links = (1..<12).map { index in "  n\(index)[Stage \(index)] --> n\(index + 1)[Stage \(index + 1)]" }
