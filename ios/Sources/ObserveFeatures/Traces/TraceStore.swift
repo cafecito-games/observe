@@ -28,22 +28,43 @@ public final class TraceStore {
     @ObservationIgnored
     private let onReenrollmentRequired: (@MainActor (ObserveError) -> Void)?
     @ObservationIgnored
+    private let waterfallBuilder: @Sendable (TraceBundle) -> TraceWaterfall
+    @ObservationIgnored
     private var loadGeneration: UInt64 = 0
     @ObservationIgnored
     private var activeLoadTask: Task<Void, Never>?
 
-    public init(
+    public convenience init(
         traceID: String,
         timeRange: TimeRange,
         traceService: any TraceService,
         serverURL: URL? = nil,
         onReenrollmentRequired: (@MainActor (ObserveError) -> Void)? = nil
     ) {
+        self.init(
+            traceID: traceID,
+            timeRange: timeRange,
+            traceService: traceService,
+            serverURL: serverURL,
+            onReenrollmentRequired: onReenrollmentRequired,
+            waterfallBuilder: { TraceWaterfallBuilder.build(from: $0) }
+        )
+    }
+
+    internal init(
+        traceID: String,
+        timeRange: TimeRange,
+        traceService: any TraceService,
+        serverURL: URL? = nil,
+        onReenrollmentRequired: (@MainActor (ObserveError) -> Void)? = nil,
+        waterfallBuilder: @escaping @Sendable (TraceBundle) -> TraceWaterfall
+    ) {
         self.traceID = traceID.trimmingCharacters(in: .whitespacesAndNewlines)
         self.timeRange = timeRange
         self.traceService = traceService
         self.serverURL = serverURL
         self.onReenrollmentRequired = onReenrollmentRequired
+        self.waterfallBuilder = waterfallBuilder
     }
 
     deinit {
@@ -156,14 +177,19 @@ public final class TraceStore {
 
         let targetTraceID = traceID
         let service = traceService
+        let buildWaterfall = waterfallBuilder
 
         let task = Task { [weak self] in
             do {
-                let bundle = try await service.fetchTrace(traceID: targetTraceID)
+                let waterfall = try await Self.fetchAndBuildWaterfall(
+                    traceID: targetTraceID,
+                    service: service,
+                    buildWaterfall: buildWaterfall
+                )
                 guard !Task.isCancelled else {
                     return
                 }
-                self?.applyLoadedBundle(bundle, generation: generation)
+                self?.applyLoadedWaterfall(waterfall, generation: generation)
             } catch {
                 self?.handleLoadFailure(error, generation: generation)
             }
@@ -176,33 +202,43 @@ public final class TraceStore {
         }
     }
 
-    private func applyLoadedBundle(_ bundle: TraceBundle, generation: UInt64) {
-        guard generation == loadGeneration else {
+    private nonisolated static func fetchAndBuildWaterfall(
+        traceID: String,
+        service: any TraceService,
+        buildWaterfall: @Sendable (TraceBundle) -> TraceWaterfall
+    ) async throws -> TraceWaterfall {
+        try Task.checkCancellation()
+        let bundle = try await service.fetchTrace(traceID: traceID)
+        try Task.checkCancellation()
+        return buildWaterfall(bundle)
+    }
+
+    private func applyLoadedWaterfall(_ waterfall: TraceWaterfall, generation: UInt64) {
+        guard !Task.isCancelled, generation == loadGeneration else {
             return
         }
 
-        let built = TraceWaterfallBuilder.build(from: bundle)
         let previousSelectedID = selectedSpanID
         let wasZoomed = viewport.isZoomed
         let previousStart = viewport.startMilliseconds
         let previousEnd = viewport.endMilliseconds
 
-        state = .loaded(built)
+        state = .loaded(waterfall)
 
-        if let previousSelectedID, built.row(for: previousSelectedID) != nil {
+        if let previousSelectedID, waterfall.row(for: previousSelectedID) != nil {
             selectedSpanID = previousSelectedID
         } else {
-            selectedSpanID = built.defaultSelectedSpanID
+            selectedSpanID = waterfall.defaultSelectedSpanID
         }
 
-        if wasZoomed, built.totalDurationMilliseconds > 0, previousStart < built.totalDurationMilliseconds {
+        if wasZoomed, waterfall.totalDurationMilliseconds > 0, previousStart < waterfall.totalDurationMilliseconds {
             viewport = TraceTimeViewport(
                 startMilliseconds: previousStart,
-                endMilliseconds: min(previousEnd, built.totalDurationMilliseconds),
-                totalDurationMilliseconds: built.totalDurationMilliseconds
+                endMilliseconds: min(previousEnd, waterfall.totalDurationMilliseconds),
+                totalDurationMilliseconds: waterfall.totalDurationMilliseconds
             )
         } else {
-            viewport = .full(totalDurationMilliseconds: built.totalDurationMilliseconds)
+            viewport = .full(totalDurationMilliseconds: waterfall.totalDurationMilliseconds)
         }
     }
 
