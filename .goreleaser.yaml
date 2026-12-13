@@ -2,14 +2,17 @@
 version: 2
 
 # Nested, independently versioned modules in this repository carry path-prefixed
-# tags (sdk/go/vX.Y.Z, scout/vX.Y.Z, cli/vX.Y.Z, server/vX.Y.Z). GoReleaser OSS
-# expects a plain SemVer tag in GORELEASER_CURRENT_TAG, so ignore non-root
-# module tags and iOS tags during git tag resolution.
+# tags (sdk/go/vX.Y.Z, integrations/*/vX.Y.Z, scout/vX.Y.Z, cli/vX.Y.Z, server/vX.Y.Z).
+# GoReleaser OSS expects a plain SemVer tag in GORELEASER_CURRENT_TAG, so ignore
+# non-root module tags and iOS tags during git tag resolution.
 git:
   ignore_tags:
     - "sdk/*"
+    - "integrations/*"
     - "scout/*"
     - "cli/*"
+    - "server/*"
+    - "symbolic/*"
     - "ios-*"
 
 project_name: observe
