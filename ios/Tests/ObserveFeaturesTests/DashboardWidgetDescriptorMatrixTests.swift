@@ -22,16 +22,16 @@ struct DashboardWidgetDescriptorMatrixTests {
         let mustForbidEverywhere: [DashboardWidgetField]
     }
 
-    @Test("All 17 widget types have descriptors mirroring sdk/go/dashboard/validate_widget.go")
-    func allSeventeenDescriptorsMatchGoValidationMatrix() {
-        #expect(DashboardWidgetDescriptorMatrix.allDescriptors.count == 17)
+    @Test("All 18 widget types have descriptors mirroring sdk/go/dashboard/validate_widget.go")
+    func allEighteenDescriptorsMatchGoValidationMatrix() {
+        #expect(DashboardWidgetDescriptorMatrix.allDescriptors.count == 18)
         #expect(
             Set(DashboardWidgetDescriptorMatrix.allDescriptors.map(\.widgetType))
                 == Set(DashboardWidgetType.allCases)
         )
 
         let expectations = Self.metricExpectations + Self.operationalExpectations
-        #expect(expectations.count == 17)
+        #expect(expectations.count == 18)
         for expectation in expectations {
             verifyExpectation(expectation)
         }
@@ -257,7 +257,21 @@ extension DashboardWidgetDescriptorMatrixTests {
             type: .bar, requiresDataSource: true, supportsFormula: true, supportsInlineLogs: true,
             supportsAggOrder: false, expectedAggregationPolicy: .anyCanonical, expectedNamedQueryFilter: .any,
             mustAllowInDefaultMode: [.title, .span, .query, .unit, .colourBy],
-            mustForbidEverywhere: [.of, .aggregationOrder, .aggregations, .stackMode, .threshold, .markdown]
+            mustForbidEverywhere: [
+                .of, .style, .aggregationOrder, .aggregations, .stackMode, .threshold,
+                .pieStyle, .showTotal, .pieLabels, .markdown,
+            ]
+        ),
+        MatrixExpectation(
+            type: .pie, requiresDataSource: true, supportsFormula: true, supportsInlineLogs: true,
+            supportsAggOrder: false, expectedAggregationPolicy: .additiveOnly, expectedNamedQueryFilter: .any,
+            mustAllowInDefaultMode: [
+                .title, .span, .query, .aggregation, .unit, .pieStyle, .showTotal, .pieLabels,
+            ],
+            mustForbidEverywhere: [
+                .of, .style, .aggregationOrder, .aggregations, .stackMode, .compare, .sparkline,
+                .colourBy, .threshold, .markdown,
+            ]
         ),
         MatrixExpectation(
             type: .heatmap, requiresDataSource: true, supportsFormula: true, supportsInlineLogs: false,

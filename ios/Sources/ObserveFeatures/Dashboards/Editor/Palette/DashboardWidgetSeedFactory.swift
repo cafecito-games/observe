@@ -12,7 +12,7 @@ public enum DashboardWidgetConfigurationReadiness: Sendable, Hashable {
     case unsupported(rawType: String)
 
     private static let anyDataSourceTypes: Set<DashboardWidgetType> = [
-        .stat, .meter, .timeseries, .bar, .heatmap, .stackedArea,
+        .stat, .meter, .timeseries, .bar, .pie, .heatmap, .stackedArea,
     ]
     private static let metricOnlySourceTypes: Set<DashboardWidgetType> = [
         .quantileBand, .histogram, .boxPlot,
@@ -110,11 +110,11 @@ public enum DashboardWidgetSeedFactory: Sendable {
                 of: defaultMeterDenominator,
                 rawObject: rawObject
             )
-        case .stackedArea:
+        case .stackedArea, .pie:
             rawObject["agg"] = .string(MetricAggregation.sum.rawValue)
             return DashboardWidgetDraft(
                 id: id,
-                kind: .known(.stackedArea),
+                kind: .known(widgetType),
                 title: paletteItem.title,
                 span: span,
                 aggregation: .sum,

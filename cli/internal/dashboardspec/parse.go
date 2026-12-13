@@ -165,6 +165,10 @@ func ParseYAMLUnvalidated(file string, data []byte) (dashboard.Dashboard, error)
 		return dashboard.Dashboard{}, nullErrs
 	}
 
+	if nullPieErrs := findNullWidgetPieFields(file, rootMapping); len(nullPieErrs) > 0 {
+		return dashboard.Dashboard{}, nullPieErrs
+	}
+
 	var board dashboard.Dashboard
 	structDecoder := yaml.NewDecoder(bytes.NewReader(data))
 	structDecoder.KnownFields(true)
@@ -500,6 +504,54 @@ func findNullWidgetStackModes(file string, rootMapping *yaml.Node) ParseErrors {
 						Column:  max(keyNode.Column, 1),
 						Message: `stack_mode must be a string ("absolute" or "percent"), not null`,
 					})
+				}
+			}
+		}
+	}
+	return errs
+}
+
+func findNullWidgetPieFields(file string, rootMapping *yaml.Node) ParseErrors {
+	_, sectionsNode, found := resolveMappingEntry(rootMapping, "sections", make(map[*yaml.Node]bool))
+	if !found || sectionsNode == nil || sectionsNode.Kind != yaml.SequenceNode {
+		return nil
+	}
+
+	pieFields := []struct {
+		key     string
+		message string
+	}{
+		{key: "pie_style", message: "pie_style must be a non-empty string, not null"},
+		{key: "pie_labels", message: "pie_labels must be a non-empty string, not null"},
+		{key: "show_total", message: "show_total must be a boolean, not null"},
+	}
+
+	var errs ParseErrors
+	for _, sectionNode := range sectionsNode.Content {
+		_, rowsNode, hasRows := resolveMappingEntry(resolveYAMLAlias(sectionNode), "rows", make(map[*yaml.Node]bool))
+		if !hasRows || rowsNode == nil || rowsNode.Kind != yaml.SequenceNode {
+			continue
+		}
+		for _, rowNode := range rowsNode.Content {
+			_, widgetsNode, hasWidgets := resolveMappingEntry(resolveYAMLAlias(rowNode), "widgets", make(map[*yaml.Node]bool))
+			if !hasWidgets || widgetsNode == nil || widgetsNode.Kind != yaml.SequenceNode {
+				continue
+			}
+			for _, widgetNode := range widgetsNode.Content {
+				widgetMapping := resolveYAMLAlias(widgetNode)
+				if widgetMapping == nil || widgetMapping.Kind != yaml.MappingNode {
+					continue
+				}
+				for _, field := range pieFields {
+					keyNode, valueNode, exists := resolveMappingEntry(widgetMapping, field.key, make(map[*yaml.Node]bool))
+					if exists && valueNode != nil && valueNode.Kind == yaml.ScalarNode && valueNode.ShortTag() == "!!null" {
+						errs = append(errs, ParseError{
+							File:    file,
+							Line:    max(valueNode.Line, max(keyNode.Line, 1)),
+							Column:  max(valueNode.Column, max(keyNode.Column, 1)),
+							Message: field.message,
+						})
+					}
 				}
 			}
 		}

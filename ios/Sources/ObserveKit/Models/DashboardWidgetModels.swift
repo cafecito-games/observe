@@ -37,6 +37,7 @@ public enum DashboardWidgetType: String, Sendable, Hashable, CaseIterable, Codab
     case stackedArea = "stacked_area"
     case logVolume = "log_volume"
     case bar
+    case pie
     case heatmap
     case histogram
     case boxPlot = "box_plot"
@@ -95,6 +96,20 @@ public enum DashboardStackMode: String, Sendable, Hashable, CaseIterable, Codabl
 /// Supported comparison periods for stat widgets.
 public enum DashboardCompareMode: String, Sendable, Hashable, CaseIterable, Codable {
     case previousWindow = "previous_window"
+}
+
+/// Selects whether a `pie` widget renders as a solid pie (`.pie`, default) or a hollow donut ring (`.donut`).
+public enum DashboardPieStyle: String, Sendable, Hashable, CaseIterable, Codable {
+    case pie
+    case donut
+}
+
+/// Selects how slice labels are displayed on a `pie` widget.
+public enum DashboardPieLabels: String, Sendable, Hashable, CaseIterable, Codable {
+    case percent
+    case value
+    case both
+    case none
 }
 
 /// Supported issue sort orders for `issue_list` widgets.
@@ -195,6 +210,9 @@ public struct DashboardWidget: Sendable, Hashable, Identifiable {
     public let threshold: DashboardThresholdRule?
     public let of: Double?
     public let style: DashboardMeterStyle?
+    public let pieStyle: DashboardPieStyle?
+    public let showTotal: Bool
+    public let pieLabels: DashboardPieLabels?
 
     public let ruleset: String?
     public let states: [AlertStatus]
@@ -231,6 +249,16 @@ public struct DashboardWidget: Sendable, Hashable, Identifiable {
         stackMode ?? .absolute
     }
 
+    /// Effective pie style, defaulting to `.pie` when omitted.
+    public var effectivePieStyle: DashboardPieStyle {
+        pieStyle ?? .pie
+    }
+
+    /// Effective pie slice label display mode, defaulting to `.percent` when omitted.
+    public var effectivePieLabels: DashboardPieLabels {
+        pieLabels ?? .percent
+    }
+
     /// Wire type string for this widget.
     public var rawType: String {
         kind.rawType
@@ -262,6 +290,9 @@ public struct DashboardWidget: Sendable, Hashable, Identifiable {
         threshold: DashboardThresholdRule? = nil,
         of: Double? = nil,
         style: DashboardMeterStyle? = nil,
+        pieStyle: DashboardPieStyle? = nil,
+        showTotal: Bool = false,
+        pieLabels: DashboardPieLabels? = nil,
         ruleset: String? = nil,
         states: [AlertStatus] = [],
         levels: [LogLevel] = [],
@@ -304,6 +335,9 @@ public struct DashboardWidget: Sendable, Hashable, Identifiable {
         self.threshold = threshold
         self.of = of
         self.style = style
+        self.pieStyle = pieStyle
+        self.showTotal = showTotal
+        self.pieLabels = pieLabels
         self.ruleset = ruleset
         self.states = states
         self.levels = levels

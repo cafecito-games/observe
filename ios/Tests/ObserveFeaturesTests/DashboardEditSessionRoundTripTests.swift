@@ -29,7 +29,8 @@ struct DashboardEditSessionRoundTripTests {
                 .flatMap(\.widgets)
                 .compactMap { $0.kind.knownType }
         )
-        #expect(presentTypes == Set(DashboardWidgetType.allCases))
+        let expectedLegacyTypes = Set(DashboardWidgetType.allCases).subtracting([.pie])
+        #expect(presentTypes == expectedLegacyTypes)
 
         let compiled = try session.compile()
         #expect(compiled.canonicalJSON == record.rawDocumentJSON)

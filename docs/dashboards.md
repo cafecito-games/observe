@@ -319,6 +319,9 @@ more than one on the same widget is rejected.
 | `colour_by` | `ColourThresholds` | No | none | Severity-based colouring thresholds (`stat`, `meter`, `bar`). See below. |
 | `threshold` | `ThresholdRule` | No | none | Horizontal reference threshold line on charts. See below. |
 | `of` | `float` | Conditional | none | Positive finite budget/target denominator. **Required** on `meter` widgets. |
+| `pie_style` | `string` | No | `pie` | Slice geometry for `pie` widgets: `pie` (full circle) or `donut` (ring cutout). Rejected on non-`pie` widgets. |
+| `show_total` | `bool` | No | `false` | Display the complete window total inside the donut center cutout. Requires `type: pie` with `pie_style: donut`. |
+| `pie_labels` | `string` | No | `percent` | Slice label formatting for `pie` widgets: `percent`, `value`, `both`, or `none`. Rejected on non-`pie` widgets. |
 | `ruleset` | `string` | No | none | Alert ruleset filter (`alert_status`, `alert_list`). Supports `$variable` interpolation. |
 | `states` | `list<string>` | No | all states | Alert states for `alert_list`: `firing`, `pending`, `ok`. |
 | `levels` | `list<string>` | No | all levels | Log severity levels (`trace`, `debug`, `info`, `warn`, `warning`, `error`, `fatal`, case-insensitive) for inline log queries, `log_volume`, and `log_stream`. |
@@ -484,10 +487,11 @@ other, never both. A reference cycle is rejected by name, naming the path it fou
 - **Constant division by zero is rejected.** `errors / 0` and `errors / (3 - 3)` can never produce a
   value in any bucket, so they fail validation rather than leaving a board to render an empty chart
   forever. A constant subexpression that overflows to a non-finite value is rejected the same way.
-- **Allowed widget types:** `stat`, `meter`, `timeseries`, `stacked_area` (referenced metric queries
-  with an `agg` must use additive `sum`, `count`, or `rate`), `bar`, and `heatmap`. Formulas are
-  rejected on `quantile_band`, `histogram`, `box_plot`, `log_volume`, `log_stream`, `alert_status`,
-  `alert_list`, `issue_list`, `transactions`, `service_graph`, `session_health`, and `note`.
+- **Allowed widget types:** `stat`, `meter`, `timeseries`, `stacked_area` and `pie` (referenced
+  metric queries with an `agg` must use additive `sum`, `count`, or `rate`), `bar`, and `heatmap`.
+  Formulas are rejected on `quantile_band`, `histogram`, `box_plot`, `log_volume`, `log_stream`,
+  `alert_status`, `alert_list`, `issue_list`, `transactions`, `service_graph`, `session_health`,
+  and `note`.
 
 ### Aggregation order
 
@@ -526,7 +530,7 @@ every bucket, so there is no order to choose.
 
 ## Widget types
 
-Observe supports the following widget types. Any `type` outside this list is rejected fail-closed rather
+Observe supports the following 19 widget types. Any `type` outside this list is rejected fail-closed rather
 than ignored.
 
 ### Summary table
@@ -542,6 +546,7 @@ than ignored.
 | `stacked_area` | `queryMetrics` (or `queryLogs` / Stage 2 batch) | `query`, `formula`, or inline `metric`/`source`; additive `agg` for metrics | Only `sum`, `count`, `rate` allowed; optional `stack_mode: percent` for 100% shares |
 | `log_volume` | `queryLogs` | *(none beyond `type`)* | Stacked log counts by severity level |
 | `bar` | `queryMetrics` (or `queryLogs` / Stage 2 batch) | `query`, `formula`, or inline `metric`/`source` | Horizontal top-`k` bar chart |
+| `pie` | `queryMetrics` (or `queryLogs` / Stage 2 batch) | `query`, `formula`, or inline `metric`/`source`; additive `agg` for metrics | Pie or donut proportional share chart with top-`N` + `Other` rollup (`pie_style`, `show_total`, `pie_labels`) |
 | `heatmap` | `queryMetrics` or `GET /v1/metrics/distribution` | metric `query` or inline `metric`, also `formula` in group mode | Group × time by default. Use `heatmap_mode: distribution` with `step` for value × time. |
 | `histogram` | `GET /v1/metrics/distribution` (**Stage 2**) | metric `query` or inline `metric` | DDSketch distribution buckets (rejects `formula` and `logs`) |
 | `box_plot` | `GET /v1/metrics/distribution` | metric `query` or inline `metric` | Approximate quartiles with observed min/max whiskers per group |
@@ -642,7 +647,24 @@ accept `project` and `range` (inheriting the board's `project` and `range` when 
    - **Required:** one of `query`, `formula`, or inline `metric`/`source`.
    - **Accepted:** `title`, `span`, `project`, `range`, `where`, `group_by`, `top`, `agg`, `step`,
      `unit`, `colour_by`, plus `levels`/`q` when using inline `source: logs`.
-10. **`heatmap`** — *Group mode uses `queryMetrics` (or Stage 2 `POST /v1/metrics/batch`).*
+10. **`pie`** — *Source: `queryMetrics` (or `queryLogs` / Stage 2 `POST /v1/metrics/batch`)*
+    - **Required:** one of `query`, `formula`, or inline `metric`/`source`. When backed by a metric
+      query or inline metric (without `formula`), an additive `agg` (`sum`, `count`, or `rate`) is
+      required on either the widget or the referenced named query.
+    - **Accepted:** `title`, `span`, `project`, `range`, `where`, `group_by`, `top` (when `> 0`,
+      keeps the top `N` slices and rolls all remaining positive slices into a single `Other` slice
+      client-side so shares always use the complete window total), `agg` (`sum`, `count`, or
+      `rate`), `step`, `unit`, `pie_style` (`pie` default, or `donut`), `show_total` (`bool`,
+      default `false`, displays the window total in the donut center cutout; requires
+      `pie_style: donut`), `pie_labels` (`percent` default, `value`, `both`, or `none`), plus
+      `levels`/`q`/`limit` when log-backed (`source: logs` or a log named query).
+    - **Rejected:** percentile aggregations (`p50`, `p90`, `p95`, `p99`) and non-additive
+      aggregations (`avg`, `min`, `max`, `last`) on the widget, on the referenced query, or on any
+      metric query referenced in a `formula`; `show_total: true` without `pie_style: donut`;
+      `pie_style`, `show_total`, or `pie_labels` on non-`pie` widgets; and referencing a named query
+      that sets `top > 0` (set `top` on the `pie` widget instead so the denominator is never
+      truncated on the server).
+11. **`heatmap`** — *Group mode uses `queryMetrics` (or Stage 2 `POST /v1/metrics/batch`).*
     - **Group mode** is the default when `heatmap_mode` is omitted or set to `group`.
     - **Required:** a metric `query`, `formula`, or inline `metric`.
     - **Accepted:** `title`, `span`, `project`, `range`, `where`, `group_by`, `top`, `agg`, `step`,
@@ -698,37 +720,37 @@ accept `project` and `range` (inheriting the board's `project` and `range` when 
       the step or reduce groups for a large grid. Narrow filters or shorten the range
       for scan limits. Response examples live in
       [the client fixtures](../sdk/go/client/testdata/distribution_slices).
-11. **`histogram`** — *Source: `GET /v1/metrics/distribution` (**Stage 2**)*
+12. **`histogram`** — *Source: `GET /v1/metrics/distribution` (**Stage 2**)*
     - **Required:** a metric `query` or inline `metric`.
     - **Accepted:** `title`, `span`, `project`, `range`, `where`, `unit`.
     - **Rejected:** `formula`, `source: logs`, or a `query` with `source: logs`.
     - **Note:** Validated and stored in Stage 1; distribution bucket rendering requires the Stage 2
       `GET /v1/metrics/distribution` endpoint.
-12. **`issue_list`** — *Source: `listIssues`*
+13. **`issue_list`** — *Source: `listIssues`*
     - **Required:** none beyond `type`.
     - **Accepted:** `title`, `span`, `project`, `range`, `status` (`unresolved`, `resolved`,
       `ignored`), `level`, `service`, `q`, `order_by` (`events`, `last_seen`, `first_seen`),
       `limit`.
     - **Rejected:** `query`, `formula`, `metric`, `source`.
-13. **`alert_list`** — *Source: `getAlerts`*
+14. **`alert_list`** — *Source: `getAlerts`*
     - **Required:** none beyond `type`.
     - **Accepted:** `title`, `span`, `project`, `ruleset`, `states` (`firing`, `pending`, `ok`),
       `limit`.
     - **Rejected:** `query`, `formula`, `metric`, `source`.
-14. **`log_stream`** — *Source: `queryLogs` (SSE live tail)*
+15. **`log_stream`** — *Source: `queryLogs` (SSE live tail)*
     - **Required:** none beyond `type`.
     - **Accepted:** `title`, `span`, `project`, `query` (must have `source: logs`), `source: logs`,
       `levels`, `q`, `where`, `limit`.
     - **Rejected:** `formula`, `metric`, `source: metrics`, or a metric `query`.
     - **Limit:** At most **2** `log_stream` widgets across the entire dashboard.
-15. **`transactions`** — *Source: `queryTransactions`*
+16. **`transactions`** — *Source: `queryTransactions`*
     - **Required:** none beyond `type`.
     - **Accepted:** `title`, `span`, `project`, `range`, `service`, `op`, `name`, `min_ms`, `limit`.
     - **Rejected:** `query`, `formula`, `metric`, `source`.
-16. **`service_graph`** — *Source: `queryServiceGraph`*
+17. **`service_graph`** — *Source: `queryServiceGraph`*
     - Supply `project` on the widget or dashboard. Use `range` to override the board window.
     - Accepts `title`, `span` and `limit` (up to 200 edges). Metric, log and formula options are rejected.
-17. **`note`** — *Source: none (static Markdown)*
+18. **`note`** — *Source: none (static Markdown)*
     - **Required:** `markdown` (non-whitespace).
     - **Accepted:** `title`, `span`.
     - **Rejected:** `query`, `formula`, `metric`, `source`.
@@ -752,6 +774,47 @@ accept `project` and `range` (inheriting the board's `project` and `range` when 
       text and discarded on activation. Raw HTML tags, dangerous containers (`<script>`, `<style>`,
       `<iframe>`, `<object>`, `<embed>`, `<svg>`), HTML comments, and Markdown/HTML images are
       stripped before rendering — `note` widgets perform zero network requests.
+
+### Pie and donut charts for grouped totals
+
+A `pie` widget displays proportional shares of grouped additive telemetry (`sum`, `count`, or
+`rate`) over the window. Set `pie_style: donut` with `show_total: true` to show the complete window
+total inside the ring, and use `top` on the widget (never on the referenced named query) to keep
+the top `N` slices while rolling every remaining positive slice into a trailing `Other` slice so
+percentages always sum to 100%.
+
+```yaml
+version: 1
+dashboard: http-status-shares
+title: HTTP status shares
+project: checkout-api
+range: 1h
+queries:
+  http_requests_by_status:
+    metric: http.requests
+    agg: sum
+    group_by: [status_class]
+sections:
+  - id: overview
+    title: Overview
+    rows:
+      - height: medium
+        widgets:
+          - type: pie
+            title: HTTP status classes
+            query: http_requests_by_status
+            pie_style: donut
+            show_total: true
+            pie_labels: percent
+            top: 2
+```
+
+For terminal workflows or compact horizontal comparisons, pair or replace a `pie` widget with a
+ranked `type: bar` widget or query the same grouped totals directly from the CLI:
+
+```sh
+observe metrics --name http.requests --agg sum --group-by status_class
+```
 
 ### Box plots by release
 
@@ -852,9 +915,12 @@ Validation runs fail-closed both locally (`observe dashboards validate`) and on 
 
 - **At most two `log_stream` widgets per dashboard.** Each `log_stream` holds an open SSE
   connection; a third `log_stream` anywhere on the board is rejected at validation.
-- **`stacked_area` forbids percentiles and non-additive aggregations.** Only `sum`, `count`, and
-  `rate` may be stacked; `p50`, `p90`, `p95`, `p99`, `avg`, `min`, `max`, and `last` are rejected.
-- **Strict widget-type enumeration.** Any `type` outside the types listed above is rejected
+- **`stacked_area` and `pie` forbid percentiles and non-additive aggregations.** Only `sum`,
+  `count`, and `rate` are additive; `p50`, `p90`, `p95`, `p99`, `avg`, `min`, `max`, and `last` are
+  rejected on the widget, referenced query, or formula leaf. On `pie`, `show_total: true` requires
+  `pie_style: donut`, and a referenced named query cannot set `top > 0` (set `top` on the `pie`
+  widget instead so `Other` preserves the complete denominator).
+- **Strict widget-type enumeration.** Any `type` outside the 19 types listed above is rejected
   rather than silently skipped.
 - **Strict YAML and JSON decoding.** Unknown keys, duplicate mapping keys, non-mapping roots, and
   multi-document YAML (`---`) fail validation with file, line, and column diagnostics.

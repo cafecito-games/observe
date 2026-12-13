@@ -10,10 +10,10 @@ import Testing
 @Suite("Dashboard Widget Palette, Seeds & Tap-to-Add Placement")
 @MainActor
 struct DashboardPaletteAndSeedTests {
-    @Test("Palette catalog covers all 17 widget types matching viewer titles and icons")
-    func catalogCoversAll17TypesMatchingViewerVocabulary() {
+    @Test("Palette catalog covers all 18 widget types matching viewer titles and icons")
+    func catalogCoversAll18TypesMatchingViewerVocabulary() {
         let items = DashboardWidgetPaletteCatalog.allItems
-        #expect(items.count == 17)
+        #expect(items.count == 18)
         #expect(Set(items.map(\.widgetType)) == Set(DashboardWidgetType.allCases))
 
         for item in items {
@@ -33,7 +33,7 @@ struct DashboardPaletteAndSeedTests {
     func paletteGroupingAndSearch() {
         let allSections = DashboardWidgetPaletteCatalog.groupedSections()
         #expect(allSections.count == 3)
-        #expect(allSections.flatMap(\.items).count == 17)
+        #expect(allSections.flatMap(\.items).count == 18)
 
         let lineResults = DashboardWidgetPaletteCatalog.groupedSections(matching: "line chart")
             .flatMap(\.items)
@@ -66,11 +66,11 @@ struct DashboardPaletteAndSeedTests {
         #expect(noMatches.isEmpty)
     }
 
-    @Test("All 17 minimal seeds compile cleanly and report accurate Needs Configuration state")
-    func all17SeedsCompileAndReportReadiness() throws {
+    @Test("All 18 minimal seeds compile cleanly and report accurate Needs Configuration state")
+    func all18SeedsCompileAndReportReadiness() throws {
         let session = try DashboardEditSession.makeNewBoard(name: "seed-check", title: "Seed Check")
         let expectedNeedsConfig: Set<DashboardWidgetType> = [
-            .stat, .meter, .timeseries, .quantileBand, .stackedArea, .bar, .heatmap, .histogram, .boxPlot,
+            .stat, .meter, .timeseries, .quantileBand, .stackedArea, .bar, .pie, .heatmap, .histogram, .boxPlot,
         ]
 
         for widgetType in DashboardWidgetType.allCases {
@@ -89,7 +89,7 @@ struct DashboardPaletteAndSeedTests {
             if widgetType == .meter {
                 #expect(widget.of == DashboardWidgetSeedFactory.defaultMeterDenominator)
             }
-            if widgetType == .stackedArea {
+            if widgetType == .stackedArea || widgetType == .pie {
                 #expect(widget.aggregation == .sum)
             }
             if widgetType == .note {

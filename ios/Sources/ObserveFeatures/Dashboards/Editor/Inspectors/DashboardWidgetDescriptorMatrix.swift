@@ -30,6 +30,9 @@ public enum DashboardWidgetField: String, Sendable, Hashable, CaseIterable {
     case threshold
     case of
     case style
+    case pieStyle = "pie_style"
+    case showTotal = "show_total"
+    case pieLabels = "pie_labels"
     case ruleset
     case states
     case levels
@@ -54,6 +57,7 @@ public enum DashboardWidgetField: String, Sendable, Hashable, CaseIterable {
         .aggregations: "Quantiles", .step: "Bucket Step", .unit: "Unit", .stackMode: "Stack Mode",
         .compare: "Compare", .sparkline: "Sparkline", .colourBy: "Colour Thresholds",
         .threshold: "Chart Threshold", .of: "Budget / Target (of)", .style: "Style",
+        .pieStyle: "Pie Style", .showTotal: "Show Center Total", .pieLabels: "Slice Labels",
         .ruleset: "Alert Ruleset", .states: "Alert States", .levels: "Log Levels",
         .search: "Search Query", .status: "Issue Status", .level: "Issue Level",
         .orderBy: "Sort Order", .service: "Service", .operation: "Operation",
@@ -232,7 +236,7 @@ internal struct DashboardWidgetDescriptor: Sendable, Hashable {
     }
 }
 
-/// Authoritative internal Swift descriptor matrix covering all 17 version-1 widget types.
+/// Authoritative internal Swift descriptor matrix covering all 18 version-1 widget types.
 internal enum DashboardWidgetDescriptorMatrix: Sendable {
     static let allDescriptors: [DashboardWidgetDescriptor] =
         metricDescriptors + operationalAndLogDescriptors

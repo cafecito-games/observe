@@ -90,6 +90,9 @@ internal enum DashboardWidgetFieldCodec: Sendable {
             threshold: existing.threshold,
             of: existing.of,
             style: existing.style,
+            pieStyle: existing.pieStyle,
+            showTotal: existing.showTotal,
+            pieLabels: existing.pieLabels,
             ruleset: existing.ruleset,
             states: existing.states,
             levels: existing.levels,
@@ -191,6 +194,9 @@ internal enum DashboardWidgetFieldCodec: Sendable {
         ),
         FieldBinding(field: .of, isPopulated: { $0.of != nil }, clear: { _ = try? $0.setOf(nil) }),
         FieldBinding(field: .style, isPopulated: { $0.style != nil }, clear: { $0.setStyle(nil) }),
+        FieldBinding(field: .pieStyle, isPopulated: { $0.pieStyle != nil }, clear: { $0.setPieStyle(nil) }),
+        FieldBinding(field: .showTotal, isPopulated: { $0.showTotal }, clear: { $0.setShowTotal(false) }),
+        FieldBinding(field: .pieLabels, isPopulated: { $0.pieLabels != nil }, clear: { $0.setPieLabels(nil) }),
     ]
 
     private static let operationalAndNoteBindings: [FieldBinding] = [

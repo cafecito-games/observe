@@ -17,6 +17,7 @@ extension ObserveContractFixtures {
         "record_complete_v1",
         "record_identity_mismatch",
         "record_malformed_known_field",
+        "record_pie_donut_v1",
         "record_stacked_area_percent",
         "record_unknown_fields",
         "record_unknown_widget",
@@ -112,6 +113,13 @@ extension ObserveContractFixtures {
     public static func dashboardRecordWithNormalizedStackedArea() throws -> DashboardRecord {
         try ObserveWireDecoder.decodeDashboardRecord(
             from: rawDashboardData(named: "record_stacked_area_percent")
+        )
+    }
+
+    /// Dashboard record exercising `type: pie` with donut, `show_total`, `pie_labels`, and `top` options.
+    public static func pieDonutDashboardRecord() throws -> DashboardRecord {
+        try ObserveWireDecoder.decodeDashboardRecord(
+            from: rawDashboardData(named: "record_pie_donut_v1")
         )
     }
 }

@@ -85,7 +85,8 @@ struct DashboardYAMLRoundTripTests {
                 }
             }
         }
-        #expect(seenTypes == Set(DashboardWidgetType.allCases).subtracting([.boxPlot]))
+        let expectedLegacyTypes = Set(DashboardWidgetType.allCases).subtracting([.pie, .boxPlot])
+        #expect(seenTypes == expectedLegacyTypes)
         #expect(seenTypes.count == 16)
 
         // Unknown additive fields and future widget type from valid_unknown_fields.yaml.

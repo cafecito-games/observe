@@ -128,11 +128,11 @@ extension DashboardQueryPlanner {
             throw .invalidDataSource(reason: "named metric query '\(descriptor.name)' is missing a metric name")
         }
         let sortedGroupBy = try validateGroupBy(namedQuery.groupBy)
-        if widgetType == .stackedArea, let leafAgg = namedQuery.aggregation {
+        if widgetType == .stackedArea || widgetType == .pie, let leafAgg = namedQuery.aggregation {
             guard Self.formulaAdditiveAggregations.contains(leafAgg) else {
                 throw .invalidAggregation(
-                    reason: "stacked_area formula references query '\(descriptor.name)' with non-additive aggregation "
-                        + "'\(leafAgg.rawValue)'"
+                    reason: "\(widgetType.rawValue) formula references query '\(descriptor.name)' with non-additive "
+                        + "aggregation '\(leafAgg.rawValue)'"
                 )
             }
         }

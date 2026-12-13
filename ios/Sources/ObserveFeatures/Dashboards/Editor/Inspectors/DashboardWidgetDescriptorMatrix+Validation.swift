@@ -207,12 +207,22 @@ extension DashboardWidgetDescriptorMatrix {
         case .quantileBand:
             validateQuantileBandAggs(widget, into: &diagnostics)
         case .stackedArea:
-            validateStackedAreaAggregations(
+            validateAdditiveAggregations(
                 widget,
+                widgetLabel: "Stacked area",
                 draft: draft,
                 referenceIndex: referenceIndex,
                 into: &diagnostics
             )
+        case .pie:
+            validateAdditiveAggregations(
+                widget,
+                widgetLabel: "Pie",
+                draft: draft,
+                referenceIndex: referenceIndex,
+                into: &diagnostics
+            )
+            validatePieReferencedQueryTop(widget, draft: draft, into: &diagnostics)
         case .boxPlot:
             validateBoxPlotRules(widget, into: &diagnostics)
         case .note:
@@ -240,6 +250,7 @@ extension DashboardWidgetDescriptorMatrix {
         if widget.stackMode != nil {
             validateStackMode(widget, descriptor: descriptor, into: &diagnostics)
         }
+        validatePieOptionConstraints(widget, descriptor: descriptor, into: &diagnostics)
     }
 
     private static func validateMeterDenominator(

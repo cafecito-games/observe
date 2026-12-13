@@ -64,6 +64,9 @@ public struct DashboardWidgetDraft: Sendable, Hashable, Identifiable {
     public internal(set) var threshold: DashboardThresholdRuleDraft?
     public internal(set) var of: Double?
     public internal(set) var style: DashboardMeterStyle?
+    public internal(set) var pieStyle: DashboardPieStyle?
+    public internal(set) var showTotal: Bool
+    public internal(set) var pieLabels: DashboardPieLabels?
 
     public internal(set) var ruleset: String?
     public internal(set) var states: [AlertStatus]
@@ -98,6 +101,14 @@ public struct DashboardWidgetDraft: Sendable, Hashable, Identifiable {
 
     public var effectiveStackMode: DashboardStackMode {
         stackMode ?? .absolute
+    }
+
+    public var effectivePieStyle: DashboardPieStyle {
+        pieStyle ?? .pie
+    }
+
+    public var effectivePieLabels: DashboardPieLabels {
+        pieLabels ?? .percent
     }
 
     public var unknownFields: [String: JSONValue] {
@@ -164,6 +175,9 @@ public struct DashboardWidgetDraft: Sendable, Hashable, Identifiable {
             threshold: threshold,
             of: of,
             style: style,
+            pieStyle: pieStyle,
+            showTotal: showTotal,
+            pieLabels: pieLabels,
             ruleset: ruleset,
             states: states,
             levels: levels,
@@ -209,6 +223,9 @@ public struct DashboardWidgetDraft: Sendable, Hashable, Identifiable {
         threshold: DashboardThresholdRuleDraft? = nil,
         of: Double? = nil,
         style: DashboardMeterStyle? = nil,
+        pieStyle: DashboardPieStyle? = nil,
+        showTotal: Bool = false,
+        pieLabels: DashboardPieLabels? = nil,
         ruleset: String? = nil,
         states: [AlertStatus] = [],
         levels: [LogLevel] = [],
@@ -251,6 +268,9 @@ public struct DashboardWidgetDraft: Sendable, Hashable, Identifiable {
         self.threshold = threshold
         self.of = of
         self.style = style
+        self.pieStyle = pieStyle
+        self.showTotal = showTotal
+        self.pieLabels = pieLabels
         self.ruleset = ruleset
         self.states = states
         self.levels = levels

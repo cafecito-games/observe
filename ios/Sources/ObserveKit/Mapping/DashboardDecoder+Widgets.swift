@@ -31,6 +31,9 @@ extension DashboardDecoder {
         let threshold: DashboardThresholdRule?
         let of: Double?
         let style: DashboardMeterStyle?
+        let pieStyle: DashboardPieStyle?
+        let showTotal: Bool
+        let pieLabels: DashboardPieLabels?
     }
 
     private struct DecodedWidgetFilters {
@@ -187,6 +190,9 @@ extension DashboardDecoder {
             threshold: visualization.threshold,
             of: visualization.of,
             style: visualization.style,
+            pieStyle: visualization.pieStyle,
+            showTotal: visualization.showTotal,
+            pieLabels: visualization.pieLabels,
             ruleset: filters.ruleset,
             states: filters.states,
             levels: filters.levels,
@@ -261,24 +267,16 @@ extension DashboardDecoder {
             colourBy: try decodeColourThresholds(in: object, path: joinPath(path, "colour_by")),
             threshold: try decodeThresholdRule(in: object, path: joinPath(path, "threshold")),
             of: denominator,
-            style: try decodeStrictOptionalMeterStyle(in: object, path: joinPath(path, "style"))
+            style: try optionalStrictEnum(in: object, key: "style", path: joinPath(path, "style")),
+            pieStyle: try optionalStrictEnum(in: object, key: "pie_style", path: joinPath(path, "pie_style")),
+            showTotal: try optionalStrictBool(
+                in: object,
+                key: "show_total",
+                defaultValue: false,
+                path: joinPath(path, "show_total")
+            ),
+            pieLabels: try optionalStrictEnum(in: object, key: "pie_labels", path: joinPath(path, "pie_labels"))
         )
-    }
-
-    private static func decodeStrictOptionalMeterStyle(
-        in object: [String: JSONValue],
-        path: String
-    ) throws -> DashboardMeterStyle? {
-        guard let rawValue = object["style"] else {
-            return nil
-        }
-        guard case .string(let stringValue) = rawValue else {
-            throw decodingFailure(path: path, reason: "expected string")
-        }
-        guard let parsed = DashboardMeterStyle(rawValue: stringValue) else {
-            throw decodingFailure(path: path, reason: "unsupported value '\(stringValue)'")
-        }
-        return parsed
     }
 
     private static func decodeWidgetFilters(
@@ -361,5 +359,20 @@ extension DashboardDecoder {
             label: label,
             unknownFields: extractUnknownFields(from: thresholdObject, knownKeys: thresholdRuleKnownKeys)
         )
+    }
+
+    private static func optionalStrictBool(
+        in object: [String: JSONValue],
+        key: String,
+        defaultValue: Bool,
+        path: String
+    ) throws -> Bool {
+        guard let rawValue = object[key] else {
+            return defaultValue
+        }
+        guard case .bool(let boolValue) = rawValue else {
+            throw decodingFailure(path: path, reason: "expected boolean")
+        }
+        return boolValue
     }
 }

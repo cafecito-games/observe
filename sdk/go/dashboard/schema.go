@@ -13,6 +13,7 @@ package dashboard
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"regexp"
 	"slices"
@@ -191,6 +192,105 @@ func (m *StackMode) UnmarshalText(text []byte) error {
 	return nil
 }
 
+// PieStyle selects whether a pie widget renders as a solid pie or a hollow donut ring.
+type PieStyle string
+
+// Supported visual variants for pie widgets.
+const (
+	// PieStylePie renders a solid circular pie chart.
+	PieStylePie PieStyle = "pie"
+	// PieStyleDonut renders a hollow donut ring chart.
+	PieStyleDonut PieStyle = "donut"
+	// DefaultPieStyle is assumed when a pie widget omits pie_style.
+	DefaultPieStyle = PieStylePie
+)
+
+// IsValidPieStyle reports whether style is a supported pie chart variant.
+func IsValidPieStyle(style PieStyle) bool {
+	return style == PieStylePie || style == PieStyleDonut
+}
+
+// UnmarshalJSON decodes a JSON pie_style value while rejecting explicit null or
+// empty string values so only omitted fields fall back to DefaultPieStyle.
+func (s *PieStyle) UnmarshalJSON(data []byte) error {
+	if bytes.Equal(bytes.TrimSpace(data), []byte("null")) {
+		return errors.New("pie_style must be a non-empty string, not null")
+	}
+	var raw string
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	if raw == "" {
+		return errors.New("pie_style must not be empty")
+	}
+	*s = PieStyle(raw)
+	return nil
+}
+
+// UnmarshalText decodes a YAML or text pie_style value while rejecting explicit
+// empty values so only omitted fields fall back to DefaultPieStyle.
+func (s *PieStyle) UnmarshalText(text []byte) error {
+	if len(text) == 0 {
+		return errors.New("pie_style must not be empty")
+	}
+	*s = PieStyle(text)
+	return nil
+}
+
+// PieLabels selects how slice labels are displayed on a pie widget.
+type PieLabels string
+
+// Supported slice label display modes for pie widgets.
+const (
+	// PieLabelsPercent displays each slice's percentage share.
+	PieLabelsPercent PieLabels = "percent"
+	// PieLabelsValue displays each slice's formatted raw value.
+	PieLabelsValue PieLabels = "value"
+	// PieLabelsBoth displays both percentage share and formatted raw value.
+	PieLabelsBoth PieLabels = "both"
+	// PieLabelsNone hides on-slice labels while keeping the text breakdown.
+	PieLabelsNone PieLabels = "none"
+	// DefaultPieLabels is assumed when a pie widget omits pie_labels.
+	DefaultPieLabels = PieLabelsPercent
+)
+
+// IsValidPieLabels reports whether labels is a supported pie slice label mode.
+func IsValidPieLabels(labels PieLabels) bool {
+	switch labels {
+	case PieLabelsPercent, PieLabelsValue, PieLabelsBoth, PieLabelsNone:
+		return true
+	default:
+		return false
+	}
+}
+
+// UnmarshalJSON decodes a JSON pie_labels value while rejecting explicit null or
+// empty string values so only omitted fields fall back to DefaultPieLabels.
+func (l *PieLabels) UnmarshalJSON(data []byte) error {
+	if bytes.Equal(bytes.TrimSpace(data), []byte("null")) {
+		return errors.New("pie_labels must be a non-empty string, not null")
+	}
+	var raw string
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	if raw == "" {
+		return errors.New("pie_labels must not be empty")
+	}
+	*l = PieLabels(raw)
+	return nil
+}
+
+// UnmarshalText decodes a YAML or text pie_labels value while rejecting explicit
+// empty values so only omitted fields fall back to DefaultPieLabels.
+func (l *PieLabels) UnmarshalText(text []byte) error {
+	if len(text) == 0 {
+		return errors.New("pie_labels must not be empty")
+	}
+	*l = PieLabels(text)
+	return nil
+}
+
 // VariableSource enumerates dynamic discovery sources for template variables.
 type VariableSource string
 
@@ -265,6 +365,7 @@ const (
 	WidgetTypeStackedArea   WidgetType = "stacked_area"
 	WidgetTypeLogVolume     WidgetType = "log_volume"
 	WidgetTypeBar           WidgetType = "bar"
+	WidgetTypePie           WidgetType = "pie"
 	WidgetTypeHeatmap       WidgetType = "heatmap"
 	WidgetTypeHistogram     WidgetType = "histogram"
 	WidgetTypeBoxPlot       WidgetType = "box_plot"
@@ -286,6 +387,7 @@ var allWidgetTypes = []WidgetType{
 	WidgetTypeStackedArea,
 	WidgetTypeLogVolume,
 	WidgetTypeBar,
+	WidgetTypePie,
 	WidgetTypeHeatmap,
 	WidgetTypeHistogram,
 	WidgetTypeBoxPlot,
@@ -384,7 +486,7 @@ type ThresholdRule struct {
 
 // Widget describes a single visualization or informational tile inside a Row.
 type Widget struct {
-	Type  WidgetType `yaml:"type" json:"type" enum:"stat,meter,alert_status,session_health,timeseries,quantile_band,stacked_area,log_volume,bar,heatmap,histogram,box_plot,issue_list,alert_list,log_stream,transactions,service_graph,note" doc:"Widget visualization type."`
+	Type  WidgetType `yaml:"type" json:"type" enum:"stat,meter,alert_status,session_health,timeseries,quantile_band,stacked_area,log_volume,bar,pie,heatmap,histogram,box_plot,issue_list,alert_list,log_stream,transactions,service_graph,note" doc:"Widget visualization type."`
 	Title string     `yaml:"title,omitempty" json:"title,omitempty" doc:"Optional display title shown in the widget header."`
 	Span  *int       `yaml:"span,omitempty" json:"span,omitempty" minimum:"1" maximum:"12" doc:"Optional column width out of 12; omitted widgets share remaining row columns evenly."`
 
@@ -413,6 +515,9 @@ type Widget struct {
 	Threshold *ThresholdRule    `yaml:"threshold,omitempty" json:"threshold,omitempty" doc:"Optional horizontal reference threshold line on charts."`
 	Of        *float64          `yaml:"of,omitempty" json:"of,omitempty" doc:"Budget or target denominator for meter widgets (must be positive)."`
 	Style     MeterStyle        `yaml:"style,omitempty" json:"style,omitempty" enum:"linear,radial" doc:"Visual presentation style for meter widgets (linear by default, or radial)."`
+	PieStyle  PieStyle          `yaml:"pie_style,omitempty" json:"pie_style,omitempty" enum:"pie,donut" doc:"Pie chart variant: solid pie (default) or hollow donut ring."`
+	ShowTotal bool              `yaml:"show_total,omitempty" json:"show_total,omitempty" doc:"Whether a donut pie widget displays the window total in the center cutout (requires pie_style: donut; defaults to false)."`
+	PieLabels PieLabels         `yaml:"pie_labels,omitempty" json:"pie_labels,omitempty" enum:"percent,value,both,none" doc:"Slice label display mode for pie widgets (percent by default, value, both, or none)."`
 
 	RuleSet string   `yaml:"ruleset,omitempty" json:"ruleset,omitempty" doc:"Optional alert rule set filter for alert_status and alert_list widgets."`
 	States  []string `yaml:"states,omitempty" json:"states,omitempty" doc:"Alert states to include in alert_list widgets (firing, pending, ok)."`
@@ -469,6 +574,24 @@ func (w Widget) EffectiveStackMode() StackMode {
 		return DefaultStackMode
 	}
 	return w.StackMode
+}
+
+// EffectivePieStyle returns the widget's pie chart variant, defaulting to
+// DefaultPieStyle when omitted.
+func (w Widget) EffectivePieStyle() PieStyle {
+	if w.PieStyle == "" {
+		return DefaultPieStyle
+	}
+	return w.PieStyle
+}
+
+// EffectivePieLabels returns the widget's pie slice label display mode,
+// defaulting to DefaultPieLabels when omitted.
+func (w Widget) EffectivePieLabels() PieLabels {
+	if w.PieLabels == "" {
+		return DefaultPieLabels
+	}
+	return w.PieLabels
 }
 
 // EffectiveRange returns the parsed dashboard range duration, defaulting to DefaultRange when omitted.

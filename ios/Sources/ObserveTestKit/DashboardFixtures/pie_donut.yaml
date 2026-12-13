@@ -1,0 +1,35 @@
+version: 1
+dashboard: http-status-shares
+title: HTTP status shares
+project: checkout-api
+range: 1h
+refresh: 30s
+queries:
+  http_requests:
+    metric: http.requests
+    group_by:
+      - status_class
+    agg: sum
+sections:
+  - id: overview
+    title: Overview
+    rows:
+      - height: medium
+        widgets:
+          - type: pie
+            title: HTTP status classes
+            span: 6
+            query: http_requests
+            top: 2
+            pie_style: donut
+            show_total: true
+            pie_labels: percent
+          - type: pie
+            title: Requests by service
+            span: 6
+            metric: http.requests
+            group_by:
+              - service
+            agg: count
+            pie_style: pie
+            pie_labels: both

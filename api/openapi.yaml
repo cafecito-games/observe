@@ -4021,6 +4021,20 @@ components:
             - last_seen
             - first_seen
           type: string
+        pie_labels:
+          description: Slice label display mode for pie widgets (percent by default, value, both, or none).
+          enum:
+            - percent
+            - value
+            - both
+            - none
+          type: string
+        pie_style:
+          description: "Pie chart variant: solid pie (default) or hollow donut ring."
+          enum:
+            - pie
+            - donut
+          type: string
         project:
           description: Optional project override; inherits dashboard project when omitted.
           type: string
@@ -4044,6 +4058,9 @@ components:
         service:
           description: Service filter for issue_list and transactions widgets.
           type: string
+        show_total:
+          description: "Whether a donut pie widget displays the window total in the center cutout (requires pie_style: donut; defaults to false)."
+          type: boolean
         source:
           description: Inline query source when not referencing a named query or formula.
           enum:
@@ -4111,6 +4128,7 @@ components:
             - stacked_area
             - log_volume
             - bar
+            - pie
             - heatmap
             - histogram
             - box_plot

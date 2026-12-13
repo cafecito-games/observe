@@ -53,6 +53,20 @@ func TestDashboardHumaSchemaGeneration(t *testing.T) {
 	require.NotNil(t, aggOrderProp, "agg_order must reach the contract")
 	assert.Equal(t, []any{"before", "after"}, aggOrderProp.Enum)
 
+	if dashboard.IsValidWidgetType("pie") {
+		pieStyleProp := widgetSchema.Properties["pie_style"]
+		require.NotNil(t, pieStyleProp, "pie_style must reach the contract")
+		assert.Equal(t, []any{"pie", "donut"}, pieStyleProp.Enum)
+
+		showTotalProp := widgetSchema.Properties["show_total"]
+		require.NotNil(t, showTotalProp, "show_total must reach the contract")
+		assert.Equal(t, "boolean", showTotalProp.Type)
+
+		pieLabelsProp := widgetSchema.Properties["pie_labels"]
+		require.NotNil(t, pieLabelsProp, "pie_labels must reach the contract")
+		assert.Equal(t, []any{"percent", "value", "both", "none"}, pieLabelsProp.Enum)
+	}
+
 	rowSchema := schemas["Row"]
 	require.NotNil(t, rowSchema)
 	heightProp := rowSchema.Properties["height"]
