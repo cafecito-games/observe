@@ -181,6 +181,9 @@ extension ArchitectureLayoutEngine {
         for candidate in candidates where isRouteClear(candidate, request: request, obstacles: obstacles) {
             return candidate
         }
+        if let hananRoute = routeOnHananGrid(request: request, obstacles: obstacles, laneOffset: laneOffset) {
+            return hananRoute
+        }
         for candidate in candidates where !interiorSegmentsHitEndpointFrames(candidate, request: request) {
             return candidate
         }

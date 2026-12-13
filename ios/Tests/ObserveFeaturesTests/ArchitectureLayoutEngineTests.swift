@@ -192,6 +192,37 @@ struct ArchitectureLayoutEngineTests {
         #expect(!inner1.intersects(inner2))
         #expect(!leaf1.intersects(leaf2))
     }
+
+    @Test("Hanan visibility-grid bypass routes through clear gap channel without crossing wide intervening cards")
+    func bypassRoutesThroughClearGapChannelWithoutCrossingWideObstacles() throws {
+        let source = """
+            architecture-beta
+              service e(server)[Extremely Wide Edge Gateway]
+              service a(server)[API]
+              service c(server)[Extremely Wide Cache Cluster]
+              service b(database)[DB]
+              service d(disk)[Side]
+              align column e a c b
+              align row a d
+              a:R --> T:b
+            """
+        let model = try #require(DashboardMermaidParser.parse(source).architecture)
+        let layout = ArchitectureLayoutEngine.layout(model)
+        let edge = try #require(layout.edges.first)
+        let services = Dictionary(uniqueKeysWithValues: layout.services.map { ($0.id, $0.frame) })
+
+        let frameA = try #require(services["a"])
+        let frameB = try #require(services["b"])
+        let frameC = try #require(services["c"])
+        let frameD = try #require(services["d"])
+        let frameE = try #require(services["e"])
+
+        try assertPolylineAvoidsCardInteriors(edge.points, cards: [frameA, frameB, frameC, frameD, frameE])
+        let lastPoint = try #require(edge.points.last)
+        let previousPoint = edge.points[edge.points.count - 2]
+        #expect(abs(lastPoint.y - frameB.minY) < 1.0)
+        #expect(previousPoint.y < lastPoint.y)
+    }
 }
 
 extension ArchitectureLayoutEngineTests {
