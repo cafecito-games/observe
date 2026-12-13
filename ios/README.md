@@ -2,6 +2,487 @@
 
 Native iOS client for Observe (iPhone-first, iPad-adaptive), implemented as a SwiftPM package with a thin Xcode app shell. See [`docs/superpowers/specs/2026-12-08-ios-app-design.md`](../docs/superpowers/specs/2026-12-08-ios-app-design.md) for the architecture and product design.
 
+## Dashboard Widget Showcase
+
+Observe for iOS renders all **28 version-1 dashboard widget types** natively with SwiftUI, Swift Charts, local Mermaid layout engines, offline Natural Earth vector boundaries, and WCAG AA Dark and Light palettes. Every screenshot below is rendered directly from the production SwiftUI views (`DashboardWidgetCardShell` + `DashboardWidgetRendererRegistry.allWidgets()`) and automatically adapts to your GitHub color scheme.
+
+See [`docs/dashboards.md`](../docs/dashboards.md) for the complete dashboard YAML schema reference, and run `task ios:render-showcase` on macOS to regenerate all 14 Dark and Light showcase images deterministically.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/widgets/hero-dashboard-dark.png">
+  <source media="(prefers-color-scheme: light)" srcset="docs/images/widgets/hero-dashboard-light.png">
+  <img alt="Observe iOS Dashboard Showcase — Checkout & Edge API Overview" src="docs/images/widgets/hero-dashboard-dark.png" width="100%">
+</picture>
+
+### 1. Core KPIs & Breakdowns
+
+Covers `stat` (target progress bar, historical delta, and sparkline), `meter` (`linear` and `radial` gauge styles), `pie` (`donut` ring with window total), `bar` (`vertical` `grouped` bars), and `table` (multi-column service SLO table with inline sparklines and severity colouring).
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/widgets/gallery-core-dark.png">
+  <source media="(prefers-color-scheme: light)" srcset="docs/images/widgets/gallery-core-light.png">
+  <img alt="Observe iOS Core KPIs and Breakdowns widgets: stat, meter, pie, bar, table" src="docs/images/widgets/gallery-core-dark.png" width="100%">
+</picture>
+
+<details>
+<summary>Example YAML</summary>
+
+```yaml
+version: 1
+dashboard: core-kpis
+title: Core KPIs & Breakdowns
+project: observe-prod
+range: 1h
+queries:
+  svc_rps: { metric: http.server.rps, group_by: [service], agg: rate }
+  svc_p99: { metric: http.server.duration, group_by: [service], agg: p99 }
+  svc_err: { metric: http.server.error_pct, group_by: [service], agg: avg }
+sections:
+  - id: kpis
+    title: Core KPIs
+    rows:
+      - height: compact
+        widgets:
+          - type: stat
+            title: API Availability
+            span: 4
+            metric: http.availability.pct
+            agg: avg
+            unit: "%"
+            target: 99.9
+            compare_offset: 24h
+            compare_display: both
+            trend_polarity: higher_is_better
+            sparkline: true
+            colour_by: { warn_below: 99.8, critical_below: 99.5 }
+          - type: meter
+            title: Checkout Memory
+            span: 4
+            metric: runtime.memory.used_gb
+            agg: avg
+            unit: GB
+            of: 64
+            style: linear
+            colour_by: { warn_above: 50, critical_above: 60 }
+          - type: meter
+            title: DB Connection Pool
+            span: 4
+            metric: pg.pool.utilization
+            agg: avg
+            unit: "%"
+            of: 100
+            style: radial
+            colour_by: { warn_above: 75, critical_above: 90 }
+      - height: medium
+        widgets:
+          - type: pie
+            title: Requests by Service
+            span: 5
+            metric: http.requests.total
+            group_by: [service]
+            agg: sum
+            unit: req
+            pie_style: donut
+            show_total: true
+          - type: bar
+            title: Throughput by Region & Status
+            span: 7
+            metric: http.responses.rate
+            group_by: [region, status]
+            agg: avg
+            unit: req/s
+            orientation: vertical
+            bar_mode: grouped
+            category_by: region
+            series_by: status
+      - height: medium
+        widgets:
+          - type: table
+            title: Service SLO Breakdown
+            span: 12
+            limit: 5
+            sort: { column: rps, direction: desc }
+            columns:
+              - { id: rps, label: Throughput, query: svc_rps, unit: req/s, sparkline: true }
+              - id: p99
+                label: p99 Latency
+                query: svc_p99
+                unit: ms
+                sparkline: true
+                colour_by: { warn_above: 150, critical_above: 250 }
+              - id: err
+                label: Error Rate
+                query: svc_err
+                unit: "%"
+                colour_by: { warn_above: 0.5, critical_above: 1.5 }
+```
+
+</details>
+
+### 2. Time Series & Trends
+
+Covers `timeseries` (multi-series with dashed `compare: 24h` baseline overlay plus `deployment` and `incident` `annotations`), `stacked_area` (`stack_mode: percent` 100% normalized share), `quantile_band` (`p50`/`p95`/`p99` fan), and `timeseries` with horizontal `threshold` reference lines.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/widgets/gallery-timeseries-dark.png">
+  <source media="(prefers-color-scheme: light)" srcset="docs/images/widgets/gallery-timeseries-light.png">
+  <img alt="Observe iOS Time Series and Trends widgets: timeseries with compare and annotations, stacked_area, quantile_band, threshold" src="docs/images/widgets/gallery-timeseries-dark.png" width="100%">
+</picture>
+
+<details>
+<summary>Example YAML</summary>
+
+```yaml
+version: 1
+dashboard: timeseries-trends
+title: Time Series & Trends
+project: observe-prod
+range: 1h
+queries:
+  deploys: { source: logs, q: deploy }
+  incidents: { source: logs, levels: [error], q: incident }
+sections:
+  - id: trends
+    title: Trends
+    rows:
+      - height: tall
+        widgets:
+          - type: timeseries
+            title: Checkout p99 Latency
+            span: 6
+            metric: http.server.duration
+            group_by: [region]
+            agg: p99
+            step: 3m
+            unit: ms
+            compare: 24h
+            annotations:
+              - { query: deploys, kind: deployment, label: Deploys }
+              - { query: incidents, kind: incident, label: Incidents }
+          - type: stacked_area
+            title: Traffic Share by Service (100%)
+            span: 6
+            metric: http.requests.count
+            group_by: [service]
+            agg: sum
+            step: 3m
+            unit: req
+            stack_mode: percent
+      - height: medium
+        widgets:
+          - type: quantile_band
+            title: API Latency Percentiles
+            span: 6
+            metric: http.server.duration
+            aggs: [p50, p95, p99]
+            step: 3m
+            unit: ms
+          - type: timeseries
+            title: Error Budget Burn Rate
+            span: 6
+            metric: slo.error_budget.burn_rate
+            agg: avg
+            step: 3m
+            unit: x
+            threshold: { op: ">", value: 2.0, label: "Page threshold (2x)" }
+```
+
+</details>
+
+### 3. Distributions & Correlation
+
+Covers `histogram` (both frequency `bars` and cumulative `cdf` curves from DDSketch distributions), `box_plot` (grouped quartile whiskers by route), `heatmap` (`heatmap_mode: distribution` time-sliced latency density), `scatter` (paired `x_query`/`y_query` throughput vs latency), and `calendar_heatmap` (90-day UTC activity grid).
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/widgets/gallery-distributions-dark.png">
+  <source media="(prefers-color-scheme: light)" srcset="docs/images/widgets/gallery-distributions-light.png">
+  <img alt="Observe iOS Distributions and Correlation widgets: histogram bars and CDF, box_plot, distribution heatmap, scatter, calendar_heatmap" src="docs/images/widgets/gallery-distributions-dark.png" width="100%">
+</picture>
+
+<details>
+<summary>Example YAML</summary>
+
+```yaml
+version: 1
+dashboard: distributions
+title: Distributions & Correlation
+project: observe-prod
+range: 1h
+queries:
+  throughput_rps: { metric: http.server.rps, group_by: [service], agg: rate }
+  latency_p99: { metric: http.server.duration, group_by: [service], agg: p99 }
+sections:
+  - id: distributions
+    title: Distributions
+    rows:
+      - height: medium
+        widgets:
+          - type: histogram
+            title: Checkout Latency Histogram
+            span: 6
+            metric: http.server.duration
+            unit: ms
+            histogram_mode: bars
+          - type: histogram
+            title: Cumulative Latency (CDF)
+            span: 6
+            metric: http.server.duration
+            group_by: [region]
+            unit: ms
+            histogram_mode: cdf
+      - height: medium
+        widgets:
+          - type: box_plot
+            title: Endpoint Latency Quartiles
+            span: 6
+            metric: http.server.duration
+            group_by: [route]
+            unit: ms
+          - type: heatmap
+            title: Latency Distribution Over Time
+            span: 6
+            metric: http.server.duration
+            heatmap_mode: distribution
+            step: 5m
+            unit: ms
+      - height: tall
+        widgets:
+          - type: scatter
+            title: Throughput vs p99 Latency
+            span: 6
+            step: 5m
+            x_query: throughput_rps
+            y_query: latency_p99
+            x_label: Throughput
+            y_label: p99 Latency
+            x_unit: req/s
+            y_unit: ms
+          - type: calendar_heatmap
+            title: 90-Day Deploy & Incident Activity
+            span: 6
+            range: 2160h
+            metric: deployments.daily.count
+            agg: sum
+            unit: deploys
+            time_zone: UTC
+            week_start: monday
+```
+
+</details>
+
+### 4. Operations, Logs, Alerts & Traces
+
+Covers `state_timeline` (disjoint `state_map` availability bands), `status_grid` (freshness-gated severity tiles), `log_volume` (stacked log rates), `log_stream` (live SSE tail), `alert_status` and `alert_list` (firing/pending/healthy monitors), `issue_list` (unresolved error groups with 24h sparklines), `transactions` (slowest endpoints), and `session_health` (crash-free release adoption).
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/widgets/gallery-operations-dark.png">
+  <source media="(prefers-color-scheme: light)" srcset="docs/images/widgets/gallery-operations-light.png">
+  <img alt="Observe iOS Operations, Logs, Alerts and Traces widgets: state_timeline, status_grid, log_volume, log_stream, alert_status, alert_list, issue_list, transactions, session_health" src="docs/images/widgets/gallery-operations-dark.png" width="100%">
+</picture>
+
+<details>
+<summary>Example YAML</summary>
+
+```yaml
+version: 1
+dashboard: operations
+title: Operations, Logs, Alerts & Traces
+project: observe-prod
+range: 1h
+sections:
+  - id: ops
+    title: Operations
+    rows:
+      - height: medium
+        widgets:
+          - type: state_timeline
+            title: Service Availability Timeline
+            span: 7
+            metric: service.probe.state
+            group_by: [service]
+            agg: last
+            step: 5m
+            state_map:
+              - { value: 1, label: Healthy, tone: healthy }
+              - { value: 2, label: Degraded, tone: warning }
+              - { value: 3, label: Maintenance, tone: info }
+              - { value: 0, label: Down, tone: critical }
+          - type: status_grid
+            title: Regional Edge Nodes
+            span: 5
+            metric: edge.node.cpu
+            group_by: [region]
+            agg: last
+            unit: "%"
+            freshness: 5m
+            status_sort: severity
+            tile_values: true
+            colour_by: { warn_above: 75, critical_above: 90 }
+      - height: medium
+        widgets:
+          - { type: log_volume, title: Structured Log Volume, span: 5, levels: [info, warn, error] }
+          - { type: log_stream, title: Live Checkout Logs, span: 7, levels: [info, warn, error], limit: 40 }
+      - height: medium
+        widgets:
+          - { type: alert_status, title: Alert Status, span: 4 }
+          - { type: alert_list, title: Active Alert Rules, span: 8, limit: 4 }
+      - height: medium
+        widgets:
+          - { type: issue_list, title: Top Unresolved Issues, span: 4, status: unresolved, order_by: events, limit: 3 }
+          - { type: transactions, title: Slowest Endpoints, span: 4, limit: 4 }
+          - { type: session_health, title: iOS Release Health, span: 4, project: observe-ios, env: prod, limit: 3 }
+```
+
+</details>
+
+### 5. Mermaid Diagrams & Trace Topology
+
+Covers `diagram` across all four locally rendered Mermaid syntaxes (`flowchart`, `architecture-beta`, `sequenceDiagram`, and `stateDiagram-v2`) with live metric overlays and threshold tinting (zero `WKWebView`, zero network fetches), plus `service_graph` for trace-derived service dependencies.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/widgets/gallery-diagrams-dark.png">
+  <source media="(prefers-color-scheme: light)" srcset="docs/images/widgets/gallery-diagrams-light.png">
+  <img alt="Observe iOS Mermaid Diagrams and Trace Topology widgets: flowchart, architecture-beta, sequenceDiagram, stateDiagram-v2, and service_graph" src="docs/images/widgets/gallery-diagrams-dark.png" width="100%">
+</picture>
+
+<details>
+<summary>Example YAML</summary>
+
+```yaml
+version: 1
+dashboard: topology
+title: Mermaid Diagrams & Trace Topology
+project: observe-prod
+range: 1h
+queries:
+  edge_p95: { metric: edge.request.duration, agg: p95 }
+  checkout_p99: { metric: http.server.duration, agg: p99 }
+  checkout_rps: { metric: http.server.rps, agg: rate }
+  stripe_p95: { metric: stripe.authorize.duration, agg: p95 }
+  db_p95: { metric: db.query.duration, agg: p95 }
+sections:
+  - id: topology
+    title: Topology
+    rows:
+      - height: tall
+        widgets:
+          - type: diagram
+            title: Checkout Pipeline (flowchart)
+            span: 6
+            mermaid: |
+              flowchart LR
+                edge[Edge Gateway] req@--> api[Checkout API]
+                api pay@--> stripe[Payments]
+                api inv@--> stock[(Inventory)]
+            bindings:
+              - { target: edge, query: edge_p95, unit: ms, warn_above: 60 }
+              - { target: api, query: checkout_p99, unit: ms, warn_above: 140 }
+              - { target: req, query: checkout_rps, unit: req/s }
+          - type: diagram
+            title: Payment Authorization (sequenceDiagram)
+            span: 6
+            mermaid: |
+              sequenceDiagram
+                participant API as Checkout
+                participant Pay as Stripe
+                participant DB as Ledger
+                %% observe-id: authorize
+                API->>Pay: Authorize Card
+                Pay-->>API: Approved
+                %% observe-id: commit
+                API->>DB: Write Order
+                DB-->>API: Committed
+            bindings:
+              - { target: API, query: checkout_p99, unit: ms, warn_above: 140 }
+              - { target: authorize, query: stripe_p95, unit: ms, warn_above: 180 }
+              - { target: commit, query: db_p95, unit: ms, warn_above: 30 }
+      - height: tall
+        widgets:
+          - type: service_graph
+            title: Trace-Derived Service Dependencies
+            span: 12
+            limit: 12
+```
+
+</details>
+
+### 6. Analysis, Geography & Notes
+
+Covers `treemap` (two-level `service`/`pod` squarified hierarchy), `funnel` (ordered conversion stages with step conversion and drop-off rates), `geo_map` (100% offline Natural Earth choropleth over `world`, `us_states`, or `europe` ISO codes with ranked list), and `note` (sanitized GitHub-Flavored Markdown runbooks with headings, code, lists, and tables).
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/widgets/gallery-analysis-dark.png">
+  <source media="(prefers-color-scheme: light)" srcset="docs/images/widgets/gallery-analysis-light.png">
+  <img alt="Observe iOS Analysis, Geography and Notes widgets: treemap, funnel, geo_map, and Markdown note" src="docs/images/widgets/gallery-analysis-dark.png" width="100%">
+</picture>
+
+<details>
+<summary>Example YAML</summary>
+
+```yaml
+version: 1
+dashboard: analysis
+title: Analysis, Geography & Notes
+project: observe-prod
+range: 1h
+queries:
+  stage_cart: { metric: checkout.funnel.cart, agg: sum }
+  stage_shipping: { metric: checkout.funnel.shipping, agg: sum }
+  stage_payment: { metric: checkout.funnel.payment, agg: sum }
+  stage_confirmed: { metric: checkout.funnel.confirmed, agg: sum }
+sections:
+  - id: analysis
+    title: Analysis
+    rows:
+      - height: tall
+        widgets:
+          - type: treemap
+            title: Cluster Memory by Service & Pod
+            span: 6
+            metric: k8s.pod.memory.used_bytes
+            group_by: [service, pod]
+            agg: sum
+            unit: bytes
+            treemap_colour: parent
+          - type: funnel
+            title: Checkout Conversion Funnel
+            span: 6
+            unit: sessions
+            funnel_layout: vertical
+            steps:
+              - { id: cart, label: Cart Viewed, query: stage_cart }
+              - { id: shipping, label: Shipping Entered, query: stage_shipping }
+              - { id: payment, label: Payment Attempted, query: stage_payment }
+              - { id: confirmed, label: Order Confirmed, query: stage_confirmed }
+      - height: tall
+        widgets:
+          - type: geo_map
+            title: Global Edge p95 Latency
+            span: 8
+            metric: edge.request.duration
+            group_by: [country]
+            map_scope: world
+            region_dimension: country
+            top: 8
+            agg: p95
+            unit: ms
+          - type: note
+            title: Checkout Runbook
+            span: 4
+            markdown: |
+              ### On-Call Runbook · `checkout-api`
+
+              - Verify `payments/stripe-5xx` alert status
+              - Compare `us-east` vs `eu-west` p99 latency
+
+              | Severity | Target SLO | Escalation |
+              | --- | --- | --- |
+              | Warning | `p99 > 150ms` | `#checkout-ops` |
+              | Critical | `p99 > 250ms` | PagerDuty Primary |
+```
+
+</details>
+
 ## Package Layout
 
 - `Package.swift` — Swift 6 package targeting iOS 18+ with strict concurrency enabled as a compiler error (`swiftLanguageModes: [.v6]`).
@@ -19,6 +500,7 @@ Run from the repository root on macOS (Xcode 16+ / Swift 6+, Task, SwiftLint, Xc
 - `task ios:build` — builds `ObserveApp`, then prepares all four SwiftPM test targets for one available iOS Simulator.
 - `task ios:test` — runs all four Swift Testing suites on an available iOS Simulator (override with `IOS_DESTINATION='platform=iOS Simulator,name=...'`).
 - `task ios:test:without-building` — runs suites already prepared by `task ios:build`; CI uses this to avoid compiling the package graph twice.
+- `task ios:render-showcase` — renders all 7 dashboard widget showcase compositions in Dark and Light modes (14 PNGs covering all 28 widget types) into `ios/docs/images/widgets/` using the production SwiftUI views on an iOS Simulator.
 - `task ios:lint` — runs `swiftlint lint --strict --config .swiftlint.yml`.
 - `task ios:format` — formats all Swift files in `ios/` using `swift format`.
 - `task ios:format:check` — verifies Swift formatting without modifying files.

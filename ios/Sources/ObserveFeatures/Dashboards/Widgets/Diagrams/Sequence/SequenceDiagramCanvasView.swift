@@ -190,6 +190,7 @@ extension SequenceDiagramCanvasView {
                     kind: participant.kind,
                     in: footerFrame
                 )
+                .position(x: footerFrame.midX, y: footerFrame.midY)
                 .accessibilityHidden(true)
             }
         }

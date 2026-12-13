@@ -1137,6 +1137,22 @@ tasks:
           -destination "${DESTINATION}" -derivedDataPath '{{.IOS_DERIVED_DATA}}' \
           -skipPackagePluginValidation ONLY_ACTIVE_ARCH=YES COMPILER_INDEX_STORE_ENABLE=NO
 
+  ios:render-showcase:
+    desc: Render deterministic Dark and Light dashboard widget showcase PNGs into ios/docs/images/widgets/
+    dir: '{{.IOS_DIR}}'
+    platforms: [darwin]
+    cmds:
+      - |
+        DESTINATION="${IOS_DESTINATION:-$(./scripts/simulator-destination.sh)}"
+        OUTPUT_DIR="$(pwd)/docs/images/widgets"
+        mkdir -p "${OUTPUT_DIR}"
+        TEST_RUNNER_TZ="UTC" \
+        TEST_RUNNER_OBSERVE_SHOWCASE_OUTPUT_DIR="${OUTPUT_DIR}" \
+        xcodebuild test -scheme Observe-Package -enableCodeCoverage NO \
+          -destination "${DESTINATION}" -derivedDataPath '{{.IOS_DERIVED_DATA}}' \
+          -only-testing:ObserveFeaturesTests/DashboardWidgetShowcaseTests \
+          -skipPackagePluginValidation ONLY_ACTIVE_ARCH=YES COMPILER_INDEX_STORE_ENABLE=NO
+
   ios:lint:
     desc: Lint iOS Swift source files with SwiftLint
     dir: '{{.IOS_DIR}}'

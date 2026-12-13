@@ -497,7 +497,8 @@ other, never both. A reference cycle is rejected by name, naming the path it fou
 - **Allowed widget types:** `stat`, `meter`, `timeseries`, `stacked_area`, `pie`, and `treemap`
   (referenced metric queries with an `agg` must use additive `sum`, `count`, or `rate`, and
   `treemap` formula leaves must declare `group_by` in identical hierarchy order), `bar`, `heatmap`,
-  `status_grid` (at least one referenced leaf query must declare `group_by`), and `state_timeline`.
+  `status_grid` (at least one referenced leaf query must declare `group_by`), `geo_map` (every
+  referenced leaf query must declare the same single `group_by` dimension), and `state_timeline`.
   Formulas are rejected on `calendar_heatmap`, `quantile_band`, `histogram`, `box_plot`, `log_volume`, `log_stream`,
   `alert_status`, `alert_list`, `issue_list`, `transactions`, `service_graph`, `session_health`,
   and `note`.
