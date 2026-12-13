@@ -217,14 +217,20 @@ extension MermaidSequenceParser {
     }
 
     private mutating func parseNoteParticipants(placement: String, cursor: Int, colonPos: Int) throws -> [String] {
+        let scalars = prep.index.scalars
         let rawNames = prep.index.slice(cursor, colonPos)
         let span = prep.index.span(startOffset: cursor, endOffset: colonPos)
         var targetParticipants: [String] = []
-        for rawName in rawNames.split(separator: ",") {
-            let trimmed = rawName.trimmingCharacters(in: .whitespaces)
-            if trimmed.isEmpty { continue }
-            try ensureParticipant(SequenceParticipantRequest(id: trimmed, span: span))
-            targetParticipants.append(trimmed)
+        var segStart = cursor
+        for scan in cursor...colonPos where scan == colonPos || scalars[scan] == "," {
+            let (nameStart, nameEnd) = trimScalarBounds(scalars, start: segStart, end: scan)
+            if nameStart < nameEnd {
+                let name = sliceScalars(scalars, nameStart, nameEnd)
+                let nameSpan = prep.index.span(startOffset: nameStart, endOffset: nameEnd)
+                try ensureParticipant(SequenceParticipantRequest(id: name, idSpan: nameSpan, span: span))
+                targetParticipants.append(name)
+            }
+            segStart = scan + 1
         }
         let validCount =
             !targetParticipants.isEmpty && (placement == "over" || targetParticipants.count == 1)
@@ -268,17 +274,18 @@ extension MermaidSequenceParser {
         let (argStart, argEnd) = trimScalarBounds(prep.index.scalars, start: afterKeyword, end: end)
         let stmtSpan = prep.index.span(startOffset: stmtStart, endOffset: end)
         guard argStart < argEnd else {
-            appendStatement(
-                .autonumber(DashboardMermaidSequenceAutonumber(visible: true, start: nil, step: nil, span: stmtSpan))
-            )
+            appendAutonumber(visible: true, start: nil, step: nil, span: stmtSpan)
             return
         }
         let args = prep.index.slice(argStart, argEnd).split(whereSeparator: { $0 == " " || $0 == "\t" }).map(
-            String.init)
+            String.init
+        )
+        if args.isEmpty {
+            appendAutonumber(visible: true, start: nil, step: nil, span: stmtSpan)
+            return
+        }
         if args.count == 1, args[0].lowercased() == "off" {
-            appendStatement(
-                .autonumber(DashboardMermaidSequenceAutonumber(visible: false, start: nil, step: nil, span: stmtSpan))
-            )
+            appendAutonumber(visible: false, start: nil, step: nil, span: stmtSpan)
             return
         }
         guard args.count <= 2 else {
@@ -309,9 +316,12 @@ extension MermaidSequenceParser {
             }
             stepVal = parsed
         }
+        appendAutonumber(visible: true, start: startVal, step: stepVal, span: stmtSpan)
+    }
+
+    private mutating func appendAutonumber(visible: Bool, start: Int?, step: Int?, span: DashboardMermaidSpan) {
         appendStatement(
-            .autonumber(
-                DashboardMermaidSequenceAutonumber(visible: true, start: startVal, step: stepVal, span: stmtSpan))
+            .autonumber(DashboardMermaidSequenceAutonumber(visible: visible, start: start, step: step, span: span))
         )
     }
 }

@@ -44,25 +44,9 @@ extension MermaidPreprocessor {
         start: Int,
         index: MermaidSourceIndex
     ) throws {
-        var inDoubleQuote = false
         var cursor = start
         while cursor < scalars.count {
-            let current = scalars[cursor]
-            if inDoubleQuote {
-                if current == "\\", cursor + 1 < scalars.count {
-                    cursor += 2
-                    continue
-                }
-                if current == "\"" { inDoubleQuote = false }
-                cursor += 1
-                continue
-            }
-            if current == "\"" {
-                inDoubleQuote = true
-                cursor += 1
-                continue
-            }
-            if current == "%", cursor + 1 < scalars.count, scalars[cursor + 1] == "%" {
+            if scalars[cursor] == "%", cursor + 1 < scalars.count, scalars[cursor + 1] == "%" {
                 if cursor + 2 < scalars.count, scalars[cursor + 2] == "{" {
                     try throwDirectiveDiagnostic(scalars: scalars, start: cursor, index: index)
                 }
@@ -102,10 +86,9 @@ extension MermaidPreprocessor {
         lines: [MermaidSourceLine],
         index: MermaidSourceIndex
     ) throws {
-        var inMultilineQuote = false
         for line in lines {
             let isDashFence =
-                !inMultilineQuote && line.trimEnd - line.trimStart == 3
+                line.trimEnd - line.trimStart == 3
                 && scalars[line.trimStart] == "-" && scalars[line.trimStart + 1] == "-"
                 && scalars[line.trimStart + 2] == "-"
             if isDashFence {
@@ -115,18 +98,6 @@ extension MermaidPreprocessor {
                     span: index.span(startOffset: line.trimStart, endOffset: line.trimEnd),
                     token: "---"
                 )
-            }
-            var cursor = line.start
-            while cursor < line.end {
-                if !inMultilineQuote, scalars[cursor] == "%", cursor + 1 < line.end, scalars[cursor + 1] == "%" {
-                    break
-                }
-                if scalars[cursor] == "\\", inMultilineQuote, cursor + 1 < line.end {
-                    cursor += 2
-                    continue
-                }
-                if scalars[cursor] == "\"" { inMultilineQuote.toggle() }
-                cursor += 1
             }
         }
     }

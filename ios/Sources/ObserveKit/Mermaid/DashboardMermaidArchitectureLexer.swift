@@ -41,7 +41,8 @@ internal struct ArchLineCursor {
         try MermaidSecurity.validateIdentifier(
             result.text,
             span: index.span(startOffset: result.start, endOffset: result.end),
-            limits: limits
+            limits: limits,
+            index: index
         )
         return result
     }
@@ -66,7 +67,8 @@ internal struct ArchLineCursor {
         try MermaidSecurity.validateArchitectureIcon(
             icon,
             span: index.span(startOffset: contentStart, endOffset: contentEnd),
-            limits: limits
+            limits: limits,
+            index: index
         )
         return icon
     }

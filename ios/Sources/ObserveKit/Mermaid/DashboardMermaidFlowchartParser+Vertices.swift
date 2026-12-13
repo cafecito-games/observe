@@ -51,13 +51,41 @@ extension MermaidFlowchartParser {
                 )
             }
 
+            let explicitClaimed = try claimExplicitEdgeID(edgeOp)
             let rightGroup = try parseVertexGroup()
-            for fromID in leftGroup {
-                for toID in rightGroup {
-                    try addEdge(fromID: fromID, toID: toID, edgeOp: edgeOp)
-                }
-            }
+            try addExpandedEdges(
+                from: leftGroup,
+                to: rightGroup,
+                edgeOp: edgeOp,
+                explicitClaimed: explicitClaimed
+            )
             leftGroup = rightGroup
+        }
+    }
+
+    private mutating func claimExplicitEdgeID(_ edgeOp: ParsedFlowchartEdgeOp) throws -> Bool {
+        guard !edgeOp.explicitID.isEmpty else { return false }
+        try targets.addUnique(id: edgeOp.explicitID, kind: .edge, span: edgeOp.span)
+        return true
+    }
+
+    private mutating func addExpandedEdges(
+        from leftGroup: [String],
+        to rightGroup: [String],
+        edgeOp: ParsedFlowchartEdgeOp,
+        explicitClaimed: Bool
+    ) throws {
+        var firstExpandedEdge = true
+        for fromID in leftGroup {
+            for toID in rightGroup {
+                try addEdge(
+                    fromID: fromID,
+                    toID: toID,
+                    edgeOp: edgeOp,
+                    explicitAlreadyClaimed: explicitClaimed && firstExpandedEdge
+                )
+                firstExpandedEdge = false
+            }
         }
     }
 
@@ -118,6 +146,12 @@ extension MermaidFlowchartParser {
         }
 
         let vertexSpan = cursor.index.span(startOffset: idSlice.start, endOffset: cursor.offset)
+        if shape.isEmpty, label == nil, let sgIndex = subgraphByID[idSlice.text] {
+            for className in inlineClasses where !subgraphs[sgIndex].classes.contains(className) {
+                subgraphs[sgIndex].classes.append(className)
+            }
+            return idSlice.text
+        }
         try upsertNode(id: idSlice.text, shape: shape, label: label, classes: inlineClasses, span: vertexSpan)
         return idSlice.text
     }
@@ -169,7 +203,8 @@ extension MermaidFlowchartParser {
             } else if keyInfo.key == "label" {
                 label = valueLabel
             } else if keyInfo.key == "icon" {
-                try MermaidSecurity.validateArchitectureIcon(valueLabel.text, span: valueSpan, limits: cursor.limits)
+                try MermaidSecurity.validateArchitectureIcon(
+                    valueLabel.text, span: valueSpan, limits: cursor.limits, index: cursor.index)
             }
         }
     }
@@ -315,7 +350,12 @@ extension MermaidFlowchartParser {
         nodeByID[id] = nodes.count - 1
     }
 
-    private mutating func addEdge(fromID: String, toID: String, edgeOp: ParsedFlowchartEdgeOp) throws {
+    private mutating func addEdge(
+        fromID: String,
+        toID: String,
+        edgeOp: ParsedFlowchartEdgeOp,
+        explicitAlreadyClaimed: Bool
+    ) throws {
         if edges.count + 1 > cursor.limits.maxEdges {
             throw DashboardMermaidDiagnostic(
                 kind: .tooManyEdges,
@@ -329,7 +369,9 @@ extension MermaidFlowchartParser {
         if !edgeOp.explicitID.isEmpty {
             edgeID = edgeOp.explicitID
             userDefined = true
-            try targets.addUnique(id: edgeID, kind: .edge, span: edgeOp.span)
+            if !explicitAlreadyClaimed {
+                try targets.addUnique(id: edgeID, kind: .edge, span: edgeOp.span)
+            }
         } else {
             let pairKey = "\(fromID)\u{0}\(toID)"
             let ordinal = edgePairCounts[pairKey, default: 0]

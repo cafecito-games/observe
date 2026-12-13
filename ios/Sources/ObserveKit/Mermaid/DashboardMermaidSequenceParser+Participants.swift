@@ -121,7 +121,12 @@ extension MermaidSequenceParser {
     }
 
     mutating func ensureParticipant(_ request: SequenceParticipantRequest) throws {
-        try MermaidSecurity.validateIdentifier(request.id, span: request.span, limits: limits)
+        try MermaidSecurity.validateIdentifier(
+            request.id,
+            span: request.idSpan,
+            limits: limits,
+            index: prep.index
+        )
         if let existingIdx = participantIndexByID[request.id] {
             if request.explicitKind { participants[existingIdx].kind = request.kind }
             if let label = request.label { participants[existingIdx].label = label }
@@ -215,6 +220,7 @@ extension MermaidSequenceParser {
         try ensureParticipant(
             SequenceParticipantRequest(
                 id: sliceScalars(scalars, idStart, idTrimEnd),
+                idSpan: prep.index.span(startOffset: idStart, endOffset: idTrimEnd),
                 span: prep.index.span(startOffset: stmtStart, endOffset: end),
                 kind: resolvedKind,
                 explicitKind: true,
@@ -356,6 +362,7 @@ extension MermaidSequenceParser {
         try ensureParticipant(
             SequenceParticipantRequest(
                 id: prep.index.slice(idStart, idEnd),
+                idSpan: prep.index.span(startOffset: idStart, endOffset: idEnd),
                 span: prep.index.span(startOffset: stmtStart, endOffset: end),
                 destroyed: true
             )

@@ -160,7 +160,7 @@ func (cursor *flowchartCursor) readIdentifier() (string, int, int, *Error) {
 	}
 	identifier := string(cursor.runes[start:end])
 	cursor.offset = end
-	if err := validateIdentifier(identifier, cursor.index.span(start, end), cursor.limits); err != nil {
+	if err := validateIdentifier(identifier, cursor.index.span(start, end), cursor.limits, cursor.index); err != nil {
 		return "", start, end, err
 	}
 	return identifier, start, end, nil
@@ -426,7 +426,7 @@ func (cursor *flowchartCursor) tryReadFlowchartEdge() (parsedFlowchartEdgeOp, bo
 			candidateSpan := cursor.index.span(cursor.offset, scan)
 			cursor.offset = scan + 1
 			if isEdgeOperatorStart(cursor.runes, cursor.offset) {
-				if err := validateIdentifier(candidateID, candidateSpan, cursor.limits); err != nil {
+				if err := validateIdentifier(candidateID, candidateSpan, cursor.limits, cursor.index); err != nil {
 					return parsedFlowchartEdgeOp{}, true, err
 				}
 				explicitID = candidateID

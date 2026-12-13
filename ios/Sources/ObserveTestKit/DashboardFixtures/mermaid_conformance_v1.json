@@ -1387,6 +1387,52 @@
         }
       ],
       "ambiguous_targets": []
+    },
+    {
+      "name": "flowchart_subgraph_edge_not_bindable_node",
+      "input": "flowchart LR\n  subgraph backend [Backend]\n    A\n  end\n  backend --\u003e B\n",
+      "syntax": "flowchart",
+      "header_keyword": "flowchart",
+      "direction": "LR",
+      "node_count": 2,
+      "edge_count": 1,
+      "bindable_targets": [
+        {
+          "id": "A",
+          "kind": "node"
+        },
+        {
+          "id": "B",
+          "kind": "node"
+        }
+      ],
+      "ambiguous_targets": []
+    },
+    {
+      "name": "state_ambiguous_trailing_br_transition",
+      "input": "stateDiagram-v2\n  A --\u003e B : ready\u003cbr/\u003e\n  A --\u003e B : ready\n",
+      "syntax": "state",
+      "header_keyword": "stateDiagram-v2",
+      "direction": "TB",
+      "node_count": 2,
+      "edge_count": 2,
+      "bindable_targets": [
+        {
+          "id": "A",
+          "kind": "state"
+        },
+        {
+          "id": "B",
+          "kind": "state"
+        }
+      ],
+      "ambiguous_targets": [
+        {
+          "id": "A-\u003eB:ready",
+          "kind": "transition",
+          "span_count": 2
+        }
+      ]
     }
   ],
   "rejected": [
@@ -2019,6 +2065,69 @@
       "start_column": 3,
       "start_offset": 238,
       "end_offset": 263
+    },
+    {
+      "name": "reject_sequence_autonumber_nbsp",
+      "input": "sequenceDiagram\nautonumber  \n",
+      "kind": "syntax_error",
+      "start_line": 2,
+      "start_column": 1,
+      "start_offset": 16,
+      "end_offset": 28
+    },
+    {
+      "name": "reject_directive_after_unmatched_quote",
+      "input": "sequenceDiagram\nA-\u003e\u003eB: size 5\"\n%%{init: {'theme':'dark'}}%%\nB-\u003e\u003eA: ok\n",
+      "kind": "forbidden_directive",
+      "start_line": 3,
+      "start_column": 1,
+      "start_offset": 31,
+      "end_offset": 59
+    },
+    {
+      "name": "reject_frontmatter_after_unmatched_quote",
+      "input": "sequenceDiagram\nA-\u003e\u003eB: size 5\"\n---\ntitle: evil\n---\nB-\u003e\u003eA: ok\n",
+      "kind": "forbidden_frontmatter",
+      "start_line": 3,
+      "start_column": 1,
+      "start_offset": 31,
+      "end_offset": 34
+    },
+    {
+      "name": "reject_sequence_participant_javascript_uri",
+      "input": "sequenceDiagram\nparticipant javascript:alert(1)\n",
+      "kind": "forbidden_html",
+      "start_line": 2,
+      "start_column": 13,
+      "start_offset": 28,
+      "end_offset": 46
+    },
+    {
+      "name": "reject_sequence_participant_event_handler",
+      "input": "sequenceDiagram\nparticipant onclick=alert(1)\n",
+      "kind": "forbidden_html",
+      "start_line": 2,
+      "start_column": 13,
+      "start_offset": 28,
+      "end_offset": 36
+    },
+    {
+      "name": "reject_sequence_implicit_participant_event_handler",
+      "input": "sequenceDiagram\nonclick=alert(1)-\u003e\u003eB: hi\n",
+      "kind": "forbidden_html",
+      "start_line": 2,
+      "start_column": 1,
+      "start_offset": 16,
+      "end_offset": 24
+    },
+    {
+      "name": "reject_duplicate_flowchart_edge_destination_collision",
+      "input": "flowchart LR\nA B@--\u003e B\n",
+      "kind": "duplicate_target_id",
+      "start_line": 2,
+      "start_column": 9,
+      "start_offset": 21,
+      "end_offset": 22
     }
   ]
 }

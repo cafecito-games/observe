@@ -256,7 +256,7 @@ func (parser *stateParser) tryParseNote(lineIndex, start, end int) (int, bool, *
 		if !isValidStateID(targetID) {
 			return 0, true, newError(DiagnosticSyntaxError, parser.prep.index.span(asStart, asEnd), targetID, "invalid floating note identifier")
 		}
-		if err := validateIdentifier(targetID, parser.prep.index.span(asStart, asEnd), parser.limits); err != nil {
+		if err := validateIdentifier(targetID, parser.prep.index.span(asStart, asEnd), parser.limits, parser.prep.index); err != nil {
 			return 0, true, err
 		}
 		parser.model.Notes = append(parser.model.Notes, StateNote{
@@ -422,7 +422,7 @@ func (parser *stateParser) parseStatementLine(start, end int) *Error {
 
 	// `hide empty description`
 	if firstWord == "hide" && hasSpaceAfter {
-		rest := strings.Join(strings.Fields(string(runes[wordEnd:end])), " ")
+		rest := strings.Join(splitSpaceTab(string(runes[wordEnd:end])), " ")
 		if strings.EqualFold(rest, "empty description") {
 			parser.model.HideEmptyDescription = true
 			return nil
@@ -831,7 +831,7 @@ func (parser *stateParser) parseClassDef(start, afterKeyword, end int) *Error {
 		return newError(DiagnosticSyntaxError, parser.prep.index.span(start, end), "classDef", "expected class name and CSS styles in classDef")
 	}
 	id := strings.TrimSpace(raw[:spaceIdx])
-	if err := validateIdentifier(id, parser.prep.index.span(argStart, argStart+len([]rune(id))), parser.limits); err != nil {
+	if err := validateIdentifier(id, parser.prep.index.span(argStart, argStart+len([]rune(id))), parser.limits, parser.prep.index); err != nil {
 		return err
 	}
 	stylesPart := strings.TrimSpace(raw[spaceIdx+1:])
@@ -850,12 +850,12 @@ func (parser *stateParser) parseClassDef(start, afterKeyword, end int) *Error {
 func (parser *stateParser) parseClassApply(start, afterKeyword, end int) *Error {
 	runes := parser.prep.index.runes
 	argStart, argEnd := trimRuneBounds(runes, afterKeyword, end)
-	fields := strings.Fields(string(runes[argStart:argEnd]))
+	fields := splitSpaceTab(string(runes[argStart:argEnd]))
 	if len(fields) < 2 {
 		return newError(DiagnosticSyntaxError, parser.prep.index.span(start, end), "class", "expected state list and class name in class statement")
 	}
 	className := fields[1]
-	if err := validateIdentifier(className, parser.prep.index.span(argStart, argEnd), parser.limits); err != nil {
+	if err := validateIdentifier(className, parser.prep.index.span(argStart, argEnd), parser.limits, parser.prep.index); err != nil {
 		return err
 	}
 	for stateID := range strings.SplitSeq(fields[0], ",") {

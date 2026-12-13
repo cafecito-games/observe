@@ -11,12 +11,33 @@ internal struct SequenceArrowMatch {
 
 internal struct SequenceParticipantRequest {
     let id: String
+    let idSpan: DashboardMermaidSpan
     let span: DashboardMermaidSpan
     var kind: DashboardMermaidSequenceParticipantKind = .participant
     var explicitKind = false
     var label: String?
     var created = false
     var destroyed = false
+
+    init(
+        id: String,
+        idSpan: DashboardMermaidSpan? = nil,
+        span: DashboardMermaidSpan,
+        kind: DashboardMermaidSequenceParticipantKind = .participant,
+        explicitKind: Bool = false,
+        label: String? = nil,
+        created: Bool = false,
+        destroyed: Bool = false
+    ) {
+        self.id = id
+        self.idSpan = idSpan ?? span
+        self.span = span
+        self.kind = kind
+        self.explicitKind = explicitKind
+        self.label = label
+        self.created = created
+        self.destroyed = destroyed
+    }
 }
 
 internal struct SequenceStatementHead {
@@ -230,7 +251,12 @@ internal struct MermaidSequenceParser {
                 token: raw
             )
         }
-        try MermaidSecurity.validateIdentifier(line.observeValue, span: line.observeSpan, limits: limits)
+        try MermaidSecurity.validateIdentifier(
+            line.observeValue,
+            span: line.observeSpan,
+            limits: limits,
+            index: prep.index
+        )
         pendingObserve = PendingObserve(id: line.observeValue, span: line.observeSpan, raw: raw)
     }
 

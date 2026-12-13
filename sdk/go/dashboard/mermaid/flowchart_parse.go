@@ -464,13 +464,13 @@ func (parser *flowchartParser) parseClassApply() *Error {
 	c.offset += len("class")
 	c.skipHorizontalSpace()
 	raw, rawStart, _ := c.readRestOfStatementRaw()
-	fields := strings.Fields(raw)
+	fields := splitSpaceTab(raw)
 	if len(fields) < 2 {
 		return newError(DiagnosticSyntaxError, c.index.span(start, c.offset), raw, "expected node list and class name in class statement")
 	}
 	nodeList := strings.Split(fields[0], ",")
 	className := fields[1]
-	if err := validateIdentifier(className, c.index.span(rawStart, c.offset), c.limits); err != nil {
+	if err := validateIdentifier(className, c.index.span(rawStart, c.offset), c.limits, c.index); err != nil {
 		return err
 	}
 	for _, nodeID := range nodeList {
@@ -612,16 +612,28 @@ func (parser *flowchartParser) parseVertexEdgeStatement() *Error {
 			)
 		}
 
+		// Register explicit edge ID in source order before parsing the right-hand destination group
+		// so collisions with a newly introduced destination report the later conflicting destination span.
+		explicitClaimed := false
+		if edgeOp.explicitID != "" {
+			if err := parser.targets.addUnique(edgeOp.explicitID, TargetFlowchartEdge, edgeOp.span); err != nil {
+				return err
+			}
+			explicitClaimed = true
+		}
+
 		rightGroup, rightErr := parser.parseVertexGroup()
 		if rightErr != nil {
 			return rightErr
 		}
 
+		firstExpandedEdge := true
 		for _, fromID := range leftGroup {
 			for _, toID := range rightGroup {
-				if err := parser.addEdge(fromID, toID, edgeOp); err != nil {
+				if err := parser.addEdge(fromID, toID, edgeOp, explicitClaimed && firstExpandedEdge); err != nil {
 					return err
 				}
+				firstExpandedEdge = false
 			}
 		}
 
@@ -715,6 +727,18 @@ func (parser *flowchartParser) parseVertex() (string, *Error) {
 
 	vertexSpan := c.index.span(idStart, c.offset)
 	_ = idEnd
+
+	// Bare reference to an already-declared subgraph acts as a structural subgraph endpoint, not a bindable node.
+	if shape == "" && label == nil {
+		if sgIndex, isSubgraph := parser.subgraphByID[id]; isSubgraph {
+			for _, className := range inlineClasses {
+				if !slices.Contains(parser.model.Subgraphs[sgIndex].Classes, className) {
+					parser.model.Subgraphs[sgIndex].Classes = append(parser.model.Subgraphs[sgIndex].Classes, className)
+				}
+			}
+			return id, nil
+		}
+	}
 
 	if err := parser.upsertNode(id, shape, label, inlineClasses, vertexSpan); err != nil {
 		return "", err
@@ -840,7 +864,7 @@ func (parser *flowchartParser) parseVertexMetadataBlock() (string, *Label, *Erro
 			copied := valueLabel
 			label = &copied
 		case "icon":
-			if err := validateArchitectureIcon(valueLabel.Text, valueSpan, c.limits); err != nil {
+			if err := validateArchitectureIcon(valueLabel.Text, valueSpan, c.limits, c.index); err != nil {
 				return "", nil, err
 			}
 		}
@@ -939,7 +963,7 @@ func (parser *flowchartParser) upsertNode(id, shape string, label *Label, classe
 	return nil
 }
 
-func (parser *flowchartParser) addEdge(fromID, toID string, edgeOp parsedFlowchartEdgeOp) *Error {
+func (parser *flowchartParser) addEdge(fromID, toID string, edgeOp parsedFlowchartEdgeOp, explicitAlreadyClaimed bool) *Error {
 	if len(parser.model.Edges)+1 > parser.cursor.limits.MaxEdges {
 		return newError(
 			DiagnosticTooManyEdges,
@@ -954,8 +978,10 @@ func (parser *flowchartParser) addEdge(fromID, toID string, edgeOp parsedFlowcha
 	if edgeOp.explicitID != "" {
 		edgeID = edgeOp.explicitID
 		userDefined = true
-		if err := parser.targets.addUnique(edgeID, TargetFlowchartEdge, edgeOp.span); err != nil {
-			return err
+		if !explicitAlreadyClaimed {
+			if err := parser.targets.addUnique(edgeID, TargetFlowchartEdge, edgeOp.span); err != nil {
+				return err
+			}
 		}
 	} else {
 		pairKey := fromID + "\x00" + toID

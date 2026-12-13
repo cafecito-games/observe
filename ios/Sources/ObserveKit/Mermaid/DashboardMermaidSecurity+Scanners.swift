@@ -4,6 +4,75 @@
 import Foundation
 
 extension MermaidSecurity {
+    static func scanIdentifierSecurity(
+        _ identifier: String,
+        baseOffset: Int,
+        index: MermaidSourceIndex
+    ) throws {
+        let scalars = Array(identifier.unicodeScalars)
+        for cursor in 0..<scalars.count {
+            try checkIdentifierSecurityAt(scalars: scalars, cursor: cursor, baseOffset: baseOffset, index: index)
+        }
+    }
+
+    private static func checkIdentifierSecurityAt(
+        scalars: [Unicode.Scalar],
+        cursor: Int,
+        baseOffset: Int,
+        index: MermaidSourceIndex
+    ) throws {
+        if scalars[cursor] == "<" {
+            if hasScalarPrefix(scalars, at: cursor, prefix: "<!--") {
+                let end = findTagEnd(scalars: scalars, start: cursor)
+                throw DashboardMermaidDiagnostic(
+                    kind: .forbiddenHTML,
+                    message: "HTML comments are not allowed",
+                    span: index.span(startOffset: baseOffset + cursor, endOffset: baseOffset + end),
+                    token: sliceScalars(scalars, cursor, end)
+                )
+            }
+            var tagStart = cursor + 1
+            if tagStart < scalars.count, scalars[tagStart] == "/" { tagStart += 1 }
+            if tagStart < scalars.count, isASCIILetter(scalars[tagStart]) {
+                let end = findTagEnd(scalars: scalars, start: cursor)
+                let token = sliceScalars(scalars, cursor, end)
+                throw DashboardMermaidDiagnostic(
+                    kind: .forbiddenHTML,
+                    message: "HTML tag \"\(token)\" is not allowed",
+                    span: index.span(startOffset: baseOffset + cursor, endOffset: baseOffset + end),
+                    token: token
+                )
+            }
+        }
+        if let externalEnd = matchExternalURL(scalars: scalars, cursor: cursor) {
+            let token = sliceScalars(scalars, cursor, externalEnd)
+            throw DashboardMermaidDiagnostic(
+                kind: .forbiddenExternalResource,
+                message: "external URL \"\(token)\" is not allowed",
+                span: index.span(startOffset: baseOffset + cursor, endOffset: baseOffset + externalEnd),
+                token: token
+            )
+        }
+        if let dangerEnd = matchDangerousURI(scalars: scalars, cursor: cursor) {
+            let token = sliceScalars(scalars, cursor, dangerEnd)
+            throw DashboardMermaidDiagnostic(
+                kind: .forbiddenHTML,
+                message: "dangerous URI scheme \"\(token)\" is not allowed",
+                span: index.span(startOffset: baseOffset + cursor, endOffset: baseOffset + dangerEnd),
+                token: token
+            )
+        }
+        if let handlerEnd = matchEventHandler(scalars: scalars, cursor: cursor) {
+            let token = sliceScalars(scalars, cursor, handlerEnd)
+            throw DashboardMermaidDiagnostic(
+                kind: .forbiddenHTML,
+                message: "HTML event handler \"\(token)\" is not allowed",
+                span: index.span(startOffset: baseOffset + cursor, endOffset: baseOffset + handlerEnd),
+                token: token
+            )
+        }
+    }
+
     static func inspectAngleBracket(
         scalars: [Unicode.Scalar],
         cursor: Int,

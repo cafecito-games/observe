@@ -72,24 +72,8 @@ func preprocess(source string, limits Limits) (preprocessedSource, *Error) {
 }
 
 func scanForbiddenDirectives(runes []rune, start int, index sourceIndex) *Error {
-	inDoubleQuote := false
 	for cursor := start; cursor < len(runes); cursor++ {
-		current := runes[cursor]
-		if inDoubleQuote {
-			if current == '\\' && cursor+1 < len(runes) {
-				cursor++
-				continue
-			}
-			if current == '"' {
-				inDoubleQuote = false
-			}
-			continue
-		}
-		if current == '"' {
-			inDoubleQuote = true
-			continue
-		}
-		if current == '%' && cursor+1 < len(runes) && runes[cursor+1] == '%' {
+		if runes[cursor] == '%' && cursor+1 < len(runes) && runes[cursor+1] == '%' {
 			if cursor+2 < len(runes) && runes[cursor+2] == '{' {
 				directiveEnd := cursor + 3
 				for scan := cursor + 3; scan+2 < len(runes); scan++ {
@@ -163,10 +147,9 @@ func splitSourceLines(runes []rune, contentStart int, index sourceIndex) []sourc
 }
 
 func scanForbiddenFrontmatter(runes []rune, lines []sourceLine, index sourceIndex) *Error {
-	inMultilineQuote := false
 	for lineIndex := range lines {
 		line := lines[lineIndex]
-		if !inMultilineQuote && line.trimEnd-line.trimStart == 3 &&
+		if line.trimEnd-line.trimStart == 3 &&
 			runes[line.trimStart] == '-' && runes[line.trimStart+1] == '-' && runes[line.trimStart+2] == '-' {
 			return newError(
 				DiagnosticForbiddenFrontmatter,
@@ -174,19 +157,6 @@ func scanForbiddenFrontmatter(runes []rune, lines []sourceLine, index sourceInde
 				"---",
 				"YAML frontmatter blocks are not allowed",
 			)
-		}
-		// Track unescaped quotes so a literal "---" inside a multiline quoted string is not treated as frontmatter.
-		for cursor := line.start; cursor < line.end; cursor++ {
-			if !inMultilineQuote && runes[cursor] == '%' && cursor+1 < line.end && runes[cursor+1] == '%' {
-				break
-			}
-			if runes[cursor] == '\\' && inMultilineQuote && cursor+1 < line.end {
-				cursor++
-				continue
-			}
-			if runes[cursor] == '"' {
-				inMultilineQuote = !inMultilineQuote
-			}
 		}
 	}
 	return nil

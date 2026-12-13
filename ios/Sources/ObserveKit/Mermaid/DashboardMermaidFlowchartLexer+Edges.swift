@@ -41,7 +41,12 @@ extension MermaidFlowchartCursor {
             let candidateSpan = index.span(startOffset: offset, endOffset: scan)
             offset = scan + 1
             if Self.isEdgeOperatorStart(scalars, at: offset) {
-                try MermaidSecurity.validateIdentifier(candidateID, span: candidateSpan, limits: limits)
+                try MermaidSecurity.validateIdentifier(
+                    candidateID,
+                    span: candidateSpan,
+                    limits: limits,
+                    index: index
+                )
                 explicitID = candidateID
                 idSpan = candidateSpan
             } else {

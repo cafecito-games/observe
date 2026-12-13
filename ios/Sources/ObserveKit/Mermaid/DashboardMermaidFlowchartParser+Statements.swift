@@ -302,11 +302,8 @@ extension MermaidFlowchartParser {
             )
         }
         let className = String(fields[1])
-        try MermaidSecurity.validateIdentifier(
-            className,
-            span: cursor.index.span(startOffset: raw.start, endOffset: cursor.offset),
-            limits: cursor.limits
-        )
+        let classSpan = cursor.index.span(startOffset: raw.start, endOffset: cursor.offset)
+        try MermaidSecurity.validateIdentifier(className, span: classSpan, limits: cursor.limits, index: cursor.index)
         for nodePart in fields[0].split(separator: ",") {
             let trimmed = nodePart.trimmingCharacters(in: .whitespaces)
             if let nodeIndex = nodeByID[trimmed] {

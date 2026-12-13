@@ -122,7 +122,7 @@ func isForbiddenControlChar(character rune) bool {
 	return character >= 0x80 && character <= 0x9F
 }
 
-func validateIdentifier(identifier string, span Span, limits Limits) *Error {
+func validateIdentifier(identifier string, span Span, limits Limits, index sourceIndex) *Error {
 	if len(identifier) > limits.MaxIdentifierBytes {
 		return newError(
 			DiagnosticIdentifierTooLong,
@@ -131,7 +131,70 @@ func validateIdentifier(identifier string, span Span, limits Limits) *Error {
 			"identifier exceeds maximum byte length",
 		)
 	}
+	return scanIdentifierSecurity(identifier, span.StartOffset, index)
+}
+
+func scanIdentifierSecurity(identifier string, baseOffset int, index sourceIndex) *Error {
+	runes := []rune(identifier)
+	for cursor := range len(runes) {
+		if runes[cursor] == '<' {
+			if hasRunePrefix(runes, cursor, "<!--") {
+				end := findTagEnd(runes, cursor)
+				return newError(
+					DiagnosticForbiddenHTML,
+					index.span(baseOffset+cursor, baseOffset+end),
+					string(runes[cursor:end]),
+					"HTML comments are not allowed",
+				)
+			}
+			tagStart := cursor + 1
+			if tagStart < len(runes) && runes[tagStart] == '/' {
+				tagStart++
+			}
+			if tagStart < len(runes) && isASCIILetter(runes[tagStart]) {
+				end := findTagEnd(runes, cursor)
+				token := string(runes[cursor:end])
+				return newError(
+					DiagnosticForbiddenHTML,
+					index.span(baseOffset+cursor, baseOffset+end),
+					token,
+					"HTML tag "+quoteToken(token)+" is not allowed",
+				)
+			}
+		}
+		if externalEnd, matched := matchExternalURL(runes, cursor); matched {
+			token := string(runes[cursor:externalEnd])
+			return newError(
+				DiagnosticForbiddenExternalResource,
+				index.span(baseOffset+cursor, baseOffset+externalEnd),
+				token,
+				"external URL "+quoteToken(token)+" is not allowed",
+			)
+		}
+		if dangerEnd, matched := matchDangerousURI(runes, cursor); matched {
+			token := string(runes[cursor:dangerEnd])
+			return newError(
+				DiagnosticForbiddenHTML,
+				index.span(baseOffset+cursor, baseOffset+dangerEnd),
+				token,
+				"dangerous URI scheme "+quoteToken(token)+" is not allowed",
+			)
+		}
+		if handlerEnd, matched := matchEventHandler(runes, cursor); matched {
+			token := string(runes[cursor:handlerEnd])
+			return newError(
+				DiagnosticForbiddenHTML,
+				index.span(baseOffset+cursor, baseOffset+handlerEnd),
+				token,
+				"HTML event handler "+quoteToken(token)+" is not allowed",
+			)
+		}
+	}
 	return nil
+}
+
+func splitSpaceTab(raw string) []string {
+	return strings.FieldsFunc(raw, isSpaceOrTab)
 }
 
 // validateAndNormalizeText scans label/title/note/message text for forbidden HTML,
@@ -293,8 +356,8 @@ func validateStylePayload(text string, baseOffset int, index sourceIndex, limits
 	return err
 }
 
-func validateArchitectureIcon(icon string, span Span, limits Limits) *Error {
-	if err := validateIdentifier(icon, span, limits); err != nil {
+func validateArchitectureIcon(icon string, span Span, limits Limits, index sourceIndex) *Error {
+	if err := validateIdentifier(icon, span, limits, index); err != nil {
 		return err
 	}
 	if strings.Contains(icon, "://") ||

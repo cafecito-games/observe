@@ -132,7 +132,8 @@ internal struct MermaidFlowchartCursor {
         try MermaidSecurity.validateIdentifier(
             identifier,
             span: index.span(startOffset: start, endOffset: end),
-            limits: limits
+            limits: limits,
+            index: index
         )
         return MermaidTextSlice(text: identifier, start: start, end: end)
     }

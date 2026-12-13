@@ -94,11 +94,8 @@ extension MermaidStateParser {
                 token: targetID
             )
         }
-        try MermaidSecurity.validateIdentifier(
-            targetID,
-            span: prep.index.span(startOffset: asStart, endOffset: asEnd),
-            limits: limits
-        )
+        let targetSpan = prep.index.span(startOffset: asStart, endOffset: asEnd)
+        try MermaidSecurity.validateIdentifier(targetID, span: targetSpan, limits: limits, index: prep.index)
         notes.append(
             DashboardMermaidStateNote(
                 target: targetID,
@@ -303,11 +300,12 @@ extension MermaidStateParser {
             )
         }
         let idSpan = index.span(startOffset: trimStart, endOffset: trimStart + id.unicodeScalars.count)
-        try MermaidSecurity.validateIdentifier(id, span: idSpan, limits: limits)
+        try MermaidSecurity.validateIdentifier(id, span: idSpan, limits: limits, index: index)
         let parsedClasses = try parseEndpointClasses(
             parts: Array(parts.dropFirst()),
             span: index.span(startOffset: trimStart, endOffset: trimEnd),
-            limits: limits
+            limits: limits,
+            index: index
         )
         return StateParsedEndpoint(id: id, isStar: false, classes: parsedClasses, span: idSpan)
     }
@@ -315,7 +313,8 @@ extension MermaidStateParser {
     private static func parseEndpointClasses(
         parts: [String],
         span: DashboardMermaidSpan,
-        limits: DashboardMermaidLimits
+        limits: DashboardMermaidLimits,
+        index: MermaidSourceIndex
     ) throws -> [String] {
         var parsedClasses: [String] = []
         for clsPart in parts {
@@ -328,7 +327,7 @@ extension MermaidStateParser {
                     token: ":::"
                 )
             }
-            try MermaidSecurity.validateIdentifier(cls, span: span, limits: limits)
+            try MermaidSecurity.validateIdentifier(cls, span: span, limits: limits, index: index)
             parsedClasses.append(cls)
         }
         return parsedClasses

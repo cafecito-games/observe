@@ -64,7 +64,8 @@ internal enum MermaidSecurity {
     static func validateIdentifier(
         _ identifier: String,
         span: DashboardMermaidSpan,
-        limits: DashboardMermaidLimits
+        limits: DashboardMermaidLimits,
+        index: MermaidSourceIndex
     ) throws {
         if identifier.utf8.count > limits.maxIdentifierBytes {
             throw DashboardMermaidDiagnostic(
@@ -74,6 +75,7 @@ internal enum MermaidSecurity {
                 token: identifier
             )
         }
+        try scanIdentifierSecurity(identifier, baseOffset: span.startOffset, index: index)
     }
 
     static func validateAndNormalizeText(
@@ -183,9 +185,10 @@ internal enum MermaidSecurity {
     static func validateArchitectureIcon(
         _ icon: String,
         span: DashboardMermaidSpan,
-        limits: DashboardMermaidLimits
+        limits: DashboardMermaidLimits,
+        index: MermaidSourceIndex
     ) throws {
-        try validateIdentifier(icon, span: span, limits: limits)
+        try validateIdentifier(icon, span: span, limits: limits, index: index)
         if icon.contains("://") || icon.contains("/") || icon.contains("\\") || icon.contains("..") {
             throw DashboardMermaidDiagnostic(
                 kind: .forbiddenExternalResource,

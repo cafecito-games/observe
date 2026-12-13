@@ -53,7 +53,7 @@ func (cursor *archLineCursor) readID() (string, int, int, *Error) {
 		return "", start, start, nil
 	}
 	id := string(cursor.runes[start:cursor.offset])
-	if err := validateIdentifier(id, cursor.index.span(start, cursor.offset), cursor.limits); err != nil {
+	if err := validateIdentifier(id, cursor.index.span(start, cursor.offset), cursor.limits, cursor.index); err != nil {
 		return "", start, cursor.offset, err
 	}
 	return id, start, cursor.offset, nil
@@ -82,7 +82,7 @@ func (cursor *archLineCursor) tryReadIcon() (string, Span, bool, *Error) {
 	cursor.offset++ // consume ')'
 	icon := strings.TrimSpace(string(cursor.runes[contentStart:contentEnd]))
 	iconSpan := cursor.index.span(contentStart, contentEnd)
-	if err := validateArchitectureIcon(icon, iconSpan, cursor.limits); err != nil {
+	if err := validateArchitectureIcon(icon, iconSpan, cursor.limits, cursor.index); err != nil {
 		return "", Span{}, true, err
 	}
 	return icon, iconSpan, true, nil

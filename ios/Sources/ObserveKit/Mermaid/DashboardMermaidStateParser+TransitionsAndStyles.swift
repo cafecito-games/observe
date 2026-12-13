@@ -59,7 +59,7 @@ extension MermaidStateParser {
                 baseOffset: labelStart,
                 index: prep.index,
                 limits: limits
-            ).trimmingCharacters(in: .whitespaces)
+            ).trimmingCharacters(in: .whitespacesAndNewlines)
         }
 
         let (resolvedFrom, fromDisplay) = try registerTransitionEndpoint(fromEndpoint, isStart: true)
@@ -120,7 +120,8 @@ extension MermaidStateParser {
         try MermaidSecurity.validateIdentifier(
             id,
             span: prep.index.span(startOffset: argStart, endOffset: argStart + id.unicodeScalars.count),
-            limits: limits
+            limits: limits,
+            index: prep.index
         )
         let afterSpace = raw.index(after: spaceIdx)
         let stylesPart = String(raw[afterSpace...]).trimmingCharacters(in: .whitespaces)
@@ -154,7 +155,8 @@ extension MermaidStateParser {
         try MermaidSecurity.validateIdentifier(
             className,
             span: prep.index.span(startOffset: argStart, endOffset: argEnd),
-            limits: limits
+            limits: limits,
+            index: prep.index
         )
         for statePart in fields[0].split(separator: ",") {
             let trimmed = statePart.trimmingCharacters(in: .whitespaces)

@@ -161,7 +161,7 @@ func (parser *sequenceParser) handleObserveIDComment(line sourceLine) *Error {
 			"invalid %% observe-id: value "+quoteToken(line.observeValue),
 		)
 	}
-	if err := validateIdentifier(line.observeValue, line.observeSpan, parser.limits); err != nil {
+	if err := validateIdentifier(line.observeValue, line.observeSpan, parser.limits, parser.prep.index); err != nil {
 		return err
 	}
 	parser.pendingObserve = &pendingObserveAnnotation{
@@ -457,8 +457,8 @@ func isSequenceNonMessagePrefix(wordLower string, followedBySpace bool) bool {
 	}
 }
 
-func (parser *sequenceParser) ensureParticipant(id string, span Span, kind SequenceParticipantKind, explicitKind bool, label string, explicitLabel bool, created bool, destroyed bool) *Error {
-	if err := validateIdentifier(id, span, parser.limits); err != nil {
+func (parser *sequenceParser) ensureParticipant(id string, idSpan Span, stmtSpan Span, kind SequenceParticipantKind, explicitKind bool, label string, explicitLabel bool, created bool, destroyed bool) *Error {
+	if err := validateIdentifier(id, idSpan, parser.limits, parser.prep.index); err != nil {
 		return err
 	}
 	if existingIdx, exists := parser.participantIdx[id]; exists {
@@ -487,13 +487,13 @@ func (parser *sequenceParser) ensureParticipant(id string, span Span, kind Seque
 	if len(parser.model.Participants)+1 > parser.limits.MaxNodes {
 		return newError(
 			DiagnosticTooManyNodes,
-			span,
+			stmtSpan,
 			id,
 			"sequence diagram exceeds maximum participant count",
 		)
 	}
 
-	if err := parser.targets.addUnique(id, TargetSequenceParticipant, span); err != nil {
+	if err := parser.targets.addUnique(id, TargetSequenceParticipant, stmtSpan); err != nil {
 		return err
 	}
 
@@ -509,7 +509,7 @@ func (parser *sequenceParser) ensureParticipant(id string, span Span, kind Seque
 		BoxIndex:  boxIdx,
 		Created:   created,
 		Destroyed: destroyed,
-		Span:      span,
+		Span:      stmtSpan,
 	}
 	parser.model.Participants = append(parser.model.Participants, participant)
 	parser.participantIdx[id] = len(parser.model.Participants) - 1
@@ -581,8 +581,9 @@ func (parser *sequenceParser) parseParticipantDeclaration(kind SequenceParticipa
 		explicitLabel = true
 	}
 
+	idSpan := parser.prep.index.span(idStart, idTrimEnd)
 	stmtSpan := parser.prep.index.span(stmtStart, end)
-	return parser.ensureParticipant(id, stmtSpan, kind, true, label, explicitLabel, created, false)
+	return parser.ensureParticipant(id, idSpan, stmtSpan, kind, true, label, explicitLabel, created, false)
 }
 
 func (parser *sequenceParser) parseParticipantMetadata(metaStart, limit int) (SequenceParticipantKind, *Error) {
@@ -696,7 +697,7 @@ func (parser *sequenceParser) parseDestroy(stmtStart, afterKeyword, end int) *Er
 		return newError(DiagnosticSyntaxError, parser.prep.index.span(stmtStart, end), "destroy", "expected participant identifier after 'destroy'")
 	}
 	id := string(runes[idStart:idEnd])
-	return parser.ensureParticipant(id, parser.prep.index.span(stmtStart, end), SequenceParticipantDefault, false, "", false, false, true)
+	return parser.ensureParticipant(id, parser.prep.index.span(idStart, idEnd), parser.prep.index.span(stmtStart, end), SequenceParticipantDefault, false, "", false, false, true)
 }
 
 func (parser *sequenceParser) parseMessage(start, end int, arrow sequenceArrowMatch) *Error {
@@ -769,10 +770,12 @@ func (parser *sequenceParser) parseMessage(start, end int, arrow sequenceArrowMa
 	}
 
 	// Register implicit participants in source order.
-	if err := parser.ensureParticipant(fromID, parser.prep.index.span(senderStart, senderEnd), SequenceParticipantDefault, false, "", false, false, false); err != nil {
+	fromSpan := parser.prep.index.span(senderStart, senderEnd)
+	if err := parser.ensureParticipant(fromID, fromSpan, fromSpan, SequenceParticipantDefault, false, "", false, false, false); err != nil {
 		return err
 	}
-	if err := parser.ensureParticipant(toID, parser.prep.index.span(receiverStart, receiverEnd), SequenceParticipantDefault, false, "", false, false, false); err != nil {
+	toSpan := parser.prep.index.span(receiverStart, receiverEnd)
+	if err := parser.ensureParticipant(toID, toSpan, toSpan, SequenceParticipantDefault, false, "", false, false, false); err != nil {
 		return err
 	}
 
@@ -857,17 +860,21 @@ func (parser *sequenceParser) parseNote(stmtStart, afterNote, end int) *Error {
 	}
 
 	participantsRaw := string(runes[cursor:colonPos])
-	rawNames := strings.Split(participantsRaw, ",")
-	participants := make([]string, 0, len(rawNames))
-	for _, rawName := range rawNames {
-		trimmed := strings.TrimSpace(rawName)
-		if trimmed == "" {
-			continue
+	participants := make([]string, 0, 2)
+	segStart := cursor
+	for scan := cursor; scan <= colonPos; scan++ {
+		if scan == colonPos || runes[scan] == ',' {
+			nameStart, nameEnd := trimRuneBounds(runes, segStart, scan)
+			if nameStart < nameEnd {
+				name := string(runes[nameStart:nameEnd])
+				nameSpan := parser.prep.index.span(nameStart, nameEnd)
+				if err := parser.ensureParticipant(name, nameSpan, parser.prep.index.span(cursor, colonPos), SequenceParticipantDefault, false, "", false, false, false); err != nil {
+					return err
+				}
+				participants = append(participants, name)
+			}
+			segStart = scan + 1
 		}
-		if err := parser.ensureParticipant(trimmed, parser.prep.index.span(cursor, colonPos), SequenceParticipantDefault, false, "", false, false, false); err != nil {
-			return err
-		}
-		participants = append(participants, trimmed)
 	}
 	if len(participants) == 0 || (placement != "over" && len(participants) > 1) || len(participants) > 2 {
 		return newError(DiagnosticSyntaxError, parser.prep.index.span(cursor, colonPos), participantsRaw, "invalid participant target list in Note statement")
@@ -897,7 +904,8 @@ func (parser *sequenceParser) parseActivation(active bool, stmtStart, afterKeywo
 		return newError(DiagnosticSyntaxError, parser.prep.index.span(stmtStart, end), "", "expected participant identifier")
 	}
 	id := string(runes[idStart:idEnd])
-	if err := parser.ensureParticipant(id, parser.prep.index.span(idStart, idEnd), SequenceParticipantDefault, false, "", false, false, false); err != nil {
+	idSpan := parser.prep.index.span(idStart, idEnd)
+	if err := parser.ensureParticipant(id, idSpan, idSpan, SequenceParticipantDefault, false, "", false, false, false); err != nil {
 		return err
 	}
 	parser.appendStatement(SequenceStatement{
@@ -920,7 +928,13 @@ func (parser *sequenceParser) parseAutonumber(stmtStart, afterKeyword, end int) 
 		})
 		return nil
 	}
-	args := strings.Fields(string(runes[argStart:argEnd]))
+	args := splitSpaceTab(string(runes[argStart:argEnd]))
+	if len(args) == 0 {
+		parser.appendStatement(SequenceStatement{
+			Autonumber: &SequenceAutonumber{Visible: true, Span: stmtSpan},
+		})
+		return nil
+	}
 	if len(args) == 1 && strings.EqualFold(args[0], "off") {
 		parser.appendStatement(SequenceStatement{
 			Autonumber: &SequenceAutonumber{Visible: false, Span: stmtSpan},
@@ -1002,7 +1016,7 @@ func splitBoxColorAndLabel(raw string) (string, string) {
 			}
 		}
 	}
-	fields := strings.Fields(trimmed)
+	fields := splitSpaceTab(trimmed)
 	if len(fields) == 0 {
 		return "", ""
 	}

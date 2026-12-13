@@ -71,7 +71,7 @@ func parseStateEndpoint(runes []rune, start, end int, index sourceIndex, limits 
 		)
 	}
 	idSpan := index.span(s, s+len([]rune(id)))
-	if err := validateIdentifier(id, idSpan, limits); err != nil {
+	if err := validateIdentifier(id, idSpan, limits, index); err != nil {
 		return "", false, nil, idSpan, err
 	}
 	var classes []string
@@ -85,7 +85,7 @@ func parseStateEndpoint(runes []rune, start, end int, index sourceIndex, limits 
 				"expected class name after ':::'",
 			)
 		}
-		if err := validateIdentifier(cls, index.span(s, e), limits); err != nil {
+		if err := validateIdentifier(cls, index.span(s, e), limits, index); err != nil {
 			return "", false, nil, index.span(s, e), err
 		}
 		classes = append(classes, cls)
