@@ -69,6 +69,8 @@ public struct DashboardWidgetDraft: Sendable, Hashable, Identifiable {
     public internal(set) var pieStyle: DashboardPieStyle?
     public internal(set) var showTotal: Bool
     public internal(set) var pieLabels: DashboardPieLabels?
+    public internal(set) var treemapLabels: DashboardTreemapLabels?
+    public internal(set) var treemapColour: DashboardTreemapColourMode?
     public internal(set) var orientation: DashboardBarOrientation?
     public internal(set) var barMode: DashboardBarMode?
     public internal(set) var categoryBy: String?
@@ -126,6 +128,8 @@ public struct DashboardWidgetDraft: Sendable, Hashable, Identifiable {
         pieStyle: DashboardPieStyle? = nil,
         showTotal: Bool = false,
         pieLabels: DashboardPieLabels? = nil,
+        treemapLabels: DashboardTreemapLabels? = nil,
+        treemapColour: DashboardTreemapColourMode? = nil,
         orientation: DashboardBarOrientation? = nil,
         barMode: DashboardBarMode? = nil,
         categoryBy: String? = nil,
@@ -176,6 +180,7 @@ public struct DashboardWidgetDraft: Sendable, Hashable, Identifiable {
         self.threshold = threshold
         (self.of, self.style) = (of, style)
         (self.pieStyle, self.showTotal, self.pieLabels) = (pieStyle, showTotal, pieLabels)
+        (self.treemapLabels, self.treemapColour) = (treemapLabels, treemapColour)
         (self.orientation, self.barMode, self.categoryBy, self.seriesBy) = (orientation, barMode, categoryBy, seriesBy)
         (self.ruleset, self.states, self.levels, self.search) = (ruleset, states, levels, search)
         (self.status, self.level, self.orderBy) = (status, level, orderBy)
@@ -210,6 +215,14 @@ extension DashboardWidgetDraft {
 
     public var effectivePieLabels: DashboardPieLabels {
         pieLabels ?? .percent
+    }
+
+    public var effectiveTreemapLabels: DashboardTreemapLabels {
+        treemapLabels ?? .both
+    }
+
+    public var effectiveTreemapColour: DashboardTreemapColourMode {
+        treemapColour ?? .parent
     }
 
     public var effectiveHeatmapMode: DashboardHeatmapMode {
@@ -318,6 +331,8 @@ extension DashboardWidgetDraft {
         pieStyle = source.pieStyle
         showTotal = source.showTotal
         pieLabels = source.pieLabels
+        treemapLabels = source.treemapLabels
+        treemapColour = source.treemapColour
         orientation = source.orientation
         barMode = source.barMode
         categoryBy = source.categoryBy

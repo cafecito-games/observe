@@ -122,4 +122,12 @@ extension ObserveContractFixtures {
             from: rawDashboardData(named: "record_pie_donut_v1")
         )
     }
+
+    /// Dashboard record exercising `type: treemap` with multi-level `group_by`, `top`,
+    /// `treemap_labels`, and `treemap_colour`.
+    public static func treemapDashboardRecord() throws -> DashboardRecord {
+        try ObserveWireDecoder.decodeDashboardRecord(
+            from: rawDashboardData(named: "record_treemap_v1")
+        )
+    }
 }

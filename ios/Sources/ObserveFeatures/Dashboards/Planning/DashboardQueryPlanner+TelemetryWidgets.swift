@@ -35,7 +35,7 @@ extension DashboardQueryPlanner {
         case .note:
             return try compileNoteWidget(widget)
         case .stat, .meter, .timeseries, .quantileBand, .stackedArea, .bar, .pie, .heatmap, .histogram, .boxPlot,
-            .diagram:
+            .treemap, .diagram:
             throw .invalidWidgetConfiguration(reason: "unexpected metric widget dispatch")
         }
     }
@@ -49,14 +49,7 @@ extension DashboardQueryPlanner {
         if let namedQuery {
             try validateNamedLogQuery(namedQuery)
         }
-        if widgetType == .bar && widget.effectiveBarMode.isMultiSeries {
-            let resolvedGroupBy = try validateGroupBy(widget.groupBy)
-            try validateMultiSeriesBarDimensions(
-                widget,
-                effectiveGroupBy: resolvedGroupBy,
-                isFormula: false
-            )
-        }
+        try validateLogWidgetGrouping(widget: widget, widgetType: widgetType)
 
         let resolvedProject = try resolveEffectiveProject(widget: widget, namedQuery: namedQuery, context: context)
         let window = try resolveEffectiveWindow(widget: widget, namedQuery: namedQuery, context: context)
@@ -96,6 +89,24 @@ extension DashboardQueryPlanner {
                 logBucketStep: bucketStep
             )
         )
+    }
+
+    private static func validateLogWidgetGrouping(
+        widget: DashboardWidget,
+        widgetType: DashboardWidgetType
+    ) throws(DashboardPlanningError) {
+        if widgetType == .bar && widget.effectiveBarMode.isMultiSeries {
+            let resolvedGroupBy = try validateGroupBy(widget.groupBy)
+            try validateMultiSeriesBarDimensions(widget, effectiveGroupBy: resolvedGroupBy, isFormula: false)
+        }
+        if widgetType == .treemap {
+            let resolvedGroupBy = try validateGroupBy(widget.groupBy)
+            guard !resolvedGroupBy.isEmpty else {
+                throw .invalidGroupBy(
+                    reason: "treemap widget requires at least one group_by dimension to define hierarchy levels"
+                )
+            }
+        }
     }
 
     private static func resolveEffectiveLogSearch(
@@ -324,6 +335,8 @@ extension DashboardQueryPlanner {
             ("pie_style", widget.pieStyle != nil),
             ("show_total", widget.showTotal),
             ("labels", widget.pieLabels != nil),
+            ("treemap_labels", widget.treemapLabels != nil),
+            ("treemap_colour", widget.treemapColour != nil),
             ("ruleset", !(widget.ruleset?.isEmpty ?? true)),
             ("states", !widget.states.isEmpty),
             ("levels", !widget.levels.isEmpty),

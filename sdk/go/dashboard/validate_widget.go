@@ -191,6 +191,22 @@ func validateWidgetCommonOptions(widget Widget, addWidgetError func(field, messa
 	if len(widget.Bindings) > 0 && widget.Type != WidgetTypeDiagram {
 		addWidgetError("bindings", "bindings is only supported on diagram widgets")
 	}
+	if widget.TreemapLabels != "" {
+		switch {
+		case !IsValidTreemapLabels(widget.TreemapLabels):
+			addWidgetError("treemap_labels", fmt.Sprintf("unsupported treemap_labels %q (must be %q, %q, %q, %q, or %q)", widget.TreemapLabels, TreemapLabelsBoth, TreemapLabelsValue, TreemapLabelsPercent, TreemapLabelsName, TreemapLabelsNone))
+		case widget.Type != WidgetTypeTreemap:
+			addWidgetError("treemap_labels", "treemap_labels is only supported on treemap widgets")
+		}
+	}
+	if widget.TreemapColour != "" {
+		switch {
+		case !IsValidTreemapColourMode(widget.TreemapColour):
+			addWidgetError("treemap_colour", fmt.Sprintf("unsupported treemap_colour %q (must be %q or %q)", widget.TreemapColour, TreemapColourParent, TreemapColourLeaf))
+		case widget.Type != WidgetTypeTreemap:
+			addWidgetError("treemap_colour", "treemap_colour is only supported on treemap widgets")
+		}
+	}
 }
 
 func validateColourBy(colour ColourThresholds, addWidgetError func(field, message string)) {
@@ -464,6 +480,20 @@ func validateWidgetByType(
 				addWidgetError("levels", "box_plot does not support log levels")
 			}
 		}
+
+	case WidgetTypeTreemap:
+		validateTreemapWidget(
+			widget,
+			hasAnyDataSource,
+			hasQuery,
+			hasFormula,
+			hasInlineMetric,
+			referencedQuery,
+			referencedQueryDeclared,
+			formulaQueryRefs,
+			queryMeta,
+			addWidgetError,
+		)
 
 	case WidgetTypeLogVolume:
 		if hasFormula {
@@ -747,8 +777,8 @@ func validateDiagramWidget(
 ) {
 	// Incompatible top-level widget options (agg_order, aggs, heatmap_mode,
 	// histogram_mode, stack_mode, orientation, bar_mode, category_by, series_by,
-	// pie_style, show_total, pie_labels, and style are already rejected by
-	// validateWidgetCommonOptions).
+	// pie_style, show_total, pie_labels, treemap_labels, treemap_colour, and style
+	// are already rejected by validateWidgetCommonOptions).
 	if widget.Unit != "" {
 		addWidgetError("unit", "diagram widget does not accept top-level unit; set unit on bindings[i].unit instead")
 	}
@@ -904,6 +934,119 @@ func validateDiagramWidget(
 		)
 	}
 }
+
+func validateTreemapWidget(
+	widget Widget,
+	hasAnyDataSource bool,
+	hasQuery bool,
+	hasFormula bool,
+	hasInlineMetric bool,
+	referencedQuery parsedQueryMeta,
+	referencedQueryDeclared bool,
+	formulaQueryRefs []string,
+	queryMeta map[string]parsedQueryMeta,
+	addWidgetError func(field, message string),
+) {
+	if !hasAnyDataSource {
+		addWidgetError("query", "treemap widget requires query, formula, or inline metric/source")
+	}
+
+	if hasFormula {
+		validateTreemapFormulaGroupBy(formulaQueryRefs, queryMeta, addWidgetError)
+	} else if !hasQuery || referencedQueryDeclared {
+		effectiveGroupBy := widget.GroupBy
+		if len(effectiveGroupBy) == 0 && referencedQueryDeclared {
+			effectiveGroupBy = referencedQuery.groupBy
+		}
+		if len(effectiveGroupBy) == 0 {
+			addWidgetError("group_by", "treemap widget requires at least one group_by dimension to define hierarchy levels")
+		}
+	}
+
+	effectiveAgg := widget.Agg
+	if effectiveAgg == "" && referencedQueryDeclared {
+		effectiveAgg = referencedQuery.agg
+	}
+	if effectiveAgg != "" {
+		if IsValidAggregation(effectiveAgg) && !isAdditiveAggregation(effectiveAgg) {
+			if isPercentileAggregation(effectiveAgg) {
+				addWidgetError("agg", fmt.Sprintf("treemap does not allow percentile aggregation %q; only sum, count, and rate are additive", effectiveAgg))
+			} else {
+				addWidgetError("agg", fmt.Sprintf("treemap does not allow non-additive aggregation %q; only sum, count, and rate are additive", effectiveAgg))
+			}
+		}
+	} else {
+		isMetricBacked := hasInlineMetric || (referencedQueryDeclared && referencedQuery.source == QuerySourceMetrics)
+		if isMetricBacked && !hasFormula {
+			addWidgetError("agg", "treemap requires an additive aggregation (sum, count, or rate)")
+		}
+	}
+
+	if hasFormula {
+		for _, reference := range formulaQueryRefs {
+			meta, exists := queryMeta[reference]
+			if !exists || meta.agg == "" || !IsValidAggregation(meta.agg) || isAdditiveAggregation(meta.agg) {
+				continue
+			}
+			if isPercentileAggregation(meta.agg) {
+				addWidgetError("formula", fmt.Sprintf("treemap formula references query %q with percentile aggregation %q; only sum, count, and rate are additive", reference, meta.agg))
+			} else {
+				addWidgetError("formula", fmt.Sprintf("treemap formula references query %q with non-additive aggregation %q; only sum, count, and rate are additive", reference, meta.agg))
+			}
+		}
+	}
+
+	if hasQuery && referencedQueryDeclared && referencedQuery.top > 0 {
+		addWidgetError("query", fmt.Sprintf("treemap widget references query %q which sets top; omit top on the query and set top on the treemap widget instead so parent totals and per-parent Other use the complete hierarchy", widget.Query))
+	}
+}
+
+func validateTreemapFormulaGroupBy(
+	formulaQueryRefs []string,
+	queryMeta map[string]parsedQueryMeta,
+	addWidgetError func(field, message string),
+) {
+	if len(formulaQueryRefs) == 0 {
+		return
+	}
+	var (
+		firstGroupBy  []string
+		firstSetKey   string
+		firstFound    bool
+		setMismatch   bool
+		orderMismatch bool
+		descriptions  []string
+	)
+	for _, reference := range formulaQueryRefs {
+		meta, exists := queryMeta[reference]
+		if !exists || len(meta.groupBy) == 0 {
+			continue
+		}
+		setKey := strings.Join(slices.Compact(slices.Sorted(slices.Values(meta.groupBy))), "\x00")
+		descriptions = append(descriptions, fmt.Sprintf("%s=[%s]", reference, strings.Join(meta.groupBy, ",")))
+		if !firstFound {
+			firstGroupBy = meta.groupBy
+			firstSetKey = setKey
+			firstFound = true
+			continue
+		}
+		if setKey != firstSetKey {
+			setMismatch = true
+			continue
+		}
+		if !slices.Equal(firstGroupBy, meta.groupBy) {
+			orderMismatch = true
+		}
+	}
+	if !firstFound {
+		addWidgetError("formula", "treemap formula requires at least one grouped query with group_by dimensions to define hierarchy levels")
+		return
+	}
+	if !setMismatch && orderMismatch {
+		addWidgetError("formula", fmt.Sprintf("treemap formula queries must declare group_by dimensions in the same hierarchy order (%s)", strings.Join(descriptions, ", ")))
+	}
+}
+
 func isPercentileAggregation(agg string) bool {
 	switch agg {
 	case "p50", "p90", "p95", "p99":

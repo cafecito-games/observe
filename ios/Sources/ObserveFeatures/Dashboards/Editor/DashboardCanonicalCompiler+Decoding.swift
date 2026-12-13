@@ -257,6 +257,8 @@ extension DashboardCanonicalCompiler {
         draft.pieStyle = widget.pieStyle
         draft.showTotal = widget.showTotal
         draft.pieLabels = widget.pieLabels
+        draft.treemapLabels = widget.treemapLabels
+        draft.treemapColour = widget.treemapColour
         draft.orientation = widget.orientation
         draft.barMode = widget.barMode
         draft.categoryBy = widget.categoryBy

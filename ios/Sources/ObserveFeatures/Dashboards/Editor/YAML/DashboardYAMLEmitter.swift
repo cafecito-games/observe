@@ -84,6 +84,7 @@ internal enum DashboardYAMLEmitter: Sendable {
                     "query", "formula", "source", "metric", "where", "group_by", "top", "heatmap_mode",
                     "agg", "agg_order", "aggs", "step", "unit", "stack_mode", "histogram_mode", "compare",
                     "sparkline", "colour_by", "threshold", "of", "style", "pie_style", "show_total", "pie_labels",
+                    "treemap_labels", "treemap_colour",
                     "orientation", "bar_mode", "category_by", "series_by",
                     "ruleset", "states", "levels", "q", "status", "level", "order_by",
                     "service", "op", "name", "min_ms", "release", "env", "limit", "markdown",

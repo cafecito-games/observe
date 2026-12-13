@@ -67,7 +67,7 @@ extension DashboardQueryPlanner {
 
         let agreedWindow = try validateLeafWindowAgreement(resolvedLeaves)
         let agreedStep = try validateLeafStepAgreement(resolvedLeaves, window: agreedWindow, now: context.compiledAt)
-        let groupedDimensions = try validateLeafGroupingAgreement(resolvedLeaves)
+        let groupedDimensions = try validateLeafGroupingAgreement(resolvedLeaves, widgetType: widgetType)
         let sortedQueries = resolvedLeaves.map(\.query).sorted { $0.name < $1.name }
 
         return ResolvedFormulaLeaves(
@@ -134,7 +134,9 @@ extension DashboardQueryPlanner {
         }
         let sortedGroupBy = try validateGroupBy(namedQuery.groupBy)
         let isStackedBar = widgetType == .bar && widget.effectiveBarMode.isStacked
-        if widgetType == .stackedArea || widgetType == .pie || isStackedBar, let leafAgg = namedQuery.aggregation {
+        let requiresAdditive =
+            widgetType == .stackedArea || widgetType == .pie || widgetType == .treemap || isStackedBar
+        if requiresAdditive, let leafAgg = namedQuery.aggregation {
             let subject = isStackedBar ? "\(widget.effectiveBarMode.rawValue) bar" : widgetType.rawValue
             guard Self.formulaAdditiveAggregations.contains(leafAgg) else {
                 throw .invalidAggregation(
@@ -299,7 +301,8 @@ extension DashboardQueryPlanner {
     }
 
     private static func validateLeafGroupingAgreement(
-        _ leaves: [ResolvedSingleLeaf]
+        _ leaves: [ResolvedSingleLeaf],
+        widgetType: DashboardWidgetType
     ) throws(DashboardPlanningError) -> [String] {
         var canonicalGroupBy: [String]?
         var displayGroupBy: [String] = []
@@ -308,10 +311,22 @@ extension DashboardQueryPlanner {
                 guard leaf.query.groupBy == existing else {
                     throw .invalidGroupBy(reason: "queries feeding formula group by different dimensions")
                 }
+                if widgetType == .treemap, leaf.rawGroupBy != displayGroupBy {
+                    throw .invalidGroupBy(
+                        reason: "treemap formula queries must declare group_by dimensions in the same hierarchy order"
+                    )
+                }
             } else {
                 canonicalGroupBy = leaf.query.groupBy
                 displayGroupBy = leaf.rawGroupBy
             }
+        }
+        if widgetType == .treemap, displayGroupBy.isEmpty {
+            throw .invalidGroupBy(
+                reason:
+                    "treemap formula requires at least one grouped query with group_by dimensions "
+                    + "to define hierarchy levels"
+            )
         }
         return displayGroupBy
     }

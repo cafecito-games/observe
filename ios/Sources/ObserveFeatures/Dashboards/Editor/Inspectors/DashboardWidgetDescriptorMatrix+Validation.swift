@@ -225,12 +225,16 @@ extension DashboardWidgetDescriptorMatrix {
             validateBarWidgetRules(widget, draft: draft, referenceIndex: referenceIndex, into: &diagnostics)
         case .boxPlot:
             validateBoxPlotRules(widget, into: &diagnostics)
-        case .serviceGraph:
-            validateServiceGraphWidget(widget, descriptor: descriptor, draft: draft, into: &diagnostics)
-        case .diagram:
-            validateDiagramWidget(widget, draft: draft, referenceIndex: referenceIndex, into: &diagnostics)
-        case .note:
-            validateNoteMarkdown(widget, into: &diagnostics)
+        case .treemap:
+            validateTreemapWidgetRules(widget, draft: draft, referenceIndex: referenceIndex, into: &diagnostics)
+        case .diagram, .serviceGraph, .note:
+            validateSpecialWidgetRules(
+                widget,
+                descriptor: descriptor,
+                draft: draft,
+                referenceIndex: referenceIndex,
+                into: &diagnostics
+            )
         default:
             break
         }
@@ -239,14 +243,26 @@ extension DashboardWidgetDescriptorMatrix {
         validateHeatmapModeRules(widget, widgetType: descriptor.widgetType, draft: draft, into: &diagnostics)
     }
 
-    private static func validateNoteMarkdown(
+    private static func validateSpecialWidgetRules(
         _ widget: DashboardWidgetDraft,
+        descriptor: DashboardWidgetDescriptor,
+        draft: DashboardDocumentDraft,
+        referenceIndex: DashboardInspectorReferenceIndex,
         into diagnostics: inout [DashboardInspectorDiagnostic]
     ) {
-        if widget.markdown?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true {
-            diagnostics.append(
-                DashboardInspectorDiagnostic(field: "markdown", message: "Note widget requires non-empty Markdown.")
-            )
+        switch descriptor.widgetType {
+        case .diagram:
+            validateDiagramWidget(widget, draft: draft, referenceIndex: referenceIndex, into: &diagnostics)
+        case .serviceGraph:
+            validateServiceGraphWidget(widget, descriptor: descriptor, draft: draft, into: &diagnostics)
+        case .note:
+            if widget.markdown?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true {
+                diagnostics.append(
+                    DashboardInspectorDiagnostic(field: "markdown", message: "Note widget requires non-empty Markdown.")
+                )
+            }
+        default:
+            break
         }
     }
 
@@ -266,6 +282,7 @@ extension DashboardWidgetDescriptorMatrix {
             validateStackMode(widget, descriptor: descriptor, into: &diagnostics)
         }
         validatePieOptionConstraints(widget, descriptor: descriptor, into: &diagnostics)
+        validateTreemapOptionConstraints(widget, descriptor: descriptor, into: &diagnostics)
         validateHistogramMode(widget, descriptor: descriptor, into: &diagnostics)
     }
 

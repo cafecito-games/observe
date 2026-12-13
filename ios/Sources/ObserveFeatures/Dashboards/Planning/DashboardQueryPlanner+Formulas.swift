@@ -96,12 +96,13 @@ extension DashboardQueryPlanner {
         resolvedTop: Int?
     ) -> FormulaOutputSemanticSpec {
         let primaryOutput: BatchMetricOutput =
-            (widgetType == .stat || widgetType == .meter || widgetType == .bar || widgetType == .pie)
+            (widgetType == .stat || widgetType == .meter || widgetType == .bar || widgetType == .pie
+                || widgetType == .treemap)
             ? .scalar
             : .series
         let includeCompare = widgetType == .stat && widget.compare == .previousWindow
         let requiresAdditive =
-            widgetType == .stackedArea || widgetType == .pie
+            widgetType == .stackedArea || widgetType == .pie || widgetType == .treemap
             || (widgetType == .bar && widget.effectiveBarMode.isStacked)
         let isMultiSeriesBar = widgetType == .bar && widget.effectiveBarMode.isMultiSeries
         return FormulaOutputSemanticSpec(
@@ -109,7 +110,7 @@ extension DashboardQueryPlanner {
             output: primaryOutput,
             aggregation: requiresAdditive ? effectiveAggregation : widget.aggregation,
             aggregationOrder: primaryOutput == .scalar ? widget.aggregationOrder : nil,
-            top: (widgetType == .pie || isMultiSeriesBar) ? nil : resolvedTop,
+            top: (widgetType == .pie || widgetType == .treemap || isMultiSeriesBar) ? nil : resolvedTop,
             compare: includeCompare ? .previousWindow : nil
         )
     }
@@ -245,7 +246,7 @@ extension DashboardQueryPlanner {
         context: BoardContext
     ) throws(DashboardPlanningError) -> MetricAggregation {
         let isStackedBar = widgetType == .bar && widget.effectiveBarMode.isStacked
-        guard widgetType == .stackedArea || widgetType == .pie || isStackedBar else {
+        guard widgetType == .stackedArea || widgetType == .pie || widgetType == .treemap || isStackedBar else {
             return widget.aggregation ?? .avg
         }
         let subject = isStackedBar ? "\(widget.effectiveBarMode.rawValue) bar" : widgetType.rawValue

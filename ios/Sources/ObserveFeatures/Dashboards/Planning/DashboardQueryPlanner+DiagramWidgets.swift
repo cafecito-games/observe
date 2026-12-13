@@ -122,6 +122,8 @@ extension DashboardQueryPlanner {
             ("pie_style", widget.pieStyle != nil),
             ("show_total", widget.showTotal),
             ("pie_labels", widget.pieLabels != nil),
+            ("treemap_labels", widget.treemapLabels != nil),
+            ("treemap_colour", widget.treemapColour != nil),
             ("heatmap_mode", widget.heatmapMode != nil),
             ("compare", widget.compare != nil),
             ("sparkline", widget.sparkline),

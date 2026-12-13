@@ -232,6 +232,18 @@ public enum DashboardWidgetPaletteCatalog: Sendable {
             isFeatured: false
         ),
         DashboardWidgetPaletteItem(
+            widgetType: .treemap,
+            title: "Treemap",
+            subtitle: "Hierarchical proportional area breakdown for additive usage",
+            systemImage: "square.grid.2x2",
+            group: .chartsAndDistributions,
+            keywords: [
+                "treemap", "hierarchy", "nested", "disk", "storage", "memory", "resource", "usage", "proportional",
+            ],
+            requiresQueryConfiguration: true,
+            isFeatured: false
+        ),
+        DashboardWidgetPaletteItem(
             widgetType: .diagram,
             title: "Diagram",
             subtitle: "Mermaid flowchart with optional live metrics",

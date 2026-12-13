@@ -57,7 +57,7 @@ extension DashboardQueryPlanner {
         switch widgetType {
         case .heatmap where widget.effectiveHeatmapMode == .distribution:
             return try compileDistributionHeatmapWidget(widget, context: context)
-        case .stat, .meter, .timeseries, .stackedArea, .bar, .pie, .heatmap:
+        case .stat, .meter, .timeseries, .stackedArea, .bar, .pie, .treemap, .heatmap:
             return try compileMetricOrLogWidget(widget, widgetType: widgetType, context: context)
         case .quantileBand:
             return try compileQuantileBandWidget(widget, context: context)
@@ -287,7 +287,7 @@ extension DashboardQueryPlanner {
     ) throws(DashboardPlanningError) -> [MetricAggregation] {
         let effectiveAgg = widget.aggregation ?? namedQuery?.aggregation
         let isStackedBar = widgetType == .bar && widget.effectiveBarMode.isStacked
-        guard widgetType == .stackedArea || widgetType == .pie || isStackedBar else {
+        guard widgetType == .stackedArea || widgetType == .pie || widgetType == .treemap || isStackedBar else {
             return [effectiveAgg ?? .avg]
         }
         let subject = isStackedBar ? "\(widget.effectiveBarMode.rawValue) bar" : widgetType.rawValue
@@ -379,6 +379,14 @@ extension DashboardQueryPlanner {
                 )
             }
             _ = try resolveTop(widgetTop: input.widget.top, namedQueryTop: input.namedQuery?.top)
+            return (resolvedGroupBy, nil)
+        }
+        if input.widgetType == .treemap {
+            try validateTreemapMetricGroupingAndTop(
+                widget: input.widget,
+                namedQuery: input.namedQuery,
+                resolvedGroupBy: resolvedGroupBy
+            )
             return (resolvedGroupBy, nil)
         }
         let resolvedTop = try resolveTop(widgetTop: input.widget.top, namedQueryTop: input.namedQuery?.top)

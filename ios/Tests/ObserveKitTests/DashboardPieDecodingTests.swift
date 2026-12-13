@@ -46,7 +46,14 @@ struct DashboardPieDecodingTests {
         let pieTypes = Set(
             record.document.sections.flatMap(\.rows).flatMap(\.widgets).compactMap(\.kind.knownType)
         )
-        #expect(legacyTypes.union(pieTypes) == Set(DashboardWidgetType.allCases).subtracting([.diagram]))
+        let treemapRecord = try ObserveContractFixtures.treemapDashboardRecord()
+        let treemapTypes = Set(
+            treemapRecord.document.sections.flatMap(\.rows).flatMap(\.widgets).compactMap(\.kind.knownType)
+        )
+        #expect(
+            legacyTypes.union(pieTypes).union(treemapTypes)
+                == Set(DashboardWidgetType.allCases).subtracting([.diagram])
+        )
     }
 
     @Test("Omitted pie options default cleanly and preserve unknown sibling keys")

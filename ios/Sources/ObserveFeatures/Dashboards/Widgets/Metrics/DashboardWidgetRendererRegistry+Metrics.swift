@@ -21,6 +21,7 @@ extension DashboardWidgetRendererRegistry {
         registry.register(.heatmap, registration: makeHeatmapRegistration())
         registry.register(.histogram, registration: makeHistogramRegistration())
         registry.register(.boxPlot, registration: makeBoxPlotRegistration())
+        registry.register(.treemap, registration: makeTreemapRegistration())
         return registry
     }
 
@@ -203,6 +204,31 @@ extension DashboardWidgetRendererRegistry {
             ),
             makeView: { context, outcome in
                 PieWidgetView(
+                    title: DashboardWidgetDisplayTitle.resolve(for: context.widget),
+                    outcome: outcome
+                )
+            }
+        )
+    }
+
+    private static func makeTreemapRegistration() -> DashboardWidgetRegistration {
+        makeMetricRegistration(
+            build: { context in
+                TreemapWidgetPresentationBuilder.build(
+                    widget: context.widget,
+                    document: context.document,
+                    widgetPlan: context.widgetPlan,
+                    data: context.data,
+                    resolvedWindow: context.resolvedWindow
+                )
+            },
+            projection: LoadedChromeProjection(
+                subtitle: \.subtitle,
+                severity: { _ in .neutral },
+                accessibility: \.accessibilitySummary
+            ),
+            makeView: { context, outcome in
+                TreemapWidgetView(
                     title: DashboardWidgetDisplayTitle.resolve(for: context.widget),
                     outcome: outcome
                 )

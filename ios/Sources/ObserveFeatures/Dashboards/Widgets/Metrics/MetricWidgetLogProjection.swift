@@ -109,6 +109,10 @@ extension MetricWidgetDataExtractor {
         strictLogDimensionValue(for: record, key: key) ?? "unknown"
     }
 
+    internal static func optionalLogDimensionValue(for record: LogRecord, key: String) -> String? {
+        strictLogDimensionValue(for: record, key: key)
+    }
+
     private static func strictLogDimensionValue(for record: LogRecord, key: String) -> String? {
         let raw: String?
         switch key {

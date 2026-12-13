@@ -457,6 +457,99 @@ func (m *HistogramMode) UnmarshalText(text []byte) error {
 	return nil
 }
 
+// TreemapLabels selects what text is displayed inside leaf tiles of a treemap widget.
+type TreemapLabels string
+
+// Supported tile label display modes for treemap widgets.
+const (
+	// TreemapLabelsBoth displays tile name, formatted value, and percentage share when space fits.
+	TreemapLabelsBoth TreemapLabels = "both"
+	// TreemapLabelsValue displays tile name and formatted value when space fits.
+	TreemapLabelsValue TreemapLabels = "value"
+	// TreemapLabelsPercent displays tile name and percentage share when space fits.
+	TreemapLabelsPercent TreemapLabels = "percent"
+	// TreemapLabelsName displays only the tile name when space fits.
+	TreemapLabelsName TreemapLabels = "name"
+	// TreemapLabelsNone hides on-tile text labels while keeping interactive details and accessibility summaries.
+	TreemapLabelsNone TreemapLabels = "none"
+	// DefaultTreemapLabels is assumed when a treemap widget omits treemap_labels.
+	DefaultTreemapLabels = TreemapLabelsBoth
+)
+
+// IsValidTreemapLabels reports whether labels is a supported treemap tile label display mode.
+func IsValidTreemapLabels(labels TreemapLabels) bool {
+	switch labels {
+	case TreemapLabelsBoth, TreemapLabelsValue, TreemapLabelsPercent, TreemapLabelsName, TreemapLabelsNone:
+		return true
+	default:
+		return false
+	}
+}
+
+// UnmarshalJSON decodes a JSON treemap_labels value while rejecting explicit null
+// or empty/whitespace strings so only omitted fields fall back to DefaultTreemapLabels.
+func (l *TreemapLabels) UnmarshalJSON(data []byte) error {
+	if bytes.Equal(bytes.TrimSpace(data), []byte("null")) {
+		return errors.New("treemap_labels must be a non-empty string, not null")
+	}
+	var raw string
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	return l.UnmarshalText([]byte(raw))
+}
+
+// UnmarshalText decodes a YAML or text treemap_labels value while rejecting explicit
+// empty or whitespace-only values so only omitted fields fall back to DefaultTreemapLabels.
+func (l *TreemapLabels) UnmarshalText(text []byte) error {
+	if len(bytes.TrimSpace(text)) == 0 {
+		return errors.New("treemap_labels must not be empty")
+	}
+	*l = TreemapLabels(text)
+	return nil
+}
+
+// TreemapColourMode selects how categorical colours are assigned to treemap tiles.
+type TreemapColourMode string
+
+// Supported categorical colouring modes for treemap widgets.
+const (
+	// TreemapColourParent assigns a top-level parent hue family with subtle sibling shade variation.
+	TreemapColourParent TreemapColourMode = "parent"
+	// TreemapColourLeaf assigns an independent categorical hue per leaf label.
+	TreemapColourLeaf TreemapColourMode = "leaf"
+	// DefaultTreemapColour is assumed when a treemap widget omits treemap_colour.
+	DefaultTreemapColour = TreemapColourParent
+)
+
+// IsValidTreemapColourMode reports whether mode is a supported treemap colouring mode.
+func IsValidTreemapColourMode(mode TreemapColourMode) bool {
+	return mode == TreemapColourParent || mode == TreemapColourLeaf
+}
+
+// UnmarshalJSON decodes a JSON treemap_colour value while rejecting explicit null
+// or empty/whitespace strings so only omitted fields fall back to DefaultTreemapColour.
+func (m *TreemapColourMode) UnmarshalJSON(data []byte) error {
+	if bytes.Equal(bytes.TrimSpace(data), []byte("null")) {
+		return errors.New("treemap_colour must be a non-empty string, not null")
+	}
+	var raw string
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	return m.UnmarshalText([]byte(raw))
+}
+
+// UnmarshalText decodes a YAML or text treemap_colour value while rejecting explicit
+// empty or whitespace-only values so only omitted fields fall back to DefaultTreemapColour.
+func (m *TreemapColourMode) UnmarshalText(text []byte) error {
+	if len(bytes.TrimSpace(text)) == 0 {
+		return errors.New("treemap_colour must not be empty")
+	}
+	*m = TreemapColourMode(text)
+	return nil
+}
+
 // VariableSource enumerates dynamic discovery sources for template variables.
 type VariableSource string
 
@@ -535,6 +628,7 @@ const (
 	WidgetTypeHeatmap       WidgetType = "heatmap"
 	WidgetTypeHistogram     WidgetType = "histogram"
 	WidgetTypeBoxPlot       WidgetType = "box_plot"
+	WidgetTypeTreemap       WidgetType = "treemap"
 	WidgetTypeIssueList     WidgetType = "issue_list"
 	WidgetTypeAlertList     WidgetType = "alert_list"
 	WidgetTypeLogStream     WidgetType = "log_stream"
@@ -558,6 +652,7 @@ var allWidgetTypes = []WidgetType{
 	WidgetTypeHeatmap,
 	WidgetTypeHistogram,
 	WidgetTypeBoxPlot,
+	WidgetTypeTreemap,
 	WidgetTypeIssueList,
 	WidgetTypeAlertList,
 	WidgetTypeLogStream,
@@ -739,7 +834,7 @@ func rejectInvalidDiagramBindingJSONFields(data []byte) error {
 
 // Widget describes a single visualization or informational tile inside a Row.
 type Widget struct {
-	Type  WidgetType `yaml:"type" json:"type" enum:"stat,meter,alert_status,session_health,timeseries,quantile_band,stacked_area,log_volume,bar,pie,heatmap,histogram,box_plot,issue_list,alert_list,log_stream,transactions,service_graph,diagram,note" doc:"Widget visualization type."`
+	Type  WidgetType `yaml:"type" json:"type" enum:"stat,meter,alert_status,session_health,timeseries,quantile_band,stacked_area,log_volume,bar,pie,heatmap,histogram,box_plot,treemap,issue_list,alert_list,log_stream,transactions,service_graph,diagram,note" doc:"Widget visualization type."`
 	Title string     `yaml:"title,omitempty" json:"title,omitempty" doc:"Optional display title shown in the widget header."`
 	Span  *int       `yaml:"span,omitempty" json:"span,omitempty" minimum:"1" maximum:"12" doc:"Optional column width out of 12; omitted widgets share remaining row columns evenly."`
 
@@ -776,6 +871,8 @@ type Widget struct {
 	PieStyle      PieStyle          `yaml:"pie_style,omitempty" json:"pie_style,omitempty" enum:"pie,donut" doc:"Pie chart variant: solid pie (default) or hollow donut ring."`
 	ShowTotal     bool              `yaml:"show_total,omitempty" json:"show_total,omitempty" doc:"Whether a donut pie widget displays the window total in the center cutout (requires pie_style: donut; defaults to false)."`
 	PieLabels     PieLabels         `yaml:"pie_labels,omitempty" json:"pie_labels,omitempty" enum:"percent,value,both,none" doc:"Slice label display mode for pie widgets (percent by default, value, both, or none)."`
+	TreemapLabels TreemapLabels     `yaml:"treemap_labels,omitempty" json:"treemap_labels,omitempty" enum:"both,value,percent,name,none" doc:"Tile label display mode for treemap widgets (both by default, value, percent, name, or none)."`
+	TreemapColour TreemapColourMode `yaml:"treemap_colour,omitempty" json:"treemap_colour,omitempty" enum:"parent,leaf" doc:"Categorical colouring mode for treemap widgets: parent hue family (parent, default) or per-leaf label (leaf)."`
 
 	RuleSet string   `yaml:"ruleset,omitempty" json:"ruleset,omitempty" doc:"Optional alert rule set filter for alert_status and alert_list widgets."`
 	States  []string `yaml:"states,omitempty" json:"states,omitempty" doc:"Alert states to include in alert_list widgets (firing, pending, ok)."`
@@ -948,6 +1045,24 @@ func (w Widget) EffectiveHistogramMode() HistogramMode {
 		return DefaultHistogramMode
 	}
 	return w.HistogramMode
+}
+
+// EffectiveTreemapLabels returns the widget's treemap tile label display mode,
+// defaulting to DefaultTreemapLabels when omitted.
+func (w Widget) EffectiveTreemapLabels() TreemapLabels {
+	if w.TreemapLabels == "" {
+		return DefaultTreemapLabels
+	}
+	return w.TreemapLabels
+}
+
+// EffectiveTreemapColour returns the widget's treemap categorical colouring mode,
+// defaulting to DefaultTreemapColour when omitted.
+func (w Widget) EffectiveTreemapColour() TreemapColourMode {
+	if w.TreemapColour == "" {
+		return DefaultTreemapColour
+	}
+	return w.TreemapColour
 }
 
 // EffectiveRange returns the parsed dashboard range duration, defaulting to DefaultRange when omitted.

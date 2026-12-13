@@ -11,6 +11,7 @@ extension DashboardWidgetInspectorView {
         .heatmapMode, .aggregation, .aggregationOrder, .aggregations, .step, .groupBy, .top,
         .whereFilters, .unit, .stackMode, .histogramMode, .compare, .sparkline, .colourBy, .threshold, .of, .style,
         .pieStyle, .showTotal, .pieLabels,
+        .treemapLabels, .treemapColour,
         .orientation, .barMode, .categoryBy, .seriesBy,
     ]
 
@@ -99,37 +100,65 @@ extension DashboardWidgetInspectorView {
             }
         }
         if allowedFields.contains(.groupBy) {
-            DashboardInspectorFieldRow(
-                label: "Group By",
-                isHighlighted: isFocused(.groupBy),
-                diagnostics: diagnostics(for: .groupBy, in: allDiagnostics)
-            ) {
-                DashboardInspectorTokenListControl(
-                    label: "Group By",
-                    addPlaceholder: "Add dimension",
-                    items: widget.groupBy
-                ) { updated in
-                    mutateWidget { $0.setGroupBy(updated) }
-                }
-            }
+            groupByControl(widget: widget, allDiagnostics: allDiagnostics)
         }
         if allowedFields.contains(.top) {
-            DashboardInspectorFieldRow(
-                label: "Top N Series",
-                hint: widget.kind.knownType == .pie
-                    ? "Keep the top N slices; remaining positive slices roll into Other so shares total 100%."
-                    : nil,
-                isHighlighted: isFocused(.top),
-                diagnostics: diagnostics(for: .top, in: allDiagnostics)
-            ) {
-                DashboardInspectorNonNegativeIntField(
-                    label: "Top N",
-                    placeholder: "Unlimited",
-                    value: widget.top,
-                    onCommit: { newTop in mutateWidget { try $0.setTop(newTop) } },
-                    onValidationStateChanged: { setUncommittedError($0, for: "top") }
-                )
+            topNControl(widget: widget, allDiagnostics: allDiagnostics)
+        }
+    }
+
+    private func groupByControl(
+        widget: DashboardWidgetDraft,
+        allDiagnostics: [DashboardInspectorDiagnostic]
+    ) -> some View {
+        let isTreemap = widget.kind.knownType == .treemap
+        return DashboardInspectorFieldRow(
+            label: isTreemap ? "Hierarchy Dimensions (Group By)" : "Group By",
+            hint: isTreemap
+                ? "Ordered hierarchy levels: outermost parent first, leaf dimension last."
+                : nil,
+            isHighlighted: isFocused(.groupBy),
+            diagnostics: diagnostics(for: .groupBy, in: allDiagnostics)
+        ) {
+            DashboardInspectorTokenListControl(
+                label: "Group By",
+                addPlaceholder: "Add dimension",
+                items: widget.groupBy,
+                allowReorder: isTreemap
+            ) { updated in
+                mutateWidget { $0.setGroupBy(updated) }
             }
+        }
+    }
+
+    private func topNControl(
+        widget: DashboardWidgetDraft,
+        allDiagnostics: [DashboardInspectorDiagnostic]
+    ) -> some View {
+        let isTreemap = widget.kind.knownType == .treemap
+        let topHint: String? =
+            switch widget.kind.knownType {
+            case .pie:
+                "Keep the top N slices; remaining positive slices roll into Other so shares total 100%."
+            case .treemap:
+                "Keep the top N children per parent; remaining positive siblings roll into a per-parent "
+                    + "Other tile without altering parent totals."
+            default:
+                nil
+            }
+        return DashboardInspectorFieldRow(
+            label: isTreemap ? "Top N (per parent)" : "Top N Series",
+            hint: topHint,
+            isHighlighted: isFocused(.top),
+            diagnostics: diagnostics(for: .top, in: allDiagnostics)
+        ) {
+            DashboardInspectorNonNegativeIntField(
+                label: "Top N",
+                placeholder: "Unlimited",
+                value: widget.top,
+                onCommit: { newTop in mutateWidget { try $0.setTop(newTop) } },
+                onValidationStateChanged: { setUncommittedError($0, for: "top") }
+            )
         }
     }
 
@@ -140,6 +169,16 @@ extension DashboardWidgetInspectorView {
         allDiagnostics: [DashboardInspectorDiagnostic]
     ) -> some View {
         displayToggleControls(
+            widget: widget,
+            allowedFields: allowedFields,
+            allDiagnostics: allDiagnostics
+        )
+        pieDisplayControls(
+            widget: widget,
+            allowedFields: allowedFields,
+            allDiagnostics: allDiagnostics
+        )
+        treemapDisplayControls(
             widget: widget,
             allowedFields: allowedFields,
             allDiagnostics: allDiagnostics
@@ -198,11 +237,6 @@ extension DashboardWidgetInspectorView {
                 .font(ObserveTypography.body)
             }
         }
-        pieDisplayControls(
-            widget: widget,
-            allowedFields: allowedFields,
-            allDiagnostics: allDiagnostics
-        )
     }
 
     @ViewBuilder

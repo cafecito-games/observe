@@ -16,6 +16,7 @@ extension DashboardWidgetDescriptorMatrix {
         makeHeatmapDescriptor(),
         makeHistogramDescriptor(),
         makeBoxPlotDescriptor(),
+        makeTreemapDescriptor(),
     ]
 
     internal static let operationalAndLogDescriptors: [DashboardWidgetDescriptor] = [
@@ -31,10 +32,8 @@ extension DashboardWidgetDescriptorMatrix {
         makeNoteDescriptor(),
     ]
 
-    private static let metricScope: Set<DashboardWidgetField> = [.title, .span, .project, .range]
-    private static let allDataModes: [DashboardWidgetInputMode] = [
-        .namedQuery, .formula, .inlineMetrics, .inlineLogs,
-    ]
+    internal static let metricScope: Set<DashboardWidgetField> = [.title, .span, .project, .range]
+    internal static let allDataModes: [DashboardWidgetInputMode] = [.namedQuery, .formula, .inlineMetrics, .inlineLogs]
 
     private static func makeStatDescriptor() -> DashboardWidgetDescriptor {
         DashboardWidgetDescriptor(

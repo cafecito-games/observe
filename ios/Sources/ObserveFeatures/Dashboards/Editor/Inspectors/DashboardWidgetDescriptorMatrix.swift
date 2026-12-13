@@ -35,6 +35,8 @@ public enum DashboardWidgetField: String, Sendable, Hashable, CaseIterable {
     case pieStyle = "pie_style"
     case showTotal = "show_total"
     case pieLabels = "pie_labels"
+    case treemapLabels = "treemap_labels"
+    case treemapColour = "treemap_colour"
     case orientation
     case barMode = "bar_mode"
     case categoryBy = "category_by"
@@ -68,6 +70,7 @@ public enum DashboardWidgetField: String, Sendable, Hashable, CaseIterable {
         .compare: "Compare", .sparkline: "Sparkline", .colourBy: "Colour Thresholds",
         .threshold: "Chart Threshold", .of: "Budget / Target (of)", .style: "Style",
         .pieStyle: "Pie Style", .showTotal: "Show Center Total", .pieLabels: "Slice Labels",
+        .treemapLabels: "Treemap Labels", .treemapColour: "Treemap Colour",
         .orientation: "Orientation", .barMode: "Bar Mode",
         .categoryBy: "Category Key", .seriesBy: "Series Key",
         .ruleset: "Alert Ruleset", .states: "Alert States", .levels: "Log Levels",
@@ -243,7 +246,7 @@ internal struct DashboardWidgetDescriptor: Sendable, Hashable {
             allowed.insert(.search)
             allowed.insert(.levels)
             allowed.insert(.limit)
-            if widgetType == .bar {
+            if widgetType == .bar || widgetType == .treemap {
                 allowed.insert(.groupBy)
                 allowed.insert(.top)
             }
