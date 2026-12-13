@@ -43,6 +43,52 @@ struct StateTimelinePlannerAndEditorTests {
         #expect(formulaExec.formulaTarget?.effectiveAggregation == .last)
     }
 
+    @Test("Formula state_timeline defaults omitted metric operand agg to last while preserving explicit operand agg")
+    func formulaTimelineDefaultsOmittedOperandAggToLast() throws {
+        let firstPosition = DashboardWidgetPosition(sectionID: "overview", rowIndex: 0, widgetIndex: 0)
+        let secondPosition = DashboardWidgetPosition(sectionID: "overview", rowIndex: 0, widgetIndex: 1)
+        let queries: [String: DashboardNamedQuery] = [
+            "probe": DashboardNamedQuery(source: .metrics, metric: "service.probe.status", groupBy: ["service"]),
+            "explicit_min": DashboardNamedQuery(
+                source: .metrics, metric: "service.probe.status", groupBy: ["service"], aggregation: .min
+            ),
+        ]
+        let widgets = [
+            DashboardWidget(
+                position: firstPosition, kind: .known(.stateTimeline), formula: "probe * 1",
+                stateMap: Self.validStateMap
+            ),
+            DashboardWidget(
+                position: secondPosition, kind: .known(.stateTimeline), formula: "probe + explicit_min",
+                stateMap: Self.validStateMap
+            ),
+        ]
+        let document = DashboardDocument(
+            version: 1, dashboard: "formula-agg", title: "Formula Agg", project: "checkout-api", queries: queries,
+            sections: [
+                DashboardSection(
+                    id: "overview", title: "Overview", rows: [DashboardRow(height: .medium, widgets: widgets)])
+            ]
+        )
+        let plan = DashboardQueryPlanner.compile(
+            document: document, viewerState: DashboardViewerState(), now: DashboardPlannerTestFixtures.referenceNow
+        )
+
+        guard case .executable(let firstExec) = plan.allWidgets[0].state,
+            case .metricBatch(let firstBatch) = firstExec.primaryRequest,
+            case .executable(let secondExec) = plan.allWidgets[1].state,
+            case .metricBatch(let secondBatch) = secondExec.primaryRequest
+        else {
+            Issue.record("Expected executable metricBatch plans for formula state_timeline widgets")
+            return
+        }
+        #expect(firstBatch.queries.first { $0.name == "probe" }?.aggregation == .last)
+        #expect(firstBatch.formulas.last?.aggregation == .last)
+        #expect(firstExec.formulaTarget?.effectiveAggregation == .last)
+        #expect(secondBatch.queries.first { $0.name == "probe" }?.aggregation == .last)
+        #expect(secondBatch.queries.first { $0.name == "explicit_min" }?.aggregation == .min)
+    }
+
     @Test("Planner defaults omitted agg to last and deduplicates identical state_timeline requests")
     func plannerDefaultsOmittedAggAndDeduplicates() {
         let firstPosition = DashboardWidgetPosition(sectionID: "overview", rowIndex: 0, widgetIndex: 0)
@@ -91,35 +137,7 @@ struct StateTimelinePlannerAndEditorTests {
 
     @Test("Planner fails closed on logs source and invalid or overlapping state_map")
     func plannerRejectsLogsAndInvalidStateMaps() {
-        let position = DashboardWidgetPosition(sectionID: "overview", rowIndex: 0, widgetIndex: 0)
-        let invalidWidgets: [(name: String, widget: DashboardWidget)] = [
-            (
-                "inline logs",
-                DashboardWidget(
-                    position: position, kind: .known(.stateTimeline), source: .logs, stateMap: Self.validStateMap)
-            ),
-            (
-                "empty state_map",
-                DashboardWidget(position: position, kind: .known(.stateTimeline), metric: "probe", stateMap: [])
-            ),
-            (
-                "overlapping ranges",
-                DashboardWidget(
-                    position: position, kind: .known(.stateTimeline), metric: "probe",
-                    stateMap: [
-                        DashboardStateMapping(label: "A", tone: .warning, min: 0, max: 10),
-                        DashboardStateMapping(label: "B", tone: .critical, min: 5, max: 15),
-                    ]
-                )
-            ),
-            (
-                "state_map on timeseries",
-                DashboardWidget(
-                    position: position, kind: .known(.timeseries), metric: "probe", stateMap: Self.validStateMap)
-            ),
-        ]
-
-        for testCase in invalidWidgets {
+        for testCase in Self.makeInvalidStateTimelineWidgets() {
             let document = DashboardDocument(
                 version: 1, dashboard: "invalid-timeline", title: "Invalid", project: "checkout-api",
                 sections: [
@@ -140,6 +158,42 @@ struct StateTimelinePlannerAndEditorTests {
                 Issue.record("Expected planning failure for \(testCase.name), got \(actual)")
             }
         }
+    }
+
+    private static func makeInvalidStateTimelineWidgets() -> [(name: String, widget: DashboardWidget)] {
+        let position = DashboardWidgetPosition(sectionID: "overview", rowIndex: 0, widgetIndex: 0)
+        let overlapping = [
+            DashboardStateMapping(label: "A", tone: .warning, min: 0, max: 10),
+            DashboardStateMapping(label: "B", tone: .critical, min: 5, max: 15),
+        ]
+        return [
+            (
+                "inline logs",
+                DashboardWidget(
+                    position: position, kind: .known(.stateTimeline), source: .logs, stateMap: Self.validStateMap
+                )
+            ),
+            (
+                "empty state_map",
+                DashboardWidget(position: position, kind: .known(.stateTimeline), metric: "probe", stateMap: [])
+            ),
+            (
+                "overlapping ranges",
+                DashboardWidget(
+                    position: position, kind: .known(.stateTimeline), metric: "probe", stateMap: overlapping
+                )
+            ),
+            (
+                "state_map on timeseries",
+                DashboardWidget(
+                    position: position, kind: .known(.timeseries), metric: "probe", stateMap: Self.validStateMap
+                )
+            ),
+            (
+                "state_map on service_graph",
+                DashboardWidget(position: position, kind: .known(.serviceGraph), stateMap: Self.validStateMap)
+            ),
+        ]
     }
 
     @Test("Bundled state_timeline YAML and golden JSON round-trip identically")

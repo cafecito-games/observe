@@ -33,9 +33,7 @@ extension DashboardWidgetDescriptorMatrix {
     ]
 
     private static let metricScope: Set<DashboardWidgetField> = [.title, .span, .project, .range]
-    private static let allDataModes: [DashboardWidgetInputMode] = [
-        .namedQuery, .formula, .inlineMetrics, .inlineLogs,
-    ]
+    private static let allDataModes: [DashboardWidgetInputMode] = [.namedQuery, .formula, .inlineMetrics, .inlineLogs]
 
     private static func makeStatDescriptor() -> DashboardWidgetDescriptor {
         DashboardWidgetDescriptor(
@@ -213,24 +211,6 @@ extension DashboardWidgetDescriptorMatrix {
             staticAndOperationalFields: [],
             visualizationFields: [.unit],
             requiredFields: [],
-            supportsLogBucketStep: false
-        )
-    }
-
-    private static func makeStateTimelineDescriptor() -> DashboardWidgetDescriptor {
-        DashboardWidgetDescriptor(
-            widgetType: .stateTimeline,
-            displayName: "State Timeline",
-            systemImage: "rectangle.split.3x1.fill",
-            requiresDataSource: true,
-            supportedInputModes: [.namedQuery, .formula, .inlineMetrics],
-            namedQueryFilter: .metricsOnly,
-            aggregationPolicy: .anyCanonical,
-            supportsAggregationOrder: false,
-            scopeFields: metricScope,
-            staticAndOperationalFields: [],
-            visualizationFields: [.stateMap, .unit],
-            requiredFields: [.stateMap],
             supportsLogBucketStep: false
         )
     }

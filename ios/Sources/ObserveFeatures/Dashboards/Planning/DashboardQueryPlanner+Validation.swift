@@ -231,22 +231,6 @@ extension DashboardQueryPlanner {
         }
     }
 
-    internal static func validateStateMap(
-        _ stateMap: [DashboardStateMapping],
-        widgetType: DashboardWidgetType
-    ) throws(DashboardPlanningError) {
-        if !stateMap.isEmpty && widgetType != .stateTimeline {
-            throw .invalidWidgetConfiguration(reason: "state_map is only supported on state_timeline widgets")
-        }
-        guard widgetType == .stateTimeline else {
-            return
-        }
-        let findings = DashboardStateMapValidator.validate(mappings: stateMap)
-        if let firstFinding = findings.first {
-            throw .invalidWidgetConfiguration(reason: "\(firstFinding.field): \(firstFinding.message)")
-        }
-    }
-
     private static func validateColourThresholds(
         _ colour: DashboardColourThresholds
     ) throws(DashboardPlanningError) {
@@ -389,16 +373,11 @@ extension DashboardQueryPlanner {
             throw .invalidNumericField(field: "top", reason: "top must be non-negative")
         }
         let effective = widgetTop ?? namedQueryTop
-        if let effective, effective > 0 {
-            return effective
-        }
-        return nil
+        return (effective ?? 0) > 0 ? effective : nil
     }
 
     internal static func validateOptionalLimit(_ limit: Int?) throws(DashboardPlanningError) -> Int? {
-        guard let limit else {
-            return nil
-        }
+        guard let limit else { return nil }
         guard limit >= 0 else {
             throw .invalidNumericField(field: "limit", reason: "limit must be non-negative")
         }

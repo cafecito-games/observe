@@ -40,7 +40,8 @@ public enum StateTimelineWidgetPresentationBuilder: Sendable {
         let rows: [ObserveStateTimelineGeometry.SeriesInput]
         let timestamps: [Date]
         let hasAnyPresentSample: Bool
-        let sawOtherAggregations: Bool
+        let sawMissingRequestedAggregation: Bool
+        let sawOtherSummaryAggregation: Bool
     }
 
     public static func build(
@@ -113,14 +114,17 @@ public enum StateTimelineWidgetPresentationBuilder: Sendable {
         guard !extracted.rows.isEmpty else {
             return .empty(title: "No state data", subtitle: "No matching samples in this time range.")
         }
-        if !extracted.hasAnyPresentSample {
-            if extracted.sawOtherAggregations {
-                let aggName = context.config.aggregation.rawValue
-                return .dataError(
-                    title: "Missing \(aggName) samples",
-                    message: "Server response did not include '\(aggName)' values for this timeline."
-                )
-            }
+        let isMissingRequestedAggregation =
+            extracted.sawMissingRequestedAggregation
+            || (!extracted.hasAnyPresentSample && extracted.sawOtherSummaryAggregation)
+        if isMissingRequestedAggregation {
+            let aggName = context.config.aggregation.rawValue
+            return .dataError(
+                title: "Missing \(aggName) samples",
+                message: "Server response did not include '\(aggName)' values for this timeline."
+            )
+        }
+        guard extracted.hasAnyPresentSample else {
             return .empty(title: "No state data", subtitle: "No matching samples in this time range.")
         }
 
@@ -150,22 +154,22 @@ public enum StateTimelineWidgetPresentationBuilder: Sendable {
         rows.reserveCapacity(ordered.count)
         var timestamps: [Date] = []
         var hasAnyPresentSample = false
-        var sawOtherAggregations = false
+        var sawMissingRequestedAggregation = false
+        var sawOtherSummaryAggregation = false
 
         for item in ordered {
-            if !item.series.summary.isEmpty {
-                sawOtherAggregations = true
+            if !item.series.summary.isEmpty && item.series.summary[config.aggregation.rawValue] == nil {
+                sawOtherSummaryAggregation = true
             }
             var samples: [ObserveStateTimelineSample] = []
             samples.reserveCapacity(item.series.points.count)
             for point in item.series.points {
-                if !point.values.isEmpty {
-                    sawOtherAggregations = true
-                }
                 if let rawValue = point.values[config.aggregation.rawValue] {
                     hasAnyPresentSample = true
                     timestamps.append(point.timestamp)
                     samples.append(ObserveStateTimelineSample(timestamp: point.timestamp, value: rawValue))
+                } else if !point.values.isEmpty {
+                    sawMissingRequestedAggregation = true
                 }
             }
             rows.append(ObserveStateTimelineGeometry.SeriesInput(label: item.displayLabel, samples: samples))
@@ -174,7 +178,8 @@ public enum StateTimelineWidgetPresentationBuilder: Sendable {
             rows: rows,
             timestamps: timestamps,
             hasAnyPresentSample: hasAnyPresentSample,
-            sawOtherAggregations: sawOtherAggregations
+            sawMissingRequestedAggregation: sawMissingRequestedAggregation,
+            sawOtherSummaryAggregation: sawOtherSummaryAggregation
         )
     }
 

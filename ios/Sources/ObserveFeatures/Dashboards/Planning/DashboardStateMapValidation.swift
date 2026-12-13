@@ -238,3 +238,62 @@ internal enum DashboardStateMapValidator: Sendable {
         value == 0 ? 0 : value
     }
 }
+
+extension DashboardQueryPlanner {
+    internal static func validateStateMap(
+        _ stateMap: [DashboardStateMapping],
+        widgetType: DashboardWidgetType
+    ) throws(DashboardPlanningError) {
+        if !stateMap.isEmpty && widgetType != .stateTimeline {
+            throw .invalidWidgetConfiguration(reason: "state_map is only supported on state_timeline widgets")
+        }
+        guard widgetType == .stateTimeline else {
+            return
+        }
+        let findings = DashboardStateMapValidator.validate(mappings: stateMap)
+        if let firstFinding = findings.first {
+            throw .invalidWidgetConfiguration(reason: "\(firstFinding.field): \(firstFinding.message)")
+        }
+    }
+}
+
+extension DashboardWidgetDescriptorMatrix {
+    internal static func makeStateTimelineDescriptor() -> DashboardWidgetDescriptor {
+        DashboardWidgetDescriptor(
+            widgetType: .stateTimeline,
+            displayName: "State Timeline",
+            systemImage: "rectangle.split.3x1.fill",
+            requiresDataSource: true,
+            supportedInputModes: [.namedQuery, .formula, .inlineMetrics],
+            namedQueryFilter: .metricsOnly,
+            aggregationPolicy: .anyCanonical,
+            supportsAggregationOrder: false,
+            scopeFields: [.title, .span, .project, .range],
+            staticAndOperationalFields: [],
+            visualizationFields: [.stateMap, .unit],
+            requiredFields: [.stateMap],
+            supportsLogBucketStep: false
+        )
+    }
+
+    internal static func validateStateMapRules(
+        _ widget: DashboardWidgetDraft,
+        into diagnostics: inout [DashboardInspectorDiagnostic]
+    ) {
+        if widget.source == .logs {
+            let diagnostic = DashboardInspectorDiagnostic(
+                field: "source",
+                message: "State timeline requires a metric source, not logs."
+            )
+            diagnostics.append(diagnostic)
+        }
+        let entries = widget.stateMap.map { entry in
+            DashboardStateMapValidator.EntryInput(
+                label: entry.label, tone: entry.tone, value: entry.value, min: entry.min, max: entry.max
+            )
+        }
+        for finding in DashboardStateMapValidator.validate(entries: entries) {
+            diagnostics.append(DashboardInspectorDiagnostic(field: finding.field, message: finding.message))
+        }
+    }
+}

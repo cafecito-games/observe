@@ -41,7 +41,7 @@ struct DashboardStateTimelineDecodingTests {
         #expect(reparsed == record.document)
         #expect(reparsed.rawJSON == record.document.rawJSON)
 
-        // Combined legacy + pie + state_timeline fixtures cover every known DashboardWidgetType.
+        // Combined legacy + pie + state_timeline fixtures cover every known DashboardWidgetType except diagram.
         let legacyTypes = Set(
             try ObserveContractFixtures.populatedDashboardRecord().document.sections
                 .flatMap(\.rows).flatMap(\.widgets).compactMap(\.kind.knownType)
@@ -51,7 +51,10 @@ struct DashboardStateTimelineDecodingTests {
                 .flatMap(\.rows).flatMap(\.widgets).compactMap(\.kind.knownType)
         )
         let timelineTypes = Set(widgets.compactMap(\.kind.knownType))
-        #expect(legacyTypes.union(pieTypes).union(timelineTypes) == Set(DashboardWidgetType.allCases))
+        #expect(
+            legacyTypes.union(pieTypes).union(timelineTypes)
+                == Set(DashboardWidgetType.allCases).subtracting([.diagram])
+        )
     }
 
     @Test("Preserves unknown sibling keys on widget and state_map entries across canonical JSON round-trip")

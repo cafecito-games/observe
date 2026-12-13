@@ -252,46 +252,6 @@ public struct DashboardWidget: Sendable, Hashable, Identifiable {
     /// Unrecognized keys retained verbatim on known widgets (or non-header keys on unsupported widgets).
     public let unknownFields: [String: JSONValue]
 
-    /// Effective aggregation order, defaulting to `.before` when omitted.
-    public var effectiveAggregationOrder: DashboardAggregationOrder {
-        aggregationOrder ?? .before
-    }
-
-    /// Effective meter presentation style, defaulting to `.linear` when omitted.
-    public var effectiveMeterStyle: DashboardMeterStyle {
-        style ?? .linear
-    }
-
-    /// Effective stacking mode for `stacked_area` widgets, defaulting to `.absolute` when omitted.
-    public var effectiveStackMode: DashboardStackMode {
-        stackMode ?? .absolute
-    }
-
-    /// Effective pie style, defaulting to `.pie` when omitted.
-    public var effectivePieStyle: DashboardPieStyle {
-        pieStyle ?? .pie
-    }
-
-    /// Effective pie slice label display mode, defaulting to `.percent` when omitted.
-    public var effectivePieLabels: DashboardPieLabels {
-        pieLabels ?? .percent
-    }
-
-    /// Effective heatmap mode, defaulting to `.group` when omitted.
-    public var effectiveHeatmapMode: DashboardHeatmapMode {
-        heatmapMode ?? .group
-    }
-
-    /// Effective bar orientation, defaulting to `.horizontal` when omitted.
-    public var effectiveBarOrientation: DashboardBarOrientation {
-        orientation ?? .horizontal
-    }
-
-    /// Effective bar layout mode, defaulting to `.ranked` when omitted.
-    public var effectiveBarMode: DashboardBarMode {
-        barMode ?? .ranked
-    }
-
     /// Wire type string for this widget.
     public var rawType: String {
         kind.rawType

@@ -200,37 +200,18 @@ extension DashboardWidgetDescriptorMatrix {
         into diagnostics: inout [DashboardInspectorDiagnostic]
     ) {
         switch descriptor.widgetType {
-        case .meter:
-            validateMeterDenominator(widget, into: &diagnostics)
-        case .quantileBand:
-            validateQuantileBandAggs(widget, into: &diagnostics)
-        case .stackedArea:
-            validateAdditiveAggregations(
+        case .meter, .quantileBand, .stackedArea, .pie, .bar, .boxPlot, .stateTimeline:
+            validateMetricWidgetTypeRules(
                 widget,
-                widgetLabel: "Stacked area",
+                descriptor: descriptor,
                 draft: draft,
                 referenceIndex: referenceIndex,
                 into: &diagnostics
             )
-        case .pie:
-            validateAdditiveAggregations(
-                widget,
-                widgetLabel: "Pie",
-                draft: draft,
-                referenceIndex: referenceIndex,
-                into: &diagnostics
-            )
-            validatePieReferencedQueryTop(widget, draft: draft, into: &diagnostics)
-        case .bar:
-            validateBarWidgetRules(widget, draft: draft, referenceIndex: referenceIndex, into: &diagnostics)
-        case .boxPlot:
-            validateBoxPlotRules(widget, into: &diagnostics)
         case .serviceGraph:
             validateServiceGraphWidget(widget, descriptor: descriptor, draft: draft, into: &diagnostics)
         case .diagram:
             validateDiagramWidget(widget, draft: draft, referenceIndex: referenceIndex, into: &diagnostics)
-        case .stateTimeline:
-            validateStateMapRules(widget, into: &diagnostics)
         case .note:
             validateNoteMarkdown(widget, into: &diagnostics)
         default:
@@ -249,6 +230,38 @@ extension DashboardWidgetDescriptorMatrix {
             diagnostics.append(
                 DashboardInspectorDiagnostic(field: "markdown", message: "Note widget requires non-empty Markdown.")
             )
+        }
+    }
+
+    private static func validateMetricWidgetTypeRules(
+        _ widget: DashboardWidgetDraft,
+        descriptor: DashboardWidgetDescriptor,
+        draft: DashboardDocumentDraft,
+        referenceIndex: DashboardInspectorReferenceIndex,
+        into diagnostics: inout [DashboardInspectorDiagnostic]
+    ) {
+        switch descriptor.widgetType {
+        case .meter:
+            validateMeterDenominator(widget, into: &diagnostics)
+        case .quantileBand:
+            validateQuantileBandAggs(widget, into: &diagnostics)
+        case .stackedArea:
+            validateAdditiveAggregations(
+                widget, widgetLabel: "Stacked area", draft: draft, referenceIndex: referenceIndex, into: &diagnostics
+            )
+        case .pie:
+            validateAdditiveAggregations(
+                widget, widgetLabel: "Pie", draft: draft, referenceIndex: referenceIndex, into: &diagnostics
+            )
+            validatePieReferencedQueryTop(widget, draft: draft, into: &diagnostics)
+        case .bar:
+            validateBarWidgetRules(widget, draft: draft, referenceIndex: referenceIndex, into: &diagnostics)
+        case .boxPlot:
+            validateBoxPlotRules(widget, into: &diagnostics)
+        case .stateTimeline:
+            validateStateMapRules(widget, into: &diagnostics)
+        default:
+            break
         }
     }
 
@@ -286,27 +299,6 @@ extension DashboardWidgetDescriptorMatrix {
         if widget.histogramMode != nil, descriptor.widgetType != .histogram {
             let message = "histogram_mode is only supported on histogram widgets."
             diagnostics.append(DashboardInspectorDiagnostic(field: "histogram_mode", message: message))
-        }
-    }
-
-    private static func validateStateMapRules(
-        _ widget: DashboardWidgetDraft,
-        into diagnostics: inout [DashboardInspectorDiagnostic]
-    ) {
-        if widget.source == .logs {
-            let diagnostic = DashboardInspectorDiagnostic(
-                field: "source",
-                message: "State timeline requires a metric source, not logs."
-            )
-            diagnostics.append(diagnostic)
-        }
-        let entries = widget.stateMap.map { entry in
-            DashboardStateMapValidator.EntryInput(
-                label: entry.label, tone: entry.tone, value: entry.value, min: entry.min, max: entry.max
-            )
-        }
-        for finding in DashboardStateMapValidator.validate(entries: entries) {
-            diagnostics.append(DashboardInspectorDiagnostic(field: finding.field, message: finding.message))
         }
     }
 

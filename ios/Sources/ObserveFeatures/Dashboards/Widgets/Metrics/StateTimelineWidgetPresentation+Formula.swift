@@ -10,7 +10,7 @@ extension StateTimelineWidgetPresentationBuilder {
         formulaData: DashboardFormulaWidgetData,
         context: AssemblyContext
     ) -> MetricWidgetOutcome<StateTimelineWidgetPresentation> {
-        guard !MetricWidgetFormulaAdapter.isResultEmpty(formulaData.primary) else {
+        guard !formulaData.primary.series.isEmpty else {
             return .empty(title: "No state data", subtitle: "No matching samples in this time range.")
         }
 
@@ -27,20 +27,16 @@ extension StateTimelineWidgetPresentationBuilder {
         var seriesRows: [ObserveStateTimelineGeometry.SeriesInput] = []
         seriesRows.reserveCapacity(ordered.count)
         var timestamps: [Date] = []
-        var hasAnyPresentSample = false
 
         for item in ordered {
             let samples = item.series.points.map { point -> ObserveStateTimelineSample in
                 timestamps.append(point.timestamp)
-                if point.value != nil {
-                    hasAnyPresentSample = true
-                }
                 return ObserveStateTimelineSample(timestamp: point.timestamp, value: point.value)
             }
             seriesRows.append(ObserveStateTimelineGeometry.SeriesInput(label: item.displayLabel, samples: samples))
         }
 
-        guard !seriesRows.isEmpty, hasAnyPresentSample else {
+        guard !seriesRows.isEmpty else {
             return .empty(title: "No state data", subtitle: "No matching samples in this time range.")
         }
 

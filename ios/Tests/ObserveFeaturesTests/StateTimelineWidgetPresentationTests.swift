@@ -211,3 +211,94 @@ struct StateTimelineWidgetPresentationTests {
         }
     }
 }
+
+extension StateTimelineWidgetPresentationTests {
+    @Test("Fails closed when any returned metric point omits the requested aggregation")
+    func failsClosedOnPartiallyMissingRequestedAggregation() {
+        let startTime = Self.baseStart
+        let window = DashboardAbsoluteWindow(from: startTime, to: startTime.addingTimeInterval(120))
+        let widget = Self.makeWidget(aggregation: .last)
+        let document = Self.makeDocument(widget: widget)
+
+        let partialResult = MetricQueryResult(
+            name: "service.probe.status",
+            from: window.from,
+            to: window.to,
+            step: 60,
+            series: [
+                MetricSeries(
+                    name: "service.probe.status",
+                    type: .gauge,
+                    labels: ["service": "checkout-api"],
+                    points: [
+                        MetricPoint(timestamp: startTime, values: ["last": 1], count: 1),
+                        MetricPoint(timestamp: startTime.addingTimeInterval(60), values: ["avg": 0], count: 1),
+                    ],
+                    summary: ["last": 1]
+                )
+            ]
+        )
+
+        let outcome = StateTimelineWidgetPresentationBuilder.build(
+            widget: widget,
+            document: document,
+            data: .metric(primary: partialResult, previousWindow: nil),
+            resolvedWindow: window
+        )
+        guard case .dataError(let title, _) = outcome else {
+            Issue.record("Expected .dataError when a returned point omits requested 'last' key, got \(outcome)")
+            return
+        }
+        #expect(title.contains("last"))
+    }
+
+    @Test("Preserves full-window No data gap interval for grouped formula series whose points are all nil")
+    func preservesFullWindowGapRowForAllNilFormulaSeries() throws {
+        let widget = Self.makeWidget(metric: nil, formula: "success_rate", unit: "%", stateMap: Self.sloStateMap)
+        let document = Self.makeDocument(widget: widget)
+        let startTime = Self.baseStart
+        let window = DashboardAbsoluteWindow(from: startTime, to: startTime.addingTimeInterval(240))
+        let formulaResult = BatchFormulaResult(
+            name: "success_rate",
+            output: .series,
+            series: [
+                BatchMetricSeries(
+                    labels: ["service": "checkout-api"],
+                    points: [
+                        BatchMetricPoint(timestamp: startTime, value: nil),
+                        BatchMetricPoint(timestamp: startTime.addingTimeInterval(60), value: nil),
+                        BatchMetricPoint(timestamp: startTime.addingTimeInterval(120), value: nil),
+                        BatchMetricPoint(timestamp: startTime.addingTimeInterval(180), value: nil),
+                    ]
+                )
+            ]
+        )
+        let formulaData = DashboardFormulaWidgetData(
+            from: window.from,
+            to: window.to,
+            step: 60,
+            primary: formulaResult,
+            sparkline: nil
+        )
+
+        let outcome = StateTimelineWidgetPresentationBuilder.build(
+            widget: widget,
+            document: document,
+            data: .formula(formulaData),
+            resolvedWindow: window
+        )
+        guard case .loaded(let presentation) = outcome else {
+            Issue.record("Expected .loaded full-window gap row for all-nil formula series, got \(outcome)")
+            return
+        }
+        #expect(presentation.timeline.rows.count == 1)
+        let row = try #require(presentation.timeline.rows.first)
+        #expect(row.label == "checkout-api")
+        #expect(row.intervals.count == 1)
+        #expect(row.intervals[0].stateKind == .gap)
+        #expect(row.intervals[0].start == window.from)
+        #expect(row.intervals[0].end == window.to)
+        #expect(row.intervals[0].duration == 240)
+        #expect(presentation.timeline.legendItems.contains { $0.stateKind == .gap })
+    }
+}

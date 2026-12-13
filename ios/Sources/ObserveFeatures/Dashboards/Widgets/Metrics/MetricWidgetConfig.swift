@@ -70,16 +70,12 @@ public struct MetricWidgetResolvedConfig: Sendable, Equatable {
             ?? explicitAgg
             ?? fallbackAgg
         let quantiles = Self.resolveQuantiles(widget: widget, plannedRequest: plannedRequest)
-        let effectiveGroupBy: [String]
-        if !widget.groupBy.isEmpty {
-            effectiveGroupBy = widget.groupBy
-        } else if let formulaGroupBy = plannedBatch?.target?.groupedDimensions, !formulaGroupBy.isEmpty {
-            effectiveGroupBy = formulaGroupBy
-        } else if let namedGroupBy = namedQuery?.groupBy, !namedGroupBy.isEmpty {
-            effectiveGroupBy = namedGroupBy
-        } else {
-            effectiveGroupBy = Self.fallbackFormulaGroupBy(widget: widget, document: document)
-        }
+        let effectiveGroupBy = Self.resolveEffectiveGroupBy(
+            widget: widget,
+            namedQuery: namedQuery,
+            plannedGroupBy: plannedBatch?.target?.groupedDimensions,
+            document: document
+        )
         let rawTop = widget.top ?? plannedBatch?.target?.top ?? namedQuery?.top
         let effectiveTop = rawTop.flatMap { $0 > 0 ? $0 : nil }
         let barOptions = Self.resolveBarOptions(widget: widget, effectiveGroupBy: effectiveGroupBy)
@@ -109,6 +105,24 @@ public struct MetricWidgetResolvedConfig: Sendable, Equatable {
                 ?? resolvedWindow,
             plannedStep: plannedStep
         )
+    }
+
+    private static func resolveEffectiveGroupBy(
+        widget: DashboardWidget,
+        namedQuery: DashboardNamedQuery?,
+        plannedGroupBy: [String]?,
+        document: DashboardDocument
+    ) -> [String] {
+        if !widget.groupBy.isEmpty {
+            return widget.groupBy
+        }
+        if let plannedGroupBy, !plannedGroupBy.isEmpty {
+            return plannedGroupBy
+        }
+        if let namedGroupBy = namedQuery?.groupBy, !namedGroupBy.isEmpty {
+            return namedGroupBy
+        }
+        return Self.fallbackFormulaGroupBy(widget: widget, document: document)
     }
 
     /// Resolves display raw unit, preferring explicit widget `unit` over returned series `unit`.

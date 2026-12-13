@@ -54,39 +54,58 @@ extension ObserveStateTimelineGeometry {
         )
     }
 
-    /// Formats a non-negative duration cleanly for selection readouts and VoiceOver.
+    /// Formats a non-negative duration cleanly for selection readouts and VoiceOver,
+    /// preserving fractional seconds when an interval boundary is non-integral.
     public static func formatDuration(_ duration: TimeInterval) -> String {
         guard duration.isFinite, duration > 0 else {
             return "0s"
         }
         if duration < 1 {
             let milliseconds = Int((duration * 1_000).rounded())
+            if milliseconds >= 1_000 {
+                return "1s"
+            }
             return "\(max(1, milliseconds))ms"
         }
-        let totalSeconds = Int(duration.rounded())
-        let days = totalSeconds / 86_400
-        let hours = (totalSeconds % 86_400) / 3_600
-        let minutes = (totalSeconds % 3_600) / 60
-        let seconds = totalSeconds % 60
+        let totalWholeSeconds: Int
+        let remainderMilliseconds: Int
+        if duration < 1e12 {
+            let roundedMilliseconds = Int64((duration * 1_000).rounded())
+            totalWholeSeconds = Int(roundedMilliseconds / 1_000)
+            remainderMilliseconds = Int(roundedMilliseconds % 1_000)
+        } else {
+            totalWholeSeconds = Int(duration.rounded())
+            remainderMilliseconds = 0
+        }
+
+        let days = totalWholeSeconds / 86_400
+        let hours = (totalWholeSeconds % 86_400) / 3_600
+        let minutes = (totalWholeSeconds % 3_600) / 60
+        let seconds = totalWholeSeconds % 60
 
         var parts: [String] = []
         if days > 0 { parts.append("\(days)d") }
         if hours > 0 { parts.append("\(hours)h") }
         if minutes > 0 { parts.append("\(minutes)m") }
-        if seconds > 0 || parts.isEmpty { parts.append("\(seconds)s") }
+        if remainderMilliseconds > 0 {
+            let fractionalText = formatTrimmedMilliseconds(remainderMilliseconds)
+            parts.append("\(seconds).\(fractionalText)s")
+        } else if seconds > 0 || parts.isEmpty {
+            parts.append("\(seconds)s")
+        }
         return parts.joined(separator: " ")
     }
 
-    /// Formats a finite numeric value concisely without trailing `.0` noise.
+    /// Formats a finite numeric value concisely without trailing `.0` noise while preserving full precision.
     public static func formatRawNumber(_ value: Double) -> String {
         let normalized = normalizeZero(value)
         if normalized.rounded() == normalized, abs(normalized) < 1e15 {
             return String(format: "%.0f", locale: Locale(identifier: "en_US_POSIX"), normalized)
         }
-        return String(format: "%.4g", locale: Locale(identifier: "en_US_POSIX"), normalized)
+        return String(normalized)
     }
 
-    /// Formats an interval start or end timestamp with second-level precision.
+    /// Formats an interval start or end timestamp, preserving millisecond precision when non-integral.
     public static func formatBoundaryTimestamp(
         _ date: Date,
         in domain: ClosedRange<Date>,
@@ -99,7 +118,26 @@ extension ObserveStateTimelineGeometry {
         formatter.timeZone = timeZone
         formatter.locale = locale
         formatter.dateFormat = span >= 86_400 ? "MMM d HH:mm:ss" : "HH:mm:ss"
-        return formatter.string(from: date)
+
+        let roundedMilliseconds = Int64((date.timeIntervalSince1970 * 1_000).rounded())
+        let wholeSeconds = floor(Double(roundedMilliseconds) / 1_000)
+        let wholeSecondDate = Date(timeIntervalSince1970: wholeSeconds)
+        let subsecondMilliseconds = Int(roundedMilliseconds - Int64(wholeSeconds) * 1_000)
+        let baseText = formatter.string(from: wholeSecondDate)
+        if subsecondMilliseconds > 0 {
+            return String(
+                format: "%@.%03d",
+                locale: Locale(identifier: "en_US_POSIX"),
+                baseText,
+                subsecondMilliseconds
+            )
+        }
+        return baseText
+    }
+
+    private static func formatTrimmedMilliseconds(_ milliseconds: Int) -> String {
+        let padded = String(format: "%03d", locale: Locale(identifier: "en_US_POSIX"), milliseconds)
+        return String(padded.reversed().drop { $0 == "0" }.reversed())
     }
 
     // swiftlint:disable:next function_parameter_count

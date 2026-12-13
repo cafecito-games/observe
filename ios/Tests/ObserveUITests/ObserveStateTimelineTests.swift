@@ -240,7 +240,9 @@ struct ObserveStateTimelineTests {
         let gapReadout = ObserveStateTimelineSelectionReadout.make(for: intervals[2], in: window, timeZone: utc)
         #expect(gapReadout.stateLabel == "No data" && gapReadout.observedValueText == nil)
     }
+}
 
+extension ObserveStateTimelineTests {
     @Test("Compact and regular SwiftUI hosting, VoiceOver labels, and AXChartDescriptor")
     @MainActor
     func voiceOverAXDescriptorAndHosting() throws {
@@ -290,5 +292,50 @@ struct ObserveStateTimelineTests {
             host.view.layoutIfNeeded()
             #expect(host.view.bounds.width > 0)
         }
+    }
+
+    @Test("Preserves distinct labels for close unmapped numeric codes and fractional clipped bounds")
+    func preservesDistinctUnmappedCodesAndFractionalBounds() throws {
+        let utc = try #require(TimeZone(secondsFromGMT: 0))
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = utc
+        let start = try #require(
+            calendar.date(from: DateComponents(year: 2026, month: 4, day: 1, hour: 12, minute: 0, second: 0))
+        )
+        let windowEnd = start.addingTimeInterval(90.75)
+        let window = start...windowEnd
+
+        let intervals = try ObserveStateTimelineGeometry.buildIntervals(
+            samples: [
+                ObserveStateTimelineSample(timestamp: start, value: 0.99991),
+                ObserveStateTimelineSample(timestamp: start.addingTimeInterval(30), value: 0.99992),
+                ObserveStateTimelineSample(timestamp: start.addingTimeInterval(60), value: 1),
+            ],
+            window: window,
+            step: 60,
+            mappings: Self.probeMappings,
+            rowLabel: "checkout-api"
+        )
+
+        #expect(intervals.count == 3)
+
+        let firstReadout = ObserveStateTimelineSelectionReadout.make(for: intervals[0], in: window, timeZone: utc)
+        let secondReadout = ObserveStateTimelineSelectionReadout.make(for: intervals[1], in: window, timeZone: utc)
+        #expect(firstReadout.stateLabel == "Unknown (0.99991)")
+        #expect(secondReadout.stateLabel == "Unknown (0.99992)")
+        #expect(firstReadout.observedValueText == "0.99991")
+        #expect(secondReadout.observedValueText == "0.99992")
+
+        let firstAX = intervals[0].accessibilityLabel(in: window, timeZone: utc)
+        let secondAX = intervals[1].accessibilityLabel(in: window, timeZone: utc)
+        #expect(firstAX != secondAX)
+        #expect(firstAX.contains("0.99991") && secondAX.contains("0.99992"))
+
+        let clippedReadout = ObserveStateTimelineSelectionReadout.make(for: intervals[2], in: window, timeZone: utc)
+        #expect(clippedReadout.startText == "12:01:00")
+        #expect(clippedReadout.endText == "12:01:30.750")
+        #expect(clippedReadout.durationText == "30.75s")
+        let clippedAX = intervals[2].accessibilityLabel(in: window, timeZone: utc)
+        #expect(clippedAX.contains("12:01:30.750") && clippedAX.contains("30.75s"))
     }
 }
