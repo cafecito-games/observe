@@ -1308,6 +1308,89 @@ func TestFreshOnReopenMapIsBounded(t *testing.T) {
 	assert.True(t, newestPresent, "most recent entries must be retained")
 }
 
+type rotatingLookupStore struct {
+	*checkpoint.FileStore
+	onLookup func()
+}
+
+func (s *rotatingLookupStore) OffsetForOpenFile(file *os.File, id checkpoint.Identity) (int64, bool) {
+	if s.onLookup != nil {
+		hook := s.onLookup
+		s.onLookup = nil
+		hook()
+	}
+	return s.FileStore.OffsetForOpenFile(file, id)
+}
+
+func TestOpenHandleVerifiesOpenDescriptorAcrossRotation(t *testing.T) {
+	dir := t.TempDir()
+	logPath := filepath.Join(dir, "app.log")
+	rotatedPath := filepath.Join(dir, "app.log.1")
+	checkpointPath := filepath.Join(dir, "offsets.json")
+
+	sharedHeader := padHeader("descriptor-toctou-banner", testFingerprintBytes)
+	gen1 := sharedHeader + "gen1-a\n"
+	gen2 := sharedHeader + "gen2-a\n"
+	require.Equal(t, len(gen1), len(gen2))
+	require.NoError(t, os.WriteFile(logPath, []byte(gen1), 0o600))
+
+	gen1ID, ok, err := checkpoint.Identify(logPath, testFingerprintBytes)
+	require.NoError(t, err)
+	require.True(t, ok)
+
+	baseStore, err := checkpoint.Open(checkpointPath, testFingerprintBytes)
+	require.NoError(t, err)
+	baseStore.RecordForFile(logPath, gen1ID, int64(len(gen1)))
+
+	// Simulate rotation to a same-prefix, same-size generation 2 right after
+	// openHandle has opened and identified generation 1, before anchor
+	// verification runs.
+	hookedStore := &rotatingLookupStore{
+		FileStore: baseStore,
+		onLookup: func() {
+			require.NoError(t, os.Rename(logPath, rotatedPath))
+			require.NoError(t, os.WriteFile(logPath, []byte(gen2), 0o600))
+		},
+	}
+
+	collector := &recordCollector{}
+	watcher, err := NewWatcher(WatcherConfig{
+		Sources: []SourceConfig{{
+			Name:  "app",
+			Paths: []string{logPath},
+		}},
+		Store:            hookedStore,
+		FingerprintBytes: testFingerprintBytes,
+		PollInterval:     15 * time.Millisecond,
+	}, collector.handle)
+	require.NoError(t, err)
+
+	reader, err := newFileReader(compiledSource{
+		name:            "app",
+		format:          formatPlain,
+		defaultSeverity: "info",
+	}, logPath, watcher, true)
+	require.NoError(t, err)
+	defer reader.closeHandle()
+
+	// Generation 1 must resume at its stored offset (EOF) rather than replaying
+	// from byte 0 despite path already pointing at generation 2.
+	assert.Equal(t, int64(len(gen1)), reader.readOffset)
+	require.NoError(t, reader.drainCurrentHandle(context.Background()))
+	assert.Empty(t, collector.snapshot(), "generation 1 must not be replayed")
+
+	// The next poll detects the detached handle and reads generation 2 from 0.
+	done, resetOnReopen, pollErr := reader.poll(context.Background())
+	require.NoError(t, pollErr)
+	assert.False(t, done)
+	assert.False(t, resetOnReopen)
+
+	records := collector.snapshot()
+	require.Len(t, records, 2)
+	assert.Equal(t, strings.TrimSuffix(sharedHeader, "\n"), records[0].Body)
+	assert.Equal(t, "gen2-a", records[1].Body)
+}
+
 func TestNoForbiddenImports(t *testing.T) {
 	t.Parallel()
 

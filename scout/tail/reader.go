@@ -152,7 +152,11 @@ func (r *fileReader) openHandle(resumeFromStore bool) error {
 			stored int64
 			found  bool
 		)
-		if verifiedStore, ok := r.store.(interface {
+		if openFileStore, ok := r.store.(interface {
+			OffsetForOpenFile(file *os.File, id checkpoint.Identity) (int64, bool)
+		}); ok {
+			stored, found = openFileStore.OffsetForOpenFile(file, id)
+		} else if verifiedStore, ok := r.store.(interface {
 			OffsetForFile(path string, id checkpoint.Identity) (int64, bool)
 		}); ok {
 			stored, found = verifiedStore.OffsetForFile(r.path, id)
