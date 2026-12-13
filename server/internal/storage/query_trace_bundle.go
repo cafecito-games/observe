@@ -96,11 +96,15 @@ func (s *Store) getTrace(ctx context.Context, query model.TraceQuery, effectiveL
 	}
 
 	results := make([]tracePartitionResult, len(days))
+	var scanErr error
 	if len(days) == 1 {
 		results[0] = s.scanTracePartition(ctx, days[0], query.TraceID, effectiveLogLimit)
+		scanErr = results[0].err
 	} else {
-		scanCtx, cancel := context.WithCancel(ctx)
-		defer cancel()
+		// The scan that cancels its siblings owns the failure. A newer
+		// partition may otherwise report context.Canceled first in day order.
+		scanCtx, cancel := context.WithCancelCause(ctx)
+		defer cancel(nil)
 
 		var nextIndex atomic.Int64
 		workerCount := min(len(days), maxTracePartitionConcurrency)
@@ -115,29 +119,27 @@ func (s *Store) getTrace(ctx context.Context, query model.TraceQuery, effectiveL
 					if dayIndex >= len(days) {
 						return
 					}
-					if err := scanCtx.Err(); err != nil {
-						results[dayIndex].err = err
+					if scanCtx.Err() != nil {
 						return
 					}
 					res := s.scanTracePartition(scanCtx, days[dayIndex], query.TraceID, effectiveLogLimit)
 					results[dayIndex] = res
 					if res.err != nil {
-						cancel()
+						cancel(res.err)
 						return
 					}
 				}
 			}()
 		}
 		waitGroup.Wait()
+		scanErr = context.Cause(scanCtx)
 	}
 
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	for _, res := range results {
-		if res.err != nil {
-			return nil, res.err
-		}
+	if scanErr != nil {
+		return nil, scanErr
 	}
 
 	bundle := &model.TraceBundle{

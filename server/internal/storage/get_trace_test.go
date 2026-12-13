@@ -880,9 +880,7 @@ func TestGetTraceMixedDaysFidelityAndFailClosed(t *testing.T) {
 	require.ErrorIs(t, err, context.Canceled)
 	assert.Nil(t, canceledBundle)
 
-	// A SQL failure on a later-scanned day after an earlier-scanned day matched
-	// must fail closed with no partial bundle. listPartitionDays sorts newest-first,
-	// so day2 matches first and day1 fails second.
+	// A SQL failure on one day must fail closed even if another day matched.
 	day1String := day1.Format(dayLayout)
 	require.NoError(t, store.closeReadPartition(day1String))
 	require.NoError(t, store.closeWritePartition(day1String))
@@ -896,7 +894,25 @@ func TestGetTraceMixedDaysFidelityAndFailClosed(t *testing.T) {
 	require.Error(t, err)
 	assert.Nil(t, failedBundle)
 	assert.Contains(t, err.Error(), day1String)
-	assert.NotErrorIs(t, err, ErrNotFound)
+	require.NotErrorIs(t, err, ErrNotFound)
+
+	// Hold the newer day's only connection so its scan cannot finish before
+	// the older day's SQL failure cancels it. The canceled scan comes first
+	// in newest-first result order, but must not hide the original failure.
+	newer, err := store.getOrOpenReadPartition(day2.Format(dayLayout))
+	require.NoError(t, err)
+	newer.db.SetMaxOpenConns(1)
+	bounded, cancelScan := context.WithTimeout(ctx, 5*time.Second)
+	defer cancelScan()
+	conn, err := newer.db.Conn(bounded)
+	require.NoError(t, err)
+	defer func() { assert.NoError(t, conn.Close()) }()
+
+	failedBundle, err = store.GetTrace(bounded, mixedTraceID)
+	require.Error(t, err)
+	assert.Nil(t, failedBundle)
+	require.ErrorContains(t, err, day1String)
+	require.NotErrorIs(t, err, context.Canceled)
 }
 
 func TestGetTracePrunedDayReturnsNotFoundWhenNoOtherDayMatches(t *testing.T) {
