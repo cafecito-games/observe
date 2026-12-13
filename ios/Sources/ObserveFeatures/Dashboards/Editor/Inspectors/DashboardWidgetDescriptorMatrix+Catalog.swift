@@ -14,6 +14,7 @@ extension DashboardWidgetDescriptorMatrix {
         makeBarDescriptor(),
         makeHeatmapDescriptor(),
         makeHistogramDescriptor(),
+        makeBoxPlotDescriptor(),
     ]
 
     internal static let operationalAndLogDescriptors: [DashboardWidgetDescriptor] = [
@@ -166,6 +167,24 @@ extension DashboardWidgetDescriptorMatrix {
             requiresDataSource: true,
             supportedInputModes: [.namedQuery, .inlineMetrics],
             namedQueryFilter: .metricsOnly,
+            aggregationPolicy: .none,
+            supportsAggregationOrder: false,
+            scopeFields: metricScope,
+            staticAndOperationalFields: [],
+            visualizationFields: [.unit],
+            requiredFields: [],
+            supportsLogBucketStep: false
+        )
+    }
+
+    private static func makeBoxPlotDescriptor() -> DashboardWidgetDescriptor {
+        DashboardWidgetDescriptor(
+            widgetType: .boxPlot,
+            displayName: "Box Plot",
+            systemImage: "slider.horizontal.below.rectangle",
+            requiresDataSource: true,
+            supportedInputModes: [.namedQuery, .inlineMetrics],
+            namedQueryFilter: .metricsWithoutAggOrStep,
             aggregationPolicy: .none,
             supportsAggregationOrder: false,
             scopeFields: metricScope,

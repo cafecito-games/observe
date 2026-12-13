@@ -283,12 +283,24 @@ struct ContractFixturesTests {
 
         let complete = try ObserveContractFixtures.populatedDashboardRecord()
         #expect(complete.name == "checkout-health")
-        #expect(complete.document.widgetCount == 16)
+        #expect(complete.document.widgetCount == 17)
 
         let unknownFields = try ObserveContractFixtures.dashboardRecordWithUnknownFields()
         #expect(!unknownFields.document.unknownFields.isEmpty)
 
         let unknownWidget = try ObserveContractFixtures.dashboardRecordWithUnknownWidgetType()
         #expect(unknownWidget.document.sections[0].rows[0].widgets[1].rawType == "service_topology")
+
+        let boxPlotSuccess = try ObserveContractFixtures.boxPlotSuccessDistributionResult()
+        #expect(boxPlotSuccess.name == "api.latency")
+        #expect(boxPlotSuccess.series.count == 3)
+        #expect(boxPlotSuccess.series.allSatisfy { $0.hasValidMonotoneQuartiles })
+
+        let boxPlotEmpty = try ObserveContractFixtures.boxPlotEmptyDistributionResult()
+        #expect(boxPlotEmpty.name == "api.latency")
+        #expect(boxPlotEmpty.series.isEmpty)
+
+        let boxPlotErrorData = try ObserveContractFixtures.rawBoxPlotErrorData()
+        #expect(!boxPlotErrorData.isEmpty)
     }
 }

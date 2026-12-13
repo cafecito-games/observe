@@ -15,7 +15,7 @@ public enum DashboardWidgetConfigurationReadiness: Sendable, Hashable {
         .stat, .meter, .timeseries, .bar, .heatmap, .stackedArea,
     ]
     private static let metricOnlySourceTypes: Set<DashboardWidgetType> = [
-        .quantileBand, .histogram,
+        .quantileBand, .histogram, .boxPlot,
     ]
 
     public var needsConfiguration: Bool {

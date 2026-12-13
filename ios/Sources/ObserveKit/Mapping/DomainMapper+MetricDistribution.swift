@@ -112,6 +112,7 @@ extension DomainMapper {
             seriesMax: maxValue,
             expectedCount: count
         )
+        let quartiles = try mapDistributionQuartiles(dto)
 
         return MetricDistributionSeries(
             type: mapMetricDistributionSeriesType(dto._type),
@@ -121,8 +122,26 @@ extension DomainMapper {
             min: minValue,
             max: maxValue,
             relativeAccuracy: relativeAccuracy,
-            buckets: buckets
+            buckets: buckets,
+            p25: quartiles.p25,
+            p50: quartiles.p50,
+            p75: quartiles.p75
         )
+    }
+
+    private struct MappedQuartiles {
+        let p25: Double?
+        let p50: Double?
+        let p75: Double?
+    }
+
+    private static func mapDistributionQuartiles(
+        _ dto: Components.Schemas.MetricDistributionSeries
+    ) throws -> MappedQuartiles {
+        let p25 = try dto.p25.map { try requireFinite($0, typeName: "MetricDistributionSeries", field: "p25") }
+        let p50 = try dto.p50.map { try requireFinite($0, typeName: "MetricDistributionSeries", field: "p50") }
+        let p75 = try dto.p75.map { try requireFinite($0, typeName: "MetricDistributionSeries", field: "p75") }
+        return MappedQuartiles(p25: p25, p50: p50, p75: p75)
     }
 
     private static func mapMetricDistributionBuckets(

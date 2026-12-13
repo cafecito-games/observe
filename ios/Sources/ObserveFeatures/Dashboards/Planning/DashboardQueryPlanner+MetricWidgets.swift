@@ -58,8 +58,8 @@ extension DashboardQueryPlanner {
             return try compileMetricOrLogWidget(widget, widgetType: widgetType, context: context)
         case .quantileBand:
             return try compileQuantileBandWidget(widget, context: context)
-        case .histogram:
-            return try compileHistogramWidget(widget, context: context)
+        case .histogram, .boxPlot:
+            return try compileDistributionWidget(widget, widgetType: widgetType, context: context)
         case .logVolume, .logStream, .alertStatus, .alertList, .issueList, .transactions, .sessionHealth, .note:
             return try compileNonMetricWidget(
                 widget,
@@ -166,16 +166,20 @@ extension DashboardQueryPlanner {
         return raw
     }
 
-    private static func compileHistogramWidget(
+    private static func compileDistributionWidget(
         _ widget: DashboardWidget,
+        widgetType: DashboardWidgetType,
         context: BoardContext
     ) throws(DashboardPlanningError) -> DashboardWidgetPlanState {
         if DashboardVariableResolver.normalizeOptionalRawString(widget.formula) != nil {
-            throw .invalidDataSource(reason: "histogram widget does not support formula")
+            throw .invalidDataSource(reason: "\(widgetType.rawValue) widget does not support formula")
         }
-        let source = try resolveMetricOrLogSource(widget, widgetType: .histogram, context: context)
+        let source = try resolveMetricOrLogSource(widget, widgetType: widgetType, context: context)
         guard source.querySource == .metrics, let metricName = source.metricName else {
-            throw .invalidDataSource(reason: "histogram widget requires a metric source, not logs")
+            throw .invalidDataSource(reason: "\(widgetType.rawValue) widget requires a metric source, not logs")
+        }
+        if widgetType == .boxPlot {
+            try validateBoxPlotOptions(widget, namedQuery: source.namedQuery)
         }
         if let namedQuery = source.namedQuery {
             try validateNamedMetricQuery(namedQuery)
@@ -213,6 +217,33 @@ extension DashboardQueryPlanner {
                 primaryRequest: .metricDistribution(primary)
             )
         )
+    }
+
+    private static func validateBoxPlotOptions(
+        _ widget: DashboardWidget,
+        namedQuery: DashboardNamedQuery?
+    ) throws(DashboardPlanningError) {
+        if widget.aggregation != nil {
+            throw .invalidAggregation(reason: "box_plot uses the full distribution and does not accept agg")
+        }
+        if DashboardVariableResolver.normalizeOptionalRawString(widget.step) != nil {
+            throw .invalidWidgetConfiguration(reason: "box_plot uses the whole window and does not accept step")
+        }
+        if let namedQuery {
+            let hasNamedStep = DashboardVariableResolver.normalizeOptionalRawString(namedQuery.step) != nil
+            if namedQuery.aggregation != nil || hasNamedStep {
+                let queryName = DashboardVariableResolver.normalizeOptionalRawString(widget.query) ?? ""
+                throw .invalidWidgetConfiguration(
+                    reason: "box_plot requires a metric query without agg or step, check '\(queryName)'"
+                )
+            }
+        }
+        if DashboardVariableResolver.normalizeOptionalRawString(widget.search) != nil {
+            throw .invalidWidgetConfiguration(reason: "box_plot does not support log search")
+        }
+        if !widget.levels.isEmpty {
+            throw .invalidWidgetConfiguration(reason: "box_plot does not support log levels")
+        }
     }
 
     private static func compileMetricExecution(

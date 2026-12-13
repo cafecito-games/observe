@@ -7,6 +7,9 @@ import ObserveKit
 extension ObserveContractFixtures {
     /// Complete list of committed dashboard contract fixture basenames under `DashboardFixtures/`.
     public static let dashboardFixtureNames: [String] = [
+        "box_plot_empty",
+        "box_plot_error",
+        "box_plot_success",
         "formula_conformance_v1",
         "list_empty",
         "list_populated",
@@ -17,6 +20,14 @@ extension ObserveContractFixtures {
         "record_stacked_area_percent",
         "record_unknown_fields",
         "record_unknown_widget",
+    ]
+
+    /// Shared Go/iOS `box_plot` contract fixture mappings kept byte-identical to
+    /// `sdk/go/client/testdata/box_plot/{success,empty,error}.json`.
+    public static let boxPlotFixtureFileMappings: [(bundledName: String, goFileName: String)] = [
+        ("box_plot_success", "success.json"),
+        ("box_plot_empty", "empty.json"),
+        ("box_plot_error", "error.json"),
     ]
 
     /// Loads raw JSON bytes for the shared Go/Swift dashboard formula conformance corpus.
@@ -57,11 +68,30 @@ extension ObserveContractFixtures {
         )
     }
 
-    /// Complete version-1 `GET /v1/dashboards/{name}` record exercising all 16 widget types.
+    /// Complete version-1 `GET /v1/dashboards/{name}` record exercising all 17 widget types.
     public static func populatedDashboardRecord() throws -> DashboardRecord {
         try ObserveWireDecoder.decodeDashboardRecord(
             from: rawDashboardData(named: "record_complete_v1")
         )
+    }
+
+    /// Shared `GET /v1/metrics/distribution` success fixture with skewed, zero-quartile, and singleton groups.
+    public static func boxPlotSuccessDistributionResult() throws -> MetricDistributionResult {
+        try ObserveWireDecoder.decodeMetricDistributionResult(
+            from: rawDashboardData(named: "box_plot_success")
+        )
+    }
+
+    /// Shared `GET /v1/metrics/distribution` empty-window fixture (`series: []`).
+    public static func boxPlotEmptyDistributionResult() throws -> MetricDistributionResult {
+        try ObserveWireDecoder.decodeMetricDistributionResult(
+            from: rawDashboardData(named: "box_plot_empty")
+        )
+    }
+
+    /// Shared `GET /v1/metrics/distribution` 400 Problem Details error fixture bytes.
+    public static func rawBoxPlotErrorData() throws -> Data {
+        try rawDashboardData(named: "box_plot_error")
     }
 
     /// Forward-compatible dashboard record containing additive unknown fields across nested objects.

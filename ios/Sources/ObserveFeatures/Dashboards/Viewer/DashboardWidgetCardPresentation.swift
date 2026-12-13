@@ -8,7 +8,7 @@ import ObserveUI
 /// Resolves human-readable fallback titles for widgets whose document `title` is omitted.
 public enum DashboardWidgetDisplayTitle: Sendable {
     private static let metricBackedTypes: Set<DashboardWidgetType> = [
-        .stat, .meter, .timeseries, .quantileBand, .stackedArea, .bar, .heatmap, .histogram,
+        .stat, .meter, .timeseries, .quantileBand, .stackedArea, .bar, .heatmap, .histogram, .boxPlot,
     ]
 
     private static let defaultTitles: [DashboardWidgetType: String] = [
@@ -23,6 +23,7 @@ public enum DashboardWidgetDisplayTitle: Sendable {
         .bar: "Top values",
         .heatmap: "Heatmap",
         .histogram: "Distribution",
+        .boxPlot: "Box plot",
         .issueList: "Issues",
         .alertList: "Alerts",
         .logStream: "Live logs",
@@ -183,39 +184,7 @@ public struct DashboardWidgetCardPresentation: Sendable, Equatable {
         title: String,
         reason: DashboardPlaceholderReason
     ) -> DashboardWidgetCardPresentation {
-        let phase: DashboardWidgetCardPhase
-        let copy: DashboardPlaceholderCopy
-
-        switch reason {
-        case .serverSupportRequired(.formula):
-            phase = .serverSupportRequired(.formula)
-            copy = DashboardPlaceholderCopy(
-                systemImage: "function",
-                badgeText: "SERVER SUPPORT",
-                title: "Needs server support",
-                message: "Formula-backed widgets require server formula evaluation before they can render."
-            )
-        case .serverSupportRequired(.histogram):
-            phase = .serverSupportRequired(.histogram)
-            copy = DashboardPlaceholderCopy(
-                systemImage: "chart.bar.xaxis",
-                badgeText: "SERVER SUPPORT",
-                title: "Needs server support",
-                message:
-                    "Distribution histograms require server bucket distribution support before they can render."
-            )
-        case .unsupportedWidgetType(let rawType):
-            let trimmed = rawType.trimmingCharacters(in: .whitespacesAndNewlines)
-            let safeType = trimmed.isEmpty ? "unknown" : trimmed
-            phase = .unknownWidget(rawType: safeType)
-            copy = DashboardPlaceholderCopy(
-                systemImage: "square.dashed",
-                badgeText: "UNSUPPORTED",
-                title: "Unsupported widget",
-                message: "Widget type '\(safeType)' is not supported in this version of Observe."
-            )
-        }
-
+        let (phase, copy) = placeholderPhaseAndCopy(widget: widget, reason: reason)
         return DashboardWidgetCardPresentation(
             position: widget.position,
             title: title,
@@ -227,6 +196,47 @@ public struct DashboardWidgetCardPresentation: Sendable, Equatable {
             placeholderCopy: copy,
             accessibilityValue: "\(copy.title). \(copy.message)"
         )
+    }
+
+    private static func placeholderPhaseAndCopy(
+        widget: DashboardWidget,
+        reason: DashboardPlaceholderReason
+    ) -> (DashboardWidgetCardPhase, DashboardPlaceholderCopy) {
+        switch reason {
+        case .serverSupportRequired(.formula):
+            return (
+                .serverSupportRequired(.formula),
+                DashboardPlaceholderCopy(
+                    systemImage: "function",
+                    badgeText: "SERVER SUPPORT",
+                    title: "Needs server support",
+                    message: "Formula-backed widgets require server formula evaluation before they can render."
+                )
+            )
+        case .serverSupportRequired(.histogram):
+            let isBoxPlot = widget.kind == .known(.boxPlot)
+            let copy = DashboardPlaceholderCopy(
+                systemImage: isBoxPlot ? "slider.horizontal.below.rectangle" : "chart.bar.xaxis",
+                badgeText: "SERVER SUPPORT",
+                title: "Needs server support",
+                message: isBoxPlot
+                    ? "Box plots require server distribution quartile support before they can render."
+                    : "Distribution histograms require server bucket distribution support before they can render."
+            )
+            return (.serverSupportRequired(.histogram), copy)
+        case .unsupportedWidgetType(let rawType):
+            let trimmed = rawType.trimmingCharacters(in: .whitespacesAndNewlines)
+            let safeType = trimmed.isEmpty ? "unknown" : trimmed
+            return (
+                .unknownWidget(rawType: safeType),
+                DashboardPlaceholderCopy(
+                    systemImage: "square.dashed",
+                    badgeText: "UNSUPPORTED",
+                    title: "Unsupported widget",
+                    message: "Widget type '\(safeType)' is not supported in this version of Observe."
+                )
+            )
+        }
     }
 
     private static func makeExecutable(

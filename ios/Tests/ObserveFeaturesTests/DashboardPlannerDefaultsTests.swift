@@ -143,8 +143,8 @@ struct DashboardPlannerDefaultsTests {
         )
     }
 
-    @Test("All 16 widget types in complete v1 fixture compile cleanly with referential integrity")
-    func completeV1FixtureCoversAllSixteenWidgetTypes() throws {
+    @Test("All 17 widget types in complete v1 fixture compile cleanly with referential integrity")
+    func completeV1FixtureCoversAllSeventeenWidgetTypes() throws {
         let record = try ObserveContractFixtures.populatedDashboardRecord()
         let plan = DashboardQueryPlanner.compile(
             document: record.document,
@@ -164,8 +164,8 @@ struct DashboardPlannerDefaultsTests {
             switch widget.kind.knownType {
             case .meter:
                 verifyCompleteV1FormulaMeter(widget)
-            case .histogram:
-                assertHistogramDistributionPlan(widget)
+            case .histogram, .boxPlot:
+                assertDistributionPlan(widget)
             case .note:
                 #expect(widget.state == .noRequest)
             case .some:
@@ -189,11 +189,11 @@ struct DashboardPlannerDefaultsTests {
         }
     }
 
-    private func assertHistogramDistributionPlan(_ widget: DashboardWidgetPlan) {
+    private func assertDistributionPlan(_ widget: DashboardWidgetPlan) {
         if case .executable(let execution) = widget.state, case .metricDistribution = execution.primaryRequest {
             return
         }
-        Issue.record("Expected metricDistribution executable state for histogram, got \(widget.state)")
+        Issue.record("Expected metricDistribution executable state for \(widget.kind.rawType), got \(widget.state)")
     }
 
     private func verifyCompleteV1FormulaMeter(_ widget: DashboardWidgetPlan) {

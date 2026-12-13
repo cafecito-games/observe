@@ -197,6 +197,17 @@
                 "type": "histogram",
                 "title": "Latency shape",
                 "query": "checkout_latency"
+              },
+              {
+                "type": "box_plot",
+                "title": "Latency spread by release",
+                "metric": "api.latency",
+                "where": {
+                  "env": "$env"
+                },
+                "group_by": ["release"],
+                "top": 5,
+                "unit": "ms"
               }
             ]
           },

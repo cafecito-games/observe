@@ -67,10 +67,10 @@ struct DashboardYAMLRoundTripTests {
         }
     }
 
-    @Test("All-16-widget fixture decodes every known widget type and preserves unknown-field fixture verbatim")
+    @Test("Legacy 16-widget CLI fixture decodes legacy widget types and preserves unknown-field fixture verbatim")
     @MainActor
     func losslessEditSessionPreservesAllWidgetsAndUnknownFields() throws {
-        // All 16 widget types from CLI valid_all_widgets.yaml.
+        // Legacy 16 widget types from CLI valid_all_widgets.yaml (kept byte-identical to CLI testdata).
         let allWidgetsYAML = try ObserveContractFixtures.rawDashboardYAMLFixture(named: "valid_all_widgets")
         let allWidgetsJSON = try DashboardYAMLCodec.parseToCanonicalJSON(allWidgetsYAML)
         let allWidgetsSession = try DashboardEditSession(rawJSON: allWidgetsJSON, origin: .newBoard)
@@ -85,7 +85,7 @@ struct DashboardYAMLRoundTripTests {
                 }
             }
         }
-        #expect(seenTypes == Set(DashboardWidgetType.allCases))
+        #expect(seenTypes == Set(DashboardWidgetType.allCases).subtracting([.boxPlot]))
         #expect(seenTypes.count == 16)
 
         // Unknown additive fields and future widget type from valid_unknown_fields.yaml.
@@ -108,5 +108,69 @@ struct DashboardYAMLRoundTripTests {
         #expect(secondWidget?["type"] == .string("future_flamegraph"))
         #expect(secondWidget?["future_options"]?.objectValue?["palette"] == .string("true"))
         #expect(secondWidget?["future_options"]?.objectValue?["note"] == .string("2026-12-09"))
+    }
+
+    private static let boxPlotRoundTripYAML = """
+        version: 1
+        dashboard: release-latency-spread
+        title: Release latency spread
+        project: checkout-api
+        range: 6h
+        variables:
+          - name: env
+            values: [prod, staging]
+            default: prod
+        queries:
+          latency_raw:
+            metric: api.latency
+            where:
+              env: $env
+            group_by: [release]
+            top: 5
+        sections:
+          - id: latency
+            title: Latency spread
+            rows:
+              - height: medium
+                widgets:
+                  - type: box_plot
+                    title: Release comparison
+                    span: 6
+                    project: checkout-api
+                    range: 1h
+                    query: latency_raw
+                    unit: ms
+                  - type: box_plot
+                    title: Inline latency spread
+                    span: 6
+                    source: metrics
+                    metric: api.latency
+                    where:
+                      env: $env
+                    group_by: [release, region]
+                    top: 8
+                    unit: ms
+                    future_whiskers: tukey
+        """
+
+    @Test("Box plot YAML round-trips deterministically through canonical JSON and preserves all options")
+    @MainActor
+    func boxPlotYAMLCanonicalJSONRoundTrip() throws {
+        let canonicalJSON = try DashboardYAMLCodec.parseToCanonicalJSON(Self.boxPlotRoundTripYAML)
+        let emittedYAML = try DashboardYAMLCodec.emitYAML(fromJSONData: canonicalJSON)
+        let emittedAgain = try DashboardYAMLCodec.emitYAML(fromJSONData: canonicalJSON)
+        #expect(emittedYAML == emittedAgain)
+        #expect(try DashboardYAMLCodec.parseToCanonicalJSON(emittedYAML) == canonicalJSON)
+
+        let session = try DashboardEditSession(rawJSON: canonicalJSON, origin: .newBoard)
+        let widgets = session.lastCompiledSnapshot.document.sections[0].rows[0].widgets
+        #expect(widgets.count == 2)
+        #expect(widgets[0].kind == .known(.boxPlot) && widgets[0].query == "latency_raw")
+        #expect(widgets[0].project == "checkout-api" && widgets[0].range == "1h" && widgets[0].unit == "ms")
+
+        #expect(widgets[1].kind == .known(.boxPlot) && widgets[1].source == .metrics)
+        #expect(widgets[1].metric == "api.latency" && widgets[1].whereFilters == ["env": "$env"])
+        #expect(widgets[1].groupBy == ["release", "region"] && widgets[1].top == 8 && widgets[1].unit == "ms")
+        #expect(widgets[1].unknownFields["future_whiskers"] == .string("tukey"))
     }
 }

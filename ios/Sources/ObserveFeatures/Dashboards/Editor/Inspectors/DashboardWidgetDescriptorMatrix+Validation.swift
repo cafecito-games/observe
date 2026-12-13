@@ -94,11 +94,26 @@ extension DashboardWidgetDescriptorMatrix {
         guard let queryName = widget.query, !queryName.isEmpty else { return }
         if let namedQuery = draft.queries.first(where: { $0.name == queryName }) {
             if !descriptor.namedQueryFilter.accepts(namedQuery) {
-                let expected = descriptor.namedQueryFilter == .metricsOnly ? "metric" : "log"
+                let effectiveSource = namedQuery.source ?? .metrics
+                let message: String
+                switch descriptor.namedQueryFilter {
+                case .metricsWithoutAggOrStep:
+                    if effectiveSource != .metrics {
+                        message = "\(descriptor.displayName) requires a metric query."
+                    } else {
+                        message = "Box plot requires a metric query without agg or step; check '\(queryName)'."
+                    }
+                case .metricsOnly:
+                    message = "\(descriptor.displayName) requires a metric query."
+                case .logsOnly:
+                    message = "\(descriptor.displayName) requires a log query."
+                case .any:
+                    message = "\(descriptor.displayName) requires a compatible query."
+                }
                 diagnostics.append(
                     DashboardInspectorDiagnostic(
                         field: "query",
-                        message: "\(descriptor.displayName) requires a \(expected) query."
+                        message: message
                     )
                 )
             }
@@ -198,6 +213,8 @@ extension DashboardWidgetDescriptorMatrix {
                 referenceIndex: referenceIndex,
                 into: &diagnostics
             )
+        case .boxPlot:
+            validateBoxPlotRules(widget, into: &diagnostics)
         case .note:
             if widget.markdown?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true {
                 diagnostics.append(
@@ -309,41 +326,6 @@ extension DashboardWidgetDescriptorMatrix {
                     message: "Aggregation order only applies when a formula is set."
                 )
             )
-        }
-    }
-
-    // MARK: - Numeric, Duration & Variable Ref Validation
-
-    private static func validateWidgetNumericAndDurationFields(
-        _ widget: DashboardWidgetDraft,
-        into diagnostics: inout [DashboardInspectorDiagnostic]
-    ) {
-        if let range = widget.range, !DashboardInspectorValidation.isValidPositiveDuration(range) {
-            diagnostics.append(
-                DashboardInspectorDiagnostic(field: "range", message: "Range '\(range)' must be a positive duration.")
-            )
-        }
-        if let step = widget.step, !DashboardInspectorValidation.isValidPositiveDuration(step) {
-            diagnostics.append(
-                DashboardInspectorDiagnostic(field: "step", message: "Step '\(step)' must be a positive duration.")
-            )
-        }
-        if let top = widget.top, top < 0 {
-            diagnostics.append(DashboardInspectorDiagnostic(field: "top", message: "Top must be non-negative."))
-        }
-        if let limit = widget.limit, limit < 0 {
-            diagnostics.append(DashboardInspectorDiagnostic(field: "limit", message: "Limit must be non-negative."))
-        }
-        if let minMs = widget.minimumDurationMilliseconds, !minMs.isFinite || minMs < 0 {
-            let message = "Minimum duration must be a finite non-negative number."
-            diagnostics.append(DashboardInspectorDiagnostic(field: "min_ms", message: message))
-        }
-        if let colourBy = widget.colourBy {
-            diagnostics.append(contentsOf: DashboardInspectorValidation.validateColourThresholds(colourBy))
-        }
-        if let threshold = widget.threshold, !threshold.value.isFinite {
-            diagnostics.append(
-                DashboardInspectorDiagnostic(field: "threshold.value", message: "Threshold value must be finite."))
         }
     }
 }

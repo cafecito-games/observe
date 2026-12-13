@@ -312,7 +312,7 @@ internal enum MetricWidgetChromeFactory {
                 return MetricWidgetResolvedConfig.canonicalPercentileOrder(widget.aggregations)
             }
             return MetricWidgetResolvedConfig.defaultQuantileBandAggregations
-        case .known(.histogram):
+        case .known(.histogram), .known(.boxPlot):
             return []
         default:
             return [widget.aggregation ?? namedQuery?.aggregation ?? .avg]
