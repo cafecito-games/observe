@@ -3437,6 +3437,8 @@ components:
           items:
             $ref: "#/components/schemas/LogRecord"
           type: array
+        logs_truncated:
+          type: boolean
         trace_id:
           type: string
         transactions:
@@ -8390,7 +8392,7 @@ paths:
         - Traces
   /v1/traces/{trace_id}:
     get:
-      description: Correlates all transactions, persisted structured logs, and error events sharing trace_id across retained UTC daily partitions, ordered chronologically (ascending timestamp). Returned logs carry their partition-local SQLite id, so cross-day log identity is (utc_partition_day, id). Returns 404 when no retained partition holds any transaction, log, or event for trace_id.
+      description: Correlates transactions, persisted structured logs, and error events sharing trace_id across retained UTC daily partitions, ordered chronologically (ascending timestamp). Optional from/to query parameters scope partition scanning to overlapping UTC days; optional log_limit bounds correlated logs (default 500, max 5000, 0 omits logs) and sets logs_truncated when truncated. Returned logs carry their partition-local SQLite id, so cross-day log identity is (utc_partition_day, id). Returns 404 when no scanned partition holds any transaction, log, or event for trace_id.
       operationId: getTrace
       parameters:
         - description: Hexadecimal trace identifier.
@@ -8401,6 +8403,32 @@ paths:
             description: Hexadecimal trace identifier.
             minLength: 1
             type: string
+        - description: Optional inclusive start timestamp (RFC 3339 with optional nanoseconds, or Unix epoch seconds) to scope partition scanning. Omitted scans from the oldest retained partition.
+          explode: false
+          in: query
+          name: from
+          schema:
+            description: Optional inclusive start timestamp (RFC 3339 with optional nanoseconds, or Unix epoch seconds) to scope partition scanning. Omitted scans from the oldest retained partition.
+            format: date-time
+            type: string
+        - description: Optional inclusive end timestamp (RFC 3339 with optional nanoseconds, or Unix epoch seconds) to scope partition scanning. Omitted scans through the newest retained partition.
+          explode: false
+          in: query
+          name: to
+          schema:
+            description: Optional inclusive end timestamp (RFC 3339 with optional nanoseconds, or Unix epoch seconds) to scope partition scanning. Omitted scans through the newest retained partition.
+            format: date-time
+            type: string
+        - description: Maximum correlated log records to return (omitted defaults to 500, capped at 5000; 0 omits correlated log queries).
+          explode: false
+          in: query
+          name: log_limit
+          schema:
+            description: Maximum correlated log records to return (omitted defaults to 500, capped at 5000; 0 omits correlated log queries).
+            format: int64
+            maximum: 5000
+            minimum: 0
+            type: integer
       responses:
         "200":
           content:

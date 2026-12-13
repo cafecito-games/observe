@@ -73,10 +73,13 @@ func explainQueryPlan(t *testing.T, database *sql.DB, querySQL string, args ...a
 	return details
 }
 
-func assertIndexedTraceQueryPlan(t *testing.T, database *sql.DB, querySQL, traceID, tableName, indexName string) {
+func assertIndexedTraceQueryPlan(t *testing.T, database *sql.DB, querySQL, traceID, tableName, indexName string, extraArgs ...any) {
 	t.Helper()
 
-	details := explainQueryPlan(t, database, querySQL, traceID)
+	args := make([]any, 0, 1+len(extraArgs))
+	args = append(args, traceID)
+	args = append(args, extraArgs...)
+	details := explainQueryPlan(t, database, querySQL, args...)
 	joined := strings.Join(details, " | ")
 	matchedSearch := false
 	for _, detail := range details {
@@ -95,7 +98,7 @@ func assertAllTraceDetailPlansIndexed(t *testing.T, database *sql.DB, presentTra
 
 	for _, traceID := range []string{presentTraceID, absentTraceID} {
 		assertIndexedTraceQueryPlan(t, database, traceTransactionsSelectSQL, traceID, "transactions", "idx_tx_trace")
-		assertIndexedTraceQueryPlan(t, database, traceLogsSelectSQL, traceID, "logs", "idx_logs_trace")
+		assertIndexedTraceQueryPlan(t, database, traceLogsSelectSQL, traceID, "logs", "idx_logs_trace", defaultTraceLogLimit+1)
 		assertIndexedTraceQueryPlan(t, database, traceEventsSelectSQL(true), traceID, "events", "idx_events_trace")
 		assertIndexedTraceQueryPlan(t, database, traceEventsSelectSQL(false), traceID, "events", "idx_events_trace")
 	}

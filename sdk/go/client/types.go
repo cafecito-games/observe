@@ -486,12 +486,21 @@ type TransactionQuery struct {
 	Limit         int       `json:"limit,omitempty"`
 }
 
+// GetTraceOptions configures optional time-window scoping and correlated log limits
+// for GET /v1/traces/{trace_id}.
+type GetTraceOptions struct {
+	From     time.Time `json:"from,omitzero"`
+	To       time.Time `json:"to,omitzero"`
+	LogLimit *int      `json:"log_limit,omitempty"`
+}
+
 // TraceBundle correlates transactions, logs, and events for a single trace_id.
 type TraceBundle struct {
-	TraceID      string              `json:"trace_id"`
-	Transactions []TransactionRecord `json:"transactions"`
-	Logs         []LogRecord         `json:"logs"`
-	Events       []EventRecord       `json:"events"`
+	TraceID       string              `json:"trace_id"`
+	Transactions  []TransactionRecord `json:"transactions"`
+	Logs          []LogRecord         `json:"logs"`
+	Events        []EventRecord       `json:"events"`
+	LogsTruncated bool                `json:"logs_truncated,omitempty"`
 }
 
 // SessionRollup represents hourly aggregated release-health counts.

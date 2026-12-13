@@ -10,6 +10,7 @@ package partitiondb
 
 import (
 	"context"
+	"strings"
 )
 
 const EventAttachments = `-- name: EventAttachments :many
@@ -21,6 +22,57 @@ ORDER BY id ASC
 
 func (q *Queries) EventAttachments(ctx context.Context, eventID string) ([]Attachment, error) {
 	rows, err := q.db.QueryContext(ctx, EventAttachments, eventID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []Attachment
+	for rows.Next() {
+		var i Attachment
+		if err := rows.Scan(
+			&i.ID,
+			&i.EventID,
+			&i.ProjectID,
+			&i.TsNs,
+			&i.Filename,
+			&i.ContentType,
+			&i.AttachmentType,
+			&i.SizeBytes,
+			&i.Sha256,
+			&i.RelPath,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const EventAttachmentsByEventIDs = `-- name: EventAttachmentsByEventIDs :many
+SELECT id, event_id, project_id, ts_ns, filename, content_type, attachment_type, size_bytes, sha256, rel_path
+FROM attachments
+WHERE event_id IN (/*SLICE:event_ids*/?)
+ORDER BY event_id ASC, id ASC
+`
+
+func (q *Queries) EventAttachmentsByEventIDs(ctx context.Context, eventIds []string) ([]Attachment, error) {
+	query := EventAttachmentsByEventIDs
+	var queryParams []interface{}
+	if len(eventIds) > 0 {
+		for _, v := range eventIds {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:event_ids*/?", strings.Repeat(",?", len(eventIds))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:event_ids*/?", "NULL", 1)
+	}
+	rows, err := q.db.QueryContext(ctx, query, queryParams...)
 	if err != nil {
 		return nil, err
 	}
@@ -208,11 +260,17 @@ const TraceLogs = `-- name: TraceLogs :many
 SELECT id, ts_ns, project_id, level, severity, service, server_id, environment, release, trace_id, span_id, body, attrs_json
 FROM logs
 WHERE trace_id = ? AND trace_id != ''
-ORDER BY ts_ns ASC
+ORDER BY ts_ns ASC, id ASC
+LIMIT ?
 `
 
-func (q *Queries) TraceLogs(ctx context.Context, traceID string) ([]Log, error) {
-	rows, err := q.db.QueryContext(ctx, TraceLogs, traceID)
+type TraceLogsParams struct {
+	TraceID string
+	Limit   int64
+}
+
+func (q *Queries) TraceLogs(ctx context.Context, arg TraceLogsParams) ([]Log, error) {
+	rows, err := q.db.QueryContext(ctx, TraceLogs, arg.TraceID, arg.Limit)
 	if err != nil {
 		return nil, err
 	}
