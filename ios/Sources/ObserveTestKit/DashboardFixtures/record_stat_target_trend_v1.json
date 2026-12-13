@@ -1,0 +1,60 @@
+{
+  "name": "stat-targets-and-trends",
+  "revision": 2,
+  "created_at": "2026-12-08T10:00:00Z",
+  "updated_at": "2026-12-09T10:00:00Z",
+  "updated_by": "cli-admin",
+  "document": {
+    "version": 1,
+    "dashboard": "stat-targets-and-trends",
+    "title": "Stat Targets and Trends",
+    "project": "checkout-api",
+    "range": "1h",
+    "refresh": "30s",
+    "sections": [
+      {
+        "id": "kpis",
+        "title": "KPIs",
+        "rows": [
+          {
+            "height": "medium",
+            "widgets": [
+              {
+                "type": "stat",
+                "title": "Legacy KPI",
+                "metric": "http.requests",
+                "agg": "sum",
+                "compare": "previous_window"
+              },
+              {
+                "type": "stat",
+                "title": "Daily signups",
+                "metric": "users.signups",
+                "agg": "sum",
+                "target": 100,
+                "compare_offset": "24h",
+                "compare_display": "both",
+                "trend_polarity": "higher_is_better",
+                "sparkline": true
+              },
+              {
+                "type": "stat",
+                "title": "Checkout p99",
+                "metric": "checkout.latency",
+                "agg": "p99",
+                "unit": "ms",
+                "compare_offset": "168h",
+                "compare_display": "relative",
+                "trend_polarity": "lower_is_better",
+                "colour_by": {
+                  "warn_above": 100,
+                  "critical_above": 250
+                }
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

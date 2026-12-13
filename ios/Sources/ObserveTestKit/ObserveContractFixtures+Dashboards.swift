@@ -19,6 +19,7 @@ extension ObserveContractFixtures {
         "record_malformed_known_field",
         "record_pie_donut_v1",
         "record_stacked_area_percent",
+        "record_stat_target_trend_v1",
         "record_state_timeline_v1",
         "record_status_grid_v1",
         "record_unknown_fields",
@@ -99,6 +100,13 @@ extension ObserveContractFixtures {
         try rawDashboardData(named: "box_plot_error")
     }
 
+    /// Version-1 `GET /v1/dashboards/{name}` record exercising extended `stat` target progress
+    /// and historical trend comparison fields alongside a legacy `stat` widget.
+    public static func dashboardRecordWithStatTargetAndTrends() throws -> DashboardRecord {
+        try ObserveWireDecoder.decodeDashboardRecord(
+            from: rawDashboardData(named: "record_stat_target_trend_v1")
+        )
+    }
     /// Forward-compatible dashboard record containing additive unknown fields across nested objects.
     public static func dashboardRecordWithUnknownFields() throws -> DashboardRecord {
         try ObserveWireDecoder.decodeDashboardRecord(

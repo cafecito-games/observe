@@ -61,6 +61,10 @@ public struct DashboardWidgetDraft: Sendable, Hashable, Identifiable {
     public internal(set) var stackMode: DashboardStackMode?
     public internal(set) var histogramMode: DashboardHistogramMode?
     public internal(set) var compare: DashboardCompareMode?
+    public internal(set) var compareOffset: String?
+    public internal(set) var compareDisplay: DashboardCompareDisplay?
+    public internal(set) var trendPolarity: DashboardTrendPolarity?
+    public internal(set) var target: Double?
     public internal(set) var sparkline: Bool
     public internal(set) var colourBy: DashboardColourThresholdsDraft?
     public internal(set) var threshold: DashboardThresholdRuleDraft?
@@ -122,6 +126,10 @@ public struct DashboardWidgetDraft: Sendable, Hashable, Identifiable {
         stackMode: DashboardStackMode? = nil,
         histogramMode: DashboardHistogramMode? = nil,
         compare: DashboardCompareMode? = nil,
+        compareOffset: String? = nil,
+        compareDisplay: DashboardCompareDisplay? = nil,
+        trendPolarity: DashboardTrendPolarity? = nil,
+        target: Double? = nil,
         sparkline: Bool = false,
         colourBy: DashboardColourThresholdsDraft? = nil,
         threshold: DashboardThresholdRuleDraft? = nil,
@@ -157,31 +165,18 @@ public struct DashboardWidgetDraft: Sendable, Hashable, Identifiable {
         bindings: [DashboardDiagramBindingDraft] = [],
         rawObject: [String: JSONValue]
     ) {
-        self.id = id
-        self.kind = kind
-        self.title = title
-        self.span = span
-        self.project = project
-        self.range = range
-        self.query = query
-        self.formula = formula
-        self.source = source
-        self.metric = metric
-        self.whereFilters = whereFilters
-        self.groupBy = groupBy
-        self.top = top
-        self.heatmapMode = heatmapMode
-        self.aggregation = aggregation
-        self.aggregationOrder = aggregationOrder
-        self.aggregations = aggregations
-        self.step = step
-        self.unit = unit
-        self.stackMode = stackMode
-        self.histogramMode = histogramMode
-        self.compare = compare
-        self.sparkline = sparkline
-        self.colourBy = colourBy
-        self.threshold = threshold
+        (self.id, self.kind, self.title, self.span) = (id, kind, title, span)
+        (self.project, self.range, self.query, self.formula) = (project, range, query, formula)
+        (self.source, self.metric, self.whereFilters, self.groupBy) = (source, metric, whereFilters, groupBy)
+        (self.top, self.heatmapMode, self.aggregation, self.aggregationOrder) = (
+            top, heatmapMode, aggregation, aggregationOrder
+        )
+        (self.aggregations, self.step, self.unit, self.stackMode) = (aggregations, step, unit, stackMode)
+        (self.histogramMode, self.compare, self.sparkline) = (histogramMode, compare, sparkline)
+        (self.compareOffset, self.compareDisplay, self.trendPolarity, self.target) = (
+            compareOffset, compareDisplay, trendPolarity, target
+        )
+        (self.colourBy, self.threshold) = (colourBy, threshold)
         (self.of, self.style, self.stateMap) = (of, style, stateMap)
         (self.pieStyle, self.showTotal, self.pieLabels) = (pieStyle, showTotal, pieLabels)
         (self.orientation, self.barMode, self.categoryBy, self.seriesBy) = (orientation, barMode, categoryBy, seriesBy)
@@ -239,6 +234,10 @@ extension DashboardWidgetDraft {
 
     public var effectiveHistogramMode: DashboardHistogramMode {
         histogramMode ?? .bars
+    }
+
+    public var effectiveCompareDisplay: DashboardCompareDisplay {
+        compareDisplay ?? .both
     }
 
     public var unknownFields: [String: JSONValue] {
@@ -304,61 +303,32 @@ extension DashboardWidgetDraft {
     }
 
     private mutating func copyQueryAndVisualizationFields(from source: DashboardWidgetDraft) {
-        title = source.title
-        span = source.span
-        project = source.project
-        range = source.range
-        query = source.query
-        formula = source.formula
-        self.source = source.source
-        metric = source.metric
-        whereFilters = source.whereFilters
-        groupBy = source.groupBy
-        top = source.top
-        heatmapMode = source.heatmapMode
-        aggregation = source.aggregation
-        aggregationOrder = source.aggregationOrder
-        aggregations = source.aggregations
-        step = source.step
-        unit = source.unit
-        stackMode = source.stackMode
-        histogramMode = source.histogramMode
-        compare = source.compare
-        sparkline = source.sparkline
-        colourBy = source.colourBy
-        threshold = source.threshold
-        of = source.of
-        style = source.style
-        pieStyle = source.pieStyle
-        showTotal = source.showTotal
-        pieLabels = source.pieLabels
-        orientation = source.orientation
-        barMode = source.barMode
-        categoryBy = source.categoryBy
-        seriesBy = source.seriesBy
-        stateMap = source.stateMap
-        freshness = source.freshness
-        statusSort = source.statusSort
-        tileValues = source.tileValues
+        (title, span, project, range) = (source.title, source.span, source.project, source.range)
+        (query, formula, self.source, metric) = (source.query, source.formula, source.source, source.metric)
+        (whereFilters, groupBy, top, heatmapMode) = (
+            source.whereFilters, source.groupBy, source.top, source.heatmapMode
+        )
+        (aggregation, aggregationOrder, aggregations) = (
+            source.aggregation, source.aggregationOrder, source.aggregations
+        )
+        (step, unit, stackMode, histogramMode) = (source.step, source.unit, source.stackMode, source.histogramMode)
+        (compare, compareOffset, compareDisplay, trendPolarity) = (
+            source.compare, source.compareOffset, source.compareDisplay, source.trendPolarity
+        )
+        (target, sparkline, colourBy, threshold) = (source.target, source.sparkline, source.colourBy, source.threshold)
+        (of, style, pieStyle, showTotal) = (source.of, source.style, source.pieStyle, source.showTotal)
+        (pieLabels, orientation, barMode) = (source.pieLabels, source.orientation, source.barMode)
+        (categoryBy, seriesBy, stateMap) = (source.categoryBy, source.seriesBy, source.stateMap)
+        (freshness, statusSort, tileValues) = (source.freshness, source.statusSort, source.tileValues)
     }
 
     private mutating func copyFilterFields(from source: DashboardWidgetDraft) {
-        ruleset = source.ruleset
-        states = source.states
-        levels = source.levels
-        search = source.search
-        status = source.status
-        level = source.level
-        orderBy = source.orderBy
-        service = source.service
-        operation = source.operation
-        name = source.name
-        minimumDurationMilliseconds = source.minimumDurationMilliseconds
-        release = source.release
-        environment = source.environment
-        limit = source.limit
-        markdown = source.markdown
-        mermaid = source.mermaid
-        bindings = source.bindings
+        (ruleset, states, levels, search) = (source.ruleset, source.states, source.levels, source.search)
+        (status, level, orderBy) = (source.status, source.level, source.orderBy)
+        (service, operation, name) = (source.service, source.operation, source.name)
+        (minimumDurationMilliseconds, release, environment, limit) = (
+            source.minimumDurationMilliseconds, source.release, source.environment, source.limit
+        )
+        (markdown, mermaid, bindings) = (source.markdown, source.mermaid, source.bindings)
     }
 }

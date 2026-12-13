@@ -4068,6 +4068,18 @@ components:
           enum:
             - previous_window
           type: string
+        compare_display:
+          description: "Change display format for stat comparisons: both (default), absolute, or relative."
+          enum:
+            - both
+            - absolute
+            - relative
+          type: string
+        compare_offset:
+          description: Positive Go duration historical offset for stat comparison (mutually exclusive with compare).
+          examples:
+            - 24h
+          type: string
         env:
           description: Environment filter for session_health widgets.
           type: string
@@ -4244,6 +4256,10 @@ components:
             - linear
             - radial
           type: string
+        target:
+          description: Optional positive finite goal value for stat target progress display.
+          format: double
+          type: number
         threshold:
           $ref: "#/components/schemas/ThresholdRule"
           description: Optional horizontal reference threshold line on charts.
@@ -4258,6 +4274,12 @@ components:
           format: int64
           minimum: 0
           type: integer
+        trend_polarity:
+          description: Whether an increase or decrease is favorable for stat comparisons (omitted is neutral; independent of colour_by severity).
+          enum:
+            - higher_is_better
+            - lower_is_better
+          type: string
         type:
           description: Widget visualization type.
           enum:

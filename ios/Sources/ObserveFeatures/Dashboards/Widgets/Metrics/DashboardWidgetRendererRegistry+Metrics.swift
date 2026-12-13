@@ -52,6 +52,7 @@ extension DashboardWidgetRendererRegistry {
             makeView: { context, outcome in
                 StatWidgetView(
                     title: DashboardWidgetDisplayTitle.resolve(for: context.widget),
+                    rowHeight: context.rowHeight,
                     outcome: outcome
                 )
             }

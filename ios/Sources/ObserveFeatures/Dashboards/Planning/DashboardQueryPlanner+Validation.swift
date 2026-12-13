@@ -28,6 +28,7 @@ extension DashboardQueryPlanner {
         if !widget.bindings.isEmpty && widgetType != .diagram {
             throw .invalidWidgetConfiguration(reason: "bindings is only supported on diagram widgets")
         }
+        try validateStatTargetAndComparisonOptions(widget, widgetType: widgetType)
         try validateAggregationOrderOption(widget, widgetType: widgetType)
         try validateStackModeOption(widget, widgetType: widgetType)
         try validatePieOptions(widget, widgetType: widgetType)
@@ -167,7 +168,6 @@ extension DashboardQueryPlanner {
             )
         }
     }
-
     private static func validateAggregationOrderOption(
         _ widget: DashboardWidget,
         widgetType: DashboardWidgetType

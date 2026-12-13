@@ -85,9 +85,12 @@ extension DashboardQueryPlanner {
             attributes: splitFilters.attributes,
             limit: normalizedLimit
         )
-        let includePreviousWindow = widgetType == .stat && widget.compare == .previousWindow
-        let previousKey: DashboardRequestKey? =
-            includePreviousWindow ? .log(primary.previousWindowRequest) : nil
+        let previousKey = try resolveLogComparisonRequest(
+            primary: primary,
+            widget: widget,
+            widgetType: widgetType,
+            window: window
+        )
 
         return .executable(
             DashboardWidgetExecution(
@@ -316,6 +319,10 @@ extension DashboardQueryPlanner {
             ("stack_mode", widget.stackMode != nil),
             ("histogram_mode", widget.histogramMode != nil),
             ("compare", widget.compare != nil),
+            ("compare_offset", !(widget.compareOffset?.isEmpty ?? true)),
+            ("compare_display", widget.compareDisplay != nil),
+            ("trend_polarity", widget.trendPolarity != nil),
+            ("target", widget.target != nil),
             ("sparkline", widget.sparkline),
             ("colour_by", widget.colourBy != nil),
             ("threshold", widget.threshold != nil),

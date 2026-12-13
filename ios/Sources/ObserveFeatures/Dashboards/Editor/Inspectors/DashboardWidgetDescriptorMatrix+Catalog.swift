@@ -34,7 +34,9 @@ extension DashboardWidgetDescriptorMatrix {
             supportsAggregationOrder: true,
             scopeFields: metricScope,
             staticAndOperationalFields: [],
-            visualizationFields: [.unit, .compare, .sparkline, .colourBy],
+            visualizationFields: [
+                .unit, .target, .compare, .compareOffset, .compareDisplay, .trendPolarity, .sparkline, .colourBy,
+            ],
             requiredFields: [],
             supportsLogBucketStep: false
         )

@@ -183,19 +183,8 @@ extension DashboardCanonicalCompiler {
                 reason: "must be non-negative (got \(limit))."
             )
         }
-        if let denominator = widget.of {
-            _ = try DashboardEditValidation.requireFiniteDouble(
-                denominator,
-                entity: .widget(id: widget.id, rawType: widget.rawType, field: "of"),
-                path: "of"
-            )
-            guard denominator > 0 else {
-                throw DashboardEditError.invalidFieldValue(
-                    entity: .widget(id: widget.id, rawType: widget.rawType, field: "of"),
-                    reason: "must be a positive finite number."
-                )
-            }
-        }
+        try validatePositiveFiniteWidgetField(widget.of, field: "of", widget: widget)
+        try validatePositiveFiniteWidgetField(widget.target, field: "target", widget: widget)
         if let minDuration = widget.minimumDurationMilliseconds {
             _ = try DashboardEditValidation.requireFiniteDouble(
                 minDuration,
@@ -208,6 +197,22 @@ extension DashboardCanonicalCompiler {
                     reason: "must be a non-negative finite number."
                 )
             }
+        }
+    }
+
+    private static func validatePositiveFiniteWidgetField(
+        _ value: Double?,
+        field: String,
+        widget: DashboardWidgetDraft
+    ) throws {
+        guard let value else { return }
+        let entity: DashboardEditEntityRef = .widget(id: widget.id, rawType: widget.rawType, field: field)
+        _ = try DashboardEditValidation.requireFiniteDouble(value, entity: entity, path: field)
+        guard value > 0 else {
+            throw DashboardEditError.invalidFieldValue(
+                entity: entity,
+                reason: "must be a positive finite number."
+            )
         }
     }
 

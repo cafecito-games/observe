@@ -28,6 +28,10 @@ extension DashboardDecoder {
         let stackMode: DashboardStackMode?
         let histogramMode: DashboardHistogramMode?
         let compare: DashboardCompareMode?
+        let compareOffset: String?
+        let compareDisplay: DashboardCompareDisplay?
+        let trendPolarity: DashboardTrendPolarity?
+        let target: Double?
         let sparkline: Bool
         let colourBy: DashboardColourThresholds?
         let threshold: DashboardThresholdRule?
@@ -119,6 +123,7 @@ extension DashboardDecoder {
         }
         let bar = try decodeBarVisualization(object, path: path)
         let statusGrid = try decodeStatusGridVisualization(object, path: path)
+        let statComparison = try decodeStatComparisonVisualization(object, path: path)
         return DecodedWidgetVisualization(
             heatmapMode: try optionalStrictEnum(in: object, key: "heatmap_mode", path: joinPath(path, "heatmap_mode")),
             aggregation: try optionalEnum(in: object, key: "agg", path: joinPath(path, "agg")),
@@ -131,6 +136,10 @@ extension DashboardDecoder {
                 in: object, key: "histogram_mode", path: joinPath(path, "histogram_mode")
             ),
             compare: try optionalEnum(in: object, key: "compare", path: joinPath(path, "compare")),
+            compareOffset: statComparison.compareOffset,
+            compareDisplay: statComparison.compareDisplay,
+            trendPolarity: statComparison.trendPolarity,
+            target: statComparison.target,
             sparkline: try optionalBool(
                 in: object, key: "sparkline", defaultValue: false, path: joinPath(path, "sparkline")
             ),
@@ -143,14 +152,9 @@ extension DashboardDecoder {
                 in: object, key: "show_total", defaultValue: false, path: joinPath(path, "show_total")
             ),
             pieLabels: try optionalStrictEnum(in: object, key: "pie_labels", path: joinPath(path, "pie_labels")),
-            orientation: bar.orientation,
-            barMode: bar.barMode,
-            categoryBy: bar.categoryBy,
-            seriesBy: bar.seriesBy,
+            orientation: bar.orientation, barMode: bar.barMode, categoryBy: bar.categoryBy, seriesBy: bar.seriesBy,
             stateMap: try decodeStateMap(in: object, path: joinPath(path, "state_map")),
-            freshness: statusGrid.freshness,
-            statusSort: statusGrid.statusSort,
-            tileValues: statusGrid.tileValues
+            freshness: statusGrid.freshness, statusSort: statusGrid.statusSort, tileValues: statusGrid.tileValues
         )
     }
 

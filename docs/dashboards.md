@@ -314,7 +314,11 @@ more than one on the same widget is rejected.
 | `step` | `duration` | No | none | Positive duration bucket step override. |
 | `agg_order` | `string` | No | `before` | For a `stat` or `meter` with a `formula`, whether `agg` runs on each operand before the formula (`before`) or on the formula result after it (`after`). Rejected on any other widget. See [Aggregation order](#aggregation-order). |
 | `unit` | `string` | No | none | Display unit label (for example `ms`, `%`, `req/s`). |
-| `compare` | `string` | No | none | Delta comparison mode for `stat` widgets. Only accepted value: `previous_window`. |
+| `compare` | `string` | No | none | Delta comparison mode for `stat` widgets only. Only accepted value: `previous_window` (mutually exclusive with `compare_offset`). |
+| `compare_offset` | `duration` | No | none | Positive Go duration historical offset (for example `24h`, `168h`) for `stat` comparisons. Mutually exclusive with `compare`; rejected on non-`stat` widgets. |
+| `compare_display` | `string` | No | `both` | Change display format for `stat` comparisons: `both` (default), `absolute`, or `relative`. Requires `compare` or `compare_offset`; rejected on non-`stat` widgets. |
+| `trend_polarity` | `string` | No | none | Declares whether an increase or decrease is favorable for `stat` comparisons: `higher_is_better` or `lower_is_better` (omitted is neutral; independent of `colour_by` severity). Requires `compare` or `compare_offset`; rejected on non-`stat` widgets. |
+| `target` | `float` | No | none | Optional positive finite goal value for `stat` target progress display. Rejected on non-`stat` widgets. |
 | `sparkline` | `bool` | No | `false` | Render a trend sparkline inside a `stat` widget. |
 | `colour_by` | `ColourThresholds` | Conditional | none | Severity-based colouring thresholds (`stat`, `meter`, `bar`, and **required** on `status_grid`). See below. |
 | `threshold` | `ThresholdRule` | No | none | Horizontal reference threshold line on charts. See below. |
@@ -541,7 +545,7 @@ than ignored.
 
 | Type | Data source (Query API) | Required fields | Notes |
 | --- | --- | --- | --- |
-| `stat` | `queryMetrics` (or `queryLogs` / Stage 2 batch) | `query`, `formula`, or inline `metric`/`source` | Single KPI number, optional `compare`, `sparkline`, `colour_by` |
+| `stat` | `queryMetrics` (or `queryLogs` / Stage 2 batch) | `query`, `formula`, or inline `metric`/`source` | Single KPI number with optional `target` progress, `compare` / `compare_offset` trends, `compare_display`, `trend_polarity`, `sparkline`, and `colour_by` |
 | `meter` | `queryMetrics` (or `queryLogs` / Stage 2 batch) | `query`, `formula`, or inline `metric`/`source`; `of` | Budget/target meter: linear bar (default) or `style: radial` gauge (`of` must be `> 0`) |
 | `alert_status` | `getAlerts` | *(none beyond `type`)* | Firing / pending / ok alert counts |
 | `session_health` | `querySessions` | *(none beyond `type`)* | Crash-free sessions and users by release |
@@ -571,9 +575,40 @@ accept `project` and `range` (inheriting the board's `project` and `range` when 
 
 1. **`stat`** — *Source: `queryMetrics` (or `queryLogs` / Stage 2 `POST /v1/metrics/batch`)*
    - **Required:** one of `query`, `formula`, or inline `metric`/`source`.
-   - **Accepted:** `title`, `span`, `project`, `range`, `where`, `group_by`, `top`, `agg`, `step`,
-     `unit`, `compare` (`previous_window`), `sparkline`, `colour_by`, plus `levels`/`q` when using
-     inline `source: logs`.
+   - **Accepted:** `title`, `span`, `project`, `range`, `where`, `group_by`, `top`, `agg`,
+     `agg_order` (when using `formula`), `step`, `unit`, `target` (positive finite goal value),
+     `compare` (`previous_window`) **or** `compare_offset` (positive Go duration such as `24h` or
+     `168h`), `compare_display` (`both` default | `absolute` | `relative`), `trend_polarity`
+     (`higher_is_better` | `lower_is_better`; independent of `colour_by` severity), `sparkline`,
+     `colour_by`, plus `levels`/`q` when using inline `source: logs`.
+   - **Rejected:** combining `compare` and `compare_offset`; non-positive/non-finite `target`;
+     invalid or non-Go `compare_offset` durations (such as `1d` or `0s`); `compare_display` or
+     `trend_polarity` without active `compare` or `compare_offset`; any of `target`, `compare`,
+     `compare_offset`, `compare_display`, or `trend_polarity` on non-`stat` widgets.
+   - **Goal progress and historical trend examples:**
+
+     ```yaml
+     - type: stat
+       title: Daily signups
+       metric: users.signups
+       agg: sum
+       target: 100
+       compare_offset: 24h
+       compare_display: both
+       trend_polarity: higher_is_better
+       sparkline: true
+     - type: stat
+       title: Checkout p99
+       metric: checkout.latency
+       agg: p99
+       unit: ms
+       compare_offset: 168h
+       compare_display: relative
+       trend_polarity: lower_is_better
+       colour_by:
+         warn_above: 100
+         critical_above: 250
+     ```
 2. **`meter`** — *Source: `queryMetrics` (or `queryLogs` / Stage 2 `POST /v1/metrics/batch`)*
    - **Required:** one of `query`, `formula`, or inline `metric`/`source`, **and** `of` (positive
      finite number used as the budget/target denominator).

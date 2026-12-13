@@ -211,6 +211,7 @@ public struct DashboardFormulaWidgetData: Sendable, Equatable {
     public let step: TimeInterval
     public let primary: BatchFormulaResult
     public let sparkline: BatchFormulaResult?
+    public let comparisonBaseline: BatchFormulaResult?
 
     /// Window span in seconds (`to - from`), matching `batchmetrics` rate reduction semantics.
     public var windowDuration: TimeInterval {
@@ -222,13 +223,15 @@ public struct DashboardFormulaWidgetData: Sendable, Equatable {
         to: Date,
         step: TimeInterval,
         primary: BatchFormulaResult,
-        sparkline: BatchFormulaResult? = nil
+        sparkline: BatchFormulaResult? = nil,
+        comparisonBaseline: BatchFormulaResult? = nil
     ) {
         self.from = from
         self.to = to
         self.step = step
         self.primary = primary
         self.sparkline = sparkline
+        self.comparisonBaseline = comparisonBaseline
     }
 }
 

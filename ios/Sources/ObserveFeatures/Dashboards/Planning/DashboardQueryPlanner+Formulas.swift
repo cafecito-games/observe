@@ -22,11 +22,12 @@ extension DashboardQueryPlanner {
         let groupedDimensions: [String]
     }
 
-    private struct SingleWidgetBatchInput {
+    internal struct SingleWidgetBatchInput {
         let graph: ResolvedFormulaGraph
         let leaves: ResolvedFormulaLeaves
         let primarySpec: FormulaOutputSemanticSpec
         let sparklineSpec: FormulaOutputSemanticSpec?
+        let comparisonOffsetSeconds: TimeInterval?
         let effectiveAggregation: MetricAggregation
         let resolvedTop: Int?
     }
@@ -68,12 +69,13 @@ extension DashboardQueryPlanner {
             context: context
         )
         let resolvedTop = try resolveTop(widgetTop: widget.top, namedQueryTop: nil)
+        let comparison = try resolveFormulaComparisonPlan(widget: widget, widgetType: widgetType, window: leaves.window)
         let primarySpec = makePrimaryFormulaSpec(
             widget: widget,
             widgetType: widgetType,
             expression: graph.targetExpression,
             effectiveAggregation: effectiveAggregation,
-            resolvedTop: resolvedTop
+            options: (resolvedTop: resolvedTop, compareMode: comparison.compareMode)
         )
         let sparklineSpec = makeSparklineSpec(
             widget: widget, widgetType: widgetType, expression: graph.targetExpression, resolvedTop: resolvedTop
@@ -82,6 +84,7 @@ extension DashboardQueryPlanner {
         return try buildSingleWidgetBatchPlan(
             SingleWidgetBatchInput(
                 graph: graph, leaves: leaves, primarySpec: primarySpec, sparklineSpec: sparklineSpec,
+                comparisonOffsetSeconds: comparison.offsetSeconds,
                 effectiveAggregation: effectiveAggregation, resolvedTop: resolvedTop
             )
         )
@@ -92,13 +95,12 @@ extension DashboardQueryPlanner {
         widgetType: DashboardWidgetType,
         expression: String,
         effectiveAggregation: MetricAggregation,
-        resolvedTop: Int?
+        options: (resolvedTop: Int?, compareMode: DashboardCompareMode?)
     ) -> FormulaOutputSemanticSpec {
         let primaryOutput: BatchMetricOutput =
             (widgetType == .stat || widgetType == .meter || widgetType == .bar || widgetType == .pie)
             ? .scalar
             : .series
-        let includeCompare = widgetType == .stat && widget.compare == .previousWindow
         let passEffectiveAggregation =
             widgetType == .stackedArea || widgetType == .pie || widgetType == .stateTimeline
             || (widgetType == .bar && widget.effectiveBarMode.isStacked)
@@ -108,8 +110,8 @@ extension DashboardQueryPlanner {
             output: primaryOutput,
             aggregation: passEffectiveAggregation ? effectiveAggregation : widget.aggregation,
             aggregationOrder: primaryOutput == .scalar ? widget.aggregationOrder : nil,
-            top: (widgetType == .pie || widgetType == .statusGrid || isMultiSeriesBar) ? nil : resolvedTop,
-            compare: includeCompare ? .previousWindow : nil
+            top: (widgetType == .pie || widgetType == .statusGrid || isMultiSeriesBar) ? nil : options.resolvedTop,
+            compare: options.compareMode
         )
     }
 
@@ -328,6 +330,7 @@ extension DashboardQueryPlanner {
             queries: input.leaves.queries,
             formulas: formulas
         )
+        let shiftedComparison = makeShiftedFormulaComparisonRequest(input: input, primaryName: primaryName)
         let semanticIdentity = FormulaWidgetSemanticIdentity(
             leafQueries: input.leaves.queries,
             helperFormulas: input.graph.helperFormulas,
@@ -338,26 +341,29 @@ extension DashboardQueryPlanner {
         let target = DashboardFormulaTarget(
             primaryFormulaName: primaryName,
             sparklineFormulaName: sparklineName,
+            comparisonFormulaName: shiftedComparison?.formulaName,
             effectiveAggregation: input.effectiveAggregation,
             groupedDimensions: input.leaves.groupedDimensions,
             top: input.resolvedTop,
             semanticIdentity: semanticIdentity
         )
-        return .executable(DashboardWidgetExecution(primaryRequest: .metricBatch(batchRequest), formulaTarget: target))
+        return .executable(
+            DashboardWidgetExecution(
+                primaryRequest: .metricBatch(batchRequest),
+                previousWindowRequest: shiftedComparison?.request,
+                formulaTarget: target
+            )
+        )
     }
 
-    private static func makeFormulaItem(
+    internal static func makeFormulaItem(
         name: String,
         spec: FormulaOutputSemanticSpec
     ) -> CanonicalBatchMetricFormula {
         CanonicalBatchMetricFormula(
-            name: name,
-            expression: spec.expression,
-            output: spec.output,
-            aggregation: spec.aggregation,
-            aggregationOrder: spec.aggregationOrder,
-            top: spec.top,
-            compare: spec.compare
+            name: name, expression: spec.expression, output: spec.output,
+            aggregation: spec.aggregation, aggregationOrder: spec.aggregationOrder,
+            top: spec.top, compare: spec.compare
         )
     }
 

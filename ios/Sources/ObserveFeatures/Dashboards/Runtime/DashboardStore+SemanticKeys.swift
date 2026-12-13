@@ -76,7 +76,7 @@ extension DashboardStore {
     }
 
     internal enum SemanticWindowSignature: Hashable, Sendable {
-        case relative(TimeInterval)
+        case relative(duration: TimeInterval, offset: TimeInterval = 0)
         case absolute(from: Date, to: Date)
     }
 
@@ -136,18 +136,40 @@ extension DashboardStore {
         execution: DashboardWidgetExecution,
         in currentPlan: DashboardQueryPlan
     ) -> WidgetSemanticSignature {
+        let primaryWindow = requestWindow(for: execution.primaryRequest)
         let resolved = resolvePrimarySignature(for: execution, in: currentPlan)
         return WidgetSemanticSignature(
             kind: widgetPlan.kind,
             primary: resolved.primaryKey,
             previousWindow: execution.previousWindowRequest.map {
-                semanticKey(for: $0, in: currentPlan)
+                semanticKey(for: $0, primaryWindow: primaryWindow, in: currentPlan)
             },
             alertFilter: execution.alertFilter,
             issueProjection: execution.issueProjection,
             logBucketStep: execution.logBucketStep,
             formulaTarget: resolved.formulaTarget
         )
+    }
+
+    private func requestWindow(for key: DashboardRequestKey) -> DashboardAbsoluteWindow? {
+        switch key {
+        case .metric(let request):
+            return request.window
+        case .metricDistribution(let request):
+            return request.window
+        case .metricBatch(let request):
+            return request.window
+        case .log(let request):
+            return request.window
+        case .transactions(let request):
+            return request.window
+        case .serviceGraph(let request):
+            return request.window
+        case .sessions(let request):
+            return request.window
+        case .logStream, .issues, .alerts:
+            return nil
+        }
     }
 
     private func resolvePrimarySignature(
@@ -158,10 +180,13 @@ extension DashboardStore {
             let target = execution.formulaTarget,
             let identity = target.semanticIdentity
         else {
-            return (semanticKey(for: execution.primaryRequest, in: currentPlan), execution.formulaTarget)
+            return (
+                semanticKey(for: execution.primaryRequest, primaryWindow: nil, in: currentPlan),
+                execution.formulaTarget
+            )
         }
         let primaryKey = SemanticRequestKey.formulaWidget(
-            windowSignature: semanticWindow(for: batchRequest.window, in: currentPlan),
+            windowSignature: semanticWindow(for: batchRequest.window, primaryWindow: nil, in: currentPlan),
             identity: identity
         )
         return (primaryKey, nil)
@@ -201,17 +226,18 @@ extension DashboardStore {
 
     internal func semanticKey(
         for key: DashboardRequestKey,
+        primaryWindow: DashboardAbsoluteWindow? = nil,
         in currentPlan: DashboardQueryPlan
     ) -> SemanticRequestKey {
         switch key {
         case .metric(let request):
-            return metricSemanticKey(request, in: currentPlan)
+            return metricSemanticKey(request, primaryWindow: primaryWindow, in: currentPlan)
         case .metricDistribution(let request):
-            return metricDistributionSemanticKey(request, in: currentPlan)
+            return metricDistributionSemanticKey(request, primaryWindow: primaryWindow, in: currentPlan)
         case .metricBatch(let request):
-            return metricBatchSemanticKey(request, in: currentPlan)
+            return metricBatchSemanticKey(request, primaryWindow: primaryWindow, in: currentPlan)
         case .log(let request):
-            return logSemanticKey(request, in: currentPlan)
+            return logSemanticKey(request, primaryWindow: primaryWindow, in: currentPlan)
         case .logStream(let request):
             return .logStream(request)
         case .issues(let request):
@@ -221,7 +247,7 @@ extension DashboardStore {
         case .transactions(let request):
             return .transactions(
                 project: request.project,
-                windowSignature: semanticWindow(for: request.window, in: currentPlan),
+                windowSignature: semanticWindow(for: request.window, primaryWindow: primaryWindow, in: currentPlan),
                 operation: request.operation,
                 name: request.name,
                 service: request.service,
@@ -231,13 +257,13 @@ extension DashboardStore {
         case .serviceGraph(let request):
             return .serviceGraph(
                 project: request.project,
-                windowSignature: semanticWindow(for: request.window, in: currentPlan),
+                windowSignature: semanticWindow(for: request.window, primaryWindow: primaryWindow, in: currentPlan),
                 limit: request.limit
             )
         case .sessions(let request):
             return .sessions(
                 project: request.project,
-                windowSignature: semanticWindow(for: request.window, in: currentPlan),
+                windowSignature: semanticWindow(for: request.window, primaryWindow: primaryWindow, in: currentPlan),
                 release: request.release,
                 environment: request.environment
             )
@@ -246,12 +272,13 @@ extension DashboardStore {
 
     private func metricSemanticKey(
         _ request: CanonicalMetricRequest,
+        primaryWindow: DashboardAbsoluteWindow?,
         in currentPlan: DashboardQueryPlan
     ) -> SemanticRequestKey {
         .metric(
             project: request.project,
             name: request.name,
-            windowSignature: semanticWindow(for: request.window, in: currentPlan),
+            windowSignature: semanticWindow(for: request.window, primaryWindow: primaryWindow, in: currentPlan),
             step: request.step,
             aggregations: request.aggregations,
             whereFilters: request.whereFilters,
@@ -262,12 +289,13 @@ extension DashboardStore {
 
     private func metricDistributionSemanticKey(
         _ request: CanonicalMetricDistributionRequest,
+        primaryWindow: DashboardAbsoluteWindow?,
         in currentPlan: DashboardQueryPlan
     ) -> SemanticRequestKey {
         .metricDistribution(
             project: request.project,
             name: request.name,
-            windowSignature: semanticWindow(for: request.window, in: currentPlan),
+            windowSignature: semanticWindow(for: request.window, primaryWindow: primaryWindow, in: currentPlan),
             step: request.step,
             whereFilters: request.whereFilters,
             groupBy: request.groupBy,
@@ -277,10 +305,11 @@ extension DashboardStore {
 
     private func metricBatchSemanticKey(
         _ request: CanonicalMetricBatchRequest,
+        primaryWindow: DashboardAbsoluteWindow?,
         in currentPlan: DashboardQueryPlan
     ) -> SemanticRequestKey {
         .metricBatch(
-            windowSignature: semanticWindow(for: request.window, in: currentPlan),
+            windowSignature: semanticWindow(for: request.window, primaryWindow: primaryWindow, in: currentPlan),
             step: request.step,
             queries: request.queries,
             formulas: request.formulas
@@ -289,11 +318,12 @@ extension DashboardStore {
 
     private func logSemanticKey(
         _ request: CanonicalLogRequest,
+        primaryWindow: DashboardAbsoluteWindow?,
         in currentPlan: DashboardQueryPlan
     ) -> SemanticRequestKey {
         .log(
             project: request.project,
-            windowSignature: semanticWindow(for: request.window, in: currentPlan),
+            windowSignature: semanticWindow(for: request.window, primaryWindow: primaryWindow, in: currentPlan),
             search: request.search,
             levels: request.levels,
             service: request.service,
@@ -308,17 +338,20 @@ extension DashboardStore {
 
     private func semanticWindow(
         for window: DashboardAbsoluteWindow,
+        primaryWindow: DashboardAbsoluteWindow? = nil,
         in currentPlan: DashboardQueryPlan
     ) -> SemanticWindowSignature {
-        if case .absolute(let from, let to) = currentPlan.resolvedRange {
-            let matchesCurrent = window.from == from && window.to == to
-            let previous = DashboardAbsoluteWindow(from: from, to: to).previousWindow
-            let matchesPrevious = window.from == previous.from && window.to == previous.to
-            if matchesCurrent || matchesPrevious {
-                return .absolute(from: window.from, to: window.to)
-            }
+        if case .absolute = currentPlan.resolvedRange {
+            return .absolute(from: window.from, to: window.to)
         }
-        return .relative(window.duration)
+        let offset: TimeInterval
+        if let primaryWindow {
+            let rawOffset = primaryWindow.to.timeIntervalSince(window.to)
+            offset = rawOffset == 0 ? 0 : rawOffset
+        } else {
+            offset = 0
+        }
+        return .relative(duration: window.duration, offset: offset)
     }
 
     internal func pruneInactiveIssueSparklines() {

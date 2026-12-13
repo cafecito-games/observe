@@ -116,6 +116,22 @@ func TestDashboardHumaSchemaGeneration(t *testing.T) {
 		assert.Equal(t, "boolean", tileValuesProp.Type)
 	}
 
+	if os.Getenv("GOWORK") != "off" {
+		targetProp := widgetSchema.Properties["target"]
+		require.NotNil(t, targetProp, "target must reach the contract")
+
+		compareOffsetProp := widgetSchema.Properties["compare_offset"]
+		require.NotNil(t, compareOffsetProp, "compare_offset must reach the contract")
+
+		compareDisplayProp := widgetSchema.Properties["compare_display"]
+		require.NotNil(t, compareDisplayProp, "compare_display must reach the contract")
+		assert.Equal(t, []any{"both", "absolute", "relative"}, compareDisplayProp.Enum)
+
+		trendPolarityProp := widgetSchema.Properties["trend_polarity"]
+		require.NotNil(t, trendPolarityProp, "trend_polarity must reach the contract")
+		assert.Equal(t, []any{"higher_is_better", "lower_is_better"}, trendPolarityProp.Enum)
+	}
+
 	rowSchema := schemas["Row"]
 	require.NotNil(t, rowSchema)
 	heightProp := rowSchema.Properties["height"]

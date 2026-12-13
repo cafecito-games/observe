@@ -27,6 +27,10 @@ public enum DashboardWidgetField: String, Sendable, Hashable, CaseIterable {
     case stackMode = "stack_mode"
     case histogramMode = "histogram_mode"
     case compare
+    case compareOffset = "compare_offset"
+    case compareDisplay = "compare_display"
+    case trendPolarity = "trend_polarity"
+    case target
     case sparkline
     case colourBy = "colour_by"
     case threshold
@@ -69,7 +73,9 @@ public enum DashboardWidgetField: String, Sendable, Hashable, CaseIterable {
         .aggregation: "Aggregation", .aggregationOrder: "Aggregation Order",
         .aggregations: "Quantiles", .step: "Bucket Step", .unit: "Unit",
         .stackMode: "Stack Mode", .histogramMode: "Display Mode",
-        .compare: "Compare", .sparkline: "Sparkline", .colourBy: "Colour Thresholds",
+        .compare: "Compare", .compareOffset: "Comparison Offset",
+        .compareDisplay: "Change Display", .trendPolarity: "Favorable Direction",
+        .target: "Goal Target", .sparkline: "Sparkline", .colourBy: "Colour Thresholds",
         .threshold: "Chart Threshold", .of: "Budget / Target (of)", .style: "Style",
         .pieStyle: "Pie Style", .showTotal: "Show Center Total", .pieLabels: "Slice Labels",
         .orientation: "Orientation", .barMode: "Bar Mode",
@@ -377,20 +383,14 @@ internal enum DashboardWidgetDescriptorMatrix: Sendable {
         for (field, value) in varFields {
             if let value {
                 DashboardInspectorValidation.appendUndeclaredVariableDiagnostics(
-                    in: value,
-                    field: field,
-                    declaredVariables: declaredVariables,
-                    into: &diagnostics
+                    in: value, field: field, declaredVariables: declaredVariables, into: &diagnostics
                 )
             }
         }
         for key in widget.whereFilters.keys.sorted() {
             if let value = widget.whereFilters[key] {
                 DashboardInspectorValidation.appendUndeclaredVariableDiagnostics(
-                    in: value,
-                    field: "where.\(key)",
-                    declaredVariables: declaredVariables,
-                    into: &diagnostics
+                    in: value, field: "where.\(key)", declaredVariables: declaredVariables, into: &diagnostics
                 )
             }
         }
