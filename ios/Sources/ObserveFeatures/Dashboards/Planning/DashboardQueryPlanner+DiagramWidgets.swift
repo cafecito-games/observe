@@ -8,7 +8,7 @@ import ObserveKit
 /// and the diagram renderer dispatcher.
 public enum DashboardDiagramSyntaxSupport: Sendable {
     /// Mermaid syntax families currently enabled for diagram widgets.
-    public static let enabledSyntaxes: Set<DashboardMermaidSyntax> = [.flowchart, .state]
+    public static let enabledSyntaxes: Set<DashboardMermaidSyntax> = [.flowchart, .architecture, .state]
 
     /// Reports whether `syntax` is enabled for rendering and validation.
     public static func isEnabled(_ syntax: DashboardMermaidSyntax) -> Bool {
@@ -186,15 +186,12 @@ extension DashboardQueryPlanner {
         targetCounts: inout [String: Int],
         seenKeys: inout Set<DiagramBindingDuplicateKey>
     ) throws(DashboardPlanningError) {
-        try validateDiagramBindingTarget(binding, index: index, document: document)
-        let nextCount = (targetCounts[binding.target] ?? 0) + 1
-        targetCounts[binding.target] = nextCount
-        guard nextCount <= DashboardDiagramBinding.maxBindingsPerTarget else {
-            throw .invalidWidgetConfiguration(
-                reason: "target '\(binding.target)' exceeds maximum of "
-                    + "\(DashboardDiagramBinding.maxBindingsPerTarget) bindings per target"
-            )
-        }
+        try validateDiagramBindingTarget(
+            binding.target,
+            index: index,
+            document: document,
+            targetCounts: &targetCounts
+        )
 
         let hasQuery = !(binding.query?.isEmpty ?? true)
         let hasFormula = !(binding.formula?.isEmpty ?? true)
@@ -229,42 +226,85 @@ extension DashboardQueryPlanner {
     }
 
     private static func validateDiagramBindingTarget(
-        _ binding: DashboardDiagramBinding,
+        _ target: String,
         index: Int,
-        document: DashboardMermaidDocument
+        document: DashboardMermaidDocument,
+        targetCounts: inout [String: Int]
     ) throws(DashboardPlanningError) {
-        let trimmedTarget = binding.target.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmedTarget.isEmpty, binding.target == trimmedTarget else {
+        let trimmedTarget = target.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedTarget.isEmpty else {
             throw .invalidWidgetConfiguration(reason: "bindings[\(index)].target is required")
         }
-        if let ambiguous = document.targets.isAmbiguous(binding.target) {
-            if document.syntax == .state {
-                throw .invalidWidgetConfiguration(
-                    reason: "bindings[\(index)].target '\(binding.target)' matches \(ambiguous.spans.count) "
-                        + "ambiguous transitions; give each parallel transition a distinct label"
-                )
-            }
+        guard target == trimmedTarget else {
             throw .invalidWidgetConfiguration(
-                reason: "bindings[\(index)].target '\(binding.target)' is ambiguous in diagram"
+                reason: "bindings[\(index)].target '\(target)' does not match any bindable element"
             )
         }
-        guard document.targets.lookup(binding.target) != nil else {
-            if document.syntax == .state {
-                if DashboardDiagramSyntaxSupport.isStructuralStateDiagramTarget(binding.target, in: document.state) {
-                    throw .invalidWidgetConfiguration(
-                        reason: "bindings[\(index)].target '\(binding.target)' is a structural state diagram "
-                            + "element and cannot be bound"
-                    )
-                }
-                throw .invalidWidgetConfiguration(
-                    reason: "bindings[\(index)].target '\(binding.target)' does not match any bindable state "
-                        + "or transition in diagram"
-                )
-            }
+        if let ambiguous = document.targets.isAmbiguous(target) {
+            throw ambiguousDiagramTargetError(target, ambiguous: ambiguous, index: index, syntax: document.syntax)
+        }
+        if document.architecture?.junctions.contains(where: { $0.id == target }) == true {
             throw .invalidWidgetConfiguration(
-                reason: "bindings[\(index)].target '\(binding.target)' does not match any bindable element"
+                reason:
+                    "bindings[\(index)].target '\(target)' is a junction, "
+                    + "which is structural only and cannot be bound"
             )
         }
+        if document.targets.lookup(target) == nil {
+            throw unmatchedDiagramTargetError(target, index: index, document: document)
+        }
+        let nextCount = (targetCounts[target] ?? 0) + 1
+        targetCounts[target] = nextCount
+        guard nextCount <= DashboardDiagramBinding.maxBindingsPerTarget else {
+            throw .invalidWidgetConfiguration(
+                reason: "target '\(target)' exceeds maximum of "
+                    + "\(DashboardDiagramBinding.maxBindingsPerTarget) bindings per target"
+            )
+        }
+    }
+
+    private static func ambiguousDiagramTargetError(
+        _ target: String,
+        ambiguous: DashboardMermaidAmbiguousTarget,
+        index: Int,
+        syntax: DashboardMermaidSyntax
+    ) -> DashboardPlanningError {
+        if syntax == .state {
+            return .invalidWidgetConfiguration(
+                reason: "bindings[\(index)].target '\(target)' matches \(ambiguous.spans.count) "
+                    + "ambiguous transitions; give each parallel transition a distinct label"
+            )
+        }
+        if ambiguous.kind == .connection {
+            return .invalidWidgetConfiguration(
+                reason: "bindings[\(index)].target '\(target)' matches multiple connections and is ambiguous"
+            )
+        }
+        return .invalidWidgetConfiguration(
+            reason: "bindings[\(index)].target '\(target)' is ambiguous in diagram"
+        )
+    }
+
+    private static func unmatchedDiagramTargetError(
+        _ target: String,
+        index: Int,
+        document: DashboardMermaidDocument
+    ) -> DashboardPlanningError {
+        if document.syntax == .state {
+            if DashboardDiagramSyntaxSupport.isStructuralStateDiagramTarget(target, in: document.state) {
+                return .invalidWidgetConfiguration(
+                    reason: "bindings[\(index)].target '\(target)' is a structural state diagram "
+                        + "element and cannot be bound"
+                )
+            }
+            return .invalidWidgetConfiguration(
+                reason: "bindings[\(index)].target '\(target)' does not match any bindable state "
+                    + "or transition in diagram"
+            )
+        }
+        return .invalidWidgetConfiguration(
+            reason: "bindings[\(index)].target '\(target)' does not match any bindable element"
+        )
     }
 
     private static func validateDiagramBindingThresholds(

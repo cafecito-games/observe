@@ -176,7 +176,11 @@ public struct DashboardDiagramOverlayModel: Sendable, Equatable {
 
         let hasPartial = hasFreshValid && hasNonFresh
         let pillText = formatPrimaryPillText(for: readings)
-        let accessibleText = formatAccessibleStatus(displayLabel: displayLabel, readings: readings)
+        let accessibleText = formatAccessibleStatus(
+            displayLabel: displayLabel,
+            targetKind: targetKind,
+            readings: readings
+        )
 
         return DashboardDiagramTargetOverlay(
             target: target,
@@ -231,13 +235,33 @@ public struct DashboardDiagramOverlayModel: Sendable, Equatable {
 
     private static func formatAccessibleStatus(
         displayLabel: String,
+        targetKind: DashboardMermaidTargetKind?,
         readings: [DashboardDiagramBindingReading]
     ) -> String {
+        let subject: String
+        if let kindPrefix = accessibleKindPrefix(for: targetKind) {
+            subject = "\(kindPrefix) \(displayLabel)"
+        } else {
+            subject = displayLabel
+        }
         guard !readings.isEmpty else {
-            return displayLabel
+            return subject
         }
         let segments = readings.map(formatAccessibleReadingSegment)
-        return "\(displayLabel): \(segments.joined(separator: ", "))"
+        return "\(subject): \(segments.joined(separator: ", "))"
+    }
+
+    private static func accessibleKindPrefix(for targetKind: DashboardMermaidTargetKind?) -> String? {
+        switch targetKind {
+        case .group:
+            return "Group"
+        case .service:
+            return "Service"
+        case .connection:
+            return "Connection"
+        default:
+            return nil
+        }
     }
 
     internal static func formatAccessibleReadingSegment(
@@ -300,56 +324,5 @@ extension DashboardDiagramOverlayModel {
         case .neutral:
             return nil
         }
-    }
-
-    private static func resolveDisplayLabel(
-        for targetID: String,
-        in document: DashboardMermaidDocument
-    ) -> String {
-        if let flowchart = document.flowchart {
-            if let node = flowchart.nodes.first(where: { $0.id == targetID }) {
-                let text = node.label.text.trimmingCharacters(in: .whitespacesAndNewlines)
-                return text.isEmpty ? node.id : text
-            }
-            if let edge = flowchart.edges.first(where: { $0.userDefinedID && $0.id == targetID }) {
-                let text = edge.label?.text.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-                return text.isEmpty ? edge.id : text
-            }
-        }
-        if let architecture = document.architecture {
-            if let service = architecture.services.first(where: { $0.id == targetID }) {
-                return service.label.isEmpty ? service.id : service.label
-            }
-            if let group = architecture.groups.first(where: { $0.id == targetID }) {
-                return group.label.isEmpty ? group.id : group.label
-            }
-        }
-        if let sequence = document.sequence {
-            if let participant = sequence.participants.first(where: { $0.id == targetID }) {
-                return participant.label.isEmpty ? participant.id : participant.label
-            }
-        }
-        if let state = document.state, let label = resolveStateDisplayLabel(for: targetID, in: state) {
-            return label
-        }
-        return targetID
-    }
-
-    private static func resolveStateDisplayLabel(
-        for targetID: String,
-        in state: DashboardMermaidStateModel
-    ) -> String? {
-        if let node = state.states.first(where: { $0.id == targetID }) {
-            let description = node.descriptions.first?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            return description.isEmpty ? node.id : description
-        }
-        if let transition = state.transitions.first(where: { $0.selector == targetID }) {
-            let trimmedLabel = transition.label.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !trimmedLabel.isEmpty {
-                return "\(transition.fromDisplay) to \(transition.toDisplay) (\(trimmedLabel))"
-            }
-            return "\(transition.fromDisplay) to \(transition.toDisplay)"
-        }
-        return nil
     }
 }

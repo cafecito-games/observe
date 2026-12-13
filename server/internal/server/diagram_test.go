@@ -182,3 +182,91 @@ func TestStateDiagramPublication(t *testing.T) {
 	assert.Equal(t, int64(1), record.Revision)
 	assert.Equal(t, dashboard.WidgetType("diagram"), record.Document.Sections[0].Rows[0].Widgets[0].Type)
 }
+
+func TestDiagramArchitecturePublication(t *testing.T) {
+	if os.Getenv("GOWORK") == "off" {
+		t.Skip("requires workspace sdk/go/dashboard")
+	}
+
+	cfg := newTestConfig(t)
+	cfg.Server.AdminToken = "dash-admin-token"
+	srv, _ := startTestServer(t, cfg)
+	handler := srv.queryHandler()
+
+	const path = "/v1/dashboards/prod-architecture"
+	const validDocument = `{
+		"version": 1,
+		"dashboard": "prod-architecture",
+		"title": "Production architecture",
+		"project": "orders-api",
+		"queries": {
+			"api_cpu": {"metric": "service.cpu.utilization", "agg": "avg"},
+			"db_pool_util": {"metric": "db.pool.utilization", "agg": "avg"},
+			"api_db_rps": {"metric": "db.queries.total", "agg": "rate"}
+		},
+		"sections": [{
+			"id": "deployment",
+			"title": "Production deployment",
+			"rows": [{
+				"height": "tall",
+				"widgets": [{
+					"type": "diagram",
+					"title": "Orders deployment",
+					"mermaid": "architecture-beta\n  group prod(cloud)[Production]\n  service api(server)[API] in prod\n  service db(database)[Orders] in prod\n  api:R -- L:db\n",
+					"bindings": [
+						{"target": "api", "label": "CPU", "query": "api_cpu", "unit": "%", "warn_above": 70},
+						{"target": "db", "label": "Pool", "query": "db_pool_util", "unit": "%", "warn_above": 75},
+						{"target": "api:R--L:db", "label": "QPS", "query": "api_db_rps", "unit": "req/s"},
+						{"target": "prod", "label": "CPU", "query": "api_cpu", "unit": "%"}
+					]
+				}]
+			}]
+		}]
+	}`
+
+	put := func(suffix string, revision *int64, doc string) (int, string) {
+		t.Helper()
+		rec := doDashboardHTTP(t, handler, http.MethodPut, path+suffix, cfg.Server.AdminToken, "", makeDashboardEnvelope(t, revision, doc))
+		return rec.Code, rec.Body.String()
+	}
+
+	for _, suffix := range []string{"?dry_run=true", ""} {
+		code, body := put(suffix, nil, validDocument)
+		require.Equal(t, http.StatusOK, code, body)
+	}
+
+	const junctionBindingDocument = `{
+		"version": 1,
+		"dashboard": "prod-architecture",
+		"title": "Production architecture",
+		"project": "orders-api",
+		"queries": {
+			"api_cpu": {"metric": "service.cpu.utilization", "agg": "avg"}
+		},
+		"sections": [{
+			"id": "deployment",
+			"title": "Production deployment",
+			"rows": [{
+				"height": "tall",
+				"widgets": [{
+					"type": "diagram",
+					"title": "Orders deployment",
+					"mermaid": "architecture-beta\n  service api(server)[API]\n  junction split\n  api:R -- L:split\n",
+					"bindings": [{"target": "split", "query": "api_cpu"}]
+				}]
+			}]
+		}]
+	}`
+	code, body := put("", new(int64(1)), junctionBindingDocument)
+	require.Equal(t, http.StatusUnprocessableEntity, code, body)
+	assert.Contains(t, body, "bindings[0].target")
+	assert.Contains(t, body, "junction")
+
+	rec := doDashboardHTTP(t, handler, http.MethodGet, path, cfg.Server.QueryToken, "", nil)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	var record dashboardRecord
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &record))
+	assert.Equal(t, int64(1), record.Revision)
+	assert.Equal(t, dashboard.WidgetType("diagram"), record.Document.Sections[0].Rows[0].Widgets[0].Type)
+	assert.Contains(t, rec.Body.String(), `"target":"api:R--L:db"`)
+}

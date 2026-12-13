@@ -11,7 +11,7 @@ extension DashboardWidgetInspectorView {
         widget: DashboardWidgetDraft,
         binding: DashboardDiagramBindingDraft,
         index: Int,
-        targetInventory: DashboardMermaidTargetInventory
+        resolvedTargets: DashboardDiagramInspectorTargets
     ) -> some View {
         let isFormulaMode = binding.formula != nil
         return VStack(alignment: .leading, spacing: ObserveSpacing.xs) {
@@ -20,7 +20,7 @@ extension DashboardWidgetInspectorView {
                 widget: widget,
                 binding: binding,
                 index: index,
-                targetInventory: targetInventory
+                resolvedTargets: resolvedTargets
             )
             sourceModeAndValueEditor(
                 widget: widget,
@@ -83,9 +83,9 @@ extension DashboardWidgetInspectorView {
         widget: DashboardWidgetDraft,
         binding: DashboardDiagramBindingDraft,
         index: Int,
-        targetInventory: DashboardMermaidTargetInventory
+        resolvedTargets: DashboardDiagramInspectorTargets
     ) -> some View {
-        let availableTargets = targetInventory.bindable
+        let availableTargets = resolvedTargets.bindable
         let selection = Binding(
             get: { binding.target },
             set: { newTarget in
@@ -99,10 +99,10 @@ extension DashboardWidgetInspectorView {
         } else {
             Picker("Target", selection: selection) {
                 if !availableTargets.contains(where: { $0.id == binding.target }) {
-                    Text(fallbackTargetLabel(for: binding.target, in: targetInventory)).tag(binding.target)
+                    Text(fallbackTargetLabel(for: binding.target, in: resolvedTargets)).tag(binding.target)
                 }
-                ForEach(availableTargets, id: \.id) { target in
-                    Text("\(target.id) (\(target.kind.rawValue))").tag(target.id)
+                ForEach(availableTargets) { target in
+                    Text(target.pickerLabel).tag(target.id)
                 }
             }
             .pickerStyle(.menu)
@@ -111,12 +111,12 @@ extension DashboardWidgetInspectorView {
 
     private func fallbackTargetLabel(
         for target: String,
-        in targetInventory: DashboardMermaidTargetInventory
+        in resolvedTargets: DashboardDiagramInspectorTargets
     ) -> String {
         if target.isEmpty {
             return "Select target"
         }
-        if targetInventory.isAmbiguous(target) != nil {
+        if resolvedTargets.ambiguousSelectors.contains(target) {
             return "\(target) (ambiguous)"
         }
         return "\(target) (missing)"

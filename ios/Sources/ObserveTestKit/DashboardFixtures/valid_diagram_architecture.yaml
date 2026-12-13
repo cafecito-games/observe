@@ -1,0 +1,73 @@
+version: 1
+dashboard: prod-architecture
+title: Production architecture
+project: orders-api
+range: 1h
+
+variables:
+  - name: env
+    values: [prod, staging]
+    default: prod
+
+queries:
+  api_cpu:
+    metric: service.cpu.utilization
+    agg: avg
+    where: {env: $env, service: api}
+  db_pool_util:
+    metric: db.pool.utilization
+    agg: avg
+    where: {env: $env, service: orders-db}
+  api_db_rps:
+    metric: db.queries.total
+    agg: rate
+    where: {env: $env, service: api}
+  prod_errors:
+    metric: http.requests.errors
+    agg: sum
+    where: {env: $env}
+  prod_total:
+    metric: http.requests.total
+    agg: sum
+    where: {env: $env}
+
+formulas:
+  prod_error_rate: prod_errors / prod_total * 100
+
+sections:
+  - id: deployment
+    title: Production deployment
+    rows:
+      - height: tall
+        widgets:
+          - type: diagram
+            title: Orders deployment topology
+            mermaid: |
+              architecture-beta
+                group prod(cloud)[Production]
+                service api(server)[API] in prod
+                service db(database)[Orders] in prod
+                api:R -- L:db
+            bindings:
+              - target: api
+                label: CPU
+                query: api_cpu
+                unit: "%"
+                warn_above: 70
+                critical_above: 90
+              - target: db
+                label: Pool
+                query: db_pool_util
+                unit: "%"
+                warn_above: 75
+                critical_above: 90
+              - target: api:R--L:db
+                label: QPS
+                query: api_db_rps
+                unit: req/s
+              - target: prod
+                label: Err
+                formula: prod_error_rate
+                unit: "%"
+                warn_above: 1
+                critical_above: 5

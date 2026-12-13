@@ -12,28 +12,19 @@ extension DashboardWidgetInspectorView {
         widget: DashboardWidgetDraft,
         allDiagnostics: [DashboardInspectorDiagnostic]
     ) -> some View {
-        let targetInventory = resolveDiagramTargetInventory(for: widget.mermaid)
+        let resolvedTargets = DashboardDiagramInspectorTargets.resolve(for: widget.mermaid)
         DashboardInspectorSectionCard(title: "Mermaid Diagram") {
             mermaidSourceEditor(widget: widget, allDiagnostics: allDiagnostics)
+            if !resolvedTargets.ambiguousSelectors.isEmpty {
+                ambiguousSelectorsAdvisory(selectors: resolvedTargets.ambiguousSelectors)
+            }
             diagramBindingsEditor(
                 widget: widget,
-                targetInventory: targetInventory,
+                resolvedTargets: resolvedTargets,
                 allDiagnostics: allDiagnostics
             )
         }
     }
-
-    private func resolveDiagramTargetInventory(for rawSource: String?) -> DashboardMermaidTargetInventory {
-        guard let source = rawSource,
-            !source.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-            let parsed = try? DashboardMermaidParser.parse(source),
-            DashboardDiagramSyntaxSupport.isEnabled(parsed.syntax)
-        else {
-            return DashboardMermaidTargetInventory()
-        }
-        return parsed.targets
-    }
-
     @ViewBuilder
     private func mermaidSourceEditor(
         widget: DashboardWidgetDraft,
@@ -41,58 +32,98 @@ extension DashboardWidgetInspectorView {
     ) -> some View {
         DashboardInspectorFieldRow(
             label: "Mermaid Source",
-            hint: "Use flowchart LR/TD or stateDiagram-v2 syntax. Name flowchart edges with id@--> "
-                + "or give parallel state transitions distinct labels to bind metrics stably.",
+            hint: "Use flowchart LR/TD, architecture-beta, or stateDiagram-v2 syntax. "
+                + "Bind nodes, services, groups, states, or unique edges and transitions.",
             isHighlighted: isFocused(.mermaid),
             diagnostics: diagnostics(for: .mermaid, in: allDiagnostics)
         ) {
-            TextEditor(
-                text: Binding(
-                    get: { widget.mermaid ?? "" },
-                    set: { newSource in mutateWidget { $0.setMermaid(newSource) } }
+            VStack(alignment: .leading, spacing: ObserveSpacing.xs) {
+                HStack {
+                    Spacer()
+                    Menu {
+                        ForEach(DashboardDiagramStarterTemplate.allCases) { template in
+                            Button(template.title) {
+                                mutateWidget { $0.setMermaid(template.mermaidSource) }
+                            }
+                        }
+                    } label: {
+                        Label("Insert Template", systemImage: "doc.text")
+                            .font(ObserveTypography.captionSemibold)
+                    }
+                    .accessibilityLabel("Insert Mermaid diagram template")
+                }
+
+                TextEditor(
+                    text: Binding(
+                        get: { widget.mermaid ?? "" },
+                        set: { newSource in mutateWidget { $0.setMermaid(newSource) } }
+                    )
                 )
-            )
-            .font(ObserveTypography.code)
-            .autocorrectionDisabled()
-            .textInputAutocapitalization(.never)
-            .frame(minHeight: 130)
-            .padding(ObserveSpacing.xs)
-            .background(
-                ObserveColors.surfaceControl,
-                in: RoundedRectangle(cornerRadius: ObserveRadius.sm)
-            )
-            .accessibilityLabel("Mermaid diagram source")
+                .font(ObserveTypography.code)
+                .autocorrectionDisabled()
+                .textInputAutocapitalization(.never)
+                .frame(minHeight: 130)
+                .padding(ObserveSpacing.xs)
+                .background(
+                    ObserveColors.surfaceControl,
+                    in: RoundedRectangle(cornerRadius: ObserveRadius.sm)
+                )
+                .accessibilityLabel("Mermaid diagram source")
+            }
         }
+    }
+
+    private func ambiguousSelectorsAdvisory(selectors: [String]) -> some View {
+        HStack(alignment: .top, spacing: ObserveSpacing.xs) {
+            Image(systemName: "info.circle.fill")
+                .foregroundStyle(ObserveColors.severityWarning)
+                .font(ObserveTypography.caption)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Duplicate selectors cannot be bound")
+                    .font(ObserveTypography.captionSemibold)
+                    .foregroundStyle(ObserveColors.textPrimary)
+                Text(
+                    "Ambiguous selectors (\(selectors.joined(separator: ", "))) still render statically "
+                        + "but are excluded from target bindings."
+                )
+                .font(ObserveTypography.caption)
+                .foregroundStyle(ObserveColors.textSecondary)
+            }
+        }
+        .padding(ObserveSpacing.xs)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(ObserveColors.severityWarningSurface, in: RoundedRectangle(cornerRadius: ObserveRadius.sm))
+        .overlay(
+            RoundedRectangle(cornerRadius: ObserveRadius.sm)
+                .stroke(ObserveColors.severityWarningBorder, lineWidth: 1)
+        )
     }
 
     @ViewBuilder
     private func diagramBindingsEditor(
         widget: DashboardWidgetDraft,
-        targetInventory: DashboardMermaidTargetInventory,
+        resolvedTargets: DashboardDiagramInspectorTargets,
         allDiagnostics: [DashboardInspectorDiagnostic]
     ) -> some View {
         DashboardInspectorFieldRow(
             label: "Live Bindings",
-            hint: "Attach declared queries or formulas to diagram nodes, states, edges, or unique transitions.",
+            hint: "Attach declared queries or formulas to diagram nodes, states, services, groups, "
+                + "or unique edges and transitions.",
             isHighlighted: isFocused(.bindings),
             diagnostics: diagnostics(for: .bindings, in: allDiagnostics)
         ) {
             VStack(alignment: .leading, spacing: ObserveSpacing.sm) {
-                if !targetInventory.ambiguous.isEmpty {
-                    ambiguousTargetsAdvisory(targetInventory.ambiguous)
-                }
-
                 ForEach(Array(widget.bindings.enumerated()), id: \.element.id) { index, binding in
                     diagramBindingRow(
                         widget: widget,
                         binding: binding,
                         index: index,
-                        targetInventory: targetInventory
+                        resolvedTargets: resolvedTargets
                     )
                 }
 
                 Button {
-                    addDiagramBinding(to: widget, availableTargets: targetInventory.bindable)
+                    addDiagramBinding(to: widget, availableTargets: resolvedTargets.bindable)
                 } label: {
                     Label("Add Binding", systemImage: "plus.circle")
                         .font(ObserveTypography.bodySemibold)
@@ -104,31 +135,9 @@ extension DashboardWidgetInspectorView {
         }
     }
 
-    private func ambiguousTargetsAdvisory(
-        _ ambiguousTargets: [DashboardMermaidAmbiguousTarget]
-    ) -> some View {
-        let selectors = ambiguousTargets.map(\.id).joined(separator: ", ")
-        return HStack(alignment: .top, spacing: ObserveSpacing.xs) {
-            Image(systemName: "info.circle.fill")
-                .foregroundStyle(ObserveColors.severityWarning)
-            Text(
-                "Duplicate selectors are unavailable for binding: \(selectors). "
-                    + "Give each parallel transition a distinct label to bind it."
-            )
-            .font(ObserveTypography.caption)
-            .foregroundStyle(ObserveColors.textSecondary)
-        }
-        .padding(ObserveSpacing.xs)
-        .background(ObserveColors.severityWarningSurface, in: RoundedRectangle(cornerRadius: ObserveRadius.sm))
-        .overlay(
-            RoundedRectangle(cornerRadius: ObserveRadius.sm)
-                .stroke(ObserveColors.severityWarningBorder, lineWidth: 1)
-        )
-    }
-
     internal func addDiagramBinding(
         to widget: DashboardWidgetDraft,
-        availableTargets: [DashboardMermaidTarget]
+        availableTargets: [DashboardDiagramInspectorTargetOption]
     ) {
         var updated = widget.bindings
         let defaultTarget = availableTargets.first?.id ?? ""

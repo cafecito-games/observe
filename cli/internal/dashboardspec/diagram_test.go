@@ -6,6 +6,7 @@ package dashboardspec
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -18,7 +19,12 @@ func TestDiagramFlowchartYAML(t *testing.T) {
 	}
 
 	testdataDir := filepath.Join("..", "..", "..", "sdk", "go", "dashboard", "testdata")
-	for _, baseName := range []string{"valid_diagram_static", "valid_diagram_flowchart"} {
+	for _, baseName := range []string{
+		"valid_diagram_static",
+		"valid_diagram_flowchart",
+		"valid_diagram_architecture_static",
+		"valid_diagram_architecture",
+	} {
 		t.Run(baseName, func(t *testing.T) {
 			yamlPath := filepath.Join(testdataDir, baseName+".yaml")
 			goldenPath := filepath.Join(testdataDir, baseName+".golden.json")
@@ -125,6 +131,122 @@ sections:
 			require.Error(t, err)
 		}
 	})
+
+	t.Run("rejects invalid architecture targets and external icon URL", func(t *testing.T) {
+		const ambiguousYAML = `version: 1
+dashboard: ambig-arch
+title: Ambiguous Architecture
+queries:
+  api_db_rps:
+    metric: db.queries.total
+sections:
+  - id: deployment
+    title: Deployment
+    rows:
+      - height: tall
+        widgets:
+          - type: diagram
+            mermaid: |
+              architecture-beta
+                service api(server)[API]
+                service db(database)[Orders]
+                api:R -- L:db
+                api:R --> L:db
+            bindings:
+              - target: api:R--L:db
+                query: api_db_rps
+`
+		_, err := ParseYAML("ambig.yaml", []byte(ambiguousYAML))
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "bindings[0].target")
+		assert.Contains(t, err.Error(), "ambiguous")
+
+		const junctionYAML = `version: 1
+dashboard: junction-arch
+title: Junction Architecture
+queries:
+  api_cpu:
+    metric: service.cpu.utilization
+sections:
+  - id: deployment
+    title: Deployment
+    rows:
+      - height: tall
+        widgets:
+          - type: diagram
+            mermaid: |
+              architecture-beta
+                service api(server)[API]
+                junction split
+                api:R -- L:split
+            bindings:
+              - target: split
+                query: api_cpu
+`
+		_, err = ParseYAML("junction.yaml", []byte(junctionYAML))
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "bindings[0].target")
+		assert.Contains(t, err.Error(), "junction")
+
+		const externalIconYAML = `version: 1
+dashboard: icon-arch
+title: External Icon Architecture
+sections:
+  - id: deployment
+    title: Deployment
+    rows:
+      - height: tall
+        widgets:
+          - type: diagram
+            mermaid: |
+              architecture-beta
+                service api(https://example.com/icon.svg)[API]
+`
+		_, err = ParseYAML("icon.yaml", []byte(externalIconYAML))
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "mermaid")
+	})
+
+	t.Run("validates architecture YAML examples in docs/dashboards.md", func(t *testing.T) {
+		docsPath := filepath.Join("..", "..", "..", "docs", "dashboards.md")
+		content, err := os.ReadFile(docsPath)
+		require.NoError(t, err)
+
+		blocks := extractYAMLBlocksContaining(string(content), "architecture-beta")
+		require.GreaterOrEqual(t, len(blocks), 2, "expected static and bound architecture YAML examples in docs/dashboards.md")
+		for blockIndex, block := range blocks {
+			board, parseErr := ParseYAML("docs/dashboards.md", []byte(block))
+			require.NoError(t, parseErr, "doc example %d failed validation", blockIndex)
+			assert.Empty(t, board.Lint(), "doc example %d produced lint warnings", blockIndex)
+		}
+	})
+}
+
+func extractYAMLBlocksContaining(markdown, needle string) []string {
+	var results []string
+	lines := strings.Split(markdown, "\n")
+	inYAML := false
+	var current []string
+	for _, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		if !inYAML {
+			if trimmed == "```yaml" {
+				inYAML = true
+				current = current[:0]
+			}
+			continue
+		}
+		if trimmed == "```" {
+			inYAML = false
+			block := strings.Join(current, "\n") + "\n"
+			if strings.Contains(block, needle) {
+				results = append(results, block)
+			}
+			continue
+		}
+		current = append(current, line)
+	}
+	return results
 }
 
 func TestDiagramStateYAML(t *testing.T) {

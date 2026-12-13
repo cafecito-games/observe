@@ -115,3 +115,49 @@ func TestStateDiagramPublicationPreservesPriorRevisionOnFailure(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, int64(1), stored.Revision)
 }
+
+func TestDiagramArchitecturePublicationPreservesPriorRevisionOnFailure(t *testing.T) {
+	if os.Getenv("GOWORK") == "off" {
+		t.Skip("requires workspace dashboard SDK")
+	}
+
+	store := NewStore(newTestMetaDB(t))
+	goldenPath := filepath.Join("..", "..", "..", "sdk", "go", "dashboard", "testdata", "valid_diagram_architecture.golden.json")
+	validDoc, err := os.ReadFile(goldenPath)
+	require.NoError(t, err)
+
+	storedResult, err := store.PutRaw(t.Context(), "prod-architecture", validDoc, PutOptions{
+		UpdatedBy: "admin",
+	})
+	require.NoError(t, err)
+	assert.Equal(t, int64(1), storedResult.Revision)
+
+	const ambiguousDoc = `{
+		"version": 1,
+		"dashboard": "prod-architecture",
+		"title": "Production architecture",
+		"queries": {"api_db_rps": {"metric": "db.queries.total", "agg": "rate"}},
+		"sections": [{
+			"id": "deployment",
+			"title": "Production deployment",
+			"rows": [{
+				"height": "tall",
+				"widgets": [{
+					"type": "diagram",
+					"mermaid": "architecture-beta\n  service api(server)[API]\n  service db(database)[Orders]\n  api:R -- L:db\n  api:R --> L:db\n",
+					"bindings": [{"target": "api:R--L:db", "query": "api_db_rps"}]
+				}]
+			}]
+		}]
+	}`
+	_, err = store.PutRaw(t.Context(), "prod-architecture", []byte(ambiguousDoc), PutOptions{
+		ExpectedRevision: int64Ptr(1),
+		UpdatedBy:        "admin",
+	})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "ambiguous")
+
+	stored, err := store.Get(t.Context(), "prod-architecture")
+	require.NoError(t, err)
+	assert.Equal(t, int64(1), stored.Revision)
+}
