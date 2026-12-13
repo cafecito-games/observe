@@ -561,7 +561,7 @@ than ignored.
 | `log_stream` | `queryLogs` (SSE live tail) | *(none beyond `type`)* | Live tail; **at most 2 per dashboard** |
 | `transactions` | `queryTransactions` | *(none beyond `type`)* | Slowest transactions with p99, throughput, error rate |
 | `service_graph` | `queryServiceGraph` | `project` (may be inherited) | Directed calls from retained trace spans |
-| `diagram` | none (static) or `queryMetrics`/`queryLogs`/`POST /v1/metrics/batch` per binding | `mermaid` | Local Mermaid flowchart with optional live metric/formula `bindings` |
+| `diagram` | none (static) or `queryMetrics`/`queryLogs`/`POST /v1/metrics/batch` per binding | `mermaid` | Local Mermaid flowchart or `architecture-beta` diagram with optional live metric/formula `bindings` |
 | `note` | none (static) | `markdown` | Static Markdown runbook/explanation tile |
 
 ### Per-widget reference
@@ -937,17 +937,33 @@ accept `project` and `range` (inheriting the board's `project` and `range` when 
       `pie_style`, `show_total`, `pie_labels`, `state_map`, `heatmap_mode`, `freshness`,
       `status_sort`, `tile_values`, `markdown`, `ruleset`, `states`, `levels`, `q`, `status`,
       `level`, `order_by`, `service`, `op`, `name`, `min_ms`, `release`, `env`, `limit`.
-    - **Supported syntax:** `flowchart` / `graph` (`LR`, `RL`, `TD`, `TB`, `BT`), nodes with all
-      standard Mermaid shapes, subgraphs, and explicit edge IDs (`orders@-->`) for binding edges.
-      Other syntaxes (`architecture-beta`, `sequenceDiagram`, `stateDiagram-v2`) are rejected until
-      their dedicated renderers ship.
+    - **Supported syntax:**
+      - `flowchart` / `graph` (`LR`, `RL`, `TD`, `TB`, `BT`), nodes with all standard Mermaid shapes,
+        subgraphs, and explicit edge IDs (`orders@-->`) for binding edges.
+      - `architecture-beta` / `architecture`, including `group` containers (with nested
+        `in <parent>`), `service` nodes, structural `junction`s, `L`/`R`/`T`/`B` directional port
+        edges with optional `<`/`>` arrowheads, `{group}` border attachments, `align row|column`,
+        `title`, and `accTitle`/`accDescr`.
+      - `stateDiagram-v2` / `stateDiagram`, including plain and composite states, concurrency
+        regions, `[*]` start/end markers, `fork`/`join`/`choice` pseudostates, labeled and
+        unlabeled `-->` transitions, `direction`, and notes.
+      - Other syntaxes (`sequenceDiagram`) are rejected until their dedicated renderers ship.
     - **Security & bounds:** Diagrams are treated as untrusted input and rendered locally with zero
       network requests and no `WKWebView`. HTML tags, scripts, `click` interactions/callbacks,
-      external URLs, `%%{...}%%` directives, and YAML frontmatter are rejected fail-closed. Metric
-      values are rendered as overlays and are never injected into Mermaid source.
+      external URLs (including external icon URLs or path traversal), `%%{...}%%` directives, and
+      YAML frontmatter are rejected fail-closed. Metric values are rendered as overlays and are
+      never injected into Mermaid source.
     - **Binding fields (`bindings[]`):**
-      - `target` *(required)* — stable syntax-specific target ID from the Mermaid source (flowchart
-        node ID or explicit edge ID such as `orders` from `orders@-->`).
+      - `target` *(required)* — stable syntax-specific target ID from the Mermaid source:
+        - Flowchart: node ID or explicit edge ID (`orders` from `orders@-->`).
+        - Architecture: service ID (`api`, `db`), group ID (`prod`, opt-in explicit group health),
+          or unique ordered directional connection selector (`<lhsID>:<lhsSide>--<rhsSide>:<rhsID>`,
+          e.g. `api:R--L:db`). Structural `junction` IDs and duplicate parallel connection
+          selectors cannot be bound.
+        - State diagram: plain or composite state ID (`Matchmaking`), or unique transition selector
+          (`<from>-><to>:<trimmedLabel>` when labeled, `<from>-><to>` when unlabeled). Structural
+          elements (`[*]`, `fork`/`join`/`choice`, regions, notes) and duplicate parallel
+          transitions cannot be bound.
       - `label` *(optional)* — short display label when multiple bindings attach to one target.
       - `query` or `formula` *(exactly one required)* — declared query name or named/inline formula.
       - `agg` *(optional)* — aggregation override (`avg`, `sum`, `min`, `max`, `last`, `count`,
@@ -1202,6 +1218,133 @@ scope, deduplicates identical queries per refresh, and evaluates severity thresh
 Unbound targets remain neutral and structural, while missing, stale, ambiguous (multi-series), and
 partial states are surfaced explicitly without shifting diagram layout on refresh.
 
+#### Architecture diagrams (`architecture-beta`)
+
+Use `architecture-beta` (or `architecture`) inside a `type: diagram` widget to document deployment
+topologies with nested groups, services, junctions, directional port edges, and alignments.
+
+- **Supported syntax subset:** `group id(icon)[Label]` (with optional `in <parent>` nesting up to 8
+  levels), `service id(icon)[Label]` or custom text icon `service id "GW"[Label]`, structural
+  `junction id`, directional port connections (`L`, `R`, `T`, `B`) with optional `<`/`>` arrowheads,
+  edge labels (`-[label]-` / `--[label]--`), `{group}` border attachments (`api{group}:R -- L:db`),
+  `align row|column`, `title`, and `accTitle`/`accDescr`.
+- **Built-in local icons (zero network):** The seven Mermaid built-in icons (`cloud`, `database`,
+  `disk`, `internet`, `server`, `unknown`, `blank`), curated local pack IDs (e.g. `logos:*`,
+  `aws:*`, `mdi:*`, falling back locally to a neutral cube symbol), and quoted custom text icons
+  render entirely locally with Apple SF Symbols and local typography. External icon URLs
+  (`https://...`) and filesystem paths (`../...`) are rejected fail-closed and never fetched over
+  the network.
+- **Bindable targets & explicit group health:**
+  - **Service IDs** (`api`, `db`) attach live readings and severity styling to service cards.
+  - **Group IDs** (`prod`) attach explicit, opt-in group health to the group header and container
+    border. Unbound groups always remain neutral structural containers—even when a child service
+    inside them is warning or critical (no implicit roll-up).
+  - **Connection selectors** use the exact canonical ordered form
+    `<lhsID>:<lhsSide>--<rhsSide>:<rhsID>` with whitespace stripped and uppercase ports (e.g.
+    `api:R--L:db` for `api:R -- L:db`). Reversed (`db:L--R:api`), whitespace-padded, or
+    lowercase-port selectors fail closed. If two edges share the exact same selector, the static
+    diagram remains valid, but binding to that ambiguous selector fails closed.
+  - **Junctions** are structural layout nodes only and cannot be bound.
+  - Renaming display labels (such as `Orders` to `Orders DB`) preserves all bindings without editing
+    `bindings:`.
+
+Static architecture diagram (zero telemetry requests):
+
+```yaml
+version: 1
+dashboard: static-architecture
+title: Production deployment
+sections:
+  - id: topology
+    title: Topology
+    rows:
+      - height: medium
+        widgets:
+          - type: diagram
+            title: Deployment topology
+            mermaid: |
+              architecture-beta
+                group prod(cloud)[Production]
+                service api(server)[API] in prod
+                service db(database)[Orders] in prod
+                api:R -- L:db
+```
+
+Metric- and formula-bound architecture diagram (CPU on `api`, pool utilization on `db`, throughput
+on `api:R--L:db`, and explicit group health on `prod`):
+
+```yaml
+version: 1
+dashboard: prod-architecture
+title: Production architecture
+project: orders-api
+range: 1h
+variables:
+  - name: env
+    values: [prod, staging]
+    default: prod
+queries:
+  api_cpu:
+    metric: service.cpu.utilization
+    agg: avg
+    where: {env: $env, service: api}
+  db_pool_util:
+    metric: db.pool.utilization
+    agg: avg
+    where: {env: $env, service: orders-db}
+  api_db_rps:
+    metric: db.queries.total
+    agg: rate
+    where: {env: $env, service: api}
+  prod_errors:
+    metric: http.requests.errors
+    agg: sum
+    where: {env: $env}
+  prod_total:
+    metric: http.requests.total
+    agg: sum
+    where: {env: $env}
+formulas:
+  prod_error_rate: prod_errors / prod_total * 100
+sections:
+  - id: deployment
+    title: Production deployment
+    rows:
+      - height: tall
+        widgets:
+          - type: diagram
+            title: Orders deployment topology
+            mermaid: |
+              architecture-beta
+                group prod(cloud)[Production]
+                service api(server)[API] in prod
+                service db(database)[Orders] in prod
+                api:R -- L:db
+            bindings:
+              - target: api
+                label: CPU
+                query: api_cpu
+                unit: "%"
+                warn_above: 70
+                critical_above: 90
+              - target: db
+                label: Pool
+                query: db_pool_util
+                unit: "%"
+                warn_above: 75
+                critical_above: 90
+              - target: api:R--L:db
+                label: QPS
+                query: api_db_rps
+                unit: req/s
+              - target: prod
+                label: Err
+                formula: prod_error_rate
+                unit: "%"
+                warn_above: 1
+                critical_above: 5
+```
+
 #### State diagrams (`stateDiagram-v2` / `stateDiagram`)
 
 Both `stateDiagram-v2` (recommended) and `stateDiagram` headers are supported in `type: diagram`
@@ -1300,7 +1443,6 @@ sections:
   - **Aggregate telemetry semantics:** Observe never infers a single "active" state from aggregate
     counts; every bound state and transition renders its own reading and threshold severity
     independently, and `0` is displayed as a valid reading rather than `"No data"`.
-
 ---
 
 ## Validation constraints to know up front

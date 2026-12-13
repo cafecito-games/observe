@@ -247,14 +247,16 @@ struct DashboardDiagramLayoutAndNavigationTests {
         )
     }
 
-    @Test("Syntax renderer registry registers flowchart and state and supports plugging in additional syntaxes")
+    @Test(
+        "Syntax renderer registry registers flowchart, architecture, and state and supports plugging in more syntaxes"
+    )
     func syntaxRendererRegistrySupportsExtensibility() {
         var registry = DashboardDiagramSyntaxRendererRegistry.default
-        #expect(registry.registeredSyntaxes == [.flowchart, .state])
+        #expect(registry.registeredSyntaxes == [.flowchart, .architecture, .state])
         #expect(DashboardWidgetRendererRegistry.allWidgets().hasRenderer(for: .diagram))
 
-        struct StubArchitectureRenderer: DashboardDiagramSyntaxRenderer {
-            var supportedSyntax: DashboardMermaidSyntax { .architecture }
+        struct StubSequenceRenderer: DashboardDiagramSyntaxRenderer {
+            var supportedSyntax: DashboardMermaidSyntax { .sequence }
             func makeDiagramBody(
                 document: DashboardMermaidDocument,
                 overlay: DashboardDiagramOverlayModel,
@@ -264,7 +266,7 @@ struct DashboardDiagramLayoutAndNavigationTests {
                 AnyView(EmptyView())
             }
         }
-        registry.register(StubArchitectureRenderer())
-        #expect(registry.registeredSyntaxes.contains(.architecture))
+        registry.register(StubSequenceRenderer())
+        #expect(registry.registeredSyntaxes.contains(.sequence))
     }
 }

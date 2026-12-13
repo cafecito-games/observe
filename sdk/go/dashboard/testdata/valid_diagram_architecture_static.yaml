@@ -1,0 +1,17 @@
+version: 1
+dashboard: static-architecture
+title: Production deployment
+sections:
+  - id: topology
+    title: Topology
+    rows:
+      - height: medium
+        widgets:
+          - type: diagram
+            title: Deployment topology
+            mermaid: |
+              architecture-beta
+                group prod(cloud)[Production]
+                service api(server)[API] in prod
+                service db(database)[Orders] in prod
+                api:R -- L:db

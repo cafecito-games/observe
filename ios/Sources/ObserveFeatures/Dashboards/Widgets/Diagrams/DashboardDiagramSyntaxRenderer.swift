@@ -51,6 +51,7 @@ public struct DashboardDiagramSyntaxRendererRegistry {
     public static let `default` = DashboardDiagramSyntaxRendererRegistry(
         renderers: [
             FlowchartDiagramSyntaxRenderer(),
+            ArchitectureDiagramSyntaxRenderer(),
             StateDiagramSyntaxRenderer(),
         ]
     )
@@ -81,6 +82,41 @@ public struct FlowchartDiagramSyntaxRenderer: DashboardDiagramSyntaxRenderer {
         return AnyView(
             DashboardDiagramViewportView(contentSize: layout.canvasSize, isInteractive: isInteractive) {
                 FlowchartDiagramCanvasView(
+                    layout: layout,
+                    overlay: overlay,
+                    isInteractive: isInteractive,
+                    onSelectTarget: onSelectTarget
+                )
+            }
+        )
+    }
+}
+
+/// Concrete Mermaid `architecture-beta` / `architecture` syntax renderer combining
+/// ``ArchitectureLayoutEngine``, ``ArchitectureDiagramCanvasView``, and ``DashboardDiagramViewportView``.
+@MainActor
+public struct ArchitectureDiagramSyntaxRenderer: DashboardDiagramSyntaxRenderer {
+    public var supportedSyntax: DashboardMermaidSyntax { .architecture }
+
+    public init() {}
+
+    public func makeDiagramBody(
+        document: DashboardMermaidDocument,
+        overlay: DashboardDiagramOverlayModel,
+        isInteractive: Bool,
+        onSelectTarget: (@MainActor (DashboardDiagramTargetOverlay) -> Void)?
+    ) -> AnyView {
+        guard let architecture = document.architecture else {
+            return AnyView(
+                Text("Architecture diagram model is unavailable.")
+                    .font(ObserveTypography.bodySecondary)
+                    .foregroundStyle(ObserveColors.textSecondary)
+            )
+        }
+        let layout = ArchitectureLayoutEngine.layout(architecture)
+        return AnyView(
+            DashboardDiagramViewportView(contentSize: layout.canvasSize, isInteractive: isInteractive) {
+                ArchitectureDiagramCanvasView(
                     layout: layout,
                     overlay: overlay,
                     isInteractive: isInteractive,

@@ -138,28 +138,7 @@ extension DashboardWidgetDescriptorMatrix {
             return
         }
         if let doc = context.parsedDocument, context.syntaxEnabled {
-            if let ambiguous = doc.targets.isAmbiguous(binding.target) {
-                let message =
-                    doc.syntax == .state
-                    ? "Target '\(binding.target)' matches \(ambiguous.spans.count) ambiguous transitions; "
-                        + "give each parallel transition a distinct label."
-                    : "Binding target '\(binding.target)' is ambiguous in diagram."
-                diagnostics.append(
-                    DashboardInspectorDiagnostic(field: "\(prefix).target", message: message)
-                )
-            } else if doc.targets.lookup(binding.target) == nil {
-                let message: String
-                if doc.syntax == .state {
-                    if DashboardDiagramSyntaxSupport.isStructuralStateDiagramTarget(binding.target, in: doc.state) {
-                        message =
-                            "Target '\(binding.target)' is a structural state diagram element and cannot be bound."
-                    } else {
-                        message =
-                            "Target '\(binding.target)' does not match any bindable state or transition in diagram."
-                    }
-                } else {
-                    message = "Binding target '\(binding.target)' does not match any bindable element in diagram."
-                }
+            if let message = parsedDiagramTargetDiagnostic(for: binding.target, in: doc) {
                 diagnostics.append(
                     DashboardInspectorDiagnostic(field: "\(prefix).target", message: message)
                 )
@@ -176,6 +155,33 @@ extension DashboardWidgetDescriptorMatrix {
                 )
             )
         }
+    }
+
+    private static func parsedDiagramTargetDiagnostic(
+        for target: String,
+        in doc: DashboardMermaidDocument
+    ) -> String? {
+        if let ambiguous = doc.targets.isAmbiguous(target) {
+            if doc.syntax == .state {
+                return "Target '\(target)' matches \(ambiguous.spans.count) ambiguous transitions; "
+                    + "give each parallel transition a distinct label."
+            }
+            if ambiguous.kind == .connection {
+                return "Binding target '\(target)' matches multiple connections and is ambiguous."
+            }
+            return "Binding target '\(target)' is ambiguous in diagram."
+        }
+        if doc.architecture?.junctions.contains(where: { $0.id == target }) == true {
+            return "Binding target '\(target)' is a junction, which is structural only and cannot be bound."
+        }
+        guard doc.targets.lookup(target) == nil else { return nil }
+        if doc.syntax == .state {
+            if DashboardDiagramSyntaxSupport.isStructuralStateDiagramTarget(target, in: doc.state) {
+                return "Target '\(target)' is a structural state diagram element and cannot be bound."
+            }
+            return "Target '\(target)' does not match any bindable state or transition in diagram."
+        }
+        return "Binding target '\(target)' does not match any bindable element in diagram."
     }
 
     private static func validateBindingDataSource(

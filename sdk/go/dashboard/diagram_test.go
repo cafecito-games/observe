@@ -266,11 +266,6 @@ func TestDiagramWidgetInvalidCases(t *testing.T) {
 			want   string
 		}{
 			{
-				name:   "architecture",
-				source: "architecture-beta\n  service api(server)[API]\n",
-				want:   "architecture",
-			},
-			{
 				name:   "sequence",
 				source: "sequenceDiagram\n  participant A\n  A->>B: ping\n",
 				want:   "sequence",

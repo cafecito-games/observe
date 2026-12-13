@@ -16,8 +16,9 @@ import (
 // publication in diagram widgets. Additional syntaxes are added here as
 // their renderers ship.
 var enabledDiagramSyntaxes = map[mermaid.Syntax]bool{
-	mermaid.SyntaxFlowchart: true,
-	mermaid.SyntaxState:     true,
+	mermaid.SyntaxFlowchart:    true,
+	mermaid.SyntaxArchitecture: true,
+	mermaid.SyntaxState:        true,
 }
 
 type diagramBindingKey struct {
@@ -952,12 +953,15 @@ func validateDiagramBindingTarget(
 	addWidgetError func(field, message string),
 ) {
 	if ambiguous, isAmbiguous := parsedDiagram.Targets.IsAmbiguous(target); isAmbiguous {
-		if parsedDiagram.Syntax == mermaid.SyntaxState {
+		switch {
+		case parsedDiagram.Syntax == mermaid.SyntaxState:
 			addWidgetError(
 				field,
 				fmt.Sprintf("target %q matches %d ambiguous transitions; give each parallel transition a distinct label", target, len(ambiguous.Spans)),
 			)
-		} else {
+		case ambiguous.Kind == mermaid.TargetArchitectureConnection:
+			addWidgetError(field, fmt.Sprintf("binding target %q matches multiple connections and is ambiguous", ambiguous.ID))
+		default:
 			addWidgetError(field, fmt.Sprintf("binding target %q is ambiguous in diagram", ambiguous.ID))
 		}
 		return
@@ -971,6 +975,10 @@ func validateDiagramBindingTarget(
 		} else {
 			addWidgetError(field, fmt.Sprintf("target %q does not match any bindable state or transition in diagram", target))
 		}
+		return
+	}
+	if isArchitectureJunction(parsedDiagram.Architecture, target) {
+		addWidgetError(field, fmt.Sprintf("binding target %q is a junction, which is structural only and cannot be bound", target))
 		return
 	}
 	addWidgetError(field, fmt.Sprintf("binding target %q does not match any bindable element in diagram", target))
@@ -999,6 +1007,18 @@ func isStructuralStateDiagramTarget(target string, model *mermaid.StateModel) bo
 	}
 	for _, note := range model.Notes {
 		if note.Floating && note.Target == target {
+			return true
+		}
+	}
+	return false
+}
+
+func isArchitectureJunction(model *mermaid.ArchitectureModel, targetID string) bool {
+	if model == nil {
+		return false
+	}
+	for _, junction := range model.Junctions {
+		if junction.ID == targetID {
 			return true
 		}
 	}
