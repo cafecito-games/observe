@@ -115,8 +115,13 @@ func (r *recorder) lastHeader() http.Header {
 // registered shutdown.
 func newTestClient(t *testing.T, rec *recorder, mutate func(*Config)) *Client {
 	t.Helper()
+	return newTestClientAt(t, rec.server.URL, mutate)
+}
+
+func newTestClientAt(t *testing.T, endpoint string, mutate func(*Config)) *Client {
+	t.Helper()
 	config := Config{
-		Endpoint:      rec.server.URL,
+		Endpoint:      endpoint,
 		ProjectID:     testProjectID,
 		ProjectKey:    testProjectKey,
 		Service:       "checkout",

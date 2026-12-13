@@ -933,6 +933,12 @@ func TestFlushWithResultBatchesSpanningWatermarks(t *testing.T) {
 	}
 }
 
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) {
+	return f(req)
+}
+
 func TestFlushWithResultBoundedFailureHistoryAndRecovery(t *testing.T) {
 	t.Parallel()
 
@@ -941,17 +947,21 @@ func TestFlushWithResultBoundedFailureHistoryAndRecovery(t *testing.T) {
 		totalMixedRecords  = totalFailedBatches * 2 // alternating fail / succeed
 	)
 
-	var allowAll atomic.Bool
-	rec := newRecorder(t)
-	rec.respond = func(w http.ResponseWriter, _ *http.Request, attempt int) {
-		if allowAll.Load() || attempt%2 == 0 {
-			w.WriteHeader(http.StatusOK)
-			return
+	// Keep delivery in process. A lost HTTP response would turn a scripted
+	// success into an extra failure and shift the eviction boundary.
+	var attempts atomic.Int64
+	transport := roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		_ = req.Body.Close()
+		attempt := attempts.Add(1)
+		status := http.StatusOK
+		if attempt <= totalMixedRecords && attempt%2 == 1 {
+			status = http.StatusBadRequest
 		}
-		http.Error(w, fmt.Sprintf("fail-%d", attempt), http.StatusBadRequest)
-	}
+		return &http.Response{StatusCode: status, Body: http.NoBody}, nil
+	})
 
-	client := newTestClient(t, rec, func(config *Config) {
+	client := newTestClientAt(t, "https://ingest.invalid", func(config *Config) {
+		config.HTTPClient = &http.Client{Transport: transport}
 		config.BatchSize = 1
 		config.QueueSize = 1024
 		config.FlushInterval = time.Hour
@@ -960,8 +970,6 @@ func TestFlushWithResultBoundedFailureHistoryAndRecovery(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 
-	// Odd attempts fail (seqs 1, 3, 5, ...), even attempts succeed (seqs 2, 4, 6, ...).
-	// Wait between small chunks so BatchSize=1 sends each record deterministically.
 	for index := range totalMixedRecords {
 		require.NoError(t, client.Log(ctx, LogRecord{
 			Level: LogInfo,
@@ -972,6 +980,7 @@ func TestFlushWithResultBoundedFailureHistoryAndRecovery(t *testing.T) {
 	// Full range (0, totalMixedRecords] covers all evicted and retained failures.
 	fullResult, fullErr := client.FlushWithResult(ctx, FlushOptions{})
 	require.Error(t, fullErr)
+	require.Equal(t, int64(totalMixedRecords), attempts.Load())
 	assert.ErrorIs(t, fullErr, ErrDeliveryFailed)
 	assert.ErrorIs(t, fullErr, ErrFailureHistoryTruncated)
 	assert.NotErrorIs(t, fullErr, ErrFlushIncomplete)
@@ -1036,7 +1045,6 @@ func TestFlushWithResultBoundedFailureHistoryAndRecovery(t *testing.T) {
 
 	// Now recover: allow all requests to succeed, enqueue new records, and
 	// confirm clean recovery using AfterSequence == fullResult.Watermark.
-	allowAll.Store(true)
 	recoveryCursor := fullResult.Watermark
 	for index := range 5 {
 		require.NoError(t, client.Log(ctx, LogRecord{
