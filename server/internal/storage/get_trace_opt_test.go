@@ -7,6 +7,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
 	"sync"
 	"testing"
 	"time"
@@ -477,4 +479,96 @@ func TestGetTraceWithOptionsLogLimit(t *testing.T) {
 		LogLimitSet: true,
 	})
 	require.ErrorIs(t, err, ErrInvalidQuery)
+}
+
+func TestGetTraceWithOptionsArchiveWindowScoping(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	dataDir := t.TempDir()
+	liveStore, err := Open(
+		config.StorageConfig{
+			DataDir:       dataDir,
+			RetentionDays: 30,
+		},
+		[]config.ProjectConfig{
+			{ID: "1", Slug: "app"},
+		},
+	)
+	require.NoError(t, err)
+
+	const traceID = "12121212121212121212121212121212"
+	day := time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC)
+	require.NoError(t, liveStore.Ingest(ctx, &model.DecodedEnvelope{
+		ProjectID: "1",
+		Transactions: []model.TransactionRecord{
+			{
+				EventID:    "tx-archive-1",
+				Timestamp:  day,
+				ProjectID:  "1",
+				TraceID:    traceID,
+				SpanID:     "0102030405060708",
+				Name:       "GET /archive",
+				Op:         "http.server",
+				Status:     "ok",
+				DurationMs: 12,
+				Service:    "api",
+				RawPayload: json.RawMessage(`{"type":"transaction"}`),
+			},
+		},
+	}))
+	require.NoError(t, liveStore.Flush(ctx))
+	require.NoError(t, liveStore.Close())
+
+	datedArchivePath := filepath.Join(dataDir, "partitions", "2026-12-05.db")
+	datedArchive, err := OpenArchive(datedArchivePath)
+	require.NoError(t, err)
+	defer func() { _ = datedArchive.Close() }()
+
+	// Window strictly after the dated archive excludes it.
+	_, err = datedArchive.GetTraceWithOptions(ctx, model.TraceQuery{
+		TraceID: traceID,
+		From:    time.Date(2026, 12, 6, 0, 0, 0, 0, time.UTC),
+	})
+	require.ErrorIs(t, err, ErrNotFound)
+
+	// Window strictly before the dated archive excludes it.
+	_, err = datedArchive.GetTraceWithOptions(ctx, model.TraceQuery{
+		TraceID: traceID,
+		To:      time.Date(2026, 12, 4, 23, 59, 59, 0, time.UTC),
+	})
+	require.ErrorIs(t, err, ErrNotFound)
+
+	// Overlapping window returns the trace.
+	inWindow, err := datedArchive.GetTraceWithOptions(ctx, model.TraceQuery{
+		TraceID: traceID,
+		From:    time.Date(2026, 12, 5, 0, 0, 0, 0, time.UTC),
+		To:      time.Date(2026, 12, 5, 23, 59, 59, 0, time.UTC),
+	})
+	require.NoError(t, err)
+	require.Len(t, inWindow.Transactions, 1)
+
+	// Unbounded query returns the trace.
+	unbounded, err := datedArchive.GetTraceWithOptions(ctx, model.TraceQuery{
+		TraceID: traceID,
+	})
+	require.NoError(t, err)
+	require.Len(t, unbounded.Transactions, 1)
+
+	// Undated archive filename preserves fallback scanning even when a window is given.
+	undatedArchivePath := filepath.Join(t.TempDir(), "snapshot.db")
+	rawBytes, err := os.ReadFile(datedArchivePath)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(undatedArchivePath, rawBytes, 0o600))
+
+	undatedArchive, err := OpenArchive(undatedArchivePath)
+	require.NoError(t, err)
+	defer func() { _ = undatedArchive.Close() }()
+
+	fallback, err := undatedArchive.GetTraceWithOptions(ctx, model.TraceQuery{
+		TraceID: traceID,
+		From:    time.Date(2026, 12, 6, 0, 0, 0, 0, time.UTC),
+	})
+	require.NoError(t, err)
+	require.Len(t, fallback.Transactions, 1)
 }

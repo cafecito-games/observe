@@ -81,6 +81,9 @@ func (s *Store) GetTraceWithOptions(ctx context.Context, query model.TraceQuery)
 	if err != nil {
 		return nil, err
 	}
+	if s.archiveMode && (!query.From.IsZero() || !query.To.IsZero()) {
+		days = filterDatedPartitionDays(days, query.From, query.To)
+	}
 	if len(days) == 0 {
 		return nil, ErrNotFound
 	}
@@ -284,4 +287,29 @@ func (s *Store) scanTracePartition(
 		result.err = fmt.Errorf("get trace %q in partition %q: %w", traceID, day, partErr)
 	}
 	return result
+}
+
+func filterDatedPartitionDays(days []string, from, to time.Time) []string {
+	var fromDay, toDay string
+	if !from.IsZero() {
+		fromDay = from.UTC().Format(dayLayout)
+	}
+	if !to.IsZero() {
+		toDay = to.UTC().Format(dayLayout)
+	}
+	filtered := make([]string, 0, len(days))
+	for _, day := range days {
+		if _, err := time.Parse(dayLayout, day); err != nil {
+			filtered = append(filtered, day)
+			continue
+		}
+		if fromDay != "" && day < fromDay {
+			continue
+		}
+		if toDay != "" && day > toDay {
+			continue
+		}
+		filtered = append(filtered, day)
+	}
+	return filtered
 }
