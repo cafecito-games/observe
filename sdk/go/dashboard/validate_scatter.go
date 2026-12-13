@@ -150,9 +150,6 @@ func rejectScatterIncompatibleFields(
 	if widget.Unit != "" {
 		addWidgetError("unit", "scatter widget uses x_unit and y_unit rather than a single unit")
 	}
-	if widget.Compare != "" {
-		addWidgetError("compare", "scatter widget does not support compare")
-	}
 	if widget.Sparkline {
 		addWidgetError("sparkline", "scatter widget does not support sparkline")
 	}
@@ -173,6 +170,27 @@ func rejectScatterIncompatibleFields(
 	}
 	if widget.Limit != 0 {
 		addWidgetError("limit", "scatter widget does not support limit; use max_points")
+	}
+	for _, option := range []struct {
+		field string
+		set   bool
+	}{
+		{"ruleset", widget.RuleSet != ""},
+		{"states", len(widget.States) > 0},
+		{"status", widget.Status != ""},
+		{"level", widget.Level != ""},
+		{"order_by", widget.OrderBy != ""},
+		{"service", widget.Service != ""},
+		{"op", widget.Op != ""},
+		{"name", widget.Name != ""},
+		{"min_ms", widget.MinMs != nil},
+		{"release", widget.Release != ""},
+		{"env", widget.Env != ""},
+		{"markdown", widget.Markdown != ""},
+	} {
+		if option.set {
+			addWidgetError(option.field, "scatter widget does not support "+option.field)
+		}
 	}
 }
 

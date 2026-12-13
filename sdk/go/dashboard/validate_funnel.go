@@ -26,10 +26,14 @@ func validateFunnelWidget(
 	formulaContext formulaOperandContext,
 	addWidgetError func(field, message string),
 ) {
-	// Incompatible top-level options (agg_order, aggs, heatmap_mode,
-	// histogram_mode, stack_mode, style, orientation, bar_mode, category_by,
-	// series_by, pie_style, show_total, pie_labels, mermaid, bindings, and
-	// state_map are already rejected by validateWidgetCommonOptions).
+	// Incompatible top-level options (agg_order, aggs, compare, compare_offset,
+	// compare_display, trend_polarity, target, heatmap_mode, histogram_mode,
+	// stack_mode, style, orientation, bar_mode, category_by, series_by,
+	// pie_style, show_total, pie_labels, treemap_labels, treemap_colour,
+	// scatter options, time_zone, week_start, colour_scale, map_scope,
+	// region_dimension, freshness, status_sort, tile_values, mermaid, bindings,
+	// state_map, columns, sort, and annotations are already rejected by
+	// validateWidgetCommonOptions and validateWidgetAnnotations).
 	for _, option := range []struct {
 		field string
 		set   bool
@@ -37,7 +41,6 @@ func validateFunnelWidget(
 		{"metric", widget.Metric != "" && !hasInlineMetric},
 		{"group_by", len(widget.GroupBy) > 0},
 		{"top", widget.Top != 0},
-		{"compare", widget.Compare != ""},
 		{"sparkline", widget.Sparkline},
 		{"colour_by", widget.ColourBy != nil},
 		{"threshold", widget.Threshold != nil},

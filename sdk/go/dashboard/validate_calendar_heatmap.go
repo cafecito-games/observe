@@ -78,4 +78,19 @@ func validateCalendarHeatmapWidget(
 	if widget.Limit != 0 {
 		addWidgetError("limit", "calendar_heatmap counts all matching telemetry in the window and does not accept limit")
 	}
+	if widget.Sparkline {
+		addWidgetError("sparkline", "sparkline is not supported on calendar_heatmap widgets")
+	}
+	if widget.ColourBy != nil {
+		addWidgetError("colour_by", "colour_by is not supported on calendar_heatmap widgets; use colour_scale instead")
+	}
+	if widget.Threshold != nil {
+		addWidgetError("threshold", "threshold is not supported on calendar_heatmap widgets")
+	}
+	if widget.Of != nil {
+		addWidgetError("of", "of is only supported on meter widgets")
+	}
+	if widget.Markdown != "" {
+		addWidgetError("markdown", "markdown is not supported on calendar_heatmap widgets")
+	}
 }

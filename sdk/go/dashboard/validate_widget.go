@@ -1295,6 +1295,21 @@ func validateTreemapWidget(
 	if hasQuery && referencedQueryDeclared && referencedQuery.top > 0 {
 		addWidgetError("query", fmt.Sprintf("treemap widget references query %q which sets top; omit top on the query and set top on the treemap widget instead so parent totals and per-parent Other use the complete hierarchy", widget.Query))
 	}
+	if widget.Sparkline {
+		addWidgetError("sparkline", "sparkline is not supported on treemap widgets")
+	}
+	if widget.ColourBy != nil {
+		addWidgetError("colour_by", "colour_by is not supported on treemap widgets; use treemap_colour instead")
+	}
+	if widget.Threshold != nil {
+		addWidgetError("threshold", "threshold is not supported on treemap widgets")
+	}
+	if widget.Of != nil {
+		addWidgetError("of", "of is only supported on meter widgets")
+	}
+	if widget.Markdown != "" {
+		addWidgetError("markdown", "markdown is not supported on treemap widgets")
+	}
 }
 
 func validateTreemapFormulaGroupBy(

@@ -90,8 +90,8 @@ public enum StatusGridWidgetPresentationBuilder: Sendable {
             return buildFromMetric(widget: widget, config: config, primary: primary, locale: locale)
         case .formula(let formulaData):
             return buildFromFormula(widget: widget, config: config, formulaData: formulaData, locale: locale)
-        case .log, .logStream, .metricDistribution, .issues, .alerts, .transactions, .serviceGraph, .sessions, .diagram,
-            .metricTable:
+        case .log, .logStream, .metricDistribution, .metricPair, .funnel, .issues, .alerts, .transactions,
+            .serviceGraph, .sessions, .diagram, .metricTable:
             return .dataError(
                 title: "Unsupported status grid source",
                 message: "Status grid widgets require grouped metric or formula time-series data."

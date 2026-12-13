@@ -1118,7 +1118,21 @@ accept `project` and `range` (inheriting the board's `project` and `range` when 
                     label: Payment succeeded
                     query: checkout_paid
     ```
-17. **`state_timeline`** — *Source: `queryMetrics` (or Stage 2 `POST /v1/metrics/batch`)*
+17. **`geo_map`** — *Source: `queryMetrics` (or Stage 2 `POST /v1/metrics/batch`)*
+    - **Required:** one of a metric `query`, metric `formula`, or inline `metric`; and **exactly one**
+      effective `group_by` dimension (declared on the widget, inherited from the named query, or
+      shared by every grouped leaf query of a `formula`).
+    - **Accepted:** `title`, `span`, `project`, `range`, `where`, `group_by` (single dimension),
+      `map_scope` (`world` default, `us_states`, or `europe`), `region_dimension` (optional explicit
+      dimension matching the sole `group_by` dimension), `top` (client-side cap on visible ranked
+      list rows), `agg` (defaults to `avg` when omitted), `step`, `unit`, and `colour_by`.
+    - **Rejected:** `source: logs`, a log named `query`, a `formula` referencing any log query, a
+      referenced named `query` setting `top > 0`, `len(group_by) != 1`, invalid `map_scope`, blank
+      or mismatched `region_dimension`, `map_scope`/`region_dimension` on non-`geo_map` widgets,
+      and incompatible options (`compare`, `sparkline`, `of`, `threshold`, `q`, `levels`,
+      `markdown`, etc.). See [Geographic maps (`geo_map`)](#geographic-maps-geo_map) below for full
+      ISO code-joining rules and a complete YAML example.
+18. **`state_timeline`** — *Source: `queryMetrics` (or Stage 2 `POST /v1/metrics/batch`)*
     - **Required:** a metric `query`, `formula`, or inline `metric`, **and** a non-empty `state_map`
       of disjoint state mappings.
     - **Accepted:** `title`, `span`, `project`, `range`, `where`, `group_by`, `top`, `agg` (defaults
@@ -1177,7 +1191,7 @@ accept `project` and `range` (inheriting the board's `project` and `range` when 
           label: Down
           tone: critical
     ```
-17. **`treemap`** — *Source: `queryMetrics` (or `queryLogs` / Stage 2 `POST /v1/metrics/batch`)*
+19. **`treemap`** — *Source: `queryMetrics` (or `queryLogs` / Stage 2 `POST /v1/metrics/batch`)*
     - **Required:** one of `query`, `formula`, or inline `metric`/`source`; at least one `group_by`
       dimension (declared on the widget, inherited from the referenced metric named query, or
       declared in identical order across grouped formula leaves) ordered outermost parent first,
@@ -1195,7 +1209,7 @@ accept `project` and `range` (inheriting the board's `project` and `range` when 
       `min`, `max`, `last`) aggregations on the widget, referenced query, or formula leaves,
       missing metric `agg`, referencing a named query with `top > 0`, invalid `treemap_labels` or
       `treemap_colour`, and `treemap_labels`/`treemap_colour` on non-`treemap` widgets.
-18. **`scatter`** — *Source: paired `queryMetrics` (`x_query` and `y_query`)*
+20. **`scatter`** — *Source: paired `queryMetrics` (`x_query` and `y_query`)*
     - **Required:** `x_query` and `y_query`, both referencing declared `metrics` entries in top-level
       `queries:` with matching effective `step`, matching effective `range` (window), identical
       `group_by` dimension sets (order-insensitive, no ungrouped-to-grouped broadcasting), and no
@@ -1247,31 +1261,31 @@ accept `project` and `range` (inheriting the board's `project` and `range` when 
                   step: 1m
                   max_points: 500
       ```
-19. **`issue_list`** — *Source: `listIssues`*
+21. **`issue_list`** — *Source: `listIssues`*
     - **Required:** none beyond `type`.
     - **Accepted:** `title`, `span`, `project`, `range`, `status` (`unresolved`, `resolved`,
       `ignored`), `level`, `service`, `q`, `order_by` (`events`, `last_seen`, `first_seen`),
       `limit`.
     - **Rejected:** `query`, `formula`, `metric`, `source`.
-20. **`alert_list`** — *Source: `getAlerts`*
+22. **`alert_list`** — *Source: `getAlerts`*
     - **Required:** none beyond `type`.
     - **Accepted:** `title`, `span`, `project`, `ruleset`, `states` (`firing`, `pending`, `ok`),
       `limit`.
     - **Rejected:** `query`, `formula`, `metric`, `source`.
-21. **`log_stream`** — *Source: `queryLogs` (SSE live tail)*
+23. **`log_stream`** — *Source: `queryLogs` (SSE live tail)*
     - **Required:** none beyond `type`.
     - **Accepted:** `title`, `span`, `project`, `query` (must have `source: logs`), `source: logs`,
       `levels`, `q`, `where`, `limit`.
     - **Rejected:** `formula`, `metric`, `source: metrics`, or a metric `query`.
     - **Limit:** At most **2** `log_stream` widgets across the entire dashboard.
-22. **`transactions`** — *Source: `queryTransactions`*
+24. **`transactions`** — *Source: `queryTransactions`*
     - **Required:** none beyond `type`.
     - **Accepted:** `title`, `span`, `project`, `range`, `service`, `op`, `name`, `min_ms`, `limit`.
     - **Rejected:** `query`, `formula`, `metric`, `source`.
-23. **`service_graph`** — *Source: `queryServiceGraph`*
+25. **`service_graph`** — *Source: `queryServiceGraph`*
     - Supply `project` on the widget or dashboard. Use `range` to override the board window.
     - Accepts `title`, `span` and `limit` (up to 200 edges). Metric, log and formula options are rejected.
-24. **`diagram`** — *Source: none when static, or per-binding `queryMetrics` / `queryLogs` / `POST /v1/metrics/batch`*
+26. **`diagram`** — *Source: none when static, or per-binding `queryMetrics` / `queryLogs` / `POST /v1/metrics/batch`*
     - **Required:** `mermaid` (non-empty inline Mermaid diagram source).
     - **Accepted:** `title`, `span`, `project`, `range`, `where`, `step`, `mermaid`, and optional
       `bindings` (up to `64` bindings per widget and `4` per target).
@@ -1333,7 +1347,7 @@ accept `project` and `range` (inheriting the board's `project` and `range` when 
       - `unit` *(optional)* — display unit label (e.g. `ms`, `%`, `req/s`).
       - `warn_above`, `critical_above`, `warn_below`, `critical_below` *(optional)* — finite
         severity thresholds (`critical_above >= warn_above`, `critical_below <= warn_below`).
-25. **`table`** — *Source: `queryMetrics` and Stage 2 `POST /v1/metrics/batch`*
+27. **`table`** — *Source: `queryMetrics` and Stage 2 `POST /v1/metrics/batch`*
     - **Required:** `columns` (at least one ordered metric or formula column).
     - **Accepted:** `title`, `span`, `project`, `range`, `step`, `where`, `limit` (post-sort row cap;
       defaults to `50` when omitted), `sort` (`column` matching a declared column `id` and optional
@@ -1351,8 +1365,8 @@ accept `project` and `range` (inheriting the board's `project` and `range` when 
       `unit`, `sparkline`, `colour_by`, `compare`, `compare_offset`, `compare_display`,
       `trend_polarity`, `target`, `threshold`, `of`, `treemap_labels`, `treemap_colour`,
       `state_map`, `x_query`, `y_query`, `x_label`, `y_label`, `x_unit`, `y_unit`, `max_points`,
-      `time_zone`, `week_start`, `colour_scale`, `freshness`, `status_sort`, `tile_values`,
-      `mermaid`, `bindings`; empty `columns`, duplicate or invalid column IDs, log-backed columns,
+      `time_zone`, `week_start`, `colour_scale`, `steps`, `funnel_layout`, `map_scope`,
+      `region_dimension`, `freshness`, `status_sort`, `tile_values`, `mermaid`, `bindings`; empty `columns`, duplicate or invalid column IDs, log-backed columns,
       `top > 0` on column queries, ungrouped or mismatched `group_by` sets, invalid `sort.column` /
       `sort.direction`, or `columns`/`sort` on non-`table` widgets.
 
@@ -1409,7 +1423,7 @@ accept `project` and `range` (inheriting the board's `project` and `range` when 
                       warn_above: 250
                       critical_above: 500
     ```
-26. **`note`** — *Source: none (static Markdown)*
+28. **`note`** — *Source: none (static Markdown)*
     - **Required:** `markdown` (non-whitespace).
     - **Accepted:** `title`, `span`.
     - **Rejected:** `query`, `formula`, `metric`, `source`.

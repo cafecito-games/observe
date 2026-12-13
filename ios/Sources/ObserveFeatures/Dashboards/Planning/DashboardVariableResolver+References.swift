@@ -163,22 +163,7 @@ extension DashboardVariableResolver {
         }
 
         if widget.kind == .known(.scatter) {
-            if let xQueryName = normalizeOptionalRawString(widget.xQuery) {
-                recordNamedMetricQuery(
-                    queryName: xQueryName,
-                    widgetProject: widget.project,
-                    document: document,
-                    record: record
-                )
-            }
-            if let yQueryName = normalizeOptionalRawString(widget.yQuery) {
-                recordNamedMetricQuery(
-                    queryName: yQueryName,
-                    widgetProject: widget.project,
-                    document: document,
-                    record: record
-                )
-            }
+            collectScatterMetricReferences(widget: widget, document: document, record: record)
             return
         }
 
@@ -215,6 +200,23 @@ extension DashboardVariableResolver {
                 normalizeOptionalRawString(widget.project)
                 ?? normalizeOptionalRawString(document.project)
             record(metricName, effectiveProject)
+        }
+    }
+
+    private static func collectScatterMetricReferences(
+        widget: DashboardWidget,
+        document: DashboardDocument,
+        record: (String, String?) -> Void
+    ) {
+        for rawQuery in [widget.xQuery, widget.yQuery] {
+            if let queryName = normalizeOptionalRawString(rawQuery) {
+                recordNamedMetricQuery(
+                    queryName: queryName,
+                    widgetProject: widget.project,
+                    document: document,
+                    record: record
+                )
+            }
         }
     }
 

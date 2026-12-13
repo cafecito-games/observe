@@ -226,6 +226,21 @@ extension DashboardWidgetDescriptorMatrix {
             validatePieReferencedQueryTop(widget, draft: draft, into: &diagnostics)
         case .bar:
             validateBarWidgetRules(widget, draft: draft, referenceIndex: referenceIndex, into: &diagnostics)
+        default:
+            validateExtendedMetricWidgetTypeRules(
+                widget, descriptor: descriptor, draft: draft, referenceIndex: referenceIndex, into: &diagnostics
+            )
+        }
+    }
+
+    private static func validateExtendedMetricWidgetTypeRules(
+        _ widget: DashboardWidgetDraft,
+        descriptor: DashboardWidgetDescriptor,
+        draft: DashboardDocumentDraft,
+        referenceIndex: DashboardInspectorReferenceIndex,
+        into diagnostics: inout [DashboardInspectorDiagnostic]
+    ) {
+        switch descriptor.widgetType {
         case .calendarHeatmap:
             validateCalendarHeatmapWidgetRules(widget, draft: draft, into: &diagnostics)
         case .statusGrid:
@@ -319,88 +334,6 @@ extension DashboardWidgetDescriptorMatrix {
             diagnostics.append(
                 DashboardInspectorDiagnostic(
                     field: "histogram_mode", message: "histogram_mode is only supported on histogram widgets.")
-            )
-        }
-    }
-
-    private static func validateMeterDenominator(
-        _ widget: DashboardWidgetDraft,
-        into diagnostics: inout [DashboardInspectorDiagnostic]
-    ) {
-        if let denominator = widget.of {
-            if !denominator.isFinite || denominator <= 0 {
-                diagnostics.append(
-                    DashboardInspectorDiagnostic(
-                        field: "of",
-                        message: "Budget / target (of) must be a finite positive number."
-                    )
-                )
-            }
-        } else {
-            diagnostics.append(
-                DashboardInspectorDiagnostic(
-                    field: "of",
-                    message: "Meter widget requires a positive denominator in of."
-                )
-            )
-        }
-    }
-
-    private static func validateQuantileBandAggs(
-        _ widget: DashboardWidgetDraft,
-        into diagnostics: inout [DashboardInspectorDiagnostic]
-    ) {
-        if widget.aggregation != nil {
-            diagnostics.append(
-                DashboardInspectorDiagnostic(
-                    field: "agg",
-                    message: "Quantile band uses aggs (multiple percentiles) rather than a single agg."
-                )
-            )
-        }
-        guard !widget.aggregations.isEmpty else { return }
-        let percentiles = Set(DashboardInspectorValidation.percentileAggregations)
-        var seen: Set<MetricAggregation> = []
-        for agg in widget.aggregations {
-            if !percentiles.contains(agg) {
-                diagnostics.append(
-                    DashboardInspectorDiagnostic(
-                        field: "aggs",
-                        message: "Quantile band aggregation '\(agg.rawValue)' must be p50, p90, p95, or p99."
-                    )
-                )
-            } else if !seen.insert(agg).inserted {
-                diagnostics.append(
-                    DashboardInspectorDiagnostic(
-                        field: "aggs",
-                        message: "Duplicate quantile aggregation '\(agg.rawValue)'."
-                    )
-                )
-            }
-        }
-        if seen.count < 2 {
-            diagnostics.append(
-                DashboardInspectorDiagnostic(field: "aggs", message: "Select at least two distinct percentiles.")
-            )
-        }
-    }
-
-    private static func validateAggregationOrder(
-        _ widget: DashboardWidgetDraft,
-        descriptor: DashboardWidgetDescriptor,
-        into diagnostics: inout [DashboardInspectorDiagnostic]
-    ) {
-        if !descriptor.supportsAggregationOrder {
-            diagnostics.append(
-                DashboardInspectorDiagnostic(
-                    field: "agg_order", message: "Aggregation order only applies to stat and meter widgets."
-                )
-            )
-        } else if widget.formula?.isEmpty ?? true {
-            diagnostics.append(
-                DashboardInspectorDiagnostic(
-                    field: "agg_order", message: "Aggregation order only applies when a formula is set."
-                )
             )
         }
     }

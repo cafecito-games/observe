@@ -15,6 +15,9 @@ public enum DashboardWidgetConfigurationReadiness: Sendable, Hashable {
         .stat, .meter, .timeseries, .bar, .pie, .treemap, .heatmap, .calendarHeatmap, .statusGrid, .stackedArea,
         .geoMap, .stateTimeline,
     ]
+    private static let metricOnlyPromptTypes: Set<DashboardWidgetType> = [
+        .heatmap, .statusGrid, .geoMap, .stateTimeline,
+    ]
     private static let metricOnlySourceTypes: Set<DashboardWidgetType> = [
         .quantileBand, .histogram, .boxPlot,
     ]
@@ -68,9 +71,7 @@ public enum DashboardWidgetConfigurationReadiness: Sendable, Hashable {
             let prompt: String
             if widgetType == .calendarHeatmap {
                 prompt = "Select a metric, named query, or log source."
-            } else if widgetType == .heatmap || widgetType == .statusGrid || widgetType == .geoMap
-                || widgetType == .stateTimeline
-            {
+            } else if metricOnlyPromptTypes.contains(widgetType) {
                 prompt = "Select a metric, metric query, or formula."
             } else {
                 prompt = "Select a metric, named query, or formula."
@@ -100,43 +101,53 @@ public enum DashboardWidgetConfigurationReadiness: Sendable, Hashable {
         boardProject: String?
     ) -> [String] {
         var missing: [String] = []
-        if widgetType == .statusGrid {
+        switch widgetType {
+        case .statusGrid:
             missing.append(
                 contentsOf: missingStatusGridReasons(for: widget, hasQuery: hasQuery, hasFormula: hasFormula))
+        case .geoMap:
+            if !hasQuery && !hasFormula && widget.groupBy.count != 1 {
+                missing.append("Set exactly one group_by dimension for region codes.")
+            }
+        case .meter:
+            if (widget.of ?? 0) <= 0 {
+                missing.append("Set a positive target denominator.")
+            }
+        case .treemap:
+            if !hasQuery, !hasFormula, widget.groupBy.isEmpty {
+                missing.append("Add at least one group_by dimension to define hierarchy levels.")
+            }
+        case .serviceGraph:
+            if !hasNonEmptyText(widget.project), !hasNonEmptyText(boardProject) {
+                missing.append("Set a project on this widget or board.")
+            }
+        default:
+            missing.append(contentsOf: missingStructuralWidgetReasons(for: widget, widgetType: widgetType))
         }
-        if widgetType == .geoMap, !hasQuery && !hasFormula && widget.groupBy.count != 1 {
-            missing.append("Set exactly one group_by dimension for region codes.")
-        }
-        if widgetType == .meter, (widget.of ?? 0) <= 0 {
-            missing.append("Set a positive target denominator.")
-        }
-        if widgetType == .treemap, !hasQuery, !hasFormula, widget.groupBy.isEmpty {
-            missing.append("Add at least one group_by dimension to define hierarchy levels.")
-        }
-        if widgetType == .serviceGraph, !hasNonEmptyText(widget.project), !hasNonEmptyText(boardProject) {
-            missing.append("Set a project on this widget or board.")
-        }
-        if widgetType == .stateTimeline, widget.stateMap.isEmpty {
-            missing.append("Add at least one state mapping.")
-        }
-        if widgetType == .funnel {
-            missing.append(contentsOf: missingFunnelReasons(for: widget))
-        }
-        if widgetType == .note, !hasNonEmptyText(widget.markdown) {
-            missing.append("Add Markdown text for this note.")
-        }
-        if widgetType == .diagram, !hasNonEmptyText(widget.mermaid) {
-            missing.append("Add Mermaid diagram source.")
-        }
-        if widgetType == .table {
+        return missing
+    }
+
+    private static func missingStructuralWidgetReasons(
+        for widget: DashboardWidgetDraft,
+        widgetType: DashboardWidgetType
+    ) -> [String] {
+        switch widgetType {
+        case .stateTimeline:
+            return widget.stateMap.isEmpty ? ["Add at least one state mapping."] : []
+        case .funnel:
+            return missingFunnelReasons(for: widget)
+        case .note:
+            return hasNonEmptyText(widget.markdown) ? [] : ["Add Markdown text for this note."]
+        case .diagram:
+            return hasNonEmptyText(widget.mermaid) ? [] : ["Add Mermaid diagram source."]
+        case .table:
             let hasConfiguredColumn = widget.columns.contains { column in
                 hasNonEmptyText(column.query) || hasNonEmptyText(column.formula)
             }
-            if !hasConfiguredColumn {
-                missing.append("Add at least one metric or formula column.")
-            }
+            return hasConfiguredColumn ? [] : ["Add at least one metric or formula column."]
+        default:
+            return []
         }
-        return missing
     }
 
     private static func missingStatusGridReasons(

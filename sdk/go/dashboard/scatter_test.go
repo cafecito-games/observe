@@ -370,7 +370,7 @@ func TestScatterDisallowedFieldsRejectedWithExactPaths(t *testing.T) {
 		{"group_by", func(w *Widget) { w.GroupBy = []string{"service"} }, "group_by is not valid on a scatter widget; group x_query and y_query instead"},
 		{"top", func(w *Widget) { w.Top = 5 }, "scatter widget does not support top; use max_points to cap plotted points"},
 		{"unit", func(w *Widget) { w.Unit = "ms" }, "scatter widget uses x_unit and y_unit rather than a single unit"},
-		{"compare", func(w *Widget) { w.Compare = ComparePreviousWindow }, "scatter widget does not support compare"},
+		{"compare", func(w *Widget) { w.Compare = ComparePreviousWindow }, "compare is only supported on stat and timeseries widgets, not scatter"},
 		{"sparkline", func(w *Widget) { w.Sparkline = true }, "scatter widget does not support sparkline"},
 		{"colour_by", func(w *Widget) { w.ColourBy = &ColourThresholds{WarnAbove: new(10.0)} }, "scatter widget does not support colour_by"},
 		{"threshold", func(w *Widget) { w.Threshold = &ThresholdRule{Op: ">", Value: 10} }, "scatter widget does not support threshold"},

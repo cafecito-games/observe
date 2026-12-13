@@ -380,25 +380,4 @@ internal enum DashboardWidgetDescriptorMatrix: Sendable {
         if widget.source == .metrics || (widget.metric?.isEmpty == false) { return .inlineMetrics }
         return modes.first ?? .none
     }
-
-    /// Reports whether `widget` is awaiting a query, formula, or inline source before preview.
-    static func needsDataSource(_ widget: DashboardWidgetDraft) -> Bool {
-        guard let widgetType = widget.kind.knownType else { return false }
-        if widgetType == .table {
-            return widget.columns.isEmpty
-        }
-        let descriptor = self.descriptor(for: widgetType)
-        guard descriptor.requiresDataSource else { return false }
-        if widgetType == .scatter {
-            let hasXQuery = !(widget.xQuery?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
-            let hasYQuery = !(widget.yQuery?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
-            return !(hasXQuery && hasYQuery)
-        }
-        let modes = supportedInputModes(for: widget)
-        let hasQuery = !(widget.query?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
-        let hasFormula = !(widget.formula?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
-        let hasMetric = !(widget.metric?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
-        let hasInlineLogs = widget.source == .logs && modes.contains(.inlineLogs)
-        return !(hasQuery || hasFormula || hasMetric || hasInlineLogs)
-    }
 }

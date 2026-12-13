@@ -143,6 +143,10 @@ extension DashboardQueryPlanner {
     }
 
     private static func disallowedDiagramOptions(for widget: DashboardWidget) -> [(String, Bool)] {
+        disallowedDiagramChartOptions(for: widget) + disallowedDiagramFilterOptions(for: widget)
+    }
+
+    private static func disallowedDiagramChartOptions(for widget: DashboardWidget) -> [(String, Bool)] {
         [
             ("markdown", widget.markdown != nil),
             ("of", widget.of != nil),
@@ -177,6 +181,11 @@ extension DashboardQueryPlanner {
             ("tile_values", widget.tileValues),
             ("map_scope", widget.mapScope != nil),
             ("region_dimension", widget.regionDimension != nil),
+        ]
+    }
+
+    private static func disallowedDiagramFilterOptions(for widget: DashboardWidget) -> [(String, Bool)] {
+        [
             ("compare", widget.compare != nil),
             ("compare_offset", !(widget.compareOffset?.isEmpty ?? true)),
             ("compare_display", widget.compareDisplay != nil),

@@ -379,29 +379,4 @@ extension DashboardWidgetInspectorView {
             )
         }
     }
-
-    internal func typeSwitchDisclosureMessage(for plan: DashboardWidgetTypeSwitchPlan) -> String {
-        var parts: [String] = []
-        if !plan.knownFieldsToRemove.isEmpty {
-            let names = plan.knownFieldsToRemove.map(\.displayName).joined(separator: ", ")
-            parts.append("Switching to \(plan.toType.rawValue) will remove: \(names).")
-        }
-        if plan.hasUnknownFields {
-            let keys = plan.unknownFieldKeys.joined(separator: ", ")
-            parts.append(
-                "Unknown fields (\(keys)) will be preserved unless you choose "
-                    + "'Replace and discard unknown configuration'."
-            )
-        }
-        return parts.joined(separator: " ")
-    }
-
-    internal func resolvedNamedQuerySource(for widget: DashboardWidgetDraft) -> DashboardQuerySource? {
-        guard let queryName = widget.query,
-            let namedQuery = session.draft.queries.first(where: { $0.name == queryName })
-        else {
-            return nil
-        }
-        return namedQuery.source ?? .metrics
-    }
 }

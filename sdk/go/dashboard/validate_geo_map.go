@@ -60,9 +60,6 @@ func validateGeoMapWidget(
 		}
 	}
 
-	if widget.Compare != "" {
-		addWidgetError("compare", "compare is not supported on geo_map widgets")
-	}
 	if widget.Sparkline {
 		addWidgetError("sparkline", "sparkline is not supported on geo_map widgets")
 	}

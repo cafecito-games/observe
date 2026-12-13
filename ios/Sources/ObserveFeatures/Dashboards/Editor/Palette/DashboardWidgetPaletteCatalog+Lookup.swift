@@ -5,6 +5,11 @@ import Foundation
 import ObserveKit
 
 extension DashboardWidgetPaletteCatalog {
+    /// Featured items surfaced in collapsed palette mode before expanding all widget types.
+    public static var featuredItems: [DashboardWidgetPaletteItem] {
+        allItems.filter(\.isFeatured)
+    }
+
     /// Returns the palette metadata entry for a recognized version-1 widget type.
     public static func item(for widgetType: DashboardWidgetType) -> DashboardWidgetPaletteItem {
         allItems.first { $0.widgetType == widgetType }

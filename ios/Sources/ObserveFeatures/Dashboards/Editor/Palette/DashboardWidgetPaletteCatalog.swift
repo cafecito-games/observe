@@ -396,9 +396,4 @@ extension DashboardWidgetPaletteCatalog {
             isFeatured: true
         ),
     ]
-
-    /// Featured items surfaced in collapsed palette mode before expanding all widget types.
-    public static var featuredItems: [DashboardWidgetPaletteItem] {
-        allItems.filter(\.isFeatured)
-    }
 }

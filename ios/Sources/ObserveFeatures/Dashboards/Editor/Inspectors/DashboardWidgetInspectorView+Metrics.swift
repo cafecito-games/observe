@@ -374,34 +374,4 @@ extension DashboardWidgetInspectorView {
             .accessibilityLabel("Aggregation order")
         }
     }
-
-    private func quantileAggregationsControl(
-        widget: DashboardWidgetDraft,
-        allDiagnostics: [DashboardInspectorDiagnostic]
-    ) -> some View {
-        let selected = widget.aggregations
-        return DashboardInspectorFieldRow(
-            label: "Quantiles (aggs)",
-            hint: "Select at least two percentiles (defaults to p50, p90, p99 when empty).",
-            isHighlighted: isFocused(.aggregations),
-            diagnostics: diagnostics(for: .aggregations, in: allDiagnostics)
-        ) {
-            HStack(spacing: ObserveSpacing.xs) {
-                ForEach(DashboardInspectorValidation.percentileAggregations, id: \.self) { agg in
-                    let isSelected = selected.contains(agg)
-                    Button(agg.rawValue) {
-                        var next = selected
-                        if isSelected { next.removeAll { $0 == agg } } else { next.append(agg) }
-                        mutateWidget { $0.setAggregations(next) }
-                    }
-                    .font(ObserveTypography.codeCompact)
-                    .padding(.horizontal, ObserveSpacing.sm).padding(.vertical, ObserveSpacing.xs)
-                    .background(isSelected ? ObserveColors.accentSurface : ObserveColors.surfaceControl, in: Capsule())
-                    .foregroundStyle(isSelected ? ObserveColors.accentText : ObserveColors.textSecondary)
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Toggle quantile \(agg.rawValue)")
-                }
-            }
-        }
-    }
 }

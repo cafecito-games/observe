@@ -137,7 +137,9 @@ internal enum DashboardWidgetFieldCodec: Sendable {
         FieldBinding(field: .groupBy, isPopulated: { !$0.groupBy.isEmpty }, clear: { $0.setGroupBy([]) }),
         FieldBinding(field: .top, isPopulated: { $0.top != nil }, clear: { _ = try? $0.setTop(nil) }),
     ]
+}
 
+extension DashboardWidgetFieldCodec {
     private static let visualizationBindings: [FieldBinding] = [
         FieldBinding(
             field: .heatmapMode,
