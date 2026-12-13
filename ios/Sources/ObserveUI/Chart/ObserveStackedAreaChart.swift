@@ -6,12 +6,18 @@ import Charts
 import Foundation
 import SwiftUI
 
-/// Reusable additive stacked-area chart with gap-preserving segments, distinct top-edge dash patterns,
+/// Reusable additive stacked-area chart with optional 100% normalization, gap-preserving segments,
+/// distinct top-edge dash patterns, incomplete-coverage banner, interactive bucket inspection,
 /// legend, optional threshold line, and VoiceOver / Audio Graphs support.
 @MainActor
 public struct ObserveStackedAreaChart: View {
     public let series: [ObserveStackedAreaSeries]
     public let unit: ObserveChartUnit
+    public let mode: ObserveStackedAreaMode
+    public let coverage: ObserveStackedAreaCoverage
+    public let zeroTotalTimestamps: Set<Date>
+    public let bucketStep: TimeInterval?
+    public let allowsInteraction: Bool
     public let explicitTimeRange: ClosedRange<Date>?
     public let threshold: ObserveChartThresholdRule?
     public let showAxes: Bool
@@ -19,9 +25,16 @@ public struct ObserveStackedAreaChart: View {
     public let accessibilityTitle: String
     public let chartHeight: CGFloat?
 
+    @State private var selectedTimestamp: Date?
+
     public init(
         series: [ObserveStackedAreaSeries],
         unit: ObserveChartUnit = .count,
+        mode: ObserveStackedAreaMode = .absolute,
+        coverage: ObserveStackedAreaCoverage = .complete,
+        zeroTotalTimestamps: Set<Date> = [],
+        bucketStep: TimeInterval? = nil,
+        allowsInteraction: Bool = true,
         timeRange: ClosedRange<Date>? = nil,
         threshold: ObserveChartThresholdRule? = nil,
         showAxes: Bool = true,
@@ -31,6 +44,11 @@ public struct ObserveStackedAreaChart: View {
     ) {
         self.series = series
         self.unit = unit
+        self.mode = mode
+        self.coverage = coverage
+        self.zeroTotalTimestamps = zeroTotalTimestamps
+        self.bucketStep = bucketStep
+        self.allowsInteraction = allowsInteraction
         self.explicitTimeRange = timeRange
         self.threshold = threshold
         self.showAxes = showAxes
@@ -41,12 +59,15 @@ public struct ObserveStackedAreaChart: View {
 
     public var resolvedXDomain: ClosedRange<Date> {
         ObserveChartGeometry.xDomain(
-            dates: series.flatMap { $0.allPoints.map(\.timestamp) },
+            dates: series.flatMap { $0.allPoints.map(\.timestamp) } + Array(zeroTotalTimestamps),
             explicitRange: explicitTimeRange
         )
     }
 
     public var resolvedYDomain: ClosedRange<Double> {
+        if mode == .percent {
+            return 0...100
+        }
         var values = series.flatMap { item in
             item.allPoints.flatMap { [$0.yStart, $0.yEnd] }
         }
@@ -69,6 +90,8 @@ public struct ObserveStackedAreaChart: View {
             title: accessibilityTitle,
             series: series,
             unit: unit,
+            mode: mode,
+            coverage: coverage,
             xDomain: resolvedXDomain,
             yDomain: resolvedYDomain,
             threshold: threshold,
@@ -84,70 +107,42 @@ public struct ObserveStackedAreaChart: View {
         accessibilityModel(timeZone: timeZone, locale: locale).makeChartDescriptor()
     }
 
+    internal var activeInspection: ObserveStackedAreaBucketInspection? {
+        guard allowsInteraction, let selectedTimestamp else {
+            return nil
+        }
+        return ObserveStackedAreaGeometry.inspectBucket(
+            at: selectedTimestamp,
+            in: series,
+            mode: mode,
+            unit: unit,
+            zeroTotalTimestamps: zeroTotalTimestamps,
+            bucketStep: bucketStep
+        )
+    }
+
+    private var stackSpacing: CGFloat {
+        if let chartHeight, chartHeight <= 100 {
+            return ObserveSpacing.xs
+        }
+        return ObserveSpacing.sm
+    }
+
     public var body: some View {
         let model = accessibilityModel()
         let xDomain = resolvedXDomain
         let yDomain = resolvedYDomain
-        let duration = xDomain.upperBound.timeIntervalSince(xDomain.lowerBound)
-        let xTicks = ObserveChartTimeAxis.tickDates(
-            in: xDomain,
-            maxTicks: ObserveChartTimeAxis.recommendedTickCount(for: duration)
-        )
 
-        VStack(alignment: .leading, spacing: ObserveSpacing.sm) {
-            Chart {
-                ForEach(Array(series.enumerated()), id: \.element.id) { index, item in
-                    stackedSeriesMarks(item: item, index: index)
-                }
+        VStack(alignment: .leading, spacing: stackSpacing) {
+            if let notice = coverage.notice {
+                coverageBanner(notice)
+            }
 
-                if let threshold, threshold.value.isFinite {
-                    RuleMark(y: .value("Threshold", threshold.value))
-                        .foregroundStyle(Color.observeChartThresholdRule)
-                        .lineStyle(StrokeStyle(lineWidth: 1, dash: [4, 4]))
-                        .annotation(position: .top, alignment: .trailing, spacing: ObserveSpacing.xxs) {
-                            Text(threshold.formattedLabel(unit: unit))
-                                .font(ObserveTypography.codeCompact)
-                                .foregroundStyle(Color.observeTextTertiary)
-                        }
-                }
+            if let inspection = activeInspection {
+                bucketInspectionBanner(inspection, in: xDomain)
             }
-            .chartXScale(domain: xDomain)
-            .chartYScale(domain: yDomain)
-            .chartLegend(.hidden)
-            .chartXAxis(showAxes ? .visible : .hidden)
-            .chartYAxis(showAxes ? .visible : .hidden)
-            .chartXAxis {
-                AxisMarks(values: xTicks) { value in
-                    if let date = value.as(Date.self) {
-                        AxisValueLabel {
-                            Text(ObserveChartTimeAxis.formatTick(date, in: xDomain))
-                                .font(ObserveTypography.codeCompact)
-                                .foregroundStyle(Color.observeTextMuted)
-                        }
-                    }
-                }
-            }
-            .chartYAxis {
-                AxisMarks(position: .leading, values: .automatic(desiredCount: 3)) { value in
-                    AxisGridLine(stroke: StrokeStyle(lineWidth: 1))
-                        .foregroundStyle(Color.observeChartGrid)
-                    if let numericValue = value.as(Double.self) {
-                        AxisValueLabel {
-                            Text(ObserveChartValueFormatter.formatAxisTick(numericValue, unit: unit))
-                                .font(ObserveTypography.codeCompact)
-                                .foregroundStyle(Color.observeTextMuted)
-                        }
-                    }
-                }
-            }
-            .chartPlotStyle { plotArea in
-                plotArea.clipped()
-            }
-            .frame(height: chartHeight)
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(accessibilityTitle)
-            .accessibilityValue(model.makeSummary())
-            .accessibilityChartDescriptor(ObserveStackedAreaAXBridge(model: model))
+
+            plotView(model: model, xDomain: xDomain, yDomain: yDomain)
 
             if legendStyle != .hidden, !series.isEmpty {
                 legendView
@@ -155,67 +150,40 @@ public struct ObserveStackedAreaChart: View {
         }
     }
 
-    @ChartContentBuilder
-    private func stackedSeriesMarks(item: ObserveStackedAreaSeries, index: Int) -> some ChartContent {
-        let color = item.color ?? ObserveColors.chartSeries(at: index)
-        let pattern = item.strokePattern ?? ObserveChartStrokePattern.pattern(at: index)
-
-        ForEach(item.segments) { segment in
-            if segment.points.count == 1, let only = segment.points.first {
-                RuleMark(
-                    x: .value("Time", only.timestamp),
-                    yStart: .value("Start", only.yStart),
-                    yEnd: .value("End", only.yEnd)
-                )
-                .foregroundStyle(color.opacity(0.45))
-                .lineStyle(StrokeStyle(lineWidth: 4, lineCap: .butt))
-
-                PointMark(x: .value("Time", only.timestamp), y: .value(item.name, only.yEnd))
-                    .foregroundStyle(color)
-                    .symbolSize(24)
-            } else {
-                ForEach(Array(segment.points.enumerated()), id: \.offset) { _, point in
-                    AreaMark(
-                        x: .value("Time", point.timestamp),
-                        yStart: .value("Start", point.yStart),
-                        yEnd: .value("End", point.yEnd),
-                        series: .value("Area", "\(item.id)::\(segment.id)")
-                    )
-                    .foregroundStyle(color.opacity(0.28))
-                }
-                ForEach(Array(segment.points.enumerated()), id: \.offset) { _, point in
-                    LineMark(
-                        x: .value("Time", point.timestamp),
-                        y: .value(item.name, point.yEnd),
-                        series: .value("Stroke", "\(item.id)::stroke::\(segment.id)")
-                    )
-                    .foregroundStyle(color)
-                    .lineStyle(pattern.strokeStyle(lineWidth: 1.75))
-                }
-            }
+    @ViewBuilder
+    private func plotView(
+        model: ObserveStackedAreaAccessibilityModel,
+        xDomain: ClosedRange<Date>,
+        yDomain: ClosedRange<Double>
+    ) -> some View {
+        let duration = xDomain.upperBound.timeIntervalSince(xDomain.lowerBound)
+        let xTicks = ObserveChartTimeAxis.tickDates(
+            in: xDomain,
+            maxTicks: ObserveChartTimeAxis.recommendedTickCount(for: duration)
+        )
+        let basePlot = Chart {
+            chartPlotContent()
         }
-    }
+        .chartXScale(domain: xDomain)
+        .chartYScale(domain: yDomain)
+        .chartLegend(.hidden)
+        .chartXAxis(showAxes ? .visible : .hidden)
+        .chartYAxis(showAxes ? .visible : .hidden)
+        .chartXAxis { xAxisContent(xTicks: xTicks, xDomain: xDomain) }
+        .chartYAxis { yAxisContent() }
+        .chartPlotStyle { plotArea in
+            plotArea.clipped()
+        }
+        .frame(height: chartHeight)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(accessibilityTitle)
+        .accessibilityValue(model.makeSummary())
+        .accessibilityChartDescriptor(ObserveStackedAreaAXBridge(model: model))
 
-    private var legendView: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: ObserveSpacing.md) {
-                ForEach(Array(series.enumerated()), id: \.element.id) { index, item in
-                    HStack(spacing: ObserveSpacing.xs) {
-                        ObserveChartPatternSwatch(
-                            color: item.color ?? ObserveColors.chartSeries(at: index),
-                            pattern: item.strokePattern ?? ObserveChartStrokePattern.pattern(at: index)
-                        )
-                        Text(item.name)
-                            .font(ObserveTypography.codeCompact)
-                            .foregroundStyle(ObserveColors.textSecondary)
-                        if let summaryText = item.formattedSummaryValue {
-                            Text(summaryText)
-                                .font(ObserveTypography.codeCompact)
-                                .foregroundStyle(ObserveColors.textPrimary)
-                        }
-                    }
-                }
-            }
+        if allowsInteraction {
+            basePlot.chartXSelection(value: $selectedTimestamp)
+        } else {
+            basePlot
         }
     }
 }

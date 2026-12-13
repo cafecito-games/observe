@@ -4059,6 +4059,12 @@ components:
         sparkline:
           description: Whether to render a trend sparkline inside a stat widget.
           type: boolean
+        stack_mode:
+          description: "Stacking mode for stacked_area widgets: absolute (default) or percent (100% normalized shares)."
+          enum:
+            - absolute
+            - percent
+          type: string
         states:
           description: Alert states to include in alert_list widgets (firing, pending, ok).
           items:

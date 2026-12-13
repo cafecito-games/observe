@@ -220,6 +220,9 @@ extension DashboardWidgetDescriptorMatrix {
         if widget.aggregationOrder != nil {
             validateAggregationOrder(widget, descriptor: descriptor, into: &diagnostics)
         }
+        if widget.stackMode != nil {
+            validateStackMode(widget, descriptor: descriptor, into: &diagnostics)
+        }
     }
 
     private static func validateMeterDenominator(
@@ -306,57 +309,6 @@ extension DashboardWidgetDescriptorMatrix {
                     message: "Aggregation order only applies when a formula is set."
                 )
             )
-        }
-    }
-
-    private static func validateStackedAreaAggregations(
-        _ widget: DashboardWidgetDraft,
-        draft: DashboardDocumentDraft,
-        referenceIndex: DashboardInspectorReferenceIndex,
-        into diagnostics: inout [DashboardInspectorDiagnostic]
-    ) {
-        let additive = Set(DashboardInspectorValidation.additiveAggregations)
-        let referencedQuery = widget.query.flatMap { name in draft.queries.first { $0.name == name } }
-        let effectiveAgg = widget.aggregation ?? referencedQuery?.aggregation
-        let hasFormula = !(widget.formula?.isEmpty ?? true)
-
-        if let effectiveAgg {
-            if !additive.contains(effectiveAgg) {
-                diagnostics.append(
-                    DashboardInspectorDiagnostic(
-                        field: "agg",
-                        message: "Stacked area only allows additive aggregations (sum, count, or rate)."
-                    )
-                )
-            }
-        } else {
-            let isMetricBacked =
-                !(widget.metric?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
-                || (referencedQuery != nil && (referencedQuery?.source ?? .metrics) == .metrics)
-            if isMetricBacked && !hasFormula {
-                diagnostics.append(
-                    DashboardInspectorDiagnostic(
-                        field: "agg",
-                        message: "Stacked area requires an additive aggregation (sum, count, or rate)."
-                    )
-                )
-            }
-        }
-
-        if hasFormula, let formulaText = widget.formula {
-            let analysis = DashboardFormulaLinter.analyze(
-                formulaText,
-                symbols: referenceIndex.formulaSymbols
-            )
-            for leafName in analysis.resolvedLeafQueries {
-                let leafQuery = draft.queries.first { $0.name == leafName }
-                if let leafAgg = leafQuery?.aggregation, !additive.contains(leafAgg) {
-                    let message =
-                        "Formula references query '\(leafName)' with non-additive aggregation "
-                        + "'\(leafAgg.rawValue)'."
-                    diagnostics.append(DashboardInspectorDiagnostic(field: "formula", message: message))
-                }
-            }
         }
     }
 

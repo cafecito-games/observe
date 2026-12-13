@@ -13,6 +13,7 @@ extension ObserveContractFixtures {
         "record_complete_v1",
         "record_identity_mismatch",
         "record_malformed_known_field",
+        "record_stacked_area_percent",
         "record_unknown_fields",
         "record_unknown_widget",
     ]
@@ -68,6 +69,13 @@ extension ObserveContractFixtures {
     public static func dashboardRecordWithUnknownWidgetType() throws -> DashboardRecord {
         try ObserveWireDecoder.decodeDashboardRecord(
             from: rawDashboardData(named: "record_unknown_widget")
+        )
+    }
+
+    /// Dashboard record exercising `stacked_area` with `stack_mode: "percent"`, `"absolute"`, and omitted.
+    public static func dashboardRecordWithNormalizedStackedArea() throws -> DashboardRecord {
+        try ObserveWireDecoder.decodeDashboardRecord(
+            from: rawDashboardData(named: "record_stacked_area_percent")
         )
     }
 }

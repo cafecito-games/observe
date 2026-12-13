@@ -1,0 +1,62 @@
+{
+  "name": "status-class-mix",
+  "revision": 2,
+  "created_at": "2026-06-01T10:00:00Z",
+  "updated_at": "2026-06-02T12:30:00Z",
+  "updated_by": "cli:ops",
+  "document": {
+    "version": 1,
+    "dashboard": "status-class-mix",
+    "title": "HTTP Status Class Mix",
+    "project": "checkout-api",
+    "range": "1h",
+    "refresh": "30s",
+    "sections": [
+      {
+        "id": "traffic",
+        "title": "Traffic Mix",
+        "rows": [
+          {
+            "height": "medium",
+            "widgets": [
+              {
+                "type": "stacked_area",
+                "title": "HTTP status share",
+                "span": 6,
+                "metric": "http.requests",
+                "agg": "rate",
+                "group_by": ["status_class"],
+                "unit": "req/s",
+                "stack_mode": "percent",
+                "threshold": {
+                  "op": ">=",
+                  "value": 95,
+                  "label": "95% 2xx SLO"
+                }
+              },
+              {
+                "type": "stacked_area",
+                "title": "HTTP status volume (explicit absolute)",
+                "span": 3,
+                "metric": "http.requests",
+                "agg": "rate",
+                "group_by": ["status_class"],
+                "unit": "req/s",
+                "stack_mode": "absolute"
+              },
+              {
+                "type": "stacked_area",
+                "title": "HTTP status volume (legacy omitted)",
+                "span": 3,
+                "metric": "http.requests",
+                "agg": "rate",
+                "group_by": ["status_class"],
+                "unit": "req/s"
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

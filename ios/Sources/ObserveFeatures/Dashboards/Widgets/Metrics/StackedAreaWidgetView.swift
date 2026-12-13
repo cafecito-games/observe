@@ -9,6 +9,8 @@ import SwiftUI
 /// Concrete SwiftUI renderer for `stacked_area` dashboard widgets.
 @MainActor
 public struct StackedAreaWidgetView: View {
+    @Environment(\.dashboardPresentationMode) private var presentationMode
+
     public let title: String
     public let rowHeight: DashboardRowHeight
     public let outcome: MetricWidgetOutcome<StackedAreaWidgetPresentation>
@@ -28,10 +30,15 @@ public struct StackedAreaWidgetView: View {
             ObserveStackedAreaChart(
                 series: model.series,
                 unit: model.unit,
+                mode: model.stackMode,
+                coverage: model.coverage,
+                zeroTotalTimestamps: model.zeroTotalTimestamps,
+                bucketStep: model.bucketStep,
+                allowsInteraction: presentationMode != .glance,
                 timeRange: model.timeDomain,
                 threshold: model.threshold,
                 showAxes: true,
-                legendStyle: model.series.count > 1 ? .compact : .hidden,
+                legendStyle: (model.series.count > 1 || model.stackMode == .percent) ? .compact : .hidden,
                 accessibilityTitle: title,
                 height: chartHeight
             )

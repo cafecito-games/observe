@@ -48,6 +48,14 @@ func validateWidgetCommonOptions(widget Widget, addWidgetError func(field, messa
 			addWidgetError("agg_order", "agg_order only applies to a widget with a formula")
 		}
 	}
+	if widget.StackMode != "" {
+		switch {
+		case !IsValidStackMode(widget.StackMode):
+			addWidgetError("stack_mode", fmt.Sprintf("unsupported stack_mode %q (must be %q or %q)", widget.StackMode, StackModeAbsolute, StackModePercent))
+		case widget.Type != WidgetTypeStackedArea:
+			addWidgetError("stack_mode", "stack_mode is only supported on stacked_area widgets")
+		}
+	}
 	if widget.Compare != "" && widget.Compare != ComparePreviousWindow {
 		addWidgetError("compare", fmt.Sprintf("unsupported compare mode %q (must be %q)", widget.Compare, ComparePreviousWindow))
 	}
@@ -263,6 +271,11 @@ func validateWidgetByType(
 				} else {
 					addWidgetError("formula", fmt.Sprintf("stacked_area formula references query %q with non-additive aggregation %q; only sum, count, and rate are additive", ref, meta.agg))
 				}
+			}
+		}
+		if widget.StackMode == StackModePercent && widget.Threshold != nil {
+			if !math.IsNaN(widget.Threshold.Value) && !math.IsInf(widget.Threshold.Value, 0) && (widget.Threshold.Value < 0 || widget.Threshold.Value > 100) {
+				addWidgetError("threshold.value", "threshold value must be between 0 and 100 when stack_mode is percent")
 			}
 		}
 

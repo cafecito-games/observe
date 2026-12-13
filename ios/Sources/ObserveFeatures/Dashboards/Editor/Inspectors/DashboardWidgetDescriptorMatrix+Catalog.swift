@@ -116,7 +116,7 @@ extension DashboardWidgetDescriptorMatrix {
             supportsAggregationOrder: false,
             scopeFields: metricScope,
             staticAndOperationalFields: [],
-            visualizationFields: [.unit, .threshold],
+            visualizationFields: [.unit, .stackMode, .threshold],
             requiredFields: [],
             supportsLogBucketStep: true
         )

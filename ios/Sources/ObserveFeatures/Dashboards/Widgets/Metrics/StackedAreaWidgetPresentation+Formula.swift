@@ -53,21 +53,17 @@ extension StackedAreaWidgetPresentationBuilder {
                 sawNonFinite: extracted.sawNonFinite, sawOtherValues: false, aggregation: effectiveAgg)
         }
 
-        let stacked = ObserveStackedAreaGeometry.stack(
-            inputs: extracted.inputs,
-            allKnownTimestamps: Array(extracted.allTimestamps),
-            bucketStep: formulaData.step
-        )
-        let allDates = stacked.flatMap { $0.allPoints.map(\.timestamp) }
-        return finalizeLoaded(
-            FinalizeInput(
+        return stackAndFinalize(
+            StackBuildRequest(
                 widget: widget,
-                stacked: stacked,
+                inputs: extracted.inputs,
+                allKnownTimestamps: Array(extracted.allTimestamps),
+                bucketStep: formulaData.step,
                 unit: config.formulaChartUnit(aggregation: effectiveAgg),
-                timeDomain: config.timeDomain(from: formulaData, fallbackDates: allDates),
+                resolveTimeDomain: { config.timeDomain(from: formulaData, fallbackDates: $0) },
                 config: config,
                 aggregation: effectiveAgg,
-                subtitle: MetricWidgetDataExtractor.metadataSubtitle(
+                baseSubtitle: MetricWidgetDataExtractor.metadataSubtitle(
                     aggregation: effectiveAgg,
                     groupBy: config.groupBy,
                     top: config.top

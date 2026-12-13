@@ -24,6 +24,7 @@ extension DashboardDecoder {
         let aggregations: [MetricAggregation]
         let step: String?
         let unit: String?
+        let stackMode: DashboardStackMode?
         let compare: DashboardCompareMode?
         let sparkline: Bool
         let colourBy: DashboardColourThresholds?
@@ -179,6 +180,7 @@ extension DashboardDecoder {
             aggregations: visualization.aggregations,
             step: visualization.step,
             unit: visualization.unit,
+            stackMode: visualization.stackMode,
             compare: visualization.compare,
             sparkline: visualization.sparkline,
             colourBy: visualization.colourBy,
@@ -248,6 +250,7 @@ extension DashboardDecoder {
             aggregations: try optionalEnumArray(in: object, key: "aggs", path: joinPath(path, "aggs")),
             step: try optionalNonEmptyString(in: object, key: "step", path: joinPath(path, "step")),
             unit: try optionalNonEmptyString(in: object, key: "unit", path: joinPath(path, "unit")),
+            stackMode: try optionalStrictEnum(in: object, key: "stack_mode", path: joinPath(path, "stack_mode")),
             compare: try optionalEnum(in: object, key: "compare", path: joinPath(path, "compare")),
             sparkline: try optionalBool(
                 in: object,

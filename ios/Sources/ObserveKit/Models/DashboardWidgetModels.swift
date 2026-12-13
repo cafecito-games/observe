@@ -84,6 +84,13 @@ public enum DashboardMeterStyle: String, Sendable, Hashable, CaseIterable, Codab
     case radial
 }
 
+/// Selects whether a `stacked_area` widget stacks raw additive values (`.absolute`, default)
+/// or normalizes each positive-total bucket to 100% shares (`.percent`).
+public enum DashboardStackMode: String, Sendable, Hashable, CaseIterable, Codable {
+    case absolute
+    case percent
+}
+
 /// Supported comparison periods for stat widgets.
 public enum DashboardCompareMode: String, Sendable, Hashable, CaseIterable, Codable {
     case previousWindow = "previous_window"
@@ -180,6 +187,7 @@ public struct DashboardWidget: Sendable, Hashable, Identifiable {
     public let aggregations: [MetricAggregation]
     public let step: String?
     public let unit: String?
+    public let stackMode: DashboardStackMode?
     public let compare: DashboardCompareMode?
     public let sparkline: Bool
     public let colourBy: DashboardColourThresholds?
@@ -217,6 +225,11 @@ public struct DashboardWidget: Sendable, Hashable, Identifiable {
         style ?? .linear
     }
 
+    /// Effective stacking mode for `stacked_area` widgets, defaulting to `.absolute` when omitted.
+    public var effectiveStackMode: DashboardStackMode {
+        stackMode ?? .absolute
+    }
+
     /// Wire type string for this widget.
     public var rawType: String {
         kind.rawType
@@ -241,6 +254,7 @@ public struct DashboardWidget: Sendable, Hashable, Identifiable {
         aggregations: [MetricAggregation] = [],
         step: String? = nil,
         unit: String? = nil,
+        stackMode: DashboardStackMode? = nil,
         compare: DashboardCompareMode? = nil,
         sparkline: Bool = false,
         colourBy: DashboardColourThresholds? = nil,
@@ -282,6 +296,7 @@ public struct DashboardWidget: Sendable, Hashable, Identifiable {
         self.aggregations = aggregations
         self.step = step
         self.unit = unit
+        self.stackMode = stackMode
         self.compare = compare
         self.sparkline = sparkline
         self.colourBy = colourBy

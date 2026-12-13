@@ -972,3 +972,257 @@ func TestValidationErrorsWithFileAttachesToEveryFinding(t *testing.T) {
 	}
 	assert.Empty(t, findings[0].File, "WithFile must not mutate the receiver")
 }
+
+func TestValidateStackedAreaStackMode(t *testing.T) {
+	t.Run("valid stacked_area modes and threshold bounds", func(t *testing.T) {
+		validCases := []struct {
+			name   string
+			widget Widget
+		}{
+			{
+				name: "omitted stack_mode (legacy board compatibility)",
+				widget: Widget{
+					Type:    WidgetTypeStackedArea,
+					Metric:  "http.requests",
+					Agg:     "rate",
+					GroupBy: []string{"status_class"},
+				},
+			},
+			{
+				name: "explicit stack_mode absolute",
+				widget: Widget{
+					Type:      WidgetTypeStackedArea,
+					Metric:    "http.requests",
+					Agg:       "sum",
+					StackMode: StackModeAbsolute,
+					Threshold: &ThresholdRule{Op: ">", Value: 500},
+				},
+			},
+			{
+				name: "stack_mode percent without threshold",
+				widget: Widget{
+					Type:      WidgetTypeStackedArea,
+					Metric:    "http.requests",
+					Agg:       "rate",
+					GroupBy:   []string{"status_class"},
+					Unit:      "req/s",
+					StackMode: StackModePercent,
+				},
+			},
+			{
+				name: "stack_mode percent with threshold 0",
+				widget: Widget{
+					Type:      WidgetTypeStackedArea,
+					Metric:    "http.requests",
+					Agg:       "count",
+					StackMode: StackModePercent,
+					Threshold: &ThresholdRule{Op: ">=", Value: 0},
+				},
+			},
+			{
+				name: "stack_mode percent with threshold 50",
+				widget: Widget{
+					Type:      WidgetTypeStackedArea,
+					Metric:    "http.requests",
+					Agg:       "sum",
+					StackMode: StackModePercent,
+					Threshold: &ThresholdRule{Op: ">=", Value: 50},
+				},
+			},
+			{
+				name: "stack_mode percent with threshold 100",
+				widget: Widget{
+					Type:      WidgetTypeStackedArea,
+					Metric:    "http.requests",
+					Agg:       "rate",
+					StackMode: StackModePercent,
+					Threshold: &ThresholdRule{Op: "<=", Value: 100},
+				},
+			},
+		}
+
+		for _, testCase := range validCases {
+			t.Run(testCase.name, func(t *testing.T) {
+				board := validBaseDashboard()
+				board.Sections[0].Rows[0].Widgets[0] = testCase.widget
+				require.NoError(t, board.Validate())
+			})
+		}
+	})
+
+	t.Run("rejections report exact field paths", func(t *testing.T) {
+		invalidCases := []struct {
+			name     string
+			mutate   func(*Dashboard)
+			expected []expectedValidationError
+		}{
+			{
+				name: "invalid stack_mode enum",
+				mutate: func(board *Dashboard) {
+					board.Sections[0].Rows[0].Widgets[0] = Widget{
+						Type:      WidgetTypeStackedArea,
+						Metric:    "http.requests",
+						Agg:       "rate",
+						StackMode: StackMode("fraction"),
+					}
+				},
+				expected: []expectedValidationError{
+					{sectionID: "overview", rowIndex: new(0), widgetIndex: new(0), field: "stack_mode", contains: `unsupported stack_mode "fraction"`},
+				},
+			},
+			{
+				name: "whitespace-padded stack_mode rejected",
+				mutate: func(board *Dashboard) {
+					board.Sections[0].Rows[0].Widgets[0] = Widget{
+						Type:      WidgetTypeStackedArea,
+						Metric:    "http.requests",
+						Agg:       "rate",
+						StackMode: StackMode(" percent "),
+					}
+				},
+				expected: []expectedValidationError{
+					{sectionID: "overview", rowIndex: new(0), widgetIndex: new(0), field: "stack_mode", contains: `unsupported stack_mode " percent "`},
+				},
+			},
+			{
+				name: "stack_mode on timeseries rejected",
+				mutate: func(board *Dashboard) {
+					board.Sections[0].Rows[0].Widgets[0] = Widget{
+						Type:      WidgetTypeTimeseries,
+						Metric:    "http.requests",
+						Agg:       "rate",
+						StackMode: StackModePercent,
+					}
+				},
+				expected: []expectedValidationError{
+					{sectionID: "overview", rowIndex: new(0), widgetIndex: new(0), field: "stack_mode", contains: "stack_mode is only supported on stacked_area widgets"},
+				},
+			},
+			{
+				name: "stack_mode on bar rejected",
+				mutate: func(board *Dashboard) {
+					board.Sections[0].Rows[0].Widgets[0] = Widget{
+						Type:      WidgetTypeBar,
+						Metric:    "http.requests",
+						Agg:       "sum",
+						StackMode: StackModePercent,
+					}
+				},
+				expected: []expectedValidationError{
+					{sectionID: "overview", rowIndex: new(0), widgetIndex: new(0), field: "stack_mode", contains: "stack_mode is only supported on stacked_area widgets"},
+				},
+			},
+			{
+				name: "stack_mode on stat rejected",
+				mutate: func(board *Dashboard) {
+					board.Sections[0].Rows[0].Widgets[0] = Widget{
+						Type:      WidgetTypeStat,
+						Metric:    "http.requests",
+						Agg:       "sum",
+						StackMode: StackModeAbsolute,
+					}
+				},
+				expected: []expectedValidationError{
+					{sectionID: "overview", rowIndex: new(0), widgetIndex: new(0), field: "stack_mode", contains: "stack_mode is only supported on stacked_area widgets"},
+				},
+			},
+			{
+				name: "stack_mode on log_volume rejected",
+				mutate: func(board *Dashboard) {
+					board.Sections[0].Rows[0].Widgets[0] = Widget{
+						Type:      WidgetTypeLogVolume,
+						StackMode: StackModePercent,
+					}
+				},
+				expected: []expectedValidationError{
+					{sectionID: "overview", rowIndex: new(0), widgetIndex: new(0), field: "stack_mode", contains: "stack_mode is only supported on stacked_area widgets"},
+				},
+			},
+			{
+				name: "stack_mode percent with inline non-additive agg rejected",
+				mutate: func(board *Dashboard) {
+					board.Sections[0].Rows[0].Widgets[0] = Widget{
+						Type:      WidgetTypeStackedArea,
+						Metric:    "http.requests",
+						Agg:       "avg",
+						StackMode: StackModePercent,
+					}
+				},
+				expected: []expectedValidationError{
+					{sectionID: "overview", rowIndex: new(0), widgetIndex: new(0), field: "agg", contains: `stacked_area does not allow non-additive aggregation "avg"`},
+				},
+			},
+			{
+				name: "stack_mode percent with named query percentile agg rejected",
+				mutate: func(board *Dashboard) {
+					query := board.Queries["checkout_latency"]
+					query.Agg = "p99"
+					board.Queries["checkout_latency"] = query
+					board.Sections[0].Rows[0].Widgets[0] = Widget{
+						Type:      WidgetTypeStackedArea,
+						Query:     "checkout_latency",
+						StackMode: StackModePercent,
+					}
+				},
+				expected: []expectedValidationError{
+					{sectionID: "overview", rowIndex: new(0), widgetIndex: new(0), field: "agg", contains: `stacked_area does not allow percentile aggregation "p99"`},
+				},
+			},
+			{
+				name: "stack_mode percent with formula leaf percentile agg rejected",
+				mutate: func(board *Dashboard) {
+					query := board.Queries["checkout_latency"]
+					query.Agg = "p95"
+					board.Queries["checkout_latency"] = query
+					board.Sections[0].Rows[0].Widgets[0] = Widget{
+						Type:      WidgetTypeStackedArea,
+						Formula:   "checkout_latency + total",
+						StackMode: StackModePercent,
+					}
+				},
+				expected: []expectedValidationError{
+					{sectionID: "overview", rowIndex: new(0), widgetIndex: new(0), field: "formula", contains: `stacked_area formula references query "checkout_latency" with percentile aggregation "p95"`},
+				},
+			},
+			{
+				name: "stack_mode percent with threshold below 0 rejected",
+				mutate: func(board *Dashboard) {
+					board.Sections[0].Rows[0].Widgets[0] = Widget{
+						Type:      WidgetTypeStackedArea,
+						Metric:    "http.requests",
+						Agg:       "rate",
+						StackMode: StackModePercent,
+						Threshold: &ThresholdRule{Op: ">=", Value: -0.1},
+					}
+				},
+				expected: []expectedValidationError{
+					{sectionID: "overview", rowIndex: new(0), widgetIndex: new(0), field: "threshold.value", contains: "threshold value must be between 0 and 100 when stack_mode is percent"},
+				},
+			},
+			{
+				name: "stack_mode percent with threshold above 100 rejected",
+				mutate: func(board *Dashboard) {
+					board.Sections[0].Rows[0].Widgets[0] = Widget{
+						Type:      WidgetTypeStackedArea,
+						Metric:    "http.requests",
+						Agg:       "rate",
+						StackMode: StackModePercent,
+						Threshold: &ThresholdRule{Op: ">=", Value: 100.1},
+					}
+				},
+				expected: []expectedValidationError{
+					{sectionID: "overview", rowIndex: new(0), widgetIndex: new(0), field: "threshold.value", contains: "threshold value must be between 0 and 100 when stack_mode is percent"},
+				},
+			},
+		}
+
+		for _, testCase := range invalidCases {
+			t.Run(testCase.name, func(t *testing.T) {
+				board := validBaseDashboard()
+				testCase.mutate(&board)
+				err := board.Validate()
+				assertValidationErrors(t, err, testCase.expected)
+			})
+		}
+	})
+}
