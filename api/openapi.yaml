@@ -2563,6 +2563,12 @@ components:
       type: object
     MetricDistributionResult:
       properties:
+        boundaries:
+          description: Shared increasing value boundaries. Each bin includes its lower endpoint. Only the last includes its upper endpoint. Absent without observed slices.
+          items:
+            format: double
+            type: number
+          type: array
         from:
           description: Resolved inclusive query window start timestamp.
           format: date-time
@@ -2575,6 +2581,11 @@ components:
           items:
             $ref: "#/components/schemas/MetricDistributionSeries"
           type: array
+        step_seconds:
+          description: Requested step in seconds, omitted for whole-window queries.
+          format: int64
+          minimum: 10
+          type: integer
         to:
           description: Resolved inclusive query window end timestamp.
           format: date-time
@@ -2627,6 +2638,11 @@ components:
           description: DDSketch relative accuracy parameter governing adaptive bin widths.
           format: double
           type: number
+        slices:
+          description: Chronological time slices including gaps, only when step is provided.
+          items:
+            $ref: "#/components/schemas/MetricDistributionSlice"
+          type: array
         type:
           description: Metric kind.
           enum:
@@ -2644,6 +2660,27 @@ components:
         - max
         - relative_accuracy
         - buckets
+      type: object
+    MetricDistributionSlice:
+      properties:
+        count:
+          description: Total samples in the slice. Zero indicates missing data.
+          format: int64
+          minimum: 0
+          type: integer
+        counts:
+          description: One count per shared value interval. Omitted for missing slices.
+          items:
+            format: int64
+            type: integer
+          type: array
+        start:
+          description: UTC slice start aligned to a multiple of step_seconds since the Unix epoch.
+          format: date-time
+          type: string
+      required:
+        - start
+        - count
       type: object
     MetricNameInfo:
       properties:
@@ -3937,6 +3974,12 @@ components:
           items:
             type: string
           type: array
+        heatmap_mode:
+          description: Heatmap rows show groups by default, or shared value intervals in distribution mode. Distribution requires a step divisible by 10s.
+          enum:
+            - group
+            - distribution
+          type: string
         level:
           description: Issue severity level filter for issue_list widgets.
           type: string
@@ -7352,6 +7395,15 @@ paths:
       description: "Merges persisted DDSketch blobs across the requested inclusive time window per label group and returns approximate p25, p50 and p75 quartiles alongside adaptive histogram bins. Empty distributions return series: []."
       operationId: getMetricDistribution
       parameters:
+        - description: Optional positive Go duration divisible by 10s. Also returns Unix-aligned time slices on a shared value axis. The inclusive end may start a new slice.
+          explode: false
+          in: query
+          name: step
+          schema:
+            description: Optional positive Go duration divisible by 10s. Also returns Unix-aligned time slices on a shared value axis. The inclusive end may start a new slice.
+            examples:
+              - 1m
+            type: string
         - description: Project ID or slug to filter by.
           explode: false
           in: query

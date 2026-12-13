@@ -1275,6 +1275,16 @@ func TestOpenAPIContractLiveResponses(t *testing.T) {
 			"&where=" + url.QueryEscape("server_id=node-1")
 
 		whereBody := assertJSONContract(t, "populated", http.MethodGet, "/v1/metrics/distribution", populated.queryBaseURL, whereQuery, populated.queryToken, nil, http.StatusOK)
+		slicedBody := assertJSONContract(t, "populated", http.MethodGet, "/v1/metrics/distribution", populated.queryBaseURL, whereQuery+"&step=1m", populated.queryToken, nil, http.StatusOK)
+		var sliced model.MetricDistributionResult
+		require.NoError(t, json.Unmarshal(slicedBody, &sliced))
+		require.Equal(t, int64(60), sliced.StepSeconds)
+		require.Len(t, sliced.Series, 1)
+		require.NotEmpty(t, sliced.Boundaries)
+		require.NotEmpty(t, sliced.Series[0].Slices)
+		assertJSONContract(t, "empty", http.MethodGet, "/v1/metrics/distribution", emptyBaseURL, whereQuery+"&step=1m", emptyToken, nil, http.StatusOK)
+		assertJSONContract(t, "error-400-step", http.MethodGet, "/v1/metrics/distribution", populated.queryBaseURL, whereQuery+"&step=1s", populated.queryToken, nil, http.StatusBadRequest)
+		assertJSONContract(t, "error-401-step", http.MethodGet, "/v1/metrics/distribution", populated.queryBaseURL, whereQuery+"&step=1m", "", nil, http.StatusUnauthorized)
 		var whereResult model.MetricDistributionResult
 		require.NoError(t, json.Unmarshal(whereBody, &whereResult))
 		assert.Equal(t, "game.tick.duration_ms", whereResult.Name)

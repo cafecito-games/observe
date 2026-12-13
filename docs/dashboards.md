@@ -542,7 +542,7 @@ than ignored.
 | `stacked_area` | `queryMetrics` (or `queryLogs` / Stage 2 batch) | `query`, `formula`, or inline `metric`/`source`; additive `agg` for metrics | Only `sum`, `count`, `rate` allowed; rejects percentiles |
 | `log_volume` | `queryLogs` | *(none beyond `type`)* | Stacked log counts by severity level |
 | `bar` | `queryMetrics` (or `queryLogs` / Stage 2 batch) | `query`, `formula`, or inline `metric`/`source` | Horizontal top-`k` bar chart |
-| `heatmap` | `queryMetrics` (or Stage 2 batch) | metric `query`, `formula`, or inline `metric` | Group × time heat cells (rejects `logs`) |
+| `heatmap` | `queryMetrics` or `GET /v1/metrics/distribution` | metric `query` or inline `metric`, also `formula` in group mode | Group × time by default. Use `heatmap_mode: distribution` with `step` for value × time. |
 | `histogram` | `GET /v1/metrics/distribution` (**Stage 2**) | metric `query` or inline `metric` | DDSketch distribution buckets (rejects `formula` and `logs`) |
 | `box_plot` | `GET /v1/metrics/distribution` | metric `query` or inline `metric` | Approximate quartiles with observed min/max whiskers per group |
 | `issue_list` | `listIssues` | *(none beyond `type`)* | Ranked error groups with sparklines |
@@ -604,11 +604,62 @@ accept `project` and `range` (inheriting the board's `project` and `range` when 
    - **Required:** one of `query`, `formula`, or inline `metric`/`source`.
    - **Accepted:** `title`, `span`, `project`, `range`, `where`, `group_by`, `top`, `agg`, `step`,
      `unit`, `colour_by`, plus `levels`/`q` when using inline `source: logs`.
-10. **`heatmap`** — *Source: `queryMetrics` (or Stage 2 `POST /v1/metrics/batch`)*
+10. **`heatmap`** — *Group mode uses `queryMetrics` (or Stage 2 `POST /v1/metrics/batch`).*
+    - **Group mode** is the default when `heatmap_mode` is omitted or set to `group`.
     - **Required:** a metric `query`, `formula`, or inline `metric`.
     - **Accepted:** `title`, `span`, `project`, `range`, `where`, `group_by`, `top`, `agg`, `step`,
       `unit`.
     - **Rejected:** `source: logs` or a `query` with `source: logs`.
+    - **Distribution mode** shows the sample count in each value interval over time.
+      Set `heatmap_mode: distribution` and supply an inline metric or named metric query.
+      Specify a positive Go duration divisible by 10 seconds in `step` on the widget or
+      named query. The widget step takes precedence. Logs, formulas, `agg` (including a
+      named query's default), `aggs` and options specific to other widgets are invalid.
+
+      ```yaml
+      - type: heatmap
+        title: Checkout latency
+        heatmap_mode: distribution
+        metric: api.latency
+        where: {env: prod}
+        group_by: [service]
+        top: 3
+        range: 1h
+        step: 1m
+        unit: ms
+      ```
+
+      Send a single authenticated `GET /v1/metrics/distribution` with `step=1m`, the
+      usual `project`, `name`, inclusive `from` and `to`, repeated `where` filters,
+      `group_by` and `top`. Omit `step` for the original whole-window histogram.
+      A sliced response adds `step_seconds` even when `series` is empty. Its absence
+      means the server did not provide slices. Groups rank once by total window count.
+
+      Each series has chronological `slices` starting at UTC multiples of the step
+      since the Unix epoch. A boundary timestamp belongs to the next slice, including
+      a new last slice if `to` lands on that boundary. Partial first and last slices
+      include the complete stored buckets containing the endpoints, so samples outside
+      the exact range can contribute within those buckets. Resolution is 10 seconds.
+      For windows longer than six hours with a whole-minute step, partitions with
+      minute rollups use those instead. Each bucket contributes once.
+
+      All returned groups share `boundaries` spanning their observed extrema, with
+      up to 32 equal-width bins. Duplicate floating-point edges collapse. A constant
+      uses one interval extended to the adjacent finite value. Each slice has a
+      `start` and total `count`. Missing slices have zero total and omit `counts`.
+      Observed slices include explicit zeros in `counts`, with element i covering
+      `[boundaries[i], boundaries[i+1])` and the final interval including its upper
+      edge. Counts are approximate because each merged DDSketch bin contributes its
+      entire weight at its midpoint.
+
+      The smaller of `storage.max_query_points` and 150,000 bounds scanned buckets
+      and, separately, result points. The scan also caps encoded sketches at 16 MiB.
+      Every group header and adaptive bin counts before ranking. Add the shared edges
+      and one point per slice plus one per value bin for every selected group, even
+      across gaps. HTTP 400 indicates an invalid step or exceeded budget. Increase
+      the step or reduce groups for a large grid. Narrow filters or shorten the range
+      for scan limits. Response examples live in
+      [the client fixtures](../sdk/go/client/testdata/distribution_slices).
 11. **`histogram`** — *Source: `GET /v1/metrics/distribution` (**Stage 2**)*
     - **Required:** a metric `query` or inline `metric`.
     - **Accepted:** `title`, `span`, `project`, `range`, `where`, `unit`.
