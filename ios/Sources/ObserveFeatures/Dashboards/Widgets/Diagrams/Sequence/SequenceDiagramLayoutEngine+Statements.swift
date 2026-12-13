@@ -99,7 +99,8 @@ extension SequenceLayoutBuilder {
         participantID: String,
         depth: Int,
         startY: CGFloat,
-        endY: CGFloat
+        endY: CGFloat,
+        clampedMaxY: CGFloat? = nil
     ) {
         guard let slotIndex = slotIndexByID[participantID] else { return }
         let slot = slots[slotIndex]
@@ -109,7 +110,15 @@ extension SequenceLayoutBuilder {
             slot.centerX + slot.width / 2 - metrics.activationWidth,
             slot.centerX - metrics.activationWidth / 2 + offsetX
         )
-        let barRect = CGRect(x: barX, y: startY, width: metrics.activationWidth, height: max(12, endY - startY))
+        let rawEndY = max(startY + 12, endY)
+        let finalEndY = clampedMaxY.map { min($0, rawEndY) } ?? rawEndY
+        let finalStartY = min(startY, finalEndY)
+        let barRect = CGRect(
+            x: barX,
+            y: finalStartY,
+            width: metrics.activationWidth,
+            height: max(0, finalEndY - finalStartY)
+        )
         let barID = "activation-\(nextActivationCounter)"
         nextActivationCounter += 1
         activations.append(

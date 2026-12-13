@@ -12,52 +12,6 @@ extension SequenceLayoutBuilder {
         let canvasBottomY: CGFloat
     }
 
-    mutating func prescanLifecycleRows() {
-        var flatMessages: [DashboardMermaidSequenceMessage] = []
-        collectMessages(model.statements, into: &flatMessages)
-
-        for participant in model.participants where participant.created {
-            let matchIndex =
-                flatMessages.firstIndex { $0.to == participant.id }
-                ?? flatMessages.firstIndex { $0.from == participant.id }
-            if let matchIndex {
-                creatingRowByParticipant[participant.id] = matchIndex
-                participantByCreatingRow[matchIndex] = participant.id
-                if let slotIndex = slotIndexByID[participant.id] {
-                    slots[slotIndex].isCreatedInline = true
-                }
-            }
-        }
-
-        for participant in model.participants where participant.destroyed {
-            if let lastIndex = flatMessages.lastIndex(where: {
-                $0.to == participant.id || $0.from == participant.id
-            }) {
-                destroyingRowByParticipant[participant.id] = lastIndex
-            }
-        }
-    }
-
-    private func collectMessages(
-        _ statements: [DashboardMermaidSequenceStatement],
-        into output: inout [DashboardMermaidSequenceMessage]
-    ) {
-        for statement in statements {
-            switch statement {
-            case .message(let message):
-                output.append(message)
-            case .fragment(let fragment):
-                for section in fragment.sections {
-                    collectMessages(section.statements, into: &output)
-                }
-            case .rect(let rect):
-                collectMessages(rect.statements, into: &output)
-            case .note, .activation, .autonumber:
-                break
-            }
-        }
-    }
-
     mutating func initializeVerticalBaseline() {
         let hasTitle = !model.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         var currentY = metrics.outerMargin
@@ -86,25 +40,17 @@ extension SequenceLayoutBuilder {
     mutating func finalizeLifecyclesAndActivations() -> CGFloat {
         let bodyBottomY = max(cursorY + 14, topHeaderY + metrics.headerHeight + 72)
 
-        for participant in model.participants {
-            if let openEntries = activationStacks[participant.id], !openEntries.isEmpty {
-                for entry in openEntries {
-                    emitActivationBar(
-                        participantID: participant.id,
-                        depth: entry.depth,
-                        startY: entry.startY,
-                        endY: bodyBottomY
-                    )
-                }
-                activationStacks[participant.id] = []
-            }
-        }
-
         for index in slots.indices {
             let participant = slots[index].participant
             if participant.destroyed {
                 let rowY = destroyingRowByParticipant[participant.id].flatMap { messageYByRow[$0] }
-                let destroyY = rowY.map { min(bodyBottomY, $0 + 20) } ?? (bodyBottomY - 8)
+                let existingMaxY =
+                    activations
+                    .filter { $0.participantID == participant.id }
+                    .map(\.frame.maxY)
+                    .max()
+                let baseDestroyY = rowY.map { min(bodyBottomY, $0 + 20) } ?? (bodyBottomY - 8)
+                let destroyY = existingMaxY.map { min(bodyBottomY, max(baseDestroyY, $0)) } ?? baseDestroyY
                 slots[index].destroyMarkerCenter = CGPoint(x: slots[index].centerX, y: destroyY)
                 slots[index].footerFrame = nil
             } else {
@@ -115,6 +61,25 @@ extension SequenceLayoutBuilder {
                     height: metrics.footerHeight
                 )
             }
+        }
+
+        for index in slots.indices {
+            let participantID = slots[index].participant.id
+            guard let openEntries = activationStacks[participantID], !openEntries.isEmpty else {
+                continue
+            }
+            let destroyY = slots[index].destroyMarkerCenter?.y
+            let targetEndY = destroyY ?? bodyBottomY
+            for entry in openEntries {
+                emitActivationBar(
+                    participantID: participantID,
+                    depth: entry.depth,
+                    startY: entry.startY,
+                    endY: targetEndY,
+                    clampedMaxY: destroyY
+                )
+            }
+            activationStacks[participantID] = []
         }
         return bodyBottomY
     }

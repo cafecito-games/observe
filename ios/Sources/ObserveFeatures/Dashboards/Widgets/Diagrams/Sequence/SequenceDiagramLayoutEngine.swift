@@ -315,7 +315,8 @@ internal struct SequenceLayoutBuilder {
         }
         if abs(fromIndex - toIndex) == 1 {
             let gapIndex = min(fromIndex, toIndex)
-            requiredGaps[gapIndex] = max(requiredGaps[gapIndex], labelWidth + 20)
+            let createdTargetHalfWidth: CGFloat = model.participants[toIndex].created ? widths[toIndex] / 2 + 8 : 0
+            requiredGaps[gapIndex] = max(requiredGaps[gapIndex], labelWidth + 20 + createdTargetHalfWidth)
         }
     }
 
@@ -329,6 +330,52 @@ internal struct SequenceLayoutBuilder {
             requiredGaps[index] = max(requiredGaps[index], noteSpan)
         } else if note.placement == "left" && index > 0 {
             requiredGaps[index - 1] = max(requiredGaps[index - 1], noteSpan)
+        }
+    }
+
+    mutating func prescanLifecycleRows() {
+        var flatMessages: [DashboardMermaidSequenceMessage] = []
+        collectMessages(model.statements, into: &flatMessages)
+
+        for participant in model.participants where participant.created {
+            let matchIndex =
+                flatMessages.firstIndex { $0.to == participant.id }
+                ?? flatMessages.firstIndex { $0.from == participant.id }
+            if let matchIndex {
+                creatingRowByParticipant[participant.id] = matchIndex
+                participantByCreatingRow[matchIndex] = participant.id
+                if let slotIndex = slotIndexByID[participant.id] {
+                    slots[slotIndex].isCreatedInline = true
+                }
+            }
+        }
+
+        for participant in model.participants where participant.destroyed {
+            if let lastIndex = flatMessages.lastIndex(where: {
+                $0.to == participant.id || $0.from == participant.id
+            }) {
+                destroyingRowByParticipant[participant.id] = lastIndex
+            }
+        }
+    }
+
+    private func collectMessages(
+        _ statements: [DashboardMermaidSequenceStatement],
+        into output: inout [DashboardMermaidSequenceMessage]
+    ) {
+        for statement in statements {
+            switch statement {
+            case .message(let message):
+                output.append(message)
+            case .fragment(let fragment):
+                for section in fragment.sections {
+                    collectMessages(section.statements, into: &output)
+                }
+            case .rect(let rect):
+                collectMessages(rect.statements, into: &output)
+            case .note, .activation, .autonumber:
+                break
+            }
         }
     }
 }

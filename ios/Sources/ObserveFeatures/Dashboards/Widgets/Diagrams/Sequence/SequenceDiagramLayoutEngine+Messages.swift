@@ -30,10 +30,12 @@ extension SequenceLayoutBuilder {
         let isSelfMessage = fromIndex == toIndex
         let isCreatingTarget = participantByCreatingRow[rowIndex] == message.to && !isSelfMessage
 
-        let horizontalSpan =
-            isSelfMessage
-            ? metrics.maxAdjacentMessageSpan
-            : max(110, abs(slots[toIndex].centerX - slots[fromIndex].centerX) - 18)
+        let horizontalSpan = computeMessageLabelSpan(
+            fromIndex: fromIndex,
+            toIndex: toIndex,
+            isSelfMessage: isSelfMessage,
+            isCreatingTarget: isCreatingTarget
+        )
         let labelHeight = fullLabel.isEmpty ? 0 : metrics.estimatedWrappedHeight(fullLabel, maxWidth: horizontalSpan)
         let arrowY = placeArrowYAndInlineHeader(
             toIndex: toIndex,
@@ -48,6 +50,10 @@ extension SequenceLayoutBuilder {
             isSelfMessage: isSelfMessage,
             isCreatingTarget: isCreatingTarget
         )
+        let actualSpan =
+            isCreatingTarget
+            ? max(40, abs(toX - fromX) - 12)
+            : horizontalSpan
         let row = buildMessageRow(
             MessageRowSpec(
                 rowIndex: rowIndex,
@@ -58,7 +64,7 @@ extension SequenceLayoutBuilder {
                 isSelfMessage: isSelfMessage,
                 autonumberPrefix: autonumberPrefix,
                 fullLabel: fullLabel,
-                horizontalSpan: horizontalSpan,
+                horizontalSpan: actualSpan,
                 labelHeight: labelHeight
             )
         )
@@ -68,10 +74,32 @@ extension SequenceLayoutBuilder {
         return messageExtentSpan(row: row, fromIndex: fromIndex, toIndex: toIndex, isCreatingTarget: isCreatingTarget)
     }
 
+    private func computeMessageLabelSpan(
+        fromIndex: Int,
+        toIndex: Int,
+        isSelfMessage: Bool,
+        isCreatingTarget: Bool
+    ) -> CGFloat {
+        if isSelfMessage {
+            return metrics.maxAdjacentMessageSpan
+        }
+        let centerDistance = abs(slots[toIndex].centerX - slots[fromIndex].centerX)
+        if isCreatingTarget {
+            let shortenedDistance = centerDistance - slots[toIndex].width / 2
+            return max(40, shortenedDistance - 16)
+        }
+        return max(110, centerDistance - 18)
+    }
+
     private mutating func nextAutonumberPrefix() -> String? {
         guard autonumberEnabled else { return nil }
         let prefix = "\(autonumberCurrent)"
-        autonumberCurrent += autonumberStep
+        let (nextValue, didOverflow) = autonumberCurrent.addingReportingOverflow(autonumberStep)
+        if didOverflow {
+            autonumberEnabled = false
+        } else {
+            autonumberCurrent = nextValue
+        }
         return prefix
     }
 
@@ -191,7 +219,8 @@ extension SequenceLayoutBuilder {
             return buildSelfMessageRow(spec, arrowStyle: arrowStyle, observeID: observeID)
         }
         let midX = (spec.fromX + spec.toX) / 2
-        let labelWidth = max(64, min(spec.horizontalSpan, metrics.estimatedTextWidth(spec.fullLabel) + 16))
+        let desiredWidth = metrics.estimatedTextWidth(spec.fullLabel) + 16
+        let labelWidth = min(spec.horizontalSpan, max(min(64, spec.horizontalSpan), desiredWidth))
         let labelFrame = CGRect(
             x: midX - labelWidth / 2,
             y: spec.arrowY - max(16, spec.labelHeight) - 5,

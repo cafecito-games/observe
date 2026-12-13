@@ -222,6 +222,70 @@ struct SequenceDiagramLayoutEngineTests {
         #expect(SequenceDiagramColorParser.parse("expression(alert(1))") == nil)
         #expect(SequenceDiagramColorParser.parse("") == nil)
     }
+}
+
+extension SequenceDiagramLayoutEngineTests {
+    @Test("Autonumber handles Int.max overflow without trapping")
+    func autonumberOverflowDoesNotTrap() throws {
+        let source = """
+            sequenceDiagram
+              autonumber 9223372036854775807
+              A->>B: Ping
+              B-->>A: Pong
+            """
+        let doc = try DashboardMermaidParser.parse(source)
+        let model = try #require(doc.sequence)
+        let layout = SequenceDiagramLayoutEngine.layout(model: model, widthMode: .regular)
+
+        #expect(layout.messages.count == 2)
+        #expect(layout.messages[0].autonumberPrefix == "9223372036854775807")
+        #expect(layout.messages[1].autonumberPrefix == nil)
+    }
+
+    @Test("Open activation bars clamp cleanly at destroyed participant lifeline marker")
+    func openActivationClampsAtDestroyMarker() throws {
+        let source = """
+            sequenceDiagram
+              participant A
+              participant B
+              participant C
+              A->>+B: Start
+              destroy B
+              B-->>A: Done
+              A->>C: Continue
+            """
+        let doc = try DashboardMermaidParser.parse(source)
+        let model = try #require(doc.sequence)
+        let layout = SequenceDiagramLayoutEngine.layout(model: model, widthMode: .regular)
+
+        let participantB = try #require(layout.participants.first { $0.id == "B" })
+        let destroyCenter = try #require(participantB.destroyMarkerCenter)
+        let activationB = try #require(layout.activations.first { $0.participantID == "B" })
+        let continueMessage = try #require(layout.messages.last)
+
+        #expect(activationB.frame.maxY <= destroyCenter.y)
+        #expect(activationB.frame.maxY < continueMessage.y)
+    }
+
+    @Test("Creation message label does not overlap inline created participant header in compact mode")
+    func creationMessageLabelDoesNotOverlapInlineHeaderInCompactMode() throws {
+        let source = """
+            sequenceDiagram
+              participant A
+              create participant B as Background Worker Service
+              A->>B: Start background job
+            """
+        let doc = try DashboardMermaidParser.parse(source)
+        let model = try #require(doc.sequence)
+        let layout = SequenceDiagramLayoutEngine.layout(model: model, widthMode: .compact)
+
+        let participantB = try #require(layout.participants.first { $0.id == "B" })
+        let creationMessage = try #require(layout.messages.first)
+
+        #expect(participantB.isCreatedInline)
+        #expect(!creationMessage.labelFrame.intersects(participantB.headerFrame))
+        #expect(creationMessage.labelFrame.maxX <= participantB.headerFrame.minX)
+    }
 
     private static let complexSequenceSource = """
         sequenceDiagram
