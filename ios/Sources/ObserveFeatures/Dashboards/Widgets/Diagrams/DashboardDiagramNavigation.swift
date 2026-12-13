@@ -136,7 +136,7 @@ public enum DashboardDiagramNavigation: Sendable {
                 effectiveRange: effectiveRange,
                 document: document
             )
-        case .metricDistribution, .logStream, .issues, .alerts, .transactions, .sessions:
+        case .metricDistribution, .logStream, .issues, .alerts, .transactions, .serviceGraph, .sessions:
             return []
         }
     }
