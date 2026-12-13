@@ -1146,6 +1146,7 @@ tasks:
         DESTINATION="${IOS_DESTINATION:-$(./scripts/simulator-destination.sh)}"
         OUTPUT_DIR="$(pwd)/docs/images/widgets"
         mkdir -p "${OUTPUT_DIR}"
+        TEST_RUNNER_TZ="UTC" \
         TEST_RUNNER_OBSERVE_SHOWCASE_OUTPUT_DIR="${OUTPUT_DIR}" \
         xcodebuild test -scheme Observe-Package -enableCodeCoverage NO \
           -destination "${DESTINATION}" -derivedDataPath '{{.IOS_DERIVED_DATA}}' \

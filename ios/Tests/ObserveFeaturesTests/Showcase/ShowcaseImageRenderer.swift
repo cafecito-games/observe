@@ -53,13 +53,20 @@ internal enum ShowcaseImageRenderer {
         registry: DashboardWidgetRendererRegistry,
         outputDirectory: URL
     ) throws -> ShowcaseRenderArtifact {
+        // Pin process default time zone to UTC while rendering so helpers that default to
+        // TimeZone.current (such as log stream row formatters and chart axes) match TEST_RUNNER_TZ=UTC.
+        let utcTimeZone = TimeZone(secondsFromGMT: 0) ?? .gmt
+        let previousTimeZone = NSTimeZone.default
+        NSTimeZone.default = utcTimeZone
+        defer { NSTimeZone.default = previousTimeZone }
+
         let plan = board.compilePlan()
         let rootView = ShowcaseCanvasView(board: board, plan: plan, registry: registry)
             .environment(\.colorScheme, appearance.colorScheme)
             .environment(\.horizontalSizeClass, .regular)
             .environment(\.dynamicTypeSize, .medium)
             .environment(\.locale, Locale(identifier: "en_US_POSIX"))
-            .environment(\.timeZone, TimeZone(secondsFromGMT: 0) ?? .gmt)
+            .environment(\.timeZone, utcTimeZone)
 
         let image = renderView(
             rootView,
