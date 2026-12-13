@@ -28,7 +28,7 @@ public final class TraceStore {
     @ObservationIgnored
     private let onReenrollmentRequired: (@MainActor (ObserveError) -> Void)?
     @ObservationIgnored
-    private let waterfallBuilder: @Sendable (TraceBundle) -> TraceWaterfall
+    private let waterfallBuilder: @Sendable (TraceBundle) async -> TraceWaterfall
     @ObservationIgnored
     private var loadGeneration: UInt64 = 0
     @ObservationIgnored
@@ -57,7 +57,7 @@ public final class TraceStore {
         traceService: any TraceService,
         serverURL: URL? = nil,
         onReenrollmentRequired: (@MainActor (ObserveError) -> Void)? = nil,
-        waterfallBuilder: @escaping @Sendable (TraceBundle) -> TraceWaterfall
+        waterfallBuilder: @escaping @Sendable (TraceBundle) async -> TraceWaterfall
     ) {
         self.traceID = traceID.trimmingCharacters(in: .whitespacesAndNewlines)
         self.timeRange = timeRange
@@ -205,12 +205,12 @@ public final class TraceStore {
     private nonisolated static func fetchAndBuildWaterfall(
         traceID: String,
         service: any TraceService,
-        buildWaterfall: @Sendable (TraceBundle) -> TraceWaterfall
+        buildWaterfall: @Sendable (TraceBundle) async -> TraceWaterfall
     ) async throws -> TraceWaterfall {
         try Task.checkCancellation()
         let bundle = try await service.fetchTrace(traceID: traceID)
         try Task.checkCancellation()
-        return buildWaterfall(bundle)
+        return await buildWaterfall(bundle)
     }
 
     private func applyLoadedWaterfall(_ waterfall: TraceWaterfall, generation: UInt64) {
