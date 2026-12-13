@@ -688,6 +688,7 @@ func startPopulatedContractServer(t *testing.T) populatedContractFixture {
 	traceID := transaction.TraceID.String()
 
 	childSpan := transaction.StartChild("ecs.physics")
+	childSpan.SetData("service", "physics")
 	time.Sleep(5 * time.Millisecond)
 	childSpan.Finish()
 
@@ -1011,7 +1012,7 @@ func TestOpenAPISpecUpToDate(t *testing.T) {
 			}
 		}
 	}
-	assert.Len(t, operationIDs, 60, "expected all 60 Huma Query API operations in api/openapi.yaml")
+	assert.Len(t, operationIDs, 61, "expected all 61 Huma Query API operations in api/openapi.yaml")
 
 	verifyAllRefsResolve(t, parsedDocument, parsedDocument, "$")
 }
@@ -1773,6 +1774,20 @@ func TestOpenAPIContractLiveResponses(t *testing.T) {
 		assertJSONContract(t, "error-400-conflicting-env", http.MethodGet, "/v1/traces", populated.queryBaseURL, "/v1/traces?env=production&environment=staging", populated.queryToken, nil, http.StatusBadRequest)
 		assertJSONContract(t, "error-400-over-limit", http.MethodGet, "/v1/traces", populated.queryBaseURL, "/v1/traces?limit=201", populated.queryToken, nil, http.StatusBadRequest)
 		assertJSONContract(t, "error-401", http.MethodGet, "/v1/traces", populated.queryBaseURL, "/v1/traces", "", nil, http.StatusUnauthorized)
+	})
+
+	t.Run("GET /v1/traces/service-graph", func(t *testing.T) {
+		const path = "/v1/traces/service-graph"
+		query := path + "?project=game-server&from=" + url.QueryEscape(populated.windowFromRFC3339) + "&to=" + url.QueryEscape(populated.windowToRFC3339)
+		body := assertJSONContract(t, "populated", http.MethodGet, path, populated.queryBaseURL, query, populated.queryToken, nil, http.StatusOK)
+		var graph model.ServiceGraph
+		require.NoError(t, json.Unmarshal(body, &graph))
+		require.Len(t, graph.Edges, 1)
+		assert.Equal(t, "gameserver", graph.Edges[0].Source)
+		assert.Equal(t, "physics", graph.Edges[0].Target)
+		assertJSONContract(t, "empty", http.MethodGet, path, populated.queryBaseURL, path+"?project=game-server&from=1&to=2", populated.queryToken, nil, http.StatusOK)
+		assertJSONContract(t, "error-400", http.MethodGet, path, populated.queryBaseURL, path, populated.queryToken, nil, http.StatusBadRequest)
+		assertJSONContract(t, "error-401", http.MethodGet, path, populated.queryBaseURL, query, "", nil, http.StatusUnauthorized)
 	})
 
 	t.Run("GET /v1/traces/facets", func(t *testing.T) {

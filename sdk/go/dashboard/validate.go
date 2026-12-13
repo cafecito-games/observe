@@ -4,6 +4,7 @@
 package dashboard
 
 import (
+	"cmp"
 	"fmt"
 	"maps"
 	"slices"
@@ -260,6 +261,9 @@ func (d Dashboard) validateWithMaxVersion(maxVersion int) error {
 					})
 				}
 
+				if widget.Type == WidgetTypeServiceGraph && strings.TrimSpace(cmp.Or(widget.Project, d.Project)) == "" {
+					addWidgetError("project", "service_graph requires a widget or dashboard project")
+				}
 				if widget.Type == WidgetTypeLogStream {
 					logStreamCount++
 					if logStreamCount > MaxLogStreamWidgets {
