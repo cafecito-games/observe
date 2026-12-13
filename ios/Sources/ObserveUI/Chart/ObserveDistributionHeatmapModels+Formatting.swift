@@ -61,8 +61,8 @@ extension ObserveDistributionHeatmapInterval {
     ) -> (lower: String, upper: String) {
         let delta = abs(parameters.upper - parameters.lower)
         let deltaDigits = (requireSeparation && delta > 0) ? min(max(Int(ceil(-log10(delta))) + 1, 1), 9) : 1
-        let lowerDigits = max(exactFractionDigits(for: parameters.lower) ?? 2, deltaDigits)
-        let upperDigits = max(exactFractionDigits(for: parameters.upper) ?? 2, deltaDigits)
+        let lowerDigits = max(exactFractionDigits(for: parameters.lower) ?? 9, deltaDigits)
+        let upperDigits = max(exactFractionDigits(for: parameters.upper) ?? 9, deltaDigits)
         var digits = min(max(lowerDigits, upperDigits), 9)
 
         var formattedLower = formatPreciseDecimal(

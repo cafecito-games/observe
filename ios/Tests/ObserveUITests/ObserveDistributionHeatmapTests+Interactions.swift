@@ -214,6 +214,15 @@ extension ObserveDistributionHeatmapTests {
                 "[100.25 ms, 100.75 ms)",
                 "[100.75 ms, 101 ms]",
             ])
+
+        // Non-terminating / deep-decimal shared byte boundary [1024, 1025, 2048] formats identically
+        // across neighbors of different widths and stays distinct from 1 KB.
+        let byteIntervals = makeIntervals(boundaries: [1_024, 1_025, 2_048], unit: .bytes)
+        let firstBounds = byteIntervals[0].formattedRange.dropFirst().dropLast().components(separatedBy: ", ")
+        let secondBounds = byteIntervals[1].formattedRange.dropFirst().dropLast().components(separatedBy: ", ")
+        #expect(firstBounds.count == 2 && secondBounds.count == 2)
+        #expect(firstBounds[0] == "1 KB" && secondBounds[1] == "2 KB")
+        #expect(firstBounds[1] == secondBounds[0] && firstBounds[1] != "1 KB")
     }
 
     @Test("Refreshing the heatmap model updates matching open selections and clears stale ones")
