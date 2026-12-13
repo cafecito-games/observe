@@ -313,6 +313,7 @@ extension DashboardQueryPlanner {
             ("step", !(widget.step?.isEmpty ?? true)),
             ("unit", !(widget.unit?.isEmpty ?? true)),
             ("stack_mode", widget.stackMode != nil),
+            ("histogram_mode", widget.histogramMode != nil),
             ("compare", widget.compare != nil),
             ("sparkline", widget.sparkline),
             ("colour_by", widget.colourBy != nil),
