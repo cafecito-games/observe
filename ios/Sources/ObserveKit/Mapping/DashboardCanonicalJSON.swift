@@ -265,6 +265,8 @@ extension DashboardCanonicalJSON {
         setString("env", widget.environment, in: &object)
         setInt("limit", widget.limit, in: &object)
         setString("markdown", widget.markdown, in: &object)
+        setString("mermaid", widget.mermaid, in: &object)
+        setArray("bindings", widget.bindings.map(jsonValue(for:)), in: &object)
     }
 
     private static func jsonValue(for thresholds: DashboardColourThresholds) -> JSONValue {
@@ -281,6 +283,22 @@ extension DashboardCanonicalJSON {
         object["op"] = .string(rule.op.rawValue)
         setFiniteDouble("value", rule.value, in: &object)
         setString("label", rule.label, in: &object)
+        return .object(object)
+    }
+
+    private static func jsonValue(for binding: DashboardDiagramBinding) -> JSONValue {
+        var object = binding.unknownFields
+        object["target"] = .string(binding.target)
+        setString("label", binding.label, in: &object)
+        setString("query", binding.query, in: &object)
+        setString("formula", binding.formula, in: &object)
+        setString("agg", binding.aggregation?.rawValue, in: &object)
+        setString("agg_order", binding.aggregationOrder?.rawValue, in: &object)
+        setString("unit", binding.unit, in: &object)
+        setFiniteDouble("warn_above", binding.warnAbove, in: &object)
+        setFiniteDouble("critical_above", binding.criticalAbove, in: &object)
+        setFiniteDouble("warn_below", binding.warnBelow, in: &object)
+        setFiniteDouble("critical_below", binding.criticalBelow, in: &object)
         return .object(object)
     }
 

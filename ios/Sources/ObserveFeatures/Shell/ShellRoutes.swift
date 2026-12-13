@@ -11,7 +11,9 @@ public struct LogScope: Hashable, Sendable {
     public let query: String?
     public let levels: [LogLevel]
     public let service: String?
+    public let serverID: String?
     public let environment: String?
+    public let release: String?
     public let attributes: [String: String]
     public let traceID: String?
     public let issueGroupID: String?
@@ -22,7 +24,9 @@ public struct LogScope: Hashable, Sendable {
         query: String? = nil,
         levels: [LogLevel] = [],
         service: String? = nil,
+        serverID: String? = nil,
         environment: String? = nil,
+        release: String? = nil,
         attributes: [String: String] = [:],
         traceID: String? = nil,
         issueGroupID: String? = nil
@@ -32,7 +36,9 @@ public struct LogScope: Hashable, Sendable {
         self.query = query
         self.levels = levels
         self.service = service
+        self.serverID = serverID
         self.environment = environment
+        self.release = release
         self.attributes = attributes
         self.traceID = traceID
         self.issueGroupID = issueGroupID
@@ -46,7 +52,9 @@ public struct LogScope: Hashable, Sendable {
             search: query,
             levels: levels,
             service: service,
+            serverID: serverID,
             environment: environment,
+            release: release,
             traceID: traceID,
             attributes: attributes,
             limit: limit

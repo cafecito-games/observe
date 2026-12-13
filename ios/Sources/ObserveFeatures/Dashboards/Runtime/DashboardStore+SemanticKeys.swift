@@ -96,6 +96,27 @@ extension DashboardStore {
         let lastSucceededAt: Date
     }
 
+    internal struct DiagramBindingCacheKey: Hashable, Sendable {
+        let position: DashboardWidgetPosition
+        let bindingIndex: Int
+    }
+
+    internal struct DiagramBindingSemanticSignature: Hashable, Sendable {
+        let target: String
+        let queryName: String?
+        let formulaExpression: String?
+        let aggregation: MetricAggregation
+        let unit: String?
+        let colourThresholds: DashboardColourThresholds?
+        let requestKey: SemanticRequestKey
+    }
+
+    internal struct LastGoodDiagramBindingRecord: Sendable {
+        let signature: DiagramBindingSemanticSignature
+        let reading: DashboardDiagramBindingReading
+        let lastSucceededAt: Date
+    }
+
     internal func partitionStreamRequests(
         in currentPlan: DashboardQueryPlan
     ) -> (allowed: [CanonicalLogStreamRequest], excess: Set<CanonicalLogStreamRequest>) {
@@ -146,7 +167,39 @@ extension DashboardStore {
         return (primaryKey, nil)
     }
 
-    private func semanticKey(
+    internal func makeDiagramBindingSignature(
+        _ binding: DashboardDiagramBindingExecution,
+        in currentPlan: DashboardQueryPlan
+    ) -> DiagramBindingSemanticSignature {
+        let resolvedRequestKey = resolveDiagramBindingRequestSignature(binding, in: currentPlan)
+        return DiagramBindingSemanticSignature(
+            target: binding.target,
+            queryName: binding.queryName,
+            formulaExpression: binding.formulaExpression,
+            aggregation: binding.aggregation,
+            unit: binding.unit,
+            colourThresholds: binding.colourThresholds,
+            requestKey: resolvedRequestKey
+        )
+    }
+
+    private func resolveDiagramBindingRequestSignature(
+        _ binding: DashboardDiagramBindingExecution,
+        in currentPlan: DashboardQueryPlan
+    ) -> SemanticRequestKey {
+        guard case .metricBatch(let batchRequest) = binding.primaryRequest,
+            let target = binding.formulaTarget,
+            let identity = target.semanticIdentity
+        else {
+            return semanticKey(for: binding.primaryRequest, in: currentPlan)
+        }
+        return .formulaWidget(
+            windowSignature: semanticWindow(for: batchRequest.window, in: currentPlan),
+            identity: identity
+        )
+    }
+
+    internal func semanticKey(
         for key: DashboardRequestKey,
         in currentPlan: DashboardQueryPlan
     ) -> SemanticRequestKey {

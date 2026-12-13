@@ -36,6 +36,12 @@ const (
 
 	// MaxLogStreamWidgets caps open live SSE log tail streams on a single board.
 	MaxLogStreamWidgets = 2
+
+	// MaxDiagramBindings caps total telemetry bindings on a single diagram widget.
+	MaxDiagramBindings = 64
+
+	// MaxDiagramBindingsPerTarget caps telemetry bindings attached to one diagram target.
+	MaxDiagramBindingsPerTarget = 4
 )
 
 var (
@@ -534,6 +540,7 @@ const (
 	WidgetTypeLogStream     WidgetType = "log_stream"
 	WidgetTypeTransactions  WidgetType = "transactions"
 	WidgetTypeServiceGraph  WidgetType = "service_graph"
+	WidgetTypeDiagram       WidgetType = "diagram"
 	WidgetTypeNote          WidgetType = "note"
 )
 
@@ -556,6 +563,7 @@ var allWidgetTypes = []WidgetType{
 	WidgetTypeLogStream,
 	WidgetTypeTransactions,
 	WidgetTypeServiceGraph,
+	WidgetTypeDiagram,
 	WidgetTypeNote,
 }
 
@@ -644,9 +652,94 @@ type ThresholdRule struct {
 	Label string  `yaml:"label,omitempty" json:"label,omitempty" doc:"Optional label displayed next to the threshold line."`
 }
 
+// DiagramBinding attaches a named query or formula reading to a stable target
+// element inside a Mermaid diagram widget.
+type DiagramBinding struct {
+	Target        string   `yaml:"target" json:"target" minLength:"1" doc:"Stable syntax-specific target identifier extracted from the diagram's Mermaid source."`
+	Label         string   `yaml:"label,omitempty" json:"label,omitempty" doc:"Optional short display label for this reading when multiple bindings attach to one target."`
+	Query         string   `yaml:"query,omitempty" json:"query,omitempty" doc:"Name of a declared entry in dashboard queries (mutually exclusive with formula)."`
+	Formula       string   `yaml:"formula,omitempty" json:"formula,omitempty" doc:"Named formula or inline arithmetic expression over declared queries (mutually exclusive with query)."`
+	Agg           string   `yaml:"agg,omitempty" json:"agg,omitempty" enum:"avg,sum,min,max,last,count,rate,p50,p90,p95,p99" doc:"Optional metric aggregation override for this binding."`
+	AggOrder      AggOrder `yaml:"agg_order,omitempty" json:"agg_order,omitempty" enum:"before,after" doc:"For a formula binding, whether agg runs on each operand before the formula (default) or on the formula result after it."`
+	Unit          string   `yaml:"unit,omitempty" json:"unit,omitempty" doc:"Optional display unit label (e.g. ms, %, req/s)."`
+	WarnAbove     *float64 `yaml:"warn_above,omitempty" json:"warn_above,omitempty" doc:"Value at or above which the bound target enters warning state."`
+	CriticalAbove *float64 `yaml:"critical_above,omitempty" json:"critical_above,omitempty" doc:"Value at or above which the bound target enters critical state."`
+	WarnBelow     *float64 `yaml:"warn_below,omitempty" json:"warn_below,omitempty" doc:"Value at or below which the bound target enters warning state."`
+	CriticalBelow *float64 `yaml:"critical_below,omitempty" json:"critical_below,omitempty" doc:"Value at or below which the bound target enters critical state."`
+}
+
+// EffectiveAggOrder returns the binding's aggregation order, defaulting to
+// DefaultAggOrder when omitted.
+func (b DiagramBinding) EffectiveAggOrder() AggOrder {
+	if b.AggOrder == "" {
+		return DefaultAggOrder
+	}
+	return b.AggOrder
+}
+
+// UnmarshalJSON decodes a DiagramBinding from JSON, preserving strict
+// unknown-field rejection and failing closed on explicit null or empty string
+// values for strict string and enum fields.
+func (b *DiagramBinding) UnmarshalJSON(data []byte) error {
+	trimmed := bytes.TrimSpace(data)
+	if bytes.Equal(trimmed, []byte("null")) {
+		return errors.New("diagram binding must be an object, not null")
+	}
+	if err := rejectInvalidDiagramBindingJSONFields(trimmed); err != nil {
+		return err
+	}
+	type bindingAlias DiagramBinding
+	var decoded bindingAlias
+	decoder := json.NewDecoder(bytes.NewReader(trimmed))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&decoded); err != nil {
+		return err
+	}
+	*b = DiagramBinding(decoded)
+	return nil
+}
+
+func rejectInvalidDiagramBindingJSONFields(data []byte) error {
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	token, err := decoder.Token()
+	if err != nil {
+		return err
+	}
+	if delim, ok := token.(json.Delim); !ok || delim != '{' {
+		return nil
+	}
+	for decoder.More() {
+		keyToken, keyErr := decoder.Token()
+		if keyErr != nil {
+			return keyErr
+		}
+		key, ok := keyToken.(string)
+		if !ok {
+			return nil
+		}
+		var rawValue json.RawMessage
+		if valErr := decoder.Decode(&rawValue); valErr != nil {
+			return valErr
+		}
+		trimmedValue := bytes.TrimSpace(rawValue)
+		lowerKey := strings.ToLower(key)
+		switch lowerKey {
+		case "target", "query", "formula", "agg", "agg_order":
+			if bytes.Equal(trimmedValue, []byte("null")) {
+				return fmt.Errorf("%s must be a non-empty string, not null", lowerKey)
+			}
+			var stringValue string
+			if err := json.Unmarshal(trimmedValue, &stringValue); err == nil && strings.TrimSpace(stringValue) == "" {
+				return fmt.Errorf("%s must be a non-empty string", lowerKey)
+			}
+		}
+	}
+	return nil
+}
+
 // Widget describes a single visualization or informational tile inside a Row.
 type Widget struct {
-	Type  WidgetType `yaml:"type" json:"type" enum:"stat,meter,alert_status,session_health,timeseries,quantile_band,stacked_area,log_volume,bar,pie,heatmap,histogram,box_plot,issue_list,alert_list,log_stream,transactions,service_graph,note" doc:"Widget visualization type."`
+	Type  WidgetType `yaml:"type" json:"type" enum:"stat,meter,alert_status,session_health,timeseries,quantile_band,stacked_area,log_volume,bar,pie,heatmap,histogram,box_plot,issue_list,alert_list,log_stream,transactions,service_graph,diagram,note" doc:"Widget visualization type."`
 	Title string     `yaml:"title,omitempty" json:"title,omitempty" doc:"Optional display title shown in the widget header."`
 	Span  *int       `yaml:"span,omitempty" json:"span,omitempty" minimum:"1" maximum:"12" doc:"Optional column width out of 12; omitted widgets share remaining row columns evenly."`
 
@@ -700,7 +793,9 @@ type Widget struct {
 	Env     string       `yaml:"env,omitempty" json:"env,omitempty" doc:"Environment filter for session_health widgets."`
 	Limit   int          `yaml:"limit,omitempty" json:"limit,omitempty" minimum:"0" doc:"Maximum items returned by list or stream widgets or directed edges for service_graph (default 50, maximum 200)."`
 
-	Markdown string `yaml:"markdown,omitempty" json:"markdown,omitempty" doc:"Static Markdown content for note widgets."`
+	Markdown string           `yaml:"markdown,omitempty" json:"markdown,omitempty" doc:"Static Markdown content for note widgets."`
+	Mermaid  string           `yaml:"mermaid,omitempty" json:"mermaid,omitempty" doc:"Inline Mermaid diagram source for diagram widgets."`
+	Bindings []DiagramBinding `yaml:"bindings,omitempty" json:"bindings,omitempty" doc:"Optional live metric or formula bindings attached to stable diagram targets."`
 }
 
 // UnmarshalJSON decodes a Widget from JSON, preserving strict unknown-field
@@ -748,8 +843,15 @@ func rejectInvalidWidgetJSONFields(data []byte) error {
 			return valErr
 		}
 		trimmedValue := bytes.TrimSpace(rawValue)
-		if strings.EqualFold(key, "show_total") && bytes.Equal(trimmedValue, []byte("null")) {
-			return errors.New("show_total must be a boolean, not null")
+		if bytes.Equal(trimmedValue, []byte("null")) {
+			switch {
+			case strings.EqualFold(key, "show_total"):
+				return errors.New("show_total must be a boolean, not null")
+			case strings.EqualFold(key, "mermaid"):
+				return errors.New("mermaid must be a string, not null")
+			case strings.EqualFold(key, "bindings"):
+				return errors.New("bindings must be an array, not null")
+			}
 		}
 		if strings.EqualFold(key, "category_by") || strings.EqualFold(key, "series_by") {
 			fieldName := strings.ToLower(key)

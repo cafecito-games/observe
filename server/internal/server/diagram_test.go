@@ -1,0 +1,100 @@
+// Copyright (c) 2026 Cafecito Games LLC
+// SPDX-License-Identifier: MIT
+
+package server
+
+import (
+	"encoding/json"
+	"net/http"
+	"os"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/cafecito-games/observe/sdk/go/dashboard"
+)
+
+func TestDiagramPublication(t *testing.T) {
+	if os.Getenv("GOWORK") == "off" && !dashboard.IsValidWidgetType("diagram") {
+		t.Skip("requires workspace sdk/go/dashboard")
+	}
+
+	cfg := newTestConfig(t)
+	cfg.Server.AdminToken = "dash-admin-token"
+	srv, _ := startTestServer(t, cfg)
+	handler := srv.queryHandler()
+
+	const path = "/v1/dashboards/checkout-diagram"
+	const validDocument = `{
+		"version": 1,
+		"dashboard": "checkout-diagram",
+		"title": "Checkout topology",
+		"project": "checkout-api",
+		"queries": {
+			"checkout_p99": {"metric": "checkout.latency", "agg": "p99"},
+			"orders_rate": {"metric": "orders.requests", "agg": "rate"}
+		},
+		"sections": [{
+			"id": "topology",
+			"title": "Checkout flow",
+			"rows": [{
+				"height": "tall",
+				"widgets": [{
+					"type": "diagram",
+					"title": "Checkout path",
+					"mermaid": "flowchart LR\n  api[Checkout API] orders@--> db[(Orders)]\n",
+					"bindings": [
+						{"target": "api", "query": "checkout_p99", "unit": "ms", "warn_above": 300},
+						{"target": "orders", "query": "orders_rate", "unit": "req/s"}
+					]
+				}]
+			}]
+		}]
+	}`
+
+	put := func(suffix string, revision *int64, doc string) (int, string) {
+		t.Helper()
+		rec := doDashboardHTTP(t, handler, http.MethodPut, path+suffix, cfg.Server.AdminToken, "", makeDashboardEnvelope(t, revision, doc))
+		return rec.Code, rec.Body.String()
+	}
+
+	for _, suffix := range []string{"?dry_run=true", ""} {
+		code, body := put(suffix, nil, validDocument)
+		require.Equal(t, http.StatusOK, code, body)
+	}
+
+	// Failed validation (422) must preserve prior revision 1.
+	const danglingTargetDocument = `{
+		"version": 1,
+		"dashboard": "checkout-diagram",
+		"title": "Checkout topology",
+		"project": "checkout-api",
+		"queries": {
+			"checkout_p99": {"metric": "checkout.latency", "agg": "p99"}
+		},
+		"sections": [{
+			"id": "topology",
+			"title": "Checkout flow",
+			"rows": [{
+				"height": "tall",
+				"widgets": [{
+					"type": "diagram",
+					"title": "Checkout path",
+					"mermaid": "flowchart LR\n  api[Checkout API] --> db[(Orders)]\n",
+					"bindings": [{"target": "nonexistent", "query": "checkout_p99"}]
+				}]
+			}]
+		}]
+	}`
+	code, body := put("", new(int64(1)), danglingTargetDocument)
+	require.Equal(t, http.StatusUnprocessableEntity, code, body)
+	assert.Contains(t, body, "bindings[0].target")
+
+	rec := doDashboardHTTP(t, handler, http.MethodGet, path, cfg.Server.QueryToken, "", nil)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	var record dashboardRecord
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &record))
+	assert.Equal(t, int64(1), record.Revision)
+	assert.Equal(t, dashboard.WidgetType("diagram"), record.Document.Sections[0].Rows[0].Widgets[0].Type)
+}

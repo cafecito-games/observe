@@ -1,0 +1,59 @@
+version: 1
+dashboard: checkout-diagram
+title: Checkout topology
+project: checkout-api
+range: 1h
+
+variables:
+  - name: env
+    values: [prod, staging]
+    default: prod
+
+queries:
+  checkout_p99:
+    metric: checkout.latency
+    agg: p99
+    where: {env: $env}
+  orders_rate:
+    metric: orders.requests
+    agg: rate
+    where: {env: $env}
+  checkout_errors:
+    metric: checkout.errors
+    agg: sum
+    where: {env: $env}
+  checkout_total:
+    metric: checkout.requests
+    agg: sum
+    where: {env: $env}
+
+formulas:
+  error_rate: checkout_errors / checkout_total * 100
+
+sections:
+  - id: topology
+    title: Checkout flow
+    rows:
+      - height: tall
+        widgets:
+          - type: diagram
+            title: Checkout path
+            mermaid: |
+              flowchart LR
+                api[Checkout API] orders@--> db[(Orders)]
+            bindings:
+              - target: api
+                label: p99
+                query: checkout_p99
+                unit: ms
+                warn_above: 300
+                critical_above: 500
+              - target: api
+                label: err
+                formula: error_rate
+                unit: "%"
+                warn_above: 1
+                critical_above: 5
+              - target: orders
+                query: orders_rate
+                unit: req/s

@@ -46,6 +46,7 @@ public enum DashboardWidgetType: String, Sendable, Hashable, CaseIterable, Codab
     case logStream = "log_stream"
     case transactions
     case serviceGraph = "service_graph"
+    case diagram
     case note
 }
 
@@ -244,6 +245,8 @@ public struct DashboardWidget: Sendable, Hashable, Identifiable {
     public let limit: Int?
 
     public let markdown: String?
+    public let mermaid: String?
+    public let bindings: [DashboardDiagramBinding]
     /// Unrecognized keys retained verbatim on known widgets (or non-header keys on unsupported widgets).
     public let unknownFields: [String: JSONValue]
 
@@ -342,6 +345,8 @@ public struct DashboardWidget: Sendable, Hashable, Identifiable {
         environment: String? = nil,
         limit: Int? = nil,
         markdown: String? = nil,
+        mermaid: String? = nil,
+        bindings: [DashboardDiagramBinding] = [],
         unknownFields: [String: JSONValue] = [:]
     ) {
         self.position = position
@@ -369,30 +374,17 @@ public struct DashboardWidget: Sendable, Hashable, Identifiable {
         self.sparkline = sparkline
         self.colourBy = colourBy
         self.threshold = threshold
-        self.of = of
-        self.style = style
-        self.pieStyle = pieStyle
-        self.showTotal = showTotal
-        self.pieLabels = pieLabels
-        self.orientation = orientation
-        self.barMode = barMode
-        self.categoryBy = categoryBy
-        self.seriesBy = seriesBy
-        self.ruleset = ruleset
-        self.states = states
-        self.levels = levels
-        self.search = search
-        self.status = status
-        self.level = level
-        self.orderBy = orderBy
-        self.service = service
-        self.operation = operation
-        self.name = name
-        self.minimumDurationMilliseconds = minimumDurationMilliseconds
-        self.release = release
-        self.environment = environment
-        self.limit = limit
-        self.markdown = markdown
-        self.unknownFields = unknownFields
+        (self.of, self.style) = (of, style)
+        (self.pieStyle, self.showTotal, self.pieLabels) = (pieStyle, showTotal, pieLabels)
+        (self.orientation, self.barMode, self.categoryBy, self.seriesBy) = (orientation, barMode, categoryBy, seriesBy)
+        (self.ruleset, self.states, self.levels, self.search) = (ruleset, states, levels, search)
+        (self.status, self.level, self.orderBy) = (status, level, orderBy)
+        (self.service, self.operation, self.name) = (service, operation, name)
+        (self.minimumDurationMilliseconds, self.release, self.environment, self.limit) = (
+            minimumDurationMilliseconds, release, environment, limit
+        )
+        (self.markdown, self.mermaid, self.bindings, self.unknownFields) = (
+            markdown, mermaid, bindings, unknownFields
+        )
     }
 }

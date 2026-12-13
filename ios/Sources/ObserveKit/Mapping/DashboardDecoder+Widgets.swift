@@ -158,30 +158,23 @@ extension DashboardWidget {
         self.sparkline = fields.visualization.sparkline
         self.colourBy = fields.visualization.colourBy
         self.threshold = fields.visualization.threshold
-        self.of = fields.visualization.of
-        self.style = fields.visualization.style
-        self.pieStyle = fields.visualization.pieStyle
-        self.showTotal = fields.visualization.showTotal
-        self.pieLabels = fields.visualization.pieLabels
-        self.orientation = fields.visualization.orientation
-        self.barMode = fields.visualization.barMode
-        self.categoryBy = fields.visualization.categoryBy
-        self.seriesBy = fields.visualization.seriesBy
-        self.ruleset = fields.filters.ruleset
-        self.states = fields.filters.states
-        self.levels = fields.filters.levels
-        self.search = fields.filters.search
-        self.status = fields.filters.status
-        self.level = fields.filters.level
-        self.orderBy = fields.filters.orderBy
-        self.service = fields.filters.service
-        self.operation = fields.filters.operation
-        self.name = fields.filters.name
-        self.minimumDurationMilliseconds = fields.filters.minimumDurationMilliseconds
-        self.release = fields.filters.release
-        self.environment = fields.filters.environment
-        self.limit = fields.filters.limit
-        self.markdown = fields.filters.markdown
-        self.unknownFields = fields.unknownFields
+        let viz = fields.visualization
+        let filters = fields.filters
+        (self.of, self.style) = (viz.of, viz.style)
+        (self.pieStyle, self.showTotal, self.pieLabels) = (viz.pieStyle, viz.showTotal, viz.pieLabels)
+        (self.orientation, self.barMode, self.categoryBy, self.seriesBy) = (
+            viz.orientation, viz.barMode, viz.categoryBy, viz.seriesBy
+        )
+        (self.ruleset, self.states, self.levels, self.search) = (
+            filters.ruleset, filters.states, filters.levels, filters.search
+        )
+        (self.status, self.level, self.orderBy) = (filters.status, filters.level, filters.orderBy)
+        (self.service, self.operation, self.name) = (filters.service, filters.operation, filters.name)
+        (self.minimumDurationMilliseconds, self.release, self.environment, self.limit) = (
+            filters.minimumDurationMilliseconds, filters.release, filters.environment, filters.limit
+        )
+        (self.markdown, self.mermaid, self.bindings, self.unknownFields) = (
+            filters.markdown, filters.mermaid, filters.bindings, fields.unknownFields
+        )
     }
 }

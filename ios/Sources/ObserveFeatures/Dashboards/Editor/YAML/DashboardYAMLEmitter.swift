@@ -21,6 +21,7 @@ internal enum DashboardYAMLEmitter: Sendable {
         case widget
         case colourThresholds
         case thresholdRule
+        case diagramBinding
         case generic
 
         func childContext(forKey key: String) -> MappingContext {
@@ -50,6 +51,8 @@ internal enum DashboardYAMLEmitter: Sendable {
                 return .row
             case (.row, "widgets"):
                 return .widget
+            case (.widget, "bindings"):
+                return .diagramBinding
             default:
                 return .generic
             }
@@ -84,11 +87,17 @@ internal enum DashboardYAMLEmitter: Sendable {
                     "orientation", "bar_mode", "category_by", "series_by",
                     "ruleset", "states", "levels", "q", "status", "level", "order_by",
                     "service", "op", "name", "min_ms", "release", "env", "limit", "markdown",
+                    "mermaid", "bindings",
                 ]
             case .colourThresholds:
                 return ["warn_above", "critical_above", "warn_below", "critical_below"]
             case .thresholdRule:
                 return ["op", "value", "label"]
+            case .diagramBinding:
+                return [
+                    "target", "label", "query", "formula", "agg", "agg_order", "unit",
+                    "warn_above", "critical_above", "warn_below", "critical_below",
+                ]
             case .namedQueriesMap, .generic:
                 return []
             }

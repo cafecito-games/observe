@@ -1,0 +1,23 @@
+{
+  "version": 1,
+  "dashboard": "static-diagram",
+  "title": "System architecture",
+  "sections": [
+    {
+      "id": "overview",
+      "title": "Overview",
+      "rows": [
+        {
+          "height": "medium",
+          "widgets": [
+            {
+              "type": "diagram",
+              "title": "Request flow",
+              "mermaid": "flowchart LR\n  client([Client]) --> api[API]\n  api --> db[(Orders)]\n"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

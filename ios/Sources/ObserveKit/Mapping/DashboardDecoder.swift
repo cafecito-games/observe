@@ -33,6 +33,10 @@ public enum DashboardDecoder: Sendable {
         "warn_above", "critical_above", "warn_below", "critical_below",
     ]
     internal static let thresholdRuleKnownKeys: Set<String> = ["op", "value", "label"]
+    internal static let diagramBindingKnownKeys: Set<String> = [
+        "target", "label", "query", "formula", "agg", "agg_order", "unit",
+        "warn_above", "critical_above", "warn_below", "critical_below",
+    ]
     internal static let unsupportedWidgetHeaderKeys: Set<String> = ["type", "title", "span"]
 
     internal static let widgetKnownKeys: Set<String> = [
@@ -43,6 +47,7 @@ public enum DashboardDecoder: Sendable {
         "orientation", "bar_mode", "category_by", "series_by",
         "ruleset", "states", "levels", "q", "status", "level", "order_by",
         "service", "op", "name", "min_ms", "release", "env", "limit", "markdown",
+        "mermaid", "bindings",
     ]
 
     /// Losslessly decodes a stored ``DashboardRecord`` from raw `GET /v1/dashboards/{name}` bytes.

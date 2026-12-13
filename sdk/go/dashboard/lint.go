@@ -4,6 +4,8 @@
 package dashboard
 
 import (
+	"fmt"
+
 	"github.com/cafecito-games/observe/sdk/go/dashboard/formula"
 )
 
@@ -16,6 +18,28 @@ func (d Dashboard) Lint() ValidationWarnings {
 	for _, section := range d.Sections {
 		for rowIndex, row := range section.Rows {
 			for widgetIndex, widget := range row.Widgets {
+				if widget.Type == WidgetTypeDiagram {
+					for bindingIndex, binding := range widget.Bindings {
+						if binding.Formula == "" || binding.Unit != "" {
+							continue
+						}
+						expression, err := formula.Parse(binding.Formula)
+						if err != nil {
+							continue
+						}
+						if !d.formulaDivides(expression, make(map[string]struct{})) {
+							continue
+						}
+						warnings = append(warnings, ValidationWarning{
+							SectionID:   section.ID,
+							RowIndex:    new(rowIndex),
+							WidgetIndex: new(widgetIndex),
+							Field:       fmt.Sprintf("bindings[%d].unit", bindingIndex),
+							Message:     "formula divides but no unit is set; a ratio is dimensionless, so set unit (for example \"%\") to say what the number means",
+						})
+					}
+					continue
+				}
 				if widget.Formula == "" || widget.Unit != "" {
 					continue
 				}

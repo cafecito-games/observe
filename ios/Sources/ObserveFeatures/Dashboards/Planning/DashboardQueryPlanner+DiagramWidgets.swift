@@ -1,0 +1,237 @@
+// Copyright (c) 2026 Cafecito Games LLC
+// SPDX-License-Identifier: MIT
+
+import Foundation
+import ObserveKit
+
+/// Shared diagram syntax availability registry consumed by query planning, local validation,
+/// and the diagram renderer dispatcher.
+public enum DashboardDiagramSyntaxSupport: Sendable {
+    /// Mermaid syntax families currently enabled for diagram widgets.
+    public static let enabledSyntaxes: Set<DashboardMermaidSyntax> = [.flowchart]
+
+    /// Reports whether `syntax` is enabled for rendering and validation.
+    public static func isEnabled(_ syntax: DashboardMermaidSyntax) -> Bool {
+        enabledSyntaxes.contains(syntax)
+    }
+}
+
+extension DashboardQueryPlanner {
+    private struct DiagramBindingDuplicateKey: Hashable {
+        let target: String
+        let query: String?
+        let formula: String?
+        let aggregation: MetricAggregation?
+        let aggregationOrder: DashboardAggregationOrder?
+    }
+
+    internal static func compileDiagramWidget(
+        _ widget: DashboardWidget,
+        context: BoardContext
+    ) throws(DashboardPlanningError) -> DashboardWidgetPlanState {
+        try validateDiagramWidgetOptions(widget)
+
+        let rawMermaid = widget.mermaid ?? ""
+        guard !rawMermaid.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            throw .invalidWidgetConfiguration(reason: "diagram widget requires non-empty mermaid source")
+        }
+
+        let parsedDocument: DashboardMermaidDocument
+        do {
+            parsedDocument = try DashboardMermaidParser.parse(rawMermaid)
+        } catch {
+            throw .invalidWidgetConfiguration(reason: error.localizedDescription)
+        }
+
+        guard DashboardDiagramSyntaxSupport.isEnabled(parsedDocument.syntax) else {
+            throw .invalidWidgetConfiguration(
+                reason: "mermaid syntax '\(parsedDocument.syntax.rawValue)' is not supported in diagram widgets yet"
+            )
+        }
+
+        if widget.bindings.isEmpty {
+            return .noRequest
+        }
+
+        guard widget.bindings.count <= DashboardDiagramBinding.maxBindingsPerWidget else {
+            throw .invalidWidgetConfiguration(
+                reason: "diagram widget exceeds maximum of \(DashboardDiagramBinding.maxBindingsPerWidget) bindings"
+            )
+        }
+
+        var targetCounts: [String: Int] = [:]
+        var seenKeys: Set<DiagramBindingDuplicateKey> = []
+        var compiledBindings: [DashboardDiagramBindingExecution] = []
+        compiledBindings.reserveCapacity(widget.bindings.count)
+
+        for (index, binding) in widget.bindings.enumerated() {
+            try validateDiagramBindingStructure(
+                binding,
+                index: index,
+                targets: parsedDocument.targets,
+                targetCounts: &targetCounts,
+                seenKeys: &seenKeys
+            )
+            let compiled = try compileSingleDiagramBinding(
+                binding,
+                index: index,
+                widget: widget,
+                context: context
+            )
+            compiledBindings.append(compiled)
+        }
+
+        return .executable(
+            DashboardWidgetExecution(
+                primaryRequest: compiledBindings[0].primaryRequest,
+                diagramBindings: compiledBindings
+            )
+        )
+    }
+
+    private static func validateDiagramWidgetOptions(
+        _ widget: DashboardWidget
+    ) throws(DashboardPlanningError) {
+        try rejectTelemetryQuerySources(widget, widgetTypeName: "diagram")
+        if widget.unit != nil {
+            throw .invalidWidgetConfiguration(
+                reason: "diagram widget does not accept top-level unit; set unit on bindings[i].unit instead"
+            )
+        }
+        if widget.colourBy != nil {
+            throw .invalidWidgetConfiguration(
+                reason: "diagram widget does not accept top-level colour_by; set thresholds on individual bindings"
+            )
+        }
+        for (field, isSet) in disallowedDiagramOptions(for: widget) where isSet {
+            throw .invalidWidgetConfiguration(reason: "diagram widget does not accept \(field)")
+        }
+    }
+
+    private static func disallowedDiagramOptions(for widget: DashboardWidget) -> [(String, Bool)] {
+        [
+            ("markdown", widget.markdown != nil),
+            ("of", widget.of != nil),
+            ("style", widget.style != nil),
+            ("stack_mode", widget.stackMode != nil),
+            ("orientation", widget.orientation != nil),
+            ("bar_mode", widget.barMode != nil),
+            ("category_by", widget.categoryBy != nil),
+            ("series_by", widget.seriesBy != nil),
+            ("histogram_mode", widget.histogramMode != nil),
+            ("pie_style", widget.pieStyle != nil),
+            ("show_total", widget.showTotal),
+            ("pie_labels", widget.pieLabels != nil),
+            ("heatmap_mode", widget.heatmapMode != nil),
+            ("compare", widget.compare != nil),
+            ("sparkline", widget.sparkline),
+            ("threshold", widget.threshold != nil),
+            ("agg", widget.aggregation != nil),
+            ("group_by", !widget.groupBy.isEmpty),
+            ("top", widget.top != nil),
+            ("ruleset", widget.ruleset != nil),
+            ("states", !widget.states.isEmpty),
+            ("levels", !widget.levels.isEmpty),
+            ("q", widget.search != nil),
+            ("status", widget.status != nil),
+            ("level", widget.level != nil),
+            ("order_by", widget.orderBy != nil),
+            ("service", widget.service != nil),
+            ("op", widget.operation != nil),
+            ("name", widget.name != nil),
+            ("min_ms", widget.minimumDurationMilliseconds != nil),
+            ("release", widget.release != nil),
+            ("env", widget.environment != nil),
+            ("limit", widget.limit != nil),
+        ]
+    }
+
+    private static func validateDiagramBindingStructure(
+        _ binding: DashboardDiagramBinding,
+        index: Int,
+        targets: DashboardMermaidTargetInventory,
+        targetCounts: inout [String: Int],
+        seenKeys: inout Set<DiagramBindingDuplicateKey>
+    ) throws(DashboardPlanningError) {
+        let trimmedTarget = binding.target.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedTarget.isEmpty, binding.target == trimmedTarget else {
+            throw .invalidWidgetConfiguration(reason: "bindings[\(index)].target is required")
+        }
+        if targets.isAmbiguous(binding.target) != nil {
+            throw .invalidWidgetConfiguration(
+                reason: "bindings[\(index)].target '\(binding.target)' is ambiguous in diagram"
+            )
+        }
+        guard targets.lookup(binding.target) != nil else {
+            throw .invalidWidgetConfiguration(
+                reason: "bindings[\(index)].target '\(binding.target)' does not match any bindable element"
+            )
+        }
+        let nextCount = (targetCounts[binding.target] ?? 0) + 1
+        targetCounts[binding.target] = nextCount
+        guard nextCount <= DashboardDiagramBinding.maxBindingsPerTarget else {
+            throw .invalidWidgetConfiguration(
+                reason: "target '\(binding.target)' exceeds maximum of "
+                    + "\(DashboardDiagramBinding.maxBindingsPerTarget) bindings per target"
+            )
+        }
+
+        let hasQuery = !(binding.query?.isEmpty ?? true)
+        let hasFormula = !(binding.formula?.isEmpty ?? true)
+        guard hasQuery != hasFormula else {
+            let reason =
+                hasQuery
+                ? "bindings[\(index)] cannot specify both query and formula"
+                : "bindings[\(index)] must specify either query or formula"
+            throw .invalidWidgetConfiguration(reason: reason)
+        }
+        if binding.aggregationOrder != nil && !hasFormula {
+            throw .invalidWidgetConfiguration(
+                reason: "bindings[\(index)].agg_order only applies to a binding with a formula"
+            )
+        }
+
+        try validateDiagramBindingThresholds(binding, index: index)
+
+        let normalizedOrder: DashboardAggregationOrder? = hasFormula ? binding.effectiveAggregationOrder : nil
+        let duplicateKey = DiagramBindingDuplicateKey(
+            target: binding.target,
+            query: binding.query,
+            formula: binding.formula,
+            aggregation: binding.aggregation,
+            aggregationOrder: normalizedOrder
+        )
+        guard seenKeys.insert(duplicateKey).inserted else {
+            throw .invalidWidgetConfiguration(
+                reason: "bindings[\(index)] duplicates another binding for target '\(binding.target)'"
+            )
+        }
+    }
+
+    private static func validateDiagramBindingThresholds(
+        _ binding: DashboardDiagramBinding,
+        index: Int
+    ) throws(DashboardPlanningError) {
+        let entries: [(String, Double?)] = [
+            ("bindings[\(index)].warn_above", binding.warnAbove),
+            ("bindings[\(index)].critical_above", binding.criticalAbove),
+            ("bindings[\(index)].warn_below", binding.warnBelow),
+            ("bindings[\(index)].critical_below", binding.criticalBelow),
+        ]
+        for (field, value) in entries {
+            if let value, !value.isFinite {
+                throw .invalidNumericField(field: field, reason: "must be a finite number")
+            }
+        }
+        if let warnAbove = binding.warnAbove, let criticalAbove = binding.criticalAbove, criticalAbove < warnAbove {
+            throw .invalidWidgetConfiguration(
+                reason: "bindings[\(index)]: critical_above must be greater than or equal to warn_above"
+            )
+        }
+        if let warnBelow = binding.warnBelow, let criticalBelow = binding.criticalBelow, criticalBelow > warnBelow {
+            throw .invalidWidgetConfiguration(
+                reason: "bindings[\(index)]: critical_below must be less than or equal to warn_below"
+            )
+        }
+    }
+}

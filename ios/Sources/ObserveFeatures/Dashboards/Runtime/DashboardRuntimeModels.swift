@@ -3,6 +3,7 @@
 
 import Foundation
 import ObserveKit
+import ObserveUI
 
 /// Closure type used by ``DashboardStore`` for periodic polling and SSE reconnect delays.
 public typealias DashboardSleepClosure = @Sendable (Duration) async throws -> Void
@@ -243,6 +244,7 @@ public enum DashboardWidgetData: Sendable, Equatable {
     case transactions([TransactionRecord])
     case serviceGraph(ServiceGraph)
     case sessions([SessionRollup])
+    case diagram(DashboardDiagramData)
 }
 
 /// Runtime loading, refresh, and last-good state for one executable dashboard widget.

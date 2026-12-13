@@ -36,6 +36,7 @@ extension DashboardStore {
 
         let validPositions = Set(newPlan.allWidgets.map(\.position))
         lastGoodWidgets = lastGoodWidgets.filter { validPositions.contains($0.key) }
+        pruneMismatchedDiagramBindingCaches(for: newPlan)
 
         plan = newPlan
         rebuildAllWidgetStates(for: newPlan)
@@ -166,6 +167,9 @@ extension DashboardStore {
         execution: DashboardWidgetExecution,
         in currentPlan: DashboardQueryPlan
     ) -> DashboardWidgetExecutionState {
+        if !execution.diagramBindings.isEmpty {
+            return computeDiagramWidgetState(widgetPlan: widgetPlan, execution: execution, in: currentPlan)
+        }
         let primaryEntry = requestStates[execution.primaryRequest]
         if execution.primaryRequest.isStream {
             return computeStreamWidgetState(execution: execution, primaryEntry: primaryEntry)

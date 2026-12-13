@@ -54,6 +54,8 @@ public enum DashboardWidgetField: String, Sendable, Hashable, CaseIterable {
     case environment = "env"
     case limit
     case markdown
+    case mermaid
+    case bindings
 
     private static let displayNames: [DashboardWidgetField: String] = [
         .title: "Title", .span: "Width", .project: "Project", .range: "Time Range",
@@ -73,6 +75,7 @@ public enum DashboardWidgetField: String, Sendable, Hashable, CaseIterable {
         .orderBy: "Sort Order", .service: "Service", .operation: "Operation",
         .name: "Transaction Name", .minimumDurationMilliseconds: "Minimum Duration (ms)",
         .release: "Release", .environment: "Environment", .limit: "Limit", .markdown: "Markdown",
+        .mermaid: "Mermaid Source", .bindings: "Bindings",
     ]
 
     public var displayName: String {
@@ -276,6 +279,13 @@ internal enum DashboardWidgetDescriptorMatrix: Sendable {
                 type: .note,
                 span: span,
                 markdown: DashboardEditSession.starterNoteMarkdown
+            )
+        }
+        if type == .diagram {
+            return DashboardWidgetDraft.makeKnown(
+                type: .diagram,
+                span: span,
+                mermaid: DashboardWidgetSeedFactory.defaultDiagramMermaid
             )
         }
         return DashboardWidgetDraft.makeKnown(type: type, span: span)

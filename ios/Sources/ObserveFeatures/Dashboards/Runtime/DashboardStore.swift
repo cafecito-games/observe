@@ -77,6 +77,8 @@ public final class DashboardStore {
     @ObservationIgnored internal var streamGeneration: UInt64 = 0
     @ObservationIgnored internal var hasActiveSession: Bool = false
     @ObservationIgnored internal var lastGoodWidgets: [DashboardWidgetPosition: LastGoodWidgetRecord] = [:]
+    @ObservationIgnored internal var lastGoodDiagramBindings: [DiagramBindingCacheKey: LastGoodDiagramBindingRecord] =
+        [:]
     @ObservationIgnored internal var cachedDiscoveryUnscoped: [MetricNameInfo]?
     @ObservationIgnored internal var cachedDiscoveryByProject: [String: [MetricNameInfo]] = [:]
     @ObservationIgnored internal var activeStreamStates: [CanonicalLogStreamRequest: StreamRuntimeState] = [:]

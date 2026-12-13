@@ -236,5 +236,19 @@ extension DashboardCanonicalCompiler {
             )
             object["threshold"] = .object(threshold.rawObject)
         }
+        if !widget.bindings.isEmpty {
+            var compiledBindings: [JSONValue] = []
+            compiledBindings.reserveCapacity(widget.bindings.count)
+            for (index, binding) in widget.bindings.enumerated() {
+                let bindingObject = binding.synchronizedRawObject()
+                try DashboardEditValidation.validateFiniteNumbers(
+                    in: .object(bindingObject),
+                    entity: .widget(id: widget.id, rawType: widget.rawType, field: "bindings[\(index)]"),
+                    path: "bindings[\(index)]"
+                )
+                compiledBindings.append(.object(bindingObject))
+            }
+            object["bindings"] = .array(compiledBindings)
+        }
     }
 }

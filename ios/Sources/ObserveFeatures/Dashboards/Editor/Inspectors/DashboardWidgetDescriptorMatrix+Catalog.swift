@@ -27,6 +27,7 @@ extension DashboardWidgetDescriptorMatrix {
         makeTransactionsDescriptor(),
         makeServiceGraphDescriptor(),
         makeSessionHealthDescriptor(),
+        makeDiagramDescriptor(),
         makeNoteDescriptor(),
     ]
 
@@ -357,6 +358,24 @@ extension DashboardWidgetDescriptorMatrix {
             staticAndOperationalFields: [.release, .environment],
             visualizationFields: [],
             requiredFields: [],
+            supportsLogBucketStep: false
+        )
+    }
+
+    internal static func makeDiagramDescriptor() -> DashboardWidgetDescriptor {
+        DashboardWidgetDescriptor(
+            widgetType: .diagram,
+            displayName: "Diagram",
+            systemImage: "arrow.triangle.branch",
+            requiresDataSource: false,
+            supportedInputModes: [.none],
+            namedQueryFilter: .any,
+            aggregationPolicy: .none,
+            supportsAggregationOrder: false,
+            scopeFields: metricScope,
+            staticAndOperationalFields: [.mermaid, .bindings, .whereFilters, .step],
+            visualizationFields: [],
+            requiredFields: [.mermaid],
             supportsLogBucketStep: false
         )
     }

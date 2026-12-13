@@ -23,6 +23,10 @@ internal enum DashboardEditKnownKeys {
         "warn_above", "critical_above", "warn_below", "critical_below",
     ]
     static let thresholdRule: Set<String> = ["op", "value", "label"]
+    static let diagramBinding: Set<String> = [
+        "target", "label", "query", "formula", "agg", "agg_order", "unit",
+        "warn_above", "critical_above", "warn_below", "critical_below",
+    ]
     static let unsupportedWidgetHeader: Set<String> = ["type", "title", "span"]
     static let widget: Set<String> = [
         "type", "title", "span", "project", "range",
@@ -32,6 +36,7 @@ internal enum DashboardEditKnownKeys {
         "orientation", "bar_mode", "category_by", "series_by",
         "ruleset", "states", "levels", "q", "status", "level", "order_by",
         "service", "op", "name", "min_ms", "release", "env", "limit", "markdown",
+        "mermaid", "bindings",
     ]
 
     static func extractUnknown(

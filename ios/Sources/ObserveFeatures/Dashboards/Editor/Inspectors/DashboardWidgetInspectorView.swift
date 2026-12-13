@@ -159,31 +159,17 @@ extension DashboardWidgetInspectorView {
                 allowedFields: allowedFields,
                 allDiagnostics: allDiagnostics
             )
-            if descriptor.supportedInputModes != [.none] {
-                dataInputSection(
+            inspectorTypeSpecificSections(
+                InspectorSectionContext(
                     widget: widget,
+                    widgetType: descriptor.widgetType,
                     descriptor: descriptor,
                     inputMode: inputMode,
+                    allowedFields: allowedFields,
                     referenceIndex: referenceIndex,
                     allDiagnostics: allDiagnostics
                 )
-            }
-            if hasAnyMetricOrChartControl(in: allowedFields) {
-                metricAndChartSection(
-                    widget: widget,
-                    descriptor: descriptor,
-                    allowedFields: allowedFields,
-                    allDiagnostics: allDiagnostics
-                )
-            }
-            if hasAnyOperationalOrNoteControl(in: allowedFields, inputMode: inputMode) {
-                operationalAndNoteSection(
-                    widget: widget,
-                    descriptor: descriptor,
-                    allowedFields: allowedFields,
-                    allDiagnostics: allDiagnostics
-                )
-            }
+            )
             DashboardInspectorUnknownFieldsBanner(keys: widget.unknownFields.keys.sorted())
         }
     }
@@ -320,6 +306,55 @@ extension DashboardWidgetInspectorView {
         }
     }
 
+    internal func syncDurationDrafts(for widget: DashboardWidgetDraft) {
+        rangeDraft = widget.range ?? ""
+        rangeError = nil
+        stepDraft = widget.step ?? ""
+        stepError = nil
+    }
+
+    internal struct InspectorSectionContext {
+        let widget: DashboardWidgetDraft
+        let widgetType: DashboardWidgetType
+        let descriptor: DashboardWidgetDescriptor
+        let inputMode: DashboardWidgetInputMode
+        let allowedFields: Set<DashboardWidgetField>
+        let referenceIndex: DashboardInspectorReferenceIndex
+        let allDiagnostics: [DashboardInspectorDiagnostic]
+    }
+
+    @ViewBuilder
+    internal func inspectorTypeSpecificSections(_ context: InspectorSectionContext) -> some View {
+        if context.descriptor.supportedInputModes != [.none] {
+            dataInputSection(
+                widget: context.widget,
+                descriptor: context.descriptor,
+                inputMode: context.inputMode,
+                referenceIndex: context.referenceIndex,
+                allDiagnostics: context.allDiagnostics
+            )
+        }
+        if context.widgetType == .diagram {
+            diagramSection(widget: context.widget, allDiagnostics: context.allDiagnostics)
+        }
+        if hasAnyMetricOrChartControl(in: context.allowedFields) {
+            metricAndChartSection(
+                widget: context.widget,
+                descriptor: context.descriptor,
+                allowedFields: context.allowedFields,
+                allDiagnostics: context.allDiagnostics
+            )
+        }
+        if hasAnyOperationalOrNoteControl(in: context.allowedFields, inputMode: context.inputMode) {
+            operationalAndNoteSection(
+                widget: context.widget,
+                descriptor: context.descriptor,
+                allowedFields: context.allowedFields,
+                allDiagnostics: context.allDiagnostics
+            )
+        }
+    }
+
     internal func typeSwitchDisclosureMessage(for plan: DashboardWidgetTypeSwitchPlan) -> String {
         var parts: [String] = []
         if !plan.knownFieldsToRemove.isEmpty {
@@ -343,12 +378,5 @@ extension DashboardWidgetInspectorView {
             return nil
         }
         return namedQuery.source ?? .metrics
-    }
-
-    internal func syncDurationDrafts(for widget: DashboardWidgetDraft) {
-        rangeDraft = widget.range ?? ""
-        rangeError = nil
-        stepDraft = widget.step ?? ""
-        stepError = nil
     }
 }

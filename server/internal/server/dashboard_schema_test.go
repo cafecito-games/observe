@@ -67,6 +67,16 @@ func TestDashboardHumaSchemaGeneration(t *testing.T) {
 		require.NotNil(t, pieLabelsProp, "pie_labels must reach the contract")
 		assert.Equal(t, []any{"percent", "value", "both", "none"}, pieLabelsProp.Enum)
 	}
+	if os.Getenv("GOWORK") != "off" {
+		assert.NotNil(t, widgetSchema.Properties["mermaid"], "mermaid must reach the contract")
+		assert.NotNil(t, widgetSchema.Properties["bindings"], "bindings must reach the contract")
+		bindingSchema := schemas["DiagramBinding"]
+		require.NotNil(t, bindingSchema, "DiagramBinding must reach the contract")
+		assert.Contains(t, bindingSchema.Required, "target")
+		bindingAggOrder := bindingSchema.Properties["agg_order"]
+		require.NotNil(t, bindingAggOrder)
+		assert.Equal(t, []any{"before", "after"}, bindingAggOrder.Enum)
+	}
 
 	if os.Getenv("GOWORK") != "off" {
 		histogramModeProp := widgetSchema.Properties["histogram_mode"]

@@ -193,9 +193,10 @@ extension DashboardInspectorReferenceIndex {
                     field: "formula"
                 )
             }
+            indexDiagramBindingRefs(widget, label: label)
         }
 
-        private mutating func indexFormulaExpression(
+        internal mutating func indexFormulaExpression(
             _ expression: String,
             entity: DashboardEditEntityRef,
             displayTitle: String,
@@ -244,7 +245,7 @@ extension DashboardInspectorReferenceIndex {
             }
         }
 
-        private mutating func recordUnknownFields(
+        internal mutating func recordUnknownFields(
             _ unknownFields: [String: JSONValue],
             entity: DashboardEditEntityRef,
             ownerLabel: String
@@ -264,6 +265,42 @@ extension DashboardInspectorReferenceIndex {
                 return "'\(title)'"
             }
             return "(\(widget.rawType))"
+        }
+    }
+}
+
+extension DashboardInspectorReferenceIndex.IndexAccumulator {
+    internal mutating func indexDiagramBindingRefs(_ widget: DashboardWidgetDraft, label: String) {
+        for (bindingIndex, binding) in widget.bindings.enumerated() {
+            let prefix = "bindings[\(bindingIndex)]"
+            recordUnknownFields(
+                binding.unknownFields,
+                entity: .widget(id: widget.id, rawType: widget.rawType, field: prefix),
+                ownerLabel: "Widget \(label) binding \(bindingIndex + 1)"
+            )
+            if let queryName = binding.query, !queryName.isEmpty {
+                let field = "\(prefix).query"
+                let occurrence = DashboardReferenceOccurrence(
+                    entity: .widget(id: widget.id, rawType: widget.rawType, field: field),
+                    displayTitle: "Widget \(label)",
+                    field: field
+                )
+                queryRefs[queryName, default: []].append(occurrence)
+            }
+            if let formulaText = binding.formula, !formulaText.isEmpty {
+                let field = "\(prefix).formula"
+                let entity = DashboardEditEntityRef.widget(
+                    id: widget.id,
+                    rawType: widget.rawType,
+                    field: field
+                )
+                indexFormulaExpression(
+                    formulaText,
+                    entity: entity,
+                    displayTitle: "Widget \(label)",
+                    field: field
+                )
+            }
         }
     }
 }

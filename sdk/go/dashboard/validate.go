@@ -363,6 +363,14 @@ func (d Dashboard) validateWithMaxVersion(maxVersion int) error {
 					}
 				}
 
+				formulaContext := formulaOperandContext{
+					rangeDur:   widgetRange,
+					rangeValid: widgetRangeValid,
+					step:       widgetStep,
+					stepSet:    widgetStepSet,
+					stepValid:  widgetStepValid,
+				}
+
 				var formulaQueryRefs []string
 				if hasFormula {
 					if len(widget.GroupBy) > 0 {
@@ -373,13 +381,7 @@ func (d Dashboard) validateWithMaxVersion(maxVersion int) error {
 						queryMeta,
 						formulaMeta,
 						d.Formulas,
-						formulaOperandContext{
-							rangeDur:   widgetRange,
-							rangeValid: widgetRangeValid,
-							step:       widgetStep,
-							stepSet:    widgetStepSet,
-							stepValid:  widgetStepValid,
-						},
+						formulaContext,
 						addWidgetError,
 					)
 				}
@@ -403,6 +405,9 @@ func (d Dashboard) validateWithMaxVersion(maxVersion int) error {
 					referencedQueryDeclared,
 					formulaQueryRefs,
 					queryMeta,
+					formulaMeta,
+					d.Formulas,
+					formulaContext,
 					addWidgetError,
 				)
 			}

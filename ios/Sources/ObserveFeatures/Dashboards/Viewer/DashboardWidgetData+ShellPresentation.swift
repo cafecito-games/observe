@@ -28,6 +28,8 @@ extension DashboardWidgetData {
             return graph.edges.isEmpty
         case .sessions(let rollups):
             return rollups.isEmpty
+        case .diagram(let diagramData):
+            return diagramData.readings.isEmpty
         }
     }
 
@@ -61,6 +63,9 @@ extension DashboardWidgetData {
         case .sessions(let rollups):
             let count = rollups.count
             return "\(count) \(count == 1 ? "session rollup" : "session rollups") loaded"
+        case .diagram(let diagramData):
+            let count = diagramData.readings.count
+            return "\(count) diagram \(count == 1 ? "binding" : "bindings") loaded"
         }
     }
 }

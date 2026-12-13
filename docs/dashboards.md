@@ -555,6 +555,7 @@ than ignored.
 | `log_stream` | `queryLogs` (SSE live tail) | *(none beyond `type`)* | Live tail; **at most 2 per dashboard** |
 | `transactions` | `queryTransactions` | *(none beyond `type`)* | Slowest transactions with p99, throughput, error rate |
 | `service_graph` | `queryServiceGraph` | `project` (may be inherited) | Directed calls from retained trace spans |
+| `diagram` | none (static) or `queryMetrics`/`queryLogs`/`POST /v1/metrics/batch` per binding | `mermaid` | Local Mermaid flowchart with optional live metric/formula `bindings` |
 | `note` | none (static) | `markdown` | Static Markdown runbook/explanation tile |
 
 ### Per-widget reference
@@ -830,7 +831,37 @@ accept `project` and `range` (inheriting the board's `project` and `range` when 
 17. **`service_graph`** — *Source: `queryServiceGraph`*
     - Supply `project` on the widget or dashboard. Use `range` to override the board window.
     - Accepts `title`, `span` and `limit` (up to 200 edges). Metric, log and formula options are rejected.
-18. **`note`** — *Source: none (static Markdown)*
+18. **`diagram`** — *Source: none when static, or per-binding `queryMetrics` / `queryLogs` / `POST /v1/metrics/batch`*
+    - **Required:** `mermaid` (non-empty inline Mermaid diagram source).
+    - **Accepted:** `title`, `span`, `project`, `range`, `where`, `step`, `mermaid`, and optional
+      `bindings` (up to `64` bindings per widget and `4` per target).
+    - **Rejected:** top-level `query`, `formula`, `metric`, `source`, `unit` (set `bindings[i].unit`),
+      `colour_by` (set per-binding `warn_above`/`critical_above`/`warn_below`/`critical_below`),
+      `agg`, `agg_order`, `aggs`, `group_by`, `top`, `compare`, `sparkline`, `threshold`, `of`,
+      `style`, `stack_mode`, `orientation`, `bar_mode`, `category_by`, `series_by`, `histogram_mode`,
+      `pie_style`, `show_total`, `pie_labels`, `heatmap_mode`, `markdown`,
+      `ruleset`, `states`, `levels`, `q`, `status`, `level`, `order_by`, `service`, `op`, `name`,
+      `min_ms`, `release`, `env`, `limit`.
+    - **Supported syntax:** `flowchart` / `graph` (`LR`, `RL`, `TD`, `TB`, `BT`), nodes with all
+      standard Mermaid shapes, subgraphs, and explicit edge IDs (`orders@-->`) for binding edges.
+      Other syntaxes (`architecture-beta`, `sequenceDiagram`, `stateDiagram-v2`) are rejected until
+      their dedicated renderers ship.
+    - **Security & bounds:** Diagrams are treated as untrusted input and rendered locally with zero
+      network requests and no `WKWebView`. HTML tags, scripts, `click` interactions/callbacks,
+      external URLs, `%%{...}%%` directives, and YAML frontmatter are rejected fail-closed. Metric
+      values are rendered as overlays and are never injected into Mermaid source.
+    - **Binding fields (`bindings[]`):**
+      - `target` *(required)* — stable syntax-specific target ID from the Mermaid source (flowchart
+        node ID or explicit edge ID such as `orders` from `orders@-->`).
+      - `label` *(optional)* — short display label when multiple bindings attach to one target.
+      - `query` or `formula` *(exactly one required)* — declared query name or named/inline formula.
+      - `agg` *(optional)* — aggregation override (`avg`, `sum`, `min`, `max`, `last`, `count`,
+        `rate`, `p50`, `p90`, `p95`, `p99`).
+      - `agg_order` *(optional, formula bindings only)* — `before` (default) or `after`.
+      - `unit` *(optional)* — display unit label (e.g. `ms`, `%`, `req/s`).
+      - `warn_above`, `critical_above`, `warn_below`, `critical_below` *(optional)* — finite
+        severity thresholds (`critical_above >= warn_above`, `critical_below <= warn_below`).
+19. **`note`** — *Source: none (static Markdown)*
     - **Required:** `markdown` (non-whitespace).
     - **Accepted:** `title`, `span`.
     - **Rejected:** `query`, `formula`, `metric`, `source`.
@@ -985,6 +1016,96 @@ without a parent provide context only.
   omitted traces. Narrow the window when the scan budget runs out.
 
 [Success, empty and error fixtures](../sdk/go/client/testdata/service_graph) cover the wire format.
+
+### Mermaid diagrams with live metrics
+
+A `diagram` widget renders a hand-authored Mermaid diagram locally and optionally attaches live
+metric or formula readings to stable diagram targets. Omit `bindings` for a static diagram that
+issues zero telemetry queries:
+
+```yaml
+version: 1
+dashboard: static-diagram
+title: System architecture
+sections:
+  - id: overview
+    title: Overview
+    rows:
+      - height: medium
+        widgets:
+          - type: diagram
+            title: Request flow
+            mermaid: |
+              flowchart LR
+                client([Client]) --> api[API]
+                api --> db[(Orders)]
+```
+
+Attach live telemetry by referencing declared `queries` or `formulas` in `bindings`. Use explicit
+edge IDs (`orders@-->`) to bind edges stably across label edits and edge reordering:
+
+```yaml
+version: 1
+dashboard: checkout-diagram
+title: Checkout topology
+project: checkout-api
+range: 1h
+variables:
+  - name: env
+    values: [prod, staging]
+    default: prod
+queries:
+  checkout_p99:
+    metric: checkout.latency
+    agg: p99
+    where: {env: $env}
+  orders_rate:
+    metric: orders.requests
+    agg: rate
+    where: {env: $env}
+  checkout_errors:
+    metric: checkout.errors
+    agg: sum
+    where: {env: $env}
+  checkout_total:
+    metric: checkout.requests
+    agg: sum
+    where: {env: $env}
+formulas:
+  error_rate: checkout_errors / checkout_total * 100
+sections:
+  - id: topology
+    title: Checkout flow
+    rows:
+      - height: tall
+        widgets:
+          - type: diagram
+            title: Checkout path
+            mermaid: |
+              flowchart LR
+                api[Checkout API] orders@--> db[(Orders)]
+            bindings:
+              - target: api
+                label: p99
+                query: checkout_p99
+                unit: ms
+                warn_above: 300
+                critical_above: 500
+              - target: api
+                label: err
+                formula: error_rate
+                unit: "%"
+                warn_above: 1
+                critical_above: 5
+              - target: orders
+                query: orders_rate
+                unit: req/s
+```
+
+Each binding inherits widget and dashboard `project`, `range`, `where`, `$variable`, and `step`
+scope, deduplicates identical queries per refresh, and evaluates severity thresholds independently.
+Unbound targets remain neutral and structural, while missing, stale, ambiguous (multi-series), and
+partial states are surfaced explicitly without shifting diagram layout on refresh.
 
 ---
 

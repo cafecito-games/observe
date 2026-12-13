@@ -129,14 +129,32 @@ public struct LogFilterState: Sendable, Hashable {
     /// Initializes filter state directly from a navigation ``LogScope`` handed in by an alert,
     /// issue, or trace drill-down, normalizing exact fields into canonical equality predicates.
     public init(scope: LogScope) {
+        var initialPredicates: [LogPredicate] = []
+        if let normalizedService = Self.trimmedNonEmpty(scope.service) {
+            initialPredicates.append(.equals(.promoted(.service), normalizedService))
+        }
+        if let normalizedServerID = Self.trimmedNonEmpty(scope.serverID) {
+            initialPredicates.append(.equals(.promoted(.serverID), normalizedServerID))
+        }
+        if let normalizedEnvironment = Self.trimmedNonEmpty(scope.environment) {
+            initialPredicates.append(.equals(.promoted(.environment), normalizedEnvironment))
+        }
+        if let normalizedRelease = Self.trimmedNonEmpty(scope.release) {
+            initialPredicates.append(.equals(.promoted(.release), normalizedRelease))
+        }
+        for key in scope.attributes.keys.sorted() {
+            let trimmedKey = key.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmedKey.isEmpty, let value = scope.attributes[key], !value.isEmpty else {
+                continue
+            }
+            initialPredicates.append(.equals(.attribute(trimmedKey), value))
+        }
         self.init(
             timeRange: scope.timeRange,
             project: scope.project,
             queryText: scope.query ?? "",
             selectedLevels: Set(scope.levels),
-            service: scope.service ?? "",
-            environment: scope.environment ?? "",
-            attributes: scope.attributes,
+            predicates: initialPredicates,
             traceID: scope.traceID,
             issueGroupID: scope.issueGroupID
         )

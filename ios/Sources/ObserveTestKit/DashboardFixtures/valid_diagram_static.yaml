@@ -1,0 +1,15 @@
+version: 1
+dashboard: static-diagram
+title: System architecture
+sections:
+  - id: overview
+    title: Overview
+    rows:
+      - height: medium
+        widgets:
+          - type: diagram
+            title: Request flow
+            mermaid: |
+              flowchart LR
+                client([Client]) --> api[API]
+                api --> db[(Orders)]

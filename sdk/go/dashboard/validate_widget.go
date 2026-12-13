@@ -8,7 +8,24 @@ import (
 	"math"
 	"slices"
 	"strings"
+
+	"github.com/cafecito-games/observe/sdk/go/dashboard/mermaid"
 )
+
+// enabledDiagramSyntaxes lists the Mermaid syntax families enabled for
+// publication in diagram widgets. Additional syntaxes are added here as
+// their renderers ship.
+var enabledDiagramSyntaxes = map[mermaid.Syntax]bool{
+	mermaid.SyntaxFlowchart: true,
+}
+
+type diagramBindingKey struct {
+	target   string
+	query    string
+	formula  string
+	agg      string
+	aggOrder AggOrder
+}
 
 func validateWidgetCommonOptions(widget Widget, addWidgetError func(field, message string)) {
 	if widget.HeatmapMode != "" && (widget.Type != WidgetTypeHeatmap || (widget.HeatmapMode != "group" && widget.HeatmapMode != "distribution")) {
@@ -168,6 +185,12 @@ func validateWidgetCommonOptions(widget Widget, addWidgetError func(field, messa
 			addWidgetError("pie_labels", "pie_labels is only supported on pie widgets")
 		}
 	}
+	if widget.Mermaid != "" && widget.Type != WidgetTypeDiagram {
+		addWidgetError("mermaid", "mermaid is only supported on diagram widgets")
+	}
+	if len(widget.Bindings) > 0 && widget.Type != WidgetTypeDiagram {
+		addWidgetError("bindings", "bindings is only supported on diagram widgets")
+	}
 }
 
 func validateColourBy(colour ColourThresholds, addWidgetError func(field, message string)) {
@@ -175,26 +198,37 @@ func validateColourBy(colour ColourThresholds, addWidgetError func(field, messag
 		addWidgetError("colour_by", "colour_by must set at least one threshold")
 		return
 	}
+	validateThresholdBounds("colour_by", colour.WarnAbove, colour.CriticalAbove, colour.WarnBelow, colour.CriticalBelow, addWidgetError)
+}
+
+func validateThresholdBounds(
+	prefix string,
+	warnAbove *float64,
+	criticalAbove *float64,
+	warnBelow *float64,
+	criticalBelow *float64,
+	addWidgetError func(field, message string),
+) {
 	checkFinite := func(field string, value *float64) bool {
 		if value == nil {
 			return true
 		}
 		if math.IsNaN(*value) || math.IsInf(*value, 0) {
-			addWidgetError("colour_by."+field, field+" must be a finite number")
+			addWidgetError(prefix+"."+field, field+" must be a finite number")
 			return false
 		}
 		return true
 	}
-	warnAboveValid := checkFinite("warn_above", colour.WarnAbove)
-	critAboveValid := checkFinite("critical_above", colour.CriticalAbove)
-	warnBelowValid := checkFinite("warn_below", colour.WarnBelow)
-	critBelowValid := checkFinite("critical_below", colour.CriticalBelow)
+	warnAboveValid := checkFinite("warn_above", warnAbove)
+	critAboveValid := checkFinite("critical_above", criticalAbove)
+	warnBelowValid := checkFinite("warn_below", warnBelow)
+	critBelowValid := checkFinite("critical_below", criticalBelow)
 
-	if warnAboveValid && critAboveValid && colour.WarnAbove != nil && colour.CriticalAbove != nil && *colour.CriticalAbove < *colour.WarnAbove {
-		addWidgetError("colour_by", "critical_above must be greater than or equal to warn_above")
+	if warnAboveValid && critAboveValid && warnAbove != nil && criticalAbove != nil && *criticalAbove < *warnAbove {
+		addWidgetError(prefix, "critical_above must be greater than or equal to warn_above")
 	}
-	if warnBelowValid && critBelowValid && colour.WarnBelow != nil && colour.CriticalBelow != nil && *colour.CriticalBelow > *colour.WarnBelow {
-		addWidgetError("colour_by", "critical_below must be less than or equal to warn_below")
+	if warnBelowValid && critBelowValid && warnBelow != nil && criticalBelow != nil && *criticalBelow > *warnBelow {
+		addWidgetError(prefix, "critical_below must be less than or equal to warn_below")
 	}
 }
 
@@ -217,6 +251,9 @@ func validateWidgetByType(
 	referencedQueryDeclared bool,
 	formulaQueryRefs []string,
 	queryMeta map[string]parsedQueryMeta,
+	formulaMeta map[string]parsedFormulaMeta,
+	declaredFormulas map[string]string,
+	formulaContext formulaOperandContext,
 	addWidgetError func(field, message string),
 ) {
 	hasAnyDataSource := hasQuery || hasFormula || hasInlineMetric || hasInlineSource
@@ -498,6 +535,18 @@ func validateWidgetByType(
 	case WidgetTypeSessionHealth:
 		rejectMetricSources(string(WidgetTypeSessionHealth))
 
+	case WidgetTypeDiagram:
+		rejectMetricSources(string(WidgetTypeDiagram))
+		validateDiagramWidget(
+			widget,
+			hasInlineMetric,
+			queryMeta,
+			formulaMeta,
+			declaredFormulas,
+			formulaContext,
+			addWidgetError,
+		)
+
 	case WidgetTypeNote:
 		rejectMetricSources(string(WidgetTypeNote))
 		if strings.TrimSpace(widget.Markdown) == "" {
@@ -687,6 +736,174 @@ func validateStackedBarAggregations(
 	}
 }
 
+func validateDiagramWidget(
+	widget Widget,
+	hasInlineMetric bool,
+	queryMeta map[string]parsedQueryMeta,
+	formulaMeta map[string]parsedFormulaMeta,
+	declaredFormulas map[string]string,
+	formulaContext formulaOperandContext,
+	addWidgetError func(field, message string),
+) {
+	// Incompatible top-level widget options (agg_order, aggs, heatmap_mode,
+	// histogram_mode, stack_mode, orientation, bar_mode, category_by, series_by,
+	// pie_style, show_total, pie_labels, and style are already rejected by
+	// validateWidgetCommonOptions).
+	if widget.Unit != "" {
+		addWidgetError("unit", "diagram widget does not accept top-level unit; set unit on bindings[i].unit instead")
+	}
+	if widget.ColourBy != nil {
+		addWidgetError("colour_by", "diagram widget does not accept top-level colour_by; set warn_above, critical_above, warn_below, or critical_below on individual bindings")
+	}
+	for _, option := range []struct {
+		field string
+		set   bool
+	}{
+		{"metric", widget.Metric != "" && !hasInlineMetric},
+		{"markdown", widget.Markdown != ""},
+		{"of", widget.Of != nil},
+		{"compare", widget.Compare != ""},
+		{"sparkline", widget.Sparkline},
+		{"threshold", widget.Threshold != nil},
+		{"agg", widget.Agg != ""},
+		{"group_by", len(widget.GroupBy) > 0},
+		{"top", widget.Top != 0},
+		{"ruleset", widget.RuleSet != ""},
+		{"states", len(widget.States) > 0},
+		{"levels", len(widget.Levels) > 0},
+		{"q", widget.Search != ""},
+		{"status", widget.Status != ""},
+		{"level", widget.Level != ""},
+		{"order_by", widget.OrderBy != ""},
+		{"service", widget.Service != ""},
+		{"op", widget.Op != ""},
+		{"name", widget.Name != ""},
+		{"min_ms", widget.MinMs != nil},
+		{"release", widget.Release != ""},
+		{"env", widget.Env != ""},
+		{"limit", widget.Limit != 0},
+	} {
+		if option.set {
+			addWidgetError(option.field, "diagram widget does not accept "+option.field)
+		}
+	}
+
+	var parsedDiagram *mermaid.Document
+	syntaxEnabled := false
+	if strings.TrimSpace(widget.Mermaid) == "" {
+		addWidgetError("mermaid", "diagram widget requires non-empty mermaid source")
+	} else {
+		doc, err := mermaid.Parse(widget.Mermaid)
+		if err != nil {
+			addWidgetError("mermaid", err.Error())
+		} else if !enabledDiagramSyntaxes[doc.Syntax] {
+			addWidgetError("mermaid", fmt.Sprintf("mermaid syntax %q is not supported in diagram widgets yet", doc.Syntax))
+		} else {
+			parsedDiagram = doc
+			syntaxEnabled = true
+		}
+	}
+
+	if len(widget.Bindings) == 0 {
+		return
+	}
+	if len(widget.Bindings) > MaxDiagramBindings {
+		addWidgetError("bindings", fmt.Sprintf("diagram widget exceeds maximum of %d bindings (got %d)", MaxDiagramBindings, len(widget.Bindings)))
+	}
+
+	targetCounts := make(map[string]int, len(widget.Bindings))
+	seenBindings := make(map[diagramBindingKey]struct{}, len(widget.Bindings))
+
+	for bindingIndex, binding := range widget.Bindings {
+		prefix := fmt.Sprintf("bindings[%d]", bindingIndex)
+
+		if strings.TrimSpace(binding.Target) == "" {
+			addWidgetError(prefix+".target", "binding target is required")
+		} else {
+			if parsedDiagram != nil && syntaxEnabled {
+				if ambiguous, isAmbiguous := parsedDiagram.Targets.IsAmbiguous(binding.Target); isAmbiguous {
+					addWidgetError(prefix+".target", fmt.Sprintf("binding target %q is ambiguous in diagram", ambiguous.ID))
+				} else if _, exists := parsedDiagram.Targets.Lookup(binding.Target); !exists {
+					addWidgetError(prefix+".target", fmt.Sprintf("binding target %q does not match any bindable element in diagram", binding.Target))
+				}
+			}
+			targetCounts[binding.Target]++
+			if targetCounts[binding.Target] > MaxDiagramBindingsPerTarget {
+				addWidgetError(prefix+".target", fmt.Sprintf("target %q exceeds maximum of %d bindings per target", binding.Target, MaxDiagramBindingsPerTarget))
+			}
+		}
+
+		hasBindingQuery := binding.Query != ""
+		hasBindingFormula := binding.Formula != ""
+		switch {
+		case !hasBindingQuery && !hasBindingFormula:
+			addWidgetError(prefix+".query", "binding must specify either query or formula")
+		case hasBindingQuery && hasBindingFormula:
+			addWidgetError(prefix+".query", "binding cannot specify both query and formula")
+		case hasBindingQuery:
+			_, exists := queryMeta[binding.Query]
+			_, isFormula := declaredFormulas[binding.Query]
+			switch {
+			case exists:
+			case isFormula:
+				addWidgetError(prefix+".query", fmt.Sprintf("%q is a formula, not a query; reference it with formula: instead of query:", binding.Query))
+			default:
+				addWidgetError(prefix+".query", fmt.Sprintf("references undeclared query %q", binding.Query))
+			}
+		case hasBindingFormula:
+			validateWidgetFormula(
+				binding.Formula,
+				queryMeta,
+				formulaMeta,
+				declaredFormulas,
+				formulaContext,
+				func(field, message string) {
+					addWidgetError(prefix+"."+field, message)
+				},
+			)
+		}
+
+		if binding.Agg != "" && !IsValidAggregation(binding.Agg) {
+			addWidgetError(prefix+".agg", fmt.Sprintf("unsupported aggregation %q", binding.Agg))
+		}
+		if binding.AggOrder != "" {
+			switch {
+			case !IsValidAggOrder(binding.AggOrder):
+				addWidgetError(prefix+".agg_order", fmt.Sprintf("unsupported agg_order %q (must be %q or %q)", binding.AggOrder, AggOrderBefore, AggOrderAfter))
+			case !hasBindingFormula:
+				addWidgetError(prefix+".agg_order", "agg_order only applies to a binding with a formula")
+			}
+		}
+
+		if strings.TrimSpace(binding.Target) != "" && (hasBindingQuery != hasBindingFormula) {
+			normalizedOrder := binding.AggOrder
+			if hasBindingFormula && normalizedOrder == "" {
+				normalizedOrder = DefaultAggOrder
+			}
+			key := diagramBindingKey{
+				target:   binding.Target,
+				query:    binding.Query,
+				formula:  binding.Formula,
+				agg:      binding.Agg,
+				aggOrder: normalizedOrder,
+			}
+			if _, dup := seenBindings[key]; dup {
+				addWidgetError(prefix, fmt.Sprintf("duplicate binding for target %q", binding.Target))
+			} else {
+				seenBindings[key] = struct{}{}
+			}
+		}
+
+		validateThresholdBounds(
+			prefix,
+			binding.WarnAbove,
+			binding.CriticalAbove,
+			binding.WarnBelow,
+			binding.CriticalBelow,
+			addWidgetError,
+		)
+	}
+}
 func isPercentileAggregation(agg string) bool {
 	switch agg {
 	case "p50", "p90", "p95", "p99":
