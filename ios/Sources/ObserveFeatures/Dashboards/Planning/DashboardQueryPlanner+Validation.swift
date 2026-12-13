@@ -87,6 +87,14 @@ extension DashboardQueryPlanner {
         _ widget: DashboardWidget,
         widgetType: DashboardWidgetType
     ) throws(DashboardPlanningError) {
+        if widgetType == .pie, let aggregation = widget.aggregation {
+            let additiveAggregations: Set<MetricAggregation> = [.sum, .count, .rate]
+            if !additiveAggregations.contains(aggregation) {
+                throw .invalidAggregation(
+                    reason: "pie does not allow non-additive aggregation '\(aggregation.rawValue)'"
+                )
+            }
+        }
         if widget.pieStyle != nil && widgetType != .pie {
             throw .invalidWidgetConfiguration(reason: "pie_style is only supported on pie widgets")
         }

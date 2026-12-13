@@ -25,6 +25,7 @@ struct DashboardPiePlannerAndEditorTests {
                     aggregation: .sum
                 ),
                 "http_p99": DashboardNamedQuery(metric: "http.latency", groupBy: ["service"], aggregation: .p99),
+                "err_logs": DashboardNamedQuery(source: .logs, levels: [.error]),
             ],
             sections: [DashboardSection(id: "s", title: "Section", rows: rows)]
         )
@@ -150,6 +151,41 @@ struct DashboardPiePlannerAndEditorTests {
                 // Expected fail-closed planning error.
             } else {
                 Issue.record("Expected .failed planning state at \(widget.position), got \(compiled.state)")
+            }
+        }
+    }
+
+    @Test("DashboardQueryPlanner rejects non-additive aggregation on log-backed pie widgets")
+    func plannerRejectsNonAdditiveAggregationOnLogBackedPie() throws {
+        let inlineLogPie = DashboardWidget(
+            position: DashboardWidgetPosition(sectionID: "s", rowIndex: 0, widgetIndex: 0),
+            kind: .known(.pie),
+            source: .logs,
+            groupBy: ["service"],
+            aggregation: .p95
+        )
+        let namedLogPie = DashboardWidget(
+            position: DashboardWidgetPosition(sectionID: "s", rowIndex: 0, widgetIndex: 1),
+            kind: .known(.pie),
+            query: "err_logs",
+            groupBy: ["service"],
+            aggregation: .avg
+        )
+        let document = Self.makePlannerDocument(rows: [
+            DashboardRow(height: .medium, widgets: [inlineLogPie, namedLogPie])
+        ])
+        let plan = DashboardQueryPlanner.compile(
+            document: document,
+            viewerState: DashboardViewerState(),
+            now: DashboardPlannerTestFixtures.referenceNow
+        )
+
+        for widget in [inlineLogPie, namedLogPie] {
+            let compiled = try #require(plan.widgetPlan(at: widget.position))
+            if case .failed(.invalidAggregation) = compiled.state {
+                // Expected additive aggregation rejection before log dispatch.
+            } else {
+                Issue.record("Expected .failed(.invalidAggregation) at \(widget.position), got \(compiled.state)")
             }
         }
     }

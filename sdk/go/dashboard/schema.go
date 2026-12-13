@@ -17,6 +17,7 @@ import (
 	"fmt"
 	"regexp"
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -536,6 +537,56 @@ type Widget struct {
 	Limit   int          `yaml:"limit,omitempty" json:"limit,omitempty" minimum:"0" doc:"Maximum items returned by list or stream widgets or directed edges for service_graph (default 50, maximum 200)."`
 
 	Markdown string `yaml:"markdown,omitempty" json:"markdown,omitempty" doc:"Static Markdown content for note widgets."`
+}
+
+// UnmarshalJSON decodes a Widget from JSON, preserving strict unknown-field
+// rejection and rejecting explicit null values on show_total.
+func (w *Widget) UnmarshalJSON(data []byte) error {
+	trimmed := bytes.TrimSpace(data)
+	if bytes.Equal(trimmed, []byte("null")) {
+		return nil
+	}
+	if err := rejectNullWidgetJSONFields(trimmed); err != nil {
+		return err
+	}
+	type widgetAlias Widget
+	var decoded widgetAlias
+	decoder := json.NewDecoder(bytes.NewReader(trimmed))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&decoded); err != nil {
+		return err
+	}
+	*w = Widget(decoded)
+	return nil
+}
+
+func rejectNullWidgetJSONFields(data []byte) error {
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	token, err := decoder.Token()
+	if err != nil {
+		return err
+	}
+	if delim, ok := token.(json.Delim); !ok || delim != '{' {
+		return nil
+	}
+	for decoder.More() {
+		keyToken, keyErr := decoder.Token()
+		if keyErr != nil {
+			return keyErr
+		}
+		key, ok := keyToken.(string)
+		if !ok {
+			return nil
+		}
+		var rawValue json.RawMessage
+		if valErr := decoder.Decode(&rawValue); valErr != nil {
+			return valErr
+		}
+		if strings.EqualFold(key, "show_total") && bytes.Equal(bytes.TrimSpace(rawValue), []byte("null")) {
+			return errors.New("show_total must be a boolean, not null")
+		}
+	}
+	return nil
 }
 
 // ApplyDefaults populates omitted top-level duration defaults without

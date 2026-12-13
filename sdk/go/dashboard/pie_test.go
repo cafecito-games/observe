@@ -475,6 +475,8 @@ func TestPieStrictDecodingAndLegacyCompatibility(t *testing.T) {
 		{name: "empty pie_labels", widgetExtra: `,"pie_labels":""`, errSubstr: "pie_labels must not be empty"},
 		{name: "null pie_labels", widgetExtra: `,"pie_labels":null`, errSubstr: "pie_labels must be a non-empty string, not null"},
 		{name: "wrong type pie_labels", widgetExtra: `,"pie_labels":true`, errSubstr: "cannot unmarshal"},
+		{name: "null show_total", widgetExtra: `,"show_total":null`, errSubstr: "show_total must be a boolean, not null"},
+		{name: "case-folded null show_total", widgetExtra: `,"Show_Total":null`, errSubstr: "show_total must be a boolean, not null"},
 		{name: "wrong type show_total", widgetExtra: `,"show_total":"yes"`, errSubstr: "cannot unmarshal"},
 		{name: "unknown key", widgetExtra: `,"donut_radius":0.6`, errSubstr: "unknown field"},
 	}

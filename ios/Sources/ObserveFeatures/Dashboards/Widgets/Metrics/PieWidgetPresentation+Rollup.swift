@@ -13,20 +13,20 @@ extension PieWidgetPresentationBuilder {
             return .dataError(title: "Invalid metric data", message: "Combined slice value overflowed.")
         }
 
-        let total = merged.reduce(0.0) { $0 + $1.value }
-        guard total.isFinite else {
-            return .dataError(title: "Invalid metric data", message: "Combined pie total is non-finite.")
-        }
-        guard !merged.isEmpty, total > 0 else {
-            return .empty(title: "No pie data", subtitle: "No matching samples in this time range.")
-        }
-
         let positive = merged.filter { $0.value > 0 }
         guard !positive.isEmpty else {
             return .empty(title: "No pie data", subtitle: "No matching samples in this time range.")
         }
 
         let ranked = rankCandidates(positive)
+        let total = ranked.reduce(0.0) { $0 + $1.value }
+        guard total.isFinite else {
+            return .dataError(title: "Invalid metric data", message: "Combined pie total is non-finite.")
+        }
+        guard total > 0 else {
+            return .empty(title: "No pie data", subtitle: "No matching samples in this time range.")
+        }
+
         guard
             let slices = buildSlices(
                 ranked: ranked,
@@ -83,25 +83,33 @@ extension PieWidgetPresentationBuilder {
     }
 
     private static func mergeDuplicateLabels(_ candidates: [Candidate]) -> [Candidate]? {
-        var mergedByLabel: [String: Candidate] = [:]
-        mergedByLabel.reserveCapacity(candidates.count)
-        for candidate in candidates {
-            if let existing = mergedByLabel[candidate.label] {
-                let combinedValue = existing.value + candidate.value
+        let deterministicallyOrdered = candidates.sorted { lhs, rhs in
+            if lhs.label != rhs.label {
+                return lhs.label < rhs.label
+            }
+            if lhs.value != rhs.value {
+                return lhs.value > rhs.value
+            }
+            return lhs.id < rhs.id
+        }
+        var merged: [Candidate] = []
+        merged.reserveCapacity(deterministicallyOrdered.count)
+        for candidate in deterministicallyOrdered {
+            if let last = merged.last, last.label == candidate.label {
+                let combinedValue = last.value + candidate.value
                 guard combinedValue.isFinite else {
                     return nil
                 }
-                let canonicalID = min(existing.id, candidate.id)
-                mergedByLabel[candidate.label] = Candidate(
-                    id: canonicalID,
+                merged[merged.count - 1] = Candidate(
+                    id: min(last.id, candidate.id),
                     label: candidate.label,
                     value: combinedValue
                 )
             } else {
-                mergedByLabel[candidate.label] = candidate
+                merged.append(candidate)
             }
         }
-        return Array(mergedByLabel.values)
+        return merged
     }
 
     internal static func rankCandidates(_ candidates: [Candidate]) -> [Candidate] {

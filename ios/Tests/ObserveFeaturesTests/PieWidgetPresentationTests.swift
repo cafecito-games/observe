@@ -225,4 +225,45 @@ struct PieWidgetPresentationTests {
             Issue.record("Expected .dataError for server-truncated wire top, got \(outcome)")
         }
     }
+
+    @Test("Floating-point summation and percentages are identical across all input permutations")
+    func floatingPointSummationIsDeterministicAcrossPermutations() throws {
+        let widget = Self.makePieWidget(pieStyle: .donut, showTotal: true, pieLabels: .percent)
+        let document = Fixtures.makeDocument(widgets: [widget])
+        let entries: [(String, Double)] = [("tiny", 0.071), ("small", 0.213), ("dominant", 70.716)]
+        let permutations: [[(String, Double)]] = [
+            [entries[0], entries[1], entries[2]],
+            [entries[0], entries[2], entries[1]],
+            [entries[1], entries[0], entries[2]],
+            [entries[1], entries[2], entries[0]],
+            [entries[2], entries[0], entries[1]],
+            [entries[2], entries[1], entries[0]],
+        ]
+
+        var baseline: PieWidgetPresentation?
+        for permutation in permutations {
+            let outcome = PieWidgetPresentationBuilder.build(
+                widget: widget,
+                document: document,
+                data: .metric(primary: Self.makeGroupedMetricResult(groups: permutation), previousWindow: nil),
+                locale: Fixtures.posix
+            )
+            guard case .loaded(let model) = outcome else {
+                Issue.record("Expected loaded presentation, got \(outcome)")
+                return
+            }
+            if let baseline {
+                #expect(model.total == baseline.total)
+                #expect(model.formattedTotal == baseline.formattedTotal)
+                #expect(model.slices.map(\.label) == baseline.slices.map(\.label))
+                #expect(model.slices.map(\.share) == baseline.slices.map(\.share))
+                #expect(model.slices.map(\.formattedPercentage) == baseline.slices.map(\.formattedPercentage))
+                #expect(model.accessibilitySummary == baseline.accessibilitySummary)
+            } else {
+                baseline = model
+            }
+        }
+        let resolvedBaseline = try #require(baseline)
+        #expect(resolvedBaseline.slices.map(\.label) == ["dominant", "small", "tiny"])
+    }
 }

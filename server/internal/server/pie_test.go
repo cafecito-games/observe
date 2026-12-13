@@ -100,6 +100,13 @@ func TestPieWidgetPublication(t *testing.T) {
 			expectedSubstr: "pie_labels",
 		},
 		{
+			name:           "null show_total",
+			replaceOld:     `"show_total":true`,
+			replaceNew:     `"show_total":null`,
+			expectedStatus: http.StatusBadRequest,
+			expectedSubstr: "show_total",
+		},
+		{
 			name:           "unknown key",
 			replaceOld:     `"top":2`,
 			replaceNew:     `"top":2,"unknown_pie_opt":true`,

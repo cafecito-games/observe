@@ -145,12 +145,7 @@ public enum PieWidgetPresentationBuilder: Sendable {
         locale: Locale
     ) -> MetricWidgetOutcome<PieWidgetPresentation> {
         guard MetricWidgetResolvedConfig.additiveAggregations.contains(config.aggregation) else {
-            return .dataError(
-                title: "Invalid pie aggregation",
-                message:
-                    "Pie chart requires an additive aggregation (sum, count, or rate); "
-                    + "'\(config.aggregation.rawValue)' is not additive."
-            )
+            return invalidAggregationError(for: config.aggregation)
         }
         guard !MetricWidgetDataExtractor.isResultEmpty(primary) else {
             return .empty(title: "No pie data", subtitle: "No matching samples in this time range.")
@@ -225,6 +220,11 @@ public enum PieWidgetPresentationBuilder: Sendable {
         primary: LogPage,
         locale: Locale
     ) -> MetricWidgetOutcome<PieWidgetPresentation> {
+        if let explicitAggregation = widget.aggregation {
+            guard MetricWidgetResolvedConfig.additiveAggregations.contains(explicitAggregation) else {
+                return invalidAggregationError(for: explicitAggregation)
+            }
+        }
         if let truncatedMessage = MetricWidgetDataExtractor.truncatedLogPageMessage(for: primary) {
             return .dataError(title: "Incomplete denominator", message: truncatedMessage)
         }
@@ -267,6 +267,17 @@ public enum PieWidgetPresentationBuilder: Sendable {
                 subtitle: subtitle,
                 locale: locale
             )
+        )
+    }
+
+    internal static func invalidAggregationError(
+        for aggregation: MetricAggregation
+    ) -> MetricWidgetOutcome<PieWidgetPresentation> {
+        .dataError(
+            title: "Invalid pie aggregation",
+            message:
+                "Pie chart requires an additive aggregation (sum, count, or rate); "
+                + "'\(aggregation.rawValue)' is not additive."
         )
     }
 
