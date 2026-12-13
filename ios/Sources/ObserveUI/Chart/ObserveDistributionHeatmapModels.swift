@@ -36,20 +36,6 @@ public struct ObserveDistributionHeatmapInterval: Sendable, Hashable, Identifiab
         self.isUpperInclusive = isUpperInclusive
         self.formattedRange = formattedRange
     }
-
-    /// Formats mathematical interval notation with unit (for example, `"[10 ms, 20 ms)"` or `"[20 ms, 30 ms]"`).
-    public static func formatIntervalRange(
-        lower: Double,
-        upper: Double,
-        isUpperInclusive: Bool,
-        unit: ObserveChartUnit,
-        locale: Locale = Locale(identifier: "en_US_POSIX")
-    ) -> String {
-        let lowerText = ObserveChartValueFormatter.formatValue(lower, unit: unit, locale: locale)
-        let upperText = ObserveChartValueFormatter.formatValue(upper, unit: unit, locale: locale)
-        let closingBracket = isUpperInclusive ? "]" : ")"
-        return "[\(lowerText), \(upperText)\(closingBracket)"
-    }
 }
 
 /// One chronological Unix-aligned time slice column in a time-sliced distribution heatmap.
@@ -105,6 +91,20 @@ public struct ObserveDistributionHeatmapGroup: Sendable, Hashable, Identifiable 
         slices.reduce(0) { $0 + ($1.isMissing ? 1 : 0) }
     }
 
+    /// Peak sample count across all observed bins belonging to this group.
+    public var peakCellCount: Int64 {
+        var peak: Int64 = 0
+        for slice in slices where !slice.isMissing {
+            guard let counts = slice.counts else {
+                continue
+            }
+            for count in counts where count > peak {
+                peak = count
+            }
+        }
+        return peak
+    }
+
     public init(
         id: String,
         label: String,
@@ -124,6 +124,10 @@ public struct ObserveDistributionHeatmapCellSelection: Sendable, Hashable {
     public let groupLabel: String
     public let sliceIndex: Int
     public let binIndex: Int
+    public let sliceStart: Date
+    public let sliceEnd: Date
+    public let lowerBound: Double
+    public let upperBound: Double
     public let formattedTimeRange: String
     public let formattedValueBounds: String
     public let sampleCount: Int64?
@@ -136,6 +140,10 @@ public struct ObserveDistributionHeatmapCellSelection: Sendable, Hashable {
         groupLabel: String,
         sliceIndex: Int,
         binIndex: Int,
+        sliceStart: Date = Date(timeIntervalSince1970: 0),
+        sliceEnd: Date = Date(timeIntervalSince1970: 0),
+        lowerBound: Double = 0,
+        upperBound: Double = 0,
         formattedTimeRange: String,
         formattedValueBounds: String,
         sampleCount: Int64?,
@@ -147,12 +155,27 @@ public struct ObserveDistributionHeatmapCellSelection: Sendable, Hashable {
         self.groupLabel = groupLabel
         self.sliceIndex = sliceIndex
         self.binIndex = binIndex
+        self.sliceStart = sliceStart
+        self.sliceEnd = sliceEnd
+        self.lowerBound = lowerBound
+        self.upperBound = upperBound
         self.formattedTimeRange = formattedTimeRange
         self.formattedValueBounds = formattedValueBounds
         self.sampleCount = sampleCount
         self.sliceTotalCount = sliceTotalCount
         self.isMissingSlice = isMissingSlice
         self.intensityTier = intensityTier
+    }
+
+    /// Returns whether `other` targets the same visual cell (or the same missing-slice column).
+    public func matchesCell(of other: ObserveDistributionHeatmapCellSelection) -> Bool {
+        guard groupID == other.groupID, sliceIndex == other.sliceIndex else {
+            return false
+        }
+        if isMissingSlice || other.isMissingSlice {
+            return isMissingSlice == other.isMissingSlice
+        }
+        return binIndex == other.binIndex
     }
 
     /// Spoken VoiceOver description distinguishing missing slices from observed zero-count and active cells.
@@ -169,8 +192,8 @@ public struct ObserveDistributionHeatmapCellSelection: Sendable, Hashable {
         let totalText = ObserveDistributionHistogramGeometry.formatSampleCount(sliceTotalCount, locale: locale)
         let sampleWord = count == 1 ? "sample" : "samples"
         if count == 0 {
-            return
-                "\(prefix)\(formattedTimeRange), \(formattedValueBounds): 0 observed samples of \(totalText) in slice."
+            return "\(prefix)\(formattedTimeRange), \(formattedValueBounds): "
+                + "0 samples (observed) of \(totalText) in slice."
         }
         let tierText = intensityTier.map { ", \($0.accessibilityLabel)" } ?? ""
         return "\(prefix)\(formattedTimeRange), \(formattedValueBounds): "
@@ -280,6 +303,7 @@ public struct ObserveDistributionHeatmapModel: Sendable, Hashable {
             start: slice.start,
             end: slice.end,
             in: timeDomain,
+            stepSeconds: stepSeconds,
             timeZone: timeZone,
             locale: locale
         )
@@ -291,6 +315,10 @@ public struct ObserveDistributionHeatmapModel: Sendable, Hashable {
             groupLabel: activeGroup.label,
             sliceIndex: sliceIndex,
             binIndex: binIndex,
+            sliceStart: slice.start,
+            sliceEnd: slice.end,
+            lowerBound: interval.lower,
+            upperBound: interval.upper,
             formattedTimeRange: timeRangeText,
             formattedValueBounds: interval.formattedRange,
             sampleCount: sampleCount,
@@ -341,18 +369,5 @@ public struct ObserveDistributionHeatmapModel: Sendable, Hashable {
         let rowFromTop = min(max(Int((clampedY / size.height) * CGFloat(binCount)), 0), binCount - 1)
         let binIndex = (binCount - 1) - rowFromTop
         return (sliceIndex: sliceIndex, binIndex: binIndex)
-    }
-
-    /// Formats a slice time interval (`start – end`) matching the chart time axis scale.
-    public static func formatSliceTimeRange(
-        start: Date,
-        end: Date,
-        in timeDomain: ClosedRange<Date>,
-        timeZone: TimeZone = .current,
-        locale: Locale = Locale(identifier: "en_US_POSIX")
-    ) -> String {
-        let startText = ObserveChartTimeAxis.formatTick(start, in: timeDomain, timeZone: timeZone, locale: locale)
-        let endText = ObserveChartTimeAxis.formatTick(end, in: timeDomain, timeZone: timeZone, locale: locale)
-        return "\(startText) – \(endText)"
     }
 }

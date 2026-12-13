@@ -215,4 +215,107 @@ extension ObserveDistributionHeatmapChart {
                 .foregroundStyle(ObserveColors.textTertiary)
         }
     }
+
+    // MARK: - VoiceOver Slice & Bin Navigation
+
+    /// Exposes per-slice VoiceOver navigation: missing slices remain distinct gap elements, while
+    /// observed slices support adjustable stepping across all value bins including zero-count cells.
+    internal func accessibleSliceOverlay(for group: ObserveDistributionHeatmapGroup) -> some View {
+        let accessibleModel = accessibilityModel(selectedGroupID: group.id)
+        let includeGroupLabel = model.groups.count > 1
+
+        return HStack(spacing: 0) {
+            ForEach(group.slices) { slice in
+                if slice.isMissing {
+                    missingSliceAccessibleElement(
+                        slice: slice,
+                        accessibleModel: accessibleModel,
+                        includeGroupLabel: includeGroupLabel
+                    )
+                } else {
+                    observedSliceAccessibleElement(
+                        slice: slice,
+                        group: group,
+                        accessibleModel: accessibleModel,
+                        includeGroupLabel: includeGroupLabel
+                    )
+                }
+            }
+        }
+        .allowsHitTesting(false)
+    }
+
+    private func missingSliceAccessibleElement(
+        slice: ObserveDistributionHeatmapSlice,
+        accessibleModel: ObserveDistributionHeatmapAccessibilityModel,
+        includeGroupLabel: Bool
+    ) -> some View {
+        let missingSelection = accessibleModel.sliceSelection(sliceIndex: slice.sliceIndex, binIndex: 0)
+        return Color.clear
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(missingSelection?.accessibilityLabel(includeGroupLabel: includeGroupLabel) ?? "")
+            .accessibilityAddTraits(.isButton)
+            .accessibilityAction {
+                gestureState.select(missingSelection)
+            }
+    }
+
+    private func observedSliceAccessibleElement(
+        slice: ObserveDistributionHeatmapSlice,
+        group: ObserveDistributionHeatmapGroup,
+        accessibleModel: ObserveDistributionHeatmapAccessibilityModel,
+        includeGroupLabel: Bool
+    ) -> some View {
+        let sliceKey = "\(group.id):\(slice.sliceIndex)"
+        let currentBin = focusedBinIndex(for: slice, in: group, sliceKey: sliceKey)
+        let sliceSelection = accessibleModel.sliceSelection(sliceIndex: slice.sliceIndex, binIndex: currentBin)
+        let binCount = model.intervals.count
+        let valueText = binCount > 0 ? "Bin \(currentBin + 1) of \(binCount)" : ""
+
+        return Color.clear
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(sliceSelection?.accessibilityLabel(includeGroupLabel: includeGroupLabel) ?? "")
+            .accessibilityValue(valueText)
+            .accessibilityHint("Swipe up or down to inspect other value intervals, including zero-count bins.")
+            .accessibilityAddTraits(.isButton)
+            .accessibilityAdjustableAction { direction in
+                guard
+                    let nextSelection = accessibleModel.steppedSliceSelection(
+                        sliceIndex: slice.sliceIndex,
+                        currentBinIndex: currentBin,
+                        direction: direction
+                    )
+                else {
+                    return
+                }
+                accessibleBinBySliceKey[sliceKey] = nextSelection.binIndex
+                gestureState.select(nextSelection)
+            }
+            .accessibilityAction {
+                accessibleBinBySliceKey[sliceKey] = currentBin
+                gestureState.select(sliceSelection)
+            }
+    }
+
+    private func focusedBinIndex(
+        for slice: ObserveDistributionHeatmapSlice,
+        in group: ObserveDistributionHeatmapGroup,
+        sliceKey: String
+    ) -> Int {
+        if let activeSelection {
+            let matchesSlice =
+                activeSelection.groupID == group.id
+                && activeSelection.sliceIndex == slice.sliceIndex
+                && !activeSelection.isMissingSlice
+            if matchesSlice && model.intervals.indices.contains(activeSelection.binIndex) {
+                return activeSelection.binIndex
+            }
+        }
+        if let saved = accessibleBinBySliceKey[sliceKey], model.intervals.indices.contains(saved) {
+            return saved
+        }
+        return ObserveDistributionHeatmapAccessibilityModel.defaultBinIndex(for: slice)
+    }
 }

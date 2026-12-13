@@ -11,9 +11,9 @@ import UIKit
 
 @Suite("ObserveUI Distribution Heatmap Chart")
 struct ObserveDistributionHeatmapTests {
-    private static let posix = Locale(identifier: "en_US_POSIX")
-    private static let utc = TimeZone(secondsFromGMT: 0)!
-    private static let baseStart = Date(timeIntervalSince1970: 1_765_200_000)
+    static let posix = Locale(identifier: "en_US_POSIX")
+    static let utc = TimeZone(secondsFromGMT: 0)!
+    static let baseStart = Date(timeIntervalSince1970: 1_765_200_000)
 
     @Test(
         "Synthetic spike shifted across consecutive slices lands at exact (sliceIndex, binIndex) on shared boundaries")
@@ -71,7 +71,7 @@ struct ObserveDistributionHeatmapTests {
         #expect(interiorZero.formattedValueBounds == "[0 ms, 20 ms)")
         #expect(interiorZero.formattedTimeRange == "13:20:00 – 13:21:00")
         let zeroVoiceOver = interiorZero.accessibilityLabel(includeGroupLabel: false, locale: Self.posix)
-        #expect(zeroVoiceOver.contains("0 observed samples of 55"))
+        #expect(zeroVoiceOver.contains("0 samples (observed) of 55"))
         #expect(!zeroVoiceOver.lowercased().contains("missing"))
 
         // Last bin uses closed [lower, upper]
@@ -162,11 +162,13 @@ struct ObserveDistributionHeatmapTests {
         #expect(summary.contains("peak cell 100"))
 
         #expect(descriptor.series.count == 1)
-        #expect(descriptor.series[0].dataPoints.count == 1)
-        let pointLabel = try #require(descriptor.series[0].dataPoints[0].label)
-        #expect(pointLabel.contains("checkout"))
-        #expect(pointLabel.contains("100 samples"))
-        #expect(pointLabel.contains("peak intensity"))
+        #expect(descriptor.series[0].dataPoints.count == 7)
+        let zeroPointLabel = try #require(descriptor.series[0].dataPoints[0].label)
+        #expect(zeroPointLabel.contains("0 samples (observed)"))
+        let peakPointLabel = try #require(descriptor.series[0].dataPoints[2].label)
+        #expect(peakPointLabel.contains("checkout"))
+        #expect(peakPointLabel.contains("100 samples"))
+        #expect(peakPointLabel.contains("peak intensity"))
 
         let iPadHost = UIHostingController(rootView: regularChart)
         iPadHost.view.frame = CGRect(x: 0, y: 0, width: 640, height: 320)
@@ -189,7 +191,7 @@ struct ObserveDistributionHeatmapTests {
 
     // MARK: - Fixtures
 
-    private func makeSpikeModel() -> ObserveDistributionHeatmapModel {
+    func makeSpikeModel() -> ObserveDistributionHeatmapModel {
         let boundaries: [Double] = [0, 20, 40, 60]
         let intervals = makeIntervals(boundaries: boundaries, unit: .milliseconds)
         let t0 = Self.baseStart
@@ -226,7 +228,7 @@ struct ObserveDistributionHeatmapTests {
         )
     }
 
-    private func makeMultiGroupModel() -> ObserveDistributionHeatmapModel {
+    func makeMultiGroupModel() -> ObserveDistributionHeatmapModel {
         let boundaries: [Double] = [0, 10, 20, 30, 40, 50, 60, 70]
         let intervals = makeIntervals(boundaries: boundaries, unit: .milliseconds)
         let t0 = Self.baseStart
@@ -274,7 +276,7 @@ struct ObserveDistributionHeatmapTests {
         )
     }
 
-    private func makeIntervals(boundaries: [Double], unit: ObserveChartUnit) -> [ObserveDistributionHeatmapInterval] {
+    func makeIntervals(boundaries: [Double], unit: ObserveChartUnit) -> [ObserveDistributionHeatmapInterval] {
         let binCount = boundaries.count - 1
         return (0..<binCount).map { binIndex in
             let isLast = binIndex == binCount - 1

@@ -47,7 +47,7 @@ public struct ObserveDistributionHeatmapAccessibilityModel: Sendable {  // swift
         let minText = ObserveChartValueFormatter.formatValue(minBoundary, unit: model.unit, locale: locale)
         let maxText = ObserveChartValueFormatter.formatValue(maxBoundary, unit: model.unit, locale: locale)
         let totalText = ObserveDistributionHistogramGeometry.formatSampleCount(activeGroup.totalCount, locale: locale)
-        let peakText = ObserveDistributionHistogramGeometry.formatSampleCount(model.maxCellCount, locale: locale)
+        let peakText = ObserveDistributionHistogramGeometry.formatSampleCount(activeGroup.peakCellCount, locale: locale)
         let sampleWord = activeGroup.totalCount == 1 ? "sample" : "samples"
 
         var parts: [String] = [title]
@@ -128,7 +128,7 @@ public struct ObserveDistributionHeatmapAccessibilityModel: Sendable {  // swift
             let sliceMidpoint = slice.start.addingTimeInterval(Double(model.stepSeconds) * 0.5)
             let xOffset = sliceMidpoint.timeIntervalSince(origin)
             for interval in model.intervals {
-                guard let count = slice.sampleCount(atBinIndex: interval.binIndex), count > 0 else {
+                guard let count = slice.sampleCount(atBinIndex: interval.binIndex) else {
                     continue
                 }
                 let selection = model.selection(
@@ -150,6 +150,93 @@ public struct ObserveDistributionHeatmapAccessibilityModel: Sendable {  // swift
             }
         }
         return points
+    }
+
+    /// Default VoiceOver focus bin index for `slice` (highest-count observed bin, or `0` for missing slices).
+    public static func defaultBinIndex(for slice: ObserveDistributionHeatmapSlice) -> Int {
+        guard !slice.isMissing, let counts = slice.counts, !counts.isEmpty else {
+            return 0
+        }
+        var bestIndex = 0
+        var bestCount: Int64 = -1
+        for (index, count) in counts.enumerated() where count > bestCount {
+            bestCount = count
+            bestIndex = index
+        }
+        return bestIndex
+    }
+
+    /// Computes the next VoiceOver-focused bin index within `0..<binCount` for an adjustable action.
+    public static func steppedBinIndex(
+        from currentIndex: Int,
+        direction: AccessibilityAdjustmentDirection,
+        binCount: Int
+    ) -> Int {
+        guard binCount > 0 else {
+            return 0
+        }
+        let clamped = min(max(currentIndex, 0), binCount - 1)
+        switch direction {
+        case .increment:
+            return min(clamped + 1, binCount - 1)
+        case .decrement:
+            return max(clamped - 1, 0)
+        @unknown default:
+            return clamped
+        }
+    }
+
+    /// Resolves the VoiceOver selection for `sliceIndex`, defaulting to the slice's peak bin when `binIndex` is `nil`.
+    public func sliceSelection(
+        sliceIndex: Int,
+        binIndex: Int? = nil
+    ) -> ObserveDistributionHeatmapCellSelection? {
+        guard let activeGroup = model.group(id: selectedGroupID),
+            activeGroup.slices.indices.contains(sliceIndex)
+        else {
+            return nil
+        }
+        let slice = activeGroup.slices[sliceIndex]
+        let resolvedBin = binIndex ?? Self.defaultBinIndex(for: slice)
+        return model.selection(
+            groupID: activeGroup.id,
+            sliceIndex: sliceIndex,
+            binIndex: resolvedBin,
+            timeZone: timeZone,
+            locale: locale
+        )
+    }
+
+    /// Steps VoiceOver focus across all value bins (including observed zero-count bins) of an observed slice.
+    ///
+    /// Returns `nil` for missing-slice gaps, which are exposed as distinct non-adjustable elements.
+    public func steppedSliceSelection(
+        sliceIndex: Int,
+        currentBinIndex: Int?,
+        direction: AccessibilityAdjustmentDirection
+    ) -> ObserveDistributionHeatmapCellSelection? {
+        guard let activeGroup = model.group(id: selectedGroupID),
+            activeGroup.slices.indices.contains(sliceIndex)
+        else {
+            return nil
+        }
+        let slice = activeGroup.slices[sliceIndex]
+        guard !slice.isMissing, !model.intervals.isEmpty else {
+            return nil
+        }
+        let startingBin = currentBinIndex ?? Self.defaultBinIndex(for: slice)
+        let nextBin = Self.steppedBinIndex(
+            from: startingBin,
+            direction: direction,
+            binCount: model.intervals.count
+        )
+        return model.selection(
+            groupID: activeGroup.id,
+            sliceIndex: sliceIndex,
+            binIndex: nextBin,
+            timeZone: timeZone,
+            locale: locale
+        )
     }
 }
 

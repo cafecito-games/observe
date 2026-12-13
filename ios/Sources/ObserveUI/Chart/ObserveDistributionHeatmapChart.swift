@@ -20,7 +20,12 @@ public struct ObserveDistributionHeatmapChart: View {
     public let accessibilityTitle: String
 
     @State private var selectedGroupID: String?
-    @State internal var activeSelection: ObserveDistributionHeatmapCellSelection?
+    @State internal var gestureState = ObserveDistributionHeatmapGestureState()
+    @State internal var accessibleBinBySliceKey: [String: Int] = [:]
+
+    internal var activeSelection: ObserveDistributionHeatmapCellSelection? {
+        gestureState.activeSelection
+    }
 
     public init(
         model: ObserveDistributionHeatmapModel,
@@ -84,13 +89,22 @@ public struct ObserveDistributionHeatmapChart: View {
 
             legendView
         }
-        .onChange(of: model.groups) { _, newGroups in
-            if let currentID = selectedGroupID, !newGroups.contains(where: { $0.id == currentID }) {
-                selectedGroupID = newGroups.first?.id
-                activeSelection = nil
+        .onChange(of: model) { oldModel, newModel in
+            if let currentID = selectedGroupID, !newModel.groups.contains(where: { $0.id == currentID }) {
+                selectedGroupID = newModel.groups.first?.id
             } else if selectedGroupID == nil {
-                selectedGroupID = newGroups.first?.id
+                selectedGroupID = newModel.groups.first?.id
             }
+            if oldModel.boundaries != newModel.boundaries {
+                accessibleBinBySliceKey.removeAll()
+            } else {
+                let validGroupIDs = Set(newModel.groups.map(\.id))
+                accessibleBinBySliceKey = accessibleBinBySliceKey.filter { key, binIndex in
+                    let groupPrefix = key.split(separator: ":", maxSplits: 1).first.map(String.init) ?? ""
+                    return validGroupIDs.contains(groupPrefix) && newModel.intervals.indices.contains(binIndex)
+                }
+            }
+            gestureState.reconcile(with: newModel)
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(accessibilityTitle)
@@ -115,7 +129,7 @@ extension ObserveDistributionHeatmapChart {
                         get: { activeGroup?.id ?? "" },
                         set: { newID in
                             selectedGroupID = newID
-                            activeSelection = nil
+                            gestureState.select(nil)
                         }
                     )
                 ) {
@@ -137,7 +151,7 @@ extension ObserveDistributionHeatmapChart {
                         let countText = ObserveDistributionHistogramGeometry.formatSampleCount(group.totalCount)
                         Button {
                             selectedGroupID = group.id
-                            activeSelection = nil
+                            gestureState.select(nil)
                         } label: {
                             Text("\(group.label) (\(countText))")
                                 .font(ObserveTypography.codeCompact)
@@ -177,7 +191,7 @@ extension ObserveDistributionHeatmapChart {
             selectionCalloutBody(selection)
             Spacer(minLength: 0)
             Button {
-                activeSelection = nil
+                gestureState.select(nil)
             } label: {
                 Image(systemName: "xmark.circle.fill")
                     .font(ObserveTypography.caption)
@@ -194,7 +208,7 @@ extension ObserveDistributionHeatmapChart {
                 .stroke(ObserveColors.borderDefault, lineWidth: 1)
         )
         .contentShape(Rectangle())
-        .onTapGesture { activeSelection = nil }
+        .onTapGesture { gestureState.select(nil) }
         .accessibilityElement(children: .combine)
         .accessibilityLabel(selection.accessibilityLabel(includeGroupLabel: model.groups.count > 1))
         .accessibilityHint("Tap to dismiss")
@@ -285,21 +299,13 @@ extension ObserveDistributionHeatmapChart {
             .gesture(
                 DragGesture(minimumDistance: 0)
                     .onChanged { gesture in
-                        updateSelection(
-                            at: gesture.location,
-                            in: proxy.size,
-                            group: group,
-                            toggleIfSame: false
-                        )
+                        let nextSelection = selectionAtPoint(gesture.location, in: proxy.size, group: group)
+                        gestureState.handleChanged(nextSelection: nextSelection)
                     }
                     .onEnded { gesture in
                         let isTap = hypot(gesture.translation.width, gesture.translation.height) < 6
-                        updateSelection(
-                            at: gesture.location,
-                            in: proxy.size,
-                            group: group,
-                            toggleIfSame: isTap
-                        )
+                        let nextSelection = selectionAtPoint(gesture.location, in: proxy.size, group: group)
+                        gestureState.handleEnded(nextSelection: nextSelection, isTap: isTap)
                     }
             )
             .overlay {
@@ -308,73 +314,25 @@ extension ObserveDistributionHeatmapChart {
         }
     }
 
-    private func updateSelection(
-        at location: CGPoint,
+    private func selectionAtPoint(
+        _ location: CGPoint,
         in size: CGSize,
-        group: ObserveDistributionHeatmapGroup,
-        toggleIfSame: Bool
-    ) {
+        group: ObserveDistributionHeatmapGroup
+    ) -> ObserveDistributionHeatmapCellSelection? {
         guard
             let hit = ObserveDistributionHeatmapModel.cellIndices(
                 forPoint: location,
                 in: size,
                 sliceCount: group.slices.count,
                 binCount: model.intervals.count
-            ),
-            let nextSelection = model.selection(
-                groupID: group.id,
-                sliceIndex: hit.sliceIndex,
-                binIndex: hit.binIndex
             )
         else {
-            return
+            return nil
         }
-        let isSameCell =
-            activeSelection?.groupID == nextSelection.groupID
-            && activeSelection?.sliceIndex == nextSelection.sliceIndex
-            && activeSelection?.binIndex == nextSelection.binIndex
-        if toggleIfSame && isSameCell {
-            activeSelection = nil
-            return
-        }
-        activeSelection = nextSelection
-    }
-
-    /// Exposes per-slice accessible elements for VoiceOver navigation without flooding large grids.
-    private func accessibleSliceOverlay(for group: ObserveDistributionHeatmapGroup) -> some View {
-        HStack(spacing: 0) {
-            ForEach(group.slices) { slice in
-                let peakBinIndex = peakBinIndex(for: slice)
-                let sliceSelection = model.selection(
-                    groupID: group.id,
-                    sliceIndex: slice.sliceIndex,
-                    binIndex: peakBinIndex
-                )
-                Color.clear
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .accessibilityElement(children: .ignore)
-                    .accessibilityLabel(
-                        sliceSelection?.accessibilityLabel(includeGroupLabel: model.groups.count > 1) ?? ""
-                    )
-                    .accessibilityAddTraits(.isButton)
-                    .accessibilityAction {
-                        activeSelection = sliceSelection
-                    }
-            }
-        }
-        .allowsHitTesting(false)
-    }
-
-    private func peakBinIndex(for slice: ObserveDistributionHeatmapSlice) -> Int {
-        guard let counts = slice.counts, !counts.isEmpty else {
-            return 0
-        }
-        var bestIndex = 0
-        var bestCount: Int64 = -1
-        for (index, count) in counts.enumerated() where count > bestCount {
-            bestCount = count
-            bestIndex = index
-        }
-        return bestIndex
+        return model.selection(
+            groupID: group.id,
+            sliceIndex: hit.sliceIndex,
+            binIndex: hit.binIndex
+        )
     }
 }
