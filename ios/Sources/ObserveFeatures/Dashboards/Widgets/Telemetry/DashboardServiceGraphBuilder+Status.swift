@@ -8,6 +8,7 @@ import ObserveUI
 extension DashboardServiceGraphBuilder {
     internal struct StatusMetadata {
         let denseDiagramNotice: String?
+        let glanceDenseNotice: String?
         let samplingNotice: String?
         let truncationBanners: [DashboardServiceGraphStatusBanner]
         let coverageItems: [DashboardServiceGraphCoverageItem]
@@ -29,6 +30,11 @@ extension DashboardServiceGraphBuilder {
             totalEdges: edgeRows.count,
             isCapped: isDenseDiagramCapped
         )
+        let glanceDenseNotice = makeGlanceDenseNotice(
+            shownDiagramEdges: shownDiagramEdges,
+            totalEdges: edgeRows.count,
+            isDiagramCapped: isDenseDiagramCapped
+        )
         let samplingNotice =
             graph.samplingUnknown
             ? "Observed retained spans only (sampling rate unknown)"
@@ -47,6 +53,7 @@ extension DashboardServiceGraphBuilder {
         )
         return StatusMetadata(
             denseDiagramNotice: denseDiagramNotice,
+            glanceDenseNotice: glanceDenseNotice,
             samplingNotice: samplingNotice,
             truncationBanners: truncationBanners,
             coverageItems: coverageItems,
@@ -225,6 +232,26 @@ extension DashboardServiceGraphBuilder {
         let shownText = DashboardTelemetryFormatting.formatCount(shownEdges)
         let totalText = DashboardTelemetryFormatting.formatCount(totalEdges)
         return "Showing top \(shownText) of \(totalText) edges in diagram — all \(totalText) edges listed below"
+    }
+
+    private static func makeGlanceDenseNotice(
+        shownDiagramEdges: Int,
+        totalEdges: Int,
+        isDiagramCapped: Bool
+    ) -> String? {
+        guard totalEdges > 0 else {
+            return nil
+        }
+        let totalText = DashboardTelemetryFormatting.formatCount(totalEdges)
+        if totalEdges > maxGlanceEdgeRows {
+            let displayedText = DashboardTelemetryFormatting.formatCount(maxGlanceEdgeRows)
+            return "Showing top \(displayedText) of \(totalText) edges"
+        }
+        if isDiagramCapped {
+            let shownText = DashboardTelemetryFormatting.formatCount(shownDiagramEdges)
+            return "Showing top \(shownText) of \(totalText) edges in diagram"
+        }
+        return nil
     }
 
     private static func computeOverallSeverity(_ rows: [DashboardServiceGraphEdgeRow]) -> ObserveSeverity {

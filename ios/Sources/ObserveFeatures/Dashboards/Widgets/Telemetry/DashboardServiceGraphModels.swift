@@ -21,7 +21,8 @@ public struct DashboardServiceGraphNode: Sendable, Hashable, Identifiable {
     public let accessibilityLabel: String
 
     public var totalIncidentCalls: Int {
-        incomingCalls + outgoingCalls
+        let (sum, overflow) = max(0, incomingCalls).addingReportingOverflow(max(0, outgoingCalls))
+        return overflow ? Int.max : sum
     }
 
     public init(
@@ -190,6 +191,7 @@ public struct DashboardServiceGraphPresentation: Sendable, Hashable {
     public let totalNodeCount: Int
     public let isDenseDiagramCapped: Bool
     public let denseDiagramNotice: String?
+    public let glanceDenseNotice: String?
     public let defaultSelectedEdgeID: ServiceGraphEdge.DirectedEdgeID?
     public let samplingNotice: String?
     public let truncationBanners: [DashboardServiceGraphStatusBanner]
@@ -204,7 +206,25 @@ public struct DashboardServiceGraphPresentation: Sendable, Hashable {
     }
 
     public var hasStatusNotices: Bool {
-        samplingNotice != nil || !truncationBanners.isEmpty || coverageSummary != nil || denseDiagramNotice != nil
+        hasStatusNotices(for: .viewer)
+    }
+
+    /// Returns the dense-graph or edge-cap notice appropriate for `presentationMode`.
+    public func denseNotice(for presentationMode: DashboardPresentationMode) -> String? {
+        switch presentationMode {
+        case .viewer:
+            return denseDiagramNotice
+        case .glance:
+            return glanceDenseNotice
+        }
+    }
+
+    /// Indicates whether any status notice should be displayed for `presentationMode`.
+    public func hasStatusNotices(for presentationMode: DashboardPresentationMode) -> Bool {
+        samplingNotice != nil
+            || !truncationBanners.isEmpty
+            || coverageSummary != nil
+            || denseNotice(for: presentationMode) != nil
     }
 
     public func edgeRow(for id: ServiceGraphEdge.DirectedEdgeID?) -> DashboardServiceGraphEdgeRow? {

@@ -168,6 +168,9 @@ struct DashboardServiceGraphPresentationTests {
         #expect(presentation.edges.count == 200)
         #expect(presentation.isDenseDiagramCapped)
         #expect(presentation.denseDiagramNotice?.contains("all 200 edges listed below") == true)
+        #expect(presentation.denseNotice(for: .viewer) == presentation.denseDiagramNotice)
+        #expect(presentation.denseNotice(for: .glance) == "Showing top 4 of 200 edges")
+        #expect(presentation.denseNotice(for: .glance)?.contains("all 200 edges listed below") == false)
         #expect(
             presentation.diagramNodes.allSatisfy {
                 $0.normalizedPosition.x.isFinite && $0.normalizedPosition.y.isFinite
@@ -175,27 +178,88 @@ struct DashboardServiceGraphPresentationTests {
         )
     }
 
-    private static func makeDenseGraph(serviceCount: Int, edgeCount: Int) -> ServiceGraph {
+    @Test("Glance notice reports 4 displayed rows even when diagram is uncapped and stays nil at or below 4 edges")
+    func glanceDenseNoticeReflectsActualDisplayedEdgeCount() {
+        let sixEdgeGraph = Self.makeDenseGraph(serviceCount: 4, edgeCount: 6, samplingUnknown: false, truncated: false)
+        let sixEdgePresentation = DashboardServiceGraphBuilder.build(from: sixEdgeGraph)
+        #expect(!sixEdgePresentation.isDenseDiagramCapped)
+        #expect(sixEdgePresentation.denseNotice(for: .viewer) == nil)
+        #expect(!sixEdgePresentation.hasStatusNotices(for: .viewer))
+        #expect(sixEdgePresentation.denseNotice(for: .glance) == "Showing top 4 of 6 edges")
+        #expect(sixEdgePresentation.hasStatusNotices(for: .glance))
+
+        let twoEdgeGraph = Self.makeDenseGraph(serviceCount: 2, edgeCount: 2, samplingUnknown: false, truncated: false)
+        let twoEdgePresentation = DashboardServiceGraphBuilder.build(from: twoEdgeGraph)
+        #expect(twoEdgePresentation.denseNotice(for: .viewer) == nil)
+        #expect(twoEdgePresentation.denseNotice(for: .glance) == nil)
+    }
+
+    @Test("Builder saturates programmatically constructed Int.max call counts without trapping")
+    func builderHandlesExtremeCallCountsWithoutOverflowTrap() {
+        let extremeEdges = [
+            Self.makeEdge(source: "A", target: "B", calls: Int.max),
+            Self.makeEdge(source: "A", target: "C", calls: 1),
+            Self.makeEdge(source: "B", target: "A", calls: Int.max),
+        ]
+        let graph = ServiceGraph(
+            projectID: "prod",
+            from: Self.baseFrom,
+            to: Self.baseTo,
+            edges: extremeEdges,
+            samplingUnknown: false,
+            truncated: false,
+            coverage: ServiceGraphCoverage(
+                scannedSpans: Int.max,
+                duplicates: Int.max,
+                invalidSpans: 0,
+                ambiguousSpans: 0,
+                orphans: 1,
+                ambiguousParents: 0,
+                missingService: 0,
+                sameService: 0,
+                scanTruncated: false,
+                edgesTruncated: false
+            )
+        )
+
+        let presentation = DashboardServiceGraphBuilder.build(from: graph)
+        let nodeA = presentation.diagramNodes.first { $0.name == "A" }
+        #expect(nodeA?.outgoingCalls == Int.max)
+        #expect(nodeA?.incomingCalls == Int.max)
+        #expect(nodeA?.totalIncidentCalls == Int.max)
+        #expect(presentation.coverageSummary != nil)
+    }
+}
+
+extension DashboardServiceGraphPresentationTests {
+    private static func makeEdge(source: String, target: String, calls: Int) -> ServiceGraphEdge {
+        ServiceGraphEdge(
+            source: source,
+            target: target,
+            calls: calls,
+            callsPerSecond: Double(min(calls, 10_000)) / 60.0,
+            errors: 0,
+            unknownOutcomes: 0,
+            errorFraction: 0,
+            missingDurations: 0,
+            p95Milliseconds: 15,
+            examples: [],
+            examplesTruncated: false
+        )
+    }
+
+    private static func makeDenseGraph(
+        serviceCount: Int,
+        edgeCount: Int,
+        samplingUnknown: Bool = true,
+        truncated: Bool = true
+    ) -> ServiceGraph {
         var edges: [ServiceGraphEdge] = []
         let services = (0..<serviceCount).map { String(format: "svc-%02d", $0) }
         var remaining = edgeCount
         for sourceIndex in 0..<services.count where remaining > 0 {
             for targetIndex in 0..<services.count where sourceIndex != targetIndex && remaining > 0 {
-                edges.append(
-                    ServiceGraphEdge(
-                        source: services[sourceIndex],
-                        target: services[targetIndex],
-                        calls: remaining,
-                        callsPerSecond: Double(remaining) / 60.0,
-                        errors: 0,
-                        unknownOutcomes: 0,
-                        errorFraction: 0,
-                        missingDurations: 0,
-                        p95Milliseconds: 15,
-                        examples: [],
-                        examplesTruncated: false
-                    )
-                )
+                edges.append(makeEdge(source: services[sourceIndex], target: services[targetIndex], calls: remaining))
                 remaining -= 1
             }
         }
@@ -204,8 +268,8 @@ struct DashboardServiceGraphPresentationTests {
             from: baseFrom,
             to: baseTo,
             edges: edges,
-            samplingUnknown: true,
-            truncated: true,
+            samplingUnknown: samplingUnknown,
+            truncated: truncated,
             coverage: ServiceGraphCoverage(
                 scannedSpans: 5_000,
                 duplicates: 0,
@@ -216,7 +280,7 @@ struct DashboardServiceGraphPresentationTests {
                 missingService: 0,
                 sameService: 0,
                 scanTruncated: false,
-                edgesTruncated: true
+                edgesTruncated: truncated
             )
         )
     }

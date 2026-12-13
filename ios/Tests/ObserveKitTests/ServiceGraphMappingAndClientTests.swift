@@ -9,22 +9,6 @@ import Testing
 
 @testable import ObserveKit
 
-private final class ServiceGraphTestClock: Sendable {
-    private let currentDate: LockedValue<Date>
-
-    init(_ initial: Date = Date(timeIntervalSince1970: 1_765_315_200)) {
-        self.currentDate = LockedValue(initial)
-    }
-
-    var now: Date {
-        currentDate.withLock { $0 }
-    }
-
-    func advance(by seconds: TimeInterval) {
-        currentDate.withLock { $0 = $0.addingTimeInterval(seconds) }
-    }
-}
-
 @Suite("Service Graph Mapping, ObserveClient & LiveTraceService")
 struct ServiceGraphMappingAndClientTests {
     private static let fixedNow = Date(timeIntervalSince1970: 1_765_315_200)
@@ -79,46 +63,17 @@ struct ServiceGraphMappingAndClientTests {
 
     @Test("DomainMapper.mapServiceGraph rejects malformed graph-level and coverage invariants fail-closed")
     func rejectsMalformedGraphAndCoveragePayloads() {
-        let base = Self.makeValidGraphDTO()
+        let baseFrom = Date(timeIntervalSince1970: 1_765_238_400)
+        let baseTo = Date(timeIntervalSince1970: 1_765_238_410)
 
-        let emptyProject = Components.Schemas.ServiceGraph(
-            coverage: base.coverage,
-            edges: base.edges,
-            from: base.from,
-            project_id: "   ",
-            sampling_unknown: true,
-            to: base.to,
-            truncated: false
-        )
-        let equalWindow = Components.Schemas.ServiceGraph(
-            coverage: base.coverage,
-            edges: base.edges,
-            from: base.from,
-            project_id: "1",
-            sampling_unknown: true,
-            to: base.from,
-            truncated: false
-        )
-        let reversedWindow = Components.Schemas.ServiceGraph(
-            coverage: base.coverage,
-            edges: base.edges,
-            from: base.to,
-            project_id: "1",
-            sampling_unknown: true,
-            to: base.from,
-            truncated: false
-        )
-        let negativeCoverage = Components.Schemas.ServiceGraph(
-            coverage: Self.makeCoverageDTO(orphans: -1),
-            edges: base.edges,
-            from: base.from,
-            project_id: "1",
-            sampling_unknown: true,
-            to: base.to,
-            truncated: false
-        )
+        let malformedPayloads = [
+            Self.makeValidGraphDTO(projectID: "   "),
+            Self.makeValidGraphDTO(from: baseFrom, to: baseFrom),
+            Self.makeValidGraphDTO(from: baseTo, to: baseFrom),
+            Self.makeValidGraphDTO(coverage: Self.makeCoverageDTO(orphans: -1)),
+        ]
 
-        for malformed in [emptyProject, equalWindow, reversedWindow, negativeCoverage] {
+        for malformed in malformedPayloads {
             #expect(throws: MappingError.self) {
                 _ = try DomainMapper.mapServiceGraph(malformed)
             }
@@ -303,63 +258,67 @@ struct ServiceGraphMappingAndClientTests {
 }
 
 extension ServiceGraphMappingAndClientTests {
-    // MARK: - DTO Factories
-
-    private static func makeCoverageDTO(orphans: Int64 = 0) -> Components.Schemas.ServiceGraphCoverage {
-        Components.Schemas.ServiceGraphCoverage(
-            ambiguous_parents: 0,
-            ambiguous_spans: 0,
-            duplicates: 0,
-            edges_truncated: false,
-            invalid_spans: 0,
-            missing_service: 0,
-            orphans: orphans,
-            same_service: 0,
-            scan_truncated: false,
-            scanned_spans: 5
-        )
-    }
-
-    private static func makeEdgeDTO(
-        source: String = "A",
-        target: String = "B",
-        calls: Int64 = 2,
-        callsPerSecond: Double = 0.2,
-        errors: Int64 = 1,
-        unknownOutcomes: Int64 = 0,
-        errorFraction: Double? = 0.5,
-        missingDurations: Int64 = 0,
-        p95Ms: Double? = 50,
-        examples: [Components.Schemas.ServiceGraphExample] = [
-            Components.Schemas.ServiceGraphExample(project_id: "1", trace_id: "trace-1")
+    @Test("DomainMapper.mapServiceGraph rejects overflowing incident call sums and coverage sums fail-closed")
+    func rejectsOverflowingAggregateCallsAndCoverageCounters() throws {
+        let maxCalls = Int64.max
+        let halfPlusOne = (Int64.max / 2) + 1
+        let overflowingPayloads = [
+            // Outgoing calls overflow for service A.
+            Self.makeValidGraphDTO(edges: [
+                Self.makeEdgeDTO(source: "A", target: "B", calls: maxCalls),
+                Self.makeEdgeDTO(source: "A", target: "C", calls: 1),
+            ]),
+            // Incoming calls overflow for service A.
+            Self.makeValidGraphDTO(edges: [
+                Self.makeEdgeDTO(source: "B", target: "A", calls: maxCalls),
+                Self.makeEdgeDTO(source: "C", target: "A", calls: 1),
+            ]),
+            // Combined incident calls (outgoing + incoming) overflow for service A.
+            Self.makeValidGraphDTO(edges: [
+                Self.makeEdgeDTO(source: "A", target: "B", calls: halfPlusOne),
+                Self.makeEdgeDTO(source: "B", target: "A", calls: halfPlusOne),
+            ]),
+            // Total graph calls overflow across disjoint edges.
+            Self.makeValidGraphDTO(edges: [
+                Self.makeEdgeDTO(source: "A", target: "B", calls: maxCalls),
+                Self.makeEdgeDTO(source: "C", target: "D", calls: 1),
+            ]),
+            // Coverage skipped identity counters overflow when summed.
+            Self.makeValidGraphDTO(coverage: Self.makeCoverageDTO(duplicates: maxCalls, orphans: 1)),
+            Self.makeValidGraphDTO(coverage: Self.makeCoverageDTO(invalidSpans: halfPlusOne, sameService: halfPlusOne)),
         ]
-    ) -> Components.Schemas.ServiceGraphEdge {
-        Components.Schemas.ServiceGraphEdge(
-            calls: calls,
-            calls_per_second: callsPerSecond,
-            error_fraction: errorFraction,
-            errors: errors,
-            examples: examples,
-            examples_truncated: false,
-            missing_durations: missingDurations,
-            p95_ms: p95Ms,
-            source: source,
-            target: target,
-            unknown_outcomes: unknownOutcomes
-        )
-    }
 
-    private static func makeValidGraphDTO(
-        edges: [Components.Schemas.ServiceGraphEdge] = [makeEdgeDTO()]
-    ) -> Components.Schemas.ServiceGraph {
-        Components.Schemas.ServiceGraph(
-            coverage: makeCoverageDTO(),
-            edges: edges,
-            from: Date(timeIntervalSince1970: 1_765_238_400),
-            project_id: "1",
-            sampling_unknown: true,
-            to: Date(timeIntervalSince1970: 1_765_238_410),
-            truncated: false
+        for payload in overflowingPayloads {
+            #expect(throws: MappingError.self) {
+                _ = try DomainMapper.mapServiceGraph(payload)
+            }
+        }
+
+        // Exact Int.max boundary without overflow succeeds.
+        let boundaryGraph = try DomainMapper.mapServiceGraph(
+            Self.makeValidGraphDTO(
+                coverage: Self.makeCoverageDTO(duplicates: maxCalls - 1, orphans: 1),
+                edges: [
+                    Self.makeEdgeDTO(source: "A", target: "B", calls: maxCalls - 1),
+                    Self.makeEdgeDTO(source: "A", target: "C", calls: 1),
+                ]
+            )
         )
+        #expect(boundaryGraph.coverage.skippedIdentityCount == Int.max)
+
+        // Programmatically constructed overflow values saturate instead of trapping.
+        let syntheticCoverage = ServiceGraphCoverage(
+            scannedSpans: Int.max,
+            duplicates: Int.max,
+            invalidSpans: 0,
+            ambiguousSpans: 0,
+            orphans: 1,
+            ambiguousParents: 0,
+            missingService: 0,
+            sameService: 0,
+            scanTruncated: false,
+            edgesTruncated: false
+        )
+        #expect(syntheticCoverage.skippedIdentityCount == Int.max)
     }
 }

@@ -50,6 +50,34 @@ struct DashboardServiceGraphWidgetTests {
         }
     }
 
+    @Test("Glance mode dense-graph view displays 4 edge rows and reports Glance-specific cap copy")
+    func glanceDenseGraphViewUsesAccurateDisplayedRowCopy() {
+        let presentation = DashboardServiceGraphBuilder.build(from: makeDenseGraph(serviceCount: 25, edgeCount: 200))
+
+        let glanceView = DashboardServiceGraphWidgetView(
+            presentation: presentation,
+            widthMode: .regular,
+            columnSpan: 6,
+            presentationMode: .glance
+        )
+        #expect(glanceView.displayedGlanceEdges.count == DashboardServiceGraphBuilder.maxGlanceEdgeRows)
+        #expect(glanceView.activeDenseNotice == "Showing top 4 of 200 edges")
+        #expect(glanceView.activeDenseNotice?.contains("all 200 edges listed below") == false)
+
+        let viewerView = DashboardServiceGraphWidgetView(
+            presentation: presentation,
+            widthMode: .regular,
+            columnSpan: 12,
+            presentationMode: .viewer
+        )
+        #expect(viewerView.activeDenseNotice?.contains("all 200 edges listed below") == true)
+
+        let host = UIHostingController(rootView: glanceView)
+        host.view.frame = CGRect(x: 0, y: 0, width: 540, height: 420)
+        host.view.layoutIfNeeded()
+        #expect(host.view.bounds.width == 540)
+    }
+
     @Test("Registered telemetry widget routes example trace taps via TraceScope into AppRouter")
     func registryRoutesExampleTracesViaTraceScope() throws {
         let graph = try ObserveContractFixtures.populatedServiceGraph()
@@ -114,6 +142,56 @@ struct DashboardServiceGraphWidgetTests {
         #expect(traceLogScope.project == "proj-1")
         #expect(traceLogScope.traceID == targetTraceID)
         #expect(traceLogScope.timeRange == windowRange)
+    }
+}
+
+extension DashboardServiceGraphWidgetTests {
+    private func makeDenseGraph(serviceCount: Int, edgeCount: Int) -> ServiceGraph {
+        let baseFrom = Date(timeIntervalSince1970: 1_765_238_400)
+        let baseTo = Date(timeIntervalSince1970: 1_765_238_410)
+        let services = (0..<serviceCount).map { String(format: "svc-%02d", $0) }
+        var edges: [ServiceGraphEdge] = []
+        var remaining = edgeCount
+        for sourceIndex in 0..<services.count where remaining > 0 {
+            for targetIndex in 0..<services.count where sourceIndex != targetIndex && remaining > 0 {
+                edges.append(
+                    ServiceGraphEdge(
+                        source: services[sourceIndex],
+                        target: services[targetIndex],
+                        calls: remaining,
+                        callsPerSecond: Double(remaining) / 60.0,
+                        errors: 0,
+                        unknownOutcomes: 0,
+                        errorFraction: 0,
+                        missingDurations: 0,
+                        p95Milliseconds: 15,
+                        examples: [],
+                        examplesTruncated: false
+                    )
+                )
+                remaining -= 1
+            }
+        }
+        return ServiceGraph(
+            projectID: "prod",
+            from: baseFrom,
+            to: baseTo,
+            edges: edges,
+            samplingUnknown: true,
+            truncated: true,
+            coverage: ServiceGraphCoverage(
+                scannedSpans: 5_000,
+                duplicates: 0,
+                invalidSpans: 0,
+                ambiguousSpans: 0,
+                orphans: 0,
+                ambiguousParents: 0,
+                missingService: 0,
+                sameService: 0,
+                scanTruncated: false,
+                edgesTruncated: true
+            )
+        )
     }
 
     private func makeCollidingTraceBundle(traceID: String, at timestamp: Date) -> TraceBundle {

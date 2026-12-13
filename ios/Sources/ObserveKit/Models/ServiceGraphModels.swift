@@ -103,7 +103,11 @@ public struct ServiceGraphEdge: Sendable, Hashable, Identifiable {
 
     /// Number of observed calls with known outcomes (`calls - unknownOutcomes`).
     public var knownOutcomes: Int {
-        max(0, calls - unknownOutcomes)
+        let (difference, overflow) = calls.subtractingReportingOverflow(unknownOutcomes)
+        if overflow {
+            return calls >= unknownOutcomes ? Int.max : 0
+        }
+        return max(0, difference)
     }
 
     public init(
@@ -176,13 +180,19 @@ public struct ServiceGraphCoverage: Sendable, Hashable {
     /// Total number of scanned spans excluded from cross-service edges due to duplicate, invalid,
     /// ambiguous, orphaned, missing-service, or same-service identities.
     public var skippedIdentityCount: Int {
-        duplicates
-            + invalidSpans
-            + ambiguousSpans
-            + orphans
-            + ambiguousParents
-            + missingService
-            + sameService
+        let counters = [
+            duplicates,
+            invalidSpans,
+            ambiguousSpans,
+            orphans,
+            ambiguousParents,
+            missingService,
+            sameService,
+        ]
+        return counters.reduce(0) { partial, count in
+            let (sum, overflow) = partial.addingReportingOverflow(max(0, count))
+            return overflow ? Int.max : sum
+        }
     }
 
     public init(

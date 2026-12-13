@@ -14,6 +14,8 @@ public enum DashboardServiceGraphBuilder: Sendable {
     public static let maxDiagramNodes = 12
     /// Maximum directed edges drawn simultaneously in the interactive canvas overview.
     public static let maxDiagramEdges = 24
+    /// Maximum directed edge rows rendered in non-interactive Glance mode.
+    public static let maxGlanceEdgeRows = 4
 
     internal static let criticalErrorFractionThreshold = 0.05
 
@@ -54,6 +56,7 @@ public enum DashboardServiceGraphBuilder: Sendable {
             totalNodeCount: rankedNodes.count,
             isDenseDiagramCapped: isDenseDiagramCapped,
             denseDiagramNotice: status.denseDiagramNotice,
+            glanceDenseNotice: status.glanceDenseNotice,
             defaultSelectedEdgeID: selectDefaultEdgeID(from: edgeRows),
             samplingNotice: status.samplingNotice,
             truncationBanners: status.truncationBanners,
@@ -70,7 +73,23 @@ public enum DashboardServiceGraphBuilder: Sendable {
     private struct NodeAccumulator {
         var incomingCalls = 0
         var outgoingCalls = 0
-        var totalIncidentCalls: Int { incomingCalls + outgoingCalls }
+
+        var totalIncidentCalls: Int {
+            Self.saturatingAdd(incomingCalls, outgoingCalls)
+        }
+
+        mutating func addIncoming(_ calls: Int) {
+            incomingCalls = Self.saturatingAdd(incomingCalls, max(0, calls))
+        }
+
+        mutating func addOutgoing(_ calls: Int) {
+            outgoingCalls = Self.saturatingAdd(outgoingCalls, max(0, calls))
+        }
+
+        private static func saturatingAdd(_ lhs: Int, _ rhs: Int) -> Int {
+            let (sum, overflow) = lhs.addingReportingOverflow(rhs)
+            return overflow ? Int.max : sum
+        }
     }
 
     private struct RankedNode {
@@ -83,8 +102,8 @@ public enum DashboardServiceGraphBuilder: Sendable {
     private static func extractRankedNodes(from edges: [ServiceGraphEdge]) -> [RankedNode] {
         var countsByService: [String: NodeAccumulator] = [:]
         for edge in edges {
-            countsByService[edge.source, default: NodeAccumulator()].outgoingCalls += edge.calls
-            countsByService[edge.target, default: NodeAccumulator()].incomingCalls += edge.calls
+            countsByService[edge.source, default: NodeAccumulator()].addOutgoing(edge.calls)
+            countsByService[edge.target, default: NodeAccumulator()].addIncoming(edge.calls)
         }
 
         let ordered = countsByService.sorted { lhs, rhs in

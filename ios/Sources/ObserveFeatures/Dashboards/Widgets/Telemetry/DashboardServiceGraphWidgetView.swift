@@ -44,6 +44,14 @@ public struct DashboardServiceGraphWidgetView: View {
         presentationMode == .glance
     }
 
+    internal var displayedGlanceEdges: [DashboardServiceGraphEdgeRow] {
+        Array(presentation.edges.prefix(DashboardServiceGraphBuilder.maxGlanceEdgeRows))
+    }
+
+    internal var activeDenseNotice: String? {
+        presentation.denseNotice(for: presentationMode)
+    }
+
     private var usesSideBySideLayout: Bool {
         !isGlance
             && widthMode == .regular
@@ -85,7 +93,7 @@ public struct DashboardServiceGraphWidgetView: View {
                 title: "No service dependencies",
                 subtitle: emptySubtitle
             )
-            if presentation.hasStatusNotices {
+            if presentation.hasStatusNotices(for: presentationMode) {
                 statusNoticesSection
             }
         }
@@ -111,12 +119,12 @@ public struct DashboardServiceGraphWidgetView: View {
             .frame(minHeight: 140, maxHeight: 180)
 
             DashboardServiceGraphEdgeListView(
-                edges: Array(presentation.edges.prefix(4)),
+                edges: displayedGlanceEdges,
                 selectedEdgeID: nil,
                 isInteractive: false
             )
 
-            if presentation.hasStatusNotices {
+            if presentation.hasStatusNotices(for: presentationMode) {
                 statusNoticesSection
             }
         }
@@ -124,7 +132,7 @@ public struct DashboardServiceGraphWidgetView: View {
 
     private var interactiveContent: some View {
         VStack(alignment: .leading, spacing: ObserveSpacing.sm) {
-            if presentation.hasStatusNotices {
+            if presentation.hasStatusNotices(for: presentationMode) {
                 statusNoticesSection
             }
 
@@ -214,7 +222,7 @@ extension DashboardServiceGraphWidgetView {
                 )
             }
 
-            if let denseNotice = presentation.denseDiagramNotice {
+            if let denseNotice = activeDenseNotice {
                 statusPill(
                     systemImage: "square.grid.2x2",
                     text: denseNotice,

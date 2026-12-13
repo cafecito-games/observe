@@ -107,7 +107,7 @@ extension DomainMapper {
     private static func mapServiceGraphCoverage(
         _ dto: Components.Schemas.ServiceGraphCoverage
     ) throws -> ServiceGraphCoverage {
-        ServiceGraphCoverage(
+        let coverage = ServiceGraphCoverage(
             scannedSpans: try requireNonNegativeInt(
                 dto.scanned_spans,
                 typeName: "ServiceGraphCoverage",
@@ -151,6 +151,8 @@ extension DomainMapper {
             scanTruncated: dto.scan_truncated,
             edgesTruncated: dto.edges_truncated
         )
+        try validateServiceGraphCoverageTotals(coverage)
+        return coverage
     }
 
     private static func mapServiceGraphEdges(
@@ -172,6 +174,7 @@ extension DomainMapper {
             }
             mappedEdges.append(edge)
         }
+        try validateServiceGraphAggregateCalls(mappedEdges)
         return mappedEdges
     }
 
