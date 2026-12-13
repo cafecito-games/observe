@@ -8,6 +8,10 @@ import Testing
 
 @testable import ObserveFeatures
 
+private func isExecutingOnMainThread() -> Bool {
+    Thread.isMainThread
+}
+
 private final class LockedBox<Value: Sendable>: @unchecked Sendable {
     private let lock = NSLock()
     private var storage: Value
@@ -20,6 +24,73 @@ private final class LockedBox<Value: Sendable>: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         return body(&storage)
+    }
+}
+
+/// Deterministic, non-blocking synchronization barrier for holding an off-MainActor waterfall build
+/// in flight until a test explicitly releases it, ignoring task cancellation just like synchronous
+/// CPU-bound waterfall construction.
+private final class TestBuildBarrier: Sendable {
+    private struct EnterOutcome: Sendable {
+        let alreadyReleased: Bool
+        let entryWaiters: [CheckedContinuation<Void, Never>]
+    }
+
+    private struct State: Sendable {
+        var entered: Bool = false
+        var released: Bool = false
+        var entryWaiters: [CheckedContinuation<Void, Never>] = []
+        var releaseWaiters: [CheckedContinuation<Void, Never>] = []
+    }
+
+    private let state = LockedBox(State())
+
+    func enterAndWaitForRelease() async {
+        await withCheckedContinuation { continuation in
+            let outcome = state.withLock { state -> EnterOutcome in
+                state.entered = true
+                let waiters = state.entryWaiters
+                state.entryWaiters.removeAll()
+                if state.released {
+                    return EnterOutcome(alreadyReleased: true, entryWaiters: waiters)
+                }
+                state.releaseWaiters.append(continuation)
+                return EnterOutcome(alreadyReleased: false, entryWaiters: waiters)
+            }
+            for waiter in outcome.entryWaiters {
+                waiter.resume()
+            }
+            if outcome.alreadyReleased {
+                continuation.resume()
+            }
+        }
+    }
+
+    func waitUntilEntered() async {
+        await withCheckedContinuation { continuation in
+            let alreadyEntered = state.withLock { state -> Bool in
+                if state.entered {
+                    return true
+                }
+                state.entryWaiters.append(continuation)
+                return false
+            }
+            if alreadyEntered {
+                continuation.resume()
+            }
+        }
+    }
+
+    func release() {
+        let waiters = state.withLock { state -> [CheckedContinuation<Void, Never>] in
+            state.released = true
+            let current = state.releaseWaiters
+            state.releaseWaiters.removeAll()
+            return current
+        }
+        for waiter in waiters {
+            waiter.resume()
+        }
     }
 }
 
@@ -38,7 +109,7 @@ struct TraceStoreConcurrencyTests {
             traceService: fakeService,
             waterfallBuilder: { bundle in
                 recordedMainThreadFlags.withLock { flags in
-                    flags.append(Thread.isMainThread)
+                    flags.append(isExecutingOnMainThread())
                 }
                 return TraceWaterfallBuilder.build(from: bundle)
             }
@@ -80,6 +151,8 @@ struct TraceStoreConcurrencyTests {
         let loadTask = Task {
             await store.load()
         }
+        defer { gate.open() }
+
         await gate.waitUntilArrivals(atLeast: 1)
         #expect(store.state.isLoading)
 
@@ -96,8 +169,7 @@ struct TraceStoreConcurrencyTests {
     func cancelPendingWorkDuringBuildDiscardsResult() async {
         let fixture = TraceTestSupport.makeCheckoutFixture()
         let fakeService = FakeTraceService(traceResponse: .success(fixture.bundle))
-        let buildEnteredGate = FakeSuspensionGate(initiallyOpen: false)
-        let allowBuildFinish = DispatchSemaphore(value: 0)
+        let buildBarrier = TestBuildBarrier()
         let builtOffMainThread = LockedBox<Bool>(false)
 
         let store = TraceStore(
@@ -105,12 +177,9 @@ struct TraceStoreConcurrencyTests {
             timeRange: .last1Hour,
             traceService: fakeService,
             waterfallBuilder: { bundle in
-                builtOffMainThread.withLock { $0 = !Thread.isMainThread }
+                builtOffMainThread.withLock { $0 = !isExecutingOnMainThread() }
                 let waterfall = TraceWaterfallBuilder.build(from: bundle)
-                buildEnteredGate.open()
-                if !Thread.isMainThread {
-                    _ = allowBuildFinish.wait(timeout: .now() + .seconds(5))
-                }
+                await buildBarrier.enterAndWaitForRelease()
                 return waterfall
             }
         )
@@ -118,12 +187,13 @@ struct TraceStoreConcurrencyTests {
         let loadTask = Task {
             await store.load()
         }
-        while !buildEnteredGate.isOpen {
-            await Task.yield()
-        }
+        defer { buildBarrier.release() }
+
+        await buildBarrier.waitUntilEntered()
+        #expect(store.state.isLoading)
 
         store.cancelPendingWork()
-        allowBuildFinish.signal()
+        buildBarrier.release()
         await loadTask.value
 
         #expect(builtOffMainThread.withLock { $0 } == true)
@@ -152,8 +222,7 @@ struct TraceStoreConcurrencyTests {
             return freshBundle
         }
 
-        let staleBuildEntered = LockedBox<Bool>(false)
-        let allowStaleBuildFinish = DispatchSemaphore(value: 0)
+        let staleBuildBarrier = TestBuildBarrier()
         let store = TraceStore(
             traceID: traceID,
             timeRange: .last1Hour,
@@ -161,24 +230,24 @@ struct TraceStoreConcurrencyTests {
             waterfallBuilder: { bundle in
                 let waterfall = TraceWaterfallBuilder.build(from: bundle)
                 if bundle.transactions.first?.spanID == "stale-root" {
-                    staleBuildEntered.withLock { $0 = true }
-                    if !Thread.isMainThread {
-                        _ = allowStaleBuildFinish.wait(timeout: .now() + .seconds(5))
-                    }
+                    await staleBuildBarrier.enterAndWaitForRelease()
                 }
                 return waterfall
             }
         )
 
         let firstLoad = Task { await store.load() }
-        while !staleBuildEntered.withLock({ $0 }) {
-            await Task.yield()
+        defer {
+            staleBuildBarrier.release()
+            secondFetchGate.open()
         }
+
+        await staleBuildBarrier.waitUntilEntered()
 
         let secondLoad = Task { await store.load() }
         await secondFetchGate.waitUntilArrivals(atLeast: 1)
 
-        allowStaleBuildFinish.signal()
+        staleBuildBarrier.release()
         await firstLoad.value
         #expect(store.waterfall == nil)
 
