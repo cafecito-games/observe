@@ -118,9 +118,12 @@ func sqliteFileDSN(path string, queryParams []string) string {
 
 func openWriterDB(path string) (*sql.DB, error) {
 	params := []string{
+		// Set busy_timeout before journal_mode(WAL) so switching or verifying
+		// WAL mode on an existing file waits instead of failing immediately if
+		// a concurrent reader holds a lock.
+		"_pragma=busy_timeout(5000)",
 		"_pragma=journal_mode(WAL)",
 		"_pragma=synchronous(NORMAL)",
-		"_pragma=busy_timeout(5000)",
 		"_pragma=temp_store(MEMORY)",
 		"_pragma=cache_size(-16000)",
 		"_pragma=wal_autocheckpoint(2000)",
@@ -161,9 +164,11 @@ func openWriterDB(path string) (*sql.DB, error) {
 // every page in the file exactly once.
 func openCompactionDB(path string) (*sql.DB, error) {
 	params := []string{
+		// Set busy_timeout before journal_mode(WAL) so opening an existing
+		// partition waits rather than failing immediately on a concurrent lock.
+		"_pragma=busy_timeout(5000)",
 		"_pragma=journal_mode(WAL)",
 		"_pragma=synchronous(NORMAL)",
-		"_pragma=busy_timeout(5000)",
 		"_pragma=temp_store(FILE)",
 		"_pragma=cache_size(-16000)",
 		"_pragma=wal_autocheckpoint(2000)",
