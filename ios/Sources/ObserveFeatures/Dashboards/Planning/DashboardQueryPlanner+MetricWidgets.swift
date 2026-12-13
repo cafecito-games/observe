@@ -57,7 +57,7 @@ extension DashboardQueryPlanner {
         switch widgetType {
         case .heatmap where widget.effectiveHeatmapMode == .distribution:
             return try compileDistributionHeatmapWidget(widget, context: context)
-        case .stat, .meter, .timeseries, .stackedArea, .bar, .pie, .heatmap, .stateTimeline:
+        case .stat, .meter, .timeseries, .stackedArea, .bar, .pie, .heatmap, .statusGrid, .stateTimeline:
             return try compileMetricOrLogWidget(widget, widgetType: widgetType, context: context)
         case .quantileBand:
             return try compileQuantileBandWidget(widget, context: context)
@@ -96,7 +96,8 @@ extension DashboardQueryPlanner {
         }
 
         let source = try resolveMetricOrLogSource(widget, widgetType: widgetType, context: context)
-        if (widgetType == .heatmap || widgetType == .stateTimeline) && source.querySource == .logs {
+        let requiresMetrics = widgetType == .heatmap || widgetType == .statusGrid || widgetType == .stateTimeline
+        if requiresMetrics && source.querySource == .logs {
             throw .invalidDataSource(reason: "\(widgetType.rawValue) widget requires a metric source, not logs")
         }
 
@@ -286,7 +287,7 @@ extension DashboardQueryPlanner {
         namedQuery: DashboardNamedQuery?
     ) throws(DashboardPlanningError) -> [MetricAggregation] {
         let effectiveAgg = widget.aggregation ?? namedQuery?.aggregation
-        if widgetType == .stateTimeline {
+        if widgetType == .statusGrid || widgetType == .stateTimeline {
             return [effectiveAgg ?? .last]
         }
         let isStackedBar = widgetType == .bar && widget.effectiveBarMode.isStacked
@@ -325,40 +326,28 @@ extension DashboardQueryPlanner {
             namedQuery: input.namedQuery,
             context: context
         )
-        let effectiveStep = try resolveEffectiveStep(
-            widget: input.widget,
-            namedQuery: input.namedQuery,
-            window: window,
-            now: context.compiledAt
+        let baseStep = try resolveEffectiveStep(
+            widget: input.widget, namedQuery: input.namedQuery, window: window, now: context.compiledAt
         )
         let resolvedWhere = try resolveMergedWhereFilters(
-            widget: input.widget,
-            namedQuery: input.namedQuery,
-            context: context
+            widget: input.widget, namedQuery: input.namedQuery, context: context
         )
         let (resolvedGroupBy, wireTop) = try resolveMetricGroupingAndTop(for: input)
+        let effectiveStep = try applyStatusGridMetricConstraints(
+            input: input, window: window, step: baseStep, resolvedGroupBy: resolvedGroupBy
+        )
 
         let primary = CanonicalMetricRequest(
-            project: resolvedProject,
-            name: input.metricName,
-            window: window,
-            step: effectiveStep,
-            aggregations: input.aggregations,
-            whereFilters: resolvedWhere,
-            groupBy: resolvedGroupBy,
-            top: wireTop
+            project: resolvedProject, name: input.metricName, window: window, step: effectiveStep,
+            aggregations: input.aggregations, whereFilters: resolvedWhere, groupBy: resolvedGroupBy, top: wireTop
         )
         let previousKey: DashboardRequestKey? =
             input.includePreviousWindow ? .metric(primary.previousWindowRequest) : nil
 
         return .executable(
-            DashboardWidgetExecution(
-                primaryRequest: .metric(primary),
-                previousWindowRequest: previousKey
-            )
+            DashboardWidgetExecution(primaryRequest: .metric(primary), previousWindowRequest: previousKey)
         )
     }
-
     private static func resolveMetricGroupingAndTop(
         for input: MetricExecutionInput
     ) throws(DashboardPlanningError) -> (groupBy: [String], wireTop: Int?) {
@@ -372,19 +361,7 @@ extension DashboardQueryPlanner {
                 isFormula: false
             )
         }
-        if input.widgetType == .pie {
-            if let namedQueryTop = input.namedQuery?.top, namedQueryTop > 0 {
-                let queryName = input.widget.query ?? ""
-                throw .invalidWidgetConfiguration(
-                    reason:
-                        "pie widget references query '\(queryName)' which sets top; "
-                        + "omit top on the query and set top on the pie widget instead so shares use the complete total"
-                )
-            }
-            _ = try resolveTop(widgetTop: input.widget.top, namedQueryTop: input.namedQuery?.top)
-            return (resolvedGroupBy, nil)
-        }
-        let resolvedTop = try resolveTop(widgetTop: input.widget.top, namedQueryTop: input.namedQuery?.top)
-        return (resolvedGroupBy, isMultiSeriesBar ? nil : resolvedTop)
+        let wireTop = try resolveMetricWireTop(for: input)
+        return (resolvedGroupBy, isMultiSeriesBar ? nil : wireTop)
     }
 }

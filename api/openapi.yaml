@@ -4074,6 +4074,11 @@ components:
         formula:
           description: Arithmetic expression over declared query names (+, -, *, /, parentheses, decimal literals).
           type: string
+        freshness:
+          description: Maximum sample age for a status_grid group to be evaluated as fresh (positive duration >= 10s and <= effective range; defaults to 5m). Older or missing samples classify as unknown.
+          examples:
+            - 5m
+          type: string
         group_by:
           description: Inline dimensions to group series by.
           items:
@@ -4222,6 +4227,12 @@ components:
             - resolved
             - ignored
           type: string
+        status_sort:
+          description: "Tile ordering for status_grid widgets: name (stable alphabetical default) or severity (failed, degraded, unknown, healthy)."
+          enum:
+            - name
+            - severity
+          type: string
         step:
           description: Bucket aggregation step as a positive duration string.
           examples:
@@ -4236,6 +4247,9 @@ components:
         threshold:
           $ref: "#/components/schemas/ThresholdRule"
           description: Optional horizontal reference threshold line on charts.
+        tile_values:
+          description: Whether each status_grid tile displays the formatted latest sample value alongside status text and icon (defaults to false).
+          type: boolean
         title:
           description: Optional display title shown in the widget header.
           type: string
@@ -4258,6 +4272,7 @@ components:
             - bar
             - pie
             - heatmap
+            - status_grid
             - histogram
             - box_plot
             - state_timeline

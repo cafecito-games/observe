@@ -59,15 +59,14 @@ struct DashboardDecoderTests {
             section.rows.flatMap(\.widgets)
         }
         let decodedTypes = Set(allWidgets.compactMap(\.kind.knownType))
-        let expectedLegacyTypes = Set(DashboardWidgetType.allCases).subtracting([.pie, .diagram, .stateTimeline])
+        let expectedLegacyTypes = Set(DashboardWidgetType.allCases).subtracting([
+            .pie, .statusGrid, .diagram, .stateTimeline,
+        ])
         #expect(decodedTypes == expectedLegacyTypes)
-
         let firstStat = document.sections[0].rows[0].widgets[0]
         #expect(firstStat.position == DashboardWidgetPosition(sectionID: "overview", rowIndex: 0, widgetIndex: 0))
         #expect(firstStat.kind == .known(.stat))
-        #expect(firstStat.span == 3)
-        #expect(firstStat.compare == .previousWindow)
-        #expect(firstStat.sparkline)
+        #expect(firstStat.span == 3 && firstStat.compare == .previousWindow && firstStat.sparkline)
         #expect(firstStat.effectiveAggregationOrder == .before)
         #expect(firstStat.colourBy?.warnAbove == 600)
         #expect(firstStat.colourBy?.criticalAbove == 800)

@@ -66,14 +66,16 @@ extension DashboardQueryPlanner {
         }
 
         let agreedWindow = try validateLeafWindowAgreement(resolvedLeaves)
-        let agreedStep = try validateLeafStepAgreement(resolvedLeaves, window: agreedWindow, now: context.compiledAt)
+        let agreedStepResult = try validateLeafStepAgreement(
+            resolvedLeaves, window: agreedWindow, now: context.compiledAt)
         let groupedDimensions = try validateLeafGroupingAgreement(resolvedLeaves)
         let sortedQueries = resolvedLeaves.map(\.query).sorted { $0.name < $1.name }
 
         return ResolvedFormulaLeaves(
             queries: sortedQueries,
             window: agreedWindow,
-            step: agreedStep,
+            step: agreedStepResult.step,
+            hasExplicitStep: agreedStepResult.isExplicit,
             groupedDimensions: groupedDimensions
         )
     }
@@ -143,8 +145,15 @@ extension DashboardQueryPlanner {
                 )
             }
         }
-        let leafAggregation: MetricAggregation? =
-            widgetType == .stateTimeline ? (namedQuery.aggregation ?? .last) : namedQuery.aggregation
+        let leafAggregation: MetricAggregation?
+        switch widgetType {
+        case .statusGrid:
+            leafAggregation = namedQuery.aggregation ?? widget.aggregation ?? .last
+        case .stateTimeline:
+            leafAggregation = namedQuery.aggregation ?? .last
+        default:
+            leafAggregation = namedQuery.aggregation
+        }
         let query = CanonicalBatchMetricQuery(
             name: descriptor.name,
             source: .metrics,
@@ -287,7 +296,7 @@ extension DashboardQueryPlanner {
         _ leaves: [ResolvedSingleLeaf],
         window: DashboardAbsoluteWindow,
         now: Date
-    ) throws(DashboardPlanningError) -> TimeInterval {
+    ) throws(DashboardPlanningError) -> (step: TimeInterval, isExplicit: Bool) {
         guard let firstStep = leaves.first?.stepSpec else {
             throw .invalidFormula(reason: "formula must reference at least one declared query")
         }
@@ -295,9 +304,9 @@ extension DashboardQueryPlanner {
             throw .invalidFormula(reason: "queries feeding formula resolve to different steps")
         }
         if firstStep.isExplicit, let rawSeconds = firstStep.rawSeconds {
-            return max(rawSeconds, TimeRange.minimumStep)
+            return (max(rawSeconds, TimeRange.minimumStep), true)
         }
-        return window.timeRange.queryParameters(now: now, step: nil).step
+        return (window.timeRange.queryParameters(now: now, step: nil).step, false)
     }
 
     private static func validateLeafGroupingAgreement(

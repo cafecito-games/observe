@@ -18,6 +18,7 @@ extension DashboardQueryPlanner {
         let queries: [CanonicalBatchMetricQuery]
         let window: DashboardAbsoluteWindow
         let step: TimeInterval
+        let hasExplicitStep: Bool
         let groupedDimensions: [String]
     }
 
@@ -41,7 +42,7 @@ extension DashboardQueryPlanner {
         }
 
         let graph = try resolveAndValidateFormulaGraph(expressionText: trimmedFormula, context: context)
-        let leaves = try resolveAndValidateFormulaLeaves(
+        let baseLeaves = try resolveAndValidateFormulaLeaves(
             leafNames: graph.leafQueryNames,
             widget: widget,
             widgetType: widgetType,
@@ -51,10 +52,15 @@ extension DashboardQueryPlanner {
         if isMultiSeriesBar {
             try validateMultiSeriesBarDimensions(
                 widget,
-                effectiveGroupBy: leaves.groupedDimensions,
+                effectiveGroupBy: baseLeaves.groupedDimensions,
                 isFormula: true
             )
         }
+        let leaves = try applyStatusGridFormulaConstraints(
+            widget: widget,
+            widgetType: widgetType,
+            leaves: baseLeaves
+        )
         let effectiveAggregation = try resolveFormulaEffectiveAggregation(
             widget: widget,
             widgetType: widgetType,
@@ -70,20 +76,13 @@ extension DashboardQueryPlanner {
             resolvedTop: resolvedTop
         )
         let sparklineSpec = makeSparklineSpec(
-            widget: widget,
-            widgetType: widgetType,
-            expression: graph.targetExpression,
-            resolvedTop: resolvedTop
+            widget: widget, widgetType: widgetType, expression: graph.targetExpression, resolvedTop: resolvedTop
         )
 
         return try buildSingleWidgetBatchPlan(
             SingleWidgetBatchInput(
-                graph: graph,
-                leaves: leaves,
-                primarySpec: primarySpec,
-                sparklineSpec: sparklineSpec,
-                effectiveAggregation: effectiveAggregation,
-                resolvedTop: resolvedTop
+                graph: graph, leaves: leaves, primarySpec: primarySpec, sparklineSpec: sparklineSpec,
+                effectiveAggregation: effectiveAggregation, resolvedTop: resolvedTop
             )
         )
     }
@@ -109,8 +108,34 @@ extension DashboardQueryPlanner {
             output: primaryOutput,
             aggregation: passEffectiveAggregation ? effectiveAggregation : widget.aggregation,
             aggregationOrder: primaryOutput == .scalar ? widget.aggregationOrder : nil,
-            top: (widgetType == .pie || isMultiSeriesBar) ? nil : resolvedTop,
+            top: (widgetType == .pie || widgetType == .statusGrid || isMultiSeriesBar) ? nil : resolvedTop,
             compare: includeCompare ? .previousWindow : nil
+        )
+    }
+
+    private static func applyStatusGridFormulaConstraints(
+        widget: DashboardWidget,
+        widgetType: DashboardWidgetType,
+        leaves: ResolvedFormulaLeaves
+    ) throws(DashboardPlanningError) -> ResolvedFormulaLeaves {
+        guard widgetType == .statusGrid else {
+            return leaves
+        }
+        if leaves.groupedDimensions.isEmpty {
+            throw .invalidFormula(reason: "status_grid formula must reference at least one grouped query")
+        }
+        let clampedStep = try validateAndClampStatusGridStep(
+            widget: widget,
+            windowDuration: leaves.window.duration,
+            step: leaves.step,
+            hasExplicitStep: leaves.hasExplicitStep
+        )
+        return ResolvedFormulaLeaves(
+            queries: leaves.queries,
+            window: leaves.window,
+            step: clampedStep,
+            hasExplicitStep: leaves.hasExplicitStep,
+            groupedDimensions: leaves.groupedDimensions
         )
     }
 
@@ -244,7 +269,7 @@ extension DashboardQueryPlanner {
         leafNames: [String],
         context: BoardContext
     ) throws(DashboardPlanningError) -> MetricAggregation {
-        if widgetType == .stateTimeline {
+        if widgetType == .statusGrid || widgetType == .stateTimeline {
             return widget.aggregation ?? .last
         }
         let isStackedBar = widgetType == .bar && widget.effectiveBarMode.isStacked

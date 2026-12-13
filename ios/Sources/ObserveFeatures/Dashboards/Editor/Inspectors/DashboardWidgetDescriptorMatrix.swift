@@ -40,6 +40,9 @@ public enum DashboardWidgetField: String, Sendable, Hashable, CaseIterable {
     case categoryBy = "category_by"
     case seriesBy = "series_by"
     case stateMap = "state_map"
+    case freshness
+    case statusSort = "status_sort"
+    case tileValues = "tile_values"
     case ruleset
     case states
     case levels
@@ -72,6 +75,7 @@ public enum DashboardWidgetField: String, Sendable, Hashable, CaseIterable {
         .orientation: "Orientation", .barMode: "Bar Mode",
         .categoryBy: "Category Key", .seriesBy: "Series Key",
         .stateMap: "State Mappings",
+        .freshness: "Freshness Window", .statusSort: "Tile Sort Order", .tileValues: "Show Tile Values",
         .ruleset: "Alert Ruleset", .states: "Alert States", .levels: "Log Levels",
         .search: "Search Query", .status: "Issue Status", .level: "Issue Level",
         .orderBy: "Sort Order", .service: "Service", .operation: "Operation",
@@ -255,7 +259,7 @@ internal struct DashboardWidgetDescriptor: Sendable, Hashable {
     }
 }
 
-/// Authoritative internal Swift descriptor matrix covering all 20 version-1 widget types.
+/// Authoritative internal Swift descriptor matrix covering all 22 version-1 widget types.
 internal enum DashboardWidgetDescriptorMatrix: Sendable {
     static let allDescriptors: [DashboardWidgetDescriptor] =
         metricDescriptors + operationalAndLogDescriptors

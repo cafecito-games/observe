@@ -199,38 +199,14 @@ extension DashboardWidgetDescriptorMatrix {
         referenceIndex: DashboardInspectorReferenceIndex,
         into diagnostics: inout [DashboardInspectorDiagnostic]
     ) {
-        switch descriptor.widgetType {
-        case .meter, .quantileBand, .stackedArea, .pie, .bar, .boxPlot, .stateTimeline:
-            validateMetricWidgetTypeRules(
-                widget,
-                descriptor: descriptor,
-                draft: draft,
-                referenceIndex: referenceIndex,
-                into: &diagnostics
-            )
-        case .serviceGraph:
-            validateServiceGraphWidget(widget, descriptor: descriptor, draft: draft, into: &diagnostics)
-        case .diagram:
-            validateDiagramWidget(widget, draft: draft, referenceIndex: referenceIndex, into: &diagnostics)
-        case .note:
-            validateNoteMarkdown(widget, into: &diagnostics)
-        default:
-            break
-        }
-
+        validateMetricWidgetTypeRules(
+            widget, descriptor: descriptor, draft: draft, referenceIndex: referenceIndex, into: &diagnostics
+        )
+        validateOperationalWidgetTypeRules(
+            widget, descriptor: descriptor, draft: draft, referenceIndex: referenceIndex, into: &diagnostics
+        )
         validateWidgetTypeOptionRules(widget, descriptor: descriptor, into: &diagnostics)
         validateHeatmapModeRules(widget, widgetType: descriptor.widgetType, draft: draft, into: &diagnostics)
-    }
-
-    private static func validateNoteMarkdown(
-        _ widget: DashboardWidgetDraft,
-        into diagnostics: inout [DashboardInspectorDiagnostic]
-    ) {
-        if widget.markdown?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true {
-            diagnostics.append(
-                DashboardInspectorDiagnostic(field: "markdown", message: "Note widget requires non-empty Markdown.")
-            )
-        }
     }
 
     private static func validateMetricWidgetTypeRules(
@@ -256,12 +232,44 @@ extension DashboardWidgetDescriptorMatrix {
             validatePieReferencedQueryTop(widget, draft: draft, into: &diagnostics)
         case .bar:
             validateBarWidgetRules(widget, draft: draft, referenceIndex: referenceIndex, into: &diagnostics)
+        case .statusGrid:
+            validateStatusGridWidgetRules(widget, draft: draft, referenceIndex: referenceIndex, into: &diagnostics)
         case .boxPlot:
             validateBoxPlotRules(widget, into: &diagnostics)
         case .stateTimeline:
             validateStateMapRules(widget, into: &diagnostics)
         default:
             break
+        }
+    }
+
+    private static func validateOperationalWidgetTypeRules(
+        _ widget: DashboardWidgetDraft,
+        descriptor: DashboardWidgetDescriptor,
+        draft: DashboardDocumentDraft,
+        referenceIndex: DashboardInspectorReferenceIndex,
+        into diagnostics: inout [DashboardInspectorDiagnostic]
+    ) {
+        switch descriptor.widgetType {
+        case .serviceGraph:
+            validateServiceGraphWidget(widget, descriptor: descriptor, draft: draft, into: &diagnostics)
+        case .diagram:
+            validateDiagramWidget(widget, draft: draft, referenceIndex: referenceIndex, into: &diagnostics)
+        case .note:
+            validateNoteMarkdown(widget, into: &diagnostics)
+        default:
+            break
+        }
+    }
+
+    private static func validateNoteMarkdown(
+        _ widget: DashboardWidgetDraft,
+        into diagnostics: inout [DashboardInspectorDiagnostic]
+    ) {
+        if widget.markdown?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true {
+            diagnostics.append(
+                DashboardInspectorDiagnostic(field: "markdown", message: "Note widget requires non-empty Markdown.")
+            )
         }
     }
 
@@ -289,6 +297,7 @@ extension DashboardWidgetDescriptorMatrix {
             )
             diagnostics.append(diagnostic)
         }
+        validateStatusGridOptionConstraints(widget, descriptor: descriptor, into: &diagnostics)
     }
 
     private static func validateHistogramMode(

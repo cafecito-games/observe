@@ -167,6 +167,9 @@ extension DashboardWidget {
         (self.orientation, self.barMode, self.categoryBy, self.seriesBy) = (
             visualization.orientation, visualization.barMode, visualization.categoryBy, visualization.seriesBy
         )
+        (self.freshness, self.statusSort, self.tileValues) = (
+            visualization.freshness, visualization.statusSort, visualization.tileValues
+        )
         (self.ruleset, self.states, self.levels, self.search) = (
             filters.ruleset, filters.states, filters.levels, filters.search
         )

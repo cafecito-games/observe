@@ -10,8 +10,8 @@ extension DashboardWidgetInspectorView {
     private static let metricChartFields: Set<DashboardWidgetField> = [
         .heatmapMode, .aggregation, .aggregationOrder, .aggregations, .step, .groupBy, .top,
         .whereFilters, .unit, .stackMode, .histogramMode, .compare, .sparkline, .colourBy, .threshold, .of, .style,
-        .pieStyle, .showTotal, .pieLabels,
-        .orientation, .barMode, .categoryBy, .seriesBy, .stateMap,
+        .pieStyle, .showTotal, .pieLabels, .orientation, .barMode, .categoryBy, .seriesBy, .stateMap,
+        .freshness, .statusSort, .tileValues,
     ]
 
     internal func hasAnyMetricOrChartControl(in allowedFields: Set<DashboardWidgetField>) -> Bool {
@@ -116,9 +116,7 @@ extension DashboardWidgetInspectorView {
         if allowedFields.contains(.top) {
             DashboardInspectorFieldRow(
                 label: "Top N Series",
-                hint: widget.kind.knownType == .pie
-                    ? "Keep the top N slices; remaining positive slices roll into Other so shares total 100%."
-                    : nil,
+                hint: topHint(for: widget),
                 isHighlighted: isFocused(.top),
                 diagnostics: diagnostics(for: .top, in: allDiagnostics)
             ) {
@@ -166,6 +164,29 @@ extension DashboardWidgetInspectorView {
         if allowedFields.contains(.histogramMode) {
             histogramModeControl(widget: widget, allDiagnostics: allDiagnostics)
         }
+        compareAndSparklineControls(
+            widget: widget,
+            allowedFields: allowedFields,
+            allDiagnostics: allDiagnostics
+        )
+        pieDisplayControls(
+            widget: widget,
+            allowedFields: allowedFields,
+            allDiagnostics: allDiagnostics
+        )
+        statusGridDisplayControls(
+            widget: widget,
+            allowedFields: allowedFields,
+            allDiagnostics: allDiagnostics
+        )
+    }
+
+    @ViewBuilder
+    private func compareAndSparklineControls(
+        widget: DashboardWidgetDraft,
+        allowedFields: Set<DashboardWidgetField>,
+        allDiagnostics: [DashboardInspectorDiagnostic]
+    ) -> some View {
         if allowedFields.contains(.compare) {
             DashboardInspectorFieldRow(
                 label: "Comparison",
@@ -198,11 +219,6 @@ extension DashboardWidgetInspectorView {
                 .font(ObserveTypography.body)
             }
         }
-        pieDisplayControls(
-            widget: widget,
-            allowedFields: allowedFields,
-            allDiagnostics: allDiagnostics
-        )
     }
 
     @ViewBuilder

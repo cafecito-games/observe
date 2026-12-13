@@ -259,6 +259,16 @@ public enum DashboardWidgetPaletteCatalog: Sendable {
 extension DashboardWidgetPaletteCatalog {
     internal static let operationalItems: [DashboardWidgetPaletteItem] = [
         DashboardWidgetPaletteItem(
+            widgetType: .statusGrid,
+            title: "Status grid",
+            subtitle: "Fleet health tiles with freshness & thresholds",
+            systemImage: "square.grid.2x2.fill",
+            group: .operationalAndStreams,
+            keywords: ["fleet", "hosts", "health", "status", "grid", "nodes", "freshness"],
+            requiresQueryConfiguration: true,
+            isFeatured: true
+        ),
+        DashboardWidgetPaletteItem(
             widgetType: .issueList,
             title: "Issues",
             subtitle: "Top grouped error issues list",

@@ -87,8 +87,8 @@ struct DashboardMetricRegistryTests {
     func metricWidgetsRegistryAndSwiftUIHosting() async {
         let registry = DashboardWidgetRendererRegistry.metricWidgets()
         let expected: Set<DashboardWidgetType> = [
-            .stat, .meter, .timeseries, .quantileBand, .stackedArea, .bar, .pie, .heatmap, .histogram, .boxPlot,
-            .stateTimeline,
+            .stat, .meter, .timeseries, .quantileBand, .stackedArea, .bar, .pie, .heatmap, .statusGrid, .histogram,
+            .boxPlot, .stateTimeline,
         ]
         #expect(registry.registeredTypes == expected)
 
@@ -216,52 +216,37 @@ extension DashboardMetricRegistryTests {
     }
 
     private func makeAllMetricWidgetsBoard() -> DashboardDocument {
-        Fixtures.makeDocument(
-            widgets: [
-                Fixtures.makeWidget(
-                    positionIndex: 0,
-                    type: .stat,
-                    title: "p99",
-                    metric: "api.latency",
-                    aggregation: .p99,
-                    sparkline: true
-                ),
-                Fixtures.makeWidget(
-                    positionIndex: 1,
-                    type: .meter,
-                    title: "Budget",
-                    metric: "api.latency",
-                    aggregation: .p99,
-                    of: 500
-                ),
-                Fixtures.makeWidget(
-                    positionIndex: 2,
-                    type: .timeseries,
-                    title: "Latency",
-                    metric: "api.latency",
-                    aggregation: .p99
-                ),
-                Fixtures.makeWidget(positionIndex: 3, type: .quantileBand, title: "Quantiles", metric: "api.latency"),
-                Fixtures.makeWidget(
-                    positionIndex: 4,
-                    type: .stackedArea,
-                    title: "Traffic",
-                    metric: "http.requests",
-                    aggregation: .sum
-                ),
-                Fixtures.makeWidget(
-                    positionIndex: 5, type: .bar, title: "Top", metric: "api.latency", aggregation: .p99
-                ),
-                Fixtures.makeWidget(
-                    positionIndex: 6, type: .pie, title: "Share", metric: "http.requests", aggregation: .sum
-                ),
-                Fixtures.makeWidget(
-                    positionIndex: 7, type: .heatmap, title: "Heat", metric: "api.latency", aggregation: .p99
-                ),
-                Fixtures.makeWidget(positionIndex: 8, type: .histogram, title: "Dist", metric: "api.latency"),
-                Fixtures.makeWidget(positionIndex: 9, type: .boxPlot, title: "Spread", metric: "api.latency"),
-            ]
-        )
+        let widgets: [DashboardWidget] = [
+            Fixtures.makeWidget(
+                positionIndex: 0, type: .stat, title: "p99", metric: "api.latency", aggregation: .p99, sparkline: true
+            ),
+            Fixtures.makeWidget(
+                positionIndex: 1, type: .meter, title: "Budget", metric: "api.latency", aggregation: .p99, of: 500
+            ),
+            Fixtures.makeWidget(
+                positionIndex: 2, type: .timeseries, title: "Latency", metric: "api.latency", aggregation: .p99
+            ),
+            Fixtures.makeWidget(positionIndex: 3, type: .quantileBand, title: "Quantiles", metric: "api.latency"),
+            Fixtures.makeWidget(
+                positionIndex: 4, type: .stackedArea, title: "Traffic", metric: "http.requests", aggregation: .sum
+            ),
+            Fixtures.makeWidget(
+                positionIndex: 5, type: .bar, title: "Top", metric: "api.latency", aggregation: .p99
+            ),
+            Fixtures.makeWidget(
+                positionIndex: 6, type: .pie, title: "Share", metric: "http.requests", aggregation: .sum
+            ),
+            Fixtures.makeWidget(
+                positionIndex: 7, type: .heatmap, title: "Heat", metric: "api.latency", aggregation: .p99
+            ),
+            Fixtures.makeWidget(
+                positionIndex: 8, type: .statusGrid, title: "Fleet", metric: "api.latency", groupBy: ["service"],
+                aggregation: .last, colourBy: DashboardColourThresholds(warnAbove: 200, criticalAbove: 500)
+            ),
+            Fixtures.makeWidget(positionIndex: 9, type: .histogram, title: "Dist", metric: "api.latency"),
+            Fixtures.makeWidget(positionIndex: 10, type: .boxPlot, title: "Spread", metric: "api.latency"),
+        ]
+        return Fixtures.makeDocument(widgets: widgets)
     }
 
     private static func makeSampleResult(name: String) -> MetricQueryResult {
@@ -282,12 +267,12 @@ extension DashboardMetricRegistryTests {
                     points: [
                         MetricPoint(
                             timestamp: t0,
-                            values: ["avg": 100, "sum": 100, "p50": 60, "p90": 150, "p99": 320],
+                            values: ["avg": 100, "sum": 100, "last": 100, "p50": 60, "p90": 150, "p99": 320],
                             count: 10
                         ),
                         MetricPoint(
                             timestamp: t1,
-                            values: ["avg": 120, "sum": 140, "p50": 70, "p90": 180, "p99": 410],
+                            values: ["avg": 120, "sum": 140, "last": 120, "p50": 70, "p90": 180, "p99": 410],
                             count: 10
                         ),
                         MetricPoint(

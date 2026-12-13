@@ -6,29 +6,16 @@ import ObserveKit
 
 extension DashboardWidgetDescriptorMatrix {
     internal static let metricDescriptors: [DashboardWidgetDescriptor] = [
-        makeStatDescriptor(),
-        makeMeterDescriptor(),
-        makeTimeseriesDescriptor(),
-        makeQuantileBandDescriptor(),
-        makeStackedAreaDescriptor(),
-        makeBarDescriptor(),
-        makePieDescriptor(),
-        makeHeatmapDescriptor(),
-        makeHistogramDescriptor(),
-        makeBoxPlotDescriptor(),
-        makeStateTimelineDescriptor(),
+        makeStatDescriptor(), makeMeterDescriptor(), makeTimeseriesDescriptor(),
+        makeQuantileBandDescriptor(), makeStackedAreaDescriptor(), makeBarDescriptor(),
+        makePieDescriptor(), makeHeatmapDescriptor(), makeStatusGridDescriptor(),
+        makeHistogramDescriptor(), makeBoxPlotDescriptor(), makeStateTimelineDescriptor(),
     ]
 
     internal static let operationalAndLogDescriptors: [DashboardWidgetDescriptor] = [
-        makeLogVolumeDescriptor(),
-        makeLogStreamDescriptor(),
-        makeAlertStatusDescriptor(),
-        makeAlertListDescriptor(),
-        makeIssueListDescriptor(),
-        makeTransactionsDescriptor(),
-        makeServiceGraphDescriptor(),
-        makeSessionHealthDescriptor(),
-        makeDiagramDescriptor(),
+        makeLogVolumeDescriptor(), makeLogStreamDescriptor(), makeAlertStatusDescriptor(),
+        makeAlertListDescriptor(), makeIssueListDescriptor(), makeTransactionsDescriptor(),
+        makeServiceGraphDescriptor(), makeSessionHealthDescriptor(), makeDiagramDescriptor(),
         makeNoteDescriptor(),
     ]
 

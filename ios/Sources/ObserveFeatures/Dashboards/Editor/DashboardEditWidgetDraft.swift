@@ -74,6 +74,9 @@ public struct DashboardWidgetDraft: Sendable, Hashable, Identifiable {
     public internal(set) var categoryBy: String?
     public internal(set) var seriesBy: String?
     public internal(set) var stateMap: [DashboardStateMappingDraft]
+    public internal(set) var freshness: String?
+    public internal(set) var statusSort: DashboardStatusGridSort?
+    public internal(set) var tileValues: Bool
 
     public internal(set) var ruleset: String?
     public internal(set) var states: [AlertStatus]
@@ -132,6 +135,9 @@ public struct DashboardWidgetDraft: Sendable, Hashable, Identifiable {
         categoryBy: String? = nil,
         seriesBy: String? = nil,
         stateMap: [DashboardStateMappingDraft] = [],
+        freshness: String? = nil,
+        statusSort: DashboardStatusGridSort? = nil,
+        tileValues: Bool = false,
         ruleset: String? = nil,
         states: [AlertStatus] = [],
         levels: [LogLevel] = [],
@@ -179,6 +185,7 @@ public struct DashboardWidgetDraft: Sendable, Hashable, Identifiable {
         (self.of, self.style, self.stateMap) = (of, style, stateMap)
         (self.pieStyle, self.showTotal, self.pieLabels) = (pieStyle, showTotal, pieLabels)
         (self.orientation, self.barMode, self.categoryBy, self.seriesBy) = (orientation, barMode, categoryBy, seriesBy)
+        (self.freshness, self.statusSort, self.tileValues) = (freshness, statusSort, tileValues)
         (self.ruleset, self.states, self.levels, self.search) = (ruleset, states, levels, search)
         (self.status, self.level, self.orderBy) = (status, level, orderBy)
         (self.service, self.operation, self.name) = (service, operation, name)
@@ -214,6 +221,10 @@ extension DashboardWidgetDraft {
         pieLabels ?? .percent
     }
 
+    public var effectiveStatusSort: DashboardStatusGridSort {
+        statusSort ?? .name
+    }
+
     public var effectiveHeatmapMode: DashboardHeatmapMode {
         heatmapMode ?? .group
     }
@@ -229,6 +240,7 @@ extension DashboardWidgetDraft {
     public var effectiveHistogramMode: DashboardHistogramMode {
         histogramMode ?? .bars
     }
+
     public var unknownFields: [String: JSONValue] {
         switch kind {
         case .known:
@@ -325,6 +337,9 @@ extension DashboardWidgetDraft {
         categoryBy = source.categoryBy
         seriesBy = source.seriesBy
         stateMap = source.stateMap
+        freshness = source.freshness
+        statusSort = source.statusSort
+        tileValues = source.tileValues
     }
 
     private mutating func copyFilterFields(from source: DashboardWidgetDraft) {

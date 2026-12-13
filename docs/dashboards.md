@@ -316,12 +316,15 @@ more than one on the same widget is rejected.
 | `unit` | `string` | No | none | Display unit label (for example `ms`, `%`, `req/s`). |
 | `compare` | `string` | No | none | Delta comparison mode for `stat` widgets. Only accepted value: `previous_window`. |
 | `sparkline` | `bool` | No | `false` | Render a trend sparkline inside a `stat` widget. |
-| `colour_by` | `ColourThresholds` | No | none | Severity-based colouring thresholds (`stat`, `meter`, `bar`). See below. |
+| `colour_by` | `ColourThresholds` | Conditional | none | Severity-based colouring thresholds (`stat`, `meter`, `bar`, and **required** on `status_grid`). See below. |
 | `threshold` | `ThresholdRule` | No | none | Horizontal reference threshold line on charts. See below. |
 | `of` | `float` | Conditional | none | Positive finite budget/target denominator. **Required** on `meter` widgets. |
 | `pie_style` | `string` | No | `pie` | Slice geometry for `pie` widgets: `pie` (full circle) or `donut` (ring cutout). Rejected on non-`pie` widgets. |
 | `show_total` | `bool` | No | `false` | Display the complete window total inside the donut center cutout. Requires `type: pie` with `pie_style: donut`. |
 | `pie_labels` | `string` | No | `percent` | Slice label formatting for `pie` widgets: `percent`, `value`, `both`, or `none`. Rejected on non-`pie` widgets. |
+| `freshness` | `duration` | No | `5m` | Maximum sample age for a `status_grid` group to evaluate as fresh (`>= 10s`, `<=` effective `range`, and `>=` explicit `step`). Older or missing samples classify as `Unknown`. Rejected on non-`status_grid` widgets. |
+| `status_sort` | `string` | No | `name` | Tile ordering for `status_grid` widgets: `name` (stable alphabetical order) or `severity` (`failed`, `degraded`, `unknown`, `healthy`). Rejected on non-`status_grid` widgets. |
+| `tile_values` | `bool` | No | `false` | Display each `status_grid` tile's formatted latest sample value alongside status icon and text. Rejected on non-`status_grid` widgets. |
 | `ruleset` | `string` | No | none | Alert ruleset filter (`alert_status`, `alert_list`). Supports `$variable` interpolation. |
 | `states` | `list<string>` | No | all states | Alert states for `alert_list`: `firing`, `pending`, `ok`. |
 | `levels` | `list<string>` | No | all levels | Log severity levels (`trace`, `debug`, `info`, `warn`, `warning`, `error`, `fatal`, case-insensitive) for inline log queries, `log_volume`, and `log_stream`. |
@@ -489,9 +492,10 @@ other, never both. A reference cycle is rejected by name, naming the path it fou
   forever. A constant subexpression that overflows to a non-finite value is rejected the same way.
 - **Allowed widget types:** `stat`, `meter`, `timeseries`, `stacked_area` and `pie` (referenced
   metric queries with an `agg` must use additive `sum`, `count`, or `rate`), `bar`, `heatmap`,
-  and `state_timeline`. Formulas are rejected on `quantile_band`, `histogram`, `box_plot`,
-  `log_volume`, `log_stream`, `alert_status`, `alert_list`, `issue_list`, `transactions`,
-  `service_graph`, `session_health`, and `note`.
+  `status_grid` (at least one referenced leaf query must declare `group_by`), and `state_timeline`.
+  Formulas are rejected on `quantile_band`, `histogram`, `box_plot`, `log_volume`, `log_stream`,
+  `alert_status`, `alert_list`, `issue_list`, `transactions`, `service_graph`, `session_health`,
+  and `note`.
 
 ### Aggregation order
 
@@ -530,7 +534,7 @@ every bucket, so there is no order to choose.
 
 ## Widget types
 
-Observe supports the following 20 widget types. Any `type` outside this list is rejected fail-closed rather
+Observe supports the following 22 widget types. Any `type` outside this list is rejected fail-closed rather
 than ignored.
 
 ### Summary table
@@ -548,6 +552,7 @@ than ignored.
 | `bar` | `queryMetrics` (or `queryLogs` / Stage 2 batch) | `query`, `formula`, or inline `metric`/`source`; additive `agg` for stacked metrics | Horizontal or vertical ranked top-`k`, grouped, stacked, or 100% stacked bar chart |
 | `pie` | `queryMetrics` (or `queryLogs` / Stage 2 batch) | `query`, `formula`, or inline `metric`/`source`; additive `agg` for metrics | Pie or donut proportional share chart with top-`N` + `Other` rollup (`pie_style`, `show_total`, `pie_labels`) |
 | `heatmap` | `queryMetrics` or `GET /v1/metrics/distribution` | metric `query` or inline `metric`, also `formula` in group mode | Group × time by default. Use `heatmap_mode: distribution` with `step` for value × time. |
+| `status_grid` | `queryMetrics` (or Stage 2 `POST /v1/metrics/batch`) | metric `query`, `formula`, or inline `metric`; `group_by`; `colour_by` | Fleet health tile grid with `freshness`, `status_sort`, `tile_values`, summary counts, and partial-coverage `top` disclosure |
 | `histogram` | `GET /v1/metrics/distribution` | metric `query` or inline `metric` | DDSketch distribution buckets; `histogram_mode`: `bars` (default) or `cdf` (rejects `formula` and `logs`) |
 | `box_plot` | `GET /v1/metrics/distribution` | metric `query` or inline `metric` | Approximate quartiles with observed min/max whiskers per group |
 | `state_timeline` | `queryMetrics` (or Stage 2 `POST /v1/metrics/batch`) | metric `query`, `formula`, or inline `metric`; `state_map` | Discrete labeled state bands across time with merged transitions, gap preservation, and exact/range mapping |
@@ -781,7 +786,37 @@ accept `project` and `range` (inheriting the board's `project` and `range` when 
       the step or reduce groups for a large grid. Narrow filters or shorten the range
       for scan limits. Response examples live in
       [the client fixtures](../sdk/go/client/testdata/distribution_slices).
-12. **`histogram`** — *Source: `GET /v1/metrics/distribution`*
+12. **`status_grid`** — *Source: `queryMetrics` (or Stage 2 `POST /v1/metrics/batch` with series output)*
+    - **Required:** one of a metric `query`, grouped `formula`, or inline `metric`; at least one
+      effective `group_by` dimension (declared on the widget, inherited from the named query, or on
+      a leaf query of a `formula`); and `colour_by` thresholds to classify fresh samples into
+      `Healthy`, `Degraded` (`warn_above`/`warn_below`), or `Failed` (`critical_above`/`critical_below`).
+    - **Accepted:** `title`, `span`, `project`, `range`, `where`, `group_by`, `agg` (defaults to
+      `last`), `step`, `unit`, `colour_by`, `freshness` (positive duration `>= 10s`, `<=` effective
+      `range`, `>=` explicit `step`; defaults to `5m`), `status_sort` (`name` default for stable
+      positions across refreshes, or `severity`), `tile_values` (`bool`, default `false`), and `top`
+      (client-side cap with explicit partial-coverage disclosure).
+    - **Rejected:** `source: logs`, a `query` with `source: logs`, a referenced named query with
+      `top > 0`, `aggs`, `agg_order`, `compare`, `sparkline`, `of`, `threshold`, `markdown`, or
+      `freshness`/`status_sort`/`tile_values` on non-`status_grid` widgets.
+    - **Fleet health example:**
+
+      ```yaml
+      - type: status_grid
+        title: Fleet CPU health
+        metric: host.cpu.utilization
+        agg: last
+        group_by: [server_id]
+        freshness: 5m
+        status_sort: name
+        tile_values: true
+        top: 24
+        unit: "%"
+        colour_by:
+          warn_above: 80
+          critical_above: 95
+      ```
+13. **`histogram`** — *Source: `GET /v1/metrics/distribution`*
     - **Required:** a metric `query` or inline `metric`.
     - **Accepted:** `title`, `span`, `project`, `range`, `where`, `group_by`, `top`, `unit`,
       `histogram_mode` (`bars` default, or `cdf`), `threshold`.
@@ -808,7 +843,7 @@ accept `project` and `range` (inheriting the board's `project` and `range` when 
           value: 50
           label: SLO 50ms
       ```
-13. **`state_timeline`** — *Source: `queryMetrics` (or Stage 2 `POST /v1/metrics/batch`)*
+14. **`state_timeline`** — *Source: `queryMetrics` (or Stage 2 `POST /v1/metrics/batch`)*
     - **Required:** a metric `query`, `formula`, or inline `metric`, **and** a non-empty `state_map`
       of disjoint state mappings.
     - **Accepted:** `title`, `span`, `project`, `range`, `where`, `group_by`, `top`, `agg` (defaults
@@ -867,31 +902,31 @@ accept `project` and `range` (inheriting the board's `project` and `range` when 
           label: Down
           tone: critical
     ```
-14. **`issue_list`** — *Source: `listIssues`*
+15. **`issue_list`** — *Source: `listIssues`*
     - **Required:** none beyond `type`.
     - **Accepted:** `title`, `span`, `project`, `range`, `status` (`unresolved`, `resolved`,
       `ignored`), `level`, `service`, `q`, `order_by` (`events`, `last_seen`, `first_seen`),
       `limit`.
     - **Rejected:** `query`, `formula`, `metric`, `source`.
-15. **`alert_list`** — *Source: `getAlerts`*
+16. **`alert_list`** — *Source: `getAlerts`*
     - **Required:** none beyond `type`.
     - **Accepted:** `title`, `span`, `project`, `ruleset`, `states` (`firing`, `pending`, `ok`),
       `limit`.
     - **Rejected:** `query`, `formula`, `metric`, `source`.
-16. **`log_stream`** — *Source: `queryLogs` (SSE live tail)*
+17. **`log_stream`** — *Source: `queryLogs` (SSE live tail)*
     - **Required:** none beyond `type`.
     - **Accepted:** `title`, `span`, `project`, `query` (must have `source: logs`), `source: logs`,
       `levels`, `q`, `where`, `limit`.
     - **Rejected:** `formula`, `metric`, `source: metrics`, or a metric `query`.
     - **Limit:** At most **2** `log_stream` widgets across the entire dashboard.
-17. **`transactions`** — *Source: `queryTransactions`*
+18. **`transactions`** — *Source: `queryTransactions`*
     - **Required:** none beyond `type`.
     - **Accepted:** `title`, `span`, `project`, `range`, `service`, `op`, `name`, `min_ms`, `limit`.
     - **Rejected:** `query`, `formula`, `metric`, `source`.
-18. **`service_graph`** — *Source: `queryServiceGraph`*
+19. **`service_graph`** — *Source: `queryServiceGraph`*
     - Supply `project` on the widget or dashboard. Use `range` to override the board window.
     - Accepts `title`, `span` and `limit` (up to 200 edges). Metric, log and formula options are rejected.
-19. **`diagram`** — *Source: none when static, or per-binding `queryMetrics` / `queryLogs` / `POST /v1/metrics/batch`*
+20. **`diagram`** — *Source: none when static, or per-binding `queryMetrics` / `queryLogs` / `POST /v1/metrics/batch`*
     - **Required:** `mermaid` (non-empty inline Mermaid diagram source).
     - **Accepted:** `title`, `span`, `project`, `range`, `where`, `step`, `mermaid`, and optional
       `bindings` (up to `64` bindings per widget and `4` per target).
@@ -899,9 +934,9 @@ accept `project` and `range` (inheriting the board's `project` and `range` when 
       `colour_by` (set per-binding `warn_above`/`critical_above`/`warn_below`/`critical_below`),
       `agg`, `agg_order`, `aggs`, `group_by`, `top`, `compare`, `sparkline`, `threshold`, `of`,
       `style`, `stack_mode`, `orientation`, `bar_mode`, `category_by`, `series_by`, `histogram_mode`,
-      `pie_style`, `show_total`, `pie_labels`, `state_map`, `heatmap_mode`, `markdown`,
-      `ruleset`, `states`, `levels`, `q`, `status`, `level`, `order_by`, `service`, `op`, `name`,
-      `min_ms`, `release`, `env`, `limit`.
+      `pie_style`, `show_total`, `pie_labels`, `state_map`, `heatmap_mode`, `freshness`,
+      `status_sort`, `tile_values`, `markdown`, `ruleset`, `states`, `levels`, `q`, `status`,
+      `level`, `order_by`, `service`, `op`, `name`, `min_ms`, `release`, `env`, `limit`.
     - **Supported syntax:** `flowchart` / `graph` (`LR`, `RL`, `TD`, `TB`, `BT`), nodes with all
       standard Mermaid shapes, subgraphs, and explicit edge IDs (`orders@-->`) for binding edges.
       Other syntaxes (`architecture-beta`, `sequenceDiagram`, `stateDiagram-v2`) are rejected until
@@ -921,7 +956,7 @@ accept `project` and `range` (inheriting the board's `project` and `range` when 
       - `unit` *(optional)* — display unit label (e.g. `ms`, `%`, `req/s`).
       - `warn_above`, `critical_above`, `warn_below`, `critical_below` *(optional)* — finite
         severity thresholds (`critical_above >= warn_above`, `critical_below <= warn_below`).
-20. **`note`** — *Source: none (static Markdown)*
+21. **`note`** — *Source: none (static Markdown)*
     - **Required:** `markdown` (non-whitespace).
     - **Accepted:** `title`, `span`.
     - **Rejected:** `query`, `formula`, `metric`, `source`.

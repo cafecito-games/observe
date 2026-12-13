@@ -85,6 +85,18 @@ extension DashboardWidgetDescriptorMatrixTests {
             mustForbidEverywhere: [.levels, .search, .of, .aggregationOrder, .aggregations, .markdown]
         ),
         MatrixExpectation(
+            type: .statusGrid, requiresDataSource: true, supportsFormula: true, supportsInlineLogs: false,
+            supportsAggOrder: false, expectedAggregationPolicy: .anyCanonical, expectedNamedQueryFilter: .metricsOnly,
+            mustAllowInDefaultMode: [
+                .title, .span, .query, .aggregation, .freshness, .statusSort, .tileValues, .unit, .colourBy,
+            ],
+            mustForbidEverywhere: [
+                .levels, .search, .of, .style, .aggregationOrder, .aggregations, .stackMode, .histogramMode,
+                .compare, .sparkline, .threshold, .pieStyle, .showTotal, .pieLabels, .orientation, .barMode,
+                .categoryBy, .seriesBy, .mermaid, .bindings, .markdown,
+            ]
+        ),
+        MatrixExpectation(
             type: .histogram, requiresDataSource: true, supportsFormula: false, supportsInlineLogs: false,
             supportsAggOrder: false, expectedAggregationPolicy: .none, expectedNamedQueryFilter: .metricsOnly,
             mustAllowInDefaultMode: [.title, .span, .query, .unit, .histogramMode],
@@ -167,7 +179,10 @@ extension DashboardWidgetDescriptorMatrixTests {
             type: .diagram, requiresDataSource: false, supportsFormula: false, supportsInlineLogs: false,
             supportsAggOrder: false, expectedAggregationPolicy: .none, expectedNamedQueryFilter: .any,
             mustAllowInDefaultMode: [.title, .span, .project, .range, .mermaid, .bindings, .whereFilters, .step],
-            mustForbidEverywhere: [.query, .formula, .metric, .source, .unit, .colourBy, .stateMap, .markdown, .of]
+            mustForbidEverywhere: [
+                .query, .formula, .metric, .source, .unit, .colourBy, .stateMap, .freshness, .statusSort,
+                .tileValues, .markdown, .of,
+            ]
         ),
         MatrixExpectation(
             type: .note, requiresDataSource: false, supportsFormula: false, supportsInlineLogs: false,

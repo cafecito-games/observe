@@ -25,6 +25,8 @@ public struct DashboardWidgetInspectorView: View {
     @State internal var rangeError: String?
     @State internal var stepDraft: String = ""
     @State internal var stepError: String?
+    @State internal var freshnessDraft: String = ""
+    @State internal var freshnessError: String?
     @State internal var pendingTypeSwitch: DashboardWidgetTypeSwitchPlan?
     @State internal var pendingModeSwitch: DashboardWidgetInputModeSwitchPlan?
     @State internal var pendingHeatmapModeSwitch: DashboardHeatmapModeSwitchPlan?
@@ -311,6 +313,8 @@ extension DashboardWidgetInspectorView {
         rangeError = nil
         stepDraft = widget.step ?? ""
         stepError = nil
+        freshnessDraft = widget.freshness ?? ""
+        freshnessError = nil
     }
 
     internal struct InspectorSectionContext {

@@ -245,6 +245,11 @@ extension DashboardCanonicalJSON {
         setString("category_by", widget.categoryBy, in: &object)
         setString("series_by", widget.seriesBy, in: &object)
         setArray("state_map", widget.stateMap.map(jsonValue(for:)), in: &object)
+        setString("freshness", widget.freshness, in: &object)
+        setString("status_sort", widget.statusSort?.rawValue, in: &object)
+        if widget.tileValues {
+            object["tile_values"] = .bool(true)
+        }
     }
 
     private static func encodeWidgetFilterFields(
