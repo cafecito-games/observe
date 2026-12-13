@@ -7,8 +7,9 @@ import ObserveUI
 import SwiftUI
 
 extension DashboardWidgetRendererRegistry {
-    /// Registers concrete renderers for all ten metric dashboard widget types (`stat`, `meter`,
-    /// `timeseries`, `quantile_band`, `stacked_area`, `bar`, `pie`, `heatmap`, `histogram`, `box_plot`).
+    /// Registers concrete renderers for all eleven metric dashboard widget types (`stat`, `meter`,
+    /// `timeseries`, `quantile_band`, `stacked_area`, `bar`, `pie`, `heatmap`, `histogram`,
+    /// `box_plot`, `state_timeline`).
     public static func metricWidgets() -> DashboardWidgetRendererRegistry {
         var registry = DashboardWidgetRendererRegistry()
         registry.register(.stat, registration: makeStatRegistration())
@@ -21,6 +22,7 @@ extension DashboardWidgetRendererRegistry {
         registry.register(.heatmap, registration: makeHeatmapRegistration())
         registry.register(.histogram, registration: makeHistogramRegistration())
         registry.register(.boxPlot, registration: makeBoxPlotRegistration())
+        registry.register(.stateTimeline, registration: makeStateTimelineRegistration())
         return registry
     }
 
@@ -231,6 +233,32 @@ extension DashboardWidgetRendererRegistry {
                     title: DashboardWidgetDisplayTitle.resolve(for: context.widget),
                     rowHeight: context.rowHeight,
                     widthMode: context.widthMode,
+                    outcome: outcome
+                )
+            }
+        )
+    }
+
+    private static func makeStateTimelineRegistration() -> DashboardWidgetRegistration {
+        makeMetricRegistration(
+            build: { context in
+                StateTimelineWidgetPresentationBuilder.build(
+                    widget: context.widget,
+                    document: context.document,
+                    widgetPlan: context.widgetPlan,
+                    data: context.data,
+                    resolvedWindow: context.resolvedWindow
+                )
+            },
+            projection: LoadedChromeProjection(
+                subtitle: \.subtitle,
+                severity: { _ in .neutral },
+                accessibility: \.accessibilitySummary
+            ),
+            makeView: { context, outcome in
+                StateTimelineWidgetView(
+                    title: DashboardWidgetDisplayTitle.resolve(for: context.widget),
+                    rowHeight: context.rowHeight,
                     outcome: outcome
                 )
             }

@@ -70,12 +70,12 @@ struct DashboardPaletteAndSeedTests {
         #expect(noMatches.isEmpty)
     }
 
-    @Test("All 19 minimal seeds compile cleanly and report accurate Needs Configuration state")
-    func all19SeedsCompileAndReportReadiness() throws {
+    @Test("All minimal seeds compile cleanly and report accurate Needs Configuration state")
+    func allSeedsCompileAndReportReadiness() throws {
         let session = try DashboardEditSession.makeNewBoard(name: "seed-check", title: "Seed Check")
         let expectedNeedsConfig: Set<DashboardWidgetType> = [
             .stat, .meter, .timeseries, .quantileBand, .stackedArea, .bar, .pie, .heatmap, .histogram, .boxPlot,
-            .serviceGraph,
+            .stateTimeline, .serviceGraph,
         ]
 
         for widgetType in DashboardWidgetType.allCases {
@@ -96,6 +96,10 @@ struct DashboardPaletteAndSeedTests {
             }
             if widgetType == .stackedArea || widgetType == .pie {
                 #expect(widget.aggregation == .sum)
+            }
+            if widgetType == .stateTimeline {
+                #expect(widget.aggregation == .last)
+                #expect(widget.stateMap.count == 2)
             }
             if widgetType == .note {
                 #expect(widget.markdown == DashboardWidgetSeedFactory.defaultNoteMarkdown)

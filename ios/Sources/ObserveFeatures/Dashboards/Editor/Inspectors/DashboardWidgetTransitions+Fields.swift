@@ -90,17 +90,30 @@ internal enum DashboardWidgetFieldCodec: Sendable {
                 mutation.setSource(nil)
             }
         }
-        if targetDescriptor.widgetType == .note {
+        seedRequiredTargetDefaults(in: &mutation, targetType: targetDescriptor.widgetType)
+    }
+
+    private static func seedRequiredTargetDefaults(
+        in mutation: inout DashboardKnownWidgetMutation,
+        targetType: DashboardWidgetType
+    ) {
+        switch targetType {
+        case .note:
             let trimmed = mutation.widget.markdown?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             if trimmed.isEmpty {
                 mutation.setMarkdown(DashboardEditSession.starterNoteMarkdown)
             }
-        }
-        if targetDescriptor.widgetType == .diagram {
+        case .diagram:
             let trimmed = mutation.widget.mermaid?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             if trimmed.isEmpty {
                 mutation.setMermaid(DashboardWidgetSeedFactory.defaultDiagramMermaid)
             }
+        case .stateTimeline:
+            if mutation.widget.stateMap.isEmpty {
+                _ = try? mutation.setStateMap(DashboardStateMappingDraft.starterMappings)
+            }
+        default:
+            break
         }
     }
 
@@ -187,6 +200,11 @@ internal enum DashboardWidgetFieldCodec: Sendable {
             field: .seriesBy,
             isPopulated: { $0.seriesBy != nil },
             clear: { $0.setSeriesBy(nil) }
+        ),
+        FieldBinding(
+            field: .stateMap,
+            isPopulated: { !$0.stateMap.isEmpty },
+            clear: { _ = try? $0.setStateMap([]) }
         ),
     ]
 

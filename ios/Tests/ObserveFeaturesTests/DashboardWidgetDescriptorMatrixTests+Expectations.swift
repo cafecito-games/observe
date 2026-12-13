@@ -97,6 +97,12 @@ extension DashboardWidgetDescriptorMatrixTests {
             mustAllowInDefaultMode: [.title, .span, .query, .whereFilters, .groupBy, .top, .unit],
             mustForbidEverywhere: [.formula, .aggregation, .aggregationOrder, .aggregations, .step, .levels, .search]
         ),
+        MatrixExpectation(
+            type: .stateTimeline, requiresDataSource: true, supportsFormula: true, supportsInlineLogs: false,
+            supportsAggOrder: false, expectedAggregationPolicy: .anyCanonical, expectedNamedQueryFilter: .metricsOnly,
+            mustAllowInDefaultMode: [.title, .span, .query, .aggregation, .stateMap, .unit],
+            mustForbidEverywhere: [.levels, .search, .of, .aggregationOrder, .aggregations, .markdown]
+        ),
     ]
 
     internal static let operationalExpectations: [MatrixExpectation] = [
@@ -146,7 +152,7 @@ extension DashboardWidgetDescriptorMatrixTests {
             mustForbidEverywhere: [
                 .query, .formula, .metric, .source, .whereFilters, .groupBy, .top, .aggregation,
                 .aggregationOrder, .aggregations, .step, .unit, .compare, .sparkline, .colourBy,
-                .threshold, .of, .ruleset, .states, .levels, .search, .status, .level, .orderBy,
+                .threshold, .of, .stateMap, .ruleset, .states, .levels, .search, .status, .level, .orderBy,
                 .service, .operation, .name, .minimumDurationMilliseconds, .release, .environment, .markdown,
                 .mermaid, .bindings,
             ]
@@ -161,7 +167,7 @@ extension DashboardWidgetDescriptorMatrixTests {
             type: .diagram, requiresDataSource: false, supportsFormula: false, supportsInlineLogs: false,
             supportsAggOrder: false, expectedAggregationPolicy: .none, expectedNamedQueryFilter: .any,
             mustAllowInDefaultMode: [.title, .span, .project, .range, .mermaid, .bindings, .whereFilters, .step],
-            mustForbidEverywhere: [.query, .formula, .metric, .source, .unit, .colourBy, .markdown, .of]
+            mustForbidEverywhere: [.query, .formula, .metric, .source, .unit, .colourBy, .stateMap, .markdown, .of]
         ),
         MatrixExpectation(
             type: .note, requiresDataSource: false, supportsFormula: false, supportsInlineLogs: false,

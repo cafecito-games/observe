@@ -12,7 +12,7 @@ public enum DashboardWidgetConfigurationReadiness: Sendable, Hashable {
     case unsupported(rawType: String)
 
     private static let anyDataSourceTypes: Set<DashboardWidgetType> = [
-        .stat, .meter, .timeseries, .bar, .pie, .heatmap, .stackedArea,
+        .stat, .meter, .timeseries, .bar, .pie, .heatmap, .stackedArea, .stateTimeline,
     ]
     private static let metricOnlySourceTypes: Set<DashboardWidgetType> = [
         .quantileBand, .histogram, .boxPlot,
@@ -68,8 +68,8 @@ public enum DashboardWidgetConfigurationReadiness: Sendable, Hashable {
         }
         if anyDataSourceTypes.contains(widgetType), !hasAnySource {
             let prompt =
-                widgetType == .heatmap
-                ? "Select a metric or metric query."
+                (widgetType == .heatmap || widgetType == .stateTimeline)
+                ? "Select a metric, metric query, or formula."
                 : "Select a metric, named query, or formula."
             missing.append(prompt)
         }
@@ -81,6 +81,9 @@ public enum DashboardWidgetConfigurationReadiness: Sendable, Hashable {
         }
         if widgetType == .serviceGraph, !hasNonEmptyText(widget.project), !hasNonEmptyText(boardProject) {
             missing.append("Set a project on this widget or board.")
+        }
+        if widgetType == .stateTimeline, widget.stateMap.isEmpty {
+            missing.append("Add at least one state mapping.")
         }
         if widgetType == .note, !hasNonEmptyText(widget.markdown) {
             missing.append("Add Markdown text for this note.")
@@ -131,6 +134,8 @@ public enum DashboardWidgetSeedFactory: Sendable {
         case .stackedArea, .pie:
             aggregation = .sum
             rawObject["agg"] = .string(MetricAggregation.sum.rawValue)
+        case .stateTimeline:
+            return makeStateTimelineSeed(title: paletteItem.title, span: span, id: id, baseRawObject: rawObject)
         case .diagram:
             mermaid = defaultDiagramMermaid
             rawObject["mermaid"] = .string(defaultDiagramMermaid)
@@ -150,6 +155,27 @@ public enum DashboardWidgetSeedFactory: Sendable {
             of: denominator,
             markdown: markdown,
             mermaid: mermaid,
+            rawObject: rawObject
+        )
+    }
+
+    private static func makeStateTimelineSeed(
+        title: String,
+        span: Int?,
+        id: UUID,
+        baseRawObject: [String: JSONValue]
+    ) -> DashboardWidgetDraft {
+        var rawObject = baseRawObject
+        let starter = DashboardStateMappingDraft.starterMappings
+        rawObject["agg"] = .string(MetricAggregation.last.rawValue)
+        rawObject["state_map"] = .array(starter.map { .object($0.compiledRawObject()) })
+        return DashboardWidgetDraft(
+            id: id,
+            kind: .known(.stateTimeline),
+            title: title,
+            span: span,
+            aggregation: .last,
+            stateMap: starter,
             rawObject: rawObject
         )
     }

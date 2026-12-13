@@ -200,31 +200,14 @@ extension DashboardWidgetDescriptorMatrix {
         into diagnostics: inout [DashboardInspectorDiagnostic]
     ) {
         switch descriptor.widgetType {
-        case .meter:
-            validateMeterDenominator(widget, into: &diagnostics)
-        case .quantileBand:
-            validateQuantileBandAggs(widget, into: &diagnostics)
-        case .stackedArea:
-            validateAdditiveAggregations(
+        case .meter, .quantileBand, .stackedArea, .pie, .bar, .boxPlot, .stateTimeline:
+            validateMetricWidgetTypeRules(
                 widget,
-                widgetLabel: "Stacked area",
+                descriptor: descriptor,
                 draft: draft,
                 referenceIndex: referenceIndex,
                 into: &diagnostics
             )
-        case .pie:
-            validateAdditiveAggregations(
-                widget,
-                widgetLabel: "Pie",
-                draft: draft,
-                referenceIndex: referenceIndex,
-                into: &diagnostics
-            )
-            validatePieReferencedQueryTop(widget, draft: draft, into: &diagnostics)
-        case .bar:
-            validateBarWidgetRules(widget, draft: draft, referenceIndex: referenceIndex, into: &diagnostics)
-        case .boxPlot:
-            validateBoxPlotRules(widget, into: &diagnostics)
         case .serviceGraph:
             validateServiceGraphWidget(widget, descriptor: descriptor, draft: draft, into: &diagnostics)
         case .diagram:
@@ -250,6 +233,38 @@ extension DashboardWidgetDescriptorMatrix {
         }
     }
 
+    private static func validateMetricWidgetTypeRules(
+        _ widget: DashboardWidgetDraft,
+        descriptor: DashboardWidgetDescriptor,
+        draft: DashboardDocumentDraft,
+        referenceIndex: DashboardInspectorReferenceIndex,
+        into diagnostics: inout [DashboardInspectorDiagnostic]
+    ) {
+        switch descriptor.widgetType {
+        case .meter:
+            validateMeterDenominator(widget, into: &diagnostics)
+        case .quantileBand:
+            validateQuantileBandAggs(widget, into: &diagnostics)
+        case .stackedArea:
+            validateAdditiveAggregations(
+                widget, widgetLabel: "Stacked area", draft: draft, referenceIndex: referenceIndex, into: &diagnostics
+            )
+        case .pie:
+            validateAdditiveAggregations(
+                widget, widgetLabel: "Pie", draft: draft, referenceIndex: referenceIndex, into: &diagnostics
+            )
+            validatePieReferencedQueryTop(widget, draft: draft, into: &diagnostics)
+        case .bar:
+            validateBarWidgetRules(widget, draft: draft, referenceIndex: referenceIndex, into: &diagnostics)
+        case .boxPlot:
+            validateBoxPlotRules(widget, into: &diagnostics)
+        case .stateTimeline:
+            validateStateMapRules(widget, into: &diagnostics)
+        default:
+            break
+        }
+    }
+
     private static func validateWidgetTypeOptionRules(
         _ widget: DashboardWidgetDraft,
         descriptor: DashboardWidgetDescriptor,
@@ -267,6 +282,13 @@ extension DashboardWidgetDescriptorMatrix {
         }
         validatePieOptionConstraints(widget, descriptor: descriptor, into: &diagnostics)
         validateHistogramMode(widget, descriptor: descriptor, into: &diagnostics)
+        if !widget.stateMap.isEmpty && descriptor.widgetType != .stateTimeline {
+            let diagnostic = DashboardInspectorDiagnostic(
+                field: "state_map",
+                message: "state_map is only supported on state_timeline widgets."
+            )
+            diagnostics.append(diagnostic)
+        }
     }
 
     private static func validateHistogramMode(

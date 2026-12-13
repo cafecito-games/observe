@@ -1,0 +1,62 @@
+version: 1
+dashboard: service-availability
+title: Service availability
+project: checkout-api
+range: 1h
+refresh: 30s
+queries:
+  good:
+    metric: http.requests.good
+    group_by:
+      - service
+    agg: sum
+  probe_status:
+    metric: service.probe.status
+    group_by:
+      - service
+    agg: last
+    step: 1m
+  total:
+    metric: http.requests.total
+    group_by:
+      - service
+    agg: sum
+formulas:
+  success_rate: good / total * 100
+sections:
+  - id: overview
+    title: Overview
+    rows:
+      - height: medium
+        widgets:
+          - type: state_timeline
+            title: Service availability
+            span: 6
+            query: probe_status
+            state_map:
+              - label: Healthy
+                tone: healthy
+                value: 1
+              - label: Maintenance
+                tone: info
+                value: 2
+              - label: Down
+                tone: critical
+                value: 0
+          - type: state_timeline
+            title: Checkout SLO status
+            span: 6
+            formula: success_rate
+            step: 1m
+            unit: "%"
+            state_map:
+              - label: Healthy
+                tone: healthy
+                min: 99
+              - label: Degraded
+                tone: warning
+                min: 95
+                max: 99
+              - label: Down
+                tone: critical
+                max: 95

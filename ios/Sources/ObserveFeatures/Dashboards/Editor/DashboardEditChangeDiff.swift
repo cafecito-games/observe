@@ -319,6 +319,9 @@ extension DashboardEditChangeDiff {
         )
         if let colourBy = widget.colourBy { object["colour_by"] = .object(colourBy.rawObject) }
         if let threshold = widget.threshold { object["threshold"] = .object(threshold.rawObject) }
+        if !widget.stateMap.isEmpty {
+            object["state_map"] = .array(widget.stateMap.map { .object($0.compiledRawObject()) })
+        }
         return object
     }
 

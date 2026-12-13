@@ -73,6 +73,7 @@ public struct DashboardWidgetDraft: Sendable, Hashable, Identifiable {
     public internal(set) var barMode: DashboardBarMode?
     public internal(set) var categoryBy: String?
     public internal(set) var seriesBy: String?
+    public internal(set) var stateMap: [DashboardStateMappingDraft]
 
     public internal(set) var ruleset: String?
     public internal(set) var states: [AlertStatus]
@@ -130,6 +131,7 @@ public struct DashboardWidgetDraft: Sendable, Hashable, Identifiable {
         barMode: DashboardBarMode? = nil,
         categoryBy: String? = nil,
         seriesBy: String? = nil,
+        stateMap: [DashboardStateMappingDraft] = [],
         ruleset: String? = nil,
         states: [AlertStatus] = [],
         levels: [LogLevel] = [],
@@ -174,7 +176,7 @@ public struct DashboardWidgetDraft: Sendable, Hashable, Identifiable {
         self.sparkline = sparkline
         self.colourBy = colourBy
         self.threshold = threshold
-        (self.of, self.style) = (of, style)
+        (self.of, self.style, self.stateMap) = (of, style, stateMap)
         (self.pieStyle, self.showTotal, self.pieLabels) = (pieStyle, showTotal, pieLabels)
         (self.orientation, self.barMode, self.categoryBy, self.seriesBy) = (orientation, barMode, categoryBy, seriesBy)
         (self.ruleset, self.states, self.levels, self.search) = (ruleset, states, levels, search)
@@ -322,6 +324,7 @@ extension DashboardWidgetDraft {
         barMode = source.barMode
         categoryBy = source.categoryBy
         seriesBy = source.seriesBy
+        stateMap = source.stateMap
     }
 
     private mutating func copyFilterFields(from source: DashboardWidgetDraft) {

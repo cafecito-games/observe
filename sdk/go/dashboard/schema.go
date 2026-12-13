@@ -457,6 +457,127 @@ func (m *HistogramMode) UnmarshalText(text []byte) error {
 	return nil
 }
 
+// StateTone enumerates semantic visual tones for state_timeline intervals.
+type StateTone string
+
+// Supported semantic tones for state_timeline state mappings.
+const (
+	StateToneHealthy  StateTone = "healthy"
+	StateToneWarning  StateTone = "warning"
+	StateToneCritical StateTone = "critical"
+	StateToneInfo     StateTone = "info"
+	StateToneNeutral  StateTone = "neutral"
+)
+
+// IsValidStateTone reports whether tone is a supported state_timeline tone.
+func IsValidStateTone(tone StateTone) bool {
+	switch tone {
+	case StateToneHealthy, StateToneWarning, StateToneCritical, StateToneInfo, StateToneNeutral:
+		return true
+	default:
+		return false
+	}
+}
+
+// UnmarshalJSON decodes a JSON state_map tone while rejecting explicit null or
+// empty string values so malformed values fail closed.
+func (t *StateTone) UnmarshalJSON(data []byte) error {
+	if bytes.Equal(bytes.TrimSpace(data), []byte("null")) {
+		return errors.New("state_map tone must be a non-empty string, not null")
+	}
+	var raw string
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	if raw == "" {
+		return errors.New("state_map tone must not be empty")
+	}
+	*t = StateTone(raw)
+	return nil
+}
+
+// UnmarshalText decodes a YAML or text state_map tone while rejecting explicit
+// empty values so malformed values fail closed.
+func (t *StateTone) UnmarshalText(text []byte) error {
+	if len(text) == 0 {
+		return errors.New("state_map tone must not be empty")
+	}
+	*t = StateTone(text)
+	return nil
+}
+
+// StateMapping maps either an exact numeric code (value) or a half-open
+// numeric range ([min, max)) to a labeled state on a state_timeline widget.
+type StateMapping struct {
+	Label string    `yaml:"label" json:"label" minLength:"1" doc:"Human-readable state label shown in legends, selection details, and accessibility labels."`
+	Tone  StateTone `yaml:"tone" json:"tone" enum:"healthy,warning,critical,info,neutral" doc:"Semantic tone used to style intervals in this state."`
+	Value *float64  `yaml:"value,omitempty" json:"value,omitempty" doc:"Exact finite numeric state code to match (mutually exclusive with min and max)."`
+	Min   *float64  `yaml:"min,omitempty" json:"min,omitempty" doc:"Inclusive finite lower bound for a half-open [min, max) threshold range (mutually exclusive with value)."`
+	Max   *float64  `yaml:"max,omitempty" json:"max,omitempty" doc:"Exclusive finite upper bound for a half-open [min, max) threshold range (mutually exclusive with value)."`
+}
+
+// UnmarshalJSON decodes a StateMapping from JSON while rejecting explicit null
+// entries or explicit null field values and disallowing unknown fields.
+func (m *StateMapping) UnmarshalJSON(data []byte) error {
+	trimmed := bytes.TrimSpace(data)
+	if bytes.Equal(trimmed, []byte("null")) {
+		return errors.New("state_map entry must be an object, not null")
+	}
+	if err := rejectNullStateMappingJSONFields(trimmed); err != nil {
+		return err
+	}
+	type stateMappingAlias StateMapping
+	var decoded stateMappingAlias
+	decoder := json.NewDecoder(bytes.NewReader(trimmed))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&decoded); err != nil {
+		return err
+	}
+	*m = StateMapping(decoded)
+	return nil
+}
+
+func rejectNullStateMappingJSONFields(data []byte) error {
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	token, err := decoder.Token()
+	if err != nil {
+		return err
+	}
+	if delim, ok := token.(json.Delim); !ok || delim != '{' {
+		return nil
+	}
+	for decoder.More() {
+		keyToken, keyErr := decoder.Token()
+		if keyErr != nil {
+			return keyErr
+		}
+		key, ok := keyToken.(string)
+		if !ok {
+			return nil
+		}
+		var rawValue json.RawMessage
+		if valErr := decoder.Decode(&rawValue); valErr != nil {
+			return valErr
+		}
+		if !bytes.Equal(bytes.TrimSpace(rawValue), []byte("null")) {
+			continue
+		}
+		switch strings.ToLower(key) {
+		case "label":
+			return errors.New("state_map label must be a string, not null")
+		case "tone":
+			return errors.New("state_map tone must be a non-empty string, not null")
+		case "value":
+			return errors.New("state_map value must be a finite number, not null")
+		case "min":
+			return errors.New("state_map min must be a finite number, not null")
+		case "max":
+			return errors.New("state_map max must be a finite number, not null")
+		}
+	}
+	return nil
+}
+
 // VariableSource enumerates dynamic discovery sources for template variables.
 type VariableSource string
 
@@ -535,6 +656,7 @@ const (
 	WidgetTypeHeatmap       WidgetType = "heatmap"
 	WidgetTypeHistogram     WidgetType = "histogram"
 	WidgetTypeBoxPlot       WidgetType = "box_plot"
+	WidgetTypeStateTimeline WidgetType = "state_timeline"
 	WidgetTypeIssueList     WidgetType = "issue_list"
 	WidgetTypeAlertList     WidgetType = "alert_list"
 	WidgetTypeLogStream     WidgetType = "log_stream"
@@ -558,6 +680,7 @@ var allWidgetTypes = []WidgetType{
 	WidgetTypeHeatmap,
 	WidgetTypeHistogram,
 	WidgetTypeBoxPlot,
+	WidgetTypeStateTimeline,
 	WidgetTypeIssueList,
 	WidgetTypeAlertList,
 	WidgetTypeLogStream,
@@ -739,7 +862,7 @@ func rejectInvalidDiagramBindingJSONFields(data []byte) error {
 
 // Widget describes a single visualization or informational tile inside a Row.
 type Widget struct {
-	Type  WidgetType `yaml:"type" json:"type" enum:"stat,meter,alert_status,session_health,timeseries,quantile_band,stacked_area,log_volume,bar,pie,heatmap,histogram,box_plot,issue_list,alert_list,log_stream,transactions,service_graph,diagram,note" doc:"Widget visualization type."`
+	Type  WidgetType `yaml:"type" json:"type" enum:"stat,meter,alert_status,session_health,timeseries,quantile_band,stacked_area,log_volume,bar,pie,heatmap,histogram,box_plot,state_timeline,issue_list,alert_list,log_stream,transactions,service_graph,diagram,note" doc:"Widget visualization type."`
 	Title string     `yaml:"title,omitempty" json:"title,omitempty" doc:"Optional display title shown in the widget header."`
 	Span  *int       `yaml:"span,omitempty" json:"span,omitempty" minimum:"1" maximum:"12" doc:"Optional column width out of 12; omitted widgets share remaining row columns evenly."`
 
@@ -776,6 +899,7 @@ type Widget struct {
 	PieStyle      PieStyle          `yaml:"pie_style,omitempty" json:"pie_style,omitempty" enum:"pie,donut" doc:"Pie chart variant: solid pie (default) or hollow donut ring."`
 	ShowTotal     bool              `yaml:"show_total,omitempty" json:"show_total,omitempty" doc:"Whether a donut pie widget displays the window total in the center cutout (requires pie_style: donut; defaults to false)."`
 	PieLabels     PieLabels         `yaml:"pie_labels,omitempty" json:"pie_labels,omitempty" enum:"percent,value,both,none" doc:"Slice label display mode for pie widgets (percent by default, value, both, or none)."`
+	StateMap      []StateMapping    `yaml:"state_map,omitempty" json:"state_map,omitempty" doc:"Disjoint exact-value or half-open [min, max) state mappings for state_timeline widgets."`
 
 	RuleSet string   `yaml:"ruleset,omitempty" json:"ruleset,omitempty" doc:"Optional alert rule set filter for alert_status and alert_list widgets."`
 	States  []string `yaml:"states,omitempty" json:"states,omitempty" doc:"Alert states to include in alert_list widgets (firing, pending, ok)."`
@@ -862,6 +986,9 @@ func rejectInvalidWidgetJSONFields(data []byte) error {
 			if err := json.Unmarshal(trimmedValue, &rawString); err == nil && strings.TrimSpace(rawString) == "" {
 				return fmt.Errorf("%s must not be empty", fieldName)
 			}
+		}
+		if strings.EqualFold(key, "state_map") && bytes.Equal(trimmedValue, []byte("null")) {
+			return errors.New("state_map must be an array, not null")
 		}
 	}
 	return nil

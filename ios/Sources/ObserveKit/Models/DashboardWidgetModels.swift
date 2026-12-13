@@ -41,6 +41,7 @@ public enum DashboardWidgetType: String, Sendable, Hashable, CaseIterable, Codab
     case heatmap
     case histogram
     case boxPlot = "box_plot"
+    case stateTimeline = "state_timeline"
     case issueList = "issue_list"
     case alertList = "alert_list"
     case logStream = "log_stream"
@@ -227,6 +228,7 @@ public struct DashboardWidget: Sendable, Hashable, Identifiable {
     public let barMode: DashboardBarMode?
     public let categoryBy: String?
     public let seriesBy: String?
+    public let stateMap: [DashboardStateMapping]
 
     public let ruleset: String?
     public let states: [AlertStatus]
@@ -249,46 +251,6 @@ public struct DashboardWidget: Sendable, Hashable, Identifiable {
     public let bindings: [DashboardDiagramBinding]
     /// Unrecognized keys retained verbatim on known widgets (or non-header keys on unsupported widgets).
     public let unknownFields: [String: JSONValue]
-
-    /// Effective aggregation order, defaulting to `.before` when omitted.
-    public var effectiveAggregationOrder: DashboardAggregationOrder {
-        aggregationOrder ?? .before
-    }
-
-    /// Effective meter presentation style, defaulting to `.linear` when omitted.
-    public var effectiveMeterStyle: DashboardMeterStyle {
-        style ?? .linear
-    }
-
-    /// Effective stacking mode for `stacked_area` widgets, defaulting to `.absolute` when omitted.
-    public var effectiveStackMode: DashboardStackMode {
-        stackMode ?? .absolute
-    }
-
-    /// Effective pie style, defaulting to `.pie` when omitted.
-    public var effectivePieStyle: DashboardPieStyle {
-        pieStyle ?? .pie
-    }
-
-    /// Effective pie slice label display mode, defaulting to `.percent` when omitted.
-    public var effectivePieLabels: DashboardPieLabels {
-        pieLabels ?? .percent
-    }
-
-    /// Effective heatmap mode, defaulting to `.group` when omitted.
-    public var effectiveHeatmapMode: DashboardHeatmapMode {
-        heatmapMode ?? .group
-    }
-
-    /// Effective bar orientation, defaulting to `.horizontal` when omitted.
-    public var effectiveBarOrientation: DashboardBarOrientation {
-        orientation ?? .horizontal
-    }
-
-    /// Effective bar layout mode, defaulting to `.ranked` when omitted.
-    public var effectiveBarMode: DashboardBarMode {
-        barMode ?? .ranked
-    }
 
     /// Wire type string for this widget.
     public var rawType: String {
@@ -330,6 +292,7 @@ public struct DashboardWidget: Sendable, Hashable, Identifiable {
         barMode: DashboardBarMode? = nil,
         categoryBy: String? = nil,
         seriesBy: String? = nil,
+        stateMap: [DashboardStateMapping] = [],
         ruleset: String? = nil,
         states: [AlertStatus] = [],
         levels: [LogLevel] = [],
@@ -374,7 +337,7 @@ public struct DashboardWidget: Sendable, Hashable, Identifiable {
         self.sparkline = sparkline
         self.colourBy = colourBy
         self.threshold = threshold
-        (self.of, self.style) = (of, style)
+        (self.of, self.style, self.stateMap) = (of, style, stateMap)
         (self.pieStyle, self.showTotal, self.pieLabels) = (pieStyle, showTotal, pieLabels)
         (self.orientation, self.barMode, self.categoryBy, self.seriesBy) = (orientation, barMode, categoryBy, seriesBy)
         (self.ruleset, self.states, self.levels, self.search) = (ruleset, states, levels, search)

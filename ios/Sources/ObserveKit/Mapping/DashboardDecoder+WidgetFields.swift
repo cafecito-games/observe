@@ -40,6 +40,7 @@ extension DashboardDecoder {
         let barMode: DashboardBarMode?
         let categoryBy: String?
         let seriesBy: String?
+        let stateMap: [DashboardStateMapping]
     }
 
     internal struct DecodedWidgetFilters {
@@ -147,7 +148,8 @@ extension DashboardDecoder {
             orientation: bar.orientation,
             barMode: bar.barMode,
             categoryBy: bar.categoryBy,
-            seriesBy: bar.seriesBy
+            seriesBy: bar.seriesBy,
+            stateMap: try decodeStateMap(in: object, path: joinPath(path, "state_map"))
         )
     }
 

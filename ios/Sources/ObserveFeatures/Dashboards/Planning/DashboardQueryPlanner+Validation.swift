@@ -31,6 +31,7 @@ extension DashboardQueryPlanner {
         try validateAggregationOrderOption(widget, widgetType: widgetType)
         try validateStackModeOption(widget, widgetType: widgetType)
         try validatePieOptions(widget, widgetType: widgetType)
+        try validateStateMap(widget.stateMap, widgetType: widgetType)
         if let colourBy = widget.colourBy {
             try validateColourThresholds(colourBy)
         }
@@ -372,16 +373,11 @@ extension DashboardQueryPlanner {
             throw .invalidNumericField(field: "top", reason: "top must be non-negative")
         }
         let effective = widgetTop ?? namedQueryTop
-        if let effective, effective > 0 {
-            return effective
-        }
-        return nil
+        return (effective ?? 0) > 0 ? effective : nil
     }
 
     internal static func validateOptionalLimit(_ limit: Int?) throws(DashboardPlanningError) -> Int? {
-        guard let limit else {
-            return nil
-        }
+        guard let limit else { return nil }
         guard limit >= 0 else {
             throw .invalidNumericField(field: "limit", reason: "limit must be non-negative")
         }

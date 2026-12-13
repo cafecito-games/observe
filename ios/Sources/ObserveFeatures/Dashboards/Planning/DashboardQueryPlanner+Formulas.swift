@@ -100,14 +100,14 @@ extension DashboardQueryPlanner {
             ? .scalar
             : .series
         let includeCompare = widgetType == .stat && widget.compare == .previousWindow
-        let requiresAdditive =
-            widgetType == .stackedArea || widgetType == .pie
+        let passEffectiveAggregation =
+            widgetType == .stackedArea || widgetType == .pie || widgetType == .stateTimeline
             || (widgetType == .bar && widget.effectiveBarMode.isStacked)
         let isMultiSeriesBar = widgetType == .bar && widget.effectiveBarMode.isMultiSeries
         return FormulaOutputSemanticSpec(
             expression: expression,
             output: primaryOutput,
-            aggregation: requiresAdditive ? effectiveAggregation : widget.aggregation,
+            aggregation: passEffectiveAggregation ? effectiveAggregation : widget.aggregation,
             aggregationOrder: primaryOutput == .scalar ? widget.aggregationOrder : nil,
             top: (widgetType == .pie || isMultiSeriesBar) ? nil : resolvedTop,
             compare: includeCompare ? .previousWindow : nil
@@ -244,6 +244,9 @@ extension DashboardQueryPlanner {
         leafNames: [String],
         context: BoardContext
     ) throws(DashboardPlanningError) -> MetricAggregation {
+        if widgetType == .stateTimeline {
+            return widget.aggregation ?? .last
+        }
         let isStackedBar = widgetType == .bar && widget.effectiveBarMode.isStacked
         guard widgetType == .stackedArea || widgetType == .pie || isStackedBar else {
             return widget.aggregation ?? .avg

@@ -168,9 +168,7 @@ struct DashboardWidgetDescriptorMatrixTests {
             try $0.setThreshold(DashboardThresholdRuleDraft(op: .greaterThanOrEqual, value: 105))
         }
         let saThresholdDiags = DashboardWidgetDescriptorMatrix.validateWidget(
-            try #require(session.widget(id: saID)),
-            in: session.draft,
-            referenceIndex: session.makeReferenceIndex()
+            try #require(session.widget(id: saID)), in: session.draft, referenceIndex: session.makeReferenceIndex()
         )
         #expect(saThresholdDiags.contains { $0.field == "threshold.value" })
 
@@ -181,9 +179,7 @@ struct DashboardWidgetDescriptorMatrixTests {
             $0.setStackMode(.percent)
         }
         let tsDiags = DashboardWidgetDescriptorMatrix.validateWidget(
-            try #require(session.widget(id: tsID)),
-            in: session.draft,
-            referenceIndex: session.makeReferenceIndex()
+            try #require(session.widget(id: tsID)), in: session.draft, referenceIndex: session.makeReferenceIndex()
         )
         #expect(tsDiags.contains { $0.field == "stack_mode" })
     }
@@ -193,13 +189,13 @@ struct DashboardWidgetDescriptorMatrixTests {
         let invertedAbove = DashboardColourThresholdsDraft(warnAbove: 90, criticalAbove: 50)
         let invertedBelow = DashboardColourThresholdsDraft(warnBelow: 10, criticalBelow: 20)
         #expect(
-            DashboardInspectorValidation.validateColourThresholds(invertedAbove)
-                .contains { $0.field == "colour_by.critical_above" }
-        )
+            DashboardInspectorValidation.validateColourThresholds(invertedAbove).contains {
+                $0.field == "colour_by.critical_above"
+            })
         #expect(
-            DashboardInspectorValidation.validateColourThresholds(invertedBelow)
-                .contains { $0.field == "colour_by.critical_below" }
-        )
+            DashboardInspectorValidation.validateColourThresholds(invertedBelow).contains {
+                $0.field == "colour_by.critical_below"
+            })
         #expect(DashboardInspectorValidation.parseFiniteDouble("NaN") == nil)
         #expect(DashboardInspectorValidation.parseFiniteDouble("inf") == nil)
         #expect(DashboardInspectorValidation.parseFiniteDouble("42.5") == 42.5)
@@ -209,35 +205,21 @@ struct DashboardWidgetDescriptorMatrixTests {
     func histogramModeAllowedOnlyOnHistogramWidgets() throws {
         for widgetType in DashboardWidgetType.allCases {
             let descriptor = DashboardWidgetDescriptorMatrix.descriptor(for: widgetType)
-            if widgetType == .histogram {
-                #expect(descriptor.allSupportedFields.contains(.histogramMode))
-            } else {
-                #expect(
-                    !descriptor.allSupportedFields.contains(.histogramMode),
-                    "\(widgetType.rawValue) must forbid histogram_mode"
-                )
-            }
+            #expect(descriptor.allSupportedFields.contains(.histogramMode) == (widgetType == .histogram))
         }
 
         let session = try DashboardEditSession.makeNewBoard(name: "hist-val", title: "Hist Val")
         let rowID = session.draft.sections[0].rows[0].id
-        let starterID = session.draft.sections[0].rows[0].widgets[0].id
-        try session.setRowSpans(rowID: rowID, spans: [starterID: nil])
-
+        try session.setRowSpans(rowID: rowID, spans: [session.draft.sections[0].rows[0].widgets[0].id: nil])
         let statID = try session.insertWidget(DashboardWidgetDraft.makeKnown(type: .stat), intoRow: rowID)
-        try session.updateWidget(id: statID) { mutation in
-            mutation.setSource(.metrics)
-            mutation.setMetric("http.requests")
-            mutation.setHistogramMode(.cdf)
+        try session.updateWidget(id: statID) {
+            $0.setSource(.metrics)
+            $0.setMetric("http.requests")
+            $0.setHistogramMode(.cdf)
         }
         let statDiagnostics = DashboardWidgetDescriptorMatrix.validateWidget(
-            try #require(session.widget(id: statID)),
-            in: session.draft,
-            referenceIndex: session.makeReferenceIndex()
+            try #require(session.widget(id: statID)), in: session.draft, referenceIndex: session.makeReferenceIndex()
         )
         #expect(statDiagnostics.contains { $0.field == "histogram_mode" })
     }
-}
-
-extension DashboardWidgetDescriptorMatrixTests {
 }

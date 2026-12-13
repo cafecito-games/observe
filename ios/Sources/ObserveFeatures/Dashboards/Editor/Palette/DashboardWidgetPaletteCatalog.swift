@@ -86,9 +86,9 @@ public struct DashboardWidgetPaletteSection: Sendable, Hashable, Identifiable {
     }
 }
 
-/// Authoritative catalog of all 18 addable version-1 dashboard widget types.
+/// Authoritative catalog of all 20 addable version-1 dashboard widget types.
 public enum DashboardWidgetPaletteCatalog: Sendable {
-    /// Complete ordered list of all 18 supported dashboard widget types.
+    /// Complete ordered list of all 20 supported dashboard widget types.
     public static let allItems: [DashboardWidgetPaletteItem] =
         summaryItems + chartItems + operationalItems
 
@@ -232,6 +232,18 @@ public enum DashboardWidgetPaletteCatalog: Sendable {
             isFeatured: false
         ),
         DashboardWidgetPaletteItem(
+            widgetType: .stateTimeline,
+            title: "State timeline",
+            subtitle: "Discrete operational states and outages across time",
+            systemImage: "rectangle.split.3x1.fill",
+            group: .chartsAndDistributions,
+            keywords: [
+                "state", "timeline", "availability", "uptime", "outage", "status", "slo", "health", "probe",
+            ],
+            requiresQueryConfiguration: true,
+            isFeatured: false
+        ),
+        DashboardWidgetPaletteItem(
             widgetType: .diagram,
             title: "Diagram",
             subtitle: "Mermaid flowchart with optional live metrics",
@@ -242,8 +254,10 @@ public enum DashboardWidgetPaletteCatalog: Sendable {
             isFeatured: true
         ),
     ]
+}
 
-    private static let operationalItems: [DashboardWidgetPaletteItem] = [
+extension DashboardWidgetPaletteCatalog {
+    internal static let operationalItems: [DashboardWidgetPaletteItem] = [
         DashboardWidgetPaletteItem(
             widgetType: .issueList,
             title: "Issues",

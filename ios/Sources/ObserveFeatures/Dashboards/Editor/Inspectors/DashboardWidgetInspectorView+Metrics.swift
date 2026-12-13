@@ -11,7 +11,7 @@ extension DashboardWidgetInspectorView {
         .heatmapMode, .aggregation, .aggregationOrder, .aggregations, .step, .groupBy, .top,
         .whereFilters, .unit, .stackMode, .histogramMode, .compare, .sparkline, .colourBy, .threshold, .of, .style,
         .pieStyle, .showTotal, .pieLabels,
-        .orientation, .barMode, .categoryBy, .seriesBy,
+        .orientation, .barMode, .categoryBy, .seriesBy, .stateMap,
     ]
 
     internal func hasAnyMetricOrChartControl(in allowedFields: Set<DashboardWidgetField>) -> Bool {
@@ -224,6 +224,21 @@ extension DashboardWidgetInspectorView {
                     threshold: widget.threshold,
                     onUpdate: { updated in mutateWidget { try $0.setThreshold(updated) } },
                     onValidationStateChanged: { setUncommittedError($0, for: "threshold") }
+                )
+            }
+        }
+        if allowedFields.contains(.stateMap) {
+            DashboardInspectorFieldRow(
+                label: "State Mappings",
+                hint: "Map exact numeric codes or disjoint half-open [min, max) bands to semantic tones.",
+                isHighlighted: isFocused(.stateMap),
+                diagnostics: allDiagnostics.filter { $0.field == "state_map" }
+            ) {
+                DashboardInspectorStateMapEditor(
+                    mappings: widget.stateMap,
+                    allDiagnostics: allDiagnostics,
+                    onUpdate: { updated in mutateWidget { try $0.setStateMap(updated) } },
+                    onValidationStateChanged: { setUncommittedError($0, for: "state_map") }
                 )
             }
         }

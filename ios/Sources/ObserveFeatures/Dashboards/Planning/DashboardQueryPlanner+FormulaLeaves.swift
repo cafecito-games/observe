@@ -143,6 +143,8 @@ extension DashboardQueryPlanner {
                 )
             }
         }
+        let leafAggregation: MetricAggregation? =
+            widgetType == .stateTimeline ? (namedQuery.aggregation ?? .last) : namedQuery.aggregation
         let query = CanonicalBatchMetricQuery(
             name: descriptor.name,
             source: .metrics,
@@ -150,7 +152,7 @@ extension DashboardQueryPlanner {
             metric: metric,
             whereFilters: descriptor.whereFilters,
             groupBy: sortedGroupBy,
-            aggregation: namedQuery.aggregation
+            aggregation: leafAggregation
         )
         return ResolvedSingleLeaf(
             query: query,

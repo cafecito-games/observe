@@ -488,10 +488,10 @@ other, never both. A reference cycle is rejected by name, naming the path it fou
   value in any bucket, so they fail validation rather than leaving a board to render an empty chart
   forever. A constant subexpression that overflows to a non-finite value is rejected the same way.
 - **Allowed widget types:** `stat`, `meter`, `timeseries`, `stacked_area` and `pie` (referenced
-  metric queries with an `agg` must use additive `sum`, `count`, or `rate`), `bar`, and `heatmap`.
-  Formulas are rejected on `quantile_band`, `histogram`, `box_plot`, `log_volume`, `log_stream`,
-  `alert_status`, `alert_list`, `issue_list`, `transactions`, `service_graph`, `session_health`,
-  and `note`.
+  metric queries with an `agg` must use additive `sum`, `count`, or `rate`), `bar`, `heatmap`,
+  and `state_timeline`. Formulas are rejected on `quantile_band`, `histogram`, `box_plot`,
+  `log_volume`, `log_stream`, `alert_status`, `alert_list`, `issue_list`, `transactions`,
+  `service_graph`, `session_health`, and `note`.
 
 ### Aggregation order
 
@@ -530,7 +530,7 @@ every bucket, so there is no order to choose.
 
 ## Widget types
 
-Observe supports the following 19 widget types. Any `type` outside this list is rejected fail-closed rather
+Observe supports the following 20 widget types. Any `type` outside this list is rejected fail-closed rather
 than ignored.
 
 ### Summary table
@@ -550,6 +550,7 @@ than ignored.
 | `heatmap` | `queryMetrics` or `GET /v1/metrics/distribution` | metric `query` or inline `metric`, also `formula` in group mode | Group × time by default. Use `heatmap_mode: distribution` with `step` for value × time. |
 | `histogram` | `GET /v1/metrics/distribution` | metric `query` or inline `metric` | DDSketch distribution buckets; `histogram_mode`: `bars` (default) or `cdf` (rejects `formula` and `logs`) |
 | `box_plot` | `GET /v1/metrics/distribution` | metric `query` or inline `metric` | Approximate quartiles with observed min/max whiskers per group |
+| `state_timeline` | `queryMetrics` (or Stage 2 `POST /v1/metrics/batch`) | metric `query`, `formula`, or inline `metric`; `state_map` | Discrete labeled state bands across time with merged transitions, gap preservation, and exact/range mapping |
 | `issue_list` | `listIssues` | *(none beyond `type`)* | Ranked error groups with sparklines |
 | `alert_list` | `getAlerts` | *(none beyond `type`)* | Firing/pending/ok rules with observed values |
 | `log_stream` | `queryLogs` (SSE live tail) | *(none beyond `type`)* | Live tail; **at most 2 per dashboard** |
@@ -807,31 +808,90 @@ accept `project` and `range` (inheriting the board's `project` and `range` when 
           value: 50
           label: SLO 50ms
       ```
-13. **`issue_list`** — *Source: `listIssues`*
+13. **`state_timeline`** — *Source: `queryMetrics` (or Stage 2 `POST /v1/metrics/batch`)*
+    - **Required:** a metric `query`, `formula`, or inline `metric`, **and** a non-empty `state_map`
+      of disjoint state mappings.
+    - **Accepted:** `title`, `span`, `project`, `range`, `where`, `group_by`, `top`, `agg` (defaults
+      to `last` when omitted so categorical probe codes are not averaged across buckets), `step`,
+      `unit`, `state_map`.
+    - **State mapping semantics (`state_map`):**
+      - Each entry requires a non-blank unique `label` (compared case-insensitively after trimming),
+        a semantic `tone` (`healthy`, `warning`, `critical`, `info`, or `neutral`), and **either**
+        an exact finite `value` **or** a half-open `[min, max)` threshold range with at least one
+        finite bound (`min` inclusive `x >= min`, `max` exclusive `x < max`). Omitting `min` matches
+        `(-∞, max)`; omitting `max` matches `[min, +∞)`.
+      - Exact matchers normalize `-0.0` to `0.0` and match `x == value`.
+      - All entries must be pairwise disjoint (adjacent bands such as `[0, 0.95)`, `[0.95, 0.99)`,
+        `[0.99, +∞)` or `[0.5, 1)` + `value: 1` partition the real line without gaps or overlap).
+      - Adjacent buckets in the same state merge into contiguous intervals, missing buckets or
+        formula `nil` gaps render as distinct `No data` gaps, and present finite values outside all
+        `state_map` entries render as distinct `Unknown` intervals retaining their raw numeric code.
+    - **Rejected:** `source: logs`, a `query` with `source: logs`, empty `state_map`, `state_map`
+      on any non-`state_timeline` widget, blank/duplicate labels, missing/invalid tones, non-finite
+      bounds, combining `value` with `min`/`max`, `min >= max`, or any overlapping matchers.
+
+    ```yaml
+    # Categorical probe codes (1 = healthy, 0 = down, 2 = maintenance)
+    - type: state_timeline
+      title: Service availability
+      metric: service.probe.status
+      group_by: [service]
+      agg: last
+      step: 1m
+      state_map:
+        - value: 1
+          label: Healthy
+          tone: healthy
+        - value: 2
+          label: Maintenance
+          tone: info
+        - value: 0
+          label: Down
+          tone: critical
+
+    # Continuous availability ratio thresholds using half-open [min, max) bands
+    - type: state_timeline
+      title: Checkout SLO status
+      formula: success_rate
+      step: 1m
+      unit: "%"
+      state_map:
+        - min: 99
+          label: Healthy
+          tone: healthy
+        - min: 95
+          max: 99
+          label: Degraded
+          tone: warning
+        - max: 95
+          label: Down
+          tone: critical
+    ```
+14. **`issue_list`** — *Source: `listIssues`*
     - **Required:** none beyond `type`.
     - **Accepted:** `title`, `span`, `project`, `range`, `status` (`unresolved`, `resolved`,
       `ignored`), `level`, `service`, `q`, `order_by` (`events`, `last_seen`, `first_seen`),
       `limit`.
     - **Rejected:** `query`, `formula`, `metric`, `source`.
-14. **`alert_list`** — *Source: `getAlerts`*
+15. **`alert_list`** — *Source: `getAlerts`*
     - **Required:** none beyond `type`.
     - **Accepted:** `title`, `span`, `project`, `ruleset`, `states` (`firing`, `pending`, `ok`),
       `limit`.
     - **Rejected:** `query`, `formula`, `metric`, `source`.
-15. **`log_stream`** — *Source: `queryLogs` (SSE live tail)*
+16. **`log_stream`** — *Source: `queryLogs` (SSE live tail)*
     - **Required:** none beyond `type`.
     - **Accepted:** `title`, `span`, `project`, `query` (must have `source: logs`), `source: logs`,
       `levels`, `q`, `where`, `limit`.
     - **Rejected:** `formula`, `metric`, `source: metrics`, or a metric `query`.
     - **Limit:** At most **2** `log_stream` widgets across the entire dashboard.
-16. **`transactions`** — *Source: `queryTransactions`*
+17. **`transactions`** — *Source: `queryTransactions`*
     - **Required:** none beyond `type`.
     - **Accepted:** `title`, `span`, `project`, `range`, `service`, `op`, `name`, `min_ms`, `limit`.
     - **Rejected:** `query`, `formula`, `metric`, `source`.
-17. **`service_graph`** — *Source: `queryServiceGraph`*
+18. **`service_graph`** — *Source: `queryServiceGraph`*
     - Supply `project` on the widget or dashboard. Use `range` to override the board window.
     - Accepts `title`, `span` and `limit` (up to 200 edges). Metric, log and formula options are rejected.
-18. **`diagram`** — *Source: none when static, or per-binding `queryMetrics` / `queryLogs` / `POST /v1/metrics/batch`*
+19. **`diagram`** — *Source: none when static, or per-binding `queryMetrics` / `queryLogs` / `POST /v1/metrics/batch`*
     - **Required:** `mermaid` (non-empty inline Mermaid diagram source).
     - **Accepted:** `title`, `span`, `project`, `range`, `where`, `step`, `mermaid`, and optional
       `bindings` (up to `64` bindings per widget and `4` per target).
@@ -839,7 +899,7 @@ accept `project` and `range` (inheriting the board's `project` and `range` when 
       `colour_by` (set per-binding `warn_above`/`critical_above`/`warn_below`/`critical_below`),
       `agg`, `agg_order`, `aggs`, `group_by`, `top`, `compare`, `sparkline`, `threshold`, `of`,
       `style`, `stack_mode`, `orientation`, `bar_mode`, `category_by`, `series_by`, `histogram_mode`,
-      `pie_style`, `show_total`, `pie_labels`, `heatmap_mode`, `markdown`,
+      `pie_style`, `show_total`, `pie_labels`, `state_map`, `heatmap_mode`, `markdown`,
       `ruleset`, `states`, `levels`, `q`, `status`, `level`, `order_by`, `service`, `op`, `name`,
       `min_ms`, `release`, `env`, `limit`.
     - **Supported syntax:** `flowchart` / `graph` (`LR`, `RL`, `TD`, `TB`, `BT`), nodes with all
@@ -861,7 +921,7 @@ accept `project` and `range` (inheriting the board's `project` and `range` when 
       - `unit` *(optional)* — display unit label (e.g. `ms`, `%`, `req/s`).
       - `warn_above`, `critical_above`, `warn_below`, `critical_below` *(optional)* — finite
         severity thresholds (`critical_above >= warn_above`, `critical_below <= warn_below`).
-19. **`note`** — *Source: none (static Markdown)*
+20. **`note`** — *Source: none (static Markdown)*
     - **Required:** `markdown` (non-whitespace).
     - **Accepted:** `title`, `span`.
     - **Rejected:** `query`, `formula`, `metric`, `source`.

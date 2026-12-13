@@ -250,5 +250,38 @@ extension DashboardCanonicalCompiler {
             }
             object["bindings"] = .array(compiledBindings)
         }
+        if !widget.stateMap.isEmpty {
+            object["state_map"] = .array(try compileValidatedStateMap(widget))
+        }
+    }
+
+    private static func compileValidatedStateMap(_ widget: DashboardWidgetDraft) throws -> [JSONValue] {
+        var compiledEntries: [JSONValue] = []
+        compiledEntries.reserveCapacity(widget.stateMap.count)
+        for (index, entry) in widget.stateMap.enumerated() {
+            let prefix = "state_map[\(index)]"
+            let bounds: [(String, Double?)] = [
+                ("\(prefix).value", entry.value),
+                ("\(prefix).min", entry.min),
+                ("\(prefix).max", entry.max),
+            ]
+            for (fieldPath, number) in bounds {
+                if let number {
+                    _ = try DashboardEditValidation.requireFiniteDouble(
+                        number,
+                        entity: .widget(id: widget.id, rawType: widget.rawType, field: fieldPath),
+                        path: fieldPath
+                    )
+                }
+            }
+            let entryRaw = entry.compiledRawObject()
+            try DashboardEditValidation.validateFiniteNumbers(
+                in: .object(entryRaw),
+                entity: .widget(id: widget.id, rawType: widget.rawType, field: prefix),
+                path: prefix
+            )
+            compiledEntries.append(.object(entryRaw))
+        }
+        return compiledEntries
     }
 }
