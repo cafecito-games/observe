@@ -41,35 +41,36 @@ extension MetricWidgetDataExtractor {
         public let count: Double
     }
 
+    /// Outcome of projecting log records into `(category, series, count)` counts for multi-series bars.
+    public enum LogCategorySeriesProjection: Sendable, Equatable {
+        case counts([LogCategorySeriesCount])
+        case missingDimension(key: String)
+    }
+
     /// Projects log records into deterministic `(category, series, count)` counts for multi-series
-    /// log-backed `bar` widgets.
+    /// log-backed `bar` widgets, failing closed when any record lacks `categoryBy` or `seriesBy`.
     public static func logCategorySeriesCounts(
         from page: LogPage,
         categoryBy: String,
         seriesBy: String
-    ) -> [LogCategorySeriesCount] {
-        guard !page.logs.isEmpty else {
-            return []
-        }
-        struct Pair: Hashable {
-            let category: String
-            let series: String
-        }
+    ) -> LogCategorySeriesProjection {
+        guard !page.logs.isEmpty else { return .counts([]) }
+        struct Pair: Hashable { let category, series: String }
         var counts: [Pair: Double] = [:]
         for record in page.logs {
-            let categoryValue = logDimensionValue(for: record, key: categoryBy)
-            let seriesValue = logDimensionValue(for: record, key: seriesBy)
+            guard let categoryValue = strictLogDimensionValue(for: record, key: categoryBy) else {
+                return .missingDimension(key: categoryBy)
+            }
+            guard let seriesValue = strictLogDimensionValue(for: record, key: seriesBy) else {
+                return .missingDimension(key: seriesBy)
+            }
             counts[Pair(category: categoryValue, series: seriesValue), default: 0] += 1
         }
-        return
+        let sorted =
             counts
             .map { LogCategorySeriesCount(categoryKey: $0.key.category, seriesKey: $0.key.series, count: $0.value) }
-            .sorted { lhs, rhs in
-                if lhs.categoryKey != rhs.categoryKey {
-                    return lhs.categoryKey < rhs.categoryKey
-                }
-                return lhs.seriesKey < rhs.seriesKey
-            }
+            .sorted { $0.categoryKey != $1.categoryKey ? $0.categoryKey < $1.categoryKey : $0.seriesKey < $1.seriesKey }
+        return .counts(sorted)
     }
 
     /// Buckets log records into sorted timestamp counts for log-backed sparklines/timeseries/stacked_area.
@@ -105,23 +106,29 @@ extension MetricWidgetDataExtractor {
     }
 
     private static func logDimensionValue(for record: LogRecord, key: String) -> String {
-        let raw: String
+        strictLogDimensionValue(for: record, key: key) ?? "unknown"
+    }
+
+    private static func strictLogDimensionValue(for record: LogRecord, key: String) -> String? {
+        let raw: String?
         switch key {
         case "service":
-            raw = record.service ?? "unknown"
+            raw = record.service
         case "level":
             raw = record.level.rawValue
         case "env", "environment":
-            raw = record.environment ?? "unknown"
+            raw = record.environment
         case "release":
-            raw = record.release ?? "unknown"
+            raw = record.release
         case "server_id":
-            raw = record.serverID ?? "unknown"
+            raw = record.serverID
         default:
-            raw = stringValue(for: record.attributes[key]) ?? "unknown"
+            raw = stringValue(for: record.attributes[key])
         }
-        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.isEmpty ? "unknown" : raw
+        guard let raw, !raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            return nil
+        }
+        return raw
     }
 
     private static func stringValue(for json: JSONValue?) -> String? {

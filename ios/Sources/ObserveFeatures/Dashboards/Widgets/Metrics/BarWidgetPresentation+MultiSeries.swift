@@ -169,11 +169,22 @@ extension BarWidgetPresentationBuilder {
             return .dataError(title: "Incomplete log window", message: truncatedMessage)
         }
 
-        let logCounts = MetricWidgetDataExtractor.logCategorySeriesCounts(
+        let logCounts: [MetricWidgetDataExtractor.LogCategorySeriesCount]
+        switch MetricWidgetDataExtractor.logCategorySeriesCounts(
             from: primary,
             categoryBy: keys.categoryKey,
             seriesBy: keys.seriesKey
-        )
+        ) {
+        case .counts(let counts):
+            logCounts = counts
+        case .missingDimension(let missingKey):
+            return .dataError(
+                title: "Ambiguous bar series data",
+                message:
+                    "Log record is missing required '\(missingKey)' dimension "
+                    + "for '\(keys.categoryKey)' / '\(keys.seriesKey)' bar."
+            )
+        }
         guard !logCounts.isEmpty else {
             return .empty(title: "No matching logs", subtitle: "No logs matched in this time range.")
         }

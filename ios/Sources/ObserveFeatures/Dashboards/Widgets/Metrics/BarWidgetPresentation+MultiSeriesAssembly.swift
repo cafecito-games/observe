@@ -270,14 +270,19 @@ extension BarWidgetPresentationBuilder {
         _ input: MultiSeriesPresentationInput
     ) -> MetricWidgetOutcome<BarWidgetPresentation> {
         let rankedCategories = rankMultiSeriesCategories(input.triples, isStacked: input.config.barMode.isStacked)
-        let visibleCategories = input.config.top.map { Array(rankedCategories.prefix($0)) } ?? rankedCategories
-        let sortedSeriesIDs = Set(visibleCategories.flatMap { $0.triples.map(\.seriesKey) }).sorted()
-        let seriesEntries = sortedSeriesIDs.enumerated().map { index, seriesID in
-            ObserveBarSeriesEntry(id: seriesID, label: seriesID, paletteIndex: index)
-        }
+        let allSortedSeriesIDs = Set(rankedCategories.flatMap { $0.triples.map(\.seriesKey) }).sorted()
         let paletteIndexBySeries = Dictionary(
-            uniqueKeysWithValues: sortedSeriesIDs.enumerated().map { ($1, $0) }
+            uniqueKeysWithValues: allSortedSeriesIDs.enumerated().map { ($1, $0) }
         )
+        let visibleCategories = input.config.top.map { Array(rankedCategories.prefix($0)) } ?? rankedCategories
+        let visibleSortedSeriesIDs = Set(visibleCategories.flatMap { $0.triples.map(\.seriesKey) }).sorted()
+        let seriesEntries = visibleSortedSeriesIDs.map { seriesID in
+            ObserveBarSeriesEntry(
+                id: seriesID,
+                label: seriesID,
+                paletteIndex: paletteIndexBySeries[seriesID] ?? 0
+            )
+        }
         let builtCategories = visibleCategories.map { category in
             buildMultiSeriesCategory(
                 category,
@@ -308,7 +313,7 @@ extension BarWidgetPresentationBuilder {
                 seriesKey: input.keys.seriesKey,
                 unit: input.chartUnit,
                 aggregation: input.aggregation,
-                totalSeriesCount: seriesEntries.count,
+                totalSeriesCount: allSortedSeriesIDs.count,
                 totalCategoryCount: rankedCategories.count,
                 severity: .neutral,
                 subtitle: input.subtitle,
@@ -326,14 +331,15 @@ extension BarWidgetPresentationBuilder {
             entriesByCategory[triple.categoryKey, default: []].append(triple)
         }
         return entriesByCategory.map { categoryID, categoryTriples -> RankedMultiSeriesCategory in
+            let sortedTriples = categoryTriples.sorted { $0.seriesKey < $1.seriesKey }
             let rankValue: Double =
                 isStacked
-                ? categoryTriples.reduce(0.0) { $0 + $1.value }
-                : (categoryTriples.map(\.value).max() ?? 0)
+                ? sortedTriples.reduce(0.0) { $0 + $1.value }
+                : (sortedTriples.map(\.value).max() ?? 0)
             return RankedMultiSeriesCategory(
                 id: categoryID,
                 rankValue: ObserveCategoricalBarGeometry.normalizeZero(rankValue),
-                triples: categoryTriples
+                triples: sortedTriples
             )
         }.sorted { lhs, rhs in
             if lhs.rankValue != rhs.rankValue {

@@ -103,6 +103,61 @@ struct DashboardBarModesFailureTests {
         #expect(model.accessibilitySummary.contains("total 0 (no percentages)"))
     }
 
+    @Test("Multi-series log bar fails closed on missing or blank dimensions instead of merging into 'unknown'")
+    func multiSeriesLogBarFailsClosedOnMissingOrBlankDimensions() {
+        let widget = DashboardWidget(
+            position: DashboardWidgetPosition(sectionID: "main", rowIndex: 0, widgetIndex: 0),
+            kind: .known(.bar), title: "Logs by status", source: .logs,
+            groupBy: ["service", "status_class"], orientation: .vertical, barMode: .stacked,
+            categoryBy: "service", seriesBy: "status_class"
+        )
+        let document = Fixtures.makeDocument(widgets: [widget])
+        let legitimateUnknown = LogRecord(
+            recordID: 1, timestamp: Fixtures.baseNow, projectID: "api", level: .error, service: "api",
+            body: "real unknown", attributes: ["status_class": .string("unknown")]
+        )
+        let missingAttribute = LogRecord(
+            recordID: 2, timestamp: Fixtures.baseNow, projectID: "api", level: .error, service: "api",
+            body: "missing status_class"
+        )
+        let blankAttribute = LogRecord(
+            recordID: 3, timestamp: Fixtures.baseNow, projectID: "api", level: .error, service: "api",
+            body: "blank status_class", attributes: ["status_class": .string("   ")]
+        )
+
+        for badRecord in [missingAttribute, blankAttribute] {
+            let page = LogPage(logs: [legitimateUnknown, badRecord], hasMore: false)
+            let outcome = BarWidgetPresentationBuilder.build(
+                widget: widget, document: document,
+                data: .log(primary: page, previousWindow: nil, bucketStep: 60), locale: Fixtures.posix
+            )
+            if case .dataError(let title, let message) = outcome {
+                #expect(title == "Ambiguous bar series data")
+                #expect(message.contains("status_class"))
+            } else {
+                Issue.record("Expected Ambiguous bar series data error, got \(outcome)")
+            }
+        }
+
+        let validPage = LogPage(logs: [legitimateUnknown], hasMore: false)
+        guard
+            case .loaded(let model) = BarWidgetPresentationBuilder.build(
+                widget: widget, document: document,
+                data: .log(primary: validPage, previousWindow: nil, bucketStep: 60), locale: Fixtures.posix
+            )
+        else {
+            Issue.record("Expected legitimate 'unknown' log dimension to load cleanly")
+            return
+        }
+        #expect(model.series.map(\.id) == ["unknown"])
+
+        let singleSeriesCounts = MetricWidgetDataExtractor.logGroupCounts(
+            from: LogPage(logs: [missingAttribute], hasMore: false),
+            groupBy: ["status_class"]
+        )
+        #expect(singleSeriesCounts.first?.label == "unknown")
+    }
+
     private func makeStackedWidget(mode: DashboardBarMode) -> DashboardWidget {
         Fixtures.makeWidget(
             type: .bar, title: "Stacked", metric: "http.requests",

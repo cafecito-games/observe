@@ -855,3 +855,62 @@ func TestLegacyGoldenJSONOmitsBarFields(t *testing.T) {
 	assert.NotContains(t, string(encoded), `"category_by"`)
 	assert.NotContains(t, string(encoded), `"series_by"`)
 }
+
+func TestWidgetUnmarshalJSONRejectsNullAndEmptyBarDimensionKeys(t *testing.T) {
+	tests := []struct {
+		name     string
+		payload  string
+		contains string
+	}{
+		{
+			name:     "null category_by",
+			payload:  `{"type":"bar","metric":"http.requests","group_by":["service","status_class"],"bar_mode":"grouped","category_by":null}`,
+			contains: "category_by must be a non-empty string, not null",
+		},
+		{
+			name:     "empty category_by",
+			payload:  `{"type":"bar","metric":"http.requests","group_by":["service","status_class"],"bar_mode":"grouped","category_by":""}`,
+			contains: "category_by must not be empty",
+		},
+		{
+			name:     "whitespace category_by",
+			payload:  `{"type":"bar","metric":"http.requests","group_by":["service","status_class"],"bar_mode":"grouped","category_by":"   "}`,
+			contains: "category_by must not be empty",
+		},
+		{
+			name:     "null series_by",
+			payload:  `{"type":"bar","metric":"http.requests","group_by":["service","status_class"],"bar_mode":"grouped","series_by":null}`,
+			contains: "series_by must be a non-empty string, not null",
+		},
+		{
+			name:     "empty series_by",
+			payload:  `{"type":"bar","metric":"http.requests","group_by":["service","status_class"],"bar_mode":"grouped","series_by":""}`,
+			contains: "series_by must not be empty",
+		},
+		{
+			name:     "whitespace series_by",
+			payload:  `{"type":"bar","metric":"http.requests","group_by":["service","status_class"],"bar_mode":"grouped","series_by":"\t "}`,
+			contains: "series_by must not be empty",
+		},
+	}
+
+	for _, testCase := range tests {
+		t.Run(testCase.name, func(t *testing.T) {
+			var widget Widget
+			err := json.Unmarshal([]byte(testCase.payload), &widget)
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), testCase.contains)
+		})
+	}
+
+	t.Run("omitted category_by and series_by remain valid", func(t *testing.T) {
+		var widget Widget
+		err := json.Unmarshal(
+			[]byte(`{"type":"bar","metric":"http.requests","group_by":["service","status_class"],"bar_mode":"grouped"}`),
+			&widget,
+		)
+		require.NoError(t, err)
+		assert.Empty(t, widget.CategoryBy)
+		assert.Empty(t, widget.SeriesBy)
+	})
+}

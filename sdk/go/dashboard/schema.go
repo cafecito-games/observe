@@ -656,13 +656,14 @@ type Widget struct {
 }
 
 // UnmarshalJSON decodes a Widget from JSON, preserving strict unknown-field
-// rejection and rejecting explicit null values on show_total.
+// rejection and rejecting explicit null values on show_total as well as
+// explicit null or empty string values on category_by and series_by.
 func (w *Widget) UnmarshalJSON(data []byte) error {
 	trimmed := bytes.TrimSpace(data)
 	if bytes.Equal(trimmed, []byte("null")) {
 		return nil
 	}
-	if err := rejectNullWidgetJSONFields(trimmed); err != nil {
+	if err := rejectInvalidWidgetJSONFields(trimmed); err != nil {
 		return err
 	}
 	type widgetAlias Widget
@@ -676,7 +677,7 @@ func (w *Widget) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-func rejectNullWidgetJSONFields(data []byte) error {
+func rejectInvalidWidgetJSONFields(data []byte) error {
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	token, err := decoder.Token()
 	if err != nil {
@@ -698,8 +699,19 @@ func rejectNullWidgetJSONFields(data []byte) error {
 		if valErr := decoder.Decode(&rawValue); valErr != nil {
 			return valErr
 		}
-		if strings.EqualFold(key, "show_total") && bytes.Equal(bytes.TrimSpace(rawValue), []byte("null")) {
+		trimmedValue := bytes.TrimSpace(rawValue)
+		if strings.EqualFold(key, "show_total") && bytes.Equal(trimmedValue, []byte("null")) {
 			return errors.New("show_total must be a boolean, not null")
+		}
+		if strings.EqualFold(key, "category_by") || strings.EqualFold(key, "series_by") {
+			fieldName := strings.ToLower(key)
+			if bytes.Equal(trimmedValue, []byte("null")) {
+				return fmt.Errorf("%s must be a non-empty string, not null", fieldName)
+			}
+			var rawString string
+			if err := json.Unmarshal(trimmedValue, &rawString); err == nil && strings.TrimSpace(rawString) == "" {
+				return fmt.Errorf("%s must not be empty", fieldName)
+			}
 		}
 	}
 	return nil

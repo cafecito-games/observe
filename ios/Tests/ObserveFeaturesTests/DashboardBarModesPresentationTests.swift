@@ -268,3 +268,112 @@ struct DashboardBarModesPresentationTests {
         )
     }
 }
+
+extension DashboardBarModesPresentationTests {
+    @Test("Stacked category ranking is deterministic across shuffled response orders with fractional totals")
+    func stackedCategoryRankingDeterministicAcrossShuffledOrder() {
+        let widget = Fixtures.makeWidget(
+            type: .bar, title: "Fractional stacked", metric: "http.requests",
+            groupBy: ["service", "status_class"], top: 1, aggregation: .sum,
+            orientation: .vertical, barMode: .stacked
+        )
+        let document = Fixtures.makeDocument(widgets: [widget])
+
+        let ascendingOrder: [MetricSeries] = [
+            makeSeries(group: ["service": "alpha", "status_class": "a"], value: 0.6, agg: .sum),
+            makeSeries(group: ["service": "beta", "status_class": "a"], value: 0.1, agg: .sum),
+            makeSeries(group: ["service": "beta", "status_class": "b"], value: 0.2, agg: .sum),
+            makeSeries(group: ["service": "beta", "status_class": "c"], value: 0.3, agg: .sum),
+        ]
+        let reversedOrder: [MetricSeries] = [
+            makeSeries(group: ["service": "beta", "status_class": "c"], value: 0.3, agg: .sum),
+            makeSeries(group: ["service": "beta", "status_class": "b"], value: 0.2, agg: .sum),
+            makeSeries(group: ["service": "beta", "status_class": "a"], value: 0.1, agg: .sum),
+            makeSeries(group: ["service": "alpha", "status_class": "a"], value: 0.6, agg: .sum),
+        ]
+
+        let firstResult = BarWidgetPresentationBuilder.build(
+            widget: widget, document: document,
+            data: .metric(
+                primary: MetricQueryResult(
+                    name: "http.requests", from: Self.fromDate, to: Fixtures.baseNow, step: 60, series: ascendingOrder
+                ),
+                previousWindow: nil
+            ),
+            locale: Fixtures.posix
+        )
+        let secondResult = BarWidgetPresentationBuilder.build(
+            widget: widget, document: document,
+            data: .metric(
+                primary: MetricQueryResult(
+                    name: "http.requests", from: Self.fromDate, to: Fixtures.baseNow, step: 60, series: reversedOrder
+                ),
+                previousWindow: nil
+            ),
+            locale: Fixtures.posix
+        )
+        guard case .loaded(let firstModel) = firstResult, case .loaded(let secondModel) = secondResult else {
+            Issue.record("Expected both shuffled stacked bar snapshots to load")
+            return
+        }
+        #expect(firstModel.categories.map(\.id) == secondModel.categories.map(\.id))
+        #expect(firstModel.categories == secondModel.categories)
+    }
+
+    @Test("Surviving series preserves stable palette index when top: 1 switches leading categories")
+    func topSlicingPreservesStableSeriesPaletteIndex() {
+        let widget = Fixtures.makeWidget(
+            type: .bar, title: "Sparse top bar", metric: "http.requests",
+            groupBy: ["service", "status_class"], top: 1, aggregation: .sum,
+            orientation: .vertical, barMode: .stacked
+        )
+        let document = Fixtures.makeDocument(widgets: [widget])
+
+        let apiLeads = MetricQueryResult(
+            name: "http.requests", from: Self.fromDate, to: Fixtures.baseNow, step: 60,
+            series: [
+                makeSeries(group: ["service": "api", "status_class": "2xx"], value: 50, agg: .sum),
+                makeSeries(group: ["service": "api", "status_class": "4xx"], value: 30, agg: .sum),
+                makeSeries(group: ["service": "api", "status_class": "5xx"], value: 20, agg: .sum),
+                makeSeries(group: ["service": "worker", "status_class": "5xx"], value: 40, agg: .sum),
+            ]
+        )
+        let workerLeads = MetricQueryResult(
+            name: "http.requests", from: Self.fromDate, to: Fixtures.baseNow, step: 60,
+            series: [
+                makeSeries(group: ["service": "api", "status_class": "2xx"], value: 50, agg: .sum),
+                makeSeries(group: ["service": "api", "status_class": "4xx"], value: 30, agg: .sum),
+                makeSeries(group: ["service": "api", "status_class": "5xx"], value: 20, agg: .sum),
+                makeSeries(group: ["service": "worker", "status_class": "5xx"], value: 150, agg: .sum),
+            ]
+        )
+
+        guard
+            case .loaded(let firstModel) = BarWidgetPresentationBuilder.build(
+                widget: widget, document: document,
+                data: .metric(primary: apiLeads, previousWindow: nil), locale: Fixtures.posix
+            ),
+            case .loaded(let secondModel) = BarWidgetPresentationBuilder.build(
+                widget: widget, document: document,
+                data: .metric(primary: workerLeads, previousWindow: nil), locale: Fixtures.posix
+            )
+        else {
+            Issue.record("Expected both sparse top: 1 snapshots to load")
+            return
+        }
+
+        #expect(firstModel.categories.map(\.id) == ["api"])
+        #expect(secondModel.categories.map(\.id) == ["worker"])
+
+        let first5xxLegend = firstModel.series.first { $0.id == "5xx" }
+        let second5xxLegend = secondModel.series.first { $0.id == "5xx" }
+        let first5xxSegment = firstModel.categories[0].segments.first { $0.seriesID == "5xx" }
+        let second5xxSegment = secondModel.categories[0].segments.first { $0.seriesID == "5xx" }
+
+        #expect(first5xxLegend?.paletteIndex == 2)
+        #expect(second5xxLegend?.paletteIndex == 2)
+        #expect(first5xxSegment?.paletteIndex == 2)
+        #expect(second5xxSegment?.paletteIndex == 2)
+        #expect(secondModel.totalSeriesCount == 3)
+    }
+}

@@ -169,6 +169,10 @@ func ParseYAMLUnvalidated(file string, data []byte) (dashboard.Dashboard, error)
 		return dashboard.Dashboard{}, nullPieErrs
 	}
 
+	if invalidBarDimErrs := findInvalidWidgetBarDimensionFields(file, rootMapping); len(invalidBarDimErrs) > 0 {
+		return dashboard.Dashboard{}, invalidBarDimErrs
+	}
+
 	var board dashboard.Dashboard
 	structDecoder := yaml.NewDecoder(bytes.NewReader(data))
 	structDecoder.KnownFields(true)
@@ -573,6 +577,59 @@ func findNullWidgetPieFields(file string, rootMapping *yaml.Node) ParseErrors {
 							Line:    max(valueNode.Line, max(keyNode.Line, 1)),
 							Column:  max(valueNode.Column, max(keyNode.Column, 1)),
 							Message: field.message,
+						})
+					}
+				}
+			}
+		}
+	}
+	return errs
+}
+
+func findInvalidWidgetBarDimensionFields(file string, rootMapping *yaml.Node) ParseErrors {
+	_, sectionsNode, found := resolveMappingEntry(rootMapping, "sections", make(map[*yaml.Node]bool))
+	if !found || sectionsNode == nil || sectionsNode.Kind != yaml.SequenceNode {
+		return nil
+	}
+
+	barDimensionFields := []string{"category_by", "series_by"}
+
+	var errs ParseErrors
+	for _, sectionNode := range sectionsNode.Content {
+		_, rowsNode, hasRows := resolveMappingEntry(resolveYAMLAlias(sectionNode), "rows", make(map[*yaml.Node]bool))
+		if !hasRows || rowsNode == nil || rowsNode.Kind != yaml.SequenceNode {
+			continue
+		}
+		for _, rowNode := range rowsNode.Content {
+			_, widgetsNode, hasWidgets := resolveMappingEntry(resolveYAMLAlias(rowNode), "widgets", make(map[*yaml.Node]bool))
+			if !hasWidgets || widgetsNode == nil || widgetsNode.Kind != yaml.SequenceNode {
+				continue
+			}
+			for _, widgetNode := range widgetsNode.Content {
+				widgetMapping := resolveYAMLAlias(widgetNode)
+				if widgetMapping == nil || widgetMapping.Kind != yaml.MappingNode {
+					continue
+				}
+				for _, field := range barDimensionFields {
+					keyNode, valueNode, exists := resolveMappingEntry(widgetMapping, field, make(map[*yaml.Node]bool))
+					if !exists || valueNode == nil || valueNode.Kind != yaml.ScalarNode {
+						continue
+					}
+					if valueNode.ShortTag() == "!!null" {
+						errs = append(errs, ParseError{
+							File:    file,
+							Line:    max(valueNode.Line, max(keyNode.Line, 1)),
+							Column:  max(valueNode.Column, max(keyNode.Column, 1)),
+							Message: fmt.Sprintf("%s must be a non-empty string, not null", field),
+						})
+						continue
+					}
+					if valueNode.ShortTag() == "!!str" && strings.TrimSpace(valueNode.Value) == "" {
+						errs = append(errs, ParseError{
+							File:    file,
+							Line:    max(valueNode.Line, max(keyNode.Line, 1)),
+							Column:  max(valueNode.Column, max(keyNode.Column, 1)),
+							Message: fmt.Sprintf("%s must not be empty", field),
 						})
 					}
 				}

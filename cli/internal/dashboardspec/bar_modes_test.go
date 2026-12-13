@@ -189,6 +189,56 @@ sections:
 		assert.Contains(t, string(encoded), `"orientation":"horizontal"`)
 		assert.Contains(t, string(encoded), `"bar_mode":"grouped"`)
 	})
+
+	t.Run("rejects explicit null and empty category_by and series_by in YAML", func(t *testing.T) {
+		groupedBase := barTemplate + "            bar_mode: grouped\n"
+		cases := []struct {
+			line     string
+			contains string
+		}{
+			{line: "            category_by: null\n", contains: "category_by must be a non-empty string, not null"},
+			{line: "            category_by: ~\n", contains: "category_by must be a non-empty string, not null"},
+			{line: "            category_by:\n", contains: "category_by must be a non-empty string, not null"},
+			{line: "            category_by: \"\"\n", contains: "category_by must not be empty"},
+			{line: "            category_by: \"   \"\n", contains: "category_by must not be empty"},
+			{line: "            series_by: null\n", contains: "series_by must be a non-empty string, not null"},
+			{line: "            series_by: ~\n", contains: "series_by must be a non-empty string, not null"},
+			{line: "            series_by:\n", contains: "series_by must be a non-empty string, not null"},
+			{line: "            series_by: \"\"\n", contains: "series_by must not be empty"},
+			{line: "            series_by: \"   \"\n", contains: "series_by must not be empty"},
+		}
+		for _, testCase := range cases {
+			_, err := ParseYAML("bar.yaml", []byte(groupedBase+testCase.line))
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), testCase.contains)
+		}
+	})
+
+	t.Run("rejects empty or null category_by and series_by inherited via YAML merge key", func(t *testing.T) {
+		const mergedEmptyYAML = `version: 1
+dashboard: merged-empty-dim-bar
+title: Merged Empty Dim Bar
+sections:
+  - id: traffic
+    title: Traffic
+    rows:
+      - height: medium
+        widgets:
+          - &bad_dim_defaults
+            type: bar
+            metric: http.requests
+            group_by: [service, status_class]
+            agg: sum
+            bar_mode: grouped
+            category_by: ""
+          - <<: *bad_dim_defaults
+            series_by: null
+`
+		_, err := ParseYAML("merged-dim.yaml", []byte(mergedEmptyYAML))
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "category_by must not be empty")
+		assert.Contains(t, err.Error(), "series_by must be a non-empty string, not null")
+	})
 }
 
 func TestFindExplicitNullWidgetEnumFieldsMergePrecedence(t *testing.T) {
@@ -231,4 +281,45 @@ sections:
 	assert.Contains(t, joined, "unsupported orientation null")
 	assert.Contains(t, joined, "unsupported bar_mode null")
 	assert.Contains(t, joined, "unsupported meter style null")
+}
+
+func TestFindInvalidWidgetBarDimensionFieldsMergePrecedence(t *testing.T) {
+	const mergedDoc = `defaults: &bad_dims
+  category_by: ""
+  series_by: null
+override_dims: &valid_dims
+  category_by: service
+  series_by: status_class
+sections:
+  - id: traffic
+    title: Traffic
+    rows:
+      - height: medium
+        widgets:
+          - <<: *bad_dims
+            type: bar
+          - <<: *bad_dims
+            type: bar
+            category_by: service
+            series_by: status_class
+          - <<: [*valid_dims, *bad_dims]
+            type: bar
+          - <<: [*bad_dims, *valid_dims]
+            type: bar
+          - type: bar
+            category_by: "   "
+            series_by: ~
+`
+	var root yaml.Node
+	require.NoError(t, yaml.Unmarshal([]byte(mergedDoc), &root))
+	require.Equal(t, yaml.DocumentNode, root.Kind)
+	require.Len(t, root.Content, 1)
+
+	errs := findInvalidWidgetBarDimensionFields("merge-dims.yaml", root.Content[0])
+	// Widget 0 inherits both bad dims; widget 1 overrides both; widget 2 picks valid_dims first;
+	// widget 3 picks bad_dims first; widget 4 has direct whitespace and tilde null -> 2 + 2 + 2 = 6 errors.
+	require.Len(t, errs, 6)
+	joined := errs.Error()
+	assert.Contains(t, joined, "category_by must not be empty")
+	assert.Contains(t, joined, "series_by must be a non-empty string, not null")
 }
