@@ -1433,6 +1433,22 @@
           "span_count": 2
         }
       ]
+    },
+    {
+      "name": "flowchart_multiline_quoted_label_with_triple_dash",
+      "input": "flowchart LR\nA[\"first\n---\nlast\"]\n",
+      "syntax": "flowchart",
+      "header_keyword": "flowchart",
+      "direction": "LR",
+      "node_count": 1,
+      "edge_count": 0,
+      "bindable_targets": [
+        {
+          "id": "A",
+          "kind": "node"
+        }
+      ],
+      "ambiguous_targets": []
     }
   ],
   "rejected": [
@@ -2128,6 +2144,78 @@
       "start_column": 9,
       "start_offset": 21,
       "end_offset": 22
+    },
+    {
+      "name": "reject_directive_after_quoted_double_percent",
+      "input": "flowchart LR\nA[\"100%% complete\"] %%{init: {}}%%\n",
+      "kind": "forbidden_directive",
+      "start_line": 2,
+      "start_column": 21,
+      "start_offset": 33,
+      "end_offset": 47
+    },
+    {
+      "name": "reject_directive_between_two_unmatched_sequence_quotes",
+      "input": "sequenceDiagram\nA-\u003e\u003eB: size 5\"\n%%{init: {'theme':'dark'}}%%\nB-\u003e\u003eA: size 3\"\n",
+      "kind": "forbidden_directive",
+      "start_line": 3,
+      "start_column": 1,
+      "start_offset": 31,
+      "end_offset": 59
+    },
+    {
+      "name": "reject_frontmatter_between_two_unmatched_sequence_quotes",
+      "input": "sequenceDiagram\nA-\u003e\u003eB: size 5\"\n---\ntitle: evil\n---\nB-\u003e\u003eA: size 3\"\n",
+      "kind": "forbidden_frontmatter",
+      "start_line": 3,
+      "start_column": 1,
+      "start_offset": 31,
+      "end_offset": 34
+    },
+    {
+      "name": "reject_flowchart_class_apply_event_handler",
+      "input": "flowchart LR\nA --\u003e B\nclass A onclick=alert(1)\n",
+      "kind": "forbidden_html",
+      "start_line": 3,
+      "start_column": 9,
+      "start_offset": 29,
+      "end_offset": 37
+    },
+    {
+      "name": "reject_state_class_apply_event_handler",
+      "input": "stateDiagram-v2\nA --\u003e B\nclass A onclick=alert(1)\n",
+      "kind": "forbidden_html",
+      "start_line": 3,
+      "start_column": 9,
+      "start_offset": 32,
+      "end_offset": 40
+    },
+    {
+      "name": "reject_state_endpoint_inline_class_event_handler",
+      "input": "stateDiagram-v2\nA:::onclick=alert(1) --\u003e B\n",
+      "kind": "forbidden_html",
+      "start_line": 2,
+      "start_column": 5,
+      "start_offset": 20,
+      "end_offset": 28
+    },
+    {
+      "name": "reject_architecture_padded_icon_event_handler",
+      "input": "architecture-beta\n  service api(  onclick=x  )[API]\n",
+      "kind": "forbidden_html",
+      "start_line": 2,
+      "start_column": 17,
+      "start_offset": 34,
+      "end_offset": 42
+    },
+    {
+      "name": "reject_sequence_participant_data_uri_unlisted_mime",
+      "input": "sequenceDiagram\nparticipant data:font/woff,AAAA\n",
+      "kind": "forbidden_html",
+      "start_line": 2,
+      "start_column": 13,
+      "start_offset": 28,
+      "end_offset": 42
     }
   ]
 }

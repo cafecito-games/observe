@@ -292,7 +292,7 @@ extension MermaidFlowchartParser {
         cursor.offset += 5
         cursor.skipHorizontalSpace()
         let raw = cursor.readRestOfStatementRaw()
-        let fields = raw.text.split(whereSeparator: { $0 == " " || $0 == "\t" })
+        let fields = splitSpaceTabSpans(cursor.scalars, start: raw.start, end: raw.end)
         guard fields.count >= 2 else {
             throw DashboardMermaidDiagnostic(
                 kind: .syntaxError,
@@ -301,10 +301,11 @@ extension MermaidFlowchartParser {
                 token: raw.text
             )
         }
-        let className = String(fields[1])
-        let classSpan = cursor.index.span(startOffset: raw.start, endOffset: cursor.offset)
+        let classField = fields[1]
+        let className = classField.text
+        let classSpan = cursor.index.span(startOffset: classField.start, endOffset: classField.end)
         try MermaidSecurity.validateIdentifier(className, span: classSpan, limits: cursor.limits, index: cursor.index)
-        for nodePart in fields[0].split(separator: ",") {
+        for nodePart in fields[0].text.split(separator: ",") {
             let trimmed = nodePart.trimmingCharacters(in: .whitespaces)
             if let nodeIndex = nodeByID[trimmed] {
                 if !nodes[nodeIndex].classes.contains(className) { nodes[nodeIndex].classes.append(className) }

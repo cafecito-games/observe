@@ -80,8 +80,9 @@ func (cursor *archLineCursor) tryReadIcon() (string, Span, bool, *Error) {
 	}
 	contentEnd := cursor.offset
 	cursor.offset++ // consume ')'
-	icon := strings.TrimSpace(string(cursor.runes[contentStart:contentEnd]))
-	iconSpan := cursor.index.span(contentStart, contentEnd)
+	iconStart, iconEnd := trimRuneBounds(cursor.runes, contentStart, contentEnd)
+	icon := string(cursor.runes[iconStart:iconEnd])
+	iconSpan := cursor.index.span(iconStart, iconEnd)
 	if err := validateArchitectureIcon(icon, iconSpan, cursor.limits, cursor.index); err != nil {
 		return "", Span{}, true, err
 	}

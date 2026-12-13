@@ -37,30 +37,20 @@ func preprocess(source string, limits Limits) (preprocessedSource, *Error) {
 		contentStart = 1
 	}
 
-	// Scan for forbidden %%{...}%% directives across the entire source (outside double-quoted strings).
-	if err := scanForbiddenDirectives(runes, contentStart, index); err != nil {
-		return preprocessedSource{}, err
-	}
-
-	// Split into physical lines with exact offsets.
+	// Split into physical lines with exact offsets and locate the header line so
+	// balanced multiline quote scanning only runs for syntaxes that support them.
 	lines := splitSourceLines(runes, contentStart, index)
+	headerLine := findHeaderLine(lines)
+	allowMultilineQuotes := !isSequenceHeaderLine(runes, lines, headerLine)
 
-	// Scan for forbidden YAML frontmatter fences (--- on its own line) outside multiline strings.
-	if err := scanForbiddenFrontmatter(runes, lines, index); err != nil {
+	// Scan for forbidden %%{...}%% directives across the entire source.
+	if err := scanForbiddenDirectives(runes, contentStart, allowMultilineQuotes, index); err != nil {
 		return preprocessedSource{}, err
 	}
 
-	headerLine := -1
-	for lineIndex := range lines {
-		line := &lines[lineIndex]
-		if line.trimStart >= line.trimEnd {
-			continue
-		}
-		if line.isComment {
-			continue
-		}
-		headerLine = lineIndex
-		break
+	// Scan for forbidden YAML frontmatter fences (--- on its own line) outside balanced multiline strings.
+	if err := scanForbiddenFrontmatter(runes, lines, allowMultilineQuotes, index); err != nil {
+		return preprocessedSource{}, err
 	}
 
 	return preprocessedSource{
@@ -71,23 +61,99 @@ func preprocess(source string, limits Limits) (preprocessedSource, *Error) {
 	}, nil
 }
 
-func scanForbiddenDirectives(runes []rune, start int, index sourceIndex) *Error {
+func findHeaderLine(lines []sourceLine) int {
+	for lineIndex := range lines {
+		line := &lines[lineIndex]
+		if line.trimStart >= line.trimEnd || line.isComment {
+			continue
+		}
+		return lineIndex
+	}
+	return -1
+}
+
+func isSequenceHeaderLine(runes []rune, lines []sourceLine, headerLine int) bool {
+	if headerLine < 0 || headerLine >= len(lines) {
+		return false
+	}
+	line := lines[headerLine]
+	codeEnd := stripInlineComment(runes, line.trimStart, line.trimEnd)
+	tokenEnd := line.trimStart
+	for tokenEnd < codeEnd && isHeaderKeywordChar(runes[tokenEnd]) {
+		tokenEnd++
+	}
+	return string(runes[line.trimStart:tokenEnd]) == "sequenceDiagram"
+}
+
+// findBalancedDoubleQuoteEnd searches for the matching closing quote for a double-quoted
+// string or markdown string ("`...`") starting at openQuote.
+func findBalancedDoubleQuoteEnd(runes []rune, openQuote int, allowMultiline bool) (int, bool) {
+	if openQuote >= len(runes) || runes[openQuote] != '"' {
+		return 0, false
+	}
+	if openQuote+1 < len(runes) && runes[openQuote+1] == '`' {
+		for scan := openQuote + 2; scan+1 < len(runes); scan++ {
+			if !allowMultiline && (runes[scan] == '\n' || runes[scan] == '\r') {
+				return 0, false
+			}
+			if runes[scan] == '`' && runes[scan+1] == '"' {
+				return scan + 1, true
+			}
+		}
+		return 0, false
+	}
+	for scan := openQuote + 1; scan < len(runes); scan++ {
+		current := runes[scan]
+		if !allowMultiline && (current == '\n' || current == '\r') {
+			return 0, false
+		}
+		if current == '\\' && scan+1 < len(runes) {
+			next := runes[scan+1]
+			if !allowMultiline && (next == '\n' || next == '\r') {
+				return 0, false
+			}
+			scan++
+			continue
+		}
+		if current == '"' {
+			return scan, true
+		}
+	}
+	return 0, false
+}
+
+func directiveErrorAt(runes []rune, start int, index sourceIndex) *Error {
+	directiveEnd := start + 3
+	for scan := start + 3; scan+2 < len(runes); scan++ {
+		if runes[scan] == '}' && runes[scan+1] == '%' && runes[scan+2] == '%' {
+			directiveEnd = scan + 3
+			break
+		}
+	}
+	return newError(
+		DiagnosticForbiddenDirective,
+		index.span(start, directiveEnd),
+		string(runes[start:directiveEnd]),
+		"mermaid %%{...}%% directives are not allowed",
+	)
+}
+
+func scanForbiddenDirectives(runes []rune, start int, allowMultiline bool, index sourceIndex) *Error {
 	for cursor := start; cursor < len(runes); cursor++ {
-		if runes[cursor] == '%' && cursor+1 < len(runes) && runes[cursor+1] == '%' {
-			if cursor+2 < len(runes) && runes[cursor+2] == '{' {
-				directiveEnd := cursor + 3
-				for scan := cursor + 3; scan+2 < len(runes); scan++ {
-					if runes[scan] == '}' && runes[scan+1] == '%' && runes[scan+2] == '%' {
-						directiveEnd = scan + 3
-						break
+		if runes[cursor] == '"' && (cursor == 0 || !isASCIIWordChar(runes[cursor-1])) {
+			if closeQuote, ok := findBalancedDoubleQuoteEnd(runes, cursor, allowMultiline); ok {
+				for inner := cursor + 1; inner+2 < closeQuote; inner++ {
+					if runes[inner] == '%' && runes[inner+1] == '%' && runes[inner+2] == '{' {
+						return directiveErrorAt(runes, inner, index)
 					}
 				}
-				return newError(
-					DiagnosticForbiddenDirective,
-					index.span(cursor, directiveEnd),
-					string(runes[cursor:directiveEnd]),
-					"mermaid %%{...}%% directives are not allowed",
-				)
+				cursor = closeQuote
+				continue
+			}
+		}
+		if runes[cursor] == '%' && cursor+1 < len(runes) && runes[cursor+1] == '%' {
+			if cursor+2 < len(runes) && runes[cursor+2] == '{' {
+				return directiveErrorAt(runes, cursor, index)
 			}
 			// Regular %% comment extends to end of line.
 			for cursor < len(runes) && runes[cursor] != '\n' && runes[cursor] != '\r' {
@@ -146,10 +212,12 @@ func splitSourceLines(runes []rune, contentStart int, index sourceIndex) []sourc
 	return lines
 }
 
-func scanForbiddenFrontmatter(runes []rune, lines []sourceLine, index sourceIndex) *Error {
+func scanForbiddenFrontmatter(runes []rune, lines []sourceLine, allowMultiline bool, index sourceIndex) *Error {
+	quoteEnd := -1
 	for lineIndex := range lines {
 		line := lines[lineIndex]
-		if line.trimEnd-line.trimStart == 3 &&
+		if quoteEnd < line.start &&
+			line.trimEnd-line.trimStart == 3 &&
 			runes[line.trimStart] == '-' && runes[line.trimStart+1] == '-' && runes[line.trimStart+2] == '-' {
 			return newError(
 				DiagnosticForbiddenFrontmatter,
@@ -157,6 +225,30 @@ func scanForbiddenFrontmatter(runes []rune, lines []sourceLine, index sourceInde
 				"---",
 				"YAML frontmatter blocks are not allowed",
 			)
+		}
+		if !allowMultiline {
+			continue
+		}
+		scanStart := line.start
+		if quoteEnd >= scanStart {
+			if quoteEnd >= line.end {
+				continue
+			}
+			scanStart = quoteEnd + 1
+		}
+		for cursor := scanStart; cursor < line.end; cursor++ {
+			if runes[cursor] == '%' && cursor+1 < line.end && runes[cursor+1] == '%' {
+				break
+			}
+			if runes[cursor] == '"' && (cursor == 0 || !isASCIIWordChar(runes[cursor-1])) {
+				if closeQuote, ok := findBalancedDoubleQuoteEnd(runes, cursor, true); ok {
+					if closeQuote >= line.end {
+						quoteEnd = closeQuote
+						break
+					}
+					cursor = closeQuote
+				}
+			}
 		}
 	}
 	return nil

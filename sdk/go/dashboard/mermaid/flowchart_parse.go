@@ -463,14 +463,15 @@ func (parser *flowchartParser) parseClassApply() *Error {
 	start := c.offset
 	c.offset += len("class")
 	c.skipHorizontalSpace()
-	raw, rawStart, _ := c.readRestOfStatementRaw()
-	fields := splitSpaceTab(raw)
+	raw, rawStart, rawEnd := c.readRestOfStatementRaw()
+	fields := splitSpaceTabSpans(c.runes, rawStart, rawEnd)
 	if len(fields) < 2 {
 		return newError(DiagnosticSyntaxError, c.index.span(start, c.offset), raw, "expected node list and class name in class statement")
 	}
-	nodeList := strings.Split(fields[0], ",")
-	className := fields[1]
-	if err := validateIdentifier(className, c.index.span(rawStart, c.offset), c.limits, c.index); err != nil {
+	nodeList := strings.Split(fields[0].text, ",")
+	classField := fields[1]
+	className := classField.text
+	if err := validateIdentifier(className, c.index.span(classField.start, classField.end), c.limits, c.index); err != nil {
 		return err
 	}
 	for _, nodeID := range nodeList {

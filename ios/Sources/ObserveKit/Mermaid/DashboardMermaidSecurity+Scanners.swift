@@ -53,7 +53,7 @@ extension MermaidSecurity {
                 token: token
             )
         }
-        if let dangerEnd = matchDangerousURI(scalars: scalars, cursor: cursor) {
+        if let dangerEnd = matchIdentifierDangerousURI(scalars: scalars, cursor: cursor) {
             let token = sliceScalars(scalars, cursor, dangerEnd)
             throw DashboardMermaidDiagnostic(
                 kind: .forbiddenHTML,
@@ -190,6 +190,17 @@ extension MermaidSecurity {
     static func matchExternalURL(scalars: [Unicode.Scalar], cursor: Int) -> Int? {
         if cursor > 0, isASCIIWordChar(scalars[cursor - 1]) { return nil }
         for prefix in ["http://", "https://", "file://"]
+        where hasASCIIFoldPrefix(scalars, at: cursor, lowerPrefix: prefix) {
+            var end = cursor + prefix.count
+            while end < scalars.count, !isURLTerminator(scalars[end]) { end += 1 }
+            return end
+        }
+        return nil
+    }
+
+    static func matchIdentifierDangerousURI(scalars: [Unicode.Scalar], cursor: Int) -> Int? {
+        if cursor > 0, isASCIIWordChar(scalars[cursor - 1]) { return nil }
+        for prefix in ["javascript:", "vbscript:", "data:"]
         where hasASCIIFoldPrefix(scalars, at: cursor, lowerPrefix: prefix) {
             var end = cursor + prefix.count
             while end < scalars.count, !isURLTerminator(scalars[end]) { end += 1 }
@@ -335,6 +346,35 @@ internal func isAccKeywordFollow(_ scalars: [Unicode.Scalar], at offset: Int) ->
     while scan < scalars.count, isSpaceOrTab(scalars[scan]) { scan += 1 }
     guard scan < scalars.count else { return false }
     return scalars[scan] == ":" || scalars[scan] == "{"
+}
+
+internal struct MermaidScalarToken: Sendable {
+    let text: String
+    let start: Int
+    let end: Int
+}
+
+internal func splitSpaceTabSpans(
+    _ scalars: [Unicode.Scalar],
+    start: Int,
+    end: Int
+) -> [MermaidScalarToken] {
+    var tokens: [MermaidScalarToken] = []
+    var cursor = start
+    while cursor < end {
+        while cursor < end, isSpaceOrTab(scalars[cursor]) { cursor += 1 }
+        if cursor >= end { break }
+        let tokenStart = cursor
+        while cursor < end, !isSpaceOrTab(scalars[cursor]) { cursor += 1 }
+        tokens.append(
+            MermaidScalarToken(
+                text: sliceScalars(scalars, tokenStart, cursor),
+                start: tokenStart,
+                end: cursor
+            )
+        )
+    }
+    return tokens
 }
 
 internal func splitStyleList(_ raw: String) -> [String] {

@@ -171,7 +171,7 @@ func scanIdentifierSecurity(identifier string, baseOffset int, index sourceIndex
 				"external URL "+quoteToken(token)+" is not allowed",
 			)
 		}
-		if dangerEnd, matched := matchDangerousURI(runes, cursor); matched {
+		if dangerEnd, matched := matchIdentifierDangerousURI(runes, cursor); matched {
 			token := string(runes[cursor:dangerEnd])
 			return newError(
 				DiagnosticForbiddenHTML,
@@ -193,8 +193,37 @@ func scanIdentifierSecurity(identifier string, baseOffset int, index sourceIndex
 	return nil
 }
 
+type runeSpanToken struct {
+	text  string
+	start int
+	end   int
+}
+
 func splitSpaceTab(raw string) []string {
 	return strings.FieldsFunc(raw, isSpaceOrTab)
+}
+
+func splitSpaceTabSpans(runes []rune, start, end int) []runeSpanToken {
+	var tokens []runeSpanToken
+	cursor := start
+	for cursor < end {
+		for cursor < end && isSpaceOrTab(runes[cursor]) {
+			cursor++
+		}
+		if cursor >= end {
+			break
+		}
+		tokenStart := cursor
+		for cursor < end && !isSpaceOrTab(runes[cursor]) {
+			cursor++
+		}
+		tokens = append(tokens, runeSpanToken{
+			text:  string(runes[tokenStart:cursor]),
+			start: tokenStart,
+			end:   cursor,
+		})
+	}
+	return tokens
 }
 
 // validateAndNormalizeText scans label/title/note/message text for forbidden HTML,
@@ -428,6 +457,22 @@ func matchExternalURL(runes []rune, cursor int) (int, bool) {
 		return 0, false
 	}
 	for _, prefix := range []string{"http://", "https://", "file://"} {
+		if hasASCIIFoldPrefix(runes, cursor, prefix) {
+			end := cursor + len(prefix)
+			for end < len(runes) && !isURLTerminator(runes[end]) {
+				end++
+			}
+			return end, true
+		}
+	}
+	return 0, false
+}
+
+func matchIdentifierDangerousURI(runes []rune, cursor int) (int, bool) {
+	if cursor > 0 && isASCIIWordChar(runes[cursor-1]) {
+		return 0, false
+	}
+	for _, prefix := range []string{"javascript:", "vbscript:", "data:"} {
 		if hasASCIIFoldPrefix(runes, cursor, prefix) {
 			end := cursor + len(prefix)
 			for end < len(runes) && !isURLTerminator(runes[end]) {

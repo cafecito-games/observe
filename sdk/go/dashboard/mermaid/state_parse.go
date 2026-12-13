@@ -252,11 +252,12 @@ func (parser *stateParser) tryParseNote(lineIndex, start, end int) (int, bool, *
 		if !strings.HasPrefix(strings.ToLower(rest), "as ") && !strings.HasPrefix(strings.ToLower(rest), "as\t") {
 			return 0, true, newError(DiagnosticSyntaxError, parser.prep.index.span(start, end), rest, "expected 'as <id>' in floating note")
 		}
-		targetID := strings.TrimSpace(rest[2:])
+		targetStart, targetEnd := trimRuneBounds(runes, asStart+2, asEnd)
+		targetID := string(runes[targetStart:targetEnd])
 		if !isValidStateID(targetID) {
 			return 0, true, newError(DiagnosticSyntaxError, parser.prep.index.span(asStart, asEnd), targetID, "invalid floating note identifier")
 		}
-		if err := validateIdentifier(targetID, parser.prep.index.span(asStart, asEnd), parser.limits, parser.prep.index); err != nil {
+		if err := validateIdentifier(targetID, parser.prep.index.span(targetStart, targetEnd), parser.limits, parser.prep.index); err != nil {
 			return 0, true, err
 		}
 		parser.model.Notes = append(parser.model.Notes, StateNote{
@@ -850,15 +851,16 @@ func (parser *stateParser) parseClassDef(start, afterKeyword, end int) *Error {
 func (parser *stateParser) parseClassApply(start, afterKeyword, end int) *Error {
 	runes := parser.prep.index.runes
 	argStart, argEnd := trimRuneBounds(runes, afterKeyword, end)
-	fields := splitSpaceTab(string(runes[argStart:argEnd]))
+	fields := splitSpaceTabSpans(runes, argStart, argEnd)
 	if len(fields) < 2 {
 		return newError(DiagnosticSyntaxError, parser.prep.index.span(start, end), "class", "expected state list and class name in class statement")
 	}
-	className := fields[1]
-	if err := validateIdentifier(className, parser.prep.index.span(argStart, argEnd), parser.limits, parser.prep.index); err != nil {
+	classField := fields[1]
+	className := classField.text
+	if err := validateIdentifier(className, parser.prep.index.span(classField.start, classField.end), parser.limits, parser.prep.index); err != nil {
 		return err
 	}
-	for stateID := range strings.SplitSeq(fields[0], ",") {
+	for stateID := range strings.SplitSeq(fields[0].text, ",") {
 		trimmed := strings.TrimSpace(stateID)
 		if idx, ok := parser.stateByID[trimmed]; ok {
 			if !slices.Contains(parser.model.States[idx].Classes, className) {
@@ -878,6 +880,9 @@ func (parser *stateParser) parseStyle(start, afterKeyword, end int) *Error {
 		return newError(DiagnosticSyntaxError, parser.prep.index.span(start, end), "style", "expected state ID and CSS styles in style statement")
 	}
 	id := strings.TrimSpace(raw[:spaceIdx])
+	if err := validateIdentifier(id, parser.prep.index.span(argStart, argStart+len([]rune(id))), parser.limits, parser.prep.index); err != nil {
+		return err
+	}
 	stylesPart := strings.TrimSpace(raw[spaceIdx+1:])
 	stylesOffset := argStart + len([]rune(raw[:spaceIdx+1]))
 	if err := validateStylePayload(stylesPart, stylesOffset, parser.prep.index, parser.limits); err != nil {

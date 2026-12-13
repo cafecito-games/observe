@@ -60,8 +60,21 @@ func parseStateEndpoint(runes []rune, start, end int, index sourceIndex, limits 
 	}
 
 	raw := string(runes[s:e])
-	parts := strings.Split(raw, ":::")
-	id := strings.TrimSpace(parts[0])
+	var segments [][2]int
+	segStart := s
+	for cursor := s; cursor < e; {
+		if cursor+2 < e && runes[cursor] == ':' && runes[cursor+1] == ':' && runes[cursor+2] == ':' {
+			segments = append(segments, [2]int{segStart, cursor})
+			cursor += 3
+			segStart = cursor
+			continue
+		}
+		cursor++
+	}
+	segments = append(segments, [2]int{segStart, e})
+
+	idStart, idEnd := trimRuneBounds(runes, segments[0][0], segments[0][1])
+	id := string(runes[idStart:idEnd])
 	if id == "" || !isValidStateID(id) {
 		return "", false, nil, index.span(s, e), newError(
 			DiagnosticSyntaxError,
@@ -70,13 +83,14 @@ func parseStateEndpoint(runes []rune, start, end int, index sourceIndex, limits 
 			"invalid state identifier "+quoteToken(raw),
 		)
 	}
-	idSpan := index.span(s, s+len([]rune(id)))
+	idSpan := index.span(idStart, idEnd)
 	if err := validateIdentifier(id, idSpan, limits, index); err != nil {
 		return "", false, nil, idSpan, err
 	}
 	var classes []string
-	for _, clsPart := range parts[1:] {
-		cls := strings.TrimSpace(clsPart)
+	for _, segment := range segments[1:] {
+		clsStart, clsEnd := trimRuneBounds(runes, segment[0], segment[1])
+		cls := string(runes[clsStart:clsEnd])
 		if cls == "" {
 			return "", false, nil, index.span(s, e), newError(
 				DiagnosticSyntaxError,
@@ -85,8 +99,9 @@ func parseStateEndpoint(runes []rune, start, end int, index sourceIndex, limits 
 				"expected class name after ':::'",
 			)
 		}
-		if err := validateIdentifier(cls, index.span(s, e), limits, index); err != nil {
-			return "", false, nil, index.span(s, e), err
+		clsSpan := index.span(clsStart, clsEnd)
+		if err := validateIdentifier(cls, clsSpan, limits, index); err != nil {
+			return "", false, nil, clsSpan, err
 		}
 		classes = append(classes, cls)
 	}

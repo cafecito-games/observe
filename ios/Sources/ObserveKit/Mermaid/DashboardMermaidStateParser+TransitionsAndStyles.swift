@@ -142,7 +142,7 @@ extension MermaidStateParser {
 
     mutating func parseClassApply(start: Int, afterKeyword: Int, end: Int) throws {
         let (argStart, argEnd) = trimScalarBounds(prep.index.scalars, start: afterKeyword, end: end)
-        let fields = prep.index.slice(argStart, argEnd).split(whereSeparator: { $0 == " " || $0 == "\t" })
+        let fields = splitSpaceTabSpans(prep.index.scalars, start: argStart, end: argEnd)
         guard fields.count >= 2 else {
             throw DashboardMermaidDiagnostic(
                 kind: .syntaxError,
@@ -151,14 +151,15 @@ extension MermaidStateParser {
                 token: "class"
             )
         }
-        let className = String(fields[1])
+        let classField = fields[1]
+        let className = classField.text
         try MermaidSecurity.validateIdentifier(
             className,
-            span: prep.index.span(startOffset: argStart, endOffset: argEnd),
+            span: prep.index.span(startOffset: classField.start, endOffset: classField.end),
             limits: limits,
             index: prep.index
         )
-        for statePart in fields[0].split(separator: ",") {
+        for statePart in fields[0].text.split(separator: ",") {
             let trimmed = statePart.trimmingCharacters(in: .whitespaces)
             if let idx = stateIndexByID[trimmed], !states[idx].classes.contains(className) {
                 states[idx].classes.append(className)
@@ -178,6 +179,12 @@ extension MermaidStateParser {
             )
         }
         let id = String(raw[..<spaceIdx]).trimmingCharacters(in: .whitespaces)
+        try MermaidSecurity.validateIdentifier(
+            id,
+            span: prep.index.span(startOffset: argStart, endOffset: argStart + id.unicodeScalars.count),
+            limits: limits,
+            index: prep.index
+        )
         let afterSpace = raw.index(after: spaceIdx)
         let stylesPart = String(raw[afterSpace...]).trimmingCharacters(in: .whitespaces)
         try MermaidSecurity.validateStylePayload(
@@ -189,5 +196,52 @@ extension MermaidStateParser {
         if let idx = stateIndexByID[id] {
             states[idx].styles.append(contentsOf: splitStyleList(stylesPart))
         }
+    }
+
+    static func splitTripleColonSegments(
+        scalars: [Unicode.Scalar],
+        start: Int,
+        end: Int
+    ) -> [MermaidScalarToken] {
+        var segments: [MermaidScalarToken] = []
+        var segmentStart = start
+        var cursor = start
+        while cursor < end {
+            if cursor + 2 < end, scalars[cursor] == ":", scalars[cursor + 1] == ":", scalars[cursor + 2] == ":" {
+                segments.append(MermaidScalarToken(text: "", start: segmentStart, end: cursor))
+                cursor += 3
+                segmentStart = cursor
+                continue
+            }
+            cursor += 1
+        }
+        segments.append(MermaidScalarToken(text: "", start: segmentStart, end: end))
+        return segments
+    }
+
+    static func parseEndpointClasses(
+        scalars: [Unicode.Scalar],
+        segments: [MermaidScalarToken],
+        fallbackSpan: DashboardMermaidSpan,
+        limits: DashboardMermaidLimits,
+        index: MermaidSourceIndex
+    ) throws -> [String] {
+        var parsedClasses: [String] = []
+        for segment in segments {
+            let (clsStart, clsEnd) = trimScalarBounds(scalars, start: segment.start, end: segment.end)
+            let cls = sliceScalars(scalars, clsStart, clsEnd)
+            guard !cls.isEmpty else {
+                throw DashboardMermaidDiagnostic(
+                    kind: .syntaxError,
+                    message: "expected class name after ':::'",
+                    span: fallbackSpan,
+                    token: ":::"
+                )
+            }
+            let clsSpan = index.span(startOffset: clsStart, endOffset: clsEnd)
+            try MermaidSecurity.validateIdentifier(cls, span: clsSpan, limits: limits, index: index)
+            parsedClasses.append(cls)
+        }
+        return parsedClasses
     }
 }

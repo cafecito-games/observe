@@ -85,7 +85,8 @@ extension MermaidStateParser {
                 token: rest
             )
         }
-        let targetID = String(rest.dropFirst(2)).trimmingCharacters(in: .whitespaces)
+        let (targetStart, targetEnd) = trimScalarBounds(scalars, start: asStart + 2, end: asEnd)
+        let targetID = sliceScalars(scalars, targetStart, targetEnd)
         guard Self.isValidStateID(targetID) else {
             throw DashboardMermaidDiagnostic(
                 kind: .syntaxError,
@@ -94,7 +95,7 @@ extension MermaidStateParser {
                 token: targetID
             )
         }
-        let targetSpan = prep.index.span(startOffset: asStart, endOffset: asEnd)
+        let targetSpan = prep.index.span(startOffset: targetStart, endOffset: targetEnd)
         try MermaidSecurity.validateIdentifier(targetID, span: targetSpan, limits: limits, index: prep.index)
         notes.append(
             DashboardMermaidStateNote(
@@ -289,8 +290,9 @@ extension MermaidStateParser {
         }
 
         let raw = sliceScalars(scalars, trimStart, trimEnd)
-        let parts = raw.components(separatedBy: ":::")
-        let id = parts[0].trimmingCharacters(in: .whitespaces)
+        let segments = splitTripleColonSegments(scalars: scalars, start: trimStart, end: trimEnd)
+        let (idStart, idEnd) = trimScalarBounds(scalars, start: segments[0].start, end: segments[0].end)
+        let id = sliceScalars(scalars, idStart, idEnd)
         guard isValidStateID(id) else {
             throw DashboardMermaidDiagnostic(
                 kind: .syntaxError,
@@ -299,38 +301,16 @@ extension MermaidStateParser {
                 token: raw
             )
         }
-        let idSpan = index.span(startOffset: trimStart, endOffset: trimStart + id.unicodeScalars.count)
+        let idSpan = index.span(startOffset: idStart, endOffset: idEnd)
         try MermaidSecurity.validateIdentifier(id, span: idSpan, limits: limits, index: index)
         let parsedClasses = try parseEndpointClasses(
-            parts: Array(parts.dropFirst()),
-            span: index.span(startOffset: trimStart, endOffset: trimEnd),
+            scalars: scalars,
+            segments: Array(segments.dropFirst()),
+            fallbackSpan: index.span(startOffset: trimStart, endOffset: trimEnd),
             limits: limits,
             index: index
         )
         return StateParsedEndpoint(id: id, isStar: false, classes: parsedClasses, span: idSpan)
-    }
-
-    private static func parseEndpointClasses(
-        parts: [String],
-        span: DashboardMermaidSpan,
-        limits: DashboardMermaidLimits,
-        index: MermaidSourceIndex
-    ) throws -> [String] {
-        var parsedClasses: [String] = []
-        for clsPart in parts {
-            let cls = clsPart.trimmingCharacters(in: .whitespaces)
-            guard !cls.isEmpty else {
-                throw DashboardMermaidDiagnostic(
-                    kind: .syntaxError,
-                    message: "expected class name after ':::'",
-                    span: span,
-                    token: ":::"
-                )
-            }
-            try MermaidSecurity.validateIdentifier(cls, span: span, limits: limits, index: index)
-            parsedClasses.append(cls)
-        }
-        return parsedClasses
     }
 
     static func isValidStateID(_ id: String) -> Bool {

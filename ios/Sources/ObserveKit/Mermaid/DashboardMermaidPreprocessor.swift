@@ -36,17 +36,26 @@ internal enum MermaidPreprocessor {
         let scalars = index.scalars
         let contentStart = (!scalars.isEmpty && scalars[0].value == 0xFEFF) ? 1 : 0
 
-        try scanForbiddenDirectives(scalars: scalars, start: contentStart, index: index)
         let lines = splitSourceLines(scalars: scalars, contentStart: contentStart, index: index)
-        try scanForbiddenFrontmatter(scalars: scalars, lines: lines, index: index)
+        let headerLine = findHeaderLine(lines)
+        let allowMultilineQuotes = !isSequenceHeaderLine(
+            scalars: scalars,
+            lines: lines,
+            headerLine: headerLine
+        )
 
-        var headerLine = -1
-        for lineIndex in 0..<lines.count {
-            let line = lines[lineIndex]
-            if line.trimStart >= line.trimEnd || line.isComment { continue }
-            headerLine = lineIndex
-            break
-        }
+        try scanForbiddenDirectives(
+            scalars: scalars,
+            start: contentStart,
+            allowMultiline: allowMultilineQuotes,
+            index: index
+        )
+        try scanForbiddenFrontmatter(
+            scalars: scalars,
+            lines: lines,
+            allowMultiline: allowMultilineQuotes,
+            index: index
+        )
 
         return MermaidPreprocessedSource(
             index: index,
@@ -54,6 +63,28 @@ internal enum MermaidPreprocessor {
             headerLine: headerLine,
             contentStart: contentStart
         )
+    }
+
+    private static func findHeaderLine(_ lines: [MermaidSourceLine]) -> Int {
+        for lineIndex in 0..<lines.count {
+            let line = lines[lineIndex]
+            if line.trimStart >= line.trimEnd || line.isComment { continue }
+            return lineIndex
+        }
+        return -1
+    }
+
+    private static func isSequenceHeaderLine(
+        scalars: [Unicode.Scalar],
+        lines: [MermaidSourceLine],
+        headerLine: Int
+    ) -> Bool {
+        guard headerLine >= 0, headerLine < lines.count else { return false }
+        let line = lines[headerLine]
+        let codeEnd = stripInlineComment(scalars: scalars, start: line.trimStart, end: line.trimEnd)
+        var tokenEnd = line.trimStart
+        while tokenEnd < codeEnd, isHeaderKeywordChar(scalars[tokenEnd]) { tokenEnd += 1 }
+        return sliceScalars(scalars, line.trimStart, tokenEnd) == "sequenceDiagram"
     }
 
     static func detect(from prep: MermaidPreprocessedSource) throws -> MermaidDetectedHeader {

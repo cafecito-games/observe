@@ -63,10 +63,11 @@ internal struct ArchLineCursor {
         }
         let contentEnd = offset
         offset += 1
-        let icon = sliceScalars(scalars, contentStart, contentEnd).trimmingCharacters(in: .whitespaces)
+        let (iconStart, iconEnd) = trimScalarBounds(scalars, start: contentStart, end: contentEnd)
+        let icon = sliceScalars(scalars, iconStart, iconEnd)
         try MermaidSecurity.validateArchitectureIcon(
             icon,
-            span: index.span(startOffset: contentStart, endOffset: contentEnd),
+            span: index.span(startOffset: iconStart, endOffset: iconEnd),
             limits: limits,
             index: index
         )
