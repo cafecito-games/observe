@@ -24,12 +24,14 @@ public actor ObserveClient {
     /// Retry and backoff policy applied to transient failures.
     public nonisolated let retryPolicy: ObserveRetryPolicy
 
+    internal typealias TraceBundleDecodeFunction = @Sendable (Data, (any Actor)?) async throws -> TraceBundle
+
     internal let tokenStore: BearerTokenStore
     internal let adminTokenStore: BearerTokenStore
     private let ownedURLSessionTransport: PinnedURLSessionTransport?
     internal let streamingTransport: any ObserveStreamingTransport
     internal nonisolated let pipelineTransport: ObservePipelineTransport
-    internal nonisolated let traceBundleDecoder: @Sendable (Data) async throws -> TraceBundle
+    internal nonisolated let traceBundleDecoder: TraceBundleDecodeFunction
     internal let nowProvider: NowFunction
     internal let generatedClient: Client
 
@@ -137,7 +139,9 @@ public actor ObserveClient {
         self.ownedURLSessionTransport = sessionTransport
         self.streamingTransport = sessionTransport
         self.pipelineTransport = pipeline
-        self.traceBundleDecoder = TraceBundleDecoder.decode(from:)
+        self.traceBundleDecoder = { data, _ in
+            try TraceBundleDecoder.decode(from: data)
+        }
         self.nowProvider = now
         self.generatedClient = Client(
             serverURL: baseURL,
@@ -156,7 +160,9 @@ public actor ObserveClient {
         sleep: @escaping SleepFunction = { duration in try await Task.sleep(for: duration) },
         randomUnit: @escaping RandomUnitFunction = { Double.random(in: 0...1) },
         now: @escaping NowFunction = { Date() },
-        decodeTraceBundle: @escaping @Sendable (Data) async throws -> TraceBundle = TraceBundleDecoder.decode(from:)
+        decodeTraceBundle: @escaping TraceBundleDecodeFunction = { data, _ in
+            try TraceBundleDecoder.decode(from: data)
+        }
     ) {
         let tokenStore = BearerTokenStore(initialToken: bearerToken)
         let adminTokenStore = BearerTokenStore(initialToken: adminToken)

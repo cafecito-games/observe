@@ -83,6 +83,7 @@ struct TraceFetchConcurrencyAndTransportTests {
     @Test("fetchTrace decodes and maps off ObserveClient actor so concurrent client calls are not stalled")
     func fetchTraceRunsDecodingAndMappingOffObserveClientActor() async throws {
         let decodeBarrier = TestDecodeBarrier()
+        let callerIsolationWasNil = LockedValue<Bool?>(nil)
         let decodedOnMainThread = LockedValue(false)
         let resumedOnMainThread = LockedValue(false)
 
@@ -105,7 +106,8 @@ struct TraceFetchConcurrencyAndTransportTests {
             bearerToken: "obs_dev_secret",
             retryPolicy: .disabled,
             transport: transport,
-            decodeTraceBundle: { data in
+            decodeTraceBundle: { data, callerIsolation in
+                callerIsolationWasNil.withLock { $0 = (callerIsolation == nil) }
                 decodedOnMainThread.withLock { $0 = isExecutingOnMainThread() }
                 await decodeBarrier.enterAndWaitForRelease()
                 resumedOnMainThread.withLock { $0 = isExecutingOnMainThread() }
@@ -129,6 +131,7 @@ struct TraceFetchConcurrencyAndTransportTests {
 
         let bundle = try await traceTask.value
         #expect(bundle.traceID == "t-concurrent")
+        #expect(callerIsolationWasNil.withLock { $0 } == true)
         #expect(!decodedOnMainThread.withLock { $0 })
         #expect(!resumedOnMainThread.withLock { $0 })
     }
