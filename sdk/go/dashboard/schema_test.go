@@ -4,6 +4,8 @@
 package dashboard
 
 import (
+	"bytes"
+	"encoding/json"
 	"testing"
 	"time"
 
@@ -265,4 +267,160 @@ func TestMetricAggregationsIsTheCanonicalSet(t *testing.T) {
 
 func TestIssueStatusesIsTheCanonicalSet(t *testing.T) {
 	assert.Equal(t, []string{"unresolved", "resolved", "ignored"}, IssueStatuses)
+}
+
+func TestStackModeHelpersAndJSONRoundTrip(t *testing.T) {
+	assert.True(t, IsValidStackMode(StackModeAbsolute))
+	assert.True(t, IsValidStackMode(StackModePercent))
+	assert.False(t, IsValidStackMode(""))
+	assert.False(t, IsValidStackMode("fraction"))
+
+	omitted := Widget{Type: WidgetTypeStackedArea, Metric: "http.requests", Agg: "rate"}
+	assert.Equal(t, DefaultStackMode, omitted.EffectiveStackMode())
+	assert.Equal(t, StackModeAbsolute, omitted.EffectiveStackMode())
+
+	omittedJSON, err := json.Marshal(omitted)
+	require.NoError(t, err)
+	assert.NotContains(t, string(omittedJSON), `"stack_mode"`)
+
+	percentWidget := Widget{
+		Type:      WidgetTypeStackedArea,
+		Metric:    "http.requests",
+		Agg:       "rate",
+		StackMode: StackModePercent,
+	}
+	assert.Equal(t, StackModePercent, percentWidget.EffectiveStackMode())
+
+	percentJSON, err := json.Marshal(percentWidget)
+	require.NoError(t, err)
+	assert.Contains(t, string(percentJSON), `"stack_mode":"percent"`)
+
+	var roundTripped Widget
+	decoder := json.NewDecoder(bytes.NewReader(percentJSON))
+	decoder.DisallowUnknownFields()
+	require.NoError(t, decoder.Decode(&roundTripped))
+	assert.Equal(t, percentWidget, roundTripped)
+}
+
+func TestStackModeMalformedJSONTypesRejected(t *testing.T) {
+	malformedPayloads := []struct {
+		name string
+		raw  string
+	}{
+		{
+			name: "null stack_mode on stacked_area",
+			raw:  `{"type":"stacked_area","metric":"http.requests","agg":"sum","stack_mode":null}`,
+		},
+		{
+			name: "null stack_mode on timeseries",
+			raw:  `{"type":"timeseries","metric":"http.requests","agg":"rate","stack_mode":null}`,
+		},
+		{
+			name: "empty stack_mode on stacked_area",
+			raw:  `{"type":"stacked_area","metric":"http.requests","agg":"sum","stack_mode":""}`,
+		},
+		{
+			name: "empty stack_mode on timeseries",
+			raw:  `{"type":"timeseries","metric":"http.requests","agg":"rate","stack_mode":""}`,
+		},
+		{
+			name: "boolean stack_mode",
+			raw:  `{"type":"stacked_area","metric":"http.requests","agg":"sum","stack_mode":true}`,
+		},
+		{
+			name: "integer stack_mode",
+			raw:  `{"type":"stacked_area","metric":"http.requests","agg":"sum","stack_mode":100}`,
+		},
+		{
+			name: "array stack_mode",
+			raw:  `{"type":"stacked_area","metric":"http.requests","agg":"sum","stack_mode":["percent"]}`,
+		},
+		{
+			name: "object stack_mode",
+			raw:  `{"type":"stacked_area","metric":"http.requests","agg":"sum","stack_mode":{"mode":"percent"}}`,
+		},
+	}
+
+	for _, testCase := range malformedPayloads {
+		t.Run(testCase.name, func(t *testing.T) {
+			var decoded Widget
+			decoder := json.NewDecoder(bytes.NewBufferString(testCase.raw))
+			decoder.DisallowUnknownFields()
+			err := decoder.Decode(&decoded)
+			require.Error(t, err)
+		})
+	}
+}
+
+func TestStackModeComputeDiffDetectsToggle(t *testing.T) {
+	previous := validBaseDashboard()
+	previous.Sections[0].Rows[0].Widgets[0] = Widget{
+		Type:    WidgetTypeStackedArea,
+		Title:   "HTTP status mix",
+		Metric:  "http.requests",
+		Agg:     "rate",
+		GroupBy: []string{"status_class"},
+	}
+
+	next := previous
+	next.Sections = []Section{
+		{
+			ID:    previous.Sections[0].ID,
+			Title: previous.Sections[0].Title,
+			Rows: []Row{
+				{
+					Height: previous.Sections[0].Rows[0].Height,
+					Widgets: []Widget{
+						{
+							Type:      WidgetTypeStackedArea,
+							Title:     "HTTP status mix",
+							Metric:    "http.requests",
+							Agg:       "rate",
+							GroupBy:   []string{"status_class"},
+							StackMode: StackModePercent,
+						},
+					},
+				},
+			},
+		},
+	}
+
+	diff := ComputeDiff(&previous, next)
+	assert.Empty(t, diff.SectionsAdded)
+	assert.Empty(t, diff.SectionsRemoved)
+	assert.Empty(t, diff.WidgetsAdded)
+	assert.Empty(t, diff.WidgetsRemoved)
+	require.Len(t, diff.WidgetsChanged, 1)
+	assert.Equal(t, WidgetChange{
+		Section: "overview",
+		Row:     0,
+		Widget:  0,
+		Type:    WidgetTypeStackedArea,
+		Title:   "HTTP status mix",
+	}, diff.WidgetsChanged[0])
+
+	explicitAbsolute := next
+	explicitAbsolute.Sections = []Section{
+		{
+			ID:    next.Sections[0].ID,
+			Title: next.Sections[0].Title,
+			Rows: []Row{
+				{
+					Height: next.Sections[0].Rows[0].Height,
+					Widgets: []Widget{
+						{
+							Type:      WidgetTypeStackedArea,
+							Title:     "HTTP status mix",
+							Metric:    "http.requests",
+							Agg:       "rate",
+							GroupBy:   []string{"status_class"},
+							StackMode: StackModeAbsolute,
+						},
+					},
+				},
+			},
+		},
+	}
+	toggleBackDiff := ComputeDiff(&next, explicitAbsolute)
+	require.Len(t, toggleBackDiff.WidgetsChanged, 1)
 }

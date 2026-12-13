@@ -8,6 +8,7 @@ import ObserveUI
 extension StackedAreaWidgetPresentationBuilder {
     private struct FormulaStackInputs {
         let inputs: [ObserveStackedAreaInputSeries]
+        let totalSeriesCount: Int
         let allTimestamps: Set<Date>
         let sawNonFinite: Bool
     }
@@ -53,21 +54,18 @@ extension StackedAreaWidgetPresentationBuilder {
                 sawNonFinite: extracted.sawNonFinite, sawOtherValues: false, aggregation: effectiveAgg)
         }
 
-        let stacked = ObserveStackedAreaGeometry.stack(
-            inputs: extracted.inputs,
-            allKnownTimestamps: Array(extracted.allTimestamps),
-            bucketStep: formulaData.step
-        )
-        let allDates = stacked.flatMap { $0.allPoints.map(\.timestamp) }
-        return finalizeLoaded(
-            FinalizeInput(
+        return stackAndFinalize(
+            StackBuildRequest(
                 widget: widget,
-                stacked: stacked,
+                inputs: extracted.inputs,
+                expectedSeriesCount: extracted.totalSeriesCount,
+                allKnownTimestamps: Array(extracted.allTimestamps),
+                bucketStep: formulaData.step,
                 unit: config.formulaChartUnit(aggregation: effectiveAgg),
-                timeDomain: config.timeDomain(from: formulaData, fallbackDates: allDates),
+                resolveTimeDomain: { config.timeDomain(from: formulaData, fallbackDates: $0) },
                 config: config,
                 aggregation: effectiveAgg,
-                subtitle: MetricWidgetDataExtractor.metadataSubtitle(
+                baseSubtitle: MetricWidgetDataExtractor.metadataSubtitle(
                     aggregation: effectiveAgg,
                     groupBy: config.groupBy,
                     top: config.top
@@ -110,7 +108,12 @@ extension StackedAreaWidgetPresentationBuilder {
                 inputs.append(input)
             }
         }
-        return FormulaStackInputs(inputs: inputs, allTimestamps: allTimestamps, sawNonFinite: sawNonFinite)
+        return FormulaStackInputs(
+            inputs: inputs,
+            totalSeriesCount: ordered.count,
+            allTimestamps: allTimestamps,
+            sawNonFinite: sawNonFinite
+        )
     }
 
     private static func scanFormulaStackSeries(

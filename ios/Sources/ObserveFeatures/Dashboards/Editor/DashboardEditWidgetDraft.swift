@@ -57,6 +57,7 @@ public struct DashboardWidgetDraft: Sendable, Hashable, Identifiable {
     public internal(set) var aggregations: [MetricAggregation]
     public internal(set) var step: String?
     public internal(set) var unit: String?
+    public internal(set) var stackMode: DashboardStackMode?
     public internal(set) var compare: DashboardCompareMode?
     public internal(set) var sparkline: Bool
     public internal(set) var colourBy: DashboardColourThresholdsDraft?
@@ -93,6 +94,10 @@ public struct DashboardWidgetDraft: Sendable, Hashable, Identifiable {
 
     public var effectiveMeterStyle: DashboardMeterStyle {
         style ?? .linear
+    }
+
+    public var effectiveStackMode: DashboardStackMode {
+        stackMode ?? .absolute
     }
 
     public var unknownFields: [String: JSONValue] {
@@ -152,6 +157,7 @@ public struct DashboardWidgetDraft: Sendable, Hashable, Identifiable {
             aggregations: aggregations,
             step: step,
             unit: unit,
+            stackMode: stackMode,
             compare: compare,
             sparkline: sparkline,
             colourBy: colourBy,
@@ -196,6 +202,7 @@ public struct DashboardWidgetDraft: Sendable, Hashable, Identifiable {
         aggregations: [MetricAggregation] = [],
         step: String? = nil,
         unit: String? = nil,
+        stackMode: DashboardStackMode? = nil,
         compare: DashboardCompareMode? = nil,
         sparkline: Bool = false,
         colourBy: DashboardColourThresholdsDraft? = nil,
@@ -237,6 +244,7 @@ public struct DashboardWidgetDraft: Sendable, Hashable, Identifiable {
         self.aggregations = aggregations
         self.step = step
         self.unit = unit
+        self.stackMode = stackMode
         self.compare = compare
         self.sparkline = sparkline
         self.colourBy = colourBy

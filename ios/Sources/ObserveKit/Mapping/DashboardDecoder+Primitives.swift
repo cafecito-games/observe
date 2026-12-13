@@ -269,6 +269,23 @@ extension DashboardDecoder {
         return parsed
     }
 
+    internal static func optionalStrictEnum<EnumType: RawRepresentable>(
+        in object: [String: JSONValue],
+        key: String,
+        path: String
+    ) throws -> EnumType? where EnumType.RawValue == String {
+        guard let rawValue = object[key] else {
+            return nil
+        }
+        guard case .string(let stringValue) = rawValue else {
+            throw decodingFailure(path: path, reason: "expected string")
+        }
+        guard let parsed = EnumType(rawValue: stringValue) else {
+            throw decodingFailure(path: path, reason: "unsupported value '\(stringValue)'")
+        }
+        return parsed
+    }
+
     internal static func optionalEnumArray<EnumType: RawRepresentable>(
         in object: [String: JSONValue],
         key: String,

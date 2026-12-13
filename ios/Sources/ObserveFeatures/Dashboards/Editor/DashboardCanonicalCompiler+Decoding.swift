@@ -237,6 +237,7 @@ extension DashboardCanonicalCompiler {
             aggregations: widget.aggregations,
             step: widget.step,
             unit: widget.unit,
+            stackMode: widget.stackMode,
             compare: widget.compare,
             sparkline: widget.sparkline,
             colourBy: buildColourThresholds(widget.colourBy, rawWidget: rawWidget),

@@ -334,13 +334,48 @@ extension DashboardPlannerFailuresTests {
             ),
             .init(
                 label: "style on non-meter stat widget",
-                widget: DashboardWidget(
-                    position: pos0,
-                    kind: .known(.stat),
-                    metric: "api.latency",
-                    style: .radial
-                ),
+                widget: DashboardWidget(position: pos0, kind: .known(.stat), metric: "api.latency", style: .radial),
                 expectedError: .invalidWidgetConfiguration(reason: "style is only supported on meter widgets")
+            ),
+            .init(
+                label: "stack_mode on timeseries",
+                widget: DashboardWidget(
+                    position: pos0, kind: .known(.timeseries), metric: "http.requests",
+                    aggregation: .rate, stackMode: .percent
+                ),
+                expectedError: .invalidWidgetConfiguration(
+                    reason: "stack_mode is only supported on stacked_area widgets")
+            ),
+            .init(
+                label: "stack_mode on bar",
+                widget: DashboardWidget(
+                    position: pos0, kind: .known(.bar), metric: "http.requests",
+                    aggregation: .sum, stackMode: .percent
+                ),
+                expectedError: .invalidWidgetConfiguration(
+                    reason: "stack_mode is only supported on stacked_area widgets")
+            ),
+            .init(
+                label: "stack_mode percent threshold below 0",
+                widget: DashboardWidget(
+                    position: pos0, kind: .known(.stackedArea), metric: "http.requests", aggregation: .rate,
+                    stackMode: .percent, threshold: DashboardThresholdRule(op: .greaterThanOrEqual, value: -1)
+                ),
+                expectedError: .invalidNumericField(
+                    field: "threshold.value",
+                    reason: "threshold value must be between 0 and 100 when stack_mode is percent"
+                )
+            ),
+            .init(
+                label: "stack_mode percent threshold above 100",
+                widget: DashboardWidget(
+                    position: pos0, kind: .known(.stackedArea), metric: "http.requests", aggregation: .rate,
+                    stackMode: .percent, threshold: DashboardThresholdRule(op: .lessThanOrEqual, value: 101)
+                ),
+                expectedError: .invalidNumericField(
+                    field: "threshold.value",
+                    reason: "threshold value must be between 0 and 100 when stack_mode is percent"
+                )
             ),
         ]
     }

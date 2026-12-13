@@ -9,7 +9,7 @@ import SwiftUI
 extension DashboardWidgetInspectorView {
     private static let metricChartFields: Set<DashboardWidgetField> = [
         .aggregation, .aggregationOrder, .aggregations, .step, .groupBy, .top,
-        .whereFilters, .unit, .compare, .sparkline, .colourBy, .threshold, .of, .style,
+        .whereFilters, .unit, .stackMode, .compare, .sparkline, .colourBy, .threshold, .of, .style,
     ]
 
     internal func hasAnyMetricOrChartControl(in allowedFields: Set<DashboardWidgetField>) -> Bool {
@@ -167,6 +167,9 @@ extension DashboardWidgetInspectorView {
         if allowedFields.contains(.unit) {
             unitField(widget: widget, allDiagnostics: allDiagnostics)
         }
+        if allowedFields.contains(.stackMode) {
+            stackModeControl(widget: widget, allDiagnostics: allDiagnostics)
+        }
         if allowedFields.contains(.compare) {
             DashboardInspectorFieldRow(
                 label: "Comparison",
@@ -198,31 +201,6 @@ extension DashboardWidgetInspectorView {
                 )
                 .font(ObserveTypography.body)
             }
-        }
-    }
-
-    private func unitField(
-        widget: DashboardWidgetDraft,
-        allDiagnostics: [DashboardInspectorDiagnostic]
-    ) -> some View {
-        DashboardInspectorFieldRow(
-            label: "Unit",
-            hint: "Optional display unit (e.g. ms, %, req/s).",
-            isHighlighted: isFocused(.unit),
-            diagnostics: diagnostics(for: .unit, in: allDiagnostics)
-        ) {
-            TextField(
-                "e.g. ms",
-                text: Binding(
-                    get: { widget.unit ?? "" },
-                    set: { newUnit in mutateWidget { $0.setUnit(newUnit) } }
-                )
-            )
-            .textFieldStyle(.roundedBorder)
-            .font(ObserveTypography.code)
-            .autocorrectionDisabled()
-            .textInputAutocapitalization(.never)
-            .accessibilityLabel("Display unit")
         }
     }
 

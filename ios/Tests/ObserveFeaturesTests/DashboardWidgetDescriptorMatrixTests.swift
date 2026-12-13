@@ -164,6 +164,42 @@ struct DashboardWidgetDescriptorMatrixTests {
         #expect(diagnostics.contains { $0.field == "style" })
     }
 
+    @Test("Widget validation mirrors Go rules for stack_mode and percent threshold range")
+    func widgetValidationMirrorsGoStackModeRules() throws {
+        let session = try DashboardEditSession.makeNewBoard(name: "val-stack", title: "Validation Stack")
+        let rowID = session.draft.sections[0].rows[0].id
+        let starterID = session.draft.sections[0].rows[0].widgets[0].id
+        try session.setRowSpans(rowID: rowID, spans: [starterID: nil])
+
+        let saID = try session.insertWidget(DashboardWidgetDraft.makeKnown(type: .stackedArea), intoRow: rowID)
+        try session.updateWidget(id: saID) {
+            $0.setSource(.metrics)
+            $0.setMetric("http.requests")
+            $0.setAggregation(.rate)
+            $0.setStackMode(.percent)
+            try $0.setThreshold(DashboardThresholdRuleDraft(op: .greaterThanOrEqual, value: 105))
+        }
+        let saThresholdDiags = DashboardWidgetDescriptorMatrix.validateWidget(
+            try #require(session.widget(id: saID)),
+            in: session.draft,
+            referenceIndex: session.makeReferenceIndex()
+        )
+        #expect(saThresholdDiags.contains { $0.field == "threshold.value" })
+
+        let tsID = try session.insertWidget(DashboardWidgetDraft.makeKnown(type: .timeseries), intoRow: rowID)
+        try session.updateWidget(id: tsID) {
+            $0.setSource(.metrics)
+            $0.setMetric("http.requests")
+            $0.setStackMode(.percent)
+        }
+        let tsDiags = DashboardWidgetDescriptorMatrix.validateWidget(
+            try #require(session.widget(id: tsID)),
+            in: session.draft,
+            referenceIndex: session.makeReferenceIndex()
+        )
+        #expect(tsDiags.contains { $0.field == "stack_mode" })
+    }
+
     @Test("Colour thresholds enforce local pair ordering and finite double parsing rejects NaN/inf")
     func colourThresholdsAndFiniteDoubleValidation() {
         let invertedAbove = DashboardColourThresholdsDraft(warnAbove: 90, criticalAbove: 50)
@@ -201,7 +237,7 @@ extension DashboardWidgetDescriptorMatrixTests {
             supportsAggOrder: false, expectedAggregationPolicy: .anyCanonical, expectedNamedQueryFilter: .any,
             mustAllowInDefaultMode: [.title, .span, .query, .unit, .threshold, .step],
             mustForbidEverywhere: [
-                .of, .style, .aggregationOrder, .aggregations, .compare, .sparkline, .colourBy, .markdown,
+                .of, .style, .aggregationOrder, .aggregations, .stackMode, .compare, .sparkline, .colourBy, .markdown,
             ]
         ),
         MatrixExpectation(
@@ -214,14 +250,14 @@ extension DashboardWidgetDescriptorMatrixTests {
         MatrixExpectation(
             type: .stackedArea, requiresDataSource: true, supportsFormula: true, supportsInlineLogs: true,
             supportsAggOrder: false, expectedAggregationPolicy: .additiveOnly, expectedNamedQueryFilter: .any,
-            mustAllowInDefaultMode: [.title, .span, .query, .aggregation, .unit, .threshold],
+            mustAllowInDefaultMode: [.title, .span, .query, .aggregation, .unit, .stackMode, .threshold],
             mustForbidEverywhere: [.of, .aggregationOrder, .aggregations, .compare, .sparkline, .markdown]
         ),
         MatrixExpectation(
             type: .bar, requiresDataSource: true, supportsFormula: true, supportsInlineLogs: true,
             supportsAggOrder: false, expectedAggregationPolicy: .anyCanonical, expectedNamedQueryFilter: .any,
             mustAllowInDefaultMode: [.title, .span, .query, .unit, .colourBy],
-            mustForbidEverywhere: [.of, .aggregationOrder, .aggregations, .threshold, .markdown]
+            mustForbidEverywhere: [.of, .aggregationOrder, .aggregations, .stackMode, .threshold, .markdown]
         ),
         MatrixExpectation(
             type: .heatmap, requiresDataSource: true, supportsFormula: true, supportsInlineLogs: false,

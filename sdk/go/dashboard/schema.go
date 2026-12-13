@@ -144,6 +144,53 @@ func (s *MeterStyle) UnmarshalJSON(data []byte) error {
 	return s.UnmarshalText([]byte(raw))
 }
 
+// StackMode selects whether a stacked_area widget stacks raw additive values
+// or normalizes each bucket to 100% shares.
+type StackMode string
+
+const (
+	// StackModeAbsolute stacks raw additive series values (default when omitted).
+	StackModeAbsolute StackMode = "absolute"
+	// StackModePercent normalizes each positive-total bucket so series shares sum to 100%.
+	StackModePercent StackMode = "percent"
+	// DefaultStackMode is assumed when a stacked_area widget omits stack_mode.
+	DefaultStackMode = StackModeAbsolute
+)
+
+// IsValidStackMode reports whether mode is a supported stacking mode.
+func IsValidStackMode(mode StackMode) bool {
+	return mode == StackModeAbsolute || mode == StackModePercent
+}
+
+// UnmarshalJSON decodes an explicitly present stack_mode JSON value while
+// rejecting null and empty strings so stack_mode: null or "" is never silently
+// treated as omitted.
+func (m *StackMode) UnmarshalJSON(data []byte) error {
+	trimmed := bytes.TrimSpace(data)
+	if bytes.Equal(trimmed, []byte("null")) {
+		return fmt.Errorf("stack_mode must be a string (%q or %q), not null", StackModeAbsolute, StackModePercent)
+	}
+	var raw string
+	if err := json.Unmarshal(trimmed, &raw); err != nil {
+		return err
+	}
+	if raw == "" {
+		return fmt.Errorf("stack_mode must not be empty (must be %q or %q)", StackModeAbsolute, StackModePercent)
+	}
+	*m = StackMode(raw)
+	return nil
+}
+
+// UnmarshalText decodes an explicitly present stack_mode scalar while rejecting
+// an empty string so stack_mode: "" is never silently treated as omitted.
+func (m *StackMode) UnmarshalText(text []byte) error {
+	if len(text) == 0 {
+		return fmt.Errorf("stack_mode must not be empty (must be %q or %q)", StackModeAbsolute, StackModePercent)
+	}
+	*m = StackMode(text)
+	return nil
+}
+
 // VariableSource enumerates dynamic discovery sources for template variables.
 type VariableSource string
 
@@ -359,6 +406,7 @@ type Widget struct {
 	Aggs      []string          `yaml:"aggs,omitempty" json:"aggs,omitempty" doc:"Multiple quantile aggregations for quantile_band widgets (defaults to p50, p90, p99)."`
 	Step      string            `yaml:"step,omitempty" json:"step,omitempty" example:"1m" doc:"Bucket aggregation step as a positive duration string."`
 	Unit      string            `yaml:"unit,omitempty" json:"unit,omitempty" doc:"Display unit label (e.g. ms, %, req/s)."`
+	StackMode StackMode         `yaml:"stack_mode,omitempty" json:"stack_mode,omitempty" enum:"absolute,percent" doc:"Stacking mode for stacked_area widgets: absolute (default) or percent (100% normalized shares)."`
 	Compare   CompareMode       `yaml:"compare,omitempty" json:"compare,omitempty" enum:"previous_window" doc:"Delta comparison mode for stat widgets."`
 	Sparkline bool              `yaml:"sparkline,omitempty" json:"sparkline,omitempty" doc:"Whether to render a trend sparkline inside a stat widget."`
 	ColourBy  *ColourThresholds `yaml:"colour_by,omitempty" json:"colour_by,omitempty" doc:"Threshold colouring rules for stat, meter, and bar widgets."`
@@ -412,6 +460,15 @@ func (w Widget) EffectiveMeterStyle() MeterStyle {
 		return DefaultMeterStyle
 	}
 	return w.Style
+}
+
+// EffectiveStackMode returns the widget's stacking mode, defaulting to
+// DefaultStackMode when omitted.
+func (w Widget) EffectiveStackMode() StackMode {
+	if w.StackMode == "" {
+		return DefaultStackMode
+	}
+	return w.StackMode
 }
 
 // EffectiveRange returns the parsed dashboard range duration, defaulting to DefaultRange when omitted.

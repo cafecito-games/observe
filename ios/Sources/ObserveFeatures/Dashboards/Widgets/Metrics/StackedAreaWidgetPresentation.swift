@@ -9,34 +9,71 @@ import ObserveUI
 public struct StackedAreaWidgetPresentation: Sendable, Equatable {
     public let series: [ObserveStackedAreaSeries]
     public let unit: ObserveChartUnit
+    public let stackMode: ObserveStackedAreaMode
+    public let coverage: ObserveStackedAreaCoverage
+    public let zeroTotalTimestamps: Set<Date>
+    public let bucketStep: TimeInterval?
+    public let expectedSeriesCount: Int
     public let timeDomain: ClosedRange<Date>
     public let threshold: ObserveChartThresholdRule?
     public let aggregation: MetricAggregation
     public let subtitle: String
     public let accessibilitySummary: String
+
+    public init(
+        series: [ObserveStackedAreaSeries],
+        unit: ObserveChartUnit,
+        stackMode: ObserveStackedAreaMode = .absolute,
+        coverage: ObserveStackedAreaCoverage = .complete,
+        zeroTotalTimestamps: Set<Date> = [],
+        bucketStep: TimeInterval? = nil,
+        expectedSeriesCount: Int? = nil,
+        timeDomain: ClosedRange<Date>,
+        threshold: ObserveChartThresholdRule? = nil,
+        aggregation: MetricAggregation,
+        subtitle: String,
+        accessibilitySummary: String
+    ) {
+        self.series = series
+        self.unit = unit
+        self.stackMode = stackMode
+        self.coverage = coverage
+        self.zeroTotalTimestamps = zeroTotalTimestamps
+        self.bucketStep = bucketStep
+        self.expectedSeriesCount = max(series.count, expectedSeriesCount ?? series.count)
+        self.timeDomain = timeDomain
+        self.threshold = threshold
+        self.aggregation = aggregation
+        self.subtitle = subtitle
+        self.accessibilitySummary = accessibilitySummary
+    }
 }
 
 /// Pure presentation builder for `stacked_area` dashboard widgets.
 ///
-/// Enforces additive aggregations (`sum`, `count`, `rate`), deterministic bottom-to-top stacking
-/// order by sorted series identity, and strict gap preservation without interpolating across
-/// missing buckets.
+/// Enforces additive aggregations (`sum`, `count`, `rate`), optional 100% bucket normalization
+/// with fail-closed negative rejection, deterministic bottom-to-top stacking order by sorted
+/// series identity, and strict gap preservation without interpolating across missing buckets.
 public enum StackedAreaWidgetPresentationBuilder: Sendable {
     private struct ExtractedStackInputs {
         let inputs: [ObserveStackedAreaInputSeries]
+        let totalSeriesCount: Int
         let allTimestamps: Set<Date>
         let sawNonFinite: Bool
         let sawOtherValues: Bool
     }
 
-    internal struct FinalizeInput {
+    internal struct StackBuildRequest {
         let widget: DashboardWidget
-        let stacked: [ObserveStackedAreaSeries]
+        let inputs: [ObserveStackedAreaInputSeries]
+        let expectedSeriesCount: Int
+        let allKnownTimestamps: [Date]
+        let bucketStep: TimeInterval?
         let unit: ObserveChartUnit
-        let timeDomain: ClosedRange<Date>
+        let resolveTimeDomain: ([Date]) -> ClosedRange<Date>
         let config: MetricWidgetResolvedConfig
         let aggregation: MetricAggregation
-        let subtitle: String
+        let baseSubtitle: String
         let locale: Locale
     }
 
@@ -50,6 +87,10 @@ public enum StackedAreaWidgetPresentationBuilder: Sendable {
     ) -> MetricWidgetOutcome<StackedAreaWidgetPresentation> {
         if let placeholder = MetricWidgetPlaceholderResolver.placeholderCopy(for: widget) {
             return .serverSupportRequired(placeholder)
+        }
+
+        if let thresholdError = validatePercentThreshold(for: widget) {
+            return thresholdError
         }
 
         let config = MetricWidgetResolvedConfig.resolve(
@@ -110,21 +151,18 @@ public enum StackedAreaWidgetPresentationBuilder: Sendable {
             )
         }
 
-        let stacked = ObserveStackedAreaGeometry.stack(
-            inputs: extracted.inputs,
-            allKnownTimestamps: Array(extracted.allTimestamps),
-            bucketStep: primary.step
-        )
-        let allDates = stacked.flatMap { $0.allPoints.map(\.timestamp) }
-        return finalizeLoaded(
-            FinalizeInput(
+        return stackAndFinalize(
+            StackBuildRequest(
                 widget: widget,
-                stacked: stacked,
+                inputs: extracted.inputs,
+                expectedSeriesCount: extracted.totalSeriesCount,
+                allKnownTimestamps: Array(extracted.allTimestamps),
+                bucketStep: primary.step,
                 unit: config.chartUnit(from: primary, aggregations: [effectiveAgg]),
-                timeDomain: config.timeDomain(from: primary, fallbackDates: allDates),
+                resolveTimeDomain: { config.timeDomain(from: primary, fallbackDates: $0) },
                 config: config,
                 aggregation: effectiveAgg,
-                subtitle: MetricWidgetDataExtractor.metadataSubtitle(
+                baseSubtitle: MetricWidgetDataExtractor.metadataSubtitle(
                     aggregation: effectiveAgg,
                     groupBy: config.groupBy,
                     top: config.top
@@ -163,6 +201,7 @@ public enum StackedAreaWidgetPresentationBuilder: Sendable {
         }
         return ExtractedStackInputs(
             inputs: inputs,
+            totalSeriesCount: ordered.count,
             allTimestamps: allTimestamps,
             sawNonFinite: sawNonFinite,
             sawOtherValues: sawOtherValues
@@ -176,6 +215,19 @@ extension StackedAreaWidgetPresentationBuilder {
         let timestamps: [Date]
         let sawNonFinite: Bool
         let sawOtherValues: Bool
+    }
+
+    private struct PointScan {
+        let valuesByTimestamp: [Date: Double]
+        let timestamps: [Date]
+        let sawNonFinite: Bool
+        let sawOtherValues: Bool
+    }
+
+    private struct SummaryResolution {
+        let value: Double?
+        let sawNonFinite: Bool
+        let sawMissing: Bool
     }
 
     private static func extractSingleInput(
@@ -215,19 +267,6 @@ extension StackedAreaWidgetPresentationBuilder {
             sawNonFinite: sawNonFinite,
             sawOtherValues: sawOtherValues
         )
-    }
-
-    private struct PointScan {
-        let valuesByTimestamp: [Date: Double]
-        let timestamps: [Date]
-        let sawNonFinite: Bool
-        let sawOtherValues: Bool
-    }
-
-    private struct SummaryResolution {
-        let value: Double?
-        let sawNonFinite: Bool
-        let sawMissing: Bool
     }
 
     private static func scanSeriesPoints(_ series: MetricSeries, aggregation: MetricAggregation) -> PointScan {
@@ -329,54 +368,26 @@ extension StackedAreaWidgetPresentationBuilder {
                 )
             )
         }
-        let stacked = ObserveStackedAreaGeometry.stack(inputs: inputs, bucketStep: step)
-        let allDates = stacked.flatMap { $0.allPoints.map(\.timestamp) }
         let chartUnit =
             config.widgetUnit.map { MetricChartPresentationBuilder.resolveChartUnit(rawUnit: $0, aggregations: []) }
             ?? .count
 
-        return finalizeLoaded(
-            FinalizeInput(
+        return stackAndFinalize(
+            StackBuildRequest(
                 widget: widget,
-                stacked: stacked,
+                inputs: inputs,
+                expectedSeriesCount: inputs.count,
+                allKnownTimestamps: [],
+                bucketStep: step,
                 unit: chartUnit,
-                timeDomain: config.resolvedWindow.map { $0.from...$0.to }
-                    ?? ObserveChartGeometry.xDomain(dates: allDates),
+                resolveTimeDomain: { allDates in
+                    config.resolvedWindow.map { $0.from...$0.to }
+                        ?? ObserveChartGeometry.xDomain(dates: allDates)
+                },
                 config: config,
                 aggregation: .count,
-                subtitle: "logs",
+                baseSubtitle: "logs",
                 locale: locale
-            )
-        )
-    }
-
-    internal static func finalizeLoaded(
-        _ input: FinalizeInput
-    ) -> MetricWidgetOutcome<StackedAreaWidgetPresentation> {
-        let title = DashboardWidgetDisplayTitle.resolve(for: input.widget)
-        let summary = ObserveStackedAreaAccessibilityModel(
-            title: title,
-            series: input.stacked,
-            unit: input.unit,
-            xDomain: input.timeDomain,
-            yDomain: ObserveChartGeometry.yDomain(
-                values: input.stacked.flatMap { $0.allPoints.flatMap { [$0.yStart, $0.yEnd] } },
-                threshold: input.config.thresholdRule?.directionalThreshold,
-                baseline: .zero
-            ),
-            threshold: input.config.thresholdRule,
-            locale: input.locale
-        ).makeSummary()
-
-        return .loaded(
-            StackedAreaWidgetPresentation(
-                series: input.stacked,
-                unit: input.unit,
-                timeDomain: input.timeDomain,
-                threshold: input.config.thresholdRule,
-                aggregation: input.aggregation,
-                subtitle: input.subtitle,
-                accessibilitySummary: summary
             )
         )
     }

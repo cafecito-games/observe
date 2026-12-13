@@ -220,6 +220,7 @@ extension DashboardCanonicalJSON {
         setStringArray("aggs", widget.aggregations.map(\.rawValue), in: &object)
         setString("step", widget.step, in: &object)
         setString("unit", widget.unit, in: &object)
+        setString("stack_mode", widget.stackMode?.rawValue, in: &object)
         setString("compare", widget.compare?.rawValue, in: &object)
         if widget.sparkline {
             object["sparkline"] = .bool(true)

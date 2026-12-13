@@ -539,7 +539,7 @@ than ignored.
 | `session_health` | `querySessions` | *(none beyond `type`)* | Crash-free sessions and users by release |
 | `timeseries` | `queryMetrics` (or `queryLogs` / Stage 2 batch) | `query`, `formula`, or inline `metric`/`source` | Multi-series line chart with optional `threshold` |
 | `quantile_band` | `queryMetrics` | metric `query` or inline `metric` | Shaded percentile band (`aggs`, default `[p50, p90, p99]`) |
-| `stacked_area` | `queryMetrics` (or `queryLogs` / Stage 2 batch) | `query`, `formula`, or inline `metric`/`source`; additive `agg` for metrics | Only `sum`, `count`, `rate` allowed; rejects percentiles |
+| `stacked_area` | `queryMetrics` (or `queryLogs` / Stage 2 batch) | `query`, `formula`, or inline `metric`/`source`; additive `agg` for metrics | Only `sum`, `count`, `rate` allowed; optional `stack_mode: percent` for 100% shares |
 | `log_volume` | `queryLogs` | *(none beyond `type`)* | Stacked log counts by severity level |
 | `bar` | `queryMetrics` (or `queryLogs` / Stage 2 batch) | `query`, `formula`, or inline `metric`/`source` | Horizontal top-`k` bar chart |
 | `heatmap` | `queryMetrics` or `GET /v1/metrics/distribution` | metric `query` or inline `metric`, also `formula` in group mode | Group × time by default. Use `heatmap_mode: distribution` with `step` for value × time. |
@@ -607,11 +607,32 @@ accept `project` and `range` (inheriting the board's `project` and `range` when 
      query or inline metric (without `formula`), an additive `agg` (`sum`, `count`, or `rate`) is
      required on either the widget or the referenced named query.
    - **Accepted:** `title`, `span`, `project`, `range`, `where`, `group_by`, `top`, `agg` (`sum`,
-     `count`, or `rate`), `step`, `unit`, `threshold`, plus `levels`/`q` when using inline
-     `source: logs`.
+     `count`, or `rate`), `step`, `unit`, `stack_mode` (`absolute` default, or `percent` for 100%
+     normalized bucket shares), `threshold`, plus `levels`/`q` when using inline `source: logs`.
+   - **Normalized 100% stacking (`stack_mode: percent`):** fixes the Y-axis to `0–100%` so each
+     positive-total bucket sums to `100%` independently of total traffic volume. `unit` still
+     formats the raw values shown alongside shares in legends, bucket scrub readouts, and VoiceOver.
+     Zero-total buckets and gaps break segments without plotting implied percentages, partial-series
+     buckets or `top`-truncated queries display an incomplete-coverage banner, and negative finite
+     contributions fail closed.
    - **Rejected:** percentile aggregations (`p50`, `p90`, `p95`, `p99`) and non-additive aggregations
      (`avg`, `min`, `max`, `last`) on the widget, on the referenced query, or on any metric query
-     referenced in a `formula`.
+     referenced in a `formula`; `stack_mode` on any other widget type; or `threshold.value` outside
+     `[0, 100]` when `stack_mode: percent`.
+
+   ```yaml
+   - type: stacked_area
+     title: HTTP status class mix
+     metric: http.requests
+     agg: rate
+     group_by: [status_class]
+     unit: req/s
+     stack_mode: percent
+     threshold:
+       op: ">="
+       value: 95
+       label: 95% 2xx SLO
+   ```
 8. **`log_volume`** — *Source: `queryLogs`*
    - **Required:** none beyond `type` (all logs in `project`/`range` if unfiltered).
    - **Accepted:** `title`, `span`, `project`, `range`, `query` (must have `source: logs`),

@@ -19,6 +19,7 @@ extension DashboardQueryPlanner {
             throw .invalidWidgetConfiguration(reason: "style is only supported on meter widgets")
         }
         try validateAggregationOrderOption(widget, widgetType: widgetType)
+        try validateStackModeOption(widget, widgetType: widgetType)
         if let colourBy = widget.colourBy {
             try validateColourThresholds(colourBy)
         }
@@ -58,6 +59,26 @@ extension DashboardQueryPlanner {
         }
         if !hasFormula {
             throw .invalidWidgetConfiguration(reason: "agg_order only applies to a widget with a formula")
+        }
+    }
+
+    private static func validateStackModeOption(
+        _ widget: DashboardWidget,
+        widgetType: DashboardWidgetType
+    ) throws(DashboardPlanningError) {
+        guard let stackMode = widget.stackMode else {
+            return
+        }
+        if widgetType != .stackedArea {
+            throw .invalidWidgetConfiguration(reason: "stack_mode is only supported on stacked_area widgets")
+        }
+        if stackMode == .percent, let threshold = widget.threshold, threshold.value.isFinite {
+            if threshold.value < 0 || threshold.value > 100 {
+                throw .invalidNumericField(
+                    field: "threshold.value",
+                    reason: "threshold value must be between 0 and 100 when stack_mode is percent"
+                )
+            }
         }
     }
 

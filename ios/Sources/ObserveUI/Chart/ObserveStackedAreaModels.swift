@@ -1,20 +1,109 @@
 // Copyright (c) 2026 Cafecito Games LLC
 // SPDX-License-Identifier: MIT
 
-import Accessibility
 import Foundation
 import SwiftUI
 
-/// One stacked sample recording both the individual series contribution and cumulative band bounds.
+/// Selects whether an ``ObserveStackedAreaChart`` stacks raw additive values or 100% normalized shares.
+public enum ObserveStackedAreaMode: String, Sendable, Hashable, CaseIterable {
+    case absolute
+    case percent
+}
+
+/// Records incomplete-coverage conditions encountered while normalizing a stacked-area chart.
+public struct ObserveStackedAreaCoverage: Sendable, Hashable {
+    public static let complete = ObserveStackedAreaCoverage()
+
+    public let zeroTotalBucketCount: Int
+    public let partialSeriesBucketCount: Int
+    public let topSeriesLimit: Int?
+
+    public var hasIncompleteCoverage: Bool {
+        zeroTotalBucketCount > 0 || partialSeriesBucketCount > 0 || topSeriesLimit != nil
+    }
+
+    public var notice: String? {
+        var clauses: [String] = []
+        if zeroTotalBucketCount > 0 {
+            let noun = zeroTotalBucketCount == 1 ? "bucket" : "buckets"
+            clauses.append("\(zeroTotalBucketCount) zero-total \(noun) omitted")
+        }
+        if partialSeriesBucketCount > 0 {
+            let noun = partialSeriesBucketCount == 1 ? "bucket" : "buckets"
+            clauses.append("\(partialSeriesBucketCount) \(noun) missing series data")
+        }
+        if let topSeriesLimit {
+            clauses.append("top \(topSeriesLimit) series only")
+        }
+        guard !clauses.isEmpty else {
+            return nil
+        }
+        return "Incomplete coverage: \(clauses.joined(separator: "; "))"
+    }
+
+    public init(
+        zeroTotalBucketCount: Int = 0,
+        partialSeriesBucketCount: Int = 0,
+        topSeriesLimit: Int? = nil
+    ) {
+        self.zeroTotalBucketCount = max(0, zeroTotalBucketCount)
+        self.partialSeriesBucketCount = max(0, partialSeriesBucketCount)
+        if let topSeriesLimit, topSeriesLimit > 0 {
+            self.topSeriesLimit = topSeriesLimit
+        } else {
+            self.topSeriesLimit = nil
+        }
+    }
+}
+
+/// Fail-closed errors returned when 100% stacked-area normalization encounters invalid contributions.
+public enum ObserveStackedAreaNormalizationError: Error, Sendable, Hashable {
+    case negativeContribution(seriesID: String, seriesName: String, timestamp: Date, value: Double)
+}
+
+/// Result of 100% stacked-area normalization containing stacked series, coverage metadata, and zero-total buckets.
+public struct ObserveStackedAreaNormalizationResult: Sendable, Hashable {
+    public let series: [ObserveStackedAreaSeries]
+    public let coverage: ObserveStackedAreaCoverage
+    public let zeroTotalTimestamps: Set<Date>
+
+    public var hasPlottablePoints: Bool {
+        series.contains { !$0.allPoints.isEmpty }
+    }
+
+    public init(
+        series: [ObserveStackedAreaSeries],
+        coverage: ObserveStackedAreaCoverage,
+        zeroTotalTimestamps: Set<Date> = []
+    ) {
+        self.series = series
+        self.coverage = coverage
+        self.zeroTotalTimestamps = zeroTotalTimestamps
+    }
+}
+
+/// One stacked sample recording the individual series contribution, optional normalized share,
+/// bucket total, and cumulative band bounds.
 public struct ObserveStackedAreaPoint: Sendable, Hashable {
     public let timestamp: Date
     public let rawValue: Double
+    public let sharePercent: Double?
+    public let bucketTotal: Double?
     public let yStart: Double
     public let yEnd: Double
 
-    public init(timestamp: Date, rawValue: Double, yStart: Double, yEnd: Double) {
+    public init(
+        timestamp: Date,
+        rawValue: Double,
+        sharePercent: Double? = nil,
+        bucketTotal: Double? = nil,
+        yStart: Double,
+        yEnd: Double
+    ) {
         self.timestamp = timestamp
         self.rawValue = rawValue
+        self.sharePercent = sharePercent
+        self.bucketTotal = bucketTotal
         self.yStart = yStart
         self.yEnd = yEnd
     }
@@ -40,6 +129,8 @@ public struct ObserveStackedAreaSeries: Sendable, Hashable, Identifiable {
     public let strokePattern: ObserveChartStrokePattern?
     public let summaryValue: Double?
     public let formattedSummaryValue: String?
+    public let summarySharePercent: Double?
+    public let formattedSummaryShare: String?
 
     public var allPoints: [ObserveStackedAreaPoint] {
         segments.flatMap(\.points).sorted { $0.timestamp < $1.timestamp }
@@ -52,7 +143,9 @@ public struct ObserveStackedAreaSeries: Sendable, Hashable, Identifiable {
         color: Color? = nil,
         strokePattern: ObserveChartStrokePattern? = nil,
         summaryValue: Double? = nil,
-        formattedSummaryValue: String? = nil
+        formattedSummaryValue: String? = nil,
+        summarySharePercent: Double? = nil,
+        formattedSummaryShare: String? = nil
     ) {
         self.id = id
         self.name = name
@@ -61,10 +154,12 @@ public struct ObserveStackedAreaSeries: Sendable, Hashable, Identifiable {
         self.strokePattern = strokePattern
         self.summaryValue = summaryValue
         self.formattedSummaryValue = formattedSummaryValue
+        self.summarySharePercent = summarySharePercent
+        self.formattedSummaryShare = formattedSummaryShare
     }
 }
 
-/// Unstacked input series consumed by ``ObserveStackedAreaGeometry/stack(inputs:allKnownTimestamps:bucketStep:)``.
+/// Unstacked input series consumed by ``ObserveStackedAreaGeometry``.
 public struct ObserveStackedAreaInputSeries: Sendable, Hashable {
     public let id: String
     public let name: String
@@ -73,6 +168,8 @@ public struct ObserveStackedAreaInputSeries: Sendable, Hashable {
     public let strokePattern: ObserveChartStrokePattern?
     public let summaryValue: Double?
     public let formattedSummaryValue: String?
+    public let summarySharePercent: Double?
+    public let formattedSummaryShare: String?
 
     public init(
         id: String,
@@ -81,7 +178,9 @@ public struct ObserveStackedAreaInputSeries: Sendable, Hashable {
         color: Color? = nil,
         strokePattern: ObserveChartStrokePattern? = nil,
         summaryValue: Double? = nil,
-        formattedSummaryValue: String? = nil
+        formattedSummaryValue: String? = nil,
+        summarySharePercent: Double? = nil,
+        formattedSummaryShare: String? = nil
     ) {
         self.id = id
         self.name = name
@@ -90,6 +189,8 @@ public struct ObserveStackedAreaInputSeries: Sendable, Hashable {
         self.strokePattern = strokePattern
         self.summaryValue = summaryValue
         self.formattedSummaryValue = formattedSummaryValue
+        self.summarySharePercent = summarySharePercent
+        self.formattedSummaryShare = formattedSummaryShare
     }
 }
 
@@ -185,12 +286,7 @@ public enum ObserveStackedAreaGeometry: Sendable {
         }
 
         let sortedTimestamps = collectSortedTimestamps(inputs: inputs, known: allKnownTimestamps)
-        let maxGap: TimeInterval? =
-            if let bucketStep, bucketStep.isFinite, bucketStep > 0 {
-                bucketStep * 1.5
-            } else {
-                nil
-            }
+        let maxGap = resolvedMaxGap(bucketStep: bucketStep)
 
         var accumulator = StackAccumulator(inputs: inputs, maxGap: maxGap)
         for timestamp in sortedTimestamps {
@@ -208,12 +304,21 @@ public enum ObserveStackedAreaGeometry: Sendable {
                 color: input.color ?? ObserveColors.chartSeries(at: index),
                 strokePattern: input.strokePattern ?? ObserveChartStrokePattern.pattern(at: index),
                 summaryValue: input.summaryValue,
-                formattedSummaryValue: input.formattedSummaryValue
+                formattedSummaryValue: input.formattedSummaryValue,
+                summarySharePercent: input.summarySharePercent,
+                formattedSummaryShare: input.formattedSummaryShare
             )
         }
     }
 
-    private static func collectSortedTimestamps(
+    internal static func resolvedMaxGap(bucketStep: TimeInterval?) -> TimeInterval? {
+        if let bucketStep, bucketStep.isFinite, bucketStep > 0 {
+            return bucketStep * 1.5
+        }
+        return nil
+    }
+
+    internal static func collectSortedTimestamps(
         inputs: [ObserveStackedAreaInputSeries],
         known: [Date]
     ) -> [Date] {
@@ -224,153 +329,5 @@ public enum ObserveStackedAreaGeometry: Sendable {
             }
         }
         return timestampSet.sorted()
-    }
-}
-
-/// Immutable accessibility model backing ``ObserveStackedAreaChart`` for VoiceOver and Audio Graphs.
-public struct ObserveStackedAreaAccessibilityModel: Sendable {
-    public let title: String
-    public let series: [ObserveStackedAreaSeries]
-    public let unit: ObserveChartUnit
-    public let xDomain: ClosedRange<Date>
-    public let yDomain: ClosedRange<Double>
-    public let threshold: ObserveChartThresholdRule?
-    public let timeZone: TimeZone
-    public let locale: Locale
-
-    public init(
-        title: String,
-        series: [ObserveStackedAreaSeries],
-        unit: ObserveChartUnit,
-        xDomain: ClosedRange<Date>,
-        yDomain: ClosedRange<Double>,
-        threshold: ObserveChartThresholdRule? = nil,
-        timeZone: TimeZone = .current,
-        locale: Locale = Locale(identifier: "en_US_POSIX")
-    ) {
-        self.title = title
-        self.series = series
-        self.unit = unit
-        self.xDomain = xDomain
-        self.yDomain = yDomain
-        self.threshold = threshold
-        self.timeZone = timeZone
-        self.locale = locale
-    }
-
-    /// Spoken VoiceOver summary describing stacked series count, names, peak total, and threshold.
-    public func makeSummary() -> String {
-        let nonEmpty = series.filter { !$0.allPoints.isEmpty }
-        guard !nonEmpty.isEmpty else {
-            return "\(title), no stacked data available."
-        }
-        let peakTotal = nonEmpty.flatMap(\.allPoints).map(\.yEnd).max() ?? 0
-        let names = nonEmpty.map(\.name).joined(separator: ", ")
-        var parts = [
-            "\(title), \(nonEmpty.count) stacked series: \(names)",
-            "peak total \(formatValue(peakTotal))",
-        ]
-        if let threshold {
-            parts.append("threshold \(threshold.op.accessibilityDescription) \(formatValue(threshold.value))")
-        }
-        return parts.joined(separator: ", ") + "."
-    }
-
-    /// Generates an `AXChartDescriptor` exposing each stacked series with stroke pattern and cumulative totals.
-    public func makeChartDescriptor() -> AXChartDescriptor {
-        let origin = xDomain.lowerBound
-        let duration = max(xDomain.upperBound.timeIntervalSince(origin), 1.0)
-        return AXChartDescriptor(
-            title: title,
-            summary: makeSummary(),
-            xAxis: makeXAxis(origin: origin, duration: duration),
-            yAxis: makeYAxis(),
-            additionalAxes: [],
-            series: makeSeriesDescriptors(origin: origin, duration: duration)
-        )
-    }
-
-    private func makeXAxis(origin: Date, duration: TimeInterval) -> AXNumericDataAxisDescriptor {
-        let capturedRange = xDomain
-        let capturedTimeZone = timeZone
-        let capturedLocale = locale
-        return AXNumericDataAxisDescriptor(title: "Time", range: 0...duration, gridlinePositions: []) { offset in
-            ObserveChartTimeAxis.formatTick(
-                origin.addingTimeInterval(offset),
-                in: capturedRange,
-                timeZone: capturedTimeZone,
-                locale: capturedLocale
-            )
-        }
-    }
-
-    private func makeYAxis() -> AXNumericDataAxisDescriptor {
-        let capturedUnit = unit
-        let capturedLocale = locale
-        let title = unit.unitLabel.isEmpty ? "Total" : "Total (\(unit.unitLabel))"
-        return AXNumericDataAxisDescriptor(title: title, range: yDomain, gridlinePositions: []) { value in
-            ObserveChartValueFormatter.formatValue(value, unit: capturedUnit, locale: capturedLocale)
-        }
-    }
-
-    private func makeSeriesDescriptors(origin: Date, duration: TimeInterval) -> [AXDataSeriesDescriptor] {
-        var descriptors: [AXDataSeriesDescriptor] = []
-        for (index, item) in series.enumerated() {
-            let pattern = item.strokePattern ?? ObserveChartStrokePattern.pattern(at: index)
-            let baseName = "\(item.name) (\(pattern.accessibilityDescription))"
-            let nonEmptySegments = item.segments.filter { !$0.points.isEmpty }
-            for (segIndex, segment) in nonEmptySegments.enumerated() {
-                let dataPoints = segment.points.sorted { $0.timestamp < $1.timestamp }.map { point in
-                    let timeText = ObserveChartTimeAxis.formatTick(
-                        point.timestamp,
-                        in: xDomain,
-                        timeZone: timeZone,
-                        locale: locale
-                    )
-                    let rawText = formatValue(point.rawValue)
-                    let totalText = formatValue(point.yEnd)
-                    return AXDataPoint(
-                        x: point.timestamp.timeIntervalSince(origin),
-                        y: point.yEnd,
-                        label: "\(item.name), \(timeText): \(rawText), cumulative \(totalText)"
-                    )
-                }
-                let segName = nonEmptySegments.count > 1 ? "\(baseName), segment \(segIndex + 1)" : baseName
-                descriptors.append(
-                    AXDataSeriesDescriptor(name: segName, isContinuous: dataPoints.count > 1, dataPoints: dataPoints)
-                )
-            }
-        }
-        if let threshold, threshold.value.isFinite {
-            let label = threshold.formattedLabel(unit: unit, locale: locale)
-            descriptors.append(
-                AXDataSeriesDescriptor(
-                    name: label,
-                    isContinuous: true,
-                    dataPoints: [
-                        AXDataPoint(x: 0, y: threshold.value, label: label),
-                        AXDataPoint(x: duration, y: threshold.value, label: label),
-                    ]
-                )
-            )
-        }
-        return descriptors
-    }
-
-    private func formatValue(_ value: Double) -> String {
-        ObserveChartValueFormatter.formatValue(value, unit: unit, locale: locale)
-    }
-}
-
-/// SwiftUI `AXChartDescriptorRepresentable` bridge for ``ObserveStackedAreaChart``.
-public struct ObserveStackedAreaAXBridge: AXChartDescriptorRepresentable, Sendable {
-    public let model: ObserveStackedAreaAccessibilityModel
-
-    public init(model: ObserveStackedAreaAccessibilityModel) {
-        self.model = model
-    }
-
-    public func makeChartDescriptor() -> AXChartDescriptor {
-        model.makeChartDescriptor()
     }
 }
