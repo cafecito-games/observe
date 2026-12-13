@@ -128,6 +128,143 @@ struct ArchitectureLayoutEngineTests {
         }
     }
 
+    @Test("Aligned orthogonal connections route outside card interiors and enter along port normals")
+    func alignedOrthogonalConnectionsAvoidCardInteriors() throws {
+        let topTargetSource = """
+            architecture-beta
+              service a(server)[Service A]
+              service b(database)[Service B]
+              align row a b
+              a:R --> T:b
+            """
+        let topLayout = ArchitectureLayoutEngine.layout(
+            try #require(DashboardMermaidParser.parse(topTargetSource).architecture))
+        let topEdge = try #require(topLayout.edges.first)
+        let topA = try #require(topLayout.services.first { $0.id == "a" }?.frame)
+        let topB = try #require(topLayout.services.first { $0.id == "b" }?.frame)
+
+        try assertPolylineAvoidsCardInteriors(topEdge.points, cards: [topA, topB])
+        let lastTop = try #require(topEdge.points.last)
+        let prevTop = topEdge.points[topEdge.points.count - 2]
+        #expect(abs(lastTop.y - topB.minY) < 1.0)
+        #expect(abs(prevTop.x - lastTop.x) < 1.0)
+        #expect(prevTop.y < lastTop.y)
+
+        let bottomTargetSource = """
+            architecture-beta
+              service a(server)[Service A]
+              service b(database)[Service B]
+              align row a b
+              a:R --> B:b
+            """
+        let bottomLayout = ArchitectureLayoutEngine.layout(
+            try #require(DashboardMermaidParser.parse(bottomTargetSource).architecture)
+        )
+        let bottomEdge = try #require(bottomLayout.edges.first)
+        let bottomA = try #require(bottomLayout.services.first { $0.id == "a" }?.frame)
+        let bottomB = try #require(bottomLayout.services.first { $0.id == "b" }?.frame)
+
+        try assertPolylineAvoidsCardInteriors(bottomEdge.points, cards: [bottomA, bottomB])
+        let lastBottom = try #require(bottomEdge.points.last)
+        let prevBottom = bottomEdge.points[bottomEdge.points.count - 2]
+        #expect(abs(lastBottom.y - bottomB.maxY) < 1.0)
+        #expect(prevBottom.y > lastBottom.y)
+    }
+
+    @Test("Sibling overlap resolution preserves declared row and column alignments across group boundaries")
+    func siblingOverlapResolutionPreservesRowAndColumnAlignments() throws {
+        let rowSource = """
+            architecture-beta
+              group prod(cloud)[Production]
+              service a(server)[A] in prod
+              service b(server)[B]
+              service c(server)[C] in prod
+              align row a b c
+            """
+        let rowLayout = ArchitectureLayoutEngine.layout(
+            try #require(DashboardMermaidParser.parse(rowSource).architecture))
+        let prodRow = try #require(rowLayout.groups.first { $0.id == "prod" }?.frame)
+        let rowServices = Dictionary(uniqueKeysWithValues: rowLayout.services.map { ($0.id, $0.frame) })
+        let rowA = try #require(rowServices["a"])
+        let rowB = try #require(rowServices["b"])
+        let rowC = try #require(rowServices["c"])
+
+        #expect(abs(rowA.midY - rowB.midY) < 1.0)
+        #expect(abs(rowB.midY - rowC.midY) < 1.0)
+        #expect(!prodRow.intersects(rowB))
+        #expect(prodRow.contains(rowA) && prodRow.contains(rowC))
+
+        let columnSource = """
+            architecture-beta
+              group prod(cloud)[Production]
+              service a(server)[A] in prod
+              service b(server)[B]
+              service c(server)[C] in prod
+              align column a b c
+            """
+        let colLayout = ArchitectureLayoutEngine.layout(
+            try #require(DashboardMermaidParser.parse(columnSource).architecture))
+        let prodCol = try #require(colLayout.groups.first { $0.id == "prod" }?.frame)
+        let colServices = Dictionary(uniqueKeysWithValues: colLayout.services.map { ($0.id, $0.frame) })
+        let colA = try #require(colServices["a"])
+        let colB = try #require(colServices["b"])
+        let colC = try #require(colServices["c"])
+
+        #expect(abs(colA.midX - colB.midX) < 1.0)
+        #expect(abs(colB.midX - colC.midX) < 1.0)
+        #expect(!prodCol.intersects(colB))
+        #expect(prodCol.contains(colA) && prodCol.contains(colC))
+    }
+
+    @Test("Nested empty groups preserve resolved sibling translations without top-level overlap")
+    func nestedEmptyGroupsPreserveSiblingTranslations() throws {
+        let source = """
+            architecture-beta
+              group outer1(cloud)[Outer 1]
+              group inner1(cloud)[Inner 1] in outer1
+              group leaf1(cloud)[Leaf 1] in inner1
+              group outer2(cloud)[Outer 2]
+              group inner2(cloud)[Inner 2] in outer2
+              group leaf2(cloud)[Leaf 2] in inner2
+            """
+        let model = try #require(DashboardMermaidParser.parse(source).architecture)
+        let layout = ArchitectureLayoutEngine.layout(model)
+        let groups = Dictionary(uniqueKeysWithValues: layout.groups.map { ($0.id, $0.frame) })
+
+        let outer1 = try #require(groups["outer1"])
+        let inner1 = try #require(groups["inner1"])
+        let leaf1 = try #require(groups["leaf1"])
+        let outer2 = try #require(groups["outer2"])
+        let inner2 = try #require(groups["inner2"])
+        let leaf2 = try #require(groups["leaf2"])
+
+        #expect(outer1.contains(inner1) && inner1.contains(leaf1))
+        #expect(outer2.contains(inner2) && inner2.contains(leaf2))
+        #expect(!outer1.intersects(outer2))
+        #expect(!inner1.intersects(inner2))
+        #expect(!leaf1.intersects(leaf2))
+    }
+}
+
+extension ArchitectureLayoutEngineTests {
+    private func assertPolylineAvoidsCardInteriors(_ points: [CGPoint], cards: [CGRect]) throws {
+        #expect(points.count >= 2)
+        for index in 0..<(points.count - 1) {
+            let start = points[index]
+            let end = points[index + 1]
+            let segmentRect = CGRect(
+                x: min(start.x, end.x),
+                y: min(start.y, end.y),
+                width: max(0.5, abs(end.x - start.x)),
+                height: max(0.5, abs(end.y - start.y))
+            )
+            for card in cards {
+                let interior = card.insetBy(dx: 2, dy: 2)
+                #expect(!interior.intersects(segmentRect), "Segment \(start)->\(end) crossed card interior \(card)")
+            }
+        }
+    }
+
     private func assertNestedContainmentAndSeparation(in layout: ArchitectureLayout) throws {
         let groupMap = Dictionary(uniqueKeysWithValues: layout.groups.map { ($0.id, $0) })
         let serviceMap = Dictionary(uniqueKeysWithValues: layout.services.map { ($0.id, $0) })

@@ -110,8 +110,10 @@ extension ArchitectureLayoutEngine {
         let request = OrthogonalRouteRequest(
             start: leftAnchor,
             startSide: endpoints.left.side,
+            startFrame: endpoints.left.frame,
             end: rightAnchor,
-            endSide: endpoints.right.side
+            endSide: endpoints.right.side,
+            endFrame: endpoints.right.frame
         )
         let points = buildOrthogonalPolyline(
             request: request,

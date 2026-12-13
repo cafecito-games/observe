@@ -1,10 +1,16 @@
 // Copyright (c) 2026 Cafecito Games LLC
 // SPDX-License-Identifier: MIT
 
+import CoreGraphics
 import Foundation
 import ObserveKit
 
 extension ArchitectureLayoutEngine {
+    internal struct AxisBoundaryContext {
+        let coordinates: [String: GridPoint]
+        let parentByNode: [String: String]
+        let groupDepths: [String: Int]
+    }
     private struct GridNeighbor {
         let targetID: String
         let deltaColumn: Int
@@ -268,5 +274,96 @@ extension ArchitectureLayoutEngine {
             occupiedOnColumn.insert(row)
             minimumNextRow = row + 1
         }
+    }
+
+    internal static func computeColumnWidths(
+        model: DashboardMermaidArchitectureModel,
+        coordinates: [String: GridPoint]
+    ) -> [Int: CGFloat] {
+        var widths: [Int: CGFloat] = [:]
+        for service in model.services {
+            if let point = coordinates[service.id] {
+                widths[point.column] = max(widths[point.column] ?? 0, serviceFrameWidth(for: service))
+            }
+        }
+        for junction in model.junctions {
+            if let point = coordinates[junction.id] {
+                widths[point.column] = max(widths[point.column] ?? 0, Constants.junctionSize * 3)
+            }
+        }
+        return widths
+    }
+
+    internal static func computeRowHeights(
+        model: DashboardMermaidArchitectureModel,
+        coordinates: [String: GridPoint]
+    ) -> [Int: CGFloat] {
+        var heights: [Int: CGFloat] = [:]
+        for service in model.services {
+            if let point = coordinates[service.id] {
+                heights[point.row] = max(heights[point.row] ?? 0, Constants.serviceHeight)
+            }
+        }
+        for junction in model.junctions {
+            if let point = coordinates[junction.id] {
+                heights[point.row] = max(heights[point.row] ?? 0, Constants.junctionSize * 3)
+            }
+        }
+        return heights
+    }
+
+    internal static func buildNodeParentMap(model: DashboardMermaidArchitectureModel) -> [String: String] {
+        var map: [String: String] = [:]
+        for service in model.services {
+            map[service.id] = service.parentID
+        }
+        for junction in model.junctions {
+            map[junction.id] = junction.parentID
+        }
+        return map
+    }
+
+    internal static func boundaryCrossingCount(
+        axisA: Int,
+        axisB: Int,
+        isColumn: Bool,
+        context: AxisBoundaryContext
+    ) -> Int {
+        var maxCrossing = 0
+        let nodesA = context.coordinates.filter { (isColumn ? $0.value.column : $0.value.row) == axisA }.map(\.key)
+        let nodesB = context.coordinates.filter { (isColumn ? $0.value.column : $0.value.row) == axisB }.map(\.key)
+        for nodeA in nodesA {
+            let parentA = context.parentByNode[nodeA] ?? ""
+            for nodeB in nodesB {
+                let parentB = context.parentByNode[nodeB] ?? ""
+                if parentA != parentB {
+                    let depthA = parentA.isEmpty ? 0 : (context.groupDepths[parentA] ?? 0) + 1
+                    let depthB = parentB.isEmpty ? 0 : (context.groupDepths[parentB] ?? 0) + 1
+                    maxCrossing = max(maxCrossing, max(depthA, depthB))
+                }
+            }
+        }
+        return maxCrossing
+    }
+
+    internal static func computeAxisCenters(
+        indices: [Int],
+        sizes: [Int: CGFloat],
+        baseGap: CGFloat,
+        extraBoundaryGap: CGFloat,
+        boundaryCrossings: (Int, Int) -> Int
+    ) -> [Int: CGFloat] {
+        var centers: [Int: CGFloat] = [:]
+        var cursor: CGFloat = 0
+        for (offset, index) in indices.enumerated() {
+            let size = sizes[index] ?? Constants.serviceMinWidth
+            if offset > 0 {
+                let crossings = boundaryCrossings(indices[offset - 1], index)
+                cursor += baseGap + CGFloat(crossings) * extraBoundaryGap
+            }
+            centers[index] = cursor + size / 2
+            cursor += size
+        }
+        return centers
     }
 }
