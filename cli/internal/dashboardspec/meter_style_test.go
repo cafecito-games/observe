@@ -83,4 +83,35 @@ sections:
 			assert.Contains(t, err.Error(), "unsupported meter style")
 		}
 	})
+
+	t.Run("rejects explicit YAML null style on meter and stat widgets with location", func(t *testing.T) {
+		for _, line := range []string{
+			"            style: null\n",
+			"            style: ~\n",
+			"            style:\n",
+		} {
+			_, err := ParseYAML("pool.yaml", []byte(meterTemplate+line))
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), "pool.yaml: line 15, column 13:")
+			assert.Contains(t, err.Error(), "unsupported meter style null")
+		}
+
+		const statNullYAML = `version: 1
+dashboard: stat-null-style
+title: Stat Null Style
+sections:
+  - id: overview
+    title: Overview
+    rows:
+      - height: compact
+        widgets:
+          - type: stat
+            metric: api.latency
+            style: null
+`
+		_, err := ParseYAML("stat.yaml", []byte(statNullYAML))
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "stat.yaml: line 12, column 13:")
+		assert.Contains(t, err.Error(), "unsupported meter style null")
+	})
 }
