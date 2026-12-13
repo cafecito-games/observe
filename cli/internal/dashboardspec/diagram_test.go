@@ -377,3 +377,130 @@ sections:
 		assert.Contains(t, err.Error(), "structural state diagram element")
 	})
 }
+
+func TestDiagramSequenceYAMLAndDocs(t *testing.T) {
+	if os.Getenv("GOWORK") == "off" {
+		t.Skip("requires workspace sdk/go/dashboard")
+	}
+
+	testdataDir := filepath.Join("..", "..", "..", "sdk", "go", "dashboard", "testdata")
+	for _, baseName := range []string{"valid_diagram_sequence_static", "valid_diagram_sequence_bound"} {
+		t.Run(baseName, func(t *testing.T) {
+			yamlPath := filepath.Join(testdataDir, baseName+".yaml")
+			goldenPath := filepath.Join(testdataDir, baseName+".golden.json")
+
+			board, err := ParseFile(yamlPath)
+			require.NoError(t, err)
+			assert.Empty(t, board.Lint())
+
+			compiled, err := CompileJSONIndent(board)
+			require.NoError(t, err)
+			golden, err := os.ReadFile(goldenPath)
+			require.NoError(t, err)
+			assert.Equal(t, string(golden), string(compiled))
+
+			projected, err := ProjectJSONToYAML(compiled)
+			require.NoError(t, err)
+			if baseName == "valid_diagram_sequence_bound" {
+				assert.Contains(t, string(projected), "%% observe-id: lookup")
+			}
+
+			reparsed, err := ParseYAML("projected.yaml", projected)
+			require.NoError(t, err)
+			assert.Equal(t, board, reparsed)
+		})
+	}
+
+	t.Run("rejects dangling observe-id alias target and actor menu", func(t *testing.T) {
+		const danglingObserveID = `version: 1
+dashboard: bad-seq-dangling
+title: Bad Sequence
+sections:
+  - id: overview
+    title: Overview
+    rows:
+      - height: medium
+        widgets:
+          - type: diagram
+            mermaid: |
+              sequenceDiagram
+                API->>DB: Fetch order
+                %% observe-id: dangling
+`
+		_, err := ParseYAML("dangling.yaml", []byte(danglingObserveID))
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "mermaid")
+
+		const aliasTarget = `version: 1
+dashboard: bad-seq-alias
+title: Bad Sequence Alias
+queries:
+  checkout_error_rate:
+    metric: checkout.error_rate
+sections:
+  - id: overview
+    title: Overview
+    rows:
+      - height: medium
+        widgets:
+          - type: diagram
+            mermaid: |
+              sequenceDiagram
+                participant API as Checkout
+                participant DB as Orders
+                API->>DB: Fetch order
+            bindings:
+              - target: Checkout
+                query: checkout_error_rate
+`
+		_, err = ParseYAML("alias.yaml", []byte(aliasTarget))
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "bindings[0].target")
+
+		const actorMenu = `version: 1
+dashboard: bad-seq-menu
+title: Bad Sequence Menu
+sections:
+  - id: overview
+    title: Overview
+    rows:
+      - height: medium
+        widgets:
+          - type: diagram
+            mermaid: |
+              sequenceDiagram
+                participant API
+                link API: Docs @ https://example.com
+`
+		_, err = ParseYAML("menu.yaml", []byte(actorMenu))
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "mermaid")
+	})
+
+	t.Run("docs/dashboards.md sequence examples parse and round-trip cleanly", func(t *testing.T) {
+		docBytes, err := os.ReadFile(filepath.Join("..", "..", "..", "docs", "dashboards.md"))
+		require.NoError(t, err)
+		docText := string(docBytes)
+
+		markers := [][2]string{
+			{"<!-- sequence-static-yaml:start -->", "<!-- sequence-static-yaml:end -->"},
+			{"<!-- sequence-bound-yaml:start -->", "<!-- sequence-bound-yaml:end -->"},
+		}
+		for _, pair := range markers {
+			startIndex := strings.Index(docText, pair[0])
+			require.NotEqual(t, -1, startIndex, "missing start marker %s", pair[0])
+			afterStart := docText[startIndex+len(pair[0]):]
+			endIndex := strings.Index(afterStart, pair[1])
+			require.NotEqual(t, -1, endIndex, "missing end marker %s", pair[1])
+
+			snippet := strings.TrimSpace(afterStart[:endIndex])
+			snippet = strings.TrimPrefix(snippet, "```yaml")
+			snippet = strings.TrimSuffix(strings.TrimSpace(snippet), "```")
+			snippet = strings.TrimSpace(snippet)
+
+			board, parseErr := ParseYAML("docs-sequence.yaml", []byte(snippet))
+			require.NoError(t, parseErr, "doc snippet %s must validate cleanly", pair[0])
+			assert.Empty(t, board.Lint(), "doc snippet %s must have zero lint warnings", pair[0])
+		}
+	})
+}

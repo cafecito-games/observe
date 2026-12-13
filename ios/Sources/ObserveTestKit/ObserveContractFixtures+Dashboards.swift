@@ -24,6 +24,8 @@ extension ObserveContractFixtures {
         "record_status_grid_v1",
         "record_unknown_fields",
         "record_unknown_widget",
+        "valid_diagram_sequence_bound.golden",
+        "valid_diagram_sequence_static.golden",
         "valid_diagram_state_bound.golden",
         "valid_diagram_state_static.golden",
     ]

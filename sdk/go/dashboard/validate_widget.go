@@ -18,6 +18,7 @@ import (
 var enabledDiagramSyntaxes = map[mermaid.Syntax]bool{
 	mermaid.SyntaxFlowchart:    true,
 	mermaid.SyntaxArchitecture: true,
+	mermaid.SyntaxSequence:     true,
 	mermaid.SyntaxState:        true,
 }
 

@@ -8,7 +8,12 @@ import ObserveKit
 /// and the diagram renderer dispatcher.
 public enum DashboardDiagramSyntaxSupport: Sendable {
     /// Mermaid syntax families currently enabled for diagram widgets.
-    public static let enabledSyntaxes: Set<DashboardMermaidSyntax> = [.flowchart, .architecture, .state]
+    public static let enabledSyntaxes: Set<DashboardMermaidSyntax> = [
+        .flowchart,
+        .architecture,
+        .sequence,
+        .state,
+    ]
 
     /// Reports whether `syntax` is enabled for rendering and validation.
     public static func isEnabled(_ syntax: DashboardMermaidSyntax) -> Bool {

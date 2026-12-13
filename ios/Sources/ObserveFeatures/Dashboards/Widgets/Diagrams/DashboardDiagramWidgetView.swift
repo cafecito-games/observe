@@ -52,6 +52,7 @@ public struct DashboardDiagramWidgetView: View {
                         renderer.makeDiagramBody(
                             document: document,
                             overlay: overlay,
+                            widthMode: context.widthMode,
                             isInteractive: isInteractive,
                             onSelectTarget: isInteractive ? handleTargetTap : nil
                         )

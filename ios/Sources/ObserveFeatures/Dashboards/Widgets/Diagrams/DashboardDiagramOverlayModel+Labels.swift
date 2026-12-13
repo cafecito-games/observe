@@ -15,8 +15,8 @@ extension DashboardDiagramOverlayModel {
         if let label = document.architecture.flatMap({ resolveArchitectureDisplayLabel(for: targetID, in: $0) }) {
             return label
         }
-        if let participant = document.sequence?.participants.first(where: { $0.id == targetID }) {
-            return participant.label.isEmpty ? participant.id : participant.label
+        if let label = document.sequence.flatMap({ resolveSequenceDisplayLabel(for: targetID, in: $0) }) {
+            return label
         }
         if let state = document.state, let label = resolveStateDisplayLabel(for: targetID, in: state) {
             return label

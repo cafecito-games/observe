@@ -1,0 +1,67 @@
+{
+  "version": 1,
+  "dashboard": "checkout-sequence-diagram",
+  "title": "Checkout request sequence",
+  "project": "checkout-api",
+  "range": "1h",
+  "variables": [
+    {
+      "name": "env",
+      "values": [
+        "prod",
+        "staging"
+      ],
+      "default": "prod"
+    }
+  ],
+  "queries": {
+    "checkout_error_rate": {
+      "metric": "checkout.error_rate",
+      "where": {
+        "env": "$env"
+      },
+      "agg": "avg"
+    },
+    "orders_lookup_p95": {
+      "metric": "orders.lookup.latency",
+      "where": {
+        "env": "$env"
+      },
+      "agg": "p95"
+    }
+  },
+  "sections": [
+    {
+      "id": "request-flow",
+      "title": "Request flow",
+      "rows": [
+        {
+          "height": "tall",
+          "widgets": [
+            {
+              "type": "diagram",
+              "title": "Checkout request sequence",
+              "mermaid": "sequenceDiagram\n  participant API as Checkout\n  database DB as Orders\n  %% observe-id: lookup\n  API->>+DB: Fetch order\n  alt order found\n    DB-->>-API: Result\n  else not found\n    Note over API,DB: Fallback to empty cart\n  end\n",
+              "bindings": [
+                {
+                  "target": "API",
+                  "query": "checkout_error_rate",
+                  "unit": "%",
+                  "warn_above": 1,
+                  "critical_above": 5
+                },
+                {
+                  "target": "lookup",
+                  "query": "orders_lookup_p95",
+                  "unit": "ms",
+                  "warn_above": 200,
+                  "critical_above": 500
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

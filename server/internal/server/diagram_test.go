@@ -270,3 +270,87 @@ func TestDiagramArchitecturePublication(t *testing.T) {
 	assert.Equal(t, dashboard.WidgetType("diagram"), record.Document.Sections[0].Rows[0].Widgets[0].Type)
 	assert.Contains(t, rec.Body.String(), `"target":"api:R--L:db"`)
 }
+
+func TestSequenceDiagramPublication(t *testing.T) {
+	if os.Getenv("GOWORK") == "off" {
+		t.Skip("requires workspace sdk/go/dashboard")
+	}
+
+	cfg := newTestConfig(t)
+	cfg.Server.AdminToken = "dash-admin-token"
+	srv, _ := startTestServer(t, cfg)
+	handler := srv.queryHandler()
+
+	const path = "/v1/dashboards/checkout-sequence"
+	const validDocument = `{
+		"version": 1,
+		"dashboard": "checkout-sequence",
+		"title": "Checkout request sequence",
+		"project": "checkout-api",
+		"queries": {
+			"checkout_error_rate": {"metric": "checkout.error_rate", "agg": "avg"},
+			"orders_lookup_p95": {"metric": "orders.lookup.latency", "agg": "p95"}
+		},
+		"sections": [{
+			"id": "request-flow",
+			"title": "Request flow",
+			"rows": [{
+				"height": "tall",
+				"widgets": [{
+					"type": "diagram",
+					"title": "Checkout request sequence",
+					"mermaid": "sequenceDiagram\n  participant API as Checkout\n  participant DB as Orders\n  %% observe-id: lookup\n  API->>DB: Fetch order\n  DB-->>API: Result\n",
+					"bindings": [
+						{"target": "API", "query": "checkout_error_rate", "unit": "%", "warn_above": 1, "critical_above": 5},
+						{"target": "lookup", "query": "orders_lookup_p95", "unit": "ms", "warn_above": 200, "critical_above": 500}
+					]
+				}]
+			}]
+		}]
+	}`
+
+	put := func(suffix string, revision *int64, doc string) (int, string) {
+		t.Helper()
+		rec := doDashboardHTTP(t, handler, http.MethodPut, path+suffix, cfg.Server.AdminToken, "", makeDashboardEnvelope(t, revision, doc))
+		return rec.Code, rec.Body.String()
+	}
+
+	for _, suffix := range []string{"?dry_run=true", ""} {
+		code, body := put(suffix, nil, validDocument)
+		require.Equal(t, http.StatusOK, code, body)
+	}
+
+	// Failed validation (422) for dangling observe-id must preserve prior revision 1.
+	const danglingAnnotationDoc = `{
+		"version": 1,
+		"dashboard": "checkout-sequence",
+		"title": "Checkout request sequence",
+		"project": "checkout-api",
+		"queries": {
+			"orders_lookup_p95": {"metric": "orders.lookup.latency", "agg": "p95"}
+		},
+		"sections": [{
+			"id": "request-flow",
+			"title": "Request flow",
+			"rows": [{
+				"height": "tall",
+				"widgets": [{
+					"type": "diagram",
+					"title": "Checkout request sequence",
+					"mermaid": "sequenceDiagram\n  API->>DB: Fetch order\n  %% observe-id: dangling\n",
+					"bindings": [{"target": "dangling", "query": "orders_lookup_p95"}]
+				}]
+			}]
+		}]
+	}`
+	code, body := put("", new(int64(1)), danglingAnnotationDoc)
+	require.Equal(t, http.StatusUnprocessableEntity, code, body)
+	assert.Contains(t, body, "mermaid")
+
+	rec := doDashboardHTTP(t, handler, http.MethodGet, path, cfg.Server.QueryToken, "", nil)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	var record dashboardRecord
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &record))
+	assert.Equal(t, int64(1), record.Revision)
+	assert.Equal(t, dashboard.WidgetType("diagram"), record.Document.Sections[0].Rows[0].Widgets[0].Type)
+}
