@@ -317,7 +317,10 @@ type queryTraceFacetsOutput struct {
 }
 
 type getTraceInput struct {
-	TraceID string `path:"trace_id" minLength:"1" doc:"Hexadecimal trace identifier."`
+	TraceID  string                   `path:"trace_id" minLength:"1" doc:"Hexadecimal trace identifier."`
+	From     rawQueryParam[time.Time] `query:"from" format:"date-time" doc:"Optional inclusive start timestamp (RFC 3339 with optional nanoseconds, or Unix epoch seconds) to scope partition scanning. Omitted scans from the oldest retained partition."`
+	To       rawQueryParam[time.Time] `query:"to" format:"date-time" doc:"Optional inclusive end timestamp (RFC 3339 with optional nanoseconds, or Unix epoch seconds) to scope partition scanning. Omitted scans through the newest retained partition."`
+	LogLimit rawQueryParam[int]       `query:"log_limit" minimum:"0" maximum:"5000" doc:"Maximum correlated log records to return (omitted defaults to 500, capped at 5000; 0 omits correlated log queries)."`
 }
 
 type getTraceOutput struct {
@@ -611,7 +614,7 @@ func (s *Server) registerQueryHumaOperations(api huma.API) {
 		Method:             http.MethodGet,
 		Path:               "/v1/traces/{trace_id}",
 		Summary:            "Get correlated trace bundle",
-		Description:        "Correlates all transactions, persisted structured logs, and error events sharing trace_id across retained UTC daily partitions, ordered chronologically (ascending timestamp). Returned logs carry their partition-local SQLite id, so cross-day log identity is (utc_partition_day, id). Returns 404 when no retained partition holds any transaction, log, or event for trace_id.",
+		Description:        "Correlates transactions, persisted structured logs, and error events sharing trace_id across retained UTC daily partitions, ordered chronologically (ascending timestamp). Optional from/to query parameters scope partition scanning to overlapping UTC days; optional log_limit bounds correlated logs (default 500, max 5000, 0 omits logs) and sets logs_truncated when truncated. Returned logs carry their partition-local SQLite id, so cross-day log identity is (utc_partition_day, id). Returns 404 when no scanned partition holds any transaction, log, or event for trace_id.",
 		Tags:               []string{"Traces"},
 		SkipValidateParams: true,
 		Middlewares:        queryAuth,
@@ -1297,8 +1300,35 @@ func (s *Server) humaGetTrace(ctx context.Context, input *getTraceInput) (*getTr
 		return nil, huma.Error400BadRequest("trace_id is required")
 	}
 
-	bundle, err := s.store.GetTrace(ctx, traceID)
+	fromTime, toTime, err := parseQueryWindow(input.From.Raw, input.To.Raw)
 	if err != nil {
+		return nil, huma.Error400BadRequest(err.Error())
+	}
+	if !fromTime.IsZero() && !toTime.IsZero() && toTime.Before(fromTime) {
+		return nil, huma.Error400BadRequest(fmt.Sprintf(
+			"invalid query window: 'from' (%s) must not be after 'to' (%s)",
+			fromTime.Format(time.RFC3339Nano),
+			toTime.Format(time.RFC3339Nano),
+		))
+	}
+
+	rawLogLimit := strings.TrimSpace(input.LogLimit.Raw)
+	logLimit, logLimitErr := parseOptionalNonNegativeInt(rawLogLimit, "log_limit")
+	if logLimitErr != nil {
+		return nil, huma.Error400BadRequest(logLimitErr.Error())
+	}
+
+	bundle, err := s.store.GetTraceWithOptions(ctx, model.TraceQuery{
+		TraceID:     traceID,
+		From:        fromTime,
+		To:          toTime,
+		LogLimit:    logLimit,
+		LogLimitSet: rawLogLimit != "",
+	})
+	if err != nil {
+		if errors.Is(err, storage.ErrInvalidQuery) {
+			return nil, huma.Error400BadRequest(err.Error())
+		}
 		if errors.Is(err, storage.ErrNotFound) {
 			return nil, huma.Error404NotFound("trace not found")
 		}

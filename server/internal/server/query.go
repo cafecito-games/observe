@@ -48,13 +48,14 @@ func (s *Server) queryHandler() http.Handler {
 	handleQuery("GET /metrics", http.HandlerFunc(s.handleSelfMetrics))
 
 	unmatchedHandler := s.queryOrDeviceAuthMiddleware(model.DeviceGrantQuery, mux)
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if _, pattern := mux.Handler(r); pattern != "" {
 			mux.ServeHTTP(w, r)
 			return
 		}
 		unmatchedHandler.ServeHTTP(w, r)
 	})
+	return gzipResponseMiddleware(handler)
 }
 
 type authOutcome struct {

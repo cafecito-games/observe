@@ -381,3 +381,47 @@ func TestGetTraceNotFoundReturnsTypedError(t *testing.T) {
 	assert.NotErrorIs(t, serverErr, ErrNotFound)
 	assert.False(t, IsNotFound(serverErr))
 }
+
+func TestGetTraceWithOptions(t *testing.T) {
+	t.Parallel()
+
+	fromTime := time.Date(2026, 12, 8, 0, 0, 0, 0, time.UTC)
+	toTime := time.Date(2026, 12, 9, 23, 59, 59, 0, time.UTC)
+
+	var gotQuery string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotQuery = r.URL.RawQuery
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"trace_id":"abc123","transactions":[],"logs":[],"events":[],"logs_truncated":true}`))
+	}))
+	t.Cleanup(srv.Close)
+
+	c := New(srv.URL, "test-token", WithHTTPClient(srv.Client()))
+
+	zeroLimit := 0
+	bundle, err := c.GetTraceWithOptions(context.Background(), "abc123", GetTraceOptions{
+		From:     fromTime,
+		To:       toTime,
+		LogLimit: &zeroLimit,
+	})
+	require.NoError(t, err)
+	assert.Equal(t, "abc123", bundle.TraceID)
+	assert.True(t, bundle.LogsTruncated)
+	assert.Contains(t, gotQuery, "from=")
+	assert.Contains(t, gotQuery, "to=")
+	assert.Contains(t, gotQuery, "log_limit=0")
+
+	// Client-side validation: inverted window.
+	_, err = c.GetTraceWithOptions(context.Background(), "abc123", GetTraceOptions{
+		From: toTime,
+		To:   fromTime,
+	})
+	require.Error(t, err)
+
+	// Client-side validation: negative log_limit.
+	negLimit := -1
+	_, err = c.GetTraceWithOptions(context.Background(), "abc123", GetTraceOptions{
+		LogLimit: &negLimit,
+	})
+	require.Error(t, err)
+}
