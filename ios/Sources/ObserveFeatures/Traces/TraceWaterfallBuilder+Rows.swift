@@ -150,26 +150,6 @@ extension TraceWaterfallBuilder {
         return result
     }
 
-    internal static func indexEvents(_ events: [EventRecord]) -> EventIndex {
-        let issueEvents = events.filter { trimmedNonEmpty($0.groupID) != nil }
-        var bySpanID: [String: [EventRecord]] = [:]
-        var traceLevelEvents: [EventRecord] = []
-
-        for event in issueEvents {
-            if let spanID = extractEventSpanID(from: event) {
-                bySpanID[spanID, default: []].append(event)
-            } else {
-                traceLevelEvents.append(event)
-            }
-        }
-
-        return EventIndex(
-            bySpanID: bySpanID,
-            traceLevelEvents: traceLevelEvents,
-            allIssueEvents: issueEvents
-        )
-    }
-
     internal static func resolveTitle(for bundle: TraceBundle) -> String {
         let sortedTransactions = bundle.transactions.sorted { lhs, rhs in
             let lhsIsRoot = sanitizedParentID(lhs.parentSpanID, selfSpanID: lhs.spanID) == nil
@@ -287,85 +267,6 @@ extension TraceWaterfallBuilder {
                 return nil
             }
             return TraceSpanAttribute(key: key, value: value.displayString)
-        }
-    }
-
-    private static func resolveRelatedIssue(
-        for node: RawSpanNode,
-        eventsIndex: EventIndex
-    ) -> TraceRelatedIssue? {
-        if let directEvents = eventsIndex.bySpanID[node.spanID] {
-            if let preferred = preferredEvent(from: directEvents, matchingService: node.span.service) {
-                return TraceRelatedIssue(
-                    groupID: preferred.groupID,
-                    eventID: preferred.eventID,
-                    title: preferred.title,
-                    isDirectSpanMatch: true
-                )
-            }
-        }
-
-        if let traceEvent = preferredEvent(from: eventsIndex.traceLevelEvents, matchingService: node.span.service) {
-            return TraceRelatedIssue(
-                groupID: traceEvent.groupID,
-                eventID: traceEvent.eventID,
-                title: traceEvent.title,
-                isDirectSpanMatch: false
-            )
-        }
-
-        if node.span.isError || node.isTransactionRoot {
-            if let fallback = preferredEvent(from: eventsIndex.allIssueEvents, matchingService: node.span.service) {
-                return TraceRelatedIssue(
-                    groupID: fallback.groupID,
-                    eventID: fallback.eventID,
-                    title: fallback.title,
-                    isDirectSpanMatch: false
-                )
-            }
-        }
-
-        return nil
-    }
-
-    private static func preferredEvent(
-        from events: [EventRecord],
-        matchingService service: String?
-    ) -> EventRecord? {
-        guard !events.isEmpty else {
-            return nil
-        }
-        let sorted = events.sorted { lhs, rhs in
-            let lhsServiceMatch = service != nil && lhs.service == service
-            let rhsServiceMatch = service != nil && rhs.service == service
-            if lhsServiceMatch != rhsServiceMatch {
-                return lhsServiceMatch && !rhsServiceMatch
-            }
-            let lhsSeverity = eventSeverityRank(lhs.level)
-            let rhsSeverity = eventSeverityRank(rhs.level)
-            if lhsSeverity != rhsSeverity {
-                return lhsSeverity > rhsSeverity
-            }
-            if lhs.timestamp != rhs.timestamp {
-                return lhs.timestamp > rhs.timestamp
-            }
-            return lhs.eventID < rhs.eventID
-        }
-        return sorted.first
-    }
-
-    private static func eventSeverityRank(_ level: EventLevel) -> Int {
-        switch level {
-        case .fatal:
-            return 5
-        case .error:
-            return 4
-        case .warning:
-            return 3
-        case .info:
-            return 2
-        case .debug:
-            return 1
         }
     }
 

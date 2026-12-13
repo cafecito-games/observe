@@ -262,6 +262,7 @@ public struct TraceWaterfall: Sendable, Hashable {
     public let totalEventCount: Int
     public let correlatedEvents: [TraceCorrelatedEvent]
     public let defaultSelectedSpanID: String?
+    private let rowIndexBySpanID: [String: Int]
 
     /// Whether this trace contains at least one span row to display.
     public var hasSpans: Bool {
@@ -318,10 +319,50 @@ public struct TraceWaterfall: Sendable, Hashable {
         self.totalEventCount = totalEventCount
         self.correlatedEvents = correlatedEvents
         self.defaultSelectedSpanID = defaultSelectedSpanID
+
+        var indexBySpanID: [String: Int] = [:]
+        indexBySpanID.reserveCapacity(rows.count)
+        for (index, row) in rows.enumerated() where indexBySpanID[row.spanID] == nil {
+            indexBySpanID[row.spanID] = index
+        }
+        self.rowIndexBySpanID = indexBySpanID
     }
 
-    /// Looks up a row by its `spanID`.
+    /// Looks up a row by its `spanID` in O(1) time, preserving first-match semantics.
     public func row(for spanID: String) -> TraceWaterfallRow? {
-        rows.first(where: { $0.spanID == spanID })
+        guard let index = rowIndexBySpanID[spanID], rows.indices.contains(index) else {
+            return nil
+        }
+        return rows[index]
+    }
+
+    public static func == (lhs: TraceWaterfall, rhs: TraceWaterfall) -> Bool {
+        lhs.traceID == rhs.traceID
+            && lhs.title == rhs.title
+            && lhs.startTimestamp == rhs.startTimestamp
+            && lhs.endTimestamp == rhs.endTimestamp
+            && lhs.totalDurationMilliseconds == rhs.totalDurationMilliseconds
+            && lhs.rows == rhs.rows
+            && lhs.serviceLegend == rhs.serviceLegend
+            && lhs.errorSpanCount == rhs.errorSpanCount
+            && lhs.totalLogCount == rhs.totalLogCount
+            && lhs.totalEventCount == rhs.totalEventCount
+            && lhs.correlatedEvents == rhs.correlatedEvents
+            && lhs.defaultSelectedSpanID == rhs.defaultSelectedSpanID
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(traceID)
+        hasher.combine(title)
+        hasher.combine(startTimestamp)
+        hasher.combine(endTimestamp)
+        hasher.combine(totalDurationMilliseconds)
+        hasher.combine(rows)
+        hasher.combine(serviceLegend)
+        hasher.combine(errorSpanCount)
+        hasher.combine(totalLogCount)
+        hasher.combine(totalEventCount)
+        hasher.combine(correlatedEvents)
+        hasher.combine(defaultSelectedSpanID)
     }
 }

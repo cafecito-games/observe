@@ -99,12 +99,6 @@ public enum TraceWaterfallBuilder: Sendable {
         let paletteByService: [String: Int]
     }
 
-    internal struct EventIndex {
-        let bySpanID: [String: [EventRecord]]
-        let traceLevelEvents: [EventRecord]
-        let allIssueEvents: [EventRecord]
-    }
-
     internal struct RowBuildContext {
         let nodesByID: [String: RawSpanNode]
         let childrenByParentID: [String: [String]]
