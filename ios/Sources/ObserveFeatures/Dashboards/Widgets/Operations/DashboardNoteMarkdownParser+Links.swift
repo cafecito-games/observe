@@ -3,6 +3,11 @@
 
 import Foundation
 
+internal struct NoteReferenceScanResult: Sendable {
+    let referenceLinks: [String: NoteReferenceLinkTarget]
+    let definitionLineIndices: Set<Int>
+}
+
 private struct NoteParsedLink: Sendable {
     let rawLabel: String
     let destination: String
@@ -10,6 +15,101 @@ private struct NoteParsedLink: Sendable {
 }
 
 extension DashboardNoteMarkdownParser {
+    internal static func scanReferenceDefinitions(in lines: [String]) -> NoteReferenceScanResult {
+        var referenceLinks: [String: NoteReferenceLinkTarget] = [:]
+        var definitionLineIndices: Set<Int> = []
+        var activeFence: NoteCodeFenceOpening?
+        var activeSuppressedTag: String?
+
+        for (index, line) in lines.enumerated() {
+            if let fence = activeFence {
+                if isCodeFenceClosing(line, opening: fence) { activeFence = nil }
+                continue
+            }
+            if let suppressedTag = activeSuppressedTag {
+                if let closingEnd = endOfClosingMarker(for: suppressedTag, in: line) {
+                    activeSuppressedTag = nil
+                    let remainder = stripDangerousContainerTags(
+                        from: String(line[closingEnd...]),
+                        enteringSuppressedTag: &activeSuppressedTag
+                    )
+                    recordReferenceDefinition(
+                        from: remainder,
+                        lineIndex: index,
+                        referenceLinks: &referenceLinks,
+                        definitionLineIndices: &definitionLineIndices
+                    )
+                }
+                continue
+            }
+            if let opening = parseCodeFenceOpening(from: line) {
+                activeFence = opening
+                continue
+            }
+            let stripped = stripDangerousContainerTags(from: line, enteringSuppressedTag: &activeSuppressedTag)
+            recordReferenceDefinition(
+                from: stripped,
+                lineIndex: index,
+                referenceLinks: &referenceLinks,
+                definitionLineIndices: &definitionLineIndices
+            )
+        }
+        return NoteReferenceScanResult(
+            referenceLinks: referenceLinks,
+            definitionLineIndices: definitionLineIndices
+        )
+    }
+
+    private static func recordReferenceDefinition(
+        from candidate: String,
+        lineIndex: Int,
+        referenceLinks: inout [String: NoteReferenceLinkTarget],
+        definitionLineIndices: inout Set<Int>
+    ) {
+        guard !candidate.trimmingCharacters(in: .whitespaces).isEmpty,
+            let definition = parseReferenceDefinition(from: candidate)
+        else {
+            return
+        }
+        definitionLineIndices.insert(lineIndex)
+        if referenceLinks[definition.key] == nil {
+            referenceLinks[definition.key] = definition.target
+        }
+    }
+
+    internal static func parseReferenceDefinition(
+        from line: String
+    ) -> (key: String, target: NoteReferenceLinkTarget)? {
+        guard leadingIndent(of: line) <= 3 else {
+            return nil
+        }
+        let trimmed = line.trimmingCharacters(in: .whitespaces)
+        guard trimmed.hasPrefix("["),
+            let closingBracket = trimmed.firstIndex(of: "]")
+        else {
+            return nil
+        }
+        let afterBracket = trimmed.index(after: closingBracket)
+        guard afterBracket < trimmed.endIndex, trimmed[afterBracket] == ":" else {
+            return nil
+        }
+        let rawLabel = String(trimmed[trimmed.index(after: trimmed.startIndex)..<closingBracket])
+        let key = normalizedReferenceLabel(rawLabel)
+        guard !key.isEmpty, !rawLabel.contains("[") else {
+            return nil
+        }
+        let rawTarget = String(trimmed[trimmed.index(after: afterBracket)...])
+            .trimmingCharacters(in: .whitespaces)
+        guard !rawTarget.isEmpty else {
+            return nil
+        }
+        let destination = extractLinkDestination(from: rawTarget)
+        if let safeURL = DashboardNoteURLValidator.validatedExternalURL(from: destination) {
+            return (key, .safe(safeURL))
+        }
+        return (key, .unsafe)
+    }
+
     internal static func skipEmbeddedImage(
         in text: String,
         at index: String.Index,
@@ -262,22 +362,33 @@ extension DashboardNoteMarkdownParser {
         return nil
     }
 
-    private static func stripInlineMarkupToPlainText(
+    internal static func stripInlineMarkupToPlainText(
         _ raw: String,
         referenceLinks: [String: NoteReferenceLinkTarget]
     ) -> String {
-        let strippedHTML = stripHTMLTags(from: raw)
         var result = ""
-        var index = strippedHTML.startIndex
-        while index < strippedHTML.endIndex {
-            if strippedHTML[index] == "!" {
-                if let step = skipEmbeddedImage(in: strippedHTML, at: index, referenceLinks: referenceLinks) {
+        var index = raw.startIndex
+        while index < raw.endIndex {
+            let character = raw[index]
+            if character == "!" {
+                if let step = skipEmbeddedImage(in: raw, at: index, referenceLinks: referenceLinks) {
                     index = step.nextIndex
                     continue
                 }
             }
-            result.append(strippedHTML[index])
-            index = strippedHTML.index(after: index)
+            if character == "<" {
+                if let step = parseAutolinkOrSkipHTML(in: raw, at: index) {
+                    if let plain = step.plainAppend {
+                        result.append(plain)
+                    } else if let inline = step.emittedInline {
+                        result.append(inline.plainText)
+                    }
+                    index = step.nextIndex
+                    continue
+                }
+            }
+            result.append(character)
+            index = raw.index(after: index)
         }
         return result.trimmingCharacters(in: .whitespacesAndNewlines)
     }

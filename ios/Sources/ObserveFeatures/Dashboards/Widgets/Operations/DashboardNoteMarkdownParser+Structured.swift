@@ -21,75 +21,8 @@ internal struct NoteOrderedMarker: Sendable {
     let content: String
 }
 
-internal struct NoteReferenceScanResult: Sendable {
-    let referenceLinks: [String: NoteReferenceLinkTarget]
-    let definitionLineIndices: Set<Int>
-}
-
 extension DashboardNoteMarkdownParser {
     internal static let maxNestingDepth = 6
-
-    internal static func scanReferenceDefinitions(in lines: [String]) -> NoteReferenceScanResult {
-        var referenceLinks: [String: NoteReferenceLinkTarget] = [:]
-        var definitionLineIndices: Set<Int> = []
-        var activeFence: NoteCodeFenceOpening?
-
-        for (index, line) in lines.enumerated() {
-            if let fence = activeFence {
-                if isCodeFenceClosing(line, opening: fence) {
-                    activeFence = nil
-                }
-                continue
-            }
-            if let opening = parseCodeFenceOpening(from: line) {
-                activeFence = opening
-                continue
-            }
-            if let definition = parseReferenceDefinition(from: line) {
-                definitionLineIndices.insert(index)
-                if referenceLinks[definition.key] == nil {
-                    referenceLinks[definition.key] = definition.target
-                }
-            }
-        }
-        return NoteReferenceScanResult(
-            referenceLinks: referenceLinks,
-            definitionLineIndices: definitionLineIndices
-        )
-    }
-
-    internal static func parseReferenceDefinition(
-        from line: String
-    ) -> (key: String, target: NoteReferenceLinkTarget)? {
-        guard leadingIndent(of: line) <= 3 else {
-            return nil
-        }
-        let trimmed = line.trimmingCharacters(in: .whitespaces)
-        guard trimmed.hasPrefix("["),
-            let closingBracket = trimmed.firstIndex(of: "]")
-        else {
-            return nil
-        }
-        let afterBracket = trimmed.index(after: closingBracket)
-        guard afterBracket < trimmed.endIndex, trimmed[afterBracket] == ":" else {
-            return nil
-        }
-        let rawLabel = String(trimmed[trimmed.index(after: trimmed.startIndex)..<closingBracket])
-        let key = normalizedReferenceLabel(rawLabel)
-        guard !key.isEmpty, !rawLabel.contains("[") else {
-            return nil
-        }
-        let rawTarget = String(trimmed[trimmed.index(after: afterBracket)...])
-            .trimmingCharacters(in: .whitespaces)
-        guard !rawTarget.isEmpty else {
-            return nil
-        }
-        let destination = extractLinkDestination(from: rawTarget)
-        if let safeURL = DashboardNoteURLValidator.validatedExternalURL(from: destination) {
-            return (key, .safe(safeURL))
-        }
-        return (key, .unsafe)
-    }
 
     internal static func parseCodeFenceOpening(from line: String) -> NoteCodeFenceOpening? {
         let trimmed = line.trimmingCharacters(in: .whitespaces)

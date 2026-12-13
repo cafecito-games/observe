@@ -138,9 +138,7 @@ extension DashboardNoteMarkdownParser {
         guard dangerousBlockTags.contains(tagName) else {
             return nil
         }
-        let isSelfClosing =
-            tagName == "embed"
-            || line[start..<tagEnd].trimmingCharacters(in: .whitespaces).hasSuffix("/>")
+        let isSelfClosing = line[start..<tagEnd].trimmingCharacters(in: .whitespaces).hasSuffix("/>")
         return NoteDangerousTagMatch(name: tagName, afterTag: tagEnd, isSelfClosing: isSelfClosing)
     }
 

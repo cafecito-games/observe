@@ -165,7 +165,7 @@ struct DashboardNoteSecurityAndBoundsTests {
             <style>body { display: none; }</style>
             <iframe src="https://evil.example/frame"></iframe>
             <object data="https://evil.example/obj"></object>
-            <embed src="https://evil.example/emb">
+            <embed src="https://evil.example/emb" />
             <svg onload="alert(1)"/>
             <!-- multi-line
             hidden comment -->
@@ -257,5 +257,77 @@ struct DashboardNoteSecurityAndBoundsTests {
         let unclosedDoc = DashboardNoteMarkdownParser.parse("~~~sql\nSELECT * FROM metrics\nWHERE latency > 100")
         #expect(!unclosedDoc.isEmpty && unclosedDoc.sanitizedMarkdown.hasSuffix("\n```"))
         #expect(DashboardNoteTextualParser.inspect(malformedDoc.sanitizedMarkdown).hasTableIntent)
+    }
+
+    @Test("Suppressed comments and dangerous containers never supply or override reference links")
+    func suppressedRegionsNeverRegisterReferenceLinks() {
+        let markdown = """
+            <!--
+            [docs]: https://evil.example/from-comment
+            [comment-only]: https://evil.example/comment-only
+            -->
+            <!-- [inline-comment]: https://evil.example/inline-comment -->
+            <script>
+            [docs]: https://evil.example/from-script
+            [script-only]: https://evil.example/script-only
+            </script>
+            <style>[style-only]: https://evil.example/style-only</style>
+            <embed>
+            [embed-only]: https://evil.example/embed-only
+            </embed>
+
+            See [legit][docs], [a][comment-only], [b][inline-comment],
+            [c][script-only], [d][style-only], [e][embed-only].
+
+            [docs]: https://docs.example.com/runbook
+            """
+
+        let document = DashboardNoteMarkdownParser.parse(markdown)
+        #expect(document.validatedLinks.map(\.absoluteString) == ["https://docs.example.com/runbook"])
+
+        let inspection = DashboardNoteTextualParser.inspect(document.sanitizedMarkdown)
+        #expect(inspection.links.map(\.absoluteString) == ["https://docs.example.com/runbook"])
+    }
+
+    @Test("Paired embed containers strip their body and yield empty state")
+    func pairedEmbedContainersStripBodyToEmptyState() {
+        for input in [
+            "<embed>hidden content</embed>",
+            "<embed src=\"https://evil.example/a\">\nhidden line\n</embed>",
+        ] {
+            let document = DashboardNoteMarkdownParser.parse(input)
+            #expect(document.isEmpty)
+            #expect(document.accessibilitySummary == "Empty note")
+            #expect(!document.sanitizedMarkdown.contains("hidden"))
+        }
+    }
+
+    @Test("Images nested inside strikethrough, strong, and emphasis spans are stripped cleanly")
+    func stripsImagesNestedInsideFormattedInlineSpans() {
+        let suppressedOnlyInputs = [
+            "~~![pixel](https://evil.example/pixel.png)~~",
+            "**![pixel](https://evil.example/pixel.png)**",
+            "***![pixel](https://evil.example/pixel.png)***",
+            "*![pixel](https://evil.example/pixel.png)*",
+            "_![pixel](https://evil.example/a_b_pixel.png)_",
+            "__![pixel](https://evil.example/a_b_pixel.png)__",
+            "~~![ref-pixel][img]~~\n\n[img]: https://evil.example/ref.png",
+            "**![ref-pixel][img]**\n\n[img]: https://evil.example/ref.png",
+            "*![ref-pixel][img]*\n\n[img]: https://evil.example/ref.png",
+        ]
+        for input in suppressedOnlyInputs {
+            let document = DashboardNoteMarkdownParser.parse(input)
+            #expect(document.isEmpty, "Expected empty note for: \(input)")
+            #expect(document.accessibilitySummary == "Empty note")
+            #expect(!document.sanitizedMarkdown.contains("evil.example"))
+        }
+
+        let mixed =
+            "~~Old ![pixel](https://evil.example/p.png) note~~ and **Keep ![pixel](https://evil.example/p.png) safe**"
+        let mixedDoc = DashboardNoteMarkdownParser.parse(mixed)
+        #expect(!mixedDoc.isEmpty)
+        #expect(!mixedDoc.sanitizedMarkdown.contains("evil.example"))
+        #expect(!mixedDoc.accessibilitySummary.contains("evil.example"))
+        #expect(mixedDoc.accessibilitySummary.contains("Old") && mixedDoc.accessibilitySummary.contains("safe"))
     }
 }

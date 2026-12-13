@@ -14,6 +14,12 @@ internal struct NoteInlineStepResult {
     let nextIndex: String.Index
 }
 
+private struct NoteDelimitedSpanSpec {
+    let delimiter: String
+    let requireWordBoundary: Bool
+    let referenceLinks: [String: NoteReferenceLinkTarget]
+}
+
 extension DashboardNoteMarkdownParser {
     internal static func parseInlines(
         _ text: String,
@@ -79,9 +85,9 @@ extension DashboardNoteMarkdownParser {
         case "[":
             return parseSafeLink(in: text, at: index, referenceLinks: referenceLinks)
         case "*", "_":
-            return parseEmphasisStep(in: text, at: index)
+            return parseEmphasisStep(in: text, at: index, referenceLinks: referenceLinks)
         case "~":
-            return parseStrikethroughStep(in: text, at: index)
+            return parseStrikethroughStep(in: text, at: index, referenceLinks: referenceLinks)
         default:
             return nil
         }
@@ -151,8 +157,12 @@ extension DashboardNoteMarkdownParser {
         return nil
     }
 
-    private static func parseEmphasisStep(in text: String, at index: String.Index) -> NoteInlineStepResult? {
-        guard let formatted = parseEmphasisSpan(in: text, from: index) else {
+    private static func parseEmphasisStep(
+        in text: String,
+        at index: String.Index,
+        referenceLinks: [String: NoteReferenceLinkTarget]
+    ) -> NoteInlineStepResult? {
+        guard let formatted = parseEmphasisSpan(in: text, from: index, referenceLinks: referenceLinks) else {
             return nil
         }
         return NoteInlineStepResult(
@@ -162,14 +172,23 @@ extension DashboardNoteMarkdownParser {
         )
     }
 
-    private static func parseStrikethroughStep(in text: String, at index: String.Index) -> NoteInlineStepResult? {
+    private static func parseStrikethroughStep(
+        in text: String,
+        at index: String.Index,
+        referenceLinks: [String: NoteReferenceLinkTarget]
+    ) -> NoteInlineStepResult? {
+        let spec = NoteDelimitedSpanSpec(
+            delimiter: "~~",
+            requireWordBoundary: false,
+            referenceLinks: referenceLinks
+        )
         guard text[index...].hasPrefix("~~"),
-            let span = extractDelimitedSpan(in: text, from: index, delimiter: "~~")
+            let span = extractDelimitedSpan(in: text, from: index, spec: spec)
         else {
             return nil
         }
         return NoteInlineStepResult(
-            emittedInline: .strikethrough(span.content),
+            emittedInline: span.content.map { .strikethrough($0) },
             plainAppend: nil,
             nextIndex: span.nextIndex
         )
@@ -177,23 +196,49 @@ extension DashboardNoteMarkdownParser {
 
     private static func parseEmphasisSpan(
         in text: String,
-        from start: String.Index
-    ) -> (inline: DashboardNoteInline, nextIndex: String.Index)? {
+        from start: String.Index,
+        referenceLinks: [String: NoteReferenceLinkTarget]
+    ) -> (inline: DashboardNoteInline?, nextIndex: String.Index)? {
         let slice = text[start...]
         if slice.hasPrefix("***") {
-            return matchEmphasis(in: text, from: start, delimiter: "***") { .strongEmphasis($0) }
+            let spec = NoteDelimitedSpanSpec(
+                delimiter: "***",
+                requireWordBoundary: false,
+                referenceLinks: referenceLinks
+            )
+            return matchEmphasis(in: text, from: start, spec: spec) { .strongEmphasis($0) }
         }
         if slice.hasPrefix("**") {
-            return matchEmphasis(in: text, from: start, delimiter: "**") { .strong($0) }
+            let spec = NoteDelimitedSpanSpec(
+                delimiter: "**",
+                requireWordBoundary: false,
+                referenceLinks: referenceLinks
+            )
+            return matchEmphasis(in: text, from: start, spec: spec) { .strong($0) }
         }
         if slice.hasPrefix("__") {
-            return matchBoundaryEmphasis(in: text, from: start, delimiter: "__") { .strong($0) }
+            let spec = NoteDelimitedSpanSpec(
+                delimiter: "__",
+                requireWordBoundary: true,
+                referenceLinks: referenceLinks
+            )
+            return matchEmphasis(in: text, from: start, spec: spec) { .strong($0) }
         }
         if slice.hasPrefix("*") {
-            return matchEmphasis(in: text, from: start, delimiter: "*") { .emphasis($0) }
+            let spec = NoteDelimitedSpanSpec(
+                delimiter: "*",
+                requireWordBoundary: false,
+                referenceLinks: referenceLinks
+            )
+            return matchEmphasis(in: text, from: start, spec: spec) { .emphasis($0) }
         }
         if slice.hasPrefix("_") {
-            return matchBoundaryEmphasis(in: text, from: start, delimiter: "_") { .emphasis($0) }
+            let spec = NoteDelimitedSpanSpec(
+                delimiter: "_",
+                requireWordBoundary: true,
+                referenceLinks: referenceLinks
+            )
+            return matchEmphasis(in: text, from: start, spec: spec) { .emphasis($0) }
         }
         return nil
     }
@@ -201,54 +246,65 @@ extension DashboardNoteMarkdownParser {
     private static func matchEmphasis(
         in text: String,
         from start: String.Index,
-        delimiter: String,
+        spec: NoteDelimitedSpanSpec,
         wrap: (String) -> DashboardNoteInline
-    ) -> (inline: DashboardNoteInline, nextIndex: String.Index)? {
-        guard let span = extractDelimitedSpan(in: text, from: start, delimiter: delimiter) else {
+    ) -> (inline: DashboardNoteInline?, nextIndex: String.Index)? {
+        if spec.requireWordBoundary && !isWordBoundaryBefore(start, in: text) {
             return nil
         }
-        return (wrap(span.content), span.nextIndex)
-    }
-
-    private static func matchBoundaryEmphasis(
-        in text: String,
-        from start: String.Index,
-        delimiter: String,
-        wrap: (String) -> DashboardNoteInline
-    ) -> (inline: DashboardNoteInline, nextIndex: String.Index)? {
-        guard isWordBoundaryBefore(start, in: text) else {
+        guard let span = extractDelimitedSpan(in: text, from: start, spec: spec) else {
             return nil
         }
-        guard let span = extractDelimitedSpan(in: text, from: start, delimiter: delimiter) else {
-            return nil
-        }
-        guard isWordBoundaryAfter(span.nextIndex, in: text) else {
-            return nil
-        }
-        return (wrap(span.content), span.nextIndex)
+        return (span.content.map(wrap), span.nextIndex)
     }
 
     private static func extractDelimitedSpan(
         in text: String,
         from start: String.Index,
-        delimiter: String
-    ) -> (content: String, nextIndex: String.Index)? {
-        let contentStart = text.index(start, offsetBy: delimiter.count)
+        spec: NoteDelimitedSpanSpec
+    ) -> (content: String?, nextIndex: String.Index)? {
+        let contentStart = text.index(start, offsetBy: spec.delimiter.count)
         guard contentStart < text.endIndex, !text[contentStart].isWhitespace else {
             return nil
         }
-        guard let closingRange = text.range(of: delimiter, range: contentStart..<text.endIndex) else {
+        guard let closingRange = findClosingDelimiter(in: text, from: contentStart, spec: spec) else {
             return nil
         }
         let rawContent = String(text[contentStart..<closingRange.lowerBound])
         guard !rawContent.isEmpty, let lastCharacter = rawContent.last, !lastCharacter.isWhitespace else {
             return nil
         }
-        let cleanContent = stripHTMLTags(from: rawContent)
-        guard !cleanContent.isEmpty else {
-            return nil
+        let cleanContent = stripInlineMarkupToPlainText(rawContent, referenceLinks: spec.referenceLinks)
+        return (cleanContent.isEmpty ? nil : cleanContent, closingRange.upperBound)
+    }
+
+    private static func findClosingDelimiter(
+        in text: String,
+        from start: String.Index,
+        spec: NoteDelimitedSpanSpec
+    ) -> Range<String.Index>? {
+        var cursor = start
+        while cursor < text.endIndex {
+            if text[cursor] == "\\" {
+                let next = text.index(after: cursor)
+                cursor = next < text.endIndex ? text.index(after: next) : next
+                continue
+            }
+            if text[cursor] == "!" {
+                if let step = skipEmbeddedImage(in: text, at: cursor, referenceLinks: spec.referenceLinks) {
+                    cursor = step.nextIndex
+                    continue
+                }
+            }
+            if text[cursor...].hasPrefix(spec.delimiter) {
+                let upperBound = text.index(cursor, offsetBy: spec.delimiter.count)
+                if !spec.requireWordBoundary || isWordBoundaryAfter(upperBound, in: text) {
+                    return cursor..<upperBound
+                }
+            }
+            cursor = text.index(after: cursor)
         }
-        return (cleanContent, closingRange.upperBound)
+        return nil
     }
 
     private static func isWordBoundaryBefore(_ index: String.Index, in text: String) -> Bool {
