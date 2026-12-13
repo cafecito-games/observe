@@ -85,6 +85,19 @@ extension DashboardWidgetDescriptorMatrixTests {
             mustForbidEverywhere: [.levels, .search, .of, .aggregationOrder, .aggregations, .markdown]
         ),
         MatrixExpectation(
+            type: .calendarHeatmap, requiresDataSource: true, supportsFormula: false, supportsInlineLogs: true,
+            supportsAggOrder: false, expectedAggregationPolicy: .additiveOnly, expectedNamedQueryFilter: .any,
+            mustAllowInDefaultMode: [
+                .title, .span, .query, .aggregation, .timeZone, .weekStart, .colourScale, .unit,
+            ],
+            mustForbidEverywhere: [
+                .formula, .groupBy, .top, .step, .limit, .of, .style, .aggregationOrder, .aggregations,
+                .stackMode, .histogramMode, .compare, .sparkline, .colourBy, .threshold, .pieStyle, .showTotal,
+                .pieLabels, .orientation, .barMode, .categoryBy, .seriesBy, .stateMap, .freshness, .statusSort,
+                .tileValues, .mermaid, .bindings, .markdown,
+            ]
+        ),
+        MatrixExpectation(
             type: .statusGrid, requiresDataSource: true, supportsFormula: true, supportsInlineLogs: false,
             supportsAggOrder: false, expectedAggregationPolicy: .anyCanonical, expectedNamedQueryFilter: .metricsOnly,
             mustAllowInDefaultMode: [
@@ -110,10 +123,51 @@ extension DashboardWidgetDescriptorMatrixTests {
             mustForbidEverywhere: [.formula, .aggregation, .aggregationOrder, .aggregations, .step, .levels, .search]
         ),
         MatrixExpectation(
+            type: .funnel, requiresDataSource: false, supportsFormula: false, supportsInlineLogs: false,
+            supportsAggOrder: false, expectedAggregationPolicy: .additiveOnly, expectedNamedQueryFilter: .any,
+            mustAllowInDefaultMode: [
+                .title, .span, .project, .range, .whereFilters, .aggregation, .step, .unit, .steps, .funnelLayout,
+            ],
+            mustForbidEverywhere: [
+                .query, .formula, .metric, .source, .groupBy, .top, .compare, .sparkline, .colourBy, .threshold, .of,
+                .levels, .search, .markdown,
+            ]
+        ),
+        MatrixExpectation(
+            type: .geoMap, requiresDataSource: true, supportsFormula: true, supportsInlineLogs: false,
+            supportsAggOrder: false, expectedAggregationPolicy: .anyCanonical, expectedNamedQueryFilter: .metricsOnly,
+            mustAllowInDefaultMode: [
+                .title, .span, .query, .aggregation, .mapScope, .regionDimension, .unit, .colourBy,
+            ],
+            mustForbidEverywhere: [
+                .levels, .search, .of, .style, .aggregationOrder, .aggregations, .stackMode, .histogramMode,
+                .compare, .sparkline, .threshold, .pieStyle, .showTotal, .pieLabels, .orientation, .barMode,
+                .categoryBy, .seriesBy, .freshness, .statusSort, .tileValues, .stateMap, .mermaid, .bindings,
+                .markdown,
+            ]
+        ),
+        MatrixExpectation(
             type: .stateTimeline, requiresDataSource: true, supportsFormula: true, supportsInlineLogs: false,
             supportsAggOrder: false, expectedAggregationPolicy: .anyCanonical, expectedNamedQueryFilter: .metricsOnly,
             mustAllowInDefaultMode: [.title, .span, .query, .aggregation, .stateMap, .unit],
-            mustForbidEverywhere: [.levels, .search, .of, .aggregationOrder, .aggregations, .markdown]
+            mustForbidEverywhere: [
+                .levels, .search, .of, .aggregationOrder, .aggregations, .markdown, .treemapLabels, .treemapColour,
+            ]
+        ),
+        MatrixExpectation(
+            type: .treemap, requiresDataSource: true, supportsFormula: true, supportsInlineLogs: true,
+            supportsAggOrder: false, expectedAggregationPolicy: .additiveOnly, expectedNamedQueryFilter: .any,
+            mustAllowInDefaultMode: [
+                .title, .span, .query, .groupBy, .top, .aggregation, .unit, .treemapLabels, .treemapColour,
+            ],
+            mustForbidEverywhere: [
+                .of, .style, .pieStyle, .showTotal, .pieLabels,
+                .orientation, .barMode, .categoryBy, .seriesBy,
+                .aggregationOrder, .aggregations, .stackMode, .compare, .compareOffset, .compareDisplay,
+                .trendPolarity, .target, .sparkline, .colourBy, .threshold, .annotations,
+                .stateMap, .freshness, .statusSort, .tileValues, .columns, .sort,
+                .markdown, .mermaid, .bindings,
+            ]
         ),
         MatrixExpectation(
             type: .table, requiresDataSource: true, supportsFormula: false, supportsInlineLogs: false,
@@ -125,8 +179,20 @@ extension DashboardWidgetDescriptorMatrixTests {
             mustForbidEverywhere: [
                 .query, .formula, .metric, .source, .groupBy, .top, .aggregation, .aggregationOrder,
                 .aggregations, .unit, .sparkline, .colourBy, .compare, .compareOffset, .compareDisplay,
-                .trendPolarity, .target, .threshold, .of, .style, .stateMap, .freshness, .statusSort,
-                .tileValues, .mermaid, .bindings, .markdown,
+                .trendPolarity, .target, .threshold, .of, .style, .treemapLabels, .treemapColour,
+                .stateMap, .freshness, .statusSort, .tileValues, .mermaid, .bindings, .markdown,
+            ]
+        ),
+        MatrixExpectation(
+            type: .scatter, requiresDataSource: true, supportsFormula: false, supportsInlineLogs: false,
+            supportsAggOrder: false, expectedAggregationPolicy: .none, expectedNamedQueryFilter: .metricsOnly,
+            mustAllowInDefaultMode: [
+                .title, .span, .project, .range, .step, .whereFilters,
+                .xQuery, .yQuery, .xLabel, .yLabel, .xUnit, .yUnit, .maxPoints,
+            ],
+            mustForbidEverywhere: [
+                .query, .formula, .metric, .source, .aggregation, .groupBy, .top, .unit,
+                .compare, .sparkline, .colourBy, .threshold, .of, .search, .levels, .limit,
             ]
         ),
     ]
@@ -195,7 +261,7 @@ extension DashboardWidgetDescriptorMatrixTests {
             mustAllowInDefaultMode: [.title, .span, .project, .range, .mermaid, .bindings, .whereFilters, .step],
             mustForbidEverywhere: [
                 .query, .formula, .metric, .source, .unit, .colourBy, .stateMap, .freshness, .statusSort,
-                .tileValues, .markdown, .of,
+                .tileValues, .mapScope, .regionDimension, .markdown, .of,
             ]
         ),
         MatrixExpectation(

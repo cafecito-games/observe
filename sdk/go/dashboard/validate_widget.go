@@ -275,6 +275,74 @@ func validateWidgetCommonOptions(widget Widget, addWidgetError func(field, messa
 	if widget.TileValues && widget.Type != WidgetTypeStatusGrid {
 		addWidgetError("tile_values", "tile_values is only supported on status_grid widgets")
 	}
+	if widget.TreemapLabels != "" {
+		switch {
+		case !IsValidTreemapLabels(widget.TreemapLabels):
+			addWidgetError("treemap_labels", fmt.Sprintf("unsupported treemap_labels %q (must be %q, %q, %q, %q, or %q)", widget.TreemapLabels, TreemapLabelsBoth, TreemapLabelsValue, TreemapLabelsPercent, TreemapLabelsName, TreemapLabelsNone))
+		case widget.Type != WidgetTypeTreemap:
+			addWidgetError("treemap_labels", "treemap_labels is only supported on treemap widgets")
+		}
+	}
+	if widget.TreemapColour != "" {
+		switch {
+		case !IsValidTreemapColourMode(widget.TreemapColour):
+			addWidgetError("treemap_colour", fmt.Sprintf("unsupported treemap_colour %q (must be %q or %q)", widget.TreemapColour, TreemapColourParent, TreemapColourLeaf))
+		case widget.Type != WidgetTypeTreemap:
+			addWidgetError("treemap_colour", "treemap_colour is only supported on treemap widgets")
+		}
+	}
+	validateScatterCommonOptions(widget, addWidgetError)
+	if widget.TimeZone != "" {
+		switch {
+		case widget.Type != WidgetTypeCalendarHeatmap:
+			addWidgetError("time_zone", "time_zone is only supported on calendar_heatmap widgets")
+		case !IsValidTimeZone(widget.TimeZone):
+			addWidgetError("time_zone", fmt.Sprintf("invalid time_zone %q (must be \"UTC\" or a valid IANA Area/Location identifier)", widget.TimeZone))
+		}
+	}
+	if widget.WeekStart != "" {
+		switch {
+		case !IsValidWeekStart(widget.WeekStart):
+			addWidgetError("week_start", fmt.Sprintf("unsupported week_start %q (must be %q or %q)", widget.WeekStart, WeekStartMonday, WeekStartSunday))
+		case widget.Type != WidgetTypeCalendarHeatmap:
+			addWidgetError("week_start", "week_start is only supported on calendar_heatmap widgets")
+		}
+	}
+	if widget.ColourScale != "" {
+		switch {
+		case !IsValidColourScale(widget.ColourScale):
+			addWidgetError("colour_scale", fmt.Sprintf("unsupported colour_scale %q (must be %q or %q)", widget.ColourScale, ColourScaleSequential, ColourScaleSeverity))
+		case widget.Type != WidgetTypeCalendarHeatmap:
+			addWidgetError("colour_scale", "colour_scale is only supported on calendar_heatmap widgets")
+		}
+	}
+	if widget.Steps != nil && widget.Type != WidgetTypeFunnel {
+		addWidgetError("steps", "steps is only supported on funnel widgets")
+	}
+	if widget.FunnelLayout != "" {
+		switch {
+		case !IsValidFunnelLayout(widget.FunnelLayout):
+			addWidgetError("funnel_layout", fmt.Sprintf("unsupported funnel_layout %q (must be %q or %q)", widget.FunnelLayout, FunnelLayoutVertical, FunnelLayoutHorizontal))
+		case widget.Type != WidgetTypeFunnel:
+			addWidgetError("funnel_layout", "funnel_layout is only supported on funnel widgets")
+		}
+	}
+	if widget.MapScope != "" {
+		switch {
+		case !IsValidGeoMapScope(widget.MapScope):
+			addWidgetError("map_scope", fmt.Sprintf("unsupported map_scope %q (must be world, us_states, or europe)", widget.MapScope))
+		case widget.Type != WidgetTypeGeoMap:
+			addWidgetError("map_scope", "map_scope is only supported on geo_map widgets")
+		}
+	}
+	if widget.RegionDimension != "" {
+		switch {
+		case widget.Type != WidgetTypeGeoMap:
+			addWidgetError("region_dimension", "region_dimension is only supported on geo_map widgets")
+		case strings.TrimSpace(widget.RegionDimension) == "":
+			addWidgetError("region_dimension", "region_dimension must not be blank")
+		}
+	}
 }
 
 func validateColourBy(colour ColourThresholds, addWidgetError func(field, message string)) {
@@ -443,6 +511,18 @@ func validateWidgetByType(
 			addWidgetError("query", fmt.Sprintf("heatmap widget requires a metric query, but %q has source logs", widget.Query))
 		}
 
+	case WidgetTypeCalendarHeatmap:
+		validateCalendarHeatmapWidget(
+			widget,
+			hasAnyDataSource,
+			hasFormula,
+			hasInlineMetric,
+			hasInlineSource,
+			referencedQuery,
+			referencedQueryDeclared,
+			addWidgetError,
+		)
+
 	case WidgetTypeStatusGrid:
 		validateStatusGridWidget(
 			widget,
@@ -564,6 +644,20 @@ func validateWidgetByType(
 			}
 		}
 
+	case WidgetTypeGeoMap:
+		validateGeoMapWidget(
+			widget,
+			hasAnyDataSource,
+			hasQuery,
+			hasFormula,
+			hasInlineSource,
+			referencedQuery,
+			referencedQueryDeclared,
+			formulaQueryRefs,
+			queryMeta,
+			addWidgetError,
+		)
+
 	case WidgetTypeStateTimeline:
 		if !hasAnyDataSource {
 			addWidgetError("query", "state_timeline widget requires query, formula, or inline metric")
@@ -575,6 +669,45 @@ func validateWidgetByType(
 			addWidgetError("query", fmt.Sprintf("state_timeline widget requires a metric query, but %q has source logs", widget.Query))
 		}
 		validateStateMap(widget.StateMap, addWidgetError)
+
+	case WidgetTypeTreemap:
+		validateTreemapWidget(
+			widget,
+			hasAnyDataSource,
+			hasQuery,
+			hasFormula,
+			hasInlineMetric,
+			referencedQuery,
+			referencedQueryDeclared,
+			formulaQueryRefs,
+			queryMeta,
+			addWidgetError,
+		)
+
+	case WidgetTypeScatter:
+		validateScatterWidget(
+			widget,
+			hasQuery,
+			hasFormula,
+			hasInlineMetric,
+			hasInlineSource,
+			queryMeta,
+			declaredFormulas,
+			formulaContext,
+			addWidgetError,
+		)
+
+	case WidgetTypeFunnel:
+		rejectMetricSources(string(WidgetTypeFunnel))
+		validateFunnelWidget(
+			widget,
+			hasInlineMetric,
+			queryMeta,
+			formulaMeta,
+			declaredFormulas,
+			formulaContext,
+			addWidgetError,
+		)
 
 	case WidgetTypeLogVolume:
 		if hasFormula {
@@ -864,8 +997,11 @@ func validateDiagramWidget(
 	// Incompatible top-level widget options (agg_order, aggs, heatmap_mode,
 	// histogram_mode, stack_mode, compare, compare_offset, compare_display,
 	// trend_polarity, target, orientation, bar_mode, category_by, series_by,
-	// pie_style, show_total, pie_labels, and style are already rejected by
-	// validateWidgetCommonOptions).
+	// pie_style, show_total, pie_labels, treemap_labels, treemap_colour,
+	// state_map, steps, funnel_layout, freshness, status_sort, tile_values,
+	// time_zone, week_start, colour_scale, map_scope, region_dimension,
+	// scatter options, columns, sort, annotations, and style are already
+	// rejected by validateWidgetCommonOptions).
 	if widget.Unit != "" {
 		addWidgetError("unit", "diagram widget does not accept top-level unit; set unit on bindings[i].unit instead")
 	}
@@ -1093,6 +1229,133 @@ func isArchitectureJunction(model *mermaid.ArchitectureModel, targetID string) b
 		}
 	}
 	return false
+}
+
+func validateTreemapWidget(
+	widget Widget,
+	hasAnyDataSource bool,
+	hasQuery bool,
+	hasFormula bool,
+	hasInlineMetric bool,
+	referencedQuery parsedQueryMeta,
+	referencedQueryDeclared bool,
+	formulaQueryRefs []string,
+	queryMeta map[string]parsedQueryMeta,
+	addWidgetError func(field, message string),
+) {
+	if !hasAnyDataSource {
+		addWidgetError("query", "treemap widget requires query, formula, or inline metric/source")
+	}
+
+	if hasFormula {
+		validateTreemapFormulaGroupBy(formulaQueryRefs, queryMeta, addWidgetError)
+	} else if !hasQuery || referencedQueryDeclared {
+		effectiveGroupBy := widget.GroupBy
+		if len(effectiveGroupBy) == 0 && referencedQueryDeclared {
+			effectiveGroupBy = referencedQuery.groupBy
+		}
+		if len(effectiveGroupBy) == 0 {
+			addWidgetError("group_by", "treemap widget requires at least one group_by dimension to define hierarchy levels")
+		}
+	}
+
+	effectiveAgg := widget.Agg
+	if effectiveAgg == "" && referencedQueryDeclared {
+		effectiveAgg = referencedQuery.agg
+	}
+	if effectiveAgg != "" {
+		if IsValidAggregation(effectiveAgg) && !isAdditiveAggregation(effectiveAgg) {
+			if isPercentileAggregation(effectiveAgg) {
+				addWidgetError("agg", fmt.Sprintf("treemap does not allow percentile aggregation %q; only sum, count, and rate are additive", effectiveAgg))
+			} else {
+				addWidgetError("agg", fmt.Sprintf("treemap does not allow non-additive aggregation %q; only sum, count, and rate are additive", effectiveAgg))
+			}
+		}
+	} else {
+		isMetricBacked := hasInlineMetric || (referencedQueryDeclared && referencedQuery.source == QuerySourceMetrics)
+		if isMetricBacked && !hasFormula {
+			addWidgetError("agg", "treemap requires an additive aggregation (sum, count, or rate)")
+		}
+	}
+
+	if hasFormula {
+		for _, reference := range formulaQueryRefs {
+			meta, exists := queryMeta[reference]
+			if !exists || meta.agg == "" || !IsValidAggregation(meta.agg) || isAdditiveAggregation(meta.agg) {
+				continue
+			}
+			if isPercentileAggregation(meta.agg) {
+				addWidgetError("formula", fmt.Sprintf("treemap formula references query %q with percentile aggregation %q; only sum, count, and rate are additive", reference, meta.agg))
+			} else {
+				addWidgetError("formula", fmt.Sprintf("treemap formula references query %q with non-additive aggregation %q; only sum, count, and rate are additive", reference, meta.agg))
+			}
+		}
+	}
+
+	if hasQuery && referencedQueryDeclared && referencedQuery.top > 0 {
+		addWidgetError("query", fmt.Sprintf("treemap widget references query %q which sets top; omit top on the query and set top on the treemap widget instead so parent totals and per-parent Other use the complete hierarchy", widget.Query))
+	}
+	if widget.Sparkline {
+		addWidgetError("sparkline", "sparkline is not supported on treemap widgets")
+	}
+	if widget.ColourBy != nil {
+		addWidgetError("colour_by", "colour_by is not supported on treemap widgets; use treemap_colour instead")
+	}
+	if widget.Threshold != nil {
+		addWidgetError("threshold", "threshold is not supported on treemap widgets")
+	}
+	if widget.Of != nil {
+		addWidgetError("of", "of is only supported on meter widgets")
+	}
+	if widget.Markdown != "" {
+		addWidgetError("markdown", "markdown is not supported on treemap widgets")
+	}
+}
+
+func validateTreemapFormulaGroupBy(
+	formulaQueryRefs []string,
+	queryMeta map[string]parsedQueryMeta,
+	addWidgetError func(field, message string),
+) {
+	if len(formulaQueryRefs) == 0 {
+		return
+	}
+	var (
+		firstGroupBy  []string
+		firstSetKey   string
+		firstFound    bool
+		setMismatch   bool
+		orderMismatch bool
+		descriptions  []string
+	)
+	for _, reference := range formulaQueryRefs {
+		meta, exists := queryMeta[reference]
+		if !exists || len(meta.groupBy) == 0 {
+			continue
+		}
+		setKey := strings.Join(slices.Compact(slices.Sorted(slices.Values(meta.groupBy))), "\x00")
+		descriptions = append(descriptions, fmt.Sprintf("%s=[%s]", reference, strings.Join(meta.groupBy, ",")))
+		if !firstFound {
+			firstGroupBy = meta.groupBy
+			firstSetKey = setKey
+			firstFound = true
+			continue
+		}
+		if setKey != firstSetKey {
+			setMismatch = true
+			continue
+		}
+		if !slices.Equal(firstGroupBy, meta.groupBy) {
+			orderMismatch = true
+		}
+	}
+	if !firstFound {
+		addWidgetError("formula", "treemap formula requires at least one grouped query with group_by dimensions to define hierarchy levels")
+		return
+	}
+	if !setMismatch && orderMismatch {
+		addWidgetError("formula", fmt.Sprintf("treemap formula queries must declare group_by dimensions in the same hierarchy order (%s)", strings.Join(descriptions, ", ")))
+	}
 }
 
 func isPercentileAggregation(agg string) bool {

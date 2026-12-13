@@ -15,6 +15,7 @@ extension ObserveContractFixtures {
         "list_populated",
         "mermaid_conformance_v1",
         "record_complete_v1",
+        "record_funnel_v1",
         "record_identity_mismatch",
         "record_malformed_known_field",
         "record_pie_donut_v1",
@@ -23,6 +24,7 @@ extension ObserveContractFixtures {
         "record_state_timeline_v1",
         "record_status_grid_v1",
         "record_table",
+        "record_geo_map_v1",
         "record_unknown_fields",
         "record_unknown_widget",
         "valid_diagram_sequence_bound.golden",
@@ -157,6 +159,35 @@ extension ObserveContractFixtures {
     public static func dashboardRecordWithTable() throws -> DashboardRecord {
         try ObserveWireDecoder.decodeDashboardRecord(
             from: rawDashboardData(named: "record_table")
+        )
+    }
+
+    /// Dashboard record exercising `type: treemap` with multi-level `group_by`, `top`,
+    /// `treemap_labels`, and `treemap_colour`.
+    public static func treemapDashboardRecord() throws -> DashboardRecord {
+        try ObserveWireDecoder.decodeDashboardRecord(
+            from: rawDashboardData(named: "record_treemap_v1")
+        )
+    }
+
+    /// Dashboard record exercising `type: calendar_heatmap` with `time_zone`, `week_start`, and `colour_scale`.
+    public static func calendarHeatmapDashboardRecord() throws -> DashboardRecord {
+        try ObserveWireDecoder.decodeDashboardRecord(
+            from: rawDashboardData(named: "record_calendar_heatmap_v1")
+        )
+    }
+
+    /// Dashboard record exercising `type: funnel` with ordered query and formula stages and layout modes.
+    public static func funnelDashboardRecord() throws -> DashboardRecord {
+        try ObserveWireDecoder.decodeDashboardRecord(
+            from: rawDashboardData(named: "record_funnel_v1")
+        )
+    }
+
+    /// Dashboard record exercising `type: geo_map` with `map_scope`, `region_dimension`, `colour_by`, and `top`.
+    public static func geoMapDashboardRecord() throws -> DashboardRecord {
+        try ObserveWireDecoder.decodeDashboardRecord(
+            from: rawDashboardData(named: "record_geo_map_v1")
         )
     }
 }

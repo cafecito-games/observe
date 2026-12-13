@@ -38,6 +38,9 @@ extension DashboardWidgetDescriptorMatrix {
         referenceIndex: DashboardInspectorReferenceIndex,
         into diagnostics: inout [DashboardInspectorDiagnostic]
     ) {
+        if descriptor.widgetType == .scatter {
+            return
+        }
         if needsDataSource(widget) {
             if descriptor.widgetType == .table {
                 return
@@ -223,12 +226,35 @@ extension DashboardWidgetDescriptorMatrix {
             validatePieReferencedQueryTop(widget, draft: draft, into: &diagnostics)
         case .bar:
             validateBarWidgetRules(widget, draft: draft, referenceIndex: referenceIndex, into: &diagnostics)
+        default:
+            validateExtendedMetricWidgetTypeRules(
+                widget, descriptor: descriptor, draft: draft, referenceIndex: referenceIndex, into: &diagnostics
+            )
+        }
+    }
+
+    private static func validateExtendedMetricWidgetTypeRules(
+        _ widget: DashboardWidgetDraft,
+        descriptor: DashboardWidgetDescriptor,
+        draft: DashboardDocumentDraft,
+        referenceIndex: DashboardInspectorReferenceIndex,
+        into diagnostics: inout [DashboardInspectorDiagnostic]
+    ) {
+        switch descriptor.widgetType {
+        case .calendarHeatmap:
+            validateCalendarHeatmapWidgetRules(widget, draft: draft, into: &diagnostics)
         case .statusGrid:
             validateStatusGridWidgetRules(widget, draft: draft, referenceIndex: referenceIndex, into: &diagnostics)
         case .boxPlot:
             validateBoxPlotRules(widget, into: &diagnostics)
+        case .funnel:
+            validateFunnelWidget(widget, draft: draft, referenceIndex: referenceIndex, into: &diagnostics)
+        case .geoMap:
+            validateGeoMapWidgetRules(widget, draft: draft, referenceIndex: referenceIndex, into: &diagnostics)
         case .stateTimeline:
             validateStateMapRules(widget, into: &diagnostics)
+        case .scatter:
+            validateScatterWidgetRules(widget, draft: draft, into: &diagnostics)
         case .table:
             validateTableRules(widget, draft: draft, referenceIndex: referenceIndex, into: &diagnostics)
         default:
@@ -244,25 +270,19 @@ extension DashboardWidgetDescriptorMatrix {
         into diagnostics: inout [DashboardInspectorDiagnostic]
     ) {
         switch descriptor.widgetType {
+        case .treemap:
+            validateTreemapWidgetRules(widget, draft: draft, referenceIndex: referenceIndex, into: &diagnostics)
         case .serviceGraph:
             validateServiceGraphWidget(widget, descriptor: descriptor, draft: draft, into: &diagnostics)
         case .diagram:
             validateDiagramWidget(widget, draft: draft, referenceIndex: referenceIndex, into: &diagnostics)
         case .note:
-            validateNoteMarkdown(widget, into: &diagnostics)
+            if widget.markdown?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true {
+                let message = "Note widget requires non-empty Markdown."
+                diagnostics.append(DashboardInspectorDiagnostic(field: "markdown", message: message))
+            }
         default:
             break
-        }
-    }
-
-    private static func validateNoteMarkdown(
-        _ widget: DashboardWidgetDraft,
-        into diagnostics: inout [DashboardInspectorDiagnostic]
-    ) {
-        if widget.markdown?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true {
-            diagnostics.append(
-                DashboardInspectorDiagnostic(field: "markdown", message: "Note widget requires non-empty Markdown.")
-            )
         }
     }
 
@@ -285,19 +305,21 @@ extension DashboardWidgetDescriptorMatrix {
         if widget.aggregationOrder != nil {
             validateAggregationOrder(widget, descriptor: descriptor, into: &diagnostics)
         }
-        if widget.stackMode != nil {
-            validateStackMode(widget, descriptor: descriptor, into: &diagnostics)
-        }
+        if widget.stackMode != nil { validateStackMode(widget, descriptor: descriptor, into: &diagnostics) }
         validatePieOptionConstraints(widget, descriptor: descriptor, into: &diagnostics)
+        validateTreemapOptionConstraints(widget, descriptor: descriptor, into: &diagnostics)
         validateHistogramMode(widget, descriptor: descriptor, into: &diagnostics)
         if !widget.stateMap.isEmpty && descriptor.widgetType != .stateTimeline {
-            let diagnostic = DashboardInspectorDiagnostic(
-                field: "state_map",
-                message: "state_map is only supported on state_timeline widgets."
+            diagnostics.append(
+                DashboardInspectorDiagnostic(
+                    field: "state_map", message: "state_map is only supported on state_timeline widgets.")
             )
-            diagnostics.append(diagnostic)
         }
         validateStatusGridOptionConstraints(widget, descriptor: descriptor, into: &diagnostics)
+        validateScatterOptionConstraints(widget, descriptor: descriptor, into: &diagnostics)
+        validateCalendarHeatmapOptionConstraints(widget, descriptor: descriptor, into: &diagnostics)
+        validateFunnelOptionConstraints(widget, descriptor: descriptor, into: &diagnostics)
+        validateGeoMapOptionConstraints(widget, descriptor: descriptor, into: &diagnostics)
         if widget.compare != nil {
             validateCompare(widget, descriptor: descriptor, into: &diagnostics)
         }
@@ -309,90 +331,9 @@ extension DashboardWidgetDescriptorMatrix {
         into diagnostics: inout [DashboardInspectorDiagnostic]
     ) {
         if widget.histogramMode != nil, descriptor.widgetType != .histogram {
-            let message = "histogram_mode is only supported on histogram widgets."
-            diagnostics.append(DashboardInspectorDiagnostic(field: "histogram_mode", message: message))
-        }
-    }
-
-    private static func validateMeterDenominator(
-        _ widget: DashboardWidgetDraft,
-        into diagnostics: inout [DashboardInspectorDiagnostic]
-    ) {
-        if let denominator = widget.of {
-            if !denominator.isFinite || denominator <= 0 {
-                diagnostics.append(
-                    DashboardInspectorDiagnostic(
-                        field: "of",
-                        message: "Budget / target (of) must be a finite positive number."
-                    )
-                )
-            }
-        } else {
             diagnostics.append(
                 DashboardInspectorDiagnostic(
-                    field: "of",
-                    message: "Meter widget requires a positive denominator in of."
-                )
-            )
-        }
-    }
-
-    private static func validateQuantileBandAggs(
-        _ widget: DashboardWidgetDraft,
-        into diagnostics: inout [DashboardInspectorDiagnostic]
-    ) {
-        if widget.aggregation != nil {
-            diagnostics.append(
-                DashboardInspectorDiagnostic(
-                    field: "agg",
-                    message: "Quantile band uses aggs (multiple percentiles) rather than a single agg."
-                )
-            )
-        }
-        guard !widget.aggregations.isEmpty else { return }
-        let percentiles = Set(DashboardInspectorValidation.percentileAggregations)
-        var seen: Set<MetricAggregation> = []
-        for agg in widget.aggregations {
-            if !percentiles.contains(agg) {
-                diagnostics.append(
-                    DashboardInspectorDiagnostic(
-                        field: "aggs",
-                        message: "Quantile band aggregation '\(agg.rawValue)' must be p50, p90, p95, or p99."
-                    )
-                )
-            } else if !seen.insert(agg).inserted {
-                diagnostics.append(
-                    DashboardInspectorDiagnostic(
-                        field: "aggs",
-                        message: "Duplicate quantile aggregation '\(agg.rawValue)'."
-                    )
-                )
-            }
-        }
-        if seen.count < 2 {
-            diagnostics.append(
-                DashboardInspectorDiagnostic(
-                    field: "aggs",
-                    message: "Select at least two distinct percentiles."
-                )
-            )
-        }
-    }
-
-    private static func validateAggregationOrder(
-        _ widget: DashboardWidgetDraft,
-        descriptor: DashboardWidgetDescriptor,
-        into diagnostics: inout [DashboardInspectorDiagnostic]
-    ) {
-        if !descriptor.supportsAggregationOrder {
-            diagnostics.append(
-                DashboardInspectorDiagnostic(
-                    field: "agg_order", message: "Aggregation order only applies to stat and meter widgets.")
-            )
-        } else if widget.formula?.isEmpty ?? true {
-            diagnostics.append(
-                DashboardInspectorDiagnostic(
-                    field: "agg_order", message: "Aggregation order only applies when a formula is set.")
+                    field: "histogram_mode", message: "histogram_mode is only supported on histogram widgets.")
             )
         }
     }

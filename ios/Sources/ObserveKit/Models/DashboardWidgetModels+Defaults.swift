@@ -43,4 +43,14 @@ extension DashboardWidget {
     public var effectiveBarMode: DashboardBarMode {
         barMode ?? .ranked
     }
+
+    /// Effective plotted point cap for `scatter` widgets, defaulting to ``defaultScatterMaxPoints``.
+    public var effectiveMaxPoints: Int {
+        maxPoints ?? Self.defaultScatterMaxPoints
+    }
+
+    /// Effective funnel stage arrangement, defaulting to `.vertical` when omitted.
+    public var effectiveFunnelLayout: DashboardFunnelLayout {
+        funnelLayout ?? .vertical
+    }
 }

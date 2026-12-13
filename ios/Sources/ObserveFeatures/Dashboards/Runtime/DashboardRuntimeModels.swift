@@ -283,9 +283,11 @@ public struct DashboardTableColumnData: Sendable, Equatable, Identifiable {
 /// Strongly-typed projected data consumed by an executable dashboard widget renderer.
 public enum DashboardWidgetData: Sendable, Equatable {
     case metric(primary: MetricQueryResult, previousWindow: MetricQueryResult?)
+    case metricPair(x: MetricQueryResult, y: MetricQueryResult)
     case metricDistribution(MetricDistributionResult)
     case formula(DashboardFormulaWidgetData)
     case metricTable(plan: DashboardTableExecutionPlan, columns: [DashboardTableColumnData])
+    case funnel(DashboardFunnelWidgetData)
     case log(primary: LogPage, previousWindow: LogPage?, bucketStep: TimeInterval?)
     case logStream(DashboardLogStreamSnapshot)
     case issues(issues: [IssueGroup], projection: DashboardIssueProjection)

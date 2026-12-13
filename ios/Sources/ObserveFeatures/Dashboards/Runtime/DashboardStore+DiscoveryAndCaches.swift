@@ -222,8 +222,8 @@ extension DashboardStore {
         into scope: inout CacheInvalidationScope
     ) {
         switch widgetType {
-        case .stat, .meter, .timeseries, .quantileBand, .stackedArea, .bar, .pie, .heatmap, .statusGrid, .histogram,
-            .boxPlot, .stateTimeline, .table:
+        case .stat, .meter, .timeseries, .quantileBand, .stackedArea, .bar, .pie, .heatmap, .calendarHeatmap,
+            .statusGrid, .histogram, .boxPlot, .geoMap, .stateTimeline, .treemap, .scatter, .table:
             scope.metrics = true
         case .logVolume:
             scope.logs = true
@@ -235,7 +235,7 @@ extension DashboardStore {
             scope.traces = true
         case .sessionHealth:
             scope.sessions = true
-        case .diagram:
+        case .diagram, .funnel:
             scope.metrics = true
             scope.logs = true
         case .logStream, .note, .none:
@@ -346,5 +346,29 @@ extension DashboardStore {
             return .unreachable(message: urlError.localizedDescription)
         }
         return .transport(message: rawError.localizedDescription)
+    }
+
+    internal func pruneInactiveIssueSparklines() {
+        var activeGroupIDs: Set<String> = []
+        for runtimeState in widgetStates.values {
+            guard case .executable(let executionState) = runtimeState else {
+                continue
+            }
+            if case .loaded(.issues(let issues, _)) = executionState.loadState {
+                for issue in issues {
+                    activeGroupIDs.insert(issue.groupID)
+                }
+            }
+        }
+        issueSparklines = issueSparklines.filter { activeGroupIDs.contains($0.key) }
+    }
+
+    internal func isUnsupportedSlicedDistribution(
+        key: DashboardRequestKey,
+        payload: DashboardRequestPayload?
+    ) -> Bool {
+        guard case .metricDistribution(let request) = key, request.step != nil else { return false }
+        guard case .metricDistribution(let result) = payload else { return false }
+        return result.stepSeconds == nil
     }
 }

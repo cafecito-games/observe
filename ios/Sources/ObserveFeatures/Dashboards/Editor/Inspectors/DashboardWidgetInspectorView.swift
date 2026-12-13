@@ -32,6 +32,8 @@ public struct DashboardWidgetInspectorView: View {
     @State internal var timeseriesCompareError: String?
     @State internal var compareOffsetDraft: String = ""
     @State internal var compareOffsetError: String?
+    @State internal var timeZoneDraft: String = ""
+    @State internal var timeZoneError: String?
     @State internal var pendingTypeSwitch: DashboardWidgetTypeSwitchPlan?
     @State internal var pendingModeSwitch: DashboardWidgetInputModeSwitchPlan?
     @State internal var pendingHeatmapModeSwitch: DashboardHeatmapModeSwitchPlan?
@@ -326,6 +328,8 @@ extension DashboardWidgetInspectorView {
         comparePickerOption = resolvedCompare.option
         timeseriesCompareDraft = resolvedCompare.customText
         timeseriesCompareError = nil
+        timeZoneDraft = widget.timeZone ?? ""
+        timeZoneError = nil
     }
 
     internal struct InspectorSectionContext {
@@ -355,6 +359,9 @@ extension DashboardWidgetInspectorView {
         if context.allowedFields.contains(.columns) || context.allowedFields.contains(.sort) {
             tableSection(widget: context.widget, allDiagnostics: context.allDiagnostics)
         }
+        if context.widgetType == .funnel {
+            funnelSection(widget: context.widget, allDiagnostics: context.allDiagnostics)
+        }
         if hasAnyMetricOrChartControl(in: context.allowedFields) {
             metricAndChartSection(
                 widget: context.widget,
@@ -371,30 +378,5 @@ extension DashboardWidgetInspectorView {
                 allDiagnostics: context.allDiagnostics
             )
         }
-    }
-
-    internal func typeSwitchDisclosureMessage(for plan: DashboardWidgetTypeSwitchPlan) -> String {
-        var parts: [String] = []
-        if !plan.knownFieldsToRemove.isEmpty {
-            let names = plan.knownFieldsToRemove.map(\.displayName).joined(separator: ", ")
-            parts.append("Switching to \(plan.toType.rawValue) will remove: \(names).")
-        }
-        if plan.hasUnknownFields {
-            let keys = plan.unknownFieldKeys.joined(separator: ", ")
-            parts.append(
-                "Unknown fields (\(keys)) will be preserved unless you choose "
-                    + "'Replace and discard unknown configuration'."
-            )
-        }
-        return parts.joined(separator: " ")
-    }
-
-    internal func resolvedNamedQuerySource(for widget: DashboardWidgetDraft) -> DashboardQuerySource? {
-        guard let queryName = widget.query,
-            let namedQuery = session.draft.queries.first(where: { $0.name == queryName })
-        else {
-            return nil
-        }
-        return namedQuery.source ?? .metrics
     }
 }

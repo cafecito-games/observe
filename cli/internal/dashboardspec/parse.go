@@ -193,6 +193,26 @@ func ParseYAMLUnvalidated(file string, data []byte) (dashboard.Dashboard, error)
 		return dashboard.Dashboard{}, invalidAnnotationErrs
 	}
 
+	if invalidTreemapErrs := findInvalidWidgetTreemapFields(file, rootMapping); len(invalidTreemapErrs) > 0 {
+		return dashboard.Dashboard{}, invalidTreemapErrs
+	}
+
+	if invalidScatterErrs := findInvalidWidgetScatterFields(file, rootMapping); len(invalidScatterErrs) > 0 {
+		return dashboard.Dashboard{}, invalidScatterErrs
+	}
+
+	if invalidCalendarHeatmapErrs := findInvalidWidgetCalendarHeatmapFields(file, rootMapping); len(invalidCalendarHeatmapErrs) > 0 {
+		return dashboard.Dashboard{}, invalidCalendarHeatmapErrs
+	}
+
+	if invalidFunnelErrs := findInvalidWidgetFunnelFields(file, rootMapping); len(invalidFunnelErrs) > 0 {
+		return dashboard.Dashboard{}, invalidFunnelErrs
+	}
+
+	if invalidGeoMapErrs := findInvalidWidgetGeoMapFields(file, rootMapping); len(invalidGeoMapErrs) > 0 {
+		return dashboard.Dashboard{}, invalidGeoMapErrs
+	}
+
 	var board dashboard.Dashboard
 	structDecoder := yaml.NewDecoder(bytes.NewReader(data))
 	structDecoder.KnownFields(true)
@@ -1143,6 +1163,431 @@ func annotationNodePosition(keyNode, valueNode *yaml.Node) (int, int) {
 	}
 	return line, column
 }
+
+func findInvalidWidgetTreemapFields(file string, rootMapping *yaml.Node) ParseErrors {
+	_, sectionsNode, found := resolveMappingEntry(rootMapping, "sections", make(map[*yaml.Node]bool))
+	if !found || sectionsNode == nil || sectionsNode.Kind != yaml.SequenceNode {
+		return nil
+	}
+
+	treemapFields := []string{"treemap_labels", "treemap_colour"}
+
+	var errs ParseErrors
+	for sectionIndex, sectionNode := range sectionsNode.Content {
+		resolvedSection := resolveYAMLAlias(sectionNode)
+		sectionLabel := fmt.Sprintf("#%d", sectionIndex)
+		if _, idNode, hasID := resolveMappingEntry(resolvedSection, "id", make(map[*yaml.Node]bool)); hasID && idNode != nil && idNode.Kind == yaml.ScalarNode && strings.TrimSpace(idNode.Value) != "" {
+			sectionLabel = fmt.Sprintf("%q", idNode.Value)
+		}
+		_, rowsNode, hasRows := resolveMappingEntry(resolvedSection, "rows", make(map[*yaml.Node]bool))
+		if !hasRows || rowsNode == nil || rowsNode.Kind != yaml.SequenceNode {
+			continue
+		}
+		for rowIndex, rowNode := range rowsNode.Content {
+			_, widgetsNode, hasWidgets := resolveMappingEntry(resolveYAMLAlias(rowNode), "widgets", make(map[*yaml.Node]bool))
+			if !hasWidgets || widgetsNode == nil || widgetsNode.Kind != yaml.SequenceNode {
+				continue
+			}
+			for widgetIndex, widgetNode := range widgetsNode.Content {
+				widgetMapping := resolveYAMLAlias(widgetNode)
+				if widgetMapping == nil || widgetMapping.Kind != yaml.MappingNode {
+					continue
+				}
+				for _, field := range treemapFields {
+					keyNode, valueNode, exists := resolveMappingEntry(widgetMapping, field, make(map[*yaml.Node]bool))
+					if !exists || valueNode == nil || valueNode.Kind != yaml.ScalarNode {
+						continue
+					}
+					widgetPath := fmt.Sprintf("section %s row %d widget %d (%s)", sectionLabel, rowIndex, widgetIndex, field)
+					if valueNode.ShortTag() == "!!null" {
+						errs = append(errs, ParseError{
+							File:    file,
+							Line:    max(valueNode.Line, max(keyNode.Line, 1)),
+							Column:  max(valueNode.Column, max(keyNode.Column, 1)),
+							Message: fmt.Sprintf("%s: %s must be a non-empty string, not null", widgetPath, field),
+						})
+						continue
+					}
+					if valueNode.ShortTag() == "!!str" && strings.TrimSpace(valueNode.Value) == "" {
+						errs = append(errs, ParseError{
+							File:    file,
+							Line:    max(valueNode.Line, max(keyNode.Line, 1)),
+							Column:  max(valueNode.Column, max(keyNode.Column, 1)),
+							Message: fmt.Sprintf("%s: %s must not be empty", widgetPath, field),
+						})
+					}
+				}
+			}
+		}
+	}
+	return errs
+}
+
+func findInvalidWidgetScatterFields(file string, rootMapping *yaml.Node) ParseErrors {
+	_, sectionsNode, found := resolveMappingEntry(rootMapping, "sections", make(map[*yaml.Node]bool))
+	if !found || sectionsNode == nil || sectionsNode.Kind != yaml.SequenceNode {
+		return nil
+	}
+
+	scatterStringFields := []string{"x_query", "y_query", "x_label", "y_label", "x_unit", "y_unit"}
+
+	var errs ParseErrors
+	for _, sectionNode := range sectionsNode.Content {
+		sectionMapping := resolveYAMLAlias(sectionNode)
+		sectionID := ""
+		if _, idNode, hasID := resolveMappingEntry(sectionMapping, "id", make(map[*yaml.Node]bool)); hasID && idNode != nil && idNode.Kind == yaml.ScalarNode {
+			sectionID = idNode.Value
+		}
+		_, rowsNode, hasRows := resolveMappingEntry(sectionMapping, "rows", make(map[*yaml.Node]bool))
+		if !hasRows || rowsNode == nil || rowsNode.Kind != yaml.SequenceNode {
+			continue
+		}
+		for rowIndex, rowNode := range rowsNode.Content {
+			_, widgetsNode, hasWidgets := resolveMappingEntry(resolveYAMLAlias(rowNode), "widgets", make(map[*yaml.Node]bool))
+			if !hasWidgets || widgetsNode == nil || widgetsNode.Kind != yaml.SequenceNode {
+				continue
+			}
+			for widgetIndex, widgetNode := range widgetsNode.Content {
+				widgetMapping := resolveYAMLAlias(widgetNode)
+				if widgetMapping == nil || widgetMapping.Kind != yaml.MappingNode {
+					continue
+				}
+				for _, field := range scatterStringFields {
+					keyNode, valueNode, exists := resolveMappingEntry(widgetMapping, field, make(map[*yaml.Node]bool))
+					if !exists || valueNode == nil || valueNode.Kind != yaml.ScalarNode {
+						continue
+					}
+					if valueNode.ShortTag() == "!!null" {
+						errs = append(errs, ParseError{
+							File:   file,
+							Line:   max(valueNode.Line, max(keyNode.Line, 1)),
+							Column: max(valueNode.Column, max(keyNode.Column, 1)),
+							Message: fmt.Sprintf(
+								"section %q row %d widget %d (%s): %s must be a non-empty string, not null",
+								sectionID, rowIndex, widgetIndex, field, field,
+							),
+						})
+						continue
+					}
+					if valueNode.ShortTag() == "!!str" && strings.TrimSpace(valueNode.Value) == "" {
+						errs = append(errs, ParseError{
+							File:   file,
+							Line:   max(valueNode.Line, max(keyNode.Line, 1)),
+							Column: max(valueNode.Column, max(keyNode.Column, 1)),
+							Message: fmt.Sprintf(
+								"section %q row %d widget %d (%s): %s must not be empty",
+								sectionID, rowIndex, widgetIndex, field, field,
+							),
+						})
+					}
+				}
+				maxKeyNode, maxValueNode, hasMaxPoints := resolveMappingEntry(widgetMapping, "max_points", make(map[*yaml.Node]bool))
+				if hasMaxPoints && maxValueNode != nil && maxValueNode.Kind == yaml.ScalarNode {
+					if maxValueNode.ShortTag() == "!!null" {
+						errs = append(errs, ParseError{
+							File:   file,
+							Line:   max(maxValueNode.Line, max(maxKeyNode.Line, 1)),
+							Column: max(maxValueNode.Column, max(maxKeyNode.Column, 1)),
+							Message: fmt.Sprintf(
+								"section %q row %d widget %d (max_points): max_points must be an integer between 1 and 5000, not null",
+								sectionID, rowIndex, widgetIndex,
+							),
+						})
+					} else if maxValueNode.ShortTag() == "!!float" {
+						errs = append(errs, ParseError{
+							File:   file,
+							Line:   max(maxValueNode.Line, max(maxKeyNode.Line, 1)),
+							Column: max(maxValueNode.Column, max(maxKeyNode.Column, 1)),
+							Message: fmt.Sprintf(
+								"section %q row %d widget %d (max_points): max_points must be an integer between 1 and 5000",
+								sectionID, rowIndex, widgetIndex,
+							),
+						})
+					}
+				}
+			}
+		}
+	}
+	return errs
+}
+
+func findInvalidWidgetCalendarHeatmapFields(file string, rootMapping *yaml.Node) ParseErrors {
+	_, sectionsNode, found := resolveMappingEntry(rootMapping, "sections", make(map[*yaml.Node]bool))
+	if !found || sectionsNode == nil || sectionsNode.Kind != yaml.SequenceNode {
+		return nil
+	}
+
+	fields := []struct {
+		key          string
+		nullMessage  string
+		emptyMessage string
+	}{
+		{
+			key:          "time_zone",
+			nullMessage:  "time_zone must be a non-empty IANA time zone string, not null",
+			emptyMessage: "time_zone must not be empty",
+		},
+		{
+			key:          "week_start",
+			nullMessage:  "week_start must be a non-empty string, not null",
+			emptyMessage: "week_start must not be empty",
+		},
+		{
+			key:          "colour_scale",
+			nullMessage:  "colour_scale must be a non-empty string, not null",
+			emptyMessage: "colour_scale must not be empty",
+		},
+	}
+
+	var errs ParseErrors
+	for sectionIndex, sectionNode := range sectionsNode.Content {
+		sectionMapping := resolveYAMLAlias(sectionNode)
+		if sectionMapping == nil || sectionMapping.Kind != yaml.MappingNode {
+			continue
+		}
+		sectionID := fmt.Sprintf("#%d", sectionIndex)
+		if _, idNode, hasID := resolveMappingEntry(sectionMapping, "id", make(map[*yaml.Node]bool)); hasID && idNode != nil && idNode.Kind == yaml.ScalarNode && strings.TrimSpace(idNode.Value) != "" {
+			sectionID = idNode.Value
+		}
+
+		_, rowsNode, hasRows := resolveMappingEntry(sectionMapping, "rows", make(map[*yaml.Node]bool))
+		if !hasRows || rowsNode == nil || rowsNode.Kind != yaml.SequenceNode {
+			continue
+		}
+		for rowIndex, rowNode := range rowsNode.Content {
+			_, widgetsNode, hasWidgets := resolveMappingEntry(resolveYAMLAlias(rowNode), "widgets", make(map[*yaml.Node]bool))
+			if !hasWidgets || widgetsNode == nil || widgetsNode.Kind != yaml.SequenceNode {
+				continue
+			}
+			for widgetIndex, widgetNode := range widgetsNode.Content {
+				widgetMapping := resolveYAMLAlias(widgetNode)
+				if widgetMapping == nil || widgetMapping.Kind != yaml.MappingNode {
+					continue
+				}
+				pathPrefix := fmt.Sprintf("section %q row %d widget %d", sectionID, rowIndex, widgetIndex)
+
+				for _, field := range fields {
+					keyNode, valueNode, exists := resolveMappingEntry(widgetMapping, field.key, make(map[*yaml.Node]bool))
+					if !exists || valueNode == nil || valueNode.Kind != yaml.ScalarNode {
+						continue
+					}
+					switch {
+					case valueNode.ShortTag() == "!!null":
+						errs = append(errs, ParseError{
+							File:    file,
+							Line:    max(valueNode.Line, max(keyNode.Line, 1)),
+							Column:  max(valueNode.Column, max(keyNode.Column, 1)),
+							Message: fmt.Sprintf("%s (%s): %s", pathPrefix, field.key, field.nullMessage),
+						})
+					case strings.TrimSpace(valueNode.Value) == "":
+						errs = append(errs, ParseError{
+							File:    file,
+							Line:    max(valueNode.Line, max(keyNode.Line, 1)),
+							Column:  max(valueNode.Column, max(keyNode.Column, 1)),
+							Message: fmt.Sprintf("%s (%s): %s", pathPrefix, field.key, field.emptyMessage),
+						})
+					}
+				}
+			}
+		}
+	}
+	return errs
+}
+
+func findInvalidWidgetFunnelFields(file string, rootMapping *yaml.Node) ParseErrors {
+	_, sectionsNode, found := resolveMappingEntry(rootMapping, "sections", make(map[*yaml.Node]bool))
+	if !found || sectionsNode == nil || sectionsNode.Kind != yaml.SequenceNode {
+		return nil
+	}
+
+	strictOptionalStepFields := []string{"id", "query", "formula", "agg"}
+	var errs ParseErrors
+	for sectionIndex, sectionNode := range sectionsNode.Content {
+		sectionMapping := resolveYAMLAlias(sectionNode)
+		sectionID := fmt.Sprintf("#%d", sectionIndex)
+		if _, idNode, hasID := resolveMappingEntry(sectionMapping, "id", make(map[*yaml.Node]bool)); hasID && idNode != nil && idNode.Kind == yaml.ScalarNode && idNode.Value != "" {
+			sectionID = idNode.Value
+		}
+		_, rowsNode, hasRows := resolveMappingEntry(sectionMapping, "rows", make(map[*yaml.Node]bool))
+		if !hasRows || rowsNode == nil || rowsNode.Kind != yaml.SequenceNode {
+			continue
+		}
+		for rowIndex, rowNode := range rowsNode.Content {
+			_, widgetsNode, hasWidgets := resolveMappingEntry(resolveYAMLAlias(rowNode), "widgets", make(map[*yaml.Node]bool))
+			if !hasWidgets || widgetsNode == nil || widgetsNode.Kind != yaml.SequenceNode {
+				continue
+			}
+			for widgetIndex, widgetNode := range widgetsNode.Content {
+				widgetMapping := resolveYAMLAlias(widgetNode)
+				if widgetMapping == nil || widgetMapping.Kind != yaml.MappingNode {
+					continue
+				}
+				widgetPrefix := fmt.Sprintf("section %q row %d widget %d", sectionID, rowIndex, widgetIndex)
+
+				if layoutKeyNode, layoutValueNode, hasLayout := resolveMappingEntry(widgetMapping, "funnel_layout", make(map[*yaml.Node]bool)); hasLayout && layoutValueNode != nil && layoutValueNode.Kind == yaml.ScalarNode {
+					if layoutValueNode.ShortTag() == "!!null" {
+						errs = append(errs, ParseError{
+							File:    file,
+							Line:    max(layoutValueNode.Line, max(layoutKeyNode.Line, 1)),
+							Column:  max(layoutValueNode.Column, max(layoutKeyNode.Column, 1)),
+							Message: fmt.Sprintf(`%s (funnel_layout): funnel_layout must be a string ("vertical" or "horizontal"), not null`, widgetPrefix),
+						})
+					} else if layoutValueNode.ShortTag() == "!!str" && layoutValueNode.Value == "" {
+						errs = append(errs, ParseError{
+							File:    file,
+							Line:    max(layoutValueNode.Line, max(layoutKeyNode.Line, 1)),
+							Column:  max(layoutValueNode.Column, max(layoutKeyNode.Column, 1)),
+							Message: fmt.Sprintf(`%s (funnel_layout): funnel_layout must not be empty (must be "vertical" or "horizontal")`, widgetPrefix),
+						})
+					}
+				}
+
+				stepsKeyNode, stepsValueNode, hasSteps := resolveMappingEntry(widgetMapping, "steps", make(map[*yaml.Node]bool))
+				if !hasSteps || stepsValueNode == nil {
+					continue
+				}
+				if stepsValueNode.Kind == yaml.ScalarNode && stepsValueNode.ShortTag() == "!!null" {
+					errs = append(errs, ParseError{
+						File:    file,
+						Line:    max(stepsValueNode.Line, max(stepsKeyNode.Line, 1)),
+						Column:  max(stepsValueNode.Column, max(stepsKeyNode.Column, 1)),
+						Message: fmt.Sprintf("%s (steps): steps must be a list, not null", widgetPrefix),
+					})
+					continue
+				}
+				if stepsValueNode.Kind != yaml.SequenceNode {
+					continue
+				}
+				for stepIndex, stepElementNode := range stepsValueNode.Content {
+					resolvedStep := resolveYAMLAlias(stepElementNode)
+					if resolvedStep == nil {
+						continue
+					}
+					stepField := fmt.Sprintf("steps[%d]", stepIndex)
+					if resolvedStep.Kind == yaml.ScalarNode && resolvedStep.ShortTag() == "!!null" {
+						errs = append(errs, ParseError{
+							File:    file,
+							Line:    max(resolvedStep.Line, 1),
+							Column:  max(resolvedStep.Column, 1),
+							Message: fmt.Sprintf("%s (%s): funnel step must be a mapping, not null", widgetPrefix, stepField),
+						})
+						continue
+					}
+					if resolvedStep.Kind != yaml.MappingNode {
+						continue
+					}
+					if labelKey, labelValue, hasLabel := resolveMappingEntry(resolvedStep, "label", make(map[*yaml.Node]bool)); hasLabel && labelValue != nil && labelValue.Kind == yaml.ScalarNode && labelValue.ShortTag() == "!!null" {
+						errs = append(errs, ParseError{
+							File:    file,
+							Line:    max(labelValue.Line, max(labelKey.Line, 1)),
+							Column:  max(labelValue.Column, max(labelKey.Column, 1)),
+							Message: fmt.Sprintf("%s (%s.label): funnel step label must be a string, not null", widgetPrefix, stepField),
+						})
+					}
+					for _, fieldKey := range strictOptionalStepFields {
+						fieldKeyNode, fieldValueNode, exists := resolveMappingEntry(resolvedStep, fieldKey, make(map[*yaml.Node]bool))
+						if !exists || fieldValueNode == nil || fieldValueNode.Kind != yaml.ScalarNode {
+							continue
+						}
+						if fieldValueNode.ShortTag() == "!!null" {
+							errs = append(errs, ParseError{
+								File:    file,
+								Line:    max(fieldValueNode.Line, max(fieldKeyNode.Line, 1)),
+								Column:  max(fieldValueNode.Column, max(fieldKeyNode.Column, 1)),
+								Message: fmt.Sprintf("%s (%s.%s): funnel step %s must be a non-empty string, not null", widgetPrefix, stepField, fieldKey, fieldKey),
+							})
+						} else if fieldValueNode.ShortTag() == "!!str" && strings.TrimSpace(fieldValueNode.Value) == "" {
+							errs = append(errs, ParseError{
+								File:    file,
+								Line:    max(fieldValueNode.Line, max(fieldKeyNode.Line, 1)),
+								Column:  max(fieldValueNode.Column, max(fieldKeyNode.Column, 1)),
+								Message: fmt.Sprintf("%s (%s.%s): funnel step %s must not be empty", widgetPrefix, stepField, fieldKey, fieldKey),
+							})
+						}
+					}
+				}
+			}
+		}
+	}
+	return errs
+}
+
+func findInvalidWidgetGeoMapFields(file string, rootMapping *yaml.Node) ParseErrors {
+	_, sectionsNode, found := resolveMappingEntry(rootMapping, "sections", make(map[*yaml.Node]bool))
+	if !found || sectionsNode == nil || sectionsNode.Kind != yaml.SequenceNode {
+		return nil
+	}
+
+	var errs ParseErrors
+	for sectionIndex, sectionNode := range sectionsNode.Content {
+		sectionMapping := resolveYAMLAlias(sectionNode)
+		if sectionMapping == nil || sectionMapping.Kind != yaml.MappingNode {
+			continue
+		}
+		sectionID := fmt.Sprintf("#%d", sectionIndex)
+		if _, idNode, hasID := resolveMappingEntry(sectionMapping, "id", make(map[*yaml.Node]bool)); hasID && idNode != nil && idNode.Kind == yaml.ScalarNode && strings.TrimSpace(idNode.Value) != "" {
+			sectionID = idNode.Value
+		}
+
+		_, rowsNode, hasRows := resolveMappingEntry(sectionMapping, "rows", make(map[*yaml.Node]bool))
+		if !hasRows || rowsNode == nil || rowsNode.Kind != yaml.SequenceNode {
+			continue
+		}
+		for rowIndex, rowNode := range rowsNode.Content {
+			_, widgetsNode, hasWidgets := resolveMappingEntry(resolveYAMLAlias(rowNode), "widgets", make(map[*yaml.Node]bool))
+			if !hasWidgets || widgetsNode == nil || widgetsNode.Kind != yaml.SequenceNode {
+				continue
+			}
+			for widgetIndex, widgetNode := range widgetsNode.Content {
+				widgetMapping := resolveYAMLAlias(widgetNode)
+				if widgetMapping == nil || widgetMapping.Kind != yaml.MappingNode {
+					continue
+				}
+				pathPrefix := fmt.Sprintf("section %q row %d widget %d", sectionID, rowIndex, widgetIndex)
+
+				if keyNode, valueNode, exists := resolveMappingEntry(widgetMapping, "map_scope", make(map[*yaml.Node]bool)); exists && valueNode != nil && valueNode.Kind == yaml.ScalarNode {
+					switch {
+					case valueNode.ShortTag() == "!!null":
+						errs = append(errs, ParseError{
+							File:    file,
+							Line:    max(valueNode.Line, max(keyNode.Line, 1)),
+							Column:  max(valueNode.Column, max(keyNode.Column, 1)),
+							Message: pathPrefix + ` (map_scope): map_scope must be a non-empty string ("world", "us_states", or "europe"), not null`,
+						})
+					case valueNode.Value == "":
+						errs = append(errs, ParseError{
+							File:    file,
+							Line:    max(valueNode.Line, max(keyNode.Line, 1)),
+							Column:  max(valueNode.Column, max(keyNode.Column, 1)),
+							Message: pathPrefix + ` (map_scope): map_scope must not be empty (must be "world", "us_states", or "europe")`,
+						})
+					}
+				}
+
+				if keyNode, valueNode, exists := resolveMappingEntry(widgetMapping, "region_dimension", make(map[*yaml.Node]bool)); exists && valueNode != nil && valueNode.Kind == yaml.ScalarNode {
+					switch {
+					case valueNode.ShortTag() == "!!null":
+						errs = append(errs, ParseError{
+							File:    file,
+							Line:    max(valueNode.Line, max(keyNode.Line, 1)),
+							Column:  max(valueNode.Column, max(keyNode.Column, 1)),
+							Message: pathPrefix + " (region_dimension): region_dimension must be a non-empty string, not null",
+						})
+					case valueNode.Value == "":
+						errs = append(errs, ParseError{
+							File:    file,
+							Line:    max(valueNode.Line, max(keyNode.Line, 1)),
+							Column:  max(valueNode.Column, max(keyNode.Column, 1)),
+							Message: pathPrefix + " (region_dimension): region_dimension must not be empty",
+						})
+					}
+				}
+			}
+		}
+	}
+	return errs
+}
+
 func resolveMappingEntry(mapping *yaml.Node, key string, visited map[*yaml.Node]bool) (*yaml.Node, *yaml.Node, bool) {
 	mapping = resolveYAMLAlias(mapping)
 	if mapping == nil || mapping.Kind != yaml.MappingNode || visited[mapping] {

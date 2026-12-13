@@ -19,6 +19,9 @@ public enum DashboardWidgetField: String, Sendable, Hashable, CaseIterable {
     case groupBy = "group_by"
     case top
     case heatmapMode = "heatmap_mode"
+    case timeZone = "time_zone"
+    case weekStart = "week_start"
+    case colourScale = "colour_scale"
     case aggregation = "agg"
     case aggregationOrder = "agg_order"
     case aggregations = "aggs"
@@ -40,6 +43,8 @@ public enum DashboardWidgetField: String, Sendable, Hashable, CaseIterable {
     case pieStyle = "pie_style"
     case showTotal = "show_total"
     case pieLabels = "pie_labels"
+    case treemapLabels = "treemap_labels"
+    case treemapColour = "treemap_colour"
     case orientation
     case barMode = "bar_mode"
     case categoryBy = "category_by"
@@ -48,6 +53,17 @@ public enum DashboardWidgetField: String, Sendable, Hashable, CaseIterable {
     case freshness
     case statusSort = "status_sort"
     case tileValues = "tile_values"
+    case xQuery = "x_query"
+    case yQuery = "y_query"
+    case xLabel = "x_label"
+    case yLabel = "y_label"
+    case xUnit = "x_unit"
+    case yUnit = "y_unit"
+    case maxPoints = "max_points"
+    case steps
+    case funnelLayout = "funnel_layout"
+    case mapScope = "map_scope"
+    case regionDimension = "region_dimension"
     case ruleset
     case states
     case levels
@@ -73,6 +89,7 @@ public enum DashboardWidgetField: String, Sendable, Hashable, CaseIterable {
         .query: "Named Query", .formula: "Formula", .source: "Data Source", .metric: "Metric",
         .whereFilters: "Where Filters", .groupBy: "Group By", .top: "Top N",
         .heatmapMode: "Heatmap Mode",
+        .timeZone: "Time Zone", .weekStart: "Week Start", .colourScale: "Colour Scale",
         .aggregation: "Aggregation", .aggregationOrder: "Aggregation Order",
         .aggregations: "Quantiles", .step: "Bucket Step", .unit: "Unit",
         .stackMode: "Stack Mode", .histogramMode: "Display Mode",
@@ -81,17 +98,18 @@ public enum DashboardWidgetField: String, Sendable, Hashable, CaseIterable {
         .target: "Goal Target", .sparkline: "Sparkline", .colourBy: "Colour Thresholds",
         .threshold: "Chart Threshold", .annotations: "Annotations", .of: "Budget / Target (of)", .style: "Style",
         .pieStyle: "Pie Style", .showTotal: "Show Center Total", .pieLabels: "Slice Labels",
-        .orientation: "Orientation", .barMode: "Bar Mode",
-        .categoryBy: "Category Key", .seriesBy: "Series Key",
-        .stateMap: "State Mappings",
+        .treemapLabels: "Treemap Labels", .treemapColour: "Treemap Colour", .orientation: "Orientation",
+        .barMode: "Bar Mode", .categoryBy: "Category Key", .seriesBy: "Series Key", .stateMap: "State Mappings",
+        .steps: "Funnel Stages", .funnelLayout: "Funnel Layout",
         .freshness: "Freshness Window", .statusSort: "Tile Sort Order", .tileValues: "Show Tile Values",
-        .ruleset: "Alert Ruleset", .states: "Alert States", .levels: "Log Levels",
-        .search: "Search Query", .status: "Issue Status", .level: "Issue Level",
-        .orderBy: "Sort Order", .service: "Service", .operation: "Operation",
-        .name: "Transaction Name", .minimumDurationMilliseconds: "Minimum Duration (ms)",
-        .release: "Release", .environment: "Environment", .limit: "Limit",
-        .columns: "Columns", .sort: "Default Sort", .markdown: "Markdown",
-        .mermaid: "Mermaid Source", .bindings: "Bindings",
+        .xQuery: "X Query", .yQuery: "Y Query", .xLabel: "X Axis Label", .yLabel: "Y Axis Label",
+        .xUnit: "X Axis Unit", .yUnit: "Y Axis Unit", .maxPoints: "Max Points",
+        .mapScope: "Map Scope", .regionDimension: "Region Dimension",
+        .ruleset: "Alert Ruleset", .states: "Alert States", .levels: "Log Levels", .search: "Search Query",
+        .status: "Issue Status", .level: "Issue Level", .orderBy: "Sort Order", .service: "Service",
+        .operation: "Operation", .name: "Transaction Name", .minimumDurationMilliseconds: "Minimum Duration (ms)",
+        .release: "Release", .environment: "Environment", .limit: "Limit", .columns: "Columns",
+        .sort: "Default Sort", .markdown: "Markdown", .mermaid: "Mermaid Source", .bindings: "Bindings",
     ]
 
     public var displayName: String {
@@ -106,6 +124,7 @@ public enum DashboardWidgetInputMode: String, Sendable, Hashable, CaseIterable {
     case formula
     case inlineMetrics = "inline_metrics"
     case inlineLogs = "inline_logs"
+    case pairedQueries = "paired_queries"
 
     public var displayName: String {
         switch self {
@@ -114,6 +133,7 @@ public enum DashboardWidgetInputMode: String, Sendable, Hashable, CaseIterable {
         case .formula: return "Formula"
         case .inlineMetrics: return "Inline Metric"
         case .inlineLogs: return "Inline Logs"
+        case .pairedQueries: return "Paired Queries"
         }
     }
 }
@@ -227,6 +247,11 @@ internal struct DashboardWidgetDescriptor: Sendable, Hashable {
         case .inlineLogs:
             allowed.insert(.source)
             addFieldsForResolvedSource(.logs, isInline: true, into: &allowed)
+        case .pairedQueries:
+            allowed.insert(.xQuery)
+            allowed.insert(.yQuery)
+            allowed.insert(.whereFilters)
+            allowed.insert(.step)
         }
     }
 
@@ -246,20 +271,21 @@ internal struct DashboardWidgetDescriptor: Sendable, Hashable {
         switch source {
         case .metrics:
             allowed.insert(.whereFilters)
-            allowed.insert(.groupBy)
-            allowed.insert(.top)
-            if widgetType != .histogram && widgetType != .boxPlot { allowed.insert(.step) }
+            if widgetType != .calendarHeatmap {
+                allowed.formUnion([.groupBy, .top])
+            }
+            if widgetType != .histogram && widgetType != .boxPlot && widgetType != .calendarHeatmap {
+                allowed.insert(.step)
+            }
             if aggregationPolicy == .anyCanonical || aggregationPolicy == .additiveOnly {
                 allowed.insert(.aggregation)
             } else if aggregationPolicy == .quantilesListOnly {
                 allowed.insert(.aggregations)
             }
         case .logs:
-            allowed.insert(.whereFilters)
-            allowed.insert(.search)
-            allowed.insert(.levels)
-            allowed.insert(.limit)
-            if widgetType == .bar {
+            allowed.formUnion([.whereFilters, .search, .levels])
+            if widgetType != .calendarHeatmap { allowed.insert(.limit) }
+            if widgetType == .bar || widgetType == .treemap {
                 allowed.insert(.groupBy)
                 allowed.insert(.top)
             }
@@ -330,7 +356,7 @@ internal enum DashboardWidgetDescriptorMatrix: Sendable {
             case .inlineMetrics:
                 allowed.insert(.source)
                 allowed.insert(.metric)
-            case .none, .formula, .inlineLogs:
+            case .none, .formula, .inlineLogs, .pairedQueries:
                 break
             }
             return allowed
@@ -343,6 +369,7 @@ internal enum DashboardWidgetDescriptorMatrix: Sendable {
         guard let widgetType = widget.kind.knownType else { return .none }
         let modes = supportedInputModes(for: widget)
         guard modes != [.none] else { return .none }
+        if modes.contains(.pairedQueries) { return .pairedQueries }
         if let query = widget.query, !query.isEmpty { return .namedQuery }
         if let formula = widget.formula, !formula.isEmpty {
             return modes.contains(.formula) ? .formula : (modes.first ?? .none)
@@ -352,49 +379,5 @@ internal enum DashboardWidgetDescriptorMatrix: Sendable {
         }
         if widget.source == .metrics || (widget.metric?.isEmpty == false) { return .inlineMetrics }
         return modes.first ?? .none
-    }
-
-    /// Reports whether `widget` is awaiting a query, formula, or inline source before preview.
-    static func needsDataSource(_ widget: DashboardWidgetDraft) -> Bool {
-        guard let widgetType = widget.kind.knownType else { return false }
-        if widgetType == .table {
-            return widget.columns.isEmpty
-        }
-        let descriptor = self.descriptor(for: widgetType)
-        guard descriptor.requiresDataSource else { return false }
-        let modes = supportedInputModes(for: widget)
-        let hasQuery = !(widget.query?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
-        let hasFormula = !(widget.formula?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
-        let hasMetric = !(widget.metric?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
-        let hasInlineLogs = widget.source == .logs && modes.contains(.inlineLogs)
-        return !(hasQuery || hasFormula || hasMetric || hasInlineLogs)
-    }
-
-    internal static func validateWidgetVariableRefs(
-        _ widget: DashboardWidgetDraft,
-        draft: DashboardDocumentDraft,
-        into diagnostics: inout [DashboardInspectorDiagnostic]
-    ) {
-        let declaredVariables = Set(draft.variables.map(\.name))
-        let varFields: [(String, String?)] = [
-            ("project", widget.project), ("service", widget.service),
-            ("release", widget.release), ("env", widget.environment),
-            ("op", widget.operation), ("name", widget.name),
-            ("q", widget.search), ("ruleset", widget.ruleset),
-        ]
-        for (field, value) in varFields {
-            if let value {
-                DashboardInspectorValidation.appendUndeclaredVariableDiagnostics(
-                    in: value, field: field, declaredVariables: declaredVariables, into: &diagnostics
-                )
-            }
-        }
-        for key in widget.whereFilters.keys.sorted() {
-            if let value = widget.whereFilters[key] {
-                DashboardInspectorValidation.appendUndeclaredVariableDiagnostics(
-                    in: value, field: "where.\(key)", declaredVariables: declaredVariables, into: &diagnostics
-                )
-            }
-        }
     }
 }

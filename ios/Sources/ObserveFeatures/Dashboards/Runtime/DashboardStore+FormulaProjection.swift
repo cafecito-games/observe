@@ -5,6 +5,29 @@ import Foundation
 import ObserveKit
 
 extension DashboardStore {
+    internal func canCacheLastGoodWidgetData(_ assembled: DashboardWidgetData) -> Bool {
+        if case .funnel(let funnelData) = assembled {
+            return funnelData.hasValidRuntimeTelemetry
+        }
+        return true
+    }
+
+    internal func assembleMetricBatchWidgetData(
+        result: BatchMetricsResult,
+        previousPayload: DashboardRequestPayload? = nil,
+        execution: DashboardWidgetExecution
+    ) -> Result<DashboardWidgetData, ObserveError> {
+        if let funnelTarget = execution.funnelTarget {
+            return assembleFunnelWidgetData(result: result, target: funnelTarget)
+        }
+        return assembleFormulaWidgetData(
+            result: result,
+            previousPayload: previousPayload,
+            requiresComparisonBaseline: execution.previousWindowRequest != nil,
+            target: execution.formulaTarget
+        )
+    }
+
     internal func assembleFormulaWidgetData(
         result: BatchMetricsResult,
         previousPayload: DashboardRequestPayload? = nil,
@@ -190,6 +213,41 @@ extension DashboardStore {
             from: baselineBatch.from,
             to: baselineBatch.to,
             error: nil
+        )
+    }
+
+    internal func assembleFunnelWidgetData(
+        result: BatchMetricsResult,
+        target: DashboardFunnelTarget
+    ) -> Result<DashboardWidgetData, ObserveError> {
+        var stageResults: [DashboardFunnelStageResult] = []
+        stageResults.reserveCapacity(target.stages.count)
+
+        for stage in target.stages {
+            stageResults.append(
+                DashboardFunnelStageResult(
+                    stageID: stage.stageID,
+                    label: stage.label,
+                    formulaName: stage.formulaName,
+                    effectiveAggregation: stage.effectiveAggregation,
+                    sourceQueryName: stage.sourceQueryName,
+                    metricName: stage.metricName,
+                    formulaResult: result.formula(named: stage.formulaName)
+                )
+            )
+        }
+
+        return .success(
+            .funnel(
+                DashboardFunnelWidgetData(
+                    from: result.from,
+                    to: result.to,
+                    step: result.step,
+                    unit: target.unit,
+                    layout: target.layout,
+                    stages: stageResults
+                )
+            )
         )
     }
 }

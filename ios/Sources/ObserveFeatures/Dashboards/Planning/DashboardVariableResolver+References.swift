@@ -162,6 +162,16 @@ extension DashboardVariableResolver {
             return
         }
 
+        if widget.kind == .known(.scatter) {
+            collectScatterMetricReferences(widget: widget, document: document, record: record)
+            return
+        }
+
+        if widget.kind == .known(.funnel) {
+            collectFunnelMetricReferences(widget: widget, document: document, record: record)
+            return
+        }
+
         if let queryName = normalizeOptionalRawString(widget.query) {
             recordNamedMetricQuery(
                 queryName: queryName,
@@ -190,6 +200,23 @@ extension DashboardVariableResolver {
                 normalizeOptionalRawString(widget.project)
                 ?? normalizeOptionalRawString(document.project)
             record(metricName, effectiveProject)
+        }
+    }
+
+    private static func collectScatterMetricReferences(
+        widget: DashboardWidget,
+        document: DashboardDocument,
+        record: (String, String?) -> Void
+    ) {
+        for rawQuery in [widget.xQuery, widget.yQuery] {
+            if let queryName = normalizeOptionalRawString(rawQuery) {
+                recordNamedMetricQuery(
+                    queryName: queryName,
+                    widgetProject: widget.project,
+                    document: document,
+                    record: record
+                )
+            }
         }
     }
 
@@ -233,6 +260,32 @@ extension DashboardVariableResolver {
                     record: record
                 )
             } else if let formulaText = normalizeOptionalRawString(column.formula) {
+                for queryName in extractReferencedFormulaQueries(expression: formulaText, document: document) {
+                    recordNamedMetricQuery(
+                        queryName: queryName,
+                        widgetProject: widget.project,
+                        document: document,
+                        record: record
+                    )
+                }
+            }
+        }
+    }
+
+    private static func collectFunnelMetricReferences(
+        widget: DashboardWidget,
+        document: DashboardDocument,
+        record: (String, String?) -> Void
+    ) {
+        for step in widget.steps {
+            if let queryName = normalizeOptionalRawString(step.query) {
+                recordNamedMetricQuery(
+                    queryName: queryName,
+                    widgetProject: widget.project,
+                    document: document,
+                    record: record
+                )
+            } else if let formulaText = normalizeOptionalRawString(step.formula) {
                 for queryName in extractReferencedFormulaQueries(expression: formulaText, document: document) {
                     recordNamedMetricQuery(
                         queryName: queryName,

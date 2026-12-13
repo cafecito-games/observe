@@ -1,0 +1,39 @@
+version: 1
+dashboard: geo-edge-health
+title: Geographic edge health
+project: edge-gateway
+range: 1h
+refresh: 30s
+queries:
+  state_requests:
+    metric: http.server.requests
+    group_by:
+      - state_code
+    agg: rate
+sections:
+  - id: geo
+    title: Geographic Health
+    rows:
+      - height: tall
+        widgets:
+          - type: geo_map
+            title: Global p95 latency
+            span: 6
+            metric: http.server.duration
+            group_by:
+              - country
+            top: 8
+            agg: p95
+            unit: ms
+            colour_by:
+              warn_above: 200
+              critical_above: 500
+            map_scope: world
+            region_dimension: country
+          - type: geo_map
+            title: US request rate
+            span: 6
+            query: state_requests
+            unit: req/s
+            map_scope: us_states
+            region_dimension: state_code

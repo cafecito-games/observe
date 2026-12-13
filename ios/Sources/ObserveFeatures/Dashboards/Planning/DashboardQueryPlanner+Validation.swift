@@ -9,37 +9,21 @@ extension DashboardQueryPlanner {
         _ widget: DashboardWidget,
         widgetType: DashboardWidgetType
     ) throws(DashboardPlanningError) {
-        if widget.heatmapMode != nil && widgetType != .heatmap {
-            throw .invalidWidgetConfiguration(reason: "heatmap_mode only applies to heatmap widgets")
-        }
         try validateOptionalDurationField(widget.range, field: "range")
         try validateOptionalDurationField(widget.step, field: "step")
-        if !widget.aggregations.isEmpty && widgetType != .quantileBand {
-            throw .invalidAggregation(reason: "aggs is only supported on quantile_band widgets")
-        }
-        if !widget.columns.isEmpty && widgetType != .table {
-            throw .invalidWidgetConfiguration(reason: "columns is only supported on table widgets")
-        }
-        if widget.sort != nil && widgetType != .table {
-            throw .invalidWidgetConfiguration(reason: "sort is only supported on table widgets")
-        }
         try validateNumericWidgetOptions(widget)
-        if widget.style != nil && widgetType != .meter {
-            throw .invalidWidgetConfiguration(reason: "style is only supported on meter widgets")
-        }
+        try validateWidgetExclusiveCommonOptions(widget, widgetType: widgetType)
         try validateBarWidgetOptions(widget, widgetType: widgetType)
-        if let mermaid = widget.mermaid, !mermaid.isEmpty, widgetType != .diagram {
-            throw .invalidWidgetConfiguration(reason: "mermaid is only supported on diagram widgets")
-        }
-        if !widget.bindings.isEmpty && widgetType != .diagram {
-            throw .invalidWidgetConfiguration(reason: "bindings is only supported on diagram widgets")
-        }
         try validateStatTargetAndComparisonOptions(widget, widgetType: widgetType)
         try validateAggregationOrderOption(widget, widgetType: widgetType)
         try validateStackModeOption(widget, widgetType: widgetType)
         try validatePieOptions(widget, widgetType: widgetType)
+        try validateTreemapOptions(widget, widgetType: widgetType)
         try validateStateMap(widget.stateMap, widgetType: widgetType)
         try validateStatusGridOptions(widget, widgetType: widgetType)
+        try validateScatterWidgetOptions(widget, widgetType: widgetType)
+        try validateCalendarHeatmapOptions(widget, widgetType: widgetType)
+        try validateGeoMapOptions(widget, widgetType: widgetType)
         try validateCompareOption(widget, widgetType: widgetType)
         if let colourBy = widget.colourBy {
             try validateColourThresholds(colourBy)

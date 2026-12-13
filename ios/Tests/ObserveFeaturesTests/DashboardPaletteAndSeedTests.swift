@@ -14,6 +14,7 @@ struct DashboardPaletteAndSeedTests {
     func catalogCoversAllWidgetTypesMatchingViewerVocabulary() {
         let items = DashboardWidgetPaletteCatalog.allItems
         #expect(items.count == DashboardWidgetType.allCases.count)
+        #expect(DashboardWidgetType.allCases.count == 28)
         #expect(Set(items.map(\.widgetType)) == Set(DashboardWidgetType.allCases))
 
         for item in items {
@@ -70,6 +71,18 @@ struct DashboardPaletteAndSeedTests {
             .flatMap(\.items)
         #expect(statusGridResults.map(\.widgetType) == [.statusGrid])
 
+        let scatterResults = DashboardWidgetPaletteCatalog.groupedSections(matching: "scatter")
+            .flatMap(\.items)
+        #expect(scatterResults.map(\.widgetType) == [.scatter])
+
+        let calendarHeatmapResults = DashboardWidgetPaletteCatalog.groupedSections(matching: "calendar")
+            .flatMap(\.items)
+        #expect(calendarHeatmapResults.map(\.widgetType) == [.calendarHeatmap])
+
+        let geoMapResults = DashboardWidgetPaletteCatalog.groupedSections(matching: "choropleth")
+            .flatMap(\.items)
+        #expect(geoMapResults.map(\.widgetType) == [.geoMap])
+
         let noMatches = DashboardWidgetPaletteCatalog.groupedSections(matching: "nonexistent-xyz")
         #expect(noMatches.isEmpty)
     }
@@ -78,8 +91,9 @@ struct DashboardPaletteAndSeedTests {
     func allWidgetSeedsCompileAndReportReadiness() throws {
         let session = try DashboardEditSession.makeNewBoard(name: "seed-check", title: "Seed Check")
         let expectedNeedsConfig: Set<DashboardWidgetType> = [
-            .stat, .meter, .timeseries, .quantileBand, .stackedArea, .bar, .pie, .heatmap, .statusGrid, .histogram,
-            .boxPlot, .stateTimeline, .serviceGraph, .table,
+            .stat, .meter, .timeseries, .quantileBand, .stackedArea, .bar, .pie, .heatmap, .calendarHeatmap,
+            .statusGrid, .histogram, .boxPlot, .funnel, .geoMap, .stateTimeline, .treemap, .scatter, .serviceGraph,
+            .table,
         ]
 
         for widgetType in DashboardWidgetType.allCases {
@@ -122,14 +136,19 @@ struct DashboardPaletteAndSeedTests {
         switch widgetType {
         case .meter:
             #expect(widget.of == DashboardWidgetSeedFactory.defaultMeterDenominator)
-        case .stackedArea, .pie:
+        case .stackedArea, .pie, .treemap, .funnel:
             #expect(widget.aggregation == .sum)
+        case .calendarHeatmap:
+            #expect(widget.aggregation == .sum)
+            #expect(widget.timeZone == DashboardWidget.defaultCalendarHeatmapTimeZone)
         case .statusGrid:
             #expect(widget.aggregation == .last)
             #expect(widget.freshness == "5m")
             #expect(widget.statusSort == .name)
             #expect(widget.colourBy?.warnAbove == 80)
             #expect(widget.colourBy?.criticalAbove == 95)
+        case .geoMap:
+            #expect(widget.mapScope == .world)
         case .stateTimeline:
             #expect(widget.aggregation == .last)
             #expect(widget.stateMap.count == 2)

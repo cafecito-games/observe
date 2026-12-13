@@ -143,6 +143,10 @@ extension DashboardQueryPlanner {
     }
 
     private static func disallowedDiagramOptions(for widget: DashboardWidget) -> [(String, Bool)] {
+        disallowedDiagramChartOptions(for: widget) + disallowedDiagramFilterOptions(for: widget)
+    }
+
+    private static func disallowedDiagramChartOptions(for widget: DashboardWidget) -> [(String, Bool)] {
         [
             ("markdown", widget.markdown != nil),
             ("of", widget.of != nil),
@@ -156,11 +160,32 @@ extension DashboardQueryPlanner {
             ("pie_style", widget.pieStyle != nil),
             ("show_total", widget.showTotal),
             ("pie_labels", widget.pieLabels != nil),
+            ("treemap_labels", widget.treemapLabels != nil),
+            ("treemap_colour", widget.treemapColour != nil),
             ("state_map", !widget.stateMap.isEmpty),
+            ("x_query", widget.xQuery != nil),
+            ("y_query", widget.yQuery != nil),
+            ("x_label", widget.xLabel != nil),
+            ("y_label", widget.yLabel != nil),
+            ("x_unit", widget.xUnit != nil),
+            ("y_unit", widget.yUnit != nil),
+            ("max_points", widget.maxPoints != nil),
+            ("steps", !widget.steps.isEmpty),
+            ("funnel_layout", widget.funnelLayout != nil),
             ("heatmap_mode", widget.heatmapMode != nil),
+            ("time_zone", !(widget.timeZone?.isEmpty ?? true)),
+            ("week_start", widget.weekStart != nil),
+            ("colour_scale", widget.colourScale != nil),
             ("freshness", !(widget.freshness?.isEmpty ?? true)),
             ("status_sort", widget.statusSort != nil),
             ("tile_values", widget.tileValues),
+            ("map_scope", widget.mapScope != nil),
+            ("region_dimension", widget.regionDimension != nil),
+        ]
+    }
+
+    private static func disallowedDiagramFilterOptions(for widget: DashboardWidget) -> [(String, Bool)] {
+        [
             ("compare", widget.compare != nil),
             ("compare_offset", !(widget.compareOffset?.isEmpty ?? true)),
             ("compare_display", widget.compareDisplay != nil),

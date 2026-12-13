@@ -7,9 +7,7 @@ import ObserveUI
 import SwiftUI
 
 extension DashboardWidgetRendererRegistry {
-    /// Registers concrete renderers for all thirteen metric dashboard widget types (`stat`, `meter`,
-    /// `timeseries`, `quantile_band`, `stacked_area`, `bar`, `pie`, `heatmap`, `status_grid`, `histogram`,
-    /// `box_plot`, `state_timeline`, `table`).
+    /// Registers concrete renderers for all eighteen metric dashboard widget types.
     public static func metricWidgets() -> DashboardWidgetRendererRegistry {
         var registry = DashboardWidgetRendererRegistry()
         registry.register(.stat, registration: makeStatRegistration())
@@ -20,15 +18,20 @@ extension DashboardWidgetRendererRegistry {
         registry.register(.bar, registration: makeBarRegistration())
         registry.register(.pie, registration: makePieRegistration())
         registry.register(.heatmap, registration: makeHeatmapRegistration())
+        registry.register(.calendarHeatmap, registration: makeCalendarHeatmapRegistration())
         registry.register(.statusGrid, registration: makeStatusGridRegistration())
         registry.register(.histogram, registration: makeHistogramRegistration())
         registry.register(.boxPlot, registration: makeBoxPlotRegistration())
+        registry.register(.funnel, registration: makeFunnelRegistration())
+        registry.register(.geoMap, registration: makeGeoMapRegistration())
         registry.register(.stateTimeline, registration: makeStateTimelineRegistration())
+        registry.register(.treemap, registration: makeTreemapRegistration())
+        registry.register(.scatter, registration: makeScatterRegistration())
         registry.register(.table, registration: makeTableRegistration())
         return registry
     }
 
-    private struct LoadedChromeProjection<Model> {
+    internal struct LoadedChromeProjection<Model> {
         let subtitle: (Model) -> String
         let severity: (Model) -> ObserveSeverity
         let accessibility: (Model) -> String
@@ -325,76 +328,5 @@ extension DashboardWidgetRendererRegistry {
                 )
             }
         )
-    }
-
-    private static func makeMetricRegistration<Model: Sendable & Equatable, Content: View>(
-        build: @escaping @MainActor (DashboardWidgetRenderContext) -> MetricWidgetOutcome<Model>,
-        projection: LoadedChromeProjection<Model>,
-        @ViewBuilder makeView:
-            @escaping @MainActor (DashboardWidgetRenderContext, MetricWidgetOutcome<Model>) -> Content
-    ) -> DashboardWidgetRegistration {
-        DashboardWidgetRegistration(
-            chrome: { context in
-                let config = MetricWidgetResolvedConfig.resolve(
-                    widget: context.widget,
-                    document: context.document,
-                    widgetPlan: context.widgetPlan,
-                    resolvedWindow: context.resolvedWindow
-                )
-                return makeChrome(
-                    outcome: build(context),
-                    context: context,
-                    metricName: config.metricName,
-                    projection: projection
-                )
-            },
-            makeBody: { context in
-                makeView(context, build(context))
-            }
-        )
-    }
-
-    private static func makeChrome<Model: Sendable & Equatable>(
-        outcome: MetricWidgetOutcome<Model>,
-        context: DashboardWidgetRenderContext,
-        metricName: String?,
-        projection: LoadedChromeProjection<Model>
-    ) -> DashboardWidgetCardChrome {
-        let descriptor: MetricWidgetChromeDescriptor
-        switch outcome {
-        case .loaded(let model):
-            descriptor = MetricWidgetChromeDescriptor(
-                subtitle: projection.subtitle(model),
-                severity: projection.severity(model),
-                accessibilityValue: projection.accessibility(model),
-                metricName: metricName,
-                isPlaceholder: false
-            )
-        case .empty(let title, let subtitle):
-            descriptor = MetricWidgetChromeDescriptor(
-                subtitle: nil,
-                severity: .neutral,
-                accessibilityValue: "\(title). \(subtitle)",
-                metricName: metricName,
-                isPlaceholder: false
-            )
-        case .dataError(let title, let message):
-            descriptor = MetricWidgetChromeDescriptor(
-                subtitle: nil,
-                severity: .warning,
-                accessibilityValue: "\(title). \(message)",
-                metricName: nil,
-                isPlaceholder: true
-            )
-        case .serverSupportRequired(let copy):
-            descriptor = MetricWidgetChromeDescriptor(
-                subtitle: nil,
-                severity: .neutral,
-                accessibilityValue: "\(copy.title). \(copy.message)",
-                metricName: nil,
-                isPlaceholder: true
-            )
-        }
-        return MetricWidgetChromeFactory.make(context: context, descriptor: descriptor)
     }
 }

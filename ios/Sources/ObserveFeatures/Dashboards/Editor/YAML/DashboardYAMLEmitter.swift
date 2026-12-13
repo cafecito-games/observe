@@ -26,6 +26,7 @@ internal enum DashboardYAMLEmitter: Sendable {
         case tableColumn
         case tableSort
         case widgetAnnotation
+        case funnelStep
         case generic
 
         func childContext(forKey key: String) -> MappingContext {
@@ -65,6 +66,8 @@ internal enum DashboardYAMLEmitter: Sendable {
                 return .tableColumn
             case (.widget, "annotations"):
                 return .widgetAnnotation
+            case (.widget, "steps"):
+                return .funnelStep
             default:
                 return .generic
             }
@@ -94,11 +97,14 @@ internal enum DashboardYAMLEmitter: Sendable {
                 return [
                     "type", "title", "span", "project", "range",
                     "query", "formula", "source", "metric", "where", "group_by", "top", "heatmap_mode",
+                    "time_zone", "week_start", "colour_scale",
                     "agg", "agg_order", "aggs", "step", "unit", "stack_mode", "histogram_mode",
                     "compare", "compare_offset", "compare_display", "trend_polarity", "target", "sparkline",
                     "colour_by", "threshold", "annotations", "of", "style", "pie_style", "show_total", "pie_labels",
-                    "orientation", "bar_mode", "category_by", "series_by", "state_map",
-                    "freshness", "status_sort", "tile_values",
+                    "treemap_labels", "treemap_colour",
+                    "orientation", "bar_mode", "category_by", "series_by", "state_map", "steps", "funnel_layout",
+                    "freshness", "status_sort", "tile_values", "map_scope", "region_dimension",
+                    "x_query", "y_query", "x_label", "y_label", "x_unit", "y_unit", "max_points",
                     "ruleset", "states", "levels", "q", "status", "level", "order_by",
                     "service", "op", "name", "min_ms", "release", "env", "limit",
                     "columns", "sort", "markdown", "mermaid", "bindings",
@@ -122,6 +128,8 @@ internal enum DashboardYAMLEmitter: Sendable {
                 return ["column", "direction"]
             case .widgetAnnotation:
                 return ["query", "kind", "label", "label_field", "limit"]
+            case .funnelStep:
+                return ["id", "label", "query", "formula", "agg"]
             case .namedQueriesMap, .generic:
                 return []
             }

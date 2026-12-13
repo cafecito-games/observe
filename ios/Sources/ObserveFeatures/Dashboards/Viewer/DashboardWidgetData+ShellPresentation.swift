@@ -10,6 +10,8 @@ extension DashboardWidgetData {
         switch self {
         case .metric(let primary, _):
             return primary.series.allSatisfy { $0.points.isEmpty && $0.summary.isEmpty }
+        case .metricPair(let x, let y):
+            return x.series.allSatisfy { $0.points.isEmpty } || y.series.allSatisfy { $0.points.isEmpty }
         case .metricDistribution(let result):
             return result.series.isEmpty || result.series.allSatisfy { $0.buckets.isEmpty || $0.count < 1 }
         case .formula(let formulaData):
@@ -24,6 +26,13 @@ extension DashboardWidgetData {
                 case .loading, .failed, .serverSupportRequired:
                     return false
                 }
+            }
+        case .funnel(let funnelData):
+            return funnelData.stages.allSatisfy { stage in
+                guard let series = stage.formulaResult?.series, !series.isEmpty else {
+                    return true
+                }
+                return series.allSatisfy { $0.value == nil }
             }
         case .log(let primary, _, _):
             return primary.logs.isEmpty
@@ -49,6 +58,8 @@ extension DashboardWidgetData {
         switch self {
         case .metric(let primary, _):
             return "\(primary.series.count) metric series loaded"
+        case .metricPair(let x, let y):
+            return "\(x.series.count) X and \(y.series.count) Y metric series loaded"
         case .metricDistribution(let result):
             return "\(result.series.count) distribution series loaded"
         case .formula(let formulaData):
@@ -56,6 +67,9 @@ extension DashboardWidgetData {
         case .metricTable(_, let columns):
             let count = columns.count
             return "\(count) table \(count == 1 ? "column" : "columns") loaded"
+        case .funnel(let funnelData):
+            let count = funnelData.stages.count
+            return "\(count) funnel \(count == 1 ? "stage" : "stages") loaded"
         case .log(let primary, _, _):
             let count = primary.logs.count
             return "\(count) log \(count == 1 ? "record" : "records") loaded"

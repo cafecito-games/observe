@@ -210,6 +210,18 @@ public enum DashboardWidgetPaletteCatalog: Sendable {
             isFeatured: false
         ),
         DashboardWidgetPaletteItem(
+            widgetType: .calendarHeatmap,
+            title: "Calendar heatmap",
+            subtitle: "Daily activity grid aligned by weekday and time zone",
+            systemImage: "calendar",
+            group: .chartsAndDistributions,
+            keywords: [
+                "calendar", "heatmap", "daily", "activity", "incidents", "weeks", "months", "time_zone", "weekday",
+            ],
+            requiresQueryConfiguration: true,
+            isFeatured: false
+        ),
+        DashboardWidgetPaletteItem(
             widgetType: .histogram,
             title: "Distribution",
             subtitle: "Value distribution histogram buckets",
@@ -232,12 +244,56 @@ public enum DashboardWidgetPaletteCatalog: Sendable {
             isFeatured: false
         ),
         DashboardWidgetPaletteItem(
+            widgetType: .funnel,
+            title: "Conversion funnel",
+            subtitle: "Ordered multi-step conversion and drop-off stages",
+            systemImage: "line.3.horizontal.decrease.circle",
+            group: .chartsAndDistributions,
+            keywords: [
+                "funnel", "conversion", "dropoff", "drop-off", "onboarding", "checkout", "stages", "steps",
+            ],
+            requiresQueryConfiguration: true,
+            isFeatured: false
+        ),
+        DashboardWidgetPaletteItem(
+            widgetType: .geoMap,
+            title: "Geographic map",
+            subtitle: "Choropleth map of grouped metrics by ISO region code",
+            systemImage: "globe.americas",
+            group: .chartsAndDistributions,
+            keywords: ["geo", "map", "choropleth", "world", "country", "region", "states", "europe", "geography"],
+            requiresQueryConfiguration: true,
+            isFeatured: false
+        ),
+        DashboardWidgetPaletteItem(
             widgetType: .stateTimeline,
             title: "State timeline",
             subtitle: "Discrete operational states and outages across time",
             systemImage: "rectangle.split.3x1.fill",
             group: .chartsAndDistributions,
             keywords: ["state", "timeline", "availability", "uptime", "outage", "status", "slo", "health", "probe"],
+            requiresQueryConfiguration: true,
+            isFeatured: false
+        ),
+        DashboardWidgetPaletteItem(
+            widgetType: .treemap,
+            title: "Treemap",
+            subtitle: "Hierarchical proportional area breakdown for additive usage",
+            systemImage: "square.grid.2x2",
+            group: .chartsAndDistributions,
+            keywords: [
+                "treemap", "hierarchy", "nested", "disk", "storage", "memory", "resource", "usage", "proportional",
+            ],
+            requiresQueryConfiguration: true,
+            isFeatured: false
+        ),
+        DashboardWidgetPaletteItem(
+            widgetType: .scatter,
+            title: "Scatter plot",
+            subtitle: "Compare two paired metric queries as X/Y points",
+            systemImage: "chart.dots.scatter",
+            group: .chartsAndDistributions,
+            keywords: ["scatter", "correlation", "xy", "paired", "points", "plot"],
             requiresQueryConfiguration: true,
             isFeatured: false
         ),
@@ -340,56 +396,4 @@ extension DashboardWidgetPaletteCatalog {
             isFeatured: true
         ),
     ]
-
-    /// Featured items surfaced in collapsed palette mode before expanding all widget types.
-    public static var featuredItems: [DashboardWidgetPaletteItem] {
-        allItems.filter(\.isFeatured)
-    }
-}
-
-extension DashboardWidgetPaletteCatalog {
-    /// Returns the palette metadata entry for a recognized version-1 widget type.
-    public static func item(for widgetType: DashboardWidgetType) -> DashboardWidgetPaletteItem {
-        allItems.first { $0.widgetType == widgetType }
-            ?? DashboardWidgetPaletteItem(
-                widgetType: widgetType,
-                title: widgetType.rawValue,
-                subtitle: "",
-                systemImage: "square.grid.2x2",
-                group: .operationalAndStreams,
-                keywords: [],
-                requiresQueryConfiguration: false,
-                isFeatured: false
-            )
-    }
-}
-
-extension DashboardWidgetPaletteCatalog {
-    /// Returns matching palette items grouped in canonical category order.
-    public static func groupedSections(matching searchQuery: String = "") -> [DashboardWidgetPaletteSection] {
-        DashboardWidgetPaletteGroup.allCases.compactMap { group in
-            let matches = allItems.filter { $0.group == group && $0.matches(searchQuery: searchQuery) }
-            return matches.isEmpty ? nil : DashboardWidgetPaletteSection(group: group, items: matches)
-        }
-    }
-
-    /// Resolves a concise display title for a mutable ``DashboardWidgetDraft``, matching
-    /// ``DashboardWidgetDisplayTitle`` conventions.
-    public static func displayTitle(for widget: DashboardWidgetDraft) -> String {
-        let explicit = widget.title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        if !explicit.isEmpty {
-            return explicit
-        }
-        switch widget.kind {
-        case .unsupported(let rawType):
-            let trimmed = rawType.trimmingCharacters(in: .whitespacesAndNewlines)
-            return trimmed.isEmpty ? "Unknown widget" : trimmed
-        case .known(let widgetType):
-            let metric = widget.metric?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            if !metric.isEmpty {
-                return metric
-            }
-            return item(for: widgetType).title
-        }
-    }
 }

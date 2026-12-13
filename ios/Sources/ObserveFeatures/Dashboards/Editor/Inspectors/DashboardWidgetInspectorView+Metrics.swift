@@ -11,8 +11,11 @@ extension DashboardWidgetInspectorView {
         .heatmapMode, .aggregation, .aggregationOrder, .aggregations, .step, .groupBy, .top,
         .whereFilters, .unit, .stackMode, .histogramMode, .target, .compare, .compareOffset, .compareDisplay,
         .trendPolarity, .sparkline, .colourBy, .threshold, .annotations, .of, .style,
-        .pieStyle, .showTotal, .pieLabels, .orientation, .barMode, .categoryBy, .seriesBy, .stateMap,
-        .freshness, .statusSort, .tileValues,
+        .pieStyle, .showTotal, .pieLabels, .treemapLabels, .treemapColour,
+        .orientation, .barMode, .categoryBy, .seriesBy, .stateMap,
+        .freshness, .statusSort, .tileValues, .timeZone, .weekStart, .colourScale,
+        .mapScope, .regionDimension,
+        .xLabel, .yLabel, .xUnit, .yUnit, .maxPoints,
     ]
 
     internal func hasAnyMetricOrChartControl(in allowedFields: Set<DashboardWidgetField>) -> Bool {
@@ -101,23 +104,11 @@ extension DashboardWidgetInspectorView {
             }
         }
         if allowedFields.contains(.groupBy) {
-            DashboardInspectorFieldRow(
-                label: "Group By",
-                isHighlighted: isFocused(.groupBy),
-                diagnostics: diagnostics(for: .groupBy, in: allDiagnostics)
-            ) {
-                DashboardInspectorTokenListControl(
-                    label: "Group By",
-                    addPlaceholder: "Add dimension",
-                    items: widget.groupBy
-                ) { updated in
-                    mutateWidget { $0.setGroupBy(updated) }
-                }
-            }
+            groupByControl(widget: widget, allDiagnostics: allDiagnostics)
         }
         if allowedFields.contains(.top) {
             DashboardInspectorFieldRow(
-                label: "Top N Series",
+                label: widget.kind.knownType == .treemap ? "Top N (per parent)" : "Top N Series",
                 hint: topHint(for: widget),
                 isHighlighted: isFocused(.top),
                 diagnostics: diagnostics(for: .top, in: allDiagnostics)
@@ -180,7 +171,22 @@ extension DashboardWidgetInspectorView {
             allowedFields: allowedFields,
             allDiagnostics: allDiagnostics
         )
+        treemapDisplayControls(
+            widget: widget,
+            allowedFields: allowedFields,
+            allDiagnostics: allDiagnostics
+        )
         statusGridDisplayControls(
+            widget: widget,
+            allowedFields: allowedFields,
+            allDiagnostics: allDiagnostics
+        )
+        calendarHeatmapDisplayControls(
+            widget: widget,
+            allowedFields: allowedFields,
+            allDiagnostics: allDiagnostics
+        )
+        geoMapDisplayControls(
             widget: widget,
             allowedFields: allowedFields,
             allDiagnostics: allDiagnostics
@@ -224,6 +230,7 @@ extension DashboardWidgetInspectorView {
                 .font(ObserveTypography.body)
             }
         }
+        scatterDisplayControls(widget: widget, allowedFields: allowedFields, allDiagnostics: allDiagnostics)
     }
 
     @ViewBuilder
@@ -365,36 +372,6 @@ extension DashboardWidgetInspectorView {
             }
             .pickerStyle(.segmented)
             .accessibilityLabel("Aggregation order")
-        }
-    }
-
-    private func quantileAggregationsControl(
-        widget: DashboardWidgetDraft,
-        allDiagnostics: [DashboardInspectorDiagnostic]
-    ) -> some View {
-        let selected = widget.aggregations
-        return DashboardInspectorFieldRow(
-            label: "Quantiles (aggs)",
-            hint: "Select at least two percentiles (defaults to p50, p90, p99 when empty).",
-            isHighlighted: isFocused(.aggregations),
-            diagnostics: diagnostics(for: .aggregations, in: allDiagnostics)
-        ) {
-            HStack(spacing: ObserveSpacing.xs) {
-                ForEach(DashboardInspectorValidation.percentileAggregations, id: \.self) { agg in
-                    let isSelected = selected.contains(agg)
-                    Button(agg.rawValue) {
-                        var next = selected
-                        if isSelected { next.removeAll { $0 == agg } } else { next.append(agg) }
-                        mutateWidget { $0.setAggregations(next) }
-                    }
-                    .font(ObserveTypography.codeCompact)
-                    .padding(.horizontal, ObserveSpacing.sm).padding(.vertical, ObserveSpacing.xs)
-                    .background(isSelected ? ObserveColors.accentSurface : ObserveColors.surfaceControl, in: Capsule())
-                    .foregroundStyle(isSelected ? ObserveColors.accentText : ObserveColors.textSecondary)
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Toggle quantile \(agg.rawValue)")
-                }
-            }
         }
     }
 }

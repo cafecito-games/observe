@@ -46,9 +46,15 @@ struct DashboardPieDecodingTests {
         let pieTypes = Set(
             record.document.sections.flatMap(\.rows).flatMap(\.widgets).compactMap(\.kind.knownType)
         )
+        let treemapRecord = try ObserveContractFixtures.treemapDashboardRecord()
+        let treemapTypes = Set(
+            treemapRecord.document.sections.flatMap(\.rows).flatMap(\.widgets).compactMap(\.kind.knownType)
+        )
         #expect(
-            legacyTypes.union(pieTypes)
-                == Set(DashboardWidgetType.allCases).subtracting([.statusGrid, .diagram, .stateTimeline])
+            legacyTypes.union(pieTypes).union(treemapTypes)
+                == Set(DashboardWidgetType.allCases).subtracting([
+                    .calendarHeatmap, .statusGrid, .funnel, .geoMap, .diagram, .stateTimeline, .scatter,
+                ])
         )
     }
 

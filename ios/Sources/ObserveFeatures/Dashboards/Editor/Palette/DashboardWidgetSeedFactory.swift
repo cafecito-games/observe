@@ -12,7 +12,11 @@ public enum DashboardWidgetConfigurationReadiness: Sendable, Hashable {
     case unsupported(rawType: String)
 
     private static let anyDataSourceTypes: Set<DashboardWidgetType> = [
-        .stat, .meter, .timeseries, .bar, .pie, .heatmap, .statusGrid, .stackedArea, .stateTimeline,
+        .stat, .meter, .timeseries, .bar, .pie, .treemap, .heatmap, .calendarHeatmap, .statusGrid, .stackedArea,
+        .geoMap, .stateTimeline,
+    ]
+    private static let metricOnlyPromptTypes: Set<DashboardWidgetType> = [
+        .heatmap, .statusGrid, .geoMap, .stateTimeline,
     ]
     private static let metricOnlySourceTypes: Set<DashboardWidgetType> = [
         .quantileBand, .histogram, .boxPlot,
@@ -58,19 +62,20 @@ public enum DashboardWidgetConfigurationReadiness: Sendable, Hashable {
 
         var missing: [String] = []
         if widgetType == .heatmap && widget.effectiveHeatmapMode == .distribution {
-            if !hasQuery && !hasMetric {
-                missing.append("Select a metric or metric query.")
-            }
-            if !hasQuery && !hasNonEmptyText(widget.step) {
-                missing.append("Set a bucket step divisible by 10s.")
-            }
-            return missing
+            return missingDistributionHeatmapReasons(for: widget, hasQuery: hasQuery, hasMetric: hasMetric)
+        }
+        if widgetType == .scatter {
+            return missingScatterReasons(for: widget)
         }
         if anyDataSourceTypes.contains(widgetType), !hasAnySource {
-            let prompt =
-                (widgetType == .heatmap || widgetType == .statusGrid || widgetType == .stateTimeline)
-                ? "Select a metric, metric query, or formula."
-                : "Select a metric, named query, or formula."
+            let prompt: String
+            if widgetType == .calendarHeatmap {
+                prompt = "Select a metric, named query, or log source."
+            } else if metricOnlyPromptTypes.contains(widgetType) {
+                prompt = "Select a metric, metric query, or formula."
+            } else {
+                prompt = "Select a metric, named query, or formula."
+            }
             missing.append(prompt)
         }
         if metricOnlySourceTypes.contains(widgetType), !hasQuery && !hasMetric {
@@ -96,34 +101,53 @@ public enum DashboardWidgetConfigurationReadiness: Sendable, Hashable {
         boardProject: String?
     ) -> [String] {
         var missing: [String] = []
-        if widgetType == .statusGrid {
+        switch widgetType {
+        case .statusGrid:
             missing.append(
                 contentsOf: missingStatusGridReasons(for: widget, hasQuery: hasQuery, hasFormula: hasFormula))
+        case .geoMap:
+            if !hasQuery && !hasFormula && widget.groupBy.count != 1 {
+                missing.append("Set exactly one group_by dimension for region codes.")
+            }
+        case .meter:
+            if (widget.of ?? 0) <= 0 {
+                missing.append("Set a positive target denominator.")
+            }
+        case .treemap:
+            if !hasQuery, !hasFormula, widget.groupBy.isEmpty {
+                missing.append("Add at least one group_by dimension to define hierarchy levels.")
+            }
+        case .serviceGraph:
+            if !hasNonEmptyText(widget.project), !hasNonEmptyText(boardProject) {
+                missing.append("Set a project on this widget or board.")
+            }
+        default:
+            missing.append(contentsOf: missingStructuralWidgetReasons(for: widget, widgetType: widgetType))
         }
-        if widgetType == .meter, (widget.of ?? 0) <= 0 {
-            missing.append("Set a positive target denominator.")
-        }
-        if widgetType == .serviceGraph, !hasNonEmptyText(widget.project), !hasNonEmptyText(boardProject) {
-            missing.append("Set a project on this widget or board.")
-        }
-        if widgetType == .stateTimeline, widget.stateMap.isEmpty {
-            missing.append("Add at least one state mapping.")
-        }
-        if widgetType == .note, !hasNonEmptyText(widget.markdown) {
-            missing.append("Add Markdown text for this note.")
-        }
-        if widgetType == .diagram, !hasNonEmptyText(widget.mermaid) {
-            missing.append("Add Mermaid diagram source.")
-        }
-        if widgetType == .table {
+        return missing
+    }
+
+    private static func missingStructuralWidgetReasons(
+        for widget: DashboardWidgetDraft,
+        widgetType: DashboardWidgetType
+    ) -> [String] {
+        switch widgetType {
+        case .stateTimeline:
+            return widget.stateMap.isEmpty ? ["Add at least one state mapping."] : []
+        case .funnel:
+            return missingFunnelReasons(for: widget)
+        case .note:
+            return hasNonEmptyText(widget.markdown) ? [] : ["Add Markdown text for this note."]
+        case .diagram:
+            return hasNonEmptyText(widget.mermaid) ? [] : ["Add Mermaid diagram source."]
+        case .table:
             let hasConfiguredColumn = widget.columns.contains { column in
                 hasNonEmptyText(column.query) || hasNonEmptyText(column.formula)
             }
-            if !hasConfiguredColumn {
-                missing.append("Add at least one metric or formula column.")
-            }
+            return hasConfiguredColumn ? [] : ["Add at least one metric or formula column."]
+        default:
+            return []
         }
-        return missing
     }
 
     private static func missingStatusGridReasons(
@@ -139,6 +163,43 @@ public enum DashboardWidgetConfigurationReadiness: Sendable, Hashable {
             reasons.append("Configure colour_by thresholds.")
         }
         return reasons
+    }
+
+    private static func missingDistributionHeatmapReasons(
+        for widget: DashboardWidgetDraft,
+        hasQuery: Bool,
+        hasMetric: Bool
+    ) -> [String] {
+        var missing: [String] = []
+        if !hasQuery && !hasMetric {
+            missing.append("Select a metric or metric query.")
+        }
+        if !hasQuery && !hasNonEmptyText(widget.step) {
+            missing.append("Set a bucket step divisible by 10s.")
+        }
+        return missing
+    }
+
+    private static func missingScatterReasons(for widget: DashboardWidgetDraft) -> [String] {
+        var missing: [String] = []
+        if !hasNonEmptyText(widget.xQuery) {
+            missing.append("Select an X-axis metric query.")
+        }
+        if !hasNonEmptyText(widget.yQuery) {
+            missing.append("Select a Y-axis metric query.")
+        }
+        return missing
+    }
+
+    private static func missingFunnelReasons(for widget: DashboardWidgetDraft) -> [String] {
+        guard widget.steps.count >= 2 else {
+            return ["Add at least 2 conversion stages."]
+        }
+        let hasIncompleteStage = widget.steps.contains { step in
+            !hasNonEmptyText(step.label)
+                || (!hasNonEmptyText(step.query) && !hasNonEmptyText(step.formula))
+        }
+        return hasIncompleteStage ? ["Configure label and query or formula for every funnel stage."] : []
     }
 
     private static func hasNonEmptyText(_ value: String?) -> Bool {
@@ -178,7 +239,7 @@ public enum DashboardWidgetSeedFactory: Sendable {
         case .meter:
             denominator = defaultMeterDenominator
             rawObject["of"] = .double(defaultMeterDenominator)
-        case .stackedArea, .pie:
+        case .stackedArea, .pie, .treemap, .funnel:
             aggregation = .sum
             rawObject["agg"] = .string(MetricAggregation.sum.rawValue)
         case .stateTimeline:
@@ -188,6 +249,10 @@ public enum DashboardWidgetSeedFactory: Sendable {
             rawObject["mermaid"] = .string(defaultDiagramMermaid)
         case .statusGrid:
             return makeStatusGridSeed(id: id, title: paletteItem.title, span: span, baseRawObject: rawObject)
+        case .calendarHeatmap:
+            return makeCalendarHeatmapSeed(id: id, title: paletteItem.title, span: span, baseRawObject: rawObject)
+        case .geoMap:
+            return makeGeoMapSeed(id: id, title: paletteItem.title, span: span, baseRawObject: rawObject)
         case .note:
             markdown = defaultNoteMarkdown
             rawObject["markdown"] = .string(defaultNoteMarkdown)
@@ -258,6 +323,44 @@ public enum DashboardWidgetSeedFactory: Sendable {
             colourBy: starterColour,
             freshness: "5m",
             statusSort: .name,
+            rawObject: rawObject
+        )
+    }
+
+    private static func makeCalendarHeatmapSeed(
+        id: UUID,
+        title: String,
+        span: Int?,
+        baseRawObject: [String: JSONValue]
+    ) -> DashboardWidgetDraft {
+        var rawObject = baseRawObject
+        rawObject["agg"] = .string(MetricAggregation.sum.rawValue)
+        rawObject["time_zone"] = .string(DashboardWidget.defaultCalendarHeatmapTimeZone)
+        return DashboardWidgetDraft(
+            id: id,
+            kind: .known(.calendarHeatmap),
+            title: title,
+            span: span,
+            aggregation: .sum,
+            timeZone: DashboardWidget.defaultCalendarHeatmapTimeZone,
+            rawObject: rawObject
+        )
+    }
+
+    private static func makeGeoMapSeed(
+        id: UUID,
+        title: String,
+        span: Int?,
+        baseRawObject: [String: JSONValue]
+    ) -> DashboardWidgetDraft {
+        var rawObject = baseRawObject
+        rawObject["map_scope"] = .string(DashboardGeoMapScope.world.rawValue)
+        return DashboardWidgetDraft(
+            id: id,
+            kind: .known(.geoMap),
+            title: title,
+            span: span,
+            mapScope: .world,
             rawObject: rawObject
         )
     }

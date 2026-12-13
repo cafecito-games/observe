@@ -20,6 +20,9 @@ extension DashboardDecoder {
 
     internal struct DecodedWidgetVisualization {
         let heatmapMode: DashboardHeatmapMode?
+        let timeZone: String?
+        let weekStart: DashboardWeekStart?
+        let colourScale: DashboardColourScale?
         let aggregation: MetricAggregation?
         let aggregationOrder: DashboardAggregationOrder?
         let aggregations: [MetricAggregation]
@@ -41,14 +44,18 @@ extension DashboardDecoder {
         let pieStyle: DashboardPieStyle?
         let showTotal: Bool
         let pieLabels: DashboardPieLabels?
-        let orientation: DashboardBarOrientation?
-        let barMode: DashboardBarMode?
-        let categoryBy: String?
-        let seriesBy: String?
+        let treemapLabels: DashboardTreemapLabels?
+        let treemapColour: DashboardTreemapColourMode?
+        let bar: DecodedBarVisualization
         let stateMap: [DashboardStateMapping]
+        let scatter: DecodedScatterVisualization
         let freshness: String?
         let statusSort: DashboardStatusGridSort?
         let tileValues: Bool
+        let steps: [DashboardFunnelStep]
+        let funnelLayout: DashboardFunnelLayout?
+        let mapScope: DashboardGeoMapScope?
+        let regionDimension: String?
     }
 
     internal struct DecodedWidgetFilters {
@@ -103,17 +110,21 @@ extension DashboardDecoder {
         )
     }
 
-    private struct DecodedBarVisualization {
+    internal struct DecodedBarVisualization {
         let orientation: DashboardBarOrientation?
         let barMode: DashboardBarMode?
         let categoryBy: String?
         let seriesBy: String?
     }
 
-    private struct DecodedStatusGridVisualization {
-        let freshness: String?
-        let statusSort: DashboardStatusGridSort?
-        let tileValues: Bool
+    internal struct DecodedScatterVisualization {
+        let xQuery: String?
+        let yQuery: String?
+        let xLabel: String?
+        let yLabel: String?
+        let xUnit: String?
+        let yUnit: String?
+        let maxPoints: Int?
     }
 
     internal static func decodeWidgetVisualization(
@@ -124,11 +135,19 @@ extension DashboardDecoder {
         if let denominator, denominator <= 0 {
             throw decodingFailure(path: joinPath(path, "of"), reason: "must be a positive finite number")
         }
+        let pie = try decodePieVisualization(object, path: path)
         let bar = try decodeBarVisualization(object, path: path)
         let statusGrid = try decodeStatusGridVisualization(object, path: path)
         let statComparison = try decodeStatComparisonVisualization(object, path: path)
+        let treemap = try decodeTreemapVisualization(object, path: path)
+        let scatter = try decodeScatterVisualization(object, path: path)
+        let calendarHeatmap = try decodeCalendarHeatmapVisualization(object, path: path)
+        let funnel = try decodeFunnelVisualization(object, path: path)
+        let geoMap = try decodeGeoMapVisualization(object, path: path)
         return DecodedWidgetVisualization(
             heatmapMode: try optionalStrictEnum(in: object, key: "heatmap_mode", path: joinPath(path, "heatmap_mode")),
+            timeZone: calendarHeatmap.timeZone, weekStart: calendarHeatmap.weekStart,
+            colourScale: calendarHeatmap.colourScale,
             aggregation: try optionalEnum(in: object, key: "agg", path: joinPath(path, "agg")),
             aggregationOrder: try optionalEnum(in: object, key: "agg_order", path: joinPath(path, "agg_order")),
             aggregations: try optionalEnumArray(in: object, key: "aggs", path: joinPath(path, "aggs")),
@@ -139,10 +158,8 @@ extension DashboardDecoder {
                 in: object, key: "histogram_mode", path: joinPath(path, "histogram_mode")
             ),
             compare: try optionalStrictEnum(in: object, key: "compare", path: joinPath(path, "compare")),
-            compareOffset: statComparison.compareOffset,
-            compareDisplay: statComparison.compareDisplay,
-            trendPolarity: statComparison.trendPolarity,
-            target: statComparison.target,
+            compareOffset: statComparison.compareOffset, compareDisplay: statComparison.compareDisplay,
+            trendPolarity: statComparison.trendPolarity, target: statComparison.target,
             sparkline: try optionalBool(
                 in: object, key: "sparkline", defaultValue: false, path: joinPath(path, "sparkline")
             ),
@@ -151,62 +168,14 @@ extension DashboardDecoder {
             annotations: try decodeWidgetAnnotations(in: object, path: joinPath(path, "annotations")),
             of: denominator,
             style: try optionalStrictEnum(in: object, key: "style", path: joinPath(path, "style")),
-            pieStyle: try optionalStrictEnum(in: object, key: "pie_style", path: joinPath(path, "pie_style")),
-            showTotal: try optionalStrictBool(
-                in: object, key: "show_total", defaultValue: false, path: joinPath(path, "show_total")
-            ),
-            pieLabels: try optionalStrictEnum(in: object, key: "pie_labels", path: joinPath(path, "pie_labels")),
-            orientation: bar.orientation, barMode: bar.barMode, categoryBy: bar.categoryBy, seriesBy: bar.seriesBy,
+            pieStyle: pie.style, showTotal: pie.showTotal, pieLabels: pie.labels,
+            treemapLabels: treemap.labels, treemapColour: treemap.colour,
+            bar: bar,
             stateMap: try decodeStateMap(in: object, path: joinPath(path, "state_map")),
-            freshness: statusGrid.freshness, statusSort: statusGrid.statusSort, tileValues: statusGrid.tileValues
-        )
-    }
-
-    private static func decodeStatusGridVisualization(
-        _ object: [String: JSONValue],
-        path: String
-    ) throws -> DecodedStatusGridVisualization {
-        DecodedStatusGridVisualization(
-            freshness: try decodeStrictOptionalNonEmptyString(
-                in: object,
-                key: "freshness",
-                path: joinPath(path, "freshness")
-            ),
-            statusSort: try optionalStrictEnum(
-                in: object,
-                key: "status_sort",
-                path: joinPath(path, "status_sort")
-            ),
-            tileValues: try optionalStrictBool(
-                in: object,
-                key: "tile_values",
-                defaultValue: false,
-                path: joinPath(path, "tile_values")
-            )
-        )
-    }
-
-    private static func decodeBarVisualization(
-        _ object: [String: JSONValue],
-        path: String
-    ) throws -> DecodedBarVisualization {
-        DecodedBarVisualization(
-            orientation: try optionalStrictEnum(
-                in: object,
-                key: "orientation",
-                path: joinPath(path, "orientation")
-            ),
-            barMode: try optionalStrictEnum(in: object, key: "bar_mode", path: joinPath(path, "bar_mode")),
-            categoryBy: try decodeStrictOptionalNonEmptyString(
-                in: object,
-                key: "category_by",
-                path: joinPath(path, "category_by")
-            ),
-            seriesBy: try decodeStrictOptionalNonEmptyString(
-                in: object,
-                key: "series_by",
-                path: joinPath(path, "series_by")
-            )
+            scatter: scatter,
+            freshness: statusGrid.freshness, statusSort: statusGrid.statusSort, tileValues: statusGrid.tileValues,
+            steps: funnel.steps, funnelLayout: funnel.layout,
+            mapScope: geoMap.mapScope, regionDimension: geoMap.regionDimension
         )
     }
 
@@ -243,23 +212,6 @@ extension DashboardDecoder {
             mermaid: try optionalVerbatimString(in: object, key: "mermaid", path: joinPath(path, "mermaid")),
             bindings: try decodeDiagramBindings(in: object, path: joinPath(path, "bindings"))
         )
-    }
-
-    private static func decodeStrictOptionalNonEmptyString(
-        in object: [String: JSONValue],
-        key: String,
-        path: String
-    ) throws -> String? {
-        guard let rawValue = object[key] else {
-            return nil
-        }
-        guard case .string(let stringValue) = rawValue else {
-            throw decodingFailure(path: path, reason: "expected string")
-        }
-        guard !stringValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            throw decodingFailure(path: path, reason: "must not be empty")
-        }
-        return stringValue
     }
 
     internal static func decodeColourThresholds(
@@ -320,20 +272,5 @@ extension DashboardDecoder {
             label: label,
             unknownFields: extractUnknownFields(from: thresholdObject, knownKeys: thresholdRuleKnownKeys)
         )
-    }
-
-    private static func optionalStrictBool(
-        in object: [String: JSONValue],
-        key: String,
-        defaultValue: Bool,
-        path: String
-    ) throws -> Bool {
-        guard let rawValue = object[key] else {
-            return defaultValue
-        }
-        guard case .bool(let boolValue) = rawValue else {
-            throw decodingFailure(path: path, reason: "expected boolean")
-        }
-        return boolValue
     }
 }

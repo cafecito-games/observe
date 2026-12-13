@@ -118,6 +118,14 @@ extension DashboardQueryPlanner {
             let resolvedGroupBy = try validateGroupBy(widget.groupBy)
             try validateMultiSeriesBarDimensions(widget, effectiveGroupBy: resolvedGroupBy, isFormula: false)
         }
+        if widgetType == .treemap {
+            let resolvedGroupBy = try validateGroupBy(widget.groupBy)
+            guard !resolvedGroupBy.isEmpty else {
+                throw .invalidGroupBy(
+                    reason: "treemap widget requires at least one group_by dimension to define hierarchy levels"
+                )
+            }
+        }
     }
 
     internal struct LogWidgetPlanInput {

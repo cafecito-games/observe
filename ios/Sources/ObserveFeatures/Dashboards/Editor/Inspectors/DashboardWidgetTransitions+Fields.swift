@@ -137,7 +137,9 @@ internal enum DashboardWidgetFieldCodec: Sendable {
         FieldBinding(field: .groupBy, isPopulated: { !$0.groupBy.isEmpty }, clear: { $0.setGroupBy([]) }),
         FieldBinding(field: .top, isPopulated: { $0.top != nil }, clear: { _ = try? $0.setTop(nil) }),
     ]
+}
 
+extension DashboardWidgetFieldCodec {
     private static let visualizationBindings: [FieldBinding] = [
         FieldBinding(
             field: .heatmapMode,
@@ -210,6 +212,16 @@ internal enum DashboardWidgetFieldCodec: Sendable {
         FieldBinding(field: .showTotal, isPopulated: { $0.showTotal }, clear: { $0.setShowTotal(false) }),
         FieldBinding(field: .pieLabels, isPopulated: { $0.pieLabels != nil }, clear: { $0.setPieLabels(nil) }),
         FieldBinding(
+            field: .treemapLabels,
+            isPopulated: { $0.treemapLabels != nil },
+            clear: { $0.setTreemapLabels(nil) }
+        ),
+        FieldBinding(
+            field: .treemapColour,
+            isPopulated: { $0.treemapColour != nil },
+            clear: { $0.setTreemapColour(nil) }
+        ),
+        FieldBinding(
             field: .orientation,
             isPopulated: { $0.orientation != nil },
             clear: { $0.setOrientation(nil) }
@@ -237,6 +249,36 @@ internal enum DashboardWidgetFieldCodec: Sendable {
         FieldBinding(field: .freshness, isPopulated: { $0.freshness != nil }, clear: { $0.setFreshness(nil) }),
         FieldBinding(field: .statusSort, isPopulated: { $0.statusSort != nil }, clear: { $0.setStatusSort(nil) }),
         FieldBinding(field: .tileValues, isPopulated: { $0.tileValues }, clear: { $0.setTileValues(false) }),
+        FieldBinding(field: .xQuery, isPopulated: { $0.xQuery != nil }, clear: { $0.setXQuery(nil) }),
+        FieldBinding(field: .yQuery, isPopulated: { $0.yQuery != nil }, clear: { $0.setYQuery(nil) }),
+        FieldBinding(field: .xLabel, isPopulated: { $0.xLabel != nil }, clear: { $0.setXLabel(nil) }),
+        FieldBinding(field: .yLabel, isPopulated: { $0.yLabel != nil }, clear: { $0.setYLabel(nil) }),
+        FieldBinding(field: .xUnit, isPopulated: { $0.xUnit != nil }, clear: { $0.setXUnit(nil) }),
+        FieldBinding(field: .yUnit, isPopulated: { $0.yUnit != nil }, clear: { $0.setYUnit(nil) }),
+        FieldBinding(
+            field: .maxPoints,
+            isPopulated: { $0.maxPoints != nil },
+            clear: { _ = try? $0.setMaxPoints(nil) }
+        ),
+        FieldBinding(field: .timeZone, isPopulated: { $0.timeZone != nil }, clear: { $0.setTimeZone(nil) }),
+        FieldBinding(field: .weekStart, isPopulated: { $0.weekStart != nil }, clear: { $0.setWeekStart(nil) }),
+        FieldBinding(field: .colourScale, isPopulated: { $0.colourScale != nil }, clear: { $0.setColourScale(nil) }),
+        FieldBinding(
+            field: .steps,
+            isPopulated: { !$0.steps.isEmpty },
+            clear: { _ = try? $0.setSteps([]) }
+        ),
+        FieldBinding(
+            field: .funnelLayout,
+            isPopulated: { $0.funnelLayout != nil },
+            clear: { $0.setFunnelLayout(nil) }
+        ),
+        FieldBinding(field: .mapScope, isPopulated: { $0.mapScope != nil }, clear: { $0.setMapScope(nil) }),
+        FieldBinding(
+            field: .regionDimension,
+            isPopulated: { $0.regionDimension != nil },
+            clear: { $0.setRegionDimension(nil) }
+        ),
     ]
 }
 

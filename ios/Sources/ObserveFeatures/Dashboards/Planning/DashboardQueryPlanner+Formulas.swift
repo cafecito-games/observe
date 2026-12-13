@@ -89,12 +89,7 @@ extension DashboardQueryPlanner {
         let baseLeaves = try resolveAndValidateFormulaLeaves(
             leafNames: graph.leafQueryNames, widget: widget, widgetType: widgetType, context: context
         )
-        if widgetType == .bar && widget.effectiveBarMode.isMultiSeries {
-            try validateMultiSeriesBarDimensions(
-                widget, effectiveGroupBy: baseLeaves.groupedDimensions, isFormula: true
-            )
-        }
-        return try applyStatusGridFormulaConstraints(widget: widget, widgetType: widgetType, leaves: baseLeaves)
+        return try applyTypeSpecificFormulaConstraints(widget: widget, widgetType: widgetType, leaves: baseLeaves)
     }
 
     private static func makePrimaryFormulaSpec(
@@ -104,32 +99,36 @@ extension DashboardQueryPlanner {
         effectiveAggregation: MetricAggregation,
         options: (resolvedTop: Int?, compareMode: DashboardCompareMode?)
     ) -> FormulaOutputSemanticSpec {
-        let primaryOutput: BatchMetricOutput =
-            (widgetType == .stat || widgetType == .meter || widgetType == .bar || widgetType == .pie)
-            ? .scalar
-            : .series
+        let isScalar = [.stat, .meter, .bar, .pie, .treemap, .geoMap].contains(widgetType)
+        let primaryOutput: BatchMetricOutput = isScalar ? .scalar : .series
+        let isStackedBar = widgetType == .bar && widget.effectiveBarMode.isStacked
         let passEffectiveAggregation =
-            widgetType == .stackedArea || widgetType == .pie || widgetType == .stateTimeline
-            || (widgetType == .bar && widget.effectiveBarMode.isStacked)
-        let isMultiSeriesBar = widgetType == .bar && widget.effectiveBarMode.isMultiSeries
+            [.stackedArea, .pie, .treemap, .stateTimeline].contains(widgetType) || isStackedBar
+        let omitsWireTop =
+            [.pie, .treemap, .statusGrid, .geoMap].contains(widgetType)
+            || (widgetType == .bar && widget.effectiveBarMode.isMultiSeries)
         return FormulaOutputSemanticSpec(
             expression: expression,
             output: primaryOutput,
             aggregation: passEffectiveAggregation ? effectiveAggregation : widget.aggregation,
-            aggregationOrder: primaryOutput == .scalar ? widget.aggregationOrder : nil,
-            top: (widgetType == .pie || widgetType == .statusGrid || isMultiSeriesBar) ? nil : options.resolvedTop,
+            aggregationOrder: isScalar ? widget.aggregationOrder : nil,
+            top: omitsWireTop ? nil : options.resolvedTop,
             compare: options.compareMode
         )
     }
 
-    private static func applyStatusGridFormulaConstraints(
+    private static func applyTypeSpecificFormulaConstraints(
         widget: DashboardWidget,
         widgetType: DashboardWidgetType,
         leaves: ResolvedFormulaLeaves
     ) throws(DashboardPlanningError) -> ResolvedFormulaLeaves {
-        guard widgetType == .statusGrid else {
-            return leaves
+        if widgetType == .bar && widget.effectiveBarMode.isMultiSeries {
+            try validateMultiSeriesBarDimensions(widget, effectiveGroupBy: leaves.groupedDimensions, isFormula: true)
         }
+        if widgetType == .geoMap {
+            try validateGeoMapFormulaLeaves(widget: widget, leaves: leaves)
+        }
+        guard widgetType == .statusGrid else { return leaves }
         if leaves.groupedDimensions.isEmpty {
             throw .invalidFormula(reason: "status_grid formula must reference at least one grouped query")
         }
@@ -282,7 +281,7 @@ extension DashboardQueryPlanner {
             return widget.aggregation ?? .last
         }
         let isStackedBar = widgetType == .bar && widget.effectiveBarMode.isStacked
-        guard widgetType == .stackedArea || widgetType == .pie || isStackedBar else {
+        guard widgetType == .stackedArea || widgetType == .pie || widgetType == .treemap || isStackedBar else {
             return widget.aggregation ?? .avg
         }
         let subject = isStackedBar ? "\(widget.effectiveBarMode.rawValue) bar" : widgetType.rawValue

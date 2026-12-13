@@ -56,14 +56,21 @@ extension DashboardQueryPlanner {
         switch widgetType {
         case .heatmap where widget.effectiveHeatmapMode == .distribution:
             return try compileDistributionHeatmapWidget(widget, context: context)
-        case .stat, .meter, .timeseries, .stackedArea, .bar, .pie, .heatmap, .statusGrid, .stateTimeline:
+        case .calendarHeatmap:
+            return try compileCalendarHeatmapWidget(widget, context: context)
+        case .stat, .meter, .timeseries, .stackedArea, .bar, .pie, .treemap, .heatmap, .statusGrid, .geoMap,
+            .stateTimeline:
             return try compileMetricOrLogWidget(widget, widgetType: widgetType, context: context)
         case .quantileBand:
             return try compileQuantileBandWidget(widget, context: context)
         case .histogram, .boxPlot:
             return try compileDistributionWidget(widget, widgetType: widgetType, context: context)
+        case .funnel:
+            return try compileFunnelWidget(widget, context: context)
         case .diagram:
             return try compileDiagramWidget(widget, context: context)
+        case .scatter:
+            return try compileScatterWidget(widget, context: context)
         case .table:
             return try compileTableWidget(widget, context: context)
         case .logVolume, .logStream, .alertStatus, .alertList, .issueList, .transactions, .serviceGraph, .sessionHealth,
@@ -94,7 +101,8 @@ extension DashboardQueryPlanner {
         }
 
         let source = try resolveMetricOrLogSource(widget, widgetType: widgetType, context: context)
-        let requiresMetrics = widgetType == .heatmap || widgetType == .statusGrid || widgetType == .stateTimeline
+        let requiresMetrics =
+            widgetType == .heatmap || widgetType == .statusGrid || widgetType == .geoMap || widgetType == .stateTimeline
         if requiresMetrics && source.querySource == .logs {
             throw .invalidDataSource(reason: "\(widgetType.rawValue) widget requires a metric source, not logs")
         }
@@ -286,7 +294,7 @@ extension DashboardQueryPlanner {
             return [effectiveAgg ?? .last]
         }
         let isStackedBar = widgetType == .bar && widget.effectiveBarMode.isStacked
-        guard widgetType == .stackedArea || widgetType == .pie || isStackedBar else {
+        guard widgetType == .stackedArea || widgetType == .pie || widgetType == .treemap || isStackedBar else {
             return [effectiveAgg ?? .avg]
         }
         let subject = isStackedBar ? "\(widget.effectiveBarMode.rawValue) bar" : widgetType.rawValue
@@ -361,6 +369,21 @@ extension DashboardQueryPlanner {
         if isMultiSeriesBar {
             try validateMultiSeriesBarDimensions(
                 input.widget,
+                effectiveGroupBy: resolvedGroupBy,
+                isFormula: false
+            )
+        }
+        if input.widgetType == .treemap {
+            try validateTreemapMetricGroupingAndTop(
+                widget: input.widget,
+                namedQuery: input.namedQuery,
+                resolvedGroupBy: resolvedGroupBy
+            )
+            return (resolvedGroupBy, nil)
+        }
+        if input.widgetType == .geoMap {
+            try validateGeoMapGrouping(
+                widget: input.widget,
                 effectiveGroupBy: resolvedGroupBy,
                 isFormula: false
             )

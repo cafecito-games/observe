@@ -142,6 +142,51 @@ func TestDashboardHumaSchemaGeneration(t *testing.T) {
 		assert.Equal(t, []any{"deployment", "incident"}, kindProp.Enum)
 	}
 
+	if dashboard.IsValidWidgetType("calendar_heatmap") {
+		timeZoneProp := widgetSchema.Properties["time_zone"]
+		require.NotNil(t, timeZoneProp, "time_zone must reach the contract")
+		assert.Equal(t, "string", timeZoneProp.Type)
+
+		weekStartProp := widgetSchema.Properties["week_start"]
+		require.NotNil(t, weekStartProp, "week_start must reach the contract")
+		assert.Equal(t, []any{"monday", "sunday"}, weekStartProp.Enum)
+
+		colourScaleProp := widgetSchema.Properties["colour_scale"]
+		require.NotNil(t, colourScaleProp, "colour_scale must reach the contract")
+		assert.Equal(t, []any{"sequential", "severity"}, colourScaleProp.Enum)
+	}
+
+	if dashboard.IsValidWidgetType("funnel") {
+		stepsProp := widgetSchema.Properties["steps"]
+		require.NotNil(t, stepsProp, "steps must reach the contract")
+		assert.Equal(t, "array", stepsProp.Type)
+
+		funnelLayoutProp := widgetSchema.Properties["funnel_layout"]
+		require.NotNil(t, funnelLayoutProp, "funnel_layout must reach the contract")
+		assert.Equal(t, []any{"vertical", "horizontal"}, funnelLayoutProp.Enum)
+
+		funnelStepSchema := schemas["FunnelStep"]
+		require.NotNil(t, funnelStepSchema, "FunnelStep schema must reach the contract")
+		assert.Equal(t, "object", funnelStepSchema.Type)
+		assert.Contains(t, funnelStepSchema.Required, "label")
+		assert.NotNil(t, funnelStepSchema.Properties["id"])
+		assert.NotNil(t, funnelStepSchema.Properties["query"])
+		assert.NotNil(t, funnelStepSchema.Properties["formula"])
+		aggProp := funnelStepSchema.Properties["agg"]
+		require.NotNil(t, aggProp)
+		assert.Equal(t, []any{"sum", "count", "rate"}, aggProp.Enum)
+	}
+
+	if dashboard.IsValidWidgetType("geo_map") {
+		mapScopeProp := widgetSchema.Properties["map_scope"]
+		require.NotNil(t, mapScopeProp, "map_scope must reach the contract")
+		assert.Equal(t, []any{"world", "us_states", "europe"}, mapScopeProp.Enum)
+
+		regionDimensionProp := widgetSchema.Properties["region_dimension"]
+		require.NotNil(t, regionDimensionProp, "region_dimension must reach the contract")
+		assert.Equal(t, "string", regionDimensionProp.Type)
+	}
+
 	rowSchema := schemas["Row"]
 	require.NotNil(t, rowSchema)
 	heightProp := rowSchema.Properties["height"]

@@ -356,42 +356,4 @@ extension DashboardEditSession {
             }
         }
     }
-
-    private static func rewriteWidgetQueryAndFormulaReferences(
-        _ widget: DashboardWidgetDraft,
-        oldName: String,
-        newName: String,
-        rewriteWidgetQueryField: Bool
-    ) throws -> DashboardWidgetDraft {
-        var mutation = DashboardKnownWidgetMutation(draft: widget)
-        if rewriteWidgetQueryField, widget.query == oldName {
-            mutation.setQuery(newName)
-        }
-        if rewriteWidgetQueryField {
-            try rewriteWidgetAnnotations(in: &mutation, widget: widget, oldName: oldName, newName: newName)
-        }
-        if let formulaText = widget.formula, !formulaText.isEmpty {
-            let rewritten = try DashboardFormulaTokenRewriter.renameIdentifier(
-                in: formulaText, from: oldName, to: newName
-            )
-            if rewritten != formulaText { mutation.setFormula(rewritten) }
-        }
-        if !widget.bindings.isEmpty {
-            try rewriteDiagramBindingReferences(
-                in: &mutation,
-                oldName: oldName,
-                newName: newName,
-                rewriteWidgetQueryField: rewriteWidgetQueryField
-            )
-        }
-        if !widget.columns.isEmpty {
-            try rewriteTableColumnReferences(
-                in: &mutation,
-                oldName: oldName,
-                newName: newName,
-                rewriteWidgetQueryField: rewriteWidgetQueryField
-            )
-        }
-        return mutation.draft
-    }
 }

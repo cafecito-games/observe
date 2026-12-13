@@ -1,0 +1,57 @@
+{
+  "name": "daily-activity",
+  "revision": 1,
+  "created_at": "2026-04-01T00:00:00Z",
+  "updated_at": "2026-04-01T00:00:00Z",
+  "updated_by": "ci-bot",
+  "document": {
+    "version": 1,
+    "dashboard": "daily-activity",
+    "title": "Daily activity",
+    "project": "prod-api",
+    "range": "2160h",
+    "refresh": "30s",
+    "queries": {
+      "daily_incidents": {
+        "metric": "incidents.total",
+        "agg": "sum"
+      },
+      "error_logs": {
+        "source": "logs",
+        "levels": ["error", "fatal"]
+      }
+    },
+    "sections": [
+      {
+        "id": "activity",
+        "title": "Activity",
+        "rows": [
+          {
+            "height": "medium",
+            "widgets": [
+              {
+                "type": "calendar_heatmap",
+                "title": "Daily incidents",
+                "span": 6,
+                "query": "daily_incidents",
+                "time_zone": "America/New_York",
+                "week_start": "monday",
+                "colour_scale": "severity",
+                "unit": "incidents"
+              },
+              {
+                "type": "calendar_heatmap",
+                "title": "Daily error logs",
+                "span": 6,
+                "query": "error_logs",
+                "time_zone": "Asia/Kolkata",
+                "week_start": "sunday",
+                "colour_scale": "sequential"
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

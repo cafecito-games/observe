@@ -2043,6 +2043,33 @@ components:
         - timestamp
         - message
       type: object
+    FunnelStep:
+      properties:
+        agg:
+          description: Optional stage-level additive aggregation override (sum, count, or rate).
+          enum:
+            - sum
+            - count
+            - rate
+          type: string
+        formula:
+          description: Arithmetic expression or declared formula name backing this stage (mutually exclusive with query).
+          type: string
+        id:
+          description: Optional unique stage identifier within the funnel; defaults to the referenced query name (or named formula name) when omitted, and is required for inline formulas.
+          maxLength: 64
+          pattern: ^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$
+          type: string
+        label:
+          description: Human-readable stage label displayed on the funnel.
+          minLength: 1
+          type: string
+        query:
+          description: Name of a declared entry in dashboard queries backing this stage (mutually exclusive with formula).
+          type: string
+      required:
+        - label
+      type: object
     GitHubConnectRequest:
       additionalProperties: false
       properties:
@@ -4135,6 +4162,12 @@ components:
         colour_by:
           $ref: "#/components/schemas/ColourThresholds"
           description: Threshold colouring rules for stat, meter, and bar widgets.
+        colour_scale:
+          description: Perceptually ordered luminance colour scale for calendar_heatmap widgets (sequential by default, or severity).
+          enum:
+            - sequential
+            - severity
+          type: string
         columns:
           description: Ordered metric or formula columns for table widgets.
           items:
@@ -4168,6 +4201,12 @@ components:
           examples:
             - 5m
           type: string
+        funnel_layout:
+          description: Stage arrangement for funnel widgets on regular-width cards (vertical by default, or horizontal).
+          enum:
+            - vertical
+            - horizontal
+          type: string
         group_by:
           description: Inline dimensions to group series by.
           items:
@@ -4198,9 +4237,22 @@ components:
           format: int64
           minimum: 0
           type: integer
+        map_scope:
+          description: Bundled offline boundary catalog for geo_map widgets (world by default, us_states, or europe).
+          enum:
+            - world
+            - us_states
+            - europe
+          type: string
         markdown:
           description: Static Markdown content for note widgets.
           type: string
+        max_points:
+          description: Optional deterministic cap on plotted paired points for scatter widgets (1-5000, defaults to 500).
+          format: int64
+          maximum: 5000
+          minimum: 1
+          type: integer
         mermaid:
           description: Inline Mermaid diagram source for diagram widgets.
           type: string
@@ -4262,6 +4314,9 @@ components:
           description: Optional time window override as a positive duration string; inherits dashboard range when omitted.
           examples:
             - 1h
+          type: string
+        region_dimension:
+          description: Optional explicit group_by dimension name providing region codes for geo_map widgets; must match the sole group_by dimension when set.
           type: string
         release:
           description: Release version filter for session_health widgets.
@@ -4330,6 +4385,11 @@ components:
           examples:
             - 1m
           type: string
+        steps:
+          description: Ordered conversion stages for funnel widgets (2 to 20 steps).
+          items:
+            $ref: "#/components/schemas/FunnelStep"
+          type: array
         style:
           description: Visual presentation style for meter widgets (linear by default, or radial).
           enum:
@@ -4346,6 +4406,11 @@ components:
         tile_values:
           description: Whether each status_grid tile displays the formatted latest sample value alongside status text and icon (defaults to false).
           type: boolean
+        time_zone:
+          description: IANA time zone used to bucket calendar_heatmap days (defaults to UTC).
+          examples:
+            - UTC
+          type: string
         title:
           description: Optional display title shown in the widget header.
           type: string
@@ -4354,6 +4419,21 @@ components:
           format: int64
           minimum: 0
           type: integer
+        treemap_colour:
+          description: "Categorical colouring mode for treemap widgets: parent hue family (parent, default) or per-leaf label (leaf)."
+          enum:
+            - parent
+            - leaf
+          type: string
+        treemap_labels:
+          description: Tile label display mode for treemap widgets (both by default, value, percent, name, or none).
+          enum:
+            - both
+            - value
+            - percent
+            - name
+            - none
+          type: string
         trend_polarity:
           description: Whether an increase or decrease is favorable for stat comparisons (omitted is neutral; independent of colour_by severity).
           enum:
@@ -4374,10 +4454,15 @@ components:
             - bar
             - pie
             - heatmap
+            - calendar_heatmap
             - status_grid
             - histogram
             - box_plot
+            - funnel
+            - geo_map
             - state_timeline
+            - treemap
+            - scatter
             - issue_list
             - alert_list
             - log_stream
@@ -4390,11 +4475,35 @@ components:
         unit:
           description: Display unit label (e.g. ms, %, req/s).
           type: string
+        week_start:
+          description: First day of each week column in calendar_heatmap widgets (monday by default, or sunday).
+          enum:
+            - monday
+            - sunday
+          type: string
         where:
           additionalProperties:
             type: string
           description: Inline dimension or attribute key-value filters (supports $variable interpolation).
           type: object
+        x_label:
+          description: Optional X-axis title override for scatter widgets (defaults to the X query metric name).
+          type: string
+        x_query:
+          description: Name of a declared metric query in dashboard queries plotted on the X axis of a scatter widget.
+          type: string
+        x_unit:
+          description: Optional X-axis display unit override for scatter widgets (e.g. bytes, KB, req/s).
+          type: string
+        y_label:
+          description: Optional Y-axis title override for scatter widgets (defaults to the Y query metric name).
+          type: string
+        y_query:
+          description: Name of a declared metric query in dashboard queries plotted on the Y axis of a scatter widget.
+          type: string
+        y_unit:
+          description: Optional Y-axis display unit override for scatter widgets (e.g. ms, %).
+          type: string
       required:
         - type
       type: object

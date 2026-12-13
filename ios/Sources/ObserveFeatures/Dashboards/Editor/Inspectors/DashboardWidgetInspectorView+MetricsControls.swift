@@ -256,3 +256,60 @@ internal enum TimeseriesComparePickerOption: String, CaseIterable, Identifiable,
         }
     }
 }
+
+extension DashboardWidgetInspectorView {
+    internal func typeSwitchDisclosureMessage(for plan: DashboardWidgetTypeSwitchPlan) -> String {
+        var parts: [String] = []
+        if !plan.knownFieldsToRemove.isEmpty {
+            let names = plan.knownFieldsToRemove.map(\.displayName).joined(separator: ", ")
+            parts.append("Switching to \(plan.toType.rawValue) will remove: \(names).")
+        }
+        if plan.hasUnknownFields {
+            let keys = plan.unknownFieldKeys.joined(separator: ", ")
+            parts.append(
+                "Unknown fields (\(keys)) will be preserved unless you choose "
+                    + "'Replace and discard unknown configuration'."
+            )
+        }
+        return parts.joined(separator: " ")
+    }
+
+    internal func resolvedNamedQuerySource(for widget: DashboardWidgetDraft) -> DashboardQuerySource? {
+        guard let queryName = widget.query,
+            let namedQuery = session.draft.queries.first(where: { $0.name == queryName })
+        else {
+            return nil
+        }
+        return namedQuery.source ?? .metrics
+    }
+
+    internal func quantileAggregationsControl(
+        widget: DashboardWidgetDraft,
+        allDiagnostics: [DashboardInspectorDiagnostic]
+    ) -> some View {
+        let selected = widget.aggregations
+        return DashboardInspectorFieldRow(
+            label: "Quantiles (aggs)",
+            hint: "Select at least two percentiles (defaults to p50, p90, p99 when empty).",
+            isHighlighted: isFocused(.aggregations),
+            diagnostics: diagnostics(for: .aggregations, in: allDiagnostics)
+        ) {
+            HStack(spacing: ObserveSpacing.xs) {
+                ForEach(DashboardInspectorValidation.percentileAggregations, id: \.self) { agg in
+                    let isSelected = selected.contains(agg)
+                    Button(agg.rawValue) {
+                        var next = selected
+                        if isSelected { next.removeAll { $0 == agg } } else { next.append(agg) }
+                        mutateWidget { $0.setAggregations(next) }
+                    }
+                    .font(ObserveTypography.codeCompact)
+                    .padding(.horizontal, ObserveSpacing.sm).padding(.vertical, ObserveSpacing.xs)
+                    .background(isSelected ? ObserveColors.accentSurface : ObserveColors.surfaceControl, in: Capsule())
+                    .foregroundStyle(isSelected ? ObserveColors.accentText : ObserveColors.textSecondary)
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Toggle quantile \(agg.rawValue)")
+                }
+            }
+        }
+    }
+}

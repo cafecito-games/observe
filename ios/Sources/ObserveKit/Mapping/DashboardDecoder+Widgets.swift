@@ -134,51 +134,52 @@ extension DashboardWidget {
         fields: DashboardDecoder.DecodedKnownWidgetFields
     ) {
         let header = fields.headerAndQuery
-        let visualization = fields.visualization
+        let chart = fields.visualization
         let filters = fields.filters
+        let bar = chart.bar
+        let scatter = chart.scatter
         (self.position, self.kind, self.title, self.span) = (position, .known(widgetType), header.title, header.span)
         (self.project, self.range, self.query, self.formula) = (
             header.project, header.range, header.query, header.formula
         )
-        (self.source, self.metric, self.whereFilters, self.groupBy) = (
-            header.source, header.metric, header.whereFilters, header.groupBy
+        (self.source, self.metric, self.whereFilters) = (header.source, header.metric, header.whereFilters)
+        (self.groupBy, self.top, self.heatmapMode) = (header.groupBy, header.top, chart.heatmapMode)
+        (self.timeZone, self.weekStart, self.colourScale) = (chart.timeZone, chart.weekStart, chart.colourScale)
+        (self.aggregation, self.aggregationOrder, self.aggregations) = (
+            chart.aggregation, chart.aggregationOrder, chart.aggregations
         )
-        (self.top, self.heatmapMode, self.aggregation, self.aggregationOrder) = (
-            header.top, visualization.heatmapMode, visualization.aggregation, visualization.aggregationOrder
+        (self.step, self.unit, self.stackMode) = (chart.step, chart.unit, chart.stackMode)
+        (self.histogramMode, self.compare, self.sparkline) = (chart.histogramMode, chart.compare, chart.sparkline)
+        (self.compareOffset, self.compareDisplay) = (chart.compareOffset, chart.compareDisplay)
+        (self.trendPolarity, self.target, self.colourBy) = (chart.trendPolarity, chart.target, chart.colourBy)
+        (self.threshold, self.annotations, self.of, self.style) = (
+            chart.threshold, chart.annotations, chart.of, chart.style
         )
-        (self.aggregations, self.step, self.unit, self.stackMode) = (
-            visualization.aggregations, visualization.step, visualization.unit, visualization.stackMode
-        )
-        (self.histogramMode, self.compare, self.sparkline) = (
-            visualization.histogramMode, visualization.compare, visualization.sparkline
-        )
-        (self.compareOffset, self.compareDisplay, self.trendPolarity, self.target) = (
-            visualization.compareOffset, visualization.compareDisplay, visualization.trendPolarity, visualization.target
-        )
-        (self.colourBy, self.threshold, self.annotations) = (
-            visualization.colourBy, visualization.threshold, visualization.annotations
-        )
-        (self.of, self.style, self.stateMap) = (visualization.of, visualization.style, visualization.stateMap)
-        (self.pieStyle, self.showTotal, self.pieLabels) = (
-            visualization.pieStyle, visualization.showTotal, visualization.pieLabels
-        )
+        (self.stateMap, self.steps, self.funnelLayout) = (chart.stateMap, chart.steps, chart.funnelLayout)
+        (self.pieStyle, self.showTotal, self.pieLabels) = (chart.pieStyle, chart.showTotal, chart.pieLabels)
+        (self.treemapLabels, self.treemapColour) = (chart.treemapLabels, chart.treemapColour)
         (self.orientation, self.barMode, self.categoryBy, self.seriesBy) = (
-            visualization.orientation, visualization.barMode, visualization.categoryBy, visualization.seriesBy
+            bar.orientation, bar.barMode, bar.categoryBy, bar.seriesBy
         )
-        (self.freshness, self.statusSort, self.tileValues) = (
-            visualization.freshness, visualization.statusSort, visualization.tileValues
+        (self.xQuery, self.yQuery, self.xLabel, self.yLabel) = (
+            scatter.xQuery, scatter.yQuery, scatter.xLabel, scatter.yLabel
         )
+        (self.xUnit, self.yUnit, self.maxPoints) = (scatter.xUnit, scatter.yUnit, scatter.maxPoints)
+        (self.freshness, self.statusSort, self.tileValues) = (chart.freshness, chart.statusSort, chart.tileValues)
+        (self.mapScope, self.regionDimension) = (chart.mapScope, chart.regionDimension)
         (self.ruleset, self.states, self.levels, self.search) = (
             filters.ruleset, filters.states, filters.levels, filters.search
         )
-        (self.status, self.level, self.orderBy) = (filters.status, filters.level, filters.orderBy)
-        (self.service, self.operation, self.name) = (filters.service, filters.operation, filters.name)
-        (self.minimumDurationMilliseconds, self.release, self.environment, self.limit) = (
-            filters.minimumDurationMilliseconds, filters.release, filters.environment, filters.limit
+        (self.status, self.level, self.orderBy, self.service) = (
+            filters.status, filters.level, filters.orderBy, filters.service
         )
-        (self.columns, self.sort) = (filters.columns, filters.sort)
-        (self.markdown, self.mermaid, self.bindings, self.unknownFields) = (
-            filters.markdown, filters.mermaid, filters.bindings, fields.unknownFields
+        (self.operation, self.name, self.minimumDurationMilliseconds) = (
+            filters.operation, filters.name, filters.minimumDurationMilliseconds
         )
+        (self.release, self.environment, self.limit) = (filters.release, filters.environment, filters.limit)
+        (self.columns, self.sort, self.markdown, self.mermaid) = (
+            filters.columns, filters.sort, filters.markdown, filters.mermaid
+        )
+        (self.bindings, self.unknownFields) = (filters.bindings, fields.unknownFields)
     }
 }

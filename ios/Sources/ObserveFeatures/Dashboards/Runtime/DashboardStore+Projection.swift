@@ -11,6 +11,7 @@ extension DashboardStore {
         let execution: DashboardWidgetExecution
         let primaryEntry: DashboardRequestEntryState?
         let previousEntry: DashboardRequestEntryState?
+        let secondaryEntry: DashboardRequestEntryState?
         let matchingLastGood: LastGoodWidgetRecord?
         let annotationResults: [DashboardAnnotationRuntimeResult]
     }
@@ -194,6 +195,7 @@ extension DashboardStore {
             execution: execution,
             primaryEntry: primaryEntry,
             previousEntry: execution.previousWindowRequest.flatMap { requestStates[$0] },
+            secondaryEntry: execution.pairedSecondaryRequest.flatMap { requestStates[$0] },
             matchingLastGood: matchingLastGood,
             annotationResults: projectAnnotationResults(for: execution)
         )
@@ -239,18 +241,23 @@ extension DashboardStore {
         let isRefreshingAny =
             (context.primaryEntry?.isRefreshing ?? false)
             || (context.previousEntry?.isRefreshing ?? false)
+            || (context.secondaryEntry?.isRefreshing ?? false)
 
         if context.execution.allowsBaselineDegradation {
             return computeDegradableUnaryWidgetState(context, isRefreshingAny: isRefreshingAny)
         }
 
-        var combinedError = context.primaryEntry?.effectiveError ?? context.previousEntry?.effectiveError
+        var combinedError =
+            context.primaryEntry?.effectiveError
+            ?? context.previousEntry?.effectiveError
+            ?? context.secondaryEntry?.effectiveError
 
         if combinedError == nil {
             switch assembleUnaryWidgetData(
                 execution: context.execution,
                 primaryPayload: context.primaryEntry?.payload,
-                previousPayload: context.previousEntry?.payload
+                previousPayload: context.previousEntry?.payload,
+                secondaryPayload: context.secondaryEntry?.payload
             ) {
             case .success(let assembled):
                 return finalizeLoadedUnaryWidget(
@@ -317,10 +324,11 @@ extension DashboardStore {
     ) -> DashboardWidgetExecutionState {
         let succeededAt =
             context.primaryEntry?.lastSucceededAt
+            ?? context.secondaryEntry?.lastSucceededAt
             ?? context.previousEntry?.lastSucceededAt
             ?? context.matchingLastGood?.lastSucceededAt
             ?? clock()
-        if allowLastGoodCache {
+        if allowLastGoodCache && canCacheLastGoodWidgetData(assembled) {
             lastGoodWidgets[context.position] = LastGoodWidgetRecord(
                 signature: context.signature,
                 data: assembled,
@@ -337,64 +345,5 @@ extension DashboardStore {
             lastSucceededAt: succeededAt,
             annotationResults: context.annotationResults
         )
-    }
-
-    private func assembleUnaryWidgetData(
-        execution: DashboardWidgetExecution,
-        primaryPayload: DashboardRequestPayload?,
-        previousPayload: DashboardRequestPayload?
-    ) -> Result<DashboardWidgetData, ObserveError>? {
-        guard let primaryPayload else {
-            return nil
-        }
-        if execution.previousWindowRequest != nil && previousPayload == nil {
-            return nil
-        }
-        return assembleReadyUnaryPayload(
-            primaryPayload,
-            previousPayload: previousPayload,
-            execution: execution
-        )
-    }
-
-    internal func assembleReadyUnaryPayload(
-        _ primaryPayload: DashboardRequestPayload,
-        previousPayload: DashboardRequestPayload?,
-        execution: DashboardWidgetExecution
-    ) -> Result<DashboardWidgetData, ObserveError>? {
-        switch primaryPayload {
-        case .metric(let result):
-            return assembleMetricWidgetData(primary: result, previousPayload: previousPayload).map(Result.success)
-        case .metricDistribution(let result):
-            return .success(.metricDistribution(result))
-        case .metricBatch(let result):
-            return assembleFormulaWidgetData(
-                result: result,
-                previousPayload: previousPayload,
-                requiresComparisonBaseline: execution.previousWindowRequest != nil,
-                target: execution.formulaTarget
-            )
-        case .log(let page):
-            return assembleLogWidgetData(
-                primary: page,
-                previousPayload: previousPayload,
-                bucketStep: execution.logBucketStep
-            ).map(Result.success)
-        case .logStream(let snapshot):
-            return .success(.logStream(snapshot))
-        case .issues(let groups):
-            let projection = execution.issueProjection ?? DashboardIssueProjection()
-            return .success(.issues(issues: projection.project(groups), projection: projection))
-        case .alerts(let snapshot):
-            let filter = execution.alertFilter ?? DashboardAlertFilter()
-            return .success(
-                .alerts(snapshot: snapshot, filteredStates: filter.filterStates(from: snapshot), filter: filter))
-        case .transactions(let records):
-            return .success(.transactions(records))
-        case .serviceGraph(let graph):
-            return .success(.serviceGraph(graph))
-        case .sessions(let rollups):
-            return .success(.sessions(rollups))
-        }
     }
 }

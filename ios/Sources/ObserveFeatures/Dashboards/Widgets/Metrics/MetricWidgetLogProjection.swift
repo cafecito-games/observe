@@ -109,6 +109,10 @@ extension MetricWidgetDataExtractor {
         strictLogDimensionValue(for: record, key: key) ?? "unknown"
     }
 
+    internal static func optionalLogDimensionValue(for record: LogRecord, key: String) -> String? {
+        strictLogDimensionValue(for: record, key: key)
+    }
+
     private static func strictLogDimensionValue(for record: LogRecord, key: String) -> String? {
         let raw: String?
         switch key {
@@ -365,6 +369,8 @@ internal enum MetricWidgetChromeFactory {
             return MetricWidgetResolvedConfig.defaultQuantileBandAggregations
         case .known(.histogram), .known(.boxPlot):
             return []
+        case .known(.calendarHeatmap):
+            return [widget.aggregation ?? namedQuery?.aggregation ?? .sum]
         case .known(.statusGrid), .known(.stateTimeline):
             return [widget.aggregation ?? namedQuery?.aggregation ?? .last]
         default:

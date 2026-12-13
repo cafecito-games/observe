@@ -167,6 +167,8 @@ public struct DashboardWidgetExecution: Sendable, Hashable {
     public let comparisonOffset: TimeInterval?
     /// When `true`, baseline fetch failures degrade to primary-only data with a warning rather than failing the widget.
     public let allowsBaselineDegradation: Bool
+    /// Optional paired secondary canonical request key for `scatter` widgets (`y_query`).
+    public let pairedSecondaryRequest: DashboardRequestKey?
     /// Optional local alert projection filter (`alert_status` and `alert_list`).
     public let alertFilter: DashboardAlertFilter?
     /// Optional local sort and post-sort limit projection for `issue_list` widgets.
@@ -175,6 +177,8 @@ public struct DashboardWidgetExecution: Sendable, Hashable {
     public let logBucketStep: TimeInterval?
     /// Formula result target and metadata when ``primaryRequest`` is `.metricBatch`.
     public let formulaTarget: DashboardFormulaTarget?
+    /// Funnel stage targets and metadata when ``primaryRequest`` is `.metricBatch` for a `funnel` widget.
+    public let funnelTarget: DashboardFunnelTarget?
     /// Ordered live telemetry bindings for `diagram` widgets (empty for all other widget types).
     public let diagramBindings: [DashboardDiagramBindingExecution]
     /// Multi-column table execution plan for `table` widgets.
@@ -208,8 +212,11 @@ public struct DashboardWidgetExecution: Sendable, Hashable {
             return ordered
         }
         var keys: [DashboardRequestKey] = [primaryRequest]
-        if let previousWindowRequest, previousWindowRequest != primaryRequest {
+        if let previousWindowRequest, !keys.contains(previousWindowRequest) {
             keys.append(previousWindowRequest)
+        }
+        if let pairedSecondaryRequest, !keys.contains(pairedSecondaryRequest) {
+            keys.append(pairedSecondaryRequest)
         }
         for annotation in annotations {
             let key = DashboardRequestKey.log(annotation.request)
@@ -225,10 +232,12 @@ public struct DashboardWidgetExecution: Sendable, Hashable {
         previousWindowRequest: DashboardRequestKey? = nil,
         comparisonOffset: TimeInterval? = nil,
         allowsBaselineDegradation: Bool = false,
+        pairedSecondaryRequest: DashboardRequestKey? = nil,
         alertFilter: DashboardAlertFilter? = nil,
         issueProjection: DashboardIssueProjection? = nil,
         logBucketStep: TimeInterval? = nil,
         formulaTarget: DashboardFormulaTarget? = nil,
+        funnelTarget: DashboardFunnelTarget? = nil,
         diagramBindings: [DashboardDiagramBindingExecution] = [],
         tablePlan: DashboardTableExecutionPlan? = nil,
         annotations: [DashboardAnnotationExecution] = []
@@ -237,10 +246,12 @@ public struct DashboardWidgetExecution: Sendable, Hashable {
         self.previousWindowRequest = previousWindowRequest
         self.comparisonOffset = comparisonOffset
         self.allowsBaselineDegradation = allowsBaselineDegradation
+        self.pairedSecondaryRequest = pairedSecondaryRequest
         self.alertFilter = alertFilter
         self.issueProjection = issueProjection
         self.logBucketStep = logBucketStep
         self.formulaTarget = formulaTarget
+        self.funnelTarget = funnelTarget
         self.diagramBindings = diagramBindings
         self.tablePlan = tablePlan
         self.annotations = annotations
@@ -329,40 +340,6 @@ public struct DashboardQueryPlan: Sendable, Hashable {
     public let requests: [DashboardRequestKey]
     /// Reverse index mapping each canonical request key to the ordered widget positions depending on it.
     public let dependentsByRequest: [DashboardRequestKey: [DashboardWidgetPosition]]
-
-    /// Deduplicated unary (non-streaming) requests in deterministic first-seen order.
-    public var unaryRequests: [DashboardRequestKey] {
-        requests.filter { !$0.isStream }
-    }
-
-    /// Deduplicated live streaming (`log_stream`) requests in deterministic first-seen order.
-    public var streamRequests: [DashboardRequestKey] {
-        requests.filter(\.isStream)
-    }
-
-    /// All widget plans across every section in document order.
-    public var allWidgets: [DashboardWidgetPlan] {
-        sections.flatMap(\.widgets)
-    }
-
-    /// Lookup map of widget plans keyed by positional identity.
-    public var widgetsByPosition: [DashboardWidgetPosition: DashboardWidgetPlan] {
-        var result: [DashboardWidgetPosition: DashboardWidgetPlan] = [:]
-        for section in sections {
-            for widget in section.widgets {
-                result[widget.position] = widget
-            }
-        }
-        return result
-    }
-
-    /// Returns the compiled plan for the widget at `position`, if present.
-    public func widgetPlan(at position: DashboardWidgetPosition) -> DashboardWidgetPlan? {
-        for section in sections where section.sectionID == position.sectionID {
-            return section.widgets.first { $0.position == position }
-        }
-        return nil
-    }
 
     public init(
         dashboardID: String,

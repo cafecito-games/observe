@@ -185,6 +185,12 @@ extension DashboardCanonicalCompiler {
         }
         try validatePositiveFiniteWidgetField(widget.of, field: "of", widget: widget)
         try validatePositiveFiniteWidgetField(widget.target, field: "target", widget: widget)
+        if let maxPoints = widget.maxPoints, !(1...DashboardWidget.maxScatterPoints).contains(maxPoints) {
+            throw DashboardEditError.invalidFieldValue(
+                entity: .widget(id: widget.id, rawType: widget.rawType, field: "max_points"),
+                reason: "must be between 1 and \(DashboardWidget.maxScatterPoints) (got \(maxPoints))."
+            )
+        }
         if let minDuration = widget.minimumDurationMilliseconds {
             _ = try DashboardEditValidation.requireFiniteDouble(
                 minDuration,
@@ -251,6 +257,9 @@ extension DashboardCanonicalCompiler {
         }
         if !widget.stateMap.isEmpty {
             object["state_map"] = .array(try compileValidatedStateMap(widget))
+        }
+        if !widget.steps.isEmpty {
+            object["steps"] = .array(try compileValidatedFunnelSteps(widget))
         }
         if !widget.columns.isEmpty {
             object["columns"] = .array(try compileValidatedTableColumns(widget))
@@ -349,5 +358,21 @@ extension DashboardCanonicalCompiler {
             compiledEntries.append(.object(entryRaw))
         }
         return compiledEntries
+    }
+
+    private static func compileValidatedFunnelSteps(_ widget: DashboardWidgetDraft) throws -> [JSONValue] {
+        var compiledSteps: [JSONValue] = []
+        compiledSteps.reserveCapacity(widget.steps.count)
+        for (index, step) in widget.steps.enumerated() {
+            let prefix = "steps[\(index)]"
+            let stepRaw = step.compiledRawObject()
+            try DashboardEditValidation.validateFiniteNumbers(
+                in: .object(stepRaw),
+                entity: .widget(id: widget.id, rawType: widget.rawType, field: prefix),
+                path: prefix
+            )
+            compiledSteps.append(.object(stepRaw))
+        }
+        return compiledSteps
     }
 }

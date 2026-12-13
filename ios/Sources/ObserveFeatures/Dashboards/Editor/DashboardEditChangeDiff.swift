@@ -327,6 +327,9 @@ extension DashboardEditChangeDiff {
         } else {
             object.removeValue(forKey: "annotations")
         }
+        if !widget.steps.isEmpty {
+            object["steps"] = .array(widget.steps.map { .object($0.compiledRawObject()) })
+        }
         return object
     }
 

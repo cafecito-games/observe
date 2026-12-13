@@ -247,17 +247,26 @@ extension DashboardCanonicalCompiler {
         (draft.compare, draft.compareOffset, draft.compareDisplay, draft.trendPolarity) = (
             widget.compare, widget.compareOffset, widget.compareDisplay, widget.trendPolarity
         )
-        (draft.target, draft.sparkline) = (widget.target, widget.sparkline)
+        (draft.target, draft.sparkline, draft.of, draft.style) = (
+            widget.target, widget.sparkline, widget.of, widget.style
+        )
         draft.colourBy = buildColourThresholds(widget.colourBy, rawWidget: rawWidget)
         draft.threshold = buildThresholdRule(widget.threshold, rawWidget: rawWidget)
         draft.annotations = buildAnnotations(widget.annotations, rawWidget: rawWidget)
-        (draft.of, draft.style, draft.pieStyle, draft.showTotal) = (
-            widget.of, widget.style, widget.pieStyle, widget.showTotal
-        )
-        (draft.pieLabels, draft.orientation, draft.barMode) = (widget.pieLabels, widget.orientation, widget.barMode)
+        (draft.pieStyle, draft.showTotal, draft.pieLabels) = (widget.pieStyle, widget.showTotal, widget.pieLabels)
+        (draft.treemapLabels, draft.treemapColour) = (widget.treemapLabels, widget.treemapColour)
+        (draft.orientation, draft.barMode) = (widget.orientation, widget.barMode)
         (draft.categoryBy, draft.seriesBy) = (widget.categoryBy, widget.seriesBy)
         draft.stateMap = buildStateMap(widget.stateMap, rawWidget: rawWidget)
         (draft.freshness, draft.statusSort, draft.tileValues) = (widget.freshness, widget.statusSort, widget.tileValues)
+        (draft.xQuery, draft.yQuery, draft.xLabel, draft.yLabel) = (
+            widget.xQuery, widget.yQuery, widget.xLabel, widget.yLabel
+        )
+        (draft.xUnit, draft.yUnit, draft.maxPoints) = (widget.xUnit, widget.yUnit, widget.maxPoints)
+        (draft.timeZone, draft.weekStart, draft.colourScale) = (widget.timeZone, widget.weekStart, widget.colourScale)
+        draft.steps = buildFunnelSteps(widget.steps, rawWidget: rawWidget)
+        draft.funnelLayout = widget.funnelLayout
+        (draft.mapScope, draft.regionDimension) = (widget.mapScope, widget.regionDimension)
     }
 
     private static func populateFilterFields(
@@ -302,89 +311,6 @@ extension DashboardCanonicalCompiler {
         }
     }
 
-    private static func buildTableSort(
-        _ sort: DashboardTableSort?,
-        rawWidget: [String: JSONValue]
-    ) -> DashboardTableSortDraft? {
-        sort.map {
-            DashboardTableSortDraft(
-                column: $0.column,
-                direction: $0.direction,
-                rawObject: rawWidget["sort"]?.objectValue ?? [:]
-            )
-        }
-    }
-
-    private static func buildColourThresholds(
-        _ thresholds: DashboardColourThresholds?,
-        rawWidget: [String: JSONValue]
-    ) -> DashboardColourThresholdsDraft? {
-        thresholds.map {
-            DashboardColourThresholdsDraft(
-                warnAbove: $0.warnAbove,
-                criticalAbove: $0.criticalAbove,
-                warnBelow: $0.warnBelow,
-                criticalBelow: $0.criticalBelow,
-                rawObject: rawWidget["colour_by"]?.objectValue ?? [:]
-            )
-        }
-    }
-
-    private static func buildThresholdRule(
-        _ rule: DashboardThresholdRule?,
-        rawWidget: [String: JSONValue]
-    ) -> DashboardThresholdRuleDraft? {
-        rule.map {
-            DashboardThresholdRuleDraft(
-                op: $0.op,
-                value: $0.value,
-                label: $0.label,
-                rawObject: rawWidget["threshold"]?.objectValue ?? [:]
-            )
-        }
-    }
-
-    private static func buildDiagramBindings(
-        _ bindings: [DashboardDiagramBinding],
-        rawWidget: [String: JSONValue]
-    ) -> [DashboardDiagramBindingDraft] {
-        let rawElements = rawWidget["bindings"]?.arrayValue ?? []
-        return bindings.enumerated().map { index, binding in
-            let rawObject = (index < rawElements.count ? rawElements[index].objectValue : nil)
-            return DashboardDiagramBindingDraft(
-                target: binding.target,
-                label: binding.label,
-                query: binding.query,
-                formula: binding.formula,
-                aggregation: binding.aggregation,
-                aggregationOrder: binding.aggregationOrder,
-                unit: binding.unit,
-                warnAbove: binding.warnAbove,
-                criticalAbove: binding.criticalAbove,
-                warnBelow: binding.warnBelow,
-                criticalBelow: binding.criticalBelow,
-                rawObject: rawObject
-            )
-        }
-    }
-
-    private static func buildStateMap(
-        _ mappings: [DashboardStateMapping],
-        rawWidget: [String: JSONValue]
-    ) -> [DashboardStateMappingDraft] {
-        let rawEntries = rawWidget["state_map"]?.arrayValue ?? []
-        return mappings.enumerated().map { index, mapping in
-            let rawEntry = (index < rawEntries.count ? rawEntries[index].objectValue : nil)
-            return DashboardStateMappingDraft(
-                label: mapping.label,
-                tone: mapping.tone,
-                value: mapping.value,
-                min: mapping.min,
-                max: mapping.max,
-                rawObject: rawEntry
-            )
-        }
-    }
     private static func explicitNonEmptyString(
         in object: [String: JSONValue],
         key: String

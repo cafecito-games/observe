@@ -31,7 +31,7 @@ extension DashboardQueryPlanner {
     internal static func resolveMetricWireTop(
         for input: MetricExecutionInput
     ) throws(DashboardPlanningError) -> Int? {
-        guard input.widgetType == .pie || input.widgetType == .statusGrid else {
+        guard input.widgetType == .pie || input.widgetType == .statusGrid || input.widgetType == .geoMap else {
             return try resolveTop(widgetTop: input.widget.top, namedQueryTop: input.namedQuery?.top)
         }
         if let namedQueryTop = input.namedQuery?.top, namedQueryTop > 0 {
@@ -42,6 +42,13 @@ extension DashboardQueryPlanner {
                         "status_grid widget references query '\(queryName)' which sets top; "
                         + "omit top on the query and set top on the status_grid widget instead "
                         + "so freshness and ordering evaluate all groups"
+                )
+            }
+            if input.widgetType == .geoMap {
+                throw .invalidWidgetConfiguration(
+                    reason:
+                        "geo_map query '\(queryName)' sets top, which truncates regions before mapping; "
+                        + "remove top from the query and set top on the widget instead"
                 )
             }
             throw .invalidWidgetConfiguration(
