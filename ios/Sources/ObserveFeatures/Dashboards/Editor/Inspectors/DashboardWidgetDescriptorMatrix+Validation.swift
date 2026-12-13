@@ -238,12 +238,19 @@ extension DashboardWidgetDescriptorMatrix {
             break
         }
 
+        validateWidgetTypeOptionRules(widget, descriptor: descriptor, into: &diagnostics)
+    }
+
+    private static func validateWidgetTypeOptionRules(
+        _ widget: DashboardWidgetDraft,
+        descriptor: DashboardWidgetDescriptor,
+        into diagnostics: inout [DashboardInspectorDiagnostic]
+    ) {
         if widget.style != nil && descriptor.widgetType != .meter {
             let diagnostic = DashboardInspectorDiagnostic(
                 field: "style", message: "Style is only supported on meter widgets.")
             diagnostics.append(diagnostic)
         }
-
         if widget.aggregationOrder != nil {
             validateAggregationOrder(widget, descriptor: descriptor, into: &diagnostics)
         }
