@@ -5,12 +5,12 @@ import Foundation
 import ObserveKit
 
 extension DashboardQueryPlanner {
-    private enum FormulaEntryOwner: Hashable {
+    internal enum FormulaEntryOwner: Hashable {
         case widget(DashboardWidgetPosition)
         case diagramBinding(DashboardWidgetPosition, bindingIndex: Int)
     }
 
-    private struct FormulaWidgetEntry {
+    internal struct FormulaWidgetEntry {
         let owner: FormulaEntryOwner
         let sectionIndex: Int
         let widgetIndex: Int
@@ -96,7 +96,7 @@ extension DashboardQueryPlanner {
         }
     }
 
-    private struct FormulaBucket {
+    internal struct FormulaBucket {
         let window: DashboardAbsoluteWindow
         let step: TimeInterval
         var queriesByName: [String: CanonicalBatchMetricQuery] = [:]
@@ -293,55 +293,6 @@ extension DashboardQueryPlanner {
         }
     }
 
-    private static func coalesceBaselineFormulaBatches(in accumulator: inout PlanAccumulator) {
-        let entries = collectBaselineFormulaWidgetEntries(in: accumulator.sectionPlans)
-        guard entries.count >= 2 else {
-            return
-        }
-
-        var buckets: [FormulaBucket] = []
-        for entry in entries {
-            if let bucketIndex = buckets.firstIndex(where: { $0.canAccept(entry) }) {
-                buckets[bucketIndex].append(entry)
-            } else {
-                var newBucket = FormulaBucket(window: entry.batchRequest.window, step: entry.batchRequest.step)
-                newBucket.append(entry)
-                buckets.append(newBucket)
-            }
-        }
-
-        var updatedPlansByPosition: [DashboardWidgetPosition: DashboardWidgetPlan] = [:]
-        for bucket in buckets {
-            let finalized = bucket.buildFinalizedRequest()
-            let baselineRequestKey = DashboardRequestKey.metricBatch(finalized.request)
-            for entry in bucket.entries {
-                guard let remapped = finalized.remappedTargets[.widget(entry.widgetPlan.position)] else {
-                    continue
-                }
-                let updatedTarget = entry.target.remappingBaseline(
-                    baselineFormulaName: remapped.primaryFormulaName
-                )
-                let updatedExecution = DashboardWidgetExecution(
-                    primaryRequest: entry.execution.primaryRequest,
-                    previousWindowRequest: baselineRequestKey,
-                    comparisonOffset: entry.execution.comparisonOffset,
-                    allowsBaselineDegradation: entry.execution.allowsBaselineDegradation,
-                    alertFilter: entry.execution.alertFilter,
-                    issueProjection: entry.execution.issueProjection,
-                    logBucketStep: entry.execution.logBucketStep,
-                    formulaTarget: updatedTarget
-                )
-                updatedPlansByPosition[entry.widgetPlan.position] = DashboardWidgetPlan(
-                    position: entry.widgetPlan.position,
-                    kind: entry.widgetPlan.kind,
-                    state: .executable(updatedExecution)
-                )
-            }
-        }
-
-        rebuildAccumulator(in: &accumulator, replacing: updatedPlansByPosition)
-    }
-
     private static func collectFormulaWidgetEntries(
         in sections: [DashboardSectionPlan]
     ) -> [FormulaWidgetEntry] {
@@ -409,46 +360,7 @@ extension DashboardQueryPlanner {
         )
     }
 
-    private static func collectBaselineFormulaWidgetEntries(
-        in sections: [DashboardSectionPlan]
-    ) -> [FormulaWidgetEntry] {
-        var entries: [FormulaWidgetEntry] = []
-        for (sectionIndex, section) in sections.enumerated() {
-            for (widgetIndex, widgetPlan) in section.widgets.enumerated() {
-                guard case .executable(let execution) = widgetPlan.state,
-                    case .metricBatch(let baselineBatch) = execution.previousWindowRequest,
-                    let target = execution.formulaTarget,
-                    let baselineFormulaName = target.baselineFormulaName,
-                    let identity = target.semanticIdentity
-                else {
-                    continue
-                }
-                let baselineIdentity = FormulaWidgetSemanticIdentity(
-                    leafQueries: identity.leafQueries,
-                    helperFormulas: identity.helperFormulas,
-                    primarySpec: identity.primarySpec,
-                    sparklineSpec: nil,
-                    step: identity.step
-                )
-                entries.append(
-                    FormulaWidgetEntry(
-                        owner: .widget(widgetPlan.position),
-                        sectionIndex: sectionIndex,
-                        widgetIndex: widgetIndex,
-                        widgetPlan: widgetPlan,
-                        execution: execution,
-                        batchRequest: baselineBatch,
-                        target: target,
-                        identity: baselineIdentity,
-                        preferredPrimaryName: baselineFormulaName
-                    )
-                )
-            }
-        }
-        return entries
-    }
-
-    private static func rebuildAccumulator(
+    internal static func rebuildAccumulator(
         in accumulator: inout PlanAccumulator,
         replacing updatedByPosition: [DashboardWidgetPosition: DashboardWidgetPlan]
     ) {

@@ -810,6 +810,7 @@ func (p *TrendPolarity) UnmarshalJSON(data []byte) error {
 	}
 	return p.UnmarshalText([]byte(raw))
 }
+
 // IssueOrderBy enumerates supported issue sort orders for issue_list widgets.
 type IssueOrderBy string
 

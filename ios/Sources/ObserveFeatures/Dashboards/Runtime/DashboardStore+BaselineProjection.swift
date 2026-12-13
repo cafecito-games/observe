@@ -160,4 +160,28 @@ extension DashboardStore {
         }
         return .log(primary: primary, previousWindow: previousPage, bucketStep: bucketStep)
     }
+
+    internal func resolvePreviousSignature(
+        for execution: DashboardWidgetExecution,
+        primaryWindow: DashboardAbsoluteWindow?,
+        in currentPlan: DashboardQueryPlan
+    ) -> SemanticRequestKey? {
+        guard let previousRequest = execution.previousWindowRequest else {
+            return nil
+        }
+        guard case .metricBatch(let baselineBatch) = previousRequest,
+            let target = execution.formulaTarget,
+            let identity = target.semanticIdentity
+        else {
+            return semanticKey(for: previousRequest, primaryWindow: primaryWindow, in: currentPlan)
+        }
+        return .formulaWidget(
+            windowSignature: semanticWindow(
+                for: baselineBatch.window,
+                primaryWindow: primaryWindow,
+                in: currentPlan
+            ),
+            identity: identity
+        )
+    }
 }

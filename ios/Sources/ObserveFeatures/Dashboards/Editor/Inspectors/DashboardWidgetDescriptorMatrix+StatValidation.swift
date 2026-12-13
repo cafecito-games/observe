@@ -119,4 +119,40 @@ extension DashboardWidgetDescriptorMatrix {
             )
         }
     }
+
+    internal static func validateCompare(
+        _ widget: DashboardWidgetDraft,
+        descriptor: DashboardWidgetDescriptor,
+        into diagnostics: inout [DashboardInspectorDiagnostic]
+    ) {
+        guard let compare = widget.compare else { return }
+        switch descriptor.widgetType {
+        case .stat:
+            if compare != .previousWindow {
+                diagnostics.append(
+                    DashboardInspectorDiagnostic(
+                        field: "compare",
+                        message: "Stat widgets only support compare: previous_window."
+                    )
+                )
+            }
+        case .timeseries:
+            if case .offset(let raw) = compare, DashboardDurationParser.parsePositiveDuration(raw) == nil {
+                diagnostics.append(
+                    DashboardInspectorDiagnostic(
+                        field: "compare",
+                        message:
+                            "Compare offset '\(raw)' must be a positive Go duration (for example, 1h, 24h, or 168h)."
+                    )
+                )
+            }
+        default:
+            diagnostics.append(
+                DashboardInspectorDiagnostic(
+                    field: "compare",
+                    message: "Compare is only supported on stat and timeseries widgets."
+                )
+            )
+        }
+    }
 }

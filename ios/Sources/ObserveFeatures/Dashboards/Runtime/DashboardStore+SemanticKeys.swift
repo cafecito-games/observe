@@ -177,30 +177,6 @@ extension DashboardStore {
         }
     }
 
-    private func resolvePreviousSignature(
-        for execution: DashboardWidgetExecution,
-        primaryWindow: DashboardAbsoluteWindow?,
-        in currentPlan: DashboardQueryPlan
-    ) -> SemanticRequestKey? {
-        guard let previousRequest = execution.previousWindowRequest else {
-            return nil
-        }
-        guard case .metricBatch(let baselineBatch) = previousRequest,
-            let target = execution.formulaTarget,
-            let identity = target.semanticIdentity
-        else {
-            return semanticKey(for: previousRequest, primaryWindow: primaryWindow, in: currentPlan)
-        }
-        return .formulaWidget(
-            windowSignature: semanticWindow(
-                for: baselineBatch.window,
-                primaryWindow: primaryWindow,
-                in: currentPlan
-            ),
-            identity: identity
-        )
-    }
-
     private func resolvePrimarySignature(
         for execution: DashboardWidgetExecution,
         in currentPlan: DashboardQueryPlan
@@ -365,7 +341,7 @@ extension DashboardStore {
         )
     }
 
-    private func semanticWindow(
+    internal func semanticWindow(
         for window: DashboardAbsoluteWindow,
         primaryWindow: DashboardAbsoluteWindow? = nil,
         in currentPlan: DashboardQueryPlan

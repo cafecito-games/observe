@@ -163,12 +163,15 @@ func TestTimeseriesCompareValidation(t *testing.T) {
 		cases := []Widget{
 			{Type: WidgetTypeMeter, Query: "total", Of: &ofValue, Compare: ComparePreviousWindow},
 			{Type: WidgetTypeBar, Query: "total", Compare: ComparePreviousWindow},
+			{Type: WidgetTypePie, Metric: "http.requests", Agg: "sum", Compare: ComparePreviousWindow},
 			{Type: WidgetTypeStackedArea, Metric: "http.requests", Agg: "rate", Compare: ComparePreviousWindow},
 			{Type: WidgetTypeQuantileBand, Metric: "http.latency", Compare: ComparePreviousWindow},
 			{Type: WidgetTypeHeatmap, Metric: "http.latency", Agg: "avg", Compare: ComparePreviousWindow},
 			{Type: WidgetTypeHeatmap, HeatmapMode: "distribution", Metric: "http.latency", Step: "10s", Compare: ComparePreviousWindow},
 			{Type: WidgetTypeHistogram, Metric: "http.latency", Compare: ComparePreviousWindow},
 			{Type: WidgetTypeBoxPlot, Metric: "http.latency", Compare: ComparePreviousWindow},
+			{Type: WidgetTypeStateTimeline, Metric: "service.up", Compare: ComparePreviousWindow},
+			{Type: WidgetTypeStatusGrid, Metric: "host.health", GroupBy: []string{"host"}, Compare: ComparePreviousWindow},
 			{Type: WidgetTypeLogVolume, Compare: ComparePreviousWindow},
 			{Type: WidgetTypeLogStream, Compare: ComparePreviousWindow},
 			{Type: WidgetTypeAlertStatus, Compare: ComparePreviousWindow},
@@ -177,6 +180,7 @@ func TestTimeseriesCompareValidation(t *testing.T) {
 			{Type: WidgetTypeTransactions, Compare: ComparePreviousWindow},
 			{Type: WidgetTypeSessionHealth, Compare: ComparePreviousWindow},
 			{Type: WidgetTypeServiceGraph, Compare: ComparePreviousWindow},
+			{Type: WidgetTypeDiagram, Mermaid: "flowchart LR\n  A --> B", Compare: ComparePreviousWindow},
 			{Type: WidgetTypeNote, Markdown: "Runbook", Compare: ComparePreviousWindow},
 		}
 

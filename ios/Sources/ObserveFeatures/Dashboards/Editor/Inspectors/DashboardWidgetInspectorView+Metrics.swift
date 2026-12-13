@@ -385,12 +385,8 @@ extension DashboardWidgetInspectorView {
                         mutateWidget { $0.setAggregations(next) }
                     }
                     .font(ObserveTypography.codeCompact)
-                    .padding(.horizontal, ObserveSpacing.sm)
-                    .padding(.vertical, ObserveSpacing.xs)
-                    .background(
-                        isSelected ? ObserveColors.accentSurface : ObserveColors.surfaceControl,
-                        in: Capsule()
-                    )
+                    .padding(.horizontal, ObserveSpacing.sm).padding(.vertical, ObserveSpacing.xs)
+                    .background(isSelected ? ObserveColors.accentSurface : ObserveColors.surfaceControl, in: Capsule())
                     .foregroundStyle(isSelected ? ObserveColors.accentText : ObserveColors.textSecondary)
                     .buttonStyle(.plain)
                     .accessibilityLabel("Toggle quantile \(agg.rawValue)")

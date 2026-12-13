@@ -384,11 +384,7 @@ extension DashboardStore {
         case .alerts(let snapshot):
             let filter = execution.alertFilter ?? DashboardAlertFilter()
             return .success(
-                .alerts(
-                    snapshot: snapshot,
-                    filteredStates: filter.filterStates(from: snapshot),
-                    filter: filter
-                )
+                .alerts(snapshot: snapshot, filteredStates: filter.filterStates(from: snapshot), filter: filter)
             )
         case .transactions(let records):
             return .success(.transactions(records))

@@ -94,41 +94,6 @@ extension DashboardQueryPlanner {
         )
     }
 
-    private static func buildLogWidgetPlanState(
-        primary: CanonicalLogRequest,
-        widget: DashboardWidget,
-        widgetType: DashboardWidgetType,
-        window: DashboardAbsoluteWindow,
-        bucketStep: TimeInterval?
-    ) throws(DashboardPlanningError) -> DashboardWidgetPlanState {
-        if widgetType == .timeseries {
-            let offsetSeconds = try resolveTimeseriesComparisonOffset(compare: widget.compare, window: window)
-            let previousKey = offsetSeconds.map { DashboardRequestKey.log(primary.shiftedBack(by: $0)) }
-            return .executable(
-                DashboardWidgetExecution(
-                    primaryRequest: .log(primary),
-                    previousWindowRequest: previousKey,
-                    comparisonOffset: offsetSeconds,
-                    allowsBaselineDegradation: offsetSeconds != nil,
-                    logBucketStep: bucketStep
-                )
-            )
-        }
-        let previousKey = try resolveLogComparisonRequest(
-            primary: primary,
-            widget: widget,
-            widgetType: widgetType,
-            window: window
-        )
-        return .executable(
-            DashboardWidgetExecution(
-                primaryRequest: .log(primary),
-                previousWindowRequest: previousKey,
-                logBucketStep: bucketStep
-            )
-        )
-    }
-
     private static func resolveEffectiveLogSearch(
         widget: DashboardWidget,
         namedQuery: DashboardNamedQuery?,

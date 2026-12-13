@@ -233,62 +233,6 @@ extension DashboardQueryPlanner {
         }
     }
 
-    private static func validateCompareOption(
-        _ widget: DashboardWidget,
-        widgetType: DashboardWidgetType
-    ) throws(DashboardPlanningError) {
-        guard let compare = widget.compare else {
-            return
-        }
-        switch widgetType {
-        case .stat:
-            guard compare == .previousWindow else {
-                throw .invalidWidgetConfiguration(reason: "stat widgets only support compare: previous_window")
-            }
-        case .timeseries:
-            if case .offset(let raw) = compare {
-                guard DashboardDurationParser.parsePositiveDuration(raw) != nil else {
-                    throw .invalidDuration(field: "compare", rawValue: raw)
-                }
-            }
-        default:
-            throw .invalidWidgetConfiguration(reason: "compare is only supported on stat and timeseries widgets")
-        }
-    }
-
-    internal static func resolveTimeseriesComparisonOffset(
-        compare: DashboardCompareMode?,
-        window: DashboardAbsoluteWindow
-    ) throws(DashboardPlanningError) -> TimeInterval? {
-        guard let compare else {
-            return nil
-        }
-        let offsetSeconds: TimeInterval
-        switch compare {
-        case .previousWindow:
-            offsetSeconds = window.duration
-        case .offset(let raw):
-            guard let parsed = DashboardDurationParser.parsePositiveDuration(raw) else {
-                throw .invalidDuration(field: "compare", rawValue: raw)
-            }
-            offsetSeconds = parsed
-        }
-        guard offsetSeconds.isFinite, offsetSeconds > 0 else {
-            throw .invalidTimeRange(reason: "comparison offset must be a finite positive duration")
-        }
-        let shifted = window.shiftedBack(by: offsetSeconds)
-        let minimumEpoch: TimeInterval = -62_135_596_800  // 0001-01-01T00:00:00Z
-        guard shifted.from.timeIntervalSince1970.isFinite,
-            shifted.to.timeIntervalSince1970.isFinite,
-            shifted.from.timeIntervalSince1970 >= minimumEpoch,
-            shifted.to > shifted.from,
-            shifted.from < window.from,
-            shifted.to < window.to
-        else {
-            throw .invalidTimeRange(reason: "comparison offset causes shifted timestamp underflow")
-        }
-        return offsetSeconds
-    }
     private static func validateColourThresholds(
         _ colour: DashboardColourThresholds
     ) throws(DashboardPlanningError) {
