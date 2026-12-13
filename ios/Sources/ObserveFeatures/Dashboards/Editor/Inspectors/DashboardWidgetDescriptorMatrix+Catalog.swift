@@ -172,7 +172,7 @@ extension DashboardWidgetDescriptorMatrix {
             supportsAggregationOrder: false,
             scopeFields: metricScope,
             staticAndOperationalFields: [],
-            visualizationFields: [.unit],
+            visualizationFields: [.heatmapMode, .unit],
             requiredFields: [],
             supportsLogBucketStep: false
         )

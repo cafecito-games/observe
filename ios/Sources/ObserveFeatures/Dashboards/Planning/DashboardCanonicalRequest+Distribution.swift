@@ -12,6 +12,7 @@ public struct CanonicalMetricDistributionRequest: Sendable, Hashable {
     public let whereFilters: [DashboardCanonicalFilter]
     public let groupBy: [String]
     public let top: Int?
+    public let step: TimeInterval?
 
     public init(
         project: String?,
@@ -19,7 +20,8 @@ public struct CanonicalMetricDistributionRequest: Sendable, Hashable {
         window: DashboardAbsoluteWindow,
         whereFilters: [DashboardCanonicalFilter],
         groupBy: [String],
-        top: Int?
+        top: Int?,
+        step: TimeInterval? = nil
     ) {
         self.project = project
         self.name = name
@@ -27,6 +29,7 @@ public struct CanonicalMetricDistributionRequest: Sendable, Hashable {
         self.whereFilters = whereFilters.sorted()
         self.groupBy = Array(Set(groupBy)).sorted()
         self.top = top.flatMap { $0 > 0 ? $0 : nil }
+        self.step = step
     }
 
     /// ObserveKit ``MetricDistributionQuery`` ready for `MetricService.fetchMetricDistribution(_:)`.
@@ -35,6 +38,7 @@ public struct CanonicalMetricDistributionRequest: Sendable, Hashable {
             project: project,
             name: name,
             timeRange: window.timeRange,
+            step: step,
             whereFilters: DashboardCanonicalFilter.dictionary(from: whereFilters),
             groupBy: groupBy,
             top: top

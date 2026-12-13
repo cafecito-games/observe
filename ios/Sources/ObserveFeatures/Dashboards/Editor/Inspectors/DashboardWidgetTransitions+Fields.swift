@@ -78,6 +78,7 @@ internal enum DashboardWidgetFieldCodec: Sendable {
             whereFilters: existing.whereFilters,
             groupBy: existing.groupBy,
             top: existing.top,
+            heatmapMode: existing.heatmapMode,
             aggregation: existing.aggregation,
             aggregationOrder: existing.aggregationOrder,
             aggregations: existing.aggregations,
@@ -162,6 +163,11 @@ internal enum DashboardWidgetFieldCodec: Sendable {
     ]
 
     private static let visualizationBindings: [FieldBinding] = [
+        FieldBinding(
+            field: .heatmapMode,
+            isPopulated: { $0.heatmapMode != nil },
+            clear: { $0.setHeatmapMode(nil) }
+        ),
         FieldBinding(
             field: .aggregation,
             isPopulated: { $0.aggregation != nil },

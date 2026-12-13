@@ -199,10 +199,13 @@ public enum DashboardWidgetPaletteCatalog: Sendable {
         DashboardWidgetPaletteItem(
             widgetType: .heatmap,
             title: "Heatmap",
-            subtitle: "Metric intensity buckets across time",
+            subtitle: "Group intensity or time-sliced distribution heatmap",
             systemImage: "square.grid.3x3.fill",
             group: .chartsAndDistributions,
-            keywords: ["matrix", "density", "buckets", "intensity"],
+            keywords: [
+                "matrix", "density", "buckets", "intensity",
+                "distribution", "latency", "time-sliced", "heatmap_mode",
+            ],
             requiresQueryConfiguration: true,
             isFeatured: false
         ),

@@ -22,6 +22,7 @@ extension DashboardStore {
             project: String?,
             name: String,
             windowSignature: SemanticWindowSignature,
+            step: TimeInterval?,
             whereFilters: [DashboardCanonicalFilter],
             groupBy: [String],
             top: Int?
@@ -203,6 +204,7 @@ extension DashboardStore {
             project: request.project,
             name: request.name,
             windowSignature: semanticWindow(for: request.window, in: currentPlan),
+            step: request.step,
             whereFilters: request.whereFilters,
             groupBy: request.groupBy,
             top: request.top
@@ -268,5 +270,14 @@ extension DashboardStore {
             }
         }
         issueSparklines = issueSparklines.filter { activeGroupIDs.contains($0.key) }
+    }
+
+    internal func isUnsupportedSlicedDistribution(
+        key: DashboardRequestKey,
+        payload: DashboardRequestPayload?
+    ) -> Bool {
+        guard case .metricDistribution(let request) = key, request.step != nil else { return false }
+        guard case .metricDistribution(let result) = payload else { return false }
+        return result.stepSeconds == nil
     }
 }

@@ -51,6 +51,7 @@ public struct DashboardWidgetDraft: Sendable, Hashable, Identifiable {
     public internal(set) var whereFilters: [String: String]
     public internal(set) var groupBy: [String]
     public internal(set) var top: Int?
+    public internal(set) var heatmapMode: DashboardHeatmapMode?
 
     public internal(set) var aggregation: MetricAggregation?
     public internal(set) var aggregationOrder: DashboardAggregationOrder?
@@ -111,6 +112,10 @@ public struct DashboardWidgetDraft: Sendable, Hashable, Identifiable {
         pieLabels ?? .percent
     }
 
+    public var effectiveHeatmapMode: DashboardHeatmapMode {
+        heatmapMode ?? .group
+    }
+
     public var unknownFields: [String: JSONValue] {
         switch kind {
         case .known:
@@ -163,6 +168,7 @@ public struct DashboardWidgetDraft: Sendable, Hashable, Identifiable {
             whereFilters: whereFilters,
             groupBy: groupBy,
             top: top,
+            heatmapMode: heatmapMode,
             aggregation: aggregation,
             aggregationOrder: aggregationOrder,
             aggregations: aggregations,
@@ -211,6 +217,7 @@ public struct DashboardWidgetDraft: Sendable, Hashable, Identifiable {
         whereFilters: [String: String] = [:],
         groupBy: [String] = [],
         top: Int? = nil,
+        heatmapMode: DashboardHeatmapMode? = nil,
         aggregation: MetricAggregation? = nil,
         aggregationOrder: DashboardAggregationOrder? = nil,
         aggregations: [MetricAggregation] = [],
@@ -256,6 +263,7 @@ public struct DashboardWidgetDraft: Sendable, Hashable, Identifiable {
         self.whereFilters = whereFilters
         self.groupBy = groupBy
         self.top = top
+        self.heatmapMode = heatmapMode
         self.aggregation = aggregation
         self.aggregationOrder = aggregationOrder
         self.aggregations = aggregations

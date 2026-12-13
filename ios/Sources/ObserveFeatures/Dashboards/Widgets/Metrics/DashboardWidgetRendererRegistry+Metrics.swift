@@ -228,6 +228,8 @@ extension DashboardWidgetRendererRegistry {
             makeView: { context, outcome in
                 HeatmapWidgetView(
                     title: DashboardWidgetDisplayTitle.resolve(for: context.widget),
+                    rowHeight: context.rowHeight,
+                    widthMode: context.widthMode,
                     outcome: outcome
                 )
             }

@@ -255,14 +255,14 @@ struct DashboardMetricChartWidgetTests {
             data: .metric(primary: result, previousWindow: nil),
             locale: Fixtures.posix
         )
-        guard case .loaded(let model) = outcome else {
+        guard case .loaded(let model) = outcome, let groupHeatmap = model.groupHeatmap else {
             Issue.record("Expected loaded heatmap presentation")
             return
         }
-        #expect(model.heatmap.totalFiniteCellCount == 8_000 && model.heatmap.renderedCellCount == 5_000)
-        #expect(model.heatmap.rows.first == "svc-000" && model.heatmap.rows.last == "svc-099")
-        #expect(model.heatmap.columns.count == 50 && model.heatmap.columns.last == timestamps.last)
-        #expect(model.heatmap.wasTruncated && model.heatmap.truncationNotice?.contains("5000") == true)
+        #expect(groupHeatmap.totalFiniteCellCount == 8_000 && groupHeatmap.renderedCellCount == 5_000)
+        #expect(groupHeatmap.rows.first == "svc-000" && groupHeatmap.rows.last == "svc-099")
+        #expect(groupHeatmap.columns.count == 50 && groupHeatmap.columns.last == timestamps.last)
+        #expect(groupHeatmap.wasTruncated && groupHeatmap.truncationNotice?.contains("5000") == true)
     }
 }
 

@@ -155,8 +155,8 @@ public enum DashboardRequestKey: Sendable, Hashable {
     /// device re-enrolment.
     public var serverSupportFeature: DashboardServerSupportFeature? {
         switch self {
-        case .metricDistribution:
-            return .histogram
+        case .metricDistribution(let request):
+            return request.step != nil ? .distributionHeatmap : .histogram
         case .metricBatch:
             return .formula
         case .metric, .log, .logStream, .issues, .alerts, .transactions, .sessions:

@@ -17,6 +17,7 @@ extension DomainMapper {
         if let top = query.top, top < 0 {
             throw ObserveError.badRequest(statusCode: 400, message: "'top' must be non-negative")
         }
+        let encodedStep = try encodeDistributionStep(query.step)
         try validateMetricFilterKeys(query.whereFilters, fieldPrefix: "where")
         try validateMetricGroupByDimensions(query.groupBy, fieldPrefix: "group_by")
 
@@ -29,6 +30,7 @@ extension DomainMapper {
             }
 
         return Operations.getMetricDistribution.Input.Query(
+            step: encodedStep,
             project: optionalNonEmpty(query.project),
             name: trimmedName,
             from: resolvedWindow.from,
@@ -37,6 +39,23 @@ extension DomainMapper {
             group_by: query.groupBy.isEmpty ? nil : query.groupBy,
             top: query.top.map(Int64.init)
         )
+    }
+
+    private static func encodeDistributionStep(_ step: TimeInterval?) throws -> String? {
+        guard let step else {
+            return nil
+        }
+        guard step.isFinite,
+            let wholeSeconds = Int64(exactly: step),
+            wholeSeconds >= 10,
+            wholeSeconds % 10 == 0
+        else {
+            throw ObserveError.badRequest(
+                statusCode: 400,
+                message: "step must be a positive duration divisible by 10s"
+            )
+        }
+        return TimeRange.formatGoDuration(step)
     }
 
     // MARK: - Metric Distribution Response Mapping
@@ -65,16 +84,16 @@ extension DomainMapper {
                 reason: "end timestamp must not precede start timestamp"
             )
         }
-        return MetricDistributionResult(
-            name: name,
-            from: dto.from,
-            to: dto.to,
-            series: try dto.series.map(mapMetricDistributionSeries)
-        )
+
+        guard let stepSeconds = dto.step_seconds else {
+            return try mapWholeWindowDistributionResult(dto, name: name)
+        }
+        return try mapTimeSlicedDistributionResult(dto, name: name, stepSeconds: stepSeconds)
     }
 
     internal static func mapMetricDistributionSeries(
-        _ dto: Components.Schemas.MetricDistributionSeries
+        _ dto: Components.Schemas.MetricDistributionSeries,
+        slices: [MetricDistributionSlice]? = nil
     ) throws -> MetricDistributionSeries {
         let count = try requirePositive(dto.count, typeName: "MetricDistributionSeries", field: "count")
         let minValue = try requireFinite(dto.min, typeName: "MetricDistributionSeries", field: "min")
@@ -125,7 +144,8 @@ extension DomainMapper {
             buckets: buckets,
             p25: quartiles.p25,
             p50: quartiles.p50,
-            p75: quartiles.p75
+            p75: quartiles.p75,
+            slices: slices
         )
     }
 

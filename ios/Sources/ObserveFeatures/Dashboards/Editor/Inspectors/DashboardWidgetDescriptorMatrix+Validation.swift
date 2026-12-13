@@ -141,12 +141,10 @@ extension DashboardWidgetDescriptorMatrix {
         into diagnostics: inout [DashboardInspectorDiagnostic]
     ) {
         guard let formulaText = widget.formula, !formulaText.isEmpty else { return }
-        if !descriptor.supportedInputModes.contains(.formula) {
+        if !supportedInputModes(for: widget).contains(.formula) {
+            let label = formulaUnsupportedLabel(for: widget, descriptor: descriptor)
             diagnostics.append(
-                DashboardInspectorDiagnostic(
-                    field: "formula",
-                    message: "\(descriptor.displayName) does not support formulas."
-                )
+                DashboardInspectorDiagnostic(field: "formula", message: "\(label) does not support formulas.")
             )
         } else {
             let analysis = DashboardFormulaLinter.analyze(
@@ -239,6 +237,7 @@ extension DashboardWidgetDescriptorMatrix {
         }
 
         validateWidgetTypeOptionRules(widget, descriptor: descriptor, into: &diagnostics)
+        validateHeatmapModeRules(widget, widgetType: descriptor.widgetType, draft: draft, into: &diagnostics)
     }
 
     private static func validateWidgetTypeOptionRules(

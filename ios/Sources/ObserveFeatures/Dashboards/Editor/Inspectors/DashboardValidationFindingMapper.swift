@@ -122,15 +122,18 @@ public enum DashboardValidationFindingMapper: Sendable {
 
     private static func representedFields(
         for widget: DashboardWidgetDraft,
-        widgetType: DashboardWidgetType,
+        widgetType _: DashboardWidgetType,
         in draft: DashboardDocumentDraft
     ) -> Set<DashboardWidgetField> {
-        let descriptor = DashboardWidgetDescriptorMatrix.descriptor(for: widgetType)
         let mode = DashboardWidgetDescriptorMatrix.activeInputMode(for: widget)
         let referencedSource = widget.query.flatMap { name in
             draft.queries.first { $0.name == name }?.source ?? .metrics
         }
-        var represented = descriptor.allowedFields(for: mode, referencedQuerySource: referencedSource)
+        var represented = DashboardWidgetDescriptorMatrix.allowedFields(
+            for: widget,
+            inputMode: mode,
+            referencedQuerySource: referencedSource
+        )
         represented.insert(.title)
         represented.insert(.span)
         return represented

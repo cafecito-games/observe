@@ -93,6 +93,12 @@ public enum DashboardStackMode: String, Sendable, Hashable, CaseIterable, Codabl
     case percent
 }
 
+/// Supported visualization modes for `heatmap` dashboard widgets.
+public enum DashboardHeatmapMode: String, Sendable, Hashable, CaseIterable, Codable {
+    case group
+    case distribution
+}
+
 /// Supported comparison periods for stat widgets.
 public enum DashboardCompareMode: String, Sendable, Hashable, CaseIterable, Codable {
     case previousWindow = "previous_window"
@@ -197,6 +203,7 @@ public struct DashboardWidget: Sendable, Hashable, Identifiable {
     public let whereFilters: [String: String]
     public let groupBy: [String]
     public let top: Int?
+    public let heatmapMode: DashboardHeatmapMode?
 
     public let aggregation: MetricAggregation?
     public let aggregationOrder: DashboardAggregationOrder?
@@ -259,6 +266,11 @@ public struct DashboardWidget: Sendable, Hashable, Identifiable {
         pieLabels ?? .percent
     }
 
+    /// Effective heatmap mode, defaulting to `.group` when omitted.
+    public var effectiveHeatmapMode: DashboardHeatmapMode {
+        heatmapMode ?? .group
+    }
+
     /// Wire type string for this widget.
     public var rawType: String {
         kind.rawType
@@ -278,6 +290,7 @@ public struct DashboardWidget: Sendable, Hashable, Identifiable {
         whereFilters: [String: String] = [:],
         groupBy: [String] = [],
         top: Int? = nil,
+        heatmapMode: DashboardHeatmapMode? = nil,
         aggregation: MetricAggregation? = nil,
         aggregationOrder: DashboardAggregationOrder? = nil,
         aggregations: [MetricAggregation] = [],
@@ -323,6 +336,7 @@ public struct DashboardWidget: Sendable, Hashable, Identifiable {
         self.whereFilters = whereFilters
         self.groupBy = groupBy
         self.top = top
+        self.heatmapMode = heatmapMode
         self.aggregation = aggregation
         self.aggregationOrder = aggregationOrder
         self.aggregations = aggregations

@@ -53,6 +53,15 @@ public enum DashboardWidgetConfigurationReadiness: Sendable, Hashable {
         let hasAnySource = hasQuery || hasFormula || hasMetric || widget.source != nil
 
         var missing: [String] = []
+        if widgetType == .heatmap && widget.effectiveHeatmapMode == .distribution {
+            if !hasQuery && !hasMetric {
+                missing.append("Select a metric or metric query.")
+            }
+            if !hasQuery && !hasNonEmptyText(widget.step) {
+                missing.append("Set a bucket step divisible by 10s.")
+            }
+            return missing
+        }
         if anyDataSourceTypes.contains(widgetType), !hasAnySource {
             let prompt =
                 widgetType == .heatmap

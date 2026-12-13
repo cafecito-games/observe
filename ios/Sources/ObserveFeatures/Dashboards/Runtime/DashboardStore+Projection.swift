@@ -141,15 +141,15 @@ extension DashboardStore {
         for execution: DashboardWidgetExecution
     ) -> DashboardServerSupportFeature? {
         for key in execution.requestKeys {
-            guard let feature = key.serverSupportFeature,
-                let entry = requestStates[key],
-                !entry.isRefreshing,
-                let error = entry.effectiveError,
-                error.isUnsupportedEndpoint
-            else {
+            guard let feature = key.serverSupportFeature, let entry = requestStates[key] else {
                 continue
             }
-            return feature
+            if isUnsupportedSlicedDistribution(key: key, payload: entry.payload) {
+                return .distributionHeatmap
+            }
+            if !entry.isRefreshing, entry.effectiveError?.isUnsupportedEndpoint == true {
+                return feature
+            }
         }
         return nil
     }

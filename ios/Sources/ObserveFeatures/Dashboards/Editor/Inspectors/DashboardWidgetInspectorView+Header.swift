@@ -187,11 +187,12 @@ extension DashboardWidgetInspectorView {
         referenceIndex: DashboardInspectorReferenceIndex,
         allDiagnostics: [DashboardInspectorDiagnostic]
     ) -> some View {
-        DashboardInspectorSectionCard(
+        let supportedModes = DashboardWidgetDescriptorMatrix.supportedInputModes(for: widget)
+        return DashboardInspectorSectionCard(
             title: "Data Source",
             subtitle: "Mutually exclusive query, formula, or inline telemetry input."
         ) {
-            if descriptor.supportedInputModes.count > 1 {
+            if supportedModes.count > 1 {
                 Picker(
                     "Input Mode",
                     selection: Binding(
@@ -199,7 +200,7 @@ extension DashboardWidgetInspectorView {
                         set: { requestInputModeSwitch(to: $0) }
                     )
                 ) {
-                    ForEach(descriptor.supportedInputModes, id: \.self) { mode in
+                    ForEach(supportedModes, id: \.self) { mode in
                         Text(mode.displayName).tag(mode)
                     }
                 }
@@ -284,13 +285,30 @@ extension DashboardWidgetInspectorView {
         descriptor: DashboardWidgetDescriptor,
         allDiagnostics: [DashboardInspectorDiagnostic]
     ) -> some View {
+        let isDistributionHeatmap =
+            descriptor.widgetType == .heatmap && widget.effectiveHeatmapMode == .distribution
         let eligibleQueries = session.draft.queries
-            .filter { descriptor.namedQueryFilter.accepts($0) }
+            .filter { query in
+                guard descriptor.namedQueryFilter.accepts(query) else { return false }
+                if isDistributionHeatmap && query.aggregation != nil {
+                    return query.name == widget.query
+                }
+                return true
+            }
             .sorted { $0.name < $1.name }
+
+        let emptyHint =
+            isDistributionHeatmap
+            ? "Declare a metric named query without agg under Queries first."
+            : "Declare a compatible named query under Queries first."
+        let distributionHint =
+            isDistributionHeatmap
+            ? "Only metric queries without agg can be used in distribution mode."
+            : nil
 
         return DashboardInspectorFieldRow(
             label: "Named Query",
-            hint: eligibleQueries.isEmpty ? "Declare a compatible named query under Queries first." : nil,
+            hint: eligibleQueries.isEmpty ? emptyHint : distributionHint,
             isHighlighted: isFocused(.query),
             diagnostics: diagnostics(for: .query, in: allDiagnostics)
         ) {
@@ -347,7 +365,7 @@ extension DashboardWidgetInspectorView {
         mutateWidget { $0.setRange(trimmed) }
     }
 
-    internal func commitStep(_ text: String) {
+    internal func commitStep(_ text: String, requiresDivisibleByTenSeconds: Bool = false) {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.isEmpty {
             stepError = nil
@@ -356,7 +374,16 @@ extension DashboardWidgetInspectorView {
             return
         }
         guard DashboardInspectorValidation.isValidPositiveDuration(trimmed) else {
-            let message = "Step must be a positive Go duration (for example, 1m)."
+            let message =
+                requiresDivisibleByTenSeconds
+                ? "Step must be a positive Go duration divisible by 10s (for example, 10s, 1m, 5m)."
+                : "Step must be a positive Go duration (for example, 1m)."
+            stepError = message
+            setUncommittedError(message, for: "step")
+            return
+        }
+        if requiresDivisibleByTenSeconds && !DashboardDurationParser.isDivisibleByTenSeconds(trimmed) {
+            let message = "Distribution heatmap step must be divisible by 10s (for example, 10s, 1m, 5m)."
             stepError = message
             setUncommittedError(message, for: "step")
             return

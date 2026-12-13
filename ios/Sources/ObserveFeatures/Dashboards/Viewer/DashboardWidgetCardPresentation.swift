@@ -199,47 +199,6 @@ public struct DashboardWidgetCardPresentation: Sendable, Equatable {
         )
     }
 
-    private static func placeholderPhaseAndCopy(
-        widget: DashboardWidget,
-        reason: DashboardPlaceholderReason
-    ) -> (DashboardWidgetCardPhase, DashboardPlaceholderCopy) {
-        switch reason {
-        case .serverSupportRequired(.formula):
-            return (
-                .serverSupportRequired(.formula),
-                DashboardPlaceholderCopy(
-                    systemImage: "function",
-                    badgeText: "SERVER SUPPORT",
-                    title: "Needs server support",
-                    message: "Formula-backed widgets require server formula evaluation before they can render."
-                )
-            )
-        case .serverSupportRequired(.histogram):
-            let isBoxPlot = widget.kind == .known(.boxPlot)
-            let copy = DashboardPlaceholderCopy(
-                systemImage: isBoxPlot ? "slider.horizontal.below.rectangle" : "chart.bar.xaxis",
-                badgeText: "SERVER SUPPORT",
-                title: "Needs server support",
-                message: isBoxPlot
-                    ? "Box plots require server distribution quartile support before they can render."
-                    : "Distribution histograms require server bucket distribution support before they can render."
-            )
-            return (.serverSupportRequired(.histogram), copy)
-        case .unsupportedWidgetType(let rawType):
-            let trimmed = rawType.trimmingCharacters(in: .whitespacesAndNewlines)
-            let safeType = trimmed.isEmpty ? "unknown" : trimmed
-            return (
-                .unknownWidget(rawType: safeType),
-                DashboardPlaceholderCopy(
-                    systemImage: "square.dashed",
-                    badgeText: "UNSUPPORTED",
-                    title: "Unsupported widget",
-                    message: "Widget type '\(safeType)' is not supported in this version of Observe."
-                )
-            )
-        }
-    }
-
     private static func makeExecutable(
         widget: DashboardWidget,
         title: String,

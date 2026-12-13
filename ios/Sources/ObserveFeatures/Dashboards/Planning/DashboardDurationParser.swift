@@ -8,6 +8,7 @@ import Foundation
 public enum DashboardDurationParser: Sendable {
     private static let maxNanoseconds: Int64 = Int64.max
     private static let nanosecondsPerSecond: Double = 1_000_000_000
+    private static let tenSecondsNanoseconds: Int64 = 10 * 1_000_000_000
 
     private static let unitMultipliers: [String: Int64] = [
         "ns": 1,
@@ -27,11 +28,11 @@ public enum DashboardDurationParser: Sendable {
         let nextIndex: Int
     }
 
-    /// Parses a strictly positive, finite Go duration string into seconds.
+    /// Parses a strictly positive, finite Go duration string into exact nanoseconds.
     ///
     /// Accepts compound forms such as `"1h30m"`, `"500ms"`, `"1.5m"`, and `"10s"`.
     /// Rejects zero, negative values, whitespace, unknown units (such as `"d"`), and overflow.
-    public static func parsePositiveDuration(_ raw: String) -> TimeInterval? {
+    public static func parsePositiveDurationNanoseconds(_ raw: String) -> Int64? {
         let scalars = Array(raw.unicodeScalars)
         guard !scalars.isEmpty else {
             return nil
@@ -64,11 +65,30 @@ public enum DashboardDurationParser: Sendable {
         guard totalNanoseconds > 0 else {
             return nil
         }
+        return totalNanoseconds
+    }
+
+    /// Parses a strictly positive, finite Go duration string into seconds.
+    ///
+    /// Accepts compound forms such as `"1h30m"`, `"500ms"`, `"1.5m"`, and `"10s"`.
+    /// Rejects zero, negative values, whitespace, unknown units (such as `"d"`), and overflow.
+    public static func parsePositiveDuration(_ raw: String) -> TimeInterval? {
+        guard let totalNanoseconds = parsePositiveDurationNanoseconds(raw) else {
+            return nil
+        }
         let seconds = Double(totalNanoseconds) / nanosecondsPerSecond
         guard seconds.isFinite, seconds > 0 else {
             return nil
         }
         return seconds
+    }
+
+    /// Reports whether `raw` is a positive Go duration exactly divisible by `10s`.
+    public static func isDivisibleByTenSeconds(_ raw: String) -> Bool {
+        guard let totalNanoseconds = parsePositiveDurationNanoseconds(raw) else {
+            return false
+        }
+        return totalNanoseconds >= tenSecondsNanoseconds && totalNanoseconds % tenSecondsNanoseconds == 0
     }
 
     private static func parseComponent(
