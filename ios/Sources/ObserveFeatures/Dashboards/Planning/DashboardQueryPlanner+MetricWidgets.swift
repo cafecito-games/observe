@@ -21,7 +21,6 @@ extension DashboardQueryPlanner {
         let namedQuery: DashboardNamedQuery?
         let metricName: String
         let aggregations: [MetricAggregation]
-        let includePreviousWindow: Bool
     }
 
     internal static func compileWidget(
@@ -143,8 +142,7 @@ extension DashboardQueryPlanner {
             widgetType: .quantileBand,
             namedQuery: source.namedQuery,
             metricName: metricName,
-            aggregations: aggregations,
-            includePreviousWindow: false
+            aggregations: aggregations
         )
         return try buildMetricPlanState(input: input, context: context)
     }
@@ -269,14 +267,12 @@ extension DashboardQueryPlanner {
             widgetType: widgetType,
             namedQuery: source.namedQuery
         )
-        let includePreviousWindow = widgetType == .stat && widget.compare == .previousWindow
         let input = MetricExecutionInput(
             widget: widget,
             widgetType: widgetType,
             namedQuery: source.namedQuery,
             metricName: metricName,
-            aggregations: aggregations,
-            includePreviousWindow: includePreviousWindow
+            aggregations: aggregations
         )
         return try buildMetricPlanState(input: input, context: context)
     }
@@ -341,8 +337,11 @@ extension DashboardQueryPlanner {
             project: resolvedProject, name: input.metricName, window: window, step: effectiveStep,
             aggregations: input.aggregations, whereFilters: resolvedWhere, groupBy: resolvedGroupBy, top: wireTop
         )
-        let previousKey: DashboardRequestKey? =
-            input.includePreviousWindow ? .metric(primary.previousWindowRequest) : nil
+        let previousKey = try resolveMetricComparisonRequest(
+            primary: primary,
+            input: input,
+            window: window
+        )
 
         return .executable(
             DashboardWidgetExecution(primaryRequest: .metric(primary), previousWindowRequest: previousKey)
@@ -363,5 +362,20 @@ extension DashboardQueryPlanner {
         }
         let wireTop = try resolveMetricWireTop(for: input)
         return (resolvedGroupBy, isMultiSeriesBar ? nil : wireTop)
+    }
+
+    private static func resolveMetricComparisonRequest(
+        primary: CanonicalMetricRequest,
+        input: MetricExecutionInput,
+        window: DashboardAbsoluteWindow
+    ) throws(DashboardPlanningError) -> DashboardRequestKey? {
+        switch try resolveStatComparisonWindowPlan(for: input.widget, widgetType: input.widgetType, window: window) {
+        case .none:
+            return nil
+        case .previousWindow:
+            return .metric(primary.previousWindowRequest)
+        case .shifted(let offsetSeconds):
+            return .metric(primary.shiftedRequest(by: -offsetSeconds))
+        }
     }
 }

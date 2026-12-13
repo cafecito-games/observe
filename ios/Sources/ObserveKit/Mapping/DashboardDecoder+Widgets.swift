@@ -133,33 +133,29 @@ extension DashboardWidget {
         widgetType: DashboardWidgetType,
         fields: DashboardDecoder.DecodedKnownWidgetFields
     ) {
-        self.position = position
-        self.kind = .known(widgetType)
-        self.title = fields.headerAndQuery.title
-        self.span = fields.headerAndQuery.span
-        self.project = fields.headerAndQuery.project
-        self.range = fields.headerAndQuery.range
-        self.query = fields.headerAndQuery.query
-        self.formula = fields.headerAndQuery.formula
-        self.source = fields.headerAndQuery.source
-        self.metric = fields.headerAndQuery.metric
-        self.whereFilters = fields.headerAndQuery.whereFilters
-        self.groupBy = fields.headerAndQuery.groupBy
-        self.top = fields.headerAndQuery.top
-        self.heatmapMode = fields.visualization.heatmapMode
-        self.aggregation = fields.visualization.aggregation
-        self.aggregationOrder = fields.visualization.aggregationOrder
-        self.aggregations = fields.visualization.aggregations
-        self.step = fields.visualization.step
-        self.unit = fields.visualization.unit
-        self.stackMode = fields.visualization.stackMode
-        self.histogramMode = fields.visualization.histogramMode
-        self.compare = fields.visualization.compare
-        self.sparkline = fields.visualization.sparkline
-        self.colourBy = fields.visualization.colourBy
-        self.threshold = fields.visualization.threshold
+        let header = fields.headerAndQuery
         let visualization = fields.visualization
         let filters = fields.filters
+        (self.position, self.kind, self.title, self.span) = (position, .known(widgetType), header.title, header.span)
+        (self.project, self.range, self.query, self.formula) = (
+            header.project, header.range, header.query, header.formula
+        )
+        (self.source, self.metric, self.whereFilters, self.groupBy) = (
+            header.source, header.metric, header.whereFilters, header.groupBy
+        )
+        (self.top, self.heatmapMode, self.aggregation, self.aggregationOrder) = (
+            header.top, visualization.heatmapMode, visualization.aggregation, visualization.aggregationOrder
+        )
+        (self.aggregations, self.step, self.unit, self.stackMode) = (
+            visualization.aggregations, visualization.step, visualization.unit, visualization.stackMode
+        )
+        (self.histogramMode, self.compare, self.sparkline) = (
+            visualization.histogramMode, visualization.compare, visualization.sparkline
+        )
+        (self.compareOffset, self.compareDisplay, self.trendPolarity, self.target) = (
+            visualization.compareOffset, visualization.compareDisplay, visualization.trendPolarity, visualization.target
+        )
+        (self.colourBy, self.threshold) = (visualization.colourBy, visualization.threshold)
         (self.of, self.style, self.stateMap) = (visualization.of, visualization.style, visualization.stateMap)
         (self.pieStyle, self.showTotal, self.pieLabels) = (
             visualization.pieStyle, visualization.showTotal, visualization.pieLabels

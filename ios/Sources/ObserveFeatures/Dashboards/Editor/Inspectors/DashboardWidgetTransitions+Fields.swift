@@ -165,6 +165,26 @@ internal enum DashboardWidgetFieldCodec: Sendable {
             clear: { $0.setHistogramMode(nil) }
         ),
         FieldBinding(field: .compare, isPopulated: { $0.compare != nil }, clear: { $0.setCompare(nil) }),
+        FieldBinding(
+            field: .compareOffset,
+            isPopulated: { $0.compareOffset != nil },
+            clear: { $0.setCompareOffset(nil) }
+        ),
+        FieldBinding(
+            field: .compareDisplay,
+            isPopulated: { $0.compareDisplay != nil },
+            clear: { $0.setCompareDisplay(nil) }
+        ),
+        FieldBinding(
+            field: .trendPolarity,
+            isPopulated: { $0.trendPolarity != nil },
+            clear: { $0.setTrendPolarity(nil) }
+        ),
+        FieldBinding(
+            field: .target,
+            isPopulated: { $0.target != nil },
+            clear: { _ = try? $0.setTarget(nil) }
+        ),
         FieldBinding(field: .sparkline, isPopulated: { $0.sparkline }, clear: { $0.setSparkline(false) }),
         FieldBinding(
             field: .colourBy,

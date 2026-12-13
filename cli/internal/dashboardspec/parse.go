@@ -161,8 +161,8 @@ func ParseYAMLUnvalidated(file string, data []byte) (dashboard.Dashboard, error)
 		return dashboard.Dashboard{}, nullEnumErrs
 	}
 
-	if nullErrs := findNullWidgetStackModes(file, rootMapping); len(nullErrs) > 0 {
-		return dashboard.Dashboard{}, nullErrs
+	if strictFieldErrs := findExplicitNullWidgetFields(file, rootMapping); len(strictFieldErrs) > 0 {
+		return dashboard.Dashboard{}, strictFieldErrs
 	}
 
 	if nullPieErrs := findNullWidgetPieFields(file, rootMapping); len(nullPieErrs) > 0 {
@@ -513,12 +513,43 @@ func findExplicitNullWidgetEnumFields(file string, rootMapping *yaml.Node) Parse
 	return errs
 }
 
-func findNullWidgetStackModes(file string, rootMapping *yaml.Node) ParseErrors {
-	_, sectionsNode, found := resolveMappingEntry(rootMapping, "sections", make(map[*yaml.Node]bool))
-	if !found || sectionsNode == nil || sectionsNode.Kind != yaml.SequenceNode {
+type strictWidgetFieldRule struct {
+	key             string
+	nullMessage     string
+	emptyMessage    string
+	rejectEmptyText bool
+}
+
+var strictWidgetFieldRules = []strictWidgetFieldRule{
+	{
+		key:         "stack_mode",
+		nullMessage: `stack_mode must be a string ("absolute" or "percent"), not null`,
+	},
+	{
+		key:         "compare_display",
+		nullMessage: `unsupported compare_display null (must be "both", "absolute", or "relative")`,
+	},
+	{
+		key:         "trend_polarity",
+		nullMessage: `unsupported trend_polarity null (must be "higher_is_better" or "lower_is_better")`,
+	},
+	{
+		key:             "compare_offset",
+		nullMessage:     `invalid duration null for compare_offset (must be a positive duration string)`,
+		emptyMessage:    `invalid duration "" for compare_offset (must be a positive duration string)`,
+		rejectEmptyText: true,
+	},
+	{
+		key:         "target",
+		nullMessage: `target must be a positive number, not null`,
+	},
+}
+
+func findExplicitNullWidgetFields(file string, rootMapping *yaml.Node) ParseErrors {
+	_, sectionsNode, hasSections := resolveMappingEntry(rootMapping, "sections", make(map[*yaml.Node]bool))
+	if !hasSections || sectionsNode == nil || sectionsNode.Kind != yaml.SequenceNode {
 		return nil
 	}
-
 	var errs ParseErrors
 	for _, sectionNode := range sectionsNode.Content {
 		sectionMapping := resolveYAMLAlias(sectionNode)
@@ -540,14 +571,26 @@ func findNullWidgetStackModes(file string, rootMapping *yaml.Node) ParseErrors {
 				if widgetMapping == nil || widgetMapping.Kind != yaml.MappingNode {
 					continue
 				}
-				keyNode, valueNode, hasStackMode := resolveMappingEntry(widgetMapping, "stack_mode", make(map[*yaml.Node]bool))
-				if hasStackMode && valueNode != nil && valueNode.Kind == yaml.ScalarNode && valueNode.Tag == "!!null" {
-					errs = append(errs, ParseError{
-						File:    file,
-						Line:    max(keyNode.Line, 1),
-						Column:  max(keyNode.Column, 1),
-						Message: `stack_mode must be a string ("absolute" or "percent"), not null`,
-					})
+				for _, rule := range strictWidgetFieldRules {
+					keyNode, resolvedValue, found := resolveMappingEntry(widgetMapping, rule.key, make(map[*yaml.Node]bool))
+					if !found || keyNode == nil || resolvedValue == nil || resolvedValue.Kind != yaml.ScalarNode {
+						continue
+					}
+					if resolvedValue.ShortTag() == "!!null" {
+						errs = append(errs, ParseError{
+							File:    file,
+							Line:    max(keyNode.Line, 1),
+							Column:  max(keyNode.Column, 1),
+							Message: rule.nullMessage,
+						})
+					} else if rule.rejectEmptyText && resolvedValue.Value == "" {
+						errs = append(errs, ParseError{
+							File:    file,
+							Line:    max(keyNode.Line, 1),
+							Column:  max(keyNode.Column, 1),
+							Message: rule.emptyMessage,
+						})
+					}
 				}
 				histKeyNode, histValueNode, hasHistogramMode := resolveMappingEntry(widgetMapping, "histogram_mode", make(map[*yaml.Node]bool))
 				if hasHistogramMode && histValueNode != nil && histValueNode.Kind == yaml.ScalarNode && histValueNode.Tag == "!!null" {

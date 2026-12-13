@@ -88,6 +88,10 @@ internal enum DashboardPlannerTestFixtures {
         aggregations: [MetricAggregation] = [],
         step: String? = nil,
         compare: DashboardCompareMode? = nil,
+        compareOffset: String? = nil,
+        compareDisplay: DashboardCompareDisplay? = nil,
+        trendPolarity: DashboardTrendPolarity? = nil,
+        target: Double? = nil,
         of: Double? = nil
     ) -> DashboardWidget {
         DashboardWidget(
@@ -104,6 +108,10 @@ internal enum DashboardPlannerTestFixtures {
             aggregations: aggregations,
             step: step,
             compare: compare,
+            compareOffset: compareOffset,
+            compareDisplay: compareDisplay,
+            trendPolarity: trendPolarity,
+            target: target,
             of: of
         )
     }

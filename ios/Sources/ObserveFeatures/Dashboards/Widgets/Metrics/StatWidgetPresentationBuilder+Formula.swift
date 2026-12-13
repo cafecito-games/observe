@@ -53,7 +53,14 @@ extension StatWidgetPresentationBuilder {
     ) -> MetricWidgetOutcome<StatWidgetPresentation> {
         let agg = context.config.aggregation
         let formatterUnit = context.config.formulaFormatterUnit(aggregation: agg)
-        let chartUnit = context.config.formulaChartUnit(aggregation: agg)
+        let targetProgress: StatTargetProgressPresentation?
+        switch resolveTargetProgress(context: context, currentValue: currentValue, formatterUnit: formatterUnit) {
+        case .success(let progress):
+            targetProgress = progress
+        case .failure(let error):
+            return .dataError(title: error.title, message: error.message)
+        }
+
         let formattedValue = MetricWidgetDataExtractor.formatMetricValue(
             currentValue,
             unit: formatterUnit,
@@ -67,40 +74,48 @@ extension StatWidgetPresentationBuilder {
             formulaData: formulaData,
             formatterUnit: formatterUnit
         )
-        let sparklineSegments = buildFormulaSparklineSegments(
-            context: context,
-            defaultLabel: defaultLabel,
-            formulaData: formulaData
-        )
-        let dates = sparklineSegments.flatMap { $0.points.map(\.timestamp) }
-        let sparklineDomain =
-            sparklineSegments.isEmpty
-            ? nil
-            : context.config.timeDomain(from: formulaData, fallbackDates: dates)
-        let subtitle = MetricWidgetFormulaAdapter.scalarSubtitle(
-            aggregation: agg,
-            aggregationOrder: context.widget.aggregationOrder
-        )
-        let summary = buildAccessibilitySummary(
-            formattedValue: formattedValue,
-            severity: severity,
-            comparison: comparison
-        )
-
+        let spark = buildFormulaSparkline(context: context, defaultLabel: defaultLabel, formulaData: formulaData)
         return .loaded(
             StatWidgetPresentation(
                 value: currentValue,
                 formattedValue: formattedValue,
                 aggregation: agg,
-                unit: chartUnit,
+                unit: context.config.formulaChartUnit(aggregation: agg),
                 severity: severity,
+                targetProgress: targetProgress,
                 comparison: comparison,
-                sparklineSegments: sparklineSegments,
-                sparklineTimeDomain: sparklineDomain,
-                subtitle: subtitle,
-                accessibilitySummary: summary
+                sparklineSegments: spark.segments,
+                sparklineTimeDomain: spark.domain,
+                subtitle: MetricWidgetFormulaAdapter.scalarSubtitle(
+                    aggregation: agg,
+                    aggregationOrder: context.widget.aggregationOrder
+                ),
+                accessibilitySummary: buildAccessibilitySummary(
+                    formattedValue: formattedValue,
+                    severity: severity,
+                    targetProgress: targetProgress,
+                    comparison: comparison
+                )
             )
         )
+    }
+
+    private static func buildFormulaSparkline(
+        context: BuildContext,
+        defaultLabel: String,
+        formulaData: DashboardFormulaWidgetData
+    ) -> (segments: [ObserveChartLineSegment], domain: ClosedRange<Date>?) {
+        let segments = buildFormulaSparklineSegments(
+            context: context,
+            defaultLabel: defaultLabel,
+            formulaData: formulaData
+        )
+        let domain =
+            segments.isEmpty
+            ? nil
+            : context.config.timeDomain(
+                from: formulaData, fallbackDates: segments.flatMap { $0.points.map(\.timestamp) })
+        return (segments, domain)
     }
 
     private static func buildFormulaComparison(
@@ -110,15 +125,29 @@ extension StatWidgetPresentationBuilder {
         formulaData: DashboardFormulaWidgetData,
         formatterUnit: String?
     ) -> StatComparisonPresentation? {
-        guard context.widget.compare == .previousWindow else {
+        guard let periodCopy = resolveComparisonPeriodCopy(for: context.widget) else {
             return nil
         }
+        let baselineFormula: BatchFormulaResult
+        let usePreviousWindow: Bool
+        if context.widget.compare == .previousWindow {
+            baselineFormula = formulaData.primary
+            usePreviousWindow = true
+        } else {
+            guard let shiftedBaseline = formulaData.comparisonBaseline else {
+                return .unavailable(label: periodCopy.unavailableLabel)
+            }
+            baselineFormula = shiftedBaseline
+            usePreviousWindow = false
+        }
+
         switch MetricWidgetFormulaAdapter.combinedScalarValue(
-            from: formulaData.primary,
+            from: baselineFormula,
             defaultLabel: defaultLabel,
             aggregation: context.config.aggregation,
             groupBy: context.config.groupBy,
-            usePreviousWindow: true
+            windowSeconds: formulaData.windowDuration,
+            usePreviousWindow: usePreviousWindow
         ) {
         case .value(let previousValue):
             return .delta(
@@ -126,13 +155,17 @@ extension StatWidgetPresentationBuilder {
                     current: currentValue,
                     previous: previousValue,
                     unit: formatterUnit,
+                    displayMode: context.widget.effectiveCompareDisplay,
+                    trendPolarity: context.widget.trendPolarity,
+                    periodLabel: periodCopy.visualSuffix,
+                    accessibilityPeriodLabel: periodCopy.accessibilitySuffix,
                     locale: context.locale
                 )
             )
         case .empty:
-            return .unavailable(label: "No prior window data")
+            return .unavailable(label: periodCopy.noDataLabel)
         case .missingAggregation, .nonFinite:
-            return .unavailable(label: "Prior window unavailable")
+            return .unavailable(label: periodCopy.unavailableLabel)
         }
     }
 

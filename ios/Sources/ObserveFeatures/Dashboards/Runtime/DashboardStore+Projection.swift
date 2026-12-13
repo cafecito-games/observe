@@ -341,7 +341,12 @@ extension DashboardStore {
         case .metricDistribution(let result):
             return .success(.metricDistribution(result))
         case .metricBatch(let result):
-            return assembleFormulaWidgetData(result: result, target: execution.formulaTarget)
+            return assembleFormulaWidgetData(
+                result: result,
+                previousPayload: previousPayload,
+                requiresComparisonBaseline: execution.previousWindowRequest != nil,
+                target: execution.formulaTarget
+            )
         case .log(let page):
             return assembleLogWidgetData(
                 primary: page,
@@ -375,12 +380,8 @@ extension DashboardStore {
         primary: MetricQueryResult,
         previousPayload: DashboardRequestPayload?
     ) -> DashboardWidgetData? {
-        guard let previousPayload else {
-            return .metric(primary: primary, previousWindow: nil)
-        }
-        guard case .metric(let previousResult) = previousPayload else {
-            return nil
-        }
+        guard let previousPayload else { return .metric(primary: primary, previousWindow: nil) }
+        guard case .metric(let previousResult) = previousPayload else { return nil }
         return .metric(primary: primary, previousWindow: previousResult)
     }
 
@@ -389,12 +390,8 @@ extension DashboardStore {
         previousPayload: DashboardRequestPayload?,
         bucketStep: TimeInterval?
     ) -> DashboardWidgetData? {
-        guard let previousPayload else {
-            return .log(primary: primary, previousWindow: nil, bucketStep: bucketStep)
-        }
-        guard case .log(let previousPage) = previousPayload else {
-            return nil
-        }
+        guard let previousPayload else { return .log(primary: primary, previousWindow: nil, bucketStep: bucketStep) }
+        guard case .log(let previousPage) = previousPayload else { return nil }
         return .log(primary: primary, previousWindow: previousPage, bucketStep: bucketStep)
     }
 }

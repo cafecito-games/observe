@@ -83,8 +83,53 @@ func validateWidgetCommonOptions(widget Widget, addWidgetError func(field, messa
 			addWidgetError("histogram_mode", "histogram_mode is only supported on histogram widgets")
 		}
 	}
-	if widget.Compare != "" && widget.Compare != ComparePreviousWindow {
-		addWidgetError("compare", fmt.Sprintf("unsupported compare mode %q (must be %q)", widget.Compare, ComparePreviousWindow))
+	if widget.Compare != "" {
+		switch {
+		case widget.Compare != ComparePreviousWindow:
+			addWidgetError("compare", fmt.Sprintf("unsupported compare mode %q (must be %q)", widget.Compare, ComparePreviousWindow))
+		case widget.Type != WidgetTypeStat:
+			addWidgetError("compare", "compare is only supported on stat widgets")
+		}
+	}
+	if widget.CompareOffset != "" {
+		if widget.Type != WidgetTypeStat {
+			addWidgetError("compare_offset", "compare_offset is only supported on stat widgets")
+		} else {
+			if _, err := parsePositiveDuration(widget.CompareOffset); err != nil {
+				addWidgetError("compare_offset", err.Error())
+			}
+			if widget.Compare != "" {
+				addWidgetError("compare_offset", "cannot combine compare and compare_offset; choose either compare: previous_window or compare_offset")
+			}
+		}
+	}
+	if widget.CompareDisplay != "" {
+		switch {
+		case !IsValidCompareDisplay(widget.CompareDisplay):
+			addWidgetError("compare_display", fmt.Sprintf("unsupported compare_display %q (must be %q, %q, or %q)", widget.CompareDisplay, CompareDisplayBoth, CompareDisplayAbsolute, CompareDisplayRelative))
+		case widget.Type != WidgetTypeStat:
+			addWidgetError("compare_display", "compare_display is only supported on stat widgets")
+		case widget.Compare == "" && widget.CompareOffset == "":
+			addWidgetError("compare_display", "compare_display requires compare or compare_offset")
+		}
+	}
+	if widget.TrendPolarity != "" {
+		switch {
+		case !IsValidTrendPolarity(widget.TrendPolarity):
+			addWidgetError("trend_polarity", fmt.Sprintf("unsupported trend_polarity %q (must be %q or %q)", widget.TrendPolarity, TrendPolarityHigherIsBetter, TrendPolarityLowerIsBetter))
+		case widget.Type != WidgetTypeStat:
+			addWidgetError("trend_polarity", "trend_polarity is only supported on stat widgets")
+		case widget.Compare == "" && widget.CompareOffset == "":
+			addWidgetError("trend_polarity", "trend_polarity requires compare or compare_offset")
+		}
+	}
+	if widget.Target != nil {
+		switch {
+		case widget.Type != WidgetTypeStat:
+			addWidgetError("target", "target is only supported on stat widgets")
+		case math.IsNaN(*widget.Target) || math.IsInf(*widget.Target, 0) || *widget.Target <= 0:
+			addWidgetError("target", "target must be a finite positive number")
+		}
 	}
 	if widget.ColourBy != nil {
 		validateColourBy(*widget.ColourBy, addWidgetError)
@@ -557,7 +602,8 @@ func validateWidgetByType(
 			addWidgetError("limit", "service_graph returns at most 200 edges")
 		}
 		// Only layout, project, range and limit apply to the aggregate graph.
-		// aggs and agg_order are already rejected by the common checks.
+		// aggs, agg_order, style, compare, compare_offset, compare_display,
+		// trend_polarity, and target are already rejected by the common checks.
 		for _, option := range []struct {
 			field string
 			set   bool
@@ -565,7 +611,7 @@ func validateWidgetByType(
 			{"metric", widget.Metric != "" && !hasInlineMetric},
 			{"where", len(widget.Where) > 0}, {"group_by", len(widget.GroupBy) > 0},
 			{"top", widget.Top != 0}, {"agg", widget.Agg != ""}, {"step", widget.Step != ""},
-			{"unit", widget.Unit != ""}, {"compare", widget.Compare != ""}, {"sparkline", widget.Sparkline},
+			{"unit", widget.Unit != ""}, {"sparkline", widget.Sparkline},
 			{"colour_by", widget.ColourBy != nil}, {"threshold", widget.Threshold != nil}, {"of", widget.Of != nil},
 			{"ruleset", widget.RuleSet != ""}, {"states", len(widget.States) > 0}, {"levels", len(widget.Levels) > 0},
 			{"q", widget.Search != ""}, {"status", widget.Status != ""}, {"level", widget.Level != ""},
@@ -792,7 +838,8 @@ func validateDiagramWidget(
 	addWidgetError func(field, message string),
 ) {
 	// Incompatible top-level widget options (agg_order, aggs, heatmap_mode,
-	// histogram_mode, stack_mode, orientation, bar_mode, category_by, series_by,
+	// histogram_mode, stack_mode, compare, compare_offset, compare_display,
+	// trend_polarity, target, orientation, bar_mode, category_by, series_by,
 	// pie_style, show_total, pie_labels, and style are already rejected by
 	// validateWidgetCommonOptions).
 	if widget.Unit != "" {
@@ -808,7 +855,6 @@ func validateDiagramWidget(
 		{"metric", widget.Metric != "" && !hasInlineMetric},
 		{"markdown", widget.Markdown != ""},
 		{"of", widget.Of != nil},
-		{"compare", widget.Compare != ""},
 		{"sparkline", widget.Sparkline},
 		{"threshold", widget.Threshold != nil},
 		{"agg", widget.Agg != ""},

@@ -100,6 +100,13 @@ public enum StatWidgetPresentationBuilder: Sendable {
         let agg = context.config.aggregation
         let formatterUnit = context.config.formatterUnit(from: primary, aggregation: agg)
         let chartUnit = context.config.chartUnit(from: primary, aggregations: [agg])
+        let targetProgress: StatTargetProgressPresentation?
+        switch resolveTargetProgress(context: context, currentValue: currentValue, formatterUnit: formatterUnit) {
+        case .success(let progress):
+            targetProgress = progress
+        case .failure(let error):
+            return .dataError(title: error.title, message: error.message)
+        }
         let formattedValue = MetricWidgetDataExtractor.formatMetricValue(
             currentValue,
             unit: formatterUnit,
@@ -120,6 +127,7 @@ public enum StatWidgetPresentationBuilder: Sendable {
         let summary = buildAccessibilitySummary(
             formattedValue: formattedValue,
             severity: severity,
+            targetProgress: targetProgress,
             comparison: comparison
         )
 
@@ -130,6 +138,7 @@ public enum StatWidgetPresentationBuilder: Sendable {
                 aggregation: agg,
                 unit: chartUnit,
                 severity: severity,
+                targetProgress: targetProgress,
                 comparison: comparison,
                 sparklineSegments: sparklineSegments,
                 sparklineTimeDomain: sparklineDomain,
@@ -154,6 +163,13 @@ public enum StatWidgetPresentationBuilder: Sendable {
 
         let currentValue = Double(primary.logs.count)
         let unit = context.config.widgetUnit
+        let targetProgress: StatTargetProgressPresentation?
+        switch resolveTargetProgress(context: context, currentValue: currentValue, formatterUnit: unit) {
+        case .success(let progress):
+            targetProgress = progress
+        case .failure(let error):
+            return .dataError(title: error.title, message: error.message)
+        }
         let formattedValue = MetricWidgetDataExtractor.formatMetricValue(
             currentValue,
             unit: unit,
@@ -176,6 +192,7 @@ public enum StatWidgetPresentationBuilder: Sendable {
                 aggregation: .count,
                 unit: chartUnit,
                 severity: severity,
+                targetProgress: targetProgress,
                 comparison: comparison,
                 sparklineSegments: spark.segments,
                 sparklineTimeDomain: spark.domain,
@@ -183,65 +200,9 @@ public enum StatWidgetPresentationBuilder: Sendable {
                 accessibilitySummary: buildAccessibilitySummary(
                     formattedValue: formattedValue,
                     severity: severity,
+                    targetProgress: targetProgress,
                     comparison: comparison
                 )
-            )
-        )
-    }
-
-    private static func buildMetricComparison(
-        context: BuildContext,
-        currentValue: Double,
-        previousWindow: MetricQueryResult?,
-        formatterUnit: String?
-    ) -> StatComparisonPresentation? {
-        guard context.widget.compare == .previousWindow else {
-            return nil
-        }
-        guard let previousWindow else {
-            return .unavailable(label: "Prior window unavailable")
-        }
-        switch MetricWidgetDataExtractor.combinedScalarValue(
-            from: previousWindow,
-            aggregation: context.config.aggregation,
-            groupBy: context.config.groupBy
-        ) {
-        case .value(let previousValue):
-            return .delta(
-                StatComparisonDelta.make(
-                    current: currentValue,
-                    previous: previousValue,
-                    unit: formatterUnit,
-                    locale: context.locale
-                )
-            )
-        case .empty:
-            return .unavailable(label: "No prior window data")
-        case .missingAggregation, .nonFinite:
-            return .unavailable(label: "Prior window unavailable")
-        }
-    }
-
-    private static func buildLogComparison(
-        context: BuildContext,
-        currentValue: Double,
-        previousWindow: LogPage?
-    ) -> StatComparisonPresentation? {
-        guard context.widget.compare == .previousWindow else {
-            return nil
-        }
-        guard let previousWindow else {
-            return .unavailable(label: "Prior window unavailable")
-        }
-        if previousWindow.hasMore {
-            return .unavailable(label: "Prior window truncated")
-        }
-        return .delta(
-            StatComparisonDelta.make(
-                current: currentValue,
-                previous: Double(previousWindow.logs.count),
-                unit: context.config.widgetUnit,
-                locale: context.locale
             )
         )
     }
@@ -328,25 +289,5 @@ extension StatWidgetPresentationBuilder {
             segments.append(ObserveChartLineSegment(id: "sparkline-\(segments.count)", points: active))
         }
         return segments
-    }
-
-    internal static func buildAccessibilitySummary(
-        formattedValue: String,
-        severity: ObserveSeverity,
-        comparison: StatComparisonPresentation?
-    ) -> String {
-        var parts = [formattedValue]
-        if let comparison {
-            switch comparison {
-            case .delta(let delta):
-                parts.append(delta.accessibilityDescription)
-            case .unavailable(let label):
-                parts.append(label)
-            }
-        }
-        if severity != .neutral {
-            parts.append(severity.accessibilityLabel.lowercased())
-        }
-        return parts.joined(separator: ", ")
     }
 }

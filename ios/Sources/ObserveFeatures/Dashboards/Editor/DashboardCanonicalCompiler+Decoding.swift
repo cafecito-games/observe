@@ -229,42 +229,34 @@ extension DashboardCanonicalCompiler {
         from widget: DashboardWidget,
         rawWidget: [String: JSONValue]
     ) {
-        draft.title = widget.title
-        draft.span = widget.span
-        draft.project = widget.project
-        draft.range = widget.range
-        draft.query = widget.query
-        draft.formula = widget.formula
-        draft.source = widget.source
-        draft.metric = widget.metric
-        draft.whereFilters = widget.whereFilters
-        draft.groupBy = widget.groupBy
-        draft.top = widget.top
-        draft.heatmapMode = widget.heatmapMode
-        draft.aggregation = widget.aggregation
-        draft.aggregationOrder = widget.aggregationOrder
-        draft.aggregations = widget.aggregations
-        draft.step = widget.step
-        draft.unit = widget.unit
-        draft.stackMode = widget.stackMode
-        draft.histogramMode = widget.histogramMode
-        draft.compare = widget.compare
-        draft.sparkline = widget.sparkline
+        (draft.title, draft.span, draft.project, draft.range) = (
+            widget.title, widget.span, widget.project, widget.range
+        )
+        (draft.query, draft.formula, draft.source, draft.metric) = (
+            widget.query, widget.formula, widget.source, widget.metric
+        )
+        (draft.whereFilters, draft.groupBy, draft.top, draft.heatmapMode) = (
+            widget.whereFilters, widget.groupBy, widget.top, widget.heatmapMode
+        )
+        (draft.aggregation, draft.aggregationOrder, draft.aggregations) = (
+            widget.aggregation, widget.aggregationOrder, widget.aggregations
+        )
+        (draft.step, draft.unit, draft.stackMode, draft.histogramMode) = (
+            widget.step, widget.unit, widget.stackMode, widget.histogramMode
+        )
+        (draft.compare, draft.compareOffset, draft.compareDisplay, draft.trendPolarity) = (
+            widget.compare, widget.compareOffset, widget.compareDisplay, widget.trendPolarity
+        )
+        (draft.target, draft.sparkline) = (widget.target, widget.sparkline)
         draft.colourBy = buildColourThresholds(widget.colourBy, rawWidget: rawWidget)
         draft.threshold = buildThresholdRule(widget.threshold, rawWidget: rawWidget)
-        draft.of = widget.of
-        draft.style = widget.style
-        draft.pieStyle = widget.pieStyle
-        draft.showTotal = widget.showTotal
-        draft.pieLabels = widget.pieLabels
-        draft.orientation = widget.orientation
-        draft.barMode = widget.barMode
-        draft.categoryBy = widget.categoryBy
-        draft.seriesBy = widget.seriesBy
+        (draft.of, draft.style, draft.pieStyle, draft.showTotal) = (
+            widget.of, widget.style, widget.pieStyle, widget.showTotal
+        )
+        (draft.pieLabels, draft.orientation, draft.barMode) = (widget.pieLabels, widget.orientation, widget.barMode)
+        (draft.categoryBy, draft.seriesBy) = (widget.categoryBy, widget.seriesBy)
         draft.stateMap = buildStateMap(widget.stateMap, rawWidget: rawWidget)
-        draft.freshness = widget.freshness
-        draft.statusSort = widget.statusSort
-        draft.tileValues = widget.tileValues
+        (draft.freshness, draft.statusSort, draft.tileValues) = (widget.freshness, widget.statusSort, widget.tileValues)
     }
 
     private static func populateFilterFields(
@@ -272,20 +264,14 @@ extension DashboardCanonicalCompiler {
         from widget: DashboardWidget,
         rawWidget: [String: JSONValue]
     ) {
-        draft.ruleset = widget.ruleset
-        draft.states = widget.states
-        draft.levels = widget.levels
-        draft.search = widget.search
-        draft.status = widget.status
-        draft.level = widget.level
-        draft.orderBy = widget.orderBy
-        draft.service = widget.service
-        draft.operation = widget.operation
-        draft.name = widget.name
-        draft.minimumDurationMilliseconds = widget.minimumDurationMilliseconds
-        draft.release = widget.release
-        draft.environment = widget.environment
-        draft.limit = widget.limit
+        (draft.ruleset, draft.states, draft.levels, draft.search) = (
+            widget.ruleset, widget.states, widget.levels, widget.search
+        )
+        (draft.status, draft.level, draft.orderBy) = (widget.status, widget.level, widget.orderBy)
+        (draft.service, draft.operation, draft.name) = (widget.service, widget.operation, widget.name)
+        (draft.minimumDurationMilliseconds, draft.release, draft.environment, draft.limit) = (
+            widget.minimumDurationMilliseconds, widget.release, widget.environment, widget.limit
+        )
         draft.markdown = widget.markdown
         draft.mermaid = widget.mermaid
         draft.bindings = buildDiagramBindings(widget.bindings, rawWidget: rawWidget)

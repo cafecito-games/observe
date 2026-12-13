@@ -282,6 +282,7 @@ extension DashboardWidgetDescriptorMatrix {
         if descriptor.widgetType != .bar {
             validateBarFieldsDisallowed(widget, into: &diagnostics)
         }
+        validateStatTargetAndComparisonRules(widget, descriptor: descriptor, into: &diagnostics)
         if widget.aggregationOrder != nil {
             validateAggregationOrder(widget, descriptor: descriptor, into: &diagnostics)
         }
@@ -384,16 +385,12 @@ extension DashboardWidgetDescriptorMatrix {
         if !descriptor.supportsAggregationOrder {
             diagnostics.append(
                 DashboardInspectorDiagnostic(
-                    field: "agg_order",
-                    message: "Aggregation order only applies to stat and meter widgets."
-                )
+                    field: "agg_order", message: "Aggregation order only applies to stat and meter widgets.")
             )
         } else if widget.formula?.isEmpty ?? true {
             diagnostics.append(
                 DashboardInspectorDiagnostic(
-                    field: "agg_order",
-                    message: "Aggregation order only applies when a formula is set."
-                )
+                    field: "agg_order", message: "Aggregation order only applies when a formula is set.")
             )
         }
     }

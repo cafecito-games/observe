@@ -217,6 +217,10 @@ public struct DashboardWidget: Sendable, Hashable, Identifiable {
     public let stackMode: DashboardStackMode?
     public let histogramMode: DashboardHistogramMode?
     public let compare: DashboardCompareMode?
+    public let compareOffset: String?
+    public let compareDisplay: DashboardCompareDisplay?
+    public let trendPolarity: DashboardTrendPolarity?
+    public let target: Double?
     public let sparkline: Bool
     public let colourBy: DashboardColourThresholds?
     public let threshold: DashboardThresholdRule?
@@ -284,6 +288,10 @@ public struct DashboardWidget: Sendable, Hashable, Identifiable {
         stackMode: DashboardStackMode? = nil,
         histogramMode: DashboardHistogramMode? = nil,
         compare: DashboardCompareMode? = nil,
+        compareOffset: String? = nil,
+        compareDisplay: DashboardCompareDisplay? = nil,
+        trendPolarity: DashboardTrendPolarity? = nil,
+        target: Double? = nil,
         sparkline: Bool = false,
         colourBy: DashboardColourThresholds? = nil,
         threshold: DashboardThresholdRule? = nil,
@@ -327,6 +335,9 @@ public struct DashboardWidget: Sendable, Hashable, Identifiable {
         )
         (self.aggregations, self.step, self.unit, self.stackMode) = (aggregations, step, unit, stackMode)
         (self.histogramMode, self.compare, self.sparkline) = (histogramMode, compare, sparkline)
+        (self.compareOffset, self.compareDisplay, self.trendPolarity, self.target) = (
+            compareOffset, compareDisplay, trendPolarity, target
+        )
         (self.colourBy, self.threshold) = (colourBy, threshold)
         (self.of, self.style, self.stateMap) = (of, style, stateMap)
         (self.pieStyle, self.showTotal, self.pieLabels) = (pieStyle, showTotal, pieLabels)

@@ -51,6 +51,14 @@ public struct DashboardAbsoluteWindow: Sendable, Hashable {
         DashboardAbsoluteWindow(from: from.addingTimeInterval(-duration), to: from)
     }
 
+    /// Equal-duration window shifted by `offset` seconds (`[from + offset, to + offset]`).
+    public func shifted(by offset: TimeInterval) -> DashboardAbsoluteWindow {
+        DashboardAbsoluteWindow(
+            from: from.addingTimeInterval(offset),
+            to: to.addingTimeInterval(offset)
+        )
+    }
+
     public init(from: Date, to: Date) {
         self.from = from
         self.to = to
@@ -108,6 +116,20 @@ public struct CanonicalMetricRequest: Sendable, Hashable {
             project: project,
             name: name,
             window: window.previousWindow,
+            step: step,
+            aggregations: aggregations,
+            whereFilters: whereFilters,
+            groupBy: groupBy,
+            top: top
+        )
+    }
+
+    /// Returns a request with identical parameters over an equal-duration window shifted by `offset` seconds.
+    public func shiftedRequest(by offset: TimeInterval) -> CanonicalMetricRequest {
+        CanonicalMetricRequest(
+            project: project,
+            name: name,
+            window: window.shifted(by: offset),
             step: step,
             aggregations: aggregations,
             whereFilters: whereFilters,
@@ -190,6 +212,23 @@ public struct CanonicalLogRequest: Sendable, Hashable {
         CanonicalLogRequest(
             project: project,
             window: window.previousWindow,
+            search: search,
+            levels: levels,
+            service: service,
+            serverID: serverID,
+            environment: environment,
+            release: release,
+            traceID: traceID,
+            attributes: attributes,
+            limit: limit
+        )
+    }
+
+    /// Returns a request with identical parameters over an equal-duration window shifted by `offset` seconds.
+    public func shiftedRequest(by offset: TimeInterval) -> CanonicalLogRequest {
+        CanonicalLogRequest(
+            project: project,
+            window: window.shifted(by: offset),
             search: search,
             levels: levels,
             service: service,

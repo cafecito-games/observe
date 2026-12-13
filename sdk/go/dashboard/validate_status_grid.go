@@ -83,9 +83,6 @@ func validateStatusGridWidget(
 		)
 	}
 
-	if widget.Compare != "" {
-		addWidgetError("compare", "compare is not supported on status_grid widgets")
-	}
 	if widget.Sparkline {
 		addWidgetError("sparkline", "sparkline is not supported on status_grid widgets")
 	}

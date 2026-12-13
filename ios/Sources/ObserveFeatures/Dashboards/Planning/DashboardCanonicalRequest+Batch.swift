@@ -131,6 +131,17 @@ public struct CanonicalMetricBatchRequest: Sendable, Hashable {
             includeQueries: includeQueries
         )
     }
+
+    /// Returns a batch request with identical parameters over a window shifted by `offset` seconds.
+    public func shiftedRequest(by offset: TimeInterval) -> CanonicalMetricBatchRequest {
+        CanonicalMetricBatchRequest(
+            window: window.shifted(by: offset),
+            step: step,
+            queries: queries,
+            formulas: formulas,
+            includeQueries: includeQueries
+        )
+    }
 }
 
 /// Widget-scoped semantic formula specification independent of sibling coalescing.
@@ -166,6 +177,8 @@ public struct DashboardFormulaTarget: Sendable, Hashable {
     public let primaryFormulaName: String
     /// Optional name of the secondary `.series` ``BatchMetricFormula`` used for `stat` sparklines.
     public let sparklineFormulaName: String?
+    /// Optional name of the baseline `.scalar` ``BatchMetricFormula`` inside a shifted comparison batch.
+    public let comparisonFormulaName: String?
     /// Effective aggregation for presentation metadata, unit defaults, and multi-series reduction.
     public let effectiveAggregation: MetricAggregation
     /// Ordered grouping dimensions inherited from the formula's grouped leaf queries.
@@ -178,12 +191,14 @@ public struct DashboardFormulaTarget: Sendable, Hashable {
     public init(
         primaryFormulaName: String,
         sparklineFormulaName: String? = nil,
+        comparisonFormulaName: String? = nil,
         effectiveAggregation: MetricAggregation = .avg,
         groupedDimensions: [String] = [],
         top: Int? = nil
     ) {
         self.primaryFormulaName = primaryFormulaName
         self.sparklineFormulaName = sparklineFormulaName
+        self.comparisonFormulaName = comparisonFormulaName
         self.effectiveAggregation = effectiveAggregation
         self.groupedDimensions = groupedDimensions
         self.top = top.flatMap { $0 > 0 ? $0 : nil }
@@ -193,6 +208,7 @@ public struct DashboardFormulaTarget: Sendable, Hashable {
     internal init(
         primaryFormulaName: String,
         sparklineFormulaName: String?,
+        comparisonFormulaName: String? = nil,
         effectiveAggregation: MetricAggregation,
         groupedDimensions: [String],
         top: Int?,
@@ -200,6 +216,7 @@ public struct DashboardFormulaTarget: Sendable, Hashable {
     ) {
         self.primaryFormulaName = primaryFormulaName
         self.sparklineFormulaName = sparklineFormulaName
+        self.comparisonFormulaName = comparisonFormulaName
         self.effectiveAggregation = effectiveAggregation
         self.groupedDimensions = groupedDimensions
         self.top = top.flatMap { $0 > 0 ? $0 : nil }
@@ -213,6 +230,7 @@ public struct DashboardFormulaTarget: Sendable, Hashable {
         DashboardFormulaTarget(
             primaryFormulaName: primaryFormulaName,
             sparklineFormulaName: sparklineFormulaName,
+            comparisonFormulaName: comparisonFormulaName,
             effectiveAggregation: effectiveAggregation,
             groupedDimensions: groupedDimensions,
             top: top,

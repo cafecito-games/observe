@@ -9,7 +9,8 @@ import SwiftUI
 extension DashboardWidgetInspectorView {
     private static let metricChartFields: Set<DashboardWidgetField> = [
         .heatmapMode, .aggregation, .aggregationOrder, .aggregations, .step, .groupBy, .top,
-        .whereFilters, .unit, .stackMode, .histogramMode, .compare, .sparkline, .colourBy, .threshold, .of, .style,
+        .whereFilters, .unit, .stackMode, .histogramMode, .target, .compare, .compareOffset, .compareDisplay,
+        .trendPolarity, .sparkline, .colourBy, .threshold, .of, .style,
         .pieStyle, .showTotal, .pieLabels, .orientation, .barMode, .categoryBy, .seriesBy, .stateMap,
         .freshness, .statusSort, .tileValues,
     ]
@@ -187,21 +188,15 @@ extension DashboardWidgetInspectorView {
         allowedFields: Set<DashboardWidgetField>,
         allDiagnostics: [DashboardInspectorDiagnostic]
     ) -> some View {
-        if allowedFields.contains(.compare) {
-            DashboardInspectorFieldRow(
-                label: "Comparison",
-                isHighlighted: isFocused(.compare),
-                diagnostics: diagnostics(for: .compare, in: allDiagnostics)
-            ) {
-                Toggle(
-                    "Compare to previous window",
-                    isOn: Binding(
-                        get: { widget.compare == .previousWindow },
-                        set: { enabled in mutateWidget { $0.setCompare(enabled ? .previousWindow : nil) } }
-                    )
-                )
-                .font(ObserveTypography.body)
-            }
+        if allowedFields.contains(.target) {
+            statGoalTargetControl(widget: widget, allDiagnostics: allDiagnostics)
+        }
+        if allowedFields.contains(.compare) || allowedFields.contains(.compareOffset) {
+            statComparisonControls(
+                widget: widget,
+                allowedFields: allowedFields,
+                allDiagnostics: allDiagnostics
+            )
         }
         if allowedFields.contains(.sparkline) {
             DashboardInspectorFieldRow(

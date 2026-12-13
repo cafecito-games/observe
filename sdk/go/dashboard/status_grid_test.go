@@ -500,7 +500,7 @@ func TestValidateStatusGridRejections(t *testing.T) {
 				ColourBy: defaultStatusGridThresholds(),
 			},
 			expectedField: "compare",
-			expectedMsg:   "compare is not supported on status_grid widgets",
+			expectedMsg:   "compare is only supported on stat widgets",
 		},
 		{
 			name: "conflicting sparkline",

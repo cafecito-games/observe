@@ -169,6 +169,8 @@ struct ObserveKitPublicAPITests {
         Self.requireSendable(DashboardWidgetKind.self)
         Self.requireSendable(DashboardAggregationOrder.self)
         Self.requireSendable(DashboardCompareMode.self)
+        Self.requireSendable(DashboardCompareDisplay.self)
+        Self.requireSendable(DashboardTrendPolarity.self)
         Self.requireSendable(DashboardIssueOrderBy.self)
         Self.requireSendable(DashboardThresholdOperator.self)
         Self.requireSendable(DashboardColourThresholds.self)
