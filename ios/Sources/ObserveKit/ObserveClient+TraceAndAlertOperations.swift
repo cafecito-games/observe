@@ -50,7 +50,7 @@ extension ObserveClient {
         }
 
         do {
-            return try traceBundleDecoder(responseData)
+            return try await traceBundleDecoder(responseData)
         } catch {
             throw ObserveError.classify(error)
         }
