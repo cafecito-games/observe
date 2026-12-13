@@ -3,21 +3,36 @@
 
 import Foundation
 
+internal struct NoteParsedBlock: Sendable {
+    let block: DashboardNoteBlock
+    let sanitizedMarkdown: String
+}
+
 internal struct NoteFencedCodeResult: Sendable {
-    let block: DashboardNoteBlock?
+    let parsedBlock: NoteParsedBlock?
     let nextIndex: Int
     let wasTruncated: Bool
 }
 
-private struct NoteBlockParseState {
+internal struct NoteBlockParseResult: Sendable {
+    let parsedBlocks: [NoteParsedBlock]
+    let isTruncated: Bool
+}
+
+internal struct NoteBlockParseState {
     let lines: [String]
-    var blocks: [DashboardNoteBlock] = []
+    let referenceLinks: [String: NoteReferenceLinkTarget]
+    let definitionLineIndices: Set<Int>
+    let depth: Int
+    let maxBlockCount: Int
+    var parsedBlocks: [NoteParsedBlock] = []
     var lineIndex: Int = 0
     var activeSuppressedTag: String?
     var isTruncated: Bool = false
 }
 
-/// Safe, bounded Markdown parser supporting headings, emphasis, inline/fenced code, lists, and
+/// Safe, bounded Markdown parser supporting headings, emphasis, strikethrough, inline/fenced code,
+/// block quotes, GFM pipe tables, nested lists, read-only task lists, thematic breaks, and
 /// validated `https://` links while stripping raw HTML, scripts, styles, comments, embedded
 /// remote images, and unsafe URL schemes.
 public enum DashboardNoteMarkdownParser: Sendable {
@@ -31,7 +46,7 @@ public enum DashboardNoteMarkdownParser: Sendable {
     /// Parses untrusted Markdown text into a bounded ``DashboardNoteDocument``.
     public static func parse(_ rawMarkdown: String?) -> DashboardNoteDocument {
         guard let rawMarkdown else {
-            return DashboardNoteDocument(blocks: [], isTruncated: false)
+            return DashboardNoteDocument(blocks: [], sanitizedMarkdown: "", isTruncated: false)
         }
         let normalized =
             rawMarkdown
@@ -40,20 +55,67 @@ public enum DashboardNoteMarkdownParser: Sendable {
 
         let initiallyTruncated = normalized.count > maxSourceCharacters
         let boundedInput = initiallyTruncated ? String(normalized.prefix(maxSourceCharacters)) : normalized
+        let lines = boundedInput.components(separatedBy: "\n")
+        let referenceScan = scanReferenceDefinitions(in: lines)
+
+        let result = parseBlockLines(
+            lines,
+            referenceLinks: referenceScan.referenceLinks,
+            definitionLineIndices: referenceScan.definitionLineIndices,
+            depth: 0,
+            maxBlockCount: maxBlocks,
+            initiallyTruncated: initiallyTruncated
+        )
+        let blocks = result.parsedBlocks.map(\.block)
+        let sanitizedMarkdown = result.parsedBlocks
+            .map(\.sanitizedMarkdown)
+            .filter { !$0.isEmpty }
+            .joined(separator: "\n\n")
+
+        return DashboardNoteDocument(
+            blocks: blocks,
+            sanitizedMarkdown: sanitizedMarkdown,
+            isTruncated: result.isTruncated
+        )
+    }
+
+    internal static func parseBlockLines(
+        _ lines: [String],
+        referenceLinks: [String: NoteReferenceLinkTarget],
+        definitionLineIndices: Set<Int>,
+        depth: Int,
+        maxBlockCount: Int,
+        initiallyTruncated: Bool = false
+    ) -> NoteBlockParseResult {
         var state = NoteBlockParseState(
-            lines: boundedInput.components(separatedBy: "\n"),
+            lines: lines,
+            referenceLinks: referenceLinks,
+            definitionLineIndices: definitionLineIndices,
+            depth: depth,
+            maxBlockCount: max(1, maxBlockCount),
             isTruncated: initiallyTruncated
         )
 
         while state.lineIndex < state.lines.count {
-            if state.blocks.count >= maxBlocks {
+            if state.parsedBlocks.count >= state.maxBlockCount {
                 state.isTruncated = true
                 break
             }
             stepBlockParser(&state)
         }
 
-        return DashboardNoteDocument(blocks: state.blocks, isTruncated: state.isTruncated)
+        return NoteBlockParseResult(
+            parsedBlocks: state.parsedBlocks,
+            isTruncated: state.isTruncated
+        )
+    }
+
+    internal static func appendBlock(_ block: DashboardNoteBlock, into state: inout NoteBlockParseState) {
+        let markdown = serializeBlock(block)
+        guard !markdown.isEmpty else {
+            return
+        }
+        state.parsedBlocks.append(NoteParsedBlock(block: block, sanitizedMarkdown: markdown))
     }
 
     private static func stepBlockParser(_ state: inout NoteBlockParseState) {
@@ -63,18 +125,27 @@ public enum DashboardNoteMarkdownParser: Sendable {
             return
         }
 
-        let trimmed = line.trimmingCharacters(in: .whitespaces)
-        if trimmed.hasPrefix("```") {
-            let result = parseFencedCodeBlock(lines: state.lines, startIndex: state.lineIndex)
-            if let block = result.block {
-                state.blocks.append(block)
+        if state.definitionLineIndices.contains(state.lineIndex) {
+            state.lineIndex += 1
+            return
+        }
+
+        if let opening = parseCodeFenceOpening(from: line) {
+            let result = parseFencedCodeBlock(lines: state.lines, startIndex: state.lineIndex, opening: opening)
+            if let parsedBlock = result.parsedBlock {
+                state.parsedBlocks.append(parsedBlock)
             }
             state.isTruncated = state.isTruncated || result.wasTruncated
             state.lineIndex = result.nextIndex
             return
         }
 
-        if trimmed.isEmpty {
+        if isBlockQuoteLine(line) {
+            parseBlockQuote(state: &state)
+            return
+        }
+
+        if line.trimmingCharacters(in: .whitespaces).isEmpty {
             state.lineIndex += 1
             return
         }
@@ -104,7 +175,7 @@ public enum DashboardNoteMarkdownParser: Sendable {
                 enteringSuppressedTag: &state.activeSuppressedTag
             ).trimmingCharacters(in: .whitespaces)
             if !cleanRemainder.isEmpty {
-                parseSingleNonCodeSegment(cleanRemainder, into: &state.blocks)
+                parseSingleNonCodeSegment(cleanRemainder, state: &state)
             }
         }
         state.lineIndex += 1
@@ -115,63 +186,49 @@ public enum DashboardNoteMarkdownParser: Sendable {
         cleanTrimmed: String,
         state: inout NoteBlockParseState
     ) {
-        if let heading = parseHeading(from: cleanTrimmed) {
-            state.blocks.append(heading)
+        if isThematicBreak(strippedLine) {
+            appendBlock(.thematicBreak, into: &state)
             state.lineIndex += 1
             return
         }
-        if parseUnorderedListMarker(from: strippedLine) != nil {
-            let result = parseUnorderedList(
-                lines: state.lines,
-                startIndex: state.lineIndex,
-                activeSuppressedTag: &state.activeSuppressedTag
-            )
-            if !result.items.isEmpty {
-                state.blocks.append(.unorderedList(result.items))
-            }
-            state.lineIndex = result.nextIndex
+        if let heading = parseHeading(from: cleanTrimmed, referenceLinks: state.referenceLinks) {
+            appendBlock(heading, into: &state)
+            state.lineIndex += 1
             return
         }
-        if parseOrderedListMarker(from: strippedLine) != nil {
-            let result = parseOrderedList(
-                lines: state.lines,
-                startIndex: state.lineIndex,
-                activeSuppressedTag: &state.activeSuppressedTag
-            )
-            if !result.items.isEmpty {
-                state.blocks.append(.orderedList(result.items))
-            }
-            state.lineIndex = result.nextIndex
+        if canStartTable(lines: state.lines, at: state.lineIndex, strippedHeader: strippedLine) {
+            parseTable(strippedHeader: strippedLine, state: &state)
             return
         }
-        let result = parseParagraph(
-            lines: state.lines,
-            startIndex: state.lineIndex,
-            activeSuppressedTag: &state.activeSuppressedTag
-        )
-        if !result.inlines.isEmpty {
-            state.blocks.append(.paragraph(result.inlines))
+        if parseUnorderedMarkerDetails(from: strippedLine) != nil {
+            parseUnorderedList(initialStripped: strippedLine, state: &state)
+            return
         }
-        state.lineIndex = result.nextIndex
+        if parseOrderedMarkerDetails(from: strippedLine) != nil {
+            parseOrderedList(initialStripped: strippedLine, state: &state)
+            return
+        }
+        parseParagraph(initialStripped: strippedLine, state: &state)
     }
 
     private static func parseSingleNonCodeSegment(
         _ line: String,
-        into blocks: inout [DashboardNoteBlock]
+        state: inout NoteBlockParseState
     ) {
-        if let heading = parseHeading(from: line) {
-            blocks.append(heading)
+        if let heading = parseHeading(from: line, referenceLinks: state.referenceLinks) {
+            appendBlock(heading, into: &state)
             return
         }
-        let inlines = parseInlines(line)
+        let inlines = parseInlines(line, referenceLinks: state.referenceLinks)
         if !inlines.isEmpty {
-            blocks.append(.paragraph(inlines))
+            appendBlock(.paragraph(inlines), into: &state)
         }
     }
 
     private static func parseFencedCodeBlock(
         lines: [String],
-        startIndex: Int
+        startIndex: Int,
+        opening: NoteCodeFenceOpening
     ) -> NoteFencedCodeResult {
         var codeLines: [String] = []
         var index = startIndex + 1
@@ -179,7 +236,7 @@ public enum DashboardNoteMarkdownParser: Sendable {
 
         while index < lines.count {
             let candidate = lines[index]
-            if candidate.trimmingCharacters(in: .whitespaces).hasPrefix("```") {
+            if isCodeFenceClosing(candidate, opening: opening) {
                 index += 1
                 break
             }
@@ -192,14 +249,24 @@ public enum DashboardNoteMarkdownParser: Sendable {
         }
 
         let joined = codeLines.joined(separator: "\n")
-        let block: DashboardNoteBlock? =
-            joined.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : .codeBlock(joined)
-        return NoteFencedCodeResult(block: block, nextIndex: index, wasTruncated: wasTruncated)
+        let parsedBlock: NoteParsedBlock?
+        if joined.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            parsedBlock = nil
+        } else {
+            parsedBlock = NoteParsedBlock(
+                block: .codeBlock(joined),
+                sanitizedMarkdown: serializeCodeBlock(joined, languageHint: opening.languageHint)
+            )
+        }
+        return NoteFencedCodeResult(parsedBlock: parsedBlock, nextIndex: index, wasTruncated: wasTruncated)
     }
 }
 
 extension DashboardNoteMarkdownParser {
-    internal static func parseHeading(from trimmedLine: String) -> DashboardNoteBlock? {
+    internal static func parseHeading(
+        from trimmedLine: String,
+        referenceLinks: [String: NoteReferenceLinkTarget] = [:]
+    ) -> DashboardNoteBlock? {
         var hashCount = 0
         var cursor = trimmedLine.startIndex
         while cursor < trimmedLine.endIndex, trimmedLine[cursor] == "#", hashCount < 6 {
@@ -212,139 +279,80 @@ extension DashboardNoteMarkdownParser {
 
         let rawContent = String(trimmedLine[trimmedLine.index(after: cursor)...])
             .trimmingCharacters(in: .whitespaces)
-        let inlines = parseInlines(rawContent)
+        let inlines = parseInlines(rawContent, referenceLinks: referenceLinks)
         guard !inlines.isEmpty else {
             return nil
         }
-        return .heading(level: min(hashCount, 3), inlines: inlines)
+        return .heading(level: min(hashCount, 6), inlines: inlines)
     }
 
-    internal static func parseUnorderedListMarker(from line: String) -> String? {
-        let trimmed = line.trimmingCharacters(in: .whitespaces)
-        guard trimmed.count >= 2 else {
-            return nil
-        }
-        let first = trimmed[trimmed.startIndex]
-        let secondIndex = trimmed.index(after: trimmed.startIndex)
-        guard first == "-" || first == "*" || first == "+", trimmed[secondIndex] == " " else {
-            return nil
-        }
-        return String(trimmed[trimmed.index(after: secondIndex)...])
-    }
-
-    internal static func parseOrderedListMarker(from line: String) -> (number: Int, content: String)? {
-        let trimmed = line.trimmingCharacters(in: .whitespaces)
-        var cursor = trimmed.startIndex
-        while cursor < trimmed.endIndex, trimmed[cursor].isNumber {
-            cursor = trimmed.index(after: cursor)
-        }
-        guard cursor > trimmed.startIndex, cursor < trimmed.endIndex, trimmed[cursor] == "." else {
-            return nil
-        }
-        let afterDot = trimmed.index(after: cursor)
-        guard afterDot < trimmed.endIndex, trimmed[afterDot] == " ",
-            let number = Int(trimmed[..<cursor])
-        else {
-            return nil
-        }
-        return (number, String(trimmed[trimmed.index(after: afterDot)...]))
-    }
-
-    internal static func parseUnorderedList(
-        lines: [String],
-        startIndex: Int,
-        activeSuppressedTag: inout String?
-    ) -> (items: [[DashboardNoteInline]], nextIndex: Int) {
-        var items: [[DashboardNoteInline]] = []
-        var index = startIndex
-
-        while index < lines.count {
-            let stripped = stripDangerousContainerTags(
-                from: lines[index],
-                enteringSuppressedTag: &activeSuppressedTag
-            )
-            if activeSuppressedTag != nil {
-                index += 1
-                break
-            }
-            guard let content = parseUnorderedListMarker(from: stripped) else {
-                break
-            }
-            let inlines = parseInlines(content)
-            if !inlines.isEmpty {
-                items.append(inlines)
-            }
-            index += 1
-        }
-        return (items, index)
-    }
-
-    internal static func parseOrderedList(
-        lines: [String],
-        startIndex: Int,
-        activeSuppressedTag: inout String?
-    ) -> (items: [DashboardNoteOrderedListItem], nextIndex: Int) {
-        var items: [DashboardNoteOrderedListItem] = []
-        var index = startIndex
-
-        while index < lines.count {
-            let stripped = stripDangerousContainerTags(
-                from: lines[index],
-                enteringSuppressedTag: &activeSuppressedTag
-            )
-            if activeSuppressedTag != nil {
-                index += 1
-                break
-            }
-            guard let parsed = parseOrderedListMarker(from: stripped) else {
-                break
-            }
-            let inlines = parseInlines(parsed.content)
-            if !inlines.isEmpty {
-                items.append(DashboardNoteOrderedListItem(number: parsed.number, inlines: inlines))
-            }
-            index += 1
-        }
-        return (items, index)
-    }
-
-    internal static func parseParagraph(
-        lines: [String],
-        startIndex: Int,
-        activeSuppressedTag: inout String?
-    ) -> (inlines: [DashboardNoteInline], nextIndex: Int) {
+    internal static func parseParagraph(initialStripped: String, state: inout NoteBlockParseState) {
         var collectedLines: [String] = []
-        var index = startIndex
+        var index = state.lineIndex
 
-        while index < lines.count {
-            let rawLine = lines[index]
-            let rawTrimmed = rawLine.trimmingCharacters(in: .whitespaces)
-            if rawTrimmed.isEmpty || rawTrimmed.hasPrefix("```") {
+        while index < state.lines.count {
+            let isFirstLine = index == state.lineIndex
+            let rawLine = state.lines[index]
+            if !isFirstLine && endsParagraphBeforeLine(rawLine, index: index, state: state) {
                 break
             }
-            let stripped = stripDangerousContainerTags(
-                from: rawLine,
-                enteringSuppressedTag: &activeSuppressedTag
-            )
+            let stripped =
+                isFirstLine
+                ? initialStripped
+                : stripDangerousContainerTags(
+                    from: rawLine,
+                    enteringSuppressedTag: &state.activeSuppressedTag
+                )
             let trimmed = stripped.trimmingCharacters(in: .whitespaces)
-            if index > startIndex && startsDifferentBlock(stripped: stripped, trimmed: trimmed) {
+            let startsNextBlock =
+                !isFirstLine
+                && startsDifferentBlock(
+                    lines: state.lines,
+                    at: index,
+                    stripped: stripped,
+                    trimmed: trimmed,
+                    referenceLinks: state.referenceLinks
+                )
+            if startsNextBlock {
                 break
             }
             if !trimmed.isEmpty {
                 collectedLines.append(trimmed)
             }
             index += 1
-            if activeSuppressedTag != nil {
+            if state.activeSuppressedTag != nil {
                 break
             }
         }
-
-        return (parseInlines(collectedLines.joined(separator: " ")), index)
+        state.lineIndex = index
+        let inlines = parseInlines(collectedLines.joined(separator: " "), referenceLinks: state.referenceLinks)
+        if !inlines.isEmpty {
+            appendBlock(.paragraph(inlines), into: &state)
+        }
     }
 
-    private static func startsDifferentBlock(stripped: String, trimmed: String) -> Bool {
-        parseHeading(from: trimmed) != nil
-            || parseUnorderedListMarker(from: stripped) != nil
-            || parseOrderedListMarker(from: stripped) != nil
+    private static func endsParagraphBeforeLine(
+        _ rawLine: String,
+        index: Int,
+        state: NoteBlockParseState
+    ) -> Bool {
+        rawLine.trimmingCharacters(in: .whitespaces).isEmpty
+            || parseCodeFenceOpening(from: rawLine) != nil
+            || state.definitionLineIndices.contains(index)
+    }
+
+    private static func startsDifferentBlock(
+        lines: [String],
+        at index: Int,
+        stripped: String,
+        trimmed: String,
+        referenceLinks: [String: NoteReferenceLinkTarget]
+    ) -> Bool {
+        isThematicBreak(stripped)
+            || isBlockQuoteLine(stripped)
+            || parseHeading(from: trimmed, referenceLinks: referenceLinks) != nil
+            || canStartTable(lines: lines, at: index, strippedHeader: stripped)
+            || parseUnorderedMarkerDetails(from: stripped) != nil
+            || parseOrderedMarkerDetails(from: stripped) != nil
     }
 }

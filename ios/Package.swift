@@ -27,6 +27,7 @@ let package = Package(
         .package(url: "https://github.com/apple/swift-openapi-generator", from: "1.14.0"),
         .package(url: "https://github.com/apple/swift-openapi-runtime", from: "1.13.0"),
         .package(url: "https://github.com/apple/swift-openapi-urlsession", from: "1.4.0"),
+        .package(url: "https://github.com/gonzalezreal/textual", .upToNextMinor(from: "0.5.0")),
         .package(url: "https://github.com/jpsim/Yams", from: "6.3.0"),
     ],
     targets: [
@@ -49,6 +50,7 @@ let package = Package(
             dependencies: [
                 "ObserveKit",
                 "ObserveUI",
+                .product(name: "Textual", package: "textual"),
                 .product(name: "Yams", package: "Yams"),
             ]
         ),

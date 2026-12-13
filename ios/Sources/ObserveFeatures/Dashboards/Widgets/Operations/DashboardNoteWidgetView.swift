@@ -15,9 +15,10 @@ public enum DashboardNoteLinkDisposition: Sendable, Equatable {
 
 /// Concrete SwiftUI renderer for the static `note` dashboard widget.
 ///
-/// Renders the safe Markdown subset (headings, emphasis, inline/fenced code, lists, and validated
-/// `https://` links) with selectable text, bounded layout, and defense-in-depth URL scheme
-/// validation before invoking external navigation or the system browser.
+/// Renders bounded, sanitized GitHub-Flavored Markdown (headings, block quotes, tables, nested
+/// lists, read-only task lists, thematic breaks, emphasis, strikethrough, inline/fenced code, and
+/// validated `https://` links) with selectable text, bounded horizontal overflow, zero network
+/// requests, and defense-in-depth URL scheme validation before invoking external navigation.
 @MainActor
 public struct DashboardNoteWidgetView: View {
     public let document: DashboardNoteDocument
@@ -43,9 +44,10 @@ public struct DashboardNoteWidgetView: View {
             )
         } else {
             VStack(alignment: .leading, spacing: ObserveSpacing.sm) {
-                ForEach(Array(document.blocks.enumerated()), id: \.offset) { _, block in
-                    blockView(block)
-                }
+                DashboardNoteStructuredTextView(
+                    sanitizedMarkdown: document.sanitizedMarkdown,
+                    presentationMode: presentationMode
+                )
 
                 if document.isTruncated {
                     Text("Note truncated for display.")
@@ -57,7 +59,6 @@ public struct DashboardNoteWidgetView: View {
                 Spacer(minLength: 0)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .textSelection(.enabled)
             .environment(
                 \.openURL,
                 OpenURLAction { url in
@@ -98,124 +99,6 @@ public struct DashboardNoteWidgetView: View {
             return .systemAction(validated)
         case .discarded:
             return .discarded
-        }
-    }
-
-    @ViewBuilder
-    private func blockView(_ block: DashboardNoteBlock) -> some View {
-        switch block {
-        case .heading(let level, let inlines):
-            headingBlockView(level: level, inlines: inlines)
-        case .paragraph(let inlines):
-            inlineText(inlines)
-        case .unorderedList(let items):
-            unorderedListBlockView(items)
-        case .orderedList(let items):
-            orderedListBlockView(items)
-        case .codeBlock(let code):
-            codeBlockView(code)
-        }
-    }
-
-    private func headingBlockView(level: Int, inlines: [DashboardNoteInline]) -> some View {
-        let font = headingFont(for: level)
-        return Text(
-            DashboardNoteAttributedTextBuilder.makeAttributedString(
-                from: inlines,
-                baseFont: font,
-                boldFont: font,
-                codeFont: codeFont,
-                textColor: ObserveColors.textPrimary,
-                strongColor: ObserveColors.textPrimary
-            )
-        )
-        .fixedSize(horizontal: false, vertical: true)
-        .accessibilityAddTraits(.isHeader)
-    }
-
-    private func inlineText(_ inlines: [DashboardNoteInline]) -> some View {
-        Text(
-            DashboardNoteAttributedTextBuilder.makeAttributedString(
-                from: inlines,
-                baseFont: bodyFont,
-                boldFont: boldBodyFont,
-                codeFont: codeFont
-            )
-        )
-        .fixedSize(horizontal: false, vertical: true)
-    }
-
-    private func unorderedListBlockView(_ items: [[DashboardNoteInline]]) -> some View {
-        VStack(alignment: .leading, spacing: ObserveSpacing.xs) {
-            ForEach(Array(items.enumerated()), id: \.offset) { _, inlines in
-                HStack(alignment: .firstTextBaseline, spacing: ObserveSpacing.xs) {
-                    Text("•")
-                        .font(boldBodyFont)
-                        .foregroundStyle(ObserveColors.textTertiary)
-                        .accessibilityHidden(true)
-
-                    inlineText(inlines)
-                }
-            }
-        }
-    }
-
-    private func orderedListBlockView(_ items: [DashboardNoteOrderedListItem]) -> some View {
-        VStack(alignment: .leading, spacing: ObserveSpacing.xs) {
-            ForEach(Array(items.enumerated()), id: \.offset) { _, item in
-                HStack(alignment: .firstTextBaseline, spacing: ObserveSpacing.xs) {
-                    Text("\(item.number).")
-                        .font(ObserveTypography.codeCompact)
-                        .foregroundStyle(ObserveColors.textTertiary)
-                        .monospacedDigit()
-
-                    inlineText(item.inlines)
-                }
-            }
-        }
-    }
-
-    private func codeBlockView(_ code: String) -> some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            Text(code)
-                .font(codeFont)
-                .foregroundStyle(ObserveColors.textPrimary)
-                .fixedSize(horizontal: true, vertical: true)
-                .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .padding(ObserveSpacing.sm)
-        .background(ObserveColors.surfaceRecessed)
-        .overlay(
-            RoundedRectangle(cornerRadius: ObserveRadius.sm, style: .continuous)
-                .stroke(ObserveColors.borderSubtle, lineWidth: 1)
-        )
-        .clipShape(RoundedRectangle(cornerRadius: ObserveRadius.sm, style: .continuous))
-    }
-
-    private var bodyFont: Font {
-        presentationMode == .glance ? ObserveTypography.statValue : ObserveTypography.body
-    }
-
-    private var boldBodyFont: Font {
-        presentationMode == .glance ? ObserveTypography.statValue : ObserveTypography.bodySemibold
-    }
-
-    private var codeFont: Font {
-        presentationMode == .glance ? ObserveTypography.body.monospaced() : ObserveTypography.code
-    }
-
-    private func headingFont(for level: Int) -> Font {
-        switch (level, presentationMode) {
-        case (1, .glance):
-            return ObserveTypography.detailTitle
-        case (_, .glance):
-            return ObserveTypography.statValue
-        case (1, .viewer):
-            return ObserveTypography.cardTitle
-        case (2, .viewer):
-            return ObserveTypography.bodySemibold
-        default:
-            return ObserveTypography.captionSemibold
         }
     }
 }

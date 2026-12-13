@@ -73,7 +73,8 @@ extension DashboardNoteMarkdownParser {
             return nil
         }
         if text[start...].hasPrefix("<!--") {
-            return text.range(of: "-->", range: afterOpen..<text.endIndex)?.upperBound ?? text.endIndex
+            let commentBodyStart = text.index(start, offsetBy: 4)
+            return text.range(of: "-->", range: commentBodyStart..<text.endIndex)?.upperBound ?? text.endIndex
         }
         guard let nameBoundary = scanTagNameBoundary(in: text, from: afterOpen) else {
             return nil
@@ -101,7 +102,8 @@ extension DashboardNoteMarkdownParser {
         enteringSuppressedTag: inout String?
     ) -> String.Index? {
         if line[index...].hasPrefix("<!--") {
-            if let commentEnd = line.range(of: "-->", range: index..<line.endIndex) {
+            let commentBodyStart = line.index(index, offsetBy: 4)
+            if let commentEnd = line.range(of: "-->", range: commentBodyStart..<line.endIndex) {
                 return commentEnd.upperBound
             }
             enteringSuppressedTag = "!--"
@@ -136,7 +138,9 @@ extension DashboardNoteMarkdownParser {
         guard dangerousBlockTags.contains(tagName) else {
             return nil
         }
-        let isSelfClosing = line[start..<tagEnd].trimmingCharacters(in: .whitespaces).hasSuffix("/>")
+        let isSelfClosing =
+            tagName == "embed"
+            || line[start..<tagEnd].trimmingCharacters(in: .whitespaces).hasSuffix("/>")
         return NoteDangerousTagMatch(name: tagName, afterTag: tagEnd, isSelfClosing: isSelfClosing)
     }
 

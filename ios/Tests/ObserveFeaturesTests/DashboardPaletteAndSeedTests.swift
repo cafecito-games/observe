@@ -47,6 +47,13 @@ struct DashboardPaletteAndSeedTests {
             .flatMap(\.items)
         #expect(histogramResults.map(\.widgetType) == [.histogram])
 
+        for noteQuery in ["markdown", "table", "checklist", "runbook", "triage", "note"] {
+            let noteResults = DashboardWidgetPaletteCatalog.groupedSections(matching: noteQuery)
+                .flatMap(\.items)
+            #expect(noteResults.contains { $0.widgetType == .note })
+        }
+        #expect(DashboardWidgetPaletteCatalog.item(for: .note).title == "Note")
+
         let noMatches = DashboardWidgetPaletteCatalog.groupedSections(matching: "nonexistent-xyz")
         #expect(noMatches.isEmpty)
     }
