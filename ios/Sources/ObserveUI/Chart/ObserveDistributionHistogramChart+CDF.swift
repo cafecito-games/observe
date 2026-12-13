@@ -15,6 +15,20 @@ extension ObserveDistributionHistogramChart {
         isCompactCDFLayout ? [0.0, 50.0, 100.0] : [0.0, 25.0, 50.0, 75.0, 100.0]
     }
 
+    internal var cdfTooltipMaxHeight: CGFloat {
+        isCompactCDFLayout ? 76 : 132
+    }
+
+    internal func cdfTooltipRequiresScrolling(for snapshot: ObserveDistributionCDFInspectionSnapshot) -> Bool {
+        snapshot.entries.count > (isCompactCDFLayout ? 2 : 4)
+    }
+
+    internal func cdfTooltipEntries(
+        for snapshot: ObserveDistributionCDFInspectionSnapshot
+    ) -> [ObserveDistributionCDFInspectionEntry] {
+        snapshot.entries
+    }
+
     internal func cdfChart(
         xTicks: [Double],
         xDomain: ClosedRange<Double>,
@@ -54,7 +68,7 @@ extension ObserveDistributionHistogramChart {
             if let snapshot = inspectionSnapshot {
                 cdfTooltipView(snapshot: snapshot)
                     .padding(ObserveSpacing.xs)
-                    .allowsHitTesting(false)
+                    .allowsHitTesting(cdfTooltipRequiresScrolling(for: snapshot))
             }
         }
         .frame(height: chartHeight)
@@ -103,11 +117,26 @@ extension ObserveDistributionHistogramChart {
         }
     }
 
-    private func cdfTooltipView(snapshot: ObserveDistributionCDFInspectionSnapshot) -> some View {
-        let isGrouped = snapshot.entries.count > 1
-        return VStack(alignment: .leading, spacing: ObserveSpacing.xxs) {
-            ForEach(snapshot.entries.prefix(isCompactCDFLayout ? 2 : 4)) { entry in
-                cdfTooltipRow(entry: entry, showSeriesName: isGrouped)
+    internal func cdfTooltipView(snapshot: ObserveDistributionCDFInspectionSnapshot) -> some View {
+        let entries = cdfTooltipEntries(for: snapshot)
+        let isGrouped = entries.count > 1
+        let needsScroll = cdfTooltipRequiresScrolling(for: snapshot)
+        return Group {
+            if needsScroll {
+                ScrollView(.vertical, showsIndicators: true) {
+                    VStack(alignment: .leading, spacing: ObserveSpacing.xxs) {
+                        ForEach(entries) { entry in
+                            cdfTooltipRow(entry: entry, showSeriesName: isGrouped)
+                        }
+                    }
+                }
+                .frame(maxHeight: cdfTooltipMaxHeight)
+            } else {
+                VStack(alignment: .leading, spacing: ObserveSpacing.xxs) {
+                    ForEach(entries) { entry in
+                        cdfTooltipRow(entry: entry, showSeriesName: isGrouped)
+                    }
+                }
             }
         }
         .padding(.horizontal, ObserveSpacing.sm)

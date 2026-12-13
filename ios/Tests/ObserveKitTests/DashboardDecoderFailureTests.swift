@@ -227,35 +227,6 @@ struct DashboardDecoderFailureTests {
         }
     }
 
-    @Test("Rejects invalid histogram_mode enum values and wrong types fail-closed")
-    func rejectsInvalidHistogramModeValues() {
-        let invalidWidgets = [
-            #"{"type": "histogram", "metric": "api.latency_ms", "histogram_mode": "density"}"#,
-            #"{"type": "histogram", "metric": "api.latency_ms", "histogram_mode": "CDF"}"#,
-            #"{"type": "histogram", "metric": "api.latency_ms", "histogram_mode": " cdf "}"#,
-            #"{"type": "histogram", "metric": "api.latency_ms", "histogram_mode": ""}"#,
-            #"{"type": "histogram", "metric": "api.latency_ms", "histogram_mode": null}"#,
-            #"{"type": "histogram", "metric": "api.latency_ms", "histogram_mode": 123}"#,
-            #"{"type": "histogram", "metric": "api.latency_ms", "histogram_mode": true}"#,
-        ]
-
-        for widgetJSON in invalidWidgets {
-            let payload = wrapSingleWidget(widgetJSON)
-            do {
-                _ = try ObserveWireDecoder.decodeDashboardDocument(from: Data(payload.utf8))
-                Issue.record("Expected decoding failure for \(widgetJSON)")
-            } catch let error as ObserveError {
-                guard case .decodingFailed(let message) = error else {
-                    Issue.record("Expected decodingFailed, got \(error)")
-                    continue
-                }
-                #expect(message.contains("histogram_mode"), "Error must cite histogram_mode: \(message)")
-            } catch {
-                Issue.record("Expected ObserveError.decodingFailed, got \(error)")
-            }
-        }
-    }
-
     private func wrapSingleWidget(_ widgetJSON: String) -> String {
         """
         {

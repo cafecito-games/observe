@@ -509,16 +509,21 @@ func findNullWidgetStackModes(file string, rootMapping *yaml.Node) ParseErrors {
 
 	var errs ParseErrors
 	for _, sectionNode := range sectionsNode.Content {
-		_, rowsNode, hasRows := resolveMappingEntry(resolveYAMLAlias(sectionNode), "rows", make(map[*yaml.Node]bool))
+		sectionMapping := resolveYAMLAlias(sectionNode)
+		sectionID := ""
+		if _, idNode, hasID := resolveMappingEntry(sectionMapping, "id", make(map[*yaml.Node]bool)); hasID && idNode != nil && idNode.Kind == yaml.ScalarNode {
+			sectionID = idNode.Value
+		}
+		_, rowsNode, hasRows := resolveMappingEntry(sectionMapping, "rows", make(map[*yaml.Node]bool))
 		if !hasRows || rowsNode == nil || rowsNode.Kind != yaml.SequenceNode {
 			continue
 		}
-		for _, rowNode := range rowsNode.Content {
+		for rowIndex, rowNode := range rowsNode.Content {
 			_, widgetsNode, hasWidgets := resolveMappingEntry(resolveYAMLAlias(rowNode), "widgets", make(map[*yaml.Node]bool))
 			if !hasWidgets || widgetsNode == nil || widgetsNode.Kind != yaml.SequenceNode {
 				continue
 			}
-			for _, widgetNode := range widgetsNode.Content {
+			for widgetIndex, widgetNode := range widgetsNode.Content {
 				widgetMapping := resolveYAMLAlias(widgetNode)
 				if widgetMapping == nil || widgetMapping.Kind != yaml.MappingNode {
 					continue
@@ -534,11 +539,15 @@ func findNullWidgetStackModes(file string, rootMapping *yaml.Node) ParseErrors {
 				}
 				histKeyNode, histValueNode, hasHistogramMode := resolveMappingEntry(widgetMapping, "histogram_mode", make(map[*yaml.Node]bool))
 				if hasHistogramMode && histValueNode != nil && histValueNode.Kind == yaml.ScalarNode && histValueNode.Tag == "!!null" {
+					message := fmt.Sprintf(
+						`section %q row %d widget %d (histogram_mode): histogram_mode must be a string ("bars" or "cdf"), not null`,
+						sectionID, rowIndex, widgetIndex,
+					)
 					errs = append(errs, ParseError{
 						File:    file,
 						Line:    max(histKeyNode.Line, 1),
 						Column:  max(histKeyNode.Column, 1),
-						Message: `histogram_mode must be a string ("bars" or "cdf"), not null`,
+						Message: message,
 					})
 				}
 			}

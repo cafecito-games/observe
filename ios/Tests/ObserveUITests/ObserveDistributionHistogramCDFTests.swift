@@ -4,10 +4,11 @@
 import Accessibility
 import CoreGraphics
 import Foundation
-import ObserveUI
 import SwiftUI
 import Testing
 import UIKit
+
+@testable import ObserveUI
 
 @Suite("ObserveUI Distribution Histogram Chart — CDF Mode")
 struct ObserveDistributionHistogramCDFTests {
@@ -115,6 +116,63 @@ struct ObserveDistributionHistogramCDFTests {
         ax5Host.view.frame = CGRect(x: 0, y: 0, width: 340, height: 420)
         ax5Host.view.layoutIfNeeded()
         #expect(ax5Host.view.bounds.width == 340)
+    }
+
+    @Test("CDF tooltip exposes all grouped series without truncating in compact (3+ groups) and regular (5+ groups)")
+    @MainActor
+    func cdfTooltipPreservesAllGroupsInScrollableContainer() throws {
+        let fiveGroupModel = makeFiveGroupCDFModel()
+        let snapshot = try #require(
+            ObserveDistributionHistogramGeometry.cdfInspectionSnapshot(at: 15, in: fiveGroupModel, locale: Self.posix)
+        )
+        #expect(snapshot.entries.count == 5)
+        #expect(snapshot.entries.map(\.seriesName) == ["group-1", "group-2", "group-3", "group-4", "group-5"])
+
+        let regularChart = ObserveDistributionHistogramChart(
+            model: fiveGroupModel,
+            showSummaryStats: true,
+            accessibilityTitle: "Five-Group Regular CDF",
+            height: 152
+        )
+        #expect(regularChart.cdfTooltipEntries(for: snapshot).count == 5)
+        #expect(regularChart.cdfTooltipRequiresScrolling(for: snapshot))
+
+        let regularTooltipHost = UIHostingController(rootView: regularChart.cdfTooltipView(snapshot: snapshot))
+        regularTooltipHost.view.frame = CGRect(x: 0, y: 0, width: 260, height: 150)
+        regularTooltipHost.view.layoutIfNeeded()
+        #expect(regularTooltipHost.view.bounds.height == 150)
+
+        let threeGroupModel = ObserveDistributionHistogramModel(
+            series: Array(fiveGroupModel.series.prefix(3)),
+            unit: fiveGroupModel.unit,
+            valueDomain: fiveGroupModel.valueDomain,
+            summary: fiveGroupModel.summary,
+            displayMode: .cdf
+        )
+        let compactSnapshot = try #require(
+            ObserveDistributionHistogramGeometry.cdfInspectionSnapshot(at: 15, in: threeGroupModel, locale: Self.posix)
+        )
+        let compactChart = ObserveDistributionHistogramChart(
+            model: threeGroupModel,
+            showSummaryStats: false,
+            accessibilityTitle: "Three-Group Compact CDF",
+            height: 92
+        )
+        #expect(compactChart.cdfTooltipEntries(for: compactSnapshot).count == 3)
+        #expect(compactChart.cdfTooltipRequiresScrolling(for: compactSnapshot))
+
+        let compactTooltipHost = UIHostingController(rootView: compactChart.cdfTooltipView(snapshot: compactSnapshot))
+        compactTooltipHost.view.frame = CGRect(x: 0, y: 0, width: 240, height: 92)
+        compactTooltipHost.view.layoutIfNeeded()
+        #expect(compactTooltipHost.view.bounds.height == 92)
+
+        let twoGroupSnapshot = try #require(
+            ObserveDistributionHistogramGeometry.cdfInspectionSnapshot(
+                at: 5, in: makeMultiSeriesCDFModel(), locale: Self.posix
+            )
+        )
+        #expect(!compactChart.cdfTooltipRequiresScrolling(for: twoGroupSnapshot))
+        #expect(!regularChart.cdfTooltipRequiresScrolling(for: twoGroupSnapshot))
     }
 }
 
@@ -249,6 +307,44 @@ extension ObserveDistributionHistogramCDFTests {
                 formattedP50: "11 ms", formattedP90: "18 ms", formattedP99: "19.8 ms"
             ),
             threshold: ObserveChartThresholdRule(op: .greaterThan, value: 15, label: "SLO 15 ms"),
+            displayMode: .cdf
+        )
+    }
+
+    private func makeFiveGroupCDFModel() -> ObserveDistributionHistogramModel {
+        let series = (1...5).map { groupNumber in
+            let firstCount = Int64(groupNumber)
+            let secondCount = Int64(10 - groupNumber)
+            let firstPercent = Double(firstCount) * 10.0
+            let bins = [
+                ObserveDistributionHistogramBin(
+                    id: "g\(groupNumber)-0", lower: 0, upper: 10, count: firstCount,
+                    formattedRange: "0 ms – 10 ms", formattedCount: "\(firstCount)",
+                    cumulativeCount: firstCount, cumulativePercent: firstPercent
+                ),
+                ObserveDistributionHistogramBin(
+                    id: "g\(groupNumber)-1", lower: 10, upper: 20, count: secondCount,
+                    formattedRange: "10 ms – 20 ms", formattedCount: "\(secondCount)",
+                    cumulativeCount: 10, cumulativePercent: 100.0
+                ),
+            ]
+            return ObserveDistributionHistogramSeries(
+                id: "group-\(groupNumber)",
+                name: "group-\(groupNumber)",
+                totalCount: 10,
+                minValue: 0,
+                maxValue: 20,
+                bins: bins
+            )
+        }
+        return ObserveDistributionHistogramModel(
+            series: series,
+            unit: .milliseconds,
+            valueDomain: 0...20,
+            summary: ObserveDistributionHistogramSummary(
+                totalCount: 50, formattedTotalCount: "50", minValue: 0, maxValue: 20,
+                formattedMin: "0 ms", formattedMax: "20 ms"
+            ),
             displayMode: .cdf
         )
     }

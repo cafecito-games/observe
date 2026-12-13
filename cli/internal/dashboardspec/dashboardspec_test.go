@@ -521,16 +521,18 @@ sections:
 dashboard: null-mode
 title: Null Mode
 sections:
-  - id: s1
-    title: S1
+  - id: latency
+    title: Latency
     rows:
       - height: medium
         widgets:
+          - type: note
+            markdown: ok
           - type: histogram
             metric: http.latency_ms
             histogram_mode: null
 `,
-			errSubstr: `histogram_mode must be a string ("bars" or "cdf"), not null`,
+			errSubstr: `explicit null histogram_mode.yaml: line 14, column 13: section "latency" row 0 widget 1 (histogram_mode): histogram_mode must be a string ("bars" or "cdf"), not null`,
 		},
 		{
 			name: "explicit null histogram_mode via YAML merge key",
@@ -542,15 +544,15 @@ queries:
     metric: http.latency_ms
     histogram_mode: null
 sections:
-  - id: s1
-    title: S1
+  - id: latency
+    title: Latency
     rows:
       - height: medium
         widgets:
           - type: histogram
             <<: *hist_defaults
 `,
-			errSubstr: `histogram_mode must be a string ("bars" or "cdf"), not null`,
+			errSubstr: `section "latency" row 0 widget 0 (histogram_mode): histogram_mode must be a string ("bars" or "cdf"), not null`,
 		},
 		{
 			name: "empty string histogram_mode",
