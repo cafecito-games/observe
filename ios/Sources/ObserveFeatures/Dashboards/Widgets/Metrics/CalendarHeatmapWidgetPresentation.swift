@@ -165,9 +165,6 @@ extension CalendarHeatmapWidgetPresentationBuilder {
         data: DashboardWidgetData,
         resolvedWindow: DashboardAbsoluteWindow?
     ) -> DashboardAbsoluteWindow? {
-        if let resolvedWindow {
-            return resolvedWindow
-        }
         if case .executable(let execution) = widgetPlan?.state {
             switch execution.primaryRequest {
             case .metric(let request):
@@ -177,6 +174,9 @@ extension CalendarHeatmapWidgetPresentationBuilder {
             default:
                 break
             }
+        }
+        if let resolvedWindow {
+            return resolvedWindow
         }
         switch data {
         case .metric(let result, _):

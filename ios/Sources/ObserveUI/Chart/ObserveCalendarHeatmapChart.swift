@@ -110,6 +110,7 @@ public struct ObserveCalendarHeatmapChart: View {
                         weekColumnsRow
                     }
                     .padding(.bottom, 2)
+                    .padding(.trailing, 56)
                 }
                 .onAppear {
                     if let lastWeek = model.weeks.last {
