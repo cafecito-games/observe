@@ -34,8 +34,8 @@ extension DashboardQueryPlanner {
             return try compileSessionHealthWidget(widget, context: context)
         case .note:
             return try compileNoteWidget(widget)
-        case .stat, .meter, .timeseries, .quantileBand, .stackedArea, .bar, .pie, .heatmap, .statusGrid, .histogram,
-            .boxPlot, .stateTimeline, .treemap, .scatter, .diagram, .table:
+        case .stat, .meter, .timeseries, .quantileBand, .stackedArea, .bar, .pie, .heatmap, .calendarHeatmap,
+            .statusGrid, .histogram, .boxPlot, .stateTimeline, .treemap, .scatter, .diagram, .table:
             throw .invalidWidgetConfiguration(reason: "unexpected metric widget dispatch")
         }
     }
@@ -308,6 +308,9 @@ extension DashboardQueryPlanner {
             ("group_by", !widget.groupBy.isEmpty),
             ("top", (widget.top ?? 0) != 0),
             ("heatmap_mode", widget.heatmapMode != nil),
+            ("time_zone", !(widget.timeZone?.isEmpty ?? true)),
+            ("week_start", widget.weekStart != nil),
+            ("colour_scale", widget.colourScale != nil),
             ("agg", widget.aggregation != nil),
             ("agg_order", widget.aggregationOrder != nil),
             ("aggs", !widget.aggregations.isEmpty),

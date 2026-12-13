@@ -292,6 +292,30 @@ func validateWidgetCommonOptions(widget Widget, addWidgetError func(field, messa
 		}
 	}
 	validateScatterCommonOptions(widget, addWidgetError)
+	if widget.TimeZone != "" {
+		switch {
+		case widget.Type != WidgetTypeCalendarHeatmap:
+			addWidgetError("time_zone", "time_zone is only supported on calendar_heatmap widgets")
+		case !IsValidTimeZone(widget.TimeZone):
+			addWidgetError("time_zone", fmt.Sprintf("invalid time_zone %q (must be \"UTC\" or a valid IANA Area/Location identifier)", widget.TimeZone))
+		}
+	}
+	if widget.WeekStart != "" {
+		switch {
+		case !IsValidWeekStart(widget.WeekStart):
+			addWidgetError("week_start", fmt.Sprintf("unsupported week_start %q (must be %q or %q)", widget.WeekStart, WeekStartMonday, WeekStartSunday))
+		case widget.Type != WidgetTypeCalendarHeatmap:
+			addWidgetError("week_start", "week_start is only supported on calendar_heatmap widgets")
+		}
+	}
+	if widget.ColourScale != "" {
+		switch {
+		case !IsValidColourScale(widget.ColourScale):
+			addWidgetError("colour_scale", fmt.Sprintf("unsupported colour_scale %q (must be %q or %q)", widget.ColourScale, ColourScaleSequential, ColourScaleSeverity))
+		case widget.Type != WidgetTypeCalendarHeatmap:
+			addWidgetError("colour_scale", "colour_scale is only supported on calendar_heatmap widgets")
+		}
+	}
 }
 
 func validateColourBy(colour ColourThresholds, addWidgetError func(field, message string)) {
@@ -459,6 +483,18 @@ func validateWidgetByType(
 		if referencedQueryDeclared && referencedQuery.source == QuerySourceLogs {
 			addWidgetError("query", fmt.Sprintf("heatmap widget requires a metric query, but %q has source logs", widget.Query))
 		}
+
+	case WidgetTypeCalendarHeatmap:
+		validateCalendarHeatmapWidget(
+			widget,
+			hasAnyDataSource,
+			hasFormula,
+			hasInlineMetric,
+			hasInlineSource,
+			referencedQuery,
+			referencedQueryDeclared,
+			addWidgetError,
+		)
 
 	case WidgetTypeStatusGrid:
 		validateStatusGridWidget(

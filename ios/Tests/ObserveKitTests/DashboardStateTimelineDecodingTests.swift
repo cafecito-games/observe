@@ -53,7 +53,9 @@ struct DashboardStateTimelineDecodingTests {
         let timelineTypes = Set(widgets.compactMap(\.kind.knownType))
         #expect(
             legacyTypes.union(pieTypes).union(timelineTypes)
-                == Set(DashboardWidgetType.allCases).subtracting([.statusGrid, .treemap, .scatter, .diagram])
+                == Set(DashboardWidgetType.allCases).subtracting([
+                    .calendarHeatmap, .statusGrid, .treemap, .scatter, .diagram,
+                ])
         )
     }
 

@@ -226,6 +226,8 @@ extension DashboardWidgetDescriptorMatrix {
             validatePieReferencedQueryTop(widget, draft: draft, into: &diagnostics)
         case .bar:
             validateBarWidgetRules(widget, draft: draft, referenceIndex: referenceIndex, into: &diagnostics)
+        case .calendarHeatmap:
+            validateCalendarHeatmapWidgetRules(widget, draft: draft, into: &diagnostics)
         case .statusGrid:
             validateStatusGridWidgetRules(widget, draft: draft, referenceIndex: referenceIndex, into: &diagnostics)
         case .boxPlot:
@@ -299,6 +301,7 @@ extension DashboardWidgetDescriptorMatrix {
         }
         validateStatusGridOptionConstraints(widget, descriptor: descriptor, into: &diagnostics)
         validateScatterOptionConstraints(widget, descriptor: descriptor, into: &diagnostics)
+        validateCalendarHeatmapOptionConstraints(widget, descriptor: descriptor, into: &diagnostics)
         if widget.compare != nil {
             validateCompare(widget, descriptor: descriptor, into: &diagnostics)
         }
@@ -372,10 +375,7 @@ extension DashboardWidgetDescriptorMatrix {
         }
         if seen.count < 2 {
             diagnostics.append(
-                DashboardInspectorDiagnostic(
-                    field: "aggs",
-                    message: "Select at least two distinct percentiles."
-                )
+                DashboardInspectorDiagnostic(field: "aggs", message: "Select at least two distinct percentiles.")
             )
         }
     }
@@ -388,12 +388,14 @@ extension DashboardWidgetDescriptorMatrix {
         if !descriptor.supportsAggregationOrder {
             diagnostics.append(
                 DashboardInspectorDiagnostic(
-                    field: "agg_order", message: "Aggregation order only applies to stat and meter widgets.")
+                    field: "agg_order", message: "Aggregation order only applies to stat and meter widgets."
+                )
             )
         } else if widget.formula?.isEmpty ?? true {
             diagnostics.append(
                 DashboardInspectorDiagnostic(
-                    field: "agg_order", message: "Aggregation order only applies when a formula is set.")
+                    field: "agg_order", message: "Aggregation order only applies when a formula is set."
+                )
             )
         }
     }

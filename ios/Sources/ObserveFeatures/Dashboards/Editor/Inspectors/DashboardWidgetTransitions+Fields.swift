@@ -258,6 +258,9 @@ internal enum DashboardWidgetFieldCodec: Sendable {
             isPopulated: { $0.maxPoints != nil },
             clear: { _ = try? $0.setMaxPoints(nil) }
         ),
+        FieldBinding(field: .timeZone, isPopulated: { $0.timeZone != nil }, clear: { $0.setTimeZone(nil) }),
+        FieldBinding(field: .weekStart, isPopulated: { $0.weekStart != nil }, clear: { $0.setWeekStart(nil) }),
+        FieldBinding(field: .colourScale, isPopulated: { $0.colourScale != nil }, clear: { $0.setColourScale(nil) }),
     ]
 }
 

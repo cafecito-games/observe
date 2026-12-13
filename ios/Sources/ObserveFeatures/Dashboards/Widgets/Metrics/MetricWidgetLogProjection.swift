@@ -369,6 +369,8 @@ internal enum MetricWidgetChromeFactory {
             return MetricWidgetResolvedConfig.defaultQuantileBandAggregations
         case .known(.histogram), .known(.boxPlot):
             return []
+        case .known(.calendarHeatmap):
+            return [widget.aggregation ?? namedQuery?.aggregation ?? .sum]
         case .known(.statusGrid), .known(.stateTimeline):
             return [widget.aggregation ?? namedQuery?.aggregation ?? .last]
         default:

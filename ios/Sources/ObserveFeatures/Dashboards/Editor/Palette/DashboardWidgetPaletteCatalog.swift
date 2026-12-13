@@ -210,6 +210,18 @@ public enum DashboardWidgetPaletteCatalog: Sendable {
             isFeatured: false
         ),
         DashboardWidgetPaletteItem(
+            widgetType: .calendarHeatmap,
+            title: "Calendar heatmap",
+            subtitle: "Daily activity grid aligned by weekday and time zone",
+            systemImage: "calendar",
+            group: .chartsAndDistributions,
+            keywords: [
+                "calendar", "heatmap", "daily", "activity", "incidents", "weeks", "months", "time_zone", "weekday",
+            ],
+            requiresQueryConfiguration: true,
+            isFeatured: false
+        ),
+        DashboardWidgetPaletteItem(
             widgetType: .histogram,
             title: "Distribution",
             subtitle: "Value distribution histogram buckets",

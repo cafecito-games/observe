@@ -143,15 +143,17 @@ extension DashboardWidget {
         (self.source, self.metric, self.whereFilters, self.groupBy) = (
             header.source, header.metric, header.whereFilters, header.groupBy
         )
-        (self.top, self.heatmapMode, self.aggregation, self.aggregationOrder) = (
-            header.top, visualization.heatmapMode, visualization.aggregation, visualization.aggregationOrder
+        (self.top, self.heatmapMode, self.timeZone, self.weekStart, self.colourScale) = (
+            header.top, visualization.heatmapMode, visualization.timeZone,
+            visualization.weekStart, visualization.colourScale
         )
-        (self.aggregations, self.step, self.unit, self.stackMode) = (
-            visualization.aggregations, visualization.step, visualization.unit, visualization.stackMode
+        (self.aggregation, self.aggregationOrder, self.aggregations) = (
+            visualization.aggregation, visualization.aggregationOrder, visualization.aggregations
         )
-        (self.histogramMode, self.compare, self.sparkline) = (
-            visualization.histogramMode, visualization.compare, visualization.sparkline
+        (self.step, self.unit, self.stackMode, self.histogramMode) = (
+            visualization.step, visualization.unit, visualization.stackMode, visualization.histogramMode
         )
+        (self.compare, self.sparkline) = (visualization.compare, visualization.sparkline)
         (self.compareOffset, self.compareDisplay, self.trendPolarity, self.target) = (
             visualization.compareOffset, visualization.compareDisplay, visualization.trendPolarity, visualization.target
         )

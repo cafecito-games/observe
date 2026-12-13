@@ -37,6 +37,7 @@ internal enum DashboardEditKnownKeys {
     static let widget: Set<String> = [
         "type", "title", "span", "project", "range",
         "query", "formula", "source", "metric", "where", "group_by", "top", "heatmap_mode",
+        "time_zone", "week_start", "colour_scale",
         "agg", "agg_order", "aggs", "step", "unit", "stack_mode", "histogram_mode",
         "compare", "compare_offset", "compare_display", "trend_polarity", "target", "sparkline",
         "colour_by", "threshold", "annotations", "of", "style", "pie_style", "show_total", "pie_labels",

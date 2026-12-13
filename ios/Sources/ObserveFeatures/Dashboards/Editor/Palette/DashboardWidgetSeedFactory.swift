@@ -12,7 +12,8 @@ public enum DashboardWidgetConfigurationReadiness: Sendable, Hashable {
     case unsupported(rawType: String)
 
     private static let anyDataSourceTypes: Set<DashboardWidgetType> = [
-        .stat, .meter, .timeseries, .bar, .pie, .treemap, .heatmap, .statusGrid, .stackedArea, .stateTimeline,
+        .stat, .meter, .timeseries, .bar, .pie, .treemap, .heatmap, .calendarHeatmap, .statusGrid, .stackedArea,
+        .stateTimeline,
     ]
     private static let metricOnlySourceTypes: Set<DashboardWidgetType> = [
         .quantileBand, .histogram, .boxPlot,
@@ -64,10 +65,14 @@ public enum DashboardWidgetConfigurationReadiness: Sendable, Hashable {
             return missingScatterReasons(for: widget)
         }
         if anyDataSourceTypes.contains(widgetType), !hasAnySource {
-            let prompt =
-                (widgetType == .heatmap || widgetType == .statusGrid || widgetType == .stateTimeline)
-                ? "Select a metric, metric query, or formula."
-                : "Select a metric, named query, or formula."
+            let prompt: String
+            if widgetType == .calendarHeatmap {
+                prompt = "Select a metric, named query, or log source."
+            } else if widgetType == .heatmap || widgetType == .statusGrid || widgetType == .stateTimeline {
+                prompt = "Select a metric, metric query, or formula."
+            } else {
+                prompt = "Select a metric, named query, or formula."
+            }
             missing.append(prompt)
         }
         if metricOnlySourceTypes.contains(widgetType), !hasQuery && !hasMetric {
@@ -214,6 +219,8 @@ public enum DashboardWidgetSeedFactory: Sendable {
             rawObject["mermaid"] = .string(defaultDiagramMermaid)
         case .statusGrid:
             return makeStatusGridSeed(id: id, title: paletteItem.title, span: span, baseRawObject: rawObject)
+        case .calendarHeatmap:
+            return makeCalendarHeatmapSeed(id: id, title: paletteItem.title, span: span, baseRawObject: rawObject)
         case .note:
             markdown = defaultNoteMarkdown
             rawObject["markdown"] = .string(defaultNoteMarkdown)
@@ -284,6 +291,26 @@ public enum DashboardWidgetSeedFactory: Sendable {
             colourBy: starterColour,
             freshness: "5m",
             statusSort: .name,
+            rawObject: rawObject
+        )
+    }
+
+    private static func makeCalendarHeatmapSeed(
+        id: UUID,
+        title: String,
+        span: Int?,
+        baseRawObject: [String: JSONValue]
+    ) -> DashboardWidgetDraft {
+        var rawObject = baseRawObject
+        rawObject["agg"] = .string(MetricAggregation.sum.rawValue)
+        rawObject["time_zone"] = .string(DashboardWidget.defaultCalendarHeatmapTimeZone)
+        return DashboardWidgetDraft(
+            id: id,
+            kind: .known(.calendarHeatmap),
+            title: title,
+            span: span,
+            aggregation: .sum,
+            timeZone: DashboardWidget.defaultCalendarHeatmapTimeZone,
             rawObject: rawObject
         )
     }

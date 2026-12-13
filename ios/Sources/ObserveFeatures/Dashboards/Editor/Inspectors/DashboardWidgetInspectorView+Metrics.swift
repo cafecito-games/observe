@@ -13,7 +13,7 @@ extension DashboardWidgetInspectorView {
         .trendPolarity, .sparkline, .colourBy, .threshold, .annotations, .of, .style,
         .pieStyle, .showTotal, .pieLabels, .treemapLabels, .treemapColour,
         .orientation, .barMode, .categoryBy, .seriesBy, .stateMap,
-        .freshness, .statusSort, .tileValues,
+        .freshness, .statusSort, .tileValues, .timeZone, .weekStart, .colourScale,
         .xLabel, .yLabel, .xUnit, .yUnit, .maxPoints,
     ]
 
@@ -176,6 +176,11 @@ extension DashboardWidgetInspectorView {
             allDiagnostics: allDiagnostics
         )
         statusGridDisplayControls(
+            widget: widget,
+            allowedFields: allowedFields,
+            allDiagnostics: allDiagnostics
+        )
+        calendarHeatmapDisplayControls(
             widget: widget,
             allowedFields: allowedFields,
             allDiagnostics: allDiagnostics

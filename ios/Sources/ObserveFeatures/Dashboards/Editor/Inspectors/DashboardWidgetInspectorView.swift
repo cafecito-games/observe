@@ -32,6 +32,8 @@ public struct DashboardWidgetInspectorView: View {
     @State internal var timeseriesCompareError: String?
     @State internal var compareOffsetDraft: String = ""
     @State internal var compareOffsetError: String?
+    @State internal var timeZoneDraft: String = ""
+    @State internal var timeZoneError: String?
     @State internal var pendingTypeSwitch: DashboardWidgetTypeSwitchPlan?
     @State internal var pendingModeSwitch: DashboardWidgetInputModeSwitchPlan?
     @State internal var pendingHeatmapModeSwitch: DashboardHeatmapModeSwitchPlan?
@@ -326,6 +328,8 @@ extension DashboardWidgetInspectorView {
         comparePickerOption = resolvedCompare.option
         timeseriesCompareDraft = resolvedCompare.customText
         timeseriesCompareError = nil
+        timeZoneDraft = widget.timeZone ?? ""
+        timeZoneError = nil
     }
 
     internal struct InspectorSectionContext {

@@ -28,6 +28,7 @@ func TestAllWidgetTypes(t *testing.T) {
 		WidgetTypeBar,
 		WidgetTypePie,
 		WidgetTypeHeatmap,
+		WidgetTypeCalendarHeatmap,
 		WidgetTypeStatusGrid,
 		WidgetTypeHistogram,
 		WidgetTypeBoxPlot,

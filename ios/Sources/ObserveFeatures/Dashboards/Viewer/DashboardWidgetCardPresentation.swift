@@ -8,8 +8,8 @@ import ObserveUI
 /// Resolves human-readable fallback titles for widgets whose document `title` is omitted.
 public enum DashboardWidgetDisplayTitle: Sendable {
     private static let metricBackedTypes: Set<DashboardWidgetType> = [
-        .stat, .meter, .timeseries, .quantileBand, .stackedArea, .bar, .pie, .heatmap, .statusGrid, .histogram,
-        .boxPlot, .stateTimeline, .treemap, .scatter,
+        .stat, .meter, .timeseries, .quantileBand, .stackedArea, .bar, .pie, .heatmap, .calendarHeatmap, .statusGrid,
+        .histogram, .boxPlot, .stateTimeline, .treemap, .scatter,
     ]
 
     private static let defaultTitles: [DashboardWidgetType: String] = [
@@ -24,6 +24,7 @@ public enum DashboardWidgetDisplayTitle: Sendable {
         .bar: "Top values",
         .pie: "Pie chart",
         .heatmap: "Heatmap",
+        .calendarHeatmap: "Calendar heatmap",
         .statusGrid: "Status grid",
         .histogram: "Distribution",
         .boxPlot: "Box plot",

@@ -42,6 +42,7 @@ extension DashboardQueryPlanner {
         try validateStateMap(widget.stateMap, widgetType: widgetType)
         try validateStatusGridOptions(widget, widgetType: widgetType)
         try validateScatterWidgetOptions(widget, widgetType: widgetType)
+        try validateCalendarHeatmapOptions(widget, widgetType: widgetType)
         try validateCompareOption(widget, widgetType: widgetType)
         if let colourBy = widget.colourBy {
             try validateColourThresholds(colourBy)

@@ -77,7 +77,8 @@ struct DashboardYAMLRoundTripTests {
 
         var seenTypes = collectKnownWidgetTypes(in: allWidgetsSession.lastCompiledSnapshot.document)
         let expectedLegacyTypes = Set(DashboardWidgetType.allCases).subtracting([
-            .pie, .statusGrid, .boxPlot, .serviceGraph, .diagram, .stateTimeline, .treemap, .scatter, .table,
+            .pie, .calendarHeatmap, .statusGrid, .boxPlot, .serviceGraph, .diagram, .stateTimeline, .treemap, .scatter,
+            .table,
         ])
         #expect(seenTypes == expectedLegacyTypes)
         #expect(seenTypes.count == 16)
@@ -93,7 +94,7 @@ struct DashboardYAMLRoundTripTests {
         #expect(
             seenTypes
                 == Set(DashboardWidgetType.allCases).subtracting([
-                    .pie, .statusGrid, .boxPlot, .diagram, .stateTimeline, .treemap, .scatter, .table,
+                    .pie, .calendarHeatmap, .statusGrid, .boxPlot, .diagram, .stateTimeline, .treemap, .scatter, .table,
                 ])
         )
         #expect(seenTypes.count == 17)

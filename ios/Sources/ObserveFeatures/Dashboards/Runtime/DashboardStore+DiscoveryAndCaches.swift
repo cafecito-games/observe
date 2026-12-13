@@ -222,8 +222,8 @@ extension DashboardStore {
         into scope: inout CacheInvalidationScope
     ) {
         switch widgetType {
-        case .stat, .meter, .timeseries, .quantileBand, .stackedArea, .bar, .pie, .heatmap, .statusGrid, .histogram,
-            .boxPlot, .stateTimeline, .treemap, .scatter, .table:
+        case .stat, .meter, .timeseries, .quantileBand, .stackedArea, .bar, .pie, .heatmap, .calendarHeatmap,
+            .statusGrid, .histogram, .boxPlot, .stateTimeline, .treemap, .scatter, .table:
             scope.metrics = true
         case .logVolume:
             scope.logs = true

@@ -263,6 +263,7 @@ extension DashboardCanonicalCompiler {
             widget.xQuery, widget.yQuery, widget.xLabel, widget.yLabel
         )
         (draft.xUnit, draft.yUnit, draft.maxPoints) = (widget.xUnit, widget.yUnit, widget.maxPoints)
+        (draft.timeZone, draft.weekStart, draft.colourScale) = (widget.timeZone, widget.weekStart, widget.colourScale)
     }
 
     private static func populateFilterFields(

@@ -20,6 +20,9 @@ extension DashboardDecoder {
 
     internal struct DecodedWidgetVisualization {
         let heatmapMode: DashboardHeatmapMode?
+        let timeZone: String?
+        let weekStart: DashboardWeekStart?
+        let colourScale: DashboardColourScale?
         let aggregation: MetricAggregation?
         let aggregationOrder: DashboardAggregationOrder?
         let aggregations: [MetricAggregation]
@@ -131,6 +134,12 @@ extension DashboardDecoder {
         let maxPoints: Int?
     }
 
+    private struct DecodedCalendarHeatmapVisualization {
+        let timeZone: String?
+        let weekStart: DashboardWeekStart?
+        let colourScale: DashboardColourScale?
+    }
+
     internal static func decodeWidgetVisualization(
         _ object: [String: JSONValue],
         path: String
@@ -144,8 +153,12 @@ extension DashboardDecoder {
         let statComparison = try decodeStatComparisonVisualization(object, path: path)
         let treemap = try decodeTreemapVisualization(object, path: path)
         let scatter = try decodeScatterVisualization(object, path: path)
+        let calendarHeatmap = try decodeCalendarHeatmapVisualization(object, path: path)
         return DecodedWidgetVisualization(
             heatmapMode: try optionalStrictEnum(in: object, key: "heatmap_mode", path: joinPath(path, "heatmap_mode")),
+            timeZone: calendarHeatmap.timeZone,
+            weekStart: calendarHeatmap.weekStart,
+            colourScale: calendarHeatmap.colourScale,
             aggregation: try optionalEnum(in: object, key: "agg", path: joinPath(path, "agg")),
             aggregationOrder: try optionalEnum(in: object, key: "agg_order", path: joinPath(path, "agg_order")),
             aggregations: try optionalEnumArray(in: object, key: "aggs", path: joinPath(path, "aggs")),
@@ -263,6 +276,29 @@ extension DashboardDecoder {
                 key: "max_points",
                 range: 1...DashboardWidget.maxScatterPoints,
                 path: joinPath(path, "max_points")
+            )
+        )
+    }
+
+    private static func decodeCalendarHeatmapVisualization(
+        _ object: [String: JSONValue],
+        path: String
+    ) throws -> DecodedCalendarHeatmapVisualization {
+        DecodedCalendarHeatmapVisualization(
+            timeZone: try decodeStrictOptionalNonEmptyString(
+                in: object,
+                key: "time_zone",
+                path: joinPath(path, "time_zone")
+            ),
+            weekStart: try optionalStrictEnum(
+                in: object,
+                key: "week_start",
+                path: joinPath(path, "week_start")
+            ),
+            colourScale: try optionalStrictEnum(
+                in: object,
+                key: "colour_scale",
+                path: joinPath(path, "colour_scale")
             )
         )
     }

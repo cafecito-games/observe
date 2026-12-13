@@ -498,7 +498,7 @@ other, never both. A reference cycle is rejected by name, naming the path it fou
   (referenced metric queries with an `agg` must use additive `sum`, `count`, or `rate`, and
   `treemap` formula leaves must declare `group_by` in identical hierarchy order), `bar`, `heatmap`,
   `status_grid` (at least one referenced leaf query must declare `group_by`), and `state_timeline`.
-  Formulas are rejected on `quantile_band`, `histogram`, `box_plot`, `log_volume`, `log_stream`,
+  Formulas are rejected on `calendar_heatmap`, `quantile_band`, `histogram`, `box_plot`, `log_volume`, `log_stream`,
   `alert_status`, `alert_list`, `issue_list`, `transactions`, `service_graph`, `session_health`,
   and `note`.
 
@@ -539,7 +539,7 @@ every bucket, so there is no order to choose.
 
 ## Widget types
 
-Observe supports the following 25 widget types. Any `type` outside this list is rejected fail-closed rather
+Observe supports the following 26 widget types. Any `type` outside this list is rejected fail-closed rather
 than ignored.
 
 ### Summary table
@@ -557,6 +557,7 @@ than ignored.
 | `bar` | `queryMetrics` (or `queryLogs` / Stage 2 batch) | `query`, `formula`, or inline `metric`/`source`; additive `agg` for stacked metrics | Horizontal or vertical ranked top-`k`, grouped, stacked, or 100% stacked bar chart |
 | `pie` | `queryMetrics` (or `queryLogs` / Stage 2 batch) | `query`, `formula`, or inline `metric`/`source`; additive `agg` for metrics | Pie or donut proportional share chart with top-`N` + `Other` rollup (`pie_style`, `show_total`, `pie_labels`) |
 | `heatmap` | `queryMetrics` or `GET /v1/metrics/distribution` | metric `query` or inline `metric`, also `formula` in group mode | Group × time by default. Use `heatmap_mode: distribution` with `step` for value × time. |
+| `calendar_heatmap` | `queryMetrics` or `POST /v1/metrics/batch` (`QueryLogCounts`) | ungrouped metric `query`/inline `metric` with additive `agg`, or `source: logs`/log `query` | Daily activity grid (`time_zone` default `UTC`, `week_start`: `monday`/`sunday`, `colour_scale`: `sequential`/`severity`) |
 | `status_grid` | `queryMetrics` (or Stage 2 `POST /v1/metrics/batch`) | metric `query`, `formula`, or inline `metric`; `group_by`; `colour_by` | Fleet health tile grid with `freshness`, `status_sort`, `tile_values`, summary counts, and partial-coverage `top` disclosure |
 | `histogram` | `GET /v1/metrics/distribution` | metric `query` or inline `metric` | DDSketch distribution buckets; `histogram_mode`: `bars` (default) or `cdf` (rejects `formula` and `logs`) |
 | `box_plot` | `GET /v1/metrics/distribution` | metric `query` or inline `metric` | Approximate quartiles with observed min/max whiskers per group |
@@ -922,7 +923,63 @@ accept `project` and `range` (inheriting the board's `project` and `range` when 
       the step or reduce groups for a large grid. Narrow filters or shorten the range
       for scan limits. Response examples live in
       [the client fixtures](../sdk/go/client/testdata/distribution_slices).
-12. **`status_grid`** — *Source: `queryMetrics` (or Stage 2 `POST /v1/metrics/batch` with series output)*
+12. **`calendar_heatmap`** — *Source: `queryMetrics` (metrics) or `POST /v1/metrics/batch` (`QueryLogCounts` for logs)*
+    - **Required:** exactly one ungrouped metric or log source (`query`, inline `metric`, or inline
+      `source: logs`). When metric-backed, an additive `agg` (`sum`, `count`, or `rate`) is required
+      on either the widget or the referenced named query.
+    - **Accepted:** `title`, `span`, `project`, `range` (positive Go duration string such as `720h`
+      or `2160h`; inherits dashboard `range` when omitted), `where`, `agg` (`sum`, `count`, or
+      `rate` for metrics only), `unit`, `time_zone` (`UTC` default, or a valid slash-qualified IANA
+      `Area/Location` / `Area/Region/Location` identifier), `week_start` (`monday` default, or
+      `sunday`), `colour_scale` (`sequential` default, or `severity`), plus `levels` and `q` when
+      log-backed (`source: logs` or a log named query).
+    - **Semantics:**
+      - Bucket steps are derived automatically from `time_zone` so UTC-aligned server buckets never
+        cross a local midnight boundary across DST transitions or half-/quarter-hour offsets (`UTC`
+        uses `24h`, whole-hour zones such as `America/New_York` use `1h`, `Asia/Kolkata` uses `30m`,
+        `Asia/Kathmandu` uses `15m`).
+      - Days distinguish four mutually exclusive states: out-of-range week padding, missing/no-data
+        days (never coerced to zero), observed zero-value days, and positive activity values mapped
+        across 5 perceptually ordered intensity tiers. Partial first/last boundary days and 23h/25h
+        DST transitions compute exact daily sums and exact `rate` averages over observed seconds.
+    - **Rejected:** `formula`, `group_by`, `top`, explicit `step` (on the widget or referenced named
+      query), `limit`, missing/percentile/non-additive `agg` on metrics, `agg` on logs, `q` or
+      `levels` on metrics, invalid/abbreviated/offset/`Local` `time_zone`, unsupported `week_start`
+      or `colour_scale`, or `time_zone`/`week_start`/`colour_scale` on non-`calendar_heatmap`
+      widgets.
+    - **Daily incident activity example:**
+
+      ```yaml
+      version: 1
+      dashboard: daily-incidents
+      title: Daily incident activity
+      project: prod-api
+      range: 2160h
+      sections:
+        - id: activity
+          title: Daily Activity
+          rows:
+            - height: medium
+              widgets:
+                - type: calendar_heatmap
+                  title: Incident count by day
+                  metric: incidents.total
+                  agg: sum
+                  time_zone: America/New_York
+                  week_start: monday
+                  colour_scale: severity
+                  unit: incidents
+                  span: 6
+                - type: calendar_heatmap
+                  title: Error logs per day
+                  source: logs
+                  levels: [error, fatal]
+                  time_zone: UTC
+                  week_start: sunday
+                  colour_scale: sequential
+                  span: 6
+      ```
+13. **`status_grid`** — *Source: `queryMetrics` (or Stage 2 `POST /v1/metrics/batch` with series output)*
     - **Required:** one of a metric `query`, grouped `formula`, or inline `metric`; at least one
       effective `group_by` dimension (declared on the widget, inherited from the named query, or on
       a leaf query of a `formula`); and `colour_by` thresholds to classify fresh samples into
@@ -952,7 +1009,7 @@ accept `project` and `range` (inheriting the board's `project` and `range` when 
           warn_above: 80
           critical_above: 95
       ```
-13. **`histogram`** — *Source: `GET /v1/metrics/distribution`*
+14. **`histogram`** — *Source: `GET /v1/metrics/distribution`*
     - **Required:** a metric `query` or inline `metric`.
     - **Accepted:** `title`, `span`, `project`, `range`, `where`, `group_by`, `top`, `unit`,
       `histogram_mode` (`bars` default, or `cdf`), `threshold`.
@@ -979,12 +1036,12 @@ accept `project` and `range` (inheriting the board's `project` and `range` when 
           value: 50
           label: SLO 50ms
       ```
-14. **`box_plot`** — *Source: `GET /v1/metrics/distribution`*
+15. **`box_plot`** — *Source: `GET /v1/metrics/distribution`*
     - **Required:** a metric `query` or inline `metric`.
     - **Accepted:** `title`, `span`, `project`, `range`, `where`, `group_by`, `top`, `unit`.
     - **Rejected:** `formula`, `agg`, `aggs`, `agg_order`, `step`, `source: logs`, `levels`, `q`,
       or a named query declaring `agg`, `step`, or `source: logs`.
-15. **`state_timeline`** — *Source: `queryMetrics` (or Stage 2 `POST /v1/metrics/batch`)*
+16. **`state_timeline`** — *Source: `queryMetrics` (or Stage 2 `POST /v1/metrics/batch`)*
     - **Required:** a metric `query`, `formula`, or inline `metric`, **and** a non-empty `state_map`
       of disjoint state mappings.
     - **Accepted:** `title`, `span`, `project`, `range`, `where`, `group_by`, `top`, `agg` (defaults
@@ -1043,7 +1100,7 @@ accept `project` and `range` (inheriting the board's `project` and `range` when 
           label: Down
           tone: critical
     ```
-16. **`treemap`** — *Source: `queryMetrics` (or `queryLogs` / Stage 2 `POST /v1/metrics/batch`)*
+17. **`treemap`** — *Source: `queryMetrics` (or `queryLogs` / Stage 2 `POST /v1/metrics/batch`)*
     - **Required:** one of `query`, `formula`, or inline `metric`/`source`; at least one `group_by`
       dimension (declared on the widget, inherited from the referenced metric named query, or
       declared in identical order across grouped formula leaves) ordered outermost parent first,
@@ -1061,7 +1118,7 @@ accept `project` and `range` (inheriting the board's `project` and `range` when 
       `min`, `max`, `last`) aggregations on the widget, referenced query, or formula leaves,
       missing metric `agg`, referencing a named query with `top > 0`, invalid `treemap_labels` or
       `treemap_colour`, and `treemap_labels`/`treemap_colour` on non-`treemap` widgets.
-17. **`scatter`** — *Source: paired `queryMetrics` (`x_query` and `y_query`)*
+18. **`scatter`** — *Source: paired `queryMetrics` (`x_query` and `y_query`)*
     - **Required:** `x_query` and `y_query`, both referencing declared `metrics` entries in top-level
       `queries:` with matching effective `step`, matching effective `range` (window), identical
       `group_by` dimension sets (order-insensitive, no ungrouped-to-grouped broadcasting), and no
@@ -1113,31 +1170,31 @@ accept `project` and `range` (inheriting the board's `project` and `range` when 
                   step: 1m
                   max_points: 500
       ```
-18. **`issue_list`** — *Source: `listIssues`*
+19. **`issue_list`** — *Source: `listIssues`*
     - **Required:** none beyond `type`.
     - **Accepted:** `title`, `span`, `project`, `range`, `status` (`unresolved`, `resolved`,
       `ignored`), `level`, `service`, `q`, `order_by` (`events`, `last_seen`, `first_seen`),
       `limit`.
     - **Rejected:** `query`, `formula`, `metric`, `source`.
-19. **`alert_list`** — *Source: `getAlerts`*
+20. **`alert_list`** — *Source: `getAlerts`*
     - **Required:** none beyond `type`.
     - **Accepted:** `title`, `span`, `project`, `ruleset`, `states` (`firing`, `pending`, `ok`),
       `limit`.
     - **Rejected:** `query`, `formula`, `metric`, `source`.
-20. **`log_stream`** — *Source: `queryLogs` (SSE live tail)*
+21. **`log_stream`** — *Source: `queryLogs` (SSE live tail)*
     - **Required:** none beyond `type`.
     - **Accepted:** `title`, `span`, `project`, `query` (must have `source: logs`), `source: logs`,
       `levels`, `q`, `where`, `limit`.
     - **Rejected:** `formula`, `metric`, `source: metrics`, or a metric `query`.
     - **Limit:** At most **2** `log_stream` widgets across the entire dashboard.
-21. **`transactions`** — *Source: `queryTransactions`*
+22. **`transactions`** — *Source: `queryTransactions`*
     - **Required:** none beyond `type`.
     - **Accepted:** `title`, `span`, `project`, `range`, `service`, `op`, `name`, `min_ms`, `limit`.
     - **Rejected:** `query`, `formula`, `metric`, `source`.
-22. **`service_graph`** — *Source: `queryServiceGraph`*
+23. **`service_graph`** — *Source: `queryServiceGraph`*
     - Supply `project` on the widget or dashboard. Use `range` to override the board window.
     - Accepts `title`, `span` and `limit` (up to 200 edges). Metric, log and formula options are rejected.
-23. **`diagram`** — *Source: none when static, or per-binding `queryMetrics` / `queryLogs` / `POST /v1/metrics/batch`*
+24. **`diagram`** — *Source: none when static, or per-binding `queryMetrics` / `queryLogs` / `POST /v1/metrics/batch`*
     - **Required:** `mermaid` (non-empty inline Mermaid diagram source).
     - **Accepted:** `title`, `span`, `project`, `range`, `where`, `step`, `mermaid`, and optional
       `bindings` (up to `64` bindings per widget and `4` per target).
@@ -1147,8 +1204,9 @@ accept `project` and `range` (inheriting the board's `project` and `range` when 
       `style`, `stack_mode`, `orientation`, `bar_mode`, `category_by`, `series_by`, `histogram_mode`,
       `pie_style`, `show_total`, `pie_labels`, `treemap_labels`, `treemap_colour`, `state_map`,
       `x_query`, `y_query`, `x_label`, `y_label`, `x_unit`, `y_unit`, `max_points`, `heatmap_mode`,
-      `freshness`, `status_sort`, `tile_values`, `markdown`, `ruleset`, `states`, `levels`, `q`,
-      `status`, `level`, `order_by`, `service`, `op`, `name`, `min_ms`, `release`, `env`, `limit`.
+      `time_zone`, `week_start`, `colour_scale`, `freshness`, `status_sort`, `tile_values`,
+      `markdown`, `ruleset`, `states`, `levels`, `q`, `status`, `level`, `order_by`, `service`,
+      `op`, `name`, `min_ms`, `release`, `env`, `limit`.
     - **Supported syntaxes:**
       - `flowchart` / `graph` (`LR`, `RL`, `TD`, `TB`, `BT`): nodes with all standard Mermaid shapes,
         subgraphs, and explicit edge IDs (`orders@-->`) for binding edges.
@@ -1197,7 +1255,7 @@ accept `project` and `range` (inheriting the board's `project` and `range` when 
       - `unit` *(optional)* — display unit label (e.g. `ms`, `%`, `req/s`).
       - `warn_above`, `critical_above`, `warn_below`, `critical_below` *(optional)* — finite
         severity thresholds (`critical_above >= warn_above`, `critical_below <= warn_below`).
-24. **`table`** — *Source: `queryMetrics` and Stage 2 `POST /v1/metrics/batch`*
+25. **`table`** — *Source: `queryMetrics` and Stage 2 `POST /v1/metrics/batch`*
     - **Required:** `columns` (at least one ordered metric or formula column).
     - **Accepted:** `title`, `span`, `project`, `range`, `step`, `where`, `limit` (post-sort row cap;
       defaults to `50` when omitted), `sort` (`column` matching a declared column `id` and optional
@@ -1215,10 +1273,10 @@ accept `project` and `range` (inheriting the board's `project` and `range` when 
       `unit`, `sparkline`, `colour_by`, `compare`, `compare_offset`, `compare_display`,
       `trend_polarity`, `target`, `threshold`, `of`, `treemap_labels`, `treemap_colour`,
       `state_map`, `x_query`, `y_query`, `x_label`, `y_label`, `x_unit`, `y_unit`, `max_points`,
-      `freshness`, `status_sort`, `tile_values`, `mermaid`, `bindings`; empty `columns`, duplicate
-      or invalid column IDs, log-backed columns, `top > 0` on column queries, ungrouped or
-      mismatched `group_by` sets, invalid `sort.column` / `sort.direction`, or `columns`/`sort` on
-      non-`table` widgets.
+      `time_zone`, `week_start`, `colour_scale`, `freshness`, `status_sort`, `tile_values`,
+      `mermaid`, `bindings`; empty `columns`, duplicate or invalid column IDs, log-backed columns,
+      `top > 0` on column queries, ungrouped or mismatched `group_by` sets, invalid `sort.column` /
+      `sort.direction`, or `columns`/`sort` on non-`table` widgets.
 
     ```yaml
     queries:
@@ -1273,7 +1331,7 @@ accept `project` and `range` (inheriting the board's `project` and `range` when 
                       warn_above: 250
                       critical_above: 500
     ```
-25. **`note`** — *Source: none (static Markdown)*
+26. **`note`** — *Source: none (static Markdown)*
     - **Required:** `markdown` (non-whitespace).
     - **Accepted:** `title`, `span`.
     - **Rejected:** `query`, `formula`, `metric`, `source`.
