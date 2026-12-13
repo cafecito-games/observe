@@ -6,6 +6,70 @@ import ObserveKit
 import ObserveUI
 import SwiftUI
 
+/// Formats human-readable binding target labels for the iPad diagram inspector picker while
+/// preserving canonical target IDs as the persisted `binding.target` value.
+public enum DashboardDiagramTargetFormatter: Sendable {
+    public struct TargetOption: Sendable, Equatable, Identifiable {
+        public let id: String
+        public let pickerLabel: String
+
+        public init(id: String, pickerLabel: String) {
+            self.id = id
+            self.pickerLabel = pickerLabel
+        }
+    }
+
+    /// Resolves ordered target picker options for `rawSource` if the Mermaid source parses cleanly
+    /// and its syntax is enabled.
+    public static func options(for rawSource: String?) -> [TargetOption] {
+        guard let source = rawSource,
+            !source.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+            let parsed = try? DashboardMermaidParser.parse(source),
+            DashboardDiagramSyntaxSupport.isEnabled(parsed.syntax)
+        else {
+            return []
+        }
+        return parsed.targets.bindable.map { target in
+            TargetOption(id: target.id, pickerLabel: pickerLabel(for: target, in: parsed))
+        }
+    }
+
+    /// Builds a descriptive picker label for `target` inside `document`.
+    public static func pickerLabel(
+        for target: DashboardMermaidTarget,
+        in document: DashboardMermaidDocument
+    ) -> String {
+        if let sequence = document.sequence {
+            switch target.kind {
+            case .participant:
+                if let participant = sequence.participants.first(where: { $0.id == target.id }) {
+                    let alias = participant.label.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !alias.isEmpty && alias != participant.id {
+                        return "\(target.id) — Participant (\(alias))"
+                    }
+                }
+                return "\(target.id) — Participant"
+            case .message:
+                if let message = DashboardDiagramOverlayModel.findSequenceMessage(
+                    observeID: target.id,
+                    in: sequence.statements
+                ) {
+                    let text = message.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let summary =
+                        text.isEmpty
+                        ? "\(message.from) → \(message.to)"
+                        : "\(message.from) → \(message.to): \(text)"
+                    return "\(target.id) — Message (\(summary))"
+                }
+                return "\(target.id) — Message"
+            default:
+                break
+            }
+        }
+        return "\(target.id) (\(target.kind.rawValue))"
+    }
+}
+
 extension DashboardWidgetInspectorView {
     @ViewBuilder
     internal func diagramSection(
@@ -25,6 +89,7 @@ extension DashboardWidgetInspectorView {
             )
         }
     }
+
     @ViewBuilder
     private func mermaidSourceEditor(
         widget: DashboardWidgetDraft,
@@ -32,8 +97,8 @@ extension DashboardWidgetInspectorView {
     ) -> some View {
         DashboardInspectorFieldRow(
             label: "Mermaid Source",
-            hint: "Use flowchart LR/TD, architecture-beta, or stateDiagram-v2 syntax. "
-                + "Bind nodes, services, groups, states, or unique edges and transitions.",
+            hint: "Use flowchart, architecture-beta, sequenceDiagram, or stateDiagram-v2. "
+                + "Annotate sequence messages with %% observe-id: id.",
             isHighlighted: isFocused(.mermaid),
             diagnostics: diagnostics(for: .mermaid, in: allDiagnostics)
         ) {
@@ -107,8 +172,8 @@ extension DashboardWidgetInspectorView {
     ) -> some View {
         DashboardInspectorFieldRow(
             label: "Live Bindings",
-            hint: "Attach declared queries or formulas to diagram nodes, states, services, groups, "
-                + "or unique edges and transitions.",
+            hint: "Attach declared queries or formulas to nodes, participants, states, services, groups, "
+                + "or unique edges, messages, and transitions.",
             isHighlighted: isFocused(.bindings),
             diagnostics: diagnostics(for: .bindings, in: allDiagnostics)
         ) {

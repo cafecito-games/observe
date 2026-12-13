@@ -5,7 +5,7 @@ import ObserveKit
 import ObserveUI
 import SwiftUI
 
-/// Syntax-specific renderer protocol enabling future Mermaid diagram syntaxes (architecture,
+/// Syntax-specific renderer protocol enabling Mermaid diagram syntaxes (flowchart, architecture,
 /// sequence, state) to plug into the shared `type: diagram` widget without changing the schema,
 /// query planner, overlay model, or card shell.
 @MainActor
@@ -20,6 +20,32 @@ public protocol DashboardDiagramSyntaxRenderer {
         isInteractive: Bool,
         onSelectTarget: (@MainActor (DashboardDiagramTargetOverlay) -> Void)?
     ) -> AnyView
+
+    /// Builds the responsive SwiftUI diagram canvas adapted for `widthMode` (`.compact` vs `.regular`).
+    func makeDiagramBody(
+        document: DashboardMermaidDocument,
+        overlay: DashboardDiagramOverlayModel,
+        widthMode: DashboardLayoutWidthMode,
+        isInteractive: Bool,
+        onSelectTarget: (@MainActor (DashboardDiagramTargetOverlay) -> Void)?
+    ) -> AnyView
+}
+
+extension DashboardDiagramSyntaxRenderer {
+    public func makeDiagramBody(
+        document: DashboardMermaidDocument,
+        overlay: DashboardDiagramOverlayModel,
+        widthMode: DashboardLayoutWidthMode,
+        isInteractive: Bool,
+        onSelectTarget: (@MainActor (DashboardDiagramTargetOverlay) -> Void)?
+    ) -> AnyView {
+        makeDiagramBody(
+            document: document,
+            overlay: overlay,
+            isInteractive: isInteractive,
+            onSelectTarget: onSelectTarget
+        )
+    }
 }
 
 /// Dispatcher mapping parsed ``DashboardMermaidSyntax`` families to concrete local SwiftUI renderers.
@@ -52,6 +78,7 @@ public struct DashboardDiagramSyntaxRendererRegistry {
         renderers: [
             FlowchartDiagramSyntaxRenderer(),
             ArchitectureDiagramSyntaxRenderer(),
+            SequenceDiagramSyntaxRenderer(),
             StateDiagramSyntaxRenderer(),
         ]
     )
@@ -117,6 +144,57 @@ public struct ArchitectureDiagramSyntaxRenderer: DashboardDiagramSyntaxRenderer 
         return AnyView(
             DashboardDiagramViewportView(contentSize: layout.canvasSize, isInteractive: isInteractive) {
                 ArchitectureDiagramCanvasView(
+                    layout: layout,
+                    overlay: overlay,
+                    isInteractive: isInteractive,
+                    onSelectTarget: onSelectTarget
+                )
+            }
+        )
+    }
+}
+
+/// Concrete Mermaid `sequenceDiagram` syntax renderer combining ``SequenceDiagramLayoutEngine``,
+/// ``SequenceDiagramCanvasView``, and ``DashboardDiagramViewportView``.
+@MainActor
+public struct SequenceDiagramSyntaxRenderer: DashboardDiagramSyntaxRenderer {
+    public var supportedSyntax: DashboardMermaidSyntax { .sequence }
+
+    public init() {}
+
+    public func makeDiagramBody(
+        document: DashboardMermaidDocument,
+        overlay: DashboardDiagramOverlayModel,
+        isInteractive: Bool,
+        onSelectTarget: (@MainActor (DashboardDiagramTargetOverlay) -> Void)?
+    ) -> AnyView {
+        makeDiagramBody(
+            document: document,
+            overlay: overlay,
+            widthMode: .regular,
+            isInteractive: isInteractive,
+            onSelectTarget: onSelectTarget
+        )
+    }
+
+    public func makeDiagramBody(
+        document: DashboardMermaidDocument,
+        overlay: DashboardDiagramOverlayModel,
+        widthMode: DashboardLayoutWidthMode,
+        isInteractive: Bool,
+        onSelectTarget: (@MainActor (DashboardDiagramTargetOverlay) -> Void)?
+    ) -> AnyView {
+        guard let sequence = document.sequence else {
+            return AnyView(
+                Text("Sequence diagram model is unavailable.")
+                    .font(ObserveTypography.bodySecondary)
+                    .foregroundStyle(ObserveColors.textSecondary)
+            )
+        }
+        let layout = SequenceDiagramLayoutEngine.layout(model: sequence, widthMode: widthMode)
+        return AnyView(
+            DashboardDiagramViewportView(contentSize: layout.canvasSize, isInteractive: isInteractive) {
+                SequenceDiagramCanvasView(
                     layout: layout,
                     overlay: overlay,
                     isInteractive: isInteractive,

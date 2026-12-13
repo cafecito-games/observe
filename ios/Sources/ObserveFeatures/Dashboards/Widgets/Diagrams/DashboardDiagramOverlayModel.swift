@@ -90,14 +90,7 @@ public struct DashboardDiagramOverlayModel: Sendable, Equatable {
             return .empty
         }
 
-        var orderedTargets: [String] = []
-        var grouped: [String: [DashboardDiagramBindingReading]] = [:]
-        for reading in readings {
-            if grouped[reading.target] == nil {
-                orderedTargets.append(reading.target)
-            }
-            grouped[reading.target, default: []].append(reading)
-        }
+        let (orderedTargets, grouped) = groupReadingsByTarget(readings, in: document)
 
         var overlays: [DashboardDiagramTargetOverlay] = []
         overlays.reserveCapacity(orderedTargets.count)
@@ -141,6 +134,22 @@ public struct DashboardDiagramOverlayModel: Sendable, Equatable {
             hasStaleData: overallHasStale,
             summaryAccessibilityText: summary
         )
+    }
+
+    private static func groupReadingsByTarget(
+        _ readings: [DashboardDiagramBindingReading],
+        in document: DashboardMermaidDocument
+    ) -> ([String], [String: [DashboardDiagramBindingReading]]) {
+        var declaredTargets: [String] = []
+        var grouped: [String: [DashboardDiagramBindingReading]] = [:]
+        for reading in readings {
+            if grouped[reading.target] == nil {
+                declaredTargets.append(reading.target)
+            }
+            grouped[reading.target, default: []].append(reading)
+        }
+        let ordered = resolveSequenceTargetOrder(declaredTargets: declaredTargets, in: document)
+        return (ordered, grouped)
     }
 
     private static func makeTargetOverlay(

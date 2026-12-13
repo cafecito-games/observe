@@ -1,0 +1,17 @@
+version: 1
+dashboard: static-sequence-diagram
+title: Checkout request sequence
+sections:
+  - id: overview
+    title: Overview
+    rows:
+      - height: medium
+        widgets:
+          - type: diagram
+            title: Checkout request sequence
+            mermaid: |
+              sequenceDiagram
+                participant API as Checkout
+                participant DB as Orders
+                API->>DB: Fetch order
+                DB-->>API: Result

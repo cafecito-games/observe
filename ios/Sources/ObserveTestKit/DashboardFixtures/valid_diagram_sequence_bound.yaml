@@ -1,0 +1,51 @@
+version: 1
+dashboard: checkout-sequence-diagram
+title: Checkout request sequence
+project: checkout-api
+range: 1h
+
+variables:
+  - name: env
+    values: [prod, staging]
+    default: prod
+
+queries:
+  checkout_error_rate:
+    metric: checkout.error_rate
+    agg: avg
+    where: {env: $env}
+  orders_lookup_p95:
+    metric: orders.lookup.latency
+    agg: p95
+    where: {env: $env}
+
+sections:
+  - id: request-flow
+    title: Request flow
+    rows:
+      - height: tall
+        widgets:
+          - type: diagram
+            title: Checkout request sequence
+            mermaid: |
+              sequenceDiagram
+                participant API as Checkout
+                database DB as Orders
+                %% observe-id: lookup
+                API->>+DB: Fetch order
+                alt order found
+                  DB-->>-API: Result
+                else not found
+                  Note over API,DB: Fallback to empty cart
+                end
+            bindings:
+              - target: API
+                query: checkout_error_rate
+                unit: "%"
+                warn_above: 1
+                critical_above: 5
+              - target: lookup
+                query: orders_lookup_p95
+                unit: ms
+                warn_above: 200
+                critical_above: 500

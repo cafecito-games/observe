@@ -163,7 +163,7 @@ struct DashboardDiagramPlannerTests {
     func failsClosedOnInvalidDiagrams() throws {
         let invalidWidgets: [(String, DashboardWidget)] = [
             ("unsafe directive", makeDiagram(mermaid: "%%{init: {'theme': 'dark'}}%%\nflowchart LR\n  a --> b\n")),
-            ("unsupported sequence syntax", makeDiagram(mermaid: "sequenceDiagram\n  A->>B: ping\n")),
+            ("unsupported gantt syntax", makeDiagram(mermaid: "gantt\n  title Schedule\n")),
             (
                 "dangling target",
                 makeDiagram(

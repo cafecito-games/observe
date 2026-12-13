@@ -565,7 +565,7 @@ than ignored.
 | `log_stream` | `queryLogs` (SSE live tail) | *(none beyond `type`)* | Live tail; **at most 2 per dashboard** |
 | `transactions` | `queryTransactions` | *(none beyond `type`)* | Slowest transactions with p99, throughput, error rate |
 | `service_graph` | `queryServiceGraph` | `project` (may be inherited) | Directed calls from retained trace spans |
-| `diagram` | none (static) or `queryMetrics`/`queryLogs`/`POST /v1/metrics/batch` per binding | `mermaid` | Local Mermaid flowchart or `architecture-beta` diagram with optional live metric/formula `bindings` |
+| `diagram` | none (static) or `queryMetrics`/`queryLogs`/`POST /v1/metrics/batch` per binding | `mermaid` | Local Mermaid `flowchart`, `architecture-beta`, `sequenceDiagram`, or `stateDiagram-v2` with optional live metric/formula `bindings` |
 | `note` | none (static) | `markdown` | Static Markdown runbook/explanation tile |
 
 ### Per-widget reference
@@ -972,19 +972,26 @@ accept `project` and `range` (inheriting the board's `project` and `range` when 
       `pie_style`, `show_total`, `pie_labels`, `state_map`, `heatmap_mode`, `freshness`,
       `status_sort`, `tile_values`, `markdown`, `ruleset`, `states`, `levels`, `q`, `status`,
       `level`, `order_by`, `service`, `op`, `name`, `min_ms`, `release`, `env`, `limit`.
-    - **Supported syntax:**
-      - `flowchart` / `graph` (`LR`, `RL`, `TD`, `TB`, `BT`), nodes with all standard Mermaid shapes,
+    - **Supported syntaxes:**
+      - `flowchart` / `graph` (`LR`, `RL`, `TD`, `TB`, `BT`): nodes with all standard Mermaid shapes,
         subgraphs, and explicit edge IDs (`orders@-->`) for binding edges.
-      - `architecture-beta` / `architecture`, including `group` containers (with nested
-        `in <parent>`), `service` nodes, structural `junction`s, `L`/`R`/`T`/`B` directional port
-        edges with optional `<`/`>` arrowheads, `{group}` border attachments, `align row|column`,
-        `title`, and `accTitle`/`accDescr`.
-      - `stateDiagram-v2` / `stateDiagram`, including plain and composite states, concurrency
-        regions, `[*]` start/end markers, `fork`/`join`/`choice` pseudostates, labeled and
-        unlabeled `-->` transitions, `direction`, and notes.
-      - Other syntaxes (`sequenceDiagram`) are rejected until their dedicated renderers ship.
+      - `architecture-beta` / `architecture`: `group` containers (with nested `in <parent>`),
+        `service` nodes, structural `junction`s, `L`/`R`/`T`/`B` directional port edges with
+        optional `<`/`>` arrowheads, `{group}` border attachments, `align row|column`, `title`, and
+        `accTitle`/`accDescr`.
+      - `sequenceDiagram`: all 8 participant kinds (`participant`, `actor`, `boundary`, `control`,
+        `entity`, `database`, `collections`, `queue`) with `as` aliases, `create` / `destroy`,
+        `box ... end`, all 26 official arrow operators, self-messages, `activate` / `deactivate` and
+        inline `+` / `-` modifiers, combined fragments (`loop`, `alt` / `else`, `opt`, `par` /
+        `par_over` / `and`, `critical` / `option`, `break`), `rect` highlight regions, `Note left of`
+        / `right of` / `over`, `autonumber`, and `title` / `accTitle` / `accDescr`.
+      - `stateDiagram-v2` / `stateDiagram`: plain and composite states, concurrency regions, `[*]`
+        start/end markers, `fork`/`join`/`choice` pseudostates, labeled and unlabeled `-->`
+        transitions, `direction`, and notes.
+      - Any Mermaid syntax outside these four families is rejected fail-closed.
     - **Security & bounds:** Diagrams are treated as untrusted input and rendered locally with zero
-      network requests and no `WKWebView`. HTML tags, scripts, `click` interactions/callbacks,
+      network requests and no `WKWebView`. HTML tags, scripts, flowchart/state `click`
+      interactions/callbacks, sequence actor menus (`link`, `links`, `properties`, `details`),
       external URLs (including external icon URLs or path traversal), `%%{...}%%` directives, and
       YAML frontmatter are rejected fail-closed. Metric values are rendered as overlays and are
       never injected into Mermaid source.
@@ -995,6 +1002,12 @@ accept `project` and `range` (inheriting the board's `project` and `range` when 
           or unique ordered directional connection selector (`<lhsID>:<lhsSide>--<rhsSide>:<rhsID>`,
           e.g. `api:R--L:db`). Structural `junction` IDs and duplicate parallel connection
           selectors cannot be bound.
+        - Sequence diagram: participant/actor ID (`API`, never its display alias `Checkout`) or
+          explicit message `%% observe-id: <id>` annotation (`lookup`, matching
+          `^[A-Za-z_][A-Za-z0-9_.-]*$`) immediately preceding a message. Every `observe-id` must be
+          unique across the diagram and cannot collide with participant IDs; dangling, consecutive,
+          or misplaced annotations fail closed. Unannotated messages, boxes, notes, fragments,
+          `rect` blocks, activations, and participant aliases cannot be bound.
         - State diagram: plain or composite state ID (`Matchmaking`), or unique transition selector
           (`<from>-><to>:<trimmedLabel>` when labeled, `<from>-><to>` when unlabeled). Structural
           elements (`[*]`, `fork`/`join`/`choice`, regions, notes) and duplicate parallel
@@ -1379,6 +1392,90 @@ sections:
                 warn_above: 1
                 critical_above: 5
 ```
+
+#### Sequence diagrams (`sequenceDiagram`)
+
+Use `sequenceDiagram` to inspect request hops and call latencies across services. Omit `bindings`
+for a static sequence diagram that renders locally with zero telemetry requests:
+
+<!-- sequence-static-yaml:start -->
+```yaml
+version: 1
+dashboard: static-sequence-diagram
+title: Checkout request sequence
+sections:
+  - id: overview
+    title: Overview
+    rows:
+      - height: medium
+        widgets:
+          - type: diagram
+            title: Checkout request sequence
+            mermaid: |
+              sequenceDiagram
+                participant API as Checkout
+                participant DB as Orders
+                API->>DB: Fetch order
+                DB-->>API: Result
+```
+<!-- sequence-static-yaml:end -->
+
+To attach live telemetry to a participant or specific call, target participant IDs (`API`, never
+display aliases) directly and annotate bindable calls immediately above the message line with
+`%% observe-id: <id>` (matching `^[A-Za-z_][A-Za-z0-9_.-]*$`):
+
+<!-- sequence-bound-yaml:start -->
+```yaml
+version: 1
+dashboard: checkout-sequence-diagram
+title: Checkout request sequence
+project: checkout-api
+range: 1h
+variables:
+  - name: env
+    values: [prod, staging]
+    default: prod
+queries:
+  checkout_error_rate:
+    metric: checkout.error_rate
+    agg: avg
+    where: {env: $env}
+  orders_lookup_p95:
+    metric: orders.lookup.latency
+    agg: p95
+    where: {env: $env}
+sections:
+  - id: request-flow
+    title: Request flow
+    rows:
+      - height: tall
+        widgets:
+          - type: diagram
+            title: Checkout request sequence
+            mermaid: |
+              sequenceDiagram
+                participant API as Checkout
+                database DB as Orders
+                %% observe-id: lookup
+                API->>+DB: Fetch order
+                alt order found
+                  DB-->>-API: Result
+                else not found
+                  Note over API,DB: Fallback to empty cart
+                end
+            bindings:
+              - target: API
+                query: checkout_error_rate
+                unit: "%"
+                warn_above: 1
+                critical_above: 5
+              - target: lookup
+                query: orders_lookup_p95
+                unit: ms
+                warn_above: 200
+                critical_above: 500
+```
+<!-- sequence-bound-yaml:end -->
 
 #### State diagrams (`stateDiagram-v2` / `stateDiagram`)
 

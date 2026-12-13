@@ -161,3 +161,55 @@ func TestDiagramArchitecturePublicationPreservesPriorRevisionOnFailure(t *testin
 	require.NoError(t, err)
 	assert.Equal(t, int64(1), stored.Revision)
 }
+
+func TestSequenceDiagramPublicationPreservesPriorRevisionOnFailure(t *testing.T) {
+	if os.Getenv("GOWORK") == "off" {
+		t.Skip("requires workspace dashboard SDK")
+	}
+
+	store := NewStore(newTestMetaDB(t))
+	goldenPath := filepath.Join("..", "..", "..", "sdk", "go", "dashboard", "testdata", "valid_diagram_sequence_bound.golden.json")
+	validDoc, err := os.ReadFile(goldenPath)
+	require.NoError(t, err)
+
+	dryResult, err := store.PutRaw(t.Context(), "checkout-sequence-diagram", validDoc, PutOptions{
+		DryRun:    true,
+		UpdatedBy: "admin",
+	})
+	require.NoError(t, err)
+	assert.Equal(t, int64(1), dryResult.Revision)
+
+	storedResult, err := store.PutRaw(t.Context(), "checkout-sequence-diagram", validDoc, PutOptions{
+		UpdatedBy: "admin",
+	})
+	require.NoError(t, err)
+	assert.Equal(t, int64(1), storedResult.Revision)
+
+	const invalidObserveIDDoc = `{
+		"version": 1,
+		"dashboard": "checkout-sequence-diagram",
+		"title": "Checkout request sequence",
+		"queries": {"orders_lookup_p95": {"metric": "orders.lookup.latency"}},
+		"sections": [{
+			"id": "request-flow",
+			"title": "Request flow",
+			"rows": [{
+				"height": "tall",
+				"widgets": [{
+					"type": "diagram",
+					"mermaid": "sequenceDiagram\n  participant API as Checkout\n  %% observe-id: misplaced\n  Note over API: Bad\n",
+					"bindings": [{"target": "misplaced", "query": "orders_lookup_p95"}]
+				}]
+			}]
+		}]
+	}`
+	_, err = store.PutRaw(t.Context(), "checkout-sequence-diagram", []byte(invalidObserveIDDoc), PutOptions{
+		ExpectedRevision: int64Ptr(1),
+		UpdatedBy:        "admin",
+	})
+	require.Error(t, err)
+
+	stored, err := store.Get(t.Context(), "checkout-sequence-diagram")
+	require.NoError(t, err)
+	assert.Equal(t, int64(1), stored.Revision)
+}

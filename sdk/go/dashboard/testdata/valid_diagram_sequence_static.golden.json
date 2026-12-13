@@ -1,0 +1,23 @@
+{
+  "version": 1,
+  "dashboard": "static-sequence-diagram",
+  "title": "Checkout request sequence",
+  "sections": [
+    {
+      "id": "overview",
+      "title": "Overview",
+      "rows": [
+        {
+          "height": "medium",
+          "widgets": [
+            {
+              "type": "diagram",
+              "title": "Checkout request sequence",
+              "mermaid": "sequenceDiagram\n  participant API as Checkout\n  participant DB as Orders\n  API->>DB: Fetch order\n  DB-->>API: Result\n"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

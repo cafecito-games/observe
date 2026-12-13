@@ -89,8 +89,39 @@ public struct DashboardDiagramInspectorTargets: Sendable, Equatable {
         if let flowchart = document.flowchart {
             return flowchartDisplayLabel(for: target, in: flowchart)
         }
+        if let sequence = document.sequence {
+            return sequenceDisplayLabel(for: target, in: sequence)
+        }
         if let state = document.state {
             return stateDisplayLabel(for: target, in: state)
+        }
+        return target.id
+    }
+
+    private static func sequenceDisplayLabel(
+        for target: DashboardMermaidTarget,
+        in model: DashboardMermaidSequenceModel
+    ) -> String {
+        switch target.kind {
+        case .participant:
+            if let participant = model.participants.first(where: { $0.id == target.id }) {
+                let alias = participant.label.trimmingCharacters(in: .whitespacesAndNewlines)
+                return alias.isEmpty || alias == participant.id ? participant.id : "\(alias) (\(participant.id))"
+            }
+        case .message:
+            if let message = DashboardDiagramOverlayModel.findSequenceMessage(
+                observeID: target.id,
+                in: model.statements
+            ) {
+                let text = message.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                let summary =
+                    text.isEmpty
+                    ? "\(message.from) → \(message.to)"
+                    : "\(message.from) → \(message.to): \(text)"
+                return "\(summary) (\(target.id))"
+            }
+        default:
+            break
         }
         return target.id
     }
@@ -183,6 +214,7 @@ public struct DashboardDiagramInspectorTargets: Sendable, Equatable {
 public enum DashboardDiagramStarterTemplate: String, CaseIterable, Sendable, Identifiable {
     case flowchart
     case architecture
+    case sequence
     case state
 
     public var id: String { rawValue }
@@ -191,6 +223,7 @@ public enum DashboardDiagramStarterTemplate: String, CaseIterable, Sendable, Ide
         switch self {
         case .flowchart: return "Flowchart Starter"
         case .architecture: return "Architecture Starter"
+        case .sequence: return "Sequence Diagram Starter"
         case .state: return "State Diagram Starter"
         }
     }
@@ -206,6 +239,16 @@ public enum DashboardDiagramStarterTemplate: String, CaseIterable, Sendable, Ide
                   service api(server)[API] in prod
                   service db(database)[Orders] in prod
                   api:R -- L:db
+
+                """
+        case .sequence:
+            return """
+                sequenceDiagram
+                  participant API as Checkout
+                  participant DB as Orders
+                  %% observe-id: lookup
+                  API->>DB: Fetch order
+                  DB-->>API: Result
 
                 """
         case .state:

@@ -166,4 +166,37 @@ struct DashboardDiagramDecoderTests {
             #expect(redecodedWidget.mermaid == widget.mermaid)
         }
     }
+
+    @Test("Losslessly decodes and re-encodes static and bound sequence diagram golden fixtures")
+    func decodesAndReencodesSequenceGoldenFixtures() throws {
+        for baseName in ["valid_diagram_sequence_static.golden", "valid_diagram_sequence_bound.golden"] {
+            let rawData = try ObserveContractFixtures.rawDashboardData(named: baseName)
+            let document = try DashboardDecoder.decodeDocument(from: rawData)
+            let widget = try #require(document.sections.first?.rows.first?.widgets.first)
+            #expect(widget.kind == .known(.diagram))
+            #expect(widget.mermaid?.contains("sequenceDiagram\n") == true)
+
+            if baseName == "valid_diagram_sequence_static.golden" {
+                #expect(widget.bindings.isEmpty)
+            } else {
+                #expect(widget.mermaid?.contains("%% observe-id: lookup") == true)
+                #expect(widget.bindings.count == 2)
+                #expect(widget.bindings[0].target == "API")
+                #expect(widget.bindings[0].query == "checkout_error_rate")
+                #expect(widget.bindings[0].unit == "%")
+                #expect(widget.bindings[0].warnAbove == 1)
+                #expect(widget.bindings[0].criticalAbove == 5)
+                #expect(widget.bindings[1].target == "lookup")
+                #expect(widget.bindings[1].query == "orders_lookup_p95")
+                #expect(widget.bindings[1].unit == "ms")
+                #expect(widget.bindings[1].warnAbove == 200)
+                #expect(widget.bindings[1].criticalAbove == 500)
+            }
+
+            let redecoded = try DashboardDecoder.decodeDocument(from: document.rawJSON)
+            #expect(redecoded == document)
+            let redecodedWidget = try #require(redecoded.sections.first?.rows.first?.widgets.first)
+            #expect(redecodedWidget.mermaid == widget.mermaid)
+        }
+    }
 }

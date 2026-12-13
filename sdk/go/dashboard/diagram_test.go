@@ -259,16 +259,21 @@ func TestDiagramWidgetInvalidCases(t *testing.T) {
 		assertValidationHasField(t, board.Validate(), "mermaid", "duplicate")
 	})
 
-	t.Run("unsupported mermaid syntaxes rejected until enabled", func(t *testing.T) {
+	t.Run("unsupported mermaid syntaxes rejected fail-closed", func(t *testing.T) {
 		syntaxes := []struct {
 			name   string
 			source string
 			want   string
 		}{
 			{
-				name:   "sequence",
-				source: "sequenceDiagram\n  participant A\n  A->>B: ping\n",
-				want:   "sequence",
+				name:   "gantt",
+				source: "gantt\n  title Schedule\n",
+				want:   "unsupported",
+			},
+			{
+				name:   "erDiagram",
+				source: "erDiagram\n  ORDER ||--o{ LINE-ITEM : contains\n",
+				want:   "unsupported",
 			},
 		}
 		for _, testCase := range syntaxes {
