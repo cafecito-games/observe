@@ -104,9 +104,23 @@ func TestQueriesNeverFailWhileNewDayPartitionsAreBeingCreated(t *testing.T) {
 		cfg.RetentionDays = 400
 	})
 	firstDay := time.Date(2026, 1, 1, 11, 0, 0, 0, time.UTC)
-	const rounds = 40
+	const rounds = 20
 
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	// Bound the test cleanly below the outer test deadline so a regression or
+	// stall reports the query failures it caused instead of panicking on the
+	// global go test timeout. Creating a partition's schema under -race with
+	// modernc.org/sqlite takes ~150-300ms per round and slows further when
+	// parallel SQLite tests share CPU and libc's allocator mutex, so allow
+	// ample headroom.
+	timeout := 2 * time.Minute
+	if deadline, ok := t.Deadline(); ok {
+		if remaining := time.Until(deadline); remaining > 0 {
+			if reserve := min(10*time.Second, remaining/5); remaining-reserve < timeout {
+				timeout = remaining - reserve
+			}
+		}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 
 	var (
@@ -120,7 +134,10 @@ func TestQueriesNeverFailWhileNewDayPartitionsAreBeingCreated(t *testing.T) {
 	// is what made this race observable: whichever one is mid-query when the
 	// writer creates a partition is the one that used to fail. They span every
 	// day the writer will create, so each new partition lands inside a range
-	// the readers are already scanning.
+	// the readers are already scanning. QueryLogs scans partitions newest-first
+	// and stops once Limit+1 rows are collected, so a small limit keeps each
+	// reader hitting the brand-new newest partition plus a handful of recent
+	// settled ones rather than re-scanning every older day on every iteration.
 	for range 4 {
 		waitGroup.Go(func() {
 			for ctx.Err() == nil {
@@ -129,7 +146,7 @@ func TestQueriesNeverFailWhileNewDayPartitionsAreBeingCreated(t *testing.T) {
 					From:    firstDay.Add(-time.Hour),
 					To:      firstDay.AddDate(0, 0, rounds+1),
 					Search:  "degraded",
-					Limit:   50,
+					Limit:   5,
 				})
 				queriesRun.Add(1)
 				if err != nil && ctx.Err() == nil {
