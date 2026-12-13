@@ -42,11 +42,11 @@ extension ObserveContractFixtures {
     }
 
     /// Loads raw JSON bytes for a committed dashboard fixture under `DashboardFixtures/`.
-    public static func rawDashboardData(named name: String) throws -> Data {
+    public static func rawDashboardData(named name: String, extension ext: String = "json") throws -> Data {
         guard
             let url = Bundle.module.url(
                 forResource: name,
-                withExtension: "json",
+                withExtension: ext,
                 subdirectory: "DashboardFixtures"
             )
         else {

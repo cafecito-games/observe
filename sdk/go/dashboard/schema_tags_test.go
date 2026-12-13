@@ -29,6 +29,7 @@ func TestDocumentFieldNamesAgreeAcrossYAMLAndJSON(t *testing.T) {
 		reflect.TypeFor[GlanceConfig](),
 		reflect.TypeFor[ColourThresholds](),
 		reflect.TypeFor[ThresholdRule](),
+		reflect.TypeFor[DiagramBinding](),
 	}
 
 	for _, documentType := range documentTypes {

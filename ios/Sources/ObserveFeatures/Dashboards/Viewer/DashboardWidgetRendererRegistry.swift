@@ -250,6 +250,7 @@ public struct DashboardWidgetRendererRegistry {
             .metricWidgets(),
             .operationalWidgets(),
             .telemetryWidgets(),
+            .diagramWidgets(),
         ])
     }
 

@@ -91,6 +91,8 @@ public struct DashboardWidgetDraft: Sendable, Hashable, Identifiable {
     public internal(set) var limit: Int?
 
     public internal(set) var markdown: String?
+    public internal(set) var mermaid: String?
+    public internal(set) var bindings: [DashboardDiagramBindingDraft]
     public internal(set) var rawObject: [String: JSONValue]
 
     public init(
@@ -143,6 +145,8 @@ public struct DashboardWidgetDraft: Sendable, Hashable, Identifiable {
         environment: String? = nil,
         limit: Int? = nil,
         markdown: String? = nil,
+        mermaid: String? = nil,
+        bindings: [DashboardDiagramBindingDraft] = [],
         rawObject: [String: JSONValue]
     ) {
         self.id = id
@@ -170,31 +174,16 @@ public struct DashboardWidgetDraft: Sendable, Hashable, Identifiable {
         self.sparkline = sparkline
         self.colourBy = colourBy
         self.threshold = threshold
-        self.of = of
-        self.style = style
-        self.pieStyle = pieStyle
-        self.showTotal = showTotal
-        self.pieLabels = pieLabels
-        self.orientation = orientation
-        self.barMode = barMode
-        self.categoryBy = categoryBy
-        self.seriesBy = seriesBy
-        self.ruleset = ruleset
-        self.states = states
-        self.levels = levels
-        self.search = search
-        self.status = status
-        self.level = level
-        self.orderBy = orderBy
-        self.service = service
-        self.operation = operation
-        self.name = name
-        self.minimumDurationMilliseconds = minimumDurationMilliseconds
-        self.release = release
-        self.environment = environment
-        self.limit = limit
-        self.markdown = markdown
-        self.rawObject = rawObject
+        (self.of, self.style) = (of, style)
+        (self.pieStyle, self.showTotal, self.pieLabels) = (pieStyle, showTotal, pieLabels)
+        (self.orientation, self.barMode, self.categoryBy, self.seriesBy) = (orientation, barMode, categoryBy, seriesBy)
+        (self.ruleset, self.states, self.levels, self.search) = (ruleset, states, levels, search)
+        (self.status, self.level, self.orderBy) = (status, level, orderBy)
+        (self.service, self.operation, self.name) = (service, operation, name)
+        (self.minimumDurationMilliseconds, self.release, self.environment, self.limit) = (
+            minimumDurationMilliseconds, release, environment, limit
+        )
+        (self.markdown, self.mermaid, self.bindings, self.rawObject) = (markdown, mermaid, bindings, rawObject)
     }
 }
 
@@ -238,7 +227,6 @@ extension DashboardWidgetDraft {
     public var effectiveHistogramMode: DashboardHistogramMode {
         histogramMode ?? .bars
     }
-
     public var unknownFields: [String: JSONValue] {
         switch kind {
         case .known:
@@ -259,25 +247,35 @@ extension DashboardWidgetDraft {
         type: DashboardWidgetType,
         title: String? = nil,
         span: Int? = nil,
-        markdown: String? = nil
+        markdown: String? = nil,
+        mermaid: String? = nil,
+        bindings: [DashboardDiagramBindingDraft] = []
     ) -> DashboardWidgetDraft {
         var object: [String: JSONValue] = ["type": .string(type.rawValue)]
         let normalizedTitle = DashboardEditValidation.normalizeOptionalString(title)
         if let normalizedTitle { object["title"] = .string(normalizedTitle) }
         if let span { object["span"] = .integer(Int64(span)) }
         if let markdown, !markdown.isEmpty { object["markdown"] = .string(markdown) }
+        if let mermaid, !mermaid.isEmpty { object["mermaid"] = .string(mermaid) }
+        if !bindings.isEmpty {
+            object["bindings"] = .array(bindings.map { .object($0.synchronizedRawObject()) })
+        }
         return DashboardWidgetDraft(
             id: id,
             kind: .known(type),
             title: normalizedTitle,
             span: span,
             markdown: markdown,
+            mermaid: mermaid,
+            bindings: bindings,
             rawObject: object
         )
     }
 
     public func duplicateWithFreshIdentity(newID: UUID = UUID()) -> DashboardWidgetDraft {
-        copyWith(id: newID, kind: kind, rawObject: rawObject)
+        var copy = copyWith(id: newID, kind: kind, rawObject: rawObject)
+        copy.bindings = bindings.map { $0.duplicateWithFreshIdentity() }
+        return copy
     }
 
     internal func copyWith(
@@ -342,5 +340,7 @@ extension DashboardWidgetDraft {
         environment = source.environment
         limit = source.limit
         markdown = source.markdown
+        mermaid = source.mermaid
+        bindings = source.bindings
     }
 }

@@ -153,6 +153,11 @@ extension DashboardVariableResolver {
         document: DashboardDocument,
         record: (String, String?) -> Void
     ) {
+        if widget.kind == .known(.diagram) {
+            collectDiagramMetricReferences(widget: widget, document: document, record: record)
+            return
+        }
+
         if let queryName = normalizeOptionalRawString(widget.query) {
             recordNamedMetricQuery(
                 queryName: queryName,
@@ -164,8 +169,7 @@ extension DashboardVariableResolver {
         }
 
         if let formulaText = normalizeOptionalRawString(widget.formula) {
-            let leafQueryNames = extractReferencedFormulaQueries(expression: formulaText, document: document)
-            for queryName in leafQueryNames {
+            for queryName in extractReferencedFormulaQueries(expression: formulaText, document: document) {
                 recordNamedMetricQuery(
                     queryName: queryName,
                     widgetProject: widget.project,
@@ -182,6 +186,32 @@ extension DashboardVariableResolver {
                 normalizeOptionalRawString(widget.project)
                 ?? normalizeOptionalRawString(document.project)
             record(metricName, effectiveProject)
+        }
+    }
+
+    private static func collectDiagramMetricReferences(
+        widget: DashboardWidget,
+        document: DashboardDocument,
+        record: (String, String?) -> Void
+    ) {
+        for binding in widget.bindings {
+            if let queryName = normalizeOptionalRawString(binding.query) {
+                recordNamedMetricQuery(
+                    queryName: queryName,
+                    widgetProject: widget.project,
+                    document: document,
+                    record: record
+                )
+            } else if let formulaText = normalizeOptionalRawString(binding.formula) {
+                for queryName in extractReferencedFormulaQueries(expression: formulaText, document: document) {
+                    recordNamedMetricQuery(
+                        queryName: queryName,
+                        widgetProject: widget.project,
+                        document: document,
+                        record: record
+                    )
+                }
+            }
         }
     }
 

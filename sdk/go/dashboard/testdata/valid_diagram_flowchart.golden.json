@@ -1,0 +1,91 @@
+{
+  "version": 1,
+  "dashboard": "checkout-diagram",
+  "title": "Checkout topology",
+  "project": "checkout-api",
+  "range": "1h",
+  "variables": [
+    {
+      "name": "env",
+      "values": [
+        "prod",
+        "staging"
+      ],
+      "default": "prod"
+    }
+  ],
+  "queries": {
+    "checkout_errors": {
+      "metric": "checkout.errors",
+      "where": {
+        "env": "$env"
+      },
+      "agg": "sum"
+    },
+    "checkout_p99": {
+      "metric": "checkout.latency",
+      "where": {
+        "env": "$env"
+      },
+      "agg": "p99"
+    },
+    "checkout_total": {
+      "metric": "checkout.requests",
+      "where": {
+        "env": "$env"
+      },
+      "agg": "sum"
+    },
+    "orders_rate": {
+      "metric": "orders.requests",
+      "where": {
+        "env": "$env"
+      },
+      "agg": "rate"
+    }
+  },
+  "formulas": {
+    "error_rate": "checkout_errors / checkout_total * 100"
+  },
+  "sections": [
+    {
+      "id": "topology",
+      "title": "Checkout flow",
+      "rows": [
+        {
+          "height": "tall",
+          "widgets": [
+            {
+              "type": "diagram",
+              "title": "Checkout path",
+              "mermaid": "flowchart LR\n  api[Checkout API] orders@--> db[(Orders)]\n",
+              "bindings": [
+                {
+                  "target": "api",
+                  "label": "p99",
+                  "query": "checkout_p99",
+                  "unit": "ms",
+                  "warn_above": 300,
+                  "critical_above": 500
+                },
+                {
+                  "target": "api",
+                  "label": "err",
+                  "formula": "error_rate",
+                  "unit": "%",
+                  "warn_above": 1,
+                  "critical_above": 5
+                },
+                {
+                  "target": "orders",
+                  "query": "orders_rate",
+                  "unit": "req/s"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -8,30 +8,18 @@ import Testing
 @testable import ObserveFeatures
 
 @MainActor
-@Suite("Dashboard 17-Widget Descriptor Matrix")
+@Suite("Dashboard Widget Descriptor Matrix")
 struct DashboardWidgetDescriptorMatrixTests {
-    private struct MatrixExpectation {
-        let type: DashboardWidgetType
-        let requiresDataSource: Bool
-        let supportsFormula: Bool
-        let supportsInlineLogs: Bool
-        let supportsAggOrder: Bool
-        let expectedAggregationPolicy: DashboardWidgetAggregationPolicy
-        let expectedNamedQueryFilter: DashboardWidgetNamedQueryFilter
-        let mustAllowInDefaultMode: [DashboardWidgetField]
-        let mustForbidEverywhere: [DashboardWidgetField]
-    }
-
-    @Test("All 19 widget types have descriptors mirroring sdk/go/dashboard/validate_widget.go")
-    func allNineteenDescriptorsMatchGoValidationMatrix() {
-        #expect(DashboardWidgetDescriptorMatrix.allDescriptors.count == 19)
+    @Test("All widget types have descriptors mirroring sdk/go/dashboard/validate_widget.go")
+    func allDescriptorsMatchGoValidationMatrix() {
+        #expect(DashboardWidgetDescriptorMatrix.allDescriptors.count == DashboardWidgetType.allCases.count)
         #expect(
             Set(DashboardWidgetDescriptorMatrix.allDescriptors.map(\.widgetType))
                 == Set(DashboardWidgetType.allCases)
         )
 
         let expectations = Self.metricExpectations + Self.operationalExpectations
-        #expect(expectations.count == 19)
+        #expect(expectations.count == DashboardWidgetType.allCases.count)
         for expectation in expectations {
             verifyExpectation(expectation)
         }
@@ -252,149 +240,4 @@ struct DashboardWidgetDescriptorMatrixTests {
 }
 
 extension DashboardWidgetDescriptorMatrixTests {
-    private static let metricExpectations: [MatrixExpectation] = [
-        MatrixExpectation(
-            type: .stat, requiresDataSource: true, supportsFormula: true, supportsInlineLogs: true,
-            supportsAggOrder: true, expectedAggregationPolicy: .anyCanonical, expectedNamedQueryFilter: .any,
-            mustAllowInDefaultMode: [.title, .span, .project, .range, .query, .unit, .compare, .sparkline, .colourBy],
-            mustForbidEverywhere: [
-                .of, .style, .orientation, .barMode, .categoryBy, .seriesBy,
-                .aggregations, .threshold, .markdown, .ruleset, .states, .status,
-            ]
-        ),
-        MatrixExpectation(
-            type: .meter, requiresDataSource: true, supportsFormula: true, supportsInlineLogs: true,
-            supportsAggOrder: true, expectedAggregationPolicy: .anyCanonical, expectedNamedQueryFilter: .any,
-            mustAllowInDefaultMode: [.title, .span, .of, .style, .unit, .colourBy, .query],
-            mustForbidEverywhere: [.compare, .sparkline, .aggregations, .threshold, .markdown, .ruleset]
-        ),
-        MatrixExpectation(
-            type: .timeseries, requiresDataSource: true, supportsFormula: true, supportsInlineLogs: true,
-            supportsAggOrder: false, expectedAggregationPolicy: .anyCanonical, expectedNamedQueryFilter: .any,
-            mustAllowInDefaultMode: [.title, .span, .query, .unit, .threshold, .step],
-            mustForbidEverywhere: [
-                .of, .style, .aggregationOrder, .aggregations, .stackMode, .compare, .sparkline, .colourBy, .markdown,
-            ]
-        ),
-        MatrixExpectation(
-            type: .quantileBand, requiresDataSource: true, supportsFormula: false, supportsInlineLogs: false,
-            supportsAggOrder: false, expectedAggregationPolicy: .quantilesListOnly,
-            expectedNamedQueryFilter: .metricsOnly,
-            mustAllowInDefaultMode: [.title, .span, .query, .aggregations, .step, .unit, .threshold],
-            mustForbidEverywhere: [.formula, .aggregation, .aggregationOrder, .levels, .search, .of, .markdown]
-        ),
-        MatrixExpectation(
-            type: .stackedArea, requiresDataSource: true, supportsFormula: true, supportsInlineLogs: true,
-            supportsAggOrder: false, expectedAggregationPolicy: .additiveOnly, expectedNamedQueryFilter: .any,
-            mustAllowInDefaultMode: [.title, .span, .query, .aggregation, .unit, .stackMode, .threshold],
-            mustForbidEverywhere: [.of, .aggregationOrder, .aggregations, .compare, .sparkline, .markdown]
-        ),
-        MatrixExpectation(
-            type: .bar, requiresDataSource: true, supportsFormula: true, supportsInlineLogs: true,
-            supportsAggOrder: false, expectedAggregationPolicy: .anyCanonical, expectedNamedQueryFilter: .any,
-            mustAllowInDefaultMode: [
-                .title, .span, .query, .unit, .colourBy, .orientation, .barMode, .categoryBy, .seriesBy,
-            ],
-            mustForbidEverywhere: [
-                .of, .style, .aggregationOrder, .aggregations, .stackMode, .threshold,
-                .pieStyle, .showTotal, .pieLabels, .markdown,
-            ]
-        ),
-        MatrixExpectation(
-            type: .pie, requiresDataSource: true, supportsFormula: true, supportsInlineLogs: true,
-            supportsAggOrder: false, expectedAggregationPolicy: .additiveOnly, expectedNamedQueryFilter: .any,
-            mustAllowInDefaultMode: [
-                .title, .span, .query, .aggregation, .unit, .pieStyle, .showTotal, .pieLabels,
-            ],
-            mustForbidEverywhere: [
-                .of, .style, .orientation, .barMode, .categoryBy, .seriesBy,
-                .aggregationOrder, .aggregations, .stackMode, .compare, .sparkline,
-                .colourBy, .threshold, .markdown,
-            ]
-        ),
-        MatrixExpectation(
-            type: .heatmap, requiresDataSource: true, supportsFormula: true, supportsInlineLogs: false,
-            supportsAggOrder: false, expectedAggregationPolicy: .anyCanonical, expectedNamedQueryFilter: .metricsOnly,
-            mustAllowInDefaultMode: [.title, .span, .query, .aggregation, .unit],
-            mustForbidEverywhere: [.levels, .search, .of, .aggregationOrder, .aggregations, .markdown]
-        ),
-        MatrixExpectation(
-            type: .histogram, requiresDataSource: true, supportsFormula: false, supportsInlineLogs: false,
-            supportsAggOrder: false, expectedAggregationPolicy: .none, expectedNamedQueryFilter: .metricsOnly,
-            mustAllowInDefaultMode: [.title, .span, .query, .unit, .histogramMode],
-            mustForbidEverywhere: [.formula, .aggregation, .aggregationOrder, .aggregations, .levels, .search]
-        ),
-        MatrixExpectation(
-            type: .boxPlot, requiresDataSource: true, supportsFormula: false, supportsInlineLogs: false,
-            supportsAggOrder: false, expectedAggregationPolicy: .none,
-            expectedNamedQueryFilter: .metricsWithoutAggOrStep,
-            mustAllowInDefaultMode: [.title, .span, .query, .whereFilters, .groupBy, .top, .unit],
-            mustForbidEverywhere: [.formula, .aggregation, .aggregationOrder, .aggregations, .step, .levels, .search]
-        ),
-    ]
-
-    private static let operationalExpectations: [MatrixExpectation] = [
-        MatrixExpectation(
-            type: .logVolume, requiresDataSource: false, supportsFormula: false, supportsInlineLogs: true,
-            supportsAggOrder: false, expectedAggregationPolicy: .none, expectedNamedQueryFilter: .logsOnly,
-            mustAllowInDefaultMode: [.title, .span, .project, .range, .search, .levels, .whereFilters, .step, .limit],
-            mustForbidEverywhere: [.formula, .metric, .aggregation, .groupBy, .top, .of, .markdown]
-        ),
-        MatrixExpectation(
-            type: .logStream, requiresDataSource: false, supportsFormula: false, supportsInlineLogs: true,
-            supportsAggOrder: false, expectedAggregationPolicy: .none, expectedNamedQueryFilter: .logsOnly,
-            mustAllowInDefaultMode: [.title, .span, .project, .search, .levels, .whereFilters, .limit],
-            mustForbidEverywhere: [.formula, .metric, .range, .step, .aggregation, .groupBy, .top, .markdown]
-        ),
-        MatrixExpectation(
-            type: .alertStatus, requiresDataSource: false, supportsFormula: false, supportsInlineLogs: false,
-            supportsAggOrder: false, expectedAggregationPolicy: .none, expectedNamedQueryFilter: .any,
-            mustAllowInDefaultMode: [.title, .span, .ruleset],
-            mustForbidEverywhere: [.query, .formula, .metric, .source, .states, .limit, .markdown]
-        ),
-        MatrixExpectation(
-            type: .alertList, requiresDataSource: false, supportsFormula: false, supportsInlineLogs: false,
-            supportsAggOrder: false, expectedAggregationPolicy: .none, expectedNamedQueryFilter: .any,
-            mustAllowInDefaultMode: [.title, .span, .ruleset, .states, .limit],
-            mustForbidEverywhere: [.query, .formula, .metric, .source, .status, .markdown]
-        ),
-        MatrixExpectation(
-            type: .issueList, requiresDataSource: false, supportsFormula: false, supportsInlineLogs: false,
-            supportsAggOrder: false, expectedAggregationPolicy: .none, expectedNamedQueryFilter: .any,
-            mustAllowInDefaultMode: [.title, .span, .project, .status, .level, .orderBy, .service, .search, .limit],
-            mustForbidEverywhere: [.query, .formula, .metric, .source, .ruleset, .states, .markdown]
-        ),
-        MatrixExpectation(
-            type: .transactions, requiresDataSource: false, supportsFormula: false, supportsInlineLogs: false,
-            supportsAggOrder: false, expectedAggregationPolicy: .none, expectedNamedQueryFilter: .any,
-            mustAllowInDefaultMode: [
-                .title, .span, .project, .range, .service, .operation, .name,
-                .minimumDurationMilliseconds, .limit,
-            ],
-            mustForbidEverywhere: [.query, .formula, .metric, .source, .ruleset, .markdown]
-        ),
-        MatrixExpectation(
-            type: .serviceGraph, requiresDataSource: false, supportsFormula: false, supportsInlineLogs: false,
-            supportsAggOrder: false, expectedAggregationPolicy: .none, expectedNamedQueryFilter: .any,
-            mustAllowInDefaultMode: [.title, .span, .project, .range, .limit],
-            mustForbidEverywhere: [
-                .query, .formula, .metric, .source, .whereFilters, .groupBy, .top, .aggregation,
-                .aggregationOrder, .aggregations, .step, .unit, .compare, .sparkline, .colourBy,
-                .threshold, .of, .ruleset, .states, .levels, .search, .status, .level, .orderBy,
-                .service, .operation, .name, .minimumDurationMilliseconds, .release, .environment, .markdown,
-            ]
-        ),
-        MatrixExpectation(
-            type: .sessionHealth, requiresDataSource: false, supportsFormula: false, supportsInlineLogs: false,
-            supportsAggOrder: false, expectedAggregationPolicy: .none, expectedNamedQueryFilter: .any,
-            mustAllowInDefaultMode: [.title, .span, .project, .range, .release, .environment],
-            mustForbidEverywhere: [.query, .formula, .metric, .source, .ruleset, .markdown]
-        ),
-        MatrixExpectation(
-            type: .note, requiresDataSource: false, supportsFormula: false, supportsInlineLogs: false,
-            supportsAggOrder: false, expectedAggregationPolicy: .none, expectedNamedQueryFilter: .any,
-            mustAllowInDefaultMode: [.title, .span, .markdown],
-            mustForbidEverywhere: [.query, .formula, .metric, .source, .project, .range, .ruleset]
-        ),
-    ]
 }

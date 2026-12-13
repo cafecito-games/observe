@@ -34,7 +34,8 @@ extension DashboardQueryPlanner {
             return try compileSessionHealthWidget(widget, context: context)
         case .note:
             return try compileNoteWidget(widget)
-        case .stat, .meter, .timeseries, .quantileBand, .stackedArea, .bar, .pie, .heatmap, .histogram, .boxPlot:
+        case .stat, .meter, .timeseries, .quantileBand, .stackedArea, .bar, .pie, .heatmap, .histogram, .boxPlot,
+            .diagram:
             throw .invalidWidgetConfiguration(reason: "unexpected metric widget dispatch")
         }
     }
@@ -337,6 +338,8 @@ extension DashboardQueryPlanner {
             ("release", !(widget.release?.isEmpty ?? true)),
             ("env", !(widget.environment?.isEmpty ?? true)),
             ("markdown", !(widget.markdown?.isEmpty ?? true)),
+            ("mermaid", !(widget.mermaid?.isEmpty ?? true)),
+            ("bindings", !widget.bindings.isEmpty),
         ]
         for (field, isSet) in disallowedOptions where isSet {
             throw .invalidWidgetConfiguration(reason: "service_graph does not accept \(field)")

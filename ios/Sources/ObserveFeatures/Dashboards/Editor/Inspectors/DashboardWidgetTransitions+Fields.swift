@@ -96,6 +96,12 @@ internal enum DashboardWidgetFieldCodec: Sendable {
                 mutation.setMarkdown(DashboardEditSession.starterNoteMarkdown)
             }
         }
+        if targetDescriptor.widgetType == .diagram {
+            let trimmed = mutation.widget.mermaid?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            if trimmed.isEmpty {
+                mutation.setMermaid(DashboardWidgetSeedFactory.defaultDiagramMermaid)
+            }
+        }
     }
 
     private static let headerAndQueryBindings: [FieldBinding] = [
@@ -208,5 +214,11 @@ internal enum DashboardWidgetFieldCodec: Sendable {
         ),
         FieldBinding(field: .limit, isPopulated: { $0.limit != nil }, clear: { _ = try? $0.setLimit(nil) }),
         FieldBinding(field: .markdown, isPopulated: { $0.markdown != nil }, clear: { $0.setMarkdown(nil) }),
+        FieldBinding(field: .mermaid, isPopulated: { $0.mermaid != nil }, clear: { $0.setMermaid(nil) }),
+        FieldBinding(
+            field: .bindings,
+            isPopulated: { !$0.bindings.isEmpty },
+            clear: { _ = try? $0.setBindings([]) }
+        ),
     ]
 }

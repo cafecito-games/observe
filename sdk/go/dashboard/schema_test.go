@@ -35,6 +35,7 @@ func TestAllWidgetTypes(t *testing.T) {
 		WidgetTypeLogStream,
 		WidgetTypeTransactions,
 		WidgetTypeServiceGraph,
+		WidgetTypeDiagram,
 		WidgetTypeNote,
 	}
 	assert.Equal(t, expected, types)

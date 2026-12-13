@@ -22,6 +22,12 @@ extension DashboardQueryPlanner {
             throw .invalidWidgetConfiguration(reason: "style is only supported on meter widgets")
         }
         try validateBarWidgetOptions(widget, widgetType: widgetType)
+        if let mermaid = widget.mermaid, !mermaid.isEmpty, widgetType != .diagram {
+            throw .invalidWidgetConfiguration(reason: "mermaid is only supported on diagram widgets")
+        }
+        if !widget.bindings.isEmpty && widgetType != .diagram {
+            throw .invalidWidgetConfiguration(reason: "bindings is only supported on diagram widgets")
+        }
         try validateAggregationOrderOption(widget, widgetType: widgetType)
         try validateStackModeOption(widget, widgetType: widgetType)
         try validatePieOptions(widget, widgetType: widgetType)

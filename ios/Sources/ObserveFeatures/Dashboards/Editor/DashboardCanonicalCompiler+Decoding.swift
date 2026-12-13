@@ -220,7 +220,7 @@ extension DashboardCanonicalCompiler {
     ) -> DashboardWidgetDraft {
         var draft = DashboardWidgetDraft(id: id, kind: .known(widgetType), rawObject: rawWidget)
         populateQueryAndVisualizationFields(of: &draft, from: widget, rawWidget: rawWidget)
-        populateFilterFields(of: &draft, from: widget)
+        populateFilterFields(of: &draft, from: widget, rawWidget: rawWidget)
         return draft
     }
 
@@ -265,7 +265,8 @@ extension DashboardCanonicalCompiler {
 
     private static func populateFilterFields(
         of draft: inout DashboardWidgetDraft,
-        from widget: DashboardWidget
+        from widget: DashboardWidget,
+        rawWidget: [String: JSONValue]
     ) {
         draft.ruleset = widget.ruleset
         draft.states = widget.states
@@ -282,6 +283,8 @@ extension DashboardCanonicalCompiler {
         draft.environment = widget.environment
         draft.limit = widget.limit
         draft.markdown = widget.markdown
+        draft.mermaid = widget.mermaid
+        draft.bindings = buildDiagramBindings(widget.bindings, rawWidget: rawWidget)
     }
 
     private static func buildColourThresholds(
@@ -309,6 +312,30 @@ extension DashboardCanonicalCompiler {
                 value: $0.value,
                 label: $0.label,
                 rawObject: rawWidget["threshold"]?.objectValue ?? [:]
+            )
+        }
+    }
+
+    private static func buildDiagramBindings(
+        _ bindings: [DashboardDiagramBinding],
+        rawWidget: [String: JSONValue]
+    ) -> [DashboardDiagramBindingDraft] {
+        let rawElements = rawWidget["bindings"]?.arrayValue ?? []
+        return bindings.enumerated().map { index, binding in
+            let rawObject = (index < rawElements.count ? rawElements[index].objectValue : nil)
+            return DashboardDiagramBindingDraft(
+                target: binding.target,
+                label: binding.label,
+                query: binding.query,
+                formula: binding.formula,
+                aggregation: binding.aggregation,
+                aggregationOrder: binding.aggregationOrder,
+                unit: binding.unit,
+                warnAbove: binding.warnAbove,
+                criticalAbove: binding.criticalAbove,
+                warnBelow: binding.warnBelow,
+                criticalBelow: binding.criticalBelow,
+                rawObject: rawObject
             )
         }
     }

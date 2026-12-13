@@ -10,10 +10,10 @@ import Testing
 @Suite("Dashboard Widget Palette, Seeds & Tap-to-Add Placement")
 @MainActor
 struct DashboardPaletteAndSeedTests {
-    @Test("Palette catalog covers all 19 widget types matching viewer titles and icons")
-    func catalogCoversAll19TypesMatchingViewerVocabulary() {
+    @Test("Palette catalog covers all widget types matching viewer titles and icons")
+    func catalogCoversAllWidgetTypesMatchingViewerVocabulary() {
         let items = DashboardWidgetPaletteCatalog.allItems
-        #expect(items.count == 19)
+        #expect(items.count == DashboardWidgetType.allCases.count)
         #expect(Set(items.map(\.widgetType)) == Set(DashboardWidgetType.allCases))
 
         for item in items {
@@ -33,7 +33,7 @@ struct DashboardPaletteAndSeedTests {
     func paletteGroupingAndSearch() {
         let allSections = DashboardWidgetPaletteCatalog.groupedSections()
         #expect(allSections.count == 3)
-        #expect(allSections.flatMap(\.items).count == 19)
+        #expect(allSections.flatMap(\.items).count == DashboardWidgetType.allCases.count)
 
         let lineResults = DashboardWidgetPaletteCatalog.groupedSections(matching: "line chart")
             .flatMap(\.items)
@@ -99,6 +99,9 @@ struct DashboardPaletteAndSeedTests {
             }
             if widgetType == .note {
                 #expect(widget.markdown == DashboardWidgetSeedFactory.defaultNoteMarkdown)
+            }
+            if widgetType == .diagram {
+                #expect(widget.mermaid == DashboardWidgetSeedFactory.defaultDiagramMermaid)
             }
         }
 

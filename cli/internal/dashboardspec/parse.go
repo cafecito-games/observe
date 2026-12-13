@@ -173,6 +173,10 @@ func ParseYAMLUnvalidated(file string, data []byte) (dashboard.Dashboard, error)
 		return dashboard.Dashboard{}, invalidBarDimErrs
 	}
 
+	if nullDiagramErrs := findNullWidgetDiagramFields(file, rootMapping); len(nullDiagramErrs) > 0 {
+		return dashboard.Dashboard{}, nullDiagramErrs
+	}
+
 	var board dashboard.Dashboard
 	structDecoder := yaml.NewDecoder(bytes.NewReader(data))
 	structDecoder.KnownFields(true)
@@ -649,6 +653,98 @@ func findInvalidWidgetBarDimensionFields(file string, rootMapping *yaml.Node) Pa
 							Column:  max(valueNode.Column, max(keyNode.Column, 1)),
 							Message: fmt.Sprintf("%s must not be empty", field),
 						})
+					}
+				}
+			}
+		}
+	}
+	return errs
+}
+
+func findNullWidgetDiagramFields(file string, rootMapping *yaml.Node) ParseErrors {
+	_, sectionsNode, found := resolveMappingEntry(rootMapping, "sections", make(map[*yaml.Node]bool))
+	if !found || sectionsNode == nil || sectionsNode.Kind != yaml.SequenceNode {
+		return nil
+	}
+
+	strictBindingFields := []string{"target", "query", "formula", "agg", "agg_order"}
+	var errs ParseErrors
+	for _, sectionNode := range sectionsNode.Content {
+		_, rowsNode, hasRows := resolveMappingEntry(resolveYAMLAlias(sectionNode), "rows", make(map[*yaml.Node]bool))
+		if !hasRows || rowsNode == nil || rowsNode.Kind != yaml.SequenceNode {
+			continue
+		}
+		for _, rowNode := range rowsNode.Content {
+			_, widgetsNode, hasWidgets := resolveMappingEntry(resolveYAMLAlias(rowNode), "widgets", make(map[*yaml.Node]bool))
+			if !hasWidgets || widgetsNode == nil || widgetsNode.Kind != yaml.SequenceNode {
+				continue
+			}
+			for _, widgetNode := range widgetsNode.Content {
+				widgetMapping := resolveYAMLAlias(widgetNode)
+				if widgetMapping == nil || widgetMapping.Kind != yaml.MappingNode {
+					continue
+				}
+				if keyNode, valueNode, exists := resolveMappingEntry(widgetMapping, "mermaid", make(map[*yaml.Node]bool)); exists && valueNode != nil && valueNode.Kind == yaml.ScalarNode && valueNode.ShortTag() == "!!null" {
+					errs = append(errs, ParseError{
+						File:    file,
+						Line:    max(valueNode.Line, max(keyNode.Line, 1)),
+						Column:  max(valueNode.Column, max(keyNode.Column, 1)),
+						Message: "mermaid must be a string, not null",
+					})
+				}
+				keyNode, bindingsNode, hasBindings := resolveMappingEntry(widgetMapping, "bindings", make(map[*yaml.Node]bool))
+				if !hasBindings || bindingsNode == nil {
+					continue
+				}
+				if bindingsNode.Kind == yaml.ScalarNode && bindingsNode.ShortTag() == "!!null" {
+					errs = append(errs, ParseError{
+						File:    file,
+						Line:    max(bindingsNode.Line, max(keyNode.Line, 1)),
+						Column:  max(bindingsNode.Column, max(keyNode.Column, 1)),
+						Message: "bindings must be a sequence, not null",
+					})
+					continue
+				}
+				if bindingsNode.Kind != yaml.SequenceNode {
+					continue
+				}
+				for _, bindingNode := range bindingsNode.Content {
+					resolvedBinding := resolveYAMLAlias(bindingNode)
+					if resolvedBinding == nil {
+						continue
+					}
+					if resolvedBinding.Kind == yaml.ScalarNode && resolvedBinding.ShortTag() == "!!null" {
+						errs = append(errs, ParseError{
+							File:    file,
+							Line:    max(resolvedBinding.Line, 1),
+							Column:  max(resolvedBinding.Column, 1),
+							Message: "diagram binding must be a mapping, not null",
+						})
+						continue
+					}
+					if resolvedBinding.Kind != yaml.MappingNode {
+						continue
+					}
+					for _, fieldKey := range strictBindingFields {
+						fKey, fVal, exists := resolveMappingEntry(resolvedBinding, fieldKey, make(map[*yaml.Node]bool))
+						if !exists || fVal == nil || fVal.Kind != yaml.ScalarNode {
+							continue
+						}
+						if fVal.ShortTag() == "!!null" {
+							errs = append(errs, ParseError{
+								File:    file,
+								Line:    max(fVal.Line, max(fKey.Line, 1)),
+								Column:  max(fVal.Column, max(fKey.Column, 1)),
+								Message: fieldKey + " must be a non-empty string, not null",
+							})
+						} else if fVal.ShortTag() == "!!str" && strings.TrimSpace(fVal.Value) == "" {
+							errs = append(errs, ParseError{
+								File:    file,
+								Line:    max(fVal.Line, max(fKey.Line, 1)),
+								Column:  max(fVal.Column, max(fKey.Column, 1)),
+								Message: fieldKey + " must be a non-empty string",
+							})
+						}
 					}
 				}
 			}

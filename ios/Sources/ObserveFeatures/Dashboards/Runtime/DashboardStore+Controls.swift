@@ -331,6 +331,7 @@ extension DashboardStore {
         isReenrollmentBlocked = false
         hasActiveSession = false
         lastGoodWidgets.removeAll()
+        lastGoodDiagramBindings.removeAll()
         cachedDiscoveryUnscoped = nil
         cachedDiscoveryByProject.removeAll()
         activeStreamStates.removeAll()

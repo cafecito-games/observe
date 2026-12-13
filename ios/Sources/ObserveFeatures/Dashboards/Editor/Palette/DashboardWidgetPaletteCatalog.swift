@@ -231,6 +231,16 @@ public enum DashboardWidgetPaletteCatalog: Sendable {
             requiresQueryConfiguration: true,
             isFeatured: false
         ),
+        DashboardWidgetPaletteItem(
+            widgetType: .diagram,
+            title: "Diagram",
+            subtitle: "Mermaid flowchart with optional live metrics",
+            systemImage: "arrow.triangle.branch",
+            group: .chartsAndDistributions,
+            keywords: ["mermaid", "flowchart", "diagram", "topology", "graph", "architecture", "sequence", "state"],
+            requiresQueryConfiguration: false,
+            isFeatured: true
+        ),
     ]
 
     private static let operationalItems: [DashboardWidgetPaletteItem] = [
@@ -307,11 +317,13 @@ public enum DashboardWidgetPaletteCatalog: Sendable {
         ),
     ]
 
-    /// Featured items surfaced in collapsed palette mode before expanding all 18 types.
+    /// Featured items surfaced in collapsed palette mode before expanding all widget types.
     public static var featuredItems: [DashboardWidgetPaletteItem] {
         allItems.filter(\.isFeatured)
     }
+}
 
+extension DashboardWidgetPaletteCatalog {
     /// Returns the palette metadata entry for a recognized version-1 widget type.
     public static func item(for widgetType: DashboardWidgetType) -> DashboardWidgetPaletteItem {
         allItems.first { $0.widgetType == widgetType }

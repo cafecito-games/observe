@@ -227,15 +227,10 @@ extension DashboardWidgetDescriptorMatrix {
             validateBoxPlotRules(widget, into: &diagnostics)
         case .serviceGraph:
             validateServiceGraphWidget(widget, descriptor: descriptor, draft: draft, into: &diagnostics)
+        case .diagram:
+            validateDiagramWidget(widget, draft: draft, referenceIndex: referenceIndex, into: &diagnostics)
         case .note:
-            if widget.markdown?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true {
-                diagnostics.append(
-                    DashboardInspectorDiagnostic(
-                        field: "markdown",
-                        message: "Note widget requires non-empty Markdown."
-                    )
-                )
-            }
+            validateNoteMarkdown(widget, into: &diagnostics)
         default:
             break
         }
@@ -244,16 +239,23 @@ extension DashboardWidgetDescriptorMatrix {
         validateHeatmapModeRules(widget, widgetType: descriptor.widgetType, draft: draft, into: &diagnostics)
     }
 
+    private static func validateNoteMarkdown(
+        _ widget: DashboardWidgetDraft,
+        into diagnostics: inout [DashboardInspectorDiagnostic]
+    ) {
+        if widget.markdown?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true {
+            diagnostics.append(
+                DashboardInspectorDiagnostic(field: "markdown", message: "Note widget requires non-empty Markdown.")
+            )
+        }
+    }
+
     private static func validateWidgetTypeOptionRules(
         _ widget: DashboardWidgetDraft,
         descriptor: DashboardWidgetDescriptor,
         into diagnostics: inout [DashboardInspectorDiagnostic]
     ) {
-        if widget.style != nil && descriptor.widgetType != .meter {
-            let diagnostic = DashboardInspectorDiagnostic(
-                field: "style", message: "Style is only supported on meter widgets.")
-            diagnostics.append(diagnostic)
-        }
+        validateCrossTypeWidgetOptions(widget, descriptor: descriptor, into: &diagnostics)
         if descriptor.widgetType != .bar {
             validateBarFieldsDisallowed(widget, into: &diagnostics)
         }

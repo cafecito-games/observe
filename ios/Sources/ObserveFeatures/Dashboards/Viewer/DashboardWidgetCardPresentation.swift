@@ -30,6 +30,7 @@ public enum DashboardWidgetDisplayTitle: Sendable {
         .logStream: "Live logs",
         .transactions: "Transactions",
         .serviceGraph: "Service dependencies",
+        .diagram: "Diagram",
         .note: "Note",
     ]
 
@@ -164,13 +165,17 @@ public struct DashboardWidgetCardPresentation: Sendable, Equatable {
         case .unsupported(let rawType, _):
             return makePlaceholder(widget: widget, title: title, reason: .unsupportedWidgetType(rawType))
         case .known(.note):
+            return simple(widget: widget, title: title, phase: .staticContent, accessibilityValue: "Static content")
+        case .known(.diagram) where widget.bindings.isEmpty:
+            return simple(widget: widget, title: title, phase: .staticContent, accessibilityValue: "Static content")
+        case .known:
             return simple(
                 widget: widget,
                 title: title,
-                phase: .staticContent,
-                accessibilityValue: "Static content"
+                phase: .loading,
+                isRefreshing: true,
+                accessibilityValue: "Loading"
             )
-        case .known:
             return simple(
                 widget: widget,
                 title: title,

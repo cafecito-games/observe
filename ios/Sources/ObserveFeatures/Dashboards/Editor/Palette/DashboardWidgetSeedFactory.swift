@@ -85,6 +85,9 @@ public enum DashboardWidgetConfigurationReadiness: Sendable, Hashable {
         if widgetType == .note, !hasNonEmptyText(widget.markdown) {
             missing.append("Add Markdown text for this note.")
         }
+        if widgetType == .diagram, !hasNonEmptyText(widget.mermaid) {
+            missing.append("Add Mermaid diagram source.")
+        }
         return missing
     }
 
@@ -98,6 +101,7 @@ public enum DashboardWidgetConfigurationReadiness: Sendable, Hashable {
 /// creating a new section atomically.
 public enum DashboardWidgetSeedFactory: Sendable {
     public static let defaultNoteMarkdown = "Add notes here."
+    public static let defaultDiagramMermaid = "flowchart LR\n  api[API] --> db[(Database)]\n"
     public static let defaultMeterDenominator: Double = 100
 
     /// Creates a minimal type-specific seed draft for `widgetType` with optional explicit `span`.
@@ -115,45 +119,38 @@ public enum DashboardWidgetSeedFactory: Sendable {
             rawObject["span"] = .integer(Int64(span))
         }
 
+        var denominator: Double?
+        var aggregation: MetricAggregation?
+        var markdown: String?
+        var mermaid: String?
+
         switch widgetType {
         case .meter:
+            denominator = defaultMeterDenominator
             rawObject["of"] = .double(defaultMeterDenominator)
-            return DashboardWidgetDraft(
-                id: id,
-                kind: .known(.meter),
-                title: paletteItem.title,
-                span: span,
-                of: defaultMeterDenominator,
-                rawObject: rawObject
-            )
         case .stackedArea, .pie:
+            aggregation = .sum
             rawObject["agg"] = .string(MetricAggregation.sum.rawValue)
-            return DashboardWidgetDraft(
-                id: id,
-                kind: .known(widgetType),
-                title: paletteItem.title,
-                span: span,
-                aggregation: .sum,
-                rawObject: rawObject
-            )
+        case .diagram:
+            mermaid = defaultDiagramMermaid
+            rawObject["mermaid"] = .string(defaultDiagramMermaid)
         case .note:
+            markdown = defaultNoteMarkdown
             rawObject["markdown"] = .string(defaultNoteMarkdown)
-            return DashboardWidgetDraft(
-                id: id,
-                kind: .known(.note),
-                title: paletteItem.title,
-                span: span,
-                markdown: defaultNoteMarkdown,
-                rawObject: rawObject
-            )
         default:
-            return DashboardWidgetDraft(
-                id: id,
-                kind: .known(widgetType),
-                title: paletteItem.title,
-                span: span,
-                rawObject: rawObject
-            )
+            break
         }
+
+        return DashboardWidgetDraft(
+            id: id,
+            kind: .known(widgetType),
+            title: paletteItem.title,
+            span: span,
+            aggregation: aggregation,
+            of: denominator,
+            markdown: markdown,
+            mermaid: mermaid,
+            rawObject: rawObject
+        )
     }
 }

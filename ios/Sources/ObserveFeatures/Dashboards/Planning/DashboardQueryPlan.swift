@@ -137,6 +137,8 @@ public struct DashboardWidgetExecution: Sendable, Hashable {
     public let logBucketStep: TimeInterval?
     /// Formula result target and metadata when ``primaryRequest`` is `.metricBatch`.
     public let formulaTarget: DashboardFormulaTarget?
+    /// Ordered live telemetry bindings for `diagram` widgets (empty for all other widget types).
+    public let diagramBindings: [DashboardDiagramBindingExecution]
 
     /// Effective local sort order for `issue_list` widgets, if applicable.
     public var issueOrderBy: DashboardIssueOrderBy? {
@@ -145,6 +147,15 @@ public struct DashboardWidgetExecution: Sendable, Hashable {
 
     /// Ordered unique canonical request keys required by this widget.
     public var requestKeys: [DashboardRequestKey] {
+        if !diagramBindings.isEmpty {
+            var seen: Set<DashboardRequestKey> = []
+            var ordered: [DashboardRequestKey] = []
+            ordered.reserveCapacity(diagramBindings.count)
+            for binding in diagramBindings where seen.insert(binding.primaryRequest).inserted {
+                ordered.append(binding.primaryRequest)
+            }
+            return ordered
+        }
         if let previousWindowRequest, previousWindowRequest != primaryRequest {
             return [primaryRequest, previousWindowRequest]
         }
@@ -157,7 +168,8 @@ public struct DashboardWidgetExecution: Sendable, Hashable {
         alertFilter: DashboardAlertFilter? = nil,
         issueProjection: DashboardIssueProjection? = nil,
         logBucketStep: TimeInterval? = nil,
-        formulaTarget: DashboardFormulaTarget? = nil
+        formulaTarget: DashboardFormulaTarget? = nil,
+        diagramBindings: [DashboardDiagramBindingExecution] = []
     ) {
         self.primaryRequest = primaryRequest
         self.previousWindowRequest = previousWindowRequest
@@ -165,6 +177,7 @@ public struct DashboardWidgetExecution: Sendable, Hashable {
         self.issueProjection = issueProjection
         self.logBucketStep = logBucketStep
         self.formulaTarget = formulaTarget
+        self.diagramBindings = diagramBindings
     }
 }
 

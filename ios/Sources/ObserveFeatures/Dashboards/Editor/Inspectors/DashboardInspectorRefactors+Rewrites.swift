@@ -345,23 +345,46 @@ extension DashboardEditSession {
                 for widgetIndex in candidate.sections[sectionIndex].rows[rowIndex].widgets.indices {
                     let widget = candidate.sections[sectionIndex].rows[rowIndex].widgets[widgetIndex]
                     guard widget.isConfigurable else { continue }
-                    var mutation = DashboardKnownWidgetMutation(draft: widget)
-                    if rewriteWidgetQueryField, widget.query == oldName {
-                        mutation.setQuery(newName)
-                    }
-                    if let formulaText = widget.formula, !formulaText.isEmpty {
-                        let rewritten = try DashboardFormulaTokenRewriter.renameIdentifier(
-                            in: formulaText,
-                            from: oldName,
-                            to: newName
+                    candidate.sections[sectionIndex].rows[rowIndex].widgets[widgetIndex] =
+                        try rewriteWidgetQueryAndFormulaReferences(
+                            widget,
+                            oldName: oldName,
+                            newName: newName,
+                            rewriteWidgetQueryField: rewriteWidgetQueryField
                         )
-                        if rewritten != formulaText {
-                            mutation.setFormula(rewritten)
-                        }
-                    }
-                    candidate.sections[sectionIndex].rows[rowIndex].widgets[widgetIndex] = mutation.draft
                 }
             }
         }
+    }
+
+    private static func rewriteWidgetQueryAndFormulaReferences(
+        _ widget: DashboardWidgetDraft,
+        oldName: String,
+        newName: String,
+        rewriteWidgetQueryField: Bool
+    ) throws -> DashboardWidgetDraft {
+        var mutation = DashboardKnownWidgetMutation(draft: widget)
+        if rewriteWidgetQueryField, widget.query == oldName {
+            mutation.setQuery(newName)
+        }
+        if let formulaText = widget.formula, !formulaText.isEmpty {
+            let rewritten = try DashboardFormulaTokenRewriter.renameIdentifier(
+                in: formulaText,
+                from: oldName,
+                to: newName
+            )
+            if rewritten != formulaText {
+                mutation.setFormula(rewritten)
+            }
+        }
+        if !widget.bindings.isEmpty {
+            try rewriteDiagramBindingReferences(
+                in: &mutation,
+                oldName: oldName,
+                newName: newName,
+                rewriteWidgetQueryField: rewriteWidgetQueryField
+            )
+        }
+        return mutation.draft
     }
 }

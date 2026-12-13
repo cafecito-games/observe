@@ -58,6 +58,8 @@ extension DashboardDecoder {
         let environment: String?
         let limit: Int?
         let markdown: String?
+        let mermaid: String?
+        let bindings: [DashboardDiagramBinding]
     }
 
     internal static func decodeWidgetHeaderAndQuery(
@@ -197,7 +199,9 @@ extension DashboardDecoder {
             release: try optionalNonEmptyString(in: object, key: "release", path: joinPath(path, "release")),
             environment: try optionalNonEmptyString(in: object, key: "env", path: joinPath(path, "env")),
             limit: try optionalNonNegativeInt(in: object, key: "limit", path: joinPath(path, "limit")),
-            markdown: try optionalVerbatimString(in: object, key: "markdown", path: joinPath(path, "markdown"))
+            markdown: try optionalVerbatimString(in: object, key: "markdown", path: joinPath(path, "markdown")),
+            mermaid: try optionalVerbatimString(in: object, key: "mermaid", path: joinPath(path, "mermaid")),
+            bindings: try decodeDiagramBindings(in: object, path: joinPath(path, "bindings"))
         )
     }
 

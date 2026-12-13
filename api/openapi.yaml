@@ -1724,6 +1724,64 @@ components:
         - span_count
         - spans
       type: object
+    DiagramBinding:
+      properties:
+        agg:
+          description: Optional metric aggregation override for this binding.
+          enum:
+            - avg
+            - sum
+            - min
+            - max
+            - last
+            - count
+            - rate
+            - p50
+            - p90
+            - p95
+            - p99
+          type: string
+        agg_order:
+          description: For a formula binding, whether agg runs on each operand before the formula (default) or on the formula result after it.
+          enum:
+            - before
+            - after
+          type: string
+        critical_above:
+          description: Value at or above which the bound target enters critical state.
+          format: double
+          type: number
+        critical_below:
+          description: Value at or below which the bound target enters critical state.
+          format: double
+          type: number
+        formula:
+          description: Named formula or inline arithmetic expression over declared queries (mutually exclusive with query).
+          type: string
+        label:
+          description: Optional short display label for this reading when multiple bindings attach to one target.
+          type: string
+        query:
+          description: Name of a declared entry in dashboard queries (mutually exclusive with formula).
+          type: string
+        target:
+          description: Stable syntax-specific target identifier extracted from the diagram's Mermaid source.
+          minLength: 1
+          type: string
+        unit:
+          description: Optional display unit label (e.g. ms, %, req/s).
+          type: string
+        warn_above:
+          description: Value at or above which the bound target enters warning state.
+          format: double
+          type: number
+        warn_below:
+          description: Value at or below which the bound target enters warning state.
+          format: double
+          type: number
+      required:
+        - target
+      type: object
     EnrollClaimRequest:
       additionalProperties: false
       properties:
@@ -3963,6 +4021,11 @@ components:
             - stacked
             - stacked_percent
           type: string
+        bindings:
+          description: Optional live metric or formula bindings attached to stable diagram targets.
+          items:
+            $ref: "#/components/schemas/DiagramBinding"
+          type: array
         category_by:
           description: Dimension key defining categories along the category axis for grouped, stacked, or stacked_percent bar widgets.
           type: string
@@ -4012,6 +4075,9 @@ components:
           type: integer
         markdown:
           description: Static Markdown content for note widgets.
+          type: string
+        mermaid:
+          description: Inline Mermaid diagram source for diagram widgets.
           type: string
         metric:
           description: Inline metric name when not referencing a named query or formula.
@@ -4163,6 +4229,7 @@ components:
             - log_stream
             - transactions
             - service_graph
+            - diagram
             - note
           type: string
         unit:
