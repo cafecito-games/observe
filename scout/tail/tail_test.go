@@ -379,6 +379,274 @@ func TestSamePrefixRotationIgnoresStaleCheckpoint(t *testing.T) {
 	assert.Equal(t, "gen2-a", recs[5].Body)
 }
 
+func TestSamePrefixRotationWithGapIgnoresStaleCheckpoint(t *testing.T) {
+	for _, withAnchor := range []bool{false, true} {
+		name := "record"
+		if withAnchor {
+			name = "record-with-anchor"
+		}
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			logPath := filepath.Join(dir, "app.log")
+			rotatedPath := filepath.Join(dir, "app.log.1")
+			checkpointPath := filepath.Join(dir, "offsets.json")
+
+			store, err := checkpoint.Open(checkpointPath, testFingerprintBytes)
+			require.NoError(t, err)
+
+			sharedHeader := padHeader("stale-gap-banner", testFingerprintBytes)
+			initial := sharedHeader + "gen1-a\n"
+			require.NoError(t, os.WriteFile(logPath, []byte(initial), 0o600))
+
+			collector := &recordCollector{}
+			warnings := &warningCollector{}
+			watcher, _, _ := startTestWatcher(t, WatcherConfig{
+				Sources: []SourceConfig{{
+					Name:  "app",
+					Paths: []string{logPath},
+				}},
+				Store:          store,
+				RescanInterval: 15 * time.Millisecond,
+				PollInterval:   15 * time.Millisecond,
+				WarnFunc:       warnings.warn,
+			}, func(ctx context.Context, rec Record) error {
+				if withAnchor {
+					store.RecordWithAnchor(rec.Identity, rec.Offset, rec.AnchorHash)
+				} else {
+					store.Record(rec.Identity, rec.Offset)
+				}
+				return collector.handle(ctx, rec)
+			})
+
+			require.Eventually(t, func() bool {
+				return len(collector.snapshot()) == 2
+			}, 2*time.Second, 10*time.Millisecond)
+
+			appendBytes(t, logPath, []byte("gen1-b\ngen1-c\n"))
+			require.Eventually(t, func() bool {
+				return len(collector.snapshot()) == 4
+			}, 2*time.Second, 10*time.Millisecond)
+
+			// Rotate gen 1 away and leave the path absent long enough for both the
+			// active reader to exit and the watcher scan to observe zero matches.
+			require.NoError(t, os.Rename(logPath, rotatedPath))
+			require.Eventually(t, func() bool {
+				watcher.mu.Lock()
+				activeCount := len(watcher.activeReaders)
+				watcher.mu.Unlock()
+				return activeCount == 0 && watcher.Stats().ZeroMatchScans["app"] >= 1
+			}, 2*time.Second, 10*time.Millisecond)
+
+			replacement := sharedHeader + "gen2-a\n"
+			require.Equal(t, len(initial), len(replacement))
+			require.NoError(t, os.WriteFile(logPath, []byte(replacement), 0o600))
+
+			require.Eventually(t, func() bool {
+				return len(collector.snapshot()) == 6
+			}, 2*time.Second, 10*time.Millisecond)
+
+			recs := collector.snapshot()
+			assert.Equal(t, strings.TrimSuffix(sharedHeader, "\n"), recs[4].Body)
+			assert.Equal(t, "gen2-a", recs[5].Body)
+		})
+	}
+}
+
+func TestSamePrefixRotationViaShortFileIgnoresStaleCheckpoint(t *testing.T) {
+	dir := t.TempDir()
+	logPath := filepath.Join(dir, "app.log")
+	rotatedPath := filepath.Join(dir, "app.log.1")
+	checkpointPath := filepath.Join(dir, "offsets.json")
+
+	store, err := checkpoint.Open(checkpointPath, testFingerprintBytes)
+	require.NoError(t, err)
+
+	sharedHeader := padHeader("stale-short-banner", testFingerprintBytes)
+	initial := sharedHeader + "gen1-a\n"
+	require.NoError(t, os.WriteFile(logPath, []byte(initial), 0o600))
+
+	collector := &recordCollector{}
+	warnings := &warningCollector{}
+	watcher, _, _ := startTestWatcher(t, WatcherConfig{
+		Sources: []SourceConfig{{
+			Name:  "app",
+			Paths: []string{logPath},
+		}},
+		Store:          store,
+		RescanInterval: 15 * time.Millisecond,
+		PollInterval:   15 * time.Millisecond,
+		WarnFunc:       warnings.warn,
+	}, func(ctx context.Context, rec Record) error {
+		store.Record(rec.Identity, rec.Offset)
+		return collector.handle(ctx, rec)
+	})
+
+	require.Eventually(t, func() bool {
+		return len(collector.snapshot()) == 2
+	}, 2*time.Second, 10*time.Millisecond)
+
+	appendBytes(t, logPath, []byte("gen1-b\ngen1-c\n"))
+	require.Eventually(t, func() bool {
+		return len(collector.snapshot()) == 4
+	}, 2*time.Second, 10*time.Millisecond)
+
+	// Simulate logrotate create: rename old file away and create an empty
+	// replacement file (< fingerprint_bytes) so the old reader exits first.
+	require.NoError(t, os.Rename(logPath, rotatedPath))
+	require.NoError(t, os.WriteFile(logPath, nil, 0o600))
+	require.Eventually(t, func() bool {
+		watcher.mu.Lock()
+		defer watcher.mu.Unlock()
+		return len(watcher.activeReaders) == 0
+	}, 2*time.Second, 10*time.Millisecond)
+
+	replacement := sharedHeader + "gen2-a\n"
+	require.Equal(t, len(initial), len(replacement))
+	require.NoError(t, os.WriteFile(logPath, []byte(replacement), 0o600))
+
+	require.Eventually(t, func() bool {
+		return len(collector.snapshot()) == 6
+	}, 2*time.Second, 10*time.Millisecond)
+
+	recs := collector.snapshot()
+	assert.Equal(t, strings.TrimSuffix(sharedHeader, "\n"), recs[4].Body)
+	assert.Equal(t, "gen2-a", recs[5].Body)
+}
+
+func TestTruncationBelowFingerprintWindowIgnoresStaleCheckpoint(t *testing.T) {
+	dir := t.TempDir()
+	logPath := filepath.Join(dir, "trunc-stale.log")
+	checkpointPath := filepath.Join(dir, "offsets.json")
+
+	store, err := checkpoint.Open(checkpointPath, testFingerprintBytes)
+	require.NoError(t, err)
+
+	sharedHeader := padHeader("trunc-stale-banner", testFingerprintBytes)
+	initial := sharedHeader + "gen1-a\n"
+	require.NoError(t, os.WriteFile(logPath, []byte(initial), 0o600))
+
+	collector := &recordCollector{}
+	warnings := &warningCollector{}
+	watcher, _, _ := startTestWatcher(t, WatcherConfig{
+		Sources: []SourceConfig{{
+			Name:  "trunc-stale",
+			Paths: []string{logPath},
+		}},
+		Store:          store,
+		RescanInterval: 15 * time.Millisecond,
+		PollInterval:   15 * time.Millisecond,
+		WarnFunc:       warnings.warn,
+	}, func(ctx context.Context, rec Record) error {
+		store.Record(rec.Identity, rec.Offset)
+		return collector.handle(ctx, rec)
+	})
+
+	require.Eventually(t, func() bool {
+		return len(collector.snapshot()) == 2
+	}, 2*time.Second, 10*time.Millisecond)
+
+	appendBytes(t, logPath, []byte("gen1-b\ngen1-c\n"))
+	require.Eventually(t, func() bool {
+		return len(collector.snapshot()) == 4
+	}, 2*time.Second, 10*time.Millisecond)
+
+	// Truncate to 0 and let the reader detect the truncation and exit before
+	// new bytes matching the earlier checkpoint's (Fingerprint, Size) arrive.
+	require.NoError(t, os.Truncate(logPath, 0))
+	require.Eventually(t, func() bool {
+		watcher.mu.Lock()
+		defer watcher.mu.Unlock()
+		return len(watcher.activeReaders) == 0
+	}, 2*time.Second, 10*time.Millisecond)
+
+	replacement := sharedHeader + "gen2-a\n"
+	require.Equal(t, len(initial), len(replacement))
+	require.NoError(t, os.WriteFile(logPath, []byte(replacement), 0o600))
+
+	require.Eventually(t, func() bool {
+		return len(collector.snapshot()) == 6
+	}, 2*time.Second, 10*time.Millisecond)
+
+	recs := collector.snapshot()
+	assert.Equal(t, strings.TrimSuffix(sharedHeader, "\n"), recs[4].Body)
+	assert.Equal(t, "gen2-a", recs[5].Body)
+
+	foundTruncWarn := false
+	for _, msg := range warnings.snapshot() {
+		if strings.Contains(msg, "truncated") {
+			foundTruncWarn = true
+			break
+		}
+	}
+	assert.True(t, foundTruncWarn, "expected truncation warning, got %v", warnings.snapshot())
+}
+
+func TestUnreadableFileRecoveryStillResumesFromCheckpoint(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root bypasses chmod 000")
+	}
+
+	dir := t.TempDir()
+	logPath := filepath.Join(dir, "perm.log")
+	checkpointPath := filepath.Join(dir, "offsets.json")
+
+	store, err := checkpoint.Open(checkpointPath, testFingerprintBytes)
+	require.NoError(t, err)
+
+	header := padHeader("perm-resume-banner", testFingerprintBytes)
+	require.NoError(t, os.WriteFile(logPath, []byte(header+"before-chmod\n"), 0o600))
+	t.Cleanup(func() {
+		_ = os.Chmod(logPath, 0o600)
+	})
+
+	collector := &recordCollector{}
+	warnings := &warningCollector{}
+	watcher, _, _ := startTestWatcher(t, WatcherConfig{
+		Sources: []SourceConfig{{
+			Name:  "perm",
+			Paths: []string{logPath},
+		}},
+		Store:          store,
+		RescanInterval: 15 * time.Millisecond,
+		PollInterval:   15 * time.Millisecond,
+		WarnFunc:       warnings.warn,
+	}, func(ctx context.Context, rec Record) error {
+		store.RecordWithAnchor(rec.Identity, rec.Offset, rec.AnchorHash)
+		return collector.handle(ctx, rec)
+	})
+
+	require.Eventually(t, func() bool {
+		return len(collector.snapshot()) == 2
+	}, 2*time.Second, 10*time.Millisecond)
+
+	// Make the file unreadable transiently until the reader exits.
+	require.NoError(t, os.Chmod(logPath, 0o000))
+	require.Eventually(t, func() bool {
+		watcher.mu.Lock()
+		defer watcher.mu.Unlock()
+		return len(watcher.activeReaders) == 0
+	}, 2*time.Second, 10*time.Millisecond)
+
+	// Restore permissions and wait for the reader to resume from the checkpoint
+	// without replaying already-emitted records.
+	require.NoError(t, os.Chmod(logPath, 0o600))
+	require.Eventually(t, func() bool {
+		watcher.mu.Lock()
+		defer watcher.mu.Unlock()
+		return len(watcher.activeReaders) == 1
+	}, 2*time.Second, 10*time.Millisecond)
+
+	appendBytes(t, logPath, []byte("after-chmod\n"))
+	require.Eventually(t, func() bool {
+		return len(collector.snapshot()) == 3
+	}, 2*time.Second, 10*time.Millisecond)
+
+	recs := collector.snapshot()
+	require.Len(t, recs, 3)
+	assert.Equal(t, "before-chmod", recs[1].Body)
+	assert.Equal(t, "after-chmod", recs[2].Body)
+}
+
 func TestSamePrefixSameSizeRotationSwitchesToNewFile(t *testing.T) {
 	dir := t.TempDir()
 	logPath := filepath.Join(dir, "app.log")
@@ -609,15 +877,11 @@ func TestOversizedLineDroppedCountedLoggedAndMemoryBounded(t *testing.T) {
 	hugeLine := strings.Repeat("A", capBytes*200) + "\n"
 	require.NoError(t, os.WriteFile(hugePath, []byte(header+hugeLine+"after-huge\n"), 0o600))
 
-	id, ok, err := checkpoint.Identify(hugePath, testFingerprintBytes)
-	require.NoError(t, err)
-	require.True(t, ok)
-
 	r, err := newFileReader(compiledSource{
 		name:            "huge",
 		format:          formatPlain,
 		defaultSeverity: "info",
-	}, hugePath, id, watcher)
+	}, hugePath, watcher, true)
 	require.NoError(t, err)
 	defer r.closeHandle()
 
@@ -1012,6 +1276,36 @@ func TestNewWatcherValidation(t *testing.T) {
 		Sources: []SourceConfig{{Name: "a", Paths: []string{"*.log"}, MultilineStartPattern: "["}},
 	}, noop)
 	assert.Error(t, err)
+}
+
+func TestFreshOnReopenMapIsBounded(t *testing.T) {
+	t.Parallel()
+
+	store, err := checkpoint.Open(filepath.Join(t.TempDir(), "offsets.json"), testFingerprintBytes)
+	require.NoError(t, err)
+
+	watcher, err := NewWatcher(WatcherConfig{
+		Store:            store,
+		FingerprintBytes: testFingerprintBytes,
+	}, func(context.Context, Record) error { return nil })
+	require.NoError(t, err)
+
+	total := maxFreshOnReopenEntries + 50
+	watcher.mu.Lock()
+	for index := range total {
+		watcher.markFreshOnReopenLocked(readerKey{
+			source: "app",
+			path:   fmt.Sprintf("/var/log/ephemeral-%d.log", index),
+		})
+	}
+	count := len(watcher.freshOnReopen)
+	_, oldestPresent := watcher.freshOnReopen[readerKey{source: "app", path: "/var/log/ephemeral-0.log"}]
+	_, newestPresent := watcher.freshOnReopen[readerKey{source: "app", path: fmt.Sprintf("/var/log/ephemeral-%d.log", total-1)}]
+	watcher.mu.Unlock()
+
+	assert.Equal(t, maxFreshOnReopenEntries, count)
+	assert.False(t, oldestPresent, "oldest entries must be evicted once cap is reached")
+	assert.True(t, newestPresent, "most recent entries must be retained")
 }
 
 func TestNoForbiddenImports(t *testing.T) {

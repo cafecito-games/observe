@@ -307,12 +307,15 @@ func (s *FileStore) Offset(id Identity) (int64, bool) {
 
 // OffsetForFile returns the stored byte offset for id at path.
 //
-// An exact (Fingerprint, Size) match is always checked first. If the file grew
-// while scout was stopped (id.Size > stored size), OffsetForFile checks stored
-// entries with the same Fingerprint that carry a full-prefix content anchor
-// hash covering [0, offset), verifying every byte that would be skipped before
-// resuming. Any replacement file that differs anywhere in [0, offset) fails
-// the anchor check and returns (0, false) so no records are silently skipped.
+// An exact (Fingerprint, Size) match is always checked first; when that entry
+// carries a full-prefix content anchor hash, OffsetForFile verifies bytes
+// [0, offset) before resuming so a same-prefix, same-size replacement file
+// never inherits a stale checkpoint. If the file grew while scout was stopped
+// (id.Size > stored size), OffsetForFile checks stored entries with the same
+// Fingerprint that carry a full-prefix content anchor hash covering
+// [0, offset), verifying every byte that would be skipped before resuming. Any
+// replacement file that differs anywhere in [0, offset) fails the anchor check
+// and returns (0, false) so no records are silently skipped.
 func (s *FileStore) OffsetForFile(path string, id Identity) (int64, bool) {
 	if id.Fingerprint == "" || id.Size < 0 {
 		return 0, false
@@ -321,7 +324,17 @@ func (s *FileStore) OffsetForFile(path string, id Identity) (int64, bool) {
 	s.mu.RLock()
 	if entry, ok := s.entries[entryKey{fingerprint: id.Fingerprint, size: id.Size}]; ok {
 		s.mu.RUnlock()
-		return entry.offset, true
+		if entry.anchorHash == "" {
+			return entry.offset, true
+		}
+		if entry.offset <= 0 || strings.TrimSpace(path) == "" {
+			return 0, false
+		}
+		hash, ok := computeAnchorHash(path, id.Fingerprint, entry.offset, s.fingerprintBytes)
+		if ok && hash == entry.anchorHash {
+			return entry.offset, true
+		}
+		return 0, false
 	}
 
 	var candidates []entryState

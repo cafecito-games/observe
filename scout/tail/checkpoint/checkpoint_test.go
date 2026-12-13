@@ -231,6 +231,48 @@ func TestSamePrefixReplacementDoesNotSkipRecords(t *testing.T) {
 	assert.False(t, foundMiddleDiff, "replacement differing between prefix and offset must not inherit offset")
 }
 
+func TestSamePrefixSameSizeReplacementRejectedWithAnchor(t *testing.T) {
+	dir := t.TempDir()
+	checkpointPath := filepath.Join(dir, "offsets.json")
+	prefix := makeContent("fixed-header", testFingerprintBytes)
+
+	path := filepath.Join(dir, "app.log")
+	gen1Content := append(bytes.Clone(prefix), []byte("gen1-payload\n")...)
+	gen2Content := append(bytes.Clone(prefix), []byte("gen2-payload\n")...)
+	require.Equal(t, len(gen1Content), len(gen2Content))
+
+	writeFile(t, path, gen1Content)
+	idGen1, ok, err := Identify(path, testFingerprintBytes)
+	require.NoError(t, err)
+	require.True(t, ok)
+
+	store, err := Open(checkpointPath, testFingerprintBytes)
+	require.NoError(t, err)
+	store.RecordForFile(path, idGen1, int64(len(gen1Content)))
+	require.NoError(t, store.Save())
+
+	// Replace with a same-prefix, exact-same-size file whose bytes after the
+	// fingerprint window differ.
+	require.NoError(t, os.Remove(path))
+	writeFile(t, path, gen2Content)
+	idGen2, ok, err := Identify(path, testFingerprintBytes)
+	require.NoError(t, err)
+	require.True(t, ok)
+	require.Equal(t, idGen1, idGen2)
+
+	reloaded, err := Open(checkpointPath, testFingerprintBytes)
+	require.NoError(t, err)
+
+	_, found := reloaded.OffsetForFile(path, idGen2)
+	assert.False(t, found, "same-prefix same-size replacement must fail anchor verification")
+
+	// Positive control: restoring gen1 bytes matches the stored anchor hash.
+	writeFile(t, path, gen1Content)
+	offset, foundOriginal := reloaded.OffsetForFile(path, idGen1)
+	require.True(t, foundOriginal)
+	assert.Equal(t, int64(len(gen1Content)), offset)
+}
+
 func TestGrowingFileResumesWithVerifiedAnchorAcrossRestart(t *testing.T) {
 	dir := t.TempDir()
 	checkpointPath := filepath.Join(dir, "offsets.json")
