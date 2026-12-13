@@ -130,90 +130,38 @@ struct ArchitectureLayoutEngineTests {
 
     @Test("Aligned orthogonal connections route outside card interiors and enter along port normals")
     func alignedOrthogonalConnectionsAvoidCardInteriors() throws {
-        let topTargetSource = """
-            architecture-beta
-              service a(server)[Service A]
-              service b(database)[Service B]
-              align row a b
-              a:R --> T:b
-            """
-        let topLayout = ArchitectureLayoutEngine.layout(
-            try #require(DashboardMermaidParser.parse(topTargetSource).architecture))
-        let topEdge = try #require(topLayout.edges.first)
-        let topA = try #require(topLayout.services.first { $0.id == "a" }?.frame)
-        let topB = try #require(topLayout.services.first { $0.id == "b" }?.frame)
-
-        try assertPolylineAvoidsCardInteriors(topEdge.points, cards: [topA, topB])
-        let lastTop = try #require(topEdge.points.last)
-        let prevTop = topEdge.points[topEdge.points.count - 2]
-        #expect(abs(lastTop.y - topB.minY) < 1.0)
-        #expect(abs(prevTop.x - lastTop.x) < 1.0)
-        #expect(prevTop.y < lastTop.y)
-
-        let bottomTargetSource = """
-            architecture-beta
-              service a(server)[Service A]
-              service b(database)[Service B]
-              align row a b
-              a:R --> B:b
-            """
-        let bottomLayout = ArchitectureLayoutEngine.layout(
-            try #require(DashboardMermaidParser.parse(bottomTargetSource).architecture)
+        try assertAlignedOrthogonalEdge(
+            alignment: "align row a b",
+            edgeLine: "a:R --> T:b",
+            targetID: "b",
+            expectedEntrySide: .top
         )
-        let bottomEdge = try #require(bottomLayout.edges.first)
-        let bottomA = try #require(bottomLayout.services.first { $0.id == "a" }?.frame)
-        let bottomB = try #require(bottomLayout.services.first { $0.id == "b" }?.frame)
-
-        try assertPolylineAvoidsCardInteriors(bottomEdge.points, cards: [bottomA, bottomB])
-        let lastBottom = try #require(bottomEdge.points.last)
-        let prevBottom = bottomEdge.points[bottomEdge.points.count - 2]
-        #expect(abs(lastBottom.y - bottomB.maxY) < 1.0)
-        #expect(prevBottom.y > lastBottom.y)
+        try assertAlignedOrthogonalEdge(
+            alignment: "align row a b",
+            edgeLine: "a:R --> B:b",
+            targetID: "b",
+            expectedEntrySide: .bottom
+        )
+        try assertAlignedOrthogonalEdge(
+            alignment: "align column a b",
+            edgeLine: "a:R --> T:b",
+            targetID: "b",
+            expectedEntrySide: .top
+        )
+        try assertAlignedOrthogonalEdge(
+            alignment: "align column a b",
+            edgeLine: "b:R --> T:a",
+            targetID: "a",
+            expectedEntrySide: .top
+        )
     }
 
     @Test("Sibling overlap resolution preserves declared row and column alignments across group boundaries")
     func siblingOverlapResolutionPreservesRowAndColumnAlignments() throws {
-        let rowSource = """
-            architecture-beta
-              group prod(cloud)[Production]
-              service a(server)[A] in prod
-              service b(server)[B]
-              service c(server)[C] in prod
-              align row a b c
-            """
-        let rowLayout = ArchitectureLayoutEngine.layout(
-            try #require(DashboardMermaidParser.parse(rowSource).architecture))
-        let prodRow = try #require(rowLayout.groups.first { $0.id == "prod" }?.frame)
-        let rowServices = Dictionary(uniqueKeysWithValues: rowLayout.services.map { ($0.id, $0.frame) })
-        let rowA = try #require(rowServices["a"])
-        let rowB = try #require(rowServices["b"])
-        let rowC = try #require(rowServices["c"])
-
-        #expect(abs(rowA.midY - rowB.midY) < 1.0)
-        #expect(abs(rowB.midY - rowC.midY) < 1.0)
-        #expect(!prodRow.intersects(rowB))
-        #expect(prodRow.contains(rowA) && prodRow.contains(rowC))
-
-        let columnSource = """
-            architecture-beta
-              group prod(cloud)[Production]
-              service a(server)[A] in prod
-              service b(server)[B]
-              service c(server)[C] in prod
-              align column a b c
-            """
-        let colLayout = ArchitectureLayoutEngine.layout(
-            try #require(DashboardMermaidParser.parse(columnSource).architecture))
-        let prodCol = try #require(colLayout.groups.first { $0.id == "prod" }?.frame)
-        let colServices = Dictionary(uniqueKeysWithValues: colLayout.services.map { ($0.id, $0.frame) })
-        let colA = try #require(colServices["a"])
-        let colB = try #require(colServices["b"])
-        let colC = try #require(colServices["c"])
-
-        #expect(abs(colA.midX - colB.midX) < 1.0)
-        #expect(abs(colB.midX - colC.midX) < 1.0)
-        #expect(!prodCol.intersects(colB))
-        #expect(prodCol.contains(colA) && prodCol.contains(colC))
+        try assertGroupBoundaryRowAlignment(includeDualColumnPeer: false)
+        try assertGroupBoundaryRowAlignment(includeDualColumnPeer: true)
+        try assertGroupBoundaryColumnAlignment(includeDualRowPeer: false)
+        try assertGroupBoundaryColumnAlignment(includeDualRowPeer: true)
     }
 
     @Test("Nested empty groups preserve resolved sibling translations without top-level overlap")
@@ -247,6 +195,86 @@ struct ArchitectureLayoutEngineTests {
 }
 
 extension ArchitectureLayoutEngineTests {
+    private func assertAlignedOrthogonalEdge(
+        alignment: String,
+        edgeLine: String,
+        targetID: String,
+        expectedEntrySide: DashboardMermaidArchitectureSide
+    ) throws {
+        let source = """
+            architecture-beta
+              service a(server)[Service A]
+              service b(database)[Service B]
+              \(alignment)
+              \(edgeLine)
+            """
+        let layout = ArchitectureLayoutEngine.layout(try #require(DashboardMermaidParser.parse(source).architecture))
+        let edge = try #require(layout.edges.first)
+        let serviceMap = Dictionary(uniqueKeysWithValues: layout.services.map { ($0.id, $0.frame) })
+        let frameA = try #require(serviceMap["a"])
+        let frameB = try #require(serviceMap["b"])
+        let targetFrame = try #require(serviceMap[targetID])
+
+        try assertPolylineAvoidsCardInteriors(edge.points, cards: [frameA, frameB])
+        let lastPoint = try #require(edge.points.last)
+        let previousPoint = edge.points[edge.points.count - 2]
+        if expectedEntrySide == .top {
+            #expect(abs(lastPoint.y - targetFrame.minY) < 1.0)
+            #expect(abs(previousPoint.x - lastPoint.x) < 1.0)
+            #expect(previousPoint.y < lastPoint.y)
+        } else if expectedEntrySide == .bottom {
+            #expect(abs(lastPoint.y - targetFrame.maxY) < 1.0)
+            #expect(abs(previousPoint.x - lastPoint.x) < 1.0)
+            #expect(previousPoint.y > lastPoint.y)
+        }
+    }
+
+    private func assertGroupBoundaryRowAlignment(includeDualColumnPeer: Bool) throws {
+        let extraPeer = includeDualColumnPeer ? "  service d(server)[D]\n  align column b d\n" : ""
+        let source =
+            "architecture-beta\n  group prod(cloud)[Production]\n  service a(server)[A] in prod\n"
+            + "  service b(server)[B]\n  service c(server)[C] in prod\n  align row a b c\n" + extraPeer
+        let layout = ArchitectureLayoutEngine.layout(try #require(DashboardMermaidParser.parse(source).architecture))
+        let prodFrame = try #require(layout.groups.first { $0.id == "prod" }?.frame)
+        let services = Dictionary(uniqueKeysWithValues: layout.services.map { ($0.id, $0.frame) })
+        let frameA = try #require(services["a"])
+        let frameB = try #require(services["b"])
+        let frameC = try #require(services["c"])
+
+        #expect(abs(frameA.midY - frameB.midY) < 1.0)
+        #expect(abs(frameB.midY - frameC.midY) < 1.0)
+        #expect(!prodFrame.intersects(frameB))
+        #expect(prodFrame.contains(frameA) && prodFrame.contains(frameC))
+        if includeDualColumnPeer {
+            let frameD = try #require(services["d"])
+            #expect(abs(frameB.midX - frameD.midX) < 1.0)
+            #expect(!prodFrame.intersects(frameD))
+        }
+    }
+
+    private func assertGroupBoundaryColumnAlignment(includeDualRowPeer: Bool) throws {
+        let extraPeer = includeDualRowPeer ? "  service d(server)[D]\n  align row b d\n" : ""
+        let source =
+            "architecture-beta\n  group prod(cloud)[Production]\n  service a(server)[A] in prod\n"
+            + "  service b(server)[B]\n  service c(server)[C] in prod\n  align column a b c\n" + extraPeer
+        let layout = ArchitectureLayoutEngine.layout(try #require(DashboardMermaidParser.parse(source).architecture))
+        let prodFrame = try #require(layout.groups.first { $0.id == "prod" }?.frame)
+        let services = Dictionary(uniqueKeysWithValues: layout.services.map { ($0.id, $0.frame) })
+        let frameA = try #require(services["a"])
+        let frameB = try #require(services["b"])
+        let frameC = try #require(services["c"])
+
+        #expect(abs(frameA.midX - frameB.midX) < 1.0)
+        #expect(abs(frameB.midX - frameC.midX) < 1.0)
+        #expect(!prodFrame.intersects(frameB))
+        #expect(prodFrame.contains(frameA) && prodFrame.contains(frameC))
+        if includeDualRowPeer {
+            let frameD = try #require(services["d"])
+            #expect(abs(frameB.midY - frameD.midY) < 1.0)
+            #expect(!prodFrame.intersects(frameD))
+        }
+    }
+
     private func assertPolylineAvoidsCardInteriors(_ points: [CGPoint], cards: [CGRect]) throws {
         #expect(points.count >= 2)
         for index in 0..<(points.count - 1) {

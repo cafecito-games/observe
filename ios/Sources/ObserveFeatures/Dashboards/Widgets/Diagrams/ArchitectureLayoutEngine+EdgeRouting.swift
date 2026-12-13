@@ -249,4 +249,133 @@ extension ArchitectureLayoutEngine {
         }
         return obstacles
     }
+
+    internal static func computeCollisionFreeLabelCenter(
+        for points: [CGPoint],
+        staticObstacles: [CGRect],
+        occupiedLabels: inout [CGRect]
+    ) -> CGPoint {
+        guard points.count >= 2 else {
+            return points.first ?? .zero
+        }
+        let segmentRange = points.count >= 4 ? 1..<(points.count - 2) : 0..<(points.count - 1)
+        var bestIndex = segmentRange.lowerBound
+        var bestLength: CGFloat = -1
+        for index in segmentRange {
+            let length = hypot(points[index + 1].x - points[index].x, points[index + 1].y - points[index].y)
+            if length > bestLength {
+                bestLength = length
+                bestIndex = index
+            }
+        }
+
+        let start = points[bestIndex]
+        let end = points[bestIndex + 1]
+        let midpoint = CGPoint(x: (start.x + end.x) / 2, y: (start.y + end.y) / 2)
+        let isHorizontalSegment = abs(end.x - start.x) >= abs(end.y - start.y)
+
+        for offset in [CGFloat(0), -24, 24, -48, 48, -72, 72] {
+            let candidate =
+                isHorizontalSegment
+                ? CGPoint(x: midpoint.x, y: midpoint.y + offset)
+                : CGPoint(x: midpoint.x + offset, y: midpoint.y)
+            let rect = labelRect(centeredAt: candidate)
+            let hitsStatic = staticObstacles.contains(where: { $0.intersects(rect) })
+            let hitsLabel = occupiedLabels.contains(where: { $0.intersects(rect) })
+            if !hitsStatic && !hitsLabel {
+                occupiedLabels.append(rect)
+                return candidate
+            }
+        }
+        occupiedLabels.append(labelRect(centeredAt: midpoint))
+        return midpoint
+    }
+
+    private static func labelRect(centeredAt center: CGPoint) -> CGRect {
+        CGRect(
+            x: center.x - Constants.labelCollisionHalfWidth,
+            y: center.y - Constants.labelCollisionHalfHeight,
+            width: Constants.labelCollisionHalfWidth * 2,
+            height: Constants.labelCollisionHalfHeight * 2
+        )
+    }
+
+    internal static func polylineHitsObstacles(_ points: [CGPoint], obstacles: [CGRect]) -> Bool {
+        guard points.count >= 2, !obstacles.isEmpty else { return false }
+        for index in 0..<(points.count - 1) {
+            let segmentRect = CGRect(
+                x: min(points[index].x, points[index + 1].x) - 2,
+                y: min(points[index].y, points[index + 1].y) - 2,
+                width: abs(points[index + 1].x - points[index].x) + 4,
+                height: abs(points[index + 1].y - points[index].y) + 4
+            )
+            if obstacles.contains(where: { $0.insetBy(dx: -4, dy: -4).intersects(segmentRect) }) {
+                return true
+            }
+        }
+        return false
+    }
+
+    internal static func interiorSegmentsHitEndpointFrames(
+        _ points: [CGPoint],
+        request: OrthogonalRouteRequest
+    ) -> Bool {
+        guard points.count >= 4 else { return false }
+        let startInterior = request.startFrame.insetBy(dx: 1, dy: 1)
+        let endInterior = request.endFrame.insetBy(dx: 1, dy: 1)
+
+        if !endInterior.isEmpty && segmentIntersects(points[0], points[1], rect: endInterior) {
+            return true
+        }
+        let lastStart = points[points.count - 2]
+        let lastEnd = points[points.count - 1]
+        if !startInterior.isEmpty && segmentIntersects(lastStart, lastEnd, rect: startInterior) {
+            return true
+        }
+
+        let interiors = [startInterior, endInterior].filter { !$0.isEmpty }
+        for index in 1..<(points.count - 2) {
+            for interior in interiors where segmentIntersects(points[index], points[index + 1], rect: interior) {
+                return true
+            }
+        }
+        return false
+    }
+
+    private static func segmentIntersects(_ first: CGPoint, _ second: CGPoint, rect: CGRect) -> Bool {
+        let segmentRect = CGRect(
+            x: min(first.x, second.x),
+            y: min(first.y, second.y),
+            width: max(1, abs(second.x - first.x)),
+            height: max(1, abs(second.y - first.y))
+        )
+        return rect.intersects(segmentRect)
+    }
+
+    internal static func simplifyPolyline(_ points: [CGPoint]) -> [CGPoint] {
+        var result: [CGPoint] = []
+        for point in points {
+            if let last = result.last, hypot(point.x - last.x, point.y - last.y) < 0.5 {
+                continue
+            }
+            while result.count >= 2 {
+                let first = result[result.count - 2]
+                let middle = result[result.count - 1]
+                let deltaOneX = middle.x - first.x
+                let deltaOneY = middle.y - first.y
+                let deltaTwoX = point.x - middle.x
+                let deltaTwoY = point.y - middle.y
+                let sameDirection = (deltaOneX * deltaTwoX + deltaOneY * deltaTwoY) >= 0
+                let collinearX = abs(deltaOneX) < 0.5 && abs(deltaTwoX) < 0.5
+                let collinearY = abs(deltaOneY) < 0.5 && abs(deltaTwoY) < 0.5
+                if sameDirection && (collinearX || collinearY) {
+                    result.removeLast()
+                } else {
+                    break
+                }
+            }
+            result.append(point)
+        }
+        return result
+    }
 }

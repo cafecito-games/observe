@@ -111,9 +111,7 @@ extension ArchitectureLayoutEngine {
         }
 
         let candidate = [request.start, startStub, corner, endStub, request.end]
-        let hitsObstacle = polylineHitsObstacles(candidate, obstacles: obstacles)
-        let hitsEndpoint = interiorSegmentsHitEndpointFrames(candidate, endpointFrames: request.endpointFrames)
-        return (hitsObstacle || hitsEndpoint) ? nil : candidate
+        return isRouteClear(candidate, request: request, obstacles: obstacles) ? candidate : nil
     }
 
     private static func tryFacingHorizontalRoute(
@@ -141,9 +139,7 @@ extension ArchitectureLayoutEngine {
                 request.end,
             ]
         }
-        let hitsObstacle = polylineHitsObstacles(candidate, obstacles: obstacles)
-        let hitsEndpoint = interiorSegmentsHitEndpointFrames(candidate, endpointFrames: request.endpointFrames)
-        return (hitsObstacle || hitsEndpoint) ? nil : candidate
+        return isRouteClear(candidate, request: request, obstacles: obstacles) ? candidate : nil
     }
 
     private static func tryFacingVerticalRoute(
@@ -171,9 +167,7 @@ extension ArchitectureLayoutEngine {
                 request.end,
             ]
         }
-        let hitsObstacle = polylineHitsObstacles(candidate, obstacles: obstacles)
-        let hitsEndpoint = interiorSegmentsHitEndpointFrames(candidate, endpointFrames: request.endpointFrames)
-        return (hitsObstacle || hitsEndpoint) ? nil : candidate
+        return isRouteClear(candidate, request: request, obstacles: obstacles) ? candidate : nil
     }
 
     private static func buildBypassRoute(
@@ -183,30 +177,121 @@ extension ArchitectureLayoutEngine {
     ) -> [CGPoint] {
         let allFrames = obstacles + request.endpointFrames
         let laneOffset = CGFloat(laneIndex) * Constants.bypassLaneSpacing
-        let routeHorizontally = isHorizontal(request.startSide) || isHorizontal(request.endSide)
-
-        if routeHorizontally {
-            return buildHorizontalBypass(request: request, allFrames: allFrames, laneOffset: laneOffset)
+        let candidates = bypassCandidates(request: request, allFrames: allFrames, laneOffset: laneOffset)
+        for candidate in candidates where isRouteClear(candidate, request: request, obstacles: obstacles) {
+            return candidate
         }
-        return buildVerticalBypass(request: request, allFrames: allFrames, laneOffset: laneOffset)
+        for candidate in candidates where !interiorSegmentsHitEndpointFrames(candidate, request: request) {
+            return candidate
+        }
+        return candidates.first ?? [request.start, request.end]
     }
 
-    private static func buildHorizontalBypass(
+    private static func bypassCandidates(
         request: OrthogonalRouteRequest,
         allFrames: [CGRect],
         laneOffset: CGFloat
+    ) -> [[CGPoint]] {
+        let startStub = request.startStub
+        let endStub = request.endStub
+        var candidates: [[CGPoint]] = []
+
+        if let gapY = clearVerticalGapMidY(startFrame: request.startFrame, endFrame: request.endFrame) {
+            candidates.append(horizontalChannelRoute(request: request, channelY: gapY))
+        }
+        if let gapX = clearHorizontalGapMidX(startFrame: request.startFrame, endFrame: request.endFrame) {
+            candidates.append(verticalChannelRoute(request: request, channelX: gapX))
+        }
+
+        let bounds = exteriorBounds(for: allFrames, startStub: startStub, endStub: endStub, laneOffset: laneOffset)
+        let preferBelow = request.startSide == .bottom || request.endSide == .bottom
+        let horizontalChannels = preferBelow ? [bounds.lowerY, bounds.upperY] : [bounds.upperY, bounds.lowerY]
+        let preferLeft = request.startSide == .left || request.endSide == .left
+        let verticalChannels = preferLeft ? [bounds.leftX, bounds.rightX] : [bounds.rightX, bounds.leftX]
+
+        let preferHorizontalFirst = isHorizontal(request.startSide) || isHorizontal(request.endSide)
+        let horizontalRoutes = horizontalChannels.map { horizontalChannelRoute(request: request, channelY: $0) }
+        let verticalRoutes = verticalChannels.map { verticalChannelRoute(request: request, channelX: $0) }
+        if preferHorizontalFirst {
+            candidates.append(contentsOf: horizontalRoutes)
+            candidates.append(contentsOf: verticalRoutes)
+        } else {
+            candidates.append(contentsOf: verticalRoutes)
+            candidates.append(contentsOf: horizontalRoutes)
+        }
+
+        appendPerimeterCandidates(
+            request: request,
+            verticalChannels: verticalChannels,
+            horizontalChannels: horizontalChannels,
+            into: &candidates
+        )
+        return candidates
+    }
+
+    private static func appendPerimeterCandidates(
+        request: OrthogonalRouteRequest,
+        verticalChannels: [CGFloat],
+        horizontalChannels: [CGFloat],
+        into candidates: inout [[CGPoint]]
+    ) {
+        let startStub = request.startStub
+        let endStub = request.endStub
+        for sideX in verticalChannels {
+            for sideY in horizontalChannels {
+                candidates.append([
+                    request.start,
+                    startStub,
+                    CGPoint(x: sideX, y: startStub.y),
+                    CGPoint(x: sideX, y: sideY),
+                    CGPoint(x: endStub.x, y: sideY),
+                    endStub,
+                    request.end,
+                ])
+                candidates.append([
+                    request.start,
+                    startStub,
+                    CGPoint(x: startStub.x, y: sideY),
+                    CGPoint(x: sideX, y: sideY),
+                    CGPoint(x: sideX, y: endStub.y),
+                    endStub,
+                    request.end,
+                ])
+            }
+        }
+    }
+
+    private struct ExteriorBounds {
+        let upperY: CGFloat
+        let lowerY: CGFloat
+        let leftX: CGFloat
+        let rightX: CGFloat
+    }
+
+    private static func exteriorBounds(
+        for allFrames: [CGRect],
+        startStub: CGPoint,
+        endStub: CGPoint,
+        laneOffset: CGFloat
+    ) -> ExteriorBounds {
+        let minY = min(startStub.y, endStub.y, allFrames.map(\.minY).min() ?? startStub.y)
+        let maxY = max(startStub.y, endStub.y, allFrames.map(\.maxY).max() ?? startStub.y)
+        let minX = min(startStub.x, endStub.x, allFrames.map(\.minX).min() ?? startStub.x)
+        let maxX = max(startStub.x, endStub.x, allFrames.map(\.maxX).max() ?? startStub.x)
+        return ExteriorBounds(
+            upperY: minY - 26 - laneOffset,
+            lowerY: maxY + 26 + laneOffset,
+            leftX: minX - 26 - laneOffset,
+            rightX: maxX + 26 + laneOffset
+        )
+    }
+
+    private static func horizontalChannelRoute(
+        request: OrthogonalRouteRequest,
+        channelY: CGFloat
     ) -> [CGPoint] {
         let startStub = request.startStub
         let endStub = request.endStub
-        let minY = min(startStub.y, endStub.y)
-        let maxY = max(startStub.y, endStub.y)
-        let spanMinX = min(startStub.x, endStub.x) - 24
-        let spanMaxX = max(startStub.x, endStub.x) + 24
-        let intervening = allFrames.filter { $0.maxX >= spanMinX && $0.minX <= spanMaxX }
-        let upperBoundY = min(minY, intervening.map(\.minY).min() ?? minY) - 26 - laneOffset
-        let lowerBoundY = max(maxY, intervening.map(\.maxY).max() ?? maxY) + 26 + laneOffset
-        let preferBelow = request.startSide == .bottom || request.endSide == .bottom
-        let channelY = preferBelow ? lowerBoundY : upperBoundY
         return [
             request.start,
             startStub,
@@ -217,21 +302,12 @@ extension ArchitectureLayoutEngine {
         ]
     }
 
-    private static func buildVerticalBypass(
+    private static func verticalChannelRoute(
         request: OrthogonalRouteRequest,
-        allFrames: [CGRect],
-        laneOffset: CGFloat
+        channelX: CGFloat
     ) -> [CGPoint] {
         let startStub = request.startStub
         let endStub = request.endStub
-        let minX = min(startStub.x, endStub.x)
-        let maxX = max(startStub.x, endStub.x)
-        let spanMinY = min(startStub.y, endStub.y) - 24
-        let spanMaxY = max(startStub.y, endStub.y) + 24
-        let intervening = allFrames.filter { $0.maxY >= spanMinY && $0.minY <= spanMaxY }
-        let rightBoundX = max(maxX, intervening.map(\.maxX).max() ?? maxX) + 26 + laneOffset
-        let leftBoundX = min(minX, intervening.map(\.minX).min() ?? minX) - 26 - laneOffset
-        let channelX = (request.startSide == .left || request.endSide == .left) ? leftBoundX : rightBoundX
         return [
             request.start,
             startStub,
@@ -242,121 +318,34 @@ extension ArchitectureLayoutEngine {
         ]
     }
 
-    private static func polylineHitsObstacles(_ points: [CGPoint], obstacles: [CGRect]) -> Bool {
-        guard points.count >= 2, !obstacles.isEmpty else { return false }
-        for index in 0..<(points.count - 1) {
-            let segmentRect = CGRect(
-                x: min(points[index].x, points[index + 1].x) - 2,
-                y: min(points[index].y, points[index + 1].y) - 2,
-                width: abs(points[index + 1].x - points[index].x) + 4,
-                height: abs(points[index + 1].y - points[index].y) + 4
-            )
-            if obstacles.contains(where: { $0.insetBy(dx: -4, dy: -4).intersects(segmentRect) }) {
-                return true
-            }
+    private static func clearVerticalGapMidY(startFrame: CGRect, endFrame: CGRect) -> CGFloat? {
+        guard !startFrame.isEmpty, !endFrame.isEmpty else { return nil }
+        if startFrame.maxY + 8 < endFrame.minY {
+            return (startFrame.maxY + endFrame.minY) / 2
         }
-        return false
+        if endFrame.maxY + 8 < startFrame.minY {
+            return (endFrame.maxY + startFrame.minY) / 2
+        }
+        return nil
     }
 
-    private static func interiorSegmentsHitEndpointFrames(
+    private static func clearHorizontalGapMidX(startFrame: CGRect, endFrame: CGRect) -> CGFloat? {
+        guard !startFrame.isEmpty, !endFrame.isEmpty else { return nil }
+        if startFrame.maxX + 8 < endFrame.minX {
+            return (startFrame.maxX + endFrame.minX) / 2
+        }
+        if endFrame.maxX + 8 < startFrame.minX {
+            return (endFrame.maxX + startFrame.minX) / 2
+        }
+        return nil
+    }
+
+    private static func isRouteClear(
         _ points: [CGPoint],
-        endpointFrames: [CGRect]
+        request: OrthogonalRouteRequest,
+        obstacles: [CGRect]
     ) -> Bool {
-        guard points.count >= 4, !endpointFrames.isEmpty else { return false }
-        let interiors = endpointFrames.compactMap { frame -> CGRect? in
-            let shrunk = frame.insetBy(dx: 1, dy: 1)
-            return shrunk.isEmpty ? nil : shrunk
-        }
-        guard !interiors.isEmpty else { return false }
-
-        for index in 1..<(points.count - 2) {
-            let segmentRect = CGRect(
-                x: min(points[index].x, points[index + 1].x),
-                y: min(points[index].y, points[index + 1].y),
-                width: max(1, abs(points[index + 1].x - points[index].x)),
-                height: max(1, abs(points[index + 1].y - points[index].y))
-            )
-            if interiors.contains(where: { $0.intersects(segmentRect) }) {
-                return true
-            }
-        }
-        return false
-    }
-
-    private static func simplifyPolyline(_ points: [CGPoint]) -> [CGPoint] {
-        var result: [CGPoint] = []
-        for point in points {
-            if let last = result.last, hypot(point.x - last.x, point.y - last.y) < 0.5 {
-                continue
-            }
-            while result.count >= 2 {
-                let first = result[result.count - 2]
-                let middle = result[result.count - 1]
-                let deltaOneX = middle.x - first.x
-                let deltaOneY = middle.y - first.y
-                let deltaTwoX = point.x - middle.x
-                let deltaTwoY = point.y - middle.y
-                let sameDirection = (deltaOneX * deltaTwoX + deltaOneY * deltaTwoY) >= 0
-                let collinearX = abs(deltaOneX) < 0.5 && abs(deltaTwoX) < 0.5
-                let collinearY = abs(deltaOneY) < 0.5 && abs(deltaTwoY) < 0.5
-                if sameDirection && (collinearX || collinearY) {
-                    result.removeLast()
-                } else {
-                    break
-                }
-            }
-            result.append(point)
-        }
-        return result
-    }
-
-    internal static func computeCollisionFreeLabelCenter(
-        for points: [CGPoint],
-        staticObstacles: [CGRect],
-        occupiedLabels: inout [CGRect]
-    ) -> CGPoint {
-        guard points.count >= 2 else {
-            return points.first ?? .zero
-        }
-        let segmentRange = points.count >= 4 ? 1..<(points.count - 2) : 0..<(points.count - 1)
-        var bestIndex = segmentRange.lowerBound
-        var bestLength: CGFloat = -1
-        for index in segmentRange {
-            let length = hypot(points[index + 1].x - points[index].x, points[index + 1].y - points[index].y)
-            if length > bestLength {
-                bestLength = length
-                bestIndex = index
-            }
-        }
-
-        let start = points[bestIndex]
-        let end = points[bestIndex + 1]
-        let midpoint = CGPoint(x: (start.x + end.x) / 2, y: (start.y + end.y) / 2)
-        let isHorizontalSegment = abs(end.x - start.x) >= abs(end.y - start.y)
-
-        for offset in [CGFloat(0), -24, 24, -48, 48, -72, 72] {
-            let candidate =
-                isHorizontalSegment
-                ? CGPoint(x: midpoint.x, y: midpoint.y + offset)
-                : CGPoint(x: midpoint.x + offset, y: midpoint.y)
-            let rect = labelRect(centeredAt: candidate)
-            let hitsStatic = staticObstacles.contains(where: { $0.intersects(rect) })
-            let hitsLabel = occupiedLabels.contains(where: { $0.intersects(rect) })
-            if !hitsStatic && !hitsLabel {
-                occupiedLabels.append(rect)
-                return candidate
-            }
-        }
-        occupiedLabels.append(labelRect(centeredAt: midpoint))
-        return midpoint
-    }
-
-    private static func labelRect(centeredAt center: CGPoint) -> CGRect {
-        CGRect(
-            x: center.x - Constants.labelCollisionHalfWidth,
-            y: center.y - Constants.labelCollisionHalfHeight,
-            width: Constants.labelCollisionHalfWidth * 2,
-            height: Constants.labelCollisionHalfHeight * 2
-        )
+        !polylineHitsObstacles(points, obstacles: obstacles)
+            && !interiorSegmentsHitEndpointFrames(points, request: request)
     }
 }
