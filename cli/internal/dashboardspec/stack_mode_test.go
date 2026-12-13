@@ -95,3 +95,133 @@ func TestStackModeYAMLMalformedTypesRejected(t *testing.T) {
 		})
 	}
 }
+
+func TestStackModeYAMLMergeKeyPrecedenceAndNullRejection(t *testing.T) {
+	if os.Getenv("GOWORK") == "off" {
+		t.Skip("requires workspace sdk/go/dashboard")
+	}
+
+	t.Run("merged single alias with null stack_mode is rejected", func(t *testing.T) {
+		rawYAML := `version: 1
+dashboard: merge-null
+title: Merge Null
+project: api
+queries:
+  reqs:
+    metric: http.requests
+    agg: rate
+    where: &null_stack
+      stack_mode: null
+sections:
+  - id: s
+    title: S
+    rows:
+      - height: medium
+        widgets:
+          - <<: *null_stack
+            type: stacked_area
+            metric: http.requests
+            agg: rate
+`
+		_, err := ParseYAML("merge-null.yaml", []byte(rawYAML))
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "stack_mode")
+		assert.Contains(t, err.Error(), "not null")
+	})
+
+	t.Run("merged sequence where earlier alias is null is rejected", func(t *testing.T) {
+		rawYAML := `version: 1
+dashboard: merge-seq-null-first
+title: Merge Seq Null First
+project: api
+queries:
+  q_null:
+    metric: http.requests
+    agg: rate
+    where: &null_stack
+      stack_mode: null
+  q_pct:
+    metric: http.requests
+    agg: rate
+    where: &pct_stack
+      stack_mode: percent
+sections:
+  - id: s
+    title: S
+    rows:
+      - height: medium
+        widgets:
+          - <<: [*null_stack, *pct_stack]
+            type: stacked_area
+            metric: http.requests
+            agg: rate
+`
+		_, err := ParseYAML("merge-seq.yaml", []byte(rawYAML))
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "not null")
+	})
+
+	t.Run("merged sequence where earlier alias is percent overrides later null", func(t *testing.T) {
+		rawYAML := `version: 1
+dashboard: merge-seq-pct-first
+title: Merge Seq Percent First
+project: api
+queries:
+  q_null:
+    metric: http.requests
+    agg: rate
+    where: &null_stack
+      stack_mode: null
+  q_pct:
+    metric: http.requests
+    agg: rate
+    where: &pct_stack
+      stack_mode: percent
+sections:
+  - id: s
+    title: S
+    rows:
+      - height: medium
+        widgets:
+          - <<: [*pct_stack, *null_stack]
+            type: stacked_area
+            metric: http.requests
+            agg: rate
+`
+		board, err := ParseYAML("merge-seq-ok.yaml", []byte(rawYAML))
+		require.NoError(t, err)
+		compiled, err := CompileJSON(board)
+		require.NoError(t, err)
+		assert.Contains(t, string(compiled), `"stack_mode":"percent"`)
+	})
+
+	t.Run("explicit widget stack_mode overrides merged null", func(t *testing.T) {
+		rawYAML := `version: 1
+dashboard: merge-override
+title: Merge Override
+project: api
+queries:
+  reqs:
+    metric: http.requests
+    agg: rate
+    where: &null_stack
+      stack_mode: null
+sections:
+  - id: s
+    title: S
+    rows:
+      - height: medium
+        widgets:
+          - <<: *null_stack
+            type: stacked_area
+            metric: http.requests
+            agg: rate
+            stack_mode: percent
+`
+		board, err := ParseYAML("merge-override.yaml", []byte(rawYAML))
+		require.NoError(t, err)
+		compiled, err := CompileJSON(board)
+		require.NoError(t, err)
+		assert.Contains(t, string(compiled), `"stack_mode":"percent"`)
+	})
+}

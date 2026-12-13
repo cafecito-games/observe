@@ -471,20 +471,20 @@ func findExplicitNullWidgetStyles(file string, rootMapping *yaml.Node) ParseErro
 }
 
 func findNullWidgetStackModes(file string, rootMapping *yaml.Node) ParseErrors {
-	sectionsNode := mappingValue(rootMapping, "sections")
-	if sectionsNode == nil || sectionsNode.Kind != yaml.SequenceNode {
+	_, sectionsNode, found := resolveMappingEntry(rootMapping, "sections", make(map[*yaml.Node]bool))
+	if !found || sectionsNode == nil || sectionsNode.Kind != yaml.SequenceNode {
 		return nil
 	}
 
 	var errs ParseErrors
 	for _, sectionNode := range sectionsNode.Content {
-		rowsNode := mappingValue(resolveYAMLAlias(sectionNode), "rows")
-		if rowsNode == nil || rowsNode.Kind != yaml.SequenceNode {
+		_, rowsNode, hasRows := resolveMappingEntry(resolveYAMLAlias(sectionNode), "rows", make(map[*yaml.Node]bool))
+		if !hasRows || rowsNode == nil || rowsNode.Kind != yaml.SequenceNode {
 			continue
 		}
 		for _, rowNode := range rowsNode.Content {
-			widgetsNode := mappingValue(resolveYAMLAlias(rowNode), "widgets")
-			if widgetsNode == nil || widgetsNode.Kind != yaml.SequenceNode {
+			_, widgetsNode, hasWidgets := resolveMappingEntry(resolveYAMLAlias(rowNode), "widgets", make(map[*yaml.Node]bool))
+			if !hasWidgets || widgetsNode == nil || widgetsNode.Kind != yaml.SequenceNode {
 				continue
 			}
 			for _, widgetNode := range widgetsNode.Content {
@@ -492,25 +492,59 @@ func findNullWidgetStackModes(file string, rootMapping *yaml.Node) ParseErrors {
 				if widgetMapping == nil || widgetMapping.Kind != yaml.MappingNode {
 					continue
 				}
-				for index := 0; index+1 < len(widgetMapping.Content); index += 2 {
-					keyNode := widgetMapping.Content[index]
-					valueNode := resolveYAMLAlias(widgetMapping.Content[index+1])
-					if keyNode.Kind != yaml.ScalarNode || keyNode.Value != "stack_mode" {
-						continue
-					}
-					if valueNode != nil && valueNode.Kind == yaml.ScalarNode && valueNode.Tag == "!!null" {
-						errs = append(errs, ParseError{
-							File:    file,
-							Line:    max(keyNode.Line, 1),
-							Column:  max(keyNode.Column, 1),
-							Message: `stack_mode must be a string ("absolute" or "percent"), not null`,
-						})
-					}
+				keyNode, valueNode, hasStackMode := resolveMappingEntry(widgetMapping, "stack_mode", make(map[*yaml.Node]bool))
+				if hasStackMode && valueNode != nil && valueNode.Kind == yaml.ScalarNode && valueNode.Tag == "!!null" {
+					errs = append(errs, ParseError{
+						File:    file,
+						Line:    max(keyNode.Line, 1),
+						Column:  max(keyNode.Column, 1),
+						Message: `stack_mode must be a string ("absolute" or "percent"), not null`,
+					})
 				}
 			}
 		}
 	}
 	return errs
+}
+
+func resolveMappingEntry(mapping *yaml.Node, key string, visited map[*yaml.Node]bool) (*yaml.Node, *yaml.Node, bool) {
+	mapping = resolveYAMLAlias(mapping)
+	if mapping == nil || mapping.Kind != yaml.MappingNode || visited[mapping] {
+		return nil, nil, false
+	}
+	visited[mapping] = true
+	defer delete(visited, mapping)
+
+	for index := 0; index+1 < len(mapping.Content); index += 2 {
+		keyNode := mapping.Content[index]
+		if keyNode.Kind == yaml.ScalarNode && keyNode.Value == key && keyNode.Tag != "!!merge" {
+			return keyNode, resolveYAMLAlias(mapping.Content[index+1]), true
+		}
+	}
+
+	for index := 0; index+1 < len(mapping.Content); index += 2 {
+		keyNode := mapping.Content[index]
+		if keyNode.Kind != yaml.ScalarNode || (keyNode.Tag != "!!merge" && keyNode.Value != "<<") {
+			continue
+		}
+		mergeTarget := resolveYAMLAlias(mapping.Content[index+1])
+		if mergeTarget == nil {
+			continue
+		}
+		switch mergeTarget.Kind {
+		case yaml.MappingNode:
+			if foundKey, foundValue, ok := resolveMappingEntry(mergeTarget, key, visited); ok {
+				return foundKey, foundValue, true
+			}
+		case yaml.SequenceNode:
+			for _, element := range mergeTarget.Content {
+				if foundKey, foundValue, ok := resolveMappingEntry(element, key, visited); ok {
+					return foundKey, foundValue, true
+				}
+			}
+		}
+	}
+	return nil, nil, false
 }
 
 func resolveYAMLAlias(node *yaml.Node) *yaml.Node {
@@ -537,6 +571,7 @@ func mappingEntry(mapping *yaml.Node, key string) (*yaml.Node, *yaml.Node) {
 	}
 	return nil, nil
 }
+
 func nodePosition(node *yaml.Node, data []byte) (int, int) {
 	if node != nil && node.Line > 0 {
 		column := node.Column
