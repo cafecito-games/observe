@@ -572,3 +572,54 @@ func TestGetTraceWithOptionsArchiveWindowScoping(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, fallback.Transactions, 1)
 }
+
+func TestGetTracePreservesUnboundedLogsBeyondDefaultLimit(t *testing.T) {
+	t.Parallel()
+
+	store := openTestStore(t, nil)
+	ctx := context.Background()
+
+	const (
+		traceID  = "34343434343434343434343434343434"
+		logCount = 600
+	)
+	baseTime := time.Date(2026, 12, 7, 10, 0, 0, 0, time.UTC)
+
+	logs := make([]model.LogRecord, 0, logCount)
+	for index := range logCount {
+		logs = append(logs, model.LogRecord{
+			Timestamp: baseTime.Add(time.Duration(index) * time.Millisecond),
+			ProjectID: "1",
+			Level:     "info",
+			Severity:  9,
+			Service:   "api",
+			TraceID:   traceID,
+			Body:      fmt.Sprintf("diag-log-%03d", index),
+		})
+	}
+	require.NoError(t, store.Ingest(ctx, &model.DecodedEnvelope{
+		ProjectID: "1",
+		Logs:      logs,
+	}))
+	require.NoError(t, store.Flush(ctx))
+
+	// Internal GetTrace returns all 600 logs in chronological order without truncation,
+	// preserving diagnostic bundle counts and tail-window log selection.
+	fullBundle, err := store.GetTrace(ctx, traceID)
+	require.NoError(t, err)
+	require.Len(t, fullBundle.Logs, logCount)
+	assert.False(t, fullBundle.LogsTruncated)
+	assert.Equal(t, "diag-log-000", fullBundle.Logs[0].Body)
+	assert.Equal(t, "diag-log-570", fullBundle.Logs[logCount-30].Body)
+	assert.Equal(t, "diag-log-599", fullBundle.Logs[logCount-1].Body)
+
+	// GetTraceWithOptions without an explicit limit still applies the default 500-log cap.
+	boundedBundle, err := store.GetTraceWithOptions(ctx, model.TraceQuery{
+		TraceID: traceID,
+	})
+	require.NoError(t, err)
+	require.Len(t, boundedBundle.Logs, defaultTraceLogLimit)
+	assert.True(t, boundedBundle.LogsTruncated)
+	assert.Equal(t, "diag-log-000", boundedBundle.Logs[0].Body)
+	assert.Equal(t, "diag-log-499", boundedBundle.Logs[defaultTraceLogLimit-1].Body)
+}

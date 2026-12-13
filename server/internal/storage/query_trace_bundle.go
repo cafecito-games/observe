@@ -19,6 +19,7 @@ import (
 const (
 	defaultTraceLogLimit         = 500
 	maxTraceLogLimit             = 5000
+	unboundedTraceLogLimit       = -1
 	maxTracePartitionConcurrency = 4
 
 	traceTransactionsSelectSQL = partitiondb.TraceTransactions
@@ -40,17 +41,34 @@ type tracePartitionResult struct {
 	err           error
 }
 
-// GetTrace correlates all transactions, logs, and events sharing traceID across partitions.
+// GetTrace correlates all transactions, logs, and events sharing traceID across partitions
+// without applying the HTTP endpoint's default log limit.
 func (s *Store) GetTrace(ctx context.Context, traceID string) (*model.TraceBundle, error) {
-	return s.GetTraceWithOptions(ctx, model.TraceQuery{
+	return s.getTrace(ctx, model.TraceQuery{
 		TraceID: traceID,
-	})
+	}, unboundedTraceLogLimit)
 }
 
 // GetTraceWithOptions correlates transactions, logs, and events sharing query.TraceID
 // across retained partitions, optionally scoped by [query.From, query.To] and bounded
 // by query.LogLimit.
 func (s *Store) GetTraceWithOptions(ctx context.Context, query model.TraceQuery) (*model.TraceBundle, error) {
+	if query.LogLimit < 0 {
+		return nil, fmt.Errorf("%w: 'log_limit' must be non-negative (got %d)", ErrInvalidQuery, query.LogLimit)
+	}
+
+	effectiveLogLimit := query.LogLimit
+	if !query.LogLimitSet && effectiveLogLimit == 0 {
+		effectiveLogLimit = defaultTraceLogLimit
+	}
+	if effectiveLogLimit > maxTraceLogLimit {
+		effectiveLogLimit = maxTraceLogLimit
+	}
+
+	return s.getTrace(ctx, query, effectiveLogLimit)
+}
+
+func (s *Store) getTrace(ctx context.Context, query model.TraceQuery, effectiveLogLimit int) (*model.TraceBundle, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -64,17 +82,6 @@ func (s *Store) GetTraceWithOptions(ctx context.Context, query model.TraceQuery)
 			query.From.UTC().Format(time.RFC3339Nano),
 			query.To.UTC().Format(time.RFC3339Nano),
 		)
-	}
-	if query.LogLimit < 0 {
-		return nil, fmt.Errorf("%w: 'log_limit' must be non-negative (got %d)", ErrInvalidQuery, query.LogLimit)
-	}
-
-	effectiveLogLimit := query.LogLimit
-	if !query.LogLimitSet && effectiveLogLimit == 0 {
-		effectiveLogLimit = defaultTraceLogLimit
-	}
-	if effectiveLogLimit > maxTraceLogLimit {
-		effectiveLogLimit = maxTraceLogLimit
 	}
 
 	days, err := s.partitionDaysInRange(query.From, query.To)
@@ -219,9 +226,13 @@ func (s *Store) scanTracePartition(
 		}
 		_ = txRows.Close()
 
-		// Logs (bounded by logLimit+1 when enabled; skipped when logLimit == 0).
-		if logLimit > 0 {
-			logRows, qErr := handle.db.QueryContext(ctx, traceLogsSelectSQL, traceID, logLimit+1)
+		// Logs (bounded by logLimit+1 when > 0; unbounded when < 0; skipped when == 0).
+		if logLimit != 0 {
+			sqlLimit := -1
+			if logLimit > 0 {
+				sqlLimit = logLimit + 1
+			}
+			logRows, qErr := handle.db.QueryContext(ctx, traceLogsSelectSQL, traceID, sqlLimit)
 			if qErr != nil {
 				return qErr
 			}
@@ -239,7 +250,7 @@ func (s *Store) scanTracePartition(
 			}
 			_ = logRows.Close()
 
-			if len(result.logs) > logLimit {
+			if logLimit > 0 && len(result.logs) > logLimit {
 				result.logs = result.logs[:logLimit]
 				result.logsTruncated = true
 			}
