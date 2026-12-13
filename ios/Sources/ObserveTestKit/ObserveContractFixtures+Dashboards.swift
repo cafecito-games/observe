@@ -22,6 +22,7 @@ extension ObserveContractFixtures {
         "record_stat_target_trend_v1",
         "record_state_timeline_v1",
         "record_status_grid_v1",
+        "record_table",
         "record_unknown_fields",
         "record_unknown_widget",
         "valid_diagram_sequence_bound.golden",
@@ -148,6 +149,14 @@ extension ObserveContractFixtures {
     public static func statusGridDashboardRecord() throws -> DashboardRecord {
         try ObserveWireDecoder.decodeDashboardRecord(
             from: rawDashboardData(named: "record_status_grid_v1")
+        )
+    }
+
+    /// Dashboard record exercising a multi-column `table` widget with shuffled `group_by`,
+    /// formulas, sparklines, and thresholds.
+    public static func dashboardRecordWithTable() throws -> DashboardRecord {
+        try ObserveWireDecoder.decodeDashboardRecord(
+            from: rawDashboardData(named: "record_table")
         )
     }
 }

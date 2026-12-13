@@ -40,23 +40,36 @@ func (d Dashboard) Lint() ValidationWarnings {
 					}
 					continue
 				}
-				if widget.Formula == "" || widget.Unit != "" {
-					continue
+				if widget.Formula != "" && widget.Unit == "" {
+					if expression, err := formula.Parse(widget.Formula); err == nil && d.formulaDivides(expression, make(map[string]struct{})) {
+						warnings = append(warnings, ValidationWarning{
+							SectionID:   section.ID,
+							RowIndex:    new(rowIndex),
+							WidgetIndex: new(widgetIndex),
+							Field:       "unit",
+							Message:     "formula divides but no unit is set; a ratio is dimensionless, so set unit (for example \"%\") to say what the number means",
+						})
+					}
 				}
-				expression, err := formula.Parse(widget.Formula)
-				if err != nil {
-					continue
+				for columnIndex, column := range widget.Columns {
+					if column.Formula == "" || column.Unit != "" {
+						continue
+					}
+					expression, err := formula.Parse(column.Formula)
+					if err != nil {
+						continue
+					}
+					if !d.formulaDivides(expression, make(map[string]struct{})) {
+						continue
+					}
+					warnings = append(warnings, ValidationWarning{
+						SectionID:   section.ID,
+						RowIndex:    new(rowIndex),
+						WidgetIndex: new(widgetIndex),
+						Field:       fmt.Sprintf("columns[%d].unit", columnIndex),
+						Message:     "formula divides but no unit is set; a ratio is dimensionless, so set unit (for example \"%\") to say what the number means",
+					})
 				}
-				if !d.formulaDivides(expression, make(map[string]struct{})) {
-					continue
-				}
-				warnings = append(warnings, ValidationWarning{
-					SectionID:   section.ID,
-					RowIndex:    new(rowIndex),
-					WidgetIndex: new(widgetIndex),
-					Field:       "unit",
-					Message:     "formula divides but no unit is set; a ratio is dimensionless, so set unit (for example \"%\") to say what the number means",
-				})
 			}
 		}
 	}

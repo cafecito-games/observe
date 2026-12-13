@@ -300,7 +300,11 @@ extension ContractFixturesTests {
 
         let complete = try ObserveContractFixtures.populatedDashboardRecord()
         #expect(complete.name == "checkout-health")
-        #expect(complete.document.widgetCount == 18)
+        #expect(complete.document.widgetCount == 19)
+
+        let tableRecord = try ObserveContractFixtures.dashboardRecordWithTable()
+        #expect(tableRecord.name == "service-health-table")
+        #expect(tableRecord.document.sections[0].rows[0].widgets[0].kind == .known(.table))
 
         let unknownFields = try ObserveContractFixtures.dashboardRecordWithUnknownFields()
         #expect(!unknownFields.document.unknownFields.isEmpty)

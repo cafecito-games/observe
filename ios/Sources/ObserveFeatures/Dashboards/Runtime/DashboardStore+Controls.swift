@@ -321,6 +321,7 @@ extension DashboardStore {
         plan = nil
         requestStates = [:]
         widgetStates = [:]
+        tableSortOverrides = [:]
         issueSparklines = [:]
         metricDiscovery = DashboardMetricDiscovery()
         metricDiscoveryError = nil

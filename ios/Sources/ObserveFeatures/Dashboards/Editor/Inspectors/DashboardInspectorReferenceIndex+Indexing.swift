@@ -134,6 +134,7 @@ extension DashboardInspectorReferenceIndex {
                 entity: .widget(id: widget.id, rawType: widget.rawType, field: nil),
                 ownerLabel: "Widget \(label)"
             )
+            indexTableUnknownFields(widget, label: label)
             indexWidgetVariableFields(widget, label: label)
             indexWidgetDataSourceRefs(widget, label: label)
         }
@@ -194,6 +195,7 @@ extension DashboardInspectorReferenceIndex {
                 )
             }
             indexDiagramBindingRefs(widget, label: label)
+            indexTableColumnDataSourceRefs(widget, label: label)
         }
 
         internal mutating func indexFormulaExpression(
@@ -289,6 +291,62 @@ extension DashboardInspectorReferenceIndex.IndexAccumulator {
             }
             if let formulaText = binding.formula, !formulaText.isEmpty {
                 let field = "\(prefix).formula"
+                let entity = DashboardEditEntityRef.widget(
+                    id: widget.id,
+                    rawType: widget.rawType,
+                    field: field
+                )
+                indexFormulaExpression(
+                    formulaText,
+                    entity: entity,
+                    displayTitle: "Widget \(label)",
+                    field: field
+                )
+            }
+        }
+    }
+
+    fileprivate mutating func indexTableUnknownFields(_ widget: DashboardWidgetDraft, label: String) {
+        for (columnIndex, column) in widget.columns.enumerated() {
+            recordUnknownFields(
+                column.unknownFields,
+                entity: .widget(id: widget.id, rawType: widget.rawType, field: "columns[\(columnIndex)]"),
+                ownerLabel: "Widget \(label) column '\(column.columnID)'"
+            )
+            if let colourBy = column.colourBy {
+                recordUnknownFields(
+                    colourBy.unknownFields,
+                    entity: .widget(
+                        id: widget.id,
+                        rawType: widget.rawType,
+                        field: "columns[\(columnIndex)].colour_by"
+                    ),
+                    ownerLabel: "Widget \(label) column '\(column.columnID)' thresholds"
+                )
+            }
+        }
+        if let sort = widget.sort {
+            recordUnknownFields(
+                sort.unknownFields,
+                entity: .widget(id: widget.id, rawType: widget.rawType, field: "sort"),
+                ownerLabel: "Widget \(label) sort"
+            )
+        }
+    }
+
+    fileprivate mutating func indexTableColumnDataSourceRefs(_ widget: DashboardWidgetDraft, label: String) {
+        for (columnIndex, column) in widget.columns.enumerated() {
+            if let queryName = column.query, !queryName.isEmpty {
+                let field = "columns[\(columnIndex)].query"
+                let occurrence = DashboardReferenceOccurrence(
+                    entity: .widget(id: widget.id, rawType: widget.rawType, field: field),
+                    displayTitle: "Widget \(label)",
+                    field: field
+                )
+                queryRefs[queryName, default: []].append(occurrence)
+            }
+            if let formulaText = column.formula, !formulaText.isEmpty {
+                let field = "columns[\(columnIndex)].formula"
                 let entity = DashboardEditEntityRef.widget(
                     id: widget.id,
                     rawType: widget.rawType,

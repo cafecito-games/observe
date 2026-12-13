@@ -34,6 +34,7 @@ public enum DashboardWidgetDisplayTitle: Sendable {
         .transactions: "Transactions",
         .serviceGraph: "Service dependencies",
         .diagram: "Diagram",
+        .table: "Table",
         .note: "Note",
     ]
 
@@ -174,13 +175,6 @@ public struct DashboardWidgetCardPresentation: Sendable, Equatable {
         case .known(.diagram) where widget.bindings.isEmpty:
             return simple(widget: widget, title: title, phase: .staticContent, accessibilityValue: "Static content")
         case .known:
-            return simple(
-                widget: widget,
-                title: title,
-                phase: .loading,
-                isRefreshing: true,
-                accessibilityValue: "Loading"
-            )
             return simple(
                 widget: widget,
                 title: title,

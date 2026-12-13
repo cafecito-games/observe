@@ -8,6 +8,7 @@ extension DashboardQueryPlanner {
     internal enum FormulaEntryOwner: Hashable {
         case widget(DashboardWidgetPosition)
         case diagramBinding(DashboardWidgetPosition, bindingIndex: Int)
+        case tableColumn(DashboardWidgetPosition, columnIndex: Int)
     }
 
     internal struct FormulaWidgetEntry {
@@ -213,6 +214,7 @@ extension DashboardQueryPlanner {
         var updatedPlansByPosition: [DashboardWidgetPosition: DashboardWidgetPlan] = [:]
         var diagramBindingUpdates: [DashboardWidgetPosition: [Int: (DashboardRequestKey, DashboardFormulaTarget)]] = [:]
         var diagramPlansByPosition: [DashboardWidgetPosition: (DashboardWidgetPlan, DashboardWidgetExecution)] = [:]
+        var tableUpdates = TableColumnCoalescingAccumulator()
 
         for bucket in buckets {
             let finalized = bucket.buildFinalizedRequest()
@@ -222,21 +224,24 @@ extension DashboardQueryPlanner {
                 switch entry.owner {
                 case .widget(let position):
                     updatedPlansByPosition[position] = makeRemappedWidgetPlan(
-                        entry: entry,
-                        requestKey: requestKey,
-                        target: target
+                        entry: entry, requestKey: requestKey, target: target
                     )
                 case .diagramBinding(let position, let bindingIndex):
                     diagramPlansByPosition[position] = (entry.widgetPlan, entry.execution)
                     diagramBindingUpdates[position, default: [:]][bindingIndex] = (requestKey, target)
+                case .tableColumn(let position, let columnIndex):
+                    tableUpdates.record(
+                        entry: entry, position: position, columnIndex: columnIndex, remapped: (requestKey, target)
+                    )
                 }
             }
         }
 
         mergeDiagramBindingUpdates(
-            diagramBindingUpdates,
-            plansByPosition: diagramPlansByPosition,
-            into: &updatedPlansByPosition
+            diagramBindingUpdates, plansByPosition: diagramPlansByPosition, into: &updatedPlansByPosition
+        )
+        mergeTableColumnUpdates(
+            tableUpdates.updates, plansByPosition: tableUpdates.plansByPosition, into: &updatedPlansByPosition
         )
         return updatedPlansByPosition
     }
@@ -257,9 +262,7 @@ extension DashboardQueryPlanner {
             formulaTarget: target
         )
         return DashboardWidgetPlan(
-            position: entry.widgetPlan.position,
-            kind: entry.widgetPlan.kind,
-            state: .executable(updatedExecution)
+            position: entry.widgetPlan.position, kind: entry.widgetPlan.kind, state: .executable(updatedExecution)
         )
     }
 
@@ -286,9 +289,7 @@ extension DashboardQueryPlanner {
                 diagramBindings: updatedBindings
             )
             result[position] = DashboardWidgetPlan(
-                position: position,
-                kind: widgetPlan.kind,
-                state: .executable(updatedExecution)
+                position: position, kind: widgetPlan.kind, state: .executable(updatedExecution)
             )
         }
     }
@@ -341,6 +342,13 @@ extension DashboardQueryPlanner {
             }
             return
         }
+        if let tablePlan = execution.tablePlan {
+            appendTableFormulaEntries(
+                tablePlan: tablePlan, widgetPlan: widgetPlan, execution: execution,
+                indices: (sectionIndex, widgetIndex), into: &entries
+            )
+            return
+        }
         guard case .metricBatch(let batchRequest) = execution.primaryRequest,
             let target = execution.formulaTarget,
             let identity = target.semanticIdentity
@@ -380,9 +388,7 @@ extension DashboardQueryPlanner {
             }
             rebuiltSections.append(
                 DashboardSectionPlan(
-                    sectionID: section.sectionID,
-                    isExpanded: section.isExpanded,
-                    widgets: rebuiltWidgets
+                    sectionID: section.sectionID, isExpanded: section.isExpanded, widgets: rebuiltWidgets
                 )
             )
         }

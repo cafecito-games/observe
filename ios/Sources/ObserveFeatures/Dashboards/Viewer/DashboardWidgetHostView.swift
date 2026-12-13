@@ -217,6 +217,10 @@ internal struct DashboardWidgetHostView: View {
             issueSparkline: { groupID in
                 store.issueSparkline(for: groupID)
             },
+            tableSortOverride: store.tableSortOverride(at: slot.position),
+            onChangeTableSort: { sortState in
+                store.setTableSortOverride(sortState, at: slot.position)
+            },
             navigation: navigation
         )
     }

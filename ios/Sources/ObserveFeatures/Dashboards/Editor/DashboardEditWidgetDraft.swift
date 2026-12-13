@@ -97,6 +97,8 @@ public struct DashboardWidgetDraft: Sendable, Hashable, Identifiable {
     public internal(set) var release: String?
     public internal(set) var environment: String?
     public internal(set) var limit: Int?
+    public internal(set) var columns: [DashboardTableColumnDraft]
+    public internal(set) var sort: DashboardTableSortDraft?
 
     public internal(set) var markdown: String?
     public internal(set) var mermaid: String?
@@ -160,6 +162,8 @@ public struct DashboardWidgetDraft: Sendable, Hashable, Identifiable {
         release: String? = nil,
         environment: String? = nil,
         limit: Int? = nil,
+        columns: [DashboardTableColumnDraft] = [],
+        sort: DashboardTableSortDraft? = nil,
         markdown: String? = nil,
         mermaid: String? = nil,
         bindings: [DashboardDiagramBindingDraft] = [],
@@ -187,6 +191,7 @@ public struct DashboardWidgetDraft: Sendable, Hashable, Identifiable {
         (self.minimumDurationMilliseconds, self.release, self.environment, self.limit) = (
             minimumDurationMilliseconds, release, environment, limit
         )
+        (self.columns, self.sort) = (columns, sort)
         (self.markdown, self.mermaid, self.bindings, self.rawObject) = (markdown, mermaid, bindings, rawObject)
     }
 }
@@ -288,6 +293,7 @@ extension DashboardWidgetDraft {
     public func duplicateWithFreshIdentity(newID: UUID = UUID()) -> DashboardWidgetDraft {
         var copy = copyWith(id: newID, kind: kind, rawObject: rawObject)
         copy.bindings = bindings.map { $0.duplicateWithFreshIdentity() }
+        copy.columns = columns.map { $0.duplicateWithFreshIdentity() }
         return copy
     }
 
@@ -329,6 +335,7 @@ extension DashboardWidgetDraft {
         (minimumDurationMilliseconds, release, environment, limit) = (
             source.minimumDurationMilliseconds, source.release, source.environment, source.limit
         )
+        (columns, sort) = (source.columns, source.sort)
         (markdown, mermaid, bindings) = (source.markdown, source.mermaid, source.bindings)
     }
 }

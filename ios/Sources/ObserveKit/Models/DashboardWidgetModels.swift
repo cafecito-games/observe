@@ -49,6 +49,7 @@ public enum DashboardWidgetType: String, Sendable, Hashable, CaseIterable, Codab
     case transactions
     case serviceGraph = "service_graph"
     case diagram
+    case table
     case note
 }
 
@@ -183,6 +184,9 @@ public struct DashboardThresholdRule: Sendable, Hashable {
 /// ``DashboardWidgetKind/unsupported(type:rawObject:)`` with readable ``title``, ``span``,
 /// and positional ``position`` preserved.
 public struct DashboardWidget: Sendable, Hashable, Identifiable {
+    /// Default rendered row cap for `table` widgets when `limit` is omitted or zero.
+    public static let defaultTableRowLimit = 50
+
     public var id: DashboardWidgetPosition {
         position
     }
@@ -248,6 +252,8 @@ public struct DashboardWidget: Sendable, Hashable, Identifiable {
     public let release: String?
     public let environment: String?
     public let limit: Int?
+    public let columns: [DashboardTableColumn]
+    public let sort: DashboardTableSort?
 
     public let markdown: String?
     public let mermaid: String?
@@ -256,9 +262,7 @@ public struct DashboardWidget: Sendable, Hashable, Identifiable {
     public let unknownFields: [String: JSONValue]
 
     /// Wire type string for this widget.
-    public var rawType: String {
-        kind.rawType
-    }
+    public var rawType: String { kind.rawType }
 
     public init(
         position: DashboardWidgetPosition,
@@ -317,6 +321,8 @@ public struct DashboardWidget: Sendable, Hashable, Identifiable {
         release: String? = nil,
         environment: String? = nil,
         limit: Int? = nil,
+        columns: [DashboardTableColumn] = [],
+        sort: DashboardTableSort? = nil,
         markdown: String? = nil,
         mermaid: String? = nil,
         bindings: [DashboardDiagramBinding] = [],
@@ -344,6 +350,7 @@ public struct DashboardWidget: Sendable, Hashable, Identifiable {
         (self.minimumDurationMilliseconds, self.release, self.environment, self.limit) = (
             minimumDurationMilliseconds, release, environment, limit
         )
+        (self.columns, self.sort) = (columns, sort)
         (self.markdown, self.mermaid, self.bindings, self.unknownFields) = (
             markdown, mermaid, bindings, unknownFields
         )

@@ -56,6 +56,14 @@
         "where": {
           "service": "$service"
         }
+      },
+      "service_rps": {
+        "metric": "api.requests",
+        "agg": "rate",
+        "group_by": ["service"],
+        "where": {
+          "env": "$env"
+        }
       }
     },
     "formulas": {
@@ -265,6 +273,24 @@
                 "title": "Service dependencies",
                 "range": "1h",
                 "limit": 50
+              },
+              {
+                "type": "table",
+                "title": "Service summary",
+                "limit": 25,
+                "sort": {
+                  "column": "rps",
+                  "direction": "desc"
+                },
+                "columns": [
+                  {
+                    "id": "rps",
+                    "label": "RPS",
+                    "query": "service_rps",
+                    "unit": "req/s",
+                    "sparkline": true
+                  }
+                ]
               }
             ]
           }

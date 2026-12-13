@@ -35,7 +35,7 @@ extension DashboardStore {
         requestStates = nextRequestStates
 
         let validPositions = Set(newPlan.allWidgets.map(\.position))
-        lastGoodWidgets = lastGoodWidgets.filter { validPositions.contains($0.key) }
+        pruneWidgetPositionCaches(validPositions: validPositions)
         pruneMismatchedDiagramBindingCaches(for: newPlan)
 
         plan = newPlan
@@ -94,14 +94,10 @@ extension DashboardStore {
         of requestKey: DashboardRequestKey,
         in currentPlan: DashboardQueryPlan
     ) {
-        guard let dependents = currentPlan.dependentsByRequest[requestKey] else {
-            return
-        }
+        guard let dependents = currentPlan.dependentsByRequest[requestKey] else { return }
         let lookup = currentPlan.widgetsByPosition
         for position in dependents {
-            guard let widgetPlan = lookup[position] else {
-                continue
-            }
+            guard let widgetPlan = lookup[position] else { continue }
             widgetStates[position] = computeWidgetRuntimeState(for: widgetPlan, in: currentPlan)
         }
     }
@@ -124,6 +120,10 @@ extension DashboardStore {
                 return .planningFailed(
                     .logStreamLimitExceeded(maximum: DashboardStore.maxActiveLogStreams)
                 )
+            }
+            if let tablePlan = execution.tablePlan {
+                return computeTableWidgetRuntimeState(
+                    widgetPlan: widgetPlan, execution: execution, tablePlan: tablePlan, in: currentPlan)
             }
             if let unsupportedFeature = unsupportedServerFeature(for: execution) {
                 return .placeholder(.serverSupportRequired(unsupportedFeature))

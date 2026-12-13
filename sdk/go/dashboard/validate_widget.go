@@ -40,6 +40,12 @@ func validateWidgetCommonOptions(widget Widget, addWidgetError func(field, messa
 	if len(widget.Aggs) > 0 && widget.Type != WidgetTypeQuantileBand {
 		addWidgetError("aggs", "aggs is only supported on quantile_band widgets")
 	}
+	if len(widget.Columns) > 0 && widget.Type != WidgetTypeTable {
+		addWidgetError("columns", "columns is only supported on table widgets")
+	}
+	if widget.Sort != nil && widget.Type != WidgetTypeTable {
+		addWidgetError("sort", "sort is only supported on table widgets")
+	}
 	if widget.Top < 0 {
 		addWidgetError("top", "top must be non-negative")
 	}
@@ -652,6 +658,10 @@ func validateWidgetByType(
 			addWidgetError,
 		)
 
+	case WidgetTypeTable:
+		rejectMetricSources(string(WidgetTypeTable))
+		validateTableWidget(widget, queryMeta, formulaMeta, declaredFormulas, formulaContext, addWidgetError)
+
 	case WidgetTypeNote:
 		rejectMetricSources(string(WidgetTypeNote))
 		if strings.TrimSpace(widget.Markdown) == "" {
@@ -1099,5 +1109,211 @@ func isAdditiveAggregation(agg string) bool {
 		return true
 	default:
 		return false
+	}
+}
+
+func validateTableWidget(
+	widget Widget,
+	queryMeta map[string]parsedQueryMeta,
+	formulaMeta map[string]parsedFormulaMeta,
+	declaredFormulas map[string]string,
+	operandContext formulaOperandContext,
+	addWidgetError func(field, message string),
+) {
+	if len(widget.GroupBy) > 0 {
+		addWidgetError("group_by", "group_by is not valid on a table widget; declare matching group_by on each column's queries")
+	}
+	if widget.Top > 0 {
+		addWidgetError("top", "top is not supported on table widgets; use limit to cap rendered rows")
+	}
+	if widget.Agg != "" {
+		addWidgetError("agg", "agg is not valid on a table widget; set agg on individual columns or named queries")
+	}
+	if widget.Unit != "" {
+		addWidgetError("unit", "unit is not valid on a table widget; set unit on individual columns")
+	}
+	if widget.Sparkline {
+		addWidgetError("sparkline", "sparkline is not valid on a table widget; set sparkline on individual columns")
+	}
+	if widget.ColourBy != nil {
+		addWidgetError("colour_by", "colour_by is not valid on a table widget; set colour_by on individual columns")
+	}
+	if widget.Threshold != nil {
+		addWidgetError("threshold", "threshold is not supported on table widgets")
+	}
+	if widget.Of != nil {
+		addWidgetError("of", "of is not supported on table widgets")
+	}
+
+	if len(widget.Columns) == 0 {
+		addWidgetError("columns", "table widget requires at least one column")
+	}
+
+	seenColumnIDs := make(map[string]struct{}, len(widget.Columns))
+	var (
+		firstGroupKey        string
+		firstGroupDimensions []string
+		hasFirstGroupKey     bool
+	)
+
+	checkColumnGroupKey := func(field string, dimensions []string) {
+		normalized := slices.Compact(slices.Sorted(slices.Values(dimensions)))
+		key := strings.Join(normalized, "\x00")
+		if !hasFirstGroupKey {
+			firstGroupKey = key
+			firstGroupDimensions = normalized
+			hasFirstGroupKey = true
+			return
+		}
+		if key != firstGroupKey {
+			addWidgetError(
+				field,
+				fmt.Sprintf(
+					"table column groups by [%s], which does not match first column's group_by [%s]",
+					strings.Join(normalized, ", "),
+					strings.Join(firstGroupDimensions, ", "),
+				),
+			)
+		}
+	}
+
+	for columnIndex, column := range widget.Columns {
+		prefix := fmt.Sprintf("columns[%d]", columnIndex)
+
+		switch {
+		case column.ID == "":
+			addWidgetError(prefix+".id", "column id is required")
+		case !IsValidColumnID(column.ID):
+			addWidgetError(prefix+".id", fmt.Sprintf("invalid column id %q (must match %s)", column.ID, namePattern.String()))
+		default:
+			if _, duplicate := seenColumnIDs[column.ID]; duplicate {
+				addWidgetError(prefix+".id", fmt.Sprintf("duplicate column id %q", column.ID))
+			} else {
+				seenColumnIDs[column.ID] = struct{}{}
+			}
+		}
+
+		hasColumnQuery := column.Query != ""
+		hasColumnFormula := column.Formula != ""
+		switch {
+		case hasColumnQuery && hasColumnFormula:
+			addWidgetError(prefix+".query", "column cannot specify both query and formula")
+		case !hasColumnQuery && !hasColumnFormula:
+			addWidgetError(prefix+".query", "column requires either query or formula")
+		}
+
+		if column.Agg != "" && !IsValidAggregation(column.Agg) {
+			addWidgetError(prefix+".agg", fmt.Sprintf("unsupported aggregation %q", column.Agg))
+		}
+
+		if column.AggOrder != "" {
+			switch {
+			case !IsValidAggOrder(column.AggOrder):
+				addWidgetError(prefix+".agg_order", fmt.Sprintf("unsupported agg_order %q (must be %q or %q)", column.AggOrder, AggOrderBefore, AggOrderAfter))
+			case !hasColumnFormula:
+				addWidgetError(prefix+".agg_order", "agg_order only applies to a formula column")
+			}
+		}
+
+		if column.ColourBy != nil {
+			validateColourBy(*column.ColourBy, func(field, message string) {
+				addWidgetError(prefix+"."+field, message)
+			})
+		}
+
+		if hasColumnQuery && !hasColumnFormula {
+			meta, exists := queryMeta[column.Query]
+			_, isFormula := declaredFormulas[column.Query]
+			switch {
+			case !exists && isFormula:
+				addWidgetError(prefix+".query", fmt.Sprintf("%q is a formula, not a query; reference it with formula: instead of query:", column.Query))
+			case !exists:
+				addWidgetError(prefix+".query", fmt.Sprintf("references undeclared query %q", column.Query))
+			default:
+				if meta.source == QuerySourceLogs {
+					addWidgetError(prefix+".query", fmt.Sprintf("table column requires a metric query, but %q has source logs", column.Query))
+					continue
+				}
+				if meta.top > 0 {
+					addWidgetError(prefix+".query", fmt.Sprintf("table column query %q must not set top; set limit on the table widget instead", column.Query))
+				}
+				if len(meta.groupBy) == 0 {
+					addWidgetError(prefix+".query", fmt.Sprintf("table column query %q must declare group_by dimensions", column.Query))
+					continue
+				}
+				checkColumnGroupKey(prefix+".query", meta.groupBy)
+			}
+		}
+
+		if hasColumnFormula && !hasColumnQuery {
+			leaves := validateWidgetFormula(
+				column.Formula,
+				queryMeta,
+				formulaMeta,
+				declaredFormulas,
+				operandContext,
+				func(_, message string) {
+					addWidgetError(prefix+".formula", message)
+				},
+			)
+			if len(leaves) == 0 {
+				continue
+			}
+
+			hasLogLeaf := false
+			var columnGroupDimensions []string
+			var columnGroupKey string
+			hasGroupedLeaf := false
+			hasInternalGroupMismatch := false
+
+			for _, leafName := range leaves {
+				meta, exists := queryMeta[leafName]
+				if !exists {
+					continue
+				}
+				if meta.source == QuerySourceLogs {
+					hasLogLeaf = true
+					addWidgetError(prefix+".formula", fmt.Sprintf("table formula column requires metric queries, but %q has source logs", leafName))
+					continue
+				}
+				if len(meta.groupBy) == 0 {
+					continue
+				}
+				normalized := slices.Compact(slices.Sorted(slices.Values(meta.groupBy)))
+				leafKey := strings.Join(normalized, "\x00")
+				if !hasGroupedLeaf {
+					columnGroupDimensions = meta.groupBy
+					columnGroupKey = leafKey
+					hasGroupedLeaf = true
+				} else if leafKey != columnGroupKey {
+					hasInternalGroupMismatch = true
+				}
+			}
+
+			if !hasLogLeaf {
+				if !hasGroupedLeaf {
+					addWidgetError(prefix+".formula", "table formula column must reference at least one grouped query")
+				} else if !hasInternalGroupMismatch {
+					checkColumnGroupKey(prefix+".formula", columnGroupDimensions)
+				}
+			}
+		}
+	}
+
+	if widget.Sort != nil {
+		switch {
+		case widget.Sort.Column == "":
+			addWidgetError("sort.column", "sort.column is required")
+		case !IsValidColumnID(widget.Sort.Column):
+			addWidgetError("sort.column", fmt.Sprintf("invalid sort column id %q (must match %s)", widget.Sort.Column, namePattern.String()))
+		default:
+			if _, exists := seenColumnIDs[widget.Sort.Column]; !exists {
+				addWidgetError("sort.column", fmt.Sprintf("sort.column %q does not match any declared column id", widget.Sort.Column))
+			}
+		}
+
+		if widget.Sort.Direction != "" && !IsValidTableSortDirection(widget.Sort.Direction) {
+			addWidgetError("sort.direction", fmt.Sprintf("unsupported sort direction %q (must be %q or %q)", widget.Sort.Direction, TableSortAsc, TableSortDesc))
+		}
 	}
 }

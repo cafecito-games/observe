@@ -1,0 +1,90 @@
+{
+  "name": "service-health-table",
+  "revision": 2,
+  "created_at": "2026-12-08T12:00:00Z",
+  "updated_at": "2026-12-09T18:30:00Z",
+  "updated_by": "cli-admin",
+  "document": {
+    "version": 1,
+    "dashboard": "service-health-table",
+    "title": "Service health",
+    "project": "checkout-api",
+    "range": "1h",
+    "refresh": "30s",
+    "queries": {
+      "rps_by_svc": {
+        "metric": "http.requests",
+        "agg": "rate",
+        "group_by": ["service", "region"]
+      },
+      "errors_by_svc": {
+        "metric": "http.errors",
+        "agg": "rate",
+        "group_by": ["service", "region"]
+      },
+      "p99_by_svc": {
+        "metric": "http.duration",
+        "agg": "p99",
+        "group_by": ["region", "service"]
+      }
+    },
+    "formulas": {
+      "error_rate": "(errors_by_svc / rps_by_svc) * 100"
+    },
+    "sections": [
+      {
+        "id": "services",
+        "title": "Services",
+        "rows": [
+          {
+            "height": "tall",
+            "widgets": [
+              {
+                "type": "table",
+                "title": "Service health",
+                "span": 12,
+                "limit": 25,
+                "sort": {
+                  "column": "error_rate",
+                  "direction": "desc"
+                },
+                "columns": [
+                  {
+                    "id": "rps",
+                    "label": "RPS",
+                    "query": "rps_by_svc",
+                    "unit": "req/s",
+                    "sparkline": true
+                  },
+                  {
+                    "id": "error_rate",
+                    "label": "Error rate",
+                    "formula": "error_rate",
+                    "agg": "sum",
+                    "agg_order": "before",
+                    "unit": "%",
+                    "colour_by": {
+                      "warn_above": 1,
+                      "critical_above": 5
+                    }
+                  },
+                  {
+                    "id": "p99",
+                    "label": "p99",
+                    "query": "p99_by_svc",
+                    "unit": "ms",
+                    "sparkline": true,
+                    "colour_by": {
+                      "warn_above": 250,
+                      "critical_above": 500
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -43,6 +43,7 @@ public final class DashboardStore {
     public internal(set) var plan: DashboardQueryPlan?
     public internal(set) var requestStates: [DashboardRequestKey: DashboardRequestEntryState] = [:]
     public internal(set) var widgetStates: [DashboardWidgetPosition: DashboardWidgetRuntimeState] = [:]
+    public internal(set) var tableSortOverrides: [DashboardWidgetPosition: TableSortState] = [:]
     public internal(set) var issueSparklines: [String: IssueSparklineState] = [:]
     public internal(set) var metricDiscovery: DashboardMetricDiscovery = DashboardMetricDiscovery()
     public internal(set) var metricDiscoveryError: ObserveError?
@@ -197,6 +198,20 @@ public final class DashboardStore {
     /// Returns the runtime state for the widget at `position`, if compiled.
     public func widgetState(at position: DashboardWidgetPosition) -> DashboardWidgetRuntimeState? {
         widgetStates[position]
+    }
+
+    /// Returns the active user sort override for a `table` widget at `position`, if any.
+    public func tableSortOverride(at position: DashboardWidgetPosition) -> TableSortState? {
+        tableSortOverrides[position]
+    }
+
+    /// Updates or clears the active user sort override for a `table` widget at `position`.
+    public func setTableSortOverride(_ sortState: TableSortState?, at position: DashboardWidgetPosition) {
+        if let sortState {
+            tableSortOverrides[position] = sortState
+        } else {
+            tableSortOverrides.removeValue(forKey: position)
+        }
     }
 
     /// Returns the request state for canonical `key`, if part of the active plan.

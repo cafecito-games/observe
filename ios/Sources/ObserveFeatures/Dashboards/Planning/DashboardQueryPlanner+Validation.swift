@@ -17,6 +17,12 @@ extension DashboardQueryPlanner {
         if !widget.aggregations.isEmpty && widgetType != .quantileBand {
             throw .invalidAggregation(reason: "aggs is only supported on quantile_band widgets")
         }
+        if !widget.columns.isEmpty && widgetType != .table {
+            throw .invalidWidgetConfiguration(reason: "columns is only supported on table widgets")
+        }
+        if widget.sort != nil && widgetType != .table {
+            throw .invalidWidgetConfiguration(reason: "sort is only supported on table widgets")
+        }
         try validateNumericWidgetOptions(widget)
         if widget.style != nil && widgetType != .meter {
             throw .invalidWidgetConfiguration(reason: "style is only supported on meter widgets")
@@ -233,7 +239,7 @@ extension DashboardQueryPlanner {
         }
     }
 
-    private static func validateColourThresholds(
+    internal static func validateColourThresholds(
         _ colour: DashboardColourThresholds
     ) throws(DashboardPlanningError) {
         let entries: [(String, Double?)] = [

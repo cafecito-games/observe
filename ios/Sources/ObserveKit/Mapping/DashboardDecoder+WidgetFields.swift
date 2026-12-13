@@ -65,6 +65,8 @@ extension DashboardDecoder {
         let release: String?
         let environment: String?
         let limit: Int?
+        let columns: [DashboardTableColumn]
+        let sort: DashboardTableSort?
         let markdown: String?
         let mermaid: String?
         let bindings: [DashboardDiagramBinding]
@@ -215,6 +217,9 @@ extension DashboardDecoder {
             throw decodingFailure(path: joinPath(path, "min_ms"), reason: "must be a non-negative finite number")
         }
         let issueLevel = try optionalEventLevel(in: object, key: "level", path: joinPath(path, "level"))
+        if object["limit"] == .null {
+            throw decodingFailure(path: joinPath(path, "limit"), reason: "expected integer")
+        }
         return DecodedWidgetFilters(
             ruleset: try optionalNonEmptyString(in: object, key: "ruleset", path: joinPath(path, "ruleset")),
             states: try optionalEnumArray(in: object, key: "states", path: joinPath(path, "states")),
@@ -230,6 +235,8 @@ extension DashboardDecoder {
             release: try optionalNonEmptyString(in: object, key: "release", path: joinPath(path, "release")),
             environment: try optionalNonEmptyString(in: object, key: "env", path: joinPath(path, "env")),
             limit: try optionalNonNegativeInt(in: object, key: "limit", path: joinPath(path, "limit")),
+            columns: try decodeTableColumns(in: object, path: joinPath(path, "columns")),
+            sort: try decodeTableSort(in: object, path: joinPath(path, "sort")),
             markdown: try optionalVerbatimString(in: object, key: "markdown", path: joinPath(path, "markdown")),
             mermaid: try optionalVerbatimString(in: object, key: "mermaid", path: joinPath(path, "mermaid")),
             bindings: try decodeDiagramBindings(in: object, path: joinPath(path, "bindings"))
@@ -253,7 +260,7 @@ extension DashboardDecoder {
         return stringValue
     }
 
-    private static func decodeColourThresholds(
+    internal static func decodeColourThresholds(
         in object: [String: JSONValue],
         path: String
     ) throws -> DashboardColourThresholds? {

@@ -274,9 +274,38 @@ extension DashboardCanonicalJSON {
         setString("release", widget.release, in: &object)
         setString("env", widget.environment, in: &object)
         setInt("limit", widget.limit, in: &object)
+        setArray("columns", widget.columns.map(jsonValue(for:)), in: &object)
+        if let sort = widget.sort {
+            object["sort"] = jsonValue(for: sort)
+        }
         setString("markdown", widget.markdown, in: &object)
         setString("mermaid", widget.mermaid, in: &object)
         setArray("bindings", widget.bindings.map(jsonValue(for:)), in: &object)
+    }
+
+    private static func jsonValue(for column: DashboardTableColumn) -> JSONValue {
+        var object = column.unknownFields
+        object["id"] = .string(column.id)
+        setString("label", column.label, in: &object)
+        setString("query", column.query, in: &object)
+        setString("formula", column.formula, in: &object)
+        setString("agg", column.aggregation?.rawValue, in: &object)
+        setString("agg_order", column.aggregationOrder?.rawValue, in: &object)
+        setString("unit", column.unit, in: &object)
+        if column.sparkline {
+            object["sparkline"] = .bool(true)
+        }
+        if let colourBy = column.colourBy {
+            object["colour_by"] = jsonValue(for: colourBy)
+        }
+        return .object(object)
+    }
+
+    private static func jsonValue(for sort: DashboardTableSort) -> JSONValue {
+        var object = sort.unknownFields
+        object["column"] = .string(sort.column)
+        setString("direction", sort.direction?.rawValue, in: &object)
+        return .object(object)
     }
 
     private static func jsonValue(for thresholds: DashboardColourThresholds) -> JSONValue {
@@ -322,63 +351,27 @@ extension DashboardCanonicalJSON {
         return .object(object)
     }
 
-    private static func setString(
-        _ key: String,
-        _ value: String?,
-        in object: inout [String: JSONValue]
-    ) {
-        if let value {
-            object[key] = .string(value)
-        }
+    private static func setString(_ key: String, _ value: String?, in object: inout [String: JSONValue]) {
+        if let value { object[key] = .string(value) }
     }
 
-    private static func setInt(
-        _ key: String,
-        _ value: Int?,
-        in object: inout [String: JSONValue]
-    ) {
-        if let value {
-            object[key] = .integer(Int64(value))
-        }
+    private static func setInt(_ key: String, _ value: Int?, in object: inout [String: JSONValue]) {
+        if let value { object[key] = .integer(Int64(value)) }
     }
 
-    private static func setFiniteDouble(
-        _ key: String,
-        _ value: Double?,
-        in object: inout [String: JSONValue]
-    ) {
-        if let value, value.isFinite {
-            object[key] = .double(value)
-        }
+    private static func setFiniteDouble(_ key: String, _ value: Double?, in object: inout [String: JSONValue]) {
+        if let value, value.isFinite { object[key] = .double(value) }
     }
 
-    private static func setStringArray(
-        _ key: String,
-        _ values: [String],
-        in object: inout [String: JSONValue]
-    ) {
-        if !values.isEmpty {
-            object[key] = .array(values.map(JSONValue.string))
-        }
+    private static func setStringArray(_ key: String, _ values: [String], in object: inout [String: JSONValue]) {
+        if !values.isEmpty { object[key] = .array(values.map(JSONValue.string)) }
     }
 
-    private static func setArray(
-        _ key: String,
-        _ values: [JSONValue],
-        in object: inout [String: JSONValue]
-    ) {
-        if !values.isEmpty {
-            object[key] = .array(values)
-        }
+    private static func setArray(_ key: String, _ values: [JSONValue], in object: inout [String: JSONValue]) {
+        if !values.isEmpty { object[key] = .array(values) }
     }
 
-    private static func setObject(
-        _ key: String,
-        _ values: [String: JSONValue],
-        in object: inout [String: JSONValue]
-    ) {
-        if !values.isEmpty {
-            object[key] = .object(values)
-        }
+    private static func setObject(_ key: String, _ values: [String: JSONValue], in object: inout [String: JSONValue]) {
+        if !values.isEmpty { object[key] = .object(values) }
     }
 }

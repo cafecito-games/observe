@@ -36,7 +36,7 @@ struct DashboardDecoderTests {
         #expect(document.glance?.sections == ["overview"])
         #expect(document.glance?.dimAfter == "22:00")
         #expect(document.glance?.alertTakeover == .critical)
-        #expect(document.queries.count == 3)
+        #expect(document.queries.count == 4)
         #expect(document.queries["checkout_latency"]?.aggregation == .p99)
         #expect(document.queries["checkout_latency"]?.groupBy == ["service"])
         #expect(document.queries["checkout_latency"]?.top == 5)
@@ -47,11 +47,11 @@ struct DashboardDecoderTests {
         #expect(document.sections.count == 2)
         #expect(!document.sections[0].collapsed)
         #expect(document.sections[1].collapsed)
-        #expect(document.widgetCount == 18)
+        #expect(document.widgetCount == 19)
     }
 
-    @Test("Decodes all 18 widget types, positional identities, thresholds, and canonical raw JSON")
-    func decodesAllEighteenWidgetTypesAndPositions() throws {
+    @Test("Decodes all 19 widget types in fixture, positional identities, thresholds, and canonical raw JSON")
+    func decodesAllNineteenWidgetTypesAndPositions() throws {
         let record = try ObserveContractFixtures.populatedDashboardRecord()
         let document = record.document
 
@@ -65,22 +65,17 @@ struct DashboardDecoderTests {
         #expect(decodedTypes == expectedLegacyTypes)
         let firstStat = document.sections[0].rows[0].widgets[0]
         #expect(firstStat.position == DashboardWidgetPosition(sectionID: "overview", rowIndex: 0, widgetIndex: 0))
-        #expect(firstStat.kind == .known(.stat))
-        #expect(firstStat.span == 3 && firstStat.compare == .previousWindow && firstStat.sparkline)
-        #expect(firstStat.effectiveAggregationOrder == .before)
-        #expect(firstStat.colourBy?.warnAbove == 600)
-        #expect(firstStat.colourBy?.criticalAbove == 800)
-        #expect(firstStat.colourBy?.warnBelow == 10.5)
-        #expect(firstStat.colourBy?.criticalBelow == 2.5)
+        #expect(firstStat.kind == .known(.stat) && firstStat.span == 3 && firstStat.compare == .previousWindow)
+        #expect(firstStat.sparkline && firstStat.effectiveAggregationOrder == .before)
+        #expect(firstStat.colourBy?.warnAbove == 600 && firstStat.colourBy?.criticalAbove == 800)
+        #expect(firstStat.colourBy?.warnBelow == 10.5 && firstStat.colourBy?.criticalBelow == 2.5)
 
         let meterWidget = document.sections[0].rows[0].widgets[1]
         #expect(meterWidget.position == DashboardWidgetPosition(sectionID: "overview", rowIndex: 0, widgetIndex: 1))
-        #expect(meterWidget.effectiveAggregationOrder == .after)
-        #expect(meterWidget.of == 5.0)
+        #expect(meterWidget.effectiveAggregationOrder == .after && meterWidget.of == 5.0)
 
         let timeseriesWidget = document.sections[0].rows[1].widgets[0]
-        #expect(timeseriesWidget.threshold?.op == .greaterThanOrEqual)
-        #expect(timeseriesWidget.threshold?.value == 800)
+        #expect(timeseriesWidget.threshold?.op == .greaterThanOrEqual && timeseriesWidget.threshold?.value == 800)
         #expect(timeseriesWidget.threshold?.label == "SLO")
 
         let quantileBand = document.sections[0].rows[1].widgets[1]
@@ -92,22 +87,24 @@ struct DashboardDecoderTests {
         #expect(boxPlot.whereFilters == ["env": "$env"] && boxPlot.groupBy == ["release"] && boxPlot.top == 5)
 
         let issueList = document.sections[1].rows[2].widgets[0]
-        #expect(issueList.status == .unresolved)
-        #expect(issueList.level == .error)
-        #expect(issueList.orderBy == .events)
-        #expect(issueList.limit == 10)
+        #expect(issueList.status == .unresolved && issueList.level == .error)
+        #expect(issueList.orderBy == .events && issueList.limit == 10)
 
         let alertList = document.sections[1].rows[2].widgets[1]
         #expect(alertList.states == [.firing, .pending])
 
         let transactions = document.sections[1].rows[3].widgets[0]
-        #expect(transactions.operation == "http.server")
-        #expect(transactions.name == "POST /checkout")
+        #expect(transactions.operation == "http.server" && transactions.name == "POST /checkout")
         #expect(transactions.minimumDurationMilliseconds == 250.5)
 
         let noteWidget = document.sections[1].rows[3].widgets[1]
         #expect(noteWidget.position == DashboardWidgetPosition(sectionID: "deep-dive", rowIndex: 3, widgetIndex: 1))
         #expect(noteWidget.markdown?.contains("\n\n- Escalate") == true)
+
+        let tableWidget = document.sections[1].rows[3].widgets[3]
+        #expect(
+            tableWidget.kind == .known(.table) && tableWidget.columns.count == 1 && tableWidget.sort?.column == "rps"
+        )
 
         let reparsedDocument = try ObserveWireDecoder.decodeDashboardDocument(from: record.rawDocumentJSON)
         #expect(reparsedDocument == document)
@@ -255,7 +252,7 @@ struct DashboardDecoderTests {
         #expect(summaries[0].project == "checkout-api")
         #expect(summaries[0].revision == 3)
         #expect(summaries[0].updatedBy == "cli-admin")
-        #expect(summaries[0].widgetCount == 17)
+        #expect(summaries[0].widgetCount == 19)
         #expect(summaries[1].name == "minimal-board")
         #expect(summaries[1].project == nil)
         #expect(summaries[1].updatedBy.isEmpty)

@@ -28,6 +28,10 @@ internal enum DashboardEditKnownKeys {
         "warn_above", "critical_above", "warn_below", "critical_below",
     ]
     static let stateMapping: Set<String> = ["label", "tone", "value", "min", "max"]
+    static let tableColumn: Set<String> = [
+        "id", "label", "query", "formula", "agg", "agg_order", "unit", "sparkline", "colour_by",
+    ]
+    static let tableSort: Set<String> = ["column", "direction"]
     static let unsupportedWidgetHeader: Set<String> = ["type", "title", "span"]
     static let widget: Set<String> = [
         "type", "title", "span", "project", "range",
@@ -38,8 +42,8 @@ internal enum DashboardEditKnownKeys {
         "orientation", "bar_mode", "category_by", "series_by", "state_map",
         "freshness", "status_sort", "tile_values",
         "ruleset", "states", "levels", "q", "status", "level", "order_by",
-        "service", "op", "name", "min_ms", "release", "env", "limit", "markdown",
-        "mermaid", "bindings",
+        "service", "op", "name", "min_ms", "release", "env", "limit",
+        "columns", "sort", "markdown", "mermaid", "bindings",
     ]
 
     static func extractUnknown(

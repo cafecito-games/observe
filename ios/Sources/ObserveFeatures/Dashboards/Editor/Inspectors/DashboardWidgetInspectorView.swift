@@ -6,7 +6,7 @@ import ObserveKit
 import ObserveUI
 import SwiftUI
 
-/// Declarative, descriptor-driven inspector covering all 16 recognized version-1 widget types.
+/// Declarative, descriptor-driven inspector covering all 23 recognized version-1 widget types.
 ///
 /// Only fields permitted by ``DashboardWidgetDescriptorMatrix`` for the active widget type and
 /// input mode are rendered. Destructive type and input-mode transitions disclose exact field
@@ -351,6 +351,9 @@ extension DashboardWidgetInspectorView {
         }
         if context.widgetType == .diagram {
             diagramSection(widget: context.widget, allDiagnostics: context.allDiagnostics)
+        }
+        if context.allowedFields.contains(.columns) || context.allowedFields.contains(.sort) {
+            tableSection(widget: context.widget, allDiagnostics: context.allDiagnostics)
         }
         if hasAnyMetricOrChartControl(in: context.allowedFields) {
             metricAndChartSection(

@@ -244,11 +244,48 @@ public struct DashboardFormulaWidgetData: Sendable, Equatable {
     }
 }
 
+/// Projected runtime state for a single column inside a `table` widget.
+public enum DashboardTableColumnPayload: Sendable, Equatable {
+    case loading
+    case metric(MetricQueryResult)
+    case formula(DashboardFormulaWidgetData)
+    case failed(ObserveError)
+    case serverSupportRequired(DashboardServerSupportFeature)
+}
+
+/// Projected column execution paired with its runtime payload and refresh metadata.
+public struct DashboardTableColumnData: Sendable, Equatable, Identifiable {
+    public var id: String {
+        column.id
+    }
+
+    public let column: DashboardTableColumnExecution
+    public let payload: DashboardTableColumnPayload
+    public let isRefreshing: Bool
+    public let refreshError: ObserveError?
+    public let lastSucceededAt: Date?
+
+    public init(
+        column: DashboardTableColumnExecution,
+        payload: DashboardTableColumnPayload,
+        isRefreshing: Bool = false,
+        refreshError: ObserveError? = nil,
+        lastSucceededAt: Date? = nil
+    ) {
+        self.column = column
+        self.payload = payload
+        self.isRefreshing = isRefreshing
+        self.refreshError = refreshError
+        self.lastSucceededAt = lastSucceededAt
+    }
+}
+
 /// Strongly-typed projected data consumed by an executable dashboard widget renderer.
 public enum DashboardWidgetData: Sendable, Equatable {
     case metric(primary: MetricQueryResult, previousWindow: MetricQueryResult?)
     case metricDistribution(MetricDistributionResult)
     case formula(DashboardFormulaWidgetData)
+    case metricTable(plan: DashboardTableExecutionPlan, columns: [DashboardTableColumnData])
     case log(primary: LogPage, previousWindow: LogPage?, bucketStep: TimeInterval?)
     case logStream(DashboardLogStreamSnapshot)
     case issues(issues: [IssueGroup], projection: DashboardIssueProjection)

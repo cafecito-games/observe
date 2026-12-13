@@ -185,6 +185,10 @@ func ParseYAMLUnvalidated(file string, data []byte) (dashboard.Dashboard, error)
 		return dashboard.Dashboard{}, invalidStatusGridErrs
 	}
 
+	if nullTableErrs := findNullTableAndLimitFields(file, rootMapping); len(nullTableErrs) > 0 {
+		return dashboard.Dashboard{}, nullTableErrs
+	}
+
 	var board dashboard.Dashboard
 	structDecoder := yaml.NewDecoder(bytes.NewReader(data))
 	structDecoder.KnownFields(true)
@@ -969,6 +973,77 @@ func findInvalidWidgetStatusGridFields(file string, rootMapping *yaml.Node) Pars
 						Line:    max(valueNode.Line, max(keyNode.Line, 1)),
 						Column:  max(valueNode.Column, max(keyNode.Column, 1)),
 						Message: pathPrefix + " (tile_values): tile_values must be a boolean, not null",
+					})
+				}
+			}
+		}
+	}
+	return errs
+}
+
+func findNullTableAndLimitFields(file string, rootMapping *yaml.Node) ParseErrors {
+	_, sectionsNode, found := resolveMappingEntry(rootMapping, "sections", make(map[*yaml.Node]bool))
+	if !found || sectionsNode == nil || sectionsNode.Kind != yaml.SequenceNode {
+		return nil
+	}
+
+	nullWidgetFields := []struct {
+		key     string
+		message string
+	}{
+		{key: "columns", message: "columns must be an array, not null"},
+		{key: "sort", message: "sort must be an object, not null"},
+		{key: "limit", message: "limit must be an integer, not null"},
+	}
+
+	var errs ParseErrors
+	for _, sectionNode := range sectionsNode.Content {
+		_, rowsNode, hasRows := resolveMappingEntry(resolveYAMLAlias(sectionNode), "rows", make(map[*yaml.Node]bool))
+		if !hasRows || rowsNode == nil || rowsNode.Kind != yaml.SequenceNode {
+			continue
+		}
+		for _, rowNode := range rowsNode.Content {
+			_, widgetsNode, hasWidgets := resolveMappingEntry(resolveYAMLAlias(rowNode), "widgets", make(map[*yaml.Node]bool))
+			if !hasWidgets || widgetsNode == nil || widgetsNode.Kind != yaml.SequenceNode {
+				continue
+			}
+			for _, widgetNode := range widgetsNode.Content {
+				widgetMapping := resolveYAMLAlias(widgetNode)
+				if widgetMapping == nil || widgetMapping.Kind != yaml.MappingNode {
+					continue
+				}
+				for _, field := range nullWidgetFields {
+					keyNode, valueNode, exists := resolveMappingEntry(widgetMapping, field.key, make(map[*yaml.Node]bool))
+					if !exists || valueNode == nil || valueNode.Kind != yaml.ScalarNode {
+						continue
+					}
+					if valueNode.ShortTag() == "!!null" {
+						errs = append(errs, ParseError{
+							File:    file,
+							Line:    max(valueNode.Line, max(keyNode.Line, 1)),
+							Column:  max(valueNode.Column, max(keyNode.Column, 1)),
+							Message: field.message,
+						})
+					} else if field.key == "limit" && valueNode.ShortTag() == "!!float" {
+						errs = append(errs, ParseError{
+							File:    file,
+							Line:    max(valueNode.Line, max(keyNode.Line, 1)),
+							Column:  max(valueNode.Column, max(keyNode.Column, 1)),
+							Message: "limit must be an integer, not a floating-point number",
+						})
+					}
+				}
+				_, sortNode, hasSort := resolveMappingEntry(widgetMapping, "sort", make(map[*yaml.Node]bool))
+				if !hasSort || sortNode == nil || sortNode.Kind != yaml.MappingNode {
+					continue
+				}
+				keyNode, valueNode, hasDirection := resolveMappingEntry(sortNode, "direction", make(map[*yaml.Node]bool))
+				if hasDirection && valueNode != nil && valueNode.Kind == yaml.ScalarNode && (valueNode.Tag == "!!null" || valueNode.ShortTag() == "!!null") {
+					errs = append(errs, ParseError{
+						File:    file,
+						Line:    max(keyNode.Line, 1),
+						Column:  max(keyNode.Column, 1),
+						Message: `sort.direction must be a string ("asc" or "desc"), not null`,
 					})
 				}
 			}
