@@ -28,6 +28,20 @@ internal enum TraceBundleDecoder: Sendable {
 
         do {
             return try decodeBundle(from: rootObject)
+        } catch is MappingError {
+            return try decodeViaLegacyDTO(from: data)
+        } catch {
+            throw ObserveError.classify(error)
+        }
+    }
+
+    private static func decodeViaLegacyDTO(from data: Data) throws -> TraceBundle {
+        do {
+            let dto = try ObserveWireDecoder.makeJSONDecoder().decode(
+                Components.Schemas.TraceBundle.self,
+                from: data
+            )
+            return try DomainMapper.mapTraceBundle(dto)
         } catch {
             throw ObserveError.classify(error)
         }
@@ -36,6 +50,7 @@ internal enum TraceBundleDecoder: Sendable {
 
 extension TraceBundleDecoder {
     private static func decodeBundle(from root: [String: Any]) throws -> TraceBundle {
+        _ = try optionalBool(in: root, key: "logs_truncated", path: "logs_truncated")
         let traceID = try requireNonEmptyString(in: root, key: "trace_id", typeName: "TraceBundle", path: "trace_id")
         let rawTransactions = try requireArray(in: root, key: "transactions", path: "transactions")
         let rawLogs = try requireArray(in: root, key: "logs", path: "logs")
@@ -161,6 +176,7 @@ extension TraceBundleDecoder {
         let payload = try JSONValue.mapJSONObject(object["payload"], typeName: typeName, field: "payload")
         let exceptions = try DomainMapper.extractExceptions(from: payload)
         let attachments = try decodeAttachments(in: object, eventIndex: index)
+        try validateEventSymbolicationFields(in: object, eventIndex: index)
 
         return EventRecord(
             eventID: eventID,

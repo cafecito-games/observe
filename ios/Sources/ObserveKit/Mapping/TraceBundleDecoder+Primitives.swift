@@ -60,6 +60,20 @@ extension TraceBundleDecoder {
         return try DomainMapper.requireNonEmpty(rawString, typeName: typeName, field: key)
     }
 
+    internal static func optionalBool(
+        in object: [String: Any],
+        key: String,
+        path: @autoclosure () -> String
+    ) throws -> Bool? {
+        guard let rawValue = object[key], !(rawValue is NSNull) else {
+            return nil
+        }
+        guard let numberValue = rawValue as? NSNumber, CFGetTypeID(numberValue) == CFBooleanGetTypeID() else {
+            throw ObserveError.decodingFailed(message: "Type mismatch for '\(path())': expected boolean")
+        }
+        return numberValue.boolValue
+    }
+
     internal static func optionalTrimmedString(
         in object: [String: Any],
         key: String,
@@ -183,6 +197,88 @@ extension TraceBundleDecoder {
             throw ObserveError.decodingFailed(message: "Type mismatch for '\(path())': expected JSON object")
         }
         return try JSONValue.mapJSONDictionary(dictionary, typeName: "LogRecord", field: "attributes")
+    }
+
+    internal static func validateEventSymbolicationFields(
+        in eventObject: [String: Any],
+        eventIndex: Int
+    ) throws {
+        if let rawStatus = eventObject["symbolication_status"], !(rawStatus is NSNull) {
+            guard
+                let statusString = rawStatus as? String,
+                Components.Schemas.EventRecord.symbolication_statusPayload(rawValue: statusString) != nil
+            else {
+                throw ObserveError.decodingFailed(
+                    message: "Invalid symbolication_status at 'events[\(eventIndex)].symbolication_status'"
+                )
+            }
+        }
+        if let rawExceptions = eventObject["resolved_exceptions"], !(rawExceptions is NSNull) {
+            try validateResolvedExceptions(rawExceptions, path: "events[\(eventIndex)].resolved_exceptions")
+        }
+        if let rawThreads = eventObject["resolved_threads"], !(rawThreads is NSNull) {
+            try validateResolvedThreads(rawThreads, path: "events[\(eventIndex)].resolved_threads")
+        }
+    }
+
+    private static func validateResolvedExceptions(_ rawValue: Any, path: String) throws {
+        guard let entries = rawValue as? [Any] else {
+            throw ObserveError.decodingFailed(message: "Type mismatch for '\(path)': expected array")
+        }
+        for (index, entry) in entries.enumerated() {
+            guard let object = entry as? [String: Any] else {
+                throw ObserveError.decodingFailed(message: "Type mismatch for '\(path)[\(index)]': expected object")
+            }
+            _ = try optionalTrimmedString(in: object, key: "type", path: "\(path)[\(index)].type")
+            _ = try optionalTrimmedString(in: object, key: "value", path: "\(path)[\(index)].value")
+            if let rawFrames = object["frames"], !(rawFrames is NSNull) {
+                try validateStackFrames(rawFrames, path: "\(path)[\(index)].frames")
+            }
+        }
+    }
+
+    private static func validateResolvedThreads(_ rawValue: Any, path: String) throws {
+        guard let entries = rawValue as? [Any] else {
+            throw ObserveError.decodingFailed(message: "Type mismatch for '\(path)': expected array")
+        }
+        for (index, entry) in entries.enumerated() {
+            guard let object = entry as? [String: Any] else {
+                throw ObserveError.decodingFailed(message: "Type mismatch for '\(path)[\(index)]': expected object")
+            }
+            _ = try optionalBool(in: object, key: "crashed", path: "\(path)[\(index)].crashed")
+            _ = try optionalBool(in: object, key: "current", path: "\(path)[\(index)].current")
+            _ = try optionalTrimmedString(in: object, key: "id", path: "\(path)[\(index)].id")
+            _ = try optionalTrimmedString(in: object, key: "name", path: "\(path)[\(index)].name")
+            if let rawFrames = object["frames"], !(rawFrames is NSNull) {
+                try validateStackFrames(rawFrames, path: "\(path)[\(index)].frames")
+            }
+        }
+    }
+
+    private static func validateStackFrames(_ rawValue: Any, path: String) throws {
+        guard let entries = rawValue as? [Any] else {
+            throw ObserveError.decodingFailed(message: "Type mismatch for '\(path)': expected array")
+        }
+        let stringKeys = [
+            "abs_path", "addr_mode", "comp_dir", "filename", "function", "module", "package", "raw_function",
+        ]
+        let boolKeys = ["in_app", "resolved"]
+        let intKeys = ["colno", "instruction_addr", "lineno", "symbol_addr"]
+
+        for (index, entry) in entries.enumerated() {
+            guard let object = entry as? [String: Any] else {
+                throw ObserveError.decodingFailed(message: "Type mismatch for '\(path)[\(index)]': expected object")
+            }
+            for key in stringKeys {
+                _ = try optionalTrimmedString(in: object, key: key, path: "\(path)[\(index)].\(key)")
+            }
+            for key in boolKeys {
+                _ = try optionalBool(in: object, key: key, path: "\(path)[\(index)].\(key)")
+            }
+            for key in intKeys {
+                _ = try optionalInt64(in: object, key: key, path: "\(path)[\(index)].\(key)")
+            }
+        }
     }
 
     private static func parseExactInt64(_ rawValue: Any) -> Int64? {

@@ -143,6 +143,31 @@ struct TraceBundleDecoderTests {
         }
     }
 
+    @Test("TraceBundleDecoder validates known optional symbolication and truncation fields and error precedence")
+    func directTraceBundleDecoderValidatesKnownOptionalsAndErrorPrecedence() throws {
+        let validSymbolicated = Data(Self.validSymbolicatedTraceJSON.utf8)
+        let fastBundle = try TraceBundleDecoder.decode(from: validSymbolicated)
+        let legacyDTO = try ObserveWireDecoder.makeJSONDecoder().decode(
+            Components.Schemas.TraceBundle.self,
+            from: validSymbolicated
+        )
+        #expect(fastBundle == (try DomainMapper.mapTraceBundle(legacyDTO)))
+
+        for malformed in Self.knownOptionalFailurePayloads {
+            do {
+                _ = try TraceBundleDecoder.decode(from: Data(malformed.utf8))
+                Issue.record("Expected decodingFailed for \(malformed)")
+            } catch let error as ObserveError {
+                guard case .decodingFailed = error else {
+                    Issue.record("Expected .decodingFailed for \(malformed), got \(error)")
+                    continue
+                }
+            } catch {
+                Issue.record("Unexpected error \(error) for \(malformed)")
+            }
+        }
+    }
+
     @Test("JSONValue preserves NSNumber integers vs CFBoolean when bridged through OpenAPIValueContainer")
     func jsonValueDistinguishesNSNumberIntegerFromBool() throws {
         let container = try OpenAPIValueContainer(
@@ -189,6 +214,56 @@ extension TraceBundleDecoderTests {
         "project_id":"1","level":"info","severity":9,"body":"hi","attributes":["not-obj"]}],"events":[]}
         """,
     ]
+
+    private static let knownOptionalFailurePayloads: [String] = [
+        #"{"trace_id":"t1","logs_truncated":"yes","transactions":[],"logs":[],"events":[]}"#,
+        #"{"trace_id":"t1","logs_truncated":1,"transactions":[],"logs":[],"events":[]}"#,
+        #"{"trace_id":"","transactions":[],"logs":[]}"#,
+        """
+        {"trace_id":"t1","transactions":[{"event_id":"e","trace_id":"t1","span_id":"s",\
+        "timestamp":"2026-12-08T00:00:00Z","project_id":"1","name":"n","duration_ms":-5,\
+        "span_count":0}],"logs":[],"events":[{"event_id":"ev1","group_id":"g1",\
+        "timestamp":"2026-12-08T00:00:00Z","project_id":"1","level":"error","title":"boom",\
+        "resolved_exceptions":"invalid"}]}
+        """,
+        """
+        {"trace_id":"t1","transactions":[],"logs":[],"events":[{"event_id":"ev1","group_id":"g1",\
+        "timestamp":"2026-12-08T00:00:00Z","project_id":"1","level":"error","title":"boom",\
+        "resolved_exceptions":"invalid"}]}
+        """,
+        """
+        {"trace_id":"t1","transactions":[],"logs":[],"events":[{"event_id":"ev1","group_id":"g1",\
+        "timestamp":"2026-12-08T00:00:00Z","project_id":"1","level":"error","title":"boom",\
+        "resolved_threads":[{"crashed":"not-bool"}]}]}
+        """,
+        """
+        {"trace_id":"t1","transactions":[],"logs":[],"events":[{"event_id":"ev1","group_id":"g1",\
+        "timestamp":"2026-12-08T00:00:00Z","project_id":"1","level":"error","title":"boom",\
+        "resolved_exceptions":[{"frames":[{"lineno":"not-int"}]}]}]}
+        """,
+        """
+        {"trace_id":"t1","transactions":[],"logs":[],"events":[{"event_id":"ev1","group_id":"g1",\
+        "timestamp":"2026-12-08T00:00:00Z","project_id":"1","level":"error","title":"boom",\
+        "symbolication_status":"unknown_status"}]}
+        """,
+    ]
+
+    private static let validSymbolicatedTraceJSON = """
+        {
+          "trace_id": "t-sym", "logs_truncated": true, "transactions": [], "logs": [],
+          "events": [{
+            "event_id": "ev-sym", "group_id": "grp-sym", "timestamp": "2026-12-08T00:00:00Z",
+            "project_id": "1", "level": "error", "title": "Native crash",
+            "symbolication_status": "symbolicated",
+            "resolved_exceptions": [{
+              "type": "SIGSEGV", "value": "bad address", "future_exc_field": 1,
+              "frames": [{"function": "Tick", "lineno": 42, "in_app": true, "resolved": true,
+                "instruction_addr": 4096, "future_frame_field": "ok"}]
+            }],
+            "resolved_threads": [{"id": "1", "name": "main", "crashed": true, "current": true, "frames": []}]
+          }]
+        }
+        """
 
     private static let nonObjectPayloadTraceJSON = """
         {
@@ -243,92 +318,43 @@ extension TraceBundleDecoderTests {
 
     private static let fidelityTraceJSONTemplate = """
         {
-          "trace_id": "trace-fidelity",
-          "future_bundle_field": {"nested": [1, true]},
-          "transactions": [
-            {
-              "event_id": "tx-1",
-              "trace_id": "trace-fidelity",
-              "span_id": "span-root",
-              "timestamp": "2026-12-08T15:25:14.500Z",
-              "project_id": "1",
-              "name": "GET /items",
-              "op": "http.server",
-              "status": "ok",
-              "duration_ms": 42.5,
-              "service": "api",
-              "span_count": 1,
-              "tags": {"region": "us-east"},
-              "future_tx_field": "ignored",
-              "payload": {
-                "start_timestamp": "2026-12-08T15:25:14.4575Z",
-                "flag_true": true,
-                "flag_false": false,
-                "zero_int": 0,
-                "one_int": 1,
-                "neg_int": -99,
-                "large_int": __LARGE_INT__,
-                "float_num": 3.25,
-                "null_val": null,
-                "nested_arr": [true, false, 0, 1, "text", {"k": "v"}],
-                "spans": [
-                  {
-                    "span_id": "span-child",
-                    "parent_span_id": "span-root",
-                    "op": "db.query",
-                    "start_timestamp": 1765207514.46,
-                    "timestamp": 1765207514.49,
-                    "data": {"rows": 1, "cached": false, "hit": true, "cost": 0.75}
-                  }
-                ]
-              }
+          "trace_id": "trace-fidelity", "future_bundle_field": {"nested": [1, true]},
+          "transactions": [{
+            "event_id": "tx-1", "trace_id": "trace-fidelity", "span_id": "span-root",
+            "timestamp": "2026-12-08T15:25:14.500Z", "project_id": "1", "name": "GET /items",
+            "op": "http.server", "status": "ok", "duration_ms": 42.5, "service": "api",
+            "span_count": 1, "tags": {"region": "us-east"}, "future_tx_field": "ignored",
+            "payload": {
+              "start_timestamp": "2026-12-08T15:25:14.4575Z",
+              "flag_true": true, "flag_false": false, "zero_int": 0, "one_int": 1, "neg_int": -99,
+              "large_int": __LARGE_INT__, "float_num": 3.25, "null_val": null,
+              "nested_arr": [true, false, 0, 1, "text", {"k": "v"}],
+              "spans": [{
+                "span_id": "span-child", "parent_span_id": "span-root", "op": "db.query",
+                "start_timestamp": 1765207514.46, "timestamp": 1765207514.49,
+                "data": {"rows": 1, "cached": false, "hit": true, "cost": 0.75}
+              }]
             }
-          ],
-          "logs": [
-            {
-              "id": 99,
-              "timestamp": "2026-12-08T15:25:14.470Z",
-              "project_id": "1",
-              "level": "info",
-              "severity": 9,
-              "body": "  leading and trailing spaces preserved  ",
-              "future_log_field": 123,
-              "attributes": {
-                "bool_true": true,
-                "bool_false": false,
-                "int_one": 1,
-                "int_zero": 0,
-                "ratio": 0.5,
-                "empty": null
-              }
+          }],
+          "logs": [{
+            "id": 99, "timestamp": "2026-12-08T15:25:14.470Z", "project_id": "1",
+            "level": "info", "severity": 9, "body": "  leading and trailing spaces preserved  ",
+            "future_log_field": 123,
+            "attributes": {
+              "bool_true": true, "bool_false": false, "int_one": 1, "int_zero": 0,
+              "ratio": 0.5, "empty": null
             }
-          ],
-          "events": [
-            {
-              "event_id": "evt-1",
-              "group_id": "grp-1",
-              "timestamp": "2026-12-08T15:25:14.480Z",
-              "project_id": "1",
-              "level": "error",
-              "title": "Failure",
-              "future_event_field": true,
-              "payload": {
-                "contexts": {"trace": {"span_id": "span-child"}}
-              },
-              "attachments": [
-                {
-                  "id": 5,
-                  "event_id": "evt-1",
-                  "project_id": "1",
-                  "timestamp": "2026-12-08T15:25:14.485Z",
-                  "filename": "dump.bin",
-                  "size_bytes": 16,
-                  "sha256": "abc123",
-                  "future_att_field": "ok"
-                }
-              ]
-            }
-          ]
+          }],
+          "events": [{
+            "event_id": "evt-1", "group_id": "grp-1", "timestamp": "2026-12-08T15:25:14.480Z",
+            "project_id": "1", "level": "error", "title": "Failure", "future_event_field": true,
+            "payload": {"contexts": {"trace": {"span_id": "span-child"}}},
+            "attachments": [{
+              "id": 5, "event_id": "evt-1", "project_id": "1",
+              "timestamp": "2026-12-08T15:25:14.485Z", "filename": "dump.bin",
+              "size_bytes": 16, "sha256": "abc123", "future_att_field": "ok"
+            }]
+          }]
         }
         """
 }
