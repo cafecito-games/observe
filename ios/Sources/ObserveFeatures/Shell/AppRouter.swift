@@ -227,6 +227,17 @@ public final class AppRouter {
         }
     }
 
+    /// Navigates to a project- and time-scoped trace waterfall detail screen on the **Traces** stack.
+    public func openScopedTrace(
+        _ scope: TraceScope,
+        replacingStack: Bool = false
+    ) {
+        let route = TracesRoute.scopedTraceDetail(scope)
+        commitTransition(to: .traces) {
+            apply(route, to: &tracesPath, replacingStack: replacingStack)
+        }
+    }
+
     /// Clears the cross-tab animation suppression flag for in-tab SwiftUI path updates.
     internal func clearTabChangeAnimationFlag() {
         lastTransitionChangedTab = false

@@ -360,6 +360,8 @@ extension DashboardStore {
             )
         case .transactions(let records):
             return .success(.transactions(records))
+        case .serviceGraph(let graph):
+            return .success(.serviceGraph(graph))
         case .sessions(let rollups):
             return .success(.sessions(rollups))
         }

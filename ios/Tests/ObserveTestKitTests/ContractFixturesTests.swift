@@ -300,7 +300,7 @@ extension ContractFixturesTests {
 
         let complete = try ObserveContractFixtures.populatedDashboardRecord()
         #expect(complete.name == "checkout-health")
-        #expect(complete.document.widgetCount == 17)
+        #expect(complete.document.widgetCount == 18)
 
         let unknownFields = try ObserveContractFixtures.dashboardRecordWithUnknownFields()
         #expect(!unknownFields.document.unknownFields.isEmpty)
@@ -319,5 +319,22 @@ extension ContractFixturesTests {
 
         let boxPlotErrorData = try ObserveContractFixtures.rawBoxPlotErrorData()
         #expect(!boxPlotErrorData.isEmpty)
+    }
+}
+
+extension ContractFixturesTests {
+    @Test("Committed populated and empty service_graph fixtures decode cleanly")
+    func decodeServiceGraphFixtures() throws {
+        let populated = try ObserveContractFixtures.populatedServiceGraph()
+        #expect(populated.projectID == "1" && populated.edges.count == 2)
+        #expect(populated.edges[0].source == "A" && populated.edges[0].target == "B")
+        #expect(populated.edges[1].source == "B" && populated.edges[1].target == "A")
+        #expect(populated.edges[0].id != populated.edges[1].id)
+        #expect(populated.edges[0].errorFraction == 0.5 && populated.edges[0].p95Milliseconds == 50)
+        #expect(populated.edges[1].errorFraction == nil && populated.edges[1].p95Milliseconds == nil)
+        #expect(populated.samplingUnknown && !populated.truncated && populated.coverage.scannedSpans == 13)
+
+        let empty = try ObserveContractFixtures.emptyServiceGraph()
+        #expect(empty.projectID == "1" && empty.edges.isEmpty && empty.coverage.scannedSpans == 0)
     }
 }

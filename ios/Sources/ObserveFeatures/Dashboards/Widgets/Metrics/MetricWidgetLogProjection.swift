@@ -257,7 +257,7 @@ internal enum MetricWidgetChromeFactory {
                 topK: request.top,
                 stepOverride: stepOverride
             )
-        case .log, .logStream, .metricBatch, .issues, .alerts, .transactions, .sessions:
+        case .log, .logStream, .metricBatch, .issues, .alerts, .transactions, .serviceGraph, .sessions:
             return nil
         }
     }

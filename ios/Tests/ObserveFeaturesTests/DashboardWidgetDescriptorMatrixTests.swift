@@ -22,16 +22,16 @@ struct DashboardWidgetDescriptorMatrixTests {
         let mustForbidEverywhere: [DashboardWidgetField]
     }
 
-    @Test("All 18 widget types have descriptors mirroring sdk/go/dashboard/validate_widget.go")
-    func allEighteenDescriptorsMatchGoValidationMatrix() {
-        #expect(DashboardWidgetDescriptorMatrix.allDescriptors.count == 18)
+    @Test("All 19 widget types have descriptors mirroring sdk/go/dashboard/validate_widget.go")
+    func allNineteenDescriptorsMatchGoValidationMatrix() {
+        #expect(DashboardWidgetDescriptorMatrix.allDescriptors.count == 19)
         #expect(
             Set(DashboardWidgetDescriptorMatrix.allDescriptors.map(\.widgetType))
                 == Set(DashboardWidgetType.allCases)
         )
 
         let expectations = Self.metricExpectations + Self.operationalExpectations
-        #expect(expectations.count == 18)
+        #expect(expectations.count == 19)
         for expectation in expectations {
             verifyExpectation(expectation)
         }
@@ -333,6 +333,17 @@ extension DashboardWidgetDescriptorMatrixTests {
                 .minimumDurationMilliseconds, .limit,
             ],
             mustForbidEverywhere: [.query, .formula, .metric, .source, .ruleset, .markdown]
+        ),
+        MatrixExpectation(
+            type: .serviceGraph, requiresDataSource: false, supportsFormula: false, supportsInlineLogs: false,
+            supportsAggOrder: false, expectedAggregationPolicy: .none, expectedNamedQueryFilter: .any,
+            mustAllowInDefaultMode: [.title, .span, .project, .range, .limit],
+            mustForbidEverywhere: [
+                .query, .formula, .metric, .source, .whereFilters, .groupBy, .top, .aggregation,
+                .aggregationOrder, .aggregations, .step, .unit, .compare, .sparkline, .colourBy,
+                .threshold, .of, .ruleset, .states, .levels, .search, .status, .level, .orderBy,
+                .service, .operation, .name, .minimumDurationMilliseconds, .release, .environment, .markdown,
+            ]
         ),
         MatrixExpectation(
             type: .sessionHealth, requiresDataSource: false, supportsFormula: false, supportsInlineLogs: false,

@@ -10,6 +10,7 @@ public final class LiveTraceService: TraceService, Sendable {
     private let clock: ObserveClock
     private let traceSummariesCache: CoalescingTTLCache<TraceSummaryQuery, TracePage>
     private let traceFacetsCache: CoalescingTTLCache<TraceFacetQuery, TraceFacetsResult>
+    private let serviceGraphCache: CoalescingTTLCache<ServiceGraphQuery, ServiceGraph>
     private let traceCache: CoalescingTTLCache<String, TraceBundle>
     private let transactionsCache: CoalescingTTLCache<TransactionQuery, [TransactionRecord]>
     private let eventCache: CoalescingTTLCache<String, EventRecord>
@@ -24,6 +25,12 @@ public final class LiveTraceService: TraceService, Sendable {
     public var traceFacetsTTL: TimeInterval {
         get { traceFacetsCache.ttl }
         set { traceFacetsCache.ttl = newValue }
+    }
+
+    /// Configurable TTL (in seconds) for `GET /v1/traces/service-graph` directed dependency graphs.
+    public var serviceGraphTTL: TimeInterval {
+        get { serviceGraphCache.ttl }
+        set { serviceGraphCache.ttl = newValue }
     }
 
     /// Configurable TTL (in seconds) for `GET /v1/traces/{trace_id}` bundles.
@@ -48,6 +55,7 @@ public final class LiveTraceService: TraceService, Sendable {
         client: ObserveClient,
         traceSummariesTTL: TimeInterval = ObserveServiceCacheConfiguration.default.traceSummariesTTL,
         traceFacetsTTL: TimeInterval = ObserveServiceCacheConfiguration.default.traceFacetsTTL,
+        serviceGraphTTL: TimeInterval = ObserveServiceCacheConfiguration.default.serviceGraphTTL,
         traceTTL: TimeInterval = ObserveServiceCacheConfiguration.default.traceTTL,
         transactionsTTL: TimeInterval = ObserveServiceCacheConfiguration.default.transactionsTTL,
         eventTTL: TimeInterval = ObserveServiceCacheConfiguration.default.eventTTL,
@@ -57,6 +65,7 @@ public final class LiveTraceService: TraceService, Sendable {
         self.clock = now
         self.traceSummariesCache = CoalescingTTLCache(ttl: traceSummariesTTL, now: now)
         self.traceFacetsCache = CoalescingTTLCache(ttl: traceFacetsTTL, now: now)
+        self.serviceGraphCache = CoalescingTTLCache(ttl: serviceGraphTTL, now: now)
         self.traceCache = CoalescingTTLCache(ttl: traceTTL, now: now)
         self.transactionsCache = CoalescingTTLCache(ttl: transactionsTTL, now: now)
         self.eventCache = CoalescingTTLCache(ttl: eventTTL, now: now)
@@ -71,6 +80,12 @@ public final class LiveTraceService: TraceService, Sendable {
     public func fetchTraceFacets(_ query: TraceFacetQuery) async throws -> TraceFacetsResult {
         try await traceFacetsCache.value(for: query) {
             try await self.client.fetchTraceFacets(query, now: self.clock())
+        }
+    }
+
+    public func fetchServiceGraph(_ query: ServiceGraphQuery) async throws -> ServiceGraph {
+        try await serviceGraphCache.value(for: query) {
+            try await self.client.fetchServiceGraph(query, now: self.clock())
         }
     }
 
@@ -100,6 +115,7 @@ public final class LiveTraceService: TraceService, Sendable {
     public func invalidateCache() async {
         traceSummariesCache.invalidateAll()
         traceFacetsCache.invalidateAll()
+        serviceGraphCache.invalidateAll()
         traceCache.invalidateAll()
         transactionsCache.invalidateAll()
         eventCache.invalidateAll()

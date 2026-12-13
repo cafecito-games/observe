@@ -10,10 +10,10 @@ import Testing
 @Suite("Dashboard Widget Palette, Seeds & Tap-to-Add Placement")
 @MainActor
 struct DashboardPaletteAndSeedTests {
-    @Test("Palette catalog covers all 18 widget types matching viewer titles and icons")
-    func catalogCoversAll18TypesMatchingViewerVocabulary() {
+    @Test("Palette catalog covers all 19 widget types matching viewer titles and icons")
+    func catalogCoversAll19TypesMatchingViewerVocabulary() {
         let items = DashboardWidgetPaletteCatalog.allItems
-        #expect(items.count == 18)
+        #expect(items.count == 19)
         #expect(Set(items.map(\.widgetType)) == Set(DashboardWidgetType.allCases))
 
         for item in items {
@@ -33,7 +33,7 @@ struct DashboardPaletteAndSeedTests {
     func paletteGroupingAndSearch() {
         let allSections = DashboardWidgetPaletteCatalog.groupedSections()
         #expect(allSections.count == 3)
-        #expect(allSections.flatMap(\.items).count == 18)
+        #expect(allSections.flatMap(\.items).count == 19)
 
         let lineResults = DashboardWidgetPaletteCatalog.groupedSections(matching: "line chart")
             .flatMap(\.items)
@@ -62,15 +62,20 @@ struct DashboardPaletteAndSeedTests {
             .flatMap(\.items)
         #expect(quartilesResults.map(\.widgetType) == [.boxPlot])
 
+        let serviceGraphResults = DashboardWidgetPaletteCatalog.groupedSections(matching: "service_graph")
+            .flatMap(\.items)
+        #expect(serviceGraphResults.map(\.widgetType) == [.serviceGraph])
+
         let noMatches = DashboardWidgetPaletteCatalog.groupedSections(matching: "nonexistent-xyz")
         #expect(noMatches.isEmpty)
     }
 
-    @Test("All 18 minimal seeds compile cleanly and report accurate Needs Configuration state")
-    func all18SeedsCompileAndReportReadiness() throws {
+    @Test("All 19 minimal seeds compile cleanly and report accurate Needs Configuration state")
+    func all19SeedsCompileAndReportReadiness() throws {
         let session = try DashboardEditSession.makeNewBoard(name: "seed-check", title: "Seed Check")
         let expectedNeedsConfig: Set<DashboardWidgetType> = [
             .stat, .meter, .timeseries, .quantileBand, .stackedArea, .bar, .pie, .heatmap, .histogram, .boxPlot,
+            .serviceGraph,
         ]
 
         for widgetType in DashboardWidgetType.allCases {
@@ -107,6 +112,15 @@ struct DashboardPaletteAndSeedTests {
         try session.updateWidget(id: statID) { $0.setMetric("api.latency") }
         let updatedStat = try #require(session.widget(id: statID))
         #expect(DashboardWidgetConfigurationReadiness.evaluate(updatedStat) == .ready)
+
+        let serviceGraphID = try #require(
+            session.draft.sections.first?.rows.flatMap(\.widgets).first { $0.kind == .known(.serviceGraph) }?.id
+        )
+        let rawServiceGraph = try #require(session.widget(id: serviceGraphID))
+        #expect(DashboardWidgetConfigurationReadiness.evaluate(rawServiceGraph, boardProject: "checkout-api") == .ready)
+        try session.updateWidget(id: serviceGraphID) { $0.setProject("checkout-api") }
+        let updatedServiceGraph = try #require(session.widget(id: serviceGraphID))
+        #expect(DashboardWidgetConfigurationReadiness.evaluate(updatedServiceGraph) == .ready)
     }
 
     @Test("Tap-to-add inserts after selected widget with capacity or creates a medium row below when full")

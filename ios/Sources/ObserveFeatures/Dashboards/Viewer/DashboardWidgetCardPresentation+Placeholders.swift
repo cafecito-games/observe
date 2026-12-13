@@ -50,6 +50,11 @@ extension DashboardWidgetCardPresentation {
                     "square.grid.3x3.fill",
                     "Time-sliced distribution heatmaps require a newer Observe server with sliced distribution support."
                 )
+            case .serviceGraph:
+                (
+                    "point.3.connected.trianglepath.dotted",
+                    "Service dependency graphs require a server that supports GET /v1/traces/service-graph."
+                )
             }
         return DashboardPlaceholderCopy(
             systemImage: spec.image,

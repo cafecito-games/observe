@@ -54,11 +54,12 @@ public struct DashboardResolvedVariable: Sendable, Hashable, Identifiable {
     }
 }
 
-/// Stage 2 server capability required to execute a placeholder widget.
+/// Server capability required to execute a feature-gated dashboard widget.
 public enum DashboardServerSupportFeature: String, Sendable, Hashable, CaseIterable {
     case formula
     case histogram
     case distributionHeatmap
+    case serviceGraph
 }
 
 /// Explicit non-error placeholder reason emitted for unsupported widget types or Stage 2 features.

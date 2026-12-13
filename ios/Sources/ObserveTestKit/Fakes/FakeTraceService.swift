@@ -18,6 +18,7 @@ public final class FakeTraceService: TraceService, Sendable {
 
     private let tracesStub: FakeEndpointStub<TraceSummaryQuery, TracePage>
     private let traceFacetsStub: FakeEndpointStub<TraceFacetQuery, TraceFacetsResult>
+    private let serviceGraphStub: FakeEndpointStub<ServiceGraphQuery, ServiceGraph>
     private let traceStub: FakeEndpointStub<String, TraceBundle>
     private let transactionsStub: FakeEndpointStub<TransactionQuery, [TransactionRecord]>
     private let eventStub: FakeEndpointStub<String, EventRecord>
@@ -36,6 +37,28 @@ public final class FakeTraceService: TraceService, Sendable {
                 fieldsTruncated: false
             )
         ),
+        serviceGraphResponse: FakeResponse<ServiceGraph> = .success(
+            ServiceGraph(
+                projectID: "1",
+                from: Date(timeIntervalSince1970: 1_765_200_000),
+                to: Date(timeIntervalSince1970: 1_765_203_600),
+                edges: [],
+                samplingUnknown: true,
+                truncated: false,
+                coverage: ServiceGraphCoverage(
+                    scannedSpans: 0,
+                    duplicates: 0,
+                    invalidSpans: 0,
+                    ambiguousSpans: 0,
+                    orphans: 0,
+                    ambiguousParents: 0,
+                    missingService: 0,
+                    sameService: 0,
+                    scanTruncated: false,
+                    edgesTruncated: false
+                )
+            )
+        ),
         traceResponse: FakeResponse<TraceBundle> = .success(
             TraceBundle(traceID: "", transactions: [], logs: [], events: [])
         ),
@@ -45,6 +68,7 @@ public final class FakeTraceService: TraceService, Sendable {
     ) {
         self.tracesStub = FakeEndpointStub(defaultResponse: tracesResponse)
         self.traceFacetsStub = FakeEndpointStub(defaultResponse: traceFacetsResponse)
+        self.serviceGraphStub = FakeEndpointStub(defaultResponse: serviceGraphResponse)
         self.traceStub = FakeEndpointStub(defaultResponse: traceResponse)
         self.transactionsStub = FakeEndpointStub(defaultResponse: transactionsResponse)
         self.eventStub = FakeEndpointStub(defaultResponse: eventResponse)
@@ -57,6 +81,7 @@ public final class FakeTraceService: TraceService, Sendable {
         FakeTraceService(
             tracesResponse: .success(try ObserveContractFixtures.populatedTraces()),
             traceFacetsResponse: .success(try ObserveContractFixtures.populatedTraceFacets()),
+            serviceGraphResponse: .success(try ObserveContractFixtures.populatedServiceGraph()),
             traceResponse: .success(try ObserveContractFixtures.populatedTrace()),
             transactionsResponse: .success(try ObserveContractFixtures.populatedTransactions()),
             eventResponse: .success(try ObserveContractFixtures.populatedEvent()),
@@ -70,6 +95,7 @@ public final class FakeTraceService: TraceService, Sendable {
         FakeTraceService(
             tracesResponse: .success(try ObserveContractFixtures.emptyTraces()),
             traceFacetsResponse: .success(try ObserveContractFixtures.emptyTraceFacets()),
+            serviceGraphResponse: .success(try ObserveContractFixtures.emptyServiceGraph()),
             traceResponse: .success(
                 TraceBundle(
                     traceID: "00000000000000000000000000000000",
@@ -89,6 +115,7 @@ public final class FakeTraceService: TraceService, Sendable {
         FakeTraceService(
             tracesResponse: .failure(error),
             traceFacetsResponse: .failure(error),
+            serviceGraphResponse: .failure(error),
             traceResponse: .failure(error),
             transactionsResponse: .failure(error),
             eventResponse: .failure(error),
@@ -100,6 +127,8 @@ public final class FakeTraceService: TraceService, Sendable {
     public var recordedTraceQueries: [TraceSummaryQuery] { tracesStub.recordedInputs }
     public var fetchTraceFacetsCallCount: Int { traceFacetsStub.callCount }
     public var recordedTraceFacetQueries: [TraceFacetQuery] { traceFacetsStub.recordedInputs }
+    public var fetchServiceGraphCallCount: Int { serviceGraphStub.callCount }
+    public var recordedServiceGraphQueries: [ServiceGraphQuery] { serviceGraphStub.recordedInputs }
     public var fetchTraceCallCount: Int { traceStub.callCount }
     public var recordedTraceIDs: [String] { traceStub.recordedInputs }
     public var fetchTransactionsCallCount: Int { transactionsStub.callCount }
@@ -135,6 +164,20 @@ public final class FakeTraceService: TraceService, Sendable {
         _ handler: (@Sendable (TraceFacetQuery) async throws -> TraceFacetsResult)?
     ) {
         traceFacetsStub.setHandler(handler)
+    }
+
+    public func setServiceGraphResponse(_ response: FakeResponse<ServiceGraph>) {
+        serviceGraphStub.setDefaultResponse(response)
+    }
+
+    public func enqueueServiceGraphResponse(_ response: FakeResponse<ServiceGraph>) {
+        serviceGraphStub.enqueueResponse(response)
+    }
+
+    public func setServiceGraphHandler(
+        _ handler: (@Sendable (ServiceGraphQuery) async throws -> ServiceGraph)?
+    ) {
+        serviceGraphStub.setHandler(handler)
     }
 
     public func setTraceResponse(_ response: FakeResponse<TraceBundle>) {
@@ -182,6 +225,7 @@ public final class FakeTraceService: TraceService, Sendable {
     public func resetRecordedCalls() {
         tracesStub.resetRecordedCalls()
         traceFacetsStub.resetRecordedCalls()
+        serviceGraphStub.resetRecordedCalls()
         traceStub.resetRecordedCalls()
         transactionsStub.resetRecordedCalls()
         eventStub.resetRecordedCalls()
@@ -199,6 +243,11 @@ public final class FakeTraceService: TraceService, Sendable {
     public func fetchTraceFacets(_ query: TraceFacetQuery) async throws -> TraceFacetsResult {
         let delay = serviceState.withLock { $0.facetsDelay ?? $0.delay }
         return try await traceFacetsStub.execute(query, fallbackDelay: delay)
+    }
+
+    public func fetchServiceGraph(_ query: ServiceGraphQuery) async throws -> ServiceGraph {
+        let delay = serviceState.withLock { $0.delay }
+        return try await serviceGraphStub.execute(query, fallbackDelay: delay)
     }
 
     public func fetchTrace(traceID: String) async throws -> TraceBundle {

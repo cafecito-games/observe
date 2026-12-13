@@ -18,20 +18,24 @@ public struct TracesTabPlaceholderView: View {
     }
 }
 
-/// Route destination for ``TracesRoute/traceDetail(traceID:timeRange:)`` wired into ``ObserveShellScreenRegistry``.
+/// Route destination for ``TracesRoute/traceDetail(traceID:timeRange:)`` and
+/// ``TracesRoute/scopedTraceDetail(_:)`` wired into ``ObserveShellScreenRegistry``.
 @MainActor
 public struct TraceDetailPlaceholderView: View {
     public let traceID: String
     public let timeRange: TimeRange
+    public let projectID: String?
     private let context: ObserveShellContext
 
     public init(
         traceID: String,
         timeRange: TimeRange,
+        projectID: String? = nil,
         context: ObserveShellContext
     ) {
         self.traceID = traceID
         self.timeRange = timeRange
+        self.projectID = projectID
         self.context = context
     }
 
@@ -39,6 +43,7 @@ public struct TraceDetailPlaceholderView: View {
         TraceDetailView(
             traceID: traceID,
             timeRange: timeRange,
+            projectID: projectID,
             context: context
         )
     }

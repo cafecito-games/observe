@@ -145,9 +145,14 @@ extension DashboardEditSession {
         var result: [DashboardWidgetDraft] = []
         for section in draft.sections {
             for row in section.rows {
-                for widget in row.widgets
-                where DashboardWidgetConfigurationReadiness.evaluate(widget).needsConfiguration {
-                    result.append(widget)
+                for widget in row.widgets {
+                    let readiness = DashboardWidgetConfigurationReadiness.evaluate(
+                        widget,
+                        boardProject: draft.project
+                    )
+                    if readiness.needsConfiguration {
+                        result.append(widget)
+                    }
                 }
             }
         }

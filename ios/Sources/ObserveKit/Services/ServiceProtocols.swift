@@ -96,12 +96,14 @@ extension MetricService {
     }
 }
 
-/// Service interface for aggregated trace summary lists, contextual trace facets, correlated trace
-/// bundles, performance transactions, and event lookups (`GET /v1/traces`, `GET /v1/traces/facets`,
+/// Service interface for aggregated trace summary lists, contextual trace facets, directed
+/// service dependency graphs, correlated trace bundles, performance transactions, and event lookups
+/// (`GET /v1/traces`, `GET /v1/traces/facets`, `GET /v1/traces/service-graph`,
 /// `GET /v1/traces/{trace_id}`, `GET /v1/transactions`, `GET /v1/events/{event_id}`).
 public protocol TraceService: CacheInvalidatingService {
     func fetchTraces(_ query: TraceSummaryQuery) async throws -> TracePage
     func fetchTraceFacets(_ query: TraceFacetQuery) async throws -> TraceFacetsResult
+    func fetchServiceGraph(_ query: ServiceGraphQuery) async throws -> ServiceGraph
     func fetchTrace(traceID: String) async throws -> TraceBundle
     func fetchTransactions(_ query: TransactionQuery) async throws -> [TransactionRecord]
     func fetchEvent(eventID: String) async throws -> EventRecord

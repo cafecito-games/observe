@@ -253,11 +253,11 @@ struct DashboardSessionHealthRegistryTests {
         #expect(row.sessionAdoptionRate == 1.0)
     }
 
-    @Test("telemetryWidgets registers all four widget types and session_health has no tap destination")
+    @Test("telemetryWidgets registers all five widget types and session_health has no tap destination")
     @MainActor
     func telemetryRegistryCoverageAndSessionHealthHasNoTap() throws {
         let registry = DashboardWidgetRendererRegistry.telemetryWidgets()
-        #expect(registry.registeredTypes == [.logVolume, .logStream, .transactions, .sessionHealth])
+        #expect(registry.registeredTypes == [.logVolume, .logStream, .transactions, .serviceGraph, .sessionHealth])
 
         let context = SessionTestFactory.makeSessionContext(rollups: [
             SessionTestFactory.makeRollup(total: 100, ok: 95, crashed: 5)

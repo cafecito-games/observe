@@ -150,6 +150,25 @@ public struct MetricScope: Hashable, Sendable {
     }
 }
 
+/// Scoped trace detail context passed when drilling into a trace from a project-scoped surface
+/// such as a `service_graph` dashboard widget.
+public struct TraceScope: Hashable, Sendable {
+    public let traceID: String
+    public let projectID: String?
+    public let timeRange: TimeRange
+
+    public init(
+        traceID: String,
+        projectID: String? = nil,
+        timeRange: TimeRange
+    ) {
+        self.traceID = traceID.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedProject = projectID?.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.projectID = trimmedProject?.isEmpty == false ? trimmedProject : nil
+        self.timeRange = timeRange
+    }
+}
+
 /// Typed navigation destinations inside the **Dashboards** stack.
 public enum DashboardRoute: Hashable, Sendable {
     case board(DashboardCatalogID)
@@ -181,4 +200,5 @@ public enum MetricsRoute: Hashable, Sendable {
 /// Typed navigation destinations inside the **Traces** tab stack.
 public enum TracesRoute: Hashable, Sendable {
     case traceDetail(traceID: String, timeRange: TimeRange)
+    case scopedTraceDetail(TraceScope)
 }

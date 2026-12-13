@@ -29,6 +29,8 @@ public struct ObserveServiceCacheConfiguration: Sendable, Hashable {
     public var traceSummariesTTL: TimeInterval
     /// TTL for `GET /v1/traces/facets` contextual trace facet discovery queries.
     public var traceFacetsTTL: TimeInterval
+    /// TTL for `GET /v1/traces/service-graph` directed service dependency queries.
+    public var serviceGraphTTL: TimeInterval
     /// TTL for `GET /v1/traces/{trace_id}` correlated trace bundles.
     public var traceTTL: TimeInterval
     /// TTL for `GET /v1/transactions` performance queries.
@@ -65,6 +67,7 @@ public struct ObserveServiceCacheConfiguration: Sendable, Hashable {
         metricDistributionTTL: 0,
         traceSummariesTTL: 0,
         traceFacetsTTL: 0,
+        serviceGraphTTL: 0,
         traceTTL: 0,
         transactionsTTL: 0,
         sessionsTTL: 0,
@@ -89,6 +92,7 @@ public struct ObserveServiceCacheConfiguration: Sendable, Hashable {
         metricDistributionTTL: TimeInterval = 30,
         traceSummariesTTL: TimeInterval = 15,
         traceFacetsTTL: TimeInterval = 15,
+        serviceGraphTTL: TimeInterval = 30,
         traceTTL: TimeInterval = 120,
         transactionsTTL: TimeInterval = 30,
         sessionsTTL: TimeInterval = 60,
@@ -111,6 +115,7 @@ public struct ObserveServiceCacheConfiguration: Sendable, Hashable {
         self.metricDistributionTTL = metricDistributionTTL
         self.traceSummariesTTL = traceSummariesTTL
         self.traceFacetsTTL = traceFacetsTTL
+        self.serviceGraphTTL = serviceGraphTTL
         self.traceTTL = traceTTL
         self.transactionsTTL = transactionsTTL
         self.sessionsTTL = sessionsTTL

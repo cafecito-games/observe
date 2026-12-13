@@ -127,6 +127,22 @@ struct FakeServicesTests {
         #expect(fakes.push.clearPushTokenCallCount == 0)
     }
 
+    @Test("FakeTraceService records and stubs fetchServiceGraph queries across populated and empty fixtures")
+    func fakeTraceServiceRecordsAndStubsServiceGraph() async throws {
+        let populated = try FakeTraceService.populated()
+        let query = ServiceGraphQuery(project: "1", timeRange: .last1Hour, limit: 25)
+        let graph = try await populated.fetchServiceGraph(query)
+        #expect(graph.edges.count == 2)
+        #expect(populated.fetchServiceGraphCallCount == 1)
+        #expect(populated.recordedServiceGraphQueries == [query])
+
+        let empty = try FakeTraceService.empty()
+        #expect((try await empty.fetchServiceGraph(query)).edges.isEmpty)
+
+        populated.resetRecordedCalls()
+        #expect(populated.fetchServiceGraphCallCount == 0 && populated.recordedServiceGraphQueries.isEmpty)
+    }
+
     @Test("All fakes support empty results")
     func emptyFakesReturnEmptyPayloads() async throws {
         let fakes = try FakeObserveServices.empty()

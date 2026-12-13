@@ -22,6 +22,7 @@ public struct TraceDetailView: View {
     public init(
         traceID: String,
         timeRange: TimeRange,
+        projectID: String? = nil,
         context: ObserveShellContext,
         store: TraceStore? = nil
     ) {
@@ -31,6 +32,7 @@ public struct TraceDetailView: View {
             ?? TraceStore(
                 traceID: traceID,
                 timeRange: timeRange,
+                projectID: projectID,
                 traceService: context.services.traces,
                 serverURL: context.activeServer.baseURL,
                 onReenrollmentRequired: { error in

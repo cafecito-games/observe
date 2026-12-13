@@ -223,6 +223,8 @@ extension DashboardWidgetDescriptorMatrix {
             validatePieReferencedQueryTop(widget, draft: draft, into: &diagnostics)
         case .boxPlot:
             validateBoxPlotRules(widget, into: &diagnostics)
+        case .serviceGraph:
+            validateServiceGraphWidget(widget, descriptor: descriptor, draft: draft, into: &diagnostics)
         case .note:
             if widget.markdown?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true {
                 diagnostics.append(

@@ -63,7 +63,8 @@ extension DashboardQueryPlanner {
             return try compileQuantileBandWidget(widget, context: context)
         case .histogram, .boxPlot:
             return try compileDistributionWidget(widget, widgetType: widgetType, context: context)
-        case .logVolume, .logStream, .alertStatus, .alertList, .issueList, .transactions, .sessionHealth, .note:
+        case .logVolume, .logStream, .alertStatus, .alertList, .issueList, .transactions, .serviceGraph, .sessionHealth,
+            .note:
             return try compileNonMetricWidget(
                 widget,
                 widgetType: widgetType,

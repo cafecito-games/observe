@@ -86,9 +86,9 @@ public struct DashboardWidgetPaletteSection: Sendable, Hashable, Identifiable {
     }
 }
 
-/// Authoritative catalog of all 17 addable version-1 dashboard widget types.
+/// Authoritative catalog of all 18 addable version-1 dashboard widget types.
 public enum DashboardWidgetPaletteCatalog: Sendable {
-    /// Complete ordered list of all 17 supported dashboard widget types.
+    /// Complete ordered list of all 18 supported dashboard widget types.
     public static let allItems: [DashboardWidgetPaletteItem] =
         summaryItems + chartItems + operationalItems
 
@@ -275,6 +275,16 @@ public enum DashboardWidgetPaletteCatalog: Sendable {
             isFeatured: false
         ),
         DashboardWidgetPaletteItem(
+            widgetType: .serviceGraph,
+            title: "Service dependencies",
+            subtitle: "Directed service call graph from traces",
+            systemImage: "point.3.connected.trianglepath.dotted",
+            group: .operationalAndStreams,
+            keywords: ["service graph", "dependencies", "topology", "traces", "services", "edges"],
+            requiresQueryConfiguration: false,
+            isFeatured: true
+        ),
+        DashboardWidgetPaletteItem(
             widgetType: .note,
             title: "Note",
             subtitle: "Markdown runbook, table, or checklist",
@@ -297,7 +307,7 @@ public enum DashboardWidgetPaletteCatalog: Sendable {
         ),
     ]
 
-    /// Featured items surfaced in collapsed palette mode before expanding all 17 types.
+    /// Featured items surfaced in collapsed palette mode before expanding all 18 types.
     public static var featuredItems: [DashboardWidgetPaletteItem] {
         allItems.filter(\.isFeatured)
     }

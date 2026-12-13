@@ -70,6 +70,7 @@ public struct ObserveServiceContainer: Sendable {
                 client: client,
                 traceSummariesTTL: cacheConfiguration.traceSummariesTTL,
                 traceFacetsTTL: cacheConfiguration.traceFacetsTTL,
+                serviceGraphTTL: cacheConfiguration.serviceGraphTTL,
                 traceTTL: cacheConfiguration.traceTTL,
                 transactionsTTL: cacheConfiguration.transactionsTTL,
                 eventTTL: cacheConfiguration.eventTTL,

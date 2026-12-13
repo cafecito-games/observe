@@ -62,6 +62,11 @@ extension DashboardStore {
             minimumDurationMilliseconds: Double?,
             limit: Int?
         )
+        case serviceGraph(
+            project: String,
+            windowSignature: SemanticWindowSignature,
+            limit: Int?
+        )
         case sessions(
             project: String?,
             windowSignature: SemanticWindowSignature,
@@ -168,6 +173,12 @@ extension DashboardStore {
                 name: request.name,
                 service: request.service,
                 minimumDurationMilliseconds: request.minimumDurationMilliseconds,
+                limit: request.limit
+            )
+        case .serviceGraph(let request):
+            return .serviceGraph(
+                project: request.project,
+                windowSignature: semanticWindow(for: request.window, in: currentPlan),
                 limit: request.limit
             )
         case .sessions(let request):

@@ -28,6 +28,8 @@ extension DashboardQueryPlanner {
             return try compileIssueListWidget(widget, context: context)
         case .transactions:
             return try compileTransactionsWidget(widget, context: context)
+        case .serviceGraph:
+            return try compileServiceGraphWidget(widget, context: context)
         case .sessionHealth:
             return try compileSessionHealthWidget(widget, context: context)
         case .note:
@@ -255,6 +257,81 @@ extension DashboardQueryPlanner {
         return .executable(
             DashboardWidgetExecution(primaryRequest: .transactions(request))
         )
+    }
+
+    private static func compileServiceGraphWidget(
+        _ widget: DashboardWidget,
+        context: BoardContext
+    ) throws(DashboardPlanningError) -> DashboardWidgetPlanState {
+        try rejectTelemetryQuerySources(widget, widgetTypeName: "service_graph")
+        try validateServiceGraphDisallowedOptions(widget)
+
+        let resolvedProject = try resolveEffectiveProject(widget: widget, namedQuery: nil, context: context)?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let resolvedProject, !resolvedProject.isEmpty else {
+            throw .invalidWidgetConfiguration(reason: "service_graph requires a widget or dashboard project")
+        }
+
+        let window = try resolveEffectiveWindow(widget: widget, namedQuery: nil, context: context)
+        let normalizedLimit = try validateOptionalLimit(widget.limit)
+        if let rawLimit = widget.limit, rawLimit > ServiceGraphQuery.maxLimit {
+            throw .invalidNumericField(
+                field: "limit",
+                reason: "service_graph returns at most \(ServiceGraphQuery.maxLimit) edges"
+            )
+        }
+
+        let request = CanonicalServiceGraphRequest(
+            project: resolvedProject,
+            window: window,
+            limit: normalizedLimit
+        )
+        return .executable(
+            DashboardWidgetExecution(primaryRequest: .serviceGraph(request))
+        )
+    }
+
+    private static func validateServiceGraphDisallowedOptions(
+        _ widget: DashboardWidget
+    ) throws(DashboardPlanningError) {
+        let disallowedOptions: [(String, Bool)] = [
+            ("where", !widget.whereFilters.isEmpty),
+            ("group_by", !widget.groupBy.isEmpty),
+            ("top", (widget.top ?? 0) != 0),
+            ("heatmap_mode", widget.heatmapMode != nil),
+            ("agg", widget.aggregation != nil),
+            ("agg_order", widget.aggregationOrder != nil),
+            ("aggs", !widget.aggregations.isEmpty),
+            ("step", !(widget.step?.isEmpty ?? true)),
+            ("unit", !(widget.unit?.isEmpty ?? true)),
+            ("stack_mode", widget.stackMode != nil),
+            ("compare", widget.compare != nil),
+            ("sparkline", widget.sparkline),
+            ("colour_by", widget.colourBy != nil),
+            ("threshold", widget.threshold != nil),
+            ("of", widget.of != nil),
+            ("style", widget.style != nil),
+            ("pie_style", widget.pieStyle != nil),
+            ("show_total", widget.showTotal),
+            ("labels", widget.pieLabels != nil),
+            ("ruleset", !(widget.ruleset?.isEmpty ?? true)),
+            ("states", !widget.states.isEmpty),
+            ("levels", !widget.levels.isEmpty),
+            ("q", !(widget.search?.isEmpty ?? true)),
+            ("status", widget.status != nil),
+            ("level", widget.level != nil),
+            ("order_by", widget.orderBy != nil),
+            ("service", !(widget.service?.isEmpty ?? true)),
+            ("op", !(widget.operation?.isEmpty ?? true)),
+            ("name", !(widget.name?.isEmpty ?? true)),
+            ("min_ms", widget.minimumDurationMilliseconds != nil),
+            ("release", !(widget.release?.isEmpty ?? true)),
+            ("env", !(widget.environment?.isEmpty ?? true)),
+            ("markdown", !(widget.markdown?.isEmpty ?? true)),
+        ]
+        for (field, isSet) in disallowedOptions where isSet {
+            throw .invalidWidgetConfiguration(reason: "service_graph does not accept \(field)")
+        }
     }
 
     private static func compileSessionHealthWidget(
