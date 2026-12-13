@@ -5,6 +5,7 @@ package mermaid
 
 import (
 	"strings"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -197,6 +198,25 @@ type runeSpanToken struct {
 	text  string
 	start int
 	end   int
+}
+
+func trimUnicodeSpaceBounds(runes []rune, start, end int) (int, int) {
+	for start < end && unicode.IsSpace(runes[start]) {
+		start++
+	}
+	for end > start && unicode.IsSpace(runes[end-1]) {
+		end--
+	}
+	return start, end
+}
+
+func indexSpaceOrTab(runes []rune, start, end int) int {
+	for cursor := start; cursor < end; cursor++ {
+		if isSpaceOrTab(runes[cursor]) {
+			return cursor
+		}
+	}
+	return -1
 }
 
 func splitSpaceTab(raw string) []string {

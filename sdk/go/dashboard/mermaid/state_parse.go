@@ -826,18 +826,21 @@ func (parser *stateParser) parseTransition(start, end, arrowPos int) *Error {
 func (parser *stateParser) parseClassDef(start, afterKeyword, end int) *Error {
 	runes := parser.prep.index.runes
 	argStart, argEnd := trimRuneBounds(runes, afterKeyword, end)
-	raw := string(runes[argStart:argEnd])
-	spaceIdx := strings.IndexAny(raw, " \t")
-	if spaceIdx < 0 {
+	spaceOffset := indexSpaceOrTab(runes, argStart, argEnd)
+	if spaceOffset < 0 {
 		return newError(DiagnosticSyntaxError, parser.prep.index.span(start, end), "classDef", "expected class name and CSS styles in classDef")
 	}
-	id := strings.TrimSpace(raw[:spaceIdx])
-	if err := validateIdentifier(id, parser.prep.index.span(argStart, argStart+len([]rune(id))), parser.limits, parser.prep.index); err != nil {
+	idStart, idEnd := trimUnicodeSpaceBounds(runes, argStart, spaceOffset)
+	if idStart >= idEnd {
+		return newError(DiagnosticSyntaxError, parser.prep.index.span(start, end), "classDef", "expected class name and CSS styles in classDef")
+	}
+	id := string(runes[idStart:idEnd])
+	if err := validateIdentifier(id, parser.prep.index.span(idStart, idEnd), parser.limits, parser.prep.index); err != nil {
 		return err
 	}
-	stylesPart := strings.TrimSpace(raw[spaceIdx+1:])
-	stylesOffset := argStart + len([]rune(raw[:spaceIdx+1]))
-	if err := validateStylePayload(stylesPart, stylesOffset, parser.prep.index, parser.limits); err != nil {
+	stylesStart, stylesEnd := trimUnicodeSpaceBounds(runes, spaceOffset+1, argEnd)
+	stylesPart := string(runes[stylesStart:stylesEnd])
+	if err := validateStylePayload(stylesPart, stylesStart, parser.prep.index, parser.limits); err != nil {
 		return err
 	}
 	parser.model.Classes = append(parser.model.Classes, StateClassDef{
@@ -874,18 +877,21 @@ func (parser *stateParser) parseClassApply(start, afterKeyword, end int) *Error 
 func (parser *stateParser) parseStyle(start, afterKeyword, end int) *Error {
 	runes := parser.prep.index.runes
 	argStart, argEnd := trimRuneBounds(runes, afterKeyword, end)
-	raw := string(runes[argStart:argEnd])
-	spaceIdx := strings.IndexAny(raw, " \t")
-	if spaceIdx < 0 {
+	spaceOffset := indexSpaceOrTab(runes, argStart, argEnd)
+	if spaceOffset < 0 {
 		return newError(DiagnosticSyntaxError, parser.prep.index.span(start, end), "style", "expected state ID and CSS styles in style statement")
 	}
-	id := strings.TrimSpace(raw[:spaceIdx])
-	if err := validateIdentifier(id, parser.prep.index.span(argStart, argStart+len([]rune(id))), parser.limits, parser.prep.index); err != nil {
+	idStart, idEnd := trimUnicodeSpaceBounds(runes, argStart, spaceOffset)
+	if idStart >= idEnd {
+		return newError(DiagnosticSyntaxError, parser.prep.index.span(start, end), "style", "expected state ID and CSS styles in style statement")
+	}
+	id := string(runes[idStart:idEnd])
+	if err := validateIdentifier(id, parser.prep.index.span(idStart, idEnd), parser.limits, parser.prep.index); err != nil {
 		return err
 	}
-	stylesPart := strings.TrimSpace(raw[spaceIdx+1:])
-	stylesOffset := argStart + len([]rune(raw[:spaceIdx+1]))
-	if err := validateStylePayload(stylesPart, stylesOffset, parser.prep.index, parser.limits); err != nil {
+	stylesStart, stylesEnd := trimUnicodeSpaceBounds(runes, spaceOffset+1, argEnd)
+	stylesPart := string(runes[stylesStart:stylesEnd])
+	if err := validateStylePayload(stylesPart, stylesStart, parser.prep.index, parser.limits); err != nil {
 		return err
 	}
 	if idx, ok := parser.stateByID[id]; ok {

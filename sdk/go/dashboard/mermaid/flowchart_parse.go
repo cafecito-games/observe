@@ -524,18 +524,19 @@ func (parser *flowchartParser) parseLinkStyle() *Error {
 	start := c.offset
 	c.offset += len("linkStyle")
 	c.skipHorizontalSpace()
-	raw, rawStart, _ := c.readRestOfStatementRaw()
+	raw, rawStart, rawEnd := c.readRestOfStatementRaw()
 	if raw == "" {
 		return newError(DiagnosticSyntaxError, c.index.span(start, c.offset), "linkStyle", "expected link index or 'default' after linkStyle")
 	}
-	spaceIndex := strings.IndexAny(raw, " \t")
-	if spaceIndex < 0 {
+	spaceOffset := indexSpaceOrTab(c.runes, rawStart, rawEnd)
+	if spaceOffset < 0 {
 		return newError(DiagnosticSyntaxError, c.index.span(start, c.offset), raw, "expected CSS styles in linkStyle statement")
 	}
-	targetSpec := strings.TrimSpace(raw[:spaceIndex])
-	stylesPart := strings.TrimSpace(raw[spaceIndex+1:])
-	stylesOffset := rawStart + len([]rune(raw[:spaceIndex+1]))
-	if err := validateStylePayload(stylesPart, stylesOffset, c.index, c.limits); err != nil {
+	targetStart, targetEnd := trimUnicodeSpaceBounds(c.runes, rawStart, spaceOffset)
+	targetSpec := string(c.runes[targetStart:targetEnd])
+	stylesStart, stylesEnd := trimUnicodeSpaceBounds(c.runes, spaceOffset+1, rawEnd)
+	stylesPart := string(c.runes[stylesStart:stylesEnd])
+	if err := validateStylePayload(stylesPart, stylesStart, c.index, c.limits); err != nil {
 		return err
 	}
 	styles := splitStyleList(stylesPart)
@@ -550,7 +551,7 @@ func (parser *flowchartParser) parseLinkStyle() *Error {
 		if convErr != nil || edgeIndex < 0 {
 			return newError(
 				DiagnosticSyntaxError,
-				c.index.span(rawStart, rawStart+len([]rune(targetSpec))),
+				c.index.span(targetStart, targetEnd),
 				targetSpec,
 				"invalid linkStyle index "+quoteToken(targetSpec),
 			)

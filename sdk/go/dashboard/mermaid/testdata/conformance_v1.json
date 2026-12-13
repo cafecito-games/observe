@@ -2216,6 +2216,24 @@
       "start_column": 13,
       "start_offset": 28,
       "end_offset": 42
+    },
+    {
+      "name": "reject_state_style_unicode_space_event_handler",
+      "input": "stateDiagram-v2\nstyle \u00a0onclick=x fill:red\n",
+      "kind": "forbidden_html",
+      "start_line": 2,
+      "start_column": 8,
+      "start_offset": 23,
+      "end_offset": 31
+    },
+    {
+      "name": "reject_state_classdef_unicode_space_event_handler",
+      "input": "stateDiagram-v2\nclassDef \u00a0onclick=x fill:red\n",
+      "kind": "forbidden_html",
+      "start_line": 2,
+      "start_column": 11,
+      "start_offset": 26,
+      "end_offset": 34
     }
   ]
 }

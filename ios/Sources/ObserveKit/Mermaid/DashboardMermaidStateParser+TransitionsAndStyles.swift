@@ -106,9 +106,9 @@ extension MermaidStateParser {
     }
 
     mutating func parseClassDef(start: Int, afterKeyword: Int, end: Int) throws {
-        let (argStart, argEnd) = trimScalarBounds(prep.index.scalars, start: afterKeyword, end: end)
-        let raw = prep.index.slice(argStart, argEnd)
-        guard let spaceIdx = raw.firstIndex(where: { $0 == " " || $0 == "\t" }) else {
+        let scalars = prep.index.scalars
+        let (argStart, argEnd) = trimScalarBounds(scalars, start: afterKeyword, end: end)
+        guard let spaceOffset = indexSpaceOrTab(scalars, start: argStart, end: argEnd) else {
             throw DashboardMermaidDiagnostic(
                 kind: .syntaxError,
                 message: "expected class name and CSS styles in classDef",
@@ -116,18 +116,27 @@ extension MermaidStateParser {
                 token: "classDef"
             )
         }
-        let id = String(raw[..<spaceIdx]).trimmingCharacters(in: .whitespaces)
+        let (idStart, idEnd) = trimUnicodeSpaceBounds(scalars, start: argStart, end: spaceOffset)
+        guard idStart < idEnd else {
+            throw DashboardMermaidDiagnostic(
+                kind: .syntaxError,
+                message: "expected class name and CSS styles in classDef",
+                span: prep.index.span(startOffset: start, endOffset: end),
+                token: "classDef"
+            )
+        }
+        let id = prep.index.slice(idStart, idEnd)
         try MermaidSecurity.validateIdentifier(
             id,
-            span: prep.index.span(startOffset: argStart, endOffset: argStart + id.unicodeScalars.count),
+            span: prep.index.span(startOffset: idStart, endOffset: idEnd),
             limits: limits,
             index: prep.index
         )
-        let afterSpace = raw.index(after: spaceIdx)
-        let stylesPart = String(raw[afterSpace...]).trimmingCharacters(in: .whitespaces)
+        let (stylesStart, stylesEnd) = trimUnicodeSpaceBounds(scalars, start: spaceOffset + 1, end: argEnd)
+        let stylesPart = prep.index.slice(stylesStart, stylesEnd)
         try MermaidSecurity.validateStylePayload(
             stylesPart,
-            baseOffset: argStart + raw[..<afterSpace].unicodeScalars.count,
+            baseOffset: stylesStart,
             index: prep.index,
             limits: limits
         )
@@ -168,9 +177,9 @@ extension MermaidStateParser {
     }
 
     mutating func parseStyle(start: Int, afterKeyword: Int, end: Int) throws {
-        let (argStart, argEnd) = trimScalarBounds(prep.index.scalars, start: afterKeyword, end: end)
-        let raw = prep.index.slice(argStart, argEnd)
-        guard let spaceIdx = raw.firstIndex(where: { $0 == " " || $0 == "\t" }) else {
+        let scalars = prep.index.scalars
+        let (argStart, argEnd) = trimScalarBounds(scalars, start: afterKeyword, end: end)
+        guard let spaceOffset = indexSpaceOrTab(scalars, start: argStart, end: argEnd) else {
             throw DashboardMermaidDiagnostic(
                 kind: .syntaxError,
                 message: "expected state ID and CSS styles in style statement",
@@ -178,18 +187,27 @@ extension MermaidStateParser {
                 token: "style"
             )
         }
-        let id = String(raw[..<spaceIdx]).trimmingCharacters(in: .whitespaces)
+        let (idStart, idEnd) = trimUnicodeSpaceBounds(scalars, start: argStart, end: spaceOffset)
+        guard idStart < idEnd else {
+            throw DashboardMermaidDiagnostic(
+                kind: .syntaxError,
+                message: "expected state ID and CSS styles in style statement",
+                span: prep.index.span(startOffset: start, endOffset: end),
+                token: "style"
+            )
+        }
+        let id = prep.index.slice(idStart, idEnd)
         try MermaidSecurity.validateIdentifier(
             id,
-            span: prep.index.span(startOffset: argStart, endOffset: argStart + id.unicodeScalars.count),
+            span: prep.index.span(startOffset: idStart, endOffset: idEnd),
             limits: limits,
             index: prep.index
         )
-        let afterSpace = raw.index(after: spaceIdx)
-        let stylesPart = String(raw[afterSpace...]).trimmingCharacters(in: .whitespaces)
+        let (stylesStart, stylesEnd) = trimUnicodeSpaceBounds(scalars, start: spaceOffset + 1, end: argEnd)
+        let stylesPart = prep.index.slice(stylesStart, stylesEnd)
         try MermaidSecurity.validateStylePayload(
             stylesPart,
-            baseOffset: argStart + raw[..<afterSpace].unicodeScalars.count,
+            baseOffset: stylesStart,
             index: prep.index,
             limits: limits
         )

@@ -225,3 +225,16 @@ internal enum MermaidSecurity {
         }
     }
 }
+
+internal func trimUnicodeSpaceBounds(_ scalars: [Unicode.Scalar], start: Int, end: Int) -> (Int, Int) {
+    var trimmedStart = start
+    var trimmedEnd = end
+    while trimmedStart < trimmedEnd, scalars[trimmedStart].properties.isWhitespace { trimmedStart += 1 }
+    while trimmedEnd > trimmedStart, scalars[trimmedEnd - 1].properties.isWhitespace { trimmedEnd -= 1 }
+    return (trimmedStart, trimmedEnd)
+}
+
+internal func indexSpaceOrTab(_ scalars: [Unicode.Scalar], start: Int, end: Int) -> Int? {
+    for cursor in start..<end where isSpaceOrTab(scalars[cursor]) { return cursor }
+    return nil
+}

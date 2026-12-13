@@ -354,7 +354,7 @@ extension MermaidFlowchartParser {
         cursor.offset += 9
         cursor.skipHorizontalSpace()
         let raw = cursor.readRestOfStatementRaw()
-        guard let spaceIdx = raw.text.firstIndex(where: { $0 == " " || $0 == "\t" }) else {
+        guard let spaceOffset = indexSpaceOrTab(cursor.scalars, start: raw.start, end: raw.end) else {
             throw DashboardMermaidDiagnostic(
                 kind: .syntaxError,
                 message: "expected link index and CSS styles in linkStyle statement",
@@ -362,16 +362,17 @@ extension MermaidFlowchartParser {
                 token: raw.text.isEmpty ? "linkStyle" : raw.text
             )
         }
-        let targetSpec = String(raw.text[..<spaceIdx]).trimmingCharacters(in: .whitespaces)
-        let afterSpace = raw.text.index(after: spaceIdx)
-        let stylesPart = String(raw.text[afterSpace...]).trimmingCharacters(in: .whitespaces)
+        let (targetStart, targetEnd) = trimUnicodeSpaceBounds(cursor.scalars, start: raw.start, end: spaceOffset)
+        let targetSpec = cursor.index.slice(targetStart, targetEnd)
+        let (stylesStart, stylesEnd) = trimUnicodeSpaceBounds(cursor.scalars, start: spaceOffset + 1, end: raw.end)
+        let stylesPart = cursor.index.slice(stylesStart, stylesEnd)
         try MermaidSecurity.validateStylePayload(
             stylesPart,
-            baseOffset: raw.start + raw.text[..<afterSpace].unicodeScalars.count,
+            baseOffset: stylesStart,
             index: cursor.index,
             limits: cursor.limits
         )
-        try applyLinkStyles(targetSpec: targetSpec, styles: splitStyleList(stylesPart), rawStart: raw.start)
+        try applyLinkStyles(targetSpec: targetSpec, styles: splitStyleList(stylesPart), rawStart: targetStart)
     }
 
     private mutating func applyLinkStyles(targetSpec: String, styles: [String], rawStart: Int) throws {
@@ -386,9 +387,7 @@ extension MermaidFlowchartParser {
                     kind: .syntaxError,
                     message: "invalid linkStyle index \"\(targetSpec)\"",
                     span: cursor.index.span(
-                        startOffset: rawStart,
-                        endOffset: rawStart + targetSpec.unicodeScalars.count
-                    ),
+                        startOffset: rawStart, endOffset: rawStart + targetSpec.unicodeScalars.count),
                     token: targetSpec
                 )
             }
