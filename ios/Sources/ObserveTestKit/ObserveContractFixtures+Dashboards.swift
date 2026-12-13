@@ -19,6 +19,7 @@ extension ObserveContractFixtures {
         "record_malformed_known_field",
         "record_pie_donut_v1",
         "record_stacked_area_percent",
+        "record_state_timeline_v1",
         "record_unknown_fields",
         "record_unknown_widget",
     ]
@@ -120,6 +121,13 @@ extension ObserveContractFixtures {
     public static func pieDonutDashboardRecord() throws -> DashboardRecord {
         try ObserveWireDecoder.decodeDashboardRecord(
             from: rawDashboardData(named: "record_pie_donut_v1")
+        )
+    }
+
+    /// Dashboard record exercising `type: state_timeline` with exact codes and half-open `[min, max)` ranges.
+    public static func stateTimelineDashboardRecord() throws -> DashboardRecord {
+        try ObserveWireDecoder.decodeDashboardRecord(
+            from: rawDashboardData(named: "record_state_timeline_v1")
         )
     }
 }

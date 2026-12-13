@@ -3614,6 +3614,37 @@ components:
           minimum: 0
           type: integer
       type: object
+    StateMapping:
+      properties:
+        label:
+          description: Human-readable state label shown in legends, selection details, and accessibility labels.
+          minLength: 1
+          type: string
+        max:
+          description: Exclusive finite upper bound for a half-open [min, max) threshold range (mutually exclusive with value).
+          format: double
+          type: number
+        min:
+          description: Inclusive finite lower bound for a half-open [min, max) threshold range (mutually exclusive with value).
+          format: double
+          type: number
+        tone:
+          description: Semantic tone used to style intervals in this state.
+          enum:
+            - healthy
+            - warning
+            - critical
+            - info
+            - neutral
+          type: string
+        value:
+          description: Exact finite numeric state code to match (mutually exclusive with min and max).
+          format: double
+          type: number
+      required:
+        - label
+        - tone
+      type: object
     TestAlertResponse:
       properties:
         rule_id:
@@ -4174,6 +4205,11 @@ components:
             - absolute
             - percent
           type: string
+        state_map:
+          description: Disjoint exact-value or half-open [min, max) state mappings for state_timeline widgets.
+          items:
+            $ref: "#/components/schemas/StateMapping"
+          type: array
         states:
           description: Alert states to include in alert_list widgets (firing, pending, ok).
           items:
@@ -4224,6 +4260,7 @@ components:
             - heatmap
             - histogram
             - box_plot
+            - state_timeline
             - issue_list
             - alert_list
             - log_stream

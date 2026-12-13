@@ -229,6 +229,8 @@ extension DashboardWidgetDescriptorMatrix {
             validateServiceGraphWidget(widget, descriptor: descriptor, draft: draft, into: &diagnostics)
         case .diagram:
             validateDiagramWidget(widget, draft: draft, referenceIndex: referenceIndex, into: &diagnostics)
+        case .stateTimeline:
+            validateStateMapRules(widget, into: &diagnostics)
         case .note:
             validateNoteMarkdown(widget, into: &diagnostics)
         default:
@@ -267,6 +269,13 @@ extension DashboardWidgetDescriptorMatrix {
         }
         validatePieOptionConstraints(widget, descriptor: descriptor, into: &diagnostics)
         validateHistogramMode(widget, descriptor: descriptor, into: &diagnostics)
+        if !widget.stateMap.isEmpty && descriptor.widgetType != .stateTimeline {
+            let diagnostic = DashboardInspectorDiagnostic(
+                field: "state_map",
+                message: "state_map is only supported on state_timeline widgets."
+            )
+            diagnostics.append(diagnostic)
+        }
     }
 
     private static func validateHistogramMode(
@@ -277,6 +286,27 @@ extension DashboardWidgetDescriptorMatrix {
         if widget.histogramMode != nil, descriptor.widgetType != .histogram {
             let message = "histogram_mode is only supported on histogram widgets."
             diagnostics.append(DashboardInspectorDiagnostic(field: "histogram_mode", message: message))
+        }
+    }
+
+    private static func validateStateMapRules(
+        _ widget: DashboardWidgetDraft,
+        into diagnostics: inout [DashboardInspectorDiagnostic]
+    ) {
+        if widget.source == .logs {
+            let diagnostic = DashboardInspectorDiagnostic(
+                field: "source",
+                message: "State timeline requires a metric source, not logs."
+            )
+            diagnostics.append(diagnostic)
+        }
+        let entries = widget.stateMap.map { entry in
+            DashboardStateMapValidator.EntryInput(
+                label: entry.label, tone: entry.tone, value: entry.value, min: entry.min, max: entry.max
+            )
+        }
+        for finding in DashboardStateMapValidator.validate(entries: entries) {
+            diagnostics.append(DashboardInspectorDiagnostic(field: finding.field, message: finding.message))
         }
     }
 

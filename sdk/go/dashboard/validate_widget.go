@@ -191,6 +191,9 @@ func validateWidgetCommonOptions(widget Widget, addWidgetError func(field, messa
 	if len(widget.Bindings) > 0 && widget.Type != WidgetTypeDiagram {
 		addWidgetError("bindings", "bindings is only supported on diagram widgets")
 	}
+	if widget.StateMap != nil && widget.Type != WidgetTypeStateTimeline {
+		addWidgetError("state_map", "state_map is only supported on state_timeline widgets")
+	}
 }
 
 func validateColourBy(colour ColourThresholds, addWidgetError func(field, message string)) {
@@ -464,6 +467,18 @@ func validateWidgetByType(
 				addWidgetError("levels", "box_plot does not support log levels")
 			}
 		}
+
+	case WidgetTypeStateTimeline:
+		if !hasAnyDataSource {
+			addWidgetError("query", "state_timeline widget requires query, formula, or inline metric")
+		}
+		if hasInlineSource && widget.Source == QuerySourceLogs {
+			addWidgetError("source", "state_timeline widget requires a metric source, not logs")
+		}
+		if referencedQueryDeclared && referencedQuery.source == QuerySourceLogs {
+			addWidgetError("query", fmt.Sprintf("state_timeline widget requires a metric query, but %q has source logs", widget.Query))
+		}
+		validateStateMap(widget.StateMap, addWidgetError)
 
 	case WidgetTypeLogVolume:
 		if hasFormula {

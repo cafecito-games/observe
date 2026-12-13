@@ -84,6 +84,24 @@ func TestDashboardHumaSchemaGeneration(t *testing.T) {
 		assert.Equal(t, []any{"bars", "cdf"}, histogramModeProp.Enum)
 	}
 
+	if dashboard.IsValidWidgetType("state_timeline") {
+		stateMapProp := widgetSchema.Properties["state_map"]
+		require.NotNil(t, stateMapProp, "state_map must reach the contract")
+		assert.Equal(t, "array", stateMapProp.Type)
+
+		stateMappingSchema := schemas["StateMapping"]
+		require.NotNil(t, stateMappingSchema, "StateMapping schema must reach the contract")
+		assert.Equal(t, "object", stateMappingSchema.Type)
+		assert.Contains(t, stateMappingSchema.Required, "label")
+		assert.Contains(t, stateMappingSchema.Required, "tone")
+		toneProp := stateMappingSchema.Properties["tone"]
+		require.NotNil(t, toneProp)
+		assert.Equal(t, []any{"healthy", "warning", "critical", "info", "neutral"}, toneProp.Enum)
+		assert.NotNil(t, stateMappingSchema.Properties["value"])
+		assert.NotNil(t, stateMappingSchema.Properties["min"])
+		assert.NotNil(t, stateMappingSchema.Properties["max"])
+	}
+
 	rowSchema := schemas["Row"]
 	require.NotNil(t, rowSchema)
 	heightProp := rowSchema.Properties["height"]

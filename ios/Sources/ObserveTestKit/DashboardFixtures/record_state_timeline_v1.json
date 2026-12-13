@@ -1,0 +1,104 @@
+{
+  "created_at": "2026-04-01T12:00:00Z",
+  "document": {
+    "dashboard": "service-availability",
+    "formulas": {
+      "success_rate": "good / total * 100"
+    },
+    "project": "checkout-api",
+    "queries": {
+      "good": {
+        "agg": "sum",
+        "group_by": [
+          "service"
+        ],
+        "metric": "http.requests.good"
+      },
+      "probe_status": {
+        "agg": "last",
+        "group_by": [
+          "service"
+        ],
+        "metric": "service.probe.status",
+        "step": "1m"
+      },
+      "total": {
+        "agg": "sum",
+        "group_by": [
+          "service"
+        ],
+        "metric": "http.requests.total"
+      }
+    },
+    "range": "1h",
+    "refresh": "30s",
+    "sections": [
+      {
+        "id": "overview",
+        "rows": [
+          {
+            "height": "medium",
+            "widgets": [
+              {
+                "query": "probe_status",
+                "span": 6,
+                "state_map": [
+                  {
+                    "label": "Healthy",
+                    "tone": "healthy",
+                    "value": 1
+                  },
+                  {
+                    "label": "Maintenance",
+                    "tone": "info",
+                    "value": 2
+                  },
+                  {
+                    "label": "Down",
+                    "tone": "critical",
+                    "value": 0
+                  }
+                ],
+                "title": "Service availability",
+                "type": "state_timeline"
+              },
+              {
+                "formula": "success_rate",
+                "span": 6,
+                "state_map": [
+                  {
+                    "label": "Healthy",
+                    "min": 99,
+                    "tone": "healthy"
+                  },
+                  {
+                    "label": "Degraded",
+                    "max": 99,
+                    "min": 95,
+                    "tone": "warning"
+                  },
+                  {
+                    "label": "Down",
+                    "max": 95,
+                    "tone": "critical"
+                  }
+                ],
+                "step": "1m",
+                "title": "Checkout SLO status",
+                "type": "state_timeline",
+                "unit": "%"
+              }
+            ]
+          }
+        ],
+        "title": "Overview"
+      }
+    ],
+    "title": "Service availability",
+    "version": 1
+  },
+  "name": "service-availability",
+  "revision": 1,
+  "updated_at": "2026-04-01T12:00:00Z",
+  "updated_by": "cli-admin"
+}

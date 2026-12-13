@@ -102,6 +102,9 @@ internal enum DashboardWidgetFieldCodec: Sendable {
                 mutation.setMermaid(DashboardWidgetSeedFactory.defaultDiagramMermaid)
             }
         }
+        if targetDescriptor.widgetType == .stateTimeline, mutation.widget.stateMap.isEmpty {
+            _ = try? mutation.setStateMap(DashboardStateMappingDraft.starterMappings)
+        }
     }
 
     private static let headerAndQueryBindings: [FieldBinding] = [
@@ -187,6 +190,11 @@ internal enum DashboardWidgetFieldCodec: Sendable {
             field: .seriesBy,
             isPopulated: { $0.seriesBy != nil },
             clear: { $0.setSeriesBy(nil) }
+        ),
+        FieldBinding(
+            field: .stateMap,
+            isPopulated: { !$0.stateMap.isEmpty },
+            clear: { _ = try? $0.setStateMap([]) }
         ),
     ]
 

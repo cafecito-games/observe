@@ -238,6 +238,3 @@ struct DashboardWidgetDescriptorMatrixTests {
         #expect(statDiagnostics.contains { $0.field == "histogram_mode" })
     }
 }
-
-extension DashboardWidgetDescriptorMatrixTests {
-}

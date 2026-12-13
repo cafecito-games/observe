@@ -30,6 +30,7 @@ func TestAllWidgetTypes(t *testing.T) {
 		WidgetTypeHeatmap,
 		WidgetTypeHistogram,
 		WidgetTypeBoxPlot,
+		WidgetTypeStateTimeline,
 		WidgetTypeIssueList,
 		WidgetTypeAlertList,
 		WidgetTypeLogStream,

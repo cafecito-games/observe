@@ -57,7 +57,7 @@ extension DashboardQueryPlanner {
         switch widgetType {
         case .heatmap where widget.effectiveHeatmapMode == .distribution:
             return try compileDistributionHeatmapWidget(widget, context: context)
-        case .stat, .meter, .timeseries, .stackedArea, .bar, .pie, .heatmap:
+        case .stat, .meter, .timeseries, .stackedArea, .bar, .pie, .heatmap, .stateTimeline:
             return try compileMetricOrLogWidget(widget, widgetType: widgetType, context: context)
         case .quantileBand:
             return try compileQuantileBandWidget(widget, context: context)
@@ -96,8 +96,8 @@ extension DashboardQueryPlanner {
         }
 
         let source = try resolveMetricOrLogSource(widget, widgetType: widgetType, context: context)
-        if widgetType == .heatmap && source.querySource == .logs {
-            throw .invalidDataSource(reason: "heatmap widget requires a metric source, not logs")
+        if (widgetType == .heatmap || widgetType == .stateTimeline) && source.querySource == .logs {
+            throw .invalidDataSource(reason: "\(widgetType.rawValue) widget requires a metric source, not logs")
         }
 
         switch source.querySource {
@@ -286,6 +286,9 @@ extension DashboardQueryPlanner {
         namedQuery: DashboardNamedQuery?
     ) throws(DashboardPlanningError) -> [MetricAggregation] {
         let effectiveAgg = widget.aggregation ?? namedQuery?.aggregation
+        if widgetType == .stateTimeline {
+            return [effectiveAgg ?? .last]
+        }
         let isStackedBar = widgetType == .bar && widget.effectiveBarMode.isStacked
         guard widgetType == .stackedArea || widgetType == .pie || isStackedBar else {
             return [effectiveAgg ?? .avg]

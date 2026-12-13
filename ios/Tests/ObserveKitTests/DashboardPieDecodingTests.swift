@@ -46,7 +46,7 @@ struct DashboardPieDecodingTests {
         let pieTypes = Set(
             record.document.sections.flatMap(\.rows).flatMap(\.widgets).compactMap(\.kind.knownType)
         )
-        #expect(legacyTypes.union(pieTypes) == Set(DashboardWidgetType.allCases).subtracting([.diagram]))
+        #expect(legacyTypes.union(pieTypes) == Set(DashboardWidgetType.allCases).subtracting([.diagram, .stateTimeline]))
     }
 
     @Test("Omitted pie options default cleanly and preserve unknown sibling keys")

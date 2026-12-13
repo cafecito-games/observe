@@ -45,6 +45,7 @@ public struct MetricWidgetResolvedConfig: Sendable, Equatable {
     public let categoryBy: String?
     public let seriesBy: String?
     public let resolvedWindow: DashboardAbsoluteWindow?
+    public let plannedStep: TimeInterval?
 
     public static func resolve(
         widget: DashboardWidget,
@@ -62,11 +63,12 @@ public struct MetricWidgetResolvedConfig: Sendable, Equatable {
             ?? nonEmptyTrimmed(widget.metric)
             ?? nonEmptyTrimmed(namedQuery?.metric)
         let explicitAgg = widget.aggregation ?? namedQuery?.aggregation
+        let fallbackAgg: MetricAggregation = widget.kind.knownType == .stateTimeline ? .last : .avg
         let effectiveAgg =
             plannedRequest?.aggregations.first
             ?? plannedBatch?.target?.effectiveAggregation
             ?? explicitAgg
-            ?? .avg
+            ?? fallbackAgg
         let quantiles = Self.resolveQuantiles(widget: widget, plannedRequest: plannedRequest)
         let effectiveGroupBy: [String]
         if !widget.groupBy.isEmpty {
@@ -81,6 +83,11 @@ public struct MetricWidgetResolvedConfig: Sendable, Equatable {
         let rawTop = widget.top ?? plannedBatch?.target?.top ?? namedQuery?.top
         let effectiveTop = rawTop.flatMap { $0 > 0 ? $0 : nil }
         let barOptions = Self.resolveBarOptions(widget: widget, effectiveGroupBy: effectiveGroupBy)
+
+        let explicitStep =
+            nonEmptyTrimmed(widget.step).flatMap(DashboardDurationParser.parsePositiveDuration)
+            ?? nonEmptyTrimmed(namedQuery?.step).flatMap(DashboardDurationParser.parsePositiveDuration)
+        let plannedStep = plannedRequest?.step ?? plannedBatch?.request.step ?? explicitStep
 
         return MetricWidgetResolvedConfig(
             metricName: rawMetric,
@@ -99,7 +106,8 @@ public struct MetricWidgetResolvedConfig: Sendable, Equatable {
             resolvedWindow: plannedRequest?.window
                 ?? plannedDistributionRequest?.window
                 ?? plannedBatch?.request.window
-                ?? resolvedWindow
+                ?? resolvedWindow,
+            plannedStep: plannedStep
         )
     }
 

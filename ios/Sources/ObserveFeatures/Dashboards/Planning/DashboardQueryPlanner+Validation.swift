@@ -31,6 +31,7 @@ extension DashboardQueryPlanner {
         try validateAggregationOrderOption(widget, widgetType: widgetType)
         try validateStackModeOption(widget, widgetType: widgetType)
         try validatePieOptions(widget, widgetType: widgetType)
+        try validateStateMap(widget.stateMap, widgetType: widgetType)
         if let colourBy = widget.colourBy {
             try validateColourThresholds(colourBy)
         }
@@ -227,6 +228,22 @@ extension DashboardQueryPlanner {
         }
         if widget.pieLabels != nil && widgetType != .pie {
             throw .invalidWidgetConfiguration(reason: "pie_labels is only supported on pie widgets")
+        }
+    }
+
+    internal static func validateStateMap(
+        _ stateMap: [DashboardStateMapping],
+        widgetType: DashboardWidgetType
+    ) throws(DashboardPlanningError) {
+        if !stateMap.isEmpty && widgetType != .stateTimeline {
+            throw .invalidWidgetConfiguration(reason: "state_map is only supported on state_timeline widgets")
+        }
+        guard widgetType == .stateTimeline else {
+            return
+        }
+        let findings = DashboardStateMapValidator.validate(mappings: stateMap)
+        if let firstFinding = findings.first {
+            throw .invalidWidgetConfiguration(reason: "\(firstFinding.field): \(firstFinding.message)")
         }
     }
 

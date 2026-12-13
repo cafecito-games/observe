@@ -158,12 +158,14 @@ extension DashboardWidget {
         self.sparkline = fields.visualization.sparkline
         self.colourBy = fields.visualization.colourBy
         self.threshold = fields.visualization.threshold
-        let viz = fields.visualization
+        let visualization = fields.visualization
         let filters = fields.filters
-        (self.of, self.style) = (viz.of, viz.style)
-        (self.pieStyle, self.showTotal, self.pieLabels) = (viz.pieStyle, viz.showTotal, viz.pieLabels)
+        (self.of, self.style, self.stateMap) = (visualization.of, visualization.style, visualization.stateMap)
+        (self.pieStyle, self.showTotal, self.pieLabels) = (
+            visualization.pieStyle, visualization.showTotal, visualization.pieLabels
+        )
         (self.orientation, self.barMode, self.categoryBy, self.seriesBy) = (
-            viz.orientation, viz.barMode, viz.categoryBy, viz.seriesBy
+            visualization.orientation, visualization.barMode, visualization.categoryBy, visualization.seriesBy
         )
         (self.ruleset, self.states, self.levels, self.search) = (
             filters.ruleset, filters.states, filters.levels, filters.search

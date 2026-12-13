@@ -177,6 +177,10 @@ func ParseYAMLUnvalidated(file string, data []byte) (dashboard.Dashboard, error)
 		return dashboard.Dashboard{}, nullDiagramErrs
 	}
 
+	if nullStateMapErrs := findNullWidgetStateMapFields(file, rootMapping); len(nullStateMapErrs) > 0 {
+		return dashboard.Dashboard{}, nullStateMapErrs
+	}
+
 	var board dashboard.Dashboard
 	structDecoder := yaml.NewDecoder(bytes.NewReader(data))
 	structDecoder.KnownFields(true)
@@ -743,6 +747,90 @@ func findNullWidgetDiagramFields(file string, rootMapping *yaml.Node) ParseError
 								Line:    max(fVal.Line, max(fKey.Line, 1)),
 								Column:  max(fVal.Column, max(fKey.Column, 1)),
 								Message: fieldKey + " must be a non-empty string",
+							})
+						}
+					}
+				}
+			}
+		}
+	}
+	return errs
+}
+
+func findNullWidgetStateMapFields(file string, rootMapping *yaml.Node) ParseErrors {
+	_, sectionsNode, found := resolveMappingEntry(rootMapping, "sections", make(map[*yaml.Node]bool))
+	if !found || sectionsNode == nil || sectionsNode.Kind != yaml.SequenceNode {
+		return nil
+	}
+
+	entryFields := []struct {
+		key     string
+		message string
+	}{
+		{key: "label", message: "state_map label must be a string, not null"},
+		{key: "tone", message: "state_map tone must be a non-empty string, not null"},
+		{key: "value", message: "state_map value must be a finite number, not null"},
+		{key: "min", message: "state_map min must be a finite number, not null"},
+		{key: "max", message: "state_map max must be a finite number, not null"},
+	}
+
+	var errs ParseErrors
+	for _, sectionNode := range sectionsNode.Content {
+		_, rowsNode, hasRows := resolveMappingEntry(resolveYAMLAlias(sectionNode), "rows", make(map[*yaml.Node]bool))
+		if !hasRows || rowsNode == nil || rowsNode.Kind != yaml.SequenceNode {
+			continue
+		}
+		for _, rowNode := range rowsNode.Content {
+			_, widgetsNode, hasWidgets := resolveMappingEntry(resolveYAMLAlias(rowNode), "widgets", make(map[*yaml.Node]bool))
+			if !hasWidgets || widgetsNode == nil || widgetsNode.Kind != yaml.SequenceNode {
+				continue
+			}
+			for _, widgetNode := range widgetsNode.Content {
+				widgetMapping := resolveYAMLAlias(widgetNode)
+				if widgetMapping == nil || widgetMapping.Kind != yaml.MappingNode {
+					continue
+				}
+				stateMapKeyNode, stateMapValueNode, hasStateMap := resolveMappingEntry(widgetMapping, "state_map", make(map[*yaml.Node]bool))
+				if !hasStateMap || stateMapValueNode == nil {
+					continue
+				}
+				if stateMapValueNode.Kind == yaml.ScalarNode && stateMapValueNode.ShortTag() == "!!null" {
+					errs = append(errs, ParseError{
+						File:    file,
+						Line:    max(stateMapValueNode.Line, max(stateMapKeyNode.Line, 1)),
+						Column:  max(stateMapValueNode.Column, max(stateMapKeyNode.Column, 1)),
+						Message: "state_map must be a list, not null",
+					})
+					continue
+				}
+				if stateMapValueNode.Kind != yaml.SequenceNode {
+					continue
+				}
+				for _, elementNode := range stateMapValueNode.Content {
+					resolvedElement := resolveYAMLAlias(elementNode)
+					if resolvedElement == nil {
+						continue
+					}
+					if resolvedElement.Kind == yaml.ScalarNode && resolvedElement.ShortTag() == "!!null" {
+						errs = append(errs, ParseError{
+							File:    file,
+							Line:    max(resolvedElement.Line, 1),
+							Column:  max(resolvedElement.Column, 1),
+							Message: "state_map entry must be a mapping, not null",
+						})
+						continue
+					}
+					if resolvedElement.Kind != yaml.MappingNode {
+						continue
+					}
+					for _, field := range entryFields {
+						keyNode, valueNode, exists := resolveMappingEntry(resolvedElement, field.key, make(map[*yaml.Node]bool))
+						if exists && valueNode != nil && valueNode.Kind == yaml.ScalarNode && valueNode.ShortTag() == "!!null" {
+							errs = append(errs, ParseError{
+								File:    file,
+								Line:    max(valueNode.Line, max(keyNode.Line, 1)),
+								Column:  max(valueNode.Column, max(keyNode.Column, 1)),
+								Message: field.message,
 							})
 						}
 					}

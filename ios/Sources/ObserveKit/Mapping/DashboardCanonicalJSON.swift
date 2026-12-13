@@ -244,6 +244,7 @@ extension DashboardCanonicalJSON {
         setString("bar_mode", widget.barMode?.rawValue, in: &object)
         setString("category_by", widget.categoryBy, in: &object)
         setString("series_by", widget.seriesBy, in: &object)
+        setArray("state_map", widget.stateMap.map(jsonValue(for:)), in: &object)
     }
 
     private static func encodeWidgetFilterFields(
@@ -299,6 +300,16 @@ extension DashboardCanonicalJSON {
         setFiniteDouble("critical_above", binding.criticalAbove, in: &object)
         setFiniteDouble("warn_below", binding.warnBelow, in: &object)
         setFiniteDouble("critical_below", binding.criticalBelow, in: &object)
+        return .object(object)
+    }
+
+    private static func jsonValue(for mapping: DashboardStateMapping) -> JSONValue {
+        var object = mapping.unknownFields
+        object["label"] = .string(mapping.label)
+        object["tone"] = .string(mapping.tone.rawValue)
+        setFiniteDouble("value", mapping.value, in: &object)
+        setFiniteDouble("min", mapping.min, in: &object)
+        setFiniteDouble("max", mapping.max, in: &object)
         return .object(object)
     }
 

@@ -244,6 +244,9 @@ extension DashboardQueryPlanner {
         leafNames: [String],
         context: BoardContext
     ) throws(DashboardPlanningError) -> MetricAggregation {
+        if widgetType == .stateTimeline {
+            return widget.aggregation ?? .last
+        }
         let isStackedBar = widgetType == .bar && widget.effectiveBarMode.isStacked
         guard widgetType == .stackedArea || widgetType == .pie || isStackedBar else {
             return widget.aggregation ?? .avg

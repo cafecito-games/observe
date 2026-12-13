@@ -261,6 +261,7 @@ extension DashboardCanonicalCompiler {
         draft.barMode = widget.barMode
         draft.categoryBy = widget.categoryBy
         draft.seriesBy = widget.seriesBy
+        draft.stateMap = buildStateMap(widget.stateMap, rawWidget: rawWidget)
     }
 
     private static func populateFilterFields(
@@ -336,6 +337,24 @@ extension DashboardCanonicalCompiler {
                 warnBelow: binding.warnBelow,
                 criticalBelow: binding.criticalBelow,
                 rawObject: rawObject
+            )
+        }
+    }
+
+    private static func buildStateMap(
+        _ mappings: [DashboardStateMapping],
+        rawWidget: [String: JSONValue]
+    ) -> [DashboardStateMappingDraft] {
+        let rawEntries = rawWidget["state_map"]?.arrayValue ?? []
+        return mappings.enumerated().map { index, mapping in
+            let rawEntry = (index < rawEntries.count ? rawEntries[index].objectValue : nil)
+            return DashboardStateMappingDraft(
+                label: mapping.label,
+                tone: mapping.tone,
+                value: mapping.value,
+                min: mapping.min,
+                max: mapping.max,
+                rawObject: rawEntry
             )
         }
     }
