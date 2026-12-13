@@ -65,6 +65,10 @@ func TestStackModeYAMLMalformedTypesRejected(t *testing.T) {
 		widgetType string
 		stackMode  string
 	}{
+		{name: "null on stacked_area", widgetType: "stacked_area", stackMode: "null"},
+		{name: "tilde null on stacked_area", widgetType: "stacked_area", stackMode: "~"},
+		{name: "bare empty null on stacked_area", widgetType: "stacked_area", stackMode: ""},
+		{name: "null on timeseries", widgetType: "timeseries", stackMode: "null"},
 		{name: "empty on stacked_area", widgetType: "stacked_area", stackMode: `""`},
 		{name: "empty on timeseries", widgetType: "timeseries", stackMode: `""`},
 		{name: "whitespace only", widgetType: "stacked_area", stackMode: `"   "`},
@@ -77,9 +81,17 @@ func TestStackModeYAMLMalformedTypesRejected(t *testing.T) {
 
 	for _, testCase := range malformedCases {
 		t.Run(testCase.name, func(t *testing.T) {
-			rawYAML := "version: 1\ndashboard: bad-mode\ntitle: Bad Mode\nproject: api\nsections:\n  - id: s\n    title: S\n    rows:\n      - height: medium\n        widgets:\n          - type: " + testCase.widgetType + "\n            metric: http.requests\n            agg: rate\n            stack_mode: " + testCase.stackMode + "\n"
+			stackModeLine := "            stack_mode:"
+			if testCase.stackMode != "" {
+				stackModeLine += " " + testCase.stackMode
+			}
+			rawYAML := "version: 1\ndashboard: bad-mode\ntitle: Bad Mode\nproject: api\nsections:\n  - id: s\n    title: S\n    rows:\n      - height: medium\n        widgets:\n          - type: " + testCase.widgetType + "\n            metric: http.requests\n            agg: rate\n" + stackModeLine + "\n"
 			_, err := ParseYAML("bad.yaml", []byte(rawYAML))
 			require.Error(t, err)
+			if testCase.stackMode == "null" || testCase.stackMode == "~" || testCase.stackMode == "" {
+				assert.Contains(t, err.Error(), "bad.yaml: line 14, column 13:")
+				assert.Contains(t, err.Error(), "stack_mode")
+			}
 		})
 	}
 }

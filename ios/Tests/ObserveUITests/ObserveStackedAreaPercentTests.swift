@@ -148,6 +148,38 @@ struct ObserveStackedAreaPercentTests {
         let firstPointLabel = try #require(descriptor.series.first?.dataPoints.first?.label)
         #expect(firstPointLabel.contains("75%") && firstPointLabel.contains("6/s"))
     }
+
+    @Test("Expected series count flags incomplete coverage and partial inspection when all-gap series are omitted")
+    func expectedSeriesCountFlagsAllGapSeriesAsPartialCoverage() throws {
+        let t0 = Self.baseDate
+        let t1 = Self.baseDate.addingTimeInterval(60)
+        let populatedOnly = [
+            ObserveStackedAreaInputSeries(id: "a", name: "A", valuesByTimestamp: [t0: 3, t1: 30])
+        ]
+        let normalized = try ObserveStackedAreaGeometry.stackNormalized(
+            inputs: populatedOnly,
+            allKnownTimestamps: [t0, t1],
+            bucketStep: 60,
+            expectedSeriesCount: 2
+        ).get()
+
+        #expect(normalized.coverage.partialSeriesBucketCount == 2)
+        #expect(normalized.coverage.hasIncompleteCoverage)
+        #expect(normalized.coverage.notice == "Incomplete coverage: 2 buckets missing series data")
+
+        let inspected = try #require(
+            ObserveStackedAreaGeometry.inspectBucket(
+                at: t0,
+                in: normalized.series,
+                mode: .percent,
+                unit: .count,
+                bucketStep: 60,
+                expectedSeriesCount: 2,
+                locale: Self.posix
+            )
+        )
+        #expect(inspected.isPartialCoverage)
+    }
 }
 
 extension ObserveStackedAreaPercentTests {

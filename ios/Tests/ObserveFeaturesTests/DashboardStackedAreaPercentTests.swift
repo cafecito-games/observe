@@ -208,6 +208,68 @@ struct DashboardStackedAreaPercentTests {
             }
         }
     }
+
+    @Test("Formula stacked_area discloses incomplete coverage when a sibling series is all-gap")
+    func formulaAllGapSiblingDisclosesIncompleteCoverage() {
+        let formulaA = BatchMetricSeries(
+            labels: ["class": "A"],
+            points: [BatchMetricPoint(timestamp: Self.t0, value: 3), BatchMetricPoint(timestamp: Self.t1, value: 30)]
+        )
+        let formulaB = BatchMetricSeries(
+            labels: ["class": "B"],
+            points: [
+                BatchMetricPoint(timestamp: Self.t0, value: nil), BatchMetricPoint(timestamp: Self.t1, value: nil),
+            ]
+        )
+        let formulaWidget = Fixtures.makeWidget(
+            type: .stackedArea, title: "Formula mix", formula: "a + b",
+            groupBy: ["class"], aggregation: .sum, stackMode: .percent
+        )
+        let formulaOut = StackedAreaWidgetPresentationBuilder.build(
+            widget: formulaWidget,
+            document: Fixtures.makeDocument(widgets: [formulaWidget]),
+            data: .formula(
+                DashboardFormulaWidgetData(
+                    from: Self.t0, to: Self.t1, step: 60,
+                    primary: BatchFormulaResult(name: "mix", output: .series, series: [formulaA, formulaB])
+                )
+            ),
+            locale: Fixtures.posix
+        )
+        guard case .loaded(let model) = formulaOut else {
+            Issue.record("Expected loaded formula stacked_area, got \(formulaOut)")
+            return
+        }
+        #expect(model.expectedSeriesCount == 2 && model.coverage.partialSeriesBucketCount == 2)
+        #expect(model.coverage.notice == "Incomplete coverage: 2 buckets missing series data")
+        #expect(model.accessibilitySummary.contains("Incomplete coverage: 2 buckets missing series data"))
+    }
+
+    @Test("Metric stacked_area discloses incomplete coverage when a sibling series is all-gap")
+    func metricAllGapSiblingDisclosesIncompleteCoverage() {
+        let metricA = Self.makeMetricSeries("2xx", points: [(Self.t0, 3), (Self.t1, 30)], summary: 33)
+        let metricB = MetricSeries(
+            name: "http.requests", type: .counter, labels: ["status_class": "5xx"],
+            points: [MetricPoint(timestamp: Self.t0, values: [:], count: 0)], summary: [:]
+        )
+        let metricWidget = Fixtures.makeWidget(
+            type: .stackedArea, title: "HTTP mix", metric: "http.requests",
+            groupBy: ["status_class"], aggregation: .rate, stackMode: .percent
+        )
+        let metricOut = StackedAreaWidgetPresentationBuilder.build(
+            widget: metricWidget,
+            document: Fixtures.makeDocument(widgets: [metricWidget]),
+            data: .metric(primary: Self.makeQueryResult([metricA, metricB], to: Self.t1), previousWindow: nil),
+            locale: Fixtures.posix
+        )
+        guard case .loaded(let model) = metricOut else {
+            Issue.record("Expected loaded metric stacked_area, got \(metricOut)")
+            return
+        }
+        #expect(model.expectedSeriesCount == 2 && model.coverage.partialSeriesBucketCount == 2)
+        #expect(model.coverage.notice == "Incomplete coverage: 2 buckets missing series data")
+        #expect(model.accessibilitySummary.contains("Incomplete coverage: 2 buckets missing series data"))
+    }
 }
 
 extension DashboardStackedAreaPercentTests {

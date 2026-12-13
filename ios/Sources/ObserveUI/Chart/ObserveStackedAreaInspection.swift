@@ -110,6 +110,7 @@ extension ObserveStackedAreaGeometry {
         unit: ObserveChartUnit,
         zeroTotalTimestamps: Set<Date> = [],
         bucketStep: TimeInterval? = nil,
+        expectedSeriesCount: Int? = nil,
         locale: Locale = Locale(identifier: "en_US_POSIX")
     ) -> ObserveStackedAreaBucketInspection? {
         let candidateTimestamps = collectInspectionTimestamps(
@@ -138,7 +139,8 @@ extension ObserveStackedAreaGeometry {
 
         let bucketTotal = resolvedBucketTotal(at: nearest.timestamp, in: series, entries: entries)
         let formattedTotal = ObserveChartValueFormatter.formatValue(bucketTotal, unit: unit, locale: locale)
-        let isPartial = series.count > 1 && entries.count < series.count
+        let totalExpectedSeries = max(series.count, expectedSeriesCount ?? series.count)
+        let isPartial = totalExpectedSeries > 1 && entries.count < totalExpectedSeries
         return ObserveStackedAreaBucketInspection(
             timestamp: nearest.timestamp,
             state: .populated(

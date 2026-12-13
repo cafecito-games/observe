@@ -34,6 +34,7 @@ public struct StackedAreaWidgetView: View {
                 coverage: model.coverage,
                 zeroTotalTimestamps: model.zeroTotalTimestamps,
                 bucketStep: model.bucketStep,
+                expectedSeriesCount: model.expectedSeriesCount,
                 allowsInteraction: presentationMode != .glance,
                 timeRange: model.timeDomain,
                 threshold: model.threshold,

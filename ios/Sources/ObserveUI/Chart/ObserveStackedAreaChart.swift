@@ -17,6 +17,7 @@ public struct ObserveStackedAreaChart: View {
     public let coverage: ObserveStackedAreaCoverage
     public let zeroTotalTimestamps: Set<Date>
     public let bucketStep: TimeInterval?
+    public let expectedSeriesCount: Int?
     public let allowsInteraction: Bool
     public let explicitTimeRange: ClosedRange<Date>?
     public let threshold: ObserveChartThresholdRule?
@@ -34,6 +35,7 @@ public struct ObserveStackedAreaChart: View {
         coverage: ObserveStackedAreaCoverage = .complete,
         zeroTotalTimestamps: Set<Date> = [],
         bucketStep: TimeInterval? = nil,
+        expectedSeriesCount: Int? = nil,
         allowsInteraction: Bool = true,
         timeRange: ClosedRange<Date>? = nil,
         threshold: ObserveChartThresholdRule? = nil,
@@ -48,6 +50,7 @@ public struct ObserveStackedAreaChart: View {
         self.coverage = coverage
         self.zeroTotalTimestamps = zeroTotalTimestamps
         self.bucketStep = bucketStep
+        self.expectedSeriesCount = expectedSeriesCount
         self.allowsInteraction = allowsInteraction
         self.explicitTimeRange = timeRange
         self.threshold = threshold
@@ -117,7 +120,8 @@ public struct ObserveStackedAreaChart: View {
             mode: mode,
             unit: unit,
             zeroTotalTimestamps: zeroTotalTimestamps,
-            bucketStep: bucketStep
+            bucketStep: bucketStep,
+            expectedSeriesCount: expectedSeriesCount
         )
     }
 

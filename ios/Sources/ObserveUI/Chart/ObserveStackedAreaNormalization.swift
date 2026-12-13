@@ -12,12 +12,14 @@ extension ObserveStackedAreaGeometry {
         var partialSeriesBucketCount = 0
         var zeroTotalTimestamps: Set<Date> = []
         let inputs: [ObserveStackedAreaInputSeries]
+        let expectedSeriesCount: Int
         let maxGap: TimeInterval?
 
-        init(inputs: [ObserveStackedAreaInputSeries], maxGap: TimeInterval?) {
+        init(inputs: [ObserveStackedAreaInputSeries], expectedSeriesCount: Int, maxGap: TimeInterval?) {
             self.active = Array(repeating: [], count: inputs.count)
             self.finished = Array(repeating: [], count: inputs.count)
             self.inputs = inputs
+            self.expectedSeriesCount = max(inputs.count, expectedSeriesCount)
             self.maxGap = maxGap
         }
 
@@ -58,7 +60,7 @@ extension ObserveStackedAreaGeometry {
                 return
             }
 
-            if inputs.count > 1, presentIndices.count < inputs.count {
+            if expectedSeriesCount > 1, presentIndices.count < expectedSeriesCount {
                 partialSeriesBucketCount += 1
             }
             appendPositiveBucket(
@@ -123,7 +125,8 @@ extension ObserveStackedAreaGeometry {
         inputs: [ObserveStackedAreaInputSeries],
         allKnownTimestamps: [Date] = [],
         bucketStep: TimeInterval? = nil,
-        topSeriesLimit: Int? = nil
+        topSeriesLimit: Int? = nil,
+        expectedSeriesCount: Int? = nil
     ) -> Result<ObserveStackedAreaNormalizationResult, ObserveStackedAreaNormalizationError> {
         let normalizedTopLimit = topSeriesLimit.flatMap { $0 > 0 ? $0 : nil }
         guard !inputs.isEmpty else {
@@ -142,7 +145,11 @@ extension ObserveStackedAreaGeometry {
         let sortedTimestamps = collectSortedTimestamps(inputs: inputs, known: allKnownTimestamps)
         let maxGap = resolvedMaxGap(bucketStep: bucketStep)
 
-        var accumulator = NormalizedAccumulator(inputs: inputs, maxGap: maxGap)
+        var accumulator = NormalizedAccumulator(
+            inputs: inputs,
+            expectedSeriesCount: expectedSeriesCount ?? inputs.count,
+            maxGap: maxGap
+        )
         for timestamp in sortedTimestamps {
             accumulator.appendTimestamp(timestamp)
         }

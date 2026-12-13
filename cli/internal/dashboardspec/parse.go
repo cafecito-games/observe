@@ -161,6 +161,10 @@ func ParseYAMLUnvalidated(file string, data []byte) (dashboard.Dashboard, error)
 		return dashboard.Dashboard{}, nullStyleErrs
 	}
 
+	if nullErrs := findNullWidgetStackModes(file, rootMapping); len(nullErrs) > 0 {
+		return dashboard.Dashboard{}, nullErrs
+	}
+
 	var board dashboard.Dashboard
 	structDecoder := yaml.NewDecoder(bytes.NewReader(data))
 	structDecoder.KnownFields(true)
@@ -466,8 +470,51 @@ func findExplicitNullWidgetStyles(file string, rootMapping *yaml.Node) ParseErro
 	return errs
 }
 
+func findNullWidgetStackModes(file string, rootMapping *yaml.Node) ParseErrors {
+	sectionsNode := mappingValue(rootMapping, "sections")
+	if sectionsNode == nil || sectionsNode.Kind != yaml.SequenceNode {
+		return nil
+	}
+
+	var errs ParseErrors
+	for _, sectionNode := range sectionsNode.Content {
+		rowsNode := mappingValue(resolveYAMLAlias(sectionNode), "rows")
+		if rowsNode == nil || rowsNode.Kind != yaml.SequenceNode {
+			continue
+		}
+		for _, rowNode := range rowsNode.Content {
+			widgetsNode := mappingValue(resolveYAMLAlias(rowNode), "widgets")
+			if widgetsNode == nil || widgetsNode.Kind != yaml.SequenceNode {
+				continue
+			}
+			for _, widgetNode := range widgetsNode.Content {
+				widgetMapping := resolveYAMLAlias(widgetNode)
+				if widgetMapping == nil || widgetMapping.Kind != yaml.MappingNode {
+					continue
+				}
+				for index := 0; index+1 < len(widgetMapping.Content); index += 2 {
+					keyNode := widgetMapping.Content[index]
+					valueNode := resolveYAMLAlias(widgetMapping.Content[index+1])
+					if keyNode.Kind != yaml.ScalarNode || keyNode.Value != "stack_mode" {
+						continue
+					}
+					if valueNode != nil && valueNode.Kind == yaml.ScalarNode && valueNode.Tag == "!!null" {
+						errs = append(errs, ParseError{
+							File:    file,
+							Line:    max(keyNode.Line, 1),
+							Column:  max(keyNode.Column, 1),
+							Message: `stack_mode must be a string ("absolute" or "percent"), not null`,
+						})
+					}
+				}
+			}
+		}
+	}
+	return errs
+}
+
 func resolveYAMLAlias(node *yaml.Node) *yaml.Node {
-	for depth := 0; node != nil && node.Kind == yaml.AliasNode && depth < 16; depth++ {
+	for depth := 0; node != nil && node.Kind == yaml.AliasNode && node.Alias != nil && depth < 16; depth++ {
 		node = node.Alias
 	}
 	return node
@@ -490,7 +537,6 @@ func mappingEntry(mapping *yaml.Node, key string) (*yaml.Node, *yaml.Node) {
 	}
 	return nil, nil
 }
-
 func nodePosition(node *yaml.Node, data []byte) (int, int) {
 	if node != nil && node.Line > 0 {
 		column := node.Column

@@ -13,6 +13,7 @@ public struct StackedAreaWidgetPresentation: Sendable, Equatable {
     public let coverage: ObserveStackedAreaCoverage
     public let zeroTotalTimestamps: Set<Date>
     public let bucketStep: TimeInterval?
+    public let expectedSeriesCount: Int
     public let timeDomain: ClosedRange<Date>
     public let threshold: ObserveChartThresholdRule?
     public let aggregation: MetricAggregation
@@ -26,6 +27,7 @@ public struct StackedAreaWidgetPresentation: Sendable, Equatable {
         coverage: ObserveStackedAreaCoverage = .complete,
         zeroTotalTimestamps: Set<Date> = [],
         bucketStep: TimeInterval? = nil,
+        expectedSeriesCount: Int? = nil,
         timeDomain: ClosedRange<Date>,
         threshold: ObserveChartThresholdRule? = nil,
         aggregation: MetricAggregation,
@@ -38,6 +40,7 @@ public struct StackedAreaWidgetPresentation: Sendable, Equatable {
         self.coverage = coverage
         self.zeroTotalTimestamps = zeroTotalTimestamps
         self.bucketStep = bucketStep
+        self.expectedSeriesCount = max(series.count, expectedSeriesCount ?? series.count)
         self.timeDomain = timeDomain
         self.threshold = threshold
         self.aggregation = aggregation
@@ -54,6 +57,7 @@ public struct StackedAreaWidgetPresentation: Sendable, Equatable {
 public enum StackedAreaWidgetPresentationBuilder: Sendable {
     private struct ExtractedStackInputs {
         let inputs: [ObserveStackedAreaInputSeries]
+        let totalSeriesCount: Int
         let allTimestamps: Set<Date>
         let sawNonFinite: Bool
         let sawOtherValues: Bool
@@ -62,6 +66,7 @@ public enum StackedAreaWidgetPresentationBuilder: Sendable {
     internal struct StackBuildRequest {
         let widget: DashboardWidget
         let inputs: [ObserveStackedAreaInputSeries]
+        let expectedSeriesCount: Int
         let allKnownTimestamps: [Date]
         let bucketStep: TimeInterval?
         let unit: ObserveChartUnit
@@ -150,6 +155,7 @@ public enum StackedAreaWidgetPresentationBuilder: Sendable {
             StackBuildRequest(
                 widget: widget,
                 inputs: extracted.inputs,
+                expectedSeriesCount: extracted.totalSeriesCount,
                 allKnownTimestamps: Array(extracted.allTimestamps),
                 bucketStep: primary.step,
                 unit: config.chartUnit(from: primary, aggregations: [effectiveAgg]),
@@ -195,6 +201,7 @@ public enum StackedAreaWidgetPresentationBuilder: Sendable {
         }
         return ExtractedStackInputs(
             inputs: inputs,
+            totalSeriesCount: ordered.count,
             allTimestamps: allTimestamps,
             sawNonFinite: sawNonFinite,
             sawOtherValues: sawOtherValues
@@ -369,6 +376,7 @@ extension StackedAreaWidgetPresentationBuilder {
             StackBuildRequest(
                 widget: widget,
                 inputs: inputs,
+                expectedSeriesCount: inputs.count,
                 allKnownTimestamps: [],
                 bucketStep: step,
                 unit: chartUnit,

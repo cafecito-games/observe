@@ -162,6 +162,25 @@ func IsValidStackMode(mode StackMode) bool {
 	return mode == StackModeAbsolute || mode == StackModePercent
 }
 
+// UnmarshalJSON decodes an explicitly present stack_mode JSON value while
+// rejecting null and empty strings so stack_mode: null or "" is never silently
+// treated as omitted.
+func (m *StackMode) UnmarshalJSON(data []byte) error {
+	trimmed := bytes.TrimSpace(data)
+	if bytes.Equal(trimmed, []byte("null")) {
+		return fmt.Errorf("stack_mode must be a string (%q or %q), not null", StackModeAbsolute, StackModePercent)
+	}
+	var raw string
+	if err := json.Unmarshal(trimmed, &raw); err != nil {
+		return err
+	}
+	if raw == "" {
+		return fmt.Errorf("stack_mode must not be empty (must be %q or %q)", StackModeAbsolute, StackModePercent)
+	}
+	*m = StackMode(raw)
+	return nil
+}
+
 // UnmarshalText decodes an explicitly present stack_mode scalar while rejecting
 // an empty string so stack_mode: "" is never silently treated as omitted.
 func (m *StackMode) UnmarshalText(text []byte) error {

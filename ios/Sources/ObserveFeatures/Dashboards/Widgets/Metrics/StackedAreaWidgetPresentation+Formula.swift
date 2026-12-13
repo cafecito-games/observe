@@ -8,6 +8,7 @@ import ObserveUI
 extension StackedAreaWidgetPresentationBuilder {
     private struct FormulaStackInputs {
         let inputs: [ObserveStackedAreaInputSeries]
+        let totalSeriesCount: Int
         let allTimestamps: Set<Date>
         let sawNonFinite: Bool
     }
@@ -57,6 +58,7 @@ extension StackedAreaWidgetPresentationBuilder {
             StackBuildRequest(
                 widget: widget,
                 inputs: extracted.inputs,
+                expectedSeriesCount: extracted.totalSeriesCount,
                 allKnownTimestamps: Array(extracted.allTimestamps),
                 bucketStep: formulaData.step,
                 unit: config.formulaChartUnit(aggregation: effectiveAgg),
@@ -106,7 +108,12 @@ extension StackedAreaWidgetPresentationBuilder {
                 inputs.append(input)
             }
         }
-        return FormulaStackInputs(inputs: inputs, allTimestamps: allTimestamps, sawNonFinite: sawNonFinite)
+        return FormulaStackInputs(
+            inputs: inputs,
+            totalSeriesCount: ordered.count,
+            allTimestamps: allTimestamps,
+            sawNonFinite: sawNonFinite
+        )
     }
 
     private static func scanFormulaStackSeries(

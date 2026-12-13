@@ -65,7 +65,8 @@ extension StackedAreaWidgetPresentationBuilder {
             inputs: request.inputs,
             allKnownTimestamps: request.allKnownTimestamps,
             bucketStep: request.bucketStep,
-            topSeriesLimit: request.config.top
+            topSeriesLimit: request.config.top,
+            expectedSeriesCount: request.expectedSeriesCount
         )
         switch normalizedResult {
         case .failure(.negativeContribution(_, let seriesName, _, let value)):
@@ -125,6 +126,9 @@ extension StackedAreaWidgetPresentationBuilder {
             return series
         }
         return zip(series, rawTotals).map { item, rawTotal in
+            if item.allPoints.isEmpty, item.summaryValue == nil {
+                return item
+            }
             let share = (rawTotal / grandTotal) * 100.0
             let formattedShare = ObserveChartValueFormatter.formatValue(share, unit: .percent, locale: locale)
             return ObserveStackedAreaSeries(
@@ -176,6 +180,7 @@ extension StackedAreaWidgetPresentationBuilder {
                 coverage: context.coverage,
                 zeroTotalTimestamps: context.zeroTotalTimestamps,
                 bucketStep: request.bucketStep,
+                expectedSeriesCount: max(context.stacked.count, request.expectedSeriesCount),
                 timeDomain: context.timeDomain,
                 threshold: request.config.thresholdRule,
                 aggregation: request.aggregation,

@@ -308,6 +308,14 @@ func TestStackModeMalformedJSONTypesRejected(t *testing.T) {
 		raw  string
 	}{
 		{
+			name: "null stack_mode on stacked_area",
+			raw:  `{"type":"stacked_area","metric":"http.requests","agg":"sum","stack_mode":null}`,
+		},
+		{
+			name: "null stack_mode on timeseries",
+			raw:  `{"type":"timeseries","metric":"http.requests","agg":"rate","stack_mode":null}`,
+		},
+		{
 			name: "empty stack_mode on stacked_area",
 			raw:  `{"type":"stacked_area","metric":"http.requests","agg":"sum","stack_mode":""}`,
 		},
