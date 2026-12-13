@@ -1,0 +1,18 @@
+version: 1
+dashboard: matchmaking-state-static
+title: Player matchmaking flow
+sections:
+  - id: overview
+    title: Matchmaking lifecycle
+    rows:
+      - height: tall
+        widgets:
+          - type: diagram
+            title: Player matchmaking flow
+            mermaid: |
+              stateDiagram-v2
+                [*] --> Lobby
+                Lobby --> Matchmaking: queue
+                Matchmaking --> Playing: matched
+                Playing --> Lobby: return
+                Lobby --> [*]

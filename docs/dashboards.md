@@ -1167,6 +1167,105 @@ scope, deduplicates identical queries per refresh, and evaluates severity thresh
 Unbound targets remain neutral and structural, while missing, stale, ambiguous (multi-series), and
 partial states are surfaced explicitly without shifting diagram layout on refresh.
 
+#### State diagrams (`stateDiagram-v2` / `stateDiagram`)
+
+Both `stateDiagram-v2` (recommended) and `stateDiagram` headers are supported in `type: diagram`
+widgets. Omit `bindings` for a static state diagram that renders locally with zero telemetry
+requests:
+
+```yaml
+version: 1
+dashboard: matchmaking-state-static
+title: Player matchmaking flow
+sections:
+  - id: overview
+    title: Matchmaking lifecycle
+    rows:
+      - height: tall
+        widgets:
+          - type: diagram
+            title: Player matchmaking flow
+            mermaid: |
+              stateDiagram-v2
+                [*] --> Lobby
+                Lobby --> Matchmaking: queue
+                Matchmaking --> Playing: matched
+                Playing --> Lobby: return
+                Lobby --> [*]
+```
+
+Attach live occupancy or transition rate telemetry by binding declared `queries` or `formulas` to
+named states and uniquely identified transitions:
+
+```yaml
+version: 1
+dashboard: matchmaking-state-live
+title: Player matchmaking live
+project: game-matchmaker
+range: 1h
+queries:
+  matchmaking_players:
+    metric: matchmaker.queue.players
+    agg: last
+  matchmaking_matched_rate:
+    metric: matchmaker.matches.started
+    agg: rate
+sections:
+  - id: lifecycle
+    title: Player matchmaking lifecycle
+    rows:
+      - height: tall
+        widgets:
+          - type: diagram
+            title: Player matchmaking flow
+            mermaid: |
+              stateDiagram-v2
+                [*] --> Lobby
+                Lobby --> Matchmaking: queue
+                Matchmaking --> Playing: matched
+                Playing --> Lobby: return
+                Lobby --> [*]
+            bindings:
+              - target: Matchmaking
+                query: matchmaking_players
+                unit: players
+                warn_above: 100
+              - target: Matchmaking->Playing:matched
+                query: matchmaking_matched_rate
+                unit: matches/s
+```
+
+- **Supported Mermaid state-diagram subset:** named plain states, `state "description" as id`,
+  `id : description`, `[*]` start and end markers, composite states (`state id { ... }`),
+  concurrency `--` region dividers, `<<fork>>`/`<<join>>`/`<<choice>>` and
+  `[[fork]]`/`[[join]]`/`[[choice]]` pseudostates, labeled and unlabeled `-->` transitions,
+  `direction TB|BT|LR|RL` (top-level and per-composite/region), `note left of|right of ... end note`
+  and floating `note "text" as N`, `classDef`/`class`/`:::`/`style`, `hide empty description`,
+  `accTitle`/`accDescr`, and `%%` comments.
+- **Security exclusions:** `click` interactions, `url(...)` in styles, ADR-15 embedded
+  `mermaid { ... }` blocks, raw HTML (other than `<br/>`), `%%{...}%%` directives, and YAML
+  frontmatter are rejected fail-closed.
+- **Target selector contract:**
+  - **States (`plain` and `composite`):** bind by state ID (for example `Matchmaking` or `Playing`).
+    Changing state display descriptions (`state "In Queue" as Matchmaking` or `Matchmaking : Waiting`)
+    preserves bindings without editing `bindings`.
+  - **Transitions:** bind by canonical selector `<from>-><to>:<trimmedLabel>` when labeled (for
+    example `Matchmaking->Playing:matched`) or `<from>-><to>` when unlabeled (using `[*]` for
+    start/end endpoints, for example `[*]->Lobby`).
+  - **Label-change maintenance rule:** because a transition's label is part of its canonical
+    selector, changing a transition label requires updating the matching `bindings[].target`
+    selector; validation rejects stale selectors fail-closed.
+  - **Parallel transitions:** distinct transitions between the same `(from, to)` pair are
+    individually bindable when given distinct labels (for example `Lobby->Matchmaking:queue` and
+    `Lobby->Matchmaking:retry`). Duplicate `(from, to, label)` transitions are ambiguous and
+    rejected fail-closed if bound (static diagrams or diagrams that do not bind the ambiguous
+    selector still validate cleanly).
+  - **Non-bindable structural elements:** `[*]` start/end markers, `fork`/`join`/`choice`
+    pseudostates, concurrency regions, and notes cannot be bound.
+  - **Aggregate telemetry semantics:** Observe never infers a single "active" state from aggregate
+    counts; every bound state and transition renders its own reading and threshold severity
+    independently, and `0` is displayed as a valid reading rather than `"No data"`.
+
 ---
 
 ## Validation constraints to know up front

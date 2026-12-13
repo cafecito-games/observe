@@ -138,19 +138,30 @@ extension DashboardWidgetDescriptorMatrix {
             return
         }
         if let doc = context.parsedDocument, context.syntaxEnabled {
-            if doc.targets.isAmbiguous(binding.target) != nil {
+            if let ambiguous = doc.targets.isAmbiguous(binding.target) {
+                let message =
+                    doc.syntax == .state
+                    ? "Target '\(binding.target)' matches \(ambiguous.spans.count) ambiguous transitions; "
+                        + "give each parallel transition a distinct label."
+                    : "Binding target '\(binding.target)' is ambiguous in diagram."
                 diagnostics.append(
-                    DashboardInspectorDiagnostic(
-                        field: "\(prefix).target",
-                        message: "Binding target '\(binding.target)' is ambiguous in diagram."
-                    )
+                    DashboardInspectorDiagnostic(field: "\(prefix).target", message: message)
                 )
             } else if doc.targets.lookup(binding.target) == nil {
+                let message: String
+                if doc.syntax == .state {
+                    if DashboardDiagramSyntaxSupport.isStructuralStateDiagramTarget(binding.target, in: doc.state) {
+                        message =
+                            "Target '\(binding.target)' is a structural state diagram element and cannot be bound."
+                    } else {
+                        message =
+                            "Target '\(binding.target)' does not match any bindable state or transition in diagram."
+                    }
+                } else {
+                    message = "Binding target '\(binding.target)' does not match any bindable element in diagram."
+                }
                 diagnostics.append(
-                    DashboardInspectorDiagnostic(
-                        field: "\(prefix).target",
-                        message: "Binding target '\(binding.target)' does not match any bindable element in diagram."
-                    )
+                    DashboardInspectorDiagnostic(field: "\(prefix).target", message: message)
                 )
             }
         }

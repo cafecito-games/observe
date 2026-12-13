@@ -11,7 +11,7 @@ extension DashboardWidgetInspectorView {
         widget: DashboardWidgetDraft,
         binding: DashboardDiagramBindingDraft,
         index: Int,
-        availableTargets: [DashboardMermaidTarget]
+        targetInventory: DashboardMermaidTargetInventory
     ) -> some View {
         let isFormulaMode = binding.formula != nil
         return VStack(alignment: .leading, spacing: ObserveSpacing.xs) {
@@ -20,7 +20,7 @@ extension DashboardWidgetInspectorView {
                 widget: widget,
                 binding: binding,
                 index: index,
-                availableTargets: availableTargets
+                targetInventory: targetInventory
             )
             sourceModeAndValueEditor(
                 widget: widget,
@@ -83,8 +83,9 @@ extension DashboardWidgetInspectorView {
         widget: DashboardWidgetDraft,
         binding: DashboardDiagramBindingDraft,
         index: Int,
-        availableTargets: [DashboardMermaidTarget]
+        targetInventory: DashboardMermaidTargetInventory
     ) -> some View {
+        let availableTargets = targetInventory.bindable
         let selection = Binding(
             get: { binding.target },
             set: { newTarget in
@@ -98,8 +99,7 @@ extension DashboardWidgetInspectorView {
         } else {
             Picker("Target", selection: selection) {
                 if !availableTargets.contains(where: { $0.id == binding.target }) {
-                    Text(binding.target.isEmpty ? "Select target" : "\(binding.target) (missing)")
-                        .tag(binding.target)
+                    Text(fallbackTargetLabel(for: binding.target, in: targetInventory)).tag(binding.target)
                 }
                 ForEach(availableTargets, id: \.id) { target in
                     Text("\(target.id) (\(target.kind.rawValue))").tag(target.id)
@@ -107,6 +107,19 @@ extension DashboardWidgetInspectorView {
             }
             .pickerStyle(.menu)
         }
+    }
+
+    private func fallbackTargetLabel(
+        for target: String,
+        in targetInventory: DashboardMermaidTargetInventory
+    ) -> String {
+        if target.isEmpty {
+            return "Select target"
+        }
+        if targetInventory.isAmbiguous(target) != nil {
+            return "\(target) (ambiguous)"
+        }
+        return "\(target) (missing)"
     }
 
     @ViewBuilder

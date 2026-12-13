@@ -1,0 +1,91 @@
+version: 1
+dashboard: matchmaking-state-live
+title: Player matchmaking live
+project: game-matchmaker
+range: 1h
+
+variables:
+  - name: region
+    values: [us-east, eu-west]
+    default: us-east
+
+queries:
+  matchmaking_players:
+    metric: matchmaker.queue.players
+    agg: last
+    where: {region: $region}
+  matchmaking_matched_rate:
+    metric: matchmaker.matches.started
+    agg: rate
+    where: {region: $region}
+  matchmaking_queue_rate:
+    metric: matchmaker.queue.enqueued
+    agg: rate
+    where: {region: $region}
+  matchmaking_retry_rate:
+    metric: matchmaker.queue.retried
+    agg: rate
+    where: {region: $region}
+  playing_players:
+    metric: matchmaker.playing.players
+    agg: last
+    where: {region: $region}
+  in_game_players:
+    metric: matchmaker.in_game.players
+    agg: last
+    where: {region: $region}
+  matchmaking_return_rate:
+    metric: matchmaker.lobby.returned
+    agg: rate
+    where: {region: $region}
+
+formulas:
+  retry_ratio: matchmaking_retry_rate / matchmaking_queue_rate * 100
+
+sections:
+  - id: lifecycle
+    title: Player matchmaking lifecycle
+    rows:
+      - height: tall
+        widgets:
+          - type: diagram
+            title: Player matchmaking flow
+            mermaid: |
+              stateDiagram-v2
+                [*] --> Lobby
+                Lobby --> Matchmaking: queue
+                Lobby --> Matchmaking: retry
+                Matchmaking --> Playing: matched
+                state "Active Match" as Playing {
+                  [*] --> Loading
+                  Loading --> InGame: ready
+                }
+                Playing --> Lobby: return
+                Lobby --> [*]
+            bindings:
+              - target: Matchmaking
+                query: matchmaking_players
+                unit: players
+                warn_above: 100
+                critical_above: 250
+              - target: Lobby->Matchmaking:queue
+                query: matchmaking_queue_rate
+                unit: players/s
+              - target: Lobby->Matchmaking:retry
+                label: retry %
+                formula: retry_ratio
+                unit: "%"
+                warn_above: 10
+                critical_above: 25
+              - target: Matchmaking->Playing:matched
+                query: matchmaking_matched_rate
+                unit: matches/s
+              - target: Playing
+                query: playing_players
+                unit: players
+              - target: InGame
+                query: in_game_players
+                unit: players
+              - target: Playing->Lobby:return
+                query: matchmaking_return_rate
+                unit: players/s
