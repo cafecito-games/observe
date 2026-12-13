@@ -206,6 +206,9 @@ internal enum DashboardWidgetFieldCodec: Sendable {
             isPopulated: { !$0.stateMap.isEmpty },
             clear: { _ = try? $0.setStateMap([]) }
         ),
+        FieldBinding(field: .freshness, isPopulated: { $0.freshness != nil }, clear: { $0.setFreshness(nil) }),
+        FieldBinding(field: .statusSort, isPopulated: { $0.statusSort != nil }, clear: { $0.setStatusSort(nil) }),
+        FieldBinding(field: .tileValues, isPopulated: { $0.tileValues }, clear: { $0.setTileValues(false) }),
     ]
 
     private static let operationalAndNoteBindings: [FieldBinding] = [

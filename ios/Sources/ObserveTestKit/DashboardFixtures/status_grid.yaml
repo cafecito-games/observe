@@ -1,0 +1,43 @@
+version: 1
+dashboard: fleet-health
+title: Fleet health
+project: prod-api
+range: 1h
+refresh: 30s
+queries:
+  host_cpu:
+    metric: host.cpu.utilization
+    group_by:
+      - server_id
+    agg: last
+sections:
+  - id: fleet
+    title: Fleet
+    rows:
+      - height: medium
+        widgets:
+          - type: status_grid
+            title: Fleet CPU health
+            span: 6
+            query: host_cpu
+            top: 24
+            unit: "%"
+            colour_by:
+              warn_above: 80
+              critical_above: 95
+            freshness: 5m
+            status_sort: name
+            tile_values: true
+          - type: status_grid
+            title: Fleet memory health
+            span: 6
+            metric: host.memory.utilization
+            group_by:
+              - server_id
+            agg: last
+            unit: "%"
+            colour_by:
+              warn_above: 75
+              critical_above: 90
+            freshness: 2m
+            status_sort: severity

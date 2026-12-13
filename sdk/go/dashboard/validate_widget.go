@@ -194,6 +194,20 @@ func validateWidgetCommonOptions(widget Widget, addWidgetError func(field, messa
 	if widget.StateMap != nil && widget.Type != WidgetTypeStateTimeline {
 		addWidgetError("state_map", "state_map is only supported on state_timeline widgets")
 	}
+	if widget.Freshness != "" && widget.Type != WidgetTypeStatusGrid {
+		addWidgetError("freshness", "freshness is only supported on status_grid widgets")
+	}
+	if widget.StatusSort != "" {
+		switch {
+		case !IsValidStatusGridSort(widget.StatusSort):
+			addWidgetError("status_sort", fmt.Sprintf("unsupported status_sort %q (must be %q or %q)", widget.StatusSort, StatusGridSortName, StatusGridSortSeverity))
+		case widget.Type != WidgetTypeStatusGrid:
+			addWidgetError("status_sort", "status_sort is only supported on status_grid widgets")
+		}
+	}
+	if widget.TileValues && widget.Type != WidgetTypeStatusGrid {
+		addWidgetError("tile_values", "tile_values is only supported on status_grid widgets")
+	}
 }
 
 func validateColourBy(colour ColourThresholds, addWidgetError func(field, message string)) {
@@ -361,6 +375,21 @@ func validateWidgetByType(
 		if referencedQueryDeclared && referencedQuery.source == QuerySourceLogs {
 			addWidgetError("query", fmt.Sprintf("heatmap widget requires a metric query, but %q has source logs", widget.Query))
 		}
+
+	case WidgetTypeStatusGrid:
+		validateStatusGridWidget(
+			widget,
+			hasAnyDataSource,
+			hasQuery,
+			hasFormula,
+			hasInlineSource,
+			referencedQuery,
+			referencedQueryDeclared,
+			formulaQueryRefs,
+			queryMeta,
+			widgetWindowContext(formulaContext),
+			addWidgetError,
+		)
 
 	case WidgetTypeQuantileBand:
 		if !hasQuery && !hasInlineMetric {

@@ -20,6 +20,7 @@ extension ObserveContractFixtures {
         "record_pie_donut_v1",
         "record_stacked_area_percent",
         "record_state_timeline_v1",
+        "record_status_grid_v1",
         "record_unknown_fields",
         "record_unknown_widget",
     ]
@@ -128,6 +129,13 @@ extension ObserveContractFixtures {
     public static func stateTimelineDashboardRecord() throws -> DashboardRecord {
         try ObserveWireDecoder.decodeDashboardRecord(
             from: rawDashboardData(named: "record_state_timeline_v1")
+        )
+    }
+
+    /// Dashboard record exercising `type: status_grid` with `freshness`, `status_sort`, `tile_values`, and `top`.
+    public static func statusGridDashboardRecord() throws -> DashboardRecord {
+        try ObserveWireDecoder.decodeDashboardRecord(
+            from: rawDashboardData(named: "record_status_grid_v1")
         )
     }
 }

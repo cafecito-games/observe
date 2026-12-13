@@ -46,6 +46,7 @@ public enum DashboardDecoder: Sendable {
         "agg", "agg_order", "aggs", "step", "unit", "stack_mode", "histogram_mode", "compare", "sparkline",
         "colour_by", "threshold", "of", "style", "pie_style", "show_total", "pie_labels",
         "orientation", "bar_mode", "category_by", "series_by", "state_map",
+        "freshness", "status_sort", "tile_values",
         "ruleset", "states", "levels", "q", "status", "level", "order_by",
         "service", "op", "name", "min_ms", "release", "env", "limit", "markdown",
         "mermaid", "bindings",

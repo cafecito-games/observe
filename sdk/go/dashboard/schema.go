@@ -42,6 +42,12 @@ const (
 
 	// MaxDiagramBindingsPerTarget caps telemetry bindings attached to one diagram target.
 	MaxDiagramBindingsPerTarget = 4
+
+	// DefaultStatusGridFreshness is the default freshness window for status_grid widgets when omitted.
+	DefaultStatusGridFreshness = "5m"
+
+	// MinStatusGridFreshness is the minimum allowed freshness window, matching Observe's 10-second metric rollup granularity.
+	MinStatusGridFreshness = 10 * time.Second
 )
 
 var (
@@ -336,6 +342,55 @@ func (o *BarOrientation) UnmarshalJSON(data []byte) error {
 		return err
 	}
 	return o.UnmarshalText([]byte(raw))
+}
+
+// StatusGridSort selects how tiles in a status_grid widget are ordered.
+type StatusGridSort string
+
+// Supported tile ordering modes for status_grid widgets.
+const (
+	// StatusGridSortName orders tiles deterministically by group label ascending (default).
+	// Unchanged hosts keep stable grid positions across refreshes.
+	StatusGridSortName StatusGridSort = "name"
+
+	// StatusGridSortSeverity orders tiles by urgency (failed, degraded, unknown, healthy),
+	// tie-broken deterministically by group label ascending.
+	StatusGridSortSeverity StatusGridSort = "severity"
+
+	// DefaultStatusGridSort is assumed when a status_grid widget omits status_sort.
+	DefaultStatusGridSort = StatusGridSortName
+)
+
+// IsValidStatusGridSort reports whether sort is a supported status_grid tile sort mode.
+func IsValidStatusGridSort(sort StatusGridSort) bool {
+	return sort == StatusGridSortName || sort == StatusGridSortSeverity
+}
+
+// UnmarshalJSON decodes a JSON status_sort value while rejecting explicit null
+// or empty string values so only omitted fields fall back to DefaultStatusGridSort.
+func (s *StatusGridSort) UnmarshalJSON(data []byte) error {
+	if bytes.Equal(bytes.TrimSpace(data), []byte("null")) {
+		return errors.New("status_sort must be a non-empty string, not null")
+	}
+	var raw string
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	if raw == "" {
+		return errors.New("status_sort must not be empty")
+	}
+	*s = StatusGridSort(raw)
+	return nil
+}
+
+// UnmarshalText decodes a YAML or text status_sort value while rejecting
+// explicit empty values so only omitted fields fall back to DefaultStatusGridSort.
+func (s *StatusGridSort) UnmarshalText(text []byte) error {
+	if len(text) == 0 {
+		return errors.New("status_sort must not be empty")
+	}
+	*s = StatusGridSort(text)
+	return nil
 }
 
 // BarMode selects how a bar widget arranges series across categories.
@@ -654,6 +709,7 @@ const (
 	WidgetTypeBar           WidgetType = "bar"
 	WidgetTypePie           WidgetType = "pie"
 	WidgetTypeHeatmap       WidgetType = "heatmap"
+	WidgetTypeStatusGrid    WidgetType = "status_grid"
 	WidgetTypeHistogram     WidgetType = "histogram"
 	WidgetTypeBoxPlot       WidgetType = "box_plot"
 	WidgetTypeStateTimeline WidgetType = "state_timeline"
@@ -678,6 +734,7 @@ var allWidgetTypes = []WidgetType{
 	WidgetTypeBar,
 	WidgetTypePie,
 	WidgetTypeHeatmap,
+	WidgetTypeStatusGrid,
 	WidgetTypeHistogram,
 	WidgetTypeBoxPlot,
 	WidgetTypeStateTimeline,
@@ -862,7 +919,7 @@ func rejectInvalidDiagramBindingJSONFields(data []byte) error {
 
 // Widget describes a single visualization or informational tile inside a Row.
 type Widget struct {
-	Type  WidgetType `yaml:"type" json:"type" enum:"stat,meter,alert_status,session_health,timeseries,quantile_band,stacked_area,log_volume,bar,pie,heatmap,histogram,box_plot,state_timeline,issue_list,alert_list,log_stream,transactions,service_graph,diagram,note" doc:"Widget visualization type."`
+	Type  WidgetType `yaml:"type" json:"type" enum:"stat,meter,alert_status,session_health,timeseries,quantile_band,stacked_area,log_volume,bar,pie,heatmap,status_grid,histogram,box_plot,state_timeline,issue_list,alert_list,log_stream,transactions,service_graph,diagram,note" doc:"Widget visualization type."`
 	Title string     `yaml:"title,omitempty" json:"title,omitempty" doc:"Optional display title shown in the widget header."`
 	Span  *int       `yaml:"span,omitempty" json:"span,omitempty" minimum:"1" maximum:"12" doc:"Optional column width out of 12; omitted widgets share remaining row columns evenly."`
 
@@ -900,6 +957,9 @@ type Widget struct {
 	ShowTotal     bool              `yaml:"show_total,omitempty" json:"show_total,omitempty" doc:"Whether a donut pie widget displays the window total in the center cutout (requires pie_style: donut; defaults to false)."`
 	PieLabels     PieLabels         `yaml:"pie_labels,omitempty" json:"pie_labels,omitempty" enum:"percent,value,both,none" doc:"Slice label display mode for pie widgets (percent by default, value, both, or none)."`
 	StateMap      []StateMapping    `yaml:"state_map,omitempty" json:"state_map,omitempty" doc:"Disjoint exact-value or half-open [min, max) state mappings for state_timeline widgets."`
+	Freshness     string            `yaml:"freshness,omitempty" json:"freshness,omitempty" example:"5m" doc:"Maximum sample age for a status_grid group to be evaluated as fresh (positive duration >= 10s and <= effective range; defaults to 5m). Older or missing samples classify as unknown."`
+	StatusSort    StatusGridSort    `yaml:"status_sort,omitempty" json:"status_sort,omitempty" enum:"name,severity" doc:"Tile ordering for status_grid widgets: name (stable alphabetical default) or severity (failed, degraded, unknown, healthy)."`
+	TileValues    bool              `yaml:"tile_values,omitempty" json:"tile_values,omitempty" doc:"Whether each status_grid tile displays the formatted latest sample value alongside status text and icon (defaults to false)."`
 
 	RuleSet string   `yaml:"ruleset,omitempty" json:"ruleset,omitempty" doc:"Optional alert rule set filter for alert_status and alert_list widgets."`
 	States  []string `yaml:"states,omitempty" json:"states,omitempty" doc:"Alert states to include in alert_list widgets (firing, pending, ok)."`
@@ -923,8 +983,8 @@ type Widget struct {
 }
 
 // UnmarshalJSON decodes a Widget from JSON, preserving strict unknown-field
-// rejection and rejecting explicit null values on show_total as well as
-// explicit null or empty string values on category_by and series_by.
+// rejection and rejecting explicit null values on show_total and tile_values as
+// well as explicit null or empty string values on category_by, series_by, and freshness.
 func (w *Widget) UnmarshalJSON(data []byte) error {
 	trimmed := bytes.TrimSpace(data)
 	if bytes.Equal(trimmed, []byte("null")) {
@@ -971,13 +1031,15 @@ func rejectInvalidWidgetJSONFields(data []byte) error {
 			switch {
 			case strings.EqualFold(key, "show_total"):
 				return errors.New("show_total must be a boolean, not null")
+			case strings.EqualFold(key, "tile_values"):
+				return errors.New("tile_values must be a boolean, not null")
 			case strings.EqualFold(key, "mermaid"):
 				return errors.New("mermaid must be a string, not null")
 			case strings.EqualFold(key, "bindings"):
 				return errors.New("bindings must be an array, not null")
 			}
 		}
-		if strings.EqualFold(key, "category_by") || strings.EqualFold(key, "series_by") {
+		if strings.EqualFold(key, "category_by") || strings.EqualFold(key, "series_by") || strings.EqualFold(key, "freshness") {
 			fieldName := strings.ToLower(key)
 			if bytes.Equal(trimmedValue, []byte("null")) {
 				return fmt.Errorf("%s must be a non-empty string, not null", fieldName)
@@ -1075,6 +1137,15 @@ func (w Widget) EffectiveHistogramMode() HistogramMode {
 		return DefaultHistogramMode
 	}
 	return w.HistogramMode
+}
+
+// EffectiveStatusSort returns the widget's status_grid sort mode, defaulting to
+// DefaultStatusGridSort when omitted.
+func (w Widget) EffectiveStatusSort() StatusGridSort {
+	if w.StatusSort == "" {
+		return DefaultStatusGridSort
+	}
+	return w.StatusSort
 }
 
 // EffectiveRange returns the parsed dashboard range duration, defaulting to DefaultRange when omitted.

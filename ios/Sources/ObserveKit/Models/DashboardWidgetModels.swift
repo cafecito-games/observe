@@ -39,6 +39,7 @@ public enum DashboardWidgetType: String, Sendable, Hashable, CaseIterable, Codab
     case bar
     case pie
     case heatmap
+    case statusGrid = "status_grid"
     case histogram
     case boxPlot = "box_plot"
     case stateTimeline = "state_timeline"
@@ -229,6 +230,9 @@ public struct DashboardWidget: Sendable, Hashable, Identifiable {
     public let categoryBy: String?
     public let seriesBy: String?
     public let stateMap: [DashboardStateMapping]
+    public let freshness: String?
+    public let statusSort: DashboardStatusGridSort?
+    public let tileValues: Bool
 
     public let ruleset: String?
     public let states: [AlertStatus]
@@ -293,6 +297,9 @@ public struct DashboardWidget: Sendable, Hashable, Identifiable {
         categoryBy: String? = nil,
         seriesBy: String? = nil,
         stateMap: [DashboardStateMapping] = [],
+        freshness: String? = nil,
+        statusSort: DashboardStatusGridSort? = nil,
+        tileValues: Bool = false,
         ruleset: String? = nil,
         states: [AlertStatus] = [],
         levels: [LogLevel] = [],
@@ -312,34 +319,19 @@ public struct DashboardWidget: Sendable, Hashable, Identifiable {
         bindings: [DashboardDiagramBinding] = [],
         unknownFields: [String: JSONValue] = [:]
     ) {
-        self.position = position
-        self.kind = kind
-        self.title = title
-        self.span = span
-        self.project = project
-        self.range = range
-        self.query = query
-        self.formula = formula
-        self.source = source
-        self.metric = metric
-        self.whereFilters = whereFilters
-        self.groupBy = groupBy
-        self.top = top
-        self.heatmapMode = heatmapMode
-        self.aggregation = aggregation
-        self.aggregationOrder = aggregationOrder
-        self.aggregations = aggregations
-        self.step = step
-        self.unit = unit
-        self.stackMode = stackMode
-        self.histogramMode = histogramMode
-        self.compare = compare
-        self.sparkline = sparkline
-        self.colourBy = colourBy
-        self.threshold = threshold
+        (self.position, self.kind, self.title, self.span) = (position, kind, title, span)
+        (self.project, self.range, self.query, self.formula) = (project, range, query, formula)
+        (self.source, self.metric, self.whereFilters, self.groupBy) = (source, metric, whereFilters, groupBy)
+        (self.top, self.heatmapMode, self.aggregation, self.aggregationOrder) = (
+            top, heatmapMode, aggregation, aggregationOrder
+        )
+        (self.aggregations, self.step, self.unit, self.stackMode) = (aggregations, step, unit, stackMode)
+        (self.histogramMode, self.compare, self.sparkline) = (histogramMode, compare, sparkline)
+        (self.colourBy, self.threshold) = (colourBy, threshold)
         (self.of, self.style, self.stateMap) = (of, style, stateMap)
         (self.pieStyle, self.showTotal, self.pieLabels) = (pieStyle, showTotal, pieLabels)
         (self.orientation, self.barMode, self.categoryBy, self.seriesBy) = (orientation, barMode, categoryBy, seriesBy)
+        (self.freshness, self.statusSort, self.tileValues) = (freshness, statusSort, tileValues)
         (self.ruleset, self.states, self.levels, self.search) = (ruleset, states, levels, search)
         (self.status, self.level, self.orderBy) = (status, level, orderBy)
         (self.service, self.operation, self.name) = (service, operation, name)

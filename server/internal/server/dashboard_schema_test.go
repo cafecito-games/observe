@@ -102,6 +102,20 @@ func TestDashboardHumaSchemaGeneration(t *testing.T) {
 		assert.NotNil(t, stateMappingSchema.Properties["max"])
 	}
 
+	if dashboard.IsValidWidgetType("status_grid") {
+		freshnessProp := widgetSchema.Properties["freshness"]
+		require.NotNil(t, freshnessProp, "freshness must reach the contract")
+		assert.Equal(t, "string", freshnessProp.Type)
+
+		statusSortProp := widgetSchema.Properties["status_sort"]
+		require.NotNil(t, statusSortProp, "status_sort must reach the contract")
+		assert.Equal(t, []any{"name", "severity"}, statusSortProp.Enum)
+
+		tileValuesProp := widgetSchema.Properties["tile_values"]
+		require.NotNil(t, tileValuesProp, "tile_values must reach the contract")
+		assert.Equal(t, "boolean", tileValuesProp.Type)
+	}
+
 	rowSchema := schemas["Row"]
 	require.NotNil(t, rowSchema)
 	heightProp := rowSchema.Properties["height"]

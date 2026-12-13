@@ -66,16 +66,20 @@ struct DashboardPaletteAndSeedTests {
             .flatMap(\.items)
         #expect(serviceGraphResults.map(\.widgetType) == [.serviceGraph])
 
+        let statusGridResults = DashboardWidgetPaletteCatalog.groupedSections(matching: "fleet")
+            .flatMap(\.items)
+        #expect(statusGridResults.map(\.widgetType) == [.statusGrid])
+
         let noMatches = DashboardWidgetPaletteCatalog.groupedSections(matching: "nonexistent-xyz")
         #expect(noMatches.isEmpty)
     }
 
-    @Test("All minimal seeds compile cleanly and report accurate Needs Configuration state")
-    func allSeedsCompileAndReportReadiness() throws {
+    @Test("All widget minimal seeds compile cleanly and report accurate Needs Configuration state")
+    func allWidgetSeedsCompileAndReportReadiness() throws {
         let session = try DashboardEditSession.makeNewBoard(name: "seed-check", title: "Seed Check")
         let expectedNeedsConfig: Set<DashboardWidgetType> = [
-            .stat, .meter, .timeseries, .quantileBand, .stackedArea, .bar, .pie, .heatmap, .histogram, .boxPlot,
-            .stateTimeline, .serviceGraph,
+            .stat, .meter, .timeseries, .quantileBand, .stackedArea, .bar, .pie, .heatmap, .statusGrid, .histogram,
+            .boxPlot, .stateTimeline, .serviceGraph,
         ]
 
         for widgetType in DashboardWidgetType.allCases {
@@ -90,23 +94,7 @@ struct DashboardPaletteAndSeedTests {
             } else {
                 #expect(readiness == .ready)
             }
-
-            if widgetType == .meter {
-                #expect(widget.of == DashboardWidgetSeedFactory.defaultMeterDenominator)
-            }
-            if widgetType == .stackedArea || widgetType == .pie {
-                #expect(widget.aggregation == .sum)
-            }
-            if widgetType == .stateTimeline {
-                #expect(widget.aggregation == .last)
-                #expect(widget.stateMap.count == 2)
-            }
-            if widgetType == .note {
-                #expect(widget.markdown == DashboardWidgetSeedFactory.defaultNoteMarkdown)
-            }
-            if widgetType == .diagram {
-                #expect(widget.mermaid == DashboardWidgetSeedFactory.defaultDiagramMermaid)
-            }
+            assertSeedDefaults(for: widgetType, widget: widget)
         }
 
         let compiled = try session.compile()
@@ -128,6 +116,30 @@ struct DashboardPaletteAndSeedTests {
         try session.updateWidget(id: serviceGraphID) { $0.setProject("checkout-api") }
         let updatedServiceGraph = try #require(session.widget(id: serviceGraphID))
         #expect(DashboardWidgetConfigurationReadiness.evaluate(updatedServiceGraph) == .ready)
+    }
+
+    private func assertSeedDefaults(for widgetType: DashboardWidgetType, widget: DashboardWidgetDraft) {
+        switch widgetType {
+        case .meter:
+            #expect(widget.of == DashboardWidgetSeedFactory.defaultMeterDenominator)
+        case .stackedArea, .pie:
+            #expect(widget.aggregation == .sum)
+        case .statusGrid:
+            #expect(widget.aggregation == .last)
+            #expect(widget.freshness == "5m")
+            #expect(widget.statusSort == .name)
+            #expect(widget.colourBy?.warnAbove == 80)
+            #expect(widget.colourBy?.criticalAbove == 95)
+        case .stateTimeline:
+            #expect(widget.aggregation == .last)
+            #expect(widget.stateMap.count == 2)
+        case .note:
+            #expect(widget.markdown == DashboardWidgetSeedFactory.defaultNoteMarkdown)
+        case .diagram:
+            #expect(widget.mermaid == DashboardWidgetSeedFactory.defaultDiagramMermaid)
+        default:
+            break
+        }
     }
 
     @Test("Tap-to-add inserts after selected widget with capacity or creates a medium row below when full")

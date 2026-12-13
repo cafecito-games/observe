@@ -12,7 +12,7 @@ public enum DashboardWidgetConfigurationReadiness: Sendable, Hashable {
     case unsupported(rawType: String)
 
     private static let anyDataSourceTypes: Set<DashboardWidgetType> = [
-        .stat, .meter, .timeseries, .bar, .pie, .heatmap, .stackedArea, .stateTimeline,
+        .stat, .meter, .timeseries, .bar, .pie, .heatmap, .statusGrid, .stackedArea, .stateTimeline,
     ]
     private static let metricOnlySourceTypes: Set<DashboardWidgetType> = [
         .quantileBand, .histogram, .boxPlot,
@@ -68,13 +68,37 @@ public enum DashboardWidgetConfigurationReadiness: Sendable, Hashable {
         }
         if anyDataSourceTypes.contains(widgetType), !hasAnySource {
             let prompt =
-                (widgetType == .heatmap || widgetType == .stateTimeline)
+                (widgetType == .heatmap || widgetType == .statusGrid || widgetType == .stateTimeline)
                 ? "Select a metric, metric query, or formula."
                 : "Select a metric, named query, or formula."
             missing.append(prompt)
         }
         if metricOnlySourceTypes.contains(widgetType), !hasQuery && !hasMetric {
             missing.append("Select a metric or metric query.")
+        }
+        missing.append(
+            contentsOf: missingTypeSpecificReasons(
+                for: widget,
+                widgetType: widgetType,
+                hasQuery: hasQuery,
+                hasFormula: hasFormula,
+                boardProject: boardProject
+            )
+        )
+        return missing
+    }
+
+    private static func missingTypeSpecificReasons(
+        for widget: DashboardWidgetDraft,
+        widgetType: DashboardWidgetType,
+        hasQuery: Bool,
+        hasFormula: Bool,
+        boardProject: String?
+    ) -> [String] {
+        var missing: [String] = []
+        if widgetType == .statusGrid {
+            missing.append(
+                contentsOf: missingStatusGridReasons(for: widget, hasQuery: hasQuery, hasFormula: hasFormula))
         }
         if widgetType == .meter, (widget.of ?? 0) <= 0 {
             missing.append("Set a positive target denominator.")
@@ -92,6 +116,21 @@ public enum DashboardWidgetConfigurationReadiness: Sendable, Hashable {
             missing.append("Add Mermaid diagram source.")
         }
         return missing
+    }
+
+    private static func missingStatusGridReasons(
+        for widget: DashboardWidgetDraft,
+        hasQuery: Bool,
+        hasFormula: Bool
+    ) -> [String] {
+        var reasons: [String] = []
+        if !hasQuery && !hasFormula && widget.groupBy.isEmpty {
+            reasons.append("Add at least one group_by dimension.")
+        }
+        if widget.colourBy == nil {
+            reasons.append("Configure colour_by thresholds.")
+        }
+        return reasons
     }
 
     private static func hasNonEmptyText(_ value: String?) -> Bool {
@@ -139,6 +178,8 @@ public enum DashboardWidgetSeedFactory: Sendable {
         case .diagram:
             mermaid = defaultDiagramMermaid
             rawObject["mermaid"] = .string(defaultDiagramMermaid)
+        case .statusGrid:
+            return makeStatusGridSeed(id: id, title: paletteItem.title, span: span, baseRawObject: rawObject)
         case .note:
             markdown = defaultNoteMarkdown
             rawObject["markdown"] = .string(defaultNoteMarkdown)
@@ -176,6 +217,39 @@ public enum DashboardWidgetSeedFactory: Sendable {
             span: span,
             aggregation: .last,
             stateMap: starter,
+            rawObject: rawObject
+        )
+    }
+
+    private static func makeStatusGridSeed(
+        id: UUID,
+        title: String,
+        span: Int?,
+        baseRawObject: [String: JSONValue]
+    ) -> DashboardWidgetDraft {
+        var rawObject = baseRawObject
+        let starterColourRaw: [String: JSONValue] = [
+            "warn_above": .double(80),
+            "critical_above": .double(95),
+        ]
+        let starterColour = DashboardColourThresholdsDraft(
+            warnAbove: 80,
+            criticalAbove: 95,
+            rawObject: starterColourRaw
+        )
+        rawObject["agg"] = .string(MetricAggregation.last.rawValue)
+        rawObject["freshness"] = .string("5m")
+        rawObject["status_sort"] = .string(DashboardStatusGridSort.name.rawValue)
+        rawObject["colour_by"] = .object(starterColourRaw)
+        return DashboardWidgetDraft(
+            id: id,
+            kind: .known(.statusGrid),
+            title: title,
+            span: span,
+            aggregation: .last,
+            colourBy: starterColour,
+            freshness: "5m",
+            statusSort: .name,
             rawObject: rawObject
         )
     }

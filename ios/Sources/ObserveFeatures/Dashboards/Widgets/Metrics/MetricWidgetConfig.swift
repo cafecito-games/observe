@@ -63,12 +63,11 @@ public struct MetricWidgetResolvedConfig: Sendable, Equatable {
             ?? nonEmptyTrimmed(widget.metric)
             ?? nonEmptyTrimmed(namedQuery?.metric)
         let explicitAgg = widget.aggregation ?? namedQuery?.aggregation
-        let fallbackAgg: MetricAggregation = widget.kind.knownType == .stateTimeline ? .last : .avg
+        let fallbackAgg: MetricAggregation =
+            (widget.kind.knownType == .statusGrid || widget.kind.knownType == .stateTimeline) ? .last : .avg
         let effectiveAgg =
-            plannedRequest?.aggregations.first
-            ?? plannedBatch?.target?.effectiveAggregation
-            ?? explicitAgg
-            ?? fallbackAgg
+            plannedRequest?.aggregations.first ?? plannedBatch?.target?.effectiveAggregation
+            ?? explicitAgg ?? fallbackAgg
         let quantiles = Self.resolveQuantiles(widget: widget, plannedRequest: plannedRequest)
         let effectiveGroupBy = Self.resolveEffectiveGroupBy(
             widget: widget,
