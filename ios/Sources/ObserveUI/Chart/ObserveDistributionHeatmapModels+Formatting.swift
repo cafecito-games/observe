@@ -6,9 +6,9 @@ import Foundation
 extension ObserveDistributionHeatmapInterval {
     /// Formats mathematical interval notation with unit (for example, `"[10 ms, 20 ms)"` or `"[20 ms, 30 ms]"`).
     ///
-    /// When `lower != upper` and default rounding would collapse both endpoints to the same string
-    /// (for example, `100` and `100.25` formatted as `"100 ms"`), automatically increases decimal
-    /// precision so non-degenerate intervals remain distinct.
+    /// Preserves fractional precision whenever default rounding would collapse endpoints or discard
+    /// meaningful fractional parts on either boundary, keeping adjacent intervals consistent and
+    /// non-overlapping (for example, `"[100 ms, 100.25 ms)"`, `"[100.25 ms, 100.75 ms)"`, `"[100.75 ms, 101 ms]"`).
     public static func formatIntervalRange(
         lower: Double,
         upper: Double,
@@ -18,10 +18,21 @@ extension ObserveDistributionHeatmapInterval {
     ) -> String {
         var lowerText = ObserveChartValueFormatter.formatValue(lower, unit: unit, locale: locale)
         var upperText = ObserveChartValueFormatter.formatValue(upper, unit: unit, locale: locale)
-        if lower.isFinite, upper.isFinite, lower != upper, lowerText == upperText {
-            let distinct = formatDistinctBounds(lower: lower, upper: upper, unit: unit, locale: locale)
-            lowerText = distinct.lower
-            upperText = distinct.upper
+        if lower.isFinite, upper.isFinite {
+            let parameters = precisionParameters(lower: lower, upper: upper, unit: unit)
+            let endpointsCollapsed = lower != upper && lowerText == upperText
+            let losesFractionalPrecision =
+                endpointLosesPrecision(parameters.lower, defaultDigits: parameters.defaultLowerDigits)
+                || endpointLosesPrecision(parameters.upper, defaultDigits: parameters.defaultUpperDigits)
+            if endpointsCollapsed || losesFractionalPrecision {
+                let distinct = formatDistinctBounds(
+                    parameters: parameters,
+                    requireSeparation: lower != upper,
+                    locale: locale
+                )
+                lowerText = distinct.lower
+                upperText = distinct.upper
+            }
         }
         let closingBracket = isUpperInclusive ? "]" : ")"
         return "[\(lowerText), \(upperText)\(closingBracket)"
@@ -32,17 +43,27 @@ extension ObserveDistributionHeatmapInterval {
         let upper: Double
         let suffix: String
         let usesGrouping: Bool
+        let defaultLowerDigits: Int
+        let defaultUpperDigits: Int
+    }
+
+    private static func endpointLosesPrecision(_ scaledValue: Double, defaultDigits: Int) -> Bool {
+        let factor = pow(10.0, Double(defaultDigits))
+        let rounded = (scaledValue * factor).rounded() / factor
+        let tolerance = 1e-9 * max(1.0, abs(scaledValue))
+        return abs(scaledValue - rounded) > tolerance
     }
 
     private static func formatDistinctBounds(
-        lower: Double,
-        upper: Double,
-        unit: ObserveChartUnit,
+        parameters: PrecisionBoundParameters,
+        requireSeparation: Bool,
         locale: Locale
     ) -> (lower: String, upper: String) {
-        let parameters = precisionParameters(lower: lower, upper: upper, unit: unit)
         let delta = abs(parameters.upper - parameters.lower)
-        var digits = delta > 0 ? min(max(Int(ceil(-log10(delta))) + 1, 1), 9) : 2
+        let deltaDigits = (requireSeparation && delta > 0) ? min(max(Int(ceil(-log10(delta))) + 1, 1), 9) : 1
+        let lowerDigits = max(exactFractionDigits(for: parameters.lower) ?? 2, deltaDigits)
+        let upperDigits = max(exactFractionDigits(for: parameters.upper) ?? 2, deltaDigits)
+        var digits = min(max(lowerDigits, upperDigits), 9)
 
         var formattedLower = formatPreciseDecimal(
             parameters.lower,
@@ -56,7 +77,7 @@ extension ObserveDistributionHeatmapInterval {
             usesGrouping: parameters.usesGrouping,
             locale: locale
         )
-        while formattedLower == formattedUpper, digits < 9 {
+        while requireSeparation, formattedLower == formattedUpper, digits < 9 {
             digits += 1
             formattedLower = formatPreciseDecimal(
                 parameters.lower,
@@ -77,6 +98,29 @@ extension ObserveDistributionHeatmapInterval {
         )
     }
 
+    private static func exactFractionDigits(for value: Double) -> Int? {
+        let tolerance = 1e-9 * max(1.0, abs(value))
+        for digits in 0...6 {
+            let factor = pow(10.0, Double(digits))
+            let rounded = (value * factor).rounded() / factor
+            if abs(value - rounded) <= tolerance {
+                return digits
+            }
+        }
+        return nil
+    }
+
+    private static func plainNumberDefaultDigits(_ value: Double) -> Int {
+        let magnitude = abs(value)
+        if magnitude >= 100 {
+            return 0
+        }
+        if magnitude >= 10 {
+            return 1
+        }
+        return 2
+    }
+
     private static func precisionParameters(
         lower: Double,
         upper: Double,
@@ -84,45 +128,91 @@ extension ObserveDistributionHeatmapInterval {
     ) -> PrecisionBoundParameters {
         switch unit {
         case .count:
-            return PrecisionBoundParameters(lower: lower, upper: upper, suffix: "", usesGrouping: true)
+            return unscaledParameters(lower: lower, upper: upper, suffix: "", usesGrouping: true)
         case .milliseconds:
-            return PrecisionBoundParameters(lower: lower, upper: upper, suffix: " ms", usesGrouping: true)
+            return unscaledParameters(lower: lower, upper: upper, suffix: " ms", usesGrouping: true)
         case .seconds:
             if lower >= 0, upper >= 0, abs(lower) < 1, abs(upper) < 1 {
                 return PrecisionBoundParameters(
-                    lower: lower * 1000,
-                    upper: upper * 1000,
-                    suffix: "ms",
-                    usesGrouping: false
+                    lower: lower * 1000, upper: upper * 1000, suffix: "ms",
+                    usesGrouping: false, defaultLowerDigits: 0, defaultUpperDigits: 0
                 )
             }
-            return PrecisionBoundParameters(lower: lower, upper: upper, suffix: " s", usesGrouping: false)
-        case .percent:
-            return PrecisionBoundParameters(lower: lower, upper: upper, suffix: "%", usesGrouping: false)
-        case .bytes:
-            let byteUnits = ["B", "KB", "MB", "GB", "TB"]
-            let peakMagnitude = max(abs(lower), abs(upper))
-            var divisor = 1.0
-            var unitIndex = 0
-            while unitIndex < byteUnits.count - 1, peakMagnitude / divisor >= 1024 {
-                divisor *= 1024
-                unitIndex += 1
-            }
             return PrecisionBoundParameters(
-                lower: lower / divisor,
-                upper: upper / divisor,
-                suffix: " \(byteUnits[unitIndex])",
-                usesGrouping: false
+                lower: lower, upper: upper, suffix: " s", usesGrouping: false,
+                defaultLowerDigits: abs(lower) >= 10 ? 0 : 1,
+                defaultUpperDigits: abs(upper) >= 10 ? 0 : 1
             )
+        case .percent:
+            return PrecisionBoundParameters(
+                lower: lower, upper: upper, suffix: "%", usesGrouping: false,
+                defaultLowerDigits: 2, defaultUpperDigits: 2
+            )
+        case .bytes:
+            return bytePrecisionParameters(lower: lower, upper: upper)
         case .perSecond:
-            return PrecisionBoundParameters(lower: lower, upper: upper, suffix: "/s", usesGrouping: false)
+            return ratePrecisionParameters(lower: lower, upper: upper, suffix: "/s")
         case .perMinute:
-            return PrecisionBoundParameters(lower: lower, upper: upper, suffix: "/min", usesGrouping: false)
+            return ratePrecisionParameters(lower: lower, upper: upper, suffix: "/min")
         case .custom(let rawSuffix):
             let trimmed = rawSuffix.trimmingCharacters(in: .whitespaces)
             let suffix = trimmed.isEmpty ? "" : " \(trimmed)"
-            return PrecisionBoundParameters(lower: lower, upper: upper, suffix: suffix, usesGrouping: true)
+            return unscaledParameters(lower: lower, upper: upper, suffix: suffix, usesGrouping: true)
         }
+    }
+
+    private static func unscaledParameters(
+        lower: Double,
+        upper: Double,
+        suffix: String,
+        usesGrouping: Bool
+    ) -> PrecisionBoundParameters {
+        PrecisionBoundParameters(
+            lower: lower,
+            upper: upper,
+            suffix: suffix,
+            usesGrouping: usesGrouping,
+            defaultLowerDigits: plainNumberDefaultDigits(lower),
+            defaultUpperDigits: plainNumberDefaultDigits(upper)
+        )
+    }
+
+    private static func ratePrecisionParameters(
+        lower: Double,
+        upper: Double,
+        suffix: String
+    ) -> PrecisionBoundParameters {
+        PrecisionBoundParameters(
+            lower: lower,
+            upper: upper,
+            suffix: suffix,
+            usesGrouping: false,
+            defaultLowerDigits: abs(lower) >= 10 ? 0 : 1,
+            defaultUpperDigits: abs(upper) >= 10 ? 0 : 1
+        )
+    }
+
+    private static func bytePrecisionParameters(lower: Double, upper: Double) -> PrecisionBoundParameters {
+        let byteUnits = ["B", "KB", "MB", "GB", "TB"]
+        let peakMagnitude = max(abs(lower), abs(upper))
+        var divisor = 1.0
+        var unitIndex = 0
+        while unitIndex < byteUnits.count - 1, peakMagnitude / divisor >= 1024 {
+            divisor *= 1024
+            unitIndex += 1
+        }
+        let scaledLower = lower / divisor
+        let scaledUpper = upper / divisor
+        let lowerDefault = (unitIndex == 0 || abs(scaledLower) >= 100) ? 0 : 1
+        let upperDefault = (unitIndex == 0 || abs(scaledUpper) >= 100) ? 0 : 1
+        return PrecisionBoundParameters(
+            lower: scaledLower,
+            upper: scaledUpper,
+            suffix: " \(byteUnits[unitIndex])",
+            usesGrouping: false,
+            defaultLowerDigits: lowerDefault,
+            defaultUpperDigits: upperDefault
+        )
     }
 
     private static func formatPreciseDecimal(
@@ -269,14 +359,22 @@ public struct ObserveDistributionHeatmapGestureState: Sendable, Hashable {
         activeSelection = selection
     }
 
-    /// Reconciles any open selection against a refreshed model, clearing stale selections.
+    /// Reconciles any open selection against a refreshed model, clearing stale selections while
+    /// preserving in-flight gesture tracking so a refresh mid-tap does not dismiss a new selection.
     public mutating func reconcile(
         with model: ObserveDistributionHeatmapModel,
         timeZone: TimeZone = .current,
         locale: Locale = Locale(identifier: "en_US_POSIX")
     ) {
-        isGestureActive = false
-        selectionAtGestureStart = nil
+        if isGestureActive {
+            selectionAtGestureStart = model.reconciledSelection(
+                selectionAtGestureStart,
+                timeZone: timeZone,
+                locale: locale
+            )
+        } else {
+            selectionAtGestureStart = nil
+        }
         activeSelection = model.reconciledSelection(activeSelection, timeZone: timeZone, locale: locale)
     }
 }

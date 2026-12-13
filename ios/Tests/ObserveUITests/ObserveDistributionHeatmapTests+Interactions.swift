@@ -204,6 +204,16 @@ extension ObserveDistributionHeatmapTests {
             locale: Self.posix
         )
         #expect(kilobytes == "[100 KB, 100.25 KB)")
+
+        // Adjacent fractional bins [100, 100.25, 100.75, 101] preserve consistent, non-overlapping endpoints
+        // even when rounded endpoints would differ (100.25 -> 100 vs 100.75 -> 101).
+        let adjacentIntervals = makeIntervals(boundaries: [100, 100.25, 100.75, 101], unit: .milliseconds)
+        #expect(
+            adjacentIntervals.map(\.formattedRange) == [
+                "[100 ms, 100.25 ms)",
+                "[100.25 ms, 100.75 ms)",
+                "[100.75 ms, 101 ms]",
+            ])
     }
 
     @Test("Refreshing the heatmap model updates matching open selections and clears stale ones")
@@ -245,6 +255,59 @@ extension ObserveDistributionHeatmapTests {
             sliceZeroCounts: [0, 50, 5]
         )
         state.reconcile(with: advancedWindowModel, timeZone: Self.utc, locale: Self.posix)
+        #expect(state.activeSelection == nil)
+    }
+
+    @Test("Model refresh arriving mid-tap preserves a newly selected cell with refreshed counts")
+    func refreshMidTapPreservesNewSelectionAndStillAllowsSameCellDismiss() throws {
+        let initialModel = makeSpikeModel()
+        let initialCell = try #require(
+            initialModel.selection(
+                groupID: "default", sliceIndex: 0, binIndex: 1, timeZone: Self.utc, locale: Self.posix)
+        )
+        let refreshedModel = makeRefreshedSpikeModel(
+            sliceStartOffset: 0,
+            boundaries: [0, 20, 40, 60],
+            sliceZeroCounts: [0, 82, 5]
+        )
+        let refreshedCell = try #require(
+            refreshedModel.selection(
+                groupID: "default",
+                sliceIndex: 0,
+                binIndex: 1,
+                timeZone: Self.utc,
+                locale: Self.posix
+            )
+        )
+
+        // Start from unselected state; pointer down selects initialCell, then a count refresh lands
+        // before pointer up -> lifting finger must keep refreshedCell selected (NOT toggle it off).
+        var state = ObserveDistributionHeatmapGestureState()
+        state.handleChanged(nextSelection: initialCell)
+        state.reconcile(with: refreshedModel, timeZone: Self.utc, locale: Self.posix)
+        state.handleEnded(nextSelection: refreshedCell, isTap: true)
+        #expect(state.activeSelection == refreshedCell)
+        #expect(state.activeSelection?.sampleCount == 82)
+        #expect(state.activeSelection?.sliceTotalCount == 87)
+
+        // Now tap the already-selected cell with a refresh mid-tap -> must toggle off cleanly.
+        let secondRefreshedModel = makeRefreshedSpikeModel(
+            sliceStartOffset: 0,
+            boundaries: [0, 20, 40, 60],
+            sliceZeroCounts: [0, 90, 5]
+        )
+        let secondRefreshedCell = try #require(
+            secondRefreshedModel.selection(
+                groupID: "default",
+                sliceIndex: 0,
+                binIndex: 1,
+                timeZone: Self.utc,
+                locale: Self.posix
+            )
+        )
+        state.handleChanged(nextSelection: refreshedCell)
+        state.reconcile(with: secondRefreshedModel, timeZone: Self.utc, locale: Self.posix)
+        state.handleEnded(nextSelection: secondRefreshedCell, isTap: true)
         #expect(state.activeSelection == nil)
     }
 
