@@ -224,15 +224,6 @@ extension DashboardStore {
         stageResults.reserveCapacity(target.stages.count)
 
         for stage in target.stages {
-            guard let formulaResult = result.formula(named: stage.formulaName) else {
-                return .failure(
-                    .mappingFailed(
-                        type: "BatchMetricsResult",
-                        field: "formulas",
-                        reason: "Batch metric response did not include funnel stage formula '\(stage.formulaName)'."
-                    )
-                )
-            }
             stageResults.append(
                 DashboardFunnelStageResult(
                     stageID: stage.stageID,
@@ -241,7 +232,7 @@ extension DashboardStore {
                     effectiveAggregation: stage.effectiveAggregation,
                     sourceQueryName: stage.sourceQueryName,
                     metricName: stage.metricName,
-                    formulaResult: formulaResult
+                    formulaResult: result.formula(named: stage.formulaName)
                 )
             )
         }

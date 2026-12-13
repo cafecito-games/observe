@@ -59,10 +59,13 @@ public struct ObserveFunnelAccessibilityModel: Sendable, Hashable {
             ObserveFunnelFormatting.formatNumber(value)
         }
 
-        let dataPoints = stages.map { stage in
-            AXDataPoint(
+        let dataPoints = stages.compactMap { stage -> AXDataPoint? in
+            guard let count = stage.count, count.isFinite else {
+                return nil
+            }
+            return AXDataPoint(
                 x: stage.label,
-                y: stage.count ?? 0,
+                y: count,
                 label: "\(stage.accessibilityLabel): \(stage.accessibilityValue)"
             )
         }

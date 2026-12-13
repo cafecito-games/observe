@@ -163,4 +163,48 @@ struct ObserveFunnelChartTests {
         #expect(ObserveFunnelFormatting.formatCount(42, unit: nil) == "42")
         #expect(ObserveFunnelFormatting.formatCount(12_500, unit: "orders") == "12.5K orders")
     }
+
+    @Test("Audio Graphs omits missing stage counts instead of fabricating zero while keeping category order")
+    @MainActor
+    func audioGraphOmitsMissingStageCountsWithoutFabricatingZero() throws {
+        let stages: [ObserveFunnelStage] = [
+            ObserveFunnelStage(
+                id: "cart", ordinal: 1, label: "Cart viewed", count: 100, formattedCount: "100",
+                barFraction: 1.0, stepConversionPercent: nil, formattedStepConversion: "—",
+                stepDropOffCount: nil, stepDropOffPercent: nil, formattedStepDelta: nil,
+                overallConversionPercent: 100, formattedOverallConversion: "100%"
+            ),
+            ObserveFunnelStage(
+                id: "shipping", ordinal: 2, label: "Shipping entered", count: nil, formattedCount: "No data",
+                barFraction: 0, stepConversionPercent: nil, formattedStepConversion: "—",
+                stepDropOffCount: nil, stepDropOffPercent: nil, formattedStepDelta: nil,
+                overallConversionPercent: nil, formattedOverallConversion: "—",
+                anomalies: [.missingDataGap]
+            ),
+            ObserveFunnelStage(
+                id: "paid", ordinal: 3, label: "Payment succeeded", count: 30, formattedCount: "30",
+                barFraction: 0.3, stepConversionPercent: nil, formattedStepConversion: "—",
+                stepDropOffCount: nil, stepDropOffPercent: nil, formattedStepDelta: nil,
+                overallConversionPercent: 30, formattedOverallConversion: "30%",
+                anomalies: [.missingDataGap]
+            ),
+        ]
+
+        let chart = ObserveFunnelChart(
+            stages: stages,
+            endToEndConversionText: "30%",
+            accessibilityTitle: "Checkout funnel"
+        )
+        let descriptor = chart.makeAccessibilityDescriptor()
+        let xAxis = try #require(descriptor.xAxis as? AXCategoricalDataAxisDescriptor)
+        #expect(xAxis.categoryOrder == ["Cart viewed", "Shipping entered", "Payment succeeded"])
+
+        let series = try #require(descriptor.series.first)
+        #expect(series.dataPoints.count == 2)
+        #expect(series.dataPoints[0].label?.contains("Cart viewed") == true)
+        #expect(series.dataPoints[0].yValue?.__number == 100)
+        #expect(series.dataPoints[1].label?.contains("Payment succeeded") == true)
+        #expect(series.dataPoints[1].yValue?.__number == 30)
+        #expect(stages[1].accessibilityValue.contains("no data"))
+    }
 }
