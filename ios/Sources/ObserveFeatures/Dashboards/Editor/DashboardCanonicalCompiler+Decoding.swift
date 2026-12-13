@@ -218,57 +218,69 @@ extension DashboardCanonicalCompiler {
         rawWidget: [String: JSONValue],
         id: UUID
     ) -> DashboardWidgetDraft {
-        DashboardWidgetDraft(
-            id: id,
-            kind: .known(widgetType),
-            title: widget.title,
-            span: widget.span,
-            project: widget.project,
-            range: widget.range,
-            query: widget.query,
-            formula: widget.formula,
-            source: widget.source,
-            metric: widget.metric,
-            whereFilters: widget.whereFilters,
-            groupBy: widget.groupBy,
-            top: widget.top,
-            heatmapMode: widget.heatmapMode,
-            aggregation: widget.aggregation,
-            aggregationOrder: widget.aggregationOrder,
-            aggregations: widget.aggregations,
-            step: widget.step,
-            unit: widget.unit,
-            stackMode: widget.stackMode,
-            compare: widget.compare,
-            sparkline: widget.sparkline,
-            colourBy: buildColourThresholds(widget.colourBy, rawWidget: rawWidget),
-            threshold: buildThresholdRule(widget.threshold, rawWidget: rawWidget),
-            of: widget.of,
-            style: widget.style,
-            pieStyle: widget.pieStyle,
-            showTotal: widget.showTotal,
-            pieLabels: widget.pieLabels,
-            orientation: widget.orientation,
-            barMode: widget.barMode,
-            categoryBy: widget.categoryBy,
-            seriesBy: widget.seriesBy,
-            ruleset: widget.ruleset,
-            states: widget.states,
-            levels: widget.levels,
-            search: widget.search,
-            status: widget.status,
-            level: widget.level,
-            orderBy: widget.orderBy,
-            service: widget.service,
-            operation: widget.operation,
-            name: widget.name,
-            minimumDurationMilliseconds: widget.minimumDurationMilliseconds,
-            release: widget.release,
-            environment: widget.environment,
-            limit: widget.limit,
-            markdown: widget.markdown,
-            rawObject: rawWidget
-        )
+        var draft = DashboardWidgetDraft(id: id, kind: .known(widgetType), rawObject: rawWidget)
+        populateQueryAndVisualizationFields(of: &draft, from: widget, rawWidget: rawWidget)
+        populateFilterFields(of: &draft, from: widget)
+        return draft
+    }
+
+    private static func populateQueryAndVisualizationFields(
+        of draft: inout DashboardWidgetDraft,
+        from widget: DashboardWidget,
+        rawWidget: [String: JSONValue]
+    ) {
+        draft.title = widget.title
+        draft.span = widget.span
+        draft.project = widget.project
+        draft.range = widget.range
+        draft.query = widget.query
+        draft.formula = widget.formula
+        draft.source = widget.source
+        draft.metric = widget.metric
+        draft.whereFilters = widget.whereFilters
+        draft.groupBy = widget.groupBy
+        draft.top = widget.top
+        draft.heatmapMode = widget.heatmapMode
+        draft.aggregation = widget.aggregation
+        draft.aggregationOrder = widget.aggregationOrder
+        draft.aggregations = widget.aggregations
+        draft.step = widget.step
+        draft.unit = widget.unit
+        draft.stackMode = widget.stackMode
+        draft.compare = widget.compare
+        draft.sparkline = widget.sparkline
+        draft.colourBy = buildColourThresholds(widget.colourBy, rawWidget: rawWidget)
+        draft.threshold = buildThresholdRule(widget.threshold, rawWidget: rawWidget)
+        draft.of = widget.of
+        draft.style = widget.style
+        draft.pieStyle = widget.pieStyle
+        draft.showTotal = widget.showTotal
+        draft.pieLabels = widget.pieLabels
+        draft.orientation = widget.orientation
+        draft.barMode = widget.barMode
+        draft.categoryBy = widget.categoryBy
+        draft.seriesBy = widget.seriesBy
+    }
+
+    private static func populateFilterFields(
+        of draft: inout DashboardWidgetDraft,
+        from widget: DashboardWidget
+    ) {
+        draft.ruleset = widget.ruleset
+        draft.states = widget.states
+        draft.levels = widget.levels
+        draft.search = widget.search
+        draft.status = widget.status
+        draft.level = widget.level
+        draft.orderBy = widget.orderBy
+        draft.service = widget.service
+        draft.operation = widget.operation
+        draft.name = widget.name
+        draft.minimumDurationMilliseconds = widget.minimumDurationMilliseconds
+        draft.release = widget.release
+        draft.environment = widget.environment
+        draft.limit = widget.limit
+        draft.markdown = widget.markdown
     }
 
     private static func buildColourThresholds(

@@ -89,6 +89,13 @@ extension DashboardDecoder {
         )
     }
 
+    private struct DecodedBarVisualization {
+        let orientation: DashboardBarOrientation?
+        let barMode: DashboardBarMode?
+        let categoryBy: String?
+        let seriesBy: String?
+    }
+
     internal static func decodeWidgetVisualization(
         _ object: [String: JSONValue],
         path: String
@@ -97,6 +104,7 @@ extension DashboardDecoder {
         if let denominator, denominator <= 0 {
             throw decodingFailure(path: joinPath(path, "of"), reason: "must be a positive finite number")
         }
+        let bar = try decodeBarVisualization(object, path: path)
         return DecodedWidgetVisualization(
             heatmapMode: try optionalStrictEnum(
                 in: object,
@@ -128,6 +136,18 @@ extension DashboardDecoder {
                 path: joinPath(path, "show_total")
             ),
             pieLabels: try optionalStrictEnum(in: object, key: "pie_labels", path: joinPath(path, "pie_labels")),
+            orientation: bar.orientation,
+            barMode: bar.barMode,
+            categoryBy: bar.categoryBy,
+            seriesBy: bar.seriesBy
+        )
+    }
+
+    private static func decodeBarVisualization(
+        _ object: [String: JSONValue],
+        path: String
+    ) throws -> DecodedBarVisualization {
+        DecodedBarVisualization(
             orientation: try optionalStrictEnum(
                 in: object,
                 key: "orientation",

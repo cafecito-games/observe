@@ -270,7 +270,15 @@ extension DashboardWidgetDraft {
     }
 
     public func duplicateWithFreshIdentity(newID: UUID = UUID()) -> DashboardWidgetDraft {
-        var copy = DashboardWidgetDraft(id: newID, kind: kind, rawObject: rawObject)
+        copyWith(id: newID, kind: kind, rawObject: rawObject)
+    }
+
+    internal func copyWith(
+        id: UUID,
+        kind: DashboardWidgetDraftKind,
+        rawObject: [String: JSONValue]
+    ) -> DashboardWidgetDraft {
+        var copy = DashboardWidgetDraft(id: id, kind: kind, rawObject: rawObject)
         copy.copyQueryAndVisualizationFields(from: self)
         copy.copyFilterFields(from: self)
         return copy
