@@ -199,4 +199,126 @@ struct CalendarHeatmapWidgetPresentationTests {
         #expect(days.map(\.dayKey.description) == ["2026-11-01"])
         #expect(days[0].state.numericValue == 28.0)
     }
+
+    @Test("Single-week year rollover 2025-12-31..2026-01-01 preserves week alignment and emits Jan '26 header")
+    func handlesSingleWeekYearRolloverHeader() throws {
+        let widget = makeWidget(aggregation: .sum, timeZone: "UTC", weekStart: .monday)
+        let document = makeDocument(widget: widget)
+        let from = try date("2025-12-31T00:00:00Z")
+        let to = try date("2026-01-01T23:59:59Z")
+        let result = MetricQueryResult(
+            name: "incidents.total",
+            from: from,
+            to: to,
+            step: 86_400,
+            series: [
+                MetricSeries(
+                    name: "incidents.total",
+                    type: .counter,
+                    unit: nil,
+                    labels: [:],
+                    points: [
+                        MetricPoint(timestamp: try date("2025-12-31T00:00:00Z"), values: ["sum": 4], count: 1),
+                        MetricPoint(timestamp: try date("2026-01-01T00:00:00Z"), values: ["sum": 9], count: 1),
+                    ]
+                )
+            ]
+        )
+
+        let outcome = CalendarHeatmapWidgetPresentationBuilder.build(
+            widget: widget,
+            document: document,
+            data: .metric(primary: result, previousWindow: nil),
+            resolvedWindow: DashboardAbsoluteWindow(from: from, to: to)
+        )
+        guard case .loaded(let presentation) = outcome else {
+            Issue.record("Expected loaded single-week year rollover presentation")
+            return
+        }
+        let model = presentation.calendarModel
+        #expect(model.weeks.count == 1)
+        #expect(model.weeks[0].cells.count == 7)
+        #expect(model.inRangeCells.map(\.dayKey.description) == ["2025-12-31", "2026-01-01"])
+        #expect(model.monthHeaders.count == 1)
+        #expect(model.monthHeaders[0].label == "Dec / Jan '26")
+        #expect(model.monthHeaders[0].year == 2026 && model.monthHeaders[0].month == 1)
+    }
+}
+
+extension CalendarHeatmapWidgetPresentationTests {
+    @Test("Prefers wider 2160h widget planned window over 24h board resolvedWindow")
+    func prefersWiderPlannedWidgetWindowOverShortBoard() throws {
+        let now = try date("2026-04-01T12:00:00Z")
+        let position = DashboardWidgetPosition(sectionID: "activity", rowIndex: 0, widgetIndex: 0)
+        let wideWidget = DashboardWidget(
+            position: position, kind: .known(.calendarHeatmap), title: "90d activity",
+            range: "2160h", metric: "incidents.total", aggregation: .sum, timeZone: "UTC"
+        )
+        let shortBoard = DashboardDocument(
+            version: 1, dashboard: "short-board", title: "Short board", range: "24h",
+            sections: [
+                DashboardSection(
+                    id: "activity", title: "Activity", rows: [DashboardRow(height: .medium, widgets: [wideWidget])]
+                )
+            ]
+        )
+        let widePlan = DashboardQueryPlanner.compile(
+            document: shortBoard, viewerState: DashboardViewerState(), now: now)
+        let wideWidgetPlan = try #require(widePlan.widgetPlan(at: position))
+        let sixtyDaysAgo = try date("2026-01-31T00:00:00Z")
+        let wideResult = MetricQueryResult(
+            name: "incidents.total", from: now.addingTimeInterval(-2160 * 3_600), to: now, step: 86_400,
+            series: [
+                MetricSeries(
+                    name: "incidents.total", type: .counter, unit: nil, labels: [:],
+                    points: [MetricPoint(timestamp: sixtyDaysAgo, values: ["sum": 42], count: 1)]
+                )
+            ]
+        )
+        let wideOutcome = CalendarHeatmapWidgetPresentationBuilder.build(
+            widget: wideWidget, document: shortBoard, widgetPlan: wideWidgetPlan,
+            data: .metric(primary: wideResult, previousWindow: nil), resolvedWindow: widePlan.resolvedBoardWindow
+        )
+        guard case .loaded(let widePresentation) = wideOutcome else {
+            Issue.record("Expected loaded 2160h widget presentation on 24h board")
+            return
+        }
+        #expect(widePresentation.calendarModel.inRangeDayCount == 91)
+        let retainedCell = widePresentation.calendarModel.inRangeCells.first { $0.dayKey.description == "2026-01-31" }
+        #expect(retainedCell?.state.numericValue == 42)
+    }
+
+    @Test("Prefers narrower 48h widget planned window over 2160h board resolvedWindow")
+    func prefersNarrowerPlannedWidgetWindowOverLongBoard() throws {
+        let now = try date("2026-04-01T12:00:00Z")
+        let position = DashboardWidgetPosition(sectionID: "activity", rowIndex: 0, widgetIndex: 0)
+        let narrowWidget = DashboardWidget(
+            position: position, kind: .known(.calendarHeatmap), title: "2d activity",
+            range: "48h", metric: "incidents.total", aggregation: .sum, timeZone: "UTC"
+        )
+        let longBoard = DashboardDocument(
+            version: 1, dashboard: "long-board", title: "Long board", range: "2160h",
+            sections: [
+                DashboardSection(
+                    id: "activity", title: "Activity", rows: [DashboardRow(height: .medium, widgets: [narrowWidget])]
+                )
+            ]
+        )
+        let narrowPlan = DashboardQueryPlanner.compile(
+            document: longBoard, viewerState: DashboardViewerState(), now: now
+        )
+        let narrowWidgetPlan = try #require(narrowPlan.widgetPlan(at: position))
+        let narrowResult = MetricQueryResult(
+            name: "incidents.total", from: now.addingTimeInterval(-48 * 3_600), to: now, step: 86_400, series: []
+        )
+        let narrowOutcome = CalendarHeatmapWidgetPresentationBuilder.build(
+            widget: narrowWidget, document: longBoard, widgetPlan: narrowWidgetPlan,
+            data: .metric(primary: narrowResult, previousWindow: nil), resolvedWindow: narrowPlan.resolvedBoardWindow
+        )
+        guard case .loaded(let narrowPresentation) = narrowOutcome else {
+            Issue.record("Expected loaded 48h widget presentation on 2160h board")
+            return
+        }
+        #expect(narrowPresentation.calendarModel.inRangeDayCount == 3)
+    }
 }

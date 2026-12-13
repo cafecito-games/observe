@@ -199,7 +199,7 @@ extension CalendarHeatmapWidgetPresentationBuilder {
         var lastYear: Int?
         var lastMonth: Int?
 
-        for week in weeks {
+        for (index, week) in weeks.enumerated() {
             let inRange = week.cells.filter { $0.state != .outOfRange }
             guard
                 let firstNew = inRange.first(where: { cell in
@@ -208,27 +208,74 @@ extension CalendarHeatmapWidgetPresentationBuilder {
             else {
                 continue
             }
-            let year = firstNew.dayKey.year
-            let month = firstNew.dayKey.month
-            let monthName = shortMonthNames[min(max(month - 1, 0), 11)]
-            let label: String
-            if let previousYear = lastYear, previousYear != year {
-                label = "\(monthName) '\(String(format: "%02d", year % 100))"
-            } else {
-                label = monthName
-            }
-            headers.append(
-                ObserveCalendarHeatmapMonthHeader(
-                    weekIndex: week.weekIndex,
-                    label: label,
-                    year: year,
-                    month: month
+            let firstYear = firstNew.dayKey.year
+            let firstMonth = firstNew.dayKey.month
+            let firstLabel = formatMonthLabel(year: firstYear, month: firstMonth, previousYear: lastYear)
+
+            if let trailing = trailingUnrepresentedMonth(
+                in: inRange, after: index, weeks: weeks, first: (firstYear, firstMonth)
+            ) {
+                let secondLabel = formatMonthLabel(
+                    year: trailing.year, month: trailing.month, previousYear: firstYear
                 )
-            )
-            lastYear = year
-            lastMonth = month
+                headers.append(
+                    ObserveCalendarHeatmapMonthHeader(
+                        weekIndex: week.weekIndex,
+                        label: "\(firstLabel) / \(secondLabel)",
+                        year: trailing.year,
+                        month: trailing.month
+                    )
+                )
+                lastYear = trailing.year
+                lastMonth = trailing.month
+            } else {
+                headers.append(
+                    ObserveCalendarHeatmapMonthHeader(
+                        weekIndex: week.weekIndex,
+                        label: firstLabel,
+                        year: firstYear,
+                        month: firstMonth
+                    )
+                )
+                lastYear = firstYear
+                lastMonth = firstMonth
+            }
         }
         return headers
+    }
+
+    private static func trailingUnrepresentedMonth(
+        in inRange: [ObserveCalendarHeatmapCell],
+        after weekIndex: Int,
+        weeks: [ObserveCalendarHeatmapWeek],
+        first: (year: Int, month: Int)
+    ) -> (year: Int, month: Int)? {
+        guard let lastCell = inRange.last else {
+            return nil
+        }
+        let trailingYear = lastCell.dayKey.year
+        let trailingMonth = lastCell.dayKey.month
+        guard trailingYear != first.year || trailingMonth != first.month else {
+            return nil
+        }
+        let nextIndex = weekIndex + 1
+        if nextIndex < weeks.count {
+            let nextHasMonth = weeks[nextIndex].cells.contains { cell in
+                cell.state != .outOfRange && cell.dayKey.year == trailingYear && cell.dayKey.month == trailingMonth
+            }
+            if nextHasMonth {
+                return nil
+            }
+        }
+        return (trailingYear, trailingMonth)
+    }
+
+    private static func formatMonthLabel(year: Int, month: Int, previousYear: Int?) -> String {
+        let monthName = shortMonthNames[min(max(month - 1, 0), 11)]
+        if let previousYear, previousYear != year {
+            return "\(monthName) '\(String(format: "%02d", year % 100))"
+        }
+        return monthName
     }
 
     internal static func formatPartialCoverage(
