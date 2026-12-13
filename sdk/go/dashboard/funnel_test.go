@@ -620,3 +620,87 @@ func TestFunnelDiffDetectsStageAndLayoutEdits(t *testing.T) {
 		Title:   "Checkout funnel",
 	}, diff.WidgetsChanged[0])
 }
+
+func TestFunnelBatchFormulaBudgetDoesNotOvercountDirectNamedStages(t *testing.T) {
+	t.Parallel()
+
+	board := validFunnelDashboard()
+	board.Queries = map[string]NamedQuery{
+		"base_q": {Metric: "checkout.events", Agg: "sum"},
+	}
+	board.Formulas = make(map[string]string, 45)
+	for index := range 25 {
+		board.Formulas[fmt.Sprintf("helper_%d", index)] = "base_q + 1"
+	}
+	steps := make([]FunnelStep, 0, MaxFunnelSteps)
+	for index := range MaxFunnelSteps {
+		stageName := fmt.Sprintf("stage_%d", index)
+		// Spread references across all 25 helpers so all 25 helpers are reachable
+		// from the 20 distinct direct named stage formulas (20 + 25 = 45 <= 64).
+		firstHelper := fmt.Sprintf("helper_%d", index)
+		secondHelper := fmt.Sprintf("helper_%d", (index+5)%25)
+		board.Formulas[stageName] = firstHelper + " + " + secondHelper
+		steps = append(steps, FunnelStep{
+			Label:   fmt.Sprintf("Stage %d", index+1),
+			Formula: stageName,
+		})
+	}
+	board.Sections[0].Rows[0].Widgets[0].Steps = steps
+
+	require.NoError(t, board.Validate())
+
+	// Adding 20 more distinct helpers (20 stages + 45 helpers = 65 > 64) still fails closed.
+	for index := 25; index < 45; index++ {
+		board.Formulas[fmt.Sprintf("helper_%d", index)] = "base_q + 1"
+	}
+	board.Formulas["stage_0"] = "helper_0 + helper_25 + helper_26 + helper_27 + helper_28 + helper_29 + " +
+		"helper_30 + helper_31 + helper_32 + helper_33 + helper_34 + helper_35 + helper_36 + " +
+		"helper_37 + helper_38 + helper_39 + helper_40 + helper_41 + helper_42 + helper_43 + helper_44"
+
+	err := board.Validate()
+	require.Error(t, err)
+	var validationErrs ValidationErrors
+	require.ErrorAs(t, err, &validationErrs)
+	foundBudgetError := false
+	for _, finding := range validationErrs {
+		if finding.Field == "steps" && strings.Contains(finding.Message, "exceeding maximum of 64") {
+			foundBudgetError = true
+			break
+		}
+	}
+	assert.True(t, foundBudgetError, "expected 64-formula budget error; got %v", validationErrs)
+}
+
+func TestFunnelCyclicNamedFormulaReportsStageAndBoardDiagnostics(t *testing.T) {
+	t.Parallel()
+
+	board := validFunnelDashboard()
+	board.Formulas = map[string]string{
+		"a": "b",
+		"b": "a",
+	}
+	board.Sections[0].Rows[0].Widgets[0].Steps[0] = FunnelStep{
+		ID:      "cyclic_stage",
+		Label:   "Cyclic stage",
+		Formula: "a",
+	}
+
+	err := board.Validate()
+	require.Error(t, err)
+
+	var validationErrs ValidationErrors
+	require.ErrorAs(t, err, &validationErrs)
+
+	foundBoardCycle := false
+	foundStageDiagnostic := false
+	for _, finding := range validationErrs {
+		if strings.HasPrefix(finding.Field, "formulas.") && strings.Contains(finding.Message, "cycle") {
+			foundBoardCycle = true
+		}
+		if finding.Field == "steps[0].formula" {
+			foundStageDiagnostic = true
+		}
+	}
+	assert.True(t, foundBoardCycle, "expected board-level formula cycle diagnostic; got %v", validationErrs)
+	assert.True(t, foundStageDiagnostic, "expected steps[0].formula diagnostic; got %v", validationErrs)
+}

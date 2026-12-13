@@ -219,6 +219,7 @@ func validateFunnelFormulaStep(
 	helperFormulas map[string]struct{},
 	addWidgetError func(field, message string),
 ) []string {
+	stageFormulaReported := false
 	leaves := validateWidgetFormula(
 		step.Formula,
 		queryMeta,
@@ -226,9 +227,13 @@ func validateFunnelFormulaStep(
 		declaredFormulas,
 		formulaContext,
 		func(field, message string) {
+			stageFormulaReported = true
 			addWidgetError(prefix+"."+field, message)
 		},
 	)
+	if len(leaves) == 0 && !stageFormulaReported {
+		addWidgetError(prefix+".formula", fmt.Sprintf("funnel step formula %q references an invalid or cyclic named formula", step.Formula))
+	}
 
 	collectReachableHelperFormulas(step.Formula, formulaMeta, declaredFormulas, helperFormulas)
 
@@ -284,11 +289,19 @@ func collectReachableHelperFormulas(
 	declaredFormulas map[string]string,
 	visited map[string]struct{},
 ) {
-	parsed, err := formula.Parse(expressionText)
-	if err != nil {
-		return
+	trimmed := strings.TrimSpace(expressionText)
+	var queue []string
+	if _, isNamedFormula := declaredFormulas[trimmed]; isNamedFormula {
+		if meta, exists := formulaMeta[trimmed]; exists && meta.expression != nil {
+			queue = formula.QueryRefs(meta.expression)
+		}
+	} else {
+		parsed, err := formula.Parse(expressionText)
+		if err != nil {
+			return
+		}
+		queue = formula.QueryRefs(parsed)
 	}
-	queue := formula.QueryRefs(parsed)
 	for len(queue) > 0 {
 		name := queue[0]
 		queue = queue[1:]
