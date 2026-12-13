@@ -570,6 +570,134 @@ func TestGetTraceNotFoundAndPartialCollections(t *testing.T) {
 	assert.Len(t, eventBundle.Events, 1)
 }
 
+func TestGetTraceQueryParamsFromToAndLogLimit(t *testing.T) {
+	t.Parallel()
+
+	cfg := newTestConfig(t)
+	store, err := storage.Open(cfg.Storage, cfg.Projects)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = store.Close() })
+
+	srv, err := New(cfg, store)
+	require.NoError(t, err)
+	handler := srv.queryHandler()
+
+	const traceID = "12121212121212121212121212121212"
+	day1 := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
+	day2 := time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC)
+
+	require.NoError(t, store.Ingest(context.Background(), &model.DecodedEnvelope{
+		ProjectID: "1",
+		Transactions: []model.TransactionRecord{
+			{
+				EventID:    "tx-param-1",
+				TraceID:    traceID,
+				SpanID:     "span-param-1",
+				Timestamp:  day1,
+				ProjectID:  "1",
+				Name:       "GET /day1",
+				Op:         "http.server",
+				Status:     "ok",
+				DurationMs: 10,
+				Service:    "api",
+				RawPayload: json.RawMessage(`{"type":"transaction"}`),
+			},
+			{
+				EventID:    "tx-param-2",
+				TraceID:    traceID,
+				SpanID:     "span-param-2",
+				Timestamp:  day2,
+				ProjectID:  "1",
+				Name:       "GET /day2",
+				Op:         "http.server",
+				Status:     "ok",
+				DurationMs: 20,
+				Service:    "api",
+				RawPayload: json.RawMessage(`{"type":"transaction"}`),
+			},
+		},
+		Logs: []model.LogRecord{
+			{Timestamp: day1.Add(1 * time.Second), ProjectID: "1", Level: "info", Severity: 9, Service: "api", TraceID: traceID, Body: "log-1"},
+			{Timestamp: day1.Add(2 * time.Second), ProjectID: "1", Level: "info", Severity: 9, Service: "api", TraceID: traceID, Body: "log-2"},
+			{Timestamp: day2.Add(1 * time.Second), ProjectID: "1", Level: "info", Severity: 9, Service: "api", TraceID: traceID, Body: "log-3"},
+			{Timestamp: day2.Add(2 * time.Second), ProjectID: "1", Level: "info", Severity: 9, Service: "api", TraceID: traceID, Body: "log-4"},
+		},
+	}))
+	require.NoError(t, store.Flush(context.Background()))
+
+	// 1. Scoped to day2 via from/to.
+	scopedQuery := "from=" + url.QueryEscape(day2.Add(-time.Hour).Format(time.RFC3339)) +
+		"&to=" + url.QueryEscape(day2.Add(time.Hour).Format(time.RFC3339))
+	scopedRec := getTracesEndpoint(t, handler, "/v1/traces/"+traceID, cfg.Server.QueryToken, scopedQuery)
+	require.Equal(t, http.StatusOK, scopedRec.Code, scopedRec.Body.String())
+	var scopedBundle model.TraceBundle
+	require.NoError(t, json.Unmarshal(scopedRec.Body.Bytes(), &scopedBundle))
+	require.Len(t, scopedBundle.Transactions, 1)
+	assert.Equal(t, "tx-param-2", scopedBundle.Transactions[0].EventID)
+	require.Len(t, scopedBundle.Logs, 2)
+	assert.False(t, scopedBundle.LogsTruncated)
+
+	// 2. Bounded log_limit=2 across both days sets logs_truncated=true.
+	limitedRec := getTracesEndpoint(t, handler, "/v1/traces/"+traceID, cfg.Server.QueryToken, "log_limit=2")
+	require.Equal(t, http.StatusOK, limitedRec.Code, limitedRec.Body.String())
+	var limitedBundle model.TraceBundle
+	require.NoError(t, json.Unmarshal(limitedRec.Body.Bytes(), &limitedBundle))
+	require.Len(t, limitedBundle.Transactions, 2)
+	require.Len(t, limitedBundle.Logs, 2)
+	assert.Equal(t, "log-1", limitedBundle.Logs[0].Body)
+	assert.Equal(t, "log-2", limitedBundle.Logs[1].Body)
+	assert.True(t, limitedBundle.LogsTruncated)
+
+	// 3. log_limit=0 omits logs completely and omits logs_truncated from JSON.
+	omitLogsRec := getTracesEndpoint(t, handler, "/v1/traces/"+traceID, cfg.Server.QueryToken, "log_limit=0")
+	require.Equal(t, http.StatusOK, omitLogsRec.Code, omitLogsRec.Body.String())
+	var rawOmit map[string]json.RawMessage
+	require.NoError(t, json.Unmarshal(omitLogsRec.Body.Bytes(), &rawOmit))
+	assert.Equal(t, "[]", string(rawOmit["logs"]))
+	_, hasTruncatedKey := rawOmit["logs_truncated"]
+	assert.False(t, hasTruncatedKey)
+
+	// 4. Invalid query parameters return 400.
+	invalidCases := []struct {
+		name      string
+		query     string
+		wantError string
+	}{
+		{
+			name:      "bad from timestamp",
+			query:     "from=not-a-timestamp",
+			wantError: "invalid 'from'",
+		},
+		{
+			name:      "bad to timestamp",
+			query:     "to=not-a-timestamp",
+			wantError: "invalid 'to'",
+		},
+		{
+			name: "inverted window",
+			query: "from=" + url.QueryEscape(day2.Format(time.RFC3339)) +
+				"&to=" + url.QueryEscape(day1.Format(time.RFC3339)),
+			wantError: "must not be after",
+		},
+		{
+			name:      "negative log_limit",
+			query:     "log_limit=-1",
+			wantError: "log_limit",
+		},
+		{
+			name:      "non-integer log_limit",
+			query:     "log_limit=abc",
+			wantError: "log_limit",
+		},
+	}
+	for _, tc := range invalidCases {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := getTracesEndpoint(t, handler, "/v1/traces/"+traceID, cfg.Server.QueryToken, tc.query)
+			assertTraceProblemResponse(t, rec, http.StatusBadRequest, tc.wantError)
+		})
+	}
+}
+
 func assertTraceProblemResponse(t *testing.T, recorder *httptest.ResponseRecorder, expectedStatus int, expectedDetailSubstring string) {
 	t.Helper()
 	require.Equal(t, expectedStatus, recorder.Code, "body=%s", recorder.Body.String())

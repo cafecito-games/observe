@@ -27,6 +27,7 @@ import (
 const (
 	dayLayout                = "2006-01-02"
 	defaultMaxOpenReadParts  = 16
+	maxAutoOpenReadParts     = 90
 	defaultBatchFlushSize    = 2000
 	defaultMetricFlushPeriod = 2 * time.Second
 	defaultIngestQueueCap    = 4096
@@ -53,6 +54,12 @@ var (
 	_ model.EnrollStore       = (*Store)(nil)
 	_ model.GitHubStore       = (*Store)(nil)
 )
+
+type readPartitionOpenCall struct {
+	done   chan struct{}
+	handle *readPartitionHandle
+	err    error
+}
 
 type readPartitionHandle struct {
 	mu                        sync.RWMutex
@@ -184,9 +191,12 @@ type Store struct {
 	writeAheadRestarts     atomic.Int64
 	writeAheadRestartsBusy atomic.Int64
 
-	partReadMu sync.Mutex
-	readDBs    map[string]*readPartitionHandle
-	lruCounter atomic.Int64
+	partReadMu       sync.Mutex
+	readDBs          map[string]*readPartitionHandle
+	readOpenInflight map[string]*readPartitionOpenCall
+	readPartGen      map[string]uint64
+	maxOpenReadParts int
+	lruCounter       atomic.Int64
 
 	seriesMu       sync.RWMutex
 	seriesCache    map[seriesKey]int64
@@ -334,17 +344,20 @@ func Open(cfg config.StorageConfig, projects []config.ProjectConfig) (*Store, er
 	}
 
 	store := &Store{
-		cfg:           cfg,
-		projects:      slices.Clone(projects),
-		projectByID:   make(map[string]config.ProjectConfig, len(projects)),
-		projectBySlug: make(map[string]config.ProjectConfig, len(projects)),
-		startedAt:     time.Now().UTC(),
-		metaWriteDB:   metaWriteDB,
-		metaReadDB:    metaReadDB,
-		writeDBs:      make(map[string]*sql.DB),
-		readDBs:       make(map[string]*readPartitionHandle),
-		seriesCache:   make(map[seriesKey]int64),
-		seriesPerProj: make(map[string]int),
+		cfg:              cfg,
+		projects:         slices.Clone(projects),
+		projectByID:      make(map[string]config.ProjectConfig, len(projects)),
+		projectBySlug:    make(map[string]config.ProjectConfig, len(projects)),
+		startedAt:        time.Now().UTC(),
+		metaWriteDB:      metaWriteDB,
+		metaReadDB:       metaReadDB,
+		writeDBs:         make(map[string]*sql.DB),
+		readDBs:          make(map[string]*readPartitionHandle),
+		readOpenInflight: make(map[string]*readPartitionOpenCall),
+		readPartGen:      make(map[string]uint64),
+		maxOpenReadParts: effectiveMaxOpenReadPartsForRetention(cfg.RetentionDays),
+		seriesCache:      make(map[seriesKey]int64),
+		seriesPerProj:    make(map[string]int),
 
 		seriesMetaByID:      make(map[int64]*seriesMeta),
 		seriesMetaByName:    make(map[seriesNameKey][]*seriesMeta),
@@ -437,17 +450,20 @@ func OpenArchive(path string) (*Store, error) {
 	}
 
 	store := &Store{
-		startedAt:     time.Now().UTC(),
-		readOnly:      true,
-		archiveMode:   true,
-		archiveDay:    day,
-		archivePath:   dbPath,
-		tempCleanup:   tempCleanup,
-		projectByID:   make(map[string]config.ProjectConfig),
-		projectBySlug: make(map[string]config.ProjectConfig),
-		readDBs:       map[string]*readPartitionHandle{day: handle},
-		subscribers:   make(map[int64]chan model.LogRecord),
-		projectUsage:  newProjectUsageTracker(),
+		startedAt:        time.Now().UTC(),
+		readOnly:         true,
+		archiveMode:      true,
+		archiveDay:       day,
+		archivePath:      dbPath,
+		tempCleanup:      tempCleanup,
+		projectByID:      make(map[string]config.ProjectConfig),
+		projectBySlug:    make(map[string]config.ProjectConfig),
+		readDBs:          map[string]*readPartitionHandle{day: handle},
+		readOpenInflight: make(map[string]*readPartitionOpenCall),
+		readPartGen:      make(map[string]uint64),
+		maxOpenReadParts: defaultMaxOpenReadParts,
+		subscribers:      make(map[int64]chan model.LogRecord),
+		projectUsage:     newProjectUsageTracker(),
 	}
 	return store, nil
 }
@@ -672,8 +688,29 @@ func (s *Store) closeWritePartition(day string) error {
 	return db.Close()
 }
 
+func effectiveMaxOpenReadPartsForRetention(retentionDays int) int {
+	limit := defaultMaxOpenReadParts
+	if needed := retentionDays + 2; needed > limit {
+		limit = needed
+	}
+	if limit > maxAutoOpenReadParts {
+		limit = maxAutoOpenReadParts
+	}
+	return limit
+}
+
+func (s *Store) effectiveMaxOpenReadParts() int {
+	if s.maxOpenReadParts > 0 {
+		return s.maxOpenReadParts
+	}
+	return defaultMaxOpenReadParts
+}
+
 func (s *Store) closeReadPartition(day string) error {
 	s.partReadMu.Lock()
+	if s.readPartGen != nil {
+		s.readPartGen[day]++
+	}
 	handle, ok := s.readDBs[day]
 	if ok {
 		delete(s.readDBs, day)
@@ -726,13 +763,107 @@ func (s *Store) getOrOpenReadPartition(day string) (*readPartitionHandle, error)
 		s.partReadMu.Unlock()
 		return handle, nil
 	}
-	s.partReadMu.Unlock()
-
 	if s.archiveMode {
+		s.partReadMu.Unlock()
 		return nil, fmt.Errorf("archive partition %q not found", day)
 	}
+	if s.closed.Load() {
+		s.partReadMu.Unlock()
+		return nil, ErrReadOnly
+	}
+	if call, ok := s.readOpenInflight[day]; ok {
+		s.partReadMu.Unlock()
+		<-call.done
+		return call.handle, call.err
+	}
+	if s.readOpenInflight == nil {
+		s.readOpenInflight = make(map[string]*readPartitionOpenCall)
+	}
+	if s.readPartGen == nil {
+		s.readPartGen = make(map[string]uint64)
+	}
+	call := &readPartitionOpenCall{done: make(chan struct{})}
+	startGen := s.readPartGen[day]
+	s.readOpenInflight[day] = call
+	s.partReadMu.Unlock()
 
+	var (
+		handle *readPartitionHandle
+		err    error
+	)
+	defer func() {
+		s.partReadMu.Lock()
+		delete(s.readOpenInflight, day)
+		call.handle = handle
+		call.err = err
+		close(call.done)
+		s.partReadMu.Unlock()
+	}()
+
+	handle, err = s.openAndCacheReadPartition(day, startGen)
+	return handle, err
+}
+
+func (s *Store) openAndCacheReadPartition(day string, startGen uint64) (*readPartitionHandle, error) {
 	path := s.partitionPath(day)
+
+	for attempt := range 3 {
+		if attempt > 0 {
+			s.partReadMu.Lock()
+			if existing, ok := s.readDBs[day]; ok {
+				existing.lastUsed = s.lruCounter.Add(1)
+				s.partReadMu.Unlock()
+				return existing, nil
+			}
+			if s.closed.Load() {
+				s.partReadMu.Unlock()
+				return nil, ErrReadOnly
+			}
+			startGen = s.readPartGen[day]
+			s.partReadMu.Unlock()
+		}
+
+		handle, err := openAndProbeReadPartition(day, path)
+		if err != nil {
+			return nil, err
+		}
+
+		s.partReadMu.Lock()
+		if s.closed.Load() {
+			s.partReadMu.Unlock()
+			_ = handle.close()
+			return nil, ErrReadOnly
+		}
+		if s.readPartGen[day] != startGen {
+			// closeReadPartition invalidated this day (migration, seal, or prune)
+			// while we were opening and probing outside partReadMu. Discard the
+			// potentially stale handle and re-probe.
+			s.partReadMu.Unlock()
+			_ = handle.close()
+			continue
+		}
+		if existing, ok := s.readDBs[day]; ok {
+			existing.lastUsed = s.lruCounter.Add(1)
+			s.partReadMu.Unlock()
+			_ = handle.close()
+			return existing, nil
+		}
+
+		handle.lastUsed = s.lruCounter.Add(1)
+		s.readDBs[day] = handle
+		evicted := s.evictReadPartitionsLocked(day)
+		s.partReadMu.Unlock()
+
+		for _, old := range evicted {
+			_ = old.close()
+		}
+		return handle, nil
+	}
+
+	return nil, errPartitionNotReady
+}
+
+func openAndProbeReadPartition(day, path string) (*readPartitionHandle, error) {
 	if _, err := os.Stat(path); err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			// The partition was pruned between listing the days and opening
@@ -760,39 +891,29 @@ func (s *Store) getOrOpenReadPartition(day string) (*readPartitionHandle, error)
 		return nil, errPartitionNotReady
 	}
 
-	s.partReadMu.Lock()
-	if existing, ok := s.readDBs[day]; ok {
-		existing.lastUsed = s.lruCounter.Add(1)
-		s.partReadMu.Unlock()
-		_ = db.Close()
-		return existing, nil
-	}
-
-	// Probe while holding partReadMu so capability detection and cache insertion
-	// are serialized against closeReadPartition invalidation during migration.
 	hasSymbolicationCols, err := partitionHasSymbolicationColumns(db)
 	if err != nil {
-		s.partReadMu.Unlock()
 		_ = db.Close()
 		return nil, fmt.Errorf("inspect partition %q events schema: %w", day, err)
 	}
 
-	handle := &readPartitionHandle{
+	return &readPartitionHandle{
 		day:                       day,
 		path:                      path,
 		db:                        db,
 		hasSymbolicationCols:      hasSymbolicationCols,
 		hasTransactionSummaryCols: partitionHasTransactionSummaryColumns(db),
-		lastUsed:                  s.lruCounter.Add(1),
-	}
-	s.readDBs[day] = handle
+	}, nil
+}
 
+func (s *Store) evictReadPartitionsLocked(keepDay string) []*readPartitionHandle {
+	maxOpen := s.effectiveMaxOpenReadParts()
 	var evicted []*readPartitionHandle
-	for len(s.readDBs) > defaultMaxOpenReadParts {
+	for len(s.readDBs) > maxOpen {
 		var oldestDay string
 		var oldestHandle *readPartitionHandle
 		for candidateDay, candidate := range s.readDBs {
-			if candidateDay == day {
+			if candidateDay == keepDay {
 				continue
 			}
 			if oldestHandle == nil || candidate.lastUsed < oldestHandle.lastUsed {
@@ -806,12 +927,7 @@ func (s *Store) getOrOpenReadPartition(day string) (*readPartitionHandle, error)
 		delete(s.readDBs, oldestDay)
 		evicted = append(evicted, oldestHandle)
 	}
-	s.partReadMu.Unlock()
-
-	for _, old := range evicted {
-		_ = old.close()
-	}
-	return handle, nil
+	return evicted
 }
 
 // listPartitionDays returns available partition days sorted newest-first (descending).

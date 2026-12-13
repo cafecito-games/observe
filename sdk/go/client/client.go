@@ -576,9 +576,36 @@ func (c *Client) QueryTransactions(ctx context.Context, query TransactionQuery) 
 // It returns an *APIError matching ErrNotFound (HTTP 404) when no retained partition holds
 // any transaction, log, or event for traceID.
 func (c *Client) GetTrace(ctx context.Context, traceID string) (*TraceBundle, error) {
+	return c.GetTraceWithOptions(ctx, traceID, GetTraceOptions{})
+}
+
+// GetTraceWithOptions retrieves correlated transactions, logs, and events from
+// GET /v1/traces/{trace_id} with optional time-window scoping and log limits.
+func (c *Client) GetTraceWithOptions(ctx context.Context, traceID string, opts GetTraceOptions) (*TraceBundle, error) {
+	if !opts.From.IsZero() && !opts.To.IsZero() && opts.To.Before(opts.From) {
+		return nil, fmt.Errorf(
+			"observe client: invalid query window: from (%s) must not be after to (%s)",
+			opts.From.UTC().Format(time.RFC3339Nano),
+			opts.To.UTC().Format(time.RFC3339Nano),
+		)
+	}
+	params := url.Values{}
+	if !opts.From.IsZero() {
+		params.Set("from", opts.From.UTC().Format(time.RFC3339Nano))
+	}
+	if !opts.To.IsZero() {
+		params.Set("to", opts.To.UTC().Format(time.RFC3339Nano))
+	}
+	if opts.LogLimit != nil {
+		if *opts.LogLimit < 0 {
+			return nil, fmt.Errorf("observe client: log_limit must be non-negative (got %d)", *opts.LogLimit)
+		}
+		params.Set("log_limit", strconv.Itoa(*opts.LogLimit))
+	}
+
 	path := "/v1/traces/" + url.PathEscape(traceID)
 	var bundle TraceBundle
-	if err := c.getJSON(ctx, path, nil, &bundle); err != nil {
+	if err := c.getJSON(ctx, path, params, &bundle); err != nil {
 		return nil, err
 	}
 	return &bundle, nil

@@ -194,6 +194,8 @@ func scanEventRecord(rows *sql.Rows) (model.EventRecord, error) {
 	return ev, nil
 }
 
+const maxAttachmentBatchEventIDs = 500
+
 func loadEventAttachments(ctx context.Context, db *sql.DB, eventID string) ([]model.AttachmentMeta, error) {
 	rows, err := db.QueryContext(ctx, partitiondb.EventAttachments, eventID)
 	if err != nil {
@@ -217,4 +219,34 @@ func loadEventAttachments(ctx context.Context, db *sql.DB, eventID string) ([]mo
 		attachments = append(attachments, att)
 	}
 	return attachments, rows.Err()
+}
+
+func loadEventAttachmentsBatch(ctx context.Context, db *sql.DB, eventIDs []string) (map[string][]model.AttachmentMeta, error) {
+	if len(eventIDs) == 0 {
+		return nil, nil
+	}
+	queries := partitiondb.New(db)
+	attachmentsByEventID := make(map[string][]model.AttachmentMeta, len(eventIDs))
+	for start := 0; start < len(eventIDs); start += maxAttachmentBatchEventIDs {
+		end := min(start+maxAttachmentBatchEventIDs, len(eventIDs))
+		rows, err := queries.EventAttachmentsByEventIDs(ctx, eventIDs[start:end])
+		if err != nil {
+			return nil, err
+		}
+		for _, row := range rows {
+			attachmentsByEventID[row.EventID] = append(attachmentsByEventID[row.EventID], model.AttachmentMeta{
+				ID:             row.ID,
+				EventID:        row.EventID,
+				ProjectID:      row.ProjectID,
+				Timestamp:      time.Unix(0, row.TsNs).UTC(),
+				Filename:       row.Filename,
+				ContentType:    row.ContentType,
+				AttachmentType: row.AttachmentType,
+				SizeBytes:      row.SizeBytes,
+				SHA256:         row.Sha256,
+				RelPath:        row.RelPath,
+			})
+		}
+	}
+	return attachmentsByEventID, nil
 }

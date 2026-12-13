@@ -16,13 +16,20 @@ ORDER BY ts_ns ASC;
 SELECT id, ts_ns, project_id, level, severity, service, server_id, environment, release, trace_id, span_id, body, attrs_json
 FROM logs
 WHERE trace_id = ? AND trace_id != ''
-ORDER BY ts_ns ASC;
+ORDER BY ts_ns ASC, id ASC
+LIMIT ?;
 
 -- name: EventAttachments :many
 SELECT id, event_id, project_id, ts_ns, filename, content_type, attachment_type, size_bytes, sha256, rel_path
 FROM attachments
 WHERE event_id = ?
 ORDER BY id ASC;
+
+-- name: EventAttachmentsByEventIDs :many
+SELECT id, event_id, project_id, ts_ns, filename, content_type, attachment_type, size_bytes, sha256, rel_path
+FROM attachments
+WHERE event_id IN (sqlc.slice('event_ids'))
+ORDER BY event_id ASC, id ASC;
 
 -- name: TraceLegacyEvents :many
 SELECT event_id, group_id, ts_ns, project_id, level, service, server_id, environment, release,

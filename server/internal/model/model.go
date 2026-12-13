@@ -404,12 +404,22 @@ type TransactionQuery struct {
 	Limit         int       `json:"limit,omitempty"`
 }
 
+// TraceQuery configures a single-trace correlation lookup (GET /v1/traces/{trace_id}).
+type TraceQuery struct {
+	TraceID     string    `json:"trace_id"`
+	From        time.Time `json:"from,omitzero"`
+	To          time.Time `json:"to,omitzero"`
+	LogLimit    int       `json:"log_limit,omitempty"`
+	LogLimitSet bool      `json:"-"`
+}
+
 // TraceBundle correlates transactions, logs, and events for a single trace_id.
 type TraceBundle struct {
-	TraceID      string              `json:"trace_id"`
-	Transactions []TransactionRecord `json:"transactions"`
-	Logs         []LogRecord         `json:"logs"`
-	Events       []EventRecord       `json:"events"`
+	TraceID       string              `json:"trace_id"`
+	Transactions  []TransactionRecord `json:"transactions"`
+	Logs          []LogRecord         `json:"logs"`
+	Events        []EventRecord       `json:"events"`
+	LogsTruncated bool                `json:"logs_truncated,omitempty"`
 }
 
 // SessionUpdate represents one incoming release-health session event.
