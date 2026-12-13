@@ -1,0 +1,2024 @@
+{
+  "version": 1,
+  "limits": {
+    "max_source_bytes": 32768,
+    "max_lines": 500,
+    "max_nodes": 128,
+    "max_edges": 256,
+    "max_nesting_depth": 8,
+    "max_label_bytes": 512,
+    "max_identifier_bytes": 128
+  },
+  "accepted": [
+    {
+      "name": "flowchart_checkout_example",
+      "input": "flowchart LR\n  api[Checkout API] orders@--\u003e db[(Orders)]\n",
+      "syntax": "flowchart",
+      "header_keyword": "flowchart",
+      "direction": "LR",
+      "node_count": 2,
+      "edge_count": 1,
+      "bindable_targets": [
+        {
+          "id": "api",
+          "kind": "node"
+        },
+        {
+          "id": "orders",
+          "kind": "edge"
+        },
+        {
+          "id": "db",
+          "kind": "node"
+        }
+      ],
+      "ambiguous_targets": []
+    },
+    {
+      "name": "flowchart_checkout_renamed_labels",
+      "input": "flowchart LR\n  api[Checkout Gateway v2] orders@--\u003e db[(Primary Orders)]\n",
+      "syntax": "flowchart",
+      "header_keyword": "flowchart",
+      "direction": "LR",
+      "node_count": 2,
+      "edge_count": 1,
+      "bindable_targets": [
+        {
+          "id": "api",
+          "kind": "node"
+        },
+        {
+          "id": "orders",
+          "kind": "edge"
+        },
+        {
+          "id": "db",
+          "kind": "node"
+        }
+      ],
+      "ambiguous_targets": []
+    },
+    {
+      "name": "flowchart_reordered_edges",
+      "input": "flowchart LR\n  db[(Orders)] --\u003e cache((Redis))\n  api[Checkout API] orders@--\u003e db\n",
+      "syntax": "flowchart",
+      "header_keyword": "flowchart",
+      "direction": "LR",
+      "node_count": 3,
+      "edge_count": 2,
+      "bindable_targets": [
+        {
+          "id": "db",
+          "kind": "node"
+        },
+        {
+          "id": "cache",
+          "kind": "node"
+        },
+        {
+          "id": "api",
+          "kind": "node"
+        },
+        {
+          "id": "orders",
+          "kind": "edge"
+        }
+      ],
+      "ambiguous_targets": []
+    },
+    {
+      "name": "flowchart_graph_td_normalized_tb",
+      "input": "graph TD\n  A[Start] --\u003e B[End]\n",
+      "syntax": "flowchart",
+      "header_keyword": "graph",
+      "direction": "TB",
+      "node_count": 2,
+      "edge_count": 1,
+      "bindable_targets": [
+        {
+          "id": "A",
+          "kind": "node"
+        },
+        {
+          "id": "B",
+          "kind": "node"
+        }
+      ],
+      "ambiguous_targets": []
+    },
+    {
+      "name": "flowchart_default_direction_omitted",
+      "input": "flowchart\n  A --\u003e B\n",
+      "syntax": "flowchart",
+      "header_keyword": "flowchart",
+      "direction": "TB",
+      "node_count": 2,
+      "edge_count": 1,
+      "bindable_targets": [
+        {
+          "id": "A",
+          "kind": "node"
+        },
+        {
+          "id": "B",
+          "kind": "node"
+        }
+      ],
+      "ambiguous_targets": []
+    },
+    {
+      "name": "flowchart_direction_bt",
+      "input": "flowchart BT\n  A --\u003e B\n",
+      "syntax": "flowchart",
+      "header_keyword": "flowchart",
+      "direction": "BT",
+      "node_count": 2,
+      "edge_count": 1,
+      "bindable_targets": [
+        {
+          "id": "A",
+          "kind": "node"
+        },
+        {
+          "id": "B",
+          "kind": "node"
+        }
+      ],
+      "ambiguous_targets": []
+    },
+    {
+      "name": "flowchart_direction_rl",
+      "input": "flowchart RL\n  A --\u003e B\n",
+      "syntax": "flowchart",
+      "header_keyword": "flowchart",
+      "direction": "RL",
+      "node_count": 2,
+      "edge_count": 1,
+      "bindable_targets": [
+        {
+          "id": "A",
+          "kind": "node"
+        },
+        {
+          "id": "B",
+          "kind": "node"
+        }
+      ],
+      "ambiguous_targets": []
+    },
+    {
+      "name": "flowchart_all_bracket_shapes",
+      "input": "flowchart TB\n  n1[square]\n  n2(round)\n  n3([stadium])\n  n4[[subroutine]]\n  n5[(cylinder)]\n  n6((circle))\n  n7(((doublecircle)))\n  n8\u003eodd]\n  n9{diamond}\n  n10{{hexagon}}\n  n11[/lean right/]\n  n12[\\lean left\\]\n  n13[/trapezoid\\]\n  n14[\\inv trapezoid/]\n  n15(-ellipse-)\n",
+      "syntax": "flowchart",
+      "header_keyword": "flowchart",
+      "direction": "TB",
+      "node_count": 15,
+      "edge_count": 0,
+      "bindable_targets": [
+        {
+          "id": "n1",
+          "kind": "node"
+        },
+        {
+          "id": "n2",
+          "kind": "node"
+        },
+        {
+          "id": "n3",
+          "kind": "node"
+        },
+        {
+          "id": "n4",
+          "kind": "node"
+        },
+        {
+          "id": "n5",
+          "kind": "node"
+        },
+        {
+          "id": "n6",
+          "kind": "node"
+        },
+        {
+          "id": "n7",
+          "kind": "node"
+        },
+        {
+          "id": "n8",
+          "kind": "node"
+        },
+        {
+          "id": "n9",
+          "kind": "node"
+        },
+        {
+          "id": "n10",
+          "kind": "node"
+        },
+        {
+          "id": "n11",
+          "kind": "node"
+        },
+        {
+          "id": "n12",
+          "kind": "node"
+        },
+        {
+          "id": "n13",
+          "kind": "node"
+        },
+        {
+          "id": "n14",
+          "kind": "node"
+        },
+        {
+          "id": "n15",
+          "kind": "node"
+        }
+      ],
+      "ambiguous_targets": []
+    },
+    {
+      "name": "flowchart_shape_metadata_aliases",
+      "input": "flowchart LR\n  a@{ shape: db, label: \"Orders\" }\n  b@{ shape: process, label: \"Worker\" }\n  c@{ shape: decision }\n  d@{ shape: stadium }\n  e@{ shape: hex }\n  f@{ shape: folder }\n  a --\u003e b --\u003e c --\u003e d --\u003e e --\u003e f\n",
+      "syntax": "flowchart",
+      "header_keyword": "flowchart",
+      "direction": "LR",
+      "node_count": 6,
+      "edge_count": 5,
+      "bindable_targets": [
+        {
+          "id": "a",
+          "kind": "node"
+        },
+        {
+          "id": "b",
+          "kind": "node"
+        },
+        {
+          "id": "c",
+          "kind": "node"
+        },
+        {
+          "id": "d",
+          "kind": "node"
+        },
+        {
+          "id": "e",
+          "kind": "node"
+        },
+        {
+          "id": "f",
+          "kind": "node"
+        }
+      ],
+      "ambiguous_targets": []
+    },
+    {
+      "name": "flowchart_all_edge_operators",
+      "input": "flowchart LR\n  a --\u003e b\n  b --- c\n  c -.-\u003e d\n  d -.- e\n  e ==\u003e f\n  f === g\n  g ~~~ h\n  h --o i\n  i --x j\n  j \u003c--\u003e k\n  k o--o l\n  l x--x m\n  m ---\u003e n\n",
+      "syntax": "flowchart",
+      "header_keyword": "flowchart",
+      "direction": "LR",
+      "node_count": 14,
+      "edge_count": 13,
+      "bindable_targets": [
+        {
+          "id": "a",
+          "kind": "node"
+        },
+        {
+          "id": "b",
+          "kind": "node"
+        },
+        {
+          "id": "c",
+          "kind": "node"
+        },
+        {
+          "id": "d",
+          "kind": "node"
+        },
+        {
+          "id": "e",
+          "kind": "node"
+        },
+        {
+          "id": "f",
+          "kind": "node"
+        },
+        {
+          "id": "g",
+          "kind": "node"
+        },
+        {
+          "id": "h",
+          "kind": "node"
+        },
+        {
+          "id": "i",
+          "kind": "node"
+        },
+        {
+          "id": "j",
+          "kind": "node"
+        },
+        {
+          "id": "k",
+          "kind": "node"
+        },
+        {
+          "id": "l",
+          "kind": "node"
+        },
+        {
+          "id": "m",
+          "kind": "node"
+        },
+        {
+          "id": "n",
+          "kind": "node"
+        }
+      ],
+      "ambiguous_targets": []
+    },
+    {
+      "name": "flowchart_inline_and_pipe_labels",
+      "input": "flowchart LR\n  a -- yes --\u003e b\n  b -. async .-\u003e c\n  c == fast ==\u003e d\n  d --\u003e|pipe| e\n  e --\u003e|\"quoted\"| f\n  f --\u003e|\"`bold`\"| g\n",
+      "syntax": "flowchart",
+      "header_keyword": "flowchart",
+      "direction": "LR",
+      "node_count": 7,
+      "edge_count": 6,
+      "bindable_targets": [
+        {
+          "id": "a",
+          "kind": "node"
+        },
+        {
+          "id": "b",
+          "kind": "node"
+        },
+        {
+          "id": "c",
+          "kind": "node"
+        },
+        {
+          "id": "d",
+          "kind": "node"
+        },
+        {
+          "id": "e",
+          "kind": "node"
+        },
+        {
+          "id": "f",
+          "kind": "node"
+        },
+        {
+          "id": "g",
+          "kind": "node"
+        }
+      ],
+      "ambiguous_targets": []
+    },
+    {
+      "name": "flowchart_chaining_and_fanout",
+      "input": "flowchart LR\n  a \u0026 b --\u003e c \u0026 d --\u003e e\n",
+      "syntax": "flowchart",
+      "header_keyword": "flowchart",
+      "direction": "LR",
+      "node_count": 5,
+      "edge_count": 6,
+      "bindable_targets": [
+        {
+          "id": "a",
+          "kind": "node"
+        },
+        {
+          "id": "b",
+          "kind": "node"
+        },
+        {
+          "id": "c",
+          "kind": "node"
+        },
+        {
+          "id": "d",
+          "kind": "node"
+        },
+        {
+          "id": "e",
+          "kind": "node"
+        }
+      ],
+      "ambiguous_targets": []
+    },
+    {
+      "name": "flowchart_nested_subgraphs_and_direction",
+      "input": "flowchart TB\n  subgraph outer [Outer]\n    direction LR\n    subgraph inner [Inner]\n      a --\u003e b\n    end\n    b --\u003e c\n  end\n",
+      "syntax": "flowchart",
+      "header_keyword": "flowchart",
+      "direction": "TB",
+      "node_count": 3,
+      "edge_count": 2,
+      "bindable_targets": [
+        {
+          "id": "a",
+          "kind": "node"
+        },
+        {
+          "id": "b",
+          "kind": "node"
+        },
+        {
+          "id": "c",
+          "kind": "node"
+        }
+      ],
+      "ambiguous_targets": []
+    },
+    {
+      "name": "flowchart_styles_classes_and_semicolons",
+      "input": "flowchart LR; a[API]:::hot --\u003e b[DB]; classDef hot fill:#f96,stroke:#333; class b hot; style a fill:#bbf; linkStyle 0 stroke:#0f0\n",
+      "syntax": "flowchart",
+      "header_keyword": "flowchart",
+      "direction": "LR",
+      "node_count": 2,
+      "edge_count": 1,
+      "bindable_targets": [
+        {
+          "id": "a",
+          "kind": "node"
+        },
+        {
+          "id": "b",
+          "kind": "node"
+        }
+      ],
+      "ambiguous_targets": []
+    },
+    {
+      "name": "flowchart_markdown_and_br_labels",
+      "input": "flowchart LR\n  a[\"`Line 1\u003cbr/\u003eLine 2`\"] --\u003e b[\"A\u003cbr\u003eB\u003cbr /\u003eC\"]\n",
+      "syntax": "flowchart",
+      "header_keyword": "flowchart",
+      "direction": "LR",
+      "node_count": 2,
+      "edge_count": 1,
+      "bindable_targets": [
+        {
+          "id": "a",
+          "kind": "node"
+        },
+        {
+          "id": "b",
+          "kind": "node"
+        }
+      ],
+      "ambiguous_targets": []
+    },
+    {
+      "name": "flowchart_crlf_and_bom",
+      "input": "﻿%% leading comment\r\nflowchart LR\r\n  api[API] --\u003e db[(DB)]\r\n",
+      "syntax": "flowchart",
+      "header_keyword": "flowchart",
+      "direction": "LR",
+      "node_count": 2,
+      "edge_count": 1,
+      "bindable_targets": [
+        {
+          "id": "api",
+          "kind": "node"
+        },
+        {
+          "id": "db",
+          "kind": "node"
+        }
+      ],
+      "ambiguous_targets": []
+    },
+    {
+      "name": "flowchart_acc_title_and_multiline_descr",
+      "input": "flowchart LR\n  accTitle: Checkout Flow\n  accDescr {\n    Request path from API to DB\n  }\n  api --\u003e db\n",
+      "syntax": "flowchart",
+      "header_keyword": "flowchart",
+      "direction": "LR",
+      "node_count": 2,
+      "edge_count": 1,
+      "bindable_targets": [
+        {
+          "id": "api",
+          "kind": "node"
+        },
+        {
+          "id": "db",
+          "kind": "node"
+        }
+      ],
+      "ambiguous_targets": []
+    },
+    {
+      "name": "flowchart_explicit_edge_ids_dotted_and_thick",
+      "input": "flowchart LR\n  a e_dot@-.-\u003e b e_thick@==\u003e c\n",
+      "syntax": "flowchart",
+      "header_keyword": "flowchart",
+      "direction": "LR",
+      "node_count": 3,
+      "edge_count": 2,
+      "bindable_targets": [
+        {
+          "id": "a",
+          "kind": "node"
+        },
+        {
+          "id": "e_dot",
+          "kind": "edge"
+        },
+        {
+          "id": "b",
+          "kind": "node"
+        },
+        {
+          "id": "e_thick",
+          "kind": "edge"
+        },
+        {
+          "id": "c",
+          "kind": "node"
+        }
+      ],
+      "ambiguous_targets": []
+    },
+    {
+      "name": "architecture_epic_example",
+      "input": "architecture-beta\n    group prod(cloud)[Production]\n    service api(server)[API] in prod\n    service db(database)[Orders] in prod\n    api:R -- L:db\n",
+      "syntax": "architecture",
+      "header_keyword": "architecture-beta",
+      "direction": "",
+      "node_count": 3,
+      "edge_count": 1,
+      "bindable_targets": [
+        {
+          "id": "prod",
+          "kind": "group"
+        },
+        {
+          "id": "api",
+          "kind": "service"
+        },
+        {
+          "id": "db",
+          "kind": "service"
+        },
+        {
+          "id": "api:R--L:db",
+          "kind": "connection"
+        }
+      ],
+      "ambiguous_targets": []
+    },
+    {
+      "name": "architecture_renamed_label_stability",
+      "input": "architecture-beta\n    group prod(cloud)[Production Cluster]\n    service api(server)[Checkout API] in prod\n    service db(database)[Primary Orders] in prod\n    api:R -- L:db\n",
+      "syntax": "architecture",
+      "header_keyword": "architecture-beta",
+      "direction": "",
+      "node_count": 3,
+      "edge_count": 1,
+      "bindable_targets": [
+        {
+          "id": "prod",
+          "kind": "group"
+        },
+        {
+          "id": "api",
+          "kind": "service"
+        },
+        {
+          "id": "db",
+          "kind": "service"
+        },
+        {
+          "id": "api:R--L:db",
+          "kind": "connection"
+        }
+      ],
+      "ambiguous_targets": []
+    },
+    {
+      "name": "architecture_header_without_beta",
+      "input": "architecture\n    service api(server)[API]\n    service db(database)[DB]\n    api:R --\u003e L:db\n",
+      "syntax": "architecture",
+      "header_keyword": "architecture",
+      "direction": "",
+      "node_count": 2,
+      "edge_count": 1,
+      "bindable_targets": [
+        {
+          "id": "api",
+          "kind": "service"
+        },
+        {
+          "id": "db",
+          "kind": "service"
+        },
+        {
+          "id": "api:R--L:db",
+          "kind": "connection"
+        }
+      ],
+      "ambiguous_targets": []
+    },
+    {
+      "name": "architecture_builtin_and_pack_icons",
+      "input": "architecture-beta\n    group g1(cloud)[Cloud]\n    service s1(database)[DB] in g1\n    service s2(server)[Srv] in g1\n    service s3(disk)[Disk] in g1\n    service s4(internet)[Net] in g1\n    service s5(unknown)[Unk] in g1\n    service s6(blank)[Blank] in g1\n    service s7(logos:aws-lambda)[Fn] in g1\n    service s8 \"GW\"[Gateway] in g1\n",
+      "syntax": "architecture",
+      "header_keyword": "architecture-beta",
+      "direction": "",
+      "node_count": 9,
+      "edge_count": 0,
+      "bindable_targets": [
+        {
+          "id": "g1",
+          "kind": "group"
+        },
+        {
+          "id": "s1",
+          "kind": "service"
+        },
+        {
+          "id": "s2",
+          "kind": "service"
+        },
+        {
+          "id": "s3",
+          "kind": "service"
+        },
+        {
+          "id": "s4",
+          "kind": "service"
+        },
+        {
+          "id": "s5",
+          "kind": "service"
+        },
+        {
+          "id": "s6",
+          "kind": "service"
+        },
+        {
+          "id": "s7",
+          "kind": "service"
+        },
+        {
+          "id": "s8",
+          "kind": "service"
+        }
+      ],
+      "ambiguous_targets": []
+    },
+    {
+      "name": "architecture_nested_groups_and_group_edges",
+      "input": "architecture-beta\n    group vpc(cloud)[VPC]\n    group app(server)[App] in vpc\n    service api(server)[API] in app\n    service db(database)[DB] in vpc\n    api{group}:R \u003c--[SQL]--\u003e L:db\n",
+      "syntax": "architecture",
+      "header_keyword": "architecture-beta",
+      "direction": "",
+      "node_count": 4,
+      "edge_count": 1,
+      "bindable_targets": [
+        {
+          "id": "vpc",
+          "kind": "group"
+        },
+        {
+          "id": "app",
+          "kind": "group"
+        },
+        {
+          "id": "api",
+          "kind": "service"
+        },
+        {
+          "id": "db",
+          "kind": "service"
+        },
+        {
+          "id": "api:R--L:db",
+          "kind": "connection"
+        }
+      ],
+      "ambiguous_targets": []
+    },
+    {
+      "name": "architecture_junction_and_alignments",
+      "input": "architecture-beta\n    service a(server)[A]\n    service b(server)[B]\n    junction j1\n    align row a j1 b\n    a:R -- L:j1\n    j1:R -- L:b\n",
+      "syntax": "architecture",
+      "header_keyword": "architecture-beta",
+      "direction": "",
+      "node_count": 3,
+      "edge_count": 2,
+      "bindable_targets": [
+        {
+          "id": "a",
+          "kind": "service"
+        },
+        {
+          "id": "b",
+          "kind": "service"
+        },
+        {
+          "id": "a:R--L:j1",
+          "kind": "connection"
+        },
+        {
+          "id": "j1:R--L:b",
+          "kind": "connection"
+        }
+      ],
+      "ambiguous_targets": []
+    },
+    {
+      "name": "architecture_ambiguous_parallel_connection",
+      "input": "architecture-beta\n    service api(server)[API]\n    service db(database)[DB]\n    api:R -- L:db\n    api:R --\u003e L:db\n",
+      "syntax": "architecture",
+      "header_keyword": "architecture-beta",
+      "direction": "",
+      "node_count": 2,
+      "edge_count": 2,
+      "bindable_targets": [
+        {
+          "id": "api",
+          "kind": "service"
+        },
+        {
+          "id": "db",
+          "kind": "service"
+        }
+      ],
+      "ambiguous_targets": [
+        {
+          "id": "api:R--L:db",
+          "kind": "connection",
+          "span_count": 2
+        }
+      ]
+    },
+    {
+      "name": "architecture_distinct_ports_not_ambiguous",
+      "input": "architecture-beta\n    service api(server)[API]\n    service db(database)[DB]\n    api:R -- L:db\n    api:B -- T:db\n",
+      "syntax": "architecture",
+      "header_keyword": "architecture-beta",
+      "direction": "",
+      "node_count": 2,
+      "edge_count": 2,
+      "bindable_targets": [
+        {
+          "id": "api",
+          "kind": "service"
+        },
+        {
+          "id": "db",
+          "kind": "service"
+        },
+        {
+          "id": "api:R--L:db",
+          "kind": "connection"
+        },
+        {
+          "id": "api:B--T:db",
+          "kind": "connection"
+        }
+      ],
+      "ambiguous_targets": []
+    },
+    {
+      "name": "architecture_markdown_labels_and_title_acc",
+      "input": "architecture-beta\n    title Deployment\n    accTitle: Prod Infra\n    accDescr: Core services\n    service api(server)[\"`**API**`\"]\n",
+      "syntax": "architecture",
+      "header_keyword": "architecture-beta",
+      "direction": "",
+      "node_count": 1,
+      "edge_count": 0,
+      "bindable_targets": [
+        {
+          "id": "api",
+          "kind": "service"
+        }
+      ],
+      "ambiguous_targets": []
+    },
+    {
+      "name": "architecture_single_dash_labeled_edge",
+      "input": "architecture-beta\n    service api(server)[API]\n    service db(database)[DB]\n    api:R \u003c-[gRPC]-\u003e L:db\n",
+      "syntax": "architecture",
+      "header_keyword": "architecture-beta",
+      "direction": "",
+      "node_count": 2,
+      "edge_count": 1,
+      "bindable_targets": [
+        {
+          "id": "api",
+          "kind": "service"
+        },
+        {
+          "id": "db",
+          "kind": "service"
+        },
+        {
+          "id": "api:R--L:db",
+          "kind": "connection"
+        }
+      ],
+      "ambiguous_targets": []
+    },
+    {
+      "name": "sequence_epic_example",
+      "input": "sequenceDiagram\n    participant API as Checkout\n    participant DB as Orders\n    %% observe-id: lookup\n    API-\u003e\u003eDB: Fetch order\n    DB--\u003e\u003eAPI: Result\n",
+      "syntax": "sequence",
+      "header_keyword": "sequenceDiagram",
+      "direction": "",
+      "node_count": 2,
+      "edge_count": 2,
+      "bindable_targets": [
+        {
+          "id": "API",
+          "kind": "participant"
+        },
+        {
+          "id": "DB",
+          "kind": "participant"
+        },
+        {
+          "id": "lookup",
+          "kind": "message"
+        }
+      ],
+      "ambiguous_targets": []
+    },
+    {
+      "name": "sequence_observe_id_stability_with_duplicate_call",
+      "input": "sequenceDiagram\n    participant API as Checkout\n    participant DB as Orders\n    API-\u003e\u003eDB: Fetch order\n    %% observe-id: lookup\n    API-\u003e\u003eDB: Fetch order\n    DB--\u003e\u003eAPI: Result\n",
+      "syntax": "sequence",
+      "header_keyword": "sequenceDiagram",
+      "direction": "",
+      "node_count": 2,
+      "edge_count": 3,
+      "bindable_targets": [
+        {
+          "id": "API",
+          "kind": "participant"
+        },
+        {
+          "id": "DB",
+          "kind": "participant"
+        },
+        {
+          "id": "lookup",
+          "kind": "message"
+        }
+      ],
+      "ambiguous_targets": []
+    },
+    {
+      "name": "sequence_all_8_participant_kinds",
+      "input": "sequenceDiagram\n    participant P\n    actor A\n    boundary B\n    control C\n    entity E\n    database D\n    collections COL\n    queue Q\n    P-\u003e\u003eA: hi\n",
+      "syntax": "sequence",
+      "header_keyword": "sequenceDiagram",
+      "direction": "",
+      "node_count": 8,
+      "edge_count": 1,
+      "bindable_targets": [
+        {
+          "id": "P",
+          "kind": "participant"
+        },
+        {
+          "id": "A",
+          "kind": "participant"
+        },
+        {
+          "id": "B",
+          "kind": "participant"
+        },
+        {
+          "id": "C",
+          "kind": "participant"
+        },
+        {
+          "id": "E",
+          "kind": "participant"
+        },
+        {
+          "id": "D",
+          "kind": "participant"
+        },
+        {
+          "id": "COL",
+          "kind": "participant"
+        },
+        {
+          "id": "Q",
+          "kind": "participant"
+        }
+      ],
+      "ambiguous_targets": []
+    },
+    {
+      "name": "sequence_participant_metadata_and_create_destroy",
+      "input": "sequenceDiagram\n    participant API@{ \"type\": \"boundary\" } as Gateway\n    create participant W as Worker\n    API-\u003e\u003eW: Start\n    destroy W\n",
+      "syntax": "sequence",
+      "header_keyword": "sequenceDiagram",
+      "direction": "",
+      "node_count": 2,
+      "edge_count": 1,
+      "bindable_targets": [
+        {
+          "id": "API",
+          "kind": "participant"
+        },
+        {
+          "id": "W",
+          "kind": "participant"
+        }
+      ],
+      "ambiguous_targets": []
+    },
+    {
+      "name": "sequence_box_color_and_label",
+      "input": "sequenceDiagram\n    box rgba(200,220,255,0.2) Edge\n      participant API\n      participant Auth\n    end\n    API-\u003e\u003eAuth: Verify\n",
+      "syntax": "sequence",
+      "header_keyword": "sequenceDiagram",
+      "direction": "",
+      "node_count": 2,
+      "edge_count": 1,
+      "bindable_targets": [
+        {
+          "id": "API",
+          "kind": "participant"
+        },
+        {
+          "id": "Auth",
+          "kind": "participant"
+        }
+      ],
+      "ambiguous_targets": []
+    },
+    {
+      "name": "sequence_standard_and_bidirectional_arrows",
+      "input": "sequenceDiagram\n    A-\u003e\u003eB: 1\n    A--\u003e\u003eB: 2\n    A\u003c\u003c-\u003e\u003eB: 3\n    A\u003c\u003c--\u003e\u003eB: 4\n    A-\u003eB: 5\n    A--\u003eB: 6\n    A-xB: 7\n    A--xB: 8\n    A-)B: 9\n    A--)B: 10\n",
+      "syntax": "sequence",
+      "header_keyword": "sequenceDiagram",
+      "direction": "",
+      "node_count": 2,
+      "edge_count": 10,
+      "bindable_targets": [
+        {
+          "id": "A",
+          "kind": "participant"
+        },
+        {
+          "id": "B",
+          "kind": "participant"
+        }
+      ],
+      "ambiguous_targets": []
+    },
+    {
+      "name": "sequence_half_stick_and_reverse_arrows",
+      "input": "sequenceDiagram\n    A-|\\B: 1\n    A-|/B: 2\n    A-\\\\B: 3\n    A-//B: 4\n    A--|\\B: 5\n    A--|/B: 6\n    A--\\\\B: 7\n    A--//B: 8\n    A/|-B: 9\n    A\\|-B: 10\n    A//-B: 11\n    A\\\\-B: 12\n    A/|--B: 13\n    A\\|--B: 14\n    A//--B: 15\n    A\\\\--B: 16\n",
+      "syntax": "sequence",
+      "header_keyword": "sequenceDiagram",
+      "direction": "",
+      "node_count": 2,
+      "edge_count": 16,
+      "bindable_targets": [
+        {
+          "id": "A",
+          "kind": "participant"
+        },
+        {
+          "id": "B",
+          "kind": "participant"
+        }
+      ],
+      "ambiguous_targets": []
+    },
+    {
+      "name": "sequence_activations_and_central_connections",
+      "input": "sequenceDiagram\n    A()-\u003e\u003e+B: call\n    activate B\n    deactivate B\n    B--\u003e\u003e-()A: return\n",
+      "syntax": "sequence",
+      "header_keyword": "sequenceDiagram",
+      "direction": "",
+      "node_count": 2,
+      "edge_count": 2,
+      "bindable_targets": [
+        {
+          "id": "A",
+          "kind": "participant"
+        },
+        {
+          "id": "B",
+          "kind": "participant"
+        }
+      ],
+      "ambiguous_targets": []
+    },
+    {
+      "name": "sequence_all_fragment_types_and_rect",
+      "input": "sequenceDiagram\n    loop retry\n      alt ok\n        A-\u003e\u003eB: send\n      else fail\n        opt fallback\n          par branch1\n            A-\u003e\u003eC: log\n          and branch2\n            A-\u003e\u003eD: metric\n          end\n        end\n      end\n    end\n    par_over overlap\n      A-\u003e\u003eB: p1\n    and other\n      B-\u003e\u003eA: p2\n    end\n    critical tx\n      A-\u003e\u003eB: commit\n    option abort\n      B--xA: rollback\n    end\n    break fatal\n      rect rgb(240,240,240)\n        A-\u003e\u003eB: stop\n      end\n    end\n",
+      "syntax": "sequence",
+      "header_keyword": "sequenceDiagram",
+      "direction": "",
+      "node_count": 4,
+      "edge_count": 8,
+      "bindable_targets": [
+        {
+          "id": "A",
+          "kind": "participant"
+        },
+        {
+          "id": "B",
+          "kind": "participant"
+        },
+        {
+          "id": "C",
+          "kind": "participant"
+        },
+        {
+          "id": "D",
+          "kind": "participant"
+        }
+      ],
+      "ambiguous_targets": []
+    },
+    {
+      "name": "sequence_notes_autonumber_semicolons_and_acc",
+      "input": "sequenceDiagram\n    title Seq\n    accTitle: Seq Title\n    accDescr: Seq Descr\n    autonumber 1 2\n    Note left of A: Left; Note right of B: Right; Note over A,B: Over\u003cbr/\u003etwo\n    A-\u003e\u003eB: Hello\n    autonumber off\n",
+      "syntax": "sequence",
+      "header_keyword": "sequenceDiagram",
+      "direction": "",
+      "node_count": 2,
+      "edge_count": 1,
+      "bindable_targets": [
+        {
+          "id": "A",
+          "kind": "participant"
+        },
+        {
+          "id": "B",
+          "kind": "participant"
+        }
+      ],
+      "ambiguous_targets": []
+    },
+    {
+      "name": "sequence_participant_named_link_sending_message",
+      "input": "sequenceDiagram\n    link-\u003e\u003eapi: ping\n",
+      "syntax": "sequence",
+      "header_keyword": "sequenceDiagram",
+      "direction": "",
+      "node_count": 2,
+      "edge_count": 1,
+      "bindable_targets": [
+        {
+          "id": "link",
+          "kind": "participant"
+        },
+        {
+          "id": "api",
+          "kind": "participant"
+        }
+      ],
+      "ambiguous_targets": []
+    },
+    {
+      "name": "state_epic_example",
+      "input": "stateDiagram-v2\n    [*] --\u003e Lobby\n    Lobby --\u003e Matchmaking: queue\n    Matchmaking --\u003e Playing: matched\n    Playing --\u003e Lobby: return\n    Lobby --\u003e [*]\n",
+      "syntax": "state",
+      "header_keyword": "stateDiagram-v2",
+      "direction": "TB",
+      "node_count": 5,
+      "edge_count": 5,
+      "bindable_targets": [
+        {
+          "id": "[*]-\u003eLobby",
+          "kind": "transition"
+        },
+        {
+          "id": "Lobby",
+          "kind": "state"
+        },
+        {
+          "id": "Lobby-\u003eMatchmaking:queue",
+          "kind": "transition"
+        },
+        {
+          "id": "Matchmaking",
+          "kind": "state"
+        },
+        {
+          "id": "Matchmaking-\u003ePlaying:matched",
+          "kind": "transition"
+        },
+        {
+          "id": "Playing",
+          "kind": "state"
+        },
+        {
+          "id": "Playing-\u003eLobby:return",
+          "kind": "transition"
+        },
+        {
+          "id": "Lobby-\u003e[*]",
+          "kind": "transition"
+        }
+      ],
+      "ambiguous_targets": []
+    },
+    {
+      "name": "state_v1_header_and_descriptions",
+      "input": "stateDiagram\n    state \"Waiting Room\" as Lobby\n    Lobby : Ready for players\n    [*] --\u003e Lobby\n",
+      "syntax": "state",
+      "header_keyword": "stateDiagram",
+      "direction": "TB",
+      "node_count": 2,
+      "edge_count": 1,
+      "bindable_targets": [
+        {
+          "id": "Lobby",
+          "kind": "state"
+        },
+        {
+          "id": "[*]-\u003eLobby",
+          "kind": "transition"
+        }
+      ],
+      "ambiguous_targets": []
+    },
+    {
+      "name": "state_composite_and_concurrency_regions",
+      "input": "stateDiagram-v2\n    state Active {\n      [*] --\u003e NumLockOff\n      NumLockOff --\u003e NumLockOn: toggle\n      --\n      [*] --\u003e CapsLockOff\n      CapsLockOff --\u003e CapsLockOn: toggle\n    }\n",
+      "syntax": "state",
+      "header_keyword": "stateDiagram-v2",
+      "direction": "TB",
+      "node_count": 7,
+      "edge_count": 4,
+      "bindable_targets": [
+        {
+          "id": "Active",
+          "kind": "state"
+        },
+        {
+          "id": "[*]-\u003eNumLockOff",
+          "kind": "transition"
+        },
+        {
+          "id": "NumLockOff",
+          "kind": "state"
+        },
+        {
+          "id": "NumLockOff-\u003eNumLockOn:toggle",
+          "kind": "transition"
+        },
+        {
+          "id": "NumLockOn",
+          "kind": "state"
+        },
+        {
+          "id": "[*]-\u003eCapsLockOff",
+          "kind": "transition"
+        },
+        {
+          "id": "CapsLockOff",
+          "kind": "state"
+        },
+        {
+          "id": "CapsLockOff-\u003eCapsLockOn:toggle",
+          "kind": "transition"
+        },
+        {
+          "id": "CapsLockOn",
+          "kind": "state"
+        }
+      ],
+      "ambiguous_targets": []
+    },
+    {
+      "name": "state_pseudo_states_excluded_from_bindable",
+      "input": "stateDiagram-v2\n    state f1 \u003c\u003cfork\u003e\u003e\n    state j1 [[join]]\n    state c1 \u003c\u003cchoice\u003e\u003e\n    [*] --\u003e f1\n    f1 --\u003e Work\n    Work --\u003e j1\n    j1 --\u003e c1\n    c1 --\u003e Done: ok\n",
+      "syntax": "state",
+      "header_keyword": "stateDiagram-v2",
+      "direction": "TB",
+      "node_count": 6,
+      "edge_count": 5,
+      "bindable_targets": [
+        {
+          "id": "[*]-\u003ef1",
+          "kind": "transition"
+        },
+        {
+          "id": "f1-\u003eWork",
+          "kind": "transition"
+        },
+        {
+          "id": "Work",
+          "kind": "state"
+        },
+        {
+          "id": "Work-\u003ej1",
+          "kind": "transition"
+        },
+        {
+          "id": "j1-\u003ec1",
+          "kind": "transition"
+        },
+        {
+          "id": "c1-\u003eDone:ok",
+          "kind": "transition"
+        },
+        {
+          "id": "Done",
+          "kind": "state"
+        }
+      ],
+      "ambiguous_targets": []
+    },
+    {
+      "name": "state_distinct_parallel_transitions_bindable",
+      "input": "stateDiagram-v2\n    Lobby --\u003e Matchmaking: queue\n    Lobby --\u003e Matchmaking: retry\n",
+      "syntax": "state",
+      "header_keyword": "stateDiagram-v2",
+      "direction": "TB",
+      "node_count": 2,
+      "edge_count": 2,
+      "bindable_targets": [
+        {
+          "id": "Lobby",
+          "kind": "state"
+        },
+        {
+          "id": "Lobby-\u003eMatchmaking:queue",
+          "kind": "transition"
+        },
+        {
+          "id": "Matchmaking",
+          "kind": "state"
+        },
+        {
+          "id": "Lobby-\u003eMatchmaking:retry",
+          "kind": "transition"
+        }
+      ],
+      "ambiguous_targets": []
+    },
+    {
+      "name": "state_ambiguous_duplicate_labeled_transition",
+      "input": "stateDiagram-v2\n    Lobby --\u003e Matchmaking: queue\n    Lobby --\u003e Matchmaking: queue\n",
+      "syntax": "state",
+      "header_keyword": "stateDiagram-v2",
+      "direction": "TB",
+      "node_count": 2,
+      "edge_count": 2,
+      "bindable_targets": [
+        {
+          "id": "Lobby",
+          "kind": "state"
+        },
+        {
+          "id": "Matchmaking",
+          "kind": "state"
+        }
+      ],
+      "ambiguous_targets": [
+        {
+          "id": "Lobby-\u003eMatchmaking:queue",
+          "kind": "transition",
+          "span_count": 2
+        }
+      ]
+    },
+    {
+      "name": "state_ambiguous_duplicate_unlabeled_transition",
+      "input": "stateDiagram-v2\n    Lobby --\u003e Matchmaking\n    Lobby --\u003e Matchmaking\n",
+      "syntax": "state",
+      "header_keyword": "stateDiagram-v2",
+      "direction": "TB",
+      "node_count": 2,
+      "edge_count": 2,
+      "bindable_targets": [
+        {
+          "id": "Lobby",
+          "kind": "state"
+        },
+        {
+          "id": "Matchmaking",
+          "kind": "state"
+        }
+      ],
+      "ambiguous_targets": [
+        {
+          "id": "Lobby-\u003eMatchmaking",
+          "kind": "transition",
+          "span_count": 2
+        }
+      ]
+    },
+    {
+      "name": "state_notes_multiline_and_floating",
+      "input": "stateDiagram-v2\n    [*] --\u003e Idle\n    note left of Idle : Short note\n    note right of Idle\n      Line one\n      Line two\n    end note\n    note \"Standalone\" as N1\n",
+      "syntax": "state",
+      "header_keyword": "stateDiagram-v2",
+      "direction": "TB",
+      "node_count": 2,
+      "edge_count": 1,
+      "bindable_targets": [
+        {
+          "id": "[*]-\u003eIdle",
+          "kind": "transition"
+        },
+        {
+          "id": "Idle",
+          "kind": "state"
+        }
+      ],
+      "ambiguous_targets": []
+    },
+    {
+      "name": "state_styles_classes_direction_hide_empty_and_acc",
+      "input": "stateDiagram-v2\n    direction LR\n    hide empty description\n    accTitle: Match Lifecycle\n    accDescr: Player state machine\n    classDef hot fill:#f96\n    Lobby:::hot --\u003e Playing: start\n    class Playing hot\n    style Lobby fill:#bbf\n",
+      "syntax": "state",
+      "header_keyword": "stateDiagram-v2",
+      "direction": "LR",
+      "node_count": 1,
+      "edge_count": 0,
+      "bindable_targets": [
+        {
+          "id": "Lobby",
+          "kind": "state"
+        }
+      ],
+      "ambiguous_targets": []
+    },
+    {
+      "name": "state_inline_composite_braces",
+      "input": "stateDiagram-v2\n    state Running { Idle --\u003e Busy }\n",
+      "syntax": "state",
+      "header_keyword": "stateDiagram-v2",
+      "direction": "TB",
+      "node_count": 3,
+      "edge_count": 1,
+      "bindable_targets": [
+        {
+          "id": "Running",
+          "kind": "state"
+        },
+        {
+          "id": "Idle",
+          "kind": "state"
+        },
+        {
+          "id": "Idle-\u003eBusy",
+          "kind": "transition"
+        },
+        {
+          "id": "Busy",
+          "kind": "state"
+        }
+      ],
+      "ambiguous_targets": []
+    }
+  ],
+  "rejected": [
+    {
+      "name": "reject_empty",
+      "input": "",
+      "kind": "empty",
+      "start_line": 0,
+      "start_column": 0,
+      "start_offset": -1,
+      "end_offset": -1
+    },
+    {
+      "name": "reject_comments_only",
+      "input": "  \n%% only comment\n  ",
+      "kind": "empty",
+      "start_line": 0,
+      "start_column": 0,
+      "start_offset": -1,
+      "end_offset": -1
+    },
+    {
+      "name": "reject_control_char_nul",
+      "input": "flowchart LR\n  A\u0000 --\u003e B\n",
+      "kind": "forbidden_control_char",
+      "start_line": 2,
+      "start_column": 4,
+      "start_offset": 16,
+      "end_offset": 17
+    },
+    {
+      "name": "reject_control_char_c1",
+      "input": "flowchart LR\n  A --\u003e B\n",
+      "kind": "forbidden_control_char",
+      "start_line": 2,
+      "start_column": 4,
+      "start_offset": 16,
+      "end_offset": 17
+    },
+    {
+      "name": "reject_init_directive",
+      "input": "%%{init: {'theme': 'dark'}}%%\nflowchart LR\n  A --\u003e B\n",
+      "kind": "forbidden_directive",
+      "start_line": 1,
+      "start_column": 1,
+      "start_offset": 0,
+      "end_offset": 29
+    },
+    {
+      "name": "reject_wrap_directive",
+      "input": "flowchart LR\n  %%{wrap}%%\n  A --\u003e B\n",
+      "kind": "forbidden_directive",
+      "start_line": 2,
+      "start_column": 3,
+      "start_offset": 15,
+      "end_offset": 25
+    },
+    {
+      "name": "reject_unclosed_directive",
+      "input": "%%{init: {'theme': 'dark'}\nflowchart LR\n  A --\u003e B\n",
+      "kind": "forbidden_directive",
+      "start_line": 1,
+      "start_column": 1,
+      "start_offset": 0,
+      "end_offset": 3
+    },
+    {
+      "name": "reject_leading_frontmatter",
+      "input": "---\ntitle: Evil\n---\nflowchart LR\n  A --\u003e B\n",
+      "kind": "forbidden_frontmatter",
+      "start_line": 1,
+      "start_column": 1,
+      "start_offset": 0,
+      "end_offset": 3
+    },
+    {
+      "name": "reject_in_body_frontmatter",
+      "input": "architecture-beta\n  ---\n  config: true\n  ---\n",
+      "kind": "forbidden_frontmatter",
+      "start_line": 2,
+      "start_column": 3,
+      "start_offset": 20,
+      "end_offset": 23
+    },
+    {
+      "name": "reject_html_script",
+      "input": "flowchart LR\n  A[\u003cscript\u003ealert(1)\u003c/script\u003e] --\u003e B\n",
+      "kind": "forbidden_html",
+      "start_line": 2,
+      "start_column": 5,
+      "start_offset": 17,
+      "end_offset": 25
+    },
+    {
+      "name": "reject_html_img_onerror",
+      "input": "flowchart LR\n  A[\u003cimg src=x onerror=alert(1)\u003e] --\u003e B\n",
+      "kind": "forbidden_html",
+      "start_line": 2,
+      "start_column": 5,
+      "start_offset": 17,
+      "end_offset": 45
+    },
+    {
+      "name": "reject_html_anchor",
+      "input": "flowchart LR\n  A[\u003ca href=\"#\"\u003ex\u003c/a\u003e] --\u003e B\n",
+      "kind": "forbidden_html",
+      "start_line": 2,
+      "start_column": 5,
+      "start_offset": 17,
+      "end_offset": 29
+    },
+    {
+      "name": "reject_html_event_handler",
+      "input": "flowchart LR\n  A[Click onclick=alert(1)] --\u003e B\n",
+      "kind": "forbidden_html",
+      "start_line": 2,
+      "start_column": 11,
+      "start_offset": 23,
+      "end_offset": 31
+    },
+    {
+      "name": "reject_html_javascript_uri",
+      "input": "flowchart LR\n  A[javascript:alert(1)] --\u003e B\n",
+      "kind": "forbidden_html",
+      "start_line": 2,
+      "start_column": 5,
+      "start_offset": 17,
+      "end_offset": 35
+    },
+    {
+      "name": "reject_html_vbscript_uri",
+      "input": "flowchart LR\n  A[vbscript:msgbox(1)] --\u003e B\n",
+      "kind": "forbidden_html",
+      "start_line": 2,
+      "start_column": 5,
+      "start_offset": 17,
+      "end_offset": 34
+    },
+    {
+      "name": "reject_html_data_uri",
+      "input": "flowchart LR\n  A[data:text/html,hi] --\u003e B\n",
+      "kind": "forbidden_html",
+      "start_line": 2,
+      "start_column": 5,
+      "start_offset": 17,
+      "end_offset": 31
+    },
+    {
+      "name": "reject_interaction_flowchart_click",
+      "input": "flowchart LR\n  A --\u003e B\n  click A \"https://example.com\"\n",
+      "kind": "forbidden_interaction",
+      "start_line": 3,
+      "start_column": 3,
+      "start_offset": 25,
+      "end_offset": 54
+    },
+    {
+      "name": "reject_interaction_state_click",
+      "input": "stateDiagram-v2\n  A --\u003e B\n  click A \"https://example.com\"\n",
+      "kind": "forbidden_interaction",
+      "start_line": 3,
+      "start_column": 3,
+      "start_offset": 28,
+      "end_offset": 57
+    },
+    {
+      "name": "reject_interaction_sequence_link",
+      "input": "sequenceDiagram\n  participant A\n  link A: Dashboard @ https://example.com\n",
+      "kind": "forbidden_interaction",
+      "start_line": 3,
+      "start_column": 3,
+      "start_offset": 34,
+      "end_offset": 73
+    },
+    {
+      "name": "reject_interaction_sequence_links",
+      "input": "sequenceDiagram\n  participant A\n  links A: {\"Dashboard\": \"https://example.com\"}\n",
+      "kind": "forbidden_interaction",
+      "start_line": 3,
+      "start_column": 3,
+      "start_offset": 34,
+      "end_offset": 79
+    },
+    {
+      "name": "reject_interaction_sequence_properties",
+      "input": "sequenceDiagram\n  participant A\n  properties A: {\"k\": \"v\"}\n",
+      "kind": "forbidden_interaction",
+      "start_line": 3,
+      "start_column": 3,
+      "start_offset": 34,
+      "end_offset": 58
+    },
+    {
+      "name": "reject_interaction_sequence_details",
+      "input": "sequenceDiagram\n  participant A\n  details A: {\"k\": \"v\"}\n",
+      "kind": "forbidden_interaction",
+      "start_line": 3,
+      "start_column": 3,
+      "start_offset": 34,
+      "end_offset": 55
+    },
+    {
+      "name": "reject_external_http_url",
+      "input": "flowchart LR\n  A[http://example.com/a] --\u003e B\n",
+      "kind": "forbidden_external_resource",
+      "start_line": 2,
+      "start_column": 5,
+      "start_offset": 17,
+      "end_offset": 37
+    },
+    {
+      "name": "reject_external_https_url",
+      "input": "sequenceDiagram\n  A-\u003e\u003eB: see https://example.com/x\n",
+      "kind": "forbidden_external_resource",
+      "start_line": 2,
+      "start_column": 14,
+      "start_offset": 29,
+      "end_offset": 50
+    },
+    {
+      "name": "reject_external_file_url",
+      "input": "stateDiagram-v2\n  A --\u003e B: file:///etc/passwd\n",
+      "kind": "forbidden_external_resource",
+      "start_line": 2,
+      "start_column": 12,
+      "start_offset": 27,
+      "end_offset": 45
+    },
+    {
+      "name": "reject_external_css_url",
+      "input": "flowchart LR\n  A --\u003e B\n  style A fill:url(https://evil.example/a.png)\n",
+      "kind": "forbidden_external_resource",
+      "start_line": 3,
+      "start_column": 16,
+      "start_offset": 38,
+      "end_offset": 69
+    },
+    {
+      "name": "reject_external_flowchart_img",
+      "input": "flowchart LR\n  A@{ img: \"https://evil.example/a.png\" }\n",
+      "kind": "forbidden_external_resource",
+      "start_line": 2,
+      "start_column": 13,
+      "start_offset": 25,
+      "end_offset": 51
+    },
+    {
+      "name": "reject_external_arch_url_icon",
+      "input": "architecture-beta\n  service api(https://evil.example/icon.svg)[API]\n",
+      "kind": "forbidden_external_resource",
+      "start_line": 2,
+      "start_column": 15,
+      "start_offset": 32,
+      "end_offset": 61
+    },
+    {
+      "name": "reject_external_arch_path_icon",
+      "input": "architecture-beta\n  service api(../icon)[API]\n",
+      "kind": "forbidden_external_resource",
+      "start_line": 2,
+      "start_column": 15,
+      "start_offset": 32,
+      "end_offset": 39
+    },
+    {
+      "name": "reject_unsupported_flowchart_elk",
+      "input": "flowchart-elk LR\n  A --\u003e B\n",
+      "kind": "unsupported_syntax",
+      "start_line": 1,
+      "start_column": 1,
+      "start_offset": 0,
+      "end_offset": 13
+    },
+    {
+      "name": "reject_unsupported_swimlane_beta",
+      "input": "swimlane-beta\n  A --\u003e B\n",
+      "kind": "unsupported_syntax",
+      "start_line": 1,
+      "start_column": 1,
+      "start_offset": 0,
+      "end_offset": 13
+    },
+    {
+      "name": "reject_unsupported_pie",
+      "input": "pie\n  \"A\" : 10\n",
+      "kind": "unsupported_syntax",
+      "start_line": 1,
+      "start_column": 1,
+      "start_offset": 0,
+      "end_offset": 3
+    },
+    {
+      "name": "reject_unsupported_class_diagram",
+      "input": "classDiagram\n  A \u003c|-- B\n",
+      "kind": "unsupported_syntax",
+      "start_line": 1,
+      "start_column": 1,
+      "start_offset": 0,
+      "end_offset": 12
+    },
+    {
+      "name": "reject_unsupported_unknown_header",
+      "input": "mysteryDiagram\n  A --\u003e B\n",
+      "kind": "unsupported_syntax",
+      "start_line": 1,
+      "start_column": 1,
+      "start_offset": 0,
+      "end_offset": 14
+    },
+    {
+      "name": "reject_adr15_embed_flowchart",
+      "input": "flowchart LR\n  mermaid sub[\"Title\"] {\n    A --\u003e B\n  }\n",
+      "kind": "unsupported_feature",
+      "start_line": 2,
+      "start_column": 3,
+      "start_offset": 15,
+      "end_offset": 22
+    },
+    {
+      "name": "reject_adr15_embed_state",
+      "input": "stateDiagram-v2\n  mermaid sub[\"Title\"] {\n    A --\u003e B\n  }\n",
+      "kind": "unsupported_feature",
+      "start_line": 2,
+      "start_column": 3,
+      "start_offset": 18,
+      "end_offset": 25
+    },
+    {
+      "name": "reject_unknown_shape",
+      "input": "flowchart LR\n  A@{ shape: not-a-shape }\n",
+      "kind": "unknown_shape",
+      "start_line": 2,
+      "start_column": 14,
+      "start_offset": 26,
+      "end_offset": 38
+    },
+    {
+      "name": "reject_invalid_direction_flowchart",
+      "input": "flowchart XX\n  A --\u003e B\n",
+      "kind": "invalid_direction",
+      "start_line": 1,
+      "start_column": 11,
+      "start_offset": 10,
+      "end_offset": 12
+    },
+    {
+      "name": "reject_invalid_direction_state",
+      "input": "stateDiagram-v2\n  direction XX\n",
+      "kind": "invalid_direction",
+      "start_line": 2,
+      "start_column": 13,
+      "start_offset": 28,
+      "end_offset": 30
+    },
+    {
+      "name": "reject_invalid_port_architecture",
+      "input": "architecture-beta\n  service a(server)[A]\n  service b(server)[B]\n  a:X -- L:b\n",
+      "kind": "invalid_port",
+      "start_line": 4,
+      "start_column": 5,
+      "start_offset": 68,
+      "end_offset": 69
+    },
+    {
+      "name": "reject_unknown_ref_arch_group",
+      "input": "architecture-beta\n  service a(server)[A] in missing\n",
+      "kind": "unknown_reference",
+      "start_line": 2,
+      "start_column": 27,
+      "start_offset": 44,
+      "end_offset": 51
+    },
+    {
+      "name": "reject_unknown_ref_arch_endpoint",
+      "input": "architecture-beta\n  service a(server)[A]\n  a:R -- L:missing\n",
+      "kind": "unknown_reference",
+      "start_line": 3,
+      "start_column": 12,
+      "start_offset": 52,
+      "end_offset": 59
+    },
+    {
+      "name": "reject_unknown_ref_arch_align",
+      "input": "architecture-beta\n  service a(server)[A]\n  align row a missing\n",
+      "kind": "unknown_reference",
+      "start_line": 3,
+      "start_column": 15,
+      "start_offset": 55,
+      "end_offset": 62
+    },
+    {
+      "name": "reject_syntax_arch_group_ungrouped",
+      "input": "architecture-beta\n  service a(server)[A]\n  service b(server)[B]\n  a{group}:R -- L:b\n",
+      "kind": "syntax_error",
+      "start_line": 4,
+      "start_column": 4,
+      "start_offset": 67,
+      "end_offset": 74
+    },
+    {
+      "name": "reject_syntax_flowchart_dangling_edge",
+      "input": "flowchart LR\n  A --\u003e\n",
+      "kind": "syntax_error",
+      "start_line": 2,
+      "start_column": 5,
+      "start_offset": 17,
+      "end_offset": 20
+    },
+    {
+      "name": "reject_syntax_sequence_missing_colon",
+      "input": "sequenceDiagram\n  A-\u003e\u003eB\n",
+      "kind": "syntax_error",
+      "start_line": 2,
+      "start_column": 3,
+      "start_offset": 18,
+      "end_offset": 23
+    },
+    {
+      "name": "reject_unclosed_subgraph",
+      "input": "flowchart LR\n  subgraph s1\n    A --\u003e B\n",
+      "kind": "unclosed_block",
+      "start_line": 2,
+      "start_column": 3,
+      "start_offset": 15,
+      "end_offset": 26
+    },
+    {
+      "name": "reject_unclosed_sequence_loop",
+      "input": "sequenceDiagram\n  loop forever\n    A-\u003e\u003eB: ping\n",
+      "kind": "unclosed_block",
+      "start_line": 2,
+      "start_column": 3,
+      "start_offset": 18,
+      "end_offset": 30
+    },
+    {
+      "name": "reject_unclosed_state_composite",
+      "input": "stateDiagram-v2\n  state Active {\n    [*] --\u003e On\n",
+      "kind": "unclosed_block",
+      "start_line": 2,
+      "start_column": 3,
+      "start_offset": 18,
+      "end_offset": 32
+    },
+    {
+      "name": "reject_unclosed_state_note",
+      "input": "stateDiagram-v2\n  note right of A\n    hello\n",
+      "kind": "unclosed_block",
+      "start_line": 2,
+      "start_column": 3,
+      "start_offset": 18,
+      "end_offset": 22
+    },
+    {
+      "name": "reject_unclosed_flowchart_quote",
+      "input": "flowchart LR\n  A[\"unclosed] --\u003e B\n",
+      "kind": "unclosed_string",
+      "start_line": 2,
+      "start_column": 5,
+      "start_offset": 17,
+      "end_offset": 18
+    },
+    {
+      "name": "reject_unclosed_flowchart_markdown",
+      "input": "flowchart LR\n  A[\"`unclosed] --\u003e B\n",
+      "kind": "unclosed_string",
+      "start_line": 2,
+      "start_column": 5,
+      "start_offset": 17,
+      "end_offset": 19
+    },
+    {
+      "name": "reject_unclosed_flowchart_metadata",
+      "input": "flowchart LR\n  A@{ shape: rect\n",
+      "kind": "unclosed_string",
+      "start_line": 2,
+      "start_column": 4,
+      "start_offset": 16,
+      "end_offset": 18
+    },
+    {
+      "name": "reject_duplicate_flowchart_edge_id",
+      "input": "flowchart LR\n  A e1@--\u003e B\n  B e1@--\u003e C\n",
+      "kind": "duplicate_target_id",
+      "start_line": 3,
+      "start_column": 5,
+      "start_offset": 30,
+      "end_offset": 36
+    },
+    {
+      "name": "reject_duplicate_flowchart_node_edge",
+      "input": "flowchart LR\n  A[A] A@--\u003e B[B]\n",
+      "kind": "duplicate_target_id",
+      "start_line": 2,
+      "start_column": 8,
+      "start_offset": 20,
+      "end_offset": 25
+    },
+    {
+      "name": "reject_duplicate_architecture_id",
+      "input": "architecture-beta\n  service api(server)[API]\n  group api(cloud)[API]\n",
+      "kind": "duplicate_target_id",
+      "start_line": 3,
+      "start_column": 9,
+      "start_offset": 53,
+      "end_offset": 56
+    },
+    {
+      "name": "reject_duplicate_sequence_observe_id",
+      "input": "sequenceDiagram\n  %% observe-id: req\n  A-\u003e\u003eB: 1\n  %% observe-id: req\n  A-\u003e\u003eB: 2\n",
+      "kind": "duplicate_target_id",
+      "start_line": 4,
+      "start_column": 3,
+      "start_offset": 50,
+      "end_offset": 68
+    },
+    {
+      "name": "reject_duplicate_sequence_participant_observe_id",
+      "input": "sequenceDiagram\n  participant API\n  %% observe-id: API\n  API-\u003e\u003eDB: call\n",
+      "kind": "duplicate_target_id",
+      "start_line": 3,
+      "start_column": 3,
+      "start_offset": 36,
+      "end_offset": 54
+    },
+    {
+      "name": "reject_invalid_observe_id_empty",
+      "input": "sequenceDiagram\n  %% observe-id:\n  A-\u003e\u003eB: call\n",
+      "kind": "invalid_observe_id",
+      "start_line": 2,
+      "start_column": 3,
+      "start_offset": 18,
+      "end_offset": 32
+    },
+    {
+      "name": "reject_invalid_observe_id_chars",
+      "input": "sequenceDiagram\n  %% observe-id: 123 bad!\n  A-\u003e\u003eB: call\n",
+      "kind": "invalid_observe_id",
+      "start_line": 2,
+      "start_column": 3,
+      "start_offset": 18,
+      "end_offset": 41
+    },
+    {
+      "name": "reject_dangling_observe_id",
+      "input": "sequenceDiagram\n  A-\u003e\u003eB: call\n  %% observe-id: trailing\n",
+      "kind": "dangling_observe_id",
+      "start_line": 3,
+      "start_column": 3,
+      "start_offset": 32,
+      "end_offset": 55
+    },
+    {
+      "name": "reject_misplaced_observe_id_non_message",
+      "input": "sequenceDiagram\n  %% observe-id: bad\n  Note over A: hi\n",
+      "kind": "misplaced_observe_id",
+      "start_line": 2,
+      "start_column": 3,
+      "start_offset": 18,
+      "end_offset": 36
+    },
+    {
+      "name": "reject_misplaced_observe_id_double",
+      "input": "sequenceDiagram\n  %% observe-id: a\n  %% observe-id: b\n  A-\u003e\u003eB: call\n",
+      "kind": "misplaced_observe_id",
+      "start_line": 2,
+      "start_column": 3,
+      "start_offset": 18,
+      "end_offset": 34
+    },
+    {
+      "name": "reject_misplaced_observe_id_in_flowchart",
+      "input": "flowchart LR\n  %% observe-id: a\n  A --\u003e B\n",
+      "kind": "misplaced_observe_id",
+      "start_line": 2,
+      "start_column": 3,
+      "start_offset": 15,
+      "end_offset": 31
+    },
+    {
+      "name": "reject_label_too_long",
+      "input": "flowchart LR\n  A[xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx]\n",
+      "kind": "label_too_long",
+      "start_line": 2,
+      "start_column": 5,
+      "start_offset": 17,
+      "end_offset": 530
+    },
+    {
+      "name": "reject_identifier_too_long",
+      "input": "flowchart LR\n  aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n",
+      "kind": "identifier_too_long",
+      "start_line": 2,
+      "start_column": 3,
+      "start_offset": 15,
+      "end_offset": 144
+    },
+    {
+      "name": "reject_max_depth_flowchart",
+      "input": "flowchart LR\n  subgraph s1\n  subgraph s2\n  subgraph s3\n  subgraph s4\n  subgraph s5\n  subgraph s6\n  subgraph s7\n  subgraph s8\n  subgraph s9\n  A\n  end\n  end\n  end\n  end\n  end\n  end\n  end\n  end\n  end\n",
+      "kind": "max_depth_exceeded",
+      "start_line": 10,
+      "start_column": 3,
+      "start_offset": 127,
+      "end_offset": 135
+    },
+    {
+      "name": "reject_max_depth_state",
+      "input": "stateDiagram-v2\n  state s1 {\n  state s2 {\n  state s3 {\n  state s4 {\n  state s5 {\n  state s6 {\n  state s7 {\n  state s8 {\n  state s9 {\n  A --\u003e B\n  }\n  }\n  }\n  }\n  }\n  }\n  }\n  }\n  }\n",
+      "kind": "max_depth_exceeded",
+      "start_line": 10,
+      "start_column": 3,
+      "start_offset": 122,
+      "end_offset": 132
+    },
+    {
+      "name": "reject_max_depth_sequence",
+      "input": "sequenceDiagram\n  loop l1\n  loop l2\n  loop l3\n  loop l4\n  loop l5\n  loop l6\n  loop l7\n  loop l8\n  loop l9\n  A-\u003e\u003eB: hi\n  end\n  end\n  end\n  end\n  end\n  end\n  end\n  end\n  end\n",
+      "kind": "max_depth_exceeded",
+      "start_line": 10,
+      "start_column": 3,
+      "start_offset": 98,
+      "end_offset": 102
+    },
+    {
+      "name": "reject_max_depth_architecture",
+      "input": "architecture-beta\n  group g1(cloud)[G1]\n  group g2(cloud)[G2] in g1\n  group g3(cloud)[G3] in g2\n  group g4(cloud)[G4] in g3\n  group g5(cloud)[G5] in g4\n  group g6(cloud)[G6] in g5\n  group g7(cloud)[G7] in g6\n  group g8(cloud)[G8] in g7\n  group g9(cloud)[G9] in g8\n",
+      "kind": "max_depth_exceeded",
+      "start_line": 10,
+      "start_column": 3,
+      "start_offset": 238,
+      "end_offset": 263
+    }
+  ]
+}
