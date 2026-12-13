@@ -326,7 +326,9 @@ public enum DashboardWidgetPaletteCatalog: Sendable {
                 isFeatured: false
             )
     }
+}
 
+extension DashboardWidgetPaletteCatalog {
     /// Returns matching palette items grouped in canonical category order.
     public static func groupedSections(matching searchQuery: String = "") -> [DashboardWidgetPaletteSection] {
         DashboardWidgetPaletteGroup.allCases.compactMap { group in

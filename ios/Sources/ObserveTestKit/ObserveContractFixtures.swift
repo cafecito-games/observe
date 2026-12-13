@@ -225,10 +225,6 @@ public enum ObserveContractFixtures: Sendable {
         try ObserveWireDecoder.decodeTraceFacets(from: rawData(named: "trace_facets", variant: .populated))
     }
 
-    public static func populatedServiceGraph() throws -> ServiceGraph {
-        try ObserveWireDecoder.decodeServiceGraph(from: rawData(named: "service_graph", variant: .populated))
-    }
-
     public static func populatedSessions() throws -> [SessionRollup] {
         try ObserveWireDecoder.decodeSessions(from: rawData(named: "sessions", variant: .populated))
     }
@@ -320,10 +316,6 @@ public enum ObserveContractFixtures: Sendable {
         try ObserveWireDecoder.decodeTraceFacets(from: rawData(named: "trace_facets", variant: .empty))
     }
 
-    public static func emptyServiceGraph() throws -> ServiceGraph {
-        try ObserveWireDecoder.decodeServiceGraph(from: rawData(named: "service_graph", variant: .empty))
-    }
-
     public static func emptySessions() throws -> [SessionRollup] {
         try ObserveWireDecoder.decodeSessions(from: rawData(named: "sessions", variant: .empty))
     }
@@ -359,5 +351,13 @@ extension ObserveContractFixtures {
         try ObserveWireDecoder.decodeMetricDistributionResult(
             from: rawData(named: "metrics_distribution_slices", variant: .empty)
         )
+    }
+
+    public static func populatedServiceGraph() throws -> ServiceGraph {
+        try ObserveWireDecoder.decodeServiceGraph(from: rawData(named: "service_graph", variant: .populated))
+    }
+
+    public static func emptyServiceGraph() throws -> ServiceGraph {
+        try ObserveWireDecoder.decodeServiceGraph(from: rawData(named: "service_graph", variant: .empty))
     }
 }

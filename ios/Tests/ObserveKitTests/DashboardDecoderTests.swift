@@ -118,22 +118,18 @@ struct DashboardDecoderTests {
     func decodesServiceGraphWidgetAndCanonicalJSON() throws {
         let record = try ObserveContractFixtures.populatedDashboardRecord()
         let serviceGraphWidget = record.document.sections[1].rows[3].widgets[2]
+        let expectedPosition = DashboardWidgetPosition(sectionID: "deep-dive", rowIndex: 3, widgetIndex: 2)
+        #expect(serviceGraphWidget.position == expectedPosition && serviceGraphWidget.kind == .known(.serviceGraph))
         #expect(
-            serviceGraphWidget.position == DashboardWidgetPosition(sectionID: "deep-dive", rowIndex: 3, widgetIndex: 2)
+            serviceGraphWidget.title == "Service dependencies" && serviceGraphWidget.range == "1h"
+                && serviceGraphWidget.limit == 50
         )
-        #expect(serviceGraphWidget.kind == .known(.serviceGraph))
-        #expect(serviceGraphWidget.title == "Service dependencies")
-        #expect(serviceGraphWidget.range == "1h")
-        #expect(serviceGraphWidget.limit == 50)
         let canonicalWidget = try DashboardCanonicalJSON.encode([
-            "type": .string("service_graph"),
-            "title": .string("Service dependencies"),
-            "range": .string("1h"),
-            "limit": .integer(50),
+            "type": .string("service_graph"), "title": .string("Service dependencies"),
+            "range": .string("1h"), "limit": .integer(50),
         ])
         let reparsed = try JSONDecoder().decode([String: JSONValue].self, from: canonicalWidget)
-        #expect(reparsed["type"] == .string("service_graph"))
-        #expect(reparsed["limit"] == .integer(50))
+        #expect(reparsed["type"] == .string("service_graph") && reparsed["limit"] == .integer(50))
     }
 
     @Test("Preserves unknown additive fields verbatim and applies default range and refresh")
