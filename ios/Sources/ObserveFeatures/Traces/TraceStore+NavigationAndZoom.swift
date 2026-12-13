@@ -150,6 +150,7 @@ extension TraceStore {
 
         return LogScope(
             timeRange: spanWindow,
+            project: projectID,
             service: resolvedLogService(for: row),
             traceID: row.traceID
         )
@@ -198,7 +199,7 @@ extension TraceStore {
         guard !resolvedTraceID.isEmpty else {
             return
         }
-        router.openScopedLogs(LogScope(timeRange: timeRange, traceID: resolvedTraceID))
+        router.openScopedLogs(LogScope(timeRange: timeRange, project: projectID, traceID: resolvedTraceID))
     }
 
     /// Builds user-facing failure guidance tailored for trace lookups (giving `.notFound` clear

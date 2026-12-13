@@ -16,6 +16,7 @@ import ObserveKit
 public final class TraceStore {
     public let traceID: String
     public let timeRange: TimeRange
+    public let projectID: String?
     public let serverURL: URL?
 
     public internal(set) var state: Loadable<TraceWaterfall> = .idle
@@ -37,6 +38,7 @@ public final class TraceStore {
     public convenience init(
         traceID: String,
         timeRange: TimeRange,
+        projectID: String? = nil,
         traceService: any TraceService,
         serverURL: URL? = nil,
         onReenrollmentRequired: (@MainActor (ObserveError) -> Void)? = nil
@@ -44,6 +46,7 @@ public final class TraceStore {
         self.init(
             traceID: traceID,
             timeRange: timeRange,
+            projectID: projectID,
             traceService: traceService,
             serverURL: serverURL,
             onReenrollmentRequired: onReenrollmentRequired,
@@ -54,6 +57,7 @@ public final class TraceStore {
     internal init(
         traceID: String,
         timeRange: TimeRange,
+        projectID: String? = nil,
         traceService: any TraceService,
         serverURL: URL? = nil,
         onReenrollmentRequired: (@MainActor (ObserveError) -> Void)? = nil,
@@ -61,6 +65,8 @@ public final class TraceStore {
     ) {
         self.traceID = traceID.trimmingCharacters(in: .whitespacesAndNewlines)
         self.timeRange = timeRange
+        let trimmedProjectID = projectID?.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.projectID = trimmedProjectID?.isEmpty == false ? trimmedProjectID : nil
         self.traceService = traceService
         self.serverURL = serverURL
         self.onReenrollmentRequired = onReenrollmentRequired
@@ -176,6 +182,7 @@ public final class TraceStore {
         }
 
         let targetTraceID = traceID
+        let targetProjectID = projectID
         let service = traceService
         let buildWaterfall = waterfallBuilder
 
@@ -183,6 +190,7 @@ public final class TraceStore {
             do {
                 let waterfall = try await Self.fetchAndBuildWaterfall(
                     traceID: targetTraceID,
+                    projectID: targetProjectID,
                     service: service,
                     buildWaterfall: buildWaterfall
                 )
@@ -204,13 +212,25 @@ public final class TraceStore {
 
     private nonisolated static func fetchAndBuildWaterfall(
         traceID: String,
+        projectID: String?,
         service: any TraceService,
         buildWaterfall: @Sendable (TraceBundle) async -> TraceWaterfall
     ) async throws -> TraceWaterfall {
         try Task.checkCancellation()
         let bundle = try await service.fetchTrace(traceID: traceID)
         try Task.checkCancellation()
-        return await buildWaterfall(bundle)
+        let scopedBundle: TraceBundle
+        if let projectID {
+            scopedBundle = TraceBundle(
+                traceID: bundle.traceID,
+                transactions: bundle.transactions.filter { $0.projectID == projectID },
+                logs: bundle.logs.filter { $0.projectID == projectID },
+                events: bundle.events.filter { $0.projectID == projectID }
+            )
+        } else {
+            scopedBundle = bundle
+        }
+        return await buildWaterfall(scopedBundle)
     }
 
     private func applyLoadedWaterfall(_ waterfall: TraceWaterfall, generation: UInt64) {

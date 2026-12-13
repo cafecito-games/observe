@@ -56,6 +56,7 @@ public enum ObserveContractFixtures: Sendable {
         "metrics_query_grouped",
         "projects",
         "readyz",
+        "service_graph",
         "sessions",
         "stats",
         "trace",
@@ -86,6 +87,7 @@ public enum ObserveContractFixtures: Sendable {
         "metrics_query",
         "projects",
         "readyz",
+        "service_graph",
         "sessions",
         "stats",
         "trace_facets",
@@ -349,5 +351,13 @@ extension ObserveContractFixtures {
         try ObserveWireDecoder.decodeMetricDistributionResult(
             from: rawData(named: "metrics_distribution_slices", variant: .empty)
         )
+    }
+
+    public static func populatedServiceGraph() throws -> ServiceGraph {
+        try ObserveWireDecoder.decodeServiceGraph(from: rawData(named: "service_graph", variant: .populated))
+    }
+
+    public static func emptyServiceGraph() throws -> ServiceGraph {
+        try ObserveWireDecoder.decodeServiceGraph(from: rawData(named: "service_graph", variant: .empty))
     }
 }

@@ -259,6 +259,12 @@
                 "type": "note",
                 "title": "Runbook",
                 "markdown": "If **p99** is red, check payments upstream.\n\n- Escalate to #checkout-oncall"
+              },
+              {
+                "type": "service_graph",
+                "title": "Service dependencies",
+                "range": "1h",
+                "limit": 50
               }
             ]
           }

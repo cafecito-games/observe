@@ -1,0 +1,55 @@
+{
+  "project_id": "1",
+  "from": "2026-12-09T00:00:00Z",
+  "to": "2026-12-09T00:00:10Z",
+  "edges": [
+    {
+      "source": "A",
+      "target": "B",
+      "calls": 2,
+      "calls_per_second": 0.2,
+      "errors": 1,
+      "unknown_outcomes": 0,
+      "error_fraction": 0.5,
+      "missing_durations": 0,
+      "p95_ms": 50,
+      "examples": [
+        {
+          "project_id": "1",
+          "trace_id": "4f2a91be000000000000000000000001"
+        }
+      ],
+      "examples_truncated": false
+    },
+    {
+      "source": "B",
+      "target": "A",
+      "calls": 1,
+      "calls_per_second": 0.1,
+      "errors": 0,
+      "unknown_outcomes": 1,
+      "missing_durations": 1,
+      "examples": [
+        {
+          "project_id": "1",
+          "trace_id": "4f2a91be000000000000000000000001"
+        }
+      ],
+      "examples_truncated": false
+    }
+  ],
+  "sampling_unknown": true,
+  "truncated": false,
+  "coverage": {
+    "scanned_spans": 13,
+    "duplicates": 1,
+    "invalid_spans": 0,
+    "ambiguous_spans": 1,
+    "orphans": 1,
+    "ambiguous_parents": 1,
+    "missing_service": 1,
+    "same_service": 1,
+    "scan_truncated": false,
+    "edges_truncated": false
+  }
+}

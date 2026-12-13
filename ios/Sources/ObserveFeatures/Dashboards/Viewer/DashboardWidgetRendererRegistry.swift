@@ -15,6 +15,7 @@ public struct DashboardNavigationActions {
     public let openScopedLogs: (@MainActor (LogScope) -> Void)?
     public let openMetricsQuery: (@MainActor (MetricScope) -> Void)?
     public let openTrace: (@MainActor (String, TimeRange) -> Void)?
+    public let openScopedTrace: (@MainActor (TraceScope) -> Void)?
     public let openExternalURL: (@MainActor (URL) -> Void)?
 
     public init(
@@ -23,6 +24,7 @@ public struct DashboardNavigationActions {
         openScopedLogs: (@MainActor (LogScope) -> Void)? = nil,
         openMetricsQuery: (@MainActor (MetricScope) -> Void)? = nil,
         openTrace: (@MainActor (String, TimeRange) -> Void)? = nil,
+        openScopedTrace: (@MainActor (TraceScope) -> Void)? = nil,
         openExternalURL: (@MainActor (URL) -> Void)? = nil
     ) {
         self.openAlertDetail = openAlertDetail
@@ -30,6 +32,7 @@ public struct DashboardNavigationActions {
         self.openScopedLogs = openScopedLogs
         self.openMetricsQuery = openMetricsQuery
         self.openTrace = openTrace
+        self.openScopedTrace = openScopedTrace
         self.openExternalURL = openExternalURL
     }
 
@@ -56,6 +59,9 @@ public struct DashboardNavigationActions {
             },
             openTrace: { traceID, timeRange in
                 router.openTrace(traceID: traceID, timeRange: timeRange)
+            },
+            openScopedTrace: { scope in
+                router.openScopedTrace(scope)
             },
             openExternalURL: openExternalURL
         )

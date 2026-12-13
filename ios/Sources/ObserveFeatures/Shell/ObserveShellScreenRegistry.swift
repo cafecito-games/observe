@@ -25,6 +25,7 @@ public struct ObserveShellScreenRegistry {
     public let makeMetricsQuery: @MainActor (MetricScope, ObserveShellContext) -> AnyView
     public let makeTracesRoot: @MainActor (ObserveShellContext) -> AnyView
     public let makeTraceDetail: @MainActor (String, TimeRange, ObserveShellContext) -> AnyView
+    public let makeScopedTraceDetail: @MainActor (TraceScope, ObserveShellContext) -> AnyView
 
     public init(
         dashboardRendererRegistry: DashboardWidgetRendererRegistry = .default,
@@ -44,7 +45,9 @@ public struct ObserveShellScreenRegistry {
             Self.defaultMetricsQuery,
         makeTracesRoot: @escaping @MainActor (ObserveShellContext) -> AnyView = Self.defaultTracesRoot,
         makeTraceDetail: @escaping @MainActor (String, TimeRange, ObserveShellContext) -> AnyView =
-            Self.defaultTraceDetail
+            Self.defaultTraceDetail,
+        makeScopedTraceDetail: @escaping @MainActor (TraceScope, ObserveShellContext) -> AnyView =
+            Self.defaultScopedTraceDetail
     ) {
         self.dashboardRendererRegistry = dashboardRendererRegistry
         self.onEnterGlance = onEnterGlance
@@ -68,6 +71,7 @@ public struct ObserveShellScreenRegistry {
         self.makeMetricsQuery = makeMetricsQuery
         self.makeTracesRoot = makeTracesRoot
         self.makeTraceDetail = makeTraceDetail
+        self.makeScopedTraceDetail = makeScopedTraceDetail
     }
 
     /// Default screen registry wiring the dashboard catalog/viewer shell and exploration screens.
@@ -152,5 +156,19 @@ public struct ObserveShellScreenRegistry {
         context: ObserveShellContext
     ) -> AnyView {
         AnyView(TraceDetailPlaceholderView(traceID: traceID, timeRange: timeRange, context: context))
+    }
+
+    public static func defaultScopedTraceDetail(
+        scope: TraceScope,
+        context: ObserveShellContext
+    ) -> AnyView {
+        AnyView(
+            TraceDetailPlaceholderView(
+                traceID: scope.traceID,
+                timeRange: scope.timeRange,
+                projectID: scope.projectID,
+                context: context
+            )
+        )
     }
 }

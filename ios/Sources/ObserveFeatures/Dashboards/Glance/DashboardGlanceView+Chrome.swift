@@ -116,6 +116,7 @@ extension DashboardGlanceView {
             openScopedLogs: wrapSingleNavigation(navigation.openScopedLogs),
             openMetricsQuery: wrapSingleNavigation(navigation.openMetricsQuery),
             openTrace: wrapPairNavigation(navigation.openTrace),
+            openScopedTrace: wrapSingleNavigation(navigation.openScopedTrace),
             openExternalURL: navigation.openExternalURL
         )
     }

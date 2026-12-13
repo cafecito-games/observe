@@ -381,6 +381,9 @@ struct DashboardPlannerWindowTests {
             case .transactions(let req):
                 #expect(req.window == expectedWindow)
                 #expect(req.transactionQuery.timeRange == expectedWindow.timeRange)
+            case .serviceGraph(let req):
+                #expect(req.window == expectedWindow)
+                #expect(req.serviceGraphQuery.timeRange == expectedWindow.timeRange)
             case .sessions(let req):
                 #expect(req.window == expectedWindow)
                 #expect(req.sessionQuery.timeRange == expectedWindow.timeRange)

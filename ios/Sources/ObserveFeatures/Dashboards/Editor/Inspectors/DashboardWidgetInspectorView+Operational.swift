@@ -40,8 +40,10 @@ extension DashboardWidgetInspectorView {
                 allowedFields: allowedFields,
                 allDiagnostics: allDiagnostics
             )
-            transactionAndSessionControls(
+            transactionControls(widget: widget, allowedFields: allowedFields, allDiagnostics: allDiagnostics)
+            sessionAndLimitControls(
                 widget: widget,
+                descriptor: descriptor,
                 allowedFields: allowedFields,
                 allDiagnostics: allDiagnostics
             )
@@ -130,24 +132,6 @@ extension DashboardWidgetInspectorView {
     }
 
     @ViewBuilder
-    private func transactionAndSessionControls(
-        widget: DashboardWidgetDraft,
-        allowedFields: Set<DashboardWidgetField>,
-        allDiagnostics: [DashboardInspectorDiagnostic]
-    ) -> some View {
-        transactionControls(
-            widget: widget,
-            allowedFields: allowedFields,
-            allDiagnostics: allDiagnostics
-        )
-        sessionAndLimitControls(
-            widget: widget,
-            allowedFields: allowedFields,
-            allDiagnostics: allDiagnostics
-        )
-    }
-
-    @ViewBuilder
     private func transactionControls(
         widget: DashboardWidgetDraft,
         allowedFields: Set<DashboardWidgetField>,
@@ -192,6 +176,7 @@ extension DashboardWidgetInspectorView {
     @ViewBuilder
     private func sessionAndLimitControls(
         widget: DashboardWidgetDraft,
+        descriptor: DashboardWidgetDescriptor,
         allowedFields: Set<DashboardWidgetField>,
         allDiagnostics: [DashboardInspectorDiagnostic]
     ) -> some View {
@@ -212,14 +197,16 @@ extension DashboardWidgetInspectorView {
             ) { newValue in mutateWidget { $0.setEnvironment(newValue) } }
         }
         if allowedFields.contains(.limit) {
+            let isServiceGraph = descriptor.widgetType == .serviceGraph
             DashboardInspectorFieldRow(
-                label: "Item Limit",
+                label: isServiceGraph ? "Edge Limit" : "Item Limit",
+                hint: isServiceGraph ? "Default 50, maximum 200 directed edges." : nil,
                 isHighlighted: isFocused(.limit),
                 diagnostics: diagnostics(for: .limit, in: allDiagnostics)
             ) {
                 DashboardInspectorNonNegativeIntField(
                     label: "Limit",
-                    placeholder: "Default",
+                    placeholder: isServiceGraph ? "50" : "Default",
                     value: widget.limit,
                     onCommit: { newLimit in mutateWidget { try $0.setLimit(newLimit) } },
                     onValidationStateChanged: { setUncommittedError($0, for: "limit") }

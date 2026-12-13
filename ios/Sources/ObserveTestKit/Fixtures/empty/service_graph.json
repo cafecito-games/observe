@@ -1,0 +1,20 @@
+{
+  "project_id": "1",
+  "from": "2026-12-09T00:00:00Z",
+  "to": "2026-12-09T00:00:10Z",
+  "edges": [],
+  "sampling_unknown": true,
+  "truncated": false,
+  "coverage": {
+    "scanned_spans": 0,
+    "duplicates": 0,
+    "invalid_spans": 0,
+    "ambiguous_spans": 0,
+    "orphans": 0,
+    "ambiguous_parents": 0,
+    "missing_service": 0,
+    "same_service": 0,
+    "scan_truncated": false,
+    "edges_truncated": false
+  }
+}

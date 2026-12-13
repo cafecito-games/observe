@@ -33,19 +33,23 @@ public enum DashboardWidgetConfigurationReadiness: Sendable, Hashable {
     }
 
     /// Evaluates required field completeness for `widget`, mirroring `sdk/go/dashboard/validate_widget.go`.
-    public static func evaluate(_ widget: DashboardWidgetDraft) -> DashboardWidgetConfigurationReadiness {
+    public static func evaluate(
+        _ widget: DashboardWidgetDraft,
+        boardProject: String? = nil
+    ) -> DashboardWidgetConfigurationReadiness {
         switch widget.kind {
         case .unsupported(let rawType):
             return .unsupported(rawType: rawType)
         case .known(let widgetType):
-            let missing = missingReasons(for: widget, widgetType: widgetType)
+            let missing = missingReasons(for: widget, widgetType: widgetType, boardProject: boardProject)
             return missing.isEmpty ? .ready : .needsConfiguration(reasons: missing)
         }
     }
 
     private static func missingReasons(
         for widget: DashboardWidgetDraft,
-        widgetType: DashboardWidgetType
+        widgetType: DashboardWidgetType,
+        boardProject: String?
     ) -> [String] {
         let hasQuery = hasNonEmptyText(widget.query)
         let hasFormula = hasNonEmptyText(widget.formula)
@@ -74,6 +78,9 @@ public enum DashboardWidgetConfigurationReadiness: Sendable, Hashable {
         }
         if widgetType == .meter, (widget.of ?? 0) <= 0 {
             missing.append("Set a positive target denominator.")
+        }
+        if widgetType == .serviceGraph, !hasNonEmptyText(widget.project), !hasNonEmptyText(boardProject) {
+            missing.append("Set a project on this widget or board.")
         }
         if widgetType == .note, !hasNonEmptyText(widget.markdown) {
             missing.append("Add Markdown text for this note.")

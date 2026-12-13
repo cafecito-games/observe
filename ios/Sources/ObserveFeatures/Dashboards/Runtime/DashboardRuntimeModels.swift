@@ -101,6 +101,7 @@ public enum DashboardRequestPayload: Sendable, Equatable {
     case issues([IssueGroup])
     case alerts(AlertsSnapshot)
     case transactions([TransactionRecord])
+    case serviceGraph(ServiceGraph)
     case sessions([SessionRollup])
 
     public var metricResult: MetricQueryResult? {
@@ -155,6 +156,13 @@ public enum DashboardRequestPayload: Sendable, Equatable {
     public var transactionRecords: [TransactionRecord]? {
         if case .transactions(let records) = self {
             return records
+        }
+        return nil
+    }
+
+    public var serviceGraph: ServiceGraph? {
+        if case .serviceGraph(let graph) = self {
+            return graph
         }
         return nil
     }
@@ -233,6 +241,7 @@ public enum DashboardWidgetData: Sendable, Equatable {
     case issues(issues: [IssueGroup], projection: DashboardIssueProjection)
     case alerts(snapshot: AlertsSnapshot, filteredStates: [AlertState], filter: DashboardAlertFilter)
     case transactions([TransactionRecord])
+    case serviceGraph(ServiceGraph)
     case sessions([SessionRollup])
 }
 

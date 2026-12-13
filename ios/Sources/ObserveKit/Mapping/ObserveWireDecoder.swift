@@ -127,6 +127,14 @@ public enum ObserveWireDecoder: Sendable {
         )
     }
 
+    public static func decodeServiceGraph(from data: Data) throws -> ServiceGraph {
+        try decodeAndMap(
+            data,
+            as: Components.Schemas.ServiceGraph.self,
+            transform: DomainMapper.mapServiceGraph
+        )
+    }
+
     public static func decodeSessions(from data: Data) throws -> [SessionRollup] {
         try decodeAndMap(data, as: Components.Schemas.SessionListResponse.self, transform: DomainMapper.mapSessions)
     }

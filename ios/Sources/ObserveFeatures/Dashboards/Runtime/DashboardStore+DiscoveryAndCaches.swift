@@ -209,7 +209,7 @@ extension DashboardStore {
                 scope.issues = true
             case .alerts:
                 scope.alerts = true
-            case .transactions:
+            case .transactions, .serviceGraph:
                 scope.traces = true
             case .sessions:
                 scope.sessions = true
@@ -230,7 +230,7 @@ extension DashboardStore {
             scope.issues = true
         case .alertStatus, .alertList:
             scope.alerts = true
-        case .transactions:
+        case .transactions, .serviceGraph:
             scope.traces = true
         case .sessionHealth:
             scope.sessions = true
@@ -251,7 +251,7 @@ extension DashboardStore {
             await services.issues.invalidateCache()
         case .alerts:
             await services.alerts.invalidateCache()
-        case .transactions:
+        case .transactions, .serviceGraph:
             await services.traces.invalidateCache()
         case .sessions:
             await services.sessions.invalidateCache()
@@ -321,6 +321,8 @@ extension DashboardStore {
             return .alerts(try await services.alerts.fetchAlerts(historyLimit: alertHistoryLimit))
         case .transactions(let request):
             return .transactions(try await services.traces.fetchTransactions(request.transactionQuery))
+        case .serviceGraph(let request):
+            return .serviceGraph(try await services.traces.fetchServiceGraph(request.serviceGraphQuery))
         case .sessions(let request):
             return .sessions(try await services.sessions.fetchSessions(request.sessionQuery))
         }

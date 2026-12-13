@@ -47,11 +47,11 @@ struct DashboardDecoderTests {
         #expect(document.sections.count == 2)
         #expect(!document.sections[0].collapsed)
         #expect(document.sections[1].collapsed)
-        #expect(document.widgetCount == 17)
+        #expect(document.widgetCount == 18)
     }
 
-    @Test("Decodes all 17 widget types, positional identities, thresholds, and canonical raw JSON")
-    func decodesAllSeventeenWidgetTypesAndPositions() throws {
+    @Test("Decodes all 18 widget types, positional identities, thresholds, and canonical raw JSON")
+    func decodesAllEighteenWidgetTypesAndPositions() throws {
         let record = try ObserveContractFixtures.populatedDashboardRecord()
         let document = record.document
 
@@ -112,6 +112,24 @@ struct DashboardDecoderTests {
 
         let reparsedDocument = try ObserveWireDecoder.decodeDashboardDocument(from: record.rawDocumentJSON)
         #expect(reparsedDocument == document)
+    }
+
+    @Test("Decodes service_graph widget as known type and round-trips canonical JSON")
+    func decodesServiceGraphWidgetAndCanonicalJSON() throws {
+        let record = try ObserveContractFixtures.populatedDashboardRecord()
+        let serviceGraphWidget = record.document.sections[1].rows[3].widgets[2]
+        let expectedPosition = DashboardWidgetPosition(sectionID: "deep-dive", rowIndex: 3, widgetIndex: 2)
+        #expect(serviceGraphWidget.position == expectedPosition && serviceGraphWidget.kind == .known(.serviceGraph))
+        #expect(
+            serviceGraphWidget.title == "Service dependencies" && serviceGraphWidget.range == "1h"
+                && serviceGraphWidget.limit == 50
+        )
+        let canonicalWidget = try DashboardCanonicalJSON.encode([
+            "type": .string("service_graph"), "title": .string("Service dependencies"),
+            "range": .string("1h"), "limit": .integer(50),
+        ])
+        let reparsed = try JSONDecoder().decode([String: JSONValue].self, from: canonicalWidget)
+        #expect(reparsed["type"] == .string("service_graph") && reparsed["limit"] == .integer(50))
     }
 
     @Test("Preserves unknown additive fields verbatim and applies default range and refresh")

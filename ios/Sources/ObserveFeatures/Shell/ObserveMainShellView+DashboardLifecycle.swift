@@ -207,6 +207,8 @@ extension ObserveAdaptiveShellContentView {
         switch route {
         case .traceDetail(let traceID, let timeRange):
             return screenRegistry.makeTraceDetail(traceID, timeRange, context)
+        case .scopedTraceDetail(let scope):
+            return screenRegistry.makeScopedTraceDetail(scope, context)
         }
     }
 }

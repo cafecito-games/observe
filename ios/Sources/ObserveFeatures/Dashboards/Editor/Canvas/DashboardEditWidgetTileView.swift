@@ -51,7 +51,7 @@ public struct DashboardEditWidgetTileView<PreviewContent: View>: View {
     }
 
     private var readiness: DashboardWidgetConfigurationReadiness {
-        DashboardWidgetConfigurationReadiness.evaluate(widget)
+        DashboardWidgetConfigurationReadiness.evaluate(widget, boardProject: controller.session.draft.project)
     }
 
     private var duplicateAvailability: DashboardStructuralActionAvailability {

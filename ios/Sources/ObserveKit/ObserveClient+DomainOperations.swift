@@ -291,6 +291,16 @@ extension ObserveClient {
         return try performMapping { try DomainMapper.mapTraceFacets(dto) }
     }
 
+    /// Aggregates directed inter-service dependencies from retained trace spans (`GET /v1/traces/service-graph`).
+    public func fetchServiceGraph(
+        _ query: ServiceGraphQuery,
+        now: Date = Date()
+    ) async throws -> ServiceGraph {
+        let wireQuery = try DomainMapper.makeServiceGraphQueryInput(query, now: now)
+        let dto = try await queryServiceGraph(query: wireQuery)
+        return try performMapping { try DomainMapper.mapServiceGraph(dto) }
+    }
+
     /// Returns a lazy cursor-paginated sequence of domain ``TracePage`` values from `GET /v1/traces`.
     public nonisolated func tracePages(
         for query: TraceSummaryQuery = TraceSummaryQuery(),

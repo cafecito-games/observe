@@ -8,7 +8,7 @@ import SwiftUI
 
 extension DashboardWidgetRendererRegistry {
     /// Returns a widget renderer registry registering all telemetry dashboard widgets:
-    /// `log_volume`, `log_stream`, `transactions`, and `session_health`.
+    /// `log_volume`, `log_stream`, `transactions`, `service_graph`, and `session_health`.
     public static func telemetryWidgets() -> DashboardWidgetRendererRegistry {
         var registry = DashboardWidgetRendererRegistry()
 
@@ -39,14 +39,11 @@ extension DashboardWidgetRendererRegistry {
         registry.register(
             .transactions,
             registration: DashboardWidgetRegistration(
-                chrome: { context in
-                    makeTransactionsChrome(for: context)
-                },
-                makeBody: { context in
-                    makeTransactionsBody(for: context)
-                }
+                chrome: makeTransactionsChrome,
+                makeBody: makeTransactionsBody
             )
         )
+        registerServiceGraphWidget(into: &registry)
 
         registry.register(
             .sessionHealth,

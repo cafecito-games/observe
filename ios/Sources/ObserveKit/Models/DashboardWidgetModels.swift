@@ -45,6 +45,7 @@ public enum DashboardWidgetType: String, Sendable, Hashable, CaseIterable, Codab
     case alertList = "alert_list"
     case logStream = "log_stream"
     case transactions
+    case serviceGraph = "service_graph"
     case note
 }
 

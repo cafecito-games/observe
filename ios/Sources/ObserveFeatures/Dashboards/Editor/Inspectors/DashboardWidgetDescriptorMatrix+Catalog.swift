@@ -25,6 +25,7 @@ extension DashboardWidgetDescriptorMatrix {
         makeAlertListDescriptor(),
         makeIssueListDescriptor(),
         makeTransactionsDescriptor(),
+        makeServiceGraphDescriptor(),
         makeSessionHealthDescriptor(),
         makeNoteDescriptor(),
     ]
@@ -318,6 +319,24 @@ extension DashboardWidgetDescriptorMatrix {
             staticAndOperationalFields: [
                 .service, .operation, .name, .minimumDurationMilliseconds, .limit,
             ],
+            visualizationFields: [],
+            requiredFields: [],
+            supportsLogBucketStep: false
+        )
+    }
+
+    private static func makeServiceGraphDescriptor() -> DashboardWidgetDescriptor {
+        DashboardWidgetDescriptor(
+            widgetType: .serviceGraph,
+            displayName: "Service Dependencies",
+            systemImage: "point.3.connected.trianglepath.dotted",
+            requiresDataSource: false,
+            supportedInputModes: [.none],
+            namedQueryFilter: .any,
+            aggregationPolicy: .none,
+            supportsAggregationOrder: false,
+            scopeFields: [.title, .span, .project, .range],
+            staticAndOperationalFields: [.limit],
             visualizationFields: [],
             requiredFields: [],
             supportsLogBucketStep: false

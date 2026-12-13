@@ -131,7 +131,7 @@ public enum DashboardTelemetryNavigation: Sendable {
                 attributes: dictionary(from: request.attributes),
                 traceID: request.traceID
             )
-        case .metric, .metricDistribution, .metricBatch, .issues, .alerts, .transactions, .sessions:
+        case .metric, .metricDistribution, .metricBatch, .issues, .alerts, .transactions, .serviceGraph, .sessions:
             return nil
         }
     }
@@ -222,6 +222,8 @@ public enum DashboardTelemetryNavigation: Sendable {
         case .log(let request):
             return request.window
         case .transactions(let request):
+            return request.window
+        case .serviceGraph(let request):
             return request.window
         case .sessions(let request):
             return request.window

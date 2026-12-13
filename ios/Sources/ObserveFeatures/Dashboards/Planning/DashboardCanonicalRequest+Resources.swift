@@ -97,6 +97,32 @@ public struct CanonicalTransactionRequest: Sendable, Hashable {
     }
 }
 
+/// Canonical request identity for `GET /v1/traces/service-graph`.
+public struct CanonicalServiceGraphRequest: Sendable, Hashable {
+    public let project: String
+    public let window: DashboardAbsoluteWindow
+    public let limit: Int?
+
+    public init(
+        project: String,
+        window: DashboardAbsoluteWindow,
+        limit: Int?
+    ) {
+        self.project = project.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.window = window
+        self.limit = limit.flatMap { $0 > 0 ? $0 : nil }
+    }
+
+    /// ObserveKit ``ServiceGraphQuery`` ready for `TraceService.fetchServiceGraph(_:)`.
+    public var serviceGraphQuery: ServiceGraphQuery {
+        ServiceGraphQuery(
+            project: project,
+            timeRange: window.timeRange,
+            limit: limit
+        )
+    }
+}
+
 /// Canonical request identity for `GET /v1/sessions`.
 public struct CanonicalSessionRequest: Sendable, Hashable {
     public let project: String?
@@ -137,6 +163,7 @@ public enum DashboardRequestKey: Sendable, Hashable {
     case issues(CanonicalIssueRequest)
     case alerts(CanonicalAlertRequest)
     case transactions(CanonicalTransactionRequest)
+    case serviceGraph(CanonicalServiceGraphRequest)
     case sessions(CanonicalSessionRequest)
 
     /// Indicates whether this key represents a long-lived SSE stream rather than a unary fetch.
@@ -159,6 +186,8 @@ public enum DashboardRequestKey: Sendable, Hashable {
             return request.step != nil ? .distributionHeatmap : .histogram
         case .metricBatch:
             return .formula
+        case .serviceGraph:
+            return .serviceGraph
         case .metric, .log, .logStream, .issues, .alerts, .transactions, .sessions:
             return nil
         }

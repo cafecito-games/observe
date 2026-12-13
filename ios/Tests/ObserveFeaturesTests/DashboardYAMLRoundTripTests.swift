@@ -67,7 +67,7 @@ struct DashboardYAMLRoundTripTests {
         }
     }
 
-    @Test("Legacy 16-widget CLI fixture decodes legacy widget types and preserves unknown-field fixture verbatim")
+    @Test("Legacy CLI fixture plus service_graph round-trip YAML/JSON losslessly and preserve unknown fields")
     @MainActor
     func losslessEditSessionPreservesAllWidgetsAndUnknownFields() throws {
         // Legacy 16 widget types from CLI valid_all_widgets.yaml (kept byte-identical to CLI testdata).
@@ -75,19 +75,21 @@ struct DashboardYAMLRoundTripTests {
         let allWidgetsJSON = try DashboardYAMLCodec.parseToCanonicalJSON(allWidgetsYAML)
         let allWidgetsSession = try DashboardEditSession(rawJSON: allWidgetsJSON, origin: .newBoard)
 
-        var seenTypes: Set<DashboardWidgetType> = []
-        for section in allWidgetsSession.lastCompiledSnapshot.document.sections {
-            for row in section.rows {
-                for widget in row.widgets {
-                    if let knownType = widget.kind.knownType {
-                        seenTypes.insert(knownType)
-                    }
-                }
-            }
-        }
-        let expectedLegacyTypes = Set(DashboardWidgetType.allCases).subtracting([.pie, .boxPlot])
+        var seenTypes = collectKnownWidgetTypes(in: allWidgetsSession.lastCompiledSnapshot.document)
+        let expectedLegacyTypes = Set(DashboardWidgetType.allCases).subtracting([.pie, .boxPlot, .serviceGraph])
         #expect(seenTypes == expectedLegacyTypes)
         #expect(seenTypes.count == 16)
+
+        // Service graph widget round-trips through YAML -> canonical JSON -> edit session -> YAML -> identical JSON.
+        let serviceGraphJSON = try DashboardYAMLCodec.parseToCanonicalJSON(Self.serviceGraphRoundTripYAML)
+        let serviceGraphSession = try DashboardEditSession(rawJSON: serviceGraphJSON, origin: .newBoard)
+        let emittedYAML = try DashboardYAMLCodec.emitYAML(
+            fromJSONData: serviceGraphSession.lastCompiledSnapshot.canonicalJSON
+        )
+        #expect(try DashboardYAMLCodec.parseToCanonicalJSON(emittedYAML) == serviceGraphJSON)
+        seenTypes.formUnion(collectKnownWidgetTypes(in: serviceGraphSession.lastCompiledSnapshot.document))
+        #expect(seenTypes == Set(DashboardWidgetType.allCases).subtracting([.pie, .boxPlot]))
+        #expect(seenTypes.count == 17)
 
         // Unknown additive fields and future widget type from valid_unknown_fields.yaml.
         let unknownYAML = try ObserveContractFixtures.rawDashboardYAMLFixture(named: "valid_unknown_fields")
@@ -97,7 +99,8 @@ struct DashboardYAMLRoundTripTests {
 
         try unknownSession.setTitle("Updated forward-compatible board")
         let updatedYAML = try DashboardYAMLCodec.emitYAML(
-            fromJSONData: unknownSession.lastCompiledSnapshot.canonicalJSON)
+            fromJSONData: unknownSession.lastCompiledSnapshot.canonicalJSON
+        )
         let reparsed = try DashboardYAMLCodec.parseToJSONObject(updatedYAML)
         #expect(reparsed["title"] == .string("Updated forward-compatible board"))
         #expect(reparsed["future_board_flag"] == .bool(true))
@@ -174,4 +177,27 @@ struct DashboardYAMLRoundTripTests {
         #expect(widgets[1].groupBy == ["release", "region"] && widgets[1].top == 8 && widgets[1].unit == "ms")
         #expect(widgets[1].unknownFields["future_whiskers"] == .string("tukey"))
     }
+
+    private func collectKnownWidgetTypes(in document: DashboardDocument) -> Set<DashboardWidgetType> {
+        Set(document.sections.flatMap(\.rows).flatMap(\.widgets).compactMap(\.kind.knownType))
+    }
+
+    private static let serviceGraphRoundTripYAML = """
+        version: 1
+        dashboard: service-deps-board
+        title: Service dependencies
+        project: checkout-api
+        sections:
+          - id: topology
+            title: Topology
+            rows:
+              - height: tall
+                widgets:
+                  - type: service_graph
+                    title: Service dependencies
+                    span: 12
+                    project: checkout-api
+                    range: 1h
+                    limit: 50
+        """
 }
