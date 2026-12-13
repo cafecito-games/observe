@@ -4063,6 +4063,12 @@ components:
         colour_by:
           $ref: "#/components/schemas/ColourThresholds"
           description: Threshold colouring rules for stat, meter, and bar widgets.
+        colour_scale:
+          description: Perceptually ordered luminance colour scale for calendar_heatmap widgets (sequential by default, or severity).
+          enum:
+            - sequential
+            - severity
+          type: string
         compare:
           description: Delta comparison mode for stat widgets.
           enum:
@@ -4250,6 +4256,11 @@ components:
         tile_values:
           description: Whether each status_grid tile displays the formatted latest sample value alongside status text and icon (defaults to false).
           type: boolean
+        time_zone:
+          description: IANA time zone used to bucket calendar_heatmap days (defaults to UTC).
+          examples:
+            - UTC
+          type: string
         title:
           description: Optional display title shown in the widget header.
           type: string
@@ -4272,6 +4283,7 @@ components:
             - bar
             - pie
             - heatmap
+            - calendar_heatmap
             - status_grid
             - histogram
             - box_plot
@@ -4286,6 +4298,12 @@ components:
           type: string
         unit:
           description: Display unit label (e.g. ms, %, req/s).
+          type: string
+        week_start:
+          description: First day of each week column in calendar_heatmap widgets (monday by default, or sunday).
+          enum:
+            - monday
+            - sunday
           type: string
         where:
           additionalProperties:

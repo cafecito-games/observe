@@ -8,7 +8,7 @@ extension DashboardWidgetDescriptorMatrix {
     internal static let metricDescriptors: [DashboardWidgetDescriptor] = [
         makeStatDescriptor(), makeMeterDescriptor(), makeTimeseriesDescriptor(),
         makeQuantileBandDescriptor(), makeStackedAreaDescriptor(), makeBarDescriptor(),
-        makePieDescriptor(), makeHeatmapDescriptor(), makeStatusGridDescriptor(),
+        makePieDescriptor(), makeHeatmapDescriptor(), makeCalendarHeatmapDescriptor(), makeStatusGridDescriptor(),
         makeHistogramDescriptor(), makeBoxPlotDescriptor(), makeStateTimelineDescriptor(),
     ]
 

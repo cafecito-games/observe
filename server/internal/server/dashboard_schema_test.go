@@ -116,6 +116,20 @@ func TestDashboardHumaSchemaGeneration(t *testing.T) {
 		assert.Equal(t, "boolean", tileValuesProp.Type)
 	}
 
+	if dashboard.IsValidWidgetType("calendar_heatmap") {
+		timeZoneProp := widgetSchema.Properties["time_zone"]
+		require.NotNil(t, timeZoneProp, "time_zone must reach the contract")
+		assert.Equal(t, "string", timeZoneProp.Type)
+
+		weekStartProp := widgetSchema.Properties["week_start"]
+		require.NotNil(t, weekStartProp, "week_start must reach the contract")
+		assert.Equal(t, []any{"monday", "sunday"}, weekStartProp.Enum)
+
+		colourScaleProp := widgetSchema.Properties["colour_scale"]
+		require.NotNil(t, colourScaleProp, "colour_scale must reach the contract")
+		assert.Equal(t, []any{"sequential", "severity"}, colourScaleProp.Enum)
+	}
+
 	rowSchema := schemas["Row"]
 	require.NotNil(t, rowSchema)
 	heightProp := rowSchema.Properties["height"]

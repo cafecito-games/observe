@@ -85,6 +85,19 @@ extension DashboardWidgetDescriptorMatrixTests {
             mustForbidEverywhere: [.levels, .search, .of, .aggregationOrder, .aggregations, .markdown]
         ),
         MatrixExpectation(
+            type: .calendarHeatmap, requiresDataSource: true, supportsFormula: false, supportsInlineLogs: true,
+            supportsAggOrder: false, expectedAggregationPolicy: .additiveOnly, expectedNamedQueryFilter: .any,
+            mustAllowInDefaultMode: [
+                .title, .span, .query, .aggregation, .timeZone, .weekStart, .colourScale, .unit,
+            ],
+            mustForbidEverywhere: [
+                .formula, .groupBy, .top, .step, .limit, .of, .style, .aggregationOrder, .aggregations,
+                .stackMode, .histogramMode, .compare, .sparkline, .colourBy, .threshold, .pieStyle, .showTotal,
+                .pieLabels, .orientation, .barMode, .categoryBy, .seriesBy, .stateMap, .freshness, .statusSort,
+                .tileValues, .mermaid, .bindings, .markdown,
+            ]
+        ),
+        MatrixExpectation(
             type: .statusGrid, requiresDataSource: true, supportsFormula: true, supportsInlineLogs: false,
             supportsAggOrder: false, expectedAggregationPolicy: .anyCanonical, expectedNamedQueryFilter: .metricsOnly,
             mustAllowInDefaultMode: [

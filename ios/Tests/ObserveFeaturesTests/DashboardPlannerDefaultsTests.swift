@@ -160,7 +160,7 @@ struct DashboardPlannerDefaultsTests {
         )
 
         let expectedLegacyTypes = Set(DashboardWidgetType.allCases).subtracting([
-            .pie, .statusGrid, .diagram, .stateTimeline,
+            .pie, .calendarHeatmap, .statusGrid, .diagram, .stateTimeline,
         ])
         #expect(Set(plan.allWidgets.compactMap(\.kind.knownType)) == expectedLegacyTypes)
         for widget in plan.allWidgets {

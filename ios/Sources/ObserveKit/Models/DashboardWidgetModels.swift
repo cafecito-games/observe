@@ -39,6 +39,7 @@ public enum DashboardWidgetType: String, Sendable, Hashable, CaseIterable, Codab
     case bar
     case pie
     case heatmap
+    case calendarHeatmap = "calendar_heatmap"
     case statusGrid = "status_grid"
     case histogram
     case boxPlot = "box_plot"
@@ -208,6 +209,9 @@ public struct DashboardWidget: Sendable, Hashable, Identifiable {
     public let groupBy: [String]
     public let top: Int?
     public let heatmapMode: DashboardHeatmapMode?
+    public let timeZone: String?
+    public let weekStart: DashboardWeekStart?
+    public let colourScale: DashboardColourScale?
 
     public let aggregation: MetricAggregation?
     public let aggregationOrder: DashboardAggregationOrder?
@@ -300,6 +304,9 @@ public struct DashboardWidget: Sendable, Hashable, Identifiable {
         freshness: String? = nil,
         statusSort: DashboardStatusGridSort? = nil,
         tileValues: Bool = false,
+        timeZone: String? = nil,
+        weekStart: DashboardWeekStart? = nil,
+        colourScale: DashboardColourScale? = nil,
         ruleset: String? = nil,
         states: [AlertStatus] = [],
         levels: [LogLevel] = [],
@@ -325,6 +332,7 @@ public struct DashboardWidget: Sendable, Hashable, Identifiable {
         (self.top, self.heatmapMode, self.aggregation, self.aggregationOrder) = (
             top, heatmapMode, aggregation, aggregationOrder
         )
+        (self.timeZone, self.weekStart, self.colourScale) = (timeZone, weekStart, colourScale)
         (self.aggregations, self.step, self.unit, self.stackMode) = (aggregations, step, unit, stackMode)
         (self.histogramMode, self.compare, self.sparkline) = (histogramMode, compare, sparkline)
         (self.colourBy, self.threshold) = (colourBy, threshold)

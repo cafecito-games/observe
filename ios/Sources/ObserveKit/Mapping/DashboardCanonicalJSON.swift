@@ -216,6 +216,9 @@ extension DashboardCanonicalJSON {
         into object: inout [String: JSONValue]
     ) {
         setString("heatmap_mode", widget.heatmapMode?.rawValue, in: &object)
+        setString("time_zone", widget.timeZone, in: &object)
+        setString("week_start", widget.weekStart?.rawValue, in: &object)
+        setString("colour_scale", widget.colourScale?.rawValue, in: &object)
         setString("agg", widget.aggregation?.rawValue, in: &object)
         setString("agg_order", widget.aggregationOrder?.rawValue, in: &object)
         setStringArray("aggs", widget.aggregations.map(\.rawValue), in: &object)

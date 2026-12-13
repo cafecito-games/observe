@@ -19,6 +19,9 @@ public enum DashboardWidgetField: String, Sendable, Hashable, CaseIterable {
     case groupBy = "group_by"
     case top
     case heatmapMode = "heatmap_mode"
+    case timeZone = "time_zone"
+    case weekStart = "week_start"
+    case colourScale = "colour_scale"
     case aggregation = "agg"
     case aggregationOrder = "agg_order"
     case aggregations = "aggs"
@@ -66,6 +69,7 @@ public enum DashboardWidgetField: String, Sendable, Hashable, CaseIterable {
         .query: "Named Query", .formula: "Formula", .source: "Data Source", .metric: "Metric",
         .whereFilters: "Where Filters", .groupBy: "Group By", .top: "Top N",
         .heatmapMode: "Heatmap Mode",
+        .timeZone: "Time Zone", .weekStart: "Week Start", .colourScale: "Colour Scale",
         .aggregation: "Aggregation", .aggregationOrder: "Aggregation Order",
         .aggregations: "Quantiles", .step: "Bucket Step", .unit: "Unit",
         .stackMode: "Stack Mode", .histogramMode: "Display Mode",
@@ -236,19 +240,20 @@ internal struct DashboardWidgetDescriptor: Sendable, Hashable {
         switch source {
         case .metrics:
             allowed.insert(.whereFilters)
-            allowed.insert(.groupBy)
-            allowed.insert(.top)
-            if widgetType != .histogram && widgetType != .boxPlot { allowed.insert(.step) }
+            if widgetType != .calendarHeatmap {
+                allowed.formUnion([.groupBy, .top])
+            }
+            if widgetType != .histogram && widgetType != .boxPlot && widgetType != .calendarHeatmap {
+                allowed.insert(.step)
+            }
             if aggregationPolicy == .anyCanonical || aggregationPolicy == .additiveOnly {
                 allowed.insert(.aggregation)
             } else if aggregationPolicy == .quantilesListOnly {
                 allowed.insert(.aggregations)
             }
         case .logs:
-            allowed.insert(.whereFilters)
-            allowed.insert(.search)
-            allowed.insert(.levels)
-            allowed.insert(.limit)
+            allowed.formUnion([.whereFilters, .search, .levels])
+            if widgetType != .calendarHeatmap { allowed.insert(.limit) }
             if widgetType == .bar {
                 allowed.insert(.groupBy)
                 allowed.insert(.top)
@@ -374,23 +379,15 @@ internal enum DashboardWidgetDescriptorMatrix: Sendable {
             ("op", widget.operation), ("name", widget.name),
             ("q", widget.search), ("ruleset", widget.ruleset),
         ]
-        for (field, value) in varFields {
-            if let value {
-                DashboardInspectorValidation.appendUndeclaredVariableDiagnostics(
-                    in: value,
-                    field: field,
-                    declaredVariables: declaredVariables,
-                    into: &diagnostics
-                )
-            }
+        for (field, value) in varFields where value != nil {
+            DashboardInspectorValidation.appendUndeclaredVariableDiagnostics(
+                in: value ?? "", field: field, declaredVariables: declaredVariables, into: &diagnostics
+            )
         }
         for key in widget.whereFilters.keys.sorted() {
             if let value = widget.whereFilters[key] {
                 DashboardInspectorValidation.appendUndeclaredVariableDiagnostics(
-                    in: value,
-                    field: "where.\(key)",
-                    declaredVariables: declaredVariables,
-                    into: &diagnostics
+                    in: value, field: "where.\(key)", declaredVariables: declaredVariables, into: &diagnostics
                 )
             }
         }

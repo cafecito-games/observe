@@ -87,8 +87,8 @@ struct DashboardMetricRegistryTests {
     func metricWidgetsRegistryAndSwiftUIHosting() async {
         let registry = DashboardWidgetRendererRegistry.metricWidgets()
         let expected: Set<DashboardWidgetType> = [
-            .stat, .meter, .timeseries, .quantileBand, .stackedArea, .bar, .pie, .heatmap, .statusGrid, .histogram,
-            .boxPlot, .stateTimeline,
+            .stat, .meter, .timeseries, .quantileBand, .stackedArea, .bar, .pie, .heatmap, .calendarHeatmap,
+            .statusGrid, .histogram, .boxPlot, .stateTimeline,
         ]
         #expect(registry.registeredTypes == expected)
 
@@ -240,11 +240,14 @@ extension DashboardMetricRegistryTests {
                 positionIndex: 7, type: .heatmap, title: "Heat", metric: "api.latency", aggregation: .p99
             ),
             Fixtures.makeWidget(
-                positionIndex: 8, type: .statusGrid, title: "Fleet", metric: "api.latency", groupBy: ["service"],
+                positionIndex: 8, type: .calendarHeatmap, title: "Daily", metric: "http.requests", aggregation: .sum
+            ),
+            Fixtures.makeWidget(
+                positionIndex: 9, type: .statusGrid, title: "Fleet", metric: "api.latency", groupBy: ["service"],
                 aggregation: .last, colourBy: DashboardColourThresholds(warnAbove: 200, criticalAbove: 500)
             ),
-            Fixtures.makeWidget(positionIndex: 9, type: .histogram, title: "Dist", metric: "api.latency"),
-            Fixtures.makeWidget(positionIndex: 10, type: .boxPlot, title: "Spread", metric: "api.latency"),
+            Fixtures.makeWidget(positionIndex: 10, type: .histogram, title: "Dist", metric: "api.latency"),
+            Fixtures.makeWidget(positionIndex: 11, type: .boxPlot, title: "Spread", metric: "api.latency"),
         ]
         return Fixtures.makeDocument(widgets: widgets)
     }

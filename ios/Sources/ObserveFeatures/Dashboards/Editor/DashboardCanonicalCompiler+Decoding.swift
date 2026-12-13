@@ -265,6 +265,9 @@ extension DashboardCanonicalCompiler {
         draft.freshness = widget.freshness
         draft.statusSort = widget.statusSort
         draft.tileValues = widget.tileValues
+        draft.timeZone = widget.timeZone
+        draft.weekStart = widget.weekStart
+        draft.colourScale = widget.colourScale
     }
 
     private static func populateFilterFields(

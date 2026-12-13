@@ -77,6 +77,9 @@ public struct DashboardWidgetDraft: Sendable, Hashable, Identifiable {
     public internal(set) var freshness: String?
     public internal(set) var statusSort: DashboardStatusGridSort?
     public internal(set) var tileValues: Bool
+    public internal(set) var timeZone: String?
+    public internal(set) var weekStart: DashboardWeekStart?
+    public internal(set) var colourScale: DashboardColourScale?
 
     public internal(set) var ruleset: String?
     public internal(set) var states: [AlertStatus]
@@ -138,6 +141,9 @@ public struct DashboardWidgetDraft: Sendable, Hashable, Identifiable {
         freshness: String? = nil,
         statusSort: DashboardStatusGridSort? = nil,
         tileValues: Bool = false,
+        timeZone: String? = nil,
+        weekStart: DashboardWeekStart? = nil,
+        colourScale: DashboardColourScale? = nil,
         ruleset: String? = nil,
         states: [AlertStatus] = [],
         levels: [LogLevel] = [],
@@ -186,6 +192,7 @@ public struct DashboardWidgetDraft: Sendable, Hashable, Identifiable {
         (self.pieStyle, self.showTotal, self.pieLabels) = (pieStyle, showTotal, pieLabels)
         (self.orientation, self.barMode, self.categoryBy, self.seriesBy) = (orientation, barMode, categoryBy, seriesBy)
         (self.freshness, self.statusSort, self.tileValues) = (freshness, statusSort, tileValues)
+        (self.timeZone, self.weekStart, self.colourScale) = (timeZone, weekStart, colourScale)
         (self.ruleset, self.states, self.levels, self.search) = (ruleset, states, levels, search)
         (self.status, self.level, self.orderBy) = (status, level, orderBy)
         (self.service, self.operation, self.name) = (service, operation, name)
@@ -223,6 +230,21 @@ extension DashboardWidgetDraft {
 
     public var effectiveStatusSort: DashboardStatusGridSort {
         statusSort ?? .name
+    }
+
+    public var effectiveTimeZone: String {
+        guard let timeZone, !timeZone.isEmpty else {
+            return DashboardWidget.defaultCalendarHeatmapTimeZone
+        }
+        return timeZone
+    }
+
+    public var effectiveWeekStart: DashboardWeekStart {
+        weekStart ?? .monday
+    }
+
+    public var effectiveColourScale: DashboardColourScale {
+        colourScale ?? .sequential
     }
 
     public var effectiveHeatmapMode: DashboardHeatmapMode {
@@ -340,6 +362,9 @@ extension DashboardWidgetDraft {
         freshness = source.freshness
         statusSort = source.statusSort
         tileValues = source.tileValues
+        timeZone = source.timeZone
+        weekStart = source.weekStart
+        colourScale = source.colourScale
     }
 
     private mutating func copyFilterFields(from source: DashboardWidgetDraft) {

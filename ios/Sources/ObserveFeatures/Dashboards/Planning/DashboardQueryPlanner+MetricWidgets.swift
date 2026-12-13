@@ -57,6 +57,8 @@ extension DashboardQueryPlanner {
         switch widgetType {
         case .heatmap where widget.effectiveHeatmapMode == .distribution:
             return try compileDistributionHeatmapWidget(widget, context: context)
+        case .calendarHeatmap:
+            return try compileCalendarHeatmapWidget(widget, context: context)
         case .stat, .meter, .timeseries, .stackedArea, .bar, .pie, .heatmap, .statusGrid, .stateTimeline:
             return try compileMetricOrLogWidget(widget, widgetType: widgetType, context: context)
         case .quantileBand:

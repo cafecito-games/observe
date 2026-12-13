@@ -11,7 +11,7 @@ extension DashboardWidgetInspectorView {
         .heatmapMode, .aggregation, .aggregationOrder, .aggregations, .step, .groupBy, .top,
         .whereFilters, .unit, .stackMode, .histogramMode, .compare, .sparkline, .colourBy, .threshold, .of, .style,
         .pieStyle, .showTotal, .pieLabels, .orientation, .barMode, .categoryBy, .seriesBy, .stateMap,
-        .freshness, .statusSort, .tileValues,
+        .freshness, .statusSort, .tileValues, .timeZone, .weekStart, .colourScale,
     ]
 
     internal func hasAnyMetricOrChartControl(in allowedFields: Set<DashboardWidgetField>) -> Bool {
@@ -164,21 +164,10 @@ extension DashboardWidgetInspectorView {
         if allowedFields.contains(.histogramMode) {
             histogramModeControl(widget: widget, allDiagnostics: allDiagnostics)
         }
-        compareAndSparklineControls(
-            widget: widget,
-            allowedFields: allowedFields,
-            allDiagnostics: allDiagnostics
-        )
-        pieDisplayControls(
-            widget: widget,
-            allowedFields: allowedFields,
-            allDiagnostics: allDiagnostics
-        )
-        statusGridDisplayControls(
-            widget: widget,
-            allowedFields: allowedFields,
-            allDiagnostics: allDiagnostics
-        )
+        compareAndSparklineControls(widget: widget, allowedFields: allowedFields, allDiagnostics: allDiagnostics)
+        pieDisplayControls(widget: widget, allowedFields: allowedFields, allDiagnostics: allDiagnostics)
+        statusGridDisplayControls(widget: widget, allowedFields: allowedFields, allDiagnostics: allDiagnostics)
+        calendarHeatmapDisplayControls(widget: widget, allowedFields: allowedFields, allDiagnostics: allDiagnostics)
     }
 
     @ViewBuilder

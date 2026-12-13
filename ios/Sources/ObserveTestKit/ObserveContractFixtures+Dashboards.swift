@@ -140,4 +140,11 @@ extension ObserveContractFixtures {
             from: rawDashboardData(named: "record_status_grid_v1")
         )
     }
+
+    /// Dashboard record exercising `type: calendar_heatmap` with `time_zone`, `week_start`, and `colour_scale`.
+    public static func calendarHeatmapDashboardRecord() throws -> DashboardRecord {
+        try ObserveWireDecoder.decodeDashboardRecord(
+            from: rawDashboardData(named: "record_calendar_heatmap_v1")
+        )
+    }
 }

@@ -43,6 +43,7 @@ public enum DashboardDecoder: Sendable {
     internal static let widgetKnownKeys: Set<String> = [
         "type", "title", "span", "project", "range",
         "query", "formula", "source", "metric", "where", "group_by", "top", "heatmap_mode",
+        "time_zone", "week_start", "colour_scale",
         "agg", "agg_order", "aggs", "step", "unit", "stack_mode", "histogram_mode", "compare", "sparkline",
         "colour_by", "threshold", "of", "style", "pie_style", "show_total", "pie_labels",
         "orientation", "bar_mode", "category_by", "series_by", "state_map",

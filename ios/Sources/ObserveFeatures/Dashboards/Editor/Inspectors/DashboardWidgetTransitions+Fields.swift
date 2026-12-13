@@ -209,6 +209,9 @@ internal enum DashboardWidgetFieldCodec: Sendable {
         FieldBinding(field: .freshness, isPopulated: { $0.freshness != nil }, clear: { $0.setFreshness(nil) }),
         FieldBinding(field: .statusSort, isPopulated: { $0.statusSort != nil }, clear: { $0.setStatusSort(nil) }),
         FieldBinding(field: .tileValues, isPopulated: { $0.tileValues }, clear: { $0.setTileValues(false) }),
+        FieldBinding(field: .timeZone, isPopulated: { $0.timeZone != nil }, clear: { $0.setTimeZone(nil) }),
+        FieldBinding(field: .weekStart, isPopulated: { $0.weekStart != nil }, clear: { $0.setWeekStart(nil) }),
+        FieldBinding(field: .colourScale, isPopulated: { $0.colourScale != nil }, clear: { $0.setColourScale(nil) }),
     ]
 
     private static let operationalAndNoteBindings: [FieldBinding] = [

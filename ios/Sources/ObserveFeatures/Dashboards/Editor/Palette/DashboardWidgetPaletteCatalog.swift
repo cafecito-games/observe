@@ -210,6 +210,18 @@ public enum DashboardWidgetPaletteCatalog: Sendable {
             isFeatured: false
         ),
         DashboardWidgetPaletteItem(
+            widgetType: .calendarHeatmap,
+            title: "Calendar heatmap",
+            subtitle: "Daily activity grid aligned by weekday and time zone",
+            systemImage: "calendar",
+            group: .chartsAndDistributions,
+            keywords: [
+                "calendar", "heatmap", "daily", "activity", "incidents", "weeks", "months", "time_zone", "weekday",
+            ],
+            requiresQueryConfiguration: true,
+            isFeatured: false
+        ),
+        DashboardWidgetPaletteItem(
             widgetType: .histogram,
             title: "Distribution",
             subtitle: "Value distribution histogram buckets",
@@ -352,19 +364,11 @@ extension DashboardWidgetPaletteCatalog {
     public static func item(for widgetType: DashboardWidgetType) -> DashboardWidgetPaletteItem {
         allItems.first { $0.widgetType == widgetType }
             ?? DashboardWidgetPaletteItem(
-                widgetType: widgetType,
-                title: widgetType.rawValue,
-                subtitle: "",
-                systemImage: "square.grid.2x2",
-                group: .operationalAndStreams,
-                keywords: [],
-                requiresQueryConfiguration: false,
-                isFeatured: false
+                widgetType: widgetType, title: widgetType.rawValue, subtitle: "", systemImage: "square.grid.2x2",
+                group: .operationalAndStreams, keywords: [], requiresQueryConfiguration: false, isFeatured: false
             )
     }
-}
 
-extension DashboardWidgetPaletteCatalog {
     /// Returns matching palette items grouped in canonical category order.
     public static func groupedSections(matching searchQuery: String = "") -> [DashboardWidgetPaletteSection] {
         DashboardWidgetPaletteGroup.allCases.compactMap { group in
@@ -377,19 +381,14 @@ extension DashboardWidgetPaletteCatalog {
     /// ``DashboardWidgetDisplayTitle`` conventions.
     public static func displayTitle(for widget: DashboardWidgetDraft) -> String {
         let explicit = widget.title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        if !explicit.isEmpty {
-            return explicit
-        }
+        if !explicit.isEmpty { return explicit }
         switch widget.kind {
         case .unsupported(let rawType):
             let trimmed = rawType.trimmingCharacters(in: .whitespacesAndNewlines)
             return trimmed.isEmpty ? "Unknown widget" : trimmed
         case .known(let widgetType):
             let metric = widget.metric?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            if !metric.isEmpty {
-                return metric
-            }
-            return item(for: widgetType).title
+            return metric.isEmpty ? item(for: widgetType).title : metric
         }
     }
 }

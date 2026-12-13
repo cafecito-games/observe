@@ -19,6 +19,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	_ "time/tzdata"
 )
 
 const (
@@ -48,13 +49,17 @@ const (
 
 	// MinStatusGridFreshness is the minimum allowed freshness window, matching Observe's 10-second metric rollup granularity.
 	MinStatusGridFreshness = 10 * time.Second
+
+	// DefaultTimeZone is assumed when a calendar_heatmap widget omits time_zone.
+	DefaultTimeZone = "UTC"
 )
 
 var (
-	namePattern         = regexp.MustCompile(NamePattern)
-	variableNamePattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,63}$`)
-	queryNamePattern    = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,63}$`)
-	clockTimePattern    = regexp.MustCompile(`^\d{2}:\d{2}$`)
+	namePattern            = regexp.MustCompile(NamePattern)
+	variableNamePattern    = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,63}$`)
+	queryNamePattern       = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,63}$`)
+	clockTimePattern       = regexp.MustCompile(`^\d{2}:\d{2}$`)
+	timeZoneSegmentPattern = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_+-]*$`)
 )
 
 // NamePattern is the regular expression a dashboard name must match. It is
@@ -393,6 +398,125 @@ func (s *StatusGridSort) UnmarshalText(text []byte) error {
 	return nil
 }
 
+// WeekStart selects the first day of the week row in a calendar_heatmap widget.
+type WeekStart string
+
+// Supported first-day-of-week modes for calendar_heatmap widgets.
+const (
+	// WeekStartMonday starts each calendar_heatmap week column on Monday (default).
+	WeekStartMonday WeekStart = "monday"
+
+	// WeekStartSunday starts each calendar_heatmap week column on Sunday.
+	WeekStartSunday WeekStart = "sunday"
+
+	// DefaultWeekStart is assumed when a calendar_heatmap widget omits week_start.
+	DefaultWeekStart = WeekStartMonday
+)
+
+// IsValidWeekStart reports whether weekStart is a supported calendar_heatmap week start.
+func IsValidWeekStart(weekStart WeekStart) bool {
+	return weekStart == WeekStartMonday || weekStart == WeekStartSunday
+}
+
+// UnmarshalJSON decodes a JSON week_start value while rejecting explicit null
+// or empty string values so only omitted fields fall back to DefaultWeekStart.
+func (w *WeekStart) UnmarshalJSON(data []byte) error {
+	if bytes.Equal(bytes.TrimSpace(data), []byte("null")) {
+		return errors.New("week_start must be a non-empty string, not null")
+	}
+	var raw string
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	if raw == "" {
+		return errors.New("week_start must not be empty")
+	}
+	*w = WeekStart(raw)
+	return nil
+}
+
+// UnmarshalText decodes a YAML or text week_start value while rejecting
+// explicit empty values so only omitted fields fall back to DefaultWeekStart.
+func (w *WeekStart) UnmarshalText(text []byte) error {
+	if len(text) == 0 {
+		return errors.New("week_start must not be empty")
+	}
+	*w = WeekStart(text)
+	return nil
+}
+
+// ColourScale selects the perceptually ordered luminance scale for calendar_heatmap widgets.
+type ColourScale string
+
+// Supported colour scales for calendar_heatmap widgets.
+const (
+	// ColourScaleSequential renders a single-hue perceptually monotonic blue ramp (default).
+	ColourScaleSequential ColourScale = "sequential"
+
+	// ColourScaleSeverity renders a perceptually monotonic amber-to-crimson incident ramp.
+	ColourScaleSeverity ColourScale = "severity"
+
+	// DefaultColourScale is assumed when a calendar_heatmap widget omits colour_scale.
+	DefaultColourScale = ColourScaleSequential
+)
+
+// IsValidColourScale reports whether scale is a supported calendar_heatmap colour scale.
+func IsValidColourScale(scale ColourScale) bool {
+	return scale == ColourScaleSequential || scale == ColourScaleSeverity
+}
+
+// UnmarshalJSON decodes a JSON colour_scale value while rejecting explicit null
+// or empty string values so only omitted fields fall back to DefaultColourScale.
+func (c *ColourScale) UnmarshalJSON(data []byte) error {
+	if bytes.Equal(bytes.TrimSpace(data), []byte("null")) {
+		return errors.New("colour_scale must be a non-empty string, not null")
+	}
+	var raw string
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	if raw == "" {
+		return errors.New("colour_scale must not be empty")
+	}
+	*c = ColourScale(raw)
+	return nil
+}
+
+// UnmarshalText decodes a YAML or text colour_scale value while rejecting
+// explicit empty values so only omitted fields fall back to DefaultColourScale.
+func (c *ColourScale) UnmarshalText(text []byte) error {
+	if len(text) == 0 {
+		return errors.New("colour_scale must not be empty")
+	}
+	*c = ColourScale(text)
+	return nil
+}
+
+// IsValidTimeZone reports whether zone is "UTC" or a valid slash-qualified IANA
+// Area/Location (or Area/Region/Location) identifier present in IANA tzdata.
+// Rejects empty strings, surrounding whitespace, host-dependent "Local", numeric
+// offsets ("+05:30", "UTC+5", "GMT-4"), legacy 3-letter abbreviations ("PST", "EST"),
+// and path traversal/control characters.
+func IsValidTimeZone(zone string) bool {
+	if zone == DefaultTimeZone {
+		return true
+	}
+	parts := strings.Split(zone, "/")
+	if len(parts) < 2 || len(parts) > 3 {
+		return false
+	}
+	for _, segment := range parts {
+		if !timeZoneSegmentPattern.MatchString(segment) {
+			return false
+		}
+		if segment[0] < 'A' || segment[0] > 'Z' {
+			return false
+		}
+	}
+	_, err := time.LoadLocation(zone)
+	return err == nil
+}
+
 // BarMode selects how a bar widget arranges series across categories.
 type BarMode string
 
@@ -698,28 +822,29 @@ type WidgetType string
 
 // The widget types a dashboard row may contain.
 const (
-	WidgetTypeStat          WidgetType = "stat"
-	WidgetTypeMeter         WidgetType = "meter"
-	WidgetTypeAlertStatus   WidgetType = "alert_status"
-	WidgetTypeSessionHealth WidgetType = "session_health"
-	WidgetTypeTimeseries    WidgetType = "timeseries"
-	WidgetTypeQuantileBand  WidgetType = "quantile_band"
-	WidgetTypeStackedArea   WidgetType = "stacked_area"
-	WidgetTypeLogVolume     WidgetType = "log_volume"
-	WidgetTypeBar           WidgetType = "bar"
-	WidgetTypePie           WidgetType = "pie"
-	WidgetTypeHeatmap       WidgetType = "heatmap"
-	WidgetTypeStatusGrid    WidgetType = "status_grid"
-	WidgetTypeHistogram     WidgetType = "histogram"
-	WidgetTypeBoxPlot       WidgetType = "box_plot"
-	WidgetTypeStateTimeline WidgetType = "state_timeline"
-	WidgetTypeIssueList     WidgetType = "issue_list"
-	WidgetTypeAlertList     WidgetType = "alert_list"
-	WidgetTypeLogStream     WidgetType = "log_stream"
-	WidgetTypeTransactions  WidgetType = "transactions"
-	WidgetTypeServiceGraph  WidgetType = "service_graph"
-	WidgetTypeDiagram       WidgetType = "diagram"
-	WidgetTypeNote          WidgetType = "note"
+	WidgetTypeStat            WidgetType = "stat"
+	WidgetTypeMeter           WidgetType = "meter"
+	WidgetTypeAlertStatus     WidgetType = "alert_status"
+	WidgetTypeSessionHealth   WidgetType = "session_health"
+	WidgetTypeTimeseries      WidgetType = "timeseries"
+	WidgetTypeQuantileBand    WidgetType = "quantile_band"
+	WidgetTypeStackedArea     WidgetType = "stacked_area"
+	WidgetTypeLogVolume       WidgetType = "log_volume"
+	WidgetTypeBar             WidgetType = "bar"
+	WidgetTypePie             WidgetType = "pie"
+	WidgetTypeHeatmap         WidgetType = "heatmap"
+	WidgetTypeCalendarHeatmap WidgetType = "calendar_heatmap"
+	WidgetTypeStatusGrid      WidgetType = "status_grid"
+	WidgetTypeHistogram       WidgetType = "histogram"
+	WidgetTypeBoxPlot         WidgetType = "box_plot"
+	WidgetTypeStateTimeline   WidgetType = "state_timeline"
+	WidgetTypeIssueList       WidgetType = "issue_list"
+	WidgetTypeAlertList       WidgetType = "alert_list"
+	WidgetTypeLogStream       WidgetType = "log_stream"
+	WidgetTypeTransactions    WidgetType = "transactions"
+	WidgetTypeServiceGraph    WidgetType = "service_graph"
+	WidgetTypeDiagram         WidgetType = "diagram"
+	WidgetTypeNote            WidgetType = "note"
 )
 
 var allWidgetTypes = []WidgetType{
@@ -734,6 +859,7 @@ var allWidgetTypes = []WidgetType{
 	WidgetTypeBar,
 	WidgetTypePie,
 	WidgetTypeHeatmap,
+	WidgetTypeCalendarHeatmap,
 	WidgetTypeStatusGrid,
 	WidgetTypeHistogram,
 	WidgetTypeBoxPlot,
@@ -919,7 +1045,7 @@ func rejectInvalidDiagramBindingJSONFields(data []byte) error {
 
 // Widget describes a single visualization or informational tile inside a Row.
 type Widget struct {
-	Type  WidgetType `yaml:"type" json:"type" enum:"stat,meter,alert_status,session_health,timeseries,quantile_band,stacked_area,log_volume,bar,pie,heatmap,status_grid,histogram,box_plot,state_timeline,issue_list,alert_list,log_stream,transactions,service_graph,diagram,note" doc:"Widget visualization type."`
+	Type  WidgetType `yaml:"type" json:"type" enum:"stat,meter,alert_status,session_health,timeseries,quantile_band,stacked_area,log_volume,bar,pie,heatmap,calendar_heatmap,status_grid,histogram,box_plot,state_timeline,issue_list,alert_list,log_stream,transactions,service_graph,diagram,note" doc:"Widget visualization type."`
 	Title string     `yaml:"title,omitempty" json:"title,omitempty" doc:"Optional display title shown in the widget header."`
 	Span  *int       `yaml:"span,omitempty" json:"span,omitempty" minimum:"1" maximum:"12" doc:"Optional column width out of 12; omitted widgets share remaining row columns evenly."`
 
@@ -934,7 +1060,10 @@ type Widget struct {
 	GroupBy []string          `yaml:"group_by,omitempty" json:"group_by,omitempty" doc:"Inline dimensions to group series by."`
 	Top     int               `yaml:"top,omitempty" json:"top,omitempty" minimum:"0" doc:"Inline top-N series limit for grouped queries."`
 
-	HeatmapMode string `yaml:"heatmap_mode,omitempty" json:"heatmap_mode,omitempty" enum:"group,distribution" doc:"Heatmap rows show groups by default, or shared value intervals in distribution mode. Distribution requires a step divisible by 10s."`
+	HeatmapMode string      `yaml:"heatmap_mode,omitempty" json:"heatmap_mode,omitempty" enum:"group,distribution" doc:"Heatmap rows show groups by default, or shared value intervals in distribution mode. Distribution requires a step divisible by 10s."`
+	TimeZone    string      `yaml:"time_zone,omitempty" json:"time_zone,omitempty" example:"UTC" doc:"IANA time zone used to bucket calendar_heatmap days (defaults to UTC)."`
+	WeekStart   WeekStart   `yaml:"week_start,omitempty" json:"week_start,omitempty" enum:"monday,sunday" doc:"First day of each week column in calendar_heatmap widgets (monday by default, or sunday)."`
+	ColourScale ColourScale `yaml:"colour_scale,omitempty" json:"colour_scale,omitempty" enum:"sequential,severity" doc:"Perceptually ordered luminance colour scale for calendar_heatmap widgets (sequential by default, or severity)."`
 
 	Agg           string            `yaml:"agg,omitempty" json:"agg,omitempty" enum:"avg,sum,min,max,last,count,rate,p50,p90,p95,p99" doc:"Metric aggregation function."`
 	AggOrder      AggOrder          `yaml:"agg_order,omitempty" json:"agg_order,omitempty" enum:"before,after" doc:"For a stat or meter widget with a formula, whether agg runs on each operand before the formula (default) or on the formula result after it."`
@@ -984,7 +1113,8 @@ type Widget struct {
 
 // UnmarshalJSON decodes a Widget from JSON, preserving strict unknown-field
 // rejection and rejecting explicit null values on show_total and tile_values as
-// well as explicit null or empty string values on category_by, series_by, and freshness.
+// well as explicit null or empty string values on category_by, series_by,
+// freshness, and time_zone.
 func (w *Widget) UnmarshalJSON(data []byte) error {
 	trimmed := bytes.TrimSpace(data)
 	if bytes.Equal(trimmed, []byte("null")) {
@@ -1039,7 +1169,7 @@ func rejectInvalidWidgetJSONFields(data []byte) error {
 				return errors.New("bindings must be an array, not null")
 			}
 		}
-		if strings.EqualFold(key, "category_by") || strings.EqualFold(key, "series_by") || strings.EqualFold(key, "freshness") {
+		if strings.EqualFold(key, "category_by") || strings.EqualFold(key, "series_by") || strings.EqualFold(key, "freshness") || strings.EqualFold(key, "time_zone") {
 			fieldName := strings.ToLower(key)
 			if bytes.Equal(trimmedValue, []byte("null")) {
 				return fmt.Errorf("%s must be a non-empty string, not null", fieldName)
@@ -1146,6 +1276,33 @@ func (w Widget) EffectiveStatusSort() StatusGridSort {
 		return DefaultStatusGridSort
 	}
 	return w.StatusSort
+}
+
+// EffectiveTimeZone returns the widget's calendar_heatmap time zone, defaulting
+// to DefaultTimeZone ("UTC") when omitted.
+func (w Widget) EffectiveTimeZone() string {
+	if w.TimeZone == "" {
+		return DefaultTimeZone
+	}
+	return w.TimeZone
+}
+
+// EffectiveWeekStart returns the widget's calendar_heatmap first day of the week,
+// defaulting to DefaultWeekStart when omitted.
+func (w Widget) EffectiveWeekStart() WeekStart {
+	if w.WeekStart == "" {
+		return DefaultWeekStart
+	}
+	return w.WeekStart
+}
+
+// EffectiveColourScale returns the widget's calendar_heatmap colour scale,
+// defaulting to DefaultColourScale when omitted.
+func (w Widget) EffectiveColourScale() ColourScale {
+	if w.ColourScale == "" {
+		return DefaultColourScale
+	}
+	return w.ColourScale
 }
 
 // EffectiveRange returns the parsed dashboard range duration, defaulting to DefaultRange when omitted.
