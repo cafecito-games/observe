@@ -534,7 +534,7 @@ than ignored.
 | Type | Data source (Query API) | Required fields | Notes |
 | --- | --- | --- | --- |
 | `stat` | `queryMetrics` (or `queryLogs` / Stage 2 batch) | `query`, `formula`, or inline `metric`/`source` | Single KPI number, optional `compare`, `sparkline`, `colour_by` |
-| `meter` | `queryMetrics` (or `queryLogs` / Stage 2 batch) | `query`, `formula`, or inline `metric`/`source`; `of` | Linear budget/target bar (`of` must be `> 0`) |
+| `meter` | `queryMetrics` (or `queryLogs` / Stage 2 batch) | `query`, `formula`, or inline `metric`/`source`; `of` | Budget/target meter: linear bar (default) or `style: radial` gauge (`of` must be `> 0`) |
 | `alert_status` | `getAlerts` | *(none beyond `type`)* | Firing / pending / ok alert counts |
 | `session_health` | `querySessions` | *(none beyond `type`)* | Crash-free sessions and users by release |
 | `timeseries` | `queryMetrics` (or `queryLogs` / Stage 2 batch) | `query`, `formula`, or inline `metric`/`source` | Multi-series line chart with optional `threshold` |
@@ -565,8 +565,25 @@ accept `project` and `range` (inheriting the board's `project` and `range` when 
 2. **`meter`** — *Source: `queryMetrics` (or `queryLogs` / Stage 2 `POST /v1/metrics/batch`)*
    - **Required:** one of `query`, `formula`, or inline `metric`/`source`, **and** `of` (positive
      finite number used as the budget/target denominator).
-   - **Accepted:** `title`, `span`, `project`, `range`, `where`, `group_by`, `top`, `agg`, `step`,
-     `unit`, `colour_by`, plus `levels`/`q` when using inline `source: logs`.
+   - **Accepted:** `title`, `span`, `project`, `range`, `where`, `group_by`, `top`, `agg`,
+     `agg_order` (when using `formula`), `step`, `unit`, `style` (`linear` default | `radial`),
+     `colour_by`, plus `levels`/`q` when using inline `source: logs`.
+   - **Rejected:** `style` values other than `linear` or `radial`, or `style` on any non-`meter`
+     widget.
+   - **Radial gauge example:**
+
+     ```yaml
+     - type: meter
+       title: Connection pool
+       metric: db.pool.connections.acquired
+       agg: last
+       of: 20
+       style: radial
+       unit: conns
+       colour_by:
+         warn_above: 15
+         critical_above: 18
+     ```
 3. **`alert_status`** — *Source: `getAlerts`*
    - **Required:** none beyond `type`.
    - **Accepted:** `title`, `span`, `project`, `ruleset`.

@@ -28,6 +28,7 @@ public enum DashboardWidgetField: String, Sendable, Hashable, CaseIterable {
     case colourBy = "colour_by"
     case threshold
     case of
+    case style
     case ruleset
     case states
     case levels
@@ -51,7 +52,7 @@ public enum DashboardWidgetField: String, Sendable, Hashable, CaseIterable {
         .aggregation: "Aggregation", .aggregationOrder: "Aggregation Order",
         .aggregations: "Quantiles", .step: "Bucket Step", .unit: "Unit",
         .compare: "Compare", .sparkline: "Sparkline", .colourBy: "Colour Thresholds",
-        .threshold: "Chart Threshold", .of: "Budget / Target (of)",
+        .threshold: "Chart Threshold", .of: "Budget / Target (of)", .style: "Style",
         .ruleset: "Alert Ruleset", .states: "Alert States", .levels: "Log Levels",
         .search: "Search Query", .status: "Issue Status", .level: "Issue Level",
         .orderBy: "Sort Order", .service: "Service", .operation: "Operation",

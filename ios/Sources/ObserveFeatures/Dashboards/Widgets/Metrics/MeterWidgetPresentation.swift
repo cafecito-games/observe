@@ -8,6 +8,7 @@ import ObserveUI
 /// Pure, snapshot-testable presentation model for a loaded `meter` dashboard widget.
 public struct MeterWidgetPresentation: Sendable, Equatable {
     public let meter: ObserveLinearMeterPresentation
+    public let style: DashboardMeterStyle
     public let aggregation: MetricAggregation
     public let subtitle: String
     public let severity: ObserveSeverity
@@ -19,6 +20,7 @@ public enum MeterWidgetPresentationBuilder: Sendable {
     private struct LoadedInput {
         let value: Double
         let target: Double
+        let style: DashboardMeterStyle
         let unit: String?
         let aggregation: MetricAggregation
         let subtitle: String
@@ -56,9 +58,11 @@ public enum MeterWidgetPresentationBuilder: Sendable {
             return .empty(title: "No meter data", subtitle: "No matching samples in this time range.")
         }
 
+        let style = widget.effectiveMeterStyle
+
         switch data {
         case .metric(let primary, _):
-            return buildFromMetric(config: config, primary: primary, target: target, locale: locale)
+            return buildFromMetric(config: config, primary: primary, target: target, style: style, locale: locale)
         case .formula(let formulaData):
             return buildFromFormula(
                 widget: widget,
@@ -68,7 +72,7 @@ public enum MeterWidgetPresentationBuilder: Sendable {
                 locale: locale
             )
         case .log(let primary, _, _):
-            return buildFromLogs(config: config, primary: primary, target: target, locale: locale)
+            return buildFromLogs(config: config, primary: primary, target: target, style: style, locale: locale)
         default:
             return .dataError(
                 title: "Incompatible widget data",
@@ -81,6 +85,7 @@ public enum MeterWidgetPresentationBuilder: Sendable {
         config: MetricWidgetResolvedConfig,
         primary: MetricQueryResult,
         target: Double,
+        style: DashboardMeterStyle,
         locale: Locale
     ) -> MetricWidgetOutcome<MeterWidgetPresentation> {
         let extraction = MetricWidgetDataExtractor.combinedScalarValue(
@@ -96,6 +101,7 @@ public enum MeterWidgetPresentationBuilder: Sendable {
                 LoadedInput(
                     value: currentValue,
                     target: target,
+                    style: style,
                     unit: unit,
                     aggregation: config.aggregation,
                     subtitle: config.aggregation.rawValue,
@@ -148,6 +154,7 @@ public enum MeterWidgetPresentationBuilder: Sendable {
                 LoadedInput(
                     value: currentValue,
                     target: target,
+                    style: widget.effectiveMeterStyle,
                     unit: unit,
                     aggregation: config.aggregation,
                     subtitle: subtitle,
@@ -174,6 +181,7 @@ public enum MeterWidgetPresentationBuilder: Sendable {
         config: MetricWidgetResolvedConfig,
         primary: LogPage,
         target: Double,
+        style: DashboardMeterStyle,
         locale: Locale
     ) -> MetricWidgetOutcome<MeterWidgetPresentation> {
         if let truncatedMessage = MetricWidgetDataExtractor.truncatedLogPageMessage(for: primary) {
@@ -186,6 +194,7 @@ public enum MeterWidgetPresentationBuilder: Sendable {
             LoadedInput(
                 value: Double(primary.logs.count),
                 target: target,
+                style: style,
                 unit: config.widgetUnit,
                 aggregation: .count,
                 subtitle: "logs",
@@ -224,6 +233,7 @@ public enum MeterWidgetPresentationBuilder: Sendable {
         return .loaded(
             MeterWidgetPresentation(
                 meter: meter,
+                style: input.style,
                 aggregation: input.aggregation,
                 subtitle: input.subtitle,
                 severity: effectiveSeverity,

@@ -40,6 +40,38 @@ struct DashboardPlannerCanonicalTests {
         #expect(plan.dependentsByRequest[plan.requests[0]] == [widgetA.position, widgetB.position])
     }
 
+    @Test("Linear and radial meters sharing identical metric queries coalesce to one CanonicalMetricRequest")
+    func linearAndRadialMetersCoalesceMetricRequests() {
+        let now = DashboardPlannerTestFixtures.referenceNow
+        let linearMeter = DashboardWidget(
+            position: DashboardPlannerTestFixtures.position(widget: 0),
+            kind: .known(.meter),
+            title: "Linear pool",
+            metric: "db.pool.connections.acquired",
+            aggregation: .last,
+            of: 20,
+            style: .linear
+        )
+        let radialMeter = DashboardWidget(
+            position: DashboardPlannerTestFixtures.position(widget: 1),
+            kind: .known(.meter),
+            title: "Radial pool",
+            metric: "db.pool.connections.acquired",
+            aggregation: .last,
+            of: 20,
+            style: .radial
+        )
+        let document = DashboardPlannerTestFixtures.makeSingleSectionDocument(
+            widgets: [linearMeter, radialMeter]
+        )
+
+        let plan = DashboardQueryPlanner.compile(document: document, now: now)
+        #expect(plan.requests.count == 1)
+        #expect(
+            plan.dependentsByRequest[plan.requests[0]] == [linearMeter.position, radialMeter.position]
+        )
+    }
+
     @Test("Metric queries differing in any effective parameter produce distinct canonical keys")
     func metricParameterDifferencesPreventCoalescing() {
         let now = DashboardPlannerTestFixtures.referenceNow

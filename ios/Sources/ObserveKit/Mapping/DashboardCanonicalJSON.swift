@@ -231,6 +231,7 @@ extension DashboardCanonicalJSON {
             object["threshold"] = jsonValue(for: threshold)
         }
         setFiniteDouble("of", widget.of, in: &object)
+        setString("style", widget.style?.rawValue, in: &object)
     }
 
     private static func encodeWidgetFilterFields(

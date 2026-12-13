@@ -29,6 +29,7 @@ extension DashboardDecoder {
         let colourBy: DashboardColourThresholds?
         let threshold: DashboardThresholdRule?
         let of: Double?
+        let style: DashboardMeterStyle?
     }
 
     private struct DecodedWidgetFilters {
@@ -183,6 +184,7 @@ extension DashboardDecoder {
             colourBy: visualization.colourBy,
             threshold: visualization.threshold,
             of: visualization.of,
+            style: visualization.style,
             ruleset: filters.ruleset,
             states: filters.states,
             levels: filters.levels,
@@ -255,8 +257,25 @@ extension DashboardDecoder {
             ),
             colourBy: try decodeColourThresholds(in: object, path: joinPath(path, "colour_by")),
             threshold: try decodeThresholdRule(in: object, path: joinPath(path, "threshold")),
-            of: denominator
+            of: denominator,
+            style: try decodeStrictOptionalMeterStyle(in: object, path: joinPath(path, "style"))
         )
+    }
+
+    private static func decodeStrictOptionalMeterStyle(
+        in object: [String: JSONValue],
+        path: String
+    ) throws -> DashboardMeterStyle? {
+        guard let rawValue = object["style"] else {
+            return nil
+        }
+        guard case .string(let stringValue) = rawValue else {
+            throw decodingFailure(path: path, reason: "expected string")
+        }
+        guard let parsed = DashboardMeterStyle(rawValue: stringValue) else {
+            throw decodingFailure(path: path, reason: "unsupported value '\(stringValue)'")
+        }
+        return parsed
     }
 
     private static func decodeWidgetFilters(

@@ -143,6 +143,27 @@ struct DashboardWidgetDescriptorMatrixTests {
         #expect(saDiags.contains { $0.field == "formula" })
     }
 
+    @Test("Local widget validation rejects meter style on non-meter widgets")
+    func localValidationRejectsStyleOnNonMeterWidget() throws {
+        let session = try DashboardEditSession.makeNewBoard(name: "style-val", title: "Style Validation")
+        let rowID = session.draft.sections[0].rows[0].id
+        let starterID = session.draft.sections[0].rows[0].widgets[0].id
+        try session.setRowSpans(rowID: rowID, spans: [starterID: nil])
+
+        let statID = try session.insertWidget(DashboardWidgetDraft.makeKnown(type: .stat), intoRow: rowID)
+        try session.updateWidget(id: statID) {
+            $0.setSource(.metrics)
+            $0.setMetric("http.requests")
+            $0.setStyle(.radial)
+        }
+        let diagnostics = DashboardWidgetDescriptorMatrix.validateWidget(
+            try #require(session.widget(id: statID)),
+            in: session.draft,
+            referenceIndex: session.makeReferenceIndex()
+        )
+        #expect(diagnostics.contains { $0.field == "style" })
+    }
+
     @Test("Colour thresholds enforce local pair ordering and finite double parsing rejects NaN/inf")
     func colourThresholdsAndFiniteDoubleValidation() {
         let invertedAbove = DashboardColourThresholdsDraft(warnAbove: 90, criticalAbove: 50)
@@ -167,19 +188,21 @@ extension DashboardWidgetDescriptorMatrixTests {
             type: .stat, requiresDataSource: true, supportsFormula: true, supportsInlineLogs: true,
             supportsAggOrder: true, expectedAggregationPolicy: .anyCanonical, expectedNamedQueryFilter: .any,
             mustAllowInDefaultMode: [.title, .span, .project, .range, .query, .unit, .compare, .sparkline, .colourBy],
-            mustForbidEverywhere: [.of, .aggregations, .threshold, .markdown, .ruleset, .states, .status]
+            mustForbidEverywhere: [.of, .style, .aggregations, .threshold, .markdown, .ruleset, .states, .status]
         ),
         MatrixExpectation(
             type: .meter, requiresDataSource: true, supportsFormula: true, supportsInlineLogs: true,
             supportsAggOrder: true, expectedAggregationPolicy: .anyCanonical, expectedNamedQueryFilter: .any,
-            mustAllowInDefaultMode: [.title, .span, .of, .unit, .colourBy, .query],
+            mustAllowInDefaultMode: [.title, .span, .of, .style, .unit, .colourBy, .query],
             mustForbidEverywhere: [.compare, .sparkline, .aggregations, .threshold, .markdown, .ruleset]
         ),
         MatrixExpectation(
             type: .timeseries, requiresDataSource: true, supportsFormula: true, supportsInlineLogs: true,
             supportsAggOrder: false, expectedAggregationPolicy: .anyCanonical, expectedNamedQueryFilter: .any,
             mustAllowInDefaultMode: [.title, .span, .query, .unit, .threshold, .step],
-            mustForbidEverywhere: [.of, .aggregationOrder, .aggregations, .compare, .sparkline, .colourBy, .markdown]
+            mustForbidEverywhere: [
+                .of, .style, .aggregationOrder, .aggregations, .compare, .sparkline, .colourBy, .markdown,
+            ]
         ),
         MatrixExpectation(
             type: .quantileBand, requiresDataSource: true, supportsFormula: false, supportsInlineLogs: false,

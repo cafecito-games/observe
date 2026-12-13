@@ -157,6 +157,10 @@ func ParseYAMLUnvalidated(file string, data []byte) (dashboard.Dashboard, error)
 		return dashboard.Dashboard{}, dupErrs
 	}
 
+	if nullStyleErrs := findExplicitNullWidgetStyles(file, rootMapping); len(nullStyleErrs) > 0 {
+		return dashboard.Dashboard{}, nullStyleErrs
+	}
+
 	var board dashboard.Dashboard
 	structDecoder := yaml.NewDecoder(bytes.NewReader(data))
 	structDecoder.KnownFields(true)
@@ -424,6 +428,67 @@ func findDuplicateMappingKeys(file string, node *yaml.Node) ParseErrors {
 	}
 	walk(node)
 	return errs
+}
+
+func findExplicitNullWidgetStyles(file string, rootMapping *yaml.Node) ParseErrors {
+	sectionsNode := mappingValue(rootMapping, "sections")
+	if sectionsNode == nil || sectionsNode.Kind != yaml.SequenceNode {
+		return nil
+	}
+	var errs ParseErrors
+	for _, sectionNode := range sectionsNode.Content {
+		rowsNode := mappingValue(resolveYAMLAlias(sectionNode), "rows")
+		if rowsNode == nil || rowsNode.Kind != yaml.SequenceNode {
+			continue
+		}
+		for _, rowNode := range rowsNode.Content {
+			widgetsNode := mappingValue(resolveYAMLAlias(rowNode), "widgets")
+			if widgetsNode == nil || widgetsNode.Kind != yaml.SequenceNode {
+				continue
+			}
+			for _, widgetNode := range widgetsNode.Content {
+				keyNode, valueNode := mappingEntry(resolveYAMLAlias(widgetNode), "style")
+				if keyNode == nil || valueNode == nil {
+					continue
+				}
+				resolvedValue := resolveYAMLAlias(valueNode)
+				if resolvedValue != nil && resolvedValue.Kind == yaml.ScalarNode && resolvedValue.ShortTag() == "!!null" {
+					errs = append(errs, ParseError{
+						File:    file,
+						Line:    max(keyNode.Line, 1),
+						Column:  max(keyNode.Column, 1),
+						Message: `unsupported meter style null (must be "linear" or "radial")`,
+					})
+				}
+			}
+		}
+	}
+	return errs
+}
+
+func resolveYAMLAlias(node *yaml.Node) *yaml.Node {
+	for depth := 0; node != nil && node.Kind == yaml.AliasNode && depth < 16; depth++ {
+		node = node.Alias
+	}
+	return node
+}
+
+func mappingValue(mapping *yaml.Node, key string) *yaml.Node {
+	_, valueNode := mappingEntry(mapping, key)
+	return resolveYAMLAlias(valueNode)
+}
+
+func mappingEntry(mapping *yaml.Node, key string) (*yaml.Node, *yaml.Node) {
+	if mapping == nil || mapping.Kind != yaml.MappingNode {
+		return nil, nil
+	}
+	for index := 0; index+1 < len(mapping.Content); index += 2 {
+		keyNode := mapping.Content[index]
+		if keyNode.Kind == yaml.ScalarNode && keyNode.Value == key {
+			return keyNode, mapping.Content[index+1]
+		}
+	}
+	return nil, nil
 }
 
 func nodePosition(node *yaml.Node, data []byte) (int, int) {

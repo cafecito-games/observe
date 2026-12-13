@@ -9,7 +9,7 @@ import SwiftUI
 extension DashboardWidgetInspectorView {
     private static let metricChartFields: Set<DashboardWidgetField> = [
         .aggregation, .aggregationOrder, .aggregations, .step, .groupBy, .top,
-        .whereFilters, .unit, .compare, .sparkline, .colourBy, .threshold, .of,
+        .whereFilters, .unit, .compare, .sparkline, .colourBy, .threshold, .of, .style,
     ]
 
     internal func hasAnyMetricOrChartControl(in allowedFields: Set<DashboardWidgetField>) -> Bool {
@@ -55,6 +55,9 @@ extension DashboardWidgetInspectorView {
     ) -> some View {
         if allowedFields.contains(.of) {
             meterDenominatorControl(widget: widget, allDiagnostics: allDiagnostics)
+        }
+        if allowedFields.contains(.style) {
+            meterStyleControl(widget: widget, allDiagnostics: allDiagnostics)
         }
         if allowedFields.contains(.aggregation) {
             singleAggregationControl(widget: widget, descriptor: descriptor, allDiagnostics: allDiagnostics)
@@ -275,6 +278,31 @@ extension DashboardWidgetInspectorView {
                 onCommit: { newOf in mutateWidget { try $0.setOf(newOf) } },
                 onValidationStateChanged: { setUncommittedError($0, for: "of") }
             )
+        }
+    }
+
+    private func meterStyleControl(
+        widget: DashboardWidgetDraft,
+        allDiagnostics: [DashboardInspectorDiagnostic]
+    ) -> some View {
+        DashboardInspectorFieldRow(
+            label: "Style",
+            hint: "Render meter progress as a linear bar (default) or radial gauge.",
+            isHighlighted: isFocused(.style),
+            diagnostics: diagnostics(for: .style, in: allDiagnostics)
+        ) {
+            Picker(
+                "Style",
+                selection: Binding(
+                    get: { widget.style ?? .linear },
+                    set: { newStyle in mutateWidget { $0.setStyle(newStyle) } }
+                )
+            ) {
+                Text("Linear").tag(DashboardMeterStyle.linear)
+                Text("Radial").tag(DashboardMeterStyle.radial)
+            }
+            .pickerStyle(.segmented)
+            .accessibilityLabel("Meter style")
         }
     }
 

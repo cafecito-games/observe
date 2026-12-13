@@ -241,3 +241,67 @@ struct DashboardDecoderTests {
         #expect(empty.isEmpty)
     }
 }
+
+extension DashboardDecoderTests {
+    private static let meterStylesJSON = """
+        {
+          "version": 1,
+          "dashboard": "meter-styles",
+          "title": "Meter Styles",
+          "sections": [
+            {
+              "id": "pool",
+              "title": "Pool",
+              "rows": [
+                {
+                  "height": "medium",
+                  "widgets": [
+                    {"type": "meter", "title": "Legacy", "metric": "db.pool", "of": 20},
+                    {"type": "meter", "title": "Linear", "metric": "db.pool", "of": 20, "style": "linear"},
+                    {"type": "meter", "title": "Radial", "metric": "db.pool", "of": 20, "style": "radial"}
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+        """
+
+    @Test("Decodes meter style radial, linear, and omitted, and round-trips canonical JSON losslessly")
+    func decodesAndRoundTripsMeterStyle() throws {
+        let document = try ObserveWireDecoder.decodeDashboardDocument(from: Data(Self.meterStylesJSON.utf8))
+        let widgets = try #require(document.sections.first?.rows.first?.widgets)
+        #expect(widgets.count == 3)
+
+        #expect(widgets[0].style == nil)
+        #expect(widgets[0].effectiveMeterStyle == .linear)
+        #expect(widgets[0].unknownFields.isEmpty)
+
+        #expect(widgets[1].style == .linear)
+        #expect(widgets[1].effectiveMeterStyle == .linear)
+        #expect(widgets[1].unknownFields.isEmpty)
+
+        #expect(widgets[2].style == .radial)
+        #expect(widgets[2].effectiveMeterStyle == .radial)
+        #expect(widgets[2].unknownFields.isEmpty)
+
+        // Reconstruct a DashboardDocument without explicit rawJSON to exercise DashboardCanonicalJSON encoding.
+        let synthesized = DashboardDocument(
+            dashboard: document.dashboard,
+            title: document.title,
+            sections: document.sections
+        )
+        let canonicalObject = try JSONDecoder().decode(JSONValue.self, from: synthesized.rawJSON)
+        let encodedWidgets =
+            canonicalObject.objectValue?["sections"]?.arrayValue?.first?.objectValue?["rows"]?.arrayValue?.first?
+            .objectValue?["widgets"]?.arrayValue ?? []
+        #expect(encodedWidgets.count == 3)
+        #expect(encodedWidgets[0].objectValue?["style"] == nil)
+        #expect(encodedWidgets[1].objectValue?["style"] == JSONValue.string("linear"))
+        #expect(encodedWidgets[2].objectValue?["style"] == JSONValue.string("radial"))
+
+        let redecoded = try ObserveWireDecoder.decodeDashboardDocument(from: synthesized.rawJSON)
+        #expect(redecoded.sections == document.sections)
+        #expect(try ObserveWireDecoder.decodeDashboardDocument(from: document.rawJSON) == document)
+    }
+}

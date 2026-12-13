@@ -11,6 +11,8 @@
 package dashboard
 
 import (
+	"bytes"
+	"encoding/json"
 	"fmt"
 	"regexp"
 	"slices"
@@ -100,6 +102,46 @@ const (
 // IsValidAggOrder reports whether order is a supported aggregation order.
 func IsValidAggOrder(order AggOrder) bool {
 	return order == AggOrderBefore || order == AggOrderAfter
+}
+
+// MeterStyle selects how a meter widget renders progress toward its target.
+type MeterStyle string
+
+const (
+	// MeterStyleLinear renders progress as a horizontal filled bar (default).
+	MeterStyleLinear MeterStyle = "linear"
+	// MeterStyleRadial renders progress as a radial gauge arc with exact value and target.
+	MeterStyleRadial MeterStyle = "radial"
+	// DefaultMeterStyle is assumed when a meter widget omits style.
+	DefaultMeterStyle = MeterStyleLinear
+)
+
+// IsValidMeterStyle reports whether style is a supported meter style.
+func IsValidMeterStyle(style MeterStyle) bool {
+	return style == MeterStyleLinear || style == MeterStyleRadial
+}
+
+// UnmarshalText decodes a meter style from text and YAML scalars, rejecting an
+// explicitly present empty string while letting non-empty values flow to Validate.
+func (s *MeterStyle) UnmarshalText(text []byte) error {
+	if len(text) == 0 {
+		return fmt.Errorf("unsupported meter style %q (must be %q or %q)", "", MeterStyleLinear, MeterStyleRadial)
+	}
+	*s = MeterStyle(text)
+	return nil
+}
+
+// UnmarshalJSON decodes a meter style from a JSON string, rejecting null and
+// explicitly present empty strings while letting non-empty values flow to Validate.
+func (s *MeterStyle) UnmarshalJSON(data []byte) error {
+	if bytes.Equal(bytes.TrimSpace(data), []byte("null")) {
+		return fmt.Errorf("unsupported meter style null (must be %q or %q)", MeterStyleLinear, MeterStyleRadial)
+	}
+	var raw string
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	return s.UnmarshalText([]byte(raw))
 }
 
 // VariableSource enumerates dynamic discovery sources for template variables.
@@ -322,6 +364,7 @@ type Widget struct {
 	ColourBy  *ColourThresholds `yaml:"colour_by,omitempty" json:"colour_by,omitempty" doc:"Threshold colouring rules for stat, meter, and bar widgets."`
 	Threshold *ThresholdRule    `yaml:"threshold,omitempty" json:"threshold,omitempty" doc:"Optional horizontal reference threshold line on charts."`
 	Of        *float64          `yaml:"of,omitempty" json:"of,omitempty" doc:"Budget or target denominator for meter widgets (must be positive)."`
+	Style     MeterStyle        `yaml:"style,omitempty" json:"style,omitempty" enum:"linear,radial" doc:"Visual presentation style for meter widgets (linear by default, or radial)."`
 
 	RuleSet string   `yaml:"ruleset,omitempty" json:"ruleset,omitempty" doc:"Optional alert rule set filter for alert_status and alert_list widgets."`
 	States  []string `yaml:"states,omitempty" json:"states,omitempty" doc:"Alert states to include in alert_list widgets (firing, pending, ok)."`
@@ -360,6 +403,15 @@ func (w Widget) EffectiveAggOrder() AggOrder {
 		return DefaultAggOrder
 	}
 	return w.AggOrder
+}
+
+// EffectiveMeterStyle returns the widget's meter presentation style,
+// defaulting to DefaultMeterStyle when omitted.
+func (w Widget) EffectiveMeterStyle() MeterStyle {
+	if w.Style == "" {
+		return DefaultMeterStyle
+	}
+	return w.Style
 }
 
 // EffectiveRange returns the parsed dashboard range duration, defaulting to DefaultRange when omitted.

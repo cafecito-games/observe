@@ -134,6 +134,100 @@ struct ObserveDashboardChartPrimitivesTests {
         #expect(host.view.bounds.width == 320)
     }
 
+    @Test("Radial meter geometry clamps arc fill and handles zero, midpoint, overflow, underflow, and missing values")
+    func radialMeterGeometryClampingAndEdgeCases() {
+        #expect(ObserveRadialMeterGeometry.startAngleDegrees == 150)
+        #expect(ObserveRadialMeterGeometry.sweepAngleDegrees == 240)
+        #expect(abs(ObserveRadialMeterGeometry.trackSpanFraction - (240.0 / 360.0)) < 1e-12)
+
+        let zero = makeMeterPresentation(value: 0, formattedValue: "0", severity: .neutral)
+        let zeroGeometry = ObserveRadialMeterGeometry(presentation: zero)
+        #expect(zeroGeometry.fillFraction == 0.0 && !zeroGeometry.hasFilledArc && zeroGeometry.filledArcTrimEnd == 0.0)
+        #expect(!zeroGeometry.isOverflowing && !zeroGeometry.isUnderflowing)
+        #expect(zero.formattedValue == "0" && zero.formattedRatio == "0%")
+
+        let half = makeMeterPresentation(value: 50, formattedValue: "50", severity: .healthy)
+        let halfGeometry = ObserveRadialMeterGeometry(presentation: half)
+        #expect(abs(halfGeometry.fillFraction - 0.5) < 1e-12 && halfGeometry.hasFilledArc)
+        #expect(abs(halfGeometry.filledArcTrimEnd - (0.5 * ObserveRadialMeterGeometry.trackSpanFraction)) < 1e-12)
+        #expect(!halfGeometry.isOverflowing && !halfGeometry.isUnderflowing)
+        #expect(half.formattedValue == "50" && half.formattedRatio == "50%")
+
+        let overflow = makeMeterPresentation(value: 125, formattedValue: "125", severity: .warning)
+        let overflowGeometry = ObserveRadialMeterGeometry(presentation: overflow)
+        #expect(overflowGeometry.fillFraction == 1.0 && overflowGeometry.hasFilledArc && overflowGeometry.isOverflowing)
+        #expect(abs(overflowGeometry.filledArcTrimEnd - ObserveRadialMeterGeometry.trackSpanFraction) < 1e-12)
+        #expect(overflow.formattedValue == "125" && overflow.formattedRatio == "125%")
+        #expect(overflow.accessibilitySummary.contains("125 of 100"))
+        #expect(overflow.accessibilitySummary.contains("125%"))
+        #expect(overflow.accessibilitySummary.contains("exceeds target"))
+
+        let underflow = makeMeterPresentation(value: -10, formattedValue: "-10", severity: .warning)
+        let underflowGeometry = ObserveRadialMeterGeometry(presentation: underflow)
+        #expect(underflowGeometry.fillFraction == 0.0 && !underflowGeometry.hasFilledArc)
+        #expect(underflowGeometry.isUnderflowing && !underflowGeometry.isOverflowing)
+        #expect(underflow.formattedValue == "-10" && underflow.formattedRatio == "-10%")
+
+        let missingGeometry = ObserveRadialMeterGeometry(presentation: nil)
+        #expect(missingGeometry.fillFraction == 0.0 && !missingGeometry.hasFilledArc)
+        #expect(!missingGeometry.isOverflowing && !missingGeometry.isUnderflowing)
+    }
+
+    @Test("Radial meter hosts cleanly in compact, regular, and missing-value layouts")
+    @MainActor
+    func radialMeterCompactAndRegularLayoutSmokeTests() {
+        let overflow = makeMeterPresentation(value: 125, formattedValue: "125", severity: .warning)
+        let compactHost = UIHostingController(
+            rootView: ObserveRadialMeter(
+                presentation: overflow,
+                accessibilityTitle: "Connection pool",
+                isCompactLayout: true
+            )
+        )
+        compactHost.view.frame = CGRect(x: 0, y: 0, width: 220, height: 110)
+        compactHost.view.layoutIfNeeded()
+        #expect(compactHost.view.bounds == CGRect(x: 0, y: 0, width: 220, height: 110))
+
+        let half = makeMeterPresentation(value: 50, formattedValue: "50", severity: .healthy)
+        let regularHost = UIHostingController(
+            rootView: ObserveRadialMeter(
+                presentation: half,
+                accessibilityTitle: "Connection pool",
+                isCompactLayout: false
+            )
+        )
+        regularHost.view.frame = CGRect(x: 0, y: 0, width: 320, height: 200)
+        regularHost.view.layoutIfNeeded()
+        #expect(regularHost.view.bounds == CGRect(x: 0, y: 0, width: 320, height: 200))
+
+        let missingHost = UIHostingController(
+            rootView: ObserveRadialMeter(
+                presentation: nil,
+                accessibilityTitle: "Connection pool",
+                isCompactLayout: false,
+                missingTargetText: "20 conns"
+            )
+        )
+        missingHost.view.frame = CGRect(x: 0, y: 0, width: 260, height: 180)
+        missingHost.view.layoutIfNeeded()
+        #expect(missingHost.view.bounds.width == 260)
+    }
+
+    private func makeMeterPresentation(
+        value: Double,
+        formattedValue: String,
+        severity: ObserveSeverity
+    ) -> ObserveLinearMeterPresentation {
+        ObserveLinearMeterPresentation(
+            value: value,
+            target: 100,
+            formattedValue: formattedValue,
+            formattedTarget: "100",
+            severity: severity,
+            locale: Self.posix
+        )
+    }
+
     @Test("Horizontal bar chart computes proportional fractions and exposes categorical AXChartDescriptor")
     @MainActor
     func horizontalBarChartGeometryAndAccessibility() throws {

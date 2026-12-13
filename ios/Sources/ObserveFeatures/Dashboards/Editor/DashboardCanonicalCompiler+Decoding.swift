@@ -242,6 +242,7 @@ extension DashboardCanonicalCompiler {
             colourBy: buildColourThresholds(widget.colourBy, rawWidget: rawWidget),
             threshold: buildThresholdRule(widget.threshold, rawWidget: rawWidget),
             of: widget.of,
+            style: widget.style,
             ruleset: widget.ruleset,
             states: widget.states,
             levels: widget.levels,
