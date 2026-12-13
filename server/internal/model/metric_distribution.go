@@ -41,6 +41,9 @@ type MetricDistributionSeries struct {
 	Count            int64                      `json:"count" minimum:"1" doc:"Total merged sample count across all bins in this series."`
 	Min              float64                    `json:"min" doc:"Minimum observed sample value across the merged sketch."`
 	Max              float64                    `json:"max" doc:"Maximum observed sample value across the merged sketch."`
+	P25              *float64                   `json:"p25,omitempty" doc:"Approximate 25th percentile of the merged DDSketch, bounded by the observed min and max. Older servers omit this field."`
+	P50              *float64                   `json:"p50,omitempty" doc:"Approximate median of the merged DDSketch, bounded by the observed min and max. Older servers omit this field."`
+	P75              *float64                   `json:"p75,omitempty" doc:"Approximate 75th percentile of the merged DDSketch, bounded by the observed min and max. Older servers omit this field."`
 	RelativeAccuracy float64                    `json:"relative_accuracy" doc:"DDSketch relative accuracy parameter governing adaptive bin widths."`
 	Buckets          []MetricDistributionBucket `json:"buckets" minItems:"1" doc:"Ascending adaptive approximate histogram bins covering the observed value interval."`
 }

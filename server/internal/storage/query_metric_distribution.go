@@ -278,6 +278,11 @@ func (s *Store) QueryMetricDistribution(
 			return nil, fmt.Errorf("metric distribution group %q: missing merged sketch", groupKey)
 		}
 
+		// Use the merged observations directly. Projected bins lose precision
+		// and partition quartiles cannot be combined into a window quartile.
+		p25 := group.sketch.Quantile(0.25)
+		p50 := group.sketch.Quantile(0.50)
+		p75 := group.sketch.Quantile(0.75)
 		dist, distErr := group.sketch.Distribution()
 		if distErr != nil {
 			return nil, fmt.Errorf("project metric distribution for group %q: %w", groupKey, distErr)
@@ -329,6 +334,9 @@ func (s *Store) QueryMetricDistribution(
 				Count:            dist.Count,
 				Min:              dist.Min,
 				Max:              dist.Max,
+				P25:              &p25,
+				P50:              &p50,
+				P75:              &p75,
 				RelativeAccuracy: dist.RelativeAccuracy,
 				Buckets:          buckets,
 			},

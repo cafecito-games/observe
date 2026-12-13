@@ -427,7 +427,7 @@ func (s *Server) registerQueryHumaOperations(api huma.API) {
 		Method:             http.MethodGet,
 		Path:               "/v1/metrics/distribution",
 		Summary:            "Get metric distribution",
-		Description:        "Merges persisted DDSketch blobs across the requested inclusive time window per label group and returns adaptive approximate histogram bins. Bounds are ordered and approximate; empty distributions return series: [].",
+		Description:        "Merges persisted DDSketch blobs across the requested inclusive time window per label group and returns approximate p25, p50 and p75 quartiles alongside adaptive histogram bins. Empty distributions return series: [].",
 		Tags:               []string{"Metrics"},
 		SkipValidateParams: true,
 		Middlewares:        queryAuth,
@@ -915,6 +915,10 @@ func validateMetricDistributionResult(result *model.MetricDistributionResult) er
 		}
 		if series.Count <= 0 || len(series.Buckets) == 0 {
 			return fmt.Errorf("metric distribution series %d has invalid count %d or empty buckets", seriesIndex, series.Count)
+		}
+		if series.P25 == nil || series.P50 == nil || series.P75 == nil ||
+			!(series.Min <= *series.P25 && *series.P25 <= *series.P50 && *series.P50 <= *series.P75 && *series.P75 <= series.Max) {
+			return fmt.Errorf("metric distribution series %d has missing, unordered or out-of-range quartiles", seriesIndex)
 		}
 		var bucketCountSum int64
 		for bucketIndex, bucket := range series.Buckets {

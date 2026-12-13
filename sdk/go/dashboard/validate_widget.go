@@ -252,18 +252,36 @@ func validateWidgetByType(
 			}
 		}
 
-	case WidgetTypeHistogram:
+	case WidgetTypeHistogram, WidgetTypeBoxPlot:
 		if !hasQuery && !hasInlineMetric {
-			addWidgetError("query", "histogram widget requires a metric query or inline metric")
+			addWidgetError("query", string(widget.Type)+" widget requires a metric query or inline metric")
 		}
 		if hasFormula {
-			addWidgetError("formula", "histogram widget does not support formula")
+			addWidgetError("formula", string(widget.Type)+" widget does not support formula")
 		}
 		if hasInlineSource && widget.Source == QuerySourceLogs {
-			addWidgetError("source", "histogram widget requires a metric source, not logs")
+			addWidgetError("source", string(widget.Type)+" widget requires a metric source, not logs")
 		}
 		if referencedQueryDeclared && referencedQuery.source == QuerySourceLogs {
-			addWidgetError("query", fmt.Sprintf("histogram widget requires a metric query, but %q has source logs", widget.Query))
+			addWidgetError("query", fmt.Sprintf("%s widget requires a metric query, but %q has source logs", widget.Type, widget.Query))
+		}
+
+		if widget.Type == WidgetTypeBoxPlot {
+			if widget.Agg != "" {
+				addWidgetError("agg", "box_plot uses the full distribution and does not accept agg")
+			}
+			if widget.Step != "" {
+				addWidgetError("step", "box_plot uses the whole window and does not accept step")
+			}
+			if referencedQuery.agg != "" || referencedQuery.stepSet {
+				addWidgetError("query", fmt.Sprintf("box_plot requires a metric query without agg or step, check %q", widget.Query))
+			}
+			if widget.Search != "" {
+				addWidgetError("q", "box_plot does not support log search")
+			}
+			if len(widget.Levels) > 0 {
+				addWidgetError("levels", "box_plot does not support log levels")
+			}
 		}
 
 	case WidgetTypeLogVolume:
