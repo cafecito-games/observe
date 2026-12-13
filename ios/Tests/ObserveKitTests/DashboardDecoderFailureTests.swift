@@ -135,6 +135,8 @@ struct DashboardDecoderFailureTests {
             #"{"type": "stat", "span": 4.5}"#,
             #"{"type": "meter", "of": 0}"#,
             #"{"type": "meter", "of": -2}"#,
+            #"{"type": "meter", "of": 20, "style": "donut"}"#,
+            #"{"type": "meter", "of": 20, "style": 42}"#,
             #"{"type": "transactions", "min_ms": -1}"#,
             #"{"type": "issue_list", "limit": -5}"#,
             #"{"type": "stat", "sparkline": "true"}"#,

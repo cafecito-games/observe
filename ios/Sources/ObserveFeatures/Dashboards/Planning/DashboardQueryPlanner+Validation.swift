@@ -15,6 +15,9 @@ extension DashboardQueryPlanner {
             throw .invalidAggregation(reason: "aggs is only supported on quantile_band widgets")
         }
         try validateNumericWidgetOptions(widget)
+        if widget.style != nil && widgetType != .meter {
+            throw .invalidWidgetConfiguration(reason: "style is only supported on meter widgets")
+        }
         try validateAggregationOrderOption(widget, widgetType: widgetType)
         if let colourBy = widget.colourBy {
             try validateColourThresholds(colourBy)

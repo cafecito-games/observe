@@ -72,6 +72,7 @@ extension DashboardWidgetRendererRegistry {
             makeView: { context, outcome in
                 MeterWidgetView(
                     title: DashboardWidgetDisplayTitle.resolve(for: context.widget),
+                    rowHeight: context.rowHeight,
                     outcome: outcome
                 )
             }

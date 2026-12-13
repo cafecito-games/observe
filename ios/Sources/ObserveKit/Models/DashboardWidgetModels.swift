@@ -78,6 +78,12 @@ public enum DashboardAggregationOrder: String, Sendable, Hashable, CaseIterable,
     case after
 }
 
+/// Visual presentation style for `meter` widgets (`.linear` by default, or `.radial`).
+public enum DashboardMeterStyle: String, Sendable, Hashable, CaseIterable, Codable {
+    case linear
+    case radial
+}
+
 /// Supported comparison periods for stat widgets.
 public enum DashboardCompareMode: String, Sendable, Hashable, CaseIterable, Codable {
     case previousWindow = "previous_window"
@@ -179,6 +185,7 @@ public struct DashboardWidget: Sendable, Hashable, Identifiable {
     public let colourBy: DashboardColourThresholds?
     public let threshold: DashboardThresholdRule?
     public let of: Double?
+    public let style: DashboardMeterStyle?
 
     public let ruleset: String?
     public let states: [AlertStatus]
@@ -203,6 +210,11 @@ public struct DashboardWidget: Sendable, Hashable, Identifiable {
     /// Effective aggregation order, defaulting to `.before` when omitted.
     public var effectiveAggregationOrder: DashboardAggregationOrder {
         aggregationOrder ?? .before
+    }
+
+    /// Effective meter presentation style, defaulting to `.linear` when omitted.
+    public var effectiveMeterStyle: DashboardMeterStyle {
+        style ?? .linear
     }
 
     /// Wire type string for this widget.
@@ -234,6 +246,7 @@ public struct DashboardWidget: Sendable, Hashable, Identifiable {
         colourBy: DashboardColourThresholds? = nil,
         threshold: DashboardThresholdRule? = nil,
         of: Double? = nil,
+        style: DashboardMeterStyle? = nil,
         ruleset: String? = nil,
         states: [AlertStatus] = [],
         levels: [LogLevel] = [],
@@ -274,6 +287,7 @@ public struct DashboardWidget: Sendable, Hashable, Identifiable {
         self.colourBy = colourBy
         self.threshold = threshold
         self.of = of
+        self.style = style
         self.ruleset = ruleset
         self.states = states
         self.levels = levels

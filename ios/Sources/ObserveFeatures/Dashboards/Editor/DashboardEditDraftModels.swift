@@ -28,7 +28,7 @@ internal enum DashboardEditKnownKeys {
         "type", "title", "span", "project", "range",
         "query", "formula", "source", "metric", "where", "group_by", "top",
         "agg", "agg_order", "aggs", "step", "unit", "compare", "sparkline",
-        "colour_by", "threshold", "of",
+        "colour_by", "threshold", "of", "style",
         "ruleset", "states", "levels", "q", "status", "level", "order_by",
         "service", "op", "name", "min_ms", "release", "env", "limit", "markdown",
     ]

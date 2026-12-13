@@ -170,6 +170,51 @@ struct DashboardWidgetTransitionTests {
         #expect(!forbiddenMetricOnNote.isRepresentedByControl)
         #expect(forbiddenMetricOnNote.target == .rawFallback(selection: .widget(noteID), rawFieldPath: "metric"))
     }
+
+    @Test("Meter style maps server validation findings to .style and clears cleanly on meter -> stat transition")
+    func meterStyleFindingMappingAndTransitionClear() throws {
+        let session = try DashboardEditSession.makeNewBoard(name: "meter-style", title: "Meter Style")
+        let rowID = session.draft.sections[0].rows[0].id
+        let starterID = session.draft.sections[0].rows[0].widgets[0].id
+        try session.setRowSpans(rowID: rowID, spans: [starterID: nil])
+        let meterID = try session.insertWidget(DashboardWidgetDraft.makeKnown(type: .meter), intoRow: rowID)
+        try session.updateWidget(id: meterID) { mutation in
+            mutation.setTitle("Connection pool")
+            mutation.setSource(.metrics)
+            mutation.setMetric("db.pool.connections.acquired")
+            mutation.setAggregation(.last)
+            try mutation.setOf(20)
+            mutation.setStyle(.radial)
+            mutation.setUnit("conns")
+        }
+
+        let styleFinding = DashboardValidationFindingMapper.map(
+            DashboardValidationFinding(
+                sectionID: "overview",
+                rowIndex: 0,
+                widgetIndex: 1,
+                field: "style",
+                message: "unsupported meter style"
+            ),
+            in: session.draft
+        )
+        #expect(styleFinding.isRepresentedByControl)
+        #expect(styleFinding.target == .widgetField(id: meterID, field: .style))
+
+        let plan = try #require(session.planWidgetTypeSwitch(widgetID: meterID, to: .stat))
+        #expect(plan.requiresConfirmation)
+        #expect(plan.knownFieldsToRemove.contains(.of))
+        #expect(plan.knownFieldsToRemove.contains(.style))
+
+        try session.switchWidgetType(id: meterID, to: .stat, unknownFieldsPolicy: .preserveUnknown)
+        let converted = try #require(session.widget(id: meterID))
+        #expect(converted.kind == .known(.stat))
+        #expect(converted.of == nil)
+        #expect(converted.style == nil)
+        #expect(converted.rawObject["style"] == nil)
+        #expect(converted.unit == "conns")
+        #expect(converted.metric == "db.pool.connections.acquired")
+    }
 }
 
 extension DashboardWidgetTransitionTests {

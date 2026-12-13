@@ -19,13 +19,15 @@ enum DashboardMetricWidgetTestSupport {
         groupBy: [String] = [],
         top: Int? = nil,
         aggregation: MetricAggregation? = nil,
+        aggregationOrder: DashboardAggregationOrder? = nil,
         aggregations: [MetricAggregation] = [],
         unit: String? = nil,
         compare: DashboardCompareMode? = nil,
         sparkline: Bool = false,
         colourBy: DashboardColourThresholds? = nil,
         threshold: DashboardThresholdRule? = nil,
-        of: Double? = nil
+        of: Double? = nil,
+        style: DashboardMeterStyle? = nil
     ) -> DashboardWidget {
         DashboardWidget(
             position: DashboardWidgetPosition(sectionID: "main", rowIndex: positionIndex, widgetIndex: 0),
@@ -36,13 +38,15 @@ enum DashboardMetricWidgetTestSupport {
             groupBy: groupBy,
             top: top,
             aggregation: aggregation,
+            aggregationOrder: aggregationOrder,
             aggregations: aggregations,
             unit: unit,
             compare: compare,
             sparkline: sparkline,
             colourBy: colourBy,
             threshold: threshold,
-            of: of
+            of: of,
+            style: style
         )
     }
 

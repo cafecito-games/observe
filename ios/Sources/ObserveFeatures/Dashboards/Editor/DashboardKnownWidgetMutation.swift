@@ -285,6 +285,12 @@ extension DashboardKnownWidgetMutation {
         }
     }
 
+    public mutating func setStyle(_ value: DashboardMeterStyle?) {
+        guard value != draft.style else { return }
+        draft.style = value
+        patchEnum(value, key: "style")
+    }
+
     // MARK: - Operational & Telemetry Filters
 
     public mutating func setRuleset(_ value: String?) {

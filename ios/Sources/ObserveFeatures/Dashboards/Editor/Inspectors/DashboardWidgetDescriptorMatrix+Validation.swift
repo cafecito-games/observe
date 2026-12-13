@@ -211,6 +211,12 @@ extension DashboardWidgetDescriptorMatrix {
             break
         }
 
+        if widget.style != nil && descriptor.widgetType != .meter {
+            let diagnostic = DashboardInspectorDiagnostic(
+                field: "style", message: "Style is only supported on meter widgets.")
+            diagnostics.append(diagnostic)
+        }
+
         if widget.aggregationOrder != nil {
             validateAggregationOrder(widget, descriptor: descriptor, into: &diagnostics)
         }
@@ -377,20 +383,15 @@ extension DashboardWidgetDescriptorMatrix {
             diagnostics.append(DashboardInspectorDiagnostic(field: "limit", message: "Limit must be non-negative."))
         }
         if let minMs = widget.minimumDurationMilliseconds, !minMs.isFinite || minMs < 0 {
-            diagnostics.append(
-                DashboardInspectorDiagnostic(
-                    field: "min_ms",
-                    message: "Minimum duration must be a finite non-negative number."
-                )
-            )
+            let message = "Minimum duration must be a finite non-negative number."
+            diagnostics.append(DashboardInspectorDiagnostic(field: "min_ms", message: message))
         }
         if let colourBy = widget.colourBy {
             diagnostics.append(contentsOf: DashboardInspectorValidation.validateColourThresholds(colourBy))
         }
         if let threshold = widget.threshold, !threshold.value.isFinite {
             diagnostics.append(
-                DashboardInspectorDiagnostic(field: "threshold.value", message: "Threshold value must be finite.")
-            )
+                DashboardInspectorDiagnostic(field: "threshold.value", message: "Threshold value must be finite."))
         }
     }
 }

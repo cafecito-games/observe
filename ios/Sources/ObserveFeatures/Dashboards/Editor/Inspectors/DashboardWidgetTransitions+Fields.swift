@@ -88,6 +88,7 @@ internal enum DashboardWidgetFieldCodec: Sendable {
             colourBy: existing.colourBy,
             threshold: existing.threshold,
             of: existing.of,
+            style: existing.style,
             ruleset: existing.ruleset,
             states: existing.states,
             levels: existing.levels,
@@ -187,6 +188,7 @@ internal enum DashboardWidgetFieldCodec: Sendable {
             clear: { _ = try? $0.setThreshold(nil) }
         ),
         FieldBinding(field: .of, isPopulated: { $0.of != nil }, clear: { _ = try? $0.setOf(nil) }),
+        FieldBinding(field: .style, isPopulated: { $0.style != nil }, clear: { $0.setStyle(nil) }),
     ]
 
     private static let operationalAndNoteBindings: [FieldBinding] = [

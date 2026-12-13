@@ -332,6 +332,16 @@ extension DashboardPlannerFailuresTests {
                 ),
                 expectedError: .invalidGroupBy(reason: "duplicate group_by dimension 'service'")
             ),
+            .init(
+                label: "style on non-meter stat widget",
+                widget: DashboardWidget(
+                    position: pos0,
+                    kind: .known(.stat),
+                    metric: "api.latency",
+                    style: .radial
+                ),
+                expectedError: .invalidWidgetConfiguration(reason: "style is only supported on meter widgets")
+            ),
         ]
     }
 }

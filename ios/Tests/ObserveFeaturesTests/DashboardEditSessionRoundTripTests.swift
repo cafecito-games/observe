@@ -257,3 +257,67 @@ struct DashboardEditSessionRoundTripTests {
         }
     }
 }
+
+extension DashboardEditSessionRoundTripTests {
+    @Test("Meter style edits round-trip through YAML projection and decode without losing sibling or unknown fields")
+    func meterStyleEditAndYAMLRoundTrip() throws {
+        let legacySession = try DashboardEditSession(rawJSON: Self.meterStyleRoundTripJSON, origin: .newBoard)
+        let meterID = try #require(legacySession.draft.sections[0].rows[0].widgets.first?.id)
+        let initialWidget = try #require(legacySession.widget(id: meterID))
+        #expect(initialWidget.style == nil && initialWidget.effectiveMeterStyle == .linear)
+        #expect(initialWidget.rawObject["style"] == nil)
+
+        let untouchedCompiled = try legacySession.compile()
+        let untouchedYAML = try DashboardYAMLCodec.emitYAML(fromJSONData: untouchedCompiled.canonicalJSON)
+        #expect(!untouchedYAML.contains("style:"))
+
+        try legacySession.updateWidget(id: meterID) { $0.setStyle(.radial) }
+        let radialCompiled = try legacySession.compile()
+        let projectedYAML = try DashboardYAMLCodec.emitYAML(fromJSONData: radialCompiled.canonicalJSON)
+        let ofRange = try #require(projectedYAML.range(of: "of: 100\n"))
+        let styleRange = try #require(projectedYAML.range(of: "style: radial\n"))
+        #expect(ofRange.lowerBound < styleRange.lowerBound)
+
+        let reparsedJSON = try DashboardYAMLCodec.parseToCanonicalJSON(projectedYAML)
+        let reopenedSession = try DashboardEditSession(rawJSON: reparsedJSON, origin: .newBoard)
+        let reopened = try #require(reopenedSession.draft.sections[0].rows[0].widgets.first)
+        #expect(reopened.style == .radial && reopened.effectiveMeterStyle == .radial)
+        #expect(reopened.of == 100 && reopened.unit == "%" && reopened.formula == "acquired / limit * 100")
+        #expect(reopened.aggregationOrder == .before)
+        #expect(reopened.colourBy?.warnAbove == 75 && reopened.colourBy?.criticalAbove == 90)
+        #expect(reopened.unknownFields["x_custom_badge"] == .string("primary"))
+        #expect(reopened.duplicateWithFreshIdentity().style == .radial)
+    }
+
+    private static let meterStyleRoundTripJSON = Data(
+        """
+        {
+          "version": 1,
+          "dashboard": "pool-board",
+          "title": "Pool Board",
+          "queries": {
+            "acquired": {"metric": "db.pool.connections.acquired"},
+            "limit": {"metric": "db.pool.connections.max"}
+          },
+          "sections": [{
+            "id": "pool",
+            "title": "Pool",
+            "rows": [{
+              "height": "medium",
+              "widgets": [{
+                "type": "meter",
+                "title": "Connection pool",
+                "formula": "acquired / limit * 100",
+                "agg": "last",
+                "agg_order": "before",
+                "of": 100,
+                "unit": "%",
+                "colour_by": {"warn_above": 75, "critical_above": 90},
+                "x_custom_badge": "primary"
+              }]
+            }]
+          }]
+        }
+        """.utf8
+    )
+}

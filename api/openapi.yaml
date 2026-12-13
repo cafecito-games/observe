@@ -4076,6 +4076,12 @@ components:
           examples:
             - 1m
           type: string
+        style:
+          description: Visual presentation style for meter widgets (linear by default, or radial).
+          enum:
+            - linear
+            - radial
+          type: string
         threshold:
           $ref: "#/components/schemas/ThresholdRule"
           description: Optional horizontal reference threshold line on charts.

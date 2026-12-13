@@ -62,7 +62,7 @@ extension DashboardWidgetDescriptorMatrix {
             supportsAggregationOrder: true,
             scopeFields: metricScope,
             staticAndOperationalFields: [],
-            visualizationFields: [.of, .unit, .colourBy],
+            visualizationFields: [.of, .style, .unit, .colourBy],
             requiredFields: [.of],
             supportsLogBucketStep: false
         )

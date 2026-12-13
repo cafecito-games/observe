@@ -29,6 +29,7 @@ extension DashboardDecoder {
         let colourBy: DashboardColourThresholds?
         let threshold: DashboardThresholdRule?
         let of: Double?
+        let style: DashboardMeterStyle?
     }
 
     private struct DecodedWidgetFilters {
@@ -183,6 +184,7 @@ extension DashboardDecoder {
             colourBy: visualization.colourBy,
             threshold: visualization.threshold,
             of: visualization.of,
+            style: visualization.style,
             ruleset: filters.ruleset,
             states: filters.states,
             levels: filters.levels,
@@ -255,7 +257,8 @@ extension DashboardDecoder {
             ),
             colourBy: try decodeColourThresholds(in: object, path: joinPath(path, "colour_by")),
             threshold: try decodeThresholdRule(in: object, path: joinPath(path, "threshold")),
-            of: denominator
+            of: denominator,
+            style: try optionalEnum(in: object, key: "style", path: joinPath(path, "style"))
         )
     }
 

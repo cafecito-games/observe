@@ -62,6 +62,14 @@ func validateWidgetCommonOptions(widget Widget, addWidgetError func(field, messa
 			addWidgetError("of", "of must be a finite positive number")
 		}
 	}
+	if widget.Style != "" {
+		switch {
+		case !IsValidMeterStyle(widget.Style):
+			addWidgetError("style", fmt.Sprintf("unsupported meter style %q (must be %q or %q)", widget.Style, MeterStyleLinear, MeterStyleRadial))
+		case widget.Type != WidgetTypeMeter:
+			addWidgetError("style", "style is only supported on meter widgets")
+		}
+	}
 	if widget.MinMs != nil {
 		if math.IsNaN(*widget.MinMs) || math.IsInf(*widget.MinMs, 0) || *widget.MinMs < 0 {
 			addWidgetError("min_ms", "min_ms must be a finite non-negative number")
