@@ -8,13 +8,84 @@ import Testing
 
 @testable import ObserveKit
 
+private func isExecutingOnMainThread() -> Bool {
+    Thread.isMainThread
+}
+
+/// Deterministic, non-blocking synchronization barrier for holding an off-actor trace decode
+/// in flight until a test explicitly releases it, avoiding cooperative thread-pool starvation.
+private final class TestDecodeBarrier: Sendable {
+    private struct EnterOutcome: Sendable {
+        let alreadyReleased: Bool
+        let entryWaiters: [CheckedContinuation<Void, Never>]
+    }
+
+    private struct State: Sendable {
+        var entered: Bool = false
+        var released: Bool = false
+        var entryWaiters: [CheckedContinuation<Void, Never>] = []
+        var releaseWaiters: [CheckedContinuation<Void, Never>] = []
+    }
+
+    private let state = LockedValue(State())
+
+    func enterAndWaitForRelease() async {
+        await withCheckedContinuation { continuation in
+            let outcome = state.withLock { currentState -> EnterOutcome in
+                currentState.entered = true
+                let waiters = currentState.entryWaiters
+                currentState.entryWaiters.removeAll()
+                if currentState.released {
+                    return EnterOutcome(alreadyReleased: true, entryWaiters: waiters)
+                }
+                currentState.releaseWaiters.append(continuation)
+                return EnterOutcome(alreadyReleased: false, entryWaiters: waiters)
+            }
+            for waiter in outcome.entryWaiters {
+                waiter.resume()
+            }
+            if outcome.alreadyReleased {
+                continuation.resume()
+            }
+        }
+    }
+
+    func waitUntilEntered() async {
+        await withCheckedContinuation { continuation in
+            let alreadyEntered = state.withLock { currentState -> Bool in
+                if currentState.entered {
+                    return true
+                }
+                currentState.entryWaiters.append(continuation)
+                return false
+            }
+            if alreadyEntered {
+                continuation.resume()
+            }
+        }
+    }
+
+    func release() {
+        let waiters = state.withLock { currentState -> [CheckedContinuation<Void, Never>] in
+            currentState.released = true
+            let pending = currentState.releaseWaiters
+            currentState.releaseWaiters.removeAll()
+            return pending
+        }
+        for waiter in waiters {
+            waiter.resume()
+        }
+    }
+}
+
 @Suite("ObserveKit Off-Actor Trace Fetch & Buffered Transport")
 struct TraceFetchConcurrencyAndTransportTests {
     @Test("fetchTrace decodes and maps off ObserveClient actor so concurrent client calls are not stalled")
     func fetchTraceRunsDecodingAndMappingOffObserveClientActor() async throws {
-        let decodeStarted = AsyncSignal()
-        let releaseDecode = DispatchSemaphore(value: 0)
+        let decodeBarrier = TestDecodeBarrier()
+        let callerIsolationWasNil = LockedValue<Bool?>(nil)
         let decodedOnMainThread = LockedValue(false)
+        let resumedOnMainThread = LockedValue(false)
 
         let transport = StubClientTransport { _, _, operationID in
             switch operationID {
@@ -35,13 +106,11 @@ struct TraceFetchConcurrencyAndTransportTests {
             bearerToken: "obs_dev_secret",
             retryPolicy: .disabled,
             transport: transport,
-            decodeTraceBundle: { data in
-                decodedOnMainThread.withLock { $0 = Thread.isMainThread }
-                Task { await decodeStarted.signal() }
-                let signaled = releaseDecode.wait(timeout: .now() + .seconds(5))
-                guard signaled == .success else {
-                    throw ObserveError.transport(message: "Timed out waiting for concurrent ObserveClient actor call")
-                }
+            decodeTraceBundle: { data, callerIsolation in
+                callerIsolationWasNil.withLock { $0 = (callerIsolation == nil) }
+                decodedOnMainThread.withLock { $0 = isExecutingOnMainThread() }
+                await decodeBarrier.enterAndWaitForRelease()
+                resumedOnMainThread.withLock { $0 = isExecutingOnMainThread() }
                 return try TraceBundleDecoder.decode(from: data)
             }
         )
@@ -49,19 +118,22 @@ struct TraceFetchConcurrencyAndTransportTests {
         let traceTask = Task { @MainActor in
             try await client.fetchTrace(traceID: "t-concurrent")
         }
+        defer { decodeBarrier.release() }
 
-        await decodeStarted.wait()
+        await decodeBarrier.waitUntilEntered()
 
         let hasToken = await client.hasBearerToken
         #expect(hasToken)
         let health = try await client.fetchHealth()
         #expect(health == .ok)
 
-        releaseDecode.signal()
+        decodeBarrier.release()
 
         let bundle = try await traceTask.value
         #expect(bundle.traceID == "t-concurrent")
+        #expect(callerIsolationWasNil.withLock { $0 } == true)
         #expect(!decodedOnMainThread.withLock { $0 })
+        #expect(!resumedOnMainThread.withLock { $0 })
     }
 
     @Test("fetchTrace validates traceID, percent-encodes path, applies auth, and retries transient failures")
