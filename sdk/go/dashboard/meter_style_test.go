@@ -420,6 +420,141 @@ func TestMeterStyleDecodeMigrateAndValidateRoundTrip(t *testing.T) {
 		_, err := DecodeMigrateAndValidate(nonStringStyleJSON)
 		require.Error(t, err)
 	})
+
+	t.Run("rejects explicitly empty style on meter widget", func(t *testing.T) {
+		emptyMeterStyleJSON := []byte(`{
+			"version": 1,
+			"dashboard": "empty-meter-style",
+			"title": "Empty Meter Style",
+			"sections": [
+				{
+					"id": "pool",
+					"title": "Pool",
+					"rows": [
+						{
+							"height": "compact",
+							"widgets": [
+								{
+									"type": "meter",
+									"metric": "db.pool.connections.acquired",
+									"of": 20,
+									"style": ""
+								}
+							]
+						}
+					]
+				}
+			]
+		}`)
+		_, err := DecodeMigrateAndValidate(emptyMeterStyleJSON)
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), `unsupported meter style ""`)
+	})
+
+	t.Run("rejects explicitly empty style on stat widget", func(t *testing.T) {
+		emptyStatStyleJSON := []byte(`{
+			"version": 1,
+			"dashboard": "empty-stat-style",
+			"title": "Empty Stat Style",
+			"sections": [
+				{
+					"id": "pool",
+					"title": "Pool",
+					"rows": [
+						{
+							"height": "compact",
+							"widgets": [
+								{
+									"type": "stat",
+									"metric": "api.latency",
+									"style": ""
+								}
+							]
+						}
+					]
+				}
+			]
+		}`)
+		_, err := DecodeMigrateAndValidate(emptyStatStyleJSON)
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), `unsupported meter style ""`)
+	})
+
+	t.Run("rejects null style", func(t *testing.T) {
+		nullStyleJSON := []byte(`{
+			"version": 1,
+			"dashboard": "null-style",
+			"title": "Null Style",
+			"sections": [
+				{
+					"id": "pool",
+					"title": "Pool",
+					"rows": [
+						{
+							"height": "compact",
+							"widgets": [
+								{
+									"type": "meter",
+									"metric": "db.pool.connections.acquired",
+									"of": 20,
+									"style": null
+								}
+							]
+						}
+					]
+				}
+			]
+		}`)
+		_, err := DecodeMigrateAndValidate(nullStyleJSON)
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "unsupported meter style null")
+	})
+
+	t.Run("rejects whitespace-only and padded styles", func(t *testing.T) {
+		for _, rawStyle := range []string{"   ", " radial "} {
+			paddedStyleJSON := []byte(`{
+				"version": 1,
+				"dashboard": "padded-style",
+				"title": "Padded Style",
+				"sections": [
+					{
+						"id": "pool",
+						"title": "Pool",
+						"rows": [
+							{
+								"height": "compact",
+								"widgets": [
+									{
+										"type": "meter",
+										"metric": "db.pool.connections.acquired",
+										"of": 20,
+										"style": "` + rawStyle + `"
+									}
+								]
+							}
+						]
+					}
+				]
+			}`)
+			_, err := DecodeMigrateAndValidate(paddedStyleJSON)
+			assertValidationErrors(t, err, []expectedValidationError{
+				{
+					sectionID:   "pool",
+					rowIndex:    new(0),
+					widgetIndex: new(0),
+					field:       "style",
+					contains:    "unsupported meter style",
+				},
+			})
+		}
+	})
+
+	t.Run("UnmarshalText rejects empty string directly", func(t *testing.T) {
+		var style MeterStyle
+		err := style.UnmarshalText([]byte(""))
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), `unsupported meter style ""`)
+	})
 }
 
 func TestComputeDiffDetectsMeterStyleChanges(t *testing.T) {

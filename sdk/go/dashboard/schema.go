@@ -11,6 +11,8 @@
 package dashboard
 
 import (
+	"bytes"
+	"encoding/json"
 	"fmt"
 	"regexp"
 	"slices"
@@ -117,6 +119,29 @@ const (
 // IsValidMeterStyle reports whether style is a supported meter style.
 func IsValidMeterStyle(style MeterStyle) bool {
 	return style == MeterStyleLinear || style == MeterStyleRadial
+}
+
+// UnmarshalText decodes a meter style from text and YAML scalars, rejecting an
+// explicitly present empty string while letting non-empty values flow to Validate.
+func (s *MeterStyle) UnmarshalText(text []byte) error {
+	if len(text) == 0 {
+		return fmt.Errorf("unsupported meter style %q (must be %q or %q)", "", MeterStyleLinear, MeterStyleRadial)
+	}
+	*s = MeterStyle(text)
+	return nil
+}
+
+// UnmarshalJSON decodes a meter style from a JSON string, rejecting null and
+// explicitly present empty strings while letting non-empty values flow to Validate.
+func (s *MeterStyle) UnmarshalJSON(data []byte) error {
+	if bytes.Equal(bytes.TrimSpace(data), []byte("null")) {
+		return fmt.Errorf("unsupported meter style null (must be %q or %q)", MeterStyleLinear, MeterStyleRadial)
+	}
+	var raw string
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	return s.UnmarshalText([]byte(raw))
 }
 
 // VariableSource enumerates dynamic discovery sources for template variables.
