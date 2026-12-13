@@ -232,6 +232,8 @@ extension DashboardWidgetDescriptorMatrix {
             validateStatusGridWidgetRules(widget, draft: draft, referenceIndex: referenceIndex, into: &diagnostics)
         case .boxPlot:
             validateBoxPlotRules(widget, into: &diagnostics)
+        case .funnel:
+            validateFunnelWidget(widget, draft: draft, referenceIndex: referenceIndex, into: &diagnostics)
         case .stateTimeline:
             validateStateMapRules(widget, into: &diagnostics)
         case .scatter:
@@ -302,6 +304,7 @@ extension DashboardWidgetDescriptorMatrix {
         validateStatusGridOptionConstraints(widget, descriptor: descriptor, into: &diagnostics)
         validateScatterOptionConstraints(widget, descriptor: descriptor, into: &diagnostics)
         validateCalendarHeatmapOptionConstraints(widget, descriptor: descriptor, into: &diagnostics)
+        validateFunnelOptionConstraints(widget, descriptor: descriptor, into: &diagnostics)
         if widget.compare != nil {
             validateCompare(widget, descriptor: descriptor, into: &diagnostics)
         }

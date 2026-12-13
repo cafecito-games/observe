@@ -359,6 +359,9 @@ extension DashboardWidgetInspectorView {
         if context.allowedFields.contains(.columns) || context.allowedFields.contains(.sort) {
             tableSection(widget: context.widget, allDiagnostics: context.allDiagnostics)
         }
+        if context.widgetType == .funnel {
+            funnelSection(widget: context.widget, allDiagnostics: context.allDiagnostics)
+        }
         if hasAnyMetricOrChartControl(in: context.allowedFields) {
             metricAndChartSection(
                 widget: context.widget,

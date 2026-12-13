@@ -166,6 +166,8 @@ extension DashboardQueryPlanner {
             ("x_unit", widget.xUnit != nil),
             ("y_unit", widget.yUnit != nil),
             ("max_points", widget.maxPoints != nil),
+            ("steps", !widget.steps.isEmpty),
+            ("funnel_layout", widget.funnelLayout != nil),
             ("heatmap_mode", widget.heatmapMode != nil),
             ("time_zone", !(widget.timeZone?.isEmpty ?? true)),
             ("week_start", widget.weekStart != nil),

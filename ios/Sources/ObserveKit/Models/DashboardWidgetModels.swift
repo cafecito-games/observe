@@ -43,6 +43,7 @@ public enum DashboardWidgetType: String, Sendable, Hashable, CaseIterable, Codab
     case statusGrid = "status_grid"
     case histogram
     case boxPlot = "box_plot"
+    case funnel
     case stateTimeline = "state_timeline"
     case treemap
     case scatter
@@ -157,6 +158,8 @@ public struct DashboardWidget: Sendable, Hashable, Identifiable {
     public let xUnit: String?
     public let yUnit: String?
     public let maxPoints: Int?
+    public let steps: [DashboardFunnelStep]
+    public let funnelLayout: DashboardFunnelLayout?
 
     public let ruleset: String?
     public let states: [AlertStatus]
@@ -241,6 +244,8 @@ public struct DashboardWidget: Sendable, Hashable, Identifiable {
         timeZone: String? = nil,
         weekStart: DashboardWeekStart? = nil,
         colourScale: DashboardColourScale? = nil,
+        steps: [DashboardFunnelStep] = [],
+        funnelLayout: DashboardFunnelLayout? = nil,
         ruleset: String? = nil,
         states: [AlertStatus] = [],
         levels: [LogLevel] = [],
@@ -276,6 +281,7 @@ public struct DashboardWidget: Sendable, Hashable, Identifiable {
         )
         (self.colourBy, self.threshold, self.annotations) = (colourBy, threshold, annotations)
         (self.of, self.style, self.stateMap) = (of, style, stateMap)
+        (self.steps, self.funnelLayout) = (steps, funnelLayout)
         (self.pieStyle, self.showTotal, self.pieLabels) = (pieStyle, showTotal, pieLabels)
         (self.treemapLabels, self.treemapColour) = (treemapLabels, treemapColour)
         (self.orientation, self.barMode, self.categoryBy, self.seriesBy) = (orientation, barMode, categoryBy, seriesBy)

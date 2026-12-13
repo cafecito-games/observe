@@ -94,6 +94,8 @@ public struct DashboardWidgetDraft: Sendable, Hashable, Identifiable {
     public internal(set) var timeZone: String?
     public internal(set) var weekStart: DashboardWeekStart?
     public internal(set) var colourScale: DashboardColourScale?
+    public internal(set) var steps: [DashboardFunnelStepDraft]
+    public internal(set) var funnelLayout: DashboardFunnelLayout?
 
     public internal(set) var ruleset: String?
     public internal(set) var states: [AlertStatus]
@@ -174,6 +176,8 @@ public struct DashboardWidgetDraft: Sendable, Hashable, Identifiable {
         timeZone: String? = nil,
         weekStart: DashboardWeekStart? = nil,
         colourScale: DashboardColourScale? = nil,
+        steps: [DashboardFunnelStepDraft] = [],
+        funnelLayout: DashboardFunnelLayout? = nil,
         ruleset: String? = nil,
         states: [AlertStatus] = [],
         levels: [LogLevel] = [],
@@ -208,6 +212,7 @@ public struct DashboardWidgetDraft: Sendable, Hashable, Identifiable {
         )
         (self.colourBy, self.threshold, self.annotations) = (colourBy, threshold, annotations)
         (self.of, self.style, self.stateMap) = (of, style, stateMap)
+        (self.steps, self.funnelLayout) = (steps, funnelLayout)
         (self.pieStyle, self.showTotal, self.pieLabels) = (pieStyle, showTotal, pieLabels)
         (self.treemapLabels, self.treemapColour) = (treemapLabels, treemapColour)
         (self.orientation, self.barMode, self.categoryBy, self.seriesBy) = (orientation, barMode, categoryBy, seriesBy)
@@ -300,6 +305,10 @@ extension DashboardWidgetDraft {
     public var effectiveMaxPoints: Int {
         maxPoints ?? DashboardWidget.defaultScatterMaxPoints
     }
+
+    public var effectiveFunnelLayout: DashboardFunnelLayout {
+        funnelLayout ?? .vertical
+    }
     public var unknownFields: [String: JSONValue] {
         switch kind {
         case .known:
@@ -350,6 +359,7 @@ extension DashboardWidgetDraft {
         copy.bindings = bindings.map { $0.duplicateWithFreshIdentity() }
         copy.columns = columns.map { $0.duplicateWithFreshIdentity() }
         copy.annotations = annotations.map { $0.duplicateWithFreshIdentity() }
+        copy.steps = steps.map { $0.duplicateWithFreshIdentity() }
         return copy
     }
 
@@ -390,6 +400,7 @@ extension DashboardWidgetDraft {
         (xQuery, yQuery, xLabel, yLabel) = (source.xQuery, source.yQuery, source.xLabel, source.yLabel)
         (xUnit, yUnit, maxPoints) = (source.xUnit, source.yUnit, source.maxPoints)
         (timeZone, weekStart, colourScale) = (source.timeZone, source.weekStart, source.colourScale)
+        (steps, funnelLayout) = (source.steps, source.funnelLayout)
     }
 
     private mutating func copyFilterFields(from source: DashboardWidgetDraft) {

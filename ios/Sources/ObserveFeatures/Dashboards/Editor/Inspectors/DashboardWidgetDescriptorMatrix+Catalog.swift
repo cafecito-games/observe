@@ -9,7 +9,7 @@ extension DashboardWidgetDescriptorMatrix {
         makeStatDescriptor(), makeMeterDescriptor(), makeTimeseriesDescriptor(),
         makeQuantileBandDescriptor(), makeStackedAreaDescriptor(), makeBarDescriptor(),
         makePieDescriptor(), makeHeatmapDescriptor(), makeCalendarHeatmapDescriptor(), makeStatusGridDescriptor(),
-        makeHistogramDescriptor(), makeBoxPlotDescriptor(), makeStateTimelineDescriptor(),
+        makeHistogramDescriptor(), makeBoxPlotDescriptor(), makeFunnelDescriptor(), makeStateTimelineDescriptor(),
         makeTreemapDescriptor(), makeScatterDescriptor(), makeTableDescriptor(),
     ]
 

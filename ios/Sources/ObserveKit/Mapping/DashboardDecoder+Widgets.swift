@@ -161,6 +161,7 @@ extension DashboardWidget {
             visualization.colourBy, visualization.threshold, visualization.annotations
         )
         (self.of, self.style, self.stateMap) = (visualization.of, visualization.style, visualization.stateMap)
+        (self.steps, self.funnelLayout) = (visualization.steps, visualization.funnelLayout)
         (self.pieStyle, self.showTotal, self.pieLabels) = (
             visualization.pieStyle, visualization.showTotal, visualization.pieLabels
         )

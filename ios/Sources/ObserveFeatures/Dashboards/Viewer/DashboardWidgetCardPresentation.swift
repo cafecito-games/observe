@@ -28,6 +28,7 @@ public enum DashboardWidgetDisplayTitle: Sendable {
         .statusGrid: "Status grid",
         .histogram: "Distribution",
         .boxPlot: "Box plot",
+        .funnel: "Conversion funnel",
         .stateTimeline: "State timeline",
         .treemap: "Treemap",
         .scatter: "Scatter plot",

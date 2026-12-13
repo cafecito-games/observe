@@ -316,6 +316,17 @@ func validateWidgetCommonOptions(widget Widget, addWidgetError func(field, messa
 			addWidgetError("colour_scale", "colour_scale is only supported on calendar_heatmap widgets")
 		}
 	}
+	if widget.Steps != nil && widget.Type != WidgetTypeFunnel {
+		addWidgetError("steps", "steps is only supported on funnel widgets")
+	}
+	if widget.FunnelLayout != "" {
+		switch {
+		case !IsValidFunnelLayout(widget.FunnelLayout):
+			addWidgetError("funnel_layout", fmt.Sprintf("unsupported funnel_layout %q (must be %q or %q)", widget.FunnelLayout, FunnelLayoutVertical, FunnelLayoutHorizontal))
+		case widget.Type != WidgetTypeFunnel:
+			addWidgetError("funnel_layout", "funnel_layout is only supported on funnel widgets")
+		}
+	}
 }
 
 func validateColourBy(colour ColourThresholds, addWidgetError func(field, message string)) {
@@ -651,6 +662,18 @@ func validateWidgetByType(
 			hasInlineMetric,
 			hasInlineSource,
 			queryMeta,
+			declaredFormulas,
+			formulaContext,
+			addWidgetError,
+		)
+
+	case WidgetTypeFunnel:
+		rejectMetricSources(string(WidgetTypeFunnel))
+		validateFunnelWidget(
+			widget,
+			hasInlineMetric,
+			queryMeta,
+			formulaMeta,
 			declaredFormulas,
 			formulaContext,
 			addWidgetError,

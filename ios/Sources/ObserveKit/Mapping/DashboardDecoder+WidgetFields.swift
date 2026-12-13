@@ -52,6 +52,8 @@ extension DashboardDecoder {
         let freshness: String?
         let statusSort: DashboardStatusGridSort?
         let tileValues: Bool
+        let steps: [DashboardFunnelStep]
+        let funnelLayout: DashboardFunnelLayout?
     }
 
     internal struct DecodedWidgetFilters {
@@ -154,6 +156,7 @@ extension DashboardDecoder {
         let treemap = try decodeTreemapVisualization(object, path: path)
         let scatter = try decodeScatterVisualization(object, path: path)
         let calendarHeatmap = try decodeCalendarHeatmapVisualization(object, path: path)
+        let funnel = try decodeFunnelVisualization(object, path: path)
         return DecodedWidgetVisualization(
             heatmapMode: try optionalStrictEnum(in: object, key: "heatmap_mode", path: joinPath(path, "heatmap_mode")),
             timeZone: calendarHeatmap.timeZone,
@@ -190,7 +193,9 @@ extension DashboardDecoder {
             bar: bar,
             stateMap: try decodeStateMap(in: object, path: joinPath(path, "state_map")),
             scatter: scatter,
-            freshness: statusGrid.freshness, statusSort: statusGrid.statusSort, tileValues: statusGrid.tileValues
+            freshness: statusGrid.freshness, statusSort: statusGrid.statusSort, tileValues: statusGrid.tileValues,
+            steps: funnel.steps,
+            funnelLayout: funnel.layout
         )
     }
 
@@ -299,6 +304,25 @@ extension DashboardDecoder {
                 in: object,
                 key: "colour_scale",
                 path: joinPath(path, "colour_scale")
+            )
+        )
+    }
+
+    private struct DecodedFunnelVisualization {
+        let steps: [DashboardFunnelStep]
+        let layout: DashboardFunnelLayout?
+    }
+
+    private static func decodeFunnelVisualization(
+        _ object: [String: JSONValue],
+        path: String
+    ) throws -> DecodedFunnelVisualization {
+        DecodedFunnelVisualization(
+            steps: try decodeFunnelSteps(in: object, path: joinPath(path, "steps")),
+            layout: try optionalStrictEnum(
+                in: object,
+                key: "funnel_layout",
+                path: joinPath(path, "funnel_layout")
             )
         )
     }

@@ -88,7 +88,7 @@ struct DashboardPaletteAndSeedTests {
         let session = try DashboardEditSession.makeNewBoard(name: "seed-check", title: "Seed Check")
         let expectedNeedsConfig: Set<DashboardWidgetType> = [
             .stat, .meter, .timeseries, .quantileBand, .stackedArea, .bar, .pie, .heatmap, .calendarHeatmap,
-            .statusGrid, .histogram, .boxPlot, .stateTimeline, .treemap, .scatter, .serviceGraph, .table,
+            .statusGrid, .histogram, .boxPlot, .funnel, .stateTimeline, .treemap, .scatter, .serviceGraph, .table,
         ]
 
         for widgetType in DashboardWidgetType.allCases {
@@ -131,7 +131,7 @@ struct DashboardPaletteAndSeedTests {
         switch widgetType {
         case .meter:
             #expect(widget.of == DashboardWidgetSeedFactory.defaultMeterDenominator)
-        case .stackedArea, .pie, .treemap:
+        case .stackedArea, .pie, .treemap, .funnel:
             #expect(widget.aggregation == .sum)
         case .calendarHeatmap:
             #expect(widget.aggregation == .sum)

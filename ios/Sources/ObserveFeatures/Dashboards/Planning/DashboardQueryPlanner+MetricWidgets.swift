@@ -64,6 +64,8 @@ extension DashboardQueryPlanner {
             return try compileQuantileBandWidget(widget, context: context)
         case .histogram, .boxPlot:
             return try compileDistributionWidget(widget, widgetType: widgetType, context: context)
+        case .funnel:
+            return try compileFunnelWidget(widget, context: context)
         case .diagram:
             return try compileDiagramWidget(widget, context: context)
         case .scatter:

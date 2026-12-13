@@ -287,6 +287,7 @@ public enum DashboardWidgetData: Sendable, Equatable {
     case metricDistribution(MetricDistributionResult)
     case formula(DashboardFormulaWidgetData)
     case metricTable(plan: DashboardTableExecutionPlan, columns: [DashboardTableColumnData])
+    case funnel(DashboardFunnelWidgetData)
     case log(primary: LogPage, previousWindow: LogPage?, bucketStep: TimeInterval?)
     case logStream(DashboardLogStreamSnapshot)
     case issues(issues: [IssueGroup], projection: DashboardIssueProjection)

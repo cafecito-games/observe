@@ -34,6 +34,7 @@ func TestDocumentFieldNamesAgreeAcrossYAMLAndJSON(t *testing.T) {
 		reflect.TypeFor[TableColumn](),
 		reflect.TypeFor[TableSort](),
 		reflect.TypeFor[WidgetAnnotation](),
+		reflect.TypeFor[FunnelStep](),
 	}
 
 	for _, documentType := range documentTypes {

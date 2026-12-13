@@ -48,4 +48,9 @@ extension DashboardWidget {
     public var effectiveMaxPoints: Int {
         maxPoints ?? Self.defaultScatterMaxPoints
     }
+
+    /// Effective funnel stage arrangement, defaulting to `.vertical` when omitted.
+    public var effectiveFunnelLayout: DashboardFunnelLayout {
+        funnelLayout ?? .vertical
+    }
 }

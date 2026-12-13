@@ -328,7 +328,7 @@ extension DashboardStore {
             ?? context.previousEntry?.lastSucceededAt
             ?? context.matchingLastGood?.lastSucceededAt
             ?? clock()
-        if allowLastGoodCache {
+        if allowLastGoodCache && canCacheLastGoodWidgetData(assembled) {
             lastGoodWidgets[context.position] = LastGoodWidgetRecord(
                 signature: context.signature,
                 data: assembled,

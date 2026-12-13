@@ -264,6 +264,8 @@ extension DashboardCanonicalCompiler {
         )
         (draft.xUnit, draft.yUnit, draft.maxPoints) = (widget.xUnit, widget.yUnit, widget.maxPoints)
         (draft.timeZone, draft.weekStart, draft.colourScale) = (widget.timeZone, widget.weekStart, widget.colourScale)
+        draft.steps = buildFunnelSteps(widget.steps, rawWidget: rawWidget)
+        draft.funnelLayout = widget.funnelLayout
     }
 
     private static func populateFilterFields(
@@ -387,6 +389,23 @@ extension DashboardCanonicalCompiler {
                 value: mapping.value,
                 min: mapping.min,
                 max: mapping.max,
+                rawObject: rawEntry
+            )
+        }
+    }
+    private static func buildFunnelSteps(
+        _ steps: [DashboardFunnelStep],
+        rawWidget: [String: JSONValue]
+    ) -> [DashboardFunnelStepDraft] {
+        let rawEntries = rawWidget["steps"]?.arrayValue ?? []
+        return steps.enumerated().map { index, step in
+            let rawEntry = (index < rawEntries.count ? rawEntries[index].objectValue : nil)
+            return DashboardFunnelStepDraft(
+                stepID: step.id,
+                label: step.label,
+                query: step.query,
+                formula: step.formula,
+                aggregation: step.aggregation,
                 rawObject: rawEntry
             )
         }

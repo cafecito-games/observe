@@ -539,7 +539,7 @@ every bucket, so there is no order to choose.
 
 ## Widget types
 
-Observe supports the following 26 widget types. Any `type` outside this list is rejected fail-closed rather
+Observe supports the following 27 widget types. Any `type` outside this list is rejected fail-closed rather
 than ignored.
 
 ### Summary table
@@ -561,6 +561,7 @@ than ignored.
 | `status_grid` | `queryMetrics` (or Stage 2 `POST /v1/metrics/batch`) | metric `query`, `formula`, or inline `metric`; `group_by`; `colour_by` | Fleet health tile grid with `freshness`, `status_sort`, `tile_values`, summary counts, and partial-coverage `top` disclosure |
 | `histogram` | `GET /v1/metrics/distribution` | metric `query` or inline `metric` | DDSketch distribution buckets; `histogram_mode`: `bars` (default) or `cdf` (rejects `formula` and `logs`) |
 | `box_plot` | `GET /v1/metrics/distribution` | metric `query` or inline `metric` | Approximate quartiles with observed min/max whiskers per group |
+| `funnel` | `POST /v1/metrics/batch` | `steps` (2 to 20 ordered stages) | Ordered conversion stages showing counts, step-to-step conversion/drop-off, and overall conversion from stage 1 (`funnel_layout`: `vertical` default or `horizontal`) |
 | `state_timeline` | `queryMetrics` (or Stage 2 `POST /v1/metrics/batch`) | metric `query`, `formula`, or inline `metric`; `state_map` | Discrete labeled state bands across time with merged transitions, gap preservation, and exact/range mapping |
 | `treemap` | `queryMetrics` (or `queryLogs` / Stage 2 batch) | `query`, `formula`, or inline `metric`/`source`; `group_by`; additive `agg` for metrics | Hierarchical squarified treemap ordered by `group_by` with per-parent `top` + `Other` (`treemap_labels`, `treemap_colour`) |
 | `scatter` | `queryMetrics` (paired X/Y queries) | `x_query` and `y_query` (named metric queries) | Paired `(timestamp, group)` X/Y scatter plot with independent axis units and `max_points` cap (`1–5000`, default `500`) |
@@ -1041,7 +1042,82 @@ accept `project` and `range` (inheriting the board's `project` and `range` when 
     - **Accepted:** `title`, `span`, `project`, `range`, `where`, `group_by`, `top`, `unit`.
     - **Rejected:** `formula`, `agg`, `aggs`, `agg_order`, `step`, `source: logs`, `levels`, `q`,
       or a named query declaring `agg`, `step`, or `source: logs`.
-16. **`state_timeline`** — *Source: `queryMetrics` (or Stage 2 `POST /v1/metrics/batch`)*
+16. **`funnel`** — *Source: `POST /v1/metrics/batch`*
+    - **Required:** `steps` (2 to 20 ordered stage objects). Each stage requires a non-blank `label`
+      and **either** `query` (a declared entry in `queries`) **or** `formula` (a declared entry in
+      `formulas` or an inline arithmetic expression over declared queries). Inline formula stages
+      must also set an explicit `id`.
+    - **Accepted:** `title`, `span`, `project`, `range`, `where` (shared cohort filters overlaid onto
+      every stage query, supporting `$variable` interpolation), `agg` (optional default additive
+      aggregation: `sum`, `count`, or `rate`), `step` (optional bucket step override), `unit` (count
+      display unit such as `users`, `orders`, `sessions`), `steps`, `funnel_layout` (`vertical`
+      default, or `horizontal` on regular-width cards; compact widths always adapt to a vertical
+      stacked layout).
+    - **Stage fields (`steps[i]`):**
+      - `id` *(optional for named queries and named formulas; required for inline formulas)* — unique
+        stage identifier within the funnel matching `^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`. Defaults to
+        the referenced `query` name or exact declared `formula` name when omitted.
+      - `label` *(required)* — human-readable stage name displayed on the funnel.
+      - `query` / `formula` *(mutually exclusive; one required)* — declared query or formula backing
+        the stage's ungrouped cohort total.
+      - `agg` *(optional)* — stage-level additive aggregation override (`sum`, `count`, or `rate`).
+        Effective precedence is `step.agg` → `widget.agg` → `query.agg` (log-backed stages default
+        to `count`).
+    - **Conversion semantics & fail-closed behavior:**
+      - All stages evaluate atomically in one `POST /v1/metrics/batch` request over the same resolved
+        `[from, to]` window and `step` under `agg_order: before`.
+      - Stages always render in declared order: Stage 1 establishes the baseline (`100%` overall
+        when `c_0 > 0`), and each subsequent stage `i` reports its count `c_i`, step-to-step
+        conversion `c_i / c_{i-1} * 100%`, drop-off `c_{i-1} - c_i` (`(c_{i-1} - c_i) / c_{i-1} * 100%`),
+        and overall conversion `c_i / c_0 * 100%`.
+      - Negative counts (`< 0`), non-finite values, multi-series stage responses, or missing stage
+        formulas fail closed without clamping. Partial missing-stage gaps, zero denominators
+        (`c_0 == 0` or `c_{i-1} == 0`), and non-monotonic stage increases (`c_i > c_{i-1}`) are
+        explicitly flagged with inline warnings and unclamped percentages rather than reordered,
+        clamped, or fabricated as zero.
+    - **Cohort consistency requirement:** Observe evaluates aggregate stage counters rather than
+      reconstructing per-user journeys or stitching cross-session identities. Emit upstream stage
+      counters over a consistent cohort and scope (shared `where` dimensions, matched event
+      semantics, and consistent window boundaries). Independent event counters without shared
+      cohort scoping—or users who started before the window edge and completed inside it—can
+      produce non-monotonic increases (`c_i > c_{i-1}`), which Observe surfaces explicitly with a
+      warning rather than hiding.
+    - **Rejected:** top-level `query`, `formula`, `metric`, `source`, `group_by`, `top`, `compare`,
+      `sparkline`, `colour_by`, `threshold`, `of`, `q`, `levels`, or other widget-specific options;
+      fewer than 2 or more than 20 steps; blank stage labels; duplicate effective stage IDs; inline
+      formulas without `id`; non-additive aggregations (`avg`, `min`, `max`, `last`, `p50`, `p90`,
+      `p95`, `p99`); metric stages with no additive `agg` or conflicting formula leaf aggregations;
+      grouped (`group_by`) or `top`-limited stage queries; mismatched `range` or `step` across
+      stages; exceeding 64 unique leaf queries or 64 batch formulas; or `steps`/`funnel_layout` on
+      any non-`funnel` widget.
+
+    ```yaml
+    queries:
+      checkout_cart:     { metric: checkout.stage.cart,     agg: sum, where: { env: "$env" } }
+      checkout_shipping: { metric: checkout.stage.shipping, agg: sum, where: { env: "$env" } }
+      checkout_paid:     { metric: checkout.stage.paid,     agg: sum, where: { env: "$env" } }
+    sections:
+      - id: conversion
+        title: Checkout conversion
+        rows:
+          - height: medium
+            widgets:
+              - type: funnel
+                title: Checkout funnel
+                unit: users
+                funnel_layout: vertical
+                steps:
+                  - id: cart
+                    label: Cart viewed
+                    query: checkout_cart
+                  - id: shipping
+                    label: Shipping entered
+                    query: checkout_shipping
+                  - id: paid
+                    label: Payment succeeded
+                    query: checkout_paid
+    ```
+17. **`state_timeline`** — *Source: `queryMetrics` (or Stage 2 `POST /v1/metrics/batch`)*
     - **Required:** a metric `query`, `formula`, or inline `metric`, **and** a non-empty `state_map`
       of disjoint state mappings.
     - **Accepted:** `title`, `span`, `project`, `range`, `where`, `group_by`, `top`, `agg` (defaults

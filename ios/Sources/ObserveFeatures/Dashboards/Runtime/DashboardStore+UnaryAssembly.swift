@@ -45,11 +45,10 @@ extension DashboardStore {
         case .metricDistribution(let result):
             return .success(.metricDistribution(result))
         case .metricBatch(let result):
-            return assembleFormulaWidgetData(
+            return assembleMetricBatchWidgetData(
                 result: result,
                 previousPayload: previousPayload,
-                requiresComparisonBaseline: execution.previousWindowRequest != nil,
-                target: execution.formulaTarget
+                execution: execution
             )
         case .log(let page):
             return assembleLogWidgetData(

@@ -258,6 +258,9 @@ extension DashboardCanonicalCompiler {
         if !widget.stateMap.isEmpty {
             object["state_map"] = .array(try compileValidatedStateMap(widget))
         }
+        if !widget.steps.isEmpty {
+            object["steps"] = .array(try compileValidatedFunnelSteps(widget))
+        }
         if !widget.columns.isEmpty {
             object["columns"] = .array(try compileValidatedTableColumns(widget))
         }
@@ -355,5 +358,21 @@ extension DashboardCanonicalCompiler {
             compiledEntries.append(.object(entryRaw))
         }
         return compiledEntries
+    }
+
+    private static func compileValidatedFunnelSteps(_ widget: DashboardWidgetDraft) throws -> [JSONValue] {
+        var compiledSteps: [JSONValue] = []
+        compiledSteps.reserveCapacity(widget.steps.count)
+        for (index, step) in widget.steps.enumerated() {
+            let prefix = "steps[\(index)]"
+            let stepRaw = step.compiledRawObject()
+            try DashboardEditValidation.validateFiniteNumbers(
+                in: .object(stepRaw),
+                entity: .widget(id: widget.id, rawType: widget.rawType, field: prefix),
+                path: prefix
+            )
+            compiledSteps.append(.object(stepRaw))
+        }
+        return compiledSteps
     }
 }

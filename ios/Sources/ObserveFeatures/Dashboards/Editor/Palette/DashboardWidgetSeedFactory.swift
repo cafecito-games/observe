@@ -114,6 +114,9 @@ public enum DashboardWidgetConfigurationReadiness: Sendable, Hashable {
         if widgetType == .stateTimeline, widget.stateMap.isEmpty {
             missing.append("Add at least one state mapping.")
         }
+        if widgetType == .funnel {
+            missing.append(contentsOf: missingFunnelReasons(for: widget))
+        }
         if widgetType == .note, !hasNonEmptyText(widget.markdown) {
             missing.append("Add Markdown text for this note.")
         }
@@ -172,6 +175,17 @@ public enum DashboardWidgetConfigurationReadiness: Sendable, Hashable {
         return missing
     }
 
+    private static func missingFunnelReasons(for widget: DashboardWidgetDraft) -> [String] {
+        guard widget.steps.count >= 2 else {
+            return ["Add at least 2 conversion stages."]
+        }
+        let hasIncompleteStage = widget.steps.contains { step in
+            !hasNonEmptyText(step.label)
+                || (!hasNonEmptyText(step.query) && !hasNonEmptyText(step.formula))
+        }
+        return hasIncompleteStage ? ["Configure label and query or formula for every funnel stage."] : []
+    }
+
     private static func hasNonEmptyText(_ value: String?) -> Bool {
         guard let value else { return false }
         return !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -209,7 +223,7 @@ public enum DashboardWidgetSeedFactory: Sendable {
         case .meter:
             denominator = defaultMeterDenominator
             rawObject["of"] = .double(defaultMeterDenominator)
-        case .stackedArea, .pie, .treemap:
+        case .stackedArea, .pie, .treemap, .funnel:
             aggregation = .sum
             rawObject["agg"] = .string(MetricAggregation.sum.rawValue)
         case .stateTimeline:

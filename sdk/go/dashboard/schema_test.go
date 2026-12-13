@@ -32,6 +32,7 @@ func TestAllWidgetTypes(t *testing.T) {
 		WidgetTypeStatusGrid,
 		WidgetTypeHistogram,
 		WidgetTypeBoxPlot,
+		WidgetTypeFunnel,
 		WidgetTypeStateTimeline,
 		WidgetTypeTreemap,
 		WidgetTypeScatter,

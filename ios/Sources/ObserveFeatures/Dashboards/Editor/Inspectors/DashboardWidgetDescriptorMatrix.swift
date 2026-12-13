@@ -60,6 +60,8 @@ public enum DashboardWidgetField: String, Sendable, Hashable, CaseIterable {
     case xUnit = "x_unit"
     case yUnit = "y_unit"
     case maxPoints = "max_points"
+    case steps
+    case funnelLayout = "funnel_layout"
     case ruleset
     case states
     case levels
@@ -96,6 +98,7 @@ public enum DashboardWidgetField: String, Sendable, Hashable, CaseIterable {
         .pieStyle: "Pie Style", .showTotal: "Show Center Total", .pieLabels: "Slice Labels",
         .treemapLabels: "Treemap Labels", .treemapColour: "Treemap Colour", .orientation: "Orientation",
         .barMode: "Bar Mode", .categoryBy: "Category Key", .seriesBy: "Series Key", .stateMap: "State Mappings",
+        .steps: "Funnel Stages", .funnelLayout: "Funnel Layout",
         .freshness: "Freshness Window", .statusSort: "Tile Sort Order", .tileValues: "Show Tile Values",
         .xQuery: "X Query", .yQuery: "Y Query", .xLabel: "X Axis Label", .yLabel: "Y Axis Label",
         .xUnit: "X Axis Unit", .yUnit: "Y Axis Unit", .maxPoints: "Max Points",

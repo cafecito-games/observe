@@ -156,6 +156,27 @@ func TestDashboardHumaSchemaGeneration(t *testing.T) {
 		assert.Equal(t, []any{"sequential", "severity"}, colourScaleProp.Enum)
 	}
 
+	if dashboard.IsValidWidgetType("funnel") {
+		stepsProp := widgetSchema.Properties["steps"]
+		require.NotNil(t, stepsProp, "steps must reach the contract")
+		assert.Equal(t, "array", stepsProp.Type)
+
+		funnelLayoutProp := widgetSchema.Properties["funnel_layout"]
+		require.NotNil(t, funnelLayoutProp, "funnel_layout must reach the contract")
+		assert.Equal(t, []any{"vertical", "horizontal"}, funnelLayoutProp.Enum)
+
+		funnelStepSchema := schemas["FunnelStep"]
+		require.NotNil(t, funnelStepSchema, "FunnelStep schema must reach the contract")
+		assert.Equal(t, "object", funnelStepSchema.Type)
+		assert.Contains(t, funnelStepSchema.Required, "label")
+		assert.NotNil(t, funnelStepSchema.Properties["id"])
+		assert.NotNil(t, funnelStepSchema.Properties["query"])
+		assert.NotNil(t, funnelStepSchema.Properties["formula"])
+		aggProp := funnelStepSchema.Properties["agg"]
+		require.NotNil(t, aggProp)
+		assert.Equal(t, []any{"sum", "count", "rate"}, aggProp.Enum)
+	}
+
 	rowSchema := schemas["Row"]
 	require.NotNil(t, rowSchema)
 	heightProp := rowSchema.Properties["height"]

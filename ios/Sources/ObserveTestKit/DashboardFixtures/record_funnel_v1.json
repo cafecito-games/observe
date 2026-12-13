@@ -1,0 +1,87 @@
+{
+  "created_at": "2026-04-01T12:00:00Z",
+  "document": {
+    "dashboard": "checkout-conversion",
+    "formulas": {
+      "paid_total": "checkout_paid"
+    },
+    "project": "checkout-api",
+    "queries": {
+      "checkout_cart": {
+        "agg": "sum",
+        "metric": "checkout.stage.cart"
+      },
+      "checkout_paid": {
+        "agg": "sum",
+        "metric": "checkout.stage.paid"
+      },
+      "checkout_shipping": {
+        "agg": "sum",
+        "metric": "checkout.stage.shipping"
+      }
+    },
+    "range": "1h",
+    "refresh": "30s",
+    "sections": [
+      {
+        "id": "conversion",
+        "rows": [
+          {
+            "height": "medium",
+            "widgets": [
+              {
+                "funnel_layout": "vertical",
+                "span": 6,
+                "steps": [
+                  {
+                    "id": "cart",
+                    "label": "Cart viewed",
+                    "query": "checkout_cart"
+                  },
+                  {
+                    "id": "shipping",
+                    "label": "Shipping entered",
+                    "query": "checkout_shipping"
+                  },
+                  {
+                    "id": "paid",
+                    "label": "Payment succeeded",
+                    "query": "checkout_paid"
+                  }
+                ],
+                "title": "Checkout funnel",
+                "type": "funnel",
+                "unit": "users"
+              },
+              {
+                "funnel_layout": "horizontal",
+                "span": 6,
+                "steps": [
+                  {
+                    "label": "Cart viewed",
+                    "query": "checkout_cart"
+                  },
+                  {
+                    "agg": "sum",
+                    "formula": "paid_total",
+                    "label": "Payment succeeded"
+                  }
+                ],
+                "title": "Horizontal conversion",
+                "type": "funnel",
+                "unit": "orders"
+              }
+            ]
+          }
+        ],
+        "title": "Checkout conversion"
+      }
+    ],
+    "title": "Checkout conversion",
+    "version": 1
+  },
+  "name": "checkout-conversion",
+  "revision": 1,
+  "updated_at": "2026-04-01T12:00:00Z",
+  "updated_by": "cli-admin"
+}
