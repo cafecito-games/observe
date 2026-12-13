@@ -11,7 +11,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"net/http"
 	"net/url"
@@ -122,41 +121,31 @@ func TestNativeCrashesAcrossReleasesGroupTogether(t *testing.T) {
 	postNativeCrashEnvelope(t, ctx, "http://"+srv.IngestAddr(), projectID, projectKey, eventRel2Vec, "1.1.0", debugIDRel2Str, "0x108000000", "0x108003440")
 	postNativeCrashEnvelope(t, ctx, "http://"+srv.IngestAddr(), projectID, projectKey, eventRel1Color, "1.0.0", debugIDRel1Str, "0x104000000", "0x104002020")
 
+	// Drain ingest workers and flush both partition events and meta.db issue groups
+	// before asserting through the Query API.
+	require.NoError(t, srv.Flush(ctx))
+
 	apiClient := client.New("http://"+srv.QueryAddr(), queryToken)
 
-	var ev1, ev2, ev3 *client.EventRecord
-	requireEventually(t, ctx, "ingested native events", func() error {
-		var getErr error
-		if ev1, getErr = apiClient.GetEvent(ctx, eventRel1Vec); getErr != nil {
-			return getErr
-		}
-		if ev2, getErr = apiClient.GetEvent(ctx, eventRel2Vec); getErr != nil {
-			return getErr
-		}
-		if ev3, getErr = apiClient.GetEvent(ctx, eventRel1Color); getErr != nil {
-			return getErr
-		}
-		return nil
-	})
+	ev1, err := apiClient.GetEvent(ctx, eventRel1Vec)
+	require.NoError(t, err)
+	ev2, err := apiClient.GetEvent(ctx, eventRel2Vec)
+	require.NoError(t, err)
+	ev3, err := apiClient.GetEvent(ctx, eventRel1Color)
+	require.NoError(t, err)
+
+	require.Equal(t, client.SymbolicationStatusSymbolicated, ev1.SymbolicationStatus)
+	require.Equal(t, client.SymbolicationStatusSymbolicated, ev2.SymbolicationStatus)
+	require.Equal(t, client.SymbolicationStatusSymbolicated, ev3.SymbolicationStatus)
 
 	require.Equal(t, ev1.GroupID, ev2.GroupID, "same native bug across releases must share one issue group")
 	require.NotEqual(t, ev1.GroupID, ev3.GroupID, "distinct inlined bugs sharing abort and Node::update must not collapse into one group")
 
-	var issues []client.IssueGroup
-	requireEventually(t, ctx, "native issue groups", func() error {
-		listed, listErr := apiClient.ListIssues(ctx, client.IssueQuery{
-			Project: projectSlug,
-			Limit:   20,
-		})
-		if listErr != nil {
-			return listErr
-		}
-		if len(listed) < 2 {
-			return fmt.Errorf("expected 2 issue groups, got %d", len(listed))
-		}
-		issues = listed
-		return nil
+	issues, err := apiClient.ListIssues(ctx, client.IssueQuery{
+		Project: projectSlug,
+		Limit:   20,
 	})
+	require.NoError(t, err)
 	require.Len(t, issues, 2)
 
 	detail, err := apiClient.GetIssue(ctx, ev1.GroupID, 10)
@@ -294,19 +283,11 @@ func TestNativeDebugFileRoundTripAndDiagnosticBundle(t *testing.T) {
 	// resolves to game::leaf_compute(int) force-inlined into game::caller_a(int).
 	const eventID = "b1111111111111111111111111111111"
 	postNativeCrashEnvelope(t, ctx, "http://"+srv.IngestAddr(), projectID, projectKey, eventID, "3.0.0", debugIDStr, "0x700000000000", "0x700000001032")
+	require.NoError(t, srv.Flush(ctx))
 
-	var event *client.EventRecord
-	requireEventually(t, ctx, "symbolicated native event", func() error {
-		var getErr error
-		event, getErr = apiClient.GetEvent(ctx, eventID)
-		if getErr != nil {
-			return getErr
-		}
-		if event.SymbolicationStatus != client.SymbolicationStatusSymbolicated {
-			return fmt.Errorf("expected symbolicated status, got %q", event.SymbolicationStatus)
-		}
-		return nil
-	})
+	event, err := apiClient.GetEvent(ctx, eventID)
+	require.NoError(t, err)
+	require.Equal(t, client.SymbolicationStatusSymbolicated, event.SymbolicationStatus)
 
 	// Assert resolved inline frames come back from the Query API.
 	require.NotEmpty(t, event.ResolvedExceptions)
@@ -337,13 +318,10 @@ func TestNativeDebugFileRoundTripAndDiagnosticBundle(t *testing.T) {
 	const lateEventID = "b2222222222222222222222222222222"
 
 	postNativeCrashEnvelope(t, ctx, "http://"+srv.IngestAddr(), projectID, projectKey, lateEventID, "3.1.0", lateDebugIDStr, "0x700000000000", "0x700000001032")
+	require.NoError(t, srv.Flush(ctx))
 
-	var lateEvent *client.EventRecord
-	requireEventually(t, ctx, "unsymbolicated late native event", func() error {
-		var getErr error
-		lateEvent, getErr = apiClient.GetEvent(ctx, lateEventID)
-		return getErr
-	})
+	lateEvent, err := apiClient.GetEvent(ctx, lateEventID)
+	require.NoError(t, err)
 	require.Equal(t, client.SymbolicationStatusMissingSymbols, lateEvent.SymbolicationStatus)
 	oldGroupID := lateEvent.GroupID
 

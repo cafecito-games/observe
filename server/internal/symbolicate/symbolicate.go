@@ -21,7 +21,9 @@ import (
 
 const (
 	// DefaultPerEventTimeout bounds the wall-clock duration spent symbolicating a single event.
-	DefaultPerEventTimeout = 250 * time.Millisecond
+	// Aligned with meta.db's 5s SQLite busy_timeout so cold symcache opens and metadata reads
+	// under contention do not spuriously fail symbolication and degrade issue fingerprinting.
+	DefaultPerEventTimeout = 5 * time.Second
 
 	// DefaultMaxFramesPerEvent bounds the number of native frame lookups performed per event.
 	DefaultMaxFramesPerEvent = 512
