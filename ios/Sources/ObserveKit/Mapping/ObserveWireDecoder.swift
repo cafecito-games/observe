@@ -112,7 +112,7 @@ public enum ObserveWireDecoder: Sendable {
     }
 
     public static func decodeTraceBundle(from data: Data) throws -> TraceBundle {
-        try decodeAndMap(data, as: Components.Schemas.TraceBundle.self, transform: DomainMapper.mapTraceBundle)
+        try TraceBundleDecoder.decode(from: data)
     }
 
     public static func decodeTracePage(from data: Data) throws -> TracePage {

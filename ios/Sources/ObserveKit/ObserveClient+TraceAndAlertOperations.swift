@@ -2,9 +2,92 @@
 // SPDX-License-Identifier: MIT
 
 import Foundation
+import HTTPTypes
 import OpenAPIRuntime
 
 extension ObserveClient {
+    private static let maxTraceResponseBytes = 64 * 1024 * 1024
+
+    /// Fetches a correlated trace bundle containing transactions, logs, and events (`GET /v1/traces/{trace_id}`).
+    public nonisolated func fetchTrace(traceID: String) async throws -> TraceBundle {
+        let trimmedTraceID = traceID.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedTraceID.isEmpty else {
+            throw ObserveError.badRequest(statusCode: 400, message: "trace_id is required")
+        }
+
+        let pathAllowed = CharacterSet.urlPathAllowed.subtracting(CharacterSet(charactersIn: "/"))
+        guard let encodedTraceID = trimmedTraceID.addingPercentEncoding(withAllowedCharacters: pathAllowed) else {
+            throw ObserveError.badRequest(statusCode: 400, message: "Invalid trace_id.")
+        }
+
+        var mutableRequest = HTTPRequest(
+            method: .get,
+            scheme: nil,
+            authority: nil,
+            path: "/v1/traces/\(encodedTraceID)"
+        )
+        mutableRequest.headerFields[.accept] = "application/json"
+        let request = mutableRequest
+
+        let (response, responseBody) = try await performNonisolated {
+            try await self.pipelineTransport.send(
+                request,
+                body: nil,
+                baseURL: self.baseURL,
+                operationID: Operations.getTrace.id
+            )
+        }
+        guard response.status == .ok else {
+            throw ObserveError.fromHTTPStatus(response.status.code)
+        }
+
+        let responseData = try await collectBoundedTraceResponseBody(
+            responseBody,
+            maxBytes: Self.maxTraceResponseBytes
+        )
+        if Task.isCancelled {
+            throw ObserveError.cancelled
+        }
+
+        do {
+            return try traceBundleDecoder(responseData)
+        } catch {
+            throw ObserveError.classify(error)
+        }
+    }
+
+    private nonisolated func collectBoundedTraceResponseBody(
+        _ responseBody: HTTPBody?,
+        maxBytes: Int
+    ) async throws -> Data {
+        guard let responseBody else {
+            throw ObserveError.decodingFailed(message: "Empty trace response body.")
+        }
+        if case .known(let expectedLength) = responseBody.length, expectedLength > Int64(maxBytes) {
+            throw ObserveError.decodingFailed(
+                message: "Trace response exceeds maximum allowed size of \(maxBytes) bytes."
+            )
+        }
+
+        return try await performNonisolated {
+            var data = Data()
+            if case .known(let expectedLength) = responseBody.length, expectedLength > 0 {
+                data.reserveCapacity(Int(expectedLength))
+            }
+            for try await chunk in responseBody {
+                if Task.isCancelled {
+                    throw ObserveError.cancelled
+                }
+                if chunk.count > maxBytes - data.count {
+                    throw ObserveError.decodingFailed(
+                        message: "Trace response exceeds maximum allowed size of \(maxBytes) bytes."
+                    )
+                }
+                data.append(contentsOf: chunk)
+            }
+            return data
+        }
+    }
     internal func queryFeedback(
         query: Operations.queryFeedback.Input.Query = Operations.queryFeedback.Input.Query()
     ) async throws -> Components.Schemas.FeedbackListResponse {
