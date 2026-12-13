@@ -161,7 +161,10 @@ public enum ObserveSegmentedTimeSeriesInspection: Sendable {
             baselineSeries: query.baselineSeries
         )
         let tolerance = effectiveStep * 0.5 + 1e-6
-        let baselinesBySeriesID = Dictionary(uniqueKeysWithValues: query.baselineSeries.map { ($0.pairedSeriesID, $0) })
+        let baselinesBySeriesID = Dictionary(
+            query.baselineSeries.map { ($0.pairedSeriesID, $0) },
+            uniquingKeysWith: { first, _ in first }
+        )
 
         let entries = query.series.enumerated().map { index, item in
             makeTooltipEntry(

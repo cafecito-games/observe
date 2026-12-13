@@ -138,4 +138,92 @@ struct TimeSeriesCompareDegradedTests {
             #expect(controller.sizeThatFits(in: CGSize(width: 320, height: 240)).height > 0)
         }
     }
+
+    @Test("Sub-minute adjacent log window excludes boundary record before bucketing")
+    func subMinuteLogBoundaryExcludesSharedRecordBeforeBucketing() throws {
+        let currentFrom = Self.t1400.addingTimeInterval(30)
+        let currentTo = Self.t1500.addingTimeInterval(30)
+        let widget = Fixtures.makeWidget(type: .timeseries, compare: .previousWindow)
+        let curLogs = LogPage(
+            logs: [LogRecord(timestamp: currentFrom, projectID: "api", level: .error, body: "boundary")],
+            hasMore: false
+        )
+        let prevLogs = LogPage(
+            logs: [
+                LogRecord(timestamp: Self.t1300.addingTimeInterval(45), projectID: "api", level: .error, body: "early"),
+                LogRecord(timestamp: Self.t1400.addingTimeInterval(15), projectID: "api", level: .error, body: "late"),
+                LogRecord(timestamp: currentFrom, projectID: "api", level: .error, body: "shared-boundary"),
+            ],
+            hasMore: false
+        )
+        let outcome = TimeSeriesWidgetPresentationBuilder.build(
+            widget: widget,
+            document: Fixtures.makeDocument(widgets: [widget]),
+            data: .log(primary: curLogs, previousWindow: prevLogs, bucketStep: 60),
+            resolvedWindow: DashboardAbsoluteWindow(from: currentFrom, to: currentTo)
+        )
+        guard case .loaded(let model) = outcome else {
+            Issue.record("Expected loaded log presentation")
+            return
+        }
+        let points = try #require(model.baselineSeries.first?.allPoints)
+        #expect(points.count == 2)
+        #expect(points[0].originalTimestamp == Self.t1300 && points[0].value == 1)
+        #expect(points[1].originalTimestamp == Self.t1400 && points[1].value == 1)
+    }
+
+    private static func makeGroupedLatencyResult(
+        from: Date,
+        to: Date,
+        entries: [(service: String, values: [String: Double])]
+    ) -> MetricQueryResult {
+        MetricQueryResult(
+            name: "http.latency",
+            from: from,
+            to: to,
+            step: 60,
+            series: entries.map { entry in
+                MetricSeries(
+                    name: "http.latency",
+                    type: .distribution,
+                    labels: ["service": entry.service],
+                    points: [MetricPoint(timestamp: from, values: entry.values, count: 1)]
+                )
+            }
+        )
+    }
+
+    @Test("Grouped baseline omitting requested aggregation on one group discards partial baseline with warning")
+    func groupedMissingAggregationDiscardsPartialBaselineWithWarning() {
+        let widget = Fixtures.makeWidget(
+            type: .timeseries,
+            metric: "http.latency",
+            groupBy: ["service"],
+            aggregation: .p95,
+            compare: .previousWindow
+        )
+        let primary = Self.makeGroupedLatencyResult(
+            from: Self.t1400,
+            to: Self.t1500,
+            entries: [("checkout", ["p95": 120]), ("auth", ["p95": 80])]
+        )
+        let baseline = Self.makeGroupedLatencyResult(
+            from: Self.t1300,
+            to: Self.t1400,
+            entries: [("checkout", ["p95": 90]), ("auth", ["avg": 50])]
+        )
+        let outcome = TimeSeriesWidgetPresentationBuilder.build(
+            widget: widget,
+            document: Fixtures.makeDocument(widgets: [widget]),
+            data: .metric(primary: primary, previousWindow: baseline),
+            resolvedWindow: DashboardAbsoluteWindow(from: Self.t1400, to: Self.t1500)
+        )
+        guard case .loaded(let model) = outcome else {
+            Issue.record("Expected loaded presentation with baseline warning")
+            return
+        }
+        #expect(model.series.count == 2 && model.baselineSeries.isEmpty)
+        #expect(model.baselineWarning?.contains("Baseline unavailable") == true)
+        #expect(model.baselineWarning?.contains("p95") == true)
+    }
 }

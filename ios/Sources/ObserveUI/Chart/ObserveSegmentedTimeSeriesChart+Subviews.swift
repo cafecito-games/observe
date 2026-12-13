@@ -87,13 +87,41 @@ extension ObserveSegmentedTimeSeriesChart {
         }
     }
 
+    internal static let tooltipScrollThreshold = 3
+    internal static let tooltipScrollMaxHeight: CGFloat = 72
+
+    internal func tooltipDisplayEntries(
+        for snapshot: ObserveTimeSeriesTooltipSnapshot
+    ) -> [ObserveTimeSeriesTooltipSeriesEntry] {
+        snapshot.entries
+    }
+
+    internal func shouldScrollTooltip(for snapshot: ObserveTimeSeriesTooltipSnapshot) -> Bool {
+        snapshot.entries.count > Self.tooltipScrollThreshold
+    }
+
     internal func tooltipBanner(_ snapshot: ObserveTimeSeriesTooltipSnapshot) -> some View {
-        VStack(alignment: .leading, spacing: ObserveSpacing.xxs) {
+        let entries = tooltipDisplayEntries(for: snapshot)
+        return VStack(alignment: .leading, spacing: ObserveSpacing.xxs) {
             Text(snapshot.formattedSelectedTimestamp)
                 .font(ObserveTypography.codeCompact)
                 .foregroundStyle(Color.observeTextTertiary)
-            ForEach(snapshot.entries.prefix(3)) { entry in
-                tooltipEntryRow(entry)
+            if shouldScrollTooltip(for: snapshot) {
+                ScrollView(.vertical, showsIndicators: true) {
+                    VStack(alignment: .leading, spacing: ObserveSpacing.xxs) {
+                        ForEach(entries) { entry in
+                            tooltipEntryRow(entry)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .frame(maxHeight: Self.tooltipScrollMaxHeight)
+            } else {
+                VStack(alignment: .leading, spacing: ObserveSpacing.xxs) {
+                    ForEach(entries) { entry in
+                        tooltipEntryRow(entry)
+                    }
+                }
             }
         }
         .padding(.horizontal, ObserveSpacing.xs)

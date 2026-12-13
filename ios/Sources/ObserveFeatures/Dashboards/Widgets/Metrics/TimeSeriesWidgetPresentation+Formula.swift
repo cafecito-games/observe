@@ -88,10 +88,11 @@ extension TimeSeriesWidgetPresentationBuilder {
         var sawNonFinite = false
 
         for item in ordered {
+            let seriesID = canonicalSeriesID(fallback: item.canonicalID, labels: item.series.labels)
             let extracted = MetricWidgetFormulaAdapter.extractSegments(
                 from: item.series,
                 step: formulaData.step,
-                seriesIDPrefix: item.canonicalID
+                seriesIDPrefix: seriesID
             )
             sawNonFinite = sawNonFinite || extracted.sawNonFinite
             guard !extracted.segments.isEmpty else {
@@ -110,7 +111,7 @@ extension TimeSeriesWidgetPresentationBuilder {
                 MetricWidgetDataExtractor.formatMetricValue($0, unit: formatterUnit, locale: locale)
             }
             let built = ObserveSegmentedChartSeries(
-                id: item.canonicalID,
+                id: seriesID,
                 name: item.displayLabel,
                 segments: extracted.segments,
                 color: ObserveColors.chartSeries(at: item.paletteIndex),

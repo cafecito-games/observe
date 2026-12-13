@@ -198,7 +198,58 @@ struct ObserveTimeSeriesBaselineOverlayTests {
         }
     }
 
-    private static func makeSeries(
+    @Test("Interactive tooltip exposes all 4+ grouped series without truncation in a bounded scroll container")
+    @MainActor
+    func tooltipExposesAllGroupedSeriesWithoutTruncation() throws {
+        let names = ["auth", "billing", "checkout", "inventory", "search"]
+        let currentSeries = names.enumerated().map { index, name in
+            Self.makeSeries(id: name, name: name, points: [(0, Double((index + 1) * 10))])
+        }
+        let baselines = names.enumerated().map { index, name in
+            Self.makeBaseline(
+                id: name,
+                name: name,
+                label: "Previous window",
+                shift: 3_600,
+                segments: [[(0, Double((index + 1) * 8))]]
+            )
+        }
+        let chart = ObserveSegmentedTimeSeriesChart(
+            series: currentSeries,
+            baselineSeries: baselines,
+            comparisonLabel: "Previous window",
+            bucketStep: 60,
+            unit: .milliseconds,
+            timeRange: Self.t1400...Self.t1400.addingTimeInterval(3_600)
+        )
+        let snapshot = try #require(
+            chart.tooltipSnapshot(at: Self.t1400, step: 60, timeZone: Self.utc, locale: Self.posix)
+        )
+        let displayed = chart.tooltipDisplayEntries(for: snapshot)
+        #expect(displayed.map(\.seriesName) == names)
+        #expect(chart.shouldScrollTooltip(for: snapshot))
+
+        let smallSnapshot = ObserveTimeSeriesTooltipSnapshot(
+            selectedTimestamp: snapshot.selectedTimestamp,
+            formattedSelectedTimestamp: snapshot.formattedSelectedTimestamp,
+            comparisonLabel: snapshot.comparisonLabel,
+            entries: Array(snapshot.entries.prefix(3))
+        )
+        #expect(!chart.shouldScrollTooltip(for: smallSnapshot))
+
+        for width in [CGFloat(220), CGFloat(320)] {
+            let controller = UIHostingController(rootView: chart.tooltipBanner(snapshot))
+            controller.view.frame = CGRect(x: 0, y: 0, width: width, height: 140)
+            controller.view.setNeedsLayout()
+            controller.view.layoutIfNeeded()
+            let measured = controller.sizeThatFits(in: CGSize(width: width, height: 140))
+            #expect(measured.height > 0 && measured.height <= 140)
+        }
+    }
+}
+
+extension ObserveTimeSeriesBaselineOverlayTests {
+    fileprivate static func makeSeries(
         id: String,
         name: String,
         points: [(TimeInterval, Double)]
@@ -216,7 +267,7 @@ struct ObserveTimeSeriesBaselineOverlayTests {
         )
     }
 
-    private static func makeBaseline(
+    fileprivate static func makeBaseline(
         id: String,
         name: String,
         label: String,

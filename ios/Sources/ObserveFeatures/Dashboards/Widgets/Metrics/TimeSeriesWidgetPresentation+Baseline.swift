@@ -42,6 +42,10 @@ extension TimeSeriesWidgetPresentationBuilder {
         }.joined()
     }
 
+    internal static func canonicalSeriesID(fallback: String, labels: [String: String]) -> String {
+        labels.isEmpty ? fallback : canonicalLabelKey(for: labels)
+    }
+
     internal static func resolveBaselineWindow(
         widget: DashboardWidget,
         widgetPlan: DashboardWidgetPlan?,
@@ -303,15 +307,15 @@ extension TimeSeriesWidgetPresentationBuilder {
                 warning: "Baseline unavailable: baseline contained non-finite values."
             )
         }
-        guard builtBaselines.isEmpty else {
-            return BaselineResolution(series: builtBaselines, comparisonLabel: label, warning: nil)
-        }
         if let missingAggName {
             return BaselineResolution(
                 series: [],
                 comparisonLabel: label,
                 warning: "Baseline unavailable: baseline omitted '\(missingAggName)'."
             )
+        }
+        guard builtBaselines.isEmpty else {
+            return BaselineResolution(series: builtBaselines, comparisonLabel: label, warning: nil)
         }
         return BaselineResolution(
             series: [],

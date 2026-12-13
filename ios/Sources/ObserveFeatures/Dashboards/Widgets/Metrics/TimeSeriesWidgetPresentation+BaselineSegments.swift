@@ -55,30 +55,28 @@ extension TimeSeriesWidgetPresentationBuilder {
         windowSpec: BaselineWindowSpec
     ) -> BaselineResolution {
         let label = comparisonLabel(for: context.widget.compare) ?? "Previous window"
+        let filteredPage = LogPage(
+            logs: previousWindow.logs.filter { isInBaselineWindow($0.timestamp, window: windowSpec) },
+            hasMore: false
+        )
         let bucketed = MetricWidgetDataExtractor.bucketedLogSeries(
-            from: previousWindow,
+            from: filteredPage,
             groupBy: context.config.groupBy,
             bucketStep: bucketStep
         )
         let baselineByLabel = Dictionary(
-            bucketed.map { ($0.label, $0.points) },
-            uniquingKeysWith: { first, _ in first }
-        )
+            bucketed.map { ($0.label, $0.points) }, uniquingKeysWith: { first, _ in first })
 
         var builtBaselines: [ObserveBaselineChartSeries] = []
         for current in currentSeries {
-            guard let rawPoints = baselineByLabel[current.id] else {
-                continue
-            }
+            guard let rawPoints = baselineByLabel[current.id] else { continue }
             let segments = extractShiftedLogBaselineSegments(
                 from: rawPoints,
                 step: bucketStep,
                 window: windowSpec,
                 seriesIDPrefix: "baseline-\(current.id)"
             )
-            guard !segments.isEmpty else {
-                continue
-            }
+            guard !segments.isEmpty else { continue }
             let total = segments.flatMap(\.points).map(\.value).reduce(0, +)
             builtBaselines.append(
                 ObserveBaselineChartSeries(
@@ -90,9 +88,7 @@ extension TimeSeriesWidgetPresentationBuilder {
                     color: current.color,
                     summaryValue: total,
                     formattedSummaryValue: MetricWidgetDataExtractor.formatMetricValue(
-                        total,
-                        unit: context.config.widgetUnit,
-                        locale: context.locale
+                        total, unit: context.config.widgetUnit, locale: context.locale
                     ),
                     windowRange: windowSpec.from...windowSpec.to
                 )
@@ -213,7 +209,7 @@ extension TimeSeriesWidgetPresentationBuilder {
         var segments: [ObserveChartLineSegment] = []
         var active: [ObserveChartPoint] = []
 
-        for (timestamp, count) in sorted where isInBaselineWindow(timestamp, window: window) {
+        for (timestamp, count) in sorted {
             let aligned = timestamp.addingTimeInterval(window.offset)
             let gapExceeded = MetricWidgetDataExtractor.exceedsGap(
                 current: aligned,

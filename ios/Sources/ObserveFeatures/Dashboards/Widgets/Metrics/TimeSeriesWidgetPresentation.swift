@@ -181,11 +181,12 @@ extension TimeSeriesWidgetPresentationBuilder {
         var sawOtherValues = false
 
         for item in ordered {
+            let seriesID = canonicalSeriesID(fallback: item.series.name, labels: item.series.labels)
             let seg = MetricWidgetDataExtractor.extractSegments(
                 from: item.series,
                 aggregation: config.aggregation,
                 step: primary.step,
-                seriesIDPrefix: item.canonicalID
+                seriesIDPrefix: seriesID
             )
             sawNonFinite = sawNonFinite || seg.sawNonFinite
             sawOtherValues = sawOtherValues || seg.sawOtherValues
@@ -201,7 +202,7 @@ extension TimeSeriesWidgetPresentationBuilder {
                 MetricWidgetDataExtractor.formatMetricValue($0, unit: formatterUnit, locale: locale)
             }
             let built = ObserveSegmentedChartSeries(
-                id: item.canonicalID,
+                id: seriesID,
                 name: item.displayLabel,
                 segments: seg.segments,
                 color: ObserveColors.chartSeries(at: item.paletteIndex),
@@ -282,8 +283,8 @@ extension TimeSeriesWidgetPresentationBuilder {
             return makeLogSeries(logInput)
         }
         let allDates = builtSeries.flatMap { $0.allPoints.map(\.timestamp) }
-        let timeDomain =
-            context.config.resolvedWindow.map { $0.from...$0.to } ?? ObserveChartGeometry.xDomain(dates: allDates)
+        let effectiveWindow = plannedLogWindow(from: context.widgetPlan) ?? context.config.resolvedWindow
+        let timeDomain = effectiveWindow.map { $0.from...$0.to } ?? ObserveChartGeometry.xDomain(dates: allDates)
         let baseline = buildLogBaseline(
             context: context,
             currentSeries: builtSeries,
@@ -308,6 +309,15 @@ extension TimeSeriesWidgetPresentationBuilder {
             locale: context.locale
         )
         return finalizeLoaded(finalInput)
+    }
+
+    private static func plannedLogWindow(from widgetPlan: DashboardWidgetPlan?) -> DashboardAbsoluteWindow? {
+        guard case .executable(let execution) = widgetPlan?.state,
+            case .log(let logRequest) = execution.primaryRequest
+        else {
+            return nil
+        }
+        return logRequest.window
     }
 
     private static func makeLogSeries(_ input: LogSeriesInput) -> ObserveSegmentedChartSeries {
