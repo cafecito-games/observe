@@ -146,7 +146,8 @@ struct DashboardStatTargetAndTrendPlanningTests {
             Fixtures.makeMetricWidget(.stat, trendPolarity: .lowerIsBetter),
             Fixtures.makeMetricWidget(.stat, target: 0),
             Fixtures.makeMetricWidget(.stat, target: -10),
-            Fixtures.makeMetricWidget(.timeseries, compare: .previousWindow),
+            Fixtures.makeMetricWidget(.bar, compare: .previousWindow),
+            Fixtures.makeMetricWidget(.timeseries, compareOffset: "24h"),
             Fixtures.makeMetricWidget(.bar, compareOffset: "24h"),
             Fixtures.makeMetricWidget(.meter, target: 50, of: 100),
         ]

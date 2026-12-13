@@ -5,12 +5,12 @@ import Foundation
 import ObserveKit
 
 extension DashboardQueryPlanner {
-    private enum FormulaEntryOwner: Hashable {
+    internal enum FormulaEntryOwner: Hashable {
         case widget(DashboardWidgetPosition)
         case diagramBinding(DashboardWidgetPosition, bindingIndex: Int)
     }
 
-    private struct FormulaWidgetEntry {
+    internal struct FormulaWidgetEntry {
         let owner: FormulaEntryOwner
         let sectionIndex: Int
         let widgetIndex: Int
@@ -96,7 +96,7 @@ extension DashboardQueryPlanner {
         }
     }
 
-    private struct FormulaBucket {
+    internal struct FormulaBucket {
         let window: DashboardAbsoluteWindow
         let step: TimeInterval
         var queriesByName: [String: CanonicalBatchMetricQuery] = [:]
@@ -178,6 +178,11 @@ extension DashboardQueryPlanner {
     /// sections into shared ``CanonicalMetricBatchRequest`` batches while respecting query/formula
     /// limits and isolating leaf-query overrides cleanly.
     internal static func coalesceFormulaBatches(in accumulator: inout PlanAccumulator) {
+        coalescePrimaryFormulaBatches(in: &accumulator)
+        coalesceBaselineFormulaBatches(in: &accumulator)
+    }
+
+    private static func coalescePrimaryFormulaBatches(in accumulator: inout PlanAccumulator) {
         let entries = collectFormulaWidgetEntries(in: accumulator.sectionPlans)
         guard entries.count >= 2 else {
             return
@@ -244,6 +249,8 @@ extension DashboardQueryPlanner {
         let updatedExecution = DashboardWidgetExecution(
             primaryRequest: requestKey,
             previousWindowRequest: entry.execution.previousWindowRequest,
+            comparisonOffset: entry.execution.comparisonOffset,
+            allowsBaselineDegradation: entry.execution.allowsBaselineDegradation,
             alertFilter: entry.execution.alertFilter,
             issueProjection: entry.execution.issueProjection,
             logBucketStep: entry.execution.logBucketStep,
@@ -353,7 +360,7 @@ extension DashboardQueryPlanner {
         )
     }
 
-    private static func rebuildAccumulator(
+    internal static func rebuildAccumulator(
         in accumulator: inout PlanAccumulator,
         replacing updatedByPosition: [DashboardWidgetPosition: DashboardWidgetPlan]
     ) {

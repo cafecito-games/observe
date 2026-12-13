@@ -549,7 +549,7 @@ than ignored.
 | `meter` | `queryMetrics` (or `queryLogs` / Stage 2 batch) | `query`, `formula`, or inline `metric`/`source`; `of` | Budget/target meter: linear bar (default) or `style: radial` gauge (`of` must be `> 0`) |
 | `alert_status` | `getAlerts` | *(none beyond `type`)* | Firing / pending / ok alert counts |
 | `session_health` | `querySessions` | *(none beyond `type`)* | Crash-free sessions and users by release |
-| `timeseries` | `queryMetrics` (or `queryLogs` / Stage 2 batch) | `query`, `formula`, or inline `metric`/`source` | Multi-series line chart with optional `threshold` |
+| `timeseries` | `queryMetrics` (or `queryLogs` / Stage 2 batch) | `query`, `formula`, or inline `metric`/`source` | Multi-series line chart with optional `compare` baseline overlay and `threshold` |
 | `quantile_band` | `queryMetrics` | metric `query` or inline `metric` | Shaded percentile band (`aggs`, default `[p50, p90, p99]`) |
 | `stacked_area` | `queryMetrics` (or `queryLogs` / Stage 2 batch) | `query`, `formula`, or inline `metric`/`source`; additive `agg` for metrics | Only `sum`, `count`, `rate` allowed; optional `stack_mode: percent` for 100% shares |
 | `log_volume` | `queryLogs` | *(none beyond `type`)* | Stacked log counts by severity level |
@@ -642,7 +642,35 @@ accept `project` and `range` (inheriting the board's `project` and `range` when 
 5. **`timeseries`** — *Source: `queryMetrics` (or `queryLogs` / Stage 2 `POST /v1/metrics/batch`)*
    - **Required:** one of `query`, `formula`, or inline `metric`/`source`.
    - **Accepted:** `title`, `span`, `project`, `range`, `where`, `group_by`, `top`, `agg`, `step`,
-     `unit`, `threshold`, plus `levels`/`q` when using inline `source: logs`.
+     `unit`, `compare` (`previous_window` or a positive Go duration offset such as `1h`, `24h`,
+     `168h`), `threshold`, plus `levels`/`q` when using inline `source: logs`.
+   - **Historical baseline overlays (`compare`):** fetches a shifted comparison window
+     (`[from - offset, to - offset]`) with identical filters and `step`, pairs each current series
+     with its historical counterpart by canonical label set, shifts baseline timestamps by `+offset`
+     onto the current time axis, excludes the shared `current.from` boundary sample on adjacent
+     windows (`previous_window`), preserves baseline gaps without bridging, retains original
+     historical timestamps in tooltips and VoiceOver descriptors, and degrades gracefully to current
+     lines with a warning when baseline data fails or is unavailable.
+   - **Rejected:** invalid, zero, negative, whitespace-padded, or non-Go-unit durations (such as
+     `7d` or `1w`) in `compare`; explicit duration offsets on `stat`; or `compare` on any widget
+     type other than `stat` and `timeseries`.
+   - **Historical overlay example:**
+
+     ```yaml
+     - type: timeseries
+       title: Checkout latency vs previous window
+       metric: http.server.duration
+       agg: p95
+       unit: ms
+       compare: previous_window
+     - type: timeseries
+       title: Requests vs last week
+       metric: http.requests
+       agg: rate
+       group_by: [service]
+       unit: req/s
+       compare: 168h
+     ```
 6. **`quantile_band`** — *Source: `queryMetrics`*
    - **Required:** a metric `query` or inline `metric`.
    - **Accepted:** `title`, `span`, `project`, `range`, `where`, `group_by`, `top`, `aggs` (defaults

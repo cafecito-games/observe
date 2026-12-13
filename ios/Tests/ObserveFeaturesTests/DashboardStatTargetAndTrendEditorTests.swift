@@ -14,20 +14,24 @@ import UIKit
 struct DashboardStatTargetAndTrendEditorTests {
     @Test("Descriptor matrix allows target/compare_offset/compare_display/trend_polarity exclusively on stat")
     func descriptorMatrixRestrictsNewFieldsToStat() {
-        let statFields: [DashboardWidgetField] = [.target, .compare, .compareOffset, .compareDisplay, .trendPolarity]
+        let statOnlyFields: [DashboardWidgetField] = [.target, .compareOffset, .compareDisplay, .trendPolarity]
         let statDescriptor = DashboardWidgetDescriptorMatrix.descriptor(for: .stat)
-        for field in statFields {
+        for field in statOnlyFields + [.compare] {
             #expect(statDescriptor.visualizationFields.contains(field))
         }
 
         for widgetType in DashboardWidgetType.allCases where widgetType != .stat {
             let descriptor = DashboardWidgetDescriptorMatrix.descriptor(for: widgetType)
-            for field in statFields {
+            for field in statOnlyFields {
                 #expect(
                     !descriptor.allSupportedFields.contains(field),
                     "\(widgetType.rawValue) must not allow \(field.rawValue)"
                 )
             }
+            #expect(
+                descriptor.allSupportedFields.contains(.compare) == (widgetType == .timeseries),
+                "\(widgetType.rawValue) compare support mismatch"
+            )
         }
     }
 

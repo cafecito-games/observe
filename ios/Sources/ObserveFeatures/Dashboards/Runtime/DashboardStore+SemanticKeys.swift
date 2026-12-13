@@ -84,6 +84,7 @@ extension DashboardStore {
         let kind: DashboardWidgetKind
         let primary: SemanticRequestKey
         let previousWindow: SemanticRequestKey?
+        let comparisonOffset: TimeInterval?
         let alertFilter: DashboardAlertFilter?
         let issueProjection: DashboardIssueProjection?
         let logBucketStep: TimeInterval?
@@ -138,12 +139,16 @@ extension DashboardStore {
     ) -> WidgetSemanticSignature {
         let primaryWindow = requestWindow(for: execution.primaryRequest)
         let resolved = resolvePrimarySignature(for: execution, in: currentPlan)
+        let previousKey = resolvePreviousSignature(
+            for: execution,
+            primaryWindow: primaryWindow,
+            in: currentPlan
+        )
         return WidgetSemanticSignature(
             kind: widgetPlan.kind,
             primary: resolved.primaryKey,
-            previousWindow: execution.previousWindowRequest.map {
-                semanticKey(for: $0, primaryWindow: primaryWindow, in: currentPlan)
-            },
+            previousWindow: previousKey,
+            comparisonOffset: execution.comparisonOffset,
             alertFilter: execution.alertFilter,
             issueProjection: execution.issueProjection,
             logBucketStep: execution.logBucketStep,
@@ -336,7 +341,7 @@ extension DashboardStore {
         )
     }
 
-    private func semanticWindow(
+    internal func semanticWindow(
         for window: DashboardAbsoluteWindow,
         primaryWindow: DashboardAbsoluteWindow? = nil,
         in currentPlan: DashboardQueryPlan

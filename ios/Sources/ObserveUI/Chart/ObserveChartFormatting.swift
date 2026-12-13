@@ -268,4 +268,26 @@ public enum ObserveChartTimeAxis: Sendable {
         }
         return formatter.string(from: date)
     }
+
+    /// Formats a historical baseline timestamp alongside `referenceDate`, including month and day
+    /// whenever the historical point falls on a different calendar day (such as `24h` or `168h` shifts).
+    public static func formatHistoricalTimestamp(
+        _ originalDate: Date,
+        comparedTo referenceDate: Date,
+        in range: ClosedRange<Date>,
+        timeZone: TimeZone = .current,
+        locale: Locale = Locale(identifier: "en_US_POSIX")
+    ) -> String {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = timeZone
+        if calendar.isDate(originalDate, inSameDayAs: referenceDate) {
+            return formatTick(originalDate, in: range, timeZone: timeZone, locale: locale)
+        }
+        let duration = range.upperBound.timeIntervalSince(range.lowerBound)
+        let formatter = DateFormatter()
+        formatter.locale = locale
+        formatter.timeZone = timeZone
+        formatter.dateFormat = scale(for: duration) == .seconds ? "MMM d, HH:mm:ss" : "MMM d, HH:mm"
+        return formatter.string(from: originalDate)
+    }
 }

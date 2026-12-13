@@ -237,6 +237,11 @@ extension DashboardStore {
         let isRefreshingAny =
             (context.primaryEntry?.isRefreshing ?? false)
             || (context.previousEntry?.isRefreshing ?? false)
+
+        if context.execution.allowsBaselineDegradation {
+            return computeDegradableUnaryWidgetState(context, isRefreshingAny: isRefreshingAny)
+        }
+
         var combinedError = context.primaryEntry?.effectiveError ?? context.previousEntry?.effectiveError
 
         if combinedError == nil {
@@ -249,7 +254,9 @@ extension DashboardStore {
                 return finalizeLoadedUnaryWidget(
                     assembled,
                     context: context,
-                    isRefreshingAny: isRefreshingAny
+                    isRefreshingAny: isRefreshingAny,
+                    baselineError: nil,
+                    allowLastGoodCache: !isRefreshingAny
                 )
             case .failure(let assemblyError):
                 combinedError = assemblyError
@@ -258,11 +265,24 @@ extension DashboardStore {
             }
         }
 
+        return computeFallbackUnaryWidgetState(
+            context: context,
+            isRefreshingAny: isRefreshingAny,
+            failureError: combinedError
+        )
+    }
+
+    internal func computeFallbackUnaryWidgetState(
+        context: UnaryWidgetProjectionContext,
+        isRefreshingAny: Bool,
+        failureError: ObserveError?
+    ) -> DashboardWidgetExecutionState {
         if let lastGood = context.matchingLastGood {
             return DashboardWidgetExecutionState(
                 loadState: .loaded(lastGood.data),
                 isRefreshing: isRefreshingAny,
-                refreshError: combinedError,
+                refreshError: failureError,
+                baselineError: nil,
                 primaryRequest: context.execution.primaryRequest,
                 previousWindowRequest: context.execution.previousWindowRequest,
                 lastSucceededAt: lastGood.lastSucceededAt
@@ -272,7 +292,7 @@ extension DashboardStore {
         let fallbackState: Loadable<DashboardWidgetData>
         if isRefreshingAny {
             fallbackState = .loading
-        } else if let failure = combinedError {
+        } else if let failure = failureError {
             fallbackState = .failed(failure)
         } else {
             fallbackState = .idle
@@ -285,17 +305,19 @@ extension DashboardStore {
         )
     }
 
-    private func finalizeLoadedUnaryWidget(
+    internal func finalizeLoadedUnaryWidget(
         _ assembled: DashboardWidgetData,
         context: UnaryWidgetProjectionContext,
-        isRefreshingAny: Bool
+        isRefreshingAny: Bool,
+        baselineError: ObserveError?,
+        allowLastGoodCache: Bool
     ) -> DashboardWidgetExecutionState {
         let succeededAt =
             context.primaryEntry?.lastSucceededAt
             ?? context.previousEntry?.lastSucceededAt
             ?? context.matchingLastGood?.lastSucceededAt
             ?? clock()
-        if !isRefreshingAny {
+        if allowLastGoodCache {
             lastGoodWidgets[context.position] = LastGoodWidgetRecord(
                 signature: context.signature,
                 data: assembled,
@@ -306,6 +328,7 @@ extension DashboardStore {
             loadState: .loaded(assembled),
             isRefreshing: isRefreshingAny,
             refreshError: nil,
+            baselineError: baselineError,
             primaryRequest: context.execution.primaryRequest,
             previousWindowRequest: context.execution.previousWindowRequest,
             lastSucceededAt: succeededAt
@@ -330,7 +353,7 @@ extension DashboardStore {
         )
     }
 
-    private func assembleReadyUnaryPayload(
+    internal func assembleReadyUnaryPayload(
         _ primaryPayload: DashboardRequestPayload,
         previousPayload: DashboardRequestPayload?,
         execution: DashboardWidgetExecution
@@ -361,11 +384,7 @@ extension DashboardStore {
         case .alerts(let snapshot):
             let filter = execution.alertFilter ?? DashboardAlertFilter()
             return .success(
-                .alerts(
-                    snapshot: snapshot,
-                    filteredStates: filter.filterStates(from: snapshot),
-                    filter: filter
-                )
+                .alerts(snapshot: snapshot, filteredStates: filter.filterStates(from: snapshot), filter: filter)
             )
         case .transactions(let records):
             return .success(.transactions(records))
@@ -374,24 +393,5 @@ extension DashboardStore {
         case .sessions(let rollups):
             return .success(.sessions(rollups))
         }
-    }
-
-    private func assembleMetricWidgetData(
-        primary: MetricQueryResult,
-        previousPayload: DashboardRequestPayload?
-    ) -> DashboardWidgetData? {
-        guard let previousPayload else { return .metric(primary: primary, previousWindow: nil) }
-        guard case .metric(let previousResult) = previousPayload else { return nil }
-        return .metric(primary: primary, previousWindow: previousResult)
-    }
-
-    private func assembleLogWidgetData(
-        primary: LogPage,
-        previousPayload: DashboardRequestPayload?,
-        bucketStep: TimeInterval?
-    ) -> DashboardWidgetData? {
-        guard let previousPayload else { return .log(primary: primary, previousWindow: nil, bucketStep: bucketStep) }
-        guard case .log(let previousPage) = previousPayload else { return nil }
-        return .log(primary: primary, previousWindow: previousPage, bucketStep: bucketStep)
     }
 }

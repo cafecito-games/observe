@@ -673,15 +673,61 @@ const (
 	RowHeightTall    RowHeight = "tall"
 )
 
-// CompareMode enumerates supported comparison periods for stat widgets.
+// CompareMode configures historical comparison periods for stat widgets
+// (previous_window) and timeseries widgets (previous_window or a positive Go
+// duration offset such as "1h", "24h", or "168h").
 type CompareMode string
 
-// Comparison periods a stat widget may report a delta against.
+// Named comparison modes for dashboard widgets.
 const (
 	// ComparePreviousWindow compares the current window against the window of
 	// the same length immediately preceding it.
 	ComparePreviousWindow CompareMode = "previous_window"
 )
+
+// ParseCompareOffset parses mode into an explicit positive historical offset.
+// It returns (0, false, nil) when mode is empty or ComparePreviousWindow,
+// (offset, true, nil) when mode is a strictly positive Go duration string,
+// and an error otherwise.
+func ParseCompareOffset(mode CompareMode) (time.Duration, bool, error) {
+	if mode == "" || mode == ComparePreviousWindow {
+		return 0, false, nil
+	}
+	offset, err := parsePositiveDuration(string(mode))
+	if err != nil {
+		return 0, false, fmt.Errorf("invalid compare offset %q: %w", mode, err)
+	}
+	return offset, true, nil
+}
+
+// UnmarshalJSON decodes an explicitly present compare JSON value while
+// rejecting null and empty strings so compare: null or "" is never silently
+// treated as omitted.
+func (m *CompareMode) UnmarshalJSON(data []byte) error {
+	trimmed := bytes.TrimSpace(data)
+	if bytes.Equal(trimmed, []byte("null")) {
+		return fmt.Errorf("compare must be a string (%q or a positive duration such as \"24h\" or \"168h\"), not null", ComparePreviousWindow)
+	}
+	var raw string
+	if err := json.Unmarshal(trimmed, &raw); err != nil {
+		return err
+	}
+	if raw == "" {
+		return fmt.Errorf("compare must not be empty (must be %q or a positive duration such as \"24h\" or \"168h\")", ComparePreviousWindow)
+	}
+	*m = CompareMode(raw)
+	return nil
+}
+
+// UnmarshalText decodes an explicitly present compare scalar while rejecting
+// an empty string so compare: "" is never silently treated as omitted.
+func (m *CompareMode) UnmarshalText(text []byte) error {
+	if len(text) == 0 {
+		return fmt.Errorf("compare must not be empty (must be %q or a positive duration such as \"24h\" or \"168h\")", ComparePreviousWindow)
+	}
+	*m = CompareMode(text)
+	return nil
+}
 
 // CompareDisplay selects how a stat widget formats its comparison delta.
 type CompareDisplay string
@@ -1025,7 +1071,7 @@ type Widget struct {
 	Unit           string            `yaml:"unit,omitempty" json:"unit,omitempty" doc:"Display unit label (e.g. ms, %, req/s)."`
 	StackMode      StackMode         `yaml:"stack_mode,omitempty" json:"stack_mode,omitempty" enum:"absolute,percent" doc:"Stacking mode for stacked_area widgets: absolute (default) or percent (100% normalized shares)."`
 	HistogramMode  HistogramMode     `yaml:"histogram_mode,omitempty" json:"histogram_mode,omitempty" enum:"bars,cdf" doc:"Display mode for histogram widgets: frequency bars (bars, default) or cumulative distribution curve (cdf)."`
-	Compare        CompareMode       `yaml:"compare,omitempty" json:"compare,omitempty" enum:"previous_window" doc:"Delta comparison mode for stat widgets."`
+	Compare        CompareMode       `yaml:"compare,omitempty" json:"compare,omitempty" example:"previous_window" doc:"Historical comparison period: previous_window for stat or timeseries, or a positive Go duration offset (e.g. 1h, 24h, 168h) for timeseries."`
 	CompareOffset  string            `yaml:"compare_offset,omitempty" json:"compare_offset,omitempty" example:"24h" doc:"Positive Go duration historical offset for stat comparison (mutually exclusive with compare)."`
 	CompareDisplay CompareDisplay    `yaml:"compare_display,omitempty" json:"compare_display,omitempty" enum:"both,absolute,relative" doc:"Change display format for stat comparisons: both (default), absolute, or relative."`
 	TrendPolarity  TrendPolarity     `yaml:"trend_polarity,omitempty" json:"trend_polarity,omitempty" enum:"higher_is_better,lower_is_better" doc:"Whether an increase or decrease is favorable for stat comparisons (omitted is neutral; independent of colour_by severity)."`

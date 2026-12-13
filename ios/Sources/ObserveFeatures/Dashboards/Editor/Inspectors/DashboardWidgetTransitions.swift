@@ -269,6 +269,9 @@ extension DashboardEditSession {
             let mode: DashboardWidgetInputMode = source == .logs ? .inlineLogs : .inlineMetrics
             return !targetDescriptor.supportedInputModes.contains(mode)
         }
+        if field == .compare && targetDescriptor.widgetType == .stat, let compare = widget.compare {
+            return compare != .previousWindow
+        }
         return false
     }
 

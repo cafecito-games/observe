@@ -299,6 +299,9 @@ extension DashboardWidgetDescriptorMatrix {
             diagnostics.append(diagnostic)
         }
         validateStatusGridOptionConstraints(widget, descriptor: descriptor, into: &diagnostics)
+        if widget.compare != nil {
+            validateCompare(widget, descriptor: descriptor, into: &diagnostics)
+        }
     }
 
     private static func validateHistogramMode(

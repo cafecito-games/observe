@@ -87,4 +87,172 @@ extension DashboardWidgetInspectorView {
             .accessibilityLabel("Histogram display mode")
         }
     }
+
+    internal func timeseriesCompareControl(
+        widget: DashboardWidgetDraft,
+        allDiagnostics: [DashboardInspectorDiagnostic]
+    ) -> some View {
+        let localDiag =
+            timeseriesCompareError.map {
+                [DashboardInspectorDiagnostic(field: "compare", message: $0)]
+            } ?? []
+        return DashboardInspectorFieldRow(
+            label: "Historical Comparison",
+            hint:
+                "Overlay a dashed baseline from the previous window or a positive Go duration offset (e.g. 24h, 168h).",
+            isHighlighted: isFocused(.compare),
+            diagnostics: diagnostics(for: .compare, in: allDiagnostics) + localDiag
+        ) {
+            VStack(alignment: .leading, spacing: ObserveSpacing.xs) {
+                Picker(
+                    "Historical Comparison",
+                    selection: Binding(
+                        get: { comparePickerOption },
+                        set: { newOption in selectTimeseriesCompareOption(newOption, currentCompare: widget.compare) }
+                    )
+                ) {
+                    ForEach(TimeseriesComparePickerOption.allCases) { option in
+                        Text(option.displayLabel).tag(option)
+                    }
+                }
+                .pickerStyle(.menu)
+                .accessibilityLabel("Historical comparison")
+
+                if comparePickerOption == .custom {
+                    TextField("e.g. 6h, 48h, 1h30m", text: $timeseriesCompareDraft)
+                        .textFieldStyle(.roundedBorder)
+                        .font(ObserveTypography.code)
+                        .autocorrectionDisabled()
+                        .textInputAutocapitalization(.never)
+                        .accessibilityLabel("Custom comparison offset")
+                        .onChange(of: timeseriesCompareDraft) { _, newValue in
+                            commitCustomCompareOffset(newValue)
+                        }
+                }
+            }
+        }
+    }
+
+    private func selectTimeseriesCompareOption(
+        _ option: TimeseriesComparePickerOption,
+        currentCompare: DashboardCompareMode?
+    ) {
+        comparePickerOption = option
+        switch option {
+        case .off:
+            timeseriesCompareDraft = ""
+            timeseriesCompareError = nil
+            setUncommittedError(nil, for: "compare")
+            mutateWidget { $0.setCompare(nil) }
+        case .previousWindow:
+            timeseriesCompareDraft = ""
+            timeseriesCompareError = nil
+            setUncommittedError(nil, for: "compare")
+            mutateWidget { $0.setCompare(.previousWindow) }
+        case .oneHour:
+            timeseriesCompareDraft = ""
+            timeseriesCompareError = nil
+            setUncommittedError(nil, for: "compare")
+            mutateWidget { $0.setCompare(.offset("1h")) }
+        case .twentyFourHours:
+            timeseriesCompareDraft = ""
+            timeseriesCompareError = nil
+            setUncommittedError(nil, for: "compare")
+            mutateWidget { $0.setCompare(.offset("24h")) }
+        case .oneWeek:
+            timeseriesCompareDraft = ""
+            timeseriesCompareError = nil
+            setUncommittedError(nil, for: "compare")
+            mutateWidget { $0.setCompare(.offset("168h")) }
+        case .custom:
+            handleCustomCompareOptionSelection(currentCompare: currentCompare)
+        }
+    }
+
+    private func handleCustomCompareOptionSelection(currentCompare: DashboardCompareMode?) {
+        let existingCustom: String? = {
+            guard case .offset(let raw) = currentCompare else { return nil }
+            return TimeseriesComparePickerOption.presetDurations.contains(raw) ? nil : raw
+        }()
+        if let existingCustom {
+            timeseriesCompareDraft = existingCustom
+            timeseriesCompareError = nil
+            setUncommittedError(nil, for: "compare")
+        } else if timeseriesCompareDraft.isEmpty {
+            let message = "Enter a positive Go duration offset (for example, 6h, 48h, or 1h30m)."
+            timeseriesCompareError = message
+            setUncommittedError(message, for: "compare")
+        } else {
+            commitCustomCompareOffset(timeseriesCompareDraft)
+        }
+    }
+
+    private func commitCustomCompareOffset(_ raw: String) {
+        guard !raw.isEmpty else {
+            let message = "Enter a positive Go duration offset (for example, 6h, 48h, or 1h30m)."
+            timeseriesCompareError = message
+            setUncommittedError(message, for: "compare")
+            return
+        }
+        guard let parsed = DashboardCompareMode(rawValue: raw), case .offset = parsed else {
+            let message = "Invalid positive Go duration '\(raw)' (use units such as m or h, e.g. 24h, 168h)."
+            timeseriesCompareError = message
+            setUncommittedError(message, for: "compare")
+            return
+        }
+        timeseriesCompareError = nil
+        setUncommittedError(nil, for: "compare")
+        mutateWidget { $0.setCompare(parsed) }
+    }
+}
+
+/// Picker options for configuring historical baseline comparison on `timeseries` widgets.
+internal enum TimeseriesComparePickerOption: String, CaseIterable, Identifiable, Sendable {
+    case off
+    case previousWindow
+    case oneHour
+    case twentyFourHours
+    case oneWeek
+    case custom
+
+    static let presetDurations: Set<String> = ["1h", "24h", "168h"]
+
+    var id: String { rawValue }
+
+    var displayLabel: String {
+        switch self {
+        case .off:
+            return "Off"
+        case .previousWindow:
+            return "Previous window"
+        case .oneHour:
+            return "1 hour ago (1h)"
+        case .twentyFourHours:
+            return "24 hours ago (24h)"
+        case .oneWeek:
+            return "1 week ago (168h)"
+        case .custom:
+            return "Custom offset"
+        }
+    }
+
+    static func resolve(
+        from compare: DashboardCompareMode?
+    ) -> (option: TimeseriesComparePickerOption, customText: String) {
+        guard let compare else {
+            return (.off, "")
+        }
+        switch compare {
+        case .previousWindow:
+            return (.previousWindow, "")
+        case .offset("1h"):
+            return (.oneHour, "")
+        case .offset("24h"):
+            return (.twentyFourHours, "")
+        case .offset("168h"):
+            return (.oneWeek, "")
+        case .offset(let custom):
+            return (.custom, custom)
+        }
+    }
 }

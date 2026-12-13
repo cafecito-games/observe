@@ -4064,8 +4064,8 @@ components:
           $ref: "#/components/schemas/ColourThresholds"
           description: Threshold colouring rules for stat, meter, and bar widgets.
         compare:
-          description: Delta comparison mode for stat widgets.
-          enum:
+          description: "Historical comparison period: previous_window for stat or timeseries, or a positive Go duration offset (e.g. 1h, 24h, 168h) for timeseries."
+          examples:
             - previous_window
           type: string
         compare_display:

@@ -8,6 +8,10 @@ import ObserveUI
 /// Pure, snapshot-testable presentation model for a loaded `timeseries` dashboard widget.
 public struct TimeSeriesWidgetPresentation: Sendable, Equatable {
     public let series: [ObserveSegmentedChartSeries]
+    public let baselineSeries: [ObserveBaselineChartSeries]
+    public let comparisonLabel: String?
+    public let baselineWarning: String?
+    public let bucketStep: TimeInterval?
     public let unit: ObserveChartUnit
     public let timeDomain: ClosedRange<Date>
     public let threshold: ObserveChartThresholdRule?
@@ -18,10 +22,22 @@ public struct TimeSeriesWidgetPresentation: Sendable, Equatable {
 
 /// Pure presentation builder for `timeseries` dashboard widgets.
 public enum TimeSeriesWidgetPresentationBuilder: Sendable {
+    internal struct BuildContext {
+        let widget: DashboardWidget
+        let widgetPlan: DashboardWidgetPlan?
+        let config: MetricWidgetResolvedConfig
+        let baselineError: ObserveError?
+        let locale: Locale
+    }
+
     private struct ExtractedSeriesBundle {
-        let series: [ObserveSegmentedChartSeries]
+        let pairs: [(ordered: MetricOrderedSeries, built: ObserveSegmentedChartSeries)]
         let sawNonFinite: Bool
         let sawOtherValues: Bool
+
+        var series: [ObserveSegmentedChartSeries] {
+            pairs.map(\.built)
+        }
     }
 
     private struct SummaryResolution {
@@ -42,6 +58,8 @@ public enum TimeSeriesWidgetPresentationBuilder: Sendable {
     internal struct FinalizeInput {
         let widget: DashboardWidget
         let series: [ObserveSegmentedChartSeries]
+        let baseline: BaselineResolution
+        let bucketStep: TimeInterval?
         let unit: ObserveChartUnit
         let timeDomain: ClosedRange<Date>
         let config: MetricWidgetResolvedConfig
@@ -56,6 +74,7 @@ public enum TimeSeriesWidgetPresentationBuilder: Sendable {
         widgetPlan: DashboardWidgetPlan? = nil,
         data: DashboardWidgetData?,
         resolvedWindow: DashboardAbsoluteWindow? = nil,
+        baselineError: ObserveError? = nil,
         locale: Locale = Locale(identifier: "en_US_POSIX")
     ) -> MetricWidgetOutcome<TimeSeriesWidgetPresentation> {
         if let placeholder = MetricWidgetPlaceholderResolver.placeholderCopy(for: widget) {
@@ -68,23 +87,28 @@ public enum TimeSeriesWidgetPresentationBuilder: Sendable {
             widgetPlan: widgetPlan,
             resolvedWindow: resolvedWindow
         )
-
         guard let data else {
             return .empty(title: "No time-series data", subtitle: "No matching samples in this time range.")
         }
 
+        let context = BuildContext(
+            widget: widget,
+            widgetPlan: widgetPlan,
+            config: config,
+            baselineError: baselineError,
+            locale: locale
+        )
         switch data {
-        case .metric(let primary, _):
-            return buildFromMetric(widget: widget, config: config, primary: primary, locale: locale)
+        case .metric(let primary, let previousWindow):
+            return buildFromMetric(context: context, primary: primary, previousWindow: previousWindow)
         case .formula(let formulaData):
-            return buildFromFormula(widget: widget, config: config, formulaData: formulaData, locale: locale)
-        case .log(let primary, _, let bucketStep):
+            return buildFromFormula(context: context, formulaData: formulaData)
+        case .log(let primary, let previousWindow, let bucketStep):
             return buildFromLogs(
-                widget: widget,
-                config: config,
+                context: context,
                 primary: primary,
-                bucketStep: bucketStep,
-                locale: locale
+                previousWindow: previousWindow,
+                bucketStep: bucketStep
             )
         default:
             return .dataError(
@@ -95,50 +119,56 @@ public enum TimeSeriesWidgetPresentationBuilder: Sendable {
     }
 
     private static func buildFromMetric(
-        widget: DashboardWidget,
-        config: MetricWidgetResolvedConfig,
+        context: BuildContext,
         primary: MetricQueryResult,
-        locale: Locale
+        previousWindow: MetricQueryResult?
     ) -> MetricWidgetOutcome<TimeSeriesWidgetPresentation> {
         guard !MetricWidgetDataExtractor.isResultEmpty(primary) else {
             return .empty(title: "No time-series data", subtitle: "No matching samples in this time range.")
         }
 
-        let extracted = extractMetricSeries(primary: primary, config: config, locale: locale)
+        let extracted = extractMetricSeries(primary: primary, config: context.config, locale: context.locale)
         guard !extracted.series.isEmpty else {
             return failureOrEmpty(
                 sawNonFinite: extracted.sawNonFinite,
                 sawOtherValues: extracted.sawOtherValues,
-                aggregation: config.aggregation
+                aggregation: context.config.aggregation
             )
         }
 
-        let chartUnit = config.chartUnit(from: primary, aggregations: [config.aggregation])
+        let chartUnit = context.config.chartUnit(from: primary, aggregations: [context.config.aggregation])
         let allDates = extracted.series.flatMap { $0.allPoints.map(\.timestamp) }
-        let timeDomain = config.timeDomain(from: primary, fallbackDates: allDates)
+        let timeDomain = context.config.timeDomain(from: primary, fallbackDates: allDates)
+        let baseline = buildMetricBaseline(
+            context: context,
+            currentItems: extracted.pairs,
+            previousWindow: previousWindow,
+            timeDomain: timeDomain
+        )
         let subtitle = MetricWidgetDataExtractor.metadataSubtitle(
-            aggregation: config.aggregation,
-            groupBy: config.groupBy,
-            top: config.top
+            aggregation: context.config.aggregation,
+            groupBy: context.config.groupBy,
+            top: context.config.top
         )
 
         return finalizeLoaded(
             FinalizeInput(
-                widget: widget,
+                widget: context.widget,
                 series: extracted.series,
+                baseline: baseline,
+                bucketStep: primary.step > 0 ? primary.step : nil,
                 unit: chartUnit,
                 timeDomain: timeDomain,
-                config: config,
-                aggregation: config.aggregation,
+                config: context.config,
+                aggregation: context.config.aggregation,
                 subtitle: subtitle,
-                locale: locale
+                locale: context.locale
             )
         )
     }
 }
 
 extension TimeSeriesWidgetPresentationBuilder {
-
     private static func extractMetricSeries(
         primary: MetricQueryResult,
         config: MetricWidgetResolvedConfig,
@@ -146,16 +176,17 @@ extension TimeSeriesWidgetPresentationBuilder {
     ) -> ExtractedSeriesBundle {
         let ordered = MetricWidgetDataExtractor.orderedSeries(from: primary, groupBy: config.groupBy)
         let formatterUnit = config.formatterUnit(from: primary, aggregation: config.aggregation)
-        var builtSeries: [ObserveSegmentedChartSeries] = []
+        var builtPairs: [(ordered: MetricOrderedSeries, built: ObserveSegmentedChartSeries)] = []
         var sawNonFinite = false
         var sawOtherValues = false
 
         for item in ordered {
+            let seriesID = canonicalSeriesID(fallback: item.series.name, labels: item.series.labels)
             let seg = MetricWidgetDataExtractor.extractSegments(
                 from: item.series,
                 aggregation: config.aggregation,
                 step: primary.step,
-                seriesIDPrefix: item.canonicalID
+                seriesIDPrefix: seriesID
             )
             sawNonFinite = sawNonFinite || seg.sawNonFinite
             sawOtherValues = sawOtherValues || seg.sawOtherValues
@@ -170,20 +201,19 @@ extension TimeSeriesWidgetPresentationBuilder {
             let formatted = summary.value.map {
                 MetricWidgetDataExtractor.formatMetricValue($0, unit: formatterUnit, locale: locale)
             }
-            builtSeries.append(
-                ObserveSegmentedChartSeries(
-                    id: item.canonicalID,
-                    name: item.displayLabel,
-                    segments: seg.segments,
-                    color: ObserveColors.chartSeries(at: item.paletteIndex),
-                    strokePattern: item.strokePattern,
-                    summaryValue: summary.value,
-                    formattedSummaryValue: formatted
-                )
+            let built = ObserveSegmentedChartSeries(
+                id: seriesID,
+                name: item.displayLabel,
+                segments: seg.segments,
+                color: ObserveColors.chartSeries(at: item.paletteIndex),
+                strokePattern: item.strokePattern,
+                summaryValue: summary.value,
+                formattedSummaryValue: formatted
             )
+            builtPairs.append((ordered: item, built: built))
         }
 
-        return ExtractedSeriesBundle(series: builtSeries, sawNonFinite: sawNonFinite, sawOtherValues: sawOtherValues)
+        return ExtractedSeriesBundle(pairs: builtPairs, sawNonFinite: sawNonFinite, sawOtherValues: sawOtherValues)
     }
 
     private static func resolveSummary(
@@ -223,11 +253,10 @@ extension TimeSeriesWidgetPresentationBuilder {
     }
 
     private static func buildFromLogs(
-        widget: DashboardWidget,
-        config: MetricWidgetResolvedConfig,
+        context: BuildContext,
         primary: LogPage,
-        bucketStep: TimeInterval?,
-        locale: Locale
+        previousWindow: LogPage?,
+        bucketStep: TimeInterval?
     ) -> MetricWidgetOutcome<TimeSeriesWidgetPresentation> {
         if let truncatedMessage = MetricWidgetDataExtractor.truncatedLogPageMessage(for: primary) {
             return .dataError(title: "Incomplete log window", message: truncatedMessage)
@@ -235,7 +264,7 @@ extension TimeSeriesWidgetPresentationBuilder {
         let step = bucketStep.flatMap { ($0.isFinite && $0 > 0) ? $0 : nil } ?? 60
         let bucketed = MetricWidgetDataExtractor.bucketedLogSeries(
             from: primary,
-            groupBy: config.groupBy,
+            groupBy: context.config.groupBy,
             bucketStep: step
         )
         guard !bucketed.isEmpty else {
@@ -243,35 +272,52 @@ extension TimeSeriesWidgetPresentationBuilder {
         }
 
         let builtSeries = bucketed.enumerated().map { index, item in
-            makeLogSeries(
-                LogSeriesInput(
-                    index: index,
-                    label: item.label,
-                    points: item.points,
-                    step: step,
-                    config: config,
-                    locale: locale
-                )
+            let logInput = LogSeriesInput(
+                index: index,
+                label: item.label,
+                points: item.points,
+                step: step,
+                config: context.config,
+                locale: context.locale
             )
+            return makeLogSeries(logInput)
         }
         let allDates = builtSeries.flatMap { $0.allPoints.map(\.timestamp) }
-        let timeDomain = config.resolvedWindow.map { $0.from...$0.to } ?? ObserveChartGeometry.xDomain(dates: allDates)
-        let chartUnit =
-            config.widgetUnit.map { MetricChartPresentationBuilder.resolveChartUnit(rawUnit: $0, aggregations: []) }
-            ?? .count
-
-        return finalizeLoaded(
-            FinalizeInput(
-                widget: widget,
-                series: builtSeries,
-                unit: chartUnit,
-                timeDomain: timeDomain,
-                config: config,
-                aggregation: .count,
-                subtitle: "logs",
-                locale: locale
-            )
+        let effectiveWindow = plannedLogWindow(from: context.widgetPlan) ?? context.config.resolvedWindow
+        let timeDomain = effectiveWindow.map { $0.from...$0.to } ?? ObserveChartGeometry.xDomain(dates: allDates)
+        let baseline = buildLogBaseline(
+            context: context,
+            currentSeries: builtSeries,
+            previousWindow: previousWindow,
+            bucketStep: step,
+            timeDomain: timeDomain
         )
+        let chartUnit =
+            context.config.widgetUnit.map {
+                MetricChartPresentationBuilder.resolveChartUnit(rawUnit: $0, aggregations: [])
+            } ?? .count
+        let finalInput = FinalizeInput(
+            widget: context.widget,
+            series: builtSeries,
+            baseline: baseline,
+            bucketStep: step,
+            unit: chartUnit,
+            timeDomain: timeDomain,
+            config: context.config,
+            aggregation: .count,
+            subtitle: "logs",
+            locale: context.locale
+        )
+        return finalizeLoaded(finalInput)
+    }
+
+    private static func plannedLogWindow(from widgetPlan: DashboardWidgetPlan?) -> DashboardAbsoluteWindow? {
+        guard case .executable(let execution) = widgetPlan?.state,
+            case .log(let logRequest) = execution.primaryRequest
+        else {
+            return nil
+        }
+        return logRequest.window
     }
 
     private static func makeLogSeries(_ input: LogSeriesInput) -> ObserveSegmentedChartSeries {
@@ -316,13 +362,19 @@ extension TimeSeriesWidgetPresentationBuilder {
         _ input: FinalizeInput
     ) -> MetricWidgetOutcome<TimeSeriesWidgetPresentation> {
         let title = DashboardWidgetDisplayTitle.resolve(for: input.widget)
+        let combinedValues =
+            input.series.flatMap { $0.allPoints.map(\.value) }
+            + input.baseline.series.flatMap { $0.allPoints.map(\.value) }
         let summary = ObserveSegmentedChartAXModel(
             title: title,
             series: input.series,
+            baselineSeries: input.baseline.series,
+            comparisonLabel: input.baseline.comparisonLabel,
+            baselineWarning: input.baseline.warning,
             unit: input.unit,
             xDomain: input.timeDomain,
             yDomain: ObserveChartGeometry.yDomain(
-                values: input.series.flatMap { $0.allPoints.map(\.value) },
+                values: combinedValues,
                 threshold: input.config.thresholdRule?.directionalThreshold
             ),
             threshold: input.config.thresholdRule,
@@ -332,6 +384,10 @@ extension TimeSeriesWidgetPresentationBuilder {
         return .loaded(
             TimeSeriesWidgetPresentation(
                 series: input.series,
+                baselineSeries: input.baseline.series,
+                comparisonLabel: input.baseline.comparisonLabel,
+                baselineWarning: input.baseline.warning,
+                bucketStep: input.bucketStep,
                 unit: input.unit,
                 timeDomain: input.timeDomain,
                 threshold: input.config.thresholdRule,

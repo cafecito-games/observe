@@ -231,10 +231,14 @@ extension DomainMapper {
             }
         }
 
+        let wireCompare = try formula.compare.map { compare in
+            try mapBatchFormulaCompareToWire(compare, formulaIndex: index)
+        }
+
         return Components.Schemas.BatchMetricFormula(
             agg: formula.aggregation.map(mapBatchFormulaAggregationToWire),
             agg_order: formula.aggregationOrder.map(mapBatchFormulaAggOrderToWire),
-            compare: formula.compare.map(mapBatchFormulaCompareToWire),
+            compare: wireCompare,
             expression: expression,
             name: name,
             output: mapBatchFormulaOutputToWire(formula.output),
@@ -276,9 +280,18 @@ extension DomainMapper {
     }
 
     private static func mapBatchFormulaCompareToWire(
-        _ compare: DashboardCompareMode
-    ) -> Components.Schemas.BatchMetricFormula.comparePayload {
-        Components.Schemas.BatchMetricFormula.comparePayload(rawValue: compare.rawValue) ?? .previous_window
+        _ compare: DashboardCompareMode,
+        formulaIndex: Int
+    ) throws -> Components.Schemas.BatchMetricFormula.comparePayload {
+        guard case .previousWindow = compare else {
+            throw ObserveError.mappingFailed(
+                type: "BatchMetricFormula",
+                field: "formulas[\(formulaIndex)].compare",
+                reason:
+                    "unsupported batch formula compare mode '\(compare.rawValue)' (only 'previous_window' is supported)"
+            )
+        }
+        return .previous_window
     }
 
     private static func mapBatchFormulaOutputToWire(

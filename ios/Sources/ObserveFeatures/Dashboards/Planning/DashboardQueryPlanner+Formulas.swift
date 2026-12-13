@@ -30,6 +30,7 @@ extension DashboardQueryPlanner {
         let comparisonOffsetSeconds: TimeInterval?
         let effectiveAggregation: MetricAggregation
         let resolvedTop: Int?
+        let comparisonOffset: TimeInterval?
     }
 
     internal static func compileFormulaWidget(
@@ -43,30 +44,14 @@ extension DashboardQueryPlanner {
         }
 
         let graph = try resolveAndValidateFormulaGraph(expressionText: trimmedFormula, context: context)
-        let baseLeaves = try resolveAndValidateFormulaLeaves(
-            leafNames: graph.leafQueryNames,
+        let leaves = try resolveValidatedFormulaLeaves(
+            graph: graph,
             widget: widget,
             widgetType: widgetType,
             context: context
-        )
-        let isMultiSeriesBar = widgetType == .bar && widget.effectiveBarMode.isMultiSeries
-        if isMultiSeriesBar {
-            try validateMultiSeriesBarDimensions(
-                widget,
-                effectiveGroupBy: baseLeaves.groupedDimensions,
-                isFormula: true
-            )
-        }
-        let leaves = try applyStatusGridFormulaConstraints(
-            widget: widget,
-            widgetType: widgetType,
-            leaves: baseLeaves
         )
         let effectiveAggregation = try resolveFormulaEffectiveAggregation(
-            widget: widget,
-            widgetType: widgetType,
-            leafNames: graph.leafQueryNames,
-            context: context
+            widget: widget, widgetType: widgetType, leafNames: graph.leafQueryNames, context: context
         )
         let resolvedTop = try resolveTop(widgetTop: widget.top, namedQueryTop: nil)
         let comparison = try resolveFormulaComparisonPlan(widget: widget, widgetType: widgetType, window: leaves.window)
@@ -80,14 +65,34 @@ extension DashboardQueryPlanner {
         let sparklineSpec = makeSparklineSpec(
             widget: widget, widgetType: widgetType, expression: graph.targetExpression, resolvedTop: resolvedTop
         )
+        let comparisonOffset: TimeInterval? =
+            widgetType == .timeseries
+            ? try resolveTimeseriesComparisonOffset(compare: widget.compare, window: leaves.window) : nil
 
         return try buildSingleWidgetBatchPlan(
             SingleWidgetBatchInput(
                 graph: graph, leaves: leaves, primarySpec: primarySpec, sparklineSpec: sparklineSpec,
-                comparisonOffsetSeconds: comparison.offsetSeconds,
-                effectiveAggregation: effectiveAggregation, resolvedTop: resolvedTop
+                comparisonOffsetSeconds: comparison.offsetSeconds, effectiveAggregation: effectiveAggregation,
+                resolvedTop: resolvedTop, comparisonOffset: comparisonOffset
             )
         )
+    }
+
+    private static func resolveValidatedFormulaLeaves(
+        graph: ResolvedFormulaGraph,
+        widget: DashboardWidget,
+        widgetType: DashboardWidgetType,
+        context: BoardContext
+    ) throws(DashboardPlanningError) -> ResolvedFormulaLeaves {
+        let baseLeaves = try resolveAndValidateFormulaLeaves(
+            leafNames: graph.leafQueryNames, widget: widget, widgetType: widgetType, context: context
+        )
+        if widgetType == .bar && widget.effectiveBarMode.isMultiSeries {
+            try validateMultiSeriesBarDimensions(
+                widget, effectiveGroupBy: baseLeaves.groupedDimensions, isFormula: true
+            )
+        }
+        return try applyStatusGridFormulaConstraints(widget: widget, widgetType: widgetType, leaves: baseLeaves)
     }
 
     private static func makePrimaryFormulaSpec(
@@ -330,29 +335,11 @@ extension DashboardQueryPlanner {
             queries: input.leaves.queries,
             formulas: formulas
         )
-        let shiftedComparison = makeShiftedFormulaComparisonRequest(input: input, primaryName: primaryName)
-        let semanticIdentity = FormulaWidgetSemanticIdentity(
-            leafQueries: input.leaves.queries,
-            helperFormulas: input.graph.helperFormulas,
-            primarySpec: input.primarySpec,
-            sparklineSpec: input.sparklineSpec,
-            step: input.leaves.step
-        )
-        let target = DashboardFormulaTarget(
-            primaryFormulaName: primaryName,
-            sparklineFormulaName: sparklineName,
-            comparisonFormulaName: shiftedComparison?.formulaName,
-            effectiveAggregation: input.effectiveAggregation,
-            groupedDimensions: input.leaves.groupedDimensions,
-            top: input.resolvedTop,
-            semanticIdentity: semanticIdentity
-        )
-        return .executable(
-            DashboardWidgetExecution(
-                primaryRequest: .metricBatch(batchRequest),
-                previousWindowRequest: shiftedComparison?.request,
-                formulaTarget: target
-            )
+        return makeFormulaExecutionPlan(
+            batchRequest: batchRequest,
+            primaryName: primaryName,
+            sparklineName: sparklineName,
+            input: input
         )
     }
 

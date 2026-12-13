@@ -85,19 +85,12 @@ extension DashboardQueryPlanner {
             attributes: splitFilters.attributes,
             limit: normalizedLimit
         )
-        let previousKey = try resolveLogComparisonRequest(
+        return try buildLogWidgetPlanState(
             primary: primary,
             widget: widget,
             widgetType: widgetType,
-            window: window
-        )
-
-        return .executable(
-            DashboardWidgetExecution(
-                primaryRequest: .log(primary),
-                previousWindowRequest: previousKey,
-                logBucketStep: bucketStep
-            )
+            window: window,
+            bucketStep: bucketStep
         )
     }
 

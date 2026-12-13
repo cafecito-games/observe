@@ -103,11 +103,6 @@ public enum DashboardHeatmapMode: String, Sendable, Hashable, CaseIterable, Coda
     case distribution
 }
 
-/// Supported comparison periods for stat widgets.
-public enum DashboardCompareMode: String, Sendable, Hashable, CaseIterable, Codable {
-    case previousWindow = "previous_window"
-}
-
 /// Selects whether a `pie` widget renders as a solid pie (`.pie`, default) or a hollow donut ring (`.donut`).
 public enum DashboardPieStyle: String, Sendable, Hashable, CaseIterable, Codable {
     case pie

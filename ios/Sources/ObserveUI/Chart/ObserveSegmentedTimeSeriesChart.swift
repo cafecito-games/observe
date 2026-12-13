@@ -7,10 +7,15 @@ import Foundation
 import SwiftUI
 
 /// Reusable segmented multi-series line chart preserving bucket gaps, deterministic dash patterns,
-/// 5-operator threshold lines, and full VoiceOver / Audio Graphs support.
+/// historical dashed baseline overlays, interactive scrub tooltips, 5-operator threshold lines,
+/// and full VoiceOver / Audio Graphs support.
 @MainActor
 public struct ObserveSegmentedTimeSeriesChart: View {
     public let series: [ObserveSegmentedChartSeries]
+    public let baselineSeries: [ObserveBaselineChartSeries]
+    public let comparisonLabel: String?
+    public let baselineWarning: String?
+    public let bucketStep: TimeInterval?
     public let unit: ObserveChartUnit
     public let explicitTimeRange: ClosedRange<Date>?
     public let threshold: ObserveChartThresholdRule?
@@ -19,8 +24,14 @@ public struct ObserveSegmentedTimeSeriesChart: View {
     public let accessibilityTitle: String
     public let chartHeight: CGFloat?
 
+    @State private var selectedTimestamp: Date?
+
     public init(
         series: [ObserveSegmentedChartSeries],
+        baselineSeries: [ObserveBaselineChartSeries] = [],
+        comparisonLabel: String? = nil,
+        baselineWarning: String? = nil,
+        bucketStep: TimeInterval? = nil,
         unit: ObserveChartUnit = .count,
         timeRange: ClosedRange<Date>? = nil,
         threshold: ObserveChartThresholdRule? = nil,
@@ -30,22 +41,29 @@ public struct ObserveSegmentedTimeSeriesChart: View {
         height: CGFloat? = 160
     ) {
         self.series = series
+        self.baselineSeries = baselineSeries
+        self.comparisonLabel = comparisonLabel
+        self.baselineWarning = baselineWarning
+        self.bucketStep = bucketStep
         self.unit = unit
         self.explicitTimeRange = timeRange
         self.threshold = threshold
         self.showAxes = showAxes
-        self.legendStyle = legendStyle ?? (series.count > 1 ? .compact : .hidden)
+        self.legendStyle = legendStyle ?? ((series.count > 1 || !baselineSeries.isEmpty) ? .compact : .hidden)
         self.accessibilityTitle = accessibilityTitle
         self.chartHeight = height
     }
 
     public var resolvedXDomain: ClosedRange<Date> {
-        ObserveChartGeometry.xDomain(
-            dates: series.flatMap { $0.allPoints.map(\.timestamp) }, explicitRange: explicitTimeRange)
+        let dates =
+            series.flatMap { $0.allPoints.map(\.timestamp) }
+            + baselineSeries.flatMap { $0.allPoints.map(\.timestamp) }
+        return ObserveChartGeometry.xDomain(dates: dates, explicitRange: explicitTimeRange)
     }
 
     public var resolvedYDomain: ClosedRange<Double> {
         var values = series.flatMap { $0.allPoints.map(\.value) }
+        values.append(contentsOf: baselineSeries.flatMap { $0.allPoints.map(\.value) })
         if let threshold, threshold.value.isFinite {
             values.append(threshold.value)
         }
@@ -57,6 +75,27 @@ public struct ObserveSegmentedTimeSeriesChart: View {
         )
     }
 
+    public func tooltipSnapshot(
+        at date: Date,
+        step: TimeInterval? = nil,
+        timeZone: TimeZone = .current,
+        locale: Locale = Locale(identifier: "en_US_POSIX")
+    ) -> ObserveTimeSeriesTooltipSnapshot? {
+        ObserveSegmentedTimeSeriesInspection.tooltipSnapshot(
+            for: ObserveSegmentedTimeSeriesInspection.Query(
+                selectedDate: date,
+                series: series,
+                baselineSeries: baselineSeries,
+                comparisonLabel: comparisonLabel,
+                unit: unit,
+                xDomain: resolvedXDomain,
+                step: step ?? bucketStep,
+                timeZone: timeZone,
+                locale: locale
+            )
+        )
+    }
+
     public func accessibilityModel(
         timeZone: TimeZone = .current,
         locale: Locale = Locale(identifier: "en_US_POSIX")
@@ -64,6 +103,9 @@ public struct ObserveSegmentedTimeSeriesChart: View {
         ObserveSegmentedChartAXModel(
             title: accessibilityTitle,
             series: series,
+            baselineSeries: baselineSeries,
+            comparisonLabel: comparisonLabel,
+            baselineWarning: baselineWarning,
             unit: unit,
             xDomain: resolvedXDomain,
             yDomain: resolvedYDomain,
@@ -89,11 +131,19 @@ public struct ObserveSegmentedTimeSeriesChart: View {
             in: xDomain,
             maxTicks: ObserveChartTimeAxis.recommendedTickCount(for: duration)
         )
+        let activeTooltip = selectedTimestamp.flatMap { tooltipSnapshot(at: $0) }
 
-        VStack(alignment: .leading, spacing: ObserveSpacing.sm) {
+        VStack(alignment: .leading, spacing: ObserveSpacing.xs) {
+            if let activeTooltip {
+                tooltipBanner(activeTooltip)
+            }
+
             Chart {
                 if let threshold, let directional = threshold.directionalThreshold {
                     thresholdBandMark(threshold: directional, xDomain: xDomain, yDomain: yDomain)
+                }
+                ForEach(Array(baselineSeries.enumerated()), id: \.element.id) { index, baseline in
+                    baselineMarks(baseline: baseline, index: index)
                 }
                 ForEach(Array(series.enumerated()), id: \.element.id) { index, item in
                     seriesMarks(series: item, index: index)
@@ -101,9 +151,15 @@ public struct ObserveSegmentedTimeSeriesChart: View {
                 if let threshold, threshold.value.isFinite {
                     thresholdRuleMark(threshold: threshold)
                 }
+                if let activeTooltip {
+                    RuleMark(x: .value("Selected", activeTooltip.selectedTimestamp))
+                        .foregroundStyle(Color.observeTextTertiary.opacity(0.6))
+                        .lineStyle(StrokeStyle(lineWidth: 1, dash: [3, 3]))
+                }
             }
             .chartXScale(domain: xDomain)
             .chartYScale(domain: yDomain)
+            .chartXSelection(value: $selectedTimestamp)
             .chartLegend(.hidden)
             .chartXAxis(showAxes ? .visible : .hidden)
             .chartYAxis(showAxes ? .visible : .hidden)
@@ -142,108 +198,6 @@ public struct ObserveSegmentedTimeSeriesChart: View {
 
             if legendStyle != .hidden, !series.isEmpty {
                 legendView
-            }
-        }
-    }
-
-    @ChartContentBuilder
-    private func thresholdBandMark(
-        threshold: ObserveChartThreshold,
-        xDomain: ClosedRange<Date>,
-        yDomain: ClosedRange<Double>
-    ) -> some ChartContent {
-        let clamped = min(max(threshold.value, yDomain.lowerBound), yDomain.upperBound)
-        let bandStart = threshold.direction == .above ? clamped : yDomain.lowerBound
-        let bandEnd = threshold.direction == .above ? yDomain.upperBound : clamped
-        if bandEnd > bandStart {
-            RectangleMark(
-                xStart: .value("Start", xDomain.lowerBound),
-                xEnd: .value("End", xDomain.upperBound),
-                yStart: .value("Breach Start", bandStart),
-                yEnd: .value("Breach End", bandEnd)
-            )
-            .foregroundStyle(threshold.severity.color.opacity(0.08))
-            .accessibilityHidden(true)
-        }
-    }
-
-    @ChartContentBuilder
-    private func thresholdRuleMark(threshold: ObserveChartThresholdRule) -> some ChartContent {
-        RuleMark(y: .value("Threshold", threshold.value))
-            .foregroundStyle(Color.observeChartThresholdRule)
-            .lineStyle(StrokeStyle(lineWidth: 1, dash: [4, 4]))
-            .annotation(position: .top, alignment: .trailing, spacing: ObserveSpacing.xxs) {
-                Text(threshold.formattedLabel(unit: unit))
-                    .font(ObserveTypography.codeCompact)
-                    .foregroundStyle(Color.observeTextTertiary)
-            }
-    }
-
-    @ChartContentBuilder
-    private func seriesMarks(series item: ObserveSegmentedChartSeries, index: Int) -> some ChartContent {
-        let color = item.color ?? ObserveColors.chartSeries(at: index)
-        let pattern = item.strokePattern ?? ObserveChartStrokePattern.pattern(at: index)
-
-        ForEach(item.segments) { segment in
-            if segment.points.count == 1, let only = segment.points.first {
-                PointMark(x: .value("Time", only.timestamp), y: .value(item.name, only.value))
-                    .foregroundStyle(color)
-                    .symbolSize(28)
-            } else {
-                ForEach(Array(segment.points.enumerated()), id: \.offset) { _, point in
-                    LineMark(
-                        x: .value("Time", point.timestamp),
-                        y: .value(item.name, point.value),
-                        series: .value("Series", "\(item.id)::\(segment.id)")
-                    )
-                    .foregroundStyle(color)
-                    .lineStyle(pattern.strokeStyle(lineWidth: 2.0))
-                }
-            }
-        }
-    }
-
-    @ViewBuilder
-    private var legendView: some View {
-        switch legendStyle {
-        case .hidden:
-            EmptyView()
-        case .compact:
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: ObserveSpacing.md) {
-                    ForEach(Array(series.enumerated()), id: \.element.id) { index, item in
-                        HStack(spacing: ObserveSpacing.xs) {
-                            ObserveChartPatternSwatch(
-                                color: item.color ?? ObserveColors.chartSeries(at: index),
-                                pattern: item.strokePattern ?? ObserveChartStrokePattern.pattern(at: index)
-                            )
-                            Text(item.name)
-                                .font(ObserveTypography.codeCompact)
-                                .foregroundStyle(Color.observeTextSecondary)
-                        }
-                    }
-                }
-            }
-        case .detailed:
-            VStack(spacing: ObserveSpacing.xs) {
-                ForEach(Array(series.enumerated()), id: \.element.id) { index, item in
-                    let summary =
-                        item.formattedSummaryValue
-                        ?? item.summaryValue.map { ObserveChartValueFormatter.formatValue($0, unit: unit) }
-                    HStack(spacing: ObserveSpacing.sm) {
-                        ObserveChartPatternSwatch(
-                            color: item.color ?? ObserveColors.chartSeries(at: index),
-                            pattern: item.strokePattern ?? ObserveChartStrokePattern.pattern(at: index)
-                        )
-                        Text(item.name).font(ObserveTypography.code).foregroundStyle(Color.observeTextPrimary)
-                            .lineLimit(1)
-                        Spacer(minLength: ObserveSpacing.sm)
-                        if let summary {
-                            Text(summary).font(ObserveTypography.captionSemibold.monospacedDigit())
-                                .foregroundStyle(Color.observeTextPrimary)
-                        }
-                    }
-                }
             }
         }
     }

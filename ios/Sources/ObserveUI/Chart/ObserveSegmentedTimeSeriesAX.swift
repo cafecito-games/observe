@@ -9,6 +9,9 @@ import SwiftUI
 public struct ObserveSegmentedChartAXModel: Sendable {
     public let title: String
     public let series: [ObserveSegmentedChartSeries]
+    public let baselineSeries: [ObserveBaselineChartSeries]
+    public let comparisonLabel: String?
+    public let baselineWarning: String?
     public let unit: ObserveChartUnit
     public let xDomain: ClosedRange<Date>
     public let yDomain: ClosedRange<Double>
@@ -19,6 +22,9 @@ public struct ObserveSegmentedChartAXModel: Sendable {
     public init(
         title: String,
         series: [ObserveSegmentedChartSeries],
+        baselineSeries: [ObserveBaselineChartSeries] = [],
+        comparisonLabel: String? = nil,
+        baselineWarning: String? = nil,
         unit: ObserveChartUnit,
         xDomain: ClosedRange<Date>,
         yDomain: ClosedRange<Double>,
@@ -28,6 +34,9 @@ public struct ObserveSegmentedChartAXModel: Sendable {
     ) {
         self.title = title
         self.series = series
+        self.baselineSeries = baselineSeries
+        self.comparisonLabel = comparisonLabel
+        self.baselineWarning = baselineWarning
         self.unit = unit
         self.xDomain = xDomain
         self.yDomain = yDomain
@@ -36,25 +45,37 @@ public struct ObserveSegmentedChartAXModel: Sendable {
         self.locale = locale
     }
 
-    /// Builds a spoken VoiceOver summary of every series and optional threshold status.
+    /// Builds a spoken VoiceOver summary of every series, optional baseline comparison, and threshold status.
     public func makeSummary() -> String {
         let nonEmpty = series.filter { !$0.allPoints.isEmpty }
         guard !nonEmpty.isEmpty else {
             return "\(title), no data available."
         }
+        var parts: [String]
         if nonEmpty.count == 1, let single = nonEmpty.first {
-            return makeSingleSeriesSummary(single)
+            parts = makeSingleSeriesParts(single)
+        } else {
+            let names = nonEmpty.map(\.name).joined(separator: ", ")
+            parts = ["\(nonEmpty.count) series: \(names)"]
+            if let threshold {
+                let thresholdText = formatValue(threshold.value)
+                parts.append("threshold \(threshold.op.accessibilityDescription) \(thresholdText)")
+            }
         }
-        let names = nonEmpty.map(\.name).joined(separator: ", ")
-        var parts = ["\(nonEmpty.count) series: \(names)"]
-        if let threshold {
-            let thresholdText = formatValue(threshold.value)
-            parts.append("threshold \(threshold.op.accessibilityDescription) \(thresholdText)")
+        if let effectiveComparison = comparisonLabel ?? baselineSeries.first?.comparisonLabel {
+            if !baselineSeries.isEmpty {
+                parts.append("compared to \(effectiveComparison) dashed baseline")
+            } else if baselineWarning == nil {
+                parts.append("comparison \(effectiveComparison)")
+            }
+        }
+        if let baselineWarning, !baselineWarning.isEmpty {
+            parts.append(baselineWarning)
         }
         return parts.joined(separator: ", ") + "."
     }
 
-    /// Generates an `AXChartDescriptor` exposing axes, series with dash-pattern labels, and threshold rule.
+    /// Generates an `AXChartDescriptor` exposing axes, current and baseline series, and threshold rule.
     public func makeChartDescriptor() -> AXChartDescriptor {
         let origin = xDomain.lowerBound
         let duration = max(xDomain.upperBound.timeIntervalSince(origin), 1.0)
@@ -68,7 +89,7 @@ public struct ObserveSegmentedChartAXModel: Sendable {
         )
     }
 
-    private func makeSingleSeriesSummary(_ single: ObserveSegmentedChartSeries) -> String {
+    private func makeSingleSeriesParts(_ single: ObserveSegmentedChartSeries) -> [String] {
         let points = single.allPoints
         let values = points.map(\.value)
         let minText = formatValue(values.min() ?? 0)
@@ -80,7 +101,7 @@ public struct ObserveSegmentedChartAXModel: Sendable {
             let thresholdText = formatValue(threshold.value)
             parts.append("\(state) threshold \(threshold.op.accessibilityDescription) \(thresholdText)")
         }
-        return parts.joined(separator: ", ") + "."
+        return parts
     }
 
     private func makeXAxis(origin: Date, duration: TimeInterval) -> AXNumericDataAxisDescriptor {
@@ -107,6 +128,22 @@ public struct ObserveSegmentedChartAXModel: Sendable {
     }
 
     private func makeSeriesDescriptors(origin: Date, duration: TimeInterval) -> [AXDataSeriesDescriptor] {
+        var descriptors = makePrimarySeriesDescriptors(origin: origin)
+        descriptors.append(contentsOf: makeBaselineSeriesDescriptors(origin: origin))
+        if let threshold, threshold.value.isFinite {
+            let thresholdTitle = threshold.formattedLabel(unit: unit, locale: locale)
+            let thresholdPoints = [
+                AXDataPoint(x: 0, y: threshold.value, label: thresholdTitle),
+                AXDataPoint(x: duration, y: threshold.value, label: thresholdTitle),
+            ]
+            descriptors.append(
+                AXDataSeriesDescriptor(name: thresholdTitle, isContinuous: true, dataPoints: thresholdPoints)
+            )
+        }
+        return descriptors
+    }
+
+    private func makePrimarySeriesDescriptors(origin: Date) -> [AXDataSeriesDescriptor] {
         var descriptors: [AXDataSeriesDescriptor] = []
         for (index, item) in series.enumerated() {
             let pattern = item.strokePattern ?? ObserveChartStrokePattern.pattern(at: index)
@@ -133,16 +170,36 @@ public struct ObserveSegmentedChartAXModel: Sendable {
                 )
             }
         }
+        return descriptors
+    }
 
-        if let threshold, threshold.value.isFinite {
-            let thresholdTitle = threshold.formattedLabel(unit: unit, locale: locale)
-            let thresholdPoints = [
-                AXDataPoint(x: 0, y: threshold.value, label: thresholdTitle),
-                AXDataPoint(x: duration, y: threshold.value, label: thresholdTitle),
-            ]
-            descriptors.append(
-                AXDataSeriesDescriptor(name: thresholdTitle, isContinuous: true, dataPoints: thresholdPoints)
-            )
+    private func makeBaselineSeriesDescriptors(origin: Date) -> [AXDataSeriesDescriptor] {
+        var descriptors: [AXDataSeriesDescriptor] = []
+        for baseline in baselineSeries {
+            let baseTitle = "\(baseline.name) (\(baseline.comparisonLabel), dashed line)"
+            let nonEmptySegments = baseline.segments.filter { !$0.points.isEmpty }
+            for (segIndex, segment) in nonEmptySegments.enumerated() {
+                let points = segment.points.sorted { $0.timestamp < $1.timestamp }.map { point in
+                    let offset = point.timestamp.timeIntervalSince(origin)
+                    let originalDate = point.originalTimestamp ?? point.timestamp
+                    let timeText = ObserveChartTimeAxis.formatHistoricalTimestamp(
+                        originalDate,
+                        comparedTo: point.timestamp,
+                        in: xDomain,
+                        timeZone: timeZone,
+                        locale: locale
+                    )
+                    return AXDataPoint(
+                        x: offset,
+                        y: point.value,
+                        label: "\(baseline.name) \(baseline.comparisonLabel), \(timeText): \(formatValue(point.value))"
+                    )
+                }
+                let segTitle = nonEmptySegments.count > 1 ? "\(baseTitle), segment \(segIndex + 1)" : baseTitle
+                descriptors.append(
+                    AXDataSeriesDescriptor(name: segTitle, isContinuous: points.count > 1, dataPoints: points)
+                )
+            }
         }
         return descriptors
     }
