@@ -41,6 +41,7 @@ public enum DashboardWidgetType: String, Sendable, Hashable, CaseIterable, Codab
     case heatmap
     case histogram
     case boxPlot = "box_plot"
+    case funnel
     case stateTimeline = "state_timeline"
     case issueList = "issue_list"
     case alertList = "alert_list"
@@ -229,6 +230,8 @@ public struct DashboardWidget: Sendable, Hashable, Identifiable {
     public let categoryBy: String?
     public let seriesBy: String?
     public let stateMap: [DashboardStateMapping]
+    public let steps: [DashboardFunnelStep]
+    public let funnelLayout: DashboardFunnelLayout?
 
     public let ruleset: String?
     public let states: [AlertStatus]
@@ -293,6 +296,8 @@ public struct DashboardWidget: Sendable, Hashable, Identifiable {
         categoryBy: String? = nil,
         seriesBy: String? = nil,
         stateMap: [DashboardStateMapping] = [],
+        steps: [DashboardFunnelStep] = [],
+        funnelLayout: DashboardFunnelLayout? = nil,
         ruleset: String? = nil,
         states: [AlertStatus] = [],
         levels: [LogLevel] = [],
@@ -338,6 +343,7 @@ public struct DashboardWidget: Sendable, Hashable, Identifiable {
         self.colourBy = colourBy
         self.threshold = threshold
         (self.of, self.style, self.stateMap) = (of, style, stateMap)
+        (self.steps, self.funnelLayout) = (steps, funnelLayout)
         (self.pieStyle, self.showTotal, self.pieLabels) = (pieStyle, showTotal, pieLabels)
         (self.orientation, self.barMode, self.categoryBy, self.seriesBy) = (orientation, barMode, categoryBy, seriesBy)
         (self.ruleset, self.states, self.levels, self.search) = (ruleset, states, levels, search)

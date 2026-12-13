@@ -74,6 +74,8 @@ public struct DashboardWidgetDraft: Sendable, Hashable, Identifiable {
     public internal(set) var categoryBy: String?
     public internal(set) var seriesBy: String?
     public internal(set) var stateMap: [DashboardStateMappingDraft]
+    public internal(set) var steps: [DashboardFunnelStepDraft]
+    public internal(set) var funnelLayout: DashboardFunnelLayout?
 
     public internal(set) var ruleset: String?
     public internal(set) var states: [AlertStatus]
@@ -132,6 +134,8 @@ public struct DashboardWidgetDraft: Sendable, Hashable, Identifiable {
         categoryBy: String? = nil,
         seriesBy: String? = nil,
         stateMap: [DashboardStateMappingDraft] = [],
+        steps: [DashboardFunnelStepDraft] = [],
+        funnelLayout: DashboardFunnelLayout? = nil,
         ruleset: String? = nil,
         states: [AlertStatus] = [],
         levels: [LogLevel] = [],
@@ -177,6 +181,7 @@ public struct DashboardWidgetDraft: Sendable, Hashable, Identifiable {
         self.colourBy = colourBy
         self.threshold = threshold
         (self.of, self.style, self.stateMap) = (of, style, stateMap)
+        (self.steps, self.funnelLayout) = (steps, funnelLayout)
         (self.pieStyle, self.showTotal, self.pieLabels) = (pieStyle, showTotal, pieLabels)
         (self.orientation, self.barMode, self.categoryBy, self.seriesBy) = (orientation, barMode, categoryBy, seriesBy)
         (self.ruleset, self.states, self.levels, self.search) = (ruleset, states, levels, search)
@@ -229,6 +234,10 @@ extension DashboardWidgetDraft {
     public var effectiveHistogramMode: DashboardHistogramMode {
         histogramMode ?? .bars
     }
+
+    public var effectiveFunnelLayout: DashboardFunnelLayout {
+        funnelLayout ?? .vertical
+    }
     public var unknownFields: [String: JSONValue] {
         switch kind {
         case .known:
@@ -277,6 +286,7 @@ extension DashboardWidgetDraft {
     public func duplicateWithFreshIdentity(newID: UUID = UUID()) -> DashboardWidgetDraft {
         var copy = copyWith(id: newID, kind: kind, rawObject: rawObject)
         copy.bindings = bindings.map { $0.duplicateWithFreshIdentity() }
+        copy.steps = steps.map { $0.duplicateWithFreshIdentity() }
         return copy
     }
 
@@ -325,6 +335,8 @@ extension DashboardWidgetDraft {
         categoryBy = source.categoryBy
         seriesBy = source.seriesBy
         stateMap = source.stateMap
+        steps = source.steps
+        funnelLayout = source.funnelLayout
     }
 
     private mutating func copyFilterFields(from source: DashboardWidgetDraft) {

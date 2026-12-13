@@ -88,7 +88,7 @@ struct DashboardMetricRegistryTests {
         let registry = DashboardWidgetRendererRegistry.metricWidgets()
         let expected: Set<DashboardWidgetType> = [
             .stat, .meter, .timeseries, .quantileBand, .stackedArea, .bar, .pie, .heatmap, .histogram, .boxPlot,
-            .stateTimeline,
+            .funnel, .stateTimeline,
         ]
         #expect(registry.registeredTypes == expected)
 

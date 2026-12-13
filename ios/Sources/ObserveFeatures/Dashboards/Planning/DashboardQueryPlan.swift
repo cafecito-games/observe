@@ -137,6 +137,8 @@ public struct DashboardWidgetExecution: Sendable, Hashable {
     public let logBucketStep: TimeInterval?
     /// Formula result target and metadata when ``primaryRequest`` is `.metricBatch`.
     public let formulaTarget: DashboardFormulaTarget?
+    /// Funnel stage targets and metadata when ``primaryRequest`` is `.metricBatch` for a `funnel` widget.
+    public let funnelTarget: DashboardFunnelTarget?
     /// Ordered live telemetry bindings for `diagram` widgets (empty for all other widget types).
     public let diagramBindings: [DashboardDiagramBindingExecution]
 
@@ -169,6 +171,7 @@ public struct DashboardWidgetExecution: Sendable, Hashable {
         issueProjection: DashboardIssueProjection? = nil,
         logBucketStep: TimeInterval? = nil,
         formulaTarget: DashboardFormulaTarget? = nil,
+        funnelTarget: DashboardFunnelTarget? = nil,
         diagramBindings: [DashboardDiagramBindingExecution] = []
     ) {
         self.primaryRequest = primaryRequest
@@ -177,6 +180,7 @@ public struct DashboardWidgetExecution: Sendable, Hashable {
         self.issueProjection = issueProjection
         self.logBucketStep = logBucketStep
         self.formulaTarget = formulaTarget
+        self.funnelTarget = funnelTarget
         self.diagramBindings = diagramBindings
     }
 }

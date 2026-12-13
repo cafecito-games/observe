@@ -15,6 +15,7 @@ extension ObserveContractFixtures {
         "list_populated",
         "mermaid_conformance_v1",
         "record_complete_v1",
+        "record_funnel_v1",
         "record_identity_mismatch",
         "record_malformed_known_field",
         "record_pie_donut_v1",
@@ -130,6 +131,13 @@ extension ObserveContractFixtures {
     public static func stateTimelineDashboardRecord() throws -> DashboardRecord {
         try ObserveWireDecoder.decodeDashboardRecord(
             from: rawDashboardData(named: "record_state_timeline_v1")
+        )
+    }
+
+    /// Dashboard record exercising `type: funnel` with ordered query and formula stages and layout modes.
+    public static func funnelDashboardRecord() throws -> DashboardRecord {
+        try ObserveWireDecoder.decodeDashboardRecord(
+            from: rawDashboardData(named: "record_funnel_v1")
         )
     }
 }

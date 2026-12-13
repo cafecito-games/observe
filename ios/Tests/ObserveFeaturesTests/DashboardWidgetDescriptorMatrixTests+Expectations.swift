@@ -98,6 +98,17 @@ extension DashboardWidgetDescriptorMatrixTests {
             mustForbidEverywhere: [.formula, .aggregation, .aggregationOrder, .aggregations, .step, .levels, .search]
         ),
         MatrixExpectation(
+            type: .funnel, requiresDataSource: false, supportsFormula: false, supportsInlineLogs: false,
+            supportsAggOrder: false, expectedAggregationPolicy: .additiveOnly, expectedNamedQueryFilter: .any,
+            mustAllowInDefaultMode: [
+                .title, .span, .project, .range, .whereFilters, .aggregation, .step, .unit, .steps, .funnelLayout,
+            ],
+            mustForbidEverywhere: [
+                .query, .formula, .metric, .source, .groupBy, .top, .compare, .sparkline, .colourBy, .threshold, .of,
+                .levels, .search, .markdown,
+            ]
+        ),
+        MatrixExpectation(
             type: .stateTimeline, requiresDataSource: true, supportsFormula: true, supportsInlineLogs: false,
             supportsAggOrder: false, expectedAggregationPolicy: .anyCanonical, expectedNamedQueryFilter: .metricsOnly,
             mustAllowInDefaultMode: [.title, .span, .query, .aggregation, .stateMap, .unit],

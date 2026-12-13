@@ -133,7 +133,7 @@ extension DashboardQueryPlanner {
         )
     }
 
-    private static func resolveAndValidateFormulaGraph(
+    internal static func resolveAndValidateFormulaGraph(
         expressionText: String,
         context: BoardContext
     ) throws(DashboardPlanningError) -> ResolvedFormulaGraph {

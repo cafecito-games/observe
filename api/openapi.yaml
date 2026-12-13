@@ -2043,6 +2043,33 @@ components:
         - timestamp
         - message
       type: object
+    FunnelStep:
+      properties:
+        agg:
+          description: Optional stage-level additive aggregation override (sum, count, or rate).
+          enum:
+            - sum
+            - count
+            - rate
+          type: string
+        formula:
+          description: Arithmetic expression or declared formula name backing this stage (mutually exclusive with query).
+          type: string
+        id:
+          description: Optional unique stage identifier within the funnel; defaults to the referenced query name (or named formula name) when omitted, and is required for inline formulas.
+          maxLength: 64
+          pattern: ^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$
+          type: string
+        label:
+          description: Human-readable stage label displayed on the funnel.
+          minLength: 1
+          type: string
+        query:
+          description: Name of a declared entry in dashboard queries backing this stage (mutually exclusive with formula).
+          type: string
+      required:
+        - label
+      type: object
     GitHubConnectRequest:
       additionalProperties: false
       properties:
@@ -4074,6 +4101,12 @@ components:
         formula:
           description: Arithmetic expression over declared query names (+, -, *, /, parentheses, decimal literals).
           type: string
+        funnel_layout:
+          description: Stage arrangement for funnel widgets on regular-width cards (vertical by default, or horizontal).
+          enum:
+            - vertical
+            - horizontal
+          type: string
         group_by:
           description: Inline dimensions to group series by.
           items:
@@ -4227,6 +4260,11 @@ components:
           examples:
             - 1m
           type: string
+        steps:
+          description: Ordered conversion stages for funnel widgets (2 to 20 steps).
+          items:
+            $ref: "#/components/schemas/FunnelStep"
+          type: array
         style:
           description: Visual presentation style for meter widgets (linear by default, or radial).
           enum:
@@ -4260,6 +4298,7 @@ components:
             - heatmap
             - histogram
             - box_plot
+            - funnel
             - state_timeline
             - issue_list
             - alert_list

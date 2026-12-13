@@ -322,6 +322,9 @@ extension DashboardEditChangeDiff {
         if !widget.stateMap.isEmpty {
             object["state_map"] = .array(widget.stateMap.map { .object($0.compiledRawObject()) })
         }
+        if !widget.steps.isEmpty {
+            object["steps"] = .array(widget.steps.map { .object($0.compiledRawObject()) })
+        }
         return object
     }
 

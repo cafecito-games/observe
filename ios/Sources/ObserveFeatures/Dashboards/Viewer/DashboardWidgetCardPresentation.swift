@@ -26,6 +26,7 @@ public enum DashboardWidgetDisplayTitle: Sendable {
         .heatmap: "Heatmap",
         .histogram: "Distribution",
         .boxPlot: "Box plot",
+        .funnel: "Conversion funnel",
         .stateTimeline: "State timeline",
         .issueList: "Issues",
         .alertList: "Alerts",

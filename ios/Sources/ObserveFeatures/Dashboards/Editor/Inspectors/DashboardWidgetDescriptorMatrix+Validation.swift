@@ -200,7 +200,7 @@ extension DashboardWidgetDescriptorMatrix {
         into diagnostics: inout [DashboardInspectorDiagnostic]
     ) {
         switch descriptor.widgetType {
-        case .meter, .quantileBand, .stackedArea, .pie, .bar, .boxPlot, .stateTimeline:
+        case .meter, .quantileBand, .stackedArea, .pie, .bar, .boxPlot, .funnel, .stateTimeline:
             validateMetricWidgetTypeRules(
                 widget,
                 descriptor: descriptor,
@@ -258,6 +258,8 @@ extension DashboardWidgetDescriptorMatrix {
             validateBarWidgetRules(widget, draft: draft, referenceIndex: referenceIndex, into: &diagnostics)
         case .boxPlot:
             validateBoxPlotRules(widget, into: &diagnostics)
+        case .funnel:
+            validateFunnelWidget(widget, draft: draft, referenceIndex: referenceIndex, into: &diagnostics)
         case .stateTimeline:
             validateStateMapRules(widget, into: &diagnostics)
         default:
@@ -289,6 +291,7 @@ extension DashboardWidgetDescriptorMatrix {
             )
             diagnostics.append(diagnostic)
         }
+        validateFunnelOptionConstraints(widget, descriptor: descriptor, into: &diagnostics)
     }
 
     private static func validateHistogramMode(

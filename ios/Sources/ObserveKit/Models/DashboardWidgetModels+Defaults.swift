@@ -43,4 +43,9 @@ extension DashboardWidget {
     public var effectiveBarMode: DashboardBarMode {
         barMode ?? .ranked
     }
+
+    /// Effective funnel stage arrangement, defaulting to `.vertical` when omitted.
+    public var effectiveFunnelLayout: DashboardFunnelLayout {
+        funnelLayout ?? .vertical
+    }
 }

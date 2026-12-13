@@ -385,6 +385,14 @@ extension DashboardEditSession {
                 rewriteWidgetQueryField: rewriteWidgetQueryField
             )
         }
+        if !widget.steps.isEmpty {
+            try rewriteFunnelStepReferences(
+                in: &mutation,
+                oldName: oldName,
+                newName: newName,
+                rewriteWidgetQueryField: rewriteWidgetQueryField
+            )
+        }
         return mutation.draft
     }
 }

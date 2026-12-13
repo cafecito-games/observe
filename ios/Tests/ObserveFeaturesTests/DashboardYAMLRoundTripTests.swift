@@ -77,7 +77,7 @@ struct DashboardYAMLRoundTripTests {
 
         var seenTypes = collectKnownWidgetTypes(in: allWidgetsSession.lastCompiledSnapshot.document)
         let expectedLegacyTypes = Set(DashboardWidgetType.allCases).subtracting([
-            .pie, .boxPlot, .serviceGraph, .diagram, .stateTimeline,
+            .pie, .boxPlot, .serviceGraph, .diagram, .funnel, .stateTimeline,
         ])
         #expect(seenTypes == expectedLegacyTypes)
         #expect(seenTypes.count == 16)
@@ -90,7 +90,12 @@ struct DashboardYAMLRoundTripTests {
         )
         #expect(try DashboardYAMLCodec.parseToCanonicalJSON(emittedYAML) == serviceGraphJSON)
         seenTypes.formUnion(collectKnownWidgetTypes(in: serviceGraphSession.lastCompiledSnapshot.document))
-        #expect(seenTypes == Set(DashboardWidgetType.allCases).subtracting([.pie, .boxPlot, .diagram, .stateTimeline]))
+        #expect(
+            seenTypes
+                == Set(DashboardWidgetType.allCases).subtracting([
+                    .pie, .boxPlot, .diagram, .funnel, .stateTimeline,
+                ])
+        )
         #expect(seenTypes.count == 17)
 
         // Unknown additive fields and future widget type from valid_unknown_fields.yaml.

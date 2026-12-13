@@ -181,6 +181,10 @@ func ParseYAMLUnvalidated(file string, data []byte) (dashboard.Dashboard, error)
 		return dashboard.Dashboard{}, nullStateMapErrs
 	}
 
+	if invalidFunnelErrs := findInvalidWidgetFunnelFields(file, rootMapping); len(invalidFunnelErrs) > 0 {
+		return dashboard.Dashboard{}, invalidFunnelErrs
+	}
+
 	var board dashboard.Dashboard
 	structDecoder := yaml.NewDecoder(bytes.NewReader(data))
 	structDecoder.KnownFields(true)
@@ -831,6 +835,124 @@ func findNullWidgetStateMapFields(file string, rootMapping *yaml.Node) ParseErro
 								Line:    max(valueNode.Line, max(keyNode.Line, 1)),
 								Column:  max(valueNode.Column, max(keyNode.Column, 1)),
 								Message: field.message,
+							})
+						}
+					}
+				}
+			}
+		}
+	}
+	return errs
+}
+
+func findInvalidWidgetFunnelFields(file string, rootMapping *yaml.Node) ParseErrors {
+	_, sectionsNode, found := resolveMappingEntry(rootMapping, "sections", make(map[*yaml.Node]bool))
+	if !found || sectionsNode == nil || sectionsNode.Kind != yaml.SequenceNode {
+		return nil
+	}
+
+	strictOptionalStepFields := []string{"id", "query", "formula", "agg"}
+	var errs ParseErrors
+	for sectionIndex, sectionNode := range sectionsNode.Content {
+		sectionMapping := resolveYAMLAlias(sectionNode)
+		sectionID := fmt.Sprintf("#%d", sectionIndex)
+		if _, idNode, hasID := resolveMappingEntry(sectionMapping, "id", make(map[*yaml.Node]bool)); hasID && idNode != nil && idNode.Kind == yaml.ScalarNode && idNode.Value != "" {
+			sectionID = idNode.Value
+		}
+		_, rowsNode, hasRows := resolveMappingEntry(sectionMapping, "rows", make(map[*yaml.Node]bool))
+		if !hasRows || rowsNode == nil || rowsNode.Kind != yaml.SequenceNode {
+			continue
+		}
+		for rowIndex, rowNode := range rowsNode.Content {
+			_, widgetsNode, hasWidgets := resolveMappingEntry(resolveYAMLAlias(rowNode), "widgets", make(map[*yaml.Node]bool))
+			if !hasWidgets || widgetsNode == nil || widgetsNode.Kind != yaml.SequenceNode {
+				continue
+			}
+			for widgetIndex, widgetNode := range widgetsNode.Content {
+				widgetMapping := resolveYAMLAlias(widgetNode)
+				if widgetMapping == nil || widgetMapping.Kind != yaml.MappingNode {
+					continue
+				}
+				widgetPrefix := fmt.Sprintf("section %q row %d widget %d", sectionID, rowIndex, widgetIndex)
+
+				if layoutKeyNode, layoutValueNode, hasLayout := resolveMappingEntry(widgetMapping, "funnel_layout", make(map[*yaml.Node]bool)); hasLayout && layoutValueNode != nil && layoutValueNode.Kind == yaml.ScalarNode {
+					if layoutValueNode.ShortTag() == "!!null" {
+						errs = append(errs, ParseError{
+							File:    file,
+							Line:    max(layoutValueNode.Line, max(layoutKeyNode.Line, 1)),
+							Column:  max(layoutValueNode.Column, max(layoutKeyNode.Column, 1)),
+							Message: fmt.Sprintf(`%s (funnel_layout): funnel_layout must be a string ("vertical" or "horizontal"), not null`, widgetPrefix),
+						})
+					} else if layoutValueNode.ShortTag() == "!!str" && layoutValueNode.Value == "" {
+						errs = append(errs, ParseError{
+							File:    file,
+							Line:    max(layoutValueNode.Line, max(layoutKeyNode.Line, 1)),
+							Column:  max(layoutValueNode.Column, max(layoutKeyNode.Column, 1)),
+							Message: fmt.Sprintf(`%s (funnel_layout): funnel_layout must not be empty (must be "vertical" or "horizontal")`, widgetPrefix),
+						})
+					}
+				}
+
+				stepsKeyNode, stepsValueNode, hasSteps := resolveMappingEntry(widgetMapping, "steps", make(map[*yaml.Node]bool))
+				if !hasSteps || stepsValueNode == nil {
+					continue
+				}
+				if stepsValueNode.Kind == yaml.ScalarNode && stepsValueNode.ShortTag() == "!!null" {
+					errs = append(errs, ParseError{
+						File:    file,
+						Line:    max(stepsValueNode.Line, max(stepsKeyNode.Line, 1)),
+						Column:  max(stepsValueNode.Column, max(stepsKeyNode.Column, 1)),
+						Message: fmt.Sprintf("%s (steps): steps must be a list, not null", widgetPrefix),
+					})
+					continue
+				}
+				if stepsValueNode.Kind != yaml.SequenceNode {
+					continue
+				}
+				for stepIndex, stepElementNode := range stepsValueNode.Content {
+					resolvedStep := resolveYAMLAlias(stepElementNode)
+					if resolvedStep == nil {
+						continue
+					}
+					stepField := fmt.Sprintf("steps[%d]", stepIndex)
+					if resolvedStep.Kind == yaml.ScalarNode && resolvedStep.ShortTag() == "!!null" {
+						errs = append(errs, ParseError{
+							File:    file,
+							Line:    max(resolvedStep.Line, 1),
+							Column:  max(resolvedStep.Column, 1),
+							Message: fmt.Sprintf("%s (%s): funnel step must be a mapping, not null", widgetPrefix, stepField),
+						})
+						continue
+					}
+					if resolvedStep.Kind != yaml.MappingNode {
+						continue
+					}
+					if labelKey, labelValue, hasLabel := resolveMappingEntry(resolvedStep, "label", make(map[*yaml.Node]bool)); hasLabel && labelValue != nil && labelValue.Kind == yaml.ScalarNode && labelValue.ShortTag() == "!!null" {
+						errs = append(errs, ParseError{
+							File:    file,
+							Line:    max(labelValue.Line, max(labelKey.Line, 1)),
+							Column:  max(labelValue.Column, max(labelKey.Column, 1)),
+							Message: fmt.Sprintf("%s (%s.label): funnel step label must be a string, not null", widgetPrefix, stepField),
+						})
+					}
+					for _, fieldKey := range strictOptionalStepFields {
+						fieldKeyNode, fieldValueNode, exists := resolveMappingEntry(resolvedStep, fieldKey, make(map[*yaml.Node]bool))
+						if !exists || fieldValueNode == nil || fieldValueNode.Kind != yaml.ScalarNode {
+							continue
+						}
+						if fieldValueNode.ShortTag() == "!!null" {
+							errs = append(errs, ParseError{
+								File:    file,
+								Line:    max(fieldValueNode.Line, max(fieldKeyNode.Line, 1)),
+								Column:  max(fieldValueNode.Column, max(fieldKeyNode.Column, 1)),
+								Message: fmt.Sprintf("%s (%s.%s): funnel step %s must be a non-empty string, not null", widgetPrefix, stepField, fieldKey, fieldKey),
+							})
+						} else if fieldValueNode.ShortTag() == "!!str" && strings.TrimSpace(fieldValueNode.Value) == "" {
+							errs = append(errs, ParseError{
+								File:    file,
+								Line:    max(fieldValueNode.Line, max(fieldKeyNode.Line, 1)),
+								Column:  max(fieldValueNode.Column, max(fieldKeyNode.Column, 1)),
+								Message: fmt.Sprintf("%s (%s.%s): funnel step %s must not be empty", widgetPrefix, stepField, fieldKey, fieldKey),
 							})
 						}
 					}

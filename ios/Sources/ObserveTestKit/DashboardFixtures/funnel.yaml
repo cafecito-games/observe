@@ -1,0 +1,50 @@
+version: 1
+dashboard: checkout-conversion
+title: Checkout conversion
+project: checkout-api
+range: 1h
+refresh: 30s
+queries:
+  checkout_cart:
+    metric: checkout.stage.cart
+    agg: sum
+  checkout_paid:
+    metric: checkout.stage.paid
+    agg: sum
+  checkout_shipping:
+    metric: checkout.stage.shipping
+    agg: sum
+formulas:
+  paid_total: checkout_paid
+sections:
+  - id: conversion
+    title: Checkout conversion
+    rows:
+      - height: medium
+        widgets:
+          - type: funnel
+            title: Checkout funnel
+            span: 6
+            unit: users
+            steps:
+              - id: cart
+                label: Cart viewed
+                query: checkout_cart
+              - id: shipping
+                label: Shipping entered
+                query: checkout_shipping
+              - id: paid
+                label: Payment succeeded
+                query: checkout_paid
+            funnel_layout: vertical
+          - type: funnel
+            title: Horizontal conversion
+            span: 6
+            unit: orders
+            steps:
+              - label: Cart viewed
+                query: checkout_cart
+              - label: Payment succeeded
+                formula: paid_total
+                agg: sum
+            funnel_layout: horizontal

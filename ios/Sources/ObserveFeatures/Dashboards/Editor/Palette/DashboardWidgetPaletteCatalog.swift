@@ -232,6 +232,18 @@ public enum DashboardWidgetPaletteCatalog: Sendable {
             isFeatured: false
         ),
         DashboardWidgetPaletteItem(
+            widgetType: .funnel,
+            title: "Conversion funnel",
+            subtitle: "Ordered multi-step conversion and drop-off stages",
+            systemImage: "line.3.horizontal.decrease.circle",
+            group: .chartsAndDistributions,
+            keywords: [
+                "funnel", "conversion", "dropoff", "drop-off", "onboarding", "checkout", "stages", "steps",
+            ],
+            requiresQueryConfiguration: true,
+            isFeatured: false
+        ),
+        DashboardWidgetPaletteItem(
             widgetType: .stateTimeline,
             title: "State timeline",
             subtitle: "Discrete operational states and outages across time",

@@ -14,6 +14,13 @@ extension DashboardWidgetData {
             return result.series.isEmpty || result.series.allSatisfy { $0.buckets.isEmpty || $0.count < 1 }
         case .formula(let formulaData):
             return MetricWidgetFormulaAdapter.isResultEmpty(formulaData.primary)
+        case .funnel(let funnelData):
+            return funnelData.stages.allSatisfy { stage in
+                guard let series = stage.formulaResult?.series, !series.isEmpty else {
+                    return true
+                }
+                return series.allSatisfy { $0.value == nil }
+            }
         case .log(let primary, _, _):
             return primary.logs.isEmpty
         case .logStream(let snapshot):
@@ -42,6 +49,9 @@ extension DashboardWidgetData {
             return "\(result.series.count) distribution series loaded"
         case .formula(let formulaData):
             return "\(formulaData.primary.series.count) formula series loaded"
+        case .funnel(let funnelData):
+            let count = funnelData.stages.count
+            return "\(count) funnel \(count == 1 ? "stage" : "stages") loaded"
         case .log(let primary, _, _):
             let count = primary.logs.count
             return "\(count) log \(count == 1 ? "record" : "records") loaded"

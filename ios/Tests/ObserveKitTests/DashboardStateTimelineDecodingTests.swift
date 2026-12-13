@@ -41,7 +41,7 @@ struct DashboardStateTimelineDecodingTests {
         #expect(reparsed == record.document)
         #expect(reparsed.rawJSON == record.document.rawJSON)
 
-        // Combined legacy + pie + state_timeline fixtures cover every known DashboardWidgetType except diagram.
+        // Combined legacy, pie, and state_timeline fixtures cover every known widget type except diagram and funnel.
         let legacyTypes = Set(
             try ObserveContractFixtures.populatedDashboardRecord().document.sections
                 .flatMap(\.rows).flatMap(\.widgets).compactMap(\.kind.knownType)
@@ -53,7 +53,7 @@ struct DashboardStateTimelineDecodingTests {
         let timelineTypes = Set(widgets.compactMap(\.kind.knownType))
         #expect(
             legacyTypes.union(pieTypes).union(timelineTypes)
-                == Set(DashboardWidgetType.allCases).subtracting([.diagram])
+                == Set(DashboardWidgetType.allCases).subtracting([.diagram, .funnel])
         )
     }
 

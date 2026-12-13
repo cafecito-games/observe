@@ -245,6 +245,8 @@ extension DashboardCanonicalJSON {
         setString("category_by", widget.categoryBy, in: &object)
         setString("series_by", widget.seriesBy, in: &object)
         setArray("state_map", widget.stateMap.map(jsonValue(for:)), in: &object)
+        setArray("steps", widget.steps.map(jsonValue(for:)), in: &object)
+        setString("funnel_layout", widget.funnelLayout?.rawValue, in: &object)
     }
 
     private static func encodeWidgetFilterFields(
@@ -310,6 +312,16 @@ extension DashboardCanonicalJSON {
         setFiniteDouble("value", mapping.value, in: &object)
         setFiniteDouble("min", mapping.min, in: &object)
         setFiniteDouble("max", mapping.max, in: &object)
+        return .object(object)
+    }
+
+    private static func jsonValue(for step: DashboardFunnelStep) -> JSONValue {
+        var object = step.unknownFields
+        setString("id", step.id, in: &object)
+        object["label"] = .string(step.label)
+        setString("query", step.query, in: &object)
+        setString("formula", step.formula, in: &object)
+        setString("agg", step.aggregation?.rawValue, in: &object)
         return .object(object)
     }
 

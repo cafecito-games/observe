@@ -295,7 +295,7 @@ extension DashboardStore {
             ?? context.previousEntry?.lastSucceededAt
             ?? context.matchingLastGood?.lastSucceededAt
             ?? clock()
-        if !isRefreshingAny {
+        if !isRefreshingAny && canCacheLastGoodWidgetData(assembled) {
             lastGoodWidgets[context.position] = LastGoodWidgetRecord(
                 signature: context.signature,
                 data: assembled,
@@ -341,7 +341,7 @@ extension DashboardStore {
         case .metricDistribution(let result):
             return .success(.metricDistribution(result))
         case .metricBatch(let result):
-            return assembleFormulaWidgetData(result: result, target: execution.formulaTarget)
+            return assembleMetricBatchWidgetData(result: result, execution: execution)
         case .log(let page):
             return assembleLogWidgetData(
                 primary: page,

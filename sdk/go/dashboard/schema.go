@@ -42,12 +42,17 @@ const (
 
 	// MaxDiagramBindingsPerTarget caps telemetry bindings attached to one diagram target.
 	MaxDiagramBindingsPerTarget = 4
+
+	// MaxFunnelSteps caps ordered conversion stages on a single funnel widget
+	// well within the POST /v1/metrics/batch query and formula limits.
+	MaxFunnelSteps = 20
 )
 
 var (
 	namePattern         = regexp.MustCompile(NamePattern)
 	variableNamePattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,63}$`)
 	queryNamePattern    = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,63}$`)
+	funnelStepIDPattern = regexp.MustCompile(FunnelStepIDPattern)
 	clockTimePattern    = regexp.MustCompile(`^\d{2}:\d{2}$`)
 )
 
@@ -55,9 +60,17 @@ var (
 // exported so that a caller rejecting a name can quote the rule it enforces.
 const NamePattern = `^[a-z0-9][a-z0-9_-]{0,63}$`
 
+// FunnelStepIDPattern is the regular expression an explicit funnel step ID must match.
+const FunnelStepIDPattern = `^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`
+
 // IsValidDashboardName reports whether name matches ^[a-z0-9][a-z0-9_-]{0,63}$.
 func IsValidDashboardName(name string) bool {
 	return namePattern.MatchString(name)
+}
+
+// IsValidFunnelStepID reports whether id matches ^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$.
+func IsValidFunnelStepID(id string) bool {
+	return funnelStepIDPattern.MatchString(id)
 }
 
 // MetricAggregations is the canonical ordered set of aggregation names a widget
@@ -578,6 +591,127 @@ func rejectNullStateMappingJSONFields(data []byte) error {
 	return nil
 }
 
+// FunnelLayout selects how ordered conversion funnel stages are arranged on
+// regular-width cards.
+type FunnelLayout string
+
+const (
+	// FunnelLayoutVertical arranges funnel stages vertically as proportional horizontal bars (default when omitted).
+	FunnelLayoutVertical FunnelLayout = "vertical"
+	// FunnelLayoutHorizontal arranges funnel stages left-to-right on regular-width cards.
+	FunnelLayoutHorizontal FunnelLayout = "horizontal"
+	// DefaultFunnelLayout is assumed when a funnel widget omits funnel_layout.
+	DefaultFunnelLayout = FunnelLayoutVertical
+)
+
+// IsValidFunnelLayout reports whether layout is a supported funnel stage layout.
+func IsValidFunnelLayout(layout FunnelLayout) bool {
+	return layout == FunnelLayoutVertical || layout == FunnelLayoutHorizontal
+}
+
+// UnmarshalJSON decodes an explicitly present funnel_layout JSON value while
+// rejecting null and empty strings so funnel_layout: null or "" is never
+// silently treated as omitted.
+func (l *FunnelLayout) UnmarshalJSON(data []byte) error {
+	trimmed := bytes.TrimSpace(data)
+	if bytes.Equal(trimmed, []byte("null")) {
+		return fmt.Errorf("funnel_layout must be a string (%q or %q), not null", FunnelLayoutVertical, FunnelLayoutHorizontal)
+	}
+	var raw string
+	if err := json.Unmarshal(trimmed, &raw); err != nil {
+		return err
+	}
+	if raw == "" {
+		return fmt.Errorf("funnel_layout must not be empty (must be %q or %q)", FunnelLayoutVertical, FunnelLayoutHorizontal)
+	}
+	*l = FunnelLayout(raw)
+	return nil
+}
+
+// UnmarshalText decodes an explicitly present funnel_layout scalar while
+// rejecting an empty string so funnel_layout: "" is never silently treated as
+// omitted.
+func (l *FunnelLayout) UnmarshalText(text []byte) error {
+	if len(text) == 0 {
+		return fmt.Errorf("funnel_layout must not be empty (must be %q or %q)", FunnelLayoutVertical, FunnelLayoutHorizontal)
+	}
+	*l = FunnelLayout(text)
+	return nil
+}
+
+// FunnelStep defines one ordered conversion stage inside a funnel widget.
+type FunnelStep struct {
+	ID      string `yaml:"id,omitempty" json:"id,omitempty" maxLength:"64" pattern:"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$" doc:"Optional unique stage identifier within the funnel; defaults to the referenced query name (or named formula name) when omitted, and is required for inline formulas."`
+	Label   string `yaml:"label" json:"label" minLength:"1" doc:"Human-readable stage label displayed on the funnel."`
+	Query   string `yaml:"query,omitempty" json:"query,omitempty" doc:"Name of a declared entry in dashboard queries backing this stage (mutually exclusive with formula)."`
+	Formula string `yaml:"formula,omitempty" json:"formula,omitempty" doc:"Arithmetic expression or declared formula name backing this stage (mutually exclusive with query)."`
+	Agg     string `yaml:"agg,omitempty" json:"agg,omitempty" enum:"sum,count,rate" doc:"Optional stage-level additive aggregation override (sum, count, or rate)."`
+}
+
+// UnmarshalJSON decodes a FunnelStep from JSON while rejecting explicit null
+// entries, explicit null field values, explicit empty optional string fields,
+// and unknown fields.
+func (s *FunnelStep) UnmarshalJSON(data []byte) error {
+	trimmed := bytes.TrimSpace(data)
+	if bytes.Equal(trimmed, []byte("null")) {
+		return errors.New("funnel step must be an object, not null")
+	}
+	if err := rejectInvalidFunnelStepJSONFields(trimmed); err != nil {
+		return err
+	}
+	type funnelStepAlias FunnelStep
+	var decoded funnelStepAlias
+	decoder := json.NewDecoder(bytes.NewReader(trimmed))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&decoded); err != nil {
+		return err
+	}
+	*s = FunnelStep(decoded)
+	return nil
+}
+
+func rejectInvalidFunnelStepJSONFields(data []byte) error {
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	token, err := decoder.Token()
+	if err != nil {
+		return err
+	}
+	if delim, ok := token.(json.Delim); !ok || delim != '{' {
+		return nil
+	}
+	for decoder.More() {
+		keyToken, keyErr := decoder.Token()
+		if keyErr != nil {
+			return keyErr
+		}
+		key, ok := keyToken.(string)
+		if !ok {
+			return nil
+		}
+		var rawValue json.RawMessage
+		if valErr := decoder.Decode(&rawValue); valErr != nil {
+			return valErr
+		}
+		trimmedValue := bytes.TrimSpace(rawValue)
+		lowerKey := strings.ToLower(key)
+		switch lowerKey {
+		case "label":
+			if bytes.Equal(trimmedValue, []byte("null")) {
+				return errors.New("funnel step label must be a string, not null")
+			}
+		case "id", "query", "formula", "agg":
+			if bytes.Equal(trimmedValue, []byte("null")) {
+				return fmt.Errorf("funnel step %s must be a non-empty string, not null", lowerKey)
+			}
+			var stringValue string
+			if err := json.Unmarshal(trimmedValue, &stringValue); err == nil && strings.TrimSpace(stringValue) == "" {
+				return fmt.Errorf("funnel step %s must not be empty", lowerKey)
+			}
+		}
+	}
+	return nil
+}
+
 // VariableSource enumerates dynamic discovery sources for template variables.
 type VariableSource string
 
@@ -656,6 +790,7 @@ const (
 	WidgetTypeHeatmap       WidgetType = "heatmap"
 	WidgetTypeHistogram     WidgetType = "histogram"
 	WidgetTypeBoxPlot       WidgetType = "box_plot"
+	WidgetTypeFunnel        WidgetType = "funnel"
 	WidgetTypeStateTimeline WidgetType = "state_timeline"
 	WidgetTypeIssueList     WidgetType = "issue_list"
 	WidgetTypeAlertList     WidgetType = "alert_list"
@@ -680,6 +815,7 @@ var allWidgetTypes = []WidgetType{
 	WidgetTypeHeatmap,
 	WidgetTypeHistogram,
 	WidgetTypeBoxPlot,
+	WidgetTypeFunnel,
 	WidgetTypeStateTimeline,
 	WidgetTypeIssueList,
 	WidgetTypeAlertList,
@@ -862,7 +998,7 @@ func rejectInvalidDiagramBindingJSONFields(data []byte) error {
 
 // Widget describes a single visualization or informational tile inside a Row.
 type Widget struct {
-	Type  WidgetType `yaml:"type" json:"type" enum:"stat,meter,alert_status,session_health,timeseries,quantile_band,stacked_area,log_volume,bar,pie,heatmap,histogram,box_plot,state_timeline,issue_list,alert_list,log_stream,transactions,service_graph,diagram,note" doc:"Widget visualization type."`
+	Type  WidgetType `yaml:"type" json:"type" enum:"stat,meter,alert_status,session_health,timeseries,quantile_band,stacked_area,log_volume,bar,pie,heatmap,histogram,box_plot,funnel,state_timeline,issue_list,alert_list,log_stream,transactions,service_graph,diagram,note" doc:"Widget visualization type."`
 	Title string     `yaml:"title,omitempty" json:"title,omitempty" doc:"Optional display title shown in the widget header."`
 	Span  *int       `yaml:"span,omitempty" json:"span,omitempty" minimum:"1" maximum:"12" doc:"Optional column width out of 12; omitted widgets share remaining row columns evenly."`
 
@@ -900,6 +1036,8 @@ type Widget struct {
 	ShowTotal     bool              `yaml:"show_total,omitempty" json:"show_total,omitempty" doc:"Whether a donut pie widget displays the window total in the center cutout (requires pie_style: donut; defaults to false)."`
 	PieLabels     PieLabels         `yaml:"pie_labels,omitempty" json:"pie_labels,omitempty" enum:"percent,value,both,none" doc:"Slice label display mode for pie widgets (percent by default, value, both, or none)."`
 	StateMap      []StateMapping    `yaml:"state_map,omitempty" json:"state_map,omitempty" doc:"Disjoint exact-value or half-open [min, max) state mappings for state_timeline widgets."`
+	Steps         []FunnelStep      `yaml:"steps,omitempty" json:"steps,omitempty" doc:"Ordered conversion stages for funnel widgets (2 to 20 steps)."`
+	FunnelLayout  FunnelLayout      `yaml:"funnel_layout,omitempty" json:"funnel_layout,omitempty" enum:"vertical,horizontal" doc:"Stage arrangement for funnel widgets on regular-width cards (vertical by default, or horizontal)."`
 
 	RuleSet string   `yaml:"ruleset,omitempty" json:"ruleset,omitempty" doc:"Optional alert rule set filter for alert_status and alert_list widgets."`
 	States  []string `yaml:"states,omitempty" json:"states,omitempty" doc:"Alert states to include in alert_list widgets (firing, pending, ok)."`
@@ -990,6 +1128,9 @@ func rejectInvalidWidgetJSONFields(data []byte) error {
 		if strings.EqualFold(key, "state_map") && bytes.Equal(trimmedValue, []byte("null")) {
 			return errors.New("state_map must be an array, not null")
 		}
+		if strings.EqualFold(key, "steps") && bytes.Equal(trimmedValue, []byte("null")) {
+			return errors.New("steps must be an array, not null")
+		}
 	}
 	return nil
 }
@@ -1075,6 +1216,15 @@ func (w Widget) EffectiveHistogramMode() HistogramMode {
 		return DefaultHistogramMode
 	}
 	return w.HistogramMode
+}
+
+// EffectiveFunnelLayout returns the widget's funnel stage arrangement,
+// defaulting to DefaultFunnelLayout when omitted.
+func (w Widget) EffectiveFunnelLayout() FunnelLayout {
+	if w.FunnelLayout == "" {
+		return DefaultFunnelLayout
+	}
+	return w.FunnelLayout
 }
 
 // EffectiveRange returns the parsed dashboard range duration, defaulting to DefaultRange when omitted.

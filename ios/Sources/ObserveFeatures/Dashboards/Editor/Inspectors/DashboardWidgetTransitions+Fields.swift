@@ -206,6 +206,16 @@ internal enum DashboardWidgetFieldCodec: Sendable {
             isPopulated: { !$0.stateMap.isEmpty },
             clear: { _ = try? $0.setStateMap([]) }
         ),
+        FieldBinding(
+            field: .steps,
+            isPopulated: { !$0.steps.isEmpty },
+            clear: { _ = try? $0.setSteps([]) }
+        ),
+        FieldBinding(
+            field: .funnelLayout,
+            isPopulated: { $0.funnelLayout != nil },
+            clear: { $0.setFunnelLayout(nil) }
+        ),
     ]
 
     private static let operationalAndNoteBindings: [FieldBinding] = [

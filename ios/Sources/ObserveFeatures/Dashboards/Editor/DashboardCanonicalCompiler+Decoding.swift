@@ -262,6 +262,8 @@ extension DashboardCanonicalCompiler {
         draft.categoryBy = widget.categoryBy
         draft.seriesBy = widget.seriesBy
         draft.stateMap = buildStateMap(widget.stateMap, rawWidget: rawWidget)
+        draft.steps = buildFunnelSteps(widget.steps, rawWidget: rawWidget)
+        draft.funnelLayout = widget.funnelLayout
     }
 
     private static func populateFilterFields(
@@ -354,6 +356,24 @@ extension DashboardCanonicalCompiler {
                 value: mapping.value,
                 min: mapping.min,
                 max: mapping.max,
+                rawObject: rawEntry
+            )
+        }
+    }
+
+    private static func buildFunnelSteps(
+        _ steps: [DashboardFunnelStep],
+        rawWidget: [String: JSONValue]
+    ) -> [DashboardFunnelStepDraft] {
+        let rawEntries = rawWidget["steps"]?.arrayValue ?? []
+        return steps.enumerated().map { index, step in
+            let rawEntry = (index < rawEntries.count ? rawEntries[index].objectValue : nil)
+            return DashboardFunnelStepDraft(
+                stepID: step.id,
+                label: step.label,
+                query: step.query,
+                formula: step.formula,
+                aggregation: step.aggregation,
                 rawObject: rawEntry
             )
         }

@@ -85,13 +85,35 @@ public enum DashboardWidgetConfigurationReadiness: Sendable, Hashable {
         if widgetType == .stateTimeline, widget.stateMap.isEmpty {
             missing.append("Add at least one state mapping.")
         }
-        if widgetType == .note, !hasNonEmptyText(widget.markdown) {
-            missing.append("Add Markdown text for this note.")
-        }
-        if widgetType == .diagram, !hasNonEmptyText(widget.mermaid) {
-            missing.append("Add Mermaid diagram source.")
-        }
+        missing.append(contentsOf: missingTypeSpecificReasons(for: widget, widgetType: widgetType))
         return missing
+    }
+
+    private static func missingTypeSpecificReasons(
+        for widget: DashboardWidgetDraft,
+        widgetType: DashboardWidgetType
+    ) -> [String] {
+        switch widgetType {
+        case .funnel:
+            return missingFunnelReasons(for: widget)
+        case .note:
+            return hasNonEmptyText(widget.markdown) ? [] : ["Add Markdown text for this note."]
+        case .diagram:
+            return hasNonEmptyText(widget.mermaid) ? [] : ["Add Mermaid diagram source."]
+        default:
+            return []
+        }
+    }
+
+    private static func missingFunnelReasons(for widget: DashboardWidgetDraft) -> [String] {
+        guard widget.steps.count >= 2 else {
+            return ["Add at least 2 conversion stages."]
+        }
+        let hasIncompleteStage = widget.steps.contains { step in
+            !hasNonEmptyText(step.label)
+                || (!hasNonEmptyText(step.query) && !hasNonEmptyText(step.formula))
+        }
+        return hasIncompleteStage ? ["Configure label and query or formula for every funnel stage."] : []
     }
 
     private static func hasNonEmptyText(_ value: String?) -> Bool {
@@ -131,7 +153,7 @@ public enum DashboardWidgetSeedFactory: Sendable {
         case .meter:
             denominator = defaultMeterDenominator
             rawObject["of"] = .double(defaultMeterDenominator)
-        case .stackedArea, .pie:
+        case .stackedArea, .pie, .funnel:
             aggregation = .sum
             rawObject["agg"] = .string(MetricAggregation.sum.rawValue)
         case .stateTimeline:

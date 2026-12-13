@@ -37,6 +37,10 @@ extension DashboardStore {
             windowSignature: SemanticWindowSignature,
             identity: FormulaWidgetSemanticIdentity
         )
+        case funnelWidget(
+            windowSignature: SemanticWindowSignature,
+            identity: FunnelWidgetSemanticIdentity
+        )
         case log(
             project: String?,
             windowSignature: SemanticWindowSignature,
@@ -88,6 +92,7 @@ extension DashboardStore {
         let issueProjection: DashboardIssueProjection?
         let logBucketStep: TimeInterval?
         let formulaTarget: DashboardFormulaTarget?
+        let funnelTarget: DashboardFunnelTarget?
     }
 
     internal struct LastGoodWidgetRecord: Sendable {
@@ -146,25 +151,49 @@ extension DashboardStore {
             alertFilter: execution.alertFilter,
             issueProjection: execution.issueProjection,
             logBucketStep: execution.logBucketStep,
-            formulaTarget: resolved.formulaTarget
+            formulaTarget: resolved.formulaTarget,
+            funnelTarget: resolved.funnelTarget
         )
+    }
+
+    private struct ResolvedPrimarySignature {
+        let primaryKey: SemanticRequestKey
+        let formulaTarget: DashboardFormulaTarget?
+        let funnelTarget: DashboardFunnelTarget?
     }
 
     private func resolvePrimarySignature(
         for execution: DashboardWidgetExecution,
         in currentPlan: DashboardQueryPlan
-    ) -> (primaryKey: SemanticRequestKey, formulaTarget: DashboardFormulaTarget?) {
+    ) -> ResolvedPrimarySignature {
+        if case .metricBatch(let batchRequest) = execution.primaryRequest {
+            if let identity = execution.funnelTarget?.semanticIdentity {
+                let primaryKey = SemanticRequestKey.funnelWidget(
+                    windowSignature: semanticWindow(for: batchRequest.window, in: currentPlan),
+                    identity: identity
+                )
+                return ResolvedPrimarySignature(primaryKey: primaryKey, formulaTarget: nil, funnelTarget: nil)
+            }
+        }
         guard case .metricBatch(let batchRequest) = execution.primaryRequest,
             let target = execution.formulaTarget,
             let identity = target.semanticIdentity
         else {
-            return (semanticKey(for: execution.primaryRequest, in: currentPlan), execution.formulaTarget)
+            return ResolvedPrimarySignature(
+                primaryKey: semanticKey(for: execution.primaryRequest, in: currentPlan),
+                formulaTarget: execution.formulaTarget,
+                funnelTarget: execution.funnelTarget
+            )
         }
         let primaryKey = SemanticRequestKey.formulaWidget(
             windowSignature: semanticWindow(for: batchRequest.window, in: currentPlan),
             identity: identity
         )
-        return (primaryKey, nil)
+        return ResolvedPrimarySignature(
+            primaryKey: primaryKey,
+            formulaTarget: nil,
+            funnelTarget: execution.funnelTarget
+        )
     }
 
     internal func makeDiagramBindingSignature(

@@ -32,6 +32,12 @@ extension DashboardQueryPlanner {
         try validateStackModeOption(widget, widgetType: widgetType)
         try validatePieOptions(widget, widgetType: widgetType)
         try validateStateMap(widget.stateMap, widgetType: widgetType)
+        if !widget.steps.isEmpty && widgetType != .funnel {
+            throw .invalidWidgetConfiguration(reason: "steps is only supported on funnel widgets")
+        }
+        if widget.funnelLayout != nil && widgetType != .funnel {
+            throw .invalidWidgetConfiguration(reason: "funnel_layout is only supported on funnel widgets")
+        }
         if let colourBy = widget.colourBy {
             try validateColourThresholds(colourBy)
         }

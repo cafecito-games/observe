@@ -40,6 +40,8 @@ public enum DashboardWidgetField: String, Sendable, Hashable, CaseIterable {
     case categoryBy = "category_by"
     case seriesBy = "series_by"
     case stateMap = "state_map"
+    case steps
+    case funnelLayout = "funnel_layout"
     case ruleset
     case states
     case levels
@@ -72,6 +74,7 @@ public enum DashboardWidgetField: String, Sendable, Hashable, CaseIterable {
         .orientation: "Orientation", .barMode: "Bar Mode",
         .categoryBy: "Category Key", .seriesBy: "Series Key",
         .stateMap: "State Mappings",
+        .steps: "Funnel Stages", .funnelLayout: "Funnel Layout",
         .ruleset: "Alert Ruleset", .states: "Alert States", .levels: "Log Levels",
         .search: "Search Query", .status: "Issue Status", .level: "Issue Level",
         .orderBy: "Sort Order", .service: "Service", .operation: "Operation",

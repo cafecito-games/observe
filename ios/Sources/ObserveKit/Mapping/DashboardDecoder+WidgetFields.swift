@@ -41,6 +41,8 @@ extension DashboardDecoder {
         let categoryBy: String?
         let seriesBy: String?
         let stateMap: [DashboardStateMapping]
+        let steps: [DashboardFunnelStep]
+        let funnelLayout: DashboardFunnelLayout?
     }
 
     internal struct DecodedWidgetFilters {
@@ -109,12 +111,9 @@ extension DashboardDecoder {
             throw decodingFailure(path: joinPath(path, "of"), reason: "must be a positive finite number")
         }
         let bar = try decodeBarVisualization(object, path: path)
+        let funnel = try decodeFunnelVisualization(object, path: path)
         return DecodedWidgetVisualization(
-            heatmapMode: try optionalStrictEnum(
-                in: object,
-                key: "heatmap_mode",
-                path: joinPath(path, "heatmap_mode")
-            ),
+            heatmapMode: try optionalStrictEnum(in: object, key: "heatmap_mode", path: joinPath(path, "heatmap_mode")),
             aggregation: try optionalEnum(in: object, key: "agg", path: joinPath(path, "agg")),
             aggregationOrder: try optionalEnum(in: object, key: "agg_order", path: joinPath(path, "agg_order")),
             aggregations: try optionalEnumArray(in: object, key: "aggs", path: joinPath(path, "aggs")),
@@ -122,16 +121,11 @@ extension DashboardDecoder {
             unit: try optionalNonEmptyString(in: object, key: "unit", path: joinPath(path, "unit")),
             stackMode: try optionalStrictEnum(in: object, key: "stack_mode", path: joinPath(path, "stack_mode")),
             histogramMode: try optionalStrictEnum(
-                in: object,
-                key: "histogram_mode",
-                path: joinPath(path, "histogram_mode")
+                in: object, key: "histogram_mode", path: joinPath(path, "histogram_mode")
             ),
             compare: try optionalEnum(in: object, key: "compare", path: joinPath(path, "compare")),
             sparkline: try optionalBool(
-                in: object,
-                key: "sparkline",
-                defaultValue: false,
-                path: joinPath(path, "sparkline")
+                in: object, key: "sparkline", defaultValue: false, path: joinPath(path, "sparkline")
             ),
             colourBy: try decodeColourThresholds(in: object, path: joinPath(path, "colour_by")),
             threshold: try decodeThresholdRule(in: object, path: joinPath(path, "threshold")),
@@ -139,17 +133,35 @@ extension DashboardDecoder {
             style: try optionalStrictEnum(in: object, key: "style", path: joinPath(path, "style")),
             pieStyle: try optionalStrictEnum(in: object, key: "pie_style", path: joinPath(path, "pie_style")),
             showTotal: try optionalStrictBool(
-                in: object,
-                key: "show_total",
-                defaultValue: false,
-                path: joinPath(path, "show_total")
+                in: object, key: "show_total", defaultValue: false, path: joinPath(path, "show_total")
             ),
             pieLabels: try optionalStrictEnum(in: object, key: "pie_labels", path: joinPath(path, "pie_labels")),
             orientation: bar.orientation,
             barMode: bar.barMode,
             categoryBy: bar.categoryBy,
             seriesBy: bar.seriesBy,
-            stateMap: try decodeStateMap(in: object, path: joinPath(path, "state_map"))
+            stateMap: try decodeStateMap(in: object, path: joinPath(path, "state_map")),
+            steps: funnel.steps,
+            funnelLayout: funnel.layout
+        )
+    }
+
+    private struct DecodedFunnelVisualization {
+        let steps: [DashboardFunnelStep]
+        let layout: DashboardFunnelLayout?
+    }
+
+    private static func decodeFunnelVisualization(
+        _ object: [String: JSONValue],
+        path: String
+    ) throws -> DecodedFunnelVisualization {
+        DecodedFunnelVisualization(
+            steps: try decodeFunnelSteps(in: object, path: joinPath(path, "steps")),
+            layout: try optionalStrictEnum(
+                in: object,
+                key: "funnel_layout",
+                path: joinPath(path, "funnel_layout")
+            )
         )
     }
 

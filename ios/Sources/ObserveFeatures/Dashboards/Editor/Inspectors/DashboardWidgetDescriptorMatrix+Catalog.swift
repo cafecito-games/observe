@@ -16,6 +16,7 @@ extension DashboardWidgetDescriptorMatrix {
         makeHeatmapDescriptor(),
         makeHistogramDescriptor(),
         makeBoxPlotDescriptor(),
+        makeFunnelDescriptor(),
         makeStateTimelineDescriptor(),
     ]
 

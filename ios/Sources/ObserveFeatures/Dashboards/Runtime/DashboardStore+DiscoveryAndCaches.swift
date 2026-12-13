@@ -235,7 +235,7 @@ extension DashboardStore {
             scope.traces = true
         case .sessionHealth:
             scope.sessions = true
-        case .diagram:
+        case .diagram, .funnel:
             scope.metrics = true
             scope.logs = true
         case .logStream, .note, .none:
